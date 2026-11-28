@@ -63,7 +63,7 @@ export function bloqueReglas(ctx?: Contexto | null, repo?: GraphNode | null): st
     "- `infra` to know how a service is built, deployed and configured: image, pipelines, environment variables, proxy, Kubernetes, Helm, Terraform and serverless.",
     "- `fidelidad` to know how reliable what the graph says about a file or a feature is (0 to 100) and what it is missing.",
     "- `funcionalidad` for the card of a product feature: endpoints, consumers, data and relations.",
-    "The `avisos` in each response are known gaps (missing data, not \"nothing happens\"): unresolved calls or an outdated index; that is where it pays to look at the code. `indice` says which commit it came from.",
+    "The `avisos` in each response are known gaps (missing data, not \"nothing happens\"): unresolved calls or an outdated index; that is where it pays to look at the code. An `unresolved dynamic dispatch` is a call through an interface or callable with several implementations (a generic executor, handler, bus): only one of the candidates runs, the one the caller passes. `indice` says which commit it came from.",
     "Without MCP, the same commands through the CLI: `flowbrain search <text>`, `flowbrain traverse <node>`, `flowbrain contract <node>`, `flowbrain trace --from <path>`, `flowbrain flow <endpoint|Class.method>`, `flowbrain screen </route>`, `flowbrain callers <Class.method>`, `flowbrain impact <piece>`, `flowbrain feature <id>`.",
     "Every edge carries evidence (`repo:path#Lnn`); open that file before claiming anything.",
     `If the code contradicts the brain, write a line \`${PREFIJO_NOTA} <node-id>: <what changed>\` in your answer. When the session ends the hook saves it in \`_drafts/notes/\` for review.`,

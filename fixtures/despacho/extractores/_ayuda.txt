@@ -1,0 +1,5 @@
+Extractores de proyecto de los fixtures de despacho dinámico (ver packages/parsers/src/extractores.ts).
+Cada uno es lo que escribiría un modelo después de estudiar el repo: busca las convenciones de ese repo en el
+texto y declara símbolos, endpoints, accesos e invocaciones; en los ejecutores genéricos, `despacho` en la llamada
+del ejecutor a cada candidata y `liga` en cada llamada al ejecutor. El test los copia a
+<brain>/extractors/repo-<variante>/ y corre el índice.

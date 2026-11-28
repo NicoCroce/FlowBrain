@@ -1,4 +1,5 @@
 import { parse } from "yaml";
+import { despachosSinResolver } from "../funcionalidades.js";
 import { llamadasDePantalla, llamadasPorResolver, type PorResolverParams } from "./codigo.js";
 import type { Contexto } from "./contexto.js";
 import { ConsultaError, normalizar, rutaCoincide } from "./herramientas.js";
@@ -112,7 +113,13 @@ export function cobertura(ctx: Contexto, p: CoberturaParams = {}) {
   const tablas = ctx.graph.nodes.filter((n) => n.tipo === "tabla");
   const sinColumnas = tablas.filter((n) => !(n.atributos["columnas"] as unknown[] | undefined)?.length).sort((a, b) => (a.nombre < b.nombre ? -1 : 1));
   const extractores = p.extractores ?? [];
+  // Despachos dinámicos (ejecutores genéricos, handlers, estrategias, buses): cuántos hay y cuántos quedaron sin
+  // resolver. Sin resolver, el recorrido se corta ahí con un aviso en vez de abrir todas las implementaciones.
+  let despachosTotal = 0;
+  for (const e of ix.estructura.values()) despachosTotal += new Set(e.invoca.filter((i) => i.despacho).map((i) => `${i.desde}\u0000${i.linea}\u0000${i.despacho!.por}`)).size;
+  const despSin = despachosSinResolver(ix.estructura);
   const avisos = [
+    ...(despSin.length ? [`${despSin.length} dynamic dispatches unresolved (a call through an interface or callable with several implementations whose target depends on the caller): teach them with an extractor (despacho/liga) or calls.yaml; see fidelity`] : []),
     ...extractores.filter((e) => e.error).map((e) => `extractor ${e.repo}/${e.extractor} did not run: ${e.error}`),
     ...extractores.filter((e) => e.caida).map((e) => `extractor ${e.repo}/${e.extractor} returned much less than last time (${e.antes} before): the code changed and it may be outdated`),
     ...extractores.filter((e) => e.rechazados).map((e) => `extractor ${e.repo}/${e.extractor} had ${e.rechazados} rejected items: ${e.motivos[0] ?? ""}`),
@@ -128,6 +135,11 @@ export function cobertura(ctx: Contexto, p: CoberturaParams = {}) {
     endpoints: { total: r.endpoints, conMetodo, pctConMetodo: pct(conMetodo, r.endpoints), lleganATabla: conMetodo - r.sinLlegarATabla, pctLleganATabla: pct(conMetodo - r.sinLlegarATabla, r.endpoints) },
     endpointsConLlamadasPorResolver: r.conLlamadasPorResolver,
     llamadasSinResolver: r.sinResolverEnTotal,
+    despachos: {
+      total: despachosTotal,
+      sinResolver: despSin.length,
+      ejemplos: despSin.slice(0, 10).map((d) => `${d.archivo}#L${d.linea} ${d.desde}: ${d.llamada} (${d.candidatos} implementations${d.motivo === "variable" ? ", unresolved variable" : ", caller does not say what it passes"})`),
+    },
     accesosATablas: { total: ix.accesos.total, conColumnas: ix.accesos.conColumnas, pct: pct(ix.accesos.conColumnas, ix.accesos.total) },
     // Tablas con su definición (columnas): las que faltan son un ORM o una convención que hay que enseñarle con un extractor.
     tablas: { total: tablas.length, conColumnas: tablas.length - sinColumnas.length, pct: pct(tablas.length - sinColumnas.length, tablas.length), sinColumnas: sinColumnas.slice(0, 30).map((n) => n.nombre) },

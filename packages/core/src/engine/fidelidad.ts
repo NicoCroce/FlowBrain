@@ -1,5 +1,5 @@
 import { cmp } from "../canonical.js";
-import { capaDe, ES_TEST, type Ficha } from "../funcionalidades.js";
+import { capaDe, despachosSinResolver, ES_TEST, type DespachoSinResolver, type Ficha } from "../funcionalidades.js";
 import { esMarcaDeEndpoint, type MarcaNoProducto } from "../no-producto.js";
 import { dentroDe, type Contrato, type Graph } from "../schema.js";
 import { ajustarLista, crearIndiceCodigo, pantallasSinLlamadas } from "./codigo.js";
@@ -242,6 +242,8 @@ export function fidelidadDeArchivos(ctx: Contexto, opciones: OpcionesFidelidad =
     if (mudas.has(n.id)) p.mudas.push(String(n.atributos["ruta"] ?? n.id));
   }
 
+  const despachos = new Map<string, DespachoSinResolver[]>();
+  for (const d of despachosSinResolver(ix.estructura)) (despachos.get(d.archivo) ?? despachos.set(d.archivo, []).get(d.archivo)!).push(d);
   const archivos: FidelidadArchivo[] = [], inciertos: ArchivoIncierto[] = [];
   /** Funcionalidades dueñas de cada archivo (los de una librería quedan con lista vacía) y los que no tienen dueño. */
   const featsDe = new Map<string, string[]>();
@@ -261,10 +263,24 @@ export function fidelidadDeArchivos(ctx: Contexto, opciones: OpcionesFidelidad =
     const tarea = (signal: Signal, resuelve: Tarea["resuelve"], que: string, hacer: string, ls: number[] = []) => tareas.push({ signal, que, hacer, resuelve, lineas: [...new Set(ls)].sort((a, b) => a - b) });
 
     const sinResolver = e.sinResolver ?? [];
-    if (e.invoca.length + sinResolver.length) {
-      signals.llamadas = { ok: e.invoca.length, total: e.invoca.length + sinResolver.length };
+    // Un despacho dinámico es una llamada, aunque tenga una invocación por candidata.
+    const grupos = new Set(e.invoca.filter((i) => i.despacho).map((i) => `${i.desde}\u0000${i.linea}\u0000${i.despacho!.por}`));
+    const llamadas = e.invoca.filter((i) => !i.despacho).length + grupos.size;
+    const desp = despachos.get(archivo) ?? [];
+    if (llamadas + sinResolver.length) {
+      signals.llamadas = { ok: Math.max(0, llamadas - desp.length), total: llamadas + sinResolver.length };
       if (sinResolver.length) faltas.push(`${cuantos(sinResolver.length, "unresolved call", "unresolved calls")} (${lineas(sinResolver.map((s) => s.linea))}): declare them in calls.yaml or with an extractor`);
       if (sinResolver.length) tarea("llamadas", "persona", `${cuantos(sinResolver.length, "call", "calls")} whose target method is unknown: the code does not say it with types`, "Say which method each one goes to. It is saved in calls.yaml and enters the index on reindex.", sinResolver.map((s) => s.linea));
+      if (desp.length) {
+        faltas.push(`${cuantos(desp.length, "unresolved dynamic dispatch", "unresolved dynamic dispatches")} (${lineas(desp.map((s) => s.linea))}): ${desp.slice(0, 3).map((x) => `\`${x.llamada}\` (${x.candidatos} implementations)`).join(", ")}; the flow stops there with a notice instead of opening every implementation`);
+        tarea(
+          "llamadas",
+          "agente",
+          `${cuantos(desp.length, "call", "calls")} through an interface, abstract class or callable with several implementations (a generic executor, handler, strategy, bus or mediator) whose concrete target depends on the caller and the index could not tell`,
+          COMO_RESOLVER_DESPACHO,
+          desp.map((s) => s.linea),
+        );
+      }
     }
 
     const d = ix.porArchivo.get(archivo), pen = pendientes.get(archivo);
@@ -440,6 +456,10 @@ function recomendar(ctx: Contexto, sueltos: Array<{ archivo: string; lenguaje: s
     };
   });
 }
+
+/** Cómo resuelve el agente un despacho dinámico sin resolver (en cualquier lenguaje). */
+export const COMO_RESOLVER_DESPACHO =
+  "Open the call: it goes through a parameter or variable typed with an interface, abstract class or callable that several classes implement (a generic use-case executor, a handler, a strategy, a command bus or mediator, a middleware). Find what each caller passes (constructor or DI injection with its concrete class, `new X()`, a direct import, a callback). Teach it with a project extractor (`flowbrain coverage --guide`): `despacho: { por: \"0\" | \"0.field\" }` on the executor's invocation to each implementation and `liga: [{ por, a: [\"path#Class\"] }]` on each call to the executor. For a local variable resolved in one place, declare the target in `calls.yaml` (section `llamadas`). Never link the executor to every implementation.";
 
 /** Cómo resuelve el agente cada tipo de falta. Lo usan el plan del CLI y del MCP, y el que arma el visor. */
 export const COMO_RESOLVER: Record<Signal, string> = {

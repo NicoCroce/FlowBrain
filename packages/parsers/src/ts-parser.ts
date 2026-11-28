@@ -23,6 +23,9 @@ import {
   type Parser,
   type RepoFuente,
   type Simbolo,
+  type Liga,
+  type Despacho,
+  type Invocacion,
   type ComponenteCrudo,
   type UsoDePaquete,
   type CamposLlamada,
@@ -850,6 +853,172 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
       (ts.isArrowFunction(p) && p.body === n)
     );
   };
+  // ---------- Ejecutores genéricos: despacho por parámetro ----------
+  // `executeUseCase({ useCase })` llama a `useCase.execute()` sobre un parámetro tipado con una interfaz: estáticamente
+  // puede ir a cualquier implementación, pero en cada llamada va a la que le pasan. La llamada adentro del ejecutor
+  // queda marcada con `despacho` (por qué parámetro) y cada llamada al ejecutor, con `liga` (qué clase pasa en ese
+  // parámetro). El recorrido une las dos y no abre todas las candidatas.
+  const ABSTRACTO = (d: ts.Node) => ts.isMethodSignature(d) || ts.isPropertySignature(d) || ((ts.isMethodDeclaration(d) || ts.isPropertyDeclaration(d)) && !!ts.getModifiers(d)?.some((x) => x.kind === ts.SyntaxKind.AbstractKeyword));
+  /** La función cuyos parámetros son los del símbolo que se está leyendo. */
+  const fnDeCuerpo = (cuerpo: ts.Node): ts.SignatureDeclaration | null => (ts.isFunctionLike(cuerpo) ? cuerpo : cuerpo.parent && ts.isFunctionLike(cuerpo.parent) ? cuerpo.parent : null);
+  const fnDeDecl = (d: ts.Declaration): ts.SignatureDeclaration | null => {
+    if ((ts.isFunctionDeclaration(d) || ts.isMethodDeclaration(d)) && d.body) return d;
+    if (ts.isVariableDeclaration(d) || ts.isPropertyAssignment(d) || ts.isPropertyDeclaration(d)) return funcionLiteral(d.initializer);
+    return null;
+  };
+  /** El símbolo de un identificador, también el valor de una propiedad abreviada (`{ useCase }`). */
+  const declDeId = (id: ts.Identifier): ts.Declaration | undefined => {
+    const s = ts.isShorthandPropertyAssignment(id.parent) && id.parent.name === id ? checker.getShorthandAssignmentValueSymbol(id.parent) : checker.getSymbolAtLocation(id);
+    const r = real(s);
+    return r?.valueDeclaration ?? r?.declarations?.[0];
+  };
+  /** Un parámetro de `fn` (también un campo destructurado de él): su ruta, `0` o `0.useCase`. */
+  const rutaDeDecl = (d: ts.Node, fn: ts.SignatureDeclaration): string | null => {
+    const props: string[] = [];
+    let x: ts.Node = d;
+    while (ts.isBindingElement(x)) {
+      const n = x.propertyName ?? x.name;
+      if (!ts.isObjectBindingPattern(x.parent) || !(ts.isIdentifier(n) || ts.isStringLiteral(n))) return null;
+      props.unshift(n.text);
+      x = x.parent.parent;
+    }
+    return ts.isParameter(x) && x.parent === fn ? [String(fn.parameters.indexOf(x)), ...props].join(".") : null;
+  };
+  /** `useCase`, `args.useCase` o un `{ useCase }` destructurado: por qué parámetro de `fn` llega la expresión. */
+  const rutaDeParametro = (e: ts.Expression, fn: ts.SignatureDeclaration): string | null => {
+    e = sinEnvoltura(e);
+    if (ts.isPropertyAccessExpression(e)) {
+      const r = rutaDeParametro(e.expression, fn);
+      return r === null ? null : `${r}.${e.name.text}`;
+    }
+    const d = ts.isIdentifier(e) ? declDeId(e) : undefined;
+    return d ? rutaDeDecl(d, fn) : null;
+  };
+  /** El argumento que entra por una ruta de parámetro en una llamada (`0.useCase` → `{ useCase: this._x }` → `this._x`). */
+  const argDe = (n: ts.CallExpression | ts.NewExpression, ruta: string): ts.Expression | null => {
+    const [i, ...props] = ruta.split(".");
+    let e: ts.Expression | undefined = n.arguments?.[Number(i)];
+    for (const p of props) {
+      if (!e) return null;
+      e = sinEnvoltura(e);
+      if (!ts.isObjectLiteralExpression(e)) return null;
+      const prop = e.properties.find((x) => x.name && (ts.isIdentifier(x.name) || ts.isStringLiteral(x.name)) && x.name.text === p);
+      e = prop && ts.isPropertyAssignment(prop) ? prop.initializer : prop && ts.isShorthandPropertyAssignment(prop) ? prop.name : undefined;
+    }
+    return e ?? null;
+  };
+  const esConcreta = (d: ts.Node | undefined): d is ts.ClassLikeDeclaration =>
+    !!d && ts.isClassLike(d) && !!d.name && delRepo(d.getSourceFile()) && !ts.getModifiers(d)?.some((x) => x.kind === ts.SyntaxKind.AbstractKeyword);
+  /** La clase y sus bases del repo, de la más concreta a la más general (`archivo#Clase`). */
+  const cadenaDe = (c: ts.ClassLikeDeclaration): string[] => {
+    const out: string[] = [];
+    for (let k: ts.ClassLikeDeclaration | undefined = c, i = 0; k && i < 8; i++) {
+      if (k.name && delRepo(k.getSourceFile())) out.push(`${rel(k.getSourceFile())}#${k.name.text}`);
+      const ext: ts.ExpressionWithTypeArguments | undefined = k.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
+      const b: ts.Declaration | undefined = ext ? real(checker.getSymbolAtLocation(ext.expression))?.declarations?.[0] : undefined;
+      k = b && ts.isClassLike(b) ? b : undefined;
+    }
+    return out;
+  };
+  /**
+   * Las clases concretas que puede ser un valor: `new X()`, la clase misma, lo inyectado con un token ligado
+   * (`@Inject(TOKEN)`), una variable con su inicializador o el tipo declarado (`private readonly _x: RemoveUser`).
+   */
+  const clasesDe = (e0: ts.Expression, prof = 0): ts.ClassLikeDeclaration[] => {
+    const e = sinEnvoltura(e0);
+    if (prof > 3) return [];
+    if (ts.isNewExpression(e)) {
+      const d = declDe(e.expression);
+      return esConcreta(d) ? [d] : [];
+    }
+    const id = ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.name) ? e.name : ts.isIdentifier(e) ? e : null;
+    const d = id ? declDeId(id) : undefined;
+    if (esConcreta(d)) return [d];
+    if (d && (ts.isParameter(d) || ts.isPropertyDeclaration(d))) {
+      const inj = decorador(d, "Inject") ?? decorador(d, "inject");
+      const token = inj && ts.isCallExpression(inj) ? declDe(inj.arguments[0]) : undefined;
+      const ligada = token ? ligadas.get(token) : undefined;
+      if (ligada?.length) return ligada;
+    }
+    if (d && ts.isVariableDeclaration(d) && d.initializer) {
+      const r = clasesDe(d.initializer, prof + 1);
+      if (r.length) return r;
+    }
+    const td = checker.getTypeAtLocation(e).getSymbol()?.declarations?.[0];
+    return esConcreta(td) ? [td] : [];
+  };
+  /** Las candidatas de una llamada a un miembro abstracto: dos o más es un despacho dinámico. */
+  const candidatas = (d: ts.Declaration) => (ABSTRACTO(d) && contenedor(d)?.name ? destinos(d) : []);
+  /** Por qué parámetros de `fn` despacha (también los que pasa a otro ejecutor genérico). */
+  const rutasMemo = new Map<ts.Node, Set<string>>();
+  const rutasGenericas = (fn: ts.SignatureDeclaration): Set<string> => {
+    const ya = rutasMemo.get(fn);
+    if (ya) return ya;
+    const out = new Set<string>();
+    rutasMemo.set(fn, out);
+    const cuerpo = (fn as ts.FunctionLikeDeclaration).body;
+    const ver = (n: ts.Node): void => {
+      if (ts.isCallExpression(n)) {
+        const e = n.expression;
+        const d = ts.isPropertyAccessExpression(e) ? declDe(e) : undefined;
+        if (d && ts.isPropertyAccessExpression(e) && candidatas(d).length >= 2) {
+          const r = rutaDeParametro(e.expression, fn);
+          if (r !== null) out.add(r);
+        }
+        const llamado = ts.isPropertyAccessExpression(e) || ts.isIdentifier(e) ? declDe(e) : undefined;
+        const f2 = llamado ? fnDeDecl(llamado) : null;
+        if (f2 && f2 !== fn) {
+          for (const r2 of rutasGenericas(f2)) {
+            const a = argDe(n, r2);
+            const r = a ? rutaDeParametro(a, fn) : null;
+            if (r !== null) out.add(r);
+          }
+        }
+      }
+      ts.forEachChild(n, ver);
+    };
+    if (cuerpo) ver(cuerpo);
+    return out;
+  };
+  /** Lo que el llamador pasa en cada parámetro por el que despacha el ejecutor `d`. */
+  const ligaDe = (n: ts.CallExpression | ts.NewExpression, d: ts.Declaration, fnPropia: ts.SignatureDeclaration | null): Liga[] | null => {
+    const f = fnDeDecl(d);
+    const rutas = f ? [...rutasGenericas(f)].sort(cmp) : [];
+    const out: Liga[] = [];
+    for (const por of rutas) {
+      const a = argDe(n, por);
+      if (!a) continue;
+      const cs = clasesDe(a);
+      if (cs.length) out.push({ por, a: cs.map(cadenaDe) });
+      else {
+        const de = fnPropia ? rutaDeParametro(a, fnPropia) : null;
+        if (de !== null) out.push({ por, de });
+      }
+    }
+    return out.length ? out : null;
+  };
+  // Mediator / bus de comandos: `bus.execute(new CrearPedido(…))` va al manejador registrado para ese mensaje
+  // (`@CommandHandler(CrearPedido)`, `@QueryHandler`, `@EventsHandler(A, B)`), no a todas las clases con `execute`.
+  const manejadores = new Map<ts.Node, Array<{ archivo: string; simbolo: string }>>();
+  for (const sf of fuentes) {
+    const ver = (n: ts.Node): void => {
+      if (ts.isClassDeclaration(n) && n.name) {
+        for (const dec of ["CommandHandler", "QueryHandler", "EventsHandler", "EventHandler", "RequestHandler", "Handles"]) {
+          const x = decorador(n, dec);
+          if (!x || !ts.isCallExpression(x)) continue;
+          const m = n.members.map((k) => nombreMiembro(k)).find((k) => k === "execute" || k === "handle");
+          if (!m) continue;
+          for (const arg of x.arguments) {
+            const msg = declDe(arg);
+            if (msg && ts.isClassLike(msg)) manejadores.set(msg, [...(manejadores.get(msg) ?? []), { archivo: rel(sf), simbolo: `${n.name.text}.${m}` }]);
+          }
+        }
+      }
+      ts.forEachChild(n, ver);
+    };
+    ver(sf);
+  }
+
   const esFuncion = (d: ts.Declaration): boolean =>
     ts.isFunctionDeclaration(d) ||
     ts.isMethodDeclaration(d) ||
@@ -859,16 +1028,51 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
     cuerpo: ts.Node,
     desde: string,
     archivo: string,
-    out: Map<string, { desde: string; archivo: string; simbolo: string; linea: number }>,
+    out: Map<string, Invocacion>,
     sinResolver?: LlamadaSinResolver[],
   ) => {
-    const agregar = (d: ts.Declaration, n: ts.Node) => {
+    const fnPropia = fnDeCuerpo(cuerpo);
+    const agregar = (d: ts.Declaration, n: ts.Node, extra?: { despacho?: Despacho; liga?: Liga[] | null; solo?: Set<string> }) => {
       for (const t of destinos(d)) {
         if (t.archivo === archivo && t.simbolo === desde) continue;
+        if (extra?.solo && !extra.solo.has(`${t.archivo}#${t.simbolo}`)) continue;
         // Cada llamada con su línea: `quien_llama` las cita todas; el recorrido sigue un paso por destino.
         const l = linea(n), k = `${desde}\u0000${t.archivo}\u0000${t.simbolo}\u0000${l}`;
-        if (!out.has(k)) out.set(k, { desde, archivo: t.archivo, simbolo: t.simbolo, linea: l });
+        if (!out.has(k)) out.set(k, { desde, archivo: t.archivo, simbolo: t.simbolo, linea: l, ...(extra?.despacho ? { despacho: extra.despacho } : {}), ...(extra?.liga ? { liga: extra.liga } : {}) });
       }
+    };
+    /**
+     * Una llamada a un miembro abstracto con varias implementaciones: si el receptor es un parámetro, despacha por él
+     * (lo resuelve quien llama); si es una variable local, se intenta con su inicializador y si no, queda sin resolver.
+     * Devuelve `null` si no es un despacho dinámico (se agrega como siempre).
+     */
+    const despachar = (d: ts.Declaration, e: ts.PropertyAccessExpression, n: ts.Node): boolean => {
+      if (!fnPropia) return false;
+      const cands = candidatas(d);
+      if (cands.length < 2) return false;
+      let por = rutaDeParametro(e.expression, fnPropia);
+      if (por === null) {
+        const r = sinEnvoltura(e.expression);
+        const v = ts.isIdentifier(r) ? declDeId(r) : undefined;
+        if (!v || !ts.isVariableDeclaration(v) || funcionDe(v) !== fnPropia) return false;
+        const cs = v.initializer ? clasesDe(v.initializer) : [];
+        if (cs.length) {
+          // `const uc: IUseCase = new Crear()`: va a la de su inicializador.
+          const elegidas = new Set<string>();
+          for (const cad of cs.map(cadenaDe)) {
+            const t = cad.map((c) => cands.find((x) => `${x.archivo}#${x.simbolo.slice(0, x.simbolo.lastIndexOf("."))}` === c)).find(Boolean);
+            if (t) elegidas.add(`${t.archivo}#${t.simbolo}`);
+          }
+          if (elegidas.size) {
+            agregar(d, n, { solo: elegidas });
+            return true;
+          }
+        }
+        por = "?";
+      }
+      const c = contenedor(d)!;
+      agregar(d, n, { despacho: { por, abstracto: `${c.name!.text}.${nombreMiembro(d as ts.ClassElement)}`, candidatos: cands.length, llamada: e.getText().replace(/\s+/g, " ").slice(0, 80) } });
+      return true;
     };
     // `export const api = { crear, listar: traerPedidos }`: la propiedad es otro nombre de esa función.
     const seguir = (d: ts.Declaration | undefined): ts.Declaration | undefined => {
@@ -912,7 +1116,15 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
           const huerfana = !!d && delRepo(d.getSourceFile()) && (ts.isMethodSignature(d) || ts.isPropertySignature(d)) && !!c && !(implementan.get(c)?.length);
           if ((!d && receptorAny(e)) || huerfana) sinResolver.push({ desde, linea: linea(n), llamada: e.getText().replace(/\s+/g, " ").slice(0, 80) });
         }
-        if (d) agregar(d, n);
+        if (d && ts.isPropertyAccessExpression(e) && despachar(d, e, n)) {
+          // Ya agregada, por sitio de llamada.
+        } else if (d) agregar(d, n, { liga: ligaDe(n, d, fnPropia) });
+        // Un mensaje para un bus o un mediator (`bus.execute(new CrearPedido())`): va a su manejador.
+        for (const a of n.arguments ?? []) {
+          const x = sinEnvoltura(a);
+          const msg = ts.isNewExpression(x) ? declDe(x.expression) : undefined;
+          for (const t of msg ? (manejadores.get(msg) ?? []) : []) agregarDestino(t, n);
+        }
       } else if ((ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) && /^[A-Z]/.test(n.tagName.getText().split(".").pop()!)) {
         // `<Formulario />` dibuja (llama) al componente.
         const t = n.tagName;
@@ -2237,7 +2449,7 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
     const formas = (out.formas[paquete] ??= {});
 
     // Símbolos, formas de tipos, imports e invocaciones.
-    const invoca = new Map<string, { desde: string; archivo: string; simbolo: string; linea: number }>();
+    const invoca = new Map<string, Invocacion>();
     const referencias = new Map<string, Referencia>();
     const sinResolver: LlamadaSinResolver[] = [];
     const importa = new Set<string>();

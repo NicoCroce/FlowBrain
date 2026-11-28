@@ -46,7 +46,7 @@ export interface LlamadaDeclarada {
 interface ArchivoIndexado {
   ruta: string;
   simbolos: Array<{ nombre: string; linea: number; fin?: number | undefined }>;
-  invoca?: Array<{ desde: string; archivo: string; simbolo: string; linea: number; via?: string | undefined }> | undefined;
+  invoca?: Array<{ desde: string; archivo: string; simbolo: string; linea: number; via?: string | undefined; despacho?: { por: string } | undefined }> | undefined;
   sinResolver?: Array<{ desde: string; linea: number; llamada: string }> | undefined;
 }
 
@@ -115,6 +115,11 @@ export function aplicarLlamadasDeclaradas(archivos: ArchivoIndexado[], repo: str
       if (!origen || !s) return `${d.desde} is not in the index`;
       if (!destino?.simbolos.some((x) => x.nombre === a.simbolo)) return `${d.hacia} is not in the index`;
       if (d.linea < s.linea || d.linea > (s.fin ?? s.linea)) return `line ${d.linea} is not inside ${de.simbolo} (${s.linea}-${s.fin ?? s.linea})`;
+      // Un despacho dinámico sin resolver en esa línea (una variable local tipada con una interfaz): la declarada dice
+      // a cuál va, y las candidatas se van.
+      if ((origen.invoca ?? []).some((x) => x.desde === de.simbolo && x.linea === d.linea && x.despacho?.por === "?")) {
+        origen.invoca = origen.invoca!.filter((x) => !(x.desde === de.simbolo && x.linea === d.linea && x.despacho?.por === "?"));
+      }
       if (!(origen.invoca ?? []).some((x) => x.desde === de.simbolo && x.archivo === a.ruta && x.simbolo === a.simbolo)) {
         (origen.invoca ??= []).push({ desde: de.simbolo, archivo: a.ruta, simbolo: a.simbolo, linea: d.linea });
         origen.invoca.sort((x, y) => x.linea - y.linea || (x.simbolo < y.simbolo ? -1 : 1));

@@ -240,7 +240,7 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
     "trazabilidad",
     {
       description:
-        "Full end-to-end traceability of any node (feature, screen, component, file, endpoint, service, table, queue): the chain that passes through it in both directions, following only flow relations. Upwards, who reaches it (feature → screen → hook → method); downwards, where it goes (endpoint → method that serves it → methods it calls → table, queue or external). No lateral neighbors. Every step with repo:path#Ln; `huecos` lists known gaps (endpoint without a serving method, truncated walk, unresolved call) and `truncado` what was left out by the cap.",
+        "Full end-to-end traceability of any node (feature, screen, component, file, endpoint, service, table, queue): the chain that passes through it in both directions, following only flow relations. Upwards, who reaches it (feature → screen → hook → method); downwards, where it goes (endpoint → method that serves it → methods it calls → table, queue or external). No lateral neighbors. A method shared by several flows (a generic executor, an adapter) only continues along the flows that pass through the path being followed, not those of other endpoints. Every step with repo:path#Ln; `huecos` lists known gaps (endpoint without a serving method, truncated walk, unresolved call) and `truncado` what was left out by the cap.",
       inputSchema: {
         nodo: z.string().min(1).describe("node id, name or alias"),
         tope: z.number().int().min(1).max(2000).optional().describe("max nodes in the chain (default 150); the closest ones are kept"),
@@ -264,7 +264,7 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
     "recorrido",
     {
       description:
-        "What the code executes from an endpoint, a method, a front-end hook/function or a screen (`pantalla /path`): steps in call order (front → endpoint → controller → service → repository) with repo:path#Ln and what each step touches (lee_de/escribe_en table, llama_a endpoint). `via` marks hops over HTTP, events or queues; `repite`, a method already walked; `aviso`, a known gap.",
+        "What the code executes from an endpoint, a method, a front-end hook/function or a screen (`pantalla /path`): steps in call order (front → endpoint → controller → service → repository) with repo:path#Ln and what each step touches (lee_de/escribe_en table, llama_a endpoint). `via` marks hops over HTTP, events or queues; `repite`, a method already walked; `aviso`, a known gap. A generic executor (a call through an interface parameter with several implementations: use-case executor, handler, bus, strategy) goes only to the implementation each caller passes; `aviso: unresolved dynamic dispatch` lists the candidates when it cannot tell (open the caller, do not assume all of them).",
       inputSchema: { desde: z.string().min(1).describe("endpoint (\"METHOD /path\", /path or id) or symbol (Class.method, function, path#Class.method) or screen (\"pantalla /login\")"), ...presupuesto, ...deCerebro },
     },
     async (a) => correr("recorrido", a, (ctx, args) => recorrido(ctx, args)),

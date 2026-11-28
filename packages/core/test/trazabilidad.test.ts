@@ -175,4 +175,49 @@ describe("trazabilidad de un nodo", () => {
     expect(r.aristas).toContainEqual({ desde: "svc-a:GET:/x", verbo: "lee_de", hasta: "tabla-x", ev: "repo-a:x.ts#L7" });
     expect(() => trazabilidadDe(ctx, { nodo: "nada" })).toThrow(ConsultaError);
   });
+  it("un ejecutor compartido por dos endpoints no abre el recorrido del otro (cada arista recuerda a su dueño)", () => {
+    // `ejecutar` es un ejecutor genérico: cada endpoint lo pasa por su caso de uso. Los pasos de los dos recorridos
+    // comparten el nodo `m:…#ejecutar`, pero bajando desde un endpoint solo se siguen las aristas de su recorrido.
+    const ev = (a: string, l: number) => `repo-api:src/${a}#L${l}`;
+    const recorrido = (endpoint: string, ctrl: string, caso: string, repo: string, tabla: string) => ({
+      endpoint,
+      pasos: [
+        paso(ctrl, ev("pedidos.controller.ts", 3), 0),
+        paso("ejecutar", ev("ejecutor.ts", 1), 1),
+        paso("ErrorAdapter.adaptar", ev("errores.ts", 2), 2),
+        paso(`${caso}.execute`, ev(`${caso}.ts`, 4), 2),
+        paso(repo, ev("pedidos.repo.ts", 9), 3, [{ verbo: "escribe_en", hasta: tabla, endpoint: null }]),
+      ],
+    });
+    const red = redDeFlujo({
+      nodos: [
+        { id: "svc-api", tipo: "svc" },
+        { id: "svc-api:POST:/pedidos", tipo: "endpoint" },
+        { id: "svc-api:DELETE:/sesion", tipo: "endpoint" },
+        { id: "tabla-pedidos", tipo: "tabla" },
+        { id: "tabla-sesiones", tipo: "tabla" },
+      ],
+      aristas: [],
+      fichas: [
+        {
+          id: "feat-api",
+          recorridos: [
+            recorrido("svc-api:POST:/pedidos", "PedidosController.crear", "CrearPedido", "PedidosRepo.insertar", "tabla-pedidos"),
+            recorrido("svc-api:DELETE:/sesion", "SesionController.cerrar", "CerrarSesion", "SesionRepo.borrar", "tabla-sesiones"),
+          ],
+        },
+      ],
+    });
+    const ejecutor = "m:repo-api:src/ejecutor.ts#ejecutar";
+    const post = trazabilidad(red, "svc-api:POST:/pedidos")!;
+    expect(ids(post)).toEqual(expect.arrayContaining([ejecutor, "m:repo-api:src/CrearPedido.ts#CrearPedido.execute", "m:repo-api:src/errores.ts#ErrorAdapter.adaptar", "tabla-pedidos"]));
+    expect(ids(post)).not.toContain("m:repo-api:src/CerrarSesion.ts#CerrarSesion.execute");
+    expect(ids(post)).not.toContain("tabla-sesiones");
+    // Desde la tabla, sube solo por el endpoint que la escribe, aunque el ejecutor lo llamen los dos.
+    const tabla = trazabilidad(red, "tabla-sesiones")!;
+    expect(ids(tabla)).toContain("svc-api:DELETE:/sesion");
+    expect(ids(tabla)).not.toContain("svc-api:POST:/pedidos");
+    // Desde el ejecutor mismo, los dos caminos son suyos.
+    expect(ids(trazabilidad(red, ejecutor)!)).toEqual(expect.arrayContaining(["tabla-pedidos", "tabla-sesiones", "svc-api:POST:/pedidos", "svc-api:DELETE:/sesion"]));
+  });
 });

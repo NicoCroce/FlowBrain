@@ -27,6 +27,42 @@ export interface Invocacion {
   linea: number;
   /** Llamada indirecta: por un evento o una cola con esta clave (`emit("x")` → `@OnEvent("x")`, `enqueue(JOB)` → `register(JOB, …)`). */
   via?: string;
+  /**
+   * Despacho dinámico: la llamada se hace sobre un parámetro o una variable tipada con una interfaz, una clase abstracta
+   * o un genérico con varias implementaciones (`useCase.execute()`, `handler.handle()`). Hay una invocación por
+   * candidata, todas con el mismo `despacho`; a cuál va depende de quién llama, y eso lo dice `liga` en el llamador.
+   */
+  despacho?: Despacho;
+  /** En la llamada a un ejecutor genérico: qué se pasa en cada parámetro por el que despacha. */
+  liga?: Liga[];
+}
+
+/** Ver `Invocacion.despacho`. */
+export interface Despacho {
+  /**
+   * Por dónde llega el receptor: el índice del parámetro y, si viene adentro de un objeto, la propiedad (`0`,
+   * `0.useCase`). `?` si es una variable local que no se sabe resolver: nunca se liga, queda como aviso.
+   */
+  por: string;
+  /** El miembro abstracto que se llama (`IUseCase.execute`). */
+  abstracto: string;
+  /** Cuántas implementaciones tiene en total. */
+  candidatos: number;
+  /** El texto de la llamada, corto (`useCase.execute`). */
+  llamada: string;
+}
+
+/** Ver `Invocacion.liga`. */
+export interface Liga {
+  /** El parámetro del ejecutor (`0.useCase`), como en `Despacho.por`. */
+  por: string;
+  /**
+   * Las clases concretas que se pasan, cada una con sus bases del repo (`archivo#Clase`, de la clase a la más general):
+   * la candidata que se sigue es la primera de la cadena que implementa el miembro.
+   */
+  a?: string[][];
+  /** Lo que se pasa es a su vez un parámetro del llamador (`0.useCase`): se resuelve con lo que le pasaron a él. */
+  de?: string;
 }
 
 /**

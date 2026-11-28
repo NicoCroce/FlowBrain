@@ -135,11 +135,26 @@ export function capaDe(ruta: string): Capa {
   return "otros";
 }
 
+/**
+ * Una invocación de `_build/files`. `despacho` y `liga` (ver `Invocacion` en los parsers): una llamada sobre un
+ * parámetro tipado con una interfaz con varias implementaciones se resuelve por sitio de llamada, con lo que pasa el
+ * llamador; el recorrido no abre todas las candidatas.
+ */
+export interface InvocacionEstructura {
+  desde: string;
+  archivo: string;
+  simbolo: string;
+  linea: number;
+  via?: string | undefined;
+  despacho?: { por: string; abstracto: string; candidatos: number; llamada: string } | undefined;
+  liga?: Array<{ por: string; a?: string[][] | undefined; de?: string | undefined }> | undefined;
+}
+
 /** Lo que guarda `_build/files/*.json` de cada archivo, por `repo:ruta`. */
 export interface EstructuraArchivo {
   simbolos: Array<{ nombre: string; tipo: string; linea: number; fin?: number | undefined }>;
   importa: string[];
-  invoca: Array<{ desde: string; archivo: string; simbolo: string; linea: number; via?: string | undefined }>;
+  invoca: InvocacionEstructura[];
   /** Tipos, interfaces, enums, clases y constantes del repo que nombra cada símbolo (de `_build/files`). */
   referencias?: Array<{ desde: string; archivo: string; simbolo: string; linea: number }> | undefined;
   /** Llamadas que el parser no pudo atribuir (tipo `any`, interfaz sin implementación conocida). */
@@ -330,7 +345,7 @@ export function podar(pasos: Paso[]): Paso[] {
       }
     }
   });
-  const visible = (p: Paso) => p.nivel === 0 || p.simbolo.includes(".") || p.toca.length > 0 || camino.has(p);
+  const visible = (p: Paso) => p.nivel === 0 || p.simbolo.includes(".") || p.toca.length > 0 || !!p.aviso || camino.has(p);
   const out: Paso[] = [];
   const pila: Array<{ nivel: number; visible: Paso | null }> = [];
   for (const p of pasos) {
@@ -349,7 +364,7 @@ export function soloCamino(pasos: Paso[]): Paso[] {
   const quedan = new Set<number>();
   pasos.forEach((p, i) => {
     if (p.nivel === 0) quedan.add(i);
-    if (!p.toca.length) return;
+    if (!p.toca.length && !p.aviso) return;
     quedan.add(i);
     let nivel = p.nivel;
     for (let j = i - 1; j >= 0 && nivel > 0; j--) if (pasos[j]!.nivel < nivel) { quedan.add(j); nivel = pasos[j]!.nivel; }
@@ -387,7 +402,7 @@ export const AVISO_SIN_TABLA = "could not detect which table it accesses (possib
 /** Marca los pasos de repositorio que no tocan ninguna tabla, ni ellos ni lo que llaman: el silencio no es "no toca nada". */
 function marcarHuecos(pasos: Paso[]): Paso[] {
   return pasos.map((p, i) => {
-    if (p.toca.length || p.repite === "ciclo" || !PARECE_REPOSITORIO.test(p.evidencia)) return p;
+    if (p.aviso || p.toca.length || p.repite === "ciclo" || !PARECE_REPOSITORIO.test(p.evidencia)) return p;
     for (let j = i + 1; j < pasos.length && pasos[j]!.nivel > p.nivel; j++) if (pasos[j]!.toca.length) return p;
     return { ...p, aviso: AVISO_SIN_TABLA };
   });
@@ -397,6 +412,89 @@ function marcarHuecos(pasos: Paso[]): Paso[] {
 const VERBOS_TOQUE = new Set(["lee_de", "escribe_en", "llama_a", "publica_en", "consume_de"]);
 const mismoToque = (a: Toque, b: Toque) => a.verbo === b.verbo && a.hasta === b.hasta && a.endpoint === b.endpoint;
 const ordenToque = (a: Toque, b: Toque) => cmpTuple([a.verbo, a.hasta, a.endpoint ?? ""], [b.verbo, b.hasta, b.endpoint ?? ""]);
+
+/** Aviso de un paso de despacho dinámico sin resolver (un ejecutor genérico recorrido sin saber quién lo llama). */
+export const AVISO_DESPACHO = "unresolved dynamic dispatch";
+
+/** Un despacho dinámico que el índice no pudo resolver: dónde está la llamada y por qué. */
+export interface DespachoSinResolver {
+  /** `repo:ruta` del archivo donde está la llamada (el ejecutor, o quien lo llama sin ligarlo). */
+  archivo: string;
+  desde: string;
+  linea: number;
+  /** `variable`: el receptor es una variable que no se sabe resolver. `sin_liga`: se llama a un ejecutor genérico sin
+   * que se sepa qué se le pasa en el parámetro por el que despacha (`llamada` es el ejecutor). */
+  motivo: "variable" | "sin_liga";
+  llamada: string;
+  candidatos: number;
+}
+
+/**
+ * Los despachos dinámicos sin resolver de un índice: llamadas sobre una variable tipada con una interfaz con varias
+ * implementaciones, y llamadas a un ejecutor genérico que no dicen qué le pasan. En los dos casos el recorrido deja un
+ * aviso en vez de abrir todas las candidatas; se completan con un extractor (`despacho`/`liga`) o en `calls.yaml`.
+ */
+export function despachosSinResolver(estructura: Map<string, EstructuraArchivo>): DespachoSinResolver[] {
+  const out: DespachoSinResolver[] = [];
+  // Ejecutores: `repo:ruta#símbolo` → parámetros por los que despacha, con la llamada y cuántas candidatas tiene.
+  const ejecutores = new Map<string, Map<string, { llamada: string; candidatos: number }>>();
+  for (const [k, e] of estructura) {
+    const vistos = new Set<string>();
+    for (const i of e.invoca) {
+      if (!i.despacho || vistos.has(`${i.desde}\u0000${i.linea}\u0000${i.despacho.por}`)) continue;
+      vistos.add(`${i.desde}\u0000${i.linea}\u0000${i.despacho.por}`);
+      if (i.despacho.por === "?") out.push({ archivo: k, desde: i.desde, linea: i.linea, motivo: "variable", llamada: i.despacho.llamada, candidatos: i.despacho.candidatos });
+      else {
+        const x = ejecutores.get(`${k}#${i.desde}`) ?? ejecutores.set(`${k}#${i.desde}`, new Map()).get(`${k}#${i.desde}`)!;
+        x.set(i.despacho.por, { llamada: i.despacho.llamada, candidatos: i.despacho.candidatos });
+      }
+    }
+  }
+  // Un ejecutor que pasa su parámetro a otro (`liga.de`) también despacha por él.
+  for (const [k, e] of estructura) {
+    const repo = k.slice(0, k.indexOf(":"));
+    for (const i of e.invoca) {
+      const destino = ejecutores.get(`${repo}:${i.archivo}#${i.simbolo}`);
+      if (!destino) continue;
+      for (const l of i.liga ?? []) {
+        if (l.de === undefined || !destino.has(l.por)) continue;
+        const x = ejecutores.get(`${k}#${i.desde}`) ?? ejecutores.set(`${k}#${i.desde}`, new Map()).get(`${k}#${i.desde}`)!;
+        if (!x.has(l.de)) x.set(l.de, destino.get(l.por)!);
+      }
+    }
+  }
+  for (const [k, e] of estructura) {
+    const repo = k.slice(0, k.indexOf(":"));
+    for (const i of e.invoca) {
+      const destino = ejecutores.get(`${repo}:${i.archivo}#${i.simbolo}`);
+      if (!destino || i.despacho) continue;
+      for (const [por, d] of destino) {
+        const l = i.liga?.find((x) => x.por === por);
+        // Lo que le pasan es un parámetro del llamador: lo resuelve quien lo llama a él (se cuenta allá).
+        if (l?.a?.length || (l?.de !== undefined && ejecutores.get(`${k}#${i.desde}`)?.has(l.de))) continue;
+        out.push({ archivo: k, desde: i.desde, linea: i.linea, motivo: "sin_liga", llamada: `${i.simbolo} → ${d.llamada}`, candidatos: d.candidatos });
+      }
+    }
+  }
+  return out.sort((a, b) => cmp(a.archivo, b.archivo) || a.linea - b.linea || cmp(a.llamada, b.llamada));
+}
+
+/** Lo que se pasó en cada parámetro por el que despacha un ejecutor genérico: cadenas de clases (`archivo#Clase`). */
+type Ligas = Map<string, string[][]>;
+const firmaLigas = (l: Ligas) => [...l].sort((a, b) => cmp(a[0], b[0])).map(([k, v]) => `${k}=${v.map((c) => c[0]).join("+")}`).join(";");
+/** Las ligaduras con las que se entra a la llamada `i`: las clases que pasa, o lo que le pasaron al llamador en ese parámetro. */
+function hijasLigas(i: InvocacionEstructura, ligas: Ligas | undefined): Ligas | undefined {
+  if (!i.liga?.length) return undefined;
+  const out: Ligas = new Map();
+  for (const l of i.liga) {
+    if (l.a?.length) out.set(l.por, l.a);
+    else if (l.de !== undefined) {
+      const v = ligas?.get(l.de);
+      if (v) out.set(l.por, v);
+    }
+  }
+  return out.size ? out : undefined;
+}
 
 export interface Recorredor {
   /** Método o función que atiende un endpoint (por la evidencia del endpoint). */
@@ -439,8 +537,9 @@ export function crearRecorredor(
     // Lo que tocó cada método visitado, sumando lo que llama; `null` mientras se está recorriendo (recursión).
     const resumen = new Map<string, Toque[] | null>();
     let visibles = 0;
-    const visitar = (archivo: string, simbolo: string, nivel: number, desde: string | null, via?: string) => {
-      const k = `${archivo}#${simbolo}`;
+    const visitar = (archivo: string, simbolo: string, nivel: number, desde: string | null, via?: string, ligas?: Ligas) => {
+      // Un ejecutor genérico es otro según lo que le pasan: su resumen va por ligadura.
+      const k = `${archivo}#${simbolo}${ligas?.size ? `|${firmaLigas(ligas)}` : ""}`;
       // Solo cuentan los pasos que se ven; las funciones sueltas que no tocan nada se podan después.
       if (visibles >= limites.pasos || pasos.length >= limites.pasos * 5 || nivel > limites.nivel) {
         truncado = true;
@@ -471,12 +570,42 @@ export function crearRecorredor(
       if (nivel === 0 || simbolo.includes(".") || toca.length) visibles++;
       const repo = archivo.slice(0, archivo.indexOf(":"));
       const hijos = new Set<string>();
+      const sinLigar = new Map<string, InvocacionEstructura[]>();
       for (const i of est?.invoca ?? []) {
         if (i.desde !== simbolo) continue;
-        const h = `${i.archivo}#${i.simbolo}\u0000${i.via ?? ""}`;
+        if (i.despacho) {
+          // Despacho dinámico: solo la candidata que le pasó quien llama; si no se sabe, un paso con aviso.
+          const a = i.despacho.por === "?" ? undefined : ligas?.get(i.despacho.por);
+          if (!a) {
+            const g = `${i.linea}\u0000${i.despacho.por}\u0000${i.despacho.abstracto}`;
+            sinLigar.set(g, [...(sinLigar.get(g) ?? []), i]);
+            continue;
+          }
+          const clase = `${i.archivo}#${i.simbolo.slice(0, i.simbolo.lastIndexOf("."))}`;
+          const todas = (est?.invoca ?? []).filter((x) => x.desde === simbolo && x.linea === i.linea && x.despacho?.por === i.despacho!.por);
+          // La candidata de cada clase pasada es la primera de su cadena (ella o una base) que implementa el miembro.
+          const elegida = a.some((cad) => cad.find((c) => todas.some((x) => `${x.archivo}#${x.simbolo.slice(0, x.simbolo.lastIndexOf("."))}` === c)) === clase);
+          if (!elegida) continue;
+        }
+        const hl = hijasLigas(i, ligas);
+        const h = `${i.archivo}#${i.simbolo}\u0000${i.via ?? ""}\u0000${hl ? firmaLigas(hl) : ""}`;
         if (hijos.has(h)) continue;
         hijos.add(h);
-        visitar(`${repo}:${i.archivo}`, i.simbolo, nivel + 1, simbolo, i.via);
+        visitar(`${repo}:${i.archivo}`, i.simbolo, nivel + 1, simbolo, i.via, hl);
+      }
+      for (const grupo of sinLigar.values()) {
+        const d = grupo[0]!.despacho!;
+        const nombres = [...new Set(grupo.map((x) => x.simbolo))].sort(cmp);
+        const lista = nombres.slice(0, 6).join(", ") + (nombres.length > 6 ? ", …" : "");
+        pasos.push({
+          simbolo: d.abstracto,
+          evidencia: `${archivo}#L${grupo[0]!.linea}`,
+          capa: base.capa,
+          nivel: nivel + 1,
+          desde: simbolo,
+          toca: [],
+          aviso: `${AVISO_DESPACHO}: \`${d.llamada}\` can go to ${d.candidatos} implementations (${lista}); which one depends on the caller`,
+        });
       }
       if (limites.cruzarHttp) {
         for (const t of toca) {

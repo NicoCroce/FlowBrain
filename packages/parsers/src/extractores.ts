@@ -4,7 +4,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { cmp } from "@flowbrain/core";
-import { paqueteDe, type CamposLlamada, type Extraccion, type Forma, type RepoFuente } from "./tipos.js";
+import { paqueteDe, type CamposLlamada, type Despacho, type Extraccion, type Forma, type Liga, type RepoFuente } from "./tipos.js";
 
 /**
  * Extractores del proyecto: programas chicos, escritos para un repo en particular (por una persona o por un modelo que
@@ -19,7 +19,9 @@ import { paqueteDe, type CamposLlamada, type Extraccion, type Forma, type RepoFu
  * ```json
  * {
  *   "simbolos":     [{ "archivo": "src/Pedidos.go", "nombre": "PedidosHandler.Crear", "tipo": "metodo", "linea": 20, "fin": 41 }],
- *   "invocaciones": [{ "desde": { "archivo": "…", "simbolo": "…" }, "hacia": { "archivo": "…", "simbolo": "…" }, "linea": 27 }],
+ *   "invocaciones": [{ "desde": { "archivo": "…", "simbolo": "…" }, "hacia": { "archivo": "…", "simbolo": "…" }, "linea": 27 },
+ *                    { "desde": { "archivo": "src/bus.go", "simbolo": "Ejecutar" }, "hacia": { "archivo": "src/crear.go", "simbolo": "Crear.Handle" }, "linea": 9, "despacho": { "por": "0" } },
+ *                    { "desde": { "archivo": "src/svc.go", "simbolo": "Svc.Crear" }, "hacia": { "archivo": "src/bus.go", "simbolo": "Ejecutar" }, "linea": 14, "liga": [{ "por": "0", "a": ["src/crear.go#Crear"] }] }],
  *   "referencias":  [{ "desde": { "archivo": "src/Pedidos.go", "simbolo": "PedidosHandler.Crear" }, "hacia": { "archivo": "src/tipos.go", "simbolo": "EstadoPedido" }, "linea": 30 }],
  *   "endpoints":    [{ "metodo": "POST", "ruta": "/pedidos", "archivo": "src/rutas.go", "linea": 12, "handler": { "archivo": "src/Pedidos.go", "simbolo": "PedidosHandler.Crear" } }],
  *   "llamadas":     [{ "archivo": "src/api.ts", "linea": 30, "metodo": "GET", "ruta": "/pedidos/{id}", "base": "API_URL" }, { "archivo": "…", "linea": 9, "metodo": "POST", "ruta": "/v1/charges", "host": "api.stripe.com", "envia": { "monto": "number", "nota?": "string" }, "espera": { "id": "string" } }],
@@ -40,6 +42,15 @@ import { paqueteDe, type CamposLlamada, type Extraccion, type Forma, type RepoFu
  * `esquema` reemplaza las columnas que un parser haya leído para esa tabla (un ORM que FlowBrain no conoce, una convención
  * de nombres propia), y `quitar` borra lo que el parser inventó (una llamada, una pantalla, una navegación, un endpoint, un
  * acceso a una tabla o un evento).
+ *
+ * Ejecutores genéricos (despacho dinámico): una llamada sobre un parámetro tipado con una interfaz, una clase abstracta o
+ * un callable con varias implementaciones (`useCase.execute()`, `handler.Handle()`, `mediator.Send()`, `strategy.apply()`)
+ * no va a todas: va a la que le pasa cada llamador. El extractor lo dice con `despacho` en las invocaciones del ejecutor
+ * a cada candidata (`por`: el índice del parámetro, `0`, o un campo de él, `0.useCase`; `?` si no se puede saber) y con
+ * `liga` en cada llamada al ejecutor (`a`: las clases que pasa, `archivo#Clase`, o una cadena con sus bases; `de`: lo que
+ * le pasaron a él en ese parámetro). El recorrido sigue solo la candidata ligada; sin ligadura, deja un aviso. Una
+ * invocación del parser que abre un despacho a todas se corrige con su `despacho` o se borra con `quitar`
+ * (`{ "tipo": "invocacion", "archivo": "…", "desde": "Ejecutor", "hacia": "Otra.execute", "linea": 9 }`).
  *
  * `referencias` son los tipos, interfaces, enums, clases o constantes que nombra un símbolo (en su firma o su cuerpo),
  * sin llamarlos: con eso `riesgo` sigue un cambio en un tipo o una constante hasta quienes lo usan.
@@ -106,6 +117,32 @@ const esTexto = (v: unknown): v is string => typeof v === "string" && v.trim() !
 const esLinea = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0;
 const lista = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []);
 const VERBOS: Record<string, "lee_de" | "escribe_en"> = { lee: "lee_de", lee_de: "lee_de", read: "lee_de", escribe: "escribe_en", escribe_en: "escribe_en", write: "escribe_en" };
+
+const RUTA_PARAM = /^(\?|\d+(\.[A-Za-z_$][\w$]*)*)$/;
+/** `despacho` de una invocación de un extractor: `undefined` si no vino, `false` si vino mal. */
+function despachoDe(v: unknown, hacia: string): Despacho | undefined | false {
+  if (v === undefined) return undefined;
+  const d = v as Record<string, unknown> | null;
+  if (!d || typeof d !== "object" || !esTexto(d["por"]) || !RUTA_PARAM.test(d["por"])) return false;
+  const miembro = hacia.slice(hacia.lastIndexOf(".") + 1);
+  return { por: d["por"], abstracto: esTexto(d["abstracto"]) ? d["abstracto"] : miembro, candidatos: 0, llamada: esTexto(d["llamada"]) ? d["llamada"].slice(0, 80) : `${d["por"]}.${miembro}` };
+}
+/** `liga` de una invocación de un extractor: clases como `archivo#Clase` (o su cadena de bases), o el parámetro del llamador. */
+function ligaDe(v: unknown): Liga[] | undefined | false {
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v)) return false;
+  const out: Liga[] = [];
+  for (const l of v as Array<Record<string, unknown>>) {
+    if (!l || typeof l !== "object" || !esTexto(l["por"]) || !RUTA_PARAM.test(l["por"]) || l["por"] === "?") return false;
+    if (Array.isArray(l["a"])) {
+      const a = (l["a"] as unknown[]).map((c) => (typeof c === "string" ? [c] : Array.isArray(c) ? c : null));
+      if (!a.length || a.some((c) => !c || !c.length || c.some((k) => !esTexto(k) || !k.includes("#")))) return false;
+      out.push({ por: l["por"], a: a as string[][] });
+    } else if (esTexto(l["de"]) && RUTA_PARAM.test(l["de"]) && l["de"] !== "?") out.push({ por: l["por"], de: l["de"] });
+    else return false;
+  }
+  return out.length ? out : undefined;
+}
 
 /** Corre los extractores de `repoId` y suma a `x` lo que se pudo comprobar. Devuelve el informe de cada uno. */
 export async function correrExtractores(raizBrain: string, repoId: string, repo: RepoFuente, x: Extraccion): Promise<InformeExtractor[]> {
@@ -177,12 +214,28 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
         rechazar("invocaciones", d, m);
         continue;
       }
-      const arc = archivoDe(de!["archivo"] as string);
-      if (!(arc.invoca ?? []).some((i) => i.desde === de!["simbolo"] && i.archivo === a!["archivo"] && i.simbolo === a!["simbolo"])) {
-        (arc.invoca ??= []).push({ desde: de!["simbolo"] as string, archivo: a!["archivo"] as string, simbolo: a!["simbolo"] as string, linea: d["linea"] as number });
+      const desp = despachoDe(d["despacho"], a!["simbolo"] as string), liga = ligaDe(d["liga"]);
+      if (desp === false || liga === false) {
+        rechazar("invocaciones", d, desp === false ? "`despacho` tiene que ser { por: \"0\" | \"0.campo\" | \"?\", llamada?, abstracto? }" : "`liga` tiene que ser [{ por, a: [\"archivo#Clase\" | [\"archivo#Clase\", \"archivo#Base\"]] } | { por, de }]");
+        continue;
       }
+      const arc = archivoDe(de!["archivo"] as string);
+      const ya = (arc.invoca ?? []).find((i) => i.desde === de!["simbolo"] && i.archivo === a!["archivo"] && i.simbolo === a!["simbolo"] && (!desp || i.linea === d["linea"]));
+      // Lo que dice el extractor del despacho o de la ligadura corrige lo que leyó el parser en esa llamada.
+      if (ya) {
+        if (liga) ya.liga = liga;
+        if (desp) ya.despacho = desp;
+      } else (arc.invoca ??= []).push({ desde: de!["simbolo"] as string, archivo: a!["archivo"] as string, simbolo: a!["simbolo"] as string, linea: d["linea"] as number, ...(desp ? { despacho: desp } : {}), ...(liga ? { liga } : {}) });
       if (arc.sinResolver) arc.sinResolver = arc.sinResolver.filter((r) => !(r.desde === de!["simbolo"] && r.linea === d["linea"]));
       inf.aceptados.invocaciones++;
+    }
+    // `candidatos` de un despacho: cuántas invocaciones comparten esa llamada (mismo llamador, línea y parámetro).
+    for (const arc of x.archivos) {
+      for (const i of arc.invoca ?? []) {
+        if (!i.despacho) continue;
+        const n = arc.invoca!.filter((j) => j.desde === i.desde && j.linea === i.linea && j.despacho?.por === i.despacho!.por).length;
+        i.despacho.candidatos = Math.max(i.despacho.candidatos, n);
+      }
     }
     for (const d of lista(salida["referencias"])) {
       const de = d["desde"] as Record<string, unknown> | undefined, a = d["hacia"] as Record<string, unknown> | undefined;
@@ -364,7 +417,7 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
       const coincide = (y: { archivo: string; linea: number; ruta?: string | null }) =>
         (d["archivo"] === undefined || y.archivo === d["archivo"]) && (d["linea"] === undefined || y.linea === d["linea"]) && (d["ruta"] === undefined || y.ruta === d["ruta"]);
       const metodo = (v: string) => d["metodo"] === undefined || v === String(d["metodo"]).toUpperCase();
-      const QUITABLES = ["llamada", "pantalla", "navegacion", "endpoint", "acceso", "evento"];
+      const QUITABLES = ["llamada", "pantalla", "navegacion", "endpoint", "acceso", "evento", "invocacion"];
       const m = !QUITABLES.includes(String(tipo))
         ? `\`tipo\` tiene que ser ${QUITABLES.map((q) => `\`${q}\``).join(", ")}`
         : d["archivo"] === undefined && d["ruta"] === undefined && d["tabla"] === undefined && d["nombre"] === undefined
@@ -376,7 +429,8 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
         rechazar("quitar", d, m);
         continue;
       }
-      const total = () => x.llamadas.length + x.pantallas.length + x.navegaciones.length + x.endpoints.length + x.tablas.length + (x.eventos?.length ?? 0);
+      const invocaciones = () => x.archivos.reduce((n, a) => n + (a.invoca?.length ?? 0), 0);
+      const total = () => x.llamadas.length + x.pantallas.length + x.navegaciones.length + x.endpoints.length + x.tablas.length + (x.eventos?.length ?? 0) + invocaciones();
       const antes = total();
       if (tipo === "llamada") x.llamadas = x.llamadas.filter((y) => !(delParser.llamadas.has(y) && coincide({ archivo: y.archivo, linea: y.linea, ruta: y.url.ruta }) && metodo(y.metodo)));
       if (tipo === "pantalla") x.pantallas = x.pantallas.filter((y) => !(delParser.pantallas.has(y) && coincide(y)));
@@ -384,6 +438,15 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
       if (tipo === "endpoint") x.endpoints = x.endpoints.filter((y) => !(delParser.endpoints.has(y) && coincide(y) && metodo(y.metodo)));
       if (tipo === "acceso")
         x.tablas = x.tablas.filter((y) => !(delParser.tablas.has(y) && coincide(y) && (d["tabla"] === undefined || y.modelo === d["tabla"] || x.modelos.some((mo) => mo.nombre === y.modelo && mo.tabla === d["tabla"]))));
+      // Una invocación que el parser resolvió mal (un despacho dinámico abierto a todas las implementaciones):
+      // `archivo` es el del llamador, con `desde` (su símbolo), `hacia` (`Clase.metodo`) y `linea` opcionales.
+      if (tipo === "invocacion") {
+        const arc = x.archivos.find((f) => f.ruta === d["archivo"]);
+        if (arc?.invoca)
+          arc.invoca = arc.invoca.filter(
+            (i) => !((d["linea"] === undefined || i.linea === d["linea"]) && (d["desde"] === undefined || i.desde === d["desde"]) && (d["hacia"] === undefined || i.simbolo === d["hacia"])),
+          );
+      }
       if (tipo === "evento" && x.eventos) x.eventos = x.eventos.filter((y) => !(delParser.eventos.has(y) && coincide(y) && (d["nombre"] === undefined || y.nombre === d["nombre"])));
       if (total() === antes) rechazar("quitar", d, "no coincide con nada que haya leído un parser");
       else inf.aceptados.quitar++;

@@ -1,5 +1,11 @@
 # Cambios
 
+## Sin publicar
+
+- Los ejecutores genéricos ya no abren caminos falsos. Una llamada sobre un parámetro tipado con una interfaz que implementan varias clases (`executeUseCase({ useCase })` → `useCase.execute()`, un `handler.handle()`, una estrategia, un bus de comandos) iba a todas las implementaciones, y cada endpoint que usaba el ejecutor aparecía leyendo y escribiendo las tablas de todos los demás. Ahora se resuelve por sitio de llamada: cada endpoint baja solo por el caso de uso que le pasa su servicio (un campo inyectado con su clase, `new X()`, encadenado si pasa por otro ejecutor); un `bus.execute(new X())` va al manejador registrado para `X`. Lo que no se puede saber queda como un paso con aviso y los candidatos, en vez de abrirlos todos. TypeScript y PHP lo hace el parser; Java, C#, Python, Go y el resto, un extractor del proyecto con `despacho` y `liga`.
+- «Mostrar trazabilidad completa» y «Trazar desde acá» siguen solo los recorridos que pasan por el camino trazado: un método compartido por varios endpoints ya no muestra lo que hacen los otros.
+- Cobertura y Fidelidad cuentan los despachos dinámicos sin resolver como huecos, con una tarea para el agente. Las guías del estudio, del análisis y de las especificaciones enseñan a detectarlos en cualquier tecnología y a completarlos con un extractor.
+
 ## 0.5.0 · 2026-11-28
 
 - Un solo botón **Agente** en la barra, como un carrito: un número (lo que hay por pedir más lo que hay por revisar) y un panel con tres etapas, «Por pedir», «Trabajando» y «A revisar». Reemplaza a la bandeja «Pedido (N)», al aviso «N borradores nuevos para revisar» y a la pestaña Borradores, que sigue como pantalla de detalle («Abrir la revisión completa»). Al mandar un lote el panel pasa solo a «Trabajando», y al terminar con algo nuevo, a «A revisar», donde se ven los cambios, se acepta, se descarta o se pide corrección sin salir de la pantalla en la que estás.

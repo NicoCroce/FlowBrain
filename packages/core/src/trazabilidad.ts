@@ -37,17 +37,35 @@ export const RED_FLUJO_JS = String.raw`function redDeFlujo(d) {
   var tipo = {}, cer = {}, nombre = {}, archivoDe = {};
   d.nodos.forEach(function (n) { tipo[n.id] = n.tipo; cer[n.id] = n.c === undefined ? null : n.c; nombre[n.id] = n.nombre || n.id; if (n.archivo) archivoDe[n.id] = n.archivo; });
   var sale = {}, entra = {}, metodo = {}, porArchivo = {}, huecos = {}, claves = {};
-  function arista(a, b, v, ev, via) {
+  // Cada arista de un recorrido recuerda a sus dueños (los endpoints o pantallas cuyo recorrido la usa): un método
+  // compartido (un ejecutor genérico, un adaptador) junta las aristas de todos, y bajando desde un origen solo se
+  // siguen las de los recorridos que pasan por ese camino. Las del grafo (sin dueño) valen para cualquiera.
+  function arista(a, b, v, ev, via, duenio) {
     if (a === b) return;
     var k = a + "\u0000" + b + "\u0000" + v;
-    if (claves[k]) return;
-    var x = { a: a, b: b, v: v, ev: ev || null, via: via || null };
+    if (claves[k]) { if (duenio && claves[k].du) claves[k].du[duenio] = true; return; }
+    var x = { a: a, b: b, v: v, ev: ev || null, via: via || null, du: null };
+    if (duenio) { x.du = {}; x.du[duenio] = true; }
     claves[k] = x;
     (sale[a] = sale[a] || []).push(x); (entra[b] = entra[b] || []).push(x);
   }
   function hueco(id, texto, ev) {
     var l = huecos[id] = huecos[id] || [];
     if (!l.some(function (h) { return h.texto === texto && h.ev === ev; })) l.push({ texto: texto, ev: ev || null });
+  }
+  function heredar(mid, duenio) {
+    var ss = sale[mid] || [];
+    if (ss.some(function (x) { return x.du && x.du[duenio]; })) return;
+    var primero = null;
+    ss.forEach(function (x) { if (!primero && x.du) primero = Object.keys(x.du).sort()[0]; });
+    if (!primero) return;
+    var pila = [mid], visto = {};
+    while (pila.length) {
+      var m = pila.pop();
+      if (visto[m]) continue;
+      visto[m] = true;
+      (sale[m] || []).forEach(function (x) { if (x.du && x.du[primero]) { x.du[duenio] = true; if (tipo[x.b] === "metodo") pila.push(x.b); } });
+    }
   }
   function pref(id) { if (!d.multi) return ""; var i = id.indexOf("/"); return i > 0 ? id.slice(0, i + 1) : ""; }
   /** Los pasos de un recorrido como nodos: el dueño (endpoint o pantalla) llama al primero y cada uno a los de un nivel más. */
@@ -63,11 +81,12 @@ export const RED_FLUJO_JS = String.raw`function redDeFlujo(d) {
       }
       pila.length = p.nivel;
       var padre = (p.nivel > 0 && pila[p.nivel - 1]) || duenio;
-      arista(padre, mid, padre === duenio ? (front ? "dibuja" : "atiende") : "llama_a", p.evidencia, p.via);
+      arista(padre, mid, padre === duenio ? (front ? "dibuja" : "atiende") : "llama_a", p.evidencia, p.via, duenio);
       pila[p.nivel] = mid;
       if (p.aviso) hueco(mid, p.aviso, p.evidencia);
-      // Un paso repetido resume lo que tocó la primera vez (él y lo que llama): eso ya está en sus aristas.
-      if (p.repite) return;
+      // Un paso repetido resume lo que tocó la primera vez (él y lo que llama): eso ya está en sus aristas, que pasan a
+      // ser también de este dueño (las del recorrido que lo expandió primero).
+      if (p.repite) { heredar(mid, duenio); return; }
       (p.toca || []).forEach(function (t) {
         var h = t.endpoint && tipo[t.endpoint] ? t.endpoint : t.hasta;
         if (!tipo[h] && t.sinPagina) {
@@ -76,7 +95,7 @@ export const RED_FLUJO_JS = String.raw`function redDeFlujo(d) {
           hueco(h, "sin_pagina", p.evidencia);
         }
         if (!tipo[h]) { hueco(mid, "fuera_del_grafo:" + (t.endpoint || t.hasta), p.evidencia); return; }
-        arista(mid, h, t.verbo, p.evidencia, null);
+        arista(mid, h, t.verbo, p.evidencia, null, duenio);
         alcanza[h] = true;
       });
     });
@@ -139,11 +158,14 @@ export const TRAZABILIDAD_JS = String.raw`function trazabilidad(red, origen, top
   var TOPE_DURO = 20000;
   var lado = {}, dist = {}, orden = [], usadas = [];
   inicio.forEach(function (x) { lado[x] = "origen"; dist[x] = 0; orden.push(x); });
+  // Por cada paso alcanzado, los recorridos (dueños) por los que se llegó: null es cualquiera. Una arista con dueños
+  // solo se sigue si alguno está entre los de su punta; así un método compartido (un ejecutor genérico) no abre los
+  // recorridos de los otros endpoints. Un nodo que no es un paso (endpoint, pantalla, tabla) vuelve a cualquiera.
   function correr(haciaAbajo) {
-    var cola = inicio.slice(), vistos = {};
-    inicio.forEach(function (x) { vistos[x] = true; });
-    for (var i = 0; i < cola.length && orden.length < TOPE_DURO; i++) {
-      var x = cola[i];
+    var cola = inicio.slice(), vistos = {}, activos = {};
+    inicio.forEach(function (x) { vistos[x] = true; activos[x] = null; });
+    for (var i = 0; i < cola.length && orden.length < TOPE_DURO && i < TOPE_DURO * 4; i++) {
+      var x = cola[i], ax = activos[x];
       // Un servicio alcanzado no se expande: sería todo lo que hace. Subiendo, una funcionalidad es el techo.
       if (!esInicio[x] && red.tipo[x] === "svc") continue;
       var as = (haciaAbajo ? red.sale[x] : red.entra[x]) || [];
@@ -152,12 +174,26 @@ export const TRAZABILIDAD_JS = String.raw`function trazabilidad(red, origen, top
         // "usa" (pantalla → componente) es un vecino de dibujo: solo se sube por él. "contiene" solo desde el origen.
         if (haciaAbajo && e.v === "usa") continue;
         if (e.v === "contiene" && (haciaAbajo ? !esInicio[x] : false)) continue;
-        var y = haciaAbajo ? e.b : e.a;
+        var y = haciaAbajo ? e.b : e.a, ay = null;
+        if (e.du) {
+          ay = {};
+          var alguno = false;
+          for (var k in e.du) if (!ax || ax[k]) { ay[k] = true; alguno = true; }
+          if (!alguno) continue;
+        }
+        if (red.tipo[y] !== "metodo") ay = null;
         usadas.push(e);
-        if (vistos[y]) continue;
-        vistos[y] = true;
-        if (lado[y] === undefined) { lado[y] = haciaAbajo ? "abajo" : "arriba"; dist[y] = dist[x] + 1; orden.push(y); }
-        cola.push(y);
+        if (!vistos[y]) {
+          vistos[y] = true; activos[y] = ay;
+          if (lado[y] === undefined) { lado[y] = haciaAbajo ? "abajo" : "arriba"; dist[y] = dist[x] + 1; orden.push(y); }
+          cola.push(y);
+        } else if (activos[y]) {
+          // Se llega de nuevo por otros recorridos: se suman y se vuelve a expandir con ellos.
+          var nuevo = false;
+          if (!ay) { activos[y] = null; nuevo = true; }
+          else for (var q in ay) if (!activos[y][q]) { activos[y][q] = true; nuevo = true; }
+          if (nuevo) cola.push(y);
+        }
       }
     }
   }

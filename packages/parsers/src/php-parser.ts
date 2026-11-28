@@ -6,7 +6,7 @@ import { Language, Parser as TSParser, type Node } from "web-tree-sitter";
 import { normalizarRuta } from "@flowbrain/core";
 import { analizarUrl, type Parte } from "./url.js";
 import { leerCrontabs, rutaCron } from "./entradas.js";
-import { extraccionVacia, paqueteDe, type Extraccion, type Forma, type Parser, type RepoFuente, type Simbolo } from "./tipos.js";
+import { extraccionVacia, paqueteDe, type Extraccion, type Forma, type Liga, type Parser, type RepoFuente, type Simbolo } from "./tipos.js";
 
 /**
  * php-parser: tree-sitter-php (WASM, sin binarios nativos). Extrae:
@@ -237,6 +237,47 @@ function extraer(repo: RepoFuente, parser: TSParser, avance?: (fraccion: number)
     for (const [m, info] of c.metodos) if (m && !m.startsWith("__") && info.nodo.descendantsOfType(LLAMA).length) definen.set(m, [...(definen.get(m) ?? []), c.nombre]);
   }
   const porRuta = new Map(out.archivos.map((a) => [a.ruta, a]));
+  // Ejecutores genéricos: un método que llama a un miembro de un parámetro tipado con una interfaz (o clase
+  // abstracta) que implementan varias clases (`$caso->ejecutar()` con `CasoDeUso $caso`) despacha por ese parámetro;
+  // a cuál va lo dice cada llamador con lo que le pasa (`liga`), no se abre a todas.
+  const implDe = (t: string | null | undefined): string[] => {
+    if (!t) return [];
+    const out2 = new Set<string>();
+    const ver = (x: string, prof: number) => {
+      for (const k of implementan.get(x) ?? []) out2.add(k);
+      // Las que extienden a una implementación también lo son.
+      if (prof < 4) for (const c2 of clases.values()) if (c2.extiende && (c2.extiende === x || out2.has(c2.extiende)) && !out2.has(c2.nombre)) { out2.add(c2.nombre); ver(c2.nombre, prof + 1); }
+    };
+    ver(t, 0);
+    return [...out2].filter((k) => !esAbstracta(k)).sort();
+  };
+  const esAbstracta = (k: string) => {
+    const n = clases.get(k)?.nodo;
+    return !!n && (hijos(n).some((x) => x.type === "abstract_modifier") || /^\s*abstract\b/.test(n.text));
+  };
+  const paramsDe = (m: Metodo) => hijos(campo(m.nodo, "parameters")).map((p) => ({ nombre: sinPesos(campo(p, "name")?.text), tipo: tipoDe(campo(p, "type")) }));
+  /** Por qué parámetros (índice) despacha cada método `Clase.metodo`. */
+  const despachaPor = new Map<string, Set<number>>();
+  for (const c of clases.values()) {
+    for (const m of c.metodos.values()) {
+      const ps = paramsDe(m);
+      for (const n of m.nodo.descendantsOfType(["member_call_expression", "nullsafe_member_call_expression"]).filter(Boolean) as Node[]) {
+        const o = campo(n, "object");
+        const i = o?.type === "variable_name" ? ps.findIndex((p) => p.nombre === sinPesos(o.text)) : -1;
+        if (i >= 0 && implDe(ps[i]!.tipo).length >= 2) (despachaPor.get(`${c.nombre}.${m.nombre}`) ?? despachaPor.set(`${c.nombre}.${m.nombre}`, new Set()).get(`${c.nombre}.${m.nombre}`)!).add(i);
+      }
+    }
+  }
+  const cadenaPhp = (k: string): string[] => {
+    const out2: string[] = [];
+    for (let i = 0, n: string | null | undefined = k; n && i < 8; i++) {
+      const c2 = clases.get(n);
+      if (!c2) break;
+      out2.push(`${c2.archivo}#${c2.nombre}`);
+      n = c2.extiende;
+    }
+    return out2;
+  };
   for (const c of clases.values()) {
     const arch = porRuta.get(c.archivo);
     if (!arch) continue;
@@ -292,6 +333,17 @@ function extraer(repo: RepoFuente, parser: TSParser, avance?: (fraccion: number)
             cls = ent ? `${ent}Repository` : null;
           }
         }
+        // Despacho dinámico por un parámetro del método: una invocación por candidata, marcada.
+        const oD = n.type === "scoped_call_expression" ? null : campo(n, "object");
+        const ps = paramsDe(m);
+        const iP = oD?.type === "variable_name" ? ps.findIndex((p) => p.nombre === sinPesos(oD.text)) : -1;
+        const cands = iP >= 0 ? implDe(ps[iP]!.tipo).flatMap((k) => { const x2 = metodoDe(k, nombre); return x2 ? [x2] : []; }) : [];
+        const unicas = [...new Map(cands.map((x2) => [`${x2.clase.nombre}.${x2.m.nombre}`, x2])).values()];
+        if (unicas.length >= 2) {
+          const despacho = { por: String(iP), abstracto: `${ps[iP]!.tipo}.${nombre}`, candidatos: unicas.length, llamada: `${oD!.text}->${nombre}` };
+          for (const x2 of unicas) (arch.invoca ??= []).push({ desde, archivo: x2.clase.archivo, simbolo: `${x2.clase.nombre}.${x2.m.nombre}`, linea: linea(n), despacho });
+          continue;
+        }
         const r = metodoDe(concreta(cls), nombre);
         if (!r) {
           // Sin tipo declarado para el receptor y con algún método del repo que se llama así: queda anotada, con sus
@@ -314,9 +366,29 @@ function extraer(repo: RepoFuente, parser: TSParser, avance?: (fraccion: number)
           continue;
         }
         const simbolo = `${r.clase.nombre}.${r.m.nombre}`;
-        if (simbolo === desde || vistos.has(simbolo)) continue;
+        // La llamada a un ejecutor genérico: qué clase pasa en cada parámetro por el que despacha.
+        const liga: Liga[] = [];
+        for (const i of [...(despachaPor.get(simbolo) ?? [])].sort()) {
+          const a = args(n)[i];
+          const v = a && a.type === "argument" ? (hijos(a)[0] ?? null) : a;
+          if (!v) continue;
+          let k: string | null = null;
+          if (v.type === "object_creation_expression") k = ultimo(hijos(v)[0]?.text ?? "");
+          else if (v.type === "member_access_expression" && campo(v, "object")?.text === "$this") k = props.get(campo(v, "name")?.text ?? "") ?? null;
+          else if (v.type === "variable_name") {
+            const j = ps.findIndex((p) => p.nombre === sinPesos(v.text));
+            if (j >= 0 && despachaPor.get(desde)?.has(j)) {
+              liga.push({ por: String(i), de: String(j) });
+              continue;
+            }
+            k = locales.get(sinPesos(v.text)) ?? null;
+          }
+          const conc = k && clases.has(k) && !esAbstracta(k) ? k : null;
+          if (conc) liga.push({ por: String(i), a: [cadenaPhp(conc)] });
+        }
+        if (simbolo === desde || (vistos.has(simbolo) && !liga.length)) continue;
         vistos.add(simbolo);
-        (arch.invoca ??= []).push({ desde, archivo: r.clase.archivo, simbolo, linea: linea(n) });
+        (arch.invoca ??= []).push({ desde, archivo: r.clase.archivo, simbolo, linea: linea(n), ...(liga.length ? { liga } : {}) });
       }
     }
   }

@@ -1,0 +1,18 @@
+datasource db {
+  provider = "postgresql"
+}
+
+model Pedido {
+  id     String @id
+  estado String
+}
+
+model Sesion {
+  id      String @id
+  usuario String
+}
+
+model Auditoria {
+  id     String @id
+  evento String
+}

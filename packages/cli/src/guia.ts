@@ -163,6 +163,19 @@ $ARGUMENTS
      cannot be determined.
    - \`sinMetodo\` are endpoints for which the method that serves them was not found: there the gap is in how routes
      are declared; treat it as a gap in the index (step 6).
+   - **Generic executors and dynamic dispatch, in any language.** A call made on a parameter or variable whose type is
+     an interface, an abstract class, a callable or a generic with several implementations (\`useCase.execute()\` in an
+     \`executeUseCase\`, \`handler.handle()\`, \`command.run()\`, \`strategy.apply()\`, a command bus, a mediator
+     such as MediatR, a middleware chain, a decorator) does not go to all of them: it goes to the one each caller
+     passes. FlowBrain resolves it per call site when it can (TypeScript and PHP: a parameter bound to an injected
+     field or \`new X()\`; a Nest-style \`@CommandHandler\` for a bus) and otherwise leaves a step with the notice
+     \`unresolved dynamic dispatch\` and the candidates, instead of branching to every implementation. \`flowbrain
+     coverage\` counts them in \`despachos\` and \`flowbrain fidelity\` lists them as gaps. **Look for them yourself
+     too:** a flow that reaches tables of unrelated features, a method that "calls" dozens of \`execute\`/\`handle\`
+     implementations, an endpoint with many more \`lee_de\`/\`escribe_en\` than its code justifies. Find what each
+     caller really passes (constructor or container injection, a registry by name, \`new X()\`, a callback) and teach
+     it with a project extractor (\`despacho\` and \`liga\`, see \`/flowbrain-study\`); a one-off local variable goes
+     in \`calls.yaml\` (\`llamadas\`). Never declare the executor calling every implementation.
    - An endpoint that does not reach a table and has no calls to resolve probably does not touch data: it is not an
      error.
    When done, \`flowbrain brains viewer\`.
@@ -339,6 +352,13 @@ $ARGUMENTS
    - **Endpoints:** where they are declared (decorators, routes file, naming convention), how the final route is
      built (global prefixes, groups, versions) and how you get to the method that serves it.
    - **Services and repositories:** how one layer calls the next and why the receiver's type may not be declared.
+   - **Generic executors and dynamic dispatch:** whether there is a piece that runs *whatever it is given* through an
+     interface, abstract class, callable or generic (an \`executeUseCase({ useCase })\`, a \`UseCaseExecutor.run\`,
+     \`handler.handle()\`, a command bus, a mediator, a strategy map, a middleware chain, a decorator), and how each
+     caller says which implementation it passes (an injected field with its concrete class, a name in the container,
+     \`new X()\`, the message type of a bus). Statically such a call reaches every implementation; really it reaches
+     one per call site. Check \`flowbrain coverage\` (\`despachos.sinResolver\`) and \`flowbrain flow\` on two endpoints
+     that share the executor: if either one shows the other's tables, the dispatch is open.
    - **Tables:** the ORM or data access (entities, query builder, hand-written SQL, procedures); how to tell which
      table each access touches, whether it reads or writes, and **which columns**: those in the \`select\`, those
      assigned before saving, those in an \`update\`, those in a \`where\`.
@@ -391,6 +411,30 @@ $ARGUMENTS
    - A **symbol** is a function, method or component with its range (\`linea\`–\`fin\`): that is what lets FlowBrain
      know that a call or an access happens *inside* that method. Declare the ones the parsers do not have.
    - An **invocation** joins two symbols that already exist; the \`linea\` falls inside the caller.
+   - **Generic executors (dynamic dispatch).** When a method calls a member of a *parameter* typed with an interface
+     (or abstract class, callable, generic) that several classes implement, do **not** join it to all of them as plain
+     invocations: that makes every endpoint that uses the executor reach every implementation and its tables. Declare
+     it per call site:
+     - on the executor, one invocation per implementation with \`"despacho": { "por": "0" }\` (\`por\` is the index of
+       the parameter, or \`"0.useCase"\` if it comes inside an object; \`"?"\` if it is a local variable you cannot
+       resolve); optional \`llamada\` (\`"useCase.execute"\`) and \`abstracto\` (\`"IUseCase.execute"\`);
+     - on each call to the executor, \`"liga": [{ "por": "0", "a": ["src/orders/CreateOrder.java#CreateOrder"] }]\`:
+       the concrete class it passes (or its chain with its bases, \`["path#Class", "path#Base"]\`), or
+       \`{ "por": "0", "de": "1" }\` when it passes on its own parameter (an executor that wraps another).
+
+     \`\`\`json
+     { "desde": { "archivo": "src/UseCaseExecutor.java", "simbolo": "UseCaseExecutor.run" },
+       "hacia": { "archivo": "src/CreateOrder.java", "simbolo": "CreateOrder.execute" }, "linea": 9, "despacho": { "por": "0" } }
+     { "desde": { "archivo": "src/OrdersController.java", "simbolo": "OrdersController.create" },
+       "hacia": { "archivo": "src/UseCaseExecutor.java", "simbolo": "UseCaseExecutor.run" }, "linea": 19,
+       "liga": [{ "por": "0", "a": ["src/CreateOrder.java#CreateOrder"] }] }
+     \`\`\`
+
+     The flow then goes \`run\` → \`CreateOrder.execute\` for that endpoint only; without a binding it stops with a
+     notice. A \`liga\` on a call the parser already saw completes it. When the dispatch is by message type (a
+     mediator, \`bus.Send(new CreateOrder())\`), join the caller directly to the handler registered for that message.
+     If the parser opened a dispatch to every implementation, remove the wrong ones with
+     \`quitar: [{ "tipo": "invocacion", "archivo": "…", "desde": "Executor.run", "hacia": "Other.execute" }]\`.
    - A **reference** joins a symbol with a type, interface, enum, class or constant it names without calling it
      (declared in \`simbolos\` with \`tipo\` \`tipo\`, \`interfaz\`, \`enum\`, \`clase\` or \`constante\`): with that,
      \`riesgo\` follows a change in a type to whoever uses it.
@@ -430,8 +474,8 @@ $ARGUMENTS
      path, method or base misread). A \`pantalla\` with a route that already exists replaces its component and its
      \`envuelta\` (a layout taken for the page). To delete what the parser made up, \`quitar\`:
      \`[{ "tipo": "llamada", "archivo": "src/api.ts", "linea": 30 }, { "tipo": "pantalla", "ruta": "/{path}/config" }]\`
-     (also \`navegacion\`, \`endpoint\` with \`metodo\` and \`ruta\`, \`acceso\` with \`tabla\` and \`evento\` with
-     \`nombre\`). Only what a parser read can be corrected, never what another extractor added; a \`quitar\` that matches
+     (also \`navegacion\`, \`endpoint\` with \`metodo\` and \`ruta\`, \`acceso\` with \`tabla\`, \`evento\` with
+     \`nombre\` and \`invocacion\` with \`desde\`, \`hacia\` and \`linea\`). Only what a parser read can be corrected, never what another extractor added; a \`quitar\` that matches
      nothing is rejected. The same applies to \`http\` in \`calls.yaml\`.
    - FlowBrain verifies every piece of data: the file exists, the line exists, the symbols exist. Whatever does not pass
      is discarded.
@@ -450,6 +494,9 @@ $ARGUMENTS
 
 5. **Verify that what was extracted is true, not just that it is a lot.** For each extractor, pick ten pieces of its
    output at random and check each one by opening the file at that line. If any is wrong, the rule is wrong: fix it.
+   More is not better: an endpoint whose flow reaches tables its code never touches is a false path (usually an open
+   dynamic dispatch, see step 2), and it is worse than a gap. Compare two endpoints that share a generic executor:
+   each one must reach only its own tables.
    Then leave **checks** in \`.flowbrain/<brain>/checks.yaml\`: facts you verified by hand that must keep showing up
    on every indexing. \`coverage\` warns when one stops holding.
 
@@ -565,6 +612,11 @@ $ARGUMENTS
    - **Read the code that has no test**: validations, guards and conditions along the flow of each endpoint
      (\`flowbrain flow "<METHOD /route>"\`) and on each screen (\`flowbrain screen <route>\`): permissions, limits,
      states, error messages. Those are the specifications without a test.
+   - **Only the path that really runs.** A generic executor, handler, bus, mediator or strategy (in any language) runs
+     one implementation per caller. If a flow shows a step with \`unresolved dynamic dispatch\`, or reaches use cases
+     and tables that belong to other features, open the caller to see which implementation it passes and deduce the
+     rules from that one only: a rule from another endpoint's use case is not this feature's. Report the open dispatch
+     (\`flowbrain fidelity\` lists it) so it gets resolved with an extractor.
 
 3. **Write them** in the frontmatter of \`.flowbrain/<brain>/product/<feat>.md\`:
 

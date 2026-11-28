@@ -340,7 +340,19 @@ export const ArchivosSchema = z
           ),
           importa: z.array(z.string()).optional(),
           invoca: z
-            .array(z.object({ desde: z.string(), archivo: z.string(), simbolo: z.string(), linea: z.number().int().positive(), via: z.string().optional() }).strict())
+            .array(
+              z
+                .object({
+                  desde: z.string(),
+                  archivo: z.string(),
+                  simbolo: z.string(),
+                  linea: z.number().int().positive(),
+                  via: z.string().optional(),
+                  despacho: z.object({ por: z.string(), abstracto: z.string(), candidatos: z.number().int().nonnegative(), llamada: z.string() }).strict().optional(),
+                  liga: z.array(z.object({ por: z.string(), a: z.array(z.array(z.string())).optional(), de: z.string().optional() }).strict()).optional(),
+                })
+                .strict(),
+            )
             .optional(),
           /** Tipos, interfaces, enums, clases y constantes del repo que nombra cada símbolo. */
           referencias: z.array(z.object({ desde: z.string(), archivo: z.string(), simbolo: z.string(), linea: z.number().int().positive() }).strict()).optional(),
