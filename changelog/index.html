@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlowBrain · Changelog</title>
+<meta name="description" content="What changed in each FlowBrain version, explained with screenshots.">
+<link rel="alternate" hreflang="es" href="index.es.html">
+<link rel="stylesheet" href="changelog.css">
+</head>
+<body>
+<header id="cabecera">
+  <a class="marca" href="#top"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#9DB4FF" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="7" r="2.2"/><circle cx="18" cy="6" r="1.6"/><circle cx="12" cy="17" r="3"/><path d="M7.8 8.4l2.6 6M16.8 7.2l-3.4 7.4M8.2 7l8.2-.8"/></svg><span>FlowBrain</span><span class="sub">Changelog</span></a>
+  <nav class="idioma" aria-label="Language">
+    <a class="chip on" href="index.html" hreflang="en" lang="en" aria-current="page">EN</a>
+    <a class="chip" href="index.es.html" hreflang="es" lang="es">ES</a>
+  </nav>
+</header>
+<div class="layout" id="top">
+  <aside class="indice">
+    <p class="lbl">Versions</p>
+    <ol>
+<li><a href="#v0-5-0"><span class="nv">0.5.0</span><span class="chip on">latest</span><span class="nd">2026-11-28</span></a></li>
+<li><a href="#v0-4-0"><span class="nv">0.4.0</span><span class="nd">2026-11-27</span></a></li>
+<li><a href="#v0-3-0"><span class="nv">0.3.0</span><span class="nd">2026-11-27</span></a></li>
+<li><a href="#v0-2-0"><span class="nv">0.2.0</span><span class="nd">2026-11-27</span></a></li>
+<li><a href="#v0-1-1"><span class="nv">0.1.1</span><span class="nd">2026-11-25</span></a></li>
+<li><a href="#v0-1-0"><span class="nv">0.1.0</span><span class="nd">2026-11-24</span></a></li>
+    </ol>
+    <a class="btn pri full" href="https://www.npmjs.com/package/@nicocroce/flowbrain">npm · @nicocroce/flowbrain</a>
+    <a class="btn full" href="https://github.com/NicoCroce/FlowBrain">GitHub · NicoCroce/FlowBrain</a>
+  </aside>
+  <main class="pagina">
+    <h1>What’s new in FlowBrain</h1>
+    <p class="intro">Every published version, newest first: what each feature does, what it is for and how to use it.</p>
+    <p class="note">Screenshots come from a small sample project (an online shop split into three services: <code>tienda</code>, <code>catalogo</code> and <code>envios</code>), taken with the code of each version. Your project will show its own names.</p>
+
+<section class="version" id="v0-5-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.5.0</h2><span class="chip on">latest</span><time datetime="2026-11-28">2026-11-28</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.5.0">GitHub release</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.5.0">npm 0.5.0</a></div>
+  </header>
+  <p class="summary">Everything you ask the agent now lives behind one <b>Agent</b> button, and any piece of the 3D map can show its full chain, end to end and across brains.</p>
+  
+  
+<article class="feat" id="v0-5-0-agent-button">
+  <h3>One Agent button, like a shopping cart</h3>
+  <div class="txt"><p><strong>What it does.</strong> The top bar has a single <b>Agent</b> button. Its number adds up what is waiting to be requested and what is waiting for your review, and it opens a panel with three stages: <em>To request</em>, <em>Working</em> and <em>To review</em>.</p>
+<p><strong>What it is for.</strong> One place to follow everything you asked the agent for. It replaces the «Request (N)» tray, the «N new drafts to review» notice and the Drafts tab. Drafts is still there as a detail screen, through «Open the full review».</p>
+<p><strong>How to use it.</strong> Add work from any screen, open the panel and pick <em>Request all</em>. While the batch runs, the panel moves to <em>Working</em> by itself; when it finishes with something new, it moves to <em>To review</em>. There you see the changes, accept, discard or request a fix without leaving the screen you are on.</p></div>
+  
+  <div class="shots"><figure class="shot"><a href="img/050-agent-to-request.webp" title="Open the full-size image"><img src="img/050-agent-to-request.webp" width="1440" height="813" alt="Agent panel on the To request stage, with four files, their recommendation and the estimated cost" loading="lazy" decoding="async"></a><figcaption>To request: what you added, with the provider, the model and the estimated cost before sending.</figcaption></figure>
+<figure class="shot"><a href="img/050-agent-working.webp" title="Open the full-size image"><img src="img/050-agent-working.webp" width="1440" height="813" alt="Agent panel on the Working stage while a batch of four files runs" loading="lazy" decoding="async"></a><figcaption>Working: the batch in progress, with its cost so far and «Cancel all».</figcaption></figure>
+<figure class="shot"><a href="img/050-agent-to-review.webp" title="Open the full-size image"><img src="img/050-agent-to-review.webp" width="1440" height="813" alt="Agent panel on the To review stage with three drafts and their See changes, Accept and Discard buttons" loading="lazy" decoding="async"></a><figcaption>To review: each draft the agent left, with «See changes», «Accept» and «Discard», or «Accept all».</figcaption></figure>
+<figure class="shot"><a href="img/050-drafts-see-changes.webp" title="Open the full-size image"><img src="img/050-drafts-see-changes.webp" width="1440" height="813" alt="Drafts screen showing the changes of a draft field by field" loading="lazy" decoding="async"></a><figcaption>«Open the full review» leads to the Drafts screen, with every change field by field.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-5-0-traceability">
+  <h3>Full traceability in the 3D map</h3>
+  <div class="txt"><p><strong>What it does.</strong> In the 3D map, <em>Show full traceability</em> on any node draws the end-to-end chain that goes through it (feature → screen → hook → endpoint → method → table), in both directions and across brains.</p>
+<p><strong>What it is for.</strong> To see everything a piece touches, and everything that reaches it, before you change it, with the evidence for each step.</p>
+<p><strong>How to use it.</strong> Pick a node in the 3D map (or search for it) and choose <em>Show full traceability</em>. You get two views:</p>
+<ul>
+<li><b>Diagram (2D)</b>, the default: one neon box per brain with a column per layer. Jumps between brains are drawn in gold with their label. Drag to move, use the wheel to zoom, or «−», «+» and «Fit».</li>
+<li><b>In the brains (3D)</b>: each piece in its place, the rest dimmed and the camera framing the brains it touches.</li>
+</ul>
+<p>Click a piece to open its card: evidence, feature, fidelity, how many features it reaches if it changes, and what is specific to its type (a table’s columns, a method’s walk, an endpoint’s contract…), with «See code», «Trace from here» and «Ask the agent». What the graph doesn’t have is shown as missing. Below, a list gives the evidence <code>repo:path#Ln</code> of each step, the gaps and what was left out. Agents get the same through the new MCP tool <code>trazabilidad</code>.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/050-trace-2d.webp" title="Open the full-size image"><img src="img/050-trace-2d.webp" width="2400" height="1370" alt="Full traceability of the /checkout screen as a 2D diagram, with the card of the selected screen on the right" loading="lazy" decoding="async"></a><figcaption>Diagram (2D) of the <code>/checkout</code> screen: 15 pieces in one brain, layer by layer.</figcaption></figure>
+<figure class="shot"><a href="img/050-trace-cross-brain.webp" title="Open the full-size image"><img src="img/050-trace-cross-brain.webp" width="2400" height="1370" alt="Traceability diagram of an endpoint with a gold jump from the tienda brain to the catalogo brain" loading="lazy" decoding="async"></a><figcaption>A jump between brains, in gold with its label: <code>tienda</code> calls <code>catalogo</code> over HTTP.</figcaption></figure>
+<figure class="shot"><a href="img/050-trace-3d.webp" title="Open the full-size image"><img src="img/050-trace-3d.webp" width="2400" height="1370" alt="The same traceability shown In the brains (3D), with the chain lit and the rest of the map dimmed" loading="lazy" decoding="async"></a><figcaption>In the brains (3D): the chain lit in its place, the rest dimmed.</figcaption></figure>
+<figure class="shot"><a href="img/050-trace-method-card.webp" title="Open the full-size image"><img src="img/050-trace-method-card.webp" width="2400" height="1370" alt="Card of the postPayment method inside the traceability view, with evidence, fidelity and impact" loading="lazy" decoding="async"></a><figcaption>The card of a method: evidence, fidelity, impact, its walk and the tables it reads and writes.</figcaption></figure>
+<figure class="shot narrow"><a href="img/050-trace-card-actions.webp" title="Open the full-size image"><img src="img/050-trace-card-actions.webp" width="450" height="1286" alt="Close-up of a piece card with the See code and Trace from here buttons" loading="lazy" decoding="async"></a><figcaption>Close-up of the card, with «See code» and «Trace from here».</figcaption></figure>
+<figure class="shot narrow"><a href="img/050-trace-list.webp" title="Open the full-size image"><img src="img/050-trace-list.webp" width="450" height="1286" alt="List of the chain by layer: features, screens, hooks and components, files and endpoints" loading="lazy" decoding="async"></a><figcaption>The chain by layer, below the card, with the evidence of each step.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-5-0-real-agent">
+  <h3>Agent batches, tested with a real agent</h3>
+  <div class="txt"><p>Batches were run against a real agent and three things were fixed: the agent finds the folder of each repo and compiles the right brain; in <em>Working</em>, what is running comes first; and a canceled batch no longer shows a cost of US$ 0.000.</p></div>
+  
+  
+</article>
+</section>
+
+<section class="version" id="v0-4-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.4.0</h2><time datetime="2026-11-27">2026-11-27</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.4.0">GitHub release</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.4.0">npm 0.4.0</a></div>
+  </header>
+  <p class="summary">One request to the agent for the whole viewer: from any screen you add work to the same list, send it in batches and see how each item ended. Plus a new Drafts screen to review what the agent wrote.</p>
+  
+  
+<article class="feat" id="v0-4-0-single-request">
+  <h3>A single request to the agent</h3>
+  <div class="txt"><p><strong>What it does.</strong> The «Request (N)» tray in the top bar is visible from every screen. Its panel puts together tests and files to assign, with the estimated cost of each kind and the total. What you had already requested on each screen is kept.</p>
+<p><strong>How to use it.</strong> Add work from any screen, open the tray and pick «Request all»: it sends one batch per kind.</p></div>
+  
+  <div class="shots"><figure class="shot"><a href="img/040-single-request.webp" title="Open the full-size image"><img src="img/040-single-request.webp" width="2400" height="1370" alt="Request panel with 3 features and 4 files, the estimated cost of each kind and the total" loading="lazy" decoding="async"></a><figcaption>One panel for everything: use cases to write and files to assign, with the total cost.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-4-0-unassigned-request">
+  <h3>Unassigned: request the agent to assign files</h3>
+  <div class="txt"><p><strong>What it does.</strong> In Unassigned, «Request» on each file, «Request the N» on each folder or «Request the N in the list» adds them to the request, with the estimated cost. «Request all» sends them in batches of up to 30 files per brain, and «Download .md» saves the whole list for any agent.</p>
+<p><strong>What it is for.</strong> To finish the catalog (every file linked to a feature) without doing it file by file.</p></div>
+  
+  <div class="shots"><figure class="shot"><a href="img/040-unassigned-request.webp" title="Open the full-size image"><img src="img/040-unassigned-request.webp" width="2400" height="1370" alt="Unassigned screen with files marked In the request and the request panel on the right" loading="lazy" decoding="async"></a><figcaption>Each file you request shows «✔ In the request»; the panel lists them with their recommendation.</figcaption></figure>
+<figure class="shot"><a href="img/040-requested-files.webp" title="Open the full-size image"><img src="img/040-requested-files.webp" width="2400" height="1370" alt="Request panel with four files to assign, their confidence and the estimated cost" loading="lazy" decoding="async"></a><figcaption>The files to assign, with their confidence and the estimated cost.</figcaption></figure>
+<figure class="shot"><a href="img/040-batch-running.webp" title="Open the full-size image"><img src="img/040-batch-running.webp" width="2400" height="1370" alt="Request panel while a batch is running, with a progress bar and Cancel all" loading="lazy" decoding="async"></a><figcaption>While a batch runs, what it carries stays locked until it finishes.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-4-0-batch-result">
+  <h3>How each item ended</h3>
+  <div class="txt"><p><strong>What it does.</strong> When a batch ends, each item says how it ended, the same way on every screen: «✔ Resolved by the agent» with what changed (a new test, a new score, an assigned file, a draft to review), or «It could not resolve it» with the reason the agent gave and «Request again». You see it in the panel and next to each row’s button.</p>
+<p><strong>What it is for.</strong> No more reloading: the viewer brings only the new data, on the same screen and at the same scroll. The tray tells you if the batch ended while you were on another screen.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/040-batch-result.webp" title="Open the full-size image"><img src="img/040-batch-result.webp" width="2400" height="1370" alt="Finished batch: 2 files resolved and 2 the agent could not resolve, each with its reason and Request again" loading="lazy" decoding="async"></a><figcaption>A finished batch: what was resolved, what wasn’t and why, with the actual cost.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-4-0-specs-fidelity-contracts">
+  <h3>Specifications, Fidelity and Contracts go to the same request</h3>
+  <div class="txt"><ul>
+<li><b>Specifications.</b> «Group into use cases», «Write use cases» and the corrections (use cases marked as wrong and wrong rules) no longer open a box to copy: they join the request and go in a batch with «Request all». The agent can only edit feature pages, and the viewer removes from the list what got resolved.</li>
+<li><b>Fidelity.</b> No more plans to copy: «Request» on each file, or «Request the N in the list» (with the relationships you tick), adds them to the request. The agent can only declare things in the brain’s folder (<code>calls.yaml</code>, extractors, table pages); after each round the brain is re-indexed and what no longer has the requested gaps leaves the list.</li>
+<li><b>Contracts.</b> Each drift problem (calls nobody handles, endpoints nobody calls, fields that don’t match) joins the request with «Request», or per section with «Request the N». The agent fixes the call or declares its target, and what could be deleted it proposes in a note: it never deletes anything. An endpoint that nobody calls on purpose can be marked «Unused on purpose» and leaves the drift (for the MCP too); you can undo it from the same screen.</li>
+</ul></div>
+  
+  <div class="shots"><figure class="shot"><a href="img/040-fidelity-request.webp" title="Open the full-size image"><img src="img/040-fidelity-request.webp" width="2400" height="1370" alt="Fidelity screen with the relationships to request ticked and files added to the request" loading="lazy" decoding="async"></a><figcaption>Fidelity: tick which relationships to request and add the files with «Request».</figcaption></figure>
+<figure class="shot"><a href="img/040-contracts-drift.webp" title="Open the full-size image"><img src="img/040-contracts-drift.webp" width="2400" height="1370" alt="Contracts drift with calls nobody handles and endpoints nobody calls, each with Request and Unused on purpose" loading="lazy" decoding="async"></a><figcaption>Contracts: each drift problem goes to the request; an endpoint can be marked «Unused on purpose».</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-4-0-drafts">
+  <h3>New Drafts screen</h3>
+  <div class="txt"><p><strong>What it does.</strong> Shows what the agent left in <code>_drafts/</code> (features, specifications, libraries, technical pages and notes), and what each one changes compared with the current page.</p>
+<p><strong>How to use it.</strong> «Accept» and «Accept all» promote it like <code>flowbrain promote</code> (if the brain stops compiling, it is undone and you see the error). «Discard» deletes it, and «Request a fix» sends it back to the agent with your note, through the same request. The bar counts what is pending and the tray tells you when a batch left drafts. Without the server running, it gives you the terminal commands.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/040-drafts.webp" title="Open the full-size image"><img src="img/040-drafts.webp" width="2400" height="1370" alt="Drafts screen with two drafts; one is open and shows its changes field by field" loading="lazy" decoding="async"></a><figcaption>Each draft says whether it is a new page or changes one, and shows the diff field by field.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-4-0-features-request">
+  <h3>Features: request descriptions, use cases and specifications</h3>
+  <div class="txt"><p>A feature’s card has «Request description» (business name and description, when they are missing) and «Request use cases and specifications» (the same request as in Specifications: both screens show «✔ In the request»). The catalog has «Request the N» for the ones with no description. With no features at all, each brain has «Request the features». The agent only writes drafts in <code>_drafts/product/</code>, which a person reviews and promotes.</p></div>
+  
+  <div class="shots"><figure class="shot"><a href="img/040-feature-request-description.webp" title="Open the full-size image"><img src="img/040-feature-request-description.webp" width="2400" height="1370" alt="Product page feature card with no description yet and the button already showing In the request" loading="lazy" decoding="async"></a><figcaption>A feature with no description: one click adds it to the request.</figcaption></figure></div>
+</article>
+</section>
+
+<section class="version" id="v0-3-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.3.0</h2><time datetime="2026-11-27">2026-11-27</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.3.0">GitHub release</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.3.0">npm 0.3.0</a></div>
+  </header>
+  <p class="summary">Unassigned gets smarter: each recommendation says how sure it is, you can read the code without leaving the viewer, send the list to the agent and set aside what isn’t product.</p>
+  
+  
+<article class="feat" id="v0-3-0-confidence">
+  <h3>How sure each recommendation is</h3>
+  <div class="txt"><p><strong>What it does.</strong> In Unassigned, each recommended feature says how sure it is (high, medium or low) and why, in the viewer’s language. You can filter by confidence, and «Accept the high-confidence ones» assigns the safest ones in one go, after asking you to confirm.</p>
+<p><strong>What it is for.</strong> To assign the obvious files fast and spend your time only on the doubtful ones.</p></div>
+  
+  <div class="shots"><figure class="shot"><a href="img/030-unassigned-confidence.webp" title="Open the full-size image"><img src="img/030-unassigned-confidence.webp" width="2400" height="1370" alt="Unassigned files grouped by folder, each with its recommended feature, confidence level and reason" loading="lazy" decoding="async"></a><figcaption>Each recommendation with its confidence and its reason, like «imported by 1 file of Product page».</figcaption></figure>
+<figure class="shot"><a href="img/030-confidence-filter.webp" title="Open the full-size image"><img src="img/030-confidence-filter.webp" width="2400" height="1370" alt="Unassigned screen with the confidence filter and the Accept the high-confidence ones button" loading="lazy" decoding="async"></a><figcaption>The confidence filter and «Accept the high-confidence ones».</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-3-0-view-code">
+  <h3>View code inline</h3>
+  <div class="txt"><p>«View code» opens the unassigned file right below its row, without going to your editor (when the viewer is served).</p></div>
+  
+  <div class="shots"><figure class="shot"><a href="img/030-view-code.webp" title="Open the full-size image"><img src="img/030-view-code.webp" width="2400" height="1370" alt="The code of productos.ts open below its row in the Unassigned list" loading="lazy" decoding="async"></a><figcaption>The file opens below its row, with line numbers.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-3-0-send-to-agent">
+  <h3>Send to the agent, libraries and new features</h3>
+  <div class="txt"><p>«Send to the agent» sends the unassigned files to Claude Code, which can only edit its brain’s feature and library pages and leave drafts. Shared code is assigned to a library («Assign to a library…»), or you ask the agent to create one. For a file with no hint you can ask for a new feature, as a draft with use cases and specifications.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/030-send-to-agent.webp" title="Open the full-size image"><img src="img/030-send-to-agent.webp" width="2400" height="630" alt="Request for the agent box with the Send to the agent button and the prompt it will send" loading="lazy" decoding="async"></a><figcaption>«Send to the agent» shows the exact request before sending it, and you can also copy it.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-3-0-not-product">
+  <h3>«Not product…»</h3>
+  <div class="txt"><p><strong>What it does.</strong> Marks a file or a folder (tests, configuration, scripts, generated code) as not product, with its reason, and takes it off the list. The mark lives in <code>not-product.yaml</code>, survives re-indexing and can be undone from the same screen.</p>
+<p>For agents, <code>sin_asociar</code> (MCP) and <code>flowbrain unassigned</code> count what is marked and add the confidence of each recommendation.</p></div>
+  
+  <div class="shots"><figure class="shot"><a href="img/030-not-product.webp" title="Open the full-size image"><img src="img/030-not-product.webp" width="2400" height="1370" alt="Not product box for openapi.yaml with What and Why selectors and the Mark as not product button" loading="lazy" decoding="async"></a><figcaption>Pick what (the file or its folder) and why, and it leaves the list.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-3-0-open-viewer">
+  <h3>«Open the viewer» doesn’t reuse an old viewer</h3>
+  <div class="txt"><p>If a viewer from an earlier FlowBrain version is still running, «Open the viewer» starts a new one on the next port and tells you where the old one is so you can close it.</p></div>
+  
+  
+</article>
+</section>
+
+<section class="version" id="v0-2-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.2.0</h2><time datetime="2026-11-27">2026-11-27</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.2.0">GitHub release</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.2.0">npm 0.2.0</a></div>
+  </header>
+  <p class="summary">The menu tells you when there is a new version and updates FlowBrain for you. The full analysis now also writes the specifications, and the agent keeps them up to date while it develops.</p>
+  
+  
+<article class="feat" id="v0-2-0-update">
+  <h3>New-version notice and «Update FlowBrain»</h3>
+  <div class="txt"><p><strong>What it does.</strong> The menu (<code>flowbrain</code>) tells you when a newer version is published and recommends updating. «Update FlowBrain» installs it and registers the MCP server again with the new version (<code>flowbrain setup --mcp</code>). If you already have the latest one, it says so and doesn’t reinstall.</p>
+<p><strong>What it is for.</strong> So your agent never keeps talking to an old MCP server after an update.</p></div>
+  <figure class="term"><div class="term-bar"><span></span><span></span><span></span><em>flowbrain — the menu with a newer version published</em></div><pre><span class="t-b">FlowBrain</span> <span class="t-dim">0.2.0</span>
+<span class="t-b">New version 0.5.0 available</span> (you have 0.2.0): I recommend Update FlowBrain
+<span class="t-dim">Project:</span> ~/projects/shop
+<span class="t-dim">Status:</span>  3 brains: catalogo, envios, tienda · MCP connected
+<span class="t-dim">All up to date.</span>
+  1. Set up / update this project  <span class="t-dim">command, hooks and Claude Code commands up to date, and reindexes the brains in flowbrain.yaml</span>
+  2. Analyze the whole project  <span class="t-dim">the agent you pick studies each repo, joins the services and completes the features and their specifications</span>
+  3. Re-index  <span class="t-dim">runs parsers and extractors again and regenerates the viewer</span>
+  4. Open the viewer  <span class="t-dim">opens it on localhost to see and fix: features, screens, fidelity, impact and 3D map</span>
+  5. See status  <span class="t-dim">repos up to date, counts and known gaps of each brain</span>
+  6. Connect an agent (MCP)  <span class="t-dim">connected in Claude Code; add another or register it again</span>
+<span class="t-inv"> 7. Update FlowBrain </span>  <span class="t-dim">you have 0.2.0: installs 0.5.0, the new one, and registers the MCP again</span>
+  8. Language: English · switch to Español  <span class="t-dim">saved for the next times</span>
+  q. Quit
+<span class="t-dim">↑/↓ and Enter, or the number. q to quit.</span></pre></figure>
+<figure class="term"><div class="term-bar"><span></span><span></span><span></span><em>7. Update FlowBrain</em></div><pre><span class="t-dim">I will install the latest published version (npm install -g @nicocroce/flowbrain@latest). Continue? (y/N) </span><span class="t-b">y</span>
+<span class="t-p">$ </span>npm install -g @nicocroce/flowbrain@latest
+<span class="t-p">$ </span>flowbrain setup --mcp
+<span class="t-ok">FlowBrain updated. If something in the index changed, pick Re-index.</span></pre></figure>
+  
+</article>
+
+<article class="feat" id="v0-2-0-specs-step">
+  <h3>The full analysis writes the specifications</h3>
+  <div class="txt"><p>«Analyze the whole project» adds a fourth step: it deduces the specifications of each feature. While developing, the agent adds use cases and specifications to the draft of a new feature, and updates them when an existing feature changes.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-2-0-contracts-ambiguous">
+  <h3>Contracts with ambiguous calls</h3>
+  <div class="txt"><p>Contracts no longer breaks on an ambiguous call: it lists the candidate endpoints of each pending call.</p></div>
+  
+  
+</article>
+</section>
+
+<section class="version" id="v0-1-1">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.1.1</h2><time datetime="2026-11-25">2026-11-25</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.1.1">GitHub release</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.1.1">npm 0.1.1</a></div>
+  </header>
+  <p class="summary">The package README on npm is now the same as the repo’s (English and Spanish), with images and links that work on npm.</p>
+  
+  
+</section>
+
+<section class="version" id="v0-1-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.1.0</h2><time datetime="2026-11-24">2026-11-24</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain" title="No GitHub release for this version">GitHub</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.1.0">npm 0.1.0</a></div>
+  </header>
+  <p class="summary">First published version, as <code>@nicocroce/flowbrain</code> (the command is <code>flowbrain</code>): a knowledge graph of your project that you can see in a viewer and that your agent queries through MCP.</p>
+  <p class="note">The viewer is the same in 0.1.0 and 0.1.1, so these screenshots were taken with 0.1.1.</p>
+  
+<article class="feat" id="v0-1-0-install">
+  <h3>Install and index</h3>
+  <div class="txt"><p><code>flowbrain install</code> sets up the project, detects the repositories, builds one or more brains, indexes them and leaves hooks and Claude Code commands in place.</p>
+<ul>
+<li><b>Deterministic parsers</b> for TypeScript/JavaScript (React, React Native, Vue, Svelte, Astro, Next, Nest, Express), PHP (Laravel, Symfony), OpenAPI, database schemas and infrastructure (Docker, CI, Kubernetes, Helm, Terraform, serverless).</li>
+<li><b>Project extractors</b> written by the agent and verified by FlowBrain, for what the parsers don’t understand.</li>
+<li><b>Several brains</b> in one project with <code>flowbrain.yaml</code>: queries cross between services.</li>
+<li>The PHP grammar ships as <code>.wasm</code> inside the package: installing compiles nothing native.</li>
+</ul></div>
+  <figure class="term"><div class="term-bar"><span></span><span></span><span></span><em>Terminal</em></div><pre><span class="t-p">$ </span>npm install -g @nicocroce/flowbrain
+<span class="t-c"># set up the project, detect repos, build brains, index, add hooks and Claude Code commands</span>
+<span class="t-p">$ </span>flowbrain install
+<span class="t-c"># the menu: analyze, re-index, open the viewer, connect the MCP…</span>
+<span class="t-p">$ </span>flowbrain</pre></figure>
+  
+</article>
+
+<article class="feat" id="v0-1-0-mcp">
+  <h3>MCP server and Claude Code commands</h3>
+  <div class="txt"><p>The MCP server (<code>flowbrain serve</code>) gives your agent 16 tools, plus <code>conexiones</code> when there are several brains. Claude Code gets the commands <code>/flowbrain-study</code>, <code>/flowbrain-index</code>, <code>/flowbrain-features</code>, <code>/flowbrain-specs</code> and <code>/flowbrain-tests</code>.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-1-0-viewer">
+  <h3>The viewer</h3>
+  <div class="txt"><p>A web viewer on localhost to see what FlowBrain understood: map, features, screens, contracts, specifications, impact, fidelity and batch requests for tests.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/010-3d-map.webp" title="Open the full-size image"><img src="img/010-3d-map.webp" width="2400" height="1370" alt="3D map with the three brains of the sample project and the golden line between them" loading="lazy" decoding="async"></a><figcaption>3D map: each brain is a group of repos; the golden lines are calls between brains.</figcaption></figure>
+<figure class="shot"><a href="img/010-features.webp" title="Open the full-size image"><img src="img/010-features.webp" width="2400" height="1370" alt="Features catalog of the sample project" loading="lazy" decoding="async"></a><figcaption>Features: the product catalog, brain by brain.</figcaption></figure>
+<figure class="shot"><a href="img/010-screen.webp" title="Open the full-size image"><img src="img/010-screen.webp" width="2400" height="1370" alt="The /checkout screen traced end to end, step by step" loading="lazy" decoding="async"></a><figcaption>Screens: a screen end to end, from the component to the table.</figcaption></figure>
+<figure class="shot"><a href="img/010-specifications.webp" title="Open the full-size image"><img src="img/010-specifications.webp" width="2400" height="1370" alt="Specifications screen with what to do next and the counts of use cases with and without tests" loading="lazy" decoding="async"></a><figcaption>Specifications: what each feature must satisfy, and what has a test.</figcaption></figure>
+<figure class="shot"><a href="img/010-impact.webp" title="Open the full-size image"><img src="img/010-impact.webp" width="2400" height="1370" alt="Impact screen with the pieces of the project and how many depend on each one" loading="lazy" decoding="async"></a><figcaption>Impact: pick a piece and see everything that depends on it.</figcaption></figure>
+<figure class="shot"><a href="img/010-contracts.webp" title="Open the full-size image"><img src="img/010-contracts.webp" width="2400" height="1370" alt="Contracts screen of the sample project" loading="lazy" decoding="async"></a><figcaption>Contracts: what each endpoint receives and returns, and the drift between services.</figcaption></figure>
+<figure class="shot"><a href="img/010-fidelity.webp" title="Open the full-size image"><img src="img/010-fidelity.webp" width="2400" height="1370" alt="Fidelity screen with a score per file" loading="lazy" decoding="async"></a><figcaption>Fidelity: how reliable the graph is for each file, and what is missing.</figcaption></figure></div>
+</article>
+</section>
+    <footer class="pie"><p>FlowBrain changelog. Source of truth: <a href="https://github.com/NicoCroce/FlowBrain/blob/main/packages/flowbrain/CHANGELOG.md">CHANGELOG.md</a>.</p><p><a href="#top">↑ Back to top</a></p></footer>
+  </main>
+</div>
+</body>
+</html>

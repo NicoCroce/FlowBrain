@@ -1,6 +1,6 @@
 # FlowBrain
 
-**English** · [Español](README.es.md)
+**English** · [Español](README.es.md) · [What’s new in each version](changelog/index.html)
 
 <p align="center"><img src="docs/images/hero-question.svg" alt="What did the AI really understand about your project? FlowBrain shows you: features, impact, rules and tests, with evidence." width="100%"></p>
 

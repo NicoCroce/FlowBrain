@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlowBrain · Cambios</title>
+<meta name="description" content="Qué cambió en cada versión de FlowBrain, explicado con capturas.">
+<link rel="alternate" hreflang="en" href="index.html">
+<link rel="stylesheet" href="changelog.css">
+</head>
+<body>
+<header id="cabecera">
+  <a class="marca" href="#top"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#9DB4FF" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="7" r="2.2"/><circle cx="18" cy="6" r="1.6"/><circle cx="12" cy="17" r="3"/><path d="M7.8 8.4l2.6 6M16.8 7.2l-3.4 7.4M8.2 7l8.2-.8"/></svg><span>FlowBrain</span><span class="sub">Cambios</span></a>
+  <nav class="idioma" aria-label="Language">
+    <a class="chip" href="index.html" hreflang="en" lang="en">EN</a>
+    <a class="chip on" href="index.es.html" hreflang="es" lang="es" aria-current="page">ES</a>
+  </nav>
+</header>
+<div class="layout" id="top">
+  <aside class="indice">
+    <p class="lbl">Versiones</p>
+    <ol>
+<li><a href="#v0-5-0"><span class="nv">0.5.0</span><span class="chip on">última</span><span class="nd">2026-11-28</span></a></li>
+<li><a href="#v0-4-0"><span class="nv">0.4.0</span><span class="nd">2026-11-27</span></a></li>
+<li><a href="#v0-3-0"><span class="nv">0.3.0</span><span class="nd">2026-11-27</span></a></li>
+<li><a href="#v0-2-0"><span class="nv">0.2.0</span><span class="nd">2026-11-27</span></a></li>
+<li><a href="#v0-1-1"><span class="nv">0.1.1</span><span class="nd">2026-11-25</span></a></li>
+<li><a href="#v0-1-0"><span class="nv">0.1.0</span><span class="nd">2026-11-24</span></a></li>
+    </ol>
+    <a class="btn pri full" href="https://www.npmjs.com/package/@nicocroce/flowbrain">npm · @nicocroce/flowbrain</a>
+    <a class="btn full" href="https://github.com/NicoCroce/FlowBrain">GitHub · NicoCroce/FlowBrain</a>
+  </aside>
+  <main class="pagina">
+    <h1>Novedades de FlowBrain</h1>
+    <p class="intro">Cada versión publicada, de la más nueva a la más vieja: qué hace cada funcionalidad, para qué sirve y cómo se usa.</p>
+    <p class="note">Las capturas son de un proyecto de ejemplo chico (una tienda online dividida en tres servicios: <code>tienda</code>, <code>catalogo</code> y <code>envios</code>), sacadas con el código de cada versión. En tu proyecto vas a ver tus propios nombres.</p>
+
+<section class="version" id="v0-5-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.5.0</h2><span class="chip on">última</span><time datetime="2026-11-28">2026-11-28</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.5.0">Release en GitHub</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.5.0">npm 0.5.0</a></div>
+  </header>
+  <p class="summary">Todo lo que le pedís al agente vive ahora detrás de un solo botón <b>Agente</b>, y cualquier pieza del Mapa 3D muestra su cadena completa, de punta a punta y entre cerebros.</p>
+  
+  
+<article class="feat" id="v0-5-0-agent-button">
+  <h3>Un solo botón Agente, como un carrito</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> La barra de arriba tiene un solo botón <b>Agente</b>. Su número suma lo que hay por pedir y lo que hay por revisar, y abre un panel con tres etapas: <em>Por pedir</em>, <em>Trabajando</em> y <em>A revisar</em>.</p>
+<p><strong>Para qué sirve.</strong> Un solo lugar para seguir todo lo que le pediste al agente. Reemplaza a la bandeja «Pedido (N)», al aviso «N borradores nuevos para revisar» y a la pestaña Borradores, que sigue como pantalla de detalle con «Abrir la revisión completa».</p>
+<p><strong>Cómo se usa.</strong> Sumá trabajo desde cualquier pantalla, abrí el panel y elegí <em>Pedir todos</em>. Mientras corre el lote, el panel pasa solo a <em>Trabajando</em>; cuando termina con algo nuevo, pasa a <em>A revisar</em>. Ahí ves los cambios, aceptás, descartás o pedís corrección sin salir de la pantalla en la que estás.</p></div>
+  
+  <div class="shots"><figure class="shot"><a href="img/050-agent-to-request.webp" title="Abrir la imagen en tamaño completo"><img src="img/050-agent-to-request.webp" width="1440" height="813" alt="Panel del agente en la etapa Por pedir, con cuatro archivos, su recomendación y el costo estimado" loading="lazy" decoding="async"></a><figcaption>Por pedir: lo que sumaste, con el proveedor, el modelo y el costo estimado antes de mandarlo.</figcaption></figure>
+<figure class="shot"><a href="img/050-agent-working.webp" title="Abrir la imagen en tamaño completo"><img src="img/050-agent-working.webp" width="1440" height="813" alt="Panel del agente en la etapa Trabajando mientras corre un lote de cuatro archivos" loading="lazy" decoding="async"></a><figcaption>Trabajando: el lote en curso, con el costo hasta ahora y «Cancelar todo».</figcaption></figure>
+<figure class="shot"><a href="img/050-agent-to-review.webp" title="Abrir la imagen en tamaño completo"><img src="img/050-agent-to-review.webp" width="1440" height="813" alt="Panel del agente en la etapa A revisar con tres borradores y sus botones Ver los cambios, Aceptar y Descartar" loading="lazy" decoding="async"></a><figcaption>A revisar: cada borrador que dejó el agente, con «Ver los cambios», «Aceptar» y «Descartar», o «Aceptar todo».</figcaption></figure>
+<figure class="shot"><a href="img/050-drafts-see-changes.webp" title="Abrir la imagen en tamaño completo"><img src="img/050-drafts-see-changes.webp" width="1440" height="813" alt="Pantalla Borradores con los cambios de un borrador campo por campo" loading="lazy" decoding="async"></a><figcaption>«Abrir la revisión completa» lleva a la pantalla Borradores, con cada cambio campo por campo.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-5-0-traceability">
+  <h3>Trazabilidad completa en el Mapa 3D</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> En el Mapa 3D, <em>Mostrar trazabilidad completa</em> en cualquier nodo dibuja la cadena de punta a punta que pasa por él (funcionalidad → pantalla → hook → endpoint → método → tabla), en las dos direcciones y entre cerebros.</p>
+<p><strong>Para qué sirve.</strong> Para ver todo lo que toca una pieza, y todo lo que llega a ella, antes de cambiarla, con la evidencia de cada paso.</p>
+<p><strong>Cómo se usa.</strong> Elegí un nodo en el Mapa 3D (o buscalo) y tocá <em>Mostrar trazabilidad completa</em>. Hay dos vistas:</p>
+<ul>
+<li><b>Diagrama (2D)</b>, por defecto: una caja neón por cerebro con una columna por capa. Los saltos entre cerebros van en dorado con su rótulo. Arrastrá para moverte, usá la rueda para el zoom, o «−», «+» y «Ajustar».</li>
+<li><b>En los cerebros (3D)</b>: cada pieza en su lugar, el resto apagado y la cámara encuadrando los cerebros que toca.</li>
+</ul>
+<p>Al hacer clic en una pieza se abre su ficha: evidencia, funcionalidad, fidelidad, cuántas funcionalidades alcanza si cambia y lo propio de su tipo (columnas de una tabla, recorrido de un método, contrato de un endpoint…), con «Ver código», «Trazar desde acá» y «Pedir al agente». Lo que el grafo no tiene se dice que falta. Abajo, una lista da la evidencia <code>repo:ruta#Ln</code> de cada paso, los huecos y lo que quedó afuera. Los agentes tienen lo mismo con la herramienta nueva del MCP, <code>trazabilidad</code>.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/050-trace-2d.webp" title="Abrir la imagen en tamaño completo"><img src="img/050-trace-2d.webp" width="2400" height="1370" alt="Trazabilidad completa de la pantalla /checkout como diagrama 2D, con la ficha de la pantalla elegida a la derecha" loading="lazy" decoding="async"></a><figcaption>Diagrama (2D) de la pantalla <code>/checkout</code>: 15 piezas en un cerebro, capa por capa.</figcaption></figure>
+<figure class="shot"><a href="img/050-trace-cross-brain.webp" title="Abrir la imagen en tamaño completo"><img src="img/050-trace-cross-brain.webp" width="2400" height="1370" alt="Diagrama de trazabilidad de un endpoint con un salto dorado del cerebro tienda al cerebro catalogo" loading="lazy" decoding="async"></a><figcaption>Un salto entre cerebros, en dorado con su rótulo: <code>tienda</code> llama a <code>catalogo</code> por HTTP.</figcaption></figure>
+<figure class="shot"><a href="img/050-trace-3d.webp" title="Abrir la imagen en tamaño completo"><img src="img/050-trace-3d.webp" width="2400" height="1370" alt="La misma trazabilidad vista En los cerebros (3D), con la cadena encendida y el resto del mapa apagado" loading="lazy" decoding="async"></a><figcaption>En los cerebros (3D): la cadena encendida en su lugar, el resto apagado.</figcaption></figure>
+<figure class="shot"><a href="img/050-trace-method-card.webp" title="Abrir la imagen en tamaño completo"><img src="img/050-trace-method-card.webp" width="2400" height="1370" alt="Ficha del método postPayment dentro de la trazabilidad, con evidencia, fidelidad e impacto" loading="lazy" decoding="async"></a><figcaption>La ficha de un método: evidencia, fidelidad, impacto, su recorrido y las tablas que lee y escribe.</figcaption></figure>
+<figure class="shot narrow"><a href="img/050-trace-card-actions.webp" title="Abrir la imagen en tamaño completo"><img src="img/050-trace-card-actions.webp" width="450" height="1286" alt="Detalle de la ficha de una pieza con los botones Ver código y Trazar desde acá" loading="lazy" decoding="async"></a><figcaption>Detalle de la ficha, con «Ver código» y «Trazar desde acá».</figcaption></figure>
+<figure class="shot narrow"><a href="img/050-trace-list.webp" title="Abrir la imagen en tamaño completo"><img src="img/050-trace-list.webp" width="450" height="1286" alt="Lista de la cadena por capa: funcionalidades, pantallas, hooks y componentes, archivos y endpoints" loading="lazy" decoding="async"></a><figcaption>La cadena por capa, debajo de la ficha, con la evidencia de cada paso.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-5-0-real-agent">
+  <h3>Lotes con el agente, probados con un agente real</h3>
+  <div class="txt"><p>Los lotes se corrieron con un agente real y se arreglaron tres cosas: el agente encuentra la carpeta de cada repo y compila el cerebro correcto; en <em>Trabajando</em>, lo que está corriendo va primero; y un lote cancelado ya no muestra un costo de US$ 0.000.</p></div>
+  
+  
+</article>
+</section>
+
+<section class="version" id="v0-4-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.4.0</h2><time datetime="2026-11-27">2026-11-27</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.4.0">Release en GitHub</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.4.0">npm 0.4.0</a></div>
+  </header>
+  <p class="summary">Un solo pedido al agente para todo el visor: desde cualquier pantalla sumás trabajo a la misma lista, lo mandás en lotes y ves cómo terminó cada ítem. Y una pantalla nueva, Borradores, para revisar lo que escribió el agente.</p>
+  
+  
+<article class="feat" id="v0-4-0-single-request">
+  <h3>Un solo pedido al agente</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> La bandeja «Pedido (N)» de la barra de arriba se ve desde cualquier pantalla. Su panel junta tests y archivos por asociar, con el costo estimado de cada tipo y el total. Lo que ya tenías pedido en cada pantalla se conserva.</p>
+<p><strong>Cómo se usa.</strong> Sumá trabajo desde cualquier pantalla, abrí la bandeja y elegí «Pedir todos»: manda un lote por tipo.</p></div>
+  
+  <div class="shots"><figure class="shot"><a href="img/040-single-request.webp" title="Abrir la imagen en tamaño completo"><img src="img/040-single-request.webp" width="2400" height="1370" alt="Panel del pedido con 3 funcionalidades y 4 archivos, el costo estimado de cada tipo y el total" loading="lazy" decoding="async"></a><figcaption>Un solo panel para todo: casos de uso por escribir y archivos por asociar, con el costo total.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-4-0-unassigned-request">
+  <h3>Sin asociar: pedirle al agente que asocie archivos</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> En Sin asociar, «Pedir» en cada archivo, «Pedir los N» en cada carpeta o «Pedir los N de la lista» los suma al pedido, con el costo estimado. «Pedir todos» los manda en lotes de hasta 30 archivos por cerebro, y «Descargar .md» baja la lista entera para cualquier agente.</p>
+<p><strong>Para qué sirve.</strong> Para completar el catálogo (cada archivo asociado a una funcionalidad) sin hacerlo archivo por archivo.</p></div>
+  
+  <div class="shots"><figure class="shot"><a href="img/040-unassigned-request.webp" title="Abrir la imagen en tamaño completo"><img src="img/040-unassigned-request.webp" width="2400" height="1370" alt="Pantalla Sin asociar con archivos marcados En el pedido y el panel del pedido a la derecha" loading="lazy" decoding="async"></a><figcaption>Cada archivo pedido muestra «✔ En el pedido»; el panel los lista con su recomendación.</figcaption></figure>
+<figure class="shot"><a href="img/040-requested-files.webp" title="Abrir la imagen en tamaño completo"><img src="img/040-requested-files.webp" width="2400" height="1370" alt="Panel del pedido con cuatro archivos por asociar, su confianza y el costo estimado" loading="lazy" decoding="async"></a><figcaption>Los archivos por asociar, con su confianza y el costo estimado.</figcaption></figure>
+<figure class="shot"><a href="img/040-batch-running.webp" title="Abrir la imagen en tamaño completo"><img src="img/040-batch-running.webp" width="2400" height="1370" alt="Panel del pedido mientras corre un lote, con la barra de avance y Cancelar todo" loading="lazy" decoding="async"></a><figcaption>Mientras corre un lote, lo que lleva queda bloqueado hasta que termine.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-4-0-batch-result">
+  <h3>Cómo terminó cada ítem</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> Al terminar un lote, cada ítem dice cómo terminó, igual en todas las pantallas: «✔ Resuelto por el agente» con lo que cambió (test nuevo, puntaje nuevo, archivo asociado, borrador para revisar) o «No lo pudo resolver» con el motivo que dio el agente y «Pedir de nuevo». Se ve en el panel y junto al botón de cada fila.</p>
+<p><strong>Para qué sirve.</strong> Ya no hace falta recargar: el visor trae solo los datos nuevos, en la misma pantalla y el mismo scroll. La bandeja avisa si el lote terminó mientras mirabas otra pantalla.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/040-batch-result.webp" title="Abrir la imagen en tamaño completo"><img src="img/040-batch-result.webp" width="2400" height="1370" alt="Lote terminado: 2 archivos resueltos y 2 que el agente no pudo resolver, cada uno con su motivo y Pedir de nuevo" loading="lazy" decoding="async"></a><figcaption>Un lote terminado: lo que se resolvió, lo que no y por qué, con el costo real.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-4-0-specs-fidelity-contracts">
+  <h3>Especificaciones, Fidelidad y Contratos van al mismo pedido</h3>
+  <div class="txt"><ul>
+<li><b>Especificaciones.</b> «Agrupar en casos de uso», «Escribir casos de uso» y las correcciones (casos marcados como mal y reglas que están mal) ya no abren un recuadro para copiar: se suman al pedido y se mandan en lote con «Pedir todos». El agente solo puede editar las páginas de las funcionalidades, y el visor saca de la lista lo que quedó resuelto.</li>
+<li><b>Fidelidad.</b> Ya no hay planes para copiar: «Pedir» en cada archivo, o «Pedir los N de la lista» (con las relaciones que marques), los suma al pedido. El agente solo puede declarar en la carpeta del cerebro (<code>calls.yaml</code>, extractores, páginas de tablas); al terminar cada tanda se reindexa y sale de la lista lo que ya no tiene las faltas pedidas.</li>
+<li><b>Contratos.</b> Cada problema de la deriva (llamadas que nadie atiende, endpoints que nadie llama, campos que no coinciden) se suma al pedido con «Pedir», o por sección con «Pedir los N». El agente arregla la llamada o declara su destino, y lo que se podría borrar lo propone en una nota: nunca borra nada. Un endpoint que nadie llama a propósito se marca «Sin uso a propósito» y sale de la deriva (también para el MCP); se deshace desde la misma pantalla.</li>
+</ul></div>
+  
+  <div class="shots"><figure class="shot"><a href="img/040-fidelity-request.webp" title="Abrir la imagen en tamaño completo"><img src="img/040-fidelity-request.webp" width="2400" height="1370" alt="Pantalla Fidelidad con las relaciones a pedir marcadas y archivos sumados al pedido" loading="lazy" decoding="async"></a><figcaption>Fidelidad: marcá qué relaciones pedir y sumá los archivos con «Pedir».</figcaption></figure>
+<figure class="shot"><a href="img/040-contracts-drift.webp" title="Abrir la imagen en tamaño completo"><img src="img/040-contracts-drift.webp" width="2400" height="1370" alt="Deriva de Contratos con llamadas que nadie atiende y endpoints que nadie llama, cada uno con Pedir y Sin uso a propósito" loading="lazy" decoding="async"></a><figcaption>Contratos: cada problema de la deriva va al pedido; un endpoint se puede marcar «Sin uso a propósito».</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-4-0-drafts">
+  <h3>Pantalla nueva: Borradores</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> Muestra lo que el agente dejó en <code>_drafts/</code> (funcionalidades, especificaciones, librerías, páginas técnicas y notas), y qué cambia cada uno frente a la página actual.</p>
+<p><strong>Cómo se usa.</strong> «Aceptar» y «Aceptar todo» lo promueven como <code>flowbrain promote</code> (si el cerebro deja de compilar, se deshace y se ve el error). «Descartar» lo borra y «Pedir corrección» lo devuelve al agente con tu nota, desde el mismo pedido. La barra cuenta los pendientes y la bandeja avisa cuando un lote dejó borradores. Sin servidor, te da los comandos de terminal.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/040-drafts.webp" title="Abrir la imagen en tamaño completo"><img src="img/040-drafts.webp" width="2400" height="1370" alt="Pantalla Borradores con dos borradores; uno abierto muestra sus cambios campo por campo" loading="lazy" decoding="async"></a><figcaption>Cada borrador dice si es una página nueva o cambia una, y muestra la diferencia campo por campo.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-4-0-features-request">
+  <h3>Funcionalidades: pedir descripción, casos de uso y especificaciones</h3>
+  <div class="txt"><p>La ficha de una funcionalidad tiene «Pedir descripción» (nombre de negocio y descripción, cuando faltan) y «Pedir casos de uso y especificaciones» (el mismo pedido que en Especificaciones: las dos pantallas muestran «✔ En el pedido»). El catálogo tiene «Pedir las N» para las que no tienen descripción. Sin funcionalidades, cada cerebro tiene «Pedir que proponga las funcionalidades». El agente solo escribe borradores en <code>_drafts/product/</code>, que una persona revisa y promueve.</p></div>
+  
+  <div class="shots"><figure class="shot"><a href="img/040-feature-request-description.webp" title="Abrir la imagen en tamaño completo"><img src="img/040-feature-request-description.webp" width="2400" height="1370" alt="Ficha de la funcionalidad Product page sin descripción y el botón que ya dice En el pedido" loading="lazy" decoding="async"></a><figcaption>Una funcionalidad sin descripción: un clic la suma al pedido.</figcaption></figure></div>
+</article>
+</section>
+
+<section class="version" id="v0-3-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.3.0</h2><time datetime="2026-11-27">2026-11-27</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.3.0">Release en GitHub</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.3.0">npm 0.3.0</a></div>
+  </header>
+  <p class="summary">Sin asociar se vuelve más útil: cada recomendación dice qué tan segura es, podés leer el código sin salir del visor, mandar la lista al agente y apartar lo que no es de producto.</p>
+  
+  
+<article class="feat" id="v0-3-0-confidence">
+  <h3>Qué tan segura es cada recomendación</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> En Sin asociar, cada funcionalidad recomendada dice qué tan segura es (alta, media o baja) y por qué, en el idioma del visor. Se puede filtrar por confianza, y «Aceptar las de confianza alta» asocia de una vez las más seguras, con confirmación.</p>
+<p><strong>Para qué sirve.</strong> Para asociar rápido los archivos obvios y dedicar tu tiempo solo a los dudosos.</p></div>
+  
+  <div class="shots"><figure class="shot"><a href="img/030-unassigned-confidence.webp" title="Abrir la imagen en tamaño completo"><img src="img/030-unassigned-confidence.webp" width="2400" height="1370" alt="Archivos sin asociar agrupados por carpeta, cada uno con su funcionalidad recomendada, nivel de confianza y motivo" loading="lazy" decoding="async"></a><figcaption>Cada recomendación con su confianza y su motivo, como «imported by 1 file of Product page».</figcaption></figure>
+<figure class="shot"><a href="img/030-confidence-filter.webp" title="Abrir la imagen en tamaño completo"><img src="img/030-confidence-filter.webp" width="2400" height="1370" alt="Pantalla Sin asociar con el filtro de confianza y el botón Aceptar las de confianza alta" loading="lazy" decoding="async"></a><figcaption>El filtro de confianza y «Aceptar las de confianza alta».</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-3-0-view-code">
+  <h3>Ver código en línea</h3>
+  <div class="txt"><p>«Ver código» abre el archivo sin asociar debajo de su fila, sin ir al editor (con el visor servido).</p></div>
+  
+  <div class="shots"><figure class="shot"><a href="img/030-view-code.webp" title="Abrir la imagen en tamaño completo"><img src="img/030-view-code.webp" width="2400" height="1370" alt="El código de productos.ts abierto debajo de su fila en la lista de Sin asociar" loading="lazy" decoding="async"></a><figcaption>El archivo se abre debajo de su fila, con números de línea.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-3-0-send-to-agent">
+  <h3>Mandar al agente, librerías y funcionalidades nuevas</h3>
+  <div class="txt"><p>«Mandar al agente» manda los archivos sin asociar a Claude Code, que solo puede editar las páginas de funcionalidades y librerías de su cerebro y dejar borradores. El código compartido se asocia a una librería («Asociar a una librería…»), o se le pide al agente que la cree. A un archivo sin pista se le puede pedir una funcionalidad nueva, como borrador con casos de uso y especificaciones.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/030-send-to-agent.webp" title="Abrir la imagen en tamaño completo"><img src="img/030-send-to-agent.webp" width="2400" height="630" alt="Recuadro del pedido al agente con el botón Mandar al agente y el texto que va a mandar" loading="lazy" decoding="async"></a><figcaption>«Mandar al agente» muestra el pedido exacto antes de mandarlo, y también se puede copiar.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-3-0-not-product">
+  <h3>«No es de producto…»</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> Marca un archivo o una carpeta (tests, configuración, scripts, generados) como que no es de producto, con su motivo, y lo saca de la lista. La marca queda en <code>not-product.yaml</code>, sobrevive a reindexar y se deshace desde la misma pantalla.</p>
+<p>Para los agentes, <code>sin_asociar</code> (MCP) y <code>flowbrain unassigned</code> cuentan lo marcado y suman la confianza de cada recomendación.</p></div>
+  
+  <div class="shots"><figure class="shot"><a href="img/030-not-product.webp" title="Abrir la imagen en tamaño completo"><img src="img/030-not-product.webp" width="2400" height="1370" alt="Recuadro No es de producto para openapi.yaml con los selectores Qué y Por qué y el botón para marcarlo" loading="lazy" decoding="async"></a><figcaption>Elegí qué (el archivo o su carpeta) y por qué, y sale de la lista.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-3-0-open-viewer">
+  <h3>«Abrir el visor» no reusa un visor viejo</h3>
+  <div class="txt"><p>Si sigue corriendo un visor de una versión anterior de FlowBrain, «Abrir el visor» levanta uno nuevo en el puerto siguiente y avisa dónde está el viejo para que lo cierres.</p></div>
+  
+  
+</article>
+</section>
+
+<section class="version" id="v0-2-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.2.0</h2><time datetime="2026-11-27">2026-11-27</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.2.0">Release en GitHub</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.2.0">npm 0.2.0</a></div>
+  </header>
+  <p class="summary">El menú avisa cuando hay una versión nueva y actualiza FlowBrain por vos. El análisis completo ahora también escribe las especificaciones, y el agente las mantiene al día mientras desarrolla.</p>
+  
+  
+<article class="feat" id="v0-2-0-update">
+  <h3>Aviso de versión nueva y «Actualizar FlowBrain»</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> El menú (<code>flowbrain</code>) avisa cuando hay una versión nueva publicada y recomienda actualizar. «Actualizar FlowBrain» la instala y vuelve a registrar el servidor MCP con la versión nueva (<code>flowbrain setup --mcp</code>). Si ya tenés la última, lo dice y no reinstala.</p>
+<p><strong>Para qué sirve.</strong> Para que tu agente no siga hablando con un servidor MCP viejo después de actualizar.</p></div>
+  <figure class="term"><div class="term-bar"><span></span><span></span><span></span><em>flowbrain — el menú con una versión nueva publicada</em></div><pre><span class="t-b">FlowBrain</span> <span class="t-dim">0.2.0</span>
+<span class="t-b">Hay una versión nueva: 0.5.0</span> (tenés la 0.2.0): te recomiendo Actualizar FlowBrain
+<span class="t-dim">Proyecto:</span> ~/projects/shop
+<span class="t-dim">Estado:</span>  3 cerebros: catalogo, envios, tienda · MCP conectado
+<span class="t-dim">Todo al día.</span>
+  1. Actualizar la configuración  <span class="t-dim">comando, hooks y comandos de Claude Code al día, y reindexa los cerebros de flowbrain.yaml</span>
+  2. Analizar el proyecto completo  <span class="t-dim">el agente que elijas estudia cada repo, une los servicios y completa las funcionalidades y sus especificaciones</span>
+  3. Reindexar  <span class="t-dim">vuelve a correr parsers y extractores y regenera el visor</span>
+  4. Abrir el visor  <span class="t-dim">lo abre en localhost para ver y corregir: funcionalidades, pantallas, fidelidad, impacto y mapa 3D</span>
+  5. Ver estado  <span class="t-dim">repos al día, conteos y huecos conocidos de cada cerebro</span>
+  6. Conectar un agente (MCP)  <span class="t-dim">conectado en Claude Code; suma otro o lo registra de nuevo</span>
+<span class="t-inv"> 7. Actualizar FlowBrain </span>  <span class="t-dim">tenés la 0.2.0: instala la 0.5.0, la nueva, y vuelve a registrar el MCP</span>
+  8. Idioma: castellano · cambiar a English  <span class="t-dim">se guarda para las próximas veces</span>
+  q. Salir
+<span class="t-dim">↑/↓ y Enter, o el número. q para salir.</span></pre></figure>
+<figure class="term"><div class="term-bar"><span></span><span></span><span></span><em>7. Actualizar FlowBrain</em></div><pre><span class="t-dim">Voy a instalar la última versión publicada (npm install -g @nicocroce/flowbrain@latest). ¿Sigo? (s/N) </span><span class="t-b">s</span>
+<span class="t-p">$ </span>npm install -g @nicocroce/flowbrain@latest
+<span class="t-p">$ </span>flowbrain setup --mcp
+<span class="t-ok">FlowBrain actualizado. Si cambió algo del índice, elegí Reindexar.</span></pre></figure>
+  
+</article>
+
+<article class="feat" id="v0-2-0-specs-step">
+  <h3>El análisis completo escribe las especificaciones</h3>
+  <div class="txt"><p>«Analizar el proyecto completo» suma un cuarto paso: deduce las especificaciones de cada funcionalidad. Mientras desarrolla, el agente agrega casos de uso y especificaciones al borrador de una funcionalidad nueva, y actualiza las de una que cambia.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-2-0-contracts-ambiguous">
+  <h3>Contratos con llamadas ambiguas</h3>
+  <div class="txt"><p>Contratos ya no se rompe con una llamada ambigua: lista los endpoints candidatos de cada llamada pendiente.</p></div>
+  
+  
+</article>
+</section>
+
+<section class="version" id="v0-1-1">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.1.1</h2><time datetime="2026-11-25">2026-11-25</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.1.1">Release en GitHub</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.1.1">npm 0.1.1</a></div>
+  </header>
+  <p class="summary">El README del paquete en npm es el mismo del repo (inglés y castellano), con imágenes y links que funcionan en npm.</p>
+  
+  
+</section>
+
+<section class="version" id="v0-1-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.1.0</h2><time datetime="2026-11-24">2026-11-24</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain" title="Esta versión no tiene release en GitHub">GitHub</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.1.0">npm 0.1.0</a></div>
+  </header>
+  <p class="summary">Primera versión publicada, como <code>@nicocroce/flowbrain</code> (el comando es <code>flowbrain</code>): un grafo de conocimiento de tu proyecto que ves en un visor y que tu agente consulta por MCP.</p>
+  <p class="note">El visor es el mismo en 0.1.0 y 0.1.1, así que estas capturas se sacaron con la 0.1.1.</p>
+  
+<article class="feat" id="v0-1-0-install">
+  <h3>Instalar e indexar</h3>
+  <div class="txt"><p><code>flowbrain install</code> configura el proyecto, detecta los repositorios, arma uno o varios cerebros, los indexa y deja hooks y comandos de Claude Code.</p>
+<ul>
+<li><b>Parsers determinísticos</b> para TypeScript/JavaScript (React, React Native, Vue, Svelte, Astro, Next, Nest, Express), PHP (Laravel, Symfony), OpenAPI, esquemas de base de datos e infraestructura (Docker, CI, Kubernetes, Helm, Terraform, serverless).</li>
+<li><b>Extractores del proyecto</b> escritos por el agente y verificados por FlowBrain, para lo que los parsers no entienden.</li>
+<li><b>Varios cerebros</b> en un proyecto con <code>flowbrain.yaml</code>: las consultas cruzan entre servicios.</li>
+<li>La gramática de PHP viaja como <code>.wasm</code> dentro del paquete: la instalación no compila nada nativo.</li>
+</ul></div>
+  <figure class="term"><div class="term-bar"><span></span><span></span><span></span><em>Terminal</em></div><pre><span class="t-p">$ </span>npm install -g @nicocroce/flowbrain
+<span class="t-c"># configura el proyecto, detecta los repos, arma los cerebros, indexa y deja hooks y comandos de Claude Code</span>
+<span class="t-p">$ </span>flowbrain install
+<span class="t-c"># el menú: analizar, reindexar, abrir el visor, conectar el MCP…</span>
+<span class="t-p">$ </span>flowbrain</pre></figure>
+  
+</article>
+
+<article class="feat" id="v0-1-0-mcp">
+  <h3>Servidor MCP y comandos de Claude Code</h3>
+  <div class="txt"><p>El servidor MCP (<code>flowbrain serve</code>) le da a tu agente 16 herramientas, más <code>conexiones</code> cuando hay varios cerebros. Claude Code suma los comandos <code>/flowbrain-study</code>, <code>/flowbrain-index</code>, <code>/flowbrain-features</code>, <code>/flowbrain-specs</code> y <code>/flowbrain-tests</code>.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-1-0-viewer">
+  <h3>El visor</h3>
+  <div class="txt"><p>Un visor web en localhost para ver lo que entendió FlowBrain: mapa, funcionalidades, pantallas, contratos, especificaciones, impacto, fidelidad y pedido de tests en lote.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/010-3d-map.webp" title="Abrir la imagen en tamaño completo"><img src="img/010-3d-map.webp" width="2400" height="1370" alt="Mapa 3D con los tres cerebros del proyecto de ejemplo y la línea dorada entre ellos" loading="lazy" decoding="async"></a><figcaption>Mapa 3D: cada cerebro es un grupo de repos; las líneas doradas son llamadas entre cerebros.</figcaption></figure>
+<figure class="shot"><a href="img/010-features.webp" title="Abrir la imagen en tamaño completo"><img src="img/010-features.webp" width="2400" height="1370" alt="Catálogo de funcionalidades del proyecto de ejemplo" loading="lazy" decoding="async"></a><figcaption>Funcionalidades: el catálogo del producto, cerebro por cerebro.</figcaption></figure>
+<figure class="shot"><a href="img/010-screen.webp" title="Abrir la imagen en tamaño completo"><img src="img/010-screen.webp" width="2400" height="1370" alt="La pantalla /checkout trazada de punta a punta, paso a paso" loading="lazy" decoding="async"></a><figcaption>Pantallas: una pantalla de punta a punta, del componente a la tabla.</figcaption></figure>
+<figure class="shot"><a href="img/010-specifications.webp" title="Abrir la imagen en tamaño completo"><img src="img/010-specifications.webp" width="2400" height="1370" alt="Pantalla Especificaciones con lo que falta hacer y los conteos de casos de uso con y sin tests" loading="lazy" decoding="async"></a><figcaption>Especificaciones: lo que tiene que cumplir cada funcionalidad, y qué tiene test.</figcaption></figure>
+<figure class="shot"><a href="img/010-impact.webp" title="Abrir la imagen en tamaño completo"><img src="img/010-impact.webp" width="2400" height="1370" alt="Pantalla Impacto con las piezas del proyecto y cuántas dependen de cada una" loading="lazy" decoding="async"></a><figcaption>Impacto: elegí una pieza y mirá todo lo que depende de ella.</figcaption></figure>
+<figure class="shot"><a href="img/010-contracts.webp" title="Abrir la imagen en tamaño completo"><img src="img/010-contracts.webp" width="2400" height="1370" alt="Pantalla Contratos del proyecto de ejemplo" loading="lazy" decoding="async"></a><figcaption>Contratos: qué recibe y devuelve cada endpoint, y la deriva entre servicios.</figcaption></figure>
+<figure class="shot"><a href="img/010-fidelity.webp" title="Abrir la imagen en tamaño completo"><img src="img/010-fidelity.webp" width="2400" height="1370" alt="Pantalla Fidelidad con un puntaje por archivo" loading="lazy" decoding="async"></a><figcaption>Fidelidad: qué tan confiable es el grafo en cada archivo, y qué falta.</figcaption></figure></div>
+</article>
+</section>
+    <footer class="pie"><p>Cambios de FlowBrain. La fuente es <a href="https://github.com/NicoCroce/FlowBrain/blob/main/packages/flowbrain/CHANGELOG.md">CHANGELOG.md</a>.</p><p><a href="#top">↑ Volver arriba</a></p></footer>
+  </main>
+</div>
+</body>
+</html>
