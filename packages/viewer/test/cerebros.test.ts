@@ -57,7 +57,7 @@ describe("visor de varios cerebros", () => {
 
   it("el mapa 3D habla inglés por defecto y castellano con el switch, y rehace sus paneles al cambiar de idioma", () => {
     for (const par of [['"Turn all on"', '"Prender todo"'], ['"What travels between brains"', '"Qué viaja entre cerebros"'], ['["Features", "Feature", "Funcionalidades", "Funcionalidad"]'], ['llama_a: "calls"']]) for (const t of par) expect(GRAFO3D_JS).toContain(t);
-    expect(GRAFO3D_JS).toContain("window.brainI18n.alCambiar(function () { rotular(); ui(); resultados(); })");
+    expect(GRAFO3D_JS).toContain("window.brainI18n.alCambiar(function () { rotular(); ui(); resultados(); panelIzq.rotular(); })");
   });
 
   it("fidelidad: cada fila dice de qué cerebro es, con sus ids prefijados; un cerebro sin índice no aporta filas", () => {

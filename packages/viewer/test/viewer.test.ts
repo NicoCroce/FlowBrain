@@ -40,6 +40,18 @@ describe("viewer.html", () => {
     for (const p of ["window.brainEspecificaciones = {", "window.brainSinAsociar = {"]) expect(html.indexOf(p)).toBeGreaterThan(pedido);
   });
 
+  it("el panel izquierdo del Mapa 3D se pliega con un botón accesible, antes del panel en el orden del foco", async () => {
+    const html = renderViewer(await graph());
+    const btn = /<button type="button" id="m3-izq-btn"[^>]*>/.exec(html)![0];
+    expect(btn).toContain('aria-controls="m3-izq"');
+    expect(btn).toContain('aria-expanded="true"');
+    expect(btn).toContain("aria-keyshortcuts=");
+    // El botón va antes del panel: con Tab se llega al botón (que lo asoma) y de ahí adentro del panel.
+    expect(html.indexOf('id="m3-izq-btn"')).toBeLessThan(html.indexOf('<aside id="m3-izq"'));
+    expect(html).toContain('localStorage.getItem("flowbrain-m3-izq")');
+    expect(html).toMatch(/prefers-reduced-motion: reduce\) \{ #app\.izq-plegada \.m3-izq/);
+  });
+
   it("el Mapa 3D trae la trazabilidad completa del core, y con los datos de la página arma la cadena de un endpoint", async () => {
     const html = renderViewer(await graph());
     expect(html).toContain("function redDeFlujo(d)");

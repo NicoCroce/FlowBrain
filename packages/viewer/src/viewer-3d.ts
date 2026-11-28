@@ -1115,6 +1115,62 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
     asa.addEventListener("dblclick", function () { poner(300); soltar(); });
   })();
 
+  // El panel izquierdo se pliega para ver el mapa entero: el botón lo oculta y el lienzo toma el ancho (se redimensiona
+  // solo en cada cuadro); plegado, pasar el mouse por el borde o el botón, o llevarle el foco, lo asoma encima del lienzo
+  // sin mover nada, y se vuelve a ir al salir. El botón de nuevo lo fija. Se recuerda en este navegador; Ctrl/⌘+B alterna.
+  var panelIzq = (function () {
+    var app = document.getElementById("app"), btn = $("m3-izq-btn"), izq = $("m3-izq"), borde = $("m3-borde");
+    if (!btn || !izq) return { rotular: function () {} };
+    var fijo = true, encima = { btn: false, izq: false, borde: false }, timer = 0, callar = false;
+    try { fijo = localStorage.getItem("flowbrain-m3-izq") !== "plegado"; } catch (e) { /* sin almacenamiento */ }
+    // El foco cuenta si está en el panel o si llegó al botón con el teclado (un clic también le deja el foco).
+    var visible = function (el) { try { return el.matches(":focus-visible"); } catch (e) { return true; } };
+    var conFoco = function () { var a = document.activeElement; return !!a && (izq.contains(a) || (a === btn && visible(btn))); };
+    var asomado = function () { return !fijo && app.classList.contains("izq-asoma"); };
+    function rotular() {
+      btn.setAttribute("aria-expanded", String(fijo || asomado()));
+      var txt = fijo ? L("Hide the side panel (Ctrl+B)", "Ocultar el panel lateral (Ctrl+B)") : L("Pin the side panel (Ctrl+B)", "Fijar el panel lateral (Ctrl+B)");
+      btn.setAttribute("aria-label", txt); btn.title = txt;
+      btn.classList.toggle("on", fijo);
+    }
+    function pintar() { app.classList.toggle("izq-plegada", !fijo); if (fijo) app.classList.remove("izq-asoma"); rotular(); }
+    function asomar() { clearTimeout(timer); if (fijo || callar) return; app.classList.add("izq-asoma"); rotular(); }
+    function irseLuego() {
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        if (fijo || encima.btn || encima.izq || encima.borde || conFoco()) return;
+        app.classList.remove("izq-asoma"); rotular();
+      }, 280);
+    }
+    function alternar() {
+      fijo = !fijo;
+      try { localStorage.setItem("flowbrain-m3-izq", fijo ? "fijo" : "plegado"); } catch (e) { /* sin almacenamiento */ }
+      // Recién plegado con el mouse o el foco encima: no se asoma hasta que el puntero salga y el foco se vaya.
+      app.classList.remove("izq-asoma"); callar = !fijo;
+      pintar();
+    }
+    [["btn", btn], ["izq", izq], ["borde", borde]].forEach(function (par) {
+      if (!par[1]) return;
+      par[1].addEventListener("mouseenter", function () { encima[par[0]] = true; if (par[0] !== "izq" || asomado()) asomar(); });
+      par[1].addEventListener("mouseleave", function () { encima[par[0]] = false; if (par[0] === "btn") callar = false; irseLuego(); });
+    });
+    btn.addEventListener("click", alternar);
+    btn.addEventListener("focus", function () { if (visible(btn)) asomar(); });
+    btn.addEventListener("blur", function () { if (!encima.btn) callar = false; irseLuego(); });
+    izq.addEventListener("focusin", asomar);
+    izq.addEventListener("focusout", irseLuego);
+    // Escape cierra el panel asomado y devuelve el foco al botón.
+    izq.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && asomado()) { callar = true; btn.focus(); app.classList.remove("izq-asoma"); rotular(); ev.stopPropagation(); } });
+    document.addEventListener("keydown", function (ev) {
+      if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey || (ev.key !== "b" && ev.key !== "B") || !canvas.offsetParent) return;
+      ev.preventDefault();
+      if (fijo && izq.contains(document.activeElement)) btn.focus();
+      alternar();
+    });
+    pintar();
+    return { rotular: rotular };
+  })();
+
   document.getElementById("app").addEventListener("click", function (ev) {
     var b = ev.target.closest ? ev.target.closest("button, a") : null;
     if (!b || b.tagName === "A") return;
@@ -1193,7 +1249,7 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
   $("m3-int").addEventListener("input", function (ev) { S.intensidad = parseFloat(ev.target.value) / 100; $("m3-int-txt").textContent = ev.target.value + "%"; });
   ui();
   // Al cambiar de idioma: los nombres de los tipos y todos los paneles (el lienzo se repinta solo en cada cuadro).
-  if (window.brainI18n) window.brainI18n.alCambiar(function () { rotular(); ui(); resultados(); });
+  if (window.brainI18n) window.brainI18n.alCambiar(function () { rotular(); ui(); resultados(); panelIzq.rotular(); });
 
   function mostrarMapa() { if (!corriendo) { corriendo = true; loop(); } }
   // El color de un cerebro, por su número o su nombre: el mismo del mapa 3D en todas las pantallas.

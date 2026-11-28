@@ -517,7 +517,20 @@ button.pestana { border-top: 0; border-left: 0; border-right: 0; background: non
 a.nb { text-decoration: none; }
 
 /* Mapa 3D */
-#app { display: grid; grid-template-columns: 280px minmax(0, 1fr) var(--der, 300px); height: calc(100vh - 56px); min-height: 640px; }
+#app { position: relative; display: grid; grid-template-columns: 280px minmax(0, 1fr) var(--der, 300px); height: calc(100vh - 56px); min-height: 640px; }
+/* Panel izquierdo plegable: fijo (como siempre), plegado (el lienzo ocupa todo) o asomado encima del lienzo al pasar el mouse o el foco. */
+#m3-izq-btn { position: absolute; top: 14px; left: 294px; z-index: 22; width: 36px; padding: 0; justify-content: center; }
+#m3-izq-btn svg { display: block; }
+#m3-borde { display: none; position: absolute; top: 0; left: 0; bottom: 0; width: 12px; z-index: 19; }
+#app.izq-plegada { grid-template-columns: minmax(0, 1fr) var(--der, 300px); }
+#app.izq-plegada #m3-borde { display: block; }
+#app.izq-plegada #m3-izq-btn { left: 14px; }
+#app.izq-plegada .m3-izq { position: absolute; top: 0; left: 0; bottom: 0; width: 280px; z-index: 20; visibility: hidden; transform: translateX(-100%); padding-top: 62px; border-right: 1px solid var(--borde); box-shadow: 12px 0 32px rgba(0,0,0,.45); transition: transform .18s ease, visibility 0s linear .18s; }
+#app.izq-plegada.izq-asoma .m3-izq { visibility: visible; transform: none; transition: transform .18s ease, visibility 0s; }
+#app.izq-plegada .m3-barra { left: 60px; }
+.m3-barra { padding-left: 46px; }
+#app.izq-plegada .m3-barra { padding-left: 0; }
+@media (prefers-reduced-motion: reduce) { #app.izq-plegada .m3-izq, #app.izq-plegada.izq-asoma .m3-izq { transition: none; } }
 .m3-panel { background: var(--panel); overflow-y: auto; padding: 18px 14px; display: flex; flex-direction: column; gap: 22px; min-width: 0; }
 .m3-izq { border-right: 1px solid #1A1F2B; }
 .m3-der { border-left: 1px solid #1A1F2B; padding: 18px 16px; }
@@ -598,7 +611,10 @@ a.nb { text-decoration: none; }
 @media (max-width: 900px) {
   .ficha { grid-template-columns: 1fr; }
   #app { grid-template-columns: 1fr; grid-template-rows: auto 70vh auto; height: auto; }
-  #m3-asa { display: none; }
+  #m3-asa, #m3-izq-btn, #m3-borde, #app.izq-plegada #m3-borde { display: none; }
+  #app.izq-plegada { grid-template-columns: 1fr; }
+  #app.izq-plegada .m3-izq { position: static; width: auto; padding-top: 18px; visibility: visible; transform: none; box-shadow: none; }
+  .m3-barra, #app.izq-plegada .m3-barra { padding-left: 0; left: 14px; }
   .m3-izq, .m3-der, .derecha { border: 0; border-bottom: 1px solid #1A1F2B; }
   #presets { margin-left: 0; }
 }
@@ -621,7 +637,9 @@ a.nb { text-decoration: none; }
 <div id="contratos" class="pagina oculto"></div>
 <div id="borradores" class="pagina oculto"></div>
 <div id="app" class="oculto">
-  <aside class="m3-panel m3-izq">
+  <button type="button" id="m3-izq-btn" class="ov" aria-controls="m3-izq" aria-expanded="true" aria-keyshortcuts="Control+B Meta+B"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M9.5 4v16"></path></svg></button>
+  <div id="m3-borde" aria-hidden="true"></div>
+  <aside id="m3-izq" class="m3-panel m3-izq" ${attr("aria-label", "Search and filters", "Búsqueda y filtros")}>
     <div class="m3-busca">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8A93A6" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
       <input id="m3-buscar" type="search" ${attr("placeholder", "Search table, endpoint, feature…", "Buscar tabla, endpoint, funcionalidad…")} ${attr("aria-label", "Search node", "Buscar nodo")} autocomplete="off">
