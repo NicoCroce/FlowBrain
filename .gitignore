@@ -16,7 +16,11 @@ packages/*/test/**/*.d.ts
 
 # Locales de cada máquina: el índice del propio repo, la configuración del editor y de Claude Code
 /.flowbrain/
-/.claude/
+/.claude/*
+# …salvo las skills del propio repo, que se versionan
+!/.claude/skills/
+/.claude/skills/*
+!/.claude/skills/release-changelog/
 /.vscode/
 .env
 .env.*

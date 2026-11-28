@@ -206,6 +206,7 @@ async function publicarDesdeMain({ pedido, seco }) {
   }
   tagYRelease({ nombre: pkg.name, version, notas, commit: "HEAD", tagLocal, tagRemoto });
   console.log(`\nListo: ${pkg.name}@${version} en npm y ${tag} en GitHub.\nVerificá con: npx -y ${pkg.name}@${version} --version`);
+  console.log(CHANGELOG_VISUAL(version));
 }
 
 async function publicarDesdeCorte({ pedido: version, desde, seco, preparar }) {
@@ -293,6 +294,7 @@ async function publicarDesdeCorte({ pedido: version, desde, seco, preparar }) {
   tagYRelease({ nombre, version, notas, commit, tagLocal, tagRemoto });
   correr("git", ["worktree", "remove", "--force", dir], { tolerar: true });
   console.log(`\nListo: ${nombre}@${version} en npm, ${tag} en GitHub (en ${rama}).\nVerificá con: npx -y ${nombre}@${version} --version`);
+  console.log(CHANGELOG_VISUAL(version));
 }
 
 async function main() {
@@ -306,4 +308,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     console.error(`\n✗ ${e.message}`);
     process.exit(1);
   });
+}
+
+// Después de cada versión, el changelog visual (changelog/, en GitHub Pages) se actualiza con la skill del repo
+// .claude/skills/release-changelog (dec. 242): entradas EN/ES, capturas del proyecto de ejemplo y verificación.
+function CHANGELOG_VISUAL(version) {
+  return `Falta el changelog visual: en Claude Code, /release-changelog ${version} (o \`pnpm changelog\` después de editar scripts/changelog/content.mjs).`;
 }
