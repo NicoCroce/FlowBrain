@@ -1,6 +1,6 @@
 # FlowBrain
 
-**English** · [Español](https://github.com/NicoCroce/FlowBrain/blob/main/README.es.md)
+**English** · [Español](https://github.com/NicoCroce/FlowBrain/blob/main/README.es.md) · [What’s new in each version](https://nicocroce.github.io/FlowBrain/changelog/)
 
 <p align="center"><img src="https://raw.githubusercontent.com/NicoCroce/FlowBrain/main/docs/images/hero-question.svg" alt="What did the AI really understand about your project? FlowBrain shows you: features, impact, rules and tests, with evidence." width="100%"></p>
 
