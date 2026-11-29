@@ -148,7 +148,7 @@ export const TRAZA_VISTAS_JS = String.raw`
       var r = svg.getBoundingClientRect();
       if (b.dataset.dg === "mas") zoomEn(DG.k * 1.25, r.width / 2, r.height / 2);
       else if (b.dataset.dg === "menos") zoomEn(DG.k / 1.25, r.width / 2, r.height / 2);
-      else if (b.dataset.dg === "transv") { DG.verTodo = !DG.verTodo; armarDiagrama(); ajustarDiagrama(); }
+      else if (b.dataset.dg === "transv") { DG.verTodo = !DG.verTodo; armarDiagrama(); ajustarDiagrama(); if (typeof rehacer3D === "function") rehacer3D(); }
       else ajustarDiagrama();
     });
     // Al pasar sobre una pieza se ilumina su camino y el resto se apaga.

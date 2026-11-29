@@ -6,6 +6,7 @@
 - La ficha de un método trae un bloque por cada tabla que lee o escribe (él y lo que llama): sus columnas con «lee» o «escribe», cuántas de las del esquema («lee 4 de 15») y la grilla completa del esquema siempre a la vista, con las suyas primero y resaltadas. Cada bloque es una tarjeta como la de la tabla en el diagrama: «TABLA» en el color del cerebro y el nombre grande. El nombre de la tabla abre su ficha ya filtrada por ese método.
 - La ficha de una tabla dentro de una traza tiene un chip por cada método de la cadena que la toca: elegir uno muestra solo lo suyo («getUnsignedDocuments lee 4 de 15»); con «Toda la cadena», cada columna marcada lleva el número de los métodos que la tocan. Elegir una tabla justo después de un método que la toca la abre filtrada por él.
 - La herramienta `trazabilidad` del MCP lee el camino principal igual que el diagrama: marca cada pieza transversal (`shared_executor` o `utility`), da el nivel de cada método y los `atajos` de cada llamador a lo que un ejecutor compartido corrió para él. Es la misma función para el visor y el MCP.
+- «En los cerebros (3D)» también oculta las piezas transversales: el archivo de un ejecutor compartido o de un adaptador de errores ya no se prende ni junta líneas, y cada llamador va directo a lo que el ejecutor llamó para él. «Mostrar transversales» en el diagrama las vuelve a prender en el 3D.
 
 ## 0.6.0 · 2026-11-29
 

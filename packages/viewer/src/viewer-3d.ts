@@ -491,12 +491,15 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
   }
   /** El nodo del mapa de un elemento de la cadena: él mismo, o el archivo donde vive un paso. */
   function en3(id) { var m = RED.metodo[id]; return by[m ? m.archivo : id] || null; }
-  function entrarTraza(id) {
-    var r = trazabilidad(redFlujo(), id, TOPE_TZ);
-    if (!r) return;
-    var ns = new Set(), es = [], ya = {};
-    r.nodos.forEach(function (x) { var n = en3(x.id); if (n) ns.add(n); });
-    r.aristas.forEach(function (a) {
+  /**
+   * Lo que la cadena prende en «En los cerebros»: la misma lectura que el diagrama (vistaDeTraza, dec. 246-247), así
+   * las piezas transversales (un ejecutor compartido, un adaptador de errores) no prenden su archivo ni tiran líneas
+   * hacia él, y cada llamador va directo a lo que el ejecutor llamó para él. Con «Mostrar transversales», todo.
+   */
+  function piezas3D(r, verTodo) {
+    var v = vistaDeTraza(r, indices().recs, verTodo), ns = new Set(), es = [], ya = {};
+    v.nodos.forEach(function (x) { var n = en3(x.id); if (n) ns.add(n); });
+    v.aristas.forEach(function (a) {
       var p = en3(a.desde), q = en3(a.hasta);
       if (!p || !q || p === q) return;
       var k = p.id + "\u0000" + q.id;
@@ -504,6 +507,19 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
       ya[k] = true;
       es.push({ a: p, b: q, verbo: a.verbo, cruza: p.c !== q.c, c: ((es.length % 7) - 3) * 0.035 });
     });
+    return { ns: ns, es: es, nodos: v.nodos };
+  }
+  /** Al mostrar u ocultar las transversales, el mapa 3D cambia con el diagrama. */
+  function rehacer3D() {
+    if (!TZ) return;
+    var p = piezas3D(TZ.r, DG && DG.verTodo);
+    TZ.ns = p.ns; TZ.es = p.es; pulsos.length = 0;
+    actualizarActivos();
+  }
+  function entrarTraza(id) {
+    var r = trazabilidad(redFlujo(), id, TOPE_TZ);
+    if (!r) return;
+    var pz = piezas3D(r, DG && DG.verTodo), ns = pz.ns, es = pz.es;
     var giraba = TZ ? TZ.giraba : S.rotating, idx = {};
     r.nodos.forEach(function (x) { idx[x.id] = x; });
     // Nombres en «En los cerebros»: solo la cadena, con tope. Primero el origen y las puntas de los saltos entre
@@ -512,7 +528,7 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
     var poner = function (n, p) { if (n && (!prio.has(n) || prio.get(n) > p)) prio.set(n, p); };
     poner(by[id] || en3(id), 0);
     es.forEach(function (e) { if (e.cruza) { poner(e.a, 1); poner(e.b, 1); } });
-    r.nodos.forEach(function (x) { var n = en3(x.id); if (n) cand.push({ n: n, p: 2 + x.dist + (n.tipo === "archivo" || n.tipo === "test" ? 50 : 0) }); });
+    pz.nodos.forEach(function (x) { var n = en3(x.id); if (n) cand.push({ n: n, p: 2 + x.dist + (n.tipo === "archivo" || n.tipo === "test" ? 50 : 0) }); });
     cand.forEach(function (k) { poner(k.n, k.p); });
     var etq = new Map();
     Array.from(prio.keys()).sort(function (a, b) { return prio.get(a) - prio.get(b); }).slice(0, TOPE_ETQ).forEach(function (n) { etq.set(n, prio.get(n)); });
@@ -1256,6 +1272,8 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
   // El color de un cerebro, por su número o su nombre: el mismo del mapa 3D en todas las pantallas.
   var colorCerebro = function (v) { var i = typeof v === "number" || /^\d+$/.test(String(v)) ? Number(v) : CEREBROS.map(function (c) { return c.nombre; }).indexOf(String(v)); return i >= 0 && MULTI ? colorC(i) : ""; };
   window.brainVisor = { D: D, porId: porId, esc: esc, color: color, colorCerebro: colorCerebro, enfocar: function (id) { mostrarMapa(); irA(id); }, mostrarMapa: mostrarMapa,
-    trazabilidad: function (id) { mostrarMapa(); entrarTraza(id); }, salirTrazabilidad: salirTraza };
+    trazabilidad: function (id) { mostrarMapa(); entrarTraza(id); }, salirTrazabilidad: salirTraza,
+    // Lo que la trazabilidad puesta prende en el mapa 3D (ids de los nodos y cantidad de líneas), para inspeccionarla.
+    trazaActiva: function () { return TZ ? { origen: TZ.id, piezas: Array.from(TZ.ns).map(function (n) { return n.id; }).sort(), lineas: TZ.es.length } : null; } };
 })();
 `;
