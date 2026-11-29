@@ -22,8 +22,11 @@ import type { Graph } from "./schema.js";
 /** Lo que necesita la red de flujo: el grafo (con los ids como los ve quien la usa), las fichas y las trazas entre cerebros. */
 export interface EntradaRed {
   nodos: Array<{ id: string; tipo: string; c?: string | number | null; nombre?: string; archivo?: string | null }>;
-  /** s: desde, h: hasta, v: verbo, ev: evidencia, p: endpoint (si la arista va a un servicio por un endpoint). */
-  aristas: Array<{ s: string; h: string; v: string; ev?: string | null; p?: string | null }>;
+  /**
+   * s: desde, h: hasta, v: verbo, ev: evidencia, p: endpoint (si la arista va a un servicio por un endpoint), col: las
+   * columnas que lee o escribe (un acceso a una tabla, si se conocen).
+   */
+  aristas: Array<{ s: string; h: string; v: string; ev?: string | null; p?: string | null; col?: string[] | null }>;
   fichas?: Array<Pick<Ficha, "id" | "recorridos"> & { pantallas?: Array<{ id: string; recorrido: { pasos: Paso[]; truncado?: true } }> }>;
   /** Trazas entre cerebros (`trazasCruzadas`), con los ids ya prefijados. */
   cruzado?: { pantallas: Record<string, { pasos: Paso[] }>; backs: Record<string, { pasos: Paso[]; truncado?: true }> };
@@ -40,12 +43,20 @@ export const RED_FLUJO_JS = String.raw`function redDeFlujo(d) {
   // Cada arista de un recorrido recuerda a sus dueños (los endpoints o pantallas cuyo recorrido la usa): un método
   // compartido (un ejecutor genérico, un adaptador) junta las aristas de todos, y bajando desde un origen solo se
   // siguen las de los recorridos que pasan por ese camino. Las del grafo (sin dueño) valen para cualquiera.
-  function arista(a, b, v, ev, via, duenio) {
+  // Un acceso a una tabla guarda las columnas que lee o escribe; dos accesos iguales (otro dueño, otra línea) las suman.
+  function sumarCols(x, cols) {
+    if (!cols || !cols.length) return;
+    x.col = x.col || [];
+    cols.forEach(function (c) { if (x.col.indexOf(c) < 0) x.col.push(c); });
+    x.col.sort();
+  }
+  function arista(a, b, v, ev, via, duenio, cols) {
     if (a === b) return;
     var k = a + "\u0000" + b + "\u0000" + v;
-    if (claves[k]) { if (duenio && claves[k].du) claves[k].du[duenio] = true; return; }
-    var x = { a: a, b: b, v: v, ev: ev || null, via: via || null, du: null };
+    if (claves[k]) { if (duenio && claves[k].du) claves[k].du[duenio] = true; sumarCols(claves[k], cols); return; }
+    var x = { a: a, b: b, v: v, ev: ev || null, via: via || null, du: null, col: null };
     if (duenio) { x.du = {}; x.du[duenio] = true; }
+    sumarCols(x, cols);
     claves[k] = x;
     (sale[a] = sale[a] || []).push(x); (entra[b] = entra[b] || []).push(x);
   }
@@ -95,7 +106,7 @@ export const RED_FLUJO_JS = String.raw`function redDeFlujo(d) {
           hueco(h, "sin_pagina", p.evidencia);
         }
         if (!tipo[h]) { hueco(mid, "fuera_del_grafo:" + (t.endpoint || t.hasta), p.evidencia); return; }
-        arista(mid, h, t.verbo, p.evidencia, null, duenio);
+        arista(mid, h, t.verbo, p.evidencia, null, duenio, t.columnas);
         alcanza[h] = true;
       });
     });
@@ -125,7 +136,7 @@ export const RED_FLUJO_JS = String.raw`function redDeFlujo(d) {
       var h = e.p && tipo[e.p] ? e.p : e.h;
       if (DESDE[ts] || (ts === "svc" && tipo[h] === "endpoint" && cer[e.s] !== cer[h])) {
         if (conPasos[e.s] && alcanzan[e.s] && alcanzan[e.s][h]) return;
-        arista(e.s, h, e.v, e.ev);
+        arista(e.s, h, e.v, e.ev, null, null, e.col);
       }
     }
   });
@@ -210,7 +221,9 @@ export const TRAZABILIDAD_JS = String.raw`function trazabilidad(red, origen, top
     if (ya[k] || !dentro[e.a] || !dentro[e.b]) return;
     ya[k] = true;
     var ca = red.cer[e.a], cb = red.cer[e.b];
-    aristas.push({ desde: e.a, hasta: e.b, verbo: e.v, ev: e.ev, via: e.via, cruza: ca !== null && cb !== null && ca !== undefined && cb !== undefined && ca !== cb });
+    var ar = { desde: e.a, hasta: e.b, verbo: e.v, ev: e.ev, via: e.via, cruza: ca !== null && cb !== null && ca !== undefined && cb !== undefined && ca !== cb };
+    if (e.col && e.col.length) ar.columnas = e.col.slice();
+    aristas.push(ar);
   });
   aristas.sort(function (a, b) { return a.desde < b.desde ? -1 : a.desde > b.desde ? 1 : a.hasta < b.hasta ? -1 : a.hasta > b.hasta ? 1 : 0; });
   var nodos = quedan.map(function (id) {
@@ -239,7 +252,8 @@ export interface Trazabilidad {
    * 6 cola, 7 tabla, 8 externo) y distancia al origen. `tipo: "metodo"` es un paso de un recorrido, con su evidencia.
    */
   nodos: Array<{ id: string; tipo: string; nombre: string; c: string | number | null; capa: number; lado: "origen" | "arriba" | "abajo"; dist: number; ev?: string; archivo?: string | null; capaCodigo?: string }>;
-  aristas: Array<{ desde: string; hasta: string; verbo: string; ev: string | null; via: string | null; cruza: boolean }>;
+  /** `columnas`: en un acceso a una tabla (`lee_de` / `escribe_en`), las que lee o escribe, si se detectaron. */
+  aristas: Array<{ desde: string; hasta: string; verbo: string; ev: string | null; via: string | null; cruza: boolean; columnas?: string[] }>;
   /**
    * Huecos conocidos de la cadena: `sin_metodo` (no se encontró quién atiende el endpoint), `truncado` (el recorrido
    * se cortó), `sin_pagina` (tabla sin página), `fuera_del_grafo:<id>`, `sin_resolver:<llamada>` (deriva) o el aviso
@@ -295,7 +309,7 @@ export function trazabilidadDe(ctx: Contexto, p: TrazabilidadParams) {
   return {
     origen: t.origen,
     cadena: t.nodos.map((n) => ({ capa: CAPAS_TXT[n.capa] ?? "other", id: n.id, ...(n.tipo === "metodo" ? { metodo: n.nombre, ev: n.ev } : { tipo: n.tipo }), lado: n.lado })),
-    aristas: t.aristas.map((a) => ({ desde: a.desde, verbo: a.verbo, hasta: a.hasta, ev: a.ev, ...(a.via ? { via: a.via } : {}) })),
+    aristas: t.aristas.map((a) => ({ desde: a.desde, verbo: a.verbo, hasta: a.hasta, ev: a.ev, ...(a.via ? { via: a.via } : {}), ...(a.columnas ? { columnas: a.columnas } : {}) })),
     huecos: t.huecos,
     ...(t.truncado ? { truncado: t.truncado } : {}),
   };

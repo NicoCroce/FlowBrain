@@ -334,7 +334,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     TZ.r.aristas.forEach(function (a) { if (!e && a.ev && (a.hasta === x.id || a.desde === x.id)) e = a.ev; });
     return e;
   }
-  var fx = function (et, html) { return '<div class="tz-fx"><span class="tz-fx-et">' + esc(et) + '</span><div class="tz-fx-v">' + html + "</div></div>"; };
+  var fx = function (et, html, ancho) { return '<div class="tz-fx' + (ancho ? " tz-fx-ancho" : "") + '"><span class="tz-fx-et">' + esc(et) + '</span><div class="tz-fx-v">' + html + "</div></div>"; };
   var falta = function (txt) { return '<span class="tz-falta">' + esc(txt) + "</span>"; };
   var codigo = function (t) { return "<code>" + esc(t) + "</code>"; };
   var chipN = function (id, txt) { return '<button type="button" class="chip tz-ir" data-tz-ir="' + esc(id) + '">' + esc(txt) + "</button>"; };
@@ -500,14 +500,75 @@ export const TRAZA_VISTAS_JS = String.raw`
     if (hs.length) out += fx(L("Gaps", "Huecos"), hs.map(function (h) { return '<span class="tz-hueco">' + esc(huecoTxt(h.texto)) + "</span>"; }).join("<br>"));
     return out;
   }
+  /** Lo que la cadena puesta hace con una tabla: por columna, si la lee o la escribe, y los accesos sin columnas. */
+  function usoEnTraza(id) {
+    var uso = {}, orden = [], sinCols = [], hay = false;
+    TZ.r.aristas.forEach(function (a) {
+      if (a.hasta !== id || (a.verbo !== "lee_de" && a.verbo !== "escribe_en")) return;
+      hay = true;
+      if (!a.columnas || !a.columnas.length) { sinCols.push(a); return; }
+      a.columnas.forEach(function (c) {
+        if (!uso[c]) { uso[c] = { lee: false, escribe: false }; orden.push(c); }
+        uso[c][a.verbo === "escribe_en" ? "escribe" : "lee"] = true;
+      });
+    });
+    return hay ? { uso: uso, orden: orden.sort(), sinCols: sinCols } : null;
+  }
+  function marcaUso(u) {
+    return (u.escribe ? '<span class="tz-uso esc">' + L("writes", "escribe") + "</span>" : "") + (u.lee ? '<span class="tz-uso lee">' + L("reads", "lee") + "</span>" : "");
+  }
+  /** «Quién la lee» / «Quién la escribe»: cada método o pieza con las columnas que toca, si se conocen. */
+  function quienTocaHtml(id, verbo) {
+    var por = {}, ids = [];
+    (RED.entra[id] || []).forEach(function (a) {
+      if (a.v !== verbo) return;
+      if (!por[a.a]) { por[a.a] = []; ids.push(a.a); }
+      (a.col || []).forEach(function (c) { if (por[a.a].indexOf(c) < 0) por[a.a].push(c); });
+    });
+    if (!ids.length) return L("nobody in the graph", "nadie en el grafo");
+    var tope = 10;
+    return '<div class="tz-quien">' + ids.slice(0, tope).map(function (y) { var cs = por[y].sort(); return "<div>" + listaIds([y], 1) + (cs.length ? " <small>" + esc(cs.slice(0, 12).join(", ")) + (cs.length > 12 ? "…" : "") + "</small>" : "") + "</div>"; }).join("") + "</div>" +
+      (ids.length > tope ? '<span class="tz-mas">' + L("and " + (ids.length - tope) + " more", "y " + (ids.length - tope) + " más") + "</span>" : "");
+  }
   function seccionTabla(x) {
     var n = porId[x.id], a = (n && n.at) || {}, out = "";
     var cols = a.columnas || [];
-    out += fx(L("Columns", "Columnas"), cols.length ? '<table class="tz-tabla"><tr><th>' + L("name", "nombre") + "</th><th>" + L("type", "tipo") + "</th><th>" + L("null", "nulo") + "</th><th>pk</th></tr>" + cols.slice(0, 40).map(function (c) { return "<tr><td>" + esc(c.nombre) + "</td><td>" + esc(c.tipo || "?") + "</td><td>" + (c.nulo ? "✓" : "") + "</td><td>" + (c.pk ? "✓" : "") + "</td></tr>"; }).join("") + "</table>" + (cols.length > 40 ? '<span class="tz-mas">' + L("and " + (cols.length - 40) + " more", "y " + (cols.length - 40) + " más") + "</span>" : "") : falta(n ? L("The graph has no columns for it.", "El grafo no tiene sus columnas.") : L("It has no page in the brain: only its name is known.", "No tiene página en el brain: solo se sabe su nombre.")));
+    // Abierta desde una traza: lo que esta cadena lee y escribe de la tabla va arriba y marcado en la grilla.
+    var t = x.lado !== "fuera" && TZ.idx[x.id] ? usoEnTraza(x.id) : null, uso = t ? t.uso : {};
+    if (t) {
+      var enEsq = {}, nEsc = 0, nLee = 0, fuera = [];
+      cols.forEach(function (c) { enEsq[c.nombre] = true; });
+      t.orden.forEach(function (c) { if (uso[c].escribe) nEsc++; if (uso[c].lee) nLee++; if (cols.length && !enEsq[c]) fuera.push(c); });
+      var de = cols.length ? L(" of " + cols.length, " de " + cols.length) : "";
+      var res = t.orden.length
+        ? L("This chain writes ", "Esta cadena escribe ") + "<b>" + nEsc + "</b>" + de + L(pl(cols.length || nEsc, " column", " columns"), (cols.length || nEsc) === 1 ? " columna" : " columnas") + " · " + L("reads ", "lee ") + "<b>" + nLee + "</b>" +
+          (fuera.length ? ' <small class="tz-falta">· ' + L(fuera.length + " not in the schema", fuera.length + " no " + (fuera.length === 1 ? "está" : "están") + " en el esquema") + "</small>" : "")
+        : falta(L("This chain reaches the table, but no access says which columns it touches.", "Esta cadena llega a la tabla, pero ningún acceso dice qué columnas toca."));
+      if (t.sinCols.length) {
+        var quien = t.sinCols.map(function (e) { return (e.verbo === "escribe_en" ? L("writes: ", "escribe: ") : L("reads: ", "lee: ")) + nombreDeId(e.desde); }).filter(function (v, i, xs) { return xs.indexOf(v) === i; });
+        res += '<div class="tz-hueco-cols"><small>' + L("Columns not detected in ", "Sin columnas detectadas en ") + quien.slice(0, 6).map(function (q) { return codigo(q); }).join(" ") + (quien.length > 6 ? "…" : "") + "<br>" +
+          L("To complete them, teach the index how this code names the columns: an extractor of accesos with columnas (flowbrain coverage --guide), or run /flowbrain-study.", "Para completarlas, enseñale al índice cómo nombra este código las columnas: un extractor de accesos con columnas (flowbrain coverage --guide), o corré /flowbrain-study.") + "</small></div>";
+      }
+      out += fx(L("In this chain", "En esta cadena"), res, true);
+    }
+    // Filas: las tocadas primero (resaltadas), después el resto del esquema; las que la cadena toca y el esquema no tiene, al final de las tocadas.
+    var filas = cols.map(function (c) { return { c: c, u: uso[c.nombre] || null }; });
+    if (t) {
+      var esq = {};
+      cols.forEach(function (c) { esq[c.nombre] = true; });
+      t.orden.forEach(function (c) { if (!esq[c]) filas.push({ c: { nombre: c }, u: uso[c], fuera: true }); });
+      filas = filas.filter(function (f) { return f.u && !f.fuera; }).concat(filas.filter(function (f) { return f.fuera; }), filas.filter(function (f) { return !f.u; }));
+    }
+    var fila = function (f) {
+      var c = f.c;
+      return "<tr" + (f.u ? ' class="tz-toca"' : "") + "><td>" + esc(c.nombre) + (f.fuera ? ' <small class="tz-falta">' + L("not in the schema", "no está en el esquema") + "</small>" : "") + "</td>" + (t ? "<td>" + (f.u ? marcaUso(f.u) : "") + "</td>" : "") +
+        "<td>" + esc(f.fuera ? "?" : c.tipo || "?") + "</td><td>" + (c.nulo ? "✓" : "") + "</td><td>" + (c.pk ? "✓" : "") + "</td></tr>";
+    };
+    var vacio = n ? L("The graph has no columns for it.", "El grafo no tiene sus columnas.") : L("It has no page in the brain: only its name is known.", "No tiene página en el brain: solo se sabe su nombre.");
+    out += fx(L("Columns", "Columnas"), filas.length ? (cols.length ? "" : falta(vacio) + "<br>") + '<table class="tz-tabla"><tr><th>' + L("name", "nombre") + "</th>" + (t ? "<th>" + L("chain", "cadena") + "</th>" : "") + "<th>" + L("type", "tipo") + "</th><th>" + L("null", "nulo") + "</th><th>pk</th></tr>" + filas.slice(0, 40).map(fila).join("") + "</table>" + (filas.length > 40 ? '<span class="tz-mas">' + L("and " + (filas.length - 40) + " more", "y " + (filas.length - 40) + " más") + "</span>" : "") : falta(vacio), !!t);
     out += fx(L("Foreign keys", "Claves foráneas"), falta(L("The graph doesn't record foreign keys.", "El grafo no registra claves foráneas.")));
-    var lee = entraSale(x.id, { lee_de: 1 }, "entra"), esc2 = entraSale(x.id, { escribe_en: 1 }, "entra");
-    out += fx(L("Who reads it", "Quién la lee"), lee.length ? listaIds(lee, 10) : L("nobody in the graph", "nadie en el grafo"));
-    out += fx(L("Who writes it", "Quién la escribe"), esc2.length ? listaIds(esc2, 10) : L("nobody in the graph", "nadie en el grafo"));
+    out += fx(L("Who reads it", "Quién la lee"), quienTocaHtml(x.id, "lee_de"), true);
+    out += fx(L("Who writes it", "Quién la escribe"), quienTocaHtml(x.id, "escribe_en"), true);
     return out;
   }
   function seccionCola(x) {
@@ -612,7 +673,11 @@ export const TRAZA_CSS =
   ".tz-fx-v code{font:400 11.5px ui-monospace,SFMono-Regular,Menlo,monospace}.tz-fx-v .chip{margin:0 4px 4px 0}.tz-ir{cursor:pointer;background:transparent;font:inherit}" +
   ".tz-falta{color:var(--suave);font-style:italic}.tz-ok{color:#5EDBB0}.tz-mas{color:var(--suave);font-size:11.5px}" +
   ".tz-ul,.tz-ol{margin:4px 0 0;padding-left:16px}.tz-ul li,.tz-ol li{margin:2px 0}" +
+  ".tz-fx-ancho{grid-template-columns:1fr;gap:4px}.tz-tabla td,.tz-tabla th{word-break:normal;white-space:nowrap}.tz-tabla td:first-child{white-space:normal;overflow-wrap:anywhere}" +
   ".tz-tabla{border-collapse:collapse;font-size:11.5px;width:100%}.tz-tabla th{color:var(--suave);font-weight:500;text-align:left}.tz-tabla td,.tz-tabla th{padding:2px 6px 2px 0;border-bottom:1px solid var(--borde)}" +
+  ".tz-tabla tr.tz-toca td{background:rgba(245,185,74,.10);color:#FFFFFF}.tz-tabla tr.tz-toca td:first-child{box-shadow:inset 2px 0 0 #F5B94A;padding-left:6px}" +
+  ".tz-uso{display:inline-block;margin:0 4px 0 0;padding:0 6px;border:1px solid;border-radius:9px;font:600 10px var(--sans);letter-spacing:.04em}.tz-uso.esc{color:#F5B94A;border-color:#F5B94A}.tz-uso.lee{color:#8FD3FF;border-color:#8FD3FF}" +
+  ".tz-hueco-cols{margin-top:6px;color:var(--suave)}.tz-quien>div{margin:0 0 4px}.tz-quien small{color:var(--suave)}" +
   ".tz-pedir{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.tz-pedir .lbl{width:100%}" +
   ".tz-pre{max-height:340px;overflow:auto;margin:0;padding:8px;border:1px solid var(--borde);border-radius:8px;background:#0B0E14;font:400 11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre}" +
   ".tz-ln{display:inline-block;width:38px;color:#566074;user-select:none}.tz-ln.on{color:#FFE08A}";

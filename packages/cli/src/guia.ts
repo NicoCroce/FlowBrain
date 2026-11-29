@@ -467,6 +467,12 @@ $ARGUMENTS
      If your extractor only looks for columns and cannot ensure each name is a real table (a CTE, a named subquery),
      add \`"soloColumnas": true\`: it completes the accesses that already exist and creates no new tables. First check
      which line the parser cites for each access (\`_build/extraction/<repo>.json\`) and cite the same one.
+     Match the call however it is written: with a type argument (\`Model.findOne<Model>(\`, \`FindAsync<Order>(\`,
+     \`query<Row>(\`), split across lines, through optional chaining. A join or include inside a query
+     (\`include: [{ model: Other }]\`, \`.Include(x => x.Other)\`, \`JOIN\`) is one **more** access to the other table,
+     never the only one: the main table of the query is read too. FlowBrain learns from your accesses which
+     \`receiver.operation(\` goes to which table and adds, without columns, the identical calls your pattern missed;
+     the file's fidelity then says that their columns are missing, so fix the pattern.
    - The **schema** of a table cites the line where it is defined (the migration, the model, the generated type), with
      the table's physical name and all its current columns. It replaces whatever a parser read for that table: use it
      for an ORM or a convention FlowBrain does not know, or to correct a misread schema.

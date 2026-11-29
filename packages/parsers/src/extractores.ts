@@ -437,7 +437,12 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
       if (tipo === "navegacion") x.navegaciones = x.navegaciones.filter((y) => !(delParser.navegaciones.has(y) && coincide(y)));
       if (tipo === "endpoint") x.endpoints = x.endpoints.filter((y) => !(delParser.endpoints.has(y) && coincide(y) && metodo(y.metodo)));
       if (tipo === "acceso")
-        x.tablas = x.tablas.filter((y) => !(delParser.tablas.has(y) && coincide(y) && (d["tabla"] === undefined || y.modelo === d["tabla"] || x.modelos.some((mo) => mo.nombre === y.modelo && mo.tabla === d["tabla"]))));
+        x.tablas = x.tablas.filter((y) => {
+          const fuera = delParser.tablas.has(y) && coincide(y) && (d["tabla"] === undefined || y.modelo === d["tabla"] || x.modelos.some((mo) => mo.nombre === y.modelo && mo.tabla === d["tabla"]));
+          // Lo quitado no lo vuelven a sumar los accesos aprendidos.
+          if (fuera) (x.accesosQuitados ??= []).push({ archivo: y.archivo, linea: y.linea });
+          return !fuera;
+        });
       // Una invocación que el parser resolvió mal (un despacho dinámico abierto a todas las implementaciones):
       // `archivo` es el del llamador, con `desde` (su símbolo), `hacia` (`Clase.metodo`) y `linea` opcionales.
       if (tipo === "invocacion") {

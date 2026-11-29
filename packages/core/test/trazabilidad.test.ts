@@ -220,4 +220,45 @@ describe("trazabilidad de un nodo", () => {
     // Desde el ejecutor mismo, los dos caminos son suyos.
     expect(ids(trazabilidad(red, ejecutor)!)).toEqual(expect.arrayContaining(["tabla-pedidos", "tabla-sesiones", "svc-api:POST:/pedidos", "svc-api:DELETE:/sesion"]));
   });
+
+  it("las aristas a una tabla llevan las columnas que leen o escriben: las de los pasos (sumadas) y las directas del grafo", () => {
+    const red = redDeFlujo({
+      nodos: [
+        { id: "svc-api", tipo: "svc" },
+        { id: "svc-api:POST:/clave", tipo: "endpoint" },
+        { id: "svc-api:GET:/perfil", tipo: "endpoint" },
+        { id: "tabla-usuarios", tipo: "tabla" },
+        { id: "repo-api:src/job.ts", tipo: "archivo" },
+      ],
+      aristas: [{ s: "repo-api:src/job.ts", h: "tabla-usuarios", v: "escribe_en", ev: "repo-api:src/job.ts#L4", col: ["baja"] }],
+      fichas: [
+        {
+          id: "feat-api",
+          recorridos: [
+            {
+              endpoint: "svc-api:POST:/clave",
+              pasos: [
+                paso("UsuariosController.cambiarClave", "repo-api:src/usuarios.controller.ts#L3", 0),
+                paso("UsuariosRepo.cambiarClave", "repo-api:src/usuarios.repo.ts#L20", 1, [{ verbo: "escribe_en", hasta: "tabla-usuarios", endpoint: null, columnas: ["clave", "renovar_clave"] }]),
+                paso("UsuariosRepo.validar", "repo-api:src/usuarios.repo.ts#L9", 1, [{ verbo: "lee_de", hasta: "tabla-usuarios", endpoint: null }]),
+              ],
+            },
+            {
+              endpoint: "svc-api:GET:/perfil",
+              pasos: [
+                paso("UsuariosController.perfil", "repo-api:src/usuarios.controller.ts#L8", 0),
+                paso("UsuariosRepo.cambiarClave", "repo-api:src/usuarios.repo.ts#L20", 1, [{ verbo: "escribe_en", hasta: "tabla-usuarios", endpoint: null, columnas: ["actualizado"] }]),
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const t = trazabilidad(red, "tabla-usuarios")!;
+    const a = (desde: string) => t.aristas.find((x) => x.desde === desde && x.hasta === "tabla-usuarios")!;
+    // El mismo acceso visto por dos recorridos suma sus columnas; uno sin columnas no inventa ninguna.
+    expect(a("m:repo-api:src/usuarios.repo.ts#UsuariosRepo.cambiarClave").columnas).toEqual(["actualizado", "clave", "renovar_clave"]);
+    expect(a("m:repo-api:src/usuarios.repo.ts#UsuariosRepo.validar").columnas).toBeUndefined();
+    expect(a("repo-api:src/job.ts").columnas).toEqual(["baja"]);
+  });
 });

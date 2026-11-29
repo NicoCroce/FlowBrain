@@ -20,7 +20,7 @@ type Vistas = {
 };
 
 /** Las funciones de las vistas con el alcance que les da el mapa 3D, armado a mano (en español). */
-function vistas(D: any, multi: boolean, origen: string): Vistas {
+function vistas(D: any, multi: boolean, origen: string, by: Record<string, unknown> = {}): Vistas {
   const porId: Record<string, any> = {};
   D.nodes.forEach((n: any) => { porId[n.id] = n; });
   const red = redDeFlujo({ multi, nodos: D.nodes.map((n: any) => ({ id: n.id, tipo: n.t, c: n.c || 0, nombre: n.n })), aristas: D.edges, fichas: D.funcionalidades || [], cruzado: D.cruzado || null });
@@ -28,7 +28,7 @@ function vistas(D: any, multi: boolean, origen: string): Vistas {
   const idx: Record<string, unknown> = {};
   r.nodos.forEach((x) => { idx[x.id] = x; });
   const ctx = {
-    D, porId, by: {}, MULTI: multi, CEREBROS: D.cerebros || [], RED: red,
+    D, porId, by, MULTI: multi, CEREBROS: D.cerebros || [], RED: red,
     TZ: { id: origen, r, idx, ficha: origen, codigo: null, ns: new Set(), es: [] },
     TIPO: { tabla: { uno: "Tabla" }, endpoint: { uno: "Endpoint" }, pantalla: { uno: "Pantalla" }, feat: { uno: "Funcionalidad" }, archivo: { uno: "Archivo" } },
     CAPAS_TZ: Array.from({ length: 10 }, (_, i) => ["L" + i, "C" + i]),
@@ -113,6 +113,70 @@ describe("trazabilidad: Diagrama (2D) y ficha del nodo", () => {
     expect(ep).toContain("sus campos no están en el grafo");
     expect(ep).toContain("El grafo no tiene infraestructura de su servicio.");
     expect(ep).toContain("repo:x.ts#L2");
+  });
+
+  it("dentro de una traza, la ficha de la tabla marca las columnas que la cadena escribe y lee, y dice lo que falta", () => {
+    const paso = (simbolo: string, evidencia: string, nivel: number, toca: unknown[] = []) => ({ simbolo, evidencia, capa: "datos", nivel, desde: null, toca });
+    const col = (nombre: string, pk = false) => ({ nombre, tipo: "string", nulo: false, pk });
+    const D = {
+      cerebros: [], dependencias: [],
+      nodes: [
+        { id: "svc:POST:/clave", t: "endpoint", n: "POST /clave", at: { metodo: "POST", ruta: "/clave" } },
+        { id: "tabla-usuarios", t: "tabla", n: "Usuarios", at: { columnas: [col("id", true), col("email"), col("clave"), col("renovar_clave"), col("nombre")] } },
+      ],
+      edges: [],
+      funcionalidades: [{
+        id: "feat-acceso",
+        recorridos: [{
+          endpoint: "svc:POST:/clave",
+          pasos: [
+            paso("UsersController.changePassword", "repo:users.controller.ts#L3", 0),
+            paso("UsersRepo.validateUser", "repo:users.repo.ts#L9", 1, [{ verbo: "lee_de", hasta: "tabla-usuarios", endpoint: null }]),
+            paso("UsersRepo.loadUser", "repo:users.repo.ts#L15", 1, [{ verbo: "lee_de", hasta: "tabla-usuarios", endpoint: null, columnas: ["email", "id", "legajo"] }]),
+            paso("UsersRepo.changePassword", "repo:users.repo.ts#L20", 1, [{ verbo: "escribe_en", hasta: "tabla-usuarios", endpoint: null, columnas: ["clave", "renovar_clave"] }]),
+          ],
+        }],
+      }],
+    };
+    const f = vistas(D, false, "svc:POST:/clave").fichaDe("tabla-usuarios");
+    // Resumen arriba: cuántas escribe de las del esquema, cuántas lee y las que el esquema no tiene.
+    expect(f).toContain("Esta cadena escribe <b>2</b> de 5 columnas · lee <b>3</b>");
+    expect(f).toContain("1 no está en el esquema");
+    // La grilla: primero las tocadas (resaltadas, con su marca), después la del esquema que no aparece, después el resto.
+    const filas = Array.from(f.matchAll(/<tr( class="tz-toca")?><td>([a-z_]+)/g), (m) => `${m[2]}${m[1] ? "*" : ""}`);
+    expect(filas).toEqual(["id*", "email*", "clave*", "renovar_clave*", "legajo*", "nombre"]);
+    expect(f).toMatch(/<td>clave<\/td><td><span class="tz-uso esc">escribe<\/span><\/td>/);
+    expect(f).toMatch(/<td>email<\/td><td><span class="tz-uso lee">lee<\/span><\/td>/);
+    expect(f).toContain("legajo <small class=\"tz-falta\">no está en el esquema</small>");
+    // Un acceso sin columnas detectadas no queda mudo: se nombra y se dice cómo completarlo.
+    expect(f).toContain("Sin columnas detectadas en <code>lee: UsersRepo.validateUser</code>");
+    expect(f).toContain("/flowbrain-study");
+    // Quién la lee / la escribe, con las columnas de cada método.
+    expect(f).toContain("UsersRepo.changePassword</button> <small>clave, renovar_clave</small>");
+    expect(f).toContain("UsersRepo.loadUser</button> <small>email, id, legajo</small>");
+  });
+
+  it("fuera de una traza, la ficha de la tabla queda como siempre: sin resumen ni marcas", () => {
+    const D = {
+      cerebros: [], dependencias: [],
+      nodes: [
+        { id: "svc:GET:/x", t: "endpoint", n: "GET /x" },
+        { id: "tabla-x", t: "tabla", n: "x", at: { columnas: [{ nombre: "id", tipo: "number", nulo: false, pk: true }] } },
+      ],
+      edges: [{ s: "svc:GET:/x", h: "tabla-x", v: "lee_de", ev: "repo:x.ts#L4", p: null, col: ["id"] }],
+    };
+    const dentro = vistas(D, false, "svc:GET:/x").fichaDe("tabla-x");
+    expect(dentro).toContain("En esta cadena");
+    expect(dentro).toContain('class="tz-toca"');
+    // La misma tabla abierta desde el mapa, sin estar en la cadena puesta (otro origen): como siempre.
+    const D2 = { ...D, nodes: [...D.nodes, { id: "svc:GET:/y", t: "endpoint", n: "GET /y" }] };
+    const fuera = vistas(D2, false, "svc:GET:/y", { "tabla-x": { tipo: "tabla", nombre: "x", c: 0 } }).fichaDe("tabla-x");
+    expect(fuera).toContain("Columnas");
+    expect(fuera).not.toContain("En esta cadena");
+    expect(fuera).not.toContain("tz-toca");
+    expect(fuera).not.toContain("<th>cadena</th>");
+    // Quién la lee sigue mostrando las columnas de cada pieza, si se conocen.
+    expect(fuera).toContain("<small>id</small>");
   });
 
   it("con los datos de la página de un ejemplo real, cada pieza de la cadena tiene ficha", async () => {

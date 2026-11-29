@@ -319,6 +319,8 @@ export interface Extraccion {
   formas: Record<string, Record<string, Forma>>;
   /** Paquetes cuyos endpoints declara este parser con autoridad (OpenAPI). */
   autoritativo: string[];
+  /** Accesos a tablas que un extractor quitó (`quitar`): los accesos aprendidos no los vuelven a sumar. */
+  accesosQuitados?: Array<{ archivo: string; linea: number }>;
 }
 
 export interface Parser {

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { type PaqueteDelRepo, avisar, type Progreso, ES_TEST, aplicarLlamadasDeclaradas, ARCHIVO_LLAMADAS, httpDeclaradasDe, cmp, cmpTuple, commitDe, ConsultaError, FrontmatterSchema, leerLlamadasDeclaradas, parsePagina, stringifyCanonical, endpointId, type Contrato } from "@flowbrain/core";
+import { completarAccesosAprendidos } from "./accesos-aprendidos.js";
 import { correrExtractores, RUTA_INFORME_EXTRACTORES, type InformeExtractor } from "./extractores.js";
 import { leerRepo, podarPaquetes } from "./repo.js";
 import { openapiParser } from "./openapi-parser.js";
@@ -324,6 +325,8 @@ export async function indexar(
   // Extractores escritos para este repo (`extractors/<repo>/`): completan lo que los parsers no entienden.
   avisar(progreso, { etapa: "extractores", repo: repoId });
   const extractores = await correrExtractores(raizBrain, repoId, repo, x);
+  // Las llamadas iguales a accesos ya reconocidos que el parser o el extractor no vieron (dec. 245).
+  completarAccesosAprendidos(repo, x, x.accesosQuitados, esArchivoDeTest);
   agregarCasosDeTest(repo, x);
   avisar(progreso, { etapa: "llamadas", repo: repoId });
   const ev = (archivo: string, linea: number) => `${repoId}:${archivo}#L${linea}`;
