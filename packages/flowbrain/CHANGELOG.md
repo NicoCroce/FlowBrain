@@ -3,6 +3,7 @@
 ## Sin publicar
 
 - La ficha de una funcionalidad y la de una pantalla tienen «Ver su trazabilidad completa →»: abre su cadena de punta a punta directo en el Diagrama (2D), sin pasar por el mapa. El enlace es `#/traza/<id>`, así que también se puede compartir.
+- En el «Diagrama (2D)», cada pieza tiene un punto chico del color de su caja, justo en el borde, donde sale cada flecha: ya no se confunde una flecha que sale de una caja con otra que solo pasa al lado.
 
 ## 0.7.0 · 2026-11-29
 

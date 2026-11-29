@@ -181,10 +181,10 @@ export const TRAZA_VISTAS_JS = String.raw`
   }
   function curvaDg(a, b) {
     var sx = a.x + a.w, sy = a.y + a.h / 2, tx = b.x, ty = b.y + b.h / 2;
-    if (Math.abs(a.x - b.x) < 4) { sx = a.x + a.w; tx = b.x + b.w; var o = 46 + Math.min(80, Math.abs(ty - sy) * 0.2); return { d: "M" + sx + "," + sy + " C" + (sx + o) + "," + sy + " " + (tx + o) + "," + ty + " " + tx + "," + ty, mx: sx + o * 0.75, my: (sy + ty) / 2 }; }
+    if (Math.abs(a.x - b.x) < 4) { sx = a.x + a.w; tx = b.x + b.w; var o = 46 + Math.min(80, Math.abs(ty - sy) * 0.2); return { d: "M" + sx + "," + sy + " C" + (sx + o) + "," + sy + " " + (tx + o) + "," + ty + " " + tx + "," + ty, mx: sx + o * 0.75, my: (sy + ty) / 2, sx: sx, sy: sy }; }
     if (tx < sx) { sx = a.x; tx = b.x + b.w; }
     var dx = Math.max(50, Math.abs(tx - sx) / 2), s = tx >= sx ? 1 : -1;
-    return { d: "M" + sx + "," + sy + " C" + (sx + s * dx) + "," + sy + " " + (tx - s * dx) + "," + ty + " " + tx + "," + ty, mx: (sx + tx) / 2, my: (sy + ty) / 2 };
+    return { d: "M" + sx + "," + sy + " C" + (sx + s * dx) + "," + sy + " " + (tx - s * dx) + "," + ty + " " + tx + "," + ty, mx: (sx + tx) / 2, my: (sy + ty) / 2, sx: sx, sy: sy };
   }
   function cortar(t, n) { return t.length > n ? t.slice(0, n - 1) + "…" : t; }
   /** Dibuja el diagrama de la trazabilidad puesta (de cero: se llama al entrar y al cambiar de origen). */
@@ -217,12 +217,17 @@ export const TRAZA_VISTAS_JS = String.raw`
     });
     // Aristas: las internas grises con trazos que corren; los saltos entre cerebros, dorados con brillo y rótulo.
     var capaA = el("g", {}, raiz), capaS = el("g", {}, raiz), rotulos = el("g", {}, raiz), ya = {}, puestos = [];
+    // Dónde sale cada flecha de su caja (en el borde): un punto del color de la caja, para no confundirla con las que
+    // solo pasan por al lado.
+    var salidas = {};
     DG.aristas = [];
     r.aristas.forEach(function (a) {
       var p = M.pos[a.desde], q = M.pos[a.hasta];
       if (!p || !q) return;
       var cv = curvaDg(p, q), k = a.desde + "\u0000" + a.hasta;
       if (ya[k]) return; ya[k] = true;
+      var sl = salidas[a.desde] = salidas[a.desde] || {};
+      sl[(cv.sx - p.x) + "," + (cv.sy - p.y)] = true;
       if (a.cruza) {
         el("path", { d: cv.d, fill: "none", stroke: "#F5B94A", "stroke-width": 5, opacity: 0.45, filter: "url(#tz-brillo)" }, capaS);
         var pa = el("path", { d: cv.d, fill: "none", stroke: "#F5B94A", "stroke-width": 2, "marker-end": "url(#tz-fl-oro)", "class": "tz-dg-salto" }, capaS);
@@ -254,6 +259,7 @@ export const TRAZA_VISTAS_JS = String.raw`
       var t1 = el("text", { x: 11, y: 17, fill: cc, "class": "tz-dg-tipo" }, g); t1.textContent = cortar(tipoTxt(x).toUpperCase(), 30);
       var t2 = el("text", { x: 11, y: 35, "class": "tz-dg-nom" }, g); t2.textContent = cortar(nombreCorto(x), 29);
       if (ch) { var t3 = el("text", { x: p.w - 9, y: 17, "text-anchor": "end", "class": "tz-dg-chip" }, g); t3.textContent = "+" + ch.length; }
+      Object.keys(salidas[id] || {}).forEach(function (k) { var xy = k.split(","); el("circle", { cx: xy[0], cy: xy[1], r: 3.2, fill: cc, stroke: "#121621", "stroke-width": 1, "class": "tz-dg-sale" }, g); });
       DG.cajasN[id] = g;
     });
     var guia = DG.host.querySelector(".tz-dg-guia");

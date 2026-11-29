@@ -20,6 +20,7 @@ type Vistas = {
   vistaDiagrama: (r: unknown, verTodo?: boolean) => { nodos: Array<{ id: string; _niv?: number }>; aristas: Array<{ desde: string; hasta: string; por?: string[] }>; chips: Record<string, string[]>; nTransv: number };
   r: unknown;
   caminoDiagrama: (id: string, aristas: Array<{ desde: string; hasta: string }>) => { nodos: Record<string, boolean>; flechas: Record<string, boolean> };
+  curvaDg: (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) => { d: string; sx: number; sy: number };
 };
 
 /** Las funciones de las vistas con el alcance que les da el mapa 3D, armado a mano (en español). */
@@ -41,7 +42,7 @@ function vistas(D: any, multi: boolean, origen: string, by: Record<string, unkno
     "var L = function (en, es) { return es; }, num = String, pl = function (n, a, b) { return n === 1 ? a : b; };" +
     "var esc = function (s) { return String(s).replace(/[&<>\"']/g, ''); }, colorC = function () { return '#8FA6FF'; }, huecoTxt = String;" +
     "var en3 = function () { return null; }, ui = function () {}, $ = function () { return null; }, canvas = null;" +
-    VISTA_TRAZA_JS + "\n" + TRAZA_VISTAS_JS + "; return { acomodarDiagrama: acomodarDiagrama, fichaDe: fichaDe, cerebrosEnOrden: cerebrosEnOrden, vistaDiagrama: vistaDiagrama, r: TZ ? TZ.r : null, caminoDiagrama: caminoDiagrama, tz: TZ };");
+    VISTA_TRAZA_JS + "\n" + TRAZA_VISTAS_JS + "; return { acomodarDiagrama: acomodarDiagrama, fichaDe: fichaDe, cerebrosEnOrden: cerebrosEnOrden, vistaDiagrama: vistaDiagrama, r: TZ ? TZ.r : null, caminoDiagrama: caminoDiagrama, curvaDg: curvaDg, tz: TZ };");
   return f(ctx, () => [], {}) as Vistas;
 }
 
@@ -152,6 +153,18 @@ describe("trazabilidad: Diagrama (2D) y ficha del nodo", () => {
     expect(nivT["exec"]).toBe(2);
     expect(nivT["CasoA.execute"]).toBe(3);
     expect(Math.max(...Object.values(nivT) as number[])).toBeLessThan(8);
+  });
+
+  it("cada flecha sale de un punto en el borde de su caja (derecho, o izquierdo si va hacia atrás)", () => {
+    const v = vistas({ cerebros: [], dependencias: [], nodes: [{ id: "e", t: "endpoint", n: "e" }], edges: [] }, false, "e");
+    const a = { x: 100, y: 40, w: 200, h: 46 };
+    const adelante = v.curvaDg(a, { x: 400, y: 200, w: 200, h: 46 });
+    expect([adelante.sx, adelante.sy]).toEqual([300, 63]);
+    expect(adelante.d.startsWith("M300,63 ")).toBe(true);
+    const atras = v.curvaDg(a, { x: -300, y: 200, w: 200, h: 46 });
+    expect([atras.sx, atras.sy]).toEqual([100, 63]);
+    // La página dibuja el punto de salida del color de la caja.
+    expect(TRAZA_VISTAS_JS).toContain('"class": "tz-dg-sale"');
   });
 
   it("la trazabilidad de una pieza en el diagrama: todo lo que llega a ella y todo lo que sale, nada de los hermanos", () => {
