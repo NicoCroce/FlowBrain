@@ -255,10 +255,12 @@ describe("trazabilidad: Diagrama (2D) y ficha del nodo", () => {
     const docs = "m:repo:docs.repo.ts#DocsRepo.getUnsigned";
     // La ficha del método: un bloque por tabla con sus columnas y cuántas de las del esquema.
     const fm = v.fichaDe(docs);
-    expect(fm).toContain('data-tz-ir="tabla-usuarios">Usuarios</button> <small>lee <b>2</b> de 4</small>');
-    expect(fm).toContain('<span class="tz-uso lee">lee</span><code>id</code> <code>nombre</code>');
-    expect(fm).toContain('data-tz-ir="tabla-documentos">Documentos</button> <small>lee <b>1</b> de 2</small>');
-    expect(fm).toContain("Ver esquema");
+    expect(fm).toMatch(/<span class="tz-tbm-tipo"[^>]*>Tabla<\/span><button type="button" class="tz-tbm-nom tz-ir" data-tz-ir="tabla-usuarios"[^>]*>Usuarios<\/button><span class="tz-tbm-n">lee <b>2<\/b> de 4<\/span>/);
+    expect(fm).toMatch(/data-tz-ir="tabla-documentos"[^>]*>Documentos<\/button><span class="tz-tbm-n">lee <b>1<\/b> de 2<\/span>/);
+    // El esquema siempre a la vista: las suyas primero y resaltadas, el resto después.
+    const usuarios = fm.slice(fm.indexOf('data-tz-ir="tabla-usuarios"'), fm.indexOf('data-tz-ir="tabla-documentos"') > fm.indexOf('data-tz-ir="tabla-usuarios"') ? fm.indexOf('data-tz-ir="tabla-documentos"') : undefined);
+    expect(Array.from(usuarios.matchAll(/<tr( class="tz-toca")?><td>([a-z_]+)/g), (m) => `${m[2]}${m[1] ? "*" : ""}`)).toEqual(["id*", "nombre*", "email", "clave"]);
+    expect(fm).not.toContain("<details");
     // Toda la cadena: Usuarios lee 3 (id, nombre de un método; email del otro).
     expect(v.fichaDe("tabla-usuarios")).toContain("Esta cadena escribe <b>0</b> de 4 columnas · lee <b>3</b>");
     // Filtrada por el repositorio de documentos: solo lo suyo, sin email.

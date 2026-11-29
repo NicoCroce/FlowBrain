@@ -629,7 +629,7 @@ export const TRAZA_VISTAS_JS = String.raw`
    * La grilla de columnas de una tabla. Con «t» (lo que una cadena o un método toca): las tocadas primero, resaltadas
    * y marcadas; las que el esquema no tiene, marcadas; y, si se sabe, quién toca cada una.
    */
-  function grillaColumnas(cols, t) {
+  function grillaColumnas(cols, t, titulo) {
     var uso = t ? t.uso : {};
     var filas = cols.map(function (c) { return { c: c, u: uso[c.nombre] || null }; });
     if (t) {
@@ -651,7 +651,7 @@ export const TRAZA_VISTAS_JS = String.raw`
       return "<tr" + (f.u ? ' class="tz-toca"' : "") + "><td>" + esc(c.nombre) + (f.fuera ? ' <small class="tz-falta">' + L("not in the schema", "no está en el esquema") + "</small>" : "") + "</td>" + (t ? '<td class="tz-cad">' + (f.u ? marcaUso(f.u) + quienDe(c.nombre) : "") + "</td>" : "") +
         "<td>" + esc(f.fuera ? "?" : c.tipo || "?") + "</td><td>" + (c.nulo ? "✓" : "") + "</td><td>" + (c.pk ? "✓" : "") + "</td></tr>";
     };
-    return '<table class="tz-tabla"><tr><th>' + L("name", "nombre") + "</th>" + (t ? "<th>" + L("chain", "cadena") + "</th>" : "") + "<th>" + L("type", "tipo") + "</th><th>" + L("null", "nulo") + "</th><th>pk</th></tr>" + filas.slice(0, 40).map(fila).join("") + "</table>" +
+    return '<table class="tz-tabla"><tr><th>' + L("name", "nombre") + "</th>" + (t ? "<th>" + (titulo || L("chain", "cadena")) + "</th>" : "") + "<th>" + L("type", "tipo") + "</th><th>" + L("null", "nulo") + "</th><th>pk</th></tr>" + filas.slice(0, 40).map(fila).join("") + "</table>" +
       (filas.length > 40 ? '<span class="tz-mas">' + L("and " + (filas.length - 40) + " more", "y " + (filas.length - 40) + " más") + "</span>" : "");
   }
   var CAMINO_COLS = function () { return L("To complete them, teach the index how this code names the columns: an extractor of accesos with columnas (flowbrain coverage --guide), or run /flowbrain-study.", "Para completarlas, enseñale al índice cómo nombra este código las columnas: un extractor de accesos con columnas (flowbrain coverage --guide), o corré /flowbrain-study."); };
@@ -664,18 +664,22 @@ export const TRAZA_VISTAS_JS = String.raw`
     if (!tm.orden.length) return "";
     return tm.orden.map(function (tid) {
       var t = tm.por[tid], n = porId[tid], cols = (n && n.at && n.at.columnas) || [], de = cols.length ? L(" of " + cols.length, " de " + cols.length) : "";
-      var nombre = nombreDeId(tid), cab = TZ.idx[tid] ? chipN(tid, nombre) : '<span class="chip">' + esc(nombre) + "</span>", cuenta = [];
+      var x = TZ.idx[tid], cc = MULTI ? colorC(x ? x.c : (n && n.c) || 0) : colorC(0), nombre = nombreDeId(tid), cuenta = [];
       if (t.hay.escribe_en) cuenta.push(L("writes ", "escribe ") + "<b>" + t.escribe.length + "</b>" + de);
       if (t.hay.lee_de) cuenta.push(L("reads ", "lee ") + "<b>" + t.lee.length + "</b>" + de);
-      var lista = (t.escribe.length ? '<div class="tz-tbm-c"><span class="tz-uso esc">' + L("writes", "escribe") + "</span>" + t.escribe.map(codigo).join(" ") + "</div>" : "") +
-        (t.lee.length ? '<div class="tz-tbm-c"><span class="tz-uso lee">' + L("reads", "lee") + "</span>" + t.lee.map(codigo).join(" ") + "</div>" : "");
+      // La cabecera, como la caja de la tabla en el diagrama: el tipo en el color del cerebro y el nombre grande.
+      var cab = '<div class="tz-tbm-cab"><span class="tz-tbm-tipo" style="color:' + cc + '">' + L("Table", "Tabla") + "</span>" +
+        (x ? '<button type="button" class="tz-tbm-nom tz-ir" data-tz-ir="' + esc(tid) + '" title="' + L("Open the table card, filtered by this method", "Abrir la ficha de la tabla, filtrada por este método") + '">' + esc(nombre) + "</button>" : '<span class="tz-tbm-nom">' + esc(nombre) + "</span>") +
+        '<span class="tz-tbm-n">' + cuenta.join(" · ") + "</span></div>";
       var sin = t.sinCols.length ? '<div class="tz-hueco-cols"><small>' + (t.sinCols.length === 2 ? L("Columns not detected (reads and writes). ", "Sin columnas detectadas (lee y escribe). ") : t.sinCols[0] === "lee_de" ? L("Read columns not detected. ", "Sin columnas detectadas de lo que lee. ") : L("Written columns not detected. ", "Sin columnas detectadas de lo que escribe. ")) + CAMINO_COLS() + "</small></div>" : "";
       var u = { uso: {}, orden: [], quien: null };
       t.escribe.concat(t.lee).forEach(function (c) { if (!u.uso[c]) { u.uso[c] = { lee: false, escribe: false }; u.orden.push(c); } });
       t.escribe.forEach(function (c) { u.uso[c].escribe = true; });
       t.lee.forEach(function (c) { u.uso[c].lee = true; });
-      var esquema = cols.length ? '<details class="tz-esq"><summary>' + L("See schema", "Ver esquema") + "</summary>" + grillaColumnas(cols, u) + "</details>" : "";
-      return '<div class="tz-tbm"><div class="tz-tbm-cab">' + cab + " <small>" + cuenta.join(" · ") + "</small></div>" + lista + sin + esquema + "</div>";
+      u.orden.sort();
+      // La grilla siempre a la vista: las suyas primero, resaltadas; sin esquema, solo las que toca.
+      var grilla = cols.length || u.orden.length ? grillaColumnas(cols, u, L("method", "método")) : "";
+      return '<div class="tz-tbm" style="border-color:' + cc + '">' + cab + sin + grilla + "</div>";
     }).join("");
   }
   /** «Quién la lee» / «Quién la escribe»: cada método o pieza con las columnas que toca, si se conocen. */
@@ -844,8 +848,9 @@ export const TRAZA_CSS =
   ".tz-uso{display:inline-block;margin:0 4px 0 0;padding:0 6px;border:1px solid;border-radius:9px;font:600 10px var(--sans);letter-spacing:.04em}.tz-uso.esc{color:#F5B94A;border-color:#F5B94A}.tz-uso.lee{color:#8FD3FF;border-color:#8FD3FF}" +
   ".tz-tabla td.tz-cad{white-space:normal}.tz-qn{display:inline-flex;gap:3px;margin-left:4px;vertical-align:middle}.tz-num{display:inline-block;min-width:15px;padding:0 3px;border-radius:7px;background:#232A3A;color:#C9D1E0;font:600 10px/15px var(--sans);text-align:center}.tz-filtro .tz-num{margin-right:5px}" +
   ".tz-filtros{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 8px}.tz-filtro{cursor:pointer;font-size:11px}.tz-filtro.on{border-color:#FFE08A;color:#FFE08A}" +
-  ".tz-tbm{padding:6px 0 8px;border-bottom:1px solid var(--borde)}.tz-tbm:last-child{border-bottom:0}.tz-tbm-cab{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.tz-tbm-cab .chip{margin:0}" +
-  ".tz-tbm-c{margin-top:4px;display:flex;flex-wrap:wrap;gap:4px;align-items:center}.tz-esq{margin-top:6px}.tz-esq summary{cursor:pointer;color:var(--suave);font-size:11.5px}" +
+  ".tz-tbm{border:1px solid;border-radius:10px;padding:9px 10px 6px;margin:0 0 10px;background:#121621}" +
+  ".tz-tbm-cab{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:6px}.tz-tbm-tipo{font:700 10px var(--sans);letter-spacing:.08em;text-transform:uppercase}" +
+  ".tz-tbm-nom{border:0;background:none;padding:0;color:#FFFFFF;font:600 14px var(--sans);cursor:pointer}button.tz-tbm-nom:hover{text-decoration:underline}.tz-tbm-n{margin-left:auto;color:var(--suave);font-size:11.5px}" +
   ".tz-hueco-cols{margin-top:6px;color:var(--suave)}.tz-quien>div{margin:0 0 4px}.tz-quien small{color:var(--suave)}" +
   ".tz-pedir{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.tz-pedir .lbl{width:100%}" +
   ".tz-pre{max-height:340px;overflow:auto;margin:0;padding:8px;border:1px solid var(--borde);border-radius:8px;background:#0B0E14;font:400 11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre}" +
