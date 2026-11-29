@@ -21,13 +21,16 @@ type Vistas = {
   r: unknown;
   caminoDiagrama: (id: string, aristas: Array<{ desde: string; hasta: string }>) => { nodos: Record<string, boolean>; flechas: Record<string, boolean> };
   curvaDg: (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) => { d: string; sx: number; sy: number };
+  tiraDe: (id: string) => { chips: Array<{ clave: string; w: { nombre: string }; x: number; fila: number; ancho: number }>; mas: { txt: string; x: number; ancho: number; fuera: Array<{ nombre: string }> } | null; total: number; filas: number } | null;
+  marcasDiagrama: (r: unknown, v: unknown) => { insignias: Record<string, Array<{ clave: string; nombre: string; falla: boolean; enFlujo?: boolean }>>; chips: Record<string, string[]> };
+  claveEnv: (w: unknown, ep: string) => string;
 };
 
 /** Las funciones de las vistas con el alcance que les da el mapa 3D, armado a mano (en español). */
 function vistas(D: any, multi: boolean, origen: string, by: Record<string, unknown> = {}, sinTraza = false): Vistas {
   const porId: Record<string, any> = {};
   D.nodes.forEach((n: any) => { porId[n.id] = n; });
-  const red = redDeFlujo({ multi, nodos: D.nodes.map((n: any) => ({ id: n.id, tipo: n.t, c: n.c || 0, nombre: n.n })), aristas: D.edges, fichas: D.funcionalidades || [], cruzado: D.cruzado || null });
+  const red = redDeFlujo({ multi, nodos: D.nodes.map((n: any) => ({ id: n.id, tipo: n.t, c: n.c || 0, nombre: n.n, envuelve: n.at && n.at.envuelve })), aristas: D.edges, fichas: D.funcionalidades || [], cruzado: D.cruzado || null });
   const r = trazabilidad(red, origen)!;
   const idx: Record<string, unknown> = {};
   r.nodos.forEach((x) => { idx[x.id] = x; });
@@ -42,7 +45,7 @@ function vistas(D: any, multi: boolean, origen: string, by: Record<string, unkno
     "var L = function (en, es) { return es; }, num = String, pl = function (n, a, b) { return n === 1 ? a : b; };" +
     "var esc = function (s) { return String(s).replace(/[&<>\"']/g, ''); }, colorC = function () { return '#8FA6FF'; }, huecoTxt = String;" +
     "var en3 = function () { return null; }, ui = function () {}, $ = function () { return null; }, canvas = null;" +
-    VISTA_TRAZA_JS + "\n" + TRAZA_VISTAS_JS + "; return { acomodarDiagrama: acomodarDiagrama, fichaDe: fichaDe, cerebrosEnOrden: cerebrosEnOrden, vistaDiagrama: vistaDiagrama, r: TZ ? TZ.r : null, caminoDiagrama: caminoDiagrama, curvaDg: curvaDg, tz: TZ };");
+    VISTA_TRAZA_JS + "\n" + TRAZA_VISTAS_JS + "; return { acomodarDiagrama: acomodarDiagrama, fichaDe: fichaDe, cerebrosEnOrden: cerebrosEnOrden, vistaDiagrama: vistaDiagrama, r: TZ ? TZ.r : null, caminoDiagrama: caminoDiagrama, curvaDg: curvaDg, tz: TZ, tiraDe: tiraDe, marcasDiagrama: marcasDiagrama, claveEnv: claveEnv };");
   return f(ctx, () => [], {}) as Vistas;
 }
 
@@ -393,6 +396,104 @@ describe("trazabilidad: Diagrama (2D) y ficha del nodo", () => {
     expect(ft).toContain("En esta cadena");
     expect(ft).toContain("Trazar desde acá");
     expect(ft).toContain('data-acc="tz-ficha-cerrar"');
+  });
+
+  it("camino de error y envoltura: insignias en la caja, tira en el endpoint y la ficha de cada pieza, sin flechas", () => {
+    const paso = (simbolo: string, archivo: string, nivel: number, extra: Record<string, unknown> = {}) => ({ simbolo, evidencia: `repo:${archivo}#L1`, capa: "logica", nivel, desde: null, toca: [], ...extra });
+    const envuelve = [
+      { nombre: "cors", rol: "cors", alcance: "global", evidencia: "repo:app.ts#L3" },
+      { nombre: "isAuthed", rol: "guarda", alcance: "grupo", evidencia: "repo:trpc.ts#L84", simbolo: "repo:trpc.ts#protectedProcedure" },
+      { nombre: "input", rol: "validacion", alcance: "ruta", evidencia: "repo:ctrl.ts#L9" },
+    ];
+    const D = {
+      cerebros: [], dependencias: [],
+      nodes: [
+        { id: "svc:POST:/x", t: "endpoint", n: "POST /x", at: { metodo: "POST", ruta: "/x", envuelve } },
+        { id: "svc:GET:/y", t: "endpoint", n: "GET /y", at: { metodo: "GET", ruta: "/y" } },
+        { id: "tabla-a", t: "tabla", n: "a" },
+      ],
+      edges: [],
+      // El índice de código, para que la ficha del manejador encuentre la línea donde se declara.
+      codigo: { archivos: [["repo:err.ts", [["ErrAdapter.adapt", "metodo", 5]]], ["repo:svc.ts", [["Svc.run", "metodo", 1]]]], llaman: [], usan: [] },
+      funcionalidades: [{
+        id: "feat-x",
+        recorridos: [{
+          endpoint: "svc:POST:/x",
+          pasos: [
+            paso("Ctrl.run", "ctrl.ts", 0),
+            paso("Svc.run", "svc.ts", 1, { siFalla: [{ simbolo: "ErrAdapter.adapt", archivo: "repo:err.ts", evidencia: "repo:svc.ts#L7", rol: "manejo_errores" }], toca: [{ verbo: "lee_de", hasta: "tabla-a", endpoint: null }] }),
+          ],
+        }],
+      }],
+    };
+    const v = vistas(D, false, "svc:POST:/x");
+    const ep = "svc:POST:/x", svc = "m:repo:svc.ts#Svc.run", adapt = "m:repo:err.ts#ErrAdapter.adapt";
+    // La tira: las piezas en orden, cada una con su clave (nombre y dónde se registra).
+    const tira = v.tiraDe(ep)!;
+    expect(tira.chips.map((c) => c.w.nombre)).toEqual(["cors", "isAuthed", "input"]);
+    expect(tira.chips[1]!.clave).toBe("w:isAuthed@repo:trpc.ts#L84");
+    expect(tira.mas).toBeNull();
+    expect(v.tiraDe("svc:GET:/y")).toBeNull();
+    // La caja del endpoint crece para la tira; las demás no.
+    const vd = v.vistaDiagrama(v.r);
+    const M = v.acomodarDiagrama(vd);
+    expect(M.pos[ep]!.h).toBeGreaterThan(46);
+    expect(M.pos[svc]!.h).toBe(46);
+    // El camino de error no es una caja ni una flecha: es una insignia en la caja del método que lo llama.
+    expect(Object.keys(M.pos)).not.toContain(adapt);
+    expect(vd.aristas.some((a) => a.hasta === adapt)).toBe(false);
+    const mc = v.marcasDiagrama(v.r, vd);
+    expect(mc.insignias[svc]).toEqual([expect.objectContaining({ clave: adapt, nombre: "ErrAdapter.adapt", falla: true })]);
+    // La ficha del endpoint: «Envoltura» en orden, con su rol, alcance y evidencia, y cada pieza se puede abrir.
+    const fe = v.fichaDe(ep);
+    expect(fe).toContain("Envoltura");
+    expect(fe.indexOf("cors")).toBeLessThan(fe.indexOf("isAuthed"));
+    expect(fe.indexOf("isAuthed")).toBeLessThan(fe.indexOf(">input<"));
+    expect(fe).toContain("guarda");
+    expect(fe).toContain('data-tz-ir="w:isAuthed@repo:trpc.ts#L84"');
+    expect(fe).toContain("su handler");
+    // Un endpoint sin envoltura lo dice y dice por qué.
+    expect(vistas(D, false, "svc:GET:/y").fichaDe("svc:GET:/y")).toContain("Ninguna registrada");
+    // El método: «Si falla» con su llamada y la línea.
+    const fm = v.fichaDe(svc);
+    expect(fm).toContain("Si falla");
+    expect(fm).toContain('data-tz-ir="' + adapt + '"');
+    expect(fm).toContain("L7");
+    // El manejador, que no es paso de nada: tiene ficha, dice por qué no está en el flujo y quién lo usa si falla.
+    const fa = v.fichaDe(adapt);
+    expect(fa).toContain("No es un paso de ningún recorrido");
+    expect(fa).toContain("La usan si falla 1 pieza");
+    expect(fa).toContain("manejo de errores");
+    expect(fa).toContain("repo:err.ts#L5");
+    // Una pieza de envoltura: su rol, su alcance, su código y a cuántos endpoints envuelve, plegado con la cifra.
+    const fw = v.fichaDe("w:isAuthed@repo:trpc.ts#L84");
+    expect(fw).toContain("Envoltura · guarda");
+    expect(fw).toContain("Envuelve a 1 endpoint");
+    expect(fw).toContain('data-tz-ir="m:repo:trpc.ts#protectedProcedure"');
+    expect(v.fichaDe("w:cors@repo:app.ts#L3")).toContain("de afuera del repo");
+    // El código de la envoltura (protectedProcedure) también tiene ficha, con «Envuelve a».
+    expect(v.fichaDe("m:repo:trpc.ts#protectedProcedure")).toContain("Envuelve a 1 endpoint");
+  });
+
+  it("con varios cerebros, el manejador de un camino de error tiene un solo id aunque su archivo llegue con prefijo", () => {
+    // La página de varios cerebros le pone prefijo a todo texto que es el id de un nodo: también al archivo del manejador.
+    const paso = (archivo: string) => ({ simbolo: "Svc.run", evidencia: "repo:svc.ts#L1", capa: "logica", nivel: 0, desde: null, toca: [], siFalla: [{ simbolo: "Err.adapt", archivo, evidencia: "repo:svc.ts#L7", rol: "manejo_errores" }] });
+    const red = redDeFlujo({ multi: true, nodos: [{ id: "api/svc:POST:/x", tipo: "endpoint", c: 0, nombre: "POST /x" }, { id: "api/svc:POST:/y", tipo: "endpoint", c: 0, nombre: "POST /y" }],
+      aristas: [], fichas: [{ id: "api/feat-x", recorridos: [{ endpoint: "api/svc:POST:/x", pasos: [paso("api/repo:err.ts")] }, { endpoint: "api/svc:POST:/y", pasos: [paso("repo:err.ts")] }] }] as never });
+    expect(Object.keys(red.fallaDe)).toEqual(["m:api/repo:err.ts#Err.adapt"]);
+    expect(red.fallaDe["m:api/repo:err.ts#Err.adapt"]!.archivo).toBe("api/repo:err.ts");
+  });
+
+  it("una tira larga se recorta con «+N» al final, en orden y sin salirse de la caja", () => {
+    const envuelve = Array.from({ length: 10 }, (_, i) => ({ nombre: "middlewareNumero" + i, rol: "middleware", alcance: "global", evidencia: `repo:app.ts#L${i + 1}` }));
+    const v = vistas({ cerebros: [], dependencias: [], nodes: [{ id: "e", t: "endpoint", n: "e", at: { envuelve } }], edges: [] }, false, "e");
+    const t = v.tiraDe("e")!;
+    expect(t.total).toBe(10);
+    expect(t.filas).toBe(2);
+    expect(t.mas).not.toBeNull();
+    expect([...t.chips.map((c) => c.w.nombre), ...t.mas!.fuera.map((w) => w.nombre)]).toEqual(envuelve.map((w) => w.nombre));
+    expect(t.mas!.txt).toBe("+" + t.mas!.fuera.length);
+    for (const c of [...t.chips, t.mas!]) expect(c.x + c.ancho).toBeLessThanOrEqual(206 - 20);
   });
 
   it("con los datos de la página de un ejemplo real, cada pieza de la cadena tiene ficha", async () => {

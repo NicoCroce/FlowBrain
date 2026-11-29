@@ -119,11 +119,13 @@ export const RED_FLUJO_JS = String.raw`function redDeFlujo(d) {
       if (p.aviso) hueco(mid, p.aviso, p.evidencia);
       if (p.rol) metodo[mid].rol = p.rol;
       (p.siFalla || []).forEach(function (f) {
-        var hid = "m:" + p0 + f.archivo + "#" + f.simbolo, l = siFalla[mid] = siFalla[mid] || [];
+        // Con varios cerebros, el archivo del manejador puede llegar ya con el prefijo (es el id de un nodo archivo).
+        var fa = p0 && String(f.archivo).indexOf(p0) === 0 ? String(f.archivo).slice(p0.length) : f.archivo;
+        var hid = "m:" + p0 + fa + "#" + f.simbolo, l = siFalla[mid] = siFalla[mid] || [];
         if (!l.some(function (x) { return x.id === hid; })) l.push({ id: hid, nombre: f.simbolo, ev: f.evidencia, rol: f.rol || null });
-        var u = fallaDe[hid] = fallaDe[hid] || { nombre: f.simbolo, archivo: p0 + f.archivo, rol: f.rol || null, desde: [] };
+        var u = fallaDe[hid] = fallaDe[hid] || { nombre: f.simbolo, archivo: p0 + fa, rol: f.rol || null, desde: [] };
         if (!u.desde.some(function (x) { return x.id === mid; })) u.desde.push({ id: mid, nombre: p.simbolo, ev: f.evidencia });
-        var pa = fallaPorArchivo[p0 + f.archivo] = fallaPorArchivo[p0 + f.archivo] || [];
+        var pa = fallaPorArchivo[p0 + fa] = fallaPorArchivo[p0 + fa] || [];
         if (pa.indexOf(hid) < 0) pa.push(hid);
       });
       // Un paso repetido resume lo que tocó la primera vez (él y lo que llama): eso ya está en sus aristas, que pasan a

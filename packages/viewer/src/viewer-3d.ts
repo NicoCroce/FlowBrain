@@ -485,7 +485,7 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
       (x.sinEndpoint || []).forEach(function (h) { hs.push({ pref: p, ev: h.ev, texto: h.l }); });
       (x.ambiguas || []).concat(x.disputadas || []).forEach(function (h) { hs.push({ pref: p, ev: h.ev, texto: h.l + " (" + L("ambiguous", "ambigua") + ")" }); });
     });
-    RED = redDeFlujo({ multi: MULTI, nodos: D.nodes.map(function (n) { return { id: n.id, tipo: n.t, c: MULTI ? (n.c || 0) : 0, nombre: n.n, archivo: n.t === "componente" && n.at ? n.at.archivo : null }; }),
+    RED = redDeFlujo({ multi: MULTI, nodos: D.nodes.map(function (n) { return { id: n.id, tipo: n.t, c: MULTI ? (n.c || 0) : 0, nombre: n.n, archivo: n.t === "componente" && n.at ? n.at.archivo : null, envuelve: n.t === "endpoint" && n.at && n.at.envuelve ? n.at.envuelve : null }; }),
       aristas: D.edges, fichas: D.funcionalidades || [], cruzado: D.cruzado || null, huecos: hs });
     return RED;
   }
@@ -516,6 +516,16 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
     TZ.ns = p.ns; TZ.es = p.es; pulsos.length = 0;
     actualizarActivos();
   }
+  /**
+   * Las marcas en el nombre de las piezas de «En los cerebros (3D)»: «⚠» en el archivo de un método que llama algo solo
+   * si falla, y «◆» en un endpoint con envoltura. Lo que marcan no se prende como parte del flujo (vistaDeTraza).
+   */
+  function marcas3D(r) {
+    var m = new Map();
+    (r.siFalla || []).forEach(function (f) { var n = en3(f.en); if (n) m.set(n, "⚠"); });
+    r.nodos.forEach(function (x) { var n = by[x.id]; if (n && x.tipo === "endpoint" && RED.envuelve && RED.envuelve[x.id]) m.set(n, (m.get(n) ? m.get(n) + " " : "") + "◆"); });
+    return m;
+  }
   function entrarTraza(id) {
     var r = trazabilidad(redFlujo(), id, TOPE_TZ);
     if (!r) return;
@@ -532,7 +542,7 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
     cand.forEach(function (k) { poner(k.n, k.p); });
     var etq = new Map();
     Array.from(prio.keys()).sort(function (a, b) { return prio.get(a) - prio.get(b); }).slice(0, TOPE_ETQ).forEach(function (n) { etq.set(n, prio.get(n)); });
-    TZ = { id: id, r: r, ns: ns, es: es, idx: idx, etq: etq, hov: null, todas: {}, giraba: giraba, re: 0, ficha: id, codigo: null };
+    TZ = { id: id, r: r, ns: ns, es: es, idx: idx, etq: etq, hov: null, todas: {}, giraba: giraba, re: 0, ficha: id, codigo: null, marca: marcas3D(r) };
     S.rotating = false; S.selId = by[id] ? id : S.selId; S.isolate = false; rutaN = rutaE = null; rutaL = [];
     pulsos.length = 0;
     actualizarActivos(); reacomodar(0.35);
@@ -781,6 +791,7 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
       var lx = p3.sx + p3.r + 6;
       var txt = TZ && (n3.tipo === "archivo" || n3.tipo === "test") ? n3.nombre.slice(n3.nombre.lastIndexOf("/") + 1) : n3.nombre;
       if (TZ && txt.length > 34 && n3 !== hov && n3 !== TZ.hov) txt = txt.slice(0, 33) + "…";
+      if (TZ && TZ.marca && TZ.marca.has(n3)) txt += "  " + TZ.marca.get(n3);
       if (TZ) {
         var caja = { x: lx - 2, y: p3.sy - 8, w: ctx.measureText(txt).width + 4, h: 16 };
         if (n3 !== hov && n3 !== TZ.hov && puestos.some(function (q) { return caja.x < q.x + q.w && q.x < caja.x + caja.w && caja.y < q.y + q.h && q.y < caja.y + caja.h; })) continue;
@@ -1084,6 +1095,7 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
       '<h2 class="m3-nombre">' + (o && by[o.id] ? sw(o.tipo) + " " : "") + esc(o ? o.nombre : TZ.id) + "</h2><code>" + esc(TZ.id) + "</code>" +
       '<p class="m3-resumen">' + L(num(r.nodos.length) + pl(r.nodos.length, " piece", " pieces") + (MULTI ? " in " + cerebrosEn.length + pl(cerebrosEn.length, " brain", " brains") + " · " + saltos + pl(saltos, " jump", " jumps") + " between brains" : "") + ". ↑ reaches it · ↓ it reaches.",
         r.nodos.length + " piezas" + (MULTI ? " en " + cerebrosEn.length + (cerebrosEn.length === 1 ? " cerebro" : " cerebros") + " · " + saltos + (saltos === 1 ? " salto" : " saltos") + " entre cerebros" : "") + ". ↑ llega a ella · ↓ llega desde ella.") + "</p>" + ruta + "</div>" +
+      (MODO_TZ === "cerebros" && TZ.marca && TZ.marca.size ? '<p class="m3-resumen tz-marcas">' + L("⚠ the file has a method that calls something only if it fails · ◆ endpoint with wrapping (middleware, guards…). Neither lights up as part of the flow: open the piece's card to see them.", "⚠ el archivo tiene un método que llama algo solo si falla · ◆ endpoint con envoltura (middleware, guardas…). Ninguno se prende como parte del flujo: abrí la ficha de la pieza para verlos.") + "</p>" : "") +
       '<div class="tz-modo"><span class="lbl">' + L("Show", "Ver") + '</span><div class="seg">' + seg("tzmodo", [["diagrama", L("Diagram (2D)", "Diagrama (2D)")], ["cerebros", L("In the brains (3D)", "En los cerebros (3D)")]], MODO_TZ) + "</div></div>" +
       '<div class="m3-acciones"><button type="button" class="btn pri" data-acc="tz-salir">' + L("Exit traceability", "Salir de la trazabilidad") + '</button><button type="button" class="btn" data-acc="tz-encuadrar">' + L("Frame the chain", "Encuadrar la cadena") + "</button></div>" +
       (TZ.ficha ? fichaDe(TZ.ficha) : '<p class="vacio">' + L("Click a piece of the chain (in the diagram, the map or the list) to see its card.", "Hacé clic en una pieza de la cadena (en el diagrama, el mapa o la lista) para ver su ficha.") + "</p>") +
@@ -1213,7 +1225,7 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
     if (d.acc === "pedir" && b.closest("#m3-detalle")) { if (window.brainPedido) window.brainPedido.sumar(d.tipo, d.k); ui(); return; }
     if ((d.tz || d.tzIr) && TZ) {
       var iz = d.tz || d.tzIr, nz = en3(iz);
-      if (TZ.idx[iz] || by[iz]) elegirEnTraza(iz);
+      if (TZ.idx[iz] || by[iz] || fichaPieza(iz)) elegirEnTraza(iz);
       if (MODO_TZ === "diagrama") centrarEn(iz, false); else if (nz) { TZ.hov = nz; focus(nz); }
       return;
     }

@@ -28,6 +28,7 @@ export const TRAZA_VISTAS_JS = String.raw`
   /** Qué es cada pieza, para el rótulo de su caja: un paso del front es un hook o función; uno del back, un método. */
   function tipoTxt(x) {
     if (x.tipo === "metodo") return x.capa === 2 ? L("Hook / function", "Hook / función") : L("Method", "Método");
+    if (x.tipo === "envoltura") return L("Wrapper", "Envoltura") + " · " + rolTxt(x.rol);
     return TIPO[x.tipo] ? TIPO[x.tipo].uno : x.tipo;
   }
   var nombreCorto = function (x) { return x.tipo === "archivo" || x.tipo === "test" ? x.nombre.slice(x.nombre.lastIndexOf("/") + 1) : x.nombre; };
@@ -97,8 +98,12 @@ export const TRAZA_VISTAS_JS = String.raw`
         col.sub = Math.ceil(col.nodos.length / DG_FILAS);
         col.filas = Math.min(DG_FILAS, col.nodos.length);
         col.x = x; col.ancho = col.sub * DG_NW + (col.sub - 1) * 16;
+        // Un endpoint con envoltura lleva su tira adentro de la caja: la fila de su columna crece para todos.
+        col.extra = 0;
+        col.nodos.forEach(function (n) { n._tira = n.tipo === "endpoint" ? tiraDe(n.id) : null; if (n._tira) col.extra = Math.max(col.extra, n._tira.filas * DG_TIRA_FILA + 9); });
+        col.rh = DG_NH + col.extra;
         x += col.ancho + DG_GX;
-        alto = Math.max(alto, col.filas * (DG_NH + DG_GY) - DG_GY);
+        alto = Math.max(alto, col.filas * (col.rh + DG_GY) - DG_GY);
       });
       caja.x = x0; caja.ancho = x - DG_GX + DG_PAD - x0; caja.altoCuerpo = alto;
       caja.alto = alto + DG_TIT + DG_PAD + 22;
@@ -108,9 +113,9 @@ export const TRAZA_VISTAS_JS = String.raw`
     cajas.forEach(function (caja) {
       caja.y = (altoMax - caja.alto) / 2;
       caja.cols.forEach(function (col) {
-        var h = col.filas * (DG_NH + DG_GY) - DG_GY, y0 = caja.y + DG_TIT + 22 + (caja.altoCuerpo - h) / 2;
+        var h = col.filas * (col.rh + DG_GY) - DG_GY, y0 = caja.y + DG_TIT + 22 + (caja.altoCuerpo - h) / 2;
         col.y = caja.y + DG_TIT + 6;
-        col.nodos.forEach(function (x, i) { pos[x.id] = { x: col.x + Math.floor(i / DG_FILAS) * (DG_NW + 16), y: y0 + (i % DG_FILAS) * (DG_NH + DG_GY), w: DG_NW, h: DG_NH, n: x }; });
+        col.nodos.forEach(function (x, i) { pos[x.id] = { x: col.x + Math.floor(i / DG_FILAS) * (DG_NW + 16), y: y0 + (i % DG_FILAS) * (col.rh + DG_GY), w: DG_NW, h: x._tira ? col.rh : DG_NH, n: x }; });
       });
     });
     return { idx: idx, pos: pos, cajas: cajas, ancho: Math.max(1, x0 - DG_GB), alto: altoMax };
@@ -124,7 +129,9 @@ export const TRAZA_VISTAS_JS = String.raw`
     DG = { host: host, svg: host.querySelector("svg"), k: 1, x: 0, y: 0, mapa: null };
     var svg = DG.svg, arr = null;
     // La pieza se toma al apretar: con el puntero capturado, al soltar el destino es el <svg>.
-    svg.addEventListener("pointerdown", function (ev) { var g = ev.target.closest ? ev.target.closest("[data-id]") : null; arr = { x: ev.clientX, y: ev.clientY, ox: DG.x, oy: DG.y, movio: false, id: g ? g.getAttribute("data-id") : null }; svg.setPointerCapture(ev.pointerId); });
+    // Una insignia o un chip de la tira es su propia pieza (la ficha de lo que llama si falla, o de la envoltura).
+    var bajo = function (t) { var z = t.closest ? t.closest("[data-pz]") || t.closest("[data-id]") : null; return z ? z.getAttribute("data-pz") || z.getAttribute("data-id") : null; };
+    svg.addEventListener("pointerdown", function (ev) { arr = { x: ev.clientX, y: ev.clientY, ox: DG.x, oy: DG.y, movio: false, id: bajo(ev.target) }; svg.setPointerCapture(ev.pointerId); });
     svg.addEventListener("pointermove", function (ev) {
       if (!arr) return;
       var dx = ev.clientX - arr.x, dy = ev.clientY - arr.y;
@@ -135,7 +142,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     svg.addEventListener("pointerup", function (ev) {
       var a = arr; arr = null; host.classList.remove("arrastra");
       if (!a || a.movio || !a.id) return;
-      elegirEnTraza(a.id);
+      if (TZ && (TZ.idx[a.id] || fichaPieza(a.id))) elegirEnTraza(a.id);
     });
     svg.addEventListener("wheel", function (ev) {
       ev.preventDefault();
@@ -152,7 +159,7 @@ export const TRAZA_VISTAS_JS = String.raw`
       else ajustarDiagrama();
     });
     // Al pasar sobre una pieza se ilumina su camino y el resto se apaga.
-    svg.addEventListener("pointerover", function (ev) { if (arr && arr.movio) return; var g = ev.target.closest ? ev.target.closest("[data-id]") : null; marcarDiagrama(g ? g.getAttribute("data-id") : null); });
+    svg.addEventListener("pointerover", function (ev) { if (arr && arr.movio) return; marcarDiagrama(bajo(ev.target)); });
     svg.addEventListener("pointerleave", function () { marcarDiagrama(null); });
     return host;
   }
@@ -174,7 +181,9 @@ export const TRAZA_VISTAS_JS = String.raw`
     if (!DG || !DG.mapa) return;
     var m = medidaSvg(), M = DG.mapa, p = M.pos[id], kTodo = Math.min((m.w - 80) / M.ancho, (m.h - 120) / M.alto);
     if (siEntraTodo && kTodo >= 0.62) { ajustarDiagrama(); return; }
-    if (!p) { ajustarDiagrama(); return; }
+    // Una pieza sin caja (una insignia, un chip de la tira): se va a la primera caja que la usa, o el diagrama queda como está.
+    if (!p && DG.usos && DG.usos[id]) p = M.pos[DG.usos[id][0]];
+    if (!p) { if (siEntraTodo) ajustarDiagrama(); return; }
     if (siEntraTodo) DG.k = Math.max(0.5, Math.min(1, kTodo));
     DG.x = m.w / 2 - (p.x + p.w / 2) * DG.k; DG.y = m.h / 2 - (p.y + p.h / 2) * DG.k;
     transformar();
@@ -187,6 +196,99 @@ export const TRAZA_VISTAS_JS = String.raw`
     return { d: "M" + sx + "," + sy + " C" + (sx + s * dx) + "," + sy + " " + (tx - s * dx) + "," + ty + " " + tx + "," + ty, mx: (sx + tx) / 2, my: (sy + ty) / 2, sx: sx, sy: sy };
   }
   function cortar(t, n) { return t.length > n ? t.slice(0, n - 1) + "…" : t; }
+  // ---------- Camino de error y envoltura (dec. 256-258) ----------
+  // Lo que corre solo si algo falla (si_falla) y lo que envuelve al handler de un endpoint (envuelve) no son pasos del
+  // flujo: en el diagrama no van como cajas ni flechas, sino como insignias en la caja del método y como una tira de
+  // chips en la del endpoint. Cada insignia o chip es una pieza con su ficha.
+  /** Cómo se dice cada rol de una envoltura, y su color (chip de la tira, ficha). */
+  var ROL_ENV = {
+    guarda: ["guard", "guarda", "#F2906B"], validacion: ["validation", "validación", "#8FD3FF"], log: ["log", "log", "#AEB8CC"],
+    manejo_errores: ["error handling", "manejo de errores", "#F5B94A"], cors: ["CORS", "CORS", "#C792EA"], parseo: ["parsing", "parseo", "#7DD3FC"],
+    limite: ["rate limit", "límite", "#FB7185"], seguridad: ["security", "seguridad", "#C792EA"], cache: ["cache", "caché", "#5EDBB0"],
+    transaccion: ["transaction", "transacción", "#A3E635"], middleware: ["middleware", "middleware", "#A9B3C6"],
+  };
+  var rolTxt = function (r) { var x = ROL_ENV[r]; return x ? L(x[0], x[1]) : r || L("no role", "sin rol"); };
+  var rolColor = function (r) { return (ROL_ENV[r] || ROL_ENV.middleware)[2]; };
+  var ALCANCE_ENV = {
+    global: ["global: every endpoint of the package", "global: todos los endpoints del paquete"], grupo: ["group: the routes of its router or group", "grupo: las rutas de su router o grupo"],
+    clase: ["class: every route of its controller", "clase: todas las rutas de su controlador"], ruta: ["route: this route only", "ruta: solo esta ruta"],
+  };
+  var alcanceTxt = function (a) { var x = ALCANCE_ENV[a]; return x ? L(x[0], x[1]) : a || "?"; };
+  var lineaDe = function (ev) { var m = /#L(\d+)/.exec(ev || ""); return m ? "L" + m[1] : ""; };
+  var cortoSim = function (nm) { return String(nm).slice(String(nm).lastIndexOf(".") + 1); };
+  var ENV = null;
+  /** La clave de una pieza de envoltura: su nombre y dónde se registra, con el prefijo del cerebro del endpoint. */
+  function claveEnv(w, ep) {
+    var p0 = MULTI && ep.indexOf("/") > 0 ? ep.slice(0, ep.indexOf("/") + 1) : "";
+    return "w:" + p0 + w.nombre + "@" + w.evidencia;
+  }
+  /** Cada pieza de envoltura del proyecto, por clave, con los endpoints que envuelve (de la red de flujo). */
+  function envolturas() {
+    if (ENV && ENV.red === RED) return ENV.por;
+    var por = {}, ev = (RED && RED.envuelve) || {};
+    Object.keys(ev).forEach(function (ep) {
+      ev[ep].forEach(function (w) {
+        var k = claveEnv(w, ep), p0 = k.slice(2, k.length - (w.nombre + "@" + w.evidencia).length);
+        var x = por[k] = por[k] || { clave: k, nombre: w.nombre, rol: w.rol, alcance: w.alcance, ev: w.evidencia, codigo: w.simbolo ? "m:" + p0 + w.simbolo : null, c: RED.cer[ep], endpoints: [] };
+        if (x.endpoints.indexOf(ep) < 0) x.endpoints.push(ep);
+      });
+    });
+    ENV = { red: RED, por: por };
+    return por;
+  }
+  var DG_TIRA_ANCHO = DG_NW - 20, DG_TIRA_FILA = 17;
+  var anchoChip = function (t) { return Math.round(t.length * 5.4 + 12); };
+  /**
+   * La tira de envoltura de un endpoint, acomodada en hasta dos filas de chips dentro de su caja, en orden; lo que no
+   * entra va en un «+N» al final (su título dice cuáles). Null si el endpoint no tiene envoltura.
+   */
+  function tiraDe(id) {
+    var ws = (RED && RED.envuelve && RED.envuelve[id]) || [];
+    if (!ws.length) return null;
+    var chips = [], x = 0, fila = 0;
+    for (var i = 0; i < ws.length; i++) {
+      var t = cortar(ws[i].nombre, 14), w = anchoChip(t);
+      if (x + w > DG_TIRA_ANCHO) { if (fila === 1) break; fila = 1; x = 0; }
+      chips.push({ clave: claveEnv(ws[i], id), w: ws[i], n: i + 1, txt: t, x: x, fila: fila, ancho: w });
+      x += w + 4;
+    }
+    var fuera = ws.slice(chips.length), mas = null;
+    if (fuera.length) {
+      // Sin lugar para el «+N» al final de la segunda fila, el último chip también pasa al «+N».
+      var u = function () { return chips[chips.length - 1]; };
+      while (chips.length && u().fila === 1 && u().x + u().ancho + 4 + anchoChip("+" + (fuera.length + 1)) > DG_TIRA_ANCHO) fuera.unshift(chips.pop().w);
+      var ult = u(), mx = ult && ult.fila === 1 ? ult.x + ult.ancho + 4 : 0;
+      mas = { txt: "+" + fuera.length, x: mx, fila: 1, ancho: anchoChip("+" + fuera.length), fuera: fuera };
+    }
+    return { chips: chips, mas: mas, total: ws.length, filas: mas || chips.some(function (c) { return c.fila === 1; }) ? 2 : 1 };
+  }
+  /**
+   * Las marcas de cada caja del diagrama: las insignias (lo que llama solo si algo falla, y las piezas clasificadas
+   * —manejo de errores, código de una envoltura— que llama en el flujo y que la vista oculta) y el «+N» de respaldo,
+   * solo con lo que no está clasificado.
+   */
+  function marcasDiagrama(r, v) {
+    var idx = {}, vis = {}, ins = {}, chips = {}, clasif = {};
+    r.nodos.forEach(function (x) { idx[x.id] = x; });
+    v.nodos.forEach(function (x) { vis[x.id] = true; });
+    var poner = function (id, b) { var l = ins[id] = ins[id] || []; if (!l.some(function (y) { return y.clave === b.clave; })) l.push(b); };
+    (r.siFalla || []).forEach(function (f) { if (vis[f.en]) poner(f.en, { clave: f.hasta, nombre: f.nombre, ev: f.ev, rol: f.rol || null, falla: true }); });
+    r.aristas.forEach(function (a) {
+      var y = idx[a.hasta];
+      if (!vis[a.desde] || vis[a.hasta] || !y || (y.rol !== "manejo_errores" && !y.envoltura)) return;
+      (clasif[a.desde] = clasif[a.desde] || {})[y.nombre] = true;
+      poner(a.desde, { clave: y.id, nombre: y.nombre, ev: a.ev, rol: y.rol || y.envoltura, falla: y.rol === "manejo_errores", enFlujo: true });
+    });
+    Object.keys(v.chips || {}).forEach(function (id) { var l = v.chips[id].filter(function (n) { return !(clasif[id] && clasif[id][n]); }); if (l.length) chips[id] = l; });
+    return { insignias: ins, chips: chips };
+  }
+  /** El título de una insignia: qué llama, cuándo y dónde. */
+  function tituloInsignia(b) {
+    var donde = (b.ev ? " · " + lineaDe(b.ev) : "") + (b.rol ? " (" + rolTxt(b.rol) + ")" : "");
+    if (b.falla && !b.enFlujo) return L("if it fails → ", "si falla → ") + b.nombre + donde;
+    if (b.falla) return L("calls error handling (not part of the flow) → ", "llama al manejo de errores (no es parte del flujo) → ") + b.nombre + donde;
+    return L("calls the code of a wrapper (not part of the flow) → ", "llama al código de una envoltura (no es parte del flujo) → ") + b.nombre + donde;
+  }
   /** Dibuja el diagrama de la trazabilidad puesta (de cero: se llama al entrar y al cambiar de origen). */
   function armarDiagrama() {
     hostDiagrama();
@@ -247,12 +349,15 @@ export const TRAZA_VISTAS_JS = String.raw`
       }
     });
     // Piezas: fondo oscuro, borde y tipo del color del cerebro, nombre claro; el origen con borde grueso y brillo.
-    var capaN = el("g", {}, raiz);
-    DG.cajasN = {};
+    var capaN = el("g", {}, raiz), mc = marcasDiagrama(TZ.r, r);
+    DG.cajasN = {}; DG.pzs = []; DG.usos = {};
+    // Quién usa cada pieza de una insignia o de una tira: al pasar sobre ella se iluminan todos.
+    var usa = function (clave, id) { var l = DG.usos[clave] = DG.usos[clave] || []; if (l.indexOf(id) < 0) l.push(id); };
+    var pieza = function (g, clave, titulo) { var e = el("g", { "class": "tz-dg-pz", "data-pz": clave }, g); el("title", {}, e).textContent = titulo; DG.pzs.push({ clave: clave, el: e }); return e; };
     Object.keys(M.pos).forEach(function (id) {
       var p = M.pos[id], x = p.n, cc = MULTI ? colorC(x.c) : colorC(0), origen = x.lado === "origen";
       var g = el("g", { "class": "tz-dg-n" + (origen ? " origen" : ""), "data-id": id, transform: "translate(" + p.x + "," + p.y + ")" }, capaN);
-      var ch = r.chips[id];
+      var ch = mc.chips[id];
       var tt = el("title", {}, g); tt.textContent = x.nombre + (x.ev ? "\n" + x.ev : "") + (ch ? "\n" + L("Also calls (cross-cutting, hidden): ", "También llama (transversales, ocultas): ") + ch.join(", ") : "");
       if (origen) el("rect", { x: -2, y: -2, width: p.w + 4, height: p.h + 4, rx: 11, fill: "none", stroke: cc, "stroke-width": 4, opacity: 0.8, filter: "url(#tz-neon)" }, g);
       el("rect", { width: p.w, height: p.h, rx: 9, fill: "#121621", stroke: cc, "stroke-width": origen ? 2.6 : 1.1, "class": "tz-dg-caja" }, g);
@@ -260,17 +365,54 @@ export const TRAZA_VISTAS_JS = String.raw`
       var t2 = el("text", { x: 11, y: 35, "class": "tz-dg-nom" }, g); t2.textContent = cortar(nombreCorto(x), 29);
       if (ch) { var t3 = el("text", { x: p.w - 9, y: 17, "text-anchor": "end", "class": "tz-dg-chip" }, g); t3.textContent = "+" + ch.length; }
       Object.keys(salidas[id] || {}).forEach(function (k) { var xy = k.split(","); el("circle", { cx: xy[0], cy: xy[1], r: 3.2, fill: cc, stroke: "#121621", "stroke-width": 1, "class": "tz-dg-sale" }, g); });
+      // La tira de envoltura del endpoint: los chips en orden (global → grupo → clase → ruta), sin flechas.
+      var tr = x._tira;
+      if (tr) {
+        var chipT = function (c, colorT, clave, titulo) {
+          var e = clave ? pieza(g, clave, titulo) : el("g", { "class": "tz-dg-mas" }, g), y = 45 + c.fila * DG_TIRA_FILA;
+          if (!clave) el("title", {}, e).textContent = titulo;
+          el("rect", { x: 10 + c.x, y: y, width: c.ancho, height: 14, rx: 7, fill: "#0E121B", stroke: colorT, "stroke-width": 1, "class": "tz-dg-pz-fondo" }, e);
+          var t = el("text", { x: 10 + c.x + c.ancho / 2, y: y + 10.2, "text-anchor": "middle", fill: colorT, "class": "tz-dg-tira" }, e); t.textContent = c.txt;
+        };
+        tr.chips.forEach(function (c) {
+          usa(c.clave, id);
+          chipT(c, rolColor(c.w.rol), c.clave, L("Wrapping " + c.n + " of " + tr.total + ": ", "Envoltura " + c.n + " de " + tr.total + ": ") + c.w.nombre + " · " + rolTxt(c.w.rol) + " · " + alcanceTxt(c.w.alcance) + "\n" + c.w.evidencia);
+        });
+        if (tr.mas) tr.mas.fuera.forEach(function (w) { usa(claveEnv(w, id), id); });
+        if (tr.mas) chipT(tr.mas, "#9AA4B8", null, L("Also wraps it, in this order: ", "También lo envuelven, en este orden: ") + tr.mas.fuera.map(function (w) { return w.nombre + " (" + rolTxt(w.rol) + ")"; }).join(" → ") + L(". Its card lists the whole chain.", ". Su ficha lista la cadena entera."));
+      }
+      // Insignias: lo que llama solo si algo falla (o una pieza clasificada que la vista oculta), sobre el borde de
+      // arriba, a la derecha; hasta dos, y el resto en «+N».
+      var ins = mc.insignias[id] || [], xr = p.w - 8;
+      ins.slice(0, ins.length > 2 ? 1 : 2).forEach(function (b) {
+        usa(b.clave, id);
+        var txt = (b.falla ? "⚠ " : "◆ ") + cortar(cortoSim(b.nombre), 12), w = anchoChip(txt) + 2, colorB = b.falla ? "#F5B94A" : rolColor(b.rol);
+        var e = pieza(g, b.clave, tituloInsignia(b) + (b.ev ? "\n" + b.ev : ""));
+        e.setAttribute("class", "tz-dg-pz tz-dg-ins");
+        el("rect", { x: xr - w, y: -8, width: w, height: 15, rx: 7.5, fill: "#121621", stroke: colorB, "stroke-width": 1.1, "class": "tz-dg-pz-fondo" }, e);
+        var t = el("text", { x: xr - w / 2, y: 3.2, "text-anchor": "middle", fill: colorB, "class": "tz-dg-tira" }, e); t.textContent = txt;
+        xr -= w + 4;
+      });
+      if (ins.length > 2) {
+        var resto = ins.slice(1), tm = "⚠ +" + resto.length, wm = anchoChip(tm), em = el("g", { "class": "tz-dg-mas" }, g);
+        resto.forEach(function (b) { usa(b.clave, id); });
+        el("title", {}, em).textContent = resto.map(tituloInsignia).join("\n") + L("\nIts card lists them all.", "\nSu ficha las lista todas.");
+        el("rect", { x: xr - wm, y: -8, width: wm, height: 15, rx: 7.5, fill: "#121621", stroke: "#F5B94A", "stroke-width": 1.1 }, em);
+        el("text", { x: xr - wm / 2, y: 3.2, "text-anchor": "middle", fill: "#F5B94A", "class": "tz-dg-tira" }, em).textContent = tm;
+      }
       DG.cajasN[id] = g;
     });
     var guia = DG.host.querySelector(".tz-dg-guia");
     guia.innerHTML = '<span><i class="tz-l-int"></i>' + L("call inside a brain", "llamada dentro de un cerebro") + "</span>" +
       (r.aristas.some(function (a) { return a.por; }) ? '<span><i class="tz-l-via"></i>' + L("through a shared executor (hidden)", "vía un ejecutor compartido (oculto)") + "</span>" : "") +
-      '<span><i class="tz-l-oro"></i>' + L("jump between brains", "salto entre cerebros") + "</span><span>" + L("Drag to move · scroll to zoom · click a piece for its card", "Arrastrá para mover · rueda para acercar · clic en una pieza para su ficha") + "</span>";
+      '<span><i class="tz-l-oro"></i>' + L("jump between brains", "salto entre cerebros") + "</span>" +
+      (Object.keys(mc.insignias).length ? '<span><b class="tz-l-ins">⚠</b>' + L("only if something fails (no arrow): hover it to see who else uses it", "solo si algo falla (sin flecha): pasá el mouse para ver quién más la usa") + "</span>" : "") +
+      (Object.keys(M.pos).some(function (id) { return M.pos[id].n._tira; }) ? '<span><i class="tz-l-tira"></i>' + L("endpoint wrapping, in order (middleware, guards, validation…), no arrows", "envoltura del endpoint, en orden (middleware, guardas, validación…), sin flechas") + "</span>" : "") + "<span>" + L("Drag to move · scroll to zoom · click a piece for its card", "Arrastrá para mover · rueda para acercar · clic en una pieza para su ficha") + "</span>";
     DG.host.querySelector('[data-dg="ajustar"]').textContent = L("Fit", "Ajustar");
     var bt = DG.host.querySelector('[data-dg="transv"]');
     bt.hidden = !DG.verTodo && !r.nTransv;
     bt.textContent = DG.verTodo ? L("Hide cross-cutting", "Ocultar transversales") : L("Show cross-cutting (" + r.nTransv + ")", "Mostrar transversales (" + r.nTransv + ")");
-    bt.title = L("Pieces many others call (an error adapter, a shared executor): hidden so the main path reads better", "Piezas que llaman muchas otras (un adaptador de errores, un ejecutor compartido): se ocultan para que el camino principal se lea mejor");
+    bt.title = L("Pieces many others call and the index didn't classify (a shared executor, a helper): hidden so the main path reads better. Error handling and wrapping go as badges and strips.", "Piezas que llaman muchas otras y que el índice no clasificó (un ejecutor compartido, una utilidad): se ocultan para que el camino principal se lea mejor. El manejo de errores y la envoltura van como insignias y tiras.");
     marcarDiagrama();
   }
   /** Marca en el diagrama la pieza de la ficha y sus aristas. */
@@ -305,6 +447,10 @@ export const TRAZA_VISTAS_JS = String.raw`
   function marcarDiagrama(hov) {
     if (!DG || !DG.cajasN || !TZ) return;
     var f = hov || TZ.ficha, c = f && DG.cajasN[f] ? caminoDiagrama(f, (DG.aristas || []).map(function (x) { return x.a; })) : null;
+    // Una pieza de una insignia o de una tira (lo que llama si falla, una envoltura): se iluminan todas las cajas que la
+    // usan, y sus insignias o chips.
+    if (!c && f && DG.usos && DG.usos[f]) { c = { nodos: {}, flechas: {} }; DG.usos[f].forEach(function (id) { c.nodos[id] = true; }); }
+    (DG.pzs || []).forEach(function (x) { x.el.classList.toggle("foco", x.clave === f); });
     Object.keys(DG.cajasN).forEach(function (id) {
       DG.cajasN[id].classList.toggle("elegida", id === TZ.ficha);
       DG.cajasN[id].classList.toggle("apagada", !!c && !c.nodos[id]);
@@ -421,7 +567,16 @@ export const TRAZA_VISTAS_JS = String.raw`
     if (TZ) return TZ.idx[id] ? chipN(id, txt) : '<span class="chip"' + t + ">" + esc(txt) + "</span>";
     return by[id] ? '<button type="button" class="chip tz-ir" data-pick="' + esc(id) + '"' + t + ">" + esc(txt) + "</button>" : '<span class="chip"' + t + ">" + esc(txt) + "</span>";
   };
-  var nombreDeId = function (id) { var x = tz().idx[id]; if (x) return nombreCorto(x); var n = porId[id]; return n ? n.n : RED.nombre[id] || id; };
+  /** Un chip de una pieza que puede no estar en la cadena (lo que llama si falla, una envoltura): en la traza abre su ficha. */
+  var chipPz = function (id, txt, titulo) {
+    var t = titulo ? ' title="' + esc(titulo) + '"' : "";
+    if (TZ ? TZ.idx[id] || fichaPieza(id) : by[id]) return TZ ? '<button type="button" class="chip tz-ir" data-tz-ir="' + esc(id) + '"' + t + ">" + esc(txt) + "</button>" : chipPieza(id, txt, titulo);
+    return '<span class="chip"' + (titulo || !TZ ? ' title="' + esc((titulo ? titulo + "\n" : "") + (TZ ? "" : L("Its card opens inside a traceability (Show full traceability).", "Su ficha se abre dentro de una trazabilidad (Mostrar trazabilidad completa)."))) + '"' : "") + ">" + esc(txt) + "</span>";
+  };
+  var rolChip = function (r) { return '<span class="chip tz-rol" style="color:' + rolColor(r) + ";border-color:" + rolColor(r) + '">' + esc(rolTxt(r)) + "</span>"; };
+  /** La evidencia como enlace compacto (archivo y línea) que abre el código. */
+  var verEv = function (ev) { if (!ev) return ""; var a = String(ev).replace(/^[^:]+:/, ""), corto = a.slice(a.lastIndexOf("/") + 1); return ' <button type="button" class="tz-evb" data-acc="tz-codigo-ev" data-ev="' + esc(ev) + '" title="' + esc(L("See code: ", "Ver código: ") + a) + '">' + esc(corto) + "</button>"; };
+  var nombreDeId = function (id) { var x = tz().idx[id]; if (x) return nombreCorto(x); var n = porId[id]; if (n) return n.n; var w = envolturas()[id]; return w ? w.nombre : RED.nombre[id] || (RED.fallaDe && RED.fallaDe[id] ? RED.fallaDe[id].nombre : id); };
   /** Lista corta de ids como chips (los que están en la cadena se pueden elegir). */
   function listaIds(ids, tope) {
     tope = tope || 12;
@@ -443,6 +598,8 @@ export const TRAZA_VISTAS_JS = String.raw`
   }
   function verificadoTxt(x) {
     var n = porId[x.id];
+    if (x.tipo === "envoltura") return L("Verified: read from the code by the parser (how the framework registers it), or declared by an extractor.", "Verificado: lo leyó el parser del código (cómo lo registra el framework), o lo declaró un extractor.");
+    if (x.tipo === "metodo" && x.lado === "fuera") return L("Verified: read from the code by the parser (the error path or the wrapping of the pieces that use it).", "Verificado: lo leyó el parser del código (el camino de error o la envoltura de las piezas que lo usan).");
     if (x.tipo === "metodo") return L("Verified: read from the code by the parser (walk of its endpoint or screen).", "Verificado: lo leyó el parser del código (recorrido de su endpoint o pantalla).");
     if (!n) return L("Verified: found by the parser in a walk (the table has no page in the brain).", "Verificado: lo encontró el parser en un recorrido (la tabla no tiene página en el brain).");
     var inf = tz().r.aristas.filter(function (a) { return a.hasta === x.id || a.desde === x.id; }).length;
@@ -473,7 +630,15 @@ export const TRAZA_VISTAS_JS = String.raw`
     if (!tiene(x.id)) {
       var ms = x.tipo === "metodo" ? [x.id] : RED.porArchivo[x.id] || [];
       ids = [];
-      ms.forEach(function (m) { var ps = IX.paso[m]; if (ps && tiene(ps.duenio) && ids.indexOf(ps.duenio) < 0) ids.push(ps.duenio); });
+      var sumar = function (id) { if (tiene(id) && ids.indexOf(id) < 0) ids.push(id); };
+      // Los dueños de un paso: todos los endpoints o pantallas cuyo recorrido pasa por él (un método compartido tiene muchos).
+      var duenios = function (m) { var ps = IX.paso[m]; if (ps) sumar(ps.duenio); IX.recs.forEach(function (w) { if (w.mids.indexOf(m) >= 0) sumar(w.duenio); }); };
+      ms.forEach(duenios);
+      // Lo que envuelve (una envoltura o su código) y quienes la usan si algo les falla también cambian con ella.
+      var w = envolturas()[x.id], fd = RED.fallaDe && RED.fallaDe[x.id];
+      if (w) w.endpoints.forEach(sumar);
+      ((RED.envuelvePor && RED.envuelvePor[x.id]) || []).forEach(function (y) { y.endpoints.forEach(sumar); });
+      if (fd) fd.desde.forEach(function (u) { duenios(u.id); });
       por = ids;
     }
     if (!ids.length) return falta(L("The graph has no dependencies recorded for this piece.", "El grafo no registra dependencias de esta pieza."));
@@ -521,8 +686,53 @@ export const TRAZA_VISTAS_JS = String.raw`
   }
   var archCorto = function (a) { var s = a.slice(a.indexOf(":") + 1); return s.slice(s.lastIndexOf("/") + 1); };
   var listaArchivos = function (as, tope) { tope = tope || 10; return as.slice(0, tope).map(function (a) { return chipPieza(a, archCorto(a), a); }).join("") + (as.length > tope ? ' <span class="tz-mas">' + L("and " + (as.length - tope) + " more", "y " + (as.length - tope) + " más") + "</span>" : ""); };
+  /** «Si falla» de un método: lo que llama solo cuando algo falla, con su línea. */
+  function siFallaHtml(id) {
+    var sf = (RED.siFalla && RED.siFalla[id]) || [];
+    if (!sf.length) return L("calls nothing only when something fails (in its walk)", "no llama a nada solo cuando algo falla (en su recorrido)");
+    return '<ul class="tz-ul">' + sf.map(function (f) { return "<li>" + chipPz(f.id, f.nombre, f.ev) + (f.rol ? rolChip(f.rol) : "") + verEv(f.ev) + "</li>"; }).join("") + "</ul>";
+  }
+  /** Lo que una pieza es fuera del flujo: quiénes la usan si algo les falla y a qué endpoints envuelve su código. */
+  function fueraDelFlujoHtml(x) {
+    var out = "", fd = RED.fallaDe && RED.fallaDe[x.id], wp = (RED.envuelvePor && RED.envuelvePor[x.id]) || [], rol = x.rol || (RED.metodo[x.id] || {}).rol || (fd && fd.rol) || null;
+    if (rol || x.envoltura) out += fx(L("Role", "Rol"), (rol ? rolChip(rol) : "") + (x.envoltura ? rolChip(x.envoltura) + " <small>" + L("code of a wrapper", "código de una envoltura") + "</small>" : "") +
+      (rol === "manejo_errores" ? " <small>" + L("half or more of its calls are on the error path, or only error handlers call it", "la mitad o más de sus llamadas están en el camino de error, o solo la llaman manejadores") + "</small>" : ""));
+    if (fd) {
+      var n = fd.desde.length;
+      out += fx(L("Used on failure", "La usan si falla"), plegado(L("Used on failure by " + n + pl(n, " piece", " pieces"), "La usan si falla " + n + (n === 1 ? " pieza" : " piezas")),
+        '<ul class="tz-ul">' + fd.desde.slice(0, 40).map(function (u) { return "<li>" + chipPz(u.id, u.nombre) + verEv(u.ev) + "</li>"; }).join("") + "</ul>" + (n > 40 ? '<span class="tz-mas">' + L("and " + (n - 40) + " more", "y " + (n - 40) + " más") + "</span>" : "")), true);
+    }
+    wp.forEach(function (w) {
+      var k = w.endpoints.length;
+      out += fx(L("Wraps", "Envuelve a"), "<b>" + esc(w.nombre) + "</b> " + rolChip(w.rol) + plegado(L("Wraps " + k + pl(k, " endpoint", " endpoints"), "Envuelve a " + k + (k === 1 ? " endpoint" : " endpoints")), listaIds(w.endpoints.slice().sort(), 60)), true);
+    });
+    return out;
+  }
+  function seccionEnvoltura(x) {
+    var w = envolturas()[x.id], out = "";
+    if (!w) return fx(L("Wrapper", "Envoltura"), falta(L("Not found in the wrapping of any endpoint.", "No está en la envoltura de ningún endpoint.")));
+    out += fx(L("Role", "Rol"), rolChip(w.rol) + " <small>" + L("by how it's registered or the words in its name", "por cómo se registra o por las palabras de su nombre") + "</small>");
+    out += fx(L("Scope", "Alcance"), esc(alcanceTxt(w.alcance)));
+    out += fx(L("Its code", "Su código"), w.codigo ? chipPz(w.codigo, w.codigo.slice(w.codigo.lastIndexOf("#") + 1), L("The function that holds its code in the repo", "La función que tiene su código en el repo")) : L("a library or a function outside the repo: the index has no code of its own for it (its evidence is where it's registered)", "una librería o una función de afuera del repo: el índice no tiene código propio de ella (su evidencia es dónde se registra)"));
+    var k = w.endpoints.length;
+    out += fx(L("Wraps", "Envuelve a"), plegado(L("Wraps " + k + pl(k, " endpoint", " endpoints"), "Envuelve a " + k + (k === 1 ? " endpoint" : " endpoints")), listaIds(w.endpoints.slice().sort(), 60)), true);
+    return out;
+  }
+  /** La envoltura de un endpoint, en orden (global → grupo → clase → ruta), antes de su handler. */
+  function envolturaHtml(ep) {
+    var ws = (RED.envuelve && RED.envuelve[ep]) || [];
+    if (!ws.length) return falta(L("None recorded: either nothing runs before its handler, or the index doesn't recognize how this framework registers middleware. An extractor can declare it (envuelve); Fidelity says whether this language has a reader.", "Ninguna registrada: o no corre nada antes de su handler, o el índice no reconoce cómo registra el middleware este framework. Un extractor la puede declarar (envuelve); Fidelidad dice si este lenguaje tiene lector."));
+    return '<ol class="tz-ol tz-env">' + ws.map(function (w) {
+      return "<li>" + chipPz(claveEnv(w, ep), w.nombre, w.evidencia) + rolChip(w.rol) + " <small>" + esc(alcanceTxt(w.alcance).split(":")[0]) + "</small>" + verEv(w.evidencia) + "</li>";
+    }).join("") + '<li class="tz-env-fin"><small>→ ' + L("its handler", "su handler") + "</small></li></ol>";
+  }
   function seccionMetodo(x, arch) {
-    var m = RED.metodo[x.id] || {}, out = "", ps = IX.paso[x.id], s = simboloDeMetodo(m, arch);
+    // Una pieza que no es paso de ningún recorrido (lo que se llama si algo falla, el código de una envoltura): dice
+    // por qué y qué es, sin las secciones de un paso.
+    if (!RED.metodo[x.id]) {
+      return fx(L("Walk", "Recorrido"), falta(L("It isn't a step of any walk: the index sees it only on the error path or as the code of a wrapper, so it doesn't draw it as part of the flow.", "No es un paso de ningún recorrido: el índice la ve solo en el camino de error o como código de una envoltura, así que no la dibuja como parte del flujo."))) + fueraDelFlujoHtml(x);
+    }
+    var m = RED.metodo[x.id], out = "", ps = IX.paso[x.id], s = simboloDeMetodo(m, arch);
     if (x.capa === 2) {
       var ss = simbolosDe(arch);
       out += fx(L("Exposes", "Expone"), ss ? ss.filter(function (y) { return y.t !== "constante" && y.t !== "tipo" && y.t !== "interfaz"; }).slice(0, 14).map(function (y) { return codigo(y.n) + " <small>" + esc(y.t) + "</small>"; }).join(" · ") || L("nothing besides types and constants", "nada aparte de tipos y constantes") : falta(L("Its file isn't in the code index.", "Su archivo no está en el índice de código.")));
@@ -532,8 +742,10 @@ export const TRAZA_VISTAS_JS = String.raw`
       out += fx(L("Walk", "Recorrido"), ps ? '<ol class="tz-ol">' + [ps.p].concat(ps.debajo).slice(0, 18).map(function (p) { return '<li style="margin-left:' + Math.min(5, p.nivel - ps.p.nivel) * 12 + 'px">' + codigo(p.simbolo) + (p.capa ? " <small>" + esc(p.capa) + "</small>" : "") + "</li>"; }).join("") + "</ol>" + (ps.debajo.length > 17 ? '<span class="tz-mas">' + L("and " + (ps.debajo.length - 17) + " more steps", "y " + (ps.debajo.length - 17) + " pasos más") + "</span>" : "") : falta(L("Its walk isn't in the page.", "Su recorrido no está en la página.")));
       var ef = efectosDeMetodo(x.id), th = tablasMetodoHtml(x.id);
       out += fx(L("External effects", "Efectos externos"), ef.length ? efectosHtml(ef) : L("none detected: it calls no SDK, library or third-party API that the index recognizes", "ninguno detectado: no llama a un SDK, una librería ni una API de terceros que el índice reconozca"));
+      out += fx(L("If it fails", "Si falla"), siFallaHtml(x.id));
       out += fx(L("Tables read and written", "Tablas que lee y escribe"), th || (ef.length ? L("touches no table (in its walk); what it does goes to the external systems above", "no toca tablas (en su recorrido); lo que hace va a los sistemas externos de arriba") : L("touches no table and calls no external system (in its walk). If it should, the access may be hand-built SQL or an unclassified SDK: the file's fidelity says so.", "no toca tablas ni llama a sistemas externos (en su recorrido). Si debería, el acceso puede ser SQL armado a mano o un SDK sin clasificar: lo dice la fidelidad de su archivo.")), !!th);
     }
+    out += fueraDelFlujoHtml(x);
     var hs = tz().r.huecos.filter(function (h) { return h.en === x.id && h.texto.indexOf("sin_resolver:") === 0; });
     out += fx(L("Unresolved calls", "Llamadas sin resolver"), hs.length ? '<ul class="tz-ul">' + hs.map(function (h) { return "<li>" + codigo(h.texto.slice(13)) + " <small>" + L("no endpoint serves that path, in this brain or the connected ones", "ningún endpoint atiende esa ruta, en este cerebro ni en los conectados") + (h.ev ? " · " + esc(h.ev) : "") + "</small></li>"; }).join("") + "</ul>" : L("none", "ninguna"));
     return out;
@@ -564,6 +776,7 @@ export const TRAZA_VISTAS_JS = String.raw`
   function seccionEndpoint(x) {
     var n = porId[x.id], a = (n && n.at) || {}, out = "";
     out += fx(L("Method and route", "Método y ruta"), a.metodo || a.ruta ? codigo((a.metodo || "") + " " + (a.ruta || "")) : falta(L("not recorded", "no registrado")));
+    out += fx(L("Wrapping", "Envoltura"), envolturaHtml(x.id), true);
     out += fx(L("Receives", "Recibe"), a.request ? codigo(a.request) + (a.query ? " · query " + codigo(a.query) : "") + ' <small class="tz-falta">' + L("its fields aren't in the graph", "sus campos no están en el grafo") + "</small>" : falta(L("no declared request type", "sin tipo de request declarado")));
     out += fx(L("Returns", "Devuelve"), a.response ? codigo(a.response) + ' <small class="tz-falta">' + L("its fields aren't in the graph", "sus campos no están en el grafo") + "</small>" : falta(L("no declared response type", "sin tipo de respuesta declarado")));
     var llaman = entraSale(x.id, { llama_a: 1 }, "entra"), otros = llaman.filter(function (id) { return RED.cer[id] !== x.c; });
@@ -857,7 +1070,28 @@ export const TRAZA_VISTAS_JS = String.raw`
       .catch(function (e) { if (tz().codigo === pedido) { pedido.error = e.message; ui(); } });
   }
   /** Una pieza que no está en la cadena pero sí en el mapa (un archivo donde viven pasos): su ficha igual se arma. */
-  function fichaPieza(id) { var n = by[id]; return n ? { id: id, tipo: n.tipo, nombre: n.nombre, c: n.c, capa: 3, lado: "fuera", dist: 99 } : null; }
+  /**
+   * Una pieza que no está en la cadena pero sí en el mapa (un archivo donde viven pasos), o que no es un paso del flujo:
+   * lo que se llama solo si algo falla, el código de una envoltura o una envoltura sin código del repo (cors). Su
+   * ficha igual se arma.
+   */
+  function fichaPieza(id) {
+    var n = by[id];
+    if (n) return { id: id, tipo: n.tipo, nombre: n.nombre, c: n.c, capa: 3, lado: "fuera", dist: 99 };
+    if (!RED) return null;
+    var w = envolturas()[id];
+    if (w) return { id: id, tipo: "envoltura", nombre: w.nombre, c: w.c, capa: 5, lado: "fuera", dist: 99, ev: w.ev, rol: w.rol };
+    var m = RED.metodo[id], fd = RED.fallaDe && RED.fallaDe[id], wp = RED.envuelvePor && RED.envuelvePor[id];
+    if (!m && !fd && !wp) return null;
+    var nombre = m ? m.simbolo : fd ? fd.nombre : id.slice(id.lastIndexOf("#") + 1), c = m ? m.c : fd && fd.desde[0] ? RED.cer[fd.desde[0].id] : wp ? RED.cer[wp[0].endpoints[0]] : 0;
+    var ev = m ? m.ev : null;
+    if (!ev) {
+      // La línea donde se declara, del índice de código si está.
+      var arch = fd ? fd.archivo : id.slice(2, id.lastIndexOf("#")), s = simboloDeMetodo({ simbolo: nombre }, arch);
+      ev = arch.slice(prefC(c).length) + (s ? "#L" + s.l : "");
+    }
+    return { id: id, tipo: "metodo", nombre: nombre, c: c, capa: m && m.front ? 2 : 5, lado: "fuera", dist: 99, ev: ev, rol: (m && m.rol) || (fd && fd.rol) || null, envoltura: wp ? wp[0].rol : null };
+  }
   /**
    * La ficha de una pieza: una sola, igual en el mapa (pieza elegida sin traza) y en la trazabilidad (2D y 3D). Arriba
    * de ella va el encabezado de cada contexto; la ficha siempre tiene las mismas secciones y en el mismo orden: Qué es,
@@ -881,6 +1115,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     else if (x.tipo === "queue") cuerpo = seccionCola(x);
     else if (x.tipo === "ext") cuerpo = seccionExterno(x);
     else if (x.tipo === "feat") cuerpo = seccionFeat(x);
+    else if (x.tipo === "envoltura") cuerpo = seccionEnvoltura(x);
     if (!cuerpo) cuerpo = '<p class="tz-falta">' + L("This kind of piece has no data of its own in the graph: what is known is under Where it lives and Connections.", "Este tipo de pieza no tiene datos propios en el grafo: lo que se sabe está en Dónde vive y en Conexiones.") + "</p>";
     var sec = function (t) { return '<h4 class="tz-sec">' + esc(t) + "</h4>"; };
     var resumen = n && n.r && !/^Borrador:/.test(n.r) ? '<p class="tz-fi-res">' + esc(n.r) + "</p>" : "";
@@ -959,4 +1194,10 @@ export const TRAZA_CSS =
   ".tz-hueco-cols{margin-top:6px;color:var(--suave)}.tz-quien>div{margin:0 0 4px}.tz-quien small{color:var(--suave)}" +
   ".tz-pedir{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.tz-pedir .lbl{width:100%}" +
   ".tz-pre{max-height:340px;overflow:auto;margin:0;padding:8px;border:1px solid var(--borde);border-radius:8px;background:#0B0E14;font:400 11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre}" +
-  ".tz-ln{display:inline-block;width:38px;color:#566074;user-select:none}.tz-ln.on{color:#FFE08A}";
+  ".tz-ln{display:inline-block;width:38px;color:#566074;user-select:none}.tz-ln.on{color:#FFE08A}" +
+  // Insignias (lo que llama si falla) y la tira de envoltura del endpoint (dec. 258).
+  ".tz-dg-tira{font:600 9.5px var(--sans);pointer-events:none}.tz-dg-pz{cursor:pointer}.tz-dg-pz:hover .tz-dg-pz-fondo,.tz-dg-pz.foco .tz-dg-pz-fondo{fill:#232A3A;stroke-width:1.8}" +
+  ".tz-dg-pz.foco .tz-dg-tira{fill:#FFFFFF}.tz-dg-mas{cursor:help}" +
+  ".tz-dg-guia b.tz-l-ins{color:#F5B94A;font-weight:600}.tz-dg-guia i.tz-l-tira{width:26px;height:9px;border:1px solid #F2906B;border-radius:5px;box-shadow:8px 0 0 -3px #8FD3FF}" +
+  ".tz-rol{font-size:10.5px;padding:0 6px}.tz-env li{margin:3px 0}.tz-env .chip{margin:0 4px 2px 0}.tz-env-fin{list-style:none;color:var(--suave)}" +
+  ".tz-evb{border:0;background:none;padding:0;margin-left:2px;color:var(--suave);font:400 11px ui-monospace,SFMono-Regular,Menlo,monospace;cursor:pointer;text-decoration:underline dotted}.tz-evb:hover{color:var(--claro)}";
