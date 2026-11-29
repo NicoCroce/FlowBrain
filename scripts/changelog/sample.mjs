@@ -42,10 +42,15 @@ console.log(run(["install", "--bin", path.join(home, "bin"), "--repos", "repos",
 // install proposes feature drafts from the screens (e.g. Checkout); the sample brings its own pages and drafts instead.
 for (const brain of ["catalogo", "envios", "tienda"]) fs.rmSync(path.join(dir, ".flowbrain", brain, "_drafts", "product"), { recursive: true, force: true });
 fs.cpSync(path.join(HERE, "sample/flowbrain"),path.join(dir, ".flowbrain"), { recursive: true });
+// A brain that brings its own extractors (e.g. table columns) is indexed again so they run.
+for (const brain of ["catalogo", "envios", "tienda"])
+  if (fs.existsSync(path.join(dir, ".flowbrain", brain, "extractors"))) run(["index", path.join("repos", brain), "--brain", brain]);
 for (const brain of ["catalogo", "envios", "tienda"]) run(["compile", "--brain", brain]);
 
 const agent = path.join(HERE, "fake-agent.mjs");
 const root = path.join(dir, ".flowbrain");
+// flowbrain.html was written by install, before the sample's pages and extractors: write it again.
+run(["viewer", "--root", root]);
 console.log(`\nSample project ready in ${dir}\nServe the viewer (fake agent included):\n  HOME=${home} FLOWBRAIN_AGENTE=${agent} ${tsx} ${main} viewer --serve --port ${port} --root ${root}\n`);
 console.log("Or add this to .claude/launch.json and start it with the preview tools:");
 console.log(JSON.stringify({ name: "changelog-sample", runtimeExecutable: tsx, runtimeArgs: [main, "viewer", "--serve", "--port", port, "--root", root], port: Number(port), env: { HOME: home, FLOWBRAIN_AGENTE: agent } }, null, 2));

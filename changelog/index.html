@@ -20,7 +20,8 @@
   <aside class="indice">
     <p class="lbl">Versions</p>
     <ol>
-<li><a href="#v0-5-0"><span class="nv">0.5.0</span><span class="chip on">latest</span><span class="nd">2026-11-28</span></a></li>
+<li><a href="#v0-6-0"><span class="nv">0.6.0</span><span class="chip on">latest</span><span class="nd">2026-11-29</span></a></li>
+<li><a href="#v0-5-0"><span class="nv">0.5.0</span><span class="nd">2026-11-28</span></a></li>
 <li><a href="#v0-4-0"><span class="nv">0.4.0</span><span class="nd">2026-11-27</span></a></li>
 <li><a href="#v0-3-0"><span class="nv">0.3.0</span><span class="nd">2026-11-27</span></a></li>
 <li><a href="#v0-2-0"><span class="nv">0.2.0</span><span class="nd">2026-11-27</span></a></li>
@@ -35,9 +36,63 @@
     <p class="intro">Every published version, newest first: what each feature does, what it is for and how to use it.</p>
     <p class="note">Screenshots come from a small sample project (an online shop split into three services: <code>tienda</code>, <code>catalogo</code> and <code>envios</code>), taken with the code of each version. Your project will show its own names.</p>
 
+<section class="version" id="v0-6-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.6.0</h2><span class="chip on">latest</span><time datetime="2026-11-29">2026-11-29</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.6.0">GitHub release</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.6.0">npm 0.6.0</a></div>
+  </header>
+  <p class="summary">Traceability follows only the path that really runs, even through a generic executor shared by many endpoints, and a table in a trace shows the columns that chain reads and writes. Plus a 3D map side panel that folds away.</p>
+  
+  
+<article class="feat" id="v0-6-0-generic-executors">
+  <h3>Generic executors no longer open false paths</h3>
+  <div class="txt"><p><strong>What it does.</strong> A call through a parameter typed with an interface that several classes implement (<code>executeUseCase({ useCase })</code> → <code>useCase.execute()</code>, a <code>handler.handle()</code>, a strategy, a command bus) used to go to every implementation, so each endpoint that used the executor showed the tables of all the others. Now it is resolved per call site: each endpoint goes down only through the use case its service passes in (a field injected with its class, <code>new X()</code>, chained if it goes through another executor), and a <code>bus.execute(new X())</code> goes to the handler registered for <code>X</code>. «Show full traceability» and «Trace from here» follow only the walks that go through the traced path, so a method shared by several endpoints no longer shows what the others do.</p>
+<p><strong>What it is for.</strong> To trust the chain of an endpoint: what it reads and writes is what it really touches, not everything the shared executor can reach.</p>
+<p><strong>How to use it.</strong> Nothing to do in TypeScript and PHP: the parser resolves it. In Java, C#, Python, Go and the rest, a project extractor declares it with <code>despacho</code> and <code>liga</code>; the study, analysis and specification guides teach the agent to write it.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/060-trace-shared-executor.webp" title="Open the full-size image"><img src="img/060-trace-shared-executor.webp" width="2400" height="1370" alt="Traceability of POST /payments/{id}/refund: postReembolso, PagosServicio.reembolsar, the shared executor ejecutar and ReembolsarPago.execute, down to the Pago and Reembolso tables" loading="lazy" decoding="async"></a><figcaption>Tracing <code>POST /payments/{id}/refund</code>: it goes through the shared executor <code>ejecutar</code> but only down to <code>ReembolsarPago.execute</code>. The cancel use case, which uses the same executor, is not there.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-6-0-unresolved-dispatch">
+  <h3>Unresolved dispatches show up as gaps</h3>
+  <div class="txt"><p><strong>What it does.</strong> When the index cannot tell which implementation a call goes to (a local variable picked at run time, an executor called without saying what it receives), it no longer opens all of them: the walk shows a step with a notice and the candidates. Coverage and Fidelity count it as a gap, with a task for the agent.</p>
+<p><strong>What it is for.</strong> A gap you can see is better than a chain that looks complete and is wrong: you know where the graph stops knowing.</p>
+<p><strong>How to use it.</strong> In Fidelity, the file shows the call and its line, how to teach it (an extractor with <code>despacho</code>/<code>liga</code>, or <code>calls.yaml</code> for a local variable) and «Request» to add it to the agent’s list.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/060-fidelity-unresolved-dispatch.webp" title="Open the full-size image"><img src="img/060-fidelity-unresolved-dispatch.webp" width="2340" height="378" alt="Fidelity row of pagos.ts at 67: one call through an interface with several implementations that the index could not tell, at line 24, with how to teach it and a Request button" loading="lazy" decoding="async"></a><figcaption>Fidelity: a call through an interface that the index could not resolve, with its line, how to teach it and «Request».</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-6-0-trace-columns">
+  <h3>A table in a trace shows the columns the chain touches</h3>
+  <div class="txt"><p><strong>What it does.</strong> In the traceability view, the card of a table marks the columns that chain reads and writes. At the top, a summary: «This chain writes 2 of 11 columns · reads 3». In the grid, the touched columns go first, highlighted, with «writes» or «reads». A column the chain touches and the schema doesn’t have is marked «not in the schema», and an access with no detected columns is named, with the way to complete it. «Who reads it» and «Who writes it» show the columns of each method. The MCP tool <code>trazabilidad</code> returns the columns of each access.</p>
+<p>Table accesses written slightly differently from what an extractor looks for (<code>Model.findOne&lt;Model&gt;(</code>, a call split across lines) are no longer lost: the index learns from the accesses it already recognizes which receiver goes to which table, and adds the matching calls it missed, without columns, so Fidelity asks to complete them.</p>
+<p><strong>What it is for.</strong> To know what a change will really touch in a table, not just that it touches it.</p>
+<p><strong>How to use it.</strong> Trace an endpoint, a screen or a feature and click a table in the chain.</p></div>
+  
+  <div class="shots"><figure class="shot narrow"><a href="img/060-trace-table-columns.webp" title="Open the full-size image"><img src="img/060-trace-table-columns.webp" width="705" height="1103" alt="Card of the Pago table inside the refund trace: the chain writes 2 of 11 columns and reads 3; id, monto, estado and reembolsadoEn highlighted with reads and writes; who reads and writes it, with the columns of each method" loading="lazy" decoding="async"></a><figcaption>The Pago table in the refund trace: «writes 2 of 11 columns · reads 3», the touched columns first and the columns of each method below.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-6-0-side-panel">
+  <h3>The 3D map side panel folds away</h3>
+  <div class="txt"><p><strong>What it does.</strong> The left panel of the 3D map (search, what is shown, relations, size, pulses, grouping and labels) folds like a sidebar, and the canvas takes the whole width.</p>
+<p><strong>What it is for.</strong> To see the brains bigger, without losing the filters: they are one gesture away.</p>
+<p><strong>How to use it.</strong> The button with the sidebar icon, at the top left of the canvas, hides it. Folded, it peeks over the canvas when the mouse goes over the left edge or the button, or when the button gets keyboard focus, and goes away when you leave (Escape closes it). The same button pins it again. Ctrl/⌘+B toggles it, and the browser remembers your choice.</p></div>
+  
+  <div class="shots"><figure class="shot"><a href="img/060-3d-panel-collapsed.webp" title="Open the full-size image"><img src="img/060-3d-panel-collapsed.webp" width="2400" height="1370" alt="3D map with the left panel folded: only the sidebar button remains at the top left and the canvas takes the width" loading="lazy" decoding="async"></a><figcaption>Folded: the canvas takes the width.</figcaption></figure>
+<figure class="shot"><a href="img/060-3d-panel-peek.webp" title="Open the full-size image"><img src="img/060-3d-panel-peek.webp" width="2400" height="1370" alt="The folded panel peeking over the canvas, with search, brains, layers and relations" loading="lazy" decoding="async"></a><figcaption>Peeking over the canvas from the left edge, without moving the map.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-6-0-review-diff">
+  <h3>The agent panel diff stays in its box</h3>
+  <div class="txt"><p>In <em>To review</em>, «See changes» no longer overflows the agent panel: the diff scrolls inside its box and «Accept all» stays in view.</p></div>
+  
+  
+</article>
+</section>
+
 <section class="version" id="v0-5-0">
   <header class="vhead">
-    <div class="vtitle"><h2>0.5.0</h2><span class="chip on">latest</span><time datetime="2026-11-28">2026-11-28</time></div>
+    <div class="vtitle"><h2>0.5.0</h2><time datetime="2026-11-28">2026-11-28</time></div>
     <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.5.0">GitHub release</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.5.0">npm 0.5.0</a></div>
   </header>
   <p class="summary">Everything you ask the agent now lives behind one <b>Agent</b> button, and any piece of the 3D map can show its full chain, end to end and across brains.</p>

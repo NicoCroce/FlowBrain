@@ -1,12 +1,14 @@
 # Cambios
 
-## Sin publicar
+## 0.6.0 · 2026-11-29
 
+- En el Mapa 3D, el panel izquierdo (búsqueda, qué se ve, relaciones, tamaño, impulsos, agrupar y etiquetas) se pliega como una barra lateral para ver el cerebro más grande: el botón con el ícono de barra lateral, arriba a la izquierda del lienzo, lo oculta y el lienzo toma el ancho. Plegado, se asoma encima del lienzo al pasar el mouse por el borde izquierdo o por el botón, o al llevarle el foco con el teclado, y se va al salir (Escape lo cierra). El mismo botón lo vuelve a fijar. Ctrl/⌘+B alterna, y el estado se recuerda en el navegador.
 - Los ejecutores genéricos ya no abren caminos falsos. Una llamada sobre un parámetro tipado con una interfaz que implementan varias clases (`executeUseCase({ useCase })` → `useCase.execute()`, un `handler.handle()`, una estrategia, un bus de comandos) iba a todas las implementaciones, y cada endpoint que usaba el ejecutor aparecía leyendo y escribiendo las tablas de todos los demás. Ahora se resuelve por sitio de llamada: cada endpoint baja solo por el caso de uso que le pasa su servicio (un campo inyectado con su clase, `new X()`, encadenado si pasa por otro ejecutor); un `bus.execute(new X())` va al manejador registrado para `X`. Lo que no se puede saber queda como un paso con aviso y los candidatos, en vez de abrirlos todos. TypeScript y PHP lo hace el parser; Java, C#, Python, Go y el resto, un extractor del proyecto con `despacho` y `liga`.
 - «Mostrar trazabilidad completa» y «Trazar desde acá» siguen solo los recorridos que pasan por el camino trazado: un método compartido por varios endpoints ya no muestra lo que hacen los otros.
 - Cobertura y Fidelidad cuentan los despachos dinámicos sin resolver como huecos, con una tarea para el agente. Las guías del estudio, del análisis y de las especificaciones enseñan a detectarlos en cualquier tecnología y a completarlos con un extractor.
 - En la trazabilidad, la ficha de una tabla marca las columnas que esa cadena lee y escribe: arriba, «Esta cadena escribe 2 de 15 columnas · lee 3»; en la grilla, las tocadas primero, resaltadas y con «escribe» o «lee»; una columna que la cadena toca y el esquema no tiene aparece marcada «no está en el esquema», y un acceso sin columnas detectadas se nombra con el camino para completarlo. «Quién la lee» y «Quién la escribe» muestran las columnas de cada método. La herramienta `trazabilidad` del MCP devuelve las columnas de cada acceso.
 - Los accesos a tablas escritos un poco distinto de como los busca un extractor (`Modelo.findOne<Modelo>(`, una llamada partida en varias líneas) ya no se pierden: el índice aprende de los accesos que ya reconoce qué receptor va a qué tabla y suma las llamadas iguales que faltaban, sin columnas, para que Fidelidad pida completarlas.
+- En «A revisar», «Ver los cambios» ya no desborda el panel del agente: el diff scrollea dentro de su recuadro y «Aceptar todo» queda a la vista.
 
 ## 0.5.0 · 2026-11-28
 

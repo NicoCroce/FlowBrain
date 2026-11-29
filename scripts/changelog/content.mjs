@@ -99,7 +99,88 @@ const fig = (src, en, es, wide) => ({ src, alt: { en: en[0], es: es[0] }, cap: {
 
 export const VERSIONS = [
   {
-    v: '0.5.0', date: '2026-11-28', latest: true, tag: true,
+    v: '0.6.0', date: '2026-11-29', latest: true, tag: true,
+    summary: {
+      en: 'Traceability follows only the path that really runs, even through a generic executor shared by many endpoints, and a table in a trace shows the columns that chain reads and writes. Plus a 3D map side panel that folds away.',
+      es: 'La trazabilidad sigue solo el camino que corre de verdad, aun a través de un ejecutor genérico que comparten muchos endpoints, y una tabla en una traza muestra las columnas que esa cadena lee y escribe. Además, el panel lateral del Mapa 3D se pliega.',
+    },
+    features: [
+      {
+        id: 'generic-executors',
+        title: { en: 'Generic executors no longer open false paths', es: 'Los ejecutores genéricos ya no abren caminos falsos' },
+        body: {
+          en: `<p><strong>What it does.</strong> A call through a parameter typed with an interface that several classes implement (<code>executeUseCase({ useCase })</code> → <code>useCase.execute()</code>, a <code>handler.handle()</code>, a strategy, a command bus) used to go to every implementation, so each endpoint that used the executor showed the tables of all the others. Now it is resolved per call site: each endpoint goes down only through the use case its service passes in (a field injected with its class, <code>new X()</code>, chained if it goes through another executor), and a <code>bus.execute(new X())</code> goes to the handler registered for <code>X</code>. «Show full traceability» and «Trace from here» follow only the walks that go through the traced path, so a method shared by several endpoints no longer shows what the others do.</p>
+<p><strong>What it is for.</strong> To trust the chain of an endpoint: what it reads and writes is what it really touches, not everything the shared executor can reach.</p>
+<p><strong>How to use it.</strong> Nothing to do in TypeScript and PHP: the parser resolves it. In Java, C#, Python, Go and the rest, a project extractor declares it with <code>despacho</code> and <code>liga</code>; the study, analysis and specification guides teach the agent to write it.</p>`,
+          es: `<p><strong>Qué hace.</strong> Una llamada sobre un parámetro tipado con una interfaz que implementan varias clases (<code>executeUseCase({ useCase })</code> → <code>useCase.execute()</code>, un <code>handler.handle()</code>, una estrategia, un bus de comandos) iba a todas las implementaciones, y cada endpoint que usaba el ejecutor aparecía con las tablas de todos los demás. Ahora se resuelve por sitio de llamada: cada endpoint baja solo por el caso de uso que le pasa su servicio (un campo inyectado con su clase, <code>new X()</code>, encadenado si pasa por otro ejecutor), y un <code>bus.execute(new X())</code> va al manejador registrado para <code>X</code>. «Mostrar trazabilidad completa» y «Trazar desde acá» siguen solo los recorridos que pasan por el camino trazado: un método compartido por varios endpoints ya no muestra lo que hacen los otros.</p>
+<p><strong>Para qué sirve.</strong> Para confiar en la cadena de un endpoint: lo que lee y escribe es lo que toca de verdad, no todo lo que alcanza el ejecutor compartido.</p>
+<p><strong>Cómo se usa.</strong> En TypeScript y PHP no hay que hacer nada: lo resuelve el parser. En Java, C#, Python, Go y el resto, un extractor del proyecto lo declara con <code>despacho</code> y <code>liga</code>; las guías del estudio, del análisis y de las especificaciones le enseñan al agente a escribirlo.</p>`,
+        },
+        figs: [
+          fig('060-trace-shared-executor.webp', ['Traceability of POST /payments/{id}/refund: postReembolso, PagosServicio.reembolsar, the shared executor ejecutar and ReembolsarPago.execute, down to the Pago and Reembolso tables', 'Tracing <code>POST /payments/{id}/refund</code>: it goes through the shared executor <code>ejecutar</code> but only down to <code>ReembolsarPago.execute</code>. The cancel use case, which uses the same executor, is not there.'], ['Trazabilidad de POST /payments/{id}/refund: postReembolso, PagosServicio.reembolsar, el ejecutor compartido ejecutar y ReembolsarPago.execute, hasta las tablas Pago y Reembolso', 'Trazando <code>POST /payments/{id}/refund</code>: pasa por el ejecutor compartido <code>ejecutar</code>, pero solo baja a <code>ReembolsarPago.execute</code>. El caso de uso de cancelar, que usa el mismo ejecutor, no aparece.'], true),
+        ],
+      },
+      {
+        id: 'unresolved-dispatch',
+        title: { en: 'Unresolved dispatches show up as gaps', es: 'Los despachos sin resolver se ven como huecos' },
+        body: {
+          en: `<p><strong>What it does.</strong> When the index cannot tell which implementation a call goes to (a local variable picked at run time, an executor called without saying what it receives), it no longer opens all of them: the walk shows a step with a notice and the candidates. Coverage and Fidelity count it as a gap, with a task for the agent.</p>
+<p><strong>What it is for.</strong> A gap you can see is better than a chain that looks complete and is wrong: you know where the graph stops knowing.</p>
+<p><strong>How to use it.</strong> In Fidelity, the file shows the call and its line, how to teach it (an extractor with <code>despacho</code>/<code>liga</code>, or <code>calls.yaml</code> for a local variable) and «Request» to add it to the agent’s list.</p>`,
+          es: `<p><strong>Qué hace.</strong> Cuando el índice no puede saber a qué implementación va una llamada (una variable local elegida en tiempo de ejecución, un ejecutor llamado sin decir qué recibe), ya no las abre todas: el recorrido muestra un paso con un aviso y los candidatos. Cobertura y Fidelidad lo cuentan como un hueco, con una tarea para el agente.</p>
+<p><strong>Para qué sirve.</strong> Un hueco a la vista es mejor que una cadena que parece completa y está mal: sabés dónde el grafo deja de saber.</p>
+<p><strong>Cómo se usa.</strong> En Fidelidad, el archivo muestra la llamada y su línea, cómo enseñarla (un extractor con <code>despacho</code>/<code>liga</code>, o <code>calls.yaml</code> para una variable local) y «Pedir» para sumarla a la lista del agente.</p>`,
+        },
+        figs: [
+          fig('060-fidelity-unresolved-dispatch.webp', ['Fidelity row of pagos.ts at 67: one call through an interface with several implementations that the index could not tell, at line 24, with how to teach it and a Request button', 'Fidelity: a call through an interface that the index could not resolve, with its line, how to teach it and «Request».'], ['Fila de Fidelidad de pagos.ts en 67: una llamada a través de una interfaz con varias implementaciones que el índice no pudo saber, en la línea 24, con cómo enseñarla y el botón Pedir', 'Fidelidad: una llamada a través de una interfaz que el índice no pudo resolver, con su línea, cómo enseñarla y «Pedir».'], true),
+        ],
+      },
+      {
+        id: 'trace-columns',
+        title: { en: 'A table in a trace shows the columns the chain touches', es: 'Una tabla en una traza muestra las columnas que toca la cadena' },
+        body: {
+          en: `<p><strong>What it does.</strong> In the traceability view, the card of a table marks the columns that chain reads and writes. At the top, a summary: «This chain writes 2 of 11 columns · reads 3». In the grid, the touched columns go first, highlighted, with «writes» or «reads». A column the chain touches and the schema doesn’t have is marked «not in the schema», and an access with no detected columns is named, with the way to complete it. «Who reads it» and «Who writes it» show the columns of each method. The MCP tool <code>trazabilidad</code> returns the columns of each access.</p>
+<p>Table accesses written slightly differently from what an extractor looks for (<code>Model.findOne&lt;Model&gt;(</code>, a call split across lines) are no longer lost: the index learns from the accesses it already recognizes which receiver goes to which table, and adds the matching calls it missed, without columns, so Fidelity asks to complete them.</p>
+<p><strong>What it is for.</strong> To know what a change will really touch in a table, not just that it touches it.</p>
+<p><strong>How to use it.</strong> Trace an endpoint, a screen or a feature and click a table in the chain.</p>`,
+          es: `<p><strong>Qué hace.</strong> En la trazabilidad, la ficha de una tabla marca las columnas que esa cadena lee y escribe. Arriba, un resumen: «Esta cadena escribe 2 de 11 columnas · lee 3». En la grilla, las tocadas van primero, resaltadas y con «escribe» o «lee». Una columna que la cadena toca y el esquema no tiene aparece marcada «no está en el esquema», y un acceso sin columnas detectadas se nombra, con el camino para completarlo. «Quién la lee» y «Quién la escribe» muestran las columnas de cada método. La herramienta <code>trazabilidad</code> del MCP devuelve las columnas de cada acceso.</p>
+<p>Los accesos a tablas escritos un poco distinto de como los busca un extractor (<code>Modelo.findOne&lt;Modelo&gt;(</code>, una llamada partida en varias líneas) ya no se pierden: el índice aprende de los accesos que ya reconoce qué receptor va a qué tabla y suma las llamadas iguales que faltaban, sin columnas, para que Fidelidad pida completarlas.</p>
+<p><strong>Para qué sirve.</strong> Para saber qué va a tocar de verdad un cambio en una tabla, no solo que la toca.</p>
+<p><strong>Cómo se usa.</strong> Trazá un endpoint, una pantalla o una funcionalidad y hacé clic en una tabla de la cadena.</p>`,
+        },
+        figs: [
+          fig('060-trace-table-columns.webp', ['Card of the Pago table inside the refund trace: the chain writes 2 of 11 columns and reads 3; id, monto, estado and reembolsadoEn highlighted with reads and writes; who reads and writes it, with the columns of each method', 'The Pago table in the refund trace: «writes 2 of 11 columns · reads 3», the touched columns first and the columns of each method below.'], ['Ficha de la tabla Pago dentro de la traza del reembolso: la cadena escribe 2 de 11 columnas y lee 3; id, monto, estado y reembolsadoEn resaltadas con lee y escribe; quién la lee y la escribe, con las columnas de cada método', 'La tabla Pago en la traza del reembolso: «escribe 2 de 11 columnas · lee 3», las tocadas primero y abajo las columnas de cada método.'], 'narrow'),
+        ],
+      },
+      {
+        id: 'side-panel',
+        title: { en: 'The 3D map side panel folds away', es: 'El panel lateral del Mapa 3D se pliega' },
+        body: {
+          en: `<p><strong>What it does.</strong> The left panel of the 3D map (search, what is shown, relations, size, pulses, grouping and labels) folds like a sidebar, and the canvas takes the whole width.</p>
+<p><strong>What it is for.</strong> To see the brains bigger, without losing the filters: they are one gesture away.</p>
+<p><strong>How to use it.</strong> The button with the sidebar icon, at the top left of the canvas, hides it. Folded, it peeks over the canvas when the mouse goes over the left edge or the button, or when the button gets keyboard focus, and goes away when you leave (Escape closes it). The same button pins it again. Ctrl/⌘+B toggles it, and the browser remembers your choice.</p>`,
+          es: `<p><strong>Qué hace.</strong> El panel izquierdo del Mapa 3D (búsqueda, qué se ve, relaciones, tamaño, impulsos, agrupar y etiquetas) se pliega como una barra lateral, y el lienzo toma todo el ancho.</p>
+<p><strong>Para qué sirve.</strong> Para ver los cerebros más grandes sin perder los filtros: quedan a un gesto.</p>
+<p><strong>Cómo se usa.</strong> El botón con el ícono de barra lateral, arriba a la izquierda del lienzo, lo oculta. Plegado, se asoma encima del lienzo al pasar el mouse por el borde izquierdo o por el botón, o al llevarle el foco con el teclado, y se va al salir (Escape lo cierra). El mismo botón lo vuelve a fijar. Ctrl/⌘+B alterna, y el navegador recuerda cómo lo dejaste.</p>`,
+        },
+        figs: [
+          fig('060-3d-panel-collapsed.webp', ['3D map with the left panel folded: only the sidebar button remains at the top left and the canvas takes the width', 'Folded: the canvas takes the width.'], ['Mapa 3D con el panel izquierdo plegado: arriba a la izquierda queda solo el botón de barra lateral y el lienzo toma el ancho', 'Plegado: el lienzo toma el ancho.']),
+          fig('060-3d-panel-peek.webp', ['The folded panel peeking over the canvas, with search, brains, layers and relations', 'Peeking over the canvas from the left edge, without moving the map.'], ['El panel plegado asomado encima del lienzo, con la búsqueda, los cerebros, las capas y las relaciones', 'Asomado encima del lienzo desde el borde izquierdo, sin mover el mapa.']),
+        ],
+      },
+      {
+        id: 'review-diff',
+        title: { en: 'The agent panel diff stays in its box', es: 'El diff del panel del agente queda en su recuadro' },
+        body: {
+          en: `<p>In <em>To review</em>, «See changes» no longer overflows the agent panel: the diff scrolls inside its box and «Accept all» stays in view.</p>`,
+          es: `<p>En <em>A revisar</em>, «Ver los cambios» ya no desborda el panel del agente: el diff scrollea dentro de su recuadro y «Aceptar todo» queda a la vista.</p>`,
+        },
+        figs: [],
+      },
+    ],
+  },
+  {
+    v: '0.5.0', date: '2026-11-28', tag: true,
     summary: {
       en: 'Everything you ask the agent now lives behind one <b>Agent</b> button, and any piece of the 3D map can show its full chain, end to end and across brains.',
       es: 'Todo lo que le pedís al agente vive ahora detrás de un solo botón <b>Agente</b>, y cualquier pieza del Mapa 3D muestra su cadena completa, de punta a punta y entre cerebros.',
