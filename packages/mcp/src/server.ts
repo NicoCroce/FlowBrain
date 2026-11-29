@@ -284,7 +284,7 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
     "quien_llama",
     {
       description:
-        "Who calls a method, function or class, upwards level by level, with the line of each call (also through events and queues, with `via`; `siFalla` when the call happens only on the caller's error path, e.g. who uses an error adapter); for a middleware or guard nobody calls in code, `envuelve` lists the endpoints it wraps (with its `rol` and where it is registered); which endpoints and features are reached and who calls those endpoints over HTTP from other repos (`porHttp`). `avisos` lists unresolved calls with the same name. Use it before changing a signature or a behavior.",
+        "Who calls a method, function or class, upwards level by level, with the line of each call (also through events and queues, with `via`; `siFalla` when the call happens only on the caller's error path, e.g. who uses an error adapter; above a generic executor it only follows the callers that pass that implementation); for a middleware or guard nobody calls in code, `envuelve` lists the endpoints it wraps (with its `rol` and where it is registered); which endpoints and features are reached and who calls those endpoints over HTTP from other repos (`porHttp`). `avisos` lists unresolved calls with the same name. Use it before changing a signature or a behavior.",
       inputSchema: {
         simbolo: z.string().min(1).describe("Class.method, function, Class or path#Symbol"),
         profundidad: z.number().int().min(1).max(6).optional().describe("levels upwards (default 3)"),

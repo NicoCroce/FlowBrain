@@ -425,12 +425,21 @@ export const TRAZA_VISTAS_JS = String.raw`
     var sale = {}, entra = {}, nodos = {}, flechas = {};
     aristas.forEach(function (a) { (sale[a.desde] = sale[a.desde] || []).push(a); (entra[a.hasta] = entra[a.hasta] || []).push(a); });
     nodos[id] = true;
+    // Entre métodos, solo por los caminos reales de la pieza (sus pilas en los recorridos): un ejecutor compartido no
+    // enciende a todos sus llamadores ni todo lo que corre para otros (dec. 259). Como la trazabilidad del core.
+    var esM = function (x) { return x.indexOf("m:") === 0; }, sel = {};
+    sel[id] = true;
+    var camino = esM(id) ? enCaminosDe(IX.recs, sel) : null;
     var correr = function (abajo) {
-      var cola = [id], visto = {};
+      var cola = [id], visto = {}, libre = {};
       visto[id] = true;
       for (var i = 0; i < cola.length; i++) {
-        ((abajo ? sale : entra)[cola[i]] || []).forEach(function (a) {
+        var x = cola[i];
+        ((abajo ? sale : entra)[x] || []).forEach(function (a) {
           var y = abajo ? a.hasta : a.desde;
+          // Pasando por un endpoint o una pantalla (otro recorrido, otro cerebro), ya no se restringe.
+          if (camino && !libre[x] && esM(x) && esM(y) && !camino[y]) return;
+          if (camino && (libre[x] || !esM(x)) && !libre[y]) { libre[y] = true; if (visto[y]) cola.push(y); }
           flechas[a.desde + "\u0000" + a.hasta] = true;
           nodos[y] = true;
           if (!visto[y]) { visto[y] = true; cola.push(y); }

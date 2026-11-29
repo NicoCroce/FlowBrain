@@ -148,8 +148,8 @@ function unirCodigo(xs: Array<CodigoVisor | null>): CodigoVisor {
     if (!x) continue;
     const b = base;
     out.archivos.push(...x.archivos);
-    out.llaman.push(...x.llaman.map(([d, o, l]) => [d + b, o + b, l] as [number, number, number]));
-    out.usan.push(...x.usan.map(([d, o, l]) => [d + b, o + b, l] as [number, number, number]));
+    out.llaman.push(...x.llaman.map((t) => [t[0] + b, t[1] + b, ...t.slice(2)] as CodigoVisor["llaman"][number]));
+    out.usan.push(...x.usan.map((t) => [t[0] + b, t[1] + b, ...t.slice(2)] as CodigoVisor["usan"][number]));
     out.atiende.push(...x.atiende.map(([s, e]) => [s + b, e] as [number, string]));
     base += x.archivos.reduce((n, a) => n + a[1].length, 0);
   }

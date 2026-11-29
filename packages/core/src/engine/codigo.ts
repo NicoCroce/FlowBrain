@@ -17,6 +17,7 @@ import {
 import { dependenciasDelGrafo, dependeDe as recorrerDependencias, impacto as recorrerImpacto, type Dependencia } from "../impacto.js";
 import { dentroDe, ENDPOINT_REF, normalizarRuta, SIN_LLAMADOR, type EnvolturaEndpoint, type Graph, type GraphNode } from "../schema.js";
 import { compactarEnvoltura } from "../trazabilidad.js";
+import { claseDeClave, firmaSubida, subirPorLlamada, type LlamadaParaSubir, type RestriccionSubida } from "../subir.js";
 import { notasDe, type Contexto } from "./contexto.js";
 import { ConsultaError, normalizar, rutaCoincide } from "./herramientas.js";
 import { pantallaDeRuta, raicesDePantalla } from "../pantallas.js";
@@ -45,7 +46,7 @@ export interface IndiceCodigo {
   actuales: Record<string, string>;
   /** `repo:ruta#Simbolo` → quién lo llama, con la línea de la llamada. */
   /** `siFalla`: lo llama solo en su camino de error (dentro de un `catch`, un `.catch(cb)`, un `if err != nil`). */
-  llamadores: Map<string, Array<{ clave: string; linea: number; via?: string | undefined; siFalla?: true | undefined }>>;
+  llamadores: Map<string, Array<{ clave: string; linea: number; via?: string | undefined; siFalla?: true | undefined } & LlamadaParaSubir>>;
   /** `repo:ruta#Tipo` (tipo, interfaz, enum, clase o constante) → símbolos que lo nombran, con la línea. */
   usan: Map<string, Array<{ clave: string; linea: number }>>;
   /** Repos cuyo índice no trae `referencias` (indexado antes de registrarlas, o un parser que no las sigue). */
@@ -131,7 +132,7 @@ export function crearIndiceCodigo(graph: Graph, fichas: Ficha[], archivos: strin
   const aristas = aristasDeExtracciones(extracciones);
   const sinPagina = tablasSinPagina(extracciones);
   const recorredor = crearRecorredor(graph, estructura, aristas, sinPagina, LIMITES_AGENTE);
-  const llamadores = new Map<string, Array<{ clave: string; linea: number; via?: string | undefined; siFalla?: true | undefined }>>();
+  const llamadores: IndiceCodigo["llamadores"] = new Map();
   const porNombre = new Map<string, string[]>();
   const usan = new Map<string, Array<{ clave: string; linea: number }>>();
   for (const [archivo, e] of [...estructura.entries()].sort((a, b) => cmp(a[0], b[0]))) {
@@ -139,7 +140,7 @@ export function crearIndiceCodigo(graph: Graph, fichas: Ficha[], archivos: strin
     for (const s of e.simbolos) porNombre.set(s.nombre, [...(porNombre.get(s.nombre) ?? []), clave(archivo, s.nombre)]);
     for (const i of e.invoca) {
       const destino = clave(`${repo}:${i.archivo}`, i.simbolo);
-      llamadores.set(destino, [...(llamadores.get(destino) ?? []), { clave: clave(archivo, i.desde), linea: i.linea, ...(i.via ? { via: i.via } : {}), ...(i.siFalla ? { siFalla: true as const } : {}) }]);
+      llamadores.set(destino, [...(llamadores.get(destino) ?? []), { clave: clave(archivo, i.desde), linea: i.linea, ...(i.via ? { via: i.via } : {}), ...(i.siFalla ? { siFalla: true as const } : {}), ...(i.despacho ? { despacho: i.despacho.por } : {}), ...(i.liga?.length ? { liga: i.liga } : {}) }]);
     }
     for (const r of e.referencias ?? []) {
       const destino = clave(`${repo}:${r.archivo}`, r.simbolo);
@@ -844,15 +845,22 @@ export function quienLlama(ctx: Contexto, p: QuienLlamaParams) {
   }
   const vistos = new Set(inicio);
   const llamadas: Array<{ nivel: number; quien: string; llama_a: string; via?: string; siFalla?: true }> = [];
-  let frente = inicio;
+  // Por encima de un ejecutor genérico solo se sigue a los llamadores que le pasan la clase por la que se llegó (dec. 259).
+  let frente: Array<{ k: string; r: RestriccionSubida | null }> = inicio.map((k) => ({ k, r: null }));
+  const expandidos = new Set(inicio.map((k) => `${k}|`));
   for (let nivel = 1; nivel <= prof && frente.length; nivel++) {
-    const siguiente: string[] = [];
-    for (const k of frente) {
+    const siguiente: typeof frente = [];
+    for (const { k, r } of frente) {
       for (const l of [...(ix.llamadores.get(k) ?? [])].sort((a, b) => cmp(a.clave, b.clave))) {
-        llamadas.push({ nivel, quien: cita(ix, l.clave, l.linea), llama_a: partes(k).simbolo, ...(l.via ? { via: `event or queue ${l.via}` } : {}), ...(l.siFalla ? { siFalla: true as const } : {}) });
-        if (!vistos.has(l.clave)) {
-          vistos.add(l.clave);
-          siguiente.push(l.clave);
+        const s = subirPorLlamada(r, l, claseDeClave(k));
+        if (!s.sigue) continue;
+        if (!llamadas.some((x) => x.nivel === nivel && x.quien === cita(ix, l.clave, l.linea) && x.llama_a === partes(k).simbolo))
+          llamadas.push({ nivel, quien: cita(ix, l.clave, l.linea), llama_a: partes(k).simbolo, ...(l.via ? { via: `event or queue ${l.via}` } : {}), ...(l.siFalla ? { siFalla: true as const } : {}) });
+        vistos.add(l.clave);
+        const e = `${l.clave}|${firmaSubida(s.r)}`;
+        if (!expandidos.has(e)) {
+          expandidos.add(e);
+          siguiente.push({ k: l.clave, r: s.r });
         }
       }
     }
@@ -1123,11 +1131,21 @@ export function riesgo(ctx: Contexto, p: RiesgoParams) {
 
   // Hacia arriba: quién llama a lo tocado y quién nombra un tipo o una constante tocados.
   const vistos = new Set(tocados);
-  let frente = [...tocados], cortado = false;
+  // Por encima de un ejecutor genérico, solo los llamadores que le pasan la clase por la que se llegó (dec. 259).
+  let frente: Array<{ k: string; r: RestriccionSubida | null }> = [...tocados].map((k) => ({ k, r: null })), cortado = false;
+  const expandidos = new Set([...tocados].map((k) => `${k}|`));
   for (let nivel = 1; frente.length; nivel++) {
     if (nivel > prof) { cortado = true; break; }
-    const sig: string[] = [];
-    for (const k of frente) for (const l of [...(ix.llamadores.get(k) ?? []), ...(ix.usan.get(k) ?? [])]) if (!vistos.has(l.clave)) { vistos.add(l.clave); sig.push(l.clave); }
+    const sig: typeof frente = [];
+    for (const { k, r } of frente) {
+      for (const l of [...(ix.llamadores.get(k) ?? []), ...(ix.usan.get(k) ?? [])]) {
+        const s = subirPorLlamada(r, l as LlamadaParaSubir, claseDeClave(k));
+        if (!s.sigue) continue;
+        vistos.add(l.clave);
+        const e = `${l.clave}|${firmaSubida(s.r)}`;
+        if (!expandidos.has(e)) { expandidos.add(e); sig.push({ k: l.clave, r: s.r }); }
+      }
+    }
     frente = sig;
   }
   // Usos directos de cada tipo o constante tocados; los que nadie nombra dicen por qué.
@@ -1909,14 +1927,16 @@ export function simbolosDelVisor(ctx: Contexto): CodigoVisor | null {
       return [s.nombre, hook && (s.tipo === "funcion" || s.tipo === "constante") && ES_HOOK.test(s.nombre) ? "hook" : s.tipo, s.linea] as [string, string, number];
     })]);
   }
-  const aristas = (m: Map<string, Array<{ clave: string; linea: number }>>) => {
-    const out: Array<[number, number, number]> = [];
+  const aristas = (m: Map<string, Array<{ clave: string; linea: number } & LlamadaParaSubir>>) => {
+    const out: CodigoVisor["llaman"] = [];
     for (const [destino, ls] of m) {
       const d = pos.get(destino);
       if (d === undefined) continue;
       for (const l of ls) {
         const o = pos.get(l.clave);
-        if (o !== undefined && o !== d) out.push([d, o, l.linea]);
+        // Despacho dinámico y ligaduras: el visor sube por un ejecutor genérico como `quien_llama` (dec. 259).
+        const extra = { ...(l.despacho ? { despacho: l.despacho } : {}), ...(l.liga?.length ? { liga: l.liga } : {}) };
+        if (o !== undefined && o !== d) out.push(Object.keys(extra).length ? [d, o, l.linea, extra] : [d, o, l.linea]);
       }
     }
     return out.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
@@ -1932,7 +1952,8 @@ export function simbolosDelVisor(ctx: Contexto): CodigoVisor | null {
 
 export interface CodigoVisor {
   archivos: Array<[string, Array<[string, string, number]>]>;
-  llaman: Array<[number, number, number]>;
-  usan: Array<[number, number, number]>;
+  /** `[destino, desde, línea]`, y un cuarto con `despacho`/`liga` si la llamada pasa por un ejecutor genérico. */
+  llaman: Array<[number, number, number] | [number, number, number, LlamadaParaSubir]>;
+  usan: Array<[number, number, number] | [number, number, number, LlamadaParaSubir]>;
   atiende: Array<[number, string]>;
 }

@@ -62,6 +62,9 @@ export const RED_FLUJO_JS = String.raw`function redDeFlujo(d) {
   // Camino de error (si_falla): lo que cada paso llama solo si algo falla no es una arista del flujo. Se guarda aparte,
   // por paso (siFalla), y al revés, por manejador (fallaDe) y por el archivo del manejador (fallaPorArchivo).
   var siFalla = {}, fallaDe = {}, fallaPorArchivo = {};
+  // Los recorridos como pilas de ids (mids y niveles): por dónde pasa de verdad cada camino. Un método compartido (un
+  // ejecutor genérico) junta las aristas de todos sus llamadores; las pilas dicen cuál llamador va con cuál llamado.
+  var recs = [];
   // Cada arista de un recorrido recuerda a sus dueños (los endpoints o pantallas cuyo recorrido la usa): un método
   // compartido (un ejecutor genérico, un adaptador) junta las aristas de todos, y bajando desde un origen solo se
   // siguen las de los recorridos que pasan por ese camino. Las del grafo (sin dueño) valen para cualquiera.
@@ -104,9 +107,11 @@ export const RED_FLUJO_JS = String.raw`function redDeFlujo(d) {
   /** Los pasos de un recorrido como nodos: el dueño (endpoint o pantalla) llama al primero y cada uno a los de un nivel más. */
   function recorrer(duenio, pasos, truncado) {
     if (!tipo[duenio]) return {};
-    var p0 = pref(duenio), pila = [], alcanza = {}, front = tipo[duenio] === "pantalla";
+    var p0 = pref(duenio), pila = [], alcanza = {}, front = tipo[duenio] === "pantalla", rec = { duenio: duenio, mids: [], niv: [] };
+    if ((pasos || []).length) recs.push(rec);
     (pasos || []).forEach(function (p) {
       var archivo = p.evidencia.split("#")[0], mid = "m:" + p0 + archivo + "#" + p.simbolo;
+      rec.mids.push(mid); rec.niv.push(p.nivel);
       if (!metodo[mid]) {
         metodo[mid] = { id: mid, simbolo: p.simbolo, ev: p.evidencia, capa: p.capa, archivo: tipo[p0 + archivo] ? p0 + archivo : null, c: cer[duenio], front: front };
         if (metodo[mid].archivo) (porArchivo[p0 + archivo] = porArchivo[p0 + archivo] || []).push(mid);
@@ -189,10 +194,33 @@ export const RED_FLUJO_JS = String.raw`function redDeFlujo(d) {
     (porArchivo[a] || []).forEach(function (m) { var lm = linea(metodo[m].ev); if (lm <= l && (!mejor || lm > linea(metodo[mejor].ev))) mejor = m; });
     if (mejor) hueco(mejor, "sin_resolver:" + x.texto, x.ev);
   });
-  return { tipo: tipo, cer: cer, nombre: nombre, sale: sale, entra: entra, metodo: metodo, porArchivo: porArchivo, huecos: huecos, siFalla: siFalla, fallaDe: fallaDe, fallaPorArchivo: fallaPorArchivo, envuelve: envuelve, envuelvePor: envuelvePor };
+  return { tipo: tipo, cer: cer, nombre: nombre, sale: sale, entra: entra, metodo: metodo, porArchivo: porArchivo, huecos: huecos, siFalla: siFalla, fallaDe: fallaDe, fallaPorArchivo: fallaPorArchivo, envuelve: envuelve, envuelvePor: envuelvePor, recs: recs };
 }`;
 
-export const TRAZABILIDAD_JS = String.raw`function trazabilidad(red, origen, tope) {
+export const TRAZABILIDAD_JS = String.raw`/**
+ * Los métodos que están de verdad en los caminos de unas piezas, según los recorridos (recs: { mids, niv } o { mids,
+ * pasos }): por cada vez que una aparece, su pila (quién la llamó, hasta el dueño) y lo que cuelga de ella. Un ejecutor
+ * compartido (executeUseCase) es una sola caja que llaman muchos: subir por él a todos sus llamadores, o bajar a todo
+ * lo que corre, mezcla caminos ajenos; las pilas dicen cuál llamador va con cuál llamado (dec. 244). null si ninguna
+ * de las piezas es un paso de los recorridos (entonces no hay nada que restringir).
+ */
+function enCaminosDe(recs, ids) {
+  var ok = null;
+  (recs || []).forEach(function (w) {
+    var pila = [], n = w.mids.length;
+    var niv = function (j) { return w.niv ? w.niv[j] : w.pasos[j].nivel; };
+    for (var i = 0; i < n; i++) {
+      var nv = niv(i);
+      pila.length = nv; pila[nv] = w.mids[i];
+      if (!ids[w.mids[i]]) continue;
+      ok = ok || {};
+      for (var k = 0; k <= nv; k++) if (pila[k]) ok[pila[k]] = true;
+      for (var j = i + 1; j < n && niv(j) > nv; j++) ok[w.mids[j]] = true;
+    }
+  });
+  return ok;
+}
+function trazabilidad(red, origen, tope) {
   tope = tope || 300;
   // Un manejador de errores que solo se llama si algo falla no es un paso de ningún recorrido: su cadena es quiénes
   // lo llaman (usadoSiFalla), sin flujo.
@@ -213,13 +241,16 @@ export const TRAZABILIDAD_JS = String.raw`function trazabilidad(red, origen, top
   var inicio = [origen].concat(red.porArchivo[origen] || []);
   var esInicio = {}; inicio.forEach(function (x) { esInicio[x] = true; });
   var TOPE_DURO = 20000;
+  var metodosInicio = {};
+  inicio.forEach(function (x) { if (red.tipo[x] === "metodo") metodosInicio[x] = true; });
+  var camino = Object.keys(metodosInicio).length ? enCaminosDe(red.recs, metodosInicio) : null;
   var lado = {}, dist = {}, orden = [], usadas = [];
   inicio.forEach(function (x) { lado[x] = "origen"; dist[x] = 0; orden.push(x); });
   // Por cada paso alcanzado, los recorridos (dueños) por los que se llegó: null es cualquiera. Una arista con dueños
   // solo se sigue si alguno está entre los de su punta; así un método compartido (un ejecutor genérico) no abre los
   // recorridos de los otros endpoints. Un nodo que no es un paso (endpoint, pantalla, tabla) vuelve a cualquiera.
   function correr(haciaAbajo) {
-    var cola = inicio.slice(), vistos = {}, activos = {};
+    var cola = inicio.slice(), vistos = {}, activos = {}, libre = {};
     inicio.forEach(function (x) { vistos[x] = true; activos[x] = null; });
     for (var i = 0; i < cola.length && orden.length < TOPE_DURO && i < TOPE_DURO * 4; i++) {
       var x = cola[i], ax = activos[x];
@@ -232,6 +263,10 @@ export const TRAZABILIDAD_JS = String.raw`function trazabilidad(red, origen, top
         if (haciaAbajo && e.v === "usa") continue;
         if (e.v === "contiene" && (haciaAbajo ? !esInicio[x] : false)) continue;
         var y = haciaAbajo ? e.b : e.a, ay = null;
+        // De un método a otro solo por los caminos reales del origen: no se sube a todos los llamadores de un ejecutor
+        // compartido ni se baja a todo lo que corre para otros. Pasando por un endpoint o una pantalla, vale todo.
+        if (camino && !libre[x] && red.tipo[x] === "metodo" && red.tipo[y] === "metodo" && !camino[y]) continue;
+        var yLibre = !!camino && (libre[x] || red.tipo[x] !== "metodo");
         if (e.du) {
           ay = {};
           var alguno = false;
@@ -240,6 +275,8 @@ export const TRAZABILIDAD_JS = String.raw`function trazabilidad(red, origen, top
         }
         if (red.tipo[y] !== "metodo") ay = null;
         usadas.push(e);
+        if (yLibre && vistos[y] && !libre[y]) { libre[y] = true; cola.push(y); }
+        if (yLibre) libre[y] = true;
         if (!vistos[y]) {
           vistos[y] = true; activos[y] = ay;
           if (lado[y] === undefined) { lado[y] = haciaAbajo ? "abajo" : "arriba"; dist[y] = dist[x] + 1; orden.push(y); }
@@ -486,6 +523,8 @@ export interface RedDeFlujo {
   fallaDe: Record<string, { nombre: string; archivo: string; rol: string | null; desde: Array<{ id: string; nombre: string; ev: string }> }>;
   /** Por archivo (`repo:ruta`): los manejadores que viven en él. */
   fallaPorArchivo: Record<string, string[]>;
+  /** Los recorridos como pilas: el id de cada paso y su nivel, por dueño (endpoint o pantalla). */
+  recs: Array<{ duenio: string; mids: string[]; niv: number[] }>;
   /** Por endpoint: su envoltura, en orden. */
   envuelve: Record<string, EnvolturaEndpoint[]>;
   /** Por el método con el código de una envoltura (`m:repo:archivo#Símbolo`) o su archivo: qué envuelve y a qué endpoints. */
@@ -526,6 +565,8 @@ export interface Trazabilidad {
 }
 
 export const redDeFlujo = new Function(`${RED_FLUJO_JS}; return redDeFlujo;`)() as (d: EntradaRed) => RedDeFlujo;
+/** Ver `enCaminosDe` en `TRAZABILIDAD_JS`. */
+export const enCaminosDe = new Function(`${TRAZABILIDAD_JS}; return enCaminosDe;`)() as (recs: Array<{ mids: string[]; niv?: number[]; pasos?: Paso[] }>, ids: Record<string, boolean>) => Record<string, true> | null;
 export const trazabilidad = new Function(`${TRAZABILIDAD_JS}; return trazabilidad;`)() as (red: RedDeFlujo, origen: string, tope?: number) => Trazabilidad | null;
 
 /** La red de un brain solo, a partir de su grafo y sus fichas. */

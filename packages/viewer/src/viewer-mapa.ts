@@ -1,4 +1,4 @@
-import { DEPENDE_JS, IMPACTO_JS } from "@flowbrain/core";
+import { BAJAR_JS, DEPENDE_JS, IMPACTO_JS, SUBIR_JS } from "@flowbrain/core";
 
 /**
  * "Impacto" (si cambia esta pieza, qué se ve afectado, por niveles y con el porqué) y el enrutador de todo el visor:
@@ -9,6 +9,10 @@ export const MAPA_JS =
   IMPACTO_JS +
   "\n" +
   DEPENDE_JS +
+  "\n" +
+  SUBIR_JS +
+  "\n" +
+  BAJAR_JS +
   String.raw`
 (function () {
   "use strict";
@@ -24,7 +28,7 @@ export const MAPA_JS =
       var lista = simsDeArchivo[a[0]] = [];
       a[1].forEach(function (x) { var y = { id: a[0] + "#" + x[0], n: x[0], t: x[1], a: a[0], l: x[2], i: SIMS.length }; SIMS.push(y); SIM[y.id] = y; lista.push(y.i); });
     });
-    var arista = function (v) { return function (r) { (llamanA[r[0]] = llamanA[r[0]] || []).push({ o: r[1], l: r[2], v: v }); (llamaDe[r[1]] = llamaDe[r[1]] || []).push({ o: r[0], l: r[2], v: v }); }; };
+    var arista = function (v) { return function (r) { (llamanA[r[0]] = llamanA[r[0]] || []).push({ o: r[1], l: r[2], v: v, x: r[3] || null }); (llamaDe[r[1]] = llamaDe[r[1]] || []).push({ o: r[0], l: r[2], v: v, x: r[3] || null }); }; };
     COD.llaman.forEach(arista("llama_a"));
     COD.usan.forEach(arista("usa"));
     COD.atiende.forEach(function (r) { (atiendeDe[r[0]] = atiendeDe[r[0]] || []).push(r[1]); });
@@ -249,17 +253,25 @@ export const MAPA_JS =
       (duenas[SIMS[i].a] || []).forEach(function (f) { puentes.push({ id: f, via: SIMS[i].a === id ? id : SIMS[i].id, verbo: "tiene_codigo", nv: nv + 1 }); });
     };
     origen.forEach(function (i) { alPuente(i, -1); });
-    var frente = origen.slice(), nv = 0;
+    // Por encima de un ejecutor genérico solo se sigue a los llamadores que le pasan la clase por la que se llegó
+    // (subirPorLlamada, la misma regla que quien_llama): un caso de uso no arrastra a todos los endpoints (dec. 259).
+    var clase = function (sid) { var h = sid.indexOf("#"), p = sid.lastIndexOf("."); return p > h && h > 0 ? sid.slice(sid.indexOf(":") + 1, p) : null; };
+    var frente = origen.map(function (i) { return { i: i, r: null }; }), nv = 0, expandido = {};
+    origen.forEach(function (i) { expandido[i + "|"] = true; });
     while (frente.length) {
       var sig = [];
-      frente.forEach(function (i) {
+      frente.forEach(function (f) {
+        var i = f.i;
         (llamanA[i] || []).forEach(function (r) {
-          var o = SIMS[r.o];
-          if (visto[o.id]) return;
-          visto[o.id] = true;
-          poner(nv, { id: o.id, via: SIMS[i].id, verbo: r.v });
-          sig.push(r.o);
-          alPuente(r.o, nv);
+          var s = subirPorLlamada(f.r, r.x || {}, clase(SIMS[i].id));
+          if (!s.sigue) return;
+          var o = SIMS[r.o], e = r.o + "|" + (s.r ? s.r.por + "=" + s.r.clase : "");
+          if (!visto[o.id]) {
+            visto[o.id] = true;
+            poner(nv, { id: o.id, via: SIMS[i].id, verbo: r.v });
+            alPuente(r.o, nv);
+          }
+          if (!expandido[e]) { expandido[e] = true; sig.push({ i: r.o, r: s.r }); }
         });
       });
       frente = sig; nv++;
@@ -275,18 +287,21 @@ export const MAPA_JS =
   /** De qué depende un símbolo o un archivo: lo que llama y lo que usa, por niveles (hasta 8, como en el grafo). */
   function dependeDeCodigo(id) {
     var origen = SIM[id] ? [SIM[id].i] : simsDeArchivo[id] || [];
-    var visto = {}, niveles = [], frente = origen.slice();
+    // Desde un ejecutor genérico solo se baja a lo que le pasó quien lo llamó (bajarPorLlamada, dec. 259).
+    var clase = function (sid) { var h = sid.indexOf("#"), p = sid.lastIndexOf("."); return p > h && h > 0 ? sid.slice(sid.indexOf(":") + 1, p) : null; };
+    var visto = {}, niveles = [], frente = origen.map(function (i) { return { i: i, g: null }; }), expandido = {};
     visto[id] = true;
-    origen.forEach(function (i) { visto[SIMS[i].id] = true; });
+    origen.forEach(function (i) { visto[SIMS[i].id] = true; expandido[i + "|"] = true; });
     while (frente.length && niveles.length < 8) {
       var nivel = [], sig = [];
-      frente.forEach(function (i) {
+      frente.forEach(function (f) {
+        var i = f.i;
         (llamaDe[i] || []).forEach(function (r) {
-          var o = SIMS[r.o];
-          if (visto[o.id]) return;
-          visto[o.id] = true;
-          nivel.push({ id: o.id, via: SIMS[i].id, verbo: r.v });
-          sig.push(r.o);
+          var b = bajarPorLlamada(f.g, r.x || {}, clase(SIMS[r.o].id));
+          if (!b.sigue) return;
+          var o = SIMS[r.o], e = r.o + "|" + (b.ligas ? JSON.stringify(b.ligas) : "");
+          if (!visto[o.id]) { visto[o.id] = true; nivel.push({ id: o.id, via: SIMS[i].id, verbo: r.v }); }
+          if (!expandido[e]) { expandido[e] = true; sig.push({ i: r.o, g: b.ligas }); }
         });
       });
       if (!nivel.length) break;

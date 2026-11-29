@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
-import { AVISO_DESPACHO, cargarContexto, cobertura, compileDir, fidelidad, recorrido, type Contexto } from "@flowbrain/core";
+import { AVISO_DESPACHO, cargarContexto, cobertura, compileDir, fidelidad, quienLlama, recorrido, type Contexto } from "@flowbrain/core";
 import { escribirIndex, indexar } from "../src/index.js";
 
 /**
@@ -51,6 +51,13 @@ describe("TS: ejecutor genérico por sitio de llamada (fixtures/despacho/ts-ejec
     const ps = pasos(ctx, "POST /pedidos");
     expect(ps.map((p) => p.trim().split(" ")[0])).toEqual(["crearPedido", "PedidosServicio.crear", "ejecutar", "CrearPedido.execute"]);
     expect(tablas(ps)).toEqual(["tabla-pedido"]);
+  });
+
+  it("subiendo por el ejecutor (quien_llama): solo los llamadores que le pasan ese caso (dec. 259)", () => {
+    const q = quienLlama(ctx, { simbolo: "CrearPedido.execute", profundidad: 6 }) as unknown as { endpoints: string[]; llamadas: Array<{ quien: string }> };
+    // `POST /casos/{tipo}` despacha por una variable sin resolver (`?`): puede ser CrearPedido, así que se sigue.
+    expect(q.endpoints).toEqual(["svc-api:POST:/casos/{tipo}", "svc-api:POST:/pedidos"]);
+    expect(q.llamadas.some((l) => /cerrar|auditar/i.test(l.quien))).toBe(false);
   });
 
   it("posicional (`correr(this._cerrar, x)`): solo CerrarSesion", () => {
@@ -119,6 +126,7 @@ describe("PHP: el ejecutor recibe la interfaz por parámetro (fixtures/despacho/
     const cerrar = pasos(ctx, "DELETE /sesiones/{id}");
     expect(cerrar.some((p) => p.includes("CrearPedido.ejecutar"))).toBe(false);
     expect(tablas(cerrar)).toEqual(["tabla-sesiones"]);
+    expect((quienLlama(ctx, { simbolo: "CrearPedido.ejecutar", profundidad: 6 }) as unknown as { endpoints: string[] }).endpoints).toEqual(["svc-api:POST:/pedidos"]);
   });
 });
 
@@ -139,6 +147,8 @@ for (const x of POR_EXTRACTOR) {
         expect(ps.some((p) => p.trim().startsWith(impl))).toBe(true);
         expect(ps.some((p) => p.trim().startsWith(otra))).toBe(false);
         expect(tablas(ps)).toEqual([tabla]);
+        // Subiendo por el ejecutor, solo el endpoint que le pasa esa implementación (dec. 259).
+        expect((quienLlama(ctx, { simbolo: impl, profundidad: 6 }) as unknown as { endpoints: string[] }).endpoints.map((e) => e.replace(/^svc-api:/, "").replace(":", " "))).toEqual([ep]);
       }
     });
   });

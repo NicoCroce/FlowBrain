@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ConsultaError, crearContexto, recorridosDeTraza, redDeFlujo, redDelGrafo, trazabilidad, trazabilidadDe, vistaDeTraza, type EntradaRed, type Graph, type GraphNode, type Paso } from "../src/index.js";
+import { ConsultaError, crearContexto, enCaminosDe, recorridosDeTraza, redDeFlujo, redDelGrafo, trazabilidad, trazabilidadDe, vistaDeTraza, type EntradaRed, type Graph, type GraphNode, type Paso } from "../src/index.js";
 
 const paso = (simbolo: string, evidencia: string, nivel: number, toca: Paso["toca"] = [], extra: Partial<Paso> = {}): Paso => ({ simbolo, evidencia, capa: "logica", nivel, desde: null, toca, ...extra });
 
@@ -297,5 +297,65 @@ describe("trazabilidad de un nodo", () => {
     const sin = vistaDeTraza(t, []);
     expect(sin.oculto[m("exec.ts", "exec")]).toBeUndefined();
     expect(sin.aristas.some((a) => a.por)).toBe(false);
+  });
+});
+
+describe("ejecutor compartido: la trazabilidad sigue las pilas de los recorridos (dec. 259)", () => {
+  // generateManual: el controlador corre GenerateDailyReport por executeUseCase, que a su vez corre GetExpiringLicenses
+  // y GetStatisticalSummary por el mismo executeUseCase; GetStatisticalSummary corre CountPending. Una sola caja
+  // `executeUseCase` con tres llamadores.
+  const ex = "repo:src/ExecuteUseCase.ts#L1";
+  const red = () =>
+    redDeFlujo({
+      nodos: [
+        { id: "svc:POST:/generar", tipo: "endpoint" },
+        { id: "tabla-licencias", tipo: "tabla" },
+        { id: "tabla-pendientes", tipo: "tabla" },
+        { id: "repo:src/Licencias.repo.ts", tipo: "archivo" },
+      ],
+      aristas: [],
+      fichas: [
+        {
+          id: "feat-reporte",
+          recorridos: [
+            {
+              endpoint: "svc:POST:/generar",
+              pasos: [
+                paso("Controller.generar", "repo:src/Controller.ts#L1", 0),
+                paso("executeUseCase", ex, 1),
+                paso("GenerateDailyReport.execute", "repo:src/Generate.ts#L1", 2),
+                paso("executeUseCase", ex, 3),
+                paso("GetExpiringLicenses.execute", "repo:src/Expiring.ts#L1", 4),
+                paso("LicenciasRepo.vencen", "repo:src/Licencias.repo.ts#L1", 5, [{ verbo: "lee_de", hasta: "tabla-licencias", endpoint: null }]),
+                paso("executeUseCase", ex, 3, [], { repite: "antes" }),
+                paso("GetStatisticalSummary.execute", "repo:src/Summary.ts#L1", 4),
+                paso("executeUseCase", ex, 5, [], { repite: "antes" }),
+                paso("CountPending.execute", "repo:src/Count.ts#L1", 6, [{ verbo: "lee_de", hasta: "tabla-pendientes", endpoint: null }]),
+              ],
+            },
+          ],
+        },
+      ] as unknown as NonNullable<EntradaRed["fichas"]>,
+    });
+  const metodos = (t: ReturnType<typeof trazabilidad>) => t!.nodos.filter((n) => n.tipo === "metodo").map((n) => n.nombre).sort();
+
+  it("desde el repositorio sube solo por GetExpiringLicenses y GenerateDailyReport, no por los otros llamadores del ejecutor", () => {
+    const t = trazabilidad(red(), "repo:src/Licencias.repo.ts")!;
+    expect(metodos(t)).toEqual(["Controller.generar", "GenerateDailyReport.execute", "GetExpiringLicenses.execute", "LicenciasRepo.vencen", "executeUseCase"]);
+    expect(ids(t)).toContain("svc:POST:/generar");
+    expect(ids(t)).not.toContain("tabla-pendientes");
+  });
+
+  it("desde el endpoint, todo lo que corre (ahí no hay nada que restringir)", () => {
+    const t = trazabilidad(red(), "svc:POST:/generar")!;
+    expect(metodos(t)).toContain("CountPending.execute");
+    expect(ids(t)).toEqual(expect.arrayContaining(["tabla-licencias", "tabla-pendientes"]));
+  });
+
+  it("enCaminosDe: la pila de cada aparición y lo que cuelga de ella", () => {
+    const r = red();
+    const c = enCaminosDe(r.recs, { "m:repo:src/Summary.ts#GetStatisticalSummary.execute": true })!;
+    expect(Object.keys(c).sort()).toEqual(["m:repo:src/Controller.ts#Controller.generar", "m:repo:src/Count.ts#CountPending.execute", "m:repo:src/ExecuteUseCase.ts#executeUseCase", "m:repo:src/Generate.ts#GenerateDailyReport.execute", "m:repo:src/Summary.ts#GetStatisticalSummary.execute"]);
+    expect(enCaminosDe(r.recs, { "m:otro#x": true })).toBeNull();
   });
 });
