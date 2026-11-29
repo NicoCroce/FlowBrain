@@ -268,12 +268,43 @@ export const TRAZA_VISTAS_JS = String.raw`
     marcarDiagrama();
   }
   /** Marca en el diagrama la pieza de la ficha y sus aristas. */
+  /**
+   * La trazabilidad completa de una pieza dentro del diagrama: todo lo que llega a ella (hasta la funcionalidad, el
+   * endpoint o la pantalla) y todo lo que sale de ella (hasta las tablas). Devuelve las piezas y las flechas de esos
+   * caminos (clave desde + NUL + hasta).
+   */
+  function caminoDiagrama(id, aristas) {
+    var sale = {}, entra = {}, nodos = {}, flechas = {};
+    aristas.forEach(function (a) { (sale[a.desde] = sale[a.desde] || []).push(a); (entra[a.hasta] = entra[a.hasta] || []).push(a); });
+    nodos[id] = true;
+    var correr = function (abajo) {
+      var cola = [id], visto = {};
+      visto[id] = true;
+      for (var i = 0; i < cola.length; i++) {
+        ((abajo ? sale : entra)[cola[i]] || []).forEach(function (a) {
+          var y = abajo ? a.hasta : a.desde;
+          flechas[a.desde + "\u0000" + a.hasta] = true;
+          nodos[y] = true;
+          if (!visto[y]) { visto[y] = true; cola.push(y); }
+        });
+      }
+    };
+    correr(true); correr(false);
+    return { nodos: nodos, flechas: flechas };
+  }
+  /**
+   * Marca en el diagrama la pieza elegida (o la que está bajo el cursor) con toda su trazabilidad: sus flechas, en
+   * blanco, y sus piezas, a pleno; el resto baja de opacidad. Al pasar sobre una pieza manda ella; al salir, la elegida.
+   */
   function marcarDiagrama(hov) {
     if (!DG || !DG.cajasN || !TZ) return;
-    var f = hov || TZ.ficha;
-    Object.keys(DG.cajasN).forEach(function (id) { DG.cajasN[id].classList.toggle("elegida", id === TZ.ficha); });
-    (DG.aristas || []).forEach(function (x) { x.el.classList.toggle("foco", !!f && (x.a.desde === f || x.a.hasta === f)); });
-    DG.svg.classList.toggle("tz-hov", !!hov);
+    var f = hov || TZ.ficha, c = f && DG.cajasN[f] ? caminoDiagrama(f, (DG.aristas || []).map(function (x) { return x.a; })) : null;
+    Object.keys(DG.cajasN).forEach(function (id) {
+      DG.cajasN[id].classList.toggle("elegida", id === TZ.ficha);
+      DG.cajasN[id].classList.toggle("apagada", !!c && !c.nodos[id]);
+    });
+    (DG.aristas || []).forEach(function (x) { x.el.classList.toggle("foco", !!c && !!c.flechas[x.a.desde + "\u0000" + x.a.hasta]); });
+    DG.svg.classList.toggle("tz-hov", !!c);
   }
   function verDiagrama(on) {
     var host = hostDiagrama();
@@ -695,7 +726,7 @@ export const TRAZA_CSS =
   "@keyframes tz-corre{to{stroke-dashoffset:-24}}@media (prefers-reduced-motion:reduce){.tz-dg-flujo,.tz-dg-salto{animation:none}}" +
   ".tz-dg-rot text{font:600 11px var(--sans);fill:#F5D08A}" +
   ".tz-dg-flujo.tz-dg-via{stroke-dasharray:2 5}.tz-dg-guia i.tz-l-via{border-top:2px dotted #7D8699}.tz-dg-chip{font:700 10px var(--sans);fill:#9AA4B8}" +
-  ".tz-hov .tz-dg-flujo:not(.foco),.tz-hov .tz-dg-salto:not(.foco){opacity:.12}" +
+  ".tz-hov .tz-dg-flujo:not(.foco),.tz-hov .tz-dg-salto:not(.foco){opacity:.12}.tz-dg-n.apagada{opacity:.3}.tz-dg-n{transition:opacity .15s}" +
   ".tz-ficha{display:flex;flex-direction:column;gap:8px;border-width:1px;border-style:solid}.tz-ficha-cab{display:flex;align-items:center;gap:8px}" +
   ".tz-fi-tipo{font:700 10.5px var(--sans);letter-spacing:.08em;text-transform:uppercase}.tz-cerrar{margin-left:auto;border:0;background:transparent;color:var(--suave);font-size:18px;cursor:pointer;line-height:1}" +
   ".tz-fi-nom{margin:0;font:600 15px var(--sans);color:#FFFFFF;word-break:break-word}" +

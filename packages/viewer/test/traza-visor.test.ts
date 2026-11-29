@@ -19,6 +19,7 @@ type Vistas = {
   cerebrosEnOrden: (r: unknown) => number[];
   vistaDiagrama: (r: unknown, verTodo?: boolean) => { nodos: Array<{ id: string; _niv?: number }>; aristas: Array<{ desde: string; hasta: string; por?: string[] }>; chips: Record<string, string[]>; nTransv: number };
   r: unknown;
+  caminoDiagrama: (id: string, aristas: Array<{ desde: string; hasta: string }>) => { nodos: Record<string, boolean>; flechas: Record<string, boolean> };
 };
 
 /** Las funciones de las vistas con el alcance que les da el mapa 3D, armado a mano (en español). */
@@ -40,7 +41,7 @@ function vistas(D: any, multi: boolean, origen: string, by: Record<string, unkno
     "var L = function (en, es) { return es; }, num = String, pl = function (n, a, b) { return n === 1 ? a : b; };" +
     "var esc = function (s) { return String(s).replace(/[&<>\"']/g, ''); }, colorC = function () { return '#8FA6FF'; }, huecoTxt = String;" +
     "var en3 = function () { return null; }, ui = function () {}, $ = function () { return null; }, canvas = null;" +
-    VISTA_TRAZA_JS + "\n" + TRAZA_VISTAS_JS + "; return { acomodarDiagrama: acomodarDiagrama, fichaDe: fichaDe, cerebrosEnOrden: cerebrosEnOrden, vistaDiagrama: vistaDiagrama, r: TZ.r };");
+    VISTA_TRAZA_JS + "\n" + TRAZA_VISTAS_JS + "; return { acomodarDiagrama: acomodarDiagrama, fichaDe: fichaDe, cerebrosEnOrden: cerebrosEnOrden, vistaDiagrama: vistaDiagrama, r: TZ.r, caminoDiagrama: caminoDiagrama };");
   return f(ctx, () => [], {}) as Vistas;
 }
 
@@ -147,6 +148,15 @@ describe("trazabilidad: Diagrama (2D) y ficha del nodo", () => {
     expect(nivT["exec"]).toBe(2);
     expect(nivT["CasoA.execute"]).toBe(3);
     expect(Math.max(...Object.values(nivT) as number[])).toBeLessThan(8);
+  });
+
+  it("la trazabilidad de una pieza en el diagrama: todo lo que llega a ella y todo lo que sale, nada de los hermanos", () => {
+    const v = vistas({ cerebros: [], dependencias: [], nodes: [{ id: "e", t: "endpoint", n: "e" }], edges: [] }, false, "e");
+    const ar = [["feat", "e"], ["e", "ctrl"], ["ctrl", "svc"], ["svc", "casoA"], ["svc", "casoB"], ["casoA", "repoA"], ["casoB", "repoB"], ["repoA", "t1"], ["repoB", "t2"], ["casoB", "repoA"]].map(([desde, hasta]) => ({ desde: desde!, hasta: hasta! }));
+    const c = v.caminoDiagrama("casoA", ar);
+    expect(Object.keys(c.nodos).sort()).toEqual(["casoA", "ctrl", "e", "feat", "repoA", "svc", "t1"]);
+    // La flecha del hermano al mismo repositorio no es de este camino.
+    expect(Object.keys(c.flechas).map((k) => k.replace("\u0000", ">")).sort()).toEqual(["casoA>repoA", "ctrl>svc", "e>ctrl", "feat>e", "repoA>t1", "svc>casoA"]);
   });
 
   it("la ficha muestra solo lo que el grafo tiene y dice lo que falta", () => {
