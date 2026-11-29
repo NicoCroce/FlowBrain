@@ -74,7 +74,7 @@ const comunes = {
     .positive()
     .nullable()
     .optional()
-    .describe(`token budget for the response (default ${BUDGET_POR_DEFECTO}; null = no limit)`),
+    .describe("optional token budget for the response: without it the response is complete (lists are only trimmed if you ask for a budget)"),
 };
 
 type Texto = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
@@ -197,7 +197,7 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
         nodo: z.string().min(1),
         verbos: z.array(z.enum(VERBOS)).optional(),
         direccion: z.enum(["out", "in", "both"]).optional(),
-        profundidad: z.number().int().min(1).max(PROFUNDIDAD_MAX).optional(),
+        profundidad: z.number().int().min(1).optional(),
         ...comunes,
         ...deCerebro,
       },
@@ -243,7 +243,7 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
         "Full end-to-end traceability of any node (feature, screen, component, file, endpoint, service, table, queue): the chain that passes through it in both directions, following only flow relations. Upwards, who reaches it (feature → screen → hook → method); downwards, where it goes (endpoint → method that serves it → methods it calls → table, queue or external). No lateral neighbors. A method shared by several flows (a generic executor, an adapter) only continues along the flows that pass through the path being followed, not those of other endpoints. Every step with repo:path#Ln; an access to a table (`lee_de`/`escribe_en`) carries `columnas` with the columns it reads or writes, when they were detected (none means not detected, not none touched); Pieces many others in the chain call are marked `transversal`: `shared_executor` (a generic executor, mediator or bus that reaches data; `atajos` joins each caller to what that executor ran for it, so read the main path through them) or `utility` (a formatter or logger that reaches no data, not classified otherwise: skip it when explaining the flow). Calls made only when something fails (inside a catch/except/rescue, a `.catch(cb)`, an `if err != nil`) are not part of the chain: `siFalla` lists them apart (`en`: the piece of the chain, `llama`: what it calls if it fails, `ev`: the line), and `usadoSiFalla`, when the node is an error handler, who calls it on failure. A piece called mostly that way carries `rol: \"manejo_errores\"`. What runs before or around each endpoint's handler (middleware, guards, interceptors, validation pipes, filters) is not part of the chain either: `envueltoPor` lists it apart, grouping endpoints with the same wrapping (`endpoints`, `cadena` in execution order: global → group → class → route, each piece as `name (rol, alcance) @ where it is registered · code Symbol`, rol being guarda, validacion, log, manejo_errores, cors, parseo, limite, seguridad, cache, transaccion or middleware); when the node is a middleware (its name or symbol also works), `envuelveA` lists the endpoints it wraps. Methods carry `nivel`, their call depth. `huecos` lists known gaps (endpoint without a serving method, truncated walk, unresolved call) and `truncado` what was left out by the cap.",
       inputSchema: {
         nodo: z.string().min(1).describe("node id, name or alias"),
-        tope: z.number().int().min(1).max(2000).optional().describe("max nodes in the chain (default 150); the closest ones are kept"),
+        tope: z.number().int().min(1).optional().describe("optional max nodes in the chain (by default the whole chain); the closest ones are kept"),
         ...deCerebro,
       },
     },
@@ -287,7 +287,7 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
         "Who calls a method, function or class, upwards level by level, with the line of each call (also through events and queues, with `via`; `siFalla` when the call happens only on the caller's error path, e.g. who uses an error adapter; above a generic executor it only follows the callers that pass that implementation); for a middleware or guard nobody calls in code, `envuelve` lists the endpoints it wraps (with its `rol` and where it is registered); which endpoints and features are reached and who calls those endpoints over HTTP from other repos (`porHttp`). `avisos` lists unresolved calls with the same name. Use it before changing a signature or a behavior.",
       inputSchema: {
         simbolo: z.string().min(1).describe("Class.method, function, Class or path#Symbol"),
-        profundidad: z.number().int().min(1).max(6).optional().describe("levels upwards (default 3)"),
+        profundidad: z.number().int().min(1).optional().describe("optional levels upwards (by default all of them, to the top)"),
         ...presupuesto,
         ...deCerebro,
       },
@@ -329,7 +329,7 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
         diff: z.string().min(1).optional().describe("unified diff, as git diff prints it"),
         archivos: z.array(z.string().min(1)).optional().describe("touched files (path or repo:path), if there is no diff"),
         repo: z.string().min(1).optional().describe("id of the repo the paths belong to"),
-        profundidad: z.number().int().min(1).max(6).optional().describe("levels of callers upwards (default 4)"),
+        profundidad: z.number().int().min(1).optional().describe("optional levels of callers upwards (by default all of them)"),
         ...presupuesto,
         ...deCerebro,
       },

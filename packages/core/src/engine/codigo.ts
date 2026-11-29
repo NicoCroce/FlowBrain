@@ -267,7 +267,8 @@ const dueñas = (ix: IndiceCodigo, archivo: string) => [...ix.fichas.values()].f
 
 /** Recorta listas desde el final, en el orden dado, hasta entrar en el presupuesto. Informa cuántos ítems quitó. */
 export function ajustarLista<T extends Record<string, unknown>>(r: T, campos: (keyof T & string) | Array<keyof T & string>, budget: number | null | undefined): T & { truncado?: true; omitidos?: number } {
-  const b = budget === undefined ? 2000 : budget;
+  // Sin presupuesto, la respuesta va entera: el agente ve todo lo que se entiende del proyecto (dec. 260).
+  const b = budget === undefined ? null : budget;
   if (b === null || tokens(r) <= b) return r;
   const copia: Record<string, unknown> = { ...r };
   let omitidos = 0;
@@ -332,7 +333,7 @@ function envuelveA(ix: IndiceCodigo, claves: string[], nombre?: string) {
   const ver = (w: { nombre: string; rol: string; evidencia: string; endpoints: string[] }) => {
     if (out.some((x) => x.envoltura === w.nombre && x.ev === w.evidencia)) return;
     const eps = [...w.endpoints].sort(cmp);
-    out.push({ envoltura: w.nombre, rol: w.rol, ev: w.evidencia, total: eps.length, endpoints: eps.slice(0, 30) });
+    out.push({ envoltura: w.nombre, rol: w.rol, ev: w.evidencia, total: eps.length, endpoints: eps });
   };
   for (const k of claves) for (const w of ix.envuelvePor.get(k) ?? []) ver(w);
   if (nombre && !out.length) {
@@ -385,7 +386,7 @@ function sinResolverEnPasos(ix: IndiceCodigo, pasos: Array<{ simbolo: string; ev
     vistos.add(k);
     for (const s of ix.estructura.get(archivo)?.sinResolver ?? []) if (s.desde === p.simbolo) out.push(`unresolved call in ${p.simbolo}: ${s.llamada} (${archivo}#L${s.linea})${s.motivo ? `: ${s.motivo}` : "; the flow may continue there"}`);
   }
-  return out.length > 8 ? [...out.slice(0, 8), `and ${out.length - 8} more unresolved calls`] : out;
+  return out;
 }
 
 /** Llamadas sin resolver en todo el código indexado cuyo método se llama igual que el buscado: posibles llamadores que no se ven. */
@@ -400,7 +401,7 @@ function sinResolverConNombre(ix: IndiceCodigo, claves: string[]): string[] {
     }
   }
   out.sort(cmp);
-  return out.length > 8 ? [...out.slice(0, 8), `and ${out.length - 8} more possible unresolved callers`] : out;
+  return out;
 }
 
 // ------------------------------------------------------------------ funcionalidad
@@ -674,7 +675,7 @@ export function recorrido(ctx: Contexto, p: RecorridoParams) {
   const eps = resolverEndpoints(ctx, p.desde);
   let recorridos: Array<{ inicio: string; atiende: string | null; envueltoPor?: string[]; envuelveA?: ReturnType<typeof envuelveA>; pasos: ReturnType<typeof paso>[]; truncado?: true }>;
   if (eps.length) {
-    recorridos = eps.slice(0, 3).map((ep) => {
+    recorridos = eps.map((ep) => {
       const h = ix.recorredor.atiende(ep);
       const r = ix.recorredor.desdeEndpoint(ep);
       // La envoltura (middleware, guardas, validación) corre antes del handler: va aparte de los pasos.
@@ -687,7 +688,7 @@ export function recorrido(ctx: Contexto, p: RecorridoParams) {
       const s = sugerencias(ix, p.desde);
       throw new ConsultaError("nodo_inexistente", `neither an endpoint nor a symbol: ${p.desde}${s.length ? ` (${s.join(", ")}?)` : ""}`);
     }
-    recorridos = claves.slice(0, 3).map((k) => {
+    recorridos = claves.map((k) => {
       const { archivo, simbolo } = partes(k);
       const r = ix.recorredor.desdeSimbolo(archivo, simbolo);
       const ea = envuelveA(ix, [k]);
@@ -696,8 +697,7 @@ export function recorrido(ctx: Contexto, p: RecorridoParams) {
   }
   const avisos = [
     ...(recorridos.some((r) => !r.atiende) ? ["the method serving some endpoint was not found (another unsupported language or framework?)"] : []),
-    ...(recorridos.some((r) => r.truncado) ? [`flow cut by depth (${LIMITES_AGENTE.nivel}) or number of steps (${LIMITES_AGENTE.pasos})`] : []),
-    ...((eps.length || 0) > 3 ? [`${eps.length} endpoints match; showing 3`] : []),
+    ...(recorridos.some((r) => r.truncado) ? ["flow cut: the walk did not finish"] : []),
     ...sinResolverEnPasos(ix, recorridos.flatMap((r) => r.pasos)),
     ...avisosIndice(ix),
   ];
@@ -765,7 +765,7 @@ function recorridoPantalla(ctx: Contexto, ix: IndiceCodigo, n: GraphNode) {
     ...(a.componentes.length === 0 ? ["the screen component was not found"] : []),
     ...(envolturas.length ? [`the flow includes what its layouts and guards do (${envolturas.map((c) => partes(c).simbolo).join(", ")}): their calls belong to the screen`] : []),
     ...(a.pendiente ? [`unresolved route: ${a.pendiente}`] : []),
-    ...(truncado ? [`flow cut by depth (${LIMITES_AGENTE.nivel}) or number of steps (${LIMITES_AGENTE.pasos})`] : []),
+    ...(truncado ? ["flow cut: the walk did not finish"] : []),
     ...sinResolverEnPasos(ix, pasos),
   ];
   return { componente: componente ? cita(ix, componente) : null, pasos, truncado, avisos };
@@ -836,8 +836,9 @@ export interface QuienLlamaParams {
 
 export function quienLlama(ctx: Contexto, p: QuienLlamaParams) {
   const ix = indice(ctx);
-  const prof = p.profundidad ?? 3;
-  if (!Number.isInteger(prof) || prof < 1 || prof > 6) throw new ConsultaError("parametro_invalido", "profundidad must be between 1 and 6");
+  // Sin profundidad, hasta el final: todos los que llegan a él, por más arriba que estén (dec. 260).
+  const prof = p.profundidad ?? Infinity;
+  if (prof !== Infinity && (!Number.isInteger(prof) || prof < 1)) throw new ConsultaError("parametro_invalido", "profundidad must be a positive integer");
   const inicio = resolverSimbolo(ix, p.simbolo);
   if (!inicio.length) {
     const s = sugerencias(ix, p.simbolo);
@@ -1105,8 +1106,8 @@ export function archivosDeDiff(diff: string): Array<{ ruta: string; rangos: Arra
  */
 export function riesgo(ctx: Contexto, p: RiesgoParams) {
   const ix = indice(ctx);
-  const prof = p.profundidad ?? 4;
-  if (!Number.isInteger(prof) || prof < 1 || prof > 6) throw new ConsultaError("parametro_invalido", "profundidad must be between 1 and 6");
+  const prof = p.profundidad ?? Infinity;
+  if (prof !== Infinity && (!Number.isInteger(prof) || prof < 1)) throw new ConsultaError("parametro_invalido", "profundidad must be a positive integer");
   const entradas = [...(p.diff ? archivosDeDiff(p.diff) : []), ...(p.archivos ?? []).map((ruta) => ({ ruta, rangos: [] as Array<[number, number]> }))];
   if (!entradas.length) throw new ConsultaError("parametro_invalido", "riesgo needs a diff or a list of files");
   if (p.repo !== undefined && ctx.nodo.get(p.repo)?.tipo !== "repo") throw new ConsultaError("nodo_inexistente", `no such repo: ${p.repo}`);
@@ -1703,7 +1704,7 @@ export function paridadEntre(viejo: LadoParidad, nuevo: LadoParidad, budget_toke
     ],
   };
   // Recorte por presupuesto: primero lo nuevo, después las diferencias, al final lo que falta (lo que más importa).
-  const b = p.budget_tokens === undefined ? 2000 : p.budget_tokens;
+  const b = p.budget_tokens === undefined ? null : p.budget_tokens;
   let omitidos = 0;
   const listas: unknown[][] = [pantallas.soloEnNuevo, endpoints.soloEnNuevo, pantallas.difierenEnTablas, endpoints.difierenEnTablas, res.tablasSinMigrar, pantallas.faltan, endpoints.faltan];
   for (const l of listas) while (b !== null && l.length && tokens({ ...res, truncado: true, omitidos: omitidos + 1 }) > b) { l.pop(); omitidos++; }

@@ -114,14 +114,14 @@ export function crearMulti(carpeta: string, opciones: { cwd?: string; sincroniza
       }
       out["usadoEnOtrosCerebros"] = [...por.entries()].sort(([a], [b]) => cmp(a, b)).map(([cerebro, b]) => ({
         cerebro,
-        componentes: [...b.componentes].sort(cmp).slice(0, 20),
-        funcionalidades: [...b.funcionalidades.entries()].sort(([a], [b2]) => cmp(a, b2)).slice(0, 30).map(([id, n]) => ({ id, nombre: n })),
-        pantallas: { total: b.pantallas.size, primeras: [...b.pantallas].sort(cmp).slice(0, 15) },
+        componentes: [...b.componentes].sort(cmp),
+        funcionalidades: [...b.funcionalidades.entries()].sort(([a], [b2]) => cmp(a, b2)).map(([id, n]) => ({ id, nombre: n })),
+        pantallas: { total: b.pantallas.size, lista: [...b.pantallas].sort(cmp) },
         ...(b.servicios.size ? { servicios: [...b.servicios].sort(cmp) } : {}),
       }));
     }
     const dependen = u.dependencias.filter((x) => x.hacia.cerebro === nombre && ids(x.hacia.nodo));
-    if (dependen.length) out["dependenDesdeOtrosCerebros"] = dependen.slice(0, 20).map((x) => ({ cerebro: x.desde.cerebro, desde: x.desde.svc, paquete: x.hacia.paquete, ev: x.desde.evidencia }));
+    if (dependen.length) out["dependenDesdeOtrosCerebros"] = dependen.map((x) => ({ cerebro: x.desde.cerebro, desde: x.desde.svc, paquete: x.hacia.paquete, ev: x.desde.evidencia }));
     const salen = u.componentes.filter((x) => x.desde.cerebro === nombre && x.desde.pantallas.some(ids));
     if (salen.length) {
       const por = new Map<string, { cerebro: string; componente: string; ev: string; pantallas: Set<string> }>();
@@ -131,7 +131,7 @@ export function crearMulti(carpeta: string, opciones: { cwd?: string; sincroniza
         for (const p of x.desde.pantallas) if (ids(p)) v.pantallas.add(p);
       }
       const lista = [...por.values()].sort((a, b) => cmp(a.cerebro + a.componente, b.cerebro + b.componente));
-      out["usaDeOtrosCerebros"] = { total: lista.length, componentes: lista.slice(0, 40).map((v) => ({ cerebro: v.cerebro, componente: v.componente, ev: v.ev, pantallas: [...v.pantallas].sort(cmp).slice(0, 3) })) };
+      out["usaDeOtrosCerebros"] = { total: lista.length, componentes: lista.map((v) => ({ cerebro: v.cerebro, componente: v.componente, ev: v.ev, pantallas: [...v.pantallas].sort(cmp) })) };
     }
     return out;
   };
@@ -177,12 +177,12 @@ export function crearMulti(carpeta: string, opciones: { cwd?: string; sincroniza
             salto,
             cerebro: x.cerebro,
             ...(f.via ? { porQue: `calls endpoints of ${f.cerebro} reached from ${f.via}` } : {}),
-            funcionalidades: x.funcionalidades.slice(0, 30),
+            funcionalidades: x.funcionalidades,
             ...(x.funcionalidades.length > 30 ? { masFuncionalidades: x.funcionalidades.length - 30 } : {}),
-            pantallas: { total: x.pantallas.length, primeras: x.pantallas.slice(0, 10).map((p) => ({ id: p.id, endpoints: p.endpoints.slice(0, 2), ...(p.endpoints.length > 2 ? { masEndpoints: p.endpoints.length - 2 } : {}), ev: p.ev })) },
-            ...(x.servicios.length ? { servicios: { total: x.servicios.length, primeros: x.servicios.slice(0, 3) } } : {}),
+            pantallas: { total: x.pantallas.length, lista: x.pantallas.map((p) => ({ id: p.id, endpoints: p.endpoints, ev: p.ev })) },
+            ...(x.servicios.length ? { servicios: { total: x.servicios.length, lista: x.servicios } } : {}),
             ...(alcance.endpoints.size || alcance.funcionalidades.size
-              ? { alcanceDeLosServicios: { endpoints: [...alcance.endpoints].sort(cmp).slice(0, 20), funcionalidades: [...alcance.funcionalidades].sort(cmp).slice(0, 20), pantallas: [...alcance.pantallas].sort(cmp).slice(0, 10) } }
+              ? { alcanceDeLosServicios: { endpoints: [...alcance.endpoints].sort(cmp), funcionalidades: [...alcance.funcionalidades].sort(cmp), pantallas: [...alcance.pantallas].sort(cmp) } }
               : {}),
           });
         }
@@ -292,10 +292,10 @@ export function crearMulti(carpeta: string, opciones: { cwd?: string; sincroniza
               for (const p of x.desde.pantallas) if (texto.includes(JSON.stringify(p))) v.pantallas.add(p);
             }
             const lista = [...porEndpoint.values()].sort((a, b) => cmp(a.cerebro + a.endpoint, b.cerebro + b.endpoint));
-            extra["llamaAOtrosCerebros"] = { total: lista.length, llamadas: lista.slice(0, 30).map((v) => ({ cerebro: v.cerebro, endpoint: v.endpoint, ev: v.ev, pantallas: [...v.pantallas].sort(cmp).slice(0, 3) })) };
+            extra["llamaAOtrosCerebros"] = { total: lista.length, llamadas: lista.map((v) => ({ cerebro: v.cerebro, endpoint: v.endpoint, ev: v.ev, pantallas: [...v.pantallas].sort(cmp) })) };
           }
           if (entrantes.length) {
-            extra["llamadoDesdeOtrosCerebros"] = { total: entrantes.length, llamadas: entrantes.slice(0, 10).map((x) => ({ endpoint: x.hacia.endpoint, cerebro: x.desde.cerebro, desde: x.desde.svc, ev: x.desde.evidencia, ...(x.desde.pantallas.length ? { pantallas: x.desde.pantallas.slice(0, 3) } : {}) })) };
+            extra["llamadoDesdeOtrosCerebros"] = { total: entrantes.length, llamadas: entrantes.map((x) => ({ endpoint: x.hacia.endpoint, cerebro: x.desde.cerebro, desde: x.desde.svc, ev: x.desde.evidencia, ...(x.desde.pantallas.length ? { pantallas: x.desde.pantallas } : {}) })) };
           }
           return extra;
         },

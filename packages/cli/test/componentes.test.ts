@@ -197,7 +197,7 @@ describe("componentes entre paquetes", () => {
     const m = crearMulti(reg);
     const ui = await m.resolver("ui");
     const extra = await ui.anotar("impacto", { pieza: "svc-ui:componente:Tarjeta" }, { pieza: "svc-ui:componente:Tarjeta", tecnicas: [] });
-    expect(extra["usadoEnOtrosCerebros"]).toEqual([{ cerebro: "web", componentes: ["svc-ui:componente:Tarjeta"], funcionalidades: [], pantallas: { total: 2, primeras: ["svc-web:pantalla:/", "svc-web:pantalla:/pedidos"] } }]);
+    expect(extra["usadoEnOtrosCerebros"]).toEqual([{ cerebro: "web", componentes: ["svc-ui:componente:Tarjeta"], funcionalidades: [], pantallas: { total: 2, lista: ["svc-web:pantalla:/", "svc-web:pantalla:/pedidos"] } }]);
     const web = await m.resolver("web");
     const deWeb = (await web.anotar("pantalla", {}, { id: "svc-web:pantalla:/pedidos" })) as { usaDeOtrosCerebros?: { total: number } };
     expect(deWeb.usaDeOtrosCerebros?.total).toBe(2);

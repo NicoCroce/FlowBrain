@@ -52,8 +52,19 @@ export const TRAZA_VISTAS_JS = String.raw`
    */
   function vistaDiagrama(r, verTodo) {
     indices();
-    var v = vistaDeTraza(r, IX.recs, verTodo);
-    v.nodos.forEach(function (x) { var n = v.nivel[x.id]; x._niv = n; x._col = n === undefined ? x.capa : x.capa + (n + 1) / 1000; });
+    var v0 = vistaDeTraza(r, IX.recs, verTodo), v = v0;
+    // Niveles de métodos de la cadena (el número de columna, como lo calcula el core con todo a la vista).
+    var cuenta = {};
+    Object.keys(v0.nivel).forEach(function (id) { var n = v0.nivel[id]; cuenta[n] = (cuenta[n] || 0) + 1; });
+    // Sin diagrama armado (una prueba, la lectura sola), no hay niveles apagados.
+    var est = DG || {};
+    est.niveles = Object.keys(cuenta).map(Number).sort(function (a, b) { return a - b; }).map(function (n) { return { n: n, cuantos: cuenta[n] }; });
+    est.nivOff = est.nivOff || {};
+    Object.keys(est.nivOff).forEach(function (n) { if (cuenta[n] === undefined) delete est.nivOff[n]; });
+    // Los niveles apagados se van, sus relaciones no: el core puentea de lo que queda a la vista a lo que tocaban (dec. 260).
+    var ocultar = Object.keys(v0.nivel).filter(function (id) { return est.nivOff[v0.nivel[id]]; });
+    if (ocultar.length) v = vistaDeTraza(r, IX.recs, verTodo, ocultar);
+    v.nodos.forEach(function (x) { var n = v0.nivel[x.id]; x._niv = n; x._col = n === undefined ? x.capa : x.capa + (n + 1) / 1000; });
     return v;
   }
   /** Ubica cada pieza: una caja por cerebro, una columna por capa (los métodos, una por nivel), el orden por baricentro. */
@@ -124,7 +135,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     if (DG && DG.host) return DG.host;
     var padre = canvas.parentElement, host = document.createElement("div");
     host.id = "tz-dg"; host.hidden = true;
-    host.innerHTML = '<svg class="tz-svg" role="img"></svg><div class="tz-dg-barra"><button type="button" class="ov" data-dg="menos" aria-label="−">−</button><button type="button" class="ov" data-dg="mas" aria-label="+">+</button><button type="button" class="ov" data-dg="ajustar"></button><button type="button" class="ov" data-dg="transv" hidden></button></div><div class="tz-dg-guia"></div>';
+    host.innerHTML = '<svg class="tz-svg" role="img"></svg><div class="tz-dg-barra"><button type="button" class="ov" data-dg="menos" aria-label="−">−</button><button type="button" class="ov" data-dg="mas" aria-label="+">+</button><button type="button" class="ov" data-dg="ajustar"></button><button type="button" class="ov" data-dg="transv" hidden></button></div><div class="tz-dg-niveles"></div><div class="tz-dg-guia"></div>';
     padre.appendChild(host);
     DG = { host: host, svg: host.querySelector("svg"), k: 1, x: 0, y: 0, mapa: null };
     var svg = DG.svg, arr = null;
@@ -156,6 +167,13 @@ export const TRAZA_VISTAS_JS = String.raw`
       if (b.dataset.dg === "mas") zoomEn(DG.k * 1.25, r.width / 2, r.height / 2);
       else if (b.dataset.dg === "menos") zoomEn(DG.k / 1.25, r.width / 2, r.height / 2);
       else if (b.dataset.dg === "transv") { DG.verTodo = !DG.verTodo; armarDiagrama(); ajustarDiagrama(); if (typeof rehacer3D === "function") rehacer3D(); }
+      else if (b.dataset.dg === "niv") {
+        var n = b.dataset.n;
+        if (n === "todos") DG.nivOff = {};
+        else if (DG.nivOff[n]) delete DG.nivOff[n];
+        else DG.nivOff[n] = true;
+        armarDiagrama(); ajustarDiagrama();
+      }
       else ajustarDiagrama();
     });
     // Al pasar sobre una pieza se ilumina su camino y el resto se apaga.
@@ -344,7 +362,7 @@ export const TRAZA_VISTAS_JS = String.raw`
         DG.aristas.push({ a: a, el: pa });
       } else {
         var pi = el("path", { d: cv.d, fill: "none", stroke: "#7D8699", "stroke-width": 1.2, opacity: 0.75, "marker-end": "url(#tz-fl)", "class": "tz-dg-flujo" + (a.por ? " tz-dg-via" : "") }, capaA);
-        var ti = el("title", {}, pi); ti.textContent = a.por ? L("through ", "vía ") + a.por.join(", ") : a.verbo + (a.ev ? " · " + a.ev : "");
+        var ti = el("title", {}, pi); ti.textContent = a.porNivel ? L("Through " + a.por.length + " hidden " + (a.por.length === 1 ? "method" : "methods") + ": ", "Pasa por " + a.por.length + (a.por.length === 1 ? " método oculto" : " métodos ocultos") + ": ") + a.por.join(", ") : a.por ? L("through ", "vía ") + a.por.join(", ") : a.verbo + (a.ev ? " · " + a.ev : "");
         DG.aristas.push({ a: a, el: pi });
       }
     });
@@ -404,13 +422,26 @@ export const TRAZA_VISTAS_JS = String.raw`
     });
     var guia = DG.host.querySelector(".tz-dg-guia");
     guia.innerHTML = '<span><i class="tz-l-int"></i>' + L("call inside a brain", "llamada dentro de un cerebro") + "</span>" +
-      (r.aristas.some(function (a) { return a.por; }) ? '<span><i class="tz-l-via"></i>' + L("through a shared executor (hidden)", "vía un ejecutor compartido (oculto)") + "</span>" : "") +
+      (r.aristas.some(function (a) { return a.por && !a.porNivel; }) ? '<span><i class="tz-l-via"></i>' + L("through a shared executor (hidden)", "vía un ejecutor compartido (oculto)") + "</span>" : "") +
+      (r.aristas.some(function (a) { return a.porNivel; }) ? '<span><i class="tz-l-via"></i>' + L("through hidden levels (hover it to see which methods)", "pasa por niveles ocultos (pasá el mouse para ver qué métodos)") + "</span>" : "") +
       '<span><i class="tz-l-oro"></i>' + L("jump between brains", "salto entre cerebros") + "</span>" +
       (Object.keys(mc.insignias).length ? '<span><b class="tz-l-ins">⚠</b>' + L("only if something fails (no arrow): hover it to see who else uses it", "solo si algo falla (sin flecha): pasá el mouse para ver quién más la usa") + "</span>" : "") +
       (Object.keys(M.pos).some(function (id) { return M.pos[id].n._tira; }) ? '<span><i class="tz-l-tira"></i>' + L("endpoint wrapping, in order (middleware, guards, validation…), no arrows", "envoltura del endpoint, en orden (middleware, guardas, validación…), sin flechas") + "</span>" : "") + "<span>" + L("Drag to move · scroll to zoom · click a piece for its card", "Arrastrá para mover · rueda para acercar · clic en una pieza para su ficha") + "</span>";
     DG.host.querySelector('[data-dg="ajustar"]').textContent = L("Fit", "Ajustar");
     var bt = DG.host.querySelector('[data-dg="transv"]');
     bt.hidden = !DG.verTodo && !r.nTransv;
+    // Sin piezas para ocultar, el botón no aparece (el CSS de .ov le gana al atributo hidden).
+    bt.style.display = bt.hidden ? "none" : "";
+    // Filtro por niveles: cada nivel de métodos se prende o se apaga; el inicio (funcionalidad, endpoint, pantalla) y el
+    // final (tablas, externos, colas, endpoints que llama) siempre se ven, y las flechas pasan por lo que se apagó.
+    var nv = DG.host.querySelector(".tz-dg-niveles"), apagados = Object.keys(DG.nivOff || {}).length;
+    nv.style.display = (DG.niveles || []).length > 1 ? "" : "none";
+    nv.innerHTML = '<span class="tz-dg-niv-t">' + L("Method levels", "Niveles de métodos") + "</span>" +
+      (DG.niveles || []).map(function (x) {
+        var on = !DG.nivOff[x.n];
+        return '<button type="button" class="tz-dg-niv' + (on ? " on" : "") + '" data-dg="niv" data-n="' + x.n + '" aria-pressed="' + on + '" title="' + esc(L("Level " + x.n + ": " + x.cuantos + (x.cuantos === 1 ? " method" : " methods") + (on ? ". Click to hide it: the arrows pass through." : ". Click to show it."), "Nivel " + x.n + ": " + x.cuantos + (x.cuantos === 1 ? " método" : " métodos") + (on ? ". Clic para ocultarlo: las flechas pasan igual." : ". Clic para mostrarlo."))) + '">' + x.n + "</button>";
+      }).join("") +
+      (apagados ? '<button type="button" class="tz-dg-niv todos" data-dg="niv" data-n="todos">' + L("All", "Todos") + "</button>" : "");
     bt.textContent = DG.verTodo ? L("Hide cross-cutting", "Ocultar transversales") : L("Show cross-cutting (" + r.nTransv + ")", "Mostrar transversales (" + r.nTransv + ")");
     bt.title = L("Pieces many others call and the index didn't classify (a shared executor, a helper): hidden so the main path reads better. Error handling and wrapping go as badges and strips.", "Piezas que llaman muchas otras y que el índice no clasificó (un ejecutor compartido, una utilidad): se ocultan para que el camino principal se lea mejor. El manejo de errores y la envoltura van como insignias y tiras.");
     marcarDiagrama();
@@ -1168,6 +1199,10 @@ export const TRAZA_CSS =
   "#tz-dg{position:absolute;inset:0;background:var(--fondo);z-index:3;overflow:hidden}#tz-dg[hidden]{display:none}" +
   ".tz-svg{width:100%;height:100%;display:block;cursor:grab;touch-action:none;user-select:none}#tz-dg.arrastra .tz-svg{cursor:grabbing}" +
   ".tz-dg-barra{position:absolute;top:14px;right:14px;display:flex;gap:8px}.tz-dg-barra .ov{min-width:36px;justify-content:center}" +
+  ".tz-dg-niveles{position:absolute;top:58px;right:14px;display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid #262C3A;border-radius:10px;background:rgba(14,17,24,.86);backdrop-filter:blur(6px)}" +
+  ".tz-dg-niv-t{color:var(--suave);font:600 10.5px var(--sans);text-transform:uppercase;letter-spacing:.06em;margin-right:2px}" +
+  ".tz-dg-niv{min-width:26px;height:24px;padding:0 7px;border:1px solid #2E3546;border-radius:7px;background:none;color:var(--suave);font:600 11.5px var(--sans);cursor:pointer}" +
+  ".tz-dg-niv.on{border-color:var(--primario);color:var(--sel-texto);background:rgba(124,140,255,.12)}.tz-dg-niv:hover{color:#FFFFFF}.tz-dg-niv.todos{color:var(--claro)}" +
   ".tz-dg-guia{position:absolute;left:14px;bottom:14px;display:flex;gap:14px;flex-wrap:wrap;padding:8px 12px;border:1px solid var(--borde);border-radius:10px;background:rgba(14,17,24,.82);font-size:12px;color:var(--medio);pointer-events:none}" +
   ".tz-dg-guia span{display:inline-flex;align-items:center;gap:7px}.tz-dg-guia i{display:inline-block;width:22px;height:0;border-top:2px dashed #7D8699}.tz-dg-guia i.tz-l-oro{border-top:2px solid #F5B94A;box-shadow:0 0 6px #F5B94A}" +
   ".tz-dg-cer{font:700 15px var(--sans);letter-spacing:.02em}.tz-dg-capa{font:600 10px var(--sans);letter-spacing:.08em;fill:#6E788C}" +

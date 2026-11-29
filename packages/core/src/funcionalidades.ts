@@ -452,11 +452,11 @@ export interface LimitesRecorrido {
   cruzarHttp?: boolean;
 }
 /** Para la ficha del visor: lo que una persona lee. */
-export const LIMITES_FICHA: LimitesRecorrido = { pasos: 25, nivel: 6 };
+export const LIMITES_FICHA: LimitesRecorrido = { pasos: Infinity, nivel: Infinity };
 /** Para las pantallas de la ficha: el árbol de componentes es ancho; se recorre hondo y después queda solo el camino a la API. */
-export const LIMITES_PANTALLA: LimitesRecorrido = { pasos: 300, nivel: 12 };
+export const LIMITES_PANTALLA: LimitesRecorrido = { pasos: Infinity, nivel: Infinity };
 /** Para las consultas de un agente: completo; el presupuesto de tokens recorta después. */
-export const LIMITES_AGENTE: LimitesRecorrido = { pasos: 200, nivel: 12, cruzarHttp: true };
+export const LIMITES_AGENTE: LimitesRecorrido = { pasos: Infinity, nivel: Infinity, cruzarHttp: true };
 const EV = /^([^:]+:[^#]+)(?:#L(\d+))?/;
 const elementos = (e: EstructuraArchivo | undefined) => (e?.simbolos ?? []).filter((s) => s.tipo !== "metodo" && s.tipo !== "constante").map((s) => s.nombre);
 

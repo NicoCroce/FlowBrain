@@ -1,7 +1,10 @@
 import { cmp, stringifyCompact } from "../canonical.js";
 import type { GraphNode } from "../schema.js";
 import type { Contexto } from "./contexto.js";
-import { ConsultaError, recorrerGrafo, trazar, BUDGET_POR_DEFECTO } from "./herramientas.js";
+import { ConsultaError, recorrerGrafo, trazar } from "./herramientas.js";
+
+/** Presupuesto del contexto que el hook inyecta en cada mensaje (no de las consultas, que van enteras). */
+export const BUDGET_PROMPT = 2000;
 import { tokens } from "./proyeccion.js";
 
 /**
@@ -105,7 +108,8 @@ function candidatosTraza(prompt: string): string[] {
 }
 
 export function contextoParaPrompt(ctx: Contexto, p: ContextoPromptParams): ContextoPrompt {
-  const budget = p.budget_tokens ?? BUDGET_POR_DEFECTO;
+  // Lo que se inyecta en cada mensaje del usuario (el hook) sí tiene presupuesto: no es una consulta, va siempre.
+  const budget = p.budget_tokens ?? BUDGET_PROMPT;
   const repo = p.repoDir ? repoPorDirectorio(ctx, p.repoDir) : null;
 
   const pendientes: Array<{ titulo: string; correr: (b: number) => unknown }> = [];

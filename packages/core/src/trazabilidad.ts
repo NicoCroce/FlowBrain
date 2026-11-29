@@ -221,7 +221,7 @@ function enCaminosDe(recs, ids) {
   return ok;
 }
 function trazabilidad(red, origen, tope) {
-  tope = tope || 300;
+  tope = tope || Infinity;
   // Un manejador de errores que solo se llama si algo falla no es un paso de ningún recorrido: su cadena es quiénes
   // lo llaman (usadoSiFalla), sin flujo.
   if (!red.tipo[origen] && red.fallaDe && red.fallaDe[origen]) {
@@ -240,7 +240,7 @@ function trazabilidad(red, origen, tope) {
   // El origen y lo que es él mismo: los pasos que viven en su archivo (un archivo, un test, un componente).
   var inicio = [origen].concat(red.porArchivo[origen] || []);
   var esInicio = {}; inicio.forEach(function (x) { esInicio[x] = true; });
-  var TOPE_DURO = 20000;
+  var TOPE_DURO = Infinity;
   var metodosInicio = {};
   inicio.forEach(function (x) { if (red.tipo[x] === "metodo") metodosInicio[x] = true; });
   var camino = Object.keys(metodosInicio).length ? enCaminosDe(red.recs, metodosInicio) : null;
@@ -367,7 +367,7 @@ function trazabilidad(red, origen, tope) {
  * `recs`: los recorridos de la cadena, `{ duenio, pasos, mids }` (`mids[i]`: el id del paso i, como en la red).
  * `verTodo`: no oculta nada (solo calcula los niveles). JavaScript plano dentro de `String.raw`.
  */
-export const VISTA_TRAZA_JS = String.raw`function vistaDeTraza(r, recs, verTodo) {
+export const VISTA_TRAZA_JS = String.raw`function vistaDeTraza(r, recs, verTodo, ocultar) {
   var idx = {}, sale = {}, entra = {};
   r.nodos.forEach(function (x) { idx[x.id] = x; sale[x.id] = []; entra[x.id] = []; });
   r.aristas.forEach(function (a) { if (idx[a.desde] && idx[a.hasta]) { sale[a.desde].push(a); entra[a.hasta].push(a); } });
@@ -432,6 +432,36 @@ export const VISTA_TRAZA_JS = String.raw`function vistaDeTraza(r, recs, verTodo)
     }
     nTransv = Object.keys(oculto).length;
   }
+  // Niveles que no se quieren ver (ocultar: ids de métodos): la pieza se va, sus relaciones no. Cada llamador a la
+  // vista se une a lo que la pieza oculta llamaba, y lo que ella tocaba (tablas, externos, endpoints) cuelga del
+  // método a la vista más cercano, siguiendo las pilas de los recorridos: nunca se inventa un camino (dec. 260).
+  var puentes = {};
+  (ocultar || []).forEach(function (id) { if (esM(id) && idx[id].lado !== "origen" && !oculto[id]) oculto[id] = "n"; });
+  if ((ocultar || []).length) {
+    var puente = function (desde, hasta, via, a) {
+      if (!idx[desde] || desde === hasta) return;
+      var kk = desde + "\u0000" + hasta, d = puentes[kk] = puentes[kk] || { desde: desde, hasta: hasta, via: [], verbo: a ? a.verbo : "llama_a", ev: a ? a.ev : null, columnas: a && a.columnas ? a.columnas.slice() : null };
+      via.forEach(function (e) { if (d.via.indexOf(e) < 0) d.via.push(e); });
+    };
+    recs.forEach(function (w) {
+      var pila = [];
+      w.pasos.forEach(function (p, i) {
+        var mid = w.mids[i];
+        pila.length = p.nivel; pila[p.nivel] = mid;
+        if (!idx[mid]) return;
+        // El método a la vista más cercano por encima, saltando los niveles ocultos (y lo que se ocultó por ellos).
+        var k = p.nivel - 1, pasa = [];
+        while (k >= 0 && oculto[pila[k]] === "n") { pasa.unshift(pila[k]); k--; }
+        if (k >= 0 && oculto[pila[k]]) return;
+        var arriba = k >= 0 ? pila[k] : w.duenio;
+        if (oculto[mid] === "n") {
+          pasa.push(mid);
+          // Lo que toca la pieza oculta (no otros métodos) pasa al de arriba.
+          sale[mid].forEach(function (a) { if (!esM(a.hasta) && !oculto[a.hasta]) puente(arriba, a.hasta, pasa, a); });
+        } else if (!oculto[mid] && pasa.length) puente(arriba, mid, pasa, null);
+      });
+    });
+  }
   var nodos = r.nodos.filter(function (x) { return !oculto[x.id]; });
   var directas = {}, aristas = [];
   r.aristas.forEach(function (a) { if (idx[a.desde] && idx[a.hasta] && !oculto[a.desde] && !oculto[a.hasta]) { aristas.push(a); directas[a.desde + "\u0000" + a.hasta] = true; } });
@@ -440,6 +470,14 @@ export const VISTA_TRAZA_JS = String.raw`function vistaDeTraza(r, recs, verTodo)
     if (directas[k]) return;
     var ca = idx[d.desde].c, cb = idx[d.hasta].c;
     aristas.push({ desde: d.desde, hasta: d.hasta, verbo: "llama_a", ev: null, via: null, cruza: ca !== cb, por: d.via.map(function (e) { return idx[e].nombre; }) });
+  });
+  Object.keys(puentes).forEach(function (k) {
+    var d = puentes[k];
+    if (directas[k] || derivadas[k] || !idx[d.desde] || !idx[d.hasta] || oculto[d.desde] || oculto[d.hasta]) return;
+    var ca = idx[d.desde].c, cb = idx[d.hasta].c, x = { desde: d.desde, hasta: d.hasta, verbo: d.verbo, ev: d.ev, via: null, cruza: ca !== cb, por: d.via.map(function (e) { return idx[e].nombre; }), porNivel: true };
+    if (d.columnas) x.columnas = d.columnas;
+    aristas.push(x);
+    directas[k] = true;
   });
   // Chips: las utilidades ocultas que llama cada pieza a la vista.
   var chips = {};
@@ -473,13 +511,16 @@ export const VISTA_TRAZA_JS = String.raw`function vistaDeTraza(r, recs, verTodo)
 export interface VistaDeTraza {
   origen: string;
   nodos: Trazabilidad["nodos"];
-  /** Las de la cadena entre piezas a la vista, más las que pasan por un ejecutor oculto (`por`: sus nombres). */
-  aristas: Array<Trazabilidad["aristas"][number] & { por?: string[] }>;
+  /**
+   * Las de la cadena entre piezas a la vista, más las que pasan por un ejecutor oculto (`por`: sus nombres) o por
+   * niveles que no se quieren ver (`porNivel`: puentean los métodos ocultos, `por` dice cuáles).
+   */
+  aristas: Array<Trazabilidad["aristas"][number] & { por?: string[]; porNivel?: true }>;
   /** Pieza a la vista → nombres de las utilidades ocultas que llama. */
   chips: Record<string, string[]>;
   nTransv: number;
-  /** Id → `"e"` (ejecutor compartido) o `"u"` (utilidad). */
-  oculto: Record<string, "e" | "u">;
+  /** Id → `"e"` (ejecutor compartido), `"u"` (utilidad) o `"n"` (de un nivel que no se quiere ver). */
+  oculto: Record<string, "e" | "u" | "n">;
   /** Id de cada método a la vista → su nivel (0 es el primero de su capa). */
   nivel: Record<string, number>;
 }
@@ -490,7 +531,7 @@ export interface RecorridoDeTraza {
   mids: string[];
 }
 
-export const vistaDeTraza = new Function(`${VISTA_TRAZA_JS}; return vistaDeTraza;`)() as (r: Trazabilidad, recs: RecorridoDeTraza[], verTodo?: boolean) => VistaDeTraza;
+export const vistaDeTraza = new Function(`${VISTA_TRAZA_JS}; return vistaDeTraza;`)() as (r: Trazabilidad, recs: RecorridoDeTraza[], verTodo?: boolean, ocultar?: string[]) => VistaDeTraza;
 
 /** Los recorridos de las fichas con el id de cada paso, como los arma la red (mismo prefijo con varios cerebros). */
 export function recorridosDeTraza(fichas: EntradaRed["fichas"] = [], multi = false): RecorridoDeTraza[] {
@@ -605,8 +646,9 @@ export interface TrazabilidadParams {
  * cadena completa entre cerebros la arma el visor (Mapa 3D), que tiene las trazas cruzadas.
  */
 export function trazabilidadDe(ctx: Contexto, p: TrazabilidadParams) {
-  const tope = p.tope ?? 150;
-  if (!Number.isInteger(tope) || tope < 1 || tope > 2000) throw new ConsultaError("parametro_invalido", "tope must be between 1 and 2000");
+  // Sin tope: la cadena entera (dec. 260). `tope` solo si el agente lo pide.
+  const tope = p.tope ?? Infinity;
+  if (tope !== Infinity && (!Number.isInteger(tope) || tope < 1)) throw new ConsultaError("parametro_invalido", "tope must be a positive integer");
   let red = redes.get(ctx);
   if (!red) redes.set(ctx, (red = redDelGrafo(ctx.graph, ctx.codigo ? [...ctx.codigo.fichas.values()] : [])));
   let id = ctx.nodo.has(p.nodo) || red.envuelvePor[p.nodo] ? p.nodo : null;
@@ -626,7 +668,7 @@ export function trazabilidadDe(ctx: Contexto, p: TrazabilidadParams) {
   // La lectura del camino principal (la misma del diagrama del visor): qué piezas son transversales, el nivel de cada
   // método y los atajos de cada llamador a lo que un ejecutor compartido llamó para él.
   const v = vistaDeTraza(t, recorridosDeTraza(ctx.codigo ? [...ctx.codigo.fichas.values()] : []));
-  const TRANSV = { e: "shared_executor", u: "utility" } as const;
+  const TRANSV = { e: "shared_executor", u: "utility", n: "hidden_level" } as const;
   const atajos = v.aristas.filter((a) => a.por).map((a) => ({ desde: a.desde, hasta: a.hasta, via: a.por! }));
   return {
     origen: t.origen,

@@ -465,7 +465,7 @@ function estructuraDe(archivos: string[]): Map<string, EstructuraArchivo> {
 }
 
 /** Recorrido de un endpoint del back para una traza: alcanza para llegar a las tablas sin volverse ilegible. */
-const LIMITES_BACK = { pasos: 60, nivel: 10 };
+const LIMITES_BACK = { pasos: Infinity, nivel: Infinity };
 
 /**
  * Trazas de punta a punta entre cerebros: pantalla → componentes y hooks → llamada HTTP → endpoint de otro cerebro →
@@ -522,8 +522,7 @@ export function trazasCruzadas(fuentes: FuenteTraza[], cruces: Cruce[]): TrazasC
   const cola: string[] = [];
   for (const c of cruces) if (c.desde.pantallas.length && fuente.has(c.hacia.cerebro)) cola.push(`${c.hacia.cerebro}/${c.hacia.endpoint}`);
   const vistos = new Set<string>();
-  const TOPE_BACKS = 3000;
-  for (let i = 0; i < cola.length && vistos.size < TOPE_BACKS; i++) {
+  for (let i = 0; i < cola.length; i++) {
     const k = cola[i]!;
     if (vistos.has(k)) continue;
     vistos.add(k);

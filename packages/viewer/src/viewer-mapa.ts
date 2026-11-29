@@ -292,7 +292,7 @@ export const MAPA_JS =
     var visto = {}, niveles = [], frente = origen.map(function (i) { return { i: i, g: null }; }), expandido = {};
     visto[id] = true;
     origen.forEach(function (i) { visto[SIMS[i].id] = true; expandido[i + "|"] = true; });
-    while (frente.length && niveles.length < 8) {
+    while (frente.length) {
       var nivel = [], sig = [];
       frente.forEach(function (f) {
         var i = f.i;

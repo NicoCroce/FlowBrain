@@ -13,8 +13,12 @@ export class ConsultaError extends Error {
   }
 }
 
-export const BUDGET_POR_DEFECTO = 2000;
-export const PROFUNDIDAD_MAX = 5;
+/**
+ * Las consultas responden enteras salvo que quien pregunta pida un presupuesto: lo que FlowBrain entiende del proyecto
+ * no se recorta por defecto (dec. 260). Lo mismo la profundidad: sin tope.
+ */
+export const BUDGET_POR_DEFECTO: number | null = null;
+export const PROFUNDIDAD_MAX = Infinity;
 
 interface Comunes {
   proyeccion?: Proyeccion;
@@ -194,8 +198,8 @@ export function recorrerGrafo(ctx: Contexto, p: RecorrerParams) {
   const direccion = p.direccion ?? "out";
   if (!["out", "in", "both"].includes(direccion)) throw new ConsultaError("parametro_invalido", `invalid direccion: ${direccion}`);
   const profundidad = p.profundidad ?? 1;
-  if (!Number.isInteger(profundidad) || profundidad < 1 || profundidad > PROFUNDIDAD_MAX) {
-    throw new ConsultaError("parametro_invalido", `profundidad must be between 1 and ${PROFUNDIDAD_MAX}`);
+  if (!Number.isInteger(profundidad) || profundidad < 1) {
+    throw new ConsultaError("parametro_invalido", "profundidad must be a positive integer");
   }
   const verbos = expandirVerbos(p.verbos);
 

@@ -211,7 +211,7 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
       es.add(a.e);
       if (!ns.has(a.n)) { ns.add(a.n); cola.push(a.n); }
     });
-    while (cola.length && ns.size < 800) {
+    while (cola.length) {
       var x = cola.shift();
       x.adj.forEach(function (a) {
         if (a.e.a !== x || !FLUJO[a.e.verbo]) return;
@@ -474,7 +474,7 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
   // las trazas entre cerebros y la deriva que ya trae la página. Se dibuja sobre el mismo mapa: lo demás se apaga, la
   // cadena se ve con flechas e impulsos en el sentido del flujo y los saltos entre cerebros van en dorado con el nombre
   // del cerebro al que llegan. Los pasos (métodos, hooks) no son nodos del mapa: se ven en su archivo.
-  var RED = null, TOPE_TZ = 400, MODO_TZ = "diagrama", TOPE_ETQ = 36;
+  var RED = null, TOPE_TZ = Infinity, MODO_TZ = "diagrama", TOPE_ETQ = 36;
   var SIN_TZ = { repo: 1, db: 1, team: 1, decision: 1, lib: 1 };
   function redFlujo() {
     if (RED) return RED;

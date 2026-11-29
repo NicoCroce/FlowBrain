@@ -352,6 +352,24 @@ describe("ejecutor compartido: la trazabilidad sigue las pilas de los recorridos
     expect(ids(t)).toEqual(expect.arrayContaining(["tabla-licencias", "tabla-pendientes"]));
   });
 
+  it("niveles ocultos: la pieza se va, la relación no (del método a la vista más cercano a la tabla), sin cruzar caminos (dec. 260)", () => {
+    const r = red();
+    const t = trazabilidad(r, "svc:POST:/generar")!;
+    const fichas = [{ id: "feat-reporte", recorridos: [{ endpoint: "svc:POST:/generar", pasos: r.recs[0]!.mids.map((m, i) => ({ simbolo: m.slice(m.lastIndexOf("#") + 1), evidencia: m.slice(2, m.lastIndexOf("#")) + "#L1", capa: "logica", nivel: r.recs[0]!.niv[i]!, desde: null, toca: [] })) }] }] as unknown as NonNullable<EntradaRed["fichas"]>;
+    const recs = recorridosDeTraza(fichas);
+    const v0 = vistaDeTraza(t, recs, true);
+    // Se ocultan los métodos de más abajo que GenerateDailyReport y GetStatisticalSummary (los casos de uso hijos y el repo).
+    const ocultar = Object.keys(v0.nivel).filter((id) => /Expiring|Licencias|Count/.test(id));
+    const v = vistaDeTraza(t, recs, true, ocultar);
+    const ids = v.nodos.map((n) => n.id);
+    expect(ids).not.toContain("m:repo:src/Expiring.ts#GetExpiringLicenses.execute");
+    expect(ids).toEqual(expect.arrayContaining(["tabla-licencias", "tabla-pendientes"]));
+    const a = (h: string) => v.aristas.filter((x) => x.hasta === h).map((x) => `${x.desde.slice(x.desde.lastIndexOf("#") + 1)} ${x.verbo}${x.porNivel ? ` por ${x.por!.join(",")}` : ""}`);
+    // La tabla de licencias cuelga del executeUseCase que corre GetExpiringLicenses; la de pendientes, del de GetStatisticalSummary.
+    expect(a("tabla-licencias")).toEqual(["executeUseCase lee_de por GetExpiringLicenses.execute,LicenciasRepo.vencen"]);
+    expect(a("tabla-pendientes")).toEqual(["executeUseCase lee_de por CountPending.execute"]);
+  });
+
   it("enCaminosDe: la pila de cada aparición y lo que cuelga de ella", () => {
     const r = red();
     const c = enCaminosDe(r.recs, { "m:repo:src/Summary.ts#GetStatisticalSummary.execute": true })!;
