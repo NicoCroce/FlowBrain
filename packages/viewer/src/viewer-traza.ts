@@ -45,7 +45,119 @@ export const TRAZA_VISTAS_JS = String.raw`
     if (padre) padre.appendChild(e);
     return e;
   }
-  /** Ubica cada pieza: una caja por cerebro, una columna por capa, el orden de cada columna por baricentro. */
+  /**
+   * Lo que dibuja el diagrama (dec. 246): la cadena sin las piezas transversales y con los métodos por nivel.
+   * - Transversal: un paso (no el origen) al que llaman dos o más piezas de la cadena y que solo llama a otros pasos.
+   *   Si debajo no llega a ningún dato (tabla, cola, endpoint, externo) es una utilidad (un adaptador de errores, un
+   *   formateador): se oculta con lo que solo ella llama, y su llamador lleva un chip «+N». Si llega a datos es un
+   *   ejecutor compartido (un executeUseCase, un mediador): se oculta y cada llamador se une a lo que ese ejecutor
+   *   llamó para él, según los recorridos, con una flecha punteada «vía …». Si los recorridos no alcanzan para unir a
+   *   todos sus llamadores y llamados, el ejecutor queda a la vista: nunca se inventa un camino.
+   * - Nivel: dentro de cada cerebro, los métodos van en columnas por profundidad (el camino más largo desde el primero
+   *   de su capa), así las flechas corren hacia la derecha de una columna a la siguiente, como la sangría del recorrido.
+   * Con «Mostrar transversales» se dibujan todas las piezas, también por nivel.
+   */
+  function vistaDiagrama(r, verTodo) {
+    indices();
+    var idx = {}, sale = {}, entra = {};
+    r.nodos.forEach(function (x) { idx[x.id] = x; sale[x.id] = []; entra[x.id] = []; });
+    r.aristas.forEach(function (a) { if (idx[a.desde] && idx[a.hasta]) { sale[a.desde].push(a); entra[a.hasta].push(a); } });
+    var esM = function (id) { return !!idx[id] && idx[id].tipo === "metodo"; };
+    var datos = {};
+    var llegaADatos = function (id, vis) {
+      if (datos[id] !== undefined) return datos[id];
+      if (vis[id]) return false;
+      vis[id] = true;
+      var si = sale[id].some(function (a) { return !esM(a.hasta) || llegaADatos(a.hasta, vis); });
+      datos[id] = si;
+      return si;
+    };
+    var llamadores = function (id) { var u = {}; entra[id].forEach(function (a) { u[a.desde] = true; }); return Object.keys(u); };
+    var oculto = {}, derivadas = {}, nTransv = 0;
+    var recs = (IX.recs || []).filter(function (w) { return idx[w.duenio]; });
+    if (!verTodo) {
+      r.nodos.forEach(function (x) {
+        if (!esM(x.id) || x.lado === "origen" || llamadores(x.id).length < 2 || !sale[x.id].every(function (a) { return esM(a.hasta); })) return;
+        var t = llegaADatos(x.id, {}) ? (sale[x.id].length ? "e" : null) : "u";
+        if (t) oculto[x.id] = t;
+      });
+      // Lo que solo llaman utilidades ocultas, y no llega a datos, se va con ellas.
+      for (var vuelta = 0, mas = true; mas && vuelta < 50; vuelta++) {
+        mas = false;
+        r.nodos.forEach(function (x) {
+          if (oculto[x.id] || !esM(x.id) || x.lado === "origen" || llegaADatos(x.id, {}) || !entra[x.id].length) return;
+          if (entra[x.id].every(function (a) { return oculto[a.desde] === "u"; })) { oculto[x.id] = "u"; mas = true; }
+        });
+      }
+      // Los ejecutores: cada llamador va a lo que el ejecutor llamó para él, según los recorridos que pasan por la cadena.
+      var unir = function () {
+        derivadas = {};
+        recs.forEach(function (w) {
+          var pila = [];
+          w.pasos.forEach(function (p, i) {
+            var mid = w.mids[i];
+            pila.length = p.nivel; pila[p.nivel] = mid;
+            if (oculto[mid] || !idx[mid]) return;
+            var k = p.nivel - 1, pasa = [];
+            while (k >= 0 && oculto[pila[k]] === "e") { pasa.unshift(pila[k]); k--; }
+            if (!pasa.length || (k >= 0 && oculto[pila[k]])) return;
+            var padre = k >= 0 ? pila[k] : w.duenio;
+            if (!idx[padre] || padre === mid) return;
+            var kk = padre + "\u0000" + mid, d = derivadas[kk] = derivadas[kk] || { desde: padre, hasta: mid, via: [] };
+            pasa.forEach(function (e) { if (d.via.indexOf(e) < 0) d.via.push(e); });
+          });
+        });
+      };
+      var cubre = function (e, desde, hasta) { return Object.keys(derivadas).some(function (k) { var d = derivadas[k]; return d.via.indexOf(e) >= 0 && (!desde || d.desde === desde) && (!hasta || d.hasta === hasta); }); };
+      for (var intento = 0; intento < 8; intento++) {
+        unir();
+        var falla = Object.keys(oculto).filter(function (e) {
+          if (oculto[e] !== "e") return false;
+          return entra[e].some(function (a) { return !oculto[a.desde] && !cubre(e, a.desde, null); }) || sale[e].some(function (a) { return !oculto[a.hasta] && !cubre(e, null, a.hasta); });
+        });
+        if (!falla.length) break;
+        falla.forEach(function (e) { delete oculto[e]; });
+      }
+      nTransv = Object.keys(oculto).length;
+    }
+    var nodos = r.nodos.filter(function (x) { return !oculto[x.id]; });
+    var directas = {}, aristas = [];
+    r.aristas.forEach(function (a) { if (idx[a.desde] && idx[a.hasta] && !oculto[a.desde] && !oculto[a.hasta]) { aristas.push(a); directas[a.desde + "\u0000" + a.hasta] = true; } });
+    Object.keys(derivadas).forEach(function (k) {
+      var d = derivadas[k];
+      if (directas[k]) return;
+      var ca = idx[d.desde].c, cb = idx[d.hasta].c;
+      aristas.push({ desde: d.desde, hasta: d.hasta, verbo: "llama_a", ev: null, via: null, cruza: ca !== cb, por: d.via.map(function (e) { return idx[e].nombre; }) });
+    });
+    // Chips: las utilidades ocultas que llama cada pieza a la vista.
+    var chips = {};
+    nodos.forEach(function (x) { sale[x.id].forEach(function (a) { if (oculto[a.hasta] === "u") { var l = chips[x.id] = chips[x.id] || []; if (l.indexOf(idx[a.hasta].nombre) < 0) l.push(idx[a.hasta].nombre); } }); });
+    // Nivel de cada método dentro de su cerebro y su capa: el camino más largo desde los que nadie de su grupo llama.
+    // Un ciclo (un ejecutor compartido que vuelve a llamarse por otro caso de uso) no cuenta: se recorre en
+    // profundidad desde los que nadie del grupo llama y se ignoran las aristas que vuelven a uno abierto.
+    var niv = {}, grupo = function (x) { return x.c + "|" + x.capa; }, hijos = {}, conPadre = {};
+    nodos.forEach(function (x) { if (x.tipo === "metodo") { niv[x.id] = 0; hijos[x.id] = []; } });
+    aristas.forEach(function (a) {
+      if (niv[a.desde] === undefined || niv[a.hasta] === undefined || grupo(idx[a.desde]) !== grupo(idx[a.hasta]) || a.desde === a.hasta) return;
+      if (hijos[a.desde].indexOf(a.hasta) < 0) hijos[a.desde].push(a.hasta);
+      conPadre[a.hasta] = true;
+    });
+    var estado = {}, orden = [], adelante = {};
+    var dfs = function (m) {
+      estado[m] = 1;
+      adelante[m] = [];
+      hijos[m].forEach(function (h) { if (estado[h] === 1) return; adelante[m].push(h); if (!estado[h]) dfs(h); });
+      estado[m] = 2;
+      orden.push(m);
+    };
+    var ms = Object.keys(niv);
+    ms.filter(function (m) { return !conPadre[m]; }).concat(ms).forEach(function (m) { if (!estado[m]) dfs(m); });
+    // El orden inverso de salida es topológico sin las aristas de vuelta: el camino más largo en una pasada.
+    orden.reverse().forEach(function (m) { adelante[m].forEach(function (h) { if (niv[h] < niv[m] + 1) niv[h] = niv[m] + 1; }); });
+    nodos.forEach(function (x) { x._niv = niv[x.id]; x._col = niv[x.id] === undefined ? x.capa : x.capa + (niv[x.id] + 1) / 1000; });
+    return { nodos: nodos, aristas: aristas, chips: chips, nTransv: nTransv, origen: r.origen };
+  }
+  /** Ubica cada pieza: una caja por cerebro, una columna por capa (los métodos, una por nivel), el orden por baricentro. */
   function acomodarDiagrama(r) {
     var idx = {}, vec = {};
     r.nodos.forEach(function (x, i) { idx[x.id] = x; x._i = i; vec[x.id] = []; });
@@ -53,12 +165,12 @@ export const TRAZA_VISTAS_JS = String.raw`
     var orden = cerebrosEnOrden(r), cols = [], cajas = [];
     orden.forEach(function (c) {
       var porCapa = {};
-      r.nodos.forEach(function (x) { if (x.c === c) (porCapa[x.capa] = porCapa[x.capa] || []).push(x); });
+      r.nodos.forEach(function (x) { var k = x._col === undefined ? x.capa : x._col; if (x.c === c) (porCapa[k] = porCapa[k] || []).push(x); });
       var ks = Object.keys(porCapa).map(Number).sort(function (a, b) { return a - b; });
       var caja = { c: c, cols: [] };
       ks.forEach(function (k) {
         var l = porCapa[k].sort(function (p, q) { var lp = p.lado === "arriba" ? 0 : p.lado === "origen" ? 1 : 2, lq = q.lado === "arriba" ? 0 : q.lado === "origen" ? 1 : 2; return lp - lq || p.dist - q.dist || p._i - q._i; });
-        var col = { capa: k, nodos: l, caja: caja };
+        var col = { capa: Math.floor(k), niv: l[0]._niv, nodos: l, caja: caja };
         caja.cols.push(col); cols.push(col);
       });
       cajas.push(caja);
@@ -109,7 +221,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     if (DG && DG.host) return DG.host;
     var padre = canvas.parentElement, host = document.createElement("div");
     host.id = "tz-dg"; host.hidden = true;
-    host.innerHTML = '<svg class="tz-svg" role="img"></svg><div class="tz-dg-barra"><button type="button" class="ov" data-dg="menos" aria-label="−">−</button><button type="button" class="ov" data-dg="mas" aria-label="+">+</button><button type="button" class="ov" data-dg="ajustar"></button></div><div class="tz-dg-guia"></div>';
+    host.innerHTML = '<svg class="tz-svg" role="img"></svg><div class="tz-dg-barra"><button type="button" class="ov" data-dg="menos" aria-label="−">−</button><button type="button" class="ov" data-dg="mas" aria-label="+">+</button><button type="button" class="ov" data-dg="ajustar"></button><button type="button" class="ov" data-dg="transv" hidden></button></div><div class="tz-dg-guia"></div>';
     padre.appendChild(host);
     DG = { host: host, svg: host.querySelector("svg"), k: 1, x: 0, y: 0, mapa: null };
     var svg = DG.svg, arr = null;
@@ -138,8 +250,12 @@ export const TRAZA_VISTAS_JS = String.raw`
       var r = svg.getBoundingClientRect();
       if (b.dataset.dg === "mas") zoomEn(DG.k * 1.25, r.width / 2, r.height / 2);
       else if (b.dataset.dg === "menos") zoomEn(DG.k / 1.25, r.width / 2, r.height / 2);
+      else if (b.dataset.dg === "transv") { DG.verTodo = !DG.verTodo; armarDiagrama(); ajustarDiagrama(); }
       else ajustarDiagrama();
     });
+    // Al pasar sobre una pieza se ilumina su camino y el resto se apaga.
+    svg.addEventListener("pointerover", function (ev) { if (arr && arr.movio) return; var g = ev.target.closest ? ev.target.closest("[data-id]") : null; marcarDiagrama(g ? g.getAttribute("data-id") : null); });
+    svg.addEventListener("pointerleave", function () { marcarDiagrama(null); });
     return host;
   }
   function transformar() { if (DG && DG.raiz) DG.raiz.setAttribute("transform", "translate(" + DG.x.toFixed(1) + "," + DG.y.toFixed(1) + ") scale(" + DG.k.toFixed(4) + ")"); }
@@ -176,7 +292,8 @@ export const TRAZA_VISTAS_JS = String.raw`
   /** Dibuja el diagrama de la trazabilidad puesta (de cero: se llama al entrar y al cambiar de origen). */
   function armarDiagrama() {
     hostDiagrama();
-    var svg = DG.svg, r = TZ.r, M = acomodarDiagrama(r);
+    var svg = DG.svg, r = vistaDiagrama(TZ.r, DG.verTodo), M = acomodarDiagrama(r);
+    DG.vista = r;
     DG.mapa = M;
     while (svg.firstChild) svg.removeChild(svg.firstChild);
     var defs = el("defs", {}, svg);
@@ -197,7 +314,7 @@ export const TRAZA_VISTAS_JS = String.raw`
       var t2 = el("text", { x: caja.x + DG_PAD, y: caja.y + 30, fill: cc, "class": "tz-dg-cer" }, raiz); t2.textContent = tt;
       caja.cols.forEach(function (col) {
         var h = el("text", { x: col.x, y: col.y + 12, "class": "tz-dg-capa" }, raiz);
-        h.textContent = L(CAPAS_TZ[col.capa][0], CAPAS_TZ[col.capa][1]).toUpperCase() + "  " + col.nodos.length;
+        h.textContent = (col.niv === undefined ? L(CAPAS_TZ[col.capa][0], CAPAS_TZ[col.capa][1]) : (col.capa === 2 ? L("Hook / function", "Hook / función") : L("Method", "Método")) + " · " + L("level ", "nivel ") + (col.niv + 1)).toUpperCase() + "  " + col.nodos.length;
       });
     });
     // Aristas: las internas grises con trazos que corren; los saltos entre cerebros, dorados con brillo y rótulo.
@@ -221,8 +338,8 @@ export const TRAZA_VISTAS_JS = String.raw`
         var tr = el("text", { x: cv.mx, y: cv.my + 4, "text-anchor": "middle" }, gr); tr.textContent = txt;
         DG.aristas.push({ a: a, el: pa });
       } else {
-        var pi = el("path", { d: cv.d, fill: "none", stroke: "#7D8699", "stroke-width": 1.2, opacity: 0.75, "marker-end": "url(#tz-fl)", "class": "tz-dg-flujo" }, capaA);
-        var ti = el("title", {}, pi); ti.textContent = a.verbo + (a.ev ? " · " + a.ev : "");
+        var pi = el("path", { d: cv.d, fill: "none", stroke: "#7D8699", "stroke-width": 1.2, opacity: 0.75, "marker-end": "url(#tz-fl)", "class": "tz-dg-flujo" + (a.por ? " tz-dg-via" : "") }, capaA);
+        var ti = el("title", {}, pi); ti.textContent = a.por ? L("through ", "vía ") + a.por.join(", ") : a.verbo + (a.ev ? " · " + a.ev : "");
         DG.aristas.push({ a: a, el: pi });
       }
     });
@@ -232,23 +349,33 @@ export const TRAZA_VISTAS_JS = String.raw`
     Object.keys(M.pos).forEach(function (id) {
       var p = M.pos[id], x = p.n, cc = MULTI ? colorC(x.c) : colorC(0), origen = x.lado === "origen";
       var g = el("g", { "class": "tz-dg-n" + (origen ? " origen" : ""), "data-id": id, transform: "translate(" + p.x + "," + p.y + ")" }, capaN);
-      var tt = el("title", {}, g); tt.textContent = x.nombre + (x.ev ? "\n" + x.ev : "");
+      var ch = r.chips[id];
+      var tt = el("title", {}, g); tt.textContent = x.nombre + (x.ev ? "\n" + x.ev : "") + (ch ? "\n" + L("Also calls (cross-cutting, hidden): ", "También llama (transversales, ocultas): ") + ch.join(", ") : "");
       if (origen) el("rect", { x: -2, y: -2, width: p.w + 4, height: p.h + 4, rx: 11, fill: "none", stroke: cc, "stroke-width": 4, opacity: 0.8, filter: "url(#tz-neon)" }, g);
       el("rect", { width: p.w, height: p.h, rx: 9, fill: "#121621", stroke: cc, "stroke-width": origen ? 2.6 : 1.1, "class": "tz-dg-caja" }, g);
       var t1 = el("text", { x: 11, y: 17, fill: cc, "class": "tz-dg-tipo" }, g); t1.textContent = cortar(tipoTxt(x).toUpperCase(), 30);
       var t2 = el("text", { x: 11, y: 35, "class": "tz-dg-nom" }, g); t2.textContent = cortar(nombreCorto(x), 29);
+      if (ch) { var t3 = el("text", { x: p.w - 9, y: 17, "text-anchor": "end", "class": "tz-dg-chip" }, g); t3.textContent = "+" + ch.length; }
       DG.cajasN[id] = g;
     });
     var guia = DG.host.querySelector(".tz-dg-guia");
-    guia.innerHTML = '<span><i class="tz-l-int"></i>' + L("call inside a brain", "llamada dentro de un cerebro") + '</span><span><i class="tz-l-oro"></i>' + L("jump between brains", "salto entre cerebros") + "</span><span>" + L("Drag to move · scroll to zoom · click a piece for its card", "Arrastrá para mover · rueda para acercar · clic en una pieza para su ficha") + "</span>";
+    guia.innerHTML = '<span><i class="tz-l-int"></i>' + L("call inside a brain", "llamada dentro de un cerebro") + "</span>" +
+      (r.aristas.some(function (a) { return a.por; }) ? '<span><i class="tz-l-via"></i>' + L("through a shared executor (hidden)", "vía un ejecutor compartido (oculto)") + "</span>" : "") +
+      '<span><i class="tz-l-oro"></i>' + L("jump between brains", "salto entre cerebros") + "</span><span>" + L("Drag to move · scroll to zoom · click a piece for its card", "Arrastrá para mover · rueda para acercar · clic en una pieza para su ficha") + "</span>";
     DG.host.querySelector('[data-dg="ajustar"]').textContent = L("Fit", "Ajustar");
+    var bt = DG.host.querySelector('[data-dg="transv"]');
+    bt.hidden = !DG.verTodo && !r.nTransv;
+    bt.textContent = DG.verTodo ? L("Hide cross-cutting", "Ocultar transversales") : L("Show cross-cutting (" + r.nTransv + ")", "Mostrar transversales (" + r.nTransv + ")");
+    bt.title = L("Pieces many others call (an error adapter, a shared executor): hidden so the main path reads better", "Piezas que llaman muchas otras (un adaptador de errores, un ejecutor compartido): se ocultan para que el camino principal se lea mejor");
     marcarDiagrama();
   }
   /** Marca en el diagrama la pieza de la ficha y sus aristas. */
-  function marcarDiagrama() {
+  function marcarDiagrama(hov) {
     if (!DG || !DG.cajasN || !TZ) return;
+    var f = hov || TZ.ficha;
     Object.keys(DG.cajasN).forEach(function (id) { DG.cajasN[id].classList.toggle("elegida", id === TZ.ficha); });
-    (DG.aristas || []).forEach(function (x) { x.el.classList.toggle("foco", !!TZ.ficha && (x.a.desde === TZ.ficha || x.a.hasta === TZ.ficha)); });
+    (DG.aristas || []).forEach(function (x) { x.el.classList.toggle("foco", !!f && (x.a.desde === f || x.a.hasta === f)); });
+    DG.svg.classList.toggle("tz-hov", !!hov);
   }
   function verDiagrama(on) {
     var host = hostDiagrama();
@@ -272,7 +399,7 @@ export const TRAZA_VISTAS_JS = String.raw`
   /** Índices de la página para la ficha, armados una vez. */
   function indices() {
     if (IX) return IX;
-    IX = { fid: {}, sinAs: {}, pant: {}, llegan: {}, feat: {}, paso: {}, sims: {}, llamanA: {}, llamaDe: {}, simsArch: {}, svcInfra: {} };
+    IX = { recs: [], fid: {}, sinAs: {}, pant: {}, llegan: {}, feat: {}, paso: {}, sims: {}, llamanA: {}, llamaDe: {}, simsArch: {}, svcInfra: {} };
     ((D.fidelidad && D.fidelidad.archivos) || []).forEach(function (x) { IX.fid[x.a] = x; });
     (D.sinAsociar || []).forEach(function (x) { IX.sinAs[x.a] = x; });
     (D.pantallas || []).forEach(function (p) {
@@ -283,6 +410,9 @@ export const TRAZA_VISTAS_JS = String.raw`
     // Cada paso de un recorrido, con lo que toca y lo que llama debajo: la misma regla de ids que redDeFlujo.
     var pref = function (id) { if (!MULTI) return ""; var i = id.indexOf("/"); return i > 0 ? id.slice(0, i + 1) : ""; };
     var recorrer = function (duenio, pasos) {
+      // Cada recorrido entero, con el id de cada paso: el diagrama lo usa para unir a cada llamador con lo que un
+      // ejecutor compartido llamó para él.
+      if (pasos && pasos.length) IX.recs.push({ duenio: duenio, pasos: pasos, mids: pasos.map(function (p) { return "m:" + pref(duenio) + p.evidencia.split("#")[0] + "#" + p.simbolo; }) });
       (pasos || []).forEach(function (p, i) {
         var mid = "m:" + pref(duenio) + p.evidencia.split("#")[0] + "#" + p.simbolo;
         if (IX.paso[mid]) return;
@@ -666,6 +796,8 @@ export const TRAZA_CSS =
   ".tz-dg-salto{stroke-dasharray:10 6;animation:tz-corre .9s linear infinite}.tz-dg-salto.foco{stroke-width:3}" +
   "@keyframes tz-corre{to{stroke-dashoffset:-24}}@media (prefers-reduced-motion:reduce){.tz-dg-flujo,.tz-dg-salto{animation:none}}" +
   ".tz-dg-rot text{font:600 11px var(--sans);fill:#F5D08A}" +
+  ".tz-dg-flujo.tz-dg-via{stroke-dasharray:2 5}.tz-dg-guia i.tz-l-via{border-top:2px dotted #7D8699}.tz-dg-chip{font:700 10px var(--sans);fill:#9AA4B8}" +
+  ".tz-hov .tz-dg-flujo:not(.foco),.tz-hov .tz-dg-salto:not(.foco){opacity:.12}" +
   ".tz-ficha{display:flex;flex-direction:column;gap:8px;border-width:1px;border-style:solid}.tz-ficha-cab{display:flex;align-items:center;gap:8px}" +
   ".tz-fi-tipo{font:700 10.5px var(--sans);letter-spacing:.08em;text-transform:uppercase}.tz-cerrar{margin-left:auto;border:0;background:transparent;color:var(--suave);font-size:18px;cursor:pointer;line-height:1}" +
   ".tz-fi-nom{margin:0;font:600 15px var(--sans);color:#FFFFFF;word-break:break-word}" +

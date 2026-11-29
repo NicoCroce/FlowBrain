@@ -1,5 +1,9 @@
 # Cambios
 
+## Sin publicar
+
+- El «Diagrama (2D)» de la trazabilidad se lee como el recorrido: los métodos van en columnas por nivel (controlador, servicio, caso de uso, repositorio…) y las flechas corren hacia la derecha de una columna a la siguiente, en lugar de un solo bloque de métodos con flechas cruzadas. Las piezas que llaman muchas otras se ocultan: un ejecutor compartido (un `executeUseCase`, un mediador) se reemplaza por una flecha punteada «vía …» de cada llamador a lo que el ejecutor llamó para él, y un adaptador o una utilidad que no llega a ningún dato queda como un «+N» en quien la llama. «Mostrar transversales (N)» las vuelve a dibujar. Al pasar el mouse sobre una pieza se ilumina su camino y el resto se apaga.
+
 ## 0.6.0 · 2026-11-29
 
 - En el Mapa 3D, el panel izquierdo (búsqueda, qué se ve, relaciones, tamaño, impulsos, agrupar y etiquetas) se pliega como una barra lateral para ver el cerebro más grande: el botón con el ícono de barra lateral, arriba a la izquierda del lienzo, lo oculta y el lienzo toma el ancho. Plegado, se asoma encima del lienzo al pasar el mouse por el borde izquierdo o por el botón, o al llevarle el foco con el teclado, y se va al salir (Escape lo cierra). El mismo botón lo vuelve a fijar. Ctrl/⌘+B alterna, y el estado se recuerda en el navegador.

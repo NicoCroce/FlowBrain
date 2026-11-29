@@ -17,6 +17,8 @@ type Vistas = {
   acomodarDiagrama: (r: unknown) => { pos: Pos; cajas: Array<{ c: number; x: number; ancho: number }> };
   fichaDe: (id: string) => string;
   cerebrosEnOrden: (r: unknown) => number[];
+  vistaDiagrama: (r: unknown, verTodo?: boolean) => { nodos: Array<{ id: string; _niv?: number }>; aristas: Array<{ desde: string; hasta: string; por?: string[] }>; chips: Record<string, string[]>; nTransv: number };
+  r: unknown;
 };
 
 /** Las funciones de las vistas con el alcance que les da el mapa 3D, armado a mano (en español). */
@@ -38,7 +40,7 @@ function vistas(D: any, multi: boolean, origen: string, by: Record<string, unkno
     "var L = function (en, es) { return es; }, num = String, pl = function (n, a, b) { return n === 1 ? a : b; };" +
     "var esc = function (s) { return String(s).replace(/[&<>\"']/g, ''); }, colorC = function () { return '#8FA6FF'; }, huecoTxt = String;" +
     "var en3 = function () { return null; }, ui = function () {}, $ = function () { return null; }, canvas = null;" +
-    TRAZA_VISTAS_JS + "; return { acomodarDiagrama: acomodarDiagrama, fichaDe: fichaDe, cerebrosEnOrden: cerebrosEnOrden };");
+    TRAZA_VISTAS_JS + "; return { acomodarDiagrama: acomodarDiagrama, fichaDe: fichaDe, cerebrosEnOrden: cerebrosEnOrden, vistaDiagrama: vistaDiagrama, r: TZ.r };");
   return f(ctx, () => [], {}) as Vistas;
 }
 
@@ -90,6 +92,61 @@ describe("trazabilidad: Diagrama (2D) y ficha del nodo", () => {
     // Las dos tablas van en la misma columna, una debajo de la otra.
     expect(p["api/tabla-x"]!.x).toBe(p["api/tabla-y"]!.x);
     expect(Math.abs(p["api/tabla-x"]!.y - p["api/tabla-y"]!.y)).toBeGreaterThanOrEqual(p["api/tabla-x"]!.h);
+  });
+
+  it("el diagrama oculta las piezas transversales, une cada llamador con lo que el ejecutor llamó para él y pone los métodos por nivel", () => {
+    const paso = (simbolo: string, archivo: string, nivel: number, toca: unknown[] = []) => ({ simbolo, evidencia: `repo:${archivo}#L1`, capa: "logica", nivel, desde: null, toca });
+    const D = {
+      cerebros: [], dependencias: [],
+      nodes: [
+        { id: "svc:POST:/x", t: "endpoint", n: "POST /x" },
+        { id: "tabla-a", t: "tabla", n: "a" },
+        { id: "tabla-b", t: "tabla", n: "b" },
+      ],
+      edges: [],
+      funcionalidades: [{
+        id: "feat-x",
+        recorridos: [{
+          endpoint: "svc:POST:/x",
+          pasos: [
+            paso("Ctrl.run", "ctrl.ts", 0),
+            paso("Svc.run", "svc.ts", 1),
+            paso("exec", "exec.ts", 2),
+            paso("Err.adapt", "err.ts", 3),
+            paso("Err.map", "err.ts", 4),
+            paso("CasoA.execute", "a.ts", 3),
+            paso("RepoA.save", "repo-a.ts", 4, [{ verbo: "escribe_en", hasta: "tabla-a", endpoint: null }]),
+            paso("exec", "exec.ts", 4),
+            paso("CasoB.execute", "b.ts", 5),
+            paso("Err.adapt", "err.ts", 6),
+            paso("RepoB.get", "repo-b.ts", 6, [{ verbo: "lee_de", hasta: "tabla-b", endpoint: null }]),
+          ],
+        }],
+      }],
+    };
+    const v = vistas(D, false, "svc:POST:/x");
+    const m = (archivo: string, simbolo: string) => `m:repo:${archivo}#${simbolo}`;
+    const oc = v.vistaDiagrama(v.r);
+    const ids = oc.nodos.map((x) => x.id);
+    // El ejecutor (lo llaman dos y llega a datos) y el adaptador de errores (lo llaman dos y no llega a nada) se ocultan,
+    // con lo que solo el adaptador llama.
+    expect(oc.nTransv).toBe(3);
+    for (const id of [m("exec.ts", "exec"), m("err.ts", "Err.adapt"), m("err.ts", "Err.map")]) expect(ids).not.toContain(id);
+    // Cada llamador va a lo que el ejecutor llamó para él, no a todo lo que el ejecutor llama.
+    const via = oc.aristas.filter((a) => a.por).map((a) => `${a.desde} -> ${a.hasta} (${a.por!.join()})`);
+    expect(via.sort()).toEqual([`${m("a.ts", "CasoA.execute")} -> ${m("b.ts", "CasoB.execute")} (exec)`, `${m("svc.ts", "Svc.run")} -> ${m("a.ts", "CasoA.execute")} (exec)`].sort());
+    expect(oc.chips[m("b.ts", "CasoB.execute")]).toEqual(["Err.adapt"]);
+    // Niveles: la sangría del recorrido sin el ejecutor.
+    const niv = Object.fromEntries(oc.nodos.filter((x) => x._niv !== undefined).map((x) => [x.id.slice(x.id.indexOf("#") + 1), x._niv]));
+    expect(niv).toEqual({ "Ctrl.run": 0, "Svc.run": 1, "CasoA.execute": 2, "RepoA.save": 3, "CasoB.execute": 3, "RepoB.get": 4 });
+    // Con todo a la vista: nada oculto ni unido por un ejecutor, y el ciclo exec → CasoA → exec no dispara los niveles.
+    const todo = v.vistaDiagrama(v.r, true);
+    expect(todo.nTransv).toBe(0);
+    expect(todo.aristas.some((a) => a.por)).toBe(false);
+    const nivT = Object.fromEntries(todo.nodos.filter((x) => x._niv !== undefined).map((x) => [x.id.slice(x.id.indexOf("#") + 1), x._niv]));
+    expect(nivT["exec"]).toBe(2);
+    expect(nivT["CasoA.execute"]).toBe(3);
+    expect(Math.max(...Object.values(nivT) as number[])).toBeLessThan(8);
   });
 
   it("la ficha muestra solo lo que el grafo tiene y dice lo que falta", () => {
