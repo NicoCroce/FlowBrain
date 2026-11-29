@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { Graph } from "@flowbrain/core";
-import { RED_FLUJO_JS, TRAZABILIDAD_JS, redDeFlujo, trazabilidad } from "@flowbrain/core";
+import { RED_FLUJO_JS, TRAZABILIDAD_JS, VISTA_TRAZA_JS, redDeFlujo, trazabilidad } from "@flowbrain/core";
 import { renderViewer } from "../src/index.js";
 import { GRAFO3D_JS } from "../src/viewer-3d.js";
 import { TRAZA_VISTAS_JS } from "../src/viewer-traza.js";
@@ -40,7 +40,7 @@ function vistas(D: any, multi: boolean, origen: string, by: Record<string, unkno
     "var L = function (en, es) { return es; }, num = String, pl = function (n, a, b) { return n === 1 ? a : b; };" +
     "var esc = function (s) { return String(s).replace(/[&<>\"']/g, ''); }, colorC = function () { return '#8FA6FF'; }, huecoTxt = String;" +
     "var en3 = function () { return null; }, ui = function () {}, $ = function () { return null; }, canvas = null;" +
-    TRAZA_VISTAS_JS + "; return { acomodarDiagrama: acomodarDiagrama, fichaDe: fichaDe, cerebrosEnOrden: cerebrosEnOrden, vistaDiagrama: vistaDiagrama, r: TZ.r };");
+    VISTA_TRAZA_JS + "\n" + TRAZA_VISTAS_JS + "; return { acomodarDiagrama: acomodarDiagrama, fichaDe: fichaDe, cerebrosEnOrden: cerebrosEnOrden, vistaDiagrama: vistaDiagrama, r: TZ.r };");
   return f(ctx, () => [], {}) as Vistas;
 }
 
@@ -54,7 +54,7 @@ describe("trazabilidad: Diagrama (2D) y ficha del nodo", () => {
 
   it("las funciones de las vistas no pisan ningún nombre del mapa 3D (comparten su alcance)", () => {
     const declarados = (js: string) => new Set(Array.from(js.matchAll(/^ {2}(?:function|var) ([A-Za-z_$][\w$]*)/gm), (m) => m[1]!));
-    const mapa = GRAFO3D_JS.replace(TRAZA_VISTAS_JS, "").replace(RED_FLUJO_JS, "").replace(TRAZABILIDAD_JS, "");
+    const mapa = GRAFO3D_JS.replace(TRAZA_VISTAS_JS, "").replace(RED_FLUJO_JS, "").replace(TRAZABILIDAD_JS, "").replace(VISTA_TRAZA_JS, "");
     const propios = declarados(TRAZA_VISTAS_JS), ajenos = declarados(mapa);
     expect([...propios].filter((n) => ajenos.has(n))).toEqual([]);
     expect(GRAFO3D_JS).toContain(TRAZA_VISTAS_JS);

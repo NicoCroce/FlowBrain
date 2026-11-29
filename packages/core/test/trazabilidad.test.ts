@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ConsultaError, crearContexto, redDeFlujo, redDelGrafo, trazabilidad, trazabilidadDe, type EntradaRed, type Graph, type GraphNode, type Paso } from "../src/index.js";
+import { ConsultaError, crearContexto, recorridosDeTraza, redDeFlujo, redDelGrafo, trazabilidad, trazabilidadDe, vistaDeTraza, type EntradaRed, type Graph, type GraphNode, type Paso } from "../src/index.js";
 
 const paso = (simbolo: string, evidencia: string, nivel: number, toca: Paso["toca"] = [], extra: Partial<Paso> = {}): Paso => ({ simbolo, evidencia, capa: "logica", nivel, desde: null, toca, ...extra });
 
@@ -260,5 +260,42 @@ describe("trazabilidad de un nodo", () => {
     expect(a("m:repo-api:src/usuarios.repo.ts#UsuariosRepo.cambiarClave").columnas).toEqual(["actualizado", "clave", "renovar_clave"]);
     expect(a("m:repo-api:src/usuarios.repo.ts#UsuariosRepo.validar").columnas).toBeUndefined();
     expect(a("repo-api:src/job.ts").columnas).toEqual(["baja"]);
+  });
+
+  it("la lectura del camino principal: ejecutores compartidos y utilidades como transversales, atajos por llamador y niveles", () => {
+    const ev = (a: string) => `repo-api:src/${a}#L1`;
+    const fichas = [{
+      id: "feat-x",
+      recorridos: [{
+        endpoint: "svc-api:POST:/x",
+        pasos: [
+          paso("Ctrl.run", ev("ctrl.ts"), 0),
+          paso("Svc.run", ev("svc.ts"), 1),
+          paso("exec", ev("exec.ts"), 2),
+          paso("Err.adapt", ev("err.ts"), 3),
+          paso("CasoA.execute", ev("a.ts"), 3),
+          paso("RepoA.save", ev("repo-a.ts"), 4, [{ verbo: "escribe_en", hasta: "tabla-a", endpoint: null }]),
+          paso("exec", ev("exec.ts"), 4),
+          paso("CasoB.execute", ev("b.ts"), 5),
+          paso("Err.adapt", ev("err.ts"), 6),
+          paso("RepoB.get", ev("repo-b.ts"), 6, [{ verbo: "lee_de", hasta: "tabla-b", endpoint: null }]),
+        ],
+      }],
+    }];
+    const red = redDeFlujo({ nodos: [{ id: "svc-api", tipo: "svc" }, { id: "svc-api:POST:/x", tipo: "endpoint" }, { id: "tabla-a", tipo: "tabla" }, { id: "tabla-b", tipo: "tabla" }], aristas: [], fichas });
+    const t = trazabilidad(red, "svc-api:POST:/x")!;
+    const m = (a: string, s: string) => `m:repo-api:src/${a}#${s}`;
+    const v = vistaDeTraza(t, recorridosDeTraza(fichas));
+    expect(v.oculto).toEqual({ [m("exec.ts", "exec")]: "e", [m("err.ts", "Err.adapt")]: "u" });
+    expect(v.aristas.filter((a) => a.por).map((a) => [a.desde, a.hasta, a.por]).sort()).toEqual([
+      [m("a.ts", "CasoA.execute"), m("b.ts", "CasoB.execute"), ["exec"]],
+      [m("svc.ts", "Svc.run"), m("a.ts", "CasoA.execute"), ["exec"]],
+    ]);
+    expect(v.chips[m("b.ts", "CasoB.execute")]).toEqual(["Err.adapt"]);
+    expect(v.nivel[m("repo-b.ts", "RepoB.get")]).toBe(4);
+    // Sin los recorridos no se puede unir a nadie: el ejecutor queda a la vista (no se inventa un camino).
+    const sin = vistaDeTraza(t, []);
+    expect(sin.oculto[m("exec.ts", "exec")]).toBeUndefined();
+    expect(sin.aristas.some((a) => a.por)).toBe(false);
   });
 });

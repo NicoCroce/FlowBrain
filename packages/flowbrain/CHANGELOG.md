@@ -3,6 +3,7 @@
 ## Sin publicar
 
 - El «Diagrama (2D)» de la trazabilidad se lee como el recorrido: los métodos van en columnas por nivel (controlador, servicio, caso de uso, repositorio…) y las flechas corren hacia la derecha de una columna a la siguiente, en lugar de un solo bloque de métodos con flechas cruzadas. Las piezas que llaman muchas otras se ocultan: un ejecutor compartido (un `executeUseCase`, un mediador) se reemplaza por una flecha punteada «vía …» de cada llamador a lo que el ejecutor llamó para él, y un adaptador o una utilidad que no llega a ningún dato queda como un «+N» en quien la llama. «Mostrar transversales (N)» las vuelve a dibujar. Al pasar el mouse sobre una pieza se ilumina su camino y el resto se apaga.
+- La herramienta `trazabilidad` del MCP lee el camino principal igual que el diagrama: marca cada pieza transversal (`shared_executor` o `utility`), da el nivel de cada método y los `atajos` de cada llamador a lo que un ejecutor compartido corrió para él. Es la misma función para el visor y el MCP.
 
 ## 0.6.0 · 2026-11-29
 

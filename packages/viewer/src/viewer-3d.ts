@@ -6,11 +6,11 @@
  * o separar un nodo se lleva a sus hijos. Publica `window.brainVisor` (datos, `enfocar`, `mostrarMapa`) para las
  * demás vistas. JavaScript plano dentro de `String.raw`: sin backticks ni `${`.
  */
-import { RED_FLUJO_JS, TRAZABILIDAD_JS } from "@flowbrain/core";
+import { RED_FLUJO_JS, TRAZABILIDAD_JS, VISTA_TRAZA_JS } from "@flowbrain/core";
 import { ORDEN_CEREBROS_JS } from "./orden-cerebros.js";
 import { TRAZA_CSS, TRAZA_VISTAS_JS } from "./viewer-traza.js";
 
-export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD_JS + String.raw`
+export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD_JS + "\n" + VISTA_TRAZA_JS + String.raw`
 (function () {
   "use strict";
   var D = JSON.parse(document.getElementById("datos").textContent);

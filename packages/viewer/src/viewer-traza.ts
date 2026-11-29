@@ -46,116 +46,14 @@ export const TRAZA_VISTAS_JS = String.raw`
     return e;
   }
   /**
-   * Lo que dibuja el diagrama (dec. 246): la cadena sin las piezas transversales y con los métodos por nivel.
-   * - Transversal: un paso (no el origen) al que llaman dos o más piezas de la cadena y que solo llama a otros pasos.
-   *   Si debajo no llega a ningún dato (tabla, cola, endpoint, externo) es una utilidad (un adaptador de errores, un
-   *   formateador): se oculta con lo que solo ella llama, y su llamador lleva un chip «+N». Si llega a datos es un
-   *   ejecutor compartido (un executeUseCase, un mediador): se oculta y cada llamador se une a lo que ese ejecutor
-   *   llamó para él, según los recorridos, con una flecha punteada «vía …». Si los recorridos no alcanzan para unir a
-   *   todos sus llamadores y llamados, el ejecutor queda a la vista: nunca se inventa un camino.
-   * - Nivel: dentro de cada cerebro, los métodos van en columnas por profundidad (el camino más largo desde el primero
-   *   de su capa), así las flechas corren hacia la derecha de una columna a la siguiente, como la sangría del recorrido.
-   * Con «Mostrar transversales» se dibujan todas las piezas, también por nivel.
+   * Lo que dibuja el diagrama (dec. 246-247): la lectura del core (vistaDeTraza: sin piezas transversales, con los
+   * métodos por nivel), con la columna de cada pieza.
    */
   function vistaDiagrama(r, verTodo) {
     indices();
-    var idx = {}, sale = {}, entra = {};
-    r.nodos.forEach(function (x) { idx[x.id] = x; sale[x.id] = []; entra[x.id] = []; });
-    r.aristas.forEach(function (a) { if (idx[a.desde] && idx[a.hasta]) { sale[a.desde].push(a); entra[a.hasta].push(a); } });
-    var esM = function (id) { return !!idx[id] && idx[id].tipo === "metodo"; };
-    var datos = {};
-    var llegaADatos = function (id, vis) {
-      if (datos[id] !== undefined) return datos[id];
-      if (vis[id]) return false;
-      vis[id] = true;
-      var si = sale[id].some(function (a) { return !esM(a.hasta) || llegaADatos(a.hasta, vis); });
-      datos[id] = si;
-      return si;
-    };
-    var llamadores = function (id) { var u = {}; entra[id].forEach(function (a) { u[a.desde] = true; }); return Object.keys(u); };
-    var oculto = {}, derivadas = {}, nTransv = 0;
-    var recs = (IX.recs || []).filter(function (w) { return idx[w.duenio]; });
-    if (!verTodo) {
-      r.nodos.forEach(function (x) {
-        if (!esM(x.id) || x.lado === "origen" || llamadores(x.id).length < 2 || !sale[x.id].every(function (a) { return esM(a.hasta); })) return;
-        var t = llegaADatos(x.id, {}) ? (sale[x.id].length ? "e" : null) : "u";
-        if (t) oculto[x.id] = t;
-      });
-      // Lo que solo llaman utilidades ocultas, y no llega a datos, se va con ellas.
-      for (var vuelta = 0, mas = true; mas && vuelta < 50; vuelta++) {
-        mas = false;
-        r.nodos.forEach(function (x) {
-          if (oculto[x.id] || !esM(x.id) || x.lado === "origen" || llegaADatos(x.id, {}) || !entra[x.id].length) return;
-          if (entra[x.id].every(function (a) { return oculto[a.desde] === "u"; })) { oculto[x.id] = "u"; mas = true; }
-        });
-      }
-      // Los ejecutores: cada llamador va a lo que el ejecutor llamó para él, según los recorridos que pasan por la cadena.
-      var unir = function () {
-        derivadas = {};
-        recs.forEach(function (w) {
-          var pila = [];
-          w.pasos.forEach(function (p, i) {
-            var mid = w.mids[i];
-            pila.length = p.nivel; pila[p.nivel] = mid;
-            if (oculto[mid] || !idx[mid]) return;
-            var k = p.nivel - 1, pasa = [];
-            while (k >= 0 && oculto[pila[k]] === "e") { pasa.unshift(pila[k]); k--; }
-            if (!pasa.length || (k >= 0 && oculto[pila[k]])) return;
-            var padre = k >= 0 ? pila[k] : w.duenio;
-            if (!idx[padre] || padre === mid) return;
-            var kk = padre + "\u0000" + mid, d = derivadas[kk] = derivadas[kk] || { desde: padre, hasta: mid, via: [] };
-            pasa.forEach(function (e) { if (d.via.indexOf(e) < 0) d.via.push(e); });
-          });
-        });
-      };
-      var cubre = function (e, desde, hasta) { return Object.keys(derivadas).some(function (k) { var d = derivadas[k]; return d.via.indexOf(e) >= 0 && (!desde || d.desde === desde) && (!hasta || d.hasta === hasta); }); };
-      for (var intento = 0; intento < 8; intento++) {
-        unir();
-        var falla = Object.keys(oculto).filter(function (e) {
-          if (oculto[e] !== "e") return false;
-          return entra[e].some(function (a) { return !oculto[a.desde] && !cubre(e, a.desde, null); }) || sale[e].some(function (a) { return !oculto[a.hasta] && !cubre(e, null, a.hasta); });
-        });
-        if (!falla.length) break;
-        falla.forEach(function (e) { delete oculto[e]; });
-      }
-      nTransv = Object.keys(oculto).length;
-    }
-    var nodos = r.nodos.filter(function (x) { return !oculto[x.id]; });
-    var directas = {}, aristas = [];
-    r.aristas.forEach(function (a) { if (idx[a.desde] && idx[a.hasta] && !oculto[a.desde] && !oculto[a.hasta]) { aristas.push(a); directas[a.desde + "\u0000" + a.hasta] = true; } });
-    Object.keys(derivadas).forEach(function (k) {
-      var d = derivadas[k];
-      if (directas[k]) return;
-      var ca = idx[d.desde].c, cb = idx[d.hasta].c;
-      aristas.push({ desde: d.desde, hasta: d.hasta, verbo: "llama_a", ev: null, via: null, cruza: ca !== cb, por: d.via.map(function (e) { return idx[e].nombre; }) });
-    });
-    // Chips: las utilidades ocultas que llama cada pieza a la vista.
-    var chips = {};
-    nodos.forEach(function (x) { sale[x.id].forEach(function (a) { if (oculto[a.hasta] === "u") { var l = chips[x.id] = chips[x.id] || []; if (l.indexOf(idx[a.hasta].nombre) < 0) l.push(idx[a.hasta].nombre); } }); });
-    // Nivel de cada método dentro de su cerebro y su capa: el camino más largo desde los que nadie de su grupo llama.
-    // Un ciclo (un ejecutor compartido que vuelve a llamarse por otro caso de uso) no cuenta: se recorre en
-    // profundidad desde los que nadie del grupo llama y se ignoran las aristas que vuelven a uno abierto.
-    var niv = {}, grupo = function (x) { return x.c + "|" + x.capa; }, hijos = {}, conPadre = {};
-    nodos.forEach(function (x) { if (x.tipo === "metodo") { niv[x.id] = 0; hijos[x.id] = []; } });
-    aristas.forEach(function (a) {
-      if (niv[a.desde] === undefined || niv[a.hasta] === undefined || grupo(idx[a.desde]) !== grupo(idx[a.hasta]) || a.desde === a.hasta) return;
-      if (hijos[a.desde].indexOf(a.hasta) < 0) hijos[a.desde].push(a.hasta);
-      conPadre[a.hasta] = true;
-    });
-    var estado = {}, orden = [], adelante = {};
-    var dfs = function (m) {
-      estado[m] = 1;
-      adelante[m] = [];
-      hijos[m].forEach(function (h) { if (estado[h] === 1) return; adelante[m].push(h); if (!estado[h]) dfs(h); });
-      estado[m] = 2;
-      orden.push(m);
-    };
-    var ms = Object.keys(niv);
-    ms.filter(function (m) { return !conPadre[m]; }).concat(ms).forEach(function (m) { if (!estado[m]) dfs(m); });
-    // El orden inverso de salida es topológico sin las aristas de vuelta: el camino más largo en una pasada.
-    orden.reverse().forEach(function (m) { adelante[m].forEach(function (h) { if (niv[h] < niv[m] + 1) niv[h] = niv[m] + 1; }); });
-    nodos.forEach(function (x) { x._niv = niv[x.id]; x._col = niv[x.id] === undefined ? x.capa : x.capa + (niv[x.id] + 1) / 1000; });
-    return { nodos: nodos, aristas: aristas, chips: chips, nTransv: nTransv, origen: r.origen };
+    var v = vistaDeTraza(r, IX.recs, verTodo);
+    v.nodos.forEach(function (x) { var n = v.nivel[x.id]; x._niv = n; x._col = n === undefined ? x.capa : x.capa + (n + 1) / 1000; });
+    return v;
   }
   /** Ubica cada pieza: una caja por cerebro, una columna por capa (los métodos, una por nivel), el orden por baricentro. */
   function acomodarDiagrama(r) {

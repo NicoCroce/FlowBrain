@@ -435,6 +435,10 @@ $ARGUMENTS
      mediator, \`bus.Send(new CreateOrder())\`), join the caller directly to the handler registered for that message.
      If the parser opened a dispatch to every implementation, remove the wrong ones with
      \`quitar: [{ "tipo": "invocacion", "archivo": "…", "desde": "Executor.run", "hacia": "Other.execute" }]\`.
+     With the bindings in place, the trace marks the executor as a **shared executor** (\`transversal\`) and joins each
+     caller to what it ran for that caller (\`atajos\`); the viewer's diagram hides it and draws those shortcuts. Without
+     them FlowBrain cannot tell which caller goes where and keeps the executor in sight. Cross-cutting utilities (an
+     error adapter, a formatter, a logger that touches no data) need nothing from you: they are detected and folded.
    - A **reference** joins a symbol with a type, interface, enum, class or constant it names without calling it
      (declared in \`simbolos\` with \`tipo\` \`tipo\`, \`interfaz\`, \`enum\`, \`clase\` or \`constante\`): with that,
      \`riesgo\` follows a change in a type to whoever uses it.
