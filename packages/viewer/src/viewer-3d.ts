@@ -1217,6 +1217,7 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
     else if (d.acc === "tz-ficha-cerrar" && TZ) { TZ.ficha = null; TZ.codigo = null; marcarDiagrama(); }
     else if (d.acc === "tz-codigo" && TZ && TZ.ficha) { verCodigo(TZ.idx[TZ.ficha] || fichaPieza(TZ.ficha)); return; }
     else if (d.acc === "tz-desde" && TZ && TZ.ficha) { entrarTraza(TZ.ficha); return; }
+    else if (d.acc === "tz-filtro" && TZ && TZ.ficha) TZ.filtro = { tabla: TZ.ficha, metodo: d.m || null };
     else return;
     ui();
   });

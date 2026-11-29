@@ -314,6 +314,12 @@ export const TRAZA_VISTAS_JS = String.raw`
   /** Una pieza elegida (en el diagrama, el mapa o la lista): su ficha en el panel. */
   function elegirEnTraza(id) {
     if (!TZ) return;
+    // Una tabla elegida justo después de un método que la toca abre filtrada por ese método (su ficha muestra solo lo
+    // suyo); elegir otra pieza quita el filtro.
+    var prev = TZ.ficha;
+    if (RED.tipo[id] === "tabla") {
+      if (!(TZ.filtro && TZ.filtro.tabla === id)) TZ.filtro = prev && RED.tipo[prev] === "metodo" && tablasDeMetodo(prev).por[id] ? { tabla: id, metodo: prev } : null;
+    } else TZ.filtro = null;
     TZ.ficha = id; TZ.codigo = null;
     var n3 = en3(id);
     if (n3) TZ.hov = n3;
@@ -497,13 +503,6 @@ export const TRAZA_VISTAS_JS = String.raw`
   }
   var archCorto = function (a) { var s = a.slice(a.indexOf(":") + 1); return s.slice(s.lastIndexOf("/") + 1); };
   var listaArchivos = function (as, tope) { tope = tope || 10; return as.slice(0, tope).map(function (a) { return TZ.idx[a] ? chipN(a, archCorto(a)) : '<span class="chip" title="' + esc(a) + '">' + esc(archCorto(a)) + "</span>"; }).join("") + (as.length > tope ? ' <span class="tz-mas">' + L("and " + (as.length - tope) + " more", "y " + (as.length - tope) + " más") + "</span>" : ""); };
-  function tocaHtml(pasos) {
-    var t = {};
-    pasos.forEach(function (p) { (p.toca || []).forEach(function (k) { if (k.verbo !== "lee_de" && k.verbo !== "escribe_en") return; var kk = k.verbo + "|" + k.hasta; t[kk] = t[kk] || { verbo: k.verbo, hasta: k.hasta, cols: [] }; (k.columnas || []).forEach(function (c) { if (t[kk].cols.indexOf(c) < 0) t[kk].cols.push(c); }); }); });
-    var ks = Object.keys(t);
-    if (!ks.length) return "";
-    return '<ul class="tz-ul">' + ks.map(function (k) { var x = t[k]; return "<li>" + (x.verbo === "lee_de" ? L("reads ", "lee ") : L("writes ", "escribe ")) + codigo(nombreDeId(x.hasta)) + (x.cols.length ? " <small>" + esc(x.cols.slice(0, 12).join(", ")) + (x.cols.length > 12 ? "…" : "") + "</small>" : " <small>" + L("columns not detected", "columnas no detectadas") + "</small>") + "</li>"; }).join("") + "</ul>";
-  }
   function seccionMetodo(x, arch) {
     var m = RED.metodo[x.id] || {}, out = "", ps = IX.paso[x.id], s = simboloDeMetodo(m, arch);
     if (x.capa === 2) {
@@ -513,8 +512,8 @@ export const TRAZA_VISTAS_JS = String.raw`
       out += fx(L("Who uses it", "Quién lo usa"), s ? (usan.length ? listaArchivos(usan) : L("no other file calls it", "ningún otro archivo lo llama")) : falta(L("The symbol isn't in the code index.", "El símbolo no está en el índice de código.")));
     } else {
       out += fx(L("Walk", "Recorrido"), ps ? '<ol class="tz-ol">' + [ps.p].concat(ps.debajo).slice(0, 18).map(function (p) { return '<li style="margin-left:' + Math.min(5, p.nivel - ps.p.nivel) * 12 + 'px">' + codigo(p.simbolo) + (p.capa ? " <small>" + esc(p.capa) + "</small>" : "") + "</li>"; }).join("") + "</ol>" + (ps.debajo.length > 17 ? '<span class="tz-mas">' + L("and " + (ps.debajo.length - 17) + " more steps", "y " + (ps.debajo.length - 17) + " pasos más") + "</span>" : "") : falta(L("Its walk isn't in the page.", "Su recorrido no está en la página.")));
-      var th = ps ? tocaHtml([ps.p].concat(ps.debajo)) : "";
-      out += fx(L("Tables read and written", "Tablas que lee y escribe"), th || L("touches no table (in its walk)", "no toca tablas (en su recorrido)"));
+      var th = tablasMetodoHtml(x.id);
+      out += fx(L("Tables read and written", "Tablas que lee y escribe"), th || L("touches no table (in its walk)", "no toca tablas (en su recorrido)"), !!th);
     }
     var hs = TZ.r.huecos.filter(function (h) { return h.en === x.id && h.texto.indexOf("sin_resolver:") === 0; });
     out += fx(L("Unresolved calls", "Llamadas sin resolver"), hs.length ? '<ul class="tz-ul">' + hs.map(function (h) { return "<li>" + codigo(h.texto.slice(13)) + " <small>" + L("no endpoint serves that path, in this brain or the connected ones", "ningún endpoint atiende esa ruta, en este cerebro ni en los conectados") + (h.ev ? " · " + esc(h.ev) : "") + "</small></li>"; }).join("") + "</ul>" : L("none", "ninguna"));
@@ -559,22 +558,125 @@ export const TRAZA_VISTAS_JS = String.raw`
     if (hs.length) out += fx(L("Gaps", "Huecos"), hs.map(function (h) { return '<span class="tz-hueco">' + esc(huecoTxt(h.texto)) + "</span>"; }).join("<br>"));
     return out;
   }
-  /** Lo que la cadena puesta hace con una tabla: por columna, si la lee o la escribe, y los accesos sin columnas. */
-  function usoEnTraza(id) {
-    var uso = {}, orden = [], sinCols = [], hay = false;
-    TZ.r.aristas.forEach(function (a) {
-      if (a.hasta !== id || (a.verbo !== "lee_de" && a.verbo !== "escribe_en")) return;
-      hay = true;
-      if (!a.columnas || !a.columnas.length) { sinCols.push(a); return; }
-      a.columnas.forEach(function (c) {
-        if (!uso[c]) { uso[c] = { lee: false, escribe: false }; orden.push(c); }
-        uso[c][a.verbo === "escribe_en" ? "escribe" : "lee"] = true;
-      });
+  /** El id de una tabla que nombra un paso («toca.hasta»), con el prefijo de su cerebro si hace falta. */
+  function idDeTabla(hasta, c) {
+    var p = prefC(c);
+    if (p && (porId[p + hasta] || RED.tipo[p + hasta])) return p + hasta;
+    if (porId[hasta] || RED.tipo[hasta]) return hasta;
+    if (RED.tipo["t:" + p + hasta]) return "t:" + p + hasta;
+    return p + hasta;
+  }
+  /**
+   * Lo que un método lee y escribe, por tabla: él y lo que llama en su recorrido (un caso de uso junta lo de sus
+   * repositorios). «sinCols»: los verbos con accesos de los que no se detectó ninguna columna.
+   */
+  function tablasDeMetodo(mid) {
+    indices();
+    var ps = IX.paso[mid], x = TZ.idx[mid] || {}, por = {}, orden = [];
+    var sumar = function (tabla, verbo, cols) {
+      var t = por[tabla];
+      if (!t) { t = por[tabla] = { tabla: tabla, lee: [], escribe: [], hay: {}, sinCols: [] }; orden.push(tabla); }
+      t.hay[verbo] = true;
+      var l = verbo === "escribe_en" ? t.escribe : t.lee;
+      (cols || []).forEach(function (c) { if (l.indexOf(c) < 0) l.push(c); });
+    };
+    if (ps) [ps.p].concat(ps.debajo).forEach(function (p) { (p.toca || []).forEach(function (k) { if (k.verbo === "lee_de" || k.verbo === "escribe_en") sumar(idDeTabla(k.hasta, x.c), k.verbo, k.columnas); }); });
+    else TZ.r.aristas.forEach(function (a) { if (a.desde === mid && (a.verbo === "lee_de" || a.verbo === "escribe_en")) sumar(a.hasta, a.verbo, a.columnas); });
+    orden.forEach(function (k) {
+      var t = por[k];
+      t.lee.sort(); t.escribe.sort();
+      if (t.hay.lee_de && !t.lee.length) t.sinCols.push("lee_de");
+      if (t.hay.escribe_en && !t.escribe.length) t.sinCols.push("escribe_en");
     });
-    return hay ? { uso: uso, orden: orden.sort(), sinCols: sinCols } : null;
+    return { por: por, orden: orden };
+  }
+  /**
+   * Lo que la cadena puesta hace con una tabla: por columna, si la lee o la escribe y quién («quien»), y los accesos
+   * sin columnas. Con «metodo», solo lo de ese método (y lo que llama en su recorrido).
+   */
+  function usoEnTraza(id, metodo) {
+    var uso = {}, orden = [], sinCols = [], quien = {}, hay = false;
+    var marcar = function (c, verbo, desde) {
+      if (!uso[c]) { uso[c] = { lee: false, escribe: false }; orden.push(c); quien[c] = { lee: [], escribe: [] }; }
+      var k = verbo === "escribe_en" ? "escribe" : "lee";
+      uso[c][k] = true;
+      if (desde && quien[c][k].indexOf(desde) < 0) quien[c][k].push(desde);
+    };
+    if (metodo) {
+      var tm = tablasDeMetodo(metodo).por[id];
+      if (!tm) return null;
+      hay = true;
+      tm.escribe.forEach(function (c) { marcar(c, "escribe_en", null); });
+      tm.lee.forEach(function (c) { marcar(c, "lee_de", null); });
+      tm.sinCols.forEach(function (v) { sinCols.push({ verbo: v, desde: metodo }); });
+      quien = null;
+    } else {
+      TZ.r.aristas.forEach(function (a) {
+        if (a.hasta !== id || (a.verbo !== "lee_de" && a.verbo !== "escribe_en")) return;
+        hay = true;
+        if (!a.columnas || !a.columnas.length) { sinCols.push(a); return; }
+        a.columnas.forEach(function (c) { marcar(c, a.verbo, a.desde); });
+      });
+    }
+    return hay ? { uso: uso, orden: orden.sort(), sinCols: sinCols, quien: quien } : null;
   }
   function marcaUso(u) {
     return (u.escribe ? '<span class="tz-uso esc">' + L("writes", "escribe") + "</span>" : "") + (u.lee ? '<span class="tz-uso lee">' + L("reads", "lee") + "</span>" : "");
+  }
+  /** El nombre corto de un método (sin la clase), para no llenar la grilla. */
+  var cortoM = function (id) { var nm = nombreDeId(id); return nm.slice(nm.lastIndexOf(".") + 1); };
+  /**
+   * La grilla de columnas de una tabla. Con «t» (lo que una cadena o un método toca): las tocadas primero, resaltadas
+   * y marcadas; las que el esquema no tiene, marcadas; y, si se sabe, quién toca cada una.
+   */
+  function grillaColumnas(cols, t) {
+    var uso = t ? t.uso : {};
+    var filas = cols.map(function (c) { return { c: c, u: uso[c.nombre] || null }; });
+    if (t) {
+      var esq = {};
+      cols.forEach(function (c) { esq[c.nombre] = true; });
+      t.orden.forEach(function (c) { if (!esq[c]) filas.push({ c: { nombre: c }, u: uso[c], fuera: true }); });
+      filas = filas.filter(function (f) { return f.u && !f.fuera; }).concat(filas.filter(function (f) { return f.fuera; }), filas.filter(function (f) { return !f.u; }));
+    }
+    // Quién toca cada columna: el número de su chip en «En esta cadena» (el nombre entero, al pasar el mouse).
+    var quienDe = function (nombre) {
+      var q = t && t.quien && t.quien[nombre];
+      if (!q) return "";
+      var ms = q.escribe.concat(q.lee.filter(function (m) { return q.escribe.indexOf(m) < 0; }));
+      ms.sort(function (a, b) { return ((t.numero || {})[a] || 99) - ((t.numero || {})[b] || 99); });
+      return ms.length ? '<span class="tz-qn">' + ms.map(function (m) { var k = (t.numero || {})[m]; return '<span class="tz-num" title="' + esc(nombreDeId(m)) + '">' + esc(k ? String(k) : cortoM(m)) + "</span>"; }).join("") + "</span>" : "";
+    };
+    var fila = function (f) {
+      var c = f.c;
+      return "<tr" + (f.u ? ' class="tz-toca"' : "") + "><td>" + esc(c.nombre) + (f.fuera ? ' <small class="tz-falta">' + L("not in the schema", "no está en el esquema") + "</small>" : "") + "</td>" + (t ? '<td class="tz-cad">' + (f.u ? marcaUso(f.u) + quienDe(c.nombre) : "") + "</td>" : "") +
+        "<td>" + esc(f.fuera ? "?" : c.tipo || "?") + "</td><td>" + (c.nulo ? "✓" : "") + "</td><td>" + (c.pk ? "✓" : "") + "</td></tr>";
+    };
+    return '<table class="tz-tabla"><tr><th>' + L("name", "nombre") + "</th>" + (t ? "<th>" + L("chain", "cadena") + "</th>" : "") + "<th>" + L("type", "tipo") + "</th><th>" + L("null", "nulo") + "</th><th>pk</th></tr>" + filas.slice(0, 40).map(fila).join("") + "</table>" +
+      (filas.length > 40 ? '<span class="tz-mas">' + L("and " + (filas.length - 40) + " more", "y " + (filas.length - 40) + " más") + "</span>" : "");
+  }
+  var CAMINO_COLS = function () { return L("To complete them, teach the index how this code names the columns: an extractor of accesos with columnas (flowbrain coverage --guide), or run /flowbrain-study.", "Para completarlas, enseñale al índice cómo nombra este código las columnas: un extractor de accesos con columnas (flowbrain coverage --guide), o corré /flowbrain-study."); };
+  /**
+   * Ficha de un método: un bloque por tabla que lee o escribe (él y lo que llama), con sus columnas, cuántas de las
+   * del esquema y el esquema desplegable con las suyas resaltadas. El nombre de la tabla abre su ficha filtrada por él.
+   */
+  function tablasMetodoHtml(mid) {
+    var tm = tablasDeMetodo(mid);
+    if (!tm.orden.length) return "";
+    return tm.orden.map(function (tid) {
+      var t = tm.por[tid], n = porId[tid], cols = (n && n.at && n.at.columnas) || [], de = cols.length ? L(" of " + cols.length, " de " + cols.length) : "";
+      var nombre = nombreDeId(tid), cab = TZ.idx[tid] ? chipN(tid, nombre) : '<span class="chip">' + esc(nombre) + "</span>", cuenta = [];
+      if (t.hay.escribe_en) cuenta.push(L("writes ", "escribe ") + "<b>" + t.escribe.length + "</b>" + de);
+      if (t.hay.lee_de) cuenta.push(L("reads ", "lee ") + "<b>" + t.lee.length + "</b>" + de);
+      var lista = (t.escribe.length ? '<div class="tz-tbm-c"><span class="tz-uso esc">' + L("writes", "escribe") + "</span>" + t.escribe.map(codigo).join(" ") + "</div>" : "") +
+        (t.lee.length ? '<div class="tz-tbm-c"><span class="tz-uso lee">' + L("reads", "lee") + "</span>" + t.lee.map(codigo).join(" ") + "</div>" : "");
+      var sin = t.sinCols.length ? '<div class="tz-hueco-cols"><small>' + (t.sinCols.length === 2 ? L("Columns not detected (reads and writes). ", "Sin columnas detectadas (lee y escribe). ") : t.sinCols[0] === "lee_de" ? L("Read columns not detected. ", "Sin columnas detectadas de lo que lee. ") : L("Written columns not detected. ", "Sin columnas detectadas de lo que escribe. ")) + CAMINO_COLS() + "</small></div>" : "";
+      var u = { uso: {}, orden: [], quien: null };
+      t.escribe.concat(t.lee).forEach(function (c) { if (!u.uso[c]) { u.uso[c] = { lee: false, escribe: false }; u.orden.push(c); } });
+      t.escribe.forEach(function (c) { u.uso[c].escribe = true; });
+      t.lee.forEach(function (c) { u.uso[c].lee = true; });
+      var esquema = cols.length ? '<details class="tz-esq"><summary>' + L("See schema", "Ver esquema") + "</summary>" + grillaColumnas(cols, u) + "</details>" : "";
+      return '<div class="tz-tbm"><div class="tz-tbm-cab">' + cab + " <small>" + cuenta.join(" · ") + "</small></div>" + lista + sin + esquema + "</div>";
+    }).join("");
   }
   /** «Quién la lee» / «Quién la escribe»: cada método o pieza con las columnas que toca, si se conocen. */
   function quienTocaHtml(id, verbo) {
@@ -591,40 +693,42 @@ export const TRAZA_VISTAS_JS = String.raw`
   }
   function seccionTabla(x) {
     var n = porId[x.id], a = (n && n.at) || {}, out = "";
-    var cols = a.columnas || [];
-    // Abierta desde una traza: lo que esta cadena lee y escribe de la tabla va arriba y marcado en la grilla.
-    var t = x.lado !== "fuera" && TZ.idx[x.id] ? usoEnTraza(x.id) : null, uso = t ? t.uso : {};
-    if (t) {
-      var enEsq = {}, nEsc = 0, nLee = 0, fuera = [];
-      cols.forEach(function (c) { enEsq[c.nombre] = true; });
-      t.orden.forEach(function (c) { if (uso[c].escribe) nEsc++; if (uso[c].lee) nLee++; if (cols.length && !enEsq[c]) fuera.push(c); });
-      var de = cols.length ? L(" of " + cols.length, " de " + cols.length) : "";
-      var res = t.orden.length
-        ? L("This chain writes ", "Esta cadena escribe ") + "<b>" + nEsc + "</b>" + de + L(pl(cols.length || nEsc, " column", " columns"), (cols.length || nEsc) === 1 ? " columna" : " columnas") + " · " + L("reads ", "lee ") + "<b>" + nLee + "</b>" +
-          (fuera.length ? ' <small class="tz-falta">· ' + L(fuera.length + " not in the schema", fuera.length + " no " + (fuera.length === 1 ? "está" : "están") + " en el esquema") + "</small>" : "")
-        : falta(L("This chain reaches the table, but no access says which columns it touches.", "Esta cadena llega a la tabla, pero ningún acceso dice qué columnas toca."));
-      if (t.sinCols.length) {
-        var quien = t.sinCols.map(function (e) { return (e.verbo === "escribe_en" ? L("writes: ", "escribe: ") : L("reads: ", "lee: ")) + nombreDeId(e.desde); }).filter(function (v, i, xs) { return xs.indexOf(v) === i; });
-        res += '<div class="tz-hueco-cols"><small>' + L("Columns not detected in ", "Sin columnas detectadas en ") + quien.slice(0, 6).map(function (q) { return codigo(q); }).join(" ") + (quien.length > 6 ? "…" : "") + "<br>" +
-          L("To complete them, teach the index how this code names the columns: an extractor of accesos with columnas (flowbrain coverage --guide), or run /flowbrain-study.", "Para completarlas, enseñale al índice cómo nombra este código las columnas: un extractor de accesos con columnas (flowbrain coverage --guide), o corré /flowbrain-study.") + "</small></div>";
+    var cols = a.columnas || [], enTraza = x.lado !== "fuera" && !!TZ.idx[x.id];
+    // Abierta desde una traza: lo que esta cadena (o un método de ella) lee y escribe de la tabla va arriba y marcado.
+    var filtro = enTraza && TZ.filtro && TZ.filtro.tabla === x.id ? TZ.filtro.metodo : null;
+    var t = enTraza ? usoEnTraza(x.id, filtro) : null;
+    if (enTraza) {
+      // Los métodos de la cadena que la tocan: elegir uno muestra solo lo suyo.
+      var ms = [];
+      TZ.r.aristas.forEach(function (e) { if (e.hasta === x.id && (e.verbo === "lee_de" || e.verbo === "escribe_en") && ms.indexOf(e.desde) < 0 && RED.tipo[e.desde] === "metodo") ms.push(e.desde); });
+      if (filtro && ms.indexOf(filtro) < 0) ms.unshift(filtro);
+      var numero = {};
+      ms.forEach(function (m, i) { numero[m] = i + 1; });
+      if (t) t.numero = numero;
+      var boton = function (m, txt, on) { return '<button type="button" class="chip tz-filtro' + (on ? " on" : "") + '" data-acc="tz-filtro" data-m="' + esc(m) + '"' + (m ? ' title="' + esc(nombreDeId(m)) + '"' : "") + ">" + (m ? '<span class="tz-num">' + numero[m] + "</span>" : "") + esc(txt) + "</button>"; };
+      var filtros = ms.length > 1 || filtro ? '<div class="tz-filtros">' + boton("", L("Whole chain", "Toda la cadena"), !filtro) + ms.map(function (m) { return boton(m, cortoM(m), m === filtro); }).join("") + "</div>" : "";
+      var res;
+      if (!t) res = falta(L("This method doesn't touch the table in its walk.", "Este método no toca la tabla en su recorrido."));
+      else {
+        var uso = t.uso, enEsq = {}, nEsc = 0, nLee = 0, fuera = [];
+        cols.forEach(function (c) { enEsq[c.nombre] = true; });
+        t.orden.forEach(function (c) { if (uso[c].escribe) nEsc++; if (uso[c].lee) nLee++; if (cols.length && !enEsq[c]) fuera.push(c); });
+        var de = cols.length ? L(" of " + cols.length, " de " + cols.length) : "";
+        var sujeto = filtro ? codigo(cortoM(filtro)) + " " + L("writes ", "escribe ") : L("This chain writes ", "Esta cadena escribe ");
+        res = t.orden.length
+          ? sujeto + "<b>" + nEsc + "</b>" + de + L(pl(cols.length || nEsc, " column", " columns"), (cols.length || nEsc) === 1 ? " columna" : " columnas") + " · " + L("reads ", "lee ") + "<b>" + nLee + "</b>" +
+            (fuera.length ? ' <small class="tz-falta">· ' + L(fuera.length + " not in the schema", fuera.length + " no " + (fuera.length === 1 ? "está" : "están") + " en el esquema") + "</small>" : "")
+          : falta(filtro ? L("This method touches the table, but no access says which columns.", "Este método toca la tabla, pero ningún acceso dice qué columnas.") : L("This chain reaches the table, but no access says which columns it touches.", "Esta cadena llega a la tabla, pero ningún acceso dice qué columnas toca."));
+        if (t.sinCols.length) {
+          var quien = t.sinCols.map(function (e) { return (e.verbo === "escribe_en" ? L("writes: ", "escribe: ") : L("reads: ", "lee: ")) + nombreDeId(e.desde); }).filter(function (v, i, xs) { return xs.indexOf(v) === i; });
+          res += '<div class="tz-hueco-cols"><small>' + L("Columns not detected in ", "Sin columnas detectadas en ") + quien.slice(0, 6).map(function (q) { return codigo(q); }).join(" ") + (quien.length > 6 ? "…" : "") + "<br>" + CAMINO_COLS() + "</small></div>";
+        }
       }
-      out += fx(L("In this chain", "En esta cadena"), res, true);
+      out += fx(L("In this chain", "En esta cadena"), filtros + res, true);
     }
-    // Filas: las tocadas primero (resaltadas), después el resto del esquema; las que la cadena toca y el esquema no tiene, al final de las tocadas.
-    var filas = cols.map(function (c) { return { c: c, u: uso[c.nombre] || null }; });
-    if (t) {
-      var esq = {};
-      cols.forEach(function (c) { esq[c.nombre] = true; });
-      t.orden.forEach(function (c) { if (!esq[c]) filas.push({ c: { nombre: c }, u: uso[c], fuera: true }); });
-      filas = filas.filter(function (f) { return f.u && !f.fuera; }).concat(filas.filter(function (f) { return f.fuera; }), filas.filter(function (f) { return !f.u; }));
-    }
-    var fila = function (f) {
-      var c = f.c;
-      return "<tr" + (f.u ? ' class="tz-toca"' : "") + "><td>" + esc(c.nombre) + (f.fuera ? ' <small class="tz-falta">' + L("not in the schema", "no está en el esquema") + "</small>" : "") + "</td>" + (t ? "<td>" + (f.u ? marcaUso(f.u) : "") + "</td>" : "") +
-        "<td>" + esc(f.fuera ? "?" : c.tipo || "?") + "</td><td>" + (c.nulo ? "✓" : "") + "</td><td>" + (c.pk ? "✓" : "") + "</td></tr>";
-    };
     var vacio = n ? L("The graph has no columns for it.", "El grafo no tiene sus columnas.") : L("It has no page in the brain: only its name is known.", "No tiene página en el brain: solo se sabe su nombre.");
-    out += fx(L("Columns", "Columnas"), filas.length ? (cols.length ? "" : falta(vacio) + "<br>") + '<table class="tz-tabla"><tr><th>' + L("name", "nombre") + "</th>" + (t ? "<th>" + L("chain", "cadena") + "</th>" : "") + "<th>" + L("type", "tipo") + "</th><th>" + L("null", "nulo") + "</th><th>pk</th></tr>" + filas.slice(0, 40).map(fila).join("") + "</table>" + (filas.length > 40 ? '<span class="tz-mas">' + L("and " + (filas.length - 40) + " more", "y " + (filas.length - 40) + " más") + "</span>" : "") : falta(vacio), !!t);
+    var hayFilas = cols.length || (t && t.orden.length);
+    out += fx(L("Columns", "Columnas"), hayFilas ? (cols.length ? "" : falta(vacio) + "<br>") + grillaColumnas(cols, t) : falta(vacio), enTraza);
     out += fx(L("Foreign keys", "Claves foráneas"), falta(L("The graph doesn't record foreign keys.", "El grafo no registra claves foráneas.")));
     out += fx(L("Who reads it", "Quién la lee"), quienTocaHtml(x.id, "lee_de"), true);
     out += fx(L("Who writes it", "Quién la escribe"), quienTocaHtml(x.id, "escribe_en"), true);
@@ -738,6 +842,10 @@ export const TRAZA_CSS =
   ".tz-tabla{border-collapse:collapse;font-size:11.5px;width:100%}.tz-tabla th{color:var(--suave);font-weight:500;text-align:left}.tz-tabla td,.tz-tabla th{padding:2px 6px 2px 0;border-bottom:1px solid var(--borde)}" +
   ".tz-tabla tr.tz-toca td{background:rgba(245,185,74,.10);color:#FFFFFF}.tz-tabla tr.tz-toca td:first-child{box-shadow:inset 2px 0 0 #F5B94A;padding-left:6px}" +
   ".tz-uso{display:inline-block;margin:0 4px 0 0;padding:0 6px;border:1px solid;border-radius:9px;font:600 10px var(--sans);letter-spacing:.04em}.tz-uso.esc{color:#F5B94A;border-color:#F5B94A}.tz-uso.lee{color:#8FD3FF;border-color:#8FD3FF}" +
+  ".tz-tabla td.tz-cad{white-space:normal}.tz-qn{display:inline-flex;gap:3px;margin-left:4px;vertical-align:middle}.tz-num{display:inline-block;min-width:15px;padding:0 3px;border-radius:7px;background:#232A3A;color:#C9D1E0;font:600 10px/15px var(--sans);text-align:center}.tz-filtro .tz-num{margin-right:5px}" +
+  ".tz-filtros{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 8px}.tz-filtro{cursor:pointer;font-size:11px}.tz-filtro.on{border-color:#FFE08A;color:#FFE08A}" +
+  ".tz-tbm{padding:6px 0 8px;border-bottom:1px solid var(--borde)}.tz-tbm:last-child{border-bottom:0}.tz-tbm-cab{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.tz-tbm-cab .chip{margin:0}" +
+  ".tz-tbm-c{margin-top:4px;display:flex;flex-wrap:wrap;gap:4px;align-items:center}.tz-esq{margin-top:6px}.tz-esq summary{cursor:pointer;color:var(--suave);font-size:11.5px}" +
   ".tz-hueco-cols{margin-top:6px;color:var(--suave)}.tz-quien>div{margin:0 0 4px}.tz-quien small{color:var(--suave)}" +
   ".tz-pedir{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.tz-pedir .lbl{width:100%}" +
   ".tz-pre{max-height:340px;overflow:auto;margin:0;padding:8px;border:1px solid var(--borde);border-radius:8px;background:#0B0E14;font:400 11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre}" +

@@ -41,7 +41,7 @@ function vistas(D: any, multi: boolean, origen: string, by: Record<string, unkno
     "var L = function (en, es) { return es; }, num = String, pl = function (n, a, b) { return n === 1 ? a : b; };" +
     "var esc = function (s) { return String(s).replace(/[&<>\"']/g, ''); }, colorC = function () { return '#8FA6FF'; }, huecoTxt = String;" +
     "var en3 = function () { return null; }, ui = function () {}, $ = function () { return null; }, canvas = null;" +
-    VISTA_TRAZA_JS + "\n" + TRAZA_VISTAS_JS + "; return { acomodarDiagrama: acomodarDiagrama, fichaDe: fichaDe, cerebrosEnOrden: cerebrosEnOrden, vistaDiagrama: vistaDiagrama, r: TZ.r, caminoDiagrama: caminoDiagrama };");
+    VISTA_TRAZA_JS + "\n" + TRAZA_VISTAS_JS + "; return { acomodarDiagrama: acomodarDiagrama, fichaDe: fichaDe, cerebrosEnOrden: cerebrosEnOrden, vistaDiagrama: vistaDiagrama, r: TZ.r, caminoDiagrama: caminoDiagrama, tz: TZ };");
   return f(ctx, () => [], {}) as Vistas;
 }
 
@@ -212,8 +212,10 @@ describe("trazabilidad: Diagrama (2D) y ficha del nodo", () => {
     // La grilla: primero las tocadas (resaltadas, con su marca), después la del esquema que no aparece, después el resto.
     const filas = Array.from(f.matchAll(/<tr( class="tz-toca")?><td>([a-z_]+)/g), (m) => `${m[2]}${m[1] ? "*" : ""}`);
     expect(filas).toEqual(["id*", "email*", "clave*", "renovar_clave*", "legajo*", "nombre"]);
-    expect(f).toMatch(/<td>clave<\/td><td><span class="tz-uso esc">escribe<\/span><\/td>/);
-    expect(f).toMatch(/<td>email<\/td><td><span class="tz-uso lee">lee<\/span><\/td>/);
+    // Cada fila marcada dice quién la toca.
+    // (por el número de su chip: 1 changePassword, 2 loadUser, 3 validateUser).
+    expect(f).toMatch(/<td>clave<\/td><td class="tz-cad"><span class="tz-uso esc">escribe<\/span><span class="tz-qn"><span class="tz-num" title="UsersRepo.changePassword">1<\/span><\/span><\/td>/);
+    expect(f).toMatch(/<td>email<\/td><td class="tz-cad"><span class="tz-uso lee">lee<\/span><span class="tz-qn"><span class="tz-num" title="UsersRepo.loadUser">2<\/span><\/span><\/td>/);
     expect(f).toContain("legajo <small class=\"tz-falta\">no está en el esquema</small>");
     // Un acceso sin columnas detectadas no queda mudo: se nombra y se dice cómo completarlo.
     expect(f).toContain("Sin columnas detectadas en <code>lee: UsersRepo.validateUser</code>");
@@ -221,6 +223,51 @@ describe("trazabilidad: Diagrama (2D) y ficha del nodo", () => {
     // Quién la lee / la escribe, con las columnas de cada método.
     expect(f).toContain("UsersRepo.changePassword</button> <small>clave, renovar_clave</small>");
     expect(f).toContain("UsersRepo.loadUser</button> <small>email, id, legajo</small>");
+    // Un chip por método de la cadena que la toca, para ver solo lo suyo.
+    expect(f).toContain('data-acc="tz-filtro" data-m="">Toda la cadena</button>');
+    expect(f).toContain('data-m="m:repo:users.repo.ts#UsersRepo.loadUser" title="UsersRepo.loadUser"><span class="tz-num">2</span>loadUser</button>');
+  });
+
+  it("filtrada por un método, la ficha de la tabla muestra solo lo suyo; la ficha del método trae un bloque por tabla", () => {
+    const paso = (simbolo: string, evidencia: string, nivel: number, toca: unknown[] = []) => ({ simbolo, evidencia, capa: "datos", nivel, desde: null, toca });
+    const col = (nombre: string) => ({ nombre, tipo: "string", nulo: false, pk: false });
+    const D = {
+      cerebros: [], dependencias: [],
+      nodes: [
+        { id: "svc:POST:/doc", t: "endpoint", n: "POST /doc" },
+        { id: "tabla-usuarios", t: "tabla", n: "Usuarios", at: { columnas: ["id", "nombre", "email", "clave"].map(col) } },
+        { id: "tabla-documentos", t: "tabla", n: "Documentos", at: { columnas: ["id", "firmado"].map(col) } },
+      ],
+      edges: [],
+      funcionalidades: [{
+        id: "feat-doc",
+        recorridos: [{
+          endpoint: "svc:POST:/doc",
+          pasos: [
+            paso("DocsCtrl.run", "repo:docs.ctrl.ts#L1", 0),
+            paso("DocsRepo.getUnsigned", "repo:docs.repo.ts#L5", 1, [{ verbo: "lee_de", hasta: "tabla-usuarios", endpoint: null, columnas: ["id", "nombre"] }, { verbo: "lee_de", hasta: "tabla-documentos", endpoint: null, columnas: ["firmado"] }]),
+            paso("PermRepo.getAdmins", "repo:perm.repo.ts#L5", 1, [{ verbo: "lee_de", hasta: "tabla-usuarios", endpoint: null, columnas: ["email", "id"] }]),
+          ],
+        }],
+      }],
+    };
+    const v = vistas(D, false, "svc:POST:/doc") as Vistas;
+    const docs = "m:repo:docs.repo.ts#DocsRepo.getUnsigned";
+    // La ficha del método: un bloque por tabla con sus columnas y cuántas de las del esquema.
+    const fm = v.fichaDe(docs);
+    expect(fm).toContain('data-tz-ir="tabla-usuarios">Usuarios</button> <small>lee <b>2</b> de 4</small>');
+    expect(fm).toContain('<span class="tz-uso lee">lee</span><code>id</code> <code>nombre</code>');
+    expect(fm).toContain('data-tz-ir="tabla-documentos">Documentos</button> <small>lee <b>1</b> de 2</small>');
+    expect(fm).toContain("Ver esquema");
+    // Toda la cadena: Usuarios lee 3 (id, nombre de un método; email del otro).
+    expect(v.fichaDe("tabla-usuarios")).toContain("Esta cadena escribe <b>0</b> de 4 columnas · lee <b>3</b>");
+    // Filtrada por el repositorio de documentos: solo lo suyo, sin email.
+    const tz = (v as any).tz;
+    tz.filtro = { tabla: "tabla-usuarios", metodo: docs };
+    const ff = v.fichaDe("tabla-usuarios");
+    expect(ff).toContain("<code>getUnsigned</code> escribe <b>0</b> de 4 columnas · lee <b>2</b>");
+    expect(ff).toContain('class="chip tz-filtro on" data-acc="tz-filtro" data-m="' + docs + '"');
+    expect(ff).not.toMatch(/<tr class="tz-toca"><td>email/);
   });
 
   it("fuera de una traza, la ficha de la tabla queda como siempre: sin resumen ni marcas", () => {
