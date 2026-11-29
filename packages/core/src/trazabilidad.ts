@@ -1,7 +1,7 @@
 import type { Contexto } from "./engine/contexto.js";
 import { ConsultaError, normalizar } from "./engine/herramientas.js";
 import type { Ficha, Paso } from "./funcionalidades.js";
-import type { Graph } from "./schema.js";
+import type { EnvolturaEndpoint, Graph } from "./schema.js";
 
 /**
  * Trazabilidad completa de un nodo: la cadena de punta a punta que pasa por él, en las dos direcciones y solo por
@@ -21,7 +21,8 @@ import type { Graph } from "./schema.js";
 
 /** Lo que necesita la red de flujo: el grafo (con los ids como los ve quien la usa), las fichas y las trazas entre cerebros. */
 export interface EntradaRed {
-  nodos: Array<{ id: string; tipo: string; c?: string | number | null; nombre?: string; archivo?: string | null }>;
+  /** `envuelve`: en un endpoint, su envoltura (middleware, guardas, validación…), en orden (atributo del nodo). */
+  nodos: Array<{ id: string; tipo: string; c?: string | number | null; nombre?: string; archivo?: string | null; envuelve?: EnvolturaEndpoint[] | null }>;
   /**
    * s: desde, h: hasta, v: verbo, ev: evidencia, p: endpoint (si la arista va a un servicio por un endpoint), col: las
    * columnas que lee o escribe (un acceso a una tabla, si se conocen).
@@ -39,6 +40,24 @@ export interface EntradaRed {
 export const RED_FLUJO_JS = String.raw`function redDeFlujo(d) {
   var tipo = {}, cer = {}, nombre = {}, archivoDe = {};
   d.nodos.forEach(function (n) { tipo[n.id] = n.tipo; cer[n.id] = n.c === undefined ? null : n.c; nombre[n.id] = n.nombre || n.id; if (n.archivo) archivoDe[n.id] = n.archivo; });
+  // Envoltura (envuelve): lo que corre antes o alrededor del handler de cada endpoint no es una arista del flujo. Se
+  // guarda por endpoint (envuelve) y, al revés, por el método con su código ("m:" + simbolo) y por su archivo
+  // (envuelvePor), para que la traza de un middleware diga a qué endpoints envuelve.
+  var envuelve = {}, envuelvePor = {};
+  d.nodos.forEach(function (n) {
+    if (!n.envuelve || !n.envuelve.length) return;
+    var p0 = d.multi && n.id.indexOf("/") > 0 ? n.id.slice(0, n.id.indexOf("/") + 1) : "";
+    envuelve[n.id] = n.envuelve;
+    n.envuelve.forEach(function (w) {
+      var ks = w.simbolo ? ["m:" + p0 + w.simbolo, p0 + w.simbolo.split("#")[0]] : [];
+      ks.forEach(function (k) {
+        var l = envuelvePor[k] = envuelvePor[k] || [];
+        var x = l.filter(function (y) { return y.nombre === w.nombre && y.ev === w.evidencia; })[0];
+        if (!x) l.push(x = { nombre: w.nombre, rol: w.rol, ev: w.evidencia, simbolo: w.simbolo, endpoints: [] });
+        if (x.endpoints.indexOf(n.id) < 0) x.endpoints.push(n.id);
+      });
+    });
+  });
   var sale = {}, entra = {}, metodo = {}, porArchivo = {}, huecos = {}, claves = {};
   // Camino de error (si_falla): lo que cada paso llama solo si algo falla no es una arista del flujo. Se guarda aparte,
   // por paso (siFalla), y al revés, por manejador (fallaDe) y por el archivo del manejador (fallaPorArchivo).
@@ -168,7 +187,7 @@ export const RED_FLUJO_JS = String.raw`function redDeFlujo(d) {
     (porArchivo[a] || []).forEach(function (m) { var lm = linea(metodo[m].ev); if (lm <= l && (!mejor || lm > linea(metodo[mejor].ev))) mejor = m; });
     if (mejor) hueco(mejor, "sin_resolver:" + x.texto, x.ev);
   });
-  return { tipo: tipo, cer: cer, nombre: nombre, sale: sale, entra: entra, metodo: metodo, porArchivo: porArchivo, huecos: huecos, siFalla: siFalla, fallaDe: fallaDe, fallaPorArchivo: fallaPorArchivo };
+  return { tipo: tipo, cer: cer, nombre: nombre, sale: sale, entra: entra, metodo: metodo, porArchivo: porArchivo, huecos: huecos, siFalla: siFalla, fallaDe: fallaDe, fallaPorArchivo: fallaPorArchivo, envuelve: envuelve, envuelvePor: envuelvePor };
 }`;
 
 export const TRAZABILIDAD_JS = String.raw`function trazabilidad(red, origen, tope) {
@@ -177,7 +196,13 @@ export const TRAZABILIDAD_JS = String.raw`function trazabilidad(red, origen, top
   // lo llaman (usadoSiFalla), sin flujo.
   if (!red.tipo[origen] && red.fallaDe && red.fallaDe[origen]) {
     var fo = red.fallaDe[origen];
-    return { origen: origen, nodos: [{ id: origen, tipo: "metodo", nombre: fo.nombre, c: null, capa: 5, lado: "origen", dist: 0, archivo: fo.archivo, rol: fo.rol }], aristas: [], huecos: [], siFalla: [], usadoSiFalla: fo.desde.map(function (u) { return { manejador: origen, nombre: fo.nombre, desde: u.id, nombreDesde: u.nombre, ev: u.ev }; }), truncado: null };
+    return { origen: origen, nodos: [{ id: origen, tipo: "metodo", nombre: fo.nombre, c: null, capa: 5, lado: "origen", dist: 0, archivo: fo.archivo, rol: fo.rol }], aristas: [], huecos: [], siFalla: [], usadoSiFalla: fo.desde.map(function (u) { return { manejador: origen, nombre: fo.nombre, desde: u.id, nombreDesde: u.nombre, ev: u.ev }; }), envueltoPor: [], envuelveA: [], truncado: null };
+  }
+  // Un middleware (o guarda, interceptor…) que no es un paso de ningún recorrido: su cadena es a qué endpoints envuelve.
+  var ep0 = red.envuelvePor || {};
+  if (!red.tipo[origen] && ep0[origen]) {
+    var w0 = ep0[origen][0];
+    return { origen: origen, nodos: [{ id: origen, tipo: "metodo", nombre: w0.simbolo ? w0.simbolo.split("#").pop() : w0.nombre, c: null, capa: 5, lado: "origen", dist: 0, archivo: null, rol: w0.rol }], aristas: [], huecos: [], siFalla: [], usadoSiFalla: [], envueltoPor: [], envuelveA: ep0[origen].map(function (x) { return { nombre: x.nombre, rol: x.rol, ev: x.ev, endpoints: x.endpoints.slice().sort() }; }), truncado: null };
   }
   if (!red.tipo[origen]) return null;
   var CAPA = { feat: 0, pantalla: 1, componente: 2, archivo: 3, test: 3, endpoint: 4, svc: 5, queue: 6, tabla: 7, db: 7, ext: 8, lib: 8 };
@@ -247,7 +272,7 @@ export const TRAZABILIDAD_JS = String.raw`function trazabilidad(red, origen, top
   aristas.sort(function (a, b) { return a.desde < b.desde ? -1 : a.desde > b.desde ? 1 : a.hasta < b.hasta ? -1 : a.hasta > b.hasta ? 1 : 0; });
   var nodos = quedan.map(function (id) {
     var m = red.metodo[id], n = { id: id, tipo: red.tipo[id], nombre: red.nombre[id], c: red.cer[id], capa: capa(id), lado: lado[id], dist: dist[id] };
-    if (m) { n.ev = m.ev; n.archivo = m.archivo; n.capaCodigo = m.capa; if (m.rol) n.rol = m.rol; }
+    if (m) { n.ev = m.ev; n.archivo = m.archivo; n.capaCodigo = m.capa; if (m.rol) n.rol = m.rol; if ((red.envuelvePor || {})[id]) n.envoltura = red.envuelvePor[id][0].rol; }
     return n;
   }).sort(function (a, b) { return a.capa - b.capa || a.dist - b.dist || (a.nombre < b.nombre ? -1 : a.nombre > b.nombre ? 1 : 0); });
   var huecos = [];
@@ -264,7 +289,26 @@ export const TRAZABILIDAD_JS = String.raw`function trazabilidad(red, origen, top
     yaM[h] = true;
     fd[h].desde.forEach(function (u) { usadoSiFalla.push({ manejador: h, nombre: fd[h].nombre, desde: u.id, nombreDesde: u.nombre, ev: u.ev }); });
   });
-  return { origen: origen, nodos: nodos, aristas: aristas, huecos: huecos, siFalla: siFalla, usadoSiFalla: usadoSiFalla, truncado: nFuera ? { total: todos.length, mostrados: quedan.length, fuera: fuera } : null };
+  // Envoltura, aparte de la cadena: la de cada endpoint a la vista (agrupada: los que tienen la misma cadena van juntos)
+  // y, si el origen es (o contiene) el código de una envoltura, a qué endpoints envuelve.
+  var envueltoPor = [], porCadena = {}, ev0 = red.envuelve || {};
+  quedan.forEach(function (id) {
+    var c = ev0[id];
+    if (!c) return;
+    var k = c.map(function (w) { return w.nombre + "@" + w.evidencia; }).join("|");
+    if (!porCadena[k]) envueltoPor.push(porCadena[k] = { endpoints: [], cadena: c });
+    porCadena[k].endpoints.push(id);
+  });
+  var envuelveA = [], yaE = {};
+  [origen].concat(inicio).forEach(function (x) {
+    (ep0[x] || []).forEach(function (w) {
+      var k = w.nombre + "@" + w.ev;
+      if (yaE[k]) return;
+      yaE[k] = true;
+      envuelveA.push({ nombre: w.nombre, rol: w.rol, ev: w.ev, endpoints: w.endpoints.slice().sort() });
+    });
+  });
+  return { origen: origen, nodos: nodos, aristas: aristas, huecos: huecos, siFalla: siFalla, usadoSiFalla: usadoSiFalla, envueltoPor: envueltoPor, envuelveA: envuelveA, truncado: nFuera ? { total: todos.length, mostrados: quedan.length, fuera: fuera } : null };
 }`;
 
 /**
@@ -304,7 +348,8 @@ export const VISTA_TRAZA_JS = String.raw`function vistaDeTraza(r, recs, verTodo)
   if (!verTodo) {
     r.nodos.forEach(function (x) {
       // Una pieza de manejo de errores que el índice clasificó (rol) y que no llega a datos se oculta aunque la llame uno solo.
-      if (esM(x.id) && x.lado !== "origen" && x.rol === "manejo_errores" && !llegaADatos(x.id, {})) { oculto[x.id] = "u"; return; }
+      // Lo mismo con el código de una envoltura (un middleware que además se llama como paso).
+      if (esM(x.id) && x.lado !== "origen" && (x.rol === "manejo_errores" || x.envoltura) && !llegaADatos(x.id, {})) { oculto[x.id] = "u"; return; }
       if (!esM(x.id) || x.lado === "origen" || llamadores(x.id).length < 2 || !sale[x.id].every(function (a) { return esM(a.hasta); })) return;
       var t = llegaADatos(x.id, {}) ? (sale[x.id].length ? "e" : null) : "u";
       if (t) oculto[x.id] = t;
@@ -439,6 +484,10 @@ export interface RedDeFlujo {
   fallaDe: Record<string, { nombre: string; archivo: string; rol: string | null; desde: Array<{ id: string; nombre: string; ev: string }> }>;
   /** Por archivo (`repo:ruta`): los manejadores que viven en él. */
   fallaPorArchivo: Record<string, string[]>;
+  /** Por endpoint: su envoltura, en orden. */
+  envuelve: Record<string, EnvolturaEndpoint[]>;
+  /** Por el método con el código de una envoltura (`m:repo:archivo#Símbolo`) o su archivo: qué envuelve y a qué endpoints. */
+  envuelvePor: Record<string, Array<{ nombre: string; rol: string; ev: string; simbolo?: string; endpoints: string[] }>>;
 }
 
 export interface Trazabilidad {
@@ -447,7 +496,7 @@ export interface Trazabilidad {
    * Ordenados por capa (0 funcionalidad, 1 pantalla, 2 hook o componente, 3 archivo, 4 endpoint, 5 servicio o método,
    * 6 cola, 7 tabla, 8 externo) y distancia al origen. `tipo: "metodo"` es un paso de un recorrido, con su evidencia.
    */
-  nodos: Array<{ id: string; tipo: string; nombre: string; c: string | number | null; capa: number; lado: "origen" | "arriba" | "abajo"; dist: number; ev?: string; archivo?: string | null; capaCodigo?: string; rol?: string }>;
+  nodos: Array<{ id: string; tipo: string; nombre: string; c: string | number | null; capa: number; lado: "origen" | "arriba" | "abajo"; dist: number; ev?: string; archivo?: string | null; capaCodigo?: string; rol?: string; envoltura?: string }>;
   /** `columnas`: en un acceso a una tabla (`lee_de` / `escribe_en`), las que lee o escribe, si se detectaron. */
   aristas: Array<{ desde: string; hasta: string; verbo: string; ev: string | null; via: string | null; cruza: boolean; columnas?: string[] }>;
   /**
@@ -463,6 +512,13 @@ export interface Trazabilidad {
   siFalla: Array<{ en: string; hasta: string; nombre: string; ev: string; rol: string | null }>;
   /** Si el origen es (o contiene) un manejador de errores: quiénes lo llaman cuando algo les falla. */
   usadoSiFalla: Array<{ manejador: string; nombre: string; desde: string; nombreDesde: string; ev: string }>;
+  /**
+   * Envoltura de los endpoints de la cadena, aparte (no son aristas): los endpoints con la misma cadena van juntos;
+   * `cadena` en orden (global → grupo → clase → ruta), cada pieza con `rol`, `alcance`, `evidencia` y `simbolo`.
+   */
+  envueltoPor: Array<{ endpoints: string[]; cadena: EnvolturaEndpoint[] }>;
+  /** Si el origen es (o contiene) el código de una envoltura: a qué endpoints envuelve. */
+  envuelveA: Array<{ nombre: string; rol: string; ev: string; endpoints: string[] }>;
   /** Presente si la cadena pasaba el tope: cuántos nodos había, cuántos quedaron y, por tipo, los que quedaron afuera. */
   truncado: { total: number; mostrados: number; fuera: Record<string, number> } | null;
 }
@@ -473,10 +529,22 @@ export const trazabilidad = new Function(`${TRAZABILIDAD_JS}; return trazabilida
 /** La red de un brain solo, a partir de su grafo y sus fichas. */
 export function redDelGrafo(graph: Graph, fichas: Ficha[] = []): RedDeFlujo {
   return redDeFlujo({
-    nodos: graph.nodes.map((n) => ({ id: n.id, tipo: n.tipo, nombre: n.nombre, archivo: n.tipo === "componente" ? ((n.atributos["archivo"] as string | undefined) ?? null) : null })),
+    nodos: graph.nodes.map((n) => ({ id: n.id, tipo: n.tipo, nombre: n.nombre, archivo: n.tipo === "componente" ? ((n.atributos["archivo"] as string | undefined) ?? null) : null, ...(n.tipo === "endpoint" && n.atributos["envuelve"] ? { envuelve: n.atributos["envuelve"] as EnvolturaEndpoint[] } : {}) })),
     aristas: graph.edges.filter((e) => e.estado !== "deprecado").map((e) => ({ s: e.desde, h: e.hasta, v: e.verbo, ev: e.evidencia, p: e.endpoint })),
     fichas,
   });
+}
+
+/**
+ * Una pieza de envoltura como la lee el agente, en una línea (como las citas de `quien_llama`): `nombre (rol, alcance)
+ * @ dónde se registra`, y `· code Símbolo` (con su archivo si es otro) cuando su código es del repo. Corta, porque va
+ * en cada endpoint y el recorrido tiene presupuesto de tokens.
+ */
+export function compactarEnvoltura(w: EnvolturaEndpoint): string {
+  const base = `${w.nombre} (${w.rol}, ${w.alcance}) @ ${w.evidencia}`;
+  if (!w.simbolo) return base;
+  const i = w.simbolo.lastIndexOf("#"), archivo = w.simbolo.slice(0, i), sim = w.simbolo.slice(i + 1);
+  return `${base} · code ${sim}${w.evidencia.startsWith(`${archivo}#`) ? "" : ` @ ${archivo}`}`;
 }
 
 const CAPAS_TXT = ["feature", "screen", "hook/component", "file", "endpoint", "service/method", "queue", "table", "external", "other"];
@@ -496,18 +564,21 @@ export interface TrazabilidadParams {
 export function trazabilidadDe(ctx: Contexto, p: TrazabilidadParams) {
   const tope = p.tope ?? 150;
   if (!Number.isInteger(tope) || tope < 1 || tope > 2000) throw new ConsultaError("parametro_invalido", "tope must be between 1 and 2000");
-  let id = ctx.nodo.has(p.nodo) ? p.nodo : null;
+  let red = redes.get(ctx);
+  if (!red) redes.set(ctx, (red = redDelGrafo(ctx.graph, ctx.codigo ? [...ctx.codigo.fichas.values()] : [])));
+  let id = ctx.nodo.has(p.nodo) || red.envuelvePor[p.nodo] ? p.nodo : null;
   if (!id) {
     const q = normalizar(p.nodo);
     const iguales = ctx.graph.nodes.filter((n) => [n.nombre, ...n.aliases].some((k) => normalizar(k) === q));
+    // El código de una envoltura (un middleware, una guarda) por su nombre o su símbolo: `isAuthed`, `protectedProcedure`.
+    const envolturas = iguales.length ? [] : Object.keys(red.envuelvePor).filter((k) => k.startsWith("m:") && (normalizar(k.slice(k.lastIndexOf("#") + 1)) === q || red!.envuelvePor[k]!.some((w) => normalizar(w.nombre) === q)));
     if (iguales.length === 1) id = iguales[0]!.id;
+    else if (envolturas.length === 1) id = envolturas[0]!;
     else {
       const parecidos = (iguales.length ? iguales : ctx.graph.nodes.filter((n) => normalizar(`${n.id} ${n.nombre}`).includes(q))).slice(0, 6).map((n) => n.id);
       throw new ConsultaError("nodo_inexistente", `could not resolve the node: ${p.nodo}${parecidos.length ? ` (${parecidos.join(", ")}?)` : ""}`);
     }
   }
-  let red = redes.get(ctx);
-  if (!red) redes.set(ctx, (red = redDelGrafo(ctx.graph, ctx.codigo ? [...ctx.codigo.fichas.values()] : [])));
   const t = trazabilidad(red, id, tope)!;
   // La lectura del camino principal (la misma del diagrama del visor): qué piezas son transversales, el nivel de cada
   // método y los atajos de cada llamador a lo que un ejecutor compartido llamó para él.
@@ -529,6 +600,9 @@ export function trazabilidadDe(ctx: Contexto, p: TrazabilidadParams) {
     // Camino de error, aparte de los pasos: lo que cada pieza llama solo si algo falla (no es flujo).
     ...(t.siFalla.length ? { siFalla: t.siFalla.map((f) => ({ en: f.en, llama: f.nombre, ev: f.ev, ...(f.rol ? { rol: f.rol } : {}) })) } : {}),
     ...(t.usadoSiFalla.length ? { usadoSiFalla: t.usadoSiFalla.map((u) => ({ manejador: u.nombre, desde: u.desde, ev: u.ev })) } : {}),
+    // Envoltura, aparte de los pasos: lo que corre antes del handler de cada endpoint (no es flujo).
+    ...(t.envueltoPor.length ? { envueltoPor: t.envueltoPor.map((g) => ({ endpoints: g.endpoints, cadena: g.cadena.map(compactarEnvoltura) })) } : {}),
+    ...(t.envuelveA.length ? { envuelveA: t.envuelveA.map((w) => ({ envoltura: w.nombre, rol: w.rol, ev: w.ev, endpoints: w.endpoints.length > 30 ? [...w.endpoints.slice(0, 30), `… ${w.endpoints.length - 30} more`] : w.endpoints, total: w.endpoints.length })) } : {}),
     aristas: t.aristas.map((a) => ({ desde: a.desde, verbo: a.verbo, hasta: a.hasta, ev: a.ev, ...(a.via ? { via: a.via } : {}), ...(a.columnas ? { columnas: a.columnas } : {}) })),
     huecos: t.huecos,
     ...(t.truncado ? { truncado: t.truncado } : {}),

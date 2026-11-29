@@ -285,6 +285,18 @@ export type Relacion = z.infer<typeof RelacionSchema>;
 
 // ---------- JSON de parsers ----------
 
+/** Para qué está una pieza de la envoltura de un endpoint (ver `packages/parsers/src/envuelve.ts`). */
+export const ROLES_ENVOLTURA = ["guarda", "validacion", "log", "manejo_errores", "cors", "parseo", "limite", "seguridad", "cache", "transaccion", "middleware"] as const;
+/** Dónde se registra: en la app, en un router o grupo, en la clase del controlador o en la ruta. */
+export const ALCANCES_ENVOLTURA = ["global", "grupo", "clase", "ruta"] as const;
+export interface EnvolturaEndpoint {
+  nombre: string;
+  rol: (typeof ROLES_ENVOLTURA)[number];
+  alcance: (typeof ALCANCES_ENVOLTURA)[number];
+  evidencia: string;
+  simbolo?: string | undefined;
+}
+
 export const ContratoSchema = z
   .object({
     svc: z.string(),
@@ -303,6 +315,23 @@ export const ContratoSchema = z
           /** GRPC: dónde se declara el rpc en el `.proto` (`repo:ruta#Ln`). */
           proto: z.string().optional(),
           evidencia: z.string(),
+          /**
+           * Envoltura: lo que corre antes o alrededor del handler (middleware, guardas, validación…), en orden.
+           * `evidencia` es dónde se registra; `simbolo`, el código (`repo:archivo#Símbolo`) si es del repo.
+           */
+          envuelve: z
+            .array(
+              z
+                .object({
+                  nombre: z.string().min(1),
+                  rol: z.enum(ROLES_ENVOLTURA),
+                  alcance: z.enum(ALCANCES_ENVOLTURA),
+                  evidencia: z.string(),
+                  simbolo: z.string().optional(),
+                })
+                .strict(),
+            )
+            .optional(),
         })
         .strict(),
     ),

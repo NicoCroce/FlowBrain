@@ -187,6 +187,14 @@ $ARGUMENTS
      show error adapters or error loggers as steps; if it does, the index did not see that the call is on the error
      path (a \`Result\`/\`Either\` branch, a framework's error hook): mark it with an extractor (\`si_falla\`, see
      \`/flowbrain-study\`). And the other way: a real step marked as \`siFalla\` is unmarked with \`quitar\`.
+   - **Wrapping (\`envuelve\`), in any language.** What runs before or around an endpoint's handler (middleware,
+     guards, interceptors, validation pipes, filters, decorators, a tRPC base procedure, \`before_action\`) is not a
+     flow step: \`recorrido\` and \`trazabilidad\` show it apart (\`envueltoPor\`), in order (global → group →
+     class → route), each piece with its \`rol\` (\`guarda\`, \`validacion\`, \`log\`, \`manejo_errores\`…) and where
+     it is registered. Check two endpoints: an authenticated one must show its auth guard; if a guard, a validation or
+     a logger the code registers is missing, or something that is not middleware shows up, declare or remove it with an
+     extractor (\`envuelve\` / \`quitar\`, see \`/flowbrain-study\`). In a language FlowBrain cannot read for this
+     (\`flowbrain fidelity --signal envoltura\`), declare the whole wrapping.
    When done, \`flowbrain brains viewer\`.
 
 8. **Audit what the parser did not see.** The console only knows the calls it detected: if a module calls the back
@@ -415,6 +423,8 @@ $ARGUMENTS
                         "llamada": "smtp.SendMail", "env": ["SMTP_HOST", "SMTP_USER"] }],
      "invocaciones": [{ "desde": { "archivo": "lib/orders.ex", "simbolo": "Orders.create" },
                         "hacia": { "archivo": "lib/errors.ex", "simbolo": "Errors.to_http" }, "linea": 31, "si_falla": true }],
+     "envuelve":     [{ "nombre": "RequireAuth", "rol": "guarda", "archivo": "lib/router.ex", "linea": 12,
+                        "simbolo": "Auth.require_auth", "ruta": "/api/*" }],
      "esquema":      [{ "tabla": "orders", "archivo": "src/orders/model.go", "linea": 5,
                         "columnas": [{ "nombre": "id", "tipo": "int", "pk": true }, { "nombre": "note", "tipo": "text", "nulo": true }] }]
    }
@@ -511,6 +521,24 @@ $ARGUMENTS
      middleware registered by convention, a language without a reader) and \`"si_falla": false\` or \`quitar\` with
      \`"tipo": "si_falla"\` (\`archivo\` of the caller, optional \`desde\`, \`hacia\`, \`linea\`) for a real step it
      marked wrong. A piece called mostly on the error path gets \`rol: "manejo_errores"\` on its own.
+   - **Wrapping** (\`envuelve\`): what runs before or around an endpoint's handler (middleware, guards,
+     interceptors, validation pipes, filters, decorators) is the endpoint's wrapping, not a flow step. FlowBrain reads
+     it by text where it is registered in the usual frameworks: Express/Koa/Fastify/Hono (\`app.use\`, \`router.use\`,
+     route middleware, \`addHook\`, \`preHandler\`), tRPC (\`t.procedure.use(…)\`, base procedures such as
+     \`protectedProcedure\`, \`.input(schema)\`), NestJS (\`@UseGuards\`, \`@UseInterceptors\`, \`@UsePipes\`,
+     \`@UseFilters\`, \`APP_GUARD\`, \`useGlobal*\`, \`consumer.apply\`), Next.js \`middleware.ts\`, Laravel
+     (\`->middleware()\`, groups, Kernel, \`bootstrap/app.php\`), Django (\`MIDDLEWARE\`, decorators, DRF
+     \`permission_classes\`), Flask (\`before_request\`), FastAPI (\`Depends\`, \`add_middleware\`, router
+     \`dependencies\`), Spring (filters, \`HandlerInterceptor\`, \`@PreAuthorize\`, \`@ControllerAdvice\`), ASP.NET
+     (\`app.Use…\`, \`[Authorize]\`, filters, \`RequireAuthorization\`), Go (\`r.Use\`, groups, route middleware,
+     handler chains) and Rails (\`before_action\`, \`config.middleware\`). Declare with \`envuelve\` what it does not
+     see (another language, a registration built at runtime, a Phoenix \`plug\`): \`nombre\`, where it is registered
+     (\`archivo\`, \`linea\`), \`rol\` (\`guarda\`, \`validacion\`, \`log\`, \`manejo_errores\`, \`cors\`, \`parseo\`,
+     \`limite\`, \`seguridad\`, \`cache\`, \`transaccion\`, \`middleware\`; by its name if omitted), \`simbolo\` (its
+     code in that file, if it is the project's) and which endpoints: \`metodo\` and \`ruta\` (\`*\` at the end for a
+     prefix); without \`ruta\`, every endpoint of the package. \`alcance\` (\`global\`, \`grupo\`, \`clase\`,
+     \`ruta\`) orders the chain. \`quitar\` with \`"tipo": "envuelve"\` and \`nombre\` (optional \`metodo\`, \`ruta\`)
+     removes one it read wrong (a \`.use\` that is a plugin, not middleware).
    - The **schema** of a table cites the line where it is defined (the migration, the model, the generated type), with
      the table's physical name and all its current columns. It replaces whatever a parser read for that table: use it
      for an ORM or a convention FlowBrain does not know, or to correct a misread schema.
@@ -552,6 +580,11 @@ $ARGUMENTS
    must be under \`siFalla\`, never as steps (\`n\`); and every \`siFalla\` must really be inside an error branch.
    \`flowbrain coverage\` (\`caminoDeError\`) counts them, lists the pieces with \`rol: "manejo_errores"\` and the
    files whose language FlowBrain cannot read for this (\`sinLector\`, \`flowbrain fidelity --signal errores\`).
+   **Audit the wrapping too.** In \`flowbrain flow\` of an authenticated endpoint and a public one, \`envueltoPor\`
+   must show the guard on the first and not on the second, in the order the framework runs them; open the line of
+   each piece. \`flowbrain coverage\` (\`envoltura\`) says how many endpoints have a wrapping, how many endpoints each
+   piece wraps (a guard that wraps every endpoint of a package with public ones is a sign of a misread scope) and the
+   files whose language FlowBrain cannot read for this (\`sinLector\`, \`flowbrain fidelity --signal envoltura\`).
    Then leave **checks** in \`.flowbrain/<brain>/checks.yaml\`: facts you verified by hand that must keep showing up
    on every indexing. \`coverage\` warns when one stops holding.
 

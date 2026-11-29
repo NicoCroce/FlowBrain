@@ -1,5 +1,5 @@
 import { cmp } from "../canonical.js";
-import { capaDe, despachosSinResolver, ES_TEST, LEE_CAMINO_DE_ERROR, type DespachoSinResolver, type Ficha } from "../funcionalidades.js";
+import { capaDe, despachosSinResolver, ES_TEST, LEE_CAMINO_DE_ERROR, LEE_ENVOLTURA, METODOS_CON_ENVOLTURA, type DespachoSinResolver, type Ficha } from "../funcionalidades.js";
 import { esMarcaDeEndpoint, type MarcaNoProducto } from "../no-producto.js";
 import { dentroDe, type Contrato, type Graph } from "../schema.js";
 import { ajustarLista, crearIndiceCodigo, pantallasSinLlamadas } from "./codigo.js";
@@ -17,11 +17,11 @@ import { ConsultaError, normalizar } from "./herramientas.js";
  * puntaje: su fidelidad es incierta. No cuenta como 100 ni como 0, no entra al promedio y se informa aparte.
  */
 
-export const SIGNALS = ["llamadas", "http", "datos", "entradas", "contrato", "pantallas", "efectos", "errores"] as const;
+export const SIGNALS = ["llamadas", "http", "datos", "entradas", "contrato", "pantallas", "efectos", "errores", "envoltura"] as const;
 export type Signal = (typeof SIGNALS)[number];
 
 /** Peso de cada signal en el puntaje. Las que dicen por dónde pasa el dato pesan el doble. */
-export const PESOS: Record<Signal, number> = { llamadas: 2, http: 2, datos: 2, entradas: 2, contrato: 1, pantallas: 1, efectos: 1, errores: 1 };
+export const PESOS: Record<Signal, number> = { llamadas: 2, http: 2, datos: 2, entradas: 2, contrato: 1, pantallas: 1, efectos: 1, errores: 1, envoltura: 1 };
 
 /** Qué mide cada signal, para quien lee el informe. */
 export const QUE_MIDE: Record<Signal, string> = {
@@ -33,6 +33,7 @@ export const QUE_MIDE: Record<Signal, string> = {
   pantallas: "screens rendered here from which an HTTP call is reached",
   efectos: "calls to third-party dependencies (SDKs, libraries) classified as an external effect (mail, storage, payments…)",
   errores: "calls in a language whose error path (catch/except/rescue) FlowBrain cannot read, classified by an extractor (si_falla)",
+  envoltura: "HTTP endpoints served in a language whose middleware, guards and interceptors FlowBrain cannot read, declared by an extractor (envuelve)",
 };
 
 export interface FidelidadArchivo {
@@ -218,13 +219,17 @@ export function fidelidadDeArchivos(ctx: Contexto, opciones: OpcionesFidelidad =
   }
 
   // Endpoints atendidos en cada archivo.
-  const entradas = new Map<string, { total: number; sinDestino: string[]; sinRespuesta: string[]; programadas: number }>();
+  const entradas = new Map<string, { total: number; sinDestino: string[]; sinRespuesta: string[]; programadas: number; http: number; conEnvoltura: number }>();
   for (const [k, eps] of ix.atiende) {
-    const e = entradas.get(archivoDe(k)) ?? entradas.set(archivoDe(k), { total: 0, sinDestino: [], sinRespuesta: [], programadas: 0 }).get(archivoDe(k))!;
+    const e = entradas.get(archivoDe(k)) ?? entradas.set(archivoDe(k), { total: 0, sinDestino: [], sinRespuesta: [], programadas: 0, http: 0, conEnvoltura: 0 }).get(archivoDe(k))!;
     for (const ep of eps) {
       const n = ctx.nodo.get(ep);
       const ref = n ? `${String(n.atributos["metodo"])} ${String(n.atributos["ruta"])}` : ep;
       e.total++;
+      if (METODOS_CON_ENVOLTURA.has(String(n?.atributos["metodo"] ?? "").toUpperCase())) {
+        e.http++;
+        if (ix.envolturas.has(ep)) e.conEnvoltura++;
+      }
       if (!ix.recorredor.desdeEndpoint(ep).pasos.some((x) => x.toca.length)) e.sinDestino.push(ref);
       // Una tarea programada no devuelve nada a nadie: no cuenta para el contrato.
       if (n?.atributos["metodo"] === "CRON") e.programadas++;
@@ -332,6 +337,15 @@ export function fidelidadDeArchivos(ctx: Contexto, opciones: OpcionesFidelidad =
       if (en.sinRespuesta.length) faltas.push(`${cuantos(en.sinRespuesta.length, "endpoint", "endpoints")} without a response type`);
       const refs = (xs: string[]) => `${xs.slice(0, 4).join(", ")}${xs.length > 4 ? "…" : ""}`;
       if (en.sinDestino.length) tarea("entradas", "agente", `${cuantos(en.sinDestino.length, "endpoint whose flow stops", "endpoints whose flow stops")} before reaching a table, a service or a queue (${refs(en.sinDestino)})`, "Follow the flow in the code and declare the call where it stops.");
+      // Envoltura: en un lenguaje que FlowBrain no lee, el middleware y las guardas de estos endpoints no se ven hasta
+      // que un extractor los declare (`envuelve`). Si declaró alguno, el archivo cuenta como leído.
+      if (en.http && !LEE_ENVOLTURA.test(ruta)) {
+        signals.envoltura = { ok: en.conEnvoltura ? en.http : 0, total: en.http };
+        if (!en.conEnvoltura) {
+          faltas.push(`FlowBrain cannot read the middleware, guards and interceptors of this language: what wraps these endpoints (auth, validation, logging) is not known`);
+          tarea("envoltura", "agente", `${cuantos(en.http, "HTTP endpoint", "HTTP endpoints")} in a language whose wrapping (middleware, guards, interceptors) the index cannot read`, COMO_RESOLVER.envoltura);
+        }
+      }
       if (en.sinRespuesta.length) tarea("contrato", "agente", `${cuantos(en.sinRespuesta.length, "endpoint", "endpoints")} with an unknown return type (${refs([...en.sinRespuesta].sort(cmp))})`, "Teach the index to read the response type, with an extractor.");
     }
 
@@ -492,6 +506,7 @@ export const COMO_RESOLVER: Record<Signal, string> = {
   contrato: "The index could not read what the endpoint returns. Follow `flowbrain coverage --guide` to teach it to read this framework's response type with an extractor.",
   pantallas: "Run `flowbrain screen <path>` and look in the code for how the screen requests its data (a store, a hook, its own client). If it calls through a path the index does not follow, declare it in `calls.yaml` or teach it with an extractor (`flowbrain coverage --guide`). If the screen really does not call the back end, note it.",
   errores: "Open the file and find the calls that only happen when something fails (inside a catch/except/rescue block, an error callback, an `Err`/`Left` branch, a registered error handler). Mark them with a project extractor (`flowbrain coverage --guide`): the invocation with `\"si_falla\": true` (`invocaciones: [{ desde, hacia, linea, si_falla: true }]`). They stop being flow steps and show as what the method does if it fails. If the file has no error path, note it and move on.",
+  envoltura: "Open where the app registers its middleware, guards, interceptors, validation pipes and filters (the app setup, the router, the route itself, decorators or attributes of the handler and its class, a `plug`/`pipe_through`, a `before_action`). Declare them with a project extractor (`flowbrain coverage --guide`): `envuelve: [{ nombre, rol: \"guarda\" | \"validacion\" | \"log\" | \"manejo_errores\" | \"cors\" | \"parseo\" | \"limite\" | \"seguridad\" | \"cache\" | \"transaccion\" | \"middleware\", archivo, linea, simbolo?, metodo?, ruta? }]` (`ruta` with `*` at the end is a prefix; without `ruta`, every endpoint of the package). They show apart from the flow steps, in order, and `impacto` on them reaches the endpoints they wrap. If these endpoints have nothing around them, note it and move on.",
   efectos: "Open the call at the given line and read what the dependency does. If it sends something out of the process (mail, files, payments, messages, cache, an AI model, a third-party API), classify it with a project extractor (`flowbrain coverage --guide`): `efectos: [{ archivo, linea, categoria: \"mail\" | \"almacenamiento\" | \"pagos\" | \"mensajeria\" | \"cache\" | \"ia\" | \"http_externo\", servicio: \"SMTP\", dependencia, llamada, env: [\"SMTP_HOST\"] }]`. If it is not an effect (a pure utility, logging, validation), remove it: `quitar: [{ tipo: \"efecto\", archivo, linea }]`. Also add the effects the index missed (an SDK through a wrapper or a client injected by a container).",
 };
 

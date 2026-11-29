@@ -134,7 +134,7 @@ const corto = (c: string | null) => (c ? c.slice(0, 12) : "—");
 
 /** El estado de un repo en el idioma de la persona (el valor guardado sigue en castellano). */
 export const textoDeEstadoRepo = (e: RepoIndexado["estado"]): string =>
-  e === "al día" ? L("up to date", "al día") : e === "desactualizado" ? L("outdated", "desactualizado") : e === "sin clon" ? L("no clone", "sin clon") : e === "version anterior" ? L("indexed by an older FlowBrain (without external effects or the error path): run flowbrain sync", "indexado por un FlowBrain anterior (sin efectos externos ni camino de error): corré flowbrain sync") : L("no commit", "sin commit");
+  e === "al día" ? L("up to date", "al día") : e === "desactualizado" ? L("outdated", "desactualizado") : e === "sin clon" ? L("no clone", "sin clon") : e === "version anterior" ? L("indexed by an older FlowBrain (without external effects, the error path or the wrapping of endpoints): run flowbrain sync", "indexado por un FlowBrain anterior (sin efectos externos, camino de error ni envoltura de endpoints): corré flowbrain sync") : L("no commit", "sin commit");
 
 export function textoEstado(e: Estado): string {
   const total = (m: Record<string, number>) => Object.values(m).reduce((a, b) => a + b, 0);

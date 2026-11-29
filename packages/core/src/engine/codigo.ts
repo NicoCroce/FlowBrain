@@ -15,7 +15,8 @@ import {
   type Recorredor,
 } from "../funcionalidades.js";
 import { dependenciasDelGrafo, dependeDe as recorrerDependencias, impacto as recorrerImpacto, type Dependencia } from "../impacto.js";
-import { dentroDe, ENDPOINT_REF, normalizarRuta, SIN_LLAMADOR, type Graph, type GraphNode } from "../schema.js";
+import { dentroDe, ENDPOINT_REF, normalizarRuta, SIN_LLAMADOR, type EnvolturaEndpoint, type Graph, type GraphNode } from "../schema.js";
+import { compactarEnvoltura } from "../trazabilidad.js";
 import { notasDe, type Contexto } from "./contexto.js";
 import { ConsultaError, normalizar, rutaCoincide } from "./herramientas.js";
 import { pantallaDeRuta, raicesDePantalla } from "../pantallas.js";
@@ -53,6 +54,10 @@ export interface IndiceCodigo {
   porNombre: Map<string, string[]>;
   /** `repo:ruta#Simbolo` → endpoints que atiende. */
   atiende: Map<string, string[]>;
+  /** Endpoint → su envoltura (middleware, guardas, validación…), en orden. */
+  envolturas: Map<string, EnvolturaEndpoint[]>;
+  /** Código de una envoltura (`repo:ruta#Simbolo`) → las piezas que registra y a qué endpoints envuelven. */
+  envuelvePor: Map<string, Array<{ nombre: string; rol: string; evidencia: string; endpoints: string[] }>>;
   /** Endpoint → métodos que lo llaman por HTTP (de cualquier repo), con su evidencia. */
   llamanEndpoint: Map<string, Array<{ clave: string; evidencia: string }>>;
   /** Tabla → métodos que la leen o escriben, con su evidencia. */
@@ -147,6 +152,19 @@ export function crearIndiceCodigo(graph: Graph, fichas: Ficha[], archivos: strin
     const h = recorredor.atiende(n.id);
     if (h) atiende.set(clave(h.archivo, h.simbolo), [...(atiende.get(clave(h.archivo, h.simbolo)) ?? []), n.id]);
   }
+  const envolturas = new Map<string, EnvolturaEndpoint[]>();
+  const envuelvePor = new Map<string, Array<{ nombre: string; rol: string; evidencia: string; endpoints: string[] }>>();
+  for (const n of graph.nodes) {
+    const ws = n.tipo === "endpoint" ? (n.atributos["envuelve"] as EnvolturaEndpoint[] | undefined) : undefined;
+    if (!ws?.length) continue;
+    envolturas.set(n.id, ws);
+    for (const w of ws) {
+      if (!w.simbolo) continue;
+      const l = envuelvePor.get(w.simbolo) ?? envuelvePor.set(w.simbolo, []).get(w.simbolo)!;
+      const x = l.find((y) => y.nombre === w.nombre && y.evidencia === w.evidencia) ?? (l.push({ nombre: w.nombre, rol: w.rol, evidencia: w.evidencia, endpoints: [] }), l[l.length - 1]!);
+      if (!x.endpoints.includes(n.id)) x.endpoints.push(n.id);
+    }
+  }
   const llamanEndpoint = new Map<string, Array<{ clave: string; evidencia: string }>>();
   const tocanTabla = new Map<string, Array<{ clave: string; verbo: string; evidencia: string }>>();
   const accesos = { total: 0, conColumnas: 0 };
@@ -207,7 +225,7 @@ export function crearIndiceCodigo(graph: Graph, fichas: Ficha[], archivos: strin
   for (const a of aristas) if (a.verbo === "llama_a" && a.endpoint && !unidas.has(a.evidencia)) unidas.set(a.evidencia, { desde: a.desde, endpoint: a.endpoint, evidencia: a.evidencia });
   const llamadasUnidas = [...unidas.values()].sort((a, b) => cmp(a.evidencia, b.evidencia));
   llamadasPendientes.sort((a, b) => cmp(a.evidencia, b.evidencia) || cmp(a.referencia, b.referencia));
-  return { ...(indiceAnterior.length ? { indiceAnterior: indiceAnterior.sort(cmp) } : {}), fichas: new Map(fichas.map((f) => [f.id, f])), dependencias: dependenciasDelGrafo(graph, fichas), estructura, recorredor, commits, raices, actuales: {}, llamadores, usan, sinReferencias, porNombre, atiende, accesos, llamanEndpoint, tocanTabla, llamadasPendientes, porArchivo, llamadasUnidas, camposDeLlamada, sinCampos };
+  return { ...(indiceAnterior.length ? { indiceAnterior: indiceAnterior.sort(cmp) } : {}), fichas: new Map(fichas.map((f) => [f.id, f])), dependencias: dependenciasDelGrafo(graph, fichas), estructura, recorredor, commits, raices, actuales: {}, llamadores, usan, sinReferencias, porNombre, atiende, envolturas, envuelvePor, accesos, llamanEndpoint, tocanTabla, llamadasPendientes, porArchivo, llamadasUnidas, camposDeLlamada, sinCampos };
 }
 
 /** Lee el HEAD actual de cada clon indexado, para avisar si el índice quedó atrás. Barato: unas lecturas de `.git`. */
@@ -226,7 +244,7 @@ export function avisosIndice(ix: IndiceCodigo): string[] {
     .sort(cmp)
     .filter((r) => ix.actuales[r] && ix.actuales[r] !== ix.commits[r])
     .map((r) => `outdated index: ${r} was indexed at ${corto(ix.commits[r]!)} and the clone is at ${corto(ix.actuales[r]!)}; lines may not match (run \`flowbrain index\` and \`flowbrain compile\`)`)
-    .concat((ix.indiceAnterior ?? []).map((r) => `index made by an older FlowBrain: ${r} does not show external effects (SDKs, libraries, third-party APIs) nor the error path (calls made only when something fails show as flow steps) and may miss what newer parsers read; run \`flowbrain sync\` (or \`flowbrain brains apply\`) before analyzing`));
+    .concat((ix.indiceAnterior ?? []).map((r) => `index made by an older FlowBrain: ${r} does not show external effects (SDKs, libraries, third-party APIs), the error path (calls made only when something fails show as flow steps) nor the wrapping of endpoints (middleware, guards, validation) and may miss what newer parsers read; run \`flowbrain sync\` (or \`flowbrain brains apply\`) before analyzing`));
 }
 
 // ------------------------------------------------------------------ utilidades
@@ -302,6 +320,38 @@ function resolverSimbolo(ix: IndiceCodigo, ref: string): string[] {
     for (const s of ix.estructura.get(archivo)?.simbolos ?? []) if (s.nombre.startsWith(`${simbolo}.`)) out.add(clave(archivo, s.nombre));
   }
   return [...out].sort(cmp);
+}
+
+/**
+ * Lo que envuelve el código de una envoltura (por su símbolo o, sin símbolo, por su nombre): cada pieza con su rol,
+ * dónde se registra y a qué endpoints. Los endpoints, como mucho 30 por pieza (`total` dice cuántos son).
+ */
+function envuelveA(ix: IndiceCodigo, claves: string[], nombre?: string) {
+  const out: Array<{ envoltura: string; rol: string; ev: string; total: number; endpoints: string[] }> = [];
+  const ver = (w: { nombre: string; rol: string; evidencia: string; endpoints: string[] }) => {
+    if (out.some((x) => x.envoltura === w.nombre && x.ev === w.evidencia)) return;
+    const eps = [...w.endpoints].sort(cmp);
+    out.push({ envoltura: w.nombre, rol: w.rol, ev: w.evidencia, total: eps.length, endpoints: eps.slice(0, 30) });
+  };
+  for (const k of claves) for (const w of ix.envuelvePor.get(k) ?? []) ver(w);
+  if (nombre && !out.length) {
+    const q = normalizar(nombre);
+    const porNombre = new Map<string, { nombre: string; rol: string; evidencia: string; endpoints: string[] }>();
+    for (const [ep, ws] of ix.envolturas)
+      for (const w of ws) {
+        if (normalizar(w.nombre) !== q) continue;
+        const x = porNombre.get(w.evidencia) ?? porNombre.set(w.evidencia, { nombre: w.nombre, rol: w.rol, evidencia: w.evidencia, endpoints: [] }).get(w.evidencia)!;
+        x.endpoints.push(ep);
+      }
+    for (const w of porNombre.values()) ver(w);
+  }
+  return out.sort((a, b) => cmp(a.ev, b.ev));
+}
+
+/** Todos los endpoints que envuelven las piezas de `envuelveA` (sin el tope de 30). */
+function endpointsEnvueltos(ix: IndiceCodigo, ea: ReturnType<typeof envuelveA>): string[] {
+  const evs = new Set(ea.map((w) => `${w.envoltura}\u0000${w.ev}`));
+  return [...ix.envolturas].filter(([, ws]) => ws.some((w) => evs.has(`${w.nombre}\u0000${w.evidencia}`))).map(([ep]) => ep).sort(cmp);
 }
 
 function sugerencias(ix: IndiceCodigo, ref: string): string[] {
@@ -621,12 +671,14 @@ export function recorrido(ctx: Contexto, p: RecorridoParams) {
     return ajustarLista({ inicio: pant.id, atiende: r.componente, pasos: r.pasos, ...(r.truncado ? { truncado: true as const } : {}), avisos: r.avisos, indice: versiones(ix) }, "pasos", p.budget_tokens);
   }
   const eps = resolverEndpoints(ctx, p.desde);
-  let recorridos: Array<{ inicio: string; atiende: string | null; pasos: ReturnType<typeof paso>[]; truncado?: true }>;
+  let recorridos: Array<{ inicio: string; atiende: string | null; envueltoPor?: string[]; envuelveA?: ReturnType<typeof envuelveA>; pasos: ReturnType<typeof paso>[]; truncado?: true }>;
   if (eps.length) {
     recorridos = eps.slice(0, 3).map((ep) => {
       const h = ix.recorredor.atiende(ep);
       const r = ix.recorredor.desdeEndpoint(ep);
-      return { inicio: ep, atiende: h ? cita(ix, clave(h.archivo, h.simbolo)) : null, pasos: r.pasos.map((x) => paso(ix, x)), ...(r.truncado ? { truncado: true as const } : {}) };
+      // La envoltura (middleware, guardas, validación) corre antes del handler: va aparte de los pasos.
+      const env = ix.envolturas.get(ep);
+      return { inicio: ep, atiende: h ? cita(ix, clave(h.archivo, h.simbolo)) : null, ...(env ? { envueltoPor: env.map(compactarEnvoltura) } : {}), pasos: r.pasos.map((x) => paso(ix, x)), ...(r.truncado ? { truncado: true as const } : {}) };
     });
   } else {
     const claves = resolverSimbolo(ix, p.desde).filter((k) => ix.estructura.get(partes(k).archivo)?.simbolos.some((s) => s.nombre === partes(k).simbolo && s.tipo !== "clase"));
@@ -637,7 +689,8 @@ export function recorrido(ctx: Contexto, p: RecorridoParams) {
     recorridos = claves.slice(0, 3).map((k) => {
       const { archivo, simbolo } = partes(k);
       const r = ix.recorredor.desdeSimbolo(archivo, simbolo);
-      return { inicio: k, atiende: cita(ix, k), pasos: r.pasos.map((x) => paso(ix, x)), ...(r.truncado ? { truncado: true as const } : {}) };
+      const ea = envuelveA(ix, [k]);
+      return { inicio: k, atiende: cita(ix, k), ...(ea.length ? { envuelveA: ea } : {}), pasos: r.pasos.map((x) => paso(ix, x)), ...(r.truncado ? { truncado: true as const } : {}) };
     });
   }
   const avisos = [
@@ -806,15 +859,21 @@ export function quienLlama(ctx: Contexto, p: QuienLlamaParams) {
     frente = siguiente;
   }
   const alcanzados = [...vistos];
-  const endpoints = [...new Set(alcanzados.flatMap((k) => ix.atiende.get(k) ?? []))].sort(cmp);
+  // El código de una envoltura (middleware, guarda) no lo llama nadie del repo: corre antes de los endpoints que envuelve.
+  const ea = envuelveA(ix, alcanzados);
+  const envueltos = endpointsEnvueltos(ix, ea);
+  const endpoints = [...new Set([...alcanzados.flatMap((k) => ix.atiende.get(k) ?? []), ...envueltos])].sort(cmp);
   const feats = new Set<string>();
   for (const k of alcanzados) for (const f of dueñas(ix, partes(k).archivo)) feats.add(f);
+  // Las funcionalidades que exponen los endpoints envueltos.
+  for (const f of ix.fichas.values()) if (envueltos.some((ep) => f.expone.includes(ep))) feats.add(f.id);
   const consumidoras = [...ix.fichas.values()].filter((f) => f.usa.some((u) => u.endpoint && endpoints.includes(u.endpoint))).map((f) => f.id);
   const res = {
     simbolo: inicio.map((k) => cita(ix, k)),
     endpoints,
     funcionalidades: [...feats].sort(cmp),
     consumenEsosEndpoints: consumidoras.filter((f) => !feats.has(f)).sort(cmp),
+    ...(ea.length ? { envuelve: ea } : {}),
     porHttp: endpoints.flatMap((ep) =>
       (ix.llamanEndpoint.get(ep) ?? []).map((l) => ({ endpoint: ep, quien: l.clave.includes("#L") ? l.clave : cita(ix, l.clave, Number(/#L(\d+)$/.exec(l.evidencia)?.[1])) })),
     ),
@@ -827,6 +886,26 @@ export function quienLlama(ctx: Contexto, p: QuienLlamaParams) {
     indice: versiones(ix),
   };
   return ajustarLista(res, ["llamadas", "porHttp", "consumenEsosEndpoints", "endpoints"], p.budget_tokens);
+}
+
+/** Impacto de una envoltura que no es un símbolo del repo (`cors`, `isAuthed` escrito en el lugar, `auth:sanctum`). */
+function impactoDeEnvoltura(ctx: Contexto, ix: IndiceCodigo, ea: ReturnType<typeof envuelveA>, budget: number | null | undefined) {
+  const endpoints = endpointsEnvueltos(ix, ea);
+  const feats = new Set<string>();
+  for (const f of ix.fichas.values()) if (endpoints.some((ep) => f.expone.includes(ep))) feats.add(f.id);
+  const consumidoras = [...ix.fichas.values()].filter((f) => !feats.has(f.id) && f.usa.some((u) => u.endpoint && endpoints.includes(u.endpoint))).map((f) => f.id);
+  const res = {
+    pieza: ea.map((w) => w.envoltura).filter((n, i, a) => a.indexOf(n) === i).join(", "),
+    tipo: "envoltura",
+    envuelve: ea,
+    endpoints,
+    funcionalidades: [...feats].sort(cmp),
+    consumenEsosEndpoints: consumidoras.sort(cmp),
+    avisos: [...avisosIndice(ix)],
+    indice: versiones(ix),
+  };
+  void ctx;
+  return ajustarLista(res, ["consumenEsosEndpoints", "endpoints", "funcionalidades"], budget);
 }
 
 // ------------------------------------------------------------------ impacto
@@ -926,6 +1005,11 @@ export function impactoDe(ctx: Contexto, p: ImpactoParams) {
     const q = normalizar(p.pieza);
     const nodos = ctx.graph.nodes.filter((n) => n.tipo !== "archivo" && [n.nombre, ...n.aliases].some((k) => normalizar(k) === q));
     if (nodos.length === 1) id = nodos[0]!.id;
+  }
+  // El nombre de una envoltura sin símbolo del repo (una librería, una función escrita en el lugar): los endpoints que envuelve.
+  if (!id && !resolverSimbolo(ix, p.pieza).length) {
+    const ea = envuelveA(ix, [], p.pieza);
+    if (ea.length) return { ...impactoDeEnvoltura(ctx, ix, ea, p.budget_tokens), nota: "it wraps endpoints (middleware, guard, validation…): impact = the endpoints it wraps and their features" };
   }
   // Un símbolo de código: el impacto es quién lo llama.
   if (!id && resolverSimbolo(ix, p.pieza).length) return { ...quienLlama(ctx, { simbolo: p.pieza, ...(p.budget_tokens !== undefined ? { budget_tokens: p.budget_tokens } : {}) }), nota: "it is a code symbol: impact = who calls it" };

@@ -525,6 +525,8 @@ function extraer(repo: RepoFuente, parser: TSParser, avance?: (fraccion: number)
       response: m ? tipoResponse(m) : null,
       archivo: m && clase ? clase.archivo : archivo,
       linea: m ? m.linea : linea(call),
+      // La evidencia va al método del controlador; la ruta (con su `->middleware()` y su grupo) se declara acá.
+      ...(m && clase ? { declarado: { archivo, linea: linea(call) } } : {}),
     });
   };
   const unir = (...ps: string[]) => "/" + ps.map((p) => p.replace(/^\/+|\/+$/g, "")).filter(Boolean).join("/");

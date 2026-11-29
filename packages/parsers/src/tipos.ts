@@ -1,3 +1,4 @@
+import type { ALCANCES_ENVOLTURA, ROLES_ENVOLTURA } from "@flowbrain/core";
 /** Contratos entre parsers e indexador. Todo lo que sale de un parser es crudo: sin ids de nodos. */
 
 export interface RepoFuente {
@@ -159,6 +160,29 @@ export interface EndpointCrudo {
   horario?: string;
   /** `GRPC`: el rpc en el `.proto` que este método implementa. */
   proto?: { archivo: string; linea: number };
+  /**
+   * Dónde se declara la ruta, si la evidencia del endpoint es la del handler (un handler importado de Express, un
+   * extractor con `handler`): ahí se lee la envoltura propia de la ruta (`router.get("/x", auth, h)`). Solo mientras se indexa.
+   */
+  declarado?: { archivo: string; linea: number };
+  /** Lo que corre antes o alrededor del handler (middleware, guardas, validación…), en orden. Ver `envuelve.ts`. */
+  envuelve?: Envoltura[];
+}
+
+/** Para qué está una envoltura (`guarda`, `validacion`, `log`…) y dónde se registra (`global`, `grupo`, `clase`, `ruta`). */
+export type RolEnvoltura = (typeof ROLES_ENVOLTURA)[number];
+export type AlcanceEnvoltura = (typeof ALCANCES_ENVOLTURA)[number];
+
+/** Una pieza de la envoltura de un endpoint: middleware, guarda, interceptor, pipe, filtro o decorador. */
+export interface Envoltura {
+  nombre: string;
+  rol: RolEnvoltura;
+  alcance: AlcanceEnvoltura;
+  /** Dónde se registra (la evidencia). */
+  archivo: string;
+  linea: number;
+  /** Símbolo del repo con su código (`archivo#Símbolo`), si se encontró. */
+  simbolo?: string;
 }
 
 /** URL analizada estáticamente. `ruta` usa `{param}` para segmentos dinámicos. */
@@ -358,6 +382,11 @@ export interface Extraccion {
   autoritativo: string[];
   /** Efectos externos: SDKs, librerías que ejecutan algo y APIs de terceros. */
   efectos?: EfectoCrudo[];
+  /** Envolturas que declaró (`envuelve`) o quitó (`quitar`) un extractor: se aplican después de leer las del texto. */
+  envolturasExtractor?: {
+    agregar: Array<Omit<Envoltura, "rol" | "alcance"> & { rol?: RolEnvoltura; alcance?: AlcanceEnvoltura; metodo?: string; ruta?: string }>;
+    quitar: Array<{ nombre: string; metodo?: string; ruta?: string }>;
+  };
   /** Accesos a tablas que un extractor quitó (`quitar`): los accesos aprendidos no los vuelven a sumar. */
   accesosQuitados?: Array<{ archivo: string; linea: number }>;
 }

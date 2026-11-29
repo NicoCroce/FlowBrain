@@ -1,6 +1,6 @@
 import { parse } from "yaml";
 import { cmp } from "../canonical.js";
-import { despachosSinResolver, LEE_CAMINO_DE_ERROR, rolesDeManejoDeErrores } from "../funcionalidades.js";
+import { despachosSinResolver, LEE_CAMINO_DE_ERROR, LEE_ENVOLTURA, METODOS_CON_ENVOLTURA, rolesDeManejoDeErrores } from "../funcionalidades.js";
 import { llamadasDePantalla, llamadasPorResolver, type PorResolverParams } from "./codigo.js";
 import type { Contexto } from "./contexto.js";
 import { ConsultaError, normalizar, rutaCoincide } from "./herramientas.js";
@@ -141,6 +141,24 @@ export function cobertura(ctx: Contexto, p: CoberturaParams = {}) {
     error.siFalla += e.invoca.filter((i) => i.siFalla).length;
     if (e.invoca.length && !LEE_CAMINO_DE_ERROR.test(archivo) && !e.invoca.some((i) => i.siFalla)) error.sinLector.push(archivo);
   }
+  // Envoltura (`envuelve`): cuántos endpoints HTTP tienen middleware/guardas a la vista, cuántos endpoints envuelve
+  // cada pieza y en qué archivos no se puede leer (un lenguaje sin lector: lo declara un extractor).
+  const env = { endpoints: 0, conEnvoltura: 0, sinLector: [] as string[] };
+  const piezas = new Map<string, { nombre: string; rol: string; ev: string; endpoints: number }>();
+  for (const n of ctx.graph.nodes) {
+    if (n.tipo !== "endpoint" || !METODOS_CON_ENVOLTURA.has(String(n.atributos["metodo"] ?? "").toUpperCase())) continue;
+    env.endpoints++;
+    const ws = ix.envolturas.get(n.id);
+    if (ws) env.conEnvoltura++;
+    for (const w of ws ?? []) {
+      const k = `${w.nombre}\u0000${w.evidencia}`;
+      const x = piezas.get(k) ?? piezas.set(k, { nombre: w.nombre, rol: w.rol, ev: w.evidencia, endpoints: 0 }).get(k)!;
+      x.endpoints++;
+    }
+    const archivo = String(n.atributos["evidencia"] ?? "").replace(/#L\d+$/, "");
+    if (!ws && archivo && !LEE_ENVOLTURA.test(archivo) && !env.sinLector.includes(archivo)) env.sinLector.push(archivo);
+  }
+  if (env.sinLector.length) avisos.push(`${env.sinLector.length} files serve HTTP endpoints in a language whose middleware, guards and interceptors FlowBrain cannot read: declare what wraps them with an extractor (envuelve); see \`flowbrain fidelity --signal envoltura\``);
   if (error.sinLector.length) avisos.push(`${error.sinLector.length} files in a language whose error path (catch/except/rescue) FlowBrain cannot read: what they call only on failure shows as flow steps; mark it with an extractor (si_falla); see \`flowbrain fidelity --signal errores\``);
   if (efectos.sinClasificar.length) avisos.push(`${efectos.sinClasificar.length} calls to third-party dependencies the index could not classify as an external effect: classify them with an extractor (efectos) or remove them (quitar); see \`flowbrain fidelity --signal efectos\``);
   return {
@@ -159,6 +177,13 @@ export function cobertura(ctx: Contexto, p: CoberturaParams = {}) {
       ejemplos: despSin.slice(0, 10).map((d) => `${d.archivo}#L${d.linea} ${d.desde}: ${d.llamada} (${d.candidatos} implementations${d.motivo === "variable" ? ", unresolved variable" : ", caller does not say what it passes"})`),
     },
     efectosExternos: { total: efectos.total, clasificados: efectos.total - efectos.sinClasificar.length, pct: pct(efectos.total - efectos.sinClasificar.length, efectos.total), sinClasificar: efectos.sinClasificar.slice(0, 20) },
+    envoltura: {
+      endpoints: env.endpoints,
+      conEnvoltura: env.conEnvoltura,
+      pct: pct(env.conEnvoltura, env.endpoints),
+      piezas: [...piezas.values()].sort((a, b) => b.endpoints - a.endpoints || cmp(a.ev, b.ev)).slice(0, 20).map((w) => `${w.nombre} (${w.rol}) ${w.ev}: ${w.endpoints} endpoints`),
+      sinLector: env.sinLector.sort(cmp).slice(0, 20),
+    },
     caminoDeError: { llamadas: error.llamadas, siFalla: error.siFalla, manejadores: [...roles].sort(cmp).slice(0, 20), totalManejadores: roles.size, sinLector: error.sinLector.sort(cmp).slice(0, 20) },
     accesosATablas: { total: ix.accesos.total, conColumnas: ix.accesos.conColumnas, pct: pct(ix.accesos.conColumnas, ix.accesos.total) },
     // Tablas con su definición (columnas): las que faltan son un ORM o una convención que hay que enseñarle con un extractor.

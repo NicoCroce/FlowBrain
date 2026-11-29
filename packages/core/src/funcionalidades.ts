@@ -162,6 +162,14 @@ export interface InvocacionEstructura {
  */
 export const LEE_CAMINO_DE_ERROR = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|svelte|astro|php|py|rb|go|java|kt|kts|scala|groovy|cs|swift|dart)$/;
 
+/**
+ * Lenguajes cuya envoltura (`envuelve`: middleware, guardas, interceptores, validación) lee FlowBrain solo, por texto
+ * (`packages/parsers/src/envuelve.ts`): JS/TS, PHP, Python, Java/Kotlin, C#, Go y Ruby. En los demás, un extractor.
+ */
+export const LEE_ENVOLTURA = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|php|py|java|kt|kts|cs|go|rb)$/;
+/** Métodos de entrada que pasan por middleware HTTP (un cron, un evento o un rpc, no). */
+export const METODOS_CON_ENVOLTURA = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "ALL", "ANY"]);
+
 /** Rol de una pieza de código que casi solo se usa cuando algo falla (un adaptador de errores, un log de error). */
 export const ROL_MANEJO_ERRORES = "manejo_errores" as const;
 

@@ -1,0 +1,1 @@
+{ "name": "tienda-trpc", "dependencies": { "@trpc/server": "^10.45.0", "zod": "^3.23.0" } }

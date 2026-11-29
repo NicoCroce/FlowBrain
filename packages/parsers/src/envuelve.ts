@@ -1,0 +1,1190 @@
+import { readFileSync } from "node:fs";
+import { METODOS_CON_ENVOLTURA } from "@flowbrain/core";
+import { join } from "node:path";
+import { paqueteDe, type AlcanceEnvoltura, type ArchivoCrudo, type EndpointCrudo, type Envoltura, type Extraccion, type RepoFuente, type RolEnvoltura } from "./tipos.js";
+
+/**
+ * Envoltura de un endpoint (`envuelve`): lo que corre antes o alrededor de su handler —middleware, guardas,
+ * interceptores, pipes de validación, filtros, decoradores— no es un paso del flujo ni una pieza transversal suelta: es
+ * la cadena que envuelve al endpoint, en orden (`cors → auth → validación → handler`). Se lee por texto, igual para
+ * todos los ecosistemas, desde donde se registra:
+ *
+ * - **Global** (`alcance: "global"`): lo que se registra en la aplicación (`app.use`, `addHook`, `useGlobalGuards`,
+ *   `APP_GUARD`, `consumer.apply`, Next `middleware.ts`, `MIDDLEWARE` de Django, `add_middleware`, `before_request`,
+ *   `$middleware` del Kernel de Laravel, filtros e interceptores de Spring, `app.Use…` de ASP.NET, `r.Use` del router
+ *   raíz de Go, `config.middleware.use` de Rails). Aplica a los endpoints del paquete, salvo los que se declaran antes en
+ *   el mismo archivo; con un prefijo (`app.use("/api", …)`), solo a las rutas que empiezan así.
+ * - **Grupo** (`grupo`): lo de un router o grupo (`router.use`, `r.Group("/x", mw)`, `Route::middleware()->group`,
+ *   `APIRouter(dependencies=…)`, `MapGroup(…).RequireAuthorization()`, un procedimiento base de tRPC como
+ *   `protectedProcedure = t.procedure.use(isAuthed)`): a las rutas de ese router declaradas después, o adentro del grupo.
+ * - **Clase** (`clase`): decoradores o atributos de la clase del controlador (`@UseGuards`, `[Authorize]`,
+ *   `@PreAuthorize`), `before_action` de Rails, `permission_classes` de DRF.
+ * - **Ruta** (`ruta`): lo de la ruta misma (`router.get("/x", auth, h)`, `->middleware('auth')`, decoradores del método,
+ *   `Depends(…)`, `.input(schema)` de tRPC, un envoltorio del handler como `asyncHandler(h)`).
+ *
+ * El orden de la cadena es global → grupo → clase → ruta y, adentro, el de registro. Los decoradores, anotaciones y
+ * atributos solo cuentan si se reconoce su rol (o son de los que envuelven por definición, como `@UseGuards`): los de
+ * documentación o de mapeo no son envoltura.
+ */
+
+/** Por extensión: el ecosistema del lector. Los demás lenguajes los declara un extractor (señal `envoltura`). */
+const ECOSISTEMAS: Array<[RegExp, Ecosistema]> = [
+  [/\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/, "js"],
+  [/\.php$/, "php"],
+  [/\.py$/, "python"],
+  [/\.(java|kt|kts)$/, "jvm"],
+  [/\.cs$/, "dotnet"],
+  [/\.go$/, "go"],
+  [/\.rb$/, "ruby"],
+];
+type Ecosistema = "js" | "php" | "python" | "jvm" | "dotnet" | "go" | "ruby";
+export const ecosistemaDeEnvoltura = (ruta: string): Ecosistema | null => ECOSISTEMAS.find(([r]) => r.test(ruta))?.[1] ?? null;
+
+/** Métodos de entrada que tienen envoltura HTTP (un cron, un evento o un rpc no pasan por middleware HTTP). */
+export const tieneEnvolturaHttp = (metodo: string) => METODOS_CON_ENVOLTURA.has(metodo.toUpperCase());
+
+// ------------------------------------------------------------------ roles
+
+/** Palabras (prefijo de cada parte del nombre) que dicen el rol, en orden de prioridad. */
+const PALABRAS_ROL: Array<[RolEnvoltura, string[]]> = [
+  ["manejo_errores", ["error", "exception", "rescue", "fault", "recover", "catch"]],
+  ["guarda", ["auth", "guard", "jwt", "token", "login", "admin", "permission", "role", "acl", "protect", "passport", "secured", "preauthorize", "postauthorize", "rolesallowed", "isgranted", "signed", "apikey", "verified", "requireuser", "currentuser"]],
+  ["limite", ["rate", "ratelimit", "limiter", "throttle", "throttler", "slowdown"]],
+  ["validacion", ["valid", "schema", "zod", "joi", "yup", "pipe", "sanitiz", "input", "celebrate", "dto"]],
+  ["cors", ["cors"]],
+  ["seguridad", ["helmet", "security", "csrf", "xss", "hsts", "antiforgery", "securityheaders", "httpsredirect", "trustproxies", "trusthosts"]],
+  ["log", ["log", "logger", "logging", "morgan", "pino", "winston", "trace", "tracing", "audit", "monitor", "metric", "telemetry", "sentry"]],
+  ["parseo", ["bodyparser", "json", "urlencoded", "cookie", "cookies", "multipart", "multer", "formidable", "busboy", "upload", "parser"]],
+  ["cache", ["cache", "cacheable", "etag", "outputcache", "responsecache"]],
+  ["transaccion", ["transaction", "transactional", "atomic", "unitofwork"]],
+];
+
+/** Partes de un nombre en minúsculas: `isAuthed` → is, authed; `express.json` → express, json; `login_required` → login, required. */
+function partesDe(nombre: string): string[] {
+  return nombre
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+    .map((p) => p.toLowerCase());
+}
+
+/** El rol de una pieza por su nombre (genérico: palabras, no nombres de librerías puntuales salvo las conocidas). */
+export function rolDeEnvoltura(nombre: string, porDefecto: RolEnvoltura = "middleware"): RolEnvoltura {
+  // `can:editar,post` (Laravel), `role:admin`, `permission:x`: una autorización con parámetros.
+  if (/^(?:can|ability|abilities|role|roles|permission|permissions|scope|scopes):/.test(nombre)) return "guarda";
+  const ps = partesDe(nombre);
+  const junto = ps.join("");
+  for (const [rol, palabras] of PALABRAS_ROL) if (palabras.some((w) => ps.some((p) => p.startsWith(w)) || (w.length > 6 && junto.includes(w)))) return rol;
+  return porDefecto;
+}
+
+// ------------------------------------------------------------------ texto
+
+interface Fuente {
+  archivo: string;
+  paquete: string;
+  eco: Ecosistema;
+  /** Original. */
+  src: string;
+  /** Sin comentarios, con los textos intactos. */
+  sc: string;
+  /** Sin comentarios ni contenido de textos (mismo largo): para contar paréntesis y llaves. */
+  t: string;
+  inicios: number[];
+}
+
+/** Borra comentarios (y, con `vaciarTextos`, el contenido de los textos), dejando el mismo largo. */
+function limpiar(src: string, eco: Ecosistema, vaciarTextos: boolean): string {
+  const out = src.split("");
+  const hash = eco === "python" || eco === "ruby" || eco === "php";
+  const barras = eco !== "python" && eco !== "ruby";
+  for (let i = 0; i < out.length; i++) {
+    const c = src[i]!;
+    if (barras && c === "/" && src[i + 1] === "/") {
+      while (i < out.length && src[i] !== "\n") out[i++] = " ";
+      i--;
+    } else if (barras && c === "/" && src[i + 1] === "*") {
+      while (i < out.length && !(src[i] === "*" && src[i + 1] === "/")) {
+        if (src[i] !== "\n") out[i] = " ";
+        i++;
+      }
+      if (i < out.length) out[i] = out[i + 1] = " ";
+      i++;
+    } else if (hash && c === "#" && !(eco === "php" && src[i + 1] === "[")) {
+      while (i < out.length && src[i] !== "\n") out[i++] = " ";
+      i--;
+    } else if (c === '"' || c === "'" || c === "`") {
+      let j = i + 1;
+      while (j < out.length && src[j] !== c && (c === "`" || src[j] !== "\n")) {
+        if (src[j] === "\\" && c !== "`") {
+          if (vaciarTextos) {
+            if (src[j + 1] !== "\n") out[j + 1] = " ";
+            out[j] = " ";
+          }
+          j += 2;
+          continue;
+        }
+        if (vaciarTextos && src[j] !== "\n") out[j] = " ";
+        j++;
+      }
+      i = j;
+    }
+  }
+  return out.join("");
+}
+
+function fuente(repo: RepoFuente, archivo: string, eco: Ecosistema): Fuente | null {
+  let src: string;
+  try {
+    src = readFileSync(join(repo.raiz, archivo), "utf8");
+  } catch {
+    return null;
+  }
+  const t = limpiar(src, eco, true);
+  const inicios = [0];
+  for (let i = 0; i < src.length; i++) if (src[i] === "\n") inicios.push(i + 1);
+  return { archivo, paquete: paqueteDe(repo, archivo), eco, src, sc: limpiar(src, eco, false), t, inicios };
+}
+
+const lineaDe = (f: Fuente, pos: number) => {
+  let lo = 0, hi = f.inicios.length - 1;
+  while (lo < hi) {
+    const m = (lo + hi + 1) >> 1;
+    if (f.inicios[m]! <= pos) lo = m;
+    else hi = m - 1;
+  }
+  return lo + 1;
+};
+const posDeLinea = (f: Fuente, l: number) => f.inicios[Math.max(0, Math.min(f.inicios.length - 1, l - 1))]!;
+const textoDeLinea = (f: Fuente, l: number) => f.sc.slice(posDeLinea(f, l), l < f.inicios.length ? f.inicios[l]! - 1 : f.sc.length);
+
+const ABRE = "([{", CIERRA = ")]}";
+/** Índice del que cierra al que abre en `i` (sobre el texto sin textos), o -1. */
+function cerrar(t: string, i: number): number {
+  let prof = 0;
+  for (let k = i; k < t.length; k++) {
+    if (ABRE.includes(t[k]!)) prof++;
+    else if (CIERRA.includes(t[k]!) && --prof === 0) return k;
+  }
+  return -1;
+}
+
+interface Arg {
+  texto: string;
+  pos: number;
+}
+/** Argumentos de primer nivel entre `abre` y su cierre, con el texto original (sin comentarios). */
+function argumentos(f: Fuente, abre: number): { args: Arg[]; cierre: number } {
+  const cierre = cerrar(f.t, abre);
+  if (cierre < 0) return { args: [], cierre: abre };
+  const args: Arg[] = [];
+  let prof = 0, desde = abre + 1;
+  for (let k = abre + 1; k <= cierre; k++) {
+    const c = f.t[k]!;
+    if (k === cierre || (c === "," && prof === 0)) {
+      const crudo = f.sc.slice(desde, k);
+      const lead = crudo.length - crudo.trimStart().length;
+      if (crudo.trim()) args.push({ texto: crudo.trim(), pos: desde + lead });
+      desde = k + 1;
+    } else if (ABRE.includes(c)) prof++;
+    else if (CIERRA.includes(c)) prof--;
+  }
+  return { args, cierre };
+}
+
+/** `cerrar` sobre un argumento ya separado: los mismos índices relativos del texto sin textos. */
+const tDe = (f: Fuente, a: Arg) => f.t.slice(a.pos, a.pos + a.texto.length);
+
+/** Una función escrita en el lugar (con nombre o sin él). */
+const ES_FUNCION = /^(?:async\s+)?(?:function\b|\([^)]*\)\s*(?::[^=]+)?=>|[A-Za-z_$][\w$]*\s*=>)/;
+const ANONIMA = /^(?:async\s+)?(?:function\s*\*?\s*\(|\(|[A-Za-z_$][\w$]*\s*=>|fn\s*\(|func\s*\(|lambda\b|->|\{)/;
+
+/**
+ * El nombre de lo que se registra, por su expresión: `async function isAuthed(…)` → isAuthed, `cors({…})` → cors,
+ * `new AuthGuard()` → AuthGuard, `Auth::class` → Auth, `typeof(X)` → X, `'auth:sanctum'` → auth:sanctum,
+ * `Depends(get_user)` → get_user, `this.auth.check` → auth.check. `null` si es una función anónima.
+ */
+export function nombreDeExpresion(expr: string): string | null {
+  let e = expr.trim().replace(/^await\s+/, "");
+  const fn = /^(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)/.exec(e);
+  if (fn) return fn[1]!;
+  if (ANONIMA.test(e)) return null;
+  const texto = /^(['"])([^'"]+)\1$/.exec(e);
+  if (texto) return texto[2]!.split(/[\\]/).pop()!;
+  const dep = /^(?:Depends|Security|Annotated\s*\[[^,]+,\s*Depends)\s*\(\s*([\w.]+)/.exec(e);
+  if (dep) return dep[1]!.split(".").pop()!;
+  const ty = /^typeof\s*\(\s*([\w.]+)\s*\)/.exec(e);
+  if (ty) return ty[1]!.split(".").pop()!;
+  const cls = /^\\?([\w\\]+)::class\b/.exec(e);
+  if (cls) return cls[1]!.split("\\").pop()!;
+  const nuevo = /^new\s+([\w$.\\]+)/.exec(e);
+  if (nuevo) return nuevo[1]!.split(/[.\\]/).pop()!;
+  e = e.replace(/^(?:this|self|static|\$this)\s*(?:\.|->|::)\s*/, "");
+  const id = /^([A-Za-z_$][\w$]*(?:\s*(?:\.|->|::)\s*[A-Za-z_$][\w$]*)*)/.exec(e);
+  return id ? id[1]!.replace(/\s+/g, "").replace(/->|::/g, ".") : null;
+}
+
+// ------------------------------------------------------------------ registros
+
+/** Una envoltura leída, antes de saber a qué endpoints aplica. */
+interface Registro {
+  nombre: string;
+  rol: RolEnvoltura;
+  archivo: string;
+  linea: number;
+  alcance: AlcanceEnvoltura;
+  paquete: string;
+  eco: Ecosistema;
+  /** Global con prefijo de ruta: solo las rutas que empiezan así. */
+  prefijos?: string[];
+  /** Grupo: el receptor (router) cuyas rutas envuelve, en el mismo archivo, declaradas después. */
+  receptor?: string;
+  /** Grupo o clase: rango de líneas (en el mismo archivo) cuyas rutas envuelve. */
+  rango?: [number, number];
+  /** Rails: solo estas acciones (`only:`) o todas menos estas (`except:`). */
+  solo?: string[];
+  excepto?: string[];
+  /** Símbolo del repo con el código de la envoltura (`archivo#Símbolo`), si se sabe sin buscar por nombre. */
+  simbolo?: string;
+  /** Un registro que borra (`skip_before_action`, `withoutMiddleware`, `[AllowAnonymous]` sobre una guarda). */
+  quita?: true;
+  /** Una función escrita ahí mismo (`app.use(async function x(…) {…})`): su código es el del símbolo que la contiene. */
+  enLinea?: true;
+  /** El nombre no es de un símbolo (`input` de tRPC): no se busca. */
+  sinSimbolo?: true;
+}
+
+const ES_APP = /^(?:app|application|server|srv|fastify|instance|koa|hono|api|expressApp|httpServer|webApp|builder)$|App$/;
+/** Receptores de `.use(` que no son middleware HTTP (plugins de librerías). */
+const NO_HTTP = /^(?:passport|chai|i18n|i18next|React|Vue|vue|pinia|mongoose|sinon|nock|dayjs|moment|marked|md|remark|unified|rehype|showdown|axios|Handlebars|nunjucks|ajv|t|trpc|z|yup|joi|io|socket|bot|client|program|cli|yargs)$/;
+/** Lo que se monta con `.use` y no envuelve (un router, una app hija, archivos estáticos, el adaptador de tRPC/GraphQL). */
+const ES_MONTAJE = /(?:^|\.)(?:Router|router|routes?|Routes?|static|serveStatic|createExpressMiddleware|createHTTPHandler|createHTTPServer|graphqlHTTP|expressMiddleware|serve|setup|swaggerUi|apolloServer|getMiddleware|applyMiddleware)\b|(?:Router|Routes?|Controller|Module)$|^(?:router|routes|api|v\d+|app)$/;
+
+/** Lee las envolturas de una fuente. */
+function registrosDe(f: Fuente, todo: Map<string, Fuente>): Registro[] {
+  switch (f.eco) {
+    case "js":
+      return registrosJs(f);
+    case "php":
+      return registrosPhp(f);
+    case "python":
+      return registrosPython(f);
+    case "jvm":
+      return registrosJvm(f);
+    case "dotnet":
+      return registrosDotnet(f);
+    case "go":
+      return registrosGo(f);
+    case "ruby":
+      return registrosRuby(f, todo);
+  }
+}
+
+const reg = (f: Fuente, nombre: string, linea: number, alcance: AlcanceEnvoltura, extra: Partial<Registro> = {}, rol?: RolEnvoltura): Registro => ({
+  nombre,
+  rol: rol ?? rolDeEnvoltura(nombre),
+  archivo: f.archivo,
+  linea,
+  alcance,
+  paquete: f.paquete,
+  eco: f.eco,
+  ...extra,
+});
+
+/** Prefijos de ruta de los textos de una lista de argumentos (`"/api"`, `'/admin/**'` → `/admin`). */
+function prefijosDe(args: Arg[]): string[] {
+  return args.flatMap((a) => {
+    const m = /^(['"`])(\/[^'"`]*)\1$/.exec(a.texto);
+    return m ? [prefijoDeRuta(m[2]!)] : [];
+  });
+}
+/** `/api/:path*` → `/api`, `/admin/**` → `/admin`, `/(.*)` → `/`. */
+const prefijoDeRuta = (r: string) => r.replace(/[:{(*[].*$/, "").replace(/\/+$/, "") || "/";
+
+/** Nombres de una expresión que puede ser una lista (`[a, b]`, `array(a, b)`) o un valor. */
+function nombresDeLista(f: Fuente, a: Arg): Array<{ nombre: string | null; linea: number; pos: number }> {
+  const t = tDe(f, a);
+  const abre = /^(?:\[|array\s*\(|listOf\s*\(|arrayOf\s*\(|new\s*\[\]\s*\{)/.exec(t);
+  if (abre) {
+    const i = a.pos + abre[0].length - 1;
+    return argumentos(f, i).args.flatMap((x) => nombresDeLista(f, x));
+  }
+  return [{ nombre: nombreDeExpresion(a.texto), linea: lineaDe(f, a.pos), pos: a.pos }];
+}
+
+// ---------- JS / TS
+
+/** `X.metodo(` en la línea: el receptor de una ruta (`router.get(`, `app.post(`, `r.GET(`, `g.MapGet(`). */
+const LLAMADA_RUTA = /\b([A-Za-z_$][\w$]*)\s*\.\s*(get|post|put|patch|delete|del|all|options|head|route|any|GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|Any|Handle|HandleFunc|Get|Post|Put|Patch|Delete|MapGet|MapPost|MapPut|MapPatch|MapDelete|MapMethods|Map|match|api_route|add_url_rule|websocket)\s*\(/;
+
+function registrosJs(f: Fuente): Registro[] {
+  const out: Registro[] = [];
+  // app.use / router.use / fastify.addHook
+  for (const m of f.t.matchAll(/(^|[^.\w$])([A-Za-z_$][\w$]*)\s*\.\s*(use|addHook|pre)\s*\(/g)) {
+    const receptor = m[2]!;
+    if (NO_HTTP.test(receptor) || /procedure$/i.test(receptor)) continue;
+    const abre = m.index! + m[0].length - 1;
+    const { args } = argumentos(f, abre);
+    if (!args.length) continue;
+    const linea = lineaDe(f, m.index! + m[1]!.length);
+    let resto = args;
+    let prefijos: string[] | undefined;
+    if (m[3] === "addHook") {
+      // Fastify: solo los hooks que corren antes del handler.
+      const hook = /^['"](\w+)['"]$/.exec(args[0]!.texto)?.[1];
+      if (!hook || !/^(?:onRequest|preParsing|preValidation|preHandler)$/.test(hook)) continue;
+      resto = args.slice(1);
+    } else if (/^['"`]\//.test(args[0]!.texto)) {
+      prefijos = prefijosDe([args[0]!]);
+      resto = args.slice(1);
+    }
+    for (const a of resto) {
+      for (const n of nombresDeLista(f, a)) {
+        if (n.nombre && ES_MONTAJE.test(n.nombre)) continue;
+        // `app.use(router)`: un identificador que la misma fuente crea con `Router()` es un montaje.
+        if (n.nombre && new RegExp(`\\b${n.nombre.replace(/\$/g, "\\$")}\\s*=\\s*(?:express\\.)?Router\\s*\\(|\\b${n.nombre.replace(/\$/g, "\\$")}\\s*=\\s*new\\s+(?:Hono|Router|Koa)\\b`).test(f.t)) continue;
+        const nombre = n.nombre ?? "(anonymous)";
+        const enLinea = !n.nombre || ES_FUNCION.test(a.texto);
+        out.push(reg(f, nombre, n.linea, ES_APP.test(receptor) ? "global" : "grupo", { ...(prefijos ? { prefijos } : {}), ...(ES_APP.test(receptor) ? {} : { receptor }), ...(enLinea ? { enLinea: true as const } : {}) }));
+      }
+    }
+  }
+  // NestJS global: useGlobalGuards/Interceptors/Pipes/Filters, APP_GUARD…, consumer.apply(…).forRoutes(…)
+  const ROL_NEST: Record<string, RolEnvoltura> = { Guards: "guarda", Pipes: "validacion", Filters: "manejo_errores", GUARD: "guarda", PIPE: "validacion", FILTER: "manejo_errores" };
+  for (const m of f.t.matchAll(/\buseGlobal(Guards|Interceptors|Pipes|Filters)\s*\(/g)) {
+    for (const a of argumentos(f, m.index! + m[0].length - 1).args) {
+      const n = nombreDeExpresion(a.texto);
+      if (n) out.push(reg(f, n, lineaDe(f, a.pos), "global", {}, ROL_NEST[m[1]!] ?? rolDeEnvoltura(n)));
+    }
+  }
+  for (const m of f.sc.matchAll(/provide\s*:\s*APP_(GUARD|INTERCEPTOR|PIPE|FILTER)\s*,\s*use(?:Class|Existing|Value)\s*:\s*(?:new\s+)?([\w$]+)/g)) {
+    out.push(reg(f, m[2]!, lineaDe(f, m.index!), "global", {}, ROL_NEST[m[1]!] ?? rolDeEnvoltura(m[2]!)));
+  }
+  for (const m of f.t.matchAll(/\b\w+\s*\.\s*apply\s*\(/g)) {
+    const { args, cierre } = argumentos(f, m.index! + m[0].length - 1);
+    const fr = /^\s*\.\s*forRoutes\s*\(/.exec(f.t.slice(cierre + 1));
+    if (!fr) continue;
+    const rutas = argumentos(f, cierre + 1 + fr[0].length - 1).args;
+    const prefijos = prefijosDe(rutas).filter((p) => p !== "/");
+    for (const a of args) {
+      const n = nombreDeExpresion(a.texto);
+      if (n) out.push(reg(f, n, lineaDe(f, a.pos), "global", prefijos.length ? { prefijos } : {}));
+    }
+  }
+  // Next.js: middleware.ts / proxy.ts en la raíz del paquete o en src/.
+  const rel = f.archivo.slice(f.paquete ? f.paquete.length + 1 : 0);
+  if (/^(?:src\/)?(?:middleware|proxy)\.[cm]?[jt]s$/.test(rel) && /export\s+(?:default\s+)?(?:async\s+)?(?:function|const)\b|export\s+default\b/.test(f.t)) {
+    const nombre = /export\s+(?:default\s+)?(?:async\s+)?function\s+(\w+)/.exec(f.t)?.[1] ?? /export\s+const\s+(\w+)\s*=/.exec(f.t)?.[1] ?? "middleware";
+    const mt = /\bmatcher\s*:\s*/.exec(f.t);
+    let prefijos: string[] = [];
+    if (mt) {
+      const desde = mt.index + mt[0].length;
+      const lista = f.t[desde] === "[" ? argumentos(f, desde).args : [{ texto: f.sc.slice(desde, f.t.slice(desde).search(/[,}\n]/) + desde).trim(), pos: desde }];
+      prefijos = prefijosDe(lista);
+    }
+    const l = lineaDe(f, f.t.search(/export\s+(?:default\s+)?(?:async\s+)?(?:function|const)\b|export\s+default\b/));
+    out.push(reg(f, nombre, l, "global", prefijos.length && !prefijos.includes("/") ? { prefijos } : {}, nombre === "middleware" && /\b(?:auth\w*|session|token|jwt|signIn|login)\b/i.test(f.sc.slice(0, 4000)) ? "guarda" : rolDeEnvoltura(nombre)));
+  }
+  return out;
+}
+
+/** Procedimientos base de tRPC del paquete: `protectedProcedure = t.procedure.use(isAuthed)`, encadenados. */
+interface Procedimiento {
+  base: string;
+  usos: Registro[];
+}
+function procedimientosTrpc(fuentes: Fuente[]): Map<string, Procedimiento> {
+  const out = new Map<string, Procedimiento>();
+  for (const f of fuentes) {
+    if (!/\.use\s*\(|procedure/i.test(f.t)) continue;
+    for (const m of f.t.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*/g)) {
+      const nombre = m[1]!;
+      const desde = m.index! + m[0].length;
+      const c = cadena(f, desde);
+      if (!c || !(c.segmentos.some((s) => s.nombre === "use") || /procedure$/i.test(c.base))) continue;
+      if (!c.segmentos.every((s) => /^(?:use|input|output|meta|concat|unstable_concat|experimental_caller)$/.test(s.nombre))) continue;
+      const usos: Registro[] = [];
+      for (const s of c.segmentos) {
+        if (s.nombre !== "use") continue;
+        for (const a of s.args) {
+          const n = nombreDeExpresion(a.texto);
+          // `t.middleware(fn)`, una flecha o una función sin nombre: la envoltura lleva el nombre del procedimiento.
+          const anon = !n || /(?:^|\.)middleware$/.test(n);
+          const fnNombre = anon ? /function\s+([A-Za-z_$][\w$]*)/.exec(a.texto.slice(0, 200))?.[1] : undefined;
+          // Escrita en el lugar: su código es el del procedimiento (`protectedProcedure`).
+          const enLinea = anon || ES_FUNCION.test(a.texto);
+          usos.push({ ...reg(f, fnNombre ?? (anon ? nombre : n!), lineaDe(f, a.pos), "grupo"), ...(enLinea ? { simbolo: `${f.archivo}#${nombre}` } : {}) });
+        }
+      }
+      out.set(nombre, { base: c.base.split(".").pop()!, usos });
+    }
+  }
+  return out;
+}
+
+interface Segmento {
+  nombre: string;
+  args: Arg[];
+  pos: number;
+}
+/** Una cadena `base.seg(…).seg(…)` desde `desde` (sobre el texto sin textos). */
+function cadena(f: Fuente, desde: number): { base: string; segmentos: Segmento[]; fin: number } | null {
+  const b = /^([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*?)(?=\s*\.\s*[A-Za-z_$][\w$]*\s*\()/.exec(f.t.slice(desde, desde + 400));
+  if (!b) return null;
+  let k = desde + b[0].length;
+  const segmentos: Segmento[] = [];
+  for (;;) {
+    const s = /^\s*\.\s*([A-Za-z_$][\w$]*)\s*(?:<[^>()]*>)?\s*\(/.exec(f.t.slice(k, k + 200));
+    if (!s) break;
+    const abre = k + s[0].length - 1;
+    const { args, cierre } = argumentos(f, abre);
+    segmentos.push({ nombre: s[1]!, args, pos: k + s[0].indexOf(s[1]!) });
+    k = cierre + 1;
+  }
+  return segmentos.length ? { base: b[1]!.replace(/\s+/g, ""), segmentos, fin: k } : null;
+}
+
+/** La envoltura propia de una ruta de JS/TS en la línea de su declaración. */
+function rutaJs(f: Fuente, linea: number, procs: Map<string, Procedimiento>): Registro[] {
+  const out: Registro[] = [];
+  const ini = posDeLinea(f, linea);
+  const ventana = f.t.slice(ini, posDeLinea(f, linea + 3));
+  // tRPC: `x = protectedProcedure.input(schema).mutation(executeService(fn))`.
+  const tr = /\b([A-Za-z_$][\w$]*)(?=\s*\.\s*(?:use|input|output|meta|query|mutation|subscription)\s*\()/g;
+  for (const m of ventana.matchAll(tr)) {
+    if (!procs.has(m[1]!) && !/procedure$/i.test(m[1]!)) continue;
+    const c = cadena(f, ini + m.index!);
+    if (!c) continue;
+    const base: Registro[] = [];
+    const vistos = new Set<string>();
+    for (let p = procs.get(m[1]!); p && !vistos.has(p.base); p = procs.get(p.base)) {
+      vistos.add(p.base);
+      base.unshift(...p.usos);
+    }
+    out.push(...base);
+    for (const s of c.segmentos) {
+      if (s.nombre === "use") for (const a of s.args) out.push(reg(f, nombreDeExpresion(a.texto) ?? "(anonymous)", lineaDe(f, a.pos), "ruta"));
+      else if (s.nombre === "input" && s.args[0]) {
+        // `.input(Schema)` nombra el esquema; `.input(z.object({…}))` o una expresión, "input".
+        const n = /^[A-Za-z_$][\w$]*/.exec(s.args[0].texto)?.[0];
+        const conNombre = n && n !== "z" && /^[A-Za-z_$][\w$]*(?:\.[\w$]+\(\))*$/.test(s.args[0].texto.replace(/\s+/g, ""));
+        out.push(reg(f, conNombre ? n! : "input", lineaDe(f, s.args[0].pos), "ruta", conNombre ? {} : { sinSimbolo: true }, "validacion"));
+      } else if (/^(?:query|mutation|subscription)$/.test(s.nombre) && s.args[0]) out.push(...envoltorioDeHandler(f, s.args[0]));
+    }
+    return out;
+  }
+  // Express / Koa / Hono / Fastify: `router.get("/x", mw1, mw2, handler)`; Fastify `{ preHandler: [a, b] }`.
+  const r = LLAMADA_RUTA.exec(ventana);
+  if (!r) return out;
+  const { args } = argumentos(f, ini + r.index + r[0].length - 1);
+  const resto = /^['"`]/.test(args[0]?.texto ?? "") ? args.slice(1) : args;
+  resto.forEach((a, i) => {
+    const t = tDe(f, a);
+    if (t.startsWith("{")) {
+      for (const h of a.texto.matchAll(/\b(onRequest|preParsing|preValidation|preHandler|beforeHandler)\s*:\s*/g)) {
+        const p = a.pos + h.index! + h[0].length;
+        const v = f.t[p] === "[" ? argumentos(f, p).args : [{ texto: f.sc.slice(p).split(/[,}\n]/)[0]!.trim(), pos: p }];
+        for (const x of v) {
+          const n = nombreDeExpresion(x.texto);
+          if (n) out.push(reg(f, n, lineaDe(f, x.pos), "ruta"));
+        }
+      }
+      return;
+    }
+    if (i === resto.length - 1) {
+      out.push(...envoltorioDeHandler(f, a));
+      return;
+    }
+    for (const n of nombresDeLista(f, a)) if (n.nombre) out.push(reg(f, n.nombre, n.linea, "ruta"));
+  });
+  return out;
+}
+
+/** `asyncHandler(fn)`, `executeService(this.svc.x.bind(this.svc))`, `auth(log(h))`: los que envuelven al handler. */
+function envoltorioDeHandler(f: Fuente, a: Arg): Registro[] {
+  const out: Registro[] = [];
+  let actual: Arg | undefined = a;
+  for (let i = 0; actual && i < 5; i++) {
+    const m = /^([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\s*\(/.exec(tDe(f, actual));
+    if (!m || /\.bind$|^(?:async|function|new)$/.test(m[1]!)) break;
+    const { args } = argumentos(f, actual.pos + m[0].length - 1);
+    const dentro: Arg | undefined = args[0];
+    // Solo si lo de adentro es una función (una referencia, un bind, otra llamada que envuelve o una flecha).
+    if (!dentro || !(/^[A-Za-z_$][\w$.]*$/.test(dentro.texto) || /\.bind\s*\(/.test(dentro.texto) || ANONIMA.test(dentro.texto) || /^[A-Za-z_$][\w$.]*\s*\(/.test(dentro.texto))) break;
+    out.push(reg(f, m[1]!, lineaDe(f, actual.pos), "ruta"));
+    actual = /^[A-Za-z_$][\w$.]*\s*\(/.test(dentro.texto) && !/\.bind\s*\(/.test(dentro.texto) ? dentro : undefined;
+  }
+  return out;
+}
+
+// ---------- decoradores, anotaciones y atributos (Nest, Python, Spring, ASP.NET, PHP)
+
+interface Decorador {
+  nombre: string;
+  args: Arg[];
+  linea: number;
+}
+
+/** Línea donde empieza la declaración (método o clase) a la que se refiere la línea `l` (que puede ser su decorador). */
+function declaracionDesde(f: Fuente, l: number): number {
+  const esDeco = (s: string) => /^\s*(?:@|#\[|\[(?!\s*\])[A-Za-z])/.test(s);
+  let d = l;
+  // Bajar por decoradores (y sus líneas de continuación) hasta la declaración.
+  for (let i = 0; i < 40 && d < f.inicios.length; i++) {
+    const s = textoDeLinea(f, d);
+    if (!s.trim()) {
+      d++;
+      continue;
+    }
+    if (!esDeco(s)) break;
+    // Un decorador de varias líneas: saltar hasta donde cierra.
+    const p = posDeLinea(f, d) + s.search(/[@#[]/);
+    const abre = f.t.slice(p).search(/[(\]\n]/);
+    if (abre >= 0 && f.t[p + abre] === "(") d = lineaDe(f, cerrar(f.t, p + abre)) + 1;
+    else d++;
+  }
+  return d;
+}
+
+/** Los decoradores que preceden a la declaración de la línea `d`. */
+function decoradoresDe(f: Fuente, d: number): Decorador[] {
+  const fin = posDeLinea(f, d);
+  // Hacia atrás, hasta un `;`, `{` o `}` de primer nivel (C-like) o una línea que no es decorador (Python).
+  let k = fin - 1, prof = 0;
+  for (; k >= 0; k--) {
+    const c = f.t[k]!;
+    if (CIERRA.includes(c)) prof++;
+    else if (ABRE.includes(c)) {
+      if (prof === 0) break;
+      prof--;
+    } else if (prof === 0 && (c === ";" || c === "}")) break;
+    else if (prof === 0 && c === "\n" && k + 1 < fin) {
+      const sig = f.t.slice(k + 1, f.t.indexOf("\n", k + 1) >>> 0 || undefined).trim();
+      if (sig && !/^(?:@|#\[|\[)/.test(sig) && !(f.eco !== "python" && /^(?:\)|\]|,|\w+\s*[=:(]|['"])/.test(sig)) && !/^(?:export|public|private|protected|internal|static|async|override|abstract|final|default|def|fun|func)\b/.test(sig)) break;
+      if (f.eco === "python" && sig && !sig.startsWith("@") && !/^[\])},]/.test(sig)) break;
+    }
+  }
+  const region = k + 1;
+  const out: Decorador[] = [];
+  const re = f.eco === "dotnet" ? /\[\s*([A-Za-z_][\w.]*)/g : f.eco === "php" ? /#\[\s*\\?([A-Za-z_][\w\\]*)/g : /@([A-Za-z_][\w.]*)/g;
+  re.lastIndex = region;
+  for (let m = re.exec(f.t); m && m.index < fin; m = re.exec(f.t)) {
+    let i = m.index + m[0].length;
+    const nombres: Array<{ n: string; i: number }> = [{ n: m[1]!, i }];
+    // C#: `[Authorize, ValidateAntiForgeryToken]`; PHP: `#[A, B]`.
+    if (f.eco === "dotnet" || f.eco === "php") {
+      const cierre = cerrar(f.t, m.index + (f.eco === "php" ? 1 : 0));
+      if (cierre > 0) {
+        const dentro = f.t.slice(i, cierre);
+        let prof2 = 0, desde = 0;
+        const partes: Array<{ s: string; o: number }> = [];
+        for (let j = 0; j <= dentro.length; j++) {
+          const c = dentro[j];
+          if (j === dentro.length || (c === "," && prof2 === 0)) {
+            partes.push({ s: dentro.slice(desde, j), o: desde });
+            desde = j + 1;
+          } else if (c && ABRE.includes(c)) prof2++;
+          else if (c && CIERRA.includes(c)) prof2--;
+        }
+        for (const p of partes.slice(1)) {
+          const n = /^\s*\\?([A-Za-z_][\w.\\]*)/.exec(p.s);
+          if (n) nombres.push({ n: n[1]!, i: i + p.o + n[0].length });
+        }
+        re.lastIndex = cierre + 1;
+      }
+    }
+    for (const { n, i: j } of nombres) {
+      const abre = /^\s*\(/.exec(f.t.slice(j, j + 50));
+      const args = abre ? argumentos(f, j + abre[0].length - 1).args : [];
+      out.push({ nombre: n.split(/[.\\]/).pop()!.replace(/Attribute$/, ""), args, linea: lineaDe(f, m.index) });
+    }
+    void i;
+  }
+  return out;
+}
+
+/** Decoradores que envuelven por definición, con su rol; el resto solo si el nombre dice un rol. */
+const DECORADORES_ENVOLTURA: Record<string, RolEnvoltura | "args"> = {
+  UseGuards: "guarda",
+  UseInterceptors: "args",
+  UsePipes: "validacion",
+  UseFilters: "manejo_errores",
+  Authorize: "guarda",
+  ServiceFilter: "args",
+  TypeFilter: "args",
+  Middleware: "args",
+  PreAuthorize: "guarda",
+  PostAuthorize: "guarda",
+  Secured: "guarda",
+  RolesAllowed: "guarda",
+  IsGranted: "guarda",
+  Transactional: "transaccion",
+  Cacheable: "cache",
+  method_decorator: "args",
+  permission_classes: "args",
+  authentication_classes: "args",
+  throttle_classes: "args",
+};
+/** Decoradores que no envuelven aunque su nombre lo parezca (mapeo de rutas, documentación, inyección). */
+const NO_ENVUELVE = /^(?:Get|Post|Put|Patch|Delete|Head|Options|All|Http\w+|Route|Controller|ApiController|RestController|RequestMapping|\w+Mapping|ApiOperation|ApiResponse|ApiTags|ApiBearerAuth|ApiBody|ApiParam|ApiQuery|Operation|Parameter|Body|Param|Query|Headers|Req|Res|Inject|Injectable|Module|Override|ResponseStatus|HttpCode|Header|Produces\w*|Consumes|From\w+|Tags|Summary|Description|Deprecated|property|staticmethod|classmethod|abstractmethod|dataclass|app|router|bp|blueprint|api_view|csrf_exempt|AllowAnonymous|Public|SkipAuth|Valid|Validated|Schema|Field|Column|Entity|Table|Id|Autowired|Component|Service|Repository|Configuration|Bean|Value|Data|Getter|Setter|Builder|NoArgsConstructor|AllArgsConstructor|RequiredArgsConstructor|Slf4j|Log4j2?|Logger|Serializable|JsonProperty|JsonIgnore|Expose|Exclude|Type|Transform|IsString|IsNumber|IsOptional|IsInt|IsEmail|IsNotEmpty|IsBoolean|IsArray|IsEnum|IsDate|ValidateNested|Min|Max|Length|MinLength|MaxLength|Matches)$/;
+
+/** Las envolturas de una lista de decoradores, en orden. */
+function deDecoradores(f: Fuente, ds: Decorador[], alcance: AlcanceEnvoltura): Registro[] {
+  const out: Registro[] = [];
+  for (const d of ds) {
+    // Python: `@app.get(…)`/`@router.post(…, dependencies=[Depends(x)])` es la ruta; sus dependencias envuelven.
+    if (f.eco === "python") {
+      for (const a of d.args) {
+        const dep = /^dependencies\s*=\s*/.exec(a.texto);
+        if (!dep) continue;
+        const p = a.pos + dep[0].length;
+        if (f.t[p] === "[") for (const x of argumentos(f, p).args) {
+          const n = nombreDeExpresion(x.texto);
+          if (n) out.push(reg(f, n, lineaDe(f, x.pos), alcance, {}, rolDeEnvoltura(n, "guarda")));
+        }
+      }
+    }
+    const fijo = DECORADORES_ENVOLTURA[d.nombre];
+    if (fijo === "args") {
+      for (const a of d.args) {
+        if (/^\w+\s*=/.test(a.texto) && !/^(?:typeof|new)\b/.test(a.texto)) continue;
+        for (const n of nombresDeLista(f, a)) if (n.nombre) out.push(reg(f, n.nombre, n.linea, alcance, {}, d.nombre === "UseInterceptors" ? rolDeEnvoltura(n.nombre) : rolDeEnvoltura(n.nombre, d.nombre.endsWith("classes") ? (d.nombre.startsWith("throttle") ? "limite" : "guarda") : "middleware")));
+      }
+      continue;
+    }
+    if (fijo) {
+      // `@UseGuards(A, B)`: una por argumento; `@PreAuthorize("hasRole('X')")`, `[Authorize(Roles = "x")]`: una.
+      const porArg = d.nombre.startsWith("Use");
+      if (porArg) for (const a of d.args) {
+        const n = nombreDeExpresion(a.texto);
+        if (n) out.push(reg(f, n, lineaDe(f, a.pos), alcance, {}, fijo));
+      }
+      else out.push(reg(f, d.nombre, d.linea, alcance, {}, fijo));
+      continue;
+    }
+    if (NO_ENVUELVE.test(d.nombre)) continue;
+    const rol = rolDeEnvoltura(d.nombre, "middleware");
+    // Uno propio: cuenta si su nombre dice un rol, o si es un filtro/middleware/interceptor por nombre.
+    if (rol !== "middleware" || /(?:Filter|Middleware|Interceptor|Guard)$/.test(d.nombre)) out.push(reg(f, d.nombre, d.linea, alcance, {}, rol));
+  }
+  return out;
+}
+
+/** La clase que contiene la línea `l` y la línea de su declaración. */
+function claseQueContiene(f: Fuente, l: number): { linea: number; fin: number; nombre: string; base?: string } | null {
+  let mejor: { linea: number; fin: number; nombre: string; base?: string } | null = null;
+  if (f.eco === "python" || f.eco === "ruby") {
+    const sangria = (s: string) => /^[ \t]*/.exec(s)![0].length;
+    const sl = sangria(textoDeLinea(f, l));
+    for (let i = l - 1; i >= 1; i--) {
+      const s = textoDeLinea(f, i);
+      const m = f.eco === "python" ? /^([ \t]*)class\s+(\w+)\s*(?:\(([^)]*)\))?/.exec(s) : /^([ \t]*)class\s+([\w:]+)\s*(?:<\s*([\w:]+))?/.exec(s);
+      if (m && m[1]!.length < sl) return { linea: i, fin: f.inicios.length, nombre: m[2]!, ...(m[3] ? { base: m[3].trim() } : {}) };
+    }
+    return null;
+  }
+  for (const m of f.t.matchAll(/\b(?:class|interface|object)\s+([A-Za-z_]\w*)[^{;]*\{/g)) {
+    const abre = m.index! + m[0].length - 1;
+    const cierre = cerrar(f.t, abre);
+    const desde = lineaDe(f, m.index!), hasta = lineaDe(f, cierre);
+    if (desde <= l && hasta >= l && (!mejor || desde > mejor.linea)) mejor = { linea: desde, fin: hasta, nombre: m[1]! };
+  }
+  return mejor;
+}
+
+/** Envoltura de decoradores del método (en la línea `l` o el que le sigue) y de su clase. */
+function decoradoresDeEndpoint(f: Fuente, l: number): { clase: Registro[]; ruta: Registro[] } {
+  const d = declaracionDesde(f, l);
+  const ruta = deDecoradores(f, decoradoresDe(f, d), "ruta");
+  // Parámetros del método: `Depends(x)` / `Security(x)` (FastAPI), `@Valid` (Spring).
+  const firmaFin = (() => {
+    const p = posDeLinea(f, d);
+    const abre = f.t.indexOf("(", p);
+    return abre >= 0 && abre - p < 300 ? cerrar(f.t, abre) : -1;
+  })();
+  if (firmaFin > 0) {
+    const firma = f.sc.slice(posDeLinea(f, d), firmaFin);
+    for (const m of firma.matchAll(/\b(?:Depends|Security)\s*\(\s*([\w.]+)/g)) ruta.push(reg(f, m[1]!.split(".").pop()!, lineaDe(f, posDeLinea(f, d) + m.index!), "ruta", {}, rolDeEnvoltura(m[1]!, /^Security/.test(m[0]) ? "guarda" : "middleware")));
+    if (f.eco === "jvm" && /@Valid(?:ated)?\b/.test(firma)) ruta.push(reg(f, "Valid", d, "ruta", {}, "validacion"));
+  }
+  const c = claseQueContiene(f, d);
+  let clase: Registro[] = [];
+  if (c) {
+    clase = deDecoradores(f, decoradoresDe(f, c.linea), "clase");
+    // DRF: `permission_classes = [IsAuthenticated]` en el cuerpo de la clase.
+    if (f.eco === "python") {
+      const cuerpo = f.sc.slice(posDeLinea(f, c.linea), posDeLinea(f, d));
+      for (const m of cuerpo.matchAll(/^\s*(permission_classes|authentication_classes|throttle_classes)\s*=\s*[[(]([^\])]*)[\])]/gm)) {
+        for (const n of m[2]!.split(",").map((s) => s.trim()).filter(Boolean)) clase.push(reg(f, n.split(".").pop()!, lineaDe(f, posDeLinea(f, c.linea) + m.index!), "clase", {}, m[1]!.startsWith("throttle") ? "limite" : rolDeEnvoltura(n, "guarda")));
+      }
+    }
+    // ASP.NET: `[AllowAnonymous]` en el método saca las guardas de la clase.
+    if (decoradoresDe(f, d).some((x) => /^(?:AllowAnonymous|Public|SkipAuth)$/.test(x.nombre))) clase = clase.filter((r) => r.rol !== "guarda");
+  }
+  return { clase, ruta };
+}
+
+// ---------- PHP (Laravel, Symfony)
+
+function registrosPhp(f: Fuente): Registro[] {
+  const out: Registro[] = [];
+  const middlewares = (a: Arg) => nombresDeLista(f, a).flatMap((n) => (n.nombre ? [{ ...n, nombre: n.nombre }] : []));
+  // Grupos: `Route::middleware([...])->group(function () { … })`, `Route::group(['middleware' => 'auth'], function () { … })`.
+  for (const m of f.t.matchAll(/Route\s*::\s*(middleware|group|prefix|controller|name|domain)\s*\(/g)) {
+    // Recorre la cadena hasta `->group(`.
+    let k = m.index! + m[0].length - 1;
+    const nombres: Array<{ nombre: string; linea: number }> = [];
+    let seg = m[1]!;
+    let cuerpo: [number, number] | null = null;
+    for (let i = 0; i < 8; i++) {
+      const { args, cierre } = argumentos(f, k);
+      if (seg === "middleware") for (const a of args) nombres.push(...middlewares(a));
+      if (seg === "group") {
+        const arr = args.find((a) => tDe(f, a).startsWith("["));
+        if (arr) for (const x of argumentos(f, arr.pos).args) {
+          const mw = /^['"]middleware['"]\s*=>\s*/.exec(x.texto);
+          if (mw) nombres.push(...middlewares({ texto: x.texto.slice(mw[0].length), pos: x.pos + mw[0].length }));
+        }
+        const fn = args.find((a) => /^(?:static\s+)?function\b|^fn\b/.test(a.texto));
+        if (fn) {
+          const llave = f.t.indexOf("{", fn.pos);
+          const fin = llave >= 0 ? cerrar(f.t, llave) : -1;
+          if (fin > 0) cuerpo = [lineaDe(f, llave), lineaDe(f, fin)];
+        }
+        break;
+      }
+      const sig = /^\s*->\s*(\w+)\s*\(/.exec(f.t.slice(cierre + 1, cierre + 100));
+      if (!sig) break;
+      seg = sig[1]!;
+      k = cierre + 1 + sig[0].length - 1;
+    }
+    if (cuerpo) for (const n of nombres) out.push(reg(f, n.nombre, n.linea, "grupo", { rango: cuerpo }));
+  }
+  // Kernel (Laravel ≤10): `$middleware = [...]` global; `$middlewareGroups = ['web' => [...], 'api' => [...]]`.
+  for (const m of f.t.matchAll(/\$(middleware|middlewareGroups)\s*=\s*\[/g)) {
+    const { args } = argumentos(f, m.index! + m[0].length - 1);
+    if (m[1] === "middleware") {
+      for (const a of args) for (const n of middlewares(a)) out.push(reg(f, n.nombre, n.linea, "global"));
+    } else {
+      for (const a of args) {
+        const g = /^['"](\w+)['"]\s*=>\s*/.exec(a.texto);
+        if (!g) continue;
+        const inner = f.t.indexOf("[", a.pos + g[0].length - 1);
+        if (inner < 0) continue;
+        for (const x of argumentos(f, inner).args) for (const n of middlewares(x)) out.push(reg(f, n.nombre, n.linea, "global", { receptor: `routes/${g[1]}.php` }));
+      }
+    }
+  }
+  // Laravel 11: bootstrap/app.php `$middleware->append(X::class)` / `->prepend(…)` / `->web(append: [...])`.
+  for (const m of f.t.matchAll(/\$middleware\s*->\s*(append|prepend|use|web|api)\s*\(/g)) {
+    const { args } = argumentos(f, m.index! + m[0].length - 1);
+    for (const a of args) {
+      const v = a.texto.replace(/^\w+\s*:\s*/, "");
+      const off = a.texto.length - v.length;
+      for (const n of middlewares({ texto: v, pos: a.pos + off })) out.push(reg(f, n.nombre, n.linea, "global", /web|api/.test(m[1]!) ? { receptor: `routes/${m[1]}.php` } : {}));
+    }
+  }
+  return out;
+}
+
+function rutaPhp(f: Fuente, linea: number): Registro[] {
+  const out: Registro[] = [];
+  const ini = posDeLinea(f, linea);
+  const fin = f.t.indexOf(";", ini);
+  const tramo = f.t.slice(ini, fin < 0 ? undefined : fin);
+  for (const m of tramo.matchAll(/->\s*(middleware|withoutMiddleware|can)\s*\(/g)) {
+    const { args } = argumentos(f, ini + m.index! + m[0].length - 1);
+    for (const a of args) {
+      for (const n of nombresDeLista(f, a)) {
+        if (!n.nombre) continue;
+        if (m[1] === "can") out.push(reg(f, `can:${n.nombre}`, n.linea, "ruta", {}, "guarda"));
+        else out.push(reg(f, n.nombre, n.linea, "ruta", m[1] === "withoutMiddleware" ? { quita: true } : {}));
+      }
+    }
+  }
+  return out;
+}
+
+// ---------- Python (Django, Flask, FastAPI)
+
+function registrosPython(f: Fuente): Registro[] {
+  const out: Registro[] = [];
+  // Django: `MIDDLEWARE = [ "x.y.Z", … ]`.
+  for (const m of f.t.matchAll(/^MIDDLEWARE(?:_CLASSES)?\s*[+]?=\s*[[(]/gm)) {
+    for (const a of argumentos(f, m.index! + m[0].length - 1).args) {
+      const n = nombreDeExpresion(a.texto);
+      if (n) out.push(reg(f, n.split(".").pop()!, lineaDe(f, a.pos), "global"));
+    }
+  }
+  // FastAPI/Starlette: `app.add_middleware(X, …)`; `@app.middleware("http")`; Flask `@app.before_request`.
+  for (const m of f.t.matchAll(/\b(\w+)\s*\.\s*add_middleware\s*\(/g)) {
+    const a = argumentos(f, m.index! + m[0].length - 1).args[0];
+    const n = a && nombreDeExpresion(a.texto);
+    if (n) out.push(reg(f, n.split(".").pop()!, lineaDe(f, a.pos), ES_APP.test(m[1]!) ? "global" : "grupo", ES_APP.test(m[1]!) ? {} : { receptor: m[1]! }));
+  }
+  for (const m of f.t.matchAll(/^[ \t]*@(\w+)\s*\.\s*(middleware|before_request|before_app_request)\b[^\n]*\n(?:[ \t]*@[^\n]*\n)*[ \t]*(?:async\s+)?def\s+(\w+)/gm)) {
+    const global = ES_APP.test(m[1]!) || m[2] === "before_app_request";
+    out.push(reg(f, m[3]!, lineaDe(f, m.index! + m[0].lastIndexOf("def")), global ? "global" : "grupo", global ? {} : { receptor: m[1]! }));
+  }
+  // `router = APIRouter(dependencies=[Depends(x)])` / `app = FastAPI(dependencies=[...])`.
+  for (const m of f.t.matchAll(/^(\w+)\s*=\s*(?:fastapi\.)?(APIRouter|FastAPI)\s*\(/gm)) {
+    for (const a of argumentos(f, m.index! + m[0].length - 1).args) {
+      const dep = /^dependencies\s*=\s*/.exec(a.texto);
+      if (!dep || f.t[a.pos + dep[0].length] !== "[") continue;
+      for (const x of argumentos(f, a.pos + dep[0].length).args) {
+        const n = nombreDeExpresion(x.texto);
+        if (n) out.push(reg(f, n, lineaDe(f, x.pos), m[2] === "FastAPI" ? "global" : "grupo", m[2] === "FastAPI" ? {} : { receptor: m[1]! }, rolDeEnvoltura(n, "guarda")));
+      }
+    }
+  }
+  return out;
+}
+
+// ---------- JVM (Spring)
+
+function registrosJvm(f: Fuente): Registro[] {
+  const out: Registro[] = [];
+  // Filtros de servlet e interceptores: una clase que los implementa (con @Component/@Configuration o registrada).
+  for (const m of f.t.matchAll(/\bclass\s+(\w+)[^{]*?\b(?:extends|implements|:)\s+[^{]*?\b(OncePerRequestFilter|GenericFilterBean|Filter|HandlerInterceptor|HandlerInterceptorAdapter|WebFilter|AbstractAuthenticationProcessingFilter)\b/g)) {
+    if (m[2] === "Filter" && !/import\s+(?:javax|jakarta)\.servlet\.(?:\*|Filter)\b/.test(f.t + f.sc)) continue;
+    const nombre = m[1]!;
+    // Un interceptor registrado con rutas: `registry.addInterceptor(new X()).addPathPatterns("/api/**")` (en otra clase: se busca al juntar).
+    out.push(reg(f, nombre, lineaDe(f, m.index!), "global", {}, rolDeEnvoltura(nombre, "middleware")));
+  }
+  for (const m of f.t.matchAll(/@(RestControllerAdvice|ControllerAdvice)\b[^]*?\bclass\s+(\w+)/g)) out.push(reg(f, m[2]!, lineaDe(f, m.index!), "global", {}, "manejo_errores"));
+  for (const m of f.t.matchAll(/\bSecurityFilterChain\s+(\w+)\s*\(/g)) out.push(reg(f, m[1]!, lineaDe(f, m.index!), "global", {}, "guarda"));
+  return out;
+}
+
+/** Rutas de `addInterceptor(new X()).addPathPatterns("/a/**")` en cualquier fuente JVM: X → prefijos. */
+function patronesDeInterceptores(fuentes: Fuente[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const f of fuentes) {
+    if (f.eco !== "jvm") continue;
+    for (const m of f.t.matchAll(/addInterceptor\s*\(/g)) {
+      const { args, cierre } = argumentos(f, m.index! + m[0].length - 1);
+      const n = args[0] && nombreDeExpresion(args[0].texto);
+      const p = /^\s*\.\s*addPathPatterns\s*\(/.exec(f.t.slice(cierre + 1, cierre + 80));
+      if (n && p) out.set(n, prefijosDe(argumentos(f, cierre + 1 + p[0].length - 1).args));
+    }
+  }
+  return out;
+}
+
+// ---------- .NET (ASP.NET Core)
+
+const NO_ENVUELVE_NET = /^(?:Routing|Endpoints|StaticFiles|DefaultFiles|FileServer|Swagger|SwaggerUI|SpaStaticFiles|Spa|ReDoc|WebSockets|Hsts|HttpsRedirection|DeveloperExceptionPage|Https|Mvc|MvcWithDefaultRoute|Blazor\w*|Antiforgery|PathBase|Status\w+|Welcome\w*|Directory\w*)$/;
+function registrosDotnet(f: Fuente): Registro[] {
+  const out: Registro[] = [];
+  for (const m of f.t.matchAll(/\b(\w+)\s*\.\s*Use([A-Z]\w*)\s*(?:<\s*([\w.]+)\s*>)?\s*\(/g)) {
+    if (!ES_APP.test(m[1]!) && !/^(?:app|application|webApp)$/i.test(m[1]!)) continue;
+    const nombre = m[2] === "Middleware" && m[3] ? m[3].split(".").pop()! : m[2]!;
+    if (m[2] !== "Middleware" && NO_ENVUELVE_NET.test(nombre)) continue;
+    out.push(reg(f, nombre, lineaDe(f, m.index!), "global", {}, rolDeEnvoltura(nombre, nombre === "Authentication" || nombre === "Authorization" ? "guarda" : "middleware")));
+  }
+  // Filtros globales: `options.Filters.Add<X>()` / `Filters.Add(new X())` / `Filters.Add(typeof(X))`.
+  for (const m of f.t.matchAll(/\bFilters\s*\.\s*Add(?:Service)?\s*(?:<\s*([\w.]+)\s*>)?\s*\(/g)) {
+    const a = argumentos(f, m.index! + m[0].length - 1).args[0];
+    const n = m[1]?.split(".").pop() ?? (a ? nombreDeExpresion(a.texto) : null);
+    if (n) out.push(reg(f, n, lineaDe(f, m.index!), "global", {}, rolDeEnvoltura(n)));
+  }
+  // Minimal API: `var g = app.MapGroup("/x").RequireAuthorization().AddEndpointFilter<F>()`.
+  for (const m of f.t.matchAll(/\b(?:var\s+)?(\w+)\s*=\s*\w+\s*\.\s*MapGroup\s*\(/g)) {
+    const { cierre } = argumentos(f, m.index! + m[0].length - 1);
+    for (const r of cadenaNet(f, cierre + 1)) out.push({ ...r, alcance: "grupo", receptor: m[1]! });
+  }
+  return out;
+}
+
+/** `.RequireAuthorization()`, `.AddEndpointFilter<X>()`, `.RequireRateLimiting(…)`, `.RequireCors(…)` encadenados. */
+function cadenaNet(f: Fuente, desde: number): Registro[] {
+  const out: Registro[] = [];
+  let k = desde;
+  for (let i = 0; i < 12; i++) {
+    const s = /^\s*\.\s*(\w+)\s*(?:<\s*([\w.]+)\s*>)?\s*\(/.exec(f.t.slice(k, k + 200));
+    if (!s) break;
+    const abre = k + s[0].length - 1;
+    const { args, cierre } = argumentos(f, abre);
+    const l = lineaDe(f, k + s[0].indexOf(s[1]!));
+    if (s[1] === "RequireAuthorization") out.push(reg(f, "RequireAuthorization", l, "ruta", {}, "guarda"));
+    else if (s[1] === "RequireRateLimiting") out.push(reg(f, "RequireRateLimiting", l, "ruta", {}, "limite"));
+    else if (s[1] === "RequireCors") out.push(reg(f, "RequireCors", l, "ruta", {}, "cors"));
+    else if (s[1] === "AddEndpointFilter" || s[1] === "AddEndpointFilterFactory") {
+      const n = s[2]?.split(".").pop() ?? (args[0] ? nombreDeExpresion(args[0].texto) : null);
+      out.push(reg(f, n ?? "(anonymous)", l, "ruta"));
+    }
+    k = cierre + 1;
+  }
+  return out;
+}
+
+// ---------- Go (gin, chi, echo, fiber, gorilla, net/http)
+
+function registrosGo(f: Fuente): Registro[] {
+  const out: Registro[] = [];
+  const raices = new Set<string>();
+  for (const m of f.t.matchAll(/\b(\w+)\s*:?=\s*(gin\.(Default|New)|chi\.NewRouter|echo\.New|fiber\.New|mux\.NewRouter|http\.NewServeMux)\s*\(/g)) {
+    raices.add(m[1]!);
+    // gin.Default() trae Logger y Recovery.
+    if (m[3] === "Default") {
+      const l = lineaDe(f, m.index!);
+      out.push(reg(f, "gin.Logger", l, "global", {}, "log"), reg(f, "gin.Recovery", l, "global", {}, "manejo_errores"));
+    }
+  }
+  for (const m of f.t.matchAll(/\b(\w+)\s*\.\s*(Use|Pre|UseMiddleware)\s*\(/g)) {
+    const receptor = m[1]!;
+    const global = raices.has(receptor);
+    for (const a of argumentos(f, m.index! + m[0].length - 1).args) {
+      if (/^['"`]/.test(a.texto)) continue;
+      const n = nombreDeExpresion(a.texto) ?? "(anonymous)";
+      out.push(reg(f, n, lineaDe(f, a.pos), global ? "global" : "grupo", global ? {} : { receptor }));
+    }
+  }
+  // Grupos con middleware: `api := r.Group("/api", auth)` (gin, echo); chi `r.With(mw)` va por ruta.
+  for (const m of f.t.matchAll(/\b(\w+)\s*:?=\s*\w+\s*\.\s*Group\s*\(/g)) {
+    const { args } = argumentos(f, m.index! + m[0].length - 1);
+    for (const a of args.slice(1)) {
+      const n = nombreDeExpresion(a.texto);
+      if (n) out.push(reg(f, n, lineaDe(f, a.pos), "grupo", { receptor: m[1]! }));
+    }
+  }
+  return out;
+}
+
+function rutaGo(f: Fuente, linea: number): Registro[] {
+  const out: Registro[] = [];
+  const ini = posDeLinea(f, linea);
+  const ventana = f.t.slice(ini, posDeLinea(f, linea + 2));
+  const r = LLAMADA_RUTA.exec(ventana);
+  if (!r) return out;
+  // chi: `r.With(auth).Get(…)`.
+  const antes = f.t.slice(ini, ini + r.index + r[0].length);
+  for (const w of antes.matchAll(/\.\s*With\s*\(/g)) {
+    for (const a of argumentos(f, ini + w.index! + w[0].length - 1).args) {
+      const n = nombreDeExpresion(a.texto);
+      if (n) out.push(reg(f, n, lineaDe(f, a.pos), "ruta"));
+    }
+  }
+  const { args } = argumentos(f, ini + r.index + r[0].length - 1);
+  const resto = /^['"`]/.test(args[0]?.texto ?? "") ? args.slice(1) : args;
+  if (!resto.length) return out;
+  // echo pone el middleware después del handler: `e.GET("/x", h, mw)`.
+  const echo = /labstack\/echo/.test(f.sc);
+  const mws = echo ? resto.slice(1) : resto.slice(0, -1);
+  for (const a of mws) {
+    const n = nombreDeExpresion(a.texto);
+    if (n) out.push(reg(f, n, lineaDe(f, a.pos), "ruta"));
+  }
+  out.push(...envoltorioDeHandler(f, echo ? resto[0]! : resto[resto.length - 1]!));
+  return out;
+}
+
+// ---------- Ruby (Rails)
+
+function registrosRuby(f: Fuente, _todo: Map<string, Fuente>): Registro[] {
+  const out: Registro[] = [];
+  for (const m of f.sc.matchAll(/config\.middleware\.(?:use|insert_before|insert_after|insert)\s*\(?\s*(?:[\w:"']+\s*,\s*)?([A-Z][\w:]*)/g)) out.push(reg(f, m[1]!.split("::").pop()!, lineaDe(f, m.index!), "global"));
+  return out;
+}
+
+/** `before_action :x, only: [:a]` de un controlador de Rails (y de sus padres en `app/controllers`). */
+function accionesRails(f: Fuente, todo: Map<string, Fuente>, vistos = new Set<string>()): Registro[] {
+  if (vistos.has(f.archivo)) return [];
+  vistos.add(f.archivo);
+  const out: Registro[] = [];
+  const c = /^\s*class\s+([\w:]+)\s*<\s*([\w:]+)/m.exec(f.sc);
+  if (c) {
+    const padre = c[2]!.split("::").pop()!.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+    const dir = f.archivo.slice(0, f.archivo.lastIndexOf("/") + 1);
+    const pf = todo.get(`${dir}${padre}.rb`) ?? [...todo.values()].find((x) => x.archivo.endsWith(`/controllers/${padre}.rb`));
+    if (pf) out.push(...accionesRails(pf, todo, vistos));
+  }
+  const lista = (s: string | undefined) => (s ? [...s.matchAll(/:(\w+)|['"](\w+)['"]/g)].map((x) => (x[1] ?? x[2])!) : undefined);
+  for (const m of f.sc.matchAll(/^\s*(skip_before_action|prepend_before_action|before_action|around_action|before_filter)\s+([^\n]+)/gm)) {
+    const solo = lista(/\bonly:\s*(\[[^\]]*\]|:\w+)/.exec(m[2]!)?.[1]);
+    const excepto = lista(/\bexcept:\s*(\[[^\]]*\]|:\w+)/.exec(m[2]!)?.[1]);
+    for (const n of m[2]!.replace(/\b(?:only|except|if|unless|raise)\s*:.*$/, "").matchAll(/:(\w+[!?]?)/g)) {
+      out.push(reg(f, n[1]!, lineaDe(f, m.index!), "clase", { ...(solo ? { solo } : {}), ...(excepto ? { excepto } : {}), ...(m[1] === "skip_before_action" ? { quita: true } : {}) }));
+    }
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ juntar
+
+const RANGO_ALCANCE: Record<AlcanceEnvoltura, number> = { global: 0, grupo: 1, clase: 2, ruta: 3 };
+const empiezaCon = (ruta: string, prefijo: string) => prefijo === "/" || ruta === prefijo || ruta.startsWith(prefijo.endsWith("/") ? prefijo : `${prefijo}/`);
+
+/** Receptor de la ruta declarada en la línea (`router` en `router.get(…)`), o null. */
+function receptorEn(f: Fuente, linea: number): string | null {
+  const r = LLAMADA_RUTA.exec(f.t.slice(posDeLinea(f, linea), posDeLinea(f, linea + 2)));
+  if (r) return r[1]!;
+  // Python: el decorador de la ruta (`@router.get(…)`) puede estar arriba de la línea del `def`.
+  const py = [...f.t.slice(posDeLinea(f, Math.max(1, linea - 4)), posDeLinea(f, linea + 2)).matchAll(/@(\w+)\s*\.\s*(?:get|post|put|patch|delete|route|api_route)\s*\(/g)];
+  return py.length ? py[py.length - 1]![1]! : null;
+}
+
+/** Acción de Rails de un endpoint: el método del controlador en esa línea, o el `to: "c#a"` / `resources` de routes.rb. */
+function accionRails(f: Fuente, linea: number, ep: EndpointCrudo, todo: Map<string, Fuente>): { controlador: Fuente; accion: string } | null {
+  if (/controllers\//.test(f.archivo)) {
+    for (let i = linea; i >= 1; i--) {
+      const d = /^\s*def\s+(\w+[!?]?)/.exec(textoDeLinea(f, i));
+      if (d) return { controlador: f, accion: d[1]! };
+    }
+    return null;
+  }
+  const s = textoDeLinea(f, linea);
+  const to = /(?:to:|=>)\s*['"]([\w/]+)#(\w+)['"]/.exec(s);
+  const ctrl = (n: string) => [...todo.values()].find((x) => x.archivo.endsWith(`controllers/${n}_controller.rb`));
+  if (to) {
+    const c = ctrl(to[1]!);
+    return c ? { controlador: c, accion: to[2]! } : null;
+  }
+  const rs = /^\s*resources?\s+:(\w+)/.exec(s);
+  if (rs) {
+    const c = ctrl(rs[1]!);
+    const conId = /\{[^}]+\}$/.test(ep.ruta);
+    const accion = ({ GET: conId ? "show" : "index", POST: "create", PUT: "update", PATCH: "update", DELETE: "destroy" } as Record<string, string>)[ep.metodo];
+    return c && accion ? { controlador: c, accion } : null;
+  }
+  return null;
+}
+
+/**
+ * Lee la envoltura de cada endpoint HTTP del repo y la deja en `envuelve` (en orden). `simbolos` resuelve el nombre de
+ * una envoltura a un símbolo del repo (`archivo#Símbolo`) para que `impacto` y `quien_llama` lleguen desde el código.
+ */
+export function envolturasDelRepo(repo: RepoFuente, x: Extraccion): void {
+  const eps = x.endpoints.filter((e) => tieneEnvolturaHttp(e.metodo));
+  if (!eps.length) return;
+  const paquetes = new Set(eps.map((e) => e.paquete));
+  const ecos = new Set(eps.flatMap((e) => [e.archivo, e.declarado?.archivo ?? e.archivo].map(ecosistemaDeEnvoltura)).filter(Boolean));
+  const todo = new Map<string, Fuente>();
+  for (const a of repo.archivos) {
+    const eco = ecosistemaDeEnvoltura(a);
+    if (!eco || !ecos.has(eco) || !paquetes.has(paqueteDe(repo, a)) || /(?:^|\/)(?:node_modules|vendor|dist|build|__tests__|tests?|spec)\//.test(a) || /\.(?:test|spec|d)\.[cm]?[jt]sx?$/.test(a)) continue;
+    const f = fuente(repo, a, eco);
+    if (f) todo.set(a, f);
+  }
+  const fuentes = [...todo.values()];
+  const registros = fuentes.flatMap((f) => registrosDe(f, todo));
+  const procs = procedimientosTrpc(fuentes.filter((f) => f.eco === "js"));
+  const patrones = patronesDeInterceptores(fuentes);
+  for (const r of registros) if (patrones.has(r.nombre)) r.prefijos = patrones.get(r.nombre)!;
+  const simbolo = indiceDeSimbolos(x.archivos);
+
+  for (const ep of eps) {
+    const decl = ep.declarado ?? { archivo: ep.archivo, linea: ep.linea };
+    const fd = todo.get(decl.archivo), fh = todo.get(ep.archivo);
+    const eco = ecosistemaDeEnvoltura(decl.archivo);
+    const receptor = fd ? receptorEn(fd, decl.linea) : null;
+    const lista: Registro[] = [];
+    for (const r of registros) {
+      if (r.paquete !== ep.paquete || r.eco !== eco) continue;
+      if (r.alcance === "global") {
+        if (r.archivo === decl.archivo && r.linea > decl.linea && !r.receptor) continue;
+        if (r.prefijos && !r.prefijos.some((p) => empiezaCon(ep.ruta, p))) continue;
+        // Grupo de Laravel por archivo de rutas (`api` → routes/api.php).
+        if (r.receptor && !decl.archivo.endsWith(r.receptor)) continue;
+        lista.push(r);
+      } else if (r.alcance === "grupo" && r.archivo === decl.archivo) {
+        if (r.rango ? decl.linea >= r.rango[0] && decl.linea <= r.rango[1] : r.receptor && r.receptor === receptor && r.linea < decl.linea) lista.push(r);
+      }
+    }
+    if (fd) {
+      // tRPC: el procedimiento está en el handler (`x = protectedProcedure.input(…).mutation(…)`), no donde se monta.
+      if (fd.eco === "js") lista.push(...rutaJs(fd, decl.linea, procs), ...(fh && fh !== fd ? rutaJs(fh, ep.linea, procs) : []));
+      if (fd.eco === "php") lista.push(...rutaPhp(fd, decl.linea));
+      if (fd.eco === "go") lista.push(...rutaGo(fd, decl.linea));
+      if (fd.eco === "dotnet") {
+        const r = LLAMADA_RUTA.exec(fd.t.slice(posDeLinea(fd, decl.linea), posDeLinea(fd, decl.linea + 2)));
+        if (r) lista.push(...cadenaNet(fd, argumentos(fd, posDeLinea(fd, decl.linea) + r.index + r[0].length - 1).cierre + 1));
+      }
+      if (fd.eco === "ruby") {
+        const a = accionRails(fd, decl.linea, ep, todo);
+        if (a) for (const r of accionesRails(a.controlador, todo)) if ((!r.solo || r.solo.includes(a.accion)) && !r.excepto?.includes(a.accion)) lista.push(r);
+      }
+    }
+    // Decoradores, anotaciones y atributos del handler y de su clase (Nest, Python, Spring, ASP.NET, Symfony).
+    if (fh && fh.eco !== "go" && fh.eco !== "ruby") {
+      const d = decoradoresDeEndpoint(fh, ep.linea);
+      lista.push(...d.clase, ...d.ruta);
+    }
+    // Lo que se quita (`skip_before_action`, `withoutMiddleware`) saca lo anterior con ese nombre.
+    const cadena: Registro[] = [];
+    for (const r of lista) {
+      if (r.quita) {
+        for (let i = cadena.length - 1; i >= 0; i--) if (cadena[i]!.nombre === r.nombre) cadena.splice(i, 1);
+        continue;
+      }
+      if (!cadena.some((c) => c.nombre === r.nombre && c.archivo === r.archivo && c.linea === r.linea)) cadena.push(r);
+    }
+    cadena.sort((a, b) => RANGO_ALCANCE[a.alcance] - RANGO_ALCANCE[b.alcance] || (a.alcance === "global" ? a.archivo.localeCompare(b.archivo) : 0) || (a.archivo === b.archivo ? a.linea - b.linea : 0));
+    if (!cadena.length) continue;
+    ep.envuelve = cadena.map((r) => {
+      const s = r.simbolo ?? (r.sinSimbolo ? undefined : simbolo(r.enLinea ? "(anonymous)" : r.nombre, r.archivo, r.linea));
+      return { nombre: r.nombre, rol: r.rol, alcance: r.alcance, archivo: r.archivo, linea: r.linea, ...(s ? { simbolo: s } : {}) };
+    });
+  }
+}
+
+/** Una ruta coincide con la de un extractor: igual, o con `*` al final como prefijo (`/api/*`). */
+const rutaCoincide = (ruta: string, patron: string | undefined) => !patron || (patron.endsWith("*") ? empiezaCon(ruta, prefijoDeRuta(patron)) : ruta === patron);
+
+/**
+ * Aplica lo que declararon los extractores: suma sus envolturas (a los endpoints del paquete del archivo, o a los de
+ * `metodo`/`ruta`) y quita las que pidieron sacar. Sin `alcance`, `ruta` si nombra una ruta exacta, `grupo` si es un
+ * prefijo y `global` si no dice. Sin `rol`, por el nombre.
+ */
+export function aplicarEnvolturasDeExtractores(repo: RepoFuente, x: Extraccion): void {
+  const e = x.envolturasExtractor;
+  if (!e) return;
+  for (const ep of x.endpoints) {
+    if (!tieneEnvolturaHttp(ep.metodo)) continue;
+    let lista = ep.envuelve ?? [];
+    for (const q of e.quitar) if ((!q.metodo || q.metodo === ep.metodo) && rutaCoincide(ep.ruta, q.ruta)) lista = lista.filter((w) => w.nombre !== q.nombre);
+    for (const a of e.agregar) {
+      if ((a.metodo && a.metodo !== ep.metodo) || !rutaCoincide(ep.ruta, a.ruta) || (!a.ruta && !a.metodo && paqueteDe(repo, a.archivo) !== ep.paquete)) continue;
+      if (lista.some((w) => w.nombre === a.nombre && w.archivo === a.archivo && w.linea === a.linea)) continue;
+      const alcance = a.alcance ?? (a.ruta && !a.ruta.endsWith("*") ? "ruta" : a.ruta ? "grupo" : "global");
+      lista = [...lista, { nombre: a.nombre, rol: a.rol ?? rolDeEnvoltura(a.nombre), alcance, archivo: a.archivo, linea: a.linea, ...(a.simbolo ? { simbolo: a.simbolo } : {}) }];
+    }
+    lista = lista.map((w, i) => ({ w, i })).sort((p, q) => RANGO_ALCANCE[p.w.alcance] - RANGO_ALCANCE[q.w.alcance] || p.i - q.i).map((p) => p.w);
+    if (lista.length) ep.envuelve = lista;
+    else delete ep.envuelve;
+  }
+  delete x.envolturasExtractor;
+}
+
+/**
+ * Símbolo del repo de una envoltura por su nombre: en el mismo archivo, o único en el repo (función, clase, constante
+ * o método por su nombre corto). Una anónima va al símbolo que la contiene (`initMiddlewares`, `protectedProcedure`).
+ */
+function indiceDeSimbolos(archivos: ArchivoCrudo[]): (nombre: string, archivo: string, linea: number) => string | undefined {
+  const porNombre = new Map<string, string[]>();
+  for (const a of archivos)
+    for (const s of ES_TEST.test(a.ruta) ? [] : a.simbolos) {
+      if (!/^(?:funcion|clase|constante|metodo|objeto|variable)$/.test(s.tipo)) continue;
+      for (const k of new Set([s.nombre, s.nombre.split(".").pop()!])) (porNombre.get(k) ?? porNombre.set(k, []).get(k)!).push(`${a.ruta}#${s.nombre}`);
+    }
+  const porRuta = new Map(archivos.map((a) => [a.ruta, a]));
+  return (nombre, archivo, linea) => {
+    if (nombre === "(anonymous)") {
+      const s = porRuta.get(archivo)?.simbolos.filter((x) => x.linea <= linea && (x.fin ?? x.linea) >= linea && x.tipo !== "clase").pop();
+      return s ? `${archivo}#${s.nombre}` : undefined;
+    }
+    const corto = nombre.split(/[.:]/).pop()!.replace(/[!?]$/, "");
+    const cs = porNombre.get(nombre) ?? porNombre.get(corto) ?? [];
+    const mismo = cs.filter((c) => c.startsWith(`${archivo}#`));
+    // Una clase gana a sus métodos (`AuthGuard` → la clase, no `AuthGuard.canActivate`).
+    const elegir = (xs: string[]) => {
+      const exactos = xs.filter((c) => c.slice(c.indexOf("#") + 1) === corto || c.slice(c.indexOf("#") + 1) === nombre);
+      return exactos.length === 1 ? exactos[0] : xs.length === 1 ? xs[0] : undefined;
+    };
+    return elegir(mismo) ?? elegir(cs);
+  };
+}
+
+const ES_TEST = /(?:^|\/)(?:__tests__|tests?|specs?|spec)\/|[._-](?:test|spec)s?\.\w+$|_test\.go$|Tests?\.(?:java|kt|cs)$/;
+

@@ -213,6 +213,7 @@ export function compile(entradas: Entradas): Salidas {
       const ruta = normalizarRuta(ep.ruta);
       const id = endpointId(c.svc, ep.metodo, ruta);
       checkEvidencia(ep.evidencia, f.ruta, null, `endpoints[${i}]`);
+      ep.envuelve?.forEach((w, j) => checkEvidencia(w.evidencia, f.ruta, null, `endpoints[${i}].envuelve[${j}]`));
       agregarNodo(
         generado(id, "endpoint", `${ep.metodo} ${ruta}`, {
           evidencia: ep.evidencia,
@@ -223,6 +224,7 @@ export function compile(entradas: Entradas): Salidas {
           ...(ep.query ? { query: ep.query } : {}),
           ...(ep.horario ? { horario: ep.horario } : {}),
           ...(ep.proto ? { proto: ep.proto } : {}),
+          ...(ep.envuelve?.length ? { envuelve: ep.envuelve } : {}),
         }),
         f.ruta,
         null,

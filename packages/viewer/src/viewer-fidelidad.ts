@@ -25,8 +25,8 @@ export const FIDELIDAD_JS = String.raw`
       ? L("The index found nothing here: no symbols, no calls, no accesses. It is usually configuration, data or a language no parser reads.", "El índice no encontró nada acá: ni símbolos, ni llamadas, ni accesos. Suele ser configuración, datos o un lenguaje que ningún parser lee.")
       : L("The index saw code, but no relationship to measure: no calls, HTTP, tables, endpoints or screens. It is usually a types or constants file; if not, there is something the parser could not read.", "El índice vio código, pero ninguna relación para medir: ni llamadas, ni HTTP, ni tablas, ni endpoints, ni pantallas. Suele ser un archivo de tipos o constantes; si no lo es, hay algo que el parser no supo leer.");
   };
-  var SIGNAL_EN = { llamadas: "Calls between methods", http: "HTTP calls", datos: "Table accesses", entradas: "Endpoint flow", contrato: "Response type", pantallas: "Screens with calls", efectos: "External effects", errores: "Error path" };
-  var SIGNAL_ES = { llamadas: "Llamadas entre métodos", http: "Llamadas HTTP", datos: "Accesos a tablas", entradas: "Recorrido de endpoints", contrato: "Tipo de respuesta", pantallas: "Pantallas con llamadas", efectos: "Efectos externos", errores: "Camino de error" };
+  var SIGNAL_EN = { llamadas: "Calls between methods", http: "HTTP calls", datos: "Table accesses", entradas: "Endpoint flow", contrato: "Response type", pantallas: "Screens with calls", efectos: "External effects", errores: "Error path", envoltura: "Middleware and guards" };
+  var SIGNAL_ES = { llamadas: "Llamadas entre métodos", http: "Llamadas HTTP", datos: "Accesos a tablas", entradas: "Recorrido de endpoints", contrato: "Tipo de respuesta", pantallas: "Pantallas con llamadas", efectos: "Efectos externos", errores: "Camino de error", envoltura: "Middleware y guardas" };
   var SIGNAL = function (s) { return L(SIGNAL_EN[s], SIGNAL_ES[s]); };
   var MIDE_EN = {
     llamadas: "calls the index could attribute to their target",
@@ -36,7 +36,8 @@ export const FIDELIDAD_JS = String.raw`
     contrato: "endpoints with a response type",
     pantallas: "screens that lead to an HTTP call",
     efectos: "calls to third-party dependencies classified as an effect (mail, storage, payments…)",
-    errores: "calls in a language whose error path (catch, except, rescue) FlowBrain cannot read, classified by an extractor"
+    errores: "calls in a language whose error path (catch, except, rescue) FlowBrain cannot read, classified by an extractor",
+    envoltura: "HTTP endpoints in a language whose middleware, guards and interceptors FlowBrain cannot read, declared by an extractor"
   };
   var MIDE_ES = {
     llamadas: "llamadas que el índice pudo atribuir a su destino",
@@ -46,10 +47,11 @@ export const FIDELIDAD_JS = String.raw`
     contrato: "endpoints con tipo de respuesta",
     pantallas: "pantallas desde las que se llega a una llamada HTTP",
     efectos: "llamadas a dependencias de terceros clasificadas como efecto (mail, almacenamiento, pagos…)",
-    errores: "llamadas en un lenguaje cuyo camino de error (catch, except, rescue) FlowBrain no lee, clasificadas por un extractor"
+    errores: "llamadas en un lenguaje cuyo camino de error (catch, except, rescue) FlowBrain no lee, clasificadas por un extractor",
+    envoltura: "endpoints HTTP en un lenguaje cuyo middleware, guardas e interceptores FlowBrain no lee, declarados por un extractor"
   };
   var MIDE = function (s) { return L(MIDE_EN[s], MIDE_ES[s]); };
-  var ORDEN_SIGNAL = ["llamadas", "http", "datos", "entradas", "contrato", "pantallas", "efectos", "errores"];
+  var ORDEN_SIGNAL = ["llamadas", "http", "datos", "entradas", "contrato", "pantallas", "efectos", "errores", "envoltura"];
   // La cadena de trazabilidad: del producto a los datos. Cada eslabón junta una o dos signals.
   var CADENA = [[["Screen", "Pantalla"], ["pantallas"]], [["HTTP", "HTTP"], ["http"]], [["Endpoint", "Endpoint"], ["entradas", "contrato"]], [["Calls", "Llamadas"], ["llamadas"]], [["Data", "Datos"], ["datos"]], [["External", "Externos"], ["efectos"]]];
   var CAPA_EN = { entrada: "Entry", logica: "Logic", dominio: "Domain", datos: "Data", interfaz: "Interface", otros: "Other" };
@@ -124,8 +126,9 @@ export const FIDELIDAD_JS = String.raw`
       return api.barra(SIGNAL(s), pct, pct + "% · " + (conFalta ? plural(conFalta, L("file with gaps", "archivo con falta"), L("files with gaps", "archivos con falta")) : L("no gaps", "sin faltas")), { signal: s }, S.signal === s, tono(pct), SIGNAL(s) + ": " + MIDE(s));
     }).join("");
     if (!out) return '<p class="fd-sin">' + L("These files have no relationships to measure by link.", "Estos archivos no tienen relaciones que medir por eslabón.") + "</p>";
-    // "Camino de error" solo existe en lenguajes que FlowBrain no lee: si no aplica, no se nombra (sería siempre).
-    var noAplican = ORDEN_SIGNAL.filter(function (s) { return s !== "errores" && !xs.some(function (x) { return x.s[s] && x.s[s][1]; }); });
+    // "Camino de error" y "Middleware y guardas" solo existen en lenguajes que FlowBrain no lee: si no aplican, no se
+    // nombran (sería siempre).
+    var noAplican = ORDEN_SIGNAL.filter(function (s) { return s !== "errores" && s !== "envoltura" && !xs.some(function (x) { return x.s[s] && x.s[s][1]; }); });
     return out + (noAplican.length ? '<p class="fd-sin">' + L("Not applicable to these files: ", "No aplican a estos archivos: ") + noAplican.map(SIGNAL).join(", ") + ".</p>" : "");
   }
   // La configuración del filtro se arma una vez; sus textos fijos se ponen en textosFiltro() y se rehacen al cambiar de idioma.

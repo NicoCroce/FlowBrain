@@ -10,3 +10,4 @@ export * from "./infra-parser.js";
 export * from "./extractores.js";
 export * from "./efectos.js";
 export * from "./si-falla.js";
+export * from "./envuelve.js";

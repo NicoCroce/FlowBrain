@@ -2732,7 +2732,8 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
           response = nombreTipo(resT?.[0]) ?? nombreTipo(reqT?.[1]);
         }
       }
-      out.endpoints.push({ paquete, metodo: metodo.toUpperCase(), ruta: normalizarRuta(primero.text), request, response, archivo: archivoEv, linea: lineaEv });
+      const declarado = archivoEv !== archivo || lineaEv !== linea(call) ? { declarado: { archivo, linea: linea(call) } } : {};
+      out.endpoints.push({ paquete, metodo: metodo.toUpperCase(), ruta: normalizarRuta(primero.text), request, response, archivo: archivoEv, linea: lineaEv, ...declarado });
       return true;
     };
 

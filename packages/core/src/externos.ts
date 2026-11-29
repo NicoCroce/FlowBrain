@@ -53,7 +53,9 @@ export function externosDeExtracciones(contenidos: string[]): ExternoExtraido[] 
  * - 2: efectos externos (SDKs, librerías, APIs de terceros) y la evidencia del handler importado de Express (dec. 251).
  * - 3: camino de error (`siFalla` en las invocaciones: lo que se llama solo dentro de un catch/except/rescue, un
  *   `.catch(cb)` o un `if err != nil` deja de ser un paso del flujo) (dec. 256).
+ * - 4: envoltura de los endpoints (`envuelve` en el contrato: middleware, guardas, interceptores, validación, en
+ *   orden, con su rol y dónde se registran) (dec. 257).
  */
-export const VERSION_INDICE = 3;
+export const VERSION_INDICE = 4;
 /** La versión de un `_build/files/<repo>.json` ya leído. */
 export const versionDeIndice = (j: { version?: unknown } | null | undefined) => (typeof j?.version === "number" ? j.version : 1);

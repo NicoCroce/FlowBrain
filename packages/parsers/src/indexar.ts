@@ -16,6 +16,7 @@ import { libreriasPorAlias } from "./alias.js";
 import { casosDeTest, ES_CODIGO_DE_TEST } from "./casos-de-test.js";
 import { categoriaDeVariable, efectosDelRepo, esHostExterno, variablesDeEntorno } from "./efectos.js";
 import { marcarSiFallaPorTexto } from "./si-falla.js";
+import { aplicarEnvolturasDeExtractores, envolturasDelRepo } from "./envuelve.js";
 import type { CategoriaEfecto, EfectoCrudo } from "./tipos.js";
 
 /** Parsers en orden de prioridad: los posteriores pisan formas y, si son autoritativos, endpoints. */
@@ -363,6 +364,9 @@ export async function indexar(
   const extractores = await correrExtractores(raizBrain, repoId, repo, x);
   // Camino de error (`si_falla`) en los lenguajes sin parser con árbol, sobre lo que trajeron los extractores.
   marcarSiFallaPorTexto(repo, x);
+  // Envoltura de cada endpoint (middleware, guardas, validación…), en cualquier lenguaje, y lo que corrigen los extractores.
+  envolturasDelRepo(repo, x);
+  aplicarEnvolturasDeExtractores(repo, x);
   // Las llamadas iguales a accesos ya reconocidos que el parser o el extractor no vieron (dec. 245).
   completarAccesosAprendidos(repo, x, x.accesosQuitados, esArchivoDeTest);
   agregarCasosDeTest(repo, x);
@@ -430,7 +434,7 @@ export async function indexar(
     const fuente = x.autoritativo.includes(paquete) ? "openapi-parser" : eps.length && eps.every((e) => e.origen === "infra-parser") ? "infra-parser" : eps.some((e) => e.archivo.endsWith(".php")) ? "php-parser" : "ts-parser";
     contratos.push({
       endpoints: eps
-        .map((e) => ({ evidencia: ev(e.archivo, e.linea), metodo: e.metodo as Contrato["endpoints"][number]["metodo"], request: e.request, response: e.response, ruta: e.ruta, ...(e.query ? { query: e.query } : {}), ...(e.horario ? { horario: e.horario } : {}), ...(e.proto ? { proto: ev(e.proto.archivo, e.proto.linea) } : {}) }))
+        .map((e) => ({ evidencia: ev(e.archivo, e.linea), metodo: e.metodo as Contrato["endpoints"][number]["metodo"], request: e.request, response: e.response, ruta: e.ruta, ...(e.query ? { query: e.query } : {}), ...(e.horario ? { horario: e.horario } : {}), ...(e.proto ? { proto: ev(e.proto.archivo, e.proto.linea) } : {}), ...(e.envuelve?.length ? { envuelve: e.envuelve.map((w) => ({ nombre: w.nombre, rol: w.rol, alcance: w.alcance, evidencia: ev(w.archivo, w.linea), ...(w.simbolo ? { simbolo: `${repoId}:${w.simbolo}` } : {}) })) } : {}) }))
         .sort((a, b) => cmpTuple([a.ruta, a.metodo], [b.ruta, b.metodo])),
       eventos: eventosPorSvc.get(svc)!,
       fuente,

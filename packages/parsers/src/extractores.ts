@@ -3,8 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { cmp } from "@flowbrain/core";
-import { CATEGORIAS_EFECTO, paqueteDe, type CategoriaEfecto, type CamposLlamada, type Despacho, type Extraccion, type Forma, type Liga, type RepoFuente } from "./tipos.js";
+import { ALCANCES_ENVOLTURA, cmp, ROLES_ENVOLTURA } from "@flowbrain/core";
+import { CATEGORIAS_EFECTO, paqueteDe, type AlcanceEnvoltura, type CategoriaEfecto, type CamposLlamada, type Despacho, type Extraccion, type Forma, type Liga, type RepoFuente, type RolEnvoltura } from "./tipos.js";
 
 /**
  * Extractores del proyecto: programas chicos, escritos para un repo en particular (por una persona o por un modelo que
@@ -34,7 +34,8 @@ import { CATEGORIAS_EFECTO, paqueteDe, type CategoriaEfecto, type CamposLlamada,
  *   "accesos":      [{ "archivo": "src/repo.go", "linea": 33, "tabla": "pedidos", "verbo": "escribe", "columnas": ["estado", "total"] }],
  *   "efectos":      [{ "archivo": "src/mail.go", "linea": 41, "categoria": "mail", "servicio": "SMTP", "dependencia": "net/smtp", "llamada": "smtp.SendMail", "env": ["SMTP_HOST"] }],
  *   "esquema":      [{ "tabla": "pedidos", "archivo": "src/models.go", "linea": 5, "columnas": [{ "nombre": "id", "tipo": "int", "pk": true }, { "nombre": "nota", "tipo": "text", "nulo": true }] }],
- *   "quitar":       [{ "tipo": "llamada", "archivo": "src/api.ts", "linea": 30 }, { "tipo": "efecto", "archivo": "src/x.ts", "linea": 12 }, { "tipo": "si_falla", "archivo": "src/svc.go", "desde": "Svc.Crear", "linea": 31 }, { "tipo": "pantalla", "ruta": "/{path}/config" }, { "tipo": "endpoint", "metodo": "GET", "ruta": "/debug" }]
+ *   "envuelve":     [{ "nombre": "RequireAuth", "rol": "guarda", "archivo": "src/mw.go", "linea": 14, "simbolo": "RequireAuth", "ruta": "/admin/*" }],
+ *   "quitar":       [{ "tipo": "llamada", "archivo": "src/api.ts", "linea": 30 }, { "tipo": "efecto", "archivo": "src/x.ts", "linea": 12 }, { "tipo": "envuelve", "nombre": "cors" }, { "tipo": "si_falla", "archivo": "src/svc.go", "desde": "Svc.Crear", "linea": 31 }, { "tipo": "pantalla", "ruta": "/{path}/config" }, { "tipo": "endpoint", "metodo": "GET", "ruta": "/debug" }]
  * }
  * ```
  *
@@ -66,6 +67,16 @@ import { CATEGORIAS_EFECTO, paqueteDe, type CategoriaEfecto, type CamposLlamada,
  * middleware de errores por convención) y `"si_falla": false` o `quitar` con `tipo: "si_falla"` (`archivo` del
  * llamador, con `desde`, `hacia` y `linea` opcionales) devuelve al flujo lo que se marcó de más.
  *
+ * Envoltura (`envuelve`): lo que corre antes o alrededor del handler de un endpoint (middleware, guardas, interceptores,
+ * pipes de validación, filtros, decoradores) no es un paso del flujo: es la cadena que envuelve al endpoint. El lector
+ * por texto (`envuelve.ts`) la saca del registro en los frameworks comunes de JS/TS, PHP, Python, Java/Kotlin, C#, Go y
+ * Ruby; `envuelve` declara lo que no ve (otro lenguaje, un registro dinámico, un `plug` de Phoenix): `nombre`, dónde
+ * se registra (`archivo`, `linea`), `rol` (`guarda`, `validacion`, `log`, `manejo_errores`, `cors`, `parseo`, `limite`,
+ * `seguridad`, `cache`, `transaccion`, `middleware`; sin él, por el nombre), `simbolo` con su código si es del repo, y a
+ * qué endpoints: `metodo` y `ruta` (con `*` al final, un prefijo); sin `ruta`, a todos los del paquete. `alcance`
+ * (`global`, `grupo`, `clase`, `ruta`) ordena la cadena. `quitar` con `tipo: "envuelve"` y `nombre` (y `metodo`/`ruta`
+ * opcionales) saca una que el texto leyó de más.
+ *
  * `referencias` son los tipos, interfaces, enums, clases o constantes que nombra un símbolo (en su firma o su cuerpo),
  * sin llamarlos: con eso `riesgo` sigue un cambio en un tipo o una constante hasta quienes lo usan.
  *
@@ -84,7 +95,7 @@ export const RUTA_INFORME_EXTRACTORES = (repo: string) => `_build/extractors/${r
 
 const INTERPRETES: Record<string, string> = { ".mjs": "node", ".js": "node", ".cjs": "node", ".py": "python3", ".sh": "sh", ".rb": "ruby", ".php": "php" };
 const TIEMPO_MS = 180_000;
-const TIPOS = ["simbolos", "invocaciones", "referencias", "endpoints", "llamadas", "pantallas", "navegaciones", "accesos", "esquema", "eventos", "importa", "componentes", "usos", "efectos", "quitar"] as const;
+const TIPOS = ["simbolos", "invocaciones", "referencias", "endpoints", "llamadas", "pantallas", "navegaciones", "accesos", "esquema", "eventos", "importa", "componentes", "usos", "efectos", "envuelve", "quitar"] as const;
 type Tipo = (typeof TIPOS)[number];
 
 export interface InformeExtractor {
@@ -284,7 +295,7 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
       }
       // Con `handler`, la evidencia del endpoint pasa al método que lo atiende (como hacen los parsers): de ahí arrancan
       // el recorrido y la traza. El paquete sigue siendo el de la declaración de la ruta.
-      const donde = sh ? { archivo: h!["archivo"] as string, linea: sh.linea } : { archivo: d["archivo"] as string, linea: d["linea"] as number };
+      const donde = sh ? { archivo: h!["archivo"] as string, linea: sh.linea, declarado: { archivo: d["archivo"] as string, linea: d["linea"] as number } } : { archivo: d["archivo"] as string, linea: d["linea"] as number };
       const e = { paquete: paqueteDe(repo, d["archivo"] as string), metodo: (d["metodo"] as string).toUpperCase(), ruta: d["ruta"] as string, request: esTexto(d["request"]) ? d["request"] : null, response: esTexto(d["response"]) ? d["response"] : null, ...donde };
       const ya = x.endpoints.find((y) => y.paquete === e.paquete && y.metodo === e.metodo && y.ruta === e.ruta);
       // Si el parser ya lo tenía, el extractor le corrige dónde se atiende.
@@ -452,7 +463,17 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
       const coincide = (y: { archivo: string; linea: number; ruta?: string | null }) =>
         (d["archivo"] === undefined || y.archivo === d["archivo"]) && (d["linea"] === undefined || y.linea === d["linea"]) && (d["ruta"] === undefined || y.ruta === d["ruta"]);
       const metodo = (v: string) => d["metodo"] === undefined || v === String(d["metodo"]).toUpperCase();
-      const QUITABLES = ["llamada", "pantalla", "navegacion", "endpoint", "acceso", "evento", "invocacion", "efecto", "si_falla"];
+      const QUITABLES = ["llamada", "pantalla", "navegacion", "endpoint", "acceso", "evento", "invocacion", "efecto", "si_falla", "envuelve"];
+      // Una envoltura que leyó el texto y no corre (comentada por configuración, un `.use` que no es middleware):
+      // se quita por `nombre`, en todas las rutas o en las de `metodo`/`ruta`. Se aplica después de leerlas.
+      if (tipo === "envuelve") {
+        if (!esTexto(d["nombre"]) || (d["ruta"] !== undefined && (!esTexto(d["ruta"]) || !d["ruta"].startsWith("/")))) rechazar("quitar", d, "una envoltura se quita por `nombre` (con `metodo` y `ruta` opcionales)");
+        else {
+          (x.envolturasExtractor ??= { agregar: [], quitar: [] }).quitar.push({ nombre: d["nombre"] as string, ...(esTexto(d["metodo"]) ? { metodo: (d["metodo"] as string).toUpperCase() } : {}), ...(esTexto(d["ruta"]) ? { ruta: d["ruta"] as string } : {}) });
+          inf.aceptados.quitar++;
+        }
+        continue;
+      }
       const m = !QUITABLES.includes(String(tipo))
         ? `\`tipo\` tiene que ser ${QUITABLES.map((q) => `\`${q}\``).join(", ")}`
         : d["archivo"] === undefined && d["ruta"] === undefined && d["tabla"] === undefined && d["nombre"] === undefined
@@ -507,6 +528,38 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
       if (tipo === "evento" && x.eventos) x.eventos = x.eventos.filter((y) => !(delParser.eventos.has(y) && coincide(y) && (d["nombre"] === undefined || y.nombre === d["nombre"])));
       if (total() === antes && !desmarcadas) rechazar("quitar", d, "no coincide con nada que haya leído un parser");
       else inf.aceptados.quitar++;
+    }
+    for (const d of lista(salida["envuelve"])) {
+      const rol = d["rol"] === undefined ? undefined : String(d["rol"]);
+      const alcance = d["alcance"] === undefined ? undefined : String(d["alcance"]);
+      const m =
+        cita(d["archivo"], d["linea"]) ??
+        (!esTexto(d["nombre"])
+          ? "falta `nombre`"
+          : rol !== undefined && !(ROLES_ENVOLTURA as readonly string[]).includes(rol)
+            ? `\`rol\` tiene que ser ${ROLES_ENVOLTURA.join(", ")}`
+            : alcance !== undefined && !(ALCANCES_ENVOLTURA as readonly string[]).includes(alcance)
+              ? `\`alcance\` tiene que ser ${ALCANCES_ENVOLTURA.join(", ")}`
+              : d["ruta"] !== undefined && (!esTexto(d["ruta"]) || !d["ruta"].startsWith("/"))
+                ? "`ruta` tiene que empezar con / (con * al final para un prefijo)"
+                : d["simbolo"] !== undefined && !simbolo(d["archivo"], d["simbolo"])
+                  ? "no existe el `simbolo` en ese archivo (declaralo en `simbolos`)"
+                  : null);
+      if (m) {
+        rechazar("envuelve", d, m);
+        continue;
+      }
+      (x.envolturasExtractor ??= { agregar: [], quitar: [] }).agregar.push({
+        nombre: d["nombre"] as string,
+        archivo: d["archivo"] as string,
+        linea: d["linea"] as number,
+        ...(rol ? { rol: rol as RolEnvoltura } : {}),
+        ...(alcance ? { alcance: alcance as AlcanceEnvoltura } : {}),
+        ...(esTexto(d["simbolo"]) ? { simbolo: `${d["archivo"] as string}#${d["simbolo"]}` } : {}),
+        ...(esTexto(d["metodo"]) ? { metodo: (d["metodo"] as string).toUpperCase() } : {}),
+        ...(esTexto(d["ruta"]) ? { ruta: d["ruta"] as string } : {}),
+      });
+      inf.aceptados.envuelve++;
     }
     for (const d of lista(salida["esquema"])) {
       const cols = Array.isArray(d["columnas"]) ? (d["columnas"] as unknown[]).filter((c): c is Record<string, unknown> => !!c && typeof c === "object" && esTexto((c as Record<string, unknown>)["nombre"])) : [];
