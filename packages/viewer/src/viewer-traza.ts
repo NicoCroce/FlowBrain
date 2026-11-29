@@ -330,6 +330,10 @@ export const TRAZA_VISTAS_JS = String.raw`
   }
 
   // ---------- Ficha del nodo ----------
+  // La ficha es una sola, con o sin trazabilidad puesta: sin traza lee de una cadena vacía (y guarda acá el código
+  // abierto), así cada sección dice qué le falta en vez de romperse.
+  var SIN_TRAZA = { id: null, idx: {}, r: { nodos: [], aristas: [], huecos: [] }, ficha: null, filtro: null, codigo: null };
+  var tz = function () { return TZ || SIN_TRAZA; };
   var IX = null;
   /** Índices de la página para la ficha, armados una vez. */
   function indices() {
@@ -396,22 +400,30 @@ export const TRAZA_VISTAS_JS = String.raw`
     if (x.ev) return x.ev;
     if (n && n.at && n.at.evidencia) return n.at.evidencia;
     var e = null;
-    TZ.r.aristas.forEach(function (a) { if (!e && a.ev && (a.hasta === x.id || a.desde === x.id)) e = a.ev; });
+    tz().r.aristas.forEach(function (a) { if (!e && a.ev && (a.hasta === x.id || a.desde === x.id)) e = a.ev; });
     return e;
   }
   var fx = function (et, html, ancho) { return '<div class="tz-fx' + (ancho ? " tz-fx-ancho" : "") + '"><span class="tz-fx-et">' + esc(et) + '</span><div class="tz-fx-v">' + html + "</div></div>"; };
+  /** Un bloque plegado con su cifra a la vista en el título. */
+  var plegado = function (titulo, html) { return '<details class="tz-pl"><summary>' + esc(titulo) + "</summary>" + html + "</details>"; };
   var falta = function (txt) { return '<span class="tz-falta">' + esc(txt) + "</span>"; };
   var codigo = function (t) { return "<code>" + esc(t) + "</code>"; };
   var chipN = function (id, txt) { return '<button type="button" class="chip tz-ir" data-tz-ir="' + esc(id) + '">' + esc(txt) + "</button>"; };
-  var nombreDeId = function (id) { var x = TZ.idx[id]; if (x) return nombreCorto(x); var n = porId[id]; return n ? n.n : RED.nombre[id] || id; };
+  /** Un chip que se puede elegir: en la traza, si la pieza está en la cadena; en el mapa, si tiene su punto. */
+  var chipPieza = function (id, txt, titulo) {
+    var t = titulo ? ' title="' + esc(titulo) + '"' : "";
+    if (TZ) return TZ.idx[id] ? chipN(id, txt) : '<span class="chip"' + t + ">" + esc(txt) + "</span>";
+    return by[id] ? '<button type="button" class="chip tz-ir" data-pick="' + esc(id) + '"' + t + ">" + esc(txt) + "</button>" : '<span class="chip"' + t + ">" + esc(txt) + "</span>";
+  };
+  var nombreDeId = function (id) { var x = tz().idx[id]; if (x) return nombreCorto(x); var n = porId[id]; return n ? n.n : RED.nombre[id] || id; };
   /** Lista corta de ids como chips (los que están en la cadena se pueden elegir). */
   function listaIds(ids, tope) {
     tope = tope || 12;
     // Dos piezas con el mismo nombre (una funcionalidad en dos cerebros) llevan el cerebro al lado.
     var nombres = ids.slice(0, tope).map(nombreDeId);
     var xs = ids.slice(0, tope).map(function (id, i) {
-      var c = TZ.idx[id] ? TZ.idx[id].c : porId[id] ? porId[id].c : null, t = nombres[i] + (MULTI && c !== null && c !== undefined && nombres.indexOf(nombres[i]) !== nombres.lastIndexOf(nombres[i]) ? " · " + nombreCerebro(c) : "");
-      return TZ.idx[id] ? chipN(id, t) : '<span class="chip">' + esc(t) + "</span>";
+      var c = tz().idx[id] ? tz().idx[id].c : porId[id] ? porId[id].c : null, t = nombres[i] + (MULTI && c !== null && c !== undefined && nombres.indexOf(nombres[i]) !== nombres.lastIndexOf(nombres[i]) ? " · " + nombreCerebro(c) : "");
+      return chipPieza(id, t);
     }).join("");
     return xs + (ids.length > tope ? ' <span class="tz-mas">' + L("and " + num(ids.length - tope) + " more", "y " + (ids.length - tope) + " más") + "</span>" : "");
   }
@@ -427,7 +439,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     var n = porId[x.id];
     if (x.tipo === "metodo") return L("Verified: read from the code by the parser (walk of its endpoint or screen).", "Verificado: lo leyó el parser del código (recorrido de su endpoint o pantalla).");
     if (!n) return L("Verified: found by the parser in a walk (the table has no page in the brain).", "Verificado: lo encontró el parser en un recorrido (la tabla no tiene página en el brain).");
-    var inf = TZ.r.aristas.filter(function (a) { return a.hasta === x.id || a.desde === x.id; }).length;
+    var inf = tz().r.aristas.filter(function (a) { return a.hasta === x.id || a.desde === x.id; }).length;
     var base = n.o === "curado" ? L("Verified: curated page in the brain", "Verificado: página curada en el brain") : n.o === "parser" ? L("Verified: read from the code by the parser", "Verificado: lo leyó el parser del código") : L("Inferred (", "Inferido (") + esc(n.o || "?") + ")";
     var infer = (D.edges || []).filter(function (e) { return (e.s === x.id || e.h === x.id) && e.o === "inferido"; }).length;
     return base + (infer ? L(" · " + infer + " of its relations are inferred", " · " + infer + " de sus relaciones son inferidas") : "") + (inf ? "" : "") + ".";
@@ -444,7 +456,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     if (!f) return falta(arch ? L("This file has no fidelity measurement.", "Este archivo no tiene medición de fidelidad.") : L("Its file isn't known, so there is no fidelity measurement.", "No se sabe su archivo: no hay medición de fidelidad."));
     var tono = f.p >= 90 ? "var(--ok, #5EDBB0)" : f.p >= 60 ? "var(--atencion, #F5B94A)" : "#F2906B";
     return '<span class="chip" style="color:' + tono + ";border-color:" + tono + '">' + f.p + "/100</span>" +
-      (f.t.length ? '<ul class="tz-ul">' + f.t.map(function (t) { return "<li>" + esc(t[2]) + (t[4] && t[4].length ? " <small>L" + t[4].slice(0, 6).join(", L") + "</small>" : "") + "</li>"; }).join("") + "</ul>" : ' <span class="tz-ok">' + L("nothing missing", "no le falta nada") + "</span>");
+      (f.t.length ? plegado(L(f.t.length + pl(f.t.length, " gap", " gaps"), f.t.length + (f.t.length === 1 ? " falta" : " faltas")), '<ul class="tz-ul">' + f.t.map(function (t) { return "<li>" + esc(t[2]) + (t[4] && t[4].length ? " <small>L" + t[4].slice(0, 6).join(", L") + "</small>" : "") + "</li>"; }).join("") + "</ul>") : ' <span class="tz-ok">' + L("nothing missing", "no le falta nada") + "</span>");
   }
   /** Lo que cambiaría: funcionalidades alcanzadas por impacto() sobre las dependencias del grafo. */
   function afectadasHtml(x) {
@@ -462,7 +474,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     var fs = [];
     ids.forEach(function (id) { if (porId[id] && porId[id].t === "feat" && id !== x.id) fs.push(id); impacto(deps, id).forEach(function (nv) { nv.forEach(function (y) { if (porId[y.id] && porId[y.id].t === "feat" && fs.indexOf(y.id) < 0) fs.push(y.id); }); }); });
     var via = por.length ? "<br><small>" + L("through ", "por ") + por.slice(0, 3).map(function (id) { return esc(nombreDeId(id)); }).join(", ") + (por.length > 3 ? "…" : "") + "</small>" : "";
-    return (fs.length ? "<b>" + fs.length + "</b> " + L(pl(fs.length, "feature", "features"), fs.length === 1 ? "funcionalidad" : "funcionalidades") + " · " + listaIds(fs, 6) + ' <a href="#/impacto/' + encodeURIComponent(ids[0]) + '">' + L("See impact", "Ver impacto") + "</a>"
+    return (fs.length ? "<b>" + fs.length + "</b> " + L(pl(fs.length, "feature", "features"), fs.length === 1 ? "funcionalidad" : "funcionalidades") + " · " + (fs.length > 6 ? plegado(L("see them", "verlas"), listaIds(fs, 60)) : listaIds(fs, 6)) + ' <a href="#/impacto/' + encodeURIComponent(ids[0]) + '">' + L("See impact", "Ver impacto") + "</a>"
       : L("No feature depends on it.", "Ninguna funcionalidad depende de ella.")) + via;
   }
   function entraSale(id, verbos, lado) {
@@ -480,7 +492,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     out += fx(L("Reached from", "Llega desde"), lleg.length ? lleg.slice(0, 14).map(function (s) { return '<span class="chip">' + esc(s.ruta || s.desde) + "</span>"; }).join("") : L("no other screen links to it", "ninguna otra pantalla enlaza a ella"));
     var cz = D.cruzado && D.cruzado.pantallas && D.cruzado.pantallas[x.id], eps = cz && cz.endpoints ? cz.endpoints.slice() : [];
     entraSale(x.id, null, "sale").forEach(function (id) { if (RED.tipo[id] === "endpoint" && eps.indexOf(id) < 0) eps.push(id); });
-    TZ.r.nodos.forEach(function (y) { if (y.tipo === "endpoint" && y.lado === "abajo" && eps.indexOf(y.id) < 0 && y.dist <= 4) eps.push(y.id); });
+    tz().r.nodos.forEach(function (y) { if (y.tipo === "endpoint" && y.lado === "abajo" && eps.indexOf(y.id) < 0 && y.dist <= 4) eps.push(y.id); });
     out += fx(L("Endpoints it calls", "Endpoints que llama"), eps.length ? listaIds(eps, 10) : L("none detected", "ninguno detectado"));
     return out;
   }
@@ -502,7 +514,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     return Object.keys(otros).sort(function (a, b) { return otros[b] - otros[a]; });
   }
   var archCorto = function (a) { var s = a.slice(a.indexOf(":") + 1); return s.slice(s.lastIndexOf("/") + 1); };
-  var listaArchivos = function (as, tope) { tope = tope || 10; return as.slice(0, tope).map(function (a) { return TZ.idx[a] ? chipN(a, archCorto(a)) : '<span class="chip" title="' + esc(a) + '">' + esc(archCorto(a)) + "</span>"; }).join("") + (as.length > tope ? ' <span class="tz-mas">' + L("and " + (as.length - tope) + " more", "y " + (as.length - tope) + " más") + "</span>" : ""); };
+  var listaArchivos = function (as, tope) { tope = tope || 10; return as.slice(0, tope).map(function (a) { return chipPieza(a, archCorto(a), a); }).join("") + (as.length > tope ? ' <span class="tz-mas">' + L("and " + (as.length - tope) + " more", "y " + (as.length - tope) + " más") + "</span>" : ""); };
   function seccionMetodo(x, arch) {
     var m = RED.metodo[x.id] || {}, out = "", ps = IX.paso[x.id], s = simboloDeMetodo(m, arch);
     if (x.capa === 2) {
@@ -516,7 +528,7 @@ export const TRAZA_VISTAS_JS = String.raw`
       out += fx(L("External effects", "Efectos externos"), ef.length ? efectosHtml(ef) : L("none detected: it calls no SDK, library or third-party API that the index recognizes", "ninguno detectado: no llama a un SDK, una librería ni una API de terceros que el índice reconozca"));
       out += fx(L("Tables read and written", "Tablas que lee y escribe"), th || (ef.length ? L("touches no table (in its walk); what it does goes to the external systems above", "no toca tablas (en su recorrido); lo que hace va a los sistemas externos de arriba") : L("touches no table and calls no external system (in its walk). If it should, the access may be hand-built SQL or an unclassified SDK: the file's fidelity says so.", "no toca tablas ni llama a sistemas externos (en su recorrido). Si debería, el acceso puede ser SQL armado a mano o un SDK sin clasificar: lo dice la fidelidad de su archivo.")), !!th);
     }
-    var hs = TZ.r.huecos.filter(function (h) { return h.en === x.id && h.texto.indexOf("sin_resolver:") === 0; });
+    var hs = tz().r.huecos.filter(function (h) { return h.en === x.id && h.texto.indexOf("sin_resolver:") === 0; });
     out += fx(L("Unresolved calls", "Llamadas sin resolver"), hs.length ? '<ul class="tz-ul">' + hs.map(function (h) { return "<li>" + codigo(h.texto.slice(13)) + " <small>" + L("no endpoint serves that path, in this brain or the connected ones", "ningún endpoint atiende esa ruta, en este cerebro ni en los conectados") + (h.ev ? " · " + esc(h.ev) : "") + "</small></li>"; }).join("") + "</ul>" : L("none", "ninguna"));
     return out;
   }
@@ -524,7 +536,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     var ss = simbolosDe(arch), out = "";
     out += fx(L("Calls", "Llama a"), ss ? (aQuienLlama(ss).length ? listaArchivos(aQuienLlama(ss)) : L("no other file", "ningún otro archivo")) : falta(L("The file isn't in the code index.", "El archivo no está en el índice de código.")));
     out += fx(L("Used by", "Lo usan"), ss ? (quienUsa(ss).length ? listaArchivos(quienUsa(ss)) : L("no other file", "ningún otro archivo")) : falta(L("The file isn't in the code index.", "El archivo no está en el índice de código.")));
-    var pasos = (RED.porArchivo[x.id] || []).filter(function (m) { return TZ.idx[m]; });
+    var pasos = (RED.porArchivo[x.id] || []).filter(function (m) { return tz().idx[m]; });
     if (pasos.length) out += fx(L("Steps of the chain here", "Pasos de la cadena acá"), listaIds(pasos, 10));
     // Lo que manda y espera: las llamadas de este archivo que la deriva comparó con el back.
     var loc = arch ? arch.slice(prefC(x.c).length) : "", difs = [];
@@ -555,7 +567,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     out += fx(L("Fields that don't match", "Campos que no coinciden"), difs.length ? difsHtml(difs) : L("none recorded", "ninguno registrado"));
     var svc = porId[x.id.slice(0, x.id.indexOf(":"))], inf = svc && svc.at && svc.at.infra;
     out += fx(L("Infrastructure", "Infraestructura"), inf && inf.length ? '<ul class="tz-ul">' + inf.filter(function (i) { return i.clase !== "variables"; }).slice(0, 6).map(function (i) { return "<li><b>" + esc(i.clase) + "</b> " + esc(i.nombre) + (i.detalle && i.detalle.length ? " <small>" + esc(i.detalle.slice(0, 4).join(" · ")) + "</small>" : "") + "</li>"; }).join("") + "</ul>" : falta(L("The graph has no infrastructure for its service.", "El grafo no tiene infraestructura de su servicio.")));
-    var hs = TZ.r.huecos.filter(function (h) { return h.en === x.id; });
+    var hs = tz().r.huecos.filter(function (h) { return h.en === x.id; });
     if (hs.length) out += fx(L("Gaps", "Huecos"), hs.map(function (h) { return '<span class="tz-hueco">' + esc(huecoTxt(h.texto)) + "</span>"; }).join("<br>"));
     return out;
   }
@@ -573,7 +585,7 @@ export const TRAZA_VISTAS_JS = String.raw`
    */
   function tablasDeMetodo(mid) {
     indices();
-    var ps = IX.paso[mid], x = TZ.idx[mid] || {}, por = {}, orden = [];
+    var ps = IX.paso[mid], x = tz().idx[mid] || {}, por = {}, orden = [];
     var sumar = function (tabla, verbo, cols) {
       var t = por[tabla];
       if (!t) { t = por[tabla] = { tabla: tabla, lee: [], escribe: [], hay: {}, sinCols: [] }; orden.push(tabla); }
@@ -582,7 +594,7 @@ export const TRAZA_VISTAS_JS = String.raw`
       (cols || []).forEach(function (c) { if (l.indexOf(c) < 0) l.push(c); });
     };
     if (ps) [ps.p].concat(ps.debajo).forEach(function (p) { (p.toca || []).forEach(function (k) { if (k.verbo === "lee_de" || k.verbo === "escribe_en") sumar(idDeTabla(k.hasta, x.c), k.verbo, k.columnas); }); });
-    else TZ.r.aristas.forEach(function (a) { if (a.desde === mid && (a.verbo === "lee_de" || a.verbo === "escribe_en")) sumar(a.hasta, a.verbo, a.columnas); });
+    else tz().r.aristas.forEach(function (a) { if (a.desde === mid && (a.verbo === "lee_de" || a.verbo === "escribe_en")) sumar(a.hasta, a.verbo, a.columnas); });
     orden.forEach(function (k) {
       var t = por[k];
       t.lee.sort(); t.escribe.sort();
@@ -612,7 +624,7 @@ export const TRAZA_VISTAS_JS = String.raw`
       tm.sinCols.forEach(function (v) { sinCols.push({ verbo: v, desde: metodo }); });
       quien = null;
     } else {
-      TZ.r.aristas.forEach(function (a) {
+      tz().r.aristas.forEach(function (a) {
         if (a.hasta !== id || (a.verbo !== "lee_de" && a.verbo !== "escribe_en")) return;
         hay = true;
         if (!a.columnas || !a.columnas.length) { sinCols.push(a); return; }
@@ -665,7 +677,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     if (!tm.orden.length) return "";
     return tm.orden.map(function (tid) {
       var t = tm.por[tid], n = porId[tid], cols = (n && n.at && n.at.columnas) || [], de = cols.length ? L(" of " + cols.length, " de " + cols.length) : "";
-      var x = TZ.idx[tid], cc = MULTI ? colorC(x ? x.c : (n && n.c) || 0) : colorC(0), nombre = nombreDeId(tid), cuenta = [];
+      var x = tz().idx[tid], cc = MULTI ? colorC(x ? x.c : (n && n.c) || 0) : colorC(0), nombre = nombreDeId(tid), cuenta = [];
       if (t.hay.escribe_en) cuenta.push(L("writes ", "escribe ") + "<b>" + t.escribe.length + "</b>" + de);
       if (t.hay.lee_de) cuenta.push(L("reads ", "lee ") + "<b>" + t.lee.length + "</b>" + de);
       // La cabecera, como la caja de la tabla en el diagrama: el tipo en el color del cerebro y el nombre grande.
@@ -698,14 +710,14 @@ export const TRAZA_VISTAS_JS = String.raw`
   }
   function seccionTabla(x) {
     var n = porId[x.id], a = (n && n.at) || {}, out = "";
-    var cols = a.columnas || [], enTraza = x.lado !== "fuera" && !!TZ.idx[x.id];
+    var cols = a.columnas || [], enTraza = x.lado !== "fuera" && !!tz().idx[x.id];
     // Abierta desde una traza: lo que esta cadena (o un método de ella) lee y escribe de la tabla va arriba y marcado.
-    var filtro = enTraza && TZ.filtro && TZ.filtro.tabla === x.id ? TZ.filtro.metodo : null;
+    var filtro = enTraza && tz().filtro && tz().filtro.tabla === x.id ? tz().filtro.metodo : null;
     var t = enTraza ? usoEnTraza(x.id, filtro) : null;
     if (enTraza) {
       // Los métodos de la cadena que la tocan: elegir uno muestra solo lo suyo.
       var ms = [];
-      TZ.r.aristas.forEach(function (e) { if (e.hasta === x.id && (e.verbo === "lee_de" || e.verbo === "escribe_en") && ms.indexOf(e.desde) < 0 && RED.tipo[e.desde] === "metodo") ms.push(e.desde); });
+      tz().r.aristas.forEach(function (e) { if (e.hasta === x.id && (e.verbo === "lee_de" || e.verbo === "escribe_en") && ms.indexOf(e.desde) < 0 && RED.tipo[e.desde] === "metodo") ms.push(e.desde); });
       if (filtro && ms.indexOf(filtro) < 0) ms.unshift(filtro);
       var numero = {};
       ms.forEach(function (m, i) { numero[m] = i + 1; });
@@ -753,7 +765,7 @@ export const TRAZA_VISTAS_JS = String.raw`
   /** Lo que un método llama fuera del sistema (él y lo que llama en su recorrido): externo, llamada y línea. */
   function efectosDeMetodo(mid) {
     indices();
-    var ps = IX.paso[mid], x = TZ.idx[mid] || {}, out = [], arch = String((ps && ps.p && ps.p.evidencia) || "").split("#")[0];
+    var ps = IX.paso[mid], x = tz().idx[mid] || {}, out = [], arch = String((ps && ps.p && ps.p.evidencia) || "").split("#")[0];
     var esExt = function (id) { return (porId[id] && porId[id].t === "ext") || RED.tipo[id] === "ext"; };
     if (ps) [ps.p].concat(ps.debajo).forEach(function (p) {
       (p.toca || []).forEach(function (k) {
@@ -770,7 +782,7 @@ export const TRAZA_VISTAS_JS = String.raw`
   function efectosHtml(ef) {
     return '<ul class="tz-ul">' + ef.map(function (e) {
       var f = efectoDe(e.id), cat = (f && f.categoria) || "http_externo", vb = VERBO_EFECTO[cat] || VERBO_EFECTO.libreria;
-      var nom = TZ.idx[e.id] ? '<button type="button" class="tz-tbm-nom tz-ir" style="font-size:12.5px" data-tz-ir="' + esc(e.id) + '">' + esc(nombreDeId(e.id)) + "</button>" : "<b>" + esc(nombreDeId(e.id)) + "</b>";
+      var nom = tz().idx[e.id] ? '<button type="button" class="tz-tbm-nom tz-ir" style="font-size:12.5px" data-tz-ir="' + esc(e.id) + '">' + esc(nombreDeId(e.id)) + "</button>" : "<b>" + esc(nombreDeId(e.id)) + "</b>";
       return "<li>" + L(vb[0], vb[1]) + " " + nom + (e.linea ? " · L" + e.linea : "") + (e.llamada ? " " + codigo(e.llamada) : "") +
         (f && f.clasificado === false ? ' <small class="tz-falta">' + L("unclassified: ask the agent to classify it", "sin clasificar: pedile al agente que la clasifique") + "</small>" : "") +
         (e.ev ? ' <button type="button" class="btn tz-mini" data-acc="tz-codigo-ev" data-ev="' + esc(e.ev) + '">' + L("See code", "Ver código") + "</button>" : "") + "</li>";
@@ -802,8 +814,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     var es = f.especificaciones || [], prob = es.filter(function (e) { return e.tests && e.tests.length; }).length;
     out += fx(L("Specifications", "Especificaciones"), es.length ? "<b>" + es.length + "</b> · " + L(prob + " tested", prob + " con test") + '<ul class="tz-ul">' + es.slice(0, 6).map(function (e) { return "<li>" + esc(e.texto) + (e.tests && e.tests.length ? ' <small class="tz-ok">✓ ' + e.tests.length + "</small>" : ' <small class="tz-falta">' + L("no test", "sin test") + "</small>") + "</li>"; }).join("") + "</ul>" : falta(L("It has no specifications yet.", "Todavía no tiene especificaciones.")));
     out += fx(L("Use cases", "Casos de uso"), (f.casos || []).length ? '<ul class="tz-ul">' + f.casos.slice(0, 8).map(function (c) { return "<li>" + esc(c.nombre) + (c.quien ? " <small>" + esc(c.quien) + "</small>" : "") + "</li>"; }).join("") + "</ul>" : falta(L("It has no use cases yet.", "Todavía no tiene casos de uso.")));
-    out += fx(L("Screens", "Pantallas"), (f.pantallas || []).length ? f.pantallas.slice(0, 12).map(function (p) { return TZ.idx[p.id] ? chipN(p.id, p.ruta || p.id) : '<span class="chip">' + esc(p.ruta || p.id) + "</span>"; }).join("") : L("none", "ninguna"));
-    out += ' <a href="#/f/' + encodeURIComponent(x.id) + '">' + L("Open the feature card", "Abrir la ficha de la funcionalidad") + "</a>";
+    out += fx(L("Screens", "Pantallas"), (f.pantallas || []).length ? f.pantallas.slice(0, 12).map(function (p) { return tz().idx[p.id] ? chipN(p.id, p.ruta || p.id) : '<span class="chip">' + esc(p.ruta || p.id) + "</span>"; }).join("") : L("none", "ninguna"));
     return out;
   }
   /** «Pedir al agente»: lo que el panel único del agente ya sabe pedir para esta pieza (su archivo). */
@@ -816,7 +827,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     return b.join("");
   }
   function codigoHtml() {
-    var c = TZ.codigo;
+    var c = tz().codigo;
     if (!c) return "";
     if (c.error) return '<p class="tz-falta">' + L("Could not read the file: ", "No se pudo leer el archivo: ") + esc(c.error) + "</p>";
     if (!c.d) return '<p class="vacio">' + L("Reading the file…", "Leyendo el archivo…") + "</p>";
@@ -829,24 +840,33 @@ export const TRAZA_VISTAS_JS = String.raw`
     var ED = window.FLOWBRAIN_EDICION || null, ev = evDePieza(x);
     if (!ev) return;
     var arch = String(ev).split("#")[0], m = /#L(\d+)/.exec(ev), cer = nombreCerebro(x.c);
-    if (TZ.codigo && TZ.codigo.ev === ev) { TZ.codigo = null; ui(); return; }
-    TZ.codigo = { ev: ev, linea: m ? Number(m[1]) : 0, d: null };
-    if (!ED) { TZ.codigo.error = L("open this page with flowbrain viewer --serve to read the code", "abrí esta página con flowbrain viewer --serve para leer el código"); ui(); return; }
+    if (tz().codigo && tz().codigo.ev === ev) { tz().codigo = null; ui(); return; }
+    tz().codigo = { ev: ev, linea: m ? Number(m[1]) : 0, d: null };
+    if (!ED) { tz().codigo.error = L("open this page with flowbrain viewer --serve to read the code", "abrí esta página con flowbrain viewer --serve para leer el código"); ui(); return; }
     ui();
-    var pedido = TZ.codigo;
+    var pedido = tz().codigo;
     fetch("/api/archivo?cerebro=" + encodeURIComponent(cer) + "&archivo=" + encodeURIComponent(arch) + "&contenido=1", { method: "GET", headers: { "x-flowbrain-token": ED.token } })
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || L("the server responded ", "el servidor respondió ") + r.status); return j; }); })
-      .then(function (d) { if (TZ && TZ.codigo === pedido) { pedido.d = d; ui(); } })
-      .catch(function (e) { if (TZ && TZ.codigo === pedido) { pedido.error = e.message; ui(); } });
+      .then(function (d) { if (tz().codigo === pedido) { pedido.d = d; ui(); } })
+      .catch(function (e) { if (tz().codigo === pedido) { pedido.error = e.message; ui(); } });
   }
   /** Una pieza que no está en la cadena pero sí en el mapa (un archivo donde viven pasos): su ficha igual se arma. */
   function fichaPieza(id) { var n = by[id]; return n ? { id: id, tipo: n.tipo, nombre: n.nombre, c: n.c, capa: 3, lado: "fuera", dist: 99 } : null; }
-  /** La ficha de una pieza de la cadena. */
+  /**
+   * La ficha de una pieza: una sola, igual en el mapa (pieza elegida sin traza) y en la trazabilidad (2D y 3D). Arriba
+   * de ella va el encabezado de cada contexto; la ficha siempre tiene las mismas secciones y en el mismo orden: Qué es,
+   * Dónde vive, Confianza, Si cambia, Conexiones y Acciones. Lo que solo existe con traza (lo que la cadena hace con una
+   * tabla, los pasos de la cadena en un archivo, «Trazar desde acá») aparece cuando hay traza.
+   */
   function fichaDe(id) {
+    // Sin traza puesta, la red de flujo puede no estar armada todavía: la ficha la necesita igual.
+    if (!RED && typeof redFlujo === "function") redFlujo();
     indices();
-    var x = TZ.idx[id] || fichaPieza(id);
+    var T = tz(), x = T.idx[id] || fichaPieza(id);
     if (!x) return "";
-    var arch = archivoDePieza(x), ev = evDePieza(x), cc = MULTI ? colorC(x.c) : colorC(0), fs = featsDe(x, arch), cuerpo = "";
+    // Sin traza, el código abierto es de la pieza elegida: al cambiar de pieza se cierra.
+    if (!TZ && SIN_TRAZA.ficha !== id) { SIN_TRAZA.ficha = id; SIN_TRAZA.codigo = null; }
+    var n = porId[id], arch = archivoDePieza(x), ev = evDePieza(x), cc = MULTI ? colorC(x.c) : colorC(0), fs = featsDe(x, arch), cuerpo = "";
     if (x.tipo === "pantalla") cuerpo = seccionPantalla(x);
     else if (x.tipo === "metodo") cuerpo = seccionMetodo(x, arch);
     else if (x.tipo === "archivo" || x.tipo === "test" || x.tipo === "componente") cuerpo = (x.tipo === "componente" ? fx(L("File", "Archivo"), arch ? codigo(arch.slice(prefC(x.c).length)) : falta(L("not known", "no se sabe"))) : "") + seccionArchivo(x, arch);
@@ -855,18 +875,38 @@ export const TRAZA_VISTAS_JS = String.raw`
     else if (x.tipo === "queue") cuerpo = seccionCola(x);
     else if (x.tipo === "ext") cuerpo = seccionExterno(x);
     else if (x.tipo === "feat") cuerpo = seccionFeat(x);
+    if (!cuerpo) cuerpo = '<p class="tz-falta">' + L("This kind of piece has no data of its own in the graph: what is known is under Where it lives and Connections.", "Este tipo de pieza no tiene datos propios en el grafo: lo que se sabe está en Dónde vive y en Conexiones.") + "</p>";
+    var sec = function (t) { return '<h4 class="tz-sec">' + esc(t) + "</h4>"; };
+    var resumen = n && n.r && !/^Borrador:/.test(n.r) ? '<p class="tz-fi-res">' + esc(n.r) + "</p>" : "";
+    var enlaces = [];
+    if (x.tipo === "feat" && IX.feat[x.id]) enlaces.push('<a href="#/f/' + encodeURIComponent(x.id) + '">' + L("Open the feature card", "Abrir la ficha de la funcionalidad") + "</a>");
+    if (n && n.p) enlaces.push('<a href="../' + esc(n.p) + '">' + L("Page in the brain", "Página en el brain") + "</a>");
     var pedir = pedirHtml(arch);
+    var conexiones = typeof conexionesEnMapa === "function" ? conexionesEnMapa(x) : falta(L("Connections are counted on the 3D map, which isn't on this page.", "Las conexiones se cuentan en el mapa 3D, que no está en esta página."));
     return '<div class="m3-caja tz-ficha" style="border-color:' + cc + '">' +
-      '<div class="tz-ficha-cab"><span class="tz-fi-tipo" style="color:' + cc + '">' + esc(tipoTxt(x)) + "</span>" + (MULTI ? '<span class="mc" style="color:' + cc + ";border-color:" + cc + '">' + esc(nombreCerebro(x.c)) + "</span>" : "") + '<button type="button" class="tz-cerrar" data-acc="tz-ficha-cerrar" aria-label="' + L("Close card", "Cerrar ficha") + '">×</button></div>' +
-      '<h3 class="tz-fi-nom">' + esc(x.nombre) + "</h3>" +
+      // 1. Qué es: tipo, nombre, cerebro y el cuerpo según el tipo.
+      '<div class="tz-ficha-cab"><span class="tz-fi-tipo" style="color:' + cc + '">' + esc(tipoTxt(x)) + "</span>" + (MULTI ? '<span class="mc" style="color:' + cc + ";border-color:" + cc + '">' + esc(nombreCerebro(x.c)) + "</span>" : "") + '<button type="button" class="tz-cerrar" data-acc="' + (TZ ? "tz-ficha-cerrar" : "close") + '" aria-label="' + L("Close card", "Cerrar ficha") + '">×</button></div>' +
+      '<h3 class="tz-fi-nom">' + esc(x.nombre) + '</h3><code class="tz-fi-id">' + esc(x.id) + "</code>" + resumen +
+      sec(L("What it is", "Qué es")) + cuerpo +
+      // 2. Dónde vive: evidencia y funcionalidad.
+      sec(L("Where it lives", "Dónde vive")) +
       fx(L("Evidence", "Evidencia"), ev ? codigo(ev) : falta(L("no evidence in the graph", "sin evidencia en el grafo"))) +
       (x.tipo === "feat" ? "" : fx(SIN_ARCHIVO[x.tipo] ? L("Used by features", "La usan") : L("Feature", "Funcionalidad"), fs.length ? listaIds(fs, 6) : falta(SIN_ARCHIVO[x.tipo] ? L("no feature", "ninguna funcionalidad") : L("belongs to no feature", "no pertenece a ninguna funcionalidad")))) +
+      (enlaces.length ? '<div class="tz-enlaces">' + enlaces.join("") + "</div>" : "") +
+      // 3. Confianza: fidelidad (las faltas, plegadas) y origen.
+      sec(L("Confidence", "Confianza")) +
       fx(L("Fidelity", "Fidelidad"), fidelidadHtml(arch, x)) +
-      fx(L("If it changes", "Si cambia"), afectadasHtml(x)) +
       fx(L("Source", "Origen"), verificadoTxt(x)) +
-      cuerpo +
-      '<div class="m3-acciones tz-fi-acc">' + (ev ? '<button type="button" class="btn' + (TZ.codigo ? " on" : "") + '" data-acc="tz-codigo">' + L("See code", "Ver código") + "</button>" : "") +
-      (id !== TZ.id ? '<button type="button" class="btn" data-acc="tz-desde">' + L("Trace from here", "Trazar desde acá") + "</button>" : "") + "</div>" +
+      // 4. Si cambia: funcionalidades afectadas y Ver impacto.
+      sec(L("If it changes", "Si cambia")) +
+      fx(L("Affects", "Afecta a"), afectadasHtml(x)) +
+      // 5. Conexiones: la línea de cifras y lo plegado del mapa.
+      sec(L("Connections", "Conexiones")) + conexiones +
+      // 6. Acciones.
+      sec(L("Actions", "Acciones")) +
+      '<div class="m3-acciones tz-fi-acc">' + (ev ? '<button type="button" class="btn' + (T.codigo ? " on" : "") + '" data-acc="tz-codigo">' + L("See code", "Ver código") + "</button>" : "") +
+      (TZ && id !== TZ.id ? '<button type="button" class="btn" data-acc="tz-desde">' + L("Trace from here", "Trazar desde acá") + "</button>" : "") + "</div>" +
+      (ev ? "" : '<p class="tz-falta">' + L("No See code: the graph has no evidence (file and line) for this piece.", "Sin Ver código: el grafo no tiene evidencia (archivo y línea) de esta pieza.") + "</p>") +
       (pedir ? '<div class="tz-pedir"><span class="lbl">' + L("Ask the agent", "Pedir al agente") + "</span>" + pedir + "</div>"
         : '<p class="tz-falta">' + L("Nothing to ask the agent: the graph shows no gap in its file (fidelity at 100 and assigned to a feature), or its file isn't known.", "Nada para pedir al agente: el grafo no muestra faltas en su archivo (fidelidad en 100 y asociado a una funcionalidad), o no se sabe su archivo.") + "</p>") +
       codigoHtml() + "</div>";
@@ -892,6 +932,10 @@ export const TRAZA_CSS =
   ".tz-ficha{display:flex;flex-direction:column;gap:8px;border-width:1px;border-style:solid}.tz-ficha-cab{display:flex;align-items:center;gap:8px}" +
   ".tz-fi-tipo{font:700 10.5px var(--sans);letter-spacing:.08em;text-transform:uppercase}.tz-cerrar{margin-left:auto;border:0;background:transparent;color:var(--suave);font-size:18px;cursor:pointer;line-height:1}" +
   ".tz-fi-nom{margin:0;font:600 15px var(--sans);color:#FFFFFF;word-break:break-word}" +
+  ".tz-fi-id{font:400 11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--suave);word-break:break-all;margin-top:-4px}.tz-fi-res{margin:0;font-size:12.5px;color:var(--medio)}" +
+  ".tz-sec{margin:6px 0 0;padding-top:8px;border-top:1px solid var(--borde);font:700 10.5px var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--suave)}" +
+  ".tz-pl{margin-top:4px}.tz-pl>summary{cursor:pointer;color:var(--medio);font-size:12px}.tz-pl[open]>summary{margin-bottom:4px}" +
+  ".tz-enlaces{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px}.tz-cnx{font-size:12.5px;color:var(--claro)}.tz-cnx b{font-weight:600}" +
   ".tz-fx{display:grid;grid-template-columns:96px 1fr;gap:8px;font-size:12.5px;align-items:baseline}.tz-fx-et{color:var(--suave);font-size:11.5px}.tz-fx-v{min-width:0;color:var(--claro);word-break:break-word}" +
   ".tz-fx-v code{font:400 11.5px ui-monospace,SFMono-Regular,Menlo,monospace}.tz-fx-v .chip{margin:0 4px 4px 0}.tz-ir{cursor:pointer;background:transparent;font:inherit}" +
   ".tz-falta{color:var(--suave);font-style:italic}.tz-ok{color:#5EDBB0}.tz-mas{color:var(--suave);font-size:11.5px}" +

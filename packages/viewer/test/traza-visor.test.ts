@@ -23,7 +23,7 @@ type Vistas = {
 };
 
 /** Las funciones de las vistas con el alcance que les da el mapa 3D, armado a mano (en español). */
-function vistas(D: any, multi: boolean, origen: string, by: Record<string, unknown> = {}): Vistas {
+function vistas(D: any, multi: boolean, origen: string, by: Record<string, unknown> = {}, sinTraza = false): Vistas {
   const porId: Record<string, any> = {};
   D.nodes.forEach((n: any) => { porId[n.id] = n; });
   const red = redDeFlujo({ multi, nodos: D.nodes.map((n: any) => ({ id: n.id, tipo: n.t, c: n.c || 0, nombre: n.n })), aristas: D.edges, fichas: D.funcionalidades || [], cruzado: D.cruzado || null });
@@ -32,7 +32,7 @@ function vistas(D: any, multi: boolean, origen: string, by: Record<string, unkno
   r.nodos.forEach((x) => { idx[x.id] = x; });
   const ctx = {
     D, porId, by, MULTI: multi, CEREBROS: D.cerebros || [], RED: red,
-    TZ: { id: origen, r, idx, ficha: origen, codigo: null, ns: new Set(), es: [] },
+    TZ: sinTraza ? null : { id: origen, r, idx, ficha: origen, codigo: null, ns: new Set(), es: [] },
     TIPO: { tabla: { uno: "Tabla" }, endpoint: { uno: "Endpoint" }, pantalla: { uno: "Pantalla" }, feat: { uno: "Funcionalidad" }, archivo: { uno: "Archivo" } },
     CAPAS_TZ: Array.from({ length: 10 }, (_, i) => ["L" + i, "C" + i]),
   };
@@ -41,7 +41,7 @@ function vistas(D: any, multi: boolean, origen: string, by: Record<string, unkno
     "var L = function (en, es) { return es; }, num = String, pl = function (n, a, b) { return n === 1 ? a : b; };" +
     "var esc = function (s) { return String(s).replace(/[&<>\"']/g, ''); }, colorC = function () { return '#8FA6FF'; }, huecoTxt = String;" +
     "var en3 = function () { return null; }, ui = function () {}, $ = function () { return null; }, canvas = null;" +
-    VISTA_TRAZA_JS + "\n" + TRAZA_VISTAS_JS + "; return { acomodarDiagrama: acomodarDiagrama, fichaDe: fichaDe, cerebrosEnOrden: cerebrosEnOrden, vistaDiagrama: vistaDiagrama, r: TZ.r, caminoDiagrama: caminoDiagrama, tz: TZ };");
+    VISTA_TRAZA_JS + "\n" + TRAZA_VISTAS_JS + "; return { acomodarDiagrama: acomodarDiagrama, fichaDe: fichaDe, cerebrosEnOrden: cerebrosEnOrden, vistaDiagrama: vistaDiagrama, r: TZ ? TZ.r : null, caminoDiagrama: caminoDiagrama, tz: TZ };");
   return f(ctx, () => [], {}) as Vistas;
 }
 
@@ -338,6 +338,44 @@ describe("trazabilidad: Diagrama (2D) y ficha del nodo", () => {
     expect(fuera).not.toContain("<th>cadena</th>");
     // Quién la lee sigue mostrando las columnas de cada pieza, si se conocen.
     expect(fuera).toContain("<small>id</small>");
+  });
+
+  it("ficha única: la misma, con las mismas secciones y en el mismo orden, en el mapa (sin traza) y en la traza", () => {
+    const D = {
+      cerebros: [], dependencias: [],
+      nodes: [
+        { id: "svc:GET:/x", t: "endpoint", n: "GET /x", at: { metodo: "GET", ruta: "/x", evidencia: "repo:x.ts#L2" } },
+        { id: "tabla-x", t: "tabla", n: "x", at: { columnas: [{ nombre: "id", tipo: "number", nulo: false, pk: true }] } },
+      ],
+      edges: [{ s: "svc:GET:/x", h: "tabla-x", v: "lee_de", ev: "repo:x.ts#L4", p: null, col: ["id"] }],
+    };
+    const by = { "svc:GET:/x": { tipo: "endpoint", nombre: "GET /x", c: 0 }, "tabla-x": { tipo: "tabla", nombre: "x", c: 0 } };
+    const orden = ["Qué es", "Dónde vive", "Confianza", "Si cambia", "Conexiones", "Acciones"];
+    const secciones = (h: string) => [...h.matchAll(/<h4 class="tz-sec">([^<]+)<\/h4>/g)].map((m) => m[1]);
+    const mapa = vistas(D, false, "svc:GET:/x", by, true);
+    const traza = vistas(D, false, "svc:GET:/x", by);
+    for (const id of ["svc:GET:/x", "tabla-x"]) {
+      expect(secciones(mapa.fichaDe(id))).toEqual(orden);
+      expect(secciones(traza.fichaDe(id))).toEqual(orden);
+    }
+    const fm = mapa.fichaDe("tabla-x");
+    // Sin traza: lo de la cadena no aparece, el cuerpo por tipo sí, y se cierra como el detalle del mapa.
+    expect(fm).toContain("Columnas");
+    expect(fm).not.toContain("En esta cadena");
+    expect(fm).not.toContain("Trazar desde acá");
+    expect(fm).toContain('data-acc="close"');
+    // «Qué es» va arriba de la fidelidad, y las conexiones que no se pueden contar dicen por qué.
+    expect(fm.indexOf("Columnas")).toBeLessThan(fm.indexOf("Fidelidad"));
+    expect(fm).toContain("Las conexiones se cuentan en el mapa 3D");
+    // Los enlaces sueltos de antes no están: los cubren las secciones.
+    expect(fm).not.toContain("Ficha técnica");
+    expect(fm).not.toContain("¿Qué se ve afectado si cambia?");
+    // Las piezas que nombra se eligen en el mapa (data-pick); en la traza, dentro de la cadena (data-tz-ir).
+    expect(mapa.fichaDe("svc:GET:/x")).not.toContain("data-tz-ir");
+    const ft = traza.fichaDe("tabla-x");
+    expect(ft).toContain("En esta cadena");
+    expect(ft).toContain("Trazar desde acá");
+    expect(ft).toContain('data-acc="tz-ficha-cerrar"');
   });
 
   it("con los datos de la página de un ejemplo real, cada pieza de la cadena tiene ficha", async () => {

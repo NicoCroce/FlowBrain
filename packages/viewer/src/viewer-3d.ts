@@ -915,9 +915,12 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
     return opciones.map(function (o) { return '<button type="button" class="sb' + on(actual === o[0]) + '" aria-pressed="' + (actual === o[0]) + '" data-' + nombre + '="' + o[0] + '">' + o[1] + "</button>"; }).join("");
   }
   function fila(n, extra, marca) { return '<button type="button" class="nb" data-pick="' + esc(n.id) + '" title="' + esc(n.nombre) + '">' + sw(n.tipo) + '<span class="corta">' + esc(n.nombre) + '</span><span class="vb">' + esc(extra) + "</span>" + (marca || "") + "</button>"; }
-  /** Resumen del recorrido de punta a punta: qué alcanza lo elegido en cada cerebro, y las tablas a las que llega. */
+  /**
+   * Resumen del recorrido de punta a punta: qué alcanza lo elegido en cada cerebro, y las tablas a las que llega. Sin
+   * caja propia: la ficha lo pliega con la cifra («piezas», «cerebros») a la vista.
+   */
   function recorridoDe(sel) {
-    if (!rutaN) return "";
+    if (!rutaN) return null;
     var porC = {}, tablas = [];
     rutaN.forEach(function (n) {
       if (n === sel) return;
@@ -925,16 +928,17 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
       if (n.tipo === "tabla") tablas.push(n);
     });
     var cs = Object.keys(porC).map(Number).sort(function (a, b) { return (a === sel.c ? -1 : 0) - (b === sel.c ? -1 : 0) || a - b; });
-    if (!cs.length) return "";
+    if (!cs.length) return null;
     tablas.sort(function (a, b) { return a.c - b.c || (a.nombre < b.nombre ? -1 : 1); });
     var ocultos = TIPOS.filter(function (t) { return S.hiddenTypes[t[0]] && cs.some(function (c) { return porC[c][t[0]]; }); }).map(function (t) { return t[1].toLowerCase(); });
-    return '<div class="m3-caja"><span class="lbl">' + L("End-to-end flow", "Recorrido de punta a punta") + '</span>' +
-      cs.map(function (c) {
+    var piezas = rutaN.size - 1;
+    var cuenta = L(num(piezas) + pl(piezas, " piece", " pieces") + (MULTI ? " in " + cs.length + pl(cs.length, " brain", " brains") : ""), piezas + (piezas === 1 ? " pieza" : " piezas") + (MULTI ? " en " + cs.length + (cs.length === 1 ? " cerebro" : " cerebros") : ""));
+    return { cuenta: cuenta, html: cs.map(function (c) {
         var partes = TIPOS.filter(function (t) { return porC[c][t[0]]; }).map(function (t) { return porC[c][t[0]] + " " + (porC[c][t[0]] === 1 ? t[2] : t[1]).toLowerCase(); });
         return '<div class="nb m3-rc">' + (MULTI ? puntoC(c) + '<span class="corta">' + esc(CEREBROS[c].nombre) + "</span>" : "") + '<span class="vb">' + esc(partes.join(" · ")) + "</span></div>";
       }).join("") +
       (tablas.length ? '<span class="lbl m3-sub">' + L("Tables it reaches", "Tablas a las que llega") + '</span>' + tablas.slice(0, 12).map(function (n) { return fila(n, "", MULTI && n.c !== sel.c ? '<span class="mc" style="color:' + colorC(n.c) + ";border-color:" + colorC(n.c) + '">' + esc(CEREBROS[n.c].nombre) + "</span>" : ""); }).join("") + (tablas.length > 12 ? '<p class="vacio">' + L("and " + num(tablas.length - 12) + " more: click an endpoint to see its own.", "y " + (tablas.length - 12) + " más: hacé clic en un endpoint para ver las suyas.") + "</p>" : "") : '<p class="vacio">' + L("It doesn't reach any indexed table.", "No llega a ninguna tabla indexada.") + "</p>") +
-      (ocultos.length ? '<p class="vacio">' + L(ocultos.join(" and ") + " are turned off in the left panel: that part of the flow isn't drawn.", "Hay " + ocultos.join(" y ") + " apagados en el panel izquierdo: esa parte del recorrido no se dibuja.") + "</p>" : "") + "</div>";
+      (ocultos.length ? '<p class="vacio">' + L(ocultos.join(" and ") + " are turned off in the left panel: that part of the flow isn't drawn.", "Hay " + ocultos.join(" y ") + " apagados en el panel izquierdo: esa parte del recorrido no se dibuja.") + "</p>" : "") };
   }
   /** Conexiones del nodo elegido, todas: primero las de su cerebro y después un grupo por cada otro cerebro, con su color. */
   var TOPE_GRUPO = 30;
@@ -962,6 +966,27 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
         }).join("") +
         (xs.length > TOPE_GRUPO ? '<button type="button" class="btn" data-todas="' + i + '">' + (S.todas[i] ? L("Show less", "Ver menos") : L("Show all " + num(xs.length), "Ver las " + xs.length)) + "</button>" : "") + "</div>";
     }).join("");
+  }
+  /**
+   * La sección «Conexiones» de la ficha: una línea con usos, conexiones e hijos (los del punto en el mapa), y plegados,
+   * con su cifra a la vista, el recorrido de punta a punta y las conexiones por cerebro. Lo que no se puede mostrar
+   * dice por qué.
+   */
+  function conexionesEnMapa(x) {
+    var n = by[x.id];
+    if (!n) return falta(L("This piece has no point on the 3D map (its file isn't indexed as a node, or it's a table without a page): its uses and connections aren't counted.", "Esta pieza no tiene punto en el mapa 3D (su archivo no está indexado como nodo, o es una tabla sin página): no se cuentan sus usos ni sus conexiones."));
+    var hijos = desc(n).length;
+    var linea = '<div class="tz-cnx">' + L("<b>" + num(n.uso) + "</b>" + pl(n.uso, " use", " uses") + " in code · <b>" + num(n.deg) + "</b>" + pl(n.deg, " connection", " connections") + " · <b>" + num(hijos) + "</b>" + pl(hijos, " child", " children"),
+      "<b>" + n.uso + "</b>" + (n.uso === 1 ? " uso" : " usos") + " en código · <b>" + n.deg + "</b>" + (n.deg === 1 ? " conexión" : " conexiones") + " · <b>" + hijos + "</b>" + (hijos === 1 ? " hijo" : " hijos")) + "</div>";
+    var rec;
+    if (TZ) rec = falta(L("In traceability the end-to-end flow is the whole chain: it's below, by layer.", "En la trazabilidad, el recorrido de punta a punta es la cadena entera: está abajo, por capa."));
+    else if (n.tipo !== "feat" && n.tipo !== "pantalla" && n.tipo !== "endpoint") rec = falta(L("The end-to-end summary starts from a feature, a screen or an endpoint. For this piece, use Show full traceability.", "El recorrido resumido se arma desde una funcionalidad, una pantalla o un endpoint. Para esta pieza, usá Mostrar trazabilidad completa."));
+    else {
+      var r = recorridoDe(n);
+      rec = r ? plegado(L("End-to-end flow · ", "Recorrido de punta a punta · ") + r.cuenta, r.html) : falta(L("Following the flow it reaches nothing: no call, read or write leaves it.", "Siguiendo el flujo no alcanza nada: ningún llamado, lectura ni escritura sale de ella."));
+    }
+    var cnx = n.adj.length ? plegado(L("Connections by brain · " + num(n.adj.length), "Conexiones por cerebro · " + n.adj.length), conexionesDe(n)) : falta(L("No relation in the graph joins it to another piece.", "Ninguna relación del grafo la une a otra pieza."));
+    return linea + rec + cnx;
   }
   function ui() {
     var actual = presetActual();
@@ -1090,23 +1115,15 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
         '<div class="m3-caja"><span class="lbl">' + L("Most used", "Más usados") + "</span>" + top.map(function (n) { return fila(n, L(num(n.uso) + pl(n.uso, " use", " uses"), n.uso + " usos")); }).join("") + "</div></div>";
       return;
     }
-    var n = porId[sel.id];
-    var enlaces = [];
-    if (sel.tipo === "feat") enlaces.push('<a href="#/f/' + encodeURIComponent(sel.id) + '">' + L("Open the card", "Abrir la ficha") + "</a>");
-    enlaces.push('<a href="#/n/' + encodeURIComponent(sel.id) + '">' + L("Technical sheet", "Ficha técnica") + "</a>");
-    enlaces.push('<a href="#/impacto/' + encodeURIComponent(sel.id) + '">' + L("What's affected if it changes?", "¿Qué se ve afectado si cambia?") + "</a>");
-    if (n.p) enlaces.push('<a href="../' + esc(n.p) + '">' + L("Page", "Página") + "</a>");
+    // Encabezado del mapa (lo único que cambia respecto de la traza) y la ficha única de la pieza.
     raiz.innerHTML =
-      '<div class="m3-cab"><div class="m3-tipo">' + sw(sel.tipo) + '<span class="lbl">' + esc(TIPO[sel.tipo].uno) + "</span>" + (sel.pin ? '<span class="m3-fijado">' + L("Pinned", "Fijado") + "</span>" : "") + "</div>" +
-      '<h2 class="m3-nombre">' + esc(sel.nombre) + "</h2><code>" + esc(sel.id) + "</code>" + (MULTI ? '<p class="m3-resumen">' + L("Brain: ", "Cerebro: ") + esc(CEREBROS[sel.c].nombre) + "</p>" : "") + (n.r && !/^Borrador:/.test(n.r) ? '<p class="m3-resumen">' + esc(n.r) + "</p>" : "") + "</div>" +
-      '<div class="m3-stats"><div><b>' + sel.uso + "</b><span>" + L("uses in code", "usos en código") + "</span></div><div><b>" + sel.deg + "</b><span>" + L("connections", "conexiones") + "</span></div><div><b>" + desc(sel).length + "</b><span>" + L("children", "hijos") + "</span></div></div>" +
-      '<div class="m3-acciones"><button type="button" class="btn pri" data-acc="sep">' + L("Separate from the rest", "Separar del resto") + '</button><button type="button" class="btn" data-acc="focus">' + L("Focus", "Enfocar") + "</button>" +
-      '<button type="button" class="btn' + on(S.isolate) + '" aria-pressed="' + S.isolate + '" data-acc="iso">' + L("Isolate", "Aislar") + '</button><button type="button" class="btn" data-acc="hide">' + L("Hide", "Ocultar") + "</button>" +
-      (SIN_TZ[sel.tipo] ? "" : '<button type="button" class="btn ancho" data-acc="tz">' + L("Show full traceability", "Mostrar trazabilidad completa") + "</button>") +
-      (sel.pin ? '<button type="button" class="btn ancho" data-acc="unpin">' + L("Back to its place", "Volver a su lugar") + "</button>" : "") + "</div>" +
-      '<div class="m3-enlaces">' + enlaces.join("") + "</div>" +
-      recorridoDe(sel) + conexionesDe(sel) +
-      '<button type="button" class="btn" data-acc="close">' + L("Close detail", "Cerrar detalle") + "</button>";
+      '<div class="m3-cab"><div class="m3-tipo"><span class="lbl">' + L("On the map", "En el mapa") + "</span>" + (sel.pin ? '<span class="m3-fijado">' + L("Pinned", "Fijado") + "</span>" : "") + "</div>" +
+      '<div class="m3-acciones"><button type="button" class="btn" data-acc="focus">' + L("Focus", "Enfocar") + "</button>" +
+      '<button type="button" class="btn' + on(S.isolate) + '" aria-pressed="' + S.isolate + '" data-acc="iso">' + L("Isolate", "Aislar") + "</button>" +
+      '<button type="button" class="btn" data-acc="sep">' + L("Separate from the rest", "Separar del resto") + '</button><button type="button" class="btn" data-acc="hide">' + L("Hide", "Ocultar") + "</button>" +
+      (SIN_TZ[sel.tipo] ? "" : '<button type="button" class="btn pri ancho" data-acc="tz">' + L("Show full traceability", "Mostrar trazabilidad completa") + "</button>") +
+      (sel.pin ? '<button type="button" class="btn ancho" data-acc="unpin">' + L("Back to its place", "Volver a su lugar") + "</button>" : "") + "</div></div>" +
+      fichaDe(sel.id);
   }
   function resultados() {
     var q = S.query.trim().toLowerCase(), r = $("m3-res");
@@ -1203,6 +1220,8 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
       if (d.tzmodo !== MODO_TZ) { MODO_TZ = d.tzmodo; verDiagrama(MODO_TZ === "diagrama"); if (MODO_TZ === "cerebros") { encuadrar(); TZ.re = T + 45; } }
       ui(); return;
     }
+    // En la traza, una pieza elegida desde la ficha (sus conexiones) abre su ficha sin salir de la cadena.
+    if (d.pick && TZ && b.closest("#m3-detalle")) { elegirEnTraza(d.pick); if (MODO_TZ === "diagrama") centrarEn(d.pick, false); return; }
     if (d.pick) { irA(d.pick); if (b.closest("#m3-res")) { S.query = ""; $("m3-buscar").value = ""; resultados(); } return; }
     if (d.cerebro) { S.hiddenBrains[d.cerebro] = !S.hiddenBrains[d.cerebro]; actualizarActivos(); reacomodar(0.3); }
     else if (d.tabC) S.tabC = d.tabC;
@@ -1226,13 +1245,17 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
     else if (d.acc === "iso") { computeIso(); S.isolate = !S.isolate; }
     else if (d.acc === "hide" && sel) { S.hiddenIds[sel.id] = true; S.selId = null; S.isolate = false; computeRuta(null); actualizarActivos(); }
     else if (d.acc === "unpin" && sel) { [sel].concat(desc(sel)).forEach(function (n) { n.pin = false; }); reacomodar(0.6); }
-    else if (d.acc === "close") { S.selId = null; S.isolate = false; computeRuta(null); }
+    else if (d.acc === "close") { S.selId = null; S.isolate = false; SIN_TRAZA.codigo = null; computeRuta(null); }
     else if (d.acc === "tz" && sel) { entrarTraza(sel.id); return; }
     else if (d.acc === "tz-salir") { salirTraza(); return; }
     else if (d.acc === "tz-encuadrar") encuadrar();
     else if (d.acc === "tz-ficha-cerrar" && TZ) { TZ.ficha = null; TZ.codigo = null; marcarDiagrama(); }
-    else if (d.acc === "tz-codigo" && TZ && TZ.ficha) { verCodigo(TZ.idx[TZ.ficha] || fichaPieza(TZ.ficha)); return; }
-    else if (d.acc === "tz-codigo-ev" && TZ && TZ.ficha && d.ev) { var xf = TZ.idx[TZ.ficha] || fichaPieza(TZ.ficha); verCodigo({ c: xf ? xf.c : 0, tipo: "metodo", ev: d.ev }); return; }
+    else if (d.acc === "tz-codigo" || d.acc === "tz-codigo-ev") {
+      // La pieza de la ficha: la elegida en la traza o, sin traza, la elegida en el mapa.
+      var fid = TZ ? TZ.ficha : S.selId, xf = fid ? tz().idx[fid] || fichaPieza(fid) : null;
+      if (xf && d.acc === "tz-codigo") verCodigo(xf); else if (xf && d.ev) verCodigo({ c: xf.c, tipo: "metodo", ev: d.ev });
+      return;
+    }
     else if (d.acc === "tz-desde" && TZ && TZ.ficha) { entrarTraza(TZ.ficha); return; }
     else if (d.acc === "tz-filtro" && TZ && TZ.ficha) TZ.filtro = { tabla: TZ.ficha, metodo: d.m || null };
     else return;
