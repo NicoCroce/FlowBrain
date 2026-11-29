@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 0.7.0 · 2026-11-29
 
 - Un proyecto que se indexó con una versión anterior de FlowBrain se reindexa solo antes de analizarlo, así el análisis ve los efectos externos: `flowbrain status` lo marca («indexado por un FlowBrain anterior»), `flowbrain sync` lo reindexa aunque el código no haya cambiado, el menú lo propone como siguiente paso y el MCP le avisa al agente en cada respuesta. `flowbrain coverage` cuenta los efectos externos y lista los que quedaron sin clasificar.
 - Los métodos muestran sus efectos externos: las llamadas a SDKs, librerías que ejecutan algo y APIs de terceros (mandar un mail, subir un archivo, cobrar, mandar un mensaje, cachear, preguntarle a un modelo de IA). FlowBrain las detecta solo, en TypeScript/JavaScript, Python, Go, Java/Kotlin y PHP, cruzando las dependencias del manifiesto con los clientes que el código crea o inyecta, y crea un nodo externo por proveedor («SMTP · nodemailer», «AWS S3», un host) con su categoría y las variables de entorno que lo configuran. En la traza el externo tiene su columna; la ficha del método dice «envía mail por SMTP · nodemailer · L87» con «Ver código», y la del externo quién lo usa y cómo se configura. `impacto` sobre un proveedor llega a las funcionalidades que lo usan. Una dependencia que no se reconoce queda como hueco de fidelidad para que el agente la clasifique (`efectos` en los extractores, que también pueden quitar lo que no es un efecto).

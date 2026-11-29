@@ -95,11 +95,134 @@ const INSTALL = {
   es: [['p', '$ ', '', '', 'npm install -g @nicocroce/flowbrain'], ['c', '# configura el proyecto, detecta los repos, arma los cerebros, indexa y deja hooks y comandos de Claude Code'], ['p', '$ ', '', '', 'flowbrain install'], ['c', '# el menú: analizar, reindexar, abrir el visor, conectar el MCP…'], ['p', '$ ', '', '', 'flowbrain']],
 };
 
+// Real output in the sample project, with the tienda index made by 0.6.0 (no index version).
+const STATUS_OLD = [
+  ['p', '$ ', '', '', 'flowbrain status'],
+  ['b', '== tienda =='],
+  ['', 'Indexed repos:'],
+  ['', '  repo-tienda: indexed by an older FlowBrain (without external effects): run flowbrain sync (indexed ad016734e03a, clone ad016734e03a)'],
+  ['dim', '…'],
+  ['p', '$ ', '', '', 'flowbrain sync --brain tienda'],
+  ['', 'repo-tienda'],
+  ['', 'compiling'],
+  ['ok', 'repo-tienda: reindexed'],
+  ['', 'compiled: 0 files changed'],
+  ['dim', 'Done in 0.2s.'],
+  ['p', '$ ', '', '', 'flowbrain status'],
+  ['b', '== tienda =='],
+  ['', 'Indexed repos:'],
+  ['', '  repo-tienda: up to date (indexed ad016734e03a, clone ad016734e03a)'],
+];
+
 const fig = (src, en, es, wide) => ({ src, alt: { en: en[0], es: es[0] }, cap: { en: en[1], es: es[1] }, wide });
 
 export const VERSIONS = [
   {
-    v: '0.6.0', date: '2026-11-29', latest: true, tag: true,
+    v: '0.7.0', date: '2026-11-29', latest: true, tag: true,
+    summary: {
+      en: 'The chain now reaches outside your code: sending a mail, uploading a file or charging a card shows up as an external effect. The trace diagram reads like the walk, by call level and without the pieces everybody calls, tables show their columns per method, and every piece has one card with the same sections everywhere.',
+      es: 'La cadena llega ahora afuera de tu código: mandar un mail, subir un archivo o cobrar se ve como un efecto externo. El diagrama de la trazabilidad se lee como el recorrido, por nivel de llamada y sin las piezas que llaman todos, las tablas muestran sus columnas por método y cada pieza tiene una sola ficha, con las mismas secciones en todos lados.',
+    },
+    features: [
+      {
+        id: 'external-effects',
+        title: { en: 'Methods show their external effects', es: 'Los métodos muestran sus efectos externos' },
+        body: {
+          en: `<p><strong>What it does.</strong> Calls to SDKs, libraries that execute something and third-party APIs (sending a mail, uploading a file, charging, sending a message, caching, asking an AI model) are now part of the chain. FlowBrain detects them by itself in TypeScript/JavaScript, Python, Go, Java/Kotlin and PHP, crossing the dependencies of the manifest with the clients the code creates or injects, and creates one external node per provider («SMTP · nodemailer», «AWS S3», a host) with its category and the environment variables that configure it.</p>
+<p><strong>What it is for.</strong> A method that sends a mail used to say «doesn’t touch tables», and its trace ended there. Now you see what it does outside, and <code>impacto</code> on a provider reaches the features that use it.</p>
+<p><strong>How to use it.</strong> In the trace the external has its own column. The method card says «sends mail via SMTP · nodemailer · L16» with «See code», and the external card says who uses it, each call in the code and how it is configured. A dependency FlowBrain doesn’t recognize stays as a fidelity gap for the agent to classify (<code>efectos</code> in the extractors, which can also remove what is not an effect).</p>`,
+          es: `<p><strong>Qué hace.</strong> Las llamadas a SDKs, librerías que ejecutan algo y APIs de terceros (mandar un mail, subir un archivo, cobrar, mandar un mensaje, cachear, preguntarle a un modelo de IA) ahora son parte de la cadena. FlowBrain las detecta solo en TypeScript/JavaScript, Python, Go, Java/Kotlin y PHP, cruzando las dependencias del manifiesto con los clientes que el código crea o inyecta, y crea un nodo externo por proveedor («SMTP · nodemailer», «AWS S3», un host) con su categoría y las variables de entorno que lo configuran.</p>
+<p><strong>Para qué sirve.</strong> Un método que manda un mail decía «no toca tablas» y su traza terminaba ahí. Ahora ves lo que hace afuera, e <code>impacto</code> sobre un proveedor llega a las funcionalidades que lo usan.</p>
+<p><strong>Cómo se usa.</strong> En la traza el externo tiene su columna. La ficha del método dice «envía mail por SMTP · nodemailer · L16» con «Ver código», y la del externo quién lo usa, cada llamada en el código y cómo se configura. Una dependencia que FlowBrain no reconoce queda como hueco de fidelidad para que el agente la clasifique (<code>efectos</code> en los extractores, que también pueden quitar lo que no es un efecto).</p>`,
+        },
+        figs: [
+          fig('070-method-effects-tables.webp', ['Card of the method ReembolsarPago.execute in a trace: its walk, the external effect «sends mail via SMTP · nodemailer · L16 transporter.sendMail» with See code, and the Pago table with the columns it reads and writes', 'The refund use case: it writes two tables and sends the receipt by mail, with the line and «See code».'], ['Ficha del método ReembolsarPago.execute en una traza: su recorrido, el efecto externo «envía mail por SMTP · nodemailer · L16 transporter.sendMail» con Ver código, y la tabla Pago con las columnas que lee y escribe', 'El caso de uso del reembolso: escribe dos tablas y manda el comprobante por mail, con la línea y «Ver código».'], 'narrow'),
+          fig('070-external-card.webp', ['Card of the external SMTP · nodemailer: Mail category, generated by the index, configured by SMTP_HOST, SMTP_PASS and SMTP_USER, used by AvisosPorMail.comprobanteDeReembolso, with the call transporter.sendMail and See code', 'The external card: what it is, its configuration (variable names only), who uses it and each call.'], ['Ficha del externo SMTP · nodemailer: categoría Mail, generado por el índice, configurado por SMTP_HOST, SMTP_PASS y SMTP_USER, usado por AvisosPorMail.comprobanteDeReembolso, con la llamada transporter.sendMail y Ver código', 'La ficha del externo: qué es, su configuración (solo los nombres de las variables), quién lo usa y cada llamada.'], 'narrow'),
+        ],
+      },
+      {
+        id: 'older-index',
+        title: { en: 'Projects indexed before are reindexed to see external effects', es: 'Los proyectos indexados antes se reindexan para ver los efectos externos' },
+        body: {
+          en: `<p><strong>What it does.</strong> The index now carries a version. A project indexed with an older FlowBrain is reindexed before it is analyzed, so the analysis sees the external effects: <code>flowbrain status</code> marks it («indexed by an older FlowBrain»), <code>flowbrain sync</code> reindexes it even if the code didn’t change, the menu proposes it as the next step and the MCP warns the agent in every answer. <code>flowbrain coverage</code> counts the external effects and lists the ones left unclassified.</p>
+<p><strong>What it is for.</strong> So a project you indexed last week gets the new capabilities without you having to remember to reindex it.</p>
+<p><strong>How to use it.</strong> Update FlowBrain and run <code>flowbrain sync</code>, or pick the next step the menu proposes.</p>`,
+          es: `<p><strong>Qué hace.</strong> El índice lleva versión. Un proyecto que se indexó con un FlowBrain anterior se reindexa antes de analizarlo, así el análisis ve los efectos externos: <code>flowbrain status</code> lo marca («indexado por un FlowBrain anterior»), <code>flowbrain sync</code> lo reindexa aunque el código no haya cambiado, el menú lo propone como siguiente paso y el MCP le avisa al agente en cada respuesta. <code>flowbrain coverage</code> cuenta los efectos externos y lista los que quedaron sin clasificar.</p>
+<p><strong>Para qué sirve.</strong> Para que un proyecto que indexaste la semana pasada tenga lo nuevo sin que tengas que acordarte de reindexarlo.</p>
+<p><strong>Cómo se usa.</strong> Actualizá FlowBrain y corré <code>flowbrain sync</code>, o elegí el siguiente paso que propone el menú.</p>`,
+        },
+        terms: [
+          { title: { en: 'flowbrain status → flowbrain sync', es: 'flowbrain status → flowbrain sync' }, lines: { en: STATUS_OLD, es: STATUS_OLD } },
+        ],
+        figs: [],
+      },
+      {
+        id: 'trace-levels',
+        title: { en: 'The trace diagram reads like the walk', es: 'El diagrama de la trazabilidad se lee como el recorrido' },
+        body: {
+          en: `<p><strong>What it does.</strong> In «Diagram (2D)», methods go in columns by call level (controller, service, use case, repository…) and the arrows run to the right from one column to the next, instead of one block of methods with crossing arrows. Pieces that many others call are hidden: a shared executor (an <code>executeUseCase</code>, a mediator) is replaced by a dotted «through …» arrow from each caller to what the executor called for it, and an adapter or a utility that reaches no data becomes a «+N» on whoever calls it. Hovering or selecting a piece lights up its full traceability (everything that reaches it, from the feature and the endpoint, and everything it reaches, down to the tables) and dims the rest.</p>
+<p><strong>What it is for.</strong> To read the main path at a glance, like the indented walk, without the boxes everybody goes through.</p>
+<p><strong>How to use it.</strong> Trace any piece and pick «Diagram (2D)». «Show cross-cutting (N)» draws the hidden pieces again.</p>`,
+          es: `<p><strong>Qué hace.</strong> En «Diagrama (2D)», los métodos van en columnas por nivel de llamada (controlador, servicio, caso de uso, repositorio…) y las flechas corren hacia la derecha de una columna a la siguiente, en lugar de un solo bloque de métodos con flechas cruzadas. Las piezas que llaman muchas otras se ocultan: un ejecutor compartido (un <code>executeUseCase</code>, un mediador) se reemplaza por una flecha punteada «vía …» de cada llamador a lo que el ejecutor llamó para él, y un adaptador o una utilidad que no llega a ningún dato queda como un «+N» en quien la llama. Al pasar el mouse sobre una pieza, o al elegirla, se ilumina su trazabilidad completa (todo lo que llega a ella, desde la funcionalidad y el endpoint, y todo lo que sale, hasta las tablas) y el resto baja de opacidad.</p>
+<p><strong>Para qué sirve.</strong> Para leer el camino principal de un vistazo, como el recorrido con sangría, sin las cajas por las que pasa todo.</p>
+<p><strong>Cómo se usa.</strong> Trazá cualquier pieza y elegí «Diagrama (2D)». «Mostrar transversales (N)» vuelve a dibujar las piezas ocultas.</p>`,
+        },
+        figs: [
+          fig('070-trace-levels-focus.webp', ['Trace diagram of the feature Refunds and cancellations: three endpoints, methods in columns level 1 to 4, the Pago and Reembolso tables and the external SMTP · nodemailer; ReembolsarPago.execute is selected and its path lit, the rest dimmed; the shared executor is hidden behind dotted arrows', 'Refunds and cancellations, by level. The shared executor is hidden («through a shared executor»), and selecting <code>ReembolsarPago.execute</code> lights its path from the feature to the tables and the mail.'], ['Diagrama de la traza de la funcionalidad Reembolsos y cancelaciones: tres endpoints, métodos en columnas de nivel 1 a 4, las tablas Pago y Reembolso y el externo SMTP · nodemailer; ReembolsarPago.execute elegido y su camino iluminado, el resto atenuado; el ejecutor compartido oculto detrás de flechas punteadas', 'Reembolsos y cancelaciones, por nivel. El ejecutor compartido queda oculto («vía un ejecutor compartido»), y elegir <code>ReembolsarPago.execute</code> ilumina su camino desde la funcionalidad hasta las tablas y el mail.'], true),
+        ],
+      },
+      {
+        id: 'columns-per-method',
+        title: { en: 'Table columns per method', es: 'Las columnas de una tabla, por método' },
+        body: {
+          en: `<p><strong>What it does.</strong> The card of a method has a block for each table it reads or writes (it and what it calls): its columns with «reads» or «writes», how many of the schema («reads 4 of 15») and the full schema grid always in view, with its own columns first and highlighted. Each block is a card like the table in the diagram: «TABLE» in the brain’s color and the name in large type, which opens the table card already filtered by that method.</p>
+<p>The card of a table inside a trace has a chip for each method of the chain that touches it: picking one shows only what it does («getUnsignedDocuments reads 4 of 15»); with «Whole chain», each marked column carries the number of the methods that touch it. Picking a table right after a method that touches it opens it filtered by that method.</p>
+<p><strong>What it is for.</strong> To know which method reads or writes each column, not only what the whole chain does.</p>
+<p><strong>How to use it.</strong> In a trace, click a method or a table.</p>`,
+          es: `<p><strong>Qué hace.</strong> La ficha de un método trae un bloque por cada tabla que lee o escribe (él y lo que llama): sus columnas con «lee» o «escribe», cuántas de las del esquema («lee 4 de 15») y la grilla completa del esquema siempre a la vista, con las suyas primero y resaltadas. Cada bloque es una tarjeta como la de la tabla en el diagrama: «TABLA» en el color del cerebro y el nombre grande, que abre la ficha de la tabla ya filtrada por ese método.</p>
+<p>La ficha de una tabla dentro de una traza tiene un chip por cada método de la cadena que la toca: elegir uno muestra solo lo suyo («getUnsignedDocuments lee 4 de 15»); con «Toda la cadena», cada columna marcada lleva el número de los métodos que la tocan. Elegir una tabla justo después de un método que la toca la abre filtrada por él.</p>
+<p><strong>Para qué sirve.</strong> Para saber qué método lee o escribe cada columna, no solo lo que hace la cadena entera.</p>
+<p><strong>Cómo se usa.</strong> En una traza, hacé clic en un método o en una tabla.</p>`,
+        },
+        figs: [
+          fig('070-table-by-method.webp', ['Card of the Pago table in the trace of Refunds and cancellations: chips Whole chain, 1 execute and 2 execute; the chain writes 3 of 11 columns and reads 3; id, monto, estado, motivo and reembolsadoEn highlighted with reads or writes and the numbers of the methods that touch them', 'The Pago table with «Whole chain»: each touched column says which of the two use cases reads or writes it.'], ['Ficha de la tabla Pago en la traza de Reembolsos y cancelaciones: chips Toda la cadena, 1 execute y 2 execute; la cadena escribe 3 de 11 columnas y lee 3; id, monto, estado, motivo y reembolsadoEn resaltadas con lee o escribe y los números de los métodos que las tocan', 'La tabla Pago con «Toda la cadena»: cada columna tocada dice cuál de los dos casos de uso la lee o la escribe.'], 'narrow'),
+        ],
+      },
+      {
+        id: 'main-path-everywhere',
+        title: { en: 'The agent and the 3D view read the chain like the diagram', es: 'El agente y la vista 3D leen la cadena como el diagrama' },
+        body: {
+          en: `<p><strong>What it does.</strong> The MCP tool <code>trazabilidad</code> reads the main path the same way the diagram does: it marks each cross-cutting piece (<code>shared_executor</code> or <code>utility</code>), gives the level of each method and the <code>atajos</code> (shortcuts) from each caller to what a shared executor ran for it. It is the same function for the viewer and the MCP. «In the brains (3D)» also hides the cross-cutting pieces: the file of a shared executor or of an error adapter no longer lights up or gathers lines, and each caller goes straight to what the executor called for it.</p>
+<p><strong>What it is for.</strong> What the agent knows and what you see are the same reading of the chain.</p>
+<p><strong>How to use it.</strong> Nothing to do. «Show cross-cutting» in the diagram lights them up again in the 3D view too.</p>`,
+          es: `<p><strong>Qué hace.</strong> La herramienta <code>trazabilidad</code> del MCP lee el camino principal igual que el diagrama: marca cada pieza transversal (<code>shared_executor</code> o <code>utility</code>), da el nivel de cada método y los <code>atajos</code> de cada llamador a lo que un ejecutor compartido corrió para él. Es la misma función para el visor y el MCP. «En los cerebros (3D)» también oculta las piezas transversales: el archivo de un ejecutor compartido o de un adaptador de errores ya no se prende ni junta líneas, y cada llamador va directo a lo que el ejecutor llamó para él.</p>
+<p><strong>Para qué sirve.</strong> Lo que sabe el agente y lo que ves son la misma lectura de la cadena.</p>
+<p><strong>Cómo se usa.</strong> No hay que hacer nada. «Mostrar transversales» en el diagrama las vuelve a prender también en el 3D.</p>`,
+        },
+        figs: [
+          fig('070-trace-3d-no-cross-cutting.webp', ['3D map with the trace of Refunds and cancellations: the endpoints, operaciones.ts, CancelarPago.ts, ReembolsarPago.ts, avisos.ts, the Pago and Reembolso tables and SMTP · nodemailer lit; the file of the shared executor is not', '«In the brains (3D)»: the chain lights up without the shared executor’s file, and the mail goes out to SMTP · nodemailer.'], ['Mapa 3D con la traza de Reembolsos y cancelaciones: prendidos los endpoints, operaciones.ts, CancelarPago.ts, ReembolsarPago.ts, avisos.ts, las tablas Pago y Reembolso y SMTP · nodemailer; el archivo del ejecutor compartido no', '«En los cerebros (3D)»: la cadena se prende sin el archivo del ejecutor compartido, y el mail sale a SMTP · nodemailer.'], true),
+        ],
+      },
+      {
+        id: 'piece-card',
+        title: { en: 'One card per piece, with the same sections everywhere', es: 'Una sola ficha por pieza, con las mismas secciones en todos lados' },
+        body: {
+          en: `<p><strong>What it does.</strong> A piece has one card, in the 3D map and in traceability (2D and 3D), with the same sections, always in the same order: <em>What it is</em> (type, name, brain and what belongs to its type: contract, who calls it, columns…), <em>Where it lives</em> (evidence and feature), <em>Confidence</em> (fidelity and source, with the gaps folded), <em>If it changes</em> (affected features and See impact), <em>Connections</em> (uses, connections and children, and folded the end-to-end flow and the connections by brain, with their count in view) and <em>Actions</em> (See code, Trace from here, Ask the agent). Only the header changes: on the map, Focus, Isolate, Separate from the rest, Hide and Show full traceability; in the trace, the summary of the chain, Exit and Frame.</p>
+<p><strong>What it is for.</strong> No more guessing which of two cards has a piece of data. «Technical sheet» and «What is affected if it changes?» are replaced by the sections, and See code and Ask the agent are on the map too.</p>
+<p><strong>How to use it.</strong> Click any piece, on the map or in a trace.</p>`,
+          es: `<p><strong>Qué hace.</strong> Una pieza tiene una sola ficha, en el Mapa 3D y en la trazabilidad (2D y 3D), con las mismas secciones y siempre en el mismo orden: <em>Qué es</em> (tipo, nombre, cerebro y lo propio de su tipo: contrato, quién lo llama, columnas…), <em>Dónde vive</em> (evidencia y funcionalidad), <em>Confianza</em> (fidelidad y origen, con las faltas plegadas), <em>Si cambia</em> (funcionalidades afectadas y Ver impacto), <em>Conexiones</em> (usos, conexiones e hijos, y plegados el recorrido de punta a punta y las conexiones por cerebro, con su cifra a la vista) y <em>Acciones</em> (Ver código, Trazar desde acá, Pedir al agente). Arriba cambia solo el encabezado: en el mapa, Enfocar, Aislar, Separar, Ocultar y Mostrar trazabilidad completa; en la traza, el resumen de la cadena, Salir y Encuadrar.</p>
+<p><strong>Para qué sirve.</strong> Ya no hay que adivinar en cuál de dos fichas está un dato. «Ficha técnica» y «¿Qué se ve afectado si cambia?» se reemplazan por las secciones, y Ver código y Pedir al agente también están en el mapa.</p>
+<p><strong>Cómo se usa.</strong> Hacé clic en cualquier pieza, en el mapa o en una traza.</p>`,
+        },
+        figs: [
+          fig('070-piece-card-top.webp', ['Card of the endpoint POST /payments/{id}/refund on the 3D map: header On the map with Focus, Isolate, Separate from the rest, Hide and Show full traceability; sections What it is and Where it lives', 'On the map: the header with the map actions, then <em>What it is</em> and <em>Where it lives</em>.'], ['Ficha del endpoint POST /payments/{id}/refund en el Mapa 3D: encabezado En el mapa con Enfocar, Aislar, Separar, Ocultar y Mostrar trazabilidad completa; secciones Qué es y Dónde vive', 'En el mapa: el encabezado con las acciones del mapa, después <em>Qué es</em> y <em>Dónde vive</em>.'], 'narrow'),
+          fig('070-piece-card-bottom.webp', ['The same card further down: Confidence with fidelity 67/100 and 2 gaps folded, If it changes with 1 feature and See impact, Connections with 11 uses in code, 10 connections and 2 children, and Actions with See code and Ask the agent', 'Further down, the same card in every context: <em>Confidence</em>, <em>If it changes</em>, <em>Connections</em> and <em>Actions</em>.'], ['La misma ficha más abajo: Confianza con fidelidad 67/100 y 2 faltas plegadas, Si cambia con 1 funcionalidad y Ver impacto, Conexiones con 11 usos en código, 10 conexiones y 2 hijos, y Acciones con Ver código y Pedir al agente', 'Más abajo, la misma ficha en todos los contextos: <em>Confianza</em>, <em>Si cambia</em>, <em>Conexiones</em> y <em>Acciones</em>.'], 'narrow'),
+        ],
+      },
+    ],
+  },
+  {
+    v: '0.6.0', date: '2026-11-29', tag: true,
     summary: {
       en: 'Traceability follows only the path that really runs, even through a generic executor shared by many endpoints, and a table in a trace shows the columns that chain reads and writes. Plus a 3D map side panel that folds away.',
       es: 'La trazabilidad sigue solo el camino que corre de verdad, aun a través de un ejecutor genérico que comparten muchos endpoints, y una tabla en una traza muestra las columnas que esa cadena lee y escribe. Además, el panel lateral del Mapa 3D se pliega.',
