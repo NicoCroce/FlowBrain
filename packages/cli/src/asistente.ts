@@ -145,7 +145,7 @@ export async function asistente(c0: ContextoMenu, e: Entorno): Promise<void> {
   hechos[1] = true;
 
   // 3. Índice: los parsers leen cada repo. Va antes del análisis porque el modelo arranca de lo que ya se leyó.
-  if (c.faltaIndice.length) {
+  if (c.faltaIndice.length || c.indiceViejo?.length) {
     paso(2);
     e.escribir(L("Indexing (the parsers read each repo; it can take a couple of minutes)…\n", "Indexando (los parsers leen cada repo; puede tardar un par de minutos)…\n"));
     const r = await e.flowbrain(["brains", "apply"], c.proyecto);

@@ -125,6 +125,13 @@ export function cobertura(ctx: Contexto, p: CoberturaParams = {}) {
     ...extractores.filter((e) => e.rechazados).map((e) => `extractor ${e.repo}/${e.extractor} had ${e.rechazados} rejected items: ${e.motivos[0] ?? ""}`),
     ...(fallan.length ? [`${fallan.length} of ${(p.controles ?? []).length} checks no longer pass: something that was verified stopped showing up`] : []),
   ];
+  // Efectos externos (SDKs, librerías, APIs de terceros): los que el índice no pudo clasificar son trabajo del análisis.
+  const efectos = { total: 0, sinClasificar: [] as string[] };
+  for (const [archivo, d] of ix.porArchivo) {
+    efectos.total += d.efectos ?? 0;
+    for (const s of d.sinClasificar ?? []) efectos.sinClasificar.push(`${archivo}#L${s.linea} ${s.dependencia}`);
+  }
+  if (efectos.sinClasificar.length) avisos.push(`${efectos.sinClasificar.length} calls to third-party dependencies the index could not classify as an external effect: classify them with an extractor (efectos) or remove them (quitar); see \`flowbrain fidelity --signal efectos\``);
   return {
     herramienta: "cobertura",
     // Del lado que llama (un front, o un servicio que consume a otro).
@@ -140,6 +147,7 @@ export function cobertura(ctx: Contexto, p: CoberturaParams = {}) {
       sinResolver: despSin.length,
       ejemplos: despSin.slice(0, 10).map((d) => `${d.archivo}#L${d.linea} ${d.desde}: ${d.llamada} (${d.candidatos} implementations${d.motivo === "variable" ? ", unresolved variable" : ", caller does not say what it passes"})`),
     },
+    efectosExternos: { total: efectos.total, clasificados: efectos.total - efectos.sinClasificar.length, pct: pct(efectos.total - efectos.sinClasificar.length, efectos.total), sinClasificar: efectos.sinClasificar.slice(0, 20) },
     accesosATablas: { total: ix.accesos.total, conColumnas: ix.accesos.conColumnas, pct: pct(ix.accesos.conColumnas, ix.accesos.total) },
     // Tablas con su definición (columnas): las que faltan son un ORM o una convención que hay que enseñarle con un extractor.
     tablas: { total: tablas.length, conColumnas: tablas.length - sinColumnas.length, pct: pct(tablas.length - sinColumnas.length, tablas.length), sinColumnas: sinColumnas.slice(0, 30).map((n) => n.nombre) },

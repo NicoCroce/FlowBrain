@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { type PaqueteDelRepo, avisar, type Progreso, ES_TEST, aplicarLlamadasDeclaradas, ARCHIVO_LLAMADAS, httpDeclaradasDe, cmp, cmpTuple, commitDe, ConsultaError, FrontmatterSchema, leerLlamadasDeclaradas, parsePagina, stringifyCanonical, endpointId, type Contrato } from "@flowbrain/core";
+import { VERSION_INDICE, type PaqueteDelRepo, avisar, type Progreso, ES_TEST, aplicarLlamadasDeclaradas, ARCHIVO_LLAMADAS, httpDeclaradasDe, cmp, cmpTuple, commitDe, ConsultaError, FrontmatterSchema, leerLlamadasDeclaradas, parsePagina, stringifyCanonical, endpointId, type Contrato } from "@flowbrain/core";
 import { completarAccesosAprendidos } from "./accesos-aprendidos.js";
 import { correrExtractores, RUTA_INFORME_EXTRACTORES, type InformeExtractor } from "./extractores.js";
 import { leerRepo, podarPaquetes } from "./repo.js";
@@ -139,7 +139,9 @@ export interface ResultadoIndex {
     infra?: InfraDeNodo[];
     /** Nombre con el que se publica cada paquete del repo (su manifiesto): con él lo importan otros repos. */
     paquetes?: PaqueteDelRepo[];
-    repo: string; commit?: string; /** Ruta del clon relativa al brain, para comparar su HEAD actual con `commit`. */ raiz: string };
+    repo: string; commit?: string; /** Ruta del clon relativa al brain, para comparar su HEAD actual con `commit`. */ raiz: string;
+    /** Versión del índice (`VERSION_INDICE`): uno anterior no ve todo lo que ve este, y se pide reindexar. */
+    version: number };
 }
 
 export const normalizar = (s: string) =>
@@ -696,7 +698,7 @@ export async function indexar(
       ...(esquema.length ? { esquema } : {}),
       ...(infra.length ? { infra } : {}),
       ...(publicados.length ? { paquetes: publicados } : {}),
-      raiz: ubicacion, repo: repoId, ...(commit ? { commit } : {}) },
+      raiz: ubicacion, repo: repoId, ...(commit ? { commit } : {}), version: VERSION_INDICE },
   };
 }
 

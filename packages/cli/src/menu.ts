@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { emitKeypressEvents } from "node:readline";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { buscarRegistro, leerRegistro } from "@flowbrain/core";
+import { buscarRegistro, leerRegistro, VERSION_INDICE, versionDeIndice } from "@flowbrain/core";
 import { AGENTES, agentesConMcp, analizarCon, CONFIGS_MCP, conectarMcp, elegirAgente, type Agente } from "./agentes.js";
 import { ARCHIVO_VISOR } from "./cerebros.js";
 import { comandoBrain, PAQUETE, VERSION } from "./init.js";
@@ -34,6 +34,8 @@ export interface ContextoMenu {
   cerebros: string[];
   /** Cerebros sin índice compilado (`_build/graph.json`) y sin análisis del modelo (`profile.md`). */
   faltaIndice: string[];
+  /** Cerebros indexados por un FlowBrain anterior (no ven efectos externos, …): se reindexan antes de analizar. */
+  indiceViejo?: string[];
   faltaAnalisis: string[];
   visor: string | null;
   /** Si algún agente ya tiene el servidor MCP de FlowBrain, y cuáles. */
@@ -71,7 +73,7 @@ export interface Entorno {
 /** El pedido para el agente que analiza: va al modelo, así que siempre en inglés. */
 export const PROMPT_ANALISIS = [
   "Run the full FlowBrain analysis in this project, in order and without skipping steps.",
-  "1. Study each repo and write the extractors that complete the index: follow the instructions printed by `flowbrain coverage --guide`.",
+  "1. Study each repo and write the extractors that complete the index, including its external effects (calls to SDKs, libraries that execute something and third-party APIs: classify or remove the ones the index could not, add the ones it missed): follow the instructions printed by `flowbrain coverage --guide`.",
   "2. Analyze the real communication between services: follow the ones from `flowbrain evidence --guide`.",
   "3. Deduce and complete the product features: follow the ones from `flowbrain feature --guide`.",
   "4. Deduce the specifications of each feature (use cases and rules, with the file that satisfies them and the test that verifies them): follow the ones from `flowbrain specs --guide`.",
@@ -97,6 +99,22 @@ export function ultimaPublicada(): Promise<string | null> {
   return ultimaCache;
 }
 
+/** Algún repo del cerebro lo indexó un FlowBrain anterior (`version` de `_build/files/<repo>.json`). */
+function indiceAnterior(raiz: string): boolean {
+  const dir = join(raiz, "_build/files");
+  try {
+    return readdirSync(dir).filter((n) => n.endsWith(".json")).some((n) => {
+      try {
+        return versionDeIndice(JSON.parse(readFileSync(join(dir, n), "utf8")) as { version?: unknown }) < VERSION_INDICE;
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
 export async function contextoMenu(
   cwd: string,
   entorno: { hayComando(nombre: string): boolean; mcpConfig?: string[]; ultima?: () => Promise<string | null> } = { hayComando },
@@ -118,6 +136,7 @@ export async function contextoMenu(
     registro,
     cerebros,
     faltaIndice: lista.filter((c) => !existsSync(join(c.raiz, "_build/graph.json"))).map((c) => c.nombre),
+    indiceViejo: lista.filter((c) => existsSync(join(c.raiz, "_build/graph.json")) && indiceAnterior(c.raiz)).map((c) => c.nombre),
     faltaAnalisis: lista.filter((c) => !existsSync(join(c.raiz, "profile.md"))).map((c) => c.nombre),
     visor,
     mcp: mcpEn.length > 0,
@@ -195,6 +214,7 @@ export function siguiente(c: ContextoMenu): { clave: Clave; motivo: string } | n
   const nombres = (xs: string[]) => (xs.length === c.cerebros.length && xs.length > 1 ? L("all the brains", "todos los cerebros") : xs.join(", "));
   if (!c.registro || !c.cerebros.length) return { clave: "configurar", motivo: L("the project is not set up", "el proyecto no está configurado") };
   if (c.faltaIndice.length) return { clave: "reindexar", motivo: L(`${nombres(c.faltaIndice)} not indexed yet`, `falta indexar ${nombres(c.faltaIndice)}`) };
+  if (c.indiceViejo?.length) return { clave: "reindexar", motivo: L(`${nombres(c.indiceViejo)} indexed by an older FlowBrain (it does not see external effects)`, `${nombres(c.indiceViejo)} lo indexó un FlowBrain anterior (no ve los efectos externos)`) };
   if (c.faltaAnalisis.length) return { clave: "analizar", motivo: L(`full analysis missing in ${nombres(c.faltaAnalisis)}`, `falta el análisis completo en ${nombres(c.faltaAnalisis)}`) };
   if (!c.mcp) return { clave: "mcp", motivo: L("no agent queries FlowBrain yet", "ningún agente consulta FlowBrain todavía") };
   return null;
@@ -272,7 +292,7 @@ export async function accion(o: Opcion, c: ContextoMenu, e: Entorno): Promise<bo
         await asistente(c, e);
         break;
       }
-      if (c.faltaIndice.length) {
+      if (c.faltaIndice.length || c.indiceViejo?.length) {
         e.escribir(L("First indexing what is missing…\n", "Primero indexo lo que falta…\n"));
         mostrar(await e.flowbrain(["brains", "apply"], c.proyecto));
       }

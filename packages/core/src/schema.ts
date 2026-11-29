@@ -328,6 +328,8 @@ export const ArchivosSchema = z
     repo: z.string(),
     /** Commit de HEAD del clon indexado, si se pudo leer. */
     commit: z.string().optional(),
+    /** Versión del índice (`VERSION_INDICE`); sin ella, 1. */
+    version: z.number().int().positive().optional(),
     /** Ruta del clon relativa al brain (para avisar si su HEAD avanzó desde que se indexó). */
     raiz: z.string().optional(),
     archivos: z.array(

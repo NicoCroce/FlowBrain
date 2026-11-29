@@ -1,9 +1,9 @@
-import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { avisosIndice } from "@flowbrain/core";
+import { avisosIndice, cargarContexto } from "@flowbrain/core";
 import { cargadorConCache } from "@flowbrain/mcp";
 import { sync, textoEstado } from "../src/estado.js";
 import { fijarIdioma } from "../src/idioma.js";
@@ -56,6 +56,20 @@ describe("flowbrain sync, estado y doctor", () => {
     } finally {
       fijarIdioma("en");
     }
+  });
+
+  it("un índice de un FlowBrain anterior (sin versión) se marca, el MCP avisa y sync lo reindexa aunque el clon no avanzó", async () => {
+    const archivo = join(raiz, "_build/files/repo-tienda.json");
+    const j = JSON.parse(await readFile(archivo, "utf8")) as Record<string, unknown>;
+    delete j["version"];
+    await writeFile(archivo, JSON.stringify(j, null, 2) + "\n");
+    const e = await brain("status");
+    expect(e.codigo).toBe(1);
+    expect(e.stdout).toContain("repo-tienda: indexed by an older FlowBrain (without external effects): run flowbrain sync");
+    expect(avisosIndice((await cargarContexto(raiz)).codigo!).join("\n")).toContain("index made by an older FlowBrain: repo-tienda does not show external effects");
+    expect((await brain("sync")).stdout).toContain("repo-tienda: reindexed");
+    expect((await brain("status")).codigo).toBe(0);
+    expect(avisosIndice((await cargarContexto(raiz)).codigo!)).toEqual([]);
   });
 
   it("cuando el clon avanza: estado sale con 1 y sync reindexa y recompila", async () => {

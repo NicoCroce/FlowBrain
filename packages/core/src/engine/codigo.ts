@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { cmp } from "../canonical.js";
 import { commitDe } from "../git.js";
+import { VERSION_INDICE, versionDeIndice } from "../externos.js";
 import {
   aristasDeExtracciones,
   crearRecorredor,
@@ -35,6 +36,8 @@ export interface IndiceCodigo {
   recorredor: Recorredor;
   /** repo → commit de HEAD al indexar. */
   commits: Record<string, string>;
+  /** Repos indexados por un FlowBrain anterior (\`version\` menor que \`VERSION_INDICE\`): no ven todo lo que ve el actual. */
+  indiceAnterior?: string[];
   /** repo → ruta del clon relativa al brain (de `_build/files`). */
   raices: Record<string, string>;
   /** repo → HEAD actual del clon, leído al consultar (`actualizarHeads`); ausente si no se pudo leer. */
@@ -104,12 +107,14 @@ const partes = (k: string) => {
 export function crearIndiceCodigo(graph: Graph, fichas: Ficha[], archivos: string[], extracciones: string[]): IndiceCodigo {
   const estructura = new Map<string, EstructuraArchivo>();
   const commits: Record<string, string> = {};
+  const indiceAnterior: string[] = [];
   const raices: Record<string, string> = {};
   const sinReferencias = new Set<string>();
   for (const c of archivos) {
     try {
-      const j = JSON.parse(c) as { repo: string; commit?: string; raiz?: string; archivos: Array<{ ruta: string } & Partial<EstructuraArchivo>> };
+      const j = JSON.parse(c) as { repo: string; commit?: string; raiz?: string; version?: number; archivos: Array<{ ruta: string } & Partial<EstructuraArchivo>> };
       if (j.commit) commits[j.repo] = j.commit;
+      if (versionDeIndice(j) < VERSION_INDICE) indiceAnterior.push(j.repo);
       if (j.raiz) raices[j.repo] = j.raiz;
       for (const a of j.archivos ?? []) estructura.set(`${j.repo}:${a.ruta}`, { simbolos: a.simbolos ?? [], importa: a.importa ?? [], invoca: a.invoca ?? [], sinResolver: a.sinResolver, ...(a.referencias ? { referencias: a.referencias } : {}), ...(a.casos ? { casos: a.casos } : {}) });
       if (!(j.archivos ?? []).some((a) => a.referencias)) sinReferencias.add(j.repo);
@@ -201,7 +206,7 @@ export function crearIndiceCodigo(graph: Graph, fichas: Ficha[], archivos: strin
   for (const a of aristas) if (a.verbo === "llama_a" && a.endpoint && !unidas.has(a.evidencia)) unidas.set(a.evidencia, { desde: a.desde, endpoint: a.endpoint, evidencia: a.evidencia });
   const llamadasUnidas = [...unidas.values()].sort((a, b) => cmp(a.evidencia, b.evidencia));
   llamadasPendientes.sort((a, b) => cmp(a.evidencia, b.evidencia) || cmp(a.referencia, b.referencia));
-  return { fichas: new Map(fichas.map((f) => [f.id, f])), dependencias: dependenciasDelGrafo(graph, fichas), estructura, recorredor, commits, raices, actuales: {}, llamadores, usan, sinReferencias, porNombre, atiende, accesos, llamanEndpoint, tocanTabla, llamadasPendientes, porArchivo, llamadasUnidas, camposDeLlamada, sinCampos };
+  return { ...(indiceAnterior.length ? { indiceAnterior: indiceAnterior.sort(cmp) } : {}), fichas: new Map(fichas.map((f) => [f.id, f])), dependencias: dependenciasDelGrafo(graph, fichas), estructura, recorredor, commits, raices, actuales: {}, llamadores, usan, sinReferencias, porNombre, atiende, accesos, llamanEndpoint, tocanTabla, llamadasPendientes, porArchivo, llamadasUnidas, camposDeLlamada, sinCampos };
 }
 
 /** Lee el HEAD actual de cada clon indexado, para avisar si el índice quedó atrás. Barato: unas lecturas de `.git`. */
@@ -219,7 +224,8 @@ export function avisosIndice(ix: IndiceCodigo): string[] {
   return Object.keys(ix.commits)
     .sort(cmp)
     .filter((r) => ix.actuales[r] && ix.actuales[r] !== ix.commits[r])
-    .map((r) => `outdated index: ${r} was indexed at ${corto(ix.commits[r]!)} and the clone is at ${corto(ix.actuales[r]!)}; lines may not match (run \`flowbrain index\` and \`flowbrain compile\`)`);
+    .map((r) => `outdated index: ${r} was indexed at ${corto(ix.commits[r]!)} and the clone is at ${corto(ix.actuales[r]!)}; lines may not match (run \`flowbrain index\` and \`flowbrain compile\`)`)
+    .concat((ix.indiceAnterior ?? []).map((r) => `index made by an older FlowBrain: ${r} does not show external effects (SDKs, libraries, third-party APIs) and may miss what newer parsers read; run \`flowbrain sync\` (or \`flowbrain brains apply\`) before analyzing`));
 }
 
 // ------------------------------------------------------------------ utilidades

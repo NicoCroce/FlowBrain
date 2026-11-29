@@ -2,7 +2,7 @@ import { compileDirConVisor } from "@flowbrain/viewer";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { avisar, cargarContexto, cmp, commitDe, dentroDe, ES_TEST, type Contexto, type Progreso } from "@flowbrain/core";
+import { avisar, cargarContexto, cmp, commitDe, dentroDe, ES_TEST, VERSION_INDICE, versionDeIndice, type Contexto, type Progreso } from "@flowbrain/core";
 import { escribirIndex, indexar } from "@flowbrain/parsers";
 import { L } from "./idioma.js";
 
@@ -20,7 +20,8 @@ export interface RepoIndexado {
   clon: string | null;
   /** HEAD actual del clon. */
   actual: string | null;
-  estado: "al día" | "desactualizado" | "sin clon" | "sin commit";
+  /** `version anterior`: lo indexó un FlowBrain que no veía todo lo que ve el actual (efectos externos, …): reindexar. */
+  estado: "al día" | "desactualizado" | "sin clon" | "sin commit" | "version anterior";
 }
 
 const existe = (p: string) => stat(p).then((s) => s.isDirectory(), () => false);
@@ -30,7 +31,7 @@ export async function reposIndexados(raiz: string, carpetas: string[] = []): Pro
   const nombres = (await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort(cmp);
   const out: RepoIndexado[] = [];
   for (const n of nombres) {
-    let j: { repo?: string; commit?: string; raiz?: string };
+    let j: { repo?: string; commit?: string; raiz?: string; version?: number };
     try {
       j = JSON.parse(await readFile(join(dir, n), "utf8")) as typeof j;
     } catch {
@@ -42,7 +43,7 @@ export async function reposIndexados(raiz: string, carpetas: string[] = []): Pro
     for (const c of candidatos) if (await existe(c)) { clon = c; break; }
     const actual = clon ? await commitDe(clon) : null;
     const indexado = j.commit ?? null;
-    const estado = !clon ? "sin clon" : !indexado || !actual ? "sin commit" : indexado === actual ? "al día" : "desactualizado";
+    const estado = !clon ? "sin clon" : versionDeIndice(j) < VERSION_INDICE ? "version anterior" : !indexado || !actual ? "sin commit" : indexado === actual ? "al día" : "desactualizado";
     out.push({ repo: j.repo, indexado, clon, actual, estado });
   }
   return out;
@@ -60,7 +61,7 @@ export async function sync(raiz: string, opciones: { carpetas?: string[]; forzar
   const repos = await reposIndexados(raiz, opciones.carpetas);
   const out: ResultadoSync["repos"] = [];
   let cambios = false;
-  const tocan = repos.filter((r) => r.clon !== null && (opciones.forzar === true || r.estado === "desactualizado" || r.estado === "sin commit"));
+  const tocan = repos.filter((r) => r.clon !== null && (opciones.forzar === true || r.estado === "desactualizado" || r.estado === "sin commit" || r.estado === "version anterior"));
   for (const r of repos) {
     // Sin commit no se puede saber si cambió: se reindexa siempre que haya clon.
     const toca = tocan.includes(r);
@@ -126,14 +127,14 @@ export async function estado(raiz: string, carpetas: string[] = [], ctx?: Contex
     hueco(L("drafts not promoted", "borradores sin promover"), drafts, drafts.length),
     hueco(L("nodes with unreviewed notes", "nodos con notas sin revisar"), [...c.notas.keys()].sort(cmp), c.notas.size),
   ].filter((h) => h.cuantos > 0);
-  return { repos, nodos: contar(g.nodes.map((n) => n.tipo)), aristas: contar(g.edges.map((e) => e.verbo)), huecos, desactualizado: repos.some((r) => r.estado === "desactualizado") };
+  return { repos, nodos: contar(g.nodes.map((n) => n.tipo)), aristas: contar(g.edges.map((e) => e.verbo)), huecos, desactualizado: repos.some((r) => r.estado === "desactualizado" || r.estado === "version anterior") };
 }
 
 const corto = (c: string | null) => (c ? c.slice(0, 12) : "—");
 
 /** El estado de un repo en el idioma de la persona (el valor guardado sigue en castellano). */
 export const textoDeEstadoRepo = (e: RepoIndexado["estado"]): string =>
-  e === "al día" ? L("up to date", "al día") : e === "desactualizado" ? L("outdated", "desactualizado") : e === "sin clon" ? L("no clone", "sin clon") : L("no commit", "sin commit");
+  e === "al día" ? L("up to date", "al día") : e === "desactualizado" ? L("outdated", "desactualizado") : e === "sin clon" ? L("no clone", "sin clon") : e === "version anterior" ? L("indexed by an older FlowBrain (without external effects): run flowbrain sync", "indexado por un FlowBrain anterior (sin efectos externos): corré flowbrain sync") : L("no commit", "sin commit");
 
 export function textoEstado(e: Estado): string {
   const total = (m: Record<string, number>) => Object.values(m).reduce((a, b) => a + b, 0);

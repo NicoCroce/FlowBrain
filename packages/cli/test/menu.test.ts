@@ -132,6 +132,8 @@ describe("menú", () => {
     expect(siguiente(base)?.clave).toBe("configurar");
     expect(siguiente({ ...c, faltaIndice: ["web"], faltaAnalisis: ["web", "api"] })?.clave).toBe("reindexar");
     expect(siguiente({ ...c, faltaAnalisis: ["web", "api"] })).toEqual({ clave: "analizar", motivo: "full analysis missing in all the brains" });
+    // Un cerebro que indexó un FlowBrain anterior se reindexa antes del análisis (si no, el análisis no ve los efectos externos).
+    expect(siguiente({ ...c, indiceViejo: ["api"], faltaAnalisis: ["web", "api"] })).toEqual({ clave: "reindexar", motivo: "api indexed by an older FlowBrain (it does not see external effects)" });
     expect(siguiente(c)?.clave).toBe("mcp");
     expect(siguiente({ ...c, mcp: true })).toBeNull();
     const conAnalisis = { ...c, faltaAnalisis: ["api"] };

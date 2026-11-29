@@ -366,5 +366,6 @@
     }
   ],
   "raiz": "../repos/tienda",
-  "repo": "repo-tienda"
+  "repo": "repo-tienda",
+  "version": 2
 }
