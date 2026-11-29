@@ -180,6 +180,13 @@ $ARGUMENTS
      error. Unless it does something outside: check that its trace shows the external effects its code has (a mail, a
      file, a payment, a message, a third-party API); if one is missing or unclassified, complete it with an extractor
      (\`efectos\`, see \`/flowbrain-study\`).
+   - **Error path (\`si_falla\`), in any language.** A call made only when something fails (inside a
+     \`catch\`/\`except\`/\`rescue\`, a \`.catch(cb)\`, an \`onError\`, a Go \`if err != nil { … }\`) is not a flow
+     step: \`recorrido\` and \`trazabilidad\` show it apart (\`siFalla\`), and a piece called mostly like that
+     carries \`rol: "manejo_errores"\` (an error adapter, an error logger). Check that an endpoint's trace does not
+     show error adapters or error loggers as steps; if it does, the index did not see that the call is on the error
+     path (a \`Result\`/\`Either\` branch, a framework's error hook): mark it with an extractor (\`si_falla\`, see
+     \`/flowbrain-study\`). And the other way: a real step marked as \`siFalla\` is unmarked with \`quitar\`.
    When done, \`flowbrain brains viewer\`.
 
 8. **Audit what the parser did not see.** The console only knows the calls it detected: if a module calls the back
@@ -406,6 +413,8 @@ $ARGUMENTS
      "accesos":      [{ "archivo": "src/orders/repo.go", "linea": 33, "tabla": "orders", "verbo": "escribe", "columnas": ["status", "total"] }],
      "efectos":      [{ "archivo": "src/notify/mailer.go", "linea": 41, "categoria": "mail", "servicio": "SMTP", "dependencia": "net/smtp",
                         "llamada": "smtp.SendMail", "env": ["SMTP_HOST", "SMTP_USER"] }],
+     "invocaciones": [{ "desde": { "archivo": "lib/orders.ex", "simbolo": "Orders.create" },
+                        "hacia": { "archivo": "lib/errors.ex", "simbolo": "Errors.to_http" }, "linea": 31, "si_falla": true }],
      "esquema":      [{ "tabla": "orders", "archivo": "src/orders/model.go", "linea": 5,
                         "columnas": [{ "nombre": "id", "tipo": "int", "pk": true }, { "nombre": "note", "tipo": "text", "nulo": true }] }]
    }
@@ -493,6 +502,15 @@ $ARGUMENTS
      \`quitar\` with \`"tipo": "efecto"\` removes what is not an effect (a pure utility, logging, validation). Write
      them for what it cannot see: an SDK behind a wrapper of the project, a client fetched from a container by name,
      another language.
+   - **Error path** (\`si_falla\` on an invocation): a call that only happens when something fails is not a flow
+     step, it is what the caller does if it fails (an error adapter, an error log, a rollback, a failure notice).
+     FlowBrain marks it by itself in TS/JS and PHP (an ancestor \`catch\`, \`.catch(cb)\`, \`.then(ok, err)\`,
+     \`onError\`) and by text in Python (\`except\`), Ruby (\`rescue\`), Go (\`if err != nil { … }\`) and
+     Java/Kotlin/C#/Scala/Swift/Dart (\`catch\`), also on your invocations that say nothing. Use
+     \`"si_falla": true\` for what it cannot see (a \`Result\`/\`Either\` error branch, \`rescue_from\`, an error
+     middleware registered by convention, a language without a reader) and \`"si_falla": false\` or \`quitar\` with
+     \`"tipo": "si_falla"\` (\`archivo\` of the caller, optional \`desde\`, \`hacia\`, \`linea\`) for a real step it
+     marked wrong. A piece called mostly on the error path gets \`rol: "manejo_errores"\` on its own.
    - The **schema** of a table cites the line where it is defined (the migration, the model, the generated type), with
      the table's physical name and all its current columns. It replaces whatever a parser read for that table: use it
      for an ORM or a convention FlowBrain does not know, or to correct a misread schema.
@@ -501,7 +519,8 @@ $ARGUMENTS
      \`envuelta\` (a layout taken for the page). To delete what the parser made up, \`quitar\`:
      \`[{ "tipo": "llamada", "archivo": "src/api.ts", "linea": 30 }, { "tipo": "pantalla", "ruta": "/{path}/config" }]\`
      (also \`navegacion\`, \`endpoint\` with \`metodo\` and \`ruta\`, \`acceso\` with \`tabla\`, \`evento\` with
-     \`nombre\` and \`invocacion\` with \`desde\`, \`hacia\` and \`linea\`). Only what a parser read can be corrected, never what another extractor added; a \`quitar\` that matches
+     \`nombre\`, \`invocacion\` with \`desde\`, \`hacia\` and \`linea\`, and \`si_falla\`, which only unmarks the error
+     path of an invocation). Only what a parser read can be corrected, never what another extractor added; a \`quitar\` that matches
      nothing is rejected. The same applies to \`http\` in \`calls.yaml\`.
    - FlowBrain verifies every piece of data: the file exists, the line exists, the symbols exist. Whatever does not pass
      is discarded.
@@ -529,6 +548,10 @@ $ARGUMENTS
    whose code sends a mail, uploads a file, charges or calls another company's API is a missing effect. Check every
    detected one by opening the line: logging, a pure utility or a call to another service of the system (that one is an
    endpoint) is not an effect.
+   **Audit the error path too.** In \`flowbrain flow\` of two endpoints, error adapters, error loggers or rollbacks
+   must be under \`siFalla\`, never as steps (\`n\`); and every \`siFalla\` must really be inside an error branch.
+   \`flowbrain coverage\` (\`caminoDeError\`) counts them, lists the pieces with \`rol: "manejo_errores"\` and the
+   files whose language FlowBrain cannot read for this (\`sinLector\`, \`flowbrain fidelity --signal errores\`).
    Then leave **checks** in \`.flowbrain/<brain>/checks.yaml\`: facts you verified by hand that must keep showing up
    on every indexing. \`coverage\` warns when one stops holding.
 

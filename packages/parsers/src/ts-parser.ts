@@ -54,6 +54,9 @@ const OPS_PRISMA_ESCRITURA = new Set(["create", "createMany", "update", "updateM
  * Ignora los CTE (`WITH x AS`) y el `FROM` de funciones (`EXTRACT(YEAR FROM fecha)`, `TRIM(x FROM y)`).
  */
 /** Nombres de CTE (`WITH x AS (…), y AS (…)`) en minúsculas. */
+/** Propiedades y atributos que reciben el manejador de un error (`onError`, `onFailure`, `onRejected`, `errorHandler`). */
+const MANEJADOR_DE_ERROR = /^["']?(on(Error|Failure|Fail|Reject(ed)?|Exception)|(error|exception|failure)Handler|handle(Error|Exception|Failure))["']?$/;
+
 export function ctesDeSql(sql: string): Set<string> {
   return new Set([...sql.matchAll(/(?:\bwith(?:\s+recursive)?|,)\s+(\w+)\s+as\s*\(/gi)].map((m) => m[1]!.toLowerCase()));
 }
@@ -1024,6 +1027,23 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
     ts.isMethodDeclaration(d) ||
     (ts.isPropertyAssignment(d) && !!funcionLiteral(d.initializer)) ||
     (ts.isVariableDeclaration(d) && !!funcionLiteral(d.initializer));
+  /**
+   * La llamada `n` solo ocurre en el camino de error del cuerpo `tope` (`si_falla`): dentro del bloque de un `catch`,
+   * de la función que se le pasa a `.catch(…)` (o como segundo argumento de `.then(ok, error)`), o de un manejador de
+   * errores por nombre (`onError: (e) => …`, `onError={…}`, `onFailure() {…}`). El `try` y el `finally` son del flujo.
+   */
+  const enCaminoDeError = (n: ts.Node, tope: ts.Node): boolean => {
+    for (let h: ts.Node = n, p = n.parent; p && h !== tope; h = p, p = p.parent) {
+      if (ts.isCatchClause(p) && h === p.block) return true;
+      if (ts.isCallExpression(p) && h !== p.expression && ts.isPropertyAccessExpression(p.expression)) {
+        const i = p.arguments.indexOf(h as ts.Expression), m = p.expression.name.text;
+        if ((m === "catch" && i === 0) || (m === "then" && i === 1)) return true;
+      }
+      const nombre = (ts.isPropertyAssignment(p) && h === p.initializer) || (ts.isMethodDeclaration(p) && h === p.body) ? p.name.getText() : ts.isJsxAttribute(p) ? p.name.getText() : null;
+      if (nombre && MANEJADOR_DE_ERROR.test(nombre)) return true;
+    }
+    return false;
+  };
   const invocacionesDe = (
     cuerpo: ts.Node,
     desde: string,
@@ -1033,12 +1053,13 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
   ) => {
     const fnPropia = fnDeCuerpo(cuerpo);
     const agregar = (d: ts.Declaration, n: ts.Node, extra?: { despacho?: Despacho; liga?: Liga[] | null; solo?: Set<string> }) => {
+      const sf = enCaminoDeError(n, cuerpo);
       for (const t of destinos(d)) {
         if (t.archivo === archivo && t.simbolo === desde) continue;
         if (extra?.solo && !extra.solo.has(`${t.archivo}#${t.simbolo}`)) continue;
         // Cada llamada con su línea: `quien_llama` las cita todas; el recorrido sigue un paso por destino.
         const l = linea(n), k = `${desde}\u0000${t.archivo}\u0000${t.simbolo}\u0000${l}`;
-        if (!out.has(k)) out.set(k, { desde, archivo: t.archivo, simbolo: t.simbolo, linea: l, ...(extra?.despacho ? { despacho: extra.despacho } : {}), ...(extra?.liga ? { liga: extra.liga } : {}) });
+        if (!out.has(k)) out.set(k, { desde, archivo: t.archivo, simbolo: t.simbolo, linea: l, ...(extra?.despacho ? { despacho: extra.despacho } : {}), ...(extra?.liga ? { liga: extra.liga } : {}), ...(sf ? { siFalla: true } : {}) });
       }
     };
     /**
@@ -1087,7 +1108,7 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
     const agregarDestino = (t: { archivo: string; simbolo: string }, n: ts.Node) => {
       if (t.archivo === archivo && t.simbolo === desde) return;
       const l = linea(n), k = `${desde}\u0000${t.archivo}\u0000${t.simbolo}\u0000${l}`;
-      if (!out.has(k)) out.set(k, { desde, archivo: t.archivo, simbolo: t.simbolo, linea: l });
+      if (!out.has(k)) out.set(k, { desde, archivo: t.archivo, simbolo: t.simbolo, linea: l, ...(enCaminoDeError(n, cuerpo) ? { siFalla: true } : {}) });
     };
     const ver = (n: ts.Node): void => {
       // Una función tomada del objeto que devuelve un hook o que publica un contexto (`const { guardar } = useX()`,

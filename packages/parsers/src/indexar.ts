@@ -15,6 +15,7 @@ import { paqueteDe } from "./tipos.js";
 import { libreriasPorAlias } from "./alias.js";
 import { casosDeTest, ES_CODIGO_DE_TEST } from "./casos-de-test.js";
 import { categoriaDeVariable, efectosDelRepo, esHostExterno, variablesDeEntorno } from "./efectos.js";
+import { marcarSiFallaPorTexto } from "./si-falla.js";
 import type { CategoriaEfecto, EfectoCrudo } from "./tipos.js";
 
 /** Parsers en orden de prioridad: los posteriores pisan formas y, si son autoritativos, endpoints. */
@@ -360,6 +361,8 @@ export async function indexar(
   // Extractores escritos para este repo (`extractors/<repo>/`): completan lo que los parsers no entienden.
   avisar(progreso, { etapa: "extractores", repo: repoId });
   const extractores = await correrExtractores(raizBrain, repoId, repo, x);
+  // Camino de error (`si_falla`) en los lenguajes sin parser con árbol, sobre lo que trajeron los extractores.
+  marcarSiFallaPorTexto(repo, x);
   // Las llamadas iguales a accesos ya reconocidos que el parser o el extractor no vieron (dec. 245).
   completarAccesosAprendidos(repo, x, x.accesosQuitados, esArchivoDeTest);
   agregarCasosDeTest(repo, x);

@@ -101,7 +101,7 @@ export const INSTRUCCIONES = [
   "- I don't know the id of something, or I'm looking for a class, method or word: buscar_nodo.",
   "- What a product feature does: funcionalidad.",
   "- A front-end screen end to end: pantalla.",
-  "- What an endpoint or a method executes, step by step: recorrido.",
+  "- What an endpoint or a method executes, step by step: recorrido. What a step does only when something fails (an error adapter, an error log, a rollback) is not a step: it comes apart, in `siFalla`.",
   "- What an endpoint receives and returns: contrato_de.",
   "- What breaks if I change a table, endpoint, service or feature: impacto. If it's a method or a class: quien_llama.",
   "- How risky a concrete change is (a diff or some files): riesgo.",
@@ -240,7 +240,7 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
     "trazabilidad",
     {
       description:
-        "Full end-to-end traceability of any node (feature, screen, component, file, endpoint, service, table, queue): the chain that passes through it in both directions, following only flow relations. Upwards, who reaches it (feature → screen → hook → method); downwards, where it goes (endpoint → method that serves it → methods it calls → table, queue or external). No lateral neighbors. A method shared by several flows (a generic executor, an adapter) only continues along the flows that pass through the path being followed, not those of other endpoints. Every step with repo:path#Ln; an access to a table (`lee_de`/`escribe_en`) carries `columnas` with the columns it reads or writes, when they were detected (none means not detected, not none touched); Pieces many others in the chain call are marked `transversal`: `shared_executor` (a generic executor, mediator or bus that reaches data; `atajos` joins each caller to what that executor ran for it, so read the main path through them) or `utility` (an error adapter, formatter or logger that reaches no data: skip it when explaining the flow). Methods carry `nivel`, their call depth. `huecos` lists known gaps (endpoint without a serving method, truncated walk, unresolved call) and `truncado` what was left out by the cap.",
+        "Full end-to-end traceability of any node (feature, screen, component, file, endpoint, service, table, queue): the chain that passes through it in both directions, following only flow relations. Upwards, who reaches it (feature → screen → hook → method); downwards, where it goes (endpoint → method that serves it → methods it calls → table, queue or external). No lateral neighbors. A method shared by several flows (a generic executor, an adapter) only continues along the flows that pass through the path being followed, not those of other endpoints. Every step with repo:path#Ln; an access to a table (`lee_de`/`escribe_en`) carries `columnas` with the columns it reads or writes, when they were detected (none means not detected, not none touched); Pieces many others in the chain call are marked `transversal`: `shared_executor` (a generic executor, mediator or bus that reaches data; `atajos` joins each caller to what that executor ran for it, so read the main path through them) or `utility` (a formatter or logger that reaches no data, not classified otherwise: skip it when explaining the flow). Calls made only when something fails (inside a catch/except/rescue, a `.catch(cb)`, an `if err != nil`) are not part of the chain: `siFalla` lists them apart (`en`: the piece of the chain, `llama`: what it calls if it fails, `ev`: the line), and `usadoSiFalla`, when the node is an error handler, who calls it on failure. A piece called mostly that way carries `rol: \"manejo_errores\"`. Methods carry `nivel`, their call depth. `huecos` lists known gaps (endpoint without a serving method, truncated walk, unresolved call) and `truncado` what was left out by the cap.",
       inputSchema: {
         nodo: z.string().min(1).describe("node id, name or alias"),
         tope: z.number().int().min(1).max(2000).optional().describe("max nodes in the chain (default 150); the closest ones are kept"),
@@ -264,7 +264,7 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
     "recorrido",
     {
       description:
-        "What the code executes from an endpoint, a method, a front-end hook/function or a screen (`pantalla /path`): steps in call order (front → endpoint → controller → service → repository) with repo:path#Ln and what each step touches (lee_de/escribe_en table, llama_a endpoint, llama_a ext-…: an external effect —SDK, library or third-party API: mail, storage, payments, messaging, cache, AI— with \`llamada\` and \`linea\` of the call). `via` marks hops over HTTP, events or queues; `repite`, a method already walked; `aviso`, a known gap. A generic executor (a call through an interface parameter with several implementations: use-case executor, handler, bus, strategy) goes only to the implementation each caller passes; `aviso: unresolved dynamic dispatch` lists the candidates when it cannot tell (open the caller, do not assume all of them).",
+        "What the code executes from an endpoint, a method, a front-end hook/function or a screen (`pantalla /path`): steps in call order (front → endpoint → controller → service → repository) with repo:path#Ln and what each step touches (lee_de/escribe_en table, llama_a endpoint, llama_a ext-…: an external effect —SDK, library or third-party API: mail, storage, payments, messaging, cache, AI— with \`llamada\` and \`linea\` of the call). `via` marks hops over HTTP, events or queues; `repite`, a method already walked; `aviso`, a known gap. A generic executor (a call through an interface parameter with several implementations: use-case executor, handler, bus, strategy) goes only to the implementation each caller passes; `aviso: unresolved dynamic dispatch` lists the candidates when it cannot tell (open the caller, do not assume all of them). What a step calls only when something fails (inside a catch/except/rescue, a `.catch(cb)`, an `if err != nil`) is not a step: it comes under that step's `siFalla` (`llama`, `ev`), and a piece used mostly that way carries `rol: \"manejo_errores\"` (an error adapter or logger).",
       inputSchema: { desde: z.string().min(1).describe("endpoint (\"METHOD /path\", /path or id) or symbol (Class.method, function, path#Class.method) or screen (\"pantalla /login\")"), ...presupuesto, ...deCerebro },
     },
     async (a) => correr("recorrido", a, (ctx, args) => recorrido(ctx, args)),
@@ -284,7 +284,7 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
     "quien_llama",
     {
       description:
-        "Who calls a method, function or class, upwards level by level, with the line of each call (also through events and queues, with `via`); which endpoints and features are reached and who calls those endpoints over HTTP from other repos (`porHttp`). `avisos` lists unresolved calls with the same name. Use it before changing a signature or a behavior.",
+        "Who calls a method, function or class, upwards level by level, with the line of each call (also through events and queues, with `via`; `siFalla` when the call happens only on the caller's error path, e.g. who uses an error adapter); which endpoints and features are reached and who calls those endpoints over HTTP from other repos (`porHttp`). `avisos` lists unresolved calls with the same name. Use it before changing a signature or a behavior.",
       inputSchema: {
         simbolo: z.string().min(1).describe("Class.method, function, Class or path#Symbol"),
         profundidad: z.number().int().min(1).max(6).optional().describe("levels upwards (default 3)"),
@@ -299,7 +299,7 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
     "impacto",
     {
       description:
-        "If a piece changes (table, endpoint, service, external —a provider such as ext-smtp-nodemailer: what breaks if it changes—, feature or code symbol), what is affected: features and technical pieces by level with the reason; for a table, also which methods read or write it.",
+        "If a piece changes (table, endpoint, service, external —a provider such as ext-smtp-nodemailer: what breaks if it changes—, feature or code symbol), what is affected: features and technical pieces by level with the reason; for a table, also which methods read or write it. For an error handler (an adapter called only on failure), it reaches who uses it, with `siFalla` on those calls.",
       inputSchema: { pieza: z.string().min(1).describe("node id, name, \"METHOD /path\" or symbol"), ...presupuesto, ...deCerebro },
     },
     async (a) => correr("impacto", a, (ctx, args) => impactoDe(ctx, args)),

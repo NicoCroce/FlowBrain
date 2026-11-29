@@ -1,5 +1,6 @@
 import { parse } from "yaml";
-import { despachosSinResolver } from "../funcionalidades.js";
+import { cmp } from "../canonical.js";
+import { despachosSinResolver, LEE_CAMINO_DE_ERROR, rolesDeManejoDeErrores } from "../funcionalidades.js";
 import { llamadasDePantalla, llamadasPorResolver, type PorResolverParams } from "./codigo.js";
 import type { Contexto } from "./contexto.js";
 import { ConsultaError, normalizar, rutaCoincide } from "./herramientas.js";
@@ -131,6 +132,16 @@ export function cobertura(ctx: Contexto, p: CoberturaParams = {}) {
     efectos.total += d.efectos ?? 0;
     for (const s of d.sinClasificar ?? []) efectos.sinClasificar.push(`${archivo}#L${s.linea} ${s.dependencia}`);
   }
+  // Camino de error (`si_falla`): cuántas llamadas son solo de error, cuántas piezas son de manejo de errores y en qué
+  // archivos no se puede leer (un lenguaje sin lector: lo dice un extractor).
+  const roles = rolesDeManejoDeErrores(ix.estructura);
+  const error = { llamadas: 0, siFalla: 0, sinLector: [] as string[] };
+  for (const [archivo, e] of ix.estructura) {
+    error.llamadas += e.invoca.length;
+    error.siFalla += e.invoca.filter((i) => i.siFalla).length;
+    if (e.invoca.length && !LEE_CAMINO_DE_ERROR.test(archivo) && !e.invoca.some((i) => i.siFalla)) error.sinLector.push(archivo);
+  }
+  if (error.sinLector.length) avisos.push(`${error.sinLector.length} files in a language whose error path (catch/except/rescue) FlowBrain cannot read: what they call only on failure shows as flow steps; mark it with an extractor (si_falla); see \`flowbrain fidelity --signal errores\``);
   if (efectos.sinClasificar.length) avisos.push(`${efectos.sinClasificar.length} calls to third-party dependencies the index could not classify as an external effect: classify them with an extractor (efectos) or remove them (quitar); see \`flowbrain fidelity --signal efectos\``);
   return {
     herramienta: "cobertura",
@@ -148,6 +159,7 @@ export function cobertura(ctx: Contexto, p: CoberturaParams = {}) {
       ejemplos: despSin.slice(0, 10).map((d) => `${d.archivo}#L${d.linea} ${d.desde}: ${d.llamada} (${d.candidatos} implementations${d.motivo === "variable" ? ", unresolved variable" : ", caller does not say what it passes"})`),
     },
     efectosExternos: { total: efectos.total, clasificados: efectos.total - efectos.sinClasificar.length, pct: pct(efectos.total - efectos.sinClasificar.length, efectos.total), sinClasificar: efectos.sinClasificar.slice(0, 20) },
+    caminoDeError: { llamadas: error.llamadas, siFalla: error.siFalla, manejadores: [...roles].sort(cmp).slice(0, 20), totalManejadores: roles.size, sinLector: error.sinLector.sort(cmp).slice(0, 20) },
     accesosATablas: { total: ix.accesos.total, conColumnas: ix.accesos.conColumnas, pct: pct(ix.accesos.conColumnas, ix.accesos.total) },
     // Tablas con su definición (columnas): las que faltan son un ORM o una convención que hay que enseñarle con un extractor.
     tablas: { total: tablas.length, conColumnas: tablas.length - sinColumnas.length, pct: pct(tablas.length - sinColumnas.length, tablas.length), sinColumnas: sinColumnas.slice(0, 30).map((n) => n.nombre) },

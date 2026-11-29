@@ -43,7 +43,8 @@ export interface IndiceCodigo {
   /** repo → HEAD actual del clon, leído al consultar (`actualizarHeads`); ausente si no se pudo leer. */
   actuales: Record<string, string>;
   /** `repo:ruta#Simbolo` → quién lo llama, con la línea de la llamada. */
-  llamadores: Map<string, Array<{ clave: string; linea: number; via?: string | undefined }>>;
+  /** `siFalla`: lo llama solo en su camino de error (dentro de un `catch`, un `.catch(cb)`, un `if err != nil`). */
+  llamadores: Map<string, Array<{ clave: string; linea: number; via?: string | undefined; siFalla?: true | undefined }>>;
   /** `repo:ruta#Tipo` (tipo, interfaz, enum, clase o constante) → símbolos que lo nombran, con la línea. */
   usan: Map<string, Array<{ clave: string; linea: number }>>;
   /** Repos cuyo índice no trae `referencias` (indexado antes de registrarlas, o un parser que no las sigue). */
@@ -125,7 +126,7 @@ export function crearIndiceCodigo(graph: Graph, fichas: Ficha[], archivos: strin
   const aristas = aristasDeExtracciones(extracciones);
   const sinPagina = tablasSinPagina(extracciones);
   const recorredor = crearRecorredor(graph, estructura, aristas, sinPagina, LIMITES_AGENTE);
-  const llamadores = new Map<string, Array<{ clave: string; linea: number; via?: string | undefined }>>();
+  const llamadores = new Map<string, Array<{ clave: string; linea: number; via?: string | undefined; siFalla?: true | undefined }>>();
   const porNombre = new Map<string, string[]>();
   const usan = new Map<string, Array<{ clave: string; linea: number }>>();
   for (const [archivo, e] of [...estructura.entries()].sort((a, b) => cmp(a[0], b[0]))) {
@@ -133,7 +134,7 @@ export function crearIndiceCodigo(graph: Graph, fichas: Ficha[], archivos: strin
     for (const s of e.simbolos) porNombre.set(s.nombre, [...(porNombre.get(s.nombre) ?? []), clave(archivo, s.nombre)]);
     for (const i of e.invoca) {
       const destino = clave(`${repo}:${i.archivo}`, i.simbolo);
-      llamadores.set(destino, [...(llamadores.get(destino) ?? []), { clave: clave(archivo, i.desde), linea: i.linea, ...(i.via ? { via: i.via } : {}) }]);
+      llamadores.set(destino, [...(llamadores.get(destino) ?? []), { clave: clave(archivo, i.desde), linea: i.linea, ...(i.via ? { via: i.via } : {}), ...(i.siFalla ? { siFalla: true as const } : {}) }]);
     }
     for (const r of e.referencias ?? []) {
       const destino = clave(`${repo}:${r.archivo}`, r.simbolo);
@@ -225,7 +226,7 @@ export function avisosIndice(ix: IndiceCodigo): string[] {
     .sort(cmp)
     .filter((r) => ix.actuales[r] && ix.actuales[r] !== ix.commits[r])
     .map((r) => `outdated index: ${r} was indexed at ${corto(ix.commits[r]!)} and the clone is at ${corto(ix.actuales[r]!)}; lines may not match (run \`flowbrain index\` and \`flowbrain compile\`)`)
-    .concat((ix.indiceAnterior ?? []).map((r) => `index made by an older FlowBrain: ${r} does not show external effects (SDKs, libraries, third-party APIs) and may miss what newer parsers read; run \`flowbrain sync\` (or \`flowbrain brains apply\`) before analyzing`));
+    .concat((ix.indiceAnterior ?? []).map((r) => `index made by an older FlowBrain: ${r} does not show external effects (SDKs, libraries, third-party APIs) nor the error path (calls made only when something fails show as flow steps) and may miss what newer parsers read; run \`flowbrain sync\` (or \`flowbrain brains apply\`) before analyzing`));
 }
 
 // ------------------------------------------------------------------ utilidades
@@ -317,6 +318,9 @@ const paso = (ix: IndiceCodigo, p: Paso) => ({
   ...(p.aviso ? { aviso: p.aviso } : {}),
   ...(p.via ? { via: p.via.startsWith("HTTP ") ? `over HTTP: ${p.via.slice(5)}` : `deferred, through event or queue ${p.via}` } : {}),
   ...(p.repite ? { repite: p.repite === "ciclo" ? "recursive call: not expanded" : "already walked: toca summarizes what it touched (itself and what it calls)" } : {}),
+  ...(p.rol ? { rol: p.rol } : {}),
+  // Lo que hace este método solo si algo falla: no son pasos del flujo (no tienen `n`).
+  ...(p.siFalla?.length ? { siFalla: p.siFalla.map((f) => ({ llama: f.simbolo, ev: f.evidencia, ...(f.rol ? { rol: f.rol } : {}) })) } : {}),
 });
 
 /** Llamadas sin resolver dentro de los pasos de un recorrido: ahí el recorrido puede seguir y no lo sabemos. */
@@ -786,13 +790,13 @@ export function quienLlama(ctx: Contexto, p: QuienLlamaParams) {
     throw new ConsultaError("nodo_inexistente", `no such symbol: ${p.simbolo}${s.length ? ` (${s.join(", ")}?)` : ""}`);
   }
   const vistos = new Set(inicio);
-  const llamadas: Array<{ nivel: number; quien: string; llama_a: string; via?: string }> = [];
+  const llamadas: Array<{ nivel: number; quien: string; llama_a: string; via?: string; siFalla?: true }> = [];
   let frente = inicio;
   for (let nivel = 1; nivel <= prof && frente.length; nivel++) {
     const siguiente: string[] = [];
     for (const k of frente) {
       for (const l of [...(ix.llamadores.get(k) ?? [])].sort((a, b) => cmp(a.clave, b.clave))) {
-        llamadas.push({ nivel, quien: cita(ix, l.clave, l.linea), llama_a: partes(k).simbolo, ...(l.via ? { via: `event or queue ${l.via}` } : {}) });
+        llamadas.push({ nivel, quien: cita(ix, l.clave, l.linea), llama_a: partes(k).simbolo, ...(l.via ? { via: `event or queue ${l.via}` } : {}), ...(l.siFalla ? { siFalla: true as const } : {}) });
         if (!vistos.has(l.clave)) {
           vistos.add(l.clave);
           siguiente.push(l.clave);

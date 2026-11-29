@@ -35,6 +35,13 @@ export interface Invocacion {
   despacho?: Despacho;
   /** En la llamada a un ejecutor genérico: qué se pasa en cada parámetro por el que despacha. */
   liga?: Liga[];
+  /**
+   * La llamada solo ocurre en el camino de error: dentro de un `catch`/`except`/`rescue`, de un `.catch(cb)` de
+   * promesa, de un `onError`, o (Go) de un `if err != nil { … }`. No es un paso del flujo: es lo que hace el que llama
+   * si algo falla (`si_falla`). Lo leen el parser de cada lenguaje (TS/JS y PHP por su árbol, el resto por texto) y un
+   * extractor lo corrige. `false` solo mientras se indexa (un extractor dijo que no): el índice guarda solo `true`.
+   */
+  siFalla?: boolean;
 }
 
 /** Ver `Invocacion.despacho`. */

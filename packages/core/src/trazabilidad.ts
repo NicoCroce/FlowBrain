@@ -40,6 +40,9 @@ export const RED_FLUJO_JS = String.raw`function redDeFlujo(d) {
   var tipo = {}, cer = {}, nombre = {}, archivoDe = {};
   d.nodos.forEach(function (n) { tipo[n.id] = n.tipo; cer[n.id] = n.c === undefined ? null : n.c; nombre[n.id] = n.nombre || n.id; if (n.archivo) archivoDe[n.id] = n.archivo; });
   var sale = {}, entra = {}, metodo = {}, porArchivo = {}, huecos = {}, claves = {};
+  // Camino de error (si_falla): lo que cada paso llama solo si algo falla no es una arista del flujo. Se guarda aparte,
+  // por paso (siFalla), y al revés, por manejador (fallaDe) y por el archivo del manejador (fallaPorArchivo).
+  var siFalla = {}, fallaDe = {}, fallaPorArchivo = {};
   // Cada arista de un recorrido recuerda a sus dueños (los endpoints o pantallas cuyo recorrido la usa): un método
   // compartido (un ejecutor genérico, un adaptador) junta las aristas de todos, y bajando desde un origen solo se
   // siguen las de los recorridos que pasan por ese camino. Las del grafo (sin dueño) valen para cualquiera.
@@ -95,6 +98,15 @@ export const RED_FLUJO_JS = String.raw`function redDeFlujo(d) {
       arista(padre, mid, padre === duenio ? (front ? "dibuja" : "atiende") : "llama_a", p.evidencia, p.via, duenio);
       pila[p.nivel] = mid;
       if (p.aviso) hueco(mid, p.aviso, p.evidencia);
+      if (p.rol) metodo[mid].rol = p.rol;
+      (p.siFalla || []).forEach(function (f) {
+        var hid = "m:" + p0 + f.archivo + "#" + f.simbolo, l = siFalla[mid] = siFalla[mid] || [];
+        if (!l.some(function (x) { return x.id === hid; })) l.push({ id: hid, nombre: f.simbolo, ev: f.evidencia, rol: f.rol || null });
+        var u = fallaDe[hid] = fallaDe[hid] || { nombre: f.simbolo, archivo: p0 + f.archivo, rol: f.rol || null, desde: [] };
+        if (!u.desde.some(function (x) { return x.id === mid; })) u.desde.push({ id: mid, nombre: p.simbolo, ev: f.evidencia });
+        var pa = fallaPorArchivo[p0 + f.archivo] = fallaPorArchivo[p0 + f.archivo] || [];
+        if (pa.indexOf(hid) < 0) pa.push(hid);
+      });
       // Un paso repetido resume lo que tocó la primera vez (él y lo que llama): eso ya está en sus aristas, que pasan a
       // ser también de este dueño (las del recorrido que lo expandió primero).
       if (p.repite) { heredar(mid, duenio); return; }
@@ -156,11 +168,17 @@ export const RED_FLUJO_JS = String.raw`function redDeFlujo(d) {
     (porArchivo[a] || []).forEach(function (m) { var lm = linea(metodo[m].ev); if (lm <= l && (!mejor || lm > linea(metodo[mejor].ev))) mejor = m; });
     if (mejor) hueco(mejor, "sin_resolver:" + x.texto, x.ev);
   });
-  return { tipo: tipo, cer: cer, nombre: nombre, sale: sale, entra: entra, metodo: metodo, porArchivo: porArchivo, huecos: huecos };
+  return { tipo: tipo, cer: cer, nombre: nombre, sale: sale, entra: entra, metodo: metodo, porArchivo: porArchivo, huecos: huecos, siFalla: siFalla, fallaDe: fallaDe, fallaPorArchivo: fallaPorArchivo };
 }`;
 
 export const TRAZABILIDAD_JS = String.raw`function trazabilidad(red, origen, tope) {
   tope = tope || 300;
+  // Un manejador de errores que solo se llama si algo falla no es un paso de ningún recorrido: su cadena es quiénes
+  // lo llaman (usadoSiFalla), sin flujo.
+  if (!red.tipo[origen] && red.fallaDe && red.fallaDe[origen]) {
+    var fo = red.fallaDe[origen];
+    return { origen: origen, nodos: [{ id: origen, tipo: "metodo", nombre: fo.nombre, c: null, capa: 5, lado: "origen", dist: 0, archivo: fo.archivo, rol: fo.rol }], aristas: [], huecos: [], siFalla: [], usadoSiFalla: fo.desde.map(function (u) { return { manejador: origen, nombre: fo.nombre, desde: u.id, nombreDesde: u.nombre, ev: u.ev }; }), truncado: null };
+  }
   if (!red.tipo[origen]) return null;
   var CAPA = { feat: 0, pantalla: 1, componente: 2, archivo: 3, test: 3, endpoint: 4, svc: 5, queue: 6, tabla: 7, db: 7, ext: 8, lib: 8 };
   var capa = function (id) { var t = red.tipo[id]; if (t === "metodo") return red.metodo[id].front ? 2 : 5; return CAPA[t] === undefined ? 9 : CAPA[t]; };
@@ -229,12 +247,24 @@ export const TRAZABILIDAD_JS = String.raw`function trazabilidad(red, origen, top
   aristas.sort(function (a, b) { return a.desde < b.desde ? -1 : a.desde > b.desde ? 1 : a.hasta < b.hasta ? -1 : a.hasta > b.hasta ? 1 : 0; });
   var nodos = quedan.map(function (id) {
     var m = red.metodo[id], n = { id: id, tipo: red.tipo[id], nombre: red.nombre[id], c: red.cer[id], capa: capa(id), lado: lado[id], dist: dist[id] };
-    if (m) { n.ev = m.ev; n.archivo = m.archivo; n.capaCodigo = m.capa; }
+    if (m) { n.ev = m.ev; n.archivo = m.archivo; n.capaCodigo = m.capa; if (m.rol) n.rol = m.rol; }
     return n;
   }).sort(function (a, b) { return a.capa - b.capa || a.dist - b.dist || (a.nombre < b.nombre ? -1 : a.nombre > b.nombre ? 1 : 0); });
   var huecos = [];
   quedan.forEach(function (id) { (red.huecos[id] || []).forEach(function (h) { huecos.push({ en: id, texto: h.texto, ev: h.ev }); }); });
-  return { origen: origen, nodos: nodos, aristas: aristas, huecos: huecos, truncado: nFuera ? { total: todos.length, mostrados: quedan.length, fuera: fuera } : null };
+  // Camino de error, aparte de la cadena: lo que cada pieza de la cadena llama solo si algo falla, y, si el origen es
+  // (o contiene) un manejador de errores, quiénes lo llaman cuando algo les falla.
+  var siFalla = [], usadoSiFalla = [], sf = red.siFalla || {}, fd = red.fallaDe || {};
+  quedan.forEach(function (id) { (sf[id] || []).forEach(function (f) { siFalla.push({ en: id, hasta: f.id, nombre: f.nombre, ev: f.ev, rol: f.rol }); }); });
+  var manejadores = inicio.filter(function (x) { return fd[x]; }).concat((red.fallaPorArchivo || {})[origen] || []);
+  if (fd[origen]) manejadores.push(origen);
+  var yaM = {};
+  manejadores.forEach(function (h) {
+    if (yaM[h]) return;
+    yaM[h] = true;
+    fd[h].desde.forEach(function (u) { usadoSiFalla.push({ manejador: h, nombre: fd[h].nombre, desde: u.id, nombreDesde: u.nombre, ev: u.ev }); });
+  });
+  return { origen: origen, nodos: nodos, aristas: aristas, huecos: huecos, siFalla: siFalla, usadoSiFalla: usadoSiFalla, truncado: nFuera ? { total: todos.length, mostrados: quedan.length, fuera: fuera } : null };
 }`;
 
 /**
@@ -273,6 +303,8 @@ export const VISTA_TRAZA_JS = String.raw`function vistaDeTraza(r, recs, verTodo)
   recs = (recs || []).filter(function (w) { return idx[w.duenio]; });
   if (!verTodo) {
     r.nodos.forEach(function (x) {
+      // Una pieza de manejo de errores que el índice clasificó (rol) y que no llega a datos se oculta aunque la llame uno solo.
+      if (esM(x.id) && x.lado !== "origen" && x.rol === "manejo_errores" && !llegaADatos(x.id, {})) { oculto[x.id] = "u"; return; }
       if (!esM(x.id) || x.lado === "origen" || llamadores(x.id).length < 2 || !sale[x.id].every(function (a) { return esM(a.hasta); })) return;
       var t = llegaADatos(x.id, {}) ? (sale[x.id].length ? "e" : null) : "u";
       if (t) oculto[x.id] = t;
@@ -398,9 +430,15 @@ export interface RedDeFlujo {
   tipo: Record<string, string>;
   cer: Record<string, string | number | null>;
   nombre: Record<string, string>;
-  metodo: Record<string, { id: string; simbolo: string; ev: string; capa: string; archivo: string | null; front: boolean }>;
+  metodo: Record<string, { id: string; simbolo: string; ev: string; capa: string; archivo: string | null; front: boolean; rol?: string }>;
   porArchivo: Record<string, string[]>;
   huecos: Record<string, Array<{ texto: string; ev: string | null }>>;
+  /** Por paso: lo que llama solo si algo falla (`si_falla`), sin aristas de flujo. */
+  siFalla: Record<string, Array<{ id: string; nombre: string; ev: string; rol: string | null }>>;
+  /** Por manejador (`m:<archivo>#<símbolo>`): quiénes lo llaman en su camino de error. */
+  fallaDe: Record<string, { nombre: string; archivo: string; rol: string | null; desde: Array<{ id: string; nombre: string; ev: string }> }>;
+  /** Por archivo (`repo:ruta`): los manejadores que viven en él. */
+  fallaPorArchivo: Record<string, string[]>;
 }
 
 export interface Trazabilidad {
@@ -409,7 +447,7 @@ export interface Trazabilidad {
    * Ordenados por capa (0 funcionalidad, 1 pantalla, 2 hook o componente, 3 archivo, 4 endpoint, 5 servicio o método,
    * 6 cola, 7 tabla, 8 externo) y distancia al origen. `tipo: "metodo"` es un paso de un recorrido, con su evidencia.
    */
-  nodos: Array<{ id: string; tipo: string; nombre: string; c: string | number | null; capa: number; lado: "origen" | "arriba" | "abajo"; dist: number; ev?: string; archivo?: string | null; capaCodigo?: string }>;
+  nodos: Array<{ id: string; tipo: string; nombre: string; c: string | number | null; capa: number; lado: "origen" | "arriba" | "abajo"; dist: number; ev?: string; archivo?: string | null; capaCodigo?: string; rol?: string }>;
   /** `columnas`: en un acceso a una tabla (`lee_de` / `escribe_en`), las que lee o escribe, si se detectaron. */
   aristas: Array<{ desde: string; hasta: string; verbo: string; ev: string | null; via: string | null; cruza: boolean; columnas?: string[] }>;
   /**
@@ -418,6 +456,13 @@ export interface Trazabilidad {
    * del paso tal cual.
    */
   huecos: Array<{ en: string; texto: string; ev: string | null }>;
+  /**
+   * Camino de error, aparte de la cadena (no son aristas): `en` (una pieza de la cadena) llama a `hasta` solo si algo
+   * falla, en la línea `ev`; `rol: "manejo_errores"` si esa pieza casi solo se usa así.
+   */
+  siFalla: Array<{ en: string; hasta: string; nombre: string; ev: string; rol: string | null }>;
+  /** Si el origen es (o contiene) un manejador de errores: quiénes lo llaman cuando algo les falla. */
+  usadoSiFalla: Array<{ manejador: string; nombre: string; desde: string; nombreDesde: string; ev: string }>;
   /** Presente si la cadena pasaba el tope: cuántos nodos había, cuántos quedaron y, por tipo, los que quedaron afuera. */
   truncado: { total: number; mostrados: number; fuera: Record<string, number> } | null;
 }
@@ -478,8 +523,12 @@ export function trazabilidadDe(ctx: Contexto, p: TrazabilidadParams) {
       lado: n.lado,
       ...(v.nivel[n.id] !== undefined ? { nivel: v.nivel[n.id] } : {}),
       ...(v.oculto[n.id] ? { transversal: TRANSV[v.oculto[n.id]!] } : {}),
+      ...(n.rol ? { rol: n.rol } : {}),
     })),
     ...(atajos.length ? { atajos } : {}),
+    // Camino de error, aparte de los pasos: lo que cada pieza llama solo si algo falla (no es flujo).
+    ...(t.siFalla.length ? { siFalla: t.siFalla.map((f) => ({ en: f.en, llama: f.nombre, ev: f.ev, ...(f.rol ? { rol: f.rol } : {}) })) } : {}),
+    ...(t.usadoSiFalla.length ? { usadoSiFalla: t.usadoSiFalla.map((u) => ({ manejador: u.nombre, desde: u.desde, ev: u.ev })) } : {}),
     aristas: t.aristas.map((a) => ({ desde: a.desde, verbo: a.verbo, hasta: a.hasta, ev: a.ev, ...(a.via ? { via: a.via } : {}), ...(a.columnas ? { columnas: a.columnas } : {}) })),
     huecos: t.huecos,
     ...(t.truncado ? { truncado: t.truncado } : {}),

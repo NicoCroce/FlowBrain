@@ -152,6 +152,48 @@ export interface InvocacionEstructura {
   via?: string | undefined;
   despacho?: { por: string; abstracto: string; candidatos: number; llamada: string } | undefined;
   liga?: Array<{ por: string; a?: string[][] | undefined; de?: string | undefined }> | undefined;
+  /** La llamada solo ocurre en el camino de error (`si_falla`): no es un paso, es lo que hace el que llama si falla. */
+  siFalla?: true | undefined;
+}
+
+/**
+ * Lenguajes cuyo camino de error (`si_falla`) lee FlowBrain solo: TS/JS y PHP por su árbol; Python, Ruby, Go y los de
+ * `catch` con llaves por texto (`packages/parsers/src/si-falla.ts`). En los demás, lo dice un extractor.
+ */
+export const LEE_CAMINO_DE_ERROR = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|svelte|astro|php|py|rb|go|java|kt|kts|scala|groovy|cs|swift|dart)$/;
+
+/** Rol de una pieza de código que casi solo se usa cuando algo falla (un adaptador de errores, un log de error). */
+export const ROL_MANEJO_ERRORES = "manejo_errores" as const;
+
+/**
+ * Las piezas (`repo:archivo#símbolo`) con rol `manejo_errores`: las que se llaman sobre todo desde el camino de error
+ * (al menos la mitad de sus llamadas son `si_falla`), y las que solo llaman ellas (el `mapHttpStatus` que usa el
+ * adaptador). Genérico: no mira nombres, solo dónde ocurren las llamadas.
+ */
+export function rolesDeManejoDeErrores(estructura: Map<string, EstructuraArchivo>): Set<string> {
+  const llamadas = new Map<string, Array<{ desde: string; siFalla: boolean }>>();
+  for (const [k, e] of estructura) {
+    const repo = k.slice(0, k.indexOf(":"));
+    for (const i of e.invoca) {
+      const t = `${repo}:${i.archivo}#${i.simbolo}`, de = `${k}#${i.desde}`;
+      if (t !== de) (llamadas.get(t) ?? llamadas.set(t, []).get(t)!).push({ desde: de, siFalla: !!i.siFalla });
+    }
+  }
+  const rol = new Set<string>();
+  for (const [t, ls] of llamadas) {
+    const sf = ls.filter((l) => l.siFalla).length;
+    if (sf && sf * 2 >= ls.length) rol.add(t);
+  }
+  if (!rol.size) return rol;
+  for (let mas = true, vuelta = 0; mas && vuelta < 20; vuelta++) {
+    mas = false;
+    for (const [t, ls] of llamadas) {
+      if (rol.has(t) || !ls.every((l) => l.siFalla || rol.has(l.desde))) continue;
+      rol.add(t);
+      mas = true;
+    }
+  }
+  return rol;
 }
 
 /** Lo que guarda `_build/files/*.json` de cada archivo, por `repo:ruta`. */
@@ -232,6 +274,22 @@ export interface Paso {
   repite?: "antes" | "ciclo";
   /** Se llega en diferido, por un evento o una cola con esta clave; o por HTTP (`HTTP <endpoint>`) al cruzar de servicio. */
   via?: string;
+  /**
+   * Lo que el método llama solo si algo falla (`si_falla`: dentro de un `catch`, un `.catch(cb)`, un `if err != nil`):
+   * no son pasos del recorrido, se informan aparte. `archivo` es el del método llamado (`repo:ruta`), `evidencia` la
+   * línea de la llamada.
+   */
+  siFalla?: FalloDePaso[];
+  /** `manejo_errores`: el paso es una pieza que casi solo se usa cuando algo falla (ver `rolesDeManejoDeErrores`). */
+  rol?: typeof ROL_MANEJO_ERRORES;
+}
+
+/** Ver `Paso.siFalla`. */
+export interface FalloDePaso {
+  simbolo: string;
+  archivo: string;
+  evidencia: string;
+  rol?: typeof ROL_MANEJO_ERRORES;
 }
 
 export interface Recorrido {
@@ -352,7 +410,7 @@ export function podar(pasos: Paso[]): Paso[] {
       }
     }
   });
-  const visible = (p: Paso) => p.nivel === 0 || p.simbolo.includes(".") || p.toca.length > 0 || !!p.aviso || camino.has(p);
+  const visible = (p: Paso) => p.nivel === 0 || p.simbolo.includes(".") || p.toca.length > 0 || !!p.aviso || !!p.siFalla?.length || camino.has(p);
   const out: Paso[] = [];
   const pila: Array<{ nivel: number; visible: Paso | null }> = [];
   for (const p of pasos) {
@@ -519,6 +577,7 @@ export function crearRecorredor(
   limites: LimitesRecorrido = LIMITES_FICHA,
 ): Recorredor {
   const nodo = new Map(graph.nodes.map((n) => [n.id, n]));
+  const roles = rolesDeManejoDeErrores(estructura);
   const toques = new Map<string, Array<{ linea: number; toque: Toque }>>();
   for (const a of aristas) {
     if (!VERBOS_TOQUE.has(a.verbo)) continue;
@@ -555,7 +614,7 @@ export function crearRecorredor(
       const est = estructura.get(archivo);
       const s = est?.simbolos.find((x) => x.nombre === simbolo);
       const desdeL = s?.linea ?? 1, hastaL = s?.fin ?? desdeL;
-      const base = { simbolo, evidencia: `${archivo}#L${desdeL}`, capa: capaDe(archivo.slice(archivo.indexOf(":") + 1)), nivel, desde, ...(via ? { via } : {}) };
+      const base = { simbolo, evidencia: `${archivo}#L${desdeL}`, capa: capaDe(archivo.slice(archivo.indexOf(":") + 1)), nivel, desde, ...(via ? { via } : {}), ...(roles.has(`${archivo}#${simbolo}`) ? { rol: ROL_MANEJO_ERRORES } : {}) };
       if (resumen.has(k)) {
         const r = resumen.get(k);
         pasos.push({ ...base, toca: r ? [...r] : [], repite: r ? "antes" : "ciclo" });
@@ -578,8 +637,18 @@ export function crearRecorredor(
       const repo = archivo.slice(0, archivo.indexOf(":"));
       const hijos = new Set<string>();
       const sinLigar = new Map<string, InvocacionEstructura[]>();
+      // El camino de error no se recorre: se anota en el paso (una vez por método llamado, la primera línea).
+      const fallos = new Map<string, FalloDePaso>();
+      const delFlujo = new Set<string>();
       for (const i of est?.invoca ?? []) {
         if (i.desde !== simbolo) continue;
+        const destino = `${repo}:${i.archivo}#${i.despacho && i.siFalla ? i.despacho.abstracto : i.simbolo}`;
+        if (i.siFalla) {
+          if (!fallos.has(destino))
+            fallos.set(destino, { simbolo: i.despacho ? i.despacho.abstracto : i.simbolo, archivo: `${repo}:${i.archivo}`, evidencia: `${archivo}#L${i.linea}`, ...(roles.has(destino) ? { rol: ROL_MANEJO_ERRORES } : {}) });
+          continue;
+        }
+        delFlujo.add(destino);
         if (i.despacho) {
           // Despacho dinámico: solo la candidata que le pasó quien llama; si no se sabe, un paso con aviso.
           const a = i.despacho.por === "?" ? undefined : ligas?.get(i.despacho.por);
@@ -600,6 +669,9 @@ export function crearRecorredor(
         hijos.add(h);
         visitar(`${repo}:${i.archivo}`, i.simbolo, nivel + 1, simbolo, i.via, hl);
       }
+      // Lo que también se llama en el flujo ya es un paso: no se repite como camino de error.
+      const soloSiFalla = [...fallos].filter(([k]) => !delFlujo.has(k)).map(([, f]) => f);
+      if (soloSiFalla.length) pasos[desdeI]!.siFalla = soloSiFalla.sort((a, b) => cmp(a.evidencia, b.evidencia) || cmp(a.simbolo, b.simbolo));
       for (const grupo of sinLigar.values()) {
         const d = grupo[0]!.despacho!;
         const nombres = [...new Set(grupo.map((x) => x.simbolo))].sort(cmp);

@@ -73,7 +73,7 @@ export interface Entorno {
 /** El pedido para el agente que analiza: va al modelo, así que siempre en inglés. */
 export const PROMPT_ANALISIS = [
   "Run the full FlowBrain analysis in this project, in order and without skipping steps.",
-  "1. Study each repo and write the extractors that complete the index, including its external effects (calls to SDKs, libraries that execute something and third-party APIs: classify or remove the ones the index could not, add the ones it missed): follow the instructions printed by `flowbrain coverage --guide`.",
+  "1. Study each repo and write the extractors that complete the index, including its external effects (calls to SDKs, libraries that execute something and third-party APIs: classify or remove the ones the index could not, add the ones it missed) and its error path (calls made only when something fails, inside a catch/except/rescue or an error callback, are `si_falla`, not flow steps: mark the ones the index could not read, unmark the ones it marked wrong): follow the instructions printed by `flowbrain coverage --guide`.",
   "2. Analyze the real communication between services: follow the ones from `flowbrain evidence --guide`.",
   "3. Deduce and complete the product features: follow the ones from `flowbrain feature --guide`.",
   "4. Deduce the specifications of each feature (use cases and rules, with the file that satisfies them and the test that verifies them): follow the ones from `flowbrain specs --guide`.",
@@ -214,7 +214,7 @@ export function siguiente(c: ContextoMenu): { clave: Clave; motivo: string } | n
   const nombres = (xs: string[]) => (xs.length === c.cerebros.length && xs.length > 1 ? L("all the brains", "todos los cerebros") : xs.join(", "));
   if (!c.registro || !c.cerebros.length) return { clave: "configurar", motivo: L("the project is not set up", "el proyecto no está configurado") };
   if (c.faltaIndice.length) return { clave: "reindexar", motivo: L(`${nombres(c.faltaIndice)} not indexed yet`, `falta indexar ${nombres(c.faltaIndice)}`) };
-  if (c.indiceViejo?.length) return { clave: "reindexar", motivo: L(`${nombres(c.indiceViejo)} indexed by an older FlowBrain (it does not see external effects)`, `${nombres(c.indiceViejo)} lo indexó un FlowBrain anterior (no ve los efectos externos)`) };
+  if (c.indiceViejo?.length) return { clave: "reindexar", motivo: L(`${nombres(c.indiceViejo)} indexed by an older FlowBrain (it does not see external effects or the error path)`, `${nombres(c.indiceViejo)} lo indexó un FlowBrain anterior (no ve los efectos externos ni el camino de error)`) };
   if (c.faltaAnalisis.length) return { clave: "analizar", motivo: L(`full analysis missing in ${nombres(c.faltaAnalisis)}`, `falta el análisis completo en ${nombres(c.faltaAnalisis)}`) };
   if (!c.mcp) return { clave: "mcp", motivo: L("no agent queries FlowBrain yet", "ningún agente consulta FlowBrain todavía") };
   return null;

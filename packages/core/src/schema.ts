@@ -352,6 +352,8 @@ export const ArchivosSchema = z
                   via: z.string().optional(),
                   despacho: z.object({ por: z.string(), abstracto: z.string(), candidatos: z.number().int().nonnegative(), llamada: z.string() }).strict().optional(),
                   liga: z.array(z.object({ por: z.string(), a: z.array(z.array(z.string())).optional(), de: z.string().optional() }).strict()).optional(),
+                  /** La llamada solo ocurre en el camino de error (`si_falla`). */
+                  siFalla: z.literal(true).optional(),
                 })
                 .strict(),
             )

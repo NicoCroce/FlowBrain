@@ -65,7 +65,7 @@ describe("flowbrain sync, estado y doctor", () => {
     await writeFile(archivo, JSON.stringify(j, null, 2) + "\n");
     const e = await brain("status");
     expect(e.codigo).toBe(1);
-    expect(e.stdout).toContain("repo-tienda: indexed by an older FlowBrain (without external effects): run flowbrain sync");
+    expect(e.stdout).toContain("repo-tienda: indexed by an older FlowBrain (without external effects or the error path): run flowbrain sync");
     expect(avisosIndice((await cargarContexto(raiz)).codigo!).join("\n")).toContain("index made by an older FlowBrain: repo-tienda does not show external effects");
     expect((await brain("sync")).stdout).toContain("repo-tienda: reindexed");
     expect((await brain("status")).codigo).toBe(0);

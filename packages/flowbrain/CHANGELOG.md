@@ -2,6 +2,7 @@
 
 ## Sin publicar
 
+- Lo que el código llama solo cuando algo falla ya no aparece como un paso más del flujo. Una llamada dentro de un `catch`, `except` o `rescue`, de un `.catch(…)` de una promesa, de un `onError` o, en Go, de un `if err != nil` es el «camino de error» del método: el recorrido y la trazabilidad la informan aparte (`siFalla`), y un adaptador de errores, un log de errores o un rollback llamado casi siempre así queda marcado como pieza de manejo de errores. En gestDoc, `TRPCErrorAdapter.adapt` deja de ocupar 10 pasos del recorrido de `dailyReport.generateManual`, y la ficha alcanza los casos de uso que antes quedaban afuera. Funciona en TypeScript/JavaScript y PHP (por su árbol) y en Python, Ruby, Go, Java, Kotlin, C#, Scala, Swift y Dart (por texto); los extractores pueden marcar lo que no se reconoce (`si_falla`) o devolver al flujo lo marcado de más. `quien_llama` e `impacto` sobre un manejador de errores siguen llegando a quienes lo usan. `flowbrain coverage` cuenta el camino de error, y Fidelidad avisa cuando un lenguaje no se puede leer. Los proyectos ya indexados se reindexan solos.
 - La ficha de una funcionalidad y la de una pantalla tienen «Ver su trazabilidad completa →»: abre su cadena de punta a punta directo en el Diagrama (2D), sin pasar por el mapa. El enlace es `#/traza/<id>`, así que también se puede compartir.
 - En el «Diagrama (2D)», cada pieza tiene un punto chico del color de su caja, justo en el borde, donde sale cada flecha: ya no se confunde una flecha que sale de una caja con otra que solo pasa al lado.
 

@@ -1,5 +1,5 @@
 import { cmp } from "../canonical.js";
-import { capaDe, despachosSinResolver, ES_TEST, type DespachoSinResolver, type Ficha } from "../funcionalidades.js";
+import { capaDe, despachosSinResolver, ES_TEST, LEE_CAMINO_DE_ERROR, type DespachoSinResolver, type Ficha } from "../funcionalidades.js";
 import { esMarcaDeEndpoint, type MarcaNoProducto } from "../no-producto.js";
 import { dentroDe, type Contrato, type Graph } from "../schema.js";
 import { ajustarLista, crearIndiceCodigo, pantallasSinLlamadas } from "./codigo.js";
@@ -17,11 +17,11 @@ import { ConsultaError, normalizar } from "./herramientas.js";
  * puntaje: su fidelidad es incierta. No cuenta como 100 ni como 0, no entra al promedio y se informa aparte.
  */
 
-export const SIGNALS = ["llamadas", "http", "datos", "entradas", "contrato", "pantallas", "efectos"] as const;
+export const SIGNALS = ["llamadas", "http", "datos", "entradas", "contrato", "pantallas", "efectos", "errores"] as const;
 export type Signal = (typeof SIGNALS)[number];
 
 /** Peso de cada signal en el puntaje. Las que dicen por dónde pasa el dato pesan el doble. */
-export const PESOS: Record<Signal, number> = { llamadas: 2, http: 2, datos: 2, entradas: 2, contrato: 1, pantallas: 1, efectos: 1 };
+export const PESOS: Record<Signal, number> = { llamadas: 2, http: 2, datos: 2, entradas: 2, contrato: 1, pantallas: 1, efectos: 1, errores: 1 };
 
 /** Qué mide cada signal, para quien lee el informe. */
 export const QUE_MIDE: Record<Signal, string> = {
@@ -32,6 +32,7 @@ export const QUE_MIDE: Record<Signal, string> = {
   contrato: "endpoints served here with a response type",
   pantallas: "screens rendered here from which an HTTP call is reached",
   efectos: "calls to third-party dependencies (SDKs, libraries) classified as an external effect (mail, storage, payments…)",
+  errores: "calls in a language whose error path (catch/except/rescue) FlowBrain cannot read, classified by an extractor (si_falla)",
 };
 
 export interface FidelidadArchivo {
@@ -312,6 +313,17 @@ export function fidelidadDeArchivos(ctx: Contexto, opciones: OpcionesFidelidad =
       }
     }
 
+    // Camino de error: en un lenguaje que FlowBrain no lee (ni por árbol ni por texto), lo que se llama solo si algo
+    // falla figura como paso del flujo hasta que un extractor lo marque (`si_falla`).
+    if (e.invoca.length && !LEE_CAMINO_DE_ERROR.test(ruta)) {
+      const marcadas = e.invoca.some((i) => i.siFalla);
+      signals.errores = { ok: marcadas ? e.invoca.length : 0, total: e.invoca.length };
+      if (!marcadas) {
+        faltas.push(`FlowBrain cannot read the error path (catch/except/rescue) of this language: what is called only when something fails shows as a flow step`);
+        tarea("errores", "agente", `${cuantos(e.invoca.length, "call", "calls")} in a language whose error path the index cannot read`, COMO_RESOLVER.errores);
+      }
+    }
+
     const en = entradas.get(archivo);
     if (en) {
       signals.entradas = { ok: en.total - en.sinDestino.length, total: en.total };
@@ -479,6 +491,7 @@ export const COMO_RESOLVER: Record<Signal, string> = {
   entradas: "Run `flowbrain flow \"METHOD /path\"` to see where the flow stops. It is almost always an unresolved call along the way: declare it in `calls.yaml` (section `llamadas`). If the endpoint really touches no data or other services, note it and move on.",
   contrato: "The index could not read what the endpoint returns. Follow `flowbrain coverage --guide` to teach it to read this framework's response type with an extractor.",
   pantallas: "Run `flowbrain screen <path>` and look in the code for how the screen requests its data (a store, a hook, its own client). If it calls through a path the index does not follow, declare it in `calls.yaml` or teach it with an extractor (`flowbrain coverage --guide`). If the screen really does not call the back end, note it.",
+  errores: "Open the file and find the calls that only happen when something fails (inside a catch/except/rescue block, an error callback, an `Err`/`Left` branch, a registered error handler). Mark them with a project extractor (`flowbrain coverage --guide`): the invocation with `\"si_falla\": true` (`invocaciones: [{ desde, hacia, linea, si_falla: true }]`). They stop being flow steps and show as what the method does if it fails. If the file has no error path, note it and move on.",
   efectos: "Open the call at the given line and read what the dependency does. If it sends something out of the process (mail, files, payments, messages, cache, an AI model, a third-party API), classify it with a project extractor (`flowbrain coverage --guide`): `efectos: [{ archivo, linea, categoria: \"mail\" | \"almacenamiento\" | \"pagos\" | \"mensajeria\" | \"cache\" | \"ia\" | \"http_externo\", servicio: \"SMTP\", dependencia, llamada, env: [\"SMTP_HOST\"] }]`. If it is not an effect (a pure utility, logging, validation), remove it: `quitar: [{ tipo: \"efecto\", archivo, linea }]`. Also add the effects the index missed (an SDK through a wrapper or a client injected by a container).",
 };
 

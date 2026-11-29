@@ -34,7 +34,7 @@ import { CATEGORIAS_EFECTO, paqueteDe, type CategoriaEfecto, type CamposLlamada,
  *   "accesos":      [{ "archivo": "src/repo.go", "linea": 33, "tabla": "pedidos", "verbo": "escribe", "columnas": ["estado", "total"] }],
  *   "efectos":      [{ "archivo": "src/mail.go", "linea": 41, "categoria": "mail", "servicio": "SMTP", "dependencia": "net/smtp", "llamada": "smtp.SendMail", "env": ["SMTP_HOST"] }],
  *   "esquema":      [{ "tabla": "pedidos", "archivo": "src/models.go", "linea": 5, "columnas": [{ "nombre": "id", "tipo": "int", "pk": true }, { "nombre": "nota", "tipo": "text", "nulo": true }] }],
- *   "quitar":       [{ "tipo": "llamada", "archivo": "src/api.ts", "linea": 30 }, { "tipo": "efecto", "archivo": "src/x.ts", "linea": 12 }, { "tipo": "pantalla", "ruta": "/{path}/config" }, { "tipo": "endpoint", "metodo": "GET", "ruta": "/debug" }]
+ *   "quitar":       [{ "tipo": "llamada", "archivo": "src/api.ts", "linea": 30 }, { "tipo": "efecto", "archivo": "src/x.ts", "linea": 12 }, { "tipo": "si_falla", "archivo": "src/svc.go", "desde": "Svc.Crear", "linea": 31 }, { "tipo": "pantalla", "ruta": "/{path}/config" }, { "tipo": "endpoint", "metodo": "GET", "ruta": "/debug" }]
  * }
  * ```
  *
@@ -57,6 +57,14 @@ import { CATEGORIAS_EFECTO, paqueteDe, type CategoriaEfecto, type CamposLlamada,
  * le pasaron a él en ese parámetro). El recorrido sigue solo la candidata ligada; sin ligadura, deja un aviso. Una
  * invocación del parser que abre un despacho a todas se corrige con su `despacho` o se borra con `quitar`
  * (`{ "tipo": "invocacion", "archivo": "…", "desde": "Ejecutor", "hacia": "Otra.execute", "linea": 9 }`).
+ *
+ * Camino de error (`si_falla`): una invocación con `"si_falla": true` solo ocurre si algo falla (dentro de un `catch`,
+ * `except`, `rescue`, un `.catch(cb)`, un `if err != nil`, un manejador de errores registrado): no es un paso del flujo,
+ * el recorrido y la trazabilidad la informan aparte, como lo que hace el método si falla. Los parsers la marcan solos
+ * (TS/JS y PHP por su árbol; Python, Go, Java/Kotlin, C#, Ruby por texto, también en las invocaciones de un extractor
+ * que no digan nada); `"si_falla": true` marca lo que no reconocen (un `Result`/`Either`, un `rescue_from`, un
+ * middleware de errores por convención) y `"si_falla": false` o `quitar` con `tipo: "si_falla"` (`archivo` del
+ * llamador, con `desde`, `hacia` y `linea` opcionales) devuelve al flujo lo que se marcó de más.
  *
  * `referencias` son los tipos, interfaces, enums, clases o constantes que nombra un símbolo (en su firma o su cuerpo),
  * sin llamarlos: con eso `riesgo` sigue un cambio en un tipo o una constante hasta quienes lo usan.
@@ -225,13 +233,19 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
         rechazar("invocaciones", d, desp === false ? "`despacho` tiene que ser { por: \"0\" | \"0.campo\" | \"?\", llamada?, abstracto? }" : "`liga` tiene que ser [{ por, a: [\"archivo#Clase\" | [\"archivo#Clase\", \"archivo#Base\"]] } | { por, de }]");
         continue;
       }
+      if (d["si_falla"] !== undefined && typeof d["si_falla"] !== "boolean") {
+        rechazar("invocaciones", d, "`si_falla` tiene que ser true (la llamada solo ocurre si algo falla) o false");
+        continue;
+      }
+      const sf = d["si_falla"] as boolean | undefined;
       const arc = archivoDe(de!["archivo"] as string);
-      const ya = (arc.invoca ?? []).find((i) => i.desde === de!["simbolo"] && i.archivo === a!["archivo"] && i.simbolo === a!["simbolo"] && (!desp || i.linea === d["linea"]));
-      // Lo que dice el extractor del despacho o de la ligadura corrige lo que leyó el parser en esa llamada.
+      const ya = (arc.invoca ?? []).find((i) => i.desde === de!["simbolo"] && i.archivo === a!["archivo"] && i.simbolo === a!["simbolo"] && (!(desp || sf !== undefined) || i.linea === d["linea"]));
+      // Lo que dice el extractor del despacho, de la ligadura o del camino de error corrige lo que leyó el parser en esa llamada.
       if (ya) {
         if (liga) ya.liga = liga;
         if (desp) ya.despacho = desp;
-      } else (arc.invoca ??= []).push({ desde: de!["simbolo"] as string, archivo: a!["archivo"] as string, simbolo: a!["simbolo"] as string, linea: d["linea"] as number, ...(desp ? { despacho: desp } : {}), ...(liga ? { liga } : {}) });
+        if (sf !== undefined) ya.siFalla = sf;
+      } else (arc.invoca ??= []).push({ desde: de!["simbolo"] as string, archivo: a!["archivo"] as string, simbolo: a!["simbolo"] as string, linea: d["linea"] as number, ...(desp ? { despacho: desp } : {}), ...(liga ? { liga } : {}), ...(sf !== undefined ? { siFalla: sf } : {}) });
       if (arc.sinResolver) arc.sinResolver = arc.sinResolver.filter((r) => !(r.desde === de!["simbolo"] && r.linea === d["linea"]));
       inf.aceptados.invocaciones++;
     }
@@ -438,7 +452,7 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
       const coincide = (y: { archivo: string; linea: number; ruta?: string | null }) =>
         (d["archivo"] === undefined || y.archivo === d["archivo"]) && (d["linea"] === undefined || y.linea === d["linea"]) && (d["ruta"] === undefined || y.ruta === d["ruta"]);
       const metodo = (v: string) => d["metodo"] === undefined || v === String(d["metodo"]).toUpperCase();
-      const QUITABLES = ["llamada", "pantalla", "navegacion", "endpoint", "acceso", "evento", "invocacion", "efecto"];
+      const QUITABLES = ["llamada", "pantalla", "navegacion", "endpoint", "acceso", "evento", "invocacion", "efecto", "si_falla"];
       const m = !QUITABLES.includes(String(tipo))
         ? `\`tipo\` tiene que ser ${QUITABLES.map((q) => `\`${q}\``).join(", ")}`
         : d["archivo"] === undefined && d["ruta"] === undefined && d["tabla"] === undefined && d["nombre"] === undefined
@@ -474,8 +488,24 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
           );
       }
       if (tipo === "efecto" && x.efectos) x.efectos = x.efectos.filter((y) => !(delParser.efectos.has(y) && coincide(y)));
+      // Una llamada que el parser tomó por camino de error y es del flujo: vuelve a ser un paso (`siFalla: false`
+      // también le gana a la lectura por texto de los lenguajes sin árbol).
+      let desmarcadas = 0;
+      if (tipo === "si_falla") {
+        for (const i of x.archivos.find((f) => f.ruta === d["archivo"])?.invoca ?? []) {
+          // En los lenguajes que se leen por texto la marca llega después: se deja dicho que no va.
+          if ((d["linea"] === undefined || i.linea === d["linea"]) && (d["desde"] === undefined || i.desde === d["desde"]) && (d["hacia"] === undefined || i.simbolo === d["hacia"])) {
+            desmarcadas++;
+            i.siFalla = false;
+          }
+        }
+        if (!desmarcadas) {
+          rechazar("quitar", d, "no hay una invocación que coincida (`archivo` del llamador, con `desde`, `hacia` y `linea`)");
+          continue;
+        }
+      }
       if (tipo === "evento" && x.eventos) x.eventos = x.eventos.filter((y) => !(delParser.eventos.has(y) && coincide(y) && (d["nombre"] === undefined || y.nombre === d["nombre"])));
-      if (total() === antes) rechazar("quitar", d, "no coincide con nada que haya leído un parser");
+      if (total() === antes && !desmarcadas) rechazar("quitar", d, "no coincide con nada que haya leído un parser");
       else inf.aceptados.quitar++;
     }
     for (const d of lista(salida["esquema"])) {

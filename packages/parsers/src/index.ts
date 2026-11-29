@@ -9,3 +9,4 @@ export * from "./esquema-parser.js";
 export * from "./infra-parser.js";
 export * from "./extractores.js";
 export * from "./efectos.js";
+export * from "./si-falla.js";

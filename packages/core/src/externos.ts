@@ -51,7 +51,9 @@ export function externosDeExtracciones(contenidos: string[]): ExternoExtraido[] 
  * ver algo que un índice anterior no tiene, así `status`, `sync`, el menú y el análisis piden reindexar los cerebros
  * viejos de cualquier proyecto en vez de analizar sobre un índice que no lo ve. Sin `version` es la 1.
  * - 2: efectos externos (SDKs, librerías, APIs de terceros) y la evidencia del handler importado de Express (dec. 251).
+ * - 3: camino de error (`siFalla` en las invocaciones: lo que se llama solo dentro de un catch/except/rescue, un
+ *   `.catch(cb)` o un `if err != nil` deja de ser un paso del flujo) (dec. 256).
  */
-export const VERSION_INDICE = 2;
+export const VERSION_INDICE = 3;
 /** La versión de un `_build/files/<repo>.json` ya leído. */
 export const versionDeIndice = (j: { version?: unknown } | null | undefined) => (typeof j?.version === "number" ? j.version : 1);

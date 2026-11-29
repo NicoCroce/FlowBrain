@@ -23,6 +23,19 @@ const ELOQUENT_LECTURA = new Set(["where", "whereIn", "find", "findOrFail", "fir
 const ELOQUENT_ESCRITURA = new Set(["create", "insert", "update", "updateOrCreate", "firstOrCreate", "upsert", "destroy", "forceCreate"]);
 const BASES_MODELO = new Set(["Model", "Authenticatable", "Pivot"]);
 
+/**
+ * La llamada `n` solo ocurre en el camino de error del método `tope` (`si_falla`): dentro del bloque de un `catch`, o
+ * de la función que se le pasa a `->otherwise(…)` / `->catch(…)` de una promesa (Guzzle, ReactPHP). El `try` y el
+ * `finally` son del flujo.
+ */
+function enCaminoDeError(n: Node, tope: Node): boolean {
+  for (let h: Node = n, p = n.parent; p && h.id !== tope.id; h = p, p = p.parent) {
+    if (p.type === "catch_clause" && p.childForFieldName("body")?.id === h.id) return true;
+    if ((p.type === "member_call_expression" || p.type === "nullsafe_member_call_expression") && p.childForFieldName("arguments")?.id === h.id && /^(otherwise|catch)$/.test(p.childForFieldName("name")?.text ?? "")) return true;
+  }
+  return false;
+}
+
 let parserListo: Promise<TSParser> | null = null;
 /** Inicializa tree-sitter WASM una sola vez por proceso. */
 function obtenerParser(): Promise<TSParser> {
@@ -341,7 +354,7 @@ function extraer(repo: RepoFuente, parser: TSParser, avance?: (fraccion: number)
         const unicas = [...new Map(cands.map((x2) => [`${x2.clase.nombre}.${x2.m.nombre}`, x2])).values()];
         if (unicas.length >= 2) {
           const despacho = { por: String(iP), abstracto: `${ps[iP]!.tipo}.${nombre}`, candidatos: unicas.length, llamada: `${oD!.text}->${nombre}` };
-          for (const x2 of unicas) (arch.invoca ??= []).push({ desde, archivo: x2.clase.archivo, simbolo: `${x2.clase.nombre}.${x2.m.nombre}`, linea: linea(n), despacho });
+          for (const x2 of unicas) (arch.invoca ??= []).push({ desde, archivo: x2.clase.archivo, simbolo: `${x2.clase.nombre}.${x2.m.nombre}`, linea: linea(n), despacho, ...(enCaminoDeError(n, m.nodo) ? { siFalla: true } : {}) });
           continue;
         }
         const r = metodoDe(concreta(cls), nombre);
@@ -386,9 +399,11 @@ function extraer(repo: RepoFuente, parser: TSParser, avance?: (fraccion: number)
           const conc = k && clases.has(k) && !esAbstracta(k) ? k : null;
           if (conc) liga.push({ por: String(i), a: [cadenaPhp(conc)] });
         }
-        if (simbolo === desde || (vistos.has(simbolo) && !liga.length)) continue;
-        vistos.add(simbolo);
-        (arch.invoca ??= []).push({ desde, archivo: r.clase.archivo, simbolo, linea: linea(n), ...(liga.length ? { liga } : {}) });
+        // Una llamada en el camino de error (`si_falla`) y una del flujo al mismo método son dos cosas distintas.
+        const sf = enCaminoDeError(n, m.nodo), visto = `${simbolo}${sf ? "\u0000!" : ""}`;
+        if (simbolo === desde || (vistos.has(visto) && !liga.length)) continue;
+        vistos.add(visto);
+        (arch.invoca ??= []).push({ desde, archivo: r.clase.archivo, simbolo, linea: linea(n), ...(liga.length ? { liga } : {}), ...(sf ? { siFalla: true } : {}) });
       }
     }
   }
