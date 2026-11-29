@@ -2,7 +2,7 @@ import { DEPENDE_JS, IMPACTO_JS } from "@flowbrain/core";
 
 /**
  * "Impacto" (si cambia esta pieza, qué se ve afectado, por niveles y con el porqué) y el enrutador de todo el visor:
- * `#/funcionalidades`, `#/f/<id>`, `#/impacto[/<id>]`, `#/fidelidad`, `#/especificaciones[/<feat>]`, `#/sin-asociar`, `#/contratos`, `#/n/<id>` (ficha técnica de cualquier pieza), `#/grafo[/<id>]`. Los enlaces viejos `#/mapa[/<id>]` (la vista
+ * `#/funcionalidades`, `#/f/<id>`, `#/impacto[/<id>]`, `#/fidelidad`, `#/especificaciones[/<feat>]`, `#/sin-asociar`, `#/contratos`, `#/n/<id>` (ficha técnica de cualquier pieza), `#/grafo[/<id>]`, `#/traza/<id>` (su trazabilidad completa en el Diagrama 2D). Los enlaces viejos `#/mapa[/<id>]` (la vista
  * de dependencias, que se quitó) abren el mapa 3D. JavaScript plano dentro de `String.raw`: sin backticks ni `${`.
  */
 export const MAPA_JS =
@@ -556,7 +556,7 @@ export const MAPA_JS =
       location.replace(m[1] ? "#/grafo/" + encodeURIComponent(m[1]) : "#/grafo");
       return;
     }
-    if (/^\/grafo/.test(h)) vista = "grafo";
+    if (/^\/(grafo|traza\/)/.test(h)) vista = "grafo";
     else if (/^\/(impacto|n\/)/.test(h)) vista = "impacto";
     else if (/^\/fidelidad/.test(h)) vista = "fidelidad";
     else if (/^\/especificaciones/.test(h)) vista = "especificaciones";
@@ -570,7 +570,13 @@ export const MAPA_JS =
     document.querySelectorAll("#cabecera nav a").forEach(function (a) { a.classList.toggle("activa", a.getAttribute("data-vista") === pestana); });
     Object.keys(vistas).forEach(function (k) { vistas[k].classList.toggle("oculto", k !== vista); });
     document.getElementById("presets").classList.toggle("oculto", vista !== "grafo");
-    if (vista === "grafo") { V.mostrarMapa(); if ((m = /^\/grafo\/(.+)$/.exec(h))) V.enfocar(m[1]); return; }
+    if (vista === "grafo") {
+      V.mostrarMapa();
+      // «#/traza/<id>»: la trazabilidad completa de la pieza, abierta en el Diagrama (2D).
+      if ((m = /^\/traza\/(.+)$/.exec(h))) V.trazabilidad(m[1], "diagrama");
+      else if ((m = /^\/grafo\/(.+)$/.exec(h))) V.enfocar(m[1]);
+      return;
+    }
     if (vista === "fidelidad") { window.brainFidelidad.mostrar(); window.scrollTo(0, 0); return; }
     if (vista === "contratos") { window.brainContratos.mostrar(); window.scrollTo(0, 0); return; }
     if (vista === "borradores") { window.brainBorradores.mostrar(); window.scrollTo(0, 0); return; }

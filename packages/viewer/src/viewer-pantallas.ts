@@ -307,7 +307,7 @@ export const PANTALLAS_JS = String.raw`
       P().seccion(L("Features", "Funcionalidades"), x.feats.length ? chips(x.feats.map(chipFeat)) : '<p class="vacio">' + L("None.", "Ninguna.") + "</p>") +
       P().seccion(L("Code", "Código"), "<p><small>" + L("Declared in ", "Se declara en ") + "<code>" + esc(sinRepo(x.p.evidencia)) + "</code></small></p>" +
         (otros.length ? "<p><small>" + L("Also drawn by: ", "También la dibujan: ") + otros.map(function (c) { return "<code>" + esc(simbolo(c)) + "</code>"; }).join(", ") + "</small></p>" : "")) +
-      '<p><a href="#/grafo/' + encodeURIComponent(id) + '">' + L("See it in the 3D map →", "Ver en el mapa 3D →") + "</a></p>" +
+      '<p><a href="#/traza/' + encodeURIComponent(id) + '">' + L("See its full traceability →", "Ver su trazabilidad completa →") + '</a><br><a href="#/grafo/' + encodeURIComponent(id) + '">' + L("See it in the 3D map →", "Ver en el mapa 3D →") + "</a></p>" +
       "</div></div>";
   }
 

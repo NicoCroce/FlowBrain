@@ -460,7 +460,7 @@ export const PRODUCTO_JS = String.raw`
       seccion(L("Code", "Código"), lista(codigo) + "<p><small>" + plural(f.archivos, L("file", "archivo"), L("files", "archivos")) +
         (f.implementan.length ? " · " + f.implementan.map(function (s) { return esc(nombre(s)); }).join(", ") : "") + "</small></p>" +
         (n.p ? "<p><small>" + L("This card's text is edited in ", "El texto de esta ficha se edita en ") + "<code>" + esc(n.p) + "</code></small></p>" : "")) +
-      '<p><a href="#/grafo/' + encodeURIComponent(id) + '">' + L("See it on the 3D map →", "Verla en el mapa 3D →") + '</a><br><a href="#/impacto/' + encodeURIComponent(id) + '">' + L("What is affected if it changes? →", "¿Qué se ve afectado si cambia? →") + "</a></p>" +
+      '<p><a href="#/traza/' + encodeURIComponent(id) + '">' + L("See its full traceability →", "Ver su trazabilidad completa →") + '</a><br><a href="#/grafo/' + encodeURIComponent(id) + '">' + L("See it on the 3D map →", "Verla en el mapa 3D →") + '</a><br><a href="#/impacto/' + encodeURIComponent(id) + '">' + L("What is affected if it changes? →", "¿Qué se ve afectado si cambia? →") + "</a></p>" +
       "</div></div>";
   }
 

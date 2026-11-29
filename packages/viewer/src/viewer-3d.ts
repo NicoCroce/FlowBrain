@@ -543,6 +543,8 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
   }
   function salirTraza() {
     if (!TZ) return;
+    // Llegó por un enlace «#/traza/<id>»: al salir, la dirección pasa a ser la de la pieza en el mapa.
+    if (/^#\/traza\//.test(location.hash) && history.replaceState) history.replaceState(null, "", "#/grafo/" + encodeURIComponent(TZ.id));
     S.rotating = TZ.giraba; TZ = null; pulsos.length = 0;
     verDiagrama(false);
     actualizarActivos(); computeRuta(S.selId); reacomodar(0.2);
@@ -1296,7 +1298,13 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
   // El color de un cerebro, por su número o su nombre: el mismo del mapa 3D en todas las pantallas.
   var colorCerebro = function (v) { var i = typeof v === "number" || /^\d+$/.test(String(v)) ? Number(v) : CEREBROS.map(function (c) { return c.nombre; }).indexOf(String(v)); return i >= 0 && MULTI ? colorC(i) : ""; };
   window.brainVisor = { D: D, porId: porId, esc: esc, color: color, colorCerebro: colorCerebro, enfocar: function (id) { mostrarMapa(); irA(id); }, mostrarMapa: mostrarMapa,
-    trazabilidad: function (id) { mostrarMapa(); entrarTraza(id); }, salirTrazabilidad: salirTraza,
+    // Con «modo» («diagrama» o «cerebros») abre la traza en esa vista; si la pieza no tiene cadena, queda elegida en el mapa.
+    trazabilidad: function (id, modo) {
+      mostrarMapa();
+      if (modo === "diagrama" || modo === "cerebros") MODO_TZ = modo;
+      entrarTraza(id);
+      if (!TZ || TZ.id !== id) irA(id);
+    }, salirTrazabilidad: salirTraza,
     // Lo que la trazabilidad puesta prende en el mapa 3D (ids de los nodos y cantidad de líneas), para inspeccionarla.
     trazaActiva: function () { return TZ ? { origen: TZ.id, piezas: Array.from(TZ.ns).map(function (n) { return n.id; }).sort(), lineas: TZ.es.length } : null; } };
 })();

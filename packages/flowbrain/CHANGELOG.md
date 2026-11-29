@@ -1,5 +1,9 @@
 # Cambios
 
+## Sin publicar
+
+- La ficha de una funcionalidad y la de una pantalla tienen «Ver su trazabilidad completa →»: abre su cadena de punta a punta directo en el Diagrama (2D), sin pasar por el mapa. El enlace es `#/traza/<id>`, así que también se puede compartir.
+
 ## 0.7.0 · 2026-11-29
 
 - Un proyecto que se indexó con una versión anterior de FlowBrain se reindexa solo antes de analizarlo, así el análisis ve los efectos externos: `flowbrain status` lo marca («indexado por un FlowBrain anterior»), `flowbrain sync` lo reindexa aunque el código no haya cambiado, el menú lo propone como siguiente paso y el MCP le avisa al agente en cada respuesta. `flowbrain coverage` cuenta los efectos externos y lista los que quedaron sin clasificar.

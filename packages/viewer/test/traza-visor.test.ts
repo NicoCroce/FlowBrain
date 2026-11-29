@@ -50,6 +50,10 @@ describe("trazabilidad: Diagrama (2D) y ficha del nodo", () => {
     const html = renderViewer(await graph());
     for (const t of ["Diagrama (2D)", "En los cerebros (3D)", "Trazar desde acá", "Ver código", "Pedir al agente", 'stdDeviation: "6"']) expect(html).toContain(t);
     expect(html).not.toContain("En carriles");
+    // La ficha de una funcionalidad y la de una pantalla abren su trazabilidad directo en el Diagrama (2D).
+    expect(html).toContain('<a href="#/traza/');
+    expect(html).toContain("Ver su trazabilidad completa →");
+    expect(html).toContain('V.trazabilidad(m[1], "diagrama")');
     expect(html).not.toMatch(/<script[^>]+src=|https?:\/\//);
   });
 
