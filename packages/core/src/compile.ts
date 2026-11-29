@@ -34,6 +34,7 @@ import { aristasDeExtracciones, fichasDeFuncionalidades, tablasSinPagina, RUTA_F
 import { aristasFinas } from "./finas.js";
 import { alcancePorPantalla, grafoDePantallas } from "./pantallas.js";
 import { componentesDelCerebro } from "./componentes.js";
+import { externosDeExtracciones } from "./externos.js";
 
 /** Un archivo de entrada. `ruta` es relativa a la raíz del brain, con `/`. */
 export interface Fuente {
@@ -331,6 +332,21 @@ export function compile(entradas: Entradas): Salidas {
   const comps = componentesDelCerebro(leidos);
   for (const n of comps.nodos) agregarNodo({ ...generado(n.id, "componente", n.nombre, n.atributos), aliases: n.aliases }, "_build/files", null);
   for (const e of comps.aristas) if (nodos.has(e.desde) && nodos.has(e.hasta) && verboAdmite(e.verbo, nodos.get(e.desde)!.tipo, nodos.get(e.hasta)!.tipo)) aristas.push(arista(e.desde, e.verbo, e.hasta, "parser", { evidencia: e.evidencia, ...(e.dato ? { dato: e.dato } : {}) }));
+
+  // ---------- 3c. Externos detectados por el índice (SDKs, librerías, APIs de terceros) ----------
+  // Uno sin página es un nodo `ext` generado; con página, el índice ya lo resolvió a ella y le suma lo que vio
+  // (categoría, configuración, llamadas). Cada servicio que lo usa lo `llama_a`, con la primera llamada como evidencia.
+  for (const e of externosDeExtracciones([...(entradas.extracciones ?? [])].sort(porRuta).map((f) => f.contenido))) {
+    const previo = nodos.get(e.id);
+    const efecto = { categoria: e.categoria, dependencia: e.dependencia, ...(e.host ? { host: e.host } : {}), ...(e.env?.length ? { env: e.env } : {}), clasificado: e.clasificado, usos: e.usos };
+    if (!previo) agregarNodo(generado(e.id, "ext", e.nombre, { efecto }), "_build/extraction", null);
+    else if (previo.tipo === "ext") previo.atributos = { ...previo.atributos, efecto };
+    else continue;
+    for (const d of e.desde) {
+      const ev = e.usos.find((u) => u.evidencia.startsWith(`${d.repo}:`))?.evidencia ?? e.usos[0]?.evidencia ?? null;
+      if (nodos.get(d.svc)?.tipo === "svc") aristas.push(arista(d.svc, "llama_a", e.id, "parser", { evidencia: ev }));
+    }
+  }
 
   // ---------- 4. Aristas de páginas ----------
   for (const p of paginas) {

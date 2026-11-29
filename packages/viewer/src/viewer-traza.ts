@@ -512,8 +512,9 @@ export const TRAZA_VISTAS_JS = String.raw`
       out += fx(L("Who uses it", "Quién lo usa"), s ? (usan.length ? listaArchivos(usan) : L("no other file calls it", "ningún otro archivo lo llama")) : falta(L("The symbol isn't in the code index.", "El símbolo no está en el índice de código.")));
     } else {
       out += fx(L("Walk", "Recorrido"), ps ? '<ol class="tz-ol">' + [ps.p].concat(ps.debajo).slice(0, 18).map(function (p) { return '<li style="margin-left:' + Math.min(5, p.nivel - ps.p.nivel) * 12 + 'px">' + codigo(p.simbolo) + (p.capa ? " <small>" + esc(p.capa) + "</small>" : "") + "</li>"; }).join("") + "</ol>" + (ps.debajo.length > 17 ? '<span class="tz-mas">' + L("and " + (ps.debajo.length - 17) + " more steps", "y " + (ps.debajo.length - 17) + " pasos más") + "</span>" : "") : falta(L("Its walk isn't in the page.", "Su recorrido no está en la página.")));
-      var th = tablasMetodoHtml(x.id);
-      out += fx(L("Tables read and written", "Tablas que lee y escribe"), th || L("touches no table (in its walk)", "no toca tablas (en su recorrido)"), !!th);
+      var ef = efectosDeMetodo(x.id), th = tablasMetodoHtml(x.id);
+      out += fx(L("External effects", "Efectos externos"), ef.length ? efectosHtml(ef) : L("none detected: it calls no SDK, library or third-party API that the index recognizes", "ninguno detectado: no llama a un SDK, una librería ni una API de terceros que el índice reconozca"));
+      out += fx(L("Tables read and written", "Tablas que lee y escribe"), th || (ef.length ? L("touches no table (in its walk); what it does goes to the external systems above", "no toca tablas (en su recorrido); lo que hace va a los sistemas externos de arriba") : L("touches no table and calls no external system (in its walk). If it should, the access may be hand-built SQL or an unclassified SDK: the file's fidelity says so.", "no toca tablas ni llama a sistemas externos (en su recorrido). Si debería, el acceso puede ser SQL armado a mano o un SDK sin clasificar: lo dice la fidelidad de su archivo.")), !!th);
     }
     var hs = TZ.r.huecos.filter(function (h) { return h.en === x.id && h.texto.indexOf("sin_resolver:") === 0; });
     out += fx(L("Unresolved calls", "Llamadas sin resolver"), hs.length ? '<ul class="tz-ul">' + hs.map(function (h) { return "<li>" + codigo(h.texto.slice(13)) + " <small>" + L("no endpoint serves that path, in this brain or the connected ones", "ningún endpoint atiende esa ruta, en este cerebro ni en los conectados") + (h.ev ? " · " + esc(h.ev) : "") + "</small></li>"; }).join("") + "</ul>" : L("none", "ninguna"));
@@ -738,6 +739,58 @@ export const TRAZA_VISTAS_JS = String.raw`
     out += fx(L("Who writes it", "Quién la escribe"), quienTocaHtml(x.id, "escribe_en"), true);
     return out;
   }
+  /** Qué hace un efecto, por su categoría. */
+  var VERBO_EFECTO = {
+    mail: ["sends mail via", "envía mail por"], almacenamiento: ["stores or reads files in", "guarda o lee archivos en"], pagos: ["charges through", "cobra por"],
+    mensajeria: ["sends messages via", "manda mensajes por"], cache: ["uses the cache", "usa la caché"], ia: ["asks the model", "le pregunta al modelo"],
+    http_externo: ["calls the API", "llama a la API"], libreria: ["calls the library (unclassified)", "llama a la librería (sin clasificar)"],
+  };
+  var CATEGORIA_EFECTO = {
+    mail: ["Mail", "Mail"], almacenamiento: ["Storage", "Almacenamiento"], pagos: ["Payments", "Pagos"], mensajeria: ["Messaging", "Mensajería"],
+    cache: ["Cache", "Caché"], ia: ["AI", "IA"], http_externo: ["Third-party API", "API de terceros"], libreria: ["Unclassified library", "Librería sin clasificar"],
+  };
+  var efectoDe = function (id) { var n = porId[id]; return (n && n.at && n.at.efecto) || null; };
+  /** Lo que un método llama fuera del sistema (él y lo que llama en su recorrido): externo, llamada y línea. */
+  function efectosDeMetodo(mid) {
+    indices();
+    var ps = IX.paso[mid], x = TZ.idx[mid] || {}, out = [], arch = String((ps && ps.p && ps.p.evidencia) || "").split("#")[0];
+    var esExt = function (id) { return (porId[id] && porId[id].t === "ext") || RED.tipo[id] === "ext"; };
+    if (ps) [ps.p].concat(ps.debajo).forEach(function (p) {
+      (p.toca || []).forEach(function (k) {
+        if (k.verbo !== "llama_a") return;
+        var id = idDeTabla(k.hasta, x.c);
+        if (!esExt(id) || out.some(function (o) { return o.id === id && o.llamada === k.llamada; })) return;
+        var a = String(p.evidencia).split("#")[0];
+        out.push({ id: id, llamada: k.llamada || null, linea: k.linea || null, ev: k.linea ? a + "#L" + k.linea : p.evidencia, propio: a === arch && p === ps.p });
+      });
+    });
+    else (RED.sale[mid] || []).forEach(function (a) { if (a.v === "llama_a" && esExt(a.b)) out.push({ id: a.b, llamada: null, linea: null, ev: a.ev, propio: true }); });
+    return out;
+  }
+  function efectosHtml(ef) {
+    return '<ul class="tz-ul">' + ef.map(function (e) {
+      var f = efectoDe(e.id), cat = (f && f.categoria) || "http_externo", vb = VERBO_EFECTO[cat] || VERBO_EFECTO.libreria;
+      var nom = TZ.idx[e.id] ? '<button type="button" class="tz-tbm-nom tz-ir" style="font-size:12.5px" data-tz-ir="' + esc(e.id) + '">' + esc(nombreDeId(e.id)) + "</button>" : "<b>" + esc(nombreDeId(e.id)) + "</b>";
+      return "<li>" + L(vb[0], vb[1]) + " " + nom + (e.linea ? " · L" + e.linea : "") + (e.llamada ? " " + codigo(e.llamada) : "") +
+        (f && f.clasificado === false ? ' <small class="tz-falta">' + L("unclassified: ask the agent to classify it", "sin clasificar: pedile al agente que la clasifique") + "</small>" : "") +
+        (e.ev ? ' <button type="button" class="btn tz-mini" data-acc="tz-codigo-ev" data-ev="' + esc(e.ev) + '">' + L("See code", "Ver código") + "</button>" : "") + "</li>";
+    }).join("") + "</ul>";
+  }
+  /** La ficha de un sistema externo: qué es, cómo se configura y quién lo usa en la cadena. */
+  function seccionExterno(x) {
+    var f = efectoDe(x.id), n = porId[x.id], out = "";
+    if (!f) return fx(L("External system", "Sistema externo"), L("Written by hand: the index found no call to it in the code. ", "Escrito a mano: el índice no encontró llamadas a él en el código. ") + falta(L("If the code uses it, its SDK or host isn't recognized: ask the agent to add it with an extractor (efectos).", "Si el código lo usa, su SDK o su host no se reconocen: pedile al agente que lo sume con un extractor (efectos).")));
+    var c = CATEGORIA_EFECTO[f.categoria] || [f.categoria, f.categoria];
+    out += fx(L("What it is", "Qué es"), '<span class="chip">' + L(c[0], c[1]) + "</span> " + codigo(f.dependencia === "http" ? "HTTP" : f.dependencia) + (f.host ? " · " + codigo(f.host) : "") +
+      " <small>" + (n && n.p ? L("its page replaces the generated node", "su página reemplaza al nodo generado") : L("generated by the index (no page: write an ext- page to describe it)", "generado por el índice (sin página: escribí una página ext- para describirlo)")) + "</small>" +
+      (f.clasificado === false ? '<br><small class="tz-falta">' + L("Third-party dependency the catalog doesn't recognize: a gap for the agent to classify (extractor «efectos») or exclude («quitar»).", "Dependencia de terceros que el catálogo no reconoce: un hueco para que el agente la clasifique (extractor «efectos») o la excluya («quitar»).") + "</small>" : ""));
+    out += fx(L("Configuration", "Configuración"), f.env && f.env.length ? f.env.map(function (v) { return codigo(v); }).join(" ") + " <small>" + L("environment variables (names only)", "variables de entorno (solo nombres)") + "</small>" : falta(L("No environment variable configures it in the code the index read (it may come from a file or a secret manager).", "Ninguna variable de entorno lo configura en el código que leyó el índice (puede venir de un archivo o de un gestor de secretos).")));
+    var quien = entraSale(x.id, { llama_a: 1 }, "entra");
+    out += fx(L("Who uses it", "Quién lo usa"), quien.length ? listaIds(quien, 12) : L("nobody in this chain", "nadie en esta cadena"));
+    var usos = f.usos || [];
+    out += fx(L("Calls in the code", "Llamadas en el código"), usos.length ? '<ul class="tz-ul">' + usos.slice(0, 10).map(function (u) { return "<li>" + codigo(u.llamada) + " <small>" + esc(String(u.evidencia).replace(/^[^:]+:/, "")) + '</small> <button type="button" class="btn tz-mini" data-acc="tz-codigo-ev" data-ev="' + esc(String(u.evidencia).replace(/^[^:]+:/, "")) + '">' + L("See code", "Ver código") + "</button></li>"; }).join("") + "</ul>" + (usos.length > 10 ? '<span class="tz-mas">' + L("and " + (usos.length - 10) + " more", "y " + (usos.length - 10) + " más") + "</span>" : "") : L("none recorded", "ninguna registrada"));
+    return out;
+  }
   function seccionCola(x) {
     var pub = [], con = [];
     (D.edges || []).forEach(function (e) { if (e.h !== x.id) return; if (e.v === "publica_en") pub.push(e.s); else if (e.v === "consume_de") con.push(e.s); });
@@ -800,6 +853,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     else if (x.tipo === "endpoint") cuerpo = seccionEndpoint(x);
     else if (x.tipo === "tabla") cuerpo = seccionTabla(x);
     else if (x.tipo === "queue") cuerpo = seccionCola(x);
+    else if (x.tipo === "ext") cuerpo = seccionExterno(x);
     else if (x.tipo === "feat") cuerpo = seccionFeat(x);
     var pedir = pedirHtml(arch);
     return '<div class="m3-caja tz-ficha" style="border-color:' + cc + '">' +
@@ -843,6 +897,7 @@ export const TRAZA_CSS =
   ".tz-falta{color:var(--suave);font-style:italic}.tz-ok{color:#5EDBB0}.tz-mas{color:var(--suave);font-size:11.5px}" +
   ".tz-ul,.tz-ol{margin:4px 0 0;padding-left:16px}.tz-ul li,.tz-ol li{margin:2px 0}" +
   ".tz-fx-ancho{grid-template-columns:1fr;gap:4px}.tz-tabla td,.tz-tabla th{word-break:normal;white-space:nowrap}.tz-tabla td:first-child{white-space:normal;overflow-wrap:anywhere}" +
+  ".tz-mini{padding:1px 7px;font-size:10.5px;margin-left:4px}" +
   ".tz-tabla{border-collapse:collapse;font-size:11.5px;width:100%}.tz-tabla th{color:var(--suave);font-weight:500;text-align:left}.tz-tabla td,.tz-tabla th{padding:2px 6px 2px 0;border-bottom:1px solid var(--borde)}" +
   ".tz-tabla tr.tz-toca td{background:rgba(245,185,74,.10);color:#FFFFFF}.tz-tabla tr.tz-toca td:first-child{box-shadow:inset 2px 0 0 #F5B94A;padding-left:6px}" +
   ".tz-uso{display:inline-block;margin:0 4px 0 0;padding:0 6px;border:1px solid;border-radius:9px;font:600 10px var(--sans);letter-spacing:.04em}.tz-uso.esc{color:#F5B94A;border-color:#F5B94A}.tz-uso.lee{color:#8FD3FF;border-color:#8FD3FF}" +

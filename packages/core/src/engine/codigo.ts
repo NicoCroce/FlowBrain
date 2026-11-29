@@ -89,6 +89,9 @@ export interface DatosArchivo {
   conColumnas: number;
   /** Accesos a tablas que no tienen página en el brain, con su línea. */
   sinPagina: Array<{ tabla: string; linea: number }>;
+  /** Llamadas a sistemas externos (SDKs, librerías, APIs de terceros), y las de una dependencia sin clasificar. */
+  efectos: number;
+  sinClasificar: Array<{ dependencia: string; linea: number }>;
 }
 
 const clave = (archivo: string, simbolo: string) => `${archivo}#${simbolo}`;
@@ -145,7 +148,7 @@ export function crearIndiceCodigo(graph: Graph, fichas: Ficha[], archivos: strin
   const delArchivo = (evidencia: string) => {
     const m = /^([^#]+)#L(\d+)/.exec(evidencia);
     if (!m) return null;
-    const d = porArchivo.get(m[1]!) ?? porArchivo.set(m[1]!, { llamadas: 0, accesos: 0, conColumnas: 0, sinPagina: [] }).get(m[1]!)!;
+    const d = porArchivo.get(m[1]!) ?? porArchivo.set(m[1]!, { llamadas: 0, accesos: 0, conColumnas: 0, sinPagina: [], efectos: 0, sinClasificar: [] }).get(m[1]!)!;
     return { d, linea: Number(m[2]) };
   };
   for (const s of sinPagina) delArchivo(s.evidencia)?.d.sinPagina.push({ tabla: s.tabla, linea: delArchivo(s.evidencia)!.linea });
@@ -159,6 +162,10 @@ export function crearIndiceCodigo(graph: Graph, fichas: Ficha[], archivos: strin
         if (a.columnas?.length) da.conColumnas++;
       }
     } else if (a.verbo === "llama_a" && da) da.llamadas++;
+    if (a.llamada && da) {
+      da.efectos++;
+      if (a.sinClasificar) da.sinClasificar.push({ dependencia: a.hasta.replace(/^ext-/, ""), linea: delArchivo(a.evidencia)!.linea });
+    }
     if (a.verbo === "llama_a" && a.endpoint) {
       const m = /^([^#]+)#L(\d+)/.exec(a.evidencia);
       const e = m ? estructura.get(m[1]!) : undefined;

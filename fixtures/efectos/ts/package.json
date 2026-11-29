@@ -1,0 +1,4 @@
+{
+  "name": "tienda-api",
+  "dependencies": { "express": "^4.19.0", "nodemailer": "^6.9.0", "@aws-sdk/client-s3": "^3.600.0", "ioredis": "^5.4.0", "lodash": "^4.17.21", "pino": "^9.0.0", "acme-notify": "^1.0.0", "axios": "^1.7.0" }
+}

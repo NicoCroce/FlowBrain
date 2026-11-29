@@ -1,0 +1,1 @@
+{ "name": "tienda/api", "require": { "stripe/stripe-php": "^13.0", "laravel/framework": "^11.0" } }

@@ -300,6 +300,36 @@ export interface InfraCruda {
 
 export type Forma = Record<string, string>;
 
+/** Qué hace un efecto externo, por el proveedor que lo ejecuta. `libreria`: una dependencia de terceros sin clasificar. */
+export const CATEGORIAS_EFECTO = ["mail", "almacenamiento", "pagos", "mensajeria", "cache", "ia", "http_externo", "libreria"] as const;
+export type CategoriaEfecto = (typeof CATEGORIAS_EFECTO)[number];
+
+/**
+ * Un efecto externo: una llamada a un SDK, una librería que ejecuta algo fuera del proceso (manda un mail, sube un
+ * archivo, cobra, publica, cachea, le pregunta a un modelo) o una API de terceros por HTTP. Sale de cruzar las
+ * dependencias del manifiesto con las llamadas sobre lo que se crea a partir de ellas (`nodemailer` →
+ * `transporter.sendMail`), en cualquier lenguaje.
+ */
+export interface EfectoCrudo {
+  paquete: string;
+  archivo: string;
+  /** Línea de la llamada (la del método invocado). */
+  linea: number;
+  categoria: CategoriaEfecto;
+  /** Proveedor legible: `SMTP`, `AWS S3`, `Stripe`, un host (`api.ejemplo.com`). */
+  servicio: string;
+  /** Dependencia del manifiesto (`nodemailer`, `@aws-sdk/client-s3`, `boto3`) o, en HTTP, el cliente (`requests`). */
+  dependencia: string;
+  /** Lo que se llama, como está escrito (`transporter.sendMail`, `s3.put_object`). */
+  llamada: string;
+  /** HTTP: el host externo, si la URL lo dice. */
+  host?: string;
+  /** Variables de entorno que configuran el cliente (solo nombres, nunca valores). */
+  env?: string[];
+  /** `false`: dependencia de terceros que el catálogo no reconoce; queda como hueco para que el agente la clasifique. */
+  clasificado: boolean;
+}
+
 export interface Extraccion {
   parser: string;
   archivos: ArchivoCrudo[];
@@ -319,6 +349,8 @@ export interface Extraccion {
   formas: Record<string, Record<string, Forma>>;
   /** Paquetes cuyos endpoints declara este parser con autoridad (OpenAPI). */
   autoritativo: string[];
+  /** Efectos externos: SDKs, librerías que ejecutan algo y APIs de terceros. */
+  efectos?: EfectoCrudo[];
   /** Accesos a tablas que un extractor quitó (`quitar`): los accesos aprendidos no los vuelven a sumar. */
   accesosQuitados?: Array<{ archivo: string; linea: number }>;
 }

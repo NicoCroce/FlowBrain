@@ -264,7 +264,7 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
     "recorrido",
     {
       description:
-        "What the code executes from an endpoint, a method, a front-end hook/function or a screen (`pantalla /path`): steps in call order (front → endpoint → controller → service → repository) with repo:path#Ln and what each step touches (lee_de/escribe_en table, llama_a endpoint). `via` marks hops over HTTP, events or queues; `repite`, a method already walked; `aviso`, a known gap. A generic executor (a call through an interface parameter with several implementations: use-case executor, handler, bus, strategy) goes only to the implementation each caller passes; `aviso: unresolved dynamic dispatch` lists the candidates when it cannot tell (open the caller, do not assume all of them).",
+        "What the code executes from an endpoint, a method, a front-end hook/function or a screen (`pantalla /path`): steps in call order (front → endpoint → controller → service → repository) with repo:path#Ln and what each step touches (lee_de/escribe_en table, llama_a endpoint, llama_a ext-…: an external effect —SDK, library or third-party API: mail, storage, payments, messaging, cache, AI— with \`llamada\` and \`linea\` of the call). `via` marks hops over HTTP, events or queues; `repite`, a method already walked; `aviso`, a known gap. A generic executor (a call through an interface parameter with several implementations: use-case executor, handler, bus, strategy) goes only to the implementation each caller passes; `aviso: unresolved dynamic dispatch` lists the candidates when it cannot tell (open the caller, do not assume all of them).",
       inputSchema: { desde: z.string().min(1).describe("endpoint (\"METHOD /path\", /path or id) or symbol (Class.method, function, path#Class.method) or screen (\"pantalla /login\")"), ...presupuesto, ...deCerebro },
     },
     async (a) => correr("recorrido", a, (ctx, args) => recorrido(ctx, args)),
@@ -299,7 +299,7 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
     "impacto",
     {
       description:
-        "If a piece changes (table, endpoint, service, external, feature or code symbol), what is affected: features and technical pieces by level with the reason; for a table, also which methods read or write it.",
+        "If a piece changes (table, endpoint, service, external —a provider such as ext-smtp-nodemailer: what breaks if it changes—, feature or code symbol), what is affected: features and technical pieces by level with the reason; for a table, also which methods read or write it.",
       inputSchema: { pieza: z.string().min(1).describe("node id, name, \"METHOD /path\" or symbol"), ...presupuesto, ...deCerebro },
     },
     async (a) => correr("impacto", a, (ctx, args) => impactoDe(ctx, args)),

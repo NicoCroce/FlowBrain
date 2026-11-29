@@ -2685,6 +2685,7 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
       let request: string | null = null;
       let response: string | null = null;
       let lineaEv = linea(call);
+      let archivoEv = archivo;
       if (fw === "fastify") {
         const gen = call.typeArguments?.[0];
         if (gen && ts.isTypeLiteralNode(gen)) {
@@ -2698,7 +2699,11 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
       } else {
         const handler = funcionDe(call.arguments[call.arguments.length - 1]);
         if (handler) {
-          if (handler.nombrada) lineaEv = linea(handler.nodo);
+          // Un handler importado vive en otro archivo: la evidencia es la de su declaración, en su archivo.
+          if (handler.nombrada) {
+            lineaEv = linea(handler.nodo);
+            archivoEv = rel(handler.nodo.getSourceFile());
+          }
           const [req, res] = handler.fn.parameters;
           const reqT = req?.type && ts.isTypeReferenceNode(req.type) ? req.type.typeArguments : undefined;
           const resT = res?.type && ts.isTypeReferenceNode(res.type) ? res.type.typeArguments : undefined;
@@ -2706,7 +2711,7 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
           response = nombreTipo(resT?.[0]) ?? nombreTipo(reqT?.[1]);
         }
       }
-      out.endpoints.push({ paquete, metodo: metodo.toUpperCase(), ruta: normalizarRuta(primero.text), request, response, archivo, linea: lineaEv });
+      out.endpoints.push({ paquete, metodo: metodo.toUpperCase(), ruta: normalizarRuta(primero.text), request, response, archivo: archivoEv, linea: lineaEv });
       return true;
     };
 

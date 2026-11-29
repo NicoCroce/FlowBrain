@@ -14,6 +14,8 @@ import type { CamposLlamada, Extraccion, Forma, InfraCruda, LlamadaCruda, Parser
 import { paqueteDe } from "./tipos.js";
 import { libreriasPorAlias } from "./alias.js";
 import { casosDeTest, ES_CODIGO_DE_TEST } from "./casos-de-test.js";
+import { categoriaDeVariable, efectosDelRepo, esHostExterno, variablesDeEntorno } from "./efectos.js";
+import type { CategoriaEfecto, EfectoCrudo } from "./tipos.js";
 
 /** Parsers en orden de prioridad: los posteriores pisan formas y, si son autoritativos, endpoints. */
 export const PARSERS: Parser[] = [tsParser, phpParser, openapiParser, esquemaParser, infraParser];
@@ -37,6 +39,33 @@ export interface AristaExtraida {
   verbo: "llama_a" | "lee_de" | "escribe_en" | "publica_en" | "consume_de";
   /** Columnas leídas o escritas, en los accesos a tablas donde se conocen. */
   columnas?: string[];
+  /** Llamada a un externo (SDK, librería o API de terceros), como está escrita (`transporter.sendMail`). */
+  llamada?: string;
+  /** El externo es una dependencia de terceros que el catálogo no clasifica: un hueco para el agente. */
+  sinClasificar?: true;
+}
+
+/**
+ * Un sistema externo que el código usa (SDK, librería que ejecuta algo, API de terceros), con el nodo al que va:
+ * una página `ext-` que coincide por paquete, servicio o host, o uno generado (`pagina: false`) que `compile` crea.
+ */
+export interface ExternoIndex {
+  id: string;
+  nombre: string;
+  categoria: CategoriaEfecto;
+  /** Dependencia del manifiesto o cliente HTTP. */
+  dependencia: string;
+  host?: string;
+  /** Variables de entorno que lo configuran (nombres). */
+  env?: string[];
+  /** `false`: dependencia de terceros sin clasificar (hueco). */
+  clasificado: boolean;
+  /** Hay una página escrita a mano para él. */
+  pagina: boolean;
+  /** Servicios que lo usan. */
+  desde: string[];
+  /** Cada llamada: evidencia y lo que se llama. */
+  usos: Array<{ evidencia: string; llamada: string }>;
 }
 
 export interface EsquemaTabla {
@@ -95,6 +124,8 @@ export interface ResultadoIndex {
    * endpoint: `deriva` lo compara con el tipo que declara el back. Siempre presente (vacío si el parser no lo sabe).
    */
   campos: Record<string, CamposLlamada>;
+  /** Sistemas externos usados (SDKs, librerías, APIs de terceros), con su nodo y cada llamada. */
+  externos?: ExternoIndex[];
   /** Tablas del esquema (DDL, migraciones, modelos de ORM, extractores) que todavía no tienen página: el borrador las propone. */
   tablasSinPagina?: Array<{ tabla: string; evidencia: string }>;
   contratos: Contrato[];
@@ -322,6 +353,8 @@ export async function indexar(
   const extracciones: Extraccion[] = [];
   for (const p of PARSERS.filter((p) => p.detect(repo))) extracciones.push(await extraccion(p));
   const x = fusionar(extracciones);
+  // Efectos externos (SDKs, librerías, APIs de terceros), en cualquier lenguaje: antes de los extractores, que los corrigen.
+  x.efectos = efectosDelRepo(repo, { esTest: esArchivoDeTest, propios: paquetesPublicados(repo).flatMap((p) => (p.nombre ? [p.nombre] : [])) });
   // Extractores escritos para este repo (`extractors/<repo>/`): completan lo que los parsers no entienden.
   avisar(progreso, { etapa: "extractores", repo: repoId });
   const extractores = await correrExtractores(raizBrain, repoId, repo, x);
@@ -407,6 +440,7 @@ export async function indexar(
 
   // ---------- Llamadas ----------
   const aristas: AristaExtraida[] = [];
+  const accesosExternos: AristaExtraida[] = [];
   const pendientes: Pendiente[] = [];
   const destinosPorClave = (clave: string, tipos: string[]) => nodos.filter((n) => tipos.includes(n.tipo) && clavesDe(n).has(clave));
   // Prefijo que aporta cada base dinámica (`${env.apiBaseUrl}` → `/api`), aprendido de las llamadas que
@@ -423,14 +457,33 @@ export async function indexar(
     if (c.length === 1) prefijosPorBase.set(baseDe(l), (prefijosPorBase.get(baseDe(l)) ?? new Set()).add(prefijo(c[0]!.ruta, l.url.ruta)));
   }
 
+  // Una llamada HTTP a un host de internet que no es de ningún nodo, o a una URL que sale entera de la variable de un
+  // proveedor (`EMAIL_HOST`), es un efecto externo: va a un nodo externo (de página o generado), no queda pendiente.
+  const efectoHttp = (l: LlamadaCruda): EfectoCrudo | null => {
+    const llamada = `${l.metodo} ${l.url.texto}`.slice(0, 120);
+    if (l.url.base === "literal" && l.url.host && esHostExterno(l.url.host)) return { paquete: l.paquete, archivo: l.archivo, linea: l.linea, categoria: "http_externo", servicio: l.url.host, dependencia: "http", llamada, host: l.url.host, clasificado: true };
+    if (l.url.base !== "dinamica") return null;
+    const v = variablesDeEntorno(l.url.texto)[0] ?? /^\$\{(?:env:|(?:[\w$]+\.)*)([A-Z_][A-Z0-9_]*)!?\}/.exec(l.url.texto)?.[1];
+    const categoria = v ? categoriaDeVariable(v) : null;
+    return v && categoria ? { paquete: l.paquete, archivo: l.archivo, linea: l.linea, categoria, servicio: v, dependencia: "http", llamada, env: [v], clasificado: true } : null;
+  };
+  const efectosHttp = new Set<LlamadaCruda>();
   for (const l of x.llamadas) {
     for (const desde of svcsDe.get(l.paquete) ?? []) {
       const evidencia = ev(l.archivo, l.linea);
+      const externo = () => {
+        const e = efectoHttp(l);
+        if (!e) return false;
+        if (!efectosHttp.has(l)) (x.efectos ??= []).push(e);
+        efectosHttp.add(l);
+        return true;
+      };
       const pendiente = (motivo: string, candidatos: Pendiente["candidatos"], objetivo: string | null = null) =>
         pendientes.push({ candidatos, desde, evidencia, motivo, objetivo, referencia: `${l.metodo} ${l.url.texto}`, verbo: "llama_a", llamada: { metodo: l.metodo, ruta: l.url.ruta, base: l.url.base === "literal" ? (l.url.host ?? "") : baseDe(l) } });
       if (l.url.base === "literal" && l.url.host) {
         const etiquetas = [l.url.host, ...l.url.host.split(/[.]/)].map(normalizar);
         const hits = [...new Set(etiquetas.flatMap((e) => destinosPorClave(e, ["svc", "ext"]).map((n) => n.id)))].sort(cmp);
+        if (hits.length === 0 && externo()) continue;
         if (hits.length !== 1) {
           pendiente(hits.length === 0 ? `host sin nodo: ${l.url.host}` : "host ambiguo", hits.map((h) => ({ endpoint: null, hasta: h })), l.url.host);
           continue;
@@ -441,6 +494,7 @@ export async function indexar(
         continue;
       }
       if (!l.url.ruta) {
+        if (externo()) continue;
         pendiente("URL sin ruta reconocible", []);
         continue;
       }
@@ -451,6 +505,7 @@ export async function indexar(
         const c = (desempate[0] ?? cands[0])!;
         aristas.push({ dato: null, desde, endpoint: epId(c.svc, c.metodo, c.ruta), evidencia, hasta: c.svc, origen: "inferido", verbo: "llama_a" });
       } else {
+        if (cands.length === 0 && externo()) continue;
         pendiente(
           cands.length === 0 ? `base dinámica y ningún endpoint conocido coincide con ${l.metodo} ${l.url.ruta}` : "varios endpoints coinciden",
           cands.map((c) => ({ endpoint: epId(c.svc, c.metodo, c.ruta), hasta: c.svc })).sort((a, b) => cmp(a.endpoint, b.endpoint)),
@@ -480,6 +535,35 @@ export async function indexar(
     }
   }
 
+  // ---------- Efectos externos: cada llamada va al nodo externo de página que coincide, o a uno generado ----------
+  // No entran en `aristas` (lo que proponen los borradores: un nodo generado no tiene página a la que apuntar);
+  // `compile` crea los generados y la relación de cada servicio con ellos.
+  const externos = new Map<string, ExternoIndex>();
+  const etiqueta = (host: string) => host.split(".").slice(0, -1).pop() ?? host;
+  for (const e of x.efectos ?? []) {
+    const claves = [e.dependencia, e.servicio, ...(e.host ? [e.host, etiqueta(e.host)] : [])].filter((k) => k && k !== "http").map(normalizar);
+    const hits = [...new Set(claves.flatMap((k) => destinosPorClave(k, ["ext"]).map((n) => n.id)))].sort(cmp);
+    const generico = /^(smtp|http|aws|redis|memcached)$/i.test(e.servicio) && e.dependencia !== "http";
+    const base = e.host ? etiqueta(e.host) : e.servicio === e.dependencia || e.dependencia === "http" ? e.servicio : generico ? `${e.servicio}-${e.dependencia}` : e.servicio;
+    const id = hits.length === 1 ? hits[0]! : `ext-${slug(base.replace(/^@/, "").replace(/\//g, "-")) || "externo"}`;
+    const nombre = e.host ? e.host : e.dependencia === "http" ? `${e.servicio} · HTTP` : e.servicio === e.dependencia ? e.servicio : `${e.servicio} · ${e.dependencia}`;
+    const evidencia = ev(e.archivo, e.linea);
+    const x0 = externos.get(id) ?? externos.set(id, { id, nombre: hits.length === 1 ? (nodos.find((n) => n.id === id)?.nombre ?? nombre) : nombre, categoria: e.categoria, dependencia: e.dependencia, ...(e.host ? { host: e.host } : {}), clasificado: e.clasificado, pagina: hits.length === 1, desde: [], usos: [] }).get(id)!;
+    if (e.env?.length) x0.env = [...new Set([...(x0.env ?? []), ...e.env])].sort(cmp);
+    if (!x0.usos.some((u) => u.evidencia === evidencia && u.llamada === e.llamada)) x0.usos.push({ evidencia, llamada: e.llamada });
+    for (const desde of svcsDe.get(e.paquete) ?? []) {
+      if (!x0.desde.includes(desde)) x0.desde.push(desde);
+      // Una página del externo ya es destino de aristas propuestas; un generado solo vive en los accesos.
+      const a: AristaExtraida = { dato: null, desde, endpoint: null, evidencia, hasta: id, origen: "parser", verbo: "llama_a", llamada: e.llamada, ...(e.clasificado ? {} : { sinClasificar: true as const }) };
+      if (x0.pagina) aristas.push(a);
+      else accesosExternos.push(a);
+    }
+  }
+  for (const e of externos.values()) {
+    e.desde.sort(cmp);
+    e.usos.sort((a, b) => cmp(a.evidencia, b.evidencia) || cmp(a.llamada, b.llamada));
+  }
+
   // ---------- Eventos con cola conocida: el servicio publica en ella o consume de ella ----------
   for (const [svc, eventos] of eventosPorSvc) {
     for (const e of eventos) {
@@ -497,7 +581,7 @@ export async function indexar(
     if (!unicas.has(k)) unicas.set(k, a);
   }
   const todas = new Map<string, AristaExtraida>();
-  for (const a of aristas) todas.set([a.evidencia, a.verbo, a.hasta, a.endpoint ?? "", a.desde].join("\u0000"), a);
+  for (const a of [...aristas, ...accesosExternos]) todas.set([a.evidencia, a.verbo, a.hasta, a.endpoint ?? "", a.desde].join("\u0000"), a);
   const accesos = [...todas.values()].sort((a, b) => cmpTuple([a.evidencia, a.verbo, a.hasta, a.endpoint ?? "", a.desde], [b.evidencia, b.verbo, b.hasta, b.endpoint ?? "", b.desde]));
   const aristasFinales = [...unicas.values()].sort((a, b) => cmpTuple([a.desde, a.verbo, a.hasta, a.endpoint ?? ""], [b.desde, b.verbo, b.hasta, b.endpoint ?? ""]));
   pendientes.sort((a, b) => cmpTuple([a.desde, a.evidencia, a.referencia], [b.desde, b.evidencia, b.referencia]));
@@ -602,6 +686,7 @@ export async function indexar(
     accesos,
     pendientes,
     campos: Object.fromEntries(x.llamadas.filter((l) => l.campos).map((l) => [ev(l.archivo, l.linea), l.campos!] as const).sort(([a], [b]) => cmp(a, b))),
+    ...(externos.size ? { externos: [...externos.values()].sort((a, b) => cmp(a.id, b.id)) } : {}),
     ...(tablasSinPagina.size ? { tablasSinPagina: [...tablasSinPagina.values()].sort((a, b) => cmp(a.tabla, b.tabla)) } : {}),
     contratos: contratos.sort((a, b) => cmp(a.svc, b.svc)),
     archivos: {
@@ -700,7 +785,7 @@ export async function escribirIndex(raizBrain: string, r: ResultadoIndex): Promi
   const rutas = rutasIndex(r.repo);
   const salidas: Record<string, string> = {
     [rutas.archivos]: stringifyCanonical(r.archivos),
-    [rutas.extraccion]: stringifyCanonical({ accesos: r.accesos, aristas: r.aristas, campos: r.campos, pendientes: r.pendientes, repo: r.repo, servicios: r.servicios }),
+    [rutas.extraccion]: stringifyCanonical({ accesos: r.accesos, aristas: r.aristas, campos: r.campos, ...(r.externos?.length ? { externos: r.externos } : {}), pendientes: r.pendientes, repo: r.repo, servicios: r.servicios }),
   };
   for (const c of r.contratos) salidas[rutas.contrato(c.svc)] = stringifyCanonical(c);
   if (r.extractores.length) salidas[RUTA_INFORME_EXTRACTORES(r.repo)] = stringifyCanonical({ extractores: r.extractores, repo: r.repo });

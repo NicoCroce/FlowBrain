@@ -17,11 +17,11 @@ import { ConsultaError, normalizar } from "./herramientas.js";
  * puntaje: su fidelidad es incierta. No cuenta como 100 ni como 0, no entra al promedio y se informa aparte.
  */
 
-export const SIGNALS = ["llamadas", "http", "datos", "entradas", "contrato", "pantallas"] as const;
+export const SIGNALS = ["llamadas", "http", "datos", "entradas", "contrato", "pantallas", "efectos"] as const;
 export type Signal = (typeof SIGNALS)[number];
 
 /** Peso de cada signal en el puntaje. Las que dicen por dónde pasa el dato pesan el doble. */
-export const PESOS: Record<Signal, number> = { llamadas: 2, http: 2, datos: 2, entradas: 2, contrato: 1, pantallas: 1 };
+export const PESOS: Record<Signal, number> = { llamadas: 2, http: 2, datos: 2, entradas: 2, contrato: 1, pantallas: 1, efectos: 1 };
 
 /** Qué mide cada signal, para quien lee el informe. */
 export const QUE_MIDE: Record<Signal, string> = {
@@ -31,6 +31,7 @@ export const QUE_MIDE: Record<Signal, string> = {
   entradas: "endpoints served here whose flow reaches a table, a service or a queue",
   contrato: "endpoints served here with a response type",
   pantallas: "screens rendered here from which an HTTP call is reached",
+  efectos: "calls to third-party dependencies (SDKs, libraries) classified as an external effect (mail, storage, payments…)",
 };
 
 export interface FidelidadArchivo {
@@ -302,6 +303,15 @@ export function fidelidadDeArchivos(ctx: Contexto, opciones: OpcionesFidelidad =
       if (d!.accesos - d!.conColumnas > 0) tarea("datos", "agente", `${cuantos(d!.accesos - d!.conColumnas, "table access", "table accesses")} without knowing which columns ${d!.accesos - d!.conColumnas === 1 ? "it touches" : "they touch"}`, "Teach the index to read the columns, with an extractor.");
     }
 
+    if (d?.efectos) {
+      signals.efectos = { ok: d.efectos - d.sinClasificar.length, total: d.efectos };
+      if (d.sinClasificar.length) {
+        const deps = [...new Set(d.sinClasificar.map((s) => s.dependencia))].sort(cmp).slice(0, 4).join(", ");
+        faltas.push(`${cuantos(d.sinClasificar.length, "call", "calls")} to an unclassified third-party dependency (${deps}; ${lineas(d.sinClasificar.map((s) => s.linea))})`);
+        tarea("efectos", "agente", `${cuantos(d.sinClasificar.length, "call", "calls")} to a third-party dependency the index doesn't classify (${deps})`, "Read what it does: if it sends something out of the process (mail, files, payments, messages, cache, AI, an API), classify it with an extractor (efectos); if it doesn't, remove it (quitar, tipo efecto).", d.sinClasificar.map((s) => s.linea));
+      }
+    }
+
     const en = entradas.get(archivo);
     if (en) {
       signals.entradas = { ok: en.total - en.sinDestino.length, total: en.total };
@@ -469,6 +479,7 @@ export const COMO_RESOLVER: Record<Signal, string> = {
   entradas: "Run `flowbrain flow \"METHOD /path\"` to see where the flow stops. It is almost always an unresolved call along the way: declare it in `calls.yaml` (section `llamadas`). If the endpoint really touches no data or other services, note it and move on.",
   contrato: "The index could not read what the endpoint returns. Follow `flowbrain coverage --guide` to teach it to read this framework's response type with an extractor.",
   pantallas: "Run `flowbrain screen <path>` and look in the code for how the screen requests its data (a store, a hook, its own client). If it calls through a path the index does not follow, declare it in `calls.yaml` or teach it with an extractor (`flowbrain coverage --guide`). If the screen really does not call the back end, note it.",
+  efectos: "Open the call at the given line and read what the dependency does. If it sends something out of the process (mail, files, payments, messages, cache, an AI model, a third-party API), classify it with a project extractor (`flowbrain coverage --guide`): `efectos: [{ archivo, linea, categoria: \"mail\" | \"almacenamiento\" | \"pagos\" | \"mensajeria\" | \"cache\" | \"ia\" | \"http_externo\", servicio: \"SMTP\", dependencia, llamada, env: [\"SMTP_HOST\"] }]`. If it is not an effect (a pure utility, logging, validation), remove it: `quitar: [{ tipo: \"efecto\", archivo, linea }]`. Also add the effects the index missed (an SDK through a wrapper or a client injected by a container).",
 };
 
 /** Reglas del plan: valen para cualquier falta. */

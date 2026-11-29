@@ -1,0 +1,47 @@
+import { cmp } from "./canonical.js";
+
+/** Categorías de un efecto externo (las mismas que lee el parser). */
+export const CATEGORIAS_EXTERNO = ["mail", "almacenamiento", "pagos", "mensajeria", "cache", "ia", "http_externo", "libreria"] as const;
+
+/** Un externo de la extracción (`externos` de `_build/extraction/<repo>.json`), juntado entre repos. */
+export interface ExternoExtraido {
+  id: string;
+  nombre: string;
+  categoria: string;
+  dependencia: string;
+  host?: string;
+  env?: string[];
+  clasificado: boolean;
+  pagina: boolean;
+  desde: Array<{ repo: string; svc: string }>;
+  usos: Array<{ evidencia: string; llamada: string }>;
+}
+
+/**
+ * Los externos que detectó el índice en cada repo (SDKs, librerías que ejecutan algo, APIs de terceros), uno por id:
+ * el mismo proveedor usado desde dos repos es un solo nodo, con las llamadas y la configuración de los dos.
+ */
+export function externosDeExtracciones(contenidos: string[]): ExternoExtraido[] {
+  const out = new Map<string, ExternoExtraido>();
+  for (const c of contenidos) {
+    let j: { repo?: string; externos?: Array<Omit<ExternoExtraido, "desde"> & { desde?: string[] }> };
+    try {
+      j = JSON.parse(c);
+    } catch {
+      continue;
+    }
+    for (const e of j.externos ?? []) {
+      if (!e || typeof e.id !== "string" || !/^ext-[a-z0-9]+(-[a-z0-9]+)*$/.test(e.id)) continue;
+      const x = out.get(e.id) ?? out.set(e.id, { id: e.id, nombre: e.nombre, categoria: e.categoria, dependencia: e.dependencia, ...(e.host ? { host: e.host } : {}), clasificado: e.clasificado !== false, pagina: !!e.pagina, desde: [], usos: [] }).get(e.id)!;
+      if (e.clasificado === false) x.clasificado = false;
+      if (e.env?.length) x.env = [...new Set([...(x.env ?? []), ...e.env])].sort(cmp);
+      for (const svc of e.desde ?? []) if (!x.desde.some((d) => d.svc === svc)) x.desde.push({ repo: j.repo ?? "", svc });
+      for (const u of e.usos ?? []) if (!x.usos.some((v) => v.evidencia === u.evidencia && v.llamada === u.llamada)) x.usos.push(u);
+    }
+  }
+  for (const x of out.values()) {
+    x.desde.sort((a, b) => cmp(a.svc, b.svc));
+    x.usos.sort((a, b) => cmp(a.evidencia, b.evidencia) || cmp(a.llamada, b.llamada));
+  }
+  return [...out.values()].sort((a, b) => cmp(a.id, b.id));
+}

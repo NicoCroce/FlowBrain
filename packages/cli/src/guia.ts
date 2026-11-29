@@ -177,7 +177,9 @@ $ARGUMENTS
      it with a project extractor (\`despacho\` and \`liga\`, see \`/flowbrain-study\`); a one-off local variable goes
      in \`calls.yaml\` (\`llamadas\`). Never declare the executor calling every implementation.
    - An endpoint that does not reach a table and has no calls to resolve probably does not touch data: it is not an
-     error.
+     error. Unless it does something outside: check that its trace shows the external effects its code has (a mail, a
+     file, a payment, a message, a third-party API); if one is missing or unclassified, complete it with an extractor
+     (\`efectos\`, see \`/flowbrain-study\`).
    When done, \`flowbrain brains viewer\`.
 
 8. **Audit what the parser did not see.** The console only knows the calls it detected: if a module calls the back
@@ -402,6 +404,8 @@ $ARGUMENTS
      "componentes":  [{ "archivo": "lib/src/button.dart", "nombre": "PrimaryButton", "linea": 12 }],
      "usos":         [{ "archivo": "lib/orders_page.dart", "linea": 40, "paquete": "company_ui", "simbolo": "PrimaryButton", "desde": "OrdersPage.build" }],
      "accesos":      [{ "archivo": "src/orders/repo.go", "linea": 33, "tabla": "orders", "verbo": "escribe", "columnas": ["status", "total"] }],
+     "efectos":      [{ "archivo": "src/notify/mailer.go", "linea": 41, "categoria": "mail", "servicio": "SMTP", "dependencia": "net/smtp",
+                        "llamada": "smtp.SendMail", "env": ["SMTP_HOST", "SMTP_USER"] }],
      "esquema":      [{ "tabla": "orders", "archivo": "src/orders/model.go", "linea": 5,
                         "columnas": [{ "nombre": "id", "tipo": "int", "pk": true }, { "nombre": "note", "tipo": "text", "nulo": true }] }]
    }
@@ -477,6 +481,18 @@ $ARGUMENTS
      never the only one: the main table of the query is read too. FlowBrain learns from your accesses which
      \`receiver.operation(\` goes to which table and adds, without columns, the identical calls your pattern missed;
      the file's fidelity then says that their columns are missing, so fix the pattern.
+   - **External effects** (\`efectos\`): each call that does something outside the process through a third-party SDK,
+     library or API: sends a mail, uploads a file, charges, sends a message or a push, caches, asks an AI model, calls an
+     API of another company. \`categoria\` is \`mail\`, \`almacenamiento\`, \`pagos\`, \`mensajeria\`, \`cache\`,
+     \`ia\`, \`http_externo\` or \`libreria\`; \`servicio\` the provider (\`SMTP\`, \`AWS S3\`, \`Stripe\`, a host);
+     \`dependencia\` the manifest package; \`llamada\` as written; \`env\` the names (never values) of the variables
+     that configure the client. Cite the line of the call, inside the method that makes it: that is where the trace
+     shows it. FlowBrain already detects them by crossing the manifest dependencies with the clients built from them
+     (\`createX()\`, \`new Client()\`, a field, an export, an injected type) in TS/JS, Python, Go, Java/Kotlin and PHP;
+     yours replaces the one on the same line (to classify a \`libreria\` it did not recognize, or fix a category) and
+     \`quitar\` with \`"tipo": "efecto"\` removes what is not an effect (a pure utility, logging, validation). Write
+     them for what it cannot see: an SDK behind a wrapper of the project, a client fetched from a container by name,
+     another language.
    - The **schema** of a table cites the line where it is defined (the migration, the model, the generated type), with
      the table's physical name and all its current columns. It replaces whatever a parser read for that table: use it
      for an ORM or a convention FlowBrain does not know, or to correct a misread schema.
@@ -507,6 +523,12 @@ $ARGUMENTS
    More is not better: an endpoint whose flow reaches tables its code never touches is a false path (usually an open
    dynamic dispatch, see step 2), and it is worse than a gap. Compare two endpoints that share a generic executor:
    each one must reach only its own tables.
+   **Audit the external effects too.** \`flowbrain fidelity --signal efectos\` lists the calls to third-party
+   dependencies the index could not classify: read each one and classify it (\`efectos\`) or remove it (\`quitar\`).
+   Then look for what it did not see: a method whose card says "touches no table and calls no external system" but
+   whose code sends a mail, uploads a file, charges or calls another company's API is a missing effect. Check every
+   detected one by opening the line: logging, a pure utility or a call to another service of the system (that one is an
+   endpoint) is not an effect.
    Then leave **checks** in \`.flowbrain/<brain>/checks.yaml\`: facts you verified by hand that must keep showing up
    on every indexing. \`coverage\` warns when one stops holding.
 

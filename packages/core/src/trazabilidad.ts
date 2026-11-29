@@ -106,7 +106,8 @@ export const RED_FLUJO_JS = String.raw`function redDeFlujo(d) {
           hueco(h, "sin_pagina", p.evidencia);
         }
         if (!tipo[h]) { hueco(mid, "fuera_del_grafo:" + (t.endpoint || t.hasta), p.evidencia); return; }
-        arista(mid, h, t.verbo, p.evidencia, null, duenio, t.columnas);
+        // Un efecto externo cita la línea de la llamada (transporter.sendMail), no la del método.
+        arista(mid, h, t.verbo, t.linea ? p.evidencia.split("#")[0] + "#L" + t.linea : p.evidencia, null, duenio, t.columnas);
         alcanza[h] = true;
       });
     });

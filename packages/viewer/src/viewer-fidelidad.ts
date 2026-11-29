@@ -25,8 +25,8 @@ export const FIDELIDAD_JS = String.raw`
       ? L("The index found nothing here: no symbols, no calls, no accesses. It is usually configuration, data or a language no parser reads.", "El índice no encontró nada acá: ni símbolos, ni llamadas, ni accesos. Suele ser configuración, datos o un lenguaje que ningún parser lee.")
       : L("The index saw code, but no relationship to measure: no calls, HTTP, tables, endpoints or screens. It is usually a types or constants file; if not, there is something the parser could not read.", "El índice vio código, pero ninguna relación para medir: ni llamadas, ni HTTP, ni tablas, ni endpoints, ni pantallas. Suele ser un archivo de tipos o constantes; si no lo es, hay algo que el parser no supo leer.");
   };
-  var SIGNAL_EN = { llamadas: "Calls between methods", http: "HTTP calls", datos: "Table accesses", entradas: "Endpoint flow", contrato: "Response type", pantallas: "Screens with calls" };
-  var SIGNAL_ES = { llamadas: "Llamadas entre métodos", http: "Llamadas HTTP", datos: "Accesos a tablas", entradas: "Recorrido de endpoints", contrato: "Tipo de respuesta", pantallas: "Pantallas con llamadas" };
+  var SIGNAL_EN = { llamadas: "Calls between methods", http: "HTTP calls", datos: "Table accesses", entradas: "Endpoint flow", contrato: "Response type", pantallas: "Screens with calls", efectos: "External effects" };
+  var SIGNAL_ES = { llamadas: "Llamadas entre métodos", http: "Llamadas HTTP", datos: "Accesos a tablas", entradas: "Recorrido de endpoints", contrato: "Tipo de respuesta", pantallas: "Pantallas con llamadas", efectos: "Efectos externos" };
   var SIGNAL = function (s) { return L(SIGNAL_EN[s], SIGNAL_ES[s]); };
   var MIDE_EN = {
     llamadas: "calls the index could attribute to their target",
@@ -34,7 +34,8 @@ export const FIDELIDAD_JS = String.raw`
     datos: "table accesses with page and columns",
     entradas: "endpoints whose flow reaches a table, a service or a queue",
     contrato: "endpoints with a response type",
-    pantallas: "screens that lead to an HTTP call"
+    pantallas: "screens that lead to an HTTP call",
+    efectos: "calls to third-party dependencies classified as an effect (mail, storage, payments…)"
   };
   var MIDE_ES = {
     llamadas: "llamadas que el índice pudo atribuir a su destino",
@@ -42,12 +43,13 @@ export const FIDELIDAD_JS = String.raw`
     datos: "accesos a tablas con página y columnas",
     entradas: "endpoints cuyo recorrido llega a una tabla, un servicio o una cola",
     contrato: "endpoints con tipo de respuesta",
-    pantallas: "pantallas desde las que se llega a una llamada HTTP"
+    pantallas: "pantallas desde las que se llega a una llamada HTTP",
+    efectos: "llamadas a dependencias de terceros clasificadas como efecto (mail, almacenamiento, pagos…)"
   };
   var MIDE = function (s) { return L(MIDE_EN[s], MIDE_ES[s]); };
-  var ORDEN_SIGNAL = ["llamadas", "http", "datos", "entradas", "contrato", "pantallas"];
+  var ORDEN_SIGNAL = ["llamadas", "http", "datos", "entradas", "contrato", "pantallas", "efectos"];
   // La cadena de trazabilidad: del producto a los datos. Cada eslabón junta una o dos signals.
-  var CADENA = [[["Screen", "Pantalla"], ["pantallas"]], [["HTTP", "HTTP"], ["http"]], [["Endpoint", "Endpoint"], ["entradas", "contrato"]], [["Calls", "Llamadas"], ["llamadas"]], [["Data", "Datos"], ["datos"]]];
+  var CADENA = [[["Screen", "Pantalla"], ["pantallas"]], [["HTTP", "HTTP"], ["http"]], [["Endpoint", "Endpoint"], ["entradas", "contrato"]], [["Calls", "Llamadas"], ["llamadas"]], [["Data", "Datos"], ["datos"]], [["External", "Externos"], ["efectos"]]];
   var CAPA_EN = { entrada: "Entry", logica: "Logic", dominio: "Domain", datos: "Data", interfaz: "Interface", otros: "Other" };
   var CAPA_ES = { entrada: "Entrada", logica: "Lógica", dominio: "Dominio", datos: "Datos", interfaz: "Interfaz", otros: "Otros" };
   var capa = function (k) { return L(CAPA_EN[k], CAPA_ES[k]) || k; };

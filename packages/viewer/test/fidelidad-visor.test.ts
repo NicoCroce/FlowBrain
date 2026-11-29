@@ -118,10 +118,10 @@ describe("pantalla Fidelidad", () => {
     const v = montar(datos);
     const cadenas = [...v.lista().matchAll(/<div class="fd-cadena"[^>]*>(.*?)<\/div>/g)].map((m) => [...m[1]!.matchAll(/class="fd-es (\w+)"[^>]*>([^<]+)</g)].map((e) => `${e[2]}:${e[1]}`));
     // api.ts: una de dos llamadas HTTP quedó sin unir.
-    expect(cadenas[0]).toEqual(["Screen:na", "HTTP 1/2:no", "Endpoint:na", "Calls:na", "Data:na"]);
-    expect(cadenas[2]).toEqual(["Screen:ok", "HTTP:na", "Endpoint:na", "Calls:na", "Data:na"]);
+    expect(cadenas[0]).toEqual(["Screen:na", "HTTP 1/2:no", "Endpoint:na", "Calls:na", "Data:na", "External:na"]);
+    expect(cadenas[2]).toEqual(["Screen:ok", "HTTP:na", "Endpoint:na", "Calls:na", "Data:na", "External:na"]);
     // suelto.ts: no hay nada que medir, y que no tenga funcionalidad no entra en la cadena.
-    expect(cadenas[3]).toEqual(["Screen:na", "HTTP:na", "Endpoint:na", "Calls:na", "Data:na"]);
+    expect(cadenas[3]).toEqual(["Screen:na", "HTTP:na", "Endpoint:na", "Calls:na", "Data:na", "External:na"]);
   });
 
   it("agrupa por quién resuelve lo que falta; un archivo con las dos cosas está en los dos grupos", () => {
@@ -182,7 +182,7 @@ describe("pantalla Fidelidad", () => {
     expect(barra(seccion("Score distribution"), 'data-fl-set="{&#34;min&#34;:60,&#34;max&#34;:79}"')).toContain("1 file");
     expect(seccion("What was understood")).toContain("Across brain back · 1 file");
     expect(seccion("What was understood")).not.toContain('data-fl-set="{&#34;signal&#34;:&#34;http&#34;}"');
-    expect(seccion("What was understood")).toContain("Not applicable to these files: HTTP calls, Endpoint flow, Response type, Screens with calls.");
+    expect(seccion("What was understood")).toContain("Not applicable to these files: HTTP calls, Endpoint flow, Response type, Screens with calls, External effects.");
     expect(barra(seccion("What was understood"), 'data-fl-set="{&#34;signal&#34;:&#34;llamadas&#34;}"')).toContain("50% · 1 file with gaps");
     expect(seccion("By brain")).toContain("Across all measured files · 4 files · ignoring the chosen brain");
     expect(seccion("By brain")).toContain('data-fl-set="{&#34;cerebro&#34;:&#34;0&#34;}"');

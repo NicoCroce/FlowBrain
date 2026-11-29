@@ -22,6 +22,10 @@ export interface AristaExtraccion {
   dato?: string | null;
   /** Columnas leídas o escritas, en los accesos a tablas donde se conocen. */
   columnas?: string[];
+  /** Llamada a un externo (SDK, librería o API de terceros), como está escrita. */
+  llamada?: string;
+  /** El externo es una dependencia de terceros que el catálogo no clasifica: un hueco. */
+  sinClasificar?: true;
 }
 
 export interface Uso {
@@ -190,6 +194,9 @@ export interface Toque {
   sinPagina?: true;
   /** Columnas de la tabla que ese paso lee o escribe, si el índice las conoce. */
   columnas?: string[];
+  /** Efecto externo: la primera llamada del paso a ese externo (`transporter.sendMail`) y su línea. */
+  llamada?: string;
+  linea?: number;
 }
 
 /** Accesos a tablas que el índice no pudo resolver porque la tabla no tiene página (`pendientes` de la extracción). */
@@ -517,7 +524,7 @@ export function crearRecorredor(
     if (!VERBOS_TOQUE.has(a.verbo)) continue;
     const m = EV.exec(a.evidencia);
     if (!m?.[2]) continue;
-    toques.set(m[1]!, [...(toques.get(m[1]!) ?? []), { linea: Number(m[2]), toque: { verbo: a.verbo, hasta: a.hasta, endpoint: a.endpoint, ...(a.columnas?.length ? { columnas: a.columnas } : {}) } }]);
+    toques.set(m[1]!, [...(toques.get(m[1]!) ?? []), { linea: Number(m[2]), toque: { verbo: a.verbo, hasta: a.hasta, endpoint: a.endpoint, ...(a.columnas?.length ? { columnas: a.columnas } : {}), ...(a.llamada ? { llamada: a.llamada, linea: Number(m[2]) } : {}) } }]);
   }
   for (const p of sinPagina) {
     const m = EV.exec(p.evidencia);
@@ -704,6 +711,7 @@ export function fichasDeFuncionalidades(
     for (const [id, n] of cuenta) if (n === max) agregar(id, "importa");
   }
 
+  const tipoDe = new Map(graph.nodes.map((n) => [n.id, n.tipo]));
   const fichas = feats.map((f): Ficha => {
     const usa = new Map<string, Uso>();
     const datos = new Map<string, Dato>();
@@ -730,6 +738,14 @@ export function fichasDeFuncionalidades(
     const propios = [...estructura.keys()].filter((k) => enCodigo(k, f.codigo) && !ES_TEST.test(k)).sort(cmp);
     const expone = graph.nodes.filter((n) => n.tipo === "endpoint" && enCodigo(evidenciaEndpoint(n.id), f.codigo)).map((n) => n.id);
     const recorridos = expone.map((ep) => recorrido(ep));
+    // Un externo que alcanza lo que expone (un mail que manda una utilidad compartida, fuera de su código) también lo
+    // usa: si cambia el proveedor, la funcionalidad se rompe.
+    for (const r of recorridos)
+      for (const p of r.pasos)
+        for (const t of p.toca) {
+          if (t.verbo !== "llama_a" || tipoDe.get(t.hasta) !== "ext" || usa.has(`${t.hasta}\u0000`)) continue;
+          usa.set(`${t.hasta}\u0000`, { hasta: t.hasta, endpoint: null, evidencia: t.linea ? `${p.evidencia.replace(/#L\d+$/, "")}#L${t.linea}` : p.evidencia, veces: 1 });
+        }
     const dominio = new Set<string>();
     const agregarDominio = (k: string) => {
       const e = estructura.get(k);

@@ -4,7 +4,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { cmp } from "@flowbrain/core";
-import { paqueteDe, type CamposLlamada, type Despacho, type Extraccion, type Forma, type Liga, type RepoFuente } from "./tipos.js";
+import { CATEGORIAS_EFECTO, paqueteDe, type CategoriaEfecto, type CamposLlamada, type Despacho, type Extraccion, type Forma, type Liga, type RepoFuente } from "./tipos.js";
 
 /**
  * Extractores del proyecto: programas chicos, escritos para un repo en particular (por una persona o por un modelo que
@@ -32,8 +32,9 @@ import { paqueteDe, type CamposLlamada, type Despacho, type Extraccion, type For
  *   "componentes":  [{ "archivo": "lib/src/boton.dart", "nombre": "BotonPrimario", "linea": 12 }],
  *   "usos":         [{ "archivo": "lib/pedidos_page.dart", "linea": 40, "paquete": "empresa_ui", "simbolo": "BotonPrimario", "desde": "PedidosPage.build" }],
  *   "accesos":      [{ "archivo": "src/repo.go", "linea": 33, "tabla": "pedidos", "verbo": "escribe", "columnas": ["estado", "total"] }],
+ *   "efectos":      [{ "archivo": "src/mail.go", "linea": 41, "categoria": "mail", "servicio": "SMTP", "dependencia": "net/smtp", "llamada": "smtp.SendMail", "env": ["SMTP_HOST"] }],
  *   "esquema":      [{ "tabla": "pedidos", "archivo": "src/models.go", "linea": 5, "columnas": [{ "nombre": "id", "tipo": "int", "pk": true }, { "nombre": "nota", "tipo": "text", "nulo": true }] }],
- *   "quitar":       [{ "tipo": "llamada", "archivo": "src/api.ts", "linea": 30 }, { "tipo": "pantalla", "ruta": "/{path}/config" }, { "tipo": "endpoint", "metodo": "GET", "ruta": "/debug" }]
+ *   "quitar":       [{ "tipo": "llamada", "archivo": "src/api.ts", "linea": 30 }, { "tipo": "efecto", "archivo": "src/x.ts", "linea": 12 }, { "tipo": "pantalla", "ruta": "/{path}/config" }, { "tipo": "endpoint", "metodo": "GET", "ruta": "/debug" }]
  * }
  * ```
  *
@@ -42,6 +43,11 @@ import { paqueteDe, type CamposLlamada, type Despacho, type Extraccion, type For
  * `esquema` reemplaza las columnas que un parser haya leído para esa tabla (un ORM que FlowBrain no conoce, una convención
  * de nombres propia), y `quitar` borra lo que el parser inventó (una llamada, una pantalla, una navegación, un endpoint, un
  * acceso a una tabla o un evento).
+ *
+ * `efectos` son las llamadas a sistemas externos (SDKs, librerías que ejecutan algo, APIs de terceros): `categoria` es
+ * una de `mail`, `almacenamiento`, `pagos`, `mensajeria`, `cache`, `ia`, `http_externo` o `libreria`; `servicio` el
+ * proveedor (`SMTP`, `AWS S3`, un host). Uno en una línea donde el parser dejó otro lo reemplaza (lo clasifica o lo
+ * corrige); `quitar` con `tipo: "efecto"` borra lo que el parser tomó por un efecto y no lo es.
  *
  * Ejecutores genéricos (despacho dinámico): una llamada sobre un parámetro tipado con una interfaz, una clase abstracta o
  * un callable con varias implementaciones (`useCase.execute()`, `handler.Handle()`, `mediator.Send()`, `strategy.apply()`)
@@ -70,7 +76,7 @@ export const RUTA_INFORME_EXTRACTORES = (repo: string) => `_build/extractors/${r
 
 const INTERPRETES: Record<string, string> = { ".mjs": "node", ".js": "node", ".cjs": "node", ".py": "python3", ".sh": "sh", ".rb": "ruby", ".php": "php" };
 const TIEMPO_MS = 180_000;
-const TIPOS = ["simbolos", "invocaciones", "referencias", "endpoints", "llamadas", "pantallas", "navegaciones", "accesos", "esquema", "eventos", "importa", "componentes", "usos", "quitar"] as const;
+const TIPOS = ["simbolos", "invocaciones", "referencias", "endpoints", "llamadas", "pantallas", "navegaciones", "accesos", "esquema", "eventos", "importa", "componentes", "usos", "efectos", "quitar"] as const;
 type Tipo = (typeof TIPOS)[number];
 
 export interface InformeExtractor {
@@ -155,7 +161,7 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
   const lineasDe = (a: string) => lineas.get(a) ?? lineas.set(a, readFileSync(join(repo.raiz, a), "utf8").split("\n").length).get(a)!;
   const informes: InformeExtractor[] = [];
   // Lo que vino de los parsers: es lo único que un extractor puede corregir o quitar.
-  const delParser = { llamadas: new Set(x.llamadas), pantallas: new Set(x.pantallas), navegaciones: new Set(x.navegaciones), endpoints: new Set(x.endpoints), tablas: new Set(x.tablas), eventos: new Set(x.eventos ?? []) };
+  const delParser = { llamadas: new Set(x.llamadas), pantallas: new Set(x.pantallas), navegaciones: new Set(x.navegaciones), endpoints: new Set(x.endpoints), tablas: new Set(x.tablas), eventos: new Set(x.eventos ?? []), efectos: new Set(x.efectos ?? []) };
   /** Campos que el parser vio en una línea que un extractor corrige, para no perderlos al reemplazar la llamada. */
   const camposPrevios = new Map<string, CamposLlamada>();
   /** Líneas que algún extractor ya corrigió: la segunda llamada en la misma línea se suma a la primera. */
@@ -412,12 +418,27 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
       if (!(a.usaPaquetes ??= []).some((y) => y.desde === u.desde && y.paquete === u.paquete && y.simbolo === u.simbolo)) a.usaPaquetes.push(u);
       inf.aceptados.usos++;
     }
+    for (const d of lista(salida["efectos"])) {
+      const categoria = (CATEGORIAS_EFECTO as readonly string[]).includes(String(d["categoria"])) ? (d["categoria"] as CategoriaEfecto) : null;
+      const m = cita(d["archivo"], d["linea"]) ?? (!categoria ? `\`categoria\` tiene que ser ${CATEGORIAS_EFECTO.join(", ")}` : !esTexto(d["servicio"]) ? "falta `servicio` (el proveedor: SMTP, AWS S3, un host)" : null);
+      if (m || !categoria) {
+        rechazar("efectos", d, m ?? "categoría inválida");
+        continue;
+      }
+      const archivo = d["archivo"] as string, linea = d["linea"] as number;
+      const host = esTexto(d["host"]) ? (d["host"] as string).replace(/^[a-z]+:\/\//i, "").replace(/[/:].*$/, "").toLowerCase() : undefined;
+      const env = Array.isArray(d["env"]) ? [...new Set((d["env"] as unknown[]).filter(esTexto))].sort(cmp) : [];
+      // Reemplaza lo que el parser haya visto en esa línea: el extractor lo clasificó o lo corrigió.
+      x.efectos = (x.efectos ?? []).filter((y) => !(delParser.efectos.has(y) && y.archivo === archivo && y.linea === linea));
+      x.efectos.push({ paquete: paqueteDe(repo, archivo), archivo, linea, categoria, servicio: d["servicio"] as string, dependencia: esTexto(d["dependencia"]) ? (d["dependencia"] as string) : host ? "http" : (d["servicio"] as string), llamada: esTexto(d["llamada"]) ? (d["llamada"] as string).slice(0, 120) : (d["servicio"] as string), ...(host ? { host } : {}), ...(env.length ? { env } : {}), clasificado: true });
+      inf.aceptados.efectos++;
+    }
     for (const d of lista(salida["quitar"])) {
       const tipo = d["tipo"];
       const coincide = (y: { archivo: string; linea: number; ruta?: string | null }) =>
         (d["archivo"] === undefined || y.archivo === d["archivo"]) && (d["linea"] === undefined || y.linea === d["linea"]) && (d["ruta"] === undefined || y.ruta === d["ruta"]);
       const metodo = (v: string) => d["metodo"] === undefined || v === String(d["metodo"]).toUpperCase();
-      const QUITABLES = ["llamada", "pantalla", "navegacion", "endpoint", "acceso", "evento", "invocacion"];
+      const QUITABLES = ["llamada", "pantalla", "navegacion", "endpoint", "acceso", "evento", "invocacion", "efecto"];
       const m = !QUITABLES.includes(String(tipo))
         ? `\`tipo\` tiene que ser ${QUITABLES.map((q) => `\`${q}\``).join(", ")}`
         : d["archivo"] === undefined && d["ruta"] === undefined && d["tabla"] === undefined && d["nombre"] === undefined
@@ -430,7 +451,7 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
         continue;
       }
       const invocaciones = () => x.archivos.reduce((n, a) => n + (a.invoca?.length ?? 0), 0);
-      const total = () => x.llamadas.length + x.pantallas.length + x.navegaciones.length + x.endpoints.length + x.tablas.length + (x.eventos?.length ?? 0) + invocaciones();
+      const total = () => x.llamadas.length + x.pantallas.length + x.navegaciones.length + x.endpoints.length + x.tablas.length + (x.eventos?.length ?? 0) + (x.efectos?.length ?? 0) + invocaciones();
       const antes = total();
       if (tipo === "llamada") x.llamadas = x.llamadas.filter((y) => !(delParser.llamadas.has(y) && coincide({ archivo: y.archivo, linea: y.linea, ruta: y.url.ruta }) && metodo(y.metodo)));
       if (tipo === "pantalla") x.pantallas = x.pantallas.filter((y) => !(delParser.pantallas.has(y) && coincide(y)));
@@ -452,6 +473,7 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
             (i) => !((d["linea"] === undefined || i.linea === d["linea"]) && (d["desde"] === undefined || i.desde === d["desde"]) && (d["hacia"] === undefined || i.simbolo === d["hacia"])),
           );
       }
+      if (tipo === "efecto" && x.efectos) x.efectos = x.efectos.filter((y) => !(delParser.efectos.has(y) && coincide(y)));
       if (tipo === "evento" && x.eventos) x.eventos = x.eventos.filter((y) => !(delParser.eventos.has(y) && coincide(y) && (d["nombre"] === undefined || y.nombre === d["nombre"])));
       if (total() === antes) rechazar("quitar", d, "no coincide con nada que haya leído un parser");
       else inf.aceptados.quitar++;

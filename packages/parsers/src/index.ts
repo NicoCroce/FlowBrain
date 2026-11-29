@@ -8,3 +8,4 @@ export * from "./url.js";
 export * from "./esquema-parser.js";
 export * from "./infra-parser.js";
 export * from "./extractores.js";
+export * from "./efectos.js";

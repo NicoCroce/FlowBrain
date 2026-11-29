@@ -272,6 +272,51 @@ describe("trazabilidad: Diagrama (2D) y ficha del nodo", () => {
     expect(ff).not.toMatch(/<tr class="tz-toca"><td>email/);
   });
 
+  it("efectos externos: el externo es una columna de la traza, la ficha del método dice qué hace y la del externo quién lo usa", () => {
+    const paso = (simbolo: string, evidencia: string, nivel: number, toca: unknown[] = []) => ({ simbolo, evidencia, capa: "servicio", nivel, desde: null, toca });
+    const efecto = { categoria: "mail", dependencia: "nodemailer", env: ["SMTP_HOST", "SMTP_USER"], clasificado: true, usos: [{ evidencia: "repo:mail.ts#L83", llamada: "transporter.sendMail" }] };
+    const D = {
+      cerebros: [], dependencias: [],
+      nodes: [
+        { id: "svc:POST:/certificados", t: "endpoint", n: "POST /certificados" },
+        { id: "ext-smtp-nodemailer", t: "ext", n: "SMTP · nodemailer", o: "parser", at: { efecto } },
+      ],
+      edges: [],
+      funcionalidades: [{
+        id: "feat-cert",
+        recorridos: [{
+          endpoint: "svc:POST:/certificados",
+          pasos: [
+            paso("CertCtrl.alta", "repo:cert.ctrl.ts#L1", 0),
+            paso("MailService.sendOne", "repo:mail.ts#L74", 1, [{ verbo: "llama_a", hasta: "ext-smtp-nodemailer", endpoint: null, llamada: "transporter.sendMail", linea: 83 }]),
+            paso("CertRepo.guardar", "repo:cert.repo.ts#L5", 1),
+          ],
+        }],
+      }],
+    };
+    const v = vistas(D, false, "svc:POST:/certificados") as Vistas;
+    const mail = "m:repo:mail.ts#MailService.sendOne";
+    // En la traza: una arista del método al externo, con la línea de la llamada.
+    expect(v.vistaDiagrama(v.r).aristas.some((a) => a.desde === mail && a.hasta === "ext-smtp-nodemailer")).toBe(true);
+    expect((v.r as { aristas: Array<{ desde: string; hasta: string; ev: string }> }).aristas.find((a) => a.hasta === "ext-smtp-nodemailer")!.ev).toBe("repo:mail.ts#L83");
+    const fm = v.fichaDe(mail);
+    expect(fm).toContain("Efectos externos");
+    expect(fm).toMatch(/envía mail por <button[^>]*data-tz-ir="ext-smtp-nodemailer"[^>]*>SMTP · nodemailer<\/button> · L83 <code>transporter.sendMail<\/code>/);
+    expect(fm).toContain('data-acc="tz-codigo-ev" data-ev="repo:mail.ts#L83"');
+    // No toca tablas, pero no es un vacío: lo que hace va al externo.
+    expect(fm).toContain("no toca tablas (en su recorrido); lo que hace va a los sistemas externos de arriba");
+    // Un método que no hace nada detectable lo dice.
+    const repo = v.fichaDe("m:repo:cert.repo.ts#CertRepo.guardar");
+    expect(repo).toContain("ninguno detectado");
+    expect(repo).toContain("no toca tablas ni llama a sistemas externos");
+    // La ficha del externo: qué es, su configuración y quién lo usa.
+    const fe = v.fichaDe("ext-smtp-nodemailer");
+    expect(fe).toContain('<span class="chip">Mail</span> <code>nodemailer</code>');
+    expect(fe).toContain("<code>SMTP_HOST</code> <code>SMTP_USER</code>");
+    expect(fe).toContain('data-tz-ir="' + mail + '"');
+    expect(fe).toContain("generado por el índice");
+  });
+
   it("fuera de una traza, la ficha de la tabla queda como siempre: sin resumen ni marcas", () => {
     const D = {
       cerebros: [], dependencias: [],
