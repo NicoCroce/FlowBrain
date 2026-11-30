@@ -136,7 +136,7 @@ describe("componentes entre paquetes", () => {
   componentes: [{ archivo: "lib/pedidos_page.dart", nombre: "Inventado", linea: 2 }],
 }));\n`,
     });
-    const r = await ejecutar(["brains", "apply", "--root", reg], { FLOWBRAIN_COMANDO: "flowbrain" }, p, async () => "");
+    const r = await ejecutar(["brains", "apply", "--root", reg, "--approve-extractors"], { FLOWBRAIN_COMANDO: "flowbrain" }, p, async () => "");
     expect(r.codigo, r.stderr).toBe(0);
     const inf = JSON.parse(await readFile(join(reg, "tienda/_build/extractors/repo-web.json"), "utf8")) as { extractores: Array<{ aceptados: Record<string, number>; rechazados: number; motivos: string[] }> };
     const e = inf.extractores[0]!;

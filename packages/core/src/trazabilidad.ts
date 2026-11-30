@@ -31,8 +31,11 @@ export interface EntradaRed {
   fichas?: Array<Pick<Ficha, "id" | "recorridos"> & { pantallas?: Array<{ id: string; recorrido: { pasos: Paso[]; truncado?: true } }> }>;
   /** Trazas entre cerebros (`trazasCruzadas`), con los ids ya prefijados. */
   cruzado?: { pantallas: Record<string, { pasos: Paso[] }>; backs: Record<string, { pasos: Paso[]; truncado?: true }> };
-  /** Llamadas sin resolver (deriva): `pref` es el prefijo del cerebro (`web/`, o vacío con uno solo). */
-  huecos?: Array<{ pref: string; ev: string; texto: string }>;
+  /**
+   * Llamadas sin resolver (deriva, y en el MCP también las del índice): `pref` es el prefijo del cerebro (`web/`, o
+   * vacío con uno solo); `tipo` el del hueco (por defecto `sin_resolver`; `otro_cerebro` si la atiende otro cerebro).
+   */
+  huecos?: Array<{ pref: string; ev: string; texto: string; tipo?: string }>;
   /** Varios cerebros: los ids llevan `cerebro/` y la evidencia de un paso se ubica con el prefijo de su dueño. */
   multi?: boolean;
 }
@@ -58,7 +61,7 @@ export const RED_FLUJO_JS = String.raw`function redDeFlujo(d) {
       });
     });
   });
-  var sale = {}, entra = {}, metodo = {}, porArchivo = {}, huecos = {}, claves = {};
+  var sale = {}, entra = {}, metodo = {}, porArchivo = {}, enArchivo = {}, huecos = {}, claves = {};
   // Camino de error (si_falla): lo que cada paso llama solo si algo falla no es una arista del flujo. Se guarda aparte,
   // por paso (siFalla), y al revés, por manejador (fallaDe) y por el archivo del manejador (fallaPorArchivo).
   var siFalla = {}, fallaDe = {}, fallaPorArchivo = {};
@@ -115,8 +118,13 @@ export const RED_FLUJO_JS = String.raw`function redDeFlujo(d) {
       if (!metodo[mid]) {
         metodo[mid] = { id: mid, simbolo: p.simbolo, ev: p.evidencia, capa: p.capa, archivo: tipo[p0 + archivo] ? p0 + archivo : null, c: cer[duenio], front: front };
         if (metodo[mid].archivo) (porArchivo[p0 + archivo] = porArchivo[p0 + archivo] || []).push(mid);
+        // Por archivo de la evidencia, haya o no un nodo del archivo en el grafo: ahí se ubican los huecos.
+        (enArchivo[p0 + archivo] = enArchivo[p0 + archivo] || []).push(mid);
         tipo[mid] = "metodo"; cer[mid] = cer[duenio]; nombre[mid] = p.simbolo;
+        if (p.soloSiFalla) metodo[mid].soloSiFalla = true;
       }
+      // Corre solo si algo falla mientras ningún recorrido llegue a él por el flujo normal (dec. 265).
+      if (!p.soloSiFalla) delete metodo[mid].soloSiFalla;
       pila.length = p.nivel;
       var padre = (p.nivel > 0 && pila[p.nivel - 1]) || duenio;
       arista(padre, mid, padre === duenio ? (front ? "dibuja" : "atiende") : "llama_a", p.evidencia, p.via, duenio);
@@ -191,8 +199,8 @@ export const RED_FLUJO_JS = String.raw`function redDeFlujo(d) {
   var linea = function (ev) { var m = /#L(\d+)/.exec(ev || ""); return m ? Number(m[1]) : 0; };
   (d.huecos || []).forEach(function (x) {
     var a = x.pref + x.ev.split("#")[0], l = linea(x.ev), mejor = null;
-    (porArchivo[a] || []).forEach(function (m) { var lm = linea(metodo[m].ev); if (lm <= l && (!mejor || lm > linea(metodo[mejor].ev))) mejor = m; });
-    if (mejor) hueco(mejor, "sin_resolver:" + x.texto, x.ev);
+    (enArchivo[a] || []).forEach(function (m) { var lm = linea(metodo[m].ev); if (lm <= l && (!mejor || lm > linea(metodo[mejor].ev))) mejor = m; });
+    if (mejor) hueco(mejor, (x.tipo || "sin_resolver") + ":" + x.texto, x.ev);
   });
   return { tipo: tipo, cer: cer, nombre: nombre, sale: sale, entra: entra, metodo: metodo, porArchivo: porArchivo, huecos: huecos, siFalla: siFalla, fallaDe: fallaDe, fallaPorArchivo: fallaPorArchivo, envuelve: envuelve, envuelvePor: envuelvePor, recs: recs };
 }`;
@@ -311,7 +319,7 @@ function trazabilidad(red, origen, tope) {
   aristas.sort(function (a, b) { return a.desde < b.desde ? -1 : a.desde > b.desde ? 1 : a.hasta < b.hasta ? -1 : a.hasta > b.hasta ? 1 : 0; });
   var nodos = quedan.map(function (id) {
     var m = red.metodo[id], n = { id: id, tipo: red.tipo[id], nombre: red.nombre[id], c: red.cer[id], capa: capa(id), lado: lado[id], dist: dist[id] };
-    if (m) { n.ev = m.ev; n.archivo = m.archivo; n.capaCodigo = m.capa; if (m.rol) n.rol = m.rol; if ((red.envuelvePor || {})[id]) n.envoltura = red.envuelvePor[id][0].rol; }
+    if (m) { n.ev = m.ev; n.archivo = m.archivo; n.capaCodigo = m.capa; if (m.rol) n.rol = m.rol; if (m.soloSiFalla) n.soloSiFalla = true; if ((red.envuelvePor || {})[id]) n.envoltura = red.envuelvePor[id][0].rol; }
     return n;
   }).sort(function (a, b) { return a.capa - b.capa || a.dist - b.dist || (a.nombre < b.nombre ? -1 : a.nombre > b.nombre ? 1 : 0); });
   var huecos = [];
@@ -393,8 +401,9 @@ export const VISTA_TRAZA_JS = String.raw`function vistaDeTraza(r, recs, verTodo,
       var t = llegaADatos(x.id, {}) ? (sale[x.id].length ? "e" : null) : "u";
       if (t) oculto[x.id] = t;
     });
-    // Lo que solo llaman utilidades ocultas, y no llega a datos, se va con ellas.
-    for (var vuelta = 0, mas = true; mas && vuelta < 50; vuelta++) {
+    // Lo que solo llaman utilidades ocultas, y no llega a datos, se va con ellas. Hasta que no cambie nada: cada vuelta
+    // oculta al menos una pieza más, así que termina (sin tope de vueltas, dec. 264).
+    for (var mas = true; mas; ) {
       mas = false;
       r.nodos.forEach(function (x) {
         if (oculto[x.id] || !esM(x.id) || x.lado === "origen" || llegaADatos(x.id, {}) || !entra[x.id].length) return;
@@ -421,7 +430,8 @@ export const VISTA_TRAZA_JS = String.raw`function vistaDeTraza(r, recs, verTodo,
       });
     };
     var cubre = function (e, desde, hasta) { return Object.keys(derivadas).some(function (k) { var d = derivadas[k]; return d.via.indexOf(e) >= 0 && (!desde || d.desde === desde) && (!hasta || d.hasta === hasta); }); };
-    for (var intento = 0; intento < 8; intento++) {
+    // Hasta que cierre: cada intento que no cierra devuelve al menos un ejecutor a la vista, así que termina (dec. 264).
+    for (;;) {
       unir();
       var falla = Object.keys(oculto).filter(function (e) {
         if (oculto[e] !== "e") return false;
@@ -555,7 +565,7 @@ export interface RedDeFlujo {
   tipo: Record<string, string>;
   cer: Record<string, string | number | null>;
   nombre: Record<string, string>;
-  metodo: Record<string, { id: string; simbolo: string; ev: string; capa: string; archivo: string | null; front: boolean; rol?: string }>;
+  metodo: Record<string, { id: string; simbolo: string; ev: string; capa: string; archivo: string | null; front: boolean; rol?: string; soloSiFalla?: true }>;
   porArchivo: Record<string, string[]>;
   huecos: Record<string, Array<{ texto: string; ev: string | null }>>;
   /** Por paso: lo que llama solo si algo falla (`si_falla`), sin aristas de flujo. */
@@ -578,7 +588,7 @@ export interface Trazabilidad {
    * Ordenados por capa (0 funcionalidad, 1 pantalla, 2 hook o componente, 3 archivo, 4 endpoint, 5 servicio o método,
    * 6 cola, 7 tabla, 8 externo) y distancia al origen. `tipo: "metodo"` es un paso de un recorrido, con su evidencia.
    */
-  nodos: Array<{ id: string; tipo: string; nombre: string; c: string | number | null; capa: number; lado: "origen" | "arriba" | "abajo"; dist: number; ev?: string; archivo?: string | null; capaCodigo?: string; rol?: string; envoltura?: string }>;
+  nodos: Array<{ id: string; tipo: string; nombre: string; c: string | number | null; capa: number; lado: "origen" | "arriba" | "abajo"; dist: number; ev?: string; archivo?: string | null; capaCodigo?: string; rol?: string; envoltura?: string; soloSiFalla?: true }>;
   /** `columnas`: en un acceso a una tabla (`lee_de` / `escribe_en`), las que lee o escribe, si se detectaron. */
   aristas: Array<{ desde: string; hasta: string; verbo: string; ev: string | null; via: string | null; cruza: boolean; columnas?: string[] }>;
   /**
@@ -610,13 +620,45 @@ export const redDeFlujo = new Function(`${RED_FLUJO_JS}; return redDeFlujo;`)() 
 export const enCaminosDe = new Function(`${TRAZABILIDAD_JS}; return enCaminosDe;`)() as (recs: Array<{ mids: string[]; niv?: number[]; pasos?: Paso[] }>, ids: Record<string, boolean>) => Record<string, true> | null;
 export const trazabilidad = new Function(`${TRAZABILIDAD_JS}; return trazabilidad;`)() as (red: RedDeFlujo, origen: string, tope?: number) => Trazabilidad | null;
 
-/** La red de un brain solo, a partir de su grafo y sus fichas. */
-export function redDelGrafo(graph: Graph, fichas: Ficha[] = []): RedDeFlujo {
+/**
+ * La red de un brain solo, a partir de su grafo y sus fichas, y los huecos que conoce el índice: lo mismo que arma el
+ * visor (dec. 263). Sin `huecos`, una cadena que se corta en una llamada sin resolver terminaba sin decirlo.
+ */
+export function redDelGrafo(graph: Graph, fichas: Ficha[] = [], huecos: NonNullable<EntradaRed["huecos"]> = []): RedDeFlujo {
   return redDeFlujo({
     nodos: graph.nodes.map((n) => ({ id: n.id, tipo: n.tipo, nombre: n.nombre, archivo: n.tipo === "componente" ? ((n.atributos["archivo"] as string | undefined) ?? null) : null, ...(n.tipo === "endpoint" && n.atributos["envuelve"] ? { envuelve: n.atributos["envuelve"] as EnvolturaEndpoint[] } : {}) })),
     aristas: graph.edges.filter((e) => e.estado !== "deprecado").map((e) => ({ s: e.desde, h: e.hasta, v: e.verbo, ev: e.evidencia, p: e.endpoint })),
     fichas,
+    huecos,
   });
+}
+
+/** Con varios cerebros: qué llamada de este cerebro atiende otro (por su evidencia) y cuáles son internas. */
+export interface CrucesDeTraza {
+  salientes: Map<string, { cerebro: string; endpoint: string }>;
+  internas?: Set<string> | undefined;
+}
+
+/**
+ * Los huecos del índice para la red, como los ve el visor: cada llamada HTTP que no se unió a un endpoint (la deriva:
+ * sin endpoint, ambigua, sin ruta reconocible) y cada llamada sin resolver de un método. Con varios cerebros, una
+ * llamada que atiende otro cerebro no es un hueco sin destino: es `otro_cerebro:<cerebro>/<endpoint>`, y por ahí
+ * sigue la cadena (consultando ese cerebro).
+ */
+export function huecosDelIndice(ctx: Contexto, cruces?: CrucesDeTraza): NonNullable<EntradaRed["huecos"]> {
+  const ix = ctx.codigo;
+  if (!ix) return [];
+  const out: NonNullable<EntradaRed["huecos"]> = [];
+  for (const l of ix.llamadasPendientes) {
+    if (cruces?.internas?.has(l.evidencia)) continue;
+    const otro = cruces?.salientes.get(l.evidencia);
+    if (otro) out.push({ pref: "", ev: l.evidencia, tipo: "otro_cerebro", texto: `${otro.cerebro}/${otro.endpoint} (${l.referencia}; query it with cerebro: ${otro.cerebro})` });
+    else out.push({ pref: "", ev: l.evidencia, texto: `${l.referencia} (${l.motivo}${l.candidatos.length ? `: ${l.candidatos.join(", ")}` : ""})` });
+  }
+  for (const [archivo, e] of ix.estructura) {
+    for (const x of e.sinResolver ?? []) out.push({ pref: "", ev: `${archivo}#L${x.linea}`, texto: `${x.llamada}${x.motivo ? ` (${x.motivo})` : ""}` });
+  }
+  return out;
 }
 
 /**
@@ -632,25 +674,29 @@ export function compactarEnvoltura(w: EnvolturaEndpoint): string {
 }
 
 const CAPAS_TXT = ["feature", "screen", "hook/component", "file", "endpoint", "service/method", "queue", "table", "external", "other"];
-const redes = new WeakMap<Contexto, RedDeFlujo>();
+/** Por contexto, la red de cada juego de cruces (con un cerebro solo, uno). */
+const redes = new WeakMap<Contexto, Map<string, RedDeFlujo>>();
 
 export interface TrazabilidadParams {
   nodo: string;
-  /** Cuántos nodos como mucho (por defecto 150): lo más cercano al origen queda, el resto se cuenta en `truncado`. */
+  /** Cuántos nodos como mucho (por defecto, todos): lo más cercano al origen queda, el resto se cuenta en `truncado`. */
   tope?: number;
 }
 
 /**
  * La herramienta del MCP: la trazabilidad de un nodo de este brain (por id, nombre o alias), con la capa de cada paso
- * y su evidencia. Con varios cerebros, lo que sale por HTTP hacia otro cerebro aparece como llamada sin resolver: la
- * cadena completa entre cerebros la arma el visor (Mapa 3D), que tiene las trazas cruzadas.
+ * y su evidencia, y los huecos que conoce el índice (llamadas sin resolver, HTTP sin endpoint). Con varios cerebros
+ * (`cruces`), lo que sale por HTTP hacia otro cerebro aparece como hueco `otro_cerebro:` con el endpoint que lo
+ * atiende: la cadena sigue consultando ese cerebro (el visor, Mapa 3D, la dibuja entera).
  */
-export function trazabilidadDe(ctx: Contexto, p: TrazabilidadParams) {
+export function trazabilidadDe(ctx: Contexto, p: TrazabilidadParams, cruces?: CrucesDeTraza) {
   // Sin tope: la cadena entera (dec. 260). `tope` solo si el agente lo pide.
   const tope = p.tope ?? Infinity;
   if (tope !== Infinity && (!Number.isInteger(tope) || tope < 1)) throw new ConsultaError("parametro_invalido", "tope must be a positive integer");
-  let red = redes.get(ctx);
-  if (!red) redes.set(ctx, (red = redDelGrafo(ctx.graph, ctx.codigo ? [...ctx.codigo.fichas.values()] : [])));
+  const porCruces = redes.get(ctx) ?? redes.set(ctx, new Map()).get(ctx)!;
+  const clave = cruces ? `${cruces.salientes.size}:${[...cruces.salientes.keys()].join("|")}:${[...(cruces.internas ?? [])].join("|")}` : "";
+  let red = porCruces.get(clave);
+  if (!red) porCruces.set(clave, (red = redDelGrafo(ctx.graph, ctx.codigo ? [...ctx.codigo.fichas.values()] : [], huecosDelIndice(ctx, cruces))));
   let id = ctx.nodo.has(p.nodo) || red.envuelvePor[p.nodo] ? p.nodo : null;
   if (!id) {
     const q = normalizar(p.nodo);
@@ -670,8 +716,17 @@ export function trazabilidadDe(ctx: Contexto, p: TrazabilidadParams) {
   const v = vistaDeTraza(t, recorridosDeTraza(ctx.codigo ? [...ctx.codigo.fichas.values()] : []));
   const TRANSV = { e: "shared_executor", u: "utility", n: "hidden_level" } as const;
   const atajos = v.aristas.filter((a) => a.por).map((a) => ({ desde: a.desde, hasta: a.hasta, via: a.por! }));
+  // Conteos al frente: cuántas piezas hay por capa y cuántos huecos por tipo, aunque la cadena venga en páginas.
+  const porCapa: Record<string, number> = {};
+  for (const n of t.nodos) porCapa[CAPAS_TXT[n.capa] ?? "other"] = (porCapa[CAPAS_TXT[n.capa] ?? "other"] ?? 0) + 1;
+  const porHueco: Record<string, number> = {};
+  for (const h of t.huecos) {
+    const k = h.texto.includes(":") ? h.texto.slice(0, h.texto.indexOf(":")) : h.texto;
+    porHueco[k] = (porHueco[k] ?? 0) + 1;
+  }
   return {
     origen: t.origen,
+    resumen: { piezas: t.nodos.length, porCapa, aristas: t.aristas.length, huecos: t.huecos.length, ...(t.huecos.length ? { huecosPorTipo: porHueco } : {}) },
     cadena: t.nodos.map((n) => ({
       capa: CAPAS_TXT[n.capa] ?? "other",
       id: n.id,
@@ -680,6 +735,7 @@ export function trazabilidadDe(ctx: Contexto, p: TrazabilidadParams) {
       ...(v.nivel[n.id] !== undefined ? { nivel: v.nivel[n.id] } : {}),
       ...(v.oculto[n.id] ? { transversal: TRANSV[v.oculto[n.id]!] } : {}),
       ...(n.rol ? { rol: n.rol } : {}),
+      ...(n.soloSiFalla ? { siFalla: true } : {}),
     })),
     ...(atajos.length ? { atajos } : {}),
     // Camino de error, aparte de los pasos: lo que cada pieza llama solo si algo falla (no es flujo).
@@ -687,7 +743,8 @@ export function trazabilidadDe(ctx: Contexto, p: TrazabilidadParams) {
     ...(t.usadoSiFalla.length ? { usadoSiFalla: t.usadoSiFalla.map((u) => ({ manejador: u.nombre, desde: u.desde, ev: u.ev })) } : {}),
     // Envoltura, aparte de los pasos: lo que corre antes del handler de cada endpoint (no es flujo).
     ...(t.envueltoPor.length ? { envueltoPor: t.envueltoPor.map((g) => ({ endpoints: g.endpoints, cadena: g.cadena.map(compactarEnvoltura) })) } : {}),
-    ...(t.envuelveA.length ? { envuelveA: t.envuelveA.map((w) => ({ envoltura: w.nombre, rol: w.rol, ev: w.ev, endpoints: w.endpoints.length > 30 ? [...w.endpoints.slice(0, 30), `… ${w.endpoints.length - 30} more`] : w.endpoints, total: w.endpoints.length })) } : {}),
+    // Todos los endpoints de cada envoltura: si son muchos, la respuesta se reparte en páginas (dec. 262), no se cortan.
+    ...(t.envuelveA.length ? { envuelveA: t.envuelveA.map((w) => ({ envoltura: w.nombre, rol: w.rol, ev: w.ev, endpoints: w.endpoints, total: w.endpoints.length })) } : {}),
     aristas: t.aristas.map((a) => ({ desde: a.desde, verbo: a.verbo, hasta: a.hasta, ev: a.ev, ...(a.via ? { via: a.via } : {}), ...(a.columnas ? { columnas: a.columnas } : {}) })),
     huecos: t.huecos,
     ...(t.truncado ? { truncado: t.truncado } : {}),

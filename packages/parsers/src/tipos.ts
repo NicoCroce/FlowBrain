@@ -10,6 +10,28 @@ export interface RepoFuente {
   paquetes: string[];
   /** Paquetes por un manifiesto que no es de JavaScript ni de PHP: quedan solo si el índice les encuentra algo. */
   candidatos?: string[];
+  /** Cómo se listó y qué se omitió (con el total): llega a los avisos del índice y a `coverage`. */
+  listado?: ListadoRepo;
+}
+
+/** Cómo se listaron los archivos de un repo y lo que no se lee, para avisarlo. */
+export interface ListadoRepo {
+  /** `git`: lo versionado y lo nuevo no ignorado; `disco`: la carpeta no es un repo git (incluye lo que `.gitignore` ignoraría). */
+  fuente: "git" | "disco";
+  omitidos: {
+    /** Carpetas de nombre genérico salteadas (`build`, `out`, `vendor`…), con cuántos archivos tenían (si se sabe). */
+    carpetas: Array<{ carpeta: string; archivos?: number }>;
+    /** Nombres con espacios, `#` o `:` (no se pueden citar como evidencia). */
+    nombres: string[];
+    /** Enlaces simbólicos no seguidos: a una carpeta, fuera del repo, rotos o en bucle. */
+    symlinks: string[];
+    /** Más grandes que el tope por archivo. */
+    grandes: string[];
+    /** Minificados o empaquetados. */
+    minificados: string[];
+  };
+  /** Lo anterior en frases, para mostrar. */
+  avisos: string[];
 }
 
 export interface Simbolo {
@@ -43,6 +65,8 @@ export interface Invocacion {
    * extractor lo corrige. `false` solo mientras se indexa (un extractor dijo que no): el índice guarda solo `true`.
    */
   siFalla?: boolean;
+  /** La declaró un extractor del proyecto (no la leyó un parser). */
+  extractor?: true;
 }
 
 /** Ver `Invocacion.despacho`. */
@@ -154,8 +178,11 @@ export interface EndpointCrudo {
   query?: string | null;
   archivo: string;
   linea: number;
-  /** Quién lo leyó, si no es código (un evento http de serverless): decide la `fuente` del contrato. */
-  origen?: "infra-parser";
+  /**
+   * Quién lo leyó, si no es un parser de código: un evento http de serverless (`infra-parser`) o un extractor del
+   * proyecto (`extractor`, que también lo marca en el contrato). Decide la `fuente` del contrato.
+   */
+  origen?: "infra-parser" | "extractor";
   /** `CRON`: cuándo corre, como lo escribe el código (`0 3 * * *`, `cada 60000 ms`, `daily`). */
   horario?: string;
   /** `GRPC`: el rpc en el `.proto` que este método implementa. */
@@ -205,6 +232,8 @@ export interface LlamadaCruda {
   dato: string | null;
   /** Lo que la llamada manda y espera, campo por campo, si el parser lo determina (lo compara `deriva` con el back). */
   campos?: CamposLlamada;
+  /** La declaró (o la corrigió) un extractor del proyecto: sus aristas salen con `origen: extractor`. */
+  extractor?: true;
 }
 
 /**
@@ -232,6 +261,8 @@ export interface AccesoTabla {
   verbo: "lee_de" | "escribe_en";
   /** Columnas que ese acceso lee o escribe, si se pudieron determinar. */
   columnas?: string[];
+  /** Lo declaró un extractor del proyecto: sus aristas salen con `origen: extractor`. */
+  extractor?: true;
 }
 
 export interface ModeloCrudo {
@@ -283,6 +314,8 @@ export interface EventoCrudo {
   /** Clave del mensaje: el literal, el valor de la constante o, si no es un texto, su nombre en el código. */
   nombre: string;
   direccion: "publica" | "consume";
+  /** Lo declaró un extractor del proyecto. */
+  extractor?: true;
 }
 
 export interface ColumnaCruda {
@@ -359,6 +392,8 @@ export interface EfectoCrudo {
   env?: string[];
   /** `false`: dependencia de terceros que el catálogo no reconoce; queda como hueco para que el agente la clasifique. */
   clasificado: boolean;
+  /** Lo declaró (o lo corrigió) un extractor del proyecto. */
+  extractor?: true;
 }
 
 export interface Extraccion {

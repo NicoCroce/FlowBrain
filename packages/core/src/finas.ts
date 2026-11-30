@@ -20,8 +20,11 @@ import { CONFIANZA, dentroDe, ORIGENES, verboAdmite, type Graph, type GraphEdge,
 
 const EV = /^([^:]+:[^#]+)(?:#L(\d+))?/;
 const ES_VERBO_SERVICIO = new Set(["llama_a", "lee_de", "escribe_en", "publica_en", "consume_de"]);
-/** Recorrido de un endpoint dentro de su servicio: completo, sin saltar a otros por HTTP. */
-const LIMITES_ENDPOINT = { pasos: 200, nivel: 12 };
+/**
+ * Recorrido de un endpoint dentro de su servicio: completo, sin saltar a otros por HTTP. Sin tope (dec. 264): con 200
+ * pasos y 12 niveles, los endpoints con recorridos largos perdían relaciones con tablas al compilar, sin aviso.
+ */
+const LIMITES_ENDPOINT = { pasos: Infinity, nivel: Infinity };
 
 export function aristasFinas(
   graph: Graph,

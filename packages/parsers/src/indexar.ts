@@ -1,16 +1,16 @@
 import { readFileSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { VERSION_INDICE, type PaqueteDelRepo, avisar, type Progreso, ES_TEST, aplicarLlamadasDeclaradas, ARCHIVO_LLAMADAS, httpDeclaradasDe, cmp, cmpTuple, commitDe, ConsultaError, FrontmatterSchema, leerLlamadasDeclaradas, parsePagina, stringifyCanonical, endpointId, type Contrato } from "@flowbrain/core";
 import { completarAccesosAprendidos } from "./accesos-aprendidos.js";
-import { correrExtractores, RUTA_INFORME_EXTRACTORES, type InformeExtractor } from "./extractores.js";
+import { correrExtractores, RUTA_INFORME_EXTRACTORES, type InformeExtractor, type OpcionesExtractores } from "./extractores.js";
 import { leerRepo, podarPaquetes } from "./repo.js";
 import { openapiParser } from "./openapi-parser.js";
 import { tsParser } from "./ts-parser.js";
 import { phpParser } from "./php-parser.js";
 import { esquemaParser } from "./esquema-parser.js";
 import { infraParser } from "./infra-parser.js";
-import type { CamposLlamada, Extraccion, Forma, InfraCruda, LlamadaCruda, Parser, RepoFuente } from "./tipos.js";
+import type { CamposLlamada, Extraccion, Forma, InfraCruda, ListadoRepo, LlamadaCruda, Parser, RepoFuente } from "./tipos.js";
 import { paqueteDe } from "./tipos.js";
 import { libreriasPorAlias } from "./alias.js";
 import { casosDeTest, ES_CODIGO_DE_TEST } from "./casos-de-test.js";
@@ -37,7 +37,8 @@ export interface AristaExtraida {
   endpoint: string | null;
   evidencia: string;
   hasta: string;
-  origen: "parser" | "inferido";
+  /** `extractor`: la llamada, el acceso, el efecto o el evento lo declaró un extractor del proyecto (confianza menor). */
+  origen: "parser" | "extractor" | "inferido";
   verbo: "llama_a" | "lee_de" | "escribe_en" | "publica_en" | "consume_de";
   /** Columnas leídas o escritas, en los accesos a tablas donde se conocen. */
   columnas?: string[];
@@ -107,11 +108,15 @@ export interface Pendiente {
   verbo: "llama_a" | "lee_de" | "escribe_en" | "publica_en" | "consume_de";
   /** URL reconstruida, modelo de datos o nombre del evento. */
   referencia: string;
+  /** Sale de algo que declaró un extractor del proyecto: lo que el borrador proponga a partir de ella no es curado. */
+  extractor?: true;
 }
 
 export interface ResultadoIndex {
   /** Qué hizo cada extractor del proyecto en esta corrida. */
   extractores: InformeExtractor[];
+  /** Cómo se listó el repo y lo que no se leyó (sin git, archivos grandes o minificados, carpetas salteadas), si hay algo que avisar. */
+  listado?: ListadoRepo;
   repo: string;
   /** El repo no tiene página en el brain (solo con `permitirRepoNuevo`). */
   repoNuevo: boolean;
@@ -236,6 +241,11 @@ export function agregarCasosDeTest(repo: RepoFuente, x: Extraccion): void {
   if (nuevos) x.archivos.sort((a, b) => cmp(a.ruta, b.ruta));
 }
 
+/** Agrega `xs` al final de `a` sin spread (que con arrays enormes desborda la pila). */
+function sumar<T>(a: T[], xs: readonly T[]): void {
+  for (const x of xs) a.push(x);
+}
+
 /**
  * Une extracciones: archivos por ruta (gana el primero), endpoints autoritativos por paquete, formas pisadas en orden.
  * Descarta endpoints, llamadas y accesos a tablas de archivos de test, y deja un solo endpoint por (paquete, método,
@@ -256,14 +266,15 @@ export function fusionar(xs: Extraccion[]): Extraccion {
       if (esArchivoDeTest(e.archivo)) continue;
       if (x.autoritativo.includes(e.paquete) || !declarados.has(clave(e))) out.endpoints.push(e);
     }
-    out.llamadas.push(...x.llamadas.filter((l) => !esArchivoDeTest(l.archivo)));
-    out.tablas.push(...x.tablas.filter((t) => !esArchivoDeTest(t.archivo)));
-    out.modelos.push(...x.modelos);
-    (out.esquema ??= []).push(...(x.esquema ?? []));
-    (out.infra ??= []).push(...(x.infra ?? []).filter((i) => !esArchivoDeTest(i.archivo)));
-    (out.eventos ??= []).push(...(x.eventos ?? []).filter((e) => !esArchivoDeTest(e.archivo)));
-    out.pantallas.push(...(x.pantallas ?? []).filter((p) => !esArchivoDeTest(p.archivo)));
-    out.navegaciones.push(...(x.navegaciones ?? []).filter((n) => !esArchivoDeTest(n.archivo)));
+    // Con un bucle y no `push(...xs)`: un spread de cientos de miles de elementos desborda la pila.
+    sumar(out.llamadas, x.llamadas.filter((l) => !esArchivoDeTest(l.archivo)));
+    sumar(out.tablas, x.tablas.filter((t) => !esArchivoDeTest(t.archivo)));
+    sumar(out.modelos, x.modelos);
+    sumar((out.esquema ??= []), x.esquema ?? []);
+    sumar((out.infra ??= []), (x.infra ?? []).filter((i) => !esArchivoDeTest(i.archivo)));
+    sumar((out.eventos ??= []), (x.eventos ?? []).filter((e) => !esArchivoDeTest(e.archivo)));
+    sumar(out.pantallas, (x.pantallas ?? []).filter((p) => !esArchivoDeTest(p.archivo)));
+    sumar(out.navegaciones, (x.navegaciones ?? []).filter((n) => !esArchivoDeTest(n.archivo)));
     for (const [p, fs] of Object.entries(x.formas)) Object.assign((formas[p] ??= {}), fs);
   }
   out.archivos = [...archivos.values()].sort((a, b) => cmp(a.ruta, b.ruta));
@@ -289,6 +300,16 @@ const literalesIguales = (a: string, b: string) => {
   const y = b.split("/");
   return a.split("/").filter((s, i) => s !== "" && !esParam(s) && s === y[i]).length;
 };
+
+/**
+ * Endpoints que alcanza una ruta completa cuando el servicio ya se sabe (host literal resuelto): coincidencia exacta con
+ * `{param}` como comodín, las más específicas, con al menos un segmento literal igual (un parámetro solo no alcanza).
+ */
+export function endpointsDeRuta<E extends { ruta: string; metodo: string }>(eps: E[], metodo: string, ruta: string): E[] {
+  const hits = eps.filter((e) => e.metodo === metodo && rutasCoinciden(e.ruta, ruta));
+  const max = Math.max(0, ...hits.map((e) => literalesIguales(e.ruta, ruta)));
+  return max === 0 ? [] : hits.filter((e) => literalesIguales(e.ruta, ruta) === max);
+}
 
 /**
  * Endpoints que puede alcanzar una llamada con base dinámica o relativa. Primero coincidencia exacta; si no hay,
@@ -325,7 +346,8 @@ export function endpointsAlcanzables<E extends { ruta: string; metodo: string }>
 export async function indexar(
   rutaRepo: string,
   raizBrain: string,
-  opciones: { repo?: string; permitirRepoNuevo?: boolean; progreso?: Progreso } = {},
+  /** `extractores`: si se aprueban los nuevos o cambiados, o si es un indexado automático (ver `OpcionesExtractores`). */
+  opciones: { repo?: string; permitirRepoNuevo?: boolean; progreso?: Progreso; extractores?: OpcionesExtractores } = {},
 ): Promise<ResultadoIndex> {
   const repo = leerRepo(rutaRepo);
   const commit = await commitDe(repo.raiz);
@@ -361,7 +383,7 @@ export async function indexar(
   x.efectos = efectosDelRepo(repo, { esTest: esArchivoDeTest, propios: paquetesPublicados(repo).flatMap((p) => (p.nombre ? [p.nombre] : [])) });
   // Extractores escritos para este repo (`extractors/<repo>/`): completan lo que los parsers no entienden.
   avisar(progreso, { etapa: "extractores", repo: repoId });
-  const extractores = await correrExtractores(raizBrain, repoId, repo, x);
+  const extractores = await correrExtractores(raizBrain, repoId, repo, x, opciones.extractores);
   // Camino de error (`si_falla`) en los lenguajes sin parser con árbol, sobre lo que trajeron los extractores.
   marcarSiFallaPorTexto(repo, x);
   // Envoltura de cada endpoint (middleware, guardas, validación…), en cualquier lenguaje, y lo que corrigen los extractores.
@@ -431,10 +453,12 @@ export async function indexar(
     }
     if (eps.length === 0 && eventos.size === 0) continue;
     eventosPorSvc.set(svc, [...eventos.values()].sort((a, b) => cmpTuple([a.nombre, a.direccion], [b.nombre, b.direccion])));
-    const fuente = x.autoritativo.includes(paquete) ? "openapi-parser" : eps.length && eps.every((e) => e.origen === "infra-parser") ? "infra-parser" : eps.some((e) => e.archivo.endsWith(".php")) ? "php-parser" : "ts-parser";
+    // Lo que declaró un extractor no lo leyó ningún parser: si todos los endpoints vienen de extractores, la fuente es esa.
+    const leidos = eps.filter((e) => e.origen !== "extractor");
+    const fuente = x.autoritativo.includes(paquete) ? "openapi-parser" : eps.length && !leidos.length ? "extractor" : leidos.length && leidos.every((e) => e.origen === "infra-parser") ? "infra-parser" : leidos.some((e) => e.archivo.endsWith(".php")) ? "php-parser" : "ts-parser";
     contratos.push({
       endpoints: eps
-        .map((e) => ({ evidencia: ev(e.archivo, e.linea), metodo: e.metodo as Contrato["endpoints"][number]["metodo"], request: e.request, response: e.response, ruta: e.ruta, ...(e.query ? { query: e.query } : {}), ...(e.horario ? { horario: e.horario } : {}), ...(e.proto ? { proto: ev(e.proto.archivo, e.proto.linea) } : {}), ...(e.envuelve?.length ? { envuelve: e.envuelve.map((w) => ({ nombre: w.nombre, rol: w.rol, alcance: w.alcance, evidencia: ev(w.archivo, w.linea), ...(w.simbolo ? { simbolo: `${repoId}:${w.simbolo}` } : {}) })) } : {}) }))
+        .map((e) => ({ evidencia: ev(e.archivo, e.linea), metodo: e.metodo as Contrato["endpoints"][number]["metodo"], request: e.request, response: e.response, ruta: e.ruta, ...(e.origen === "extractor" ? { origen: "extractor" as const } : {}), ...(e.query ? { query: e.query } : {}), ...(e.horario ? { horario: e.horario } : {}), ...(e.proto ? { proto: ev(e.proto.archivo, e.proto.linea) } : {}), ...(e.envuelve?.length ? { envuelve: e.envuelve.map((w) => ({ nombre: w.nombre, rol: w.rol, alcance: w.alcance, evidencia: ev(w.archivo, w.linea), ...(w.simbolo ? { simbolo: `${repoId}:${w.simbolo}` } : {}) })) } : {}) }))
         .sort((a, b) => cmpTuple([a.ruta, a.metodo], [b.ruta, b.metodo])),
       eventos: eventosPorSvc.get(svc)!,
       fuente,
@@ -452,6 +476,28 @@ export async function indexar(
   const accesosExternos: AristaExtraida[] = [];
   const pendientes: Pendiente[] = [];
   const destinosPorClave = (clave: string, tipos: string[]) => nodos.filter((n) => tipos.includes(n.tipo) && clavesDe(n).has(clave));
+  // Hosts que el repo declara para un servicio: el `host` de una regla de Ingress que deriva a él.
+  const hostsDeInfra = new Map<string, Set<string>>();
+  for (const i of x.infra ?? []) {
+    const h = i.destino ? i.detalle.find((d) => d.startsWith("host "))?.slice(5).trim().toLowerCase() : undefined;
+    if (h && i.destino) (hostsDeInfra.get(h) ?? hostsDeInfra.set(h, new Set()).get(h)!).add(normalizar(i.destino));
+  }
+  // Un host literal va al servicio que lo identifica entero: su id, nombre o alias (un host de compose como `api`, un
+  // dominio declarado como alias), el nombre de un Service de Kubernetes (`api.ns.svc.cluster.local`) o un host de
+  // Ingress del repo. Una página de externo (`ext-`, que describe a un tercero) además por una etiqueta del host que no
+  // sea la de primer nivel (`api.stripe.com` → `ext-stripe`), como antes.
+  const destinosDeHost = (host: string): string[] => {
+    const h = normalizar(host);
+    const claves = new Set([h, ...(hostsDeInfra.get(h) ?? [])]);
+    const k8s = /^([a-z0-9-]+)(?:\.[a-z0-9-]+)?\.svc(?:\.cluster\.local)?$/.exec(h);
+    if (k8s) claves.add(k8s[1]!);
+    const svcs = [...claves].flatMap((k) => destinosPorClave(k, ["svc", "ext"]).map((n) => n.id));
+    const exts = h.split(".").slice(0, -1).flatMap((e) => destinosPorClave(e, ["ext"]).map((n) => n.id));
+    return [...new Set([...svcs, ...exts])].sort(cmp);
+  };
+  // Servicios que coinciden solo con una etiqueta del host: candidatos de un pendiente, nunca una arista.
+  const candidatosPorEtiqueta = (host: string): string[] =>
+    [...new Set(normalizar(host).split(".").flatMap((e) => destinosPorClave(e, ["svc"]).map((n) => n.id)))].sort(cmp);
   // Prefijo que aporta cada base dinámica (`${env.apiBaseUrl}` → `/api`), aprendido de las llamadas que
   // resuelven sin ambigüedad. Si es único, desempata las que coinciden con varios endpoints.
   const baseDe = (l: LlamadaCruda) => (l.url.base === "dinamica" ? (/^\$\{[^}]*\}/.exec(l.url.texto)?.[0] ?? "") : "");
@@ -470,11 +516,11 @@ export async function indexar(
   // proveedor (`EMAIL_HOST`), es un efecto externo: va a un nodo externo (de página o generado), no queda pendiente.
   const efectoHttp = (l: LlamadaCruda): EfectoCrudo | null => {
     const llamada = `${l.metodo} ${l.url.texto}`.slice(0, 120);
-    if (l.url.base === "literal" && l.url.host && esHostExterno(l.url.host)) return { paquete: l.paquete, archivo: l.archivo, linea: l.linea, categoria: "http_externo", servicio: l.url.host, dependencia: "http", llamada, host: l.url.host, clasificado: true };
+    if (l.url.base === "literal" && l.url.host && esHostExterno(l.url.host)) return { paquete: l.paquete, archivo: l.archivo, linea: l.linea, categoria: "http_externo", servicio: l.url.host, dependencia: "http", llamada, host: l.url.host, clasificado: true, ...(l.extractor ? { extractor: true as const } : {}) };
     if (l.url.base !== "dinamica") return null;
     const v = variablesDeEntorno(l.url.texto)[0] ?? /^\$\{(?:env:|(?:[\w$]+\.)*)([A-Z_][A-Z0-9_]*)!?\}/.exec(l.url.texto)?.[1];
     const categoria = v ? categoriaDeVariable(v) : null;
-    return v && categoria ? { paquete: l.paquete, archivo: l.archivo, linea: l.linea, categoria, servicio: v, dependencia: "http", llamada, env: [v], clasificado: true } : null;
+    return v && categoria ? { paquete: l.paquete, archivo: l.archivo, linea: l.linea, categoria, servicio: v, dependencia: "http", llamada, env: [v], clasificado: true, ...(l.extractor ? { extractor: true as const } : {}) } : null;
   };
   const efectosHttp = new Set<LlamadaCruda>();
   for (const l of x.llamadas) {
@@ -488,18 +534,29 @@ export async function indexar(
         return true;
       };
       const pendiente = (motivo: string, candidatos: Pendiente["candidatos"], objetivo: string | null = null) =>
-        pendientes.push({ candidatos, desde, evidencia, motivo, objetivo, referencia: `${l.metodo} ${l.url.texto}`, verbo: "llama_a", llamada: { metodo: l.metodo, ruta: l.url.ruta, base: l.url.base === "literal" ? (l.url.host ?? "") : baseDe(l) } });
+        pendientes.push({ candidatos, desde, evidencia, motivo, objetivo, referencia: `${l.metodo} ${l.url.texto}`, verbo: "llama_a", llamada: { metodo: l.metodo, ruta: l.url.ruta, base: l.url.base === "literal" ? (l.url.host ?? "") : baseDe(l) }, ...(l.extractor ? { extractor: true as const } : {}) });
       if (l.url.base === "literal" && l.url.host) {
-        const etiquetas = [l.url.host, ...l.url.host.split(/[.]/)].map(normalizar);
-        const hits = [...new Set(etiquetas.flatMap((e) => destinosPorClave(e, ["svc", "ext"]).map((n) => n.id)))].sort(cmp);
-        if (hits.length === 0 && externo()) continue;
+        // El host entero identifica al servicio (`http://api:3000` de compose, un host declarado como alias de su página
+        // o en su Ingress); una etiqueta suelta no (`api.tercero.com` no es `svc-api`).
+        const hits = destinosDeHost(l.url.host);
+        if (hits.length === 0) {
+          const porEtiqueta = candidatosPorEtiqueta(l.url.host);
+          if (porEtiqueta.length) {
+            pendiente(`host sin nodo: ${l.url.host} (solo una parte del host coincide con ${porEtiqueta.join(", ")}: no se une por una etiqueta suelta; si es ese servicio, declarale el host como alias)`, porEtiqueta.map((h) => ({ endpoint: null, hasta: h })), l.url.host);
+            continue;
+          }
+          if (externo()) continue;
+        }
         if (hits.length !== 1) {
           pendiente(hits.length === 0 ? `host sin nodo: ${l.url.host}` : "host ambiguo", hits.map((h) => ({ endpoint: null, hasta: h })), l.url.host);
           continue;
         }
         const hasta = hits[0]!;
-        const ep = l.url.ruta ? endpointsConocidos.find((e) => e.svc === hasta && e.metodo === l.metodo && rutasCoinciden(e.ruta, l.url.ruta!)) : undefined;
-        aristas.push({ dato: ep ? null : l.dato, desde, endpoint: ep ? epId(ep.svc, ep.metodo, ep.ruta) : null, evidencia, hasta, origen: "parser", verbo: "llama_a" });
+        // Con el host resuelto, el endpoint necesita al menos un segmento literal igual (como con base dinámica):
+        // `/${recurso}` no elige el primer endpoint de un segmento. Si no queda uno solo, la arista va al servicio.
+        const eps = l.url.ruta ? endpointsDeRuta(endpointsConocidos.filter((e) => e.svc === hasta), l.metodo, l.url.ruta) : [];
+        const ep = eps.length === 1 ? eps[0] : undefined;
+        aristas.push({ dato: ep ? null : l.dato, desde, endpoint: ep ? epId(ep.svc, ep.metodo, ep.ruta) : null, evidencia, hasta, origen: l.extractor ? "extractor" : "parser", verbo: "llama_a" });
         continue;
       }
       if (!l.url.ruta) {
@@ -530,7 +587,7 @@ export async function indexar(
     const hits = [...new Set(claves.flatMap((k) => destinosPorClave(k, ["tabla"]).map((n) => n.id)))].sort(cmp);
     for (const desde of svcsDe.get(t.paquete) ?? []) {
       const evidencia = ev(t.archivo, t.linea);
-      if (hits.length === 1) aristas.push({ dato: t.modelo, desde, endpoint: null, evidencia, hasta: hits[0]!, origen: "parser", verbo: t.verbo, ...(t.columnas?.length ? { columnas: t.columnas } : {}) });
+      if (hits.length === 1) aristas.push({ dato: t.modelo, desde, endpoint: null, evidencia, hasta: hits[0]!, origen: t.extractor ? "extractor" : "parser", verbo: t.verbo, ...(t.columnas?.length ? { columnas: t.columnas } : {}) });
       else
         pendientes.push({
           candidatos: hits.map((h) => ({ endpoint: null, hasta: h })),
@@ -540,6 +597,7 @@ export async function indexar(
           objetivo: modelo?.tabla ?? t.modelo,
           referencia: t.modelo,
           verbo: t.verbo,
+          ...(t.extractor ? { extractor: true as const } : {}),
         });
     }
   }
@@ -563,7 +621,7 @@ export async function indexar(
     for (const desde of svcsDe.get(e.paquete) ?? []) {
       if (!x0.desde.includes(desde)) x0.desde.push(desde);
       // Una página del externo ya es destino de aristas propuestas; un generado solo vive en los accesos.
-      const a: AristaExtraida = { dato: null, desde, endpoint: null, evidencia, hasta: id, origen: "parser", verbo: "llama_a", llamada: e.llamada, ...(e.clasificado ? {} : { sinClasificar: true as const }) };
+      const a: AristaExtraida = { dato: null, desde, endpoint: null, evidencia, hasta: id, origen: e.extractor ? "extractor" : "parser", verbo: "llama_a", llamada: e.llamada, ...(e.clasificado ? {} : { sinClasificar: true as const }) };
       if (x0.pagina) aristas.push(a);
       else accesosExternos.push(a);
     }
@@ -574,12 +632,14 @@ export async function indexar(
   }
 
   // ---------- Eventos con cola conocida: el servicio publica en ella o consume de ella ----------
+  const eventosDeExtractor = new Set((x.eventos ?? []).filter((e) => e.extractor).map((e) => ev(e.archivo, e.linea)));
   for (const [svc, eventos] of eventosPorSvc) {
     for (const e of eventos) {
       const verbo = e.direccion === "publica" ? "publica_en" : "consume_de";
-      if (e.cola) aristas.push({ dato: null, desde: svc, endpoint: null, evidencia: e.evidencia, hasta: e.cola, origen: "parser", verbo });
+      const deExtractor = eventosDeExtractor.has(e.evidencia);
+      if (e.cola) aristas.push({ dato: null, desde: svc, endpoint: null, evidencia: e.evidencia, hasta: e.cola, origen: deExtractor ? "extractor" : "parser", verbo });
       // Sin página de la cola: queda pendiente y el borrador la propone (así quien publica y quien consume se encuentran).
-      else pendientes.push({ candidatos: [], desde: svc, evidencia: e.evidencia, motivo: `cola sin nodo: ${e.nombre}`, objetivo: e.nombre, referencia: e.nombre, verbo });
+      else pendientes.push({ candidatos: [], desde: svc, evidencia: e.evidencia, motivo: `cola sin nodo: ${e.nombre}`, objetivo: e.nombre, referencia: e.nombre, verbo, ...(deExtractor ? { extractor: true as const } : {}) });
     }
   }
 
@@ -688,6 +748,7 @@ export async function indexar(
 
   return {
     extractores,
+    ...(repo.listado?.avisos.length ? { listado: repo.listado } : {}),
     repo: repoId,
     repoNuevo,
     servicios,
@@ -787,6 +848,8 @@ export const rutasIndex = (repo: string) => ({
   archivos: `_build/files/${repo}.json`,
   extraccion: `_build/extraction/${repo}.json`,
   contrato: (svc: string) => `_build/contracts/${svc}.json`,
+  /** Lo que el listado del repo no leyó (y por qué): lo lee `coverage`. Solo existe si hay algo que avisar. */
+  listado: `_build/listing/${repo}.json`,
 });
 
 /** Escribe los JSON del index en el brain. Solo toca archivos cuyo contenido cambió. */
@@ -798,7 +861,10 @@ export async function escribirIndex(raizBrain: string, r: ResultadoIndex): Promi
   };
   for (const c of r.contratos) salidas[rutas.contrato(c.svc)] = stringifyCanonical(c);
   if (r.extractores.length) salidas[RUTA_INFORME_EXTRACTORES(r.repo)] = stringifyCanonical({ extractores: r.extractores, repo: r.repo });
+  if (r.listado) salidas[rutas.listado] = stringifyCanonical({ ...r.listado, repo: r.repo });
   const escritos: string[] = [];
+  // Si ya no hay nada que avisar, el aviso viejo se borra.
+  if (!r.listado && (await rm(join(raizBrain, rutas.listado)).then(() => true, () => false))) escritos.push(rutas.listado);
   for (const ruta of Object.keys(salidas).sort(cmp)) {
     const destino = join(raizBrain, ruta);
     let previo: string | null = null;

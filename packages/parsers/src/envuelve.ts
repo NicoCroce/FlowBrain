@@ -48,8 +48,9 @@ export const tieneEnvolturaHttp = (metodo: string) => METODOS_CON_ENVOLTURA.has(
 /** Palabras (prefijo de cada parte del nombre) que dicen el rol, en orden de prioridad. */
 const PALABRAS_ROL: Array<[RolEnvoltura, string[]]> = [
   ["manejo_errores", ["error", "exception", "rescue", "fault", "recover", "catch"]],
-  ["guarda", ["auth", "guard", "jwt", "token", "login", "admin", "permission", "role", "acl", "protect", "passport", "secured", "preauthorize", "postauthorize", "rolesallowed", "isgranted", "signed", "apikey", "verified", "requireuser", "currentuser"]],
+  // Antes que la guarda: `loginLimiter` limita intentos, no exige identidad.
   ["limite", ["rate", "ratelimit", "limiter", "throttle", "throttler", "slowdown"]],
+  ["guarda", ["auth", "guard", "jwt", "token", "login", "admin", "permission", "role", "acl", "protect", "passport", "secured", "preauthorize", "postauthorize", "rolesallowed", "isgranted", "signed", "apikey", "verified", "requireuser", "currentuser"]],
   ["validacion", ["valid", "schema", "zod", "joi", "yup", "pipe", "sanitiz", "input", "celebrate", "dto"]],
   ["cors", ["cors"]],
   ["seguridad", ["helmet", "security", "csrf", "xss", "hsts", "antiforgery", "securityheaders", "httpsredirect", "trustproxies", "trusthosts"]],
@@ -73,10 +74,30 @@ function partesDe(nombre: string): string[] {
 export function rolDeEnvoltura(nombre: string, porDefecto: RolEnvoltura = "middleware"): RolEnvoltura {
   // `can:editar,post` (Laravel), `role:admin`, `permission:x`: una autorización con parámetros.
   if (/^(?:can|ability|abilities|role|roles|permission|permissions|scope|scopes):/.test(nombre)) return "guarda";
-  const ps = partesDe(nombre);
+  // `author…` no es `auth…` (`authorLoader`); `authorize`/`authorization` sí.
+  const ps = partesDe(nombre).map((p) => (p.startsWith("author") && !/^authori[sz]/.test(p) ? `_${p}` : p));
   const junto = ps.join("");
-  for (const [rol, palabras] of PALABRAS_ROL) if (palabras.some((w) => ps.some((p) => p.startsWith(w)) || (w.length > 6 && junto.includes(w)))) return rol;
+  for (const [rol, palabras] of PALABRAS_ROL) {
+    if (!palabras.some((w) => ps.some((p) => p.startsWith(w)) || (w.length > 6 && junto.includes(w)))) continue;
+    // Una guarda rechaza pedidos; lo que solo registra quién es el usuario (y deja pasar a todos) no lo es.
+    if (rol === "guarda" && registraIdentidad(nombre, ps)) return porDefecto === "guarda" ? "middleware" : porDefecto;
+    return rol;
+  }
   return porDefecto;
+}
+
+/**
+ * Piezas que registran la identidad sin exigirla: adjuntan el usuario al pedido si viene (`request.user`) y dejan pasar
+ * a todos. `AuthenticationMiddleware` de Django y de Starlette, `UseAuthentication` de ASP.NET, `passport.initialize()` y
+ * `passport.session()`, o un nombre que dice cargar o adjuntar (`loadUser`, `attachUser`, `optionalAuth`) sin
+ * decir que exige (`require`, `ensure`, `only`, `protect`…).
+ */
+const IDENTIDAD_CONOCIDA = /^(?:passport\.(?:initialize|session)|AuthenticationMiddleware|Authentication|RemoteUserMiddleware|PersistentRemoteUserMiddleware|SessionAuthenticationMiddleware)$/;
+const VERBO_IDENTIDAD = new Set(["load", "loads", "attach", "attaches", "populate", "populates", "deserialize", "initialize", "init", "set", "optional", "maybe", "identify"]);
+const VERBO_EXIGE = /^(?:require|required|requires|ensure|ensured|must|only|protect|protected|enforce|restrict|restricted|deny|block|check|verify|verified|validate|is|has|can|admin|role|roles|permission|permissions|authorize|authorized|authorization|login)$/;
+export function registraIdentidad(nombre: string, partes = partesDe(nombre)): boolean {
+  if (IDENTIDAD_CONOCIDA.test(nombre)) return true;
+  return partes.some((p) => VERBO_IDENTIDAD.has(p)) && !partes.some((p) => VERBO_EXIGE.test(p));
 }
 
 // ------------------------------------------------------------------ texto
@@ -247,6 +268,8 @@ interface Registro {
   excepto?: string[];
   /** Símbolo del repo con el código de la envoltura (`archivo#Símbolo`), si se sabe sin buscar por nombre. */
   simbolo?: string;
+  /** El rol depende de la ruta (las reglas de un `SecurityFilterChain`): el que devuelve, para cada endpoint. */
+  porRuta?: (metodo: string, ruta: string) => RolEnvoltura;
   /** Un registro que borra (`skip_before_action`, `withoutMiddleware`, `[AllowAnonymous]` sobre una guarda). */
   quita?: true;
   /** Una función escrita ahí mismo (`app.use(async function x(…) {…})`): su código es el del símbolo que la contiene. */
@@ -352,14 +375,16 @@ function registrosJs(f: Fuente): Registro[] {
   }
   // NestJS global: useGlobalGuards/Interceptors/Pipes/Filters, APP_GUARD…, consumer.apply(…).forRoutes(…)
   const ROL_NEST: Record<string, RolEnvoltura> = { Guards: "guarda", Pipes: "validacion", Filters: "manejo_errores", GUARD: "guarda", PIPE: "validacion", FILTER: "manejo_errores" };
+  // Un guard de Nest es guarda salvo que su nombre diga otra cosa (`ThrottlerGuard` limita, no exige identidad).
+  const rolNest = (tipo: string, n: string) => (ROL_NEST[tipo] === "guarda" ? rolDeEnvoltura(n, "guarda") : (ROL_NEST[tipo] ?? rolDeEnvoltura(n)));
   for (const m of f.t.matchAll(/\buseGlobal(Guards|Interceptors|Pipes|Filters)\s*\(/g)) {
     for (const a of argumentos(f, m.index! + m[0].length - 1).args) {
       const n = nombreDeExpresion(a.texto);
-      if (n) out.push(reg(f, n, lineaDe(f, a.pos), "global", {}, ROL_NEST[m[1]!] ?? rolDeEnvoltura(n)));
+      if (n) out.push(reg(f, n, lineaDe(f, a.pos), "global", {}, rolNest(m[1]!, n)));
     }
   }
   for (const m of f.sc.matchAll(/provide\s*:\s*APP_(GUARD|INTERCEPTOR|PIPE|FILTER)\s*,\s*use(?:Class|Existing|Value)\s*:\s*(?:new\s+)?([\w$]+)/g)) {
-    out.push(reg(f, m[2]!, lineaDe(f, m.index!), "global", {}, ROL_NEST[m[1]!] ?? rolDeEnvoltura(m[2]!)));
+    out.push(reg(f, m[2]!, lineaDe(f, m.index!), "global", {}, rolNest(m[1]!, m[2]!)));
   }
   for (const m of f.t.matchAll(/\b\w+\s*\.\s*apply\s*\(/g)) {
     const { args, cierre } = argumentos(f, m.index! + m[0].length - 1);
@@ -554,6 +579,8 @@ function decoradoresDe(f: Fuente, d: number): Decorador[] {
   let k = fin - 1, prof = 0;
   for (; k >= 0; k--) {
     const c = f.t[k]!;
+    // Una `}` de primer nivel cierra el miembro anterior (`ver() { … }`): sus decoradores no son de este.
+    if (prof === 0 && c === "}") break;
     if (CIERRA.includes(c)) prof++;
     else if (ABRE.includes(c)) {
       if (prof === 0) break;
@@ -658,7 +685,7 @@ function deDecoradores(f: Fuente, ds: Decorador[], alcance: AlcanceEnvoltura): R
       const porArg = d.nombre.startsWith("Use");
       if (porArg) for (const a of d.args) {
         const n = nombreDeExpresion(a.texto);
-        if (n) out.push(reg(f, n, lineaDe(f, a.pos), alcance, {}, fijo));
+        if (n) out.push(reg(f, n, lineaDe(f, a.pos), alcance, {}, fijo === "guarda" ? rolDeEnvoltura(n, "guarda") : fijo));
       }
       else out.push(reg(f, d.nombre, d.linea, alcance, {}, fijo));
       continue;
@@ -694,7 +721,7 @@ function claseQueContiene(f: Fuente, l: number): { linea: number; fin: number; n
 }
 
 /** Envoltura de decoradores del método (en la línea `l` o el que le sigue) y de su clase. */
-function decoradoresDeEndpoint(f: Fuente, l: number): { clase: Registro[]; ruta: Registro[] } {
+function decoradoresDeEndpoint(f: Fuente, l: number): { clase: Registro[]; ruta: Registro[]; publico: boolean } {
   const d = declaracionDesde(f, l);
   const ruta = deDecoradores(f, decoradoresDe(f, d), "ruta");
   // Parámetros del método: `Depends(x)` / `Security(x)` (FastAPI), `@Valid` (Spring).
@@ -719,11 +746,17 @@ function decoradoresDeEndpoint(f: Fuente, l: number): { clase: Registro[]; ruta:
         for (const n of m[2]!.split(",").map((s) => s.trim()).filter(Boolean)) clase.push(reg(f, n.split(".").pop()!, lineaDe(f, posDeLinea(f, c.linea) + m.index!), "clase", {}, m[1]!.startsWith("throttle") ? "limite" : rolDeEnvoltura(n, "guarda")));
       }
     }
-    // ASP.NET: `[AllowAnonymous]` en el método saca las guardas de la clase.
-    if (decoradoresDe(f, d).some((x) => /^(?:AllowAnonymous|Public|SkipAuth)$/.test(x.nombre))) clase = clase.filter((r) => r.rol !== "guarda");
   }
-  return { clase, ruta };
+  // `[AllowAnonymous]`, `@Public()`, `@PermitAll`, `AllowAny` (DRF) en el método o en su clase: el endpoint es público.
+  // Saca las guardas de la clase y también las globales y de grupo (`APP_GUARD`, `UseAuthorization`), que leen esa marca.
+  const publico = [...decoradoresDe(f, d), ...ruta, ...(c ? [...decoradoresDe(f, c.linea), ...clase] : [])].some((x) => PUBLICO.test(x.nombre));
+  ruta.splice(0, ruta.length, ...ruta.filter((r) => !PUBLICO.test(r.nombre)));
+  clase = clase.filter((r) => !PUBLICO.test(r.nombre) && !(publico && r.rol === "guarda"));
+  return { clase, ruta, publico };
 }
+
+/** Marcas de endpoint público: quien las pone dice que no se exige identidad. */
+const PUBLICO = /^(?:AllowAnonymous|AllowAny|Public|IsPublic|SkipAuth|SkipAuthorization|PermitAll|NoAuth|Anonymous)$/;
 
 // ---------- PHP (Laravel, Symfony)
 
@@ -853,8 +886,85 @@ function registrosJvm(f: Fuente): Registro[] {
     out.push(reg(f, nombre, lineaDe(f, m.index!), "global", {}, rolDeEnvoltura(nombre, "middleware")));
   }
   for (const m of f.t.matchAll(/@(RestControllerAdvice|ControllerAdvice)\b[^]*?\bclass\s+(\w+)/g)) out.push(reg(f, m[2]!, lineaDe(f, m.index!), "global", {}, "manejo_errores"));
-  for (const m of f.t.matchAll(/\bSecurityFilterChain\s+(\w+)\s*\(/g)) out.push(reg(f, m[1]!, lineaDe(f, m.index!), "global", {}, "guarda"));
+  // Spring Security: la cadena exige identidad solo en las rutas que sus reglas protegen (`authenticated()`,
+  // `hasRole(…)`…); las de `permitAll()` y las que ninguna regla decide no llevan guarda (queda como middleware).
+  for (const m of f.t.matchAll(/\b(?:SecurityFilterChain|SecurityWebFilterChain)\s+(\w+)\s*\(/g)) {
+    const reglas = reglasSpring(f, m.index! + m[0].length - 1);
+    out.push(reg(f, m[1]!, lineaDe(f, m.index!), "global", { porRuta: (metodo, ruta) => (reglas(metodo, ruta) === "exige" ? "guarda" : "middleware") }, "middleware"));
+  }
   return out;
+}
+
+/** Patrón de Ant/Spring (`/public/**`, `/users/*`, `/a/{id}`) como expresión sobre la ruta del endpoint. */
+function patronAnt(p: string): RegExp {
+  const cuerpo = p
+    .replace(/\/\*\*$/, "\u0000")
+    .split(/(\*\*|\*|\{[^}]*\}|\u0000)/)
+    .map((x) => (x === "**" ? ".*" : x === "*" ? "[^/]*" : x === "\u0000" ? "(?:/.*)?" : /^\{.*\}$/.test(x) ? "[^/]+" : x.replace(/[.+?^$()|[\]\\]/g, "\\$&")))
+    .join("");
+  return new RegExp(`^${cuerpo}/?$`);
+}
+
+/**
+ * Reglas de autorización de un `SecurityFilterChain` en orden (gana la primera que coincide, como en Spring), y la de
+ * `anyRequest()`/`anyExchange()`. Devuelve qué decide para un endpoint: `permite`, `exige` o `null` si ninguna dice.
+ */
+function reglasSpring(f: Fuente, abreParams: number): (metodo: string, ruta: string) => "permite" | "exige" | null {
+  const finParams = cerrar(f.t, abreParams);
+  const abre = finParams < 0 ? -1 : f.t.indexOf("{", finParams);
+  const cierre = abre < 0 ? -1 : cerrar(f.t, abre);
+  if (cierre < 0) return () => null;
+  const cuerpo = f.t.slice(abre, cierre);
+  const EXIGE = /^(?:authenticated|fullyAuthenticated|hasRole|hasAnyRole|hasAuthority|hasAnyAuthority|access|denyAll|hasIpAddress|rememberMe)$/;
+  // `desconocida`: los patrones no son textos (una constante, un arreglo): esa regla puede o no decidir la ruta.
+  const reglas: Array<{ metodo?: string; patrones: RegExp[]; permite: boolean; desconocida?: true }> = [];
+  let resto: boolean | null = null;
+  const decision = (verbo: string): boolean | null => (verbo === "permitAll" ? true : EXIGE.test(verbo) ? false : null);
+  for (const m of cuerpo.matchAll(/\b(requestMatchers|antMatchers|mvcMatchers|pathMatchers|regexMatchers|anyRequest|anyExchange)\s*\(/g)) {
+    const pos = abre + m.index! + m[0].length - 1;
+    const { args, cierre: c } = argumentos(f, pos);
+    const verbo = /^\s*\.\s*(\w+)\s*\(/.exec(f.t.slice(c + 1, c + 80))?.[1];
+    const d = verbo ? decision(verbo) : null;
+    if (d === null) continue;
+    if (m[1] === "anyRequest" || m[1] === "anyExchange") {
+      if (resto === null) resto = d;
+      continue;
+    }
+    const metodo = args.map((a) => /^HttpMethod\.(\w+)$/.exec(a.texto)?.[1]).find(Boolean);
+    const patrones = args.flatMap((a) => {
+      const t = /^"([^"]*)"$/.exec(a.texto)?.[1];
+      if (t === undefined) return [];
+      try {
+        return [m[1] === "regexMatchers" ? new RegExp(`^${t.replace(/\\\\/g, "\\")}$`) : patronAnt(t)];
+      } catch {
+        return [];
+      }
+    });
+    const sinTexto = args.some((a) => !/^"[^"]*"$/.test(a.texto) && !/^HttpMethod\.\w+$/.test(a.texto));
+    reglas.push({ ...(metodo ? { metodo } : {}), patrones: patrones.length ? patrones : sinTexto ? [] : [/.*/], permite: d, ...(sinTexto ? { desconocida: true as const } : {}) });
+  }
+  // DSL de Kotlin: `authorize("/public/**", permitAll)`, `authorize(HttpMethod.GET, "/x", authenticated)`, `authorize(anyRequest, authenticated)`.
+  for (const m of f.sc.slice(abre, cierre).matchAll(/\bauthorize\s*\(\s*(?:HttpMethod\.(\w+)\s*,\s*)?(?:"([^"]*)"|(anyRequest|anyExchange))\s*,\s*(\w+)/g)) {
+    const d = decision(m[4]!);
+    if (d === null) continue;
+    if (m[3]) {
+      if (resto === null) resto = d;
+    } else reglas.push({ ...(m[1] ? { metodo: m[1] } : {}), patrones: [patronAnt(m[2]!)], permite: d });
+  }
+  const decidir = (i: number, metodo: string, ruta: string): "permite" | "exige" | null => {
+    for (; i < reglas.length; i++) {
+      const r = reglas[i]!;
+      if (r.metodo && r.metodo !== metodo) continue;
+      if (r.patrones.some((p) => p.test(ruta))) return r.permite ? "permite" : "exige";
+      // Una regla que no se puede leer decide o deja pasar a las siguientes: solo se afirma si da igual.
+      if (r.desconocida) {
+        const siguiente = decidir(i + 1, metodo, ruta);
+        return siguiente === (r.permite ? "permite" : "exige") ? siguiente : null;
+      }
+    }
+    return resto === null ? null : resto ? "permite" : "exige";
+  };
+  return (metodo, ruta) => decidir(0, metodo, ruta);
 }
 
 /** Rutas de `addInterceptor(new X()).addPathPatterns("/a/**")` en cualquier fuente JVM: X → prefijos. */
@@ -881,7 +991,11 @@ function registrosDotnet(f: Fuente): Registro[] {
     if (!ES_APP.test(m[1]!) && !/^(?:app|application|webApp)$/i.test(m[1]!)) continue;
     const nombre = m[2] === "Middleware" && m[3] ? m[3].split(".").pop()! : m[2]!;
     if (m[2] !== "Middleware" && NO_ENVUELVE_NET.test(nombre)) continue;
-    out.push(reg(f, nombre, lineaDe(f, m.index!), "global", {}, rolDeEnvoltura(nombre, nombre === "Authentication" || nombre === "Authorization" ? "guarda" : "middleware")));
+    // `UseAuthentication` solo identifica al usuario; `UseAuthorization` exige algo solo en los endpoints con
+    // `[Authorize]`/`RequireAuthorization` (que salen aparte) o si hay una política por defecto (`FallbackPolicy`).
+    const rol =
+      nombre === "Authentication" ? "middleware" : nombre === "Authorization" ? (/\bFallbackPolicy\s*=/.test(f.sc) ? "guarda" : "middleware") : rolDeEnvoltura(nombre, "middleware");
+    out.push(reg(f, nombre, lineaDe(f, m.index!), "global", {}, rol));
   }
   // Filtros globales: `options.Filters.Add<X>()` / `Filters.Add(new X())` / `Filters.Add(typeof(X))`.
   for (const m of f.t.matchAll(/\bFilters\s*\.\s*Add(?:Service)?\s*(?:<\s*([\w.]+)\s*>)?\s*\(/g)) {
@@ -1087,7 +1201,8 @@ export function envolturasDelRepo(repo: RepoFuente, x: Extraccion): void {
         if (r.prefijos && !r.prefijos.some((p) => empiezaCon(ep.ruta, p))) continue;
         // Grupo de Laravel por archivo de rutas (`api` → routes/api.php).
         if (r.receptor && !decl.archivo.endsWith(r.receptor)) continue;
-        lista.push(r);
+        const rol = r.porRuta?.(ep.metodo, ep.ruta);
+        lista.push(rol && rol !== r.rol ? { ...r, rol } : r);
       } else if (r.alcance === "grupo" && r.archivo === decl.archivo) {
         if (r.rango ? decl.linea >= r.rango[0] && decl.linea <= r.rango[1] : r.receptor && r.receptor === receptor && r.linea < decl.linea) lista.push(r);
       }
@@ -1109,6 +1224,7 @@ export function envolturasDelRepo(repo: RepoFuente, x: Extraccion): void {
     // Decoradores, anotaciones y atributos del handler y de su clase (Nest, Python, Spring, ASP.NET, Symfony).
     if (fh && fh.eco !== "go" && fh.eco !== "ruby") {
       const d = decoradoresDeEndpoint(fh, ep.linea);
+      if (d.publico) for (let i = lista.length - 1; i >= 0; i--) if (lista[i]!.rol === "guarda") lista.splice(i, 1);
       lista.push(...d.clase, ...d.ruta);
     }
     // Lo que se quita (`skip_before_action`, `withoutMiddleware`) saca lo anterior con ese nombre.

@@ -1336,26 +1336,26 @@ describe("extractores del proyecto", () => {
       accesos: [
         { archivo: "src/repo.go", linea: 4, tabla: "pedidos", verbo: "escribe", columnas: ["total", "estado"] },
         { archivo: "src/repo.go", linea: 400, tabla: "pedidos", verbo: "escribe" },
-        // Solo quiere completar columnas de un acceso que ya exista: como no existe, no crea la tabla.
-        { archivo: "src/repo.go", linea: 4, tabla: "resumen_cte", verbo: "lee", columnas: ["x"], soloColumnas: true },
+        // Solo quiere completar columnas de un acceso que ya exista (una lectura en esa línea): como no existe, no la crea.
+        { archivo: "src/repo.go", linea: 4, tabla: "pedidos", verbo: "lee", columnas: ["x"], soloColumnas: true },
       ],
     });
   });
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
   it("lo que cita archivo y línea reales entra al índice; lo demás se rechaza con el motivo", async () => {
-    const r = await indexar(repo, brain, { permitirRepoNuevo: true, repo: "repo-pedidos" });
+    const r = await indexar(repo, brain, { permitirRepoNuevo: true, repo: "repo-pedidos", extractores: { aprobar: true } });
     expect(r.extractores).toHaveLength(1);
     const inf = r.extractores[0]!;
     expect(inf.error).toBeUndefined();
     expect(inf.aceptados).toMatchObject({ simbolos: 3, invocaciones: 1, referencias: 1, endpoints: 1, accesos: 1 });
     expect(inf.rechazados).toBe(4);
     expect(inf.omitidos).toBe(1);
-    expect(r.pendientes.some((p) => p.objetivo === "resumen_cte")).toBe(false);
+    expect(r.pendientes.some((p) => p.verbo === "lee_de")).toBe(false);
     expect(inf.motivos.join("\n")).toMatch(/el archivo no existe en el repo[\s\S]*la línea no está dentro del símbolo que llama[\s\S]*la línea no existe en ese archivo/);
     const handler = r.archivos.archivos.find((a) => a.ruta === "src/handler.go");
     expect(handler?.simbolos).toEqual([{ linea: 3, nombre: "PedidosHandler.Crear", tipo: "metodo", fin: 5 }]);
-    expect(handler?.invoca).toEqual([{ desde: "PedidosHandler.Crear", archivo: "src/repo.go", simbolo: "PedidosRepo.Guardar", linea: 4 }]);
+    expect(handler?.invoca).toEqual([{ desde: "PedidosHandler.Crear", archivo: "src/repo.go", simbolo: "PedidosRepo.Guardar", linea: 4, extractor: true }]);
     // Una referencia une un símbolo con un tipo que nombra; la que apunta a un símbolo que no existe se rechaza.
     expect(r.archivos.archivos.find((a) => a.ruta === "src/repo.go")?.referencias).toEqual([{ desde: "PedidosRepo.Guardar", archivo: "src/pedido.go", simbolo: "Pedido", linea: 3 }]);
     expect(inf.motivos.join("\n")).toMatch(/referencias: no existe el símbolo `hacia`/);
@@ -1373,7 +1373,7 @@ describe("extractores del proyecto", () => {
         { tabla: "vacia", archivo: "src/modelo.go", linea: 3, columnas: [] },
       ],
     });
-    const r = await indexar(repo, brain, { permitirRepoNuevo: true, repo: "repo-pedidos" });
+    const r = await indexar(repo, brain, { permitirRepoNuevo: true, repo: "repo-pedidos", extractores: { aprobar: true } });
     const inf = r.extractores.find((e) => e.extractor === "40-esquema.mjs")!;
     expect([inf.aceptados.esquema, inf.rechazados]).toEqual([1, 2]);
     expect(inf.motivos.join("\n")).toMatch(/ni la tabla ni sus columnas aparecen en ese archivo[\s\S]*faltan `columnas`/);
@@ -1384,7 +1384,7 @@ describe("extractores del proyecto", () => {
 
   it("handler, host, eventos, importa, navegación desde una pantalla y quitar lo que el parser inventó", async () => {
     await writeFile(join(repo, "src/app.dart"), ["import 'pedidos.dart';", "class PedidosPage {", "  void abrir() {", "    context.go('/pedidos/1');", "  }", "}", ""].join("\n"));
-    await writeFile(join(repo, "src/pedidos.dart"), ["// api", ""].join("\n"));
+    await writeFile(join(repo, "src/pedidos.dart"), ["// api", "Future<void> cobrar() => http.post(Uri.parse('https://api.stripe.com/v1/charges'));", ""].join("\n"));
     await extractor("50-mas.mjs", {
       simbolos: [
         { archivo: "src/handler.go", nombre: "PedidosHandler.Crear", tipo: "metodo", linea: 3, fin: 5 },
@@ -1394,7 +1394,7 @@ describe("extractores del proyecto", () => {
         { metodo: "POST", ruta: "/api/pedidos", archivo: "src/rutas.go", linea: 3, handler: { archivo: "src/handler.go", simbolo: "PedidosHandler.Crear" } },
         { metodo: "GET", ruta: "/x", archivo: "src/rutas.go", linea: 3, handler: { archivo: "src/handler.go", simbolo: "NoExiste" } },
       ],
-      llamadas: [{ archivo: "src/repo.go", linea: 4, metodo: "post", ruta: "/v1/charges", host: "https://api.stripe.com/v1" }],
+      llamadas: [{ archivo: "src/pedidos.dart", linea: 2, metodo: "post", ruta: "/v1/charges", host: "https://api.stripe.com/v1" }],
       pantallas: [{ ruta: "/pedidos", archivo: "src/app.dart", linea: 2, componente: { archivo: "src/app.dart", simbolo: "PedidosPage" } }],
       navegaciones: [{ archivo: "src/app.dart", linea: 4, desde: "/pedidos", ruta: "/pedidos/{id}" }],
       eventos: [
@@ -1408,14 +1408,14 @@ describe("extractores del proyecto", () => {
     x.endpoints.push({ paquete: "", metodo: "GET", ruta: "/debug", request: null, response: null, archivo: "src/rutas.go", linea: 1 });
     x.tablas.push({ paquete: "", archivo: "src/repo.go", linea: 4, modelo: "estado", verbo: "lee_de" });
     await extractor("60-quitar.mjs", { quitar: [{ tipo: "endpoint", ruta: "/debug" }, { tipo: "acceso", tabla: "estado" }, { tipo: "endpoint", ruta: "/nada" }] });
-    const inf = await correrExtractores(brain, "repo-pedidos", leerRepo(repo), x);
+    const inf = await correrExtractores(brain, "repo-pedidos", leerRepo(repo), x, { aprobar: true });
     const mas = inf.find((i) => i.extractor === "50-mas.mjs")!;
     expect(mas.aceptados).toMatchObject({ endpoints: 1, llamadas: 1, eventos: 1, importa: 1, navegaciones: 1 });
     expect(mas.motivos.join("\n")).toMatch(/símbolo del `handler`[\s\S]*`direccion`/);
     // El endpoint queda donde se atiende: de ahí arrancan el recorrido y la traza.
     expect(x.endpoints.map((e) => `${e.metodo} ${e.ruta} ${e.archivo}#${e.linea}`)).toEqual(["POST /api/pedidos src/handler.go#3"]);
     expect(x.llamadas[0]!.url).toEqual({ base: "literal", host: "api.stripe.com", ruta: "/v1/charges", texto: "https://api.stripe.com/v1/charges" });
-    expect(x.eventos).toEqual([{ paquete: "", archivo: "src/repo.go", linea: 4, nombre: "pedido.creado", direccion: "publica" }]);
+    expect(x.eventos).toEqual([{ paquete: "", archivo: "src/repo.go", linea: 4, nombre: "pedido.creado", direccion: "publica", extractor: true }]);
     expect(x.navegaciones[0]!.desde).toBe("PedidosPage");
     expect(x.archivos.find((a) => a.ruta === "src/app.dart")!.importa).toEqual(["src/pedidos.dart"]);
     expect(x.tablas.map((t) => t.modelo)).toEqual(["pedidos"]);
@@ -1434,7 +1434,7 @@ describe("extractores del proyecto", () => {
     const x = extraccionVacia("prueba");
     // Lo que "leyó un parser" en la línea 4: con el cuerpo, pero sin la ruta.
     x.llamadas.push({ paquete: "", archivo: "src/repo.go", linea: 4, metodo: "POST", url: { base: "dinamica", host: null, ruta: null, texto: "${u}" }, dato: "Pedido", campos: { envia: { tipo: "Pedido", forma: { estado: "string" } } } });
-    await correrExtractores(brain, "repo-pedidos", leerRepo(repo), x);
+    await correrExtractores(brain, "repo-pedidos", leerRepo(repo), x, { aprobar: true });
     const por = (l: number) => x.llamadas.find((y) => y.linea === l)!;
     expect(por(4)).toMatchObject({ url: { ruta: "/pedidos" }, campos: { envia: { tipo: "Pedido", forma: { estado: "string" } } } });
     // `envia` que no es un objeto de textos se ignora; `espera` queda con el tipo declarado.
@@ -1444,7 +1444,7 @@ describe("extractores del proyecto", () => {
 
   it("un extractor que falla no rompe la indexación: queda anotado", async () => {
     await writeFile(join(brain, "extractors/repo-pedidos/20-roto.mjs"), "process.exit(3);\n");
-    const r = await indexar(repo, brain, { permitirRepoNuevo: true, repo: "repo-pedidos" });
+    const r = await indexar(repo, brain, { permitirRepoNuevo: true, repo: "repo-pedidos", extractores: { aprobar: true } });
     expect(r.extractores.map((e) => `${e.extractor} ${e.error ? "error" : "ok"}`)).toEqual(["10-capas.mjs ok", "20-roto.mjs error"]);
     await rm(join(brain, "extractors/repo-pedidos/20-roto.mjs"));
   });
@@ -1452,7 +1452,7 @@ describe("extractores del proyecto", () => {
   it("sin red y sin escribir en el disco (macOS)", async () => {
     if (process.platform !== "darwin") return;
     await writeFile(join(brain, "extractors/repo-pedidos/30-travieso.mjs"), ['import { writeFileSync } from "node:fs";', "let escribio = true;", 'try { writeFileSync(process.argv[2] + "/pisado.txt", "x"); } catch { escribio = false; }', "console.log(JSON.stringify({ endpoints: escribio ? [{ metodo: 'GET', ruta: '/escribio', archivo: 'src/rutas.go', linea: 1 }] : [] }));", ""].join("\n"));
-    const r = await indexar(repo, brain, { permitirRepoNuevo: true, repo: "repo-pedidos" });
+    const r = await indexar(repo, brain, { permitirRepoNuevo: true, repo: "repo-pedidos", extractores: { aprobar: true } });
     expect(r.extractores.find((e) => e.extractor === "30-travieso.mjs")).toMatchObject({ aceptados: { endpoints: 0 } });
     await rm(join(brain, "extractors/repo-pedidos/30-travieso.mjs"));
   });
@@ -1534,7 +1534,7 @@ describe("lo que el parser leía mal: layouts, query string, método", () => {
   });
 
   it("un extractor corrige la llamada, el componente de una pantalla, y quita lo que el parser inventó", async () => {
-    const r = await indexar(join(dir, "web"), brain, { permitirRepoNuevo: true, repo: "repo-web" });
+    const r = await indexar(join(dir, "web"), brain, { permitirRepoNuevo: true, repo: "repo-web", extractores: { aprobar: true } });
     const inf = r.extractores[0]!;
     expect(inf.aceptados).toMatchObject({ llamadas: 1, pantallas: 1, quitar: 1 });
     // La segunda entrada de `quitar` no coincide con nada leído por un parser: se rechaza, no se borra a ciegas.

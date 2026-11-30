@@ -193,7 +193,8 @@ export function rolesDeManejoDeErrores(estructura: Map<string, EstructuraArchivo
     if (sf && sf * 2 >= ls.length) rol.add(t);
   }
   if (!rol.size) return rol;
-  for (let mas = true, vuelta = 0; mas && vuelta < 20; vuelta++) {
+  // Hasta que no cambie nada (cada vuelta suma al menos una pieza, así que termina; sin tope de vueltas, dec. 264).
+  for (let mas = true; mas; ) {
     mas = false;
     for (const [t, ls] of llamadas) {
       if (rol.has(t) || !ls.every((l) => l.siFalla || rol.has(l.desde))) continue;
@@ -290,6 +291,11 @@ export interface Paso {
   siFalla?: FalloDePaso[];
   /** `manejo_errores`: el paso es una pieza que casi solo se usa cuando algo falla (ver `rolesDeManejoDeErrores`). */
   rol?: typeof ROL_MANEJO_ERRORES;
+  /**
+   * El paso corre solo si algo falla: se llega a él por el camino de error de un paso de arriba (`siFalla`). Se recorre
+   * igual, y lo que toca cuenta (un «buscar o crear» que inserta en el catch escribe de verdad), pero marcado (dec. 265).
+   */
+  soloSiFalla?: true;
 }
 
 /** Ver `Paso.siFalla`. */
@@ -611,7 +617,7 @@ export function crearRecorredor(
     // Lo que tocó cada método visitado, sumando lo que llama; `null` mientras se está recorriendo (recursión).
     const resumen = new Map<string, Toque[] | null>();
     let visibles = 0;
-    const visitar = (archivo: string, simbolo: string, nivel: number, desde: string | null, via?: string, ligas?: Ligas) => {
+    const visitar = (archivo: string, simbolo: string, nivel: number, desde: string | null, via?: string, ligas?: Ligas, enFalla = false) => {
       // Un ejecutor genérico es otro según lo que le pasan: su resumen va por ligadura.
       const k = `${archivo}#${simbolo}${ligas?.size ? `|${firmaLigas(ligas)}` : ""}`;
       // Solo cuentan los pasos que se ven; las funciones sueltas que no tocan nada se podan después.
@@ -622,7 +628,7 @@ export function crearRecorredor(
       const est = estructura.get(archivo);
       const s = est?.simbolos.find((x) => x.nombre === simbolo);
       const desdeL = s?.linea ?? 1, hastaL = s?.fin ?? desdeL;
-      const base = { simbolo, evidencia: `${archivo}#L${desdeL}`, capa: capaDe(archivo.slice(archivo.indexOf(":") + 1)), nivel, desde, ...(via ? { via } : {}), ...(roles.has(`${archivo}#${simbolo}`) ? { rol: ROL_MANEJO_ERRORES } : {}) };
+      const base = { simbolo, evidencia: `${archivo}#L${desdeL}`, capa: capaDe(archivo.slice(archivo.indexOf(":") + 1)), nivel, desde, ...(via ? { via } : {}), ...(roles.has(`${archivo}#${simbolo}`) ? { rol: ROL_MANEJO_ERRORES } : {}), ...(enFalla ? { soloSiFalla: true as const } : {}) };
       if (resumen.has(k)) {
         const r = resumen.get(k);
         pasos.push({ ...base, toca: r ? [...r] : [], repite: r ? "antes" : "ciclo" });
@@ -645,15 +651,20 @@ export function crearRecorredor(
       const repo = archivo.slice(0, archivo.indexOf(":"));
       const hijos = new Set<string>();
       const sinLigar = new Map<string, InvocacionEstructura[]>();
-      // El camino de error no se recorre: se anota en el paso (una vez por método llamado, la primera línea).
+      // El camino de error se anota en el paso (una vez por método llamado, la primera línea) y se recorre después del
+      // flujo, con sus pasos marcados `soloSiFalla`: lo que toca también cuenta (dec. 265). Antes se excluía, y un
+      // «buscar o crear» que inserta en el catch dejaba la escritura afuera del flujo y de `impacto`.
       const fallos = new Map<string, FalloDePaso>();
+      const deFalla: InvocacionEstructura[] = [];
       const delFlujo = new Set<string>();
       for (const i of est?.invoca ?? []) {
         if (i.desde !== simbolo) continue;
         const destino = `${repo}:${i.archivo}#${i.despacho && i.siFalla ? i.despacho.abstracto : i.simbolo}`;
         if (i.siFalla) {
-          if (!fallos.has(destino))
+          if (!fallos.has(destino)) {
             fallos.set(destino, { simbolo: i.despacho ? i.despacho.abstracto : i.simbolo, archivo: `${repo}:${i.archivo}`, evidencia: `${archivo}#L${i.linea}`, ...(roles.has(destino) ? { rol: ROL_MANEJO_ERRORES } : {}) });
+            deFalla.push(i);
+          }
           continue;
         }
         delFlujo.add(destino);
@@ -675,10 +686,21 @@ export function crearRecorredor(
         const h = `${i.archivo}#${i.simbolo}\u0000${i.via ?? ""}\u0000${hl ? firmaLigas(hl) : ""}`;
         if (hijos.has(h)) continue;
         hijos.add(h);
-        visitar(`${repo}:${i.archivo}`, i.simbolo, nivel + 1, simbolo, i.via, hl);
+        visitar(`${repo}:${i.archivo}`, i.simbolo, nivel + 1, simbolo, i.via, hl, enFalla);
       }
       // Lo que también se llama en el flujo ya es un paso: no se repite como camino de error.
       const soloSiFalla = [...fallos].filter(([k]) => !delFlujo.has(k)).map(([, f]) => f);
+      for (const i of deFalla) {
+        const destino = `${repo}:${i.archivo}#${i.despacho ? i.despacho.abstracto : i.simbolo}`;
+        if (delFlujo.has(destino)) continue;
+        // Un despacho dinámico en el camino de error queda anotado en `siFalla`, sin elegir una implementación.
+        if (i.despacho) continue;
+        const hl = hijasLigas(i, ligas);
+        const h = `${i.archivo}#${i.simbolo}\u0000${i.via ?? ""}\u0000${hl ? firmaLigas(hl) : ""}`;
+        if (hijos.has(h)) continue;
+        hijos.add(h);
+        visitar(`${repo}:${i.archivo}`, i.simbolo, nivel + 1, simbolo, i.via, hl, true);
+      }
       if (soloSiFalla.length) pasos[desdeI]!.siFalla = soloSiFalla.sort((a, b) => cmp(a.evidencia, b.evidencia) || cmp(a.simbolo, b.simbolo));
       for (const grupo of sinLigar.values()) {
         const d = grupo[0]!.despacho!;
@@ -697,7 +719,7 @@ export function crearRecorredor(
       if (limites.cruzarHttp) {
         for (const t of toca) {
           const h = t.verbo === "llama_a" && t.endpoint ? atiende(t.endpoint) : null;
-          if (h) visitar(h.archivo, h.simbolo, nivel + 1, simbolo, `HTTP ${t.endpoint}`);
+          if (h) visitar(h.archivo, h.simbolo, nivel + 1, simbolo, `HTTP ${t.endpoint}`, undefined, enFalla);
         }
       }
       const total: Toque[] = [];

@@ -140,15 +140,15 @@ export function crearMulti(carpeta: string, opciones: { cwd?: string; sincroniza
    * El impacto de unos endpoints de `cerebro`, siguiendo a quien los llama de cerebro en cerebro. Una llamada desde una
    * pantalla deja afectadas la pantalla y sus funcionalidades; una llamada desde otro back (sin pantalla) deja afectado
    * lo que, en ese cerebro, llega a la línea que llama (sus endpoints, pantallas y funcionalidades), y desde esos
-   * endpoints sigue el salto siguiente. Hasta `SALTOS` saltos, sin repetir un endpoint.
+   * endpoints sigue el salto siguiente, sin repetir un endpoint: termina cuando no queda frente (dec. 264; antes, 4
+   * saltos sin aviso).
    */
-  const SALTOS = 4;
   const impactoEnCadena = async (r: Registro, cerebro: string, endpoints: string[]) => {
     const { cruces, livianos } = await todoDe(r);
     const out: Array<Record<string, unknown>> = [];
     const vistos = new Set(endpoints.map((e) => `${cerebro}/${e}`));
     let frente: Array<{ cerebro: string; endpoints: string[]; via: string | null }> = [{ cerebro, endpoints, via: null }];
-    for (let salto = 1; salto <= SALTOS && frente.length; salto++) {
+    for (let salto = 1; frente.length; salto++) {
       const siguiente: typeof frente = [];
       for (const f of frente) {
         for (const x of impactoCruzado(f.cerebro, f.endpoints, cruces.cruces, livianos.filter((l) => l.nombre !== f.cerebro))) {
@@ -178,7 +178,6 @@ export function crearMulti(carpeta: string, opciones: { cwd?: string; sincroniza
             cerebro: x.cerebro,
             ...(f.via ? { porQue: `calls endpoints of ${f.cerebro} reached from ${f.via}` } : {}),
             funcionalidades: x.funcionalidades,
-            ...(x.funcionalidades.length > 30 ? { masFuncionalidades: x.funcionalidades.length - 30 } : {}),
             pantallas: { total: x.pantallas.length, lista: x.pantallas.map((p) => ({ id: p.id, endpoints: p.endpoints, ev: p.ev })) },
             ...(x.servicios.length ? { servicios: { total: x.servicios.length, lista: x.servicios } } : {}),
             ...(alcance.endpoints.size || alcance.funcionalidades.size

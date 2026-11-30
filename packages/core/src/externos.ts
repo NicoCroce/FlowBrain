@@ -55,7 +55,10 @@ export function externosDeExtracciones(contenidos: string[]): ExternoExtraido[] 
  *   `.catch(cb)` o un `if err != nil` deja de ser un paso del flujo) (dec. 256).
  * - 4: envoltura de los endpoints (`envuelve` en el contrato: middleware, guardas, interceptores, validación, en
  *   orden, con su rol y dónde se registran) (dec. 257).
+ * - 5: fase 0 de la auditoría (dec. 262-269): lo que declara un extractor sale con origen `extractor` y se valida
+ *   contra la línea citada, los archivos salen de `git ls-files` con tope de tamaño avisado, el host de una URL se
+ *   compara entero y una guarda es solo lo que rechaza pedidos.
  */
-export const VERSION_INDICE = 4;
+export const VERSION_INDICE = 5;
 /** La versión de un `_build/files/<repo>.json` ya leído. */
 export const versionDeIndice = (j: { version?: unknown } | null | undefined) => (typeof j?.version === "number" ? j.version : 1);

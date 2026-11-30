@@ -16,7 +16,7 @@ import { attr, dos, IDIOMA_JS, SWITCH_IDIOMA } from "./idioma.js";
 /**
  * Visor estático (`_build/viewer.html`): un único HTML con el grafo embebido, sin servidor ni red. Vistas:
  * funcionalidades, mapa 3D del grafo entero (`viewer-3d.ts`), impacto y fidelidad (`viewer-fidelidad.ts`).
- * Determinístico: depende solo del grafo, las funcionalidades y la versión de Cytoscape.
+ * Determinístico: depende solo del grafo y las funcionalidades.
  */
 
 /** Tipos visibles al abrir el mapa 3D: los archivos son miles y se prenden a mano. */

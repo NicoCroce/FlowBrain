@@ -87,36 +87,47 @@ async function brainTs(extractor?: string) {
     await mkdir(join(brain, "extractors", "repo-pagos"), { recursive: true });
     await writeFile(join(brain, "extractors", "repo-pagos", "errores.mjs"), extractor);
   }
-  const r = await indexar(FX("ts"), brain, { repo: "repo-pagos" });
+  const r = await indexar(FX("ts"), brain, { repo: "repo-pagos", extractores: { aprobar: true } });
   await escribirIndex(brain, r);
   await compileDir(brain);
   return { brain, r, ctx: await cargarContexto(brain) };
 }
 
 describe("si_falla: del índice al MCP", () => {
-  it("el recorrido no sigue el camino de error: lo anota en el paso, con el rol de cada manejador", async () => {
+  it("el recorrido anota el camino de error en el paso y lo sigue después del flujo, con sus pasos marcados (dec. 265)", async () => {
     const { ctx } = await brainTs();
     const pasos = ctx.codigo!.recorredor.desdeEndpoint("svc-api:POST:/pagos").pasos;
-    expect(pasos.map((p) => `${p.nivel} ${p.simbolo}`)).toEqual(["0 cobrar", "1 ServicioDePagos.cobrar", "2 Auditoria.registrar", "2 RepositorioDePagos.guardar"]);
+    // Primero el flujo; después, lo que corre solo si algo falla, marcado `soloSiFalla` (lo que toca también cuenta).
+    expect(pasos.map((p) => `${p.nivel} ${p.simbolo}${p.soloSiFalla ? " (si falla)" : ""}`)).toEqual([
+      "0 cobrar",
+      "1 ServicioDePagos.cobrar",
+      "2 Auditoria.registrar",
+      "2 RepositorioDePagos.guardar",
+      "2 AdaptadorDeErrores.adaptar (si falla)",
+      "3 AdaptadorDeErrores.codigo (si falla)",
+      "2 RepositorioDePagos.revertir (si falla)",
+    ]);
     expect(pasos[1]!.siFalla).toEqual([
       { simbolo: "RepositorioDePagos.revertir", archivo: "repo-pagos:src/repositorio.ts", evidencia: "repo-pagos:src/pagos.ts#L14", rol: "manejo_errores" },
       { simbolo: "AdaptadorDeErrores.adaptar", archivo: "repo-pagos:src/errores.ts", evidencia: "repo-pagos:src/pagos.ts#L15", rol: "manejo_errores" },
     ]);
-    // La herramienta `recorrido` del MCP lo da aparte, sin `n` (no es un paso).
-    const r = recorrido(ctx, { desde: "POST /pagos" }) as unknown as { pasos: Array<{ simbolo: string; siFalla?: Array<{ llama: string; ev: string; rol?: string }> }> };
+    // La herramienta `recorrido` del MCP lo lista en el paso y lo recorre con `soloSiFalla`.
+    const r = recorrido(ctx, { desde: "POST /pagos" }) as unknown as { pasos: Array<{ simbolo: string; soloSiFalla?: true; siFalla?: Array<{ llama: string; ev: string; rol?: string }> }> };
     expect(r.pasos.find((p) => p.simbolo === "ServicioDePagos.cobrar")!.siFalla).toEqual([
       { llama: "RepositorioDePagos.revertir", ev: "repo-pagos:src/pagos.ts#L14", rol: "manejo_errores" },
       { llama: "AdaptadorDeErrores.adaptar", ev: "repo-pagos:src/pagos.ts#L15", rol: "manejo_errores" },
     ]);
-    expect(JSON.stringify(r.pasos.map((p) => p.simbolo))).not.toMatch(/adaptar|revertir|codigo/);
+    expect(r.pasos.filter((p) => p.soloSiFalla).map((p) => p.simbolo).sort()).toEqual(["AdaptadorDeErrores.adaptar", "AdaptadorDeErrores.codigo", "RepositorioDePagos.revertir"]);
+    expect(r.pasos.filter((p) => !p.soloSiFalla).map((p) => p.simbolo).join(" ")).not.toMatch(/adaptar|revertir|codigo/);
   });
 
-  it("trazabilidad: la cadena no tiene el camino de error; `siFalla` lo lista aparte y `usadoSiFalla` dice quién usa al manejador", async () => {
+  it("trazabilidad: la cadena sigue el camino de error marcado `siFalla`; `siFalla` lista las llamadas y `usadoSiFalla` dice quién usa al manejador", async () => {
     const { ctx } = await brainTs();
-    type T = { cadena: Array<{ id: string; metodo?: string }>; aristas: Array<{ desde: string; hasta: string }>; siFalla?: Array<{ en: string; llama: string; ev: string; rol?: string }>; usadoSiFalla?: Array<{ manejador: string; desde: string; ev: string }> };
+    type T = { cadena: Array<{ id: string; metodo?: string; siFalla?: true }>; aristas: Array<{ desde: string; hasta: string }>; siFalla?: Array<{ en: string; llama: string; ev: string; rol?: string }>; usadoSiFalla?: Array<{ manejador: string; desde: string; ev: string }> };
     const t = trazabilidadDe(ctx, { nodo: "svc-api:POST:/pagos" }) as unknown as T;
-    expect(t.cadena.map((c) => c.metodo).filter(Boolean)).not.toContain("AdaptadorDeErrores.adaptar");
-    expect(t.aristas.some((a) => /adaptar|revertir/.test(a.hasta))).toBe(false);
+    expect(t.cadena.filter((c) => c.siFalla).map((c) => c.metodo).sort()).toEqual(["AdaptadorDeErrores.adaptar", "AdaptadorDeErrores.codigo", "RepositorioDePagos.revertir"]);
+    expect(t.cadena.find((c) => c.metodo === "RepositorioDePagos.guardar")!.siFalla).toBeUndefined();
+    expect(t.aristas.some((a) => /revertir/.test(a.hasta))).toBe(true);
     expect(t.siFalla).toEqual([
       { en: "m:repo-pagos:src/pagos.ts#ServicioDePagos.cobrar", llama: "RepositorioDePagos.revertir", ev: "repo-pagos:src/pagos.ts#L14", rol: "manejo_errores" },
       { en: "m:repo-pagos:src/pagos.ts#ServicioDePagos.cobrar", llama: "AdaptadorDeErrores.adaptar", ev: "repo-pagos:src/pagos.ts#L15", rol: "manejo_errores" },
@@ -183,7 +194,7 @@ describe("si_falla: del índice al MCP", () => {
     await mkdir(join(brain, "extractors", "repo-ex"), { recursive: true });
     const correr = async (siFalla: string) => {
       await writeFile(join(brain, "extractors", "repo-ex", "x.mjs"), extractor(siFalla));
-      await escribirIndex(brain, await indexar(repo, brain, { repo: "repo-ex" }));
+      await escribirIndex(brain, await indexar(repo, brain, { repo: "repo-ex", extractores: { aprobar: true } }));
       await compileDir(brain);
       return fidelidad(await cargarContexto(brain), { archivo: "lib/pagos.ex" }) as unknown as { signals: Record<string, { ok: number; total: number }>; tareas: Array<{ signal: string; resuelve: string }> };
     };

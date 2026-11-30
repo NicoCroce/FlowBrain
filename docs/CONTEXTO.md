@@ -4,7 +4,7 @@
 
 ## La fortaleza en una frase
 
-FlowBrain **nunca carga el proyecto en el contexto del modelo**. El conocimiento vive fuera, en `.flowbrain/` (grafo + páginas compiladas), y al agente le llegan solo respuestas chicas, con presupuesto de tokens, en las que cada dato trae la línea de código que lo respalda (`repo:ruta#Ln`). El agente lee primero el mapa y después solo los pocos archivos que importan.
+FlowBrain **nunca carga el proyecto en el contexto del modelo**. El conocimiento vive fuera, en `.flowbrain/` (grafo + páginas compiladas), y al agente le llegan respuestas por páginas de hasta 20.000 tokens (la primera con lo más cercano y los totales de todo), en las que cada dato trae la línea de código que lo respalda (`repo:ruta#Ln`). El agente lee primero el mapa y después solo los pocos archivos que importan.
 
 ```
 Sin FlowBrain:  pregunta ─► grep ─► abrir decenas de archivos ─► reconstruir el flujo a mano ─► respuesta
@@ -31,15 +31,15 @@ Cuando escribís una pregunta, el hook la analiza sin usar IA, con reglas fijas:
 
 Una pregunta vaga cuesta casi cero. Una que nombra el endpoint y la tabla llega con el recorrido y los vecinos ya resueltos.
 
-### 3. A pedido del agente: herramientas MCP (≤2.000 tokens por defecto cada una)
+### 3. A pedido del agente: herramientas MCP (páginas de ≤20.000 tokens por defecto)
 
 El agente decide qué consultar (`recorrido`, `impacto`, `pantalla`, `funcionalidad`, `quien_llama`…). Cada respuesta está acotada así:
 
 | Mecanismo | Qué hace |
 |---|---|
-| `budget_tokens` | 2.000 por defecto, ajustable (`null` lo saca). Si la lista no entra, se sacan elementos del final y se marca `truncado: true, omitidos: N`: el agente sabe que falta algo y puede pedir más o preguntar más preciso. |
+| `budget_tokens` y `pagina` | En todas las herramientas. 20.000 tokens por página por defecto, ajustable (`null` devuelve todo junto). Nada se recorta: si la respuesta no entra, se reparte en páginas y `_paginacion` (al frente) dice cuántas hay, cuántos elementos tiene cada lista y cómo pedir la siguiente. Se aplica al final, después de todo lo que se agrega con varios cerebros (dec. 262). |
 | Proyección | `resumen`, `relaciones`, `contrato` o `completo`. Se pide solo la vista necesaria. |
-| Límites de recorrido | hasta 12 niveles y 200 pasos por flujo, y profundidad máxima 5 al recorrer el grafo. Al pasarse, devuelve `truncado` y un aviso. |
+| Recorridos completos | sin tope de niveles, pasos ni profundidad (dec. 260 y 264): lo que se entiende del flujo se entrega entero, por páginas. `tope` (trazabilidad) y `profundidad` (quien_llama, riesgo, recorrer_grafo) solo si el agente los pide, y lo que queda afuera se cuenta. |
 | JSON compacto | sin espacios ni campos vacíos. El presupuesto se mide sobre ese mismo texto. |
 | `avisos` | marcan dónde el grafo no sabe (llamadas sin resolver, índice atrasado respecto del commit). Ahí conviene leer el código, y solo ahí. |
 

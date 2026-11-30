@@ -66,7 +66,6 @@ export interface NodoPantalla {
   atributos: AtributosPantalla;
 }
 
-const PROFUNDIDAD = 8;
 const esParam = (s: string) => s.startsWith("{") && s.endsWith("}");
 const clave = (repo: string, r: RefSimbolo) => `${repo}:${r.archivo}#${r.simbolo}`;
 
@@ -91,7 +90,9 @@ function alcance(repo: string, inicio: RefSimbolo, estructura: Map<string, Estru
   const simbolos = new Set<string>([clave(repo, inicio)]);
   const archivos = new Set<string>([inicio.archivo]);
   let frente: RefSimbolo[] = [inicio];
-  for (let nivel = 0; nivel < PROFUNDIDAD && frente.length; nivel++) {
+  // Sin tope de profundidad (dec. 264): termina porque no repite símbolos. Con 8 niveles, una navegación hecha por un
+  // helper más hondo no se atribuía a la pantalla.
+  while (frente.length) {
     const siguiente: RefSimbolo[] = [];
     for (const r of frente) {
       for (const i of estructura.get(`${repo}:${r.archivo}`)?.invoca ?? []) {

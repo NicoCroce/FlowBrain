@@ -32,7 +32,7 @@ async function montar(v: string, tablasDelBrain: string[], extractor = false): P
     await mkdir(join(brain, "extractors", repo), { recursive: true });
     await copyFile(join(RAIZ, "fixtures/despacho/extractores", `${v}.mjs`), join(brain, "extractors", repo, `${v}.mjs`));
   }
-  await escribirIndex(brain, await indexar(FX(v), brain));
+  await escribirIndex(brain, await indexar(FX(v), brain, { extractores: { aprobar: true } }));
   await compileDir(brain);
   return cargarContexto(brain);
 }

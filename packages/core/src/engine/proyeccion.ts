@@ -1,5 +1,5 @@
 import { cmpTuple, stringifyCompact } from "../canonical.js";
-import type { Estado, GraphEdge, GraphNode, Verbo } from "../schema.js";
+import { CONFIANZA, type Estado, type GraphEdge, type GraphNode, type Verbo } from "../schema.js";
 import type { Contexto } from "./contexto.js";
 
 export const PROYECCIONES = ["resumen", "relaciones", "contrato", "completo"] as const;
@@ -61,7 +61,7 @@ export interface Omitidos {
 
 export const tokens = (valor: unknown): number => Math.ceil(stringifyCompact(valor).length / 4);
 
-const confNodo = (n: GraphNode) => (n.origen === "curado" ? 1 : n.origen === "parser" ? 0.9 : 0.5);
+const confNodo = (n: GraphNode) => CONFIANZA[n.origen] ?? 0.5;
 export { confNodo };
 
 function aristasDe(ctx: Contexto, id: string): AristaProyectada[] {

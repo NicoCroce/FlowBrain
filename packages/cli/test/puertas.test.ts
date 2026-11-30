@@ -55,7 +55,11 @@ function seccion(texto: string, titulo: string): string {
   return stringifyCanonical(JSON.parse(lineas[i + 1]!));
 }
 
-const CASOS: Array<{ golden: string; cli: string[]; mcp: [string, Record<string, unknown>] }> = [
+/**
+ * Sin presupuesto, CLI y MCP dan el mismo JSON. Con un presupuesto, la CLI recorta (la lee una persona) y el MCP
+ * reparte en páginas sin recortar nada (dec. 262): ese caso compara la CLI con su golden y el MCP aparte, abajo.
+ */
+const CASOS: Array<{ golden: string; cli: string[]; mcp: [string, Record<string, unknown>] | null }> = [
   { golden: "trazar-checkout", cli: ["trace", "--from", "/checkout"], mcp: ["trazar", { desde: "/checkout" }] },
   {
     golden: "recorrer-payments-depende-in",
@@ -67,7 +71,7 @@ const CASOS: Array<{ golden: string; cli: string[]; mcp: [string, Record<string,
   {
     golden: "completo-payments-budget-300",
     cli: ["traverse", "svc-payments", "--projection", "completo", "--budget", "300"],
-    mcp: ["recorrer_grafo", { nodo: "svc-payments", proyeccion: "completo", budget_tokens: 300 }],
+    mcp: null,
   },
 ];
 
@@ -76,8 +80,9 @@ describe("CLI, MCP y hook devuelven el mismo JSON", () => {
     it(c.golden, async () => {
       const esperado = await golden(c.golden);
       const cli = await ejecutar([...c.cli, "--root", raiz]);
-      const m = await mcp(...c.mcp);
       expect(cli.stdout).toBe(esperado);
+      if (!c.mcp) return;
+      const m = await mcp(...c.mcp);
       expect(m.error).toBe(false);
       expect(legible(m.texto)).toBe(esperado);
       // Compacto: sin saltos de línea ni sangría, que el presupuesto no cuenta.
@@ -107,13 +112,21 @@ describe("CLI, MCP y hook devuelven el mismo JSON", () => {
     expect(legible(m.texto)).toBe(cli.stdout);
   });
 
-  it("lo que el MCP envía entra en el presupuesto pedido", async () => {
-    for (const budget of [150, 300, 600]) {
-      const m = await mcp("recorrer_grafo", { nodo: "svc-payments", proyeccion: "completo", budget_tokens: budget });
-      expect(Math.ceil(m.texto.length / 4), `budget ${budget}`).toBeLessThanOrEqual(budget);
+  it("lo que el MCP envía entra en el presupuesto pedido, por páginas, y entre todas está la respuesta entera (dec. 262)", async () => {
+    const entera = JSON.parse((await mcp("recorrer_grafo", { nodo: "svc-payments", proyeccion: "completo", budget_tokens: null })).texto) as { nodos: unknown[] };
+    for (const budget of [400, 600, 1000]) {
+      const p1 = JSON.parse((await mcp("recorrer_grafo", { nodo: "svc-payments", proyeccion: "completo", budget_tokens: budget })).texto) as { _paginacion?: { paginas: number; excede?: string } };
+      const paginas = p1._paginacion?.paginas ?? 1;
+      const nodos: unknown[] = [];
+      for (let i = 1; i <= paginas; i++) {
+        const m = await mcp("recorrer_grafo", { nodo: "svc-payments", proyeccion: "completo", budget_tokens: budget, pagina: i });
+        if (!p1._paginacion?.excede) expect(Math.ceil(m.texto.length / 4), `budget ${budget}, página ${i}`).toBeLessThanOrEqual(budget);
+        nodos.push(...(JSON.parse(m.texto) as { nodos: unknown[] }).nodos);
+      }
+      expect(nodos, `budget ${budget}`).toEqual(entera.nodos);
     }
-    const b = await mcp("buscar_nodo", { texto: "pago", budget_tokens: 150 });
-    expect(Math.ceil(b.texto.length / 4)).toBeLessThanOrEqual(150);
+    const b = await mcp("buscar_nodo", { texto: "pago", budget_tokens: 400 });
+    expect(Math.ceil(b.texto.length / 4)).toBeLessThanOrEqual(400);
   });
 
   it("el servidor le dice al agente qué herramienta usar para cada pregunta", () => {

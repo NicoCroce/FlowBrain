@@ -23,7 +23,7 @@ Grafo de conocimiento de un sistema de software, hecho para que un agente de có
 
 <p align="center"><img src="docs/images/code-to-graph.svg" alt="Código disperso de un lado y un grafo ordenado del otro: cada funcionalidad con sus pantallas, endpoints, servicios y tablas." width="100%"></p>
 
-- **Agnóstico a la tecnología.** Los parsers leen TypeScript/JavaScript (React, React Native, Vue, Svelte, Astro, Next, Nest, Express…), PHP, OpenAPI, esquemas de base de datos e infraestructura. Lo que un parser no entiende (Go, Python, Dart, Ruby, un framework propio) lo completa un modelo: estudia el repo y escribe *extractores* del proyecto que corren en cada indexación y que FlowBrain verifica dato por dato.
+- **Cualquier stack, diciendo cómo.** Los parsers leen TypeScript/JavaScript (React, React Native, Vue, Svelte, Astro, Next, Nest, Express…), PHP, OpenAPI, esquemas de base de datos e infraestructura. Los demás lenguajes (Go, Python, Java, C#, Ruby, Dart…) y los frameworks propios necesitan *extractores* del proyecto: un modelo estudia el repo y los escribe, vos los aprobás, y FlowBrain contrasta cada dato con la línea que cita. Lo que viene de un extractor queda marcado `extractor`, con menos confianza que lo que leyó un parser. La tabla de abajo dice qué recibe cada lenguaje.
 - **Determinístico.** Ninguna consulta llama a un LLM. Todo dato cita su evidencia (`repo:ruta#Ln`).
 - **Para agentes y para personas.** Servidor MCP, hooks de Claude Code, CLI y un visor HTML con mapa 3D.
 
@@ -48,7 +48,18 @@ Grafo de conocimiento de un sistema de software, hecho para que un agente de có
 | Qué llamadas cruzan entre cerebros | `conexiones` | `flowbrain connections` |
 | Buscar un nodo / recorrer el grafo | `buscar_nodo`, `recorrer_grafo` | `flowbrain search`, `flowbrain traverse` |
 
-El impacto sigue la dirección de las relaciones (una tabla → los métodos y endpoints que la usan → las pantallas y funcionalidades que los llaman) y cruza de cerebro en cerebro hasta cuatro saltos: cambiar una tabla de un servicio en Go llega a la pantalla del front en Vue que, pasando por una API en Python, termina escribiendo en ella.
+El impacto sigue la dirección de las relaciones (una tabla → los métodos y endpoints que la usan → las pantallas y funcionalidades que los llaman) y cruza de cerebro en cerebro, sin tope de saltos: cambiar una tabla de un servicio en Go (leído con un extractor) llega a la pantalla del front en Vue que, pasando por una API en Python, termina escribiendo en ella. Las respuestas grandes llegan por páginas (`budget_tokens`, 20.000 tokens por página por defecto): no se pierde nada y la primera dice cuántas hay.
+
+### Qué recibe cada lenguaje
+
+| Lenguaje | Símbolos, llamadas, endpoints, accesos a tablas | Envoltura (middleware, guardas) y camino de error | Efectos externos |
+|---|---|---|---|
+| TypeScript / JavaScript | parser | parser / texto | parser |
+| PHP | parser (parcial: sin namespaces, traits, facades ni `Route::resource`) | parser / texto | parser |
+| Python, Go, Java, Kotlin, C#, Ruby, Scala, Swift, Dart | **requiere extractor** | texto, **solo sobre lo que declaró un extractor** | texto, colgados del servicio (del método solo si un extractor declaró símbolos) |
+| Cualquier lenguaje | esquemas de base de datos (SQL, modelos de ORM), OpenAPI, infraestructura (Docker, compose, Kubernetes, Helm, Terraform, CI, serverless) y manifiestos | | |
+
+Sin extractor, un repo en un lenguaje sin parser aparece como un servicio sin flujo: `coverage` y `fidelity` dicen cuántos de sus archivos no se leyeron. Los extractores son código del repo que corre al indexar: uno nuevo o cambiado no corre hasta que alguien lo aprueba (`flowbrain extractors approve`), nunca corre desde `serve --sync`, y fuera de macOS (donde no hay sandbox) necesita una aceptación explícita. El grafo solo ve los archivos que lista `git ls-files` (versionados, o nuevos y no ignorados).
 
 ## Instalación
 
@@ -93,7 +104,7 @@ Con Claude Code abierto en la carpeta del proyecto (con otro agente, el menú da
 2. **`/flowbrain-index`**: decide a qué servicio va cada llamada entre repos (por base de URL, configuración e infraestructura) y lo declara con evidencia.
 3. **`/flowbrain-features`**: deduce las funcionalidades de producto, las explica y las une con sus pantallas, endpoints y tablas.
 4. **`/flowbrain-specs`**: deduce de los tests y del código las especificaciones de cada funcionalidad (requisitos de negocio y de producto), con el archivo que las cumple y el caso que las verifica; quedan propuestas hasta que una persona las confirma.
-5. **`flowbrain brains viewer`**: regenera el visor. Con **`flowbrain viewer --serve`** se abre en `http://127.0.0.1:4780` la pantalla Fidelidad deja corregir lo que le falta a cada archivo , la pantalla Especificaciones deja confirmar cada requisito y la pantalla Sin asociar deja sumar cada archivo suelto a su funcionalidad (solo escribe en `.flowbrain/`).
+5. **`flowbrain brains viewer`**: regenera el visor. Con **`flowbrain viewer --serve`** se abre en `http://127.0.0.1:4780` la pantalla Fidelidad deja corregir lo que le falta a cada archivo , la pantalla Especificaciones deja confirmar cada requisito y la pantalla Sin asociar deja sumar cada archivo suelto a su funcionalidad (esas pantallas solo escriben en `.flowbrain/`; pedirle al agente tests o arreglar la deriva edita el código del repo y corre sus tests).
 
 <p align="center"><img src="docs/images/features-map.es.svg" alt="Mapa del producto: cada funcionalidad en el centro de sus pantallas, endpoints y tablas." width="100%"></p>
 

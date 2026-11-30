@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { ALCANCES_ENVOLTURA, cmp, ROLES_ENVOLTURA } from "@flowbrain/core";
 import { CATEGORIAS_EFECTO, paqueteDe, type AlcanceEnvoltura, type CategoriaEfecto, type CamposLlamada, type Despacho, type Extraccion, type Forma, type Liga, type RepoFuente, type RolEnvoltura } from "./tipos.js";
@@ -13,15 +14,25 @@ import { CATEGORIAS_EFECTO, paqueteDe, type AlcanceEnvoltura, type CategoriaEfec
  *
  * Contrato: el programa recibe la ruta del repo como primer argumento (y en `FLOWBRAIN_REPO`), corre parado en ella e
  * imprime un JSON por la salida estándar. Cómo lo arma es asunto suyo: el lenguaje del repo no importa. FlowBrain no le
- * cree: cada dato tiene que citar un archivo del repo y una línea que exista; lo que no se comprueba se descarta y queda
- * en el informe.
+ * cree: cada dato tiene que citar un archivo del repo y una línea que exista y que diga lo que el dato afirma (el nombre
+ * del símbolo, de lo que se llama, un segmento de la ruta o el método, la tabla o su modelo, la envoltura); una línea en
+ * blanco nunca vale. Lo que no se comprueba se descarta y queda en el informe. Lo que entra sale con `origen: extractor`
+ * (confianza menor que la de un parser): lo escribió un programa del proyecto, no lo leyó FlowBrain.
+ *
+ * Seguridad: un extractor es código del repo que se ejecuta. Solo corre si su contenido está aprobado en esta máquina
+ * (sha256 en `_build/extractores-aprobados.json`, que no se versiona; `flowbrain extractors approve`, o
+ * `--approve-extractors` al indexar a mano). Uno nuevo o cambiado (un `git pull`) no corre hasta que alguien lo apruebe,
+ * y desde un indexado automático (`sync`, `serve --sync`) nunca se aprueba. Fuera de macOS no hay sandbox: además hace
+ * falta aceptarlo (`FLOWBRAIN_EXTRACTORES_SIN_SANDBOX=1` o `flowbrain extractors approve --without-sandbox`). Lo que no
+ * corre deja un aviso y, si una versión aprobada ya había corrido, se usa su última salida (validada contra el código de hoy).
  *
  * ```json
  * {
  *   "simbolos":     [{ "archivo": "src/Pedidos.go", "nombre": "PedidosHandler.Crear", "tipo": "metodo", "linea": 20, "fin": 41 }],
  *   "invocaciones": [{ "desde": { "archivo": "…", "simbolo": "…" }, "hacia": { "archivo": "…", "simbolo": "…" }, "linea": 27 },
  *                    { "desde": { "archivo": "src/bus.go", "simbolo": "Ejecutar" }, "hacia": { "archivo": "src/crear.go", "simbolo": "Crear.Handle" }, "linea": 9, "despacho": { "por": "0" } },
- *                    { "desde": { "archivo": "src/svc.go", "simbolo": "Svc.Crear" }, "hacia": { "archivo": "src/bus.go", "simbolo": "Ejecutar" }, "linea": 14, "liga": [{ "por": "0", "a": ["src/crear.go#Crear"] }] }],
+ *                    { "desde": { "archivo": "src/svc.go", "simbolo": "Svc.Crear" }, "hacia": { "archivo": "src/bus.go", "simbolo": "Ejecutar" }, "linea": 14, "liga": [{ "por": "0", "a": ["src/crear.go#Crear"] }] },
+ *                    { "desde": { "archivo": "src/api.cs", "simbolo": "Api.Crear" }, "hacia": { "archivo": "src/crear.cs", "simbolo": "CrearHandler.Handle" }, "linea": 30, "llamada": "CrearCommand" }],
  *   "referencias":  [{ "desde": { "archivo": "src/Pedidos.go", "simbolo": "PedidosHandler.Crear" }, "hacia": { "archivo": "src/tipos.go", "simbolo": "EstadoPedido" }, "linea": 30 }],
  *   "endpoints":    [{ "metodo": "POST", "ruta": "/pedidos", "archivo": "src/rutas.go", "linea": 12, "handler": { "archivo": "src/Pedidos.go", "simbolo": "PedidosHandler.Crear" } }],
  *   "llamadas":     [{ "archivo": "src/api.ts", "linea": 30, "metodo": "GET", "ruta": "/pedidos/{id}", "base": "API_URL" }, { "archivo": "…", "linea": 9, "metodo": "POST", "ruta": "/v1/charges", "host": "api.stripe.com", "envia": { "monto": "number", "nota?": "string" }, "espera": { "id": "string" } }],
@@ -92,6 +103,99 @@ import { CATEGORIAS_EFECTO, paqueteDe, type AlcanceEnvoltura, type CategoriaEfec
  */
 export const CARPETA_EXTRACTORES = "extractors";
 export const RUTA_INFORME_EXTRACTORES = (repo: string) => `_build/extractors/${repo}.json`;
+/** Hash de cada extractor aprobado en esta máquina. En `_build/`, que no se versiona: un clon nuevo no trae aprobaciones. */
+export const RUTA_APROBADOS = "_build/extractores-aprobados.json";
+/** Última salida de cada extractor aprobado que corrió: se reusa (validada de nuevo) mientras uno cambiado espera aprobación. */
+const RUTA_SALIDA_PREVIA = (repo: string, nombre: string) => `_build/extractors/${repo}/${nombre}.salida.json`;
+/** Variable que acepta correr extractores sin sandbox (Linux, Windows, macOS sin `sandbox-exec`). */
+export const ENV_SIN_SANDBOX = "FLOWBRAIN_EXTRACTORES_SIN_SANDBOX";
+
+/**
+ * Cómo se corren los extractores en un indexado.
+ *
+ * - `aprobar`: quien indexa acaba de escribir o revisar los extractores (`--approve-extractors`, el flujo de
+ *   `/flowbrain-study`): los nuevos o cambiados se aprueban (se guarda su hash) y corren.
+ * - `automatico`: indexado que nadie mira (`sync`, `serve --sync` desde el MCP). Uno sin aprobar nunca corre, aunque
+ *   venga `aprobar`: así un extractor que llega con un `git pull` no se ejecuta en la próxima consulta.
+ * - `plataforma` y `env`: para los tests (por defecto, los del proceso).
+ */
+export interface OpcionesExtractores {
+  aprobar?: boolean;
+  automatico?: boolean;
+  plataforma?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+}
+
+interface Aprobacion {
+  sha256: string;
+  /** Se aceptó correrlo sin sandbox (fuera de macOS). */
+  sinSandbox?: true;
+}
+type Aprobados = Record<string, Aprobacion>;
+
+export const hashExtractor = (contenido: string | Buffer) => createHash("sha256").update(contenido).digest("hex");
+const claveAprobacion = (repoId: string, nombre: string) => `${repoId}/${nombre}`;
+
+async function leerAprobados(raizBrain: string): Promise<Aprobados> {
+  try {
+    const j = JSON.parse(await readFile(join(raizBrain, RUTA_APROBADOS), "utf8")) as { aprobados?: Aprobados };
+    return j.aprobados && typeof j.aprobados === "object" ? j.aprobados : {};
+  } catch {
+    return {};
+  }
+}
+async function escribirAprobados(raizBrain: string, aprobados: Aprobados): Promise<void> {
+  const ruta = join(raizBrain, RUTA_APROBADOS);
+  await mkdir(dirname(ruta), { recursive: true });
+  const orden = Object.fromEntries(Object.keys(aprobados).sort(cmp).map((k) => [k, aprobados[k]!]));
+  await writeFile(ruta, JSON.stringify({ aprobados: orden }, null, 2) + "\n", "utf8");
+}
+
+const esPrograma = (n: string) => !!INTERPRETES[n.slice(n.lastIndexOf("."))] && !n.startsWith(".") && !n.startsWith("_");
+
+/** Un extractor del brain y si su contenido actual está aprobado en esta máquina. */
+export interface EstadoExtractor {
+  repo: string;
+  nombre: string;
+  /** Relativa al brain: `extractors/<repo>/<nombre>`. */
+  ruta: string;
+  sha256: string;
+  aprobado: boolean;
+  /** Ya estaba aprobado, pero con otro contenido: cambió desde la aprobación. */
+  cambiado: boolean;
+  sinSandbox: boolean;
+}
+
+/** Los extractores de un brain (de todos sus repos, o de `repo`), con su estado de aprobación. */
+export async function listarExtractores(raizBrain: string, repo?: string): Promise<EstadoExtractor[]> {
+  const aprobados = await leerAprobados(raizBrain);
+  const base = join(raizBrain, CARPETA_EXTRACTORES);
+  const repos = repo ? [repo] : (await readdir(base, { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory()).map((d) => d.name).sort(cmp);
+  const out: EstadoExtractor[] = [];
+  for (const r of repos) {
+    for (const nombre of (await readdir(join(base, r)).catch(() => [] as string[])).filter(esPrograma).sort(cmp)) {
+      const sha256 = hashExtractor(await readFile(join(base, r, nombre)));
+      const a = aprobados[claveAprobacion(r, nombre)];
+      out.push({ repo: r, nombre, ruta: `${CARPETA_EXTRACTORES}/${r}/${nombre}`, sha256, aprobado: a?.sha256 === sha256, cambiado: !!a && a.sha256 !== sha256, sinSandbox: a?.sha256 === sha256 && a.sinSandbox === true });
+    }
+  }
+  return out;
+}
+
+/**
+ * Aprueba el contenido actual de los extractores (todos, los de `repo` o uno por `ruta`): guarda su sha256 en
+ * `_build/extractores-aprobados.json`. Con `sinSandbox`, además acepta correrlos sin sandbox fuera de macOS.
+ * Devuelve lo que quedó aprobado.
+ */
+export async function aprobarExtractores(raizBrain: string, opciones: { repo?: string; rutas?: string[]; sinSandbox?: boolean } = {}): Promise<EstadoExtractor[]> {
+  const todos = await listarExtractores(raizBrain, opciones.repo);
+  const elegidos = opciones.rutas?.length ? todos.filter((e) => opciones.rutas!.some((r) => r === e.ruta || r === `${e.repo}/${e.nombre}` || r === e.nombre)) : todos;
+  if (!elegidos.length) return [];
+  const aprobados = await leerAprobados(raizBrain);
+  for (const e of elegidos) aprobados[claveAprobacion(e.repo, e.nombre)] = { sha256: e.sha256, ...(opciones.sinSandbox || (e.sinSandbox && aprobados[claveAprobacion(e.repo, e.nombre)]?.sha256 === e.sha256) ? { sinSandbox: true as const } : {}) };
+  await escribirAprobados(raizBrain, aprobados);
+  return elegidos.map((e) => ({ ...e, aprobado: true, cambiado: false, sinSandbox: opciones.sinSandbox === true || e.sinSandbox }));
+}
 
 const INTERPRETES: Record<string, string> = { ".mjs": "node", ".js": "node", ".cjs": "node", ".py": "python3", ".sh": "sh", ".rb": "ruby", ".php": "php" };
 const TIEMPO_MS = 180_000;
@@ -112,11 +216,20 @@ export interface InformeExtractor {
   /** Total aceptado en la corrida anterior, y si esta vez devolvió bastante menos: revisar. */
   antes?: number;
   caida?: true;
+  /**
+   * No se ejecutó: `sin_aprobar` (nuevo o cambiado desde que se aprobó) o `sin_sandbox` (fuera de macOS, sin la
+   * aceptación explícita). `aviso` dice cómo destrabarlo.
+   */
+  bloqueado?: "sin_aprobar" | "sin_sandbox";
+  aviso?: string;
+  /** No corrió, pero se usó la última salida de una versión aprobada (validada contra el código de hoy). */
+  previa?: true;
 }
 
 /**
  * macOS: el extractor corre sin red, sin poder escribir en el disco y sin leer archivos de entorno reales. En otros
- * sistemas corre con el entorno recortado (sin variables del usuario) y el mismo tope de tiempo.
+ * sistemas no hay sandbox: corre (solo con la aceptación explícita, ver `OpcionesExtractores`) con el entorno recortado
+ * (sin variables del usuario) y el mismo tope de tiempo.
  */
 const PERFIL_SANDBOX = [
   "(version 1)",
@@ -128,10 +241,13 @@ const PERFIL_SANDBOX = [
 ].join("");
 const ejecutar = promisify(execFile);
 
-async function correr(archivo: string, repo: RepoFuente): Promise<string> {
+const haySandbox = (plataforma: NodeJS.Platform) => plataforma === "darwin" && existsSync("/usr/bin/sandbox-exec");
+/** Si en este sistema los extractores corren aislados (solo macOS, con `sandbox-exec`). */
+export const haySandboxEnEsteSistema = () => haySandbox(process.platform);
+
+async function correr(archivo: string, repo: RepoFuente, sandbox: boolean): Promise<string> {
   const ext = archivo.slice(archivo.lastIndexOf("."));
   const base = [INTERPRETES[ext]!, archivo, repo.raiz];
-  const sandbox = process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec");
   const [cmd, ...args] = sandbox ? ["/usr/bin/sandbox-exec", "-p", PERFIL_SANDBOX, ...base] : base;
   const env = { PATH: process.env["PATH"] ?? "/usr/bin:/bin", LANG: "C.UTF-8", FLOWBRAIN_REPO: repo.raiz };
   const { stdout } = await ejecutar(cmd!, args, { cwd: repo.raiz, env, timeout: TIEMPO_MS, maxBuffer: 256 * 1024 * 1024 });
@@ -142,6 +258,45 @@ const esTexto = (v: unknown): v is string => typeof v === "string" && v.trim() !
 const esLinea = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0;
 const lista = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []);
 const VERBOS: Record<string, "lee_de" | "escribe_en"> = { lee: "lee_de", lee_de: "lee_de", read: "lee_de", escribe: "escribe_en", escribe_en: "escribe_en", write: "escribe_en" };
+
+// ---------- Lo citado tiene que decir lo que el dato afirma ----------
+/** Cuántas líneas después de la citada se miran (un decorador arriba de la declaración, una llamada partida en dos). */
+const VENTANA = 2;
+/** Sin mayúsculas ni separadores: `order_items`, `orderItems` y `OrderItems` son lo mismo. */
+const compacto = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+/** Palabras de un texto: identificadores partidos por camelCase y por separadores, en minúsculas (`HttpGet` → http, get). */
+const palabras = (t: string) =>
+  t
+    .replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, "$1 $2")
+    .replace(/(\p{Lu}+)(\p{Lu}\p{Ll})/gu, "$1 $2")
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+const CONSTRUCTORES = new Set(["constructor", "__init__", "init", "new", "initialize", "<init>", "__construct"]);
+/** El nombre corto de un símbolo (`Clase.metodo` → `metodo`); en un constructor, también el de la clase. */
+function nombresCortos(simbolo: string): string[] {
+  const partes = simbolo.split(/::|[.#:/\\]/).filter(Boolean);
+  const corto = partes[partes.length - 1] ?? simbolo;
+  return CONSTRUCTORES.has(corto.toLowerCase()) && partes.length > 1 ? [corto, partes[partes.length - 2]!] : [corto];
+}
+/** Formas razonables de una tabla o un modelo: sin esquema (`public.x`), sin prefijo `tbl_`, en singular. */
+function formasDeTabla(nombre: string): string[] {
+  const base = (nombre.split(".").pop() ?? nombre).replace(/^(tbl|tb)_/i, "");
+  const c = compacto(base);
+  const singular = c.endsWith("ies") ? c.slice(0, -3) + "y" : c.endsWith("ses") || c.endsWith("xes") || c.endsWith("ches") || c.endsWith("shes") || c.endsWith("ones") || c.endsWith("res") ? c.slice(0, -2) : c.endsWith("s") ? c.slice(0, -1) : c;
+  // `pedidos` → `pedido`; `ciudades` → `ciudade` y `ciudad`: alcanza con que alguna aparezca.
+  const sinEs = c.endsWith("es") ? c.slice(0, -2) : c;
+  return [...new Set([c, singular, sinEs].filter((f) => f.length >= 2))];
+}
+/** Segmentos literales de una ruta (sin parámetros), partidos también por `.` (`/pedidos.crear` de tRPC). */
+const literalesDeRuta = (ruta: string) =>
+  ruta
+    .split("/")
+    .filter((s) => s && !/^[{:<*[$]/.test(s))
+    .flatMap((s) => s.split("."))
+    .filter((s) => compacto(s).length > 0);
+/** El texto nombra un token: comparación sin mayúsculas ni separadores. */
+const nombra = (texto: string, token: string) => compacto(token).length > 0 && compacto(texto).includes(compacto(token));
 
 const RUTA_PARAM = /^(\?|\d+(\.[A-Za-z_$][\w$]*)*)$/;
 /** `despacho` de una invocación de un extractor: `undefined` si no vino, `false` si vino mal. */
@@ -170,14 +325,20 @@ function ligaDe(v: unknown): Liga[] | undefined | false {
 }
 
 /** Corre los extractores de `repoId` y suma a `x` lo que se pudo comprobar. Devuelve el informe de cada uno. */
-export async function correrExtractores(raizBrain: string, repoId: string, repo: RepoFuente, x: Extraccion): Promise<InformeExtractor[]> {
+export async function correrExtractores(raizBrain: string, repoId: string, repo: RepoFuente, x: Extraccion, opciones: OpcionesExtractores = {}): Promise<InformeExtractor[]> {
   const dir = join(raizBrain, CARPETA_EXTRACTORES, repoId);
-  const programas = (await readdir(dir).catch(() => [] as string[])).filter((n) => INTERPRETES[n.slice(n.lastIndexOf("."))] && !n.startsWith(".") && !n.startsWith("_")).sort(cmp);
+  const programas = (await readdir(dir).catch(() => [] as string[])).filter(esPrograma).sort(cmp);
   if (!programas.length) return [];
+  const env = opciones.env ?? process.env;
+  const sandbox = haySandbox(opciones.plataforma ?? process.platform);
+  const aceptaSinSandbox = env[ENV_SIN_SANDBOX] === "1" || env[ENV_SIN_SANDBOX] === "true";
+  const aprobados = await leerAprobados(raizBrain);
+  let aprobadosCambiaron = false;
   const previos = await readFile(join(raizBrain, RUTA_INFORME_EXTRACTORES(repoId)), "utf8").then((t) => (JSON.parse(t) as { extractores?: InformeExtractor[] }).extractores ?? [], () => [] as InformeExtractor[]);
   const enRepo = new Set(repo.archivos);
-  const lineas = new Map<string, number>();
-  const lineasDe = (a: string) => lineas.get(a) ?? lineas.set(a, readFileSync(join(repo.raiz, a), "utf8").split("\n").length).get(a)!;
+  const textos = new Map<string, string[]>();
+  const textoDe = (a: string) => textos.get(a) ?? textos.set(a, readFileSync(join(repo.raiz, a), "utf8").split("\n")).get(a)!;
+  const lineasDe = (a: string) => textoDe(a).length;
   const informes: InformeExtractor[] = [];
   // Lo que vino de los parsers: es lo único que un extractor puede corregir o quitar.
   const delParser = { llamadas: new Set(x.llamadas), pantallas: new Set(x.pantallas), navegaciones: new Set(x.navegaciones), endpoints: new Set(x.endpoints), tablas: new Set(x.tablas), eventos: new Set(x.eventos ?? []), efectos: new Set(x.efectos ?? []) };
@@ -189,23 +350,79 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
   for (const nombre of programas) {
     const inf: InformeExtractor = { extractor: nombre, ms: 0, aceptados: Object.fromEntries(TIPOS.map((t) => [t, 0])) as Record<Tipo, number>, rechazados: 0, motivos: [] };
     informes.push(inf);
+    const ruta = `${CARPETA_EXTRACTORES}/${repoId}/${nombre}`;
+    const sha256 = hashExtractor(await readFile(join(dir, nombre)));
+    const clave = claveAprobacion(repoId, nombre);
+    // Aprobación por contenido: uno nuevo o cambiado solo corre si quien indexa a mano lo aprueba; nunca en automático.
+    if (aprobados[clave]?.sha256 !== sha256 && opciones.aprobar && !opciones.automatico) {
+      aprobados[clave] = { sha256 };
+      aprobadosCambiaron = true;
+    }
+    const aprobacion = aprobados[clave]?.sha256 === sha256 ? aprobados[clave] : undefined;
+    if (!aprobacion) {
+      inf.bloqueado = "sin_aprobar";
+      inf.aviso = opciones.automatico
+        ? `extractor new or changed without approval: ${ruta}; an automatic reindex (sync, serve --sync) never runs it: approve it with \`flowbrain extractors approve\``
+        : `extractor new or changed without approval: ${ruta}; approve it with \`flowbrain extractors approve\` (or index with --approve-extractors)`;
+    } else if (!sandbox && !aceptaSinSandbox && !aprobacion.sinSandbox) {
+      inf.bloqueado = "sin_sandbox";
+      inf.aviso = `extractor ${ruta} did not run: there is no sandbox on this system (only macOS has one) and it would run with network and disk access; accept that with ${ENV_SIN_SANDBOX}=1 or \`flowbrain extractors approve --without-sandbox\``;
+    }
     const t0 = Date.now();
     let salida: Record<string, unknown>;
-    try {
-      salida = JSON.parse(await correr(join(dir, nombre), repo)) as Record<string, unknown>;
-    } catch (e) {
-      inf.ms = Date.now() - t0;
-      inf.error = (e as Error).message.split("\n").slice(0, 3).join(" ").slice(0, 300);
-      continue;
+    if (inf.bloqueado) {
+      // Lo que ya había: la última salida de una versión aprobada, que se valida igual contra el código de hoy.
+      const previa = await readFile(join(raizBrain, RUTA_SALIDA_PREVIA(repoId, nombre)), "utf8").then((t) => (JSON.parse(t) as { salida?: Record<string, unknown> }).salida, () => undefined);
+      if (!previa || typeof previa !== "object") continue;
+      salida = previa;
+      inf.previa = true;
+    } else {
+      try {
+        salida = JSON.parse(await correr(join(dir, nombre), repo, sandbox)) as Record<string, unknown>;
+      } catch (e) {
+        inf.ms = Date.now() - t0;
+        inf.error = (e as Error).message.split("\n").slice(0, 3).join(" ").slice(0, 300);
+        continue;
+      }
+      if (salida && typeof salida === "object") {
+        const destino = join(raizBrain, RUTA_SALIDA_PREVIA(repoId, nombre));
+        await mkdir(dirname(destino), { recursive: true })
+          .then(() => writeFile(destino, JSON.stringify({ sha256, salida }), "utf8"))
+          .catch(() => undefined);
+      }
     }
     inf.ms = Date.now() - t0;
     const rechazar = (tipo: Tipo, d: unknown, motivo: string) => {
       inf.rechazados++;
       if (inf.motivos.length < 15) inf.motivos.push(`${tipo}: ${motivo} — ${JSON.stringify(d).slice(0, 140)}`);
     };
-    /** El dato cita un archivo del repo y una línea que existe. */
+    /** El dato cita un archivo del repo y una línea que existe y no está en blanco. */
     const cita = (archivo: unknown, linea: unknown): string | null =>
+      !esTexto(archivo) || !enRepo.has(archivo)
+        ? "el archivo no existe en el repo"
+        : !esLinea(linea) || linea > lineasDe(archivo)
+          ? "la línea no existe en ese archivo"
+          : !(textoDe(archivo)[linea - 1] ?? "").trim()
+            ? `la línea ${linea} está en blanco: no puede ser la evidencia (¿líneas corridas? calculalas leyendo el código, no las dejes fijas)`
+            : null;
+    /** Solo que el archivo y la línea existan: `quitar` señala lo que leyó un parser, no afirma nada nuevo. */
+    const existe = (archivo: unknown, linea: unknown): string | null =>
       !esTexto(archivo) || !enRepo.has(archivo) ? "el archivo no existe en el repo" : !esLinea(linea) || linea > lineasDe(archivo) ? "la línea no existe en ese archivo" : null;
+    /** El texto citado: la línea y hasta `VENTANA` siguientes, sin pasar de `fin`. */
+    const citado = (archivo: string, linea: number, fin?: number) => textoDe(archivo).slice(linea - 1, Math.min(linea + VENTANA, fin ?? Infinity, lineasDe(archivo))).join("\n");
+    /** Lo citado dice alguno de los tokens; si no, el motivo del rechazo. */
+    const dice = (archivo: string, linea: number, tokens: string[], que: string, fin?: number): string | null => {
+      const t = citado(archivo, linea, fin);
+      return tokens.some((k) => nombra(t, k)) ? null : `en la línea ${linea} no aparece ${que} (${[...new Set(tokens)].map((k) => `«${k}»`).join(" ni ")}): la cita no dice lo que afirma (¿líneas corridas?)`;
+    };
+    /** Un endpoint o una llamada: la ruta, su último segmento literal (en una llamada, cualquiera) o el método HTTP. */
+    const diceRuta = (archivo: string, linea: number, metodo: string, ruta: string, cualquiera: boolean, extra: string[] = []): string | null => {
+      const t = citado(archivo, linea);
+      const lits = literalesDeRuta(ruta);
+      const segs = cualquiera ? lits : lits.slice(-1);
+      if (t.includes(ruta) || segs.some((k) => nombra(t, k)) || extra.some((k) => nombra(t, k)) || palabras(t).includes(metodo.toLowerCase())) return null;
+      return `en la línea ${linea} no aparece la ruta ${ruta} (${segs.length ? segs.map((k) => `«${k}»`).join(", ") + " o " : ""}el método ${metodo.toUpperCase()}): la cita no dice lo que afirma (¿líneas corridas?)`;
+    };
     const archivoDe = (ruta: string) => {
       let a = x.archivos.find((f) => f.ruta === ruta);
       if (!a) {
@@ -217,7 +434,13 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
     const simbolo = (ruta: unknown, nombreS: unknown) => (esTexto(ruta) && esTexto(nombreS) ? x.archivos.find((f) => f.ruta === ruta)?.simbolos.find((s) => s.nombre === nombreS) : undefined);
 
     for (const d of lista(salida["simbolos"])) {
-      const m = cita(d["archivo"], d["linea"]) ?? (!esTexto(d["nombre"]) ? "falta el nombre" : d["fin"] !== undefined && (!esLinea(d["fin"]) || d["fin"] < (d["linea"] as number) || d["fin"] > lineasDe(d["archivo"] as string)) ? "`fin` no es una línea válida" : null);
+      const m =
+        cita(d["archivo"], d["linea"]) ??
+        (!esTexto(d["nombre"])
+          ? "falta el nombre"
+          : d["fin"] !== undefined && (!esLinea(d["fin"]) || d["fin"] < (d["linea"] as number) || d["fin"] > lineasDe(d["archivo"] as string))
+            ? "`fin` no es una línea válida"
+            : dice(d["archivo"] as string, d["linea"] as number, nombresCortos(d["nombre"]), "el nombre del símbolo", d["fin"] as number | undefined));
       if (m) {
         rechazar("simbolos", d, m);
         continue;
@@ -234,7 +457,16 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
     for (const d of lista(salida["invocaciones"])) {
       const de = d["desde"] as Record<string, unknown> | undefined, a = d["hacia"] as Record<string, unknown> | undefined;
       const s = simbolo(de?.["archivo"], de?.["simbolo"]);
-      const m = !s ? "no existe el símbolo `desde` (declaralo en `simbolos`)" : !simbolo(a?.["archivo"], a?.["simbolo"]) ? "no existe el símbolo `hacia` (declaralo en `simbolos`)" : !esLinea(d["linea"]) || d["linea"] < s.linea || d["linea"] > (s.fin ?? s.linea) ? "la línea no está dentro del símbolo que llama" : null;
+      // Lo que está escrito en la línea, si no nombra al destino (un mediador por el tipo del mensaje, un bus).
+      const escritas = [d["llamada"], (d["despacho"] as Record<string, unknown> | undefined)?.["llamada"]].filter(esTexto).flatMap((k) => nombresCortos(k.replace(/\(.*$/, "")));
+      const m = !s
+        ? "no existe el símbolo `desde` (declaralo en `simbolos`)"
+        : !simbolo(a?.["archivo"], a?.["simbolo"])
+          ? "no existe el símbolo `hacia` (declaralo en `simbolos`)"
+          : !esLinea(d["linea"]) || d["linea"] < s.linea || d["linea"] > (s.fin ?? s.linea)
+            ? "la línea no está dentro del símbolo que llama"
+            : (cita(de!["archivo"], d["linea"]) ??
+              dice(de!["archivo"] as string, d["linea"] as number, [...nombresCortos(a!["simbolo"] as string), ...escritas], "lo que se llama", s.fin ?? s.linea));
       if (m) {
         rechazar("invocaciones", d, m);
         continue;
@@ -256,7 +488,7 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
         if (liga) ya.liga = liga;
         if (desp) ya.despacho = desp;
         if (sf !== undefined) ya.siFalla = sf;
-      } else (arc.invoca ??= []).push({ desde: de!["simbolo"] as string, archivo: a!["archivo"] as string, simbolo: a!["simbolo"] as string, linea: d["linea"] as number, ...(desp ? { despacho: desp } : {}), ...(liga ? { liga } : {}), ...(sf !== undefined ? { siFalla: sf } : {}) });
+      } else (arc.invoca ??= []).push({ desde: de!["simbolo"] as string, archivo: a!["archivo"] as string, simbolo: a!["simbolo"] as string, linea: d["linea"] as number, ...(desp ? { despacho: desp } : {}), ...(liga ? { liga } : {}), ...(sf !== undefined ? { siFalla: sf } : {}), extractor: true });
       if (arc.sinResolver) arc.sinResolver = arc.sinResolver.filter((r) => !(r.desde === de!["simbolo"] && r.linea === d["linea"]));
       inf.aceptados.invocaciones++;
     }
@@ -271,7 +503,13 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
     for (const d of lista(salida["referencias"])) {
       const de = d["desde"] as Record<string, unknown> | undefined, a = d["hacia"] as Record<string, unknown> | undefined;
       const s = simbolo(de?.["archivo"], de?.["simbolo"]);
-      const m = !s ? "no existe el símbolo `desde` (declaralo en `simbolos`)" : !simbolo(a?.["archivo"], a?.["simbolo"]) ? "no existe el símbolo `hacia` (declaralo en `simbolos`)" : !esLinea(d["linea"]) || d["linea"] < s.linea || d["linea"] > (s.fin ?? s.linea) ? "la línea no está dentro del símbolo que lo nombra" : null;
+      const m = !s
+        ? "no existe el símbolo `desde` (declaralo en `simbolos`)"
+        : !simbolo(a?.["archivo"], a?.["simbolo"])
+          ? "no existe el símbolo `hacia` (declaralo en `simbolos`)"
+          : !esLinea(d["linea"]) || d["linea"] < s.linea || d["linea"] > (s.fin ?? s.linea)
+            ? "la línea no está dentro del símbolo que lo nombra"
+            : (cita(de!["archivo"], d["linea"]) ?? dice(de!["archivo"] as string, d["linea"] as number, nombresCortos(a!["simbolo"] as string), "lo que nombra", s.fin ?? s.linea));
       if (m) {
         rechazar("referencias", d, m);
         continue;
@@ -288,7 +526,11 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
       const sh = h ? simbolo(h["archivo"], h["simbolo"]) : undefined;
       const m =
         cita(d["archivo"], d["linea"]) ??
-        (!esTexto(d["metodo"]) || !esTexto(d["ruta"]) || !d["ruta"].startsWith("/") ? "faltan `metodo` o `ruta` (que empiece con /)" : h && !sh ? "no existe el símbolo del `handler` (declaralo en `simbolos`)" : null);
+        (!esTexto(d["metodo"]) || !esTexto(d["ruta"]) || !d["ruta"].startsWith("/")
+          ? "faltan `metodo` o `ruta` (que empiece con /)"
+          : h && !sh
+            ? "no existe el símbolo del `handler` (declaralo en `simbolos`)"
+            : diceRuta(d["archivo"] as string, d["linea"] as number, d["metodo"], d["ruta"], false, h ? nombresCortos(h["simbolo"] as string) : []));
       if (m) {
         rechazar("endpoints", d, m);
         continue;
@@ -296,15 +538,20 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
       // Con `handler`, la evidencia del endpoint pasa al método que lo atiende (como hacen los parsers): de ahí arrancan
       // el recorrido y la traza. El paquete sigue siendo el de la declaración de la ruta.
       const donde = sh ? { archivo: h!["archivo"] as string, linea: sh.linea, declarado: { archivo: d["archivo"] as string, linea: d["linea"] as number } } : { archivo: d["archivo"] as string, linea: d["linea"] as number };
-      const e = { paquete: paqueteDe(repo, d["archivo"] as string), metodo: (d["metodo"] as string).toUpperCase(), ruta: d["ruta"] as string, request: esTexto(d["request"]) ? d["request"] : null, response: esTexto(d["response"]) ? d["response"] : null, ...donde };
+      const e = { paquete: paqueteDe(repo, d["archivo"] as string), metodo: (d["metodo"] as string).toUpperCase(), ruta: d["ruta"] as string, request: esTexto(d["request"]) ? d["request"] : null, response: esTexto(d["response"]) ? d["response"] : null, ...donde, origen: "extractor" as const };
       const ya = x.endpoints.find((y) => y.paquete === e.paquete && y.metodo === e.metodo && y.ruta === e.ruta);
       // Si el parser ya lo tenía, el extractor le corrige dónde se atiende.
-      if (ya && sh && delParser.endpoints.has(ya)) x.endpoints[x.endpoints.indexOf(ya)] = { ...ya, ...donde };
+      // La evidencia pasa a ser la que dice el extractor: el endpoint queda con su origen.
+      if (ya && sh && delParser.endpoints.has(ya)) x.endpoints[x.endpoints.indexOf(ya)] = { ...ya, ...donde, origen: "extractor" };
       else if (!ya) x.endpoints.push(e);
       inf.aceptados.endpoints++;
     }
     for (const d of lista(salida["llamadas"])) {
-      const m = cita(d["archivo"], d["linea"]) ?? (!esTexto(d["metodo"]) || !esTexto(d["ruta"]) || !d["ruta"].startsWith("/") ? "faltan `metodo` o `ruta` (que empiece con /)" : null);
+      const m =
+        cita(d["archivo"], d["linea"]) ??
+        (!esTexto(d["metodo"]) || !esTexto(d["ruta"]) || !d["ruta"].startsWith("/")
+          ? "faltan `metodo` o `ruta` (que empiece con /)"
+          : diceRuta(d["archivo"] as string, d["linea"] as number, d["metodo"], d["ruta"], true, [d["base"], d["host"]].filter(esTexto)));
       if (m) {
         rechazar("llamadas", d, m);
         continue;
@@ -328,7 +575,7 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
       }
       const campos = { ...previos, ...propios };
       if (!x.llamadas.some((y) => y.archivo === l.archivo && y.linea === l.linea && y.metodo === l.metodo && y.url.ruta === l.ruta)) {
-        x.llamadas.push({ paquete: paqueteDe(repo, l.archivo), ...l, url: host ? { base: "literal", host, ruta: l.ruta, texto: `https://${host}${l.ruta}` } : { base: base ? "dinamica" : "relativa", host: null, ruta: l.ruta, texto: base ? `\${${base}}${l.ruta}` : l.ruta }, dato: null, ...(Object.keys(campos).length ? { campos } : {}) });
+        x.llamadas.push({ paquete: paqueteDe(repo, l.archivo), ...l, extractor: true, url: host ? { base: "literal", host, ruta: l.ruta, texto: `https://${host}${l.ruta}` } : { base: base ? "dinamica" : "relativa", host: null, ruta: l.ruta, texto: base ? `\${${base}}${l.ruta}` : l.ruta }, dato: null, ...(Object.keys(campos).length ? { campos } : {}) });
       }
       inf.aceptados.llamadas++;
     }
@@ -367,7 +614,14 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
     }
     for (const d of lista(salida["accesos"])) {
       const verbo = VERBOS[String(d["verbo"] ?? d["op"] ?? "")];
-      const m = cita(d["archivo"], d["linea"]) ?? (!esTexto(d["tabla"]) ? "falta `tabla`" : !verbo ? "`verbo` tiene que ser `lee` o `escribe`" : null);
+      const modelosDe = (t: string) => x.modelos.filter((mo) => mo.tabla === t || mo.nombre === t).flatMap((mo) => [mo.nombre, ...(mo.tabla ? [mo.tabla] : [])]);
+      const m =
+        cita(d["archivo"], d["linea"]) ??
+        (!esTexto(d["tabla"])
+          ? "falta `tabla`"
+          : !verbo
+            ? "`verbo` tiene que ser `lee` o `escribe`"
+            : dice(d["archivo"] as string, d["linea"] as number, [d["tabla"], ...modelosDe(d["tabla"])].flatMap(formasDeTabla), "la tabla ni su modelo"));
       if (m || !verbo) {
         rechazar("accesos", d, m ?? "verbo inválido");
         continue;
@@ -384,7 +638,7 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
         continue;
       } else {
         if (!x.modelos.some((mo) => mo.nombre === tabla)) x.modelos.push({ paquete, nombre: tabla, tabla, archivo: d["archivo"] as string, linea: d["linea"] as number });
-        x.tablas.push({ paquete, archivo: d["archivo"] as string, linea: d["linea"] as number, modelo: tabla, verbo, ...(columnas.length ? { columnas } : {}) });
+        x.tablas.push({ paquete, archivo: d["archivo"] as string, linea: d["linea"] as number, modelo: tabla, verbo, ...(columnas.length ? { columnas } : {}), extractor: true });
       }
       inf.aceptados.accesos++;
     }
@@ -395,7 +649,7 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
         rechazar("eventos", d, m ?? "dirección inválida");
         continue;
       }
-      const e = { paquete: paqueteDe(repo, d["archivo"] as string), archivo: d["archivo"] as string, linea: d["linea"] as number, nombre: d["nombre"] as string, direccion: dir };
+      const e = { paquete: paqueteDe(repo, d["archivo"] as string), archivo: d["archivo"] as string, linea: d["linea"] as number, nombre: d["nombre"] as string, direccion: dir, extractor: true as const };
       if (!(x.eventos ?? []).some((y) => y.archivo === e.archivo && y.linea === e.linea && y.nombre === e.nombre && y.direccion === e.direccion)) (x.eventos ??= []).push(e);
       inf.aceptados.eventos++;
     }
@@ -455,7 +709,7 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
       const env = Array.isArray(d["env"]) ? [...new Set((d["env"] as unknown[]).filter(esTexto))].sort(cmp) : [];
       // Reemplaza lo que el parser haya visto en esa línea: el extractor lo clasificó o lo corrigió.
       x.efectos = (x.efectos ?? []).filter((y) => !(delParser.efectos.has(y) && y.archivo === archivo && y.linea === linea));
-      x.efectos.push({ paquete: paqueteDe(repo, archivo), archivo, linea, categoria, servicio: d["servicio"] as string, dependencia: esTexto(d["dependencia"]) ? (d["dependencia"] as string) : host ? "http" : (d["servicio"] as string), llamada: esTexto(d["llamada"]) ? (d["llamada"] as string).slice(0, 120) : (d["servicio"] as string), ...(host ? { host } : {}), ...(env.length ? { env } : {}), clasificado: true });
+      x.efectos.push({ paquete: paqueteDe(repo, archivo), archivo, linea, categoria, servicio: d["servicio"] as string, dependencia: esTexto(d["dependencia"]) ? (d["dependencia"] as string) : host ? "http" : (d["servicio"] as string), llamada: esTexto(d["llamada"]) ? (d["llamada"] as string).slice(0, 120) : (d["servicio"] as string), ...(host ? { host } : {}), ...(env.length ? { env } : {}), clasificado: true, extractor: true });
       inf.aceptados.efectos++;
     }
     for (const d of lista(salida["quitar"])) {
@@ -479,7 +733,7 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
         : d["archivo"] === undefined && d["ruta"] === undefined && d["tabla"] === undefined && d["nombre"] === undefined
           ? "falta `archivo` (con `linea`), `ruta`, `tabla` o `nombre`: no se quita nada a ciegas"
           : d["archivo"] !== undefined
-            ? cita(d["archivo"], d["linea"] ?? 1)
+            ? existe(d["archivo"], d["linea"] ?? 1)
             : null;
       if (m) {
         rechazar("quitar", d, m);
@@ -544,7 +798,7 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
                 ? "`ruta` tiene que empezar con / (con * al final para un prefijo)"
                 : d["simbolo"] !== undefined && !simbolo(d["archivo"], d["simbolo"])
                   ? "no existe el `simbolo` en ese archivo (declaralo en `simbolos`)"
-                  : null);
+                  : dice(d["archivo"] as string, d["linea"] as number, [...nombresCortos(d["nombre"]), ...(esTexto(d["simbolo"]) ? nombresCortos(d["simbolo"]) : [])], "la envoltura"));
       if (m) {
         rechazar("envuelve", d, m);
         continue;
@@ -598,6 +852,7 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
       if (inf.antes >= 10 && total < inf.antes * 0.7) inf.caida = true;
     }
   }
+  if (aprobadosCambiaron) await escribirAprobados(raizBrain, aprobados);
   x.archivos.sort((a, b) => cmp(a.ruta, b.ruta));
   for (const a of x.archivos) if (a.sinResolver && !a.sinResolver.length) delete a.sinResolver;
   return informes;

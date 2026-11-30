@@ -22,7 +22,6 @@ const ES_GITLAB = (a: string) => base(a) === ".gitlab-ci.yml";
 const ES_PROXY = (a: string) => /\.conf(\.template)?$/i.test(base(a));
 const candidato = (a: string) => ES_DOCKERFILE(a) || ES_COMPOSE(a) || ES_ENV_EJEMPLO(a) || ES_BITBUCKET(a) || ES_GITHUB(a) || ES_GITLAB(a) || ES_PROXY(a);
 
-const MAX_DETALLE = 40;
 
 function dockerfile(texto: string): Array<Omit<InfraCruda, "paquete" | "archivo">> {
   const lineas = texto.replace(/\\\n/g, " ").split("\n");
@@ -183,7 +182,7 @@ export const infraParser: Parser = {
         continue;
       }
       // Solo los pipelines se recortan (pueden tener cientos de comandos); las variables van todas, para poder buscarlas.
-      for (const it of items) infra.push({ ...it, detalle: it.clase === "pipeline" ? it.detalle.slice(0, MAX_DETALLE) : it.detalle, paquete: paqueteDe(repo, archivo), archivo });
+      for (const it of items) infra.push({ ...it, detalle: it.detalle, paquete: paqueteDe(repo, archivo), archivo });
     }
     // Kubernetes, Helm, Terraform y serverless: los eventos http de una función son endpoints; sus colas, eventos.
     const n = nube(repo, candidato);

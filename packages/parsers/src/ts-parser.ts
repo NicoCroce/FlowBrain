@@ -2392,12 +2392,14 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
     const d = nombre ? resolver(nombre)?.declarations?.[0] : undefined;
     return d ? (envolturas.get(d) ?? null) : null;
   };
-  // Dos vueltas más para las envolturas de envolturas (`apiGet` que llama a `get`).
-  for (let vuelta = 0; vuelta < 3; vuelta++) {
+  // Vueltas hasta que no aparezca ninguna envoltura nueva: las envolturas de envolturas (`apiGet` que llama a `get`), a
+  // cualquier profundidad. Termina porque cada función se registra una vez. Con 3 vueltas fijas, una llamada a través
+  // de más envolturas desaparecía sin aviso (dec. 264).
+  for (let vuelta = 0; ; vuelta++) {
     let nuevas = 0;
     let vistos = 0;
     for (const sf of fuentes) {
-      avance?.(0.5 + 0.05 * vuelta + (0.05 * vistos++) / Math.max(1, fuentes.length));
+      avance?.(Math.min(0.64, 0.5 + 0.05 * Math.min(vuelta, 2) + (0.05 * vistos++) / Math.max(1, fuentes.length)));
       const ver = (n: ts.Node): void => {
         if (ts.isCallExpression(n)) {
           const f = formaSaliente(n);
@@ -2937,8 +2939,9 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
   }
 
   // Rutas relativas: una por cada ruta que monta al componente que las declara (sin el `/*` de la montada), envueltas
-  // por los layouts de esa y por el componente. Varias vueltas para las descendientes de descendientes.
-  for (let vuelta = 0; vuelta < 4 && relativas.length; vuelta++) {
+  // por los layouts de esa y por el componente. Vueltas mientras alguna se resuelva, para las descendientes de
+  // descendientes a cualquier profundidad (sin tope de vueltas, dec. 264: termina cuando una vuelta no resuelve nada).
+  while (relativas.length) {
     const quedan: typeof relativas = [];
     for (const r of relativas) {
       const igual = (c: RefSimbolo | null) => !!c && c.archivo === r.contenedor.archivo && c.simbolo === r.contenedor.simbolo;

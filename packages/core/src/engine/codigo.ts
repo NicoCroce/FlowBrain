@@ -371,7 +371,9 @@ const paso = (ix: IndiceCodigo, p: Paso) => ({
   ...(p.via ? { via: p.via.startsWith("HTTP ") ? `over HTTP: ${p.via.slice(5)}` : `deferred, through event or queue ${p.via}` } : {}),
   ...(p.repite ? { repite: p.repite === "ciclo" ? "recursive call: not expanded" : "already walked: toca summarizes what it touched (itself and what it calls)" } : {}),
   ...(p.rol ? { rol: p.rol } : {}),
-  // Lo que hace este método solo si algo falla: no son pasos del flujo (no tienen `n`).
+  // El paso corre solo si algo falla (se llegó por el camino de error de uno de arriba): se recorre igual (dec. 265).
+  ...(p.soloSiFalla ? { soloSiFalla: true } : {}),
+  // Lo que hace este método solo si algo falla: se recorre abajo, en pasos con `soloSiFalla`.
   ...(p.siFalla?.length ? { siFalla: p.siFalla.map((f) => ({ llama: f.simbolo, ev: f.evidencia, ...(f.rol ? { rol: f.rol } : {}) })) } : {}),
 });
 
@@ -991,7 +993,8 @@ function contextoHumano(ctx: Contexto, id: string, afectados: string[]) {
   for (const x of [...(id ? [id] : []), ...new Set(afectados)]) for (const t of hacia(x, "pertenece_a")) porEquipo.set(t, [...(porEquipo.get(t) ?? []), x]);
   const equipos = [...porEquipo.entries()].sort((a, b) => cmp(a[0], b[0])).map(([equipo, por]) => ({ equipo, nombre: ctx.nodo.get(equipo)?.nombre ?? equipo, por: por.sort(cmp) }));
   // Notas sin revisar sobre la pieza o lo afectado: alguien vio que el código no coincide con el brain.
-  const notas = [...(id ? [id] : []), ...new Set(afectados)].flatMap((x) => notasDe(ctx, x).map((nota) => ({ de: x, nota }))).slice(0, 20);
+  // Todas: si son muchas, la respuesta del MCP se reparte en páginas (dec. 262); antes se cortaban a 20 sin aviso.
+  const notas = [...(id ? [id] : []), ...new Set(afectados)].flatMap((x) => notasDe(ctx, x).map((nota) => ({ de: x, nota })));
   return { ...(decisiones.length ? { decisiones } : {}), ...(equipos.length ? { equipos } : {}), ...(notas.length ? { notas } : {}) };
 }
 
@@ -1593,7 +1596,7 @@ function compararCampos(ctx: Contexto, ix: IndiceCodigo, nodo: string | undefine
     conDiferencias: difieren.length,
     noComparables: [...motivos.values()]
       .sort((a, b) => b.llamadas - a.llamadas || cmp(a.lado, b.lado) || cmp(a.motivo, b.motivo))
-      .map((v) => ({ lado: v.lado, motivo: v.motivo, llamadas: v.llamadas, ...(v.tipos.size ? { tipos: [...v.tipos].sort(cmp).slice(0, 5) } : {}), ejemplos: v.ejemplos })),
+      .map((v) => ({ lado: v.lado, motivo: v.motivo, llamadas: v.llamadas, ...(v.tipos.size ? { tipos: [...v.tipos].sort(cmp) } : {}), ejemplos: v.ejemplos })),
   };
   const sinCampos = [...ix.sinCampos].sort(cmp);
   const entrantes = nodo ? [...(x?.entrantes.keys() ?? [])].some((e) => svcDe(e) === nodo) : (x?.entrantes.size ?? 0) > 0;
@@ -1732,7 +1735,8 @@ export function llamadasDePantalla(ctx: Contexto, pantalla: string): Array<{ met
   if (!ix || !n) return [];
   const vistos = new Set<string>(raicesDePantalla(n.atributos as { componentes?: string[] }));
   const cola = [...vistos];
-  while (cola.length && vistos.size < 5000) {
+  // Sin tope: el recorrido termina porque no repite símbolos; con un tope, un árbol grande perdía llamadas (dec. 264).
+  while (cola.length) {
     const k = cola.pop()!;
     const { archivo, simbolo } = partes(k);
     const repo = archivo.slice(0, archivo.indexOf(":"));
@@ -1786,7 +1790,8 @@ export function pantallasSinLlamadas(ctx: Contexto): string[] {
   const alcanza = (inicio: string): boolean => {
     const vistos = new Set<string>([inicio]);
     const cola = [inicio];
-    while (cola.length && vistos.size < 3000) {
+    // Sin tope: con 3.000 símbolos un árbol grande se declaraba «pantalla sin llamadas» sin serlo (dec. 264).
+    while (cola.length) {
       const k = cola.pop()!;
       if (llaman.has(k)) return true;
       const { archivo, simbolo } = partes(k);
@@ -1851,7 +1856,7 @@ export function llamadasPorResolver(ctx: Contexto, p: PorResolverParams = {}) {
   }
   const funcionalidadesSinLlamadas = [...porFeat.entries()]
     .filter(([, v]) => v.total > 0 && v.mudas.length === v.total)
-    .map(([id, v]) => ({ funcionalidad: id, codigo: ix.fichas.get(id)?.codigo ?? [], pantallas: v.mudas.sort(cmp).slice(0, 6) }))
+    .map(([id, v]) => ({ funcionalidad: id, codigo: ix.fichas.get(id)?.codigo ?? [], pantallas: v.mudas.sort(cmp) }))
     .sort((a, b) => cmp(a.funcionalidad, b.funcionalidad));
 
   const limite = p.limite ?? 20;
@@ -1865,7 +1870,7 @@ export function llamadasPorResolver(ctx: Contexto, p: PorResolverParams = {}) {
       else repetidas.set(k, { ...l, endpoints: 1 });
     }
   }
-  const masRepetidas = [...repetidas.values()].filter((r) => r.endpoints > 1).sort((a, b) => b.endpoints - a.endpoints || cmp(a.desde, b.desde) || a.linea - b.linea).slice(0, 15);
+  const masRepetidas = [...repetidas.values()].filter((r) => r.endpoints > 1).sort((a, b) => b.endpoints - a.endpoints || cmp(a.desde, b.desde) || a.linea - b.linea);
   const declaradas = (p.declaradas ?? []).map((d) => {
     const de = partes(d.desde), a = partes(d.hacia);
     const repo = d.hacia.slice(0, d.hacia.indexOf(":"));

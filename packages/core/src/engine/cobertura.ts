@@ -61,11 +61,25 @@ export interface InformeExtractorBreve {
   motivos: string[];
   antes?: number;
   caida?: true;
+  /** No se ejecutó: nuevo o cambiado sin aprobar, o sin sandbox y sin aceptarlo. `aviso` dice cómo destrabarlo. */
+  bloqueado?: "sin_aprobar" | "sin_sandbox";
+  aviso?: string;
+  /** No corrió, pero se usó la última salida de una versión aprobada. */
+  previa?: true;
+}
+
+/** Lo que el listado de un repo no leyó (`_build/listing/<repo>.json`): sin git, archivos grandes o minificados, carpetas salteadas. */
+export interface ListadoBreve {
+  repo: string;
+  fuente: "git" | "disco";
+  omitidos: { carpetas: Array<{ carpeta: string; archivos?: number }>; nombres: string[]; symlinks: string[]; grandes: string[]; minificados: string[] };
+  avisos: string[];
 }
 
 export interface CoberturaParams extends PorResolverParams {
   controles?: Control[];
   extractores?: InformeExtractorBreve[];
+  listados?: ListadoBreve[];
 }
 
 const pct = (n: number, de: number) => (de ? Math.round((1000 * n) / de) / 10 : null);
@@ -121,6 +135,7 @@ export function cobertura(ctx: Contexto, p: CoberturaParams = {}) {
   const despSin = despachosSinResolver(ix.estructura);
   const avisos = [
     ...(despSin.length ? [`${despSin.length} dynamic dispatches unresolved (a call through an interface or callable with several implementations whose target depends on the caller): teach them with an extractor (despacho/liga) or calls.yaml; see fidelity`] : []),
+    ...extractores.filter((e) => e.bloqueado).map((e) => `${e.aviso ?? `extractor ${e.repo}/${e.extractor} did not run (${e.bloqueado})`}${e.previa ? "; meanwhile its last approved output is used" : "; nothing it declares is in the index"}`),
     ...extractores.filter((e) => e.error).map((e) => `extractor ${e.repo}/${e.extractor} did not run: ${e.error}`),
     ...extractores.filter((e) => e.caida).map((e) => `extractor ${e.repo}/${e.extractor} returned much less than last time (${e.antes} before): the code changed and it may be outdated`),
     ...extractores.filter((e) => e.rechazados).map((e) => `extractor ${e.repo}/${e.extractor} had ${e.rechazados} rejected items: ${e.motivos[0] ?? ""}`),
@@ -161,6 +176,10 @@ export function cobertura(ctx: Contexto, p: CoberturaParams = {}) {
   if (env.sinLector.length) avisos.push(`${env.sinLector.length} files serve HTTP endpoints in a language whose middleware, guards and interceptors FlowBrain cannot read: declare what wraps them with an extractor (envuelve); see \`flowbrain fidelity --signal envoltura\``);
   if (error.sinLector.length) avisos.push(`${error.sinLector.length} files in a language whose error path (catch/except/rescue) FlowBrain cannot read: what they call only on failure shows as flow steps; mark it with an extractor (si_falla); see \`flowbrain fidelity --signal errores\``);
   if (efectos.sinClasificar.length) avisos.push(`${efectos.sinClasificar.length} calls to third-party dependencies the index could not classify as an external effect: classify them with an extractor (efectos) or remove them (quitar); see \`flowbrain fidelity --signal efectos\``);
+  // Lo que el listado de cada repo no leyó: sin git (entra lo que .gitignore ignoraría), archivos grandes o minificados,
+  // carpetas de nombre genérico salteadas. Nunca un tope silencioso.
+  const listados = p.listados ?? [];
+  for (const l of listados) for (const a of l.avisos) avisos.push(`${l.repo}: ${a}`);
   return {
     herramienta: "cobertura",
     // Del lado que llama (un front, o un servicio que consume a otro).
@@ -181,15 +200,28 @@ export function cobertura(ctx: Contexto, p: CoberturaParams = {}) {
       endpoints: env.endpoints,
       conEnvoltura: env.conEnvoltura,
       pct: pct(env.conEnvoltura, env.endpoints),
-      piezas: [...piezas.values()].sort((a, b) => b.endpoints - a.endpoints || cmp(a.ev, b.ev)).slice(0, 20).map((w) => `${w.nombre} (${w.rol}) ${w.ev}: ${w.endpoints} endpoints`),
-      sinLector: env.sinLector.sort(cmp).slice(0, 20),
+      piezas: [...piezas.values()].sort((a, b) => b.endpoints - a.endpoints || cmp(a.ev, b.ev)).map((w) => `${w.nombre} (${w.rol}) ${w.ev}: ${w.endpoints} endpoints`),
+      sinLector: env.sinLector.sort(cmp),
     },
-    caminoDeError: { llamadas: error.llamadas, siFalla: error.siFalla, manejadores: [...roles].sort(cmp).slice(0, 20), totalManejadores: roles.size, sinLector: error.sinLector.sort(cmp).slice(0, 20) },
+    caminoDeError: { llamadas: error.llamadas, siFalla: error.siFalla, manejadores: [...roles].sort(cmp).slice(0, 20), totalManejadores: roles.size, sinLector: error.sinLector.sort(cmp) },
     accesosATablas: { total: ix.accesos.total, conColumnas: ix.accesos.conColumnas, pct: pct(ix.accesos.conColumnas, ix.accesos.total) },
     // Tablas con su definición (columnas): las que faltan son un ORM o una convención que hay que enseñarle con un extractor.
     tablas: { total: tablas.length, conColumnas: tablas.length - sinColumnas.length, pct: pct(tablas.length - sinColumnas.length, tablas.length), sinColumnas: sinColumnas.slice(0, 30).map((n) => n.nombre) },
-    extractores: extractores.map((e) => ({ extractor: `${e.repo}/${e.extractor}`, aceptados: Object.fromEntries(Object.entries(e.aceptados).filter(([, n]) => n)), rechazados: e.rechazados, ...(e.error ? { error: e.error } : {}), ...(e.caida ? { caida: true } : {}) })),
-    controles: { total: (p.controles ?? []).length, fallan: fallan.slice(0, 20) },
+    extractores: extractores.map((e) => ({ extractor: `${e.repo}/${e.extractor}`, aceptados: Object.fromEntries(Object.entries(e.aceptados).filter(([, n]) => n)), rechazados: e.rechazados, ...(e.error ? { error: e.error } : {}), ...(e.caida ? { caida: true } : {}), ...(e.bloqueado ? { bloqueado: e.bloqueado } : {}), ...(e.previa ? { previa: true } : {}) })),
+    controles: { total: (p.controles ?? []).length, fallan },
+    ...(listados.length
+      ? {
+          archivosNoLeidos: listados.map((l) => ({
+            repo: l.repo,
+            listado: l.fuente,
+            grandes: l.omitidos.grandes,
+            minificados: l.omitidos.minificados,
+            carpetasSalteadas: l.omitidos.carpetas.map((c) => (c.archivos !== undefined ? `${c.carpeta}/ (${c.archivos} files)` : `${c.carpeta}/`)),
+            nombresNoCitables: l.omitidos.nombres,
+            symlinksNoSeguidos: l.omitidos.symlinks,
+          })),
+        }
+      : {}),
     avisos,
   };
 }

@@ -27,7 +27,6 @@ const ES_SERVERLESS = (a: string) => /^serverless\.ya?ml$/i.test(base(a));
 /** Archivos que pueden traer infraestructura de la nube (los YAML se confirman por su contenido). */
 export const ES_NUBE = (a: string) => ES_TF(a) || ES_YAML(a);
 
-const MAX_BYTES = 512 * 1024;
 const YAML = { logLevel: "silent", merge: true } as const;
 const sinComillas = (s: string) => s.trim().replace(/^"(.*)"$/s, "$1");
 const conBarra = (r: string) => "/" + r.trim().replace(/^\/+/, "");
@@ -495,7 +494,8 @@ export function nube(repo: RepoFuente, yaLeido: (a: string) => boolean): Nube {
     if (!cache.has(a)) {
       try {
         const t = readFileSync(join(repo.raiz, a), "utf8");
-        cache.set(a, t.length > MAX_BYTES ? null : t);
+        // Sin tope propio: el listado del repo ya saltea (y avisa) los archivos demasiado grandes (dec. 268).
+        cache.set(a, t);
       } catch {
         cache.set(a, null);
       }

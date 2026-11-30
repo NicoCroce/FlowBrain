@@ -38,7 +38,8 @@ for (const m of metodos) {
     const sql = /"(INSERT INTO|DELETE FROM|UPDATE) (\w+)/.exec(t);
     if (sql) out.accesos.push({ archivo: m.archivo, linea, tabla: sql[2], verbo: "escribe" });
     const send = /_mediator\.Send\(new (\w+)\(/.exec(t);
-    if (send && manejador[send[1]]) out.invocaciones.push({ desde: { archivo: m.archivo, simbolo: m.nombre }, hacia: manejador[send[1]], linea });
+    // La línea no nombra al handler sino al mensaje: `llamada` dice lo que está escrito (FlowBrain lo comprueba).
+    if (send && manejador[send[1]]) out.invocaciones.push({ desde: { archivo: m.archivo, simbolo: m.nombre }, hacia: manejador[send[1]], linea, llamada: send[1] });
   });
 }
 process.stdout.write(JSON.stringify(out));

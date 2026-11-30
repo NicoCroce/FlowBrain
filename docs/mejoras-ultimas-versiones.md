@@ -162,4 +162,6 @@ Además siguen paginados los listados de reportes (`fidelidad`, `sin_asociar`, e
 
 Y al sacar el presupuesto por defecto apareció el problema inverso: hay respuestas de más de 100.000 tokens (`trazabilidad` de una tabla llegó a 502.000), que un agente no puede recibir.
 
+**Actualización del 2026-11-30 (fase 0, dec. 262-269):** los siete topes de la tabla se sacaron (cada recorrido termina porque no repite piezas), y también los de `trazabilidad` (30 endpoints por envoltura, 50 vueltas y 8 intentos de la vista), las 20 notas de `impacto`/`riesgo` y los ejemplos sin total de `llamadas_por_resolver` y `deriva`; el hook dice qué rutas y nodos mencionados no trazó. Medido sobre copias reindexadas: las relaciones endpoint→tabla recuperadas son 49 en 13 endpoints del back Symfony y 60 en 6 endpoints del NestJS. Las respuestas del MCP ahora vienen por páginas de hasta 20.000 tokens, con el total y cómo pedir el resto: `trazabilidad` de un servicio pasó de 1.238.593 tokens a páginas de menos de 18.000. Un test (`packages/core/test/topes.test.ts`) falla si aparece un tope numérico nuevo en `core`, `mcp` o `parsers` sin estar en su lista con el motivo y el aviso que deja.
+
 **Importante:** lo de «Sin publicar» todavía no está en npm. Quien usa la 0.7.0 sigue con los topes de recorrido hasta que se publique la 0.8.0.

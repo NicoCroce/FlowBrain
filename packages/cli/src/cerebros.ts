@@ -2,7 +2,7 @@ import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
 import { ARCHIVO_REGISTRO, avisar, cargarNoProducto, type Progreso, cerebroLiviano, cmp, contextoDeFuentes, contratoDeEndpoint, deriva, derivaCruzadaDe, fidelidadDeArchivos, simbolosDelVisor, CompileError, crucesDelRegistro, usosEntreCerebros, esRegistro, leerRegistro, MAX_CEREBROS, resumenConexiones, trazasCruzadas, type Cerebro, type FuenteTraza, type CerebroLiviano, type Contrato, type Cruce, type MarcaNoProducto, type Ficha, type Graph, type Registro } from "@flowbrain/core";
 import { draftDir } from "@flowbrain/indexer";
-import { escribirIndex, fusionar, IGNORAR, indexar, leerRepo, PARSERS, slug } from "@flowbrain/parsers";
+import { escribirIndex, fusionar, IGNORAR, indexar, leerRepo, PARSERS, slug, type OpcionesExtractores } from "@flowbrain/parsers";
 import { compileDirConVisor, visorDeCerebros, type CerebroVisor } from "@flowbrain/viewer";
 import { init } from "./init.js";
 import { L } from "./idioma.js";
@@ -216,6 +216,8 @@ export interface ResultadoCerebro {
   /** Borradores que quedaron para revisar (funcionalidades de un cerebro curado, o los que no compilaron). */
   borradores: number;
   errores: string[];
+  /** Extractores que no corrieron (sin aprobar o sin sandbox) y cómo destrabarlos. */
+  avisosExtractores?: string[];
   /** Cuánto tardó, en milisegundos. */
   ms: number;
 }
@@ -247,7 +249,7 @@ async function promoverSolos(raiz: string, curado: boolean): Promise<{ promovida
 }
 
 /** Crea e indexa un cerebro: borradores → páginas → índice de cada repo → segunda pasada → compilar. */
-export async function aplicarCerebro(c: Cerebro, progreso?: Progreso): Promise<ResultadoCerebro> {
+export async function aplicarCerebro(c: Cerebro, progreso?: Progreso, extractores?: OpcionesExtractores): Promise<ResultadoCerebro> {
   const inicio = Date.now();
   const res: ResultadoCerebro = { nombre: c.nombre, raiz: c.raiz, curado: c.curado, repos: [], nodos: 0, relaciones: 0, promovidas: 0, borradores: 0, errores: [], ms: 0 };
   await init(c.raiz);
@@ -261,7 +263,7 @@ export async function aplicarCerebro(c: Cerebro, progreso?: Progreso): Promise<R
       continue;
     }
     try {
-      const d = await draftDir(r.ruta, c.raiz, { ...(r.id ? { repo: r.id } : {}), ...(progreso ? { progreso } : {}) });
+      const d = await draftDir(r.ruta, c.raiz, { ...(r.id ? { repo: r.id } : {}), ...(progreso ? { progreso } : {}), ...(extractores ? { extractores } : {}) });
       avisar(progreso, { etapa: "paginas" });
       const p = await promoverSolos(c.raiz, c.curado);
       res.promovidas += p.promovidas;
@@ -278,7 +280,9 @@ export async function aplicarCerebro(c: Cerebro, progreso?: Progreso): Promise<R
     for (const [i, r] of indexables.entries()) {
       vuelta(r.repo, i + 1, pasada + 2);
       try {
-        await escribirIndex(c.raiz, await indexar(r.ruta, c.raiz, { repo: r.repo, ...(progreso ? { progreso } : {}) }));
+        const ix = await indexar(r.ruta, c.raiz, { repo: r.repo, ...(progreso ? { progreso } : {}), ...(extractores ? { extractores } : {}) });
+        if (pasada === 1) for (const e of ix.extractores) if (e.aviso) (res.avisosExtractores ??= []).push(e.aviso);
+        await escribirIndex(c.raiz, ix);
       } catch (e) {
         if (pasada === 1) res.repos.find((x) => x.ruta === r.ruta)!.error = (e as Error).message;
       }
@@ -301,12 +305,12 @@ export async function aplicarCerebro(c: Cerebro, progreso?: Progreso): Promise<R
  * `flowbrain brains apply [nombre]`. Un repo que falla queda anotado en su resultado y se sigue con los demás.
  * `alTerminar` recibe cada cerebro apenas termina (para mostrar su resumen sin esperar al resto).
  */
-export async function aplicar(registro: Registro, solo?: string, opciones: { progreso?: Progreso; alTerminar?: (r: ResultadoCerebro) => void } = {}): Promise<ResultadoCerebro[]> {
+export async function aplicar(registro: Registro, solo?: string, opciones: { progreso?: Progreso; alTerminar?: (r: ResultadoCerebro) => void; extractores?: OpcionesExtractores } = {}): Promise<ResultadoCerebro[]> {
   const out: ResultadoCerebro[] = [];
   const elegidos = registro.cerebros.filter((c) => !solo || c.nombre === solo);
   for (const [i, c] of elegidos.entries()) {
     avisar(opciones.progreso, { etapa: "cerebro", cerebro: c.nombre, n: i + 1, de: elegidos.length });
-    const r = await aplicarCerebro(c, opciones.progreso);
+    const r = await aplicarCerebro(c, opciones.progreso, opciones.extractores);
     out.push(r);
     avisar(opciones.progreso, { etapa: "cerebro_listo", cerebro: c.nombre, n: i + 1, de: elegidos.length, ms: r.ms, fallidos: r.repos.filter((x) => x.error).length });
     opciones.alTerminar?.(r);

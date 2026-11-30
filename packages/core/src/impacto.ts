@@ -104,7 +104,8 @@ export const DEPENDE_JS = String.raw`function dependeDe(deps, origen, tipo, tope
   deps.forEach(function (d) { (salen[d[0]] = salen[d[0]] || []).push(d); });
   var visto = {}, niveles = [], frente = [origen];
   visto[origen] = true;
-  while (frente.length && niveles.length < (tope || 8)) {
+  // Sin tope por defecto (dec. 264): termina porque no repite piezas. tope solo si quien llama lo pide.
+  while (frente.length && niveles.length < (tope || Infinity)) {
     var nivel = [];
     frente.forEach(function (id) {
       if (id !== origen && tipo(id) === "svc") return;

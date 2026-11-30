@@ -33,11 +33,16 @@ export const CARPETA_POR_TIPO: Record<TipoConocido, "product" | "technology"> = 
 };
 
 export const ESTADOS = ["vigente", "dudoso", "deprecado"] as const;
-export const ORIGENES = ["curado", "parser", "inferido"] as const;
+/**
+ * De dónde sale un dato: `curado` (una página escrita o revisada), `parser` (un parser de FlowBrain leyó el código),
+ * `extractor` (lo declaró un extractor del proyecto, un programa que escribió un modelo o una persona: FlowBrain
+ * comprueba que la línea citada lo diga, pero no lo leyó él) o `inferido` (unido por nombre o por ruta, sin lectura).
+ */
+export const ORIGENES = ["curado", "parser", "extractor", "inferido"] as const;
 export type Estado = (typeof ESTADOS)[number];
 export type Origen = (typeof ORIGENES)[number];
 
-export const CONFIANZA: Record<Origen, number> = { curado: 1, parser: 0.9, inferido: 0.5 };
+export const CONFIANZA: Record<Origen, number> = { curado: 1, parser: 0.9, extractor: 0.7, inferido: 0.5 };
 
 export const VERBOS = [
   "llama_a",
@@ -315,6 +320,8 @@ export const ContratoSchema = z
           /** GRPC: dónde se declara el rpc en el `.proto` (`repo:ruta#Ln`). */
           proto: z.string().optional(),
           evidencia: z.string(),
+          /** `extractor`: el endpoint lo declaró un extractor del proyecto, no un parser. Ausente: lo leyó el parser. */
+          origen: z.literal("extractor").optional(),
           /**
            * Envoltura: lo que corre antes o alrededor del handler (middleware, guardas, validación…), en orden.
            * `evidencia` es dónde se registra; `simbolo`, el código (`repo:archivo#Símbolo`) si es del repo.
@@ -383,6 +390,8 @@ export const ArchivosSchema = z
                   liga: z.array(z.object({ por: z.string(), a: z.array(z.array(z.string())).optional(), de: z.string().optional() }).strict()).optional(),
                   /** La llamada solo ocurre en el camino de error (`si_falla`). */
                   siFalla: z.literal(true).optional(),
+                  /** La declaró un extractor del proyecto (no la leyó un parser). */
+                  extractor: z.literal(true).optional(),
                 })
                 .strict(),
             )

@@ -16,6 +16,7 @@ import {
   sinAsociar,
   leerControles,
   type InformeExtractorBreve,
+  type ListadoBreve,
   ARCHIVO_LLAMADAS,
   leerLlamadasDeclaradas,
   llamadasPorResolver,
@@ -52,7 +53,7 @@ import { crearMulti } from "@flowbrain/mcp";
 import { anotar, BUDGET_HOOK, DESTINOS, escribirReglas, generarReglas, hookSessionEnd, hookUserPromptSubmit, nombreRepo, repoDe, type Destino } from "@flowbrain/hooks";
 import { draftDir } from "@flowbrain/indexer";
 import { aplicar, type ResultadoCerebro, ARCHIVO_VISOR, asegurarGitignore, crearRegistro, encontrarRepos, escribirVisor, listar, proponer } from "./cerebros.js";
-import { doctor, estado, reposIndexados, sync, textoEstado } from "./estado.js";
+import { doctor, estado, reposIndexados, sincronizarDesdeMcp, sync, textoEstado } from "./estado.js";
 import { evidencia } from "./evidencia.js";
 import { GUIA_ANALISIS, GUIA_ESPECIFICACIONES, GUIA_ESTUDIO, GUIA_FUNCIONALIDADES, GUIA_TESTS, NOMBRE_COMANDO, NOMBRE_ESPECIFICACIONES, NOMBRE_ESTUDIO, NOMBRE_FUNCIONALIDADES, NOMBRE_TESTS } from "./guia.js";
 import { crearReporte, duracion, type Reporte } from "./progreso.js";
@@ -60,7 +61,7 @@ import { refrescarMcp } from "./agentes.js";
 import { comandoBrain, comillas, init, instalarComando, instalarHooksClaudeCode, VERSION } from "./init.js";
 import { promover } from "./promover.js";
 import { idioma as idiomaDelMenu, L, resolverIdioma } from "./idioma.js";
-import { escribirIndex, indexar } from "@flowbrain/parsers";
+import { aprobarExtractores, ENV_SIN_SANDBOX, escribirIndex, haySandboxEnEsteSistema, indexar, listarExtractores } from "@flowbrain/parsers";
 
 const AYUDA_EN = `flowbrain <command> [options]
 
@@ -75,7 +76,8 @@ Commands:
   init [dir] [--claude-code]                creates a brain in dir (the current one by default) and compiles it;
                                             with --claude-code registers the hooks in ~/.claude/settings.json
   compile                                   compiles pages and JSON → _build/, INDEX.md, backlinks
-  index <repo-path> [--repo <repo-id>]      runs the parsers and writes contracts, files and extraction to _build/
+  index <repo-path> [--repo <repo-id>]      runs the parsers and writes contracts, files and extraction to _build/;
+        [--approve-extractors]              with --approve-extractors, approves the new or changed extractors and runs them
   draft <repo-path> [--repo <repo-id>]      drafts in _drafts/<repo>/ and features in _drafts/product/
                                             (does not touch technology/, product/ or _build/)
   install [folder] [--repos <dir>]          from a project: sets up the command and the Claude Code hooks, creates
@@ -83,7 +85,13 @@ Commands:
                                             or all in one, and indexes everything; running it again updates it
   brains                                  lists the brains in the registry (flowbrain.yaml in --root) and their state
   brains propose <folder...>              explores folders and writes a draft flowbrain.yaml with open questions
-  brains apply [name]                     creates and indexes the brains in the registry (or just one)
+  brains apply [name]                     creates and indexes the brains in the registry (or just one);
+               [--approve-extractors]     --approve-extractors approves the new or changed extractors and runs them
+  extractors [approve [path...]]          the project's extractors and whether this machine approved their content;
+             [--without-sandbox]          approve saves their hash (all, or the given ones) so they run when indexing.
+                                          A new or changed one never runs until approved, and never from serve --sync.
+                                          Outside macOS there is no sandbox: --without-sandbox (or
+                                          FLOWBRAIN_EXTRACTORES_SIN_SANDBOX=1) accepts running them without it
   brains viewer                           regenerates flowbrain.html (after changing communication or connections)
   viewer [--serve] [--port n]             regenerates flowbrain.html; with --serve serves it at http://127.0.0.1:4780 and
                                           lets you fix things from the Fidelity screen (add a file to a feature,
@@ -93,6 +101,7 @@ Commands:
                                             defined and what it matches; --guide prints the instructions for the model
   connections [--brain <name>]             which calls travel between a brain and the brains it communicates with
   sync [--repos <dir>] [--force]           reindexes the repos whose clone moved since the last index and recompiles
+       [--approve-extractors]
   status [--repos <dir>] [--json]           repos up to date or not, graph counts and known gaps;
                                             exits with 1 if any repo is out of date
   doctor [--repos <dir>]                    diagnosis: graph, index, clones, registered hooks and MCP (read only)
@@ -171,7 +180,8 @@ Comandos:
   init [dir] [--claude-code]                crea un brain en dir (por defecto el actual) y lo compila;
                                             con --claude-code registra los hooks en ~/.claude/settings.json
   compile                                   compila páginas y JSON → _build/, INDEX.md, backlinks
-  index <ruta-repo> [--repo <repo-id>]      corre los parsers y escribe contratos, archivos y extracción en _build/
+  index <ruta-repo> [--repo <repo-id>]      corre los parsers y escribe contratos, archivos y extracción en _build/;
+        [--approve-extractors]              con --approve-extractors aprueba los extractores nuevos o cambiados y los corre
   draft <ruta-repo> [--repo <repo-id>]      borradores en _drafts/<repo>/ y funcionalidades en _drafts/product/
                                             (no toca technology/, product/ ni _build/)
   install [carpeta] [--repos <dir>]          parado en un proyecto: deja el comando y los hooks de Claude Code, crea
@@ -179,7 +189,13 @@ Comandos:
                                             todos en uno, e indexa todo; volver a correrlo actualiza
   brains                                  lista los cerebros del registro (flowbrain.yaml en --root) y su estado
   brains propose <carpeta...>             explora carpetas y escribe un borrador de flowbrain.yaml con preguntas abiertas
-  brains apply [nombre]                   crea e indexa los cerebros del registro (o uno solo)
+  brains apply [nombre]                   crea e indexa los cerebros del registro (o uno solo);
+               [--approve-extractors]     --approve-extractors aprueba los extractores nuevos o cambiados y los corre
+  extractors [approve [ruta...]]          los extractores del proyecto y si esta máquina aprobó su contenido; approve
+             [--without-sandbox]          guarda su hash (todos, o los indicados) para que corran al indexar. Uno nuevo
+                                          o cambiado nunca corre hasta aprobarlo, y nunca desde serve --sync. Fuera de
+                                          macOS no hay sandbox: --without-sandbox (o FLOWBRAIN_EXTRACTORES_SIN_SANDBOX=1)
+                                          acepta correrlos sin él
   brains viewer                           regenera flowbrain.html (tras cambiar comunicacion o conexiones)
   viewer [--serve] [--port n]             regenera flowbrain.html; con --serve lo sirve en http://127.0.0.1:4780 y deja
                                           corregir desde la pantalla Fidelidad (sumar un archivo a una funcionalidad,
@@ -189,6 +205,7 @@ Comandos:
                                             define y con qué coincide; --guide imprime las instrucciones para el modelo
   connections [--brain <nombre>]           qué llamadas viajan entre un cerebro y los que tiene comunicados
   sync [--repos <dir>] [--force]           reindexa los repos cuyo clon avanzó desde el último index y recompila
+       [--approve-extractors]
   status [--repos <dir>] [--json]           repos al día o no, conteos del grafo y huecos conocidos;
                                             sale con 1 si algún repo quedó desactualizado
   doctor [--repos <dir>]                    diagnóstico: grafo, índice, clones, hooks y MCP registrados (solo lee)
@@ -364,6 +381,8 @@ export async function ejecutar(
         guide: { type: "boolean" },
         "guide-tests": { type: "boolean" },
         force: { type: "boolean" },
+        "approve-extractors": { type: "boolean" },
+        "without-sandbox": { type: "boolean" },
         all: { type: "boolean" },
         overwrite: { type: "boolean" },
         json: { type: "boolean" },
@@ -401,11 +420,15 @@ export async function ejecutar(
     ...r.repos.map((x) => `  ${x.repo ?? L("(not indexed)", "(sin indexar)")} ← ${x.ruta}${x.error ? `: ${x.error}` : ""}`),
     ...r.errores.slice(0, 10).map((e) => L(`  did not compile and stayed as a draft: ${e}`, `  no compiló y quedó como borrador: ${e}`)),
     ...(r.errores.length > 10 ? [L(`  … and ${r.errores.length - 10} more`, `  … y ${r.errores.length - 10} más`)] : []),
+    ...[...new Set(r.avisosExtractores ?? [])].map((a) => `  ${L("warning", "aviso")}: ${a}`),
   ];
+  // Extractores del proyecto: con --approve-extractors, quien indexa a mano aprueba los nuevos o cambiados (los acaba
+  // de escribir o revisar). Sin la opción, uno sin aprobar no corre y queda avisado.
+  const opcionesExtractores = o["approve-extractors"] === true ? { aprobar: true } : undefined;
   // En una terminal, el resumen de cada cerebro aparece apenas termina; si no, va todo junto por stdout al final.
   const enVivo = reporte?.resumenEnVivo === true;
   const aplicarConProgreso = (registro: Awaited<ReturnType<typeof leerRegistro>>, solo?: string) =>
-    aplicar(registro, solo, reporte ? { progreso: reporte.progreso, ...(enVivo ? { alTerminar: (r: ResultadoCerebro) => reporte.linea(resumenCerebro(r).join("\n")) } : {}) } : {});
+    aplicar(registro, solo, { ...(reporte ? { progreso: reporte.progreso, ...(enVivo ? { alTerminar: (r: ResultadoCerebro) => reporte.linea(resumenCerebro(r).join("\n")) } : {}) } : {}), ...(opcionesExtractores ? { extractores: opcionesExtractores } : {}) });
   /** Tiempo total y los repos que fallaron (los demás siguieron). Solo con progreso. */
   const lineaTotal = (inicio: number, fallidos: string[]) =>
     reporte
@@ -615,6 +638,34 @@ export async function ejecutar(
       if (registro.cerebros.length > 1) cruzar = { nombre: c.nombre };
     } else if (o.brain) throw new ConsultaError("parametro_invalido", L(`--brain needs a registry: no ${ARCHIVO_REGISTRO} in ${raiz}`, `--brain necesita un registro: no hay ${ARCHIVO_REGISTRO} en ${raiz}`));
 
+    if (comando === "extractors") {
+      // Aprobación por contenido: el hash de cada extractor aprobado queda en `_build/` (no se versiona), así que un
+      // extractor que llega con un `git pull` o que cambió no corre hasta que la persona lo apruebe acá.
+      if (arg !== undefined && arg !== "approve") throw new ConsultaError("parametro_invalido", L(`unknown subcommand: ${arg} (use: flowbrain extractors [approve [path...]])`, `subcomando desconocido: ${arg} (usá: flowbrain extractors [approve [ruta...]])`));
+      const sinSandbox = haySandboxEnEsteSistema() ? "" : L(" (no sandbox on this system)", " (sin sandbox en este sistema)");
+      if (arg === "approve") {
+        const hechos = await aprobarExtractores(raiz, { ...(o.repo !== undefined ? { repo: o.repo } : {}), rutas: positionals.slice(2), sinSandbox: o["without-sandbox"] === true });
+        if (!hechos.length) return { codigo: 1, stdout: "", stderr: L(`no extractors to approve in ${raiz}\n`, `no hay extractores para aprobar en ${raiz}\n`) };
+        const lineas = [
+          L(`approved ${hechos.length} extractor(s)${o["without-sandbox"] ? ", also to run without a sandbox" : ""}:`, `aprobados ${hechos.length} extractor(es)${o["without-sandbox"] ? ", también para correr sin sandbox" : ""}:`),
+          ...hechos.map((e) => `  ${e.ruta} ${e.sha256.slice(0, 12)}`),
+          ...(sinSandbox && !o["without-sandbox"] ? [L(`this system has no sandbox: they will not run until you accept it with --without-sandbox or ${ENV_SIN_SANDBOX}=1`, `este sistema no tiene sandbox: no van a correr hasta que lo aceptes con --without-sandbox o ${ENV_SIN_SANDBOX}=1`)] : []),
+          L("they run the next time you index (flowbrain brains apply, index or sync)", "corren la próxima vez que indexes (flowbrain brains apply, index o sync)"),
+        ];
+        return { codigo: 0, stdout: lineas.join("\n") + "\n", stderr: "" };
+      }
+      const xs = await listarExtractores(raiz, o.repo);
+      if (!xs.length) return { codigo: 0, stdout: L(`no extractors in ${raiz}/extractors\n`, `no hay extractores en ${raiz}/extractors\n`), stderr: "" };
+      const estadoDe = (e: (typeof xs)[number]) =>
+        e.aprobado ? L("approved", "aprobado") + (e.sinSandbox ? L(", also without a sandbox", ", también sin sandbox") : "") : e.cambiado ? L("CHANGED since it was approved: it does not run", "CAMBIÓ desde que se aprobó: no corre") : L("NEW, not approved: it does not run", "NUEVO, sin aprobar: no corre");
+      const faltan = xs.filter((e) => !e.aprobado).length;
+      const lineas = [
+        ...xs.map((e) => `  ${e.ruta} ${e.sha256.slice(0, 12)}: ${estadoDe(e)}`),
+        ...(faltan ? [L(`${faltan} without approval: read them and approve them with flowbrain extractors approve${sinSandbox}`, `${faltan} sin aprobar: leelos y aprobalos con flowbrain extractors approve${sinSandbox}`)] : []),
+      ];
+      return { codigo: faltan ? 1 : 0, stdout: lineas.join("\n") + "\n", stderr: "" };
+    }
+
     if (comando === "compile") {
       const { salidas, escritos } = await compileDirConVisor(raiz);
       const resumen = L(
@@ -626,7 +677,7 @@ export async function ejecutar(
 
     if (comando === "index") {
       if (!arg) throw new ConsultaError("parametro_invalido", L("missing <repo-path>", "falta <ruta-repo>"));
-      const r = await indexar(resolve(cwd, arg), raiz, o.repo !== undefined ? { repo: o.repo } : {});
+      const r = await indexar(resolve(cwd, arg), raiz, { ...(o.repo !== undefined ? { repo: o.repo } : {}), ...(opcionesExtractores ? { extractores: opcionesExtractores } : {}) });
       const escritos = await escribirIndex(raiz, r);
       const nuevos = r.servicios.filter((s) => s.nuevo).map((s) => `${s.svc} (${s.paquete || "."})`);
       const lineas = [
@@ -636,6 +687,9 @@ export async function ejecutar(
         ),
         ...escritos.map((e) => `  ${e}`),
         ...(nuevos.length ? [L(`services without a page (proposed by the indexer): ${nuevos.join(", ")}`, `servicios sin página (los propone el indexador): ${nuevos.join(", ")}`)] : []),
+        // Lo que el listado no leyó (sin git, archivos grandes o minificados, carpetas salteadas): también en `coverage`.
+        ...(r.listado?.avisos ?? []).map((a) => `${L("warning", "aviso")}: ${a}`),
+        ...r.extractores.flatMap((e) => (e.aviso ? [`${L("warning", "aviso")}: ${e.aviso}`] : [])),
       ];
       return { codigo: 0, stdout: lineas.join("\n") + "\n", stderr: "" };
     }
@@ -644,7 +698,7 @@ export async function ejecutar(
       const carpetas = (o.repos ?? env.FLOWBRAIN_REPOS ?? "").split(":").filter(Boolean).map((d) => resolve(cwd, d));
       if (comando === "sync") {
         const inicio = Date.now();
-        const r = await sync(raiz, { carpetas, forzar: o.force === true, ...(reporte ? { progreso: reporte.progreso } : {}) });
+        const r = await sync(raiz, { carpetas, forzar: o.force === true, ...(reporte ? { progreso: reporte.progreso } : {}), ...(opcionesExtractores ? { extractores: opcionesExtractores } : {}) });
         reporte?.terminar();
         const lineas = [
           ...r.repos.map((x) => `${x.repo}: ${x.reindexado ? L("reindexed", "reindexado") : x.estado === "sin clon" ? L("no clone (not reindexed)", "sin clon (no se reindexó)") : L("up to date", "al día")}`),
@@ -653,6 +707,7 @@ export async function ejecutar(
               ? L(`compiled: ${r.compilados.length} files changed`, `compilado: ${r.compilados.length} archivos cambiaron`)
               : L("no changes: no need to compile", "sin cambios: no hizo falta compilar")
             : L("no indexed repos (run flowbrain index <repo-path>)", "no hay repos indexados (corré flowbrain index <ruta-repo>)"),
+          ...[...new Set(r.avisos ?? [])].map((a) => `${L("warning", "aviso")}: ${a}`),
           ...lineaTotal(inicio, []),
         ];
         return { codigo: r.repos.some((x) => x.estado === "sin clon") ? 1 : 0, stdout: lineas.join("\n") + "\n", stderr: "" };
@@ -686,7 +741,7 @@ export async function ejecutar(
 
     if (comando === "draft") {
       if (!arg) throw new ConsultaError("parametro_invalido", L("missing <repo-path>", "falta <ruta-repo>"));
-      const r = await draftDir(resolve(cwd, arg), raiz, o.repo !== undefined ? { repo: o.repo } : {});
+      const r = await draftDir(resolve(cwd, arg), raiz, { ...(o.repo !== undefined ? { repo: o.repo } : {}), ...(opcionesExtractores ? { extractores: opcionesExtractores } : {}) });
       const { paginas, relaciones, preguntas, tablas, externos, funcionalidades } = r.resumen;
       const lineas = [
         L(
@@ -888,9 +943,14 @@ export async function ejecutar(
         const extractores = (
           await Promise.all((await readdir(dirE).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort().map((n) => readFile(join(dirE, n), "utf8").then((t) => JSON.parse(t) as { repo: string; extractores: Array<Omit<InformeExtractorBreve, "repo">> })))
         ).flatMap((j) => j.extractores.map((e) => ({ ...e, repo: j.repo })));
+        // Lo que el listado de cada repo no leyó (`_build/listing/<repo>.json`, solo si hay algo que avisar).
+        const dirL = join(raiz, "_build/listing");
+        const listados = await Promise.all(
+          (await readdir(dirL).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort().map((n) => readFile(join(dirL, n), "utf8").then((t) => JSON.parse(t) as ListadoBreve)),
+        );
         const decl = await readFile(join(raiz, ARCHIVO_LLAMADAS), "utf8").then(leerLlamadasDeclaradas, () => null);
         resultado = {
-          ...cobertura(ctx, { ...(controles ? { controles: controles.controles } : {}), extractores, ...(decl ? { declaradas: decl.llamadas } : {}) }),
+          ...cobertura(ctx, { ...(controles ? { controles: controles.controles } : {}), extractores, listados, ...(decl ? { declaradas: decl.llamadas } : {}) }),
           ...(decl ? { declaradasEnCalls: { llamadas: decl.llamadas.length, http: decl.http.length } } : {}),
           ...(controles?.malFormados.length ? { controlesMalFormados: controles.malFormados } : {}),
         };
@@ -968,7 +1028,8 @@ const real = (p: string) => {
 const esMain = process.argv[1] !== undefined && real(fileURLToPath(import.meta.url)) === real(process.argv[1]);
 if (esMain && process.argv[2] === "serve") {
   const { servir } = await import("@flowbrain/mcp");
-  await servir(process.argv.slice(3), process.env, (raiz) => sync(raiz, { carpetas: (process.env.FLOWBRAIN_REPOS ?? "").split(":").filter(Boolean) }));
+  // Indexado automático (en las consultas del MCP): un extractor nuevo o cambiado (un `git pull`) nunca corre desde acá.
+  await servir(process.argv.slice(3), process.env, (raiz) => sincronizarDesdeMcp(raiz, process.env));
 } else if (esMain && process.argv[2] === "viewer" && process.argv.includes("--serve")) {
   // El visor con edición: un servidor en 127.0.0.1 que queda corriendo hasta Ctrl+C.
   const { values } = parseArgs({ args: process.argv.slice(3), options: { serve: { type: "boolean" }, port: { type: "string" }, root: { type: "string" }, lang: { type: "string" } } });

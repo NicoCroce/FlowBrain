@@ -8,7 +8,9 @@ import { relative, sep } from "node:path";
  * uno: Claude Code. La pantalla ofrece solo los que están instalados en la máquina.
  *
  * Los permisos son los mismos para todos y los define FlowBrain (`POLITICA`); cada adaptador los traduce a la forma en
- * que su herramienta los entiende. Ningún agente commitea, pushea, abre `.env` ni sale a la red.
+ * que su herramienta los entiende. Ningún agente commitea ni pushea, y la herramienta `Read` no abre `.env` ni hay
+ * búsquedas web. Eso no es un aislamiento: un pedido de tests corre los tests del proyecto (`npm test`, `pytest`…), que
+ * son código del repo con red y disco, y los pedidos `test` y `deriva` escriben código del repo, no solo `.flowbrain/`.
  */
 
 export interface ModeloDeAgente {

@@ -86,9 +86,10 @@ describe("envuelve: lectura por ecosistema", () => {
       "GET /pedidos: CORSMiddleware(cors,global) → log_requests(log,global) → verify_api_key(guarda,grupo) → get_current_user(guarda,ruta)",
       "GET /salud: CORSMiddleware(cors,global) → log_requests(log,global)",
     ]);
+    // AuthenticationMiddleware adjunta request.user y deja pasar a todos: no es guarda (auditoría, fase 0).
     expect(cadenas(conEndpoints("django", [["GET", "/pedidos", "app/views.py", 6], ["POST", "/pagos", "app/views.py", 14]]))).toEqual([
-      "GET /pedidos: SecurityMiddleware(seguridad,global) → SessionMiddleware(middleware,global) → CsrfViewMiddleware(seguridad,global) → AuthenticationMiddleware(guarda,global) → login_required(guarda,ruta)",
-      "POST /pagos: SecurityMiddleware(seguridad,global) → SessionMiddleware(middleware,global) → CsrfViewMiddleware(seguridad,global) → AuthenticationMiddleware(guarda,global) → IsAuthenticated(guarda,clase)",
+      "GET /pedidos: SecurityMiddleware(seguridad,global) → SessionMiddleware(middleware,global) → CsrfViewMiddleware(seguridad,global) → AuthenticationMiddleware(middleware,global) → login_required(guarda,ruta)",
+      "POST /pagos: SecurityMiddleware(seguridad,global) → SessionMiddleware(middleware,global) → CsrfViewMiddleware(seguridad,global) → AuthenticationMiddleware(middleware,global) → IsAuthenticated(guarda,clase)",
     ]);
     expect(cadenas(conEndpoints("flask", [["GET", "/pedidos", "app/routes.py", 19], ["GET", "/salud", "app/routes.py", 25]]))).toEqual([
       "GET /pedidos: abrir_sesion(middleware,global) → cargar_usuario(middleware,grupo) → login_required(guarda,ruta)",
@@ -104,14 +105,16 @@ describe("envuelve: lectura por ecosistema", () => {
     ]);
   });
 
+  // UseAuthentication solo identifica al usuario y UseAuthorization sin política por defecto no exige nada fuera de
+  // [Authorize]/RequireAuthorization: ninguno es guarda (auditoría, fase 0).
   it("ASP.NET: app.Use… (sin los de infraestructura), MapGroup con RequireAuthorization, filtros de la ruta y atributos ([AllowAnonymous] saca la guarda de la clase)", () => {
     expect(
       cadenas(conEndpoints("aspnet", [["GET", "/api/pedidos", "src/Program.cs", 11], ["POST", "/pagos", "src/Program.cs", 12], ["GET", "/reportes", "src/ReportesController.cs", 9], ["POST", "/reportes", "src/ReportesController.cs", 13]])),
     ).toEqual([
-      "GET /api/pedidos: Cors(cors,global) → Authentication(guarda,global) → Authorization(guarda,global) → AuditoriaMiddleware(log,global) → RequireAuthorization(guarda,grupo)",
-      "GET /reportes: Cors(cors,global) → Authentication(guarda,global) → Authorization(guarda,global) → AuditoriaMiddleware(log,global)",
-      "POST /pagos: Cors(cors,global) → Authentication(guarda,global) → Authorization(guarda,global) → AuditoriaMiddleware(log,global) → ValidarPago(validacion,ruta) → RequireRateLimiting(limite,ruta)",
-      "POST /reportes: Cors(cors,global) → Authentication(guarda,global) → Authorization(guarda,global) → AuditoriaMiddleware(log,global) → Authorize(guarda,clase) → AuditoriaFilter(log,ruta)",
+      "GET /api/pedidos: Cors(cors,global) → Authentication(middleware,global) → Authorization(middleware,global) → AuditoriaMiddleware(log,global) → RequireAuthorization(guarda,grupo)",
+      "GET /reportes: Cors(cors,global) → Authentication(middleware,global) → Authorization(middleware,global) → AuditoriaMiddleware(log,global)",
+      "POST /pagos: Cors(cors,global) → Authentication(middleware,global) → Authorization(middleware,global) → AuditoriaMiddleware(log,global) → ValidarPago(validacion,ruta) → RequireRateLimiting(limite,ruta)",
+      "POST /reportes: Cors(cors,global) → Authentication(middleware,global) → Authorization(middleware,global) → AuditoriaMiddleware(log,global) → Authorize(guarda,clase) → AuditoriaFilter(log,ruta)",
     ]);
   });
 
@@ -171,7 +174,7 @@ async function brainExpress(extractor?: string) {
     await mkdir(join(brain, "extractors", "repo-tienda"), { recursive: true });
     await writeFile(join(brain, "extractors", "repo-tienda", "envuelve.mjs"), extractor);
   }
-  const r = await indexar(FX("express"), brain, { repo: "repo-tienda" });
+  const r = await indexar(FX("express"), brain, { repo: "repo-tienda", extractores: { aprobar: true } });
   await escribirIndex(brain, r);
   await compileDir(brain);
   return { brain, r, ctx: await cargarContexto(brain) };
@@ -237,7 +240,7 @@ describe("envuelve: del índice al MCP", () => {
 
   it("un extractor declara lo que el texto no ve (con prefijo de ruta) y quita lo que leyó de más", async () => {
     const extractor = `console.log(JSON.stringify({
-      envuelve: [{ nombre: "limitarPedidos", rol: "limite", archivo: "src/pedidos.ts", linea: 8, ruta: "/api/pedidos*" }],
+      envuelve: [{ nombre: "limitarPedidos", rol: "limite", archivo: "src/pedidos.ts", linea: 12, ruta: "/api/pedidos*" }],
       quitar: [{ tipo: "envuelve", nombre: "helmet" }],
     }));`;
     const { r, ctx } = await brainExpress(extractor);
@@ -267,7 +270,7 @@ describe("envuelve: del índice al MCP", () => {
     await mkdir(join(brain, "extractors", "repo-ex"), { recursive: true });
     const correr = async (envuelve: string) => {
       await writeFile(join(brain, "extractors", "repo-ex", "x.mjs"), extractor(envuelve));
-      await escribirIndex(brain, await indexar(repo, brain, { repo: "repo-ex" }));
+      await escribirIndex(brain, await indexar(repo, brain, { repo: "repo-ex", extractores: { aprobar: true } }));
       await compileDir(brain);
       return fidelidad(await cargarContexto(brain), { archivo: "lib/pedidos.ex" }) as unknown as { signals: Record<string, { ok: number; total: number }>; tareas: Array<{ signal: string; resuelve: string }> };
     };

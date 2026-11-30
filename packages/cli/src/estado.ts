@@ -3,7 +3,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { avisar, cargarContexto, cmp, commitDe, dentroDe, ES_TEST, VERSION_INDICE, versionDeIndice, type Contexto, type Progreso } from "@flowbrain/core";
-import { escribirIndex, indexar } from "@flowbrain/parsers";
+import { escribirIndex, indexar, type OpcionesExtractores } from "@flowbrain/parsers";
 import { L } from "./idioma.js";
 
 /**
@@ -53,13 +53,19 @@ export interface ResultadoSync {
   repos: Array<RepoIndexado & { reindexado: boolean }>;
   /** Si se recompiló, los archivos que cambiaron (puede ser ninguno); `null` si no hizo falta compilar. */
   compilados: string[] | null;
+  /** Extractores que no corrieron (sin aprobar o sin sandbox) y cómo destrabarlos. */
+  avisos?: string[];
 }
 
-/** Reindexa los repos cuyo clon avanzó (o todos con `forzar`) y recompila si algo cambió. */
-export async function sync(raiz: string, opciones: { carpetas?: string[]; forzar?: boolean; progreso?: Progreso } = {}): Promise<ResultadoSync> {
+/**
+ * Reindexa los repos cuyo clon avanzó (o todos con `forzar`) y recompila si algo cambió. `extractores` dice cómo se
+ * corren los del proyecto: el MCP (`serve --sync`) pasa `automatico`, y entonces uno nuevo o cambiado nunca corre.
+ */
+export async function sync(raiz: string, opciones: { carpetas?: string[]; forzar?: boolean; progreso?: Progreso; extractores?: OpcionesExtractores } = {}): Promise<ResultadoSync> {
   const { progreso } = opciones;
   const repos = await reposIndexados(raiz, opciones.carpetas);
   const out: ResultadoSync["repos"] = [];
+  const avisos: string[] = [];
   let cambios = false;
   const tocan = repos.filter((r) => r.clon !== null && (opciones.forzar === true || r.estado === "desactualizado" || r.estado === "sin commit" || r.estado === "version anterior"));
   for (const r of repos) {
@@ -67,14 +73,23 @@ export async function sync(raiz: string, opciones: { carpetas?: string[]; forzar
     const toca = tocan.includes(r);
     if (toca) {
       avisar(progreso, { etapa: "repo", repo: r.repo, n: tocan.indexOf(r) + 1, de: tocan.length });
-      const escritos = await escribirIndex(raiz, await indexar(r.clon!, raiz, { repo: r.repo, ...(progreso ? { progreso } : {}) }));
+      const ix = await indexar(r.clon!, raiz, { repo: r.repo, ...(progreso ? { progreso } : {}), ...(opciones.extractores ? { extractores: opciones.extractores } : {}) });
+      avisos.push(...ix.extractores.flatMap((e) => (e.aviso ? [e.aviso] : [])));
+      const escritos = await escribirIndex(raiz, ix);
       if (escritos.length) cambios = true;
     }
     out.push({ ...r, reindexado: toca });
   }
   const compilados = cambios || opciones.forzar ? (await compileDirConVisor(raiz, progreso)).escritos : null;
-  return { repos: out, compilados };
+  return { repos: out, compilados, ...(avisos.length ? { avisos } : {}) };
 }
+
+/**
+ * El `sync` que corre el MCP con `serve --sync`, en las consultas del agente: nadie lo mira, así que es un indexado
+ * automático y un extractor nuevo o cambiado (uno que llegó con un `git pull`) nunca corre desde acá, solo avisa.
+ */
+export const sincronizarDesdeMcp = (raiz: string, env: NodeJS.ProcessEnv = process.env) =>
+  sync(raiz, { carpetas: (env.FLOWBRAIN_REPOS ?? "").split(":").filter(Boolean), extractores: { automatico: true } });
 
 export interface Estado {
   repos: RepoIndexado[];

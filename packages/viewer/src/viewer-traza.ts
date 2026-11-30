@@ -643,7 +643,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     if (x.tipo === "metodo") return L("Verified: read from the code by the parser (walk of its endpoint or screen).", "Verificado: lo leyó el parser del código (recorrido de su endpoint o pantalla).");
     if (!n) return L("Verified: found by the parser in a walk (the table has no page in the brain).", "Verificado: lo encontró el parser en un recorrido (la tabla no tiene página en el brain).");
     var inf = tz().r.aristas.filter(function (a) { return a.hasta === x.id || a.desde === x.id; }).length;
-    var base = n.o === "curado" ? L("Verified: curated page in the brain", "Verificado: página curada en el brain") : n.o === "parser" ? L("Verified: read from the code by the parser", "Verificado: lo leyó el parser del código") : L("Inferred (", "Inferido (") + esc(n.o || "?") + ")";
+    var base = n.o === "curado" ? L("Verified: curated page in the brain", "Verificado: página curada en el brain") : n.o === "parser" ? L("Verified: read from the code by the parser", "Verificado: lo leyó el parser del código") : n.o === "extractor" ? L("Declared by a project extractor (the cited line was checked, the parser did not read it)", "Lo declaró un extractor del proyecto (se comprobó la línea citada; el parser no lo leyó)") : L("Inferred (", "Inferido (") + esc(n.o || "?") + ")";
     var infer = (D.edges || []).filter(function (e) { return (e.s === x.id || e.h === x.id) && e.o === "inferido"; }).length;
     return base + (infer ? L(" · " + infer + " of its relations are inferred", " · " + infer + " de sus relaciones son inferidas") : "") + (inf ? "" : "") + ".";
   }

@@ -214,6 +214,8 @@ export function compile(entradas: Entradas): Salidas {
       const id = endpointId(c.svc, ep.metodo, ruta);
       checkEvidencia(ep.evidencia, f.ruta, null, `endpoints[${i}]`);
       ep.envuelve?.forEach((w, j) => checkEvidencia(w.evidencia, f.ruta, null, `endpoints[${i}].envuelve[${j}]`));
+      // Un endpoint que declaró un extractor del proyecto sale con su origen (y su confianza), no como del parser.
+      const origenEp: Origen = ep.origen ?? "parser";
       agregarNodo(
         generado(id, "endpoint", `${ep.metodo} ${ruta}`, {
           evidencia: ep.evidencia,
@@ -225,11 +227,11 @@ export function compile(entradas: Entradas): Salidas {
           ...(ep.horario ? { horario: ep.horario } : {}),
           ...(ep.proto ? { proto: ep.proto } : {}),
           ...(ep.envuelve?.length ? { envuelve: ep.envuelve } : {}),
-        }),
+        }, origenEp),
         f.ruta,
         null,
       );
-      aristas.push(arista(c.svc, "contiene", id, "parser", { evidencia: ep.evidencia }));
+      aristas.push(arista(c.svc, "contiene", id, origenEp, { evidencia: ep.evidencia }));
     });
     c.eventos.forEach((ev, i) => {
       checkEvidencia(ev.evidencia, f.ruta, null, `eventos[${i}]`);
@@ -521,7 +523,7 @@ export function raizDeServicio(puntos: Record<string, string> | undefined): stri
   return comun.join("/");
 }
 
-function generado(id: string, tipo: GraphNode["tipo"], nombre: string, atributos: Record<string, unknown>): GraphNode {
+function generado(id: string, tipo: GraphNode["tipo"], nombre: string, atributos: Record<string, unknown>, origen: Origen = "parser"): GraphNode {
   return {
     actualizado: null,
     aliases: [],
@@ -529,7 +531,7 @@ function generado(id: string, tipo: GraphNode["tipo"], nombre: string, atributos
     estado: "vigente",
     id,
     nombre,
-    origen: "parser",
+    origen,
     pagina: null,
     resumen: null,
     tecnologia: [],

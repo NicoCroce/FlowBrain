@@ -4,7 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   actualizarHeads,
   avisosIndice,
-  BUDGET_POR_DEFECTO,
+  BUDGET_MCP,
   buscarNodo,
   cargarContexto,
   ConsultaError,
@@ -16,7 +16,7 @@ import {
   funcionalidad,
   impactoDe,
   infra,
-  PROFUNDIDAD_MAX,
+  paginar,
   quienLlama,
   recorrido,
   pantalla,
@@ -30,6 +30,7 @@ import {
   trazabilidadDe,
   VERBOS,
   type Contexto,
+  type CrucesDeTraza,
 } from "@flowbrain/core";
 import { z } from "zod";
 
@@ -66,26 +67,41 @@ export function cargadorConCache(raiz: string, alDesfase?: () => Promise<unknown
   };
 }
 
-const comunes = {
-  proyeccion: z.enum(PROYECCIONES).optional().describe("summary (resumen) | relations (relaciones) | contract (contrato) | full (completo)"),
+/**
+ * Todas las herramientas aceptan `budget_tokens` y `pagina`: la respuesta se arma entera y al final, después de todo
+ * lo que se le agrega (con varios cerebros, `anotar`), se reparte en páginas que entran en el presupuesto (dec. 262).
+ */
+const paginado = {
   budget_tokens: z
     .number()
     .int()
     .positive()
     .nullable()
     .optional()
-    .describe("optional token budget for the response: without it the response is complete (lists are only trimmed if you ask for a budget)"),
+    .describe(`token budget per response page (default ${BUDGET_MCP}). A larger response is never cut: it comes in pages, and \`_paginacion\` says how many pages there are, how many items each list has and how to ask for the next one. null returns everything at once (it can be very large)`),
+  pagina: z.number().int().positive().optional().describe("which page of the response (default 1): see `_paginacion`"),
+};
+const comunes = {
+  proyeccion: z.enum(PROYECCIONES).optional().describe("summary (resumen) | relations (relaciones) | contract (contrato) | full (completo)"),
+  ...paginado,
 };
 
 type Texto = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
 
+/** Presupuesto y página que pidió el agente; se aplican al final, sobre la respuesta completa. */
+interface Pagina {
+  budget_tokens?: number | null | undefined;
+  pagina?: number | undefined;
+}
+
 /**
- * Ejecuta una herramienta del motor y la serializa compacta: el presupuesto de tokens se mide sobre ese mismo
- * texto, así que lo que recibe el agente es lo que se presupuestó (la CLI indenta, para leerla una persona).
+ * Ejecuta una herramienta del motor, la reparte en páginas según el presupuesto y la serializa compacta: el
+ * presupuesto se mide sobre ese mismo texto, así que lo que recibe el agente es lo que se presupuestó (la CLI
+ * indenta, para leerla una persona).
  */
-async function responder(fn: () => unknown): Promise<Texto> {
+async function responder(fn: () => unknown, p: Pagina = {}): Promise<Texto> {
   try {
-    return { content: [{ type: "text", text: stringifyCompact(fn()) }] };
+    return { content: [{ type: "text", text: stringifyCompact(paginar(fn(), p.budget_tokens, p.pagina ?? 1)) }] };
   } catch (e) {
     if (e instanceof ConsultaError) {
       return { content: [{ type: "text", text: stringifyCompact({ error: { codigo: e.codigo, mensaje: e.message } }) }], isError: true };
@@ -101,7 +117,7 @@ export const INSTRUCCIONES = [
   "- I don't know the id of something, or I'm looking for a class, method or word: buscar_nodo.",
   "- What a product feature does: funcionalidad.",
   "- A front-end screen end to end: pantalla.",
-  "- What an endpoint or a method executes, step by step: recorrido. What a step does only when something fails (an error adapter, an error log, a rollback) is not a step: it comes apart, in `siFalla`. What runs before the handler (middleware, guards, interceptors, validation) is not a step either: it is the endpoint's wrapping, in `envueltoPor`, in order.",
+  "- What an endpoint or a method executes, step by step: recorrido. What a step does only when something fails (an error adapter, an error log, a rollback, a lookup in a catch) comes listed in that step's `siFalla` and is still walked: its steps carry `soloSiFalla: true` and what they touch counts. What runs before the handler (middleware, guards, interceptors, validation) is not a step either: it is the endpoint's wrapping, in `envueltoPor`, in order.",
   "- What an endpoint receives and returns: contrato_de.",
   "- What breaks if I change a table, endpoint, service or feature: impacto. If it's a method or a class: quien_llama. For a middleware or a guard (by its name or its symbol), impacto reaches every endpoint it wraps and their features.",
   "- How risky a concrete change is (a diff or some files): riesgo.",
@@ -115,7 +131,9 @@ export const INSTRUCCIONES = [
   "- Which files belong to no feature and which one each should be assigned to: sin_asociar.",
   "- How reliable what the graph says about a file or a feature is, and what is missing: fidelidad.",
   "Every fact comes with evidence `repo:path#Ln`: open that file before claiming anything. `avisos` (notices) and `truncado` (truncated) mark known gaps: data is missing there, it does not mean nothing happens.",
-  "While developing: the graph only sees committed code, so for uncommitted changes read the code. After adding a feature or files, check sin_asociar and propose a draft page in `_drafts/product/` instead of editing `product/`, with its use cases and specifications (`flowbrain specs --guide`). When an existing feature changes, update its specifications with that guide.",
+  "Large responses come in pages (`budget_tokens`, default 20000 tokens per page): `_paginacion` says how many pages there are, how many items each list has in total and how to ask for the next page (same call with `pagina`). Nothing is dropped: the first page has the closest and most relevant items; ask for more pages when the task needs the rest.",
+  "Origin of each fact: `parser` (read from the code by FlowBrain), `extractor` (declared by a project extractor written by a model: lower confidence, check the line), `inferido` (inferred), `curado` (reviewed by a person).",
+  "While developing: the graph is as of the last index and only sees the files git lists (committed or new and not ignored), so for changes made since then read the code. After adding a feature or files, check sin_asociar and propose a draft page in `_drafts/product/` instead of editing `product/`, with its use cases and specifications (`flowbrain specs --guide`). When an existing feature changes, update its specifications with that guide.",
 ].join("\n");
 
 /** Quita claves con valor undefined (el motor usa exactOptionalPropertyTypes). */
@@ -145,6 +163,8 @@ export interface Multi {
   conexiones(cerebro?: string): Promise<unknown>;
   /** Paridad entre dos servicios que pueden estar en cerebros distintos (`cerebro/svc-x`). */
   paridad(args: { viejo: string; nuevo: string; budget_tokens?: number | null }, cerebro?: string): Promise<unknown>;
+  /** Lo que cruza de cerebro visto desde uno: qué llamadas atiende otro cerebro. Para los huecos de `trazabilidad`. */
+  cruzadas?(cerebro?: string): Promise<CrucesDeTraza>;
 }
 
 export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): McpServer {
@@ -154,17 +174,19 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
 
   /** Corre una herramienta sobre el cerebro que corresponde y, con varios cerebros, rotula la respuesta. */
   async function correr<A extends Record<string, unknown>>(herramienta: string, a: A, fn: (ctx: Contexto, args: SinUndefined<A>) => unknown): Promise<Texto> {
-    const { cerebro, ...resto } = a as A & { cerebro?: string };
+    // El presupuesto no llega al motor: el motor responde entero y el reparto en páginas se hace al final.
+    const { cerebro, budget_tokens, pagina, ...resto } = a as A & { cerebro?: string } & Pagina;
+    const pag: Pagina = { budget_tokens, pagina };
     const args = limpio(resto) as unknown as SinUndefined<A>;
     if (!multi) {
       const ctx = await obtener();
-      return responder(() => fn(ctx, args));
+      return responder(() => fn(ctx, args), pag);
     }
     try {
       const c = await multi.resolver(cerebro);
       const r = fn(c.ctx, args);
       const extra = await c.anotar(herramienta, args as Record<string, unknown>, r);
-      return responder(() => (typeof r === "object" && r !== null && !Array.isArray(r) ? { ...r, cerebro: c.nombre, ...(c.sinRevisar ? { sinRevisar: true } : {}), ...extra } : r));
+      return responder(() => (typeof r === "object" && r !== null && !Array.isArray(r) ? { ...r, cerebro: c.nombre, ...(c.sinRevisar ? { sinRevisar: true } : {}), ...extra } : r), pag);
     } catch (e) {
       return responder(() => {
         throw e;
@@ -234,20 +256,25 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
     async (a) => correr("trazar", a, (ctx, args) => trazar(ctx, args)),
   );
 
-  const presupuesto = { budget_tokens: comunes.budget_tokens };
+  const presupuesto = paginado;
 
   server.registerTool(
     "trazabilidad",
     {
       description:
-        "Full end-to-end traceability of any node (feature, screen, component, file, endpoint, service, table, queue): the chain that passes through it in both directions, following only flow relations. Upwards, who reaches it (feature → screen → hook → method); downwards, where it goes (endpoint → method that serves it → methods it calls → table, queue or external). No lateral neighbors. A method shared by several flows (a generic executor, an adapter) only continues along the flows that pass through the path being followed, not those of other endpoints. Every step with repo:path#Ln; an access to a table (`lee_de`/`escribe_en`) carries `columnas` with the columns it reads or writes, when they were detected (none means not detected, not none touched); Pieces many others in the chain call are marked `transversal`: `shared_executor` (a generic executor, mediator or bus that reaches data; `atajos` joins each caller to what that executor ran for it, so read the main path through them) or `utility` (a formatter or logger that reaches no data, not classified otherwise: skip it when explaining the flow). Calls made only when something fails (inside a catch/except/rescue, a `.catch(cb)`, an `if err != nil`) are not part of the chain: `siFalla` lists them apart (`en`: the piece of the chain, `llama`: what it calls if it fails, `ev`: the line), and `usadoSiFalla`, when the node is an error handler, who calls it on failure. A piece called mostly that way carries `rol: \"manejo_errores\"`. What runs before or around each endpoint's handler (middleware, guards, interceptors, validation pipes, filters) is not part of the chain either: `envueltoPor` lists it apart, grouping endpoints with the same wrapping (`endpoints`, `cadena` in execution order: global → group → class → route, each piece as `name (rol, alcance) @ where it is registered · code Symbol`, rol being guarda, validacion, log, manejo_errores, cors, parseo, limite, seguridad, cache, transaccion or middleware); when the node is a middleware (its name or symbol also works), `envuelveA` lists the endpoints it wraps. Methods carry `nivel`, their call depth. `huecos` lists known gaps (endpoint without a serving method, truncated walk, unresolved call) and `truncado` what was left out by the cap.",
+        "Full end-to-end traceability of any node (feature, screen, component, file, endpoint, service, table, queue): the chain that passes through it in both directions, following only flow relations. Upwards, who reaches it (feature → screen → hook → method); downwards, where it goes (endpoint → method that serves it → methods it calls → table, queue or external). No lateral neighbors. A method shared by several flows (a generic executor, an adapter) only continues along the flows that pass through the path being followed, not those of other endpoints. Every step with repo:path#Ln; an access to a table (`lee_de`/`escribe_en`) carries `columnas` with the columns it reads or writes, when they were detected (none means not detected, not none touched); Pieces many others in the chain call are marked `transversal`: `shared_executor` (a generic executor, mediator or bus that reaches data; `atajos` joins each caller to what that executor ran for it, so read the main path through them) or `utility` (a formatter or logger that reaches no data, not classified otherwise: skip it when explaining the flow). Calls made only when something fails (inside a catch/except/rescue, a `.catch(cb)`, an `if err != nil`) are followed too, and the pieces reached only that way carry `siFalla: true` (a lookup or an insert in a catch is real flow: its tables count); `siFalla` lists those calls (`en`: the piece of the chain, `llama`: what it calls if it fails, `ev`: the line), and `usadoSiFalla`, when the node is an error handler, who calls it on failure. A piece called mostly that way carries `rol: \"manejo_errores\"`. What runs before or around each endpoint's handler (middleware, guards, interceptors, validation pipes, filters) is not part of the chain either: `envueltoPor` lists it apart, grouping endpoints with the same wrapping (`endpoints`, `cadena` in execution order: global → group → class → route, each piece as `name (rol, alcance) @ where it is registered · code Symbol`, rol being guarda, validacion, log, manejo_errores, cors, parseo, limite, seguridad, cache, transaccion or middleware); when the node is a middleware (its name or symbol also works), `envuelveA` lists the endpoints it wraps. Methods carry `nivel`: the longest call path to them inside their layer group in this chain (not the step depth of `recorrido`). `resumen` counts the pieces by layer and the gaps by type. `huecos` lists known gaps where the chain may continue but the index could not follow it: `sin_resolver:` an unresolved call (a method call or an HTTP call with no matching endpoint), `otro_cerebro:` an HTTP call served by another brain (query that brain to continue), `sin_metodo` (endpoint without a serving method), `truncado` (walk cut), `sin_pagina`; `truncado` at the top level is what `tope` left out.",
       inputSchema: {
         nodo: z.string().min(1).describe("node id, name or alias"),
-        tope: z.number().int().min(1).optional().describe("optional max nodes in the chain (by default the whole chain); the closest ones are kept"),
+        tope: z.number().int().min(1).optional().describe("optional max nodes in the chain (by default the whole chain, split in pages); the closest ones are kept and `truncado` counts the rest"),
+        ...presupuesto,
         ...deCerebro,
       },
     },
-    async (a) => correr("trazabilidad", a, (ctx, args) => trazabilidadDe(ctx, args)),
+    async (a) => {
+      // Con varios cerebros, las llamadas que atiende otro cerebro son huecos `otro_cerebro:` (por dónde sigue la cadena).
+      const cruces = multi?.cruzadas ? await multi.cruzadas(a.cerebro).catch(() => undefined) : undefined;
+      return correr("trazabilidad", a, (ctx, args) => trazabilidadDe(ctx, args, cruces));
+    },
   );
 
   server.registerTool(
@@ -264,7 +291,7 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
     "recorrido",
     {
       description:
-        "What the code executes from an endpoint, a method, a front-end hook/function or a screen (`pantalla /path`): steps in call order (front → endpoint → controller → service → repository) with repo:path#Ln and what each step touches (lee_de/escribe_en table, llama_a endpoint, llama_a ext-…: an external effect —SDK, library or third-party API: mail, storage, payments, messaging, cache, AI— with \`llamada\` and \`linea\` of the call). `via` marks hops over HTTP, events or queues; `repite`, a method already walked; `aviso`, a known gap. A generic executor (a call through an interface parameter with several implementations: use-case executor, handler, bus, strategy) goes only to the implementation each caller passes; `aviso: unresolved dynamic dispatch` lists the candidates when it cannot tell (open the caller, do not assume all of them). What a step calls only when something fails (inside a catch/except/rescue, a `.catch(cb)`, an `if err != nil`) is not a step: it comes under that step's `siFalla` (`llama`, `ev`), and a piece used mostly that way carries `rol: \"manejo_errores\"` (an error adapter or logger). What runs before the handler of an endpoint (middleware, guards, interceptors, validation, a handler wrapper) is not a step: `envueltoPor` lists it in execution order (global → group → class → route), each piece as `name (rol, alcance) @ where it is registered · code Symbol`; from a middleware's symbol, `envuelveA` lists the endpoints it wraps.",
+        "What the code executes from an endpoint, a method, a front-end hook/function or a screen (`pantalla /path`): steps in call order (front → endpoint → controller → service → repository) with repo:path#Ln and what each step touches (lee_de/escribe_en table, llama_a endpoint, llama_a ext-…: an external effect —SDK, library or third-party API: mail, storage, payments, messaging, cache, AI— with \`llamada\` and \`linea\` of the call). `via` marks hops over HTTP, events or queues; `repite`, a method already walked; `aviso`, a known gap. A generic executor (a call through an interface parameter with several implementations: use-case executor, handler, bus, strategy) goes only to the implementation each caller passes; `aviso: unresolved dynamic dispatch` lists the candidates when it cannot tell (open the caller, do not assume all of them). What a step calls only when something fails (inside a catch/except/rescue, a `.catch(cb)`, an `if err != nil`) comes under that step's `siFalla` (`llama`, `ev`) and is walked below it as steps with `soloSiFalla: true` (what they touch counts: a find-or-create that inserts in the catch writes for real); a piece used mostly that way carries `rol: \"manejo_errores\"` (an error adapter or logger). What runs before the handler of an endpoint (middleware, guards, interceptors, validation, a handler wrapper) is not a step: `envueltoPor` lists it in execution order (global → group → class → route), each piece as `name (rol, alcance) @ where it is registered · code Symbol`; from a middleware's symbol, `envuelveA` lists the endpoints it wraps.",
       inputSchema: { desde: z.string().min(1).describe("endpoint (\"METHOD /path\", /path or id) or symbol (Class.method, function, path#Class.method) or screen (\"pantalla /login\")"), ...presupuesto, ...deCerebro },
     },
     async (a) => correr("recorrido", a, (ctx, args) => recorrido(ctx, args)),
@@ -357,10 +384,10 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
     async (a) => {
       if (!multi) return correr("paridad", a, (ctx, args) => paridad(ctx, args));
       // Con varios cerebros, cada lado puede estar en el suyo.
-      const { cerebro, ...resto } = a;
+      const { cerebro, budget_tokens, pagina, ...resto } = a;
       try {
         const r = await multi.paridad(limpio(resto), cerebro);
-        return responder(() => r);
+        return responder(() => r, { budget_tokens, pagina });
       } catch (e) {
         return responder(() => {
           throw e;
@@ -432,12 +459,12 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
       {
         description:
           "What travels between brains: for each pair of services (one in this brain, another in a connected brain), how many HTTP calls there are, to how many endpoints, whether the connection is declared in the registry and examples with their line. `avisos` lists declared connections without backing and undeclared calls.",
-        inputSchema: { ...deCerebro },
+        inputSchema: { ...presupuesto, ...deCerebro },
       },
       async (a) => {
         try {
           const r = await multi.conexiones(a.cerebro);
-          return responder(() => r);
+          return responder(() => r, { budget_tokens: a.budget_tokens, pagina: a.pagina });
         } catch (e) {
           return responder(() => {
             throw e;

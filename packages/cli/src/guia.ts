@@ -396,7 +396,9 @@ $ARGUMENTS
 
    **Contract.** The program receives the repo path as its first argument, runs from inside it and prints **one JSON**
    to standard output. It can be \`.mjs\`/\`.js\` (Node), \`.py\`, \`.sh\`, \`.rb\` or \`.php\`: use whatever reads that
-   code best. It runs without network, without being able to write to disk and with a time limit. Every section is
+   code best. It runs with a time limit; on macOS also without network and without being able to write to disk (other
+   systems have no sandbox: there it only runs if the person accepts that). It only runs once its content is approved
+   on this machine: \`--approve-extractors\` when you index (step 4) approves the ones you just wrote. Every section is
    optional:
 
    \`\`\`json
@@ -550,13 +552,19 @@ $ARGUMENTS
      \`nombre\`, \`invocacion\` with \`desde\`, \`hacia\` and \`linea\`, and \`si_falla\`, which only unmarks the error
      path of an invocation). Only what a parser read can be corrected, never what another extractor added; a \`quitar\` that matches
      nothing is rejected. The same applies to \`http\` in \`calls.yaml\`.
-   - FlowBrain verifies every piece of data: the file exists, the line exists, the symbols exist. Whatever does not pass
-     is discarded.
+   - FlowBrain verifies every piece of data: the file exists, the line exists and is not blank, the symbols exist, and
+     the cited line (or the next two) says what the data claims: the symbol's short name in its declaration, the name of
+     what is called in an invocation, the last literal segment of the path or the HTTP method in an endpoint (any
+     segment, the method or the base in a call), the table or its model in an access, the name in a wrapping. Compute
+     the lines from the code every time, never hard-code them: a shifted line is rejected. Whatever does not pass is
+     discarded, and what passes enters with \`origen: extractor\` (lower confidence than the parser).
 
    Test each extractor on its own before indexing:
    \`node .flowbrain/<brain>/extractors/<repo-id>/30-calls.mjs /path/to/the/repo | head -c 2000\`.
 
-4. **Index and measure.** \`flowbrain brains apply <brain>\` and \`flowbrain coverage --brain <brain>\`:
+4. **Index and measure.** \`flowbrain brains apply <brain> --approve-extractors\` (approves the content of the extractors
+   you wrote, so they run; a new or changed one never runs without approval, and never from \`serve --sync\`) and
+   \`flowbrain coverage --brain <brain>\`:
    - \`extractores\` says how much it accepted from each one and how much it rejected, with the reason: fix the
      extractor until it rejects nothing.
    - The percentages must go up. If one does not move, the extractor is not finding what you think: read again.

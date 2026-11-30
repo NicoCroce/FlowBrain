@@ -20,7 +20,6 @@ const ES_GRUPO = new Set(["describe", "context", "suite", "group", "feature"]);
 const MARCA = /(?:^|\s|\*)@(?:Test|ParameterizedTest|RepeatedTest|test)\b|#\[(?:Test|test|tokio::test|DataProvider)\b|#\[[\w:]*::test\b|\[(?:Fact|Theory|Test|TestMethod|TestCase)\b/;
 const FUNCION = /\b(?:function|fun|fn|def|func)\s+(`[^`]+`|[A-Za-z_$][\w$]*)\s*[(<]|\b(?:void|Task|Unit)\s+([A-Za-z_$][\w$]*)\s*\(/;
 const POR_NOMBRE = /\b(?:function|def|func|fun)\s+(?:\([^)]*\)\s*)?(test[A-Z_0-9]\w*|Test[A-Z_0-9]\w*)\s*[(<]/;
-const TOPE = 500;
 
 /** `testUserCanLogin`, `test_user_can_login` → "user can login". Un nombre que ya es una frase queda como está. */
 export function nombreLlano(nombre: string): string {
@@ -42,7 +41,7 @@ export function casosDeTest(texto: string): CasoDeTest[] {
   const grupos: Array<{ sangria: number; nombre: string }> = [];
   let marca = 0;
   const agregar = (nombre: string, linea: number, sangria: number) => {
-    if (vistos.has(linea) || casos.length >= TOPE) return;
+    if (vistos.has(linea)) return;
     vistos.add(linea);
     const grupo = grupos.filter((g) => g.sangria < sangria).map((g) => g.nombre).join(" › ");
     casos.push({ nombre: nombre.replace(/\s+/g, " ").trim().slice(0, 200), linea, ...(grupo ? { grupo: grupo.slice(0, 200) } : {}) });

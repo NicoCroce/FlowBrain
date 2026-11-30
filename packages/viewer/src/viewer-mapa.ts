@@ -502,7 +502,7 @@ export const MAPA_JS =
       fila("Id", ev(id)),
       cerebro ? fila(L("Brain", "Cerebro"), esc(cerebro)) : "",
       n.a && n.a.length ? fila(L("Also called", "También se llama"), esc(n.a.join(", "))) : "",
-      fila(L("Source", "Origen"), esc(n.o === "curado" ? L("curated (reviewed)", "curado (revisado)") : n.o === "parser" ? L("read from the code", "leído del código") : n.o || "")),
+      fila(L("Source", "Origen"), esc(n.o === "curado" ? L("curated (reviewed)", "curado (revisado)") : n.o === "parser" ? L("read from the code", "leído del código") : n.o === "extractor" ? L("declared by a project extractor", "declarado por un extractor del proyecto") : n.o || "")),
       n.e && n.e !== "vigente" ? fila(L("Status", "Estado"), esc(n.e)) : "",
       n.p ? fila(L("Page", "Página"), ev(n.p)) : "",
     ]));

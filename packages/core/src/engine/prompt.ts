@@ -113,8 +113,13 @@ export function contextoParaPrompt(ctx: Contexto, p: ContextoPromptParams): Cont
   const repo = p.repoDir ? repoPorDirectorio(ctx, p.repoDir) : null;
 
   const pendientes: Array<{ titulo: string; correr: (b: number) => unknown }> = [];
+  // El hook va en cada mensaje: se trazan las primeras rutas y nodos mencionados, y lo que queda afuera se dice.
+  const sinTrazar: string[] = [];
   for (const c of candidatosTraza(p.prompt)) {
-    if (pendientes.length >= MAX_TRAZAS) break;
+    if (pendientes.length >= MAX_TRAZAS) {
+      sinTrazar.push(c);
+      continue;
+    }
     try {
       trazar(ctx, { desde: c, budget_tokens: null });
     } catch (e) {
@@ -123,7 +128,9 @@ export function contextoParaPrompt(ctx: Contexto, p: ContextoPromptParams): Cont
     }
     pendientes.push({ titulo: `trazar ${c}`, correr: (b) => trazar(ctx, { desde: c, budget_tokens: b }) });
   }
-  for (const id of nodosMencionados(ctx, p.prompt, !repo).slice(0, MAX_NODOS)) {
+  const mencionados = nodosMencionados(ctx, p.prompt, !repo);
+  sinTrazar.push(...mencionados.slice(MAX_NODOS));
+  for (const id of mencionados.slice(0, MAX_NODOS)) {
     pendientes.push({
       titulo: `recorrer_grafo ${id}`,
       correr: (b) => recorrerGrafo(ctx, { nodo: id, direccion: "both", budget_tokens: b }),
@@ -154,6 +161,7 @@ export function contextoParaPrompt(ctx: Contexto, p: ContextoPromptParams): Cont
     lineas.push(`## ${s.titulo}`, stringifyCompact(resultado));
   }
   if (omitidas > 0) lineas.push(`(${omitidas} sections omitted due to budget)`);
+  if (sinTrazar.length) lineas.push(`(${sinTrazar.length} more mentioned not traced here: ${sinTrazar.join(", ")}; query them with the MCP tools)`);
   lineas.push(cierre);
   return { repo: repo?.id ?? null, secciones, omitidas, texto: lineas.join("\n") + "\n" };
 }

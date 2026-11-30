@@ -73,7 +73,7 @@ async function brainTs(extra: Record<string, string> = {}, extractor?: string) {
     await mkdir(join(brain, "extractors", "repo-tienda"), { recursive: true });
     await writeFile(join(brain, "extractors", "repo-tienda", "efectos.mjs"), extractor);
   }
-  const r = await indexar(FX("ts"), brain, { repo: "repo-tienda" });
+  const r = await indexar(FX("ts"), brain, { repo: "repo-tienda", extractores: { aprobar: true } });
   await escribirIndex(brain, r);
   await compileDir(brain);
   const graph = JSON.parse(await readFile(join(brain, "_build/graph.json"), "utf8")) as Graph;

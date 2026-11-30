@@ -4,7 +4,7 @@
 
 ## The strength in one sentence
 
-FlowBrain **never loads the project into the model's context**. The knowledge lives outside, in `.flowbrain/` (graph + compiled pages). The agent only gets small, token-budgeted answers in which every fact carries the line of code that backs it (`repo:path#Ln`). The agent reads the map first, and then only the few files that matter.
+FlowBrain **never loads the project into the model's context**. The knowledge lives outside, in `.flowbrain/` (graph + compiled pages). The agent gets answers in pages of up to 20,000 tokens (the first one with the closest pieces and the totals of everything), in which every fact carries the line of code that backs it (`repo:path#Ln`). The agent reads the map first, and then only the few files that matter.
 
 ```
 Without FlowBrain:  question ─► grep ─► open dozens of files ─► rebuild the flow by hand ─► answer
@@ -31,15 +31,15 @@ When you type a question, the hook analyzes it with fixed rules, no AI involved:
 
 A vague question costs almost nothing. One that names the endpoint and the table arrives with the flow and the neighbors already resolved.
 
-### 3. On demand: MCP tools (≤2,000 tokens each by default)
+### 3. On demand: MCP tools (pages of ≤20,000 tokens by default)
 
 The agent decides what to query (`recorrido`, `impacto`, `pantalla`, `funcionalidad`, `quien_llama`…). Each answer is bounded this way:
 
 | Mechanism | What it does |
 |---|---|
-| `budget_tokens` | 2,000 by default, adjustable (`null` removes it). If the list does not fit, items are dropped from the end and the answer is marked `truncado: true, omitidos: N`: the agent knows something is missing and can ask for more or ask more precisely. |
+| `budget_tokens` and `pagina` | On every tool. 20,000 tokens per page by default, adjustable (`null` returns everything at once). Nothing is cut: if the answer does not fit, it is split into pages and `_paginacion` (first) says how many there are, how many items each list has and how to ask for the next one. It is applied last, after everything added with several brains (dec. 262). |
 | Projection | `resumen` (summary), `relaciones` (relations), `contrato` (contract) or `completo` (full). Only the view that is needed is requested. |
-| Traversal limits | up to 12 levels and 200 steps per flow, and a maximum depth of 5 when walking the graph. Beyond that, it returns `truncado` and a notice. |
+| Complete walks | no cap on levels, steps or depth (dec. 260 and 264): what is understood of the flow is delivered whole, in pages. `tope` (trazabilidad) and `profundidad` (quien_llama, riesgo, recorrer_grafo) only if the agent asks, and what is left out is counted. |
 | Compact JSON | no whitespace or empty fields. The budget is measured on that same text. |
 | `avisos` | mark where the graph does not know (unresolved calls, index behind the commit). That is where reading the code pays off, and only there. |
 

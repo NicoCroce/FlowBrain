@@ -102,7 +102,7 @@ interface RelacionBorrador {
   endpoint?: string;
   dato?: string;
   evidencia: string;
-  origen: "parser" | "inferido";
+  origen: "parser" | "extractor" | "inferido";
 }
 
 interface PaginaExistente {
@@ -228,7 +228,7 @@ export function generarBorradores(r: ResultadoIndex, paginas: Fuente[], carpetaR
   const resumen = { paginas: 0, relaciones: 0, preguntas: 0, tablas: 0, externos: 0, colas: 0, funcionalidades: 0 };
 
   // ---------- 1. Propuestas: tablas y sistemas externos que el brain no tiene ----------
-  const propuestas = new Map<string, { tipo: "tabla" | "ext" | "queue"; nombre: string; aliases: Set<string>; evidencias: string[]; modelos: Set<string>; declarada?: string }>();
+  const propuestas = new Map<string, { tipo: "tabla" | "ext" | "queue"; nombre: string; aliases: Set<string>; evidencias: string[]; modelos: Set<string>; declarada?: string; soloExtractor?: boolean }>();
   const propuestas_aristas: AristaExtraida[] = [];
   const restantes: Pendiente[] = [];
   for (const p of r.pendientes) {
@@ -255,6 +255,8 @@ export function generarBorradores(r: ResultadoIndex, paginas: Fuente[], carpetaR
       prop.modelos.add(p.referencia);
     }
     prop.evidencias.push(p.evidencia);
+    // Una página que sale solo de datos de un extractor del proyecto no es curada: lo dice su `origen`.
+    prop.soloExtractor = (prop.soloExtractor ?? true) && p.extractor === true;
     propuestas.set(id, prop);
     propuestas_aristas.push({
       dato: tipo === "tabla" ? p.referencia : null,
@@ -262,7 +264,7 @@ export function generarBorradores(r: ResultadoIndex, paginas: Fuente[], carpetaR
       endpoint: null,
       evidencia: p.evidencia,
       hasta: id,
-      origen: "parser",
+      origen: p.extractor ? "extractor" : "parser",
       verbo: p.verbo,
     });
   }
@@ -305,6 +307,7 @@ export function generarBorradores(r: ResultadoIndex, paginas: Fuente[], carpetaR
       nombre: prop.nombre,
       resumen: RESUMEN_PENDIENTE,
       aliases: [...prop.aliases].sort(cmp),
+      ...(prop.soloExtractor && prop.evidencias.length ? { origen: "extractor" } : {}),
     };
     const titulo = `# ${prop.nombre}\n\n${AVISO}\n\n`;
     let detalle =

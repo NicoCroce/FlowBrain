@@ -23,7 +23,7 @@ A knowledge graph of a software system, built so a coding agent understands the 
 
 <p align="center"><img src="https://raw.githubusercontent.com/NicoCroce/FlowBrain/main/docs/images/code-to-graph.svg" alt="Scattered code on one side, an ordered graph on the other: each feature with its screens, endpoints, services and tables." width="100%"></p>
 
-- **Technology-agnostic.** Parsers read TypeScript/JavaScript (React, React Native, Vue, Svelte, Astro, Next, Nest, Express…), PHP, OpenAPI, database schemas and infrastructure. Whatever a parser does not understand (Go, Python, Dart, Ruby, an in-house framework) is completed by a model: it studies the repo and writes project *extractors* that run on every index and that FlowBrain checks fact by fact.
+- **Any stack, saying how.** Parsers read TypeScript/JavaScript (React, React Native, Vue, Svelte, Astro, Next, Nest, Express…), PHP, OpenAPI, database schemas and infrastructure. Other languages (Go, Python, Java, C#, Ruby, Dart…) and in-house frameworks need project *extractors*: a model studies the repo and writes them, you approve them, and FlowBrain checks every fact against the line it cites. What comes from an extractor is marked `extractor`, with lower confidence than what a parser read. The table below says what each language gets.
 - **Deterministic.** No query calls an LLM. Every fact cites its evidence (`repo:path#Ln`).
 - **For agents and for people.** MCP server, Claude Code hooks, CLI and an HTML viewer with a 3D map.
 
@@ -48,7 +48,18 @@ A knowledge graph of a software system, built so a coding agent understands the 
 | Which calls cross between brains | `conexiones` | `flowbrain connections` |
 | Find a node / walk the graph | `buscar_nodo`, `recorrer_grafo` | `flowbrain search`, `flowbrain traverse` |
 
-Impact follows the direction of the relationships (a table → the methods and endpoints that use it → the screens and features that call them) and crosses from brain to brain up to four hops: changing a table in a Go service reaches the Vue front-end screen that, through a Python API, ends up writing to it.
+Impact follows the direction of the relationships (a table → the methods and endpoints that use it → the screens and features that call them) and crosses from brain to brain, with no cap on hops: changing a table in a Go service (read through an extractor) reaches the Vue front-end screen that, through a Python API, ends up writing to it. Large answers come in pages (`budget_tokens`, 20,000 tokens per page by default): nothing is dropped, and the first page says how many pages there are.
+
+### What each language gets
+
+| Language | Symbols, calls, endpoints, table accesses | Wrapping (middleware, guards) and error path | External effects |
+|---|---|---|---|
+| TypeScript / JavaScript | parser | parser / text | parser |
+| PHP | parser (partial: no namespaces, traits, facades or `Route::resource`) | parser / text | parser |
+| Python, Go, Java, Kotlin, C#, Ruby, Scala, Swift, Dart | **extractor required** | text, **only over what an extractor declared** | text, hung on the service (on the method only if an extractor declared symbols) |
+| Any language | database schemas (SQL, ORM models), OpenAPI, infrastructure (Docker, compose, Kubernetes, Helm, Terraform, CI, serverless) and manifests | | |
+
+Without an extractor, a repo in a language with no parser shows up as a service with no flow: `coverage` and `fidelity` say how many of its files were not read. Extractors are code from the repo that runs when indexing: a new or changed one does not run until someone approves it (`flowbrain extractors approve`), it never runs from `serve --sync`, and outside macOS (where there is no sandbox) it needs an explicit acceptance. The graph only sees the files `git ls-files` lists (committed or new and not ignored).
 
 ## Installation
 
@@ -93,7 +104,7 @@ With Claude Code open in the project folder (with another agent, the menu gives 
 2. **`/flowbrain-index`**: decides which service each call between repos goes to (by base URL, configuration and infrastructure) and declares it with evidence.
 3. **`/flowbrain-features`**: deduces the product features, explains them and links them to their screens, endpoints and tables.
 4. **`/flowbrain-specs`**: deduces from tests and code the specifications of each feature (business and product requirements), with the file that implements them and the case that verifies them; they stay as proposals until a person confirms them.
-5. **`flowbrain brains viewer`**: regenerates the viewer. With **`flowbrain viewer --serve`** it opens on `http://127.0.0.1:4780`: the Fidelity screen lets you fix what each file is missing, the Specifications screen lets you confirm each requirement and the Unassigned screen lets you add each loose file to its feature (it only writes inside `.flowbrain/`).
+5. **`flowbrain brains viewer`**: regenerates the viewer. With **`flowbrain viewer --serve`** it opens on `http://127.0.0.1:4780`: the Fidelity screen lets you fix what each file is missing, the Specifications screen lets you confirm each requirement and the Unassigned screen lets you add each loose file to its feature (those screens only write inside `.flowbrain/`; asking the agent to write tests or fix drift edits the repo's code and runs its tests).
 
 <p align="center"><img src="https://raw.githubusercontent.com/NicoCroce/FlowBrain/main/docs/images/features-map.svg" alt="Map of the product: each feature at the center of its screens, endpoints and tables." width="100%"></p>
 
