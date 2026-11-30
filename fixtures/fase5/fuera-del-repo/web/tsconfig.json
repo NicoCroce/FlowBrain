@@ -1,0 +1,7 @@
+{
+  "compilerOptions": {
+    "baseUrl": ".",
+    // comentarios como los que acepta tsc
+    "paths": { "@api/*": ["../api/src/*"], "@/*": ["src/*"] }
+  }
+}

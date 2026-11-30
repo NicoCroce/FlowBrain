@@ -118,10 +118,19 @@ describe("pantalla Fidelidad", () => {
     const v = montar(datos);
     const cadenas = [...v.lista().matchAll(/<div class="fd-cadena"[^>]*>(.*?)<\/div>/g)].map((m) => [...m[1]!.matchAll(/class="fd-es (\w+)"[^>]*>([^<]+)</g)].map((e) => `${e[2]}:${e[1]}`));
     // api.ts: una de dos llamadas HTTP quedó sin unir.
-    expect(cadenas[0]).toEqual(["Screen:na", "HTTP 1/2:no", "Endpoint:na", "Calls:na", "Data:na", "External:na"]);
-    expect(cadenas[2]).toEqual(["Screen:ok", "HTTP:na", "Endpoint:na", "Calls:na", "Data:na", "External:na"]);
+    expect(cadenas[0]).toEqual(["Read:na", "Screen:na", "HTTP 1/2:no", "Endpoint:na", "Calls:na", "Data:na", "External:na"]);
+    expect(cadenas[2]).toEqual(["Read:na", "Screen:ok", "HTTP:na", "Endpoint:na", "Calls:na", "Data:na", "External:na"]);
     // suelto.ts: no hay nada que medir, y que no tenga funcionalidad no entra en la cadena.
-    expect(cadenas[3]).toEqual(["Screen:na", "HTTP:na", "Endpoint:na", "Calls:na", "Data:na", "External:na"]);
+    expect(cadenas[3]).toEqual(["Read:na", "Screen:na", "HTTP:na", "Endpoint:na", "Calls:na", "Data:na", "External:na"]);
+  });
+
+  it("un archivo que solo falla en la lectura muestra dónde se corta, y el código del texto del motor va como código", () => {
+    const v = montar({ ...datos, fidelidad: { ...datos.fidelidad, archivos: [fila(0, "front/repo-web:src/roto.ts", 0, [], { lectura: [0, 1] }, [["lectura", 0, "1 import that does not resolve: check `paths`", "Open the `tsconfig`.", [5]]])], inciertos: [] } });
+    const cadena = [...v.lista().matchAll(/class="fd-es (\w+)"[^>]*>([^<]+)</g)].map((e) => `${e[2]}:${e[1]}`);
+    expect(cadena).toEqual(["Read:no", "Screen:na", "HTTP:na", "Endpoint:na", "Calls:na", "Data:na", "External:na"]);
+    expect(v.lista()).toContain("check <code>paths</code>");
+    expect(v.lista()).toContain("Open the <code>tsconfig</code>.");
+    expect(v.lista()).not.toContain("\x60");
   });
 
   it("agrupa por quién resuelve lo que falta; un archivo con las dos cosas está en los dos grupos", () => {

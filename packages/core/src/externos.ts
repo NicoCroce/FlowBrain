@@ -72,7 +72,10 @@ export function externosDeExtracciones(contenidos: string[]): ExternoExtraido[] 
  * - 9: fase 4 (dec. 291-300): cada JSON del índice lleva `version`; `graph.json` pasa a formato 2 con la huella de
  *   sus entradas; las URLs se guardan sin credenciales ni query string; rutas de FastAPI, gin, Django, net/http y tRPC
  *   compuestas por el parser; y lo que destapó el banco de verdad conocida.
+ * - 10: fase 5 (dec. 313-314): un import que sale del repo (alias del tsconfig hacia otra carpeta, `../` que pasa la
+ *   raíz) ya no es un hueco de lectura; en Sequelize, el `order` y los `attributes` solo nombran columnas propias
+ *   ciertas y `include` lee la tabla del modelo incluido; en TypeORM, una clave con un objeto es una relación.
  */
-export const VERSION_INDICE = 9;
+export const VERSION_INDICE = 10;
 /** La versión de un `_build/files/<repo>.json` ya leído. */
 export const versionDeIndice = (j: { version?: unknown } | null | undefined) => (typeof j?.version === "number" ? j.version : 1);

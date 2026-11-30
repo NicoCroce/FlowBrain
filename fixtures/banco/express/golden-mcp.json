@@ -52,6 +52,12 @@
     "error": false,
     "respuesta": {
       "avisos": [],
+      "columnas": [
+        "id integer pk",
+        "user_id integer null",
+        "total decimal null",
+        "created_at date null"
+      ],
       "dependeDe": [],
       "funcionalidades": [],
       "indice": {
@@ -91,6 +97,11 @@
       "tipo": "tabla",
       "tocadaPor": [
         {
+          "ev": "repo-api:src/reports/order-report.ts#L8",
+          "quien": "OrderReport.latest @ repo-api:src/reports/order-report.ts#L7",
+          "verbo": "lee_de"
+        },
+        {
           "ev": "repo-api:src/repositories/order-repository.ts#L5",
           "quien": "OrderRepository.listByUser @ repo-api:src/repositories/order-repository.ts#L4",
           "verbo": "lee_de"
@@ -107,6 +118,10 @@
     "error": false,
     "respuesta": {
       "avisos": [],
+      "columnas": [
+        "id integer pk",
+        "name string null"
+      ],
       "dependeDe": [],
       "funcionalidades": [],
       "indice": {
@@ -151,6 +166,11 @@
       ],
       "tipo": "tabla",
       "tocadaPor": [
+        {
+          "ev": "repo-api:src/reports/order-report.ts#L8",
+          "quien": "OrderReport.latest @ repo-api:src/reports/order-report.ts#L7",
+          "verbo": "lee_de"
+        },
         {
           "ev": "repo-api:src/repositories/user-repository.ts#L13",
           "quien": "UserRepository.findById @ repo-api:src/repositories/user-repository.ts#L12",

@@ -158,7 +158,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     if (DG && DG.host) return DG.host;
     var padre = canvas.parentElement, host = document.createElement("div");
     host.id = "tz-dg"; host.hidden = true;
-    host.innerHTML = '<svg class="tz-svg" role="img"></svg><div class="tz-dg-barra"><button type="button" class="ov" data-dg="menos" aria-label="−">−</button><button type="button" class="ov" data-dg="mas" aria-label="+">+</button><button type="button" class="ov" data-dg="ajustar"></button><button type="button" class="ov" data-dg="transv" hidden></button></div><div class="tz-dg-niveles"></div><div class="tz-dg-guia"></div>';
+    host.innerHTML = '<svg class="tz-svg" role="group"></svg><div class="tz-dg-barra"><button type="button" class="ov" data-dg="menos">−</button><button type="button" class="ov" data-dg="mas">+</button><button type="button" class="ov" data-dg="ajustar"></button><button type="button" class="ov" data-dg="transv" hidden></button></div><div class="tz-dg-niveles"></div><div class="tz-dg-guia"></div>';
     padre.appendChild(host);
     DG = { host: host, svg: host.querySelector("svg"), k: 1, x: 0, y: 0, mapa: null };
     var svg = DG.svg, arr = null;
@@ -178,6 +178,23 @@ export const TRAZA_VISTAS_JS = String.raw`
       if (!a || a.movio || !a.id) return;
       if (TZ && (TZ.idx[a.id] || fichaPieza(a.id))) elegirEnTraza(a.id);
     });
+    // Teclado: cada caja es un botón (Tab llega, Enter o Espacio la eligen), como un clic.
+    svg.addEventListener("keydown", function (ev) {
+      if (ev.key !== "Enter" && ev.key !== " ") return;
+      var id = bajo(ev.target);
+      if (!id) return;
+      ev.preventDefault();
+      if (TZ && (TZ.idx[id] || fichaPieza(id))) elegirEnTraza(id);
+    });
+    // Con Tab, la caja enfocada se ilumina y, si está fuera de la vista, el diagrama se corre hasta ella.
+    svg.addEventListener("focusin", function (ev) {
+      var id = bajo(ev.target);
+      marcarDiagrama(id);
+      var c = id && DG.cajasN && DG.cajasN[id], r = c && c.getBoundingClientRect ? c.getBoundingClientRect() : null, s = svg.getBoundingClientRect();
+      if (r && (r.left < s.left || r.right > s.right || r.top < s.top || r.bottom > s.bottom)) centrarEn(id, false);
+    });
+    // Al cambiar de idioma se rehacen los rótulos del diagrama abierto (tipos, capas, profundidad), sin moverlo.
+    if (window.brainI18n && window.brainI18n.alCambiar) window.brainI18n.alCambiar(function () { if (DG && DG.host && !DG.host.hidden && TZ) armarDiagrama(); });
     svg.addEventListener("wheel", function (ev) {
       ev.preventDefault();
       var r = svg.getBoundingClientRect();
@@ -398,7 +415,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     var pieza = function (g, clave, titulo) { var e = el("g", { "class": "tz-dg-pz", "data-pz": clave }, g); el("title", {}, e).textContent = titulo; DG.pzs.push({ clave: clave, el: e }); return e; };
     Object.keys(M.pos).forEach(function (id) {
       var p = M.pos[id], x = p.n, cc = MULTI ? colorC(x.c) : colorC(0), origen = x.lado === "origen";
-      var g = el("g", { "class": "tz-dg-n" + (origen ? " origen" : ""), "data-id": id, transform: "translate(" + p.x + "," + p.y + ")" }, capaN);
+      var g = el("g", { "class": "tz-dg-n" + (origen ? " origen" : ""), "data-id": id, transform: "translate(" + p.x + "," + p.y + ")", tabindex: "0", role: "button", "aria-label": tipoTxt(x) + ": " + x.nombre }, capaN);
       var ch = mc.chips[id];
       var tt = el("title", {}, g); tt.textContent = x.nombre + (x.ev ? "\n" + x.ev : "") + (x._cc ? "\n" + L("Layer: ", "Capa: ") + capaTxt(x._cc.capa) : "") + (origen ? "" : "\n" + profTxt(x)) + (ch ? "\n" + L("Also calls (cross-cutting, hidden): ", "También llama (transversales, ocultas): ") + ch.join(", ") : "");
       if (origen) el("rect", { x: -2, y: -2, width: p.w + 4, height: p.h + 4, rx: 11, fill: "none", stroke: cc, "stroke-width": 4, opacity: 0.8, filter: "url(#tz-neon)" }, g);
@@ -454,6 +471,9 @@ export const TRAZA_VISTAS_JS = String.raw`
       (Object.keys(mc.insignias).length ? '<span><b class="tz-l-ins">⚠</b>' + L("only if something fails (no arrow): hover it to see who else uses it", "solo si algo falla (sin flecha): pasá el mouse para ver quién más la usa") + "</span>" : "") +
       (Object.keys(M.pos).some(function (id) { return M.pos[id].n._tira; }) ? '<span><i class="tz-l-tira"></i>' + L("endpoint wrapping, in order (middleware, guards, validation…), no arrows", "envoltura del endpoint, en orden (middleware, guardas, validación…), sin flechas") + "</span>" : "") + "<span>" + L("Drag to move · scroll to zoom · click a piece for its card", "Arrastrá para mover · rueda para acercar · clic en una pieza para su ficha") + "</span>";
     DG.host.querySelector('[data-dg="ajustar"]').textContent = L("Fit", "Ajustar");
+    DG.host.querySelector('[data-dg="menos"]').setAttribute("aria-label", L("Zoom out", "Alejar"));
+    DG.host.querySelector('[data-dg="mas"]').setAttribute("aria-label", L("Zoom in", "Acercar"));
+    DG.svg.setAttribute("aria-label", L("Traceability diagram: Tab goes through the pieces, Enter opens the card", "Diagrama de trazabilidad: Tab recorre las piezas, Enter abre la ficha"));
     var bt = DG.host.querySelector('[data-dg="transv"]');
     bt.hidden = !DG.verTodo && !r.nTransv;
     // Sin piezas para ocultar, el botón no aparece (el CSS de .ov le gana al atributo hidden).
@@ -627,10 +647,10 @@ export const TRAZA_VISTAS_JS = String.raw`
   var plegado = function (titulo, html) { return '<details class="tz-pl"><summary>' + esc(titulo) + "</summary>" + html + "</details>"; };
   var falta = function (txt) { return '<span class="tz-falta">' + esc(txt) + "</span>"; };
   var codigo = function (t) { return "<code>" + esc(t) + "</code>"; };
-  var chipN = function (id, txt) { return '<button type="button" class="chip tz-ir" data-tz-ir="' + esc(id) + '">' + esc(txt) + "</button>"; };
+  var chipN = function (id, txt) { return '<button type="button" class="chip tz-ir" data-tz-ir="' + esc(id) + '" title="' + esc(txt) + '">' + esc(txt) + "</button>"; };
   /** Un chip que se puede elegir: en la traza, si la pieza está en la cadena; en el mapa, si tiene su punto. */
   var chipPieza = function (id, txt, titulo) {
-    var t = titulo ? ' title="' + esc(titulo) + '"' : "";
+    var t = ' title="' + esc(titulo || txt) + '"';
     if (TZ) return TZ.idx[id] ? chipN(id, txt) : '<span class="chip"' + t + ">" + esc(txt) + "</span>";
     return by[id] ? '<button type="button" class="chip tz-ir" data-pick="' + esc(id) + '"' + t + ">" + esc(txt) + "</button>" : '<span class="chip"' + t + ">" + esc(txt) + "</span>";
   };
@@ -646,14 +666,14 @@ export const TRAZA_VISTAS_JS = String.raw`
   var nombreDeId = function (id) { var x = tz().idx[id]; if (x) return nombreCorto(x); var n = porId[id]; if (n) return n.n; var w = envolturas()[id]; return w ? w.nombre : RED.nombre[id] || (RED.fallaDe && RED.fallaDe[id] ? RED.fallaDe[id].nombre : id); };
   /** Lista corta de ids como chips (los que están en la cadena se pueden elegir). */
   function listaIds(ids, tope) {
-    tope = tope || 12;
-    // Dos piezas con el mismo nombre (una funcionalidad en dos cerebros) llevan el cerebro al lado.
-    var nombres = ids.slice(0, tope).map(nombreDeId);
-    var xs = ids.slice(0, tope).map(function (id, i) {
+    // Todas (sin tope, como el resto de la ficha). Dos piezas con el mismo nombre (una funcionalidad en dos cerebros)
+    // llevan el cerebro al lado.
+    var nombres = ids.map(nombreDeId);
+    var xs = ids.map(function (id, i) {
       var c = tz().idx[id] ? tz().idx[id].c : porId[id] ? porId[id].c : null, t = nombres[i] + (MULTI && c !== null && c !== undefined && nombres.indexOf(nombres[i]) !== nombres.lastIndexOf(nombres[i]) ? " · " + nombreCerebro(c) : "");
       return chipPieza(id, t);
     }).join("");
-    return xs + (ids.length > tope ? ' <span class="tz-mas">' + L("and " + num(ids.length - tope) + " more", "y " + (ids.length - tope) + " más") + "</span>" : "");
+    return xs;
   }
   /** Funcionalidades a las que pertenece: las del archivo (Fidelidad) o las que la implementan o usan (dependencias). */
   function featsDe(x, arch) {
@@ -669,10 +689,9 @@ export const TRAZA_VISTAS_JS = String.raw`
     if (x.tipo === "metodo" && x.lado === "fuera") return L("Verified: read from the code by the parser (the error path or the wrapping of the pieces that use it).", "Verificado: lo leyó el parser del código (el camino de error o la envoltura de las piezas que lo usan).");
     if (x.tipo === "metodo") return L("Verified: read from the code by the parser (walk of its endpoint or screen).", "Verificado: lo leyó el parser del código (recorrido de su endpoint o pantalla).");
     if (!n) return L("Verified: found by the parser in a walk (the table has no page in the brain).", "Verificado: lo encontró el parser en un recorrido (la tabla no tiene página en el brain).");
-    var inf = tz().r.aristas.filter(function (a) { return a.hasta === x.id || a.desde === x.id; }).length;
-    var base = n.o === "curado" ? L("Verified: curated page in the brain", "Verificado: página curada en el brain") : n.o === "parser" ? L("Verified: read from the code by the parser", "Verificado: lo leyó el parser del código") : n.o === "extractor" ? L("Declared by a project extractor (the cited line was checked, the parser did not read it)", "Lo declaró un extractor del proyecto (se comprobó la línea citada; el parser no lo leyó)") : L("Inferred (", "Inferido (") + esc(n.o || "?") + ")";
+    var base = n.o === "curado" ? L("Verified: curated page in the brain", "Verificado: página curada en el brain") : n.o === "parser" ? L("Verified: read from the code by the parser", "Verificado: lo leyó el parser del código") : n.o === "perfil" ? L("Joined by a rule of the project profile (profiles/<repo>.yaml): the parser read the code, the rule said what it is", "Lo unió una regla del perfil del proyecto (profiles/<repo>.yaml): el parser leyó el código y la regla dijo qué es") : n.o === "extractor" ? L("Declared by a project extractor (the cited line was checked, the parser did not read it)", "Lo declaró un extractor del proyecto (se comprobó la línea citada; el parser no lo leyó)") : n.o === "texto" ? L("Read with text patterns (no syntax tree for this language)", "Leído con patrones de texto (sin árbol sintáctico para este lenguaje)") : L("Inferred (", "Inferido (") + esc(n.o || "?") + ")";
     var infer = (D.edges || []).filter(function (e) { return (e.s === x.id || e.h === x.id) && e.o === "inferido"; }).length;
-    return base + (infer ? L(" · " + infer + " of its relations are inferred", " · " + infer + " de sus relaciones son inferidas") : "") + (inf ? "" : "") + ".";
+    return base + (infer ? L(" · " + num(infer) + " of its relations are inferred", " · " + num(infer) + " de sus relaciones son inferidas") : "") + ".";
   }
   function fidelidadHtml(arch, x) {
     if (x.tipo === "feat") {
@@ -684,9 +703,11 @@ export const TRAZA_VISTAS_JS = String.raw`
     if (SIN_ARCHIVO[x.tipo]) return falta(L("Fidelity is measured per file, and this piece has no file of its own.", "La fidelidad se mide por archivo, y esta pieza no tiene uno propio."));
     var f = arch && IX.fid[arch];
     if (!f) return falta(arch ? L("This file has no fidelity measurement.", "Este archivo no tiene medición de fidelidad.") : L("Its file isn't known, so there is no fidelity measurement.", "No se sabe su archivo: no hay medición de fidelidad."));
-    var tono = f.p >= 90 ? "var(--ok, #5EDBB0)" : f.p >= 60 ? "var(--atencion, #F5B94A)" : "#F2906B";
-    return '<span class="chip" style="color:' + tono + ";border-color:" + tono + '">' + f.p + "/100</span>" +
-      (f.t.length ? plegado(L(f.t.length + pl(f.t.length, " gap", " gaps"), f.t.length + (f.t.length === 1 ? " falta" : " faltas")), '<ul class="tz-ul">' + f.t.map(function (t) { return "<li>" + esc(t[2]) + (t[4] && t[4].length ? " <small>L" + t[4].slice(0, 6).join(", L") + "</small>" : "") + "</li>"; }).join("") + "</ul>") : ' <span class="tz-ok">' + L("nothing missing", "no le falta nada") + "</span>");
+    // Los mismos tramos y colores que la vista Fidelidad: un 85 es verde en las dos.
+    var tono = function (p) { return p < 40 ? "var(--mal)" : p < 80 ? "var(--atencion)" : "var(--bien)"; };
+    return '<span class="chip" style="color:' + tono(f.p) + ";border-color:" + tono(f.p) + '" title="' + esc(L("Coverage: how much of the file was read and linked", "Cobertura: cuánto del archivo se leyó y quedó unido")) + '">' + f.p + "/100</span>" +
+      (f.cf != null ? ' <span class="chip" style="color:' + tono(f.cf) + ";border-color:" + tono(f.cf) + '" title="' + esc(L("Confidence: how sure what is linked is, by origin", "Confianza: qué tan seguro es lo unido, por origen") + (f.o ? " — " + Object.keys(f.o).map(function (k) { return f.o[k] + " " + k; }).join(", ") : "")) + '">' + L("confidence ", "confianza ") + f.cf + "</span>" : "") +
+      (f.t.length ? plegado(L(f.t.length + pl(f.t.length, " gap", " gaps"), f.t.length + (f.t.length === 1 ? " falta" : " faltas")), '<ul class="tz-ul">' + f.t.map(function (t) { return "<li>" + esc(t[2]) + (t[4] && t[4].length ? " <small>L" + t[4].join(", L") + "</small>" : "") + "</li>"; }).join("") + "</ul>") : ' <span class="tz-ok">' + L("nothing missing", "no le falta nada") + "</span>");
   }
   /** Lo que cambiaría: funcionalidades alcanzadas por impacto() sobre las dependencias del grafo. */
   function afectadasHtml(x) {
@@ -711,7 +732,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     if (!ids.length) return falta(L("The graph has no dependencies recorded for this piece.", "El grafo no registra dependencias de esta pieza."));
     var fs = [];
     ids.forEach(function (id) { if (porId[id] && porId[id].t === "feat" && id !== x.id) fs.push(id); impacto(deps, id).forEach(function (nv) { nv.forEach(function (y) { if (porId[y.id] && porId[y.id].t === "feat" && fs.indexOf(y.id) < 0) fs.push(y.id); }); }); });
-    var via = por.length ? "<br><small>" + L("through ", "por ") + por.slice(0, 3).map(function (id) { return esc(nombreDeId(id)); }).join(", ") + (por.length > 3 ? "…" : "") + "</small>" : "";
+    var via = por.length ? "<br><small>" + L("through ", "por ") + por.map(function (id) { return esc(nombreDeId(id)); }).join(", ") + "</small>" : "";
     return (fs.length ? "<b>" + fs.length + "</b> " + L(pl(fs.length, "feature", "features"), fs.length === 1 ? "funcionalidad" : "funcionalidades") + " · " + (fs.length > 6 ? plegado(L("see them", "verlas"), listaIds(fs, 60)) : listaIds(fs, 6)) + ' <a href="#/impacto/' + encodeURIComponent(ids[0]) + '">' + L("See impact", "Ver impacto") + "</a>"
       : L("No feature depends on it.", "Ninguna funcionalidad depende de ella.")) + via;
   }
@@ -725,9 +746,9 @@ export const TRAZA_VISTAS_JS = String.raw`
     out += fx(L("Route", "Ruta"), codigo(p.ruta || "?"));
     out += fx(L("Component", "Componente"), (p.componentes || []).length ? p.componentes.map(function (c) { return codigo(c.slice(c.lastIndexOf("#") + 1)); }).join(" ") : falta(L("not detected", "no se detectó")));
     out += fx(L("Wrapped by", "Envolturas"), (p.envuelta || []).length ? p.envuelta.map(function (e) { var nm = e.componente.slice(e.componente.lastIndexOf("#") + 1); return codigo(nm) + (e.sale && e.sale.length ? " <small>" + e.sale.map(function (s) { return (s.tipo === "redirige" ? L("redirects to ", "redirige a ") : "→ ") + esc(s.ruta); }).join(", ") + "</small>" : ""); }).join("<br>") : L("none (layouts or guards)", "ninguna (layouts ni guardas)"));
-    out += fx(L("Navigates to", "Navega a"), (p.sale || []).length ? p.sale.map(function (s) { return '<span class="chip">' + esc(s.ruta) + "</span>"; }).slice(0, 14).join("") : L("nothing detected", "nada detectado"));
+    out += fx(L("Navigates to", "Navega a"), (p.sale || []).length ? p.sale.map(function (s) { return '<span class="chip">' + esc(s.ruta) + "</span>"; }).join("") : L("nothing detected", "nada detectado"));
     var lleg = IX.llegan[x.id] || [];
-    out += fx(L("Reached from", "Llega desde"), lleg.length ? lleg.slice(0, 14).map(function (s) { return '<span class="chip">' + esc(s.ruta || s.desde) + "</span>"; }).join("") : L("no other screen links to it", "ninguna otra pantalla enlaza a ella"));
+    out += fx(L("Reached from", "Llega desde"), lleg.length ? lleg.map(function (s) { return '<span class="chip">' + esc(s.ruta || s.desde) + "</span>"; }).join("") : L("no other screen links to it", "ninguna otra pantalla enlaza a ella"));
     var cz = D.cruzado && D.cruzado.pantallas && D.cruzado.pantallas[x.id], eps = cz && cz.endpoints ? cz.endpoints.slice() : [];
     entraSale(x.id, null, "sale").forEach(function (id) { if (RED.tipo[id] === "endpoint" && eps.indexOf(id) < 0) eps.push(id); });
     tz().r.nodos.forEach(function (y) { if (y.tipo === "endpoint" && y.lado === "abajo" && eps.indexOf(y.id) < 0 && y.dist <= 4) eps.push(y.id); });
@@ -767,7 +788,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     if (fd) {
       var n = fd.desde.length;
       out += fx(L("Used on failure", "La usan si falla"), plegado(L("Used on failure by " + n + pl(n, " piece", " pieces"), "La usan si falla " + n + (n === 1 ? " pieza" : " piezas")),
-        '<ul class="tz-ul">' + fd.desde.slice(0, 40).map(function (u) { return "<li>" + chipPz(u.id, u.nombre) + verEv(u.ev) + "</li>"; }).join("") + "</ul>" + (n > 40 ? '<span class="tz-mas">' + L("and " + (n - 40) + " more", "y " + (n - 40) + " más") + "</span>" : "")), true);
+        '<ul class="tz-ul">' + fd.desde.map(function (u) { return "<li>" + chipPz(u.id, u.nombre) + verEv(u.ev) + "</li>"; }).join("") + "</ul>"), true);
     }
     wp.forEach(function (w) {
       var k = w.endpoints.length;
@@ -805,19 +826,23 @@ export const TRAZA_VISTAS_JS = String.raw`
     out += fx(L("Layer and depth", "Capa y profundidad"), esc(capaTxt(cm)) + " <small>(" + esc(capaQue(cm)) + ")</small><br>" + esc(profTxt(x)));
     if (x.capa === 2) {
       var ss = simbolosDe(arch);
-      out += fx(L("Exposes", "Expone"), ss ? ss.filter(function (y) { return y.t !== "constante" && y.t !== "tipo" && y.t !== "interfaz"; }).slice(0, 14).map(function (y) { return codigo(y.n) + " <small>" + esc(y.t) + "</small>"; }).join(" · ") || L("nothing besides types and constants", "nada aparte de tipos y constantes") : falta(L("Its file isn't in the code index.", "Su archivo no está en el índice de código.")));
+      out += fx(L("Exposes", "Expone"), ss ? ss.filter(function (y) { return y.t !== "constante" && y.t !== "tipo" && y.t !== "interfaz"; }).map(function (y) { return codigo(y.n) + " <small>" + esc(y.t) + "</small>"; }).join(" · ") || L("nothing besides types and constants", "nada aparte de tipos y constantes") : falta(L("Its file isn't in the code index.", "Su archivo no está en el índice de código.")));
       var usan = s ? quienUsa([s]) : [];
       out += fx(L("Who uses it", "Quién lo usa"), s ? (usan.length ? listaArchivos(usan) : L("no other file calls it", "ningún otro archivo lo llama")) : falta(L("The symbol isn't in the code index.", "El símbolo no está en el índice de código.")));
     } else {
-      out += fx(L("Walk", "Recorrido"), ps ? '<ol class="tz-ol">' + [ps.p].concat(ps.debajo).slice(0, 18).map(function (p) { return '<li style="margin-left:' + Math.min(5, p.nivel - ps.p.nivel) * 12 + 'px">' + codigo(p.simbolo) + (p.capa ? " <small>" + esc(capaTxt(p.capa === "otros" ? "sin_capa" : p.capa)) + "</small>" : "") + "</li>"; }).join("") + "</ol>" + (ps.debajo.length > 17 ? '<span class="tz-mas">' + L("and " + (ps.debajo.length - 17) + " more steps", "y " + (ps.debajo.length - 17) + " pasos más") + "</span>" : "") : falta(L("Its walk isn't in the page.", "Su recorrido no está en la página.")));
+      out += fx(L("Walk", "Recorrido"), ps ? '<ol class="tz-ol">' + [ps.p].concat(ps.debajo).map(function (p) { return '<li style="margin-left:' + Math.min(5, p.nivel - ps.p.nivel) * 12 + 'px">' + codigo(p.simbolo) + (p.capa ? " <small>" + esc(capaTxt(p.capa === "otros" ? "sin_capa" : p.capa)) + "</small>" : "") + "</li>"; }).join("") + "</ol>" : falta(L("Its walk isn't in the page.", "Su recorrido no está en la página.")));
       var ef = efectosDeMetodo(x.id), th = tablasMetodoHtml(x.id);
       out += fx(L("External effects", "Efectos externos"), ef.length ? efectosHtml(ef) : L("none detected: it calls no SDK, library or third-party API that the index recognizes", "ninguno detectado: no llama a un SDK, una librería ni una API de terceros que el índice reconozca"));
       out += fx(L("If it fails", "Si falla"), siFallaHtml(x.id));
       out += fx(L("Tables read and written", "Tablas que lee y escribe"), th || (ef.length ? L("touches no table (in its walk); what it does goes to the external systems above", "no toca tablas (en su recorrido); lo que hace va a los sistemas externos de arriba") : L("touches no table and calls no external system (in its walk). If it should, the access may be hand-built SQL or an unclassified SDK: the file's fidelity says so.", "no toca tablas ni llama a sistemas externos (en su recorrido). Si debería, el acceso puede ser SQL armado a mano o un SDK sin clasificar: lo dice la fidelidad de su archivo.")), !!th);
     }
     out += fueraDelFlujoHtml(x);
-    var hs = tz().r.huecos.filter(function (h) { return h.en === x.id && h.texto.indexOf("sin_resolver:") === 0; });
-    out += fx(L("Unresolved calls", "Llamadas sin resolver"), hs.length ? '<ul class="tz-ul">' + hs.map(function (h) { return "<li>" + codigo(h.texto.slice(13)) + " <small>" + L("no endpoint serves that path, in this brain or the connected ones", "ningún endpoint atiende esa ruta, en este cerebro ni en los conectados") + (h.ev ? " · " + esc(h.ev) : "") + "</small></li>"; }).join("") + "</ul>" : L("none", "ninguna"));
+    // Dos clases de hueco: una llamada HTTP sin endpoint y una llamada interna que el parser no resolvió.
+    var hs = tz().r.huecos.filter(function (h) { return h.en === x.id && (h.texto.indexOf("sin_resolver:") === 0 || h.texto.indexOf("sin_resolver_codigo:") === 0); });
+    out += fx(L("Unresolved calls", "Llamadas sin resolver"), hs.length ? '<ul class="tz-ul">' + hs.map(function (h) {
+      var cod = h.texto.indexOf("sin_resolver_codigo:") === 0;
+      return "<li>" + codigo(h.texto.slice(cod ? 20 : 13)) + " <small>" + (cod ? L("the parser could not tell which method it calls: the flow may continue there", "el parser no supo a qué método llama: el recorrido puede seguir por ahí") : L("no endpoint serves that path, in this brain or the connected ones", "ningún endpoint atiende esa ruta, en este cerebro ni en los conectados")) + (h.ev ? " · " + esc(h.ev) : "") + "</small></li>";
+    }).join("") + "</ul>" : L("none", "ninguna"));
     return out;
   }
   function seccionArchivo(x, arch) {
@@ -833,7 +858,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     return out;
   }
   function difsHtml(difs) {
-    return '<ul class="tz-ul">' + difs.slice(0, 8).map(function (f) {
+    return '<ul class="tz-ul">' + difs.map(function (f) {
       var lados = ["cuerpo", "query", "respuesta"].filter(function (k) { return f[k]; }).map(function (k) {
         var v = f[k], txt = (k === "cuerpo" ? L("body", "cuerpo") : k === "query" ? "query" : L("response", "respuesta")) + ": " + esc(v.front || "?") + " ↔ " + esc(v.back || "?");
         var probs = [];
@@ -841,7 +866,7 @@ export const TRAZA_VISTAS_JS = String.raw`
         return "<div><small>" + txt + "</small>" + (probs.length ? "<br><small>" + probs.join(" · ") + "</small>" : "") + "</div>";
       }).join("");
       return "<li>" + codigo(f.l) + lados + "</li>";
-    }).join("") + "</ul>" + (difs.length > 8 ? '<span class="tz-mas">' + L("and " + (difs.length - 8) + " more", "y " + (difs.length - 8) + " más") + "</span>" : "");
+    }).join("") + "</ul>";
   }
   function seccionEndpoint(x) {
     var n = porId[x.id], a = (n && n.at) || {}, out = "";
@@ -855,7 +880,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     (D.deriva || []).forEach(function (d) { if (d) (d.difieren || []).forEach(function (f) { if (f.e === loc) difs.push(f); }); });
     out += fx(L("Fields that don't match", "Campos que no coinciden"), difs.length ? difsHtml(difs) : L("none recorded", "ninguno registrado"));
     var svc = porId[x.id.slice(0, x.id.indexOf(":"))], inf = svc && svc.at && svc.at.infra;
-    out += fx(L("Infrastructure", "Infraestructura"), inf && inf.length ? '<ul class="tz-ul">' + inf.filter(function (i) { return i.clase !== "variables"; }).slice(0, 6).map(function (i) { return "<li><b>" + esc(i.clase) + "</b> " + esc(i.nombre) + (i.detalle && i.detalle.length ? " <small>" + esc(i.detalle.slice(0, 4).join(" · ")) + "</small>" : "") + "</li>"; }).join("") + "</ul>" : falta(L("The graph has no infrastructure for its service.", "El grafo no tiene infraestructura de su servicio.")));
+    out += fx(L("Infrastructure", "Infraestructura"), inf && inf.length ? '<ul class="tz-ul">' + inf.filter(function (i) { return i.clase !== "variables"; }).map(function (i) { return "<li><b>" + esc(i.clase) + "</b> " + esc(i.nombre) + (i.detalle && i.detalle.length ? " <small>" + esc(i.detalle.join(" · ")) + "</small>" : "") + "</li>"; }).join("") + "</ul>" : falta(L("The graph has no infrastructure for its service.", "El grafo no tiene infraestructura de su servicio.")));
     var hs = tz().r.huecos.filter(function (h) { return h.en === x.id; });
     if (hs.length) out += fx(L("Gaps", "Huecos"), hs.map(function (h) { return '<span class="tz-hueco">' + esc(huecoTxt(h.texto)) + "</span>"; }).join("<br>"));
     return out;
@@ -953,8 +978,7 @@ export const TRAZA_VISTAS_JS = String.raw`
       return "<tr" + (f.u ? ' class="tz-toca"' : "") + "><td>" + esc(c.nombre) + (f.fuera ? ' <small class="tz-falta">' + L("not in the schema", "no está en el esquema") + "</small>" : "") + "</td>" + (t ? '<td class="tz-cad">' + (f.u ? marcaUso(f.u) + quienDe(c.nombre) : "") + "</td>" : "") +
         "<td>" + esc(f.fuera ? "?" : c.tipo || "?") + "</td><td>" + (c.nulo ? "✓" : "") + "</td><td>" + (c.pk ? "✓" : "") + "</td></tr>";
     };
-    return '<table class="tz-tabla"><tr><th>' + L("name", "nombre") + "</th>" + (t ? "<th>" + (titulo || L("chain", "cadena")) + "</th>" : "") + "<th>" + L("type", "tipo") + "</th><th>" + L("null", "nulo") + "</th><th>pk</th></tr>" + filas.slice(0, 40).map(fila).join("") + "</table>" +
-      (filas.length > 40 ? '<span class="tz-mas">' + L("and " + (filas.length - 40) + " more", "y " + (filas.length - 40) + " más") + "</span>" : "");
+    return '<table class="tz-tabla"><tr><th>' + L("name", "nombre") + "</th>" + (t ? "<th>" + (titulo || L("chain", "cadena")) + "</th>" : "") + "<th>" + L("type", "tipo") + "</th><th>" + L("null", "nulo") + "</th><th>pk</th></tr>" + filas.map(fila).join("") + "</table>";
   }
   var CAMINO_COLS = function () { return L("To complete them, teach the index how this code names the columns: an extractor of accesos with columnas (flowbrain coverage --guide), or run /flowbrain-study.", "Para completarlas, enseñale al índice cómo nombra este código las columnas: un extractor de accesos con columnas (flowbrain coverage --guide), o corré /flowbrain-study."); };
   /**
@@ -993,9 +1017,7 @@ export const TRAZA_VISTAS_JS = String.raw`
       (a.col || []).forEach(function (c) { if (por[a.a].indexOf(c) < 0) por[a.a].push(c); });
     });
     if (!ids.length) return L("nobody in the graph", "nadie en el grafo");
-    var tope = 10;
-    return '<div class="tz-quien">' + ids.slice(0, tope).map(function (y) { var cs = por[y].sort(); return "<div>" + listaIds([y], 1) + (cs.length ? " <small>" + esc(cs.slice(0, 12).join(", ")) + (cs.length > 12 ? "…" : "") + "</small>" : "") + "</div>"; }).join("") + "</div>" +
-      (ids.length > tope ? '<span class="tz-mas">' + L("and " + (ids.length - tope) + " more", "y " + (ids.length - tope) + " más") + "</span>" : "");
+    return '<div class="tz-quien">' + ids.map(function (y) { var cs = por[y].sort(); return "<div>" + listaIds([y], 1) + (cs.length ? " <small>" + esc(cs.join(", ")) + "</small>" : "") + "</div>"; }).join("") + "</div>";
   }
   function seccionTabla(x) {
     var n = porId[x.id], a = (n && n.at) || {}, out = "";
@@ -1027,7 +1049,7 @@ export const TRAZA_VISTAS_JS = String.raw`
           : falta(filtro ? L("This method touches the table, but no access says which columns.", "Este método toca la tabla, pero ningún acceso dice qué columnas.") : L("This chain reaches the table, but no access says which columns it touches.", "Esta cadena llega a la tabla, pero ningún acceso dice qué columnas toca."));
         if (t.sinCols.length) {
           var quien = t.sinCols.map(function (e) { return (e.verbo === "escribe_en" ? L("writes: ", "escribe: ") : L("reads: ", "lee: ")) + nombreDeId(e.desde); }).filter(function (v, i, xs) { return xs.indexOf(v) === i; });
-          res += '<div class="tz-hueco-cols"><small>' + L("Columns not detected in ", "Sin columnas detectadas en ") + quien.slice(0, 6).map(function (q) { return codigo(q); }).join(" ") + (quien.length > 6 ? "…" : "") + "<br>" + CAMINO_COLS() + "</small></div>";
+          res += '<div class="tz-hueco-cols"><small>' + L("Columns not detected in ", "Sin columnas detectadas en ") + quien.map(function (q) { return codigo(q); }).join(" ") + "<br>" + CAMINO_COLS() + "</small></div>";
         }
       }
       out += fx(L("In this chain", "En esta cadena"), filtros + res, true);
@@ -1089,7 +1111,7 @@ export const TRAZA_VISTAS_JS = String.raw`
     var quien = entraSale(x.id, { llama_a: 1 }, "entra");
     out += fx(L("Who uses it", "Quién lo usa"), quien.length ? listaIds(quien, 12) : L("nobody in this chain", "nadie en esta cadena"));
     var usos = f.usos || [];
-    out += fx(L("Calls in the code", "Llamadas en el código"), usos.length ? '<ul class="tz-ul">' + usos.slice(0, 10).map(function (u) { return "<li>" + codigo(u.llamada) + " <small>" + esc(String(u.evidencia).replace(/^[^:]+:/, "")) + '</small> <button type="button" class="btn tz-mini" data-acc="tz-codigo-ev" data-ev="' + esc(String(u.evidencia).replace(/^[^:]+:/, "")) + '">' + L("See code", "Ver código") + "</button></li>"; }).join("") + "</ul>" + (usos.length > 10 ? '<span class="tz-mas">' + L("and " + (usos.length - 10) + " more", "y " + (usos.length - 10) + " más") + "</span>" : "") : L("none recorded", "ninguna registrada"));
+    out += fx(L("Calls in the code", "Llamadas en el código"), usos.length ? '<ul class="tz-ul">' + usos.map(function (u) { return "<li>" + codigo(u.llamada) + " <small>" + esc(String(u.evidencia).replace(/^[^:]+:/, "")) + '</small> <button type="button" class="btn tz-mini" data-acc="tz-codigo-ev" data-ev="' + esc(String(u.evidencia).replace(/^[^:]+:/, "")) + '">' + L("See code", "Ver código") + "</button></li>"; }).join("") + "</ul>" : L("none recorded", "ninguna registrada"));
     return out;
   }
   function seccionCola(x) {
@@ -1101,9 +1123,9 @@ export const TRAZA_VISTAS_JS = String.raw`
     var f = IX.feat[x.id], out = "";
     if (!f) return fx(L("Card", "Ficha"), falta(L("The feature has no card in the page.", "La funcionalidad no tiene ficha en la página.")));
     var es = f.especificaciones || [], prob = es.filter(function (e) { return e.tests && e.tests.length; }).length;
-    out += fx(L("Specifications", "Especificaciones"), es.length ? "<b>" + es.length + "</b> · " + L(prob + " tested", prob + " con test") + '<ul class="tz-ul">' + es.slice(0, 6).map(function (e) { return "<li>" + esc(e.texto) + (e.tests && e.tests.length ? ' <small class="tz-ok">✓ ' + e.tests.length + "</small>" : ' <small class="tz-falta">' + L("no test", "sin test") + "</small>") + "</li>"; }).join("") + "</ul>" : falta(L("It has no specifications yet.", "Todavía no tiene especificaciones.")));
-    out += fx(L("Use cases", "Casos de uso"), (f.casos || []).length ? '<ul class="tz-ul">' + f.casos.slice(0, 8).map(function (c) { return "<li>" + esc(c.nombre) + (c.quien ? " <small>" + esc(c.quien) + "</small>" : "") + "</li>"; }).join("") + "</ul>" : falta(L("It has no use cases yet.", "Todavía no tiene casos de uso.")));
-    out += fx(L("Screens", "Pantallas"), (f.pantallas || []).length ? f.pantallas.slice(0, 12).map(function (p) { return tz().idx[p.id] ? chipN(p.id, p.ruta || p.id) : '<span class="chip">' + esc(p.ruta || p.id) + "</span>"; }).join("") : L("none", "ninguna"));
+    out += fx(L("Specifications", "Especificaciones"), es.length ? "<b>" + es.length + "</b> · " + L(prob + " tested", prob + " con test") + '<ul class="tz-ul">' + es.map(function (e) { return "<li>" + esc(e.texto) + (e.tests && e.tests.length ? ' <small class="tz-ok">✓ ' + e.tests.length + "</small>" : ' <small class="tz-falta">' + L("no test", "sin test") + "</small>") + "</li>"; }).join("") + "</ul>" : falta(L("It has no specifications yet.", "Todavía no tiene especificaciones.")));
+    out += fx(L("Use cases", "Casos de uso"), (f.casos || []).length ? '<ul class="tz-ul">' + f.casos.map(function (c) { return "<li>" + esc(c.nombre) + (c.quien ? " <small>" + esc(c.quien) + "</small>" : "") + "</li>"; }).join("") + "</ul>" : falta(L("It has no use cases yet.", "Todavía no tiene casos de uso.")));
+    out += fx(L("Screens", "Pantallas"), (f.pantallas || []).length ? f.pantallas.map(function (p) { return tz().idx[p.id] ? chipN(p.id, p.ruta || p.id) : '<span class="chip">' + esc(p.ruta || p.id) + "</span>"; }).join("") : falta(L("None: no screen of the graph belongs to it. Either it has no front end (a back-end job or API), or the front isn't indexed, or its screens aren't assigned to it (Unassigned).", "Ninguna: ninguna pantalla del grafo es suya. O no tiene front (un job o una API del back), o el front no está indexado, o sus pantallas no están asociadas (Sin asociar).")));
     return out;
   }
   /** «Pedir al agente»: lo que el panel único del agente ya sabe pedir para esta pieza (su archivo). */
@@ -1227,7 +1249,7 @@ export const TRAZA_VISTAS_JS = String.raw`
 /** Estilos de las vistas de la trazabilidad (se inyectan con el resto de los del mapa). */
 export const TRAZA_CSS =
   "#tz-dg{position:absolute;inset:0;background:var(--fondo);z-index:3;overflow:hidden}#tz-dg[hidden]{display:none}" +
-  ".tz-svg{width:100%;height:100%;display:block;cursor:grab;touch-action:none;user-select:none}#tz-dg.arrastra .tz-svg{cursor:grabbing}" +
+  ".tz-svg{width:100%;height:100%;display:block;cursor:grab;touch-action:none;user-select:none}.tz-dg-n:focus{outline:none}.tz-dg-n:focus-visible .tz-dg-caja{stroke:#C7D4FF;stroke-width:3}#tz-dg.arrastra .tz-svg{cursor:grabbing}" +
   ".tz-dg-barra{position:absolute;top:14px;right:14px;display:flex;gap:8px}.tz-dg-barra .ov{min-width:36px;justify-content:center}" +
   ".tz-dg-niveles{flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 28px)}.tz-dg-niv{white-space:nowrap}.tz-dg-niv.sin{border-style:dashed}.tz-dg-niv small{opacity:.7;font-weight:500;margin-left:3px}.tz-dg-niv-v{color:var(--suave);font:500 11px var(--sans)}.tz-dg-prof{fill:#7D8699;font:600 10px var(--sans)}" +
   ".tz-dg-niveles{position:absolute;top:58px;right:14px;display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid #262C3A;border-radius:10px;background:rgba(14,17,24,.86);backdrop-filter:blur(6px)}" +
@@ -1253,7 +1275,7 @@ export const TRAZA_CSS =
   ".tz-pl{margin-top:4px}.tz-pl>summary{cursor:pointer;color:var(--medio);font-size:12px}.tz-pl[open]>summary{margin-bottom:4px}" +
   ".tz-enlaces{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px}.tz-cnx{font-size:12.5px;color:var(--claro)}.tz-cnx b{font-weight:600}" +
   ".tz-fx{display:grid;grid-template-columns:96px 1fr;gap:8px;font-size:12.5px;align-items:baseline}.tz-fx-et{color:var(--suave);font-size:11.5px}.tz-fx-v{min-width:0;color:var(--claro);word-break:break-word}" +
-  ".tz-fx-v code{font:400 11.5px ui-monospace,SFMono-Regular,Menlo,monospace}.tz-fx-v .chip{margin:0 4px 4px 0}.tz-ir{cursor:pointer;background:transparent;font:inherit}" +
+  ".tz-fx-v code{font:400 11.5px ui-monospace,SFMono-Regular,Menlo,monospace}.tz-fx-v .chip{margin:0 4px 4px 0;max-width:100%;word-break:normal}.tz-fx-v button.chip{display:inline-block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:28px}.tz-ir{cursor:pointer;background:transparent;font:inherit}" +
   ".tz-falta{color:var(--suave);font-style:italic}.tz-ok{color:#5EDBB0}.tz-mas{color:var(--suave);font-size:11.5px}" +
   ".tz-ul,.tz-ol{margin:4px 0 0;padding-left:16px}.tz-ul li,.tz-ol li{margin:2px 0}" +
   ".tz-fx-ancho{grid-template-columns:1fr;gap:4px}.tz-tabla td,.tz-tabla th{word-break:normal;white-space:nowrap}.tz-tabla td:first-child{white-space:normal;overflow-wrap:anywhere}" +

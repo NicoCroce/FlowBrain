@@ -69,6 +69,16 @@ export const IDIOMA_JS = String.raw`
     if (I.repintar) I.repintar();
   }
   window.brainI18n = I;
+  // Teclado: lo que no es un botón nativo pero se presenta como uno (role="button" con tabindex: las cifras que
+  // filtran, por ejemplo) se activa con Enter o Espacio, como un clic. Si una pantalla ya lo atendió, no se repite.
+  if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("keydown", function (ev) {
+    if ((ev.key !== "Enter" && ev.key !== " ") || ev.defaultPrevented) return;
+    var t = ev.target;
+    if (!t || !t.getAttribute || t.getAttribute("role") !== "button" || /^(BUTTON|A|INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) return;
+    if (t.ownerSVGElement) return;
+    ev.preventDefault();
+    t.click();
+  });
   if (typeof document !== "undefined" && document.querySelectorAll) {
     aplicar(document);
     var sw = document.getElementById("idioma");

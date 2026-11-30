@@ -14,6 +14,7 @@ trampas:
   - "código muerto: legacy/report.ts#buildReport no lo llama nadie (pero sí llama a findAll)"
   - "camino de error: register busca el existente en el catch"
   - "el guardia requireAuth solo envuelve /api/orders, no /api/users"
+  - "Sequelize: en OrderReport.latest el order por una asociación ([{ model, as }, 'name', 'ASC']), la dirección y el alias de un cálculo no son columnas de orders (dec. 314)"
 endpoint:
   - GET /health
   - GET /api/users/{id}
@@ -56,6 +57,8 @@ acceso:
   - api:src/repositories/user-repository.ts#UserRepository.findAll lee users
   - api:src/repositories/order-repository.ts#OrderRepository.listByUser lee orders
   - api:src/repositories/order-repository.ts#OrderRepository.create escribe orders
+  - api:src/reports/order-report.ts#OrderReport.latest lee orders
+  - api:src/reports/order-report.ts#OrderReport.latest lee users
 columna:
   - api:src/repositories/base-repository.ts#BaseRepository.exists lee audit_log.entity_id
   - api:src/repositories/base-repository.ts#BaseRepository.save escribe audit_log.entity_id
@@ -73,6 +76,11 @@ columna:
   - api:src/repositories/order-repository.ts#OrderRepository.listByUser lee orders.total
   - api:src/repositories/order-repository.ts#OrderRepository.create escribe orders.user_id
   - api:src/repositories/order-repository.ts#OrderRepository.create escribe orders.total
+  - api:src/reports/order-report.ts#OrderReport.latest lee orders.user_id
+  - api:src/reports/order-report.ts#OrderReport.latest lee orders.id
+  - api:src/reports/order-report.ts#OrderReport.latest lee orders.total
+  - api:src/reports/order-report.ts#OrderReport.latest lee orders.created_at
+  - api:src/reports/order-report.ts#OrderReport.latest lee users.name
 envoltura:
   - GET /health -> express.json:parseo
   - GET /health -> requestLog:log
@@ -103,3 +111,10 @@ no:
   - "envoltura: GET /api/users/{id} -> requireAuth:guarda"
   - "endpoint: GET /{id}"
   - "endpoint: POST /"
+  - "columna: api:src/reports/order-report.ts#OrderReport.latest lee orders.ASC"
+  - "columna: api:src/reports/order-report.ts#OrderReport.latest lee orders.DESC"
+  - "columna: api:src/reports/order-report.ts#OrderReport.latest lee orders.model"
+  - "columna: api:src/reports/order-report.ts#OrderReport.latest lee orders.as"
+  - "columna: api:src/reports/order-report.ts#OrderReport.latest lee orders.name"
+  - "columna: api:src/reports/order-report.ts#OrderReport.latest lee orders.items"
+  - "columna: api:src/reports/order-report.ts#OrderReport.latest lee orders.customer"

@@ -53,14 +53,20 @@ export const MAPA_JS =
         archivo: "archivos", test: "archivos de test", contrato: "contratos", team: "equipos", decision: "decisiones",
         hook: "hooks", clase: "clases", metodo: "métodos", funcion: "funciones", interfaz: "interfaces", tipo: "tipos", enum: "enums", constante: "constantes", modelo: "modelos", objeto: "objetos" });
     VERBO = L(
-      { se_atiende_con: "is served by", envuelve: "is wrapped by", tiene_codigo: "holds the code of", usa: "uses", escribe_en: "writes to", lee_de: "reads", llama_a: "calls", implementa: "is implemented by", vive_en: "lives in", publica_en: "publishes to", consume_de: "consumes from", depende_de: "depends on", alimenta: "receives messages from" },
-      { se_atiende_con: "se atiende con", envuelve: "está envuelto por", tiene_codigo: "tiene el código de", usa: "usa", escribe_en: "escribe en", lee_de: "lee", llama_a: "llama a", implementa: "está implementada por", vive_en: "vive en", publica_en: "publica en", consume_de: "consume de", depende_de: "depende de", alimenta: "recibe mensajes de" });
+      { se_atiende_con: "is served by", envuelve: "is wrapped by", tiene_codigo: "holds the code of", usa: "uses", escribe_en: "writes to", lee_de: "reads from", llama_a: "calls", implementa: "is implemented by", vive_en: "lives in", publica_en: "publishes to", consume_de: "consumes from", depende_de: "depends on", alimenta: "receives messages from", navega_a: "navigates to", pertenece_a: "belongs to", decidido_por: "decided by", expone: "exposes", contiene: "contains" },
+      { se_atiende_con: "se atiende con", envuelve: "está envuelto por", tiene_codigo: "tiene el código de", usa: "usa", escribe_en: "escribe en", lee_de: "lee de", llama_a: "llama a", implementa: "está implementada por", vive_en: "vive en", publica_en: "publica en", consume_de: "consume de", depende_de: "depende de", alimenta: "recibe mensajes de", navega_a: "navega a", pertenece_a: "pertenece a", decidido_por: "decidido por", expone: "expone", contiene: "contiene" });
     VERBO_IDA = L(
-      { usa: "uses", escribe_en: "writes to", lee_de: "reads", llama_a: "calls", implementa: "relies on", vive_en: "lives in", publica_en: "publishes to", consume_de: "consumes from", depende_de: "depends on", alimenta: "receives messages from" },
-      { usa: "usa", escribe_en: "escribe en", lee_de: "lee", llama_a: "llama a", implementa: "se apoya en", vive_en: "vive en", publica_en: "publica en", consume_de: "consume de", depende_de: "depende de", alimenta: "recibe mensajes de" });
+      { usa: "uses", escribe_en: "writes to", lee_de: "reads from", llama_a: "calls", implementa: "relies on", vive_en: "lives in", publica_en: "publishes to", consume_de: "consumes from", depende_de: "depends on", alimenta: "receives messages from" },
+      { usa: "usa", escribe_en: "escribe en", lee_de: "lee de", llama_a: "llama a", implementa: "se apoya en", vive_en: "vive en", publica_en: "publica en", consume_de: "consume de", depende_de: "depende de", alimenta: "recibe mensajes de" });
     DEPENDIENTES = [["0", L("None", "Nadie")], ["1-2", L("1 or 2", "1 o 2")], ["3-9", L("3 to 9", "De 3 a 9")], ["10+", L("10 or more", "10 o más")]];
   }
   tablas();
+  // El origen y la capa con los mismos nombres que la trazabilidad y Fidelidad.
+  var ORIGEN_TXT = { curado: ["curated (reviewed by a person)", "curado (revisado por una persona)"], parser: ["read from the code by the parser", "leído del código por el parser"], perfil: ["joined by a rule of the project profile", "unido por una regla del perfil del proyecto"], extractor: ["declared by a project extractor", "declarado por un extractor del proyecto"], texto: ["read with text patterns", "leído con patrones de texto"], inferido: ["inferred", "inferido"] };
+  var CAPA_TXT = { interfaz: ["Interface", "Interfaz"], entrada: ["Entry", "Entrada"], logica: ["Logic", "Lógica"], dominio: ["Domain", "Dominio"], datos: ["Data", "Datos"], sin_capa: ["No layer", "Sin capa"] };
+  var ROL_TXT = { guarda: ["guard", "guarda"], validacion: ["validation", "validación"], log: ["log", "log"], manejo_errores: ["error handling", "manejo de errores"], cors: ["CORS", "CORS"], parseo: ["parsing", "parseo"], limite: ["rate limit", "límite"], seguridad: ["security", "seguridad"], cache: ["cache", "caché"], transaccion: ["transaction", "transacción"], middleware: ["middleware", "middleware"] };
+  var ALCANCE_TXT = { global: ["global", "global"], grupo: ["group", "grupo"], clase: ["class", "clase"], ruta: ["route", "ruta"] };
+  var capaTxt = function (c) { var k = CAPA_TXT[c === "otros" || !c ? "sin_capa" : c] || CAPA_TXT.sin_capa; return L(k[0], k[1]); };
   var puntoT = function (t) { return '<span class="punto" style="background:' + color(t) + '"></span>'; };
   var punto = function (id) { return puntoT(tipo(id)); };
   var entran = {}, salen = {};
@@ -357,7 +363,7 @@ export const MAPA_JS =
     var n = porId[id] || { n: SIM[id].n, t: SIM[id].t };
     // Por qué no hay nada: en el grafo, en el código indexado, o porque no hay índice de código.
     var nn = esc(n.n);
-    var porQueNada = SIM[id] ? L("Nothing calls or uses " + nn + " in the indexed code: it may be called by a name built at runtime, from outside the indexed repos, or not be used.", "Nada llama ni usa " + nn + " en el código indexado: puede llamarse con un nombre armado en tiempo de ejecución, desde fuera de los repos indexados, o no usarse.")
+    var porQueNada = SIM[id] ? L("Nothing calls or uses " + nn + " in the indexed code: the framework may invoke it (a listener, a subscriber, a handler registered by decorator or by name), it may be called by a name built at runtime or from outside the indexed repos, or it may not be used.", "Nada llama ni usa " + nn + " en el código indexado: puede invocarlo el framework (un listener, un subscriber, un handler registrado por decorador o por nombre), llamarse con un nombre armado en tiempo de ejecución o desde fuera de los repos indexados, o no usarse.")
       : (n.t === "archivo" || n.t === "test") && !codigo ? L("Nothing depends on " + nn + " in the graph. ", "Nada depende de " + nn + " en el grafo. ") + (COD ? L("The code index found no classes, functions or other symbols in it.", "El índice de código no le encontró clases, funciones ni otros símbolos.") : L("Without a code index there is no way to know who uses its code: run <code>flowbrain index</code> and <code>flowbrain compile</code>.", "Sin índice de código no se sabe quién usa su código: corré <code>flowbrain index</code> y <code>flowbrain compile</code>."))
       : codigo ? L("Nothing calls or uses the code of " + nn + " from another file, no endpoint is served by it and no feature holds it.", "Nada llama ni usa el código de " + nn + " desde otro archivo, ni lo atiende un endpoint o lo tiene una funcionalidad.")
       : L("Nothing depends on " + nn + " in the graph: changing it breaks no other known features or services.", "Nada depende de " + nn + " en el grafo: cambiarla no rompe otras funcionalidades ni servicios conocidos.");
@@ -450,7 +456,7 @@ export const MAPA_JS =
       fila("Id", ev(id)),
       cerebro ? fila(L("Brain", "Cerebro"), esc(cerebro)) : "",
       n.a && n.a.length ? fila(L("Also called", "También se llama"), esc(n.a.join(", "))) : "",
-      fila(L("Source", "Origen"), esc(n.o === "curado" ? L("curated (reviewed)", "curado (revisado)") : n.o === "parser" ? L("read from the code", "leído del código") : n.o === "extractor" ? L("declared by a project extractor", "declarado por un extractor del proyecto") : n.o || "")),
+      fila(L("Source", "Origen"), esc(ORIGEN_TXT[n.o] ? L(ORIGEN_TXT[n.o][0], ORIGEN_TXT[n.o][1]) : n.o || "")),
       n.e && n.e !== "vigente" ? fila(L("Status", "Estado"), esc(n.e)) : "",
       n.p ? fila(L("Page", "Página"), ev(n.p)) : "",
     ]));
@@ -463,8 +469,12 @@ export const MAPA_JS =
       var r = recorridoDe(id);
       if (r && r.pasos.length) partes.push(seccion(L("What it runs", "Qué ejecuta"), '<ul class="lista pasos">' + r.pasos.map(function (p) {
         var toca = (p.toca || []).map(function (x) { return esc(VERBO[x.verbo] || x.verbo) + " " + (porId[x.hasta] ? ligado(x.hasta) : esc(x.hasta)) + (x.columnas && x.columnas.length ? " <small>(" + esc(x.columnas.join(", ")) + ")</small>" : ""); }).join(" · ");
-        return '<li style="padding-left:' + (p.nivel * 16) + 'px"><code>' + esc(p.simbolo) + "</code> <small>· " + esc(p.capa) + "</small>" + (toca ? "<br>" + toca : "") + "<br><small>" + ev(p.evidencia) + "</small></li>";
-      }).join("") + "</ul>" + (r.truncado ? '<p class="vacio">' + L("The flow was cut for size.", "El recorrido se cortó por tamaño.") + "</p>" : "")));
+        return '<li style="padding-left:' + (p.nivel * 16) + 'px"><code>' + esc(p.simbolo) + "</code> <small>· " + esc(capaTxt(p.capa)) + "</small>" + (p.soloSiFalla ? ' <span class="chip chip-falla" title="' + esc(L("It runs only if something fails before it (error path); what it touches still counts.", "Corre solo si algo falla antes (camino de error); lo que toca igual cuenta.")) + '">⚠ ' + L("only if it fails", "solo si falla") + "</span>" : "") + (toca ? "<br>" + toca : "") + "<br><small>" + ev(p.evidencia) + "</small></li>";
+      }).join("") + "</ul>" + (r.truncado ? '<p class="vacio">' + L("The flow was cut for size: the full walk is in the 3D map (Show full traceability) or with flowbrain flow.", "El recorrido se cortó por tamaño: el completo está en el mapa 3D (Mostrar trazabilidad completa) o con flowbrain flow.") + "</p>" : "")));
+      // La envoltura (middleware, guardas, validación…), en orden: lo mismo que la ficha de la trazabilidad.
+      var env = at.envuelve || [];
+      partes.push(seccion(L("Wrapping", "Envoltura"), env.length ? '<ol class="lista">' + env.map(function (w) { return "<li><code>" + esc(w.nombre) + "</code> <small>· " + esc(ROL_TXT[w.rol] ? L(ROL_TXT[w.rol][0], ROL_TXT[w.rol][1]) : w.rol || "") + (w.alcance ? " · " + esc(ALCANCE_TXT[w.alcance] ? L(ALCANCE_TXT[w.alcance][0], ALCANCE_TXT[w.alcance][1]) : w.alcance) : "") + (w.origen === "perfil" ? " · " + L("from the profile", "del perfil") : "") + "</small>" + (w.evidencia ? "<br><small>" + ev(w.evidencia) + "</small>" : "") + "</li>"; }).join("") + "</ol>"
+        : '<p class="vacio">' + L("None recorded: either nothing runs before its handler, or the index doesn't recognize how this framework registers middleware (Fidelity says it for its file).", "Ninguna registrada: o no corre nada antes de su handler, o el índice no reconoce cómo registra el middleware este framework (lo dice Fidelidad de su archivo).") + "</p>"));
     } else if (t === "tabla") {
       var cols = at.columnas || [];
       partes.push(seccion(L("Schema columns", "Columnas del esquema"), cols.length

@@ -187,9 +187,13 @@ describe("pantalla Contratos: deriva", () => {
     expect(p).toContain("Body: la llamada manda un tipo sin campos que comparar <small>1 call · <code>FormData</code></small>");
     // Una deriva sin la comparación (calculada antes) lo dice en vez de mostrar una lista vacía.
     expect(montar(datosDelVisor(graph, [], undefined, deriva)).pagina()).toContain("doesn't include the field comparison");
-    // Un índice anterior: el motivo se lee en la sección, no solo en los avisos.
-    const viejo = { ...conCampos, camposQueNoCoinciden: [], avisos: ["el índice de repo-a no trae los campos de las llamadas (se indexó antes de registrarlos): corré `flowbrain index`"] };
-    expect(montar(datosDelVisor(graph, [], undefined, viejo)).pagina()).toMatch(/Mismatched fields <small>0<\/small><\/h3><\/summary><p class="aviso">el índice de repo-a no trae los campos/);
+    // Un índice anterior: lo dice un dato del motor (`reposSinCampos`, dec. 315), no el texto de un aviso, y se lee en
+    // la sección en el idioma del visor.
+    const viejo = { ...conCampos, campos: { ...conCampos.campos, reposSinCampos: ["repo-a"] }, camposQueNoCoinciden: [] };
+    expect(montar(datosDelVisor(graph, [], undefined, viejo)).pagina()).toMatch(/Mismatched fields <small>0<\/small><\/h3><\/summary><p class="aviso">The index of repo-a is from before call fields were recorded/);
+    // Un aviso que habla de campos de llamadas pero no de un índice viejo ya no se confunde con uno.
+    const otroAviso = { ...conCampos, avisos: ["the fields of calls coming from other brains are compared in the drift of the calling brain"] };
+    expect(montar(datosDelVisor(graph, [], undefined, otroAviso)).pagina()).not.toContain("<p class=\"aviso\">the fields of calls coming from other brains");
   });
 
   it("sin índice de código explica qué hace falta", () => {

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import ts from "typescript";
 import { cmp, limpiarUrl, normalizarRuta } from "@flowbrain/core";
 import { analizarUrl, type Parte } from "./url.js";
@@ -292,10 +292,22 @@ function crearPrograma(repo: RepoFuente, alLeer?: () => void): { programa: ts.Pr
     // Estilos, imágenes, datos y otros recursos que trae el bundler no son código: no es un hueco que no resuelvan.
     const ext = /\.([A-Za-z0-9]+)(?:\?.*)?$/.exec(lit.split("/").pop() ?? "")?.[1]?.toLowerCase();
     if (ext && !/^([cm]?[jt]sx?|vue|svelte|astro)$/.test(ext)) return false;
-    if (lit.startsWith(".") || lit.startsWith("/")) return true;
+    // Un import que sale del repo (un `../../` que pasa la raíz, o un alias cuyo destino es otra carpeta, como el
+    // paquete de al lado en un monorepo indexado como otro cerebro) no es un archivo del repo: no es un hueco de este.
+    const adentro = (abs: string) => abs === repo.raiz || abs.startsWith(repo.raiz + "/");
+    if (lit.startsWith(".")) return adentro(resolve(repo.raiz, dirname(relContenedor), lit));
+    if (lit.startsWith("/")) return true;
     if (workspace.has(nombreDePaquete(lit))) return true;
-    const paths = opcionesPorPaquete.get(paqueteDe(repo, relContenedor))?.paths;
-    return !!paths && Object.keys(paths).some((k) => (k.endsWith("*") ? lit.startsWith(k.slice(0, -1)) : lit === k));
+    const o = opcionesPorPaquete.get(paqueteDe(repo, relContenedor));
+    const paths = o?.paths;
+    if (!paths) return false;
+    const base = o.pathsBasePath ?? o.baseUrl ?? repo.raiz;
+    return Object.keys(paths).some((k) => {
+      const coincide = k.endsWith("*") ? lit.startsWith(k.slice(0, -1)) : lit === k;
+      if (!coincide) return false;
+      const resto = k.endsWith("*") ? lit.slice(k.length - 1) : "";
+      return (paths[k] ?? []).some((t) => adentro(resolve(String(base), t.replace("*", resto))));
+    });
   };
   // Los componentes de un solo archivo entran como `X.vue.ts` con solo su `<script>`; los imports de `./X.vue` van ahí.
   // Los tipos mínimos (`Promise`, `Array`, `Map`…) entran como un archivo virtual fuera del repo.
@@ -2234,6 +2246,63 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
     }
     return out;
   };
+  // Sequelize (dec. 314): `order` y `attributes` no son objetos de columnas. En `order`, `[col, 'ASC']` es una columna y
+  // su dirección; `[{ model, as }, col, 'ASC']` o `[Asociacion, col]` ordenan por una columna de OTRA tabla, y una
+  // expresión (`fn`, `literal`) no nombra columnas: lo que no se puede atribuir con certeza a este modelo no se afirma.
+  const DIRECCION = /^(ASC|DESC)\b|NULLS/i;
+  const columnaSimple = (y: ts.Expression | undefined): string | null => {
+    const z = y && sinEnvoltura(y);
+    return z && ts.isStringLiteralLike(z) && /^[A-Za-z_]\w*$/.test(z.text) && !DIRECCION.test(z.text) ? z.text : null;
+  };
+  const ordenSequelize = (e: ts.Expression | undefined): string[] => {
+    const x = e && sinEnvoltura(e);
+    if (!x) return [];
+    if (ts.isStringLiteralLike(x)) return columnaSimple(x) ? [x.text] : [];
+    if (!ts.isArrayLiteralExpression(x)) return [];
+    // `order: ['col', 'DESC']` (un solo criterio sin envolver) o `order: [['a', 'ASC'], 'b']`.
+    const criterio = (els: readonly ts.Expression[]): string[] => {
+      const [c, d, ...resto] = els;
+      if (resto.length || !c) return [];
+      if (d && !DIRECCION.test((ts.isStringLiteralLike(sinEnvoltura(d)) ? (sinEnvoltura(d) as ts.StringLiteralLike).text : "-"))) return [];
+      const col = columnaSimple(c);
+      return col ? [col] : [];
+    };
+    if (x.elements.length === 2 && ts.isStringLiteralLike(sinEnvoltura(x.elements[1]!)) && DIRECCION.test((sinEnvoltura(x.elements[1]!) as ts.StringLiteralLike).text)) return criterio(x.elements);
+    return x.elements.flatMap((y) => {
+      const z = sinEnvoltura(y);
+      if (ts.isArrayLiteralExpression(z)) return criterio(z.elements);
+      const col = columnaSimple(z);
+      return col ? [col] : [];
+    });
+  };
+  const atributosSequelize = (e: ts.Expression | undefined): string[] => {
+    const x = e && sinEnvoltura(e);
+    if (!x) return [];
+    // `{ include: [...] }` suma a todas las columnas (que no se conocen) y `{ exclude }` dice cuáles NO se leen.
+    if (ts.isObjectLiteralExpression(x)) return atributosSequelize(propiedad(x, "include"));
+    if (!ts.isArrayLiteralExpression(x)) return [];
+    return x.elements.flatMap((y) => {
+      const z = sinEnvoltura(y);
+      // `['col', 'alias']`: la columna; `[fn(...), 'alias']`: un cálculo, el alias no es una columna.
+      if (ts.isArrayLiteralExpression(z)) { const col = z.elements[0] ? columnaSimple(z.elements[0]) : null; return col ? [col] : []; }
+      const col = columnaSimple(z);
+      return col ? [col] : [];
+    });
+  };
+  // TypeORM: en `where`, `select` y `order` una clave cuyo valor es otro objeto es una relación (`{ user: { id: 1 } }`):
+  // esa columna es de otra tabla, no de esta (dec. 314). Un arreglo en `where` es un OR de objetos.
+  const columnasPropias = (e: ts.Expression | undefined): string[] => {
+    const x = e && sinEnvoltura(e);
+    if (!x) return [];
+    if (ts.isArrayLiteralExpression(x)) return x.elements.flatMap((y) => (ts.isStringLiteralLike(sinEnvoltura(y)) ? columnasDeObjeto(ts.factory.createArrayLiteralExpression([y])) : columnasPropias(y)));
+    if (!ts.isObjectLiteralExpression(x)) return [];
+    return x.properties.flatMap((p) => {
+      const k = p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : null;
+      if (!k) return [];
+      if (ts.isPropertyAssignment(p) && ts.isObjectLiteralExpression(sinEnvoltura(p.initializer))) return [];
+      return columnasDeObjeto(ts.factory.createObjectLiteralExpression([p]), true);
+    });
+  };
   const unicas = (xs: string[]) => [...new Set(xs.filter((c) => /^[A-Za-z_][\w]*$/.test(c)))].sort(cmp);
   /** Los eslabones que siguen a una llamada en una cadena (`q.where(…).set(…)`): nombre y argumentos. */
   const eslabones = (call: ts.CallExpression): Array<{ nombre: string; args: readonly ts.Expression[]; call: ts.CallExpression }> => {
@@ -2495,7 +2564,7 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
           if (/^(save|insert|upsert|create|preload)$/.test(op)) xs.push(...columnasDeObjeto(resto[0]));
           if (/^(increment|decrement)$/.test(op) && literal(resto[1])) xs.push(literal(resto[1])!);
           const o = resto[0] && ts.isObjectLiteralExpression(sinEnvoltura(resto[0])) ? (sinEnvoltura(resto[0]) as ts.ObjectLiteralExpression) : null;
-          if (o && /^find|^count|^exist/.test(op)) for (const k of ["where", "select", "order"]) xs.push(...columnasDeObjeto(propiedad(o, k), true));
+          if (o && /^find|^count|^exist/.test(op)) for (const k of ["where", "select", "order"]) xs.push(...columnasPropias(propiedad(o, k)));
           if (op === "createQueryBuilder") {
             const verbos = eslabones(call).map((x) => x.nombre);
             const escribe = verbos.some((v) => /^(update|insert|delete|softDelete|restore)$/.test(v));
@@ -2518,8 +2587,23 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
             xs.push(...columnasDeObjeto(a[0]));
             const w = a[1] && ts.isObjectLiteralExpression(sinEnvoltura(a[1])) ? (sinEnvoltura(a[1]) as ts.ObjectLiteralExpression) : null;
             if (w) xs.push(...columnasDeObjeto(propiedad(w, "where"), true));
-          } else if (o) for (const k of ["where", "attributes", "order"]) xs.push(...columnasDeObjeto(propiedad(o, k), true));
+          } else if (o) xs.push(...columnasDeObjeto(propiedad(o, "where"), true), ...atributosSequelize(propiedad(o, "attributes")), ...ordenSequelize(propiedad(o, "order")));
           out.push({ modelo: m.nombre, tabla: m.tabla, verbo: OPS_SEQ_ESCRIBE.has(op) ? "escribe_en" : "lee_de", ...cols(xs) });
+          // `include: [{ model: Otro, attributes, where }]` es un JOIN: también lee la tabla del modelo incluido, con sus
+          // columnas (las de su `attributes` y su `where`), anidado o no (dec. 314).
+          const incluidos = (e: ts.Expression | undefined): void => {
+            const x = e && sinEnvoltura(e);
+            if (!x || !ts.isArrayLiteralExpression(x)) return;
+            for (const y of x.elements) {
+              const z = sinEnvoltura(y);
+              const io = ts.isObjectLiteralExpression(z) ? z : null;
+              const mod = io ? propiedad(io, "model") : ts.isIdentifier(z) ? z : undefined;
+              const mi = mod ? modeloSequelize(mod) : null;
+              if (mi) out.push({ modelo: mi.nombre, tabla: mi.tabla, verbo: "lee_de", ...cols(io ? [...columnasDeObjeto(propiedad(io, "where"), true), ...atributosSequelize(propiedad(io, "attributes"))] : []) });
+              if (io) incluidos(propiedad(io, "include"));
+            }
+          };
+          if (o && OPS_SEQ_LEE.has(op)) incluidos(propiedad(o, "include"));
           return out;
         }
       }

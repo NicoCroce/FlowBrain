@@ -234,8 +234,8 @@ export const CONTRATOS_JS = String.raw`
       if (!d.campos) return;
       unidas += d.campos.llamadasUnidas; comparadas += d.campos.comparadas; sinDif += d.campos.sinDiferencias; total += d.difieren.length;
       noComp = noComp.concat(d.campos.noComparables);
-      // El aviso viene del motor: se reconoce en los dos idiomas.
-      viejo = viejo.concat(d.avisos.filter(function (a) { return a.indexOf("no trae los campos") >= 0 || /\bfields of (the |its )?calls\b|\bcall fields\b/i.test(a); }));
+      // Un dato del motor (no el texto de su aviso): los repos indexados antes de que se guardaran los campos.
+      viejo = viejo.concat(d.campos.reposSinCampos || []);
     });
     if (!unidas) return '<p class="aviso">' + L("No call " + (ds.length > 1 ? "from these brains" : "from this brain") + " is linked to an endpoint, so there are no fields to compare.", "Ninguna llamada " + (ds.length > 1 ? "de estos cerebros" : "de este cerebro") + " está unida a un endpoint, así que no hay campos que comparar.") + "</p>";
     var resumen = "<p><small>" + L(plural(unidas, "call", "calls") + " linked to an endpoint; " + num(comparadas) + " compared (" + num(sinDif) + " with no differences). The object's first level is compared, by name.",
@@ -254,7 +254,7 @@ export const CONTRATOS_JS = String.raw`
       ? "<h4>" + L("Couldn't be compared <small>they don't count as a match</small>", "No se pudieron comparar <small>no cuentan como coincidencia</small>") + '</h4><ul class="lista">' + noComp.map(function (n) { return "<li>" + LADOS()[n.lado] + ": " + esc(n.motivo) + " <small>" + plural(n.llamadas, L("call", "llamada"), L("calls", "llamadas")) + (n.tipos ? " · " + n.tipos.map(function (t) { return "<code>" + esc(t) + "</code>"; }).join(", ") : "") + "</small></li>"; }).join("") + "</ul>"
       : "";
     // Un índice anterior no trae lo que manda cada llamada: que se lea acá, no solo en los avisos.
-    return (viejo.length ? '<p class="aviso">' + esc(viejo[0]) + "</p>" : "") + resumen + filas + nc;
+    return (viejo.length ? '<p class="aviso">' + esc(L("The index of " + viejo.join(", ") + " is from before call fields were recorded: run flowbrain index (or sync) so they are compared.", "El índice de " + viejo.join(", ") + " es de antes de que se guardaran los campos de las llamadas: corré flowbrain index (o sync) para que se comparen.")) + "</p>" : "") + resumen + filas + nc;
   }
 
   // ---------- El tipo «deriva» del pedido al agente (viewer-pedido, dec. 232) ----------

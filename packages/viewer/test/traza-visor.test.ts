@@ -239,6 +239,29 @@ describe("trazabilidad: Diagrama (2D) y ficha del nodo", () => {
     expect(ep).toContain("repo:x.ts#L2");
   });
 
+  it("la ficha dice el origen perfil como tal (no «inferido») y muestra cobertura y confianza con los tramos de Fidelidad", () => {
+    const D = {
+      cerebros: [], dependencias: [],
+      nodes: [
+        { id: "svc:GET:/x", t: "endpoint", n: "GET /x", o: "perfil", at: { metodo: "GET", ruta: "/x", evidencia: "repo:x.ts#L2" } },
+        { id: "tabla-x", t: "tabla", n: "x", o: "parser", at: {} },
+      ],
+      edges: [{ s: "svc:GET:/x", h: "tabla-x", v: "lee_de", ev: "repo:x.ts#L4", p: null }],
+      fidelidad: { archivos: [{ a: "repo:x.ts", p: 85, cf: 72, o: { perfil: 2, parser: 1 }, l: "ts", k: "entrada", f: [], s: { entradas: [1, 1] }, t: [] }], inciertos: [] },
+    };
+    const ep = vistas(D, false, "svc:GET:/x").fichaDe("svc:GET:/x");
+    expect(ep).toContain("Lo unió una regla del perfil del proyecto");
+    expect(ep).not.toContain("Inferido (perfil)");
+    // 85 es verde también acá (Fidelidad: <40 mal, <80 atención, el resto bien), y la confianza va al lado.
+    expect(ep).toContain('style="color:var(--bien);border-color:var(--bien)" title="Cobertura');
+    expect(ep).toContain("confianza 72");
+    expect(ep).not.toContain("--ok");
+  });
+
+  it("la ficha no recorta listas en silencio: el código de las vistas no tiene topes fijos", () => {
+    expect(TRAZA_VISTAS_JS).not.toMatch(/\.slice\(0, \d+\)/);
+  });
+
   it("dentro de una traza, la ficha de la tabla marca las columnas que la cadena escribe y lee, y dice lo que falta", () => {
     const paso = (simbolo: string, evidencia: string, nivel: number, toca: unknown[] = []) => ({ simbolo, evidencia, capa: "datos", nivel, desde: null, toca });
     const col = (nombre: string, pk = false) => ({ nombre, tipo: "string", nulo: false, pk });

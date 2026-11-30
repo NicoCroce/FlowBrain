@@ -324,8 +324,8 @@ export const PRODUCTO_JS = String.raw`
 
   // ---------- Cómo está construida ----------
   // Tablas de etiquetas como funciones: se leen al pintar, en el idioma del momento.
-  var CAPA = function () { return { entrada: L("Entry", "Entrada"), logica: L("Logic", "Lógica"), dominio: L("Domain", "Dominio"), datos: L("Data and integrations", "Datos e integraciones"), interfaz: L("Interface", "Interfaz"), sin_capa: L("No layer", "Sin capa"), otros: L("No layer", "Sin capa") }; };
-  var VERBO_TOQUE = function () { return { lee_de: L("reads", "lee"), escribe_en: L("writes to", "escribe en"), llama_a: L("calls", "llama a") }; };
+  var CAPA = function () { return { entrada: L("Entry", "Entrada"), logica: L("Logic", "Lógica"), dominio: L("Domain", "Dominio"), datos: L("Data", "Datos"), interfaz: L("Interface", "Interfaz"), sin_capa: L("No layer", "Sin capa"), otros: L("No layer", "Sin capa") }; };
+  var VERBO_TOQUE = function () { return { lee_de: L("reads from", "lee de"), escribe_en: L("writes to", "escribe en"), llama_a: L("calls", "llama a") }; };
   var capa = function (c) { return '<span class="capa capa-' + esc(c) + '">' + esc(CAPA()[c] || c) + "</span>"; };
   function corta(f, archivo) {
     for (var i = 0; i < f.codigo.length; i++) if (archivo.indexOf(f.codigo[i] + "/") === 0) return archivo.slice(f.codigo[i].length + 1);
@@ -340,6 +340,7 @@ export const PRODUCTO_JS = String.raw`
     return '<ol class="pasos">' + pasos.map(function (p) {
       return '<li style="margin-left:' + p.nivel * 18 + 'px">' + (p.nivel ? '<span class="flecha">↳</span> ' : "") + capa(p.capa) + " <strong>" + esc(p.simbolo) + "</strong>" +
         ' <small><code>' + esc(cortar(p.evidencia)) + "</code></small>" +
+        (p.soloSiFalla ? ' <span class="chip chip-falla" title="' + esc(L("It runs only if something fails before it (error path); what it touches still counts.", "Corre solo si algo falla antes (camino de error); lo que toca igual cuenta.")) + '">⚠ ' + L("only if it fails", "solo si falla") + "</span>" : "") +
         (p.repite ? ' <small class="vacio">' + (p.repite === "ciclo" ? L("(recursive)", "(recursivo)") : L("(already traversed above)", "(ya recorrido arriba)")) + "</small>" : "") +
         (p.aviso ? ' <small class="vacio">⚠ ' + esc(p.aviso) + "</small>" : "") +
         (p.toca.length ? '<div class="chips toca">' + p.toca.map(toque).join("") + "</div>" : "") + "</li>";
@@ -361,7 +362,7 @@ export const PRODUCTO_JS = String.raw`
       var cuerpo = r.pasos.length
         ? pasosHtml(r.pasos, function (ev) { return corta(f, ev); })
         : ('<p class="vacio">' + L("The method that handles this endpoint wasn't found.", "No se encontró el método que atiende este endpoint.") + "</p>");
-      if (r.truncado) cuerpo += '<p class="vacio">' + L("Flow trimmed to keep it readable. Full flow: ", "Recorrido recortado para que se pueda leer. Completo: ") + '<code>flowbrain flow "' + esc(nombre(r.endpoint)) + '"</code>.</p>';
+      if (r.truncado) cuerpo += '<p class="vacio">' + L("Its walk was cut by depth or number of steps: there may be more below. Full flow: ", "Su recorrido se cortó por profundidad o cantidad de pasos: abajo puede haber más. Completo: ") + '<code>flowbrain flow "' + esc(nombre(r.endpoint)) + '"</code>.</p>';
       return "<details" + (abiertos ? " open" : "") + ' class="recorrido"><summary><code>' + esc(nombre(r.endpoint)) + "</code><br><small>" + resumenRecorrido(r) + "</small></summary>" + cuerpo + "</details>";
     }).join("");
   }

@@ -55,7 +55,10 @@ export const FIDELIDAD_JS = String.raw`
   var MIDE = function (s) { return L(MIDE_EN[s], MIDE_ES[s]); };
   var ORDEN_SIGNAL = ["llamadas", "http", "datos", "entradas", "contrato", "pantallas", "efectos", "errores", "envoltura", "lectura"];
   // La cadena de trazabilidad: del producto a los datos. Cada eslabón junta una o dos signals.
-  var CADENA = [[["Screen", "Pantalla"], ["pantallas"]], [["HTTP", "HTTP"], ["http"]], [["Endpoint", "Endpoint"], ["entradas", "contrato"]], [["Calls", "Llamadas"], ["llamadas"]], [["Data", "Datos"], ["datos"]], [["External", "Externos"], ["efectos"]]];
+  // Cada señal medida está en un eslabón: un archivo con puntaje bajo siempre muestra dónde se corta. «Lectura» va
+  // primero (lo que el parser no pudo leer frena todo lo demás); la envoltura es del endpoint y el camino de error, de
+  // las llamadas.
+  var CADENA = [[["Read", "Lectura"], ["lectura"]], [["Screen", "Pantalla"], ["pantallas"]], [["HTTP", "HTTP"], ["http"]], [["Endpoint", "Endpoint"], ["entradas", "contrato", "envoltura"]], [["Calls", "Llamadas"], ["llamadas", "errores"]], [["Data", "Datos"], ["datos"]], [["External", "Externos"], ["efectos"]]];
   var CAPA_EN = { entrada: "Entry", logica: "Logic", dominio: "Domain", datos: "Data", interfaz: "Interface", sin_capa: "No layer", otros: "No layer" };
   var CAPA_ES = { entrada: "Entrada", logica: "Lógica", dominio: "Dominio", datos: "Datos", interfaz: "Interfaz", sin_capa: "Sin capa", otros: "Sin capa" };
   var capa = function (k) { return L(CAPA_EN[k], CAPA_ES[k]) || k; };
@@ -96,7 +99,14 @@ export const FIDELIDAD_JS = String.raw`
   };
   // El id que conoce el servidor: "repo-x:src/a.ts", sin el cerebro.
   var idServidor = function (x) { var p = partes(x); return p.repo + ":" + p.ruta; };
-  var porArchivo = function (a) { for (var i = 0; i < filas.length; i++) if (filas[i].a === a) return filas[i]; return null; };
+  // Por id de archivo, sin recorrer la lista en cada búsqueda (el pedido puede traer miles).
+  var POR_ARCHIVO = null;
+  var porArchivo = function (a) {
+    if (!POR_ARCHIVO || POR_ARCHIVO.n !== filas.length) { POR_ARCHIVO = { n: filas.length, m: {} }; filas.forEach(function (x) { if (!POR_ARCHIVO.m[x.a]) POR_ARCHIVO.m[x.a] = x; }); }
+    return POR_ARCHIVO.m[a] || null;
+  };
+  // Los textos del motor marcan el código con comillas invertidas (markdown): en pantalla van como código.
+  var conCodigo = function (t) { return esc(t).replace(/\x60([^\x60]+)\x60/g, "<code>$1</code>"); };
   var nombreFeat = function (id) { return porId[id] ? porId[id].n : id; };
   // en: el plan para el modelo va siempre en inglés; lo visible sigue al idioma.
   var lineas = function (ls, en) { return ls.length > 6 ? "L" + ls.slice(0, 6).join(", L") + (en ? " and " + (ls.length - 6) + " more" : L(" and " + (ls.length - 6) + " more", " y " + (ls.length - 6) + " más")) : "L" + ls.join(", L"); };
@@ -350,8 +360,8 @@ export const FIDELIDAD_JS = String.raw`
     return '<button type="button" class="boton' + on("http") + '" data-acc="resolver" data-que="http"' + a + ">" + L("Write the route", "Escribir la ruta") + "</button>";
   }
   function tarea(x, t) {
-    return '<div class="fd-tarea"><div class="fd-que"><p>' + esc(t[2]) + (t[4].length ? ' <span class="fd-ln">' + lineas(t[4]) + "</span>" : "") + ".</p>" +
-      '<p class="fd-nota">' + esc(t[3]) + '</p></div><div class="fd-hacer">' + accion(x, t) + "</div></div>" +
+    return '<div class="fd-tarea"><div class="fd-que"><p>' + conCodigo(t[2]) + (t[4].length ? ' <span class="fd-ln">' + lineas(t[4]) + "</span>" : "") + ".</p>" +
+      '<p class="fd-nota">' + conCodigo(t[3]) + '</p></div><div class="fd-hacer">' + accion(x, t) + "</div></div>" +
       (abierto && abierto.a === x.a && abierto.que === (t[0] === "llamadas" ? t[0] : t[1] === 1 ? "http" : "") ? panel(x) : "");
   }
   function fila(x) {

@@ -1769,7 +1769,11 @@ function compararCampos(ctx: Contexto, ix: IndiceCodigo, nodo: string | undefine
       ((d["query"] as { requeridosQueNoManda?: string[] } | undefined)?.requeridosQueNoManda?.length ?? 0) +
       ((d["respuesta"] as { esperaYNoViene?: string[] } | undefined)?.esperaYNoViene?.length ?? 0));
   difieren.sort((a, b) => grave(b) - grave(a) || cmp(String(a["ev"]), String(b["ev"])));
+  // Los repos cuyo índice es de antes de que se guardaran los campos de las llamadas, como dato: el visor lo dice en su
+  // idioma sin tener que reconocer el texto del aviso (dec. 315).
+  const reposSinCampos = [...ix.sinCampos].sort(cmp);
   const resumen = {
+    ...(reposSinCampos.length ? { reposSinCampos } : {}),
     llamadasUnidas: unidas.length,
     comparadas,
     sinDiferencias: iguales,
@@ -2133,7 +2137,13 @@ export function simbolosDelVisor(ctx: Contexto): CodigoVisor | null {
     if (i !== undefined) for (const ep of eps) atiende.push([i, ep]);
   }
   atiende.sort((a, b) => a[0] - b[0] || cmp(a[1], b[1]));
-  return { archivos, llaman: aristas(ix.llamadores), usan: aristas(ix.usan), atiende };
+  // Las llamadas que el parser no resolvió, por archivo: el visor las cuenta como huecos de la cadena, igual que
+  // `trazabilidad` por MCP (`huecosDelIndice`). Sin ellas, la traza del visor solo mostraba los huecos HTTP.
+  const sinResolver: NonNullable<CodigoVisor["sinResolver"]> = [];
+  for (const [archivo, e] of [...ix.estructura.entries()].sort((a, b) => cmp(a[0], b[0]))) {
+    for (const x of e.sinResolver ?? []) sinResolver.push([archivo, x.linea, x.llamada, x.motivo ?? ""]);
+  }
+  return { archivos, llaman: aristas(ix.llamadores), usan: aristas(ix.usan), atiende, ...(sinResolver.length ? { sinResolver } : {}) };
 }
 
 export interface CodigoVisor {
@@ -2142,4 +2152,6 @@ export interface CodigoVisor {
   llaman: Array<[number, number, number] | [number, number, number, LlamadaParaSubir]>;
   usan: Array<[number, number, number] | [number, number, number, LlamadaParaSubir]>;
   atiende: Array<[number, string]>;
+  /** `[archivo, línea, llamada, motivo]` de cada llamada sin resolver del índice (motivo vacío si no hay). */
+  sinResolver?: Array<[string, number, string, string]>;
 }

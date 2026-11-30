@@ -92,7 +92,7 @@ export interface DerivaVisor {
   /** Llamadas al propio servidor que el registro declara internas (`internas` en flowbrain.yaml): no son deriva. */
   internasDelServicio?: number;
   /** Comparación de campos (ausente en una deriva calculada antes de que existiera). */
-  campos?: { llamadasUnidas: number; comparadas: number; sinDiferencias: number; conDiferencias: number; noComparables: Array<{ lado: string; motivo: string; llamadas: number; tipos?: string[] }> };
+  campos?: { reposSinCampos?: string[]; llamadasUnidas: number; comparadas: number; sinDiferencias: number; conDiferencias: number; noComparables: Array<{ lado: string; motivo: string; llamadas: number; tipos?: string[] }> };
   camposQueNoCoinciden?: Array<{ llamada: string; ev: string; endpoint: string; cerebro?: string; evEndpoint: string } & Partial<Record<"cuerpo" | "query" | "respuesta", Record<string, unknown>>>>;
   avisos: string[];
 }
@@ -226,6 +226,7 @@ code { font: 12px var(--mono); color: var(--suave); overflow-wrap: anywhere; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid var(--borde2); border-radius: 999px; background: #121620; color: #C9CFDB; font: 500 12px var(--sans); text-decoration: none; }
 a.chip { color: var(--acento); } a.chip:hover { border-color: var(--borde-hover); }
+.chip.chip-falla { padding: 0 8px; font-size: 11px; color: var(--atencion); border-color: var(--atencion-borde); }
 button.chip { min-height: 30px; padding: 0 11px; cursor: pointer; }
 button.chip:hover { border-color: var(--borde-hover); color: #FFFFFF; }
 .chip.on { background: var(--sel-fondo); border-color: var(--primario); color: #FFFFFF; }
@@ -543,7 +544,10 @@ a.nb { text-decoration: none; }
 .m3-busca { position: relative; }
 .m3-busca svg { position: absolute; left: 11px; top: 11px; }
 .m3-busca input { padding-left: 34px; }
-#m3-res { margin-top: 6px; padding: 4px; border: 1px solid #232838; border-radius: 10px; background: var(--tarjeta); }
+#m3-res { margin-top: 6px; padding: 4px; border: 1px solid #232838; border-radius: 10px; background: var(--tarjeta); max-height: 60vh; overflow-y: auto; }
+#m3-res .m3-res-cuenta { margin: 2px 6px 4px; font-size: 11px; color: var(--suave); }
+#m3-res .vacio { margin: 6px; }
+#m3-res .btn { margin: 6px 4px 2px; }
 .tg { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--text); font: 500 13px var(--sans); cursor: pointer; text-align: left; }
 .tg:hover { background: var(--hover); }
 .tg.off { color: #6B7489; } .tg.off .sw { opacity: .25; }
@@ -698,7 +702,7 @@ a.nb { text-decoration: none; }
       </div>
     </div>
     <div class="m3-guia"><span><b ${dos("Drag background", "Arrastrar fondo")}</b> <span ${dos("rotates", "rota")}</span></span><span><b ${dos("Wheel", "Rueda")}</b> <span ${dos("zooms", "acerca")}</span></span><span><b ${dos("Drag node", "Arrastrar nodo")}</b> <span ${dos("moves it with its children", "lo mueve con sus hijos")}</span></span><span class="solo-multi"><b ${dos("Drag the name", "Arrastrar el nombre")}</b> <span ${dos("moves the whole brain", "mueve el cerebro entero")}</span></span><span><b>Shift</b> <span ${dos("moves only the node", "mueve solo el nodo")}</span></span><span><b ${dos("Double click", "Doble clic")}</b> <span ${dos("focuses", "enfoca")}</span></span></div>
-    <div id="m3-asa" role="separator" aria-orientation="vertical" ${attr("title", "Drag to change the width of the detail (double click: original width)", "Arrastrá para cambiar el ancho del detalle (doble clic: ancho original)")}></div>
+    <div id="m3-asa" role="separator" aria-orientation="vertical" tabindex="0" ${attr("title", "Drag to change the width of the detail (double click: original width; with the keyboard, arrows)", "Arrastrá para cambiar el ancho del detalle (doble clic: ancho original; con el teclado, las flechas)")} ${attr("aria-label", "Width of the detail", "Ancho del detalle")}></div>
   </main>
   <aside class="m3-panel m3-der"><div id="m3-detalle"></div></aside>
 </div>

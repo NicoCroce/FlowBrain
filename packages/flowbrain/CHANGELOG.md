@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.13.0 · 2026-11-30
+
+- **El visor, auditado.** Se recorrió vista por vista y ficha por ficha en tres proyectos, en los dos idiomas y en el teléfono; el informe está en `docs/auditoria/F-interfaz.md`, con lo que se arregló y 15 decisiones de diseño (colores, tema claro, teléfono, peso del HTML, dónde mostrar el perfil del proyecto…) que quedan para elegir.
+- **Lo que el índice sabe y no se veía, ahora se ve:** el origen «perfil» con su nombre (salía como «inferido»), la confianza al lado de la cobertura en la ficha de cada pieza, «solo si falla» y la envoltura también en Funcionalidades y en la ficha técnica, las llamadas que el parser no resolvió como huecos de la trazabilidad (como en el MCP) y los imports que no resuelven como eslabón «Lectura» en Fidelidad, que antes dejaba archivos con puntaje 0 sin decir dónde se cortaban.
+- **Sin listas recortadas en silencio.** La ficha de la trazabilidad muestra todo (navegaciones, casos de uso, pantallas, el recorrido entero, quién lo usa); el buscador del Mapa 3D dice cuántas coincidencias hay, de qué cerebro es cada una y deja verlas todas; los huecos de la cadena y las tablas a las que llega una pieza tienen «Ver las N»; un buscador sin resultados dice por qué.
+- **Mismos números y nombres en todas las vistas:** la ficha del 3D ya no da 7 y 8 conexiones a la vez, la fidelidad tiene los mismos colores en la ficha y en Fidelidad, y las capas y relaciones se llaman igual en todas las pantallas.
+- **Con teclado:** las cifras que filtran responden a Enter y el foco no salta al principio al filtrar; el Diagrama 2D se recorre con Tab y abre la ficha con Enter; el panel de detalle se ensancha con las flechas.
+- **El Diagrama 2D cambia de idioma** al tocar EN/ES (quedaba en el idioma en que se abrió).
+- **Incompatible con los índices de la 0.12.** Los proyectos ya indexados se reindexan solos (`flowbrain status` los marca y `sync` los reindexa).
+- **Imports que salen del repo ya no bajan la fidelidad.** En un monorepo indexado por partes, un alias del `tsconfig` hacia el paquete de al lado o un `../` que sale de la raíz se contaban como imports del repo que no resuelven y dejaban archivos en 0; ahora no son huecos de ese repo. Un alias que apunta adentro y no encuentra el archivo sigue avisándose.
+- **Columnas que no existían, fuera.** En Sequelize, el `order` por una asociación, la dirección (`ASC`), las claves `model`/`as` y el alias de un cálculo ya no se toman como columnas de la tabla, y un `include` suma la lectura de la tabla incluida con sus columnas; en TypeORM, una relación dentro de `where`, `select` u `order` no es una columna. El banco mide el caso.
+- **Contratos** avisa que un índice es de antes de que se guardaran los campos de las llamadas por un dato del motor, en el idioma del visor, y ya no confunde con eso otro aviso parecido.
+
 ## 0.12.0 · 2026-11-30
 
 - **Incompatible con los índices de la 0.11.** Los proyectos ya indexados se reindexan solos (`flowbrain status` los marca y `sync` los reindexa). `features.json` cambia de formato (lo lee cualquier FlowBrain desde esta versión; uno viejo se sigue leyendo).

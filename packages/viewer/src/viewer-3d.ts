@@ -59,7 +59,7 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
   var VERBO_EN = { implementa: "implements", navega_a: "navigates to", usa: "uses", llama_a: "calls", lee_de: "reads from", escribe_en: "writes to",
     publica_en: "publishes to", consume_de: "consumes from", depende_de: "depends on", contiene: "contains", vive_en: "lives in", recorrido: "flow",
     prueba: "tests", pertenece_a: "belongs to", decidido_por: "decided by" };
-  var verboTxt = function (v) { return L(VERBO_EN[v] || v.replace(/_/g, " "), v.replace("_", " ")); };
+  var verboTxt = function (v) { return L(VERBO_EN[v] || v.replace(/_/g, " "), v.replace(/_/g, " ")); };
   var ORDEN_VERBOS =["implementa", "navega_a", "usa", "llama_a", "lee_de", "escribe_en", "publica_en", "consume_de", "depende_de", "contiene", "vive_en", "recorrido", "prueba", "pertenece_a", "decidido_por"];
   var colores = {};
   /** Color de un tipo: la variable del tema; si el tema no la tiene (un tipo nuevo), uno estable sacado de su nombre. */
@@ -485,6 +485,8 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
       (x.sinEndpoint || []).forEach(function (h) { hs.push({ pref: p, ev: h.ev, texto: h.l }); });
       (x.ambiguas || []).concat(x.disputadas || []).forEach(function (h) { hs.push({ pref: p, ev: h.ev, texto: h.l + " (" + L("ambiguous", "ambigua") + ")" }); });
     });
+    // Las llamadas internas que el parser no resolvió (como trazabilidad por MCP): la cadena se corta ahí y se dice.
+    ((D.codigo && D.codigo.sinResolver) || []).forEach(function (x) { hs.push({ pref: "", ev: x[0] + "#L" + x[1], tipo: "sin_resolver_codigo", texto: x[2] + (x[3] ? " (" + x[3] + ")" : "") }); });
     RED = redDeFlujo({ multi: MULTI, nodos: D.nodes.map(function (n) { return { id: n.id, tipo: n.t, c: MULTI ? (n.c || 0) : 0, nombre: n.n, archivo: n.t === "componente" && n.at ? n.at.archivo : null, envuelve: n.t === "endpoint" && n.at && n.at.envuelve ? n.at.envuelve : null }; }),
       aristas: D.edges, fichas: D.funcionalidades || [], cruzado: D.cruzado || null, huecos: hs });
     return RED;
@@ -913,7 +915,7 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
   var $ = function (id) { return document.getElementById(id); };
   var sw = function (t) { return '<span class="sw" style="background:' + col(t) + '"></span>'; };
   var on = function (b) { return b ? " on" : ""; };
-  function seleccionar(id) { if (S.selId !== id) { S.todas = {}; S.tabC = null; } S.selId = id; computeRuta(id); computeIso(id); ui(); }
+  function seleccionar(id) { if (S.selId !== id) { S.todas = {}; S.tabC = null; S.todasTablas = false; } S.selId = id; computeRuta(id); computeIso(id); ui(); }
   function irA(id) {
     var n = by[id];
     if (!n) return;
@@ -953,7 +955,7 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
         var partes = TIPOS.filter(function (t) { return porC[c][t[0]]; }).map(function (t) { return porC[c][t[0]] + " " + (porC[c][t[0]] === 1 ? t[2] : t[1]).toLowerCase(); });
         return '<div class="nb m3-rc">' + (MULTI ? puntoC(c) + '<span class="corta">' + esc(CEREBROS[c].nombre) + "</span>" : "") + '<span class="vb">' + esc(partes.join(" · ")) + "</span></div>";
       }).join("") +
-      (tablas.length ? '<span class="lbl m3-sub">' + L("Tables it reaches", "Tablas a las que llega") + '</span>' + tablas.slice(0, 12).map(function (n) { return fila(n, "", MULTI && n.c !== sel.c ? '<span class="mc" style="color:' + colorC(n.c) + ";border-color:" + colorC(n.c) + '">' + esc(CEREBROS[n.c].nombre) + "</span>" : ""); }).join("") + (tablas.length > 12 ? '<p class="vacio">' + L("and " + num(tablas.length - 12) + " more: click an endpoint to see its own.", "y " + (tablas.length - 12) + " más: hacé clic en un endpoint para ver las suyas.") + "</p>" : "") : '<p class="vacio">' + L("It doesn't reach any indexed table.", "No llega a ninguna tabla indexada.") + "</p>") +
+      (tablas.length ? '<span class="lbl m3-sub">' + L("Tables it reaches", "Tablas a las que llega") + '</span>' + (S.todasTablas ? tablas : tablas.slice(0, 12)).map(function (n) { return fila(n, "", MULTI && n.c !== sel.c ? '<span class="mc" style="color:' + colorC(n.c) + ";border-color:" + colorC(n.c) + '">' + esc(CEREBROS[n.c].nombre) + "</span>" : ""); }).join("") + (tablas.length > 12 ? '<button type="button" class="btn" data-todas-tablas="1">' + (S.todasTablas ? L("Show less", "Ver menos") : L("Show all " + num(tablas.length), "Ver las " + num(tablas.length))) + "</button>" : "") : '<p class="vacio">' + L("It doesn't reach any indexed table.", "No llega a ninguna tabla indexada.") + "</p>") +
       (ocultos.length ? '<p class="vacio">' + L(ocultos.join(" and ") + " are turned off in the left panel: that part of the flow isn't drawn.", "Hay " + ocultos.join(" y ") + " apagados en el panel izquierdo: esa parte del recorrido no se dibuja.") + "</p>" : "") };
   }
   /** Conexiones del nodo elegido, todas: primero las de su cerebro y después un grupo por cada otro cerebro, con su color. */
@@ -969,7 +971,7 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
     var tabs = MULTI && ids.length > 1 ? '<div class="m3-tabs" role="tablist">' + ids.map(function (i) {
       return '<button type="button" role="tab" class="m3-tab' + on(i === tab) + '" aria-selected="' + (i === tab) + '" data-tab-c="' + i + '"' + (i === tab ? ' style="border-color:' + colorC(i) + '"' : "") + ">" + puntoC(i) + esc(CEREBROS[i].nombre) + '<span class="ct">' + grupos[i].length + "</span></button>";
     }).join("") + "</div>" : "";
-    return (tabs ? '<h3 class="lbl">' + L("Connections", "Conexiones") + '<span class="ct">' + sel.adj.length + "</span></h3>" + tabs : "") + (tabs ? [tab] : ids).map(function (i) {
+    return (tabs ? '<h3 class="lbl">' + L("Connections", "Conexiones") + '<span class="ct">' + num(sel.deg) + "</span></h3>" + tabs : "") + (tabs ? [tab] : ids).map(function (i) {
       var xs = grupos[i].slice().sort(orden), fuera = MULTI && i !== sel.c;
       var sale = xs.filter(function (a) { return a.e.a === sel; }).length, entra = xs.length - sale;
       var titulo = !MULTI ? L("Connections", "Conexiones") : fuera ? L("With ", "Con ") + CEREBROS[i].nombre : L("In ", "En ") + CEREBROS[i].nombre;
@@ -1001,7 +1003,10 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
       var r = recorridoDe(n);
       rec = r ? plegado(L("End-to-end flow · ", "Recorrido de punta a punta · ") + r.cuenta, r.html) : falta(L("Following the flow it reaches nothing: no call, read or write leaves it.", "Siguiendo el flujo no alcanza nada: ningún llamado, lectura ni escritura sale de ella."));
     }
-    var cnx = n.adj.length ? plegado(L("Connections by brain · " + num(n.adj.length), "Conexiones por cerebro · " + n.adj.length), conexionesDe(n)) : falta(L("No relation in the graph joins it to another piece.", "Ninguna relación del grafo la une a otra pieza."));
+    // La misma cifra que la línea de arriba: piezas conectadas (sin repetir). Si dos piezas se unen por más de una
+    // relación (llama y además lee), se dice cuántas relaciones son.
+    var rels = n.adj.length > n.deg ? L(" (" + num(n.adj.length) + " relations)", " (" + num(n.adj.length) + " relaciones)") : "";
+    var cnx = n.adj.length ? plegado(L("Connections by brain · " + num(n.deg) + rels, "Conexiones por cerebro · " + num(n.deg) + rels), conexionesDe(n)) : falta(L("No relation in the graph joins it to another piece.", "Ninguna relación del grafo la une a otra pieza."));
     return linea + rec + cnx;
   }
   function ui() {
@@ -1034,15 +1039,17 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
     detalle();
   }
   // Capas de la cadena, de arriba hacia abajo (las numera el core).
-  var CAPAS_TZ = [["Features", "Funcionalidad"], ["Screens", "Pantalla"], ["Hooks and components", "Hook / Componente"], ["Files", "Archivo"], ["Endpoints", "Endpoint"],
-    ["Services and methods", "Servicio / Método"], ["Queues and events", "Cola / Evento"], ["Tables", "Tabla"], ["External", "Externo"], ["Other", "Otro"]];
+  // Plural en los dos idiomas: son columnas y grupos de piezas («FUNCIONALIDADES 3»), igual que en inglés.
+  var CAPAS_TZ = [["Features", "Funcionalidades"], ["Screens", "Pantallas"], ["Hooks and components", "Hooks y componentes"], ["Files", "Archivos"], ["Endpoints", "Endpoints"],
+    ["Services and methods", "Servicios y métodos"], ["Queues and events", "Colas y eventos"], ["Tables", "Tablas"], ["External", "Externos"], ["Other", "Otros"]];
   var TOPE_CAPA = 40;
   function huecoTxt(t) {
     if (t === "sin_metodo") return L("No method found that serves this endpoint.", "No se encontró el método que atiende este endpoint.");
     if (t === "truncado") return L("Its walk was cut by depth or number of steps: there may be more below.", "Su recorrido se cortó por profundidad o cantidad de pasos: abajo puede haber más.");
     if (t === "sin_pagina") return L("Table found in the code without a page in the brain.", "Tabla que está en el código y no tiene página en el brain.");
     if (t.indexOf("fuera_del_grafo:") === 0) return L("Touches ", "Toca ") + t.slice(16) + L(", which isn't in the graph.", ", que no está en el grafo.");
-    if (t.indexOf("sin_resolver:") === 0) return L("Unresolved call in this file: ", "Llamada sin resolver en este archivo: ") + t.slice(13);
+    if (t.indexOf("sin_resolver_codigo:") === 0) return L("Call the parser could not resolve (the flow may continue there): ", "Llamada que el parser no resolvió (el recorrido puede seguir por ahí): ") + t.slice(20);
+    if (t.indexOf("sin_resolver:") === 0) return L("HTTP call no endpoint serves: ", "Llamada HTTP que ningún endpoint atiende: ") + t.slice(13);
     return t;
   }
 `
@@ -1079,15 +1086,17 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
       return '<div class="m3-grupo tz-capa"><h3 class="lbl">' + esc(L(cp[0], cp[1])) + '<span class="ct">' + xs.length + "</span></h3>" + ver.map(fila).join("") +
         (xs.length > TOPE_CAPA ? '<button type="button" class="btn" data-tz-todas="' + i + '">' + (TZ.todas[i] ? L("Show less", "Ver menos") : L("Show all " + num(xs.length), "Ver los " + xs.length)) + "</button>" : "") + "</div>";
     }).join("");
-    var nombreDe = function (id) { var x = r.nodos.filter(function (y) { return y.id === id; })[0]; return x ? x.nombre : id; };
+    var nombreDe = function (id) { var x = TZ.idx[id]; return x ? x.nombre : id; };
+    var verH = TZ.todas.h ? r.huecos : r.huecos.slice(0, TOPE_CAPA);
     var huecos = r.huecos.length ? '<div class="m3-caja tz-huecos"><span class="lbl">' + L("Gaps in the chain", "Huecos en la cadena") + '<span class="ct">' + r.huecos.length + "</span></span>" +
-      r.huecos.slice(0, 30).map(function (h) { var n3 = en3(h.en); return '<button type="button" class="nb tz-fila"' + (n3 || TZ.idx[h.en] ? ' data-tz="' + esc(h.en) + '"' : " disabled") + '><span class="tz-txt"><span class="corta">' + esc(nombreDe(h.en)) + '</span><span class="tz-hueco">' + esc(huecoTxt(h.texto)) + "</span>" + (h.ev ? '<code class="tz-ev">' + esc(h.ev) + "</code>" : "") + "</span></button>"; }).join("") +
-      (r.huecos.length > 30 ? '<p class="vacio">' + L("and " + num(r.huecos.length - 30) + " more.", "y " + (r.huecos.length - 30) + " más.") + "</p>" : "") + "</div>" : "";
+      verH.map(function (h) { var n3 = en3(h.en); return '<button type="button" class="nb tz-fila"' + (n3 || TZ.idx[h.en] ? ' data-tz="' + esc(h.en) + '"' : " disabled") + '><span class="tz-txt"><span class="corta">' + esc(nombreDe(h.en)) + '</span><span class="tz-hueco">' + esc(huecoTxt(h.texto)) + "</span>" + (h.ev ? '<code class="tz-ev">' + esc(h.ev) + "</code>" : "") + "</span></button>"; }).join("") +
+      (r.huecos.length > TOPE_CAPA ? '<button type="button" class="btn" data-tz-todas="h">' + (TZ.todas.h ? L("Show less", "Ver menos") : L("Show all " + num(r.huecos.length), "Ver los " + num(r.huecos.length))) + "</button>" : "") + "</div>"
+      : '<div class="m3-caja tz-huecos"><span class="lbl">' + L("Gaps in the chain", "Huecos en la cadena") + '<span class="ct">0</span></span><p class="vacio">' + L("None recorded: every HTTP call in the chain reaches an endpoint and every call between methods was resolved. What the index didn't read at all is in Fidelity.", "Ninguno registrado: cada llamada HTTP de la cadena llega a un endpoint y cada llamada entre métodos quedó resuelta. Lo que el índice no leyó, lo dice Fidelidad.") + "</p></div>";
     var corte = "";
     if (r.truncado) {
       var fuera = Object.keys(r.truncado.fuera).sort(function (a, b) { return r.truncado.fuera[b] - r.truncado.fuera[a]; }).map(function (t) { var k = r.truncado.fuera[t], nm = t === "metodo" ? L(pl(k, "step", "steps"), pl(k, "paso", "pasos")) : TIPO[t] ? (k === 1 ? TIPO[t].uno : TIPO[t].label).toLowerCase() : t; return k + " " + nm; }).join(", ");
       corte = '<p class="vacio tz-corte">' + L("The chain is cut at the " + num(r.truncado.mostrados) + " pieces closest to the origin, out of " + num(r.truncado.total) + ". Left out: " + fuera + ". Start from a piece further along to see that part.",
-        "La cadena se corta en las " + r.truncado.mostrados + " piezas más cercanas al origen, de " + r.truncado.total + ". Quedaron afuera: " + fuera + ". Arrancá desde una pieza más adelante para ver esa parte.") + "</p>";
+        "La cadena se corta en las " + num(r.truncado.mostrados) + " piezas más cercanas al origen, de " + num(r.truncado.total) + ". Quedaron afuera: " + fuera + ". Arrancá desde una pieza más adelante para ver esa parte.") + "</p>";
     }
     var vacia = r.nodos.length <= 1 ? '<p class="vacio">' + L("No flow relation reaches this piece or leaves it: nothing in the graph calls it, draws it or reads it, and it doesn't call anything. If it should, check Fidelity for this file or feature.",
       "Ninguna relación de flujo llega a esta pieza ni sale de ella: nada del grafo la llama, la dibuja ni la lee, y ella no llama a nada. Si debería, revisá Fidelidad de su archivo o funcionalidad.") + "</p>" : "";
@@ -1097,7 +1106,7 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
     return '<div class="m3-cab"><div class="m3-tipo"><span class="sw" style="background:#F5B94A"></span><span class="lbl">' + L("Full traceability", "Trazabilidad completa") + "</span></div>" +
       '<h2 class="m3-nombre">' + (o && by[o.id] ? sw(o.tipo) + " " : "") + esc(o ? o.nombre : TZ.id) + "</h2><code>" + esc(TZ.id) + "</code>" +
       '<p class="m3-resumen">' + L(num(r.nodos.length) + pl(r.nodos.length, " piece", " pieces") + (MULTI ? " in " + cerebrosEn.length + pl(cerebrosEn.length, " brain", " brains") + " · " + saltos + pl(saltos, " jump", " jumps") + " between brains" : "") + ". ↑ reaches it · ↓ it reaches.",
-        r.nodos.length + " piezas" + (MULTI ? " en " + cerebrosEn.length + (cerebrosEn.length === 1 ? " cerebro" : " cerebros") + " · " + saltos + (saltos === 1 ? " salto" : " saltos") + " entre cerebros" : "") + ". ↑ llega a ella · ↓ llega desde ella.") + "</p>" + ruta + "</div>" +
+        num(r.nodos.length) + (r.nodos.length === 1 ? " pieza" : " piezas") + (MULTI ? " en " + cerebrosEn.length + (cerebrosEn.length === 1 ? " cerebro" : " cerebros") + " · " + num(saltos) + (saltos === 1 ? " salto" : " saltos") + " entre cerebros" : "") + ". ↑ llega a ella · ↓ llega desde ella.") + "</p>" + ruta + "</div>" +
       // Las capas apagadas en el diagrama tampoco se prenden acá: se dice cuáles y cómo volver a verlas (dec. 282).
       (MODO_TZ === "cerebros" && DG && DG.capaOff && Object.keys(DG.capaOff).length ? '<p class="m3-resumen tz-marcas">' + esc(L("Layers hidden in the Diagram (2D): ", "Capas ocultas en el Diagrama (2D): ") + Object.keys(DG.capaOff).map(capaTxt).join(", ") + L(". Their methods don't light up here either; the lines go through them. Turn them back on in the Diagram's Layers.", ". Sus métodos tampoco se prenden acá; las líneas pasan por encima. Se vuelven a prender en «Capas» del diagrama.")) + "</p>" : "") +
       (MODO_TZ === "cerebros" && TZ.marca && TZ.marca.size ? '<p class="m3-resumen tz-marcas">' + L("⚠ the file has a method that calls something only if it fails · ◆ endpoint with wrapping (middleware, guards…). Neither lights up as part of the flow: open the piece's card to see them.", "⚠ el archivo tiene un método que llama algo solo si falla · ◆ endpoint con envoltura (middleware, guardas…). Ninguno se prende como parte del flujo: abrí la ficha de la pieza para verlos.") + "</p>" : "") +
@@ -1147,9 +1156,14 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
   function resultados() {
     var q = S.query.trim().toLowerCase(), r = $("m3-res");
     if (!q) { r.innerHTML = ""; r.classList.add("oculto"); return; }
-    var xs = N.filter(function (n) { return n.nombre.toLowerCase().indexOf(q) >= 0 || n.id.toLowerCase().indexOf(q) >= 0; }).sort(function (a, b) { return b.uso - a.uso || (a.id < b.id ? -1 : 1); }).slice(0, 6);
-    r.innerHTML = xs.map(function (n) { return fila(n, TIPO[n.tipo].uno); }).join("");
-    r.classList.toggle("oculto", !xs.length);
+    // Todas las coincidencias, las más usadas primero: se ven 6 y el resto con «Ver las N» (nunca un recorte mudo).
+    var xs = N.filter(function (n) { return n.nombre.toLowerCase().indexOf(q) >= 0 || n.id.toLowerCase().indexOf(q) >= 0; }).sort(function (a, b) { return b.uso - a.uso || (a.id < b.id ? -1 : 1); });
+    var ver = S.todosRes ? xs : xs.slice(0, 6);
+    var marca = function (n) { return MULTI ? '<span class="mc" style="color:' + colorC(n.c) + ";border-color:" + colorC(n.c) + '">' + esc(CEREBROS[n.c].nombre) + "</span>" : ""; };
+    r.innerHTML = xs.length ? '<p class="m3-res-cuenta">' + L(num(xs.length) + pl(xs.length, " match", " matches"), num(xs.length) + (xs.length === 1 ? " coincidencia" : " coincidencias")) + "</p>" + ver.map(function (n) { return fila(n, TIPO[n.tipo].uno, marca(n)); }).join("") +
+      (xs.length > 6 ? '<button type="button" class="btn" data-todos-res="1">' + (S.todosRes ? L("Show less", "Ver menos") : L("Show all " + num(xs.length), "Ver las " + num(xs.length))) + "</button>" : "")
+      : '<p class="vacio">' + L("Nothing in the map is called «" + esc(S.query.trim()) + "». Turned-off types are searched too; if it should be here, check Unassigned or Fidelity for its file.", "Nada del mapa se llama «" + esc(S.query.trim()) + "». Se busca también en los tipos apagados; si debería estar, revisá Sin asociar o Fidelidad de su archivo.") + "</p>";
+    r.classList.remove("oculto");
   }
 
   // El panel de detalle se ensancha arrastrando su borde; el ancho se recuerda en este navegador.
@@ -1165,6 +1179,12 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
     };
     asa.addEventListener("pointerdown", function (ev) { asa.classList.add("on"); window.addEventListener("pointermove", mover); window.addEventListener("pointerup", soltar); ev.preventDefault(); });
     asa.addEventListener("dblclick", function () { poner(300); soltar(); });
+    // Con el teclado: flechas a los lados (←: más ancho, el borde va a la izquierda), Inicio vuelve al ancho original.
+    asa.addEventListener("keydown", function (ev) {
+      var w = parseInt(app.style.getPropertyValue("--der"), 10) || 300;
+      if (ev.key === "ArrowLeft") poner(w + 30); else if (ev.key === "ArrowRight") poner(w - 30); else if (ev.key === "Home") poner(300); else return;
+      ev.preventDefault(); soltar();
+    });
   })();
 
   // El panel izquierdo se pliega para ver el mapa entero: el botón lo oculta y el lienzo toma el ancho (se redimensiona
@@ -1235,6 +1255,7 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
       return;
     }
     if (d.tzTodas) { TZ.todas[d.tzTodas] = !TZ.todas[d.tzTodas]; ui(); return; }
+    if (d.todasTablas) { S.todasTablas = !S.todasTablas; ui(); return; }
     if (d.tzmodo && TZ) {
       if (d.tzmodo !== MODO_TZ) { MODO_TZ = d.tzmodo; verDiagrama(MODO_TZ === "diagrama"); if (MODO_TZ === "cerebros") { encuadrar(); TZ.re = T + 45; } }
       ui(); return;
@@ -1301,7 +1322,8 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
     TIPOS.forEach(function (t) { S.hiddenTypes[t[0]] = !!p[2] && p[2].indexOf(t[0]) < 0; });
     actualizarActivos(); reacomodar(0.3); ui();
   });
-  $("m3-buscar").addEventListener("input", function (ev) { S.query = ev.target.value; resultados(); });
+  $("m3-buscar").addEventListener("input", function (ev) { S.query = ev.target.value; S.todosRes = false; resultados(); });
+  $("m3-res").addEventListener("click", function (ev) { var b = ev.target.closest ? ev.target.closest("[data-todos-res]") : null; if (b) { S.todosRes = !S.todosRes; resultados(); } });
   $("m3-buscar").addEventListener("keydown", function (ev) { var b = $("m3-res").querySelector("button"); if (ev.key === "Enter" && b) b.click(); });
   $("m3-escala").addEventListener("input", function (ev) { S.scale = parseFloat(ev.target.value); $("m3-escala-txt").textContent = S.scale.toFixed(1) + "×"; });
   $("m3-lin").addEventListener("input", function (ev) { S.lineas = parseFloat(ev.target.value) / 100; $("m3-lin-txt").textContent = ev.target.value + "%"; });

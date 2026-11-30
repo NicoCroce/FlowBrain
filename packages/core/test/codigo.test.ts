@@ -339,6 +339,12 @@ describe("consultas de código", () => {
     expect(c.llaman).toContainEqual([pago, post, 15]);
     expect(c.atiende).toContainEqual([post, "svc-bff:POST:/checkout"]);
     expect(simbolosDelVisor(sinIndice)).toBeNull();
+    // Las llamadas sin resolver llegan al visor (sus huecos de la cadena, como trazabilidad por MCP).
+    const conHueco = simbolosDelVisor(contextoDeSalidas(salidasCheckout, contratosCheckout, {
+      archivos: [JSON.stringify({ repo: "r", archivos: [{ ruta: "src/a.ts", simbolos: [{ nombre: "a", tipo: "funcion", linea: 1 }], sinResolver: [{ desde: "a", linea: 3, llamada: "x.hacer", motivo: "receptor sin tipo" }] }] })],
+      extracciones: [],
+    }))!;
+    expect(conHueco.sinResolver).toEqual([["r:src/a.ts", 3, "x.hacer", "receptor sin tipo"]]);
     const hooks = simbolosDelVisor(contextoDeSalidas(salidasCheckout, contratosCheckout, {
       archivos: [JSON.stringify({ repo: "r", archivos: [
         { ruta: "src/useCarrito.ts", simbolos: [{ nombre: "useCarrito", tipo: "funcion", linea: 1 }, { nombre: "user", tipo: "funcion", linea: 5 }] },

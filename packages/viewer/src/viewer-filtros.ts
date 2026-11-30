@@ -212,6 +212,12 @@ export const FILTROS_JS = String.raw`
     // Se vacía en el mismo objeto: la pantalla puede tener S = fl.S() a mano. callado: sin avisar a la pantalla.
     function limpiar(callado) { var ini = inicial(); Object.keys(ini).forEach(function (k) { S[k] = ini[k]; }); if (callado) guardar(); else cambio(true); }
     var numero = function (c, v) { var n = parseInt(v, 10); return isNaN(n) ? c.inicial : Math.min(c.max, Math.max(c.min, n)); };
+    // La pantalla se vuelve a pintar entera al filtrar: con teclado, el foco vuelve al mismo control (no al principio).
+    function reenfocar(b, attr, valor) {
+      if (typeof document === "undefined" || !document.querySelectorAll || !b || b.isConnected !== false) return;
+      var xs = document.querySelectorAll("[data-fl]");
+      for (var i = 0; i < xs.length; i++) if (xs[i].getAttribute("data-fl") === pre && xs[i].getAttribute(attr) === valor && xs[i].focus) { xs[i].focus(); return; }
+    }
     // Los eventos de la pantalla: true si eran del filtro (y ya se atendieron).
     // tipo: "click", "change" o "input" (si no viene, el del evento).
     function manejar(ev, tipo) {
@@ -239,12 +245,13 @@ export const FILTROS_JS = String.raw`
       if (!b || b.getAttribute("data-fl") !== pre) return false;
       if (b.getAttribute("data-fl-limpiar")) { limpiar(false); return true; }
       var g = b.getAttribute("data-grupo");
-      if (g !== null && g !== undefined) { S.grupo = S.grupo === g && g ? "" : g; cambio(true); return true; }
+      if (g !== null && g !== undefined) { S.grupo = S.grupo === g && g ? "" : g; cambio(true); reenfocar(b, "data-grupo", g); return true; }
       var set = b.getAttribute("data-fl-set");
       if (set) {
         var o = JSON.parse(set), ya = Object.keys(o).every(function (k) { return String(S[k]) === String(o[k]); });
         Object.keys(o).forEach(function (k) { var cc = campoDe(k); S[k] = ya ? (cc && cc.inicial !== undefined ? cc.inicial : "") : o[k]; });
         cambio(true);
+        reenfocar(b, "data-fl-set", set);
         return true;
       }
       return false;

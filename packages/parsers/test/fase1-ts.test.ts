@@ -231,6 +231,13 @@ describe("punto 9 · huecos de lectura por archivo: sintaxis rota e imports del 
   it("un import relativo o de un alias del tsconfig que no resuelve es un hueco; una librería de afuera o un recurso (estilos, imágenes) no", () => {
     expect(lect("src/usa.ts")).toEqual(["import L2", "import L3"]);
   });
+  it("un import que sale del repo (un alias del tsconfig hacia el paquete de al lado, un ../ que pasa la raíz) no es un hueco; uno que apunta adentro y falta, sí (dec. 313)", () => {
+    const y = tsParser.extract(leerRepo(join(RAIZ, "fixtures/fase5/fuera-del-repo/web"))) as Extraccion;
+    const l = (a: string) => (y.archivos.find((f) => f.ruta === a)?.lectura ?? []).map((h) => `${h.tipo} L${h.linea}: ${h.detalle}`);
+    expect(l("src/cliente.ts")).toEqual(["import L3: import of the repo that does not resolve: `@/falta`"]);
+    expect(l("eslint.config.js")).toEqual([]);
+    expect(y.archivos.find((f) => f.ruta === "src/cliente.ts")?.importa).toEqual(["src/ayuda.ts"]);
+  });
   it("llega a `coverage` (avisos y detalle) y a la fidelidad del archivo", async () => {
     const { ctx } = await montar("lectura");
     const { cobertura, fidelidad } = await import("@flowbrain/core");
