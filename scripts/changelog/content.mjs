@@ -138,7 +138,78 @@ const fig = (src, en, es, wide) => ({ src, alt: { en: en[0], es: es[0] }, cap: {
 
 export const VERSIONS = [
   {
-    v: '0.8.0', date: '2026-11-30', latest: true, tag: true,
+    v: '0.9.0', date: '2026-11-30', latest: true, tag: true,
+    summary: {
+      en: 'The index reads much more TypeScript and JavaScript code by itself: handlers written in place, route prefixes, monorepos, CommonJS, the common ORMs with their columns, and queues, events and commands as entry points. And what it couldn’t read, it says, file by file.',
+      es: 'El índice lee solo mucho más código TypeScript y JavaScript: handlers escritos en el lugar, prefijos de rutas, monorepos, CommonJS, los ORMs comunes con sus columnas, y colas, eventos y comandos como puntos de entrada. Y lo que no pudo leer lo dice, archivo por archivo.',
+    },
+    note: {
+      en: '<b>Incompatible with 0.8 indexes.</b> Projects already indexed are reindexed by themselves (<code>flowbrain status</code> marks them and <code>sync</code> reindexes them). Endpoint routes that used to come out without their prefix may change: a curated relation that names the old route has to be fixed.',
+      es: '<b>Incompatible con los índices de la 0.8.</b> Los proyectos ya indexados se reindexan solos (<code>flowbrain status</code> los marca y <code>sync</code> los reindexa). Pueden cambiar rutas de endpoints que antes salían sin su prefijo: una relación curada que nombre la ruta vieja hay que corregirla.',
+    },
+    features: [
+      {
+        id: 'routes',
+        title: { en: 'Routes with their prefix, and handlers written in place', es: 'Rutas con su prefijo, y handlers escritos en el lugar' },
+        body: {
+          en: `<p><strong>What it does.</strong> <code>app.use("/api/users", router)</code> and nested routers, <code>fastify.register(plugin, { prefix })</code>, Koa’s <code>app.use(router.routes())</code>, Hono’s <code>app.route("/x", sub)</code> and <code>basePath</code> are composed in a chain, also through functions that receive or return the router. In NestJS, <code>setGlobalPrefix</code> (with its exclusions), URI versioning, <code>RouterModule</code>, <code>@Controller({ path, version })</code>, constants, route arrays and <code>@All</code> are applied. And <code>router.get("/x", (req, res) => …)</code> (Express, Fastify, Koa, Hono), which created the endpoint with no step at all, is now a symbol (<code>GET /x</code>) with what its body calls, also when wrapped in <code>asyncHandler(…)</code>.</p>
+<p><strong>What it is for.</strong> The route in the graph is the one the client calls, so the front end’s calls find their endpoint, and an endpoint written inline has its walk like any other.</p>
+<p><strong>How to use it.</strong> Nothing to do. A route or prefix that can’t be read, or a router nobody mounts, is reported in the file.</p>`,
+          es: `<p><strong>Qué hace.</strong> <code>app.use("/api/users", router)</code> y los routers anidados, <code>fastify.register(plugin, { prefix })</code>, <code>app.use(router.routes())</code> de Koa, <code>app.route("/x", sub)</code> y <code>basePath</code> de Hono se componen en cadena, también a través de funciones que reciben o devuelven el router. En NestJS se aplican <code>setGlobalPrefix</code> (con sus exclusiones), la versión por URI, <code>RouterModule</code>, <code>@Controller({ path, version })</code>, constantes, arreglos de rutas y <code>@All</code>. Y <code>router.get("/x", (req, res) => …)</code> (Express, Fastify, Koa, Hono), que creaba el endpoint sin ningún paso, ahora es un símbolo (<code>GET /x</code>) con lo que llama su cuerpo, también envuelto en <code>asyncHandler(…)</code>.</p>
+<p><strong>Para qué sirve.</strong> La ruta del grafo es la que llama el cliente, así las llamadas del front encuentran su endpoint, y un endpoint escrito en el lugar tiene su recorrido como cualquier otro.</p>
+<p><strong>Cómo se usa.</strong> No hay que hacer nada. Una ruta o un prefijo que no se puede leer, o un router que nadie monta, queda avisado en el archivo.</p>`,
+        },
+        figs: [],
+      },
+      {
+        id: 'orms',
+        title: { en: 'Data access in the common ORMs, with columns', es: 'Accesos a datos de los ORMs comunes, con columnas' },
+        body: {
+          en: `<p><strong>What it does.</strong> Besides Prisma and Kysely: TypeORM (<code>Repository&lt;X&gt;</code>, <code>@InjectRepository</code>, <code>manager.find(X, …)</code>, query builder), Sequelize, Mongoose, MongoDB’s native driver (<code>db.collection("x")</code>), Drizzle, Knex and hand-written SQL (<code>pool.query("SELECT …")</code>, <code>sql\`…\`</code>, <code>$queryRaw</code>). Each access says the columns the code names (<code>where</code>, <code>select</code>, <code>data</code>, <code>set</code>, <code>values</code>, the SQL’s).</p>
+<p><strong>What it is for.</strong> The chain of an endpoint reaches its tables without writing an extractor, and you know which columns it touches.</p>`,
+          es: `<p><strong>Qué hace.</strong> Además de Prisma y Kysely: TypeORM (<code>Repository&lt;X&gt;</code>, <code>@InjectRepository</code>, <code>manager.find(X, …)</code>, query builder), Sequelize, Mongoose, el driver nativo de MongoDB (<code>db.collection("x")</code>), Drizzle, Knex y el SQL escrito a mano (<code>pool.query("SELECT …")</code>, <code>sql\`…\`</code>, <code>$queryRaw</code>). Cada acceso dice las columnas que nombra el código (<code>where</code>, <code>select</code>, <code>data</code>, <code>set</code>, <code>values</code>, las del SQL).</p>
+<p><strong>Para qué sirve.</strong> La cadena de un endpoint llega a sus tablas sin escribir un extractor, y sabés qué columnas toca.</p>`,
+        },
+        figs: [],
+      },
+      {
+        id: 'entry-points',
+        title: { en: 'Queues, events and commands are entry points', es: 'Colas, eventos y comandos son puntos de entrada' },
+        body: {
+          en: `<p><strong>What it does.</strong> A queue consumer (Bull, BullMQ, SQS, RabbitMQ, Kafka), an event or message (<code>@EventPattern</code>, <code>@MessagePattern</code>, <code>@OnEvent</code>, <code>@SubscribeMessage</code>, TypeORM subscribers) and a console command (nest-commander, nestjs-console, commander, yargs) are <code>COLA</code>, <code>EVENTO</code> and <code>COMANDO</code> endpoints: they are walked like an HTTP one even if nobody in the repo publishes the message, and <code>deriva</code> doesn’t count them as uncalled.</p>
+<p><strong>What it is for.</strong> What a job or a listener touches shows up in the impact of a table, like an HTTP endpoint.</p>`,
+          es: `<p><strong>Qué hace.</strong> Un consumidor de una cola (Bull, BullMQ, SQS, RabbitMQ, Kafka), un evento o mensaje (<code>@EventPattern</code>, <code>@MessagePattern</code>, <code>@OnEvent</code>, <code>@SubscribeMessage</code>, subscribers de TypeORM) y un comando de consola (nest-commander, nestjs-console, commander, yargs) son endpoints <code>COLA</code>, <code>EVENTO</code> y <code>COMANDO</code>: se recorren como uno HTTP aunque nadie del repo publique el mensaje, y <code>deriva</code> no los cuenta como sin llamadas.</p>
+<p><strong>Para qué sirve.</strong> Lo que toca un job o un listener aparece en el impacto de una tabla, como un endpoint HTTP.</p>`,
+        },
+        figs: [],
+      },
+      {
+        id: 'more-ts',
+        title: { en: 'More TypeScript and JavaScript read right', es: 'Más TypeScript y JavaScript bien leído' },
+        body: {
+          en: `<ul>
+<li><b>Monorepos.</b> An import from another workspace package (<code>@company/shared</code>, also with subpaths) goes to its source even if its <code>package.json</code> points to <code>dist/</code>, and <code>paths</code> aliases are looked up in the closest tsconfig upwards, as <code>tsc</code> does (in a JavaScript project, <code>jsconfig.json</code>).</li>
+<li><b><code>await</code>, <code>.then</code>, <code>.map</code>, <code>for … of</code> and <code>Promise.all</code></b> no longer lose the call: the index brings minimal types for <code>Promise</code>, <code>Array</code>, <code>Map</code> and <code>Set</code>.</li>
+<li><b>Inheritance and injection without invented steps.</b> A call on a field typed with a base class or an interface with several implementations goes to what is built or injected (<code>new X()</code>, <code>@Inject(TOKEN)</code>, <code>useClass</code>, <code>useFactory</code>); with a single production implementation, to that one; otherwise it stays as an unresolved dispatch, with a notice.</li>
+<li><b>CommonJS.</b> <code>require(…)</code>, <code>exports.x = …</code> and <code>module.exports = { … }</code> are read like their ESM equivalents.</li>
+<li><b>Guards confirmed by the code.</b> In NestJS, <code>@Public()</code> only removes a guard if that guard’s code reads the mark; a <code>currentUser</code> counts as a guard only if it rejects the request; express-jwt’s <code>.unless({ path })</code> leaves those routes out.</li>
+<li><b>What couldn’t be read is said, file by file.</b> A file with a syntax error, an import of the repo that doesn’t resolve and a route that can’t be evaluated go to <code>coverage</code> (with their line) and to the file’s fidelity, with the new signal «File read».</li>
+</ul>`,
+          es: `<ul>
+<li><b>Monorepos.</b> Un import de otro paquete del workspace (<code>@empresa/compartido</code>, también con subrutas) va a su fuente aunque el <code>package.json</code> apunte a <code>dist/</code>, y los alias de <code>paths</code> se buscan en el tsconfig más cercano hacia arriba, como hace <code>tsc</code> (en un proyecto JavaScript, el <code>jsconfig.json</code>).</li>
+<li><b><code>await</code>, <code>.then</code>, <code>.map</code>, <code>for … of</code> y <code>Promise.all</code></b> ya no pierden la llamada: el índice trae tipos mínimos de <code>Promise</code>, <code>Array</code>, <code>Map</code> y <code>Set</code>.</li>
+<li><b>Herencia e inyección sin pasos inventados.</b> Una llamada sobre un campo tipado con una clase base o una interfaz de varias implementaciones va a lo que se construye o se inyecta (<code>new X()</code>, <code>@Inject(TOKEN)</code>, <code>useClass</code>, <code>useFactory</code>); si hay una sola implementación de producción, a esa; si no, queda como despacho sin resolver, con aviso.</li>
+<li><b>CommonJS.</b> <code>require(…)</code>, <code>exports.x = …</code> y <code>module.exports = { … }</code> se leen como sus equivalentes ESM.</li>
+<li><b>Guardas confirmadas por el código.</b> En NestJS, <code>@Public()</code> solo saca un guard si el código de ese guard lee la marca; un <code>currentUser</code> cuenta como guarda solo si rechaza el pedido; <code>.unless({ path })</code> de express-jwt deja afuera esas rutas.</li>
+<li><b>Lo que no se pudo leer se dice, archivo por archivo.</b> Un archivo con error de sintaxis, un import del repo que no resuelve y una ruta que no se puede evaluar quedan en <code>coverage</code> (con su línea) y en la fidelidad del archivo, con la señal nueva «Lectura del archivo».</li>
+</ul>`,
+        },
+        figs: [],
+      },
+    ],
+  },
+  {
+    v: '0.8.0', date: '2026-11-30', tag: true,
     summary: {
       en: 'Nothing gets cut anymore: walks go end to end and MCP answers arrive in pages instead of being trimmed. The trace shows what runs before an endpoint (its wrapping) and what runs only when something fails, and what an extractor declares is marked as such and runs only after you approve it.',
       es: 'Ya no se recorta nada: los recorridos van de punta a punta y las respuestas del MCP llegan por páginas en vez de cortarse. La traza muestra lo que corre antes de un endpoint (su envoltura) y lo que corre solo cuando algo falla, y lo que declara un extractor se marca como tal y corre solo cuando lo aprobás.',

@@ -20,7 +20,8 @@
   <aside class="indice">
     <p class="lbl">Versions</p>
     <ol>
-<li><a href="#v0-8-0"><span class="nv">0.8.0</span><span class="chip on">latest</span><span class="nd">2026-11-30</span></a></li>
+<li><a href="#v0-9-0"><span class="nv">0.9.0</span><span class="chip on">latest</span><span class="nd">2026-11-30</span></a></li>
+<li><a href="#v0-8-0"><span class="nv">0.8.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-7-0"><span class="nv">0.7.0</span><span class="nd">2026-11-29</span></a></li>
 <li><a href="#v0-6-0"><span class="nv">0.6.0</span><span class="nd">2026-11-29</span></a></li>
 <li><a href="#v0-5-0"><span class="nv">0.5.0</span><span class="nd">2026-11-28</span></a></li>
@@ -38,9 +39,57 @@
     <p class="intro">Every published version, newest first: what each feature does, what it is for and how to use it.</p>
     <p class="note">Screenshots come from a small sample project (an online shop split into three services: <code>tienda</code>, <code>catalogo</code> and <code>envios</code>), taken with the code of each version. Your project will show its own names.</p>
 
+<section class="version" id="v0-9-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.9.0</h2><span class="chip on">latest</span><time datetime="2026-11-30">2026-11-30</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.9.0">GitHub release</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.9.0">npm 0.9.0</a></div>
+  </header>
+  <p class="summary">The index reads much more TypeScript and JavaScript code by itself: handlers written in place, route prefixes, monorepos, CommonJS, the common ORMs with their columns, and queues, events and commands as entry points. And what it couldn’t read, it says, file by file.</p>
+  <p class="note"><b>Incompatible with 0.8 indexes.</b> Projects already indexed are reindexed by themselves (<code>flowbrain status</code> marks them and <code>sync</code> reindexes them). Endpoint routes that used to come out without their prefix may change: a curated relation that names the old route has to be fixed.</p>
+  
+<article class="feat" id="v0-9-0-routes">
+  <h3>Routes with their prefix, and handlers written in place</h3>
+  <div class="txt"><p><strong>What it does.</strong> <code>app.use("/api/users", router)</code> and nested routers, <code>fastify.register(plugin, { prefix })</code>, Koa’s <code>app.use(router.routes())</code>, Hono’s <code>app.route("/x", sub)</code> and <code>basePath</code> are composed in a chain, also through functions that receive or return the router. In NestJS, <code>setGlobalPrefix</code> (with its exclusions), URI versioning, <code>RouterModule</code>, <code>@Controller({ path, version })</code>, constants, route arrays and <code>@All</code> are applied. And <code>router.get("/x", (req, res) => …)</code> (Express, Fastify, Koa, Hono), which created the endpoint with no step at all, is now a symbol (<code>GET /x</code>) with what its body calls, also when wrapped in <code>asyncHandler(…)</code>.</p>
+<p><strong>What it is for.</strong> The route in the graph is the one the client calls, so the front end’s calls find their endpoint, and an endpoint written inline has its walk like any other.</p>
+<p><strong>How to use it.</strong> Nothing to do. A route or prefix that can’t be read, or a router nobody mounts, is reported in the file.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-9-0-orms">
+  <h3>Data access in the common ORMs, with columns</h3>
+  <div class="txt"><p><strong>What it does.</strong> Besides Prisma and Kysely: TypeORM (<code>Repository&lt;X&gt;</code>, <code>@InjectRepository</code>, <code>manager.find(X, …)</code>, query builder), Sequelize, Mongoose, MongoDB’s native driver (<code>db.collection("x")</code>), Drizzle, Knex and hand-written SQL (<code>pool.query("SELECT …")</code>, <code>sql`…`</code>, <code>$queryRaw</code>). Each access says the columns the code names (<code>where</code>, <code>select</code>, <code>data</code>, <code>set</code>, <code>values</code>, the SQL’s).</p>
+<p><strong>What it is for.</strong> The chain of an endpoint reaches its tables without writing an extractor, and you know which columns it touches.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-9-0-entry-points">
+  <h3>Queues, events and commands are entry points</h3>
+  <div class="txt"><p><strong>What it does.</strong> A queue consumer (Bull, BullMQ, SQS, RabbitMQ, Kafka), an event or message (<code>@EventPattern</code>, <code>@MessagePattern</code>, <code>@OnEvent</code>, <code>@SubscribeMessage</code>, TypeORM subscribers) and a console command (nest-commander, nestjs-console, commander, yargs) are <code>COLA</code>, <code>EVENTO</code> and <code>COMANDO</code> endpoints: they are walked like an HTTP one even if nobody in the repo publishes the message, and <code>deriva</code> doesn’t count them as uncalled.</p>
+<p><strong>What it is for.</strong> What a job or a listener touches shows up in the impact of a table, like an HTTP endpoint.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-9-0-more-ts">
+  <h3>More TypeScript and JavaScript read right</h3>
+  <div class="txt"><ul>
+<li><b>Monorepos.</b> An import from another workspace package (<code>@company/shared</code>, also with subpaths) goes to its source even if its <code>package.json</code> points to <code>dist/</code>, and <code>paths</code> aliases are looked up in the closest tsconfig upwards, as <code>tsc</code> does (in a JavaScript project, <code>jsconfig.json</code>).</li>
+<li><b><code>await</code>, <code>.then</code>, <code>.map</code>, <code>for … of</code> and <code>Promise.all</code></b> no longer lose the call: the index brings minimal types for <code>Promise</code>, <code>Array</code>, <code>Map</code> and <code>Set</code>.</li>
+<li><b>Inheritance and injection without invented steps.</b> A call on a field typed with a base class or an interface with several implementations goes to what is built or injected (<code>new X()</code>, <code>@Inject(TOKEN)</code>, <code>useClass</code>, <code>useFactory</code>); with a single production implementation, to that one; otherwise it stays as an unresolved dispatch, with a notice.</li>
+<li><b>CommonJS.</b> <code>require(…)</code>, <code>exports.x = …</code> and <code>module.exports = { … }</code> are read like their ESM equivalents.</li>
+<li><b>Guards confirmed by the code.</b> In NestJS, <code>@Public()</code> only removes a guard if that guard’s code reads the mark; a <code>currentUser</code> counts as a guard only if it rejects the request; express-jwt’s <code>.unless({ path })</code> leaves those routes out.</li>
+<li><b>What couldn’t be read is said, file by file.</b> A file with a syntax error, an import of the repo that doesn’t resolve and a route that can’t be evaluated go to <code>coverage</code> (with their line) and to the file’s fidelity, with the new signal «File read».</li>
+</ul></div>
+  
+  
+</article>
+</section>
+
 <section class="version" id="v0-8-0">
   <header class="vhead">
-    <div class="vtitle"><h2>0.8.0</h2><span class="chip on">latest</span><time datetime="2026-11-30">2026-11-30</time></div>
+    <div class="vtitle"><h2>0.8.0</h2><time datetime="2026-11-30">2026-11-30</time></div>
     <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.8.0">GitHub release</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.8.0">npm 0.8.0</a></div>
   </header>
   <p class="summary">Nothing gets cut anymore: walks go end to end and MCP answers arrive in pages instead of being trimmed. The trace shows what runs before an endpoint (its wrapping) and what runs only when something fails, and what an extractor declares is marked as such and runs only after you approve it.</p>
