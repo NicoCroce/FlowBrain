@@ -32,6 +32,6 @@ jobs:
           pnpm build
           cd packages/flowbrain && npm pack --pack-destination "$RUNNER_TEMP"
           mkdir "$RUNNER_TEMP/inst" && cd "$RUNNER_TEMP/inst" && npm init -y >/dev/null
-          npm install "$RUNNER_TEMP"/flowbrain-*.tgz
+          npm install "$RUNNER_TEMP"/*flowbrain-*.tgz
           ./node_modules/.bin/flowbrain --version
           ./node_modules/.bin/flowbrain help >/dev/null
