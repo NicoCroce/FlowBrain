@@ -70,18 +70,21 @@ describe("pnpm release", () => {
     expect(problemaDeOrden("0.1.0", [], [])).toBeNull();
   });
   it("lee los argumentos del modo --desde", () => {
-    expect(leerArgumentos(["minor", "--dry-run"])).toEqual({ pedido: "minor", desde: null, seco: true, preparar: false, promover: false });
-    expect(leerArgumentos(["0.3.0", "--desde", "a4486a8"])).toEqual({ pedido: "0.3.0", desde: "a4486a8", seco: false, preparar: false, promover: false });
-    expect(leerArgumentos(["--desde=a4486a8", "0.3.0", "--preparar"])).toEqual({ pedido: "0.3.0", desde: "a4486a8", seco: false, preparar: true, promover: false });
-    expect(leerArgumentos(["0.3.0", "--desde", "a4486a8", "--dry-run"])).toEqual({ pedido: "0.3.0", desde: "a4486a8", seco: true, preparar: false, promover: false });
+    expect(leerArgumentos(["minor", "--dry-run"])).toEqual({ pedido: "minor", desde: null, seco: true, preparar: false, promover: false, sinCi: false });
+    expect(leerArgumentos(["0.3.0", "--desde", "a4486a8"])).toEqual({ pedido: "0.3.0", desde: "a4486a8", seco: false, preparar: false, promover: false, sinCi: false });
+    expect(leerArgumentos(["--desde=a4486a8", "0.3.0", "--preparar"])).toEqual({ pedido: "0.3.0", desde: "a4486a8", seco: false, preparar: true, promover: false, sinCi: false });
+    expect(leerArgumentos(["0.3.0", "--desde", "a4486a8", "--dry-run"])).toEqual({ pedido: "0.3.0", desde: "a4486a8", seco: true, preparar: false, promover: false, sinCi: false });
     expect(() => leerArgumentos(["0.3.0", "--desde"])).toThrow(/necesita un commit/);
     expect(() => leerArgumentos(["minor", "--desde", "a4486a8"])).toThrow(/versión va explícita/);
     expect(() => leerArgumentos(["0.3.0", "--preparar"])).toThrow(/--preparar es para --desde/);
+    // --sin-ci (dec. 316): solo para un corte, nunca para publicar desde main.
+    expect(leerArgumentos(["0.3.0", "--desde", "a4486a8", "--sin-ci"])).toEqual({ pedido: "0.3.0", desde: "a4486a8", seco: false, preparar: false, promover: false, sinCi: true });
+    expect(() => leerArgumentos(["0.3.0", "--sin-ci"])).toThrow(/--sin-ci es para --desde/);
     expect(ramaDeRelease("0.3.0")).toBe("release/v0.3.0");
   });
 
   it("--promover va solo y con la versión explícita (dec. 299)", () => {
-    expect(leerArgumentos(["0.3.0", "--promover", "--dry-run"])).toEqual({ pedido: "0.3.0", desde: null, seco: true, preparar: false, promover: true });
+    expect(leerArgumentos(["0.3.0", "--promover", "--dry-run"])).toEqual({ pedido: "0.3.0", desde: null, seco: true, preparar: false, promover: true, sinCi: false });
     expect(() => leerArgumentos(["minor", "--promover"])).toThrow(/versión va explícita/);
     expect(() => leerArgumentos(["0.3.0", "--promover", "--desde", "a4486a8"])).toThrow(/--promover va solo/);
   });

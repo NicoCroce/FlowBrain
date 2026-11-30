@@ -5,7 +5,8 @@
 // versión) en un worktree temporal, así el checkout de main no se toca, y publica, tagea y pushea desde ahí.
 // Dos canales (dec. 299): se publica en `next` y, después de probarla (`npx -y @nicocroce/flowbrain@next`), se promueve
 // a `latest` con `pnpm release x.y.z --promover`. Publicar exige la CI verde del commit que se publica (o del corte, con
-// --desde): sin `gh` o sin una corrida verde, no publica.
+// --desde): sin `gh` o sin una corrida verde, no publica. Con --desde, `--sin-ci` publica igual un corte que no tiene
+// corrida verde (dec. 316): lo dice bien visible y lo único que lo comprueba es typecheck, tests y build en esta máquina.
 // Cada paso mira si ya está hecho (versión en npm, tag local, tag en origin), así que se puede repetir si algo falla a
 // mitad. Las versiones van en orden: no publica una menor que la última en npm ni saltea una del CHANGELOG.
 import { spawnSync } from "node:child_process";
@@ -125,11 +126,13 @@ export function leerArgumentos(args) {
   const seco = args.includes("--dry-run");
   const preparar = args.includes("--preparar");
   const promover = args.includes("--promover");
+  const sinCi = args.includes("--sin-ci");
+  if (sinCi && !desde) throw new Error("--sin-ci es para --desde: pnpm release x.y.z --desde <commit> --sin-ci");
   if (promover && (desde || preparar)) throw new Error("--promover va solo: pnpm release x.y.z --promover [--dry-run]");
   if (promover && !/^\d+\.\d+\.\d+$/.test(pedido ?? "")) throw new Error("con --promover, la versión va explícita: pnpm release x.y.z --promover");
   if (desde && !/^\d+\.\d+\.\d+$/.test(pedido ?? "")) throw new Error("con --desde, la versión va explícita: pnpm release x.y.z --desde <commit>");
   if (preparar && !desde) throw new Error("--preparar es para --desde: pnpm release x.y.z --desde <commit> --preparar");
-  return { pedido, desde, seco, preparar, promover };
+  return { pedido, desde, seco, preparar, promover, sinCi };
 }
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -184,6 +187,17 @@ async function exigirCiVerde(sha, { seco }) {
   }
   if (v.estado !== "verde") throw new Error(v.detalle);
   console.log(`  ${v.detalle}`);
+}
+/**
+ * Publicar un corte sin exigirle la CI verde (`--sin-ci`, dec. 316): muestra cómo está la CI de ese commit y avisa qué
+ * es lo único que lo comprueba. Para cortes que nunca tuvieron corrida (la CI corre solo para la punta de cada push).
+ */
+function avisarSinCi(sha, { seco }) {
+  paso(`CI de ${sha.slice(0, 7)} (--sin-ci)`);
+  const v = ciDe(sha);
+  if (v.estado === "verde") return console.log(`  ${v.detalle}: --sin-ci no hacía falta`);
+  console.log(`  ⚠ ${v.detalle}`);
+  console.log(`  ⚠ ${seco ? "Se publicaría" : "Se publica"} igual, sin CI verde: lo único que comprueba este corte es typecheck, tests y build en esta máquina (no en Linux ni en las otras versiones de Node).`);
 }
 const paso = (t) => console.log(`\n▸ ${t}`);
 
@@ -279,11 +293,11 @@ async function publicarDesdeMain({ pedido, seco }) {
   console.log(CHANGELOG_VISUAL(version));
 }
 
-async function publicarDesdeCorte({ pedido: version, desde, seco, preparar }) {
+async function publicarDesdeCorte({ pedido: version, desde, seco, preparar, sinCi }) {
   controlarMain({ permitirChangelog: false });
   const tag = `v${version}`;
   const rama = ramaDeRelease(version);
-  const reintento = `pnpm release ${version} --desde ${desde}`;
+  const reintento = `pnpm release ${version} --desde ${desde}${sinCi ? " --sin-ci" : ""}`;
 
   // El corte tiene que ser un commit de main; el CHANGELOG de main tiene que tener la versión.
   if (!gitOk("rev-parse", "--verify", "-q", `${desde}^{commit}`)) throw new Error(`no encuentro el commit ${desde}`);
@@ -315,7 +329,8 @@ async function publicarDesdeCorte({ pedido: version, desde, seco, preparar }) {
   if (publicada && tagRemoto) return console.log("\nNada que hacer: esa versión ya está publicada y con su tag.");
   if (publicada && !ramaExiste) throw new Error(`${version} ya está en npm pero no hay rama ${rama} para tagear: creá el tag a mano en el commit que se publicó`);
   // La CI corre en main: lo que se exige verde es el corte (la rama solo le suma la versión y el CHANGELOG).
-  if (seco || preparar) await exigirCiVerde(corte, { seco: true });
+  if ((seco || preparar) && sinCi) avisarSinCi(corte, { seco: true });
+  else if (seco || preparar) await exigirCiVerde(corte, { seco: true });
   if (seco) return console.log(`\n(--dry-run: no se cambió nada; se publicaría en el canal ${CANAL_NUEVO})`);
 
   // Worktree temporal con la rama: el checkout de main no se toca.
@@ -357,7 +372,8 @@ async function publicarDesdeCorte({ pedido: version, desde, seco, preparar }) {
   }
 
   if (!publicada) {
-    await exigirCiVerde(corte, { seco: false });
+    if (sinCi) avisarSinCi(corte, { seco: false });
+    else await exigirCiVerde(corte, { seco: false });
     paso(`npm publish --tag ${CANAL_NUEVO} (corre typecheck, tests y build; después te pide el 2FA)`);
     correr("npm", ["publish", "--tag", CANAL_NUEVO], { cwd: pkgDirW });
     await esperarNpm(nombre, version, reintento);
