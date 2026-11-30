@@ -464,3 +464,55 @@ describe("paridad de una migración", () => {
     expect(() => paridadEntre({ ctx: solo("svc-viejo"), svc: "svc-nuevo", cerebro: "legado" }, { ctx: solo("svc-nuevo"), svc: "svc-nuevo", cerebro: "back" })).toThrow(/no such service: svc-nuevo in brain legado/);
   });
 });
+
+describe("índice de código contra un grafo que cambió", () => {
+  it("una llamada unida a un endpoint que ya no está en el contrato queda pendiente y `deriva` la lista sin atender (C-A3a)", () => {
+    const j = JSON.parse(extraccionCheckout) as { aristas: unknown[] };
+    j.aristas.push({ dato: null, desde: "svc-bff", endpoint: "svc-payments:POST:/pagos-viejo", evidencia: "repo-tienda:apps/bff/src/clients/payments.ts#L20", hasta: "svc-payments", origen: "parser", verbo: "llama_a" });
+    const c = contextoDeSalidas(salidasCheckout, contratosCheckout, { archivos: archivosCheckout, extracciones: [JSON.stringify(j)] });
+    const ev = "repo-tienda:apps/bff/src/clients/payments.ts#L20";
+    expect(c.codigo!.llamadasUnidas.some((u) => u.evidencia === ev)).toBe(false);
+    expect(c.codigo!.llamadasPendientes.find((l) => l.evidencia === ev)).toEqual({
+      desde: "svc-bff",
+      referencia: "POST /pagos-viejo",
+      motivo: "endpoint no longer in the contract of svc-payments: svc-payments:POST:/pagos-viejo; the caller was indexed against an older contract (run flowbrain sync --force)",
+      evidencia: ev,
+      candidatos: [],
+      llamada: { metodo: "POST", ruta: "/pagos-viejo", base: "" },
+    });
+    const r = deriva(c, { budget_tokens: null }) as { llamadasSinEndpoint: Array<{ ev: string; desde: string; llamada: string }> };
+    expect(r.llamadasSinEndpoint).toContainEqual({ desde: "svc-bff", llamada: "POST /pagos-viejo", ev });
+    // La que sigue en el contrato, sigue unida.
+    expect(c.codigo!.llamadasUnidas.map((u) => u.endpoint)).toContain("svc-payments:POST:/payments");
+  });
+
+  it("commitDe sube de carpeta hasta encontrar `.git`, carpeta o archivo, como git (C-A1)", async () => {
+    const raiz = await mkdtemp(join(tmpdir(), "brain-sube-"));
+    await mkdir(join(raiz, "mono/.git/refs/heads"), { recursive: true });
+    await mkdir(join(raiz, "mono/apps/web/src"), { recursive: true });
+    await writeFile(join(raiz, "mono/.git/HEAD"), "ref: refs/heads/main\n");
+    await writeFile(join(raiz, "mono/.git/refs/heads/main"), `${"c".repeat(40)}\n`);
+    expect(await commitDe(join(raiz, "mono/apps/web/src"))).toBe("c".repeat(40));
+    // Un worktree: `.git` es un archivo con `gitdir:`, también arriba de la carpeta pedida.
+    await mkdir(join(raiz, "wt/paquete"), { recursive: true });
+    await mkdir(join(raiz, "gitdir-wt"), { recursive: true });
+    await writeFile(join(raiz, "gitdir-wt/HEAD"), `${"d".repeat(40)}\n`);
+    await writeFile(join(raiz, "wt/.git"), `gitdir: ${join(raiz, "gitdir-wt")}\n`);
+    expect(await commitDe(join(raiz, "wt/paquete"))).toBe("d".repeat(40));
+    // Una carpeta que no existe no hereda el commit del repo que la contendría.
+    expect(await commitDe(join(raiz, "mono/apps/borrada"))).toBeNull();
+  });
+
+  it("un índice hecho con cambios sin commitear lo dice en los avisos (C-A2)", () => {
+    const archivos = archivosCheckout.map((a) => {
+      const j = JSON.parse(a) as { repo: string; commit?: string };
+      return j.repo === "repo-tienda" ? JSON.stringify({ ...j, commit: "b".repeat(40), sucio: 3 }) : a;
+    });
+    const c = contextoDeSalidas(salidasCheckout, contratosCheckout, { archivos, extracciones: [extraccionCheckout] });
+    expect(c.codigo!.sucios).toEqual({ "repo-tienda": 3 });
+    const r = deriva(c, {}) as { avisos: string[] };
+    expect(r.avisos).toContain(`index of repo-tienda includes 3 uncommitted changes on top of ${"b".repeat(12)}`);
+    // Sin el campo (o en 0), nada.
+    expect(ctx.codigo!.sucios).toEqual({});
+  });
+});

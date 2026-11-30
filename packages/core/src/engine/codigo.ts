@@ -34,12 +34,16 @@ import { tokens } from "./proyeccion.js";
  */
 
 export interface IndiceCodigo {
+  /** El grafo no corresponde al índice ni a las páginas de hoy (un `compile` que falló o no se corrió): por qué (dec. 292). */
+  grafoViejo?: string;
   fichas: Map<string, Ficha>;
   dependencias: Dependencia[];
   estructura: Map<string, EstructuraArchivo>;
   recorredor: Recorredor;
   /** repo → commit de HEAD al indexar. */
   commits: Record<string, string>;
+  /** repo → cambios sin commitear que había en el clon al indexar (`sucio` del manifiesto); solo los que tenían alguno. */
+  sucios: Record<string, number>;
   /** Repos indexados por un FlowBrain anterior (\`version\` menor que \`VERSION_INDICE\`): no ven todo lo que ve el actual. */
   indiceAnterior?: string[];
   /** repo → ruta del clon relativa al brain (de `_build/files`). */
@@ -104,6 +108,8 @@ export interface DatosArchivo {
   /** Llamadas a sistemas externos (SDKs, librerías, APIs de terceros), y las de una dependencia sin clasificar. */
   efectos: number;
   sinClasificar: Array<{ dependencia: string; linea: number }>;
+  /** Cuántos accesos y llamadas de la extracción salen de cada origen (`parser`, `perfil`, `extractor`, `inferido`): la confianza (dec. 298). */
+  origenes: Record<string, number>;
 }
 
 const clave = (archivo: string, simbolo: string) => `${archivo}#${simbolo}`;
@@ -116,6 +122,7 @@ const partes = (k: string) => {
 export function crearIndiceCodigo(graph: Graph, fichas: Ficha[], archivos: string[], extracciones: string[]): IndiceCodigo {
   const estructura = new Map<string, EstructuraArchivo>();
   const commits: Record<string, string> = {};
+  const sucios: Record<string, number> = {};
   const indiceAnterior: string[] = [];
   const raices: Record<string, string> = {};
   const sinReferencias = new Set<string>();
@@ -124,6 +131,9 @@ export function crearIndiceCodigo(graph: Graph, fichas: Ficha[], archivos: strin
       const j = JSON.parse(c) as { repo: string; commit?: string; raiz?: string; version?: number; capas?: { archivos: Record<string, Capa>; simbolos: Record<string, Capa> }; archivos: Array<{ ruta: string } & Partial<EstructuraArchivo>> };
       registrarCapasDelPerfil(j.repo, j.capas);
       if (j.commit) commits[j.repo] = j.commit;
+      // Lectura defensiva: el campo es opcional y los índices viejos no lo traen.
+      const sucio = (j as { sucio?: unknown }).sucio;
+      if (typeof sucio === "number" && sucio > 0) sucios[j.repo] = sucio;
       if (versionDeIndice(j) < VERSION_INDICE) indiceAnterior.push(j.repo);
       if (j.raiz) raices[j.repo] = j.raiz;
       for (const a of j.archivos ?? []) estructura.set(`${j.repo}:${a.ruta}`, { simbolos: a.simbolos ?? [], importa: a.importa ?? [], invoca: a.invoca ?? [], sinResolver: a.sinResolver, ...(a.referencias ? { referencias: a.referencias } : {}), ...(a.casos ? { casos: a.casos } : {}), ...(a.lectura ? { lectura: a.lectura } : {}) });
@@ -171,17 +181,19 @@ export function crearIndiceCodigo(graph: Graph, fichas: Ficha[], archivos: strin
   }
   const llamanEndpoint = new Map<string, Array<{ clave: string; evidencia: string }>>();
   const tocanTabla = new Map<string, Array<{ clave: string; verbo: string; evidencia: string }>>();
+  const yaLlama = new Set<string>(), yaToca = new Set<string>();
   const accesos = { total: 0, conColumnas: 0 };
   const porArchivo = new Map<string, DatosArchivo>();
   const delArchivo = (evidencia: string) => {
     const m = /^([^#]+)#L(\d+)/.exec(evidencia);
     if (!m) return null;
-    const d = porArchivo.get(m[1]!) ?? porArchivo.set(m[1]!, { llamadas: 0, accesos: 0, conColumnas: 0, sinPagina: [], efectos: 0, sinClasificar: [] }).get(m[1]!)!;
+    const d = porArchivo.get(m[1]!) ?? porArchivo.set(m[1]!, { llamadas: 0, accesos: 0, conColumnas: 0, sinPagina: [], efectos: 0, sinClasificar: [], origenes: {} }).get(m[1]!)!;
     return { d, linea: Number(m[2]) };
   };
   for (const s of sinPagina) delArchivo(s.evidencia)?.d.sinPagina.push({ tabla: s.tabla, linea: delArchivo(s.evidencia)!.linea });
   for (const a of aristas) {
     const da = delArchivo(a.evidencia)?.d;
+    if (da && (a.verbo === "lee_de" || a.verbo === "escribe_en" || a.verbo === "llama_a")) da.origenes[a.origen ?? "parser"] = (da.origenes[a.origen ?? "parser"] ?? 0) + 1;
     if (a.verbo === "lee_de" || a.verbo === "escribe_en") {
       accesos.total++;
       if (a.columnas?.length) accesos.conColumnas++;
@@ -200,7 +212,11 @@ export function crearIndiceCodigo(graph: Graph, fichas: Ficha[], archivos: strin
       const s = e ? simboloDeLinea(e, Number(m![2])) : null;
       const k = s ? clave(m![1]!, s.nombre) : a.evidencia;
       const lista = llamanEndpoint.get(a.endpoint) ?? [];
-      if (!lista.some((x) => x.clave === k)) lista.push({ clave: k, evidencia: a.evidencia });
+      // Dedup con un Set (H9, dec. 303): antes una búsqueda lineal por arista, cuadrática en un endpoint muy llamado.
+      if (!yaLlama.has(`${a.endpoint}\u0000${k}`)) {
+        yaLlama.add(`${a.endpoint}\u0000${k}`);
+        lista.push({ clave: k, evidencia: a.evidencia });
+      }
       llamanEndpoint.set(a.endpoint, lista);
     }
     if (a.verbo !== "lee_de" && a.verbo !== "escribe_en") continue;
@@ -209,7 +225,10 @@ export function crearIndiceCodigo(graph: Graph, fichas: Ficha[], archivos: strin
     const s = e ? simboloDeLinea(e, Number(m![2])) : null;
     const k = s ? clave(m![1]!, s.nombre) : a.evidencia;
     const lista = tocanTabla.get(a.hasta) ?? [];
-    if (!lista.some((x) => x.clave === k && x.verbo === a.verbo)) lista.push({ clave: k, verbo: a.verbo, evidencia: a.evidencia });
+    if (!yaToca.has(`${a.hasta}\u0000${k}\u0000${a.verbo}`)) {
+      yaToca.add(`${a.hasta}\u0000${k}\u0000${a.verbo}`);
+      lista.push({ clave: k, verbo: a.verbo, evidencia: a.evidencia });
+    }
     tocanTabla.set(a.hasta, lista);
   }
   const llamadasPendientes: IndiceCodigo["llamadasPendientes"] = [];
@@ -226,10 +245,31 @@ export function crearIndiceCodigo(graph: Graph, fichas: Ficha[], archivos: strin
     }
   }
   const unidas = new Map<string, { desde: string; endpoint: string; evidencia: string }>();
-  for (const a of aristas) if (a.verbo === "llama_a" && a.endpoint && !unidas.has(a.evidencia)) unidas.set(a.evidencia, { desde: a.desde, endpoint: a.endpoint, evidencia: a.evidencia });
+  // Una llamada unida a un endpoint que el grafo ya no tiene: el que llama se indexó contra un contrato viejo. No está
+  // unida a nada: queda pendiente, con el motivo, para que `deriva` la muestre como sin atender.
+  const endpointsDelGrafo = new Set(graph.nodes.filter((n) => n.tipo === "endpoint").map((n) => n.id));
+  const yaPendiente = new Set(llamadasPendientes.map((l) => l.evidencia));
+  for (const a of aristas) {
+    if (a.verbo !== "llama_a" || !a.endpoint || unidas.has(a.evidencia)) continue;
+    if (endpointsDelGrafo.has(a.endpoint)) {
+      unidas.set(a.evidencia, { desde: a.desde, endpoint: a.endpoint, evidencia: a.evidencia });
+      continue;
+    }
+    if (yaPendiente.has(a.evidencia)) continue;
+    yaPendiente.add(a.evidencia);
+    const [svc, metodo, ...ruta] = a.endpoint.split(":");
+    llamadasPendientes.push({
+      desde: a.desde,
+      referencia: `${metodo ?? ""} ${ruta.join(":")}`.trim(),
+      motivo: `endpoint no longer in the contract of ${svc}: ${a.endpoint}; the caller was indexed against an older contract (run flowbrain sync --force)`,
+      evidencia: a.evidencia,
+      candidatos: [],
+      llamada: { metodo: metodo ?? "", ruta: ruta.length ? ruta.join(":") : null, base: "" },
+    });
+  }
   const llamadasUnidas = [...unidas.values()].sort((a, b) => cmp(a.evidencia, b.evidencia));
   llamadasPendientes.sort((a, b) => cmp(a.evidencia, b.evidencia) || cmp(a.referencia, b.referencia));
-  return { ...(indiceAnterior.length ? { indiceAnterior: indiceAnterior.sort(cmp) } : {}), fichas: new Map(fichas.map((f) => [f.id, f])), dependencias: dependenciasDelGrafo(graph, fichas), estructura, recorredor, commits, raices, actuales: {}, llamadores, usan, sinReferencias, porNombre, atiende, envolturas, envuelvePor, accesos, llamanEndpoint, tocanTabla, llamadasPendientes, porArchivo, llamadasUnidas, camposDeLlamada, sinCampos };
+  return { ...(indiceAnterior.length ? { indiceAnterior: indiceAnterior.sort(cmp) } : {}), fichas: new Map(fichas.map((f) => [f.id, f])), dependencias: dependenciasDelGrafo(graph, fichas), estructura, recorredor, commits, sucios, raices, actuales: {}, llamadores, usan, sinReferencias, porNombre, atiende, envolturas, envuelvePor, accesos, llamanEndpoint, tocanTabla, llamadasPendientes, porArchivo, llamadasUnidas, camposDeLlamada, sinCampos };
 }
 
 /** Lee el HEAD actual de cada clon indexado, para avisar si el índice quedó atrás. Barato: unas lecturas de `.git`. */
@@ -244,11 +284,12 @@ export async function actualizarHeads(ix: IndiceCodigo, raizBrain: string): Prom
 
 /** Avisos de índice viejo: el clon avanzó (o cambió de rama) desde que se indexó. */
 export function avisosIndice(ix: IndiceCodigo): string[] {
-  return Object.keys(ix.commits)
+  return (ix.grafoViejo ? [ix.grafoViejo] : []).concat(Object.keys(ix.commits)
     .sort(cmp)
     .filter((r) => ix.actuales[r] && ix.actuales[r] !== ix.commits[r])
     .map((r) => `outdated index: ${r} was indexed at ${corto(ix.commits[r]!)} and the clone is at ${corto(ix.actuales[r]!)}; lines may not match (run \`flowbrain index\` and \`flowbrain compile\`)`)
-    .concat((ix.indiceAnterior ?? []).map((r) => `index made by an older FlowBrain: ${r} does not show external effects (SDKs, libraries, third-party APIs), the error path (calls made only when something fails show as flow steps) nor the wrapping of endpoints (middleware, guards, validation) and may miss what newer parsers read; run \`flowbrain sync\` (or \`flowbrain brains apply\`) before analyzing`));
+    .concat(Object.keys(ix.sucios ?? {}).sort(cmp).map((r) => `index of ${r} includes ${ix.sucios[r]} uncommitted changes on top of ${ix.commits[r] ? corto(ix.commits[r]!) : "an unknown commit"}`))
+    .concat((ix.indiceAnterior ?? []).map((r) => `index made by an older FlowBrain: ${r} does not show external effects (SDKs, libraries, third-party APIs), the error path (calls made only when something fails show as flow steps) nor the wrapping of endpoints (middleware, guards, validation) and may miss what newer parsers read; run \`flowbrain sync\` (or \`flowbrain brains apply\`) before analyzing`)));
 }
 
 // ------------------------------------------------------------------ utilidades
@@ -907,6 +948,7 @@ export function quienLlama(ctx: Contexto, p: QuienLlamaParams) {
   // Las funcionalidades que exponen los endpoints envueltos.
   for (const f of ix.fichas.values()) if (envueltos.some((ep) => f.expone.includes(ep))) feats.add(f.id);
   const consumidoras = [...ix.fichas.values()].filter((f) => f.usa.some((u) => u.endpoint && endpoints.includes(u.endpoint))).map((f) => f.id);
+  const sinLlamadorInicio = !llamadas.length && !endpoints.length && !ea.length ? sinLlamadorConocido(ix, inicio) : [];
   const res = {
     simbolo: inicio.map((k) => cita(ix, k)),
     endpoints,
@@ -919,8 +961,11 @@ export function quienLlama(ctx: Contexto, p: QuienLlamaParams) {
     // Conteos al frente (aunque `llamadas` venga en páginas): quiénes llaman, por capa y por profundidad.
     resumen: { llamadores: capaDeQuien.size, porCapa: contarPorCapa(capaDeQuien.values()), porProfundidad: porProfundidad(profDeQuien) },
     llamadas,
+    // Nadie lo llama y no es entrada ni envoltura: el framework lo invoca o es código muerto (H3, dec. 301). Vacío no es «seguro».
+    ...(sinLlamadorInicio.length ? { sinLlamadorConocido: true } : {}),
     avisos: [
       ...(frente.length ? [`there are more callers above depth ${prof}`] : []),
+      ...(sinLlamadorInicio.length ? [avisoSinLlamador(sinLlamadorInicio.map((k) => partes(k).simbolo))] : []),
       ...sinResolverConNombre(ix, inicio),
       ...avisosIndice(ix),
     ],
@@ -1229,7 +1274,7 @@ export function riesgo(ctx: Contexto, p: RiesgoParams) {
 
   const todos = [...ix.estructura.keys()];
   const fuera: string[] = [], ambiguos: string[] = [];
-  const tocados = new Set<string>(), nombrados = new Set<string>(), archivos = new Set<string>(), sinSimbolo: string[] = [];
+  const tocados = new Set<string>(), nombrados = new Set<string>(), archivos = new Set<string>(), sinSimbolo: string[] = [], invocablesTocados: string[] = [];
   for (const e of entradas) {
     const exacto = ix.estructura.has(e.ruta) ? [e.ruta] : p.repo ? (ix.estructura.has(`${p.repo}:${e.ruta}`) ? [`${p.repo}:${e.ruta}`] : []) : todos.filter((k) => k.endsWith(`:${e.ruta}`));
     if (!exacto.length) { fuera.push(e.ruta); continue; }
@@ -1241,6 +1286,7 @@ export function riesgo(ctx: Contexto, p: RiesgoParams) {
       for (const s of dentro) {
         tocados.add(clave(archivo, s.nombre));
         if (!INVOCABLES.has(s.tipo)) nombrados.add(clave(archivo, s.nombre));
+        else invocablesTocados.push(clave(archivo, s.nombre));
       }
     }
   }
@@ -1304,10 +1350,16 @@ export function riesgo(ctx: Contexto, p: RiesgoParams) {
     ...(pantallas.size ? [`reaches ${pantallas.size} screen${pantallas.size > 1 ? "s" : ""}`] : []),
     ...(feats.size > 0 && feats.size < 3 ? [`reaches ${feats.size} feature${feats.size > 1 ? "s" : ""}`] : []),
   ];
-  const nivel = otrosRepos.length || feats.size >= 3 || escribe.length ? "alto" : endpoints.length || pantallas.size || feats.size === 2 ? "medio" : "bajo";
+  // Lo que nadie del código indexado llama (H3, dec. 301): lo invoca el framework o es código muerto, y desde acá no se
+  // sabe cuál. Su alcance es desconocido, así que el riesgo nunca es «bajo» por no ver a nadie arriba.
+  const sinLlamador = sinLlamadorConocido(ix, invocablesTocados);
+  if (sinLlamador.length) motivos.push(`${sinLlamador.length} changed ${sinLlamador.length === 1 ? "function has" : "functions have"} no known caller (code the framework invokes, or dead code): its reach is unknown`);
+  const nivelVisto = otrosRepos.length || feats.size >= 3 || escribe.length ? "alto" : endpoints.length || pantallas.size || feats.size === 2 ? "medio" : "bajo";
+  const nivel = nivelVisto === "bajo" && sinLlamador.length ? "medio" : nivelVisto;
   const res = {
     nivel,
     motivos,
+    ...(sinLlamador.length ? { sinLlamadorConocido: sinLlamador.map((k) => cita(ix, k)) } : {}),
     cambia: [...tocados].sort(cmp).map((k) => cita(ix, k)),
     funcionalidades: [...feats].sort(cmp),
     endpoints,
@@ -1324,6 +1376,7 @@ export function riesgo(ctx: Contexto, p: RiesgoParams) {
       ...(sinUsos.length ? [`types or constants no indexed symbol names (if used, it is outside the analyzed code: another repo, templates, text or reflection): ${sinUsos.join(", ")}`] : []),
       ...(sinRegistro.size ? [`the index of ${[...sinRegistro].sort(cmp).join(", ")} does not record who uses types and constants (indexed before they were recorded, or its parser does not follow them): run \`flowbrain index\` and \`flowbrain compile\` to follow them`] : []),
       ...(cortado ? [`there are more callers above depth ${prof}`] : []),
+      ...(sinLlamador.length ? [avisoSinLlamador(sinLlamador.map((k) => partes(k).simbolo))] : []),
       ...sinResolverConNombre(ix, [...tocados]),
       ...avisosIndice(ix),
     ],
@@ -1333,6 +1386,21 @@ export function riesgo(ctx: Contexto, p: RiesgoParams) {
 }
 
 const INVOCABLES = new Set(["metodo", "funcion"]);
+
+/**
+ * Funciones o métodos sin llamador conocido (H3, dec. 301): nadie del código indexado los llama, no atienden un endpoint
+ * ni una entrada (cola, cron, evento, comando) y no envuelven a ningún endpoint. Los invoca el framework (un listener o
+ * subscriber, un handler de mensajes, un comando de consola, un hook del ciclo de vida, un método de una interfaz del
+ * framework) o son código muerto: el índice no puede decir cuál.
+ */
+function sinLlamadorConocido(ix: IndiceCodigo, claves: string[]): string[] {
+  return [...new Set(claves)]
+    .filter((k) => !(ix.llamadores.get(k)?.length) && !(ix.atiende.get(k)?.length) && !envuelveA(ix, [k]).length)
+    .sort(cmp);
+}
+const avisoSinLlamador = (simbolos: string[]) =>
+  `no known caller for ${simbolos.join(", ")}: nothing in the indexed code calls it and it serves no endpoint or entry. If the framework invokes it (an event listener or subscriber, a message or command handler, a console command, a lifecycle hook, a method of a framework interface), what it affects is not visible here: check how it is registered (configuration, attributes or decorators, the container) before assuming a change is safe. If nothing registers it, it is dead code`;
+
 /** Símbolos que se siguen por sus usos (`referencias`), no por sus llamadas. */
 const NOMBRABLES = new Set(["tipo", "interfaz", "enum", "constante", "clase", "objeto"]);
 /** Clases y objetos contienen métodos: cuentan solo si el cambio cae en una línea suya que no es de un método. */
@@ -1606,7 +1674,7 @@ export function deriva(ctx: Contexto, p: DerivaParams) {
   }
   const disputadas = pend.filter((l) => x?.disputadas.has(l.evidencia)).map((l) => ({ desde: l.desde, llamada: l.referencia, ev: l.evidencia, candidatos: x!.disputadas.get(l.evidencia)! }));
   const sinEndpoint = pend
-    .filter((l) => l.motivo.startsWith("base dinámica y ningún endpoint") && !x?.salientes.has(l.evidencia) && !x?.disputadas.has(l.evidencia) && !x?.internas?.has(l.evidencia))
+    .filter((l) => (l.motivo.startsWith("base dinámica y ningún endpoint") || l.motivo.startsWith("no known endpoint matches") || l.motivo.endsWith("matches only ignoring case") || l.motivo.startsWith("endpoint no longer in the contract")) && !x?.salientes.has(l.evidencia) && !x?.disputadas.has(l.evidencia) && !x?.internas?.has(l.evidencia))
     .map((l) => {
       const m = rutaDe(l.referencia);
       const otros = m ? endpoints.filter((n) => rutaCoincide(String(n.atributos["ruta"]), normalizarRuta(m[2]!)) && n.atributos["metodo"] !== m[1]).map((n) => n.id).sort(cmp) : [];

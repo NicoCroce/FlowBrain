@@ -1,6 +1,6 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import {
+import { leerGrafo,
   ARCHIVO_REGISTRO,
   cerebroLiviano,
   cmp,
@@ -28,6 +28,19 @@ import {
 } from "@flowbrain/core";
 import { cargadorConCache, type CerebroResuelto, type Multi } from "./server.js";
 
+/** Todos los textos de un JSON (valores y claves), con una pila explícita: lo que antes se buscaba con `includes`. */
+export function textosDe(x: unknown): Set<string> {
+  const out = new Set<string>();
+  const pila: unknown[] = [x];
+  while (pila.length) {
+    const v = pila.pop();
+    if (typeof v === "string") out.add(v);
+    else if (Array.isArray(v)) for (const y of v) pila.push(y);
+    else if (v && typeof v === "object") for (const [k, y] of Object.entries(v)) { out.add(k); pila.push(y); }
+  }
+  return out;
+}
+
 const mtime = (p: string) => stat(p).then((s) => s.mtimeMs, () => 0);
 
 /**
@@ -53,7 +66,7 @@ export function crearMulti(carpeta: string, opciones: { cwd?: string; sincroniza
     if (!m) return null;
     const previo = livianos.get(raiz);
     if (previo && previo.m === m && previo.c.nombre === nombre) return previo.c;
-    const graph = JSON.parse(await readFile(join(raiz, "_build/graph.json"), "utf8")) as Graph;
+    const graph = (await leerGrafo(raiz));
     const dir = join(raiz, "_build/extraction");
     const extracciones = await Promise.all((await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort(cmp).map((n) => readFile(join(dir, n), "utf8")));
     const dirA = join(raiz, "_build/files");
@@ -81,13 +94,19 @@ export function crearMulti(carpeta: string, opciones: { cwd?: string; sincroniza
 
   /** Todos los cruces del registro, con los cerebros que estén compilados. Una llamada se cruza contra todos los vecinos de su cerebro a la vez. */
   const crucesDe = async (r: Registro) => (await todoDe(r)).cruces;
+  // Cruces y usos entre cerebros, en caché mientras no cambien el registro ni ningún cerebro (H9, dec. 303): antes se
+  // rehacían en cada consulta (0,35–0,8 s por llamada con varios cerebros). Cada liviano ya se relee solo si cambió su
+  // grafo, así que los mismos objetos quieren decir los mismos datos.
+  let todo: { r: Registro; ls: CerebroLiviano[]; cruces: ReturnType<typeof crucesDelRegistro>; usos?: ReturnType<typeof usosEntreCerebros> } | null = null;
   const todoDe = async (r: Registro) => {
     const ls: CerebroLiviano[] = [];
     for (const x of r.cerebros) {
       const l = await liviano(x.nombre, x.raiz);
       if (l) ls.push(l);
     }
-    return { cruces: crucesDelRegistro(ls, r.comunicados, r.conexiones, r.internas), livianos: ls };
+    if (!todo || todo.r !== r || todo.ls.length !== ls.length || todo.ls.some((l, i) => l !== ls[i])) todo = { r, ls, cruces: crucesDelRegistro(ls, r.comunicados, r.conexiones, r.internas) };
+    const t = todo;
+    return { cruces: t.cruces, livianos: t.ls, usos: () => (t.usos ??= usosEntreCerebros(t.ls)) };
   };
 
   /**
@@ -96,8 +115,8 @@ export function crearMulti(carpeta: string, opciones: { cwd?: string; sincroniza
    * paquete sin dudas, así que no depende de la comunicación entre cerebros.
    */
   const porPaquetes = async (r: Registro, nombre: string, ids: (id: string) => boolean) => {
-    const { livianos } = await todoDe(r);
-    const u = usosEntreCerebros(livianos);
+    const { livianos, usos } = await todoDe(r);
+    const u = usos();
     const out: Record<string, unknown> = {};
     const entran = u.componentes.filter((x) => x.hacia.cerebro === nombre && ids(x.hacia.componente));
     if (entran.length) {
@@ -248,13 +267,16 @@ export function crearMulti(carpeta: string, opciones: { cwd?: string; sincroniza
         nombre: c.nombre,
         sinRevisar: !c.curado,
         async anotar(herramienta, args, resultado) {
-          const texto = JSON.stringify(resultado);
+          // Los textos de la respuesta (valores y claves) en un Set: preguntar si un id aparece es O(1), no una búsqueda en
+          // todo el JSON por cada id (H9, dec. 303).
+          const textos = textosDe(resultado);
+          const esta = (id: string) => textos.has(id);
           // Por paquetes (un sistema de diseño en otro cerebro): no depende de la comunicación.
           const pieza0 = (resultado as { pieza?: unknown } | null)?.pieza;
           const enRespuesta =
             herramienta === "impacto" && typeof pieza0 === "string"
-              ? (id: string) => id === pieza0 || id.startsWith(`${pieza0}:componente:`) || texto.includes(JSON.stringify(id))
-              : (id: string) => texto.includes(JSON.stringify(id));
+              ? (id: string) => id === pieza0 || id.startsWith(`${pieza0}:componente:`) || esta(id)
+              : esta;
           const paquetes = r.cerebros.length > 1 ? await porPaquetes(r, c.nombre, enRespuesta) : {};
           // La deriva se rehace con lo que cruza: sin eso, todo lo que un front llama figura como "sin endpoint".
           if (herramienta === "deriva" && r.cerebros.length > 1) return { ...deriva(ctx, { ...(args as { nodo?: string; budget_tokens?: number | null }), cruzadas: await cruzadasDe(r, c.nombre) }), ...paquetes };
@@ -280,15 +302,15 @@ export function crearMulti(carpeta: string, opciones: { cwd?: string; sincroniza
           }
           // Llamadas desde otros cerebros a endpoints que aparecen en esta respuesta.
           const todos = (await crucesDe(r)).cruces;
-          const entrantes: Cruce[] = todos.filter((x) => x.hacia.cerebro === c.nombre && texto.includes(JSON.stringify(x.hacia.endpoint)));
+          const entrantes: Cruce[] = todos.filter((x) => x.hacia.cerebro === c.nombre && esta(x.hacia.endpoint));
           // Y la otra mitad: lo que las pantallas de la respuesta (una pantalla, las de una funcionalidad) llaman en otro cerebro.
-          const salientes = todos.filter((x) => x.desde.cerebro === c.nombre && x.desde.pantallas.some((p) => texto.includes(JSON.stringify(p))));
+          const salientes = todos.filter((x) => x.desde.cerebro === c.nombre && x.desde.pantallas.some(esta));
           if (salientes.length) {
             const porEndpoint = new Map<string, { cerebro: string; endpoint: string; ev: string; pantallas: Set<string> }>();
             for (const x of salientes) {
               const k = `${x.hacia.cerebro}/${x.hacia.endpoint}`;
               const v = porEndpoint.get(k) ?? porEndpoint.set(k, { cerebro: x.hacia.cerebro, endpoint: x.hacia.endpoint, ev: x.desde.evidencia, pantallas: new Set() }).get(k)!;
-              for (const p of x.desde.pantallas) if (texto.includes(JSON.stringify(p))) v.pantallas.add(p);
+              for (const p of x.desde.pantallas) if (esta(p)) v.pantallas.add(p);
             }
             const lista = [...porEndpoint.values()].sort((a, b) => cmp(a.cerebro + a.endpoint, b.cerebro + b.endpoint));
             extra["llamaAOtrosCerebros"] = { total: lista.length, llamadas: lista.map((v) => ({ cerebro: v.cerebro, endpoint: v.endpoint, ev: v.ev, pantallas: [...v.pantallas].sort(cmp) })) };
@@ -313,7 +335,7 @@ export function crearMulti(carpeta: string, opciones: { cwd?: string; sincroniza
       const resumen = resumenConexiones(todos, r.conexiones.filter(mios).filter((x) => r.comunicados(x.desde.cerebro, x.hacia.cerebro)));
       const apagados = r.cerebros.filter((x) => x.nombre !== c.nombre && !r.comunicados(c.nombre, x.nombre)).map((x) => x.nombre);
       // Por paquetes: componentes que una pantalla toma de una librería de otro cerebro y dependencias declaradas.
-      const u = usosEntreCerebros((await todoDe(r)).livianos);
+      const u = (await todoDe(r)).usos();
       const pares = new Map<string, { desde: string; hacia: string; paquetes: Set<string>; componentes: Set<string>; pantallas: Set<string>; ejemplo: string }>();
       const par = (desde: string, hacia: string, ev: string) => pares.get(`${desde}\u0000${hacia}`) ?? pares.set(`${desde}\u0000${hacia}`, { desde, hacia, paquetes: new Set(), componentes: new Set(), pantallas: new Set(), ejemplo: ev }).get(`${desde}\u0000${hacia}`)!;
       for (const x of u.dependencias) if (mios(x)) par(`${x.desde.cerebro}/${x.desde.svc}`, `${x.hacia.cerebro}/${x.hacia.nodo}`, x.desde.evidencia).paquetes.add(x.hacia.paquete);

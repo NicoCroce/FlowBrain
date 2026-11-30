@@ -272,11 +272,13 @@ describe("listado de archivos: git, sin git, symlinks y archivos que no se parse
       "src/vendor.js": enorme,
       "src/lib.js": minificado,
       "public/app.min.js": "var b=2;\n",
+      // En la raíz del paquete `build/` es salida del build; más adentro (`src/build/`) es código (E-B2).
+      "build/gen.js": "export const g = 1;\n",
       "src/build/gen.ts": "export const g = 1;\n",
     });
     const repo = leerRepo(d);
-    expect(repo.archivos).toEqual(["package.json", "src/api.ts"]);
-    expect(repo.listado?.omitidos).toMatchObject({ grandes: ["src/vendor.js"], minificados: ["public/app.min.js", "src/lib.js"], carpetas: [{ carpeta: "src/build", archivos: 1 }] });
+    expect(repo.archivos).toEqual(["package.json", "src/api.ts", "src/build/gen.ts"]);
+    expect(repo.listado?.omitidos).toMatchObject({ grandes: ["src/vendor.js"], minificados: ["public/app.min.js", "src/lib.js"], carpetas: [{ carpeta: "build", archivos: 1 }] });
     const brain = await temporal("brain-minificado");
     const r = await indexar(d, brain, { permitirRepoNuevo: true });
     expect(r.archivos.archivos.map((a) => a.ruta)).toContain("src/api.ts");

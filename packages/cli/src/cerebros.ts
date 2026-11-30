@@ -1,6 +1,6 @@
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
-import { ARCHIVO_REGISTRO, avisar, cargarNoProducto, type Progreso, cerebroLiviano, cmp, contextoDeFuentes, contratoDeEndpoint, deriva, derivaCruzadaDe, fidelidadDeArchivos, simbolosDelVisor, CompileError, crucesDelRegistro, usosEntreCerebros, esRegistro, leerRegistro, MAX_CEREBROS, resumenConexiones, trazasCruzadas, type Cerebro, type FuenteTraza, type CerebroLiviano, type Contrato, type Cruce, type MarcaNoProducto, type Ficha, type Graph, type Registro } from "@flowbrain/core";
+import { leerGrafo, leerFichas, escribirAtomico, avisoSecretos, taparConInforme, taparSecretos,ARCHIVO_REGISTRO, avisar, cargarNoProducto, type Progreso, cerebroLiviano, cmp, contextoDeFuentes, contratoDeEndpoint, deriva, derivaCruzadaDe, fidelidadDeArchivos, simbolosDelVisor, CompileError, crucesDelRegistro, usosEntreCerebros, esRegistro, leerRegistro, MAX_CEREBROS, resumenConexiones, trazasCruzadas, type Cerebro, type FuenteTraza, type CerebroLiviano, type Contrato, type Cruce, type MarcaNoProducto, type Ficha, type Graph, type Registro } from "@flowbrain/core";
 import { draftDir } from "@flowbrain/indexer";
 import { escribirIndex, fusionar, IGNORAR, indexar, leerRepo, PARSERS, slug, type OpcionesExtractores } from "@flowbrain/parsers";
 import { compileDirConVisor, visorDeCerebros, type CerebroVisor } from "@flowbrain/viewer";
@@ -69,7 +69,7 @@ export function lenguajesDeCarpeta(ruta: string): string[] {
 
 /** Lo derivado no se versiona; las páginas, los borradores y el registro sí. */
 export async function asegurarGitignore(carpetaRegistro: string): Promise<void> {
-  if (!(await existe(join(carpetaRegistro, ".gitignore")))) await writeFile(join(carpetaRegistro, ".gitignore"), `*/_build/\n${ARCHIVO_VISOR}\n`, "utf8");
+  if (!(await existe(join(carpetaRegistro, ".gitignore")))) await escribirAtomico(join(carpetaRegistro, ".gitignore"), `*/_build/\n${ARCHIVO_VISOR}\n`);
 }
 
 export interface RepoDetectado {
@@ -179,7 +179,7 @@ export async function proponer(carpetaRegistro: string, carpetas: string[], como
   for (const r of rutas) repos.push(await detectarRepo(r));
   const nombre = slug(basename(resolve(carpetas[0] ?? carpetaRegistro))) || "principal";
   const archivo = join(carpetaRegistro, (await esRegistro(carpetaRegistro)) ? "flowbrain.proposal.yaml" : ARCHIVO_REGISTRO);
-  await writeFile(archivo, textoPropuesta(carpetaRegistro, nombre, repos), "utf8");
+  await escribirAtomico(archivo, textoPropuesta(carpetaRegistro, nombre, repos));
   return { archivo, repos };
 }
 
@@ -200,7 +200,7 @@ export async function crearRegistro(carpetaRegistro: string, proyecto: string, r
   };
   const grupos = dividir ? repos.map((r) => ({ nombre: unico(slug(r.nombre)), repos: [r] })) : [{ nombre, repos }];
   const archivo = join(carpetaRegistro, ARCHIVO_REGISTRO);
-  await writeFile(archivo, textoPropuesta(carpetaRegistro, nombre, repos, grupos), "utf8");
+  await escribirAtomico(archivo, textoPropuesta(carpetaRegistro, nombre, repos, grupos));
   return { archivo, repos, cerebros: grupos.map((g) => g.nombre) };
 }
 
@@ -218,6 +218,8 @@ export interface ResultadoCerebro {
   errores: string[];
   /** Extractores que no corrieron (sin aprobar o sin sandbox) y cómo destrabarlos. */
   avisosExtractores?: string[];
+  /** Secretos tapados al escribir el índice (cuántos, de qué tipo y en qué archivo; nunca el valor). */
+  avisosSecretos?: string[];
   /** Cuánto tardó, en milisegundos. */
   ms: number;
 }
@@ -282,7 +284,7 @@ export async function aplicarCerebro(c: Cerebro, progreso?: Progreso, extractore
       try {
         const ix = await indexar(r.ruta, c.raiz, { repo: r.repo, ...(progreso ? { progreso } : {}), ...(extractores ? { extractores } : {}) });
         if (pasada === 1) for (const e of ix.extractores) if (e.aviso) (res.avisosExtractores ??= []).push(e.aviso);
-        await escribirIndex(c.raiz, ix);
+        await escribirIndex(c.raiz, ix, pasada === 1 ? { alTapar: (a) => (res.avisosSecretos ??= []).push(a) } : {});
       } catch (e) {
         if (pasada === 1) res.repos.find((x) => x.ruta === r.ruta)!.error = (e as Error).message;
       }
@@ -325,7 +327,7 @@ export async function listar(carpeta: string): Promise<string> {
   for (const c of r.cerebros) {
     let grafo = L("not indexed (run flowbrain brains apply)", "sin indexar (corré flowbrain brains apply)");
     try {
-      const g = JSON.parse(await readFile(join(c.raiz, "_build/graph.json"), "utf8")) as { nodes: unknown[]; edges: unknown[] };
+      const g = (await leerGrafo(c.raiz));
       grafo = L(`${g.nodes.length} nodes, ${g.edges.length} relations`, `${g.nodes.length} nodos, ${g.edges.length} relaciones`);
     } catch {
       /* sin compilar */
@@ -343,12 +345,15 @@ export const ARCHIVO_VISOR = "flowbrain.html";
  * Visor de todo el registro: un cerebro dibujado por cada cerebro compilado, y entre ellos las llamadas que cruzan
  * (solo entre los que tienen la comunicación activa). Devuelve la ruta escrita, o `null` si no hay nada compilado.
  */
-export async function escribirVisor(registro: Registro, progreso?: Progreso): Promise<string | null> {
+export async function escribirVisor(registro: Registro, progreso?: Progreso, alTapar?: (aviso: string) => void): Promise<string | null> {
   avisar(progreso, { etapa: "visor", todos: true });
-  const html = await htmlDelVisor(registro);
-  if (html === null) return null;
+  const crudo = await htmlCrudoDelVisor(registro);
+  if (crudo === null) return null;
+  // Un secreto que llegó al grafo (de una página, de un índice viejo) no se escribe en claro: se tapa y se avisa.
+  const { texto: html, hallazgos } = taparConInforme(crudo);
+  if (hallazgos.length) alTapar?.(avisoSecretos(hallazgos, ARCHIVO_VISOR));
   const archivo = join(registro.carpeta, ARCHIVO_VISOR);
-  await writeFile(archivo, html, "utf8");
+  await escribirAtomico(archivo, html);
   return archivo;
 }
 
@@ -365,11 +370,11 @@ async function analizarRegistro(registro: Registro) {
   for (const c of registro.cerebros) {
     let graph: Graph;
     try {
-      graph = JSON.parse(await readFile(join(c.raiz, "_build/graph.json"), "utf8")) as Graph;
+      graph = (await leerGrafo(c.raiz));
     } catch {
       continue;
     }
-    const funcionalidades = await readFile(join(c.raiz, "_build/features.json"), "utf8").then((t) => (JSON.parse(t) as { funcionalidades: Ficha[] }).funcionalidades, () => [] as Ficha[]);
+    const funcionalidades = await leerFichas(c.raiz);
     const dir = join(c.raiz, "_build/extraction");
     const extracciones = await Promise.all((await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort(cmp).map((n) => readFile(join(dir, n), "utf8")));
     const visible: CerebroVisor = { nombre: c.nombre, sinRevisar: !c.curado, graph, funcionalidades };
@@ -409,6 +414,12 @@ export async function derivaDelCerebro(registro: Registro, nombre: string): Prom
 
 /** La página del visor de todo el registro, sin escribirla (`null` si ningún cerebro está compilado). */
 export async function htmlDelVisor(registro: Registro): Promise<string | null> {
+  const html = await htmlCrudoDelVisor(registro);
+  return html === null ? null : taparSecretos(html);
+}
+
+/** La página tal como sale del visor, antes de tapar secretos: nunca se escribe ni se sirve así. */
+async function htmlCrudoDelVisor(registro: Registro): Promise<string | null> {
   const a = await analizarRegistro(registro);
   if (!a) return null;
   const { visibles, cruces, livianos, fuentes } = a;

@@ -1,9 +1,12 @@
+import { createHash } from "node:crypto";
+import { VERSION_INDICE } from "./externos.js";
 import { registrarCapasDelPerfil } from "./capas.js";
 import type { ZodIssue } from "zod";
 import { cmp, cmpTuple, stringifyCanonical } from "./canonical.js";
 import { CompileError, parsePagina, type ErrorCompilacion } from "./frontmatter.js";
-import { aplicarBacklinks, renderBacklinksJson, renderIndex, renderMermaid } from "./render.js";
+import { aplicarBacklinks, MARCA_FIN, MARCA_INICIO, renderBacklinksJson, renderIndex, renderMermaid } from "./render.js";
 import {
+  FORMATO_GRAFO,
   ArchivosSchema,
   carpetasDeTipo,
   CONFIANZA,
@@ -33,6 +36,7 @@ import {
 } from "./schema.js";
 import { aristasDeExtracciones, fichasDeFuncionalidades, tablasSinPagina, RUTA_FUNCIONALIDADES, type EstructuraArchivo, type Ficha } from "./funcionalidades.js";
 import { aristasFinas } from "./finas.js";
+import { serializarFichas } from "./engine/fichas-io.js";
 import { alcancePorPantalla, grafoDePantallas } from "./pantallas.js";
 import { componentesDelCerebro } from "./componentes.js";
 import { externosDeExtracciones } from "./externos.js";
@@ -82,6 +86,28 @@ interface PaginaValida {
  * Compilador puro: mismas entradas → mismas salidas byte a byte, sin importar el orden de las entradas.
  * Junta todos los errores que puede y lanza `CompileError` si hay alguno.
  */
+/**
+ * Huella de lo que lee `compile` (páginas, contratos, índice de cada repo, extracciones y verificación): se guarda en
+ * `graph.json` (`entradas`) y `status` y el MCP la comparan con la de ahora. Si difieren, el grafo no corresponde al
+ * índice: un `compile` que falló o que no se corrió (dec. 292).
+ */
+export function huellaDeEntradas(e: Entradas): string {
+  const h = createHash("sha256");
+  // Una verificación sin dudosas no cambia el grafo; la ruta del clon (`raiz`) depende de dónde vive el cerebro, y el
+  // commit y los cambios sin commitear (`commit`, `sucio`) son del repo, no de lo leído: con los mismos archivos, el
+  // grafo es el mismo aunque el repo haya avanzado de commit.
+  const verificacion = e.verificacion && !/"dudosas":\s*\[\s*\]/.test(e.verificacion.contenido) ? [e.verificacion] : [];
+  const fuentes = [...e.paginas, ...e.contratos, ...e.archivos.map((f) => ({ ...f, contenido: f.contenido.replace(/^[ \t]*"(?:raiz|commit)": "[^"\n]*",?\r?\n/gm, "").replace(/^[ \t]*"sucio": \d+,?\r?\n/gm, "") })), ...(e.extracciones ?? []), ...verificacion].sort((a, b) => cmp(a.ruta, b.ruta));
+  // De las páginas no cuentan los backlinks: los escribe el propio compile, y si contaran el grafo nunca estaría al día.
+  const sinBacklinks = (t: string) => {
+    const i = t.indexOf(MARCA_INICIO), f = t.indexOf(MARCA_FIN);
+    return (i !== -1 && f > i ? t.slice(0, i) + t.slice(f + MARCA_FIN.length) : t).trimEnd();
+  };
+  const paginas = new Set(e.paginas.map((p) => p.ruta));
+  for (const f of fuentes) h.update(f.ruta).update("\0").update(paginas.has(f.ruta) ? sinBacklinks(f.contenido) : f.contenido).update("\0");
+  return h.digest("hex").slice(0, 16);
+}
+
 export function compile(entradas: Entradas): Salidas {
   const errores: ErrorCompilacion[] = [];
   const porRuta = (a: Fuente, b: Fuente) => cmp(a.ruta, b.ruta);
@@ -194,6 +220,7 @@ export function compile(entradas: Entradas): Salidas {
   for (const f of contratosIn) {
     const data = parseJson(f, errores);
     if (data === undefined) continue;
+    if (indiceMasNuevo(f, data, errores)) continue;
     const res = ContratoSchema.safeParse(data);
     if (!res.success) {
       for (const issue of res.error.issues) for (const { mensaje } of mensajesZod(issue)) errores.push({ archivo: f.ruta, linea: null, mensaje });
@@ -247,9 +274,12 @@ export function compile(entradas: Entradas): Salidas {
   const estructura = new Map<string, EstructuraArchivo>();
   /** Por repo: lo que hace falta para unir componentes entre paquetes cuando ya se leyeron todos. */
   const leidos: Parameters<typeof componentesDelCerebro>[0] = [];
+  /** Repos con índice de archivos: en ellos, un `codigo` que no cubre ningún archivo indexado no implementa nada. */
+  const reposIndexados = new Set<string>();
   for (const f of archivosIn) {
     const data = parseJson(f, errores);
     if (data === undefined) continue;
+    if (indiceMasNuevo(f, data, errores)) continue;
     const res = ArchivosSchema.safeParse(data);
     if (!res.success) {
       for (const issue of res.error.issues) for (const { mensaje } of mensajesZod(issue)) errores.push({ archivo: f.ruta, linea: null, mensaje });
@@ -264,6 +294,7 @@ export function compile(entradas: Entradas): Salidas {
       continue;
     }
     registrarCapasDelPerfil(a.repo, a.capas);
+    reposIndexados.add(a.repo);
     a.archivos.forEach((arc, i) => {
       if (!evidenciaValida(`${a.repo}:${arc.ruta}`)) {
         errores.push({ archivo: f.ruta, linea: null, mensaje: `archivos[${i}]: invalid path: "${arc.ruta}"` });
@@ -342,6 +373,9 @@ export function compile(entradas: Entradas): Salidas {
   // ---------- 3c. Externos detectados por el índice (SDKs, librerías, APIs de terceros) ----------
   // Uno sin página es un nodo `ext` generado; con página, el índice ya lo resolvió a ella y le suma lo que vio
   // (categoría, configuración, llamadas). Cada servicio que lo usa lo `llama_a`, con la primera llamada como evidencia.
+  // Una extracción que no es JSON (truncada, a medio escribir) es un error con su ruta: leerla a medias daría un grafo
+  // con menos aristas sin que nadie lo note.
+  for (const f of [...(entradas.extracciones ?? [])].sort(porRuta)) parseJson(f, errores);
   for (const e of externosDeExtracciones([...(entradas.extracciones ?? [])].sort(porRuta).map((f) => f.contenido))) {
     const previo = nodos.get(e.id);
     const efecto = { categoria: e.categoria, dependencia: e.dependencia, ...(e.host ? { host: e.host } : {}), ...(e.env?.length ? { env: e.env } : {}), clasificado: e.clasificado, usos: e.usos };
@@ -414,6 +448,8 @@ export function compile(entradas: Entradas): Salidas {
         const r = raizDeServicio(q.fm.puntos_de_entrada);
         return r !== null && (r === "" || m[2] === r || m[2]!.startsWith(`${r}/`) || r.startsWith(`${m[2]}/`));
       });
+      // Una carpeta donde el índice del repo no ve ningún archivo (mal escrita, movida o borrada) no implementa nada.
+      if (reposIndexados.has(repo) && ![...estructura.keys()].some((k) => k === `${repo}:${m[2]}` || k.startsWith(`${repo}:${m[2]}/`))) return;
       const svcs = (precisos.length ? precisos : enRepo).map((q) => q.fm.id);
       for (const d of svcs.length ? svcs : [repo]) aristas.push(arista(d, "implementa", fm.id, "parser", { evidencia: `${repo}:${m[2]}` }));
     });
@@ -492,7 +528,8 @@ export function compile(entradas: Entradas): Salidas {
       .map((e) => (e.estado === "vigente" && e.evidencia !== null && dudosas.has(claveDudosa({ ...e, evidencia: e.evidencia })) ? { ...e, estado: "dudoso" as const } : e))
       .sort((a, b) => cmpTuple(claveArista(a), claveArista(b))),
     nodes,
-    version: 1,
+    version: FORMATO_GRAFO,
+    entradas: huellaDeEntradas(entradas),
   };
 
   // ---------- 6. Salidas ----------
@@ -503,7 +540,7 @@ export function compile(entradas: Entradas): Salidas {
     [RUTAS_SALIDA.index]: renderIndex(graph),
   };
   const funcionalidades = fichasDeFuncionalidades(graph, featsPagina, accesos, estructura, sinPagina);
-  if (funcionalidades.length > 0) generados[RUTA_FUNCIONALIDADES] = stringifyCanonical({ funcionalidades, version: 1 });
+  if (funcionalidades.length > 0) generados[RUTA_FUNCIONALIDADES] = serializarFichas(funcionalidades);
   const salidaPaginas: Record<string, string> = {};
   for (const p of paginas) {
     salidaPaginas[p.ruta] = `---\n${p.frontmatter}---\n${aplicarBacklinks(p.cuerpo, p.fm.id, graph, p.ruta)}`;
@@ -584,6 +621,17 @@ function dedupe(aristas: GraphEdge[]): GraphEdge[] {
     porClave.set(k, gana.evidencia === null && pierde.evidencia !== null ? { ...gana, evidencia: pierde.evidencia } : gana);
   }
   return [...porClave.values()];
+}
+
+/**
+ * Un JSON del índice escrito por un FlowBrain más nuevo (`version` mayor que `VERSION_INDICE`) no se lee a medias: su
+ * forma puede tener campos que esta versión no conoce. Se dice qué hacer en vez de un «unknown field» (dec. 294).
+ */
+function indiceMasNuevo(f: Fuente, data: unknown, errores: ErrorCompilacion[]): boolean {
+  const v = (data as { version?: unknown } | null)?.version;
+  if (typeof v !== "number" || v <= VERSION_INDICE) return false;
+  errores.push({ archivo: f.ruta, linea: null, mensaje: `indexed by a newer FlowBrain (index version ${v}; this one reads up to ${VERSION_INDICE}): update FlowBrain (\`npx @nicocroce/flowbrain@latest\`) or reindex with this one (\`flowbrain sync --force\`)` });
+  return true;
 }
 
 function parseJson(f: Fuente, errores: ErrorCompilacion[]): unknown {

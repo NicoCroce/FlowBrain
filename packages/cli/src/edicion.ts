@@ -1,6 +1,6 @@
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { agregarCodigoAPagina, ARCHIVO_NO_PRODUCTO, ENDPOINT_ID, marcarNoProducto, agregarDeclaracion, anotarResultados, cambiarEstadoDeEspecificacion, decidirHallazgo, type ResultadoDeRegla, marcarProblemaDeCaso, marcarPruebaManual, ARCHIVO_LLAMADAS, cargarContexto, cmp, ConsultaError, dentroDe, type Cerebro, type Contexto, type Registro } from "@flowbrain/core";
+import { escribirAtomico, agregarCodigoAPagina, ARCHIVO_NO_PRODUCTO, ENDPOINT_ID, marcarNoProducto, agregarDeclaracion, anotarResultados, cambiarEstadoDeEspecificacion, decidirHallazgo, type ResultadoDeRegla, marcarProblemaDeCaso, marcarPruebaManual, ARCHIVO_LLAMADAS, cargarContexto, cmp, ConsultaError, dentroDe, type Cerebro, type Contexto, type Registro } from "@flowbrain/core";
 import { compileDirConVisor } from "@flowbrain/viewer";
 
 /**
@@ -153,7 +153,7 @@ export async function editar(registro: Registro, ed: Edicion): Promise<Resultado
       throw new ConsultaError("nodo_inexistente", (err as Error).message);
     }
     if (r.cambio) {
-      await writeFile(destino, r.contenido, "utf8");
+      await escribirAtomico(destino, r.contenido);
       await compileDirConVisor(c.raiz);
     }
     return { escrito: rel(destino), cambio: r.cambio, faltaReindexar: false, mensaje: r.cambio ? `Specification ${ed.id} of ${n.nombre} is now ${ed.estado === "confirmada" ? "confirmed" : "proposed"}.` : `Specification ${ed.id} was already ${ed.estado === "confirmada" ? "confirmed" : "proposed"}: nothing was written.` };
@@ -171,7 +171,7 @@ export async function editar(registro: Registro, ed: Edicion): Promise<Resultado
       throw new ConsultaError("nodo_inexistente", (err as Error).message);
     }
     if (r.cambio) {
-      await writeFile(destino, r.contenido, "utf8");
+      await escribirAtomico(destino, r.contenido);
       await compileDirConVisor(c.raiz);
     }
     const marca = !!(ed.problema ?? "").trim();
@@ -197,7 +197,7 @@ export async function editar(registro: Registro, ed: Edicion): Promise<Resultado
       throw new ConsultaError("parametro_invalido", (err as Error).message);
     }
     if (r.cambio) {
-      await writeFile(destino, r.contenido, "utf8");
+      await escribirAtomico(destino, r.contenido);
       await compileDirConVisor(c.raiz);
     }
     return { escrito: rel(destino), cambio: r.cambio, faltaReindexar: false, mensaje: !r.cambio ? "Nothing changed: it was already like that." : ed.tipo === "resultados" ? `Results recorded in ${c.nombre}.` : `Decision saved in ${c.nombre}.` };
@@ -215,7 +215,7 @@ export async function editar(registro: Registro, ed: Edicion): Promise<Resultado
       throw new ConsultaError("nodo_inexistente", (err as Error).message);
     }
     if (r.cambio) {
-      await writeFile(destino, r.contenido, "utf8");
+      await escribirAtomico(destino, r.contenido);
       await compileDirConVisor(c.raiz);
     }
     const manual = !!(ed.motivo ?? "").trim();
@@ -246,7 +246,7 @@ export async function editar(registro: Registro, ed: Edicion): Promise<Resultado
       throw invalido((err as Error).message);
     }
     if (r.cambio) {
-      await writeFile(destino, r.contenido, "utf8");
+      await escribirAtomico(destino, r.contenido);
       await compileDirConVisor(c.raiz);
     }
     return {
@@ -270,7 +270,7 @@ export async function editar(registro: Registro, ed: Edicion): Promise<Resultado
     const destino = await rutaDentro(c.raiz, n.pagina);
     const r = agregarCodigoAPagina(n.pagina, await readFile(destino, "utf8"), entrada);
     if (r.cambio) {
-      await writeFile(destino, r.contenido, "utf8");
+      await escribirAtomico(destino, r.contenido);
       await compileDirConVisor(c.raiz);
     }
     return { escrito: rel(destino), cambio: r.cambio, faltaReindexar: false, mensaje: r.cambio ? `${entrada} is now part of ${n.nombre}. Brain ${c.nombre} was recompiled.` : `${n.nombre} already covered ${entrada}: nothing was written.` };
@@ -303,7 +303,7 @@ export async function editar(registro: Registro, ed: Edicion): Promise<Resultado
 
   if (r.cambio) {
     await mkdir(dirname(destino), { recursive: true });
-    await writeFile(destino, r.contenido, "utf8");
+    await escribirAtomico(destino, r.contenido);
   }
   return {
     escrito: rel(destino),

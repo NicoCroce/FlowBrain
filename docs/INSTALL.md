@@ -69,6 +69,12 @@ With another agent, the same instructions come from `flowbrain evidence --guide`
 
 The rest of this document describes the manual installation, with the brain folder wherever you want.
 
+### Uninstalling, and what touches `~/.claude`
+
+`flowbrain install` and `setup` add FlowBrain's hooks to `~/.claude/settings.json` (keeping a dated backup, `settings.json.flowbrain.<date>.bak`, never overwriting an earlier one) and five slash commands to `~/.claude/commands/`. `--no-hooks` skips both. `flowbrain uninstall` removes FlowBrain's hooks (other hooks stay), deletes those commands and prints the line that removes the MCP server (`claude mcp remove --scope user flowbrain`).
+
+Environment variables: `FLOWBRAIN_AGENTE_TIMEOUT_MS` (how long an agent run may take, 30 minutes by default; then it is stopped and marked `timeout`), `FLOWBRAIN_AGENTE_TOPE_USD` (spending cap for a batch: once passed, the remaining batches are cancelled), `FLOWBRAIN_NO_UPDATE_CHECK` (do not ask npm for the latest version), `FLOWBRAIN_SYNC_ESPERA_MS` (how long `serve --sync` waits for a reindex before answering from the previous graph, 20 seconds by default) and `FLOWBRAIN_DEBUG=1` (print the stack trace of an error). A «test» request to the agent can only write test files and cannot edit manifests, `.git` or CI.
+
 ## With the published package (`@nicocroce/flowbrain`)
 
 ```bash
@@ -231,7 +237,15 @@ pnpm -s -C "$FLOWBRAIN_TOOL" flowbrain context --root "$FLOWBRAIN_ROOT" --repo .
 pnpm release patch     # or minor, major, x.y.z; without an argument, the current version
 ```
 
-First add a `## x.y.z` section to `packages/flowbrain/CHANGELOG.md` with what changes (it can stay uncommitted: it goes into the version commit). The command checks that you are on `main`, with no other changes and up to date with `origin`; bumps the version, commits and pushes it; runs `npm publish` (typecheck, tests, build and 2FA); waits for npm to finish processing the version (it takes a few minutes, and you must not publish again); and creates the `vx.y.z` tag on GitHub with the CHANGELOG notes, plus a release if `gh` is installed. If something fails halfway, run it again with the same version and it picks up where it left off. `--dry-run` shows what it would do without touching anything.
+First add a `## x.y.z` section to `packages/flowbrain/CHANGELOG.md` with what changes (it can stay uncommitted: it goes into the version commit). The command checks that you are on `main`, with no other changes and up to date with `origin`; bumps the version, commits and pushes it; waits for the CI of that commit to be green (it reads it with `gh`; without `gh`, or with a red or missing run, nothing is published); runs `npm publish --tag next` (typecheck, tests, build and 2FA): a new version always goes to the `next` channel, never straight to `latest`; waits for npm to finish processing the version (it takes a few minutes, and you must not publish again); and creates the `vx.y.z` tag on GitHub with the CHANGELOG notes, plus a release if `gh` is installed. If something fails halfway, run it again with the same version and it picks up where it left off. `--dry-run` shows what it would do without touching anything, including the CI state of the commit.
+
+Try the version with `npx -y @nicocroce/flowbrain@next --version` and then promote it:
+
+```bash
+pnpm release 0.3.0 --promover            # moves latest to 0.3.0 (asks for 2FA); --dry-run shows the dist-tags
+```
+
+It refuses a version that is not published or that is lower than the current `latest`.
 
 ### Publishing a version from an earlier commit
 
@@ -243,6 +257,6 @@ pnpm release 0.3.0 --desde a4486a8 --preparar   # builds the branch and checks i
 pnpm release 0.3.0 --desde a4486a8              # publishes
 ```
 
-First, the committed CHANGELOG on `main` must have the `## x.y.z` section for each version. The command builds the `release/vx.y.z` branch in a temporary worktree (the `main` checkout is not touched): the cut plus a "Version x.y.z" commit with that version in `package.json` and the CHANGELOG up to that version. It runs `npm publish` from there (typecheck, tests, build and 2FA), waits for npm to show the version, pushes the branch, creates the `vx.y.z` tag on the version commit, pushes it and creates the release if `gh` is installed. `--preparar` does everything short of publishing: the branch, typecheck, tests, build and `npm pack --dry-run`; it pushes nothing. Versions go in order: the command refuses one lower than the latest on npm, or one while an earlier CHANGELOG version is still unpublished. Like the normal mode, it can be run again if something fails halfway.
+First, the committed CHANGELOG on `main` must have the `## x.y.z` section for each version. The command builds the `release/vx.y.z` branch in a temporary worktree (the `main` checkout is not touched): the cut plus a "Version x.y.z" commit with that version in `package.json` and the CHANGELOG up to that version. It requires a green CI run for the cut commit (CI runs on `main`; the branch only adds the version), runs `npm publish --tag next` from there (typecheck, tests, build and 2FA), waits for npm to show the version, pushes the branch, creates the `vx.y.z` tag on the version commit, pushes it and creates the release if `gh` is installed. `--preparar` does everything short of publishing: the branch, typecheck, tests, build and `npm pack --dry-run`; it pushes nothing. Versions go in order: the command refuses one lower than the latest on npm, or one while an earlier CHANGELOG version is still unpublished. Like the normal mode, it can be run again if something fails halfway.
 
 After each release, update the visual changelog (`changelog/`, served by GitHub Pages at https://nicocroce.github.io/FlowBrain/changelog/). In Claude Code, `/release-changelog x.y.z` does it end to end: it writes the version's English and Spanish entries in `scripts/changelog/content.mjs` from the CHANGELOG and DECISIONS, shoots the new features in the sample project (`scripts/changelog/sample.mjs`, never a real project), rebuilds both pages with `pnpm changelog`, checks them in a browser and commits without pushing. `pnpm changelog --check` tells whether the pages are up to date with `content.mjs`.

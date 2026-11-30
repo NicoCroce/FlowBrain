@@ -1,7 +1,11 @@
 // `pnpm release [patch|minor|major|x.y.z] [--dry-run]`: publica @nicocroce/flowbrain desde main y deja el tag vX.Y.Z.
+// `pnpm release x.y.z --promover [--dry-run]`: pasa a `latest` una versión publicada en `next`.
 // `pnpm release x.y.z --desde <commit> [--preparar|--dry-run]`: publica una versión cortada en un commit anterior a
 // HEAD. Arma la rama `release/vX.Y.Z` (el corte más un commit «Version X.Y.Z» con la versión y el CHANGELOG hasta esa
 // versión) en un worktree temporal, así el checkout de main no se toca, y publica, tagea y pushea desde ahí.
+// Dos canales (dec. 299): se publica en `next` y, después de probarla (`npx -y @nicocroce/flowbrain@next`), se promueve
+// a `latest` con `pnpm release x.y.z --promover`. Publicar exige la CI verde del commit que se publica (o del corte, con
+// --desde): sin `gh` o sin una corrida verde, no publica.
 // Cada paso mira si ya está hecho (versión en npm, tag local, tag en origin), así que se puede repetir si algo falla a
 // mitad. Las versiones van en orden: no publica una menor que la última en npm ni saltea una del CHANGELOG.
 import { spawnSync } from "node:child_process";
@@ -71,6 +75,36 @@ export function problemaDeOrden(version, publicadas, delChangelog) {
   return null;
 }
 
+/** El canal (dist-tag) donde se publica una versión nueva: nunca directo a `latest`. */
+export const CANAL_NUEVO = "next";
+/** El workflow de CI que tiene que estar verde para publicar. */
+export const WORKFLOW_CI = "ci.yml";
+
+/**
+ * Qué dice la CI del commit `sha`, desde las corridas de `gh run list --json headSha,status,conclusion,databaseId`.
+ * `verde`: la última corrida de ese commit terminó bien; `roja`: terminó mal; `corriendo`: no terminó; `sin_corrida`: no hay.
+ */
+export function veredictoCi(corridas, sha) {
+  const suyas = (corridas ?? []).filter((c) => c.headSha === sha).sort((a, b) => (b.databaseId ?? 0) - (a.databaseId ?? 0));
+  const ultima = suyas[0];
+  if (!ultima) return { estado: "sin_corrida", detalle: `no hay corridas de ${WORKFLOW_CI} para ${sha.slice(0, 7)}: pusheá el commit y esperá la CI` };
+  if (ultima.status !== "completed") return { estado: "corriendo", detalle: `la CI de ${sha.slice(0, 7)} todavía corre (${ultima.status})` };
+  if (ultima.conclusion === "success") return { estado: "verde", detalle: `CI verde para ${sha.slice(0, 7)}` };
+  return { estado: "roja", detalle: `la CI de ${sha.slice(0, 7)} terminó en ${ultima.conclusion}: arreglala antes de publicar` };
+}
+
+/**
+ * Por qué no se puede promover `version` a `latest`, o null si se puede. Tiene que estar publicada, no puede ser menor
+ * que la `latest` actual (los que actualicen bajarían) y, si ya es la `latest`, no hay nada que hacer (`ya: true`).
+ */
+export function problemaDePromocion(version, publicadas, distTags) {
+  if (!publicadas.includes(version)) return { motivo: `${version} no está publicada en npm: primero pnpm release ${version} (va a ${CANAL_NUEVO})` };
+  const latest = distTags?.latest;
+  if (latest === version) return { motivo: `${version} ya es latest`, ya: true };
+  if (latest && compararVersiones(version, latest) < 0) return { motivo: `${version} es menor que la latest actual (${latest}): los que actualicen bajarían de versión` };
+  return null;
+}
+
 /** La rama de una versión publicada desde un corte. */
 export const ramaDeRelease = (version) => `release/v${version}`;
 
@@ -90,9 +124,12 @@ export function leerArgumentos(args) {
   const pedido = resto.find((a) => !a.startsWith("--"));
   const seco = args.includes("--dry-run");
   const preparar = args.includes("--preparar");
+  const promover = args.includes("--promover");
+  if (promover && (desde || preparar)) throw new Error("--promover va solo: pnpm release x.y.z --promover [--dry-run]");
+  if (promover && !/^\d+\.\d+\.\d+$/.test(pedido ?? "")) throw new Error("con --promover, la versión va explícita: pnpm release x.y.z --promover");
   if (desde && !/^\d+\.\d+\.\d+$/.test(pedido ?? "")) throw new Error("con --desde, la versión va explícita: pnpm release x.y.z --desde <commit>");
   if (preparar && !desde) throw new Error("--preparar es para --desde: pnpm release x.y.z --desde <commit> --preparar");
-  return { pedido, desde, seco, preparar };
+  return { pedido, desde, seco, preparar, promover };
 }
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -119,7 +156,35 @@ const publicadasEnNpm = (nombre) => {
   const v = JSON.parse(r.salida || "[]");
   return Array.isArray(v) ? v : [v];
 };
+const distTagsEnNpm = (nombre) => {
+  const r = correr("npm", ["view", nombre, "dist-tags", "--json"], { mostrar: false, tolerar: true });
+  return r.ok ? JSON.parse(r.salida || "{}") : {};
+};
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** La CI del commit: lo que dice `gh` (sin `gh` no se puede saber, y sin saberlo no se publica). */
+function ciDe(sha) {
+  if (!correr("gh", ["--version"], { mostrar: false, tolerar: true }).ok) return { estado: "sin_gh", detalle: "falta gh (GitHub CLI) para ver la CI del commit: instalalo y hacé gh auth login" };
+  const r = correr("gh", ["run", "list", "--workflow", WORKFLOW_CI, "--commit", sha, "--json", "headSha,status,conclusion,databaseId", "--limit", "20"], { mostrar: false, tolerar: true });
+  if (!r.ok) return { estado: "sin_gh", detalle: "gh no pudo listar las corridas de la CI (¿gh auth login?)" };
+  return veredictoCi(JSON.parse(r.salida || "[]"), sha);
+}
+
+/** Espera la CI del commit (hasta 40 minutos): publicar exige que esté verde. */
+async function exigirCiVerde(sha, { seco }) {
+  paso(`CI de ${sha.slice(0, 7)}`);
+  let v = ciDe(sha);
+  if (seco) return console.log(`  ${v.detalle}${v.estado === "verde" ? "" : " (sin --dry-run, no se publicaría)"}`);
+  const limite = Date.now() + 40 * 60_000;
+  while (v.estado === "corriendo" || v.estado === "sin_corrida") {
+    if (Date.now() > limite) throw new Error(`${v.detalle} después de 40 minutos: volvé a correr cuando termine`);
+    process.stdout.write(".");
+    await esperar(20_000);
+    v = ciDe(sha);
+  }
+  if (v.estado !== "verde") throw new Error(v.detalle);
+  console.log(`  ${v.detalle}`);
+}
 const paso = (t) => console.log(`\n▸ ${t}`);
 
 /** Repo en orden: en main, sin cambios (salvo lo permitido) y sin commits de origin/main que falten. */
@@ -186,7 +251,10 @@ async function publicarDesdeMain({ pedido, seco }) {
   console.log(`${pkg.name} ${pkg.version} → ${version}`);
   console.log(`  npm: ${publicada ? "ya publicada" : "falta publicar"} · tag ${tag}: ${tagRemoto ? "ya está en GitHub" : tagLocal ? "local, falta subirlo" : "falta crearlo"}`);
   if (publicada && tagRemoto) return console.log("\nNada que hacer: esa versión ya está publicada y con su tag.");
-  if (seco) return console.log("\n(--dry-run: no se cambió nada)");
+  if (seco) {
+    await exigirCiVerde(git("rev-parse", "HEAD"), { seco: true });
+    return console.log(`\n(--dry-run: no se cambió nada; se publicaría en el canal ${CANAL_NUEVO})`);
+  }
 
   // Commit de la versión (si cambió) y push, así GitHub tiene lo que se publica (el README de npm usa sus imágenes).
   if (version !== pkg.version || git("status", "--porcelain", "--", PKG_REL)) {
@@ -200,12 +268,14 @@ async function publicarDesdeMain({ pedido, seco }) {
   correr("git", ["push", "-q", "origin", "main"]);
 
   if (!publicada) {
-    paso("npm publish (corre typecheck, tests y build; después te pide el 2FA)");
-    correr("npm", ["publish"], { cwd: pkgDir });
+    // La CI del commit que se publica, verde: sin eso no sale nada a npm.
+    await exigirCiVerde(git("rev-parse", "HEAD"), { seco: false });
+    paso(`npm publish --tag ${CANAL_NUEVO} (corre typecheck, tests y build; después te pide el 2FA)`);
+    correr("npm", ["publish", "--tag", CANAL_NUEVO], { cwd: pkgDir });
     await esperarNpm(pkg.name, version, `pnpm release ${version}`);
   }
   tagYRelease({ nombre: pkg.name, version, notas, commit: "HEAD", tagLocal, tagRemoto });
-  console.log(`\nListo: ${pkg.name}@${version} en npm y ${tag} en GitHub.\nVerificá con: npx -y ${pkg.name}@${version} --version`);
+  console.log(`\nListo: ${pkg.name}@${version} en npm (canal ${CANAL_NUEVO}) y ${tag} en GitHub.\nProbala con: npx -y ${pkg.name}@${CANAL_NUEVO} --version\nY promovela a latest: pnpm release ${version} --promover`);
   console.log(CHANGELOG_VISUAL(version));
 }
 
@@ -244,7 +314,9 @@ async function publicarDesdeCorte({ pedido: version, desde, seco, preparar }) {
   console.log(`  rama ${rama}: ${ramaExiste ? "lista" : "falta crearla"} · npm: ${publicada ? "ya publicada" : "falta publicar"} · tag ${tag}: ${tagRemoto ? "ya está en GitHub" : tagLocal ? "local, falta subirlo" : "falta crearlo"}`);
   if (publicada && tagRemoto) return console.log("\nNada que hacer: esa versión ya está publicada y con su tag.");
   if (publicada && !ramaExiste) throw new Error(`${version} ya está en npm pero no hay rama ${rama} para tagear: creá el tag a mano en el commit que se publicó`);
-  if (seco) return console.log("\n(--dry-run: no se cambió nada)");
+  // La CI corre en main: lo que se exige verde es el corte (la rama solo le suma la versión y el CHANGELOG).
+  if (seco || preparar) await exigirCiVerde(corte, { seco: true });
+  if (seco) return console.log(`\n(--dry-run: no se cambió nada; se publicaría en el canal ${CANAL_NUEVO})`);
 
   // Worktree temporal con la rama: el checkout de main no se toca.
   // En macOS tmpdir() es /var/… pero git registra el worktree con la ruta real (/private/var/…): se compara con la real.
@@ -285,21 +357,37 @@ async function publicarDesdeCorte({ pedido: version, desde, seco, preparar }) {
   }
 
   if (!publicada) {
-    paso("npm publish (corre typecheck, tests y build; después te pide el 2FA)");
-    correr("npm", ["publish"], { cwd: pkgDirW });
+    await exigirCiVerde(corte, { seco: false });
+    paso(`npm publish --tag ${CANAL_NUEVO} (corre typecheck, tests y build; después te pide el 2FA)`);
+    correr("npm", ["publish", "--tag", CANAL_NUEVO], { cwd: pkgDirW });
     await esperarNpm(nombre, version, reintento);
   }
   paso(`Push de la rama ${rama}`);
   correr("git", ["push", "-q", "origin", `refs/heads/${rama}:refs/heads/${rama}`]);
   tagYRelease({ nombre, version, notas, commit, tagLocal, tagRemoto });
   correr("git", ["worktree", "remove", "--force", dir], { tolerar: true });
-  console.log(`\nListo: ${nombre}@${version} en npm, ${tag} en GitHub (en ${rama}).\nVerificá con: npx -y ${nombre}@${version} --version`);
+  console.log(`\nListo: ${nombre}@${version} en npm (canal ${CANAL_NUEVO}), ${tag} en GitHub (en ${rama}).\nProbala con: npx -y ${nombre}@${CANAL_NUEVO} --version\nY promovela a latest: pnpm release ${version} --promover`);
   console.log(CHANGELOG_VISUAL(version));
+}
+
+/** `--promover`: pasa una versión ya publicada (en `next`) a `latest`. */
+function promover({ pedido: version, seco }) {
+  const nombre = JSON.parse(readFileSync(pkgPath, "utf8")).name;
+  const tags = distTagsEnNpm(nombre);
+  console.log(`${nombre} ${version} → latest · ahora: latest ${tags.latest ?? "—"}, ${CANAL_NUEVO} ${tags[CANAL_NUEVO] ?? "—"}`);
+  const p = problemaDePromocion(version, publicadasEnNpm(nombre), tags);
+  if (p?.ya) return console.log(`\nNada que hacer: ${p.motivo}.`);
+  if (p) throw new Error(p.motivo);
+  if (seco) return console.log("\n(--dry-run: no se cambió nada)");
+  paso(`npm dist-tag add ${nombre}@${version} latest (te pide el 2FA)`);
+  correr("npm", ["dist-tag", "add", `${nombre}@${version}`, "latest"]);
+  console.log(`\nListo: ${nombre}@${version} es latest.\nVerificá con: npx -y ${nombre}@latest --version`);
 }
 
 async function main() {
   const opciones = leerArgumentos(process.argv.slice(2));
-  if (opciones.desde) await publicarDesdeCorte(opciones);
+  if (opciones.promover) promover(opciones);
+  else if (opciones.desde) await publicarDesdeCorte(opciones);
   else await publicarDesdeMain(opciones);
 }
 

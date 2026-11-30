@@ -173,12 +173,12 @@ describe("punto 7 · accesos a datos con tabla y columnas: TypeORM, Sequelize, M
   it("cada acceso con su verbo y las columnas que nombra el código", () => {
     expect(x.tablas.map((t) => `${t.archivo}:${t.linea} ${t.verbo} ${t.modelo} ${(t.columnas ?? []).join(",")}`)).toEqual([
       "src/crudo.ts:6 lee_de stock cantidad,deposito,producto",
-      "src/crudo.ts:9 escribe_en stock cantidad,producto",
+      "src/crudo.ts:9 escribe_en stock cantidad",
       "src/crudo.ts:12 escribe_en movimientos cantidad,producto",
       "src/drizzle.ts:8 lee_de clientes id,nombre",
       "src/drizzle.ts:11 escribe_en clientes nombre",
       "src/knex.ts:6 lee_de facturas cliente,total",
-      "src/knex.ts:9 escribe_en facturas estado,id",
+      "src/knex.ts:9 escribe_en facturas estado",
       "src/kysely.ts:6 lee_de pedidos estado,id,total",
       "src/kysely.ts:9 escribe_en pedidos estado,id",
       "src/mongo.ts:7 escribe_en bitacora evento,fecha",

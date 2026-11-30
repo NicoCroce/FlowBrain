@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { cmp, leerEntradas, type Progreso } from "@flowbrain/core";
+import { cmp, escribirAtomico, leerEntradas, taparSecretos, type Progreso } from "@flowbrain/core";
 import { indexar, type OpcionesExtractores } from "@flowbrain/parsers";
 import { generarBorradores, type Borradores } from "./borrador.js";
 
@@ -19,9 +19,10 @@ export async function draftDir(rutaRepo: string, raizBrain: string, opciones: { 
   for (const ruta of Object.keys(b.archivos).sort(cmp)) {
     const destino = join(raizBrain, ruta);
     const previo = await readFile(destino, "utf8").catch(() => null);
-    if (previo === b.archivos[ruta]) continue;
-    await mkdir(dirname(destino), { recursive: true });
-    await writeFile(destino, b.archivos[ruta]!, "utf8");
+    // Como el índice, un borrador nunca lleva un secreto evidente en claro.
+    const contenido = taparSecretos(b.archivos[ruta]!);
+    if (previo === contenido) continue;
+    await escribirAtomico(destino, contenido);
     escritos.push(ruta);
   }
   return { ...b, repo: r.repo, escritos };

@@ -72,6 +72,20 @@ export const FIDELIDAD_JS = String.raw`
 
   var plural = function (n, uno, varios) { return num(n) + " " + (n === 1 ? uno : varios); };
   var archivos = function (n) { return plural(n, L("file", "archivo"), L("files", "archivos")); };
+  // Confianza (dec. 298): qué tan seguro es lo unido, por el origen de cada relación. Va al lado de la cobertura, nunca la reemplaza.
+  var ORIGEN = { curado: ["reviewed by a person", "revisado por una persona"], parser: ["read by the parser", "leído por el parser"], perfil: ["joined by a profile rule", "unido por una regla del perfil"], extractor: ["declared by an extractor", "declarado por un extractor"], texto: ["read with text patterns", "leído con patrones de texto"], inferido: ["inferred", "inferido"] };
+  var confianzaDe = function (filas) {
+    var cuentas = {};
+    filas.forEach(function (x) { Object.keys(x.o || {}).forEach(function (k) { cuentas[k] = (cuentas[k] || 0) + x.o[k]; }); });
+    var PESO = { curado: 1, parser: 0.9, perfil: 0.8, extractor: 0.7, texto: 0.6, inferido: 0.5 }, suma = 0, n = 0;
+    Object.keys(cuentas).forEach(function (k) { suma += (PESO[k] == null ? 0.5 : PESO[k]) * cuentas[k]; n += cuentas[k]; });
+    return n ? Math.round((100 * suma) / n) : null;
+  };
+  var origenes = function (o) { return Object.keys(o || {}).sort(function (a, b) { return o[b] - o[a]; }).map(function (k) { return o[k] + " " + L((ORIGEN[k] || [k])[0], (ORIGEN[k] || [k, k])[1]); }).join(" · "); };
+  var chipConfianza = function (x) {
+    if (x.cf == null) return "";
+    return '<span class="chip fd-cf" style="color:' + tono(x.cf) + ";border-color:" + tono(x.cf) + '" title="' + esc(L("Confidence: how sure what is linked is, by origin — ", "Confianza: qué tan seguro es lo unido, por origen — ") + origenes(x.o)) + '">' + L("confidence ", "confianza ") + x.cf + "</span>";
+  };
   var tono = function (p) { return p < 40 ? "var(--mal)" : p < 80 ? "var(--atencion)" : "var(--bien)"; };
   var promedio = function (xs) { if (!xs.length) return null; var s = 0; xs.forEach(function (x) { s += x.p; }); return Math.round((10 * s) / xs.length) / 10; };
   var cerebroDe = function (x) { return x.c !== undefined && CEREBROS[x.c] ? CEREBROS[x.c].nombre : ""; };
@@ -179,7 +193,8 @@ export const FIDELIDAD_JS = String.raw`
     ],
     cifras: function () {
       var p = promedio(filas), completos = filas.filter(function (x) { return x.p === 100; }).length;
-      return [[p === null ? "—" : String(p), L("average score of what was measured", "puntaje promedio de lo medido"), p === null ? "" : tono(p)], [filas.length, L("files measured", "archivos medidos")], [completos, L("at 100", "en 100")], [filas.length - completos, L("with something to complete", "con algo por completar")], [INC.length, L("of uncertain fidelity", "de fidelidad incierta")]];
+      var cf = confianzaDe(filas);
+      return [[p === null ? "—" : String(p), L("average score (coverage) of what was measured", "puntaje promedio (cobertura) de lo medido"), p === null ? "" : tono(p)], [cf === null ? "—" : String(cf), L("confidence of what is linked, by origin", "confianza de lo unido, por origen"), cf === null ? "" : tono(cf)], [filas.length, L("files measured", "archivos medidos")], [completos, L("at 100", "en 100")], [filas.length - completos, L("with something to complete", "con algo por completar")], [INC.length, L("of uncertain fidelity", "de fidelidad incierta")]];
     },
     alCambiar: function (todo) { refrescar(todo); }
   };
@@ -345,7 +360,7 @@ export const FIDELIDAD_JS = String.raw`
     return '<li class="fd-fila">' +
       '<span class="fd-p" style="color:' + tono(x.p) + ";border-color:" + tono(x.p) + '">' + x.p + "</span>" +
       '<div class="fd-cuerpo"><div class="fd-ruta"><code>' + esc(p.ruta) + "</code>" + (p.repo ? " <small>" + esc(p.repo) + "</small>" : "") + "</div>" +
-      '<div class="chips">' + (c && CEREBROS.length > 1 ? '<span class="chip">' + esc(c) + "</span>" : "") + '<span class="chip">' + esc(x.l) + '</span><span class="capa capa-' + esc(x.k) + '">' + esc(capa(x.k)) + "</span>" +
+      '<div class="chips">' + chipConfianza(x) + (c && CEREBROS.length > 1 ? '<span class="chip">' + esc(c) + "</span>" : "") + '<span class="chip">' + esc(x.l) + '</span><span class="capa capa-' + esc(x.k) + '">' + esc(capa(x.k)) + "</span>" +
       (x.f.length ? x.f.map(function (id) { return '<a class="chip" href="#/f/' + encodeURIComponent(id) + '">' + esc(nombreFeat(id)) + "</a>"; }).join("") : x.u ? '<a class="chip fd-sinfeat" href="#/sin-asociar" title="' + L("It does not lower the score. Assign it in Unassigned", "No resta puntaje. Se asocia en Sin asociar") + '">' + L("no feature", "sin funcionalidad") + "</a>" : "") + "</div>" +
       cadena(x) +
       (x.t.length ? x.t.map(function (t) { return tarea(x, t); }).join("") : '<p class="fd-ok">' + L("Complete: everything the index saw here is linked.", "Completo: todo lo que el índice vio acá quedó unido.") + "</p>") +
@@ -451,7 +466,7 @@ export const FIDELIDAD_JS = String.raw`
         var p = partes(x), c = cerebroDe(x);
         return '<li class="fd-fila"><span class="fd-p fd-inc" title="' + L("Uncertain fidelity", "Fidelidad incierta") + '">?</span>' +
           '<div class="fd-cuerpo"><div class="fd-ruta"><code>' + esc(p.ruta) + "</code>" + (p.repo ? " <small>" + esc(p.repo) + "</small>" : "") + "</div>" +
-          '<div class="chips">' + (c && CEREBROS.length > 1 ? '<span class="chip">' + esc(c) + "</span>" : "") + '<span class="chip">' + esc(x.l) + '</span><span class="capa capa-' + esc(x.k) + '">' + esc(capa(x.k)) + "</span>" +
+          '<div class="chips">' + chipConfianza(x) + (c && CEREBROS.length > 1 ? '<span class="chip">' + esc(c) + "</span>" : "") + '<span class="chip">' + esc(x.l) + '</span><span class="capa capa-' + esc(x.k) + '">' + esc(capa(x.k)) + "</span>" +
           x.f.map(function (id) { return '<a class="chip" href="#/f/' + encodeURIComponent(id) + '">' + esc(nombreFeat(id)) + "</a>"; }).join("") + "</div>" +
           '<p class="fd-nota">' + POR_QUE(x.m) + "</p></div></li>";
       }).join("") + "</ul>" +

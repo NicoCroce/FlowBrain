@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error: script de Node sin tipos
-import { changelogHasta, compararVersiones, leerArgumentos, notasDe, problemaDeOrden, ramaDeRelease, siguienteVersion, versionesDelChangelog } from "../../../scripts/release.mjs";
+import { CANAL_NUEVO, changelogHasta, compararVersiones, leerArgumentos, notasDe, problemaDeOrden, problemaDePromocion, ramaDeRelease, siguienteVersion, veredictoCi, versionesDelChangelog } from "../../../scripts/release.mjs";
 
 const md = [
   "# Cambios",
@@ -70,12 +70,37 @@ describe("pnpm release", () => {
     expect(problemaDeOrden("0.1.0", [], [])).toBeNull();
   });
   it("lee los argumentos del modo --desde", () => {
-    expect(leerArgumentos(["minor", "--dry-run"])).toEqual({ pedido: "minor", desde: null, seco: true, preparar: false });
-    expect(leerArgumentos(["0.3.0", "--desde", "a4486a8"])).toEqual({ pedido: "0.3.0", desde: "a4486a8", seco: false, preparar: false });
-    expect(leerArgumentos(["--desde=a4486a8", "0.3.0", "--preparar"])).toEqual({ pedido: "0.3.0", desde: "a4486a8", seco: false, preparar: true });
+    expect(leerArgumentos(["minor", "--dry-run"])).toEqual({ pedido: "minor", desde: null, seco: true, preparar: false, promover: false });
+    expect(leerArgumentos(["0.3.0", "--desde", "a4486a8"])).toEqual({ pedido: "0.3.0", desde: "a4486a8", seco: false, preparar: false, promover: false });
+    expect(leerArgumentos(["--desde=a4486a8", "0.3.0", "--preparar"])).toEqual({ pedido: "0.3.0", desde: "a4486a8", seco: false, preparar: true, promover: false });
+    expect(leerArgumentos(["0.3.0", "--desde", "a4486a8", "--dry-run"])).toEqual({ pedido: "0.3.0", desde: "a4486a8", seco: true, preparar: false, promover: false });
     expect(() => leerArgumentos(["0.3.0", "--desde"])).toThrow(/necesita un commit/);
     expect(() => leerArgumentos(["minor", "--desde", "a4486a8"])).toThrow(/versión va explícita/);
     expect(() => leerArgumentos(["0.3.0", "--preparar"])).toThrow(/--preparar es para --desde/);
     expect(ramaDeRelease("0.3.0")).toBe("release/v0.3.0");
+  });
+
+  it("--promover va solo y con la versión explícita (dec. 299)", () => {
+    expect(leerArgumentos(["0.3.0", "--promover", "--dry-run"])).toEqual({ pedido: "0.3.0", desde: null, seco: true, preparar: false, promover: true });
+    expect(() => leerArgumentos(["minor", "--promover"])).toThrow(/versión va explícita/);
+    expect(() => leerArgumentos(["0.3.0", "--promover", "--desde", "a4486a8"])).toThrow(/--promover va solo/);
+  });
+
+  it("una versión nueva va al canal next; promover a latest exige que esté publicada y no baje a nadie", () => {
+    expect(CANAL_NUEVO).toBe("next");
+    expect(problemaDePromocion("0.3.0", ["0.2.0"], { latest: "0.2.0" })?.motivo).toMatch(/no está publicada/);
+    expect(problemaDePromocion("0.3.0", ["0.2.0", "0.3.0"], { latest: "0.2.0", next: "0.3.0" })).toBeNull();
+    expect(problemaDePromocion("0.3.0", ["0.3.0"], { latest: "0.3.0" })).toEqual({ motivo: "0.3.0 ya es latest", ya: true });
+    expect(problemaDePromocion("0.2.0", ["0.2.0", "0.3.0"], { latest: "0.3.0" })?.motivo).toMatch(/menor que la latest/);
+  });
+
+  it("publicar exige la CI verde del commit: la última corrida de ese commit manda", () => {
+    const sha = "abc1234def";
+    expect(veredictoCi([], sha).estado).toBe("sin_corrida");
+    expect(veredictoCi([{ headSha: "otro", status: "completed", conclusion: "success", databaseId: 1 }], sha).estado).toBe("sin_corrida");
+    expect(veredictoCi([{ headSha: sha, status: "in_progress", conclusion: "", databaseId: 2 }], sha).estado).toBe("corriendo");
+    expect(veredictoCi([{ headSha: sha, status: "completed", conclusion: "failure", databaseId: 3 }], sha)).toMatchObject({ estado: "roja", detalle: expect.stringContaining("failure") });
+    // Un reintento verde después de una roja: vale el último.
+    expect(veredictoCi([{ headSha: sha, status: "completed", conclusion: "failure", databaseId: 3 }, { headSha: sha, status: "completed", conclusion: "success", databaseId: 4 }], sha).estado).toBe("verde");
   });
 });

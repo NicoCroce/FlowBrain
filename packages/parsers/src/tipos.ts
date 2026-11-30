@@ -292,6 +292,8 @@ export interface ModeloCrudo {
   tabla: string | null;
   archivo: string;
   linea: number;
+  /** Propiedad → columna física cuando el ORM las nombra distinto (`@Column({ name: "full_name" }) fullName`, dec. 295). */
+  columnas?: Record<string, string>;
 }
 
 /** Símbolo del repo: archivo y nombre (`funcion` o `Clase.metodo`). */

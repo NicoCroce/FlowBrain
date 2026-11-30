@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cmp } from "@flowbrain/core";
+import { listaDeCarpetas } from "./estado.js";
 import { L } from "./idioma.js";
 
 /** Nombre del paquete publicado y versión (la inyecta el build; en desarrollo queda "dev"). */
@@ -100,10 +101,14 @@ const esDeBrain = (command: string | undefined) => !!command && / hook claude-co
 
 /**
  * Registra el mismo comando en UserPromptSubmit y SessionEnd. Reemplaza entradas previas de brain y conserva todo
- * lo demás. Si el archivo no es JSON válido, falla sin tocarlo. Deja un respaldo `.flowbrain.bak` antes de escribir.
+ * lo demás. Con `comando` en `null` solo quita las de FlowBrain (`flowbrain uninstall`). Si el archivo no es JSON
+ * válido, falla sin tocarlo. Antes de escribir deja un respaldo con fecha (`.flowbrain.<ISO>.bak`), sin pisar uno
+ * anterior.
  */
-export async function instalarHooksClaudeCode(settingsPath: string, comando: string): Promise<boolean> {
+export async function instalarHooksClaudeCode(settingsPath: string, comando: string | null): Promise<boolean> {
   const previo = await readFile(settingsPath, "utf8").catch(() => null);
+  // Sin archivo no hay nada que quitar: no se crea uno vacío.
+  if (comando === null && previo === null) return false;
   let s: Settings;
   try {
     s = previo === null || previo.trim() === "" ? {} : (JSON.parse(previo) as Settings);
@@ -111,20 +116,41 @@ export async function instalarHooksClaudeCode(settingsPath: string, comando: str
     throw new Error(L(`${settingsPath} is not valid JSON; it was not modified`, `${settingsPath} no es JSON válido; no se modificó`));
   }
   if (typeof s !== "object" || s === null || Array.isArray(s)) throw new Error(L(`${settingsPath} is not a JSON object; it was not modified`, `${settingsPath} no es un objeto JSON; no se modificó`));
+  if (comando === null) {
+    // Solo quitar: si no había ningún hook de FlowBrain, el archivo queda como estaba (ni se reformatea).
+    const hay = Object.values(s.hooks ?? {}).some((es) => Array.isArray(es) && es.some((e) => (e.hooks ?? []).some((h) => esDeBrain(h.command))));
+    if (!hay) return false;
+  }
   s.hooks ??= {};
   for (const evento of ["UserPromptSubmit", "SessionEnd"]) {
     const entradas = (s.hooks[evento] ?? [])
       .map((e) => ({ ...e, hooks: (e.hooks ?? []).filter((h) => !esDeBrain(h.command)) }))
       .filter((e) => e.hooks.length > 0);
-    entradas.push({ hooks: [{ type: "command", command: comando }] });
-    s.hooks[evento] = entradas;
+    if (comando !== null) entradas.push({ hooks: [{ type: "command", command: comando }] });
+    if (entradas.length) s.hooks[evento] = entradas;
+    else delete s.hooks[evento];
   }
+  if (!Object.keys(s.hooks).length) delete s.hooks;
   const nuevo = JSON.stringify(s, null, 2) + "\n";
   if (nuevo === previo) return false;
   await mkdir(dirname(settingsPath), { recursive: true });
-  if (previo !== null) await writeFile(`${settingsPath}.flowbrain.bak`, previo, "utf8");
+  if (previo !== null) await respaldar(settingsPath, previo);
   await writeFile(settingsPath, nuevo, "utf8");
   return true;
+}
+
+/** Copia `previo` a `<archivo>.flowbrain.<fecha ISO>.bak` sin pisar un respaldo anterior (sin `:`, por Windows). */
+export async function respaldar(archivo: string, previo: string, ahora = new Date()): Promise<string> {
+  const fecha = ahora.toISOString().replace(/:/g, "-");
+  for (let n = 0; ; n++) {
+    const destino = `${archivo}.flowbrain.${fecha}${n ? `-${n}` : ""}.bak`;
+    try {
+      await writeFile(destino, previo, { encoding: "utf8", flag: "wx" });
+      return destino;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    }
+  }
 }
 
 /**
@@ -133,7 +159,7 @@ export async function instalarHooksClaudeCode(settingsPath: string, comando: str
  * está en el PATH.
  */
 export async function instalarComando(env: NodeJS.ProcessEnv = process.env, bin?: string): Promise<{ archivo: string; enPath: boolean }> {
-  const enPath = (env.PATH ?? "").split(":").filter(Boolean);
+  const enPath = listaDeCarpetas(env.PATH);
   const escribible = (d: string) => access(d, constants.W_OK).then(() => true, () => false);
   const local = join(homedir(), ".local/bin");
   // `--bin` acepta la carpeta o el archivo mismo (`…/bin/flowbrain`).

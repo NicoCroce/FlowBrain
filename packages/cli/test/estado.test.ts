@@ -1,11 +1,11 @@
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { avisosIndice, cargarContexto } from "@flowbrain/core";
 import { cargadorConCache } from "@flowbrain/mcp";
-import { sync, textoEstado } from "../src/estado.js";
+import { listaDeCarpetas, sync, textoEstado } from "../src/estado.js";
 import { fijarIdioma } from "../src/idioma.js";
 import { ejecutar } from "../src/main.js";
 
@@ -47,7 +47,7 @@ describe("flowbrain sync, estado y doctor", () => {
   });
 
   it("el texto del estado sale en inglés o en castellano", () => {
-    const e = { repos: [{ repo: "r", indexado: null, clon: null, actual: null, estado: "al día" as const }], nodos: {}, aristas: {}, huecos: [], perfiles: [], desactualizado: false };
+    const e = { repos: [{ repo: "r", indexado: null, clon: null, actual: null, estado: "al día" as const }], nodos: {}, aristas: {}, huecos: [], perfiles: [], grafo: null, desactualizado: false };
     expect(textoEstado(e)).toContain("r: up to date");
     fijarIdioma("es");
     try {
@@ -127,5 +127,14 @@ describe("flowbrain sync, estado y doctor", () => {
     expect(d.codigo).toBe(1);
     await brain("init", raiz, "--claude-code", "--settings", settings);
     expect((await brain("doctor", "--settings", settings, "--repos", join(dir, "clones"))).stdout).toMatch(/^ok\s+Claude Code hooks/m);
+  });
+});
+
+describe("listas de carpetas (FLOWBRAIN_REPOS, --repos, PATH)", () => {
+  it("se parten con path.delimiter: en Windows `;`, y `C:\\` no se rompe", () => {
+    expect(listaDeCarpetas("C:\\a;D:\\b", ";")).toEqual(["C:\\a", "D:\\b"]);
+    expect(listaDeCarpetas("/a:/b::", ":")).toEqual(["/a", "/b"]);
+    expect(listaDeCarpetas(undefined)).toEqual([]);
+    expect(listaDeCarpetas(["/x", "/y"].join(delimiter))).toEqual(["/x", "/y"]);
   });
 });

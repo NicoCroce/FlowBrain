@@ -292,6 +292,7 @@ Clientes HTTP que el ts-parser reconoce como llamadas salientes (método, URL co
 }
 ```
 
+- Formato 2 (`"version": 2`): los pasos de los recorridos van una sola vez en la tabla `pasos` de la raíz (cada paso idéntico, por su JSON canónico, una vez); `recorridos[].pasos` y `pantallas[].recorrido.pasos` son texto con sus índices en esa tabla, en orden, con los tramos consecutivos como rango (`"12,0-9,15"`). Así un subárbol que comparten muchos endpoints no se repite. Los lectores pasan por `leerFichas`/`hidratarFichas` (core), que devuelven los recorridos enteros; un archivo de formato 1 (recorridos enteros) se sigue leyendo, y uno de un formato más nuevo da error («update FlowBrain or run `flowbrain compile`»). El ejemplo de arriba omite `recorridos` y `pantallas`.
 - `expone`: endpoints cuya evidencia cae dentro de `codigo`. `usa`: llamadas (`llama_a`) hechas desde `codigo`, agrupadas por destino y endpoint. `datos`: accesos a tablas desde `codigo`.
 - `usaFuncionalidades`: las `feat` dueñas (por `codigo`) de los endpoints que esta llama. `usadaPor` es la inversa.
 - `cuerpo`: el Markdown de la página sin la sección de backlinks.

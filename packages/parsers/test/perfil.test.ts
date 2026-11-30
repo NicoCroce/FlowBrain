@@ -95,6 +95,7 @@ describe("base sola y con perfil, por lenguaje", () => {
   it("Python: la base y los frameworks dan endpoints, cola y guardas; el perfil suma despacho, accesos, capas y quita un falso middleware", async () => {
     const base = await indexarFixture("python", false);
     expect(endpoints(base.r)).toEqual(["COLA /emails", "GET /users/{user_id}", "POST /users"]);
+    expect(base.r.contratos[0]!.endpoints.find((e) => e.metodo === "POST")!.envuelve?.map((w) => w.nombre)).not.toContain("get_service");
     expect(base.r.perfil.frameworks).toEqual(["fastapi", "celery"]);
     expect(porPerfil(base.r)).toEqual([]);
     const con = await indexarFixture("python", true);
@@ -107,7 +108,8 @@ describe("base sola y con perfil, por lenguaje", () => {
       "app/infrastructure/user_repository.py#L14 escribe_en tabla-users (perfil)",
       "app/infrastructure/user_repository.py#L7 lee_de tabla-users (perfil)",
     ]);
-    // `get_service` es un proveedor de FastAPI, no un middleware: la regla `quitar` lo saca de la envoltura.
+    // `get_service` es un proveedor de FastAPI, no un middleware: desde la dec. 295 lo reconoce el parser (no rechaza
+    // pedidos), así que el perfil ya no necesita una regla `quitar`.
     const post = con.r.contratos[0]!.endpoints.find((e) => e.metodo === "POST")!;
     expect(post.envuelve?.map((w) => `${w.nombre}:${w.rol}`)).toEqual(["require_admin:guarda"]);
     expect(con.r.archivos.capas?.simbolos["app/infrastructure/adapters/execute_use_case.py#execute_use_case"]).toBe("logica");

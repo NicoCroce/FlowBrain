@@ -1,5 +1,21 @@
 # Cambios
 
+## 0.12.0 · 2026-11-30
+
+- **Incompatible con los índices de la 0.11.** Los proyectos ya indexados se reindexan solos (`flowbrain status` los marca y `sync` los reindexa). `features.json` cambia de formato (lo lee cualquier FlowBrain desde esta versión; uno viejo se sigue leyendo).
+- **Cuánto acierta, medido.** `pnpm bench` indexa un proyecto chico por stack (Express, NestJS, front + back, Laravel, Rails, FastAPI, Go, Spring y ASP.NET) con su grafo esperado etiquetado a mano y trampas a propósito, y da precisión y recall por tipo de relación. La CI falla si baja un número. La tabla está en el README, tal cual, y lo que está bajo tiene su causa en `docs/auditoria/pendientes.md`.
+- **Rutas que faltaban:** el prefijo de `include_router` de FastAPI (y `register_blueprint` de Flask), grupos anidados de gin, `net/http` puro de Go, los `urls.py` de Django con `include`, y los routers anidados de tRPC con lo que llama cada procedimiento.
+- **Menos relaciones inventadas:** un `middleware.ts` que no es de Next ya no envuelve todo, `this.service.get(...)` dentro de un handler ya no es una ruta, un `Depends(...)` de FastAPI que solo provee no es una envoltura, las columnas de una escritura son las que asigna (no las del `WHERE`) y dos controladores de Laravel con el mismo nombre se distinguen por su namespace.
+- **`status` dice la verdad.** Si el último `compile` falló o no se corrió, `status` lo dice y `sync` recompila; `sync` sale con error si el compile falla. Todos los JSON se escriben de forma atómica, `sync` toma un candado del cerebro y cada JSON lleva su versión de formato: un índice de un FlowBrain más nuevo no se pisa sin `--force` y un `graph.json` roto o más nuevo da un error claro.
+- **Cobertura y confianza, por separado.** `fidelidad`, `coverage`, el MCP y el visor muestran al lado del puntaje (cuánto se leyó y unió) la confianza: qué tan seguro es lo unido según de dónde sale cada relación (parser, perfil, extractor, patrones de texto, inferido).
+- **Lo que invoca el framework ya no parece seguro.** `quien_llama` avisa cuando nadie del código llama a un método y no atiende ninguna entrada (un listener, un subscriber, un handler, un comando), y `riesgo` nunca queda en «bajo» por eso.
+- **La trazabilidad de una tabla nombra sus embudos:** los métodos (un chequeo de permisos, un `save` genérico) por los que muchos endpoints llegan solos a la tabla, con cuántos. La cadena sigue entera.
+- **Proyectos grandes:** `features.json` guarda una vez lo que comparten muchos endpoints (un caso de 152 MB pasa a 1,6 MB, y uno que antes no se podía escribir pesa 6 MB); las cadenas de miles de métodos ya no desbordan la pila; con varios cerebros, cada consulta deja de rehacer los cruces.
+- **Secretos.** Las URLs se guardan sin usuario, clave ni query string, y antes de escribir el índice o `flowbrain.html` se tapan los secretos evidentes (claves de AWS, tokens de GitHub, Slack y Stripe, JWT, claves privadas, cadenas de conexión), con un aviso que dice dónde y de qué tipo, sin mostrarlos.
+- **Lo que la auditoría dejó abierto y era chico, cerrado:** rutas de extractores y de `calls.yaml` normalizadas como las del parser; una llamada a un endpoint que desapareció aparece en `deriva`; uniones dudosas (un proveedor externo por sufijo, rutas que solo coinciden ignorando mayúsculas) quedan pendientes en vez de inventarse; monorepos con dos paquetes en un servicio o carpetas con el mismo nombre; un parser que falla ya no tira el repo; `serve --sync` no bloquea minutos la primera consulta.
+- **`flowbrain uninstall`** quita lo que `install` puso en `~/.claude`, y `install --no-hooks` no lo pone. El pedido «test» al agente solo puede escribir archivos de test, cada corrida tiene un plazo y un lote puede llevar tope de gasto (`FLOWBRAIN_AGENTE_TIMEOUT_MS`, `FLOWBRAIN_AGENTE_TOPE_USD`).
+- **Publicar (para quien mantiene el paquete):** `pnpm release` publica en el canal `next` y exige la CI verde del commit; `pnpm release x.y.z --promover` la pasa a `latest`.
+
 ## 0.11.0 · 2026-11-30
 
 - **Incompatible con los índices de la 0.10.** Los proyectos ya indexados se reindexan solos (`flowbrain status` los marca y `sync` los reindexa).

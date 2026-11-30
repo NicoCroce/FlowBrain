@@ -8,7 +8,9 @@ import type { ListadoRepo, RepoFuente } from "./tipos.js";
 export const IGNORAR = new Set(["node_modules", ".git", "dist", "build", ".next", ".nuxt", ".svelte-kit", ".dart_tool", ".gradle", "target", "bin", "obj", "Pods", "__pycache__", ".venv", "venv", ".mypy_cache", ".pytest_cache", "out", "coverage", "vendor", ".turbo", ".cache", "var", "tmp", ".flowbrain"]);
 /**
  * De `IGNORAR`, los nombres genéricos que también pueden ser código del proyecto (`src/build/`, `internal/out/`, un
- * `bin/` con scripts): se siguen salteando en cualquier nivel, pero lo salteado se cuenta y se avisa (`coverage`).
+ * `bin/` con scripts). En un repo git se saltean solo en la raíz de un paquete (la carpeta de un manifiesto, o la raíz
+ * del repo), donde las deja el build; más adentro (`src/build/x.ts`) son código. Sin git, en cualquier nivel. Lo
+ * salteado se cuenta y se avisa (`coverage`).
  */
 export const IGNORAR_GENERICAS = new Set(["build", "target", "bin", "obj", "out", "coverage", "vendor", "var", "tmp"]);
 
@@ -60,6 +62,28 @@ function listarConGit(abs: string): string[] | null {
     return [...new Set(salida.split("\0").filter(Boolean))];
   } catch {
     return null;
+  }
+}
+
+/**
+ * Cuántos archivos de la carpeta tienen cambios sin commitear (modificados, nuevos sin ignorar, borrados), según
+ * `git status --porcelain`. 0 si no es un repo git o git falla: no se sabe, y no se avisa de más.
+ */
+export function cambiosSinCommitear(abs: string): number {
+  try {
+    const salida = execFileSync("git", ["status", "--porcelain", "-z", "--", "."], { cwd: abs, encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "ignore"] });
+    let n = 0;
+    const partes = salida.split("\0");
+    for (let i = 0; i < partes.length; i++) {
+      const p = partes[i]!;
+      if (!p) continue;
+      n++;
+      // Un renombre o una copia (`R  nuevo\0viejo`) trae la ruta de origen en la entrada siguiente: no es otro archivo.
+      if (p[0] === "R" || p[0] === "C") i++;
+    }
+    return n;
+  } catch {
+    return 0;
   }
 }
 
@@ -187,11 +211,14 @@ export function leerRepo(raiz: string): RepoFuente {
   if (deGit && deGit.length) {
     entradas = [];
     const repoAnidado = new Map<string, boolean>();
+    // Raíces de paquete: la del repo y cada carpeta con un manifiesto. Ahí un `build/` o un `out/` es salida del build.
+    const raicesDePaquete = new Set([""]);
+    for (const r of deGit) if (MANIFIESTO_JS_PHP.test(r) || MANIFIESTO_OTRO.test(r)) raicesDePaquete.add(r.includes("/") ? r.slice(0, r.lastIndexOf("/")) : "");
     for (const r of deGit) {
       // Un repo anidado sin registrar sale como carpeta (`sub/`): es otro repo.
       if (r.endsWith("/")) continue;
       const partes = r.split("/");
-      const ignorada = partes.slice(0, -1).findIndex((p) => IGNORAR.has(p));
+      const ignorada = partes.slice(0, -1).findIndex((p, i) => IGNORAR.has(p) && (!IGNORAR_GENERICAS.has(p) || raicesDePaquete.has(partes.slice(0, i).join("/"))));
       if (ignorada >= 0) {
         const carpeta = partes.slice(0, ignorada + 1).join("/");
         if (IGNORAR_GENERICAS.has(partes[ignorada]!)) om.carpetas.set(carpeta, (om.carpetas.get(carpeta) ?? 0) + 1);

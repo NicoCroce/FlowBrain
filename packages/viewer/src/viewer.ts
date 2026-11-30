@@ -63,9 +63,10 @@ export function fidelidadDelVisor(f: FidelidadVisor | undefined) {
   if (!f) return null;
   return {
     // a: archivo, p: puntaje, l: lenguaje, k: capa, f: funcionalidades, s: signal → [ok, total],
-    // t: tareas [signal, 1 si la resuelve una persona, qué pasa, qué hacer, líneas], u: 1 si no es de ninguna funcionalidad ni librería.
+    // t: tareas [signal, 1 si la resuelve una persona, qué pasa, qué hacer, líneas], u: 1 si no es de ninguna funcionalidad ni librería,
+    // cf: confianza 0–100 (null sin relaciones), o: relaciones por origen (dec. 298: cobertura y confianza, una al lado de la otra).
     archivos: f.archivos.map((x) => ({
-      a: x.archivo, p: x.puntaje, l: x.lenguaje, k: x.capa, f: x.funcionalidades,
+      a: x.archivo, p: x.puntaje, cf: x.confianza, o: x.porOrigen, l: x.lenguaje, k: x.capa, f: x.funcionalidades,
       s: Object.fromEntries(Object.entries(x.signals).map(([k, v]) => [k, [v.ok, v.total]])),
       t: x.tareas.map((t) => [t.signal, t.resuelve === "persona" ? 1 : 0, t.que, t.hacer, t.lineas]),
       ...(x.sinAsociar ? { u: 1 } : {}),

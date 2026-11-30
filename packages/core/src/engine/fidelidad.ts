@@ -22,6 +22,30 @@ import { ConsultaError, normalizar } from "./herramientas.js";
 export const SIGNALS = ["llamadas", "http", "datos", "entradas", "contrato", "pantallas", "efectos", "errores", "envoltura", "lectura"] as const;
 export type Signal = (typeof SIGNALS)[number];
 
+/**
+ * Peso de cada origen en la confianza (dec. 298): los de `CONFIANZA` del grafo, más `texto` (envolturas leídas con
+ * patrones sobre el texto, sin árbol), entre el extractor y lo inferido.
+ */
+export const CONFIANZA_POR_ORIGEN: Record<string, number> = { curado: 1, parser: 0.9, perfil: 0.8, extractor: 0.7, texto: 0.6, inferido: 0.5 };
+/** Qué es cada origen, para las respuestas y el visor. */
+export const QUE_ES_ORIGEN: Record<string, string> = {
+  curado: "reviewed by a person",
+  parser: "read from the code by a FlowBrain parser (syntax tree, types where the language has them) or a built-in framework rule",
+  perfil: "joined by a rule of the project profile (declarative, checked against the syntax)",
+  extractor: "declared by a project extractor (a program written by a model; the cited line is checked, not the logic)",
+  texto: "read with text patterns, without a syntax tree (wrappers: middleware, guards, validation)",
+  inferido: "inferred (a learned access by name, a suffix match)",
+};
+/** Confianza 0–100 de unas cuentas por origen; `null` sin relaciones. */
+export function confianzaDeOrigenes(porOrigen: Record<string, number>): number | null {
+  let suma = 0, n = 0;
+  for (const [o, k] of Object.entries(porOrigen)) {
+    suma += (CONFIANZA_POR_ORIGEN[o] ?? 0.5) * k;
+    n += k;
+  }
+  return n ? Math.round((100 * suma) / n) : null;
+}
+
 /** Peso de cada signal en el puntaje. Las que dicen por dónde pasa el dato pesan el doble. */
 export const PESOS: Record<Signal, number> = { llamadas: 2, http: 2, datos: 2, entradas: 2, contrato: 1, pantallas: 1, efectos: 1, errores: 1, envoltura: 1, lectura: 1 };
 
@@ -41,8 +65,19 @@ export const QUE_MIDE: Record<Signal, string> = {
 
 export interface FidelidadArchivo {
   archivo: string;
-  /** 0 a 100. */
+  /** 0 a 100: la cobertura (cuánto de lo que el código hace quedó conectado). Igual a `cobertura`; se mantiene por compatibilidad. */
   puntaje: number;
+  /** Cobertura, 0 a 100: cuánto de lo que se ve en el archivo quedó leído y conectado (dec. 298). */
+  cobertura: number;
+  /**
+   * Confianza, 0 a 100: qué tan seguro es lo que el grafo afirma de este archivo, por el origen de cada relación (lo leyó
+   * el parser, lo unió una regla del perfil, lo declaró un extractor, lo dedujo el texto o se infirió). `null` si el
+   * archivo no afirma ninguna relación (dec. 298). Una no tapa a la otra: 100 de cobertura con 70 de confianza es «todo
+   * conectado, pero con lo que declaró un programa escrito por un modelo».
+   */
+  confianza: number | null;
+  /** Cuántas relaciones del archivo salen de cada origen. */
+  porOrigen: Record<string, number>;
   lenguaje: string;
   capa: string;
   funcionalidades: string[];
@@ -392,7 +427,19 @@ export function fidelidadDeArchivos(ctx: Contexto, opciones: OpcionesFidelidad =
       suma += PESOS[s] * (v.ok / v.total);
       peso += PESOS[s];
     }
-    archivos.push({ archivo, puntaje: Math.round((100 * suma) / peso), lenguaje, capa: capaDe(archivo), funcionalidades: featsDe.get(archivo) ?? [], signals, faltas, tareas, ...(!suyos.length && hayFuncionalidades && !marca ? { sinAsociar: true as const } : {}) });
+    // Confianza: de dónde sale cada relación que el archivo afirma. Un despacho sin resolver no afirma nada (es un hueco).
+    const porOrigen: Record<string, number> = { ...(d?.origenes ?? {}) };
+    const sumar = (o: string, k = 1) => (porOrigen[o] = (porOrigen[o] ?? 0) + k);
+    for (const i of e.invoca) if (!i.despacho || i.despacho.por !== "?") sumar(i.perfil ? "perfil" : i.extractor ? "extractor" : "parser");
+    for (const [k, eps] of ix.atiende) {
+      if (archivoDe(k) !== archivo) continue;
+      for (const ep of eps) {
+        sumar(String(ctx.nodo.get(ep)?.origen ?? "parser"));
+        for (const w of ix.envolturas.get(ep) ?? []) sumar(w.origen === "perfil" ? "perfil" : "texto");
+      }
+    }
+    const cobertura = Math.round((100 * suma) / peso);
+    archivos.push({ archivo, puntaje: cobertura, cobertura, confianza: confianzaDeOrigenes(porOrigen), porOrigen, lenguaje, capa: capaDe(archivo), funcionalidades: featsDe.get(archivo) ?? [], signals, faltas, tareas, ...(!suyos.length && hayFuncionalidades && !marca ? { sinAsociar: true as const } : {}) });
   }
 
   const noProducto = marcas.map((m) => ({ ...m, archivos: tapados.get(m.entrada) ?? 0 })).sort((a, b) => cmp(a.entrada, b.entrada));
@@ -696,12 +743,18 @@ export function fidelidad(ctx: Contexto, p: FidelidadParams = {}) {
       return total ? [[s, { ok, total, pct: redondo((100 * ok) / total), archivosConFalta: conFalta, mide: QUE_MIDE[s] }]] : [];
     }),
   );
+  const porOrigenTotal: Record<string, number> = {};
+  for (const a of archivos) for (const [o, n] of Object.entries(a.porOrigen)) porOrigenTotal[o] = (porOrigenTotal[o] ?? 0) + n;
   const limite = p.limite ?? 30;
   const hayFiltro = min > 0 || max < 100 || !!p.funcionalidad || !!tipo || !!p.signal;
   const sinCapa = archivos.filter((a) => a.capa === SIN_CAPA).length + inciertos.filter((a) => a.capa === SIN_CAPA).length;
   const r = {
     herramienta: "fidelidad",
     puntaje: promedio(archivos),
+    // Dos ejes que no se tapan (dec. 298): cuánto se leyó y conectó, y qué tan seguro es lo afirmado.
+    cobertura: promedio(archivos),
+    confianza: confianzaDeOrigenes(porOrigenTotal),
+    porOrigen: Object.fromEntries(Object.entries(porOrigenTotal).sort((a, b) => b[1] - a[1]).map(([o, n]) => [o, { relaciones: n, peso: CONFIANZA_POR_ORIGEN[o] ?? 0.5, que: QUE_ES_ORIGEN[o] ?? o }])),
     // Sin capa: ni el proyecto ni la convención de nombres dicen de qué capa es; se cuenta a la vista (dec. 280).
     archivos: { medidos: archivos.length, inciertos: inciertos.length, completos: archivos.filter((a) => a.puntaje === 100).length, sinAsociar: sueltos.length, sinCapa },
     distribucion: Object.fromEntries(TRAMOS.map(([k, a, b]) => [k, archivos.filter((x) => x.puntaje >= a && x.puntaje <= b).length])),
@@ -710,13 +763,14 @@ export function fidelidad(ctx: Contexto, p: FidelidadParams = {}) {
     porCapa: agrupar(archivos, (a) => [a.capa]),
     porLenguaje: agrupar(archivos, (a) => [a.lenguaje]),
     ...(hayFiltro ? { filtro: { coinciden: filtrados.length, puntaje: promedio(filtrados) } } : {}),
-    lista: filtrados.slice(0, limite).map((a) => ({ archivo: a.archivo, puntaje: a.puntaje, ...(a.funcionalidades.length ? { funcionalidades: a.funcionalidades } : {}), faltas: a.faltas })),
+    lista: filtrados.slice(0, limite).map((a) => ({ archivo: a.archivo, puntaje: a.puntaje, confianza: a.confianza, ...(a.funcionalidades.length ? { funcionalidades: a.funcionalidades } : {}), faltas: a.faltas })),
     ...(filtrados.length > limite ? { listaOmitidos: filtrados.length - limite } : {}),
     avisos: [
       ...(inciertos.length ? [`${inciertos.length} files with uncertain fidelity: the index found no relation to measure in them. They have no score and do not enter the average. \`inciertos: true\` lists them`] : []),
       ...(sinCapa ? [`${sinCapa} files have no architecture layer (\`sin_capa\` in \`porCapa\`): neither the project nor the naming convention says whether they are a controller, a service, a repository…; they are shown as they are, not forced into one`] : []),
       ...(sueltos.length ? [`${sueltos.length} files belong to no feature or library. They do not lower the score: \`sin_asociar\` lists them by folder with the recommended feature`] : []),
       "an HTTP call with a path not linked to an endpoint of this brain counts as understood: it may go to another brain (see `conexiones`)",
+      "`cobertura` (= `puntaje`) says how much of what the code does was read and linked; `confianza` says how sure what is linked is, by where each relation comes from (`porOrigen`). One does not hide the other: check both",
       ...avisosDelPerfil(ctx.perfiles ?? []),
     ],
     // De dónde salen las llamadas entre métodos: lo leyó un parser, lo unió una regla del perfil o lo declaró un extractor.

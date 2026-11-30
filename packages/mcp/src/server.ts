@@ -38,31 +38,82 @@ import { z } from "zod";
 declare const __FLOWBRAIN_VERSION__: string | undefined;
 
 /**
+ * Versión del contrato del MCP (nombres de herramientas, parámetros y forma de las respuestas). Sube cuando un cambio
+ * rompe a quien lo consume; el CHANGELOG lo marca «Incompatible». Va en las instrucciones del servidor.
+ */
+export const CONTRATO_MCP = 1;
+
+/** Aviso mientras el reindexado automático sigue corriendo y la respuesta sale del grafo anterior. */
+export const REINDEXANDO = "reindexing in background (serve --sync); answers come from the previous graph";
+
+/** Cuánto espera una consulta al reindexado automático antes de responder con el grafo anterior (ms). */
+function esperaDeSync(): number {
+  const v = Number(process.env["FLOWBRAIN_SYNC_ESPERA_MS"]);
+  return Number.isFinite(v) && v >= 0 ? v : 20000;
+}
+
+/**
  * Carga el contexto y lo recarga si `_build/graph.json` cambió (por mtime). Con `alDesfase`, si algún clon avanzó
  * desde que se indexó, lo llama (reindexar y recompilar) y recarga antes de responder: el agente consulta siempre
  * sobre el código actual. Se intenta una vez por cada estado de los clones; si falla, se responde con el aviso de siempre.
+ * Un reindexado largo no bloquea la consulta: pasada la espera (`FLOWBRAIN_SYNC_ESPERA_MS`, 20 s por defecto) se
+ * responde con el grafo anterior y el aviso `REINDEXANDO`; el reindexado sigue y, al terminar, invalida el caché.
  */
 export function cargadorConCache(raiz: string, alDesfase?: () => Promise<unknown>): () => Promise<Contexto> {
-  let cache: { mtime: number; ctx: Contexto } | null = null;
+  // `base`: el aviso de grafo viejo que trajo la carga, para no acumular los de fallo y reindexado en cada consulta.
+  let cache: { clave: string; ctx: Contexto; base: string | undefined } | null = null;
   let intentado = "";
+  let fallo: string | null = null;
+  let enCurso: Promise<void> | null = null;
+  // La clave no es solo el mtime de `graph.json` (auditoría C, M8): un reindexado que no cambia el grafo, o un compile
+  // que falla, cambian el índice o las páginas. Las escrituras son atómicas (`rename`), así que el mtime de cada carpeta
+  // cambia cuando cambia uno de sus archivos.
+  const clave = async () =>
+    (
+      await Promise.all(
+        ["_build/graph.json", "_build/files", "_build/contracts", "_build/extraction", "product", "technology"].map((r) => stat(join(raiz, r)).then((s) => s.mtimeMs, () => 0)),
+      )
+    ).join(":");
   const cargar = async () => {
-    const mtime = (await stat(join(raiz, "_build/graph.json"))).mtimeMs;
-    if (!cache || cache.mtime !== mtime) cache = { mtime, ctx: await cargarContexto(raiz) };
+    const k = await clave();
+    if (!cache || cache.clave !== k) {
+      const ctx = await cargarContexto(raiz);
+      cache = { clave: k, ctx, base: ctx.codigo?.grafoViejo };
+    }
     // El clon puede avanzar sin que cambie el brain: el HEAD se relee en cada consulta.
     else if (cache.ctx.codigo) await actualizarHeads(cache.ctx.codigo, raiz);
+    // Si el reindexado automático falló, o sigue corriendo, se dice en cada respuesta (antes se respondía con el grafo
+    // viejo sin aviso).
+    const codigo = cache.ctx.codigo;
+    if (codigo) {
+      const viejo = [cache.base, fallo, enCurso ? REINDEXANDO : null].filter(Boolean).join("; ");
+      if (viejo) codigo.grafoViejo = viejo;
+      else delete codigo.grafoViejo;
+    }
     return cache.ctx;
   };
   return async () => {
     const ctx = await cargar();
     const heads = ctx.codigo ? JSON.stringify(ctx.codigo.actuales) : "";
-    if (!alDesfase || !ctx.codigo || !avisosIndice(ctx.codigo).length || heads === intentado) return ctx;
+    // Con un reindexado en curso no se lanza otro: la respuesta ya trae el aviso `REINDEXANDO`.
+    if (!alDesfase || !ctx.codigo || enCurso || !avisosIndice(ctx.codigo).length || heads === intentado) return ctx;
     intentado = heads;
-    try {
-      await alDesfase();
-    } catch {
-      return ctx;
-    }
-    cache = null;
+    const tarea = (async () => {
+      try {
+        const r = (await alDesfase()) as { errorCompilacion?: string; repos?: Array<{ repo: string; error?: string }> } | undefined;
+        const errores = [...(r?.repos ?? []).flatMap((x) => (x.error ? [`${x.repo}: ${x.error}`] : [])), ...(r?.errorCompilacion ? [`compile: ${r.errorCompilacion.split("\n")[0]}`] : [])];
+        fallo = errores.length ? `the automatic reindex (serve --sync) failed, answers come from the previous graph: ${errores.join("; ")}` : null;
+      } catch (e) {
+        fallo = `the automatic reindex (serve --sync) failed, answers come from the previous graph: ${(e as Error).message.split("\n")[0]}`;
+      }
+      cache = null;
+      enCurso = null;
+    })();
+    enCurso = tarea;
+    let reloj: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([tarea, new Promise<void>((r) => (reloj = setTimeout(r, esperaDeSync())))]);
+    clearTimeout(reloj);
+    // Terminado, `cargar` relee el brain; si no terminó a tiempo, responde con el contexto anterior y `REINDEXANDO`.
     return cargar();
   };
 }
@@ -113,6 +164,7 @@ async function responder(fn: () => unknown, p: Pagina = {}): Promise<Texto> {
 /** Guía de uso que el cliente MCP le pasa al agente al conectarse. */
 export const INSTRUCCIONES = [
   "Knowledge graph of the system: product (features, screens), code (endpoints, methods, tables) and how they connect across repos. Query it before exploring the code with grep.",
+  `FlowBrain MCP contract version ${CONTRATO_MCP} (tool names, parameters and response shape; a change that breaks it raises this number).`,
   "Which tool to use:",
   "- I don't know the id of something, or I'm looking for a class, method or word: buscar_nodo.",
   "- What a product feature does: funcionalidad.",
@@ -129,7 +181,7 @@ export const INSTRUCCIONES = [
   "- Neighbors of a node by relation type: recorrer_grafo.",
   "- What a feature must satisfy (business and product requirements), which file satisfies it and which test verifies it: especificaciones.",
   "- Which files belong to no feature and which one each should be assigned to: sin_asociar.",
-  "- How reliable what the graph says about a file or a feature is, and what is missing: fidelidad.",
+  "- How reliable what the graph says about a file or a feature is, and what is missing: fidelidad (coverage: how much was read and linked; confidence: how sure the linked relations are, by origin; check both).",
   "Two different axes on every piece of code: `capa` is its architecture layer (entrada: controllers, routes; logica: services, use cases, handlers; dominio: entities, types; datos: repositories, clients, adapters; interfaz: UI components; sin_capa: could not be determined, never forced into one) and `profundidad` is how many hops it is from the piece you asked about, the fewest (the same number in recorrido, trazabilidad, quien_llama and impacto, whatever the order the calls are written in). Summaries (`resumen`) count by both.",
   "Every fact comes with evidence `repo:path#Ln`: open that file before claiming anything. `avisos` (notices) and `truncado` (truncated) mark known gaps: data is missing there, it does not mean nothing happens.",
   "Large responses come in pages (`budget_tokens`, default 20000 tokens per page): `_paginacion` says how many pages there are, how many items each list has in total and how to ask for the next page (same call with `pagina`). Nothing is dropped: the first page has the closest and most relevant items; ask for more pages when the task needs the rest.",
@@ -263,7 +315,7 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
     "trazabilidad",
     {
       description:
-        "Full end-to-end traceability of any node (feature, screen, component, file, endpoint, service, table, queue): the chain that passes through it in both directions, following only flow relations. Upwards, who reaches it (feature → screen → hook → method); downwards, where it goes (endpoint → method that serves it → methods it calls → table, queue or external). No lateral neighbors. A method shared by several flows (a generic executor, an adapter) only continues along the flows that pass through the path being followed, not those of other endpoints. Every step with repo:path#Ln; an access to a table (`lee_de`/`escribe_en`) carries `columnas` with the columns it reads or writes, when they were detected (none means not detected, not none touched); Pieces many others in the chain call are marked `transversal`: `shared_executor` (a generic executor, mediator or bus that reaches data; `atajos` joins each caller to what that executor ran for it, so read the main path through them) or `utility` (a formatter or logger that reaches no data, not classified otherwise: skip it when explaining the flow). Calls made only when something fails (inside a catch/except/rescue, a `.catch(cb)`, an `if err != nil`) are followed too, and the pieces reached only that way carry `siFalla: true` (a lookup or an insert in a catch is real flow: its tables count); `siFalla` lists those calls (`en`: the piece of the chain, `llama`: what it calls if it fails, `ev`: the line), and `usadoSiFalla`, when the node is an error handler, who calls it on failure. A piece called mostly that way carries `rol: \"manejo_errores\"`. What runs before or around each endpoint's handler (middleware, guards, interceptors, validation pipes, filters) is not part of the chain either: `envueltoPor` lists it apart, grouping endpoints with the same wrapping (`endpoints`, `cadena` in execution order: global → group → class → route, each piece as `name (rol, alcance) @ where it is registered · code Symbol`, rol being guarda, validacion, log, manejo_errores, cors, parseo, limite, seguridad, cache, transaccion or middleware); when the node is a middleware (its name or symbol also works), `envuelveA` lists the endpoints it wraps. Every piece carries `pieza` (its kind: feature, screen, endpoint, service/method, table…), `profundidad` (the fewest hops from the node you asked about, upwards for `lado: arriba`, downwards for `abajo`: the same number `recorrido` gives) and, when it is code, `capa` (its architecture layer). `resumen` counts the pieces by kind (`porPieza`), by layer (`porCapa`), by depth (`porProfundidad`, negative upwards) and the gaps by type. `huecos` lists known gaps where the chain may continue but the index could not follow it: `sin_resolver:` an unresolved call (a method call or an HTTP call with no matching endpoint), `otro_cerebro:` an HTTP call served by another brain (query that brain to continue), `sin_metodo` (endpoint without a serving method), `truncado` (walk cut), `sin_pagina`; `truncado` at the top level is what `tope` left out.",
+        "Full end-to-end traceability of any node (feature, screen, component, file, endpoint, service, table, queue): the chain that passes through it in both directions, following only flow relations. Upwards, who reaches it (feature → screen → hook → method); downwards, where it goes (endpoint → method that serves it → methods it calls → table, queue or external). No lateral neighbors. A method shared by several flows (a generic executor, an adapter) only continues along the flows that pass through the path being followed, not those of other endpoints. Every step with repo:path#Ln; an access to a table (`lee_de`/`escribe_en`) carries `columnas` with the columns it reads or writes, when they were detected (none means not detected, not none touched); Pieces many others in the chain call are marked `transversal`: `shared_executor` (a generic executor, mediator or bus that reaches data; `atajos` joins each caller to what that executor ran for it, so read the main path through them) or `utility` (a formatter or logger that reaches no data, not classified otherwise: skip it when explaining the flow). Calls made only when something fails (inside a catch/except/rescue, a `.catch(cb)`, an `if err != nil`) are followed too, and the pieces reached only that way carry `siFalla: true` (a lookup or an insert in a catch is real flow: its tables count); `siFalla` lists those calls (`en`: the piece of the chain, `llama`: what it calls if it fails, `ev`: the line), and `usadoSiFalla`, when the node is an error handler, who calls it on failure. A piece called mostly that way carries `rol: \"manejo_errores\"`. What runs before or around each endpoint's handler (middleware, guards, interceptors, validation pipes, filters) is not part of the chain either: `envueltoPor` lists it apart, grouping endpoints with the same wrapping (`endpoints`, `cadena` in execution order: global → group → class → route, each piece as `name (rol, alcance) @ where it is registered · code Symbol`, rol being guarda, validacion, log, manejo_errores, cors, parseo, limite, seguridad, cache, transaccion or middleware); when the node is a middleware (its name or symbol also works), `envuelveA` lists the endpoints it wraps. Every piece carries `pieza` (its kind: feature, screen, endpoint, service/method, table…), `profundidad` (the fewest hops from the node you asked about, upwards for `lado: arriba`, downwards for `abajo`: the same number `recorrido` gives) and, when it is code, `capa` (its architecture layer). `resumen` counts the pieces by kind (`porPieza`), by layer (`porCapa`), by depth (`porProfundidad`, negative upwards) and the gaps by type. `huecos` lists known gaps where the chain may continue but the index could not follow it: `sin_resolver:` an unresolved call (a method call or an HTTP call with no matching endpoint), `otro_cerebro:` an HTTP call served by another brain (query that brain to continue), `sin_metodo` (endpoint without a serving method), `truncado` (walk cut), `sin_pagina`; `truncado` at the top level is what `tope` left out. From a table, `embudos` names the funnels: methods many endpoints reach the data only through (`soloPorAca`), like a permission check or a generic save; the chain stays complete, read it grouped by them.",
       inputSchema: {
         nodo: z.string().min(1).describe("node id, name or alias"),
         tope: z.number().int().min(1).optional().describe("optional max nodes in the chain (by default the whole chain, split in pages); the closest ones are kept and `truncado` counts the rest"),
@@ -312,7 +364,7 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
     "quien_llama",
     {
       description:
-        "Who calls a method, function or class, upwards, with the line of each call, its `profundidad` (1 = calls it directly; each call once, at its fewest hops) and the caller's `capa` (`resumen` counts callers by layer and by depth) (also through events and queues, with `via`; `siFalla` when the call happens only on the caller's error path, e.g. who uses an error adapter; above a generic executor it only follows the callers that pass that implementation); for a middleware or guard nobody calls in code, `envuelve` lists the endpoints it wraps (with its `rol` and where it is registered); which endpoints and features are reached and who calls those endpoints over HTTP from other repos (`porHttp`). `avisos` lists unresolved calls with the same name. Use it before changing a signature or a behavior.",
+        "Who calls a method, function or class, upwards, with the line of each call, its `profundidad` (1 = calls it directly; each call once, at its fewest hops) and the caller's `capa` (`resumen` counts callers by layer and by depth) (also through events and queues, with `via`; `siFalla` when the call happens only on the caller's error path, e.g. who uses an error adapter; above a generic executor it only follows the callers that pass that implementation); for a middleware or guard nobody calls in code, `envuelve` lists the endpoints it wraps (with its `rol` and where it is registered); which endpoints and features are reached and who calls those endpoints over HTTP from other repos (`porHttp`). `avisos` lists unresolved calls with the same name. `sinLlamadorConocido: true`: nothing in the indexed code calls it and it serves no endpoint: the framework invokes it (listener, subscriber, handler, command, hook) or it is dead code; empty is not safe. Use it before changing a signature or a behavior.",
       inputSchema: {
         simbolo: z.string().min(1).describe("Class.method, function, Class or path#Symbol"),
         profundidad: z.number().int().min(1).optional().describe("optional maximum depth upwards (by default all of it, to the top)"),
@@ -352,7 +404,7 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
     "riesgo",
     {
       description:
-        "Risk of a change before making or merging it: with a diff (`git diff`) or a list of files, it says which methods, types and constants change, who calls or uses them and what is reached (features, endpoints, screens, tables, other repos that consume it over HTTP, teams and decisions), with a reach `nivel` (bajo, medio, alto = low, medium, high) and its `motivos` (reasons). `avisos` lists what could not be measured.",
+        "Risk of a change before making or merging it: with a diff (`git diff`) or a list of files, it says which methods, types and constants change, who calls or uses them and what is reached (features, endpoints, screens, tables, other repos that consume it over HTTP, teams and decisions), with a reach `nivel` (bajo, medio, alto = low, medium, high) and its `motivos` (reasons). Changed functions with no known caller (`sinLlamadorConocido`: framework-invoked or dead code) never leave it at bajo. `avisos` lists what could not be measured.",
       inputSchema: {
         diff: z.string().min(1).optional().describe("unified diff, as git diff prints it"),
         archivos: z.array(z.string().min(1)).optional().describe("touched files (path or repo:path), if there is no diff"),
@@ -420,7 +472,7 @@ export function crearServidor(obtener: () => Promise<Contexto>, multi?: Multi): 
     "fidelidad",
     {
       description:
-        "How well the index understood each file, from 0 to 100, and what is missing with its line (unresolved calls, HTTP without a path, table accesses without columns or without a page, endpoints without a flow or without a response type, screens without calls). Without arguments: overall score, distribution by bands, by signal, by feature, layer and language, the files with no architecture layer (`archivos.sinCapa`), and the lowest-scoring files. With `archivo`: its detail. Files with no relation to measure have uncertain fidelity: they get no score and do not enter the average (`inciertos: true` lists them). With `plan: true`: the tasks to bring those files to 100 and how each one is solved. Use it to know where to distrust the graph and what to complete first.",
+        "How well the index understood each file, from 0 to 100, and what is missing with its line (unresolved calls, HTTP without a path, table accesses without columns or without a page, endpoints without a flow or without a response type, screens without calls). Without arguments: overall score, distribution by bands, by signal, by feature, layer and language, the files with no architecture layer (`archivos.sinCapa`), and the lowest-scoring files. With `archivo`: its detail. Files with no relation to measure have uncertain fidelity: they get no score and do not enter the average (`inciertos: true` lists them). With `plan: true`: the tasks to bring those files to 100 and how each one is solved. Two axes that do not hide each other: `cobertura` (= `puntaje`, how much of the code was read and linked) and `confianza` (0 to 100, how sure the linked relations are, by origin: parser, perfil, extractor, texto, inferido; `porOrigen` counts them). Use it to know where to distrust the graph and what to complete first.",
       inputSchema: {
         archivo: z.string().min(1).optional().describe("repo:path or path of a file: returns only that one"),
         min: z.number().int().min(0).max(100).optional().describe("minimum score (0 to 100)"),

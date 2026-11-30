@@ -159,7 +159,7 @@ describe("etiquetaHost", () => {
 describe("repo no identificado", () => {
   it("draft acepta un repo sin página; index no", async () => {
     await writeFile(join(brain, "technology/.keep"), "");
-    await expect(indexar(clon, brain)).rejects.toThrow(/no se pudo identificar/);
+    await expect(indexar(clon, brain)).rejects.toThrow(/could not identify repo/);
     expect((await draftDir(clon, brain)).repo).toBe("repo-envios");
   });
 });

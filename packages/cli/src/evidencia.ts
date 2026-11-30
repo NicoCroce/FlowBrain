@@ -1,6 +1,6 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { cerebroLiviano, cmp, crucesDelRegistro, endpointsQueAtienden, type CerebroLiviano, type Graph, type Registro } from "@flowbrain/core";
+import { leerGrafo, cerebroLiviano, cmp, crucesDelRegistro, endpointsQueAtienden, type CerebroLiviano, type Graph, type Registro } from "@flowbrain/core";
 import { leerRepo } from "@flowbrain/parsers";
 
 /**
@@ -89,7 +89,7 @@ async function definicionesEn(repos: string[], nombres: string[]): Promise<Map<s
 async function livianoDe(nombre: string, raiz: string): Promise<CerebroLiviano | null> {
   const leer = async (d: string) => Promise.all((await readdir(join(raiz, d)).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort(cmp).map((n) => readFile(join(raiz, d, n), "utf8")));
   try {
-    return cerebroLiviano(nombre, JSON.parse(await readFile(join(raiz, "_build/graph.json"), "utf8")) as Graph, await leer("_build/extraction"), await leer("_build/files"));
+    return cerebroLiviano(nombre, (await leerGrafo(raiz)), await leer("_build/extraction"), await leer("_build/files"));
   } catch {
     return null;
   }

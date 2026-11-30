@@ -88,7 +88,7 @@ const datos = {
       fila(0, "front/repo-web:src/api.ts", 50, ["front/feat-pedidos"], { http: [1, 2] }, [["http", 1, "1 llamada HTTP cuya ruta no se pudo leer", "Escribir la ruta.", [14]]]),
       // Sin funcionalidad: no resta puntaje ni tiene tareas; se asocia en la pantalla Sin asociar.
       fila(0, "front/repo-web:src/suelto.ts", 100, [], {}, [], "ts", "otros", 1),
-      fila(1, "back/repo-api:src/Servicio.php", 60, [], { llamadas: [1, 2], datos: [1, 2] }, [["llamadas", 1, "1 llamada que no se sabe a qué método va", "Decir a qué método va.", [6]], ["datos", 0, "1 acceso a una tabla sin saber qué columnas toca", "Enseñarlo con un extractor.", []]], "php", "logica"),
+      { ...fila(1, "back/repo-api:src/Servicio.php", 60, [], { llamadas: [1, 2], datos: [1, 2] }, [["llamadas", 1, "1 llamada que no se sabe a qué método va", "Decir a qué método va.", [6]], ["datos", 0, "1 acceso a una tabla sin saber qué columnas toca", "Enseñarlo con un extractor.", []]], "php", "logica"), cf: 75, o: { extractor: 1, perfil: 1 } },
     ],
     inciertos: [
       { a: "back/repo-api:config.json", m: 0, l: "json", k: "otros", f: [], c: 1 },
@@ -204,10 +204,19 @@ describe("pantalla Fidelidad", () => {
     expect(seccion("Score distribution")).toContain("No file matches the other filters");
   });
 
+  it("cobertura y confianza, una al lado de la otra: la cifra de confianza sale de los orígenes y cada fila la muestra con su detalle (dec. 298)", () => {
+    const v = montar(datos);
+    // (0,7 + 0,8) / 2 = 75: solo el archivo que trae relaciones por origen.
+    expect(v.pagina()).toContain("<b style=\"color:var(--atencion)\">75</b><span>confidence of what is linked, by origin</span>");
+    expect(v.lista()).toContain('title="Confidence: how sure what is linked is, by origin — 1 declared by an extractor · 1 joined by a profile rule">confidence 75</span>');
+    // La cobertura de esa fila sigue siendo la suya.
+    expect(v.lista()).toContain('border-color:var(--atencion)">60</span>');
+  });
+
   it("fidelidad incierta: un apartado sin puntaje, con el porqué de cada archivo, fuera del promedio", () => {
     const v = montar(datos);
     // El promedio es solo de los medidos: (50 + 60 + 100 + 100) / 4.
-    expect(v.pagina()).toContain("<b style=\"color:var(--atencion)\">77.5</b><span>average score of what was measured</span>");
+    expect(v.pagina()).toContain("<b style=\"color:var(--atencion)\">77.5</b><span>average score (coverage) of what was measured</span>");
     expect(v.pagina()).toContain("<b>2</b><span>of uncertain fidelity</span>");
     v.grupo("incierta");
     // Primero los que tienen código; cada uno dice por qué no se lo puede medir.

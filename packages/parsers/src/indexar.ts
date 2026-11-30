@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { VERSION_INDICE, type Capa, type PaqueteDelRepo, avisar, type Progreso, ES_TEST, aplicarLlamadasDeclaradas, ARCHIVO_LLAMADAS, httpDeclaradasDe, cmp, cmpTuple, commitDe, ConsultaError, FrontmatterSchema, leerLlamadasDeclaradas, parsePagina, stringifyCanonical, endpointId, type Contrato } from "@flowbrain/core";
+import { VERSION_INDICE, avisoSecretos, type HallazgoSecreto, taparConInforme, taparSecretos, escribirAtomico, type Capa, type PaqueteDelRepo, avisar, type Progreso, ES_TEST, aplicarLlamadasDeclaradas, ARCHIVO_LLAMADAS, httpDeclaradasDe, cmp, cmpTuple, commitDe, ConsultaError, FrontmatterSchema, leerLlamadasDeclaradas, parsePagina, stringifyCanonical, endpointId, type Contrato } from "@flowbrain/core";
 import { completarAccesosAprendidos } from "./accesos-aprendidos.js";
 import { correrExtractores, RUTA_INFORME_EXTRACTORES, type InformeExtractor, type OpcionesExtractores } from "./extractores.js";
-import { leerRepo, podarPaquetes } from "./repo.js";
+import { cambiosSinCommitear, leerRepo, podarPaquetes } from "./repo.js";
 import { openapiParser } from "./openapi-parser.js";
 import { tsParser } from "./ts-parser.js";
 import { phpParser } from "./php-parser.js";
@@ -121,6 +121,11 @@ export interface ResultadoIndex {
   perfil: InformePerfil;
   /** Cómo se listó el repo y lo que no se leyó (sin git, archivos grandes o minificados, carpetas salteadas), si hay algo que avisar. */
   listado?: ListadoRepo;
+  /**
+   * Lo que esta corrida no pudo hacer y hay que mostrar: un parser que falló (sus archivos no se leyeron, el resto sí),
+   * entradas de `calls.yaml` rechazadas (con el prefijo `calls.yaml: `). Solo si hay algo.
+   */
+  avisos?: string[];
   repo: string;
   /** El repo no tiene página en el brain (solo con `permitirRepoNuevo`). */
   repoNuevo: boolean;
@@ -151,6 +156,8 @@ export interface ResultadoIndex {
     /** Nombre con el que se publica cada paquete del repo (su manifiesto): con él lo importan otros repos. */
     paquetes?: PaqueteDelRepo[];
     repo: string; commit?: string; /** Ruta del clon relativa al brain, para comparar su HEAD actual con `commit`. */ raiz: string;
+    /** Archivos con cambios sin commitear al indexar: el índice no es exactamente el de `commit`. Solo si hay commit y alguno. */
+    sucio?: number;
     /** Versión del índice (`VERSION_INDICE`): uno anterior no ve todo lo que ve este, y se pide reindexar. */
     version: number;
     /** Capas que declara el perfil del proyecto, por archivo y por `archivo#Símbolo`. */
@@ -358,6 +365,7 @@ export async function indexar(
 ): Promise<ResultadoIndex> {
   const repo = leerRepo(rutaRepo);
   const commit = await commitDe(repo.raiz);
+  const sucio = commit ? cambiosSinCommitear(repo.raiz) : 0;
   const ubicacion = relative(resolve(raizBrain), repo.raiz) || ".";
   const nodos = await leerNodosPaginas(raizBrain);
   const porId = new Map(nodos.map((n) => [n.id, n]));
@@ -368,11 +376,11 @@ export async function indexar(
       const q = normalizar(basename(repo.raiz));
       const hits = nodos.filter((n) => n.tipo === "repo" && clavesDe(n).has(q));
       if (hits.length === 0 && opciones.permitirRepoNuevo) return `repo-${slug(basename(repo.raiz))}`;
-      if (hits.length !== 1) throw new ConsultaError("parametro_invalido", `no se pudo identificar el repo "${basename(repo.raiz)}" en el brain; usá --repo <repo-id>`);
+      if (hits.length !== 1) throw new ConsultaError("parametro_invalido", `could not identify repo "${basename(repo.raiz)}" in the brain; use --repo <repo-id>`);
       return hits[0]!.id;
     })();
   const repoNuevo = !porId.has(repoId) && opciones.permitirRepoNuevo === true;
-  if (!repoNuevo && porId.get(repoId)?.tipo !== "repo") throw new ConsultaError("nodo_inexistente", `repo inexistente en el brain: ${repoId}`);
+  if (!repoNuevo && porId.get(repoId)?.tipo !== "repo") throw new ConsultaError("nodo_inexistente", `no such repo in the brain: ${repoId}`);
 
   const { progreso } = opciones;
   // Los parsers corren uno tras otro (son sincrónicos salvo cargar tree-sitter); cada uno avisa su fracción.
@@ -384,7 +392,16 @@ export async function indexar(
     return r;
   };
   const extracciones: Extraccion[] = [];
-  for (const p of PARSERS.filter((p) => p.detect(repo))) extracciones.push(await extraccion(p));
+  const avisos: string[] = [];
+  // Un parser que tira (un archivo que lo rompe, tree-sitter que no carga) no tira el índice: sus archivos quedan sin
+  // leer y se avisa; lo de los demás parsers se indexa igual.
+  for (const p of PARSERS.filter((p) => p.detect(repo))) {
+    try {
+      extracciones.push(await extraccion(p));
+    } catch (e) {
+      avisos.push(`parser ${p.nombre} failed: ${((e as Error)?.message ?? String(e)).split("\n")[0]}; its files were not read`);
+    }
+  }
   const x = fusionar(extracciones);
   // Efectos externos (SDKs, librerías, APIs de terceros), en cualquier lenguaje: antes de los extractores, que los corrigen.
   x.efectos = efectosDelRepo(repo, { esTest: esArchivoDeTest, propios: paquetesPublicados(repo).flatMap((p) => (p.nombre ? [p.nombre] : [])) });
@@ -410,7 +427,11 @@ export async function indexar(
   // rutear (acá, antes de unirlas a endpoints) y llamadas entre métodos (más abajo). Sobrevive a reindexar.
   const declaradas = await readFile(join(raizBrain, ARCHIVO_LLAMADAS), "utf8").then(leerLlamadasDeclaradas, () => null);
   const corregidas = new Set<string>();
-  for (const h of declaradas ? httpDeclaradasDe(x.archivos, repoId, declaradas.http).validas : []) {
+  // Lo que `calls.yaml` declara y no se pudo usar (mal formado, un símbolo que no existe, una línea fuera de él) se avisa.
+  if (declaradas) for (const r of declaradas.rechazadas) avisos.push(r.startsWith(`${ARCHIVO_LLAMADAS}: `) ? r : `${ARCHIVO_LLAMADAS}: ${r}`);
+  const httpDeclaradas = declaradas ? httpDeclaradasDe(x.archivos, repoId, declaradas.http) : { validas: [], rechazadas: [] };
+  for (const r of httpDeclaradas.rechazadas) avisos.push(`${ARCHIVO_LLAMADAS}: ${r}`);
+  for (const h of httpDeclaradas.validas) {
     // Reemplaza a las que haya en esa línea, con o sin ruta: quien la declaró la leyó mejor. Dos declaradas en la misma
     // línea (una URL con dos ramas) conviven.
     if (!corregidas.has(`${h.archivo}#${h.linea}`)) {
@@ -427,17 +448,28 @@ export async function indexar(
   const svcsDe = new Map<string, string[]>();
   // Los paquetes de otros ecosistemas (y la raíz) cuentan si el índice les encontró algo.
   const conDatos = new Set([...x.endpoints, ...x.llamadas, ...x.pantallas, ...x.tablas, ...(x.eventos ?? [])].map((d) => d.paquete));
-  for (const paquete of podarPaquetes(repo, conDatos).paquetes) {
-    const ids = svcsDelRepo
+  const paquetesConServicio = podarPaquetes(repo, conDatos).paquetes;
+  const bajo = (r: string, paquete: string) => r === paquete || r.startsWith(paquete + "/");
+  const svcsDelPaquete = (paquete: string) =>
+    svcsDelRepo
       .filter((s) => {
         const rutas = Object.values(s.puntos_de_entrada);
-        if (paquete === "") return true;
-        return rutas.some((r) => r === paquete || r.startsWith(paquete + "/"));
+        // La raíz no se queda con un servicio cuyas entradas caen todas bajo otro paquete del repo: ese es su paquete.
+        if (paquete === "") return !rutas.length || !rutas.every((r) => paquetesConServicio.some((p) => p !== "" && bajo(r, p)));
+        return rutas.some((r) => bajo(r, paquete));
       })
       .map((s) => s.id)
       .sort(cmp);
+  // Dos paquetes sin servicio con el mismo nombre de carpeta (`apps/web`, `packages/web`) no comparten id: van con la
+  // ruta entera (`svc-apps-web`). Solo cuando el nombre se repite; si no, el id corto de siempre.
+  const basenames = new Map<string, number>();
+  for (const p of paquetesConServicio) if (p !== "" && !svcsDelPaquete(p).length) basenames.set(basename(p), (basenames.get(basename(p)) ?? 0) + 1);
+  for (const paquete of paquetesConServicio) {
+    const ids = svcsDelPaquete(paquete);
+    // Una raíz sin datos propios cuyos servicios son todos de otros paquetes no inventa un servicio nuevo.
+    if (ids.length === 0 && paquete === "" && svcsDelRepo.length && paquetesConServicio.length > 1 && !conDatos.has("")) continue;
     if (ids.length === 0) {
-      const id = `svc-${slug(paquete === "" ? basename(repo.raiz) : basename(paquete))}`;
+      const id = `svc-${slug(paquete === "" ? basename(repo.raiz) : (basenames.get(basename(paquete)) ?? 0) > 1 ? paquete : basename(paquete))}`;
       servicios.push({ nuevo: true, paquete, svc: id });
       svcsDe.set(paquete, [id]);
     } else {
@@ -464,6 +496,8 @@ export async function indexar(
       eventos.set(k, { cola: colas.length === 1 ? colas[0]!.id : null, direccion: e.direccion, evidencia: ev(e.archivo, e.linea), nombre: e.nombre, payload: null });
     }
     if (eps.length === 0 && eventos.size === 0) continue;
+    // Dos paquetes del mismo servicio suman sus eventos (el primero gana en un mismo nombre y dirección).
+    for (const e of eventosPorSvc.get(svc) ?? []) eventos.set(`${e.nombre}\u0000${e.direccion}`, e);
     eventosPorSvc.set(svc, [...eventos.values()].sort((a, b) => cmpTuple([a.nombre, a.direccion], [b.nombre, b.direccion])));
     // Lo que declaró un extractor no lo leyó ningún parser: si todos los endpoints vienen de extractores, la fuente es esa.
     const leidos = eps.filter((e) => e.origen !== "extractor" && e.origen !== "perfil");
@@ -479,20 +513,23 @@ export async function indexar(
             : deCodigo.every((e) => /\.(py|go|java|kt|kts|cs|rb|rake)$/.test(e.archivo))
               ? "base-sintactica"
               : "ts-parser";
-    contratos.push({
-      endpoints: eps
+    const endpointsDelPaquete = eps
         .map((e) => ({ evidencia: ev(e.archivo, e.linea), metodo: e.metodo as Contrato["endpoints"][number]["metodo"], request: e.request, response: e.response, ruta: e.ruta, ...(e.origen === "extractor" || e.origen === "perfil" ? { origen: e.origen } : {}), ...(e.query ? { query: e.query } : {}), ...(e.horario ? { horario: e.horario } : {}), ...(e.proto ? { proto: ev(e.proto.archivo, e.proto.linea) } : {}), ...(e.envuelve?.length ? { envuelve: e.envuelve.map((w) => ({ nombre: w.nombre, rol: w.rol, alcance: w.alcance, evidencia: ev(w.archivo, w.linea), ...(w.simbolo ? { simbolo: `${repoId}:${w.simbolo}` } : {}), ...(w.origen ? { origen: w.origen } : {}) })) } : {}) }))
-        .sort((a, b) => cmpTuple([a.ruta, a.metodo], [b.ruta, b.metodo])),
-      eventos: eventosPorSvc.get(svc)!,
-      fuente,
-      svc,
-      tipos: {},
-    });
+        .sort((a, b) => cmpTuple([a.ruta, a.metodo], [b.ruta, b.metodo]));
+    // Un servicio con dos paquetes (sus entradas en dos carpetas) tiene un solo contrato: los endpoints se suman, sin
+    // repetir método y ruta (gana el del primer paquete).
+    const previo = contratos.find((c) => c.svc === svc);
+    if (previo) {
+      const ya = new Set(previo.endpoints.map((e) => `${e.metodo} ${e.ruta}`));
+      previo.endpoints = [...previo.endpoints, ...endpointsDelPaquete.filter((e) => !ya.has(`${e.metodo} ${e.ruta}`))].sort((a, b) => cmpTuple([a.ruta, a.metodo], [b.ruta, b.metodo]));
+      previo.eventos = eventosPorSvc.get(svc)!;
+      continue;
+    }
+    contratos.push({ endpoints: endpointsDelPaquete, eventos: eventosPorSvc.get(svc)!, fuente, svc, tipos: {} });
   }
   const conocidos = new Map<string, Contrato>((await leerContratos(raizBrain)).map((c) => [c.svc, c]));
   for (const c of contratos) conocidos.set(c.svc, c);
   const endpointsConocidos = [...conocidos.values()].flatMap((c) => c.endpoints.map((e) => ({ svc: c.svc, metodo: e.metodo, ruta: e.ruta })));
-  const epId = (svc: string, metodo: string, ruta: string) => `${svc}:${metodo}:${ruta}`;
 
   // ---------- Llamadas ----------
   const aristas: AristaExtraida[] = [];
@@ -535,13 +572,28 @@ export async function indexar(
     if (c.length === 1) prefijosPorBase.set(baseDe(l), (prefijosPorBase.get(baseDe(l)) ?? new Set()).add(prefijo(c[0]!.ruta, l.url.ruta)));
   }
 
+  /** La variable de entorno de la que sale la base dinámica (`${process.env.STRIPE_API_URL}` → `STRIPE_API_URL`). */
+  const variableDeBase = (l: LlamadaCruda): string | undefined =>
+    variablesDeEntorno(l.url.texto)[0] ?? /^\$\{(?:env:|(?:[\w$]+\.)*)([A-Z_][A-Z0-9_]*)!?\}/.exec(l.url.texto)?.[1];
+  // ¿La variable nombra al servicio? `PAYMENTS_URL` nombra a `svc-payments`; `STRIPE_API_URL` no nombra a `svc-api`
+  // (las palabras genéricas de una URL no cuentan).
+  const GENERICAS = new Set(["api", "url", "uri", "host", "base", "endpoint", "server", "service", "svc", "app", "http", "https", "v1", "v2", "v3"]);
+  const nombraServicio = (variable: string, svc: string): boolean => {
+    const v = variable.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const n = porId.get(svc);
+    const claves = n ? [...clavesDe(n)] : [sinPrefijo(svc)];
+    return claves.some((k) => {
+      const util = k.split(/[^a-z0-9]+/).filter((w) => w && !GENERICAS.has(w)).join("");
+      return util.length >= 3 && v.includes(util);
+    });
+  };
   // Una llamada HTTP a un host de internet que no es de ningún nodo, o a una URL que sale entera de la variable de un
   // proveedor (`EMAIL_HOST`), es un efecto externo: va a un nodo externo (de página o generado), no queda pendiente.
   const efectoHttp = (l: LlamadaCruda): EfectoCrudo | null => {
     const llamada = `${l.metodo} ${l.url.texto}`.slice(0, 120);
     if (l.url.base === "literal" && l.url.host && esHostExterno(l.url.host)) return { paquete: l.paquete, archivo: l.archivo, linea: l.linea, categoria: "http_externo", servicio: l.url.host, dependencia: "http", llamada, host: l.url.host, clasificado: true, ...(l.extractor ? { extractor: true as const } : {}) };
     if (l.url.base !== "dinamica") return null;
-    const v = variablesDeEntorno(l.url.texto)[0] ?? /^\$\{(?:env:|(?:[\w$]+\.)*)([A-Z_][A-Z0-9_]*)!?\}/.exec(l.url.texto)?.[1];
+    const v = variableDeBase(l);
     const categoria = v ? categoriaDeVariable(v) : null;
     return v && categoria ? { paquete: l.paquete, archivo: l.archivo, linea: l.linea, categoria, servicio: v, dependencia: "http", llamada, env: [v], clasificado: true, ...(l.extractor ? { extractor: true as const } : {}) } : null;
   };
@@ -579,7 +631,7 @@ export async function indexar(
         // `/${recurso}` no elige el primer endpoint de un segmento. Si no queda uno solo, la arista va al servicio.
         const eps = l.url.ruta ? endpointsDeRuta(endpointsConocidos.filter((e) => e.svc === hasta), l.metodo, l.url.ruta) : [];
         const ep = eps.length === 1 ? eps[0] : undefined;
-        aristas.push({ dato: ep ? null : l.dato, desde, endpoint: ep ? epId(ep.svc, ep.metodo, ep.ruta) : null, evidencia, hasta, origen: l.extractor ? "extractor" : "parser", verbo: "llama_a" });
+        aristas.push({ dato: ep ? null : l.dato, desde, endpoint: ep ? endpointId(ep.svc, ep.metodo, ep.ruta) : null, evidencia, hasta, origen: l.extractor ? "extractor" : "parser", verbo: "llama_a" });
         continue;
       }
       if (!l.url.ruta) {
@@ -590,27 +642,44 @@ export async function indexar(
       const cands = endpointsAlcanzables(endpointsConocidos, l.metodo, l.url.ruta);
       const conocido = prefijosPorBase.get(baseDe(l));
       const desempate = cands.length > 1 && conocido?.size === 1 ? cands.filter((c) => conocido.has(prefijo(c.ruta, l.url.ruta!))) : [];
+      const comoCandidatos = (cs: typeof cands) => cs.map((c) => ({ endpoint: endpointId(c.svc, c.metodo, c.ruta), hasta: c.svc })).sort((a, b) => cmp(a.endpoint, b.endpoint));
       if (cands.length === 1 || desempate.length === 1) {
         const c = (desempate[0] ?? cands[0])!;
-        aristas.push({ dato: null, desde, endpoint: epId(c.svc, c.metodo, c.ruta), evidencia, hasta: c.svc, origen: "inferido", verbo: "llama_a" });
-      } else {
-        if (cands.length === 0 && externo()) continue;
-        pendiente(
-          cands.length === 0 ? `base dinámica y ningún endpoint conocido coincide con ${l.metodo} ${l.url.ruta}` : "varios endpoints coinciden",
-          cands.map((c) => ({ endpoint: epId(c.svc, c.metodo, c.ruta), hasta: c.svc })).sort((a, b) => cmp(a.endpoint, b.endpoint)),
-        );
+        // Una base que sale de la variable de un proveedor (`STRIPE_API_URL`) y solo coincide por la cola de la ruta con
+        // un endpoint propio no es ese endpoint: si la variable no nombra al servicio, queda pendiente con el candidato.
+        const variable = l.url.base === "dinamica" ? variableDeBase(l) : undefined;
+        const porSufijo = !rutasCoinciden(c.ruta, l.url.ruta);
+        if (porSufijo && variable && categoriaDeVariable(variable) && !nombraServicio(variable, c.svc)) {
+          pendiente(`base from provider variable ${variable}, which does not name ${c.svc}: it matches ${c.metodo} ${c.ruta} only by path suffix`, comoCandidatos([c]));
+          continue;
+        }
+        aristas.push({ dato: null, desde, endpoint: endpointId(c.svc, c.metodo, c.ruta), evidencia, hasta: c.svc, origen: "inferido", verbo: "llama_a" });
+      } else if (cands.length > 1) pendiente("varios endpoints coinciden", comoCandidatos(cands));
+      else {
+        if (externo()) continue;
+        // Sin candidatos exactos: una ruta que solo coincide sin mayúsculas (`/Api/Users/5` y `/api/users/{id}`) se
+        // informa con su candidato, nunca se une (el router puede distinguirlas).
+        const sinMayusculas = endpointsAlcanzables(
+          endpointsConocidos.map((e) => ({ ...e, ruta: e.ruta.toLowerCase(), original: e })),
+          l.metodo,
+          l.url.ruta.toLowerCase(),
+        ).map((e) => e.original);
+        if (sinMayusculas.length) pendiente(`${l.metodo} ${l.url.ruta} matches only ignoring case`, comoCandidatos(sinMayusculas));
+        else pendiente(l.url.base === "dinamica" ? `base dinámica y ningún endpoint conocido coincide con ${l.metodo} ${l.url.ruta}` : `no known endpoint matches ${l.metodo} ${l.url.ruta}`, []);
       }
     }
   }
 
   // ---------- Tablas ----------
   for (const t of x.tablas) {
-    const modelo = x.modelos.find((m) => m.nombre === t.modelo && (m.paquete === t.paquete || true));
+    // El modelo del mismo paquete, si lo hay (dos `User` en paquetes distintos son dos modelos); si no, el primero con ese nombre.
+    const modelo = x.modelos.find((m) => m.nombre === t.modelo && m.paquete === t.paquete) ?? x.modelos.find((m) => m.nombre === t.modelo);
     const claves = [t.modelo, modelo?.tabla].filter((k): k is string => !!k).map(normalizar);
     const hits = [...new Set(claves.flatMap((k) => destinosPorClave(k, ["tabla"]).map((n) => n.id)))].sort(cmp);
     for (const desde of svcsDe.get(t.paquete) ?? []) {
       const evidencia = ev(t.archivo, t.linea);
-      if (hits.length === 1) aristas.push({ dato: t.modelo, desde, endpoint: null, evidencia, hasta: hits[0]!, origen: t.extractor ? "extractor" : t.perfil ? "perfil" : "parser", verbo: t.verbo, ...(t.columnas?.length ? { columnas: t.columnas } : {}) });
+      const columnas = t.columnas?.map((c) => modelo?.columnas?.[c] ?? c);
+      if (hits.length === 1) aristas.push({ dato: t.modelo, desde, endpoint: null, evidencia, hasta: hits[0]!, origen: t.extractor ? "extractor" : t.perfil ? "perfil" : "parser", verbo: t.verbo, ...(columnas?.length ? { columnas: [...new Set(columnas)] } : {}) });
       else
         pendientes.push({
           candidatos: hits.map((h) => ({ endpoint: null, hasta: h })),
@@ -680,8 +749,9 @@ export async function indexar(
 
   // ---------- Tipos de cada contrato: los nombrados por endpoints y por datos salientes del svc ----------
   for (const c of contratos) {
-    const paquete = servicios.find((s) => s.svc === c.svc)!.paquete;
-    const formas = x.formas[paquete] ?? {};
+    // Las formas de todos los paquetes del servicio (el primero gana en un mismo nombre).
+    const formas: Record<string, Forma> = {};
+    for (const s of [...servicios].reverse()) if (s.svc === c.svc) Object.assign(formas, x.formas[s.paquete] ?? {});
     const nombres = new Set<string>();
     for (const e of c.endpoints) for (const n of [e.request, e.response, e.query]) for (const parte of (n ?? "").split(" | ")) if (parte) nombres.add(parte.replace(/\[\]$/, ""));
     for (const a of aristasFinales) if (a.desde === c.svc && a.dato) nombres.add(a.dato);
@@ -766,7 +836,7 @@ export async function indexar(
   infra.sort((a, b) => cmpTuple([a.de, ...lugar(a.evidencia), a.nombre], [b.de, ...lugar(b.evidencia), b.nombre]));
 
   // Lo que el código no dice con tipos y quedó resuelto en `calls.yaml`: se suma acá para que sobreviva a reindexar.
-  if (declaradas) aplicarLlamadasDeclaradas(x.archivos, repoId, declaradas.llamadas);
+  if (declaradas) for (const r of aplicarLlamadasDeclaradas(x.archivos, repoId, declaradas.llamadas).rechazadas) avisos.push(`${ARCHIVO_LLAMADAS}: ${r}`);
   const publicados = paquetesPublicados(repo);
   const informePerfil = await perfil.informe(x, esArchivoDeTest);
   const capasPerfil = perfil.capas as NonNullable<ResultadoIndex["archivos"]["capas"]>;
@@ -776,6 +846,7 @@ export async function indexar(
     extractores,
     perfil: informePerfil,
     ...(repo.listado?.avisos.length ? { listado: repo.listado } : {}),
+    ...(avisos.length ? { avisos } : {}),
     repo: repoId,
     repoNuevo,
     servicios,
@@ -793,7 +864,7 @@ export async function indexar(
       ...(esquema.length ? { esquema } : {}),
       ...(infra.length ? { infra } : {}),
       ...(publicados.length ? { paquetes: publicados } : {}),
-      raiz: ubicacion, repo: repoId, ...(commit ? { commit } : {}), version: VERSION_INDICE, ...(hayCapas ? { capas: capasPerfil } : {}) },
+      raiz: ubicacion, repo: repoId, ...(commit ? { commit } : {}), ...(sucio > 0 ? { sucio } : {}), version: VERSION_INDICE, ...(hayCapas ? { capas: capasPerfil } : {}) },
   };
 }
 
@@ -879,17 +950,42 @@ export const rutasIndex = (repo: string) => ({
   listado: `_build/listing/${repo}.json`,
 });
 
-/** Escribe los JSON del index en el brain. Solo toca archivos cuyo contenido cambió. */
-export async function escribirIndex(raizBrain: string, r: ResultadoIndex): Promise<string[]> {
+/**
+ * Escribe los JSON del index en el brain. Solo toca archivos cuyo contenido cambió.
+ *
+ * Antes de escribir, cada JSON pasa por `taparSecretos`: un secreto que el código dejó en un literal (una clave, un
+ * token, credenciales en una URL) nunca queda en claro. Si se tapó alguno, el listado del repo (`_build/listing`, que
+ * leen `index` y `coverage`) lleva el aviso con cuántos y de qué tipo, y `r.listado` queda con ese aviso; `alTapar`
+ * recibe la misma línea (la CLI la manda a stderr).
+ */
+export async function escribirIndex(raizBrain: string, r: ResultadoIndex, opciones: { alTapar?: (aviso: string) => void } = {}): Promise<string[]> {
   const rutas = rutasIndex(r.repo);
   const salidas: Record<string, string> = {
     [rutas.archivos]: stringifyCanonical(r.archivos),
-    [rutas.extraccion]: stringifyCanonical({ accesos: r.accesos, aristas: r.aristas, campos: r.campos, ...(r.externos?.length ? { externos: r.externos } : {}), pendientes: r.pendientes, repo: r.repo, servicios: r.servicios }),
+    [rutas.extraccion]: stringifyCanonical({ accesos: r.accesos, aristas: r.aristas, campos: r.campos, ...(r.externos?.length ? { externos: r.externos } : {}), pendientes: r.pendientes, repo: r.repo, servicios: r.servicios, version: VERSION_INDICE }),
   };
-  for (const c of r.contratos) salidas[rutas.contrato(c.svc)] = stringifyCanonical(c);
-  if (r.extractores.length) salidas[RUTA_INFORME_EXTRACTORES(r.repo)] = stringifyCanonical({ extractores: r.extractores, repo: r.repo });
-  if (r.listado) salidas[rutas.listado] = stringifyCanonical({ ...r.listado, repo: r.repo });
-  salidas[RUTA_INFORME_PERFIL(r.repo)] = stringifyCanonical(r.perfil);
+  // Cada JSON del índice lleva la versión que lo escribió (dec. 294): otra versión de FlowBrain sabe si lo puede leer.
+  for (const c of r.contratos) salidas[rutas.contrato(c.svc)] = stringifyCanonical({ ...c, version: VERSION_INDICE });
+  // Sin `ms`: lo que tarda cambia en cada corrida y reescribiría el informe aunque los extractores digan lo mismo.
+  if (r.extractores.length) salidas[RUTA_INFORME_EXTRACTORES(r.repo)] = stringifyCanonical({ extractores: r.extractores.map(({ ms: _ms, ...e }) => e), repo: r.repo, version: VERSION_INDICE });
+  salidas[RUTA_INFORME_PERFIL(r.repo)] = stringifyCanonical({ ...r.perfil, version: VERSION_INDICE });
+  const tapados: HallazgoSecreto[] = [];
+  const conSecretos: string[] = [];
+  for (const ruta of Object.keys(salidas).sort(cmp)) {
+    const t = taparConInforme(salidas[ruta]!);
+    if (!t.hallazgos.length) continue;
+    salidas[ruta] = t.texto;
+    tapados.push(...t.hallazgos);
+    conSecretos.push(ruta);
+  }
+  if (tapados.length) {
+    const aviso = avisoSecretos(tapados, conSecretos.join(", "));
+    // Sin listado el repo es git y no omitió nada (sin git siempre hay un aviso, y con él un listado).
+    const base = r.listado ?? { fuente: "git" as const, omitidos: { carpetas: [], nombres: [], symlinks: [], grandes: [], minificados: [] }, avisos: [] };
+    r.listado = { ...base, avisos: [...base.avisos.filter((a) => a !== aviso), aviso] };
+    opciones.alTapar?.(aviso);
+  }
+  if (r.listado) salidas[rutas.listado] = taparSecretos(stringifyCanonical({ ...r.listado, repo: r.repo, version: VERSION_INDICE }));
   const escritos: string[] = [];
   // Si ya no hay nada que avisar, el aviso viejo se borra.
   if (!r.listado && (await rm(join(raizBrain, rutas.listado)).then(() => true, () => false))) escritos.push(rutas.listado);
@@ -902,8 +998,7 @@ export async function escribirIndex(raizBrain: string, r: ResultadoIndex): Promi
       previo = null;
     }
     if (previo === salidas[ruta]) continue;
-    await mkdir(dirname(destino), { recursive: true });
-    await writeFile(destino, salidas[ruta]!, "utf8");
+    await escribirAtomico(destino, salidas[ruta]!);
     escritos.push(ruta);
   }
   return escritos;

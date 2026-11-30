@@ -9,7 +9,7 @@ import { borradorRevisado } from "./borradores.js";
 import { aplicarCerebro, derivaDelCerebro } from "./cerebros.js";
 import type { Edicion } from "./edicion.js";
 import { GUIA_ESPECIFICACIONES, GUIA_FUNCIONALIDADES, GUIA_TESTS } from "./guia.js";
-import { claudeCode, HERRAMIENTAS_PERMITIDAS, HERRAMIENTAS_PROHIBIDAS, pasosDeEvento, PROVEEDORES, type AdaptadorDeAgente, type ModeloDeAgente } from "./proveedores.js";
+import { claudeCode, HERRAMIENTAS_PERMITIDAS, HERRAMIENTAS_PROHIBIDAS, pasosDeEvento, POLITICA, PROVEEDORES, type AdaptadorDeAgente, type ModeloDeAgente } from "./proveedores.js";
 
 export { HERRAMIENTAS_PERMITIDAS, HERRAMIENTAS_PROHIBIDAS, pasosDeEvento };
 
@@ -207,9 +207,10 @@ const COMANDOS_FUNCIONALIDADES = ["flowbrain status", "flowbrain brains", "flowb
  * uno sobre las especificaciones (agrupar, escribir, corregir), solo las páginas `feat-*` de sus cerebros (y las de
  * borrador); uno de «fidelidad», solo lo que su plan deja declarar: `calls.yaml`, los extractores y las páginas de
  * tablas. Uno de «deriva», el código del repo de su tanda (`repos`) y, en sus cerebros, `calls.yaml` y las notas en
- * `_drafts/`. Uno de «funcionalidad», solo borradores en `_drafts/product/` (una persona los promueve). Lo mismo que dice cada guía, «no modifiques los repositorios del proyecto» (salvo la deriva, en su repo).
+ * `_drafts/`. Uno de «funcionalidad», solo borradores en `_drafts/product/` (una persona los promueve). Uno de «test»,
+ * solo archivos de test de sus repos (`repos`), nunca `package.json`, `.git/**` ni la CI (`prohibidas`). Lo mismo que dice cada guía, «no modifiques los repositorios del proyecto» (salvo la deriva, en su repo).
  */
-export function permisosDelPedido(tipo: TipoDePedido, raices: string[], repos: string[] = []): { escritura?: string[]; comandos?: string[] } {
+export function permisosDelPedido(tipo: TipoDePedido, raices: string[], repos: string[] = []): { escritura?: string[]; prohibidas?: string[]; comandos?: string[] } {
   if (tipo === "asociar") {
     return {
       escritura: raices.flatMap((r) => [join(r, "_drafts", "**"), join(r, "product", "feat-*.md"), join(r, "technology", "lib-*.md")]),
@@ -240,8 +241,19 @@ export function permisosDelPedido(tipo: TipoDePedido, raices: string[], repos: s
       comandos: COMANDOS_FIDELIDAD,
     };
   }
-  return {};
+  // test: solo archivos de test de los repos del pedido, nunca su configuración (package.json, git, CI), y los
+  // comandos de siempre. Escribir un `package.json` o un hook de git y correr `npm test` sería ejecutar lo que quiera.
+  return {
+    escritura: repos.flatMap((r) => ARCHIVOS_DE_TEST.map((g) => join(r, g))),
+    prohibidas: repos.flatMap((r) => NO_EDITABLES_EN_TEST.map((g) => join(r, g))),
+    comandos: [...POLITICA.comandosPermitidos],
+  };
 }
+
+/** Lo único que puede escribir un pedido «test» en cada repo: archivos y carpetas de test. */
+export const ARCHIVOS_DE_TEST = ["**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/test_*.py", "**/*Test.*", "**/*Tests.*", "**/test/**", "**/tests/**", "**/__tests__/**", "**/spec/**"];
+/** Lo que un pedido «test» no edita nunca, aunque caiga dentro de una carpeta de test: manifiestos, git y CI. */
+export const NO_EDITABLES_EN_TEST = ["**/package.json", "**/composer.json", "**/pyproject.toml", "**/Makefile", ".git/**", "**/.git/**", ".github/**", ".gitlab-ci.yml", ".circleci/**", "azure-pipelines.yml", "Jenkinsfile", "bitbucket-pipelines.yml"];
 
 /** Cómo termina cada regla de un pedido de tests: a y b la verifican; c y d son hallazgos que no se resuelven con un test. */
 export type ResultadoDeTest = "a" | "b" | "c" | "d";
@@ -837,6 +849,18 @@ export interface OpcionesDeAgente {
   deriva?: (cerebro: string) => Promise<Parameters<typeof clavesDeDeriva>[1] | null>;
 }
 
+/** Plazo de una corrida del agente (`FLOWBRAIN_AGENTE_TIMEOUT_MS`); por defecto, 30 minutos. */
+export function plazoDelAgenteMs(env: NodeJS.ProcessEnv = process.env): number {
+  const n = Number(env["FLOWBRAIN_AGENTE_TIMEOUT_MS"]);
+  return Number.isFinite(n) && n > 0 ? n : 30 * 60_000;
+}
+
+/** Tope de gasto de un lote en dólares (`FLOWBRAIN_AGENTE_TOPE_USD`); sin definir (o inválido), sin tope. */
+export function topeDeLoteUsd(env: NodeJS.ProcessEnv = process.env): number | null {
+  const n = Number(env["FLOWBRAIN_AGENTE_TOPE_USD"]);
+  return env["FLOWBRAIN_AGENTE_TOPE_USD"] !== undefined && env["FLOWBRAIN_AGENTE_TOPE_USD"] !== "" && Number.isFinite(n) && n >= 0 ? n : null;
+}
+
 /** `registro()` se lee cada vez: si el registro cambia, vale lo que hay en disco. */
 export function crearAgente(registro: () => Promise<Registro>, opciones: OpcionesDeAgente = {}): Agente {
   const adaptadores = opciones.proveedores ?? (opciones.comando ? [claudeCode(opciones.comando)] : PROVEEDORES.map((f) => f()));
@@ -872,6 +896,21 @@ export function crearAgente(registro: () => Promise<Registro>, opciones: Opcione
   }
   const nuevo = (p: Omit<Trabajo, "id" | "estado" | "creado" | "pasos" | "cambios">): Trabajo => ({ id: randomBytes(6).toString("hex"), estado: "en_cola", creado: Date.now(), pasos: [], cambios: [], ...p });
 
+  /**
+   * ¿El lote ya gastó su tope? Suma el costo de sus tandas; si pasa `FLOWBRAIN_AGENTE_TOPE_USD`, la tanda `t` (que
+   * todavía no corrió) queda cancelada con el motivo y no se lanza.
+   */
+  function sinPresupuesto(t: Trabajo): boolean {
+    const tope = topeDeLoteUsd();
+    if (tope === null || !t.lote) return false;
+    const gastado = trabajos.filter((x) => x.lote === t.lote).reduce((s, x) => s + (x.costoUsd ?? 0), 0);
+    if (gastado <= tope) return false;
+    t.estado = "cancelado";
+    t.error = `batch budget reached (${tope} USD)`;
+    t.terminado = Date.now();
+    return true;
+  }
+
   function siguiente() {
     if (corriendo) return;
     const t = trabajos.find((x) => x.estado === "en_cola" && !x.lote);
@@ -896,10 +935,18 @@ export function crearAgente(registro: () => Promise<Registro>, opciones: Opcione
     const afuera = todos.filter((r) => !resolve(r).startsWith(cwd + sep));
     const raices = t.cerebros.map((n) => reg.cerebro(n)?.raiz).filter((r): r is string => !!r).map((r) => resolve(r));
     const pedido = soloRepo && t.repo ? `${t.pedido.trim()}\n\n${dondeEstaElRepo(t.repo, soloRepo, cwd)}` : t.pedido;
-    const { comando, args } = a.armar({ prompt: indicacionesDelPedido(t.tipo, pedido), ...(t.modelo ? { modelo: t.modelo } : {}), cwd, carpetasExtra: afuera, ...permisosDelPedido(t.tipo, raices, soloRepo ? [resolve(soloRepo)] : []) });
+    const { comando, args } = a.armar({ prompt: indicacionesDelPedido(t.tipo, pedido), ...(t.modelo ? { modelo: t.modelo } : {}), cwd, carpetasExtra: afuera, ...permisosDelPedido(t.tipo, raices, t.tipo === "test" ? repos.map((r) => resolve(r)) : soloRepo ? [resolve(soloRepo)] : []) });
     await new Promise<void>((listo) => {
       const p = spawn(comando, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, FLOWBRAIN_ROOT: reg.carpeta } });
       procesos.set(t.id, p);
+      // Un agente colgado no corre para siempre: pasado el plazo se lo termina y la tanda queda con error «timeout».
+      let vencido = false;
+      const reloj = setTimeout(() => {
+        vencido = true;
+        t.error = "timeout";
+        p.kill("SIGTERM");
+      }, plazoDelAgenteMs());
+      reloj.unref?.();
       let resto = "", errores = "";
       const paso = (s: string) => {
         t.pasos.push(s);
@@ -925,12 +972,18 @@ export function crearAgente(registro: () => Promise<Registro>, opciones: Opcione
         errores = (errores + d).slice(-2000);
       });
       p.on("error", (e) => {
+        clearTimeout(reloj);
         t.error = `could not launch ${a.nombre}: ${e.message}`;
         listo();
       });
       p.on("close", (codigo) => {
+        clearTimeout(reloj);
         procesos.delete(t.id);
         if (t.estado === "cancelado") return listo();
+        if (vencido) {
+          t.error = "timeout";
+          return listo();
+        }
         if (codigo !== 0 && !t.error) t.error = errores.trim().split("\n").slice(-3).join(" ") || `${a.nombre} exited with code ${codigo}`;
         listo();
       });
@@ -1185,7 +1238,7 @@ export function crearAgente(registro: () => Promise<Registro>, opciones: Opcione
     });
     podar();
     void (async () => {
-      for (const t of hechos) if (t.estado !== "cancelado") await correrTandaPaginas(t as Trabajo & { tipo: TipoDePagina });
+      for (const t of hechos) if (t.estado !== "cancelado" && !sinPresupuesto(t)) await correrTandaPaginas(t as Trabajo & { tipo: TipoDePagina });
       await terminarLote(lote);
     })();
     return { lote, trabajos: hechos };
@@ -1310,7 +1363,7 @@ export function crearAgente(registro: () => Promise<Registro>, opciones: Opcione
         };
         await Promise.all([...cadenas.values()].map(async (ts) => {
           for (const { t, repo } of ts) {
-            if (t.estado === "cancelado") {
+            if (t.estado === "cancelado" || sinPresupuesto(t)) {
               pedidoFidelidad.delete(t.id);
               continue;
             }

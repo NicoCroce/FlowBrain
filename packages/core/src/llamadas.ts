@@ -1,4 +1,5 @@
 import { parse } from "yaml";
+import { normalizarRuta } from "./schema.js";
 
 /**
  * Llamadas declaradas: lo que el código no dice con tipos y alguien (una persona o un modelo) resolvió leyéndolo.
@@ -69,7 +70,8 @@ export function leerLlamadasDeclaradas(texto: string): { llamadas: LlamadaDeclar
   (Array.isArray(listaHttp) ? listaHttp : []).forEach((x: Record<string, unknown>, i) => {
     const desde = texto_(x?.["desde"]), metodo = texto_(x?.["metodo"]), ruta = texto_(x?.["ruta"]), base = texto_(x["base"]), origen = texto_(x["origen"]), nota = texto_(x["nota"]);
     if (desde && partes(desde) && metodo && ruta?.startsWith("/") && Number.isInteger(x["linea"])) {
-      http.push({ desde, linea: x["linea"] as number, metodo: metodo.toUpperCase(), ruta, ...(base ? { base } : {}), ...(origen ? { origen } : {}), ...(nota ? { nota } : {}) });
+      // La misma forma que los endpoints (`/x/:id/?q=1` → `/x/{id}`): sin query ni fragmento, normalizada.
+      http.push({ desde, linea: x["linea"] as number, metodo: metodo.toUpperCase(), ruta: normalizarRuta(ruta.replace(/[?#].*$/, "")), ...(base ? { base } : {}), ...(origen ? { origen } : {}), ...(nota ? { nota } : {}) });
     } else rechazadas.push(`http ${i + 1}: missing \`desde\` (repo:path#Symbol), \`linea\`, \`metodo\` or \`ruta\` (starting with /)`);
   });
   const lista = (doc as { llamadas?: unknown } | null)?.llamadas;

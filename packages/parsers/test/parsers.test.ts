@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buscarNodo, cargarContexto, compileDir, deriva, impactoDe, infra, stringifyCanonical } from "@flowbrain/core";
+import { VERSION_INDICE } from "@flowbrain/core";
 import { correrExtractores, endpointsAlcanzables, esquemaParser, extraccionVacia, escribirIndex, infraParser, indexar, leerRepo, openapiParser, phpParser, tsParser, type Extraccion, type ResultadoIndex } from "../src/index.js";
 
 const RAIZ = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -40,10 +41,13 @@ describe("ts-parser sobre fixtures/repos/tienda (Express + Prisma)", () => {
 
   it("los contratos y el árbol de archivos coinciden byte a byte con los del fixture de checkout", async () => {
     for (const c of r.contratos) {
-      expect(stringifyCanonical(c)).toBe(await readFile(F(`checkout/_build/contracts/${c.svc}.json`), "utf8"));
+      // Lo que se escribe lleva la versión del índice (dec. 294).
+      expect(stringifyCanonical({ ...c, version: VERSION_INDICE })).toBe(await readFile(F(`checkout/_build/contracts/${c.svc}.json`), "utf8"));
     }
     expect(r.contratos.map((c) => c.svc)).toEqual(["svc-bff", "svc-payments"]);
-    expect(stringifyCanonical(r.archivos)).toBe(await readFile(F("checkout/_build/files/repo-tienda.json"), "utf8"));
+    // El fixture vive dentro del repo de FlowBrain: el commit (y si hay cambios sin commitear) son los de este repo.
+    const { commit: _c, sucio: _s, ...archivos } = r.archivos as typeof r.archivos & { commit?: string; sucio?: number };
+    expect(stringifyCanonical(archivos)).toBe(await readFile(F("checkout/_build/files/repo-tienda.json"), "utf8"));
   });
 
   it("es determinístico", async () => {

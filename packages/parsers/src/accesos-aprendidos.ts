@@ -60,6 +60,8 @@ export function completarAccesosAprendidos(repo: RepoFuente, x: Extraccion, quit
   // Un mismo acceso puede venir nombrado por el modelo (parser) o por la tabla (extractor): se comparan por la tabla.
   const fisica = (modelo: string) => (x.modelos.find((m) => m.nombre === modelo)?.tabla ?? modelo).toLowerCase();
   const tablasDe = new Map<string, Map<string, number>>(), modeloDe = new Map<string, string>(), verbosDe = new Map<string, Set<string>>(), exts = new Set<string>();
+  /** Receptores con algún ejemplo que no viene de un extractor: lo aprendido de ellos lo vio un parser o una regla. */
+  const conEjemploPropio = new Set<string>();
   for (const t of x.tablas) {
     const ls = lineas(t.archivo), l = ls?.[t.linea - 1];
     if (!l || /^\s*(\/\/|\*|#)/.test(l)) continue;
@@ -69,6 +71,7 @@ export function completarAccesosAprendidos(repo: RepoFuente, x: Extraccion, quit
     const m = tablasDe.get(rec!) ?? tablasDe.set(rec!, new Map()).get(rec!)!;
     const k = fisica(t.modelo);
     m.set(k, (m.get(k) ?? 0) + 1);
+    if (!t.extractor) conEjemploPropio.add(rec!);
     if (!modeloDe.has(k)) modeloDe.set(k, t.modelo);
     (verbosDe.get(op!) ?? verbosDe.set(op!, new Set()).get(op!)!).add(t.verbo);
     exts.add(t.archivo.slice(t.archivo.lastIndexOf(".")));
@@ -115,7 +118,8 @@ export function completarAccesosAprendidos(repo: RepoFuente, x: Extraccion, quit
       const cerca = (y: { archivo: string; linea: number }) => y.archivo === archivo && y.linea >= linea && y.linea <= fin;
       if ((porArchivo.get(archivo) ?? []).some((t) => fisica(t.modelo) === fisica(modelo) && cerca(t))) continue;
       if (quitados.some(cerca) || nuevos.some((t) => cerca(t) && t.modelo === modelo)) continue;
-      nuevos.push({ paquete: paqueteDe(repo, archivo), archivo, linea, modelo, verbo: v });
+      // Aprendido solo de lo que declaró un extractor: sale con su confianza (origen extractor), no como del parser.
+      nuevos.push({ paquete: paqueteDe(repo, archivo), archivo, linea, modelo, verbo: v, ...(conEjemploPropio.has(c[1]!) ? {} : { extractor: true as const }) });
     }
   }
   nuevos.sort((a, b) => cmp(a.archivo, b.archivo) || a.linea - b.linea);

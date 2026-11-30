@@ -1,5 +1,6 @@
 import { cmp, cmpTuple } from "./canonical.js";
 import { capaDe, type Capa } from "./capas.js";
+import { recorrerConPila } from "./pila.js";
 import { MARCA_FIN, MARCA_INICIO } from "./render.js";
 import { dentroDe, TEST_REF, type CasoDeUso, type Especificacion, type Graph, type Hallazgo } from "./schema.js";
 
@@ -644,7 +645,10 @@ export function crearRecorredor(
     // Lo que tocó cada método visitado, sumando lo que llama; `null` mientras se está recorriendo (recursión).
     const resumen = new Map<string, Toque[] | null>();
     let visibles = 0;
-    const visitar = (archivo: string, simbolo: string, nivel: number, desde: string | null, via?: string, ligas?: Ligas, enFalla = false, porPerfil?: string) => {
+    // Generador con pila explícita (H11, dec. 300): cada `yield` es la visita a un hijo; una cadena de miles de métodos
+    // no desborda la pila.
+    type Visita = [archivo: string, simbolo: string, nivel: number, desde: string | null, via?: string | undefined, ligas?: Ligas | undefined, enFalla?: boolean, porPerfil?: string | undefined];
+    const visitar = function* (archivo: string, simbolo: string, nivel: number, desde: string | null, via?: string, ligas?: Ligas, enFalla = false, porPerfil?: string): Generator<Visita, void, void> {
       // Un ejecutor genérico es otro según lo que le pasan: su resumen va por ligadura.
       const k = `${archivo}#${simbolo}${ligas?.size ? `|${firmaLigas(ligas)}` : ""}`;
       // Solo cuentan los pasos que se ven; las funciones sueltas que no tocan nada se podan después.
@@ -713,7 +717,7 @@ export function crearRecorredor(
         const h = `${i.archivo}#${i.simbolo}\u0000${i.via ?? ""}\u0000${hl ? firmaLigas(hl) : ""}`;
         if (hijos.has(h)) continue;
         hijos.add(h);
-        visitar(`${repo}:${i.archivo}`, i.simbolo, nivel + 1, simbolo, i.via, hl, enFalla, i.perfil);
+        yield [`${repo}:${i.archivo}`, i.simbolo, nivel + 1, simbolo, i.via, hl, enFalla, i.perfil];
       }
       // Lo que también se llama en el flujo ya es un paso: no se repite como camino de error.
       const soloSiFalla = [...fallos].filter(([k]) => !delFlujo.has(k)).map(([, f]) => f);
@@ -726,7 +730,7 @@ export function crearRecorredor(
         const h = `${i.archivo}#${i.simbolo}\u0000${i.via ?? ""}\u0000${hl ? firmaLigas(hl) : ""}`;
         if (hijos.has(h)) continue;
         hijos.add(h);
-        visitar(`${repo}:${i.archivo}`, i.simbolo, nivel + 1, simbolo, i.via, hl, true, i.perfil);
+        yield [`${repo}:${i.archivo}`, i.simbolo, nivel + 1, simbolo, i.via, hl, true, i.perfil];
       }
       if (soloSiFalla.length) pasos[desdeI]!.siFalla = soloSiFalla.sort((a, b) => cmp(a.evidencia, b.evidencia) || cmp(a.simbolo, b.simbolo));
       for (const grupo of sinLigar.values()) {
@@ -746,14 +750,14 @@ export function crearRecorredor(
       if (limites.cruzarHttp) {
         for (const t of toca) {
           const h = t.verbo === "llama_a" && t.endpoint ? atiende(t.endpoint) : null;
-          if (h) visitar(h.archivo, h.simbolo, nivel + 1, simbolo, `HTTP ${t.endpoint}`, undefined, enFalla);
+          if (h) yield [h.archivo, h.simbolo, nivel + 1, simbolo, `HTTP ${t.endpoint}`, undefined, enFalla];
         }
       }
       const total: Toque[] = [];
       for (const p of pasos.slice(desdeI)) for (const t of p.toca) if (!total.some((x) => mismoToque(x, t))) total.push(t);
       resumen.set(k, total.sort(ordenToque));
     };
-    visitar(inicio, simboloInicio, 0, null);
+    recorrerConPila(visitar, inicio, simboloInicio, 0, null);
     return { pasos: conProfundidad(marcarHuecos(podar(pasos)), base), truncado };
   };
   return {

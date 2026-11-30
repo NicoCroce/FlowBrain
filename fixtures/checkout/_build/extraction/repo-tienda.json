@@ -19,6 +19,12 @@
       "verbo": "llama_a"
     },
     {
+      "columnas": [
+        "estado",
+        "moneda",
+        "monto",
+        "pedidoId"
+      ],
       "dato": "Pago",
       "desde": "svc-payments",
       "endpoint": null,
@@ -48,6 +54,12 @@
       "verbo": "llama_a"
     },
     {
+      "columnas": [
+        "estado",
+        "moneda",
+        "monto",
+        "pedidoId"
+      ],
       "dato": "Pago",
       "desde": "svc-payments",
       "endpoint": null,
@@ -75,6 +87,45 @@
       "verbo": "llama_a"
     }
   ],
+  "campos": {
+    "repo-tienda:apps/bff/src/clients/payments.ts#L11": {
+      "envia": {
+        "forma": {
+          "medioDePago": "string",
+          "moneda": "string",
+          "monto": "number",
+          "pedidoId": "string"
+        },
+        "tipo": "{ pedidoId: string; monto: number; moneda: string; medioDePago: string; }"
+      },
+      "espera": {
+        "forma": {
+          "estado": "'pendiente' | 'aprobado' | 'rechazado'",
+          "pedidoId": "string"
+        },
+        "tipo": "PagoCreado"
+      }
+    },
+    "repo-tienda:apps/payments/src/clients/pasarela.ts#L8": {
+      "envia": {
+        "forma": {
+          "moneda": "string",
+          "monto": "number",
+          "token": "string"
+        },
+        "tipo": "CargoPasarela"
+      }
+    },
+    "repo-tienda:apps/web/src/api/checkout.ts#L9": {
+      "envia": {
+        "forma": {
+          "carritoId": "string",
+          "medioDePago": "string"
+        },
+        "tipo": "CheckoutRequest"
+      }
+    }
+  },
   "pendientes": [],
   "repo": "repo-tienda",
   "servicios": [
@@ -93,5 +144,6 @@
       "paquete": "apps/web",
       "svc": "svc-web"
     }
-  ]
+  ],
+  "version": 9
 }

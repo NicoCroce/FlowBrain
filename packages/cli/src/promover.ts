@@ -1,7 +1,7 @@
 import { compileDirConVisor } from "@flowbrain/viewer";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { cmp, CompileError, formatError } from "@flowbrain/core";
+import { escribirAtomico, cmp, CompileError, formatError } from "@flowbrain/core";
 import { L } from "./idioma.js";
 
 /**
@@ -65,7 +65,7 @@ export async function promover(raiz: string, opciones: { ids?: string[]; todos?:
     respaldo.set(c.origen, contenido);
     respaldo.set(c.destino, await leer(join(raiz, c.destino)));
     await mkdir(dirname(join(raiz, c.destino)), { recursive: true });
-    await writeFile(join(raiz, c.destino), sinAviso(contenido), "utf8");
+    await escribirAtomico(join(raiz, c.destino), sinAviso(contenido));
     await rm(join(raiz, c.origen));
     res.movidos.push(c);
   }
@@ -76,7 +76,7 @@ export async function promover(raiz: string, opciones: { ids?: string[]; todos?:
     if (!(e instanceof CompileError)) throw e;
     for (const [ruta, contenido] of respaldo) {
       if (contenido === null) await rm(join(raiz, ruta), { force: true });
-      else await writeFile(join(raiz, ruta), contenido, "utf8");
+      else await escribirAtomico(join(raiz, ruta), contenido);
     }
     res.errores.push(...e.errores.map(formatError));
     res.movidos = [];

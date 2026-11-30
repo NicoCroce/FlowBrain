@@ -62,10 +62,10 @@ describe("visor de varios cerebros", () => {
 
   it("fidelidad: cada fila dice de qué cerebro es, con sus ids prefijados; un cerebro sin índice no aporta filas", () => {
     const frontConArchivo: Graph = { ...front, nodes: [...front.nodes, nodo("repo-tienda:src/api.ts", "archivo"), nodo("feat-pedidos", "feat")] };
-    const fila = { archivo: "repo-tienda:src/api.ts", puntaje: 50, lenguaje: "ts", capa: "otros", funcionalidades: ["feat-pedidos"], signals: { http: { ok: 1, total: 2 } }, faltas: ["1 llamada HTTP sin ruta (L9)"], tareas: [{ signal: "http" as const, que: "1 llamada HTTP cuya ruta no se pudo leer", hacer: "Escribir la ruta.", resuelve: "persona" as const, lineas: [9] }] };
+    const fila = { archivo: "repo-tienda:src/api.ts", puntaje: 50, cobertura: 50, confianza: 85, porOrigen: { parser: 1, extractor: 1 }, lenguaje: "ts", capa: "otros", funcionalidades: ["feat-pedidos"], signals: { http: { ok: 1, total: 2 } }, faltas: ["1 llamada HTTP sin ruta (L9)"], tareas: [{ signal: "http" as const, que: "1 llamada HTTP cuya ruta no se pudo leer", hacer: "Escribir la ruta.", resuelve: "persona" as const, lineas: [9] }] };
     const d = datosDeCerebros([{ ...cerebros[0]!, graph: frontConArchivo, fidelidad: { archivos: [fila], inciertos: [{ archivo: "repo-tienda:datos.json", motivo: "sin_nada" as const, lenguaje: "json", capa: "otros", funcionalidades: [] }] } }, cerebros[1]!], cruces, []);
     expect(d.fidelidad).toEqual({
-      archivos: [{ a: "front/repo-tienda:src/api.ts", c: 0, p: 50, l: "ts", k: "otros", f: ["front/feat-pedidos"], s: { http: [1, 2] }, t: [["http", 1, "1 llamada HTTP cuya ruta no se pudo leer", "Escribir la ruta.", [9]]] }],
+      archivos: [{ a: "front/repo-tienda:src/api.ts", c: 0, p: 50, cf: 85, o: { parser: 1, extractor: 1 }, l: "ts", k: "otros", f: ["front/feat-pedidos"], s: { http: [1, 2] }, t: [["http", 1, "1 llamada HTTP cuya ruta no se pudo leer", "Escribir la ruta.", [9]]] }],
       inciertos: [{ a: "repo-tienda:datos.json", m: 0, l: "json", k: "otros", f: [], c: 0 }],
       plan: { reglas: expect.any(Array), como: expect.objectContaining({ http: expect.stringContaining("calls.yaml") }), cierre: expect.any(Array) },
     });

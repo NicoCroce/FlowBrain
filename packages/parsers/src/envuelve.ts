@@ -276,6 +276,8 @@ interface Registro {
   quita?: true;
   /** Una función escrita ahí mismo (`app.use(async function x(…) {…})`): su código es el del símbolo que la contiene. */
   enLinea?: true;
+  /** `Depends(x)` en un parámetro del handler (FastAPI): puede ser un proveedor de inyección y no una envoltura (dec. 295). */
+  proveedor?: true;
   /** El nombre no es de un símbolo (`input` de tRPC): no se busca. */
   sinSimbolo?: true;
   /** Default de DRF (`REST_FRAMEWORK`): solo para las vistas de DRF que no declaran su propia lista de ese tipo. */
@@ -406,7 +408,9 @@ function registrosJs(f: Fuente): Registro[] {
   }
   // Next.js: middleware.ts / proxy.ts en la raíz del paquete o en src/.
   const rel = f.archivo.slice(f.paquete ? f.paquete.length + 1 : 0);
-  if (/^(?:src\/)?(?:middleware|proxy)\.[cm]?[jt]s$/.test(rel) && /export\s+(?:default\s+)?(?:async\s+)?(?:function|const)\b|export\s+default\b/.test(f.t)) {
+  // Solo el middleware de Next (`export function middleware`/`proxy`, `export default`, o que importa `next/server`): un
+  // `middleware.ts` de Express con `export function requireMember` no es global (lo destapó el banco, dec. 295).
+  if (/^(?:src\/)?(?:middleware|proxy)\.[cm]?[jt]s$/.test(rel) && (/export\s+(?:async\s+)?(?:function\s+(?:middleware|proxy)\b|const\s+(?:middleware|proxy)\b)|export\s+default\b/.test(f.t) || /from\s+['"]next\/server['"]/.test(f.sc))) {
     const nombre = /export\s+(?:default\s+)?(?:async\s+)?function\s+(\w+)/.exec(f.t)?.[1] ?? /export\s+const\s+(\w+)\s*=/.exec(f.t)?.[1] ?? "middleware";
     const mt = /\bmatcher\s*:\s*/.exec(f.t);
     let prefijos: string[] = [];
@@ -478,7 +482,7 @@ function cadena(f: Fuente, desde: number): { base: string; segmentos: Segmento[]
 }
 
 /** La envoltura propia de una ruta de JS/TS en la línea de su declaración. */
-function rutaJs(f: Fuente, linea: number, procs: Map<string, Procedimiento>): Registro[] {
+function rutaJs(f: Fuente, linea: number, procs: Map<string, Procedimiento>, soloTrpc = false): Registro[] {
   const out: Registro[] = [];
   const ini = posDeLinea(f, linea);
   const ventana = f.t.slice(ini, posDeLinea(f, linea + 3));
@@ -506,8 +510,11 @@ function rutaJs(f: Fuente, linea: number, procs: Map<string, Procedimiento>): Re
     }
     return out;
   }
-  // Express / Koa / Hono / Fastify: `router.get("/x", mw1, mw2, handler)`; Fastify `{ preHandler: [a, b] }`.
-  const r = LLAMADA_RUTA.exec(ventana);
+  // Express / Koa / Hono / Fastify: `router.get("/x", mw1, mw2, handler)`; Fastify `{ preHandler: [a, b] }`. Solo en
+  // la línea donde se registra la ruta: en la del handler, `this.service.get(Number(id))` no es un registro (dec. 295).
+  if (soloTrpc) return out;
+  // `this.patients.get(Number(id))` en el cuerpo de un handler de Nest no es un registro: el receptor viene de otro miembro.
+  const r = [...ventana.matchAll(new RegExp(LLAMADA_RUTA.source, "g"))].find((x) => !/[.\w$]\s*\.\s*$/.test(ventana.slice(0, x.index!)));
   if (!r) return out;
   const { args } = argumentos(f, ini + r.index + r[0].length - 1);
   const resto = /^['"`]/.test(args[0]?.texto ?? "") ? args.slice(1) : args;
@@ -739,7 +746,10 @@ function decoradoresDeEndpoint(f: Fuente, l: number, quitaGuarda: (marca: string
   })();
   if (firmaFin > 0) {
     const firma = f.sc.slice(posDeLinea(f, d), firmaFin);
-    for (const m of firma.matchAll(/\b(?:Depends|Security)\s*\(\s*([\w.]+)/g)) ruta.push(reg(f, m[1]!.split(".").pop()!, lineaDe(f, posDeLinea(f, d) + m.index!), "ruta", {}, rolDeEnvoltura(m[1]!, /^Security/.test(m[0]) ? "guarda" : "middleware")));
+    for (const m of firma.matchAll(/\b(?:Depends|Security)\s*\(\s*([\w.]+)/g)) {
+      const rol = rolDeEnvoltura(m[1]!, /^Security/.test(m[0]) ? "guarda" : "middleware");
+      ruta.push(reg(f, m[1]!.split(".").pop()!, lineaDe(f, posDeLinea(f, d) + m.index!), "ruta", rol === "middleware" ? { proveedor: true } : {}, rol));
+    }
     if (f.eco === "jvm" && /@Valid(?:ated)?\b/.test(firma)) ruta.push(reg(f, "Valid", d, "ruta", {}, "validacion"));
   }
   const c = claseQueContiene(f, d);
@@ -1616,7 +1626,7 @@ export function envolturasDelRepo(repo: RepoFuente, x: Extraccion): void {
     }
     if (fd) {
       // tRPC: el procedimiento está en el handler (`x = protectedProcedure.input(…).mutation(…)`), no donde se monta.
-      if (fd.eco === "js") lista.push(...rutaJs(fd, decl.linea, procs), ...(fh && fh !== fd ? rutaJs(fh, ep.linea, procs) : []));
+      if (fd.eco === "js") lista.push(...rutaJs(fd, decl.linea, procs), ...(fh && fh !== fd ? rutaJs(fh, ep.linea, procs, true) : []));
       if (fd.eco === "php") {
         // El middleware que declara el controlador (constructor o `HasMiddleware`) para la acción que atiende.
         const a = accionLaravel(fh, ep.linea, fd, decl.linea, todo);
@@ -1659,9 +1669,20 @@ export function envolturasDelRepo(repo: RepoFuente, x: Extraccion): void {
     if (!cadena.length) continue;
     // Un «usuario actual» (`currentUser`, `get_current_user`) es guarda solo si su código rechaza el pedido (401, 403,
     // una excepción de autenticación); si solo adjunta quién es, es middleware (dec. 279).
+    // `svc: X = Depends(get_service)`: si la función no rechaza pedidos, es un proveedor de inyección (lo que el handler
+    // recibe), no algo que envuelva al endpoint; si rechaza (401/403), es guarda (dec. 295, lo destapó el banco).
+    for (let i = cadena.length - 1; i >= 0; i--) {
+      const r = cadena[i]!;
+      if (!r.proveedor) continue;
+      if (rechazaPedido(r.nombre, fuentes)) cadena[i] = { ...r, rol: "guarda" };
+      else cadena.splice(i, 1);
+    }
+    if (!cadena.length) continue;
+    // Lo mismo para cualquier pieza del repo que el nombre no clasificó (`requireMember`, `onlyStaff`): si su código
+    // responde 401/403 o lanza una excepción de autenticación, rechaza pedidos y es guarda (dec. 295).
     for (let i = 0; i < cadena.length; i++) {
       const r = cadena[i]!;
-      if (/current_?user/i.test(r.nombre) && r.rol !== "guarda" && rechazaPedido(r.nombre, fuentes)) cadena[i] = { ...r, rol: "guarda" };
+      if ((/current_?user/i.test(r.nombre) || r.rol === "middleware") && r.rol !== "guarda" && rechazaPedido(r.nombre, fuentes)) cadena[i] = { ...r, rol: "guarda" };
     }
     ep.envuelve = cadena.map((r) => {
       const s = r.simbolo ?? (r.sinSimbolo ? undefined : simbolo(r.enLinea ? "(anonymous)" : r.nombre, r.archivo, r.linea));

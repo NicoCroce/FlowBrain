@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
-import { cmp, normalizarRuta } from "@flowbrain/core";
+import { cmp, limpiarUrl, normalizarRuta } from "@flowbrain/core";
 import { analizarUrl, type Parte } from "./url.js";
 import { cadaMs, esCron, leerProtos, rpcDe, rutaCron, rutaGrpc, servicioProto, type ServicioProto } from "./entradas.js";
 import { libreriaPorAliasDe, libreriasPorAlias } from "./alias.js";
@@ -845,6 +845,8 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
     return n ? real(checker.getSymbolAtLocation(n))?.declarations?.[0] : undefined;
   };
   const ligadas = new Map<ts.Node, ts.ClassLikeDeclaration[]>();
+  /** Cada `new X(…)` del repo por clase: con qué se construye (raíz de composición a mano, dec. 295). */
+  const construcciones = new Map<ts.Node, ts.NewExpression[]>();
   const ligar = (token: ts.Declaration | undefined, clase: ts.Declaration | undefined) => {
     if (!token || !clase || !ts.isClassLike(clase) || !delRepo(clase.getSourceFile())) return;
     const l = ligadas.get(token) ?? [];
@@ -874,6 +876,10 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
           while (ts.isParenthesizedExpression(x) || ts.isAsExpression(x)) x = x.expression;
           if (ts.isNewExpression(x)) ligar(declDe(provide), declDe(x.expression));
         }
+      }
+      if (ts.isNewExpression(n)) {
+        const c = declDe(n.expression);
+        if (c && ts.isClassLike(c) && delRepo(c.getSourceFile())) construcciones.set(c, [...(construcciones.get(c) ?? []), n]);
       }
       if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === "to") {
         const b = n.expression.expression;
@@ -1111,6 +1117,25 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
       const token = inj && ts.isCallExpression(inj) ? declDe(inj.arguments[0]) : tipo;
       const ligada = token ? ligadas.get(token) : undefined;
       if (ligada?.length) return ligada;
+      // Un parámetro del constructor (`constructor(private notifier: Notifier)`) sin contenedor: lo que se le pasa en
+      // cada `new Clase(…)` del repo. Solo si todas las construcciones dicen qué clase va ahí; si alguna no se sabe,
+      // queda como despacho sin resolver (dec. 295: lo destapó el banco con una raíz de composición escrita a mano).
+      if (ts.isParameter(d) && ts.isConstructorDeclaration(d.parent) && !d.dotDotDotToken) {
+        const sitios = construcciones.get(d.parent.parent) ?? [];
+        const i = d.parent.parameters.indexOf(d);
+        const out: ts.ClassLikeDeclaration[] = [];
+        let todos = sitios.length > 0;
+        for (const site of sitios) {
+          const arg = site.arguments?.[i];
+          const r = arg ? conocidas(arg, prof + 1) : [];
+          if (!r.length) {
+            todos = false;
+            break;
+          }
+          for (const c of r) if (!out.includes(c)) out.push(c);
+        }
+        if (todos) return out;
+      }
     }
     if (d && (ts.isVariableDeclaration(d) || ts.isPropertyDeclaration(d)) && d.initializer) {
       const r = conocidas(d.initializer, prof + 1);
@@ -2400,13 +2425,16 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
   };
   const ESCRIBE_KNEX = new Set(["insert", "update", "del", "delete", "truncate", "upsert", "increment", "decrement", "merge", "onConflict"]);
   /** Columnas del SQL escrito a mano para una tabla: `INSERT INTO t (a, b)`, `UPDATE t SET a = …`, `SELECT x.a, b FROM t`, `WHERE c = …`. */
-  const columnasDeSql = (sql: string, tabla: string): string[] => {
+  const columnasDeSql = (sql: string, tabla: string, verbo?: "lee_de" | "escribe_en"): string[] => {
     const out: string[] = [];
     const t = tabla.toLowerCase();
     const ins = new RegExp(`insert\\s+(?:ignore\\s+)?into\\s+[\`"\\[]?(?:\\w+[\`"\\]]?\\.[\`"\\[]?)?${tabla}[\`"\\]]?\\s*\\(([^)]*)\\)`, "i").exec(sql);
     if (ins) out.push(...ins[1]!.split(",").map((c) => c.trim().replace(/[`"[\]]/g, "")));
     const upd = new RegExp(`update\\s+[\`"\\[]?(?:\\w+[\`"\\]]?\\.[\`"\\[]?)?${tabla}[\`"\\]]?(?:\\s+\\w+)?\\s+set\\s+([\\s\\S]*?)(?:\\bwhere\\b|$)`, "i").exec(sql);
     if (upd) for (const m of upd[1]!.matchAll(/(?:^|,)\s*(?:\w+\.)?[`"]?(\w+)[`"]?\s*=/g)) out.push(m[1]!);
+    // Lo que escribe una escritura son sus columnas insertadas o asignadas: el `WHERE` de un `UPDATE`/`DELETE` filtra, no
+    // escribe (el banco lo marcó como falso positivo, dec. 295).
+    if (verbo === "escribe_en") return unicas(out);
     // Alias de cada tabla nombrada en FROM/JOIN/UPDATE/DELETE: `x.col` va a la tabla de `x`.
     const alias = new Map<string, string>();
     const nombradas = new Set<string>();
@@ -2450,7 +2478,7 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
       if (METODOS_SQL.has(op)) {
         const sql = textoSql(a[0]);
         if (sql) {
-          for (const t of tablasDeSql(sql)) out.push({ modelo: t.tabla, verbo: t.verbo, ...cols(columnasDeSql(sql, t.tabla)) });
+          for (const t of tablasDeSql(sql)) out.push({ modelo: t.tabla, verbo: t.verbo, ...cols(columnasDeSql(sql, t.tabla, t.verbo)) });
           return out;
         }
       }
@@ -2542,8 +2570,10 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
     const cadena = eslabones(call);
     const escribe = cadena.some((x) => ESCRIBE_KNEX.has(x.nombre));
     const xs: string[] = [];
+    // Una escritura nombra lo que inserta o asigna; el filtro (`where`) y lo que devuelve (`returning`) no se escriben (dec. 295).
+    const nombra = escribe ? /^(insert|update|increment|decrement|upsert|merge)$/ : /^(where|andWhere|orWhere|whereNot|whereIn|whereNotIn|whereNull|whereNotNull|first|select|pluck|orderBy)$/;
     for (const x of cadena) {
-      if (/^(where|andWhere|orWhere|whereNot|whereIn|whereNotIn|whereNull|whereNotNull|first|select|pluck|insert|update|increment|decrement|orderBy|returning)$/.test(x.nombre)) {
+      if (nombra.test(x.nombre)) {
         for (const y of x.args) {
           const l = literal(y);
           if (l) xs.push(l.split(".").pop()!.split(/\s+as\s+/i)[0]!.trim());
@@ -3604,6 +3634,87 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
   }
   for (const ctx of proveedores.keys()) exposicionDeContexto(ctx);
 
+  // ---------- tRPC: routers anidados (dec. 296) ----------
+  // `router({ users: usersRouter, posts: router({ list: publicProcedure.query(…) }) })`: cada procedimiento es un endpoint
+  // `GET` (query, subscription) o `POST` (mutation) en `<montaje>/<camino.con.puntos>`. El montaje sale de
+  // `createExpressMiddleware`/`createHTTPHandler` montados con `app.use("/x", …)`, de `fetchRequestHandler({ endpoint })`
+  // o del archivo de Next (`pages/api/trpc/[trpc].ts` → `/api/trpc`); si no se ve, `/trpc` (el de la documentación).
+  // Antes no había nada nativo: lo modelaba un extractor (dec. 286 lo dejó afuera).
+  interface ProcTrpc { archivo: string; camino: string; metodo: "GET" | "POST"; fn: ts.ArrowFunction | ts.FunctionExpression | null; call: ts.CallExpression; nombre?: string }
+  const procsTrpc: ProcTrpc[] = [];
+  {
+    const usaTrpc = fuentes.some((sf) => /@trpc\/server/.test(sf.text));
+    const esRouter = (n: ts.Node): n is ts.CallExpression => {
+      if (!ts.isCallExpression(n) || !n.arguments[0] || !ts.isObjectLiteralExpression(n.arguments[0])) return false;
+      const e = n.expression;
+      const nombre = ts.isIdentifier(e) ? e.text : ts.isPropertyAccessExpression(e) ? e.name.text : "";
+      return /^(?:router|createTRPCRouter|createRouter|mergeRouters)$/.test(nombre) || (/Router$/.test(nombre) && /^create/.test(nombre));
+    };
+    const routers: ts.CallExpression[] = [];
+    const anidados = new Set<ts.Node>();
+    if (usaTrpc) {
+      for (const sf of fuentes) {
+        const ver = (n: ts.Node): void => {
+          if (esRouter(n)) routers.push(n);
+          ts.forEachChild(n, ver);
+        };
+        ver(sf);
+      }
+      /** El router al que lleva un valor: uno escrito en el lugar o una variable inicializada con uno. */
+      const routerDe = (e: ts.Expression): ts.CallExpression | null => {
+        const x = sinEnvoltura(e);
+        if (esRouter(x)) return x;
+        const d = ts.isIdentifier(x) || ts.isPropertyAccessExpression(x) ? declDe(x) : undefined;
+        const ini = d && ts.isVariableDeclaration(d) ? d.initializer : undefined;
+        return ini && esRouter(sinEnvoltura(ini)) ? (sinEnvoltura(ini) as ts.CallExpression) : null;
+      };
+      for (const r of routers) for (const p of (r.arguments[0] as ts.ObjectLiteralExpression).properties) {
+        const v = ts.isPropertyAssignment(p) ? p.initializer : ts.isShorthandPropertyAssignment(p) ? p.name : null;
+        const h = v ? routerDe(v) : null;
+        if (h) anidados.add(h);
+      }
+      /** Qué tipo de procedimiento es una cadena `x.input(…).query(fn)`: el último eslabón. */
+      const procDe = (e: ts.Expression): { metodo: "GET" | "POST"; call: ts.CallExpression } | null => {
+        const x = sinEnvoltura(e);
+        if (!ts.isCallExpression(x) || !ts.isPropertyAccessExpression(x.expression)) return null;
+        const m = x.expression.name.text;
+        return m === "mutation" ? { metodo: "POST", call: x } : m === "query" || m === "subscription" ? { metodo: "GET", call: x } : null;
+      };
+      const recorrer = (r: ts.CallExpression, prefijo: string, vistos: Set<ts.Node>) => {
+        if (vistos.has(r)) return;
+        vistos.add(r);
+        for (const p of (r.arguments[0] as ts.ObjectLiteralExpression).properties) {
+          const clave = p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : null;
+          const v = ts.isPropertyAssignment(p) ? p.initializer : ts.isShorthandPropertyAssignment(p) ? p.name : null;
+          if (!clave || !v) continue;
+          const camino = prefijo ? `${prefijo}.${clave}` : clave;
+          const h = routerDe(v);
+          if (h) {
+            recorrer(h, camino, new Set(vistos));
+            continue;
+          }
+          const pr = procDe(v);
+          if (pr) procsTrpc.push({ archivo: rel(pr.call.getSourceFile()), camino, metodo: pr.metodo, fn: funcionLiteral(sinEnvoltura(pr.call.arguments[0]!)), call: pr.call });
+        }
+      };
+      for (const r of routers) if (!anidados.has(r)) recorrer(r, "", new Set());
+    }
+  }
+  /** Dónde se monta el router de tRPC (un solo montaje por repo, el primero que se ve). */
+  const montajeTrpc = (() => {
+    if (!procsTrpc.length) return "/trpc";
+    for (const sf of fuentes) {
+      const a = rel(sf);
+      const next = /(?:^|\/)pages\/(api\/(?:[^/]+\/)*)\[[^\]]+\]\.[jt]sx?$/.exec(a) ?? /(?:^|\/)app\/(api\/(?:[^/]+\/)*)\[[^\]]+\]\/route\.[jt]sx?$/.exec(a);
+      if (next && /@trpc\/server/.test(sf.text)) return `/${next[1]!.replace(/\/$/, "")}`;
+      const ep = /\bendpoint\s*:\s*["'`](\/[^"'`]*)["'`]/.exec(sf.text);
+      if (ep && /fetchRequestHandler/.test(sf.text)) return ep[1]!;
+      const use = /\.use\(\s*["'`](\/[^"'`]*)["'`]\s*,\s*[\w.]*create(?:Express|HTTP)\w*\(/.exec(sf.text);
+      if (use) return use[1]!;
+    }
+    return "/trpc";
+  })();
+
   let recorridos = 0;
   for (const sf of fuentes) {
     avance?.(0.65 + (0.33 * recorridos++) / Math.max(1, fuentes.length));
@@ -3702,6 +3813,13 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
       simbolos.push({ linea: linea(fn), nombre, tipo: "funcion", fin: finDe(fn) });
       invocacionesDe(fn, nombre, archivo, invoca, sinResolver);
       r.sintetico = { nombre, linea: linea(fn) };
+    }
+    // Procedimientos de tRPC escritos en el lugar: un símbolo `TRPC camino` con lo que llama su cuerpo (como la dec. 270).
+    for (const pr of procsTrpc) {
+      if (pr.archivo !== archivo || !pr.fn) continue;
+      pr.nombre = `${pr.metodo} ${montajeTrpc}/${pr.camino}`;
+      simbolos.push({ linea: linea(pr.fn), nombre: pr.nombre, tipo: "funcion", fin: finDe(pr.fn) });
+      invocacionesDe(pr.fn, pr.nombre, archivo, invoca, sinResolver);
     }
     // Errores de sintaxis: el archivo se leyó a medias.
     for (const d of programa.getSyntacticDiagnostics(sf)) {
@@ -3886,7 +4004,7 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
       // ky pone una barra entre `prefixUrl` y la URL; las barras dobles se normalizan.
       if (f.base && !absoluta) partes = [...evaluar(f.base), ...(f.separar ? [{ lit: "/" }] : []), ...partes];
       // Una URL que no se puede analizar igual es una llamada HTTP: queda sin ruta, para que se vea que falta.
-      const u = analizarUrl(partes) ?? { base: "dinamica" as const, host: null, ruta: null, texto: f.url.getText().replace(/\s+/g, " ").slice(0, 80) };
+      const u = analizarUrl(partes) ?? { base: "dinamica" as const, host: null, ruta: null, texto: limpiarUrl(f.url.getText().replace(/\s+/g, " ")).slice(0, 80) };
       const campos = camposDeLlamada(call, f);
       const llamada: LlamadaCruda = { paquete, archivo, linea: linea(call), metodo: f.metodo, url: u, dato: f.cuerpo ? nombreTipoDeExpr(f.cuerpo) : null, ...(campos ? { campos } : {}) };
       out.llamadas.push(llamada);
@@ -3942,7 +4060,7 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
       const base = linea(tpl);
       for (const c of ctesDeSql(texto)) ctesRepo.add(c);
       for (const a of tablasDeSql(texto)) {
-        const cs = columnasDeSql(texto, a.tabla);
+        const cs = columnasDeSql(texto, a.tabla, a.verbo);
         deSql.add(out.tablas[out.tablas.push({ paquete, archivo, linea: base + a.saltos, modelo: a.tabla, verbo: a.verbo, ...(cs.length ? { columnas: cs } : {}) }) - 1]!);
       }
     };
@@ -4002,7 +4120,7 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
       const base = linea(tpl);
       for (const c of ctesDeSql(texto)) ctesRepo.add(c);
       for (const a of tablasDeSql(texto)) {
-        const cs = columnasDeSql(texto, a.tabla);
+        const cs = columnasDeSql(texto, a.tabla, a.verbo);
         deSql.add(out.tablas[out.tablas.push({ paquete, archivo, linea: base + a.saltos, modelo: a.tabla, verbo: a.verbo, ...(cs.length ? { columnas: cs } : {}) }) - 1]!);
       }
       // Fragmentos compartidos: `${BASE_FROM}` → la constante es otro sql`…`; sus tablas van a la línea donde se usa.
@@ -4017,7 +4135,7 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
           const donde = l ?? linea(sp.expression);
           for (const c of ctesDeSql(txt)) ctesRepo.add(c);
           for (const a of tablasDeSql(txt)) {
-            const cs = columnasDeSql(txt, a.tabla);
+            const cs = columnasDeSql(txt, a.tabla, a.verbo);
             deSql.add(out.tablas[out.tablas.push({ paquete, archivo, linea: donde, modelo: a.tabla, verbo: a.verbo, ...(cs.length ? { columnas: cs } : {}) }) - 1]!);
           }
           fragmentos(t2, donde, prof + 1);
@@ -4030,7 +4148,19 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
     for (const st of sf.statements) {
       if (!ts.isClassDeclaration(st) || !st.name) continue;
       const ent = decorador(st, "Entity");
-      if (ent) out.modelos.push({ paquete, nombre: st.name.text, tabla: argTexto(ent), archivo, linea: linea(st) });
+      if (!ent) continue;
+      // Las columnas con otro nombre físico: los accesos nombran la propiedad, la tabla tiene la columna (dec. 295).
+      const columnas: Record<string, string> = {};
+      for (const m of st.members) {
+        if (!ts.isPropertyDeclaration(m) || !m.name || !ts.isIdentifier(m.name)) continue;
+        for (const d of ["Column", "PrimaryColumn", "PrimaryGeneratedColumn", "CreateDateColumn", "UpdateDateColumn", "DeleteDateColumn", "JoinColumn"]) {
+          const c = decorador(m, d);
+          const op = c && ts.isCallExpression(c) ? c.arguments.find(ts.isObjectLiteralExpression) : undefined;
+          const nom = op?.properties.find((p): p is ts.PropertyAssignment => ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === "name");
+          if (nom && ts.isStringLiteralLike(nom.initializer)) columnas[m.name.text] = nom.initializer.text;
+        }
+      }
+      out.modelos.push({ paquete, nombre: st.name.text, tabla: argTexto(ent), archivo, linea: linea(st), ...(Object.keys(columnas).length ? { columnas } : {}) });
     }
 
     ts.forEachChild(sf, visitar);
@@ -4052,6 +4182,11 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
         out.endpoints.push({ paquete: e.paquete, metodo: e.metodo, ruta, request: e.request, response: e.response, query: e.query, archivo: e.archivo, linea: e.linea });
       }
     }
+  }
+  for (const pr of procsTrpc) {
+    const ruta = normalizarRuta(`${montajeTrpc}/${pr.camino}`);
+    if (out.endpoints.some((e) => e.metodo === pr.metodo && e.ruta === ruta)) continue;
+    out.endpoints.push({ paquete: paqueteDe(repo, pr.archivo), metodo: pr.metodo, ruta, request: null, response: null, archivo: pr.archivo, linea: pr.fn ? linea(pr.fn) : linea(pr.call) });
   }
   // Endpoints de Express, Fastify, Koa y Hono: cada ruta con cada prefijo con que se monta su instancia. La evidencia es
   // el handler: el símbolo sintético del que está escrito en el lugar, o el declarado (con `declarado` en el registro).

@@ -42,5 +42,6 @@
       "monto": "number",
       "pedidoId": "string"
     }
-  }
+  },
+  "version": 9
 }

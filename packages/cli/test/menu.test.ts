@@ -1,13 +1,13 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { agentesConMcp, partir, refrescarMcp } from "../src/agentes.js";
 import { asistente } from "../src/asistente.js";
 import { ejecutar } from "../src/main.js";
 import { fijarIdioma, idioma } from "../src/idioma.js";
-import { accion, contextoMenu, dibujar, elegir, esMasNueva, opciones, PROMPT_ANALISIS, siguiente, type ContextoMenu, type Entorno } from "../src/menu.js";
+import { accion, contextoMenu, dibujar, elegir, esMasNueva, opciones, PROMPT_ANALISIS, siguiente, ultimaPublicada, type ContextoMenu, type Entorno } from "../src/menu.js";
 
 let dir: string;
 beforeEach(async () => {
@@ -295,5 +295,23 @@ describe("versión nueva y Actualizar FlowBrain", () => {
     expect(corridas).toEqual(["claude mcp remove --scope user flowbrain", `sh -c claude mcp add --scope user flowbrain -- ${cmd} serve --sync`]);
     expect(lineas.join("\n")).toMatch(/Claude Code registered again/);
     expect(lineas.join("\n")).toMatch(/OpenCode is configured by hand[\s\S]*0\.1\.2/);
+  });
+});
+
+describe("aviso de versión nueva", () => {
+  it("con FLOWBRAIN_NO_UPDATE_CHECK no sale a la red y devuelve null", async () => {
+    const falso = vi.fn(async () => new Response(JSON.stringify({ version: "99.0.0" })));
+    vi.stubGlobal("fetch", falso);
+    try {
+      expect(await ultimaPublicada({ FLOWBRAIN_NO_UPDATE_CHECK: "1" })).toBeNull();
+      expect(await ultimaPublicada({ FLOWBRAIN_NO_UPDATE_CHECK: "" })).toBeNull();
+      expect(falso).not.toHaveBeenCalled();
+      // Sin la variable sí consulta el registro de npm.
+      expect(await ultimaPublicada({})).toBe("99.0.0");
+      expect(falso).toHaveBeenCalledTimes(1);
+      expect(String((falso.mock.calls[0] as unknown[])[0])).toContain("registry.npmjs.org");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

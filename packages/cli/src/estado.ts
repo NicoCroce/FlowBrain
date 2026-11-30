@@ -1,10 +1,18 @@
 import { compileDirConVisor } from "@flowbrain/viewer";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
-import { avisar, avisosDelPerfil, cargarContexto, cmp, commitDe, dentroDe, ES_TEST, VERSION_INDICE, versionDeIndice, type Contexto, type Progreso } from "@flowbrain/core";
+import { basename, delimiter, join, resolve } from "node:path";
+import { avisar, avisosDelPerfil, bloquearCerebro, cargarContexto, cmp, commitDe, CompileError, dentroDe, ES_TEST, formatError, grafoDesactualizado, leerGrafo, VERSION_INDICE, versionDeIndice, type Contexto, type Progreso } from "@flowbrain/core";
 import { escribirIndex, indexar, type OpcionesExtractores } from "@flowbrain/parsers";
 import { L } from "./idioma.js";
+
+/**
+ * Una lista de carpetas en una sola variable (`FLOWBRAIN_REPOS`, `--repos`, `PATH`): separadas por `path.delimiter`
+ * (`:` en macOS y Linux, `;` en Windows, donde `:` es parte de `C:\`).
+ */
+export function listaDeCarpetas(v: string | undefined, separador: string = delimiter): string[] {
+  return (v ?? "").split(separador).filter(Boolean);
+}
 
 /**
  * `sync`, `estado` y `doctor`: mantener el brain al día y saber qué le falta. El manifiesto de repos es lo que ya
@@ -20,8 +28,12 @@ export interface RepoIndexado {
   clon: string | null;
   /** HEAD actual del clon. */
   actual: string | null;
-  /** `version anterior`: lo indexó un FlowBrain que no veía todo lo que ve el actual (efectos externos, …): reindexar. */
-  estado: "al día" | "desactualizado" | "sin clon" | "sin commit" | "version anterior";
+  /**
+   * `version anterior`: lo indexó un FlowBrain que no veía todo lo que ve el actual (efectos externos, …): reindexar.
+   * `version posterior`: lo indexó un FlowBrain más nuevo; este no lo lee a medias ni lo pisa sin `--force` (dec. 294).
+   * `ilegible`: el manifiesto (`_build/files/<repo>.json`) no se pudo leer (a medio escribir o editado a mano).
+   */
+  estado: "al día" | "desactualizado" | "sin clon" | "sin commit" | "version anterior" | "version posterior" | "ilegible";
 }
 
 const existe = (p: string) => stat(p).then((s) => s.isDirectory(), () => false);
@@ -35,6 +47,8 @@ export async function reposIndexados(raiz: string, carpetas: string[] = []): Pro
     try {
       j = JSON.parse(await readFile(join(dir, n), "utf8")) as typeof j;
     } catch {
+      // Antes se salteaba en silencio: el repo desaparecía de `status` y no se reindexaba nunca más (auditoría C, M9).
+      out.push({ repo: n.slice(0, -".json".length), indexado: null, clon: null, actual: null, estado: "ilegible" });
       continue;
     }
     if (!j.repo) continue;
@@ -43,14 +57,17 @@ export async function reposIndexados(raiz: string, carpetas: string[] = []): Pro
     for (const c of candidatos) if (await existe(c)) { clon = c; break; }
     const actual = clon ? await commitDe(clon) : null;
     const indexado = j.commit ?? null;
-    const estado = !clon ? "sin clon" : versionDeIndice(j) < VERSION_INDICE ? "version anterior" : !indexado || !actual ? "sin commit" : indexado === actual ? "al día" : "desactualizado";
+    const estado = versionDeIndice(j) > VERSION_INDICE ? "version posterior" : !clon ? "sin clon" : versionDeIndice(j) < VERSION_INDICE ? "version anterior" : !indexado || !actual ? "sin commit" : indexado === actual ? "al día" : "desactualizado";
     out.push({ repo: j.repo, indexado, clon, actual, estado });
   }
   return out;
 }
 
 export interface ResultadoSync {
-  repos: Array<RepoIndexado & { reindexado: boolean }>;
+  /** `error`: el repo no se pudo reindexar; los demás siguen (antes una excepción cortaba el sync entero). */
+  repos: Array<RepoIndexado & { reindexado: boolean; error?: string }>;
+  /** La compilación falló: el grafo quedó como estaba y `status` lo dice. */
+  errorCompilacion?: string;
   /** Si se recompiló, los archivos que cambiaron (puede ser ninguno); `null` si no hizo falta compilar. */
   compilados: string[] | null;
   /** Extractores que no corrieron (sin aprobar o sin sandbox) y cómo destrabarlos. */
@@ -62,26 +79,54 @@ export interface ResultadoSync {
  * corren los del proyecto: el MCP (`serve --sync`) pasa `automatico`, y entonces uno nuevo o cambiado nunca corre.
  */
 export async function sync(raiz: string, opciones: { carpetas?: string[]; forzar?: boolean; progreso?: Progreso; extractores?: OpcionesExtractores } = {}): Promise<ResultadoSync> {
+  // Dos MCP con `serve --sync` (una sesión por ventana) o un `sync` a mano a la vez: uno espera al otro (dec. 293).
+  const soltar = await bloquearCerebro(raiz);
+  try {
+    return await syncSinBloqueo(raiz, opciones);
+  } finally {
+    await soltar();
+  }
+}
+
+async function syncSinBloqueo(raiz: string, opciones: { carpetas?: string[]; forzar?: boolean; progreso?: Progreso; extractores?: OpcionesExtractores }): Promise<ResultadoSync> {
   const { progreso } = opciones;
   const repos = await reposIndexados(raiz, opciones.carpetas);
   const out: ResultadoSync["repos"] = [];
   const avisos: string[] = [];
   let cambios = false;
   const tocan = repos.filter((r) => r.clon !== null && (opciones.forzar === true || r.estado === "desactualizado" || r.estado === "sin commit" || r.estado === "version anterior"));
+  if (repos.some((r) => r.estado === "version posterior") && !opciones.forzar)
+    avisos.push(`${repos.filter((r) => r.estado === "version posterior").map((r) => r.repo).join(", ")}: indexed by a newer FlowBrain; this one does not overwrite it (update FlowBrain, or run \`flowbrain sync --force\` to reindex with this version)`);
   for (const r of repos) {
     // Sin commit no se puede saber si cambió: se reindexa siempre que haya clon.
     const toca = tocan.includes(r);
+    let error: string | undefined;
     if (toca) {
       avisar(progreso, { etapa: "repo", repo: r.repo, n: tocan.indexOf(r) + 1, de: tocan.length });
-      const ix = await indexar(r.clon!, raiz, { repo: r.repo, ...(progreso ? { progreso } : {}), ...(opciones.extractores ? { extractores: opciones.extractores } : {}) });
-      avisos.push(...ix.extractores.flatMap((e) => (e.aviso ? [e.aviso] : [])));
-      const escritos = await escribirIndex(raiz, ix);
-      if (escritos.length) cambios = true;
+      try {
+        const ix = await indexar(r.clon!, raiz, { repo: r.repo, ...(progreso ? { progreso } : {}), ...(opciones.extractores ? { extractores: opciones.extractores } : {}) });
+        avisos.push(...ix.extractores.flatMap((e) => (e.aviso ? [e.aviso] : [])), ...(ix.avisos ?? []).map((a) => `${ix.repo}: ${a}`));
+        // Secretos tapados al escribir el índice: avisados como los demás (también quedan en el listado y en coverage).
+        const escritos = await escribirIndex(raiz, ix, { alTapar: (a) => avisos.push(a) });
+        if (escritos.length) cambios = true;
+      } catch (e) {
+        error = (e as Error).message;
+      }
     }
-    out.push({ ...r, reindexado: toca });
+    out.push({ ...r, reindexado: toca && error === undefined, ...(error !== undefined ? { error } : {}) });
   }
-  const compilados = cambios || opciones.forzar ? (await compileDirConVisor(raiz, progreso)).escritos : null;
-  return { repos: out, compilados, ...(avisos.length ? { avisos } : {}) };
+  // También si el grafo no corresponde al índice (un compile anterior que falló): sin esto quedaba viejo para siempre.
+  const viejo = await leerGrafo(raiz).then((g) => grafoDesactualizado(raiz, g), () => "no graph");
+  let compilados: string[] | null = null;
+  let errorCompilacion: string | undefined;
+  if (cambios || opciones.forzar || viejo) {
+    try {
+      compilados = (await compileDirConVisor(raiz, progreso)).escritos;
+    } catch (e) {
+      errorCompilacion = e instanceof CompileError ? e.errores.map(formatError).join("\n") : (e as Error).message;
+    }
+  }
+  return { repos: out, compilados, ...(errorCompilacion !== undefined ? { errorCompilacion } : {}), ...(avisos.length ? { avisos } : {}) };
 }
 
 /**
@@ -89,7 +134,7 @@ export async function sync(raiz: string, opciones: { carpetas?: string[]; forzar
  * automático y un extractor nuevo o cambiado (uno que llegó con un `git pull`) nunca corre desde acá, solo avisa.
  */
 export const sincronizarDesdeMcp = (raiz: string, env: NodeJS.ProcessEnv = process.env) =>
-  sync(raiz, { carpetas: (env.FLOWBRAIN_REPOS ?? "").split(":").filter(Boolean), extractores: { automatico: true } });
+  sync(raiz, { carpetas: listaDeCarpetas(env.FLOWBRAIN_REPOS), extractores: { automatico: true } });
 
 export interface Estado {
   repos: RepoIndexado[];
@@ -99,7 +144,9 @@ export interface Estado {
   huecos: Array<{ que: string; cuantos: number; de: number; ejemplos: string[] }>;
   /** El perfil de cada repo (dec. 285-287): si está vigente, qué volver a estudiar y la cobertura. */
   perfiles: Array<{ repo: string; perfil: string | null; vigente: boolean | null; cobertura: string; avisos: string[] }>;
-  /** Un repo avanzó desde que se indexó, o un perfil del proyecto quedó viejo. */
+  /** El grafo no corresponde al índice ni a las páginas (un `compile` que falló o no se corrió): por qué; `null` si está al día. */
+  grafo: string | null;
+  /** Un repo avanzó desde que se indexó, un perfil del proyecto quedó viejo o el grafo no corresponde al índice. */
   desactualizado: boolean;
 }
 
@@ -152,13 +199,15 @@ export async function estado(raiz: string, carpetas: string[] = [], ctx?: Contex
     cobertura: `${i.cobertura.cubiertos}/${i.cobertura.archivos}`,
     avisos: avisosDelPerfil([i]),
   }));
+  const grafo = await grafoDesactualizado(raiz, g);
   return {
     repos,
+    grafo,
     nodos: contar(g.nodes.map((n) => n.tipo)),
     aristas: contar(g.edges.map((e) => e.verbo)),
     huecos,
     perfiles,
-    desactualizado: repos.some((r) => r.estado === "desactualizado" || r.estado === "version anterior") || perfiles.some((p) => p.vigente === false),
+    desactualizado: grafo !== null || repos.some((r) => r.estado !== "al día" && r.estado !== "sin clon" && r.estado !== "sin commit") || perfiles.some((p) => p.vigente === false),
   };
 }
 
@@ -166,7 +215,7 @@ const corto = (c: string | null) => (c ? c.slice(0, 12) : "—");
 
 /** El estado de un repo en el idioma de la persona (el valor guardado sigue en castellano). */
 export const textoDeEstadoRepo = (e: RepoIndexado["estado"]): string =>
-  e === "al día" ? L("up to date", "al día") : e === "desactualizado" ? L("outdated", "desactualizado") : e === "sin clon" ? L("no clone", "sin clon") : e === "version anterior" ? L("indexed by an older FlowBrain (without external effects, the error path or the wrapping of endpoints): run flowbrain sync", "indexado por un FlowBrain anterior (sin efectos externos, camino de error ni envoltura de endpoints): corré flowbrain sync") : L("no commit", "sin commit");
+  e === "al día" ? L("up to date", "al día") : e === "desactualizado" ? L("outdated", "desactualizado") : e === "sin clon" ? L("no clone", "sin clon") : e === "version anterior" ? L("indexed by an older FlowBrain (without external effects, the error path or the wrapping of endpoints): run flowbrain sync", "indexado por un FlowBrain anterior (sin efectos externos, camino de error ni envoltura de endpoints): corré flowbrain sync") : e === "version posterior" ? L("indexed by a newer FlowBrain: update FlowBrain (or flowbrain sync --force to reindex with this one)", "indexado por un FlowBrain más nuevo: actualizá FlowBrain (o flowbrain sync --force para reindexar con este)") : e === "ilegible" ? L("unreadable manifest (_build/files): run flowbrain index on its clone", "manifiesto ilegible (_build/files): corré flowbrain index sobre su clon") : L("no commit", "sin commit");
 
 export function textoEstado(e: Estado): string {
   const total = (m: Record<string, number>) => Object.values(m).reduce((a, b) => a + b, 0);
@@ -174,6 +223,7 @@ export function textoEstado(e: Estado): string {
   return [
     L("Indexed repos:", "Repos indexados:"),
     ...(e.repos.length ? e.repos.map((r) => L(`  ${r.repo}: ${textoDeEstadoRepo(r.estado)} (indexed ${corto(r.indexado)}, clone ${corto(r.actual)})`, `  ${r.repo}: ${r.estado} (indexado ${corto(r.indexado)}, clon ${corto(r.actual)})`)) : [L("  none (run flowbrain index <repo-path>)", "  ninguno (corré flowbrain index <ruta-repo>)")]),
+    ...(e.grafo ? [L(`Graph: OUT OF DATE — ${e.grafo}`, `Grafo: DESACTUALIZADO — no corresponde al índice ni a las páginas: el último flowbrain compile falló o no se corrió (corré flowbrain compile y arreglá lo que diga)`)] : [L("Graph: matches the index", "Grafo: corresponde al índice")]),
     L(`Nodes: ${total(e.nodos)} (${lista(e.nodos)})`, `Nodos: ${total(e.nodos)} (${lista(e.nodos)})`),
     L(`Relations: ${total(e.aristas)} (${lista(e.aristas)})`, `Relaciones: ${total(e.aristas)} (${lista(e.aristas)})`),
     ...(e.perfiles.length

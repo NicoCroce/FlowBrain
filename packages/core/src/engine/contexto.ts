@@ -8,6 +8,9 @@ import { cargarNoProducto, type MarcaNoProducto } from "../no-producto.js";
 import type { Contrato, Graph, GraphEdge, GraphNode } from "../schema.js";
 import { actualizarHeads, crearIndiceCodigo, type IndiceCodigo } from "./codigo.js";
 import { leerInformesDePerfil, type InformePerfilBreve } from "./perfil.js";
+import { leerGrafo } from "./grafo-io.js";
+import { leerFichas } from "./fichas-io.js";
+import { grafoDesactualizado } from "../fs.js";
 
 /** Todo lo que el motor necesita, ya indexado. Inmutable después de construido. */
 export interface Contexto {
@@ -76,7 +79,7 @@ async function jsonDe(dir: string): Promise<string[]> {
 
 /** Contexto a partir de un brain ya compilado en disco (`_build/graph.json`). */
 export async function cargarContexto(raiz: string): Promise<Contexto> {
-  const graph = JSON.parse(await readFile(join(raiz, "_build/graph.json"), "utf8")) as Graph;
+  const graph = await leerGrafo(raiz);
   const contratos: Contrato[] = [];
   let nombres: string[] = [];
   try {
@@ -89,15 +92,15 @@ export async function cargarContexto(raiz: string): Promise<Contexto> {
   for (const n of graph.nodes) {
     if (n.pagina) prosa.set(n.id, extraerProsa(await readFile(join(raiz, n.pagina), "utf8")));
   }
-  let fichas: Ficha[] = [];
-  try {
-    fichas = (JSON.parse(await readFile(join(raiz, "_build/features.json"), "utf8")) as { funcionalidades: Ficha[] }).funcionalidades;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-  }
+  // Siempre por `leerFichas`: el archivo guarda los recorridos como DAG compartido (formato 2) y valida la versión.
+  const fichas = await leerFichas(raiz);
   const archivos = await jsonDe(join(raiz, "_build/files"));
   const codigo = archivos.length ? crearIndiceCodigo(graph, fichas, archivos, await jsonDe(join(raiz, "_build/extraction"))) : null;
-  if (codigo) await actualizarHeads(codigo, raiz);
+  if (codigo) {
+    await actualizarHeads(codigo, raiz);
+    const viejo = await grafoDesactualizado(raiz, graph);
+    if (viejo) codigo.grafoViejo = viejo;
+  }
   const notas = new Map<string, string[]>();
   const dirNotas = join(raiz, "_drafts/notes");
   for (const n of (await readdir(dirNotas).catch(() => [] as string[])).filter((x) => x.endsWith(".md")).sort(cmp)) {

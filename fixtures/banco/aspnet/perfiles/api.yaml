@@ -1,0 +1,55 @@
+# Perfil del banco ASP.NET Core: reservas de salas (controladores + minimal APIs, MediatR, EF Core, Dapper).
+version: 1
+estudio:
+  fecha: 2026-11-30
+  archivos: 14
+  cobertura: 1
+  dependencias:
+    - Microsoft.NET.Sdk.Web
+    - Dapper
+    - MediatR
+    - Microsoft.AspNetCore.Authentication.JwtBearer
+    - Microsoft.EntityFrameworkCore
+    - Npgsql
+    - Npgsql.EntityFrameworkCore.PostgreSQL
+capas:
+  - { capa: entrada, donde: { ruta: ["Program.cs", "Controllers/**", "Workers/**"] } }
+  - { capa: logica, donde: { ruta: "Application/**" } }
+  - { capa: dominio, donde: { ruta: "Domain/**" } }
+  - { capa: datos, donde: { ruta: "Data/**" } }
+reglas:
+  - id: mediatr
+    tipo: despacho
+    nota: "cada XCommand tiene su XHandler : IRequestHandler<XCommand, T> en el mismo archivo"
+    llamada: "_mediator.Send"
+    destino: "{mensaje|sin_sufijo:Command}Handler.Handle"
+  - id: tarifa
+    tipo: inyeccion
+    nota: "Program.cs registra AddScoped<IPriceCalculator, StandardPriceCalculator>(); WeekendPriceCalculator no se registra"
+    mapa: { _prices: StandardPriceCalculator }
+  - id: ef-core
+    tipo: acceso
+    nota: "DbSet<Booking> Bookings -> bookings ([Table]); DbSet<Room> Rooms -> rooms (ToTable). El UPDATE de Rename (asignar y SaveChangesAsync) no lo dice ninguna llamada"
+    llamada: "_db.*.FirstOrDefaultAsync|_db.*.FindAsync|_db.*.Where|_db.*.Add|_db.*.Remove|Db.*.FindAsync|Db.*.Where"
+    escribe: "Add|Remove"
+    tabla: "{receptor|ultimo|snake}"
+  - id: sql-crudo-ef
+    tipo: acceso
+    nota: "RepositoryBase y RoomRepository escriben con SQL a mano"
+    llamada: "Db.Database.ExecuteSqlRawAsync"
+    sql: "{a0}"
+  - id: dapper
+    tipo: acceso
+    nota: "OccupancyQueries abre una NpgsqlConnection por consulta"
+    llamada: "conn.ExecuteScalarAsync|conn.QueryAsync|conn.ExecuteAsync"
+    sql: "{a0}"
+  - id: autorizado
+    tipo: envoltura
+    nota: "[Authorize] a nivel de clase en BookingsController; RequireAuthorization del grupo /api/reports no es un atributo y no lo dice esta regla"
+    anotacion: Authorize
+    rol: guarda
+  - id: anonimo
+    tipo: envoltura
+    nota: "[AllowAnonymous] en Availability anula el [Authorize] de la clase"
+    en: { anotacion: AllowAnonymous }
+    quitar: Authorize

@@ -331,6 +331,7 @@
       "verbo": "vive_en"
     }
   ],
+  "entradas": "cf6390df9467ffda",
   "nodes": [
     {
       "actualizado": "2026-11-15",
@@ -808,5 +809,5 @@
       "verificado": "2026-11-15"
     }
   ],
-  "version": 1
+  "version": 2
 }

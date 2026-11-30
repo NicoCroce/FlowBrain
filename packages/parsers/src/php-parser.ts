@@ -23,6 +23,8 @@ const METODOS = ["get", "post", "put", "patch", "delete", "options"];
 const SIN_TIPO = new Set(["JsonResponse", "Response", "RedirectResponse", "mixed", "void", "array", "ResponseInterface", "Responsable", "View", "string", "int", "bool"]);
 const ELOQUENT_LECTURA = new Set(["where", "whereIn", "find", "findOrFail", "first", "firstWhere", "all", "get", "query", "paginate", "count", "pluck", "with", "latest", "oldest"]);
 const ELOQUENT_ESCRITURA = new Set(["create", "insert", "update", "updateOrCreate", "firstOrCreate", "upsert", "destroy", "forceCreate"]);
+/** Métodos que, al final de una cadena de Eloquent que empieza con un filtro, escriben. */
+const ESCRITURA_CADENA = new Set(["increment", "decrement", "delete", "forceDelete", "restore", "touch", "updateQuietly", "incrementEach", "decrementEach"]);
 const BASES_MODELO = new Set(["Model", "Authenticatable", "Pivot"]);
 
 /**
@@ -180,6 +182,7 @@ function extraer(repo: RepoFuente, parser: TSParser, avance?: (fraccion: number)
   avance?.(0.5);
   // ---------- 1. Clases y símbolos ----------
   const clases = new Map<string, Clase>();
+  const porFqn = new Map<string, Clase>();
   for (const { archivo, raiz } of arboles) {
     const simbolos: Simbolo[] = [];
     for (const c of raiz.descendantsOfType("class_declaration").filter(Boolean) as Node[]) {
@@ -211,6 +214,10 @@ function extraer(repo: RepoFuente, parser: TSParser, avance?: (fraccion: number)
         nodo: c,
       };
       if (!clases.has(nombre)) clases.set(nombre, info);
+      // Por nombre calificado: dos clases con el mismo nombre en namespaces distintos (`Api\BookController` y
+      // `Admin\BookController`) ya no se pisan al resolver una ruta (auditoría 1.8, dec. 295).
+      const ns = /^\s*namespace\s+([\w\\]+)\s*;/m.exec(raiz.text)?.[1];
+      porFqn.set(ns ? `${ns}\\${nombre}` : nombre, info);
     }
     // Interfaces, enums y traits: no tienen métodos que se recorran, pero sus usos se siguen (`referencias`).
     for (const d of raiz.descendantsOfType(["interface_declaration", "enum_declaration", "trait_declaration"]).filter(Boolean) as Node[]) {
@@ -232,8 +239,14 @@ function extraer(repo: RepoFuente, parser: TSParser, avance?: (fraccion: number)
   for (const c of clases.values()) {
     for (const i of hijos(hijos(c.nodo).find((x) => x.type === "class_interface_clause"))) implementan.set(ultimo(i.text), [...(implementan.get(ultimo(i.text)) ?? []), c.nombre]);
   }
-  /** La clase del repo para un tipo: ella misma, o la única que implementa esa interfaz. */
-  const concreta = (t: string | null | undefined): string | null => (!t ? null : clases.has(t) ? t : implementan.get(t)?.length === 1 ? implementan.get(t)![0]! : null);
+  // Lo que el contenedor de Laravel liga: `$this->app->bind(Notifier::class, MailNotifier::class)` (también `singleton`,
+  // `scoped`): una interfaz con varias implementaciones va a la ligada (dec. 295, lo destapó el banco).
+  const ligadas = new Map<string, string>();
+  for (const { raiz } of arboles) {
+    for (const m of raiz.text.matchAll(/->\s*(?:bind|singleton|scoped|bindIf|singletonIf)\s*\(\s*\\?([\w\\]+)::class\s*,\s*\\?([\w\\]+)::class/g)) ligadas.set(ultimo(m[1]!), ultimo(m[2]!));
+  }
+  /** La clase del repo para un tipo: ella misma, la que liga el contenedor, o la única que implementa esa interfaz. */
+  const concreta = (t: string | null | undefined): string | null => (!t ? null : clases.has(t) ? t : ligadas.has(t) && clases.has(ligadas.get(t)!) ? ligadas.get(t)! : implementan.get(t)?.length === 1 ? implementan.get(t)![0]! : null);
   const metodoDe = (cls: string | null, nombre: string): { clase: Clase; m: Metodo } | null => {
     for (let i = 0, n = cls; n && i < 8; i++) {
       const c = clases.get(n);
@@ -257,6 +270,8 @@ function extraer(repo: RepoFuente, parser: TSParser, avance?: (fraccion: number)
   // a cuál va lo dice cada llamador con lo que le pasa (`liga`), no se abre a todas.
   const implDe = (t: string | null | undefined): string[] => {
     if (!t) return [];
+    // Lo que el contenedor liga para ese tipo es lo que llega (un parámetro tipado con la interfaz lo resuelve Laravel).
+    if (ligadas.has(t) && clases.has(ligadas.get(t)!)) return [ligadas.get(t)!];
     const out2 = new Set<string>();
     const ver = (x: string, prof: number) => {
       for (const k of implementan.get(x) ?? []) out2.add(k);
@@ -505,20 +520,30 @@ function extraer(repo: RepoFuente, parser: TSParser, avance?: (fraccion: number)
     m.params.find((t) => t !== null && t !== "Request" && (hereda(t, new Set(["FormRequest", "Request"])) || /Request$/.test(t))) ?? null;
   const tipoResponse = (m: Metodo): string | null => (m.retorno && !SIN_TIPO.has(m.retorno) ? m.retorno : null);
 
+  /** `use App\\X\\Y as Z;` de un archivo: alias (o último segmento) → nombre calificado. */
+  const textos = new Map(arboles.map((a) => [a.archivo, a.raiz.text] as const));
+  const usosDe = (archivo: string): Map<string, string> => {
+    const out = new Map<string, string>();
+    for (const m of (textos.get(archivo) ?? "").matchAll(/^\s*use\s+\\?([\w\\]+)(?:\s+as\s+(\w+))?\s*;/gm)) out.set(m[2] ?? ultimo(m[1]!), m[1]!);
+    return out;
+  };
   // ---------- 3. Rutas de Laravel ----------
   const agregarRuta = (paquete: string, metodo: string, ruta: string, handler: Node | undefined, call: Node, archivo: string) => {
     let ctrl: string | null = null;
     let accion: string | null = null;
     if (handler?.type === "array_creation_expression") {
       const [c, a] = hijos(handler).map((e) => hijos(e)[0]);
-      if (c?.type === "class_constant_access_expression") ctrl = ultimo(hijos(c)[0]?.text ?? "");
+      if (c?.type === "class_constant_access_expression") ctrl = hijos(c)[0]?.text ?? null;
       accion = textoString(a);
     } else {
       const s = textoString(handler);
-      if (s?.includes("@")) [ctrl, accion] = [ultimo(s.split("@")[0]!), s.split("@")[1]!];
+      if (s?.includes("@")) [ctrl, accion] = [s.split("@")[0]!, s.split("@")[1]!];
     }
-    const m = ctrl && accion ? clases.get(ctrl)?.metodos.get(accion) : undefined;
-    const clase = ctrl ? clases.get(ctrl) : undefined;
+    // El nombre como lo resuelve PHP en el archivo de rutas: su `use` (con alias) o el namespace calificado.
+    const usos = usosDe(archivo);
+    const fqn = ctrl ? (ctrl.startsWith("\\") ? ctrl.slice(1) : (usos.get(ctrl.split("\\")[0]!) ? usos.get(ctrl.split("\\")[0]!)! + ctrl.slice(ctrl.split("\\")[0]!.length) : ctrl)) : null;
+    const clase = fqn ? (porFqn.get(fqn) ?? (usos.size && ctrl && !ctrl.includes("\\") && usos.has(ctrl) ? undefined : clases.get(ultimo(fqn)))) : undefined;
+    const m = clase && accion ? clase.metodos.get(accion) : undefined;
     out.endpoints.push({
       paquete,
       metodo,
@@ -639,7 +664,13 @@ function extraer(repo: RepoFuente, parser: TSParser, avance?: (fraccion: number)
         const scope = ultimo(campo(n, "scope")?.text ?? "");
         if (scope === "Http" && METODOS.includes(nombre)) llamada(n, nombre.toUpperCase(), as[0]);
         else if (entidades.has(scope) && esModelo(scope)) {
-          const verbo = ELOQUENT_ESCRITURA.has(nombre) ? "escribe_en" : ELOQUENT_LECTURA.has(nombre) ? "lee_de" : null;
+          // La cadena entera decide: `Book::where('id', $id)->update([...])` o `->increment('x')` escriben aunque
+          // empiecen con un `where` (dec. 295, lo destapó el banco).
+          const cadena: string[] = [];
+          const mismo = (a: Node | null | undefined, b: Node) => !!a && a.startIndex === b.startIndex && a.endIndex === b.endIndex;
+          for (let actual: Node = n, p = n.parent; p && p.type === "member_call_expression" && mismo(campo(p, "object"), actual); actual = p, p = p.parent) cadena.push(campo(p, "name")?.text ?? "");
+          const escribe = [nombre, ...cadena].some((x) => ELOQUENT_ESCRITURA.has(x) || ESCRITURA_CADENA.has(x));
+          const verbo = escribe ? "escribe_en" : ELOQUENT_LECTURA.has(nombre) ? "lee_de" : null;
           if (verbo) out.tablas.push({ paquete, archivo, linea: linea(n), modelo: scope, verbo });
         }
         continue;

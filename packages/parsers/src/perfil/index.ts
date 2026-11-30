@@ -6,12 +6,12 @@ import { leerBaseTypescript } from "../base/typescript.js";
 import type { Extraccion, RepoFuente } from "../tipos.js";
 import { aplicarPerfiles, type CapasDelPerfil, type FuentePerfil, type InformeRegla } from "./aplicar.js";
 import { leerPerfil, RUTA_INFORME_PERFIL } from "./formato.js";
-import { frameworksDelRepo, rutasRails } from "./incluidos.js";
+import { frameworksDelRepo, montajesPython, rutasDjango, rutasRails } from "./incluidos.js";
 import { coberturaDelRepo, dependenciasDelRepo, vigenciaDelPerfil, type CoberturaPerfil, type Vigencia } from "./vigencia.js";
 
 export * from "./formato.js";
 export { aplicarPerfiles, cumple, type InformeRegla, type FuentePerfil, type CapasDelPerfil } from "./aplicar.js";
-export { FRAMEWORKS, frameworksDelRepo, rutasRails } from "./incluidos.js";
+export { FRAMEWORKS, frameworksDelRepo, montajesPython, rutasDjango, rutasRails } from "./incluidos.js";
 export { coincide, evaluar } from "./plantilla.js";
 export { coberturaDelRepo, vigenciaDelPerfil, ES_CODIGO, type Vigencia, type CoberturaPerfil } from "./vigencia.js";
 
@@ -56,6 +56,10 @@ export async function aplicarPerfilDelRepo(raizBrain: string, repoId: string, re
   const r = aplicarPerfiles(repo, x, bases, fuentes);
   const rails = frameworks.some((f) => f.nombre === "rails-jobs") ? rutasRails(repo, x, bases) : null;
   if (rails) r.reglas.unshift(rails);
+  const montajes = frameworks.some((f) => f.nombre === "fastapi" || f.nombre === "flask") ? montajesPython(repo, x, bases) : null;
+  if (montajes) r.reglas.unshift(montajes);
+  const django = frameworks.some((f) => f.nombre === "django") ? rutasDjango(repo, x, bases) : null;
+  if (django) r.reglas.unshift(django);
   return {
     capas: r.capas,
     envolturas: r.envolturas,

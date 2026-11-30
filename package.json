@@ -15,7 +15,8 @@
     "brain": "tsx packages/cli/src/main.ts",
     "build": "node scripts/build.mjs",
     "release": "node scripts/release.mjs",
-    "changelog": "node scripts/changelog/build.mjs"
+    "changelog": "node scripts/changelog/build.mjs",
+    "bench": "tsx packages/bench/src/main.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

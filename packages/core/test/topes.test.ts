@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
  */
 const PERMITIDOS: Record<string, { cuantos: number; motivo: string }> = {
   // ---- core
+  "packages/core/src/compile.ts": { cuantos: 1, motivo: "la huella de las entradas de `graph.json` (16 caracteres del sha256, dec. 292)" },
   "packages/core/src/engine/cerebros.ts": { cuantos: 3, motivo: "pistas de otros cerebros (3 nodos, con `coincidencias` = total); ejemplos de una conexión (3, con `llamadas` = total); LIMITES_BACK es Infinity" },
   "packages/core/src/engine/cobertura.ts": { cuantos: 5, motivo: "texto de un control mal formado en un error (120 caracteres); ejemplos de coverage con su total al lado (despacho, efectos sin clasificar, tablas sin columnas, manejadores con totalManejadores)" },
   "packages/core/src/engine/codigo.ts": { cuantos: 10, motivo: "commit corto (12 caracteres); sugerencias en errores «no existe» (8/6/6); ejemplos de casos de test (con `casos`); casosSinEspecificacion 40 (con `total`); llamadas por endpoint 8 (con `mas`); grupos `limite` 20 (parámetro, con `gruposOmitidos`); endpoints sin método 5 (con `total`); declaraciones que faltan 10 (con `total` y `enElIndice`)" },

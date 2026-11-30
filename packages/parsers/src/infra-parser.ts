@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { cmp } from "@flowbrain/core";
+import { cmp, limpiarUrl } from "@flowbrain/core";
 import { extraccionVacia, paqueteDe, type Extraccion, type InfraCruda, type Parser, type RepoFuente } from "./tipos.js";
 import { base, corto, esMapa, lineaClave, lineaDe, lista } from "./infra-comun.js";
 import { ES_NUBE, nube } from "./infra-nube.js";
@@ -142,7 +142,8 @@ function proxy(texto: string): Array<Omit<InfraCruda, "paquete" | "archivo">> {
     const loc = /^\s*location\s+(?:[=~^*]+\s+)?(\S+)\s*\{/.exec(l);
     if (loc && !actual) actual = { nombre: loc[1]!, linea: i + 1, nivel, detalle: [] };
     const pp = /^\s*proxy_pass\s+([^;]+);/.exec(l);
-    if (pp && actual) actual.detalle.push(`→ ${pp[1]!.trim()}`);
+    // Sin `usuario:clave@` ni query string (`limpiarUrl`): el destino es esquema, host y ruta.
+    if (pp && actual) actual.detalle.push(`→ ${limpiarUrl(pp[1]!.trim())}`);
     const raiz = /^\s*(root|alias)\s+([^;]+);/.exec(l);
     if (raiz && actual) actual.detalle.push(`archivos de ${raiz[2]!.trim()}`);
     nivel += (l.match(/\{/g) ?? []).length - (l.match(/\}/g) ?? []).length;

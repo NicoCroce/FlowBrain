@@ -1,6 +1,6 @@
 import { compileDirConVisor } from "@flowbrain/viewer";
 import { realpathSync } from "node:fs";
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -58,7 +58,7 @@ import { crearMulti } from "@flowbrain/mcp";
 import { anotar, BUDGET_HOOK, DESTINOS, escribirReglas, generarReglas, hookSessionEnd, hookUserPromptSubmit, nombreRepo, repoDe, type Destino } from "@flowbrain/hooks";
 import { draftDir } from "@flowbrain/indexer";
 import { aplicar, type ResultadoCerebro, ARCHIVO_VISOR, asegurarGitignore, crearRegistro, encontrarRepos, escribirVisor, listar, proponer } from "./cerebros.js";
-import { doctor, estado, reposIndexados, sincronizarDesdeMcp, sync, textoEstado } from "./estado.js";
+import { doctor, estado, listaDeCarpetas, reposIndexados, sincronizarDesdeMcp, sync, textoDeEstadoRepo, textoEstado } from "./estado.js";
 import { evidencia } from "./evidencia.js";
 import { GUIA_ANALISIS, GUIA_ESPECIFICACIONES, GUIA_ESTUDIO, GUIA_FUNCIONALIDADES, GUIA_TESTS, NOMBRE_COMANDO, NOMBRE_ESPECIFICACIONES, NOMBRE_ESTUDIO, NOMBRE_FUNCIONALIDADES, NOMBRE_TESTS } from "./guia.js";
 import { crearReporte, duracion, type Reporte } from "./progreso.js";
@@ -75,9 +75,13 @@ Knowledge graph of the system for coding agents. Start with "flowbrain install" 
 Commands:
   (no command) | menu                       terminal menu: set up the project, run the full analysis with Claude
                                             Code, reindex, open the viewer, connect the MCP and update FlowBrain
-  setup [--mcp]                             gets the machine ready (command, hooks and Claude Code commands) without
+  setup [--mcp] [--no-hooks]                gets the machine ready (command, hooks and Claude Code commands) without
                                             touching any project; with --mcp registers the MCP server again with
-                                            this version in the agents that already had it
+                                            this version in the agents that already had it; --no-hooks leaves
+                                            ~/.claude untouched (no hooks, no commands)
+  uninstall [--settings <file>]             removes the FlowBrain hooks from ~/.claude/settings.json (keeps the
+                                            others, with a dated backup), deletes the Claude Code commands it
+                                            installed and prints the line to remove the MCP server
   init [dir] [--claude-code]                creates a brain in dir (the current one by default) and compiles it;
                                             with --claude-code registers the hooks in ~/.claude/settings.json
   compile                                   compiles pages and JSON → _build/, INDEX.md, backlinks
@@ -87,7 +91,8 @@ Commands:
                                             (does not touch technology/, product/ or _build/)
   install [folder] [--repos <dir>]          from a project: sets up the command and the Claude Code hooks, creates
           [--split | --single]              .flowbrain/, asks where the repos are and whether to use one brain per repo
-                                            or all in one, and indexes everything; running it again updates it
+          [--no-hooks]                      or all in one, and indexes everything; running it again updates it;
+                                            --no-hooks leaves ~/.claude untouched
   brains                                  lists the brains in the registry (flowbrain.yaml in --root) and their state
   brains propose <folder...>              explores folders and writes a draft flowbrain.yaml with open questions
   brains apply [name]                     creates and indexes the brains in the registry (or just one);
@@ -185,9 +190,13 @@ Grafo de conocimiento del sistema para agentes de código. Empezá con "flowbrai
 Comandos:
   (sin comando) | menu                      menú en la terminal: configurar el proyecto, analizarlo completo con Claude
                                             Code, reindexar, abrir el visor, conectar el MCP y actualizar FlowBrain
-  setup [--mcp]                             deja lista la máquina (comando, hooks y comandos de Claude Code) sin
+  setup [--mcp] [--no-hooks]                deja lista la máquina (comando, hooks y comandos de Claude Code) sin
                                             tocar ningún proyecto; con --mcp vuelve a registrar el servidor MCP con
-                                            esta versión en los agentes que ya lo tenían
+                                            esta versión en los agentes que ya lo tenían; --no-hooks no toca
+                                            ~/.claude (ni hooks ni comandos)
+  uninstall [--settings <archivo>]          quita los hooks de FlowBrain de ~/.claude/settings.json (deja los ajenos,
+                                            con un respaldo con fecha), borra los comandos de Claude Code que
+                                            instaló e imprime la línea para quitar el servidor MCP
   init [dir] [--claude-code]                crea un brain en dir (por defecto el actual) y lo compila;
                                             con --claude-code registra los hooks en ~/.claude/settings.json
   compile                                   compila páginas y JSON → _build/, INDEX.md, backlinks
@@ -197,7 +206,8 @@ Comandos:
                                             (no toca technology/, product/ ni _build/)
   install [carpeta] [--repos <dir>]          parado en un proyecto: deja el comando y los hooks de Claude Code, crea
           [--split | --single]              .flowbrain/, pregunta dónde están los repos y si va un cerebro por repo o
-                                            todos en uno, e indexa todo; volver a correrlo actualiza
+          [--no-hooks]                      todos en uno, e indexa todo; volver a correrlo actualiza; --no-hooks no
+                                            toca ~/.claude
   brains                                  lista los cerebros del registro (flowbrain.yaml en --root) y su estado
   brains propose <carpeta...>             explora carpetas y escribe un borrador de flowbrain.yaml con preguntas abiertas
   brains apply [nombre]                   crea e indexa los cerebros del registro (o uno solo);
@@ -292,6 +302,14 @@ const ayuda = () => L(AYUDA_EN, AYUDA_ES);
 
 type Salida = { codigo: number; stdout: string; stderr: string };
 
+/** Junta los avisos de secretos tapados al escribir el visor: van a stderr, una línea cada uno y sin el valor. */
+function avisosDeTapado() {
+  const xs: string[] = [];
+  // `rs`: los cerebros aplicados, con lo que se tapó al escribir su índice.
+  const stderr = (rs: ResultadoCerebro[] = []) => [...rs.flatMap((r) => r.avisosSecretos ?? []), ...xs].map((a) => `${L("warning", "aviso")}: ${a}\n`).join("");
+  return { alTapar: (a: string) => void xs.push(a), stderr };
+}
+
 const lista = (v: string | undefined) => (v === undefined ? undefined : v.split(",").map((s) => s.trim()).filter(Boolean));
 const entero = (v: string | undefined, nombre: string) => {
   if (v === undefined) return undefined;
@@ -308,11 +326,26 @@ const lineaHooks = (cambio: boolean, settings: string) =>
   );
 
 /** Ejecuta la CLI sin efectos sobre el proceso: devuelve código y salidas. Testeable. */
-/** Deja lista la máquina: el comando `flowbrain` en el PATH, los hooks y los comandos de Claude Code. */
-async function prepararMaquina(env: NodeJS.ProcessEnv, cwd: string, settingsOpt?: string, binOpt?: string): Promise<string[]> {
+/** Los comandos de Claude Code que instala `prepararMaquina` (y quita `flowbrain uninstall`), en `commands/`. */
+const COMANDOS_CLAUDE_CODE = [NOMBRE_COMANDO, NOMBRE_FUNCIONALIDADES, NOMBRE_ESTUDIO, NOMBRE_ESPECIFICACIONES, NOMBRE_TESTS];
+
+/**
+ * Deja lista la máquina: el comando `flowbrain` en el PATH, los hooks y los comandos de Claude Code. Con `sinHooks`
+ * (`--no-hooks`) no toca nada de `~/.claude`: ni hooks ni comandos.
+ */
+async function prepararMaquina(env: NodeJS.ProcessEnv, cwd: string, settingsOpt?: string, binOpt?: string, sinHooks = false): Promise<string[]> {
   const cmd = comandoBrain(env);
   const settings = settingsOpt !== undefined ? resolve(cwd, settingsOpt) : join(homedir(), ".claude/settings.json");
   const bin = VERSION === "dev" || binOpt !== undefined ? await instalarComando(env, binOpt !== undefined ? resolve(cwd, binOpt) : undefined) : null;
+  const lineaBin = bin
+    ? [
+        L(
+          `flowbrain command at ${bin.archivo}${bin.enPath ? "" : ` (that folder is not in your PATH: add export PATH="${dirname(bin.archivo)}:$PATH" to your ~/.zshrc)`}.`,
+          `Comando flowbrain en ${bin.archivo}${bin.enPath ? "" : ` (esa carpeta no está en tu PATH: agregá export PATH="${dirname(bin.archivo)}:$PATH" a tu ~/.zshrc)`}.`,
+        ),
+      ]
+    : [];
+  if (sinHooks) return [...lineaBin, L(`--no-hooks: ${dirname(settings)} was not touched (no hooks, no Claude Code commands).`, `--no-hooks: no se tocó ${dirname(settings)} (ni hooks ni comandos de Claude Code).`)];
   const cambio = await instalarHooksClaudeCode(settings, `${cmd} hook claude-code`);
   // Los comandos de Claude Code (las guías para el modelo) van junto a los settings.
   const comandos = join(dirname(settings), "commands");
@@ -328,14 +361,7 @@ async function prepararMaquina(env: NodeJS.ProcessEnv, cwd: string, settingsOpt?
   const comandoTests = join(comandos, `${NOMBRE_TESTS}.md`);
   await writeFile(comandoTests, GUIA_TESTS, "utf8");
   return [
-    ...(bin
-      ? [
-          L(
-            `flowbrain command at ${bin.archivo}${bin.enPath ? "" : ` (that folder is not in your PATH: add export PATH="${dirname(bin.archivo)}:$PATH" to your ~/.zshrc)`}.`,
-            `Comando flowbrain en ${bin.archivo}${bin.enPath ? "" : ` (esa carpeta no está en tu PATH: agregá export PATH="${dirname(bin.archivo)}:$PATH" a tu ~/.zshrc)`}.`,
-          ),
-        ]
-      : []),
+    ...lineaBin,
     lineaHooks(cambio, settings),
     L(`/${NOMBRE_COMANDO} command for Claude Code at ${comandoCC}: indexes the project and analyzes the real communication between services.`, `Comando /${NOMBRE_COMANDO} para Claude Code en ${comandoCC}: indexa el proyecto y analiza la comunicación real entre servicios.`),
     L(`/${NOMBRE_FUNCIONALIDADES} command at ${comandoFeat}: deduces and completes the product features of each brain.`, `Comando /${NOMBRE_FUNCIONALIDADES} en ${comandoFeat}: deduce y completa las funcionalidades de producto de cada cerebro.`),
@@ -411,6 +437,7 @@ export async function ejecutar(
         single: { type: "boolean" },
         version: { type: "boolean", short: "v" },
         mcp: { type: "boolean" },
+        "no-hooks": { type: "boolean" },
         help: { type: "boolean", short: "h" },
         lang: { type: "string" },
       },
@@ -485,8 +512,34 @@ export async function ejecutar(
     if (comando === "setup") {
       // Solo la máquina: el comando en el PATH, los hooks y los comandos de Claude Code. No toca ningún proyecto.
       // Con --mcp (lo usa «Actualizar FlowBrain»), además vuelve a registrar el servidor MCP con este comando.
-      const lineas = await prepararMaquina(env, cwd, o.settings, o.bin);
+      const lineas = await prepararMaquina(env, cwd, o.settings, o.bin, o["no-hooks"] === true);
       if (o.mcp) lineas.push(...(await refrescarMcp(comandoBrain(env))));
+      return { codigo: 0, stdout: lineas.join("\n") + "\n", stderr: "" };
+    }
+
+    if (comando === "uninstall") {
+      // Lo contrario de setup/install en la máquina: quita los hooks de FlowBrain (deja los ajenos) y los comandos de
+      // Claude Code que instaló. El servidor MCP lo registra Claude Code: se imprime la línea para quitarlo.
+      const settings = o.settings !== undefined ? resolve(cwd, o.settings) : join(homedir(), ".claude/settings.json");
+      const quitados = await instalarHooksClaudeCode(settings, null);
+      const comandos = join(dirname(settings), "commands");
+      const borrados: string[] = [];
+      for (const n of COMANDOS_CLAUDE_CODE) {
+        const f = join(comandos, `${n}.md`);
+        if (await rm(f).then(() => true, () => false)) borrados.push(f);
+      }
+      const lineas = [
+        quitados
+          ? L(`FlowBrain hooks removed from ${settings} (the others stay; the previous file is backed up next to it).`, `Hooks de FlowBrain quitados de ${settings} (los demás quedan; el archivo anterior quedó respaldado al lado).`)
+          : L(`There were no FlowBrain hooks in ${settings}.`, `No había hooks de FlowBrain en ${settings}.`),
+        borrados.length
+          ? L(`Claude Code commands removed: ${borrados.join(", ")}`, `Comandos de Claude Code borrados: ${borrados.join(", ")}`)
+          : L(`There were no FlowBrain commands in ${comandos}.`, `No había comandos de FlowBrain en ${comandos}.`),
+        "",
+        L("To remove the MCP server, run:", "Para quitar el servidor MCP, corré:"),
+        "  claude mcp remove --scope user flowbrain",
+        L("The projects' .flowbrain/ folders are left as they are.", "Las carpetas .flowbrain/ de los proyectos quedan como están."),
+      ];
       return { codigo: 0, stdout: lineas.join("\n") + "\n", stderr: "" };
     }
 
@@ -495,7 +548,7 @@ export async function ejecutar(
       // atarlos a una carpeta) y arma `.flowbrain/` en el proyecto: pregunta dónde están los repos y cómo dividirlos.
       const proyecto = resolve(cwd, arg ?? ".");
       const cmd = comandoBrain(env);
-      const lineas = [...(await prepararMaquina(env, cwd, o.settings, o.bin)), ""];
+      const lineas = [...(await prepararMaquina(env, cwd, o.settings, o.bin, o["no-hooks"] === true)), ""];
       const reg = join(proyecto, CARPETA_PROYECTO);
       await mkdir(reg, { recursive: true });
       if (!(await esRegistro(reg))) {
@@ -527,7 +580,8 @@ export async function ejecutar(
       const registro = await leerRegistro(reg);
       const inicio = Date.now();
       const rs = await aplicarConProgreso(registro);
-      const visor = await escribirVisor(registro, reporte?.progreso);
+      const tapado = avisosDeTapado();
+      const visor = await escribirVisor(registro, reporte?.progreso, tapado.alTapar);
       reporte?.terminar();
       lineas.push(
         ...resumenAplicar(rs, visor, inicio),
@@ -541,15 +595,16 @@ export async function ejecutar(
         "  claude mcp remove --scope user flowbrain",
         `  claude mcp add --scope user flowbrain -- ${cmd} serve --sync`,
       );
-      return { codigo: fallo(rs) ? 1 : 0, stdout: lineas.join("\n") + "\n", stderr: "" };
+      return { codigo: fallo(rs) ? 1 : 0, stdout: lineas.join("\n") + "\n", stderr: tapado.stderr(rs) };
     }
 
     if (comando === "viewer") {
       if (!(await esRegistro(raiz))) throw new ConsultaError("parametro_invalido", L(`no ${ARCHIVO_REGISTRO} in ${raiz}: the viewer of a standalone brain is _build/viewer.html and flowbrain compile writes it`, `no hay ${ARCHIVO_REGISTRO} en ${raiz}: el visor de un brain suelto es _build/viewer.html y lo deja flowbrain compile`));
       // El servidor queda corriendo: lo arranca el punto de entrada, no este despachador (que devuelve y termina).
       if (o.serve) throw new ConsultaError("parametro_invalido", L("flowbrain viewer --serve runs directly from the terminal", "flowbrain viewer --serve se corre directo desde la terminal"));
-      const visor = await escribirVisor(await leerRegistro(raiz));
-      return { codigo: visor ? 0 : 1, stdout: visor ? `${visor}\n` : L("no brain is compiled: run flowbrain brains apply\n", "ningún cerebro está compilado: corré flowbrain brains apply\n"), stderr: "" };
+      const tapado = avisosDeTapado();
+      const visor = await escribirVisor(await leerRegistro(raiz), undefined, tapado.alTapar);
+      return { codigo: visor ? 0 : 1, stdout: visor ? `${visor}\n` : L("no brain is compiled: run flowbrain brains apply\n", "ningún cerebro está compilado: corré flowbrain brains apply\n"), stderr: tapado.stderr() };
     }
     if (comando === "brains") {
       if (arg === "propose") {
@@ -575,13 +630,15 @@ export async function ejecutar(
         if (solo && !registro.cerebro(solo)) throw new ConsultaError("nodo_inexistente", L(`brain does not exist: ${solo}`, `no existe el cerebro: ${solo}`));
         const inicio = Date.now();
         const rs = await aplicarConProgreso(registro, solo);
-        const visor = await escribirVisor(registro, reporte?.progreso);
+        const tapado = avisosDeTapado();
+        const visor = await escribirVisor(registro, reporte?.progreso, tapado.alTapar);
         reporte?.terminar();
-        return { codigo: fallo(rs) ? 1 : 0, stdout: resumenAplicar(rs, visor, inicio).join("\n") + "\n", stderr: "" };
+        return { codigo: fallo(rs) ? 1 : 0, stdout: resumenAplicar(rs, visor, inicio).join("\n") + "\n", stderr: tapado.stderr(rs) };
       }
       if (arg === "viewer") {
-        const visor = await escribirVisor(await leerRegistro(raiz));
-        return { codigo: visor ? 0 : 1, stdout: visor ? `${visor}\n` : L("no brain is compiled: run flowbrain brains apply\n", "ningún cerebro está compilado: corré flowbrain brains apply\n"), stderr: "" };
+        const tapado = avisosDeTapado();
+        const visor = await escribirVisor(await leerRegistro(raiz), undefined, tapado.alTapar);
+        return { codigo: visor ? 0 : 1, stdout: visor ? `${visor}\n` : L("no brain is compiled: run flowbrain brains apply\n", "ningún cerebro está compilado: corré flowbrain brains apply\n"), stderr: tapado.stderr() };
       }
       if (arg === "register") {
         // Hooks de Claude Code apuntando al registro (cada prompt usa el cerebro del repo actual) y la línea del MCP.
@@ -633,7 +690,7 @@ export async function ejecutar(
       const registro = await leerRegistro(raiz);
       const propio = registro.deDirectorio(cwd);
       if (!propio && registro.cerebros.length > 1) {
-        const carpetas = (o.repos ?? env.FLOWBRAIN_REPOS ?? "").split(":").filter(Boolean).map((d) => resolve(cwd, d));
+        const carpetas = listaDeCarpetas(o.repos ?? env.FLOWBRAIN_REPOS).map((d) => resolve(cwd, d));
         const todos = await Promise.all(registro.cerebros.map(async (c) => ({ nombre: c.nombre, e: await estado(c.raiz, carpetas) })));
         const codigo = todos.some((t) => t.e.desactualizado) ? 1 : 0;
         if (o.json) return { codigo, stdout: stringifyCanonical(Object.fromEntries(todos.map((t) => [t.nombre, t.e]))), stderr: "" };
@@ -726,7 +783,9 @@ export async function ejecutar(
     if (comando === "index") {
       if (!arg) throw new ConsultaError("parametro_invalido", L("missing <repo-path>", "falta <ruta-repo>"));
       const r = await indexar(resolve(cwd, arg), raiz, { ...(o.repo !== undefined ? { repo: o.repo } : {}), ...(opcionesExtractores ? { extractores: opcionesExtractores } : {}) });
-      const escritos = await escribirIndex(raiz, r);
+      // Secretos tapados antes de escribir: una línea por stderr, sin el valor (también queda en el listado y en coverage).
+      const tapados: string[] = [];
+      const escritos = await escribirIndex(raiz, r, { alTapar: (a) => tapados.push(a) });
       const nuevos = r.servicios.filter((s) => s.nuevo).map((s) => `${s.svc} (${s.paquete || "."})`);
       const lineas = [
         L(
@@ -736,29 +795,32 @@ export async function ejecutar(
         ...escritos.map((e) => `  ${e}`),
         ...(nuevos.length ? [L(`services without a page (proposed by the indexer): ${nuevos.join(", ")}`, `servicios sin página (los propone el indexador): ${nuevos.join(", ")}`)] : []),
         // Lo que el listado no leyó (sin git, archivos grandes o minificados, carpetas salteadas): también en `coverage`.
-        ...(r.listado?.avisos ?? []).map((a) => `${L("warning", "aviso")}: ${a}`),
+        ...(r.listado?.avisos ?? []).filter((a) => !tapados.includes(a)).map((a) => `${L("warning", "aviso")}: ${a}`),
+        ...(r.avisos ?? []).map((a) => `${L("warning", "aviso")}: ${a}`),
         ...r.extractores.flatMap((e) => (e.aviso ? [`${L("warning", "aviso")}: ${e.aviso}`] : [])),
       ];
-      return { codigo: 0, stdout: lineas.join("\n") + "\n", stderr: "" };
+      return { codigo: 0, stdout: lineas.join("\n") + "\n", stderr: tapados.map((a) => `${L("warning", "aviso")}: ${a}\n`).join("") };
     }
 
     if (comando === "sync" || comando === "status" || comando === "doctor") {
-      const carpetas = (o.repos ?? env.FLOWBRAIN_REPOS ?? "").split(":").filter(Boolean).map((d) => resolve(cwd, d));
+      const carpetas = listaDeCarpetas(o.repos ?? env.FLOWBRAIN_REPOS).map((d) => resolve(cwd, d));
       if (comando === "sync") {
         const inicio = Date.now();
         const r = await sync(raiz, { carpetas, forzar: o.force === true, ...(reporte ? { progreso: reporte.progreso } : {}), ...(opcionesExtractores ? { extractores: opcionesExtractores } : {}) });
         reporte?.terminar();
         const lineas = [
-          ...r.repos.map((x) => `${x.repo}: ${x.reindexado ? L("reindexed", "reindexado") : x.estado === "sin clon" ? L("no clone (not reindexed)", "sin clon (no se reindexó)") : L("up to date", "al día")}`),
+          ...r.repos.map((x) => `${x.repo}: ${x.error ? L(`could not be reindexed: ${x.error}`, `no se pudo reindexar: ${x.error}`) : x.reindexado ? L("reindexed", "reindexado") : x.estado === "sin clon" ? L("no clone (not reindexed)", "sin clon (no se reindexó)") : x.estado === "al día" || x.estado === "sin commit" ? L("up to date", "al día") : textoDeEstadoRepo(x.estado)}`),
           r.repos.length
-            ? r.compilados
+            ? r.errorCompilacion
+              ? L(`COMPILE FAILED, the graph was not updated:\n${r.errorCompilacion}`, `FALLÓ LA COMPILACIÓN, el grafo no se actualizó:\n${r.errorCompilacion}`)
+              : r.compilados
               ? L(`compiled: ${r.compilados.length} files changed`, `compilado: ${r.compilados.length} archivos cambiaron`)
               : L("no changes: no need to compile", "sin cambios: no hizo falta compilar")
             : L("no indexed repos (run flowbrain index <repo-path>)", "no hay repos indexados (corré flowbrain index <ruta-repo>)"),
           ...[...new Set(r.avisos ?? [])].map((a) => `${L("warning", "aviso")}: ${a}`),
           ...lineaTotal(inicio, []),
         ];
-        return { codigo: r.repos.some((x) => x.estado === "sin clon") ? 1 : 0, stdout: lineas.join("\n") + "\n", stderr: "" };
+        return { codigo: r.errorCompilacion || r.repos.some((x) => x.estado === "sin clon" || x.error || x.estado === "ilegible") ? 1 : 0, stdout: lineas.join("\n") + "\n", stderr: "" };
       }
       if (comando === "status") {
         const e = await estado(raiz, carpetas);
@@ -812,7 +874,7 @@ export async function ejecutar(
         if (i <= 0) throw new ConsultaError("parametro_invalido", L(`--clone expects <repo-id>=<path>, got "${c}"`, `--clone espera <repo-id>=<ruta>, llegó "${c}"`));
         clones[c.slice(0, i)] = resolve(cwd, c.slice(i + 1));
       }
-      const carpetas = (o.repos ?? env.FLOWBRAIN_REPOS ?? "").split(":").filter(Boolean).map((d) => resolve(cwd, d));
+      const carpetas = listaDeCarpetas(o.repos ?? env.FLOWBRAIN_REPOS).map((d) => resolve(cwd, d));
       // Sin `--clone` para un repo, vale el clon que registró `flowbrain index`.
       for (const r of await reposIndexados(raiz, carpetas)) if (r.clon && !clones[r.repo]) clones[r.repo] = r.clon;
       const hoy = o.today ?? new Date().toISOString().slice(0, 10);
@@ -884,6 +946,8 @@ export async function ejecutar(
       }
     }
 
+    // Un comando que no existe se dice antes de cargar el grafo: fuera de un proyecto daría «no compiled graph».
+    if (!CONSULTAS.has(comando)) return { codigo: 2, stdout: "", stderr: L(`unknown command: ${comando}\n\n${ayuda()}`, `comando desconocido: ${comando}\n\n${ayuda()}`) };
     const budget = o.budget === undefined ? undefined : o.budget === "none" ? null : entero(o.budget, "--budget");
     const comunes = {
       ...(o.projection !== undefined ? { proyeccion: o.projection as Proyeccion } : {}),
@@ -1047,9 +1111,20 @@ export async function ejecutar(
     if (e instanceof ConsultaError) {
       return { codigo: 2, stdout: stringifyCanonical({ error: { codigo: e.codigo, mensaje: e.message } }), stderr: "" };
     }
-    throw e;
+    // Cualquier otro error: el mensaje, sin la traza de Node salvo con FLOWBRAIN_DEBUG=1.
+    return { codigo: 1, stdout: "", stderr: mensajeDeError(e, env) };
   }
 }
+
+/** Un error inesperado para la terminal: su mensaje y, solo con `FLOWBRAIN_DEBUG=1`, la traza. */
+export function mensajeDeError(e: unknown, env: NodeJS.ProcessEnv = process.env): string {
+  const err = e instanceof Error ? e : new Error(String(e));
+  if (env["FLOWBRAIN_DEBUG"] === "1") return `flowbrain: ${err.stack ?? err.message}\n`;
+  return `flowbrain: ${err.message}\n${L("(FLOWBRAIN_DEBUG=1 for details)", "(FLOWBRAIN_DEBUG=1 para ver el detalle)")}\n`;
+}
+
+/** Los comandos de consulta del `switch` final de `ejecutar`: los que cargan el grafo. Uno que no está, no existe. */
+const CONSULTAS = new Set(["search", "traverse", "contract", "trace", "feature", "flow", "screen", "callers", "impact", "risk", "parity", "specs", "unassigned", "fidelity", "calls", "coverage", "drift", "infra", "eval", "context"]);
 
 /** Comandos de consulta que, con varios cerebros, anotan lo que cruza a otros (los mismos que cruzan en el MCP). */
 const CRUZAN = new Set(["search", "traverse", "contract", "trace", "feature", "flow", "screen", "callers", "impact", "risk", "drift", "infra", "fidelity"]);
@@ -1130,7 +1205,9 @@ if (esMain && process.argv[2] === "serve") {
   // Progreso a stderr: una línea que se reescribe en una terminal, líneas simples en un log. Solo lo usan los comandos
   // que reindexan (`brains apply`, `install`, `sync`); el resumen de cada cerebro sale en vivo si stdout es la terminal.
   const reporte = crearReporte(process.stderr, { resumenEnVivo: !!process.stdout.isTTY });
-  const r = await ejecutar(args, process.env, process.cwd(), leerStdin, preguntar, reporte).finally(() => reporte.terminar());
+  const r = await ejecutar(args, process.env, process.cwd(), leerStdin, preguntar, reporte)
+    .catch((e: unknown) => ({ codigo: 1, stdout: "", stderr: mensajeDeError(e) }))
+    .finally(() => reporte.terminar());
   process.stdout.write(r.stdout);
   process.stderr.write(r.stderr);
   process.exitCode = r.codigo;

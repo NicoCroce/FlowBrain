@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ConsultaError, confianzaDe, crearContexto, crearIndiceCodigo, fidelidad, fidelidadDeArchivos, fidelidadDeFuentes, planDeFidelidad, sinAsociar, type Ficha, type Graph, type GraphEdge, type GraphNode } from "../src/index.js";
+import { ConsultaError, confianzaDe, confianzaDeOrigenes, cobertura, crearContexto, crearIndiceCodigo, fidelidad, fidelidadDeArchivos, fidelidadDeFuentes, planDeFidelidad, sinAsociar, type Ficha, type Graph, type GraphEdge, type GraphNode } from "../src/index.js";
 
 /**
  * Un back y un front mínimos, armados a mano para que cada archivo tenga una falta distinta y conocida:
@@ -143,6 +143,49 @@ describe("fidelidad con varios cerebros", () => {
     const sola = http(new Set());
     expect(sola.signals.http).toEqual({ ok: 1, total: 3 });
     expect(sola.faltas.join(" ")).toContain("1 HTTP call not linked to any endpoint, in this brain or the connected ones (L16)");
+  });
+});
+
+describe("cobertura y confianza, dos ejes (dec. 298)", () => {
+  // Dos archivos con la misma cobertura (todo unido) y distinta confianza: uno lo leyó el parser, el otro lo declaró un
+  // extractor y lo unió una regla del perfil.
+  const archivos2 = JSON.stringify({
+    repo: R,
+    archivos: [
+      { ruta: "a/leido.ts", simbolos: [fn("leer", 1, 10), fn("ayuda", 11, 20)], importa: [], invoca: [{ desde: "leer", archivo: "a/leido.ts", simbolo: "ayuda", linea: 3 }] },
+      { ruta: "a/declarado.py", simbolos: [fn("guardar", 1, 10), fn("otro", 11, 20)], importa: [], invoca: [{ desde: "guardar", archivo: "a/declarado.py", simbolo: "otro", linea: 3, perfil: "bus" }] },
+    ],
+  });
+  const extraccion2 = JSON.stringify({
+    repo: R,
+    accesos: [
+      { desde: "svc-api", verbo: "lee_de", hasta: "tabla-pedido", endpoint: null, evidencia: `${R}:a/leido.ts#L4`, columnas: ["id"] },
+      { desde: "svc-api", verbo: "escribe_en", hasta: "tabla-pedido", endpoint: null, evidencia: `${R}:a/declarado.py#L4`, columnas: ["id"], origen: "extractor" },
+    ],
+    pendientes: [],
+  });
+  const ctx2 = crearContexto(graph, [], new Map(), crearIndiceCodigo(graph, [], [archivos2], [extraccion2]));
+  const { archivos: medidos } = fidelidadDeArchivos(ctx2);
+  const de = (ruta: string) => medidos.find((a) => a.archivo === `${R}:${ruta}`)!;
+
+  it("la misma cobertura no tapa una confianza distinta", () => {
+    expect(de("a/leido.ts")).toMatchObject({ cobertura: 100, puntaje: 100, confianza: 90, porOrigen: { parser: 2 } });
+    expect(de("a/declarado.py")).toMatchObject({ cobertura: 100, confianza: 75, porOrigen: { extractor: 1, perfil: 1 } });
+  });
+
+  it("el informe y la cobertura muestran los dos ejes, con lo que pesa cada origen", () => {
+    const r = fidelidad(ctx2) as unknown as { cobertura: number; puntaje: number; confianza: number; porOrigen: Record<string, { relaciones: number; peso: number }> };
+    expect(r.cobertura).toBe(r.puntaje);
+    expect(r.confianza).toBe(83);
+    expect(r.porOrigen["extractor"]).toMatchObject({ relaciones: 1, peso: 0.7 });
+    const c = cobertura(ctx2) as unknown as { confianza: { valor: number; porOrigen: Record<string, { relaciones: number }> } };
+    expect(c.confianza.valor).toBe(83);
+    expect(c.confianza.porOrigen["parser"]!.relaciones).toBe(2);
+  });
+
+  it("sin relaciones no hay confianza (no es 0 ni 100)", () => {
+    expect(confianzaDeOrigenes({})).toBeNull();
+    expect(confianzaDeOrigenes({ texto: 1, inferido: 1 })).toBe(55);
   });
 });
 

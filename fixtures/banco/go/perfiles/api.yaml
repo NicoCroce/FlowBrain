@@ -1,0 +1,32 @@
+# Perfil del proyecto «api» (biblioteca: gin + database/sql). Reglas declarativas: no se ejecuta nada.
+version: 1
+estudio:
+  fecha: 2026-11-30
+  dependencias: [github.com/gin-gonic/gin, github.com/lib/pq]
+  archivos: 14
+  cobertura: 1
+capas:
+  - { capa: entrada, donde: { ruta: ["cmd/api/**", "internal/web/**"] } }
+  - { capa: logica, donde: { ruta: "internal/service/**" } }
+  - { capa: dominio, donde: { ruta: "internal/model/**" } }
+  - { capa: datos, donde: { ruta: "internal/store/**" } }
+  - { capa: sin_capa, donde: { ruta: "internal/legacy/**" }, nota: "reporte viejo que ya no llama nadie" }
+reglas:
+  - id: salud-net-http
+    tipo: endpoint
+    llamada: "mux.HandleFunc"
+    en: { ruta: "cmd/api/main.go" }
+    verbo: GET
+    ruta: "{a0}"
+    handler: "{a1}"
+    nota: el chequeo de salud va en un http.NewServeMux aparte, sin método declarado; se toma como GET
+  - id: store-de-usuarios
+    tipo: inyeccion
+    mapa: { store: PostgresUserStore }
+    nota: main pasa &store.PostgresUserStore{} a service.NewUserService; MemoryUserStore no se construye
+  - id: sql
+    tipo: acceso
+    en: { ruta: "internal/store/**" }
+    llamada: "*.DB.Query*|*.DB.Exec*"
+    sql: ["{a0}", "{a1}"]
+    nota: el SQL decide lee o escribe (QueryRow con INSERT ... RETURNING escribe); DB llega promovido desde BaseRepository

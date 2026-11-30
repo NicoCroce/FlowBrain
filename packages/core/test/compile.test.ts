@@ -175,3 +175,24 @@ describe("errores ruidosos con archivo y línea", () => {
     expect(erroresDe(e).some((m) => /^technology\/svc-bff\.md:\d+: invalid YAML/.test(m))).toBe(true);
   });
 });
+
+describe("compile: entradas del índice que no se pueden creer", () => {
+  it("una extracción truncada es un CompileError con su ruta, no un grafo con menos aristas (C-A7c)", () => {
+    const ext = entradas.extracciones!.find((f) => f.ruta === "_build/extraction/repo-tienda.json")!;
+    const e: Entradas = { ...entradas, extracciones: entradas.extracciones!.map((f) => (f === ext ? { ...f, contenido: f.contenido.slice(0, Math.floor(f.contenido.length / 2)) } : f)) };
+    const errores = erroresDe(e);
+    expect(errores.some((m) => m.startsWith("_build/extraction/repo-tienda.json: invalid JSON"))).toBe(true);
+  });
+
+  it("un `codigo` que apunta a una carpeta sin archivos indexados no crea `implementa` (C-M10)", () => {
+    const feat = (id: string, codigo: string) => `---\nid: ${id}\ntipo: feat\nnombre: ${id}\nresumen: Prueba.\ncodigo: ["${codigo}"]\n---\n# ${id}\n`;
+    const e = conPagina(conPagina(entradas, "product/feat-fantasma.md", () => feat("feat-fantasma", "repo-tienda:apps/no-existe")), "product/feat-real.md", () => feat("feat-real", "repo-tienda:apps/bff/src"));
+    const g = compile(e).graph;
+    const implementa = (f: string) => g.edges.filter((x) => x.verbo === "implementa" && x.hasta === f);
+    expect(implementa("feat-fantasma")).toEqual([]);
+    expect(implementa("feat-real").map((x) => x.desde)).toContain("svc-bff");
+    // Sin índice de ese repo no se puede saber: la arista se mantiene.
+    const sinIndice = compile({ ...e, archivos: [], extracciones: [] }).graph;
+    expect(sinIndice.edges.some((x) => x.verbo === "implementa" && x.hasta === "feat-fantasma")).toBe(true);
+  });
+});

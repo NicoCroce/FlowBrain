@@ -104,7 +104,41 @@ describe("el agente del visor", () => {
     for (const p of HERRAMIENTAS_PROHIBIDAS) expect(llamada.args).toContain(p);
     expect(llamada.args).toContain("Bash(git push:*)");
     expect(llamada.args).not.toContain("--dangerously-skip-permissions");
+    // Un pedido «test» solo escribe archivos de test del repo, sin acceptEdits, y nunca su package.json ni .git.
+    const repo = await import("node:fs").then((f) => f.realpathSync(join(dir, "repos/tienda")));
+    const repoAbs = (await import("node:path")).resolve(join(dir, "repos/tienda"));
+    const base = llamada.args.some((x) => x.includes(repoAbs)) ? repoAbs : repo;
+    expect(llamada.args[llamada.args.indexOf("--permission-mode") + 1]).toBe("default");
+    expect(llamada.args).toContain(`Write(/${join(base, "**/*.test.*")})`);
+    expect(llamada.args).toContain(`Edit(/${join(base, "**/__tests__/**")})`);
+    expect(llamada.args).not.toContain("Edit");
+    expect(llamada.args).not.toContain("Write");
+    expect(llamada.args).toContain("Bash(npx vitest:*)");
+    const negadas = llamada.args.slice(llamada.args.indexOf("--disallowedTools"));
+    expect(negadas).toContain(`Edit(/${join(base, "**/package.json")})`);
+    expect(negadas).toContain(`Write(/${join(base, ".git/**")})`);
+    expect(negadas).toContain(`Write(/${join(base, ".github/**")})`);
   }, 30_000);
+
+  it("un pedido «test» acota la escritura, por repo, a los archivos de test; package.json, .git y la CI no se editan", () => {
+    const p = permisosDelPedido("test", ["/b"], ["/r/web", "/r/api"]);
+    expect(p.escritura).toEqual(expect.arrayContaining([
+      join("/r/web", "**/*.test.*"), join("/r/web", "**/*.spec.*"), join("/r/web", "**/*_test.*"), join("/r/web", "**/test_*.py"),
+      join("/r/web", "**/*Test.*"), join("/r/web", "**/*Tests.*"), join("/r/web", "**/test/**"), join("/r/web", "**/tests/**"),
+      join("/r/web", "**/__tests__/**"), join("/r/web", "**/spec/**"), join("/r/api", "**/*.test.*"),
+    ]));
+    expect(p.escritura!.every((g) => g.startsWith("/r/web/") || g.startsWith("/r/api/"))).toBe(true);
+    expect(p.prohibidas).toEqual(expect.arrayContaining([join("/r/web", "**/package.json"), join("/r/web", ".git/**"), join("/r/api", ".github/**"), join("/r/api", ".gitlab-ci.yml")]));
+    expect(p.comandos).toContain("npx vitest");
+    expect(p.comandos).toContain("flowbrain");
+    expect(p.comandos).not.toContain("git commit");
+    // Sin repos no escribe nada (no vuelve a acceptEdits en toda la carpeta).
+    const vacio = permisosDelPedido("test", ["/b"]);
+    expect(vacio.escritura).toEqual([]);
+    const args = claudeCode("claude").armar({ prompt: "x", cwd: "/p", carpetasExtra: [], ...vacio }).args;
+    expect(args[args.indexOf("--permission-mode") + 1]).toBe("default");
+    expect(args).not.toContain("Write");
+  });
 
   it("rechaza lo que no es un pedido válido y cancela uno que está corriendo", async () => {
     expect((await pedir("POST", "/api/agente", { tipo: "borrar", pedido: "x", cerebros: [] })).estado).toBe(400);
@@ -141,7 +175,7 @@ describe("el agente del visor", () => {
     expect(args).not.toContain("Bash(flowbrain:*)");
     for (const p of HERRAMIENTAS_PROHIBIDAS) expect(args).toContain(p);
     // Los otros tipos siguen con los permisos de siempre.
-    expect(permisosDelPedido("test", ["/b"])).toEqual({});
+    // Sin permisos acotados (una orden suelta), los de siempre.
     const comun = claudeCode("claude").armar({ prompt: "x", cwd: "/p", carpetasExtra: [] }).args;
     expect(comun[comun.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
     expect(comun).toContain("Edit");

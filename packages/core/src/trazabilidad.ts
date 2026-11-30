@@ -1,3 +1,4 @@
+import { cmp } from "./canonical.js";
 import type { Contexto } from "./engine/contexto.js";
 import { ConsultaError, normalizar } from "./engine/herramientas.js";
 import type { Ficha, Paso } from "./funcionalidades.js";
@@ -397,13 +398,31 @@ export const VISTA_TRAZA_JS = String.raw`function vistaDeTraza(r, recs, verTodo,
   r.aristas.forEach(function (a) { if (idx[a.desde] && idx[a.hasta]) { sale[a.desde].push(a); entra[a.hasta].push(a); } });
   var esM = function (id) { return !!idx[id] && idx[id].tipo === "metodo"; };
   var datos = {};
-  var llegaADatos = function (id, vis) {
-    if (datos[id] !== undefined) return datos[id];
-    if (vis[id]) return false;
-    vis[id] = true;
-    var si = sale[id].some(function (a) { return !esM(a.hasta) || llegaADatos(a.hasta, vis); });
-    datos[id] = si;
-    return si;
+  // ¿Llega a algo que no es un método (datos, un endpoint, un servicio)? En profundidad con pila explícita (H11, dec. 300):
+  // una cadena de miles de métodos no desborda la pila. Mismo resultado que la versión recursiva: lo ya visitado en esta
+  // consulta y todavía abierto (un ciclo) cuenta como «no».
+  var llegaADatos = function (id0, vis) {
+    if (datos[id0] !== undefined) return datos[id0];
+    if (vis[id0]) return false;
+    vis[id0] = true;
+    var pila = [[id0, 0]], res;
+    while (pila.length) {
+      var f = pila[pila.length - 1], id = f[0], ss = sale[id];
+      if (res === true) { datos[id] = true; pila.pop(); continue; }
+      res = undefined;
+      var hijo = false;
+      while (f[1] < ss.length) {
+        var h = ss[f[1]++].hasta;
+        if (!esM(h)) { res = true; break; }
+        if (datos[h] !== undefined) { if (datos[h]) { res = true; break; } continue; }
+        if (vis[h]) continue;
+        vis[h] = true; pila.push([h, 0]); hijo = true; break;
+      }
+      if (hijo) continue;
+      if (res === true) { datos[id] = true; pila.pop(); continue; }
+      datos[id] = false; pila.pop(); res = false;
+    }
+    return datos[id0];
   };
   var llamadores = function (id) { var u = {}; entra[id].forEach(function (a) { u[a.desde] = true; }); return Object.keys(u); };
   var oculto = {}, derivadas = {}, nTransv = 0;
@@ -744,6 +763,37 @@ export interface TrazabilidadParams {
 }
 
 /**
+ * Embudos que tocan datos (H5, dec. 302). Desde una tabla: los métodos que la tocan y por los que dos o más endpoints (o
+ * entradas) llegan a ella SOLO pasando por ese método (en su recorrido no hay otro que la toque), llamados desde dos o
+ * más lados (un chequeo de permisos, un `save` genérico, un `log` de auditoría). Ordenados por cuántos dependen solo de él.
+ */
+export function embudosDeDatos(ctx: Contexto, t: Trazabilidad): Array<{ id: string; metodo: string; ev: string; endpoints: number; soloPorAca: number; llamadores: number }> {
+  const origen = t.nodos.find((n) => n.lado === "origen");
+  const ix = ctx.codigo;
+  if (!ix || !origen || origen.tipo !== "tabla") return [];
+  const m = new Map<string, { metodo: string; ev: string; endpoints: number; soloPorAca: number; llamadores: Set<string> }>();
+  for (const n of t.nodos) {
+    if (n.tipo !== "endpoint") continue;
+    const tocan = new Map<string, Paso[]>();
+    for (const p of ix.recorredor.desdeEndpoint(n.id).pasos) {
+      if (!p.toca.some((x) => x.hasta === origen.id)) continue;
+      const k = `${p.evidencia.replace(/#L\d+$/, "")}#${p.simbolo}`;
+      tocan.set(k, [...(tocan.get(k) ?? []), p]);
+    }
+    for (const [k, ps] of tocan) {
+      const x = m.get(k) ?? m.set(k, { metodo: ps[0]!.simbolo, ev: ps[0]!.evidencia, endpoints: 0, soloPorAca: 0, llamadores: new Set() }).get(k)!;
+      x.endpoints++;
+      if (tocan.size === 1) x.soloPorAca++;
+      for (const p of ps) if (p.desde) x.llamadores.add(p.desde);
+    }
+  }
+  return [...m]
+    .filter(([, x]) => x.soloPorAca >= 2 && x.llamadores.size >= 2)
+    .map(([id, x]) => ({ id, metodo: x.metodo, ev: x.ev, endpoints: x.endpoints, soloPorAca: x.soloPorAca, llamadores: x.llamadores.size }))
+    .sort((a, b) => b.soloPorAca - a.soloPorAca || cmp(a.metodo, b.metodo));
+}
+
+/**
  * La herramienta del MCP: la trazabilidad de un nodo de este brain (por id, nombre o alias), con la capa de cada paso
  * y su evidencia, y los huecos que conoce el índice (llamadas sin resolver, HTTP sin endpoint). Con varios cerebros
  * (`cruces`), lo que sale por HTTP hacia otro cerebro aparece como hueco `otro_cerebro:` con el endpoint que lo
@@ -798,9 +848,14 @@ export function trazabilidadDe(ctx: Contexto, p: TrazabilidadParams, cruces?: Cr
     const k = h.texto.includes(":") ? h.texto.slice(0, h.texto.indexOf(":")) : h.texto;
     porHueco[k] = (porHueco[k] ?? 0) + 1;
   }
+  const embudos = embudosDeDatos(ctx, t);
   return {
     origen: t.origen,
-    resumen: { piezas: t.nodos.length, porPieza, ...(capas.length ? { porCapa: contarPorCapa(capas) } : {}), porProfundidad, aristas: t.aristas.length, huecos: t.huecos.length, ...(t.huecos.length ? { huecosPorTipo: porHueco } : {}) },
+    resumen: { piezas: t.nodos.length, porPieza, ...(capas.length ? { porCapa: contarPorCapa(capas) } : {}), porProfundidad, aristas: t.aristas.length, huecos: t.huecos.length, ...(t.huecos.length ? { huecosPorTipo: porHueco } : {}), ...(embudos.length ? { embudos: embudos.length } : {}) },
+    // Embudos que tocan el dato (H5, dec. 302): métodos llamados desde muchos lados por los que pasan solos muchos
+    // endpoints (un chequeo de permisos, un `save` genérico). No se cortan: se nombran al frente con cuántos endpoints
+    // llegan solo por ahí, para leer la cadena agrupada en vez de como «toda la API usa esta tabla».
+    ...(embudos.length ? { embudos: embudos.map(({ id: _id, ...e }) => e), notaEmbudos: "these methods are funnels: many endpoints reach the data only through them (`soloPorAca`). The chain is complete; read it grouped by funnel" } : {}),
     cadena: t.nodos.map((n) => ({
       pieza: CAPAS_TXT[n.capa] ?? "other",
       ...(capaDeNodo(n) ? { capa: capaDeNodo(n)! } : {}),

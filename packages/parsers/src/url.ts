@@ -1,4 +1,4 @@
-import { normalizarRuta } from "@flowbrain/core";
+import { limpiarUrl, normalizarRuta } from "@flowbrain/core";
 import type { UrlAnalizada } from "./tipos.js";
 
 /** Pieza de una URL evaluada estáticamente: literal o dinámica (env, variable, llamada…). */
@@ -13,7 +13,8 @@ export function analizarUrl(partes: Parte[]): UrlAnalizada | null {
     else if (!("lit" in p && p.lit === "")) unidas.push({ ...p });
   }
   if (unidas.length === 0) return null;
-  const texto = unidas.map((p) => ("lit" in p ? p.lit : `\${${p.din}}`)).join("");
+  // Lo que se guarda no lleva credenciales ni query string (`https://u:clave@host/x?token=…` → `https://host/x`).
+  const texto = limpiarUrl(unidas.map((p) => ("lit" in p ? p.lit : `\${${p.din}}`)).join(""));
   const aRuta = (ps: Parte[]): string | null => {
     // El query string pegado a la ruta no es un segmento: `/items${query}`, `/items${qs ? `?${qs}` : ""}`. Se corta en la
     // parte dinámica que arma un `?`, o en la última si va pegada a una palabra (después de una barra es un parámetro).
@@ -36,7 +37,8 @@ export function analizarUrl(partes: Parte[]): UrlAnalizada | null {
     if (m) {
       const hostCompleto = unidas.length === 1 || m[2] !== "" || !("din" in (unidas[1] ?? {}));
       if (!hostCompleto || m[1] === "") return { base: "dinamica", host: null, ruta: aRuta(unidas.slice(2)), texto };
-      const host = m[1]!.replace(/:\d+$/, "").toLowerCase();
+      // `usuario:clave@` no es parte del host (y nunca se guarda).
+      const host = m[1]!.replace(/^.*@/, "").replace(/:\d+$/, "").toLowerCase();
       return { base: "literal", host, ruta: aRuta([{ lit: m[2] || "/" }, ...unidas.slice(1)]), texto };
     }
     if (primera.lit.startsWith("/")) return { base: "relativa", host: null, ruta: aRuta(unidas), texto };

@@ -79,6 +79,8 @@ export interface OrdenDeAgente {
    * únicos comandos que puede correr. Sin ellos, los de `POLITICA`.
    */
   escritura?: string[];
+  /** Rutas (globs absolutos) que nunca edita ni escribe, aunque caigan dentro de `escritura`. */
+  prohibidas?: string[];
   comandos?: string[];
 }
 
@@ -161,6 +163,11 @@ export function herramientasDe(o: Pick<OrdenDeAgente, "escritura" | "comandos">)
     modo: "default",
   };
 }
+/** Las rutas que una orden no puede editar ni escribir (`prohibidas`), como reglas de Claude Code que niegan. */
+export function prohibidasDe(o: Pick<OrdenDeAgente, "prohibidas">): string[] {
+  const abs = (r: string) => `/${r.startsWith("/") ? r : `/${r}`}`;
+  return (o.prohibidas ?? []).flatMap((r) => [`Edit(${abs(r)})`, `MultiEdit(${abs(r)})`, `Write(${abs(r)})`]);
+}
 export const HERRAMIENTAS_PROHIBIDAS = [...POLITICA.comandosProhibidos.map((c) => `Bash(${c}:*)`), ...POLITICA.archivosProhibidos.map((a) => `Read(${a})`), "WebFetch", "WebSearch"];
 
 /**
@@ -195,7 +202,7 @@ export function claudeCode(comando = process.env["FLOWBRAIN_AGENTE"] ?? "claude"
         ...(o.modelo ? ["--model", o.modelo] : []),
         "--permission-mode", herramientasDe(o).modo,
         "--allowedTools", ...herramientasDe(o).permitidas,
-        "--disallowedTools", ...HERRAMIENTAS_PROHIBIDAS,
+        "--disallowedTools", ...HERRAMIENTAS_PROHIBIDAS, ...prohibidasDe(o),
         ...(o.carpetasExtra.length ? ["--add-dir", ...o.carpetasExtra] : []),
       ],
     }),

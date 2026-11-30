@@ -5,6 +5,7 @@ import { despachosSinResolver, LEE_CAMINO_DE_ERROR, LEE_ENVOLTURA, METODOS_CON_E
 import { llamadasDePantalla, llamadasPorResolver, type PorResolverParams } from "./codigo.js";
 import type { Contexto } from "./contexto.js";
 import { ConsultaError, normalizar, rutaCoincide } from "./herramientas.js";
+import { CONFIANZA_POR_ORIGEN, confianzaDeOrigenes, fidelidadDeArchivos, QUE_ES_ORIGEN } from "./fidelidad.js";
 
 /**
  * Cobertura del índice de un brain: qué parte de lo que hay en el código quedó conectada. Es el número que tiene que
@@ -191,8 +192,18 @@ export function cobertura(ctx: Contexto, p: CoberturaParams = {}) {
     const n = new Set(xs.map((x) => x.slice(0, x.indexOf("#L")))).size;
     if (xs.length) avisos.push(`${n} ${n === 1 ? "file has" : "files have"} ${xs.length} ${QUE_LECTURA[t]}; see \`lectura.${t}\` and \`flowbrain fidelity --signal lectura\``);
   }
+  // Confianza (dec. 298): de dónde sale cada relación que el grafo afirma. Va aparte de los porcentajes de arriba, que
+  // dicen cuánto se leyó y conectó: un 100 % conectado por extractores no es lo mismo que un 100 % leído por el parser.
+  const porOrigen: Record<string, number> = {};
+  for (const a of fidelidadDeArchivos(ctx).archivos) for (const [o, n] of Object.entries(a.porOrigen)) porOrigen[o] = (porOrigen[o] ?? 0) + n;
+  const confianza = {
+    valor: confianzaDeOrigenes(porOrigen),
+    porOrigen: Object.fromEntries(Object.entries(porOrigen).sort((a, b) => b[1] - a[1] || cmp(a[0], b[0])).map(([o, n]) => [o, { relaciones: n, peso: CONFIANZA_POR_ORIGEN[o] ?? 0.5, que: QUE_ES_ORIGEN[o] ?? o }])),
+    nota: "coverage (the percentages above) says how much was read and linked; confidence says how sure the linked relations are, by origin. Read both",
+  };
   return {
     herramienta: "cobertura",
+    confianza,
     // Del lado que llama (un front, o un servicio que consume a otro).
     pantallas: lado?.pantallas !== undefined ? { total: lado.pantallas, conLlamadas: lado.pantallas - (lado.pantallasSinLlamadas ?? 0), pct: pct(lado.pantallas - (lado.pantallasSinLlamadas ?? 0), lado.pantallas) } : null,
     funcionalidadesSinLlamadas: lado?.funcionalidadesSinLlamadas?.length ?? 0,

@@ -163,11 +163,15 @@ export function evidenciaValida(e: string): boolean {
   return !ruta.startsWith("/") && !ruta.split("/").some((s) => s === ".." || s === "." || s === "");
 }
 
-/** Normaliza una ruta HTTP: `:id`, `[id]`, `[...id]` → `{id}`; sin barra final; barras simples. */
+/**
+ * Normaliza una ruta HTTP: `:id`, `[id]`, `[...id]` → `{id}`; sin barra final; barras simples. Un `:` es parámetro
+ * solo al inicio de un segmento o después de `-` o `.` (`/f/:from-:to`): en medio de un segmento es literal
+ * (`/v1/{name}:cancel` de Google, `/at/10:30`).
+ */
 export function normalizarRuta(ruta: string): string {
   let r = ruta
     .replace(/\[(?:\.\.\.)?([A-Za-z0-9_]+)\]/g, "{$1}")
-    .replace(/:([A-Za-z0-9_]+)/g, "{$1}")
+    .replace(/(^|[\/\-.]):([A-Za-z_][A-Za-z0-9_]*)/g, "$1{$2}")
     .replace(/\/{2,}/g, "/");
   if (!r.startsWith("/")) r = "/" + r;
   if (r.length > 1 && r.endsWith("/")) r = r.slice(0, -1);
@@ -313,6 +317,8 @@ export interface EnvolturaEndpoint {
 export const ContratoSchema = z
   .object({
     svc: z.string(),
+    /** Versión del índice que lo escribió (`VERSION_INDICE`); ausente antes de la 0.12. */
+    version: z.number().int().positive().optional(),
     fuente: z.string().min(1),
     endpoints: z.array(
       z
@@ -378,6 +384,8 @@ export const ArchivosSchema = z
     version: z.number().int().positive().optional(),
     /** Ruta del clon relativa al brain (para avisar si su HEAD avanzó desde que se indexó). */
     raiz: z.string().optional(),
+    /** Archivos con cambios sin commitear al indexar (`git status`): el índice no es el de `commit` tal cual. */
+    sucio: z.number().int().positive().optional(),
     archivos: z.array(
       z
         .object({
@@ -543,10 +551,19 @@ export interface GraphEdge {
   verbo: Verbo;
 }
 
+/**
+ * Versión del formato de `graph.json`. 2 (0.12): lleva `entradas`, la huella de lo que se compiló. Un grafo de formato
+ * mayor lo escribió un FlowBrain más nuevo y no se lee a medias: se pide actualizar (dec. 294).
+ */
+export const FORMATO_GRAFO = 2;
+
 export interface Graph {
   edges: GraphEdge[];
   nodes: GraphNode[];
-  version: 1;
+  /** Formato (`FORMATO_GRAFO`); los grafos anteriores a la 0.12 dicen 1. */
+  version: number;
+  /** Huella de las entradas con que se compiló (`huellaDeEntradas`). Ausente en grafos anteriores a la 0.12. */
+  entradas?: string;
 }
 
 // ---------- Verificación (`flowbrain verify`) ----------

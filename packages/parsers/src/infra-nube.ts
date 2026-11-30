@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { parse, parseAllDocuments } from "yaml";
-import { cmp, METODOS } from "@flowbrain/core";
+import { cmp, limpiarUrl, METODOS } from "@flowbrain/core";
 import { paqueteDe, type EndpointCrudo, type EventoCrudo, type InfraCruda, type RepoFuente } from "./tipos.js";
 import { base, corto, dir, escapar, esMapa, lineaClave, lineaDe, lista, texto, type Mapa } from "./infra-comun.js";
 import { rutaCron } from "./entradas.js";
@@ -363,7 +363,7 @@ function helm(archivo: string, ctx: Ctx) {
   const detalle: string[] = [];
   if (texto(chart["version"])) detalle.push(`versión ${texto(chart["version"])}`);
   if (texto(chart["appVersion"])) detalle.push(`app ${texto(chart["appVersion"])}`);
-  for (const dep of lista(chart["dependencies"])) if (esMapa(dep)) detalle.push(`depende del chart ${String(dep["name"])}${dep["version"] ? ` ${String(dep["version"])}` : ""}${dep["repository"] ? ` (${String(dep["repository"])})` : ""}`);
+  for (const dep of lista(chart["dependencies"])) if (esMapa(dep)) detalle.push(`depende del chart ${String(dep["name"])}${dep["version"] ? ` ${String(dep["version"])}` : ""}${dep["repository"] ? ` (${limpiarUrl(String(dep["repository"]))})` : ""}`);
   const rutas: NonNullable<InfraCruda["rutas"]> = [];
   const vt = ctx.archivos.has(enDir("values.yaml")) ? ctx.leer(enDir("values.yaml")) : null;
   const v = vt ? (parse(vt, YAML) as unknown) : null;

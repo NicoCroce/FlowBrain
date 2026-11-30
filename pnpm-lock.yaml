@@ -24,6 +24,27 @@ importers:
         specifier: ^3.0.0
         version: 3.2.7(@types/node@22.20.5)(tsx@4.23.15)(yaml@2.9.1)
 
+  packages/bench:
+    dependencies:
+      '@flowbrain/core':
+        specifier: workspace:*
+        version: link:../core
+      '@flowbrain/mcp':
+        specifier: workspace:*
+        version: link:../mcp
+      '@flowbrain/parsers':
+        specifier: workspace:*
+        version: link:../parsers
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.32.2
+        version: 1.32.2(zod@3.25.76)
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
+      zod:
+        specifier: 3.25.76
+        version: 3.25.76
+
   packages/cli:
     dependencies:
       '@flowbrain/core':

@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { ALCANCES_ENVOLTURA, cmp, ROLES_ENVOLTURA } from "@flowbrain/core";
+import { ALCANCES_ENVOLTURA, cmp, escribirAtomico, normalizarRuta, ROLES_ENVOLTURA } from "@flowbrain/core";
 import { CATEGORIAS_EFECTO, paqueteDe, type AlcanceEnvoltura, type CategoriaEfecto, type CamposLlamada, type Despacho, type Extraccion, type Forma, type Liga, type RepoFuente, type RolEnvoltura } from "./tipos.js";
 
 /**
@@ -105,6 +105,9 @@ import { CATEGORIAS_EFECTO, paqueteDe, type AlcanceEnvoltura, type CategoriaEfec
  * un parser: lo que sumó otro extractor no se toca.
  */
 export const CARPETA_EXTRACTORES = "extractors";
+/** Una ruta declarada por un extractor, en la forma de las del parser: sin query ni fragmento, `:id` → `{id}`, sin barra final. */
+const rutaNormal = (ruta: string) => normalizarRuta(ruta.replace(/[?#].*$/, ""));
+
 export const RUTA_INFORME_EXTRACTORES = (repo: string) => `_build/extractors/${repo}.json`;
 /** Hash de cada extractor aprobado en esta máquina. En `_build/`, que no se versiona: un clon nuevo no trae aprobaciones. */
 export const RUTA_APROBADOS = "_build/extractores-aprobados.json";
@@ -151,7 +154,7 @@ async function escribirAprobados(raizBrain: string, aprobados: Aprobados): Promi
   const ruta = join(raizBrain, RUTA_APROBADOS);
   await mkdir(dirname(ruta), { recursive: true });
   const orden = Object.fromEntries(Object.keys(aprobados).sort(cmp).map((k) => [k, aprobados[k]!]));
-  await writeFile(ruta, JSON.stringify({ aprobados: orden }, null, 2) + "\n", "utf8");
+  await escribirAtomico(ruta, JSON.stringify({ aprobados: orden }, null, 2) + "\n");
 }
 
 const esPrograma = (n: string) => !!INTERPRETES[n.slice(n.lastIndexOf("."))] && !n.startsWith(".") && !n.startsWith("_");
@@ -207,7 +210,8 @@ type Tipo = (typeof TIPOS)[number];
 
 export interface InformeExtractor {
   extractor: string;
-  ms: number;
+  /** Lo que tardó en esta corrida: solo en memoria (el informe en disco no lo guarda, para no reescribirlo si nada cambió). */
+  ms?: number;
   /** No corrió, tardó demasiado o no imprimió un JSON: no aportó nada. */
   error?: string;
   aceptados: Record<Tipo, number>;
@@ -491,9 +495,7 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
       }
       if (salida && typeof salida === "object") {
         const destino = join(raizBrain, RUTA_SALIDA_PREVIA(repoId, nombre));
-        await mkdir(dirname(destino), { recursive: true })
-          .then(() => writeFile(destino, JSON.stringify({ sha256, salida }), "utf8"))
-          .catch(() => undefined);
+        await escribirAtomico(destino, JSON.stringify({ sha256, salida })).catch(() => undefined);
       }
     }
     inf.ms = Date.now() - t0;
@@ -662,7 +664,7 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
       // Con `handler`, la evidencia del endpoint pasa al método que lo atiende (como hacen los parsers): de ahí arrancan
       // el recorrido y la traza. El paquete sigue siendo el de la declaración de la ruta.
       const donde = sh ? { archivo: h!["archivo"] as string, linea: sh.linea, declarado: { archivo: d["archivo"] as string, linea: d["linea"] as number } } : { archivo: d["archivo"] as string, linea: d["linea"] as number };
-      const e = { paquete: paqueteDe(repo, d["archivo"] as string), metodo: (d["metodo"] as string).toUpperCase(), ruta: d["ruta"] as string, request: esTexto(d["request"]) ? d["request"] : null, response: esTexto(d["response"]) ? d["response"] : null, ...donde, origen: "extractor" as const };
+      const e = { paquete: paqueteDe(repo, d["archivo"] as string), metodo: (d["metodo"] as string).toUpperCase(), ruta: rutaNormal(d["ruta"] as string), request: esTexto(d["request"]) ? d["request"] : null, response: esTexto(d["response"]) ? d["response"] : null, ...donde, origen: "extractor" as const };
       const ya = x.endpoints.find((y) => y.paquete === e.paquete && y.metodo === e.metodo && y.ruta === e.ruta);
       // Si el parser ya lo tenía, el extractor le corrige dónde se atiende.
       // La evidencia pasa a ser la que dice el extractor: el endpoint queda con su origen.
@@ -680,9 +682,9 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
         rechazar("llamadas", d, m);
         continue;
       }
-      const l = { archivo: d["archivo"] as string, linea: d["linea"] as number, metodo: (d["metodo"] as string).toUpperCase(), ruta: d["ruta"] as string };
+      const l = { archivo: d["archivo"] as string, linea: d["linea"] as number, metodo: (d["metodo"] as string).toUpperCase(), ruta: rutaNormal(d["ruta"] as string) };
       const base = esTexto(d["base"]) ? d["base"] : null;
-      const host = esTexto(d["host"]) ? (d["host"] as string).replace(/^[a-z]+:\/\//i, "").replace(/[/:].*$/, "").toLowerCase() : null;
+      const host = esTexto(d["host"]) ? (d["host"] as string).replace(/^[a-z]+:\/\//i, "").replace(/^[^/]*@/, "").replace(/[/:?#].*$/, "").toLowerCase() : null;
       // Reemplaza a las que el parser haya dejado en esa línea, con o sin ruta: el extractor leyó mejor. Lo que el
       // parser supo de sus campos (cuerpo, query, respuesta) se conserva si el extractor no dice otra cosa.
       const clave = `${l.archivo}#${l.linea}`;
@@ -855,7 +857,7 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
         continue;
       }
       const archivo = d["archivo"] as string, linea = d["linea"] as number;
-      const host = esTexto(d["host"]) ? (d["host"] as string).replace(/^[a-z]+:\/\//i, "").replace(/[/:].*$/, "").toLowerCase() : undefined;
+      const host = esTexto(d["host"]) ? (d["host"] as string).replace(/^[a-z]+:\/\//i, "").replace(/^[^/]*@/, "").replace(/[/:?#].*$/, "").toLowerCase() : undefined;
       const env = Array.isArray(d["env"]) ? [...new Set((d["env"] as unknown[]).filter(esTexto))].sort(cmp) : [];
       // Reemplaza lo que el parser haya visto en esa línea: el extractor lo clasificó o lo corrigió.
       x.efectos = (x.efectos ?? []).filter((y) => !(delParser.efectos.has(y) && y.archivo === archivo && y.linea === linea));

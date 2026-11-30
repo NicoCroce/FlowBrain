@@ -69,7 +69,10 @@ export function externosDeExtracciones(contenidos: string[]): ExternoExtraido[] 
  *   (`profiles/<repo>.yaml`, origen `perfil`, capas en `capas`, informe en `_build/profile/<repo>.json`), guardas de
  *   Go por closure, middleware de controlador de Laravel, permisos por defecto de DRF y entradas de consola y
  *   mensajería de PHP.
+ * - 9: fase 4 (dec. 291-300): cada JSON del índice lleva `version`; `graph.json` pasa a formato 2 con la huella de
+ *   sus entradas; las URLs se guardan sin credenciales ni query string; rutas de FastAPI, gin, Django, net/http y tRPC
+ *   compuestas por el parser; y lo que destapó el banco de verdad conocida.
  */
-export const VERSION_INDICE = 8;
+export const VERSION_INDICE = 9;
 /** La versión de un `_build/files/<repo>.json` ya leído. */
 export const versionDeIndice = (j: { version?: unknown } | null | undefined) => (typeof j?.version === "number" ? j.version : 1);

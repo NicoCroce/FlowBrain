@@ -24,6 +24,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
+      # Banco de verdad conocida (dec. 291): precisión y recall por stack y tipo de relación; falla si un número baja.
+      - name: Banco de verdad conocida
+        run: pnpm bench
       - name: Armar el paquete y probarlo instalado
         run: |
           pnpm build

@@ -1,0 +1,121 @@
+stack: FastAPI
+descripcion: >-
+  API de una agenda de turnos en FastAPI + SQLAlchemy (Python 3.11): routers con prefijo propio montados con otro prefijo,
+  servicios inyectados con Depends, repositorios con ORM y SQL a mano (text), una notificación por clase abstracta elegida
+  en un proveedor, una tarea Celery encolada desde un servicio y un guardia solo en parte de las rutas.
+repos:
+  - { id: api, svc: api }
+tablas: [patients, appointments, audit_log, waitlist]
+trampas:
+  - "prefijos compuestos: include_router(x.router, prefix='/api/v1') más APIRouter(prefix='/patients') y ('/appointments'); las rutas '' no dejan barra final"
+  - "guardia en dos formas: dependencies=[Depends(require_user)] en todo el router de appointments y en una sola ruta de patients (GET .../contact); POST /api/v1/patients y /health quedan sin guardia"
+  - "Depends(get_session) y Depends(get_*_service) son inyección, no envoltura ni llamada desde el handler; la llamada del handler va al método del servicio por el tipo declarado del parámetro"
+  - "clase abstracta (abc.ABC) Notifier con EmailNotifier y SmsNotifier: get_notifier() construye EmailNotifier, así que notifier.send va a EmailNotifier.send (en PatientService.register, inyectado por get_patient_service, y en send_reminder por get_notifier().send)"
+  - "herencia: AppointmentRepository.save redefine BaseRepository.save; audit solo existe en la base y AppointmentService.cancel la llama por self.appointments"
+  - "BaseRepository.save guarda una entidad sin tipo: no tiene tabla propia y nadie la llama"
+  - "camino de error: book pone al paciente en waitlist en el except SlotTakenError (la excepción la levanta el propio try)"
+  - "Celery: send_reminder.delay(...) encola, no llama; send_reminder es la entrada COLA /reminders (queue='reminders') y sus tablas no suman al endpoint que encola"
+  - "getattr(self.hooks, self.on_register)(patient): hooks es Any (un módulo externo cargado con importlib) y el nombre sale de una variable de entorno; no es una llamada del repo"
+  - "código muerto: legacy/export.py#export_contacts no lo importa nadie (pero sí llama a find_contact)"
+  - "columnas: query(Modelo) entero no nombra columnas, sí las del filter; Modelo(campo=...) seguido de session.add en el mismo método escribe esos campos; el Appointment(...) armado en el servicio y guardado entero por save no nombra columnas; el update({'status': ...}) de cancel escribe status y su filter por id no es lectura"
+endpoint:
+  - GET /health
+  - POST /api/v1/patients
+  - GET /api/v1/patients/{patient_id}/contact
+  - GET /api/v1/appointments
+  - POST /api/v1/appointments
+  - DELETE /api/v1/appointments/{appointment_id}
+entrada:
+  - COLA /reminders
+handler:
+  - GET /health -> api:app/main.py#health
+  - POST /api/v1/patients -> api:app/routers/patients.py#register_patient
+  - GET /api/v1/patients/{patient_id}/contact -> api:app/routers/patients.py#get_contact
+  - GET /api/v1/appointments -> api:app/routers/appointments.py#list_appointments
+  - POST /api/v1/appointments -> api:app/routers/appointments.py#book_appointment
+  - DELETE /api/v1/appointments/{appointment_id} -> api:app/routers/appointments.py#cancel_appointment
+  - COLA /reminders -> api:app/tasks.py#send_reminder
+llamada:
+  - api:app/routers/patients.py#get_patient_service -> api:app/notifications/provider.py#get_notifier
+  - api:app/routers/patients.py#register_patient -> api:app/services/patient_service.py#PatientService.register
+  - api:app/routers/patients.py#get_contact -> api:app/services/patient_service.py#PatientService.contact
+  - api:app/routers/appointments.py#list_appointments -> api:app/services/appointment_service.py#AppointmentService.history
+  - api:app/routers/appointments.py#book_appointment -> api:app/services/appointment_service.py#AppointmentService.book
+  - api:app/routers/appointments.py#cancel_appointment -> api:app/services/appointment_service.py#AppointmentService.cancel
+  - api:app/services/patient_service.py#PatientService.register -> api:app/repositories/patient_repository.py#PatientRepository.find_by_email
+  - api:app/services/patient_service.py#PatientService.register -> api:app/repositories/patient_repository.py#PatientRepository.create
+  - api:app/services/patient_service.py#PatientService.register -> api:app/notifications/notifier.py#EmailNotifier.send
+  - api:app/services/patient_service.py#PatientService.contact -> api:app/repositories/patient_repository.py#PatientRepository.find_contact
+  - api:app/services/appointment_service.py#AppointmentService.history -> api:app/repositories/appointment_repository.py#AppointmentRepository.list_for_patient
+  - api:app/services/appointment_service.py#AppointmentService.book -> api:app/repositories/appointment_repository.py#AppointmentRepository.is_taken
+  - api:app/services/appointment_service.py#AppointmentService.book -> api:app/repositories/appointment_repository.py#AppointmentRepository.save
+  - api:app/services/appointment_service.py#AppointmentService.book -> api:app/repositories/appointment_repository.py#WaitlistRepository.add
+  - api:app/services/appointment_service.py#AppointmentService.cancel -> api:app/repositories/appointment_repository.py#AppointmentRepository.cancel
+  - api:app/services/appointment_service.py#AppointmentService.cancel -> api:app/repositories/base.py#BaseRepository.audit
+  - api:app/tasks.py#send_reminder -> api:app/repositories/patient_repository.py#PatientRepository.find_contact
+  - api:app/tasks.py#send_reminder -> api:app/notifications/provider.py#get_notifier
+  - api:app/tasks.py#send_reminder -> api:app/notifications/notifier.py#EmailNotifier.send
+  - api:app/legacy/export.py#export_contacts -> api:app/repositories/patient_repository.py#PatientRepository.find_contact
+si_falla:
+  - api:app/services/appointment_service.py#AppointmentService.book -> api:app/repositories/appointment_repository.py#WaitlistRepository.add
+acceso:
+  - api:app/repositories/base.py#BaseRepository.audit escribe audit_log
+  - api:app/repositories/patient_repository.py#PatientRepository.find_by_email lee patients
+  - api:app/repositories/patient_repository.py#PatientRepository.find_contact lee patients
+  - api:app/repositories/patient_repository.py#PatientRepository.create escribe patients
+  - api:app/repositories/appointment_repository.py#AppointmentRepository.list_for_patient lee appointments
+  - api:app/repositories/appointment_repository.py#AppointmentRepository.is_taken lee appointments
+  - api:app/repositories/appointment_repository.py#AppointmentRepository.save escribe appointments
+  - api:app/repositories/appointment_repository.py#AppointmentRepository.cancel escribe appointments
+  - api:app/repositories/appointment_repository.py#WaitlistRepository.add escribe waitlist
+columna:
+  - api:app/repositories/base.py#BaseRepository.audit escribe audit_log.entity_id
+  - api:app/repositories/base.py#BaseRepository.audit escribe audit_log.action
+  - api:app/repositories/patient_repository.py#PatientRepository.find_by_email lee patients.email
+  - api:app/repositories/patient_repository.py#PatientRepository.find_contact lee patients.email
+  - api:app/repositories/patient_repository.py#PatientRepository.find_contact lee patients.phone
+  - api:app/repositories/patient_repository.py#PatientRepository.find_contact lee patients.id
+  - api:app/repositories/patient_repository.py#PatientRepository.create escribe patients.name
+  - api:app/repositories/patient_repository.py#PatientRepository.create escribe patients.email
+  - api:app/repositories/appointment_repository.py#AppointmentRepository.list_for_patient lee appointments.id
+  - api:app/repositories/appointment_repository.py#AppointmentRepository.list_for_patient lee appointments.starts_at
+  - api:app/repositories/appointment_repository.py#AppointmentRepository.list_for_patient lee appointments.patient_id
+  - api:app/repositories/appointment_repository.py#AppointmentRepository.is_taken lee appointments.starts_at
+  - api:app/repositories/appointment_repository.py#AppointmentRepository.is_taken lee appointments.status
+  - api:app/repositories/appointment_repository.py#AppointmentRepository.cancel escribe appointments.status
+  - api:app/repositories/appointment_repository.py#WaitlistRepository.add escribe waitlist.patient_id
+  - api:app/repositories/appointment_repository.py#WaitlistRepository.add escribe waitlist.starts_at
+envoltura:
+  - GET /health -> CORSMiddleware:cors
+  - POST /api/v1/patients -> CORSMiddleware:cors
+  - GET /api/v1/patients/{patient_id}/contact -> CORSMiddleware:cors
+  - GET /api/v1/patients/{patient_id}/contact -> require_user:guarda
+  - GET /api/v1/appointments -> CORSMiddleware:cors
+  - GET /api/v1/appointments -> require_user:guarda
+  - POST /api/v1/appointments -> CORSMiddleware:cors
+  - POST /api/v1/appointments -> require_user:guarda
+  - DELETE /api/v1/appointments/{appointment_id} -> CORSMiddleware:cors
+  - DELETE /api/v1/appointments/{appointment_id} -> require_user:guarda
+endpoint_tabla:
+  - POST /api/v1/patients lee patients
+  - POST /api/v1/patients escribe patients
+  - GET /api/v1/patients/{patient_id}/contact lee patients
+  - GET /api/v1/appointments lee appointments
+  - POST /api/v1/appointments lee appointments
+  - POST /api/v1/appointments escribe appointments
+  - POST /api/v1/appointments escribe waitlist
+  - DELETE /api/v1/appointments/{appointment_id} escribe appointments
+  - DELETE /api/v1/appointments/{appointment_id} escribe audit_log
+no:
+  - "llamada: api:app/services/patient_service.py#PatientService.register -> api:app/notifications/notifier.py#SmsNotifier.send"
+  - "llamada: api:app/services/patient_service.py#PatientService.register -> api:app/notifications/notifier.py#Notifier.send"
+  - "llamada: api:app/services/appointment_service.py#AppointmentService.book -> api:app/repositories/base.py#BaseRepository.save"
+  - "llamada: api:app/services/appointment_service.py#AppointmentService.book -> api:app/tasks.py#send_reminder"
+  - "llamada: api:app/routers/patients.py#register_patient -> api:app/routers/patients.py#get_patient_service"
+  - "acceso: api:app/repositories/appointment_repository.py#AppointmentRepository.cancel lee appointments"
+  - "columna: api:app/repositories/appointment_repository.py#AppointmentRepository.cancel lee appointments.id"
+  - "envoltura: POST /api/v1/patients -> require_user:guarda"
+  - "envoltura: GET /health -> require_user:guarda"
+  - "endpoint_tabla: POST /api/v1/appointments lee patients"
+  - "endpoint: POST /patients"
+  - "endpoint: GET /api/v1/{patient_id}/contact"

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ejecutar } from "../src/main.js";
+import { ejecutar, mensajeDeError } from "../src/main.js";
 import { fijarIdioma } from "../src/idioma.js";
 
 // Que una preferencia guardada por la persona (~/.config/flowbrain) no cambie el idioma de las pruebas.
@@ -57,6 +57,37 @@ describe("brain CLI produce el mismo JSON que el motor", () => {
     const r = await ejecutar(["volar", "--root", raiz]);
     expect(r.codigo).toBe(2);
     expect(r.stderr).toContain("unknown command");
+  });
+
+  it("comando desconocido fuera de un proyecto: «unknown command» y código 2, no «no compiled graph»", async () => {
+    const vacia = await mkdtemp(join(tmpdir(), "brain-cli-vacia-"));
+    try {
+      const r = await ejecutar(["nonexistent"], {}, vacia);
+      expect(r.codigo).toBe(2);
+      expect(r.stderr).toContain("unknown command: nonexistent");
+      expect(r.stderr).not.toMatch(/graph\.json|ENOENT/);
+    } finally {
+      await rm(vacia, { recursive: true, force: true });
+    }
+  });
+
+  it("un error inesperado da el mensaje y código 1; la traza solo con FLOWBRAIN_DEBUG=1", async () => {
+    // Un archivo de preguntas que no existe: un ENOENT de Node, no un error de consulta.
+    const r = await ejecutar(["eval", "no-existe.json", "--root", raiz]);
+    expect(r.codigo).toBe(1);
+    expect(r.stderr).toMatch(/^flowbrain: /);
+    expect(r.stderr).toContain("(FLOWBRAIN_DEBUG=1 for details)");
+    expect(r.stderr).toContain("no-existe.json");
+    expect(r.stderr).not.toMatch(/\n\s+at /);
+    const d = await ejecutar(["eval", "no-existe.json", "--root", raiz], { FLOWBRAIN_DEBUG: "1" });
+    expect(d.codigo).toBe(1);
+    // La traza (`err.stack`): empieza con el tipo de error («Error: ENOENT…»), que sin depurar no aparece.
+    expect(d.stderr).toMatch(/^flowbrain: Error: ENOENT/);
+    expect(r.stderr).not.toContain("Error: ENOENT");
+    expect(d.stderr).not.toContain("FLOWBRAIN_DEBUG=1 for details");
+    const e = new Error("se rompió");
+    expect(mensajeDeError(e, {})).toBe("flowbrain: se rompió\n(FLOWBRAIN_DEBUG=1 for details)\n");
+    expect(mensajeDeError(e, { FLOWBRAIN_DEBUG: "1" })).toMatch(/^flowbrain: Error: se rompió\n\s+at /);
   });
 });
 

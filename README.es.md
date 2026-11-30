@@ -126,12 +126,61 @@ Todo lo que el modelo escribe queda en `.flowbrain/`, legible y versionable junt
 
 Documentación: [docs/GUIA.md](docs/GUIA.md) (qué entendió la IA y cómo verificarlo), [docs/CONTEXTO.md](docs/CONTEXTO.md) (cuánto contexto usa y cómo acompaña el desarrollo), [SCHEMA.md](SCHEMA.md) (contrato del grafo), [docs/PARSERS.md](docs/PARSERS.md) (cómo sumar un parser), [docs/DECISIONS.md](docs/DECISIONS.md) (cada decisión, con fecha y motivo), [docs/PRD.es.md](docs/PRD.es.md).
 
+## Qué tan exacto es, medido
+
+`pnpm bench` indexa un proyecto chico pero realista por stack (`fixtures/banco/`), cada uno con su grafo esperado etiquetado a mano leyendo el código y con trampas a propósito (herencia, inyección por interfaz, despacho por bus, handlers en el lugar, prefijos de montaje, `any`, código muerto y relaciones que no existen), y compara. La CI falla si baja cualquier número. Son los números tal cual, precisión / recall (`·`: el stack no tiene esa relación; `—`: FlowBrain no afirmó ninguna). Lo que está bajo, y por qué, está en [docs/auditoria/pendientes.md](docs/auditoria/pendientes.md).
+
+Sin perfil del proyecto (lo que FlowBrain lee solo):
+
+| Stack | endpoint | entrada | handler | llamada | si_falla | acceso | columna | http | envoltura | endpoint_tabla |
+|---|---|---|---|---|---|---|---|---|---|---|
+| ASP.NET Core | 1.00 / 1.00 | · | 0.70 / 0.70 | 1.00 / 0.65 | 1.00 / 1.00 | — / 0.00 | — / 0.00 | · | 1.00 / 0.60 | — / 0.00 |
+| Express | 1.00 / 1.00 | · | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 | · | 1.00 / 1.00 | 1.00 / 1.00 |
+| FastAPI | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 0.85 | 1.00 / 1.00 | — / 0.00 | — / 0.00 | · | 1.00 / 1.00 | — / 0.00 |
+| Front + back | 1.00 / 1.00 | · | 1.00 / 1.00 | 1.00 / 1.00 | · | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 |
+| Go | 1.00 / 1.00 | · | 0.83 / 0.83 | 1.00 / 0.80 | 1.00 / 0.50 | — / 0.00 | — / 0.00 | · | 0.89 / 1.00 | — / 0.00 |
+| Laravel | 1.00 / 1.00 | 1.00 / 1.00 | 0.90 / 0.90 | 1.00 / 0.90 | 1.00 / 1.00 | 1.00 / 0.38 | — / 0.00 | · | 1.00 / 1.00 | 1.00 / 0.46 |
+| NestJS | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 0.82 | · | 1.00 / 1.00 | 1.00 / 1.00 |
+| Rails | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 0.75 | 1.00 / 1.00 | — / 0.00 | — / 0.00 | · | 1.00 / 0.17 | — / 0.00 |
+| Spring | 1.00 / 1.00 | 1.00 / 0.67 | 1.00 / 0.88 | 1.00 / 0.93 | 1.00 / 1.00 | — / 0.00 | — / 0.00 | · | 1.00 / 1.00 | — / 0.00 |
+| **All** | **1.00 / 1.00** | **1.00 / 0.88** | **0.93 / 0.92** | **1.00 / 0.89** | **1.00 / 0.90** | **1.00 / 0.34** | **1.00 / 0.28** | **1.00 / 1.00** | **0.99 / 0.91** | **1.00 / 0.32** |
+
+
+Con el perfil del proyecto del fixture (`flowbrain-study` escribe uno por repo; fuera de TypeScript y PHP, los accesos a datos salen de ahí):
+
+| Stack | endpoint | entrada | handler | llamada | si_falla | acceso | columna | envoltura | endpoint_tabla |
+|---|---|---|---|---|---|---|---|---|---|
+| ASP.NET Core | 1.00 / 1.00 | · | 0.70 / 0.70 | 1.00 / 0.76 | 1.00 / 1.00 | 1.00 / 0.93 | — / 0.00 | 1.00 / 0.60 | 1.00 / 0.79 |
+| FastAPI | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 0.90 | 1.00 / 1.00 | 0.80 / 0.44 | — / 0.00 | 1.00 / 1.00 | 0.80 / 0.44 |
+| Go | 1.00 / 1.00 | · | 0.83 / 0.83 | 1.00 / 0.95 | 1.00 / 1.00 | 1.00 / 1.00 | — / 0.00 | 0.89 / 1.00 | 1.00 / 0.89 |
+| Laravel | 1.00 / 1.00 | 1.00 / 1.00 | 0.90 / 0.90 | 1.00 / 0.90 | 1.00 / 1.00 | 1.00 / 0.56 | — / 0.00 | 1.00 / 1.00 | 1.00 / 0.54 |
+| Rails | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 0.75 | 1.00 / 1.00 | 1.00 / 0.87 | — / 0.00 | 1.00 / 0.17 | 1.00 / 0.44 |
+| Spring | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 0.97 | 1.00 / 1.00 | 0.92 / 0.85 | — / 0.00 | 1.00 / 1.00 | 1.00 / 0.88 |
+| **All** | **1.00 / 1.00** | **1.00 / 1.00** | **0.90 / 0.90** | **1.00 / 0.90** | **1.00 / 1.00** | **0.97 / 0.78** | **— / 0.00** | **0.97 / 0.81** | **0.98 / 0.66** |
+
+Tipos de relación:
+- `endpoint`: endpoints HTTP (método y ruta completa)
+- `entrada`: puntos de entrada que no son HTTP (cola, evento, comando, cron)
+- `handler`: endpoint → el método que lo atiende
+- `llamada`: llamadas entre métodos del repo
+- `si_falla`: llamadas que solo ocurren en el camino de error
+- `acceso`: método → tabla que lee o escribe
+- `columna`: método → columna que lee o escribe
+- `http`: llamada del front → endpoint del back
+- `envoltura`: endpoint → guarda o middleware que lo envuelve (con su rol)
+- `endpoint_tabla`: endpoint → tabla a la que llega de punta a punta
+
+## Versiones
+
+Mientras FlowBrain sea 0.x, una versión minor (0.8 → 0.9) puede romper el contrato del MCP (nombres de herramientas, parámetros, forma de las respuestas) o el formato del índice. Cuando pasa, el CHANGELOG lo dice bajo **Incompatible**. El servidor MCP dice la versión de su contrato en sus instrucciones (`contract version N`). Los índices hechos por un FlowBrain anterior se detectan y se reindexan solos (`flowbrain sync`, o `serve --sync`).
+
 ## Desarrollo
 
 ```bash
 pnpm install
 pnpm typecheck
 pnpm test
+pnpm bench          # precisión y recall contra fixtures/banco; falla si baja un número
 pnpm build          # packages/flowbrain/dist/flowbrain.mjs
 pnpm flowbrain help # la CLI desde el código, sin armar
 ```

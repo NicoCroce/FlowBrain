@@ -90,8 +90,12 @@ export function esMasNueva(a: string, b: string): boolean {
 }
 
 let ultimaCache: Promise<string | null> | undefined;
-/** La última versión publicada en npm, una vez por sesión del menú; sin red o si tarda, null (el menú no espera). */
-export function ultimaPublicada(): Promise<string | null> {
+/**
+ * La última versión publicada en npm, una vez por sesión del menú; sin red o si tarda, null (el menú no espera). Con
+ * `FLOWBRAIN_NO_UPDATE_CHECK` definida no consulta: null sin salir a la red.
+ */
+export function ultimaPublicada(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+  if (env["FLOWBRAIN_NO_UPDATE_CHECK"] !== undefined) return Promise.resolve(null);
   ultimaCache ??= fetch(`https://registry.npmjs.org/${PAQUETE.replace("/", "%2f")}/latest`, { signal: AbortSignal.timeout(2000) })
     .then((r) => (r.ok ? (r.json() as Promise<{ version?: string }>) : null))
     .then((j) => j?.version ?? null)

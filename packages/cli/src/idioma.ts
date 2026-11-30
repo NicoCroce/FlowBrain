@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { buscarRegistro, leerRegistro } from "@flowbrain/core";
+import { escribirAtomico, buscarRegistro, leerRegistro } from "@flowbrain/core";
 
 /**
  * Idioma de la CLI y el menú (dec. 214): inglés por defecto, castellano como segunda opción.
@@ -50,7 +50,7 @@ export async function guardarIdioma(env: NodeJS.ProcessEnv, i: Idioma): Promise<
   if (!archivo) return null;
   const prefs = await leerPreferencias(env);
   await mkdir(dirname(archivo), { recursive: true });
-  await writeFile(archivo, JSON.stringify({ ...prefs, lang: i }, null, 2) + "\n", "utf8");
+  await escribirAtomico(archivo, JSON.stringify({ ...prefs, lang: i }, null, 2) + "\n");
   return archivo;
 }
 

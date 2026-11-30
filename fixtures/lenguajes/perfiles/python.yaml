@@ -31,6 +31,3 @@ reglas:
     llamada: "session.query|session.add|session.delete"
     escribe: "add|delete"
     tabla: "{a0|snake|plural}"
-  - id: proveedor-no-es-middleware
-    tipo: envoltura
-    quitar: get_service

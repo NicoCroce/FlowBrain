@@ -1,6 +1,6 @@
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { contextoParaPrompt, type Contexto } from "@flowbrain/core";
+import { escribirAtomico, contextoParaPrompt, type Contexto } from "@flowbrain/core";
 
 export const BUDGET_HOOK = 1500;
 
@@ -104,7 +104,7 @@ export async function anotar(raizBrain: string, notas: Nota[], fuente: string): 
     const nuevas = [...new Set(lineas)].filter((l) => !existentes.has(l));
     if (nuevas.length === 0) continue;
     await mkdir(dirname(destino), { recursive: true });
-    await writeFile(destino, (previo.endsWith("\n") ? previo : `${previo}\n`) + nuevas.join("\n") + "\n", "utf8");
+    await escribirAtomico(destino, (previo.endsWith("\n") ? previo : `${previo}\n`) + nuevas.join("\n") + "\n");
     escritos.push(ruta);
   }
   return escritos;

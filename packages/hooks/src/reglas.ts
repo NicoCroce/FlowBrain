@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { cmp, repoPorDirectorio, type Contexto, type GraphNode } from "@flowbrain/core";
+import { escribirAtomico, cmp, repoPorDirectorio, type Contexto, type GraphNode } from "@flowbrain/core";
 
 /**
  * Generadores de reglas (`flowbrain gen claude|agents|cursor|windsurf`): el bloque que le dice al agente que existe el
@@ -137,6 +137,6 @@ export async function escribirReglas(dirRepo: string, r: Reglas): Promise<boolea
   const nuevo = r.modo === "bloque" ? fusionarBloque(previo, r.contenido) : r.contenido;
   if (nuevo === previo) return false;
   await mkdir(dirname(destino), { recursive: true });
-  await writeFile(destino, nuevo, "utf8");
+  await escribirAtomico(destino, nuevo);
   return true;
 }

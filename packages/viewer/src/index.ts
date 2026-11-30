@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { avisar, cargarNoProducto, compileDir, contextoDeFuentes, type Progreso, deriva, fidelidadDeArchivos, simbolosDelVisor, type CodigoVisor, type Contrato, type Cruce, type ResumenConexion, type TrazasCruzadas, type Salidas } from "@flowbrain/core";
+import { avisar, cargarNoProducto, compileDir, taparSecretos, contextoDeFuentes, type Progreso, deriva, fidelidadDeArchivos, simbolosDelVisor, type CodigoVisor, type Contrato, type Cruce, type ResumenConexion, type TrazasCruzadas, type Salidas } from "@flowbrain/core";
 import { renderViewerCerebros, type CerebroVisor, type PorPaquetes } from "./cerebros.js";
 import { renderViewer, type DerivaVisor, type FidelidadVisor } from "./viewer.js";
 
@@ -15,9 +15,12 @@ export * from "./idioma.js";
  */
 export const RUTA_VIEWER = "_build/viewer.html";
 
-/** Salida extra de `compile`: el visor autocontenido. */
+/**
+ * Salida extra de `compile`: el visor autocontenido. Un secreto evidente que haya llegado al grafo (de una página
+ * escrita a mano; el índice ya se escribe tapado y avisa) se tapa también acá: la página nunca lo lleva en claro.
+ */
 export async function visor(s: Salidas, fidelidad?: FidelidadVisor, derivaDelBrain?: DerivaVisor, codigo?: CodigoVisor | null): Promise<Record<string, string>> {
-  return { [RUTA_VIEWER]: renderViewer(s.graph, s.funcionalidades, fidelidad, derivaDelBrain, codigo) };
+  return { [RUTA_VIEWER]: taparSecretos(renderViewer(s.graph, s.funcionalidades, fidelidad, derivaDelBrain, codigo)) };
 }
 
 const jsonDe = async (dir: string) => Promise.all((await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort().map((n) => readFile(join(dir, n), "utf8")));

@@ -20,5 +20,6 @@
       "estado": "'aprobado' | 'rechazado' | 'pendiente'",
       "pedidoId": "string"
     }
-  }
+  },
+  "version": 9
 }

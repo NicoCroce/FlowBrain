@@ -76,6 +76,10 @@ export const FILTROS: Record<string, (v: string, arg: string, vars: (n: string) 
   primero_de_lista: (v) => /["']([^"']*)["']/.exec(v)?.[1] ?? v.replace(/^[[({]\s*|\s*[\])}]$/g, ""),
   /** Saca comillas y dos puntos de un símbolo de Ruby (`:emails` → `emails`). */
   simbolo: (v) => v.replace(/^:/, "").replace(/^["']|["']$/g, ""),
+  /** El método de un patrón de `net/http` de Go 1.22 (`"GET /users/{id}"` → `GET`); sin método, `null` (dec. 296). */
+  metodo_de_patron: (v) => /^["'`]?([A-Z]+)\s+\//.exec(v)?.[1] ?? null,
+  /** La ruta de un patrón de `net/http` (`"GET /users/{id}"` → `/users/{id}`, `"/x"` → `/x`). */
+  ruta_de_patron: (v) => v.replace(/^["'`]|["'`]$/g, "").replace(/^[A-Z]+\s+/, ""),
   si_vacio: (v, a, vars) => (v ? v : a.startsWith("$") ? vars(a.slice(1)) : a),
   /** `reemplazar:A:B`: cambia `A` por `B` (`B` puede ser `$variable`). */
   reemplazar: (v, a, vars) => {

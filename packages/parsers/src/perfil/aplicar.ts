@@ -178,13 +178,29 @@ function variables(ctx: Ctx, c: Coincidencia, clasesDeArgs = false): (n: string)
       }
     }
     // `origen.<arg>`: un argumento de la llamada que creó el receptor (`router = APIRouter(prefix="/x")`).
+    // En cadena (dec. 295): `users := v1.Group("/users")`, `v1 := api.Group("/v1")`, `api := r.Group("/api")` dan
+    // `/api/v1/users`. Más allá del primero, solo suma lo que parece una ruta (empieza con `/`).
     const o = /^origen\.(.+)$/.exec(n);
     if (o) {
-      const raiz = receptor?.replace(/^(this|self)\./, "").split(".")[0];
+      let raiz = receptor?.replace(/^(this|self)\./, "").split(".")[0];
       if (!raiz) return null;
-      const lin = c.llamada?.linea ?? c.linea;
-      const crea = c.base.llamadas.filter((l) => l.asignadoA === raiz && (l.linea < lin || l.desde === null)).pop();
-      return crea ? textoDe(argDe(crea.args, o[1]!)) : null;
+      let lin = c.llamada?.linea ?? c.linea;
+      const partes: string[] = [];
+      const vistos = new Set<string>();
+      let primero: string | null = null;
+      for (let paso = 0; raiz && !vistos.has(raiz); paso++) {
+        vistos.add(raiz);
+        const crea = c.base.llamadas.filter((l) => l.asignadoA === raiz && (l.linea < lin || l.desde === null)).pop();
+        if (!crea) break;
+        const v = textoDe(argDe(crea.args, o[1]!));
+        const limpio = v?.replace(/^["'`]|["'`]$/g, "") ?? null;
+        if (paso === 0) primero = v;
+        else if (!limpio?.startsWith("/")) break;
+        if (limpio) partes.unshift(limpio);
+        raiz = crea.receptor?.replace(/^(this|self)\./, "").split(".")[0];
+        lin = crea.linea;
+      }
+      return partes.length > 1 ? partes.join("/").replace(/\/+/g, "/") : primero;
     }
     // `clase@Anotacion.<arg>`: un argumento de una anotación de la clase.
     const k = /^clase@([^.]+)\.(.+)$/.exec(n);
@@ -332,7 +348,13 @@ function aplicarEndpoint(ctx: Ctx, r: ReglaDe<"endpoint"> | ReglaDe<"entrada">, 
     let handler: { archivo: string; linea: number } | null = null;
     if (c.anot && c.simbolo && c.simbolo.tipo !== "clase" && c.simbolo.tipo !== "interfaz") handler = { archivo: c.base.ruta, linea: c.simbolo.linea };
     else if (r.handler) {
-      const t = primera(r.handler, vars);
+      const t0 = primera(r.handler, vars);
+      // `userHandler.Get` con `userHandler := &web.UserHandler{…}` en la misma función: el tipo de la variable dice la
+      // clase (dec. 295; sin esto `Get` coincidía con varios símbolos y el handler quedaba en la función que registra).
+      const m = t0 ? /^([A-Za-z_]\w*)\.(\w+)$/.exec(t0.replace(/^["']|["']$/g, "")) : null;
+      const local = m ? c.base.locales.find((x) => x.nombre === m[1] && x.desde === (c.llamada?.desde ?? null)) : undefined;
+      const tipoLocal = local?.tipo.replace(/^[*&\[\]]+/, "").split(".").pop();
+      const t = tipoLocal && m && ctx.porCorto.has(m[2]!) && simboloUnico(ctx, `${tipoLocal}.${m[2]}`, c.base.ruta) ? `${tipoLocal}.${m[2]}` : t0;
       const h = t ? handlerDe(ctx, t, c.base.ruta) : "the handler template gave no value";
       if (typeof h === "string") inf.problemas.push(`${donde}: ${h}`);
       else {
@@ -575,8 +597,19 @@ function aplicarAcceso(ctx: Ctx, r: ReglaDe<"acceso">, inf: InformeRegla, f: Fue
 
 /** Envolturas: después de que el índice leyó las del texto. */
 function aplicarEnvoltura(ctx: Ctx, r: ReglaDe<"envoltura">, inf: InformeRegla): void {
+  /** El método que atiende el endpoint, para el selector `en` (dec. 295: `quitar` lo ignoraba y sacaba la pieza de todos). */
+  const simboloDe = (e: (typeof ctx.x.endpoints)[number]) => {
+    const b = ctx.bases.get(e.archivo);
+    const s = b?.simbolos.filter((x) => (x.tipo === "metodo" || x.tipo === "funcion") && x.linea <= e.linea && x.fin >= e.linea).sort((p, q) => p.fin - p.linea - (q.fin - q.linea))[0] ?? null;
+    return { b, s };
+  };
   for (const e of ctx.x.endpoints) {
-    if (r.quitar && e.envuelve?.length) {
+    const aplica = () => {
+      if (!r.en) return true;
+      const { b, s } = simboloDe(e);
+      return !!b && !!s && cumple(r.en, b, s);
+    };
+    if (r.quitar && e.envuelve?.length && aplica()) {
       const antes = e.envuelve.length;
       e.envuelve = e.envuelve.filter((w) => !coincideAlguno(r.quitar, w.nombre));
       if (e.envuelve.length < antes) {
