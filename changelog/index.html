@@ -20,7 +20,8 @@
   <aside class="indice">
     <p class="lbl">Versions</p>
     <ol>
-<li><a href="#v0-11-0"><span class="nv">0.11.0</span><span class="chip on">latest</span><span class="nd">2026-11-30</span></a></li>
+<li><a href="#v0-12-0"><span class="nv">0.12.0</span><span class="chip on">latest</span><span class="nd">2026-11-30</span></a></li>
+<li><a href="#v0-11-0"><span class="nv">0.11.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-10-0"><span class="nv">0.10.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-9-0"><span class="nv">0.9.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-8-0"><span class="nv">0.8.0</span><span class="nd">2026-11-30</span></a></li>
@@ -41,9 +42,51 @@
     <p class="intro">Every published version, newest first: what each feature does, what it is for and how to use it.</p>
     <p class="note">Screenshots come from a small sample project (an online shop split into three services: <code>tienda</code>, <code>catalogo</code> and <code>envios</code>), taken with the code of each version. Your project will show its own names.</p>
 
+<section class="version" id="v0-12-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.12.0</h2><span class="chip on">latest</span><time datetime="2026-11-30">2026-11-30</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.12.0">GitHub release</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.12.0">npm 0.12.0</a></div>
+  </header>
+  <p class="summary">How accurate FlowBrain is, measured per stack with a known-truth bench that CI guards. Fidelity separates coverage (how much was read and linked) from confidence (how sure what was linked is), <code>status</code> tells the truth about the index, and secrets never reach it.</p>
+  <p class="note"><b>Incompatible with 0.11 indexes.</b> Projects already indexed are reindexed by themselves (<code>flowbrain status</code> marks them and <code>sync</code> reindexes them). <code>features.json</code> changes format (any FlowBrain from this version reads it; an old one is still read).</p>
+  
+<article class="feat" id="v0-12-0-bench">
+  <h3>How accurate it is, measured</h3>
+  <div class="txt"><p><strong>What it does.</strong> <code>pnpm bench</code> indexes one small project per stack (Express, NestJS, front + back, Laravel, Rails, FastAPI, Go, Spring and ASP.NET), each with its expected graph labelled by hand and traps on purpose, and gives precision and recall per relation type. CI fails if a number drops.</p>
+<p><strong>What it is for.</strong> To know how far to trust the graph in your stack, with numbers instead of promises. The table is in the <a href="https://github.com/NicoCroce/FlowBrain#how-accurate-it-is-measured">README</a>, as it is, and what is low has its cause written down.</p>
+<p>The bench also found routes that were missing (the prefix of FastAPI’s <code>include_router</code> and Flask’s <code>register_blueprint</code>, nested gin groups, plain Go <code>net/http</code>, Django <code>urls.py</code> with <code>include</code>, nested tRPC routers) and relations that were invented: a <code>middleware.ts</code> that isn’t Next’s no longer wraps everything, <code>this.service.get(...)</code> inside a handler is no longer a route, a FastAPI <code>Depends(...)</code> that only provides isn’t a wrapper, a write’s columns are the ones it assigns (not the <code>WHERE</code>’s), and two Laravel controllers with the same name are told apart by their namespace.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-12-0-coverage-confidence">
+  <h3>Coverage and confidence, apart</h3>
+  <div class="txt"><p><strong>What it does.</strong> Next to the score (how much was read and linked), <code>fidelidad</code>, <code>coverage</code>, the MCP and the viewer show the confidence: how sure what was linked is, by where each relation comes from (parser, profile, extractor, text patterns, inferred).</p>
+<p><strong>What it is for.</strong> A file at 100 linked by text patterns is not as sure as one at 100 read by the parser: now you see both numbers.</p>
+<p><strong>How to use it.</strong> Open Fidelity; the second number is the confidence.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/120-fidelity-coverage-confidence.webp" title="Open the full-size image"><img src="img/120-fidelity-coverage-confidence.webp" width="2352" height="393" alt="Top of the Fidelity screen: 77.3 average score (coverage) of what was measured, 83 confidence of what is linked by origin, 24 files measured, 16 at 100, 8 with something to complete, 14 of uncertain fidelity" loading="lazy" decoding="async"></a><figcaption>Fidelity in the sample project: 77.3 of coverage and, next to it, 83 of confidence.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-12-0-status-truth">
+  <h3>status tells the truth, and the index doesn’t break</h3>
+  <div class="txt"><ul>
+<li><b>Status.</b> If the last <code>compile</code> failed or wasn’t run, <code>status</code> says so and <code>sync</code> recompiles; <code>sync</code> exits with an error if compiling fails.</li>
+<li><b>Safe writes.</b> Every JSON is written atomically, <code>sync</code> takes a lock on the brain and each JSON carries its format version: an index from a newer FlowBrain isn’t overwritten without <code>--force</code>, and a broken or newer <code>graph.json</code> gives a clear error.</li>
+<li><b>What the framework invokes no longer looks safe.</b> <code>quien_llama</code> warns when nobody in the code calls a method and it serves no entry (a listener, a subscriber, a handler, a command), and <code>riesgo</code> is never «low» because of that.</li>
+<li><b>A table’s funnels.</b> The trace of a table names the methods (a permission check, a generic <code>save</code>) through which many endpoints reach it, with how many. The chain stays whole.</li>
+<li><b>Large projects.</b> <code>features.json</code> stores once what many endpoints share (a 152 MB case goes down to 1.6 MB); chains of thousands of methods no longer overflow the stack; with several brains, each query stops redoing the crossings.</li>
+<li><b>Secrets.</b> URLs are saved without user, password or query string, and before writing the index or <code>flowbrain.html</code> obvious secrets (AWS keys, GitHub, Slack and Stripe tokens, JWTs, private keys, connection strings) are covered, with a notice that says where and what kind, without showing them.</li>
+<li><b><code>flowbrain uninstall</code></b> removes what <code>install</code> put in <code>~/.claude</code>, and <code>install --no-hooks</code> doesn’t put it. The «test» request to the agent can only write test files, each run has a deadline and a batch can have a spending cap (<code>FLOWBRAIN_AGENTE_TIMEOUT_MS</code>, <code>FLOWBRAIN_AGENTE_TOPE_USD</code>).</li>
+</ul></div>
+  
+  
+</article>
+</section>
+
 <section class="version" id="v0-11-0">
   <header class="vhead">
-    <div class="vtitle"><h2>0.11.0</h2><span class="chip on">latest</span><time datetime="2026-11-30">2026-11-30</time></div>
+    <div class="vtitle"><h2>0.11.0</h2><time datetime="2026-11-30">2026-11-30</time></div>
     <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.11.0">GitHub release</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.11.0">npm 0.11.0</a></div>
   </header>
   <p class="summary">Python, Go, Java, Kotlin, C# and Ruby are read without writing an extractor, the common frameworks of each are recognized by themselves, and what is particular to each repo is declared in a <b>project profile</b>: rules, not programs, checked on every indexing.</p>

@@ -164,7 +164,73 @@ const fig = (src, en, es, wide) => ({ src, alt: { en: en[0], es: es[0] }, cap: {
 
 export const VERSIONS = [
   {
-    v: '0.11.0', date: '2026-11-30', latest: true, tag: true,
+    v: '0.12.0', date: '2026-11-30', latest: true, tag: true,
+    summary: {
+      en: 'How accurate FlowBrain is, measured per stack with a known-truth bench that CI guards. Fidelity separates coverage (how much was read and linked) from confidence (how sure what was linked is), <code>status</code> tells the truth about the index, and secrets never reach it.',
+      es: 'Cuánto acierta FlowBrain, medido por stack con un banco de verdad conocida que cuida la CI. Fidelidad separa la cobertura (cuánto se leyó y unió) de la confianza (qué tan seguro es lo unido), <code>status</code> dice la verdad sobre el índice y los secretos nunca llegan a él.',
+    },
+    note: {
+      en: '<b>Incompatible with 0.11 indexes.</b> Projects already indexed are reindexed by themselves (<code>flowbrain status</code> marks them and <code>sync</code> reindexes them). <code>features.json</code> changes format (any FlowBrain from this version reads it; an old one is still read).',
+      es: '<b>Incompatible con los índices de la 0.11.</b> Los proyectos ya indexados se reindexan solos (<code>flowbrain status</code> los marca y <code>sync</code> los reindexa). <code>features.json</code> cambia de formato (lo lee cualquier FlowBrain desde esta versión; uno viejo se sigue leyendo).',
+    },
+    features: [
+      {
+        id: 'bench',
+        title: { en: 'How accurate it is, measured', es: 'Cuánto acierta, medido' },
+        body: {
+          en: `<p><strong>What it does.</strong> <code>pnpm bench</code> indexes one small project per stack (Express, NestJS, front + back, Laravel, Rails, FastAPI, Go, Spring and ASP.NET), each with its expected graph labelled by hand and traps on purpose, and gives precision and recall per relation type. CI fails if a number drops.</p>
+<p><strong>What it is for.</strong> To know how far to trust the graph in your stack, with numbers instead of promises. The table is in the <a href="https://github.com/NicoCroce/FlowBrain#how-accurate-it-is-measured">README</a>, as it is, and what is low has its cause written down.</p>
+<p>The bench also found routes that were missing (the prefix of FastAPI’s <code>include_router</code> and Flask’s <code>register_blueprint</code>, nested gin groups, plain Go <code>net/http</code>, Django <code>urls.py</code> with <code>include</code>, nested tRPC routers) and relations that were invented: a <code>middleware.ts</code> that isn’t Next’s no longer wraps everything, <code>this.service.get(...)</code> inside a handler is no longer a route, a FastAPI <code>Depends(...)</code> that only provides isn’t a wrapper, a write’s columns are the ones it assigns (not the <code>WHERE</code>’s), and two Laravel controllers with the same name are told apart by their namespace.</p>`,
+          es: `<p><strong>Qué hace.</strong> <code>pnpm bench</code> indexa un proyecto chico por stack (Express, NestJS, front + back, Laravel, Rails, FastAPI, Go, Spring y ASP.NET), cada uno con su grafo esperado etiquetado a mano y trampas a propósito, y da precisión y recall por tipo de relación. La CI falla si baja un número.</p>
+<p><strong>Para qué sirve.</strong> Para saber cuánto confiar en el grafo en tu stack, con números en vez de promesas. La tabla está en el <a href="https://github.com/NicoCroce/FlowBrain/blob/main/README.es.md#qué-tan-exacto-es-medido">README</a>, tal cual, y lo que está bajo tiene su causa escrita.</p>
+<p>El banco además encontró rutas que faltaban (el prefijo de <code>include_router</code> de FastAPI y <code>register_blueprint</code> de Flask, grupos anidados de gin, <code>net/http</code> puro de Go, los <code>urls.py</code> de Django con <code>include</code>, los routers anidados de tRPC) y relaciones inventadas: un <code>middleware.ts</code> que no es de Next ya no envuelve todo, <code>this.service.get(...)</code> dentro de un handler ya no es una ruta, un <code>Depends(...)</code> de FastAPI que solo provee no es una envoltura, las columnas de una escritura son las que asigna (no las del <code>WHERE</code>) y dos controladores de Laravel con el mismo nombre se distinguen por su namespace.</p>`,
+        },
+        figs: [],
+      },
+      {
+        id: 'coverage-confidence',
+        title: { en: 'Coverage and confidence, apart', es: 'Cobertura y confianza, por separado' },
+        body: {
+          en: `<p><strong>What it does.</strong> Next to the score (how much was read and linked), <code>fidelidad</code>, <code>coverage</code>, the MCP and the viewer show the confidence: how sure what was linked is, by where each relation comes from (parser, profile, extractor, text patterns, inferred).</p>
+<p><strong>What it is for.</strong> A file at 100 linked by text patterns is not as sure as one at 100 read by the parser: now you see both numbers.</p>
+<p><strong>How to use it.</strong> Open Fidelity; the second number is the confidence.</p>`,
+          es: `<p><strong>Qué hace.</strong> Al lado del puntaje (cuánto se leyó y unió), <code>fidelidad</code>, <code>coverage</code>, el MCP y el visor muestran la confianza: qué tan seguro es lo unido según de dónde sale cada relación (parser, perfil, extractor, patrones de texto, inferido).</p>
+<p><strong>Para qué sirve.</strong> Un archivo en 100 unido por patrones de texto no es tan seguro como uno en 100 leído por el parser: ahora ves los dos números.</p>
+<p><strong>Cómo se usa.</strong> Abrí Fidelidad; el segundo número es la confianza.</p>`,
+        },
+        figs: [
+          fig('120-fidelity-coverage-confidence.webp', ['Top of the Fidelity screen: 77.3 average score (coverage) of what was measured, 83 confidence of what is linked by origin, 24 files measured, 16 at 100, 8 with something to complete, 14 of uncertain fidelity', 'Fidelity in the sample project: 77.3 of coverage and, next to it, 83 of confidence.'], ['Parte de arriba de la pantalla Fidelidad: 77,3 de puntaje promedio (cobertura) de lo medido, 83 de confianza de lo unido por origen, 24 archivos medidos, 16 en 100, 8 con algo para completar, 14 de fidelidad incierta', 'Fidelidad en el proyecto de ejemplo: 77,3 de cobertura y, al lado, 83 de confianza.'], true),
+        ],
+      },
+      {
+        id: 'status-truth',
+        title: { en: 'status tells the truth, and the index doesn’t break', es: 'status dice la verdad, y el índice no se rompe' },
+        body: {
+          en: `<ul>
+<li><b>Status.</b> If the last <code>compile</code> failed or wasn’t run, <code>status</code> says so and <code>sync</code> recompiles; <code>sync</code> exits with an error if compiling fails.</li>
+<li><b>Safe writes.</b> Every JSON is written atomically, <code>sync</code> takes a lock on the brain and each JSON carries its format version: an index from a newer FlowBrain isn’t overwritten without <code>--force</code>, and a broken or newer <code>graph.json</code> gives a clear error.</li>
+<li><b>What the framework invokes no longer looks safe.</b> <code>quien_llama</code> warns when nobody in the code calls a method and it serves no entry (a listener, a subscriber, a handler, a command), and <code>riesgo</code> is never «low» because of that.</li>
+<li><b>A table’s funnels.</b> The trace of a table names the methods (a permission check, a generic <code>save</code>) through which many endpoints reach it, with how many. The chain stays whole.</li>
+<li><b>Large projects.</b> <code>features.json</code> stores once what many endpoints share (a 152 MB case goes down to 1.6 MB); chains of thousands of methods no longer overflow the stack; with several brains, each query stops redoing the crossings.</li>
+<li><b>Secrets.</b> URLs are saved without user, password or query string, and before writing the index or <code>flowbrain.html</code> obvious secrets (AWS keys, GitHub, Slack and Stripe tokens, JWTs, private keys, connection strings) are covered, with a notice that says where and what kind, without showing them.</li>
+<li><b><code>flowbrain uninstall</code></b> removes what <code>install</code> put in <code>~/.claude</code>, and <code>install --no-hooks</code> doesn’t put it. The «test» request to the agent can only write test files, each run has a deadline and a batch can have a spending cap (<code>FLOWBRAIN_AGENTE_TIMEOUT_MS</code>, <code>FLOWBRAIN_AGENTE_TOPE_USD</code>).</li>
+</ul>`,
+          es: `<ul>
+<li><b>Estado.</b> Si el último <code>compile</code> falló o no se corrió, <code>status</code> lo dice y <code>sync</code> recompila; <code>sync</code> sale con error si el compile falla.</li>
+<li><b>Escrituras seguras.</b> Todos los JSON se escriben de forma atómica, <code>sync</code> toma un candado del cerebro y cada JSON lleva su versión de formato: un índice de un FlowBrain más nuevo no se pisa sin <code>--force</code>, y un <code>graph.json</code> roto o más nuevo da un error claro.</li>
+<li><b>Lo que invoca el framework ya no parece seguro.</b> <code>quien_llama</code> avisa cuando nadie del código llama a un método y no atiende ninguna entrada (un listener, un subscriber, un handler, un comando), y <code>riesgo</code> nunca queda en «bajo» por eso.</li>
+<li><b>Los embudos de una tabla.</b> La trazabilidad de una tabla nombra los métodos (un chequeo de permisos, un <code>save</code> genérico) por los que muchos endpoints llegan a ella, con cuántos. La cadena sigue entera.</li>
+<li><b>Proyectos grandes.</b> <code>features.json</code> guarda una vez lo que comparten muchos endpoints (un caso de 152 MB pasa a 1,6 MB); las cadenas de miles de métodos ya no desbordan la pila; con varios cerebros, cada consulta deja de rehacer los cruces.</li>
+<li><b>Secretos.</b> Las URLs se guardan sin usuario, clave ni query string, y antes de escribir el índice o <code>flowbrain.html</code> se tapan los secretos evidentes (claves de AWS, tokens de GitHub, Slack y Stripe, JWT, claves privadas, cadenas de conexión), con un aviso que dice dónde y de qué tipo, sin mostrarlos.</li>
+<li><b><code>flowbrain uninstall</code></b> quita lo que <code>install</code> puso en <code>~/.claude</code>, e <code>install --no-hooks</code> no lo pone. El pedido «test» al agente solo puede escribir archivos de test, cada corrida tiene un plazo y un lote puede llevar tope de gasto (<code>FLOWBRAIN_AGENTE_TIMEOUT_MS</code>, <code>FLOWBRAIN_AGENTE_TOPE_USD</code>).</li>
+</ul>`,
+        },
+        figs: [],
+      },
+    ],
+  },
+  {
+    v: '0.11.0', date: '2026-11-30', tag: true,
     summary: {
       en: 'Python, Go, Java, Kotlin, C# and Ruby are read without writing an extractor, the common frameworks of each are recognized by themselves, and what is particular to each repo is declared in a <b>project profile</b>: rules, not programs, checked on every indexing.',
       es: 'Python, Go, Java, Kotlin, C# y Ruby se leen sin escribir un extractor, los frameworks comunes de cada uno se reconocen solos, y lo propio de cada repo se declara en un <b>perfil del proyecto</b>: reglas, no programas, que se comprueban en cada indexado.',
