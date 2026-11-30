@@ -20,7 +20,8 @@
   <aside class="indice">
     <p class="lbl">Versions</p>
     <ol>
-<li><a href="#v0-12-0"><span class="nv">0.12.0</span><span class="chip on">latest</span><span class="nd">2026-11-30</span></a></li>
+<li><a href="#v0-13-0"><span class="nv">0.13.0</span><span class="chip on">latest</span><span class="nd">2026-11-30</span></a></li>
+<li><a href="#v0-12-0"><span class="nv">0.12.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-11-0"><span class="nv">0.11.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-10-0"><span class="nv">0.10.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-9-0"><span class="nv">0.9.0</span><span class="nd">2026-11-30</span></a></li>
@@ -42,9 +43,66 @@
     <p class="intro">Every published version, newest first: what each feature does, what it is for and how to use it.</p>
     <p class="note">Screenshots come from a small sample project (an online shop split into three services: <code>tienda</code>, <code>catalogo</code> and <code>envios</code>), taken with the code of each version. Your project will show its own names.</p>
 
+<section class="version" id="v0-13-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.13.0</h2><span class="chip on">latest</span><time datetime="2026-11-30">2026-11-30</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.13.0">GitHub release</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.13.0">npm 0.13.0</a></div>
+  </header>
+  <p class="summary">The viewer, audited view by view: what the index knew and didn’t show is now in view, no list is trimmed in silence, numbers and names are the same everywhere, and it works with the keyboard and in both languages.</p>
+  <p class="note"><b>Incompatible with 0.12 indexes.</b> Projects already indexed are reindexed by themselves (<code>flowbrain status</code> marks them and <code>sync</code> reindexes them).</p>
+  
+<article class="feat" id="v0-13-0-audit">
+  <h3>The viewer, audited</h3>
+  <div class="txt"><p><strong>What it does.</strong> Every view and every card was gone through in three projects, in both languages and on the phone. The report is in <code>docs/auditoria/F-interfaz.md</code>, with what was fixed and 15 design decisions (colors, light theme, phone, HTML weight, where to show the project profile…) left to choose.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-13-0-now-visible">
+  <h3>What the index knew is now in view</h3>
+  <div class="txt"><p><strong>What it does.</strong> The card of each piece shows the confidence next to the coverage. The calls the parser couldn’t resolve are gaps of the trace, as in the MCP: «Gaps in the chain» names each one with its reason and line. The origin «profile» shows with its name (it came out as «inferred»), «only if it fails» and the wrapping also show in Features and the technical sheet, and imports that don’t resolve are a «Read» link in Fidelity, which used to leave files at 0 without saying where they broke.</p>
+<p><strong>What it is for.</strong> A piece at 100 that was joined by text patterns, or a chain that stops at a call nobody could resolve, now says so where you are looking.</p>
+<p><strong>How to use it.</strong> Click a piece in a trace: <em>Confidence</em> has both numbers. The trace’s panel lists the gaps above «The chain, by type of piece».</p></div>
+  
+  <div class="shots"><figure class="shot narrow"><a href="img/130-card-confidence.webp" title="Open the full-size image"><img src="img/130-card-confidence.webp" width="435" height="518" alt="Card of ReembolsarPago.execute in a trace: Where it lives, and Confidence with Fidelity 100/100, confidence 90, nothing missing, and the source Verified: read from the code by the parser" loading="lazy" decoding="async"></a><figcaption>The card of a method: coverage 100/100 and, next to it, confidence 90.</figcaption></figure>
+<figure class="shot narrow"><a href="img/130-trace-chain-gaps.webp" title="Open the full-size image"><img src="img/130-trace-chain-gaps.webp" width="435" height="840" alt="Trace panel of Refunds and cancellations: Gaps in the chain 1, CasoDeUso.execute, unresolved dynamic dispatch: operacion.execute can go to 2 implementations (CancelarPago.execute, ReembolsarPago.execute), with its file; below, The chain, by type of piece, with 1 feature, 6 files and 3 endpoints" loading="lazy" decoding="async"></a><figcaption>The trace of Refunds and cancellations says where it can’t go on: <code>operacion.execute</code> can go to two use cases, and which one depends on the caller.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-13-0-no-silent-trim">
+  <h3>No list trimmed in silence</h3>
+  <div class="txt"><p><strong>What it does.</strong> The trace card shows everything (navigations, use cases, screens, the whole walk, who uses it). The 3D map search says how many matches there are and which brain each one is from, and lets you see them all; the gaps of the chain and the tables a piece reaches have «Show all N»; a search with no results says why.</p>
+<p><strong>What it is for.</strong> An empty list or a short one no longer looks like «there is nothing»: you know whether there is more and where to look.</p></div>
+  
+  <div class="shots"><figure class="shot narrow"><a href="img/130-3d-search-count.webp" title="Open the full-size image"><img src="img/130-3d-search-count.webp" width="435" height="510" alt="3D map search for «pay»: 20 matches, each with its type (Endpoint, Service, File) and the tienda brain, and the button Show all 20" loading="lazy" decoding="async"></a><figcaption>Searching «pay»: 20 matches, the brain of each one and «Show all 20».</figcaption></figure>
+<figure class="shot narrow"><a href="img/130-3d-search-empty.webp" title="Open the full-size image"><img src="img/130-3d-search-empty.webp" width="435" height="285" alt="3D map search for «exigirSesion» with no results: Nothing in the map is called «exigirSesion». Turned-off types are searched too; if it should be here, check Unassigned or Fidelity for its file" loading="lazy" decoding="async"></a><figcaption>A search with no results says why, and where to look.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-13-0-keyboard-language">
+  <h3>Same numbers everywhere, keyboard and both languages</h3>
+  <div class="txt"><ul>
+<li><b>Same numbers and names in every view.</b> The 3D card no longer gives 7 and 8 connections at once, fidelity has the same colors in the card and in Fidelity, and layers and relations are called the same on every screen.</li>
+<li><b>With the keyboard.</b> The numbers that filter respond to Enter and focus no longer jumps to the start when filtering; the «Diagram (2D)» is walked with Tab and opens the card with Enter; the detail panel widens with the arrows.</li>
+<li><b>The «Diagram (2D)» switches language</b> when you tap EN/ES (it stayed in the language it was opened in).</li>
+<li><b>Contracts</b> warns, in the viewer’s language, that an index is from before the fields of calls through an engine’s data were saved, and no longer mixes that up with a similar notice.</li>
+</ul></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/130-diagram-spanish-keyboard.webp" title="Open the full-size image"><img src="img/130-diagram-spanish-keyboard.webp" width="1928" height="660" alt="Trace diagram after switching to ES: columns Funcionalidades, Endpoints, Método · Entrada, Método · Lógica, Método · Datos, Tablas and Externos, the Capas filter with Entrada, Lógica and Datos, and the box ReembolsarPago.execute with keyboard focus and its path lit" loading="lazy" decoding="async"></a><figcaption>After tapping ES, the diagram is in Spanish too; <code>ReembolsarPago.execute</code> has the keyboard focus and its path lit.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-13-0-index-fixes">
+  <h3>Two index fixes the audit uncovered</h3>
+  <div class="txt"><ul>
+<li><b>Imports that leave the repo no longer lower fidelity.</b> In a monorepo indexed by parts, a tsconfig alias to the package next door or a <code>../</code> that leaves the root counted as repo imports that don’t resolve and left files at 0; now they aren’t gaps of that repo. An alias that points inside and doesn’t find the file is still reported.</li>
+<li><b>Columns that didn’t exist, out.</b> In Sequelize, an <code>order</code> by an association, the direction (<code>ASC</code>), the <code>model</code>/<code>as</code> keys and a computed alias are no longer taken as table columns, and an <code>include</code> adds the read of the included table with its columns; in TypeORM, a relation inside <code>where</code>, <code>select</code> or <code>order</code> isn’t a column. The bench measures the case.</li>
+</ul></div>
+  
+  
+</article>
+</section>
+
 <section class="version" id="v0-12-0">
   <header class="vhead">
-    <div class="vtitle"><h2>0.12.0</h2><span class="chip on">latest</span><time datetime="2026-11-30">2026-11-30</time></div>
+    <div class="vtitle"><h2>0.12.0</h2><time datetime="2026-11-30">2026-11-30</time></div>
     <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.12.0">GitHub release</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.12.0">npm 0.12.0</a></div>
   </header>
   <p class="summary">How accurate FlowBrain is, measured per stack with a known-truth bench that CI guards. Fidelity separates coverage (how much was read and linked) from confidence (how sure what was linked is), <code>status</code> tells the truth about the index, and secrets never reach it.</p>

@@ -164,7 +164,95 @@ const fig = (src, en, es, wide) => ({ src, alt: { en: en[0], es: es[0] }, cap: {
 
 export const VERSIONS = [
   {
-    v: '0.12.0', date: '2026-11-30', latest: true, tag: true,
+    v: '0.13.0', date: '2026-11-30', latest: true, tag: true,
+    summary: {
+      en: 'The viewer, audited view by view: what the index knew and didn’t show is now in view, no list is trimmed in silence, numbers and names are the same everywhere, and it works with the keyboard and in both languages.',
+      es: 'El visor, auditado vista por vista: lo que el índice sabía y no se veía ahora está a la vista, ninguna lista se recorta en silencio, los números y los nombres son los mismos en todas partes, y se usa con el teclado y en los dos idiomas.',
+    },
+    note: {
+      en: '<b>Incompatible with 0.12 indexes.</b> Projects already indexed are reindexed by themselves (<code>flowbrain status</code> marks them and <code>sync</code> reindexes them).',
+      es: '<b>Incompatible con los índices de la 0.12.</b> Los proyectos ya indexados se reindexan solos (<code>flowbrain status</code> los marca y <code>sync</code> los reindexa).',
+    },
+    features: [
+      {
+        id: 'audit',
+        title: { en: 'The viewer, audited', es: 'El visor, auditado' },
+        body: {
+          en: `<p><strong>What it does.</strong> Every view and every card was gone through in three projects, in both languages and on the phone. The report is in <code>docs/auditoria/F-interfaz.md</code>, with what was fixed and 15 design decisions (colors, light theme, phone, HTML weight, where to show the project profile…) left to choose.</p>`,
+          es: `<p><strong>Qué hace.</strong> Se recorrió vista por vista y ficha por ficha en tres proyectos, en los dos idiomas y en el teléfono. El informe está en <code>docs/auditoria/F-interfaz.md</code>, con lo que se arregló y 15 decisiones de diseño (colores, tema claro, teléfono, peso del HTML, dónde mostrar el perfil del proyecto…) que quedan para elegir.</p>`,
+        },
+        figs: [],
+      },
+      {
+        id: 'now-visible',
+        title: { en: 'What the index knew is now in view', es: 'Lo que el índice sabía ahora se ve' },
+        body: {
+          en: `<p><strong>What it does.</strong> The card of each piece shows the confidence next to the coverage. The calls the parser couldn’t resolve are gaps of the trace, as in the MCP: «Gaps in the chain» names each one with its reason and line. The origin «profile» shows with its name (it came out as «inferred»), «only if it fails» and the wrapping also show in Features and the technical sheet, and imports that don’t resolve are a «Read» link in Fidelity, which used to leave files at 0 without saying where they broke.</p>
+<p><strong>What it is for.</strong> A piece at 100 that was joined by text patterns, or a chain that stops at a call nobody could resolve, now says so where you are looking.</p>
+<p><strong>How to use it.</strong> Click a piece in a trace: <em>Confidence</em> has both numbers. The trace’s panel lists the gaps above «The chain, by type of piece».</p>`,
+          es: `<p><strong>Qué hace.</strong> La ficha de cada pieza muestra la confianza al lado de la cobertura. Las llamadas que el parser no resolvió son huecos de la trazabilidad, como en el MCP: «Huecos en la cadena» nombra cada una con su motivo y su línea. El origen «perfil» aparece con su nombre (salía como «inferido»), «solo si falla» y la envoltura también se ven en Funcionalidades y en la ficha técnica, y los imports que no resuelven son un eslabón «Lectura» en Fidelidad, que antes dejaba archivos con puntaje 0 sin decir dónde se cortaban.</p>
+<p><strong>Para qué sirve.</strong> Una pieza en 100 que se unió por patrones de texto, o una cadena que se corta en una llamada que nadie pudo resolver, ahora lo dice donde estás mirando.</p>
+<p><strong>Cómo se usa.</strong> Hacé clic en una pieza de una traza: <em>Confianza</em> tiene los dos números. El panel de la traza lista los huecos arriba de «La cadena, por tipo de pieza».</p>`,
+        },
+        figs: [
+          fig('130-card-confidence.webp', ['Card of ReembolsarPago.execute in a trace: Where it lives, and Confidence with Fidelity 100/100, confidence 90, nothing missing, and the source Verified: read from the code by the parser', 'The card of a method: coverage 100/100 and, next to it, confidence 90.'], ['Ficha de ReembolsarPago.execute en una traza: Dónde vive, y Confianza con Fidelidad 100/100, confianza 90, no le falta nada, y el origen Verificado: lo leyó el parser del código', 'La ficha de un método: cobertura 100/100 y, al lado, confianza 90.'], 'narrow'),
+          fig('130-trace-chain-gaps.webp', ['Trace panel of Refunds and cancellations: Gaps in the chain 1, CasoDeUso.execute, unresolved dynamic dispatch: operacion.execute can go to 2 implementations (CancelarPago.execute, ReembolsarPago.execute), with its file; below, The chain, by type of piece, with 1 feature, 6 files and 3 endpoints', 'The trace of Refunds and cancellations says where it can’t go on: <code>operacion.execute</code> can go to two use cases, and which one depends on the caller.'], ['Panel de la traza de Reembolsos y cancelaciones: Huecos en la cadena 1, CasoDeUso.execute, despacho dinámico sin resolver: operacion.execute puede ir a 2 implementaciones (CancelarPago.execute, ReembolsarPago.execute), con su archivo; abajo, La cadena, por tipo de pieza, con 1 funcionalidad, 6 archivos y 3 endpoints', 'La traza de Reembolsos y cancelaciones dice dónde no puede seguir: <code>operacion.execute</code> puede ir a dos casos de uso, y cuál depende de quién llama.'], 'narrow'),
+        ],
+      },
+      {
+        id: 'no-silent-trim',
+        title: { en: 'No list trimmed in silence', es: 'Sin listas recortadas en silencio' },
+        body: {
+          en: `<p><strong>What it does.</strong> The trace card shows everything (navigations, use cases, screens, the whole walk, who uses it). The 3D map search says how many matches there are and which brain each one is from, and lets you see them all; the gaps of the chain and the tables a piece reaches have «Show all N»; a search with no results says why.</p>
+<p><strong>What it is for.</strong> An empty list or a short one no longer looks like «there is nothing»: you know whether there is more and where to look.</p>`,
+          es: `<p><strong>Qué hace.</strong> La ficha de la trazabilidad muestra todo (navegaciones, casos de uso, pantallas, el recorrido entero, quién lo usa). El buscador del Mapa 3D dice cuántas coincidencias hay y de qué cerebro es cada una, y deja verlas todas; los huecos de la cadena y las tablas a las que llega una pieza tienen «Ver los N» o «Ver las N»; un buscador sin resultados dice por qué.</p>
+<p><strong>Para qué sirve.</strong> Una lista vacía o corta ya no parece «no hay nada»: sabés si hay más y dónde buscar.</p>`,
+        },
+        figs: [
+          fig('130-3d-search-count.webp', ['3D map search for «pay»: 20 matches, each with its type (Endpoint, Service, File) and the tienda brain, and the button Show all 20', 'Searching «pay»: 20 matches, the brain of each one and «Show all 20».'], ['Búsqueda «pay» en el Mapa 3D: 20 coincidencias, cada una con su tipo (Endpoint, Servicio, Archivo) y el cerebro tienda, y el botón Ver las 20', 'Buscando «pay»: 20 coincidencias, el cerebro de cada una y «Ver las 20».'], 'narrow'),
+          fig('130-3d-search-empty.webp', ['3D map search for «exigirSesion» with no results: Nothing in the map is called «exigirSesion». Turned-off types are searched too; if it should be here, check Unassigned or Fidelity for its file', 'A search with no results says why, and where to look.'], ['Búsqueda «exigirSesion» en el Mapa 3D sin resultados: nada en el mapa se llama «exigirSesion»; también se buscan los tipos apagados; si debería estar, revisá su archivo en Sin asociar o Fidelidad', 'Un buscador sin resultados dice por qué, y dónde mirar.'], 'narrow'),
+        ],
+      },
+      {
+        id: 'keyboard-language',
+        title: { en: 'Same numbers everywhere, keyboard and both languages', es: 'Mismos números en todas partes, teclado y los dos idiomas' },
+        body: {
+          en: `<ul>
+<li><b>Same numbers and names in every view.</b> The 3D card no longer gives 7 and 8 connections at once, fidelity has the same colors in the card and in Fidelity, and layers and relations are called the same on every screen.</li>
+<li><b>With the keyboard.</b> The numbers that filter respond to Enter and focus no longer jumps to the start when filtering; the «Diagram (2D)» is walked with Tab and opens the card with Enter; the detail panel widens with the arrows.</li>
+<li><b>The «Diagram (2D)» switches language</b> when you tap EN/ES (it stayed in the language it was opened in).</li>
+<li><b>Contracts</b> warns, in the viewer’s language, that an index is from before the fields of calls through an engine’s data were saved, and no longer mixes that up with a similar notice.</li>
+</ul>`,
+          es: `<ul>
+<li><b>Mismos números y nombres en todas las vistas.</b> La ficha del 3D ya no da 7 y 8 conexiones a la vez, la fidelidad tiene los mismos colores en la ficha y en Fidelidad, y las capas y relaciones se llaman igual en todas las pantallas.</li>
+<li><b>Con teclado.</b> Las cifras que filtran responden a Enter y el foco no salta al principio al filtrar; el «Diagrama (2D)» se recorre con Tab y abre la ficha con Enter; el panel de detalle se ensancha con las flechas.</li>
+<li><b>El «Diagrama (2D)» cambia de idioma</b> al tocar EN/ES (quedaba en el idioma en que se abrió).</li>
+<li><b>Contratos</b> avisa, en el idioma del visor, que un índice es de antes de que se guardaran los campos de las llamadas por un dato del motor, y ya no confunde con eso otro aviso parecido.</li>
+</ul>`,
+        },
+        figs: [
+          fig('130-diagram-spanish-keyboard.webp', ['Trace diagram after switching to ES: columns Funcionalidades, Endpoints, Método · Entrada, Método · Lógica, Método · Datos, Tablas and Externos, the Capas filter with Entrada, Lógica and Datos, and the box ReembolsarPago.execute with keyboard focus and its path lit', 'After tapping ES, the diagram is in Spanish too; <code>ReembolsarPago.execute</code> has the keyboard focus and its path lit.'], ['Diagrama de la traza después de pasar a ES: columnas Funcionalidades, Endpoints, Método · Entrada, Método · Lógica, Método · Datos, Tablas y Externos, el filtro Capas con Entrada, Lógica y Datos, y la caja ReembolsarPago.execute con el foco del teclado y su camino iluminado', 'Después de tocar ES, el diagrama también queda en castellano; <code>ReembolsarPago.execute</code> tiene el foco del teclado y su camino iluminado.'], true),
+        ],
+      },
+      {
+        id: 'index-fixes',
+        title: { en: 'Two index fixes the audit uncovered', es: 'Dos arreglos del índice que encontró la auditoría' },
+        body: {
+          en: `<ul>
+<li><b>Imports that leave the repo no longer lower fidelity.</b> In a monorepo indexed by parts, a tsconfig alias to the package next door or a <code>../</code> that leaves the root counted as repo imports that don’t resolve and left files at 0; now they aren’t gaps of that repo. An alias that points inside and doesn’t find the file is still reported.</li>
+<li><b>Columns that didn’t exist, out.</b> In Sequelize, an <code>order</code> by an association, the direction (<code>ASC</code>), the <code>model</code>/<code>as</code> keys and a computed alias are no longer taken as table columns, and an <code>include</code> adds the read of the included table with its columns; in TypeORM, a relation inside <code>where</code>, <code>select</code> or <code>order</code> isn’t a column. The bench measures the case.</li>
+</ul>`,
+          es: `<ul>
+<li><b>Imports que salen del repo ya no bajan la fidelidad.</b> En un monorepo indexado por partes, un alias del tsconfig hacia el paquete de al lado o un <code>../</code> que sale de la raíz se contaban como imports del repo que no resuelven y dejaban archivos en 0; ahora no son huecos de ese repo. Un alias que apunta adentro y no encuentra el archivo sigue avisándose.</li>
+<li><b>Columnas que no existían, fuera.</b> En Sequelize, el <code>order</code> por una asociación, la dirección (<code>ASC</code>), las claves <code>model</code>/<code>as</code> y el alias de un cálculo ya no se toman como columnas de la tabla, y un <code>include</code> suma la lectura de la tabla incluida con sus columnas; en TypeORM, una relación dentro de <code>where</code>, <code>select</code> u <code>order</code> no es una columna. El banco mide el caso.</li>
+</ul>`,
+        },
+        figs: [],
+      },
+    ],
+  },
+  {
+    v: '0.12.0', date: '2026-11-30', tag: true,
     summary: {
       en: 'How accurate FlowBrain is, measured per stack with a known-truth bench that CI guards. Fidelity separates coverage (how much was read and linked) from confidence (how sure what was linked is), <code>status</code> tells the truth about the index, and secrets never reach it.',
       es: 'Cuánto acierta FlowBrain, medido por stack con un banco de verdad conocida que cuida la CI. Fidelidad separa la cobertura (cuánto se leyó y unió) de la confianza (qué tan seguro es lo unido), <code>status</code> dice la verdad sobre el índice y los secretos nunca llegan a él.',

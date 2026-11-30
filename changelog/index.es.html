@@ -20,7 +20,8 @@
   <aside class="indice">
     <p class="lbl">Versiones</p>
     <ol>
-<li><a href="#v0-12-0"><span class="nv">0.12.0</span><span class="chip on">última</span><span class="nd">2026-11-30</span></a></li>
+<li><a href="#v0-13-0"><span class="nv">0.13.0</span><span class="chip on">última</span><span class="nd">2026-11-30</span></a></li>
+<li><a href="#v0-12-0"><span class="nv">0.12.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-11-0"><span class="nv">0.11.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-10-0"><span class="nv">0.10.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-9-0"><span class="nv">0.9.0</span><span class="nd">2026-11-30</span></a></li>
@@ -42,9 +43,66 @@
     <p class="intro">Cada versión publicada, de la más nueva a la más vieja: qué hace cada funcionalidad, para qué sirve y cómo se usa.</p>
     <p class="note">Las capturas son de un proyecto de ejemplo chico (una tienda online dividida en tres servicios: <code>tienda</code>, <code>catalogo</code> y <code>envios</code>), sacadas con el código de cada versión. En tu proyecto vas a ver tus propios nombres.</p>
 
+<section class="version" id="v0-13-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.13.0</h2><span class="chip on">última</span><time datetime="2026-11-30">2026-11-30</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.13.0">Release en GitHub</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.13.0">npm 0.13.0</a></div>
+  </header>
+  <p class="summary">El visor, auditado vista por vista: lo que el índice sabía y no se veía ahora está a la vista, ninguna lista se recorta en silencio, los números y los nombres son los mismos en todas partes, y se usa con el teclado y en los dos idiomas.</p>
+  <p class="note"><b>Incompatible con los índices de la 0.12.</b> Los proyectos ya indexados se reindexan solos (<code>flowbrain status</code> los marca y <code>sync</code> los reindexa).</p>
+  
+<article class="feat" id="v0-13-0-audit">
+  <h3>El visor, auditado</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> Se recorrió vista por vista y ficha por ficha en tres proyectos, en los dos idiomas y en el teléfono. El informe está en <code>docs/auditoria/F-interfaz.md</code>, con lo que se arregló y 15 decisiones de diseño (colores, tema claro, teléfono, peso del HTML, dónde mostrar el perfil del proyecto…) que quedan para elegir.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-13-0-now-visible">
+  <h3>Lo que el índice sabía ahora se ve</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> La ficha de cada pieza muestra la confianza al lado de la cobertura. Las llamadas que el parser no resolvió son huecos de la trazabilidad, como en el MCP: «Huecos en la cadena» nombra cada una con su motivo y su línea. El origen «perfil» aparece con su nombre (salía como «inferido»), «solo si falla» y la envoltura también se ven en Funcionalidades y en la ficha técnica, y los imports que no resuelven son un eslabón «Lectura» en Fidelidad, que antes dejaba archivos con puntaje 0 sin decir dónde se cortaban.</p>
+<p><strong>Para qué sirve.</strong> Una pieza en 100 que se unió por patrones de texto, o una cadena que se corta en una llamada que nadie pudo resolver, ahora lo dice donde estás mirando.</p>
+<p><strong>Cómo se usa.</strong> Hacé clic en una pieza de una traza: <em>Confianza</em> tiene los dos números. El panel de la traza lista los huecos arriba de «La cadena, por tipo de pieza».</p></div>
+  
+  <div class="shots"><figure class="shot narrow"><a href="img/130-card-confidence.webp" title="Abrir la imagen en tamaño completo"><img src="img/130-card-confidence.webp" width="435" height="518" alt="Ficha de ReembolsarPago.execute en una traza: Dónde vive, y Confianza con Fidelidad 100/100, confianza 90, no le falta nada, y el origen Verificado: lo leyó el parser del código" loading="lazy" decoding="async"></a><figcaption>La ficha de un método: cobertura 100/100 y, al lado, confianza 90.</figcaption></figure>
+<figure class="shot narrow"><a href="img/130-trace-chain-gaps.webp" title="Abrir la imagen en tamaño completo"><img src="img/130-trace-chain-gaps.webp" width="435" height="840" alt="Panel de la traza de Reembolsos y cancelaciones: Huecos en la cadena 1, CasoDeUso.execute, despacho dinámico sin resolver: operacion.execute puede ir a 2 implementaciones (CancelarPago.execute, ReembolsarPago.execute), con su archivo; abajo, La cadena, por tipo de pieza, con 1 funcionalidad, 6 archivos y 3 endpoints" loading="lazy" decoding="async"></a><figcaption>La traza de Reembolsos y cancelaciones dice dónde no puede seguir: <code>operacion.execute</code> puede ir a dos casos de uso, y cuál depende de quién llama.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-13-0-no-silent-trim">
+  <h3>Sin listas recortadas en silencio</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> La ficha de la trazabilidad muestra todo (navegaciones, casos de uso, pantallas, el recorrido entero, quién lo usa). El buscador del Mapa 3D dice cuántas coincidencias hay y de qué cerebro es cada una, y deja verlas todas; los huecos de la cadena y las tablas a las que llega una pieza tienen «Ver los N» o «Ver las N»; un buscador sin resultados dice por qué.</p>
+<p><strong>Para qué sirve.</strong> Una lista vacía o corta ya no parece «no hay nada»: sabés si hay más y dónde buscar.</p></div>
+  
+  <div class="shots"><figure class="shot narrow"><a href="img/130-3d-search-count.webp" title="Abrir la imagen en tamaño completo"><img src="img/130-3d-search-count.webp" width="435" height="510" alt="Búsqueda «pay» en el Mapa 3D: 20 coincidencias, cada una con su tipo (Endpoint, Servicio, Archivo) y el cerebro tienda, y el botón Ver las 20" loading="lazy" decoding="async"></a><figcaption>Buscando «pay»: 20 coincidencias, el cerebro de cada una y «Ver las 20».</figcaption></figure>
+<figure class="shot narrow"><a href="img/130-3d-search-empty.webp" title="Abrir la imagen en tamaño completo"><img src="img/130-3d-search-empty.webp" width="435" height="285" alt="Búsqueda «exigirSesion» en el Mapa 3D sin resultados: nada en el mapa se llama «exigirSesion»; también se buscan los tipos apagados; si debería estar, revisá su archivo en Sin asociar o Fidelidad" loading="lazy" decoding="async"></a><figcaption>Un buscador sin resultados dice por qué, y dónde mirar.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-13-0-keyboard-language">
+  <h3>Mismos números en todas partes, teclado y los dos idiomas</h3>
+  <div class="txt"><ul>
+<li><b>Mismos números y nombres en todas las vistas.</b> La ficha del 3D ya no da 7 y 8 conexiones a la vez, la fidelidad tiene los mismos colores en la ficha y en Fidelidad, y las capas y relaciones se llaman igual en todas las pantallas.</li>
+<li><b>Con teclado.</b> Las cifras que filtran responden a Enter y el foco no salta al principio al filtrar; el «Diagrama (2D)» se recorre con Tab y abre la ficha con Enter; el panel de detalle se ensancha con las flechas.</li>
+<li><b>El «Diagrama (2D)» cambia de idioma</b> al tocar EN/ES (quedaba en el idioma en que se abrió).</li>
+<li><b>Contratos</b> avisa, en el idioma del visor, que un índice es de antes de que se guardaran los campos de las llamadas por un dato del motor, y ya no confunde con eso otro aviso parecido.</li>
+</ul></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/130-diagram-spanish-keyboard.webp" title="Abrir la imagen en tamaño completo"><img src="img/130-diagram-spanish-keyboard.webp" width="1928" height="660" alt="Diagrama de la traza después de pasar a ES: columnas Funcionalidades, Endpoints, Método · Entrada, Método · Lógica, Método · Datos, Tablas y Externos, el filtro Capas con Entrada, Lógica y Datos, y la caja ReembolsarPago.execute con el foco del teclado y su camino iluminado" loading="lazy" decoding="async"></a><figcaption>Después de tocar ES, el diagrama también queda en castellano; <code>ReembolsarPago.execute</code> tiene el foco del teclado y su camino iluminado.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-13-0-index-fixes">
+  <h3>Dos arreglos del índice que encontró la auditoría</h3>
+  <div class="txt"><ul>
+<li><b>Imports que salen del repo ya no bajan la fidelidad.</b> En un monorepo indexado por partes, un alias del tsconfig hacia el paquete de al lado o un <code>../</code> que sale de la raíz se contaban como imports del repo que no resuelven y dejaban archivos en 0; ahora no son huecos de ese repo. Un alias que apunta adentro y no encuentra el archivo sigue avisándose.</li>
+<li><b>Columnas que no existían, fuera.</b> En Sequelize, el <code>order</code> por una asociación, la dirección (<code>ASC</code>), las claves <code>model</code>/<code>as</code> y el alias de un cálculo ya no se toman como columnas de la tabla, y un <code>include</code> suma la lectura de la tabla incluida con sus columnas; en TypeORM, una relación dentro de <code>where</code>, <code>select</code> u <code>order</code> no es una columna. El banco mide el caso.</li>
+</ul></div>
+  
+  
+</article>
+</section>
+
 <section class="version" id="v0-12-0">
   <header class="vhead">
-    <div class="vtitle"><h2>0.12.0</h2><span class="chip on">última</span><time datetime="2026-11-30">2026-11-30</time></div>
+    <div class="vtitle"><h2>0.12.0</h2><time datetime="2026-11-30">2026-11-30</time></div>
     <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.12.0">Release en GitHub</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.12.0">npm 0.12.0</a></div>
   </header>
   <p class="summary">Cuánto acierta FlowBrain, medido por stack con un banco de verdad conocida que cuida la CI. Fidelidad separa la cobertura (cuánto se leyó y unió) de la confianza (qué tan seguro es lo unido), <code>status</code> dice la verdad sobre el índice y los secretos nunca llegan a él.</p>
