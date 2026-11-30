@@ -494,16 +494,20 @@ export const VISTA_TRAZA_JS = String.raw`function vistaDeTraza(r, recs, verTodo,
         var mid = w.mids[i];
         pila.length = p.nivel; pila[p.nivel] = mid;
         if (!idx[mid]) return;
-        // El método a la vista más cercano por encima, saltando las capas ocultas (y lo que se ocultó por ellas).
-        var k = p.nivel - 1, pasa = [];
-        while (k >= 0 && oculto[pila[k]] === "c") { pasa.unshift(pila[k]); k--; }
+        // El método a la vista más cercano por encima, saltando las capas ocultas y los ejecutores compartidos ocultos
+        // (un camino controlador → servicio → ejecutar → caso de uso pasa por los dos: dec. 317). Una utilidad oculta
+        // corta: lo que está debajo de ella no es del flujo.
+        var k = p.nivel - 1, pasa = [], porCapa = oculto[mid] === "c";
+        while (k >= 0 && (oculto[pila[k]] === "c" || oculto[pila[k]] === "e")) { if (oculto[pila[k]] === "c") porCapa = true; pasa.unshift(pila[k]); k--; }
         if (k >= 0 && oculto[pila[k]]) return;
+        // Sin ninguna pieza de una capa apagada en el medio, el camino ya lo une el ejecutor (derivadas).
+        if (!porCapa) return;
         var arriba = k >= 0 ? pila[k] : w.duenio;
         if (oculto[mid] === "c") {
           pasa.push(mid);
           // Lo que toca la pieza oculta (no otros métodos) pasa al de arriba.
           sale[mid].forEach(function (a) { if (!esM(a.hasta) && !oculto[a.hasta]) puente(arriba, a.hasta, pasa, a); });
-        } else if (!oculto[mid] && pasa.length) puente(arriba, mid, pasa, null);
+        } else if (!oculto[mid]) puente(arriba, mid, pasa, null);
       });
     });
   }
@@ -512,7 +516,8 @@ export const VISTA_TRAZA_JS = String.raw`function vistaDeTraza(r, recs, verTodo,
   r.aristas.forEach(function (a) { if (idx[a.desde] && idx[a.hasta] && !oculto[a.desde] && !oculto[a.hasta]) { aristas.push(a); directas[a.desde + "\u0000" + a.hasta] = true; } });
   Object.keys(derivadas).forEach(function (k) {
     var d = derivadas[k];
-    if (directas[k]) return;
+    // Una punta en una capa apagada: ese camino lo dibuja el puente por capas.
+    if (directas[k] || oculto[d.desde] || oculto[d.hasta]) return;
     var ca = idx[d.desde].c, cb = idx[d.hasta].c;
     aristas.push({ desde: d.desde, hasta: d.hasta, verbo: "llama_a", ev: null, via: null, cruza: ca !== cb, por: d.via.map(function (e) { return idx[e].nombre; }) });
   });

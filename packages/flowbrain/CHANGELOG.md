@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.13.1 · 2026-11-30
+
+- **En el «Diagrama (2D)», apagar una capa ya no borra las flechas que pasaban por ella.** Cuando el camino pasaba además por un ejecutor compartido (un `executeUseCase`, un mediador), las piezas que quedaban después de la capa oculta se quedaban sin flecha; ahora queda la flecha punteada que dice por qué métodos pasa, como prometía la 0.10.0, también en «En los cerebros (3D)». Pasaba desde la 0.8.0 con el filtro por niveles.
+
 ## 0.13.0 · 2026-11-30
 
 - **El visor, auditado.** Se recorrió vista por vista y ficha por ficha en tres proyectos, en los dos idiomas y en el teléfono; el informe está en `docs/auditoria/F-interfaz.md`, con lo que se arregló y 15 decisiones de diseño (colores, tema claro, teléfono, peso del HTML, dónde mostrar el perfil del proyecto…) que quedan para elegir.

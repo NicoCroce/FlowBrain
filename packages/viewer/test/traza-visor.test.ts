@@ -195,6 +195,54 @@ describe("trazabilidad: Diagrama (2D) y ficha del nodo", () => {
     expect(sin.nodos.find((x) => x.id === m("x.repository.ts", "XRepo.find"))!._col).toBe(col(m("x.repository.ts", "XRepo.find")));
   });
 
+  it("una capa apagada no corta los caminos que además pasan por un ejecutor compartido oculto (dec. 317)", () => {
+    // Como la muestra de reembolsos: dos endpoints, cada controlador → servicio → ejecutar (compartido) → caso de uso
+    // → tabla o adaptador. Con «lógica» apagada, el ejecutor (ya oculto como transversal) no puede cortar el puente.
+    const paso = (simbolo: string, archivo: string, capa: string, nivel: number, toca: unknown[] = []) => ({ simbolo, evidencia: `repo:${archivo}#L1`, capa, nivel, desde: null, toca });
+    const D = {
+      cerebros: [], dependencias: [],
+      nodes: [{ id: "feat-x", t: "feat", n: "x" }, { id: "svc:POST:/refund", t: "endpoint", n: "POST /refund" }, { id: "svc:POST:/cancel", t: "endpoint", n: "POST /cancel" }, { id: "tabla-r", t: "tabla", n: "r" }, { id: "tabla-p", t: "tabla", n: "p" }, { id: "tabla-a", t: "tabla", n: "a" }],
+      edges: [{ s: "svc:POST:/refund", h: "feat-x", v: "implementa", ev: null, p: null }, { s: "svc:POST:/cancel", h: "feat-x", v: "implementa", ev: null, p: null }],
+      funcionalidades: [{ id: "feat-x", recorridos: [
+        { endpoint: "svc:POST:/refund", pasos: [
+          paso("Ops.refund", "routes/ops.ts", "entrada", 0),
+          paso("Audit.save", "audit.repository.ts", "datos", 1, [{ verbo: "escribe_en", hasta: "tabla-a", endpoint: null }]),
+          paso("Pagos.refund", "services/pagos.ts", "logica", 1),
+          paso("ejecutar", "usecases/ejecutor.ts", "logica", 2),
+          paso("Refund.execute", "usecases/refund.ts", "logica", 3, [{ verbo: "escribe_en", hasta: "tabla-r", endpoint: null }]),
+          paso("Avisos.mail", "adapters/avisos.ts", "datos", 4),
+        ] },
+        { endpoint: "svc:POST:/cancel", pasos: [
+          paso("Ops.cancel", "routes/ops.ts", "entrada", 0),
+          paso("Pagos.cancel", "services/pagos.ts", "logica", 1),
+          paso("ejecutar", "usecases/ejecutor.ts", "logica", 2),
+          paso("Cancel.execute", "usecases/cancel.ts", "logica", 3, [{ verbo: "escribe_en", hasta: "tabla-p", endpoint: null }]),
+        ] },
+      ] }],
+    };
+    const v = vistas(D, false, "feat-x");
+    const corto = (id: string) => id.slice(id.indexOf("#") + 1);
+    const lista = (as: Array<{ desde: string; hasta: string; por?: string[]; porCapa?: true }>) => as.map((a) => `${corto(a.desde)} -> ${corto(a.hasta)}${a.porCapa ? ` (${a.por!.join(",")})` : ""}`).sort();
+    // Con todo a la vista, el ejecutor es transversal y se oculta.
+    expect(v.vistaDiagrama(v.r, false, {}).nodos.map((x) => corto(x.id))).not.toContain("ejecutar");
+    const sin = v.vistaDiagrama(v.r, false, { logica: true });
+    const aristas = lista(sin.aristas);
+    // Cada camino que pasaba por «lógica» sigue como flecha punteada entre lo visible; las que no pasaban, igual.
+    expect(aristas).toEqual([
+      "Audit.save -> tabla-a",
+      "Ops.cancel -> tabla-p (Pagos.cancel,ejecutar,Cancel.execute)",
+      "Ops.refund -> Audit.save",
+      "Ops.refund -> Avisos.mail (Pagos.refund,ejecutar,Refund.execute)",
+      "Ops.refund -> tabla-r (Pagos.refund,ejecutar,Refund.execute)",
+      "svc:POST:/cancel -> Ops.cancel",
+      "svc:POST:/refund -> Ops.refund",
+      "feat-x -> svc:POST:/cancel",
+      "feat-x -> svc:POST:/refund",
+    ].sort());
+    // Sin flechas duplicadas: cada par desde → hasta una sola vez.
+    expect(new Set(sin.aristas.map((a) => a.desde + ">" + a.hasta)).size).toBe(sin.aristas.length);
+  });
+
   it("cada flecha sale de un punto en el borde de su caja (derecho, o izquierdo si va hacia atrás)", () => {
     const v = vistas({ cerebros: [], dependencias: [], nodes: [{ id: "e", t: "endpoint", n: "e" }], edges: [] }, false, "e");
     const a = { x: 100, y: 40, w: 200, h: 46 };
