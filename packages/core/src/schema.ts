@@ -139,16 +139,20 @@ export function dentroDe(evidencia: string, codigo: string): boolean {
 }
 
 export const EVIDENCIA = /^(repo-[a-z0-9-]+):([^\s#:]+)(#L\d+(-L\d+)?)?$/;
-export const ENDPOINT_REF = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|CRON|GRPC) (\/\S*)$/;
+export const ENDPOINT_REF = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|CRON|GRPC|COLA|EVENTO|COMANDO) (\/\S*)$/;
 export const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 export const METODOS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;
 /**
  * Entradas que no son HTTP, con la forma de un endpoint para que se recorran igual: `CRON /nombre` (una tarea
  * programada; nadie la llama) y `GRPC /paquete.Servicio/Metodo` (un rpc de un `.proto`, con la ruta que usa HTTP/2).
  */
-export const METODOS_ENTRADA = [...METODOS, "CRON", "GRPC"] as const;
-/** Entradas que nadie llama: las dispara un horario. `deriva` no las cuenta como sin llamadas. */
-export const SIN_LLAMADOR = new Set(["CRON"]);
+export const METODOS_ENTRADA = [...METODOS, "CRON", "GRPC", "COLA", "EVENTO", "COMANDO"] as const;
+/**
+ * Entradas que nadie llama por HTTP: las dispara un horario (`CRON`), un mensaje de una cola (`COLA /cola[/trabajo]`),
+ * un evento o un mensaje de un broker o un socket (`EVENTO /nombre`) o alguien desde la consola (`COMANDO /nombre`)
+ * (dec. 277). `deriva` no las cuenta como sin llamadas y no tienen contrato de respuesta.
+ */
+export const SIN_LLAMADOR = new Set(["CRON", "COLA", "EVENTO", "COMANDO"]);
 
 export function evidenciaValida(e: string): boolean {
   const m = EVIDENCIA.exec(e);
@@ -399,6 +403,8 @@ export const ArchivosSchema = z
           /** Tipos, interfaces, enums, clases y constantes del repo que nombra cada símbolo. */
           referencias: z.array(z.object({ desde: z.string(), archivo: z.string(), simbolo: z.string(), linea: z.number().int().positive() }).strict()).optional(),
           sinResolver: z.array(z.object({ desde: z.string(), linea: z.number().int().positive(), llamada: z.string(), candidatos: z.array(z.string()).optional(), motivo: z.string().optional() }).strict()).optional(),
+          /** Lo que el parser no pudo leer del archivo: sintaxis, imports del repo sin resolver, rutas o prefijos (dec. 278). */
+          lectura: z.array(z.object({ linea: z.number().int().positive(), tipo: z.enum(["sintaxis", "import", "ruta", "prefijo"]), detalle: z.string() }).strict()).optional(),
           /** Casos de prueba, si es un archivo de test. */
           casos: z.array(z.object({ nombre: z.string().min(1), linea: z.number().int().positive(), grupo: z.string().optional() }).strict()).optional(),
           componentes: z.array(z.object({ nombre: z.string().min(1), linea: z.number().int().positive() }).strict()).optional(),

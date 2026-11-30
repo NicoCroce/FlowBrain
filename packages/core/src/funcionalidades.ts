@@ -216,6 +216,8 @@ export interface EstructuraArchivo {
   sinResolver?: Array<{ desde: string; linea: number; llamada: string; candidatos?: string[] | undefined; motivo?: string | undefined }> | undefined;
   /** Casos de prueba que define, si es un archivo de test. Vacío: es un test, pero no se le pudieron leer los casos. */
   casos?: CasoDeTest[] | undefined;
+  /** Lo que el parser no pudo leer del archivo (dec. 278). */
+  lectura?: Array<{ linea: number; tipo: "sintaxis" | "import" | "ruta" | "prefijo"; detalle: string }> | undefined;
 }
 
 export interface CasoDeTest {

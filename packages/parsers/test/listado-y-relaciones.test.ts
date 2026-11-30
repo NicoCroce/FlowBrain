@@ -130,8 +130,11 @@ describe("guardas: solo lo que rechaza pedidos", () => {
     ]);
   });
 
-  it("Nest: @Public() en el handler saca también la guarda global (APP_GUARD); @UseGuards(AuthGuard) es guarda", async () => {
-    const d = await temporal("nest");
+  it.each([
+    ["el guard global lee la marca (`reflector.getAllAndOverride(IS_PUBLIC_KEY, …)`): @Public() lo saca", true],
+    ["el guard global no la lee: @Public() no lo saca (Nest no apaga guards por su cuenta)", false],
+  ])("Nest (dec. 279): %s; @UseGuards(AuthGuard) es guarda", async (_t, lee) => {
+    const d = await temporal(`nest-${lee}`);
     await escribir(d, {
       "package.json": '{ "name": "api", "dependencies": { "@nestjs/core": "10", "@nestjs/common": "10" } }\n',
       "src/app.module.ts": [
@@ -143,7 +146,14 @@ describe("guardas: solo lo que rechaza pedidos", () => {
         "export class AppModule {}",
         "",
       ].join("\n"),
-      "src/guards.ts": ["export class JwtAuthGuard { canActivate() { return true; } }", "export class AuthGuard { canActivate() { return true; } }", "export const Public = () => () => undefined;", ""].join("\n"),
+      "src/guards.ts": [
+        'import { SetMetadata } from "@nestjs/common";',
+        'export const IS_PUBLIC_KEY = "isPublic";',
+        "export const Public = () => SetMetadata(IS_PUBLIC_KEY, true);",
+        lee ? "export class JwtAuthGuard { constructor(private reflector: any) {} canActivate(ctx: any) { return this.reflector.getAllAndOverride(IS_PUBLIC_KEY, [ctx.getHandler()]) || false; } }" : "export class JwtAuthGuard { canActivate() { return false; } }",
+        "export class AuthGuard { canActivate() { return true; } }",
+        "",
+      ].join("\n"),
       "src/salud.controller.ts": [
         'import { Controller, Get, UseGuards } from "@nestjs/common";',
         'import { AuthGuard, Public } from "./guards";',
@@ -166,7 +176,7 @@ describe("guardas: solo lo que rechaza pedidos", () => {
     const repo = leerRepo(d);
     const x = tsParser.extract(repo) as Extraccion;
     envolturasDelRepo(repo, x);
-    expect(cadenas(x)).toEqual(["GET /salud/admin: JwtAuthGuard(guarda,global) → AuthGuard(guarda,ruta)", "GET /salud/detalle: JwtAuthGuard(guarda,global)", "GET /salud: "]);
+    expect(cadenas(x)).toEqual(["GET /salud/admin: JwtAuthGuard(guarda,global) → AuthGuard(guarda,ruta)", "GET /salud/detalle: JwtAuthGuard(guarda,global)", lee ? "GET /salud: " : "GET /salud: JwtAuthGuard(guarda,global)"]);
   });
 
   it("Spring: las rutas de permitAll() no llevan la guarda del SecurityFilterChain; las de authenticated() sí", async () => {

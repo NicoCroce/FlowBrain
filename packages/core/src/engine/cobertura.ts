@@ -180,6 +180,15 @@ export function cobertura(ctx: Contexto, p: CoberturaParams = {}) {
   // carpetas de nombre genérico salteadas. Nunca un tope silencioso.
   const listados = p.listados ?? [];
   for (const l of listados) for (const a of l.avisos) avisos.push(`${l.repo}: ${a}`);
+  // Lo que el parser no pudo leer de cada archivo (dec. 278): sintaxis rota, imports del repo sin resolver, rutas o
+  // prefijos que no se pueden evaluar. Cada archivo con su línea, sin recortar.
+  const lectura: Record<"sintaxis" | "import" | "ruta" | "prefijo", string[]> = { sintaxis: [], import: [], ruta: [], prefijo: [] };
+  for (const [archivo, e] of [...ix.estructura.entries()].sort((a, b) => cmp(a[0], b[0]))) for (const h of e.lectura ?? []) lectura[h.tipo].push(`${archivo}#L${h.linea}: ${h.detalle}`);
+  const QUE_LECTURA = { sintaxis: "syntax errors (the file was read only in part)", import: "imports of the repo that do not resolve (what they bring is not linked)", ruta: "route paths that could not be read (no endpoint for them)", prefijo: "mount prefixes that could not be read or routers never mounted (their routes may lack a prefix)" };
+  for (const [t, xs] of Object.entries(lectura) as Array<[keyof typeof lectura, string[]]>) {
+    const n = new Set(xs.map((x) => x.slice(0, x.indexOf("#L")))).size;
+    if (xs.length) avisos.push(`${n} ${n === 1 ? "file has" : "files have"} ${xs.length} ${QUE_LECTURA[t]}; see \`lectura.${t}\` and \`flowbrain fidelity --signal lectura\``);
+  }
   return {
     herramienta: "cobertura",
     // Del lado que llama (un front, o un servicio que consume a otro).
@@ -209,6 +218,7 @@ export function cobertura(ctx: Contexto, p: CoberturaParams = {}) {
     tablas: { total: tablas.length, conColumnas: tablas.length - sinColumnas.length, pct: pct(tablas.length - sinColumnas.length, tablas.length), sinColumnas: sinColumnas.slice(0, 30).map((n) => n.nombre) },
     extractores: extractores.map((e) => ({ extractor: `${e.repo}/${e.extractor}`, aceptados: Object.fromEntries(Object.entries(e.aceptados).filter(([, n]) => n)), rechazados: e.rechazados, ...(e.error ? { error: e.error } : {}), ...(e.caida ? { caida: true } : {}), ...(e.bloqueado ? { bloqueado: e.bloqueado } : {}), ...(e.previa ? { previa: true } : {}) })),
     controles: { total: (p.controles ?? []).length, fallan },
+    ...(Object.values(lectura).some((x) => x.length) ? { lectura: Object.fromEntries(Object.entries(lectura).filter(([, x]) => x.length)) } : {}),
     ...(listados.length
       ? {
           archivosNoLeidos: listados.map((l) => ({

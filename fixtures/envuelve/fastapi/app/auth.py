@@ -1,5 +1,8 @@
+from fastapi import HTTPException
+
+
 def get_current_user():
-    return None
+    raise HTTPException(status_code=401)
 
 
 def require_admin():

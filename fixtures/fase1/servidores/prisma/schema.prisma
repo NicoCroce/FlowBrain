@@ -1,0 +1,9 @@
+model User {
+  id Int @id
+}
+model Order {
+  id Int @id
+}
+model Item {
+  id Int @id
+}

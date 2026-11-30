@@ -706,7 +706,7 @@ export async function indexar(
       const pre = r.ruta.replace(/\/+$/, "");
       for (const e of eps) {
         // Una ruta HTTP no llega a una tarea programada ni a un rpc.
-        if ((r.metodo && e.metodo !== r.metodo) || e.metodo === "CRON" || e.metodo === "GRPC") continue;
+        if ((r.metodo && e.metodo !== r.metodo) || ["CRON", "GRPC", "COLA", "EVENTO", "COMANDO"].includes(e.metodo)) continue;
         const ok = r.prefijo ? pre === "" || e.ruta === pre || e.ruta.startsWith(pre + "/") || rutasCoinciden(e.ruta.split("/").slice(0, pre.split("/").length).join("/"), pre) : rutasCoinciden(e.ruta, r.ruta);
         if (ok) ids.add(endpointId(de, e.metodo, e.ruta));
       }

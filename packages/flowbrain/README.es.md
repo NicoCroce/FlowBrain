@@ -54,7 +54,7 @@ El impacto sigue la dirección de las relaciones (una tabla → los métodos y e
 
 | Lenguaje | Símbolos, llamadas, endpoints, accesos a tablas | Envoltura (middleware, guardas) y camino de error | Efectos externos |
 |---|---|---|---|
-| TypeScript / JavaScript | parser | parser / texto | parser |
+| TypeScript / JavaScript (ESM y CommonJS) | parser: rutas de Express, Fastify, Koa, Hono y NestJS con sus prefijos de montaje, globales y de versión, handlers escritos en el lugar, rutas por archivo (Next, Nuxt, SvelteKit, Expo); Prisma, TypeORM, Sequelize, Mongoose, el driver de MongoDB, Drizzle, Knex, Kysely y SQL escrito a mano con sus columnas; entradas de colas, eventos y consola (`COLA`, `EVENTO`, `COMANDO`). tRPC, GraphQL y server actions requieren extractor | parser / texto | parser |
 | PHP | parser (parcial: sin namespaces, traits, facades ni `Route::resource`) | parser / texto | parser |
 | Python, Go, Java, Kotlin, C#, Ruby, Scala, Swift, Dart | **requiere extractor** | texto, **solo sobre lo que declaró un extractor** | texto, colgados del servicio (del método solo si un extractor declaró símbolos) |
 | Cualquier lenguaje | esquemas de base de datos (SQL, modelos de ORM), OpenAPI, infraestructura (Docker, compose, Kubernetes, Helm, Terraform, CI, serverless) y manifiestos | | |

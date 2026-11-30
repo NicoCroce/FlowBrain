@@ -58,7 +58,10 @@ export function externosDeExtracciones(contenidos: string[]): ExternoExtraido[] 
  * - 5: fase 0 de la auditoría (dec. 262-269): lo que declara un extractor sale con origen `extractor` y se valida
  *   contra la línea citada, los archivos salen de `git ls-files` con tope de tamaño avisado, el host de una URL se
  *   compara entero y una guarda es solo lo que rechaza pedidos.
+ * - 6: fase 1 (dec. 270-279): handlers en línea, prefijos de montaje y de Nest, imports de workspace, tipos mínimos de
+ *   `Promise`/`Array`, redefiniciones y campos inyectados como despacho, CommonJS, accesos de los ORMs con columnas,
+ *   entradas `COLA`/`EVENTO`/`COMANDO`, huecos de lectura por archivo (`lectura`) y guardas confirmadas por el código.
  */
-export const VERSION_INDICE = 5;
+export const VERSION_INDICE = 6;
 /** La versión de un `_build/files/<repo>.json` ya leído. */
 export const versionDeIndice = (j: { version?: unknown } | null | undefined) => (typeof j?.version === "number" ? j.version : 1);

@@ -597,7 +597,7 @@ describe("ts-parser: llamadas indirectas (eventos, colas, inyección por token) 
 
   it("un decorador propio que envuelve uno de ruta de Nest cuenta como endpoint", async () => {
     const x = await tsParser.extract(leerRepo(dir));
-    expect(x.endpoints.map((e) => `${e.metodo} ${e.ruta} L${e.linea}`).sort()).toEqual(["PUT /api/fijo L7", "PUT /api/login L5"]);
+    expect(x.endpoints.filter((e) => e.metodo === "PUT").map((e) => `${e.metodo} ${e.ruta} L${e.linea}`).sort()).toEqual(["PUT /api/fijo L7", "PUT /api/login L5"]);
   });
 
   it("publicar con una clave llama en diferido a quien se suscribe con la misma; @Inject(TOKEN) va a la clase ligada", async () => {

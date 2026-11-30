@@ -1,0 +1,12 @@
+model User {
+  id Int @id
+}
+model Order {
+  id Int @id
+}
+model Payment {
+  id Int @id
+}
+model Mail {
+  id Int @id
+}

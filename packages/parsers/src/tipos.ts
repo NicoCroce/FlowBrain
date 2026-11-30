@@ -120,6 +120,12 @@ export interface LlamadaSinResolver {
   motivo?: string;
 }
 
+export interface HuecoDeLectura {
+  linea: number;
+  tipo: "sintaxis" | "import" | "ruta" | "prefijo";
+  detalle: string;
+}
+
 export interface ArchivoCrudo {
   lenguaje: string;
   ruta: string;
@@ -131,6 +137,11 @@ export interface ArchivoCrudo {
   /** Tipos, interfaces, enums, clases y constantes del repo que nombran sus símbolos (sin repetir lo que ya está en `invoca`). */
   referencias?: Referencia[];
   sinResolver?: LlamadaSinResolver[];
+  /**
+   * Lo que el parser no pudo leer del archivo (dec. 278): errores de sintaxis (se leyó a medias), imports del repo que
+   * no resuelven, rutas o prefijos de montaje que no se pueden evaluar. Llega a `coverage` y a la fidelidad.
+   */
+  lectura?: HuecoDeLectura[];
   /** Si es un archivo de test: los casos que define. */
   casos?: CasoDeTest[];
   /** Componentes de interfaz que el archivo exporta, si es parte de una librería (un sistema de diseño, un kit de UI). */

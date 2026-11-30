@@ -71,7 +71,7 @@ describe("tareas programadas en Node (fixtures/entradas/cron-node)", () => {
   it("deriva no cuenta una tarea programada como endpoint sin llamadas, y lo dice", () => {
     const d = deriva(ctx, { budget_tokens: null }) as unknown as { endpointsSinLlamadasDetectadas: unknown[]; avisos: string[] };
     expect(d.endpointsSinLlamadasDetectadas).toEqual([]);
-    expect(d.avisos).toContain("10 scheduled tasks (CRON) are not counted among the uncalled endpoints: a schedule triggers them, not a call");
+    expect(d.avisos).toContain("10 entries triggered by a schedule, a queue, an event or the console (CRON, COLA, EVENTO, COMANDO) are not counted among the uncalled endpoints: nobody calls them over HTTP");
   });
 });
 

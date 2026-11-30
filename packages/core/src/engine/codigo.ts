@@ -123,7 +123,7 @@ export function crearIndiceCodigo(graph: Graph, fichas: Ficha[], archivos: strin
       if (j.commit) commits[j.repo] = j.commit;
       if (versionDeIndice(j) < VERSION_INDICE) indiceAnterior.push(j.repo);
       if (j.raiz) raices[j.repo] = j.raiz;
-      for (const a of j.archivos ?? []) estructura.set(`${j.repo}:${a.ruta}`, { simbolos: a.simbolos ?? [], importa: a.importa ?? [], invoca: a.invoca ?? [], sinResolver: a.sinResolver, ...(a.referencias ? { referencias: a.referencias } : {}), ...(a.casos ? { casos: a.casos } : {}) });
+      for (const a of j.archivos ?? []) estructura.set(`${j.repo}:${a.ruta}`, { simbolos: a.simbolos ?? [], importa: a.importa ?? [], invoca: a.invoca ?? [], sinResolver: a.sinResolver, ...(a.referencias ? { referencias: a.referencias } : {}), ...(a.casos ? { casos: a.casos } : {}), ...(a.lectura ? { lectura: a.lectura } : {}) });
       if (!(j.archivos ?? []).some((a) => a.referencias)) sinReferencias.add(j.repo);
     } catch {
       /* ignorado */
@@ -698,7 +698,7 @@ export function recorrido(ctx: Contexto, p: RecorridoParams) {
     });
   }
   const avisos = [
-    ...(recorridos.some((r) => !r.atiende) ? ["the method serving some endpoint was not found (another unsupported language or framework?)"] : []),
+    ...(recorridos.some((r) => !r.atiende) ? ["the method serving some endpoint was not found at its evidence line (a handler built at run time, or a language or framework the parser does not read): the flow of that endpoint is unknown, not empty"] : []),
     ...(recorridos.some((r) => r.truncado) ? ["flow cut: the walk did not finish"] : []),
     ...sinResolverEnPasos(ix, recorridos.flatMap((r) => r.pasos)),
     ...avisosIndice(ix),
@@ -1526,7 +1526,7 @@ export function deriva(ctx: Contexto, p: DerivaParams) {
       ...(x && sinEndpoint.length ? [`calls without endpoint are served neither by this brain nor by ${x.vecinos.join(", ") || "any other"}: either the path no longer exists, or the service that serves it is not indexed or not connected`] : []),
       ...(disputadas.length ? [`${disputadas.length} calls match endpoints of more than one brain: declare which service each URL base goes to (flowbrain evidence lists them)`] : []),
       ...(sinUso.length ? [`${sinUso.length} ${sinUso.length === 1 ? "endpoint is" : "endpoints are"} not counted among the uncalled endpoints because a person marked ${sinUso.length === 1 ? "it" : "them"} as unused on purpose (motivo sin-uso in the brain's not-product.yaml); see \`sinUsoAProposito\`. Remove the entry (or use «Undo» in the viewer) to list ${sinUso.length === 1 ? "it" : "them"} again`] : []),
-      ...(programadas ? [`${programadas} ${programadas === 1 ? "scheduled task (CRON) is" : "scheduled tasks (CRON) are"} not counted among the uncalled endpoints: a schedule triggers them, not a call`] : []),
+      ...(programadas ? [`${programadas} ${programadas === 1 ? "entry triggered by a schedule, a queue, an event or the console (CRON, COLA, EVENTO, COMANDO) is" : "entries triggered by a schedule, a queue, an event or the console (CRON, COLA, EVENTO, COMANDO) are"} not counted among the uncalled endpoints: nobody calls them over HTTP`] : []),
       ...(sinAnalizar ? [`${sinAnalizar} calls with a URL built at runtime could not be analyzed: one of them may be the caller of an endpoint listed as uncalled`] : []),
       ...campos.avisos,
       ...avisosIndice(ix),

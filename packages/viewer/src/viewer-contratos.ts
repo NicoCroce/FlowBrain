@@ -46,7 +46,7 @@ export const CONTRATOS_JS = String.raw`
   var pieza = function (id) {
     var n = porId[id], a = n && n.at;
     if (a && a.ruta !== undefined) return (a.metodo ? a.metodo + " " : "") + a.ruta;
-    var m = /:(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|CRON|GRPC):(\/.*)$/.exec(id);
+    var m = /:(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|CRON|GRPC|COLA|EVENTO|COMANDO):(\/.*)$/.exec(id);
     if (m) return m[1] + " " + m[2];
     m = /:pantalla:(.*)$/.exec(id);
     return m ? m[1] : local(id);
@@ -70,7 +70,7 @@ export const CONTRATOS_JS = String.raw`
   var TIPOS_D = function () { return [["sinEndpoint", L("Nobody handles them", "Nadie las atiende")], ["sinLlamadas", L("Nobody calls them", "Nadie los llama")], ["disputada", L("Several candidates", "Varios candidatos")], ["campos", L("Mismatched fields", "Campos distintos")]]; };
   var tipoD = function (id) { var t = TIPOS_D().filter(function (x) { return x[0] === id; })[0]; return t ? t[1] : id; };
   var svcDeId = function (id) { var s = String(id || ""), i = s.indexOf(":"); return i < 0 ? s : s.slice(0, i); };
-  var metodoDe = function (texto) { var m = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|CRON|GRPC)\b/.exec(String(texto || "")); return m ? m[1] : ""; };
+  var metodoDe = function (texto) { var m = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|CRON|GRPC|COLA|EVENTO|COMANDO)\b/.exec(String(texto || "")); return m ? m[1] : ""; };
   var cerebroD = function (d, i) { return d.c !== undefined ? d.c : i; };
   // Los problemas, uno por fila; k: su clave en la lista y en el pedido al agente. Se rearman al marcar un endpoint
   // «Sin uso a propósito» (sale de la deriva) o al deshacerlo (vuelve).

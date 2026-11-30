@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { METODOS_CON_ENVOLTURA } from "@flowbrain/core";
+import { METODOS_CON_ENVOLTURA, normalizarRuta } from "@flowbrain/core";
 import { join } from "node:path";
 import { paqueteDe, type AlcanceEnvoltura, type ArchivoCrudo, type EndpointCrudo, type Envoltura, type Extraccion, type RepoFuente, type RolEnvoltura } from "./tipos.js";
 
@@ -50,7 +50,7 @@ const PALABRAS_ROL: Array<[RolEnvoltura, string[]]> = [
   ["manejo_errores", ["error", "exception", "rescue", "fault", "recover", "catch"]],
   // Antes que la guarda: `loginLimiter` limita intentos, no exige identidad.
   ["limite", ["rate", "ratelimit", "limiter", "throttle", "throttler", "slowdown"]],
-  ["guarda", ["auth", "guard", "jwt", "token", "login", "admin", "permission", "role", "acl", "protect", "passport", "secured", "preauthorize", "postauthorize", "rolesallowed", "isgranted", "signed", "apikey", "verified", "requireuser", "currentuser"]],
+  ["guarda", ["auth", "guard", "jwt", "token", "login", "admin", "permission", "role", "acl", "protect", "passport", "secured", "preauthorize", "postauthorize", "rolesallowed", "isgranted", "signed", "apikey", "verified", "requireuser", "expressjwt"]],
   ["validacion", ["valid", "schema", "zod", "joi", "yup", "pipe", "sanitiz", "input", "celebrate", "dto"]],
   ["cors", ["cors"]],
   ["seguridad", ["helmet", "security", "csrf", "xss", "hsts", "antiforgery", "securityheaders", "httpsredirect", "trustproxies", "trusthosts"]],
@@ -259,6 +259,8 @@ interface Registro {
   eco: Ecosistema;
   /** Global con prefijo de ruta: solo las rutas que empiezan así. */
   prefijos?: string[];
+  /** Rutas que deja afuera (`.unless({ path })` de express-jwt), con sus métodos si los dice. */
+  excluye?: Array<{ ruta: string | RegExp; metodos?: string[] }>;
   /** Grupo: el receptor (router) cuyas rutas envuelve, en el mismo archivo, declaradas después. */
   receptor?: string;
   /** Grupo o clase: rango de líneas (en el mismo archivo) cuyas rutas envuelve. */
@@ -369,7 +371,8 @@ function registrosJs(f: Fuente): Registro[] {
         if (n.nombre && new RegExp(`\\b${n.nombre.replace(/\$/g, "\\$")}\\s*=\\s*(?:express\\.)?Router\\s*\\(|\\b${n.nombre.replace(/\$/g, "\\$")}\\s*=\\s*new\\s+(?:Hono|Router|Koa)\\b`).test(f.t)) continue;
         const nombre = n.nombre ?? "(anonymous)";
         const enLinea = !n.nombre || ES_FUNCION.test(a.texto);
-        out.push(reg(f, nombre, n.linea, ES_APP.test(receptor) ? "global" : "grupo", { ...(prefijos ? { prefijos } : {}), ...(ES_APP.test(receptor) ? {} : { receptor }), ...(enLinea ? { enLinea: true as const } : {}) }));
+        const excluye = exclusionesUnless(a.texto);
+        out.push(reg(f, nombre, n.linea, ES_APP.test(receptor) ? "global" : "grupo", { ...(prefijos ? { prefijos } : {}), ...(excluye ? { excluye } : {}), ...(ES_APP.test(receptor) ? {} : { receptor }), ...(enLinea ? { enLinea: true as const } : {}) }));
       }
     }
   }
@@ -721,7 +724,7 @@ function claseQueContiene(f: Fuente, l: number): { linea: number; fin: number; n
 }
 
 /** Envoltura de decoradores del método (en la línea `l` o el que le sigue) y de su clase. */
-function decoradoresDeEndpoint(f: Fuente, l: number): { clase: Registro[]; ruta: Registro[]; publico: boolean } {
+function decoradoresDeEndpoint(f: Fuente, l: number, quitaGuarda: (marca: string, g: Registro) => boolean = () => true): { clase: Registro[]; ruta: Registro[]; publico: string | null } {
   const d = declaracionDesde(f, l);
   const ruta = deDecoradores(f, decoradoresDe(f, d), "ruta");
   // Parámetros del método: `Depends(x)` / `Security(x)` (FastAPI), `@Valid` (Spring).
@@ -749,10 +752,62 @@ function decoradoresDeEndpoint(f: Fuente, l: number): { clase: Registro[]; ruta:
   }
   // `[AllowAnonymous]`, `@Public()`, `@PermitAll`, `AllowAny` (DRF) en el método o en su clase: el endpoint es público.
   // Saca las guardas de la clase y también las globales y de grupo (`APP_GUARD`, `UseAuthorization`), que leen esa marca.
-  const publico = [...decoradoresDe(f, d), ...ruta, ...(c ? [...decoradoresDe(f, c.linea), ...clase] : [])].some((x) => PUBLICO.test(x.nombre));
+  const publico = [...decoradoresDe(f, d), ...ruta, ...(c ? [...decoradoresDe(f, c.linea), ...clase] : [])].find((x) => PUBLICO.test(x.nombre))?.nombre ?? null;
   ruta.splice(0, ruta.length, ...ruta.filter((r) => !PUBLICO.test(r.nombre)));
-  clase = clase.filter((r) => !PUBLICO.test(r.nombre) && !(publico && r.rol === "guarda"));
+  clase = clase.filter((r) => !PUBLICO.test(r.nombre) && !(publico && r.rol === "guarda" && quitaGuarda(publico, r)));
   return { clase, ruta, publico };
+}
+
+/** Cuerpo (texto sin comentarios) de la función, constante o clase del repo con ese nombre, hasta la siguiente de nivel superior. */
+function cuerpoDeNombre(nombre: string, fuentes: Fuente[]): string | null {
+  const n = nombre.replace(/[^\w$]/g, "");
+  if (!n) return null;
+  const re = new RegExp(`(?:^|\\n)[ \\t]*(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?(?:function\\s*\\*?\\s*${n}\\b|(?:const|let|var)\\s+${n}\\s*[=:]|class\\s+${n}\\b|def\\s+${n}\\s*\\()`);
+  for (const f of fuentes) {
+    const m = re.exec(f.sc);
+    if (!m) continue;
+    const desde = m.index + m[0].length;
+    const sig = /\n(?:export\s+|async\s+)*(?:function|const|let|var|class|def)\s/.exec(f.sc.slice(desde));
+    return f.sc.slice(m.index, sig ? desde + sig.index : undefined);
+  }
+  return null;
+}
+/** ¿El código de esa pieza rechaza pedidos? (responde 401/403 o lanza una excepción de autenticación o permisos). */
+const RECHAZA = /\b(?:401|403|Unauthori[sz]ed\w*|Forbidden\w*|HTTP_40[13]\w*|NotAuthenticated|AuthenticationFailed|PermissionDenied|AuthenticationError)\b/;
+function rechazaPedido(nombre: string, fuentes: Fuente[]): boolean {
+  const c = cuerpoDeNombre(nombre, fuentes);
+  return !!c && RECHAZA.test(c);
+}
+/**
+ * Nest: ¿el guard lee la metadata que pone la marca de público? La marca del repo es `SetMetadata(CLAVE, …)` (directo o
+ * dentro de `applyDecorators`); el guard la lee si su código nombra esa clave. Sin la definición de alguno de los dos
+ * en el repo no se puede confirmar: el guard sigue (dec. 279).
+ */
+function leeMarcaPublica(marca: string, guard: string, fuentes: Fuente[]): boolean {
+  const def = cuerpoDeNombre(marca, fuentes);
+  const clave = def ? /SetMetadata\s*\(\s*([\w$.]+|'[^']*'|"[^"]*")/.exec(def)?.[1] : undefined;
+  const cuerpo = cuerpoDeNombre(guard, fuentes);
+  if (!clave || !cuerpo) return false;
+  return /^['"]/.test(clave) ? cuerpo.includes(clave.slice(1, -1)) : new RegExp(`\\b${clave.split(".").pop()!.replace(/\$/g, "\\$")}\\b`).test(cuerpo);
+}
+/** `jwt({…}).unless({ path: ["/login", /^\\/public/, { url: "/x", methods: ["GET"] }] })`: lo que deja afuera. */
+function exclusionesUnless(texto: string): Array<{ ruta: string | RegExp; metodos?: string[] }> | null {
+  const i = texto.search(/\.unless\s*\(/);
+  if (i < 0) return null;
+  const arg = texto.slice(i);
+  const out: Array<{ ruta: string | RegExp; metodos?: string[] }> = [];
+  for (const m of arg.matchAll(/\{\s*url\s*:\s*(['"`])(\/[^'"`]*)\1\s*,\s*methods?\s*:\s*\[([^\]]*)\]/g)) out.push({ ruta: m[2]!, metodos: [...m[3]!.matchAll(/['"](\w+)['"]/g)].map((x) => x[1]!.toUpperCase()) });
+  const sinObjetos = arg.replace(/\{\s*url\s*:[^}]*\}/g, "");
+  for (const m of sinObjetos.matchAll(/(['"`])(\/[^'"`]*)\1/g)) out.push({ ruta: m[2]! });
+  const sinTextos = sinObjetos.replace(/(['"`])(?:\\.|(?!\1)[^\\])*\1/g, '""');
+  for (const m of sinTextos.matchAll(/(?<![\w)\]])\/((?:\\.|[^/\n])+)\/([gimsuy]*)/g)) {
+    try {
+      out.push({ ruta: new RegExp(m[1]!, m[2]!.replace("g", "")) });
+    } catch {
+      /* no es una expresión regular */
+    }
+  }
+  return out.length ? out : null;
 }
 
 /** Marcas de endpoint público: quien las pone dice que no se exige identidad. */
@@ -1199,6 +1254,8 @@ export function envolturasDelRepo(repo: RepoFuente, x: Extraccion): void {
       if (r.alcance === "global") {
         if (r.archivo === decl.archivo && r.linea > decl.linea && !r.receptor) continue;
         if (r.prefijos && !r.prefijos.some((p) => empiezaCon(ep.ruta, p))) continue;
+        // express-jwt y similares: `.unless({ path: [...] })` deja afuera esas rutas.
+        if (r.excluye?.some((x) => (!x.metodos || x.metodos.includes(ep.metodo)) && (typeof x.ruta === "string" ? normalizarRuta(x.ruta) === ep.ruta : x.ruta.test(ep.ruta)))) continue;
         // Grupo de Laravel por archivo de rutas (`api` → routes/api.php).
         if (r.receptor && !decl.archivo.endsWith(r.receptor)) continue;
         const rol = r.porRuta?.(ep.metodo, ep.ruta);
@@ -1223,8 +1280,12 @@ export function envolturasDelRepo(repo: RepoFuente, x: Extraccion): void {
     }
     // Decoradores, anotaciones y atributos del handler y de su clase (Nest, Python, Spring, ASP.NET, Symfony).
     if (fh && fh.eco !== "go" && fh.eco !== "ruby") {
-      const d = decoradoresDeEndpoint(fh, ep.linea);
-      if (d.publico) for (let i = lista.length - 1; i >= 0; i--) if (lista[i]!.rol === "guarda") lista.splice(i, 1);
+      // En Nest, `@Public()` no es del framework: es metadata (`SetMetadata(CLAVE, true)`) que solo apaga un guard que
+      // la lee (`reflector.getAllAndOverride(CLAVE, …)`). Se quita el guard solo si su código lee esa clave (dec. 279).
+      // En ASP.NET, Spring y DRF la marca la respeta el framework.
+      const quita = fh.eco === "js" ? (marca: string, g: Registro) => leeMarcaPublica(marca, g.nombre, fuentes) : () => true;
+      const d = decoradoresDeEndpoint(fh, ep.linea, quita);
+      if (d.publico) for (let i = lista.length - 1; i >= 0; i--) if (lista[i]!.rol === "guarda" && quita(d.publico, lista[i]!)) lista.splice(i, 1);
       lista.push(...d.clase, ...d.ruta);
     }
     // Lo que se quita (`skip_before_action`, `withoutMiddleware`) saca lo anterior con ese nombre.
@@ -1238,6 +1299,12 @@ export function envolturasDelRepo(repo: RepoFuente, x: Extraccion): void {
     }
     cadena.sort((a, b) => RANGO_ALCANCE[a.alcance] - RANGO_ALCANCE[b.alcance] || (a.alcance === "global" ? a.archivo.localeCompare(b.archivo) : 0) || (a.archivo === b.archivo ? a.linea - b.linea : 0));
     if (!cadena.length) continue;
+    // Un «usuario actual» (`currentUser`, `get_current_user`) es guarda solo si su código rechaza el pedido (401, 403,
+    // una excepción de autenticación); si solo adjunta quién es, es middleware (dec. 279).
+    for (let i = 0; i < cadena.length; i++) {
+      const r = cadena[i]!;
+      if (/current_?user/i.test(r.nombre) && r.rol !== "guarda" && rechazaPedido(r.nombre, fuentes)) cadena[i] = { ...r, rol: "guarda" };
+    }
     ep.envuelve = cadena.map((r) => {
       const s = r.simbolo ?? (r.sinSimbolo ? undefined : simbolo(r.enLinea ? "(anonymous)" : r.nombre, r.archivo, r.linea));
       return { nombre: r.nombre, rol: r.rol, alcance: r.alcance, archivo: r.archivo, linea: r.linea, ...(s ? { simbolo: s } : {}) };

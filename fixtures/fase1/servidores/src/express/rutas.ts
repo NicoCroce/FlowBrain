@@ -1,0 +1,1 @@
+export const RUTAS = { crear: "/" };

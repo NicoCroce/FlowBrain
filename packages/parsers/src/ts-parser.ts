@@ -5,6 +5,7 @@ import { cmp, normalizarRuta } from "@flowbrain/core";
 import { analizarUrl, type Parte } from "./url.js";
 import { cadaMs, esCron, leerProtos, rpcDe, rutaCron, rutaGrpc, servicioProto, type ServicioProto } from "./entradas.js";
 import { libreriaPorAliasDe, libreriasPorAlias } from "./alias.js";
+import { LIB_MINIMA, RUTA_LIB_MINIMA } from "./lib-minima.js";
 import { carpetasDeRutas, endpointNuxt, layoutsDe, rutaDeArchivo, type CarpetaDeRutas, type RutaDeArchivo } from "./rutas-archivo.js";
 import {
   type RefSimbolo,
@@ -100,7 +101,7 @@ const OPS_KYSELY: Record<string, "lee_de" | "escribe_en"> = {
   mergeInto: "escribe_en",
 };
 const OPS_PRISMA_LECTURA = new Set(["findMany", "findUnique", "findUniqueOrThrow", "findFirst", "findFirstOrThrow", "count", "aggregate", "groupBy"]);
-const DECORADORES_NEST: Record<string, string> = { Get: "GET", Post: "POST", Put: "PUT", Patch: "PATCH", Delete: "DELETE", Head: "HEAD", Options: "OPTIONS" };
+const DECORADORES_NEST: Record<string, string> = { All: "ALL", Get: "GET", Post: "POST", Put: "PUT", Patch: "PATCH", Delete: "DELETE", Head: "HEAD", Options: "OPTIONS" };
 
 const esFuenteTs = (a: string) => (EXT_TS.test(a) && !a.endsWith(".d.ts")) || EXT_SFC.test(a);
 /** Componentes de un solo archivo (Vue, Svelte, Astro): se analiza su `<script>`, con las mismas líneas. */
@@ -148,7 +149,62 @@ export const tsParser: Parser = {
   extract: (repo, avance) => extraer(repo, avance),
 };
 
-function crearPrograma(repo: RepoFuente, alLeer?: () => void): ts.Program {
+/**
+ * Paquetes del workspace por nombre (`@acme/shared` → su carpeta y su entrada en el repo), para resolver los imports
+ * entre paquetes de un monorepo sin pasar por `node_modules` (dec. 272). La entrada sale de `exports["."]`, `types`,
+ * `module`, `main` o `source` del `package.json`; si apunta a lo compilado (`dist/`, `build/`, `lib/`, `out/`) o no está
+ * en el repo, se vuelve a la fuente (`src/…` con la extensión de TypeScript) o a `src/index.*`/`index.*`.
+ */
+interface PaqueteWorkspace {
+  dir: string;
+  entrada: string | null;
+  exports: Record<string, unknown> | null;
+}
+function paquetesDelWorkspace(repo: RepoFuente): Map<string, PaqueteWorkspace> {
+  const hay = new Set(repo.archivos);
+  const out = new Map<string, PaqueteWorkspace>();
+  const EXTS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
+  const archivoDe = (dir: string, rel: string): string | null => {
+    const limpio = join(dir, rel).split("\\").join("/").replace(/^\.\//, "");
+    const sinExt = limpio.replace(/\.d\.[cm]?ts$/, "").replace(/\.[cm]?[jt]sx?$/, "");
+    const fuente = sinExt.replace(new RegExp(`^(${dir ? dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "/" : ""})(?:dist|build|lib|out)/`), "$1src/");
+    for (const base of [limpio, sinExt, fuente, `${sinExt}/index`, `${fuente}/index`]) {
+      if (hay.has(base) && esFuenteTs(base)) return base;
+      for (const e of EXTS) if (hay.has(base + e)) return base + e;
+    }
+    return null;
+  };
+  const destinoExport = (v: unknown): string | null => {
+    if (typeof v === "string") return v;
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      for (const k of ["types", "source", "import", "module", "default", "require", "node"]) {
+        const r = destinoExport((v as Record<string, unknown>)[k]);
+        if (r) return r;
+      }
+    }
+    return null;
+  };
+  for (const a of repo.archivos) {
+    if (a !== "package.json" && !a.endsWith("/package.json")) continue;
+    let pj: Record<string, unknown>;
+    try {
+      pj = JSON.parse(readFileSync(join(repo.raiz, a), "utf8")) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (typeof pj["name"] !== "string") continue;
+    const dir = a.includes("/") ? a.slice(0, a.lastIndexOf("/")) : "";
+    const exp = pj["exports"];
+    const exports = exp && typeof exp === "object" && !Array.isArray(exp) && Object.keys(exp).some((k) => k.startsWith(".")) ? (exp as Record<string, unknown>) : null;
+    const candidatas = [destinoExport(exports ? exports["."] : exp), ...["types", "typings", "source", "module", "main"].map((k) => (typeof pj[k] === "string" ? (pj[k] as string) : null)), "src/index", "index"];
+    let entrada: string | null = null;
+    for (const c of candidatas) if (c && !entrada) entrada = archivoDe(dir, c);
+    out.set(pj["name"], { dir, entrada, exports });
+  }
+  return out;
+}
+
+function crearPrograma(repo: RepoFuente, alLeer?: () => void): { programa: ts.Program; esPropio: (lit: string, relContenedor: string) => boolean } {
   const opciones: ts.CompilerOptions = {
     noLib: true,
     noEmit: true,
@@ -163,32 +219,63 @@ function crearPrograma(repo: RepoFuente, alLeer?: () => void): ts.Program {
     experimentalDecorators: true,
   };
   const host = ts.createCompilerHost(opciones, true);
-  // Alias de `paths` de los tsconfig de cada paquete (p. ej. `@infra/*`), además de los imports relativos.
+  // Alias de `paths` (p. ej. `@infra/*`) y `baseUrl` del tsconfig de cada paquete, además de los imports relativos. El
+  // tsconfig es el del paquete o, si no tiene, el más cercano hacia arriba hasta la raíz (como `tsc`); `extends` lo
+  // sigue el propio TypeScript (dec. 272).
+  const hay = new Set(repo.archivos);
   const opcionesPorPaquete = new Map<string, ts.CompilerOptions>();
   for (const paquete of repo.paquetes) {
-    const tsconfigs = repo.archivos.filter((a) => {
+    let tsconfigs = repo.archivos.filter((a) => {
       const dir = a.includes("/") ? a.slice(0, a.lastIndexOf("/")) : "";
-      return dir === paquete && /(^|\/)tsconfig[^/]*\.json$/.test(a);
+      return dir === paquete && /(^|\/)[tj]sconfig[^/]*\.json$/.test(a);
     });
+    // Sin uno propio, el más cercano hacia arriba (`jsconfig.json` en un proyecto JavaScript).
+    for (let dir = paquete; !tsconfigs.length && dir; ) {
+      dir = dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : "";
+      tsconfigs = ["tsconfig.json", "jsconfig.json"].map((n) => (dir ? `${dir}/${n}` : n)).filter((t) => hay.has(t));
+    }
     const o: ts.CompilerOptions = { ...opciones };
     for (const t of tsconfigs) {
       const abs = join(repo.raiz, t);
       const leido = ts.readConfigFile(abs, ts.sys.readFile);
       if (leido.error) continue;
       const parsed = ts.parseJsonConfigFileContent(leido.config, ts.sys, join(abs, ".."), undefined, abs);
-      if (parsed.options.paths && !o.paths) {
-        o.paths = parsed.options.paths;
+      if ((parsed.options.paths || parsed.options.baseUrl) && !o.paths && !o.baseUrl) {
+        if (parsed.options.paths) o.paths = parsed.options.paths;
         o.baseUrl = parsed.options.baseUrl ?? join(abs, "..");
         if (parsed.options.pathsBasePath) o.pathsBasePath = parsed.options.pathsBasePath;
       }
     }
     opcionesPorPaquete.set(paquete, o);
   }
+  const workspace = paquetesDelWorkspace(repo);
+  /** `@acme/shared` o `@acme/shared/sub`: el archivo del repo al que va, si es un paquete del workspace. */
+  const delWorkspace = (lit: string): string | null => {
+    const nombre = nombreDePaquete(lit);
+    const p = workspace.get(nombre);
+    if (!p) return null;
+    const sub = lit.slice(nombre.length).replace(/^\//, "");
+    if (!sub) return p.entrada;
+    const exp = p.exports?.[`./${sub}`];
+    const destino = typeof exp === "string" ? exp : exp && typeof exp === "object" ? ((exp as Record<string, unknown>)["types"] ?? (exp as Record<string, unknown>)["import"] ?? (exp as Record<string, unknown>)["default"]) : null;
+    const EXTS = [".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs"];
+    const bases = [typeof destino === "string" ? destino : null, `src/${sub}`, sub].filter((x): x is string => !!x);
+    for (const b of bases) {
+      const limpio = (p.dir ? `${p.dir}/` : "") + b.replace(/^\.\//, "").replace(/\.d\.[cm]?ts$/, "").replace(/\.[cm]?[jt]sx?$/, "");
+      for (const c of [limpio, `${limpio}/index`]) for (const e of EXTS) if (hay.has(c + e)) return c + e;
+    }
+    return null;
+  };
   // Solo resoluciones dentro del repo: determinístico e independiente de node_modules.
   host.resolveModuleNameLiterals = (literales, contenedor, _redir, opts) => {
     const relContenedor = contenedor.startsWith(repo.raiz + "/") ? contenedor.slice(repo.raiz.length + 1) : "";
     const o = opcionesPorPaquete.get(paqueteDe(repo, relContenedor)) ?? opts;
     return literales.map((lit) => {
+      const ws = lit.text.startsWith(".") ? null : delWorkspace(lit.text);
+      if (ws) {
+        const ext = /\.[cm]?tsx?$/.test(ws) ? (ws.endsWith(".tsx") ? ts.Extension.Tsx : ts.Extension.Ts) : ws.endsWith(".jsx") ? ts.Extension.Jsx : ts.Extension.Js;
+        return { resolvedModule: { resolvedFileName: join(repo.raiz, ws), extension: ext, isExternalLibraryImport: false } };
+      }
       const r = ts.resolveModuleName(lit.text, contenedor, lit.text.startsWith(".") ? opts : o, host);
       const m = r.resolvedModule;
       if (!m || m.isExternalLibraryImport || !m.resolvedFileName.startsWith(repo.raiz + "/") || m.resolvedFileName.includes("/node_modules/")) {
@@ -197,9 +284,24 @@ function crearPrograma(repo: RepoFuente, alLeer?: () => void): ts.Program {
       return r;
     });
   };
+  /**
+   * Un import que debería ir a un archivo del repo: relativo, de un paquete del workspace, o que coincide con un alias
+   * de `paths` del paquete. Si no se resolvió, es un hueco (`lectura`), no una librería de afuera.
+   */
+  const esPropio = (lit: string, relContenedor: string): boolean => {
+    // Estilos, imágenes, datos y otros recursos que trae el bundler no son código: no es un hueco que no resuelvan.
+    const ext = /\.([A-Za-z0-9]+)(?:\?.*)?$/.exec(lit.split("/").pop() ?? "")?.[1]?.toLowerCase();
+    if (ext && !/^([cm]?[jt]sx?|vue|svelte|astro)$/.test(ext)) return false;
+    if (lit.startsWith(".") || lit.startsWith("/")) return true;
+    if (workspace.has(nombreDePaquete(lit))) return true;
+    const paths = opcionesPorPaquete.get(paqueteDe(repo, relContenedor))?.paths;
+    return !!paths && Object.keys(paths).some((k) => (k.endsWith("*") ? lit.startsWith(k.slice(0, -1)) : lit === k));
+  };
   // Los componentes de un solo archivo entran como `X.vue.ts` con solo su `<script>`; los imports de `./X.vue` van ahí.
+  // Los tipos mínimos (`Promise`, `Array`, `Map`…) entran como un archivo virtual fuera del repo.
   const original = host.getSourceFile.bind(host);
   host.getSourceFile = (nombre, idioma, onError, crear) => {
+    if (nombre === RUTA_LIB_MINIMA) return ts.createSourceFile(nombre, LIB_MINIMA, idioma, true, ts.ScriptKind.TS);
     if (alLeer && nombre.startsWith(repo.raiz + "/")) alLeer();
     if (nombre.endsWith(SUFIJO_SFC) && EXT_SFC.test(nombre.slice(0, -SUFIJO_SFC.length))) {
       const texto = ts.sys.readFile(nombre.slice(0, -SUFIJO_SFC.length));
@@ -208,7 +310,7 @@ function crearPrograma(repo: RepoFuente, alLeer?: () => void): ts.Program {
     return original(nombre, idioma, onError, crear);
   };
   const existe = host.fileExists.bind(host);
-  host.fileExists = (f) => (f.endsWith(SUFIJO_SFC) && EXT_SFC.test(f.slice(0, -SUFIJO_SFC.length)) ? existe(f.slice(0, -SUFIJO_SFC.length)) : existe(f));
+  host.fileExists = (f) => (f === RUTA_LIB_MINIMA ? true : f.endsWith(SUFIJO_SFC) && EXT_SFC.test(f.slice(0, -SUFIJO_SFC.length)) ? existe(f.slice(0, -SUFIJO_SFC.length)) : existe(f));
   const resolverConAlias = host.resolveModuleNameLiterals;
   host.resolveModuleNameLiterals = (literales, contenedor, redir, opts, ...resto) => {
     const base = resolverConAlias!(literales, contenedor, redir, opts, ...resto);
@@ -222,7 +324,7 @@ function crearPrograma(repo: RepoFuente, alLeer?: () => void): ts.Program {
     });
   };
   const archivos = repo.archivos.filter(esFuenteTs).map((a) => join(repo.raiz, a) + (EXT_SFC.test(a) ? SUFIJO_SFC : ""));
-  return ts.createProgram(archivos, opciones, host);
+  return { programa: ts.createProgram([RUTA_LIB_MINIMA, ...archivos], opciones, host), esPropio };
 }
 
 function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extraccion {
@@ -234,7 +336,7 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
   // Los CTE pueden declararse en un fragmento y usarse en otro (`${ctes(…)} … ${FROM}`): se filtran con los de todo el repo.
   const ctesRepo = new Set<string>();
   const deSql = new Set<object>();
-  const programa = crearPrograma(repo, avance && (() => avance(0.4 * Math.min(1, ++leidos / fuentesTs))));
+  const { programa, esPropio } = crearPrograma(repo, avance && (() => avance(0.4 * Math.min(1, ++leidos / fuentesTs))));
   avance?.(0.4);
   const checker = programa.getTypeChecker();
   const rel = (sf: ts.SourceFile) => sfcReal(sf.fileName.slice(repo.raiz.length + 1).split("\\").join("/"));
@@ -274,16 +376,41 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
     return s;
   };
 
-  /** Módulo de origen de un identificador importado (`import x from "axios"` → "axios"). */
+  /**
+   * Módulo de origen de un identificador importado: `import x from "axios"`, `import x = require("axios")` y, en
+   * CommonJS, `const x = require("axios")`, `const { Router } = require("express")` o `const r = require("express").Router` (dec. 275).
+   */
   const moduloDe = (id: ts.Node): string | null => {
     const s = checker.getSymbolAtLocation(id);
     for (const d of s?.declarations ?? []) {
       let n: ts.Node | undefined = d;
-      while (n && !ts.isImportDeclaration(n)) n = n.parent;
+      while (n && !ts.isImportDeclaration(n) && !ts.isImportEqualsDeclaration(n) && !ts.isVariableDeclaration(n) && !ts.isSourceFile(n)) n = n.parent;
       if (n && ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier)) return n.moduleSpecifier.text;
+      if (n && ts.isImportEqualsDeclaration(n) && ts.isExternalModuleReference(n.moduleReference) && ts.isStringLiteral(n.moduleReference.expression)) return n.moduleReference.expression.text;
+      if (n && ts.isVariableDeclaration(n) && n.initializer) {
+        const m = moduloDeRequire(n.initializer);
+        if (m) return m;
+      }
     }
     return null;
   };
+  /** `require("m")`, `require("m").x` o `require("m").x.y`: el módulo. */
+  const moduloDeRequire = (e: ts.Expression): string | null => {
+    let x = e;
+    while (ts.isPropertyAccessExpression(x) || ts.isParenthesizedExpression(x) || ts.isAwaitExpression(x)) x = x.expression;
+    if (!ts.isCallExpression(x) || !((ts.isIdentifier(x.expression) && x.expression.text === "require") || x.expression.kind === ts.SyntaxKind.ImportKeyword)) return null;
+    const a = x.arguments[0];
+    return a && ts.isStringLiteralLike(a) ? a.text : null;
+  };
+  /** `require("./x")` o `import("./x")` (con o sin `await`): el archivo del repo que carga, como símbolo de módulo. */
+  const moduloCargado = (e: ts.Expression | undefined): ts.Symbol | undefined => {
+    let x = e;
+    while (x && (ts.isParenthesizedExpression(x) || ts.isAwaitExpression(x))) x = x.expression;
+    const esCarga = !!x && ts.isCallExpression(x) && ((ts.isIdentifier(x.expression) && x.expression.text === "require") || x.expression.kind === ts.SyntaxKind.ImportKeyword);
+    return esCarga && (x as ts.CallExpression).arguments[0] ? checker.getSymbolAtLocation((x as ts.CallExpression).arguments[0]!) : undefined;
+  };
+  /** El módulo de una expresión: un identificador importado o un `require("m")` en el lugar. */
+  const moduloDeExpr = (e: ts.Expression): string | null => (ts.isIdentifier(e) ? moduloDe(e) : moduloDeRequire(e));
 
   const declaracion = (n: ts.Node, prof = 0): ts.Declaration | undefined => {
     const d = resolver(n)?.declarations?.[0];
@@ -293,19 +420,6 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
   const inicializador = (n: ts.Node): ts.Expression | undefined => {
     const d = declaracion(n);
     return d && ts.isVariableDeclaration(d) ? d.initializer : undefined;
-  };
-
-  /** ¿La expresión es `express()`, `Router()`, `express.Router()` o `fastify()`? */
-  const frameworkDeInstancia = (receptor: ts.Expression): "express" | "fastify" | null => {
-    const ini = ts.isIdentifier(receptor) ? inicializador(receptor) : undefined;
-    if (!ini || !ts.isCallExpression(ini)) return null;
-    const c = ini.expression;
-    const base = ts.isPropertyAccessExpression(c) ? c.expression : c;
-    if (!ts.isIdentifier(base)) return null;
-    const mod = moduloDe(base);
-    if (mod === "express") return "express";
-    if (mod === "fastify") return "fastify";
-    return null;
   };
 
   /**
@@ -747,6 +861,19 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
         const provide = propiedad(n, "provide");
         const clase = propiedad(n, "useClass") ?? propiedad(n, "useExisting");
         if (provide && clase) ligar(declDe(provide), declDe(clase));
+        // `useFactory: () => new X(…)` y `useValue: new X(…)`: la clase que se construye (dec. 274).
+        // (Esta pasada corre antes de que existan los ayudantes de funciones: se leen a mano.)
+        const fab = provide ? propiedad(n, "useFactory") : undefined;
+        const valor = provide ? propiedad(n, "useValue") : undefined;
+        const devueltos: ts.Expression[] = valor ? [valor] : [];
+        if (fab && (ts.isArrowFunction(fab) || ts.isFunctionExpression(fab))) {
+          if (!ts.isBlock(fab.body)) devueltos.push(fab.body);
+          else for (const st of fab.body.statements) if (ts.isReturnStatement(st) && st.expression) devueltos.push(st.expression);
+        }
+        for (let x of devueltos) {
+          while (ts.isParenthesizedExpression(x) || ts.isAsExpression(x)) x = x.expression;
+          if (ts.isNewExpression(x)) ligar(declDe(provide), declDe(x.expression));
+        }
       }
       if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === "to") {
         const b = n.expression.expression;
@@ -806,6 +933,26 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
     return out;
   };
 
+  /** `exports.x` o `module.exports.x` → `x`; `module.exports` → `""`; cualquier otra cosa → `null`. */
+  const exportCjs = (e: ts.Expression): string | null => {
+    if (!ts.isPropertyAccessExpression(e)) return null;
+    if (ts.isIdentifier(e.expression) && e.expression.text === "module" && e.name.text === "exports") return "";
+    if (ts.isIdentifier(e.expression) && e.expression.text === "exports") return e.name.text;
+    return ts.isPropertyAccessExpression(e.expression) && exportCjs(e.expression) === "" ? e.name.text : null;
+  };
+  /** Objeto literal asignado a `module.exports`: sus funciones se nombran por su clave. */
+  const esObjetoCjs = (o: ts.ObjectLiteralExpression) => ts.isBinaryExpression(o.parent) && o.parent.right === o && o.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && exportCjs(o.parent.left) === "";
+  /** Funciones que exporta una sentencia CommonJS de nivel superior: `[nombre, función, nodo para la línea]`. */
+  const funcionesCjs = (st: ts.Statement): Array<[string, ts.Node, ts.Node]> => {
+    if (!ts.isExpressionStatement(st) || !ts.isBinaryExpression(st.expression) || st.expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return [];
+    const { left, right } = st.expression;
+    const n = exportCjs(left);
+    if (n === null) return [];
+    const f = funcionLiteral(right);
+    if (f) return [[n || (ts.isFunctionExpression(f) && f.name ? f.name.text : "module.exports"), f, st]];
+    const o = sinEnvoltura(right);
+    return n === "" && ts.isObjectLiteralExpression(o) ? funcionesDeObjeto(o).map(([k, nodo, cuerpo]) => [k, cuerpo, nodo] as [string, ts.Node, ts.Node]) : [];
+  };
   /** Símbolo destino de una declaración: `Clase.metodo` o `funcion`, con su archivo. Varios si es una interfaz. */
   const destinos = (d: ts.Declaration): Array<{ archivo: string; simbolo: string }> => {
     const sf = d.getSourceFile();
@@ -816,7 +963,17 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
     if ((ts.isPropertyAssignment(d) || ts.isMethodDeclaration(d)) && ts.isObjectLiteralExpression(d.parent)) {
       const o = nombreObjeto(d.parent);
       const es = ts.isMethodDeclaration(d) || !!funcionLiteral(d.initializer);
+      if (es && d.name && (ts.isIdentifier(d.name) || ts.isStringLiteral(d.name)) && !o && esObjetoCjs(d.parent) && ts.isExpressionStatement(d.parent.parent.parent) && ts.isSourceFile(d.parent.parent.parent.parent)) return [{ archivo: rel(sf), simbolo: d.name.text }];
       return o && es && d.name && (ts.isIdentifier(d.name) || ts.isStringLiteral(d.name)) ? [{ archivo: rel(sf), simbolo: `${o}.${d.name.text}` }] : [];
+    }
+    // CommonJS: `exports.x = function…` (la declaración es `exports.x`) y `module.exports = function f…`.
+    if (ts.isPropertyAccessExpression(d) && ts.isBinaryExpression(d.parent) && d.parent.left === d && funcionLiteral(d.parent.right) && ts.isExpressionStatement(d.parent.parent) && ts.isSourceFile(d.parent.parent.parent)) {
+      const n = exportCjs(d);
+      if (n) return [{ archivo: rel(sf), simbolo: n }];
+    }
+    if (ts.isBinaryExpression(d) && exportCjs(d.left) === "" && ts.isExpressionStatement(d.parent) && ts.isSourceFile(d.parent.parent)) {
+      const f = funcionLiteral(d.right);
+      if (f) return [{ archivo: rel(sf), simbolo: ts.isFunctionExpression(f) && f.name ? f.name.text : "module.exports" }];
     }
     if (ts.isVariableDeclaration(d) && ts.isIdentifier(d.name) && funcionLiteral(d.initializer)) {
       return [{ archivo: rel(sf), simbolo: d.name.text }];
@@ -928,6 +1085,17 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
    * (`@Inject(TOKEN)`), una variable con su inicializador o el tipo declarado (`private readonly _x: RemoveUser`).
    */
   const clasesDe = (e0: ts.Expression, prof = 0): ts.ClassLikeDeclaration[] => {
+    const r = conocidas(e0, prof);
+    if (r.length) return r;
+    const td = checker.getTypeAtLocation(sinEnvoltura(e0)).getSymbol()?.declarations?.[0];
+    return esConcreta(td) ? [td] : [];
+  };
+  /**
+   * Las clases que es un valor por cómo se construye o se inyecta, sin mirar el tipo declarado: `new X()`, una variable
+   * o un campo con su inicializador, lo inyectado con un token ligado (`@Inject(TOKEN)`), o el tipo usado como token
+   * (`constructor(private pasarela: Pasarela)` con `{ provide: Pasarela, useClass: Stripe }`). Vacío si no se sabe.
+   */
+  const conocidas = (e0: ts.Expression, prof = 0): ts.ClassLikeDeclaration[] => {
     const e = sinEnvoltura(e0);
     if (prof > 3) return [];
     if (ts.isNewExpression(e)) {
@@ -939,19 +1107,47 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
     if (esConcreta(d)) return [d];
     if (d && (ts.isParameter(d) || ts.isPropertyDeclaration(d))) {
       const inj = decorador(d, "Inject") ?? decorador(d, "inject");
-      const token = inj && ts.isCallExpression(inj) ? declDe(inj.arguments[0]) : undefined;
+      const tipo = d.type && ts.isTypeReferenceNode(d.type) ? real(checker.getSymbolAtLocation(d.type.typeName))?.declarations?.[0] : undefined;
+      const token = inj && ts.isCallExpression(inj) ? declDe(inj.arguments[0]) : tipo;
       const ligada = token ? ligadas.get(token) : undefined;
       if (ligada?.length) return ligada;
     }
-    if (d && ts.isVariableDeclaration(d) && d.initializer) {
-      const r = clasesDe(d.initializer, prof + 1);
+    if (d && (ts.isVariableDeclaration(d) || ts.isPropertyDeclaration(d)) && d.initializer) {
+      const r = conocidas(d.initializer, prof + 1);
       if (r.length) return r;
     }
-    const td = checker.getTypeAtLocation(e).getSymbol()?.declarations?.[0];
-    return esConcreta(td) ? [td] : [];
+    return [];
   };
-  /** Las candidatas de una llamada a un miembro abstracto: dos o más es un despacho dinámico. */
-  const candidatas = (d: ts.Declaration) => (ABSTRACTO(d) && contenedor(d)?.name ? destinos(d) : []);
+  /** Clases que extienden o implementan `c`, a cualquier distancia. */
+  const descendientes = (c: ts.Node): ts.ClassLikeDeclaration[] => {
+    const out: ts.ClassLikeDeclaration[] = [];
+    const pend = [...(implementan.get(c) ?? [])];
+    while (pend.length) {
+      const k = pend.shift()!;
+      if (out.includes(k)) continue;
+      out.push(k);
+      pend.push(...(implementan.get(k) ?? []));
+    }
+    return out;
+  };
+  /** Un archivo de tests: sus clases (dobles, fakes) no son candidatas de una llamada del código de producción. */
+  const DE_TEST = /[._-](test|spec)\.[^./]+$|(^|\/)(__tests__|__mocks__|tests?|e2e)\//;
+  /**
+   * Las candidatas de una llamada: a un miembro abstracto, sus implementaciones; a un método concreto que alguna
+   * subclase redefine, el de la clase y cada redefinición (dec. 274). Dos o más es un despacho dinámico.
+   */
+  const candidatas = (d: ts.Declaration, desdeArchivo?: string): Array<{ archivo: string; simbolo: string }> => {
+    const c = contenedor(d);
+    if (!c?.name) return [];
+    const prod = !desdeArchivo || !DE_TEST.test(desdeArchivo);
+    const util = (xs: Array<{ archivo: string; simbolo: string }>) => (prod ? xs.filter((x) => !DE_TEST.test(x.archivo)) : xs);
+    if (ABSTRACTO(d)) return util(destinos(d));
+    const m = nombreMiembro(d as ts.ClassElement);
+    if (!ts.isMethodDeclaration(d) || !m || !ts.isClassLike(c)) return [];
+    const redefinen = descendientes(c).filter((k) => k.name && k.members.some((x) => nombreMiembro(x) === m && esFuncionMiembro(x)));
+    if (!redefinen.length) return [];
+    return util([{ archivo: rel(c.getSourceFile()), simbolo: `${c.name.text}.${m}` }, ...redefinen.map((k) => ({ archivo: rel(k.getSourceFile()), simbolo: `${k.name!.text}.${m}` }))]);
+  };
   /** Por qué parámetros de `fn` despacha (también los que pasa a otro ejecutor genérico). */
   const rutasMemo = new Map<ts.Node, Set<string>>();
   const rutasGenericas = (fn: ts.SignatureDeclaration): Set<string> => {
@@ -1026,7 +1222,9 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
     ts.isFunctionDeclaration(d) ||
     ts.isMethodDeclaration(d) ||
     (ts.isPropertyAssignment(d) && !!funcionLiteral(d.initializer)) ||
-    (ts.isVariableDeclaration(d) && !!funcionLiteral(d.initializer));
+    (ts.isVariableDeclaration(d) && !!funcionLiteral(d.initializer)) ||
+    (ts.isPropertyAccessExpression(d) && ts.isBinaryExpression(d.parent) && d.parent.left === d && !!funcionLiteral(d.parent.right)) ||
+    (ts.isBinaryExpression(d) && !!funcionLiteral(d.right));
   /**
    * La llamada `n` solo ocurre en el camino de error del cuerpo `tope` (`si_falla`): dentro del bloque de un `catch`,
    * de la función que se le pasa a `.catch(…)` (o como segundo argumento de `.then(ok, error)`), o de un manejador de
@@ -1052,9 +1250,9 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
     sinResolver?: LlamadaSinResolver[],
   ) => {
     const fnPropia = fnDeCuerpo(cuerpo);
-    const agregar = (d: ts.Declaration, n: ts.Node, extra?: { despacho?: Despacho; liga?: Liga[] | null; solo?: Set<string> }) => {
+    const agregar = (d: ts.Declaration, n: ts.Node, extra?: { despacho?: Despacho; liga?: Liga[] | null; solo?: Set<string>; objetivos?: Array<{ archivo: string; simbolo: string }> }) => {
       const sf = enCaminoDeError(n, cuerpo);
-      for (const t of destinos(d)) {
+      for (const t of extra?.objetivos ?? destinos(d)) {
         if (t.archivo === archivo && t.simbolo === desde) continue;
         if (extra?.solo && !extra.solo.has(`${t.archivo}#${t.simbolo}`)) continue;
         // Cada llamada con su línea: `quien_llama` las cita todas; el recorrido sigue un paso por destino.
@@ -1068,31 +1266,35 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
      * Devuelve `null` si no es un despacho dinámico (se agrega como siempre).
      */
     const despachar = (d: ts.Declaration, e: ts.PropertyAccessExpression, n: ts.Node): boolean => {
-      if (!fnPropia) return false;
-      const cands = candidatas(d);
-      if (cands.length < 2) return false;
-      let por = rutaDeParametro(e.expression, fnPropia);
-      if (por === null) {
-        const r = sinEnvoltura(e.expression);
-        const v = ts.isIdentifier(r) ? declDeId(r) : undefined;
-        if (!v || !ts.isVariableDeclaration(v) || funcionDe(v) !== fnPropia) return false;
-        const cs = v.initializer ? clasesDe(v.initializer) : [];
-        if (cs.length) {
-          // `const uc: IUseCase = new Crear()`: va a la de su inicializador.
-          const elegidas = new Set<string>();
-          for (const cad of cs.map(cadenaDe)) {
-            const t = cad.map((c) => cands.find((x) => `${x.archivo}#${x.simbolo.slice(0, x.simbolo.lastIndexOf("."))}` === c)).find(Boolean);
-            if (t) elegidas.add(`${t.archivo}#${t.simbolo}`);
-          }
-          if (elegidas.size) {
-            agregar(d, n, { solo: elegidas });
-            return true;
-          }
-        }
-        por = "?";
+      const cands = candidatas(d, archivo);
+      // Una sola implementación del código de producción (las de tests no cuentan): va a esa.
+      if (cands.length === 1 && ABSTRACTO(d)) {
+        agregar(d, n, { objetivos: cands });
+        return true;
       }
+      if (cands.length < 2) return false;
+      const r = sinEnvoltura(e.expression);
+      // Lo que se sabe del receptor por cómo se construye o se inyecta (`new X()`, `@Inject(TOKEN)`, `useClass`):
+      // va a la implementación de esa clase (la primera de su cadena que la define).
+      const cs = conocidas(r);
+      if (cs.length) {
+        const elegidas = new Map<string, { archivo: string; simbolo: string }>();
+        for (const cad of cs.map(cadenaDe)) {
+          const t = cad.map((c) => cands.find((x) => `${x.archivo}#${x.simbolo.slice(0, x.simbolo.lastIndexOf("."))}` === c)).find(Boolean);
+          if (t) elegidas.set(`${t.archivo}#${t.simbolo}`, t);
+        }
+        if (elegidas.size) {
+          agregar(d, n, { objetivos: [...elegidas.values()] });
+          return true;
+        }
+      }
+      // `this.metodo()` dentro de la clase: el de la clase (una subclase que lo redefine se ve desde su propio recorrido).
+      if (r.kind === ts.SyntaxKind.ThisKeyword || r.kind === ts.SyntaxKind.SuperKeyword) return false;
+      // Por un parámetro lo resuelve quien llama (`liga`); un campo (`this.pasarela`) o una variable que no se sabe
+      // resolver queda como despacho sin resolver, con aviso, en vez de abrirse a todas las candidatas (dec. 274).
+      const por = (fnPropia ? rutaDeParametro(r, fnPropia) : null) ?? "?";
       const c = contenedor(d)!;
-      agregar(d, n, { despacho: { por, abstracto: `${c.name!.text}.${nombreMiembro(d as ts.ClassElement)}`, candidatos: cands.length, llamada: e.getText().replace(/\s+/g, " ").slice(0, 80) } });
+      agregar(d, n, { objetivos: cands, despacho: { por, abstracto: `${c.name!.text}.${nombreMiembro(d as ts.ClassElement)}`, candidatos: cands.length, llamada: e.getText().replace(/\s+/g, " ").slice(0, 80) } });
       return true;
     };
     // `export const api = { crear, listar: traerPedidos }`: la propiedad es otro nombre de esa función.
@@ -1639,7 +1841,7 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
   // ya están los símbolos de todos los archivos). Sin un único método claro, queda en la línea que la declara.
   const protos = leerProtos(repo);
   interface EntradaPendiente {
-    metodo: "CRON" | "GRPC";
+    metodo: "CRON" | "GRPC" | "COLA" | "EVENTO" | "COMANDO";
     archivo: string;
     linea: number;
     destinos: Array<{ archivo: string; simbolo: string }>;
@@ -1722,7 +1924,150 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
     if (protos.servicios.length || /getService\s*[<(]/.test(sf.text)) ver(sf);
     return out;
   };
+  /** Ruta de una entrada que no es HTTP: `/cola/trabajo`, `/evento`, `/comando`, con cada parte sin espacios. */
+  const rutaDeEntrada = (...partes: Array<string | null | undefined>) => "/" + partes.filter((x): x is string => !!x).map((x) => x.replace(/[^A-Za-z0-9._~@:-]+/g, "-").replace(/^-+|-+$/g, "")).filter(Boolean).join("/");
+  /**
+   * Lo que ejecuta una entrada: si es una función escrita en el lugar (`new Worker("q", async (job) => …)`), un símbolo
+   * sintético con lo que llama su cuerpo, para que el recorrido tenga por dónde empezar; si no, sus destinos.
+   */
+  const handlerDeEntrada = (e: ts.Expression | undefined, archivo: string, nombre: string): Array<{ archivo: string; simbolo: string }> => {
+    if (!e) return [];
+    const fn = funcionLiteral(sinEnvoltura(e));
+    const arc = porRuta.get(archivo);
+    if (!fn || !arc) return destinosDeHandler(e, archivo);
+    let sim = nombre;
+    if (arc.simbolos.some((x) => x.nombre === sim)) sim = `${nombre} (L${linea(fn)})`;
+    arc.simbolos.push({ linea: linea(fn), nombre: sim, tipo: "funcion", fin: finDe(fn) });
+    const tmp = new Map<string, Invocacion>();
+    const sr: LlamadaSinResolver[] = [];
+    invocacionesDe(fn, sim, archivo, tmp, sr);
+    if (tmp.size) arc.invoca = [...(arc.invoca ?? []), ...tmp.values()];
+    if (sr.length) arc.sinResolver = [...(arc.sinResolver ?? []), ...sr];
+    return [{ archivo, simbolo: sim }];
+  };
+  /** Métodos de un subscriber de entidades de TypeORM (`@EventSubscriber()`). */
+  const EVENTOS_ENTIDAD = /^(after|before)(Insert|Update|Remove|SoftRemove|Recover|Load|TransactionStart|TransactionCommit|TransactionRollback)$/;
+  /**
+   * Entradas que dispara una cola, un broker, un socket o la consola (dec. 277): consumidores de colas (Bull y BullMQ,
+   * `@Processor`/`@Process`, `new Worker`, `queue.process`), de SQS, RabbitMQ y Kafka; eventos y mensajes
+   * (`@EventPattern`, `@MessagePattern`, `@OnEvent`, `@SubscribeMessage`, subscribers de TypeORM); comandos de consola
+   * (nest-commander, nestjs-console, commander, yargs). Son endpoints `COLA`, `EVENTO` y `COMANDO`: inicio de un
+   * recorrido igual que uno HTTP, aunque nadie del repo publique el mensaje.
+   */
+  /** El nombre de una cola, evento o comando: el valor de una constante del repo si lo tiene, o el texto escrito. */
+  const nombreEnt = (e: ts.Expression): string => {
+    const t = textoRuta(e);
+    return t && !t.includes("{") ? t : textoDe(e);
+  };
+  const entradasDeFramework = (n: ts.Node, archivo: string) => {
+    if (ts.isMethodDeclaration(n) && ts.isClassDeclaration(n.parent) && n.parent.name) {
+      const c = n.parent, clase = c.name!.text, m = nombreMiembro(n);
+      if (!m) return;
+      const propio = [{ archivo, simbolo: `${clase}.${m}` }];
+      const lin = linea(n);
+      const arg0 = (d: ts.CallExpression | ts.Identifier | null) => (d && ts.isCallExpression(d) ? d.arguments[0] : undefined);
+      const nombreDe = (e: ts.Expression | undefined, ...claves: string[]): string | null => {
+        if (!e) return null;
+        const x = sinEnvoltura(e);
+        if (ts.isObjectLiteralExpression(x)) {
+          for (const k of claves) {
+            const v = propiedad(x, k);
+            if (v) return nombreEnt(v);
+          }
+          return null;
+        }
+        return nombreEnt(x);
+      };
+      const proc = decorador(c, "Processor");
+      const cola = nombreDe(arg0(proc), "name", "queue");
+      const process = decorador(n, "Process");
+      if (proc && process) entradasPend.push({ metodo: "COLA", archivo, linea: lin, destinos: propio, ruta: rutaDeEntrada(cola, nombreDe(arg0(process), "name")) });
+      // BullMQ: `@Processor("q") class X extends WorkerHost { process(job) }`.
+      else if (proc && m === "process" && !c.members.some((x) => decorador(x, "Process"))) entradasPend.push({ metodo: "COLA", archivo, linea: lin, destinos: propio, ruta: rutaDeEntrada(cola) });
+      for (const [dec, metodo, claves] of [["SqsMessageHandler", "COLA", ["name"]], ["RabbitSubscribe", "COLA", ["queue", "routingKey"]], ["EventPattern", "EVENTO", ["cmd", "pattern"]], ["MessagePattern", "EVENTO", ["cmd", "pattern"]], ["OnEvent", "EVENTO", []]] as const) {
+        const d = decorador(n, dec);
+        if (d) entradasPend.push({ metodo, archivo, linea: lin, destinos: propio, ruta: rutaDeEntrada(nombreDe(arg0(d), ...claves) ?? m) });
+      }
+      const ws = decorador(n, "SubscribeMessage");
+      if (ws) entradasPend.push({ metodo: "EVENTO", archivo, linea: lin, destinos: propio, ruta: rutaDeEntrada("ws", nombreDe(arg0(ws)) ?? m) });
+      // Subscriber de entidades de TypeORM: `listenTo() { return Usuario }` dice de cuál.
+      if (decorador(c, "EventSubscriber") && EVENTOS_ENTIDAD.test(m)) {
+        const lt = c.members.find((x) => nombreMiembro(x) === "listenTo");
+        const ret = lt && ts.isMethodDeclaration(lt) ? retornos(lt)[0] : undefined;
+        entradasPend.push({ metodo: "EVENTO", archivo, linea: lin, destinos: propio, ruta: rutaDeEntrada(ret ? ret.getText() : clase, m) });
+      }
+      // nestjs-console: `@Command({ command: "x" })` en el método.
+      const cmdMetodo = decorador(n, "Command");
+      if (cmdMetodo) entradasPend.push({ metodo: "COMANDO", archivo, linea: lin, destinos: propio, ruta: rutaDeEntrada(nombreDe(arg0(cmdMetodo), "command", "name") ?? m) });
+      // nest-commander: `@Command({ name: "x" }) class X extends CommandRunner { run() }`.
+      const cmdClase = decorador(c, "Command") ?? decorador(c, "SubCommand");
+      if (cmdClase && m === "run") entradasPend.push({ metodo: "COMANDO", archivo, linea: lin, destinos: propio, ruta: rutaDeEntrada((nombreDe(arg0(cmdClase), "name", "command") ?? clase).split(/\s+/)[0]) });
+      return;
+    }
+    // BullMQ: `new Worker("q", procesar)`.
+    if (ts.isNewExpression(n) && n.arguments && n.arguments.length >= 2 && ts.isIdentifier(n.expression) && n.expression.text === "Worker" && moduloDe(n.expression) === "bullmq") {
+      const q = nombreEnt(n.arguments[0]!);
+      entradasPend.push({ metodo: "COLA", archivo, linea: linea(n), destinos: handlerDeEntrada(n.arguments[1], archivo, `COLA ${q}`), ruta: rutaDeEntrada(q) });
+      return;
+    }
+    if (!ts.isCallExpression(n) || !ts.isPropertyAccessExpression(n.expression)) return;
+    const metodo = n.expression.name.text;
+    const as = n.arguments;
+    const recv = n.expression.expression;
+    // Bull: `cola.process("trabajo", fn)` o `cola.process(fn)` sobre `new Queue("q")`/`new Bull("q")`.
+    if (metodo === "process" && as.length >= 1) {
+      const d = ts.isIdentifier(recv) || ts.isPropertyAccessExpression(recv) ? declDe(recv) : undefined;
+      const ini = d && ts.isVariableDeclaration(d) && d.initializer ? sinEnvoltura(d.initializer) : undefined;
+      const ctor = ini && (ts.isNewExpression(ini) || ts.isCallExpression(ini)) && ts.isIdentifier(ini.expression) ? ini.expression : null;
+      if (ctor && /^bull$/.test(moduloDe(ctor) ?? "") && ini && (ini as ts.NewExpression).arguments?.[0]) {
+        const q = nombreEnt((ini as ts.NewExpression).arguments![0]!);
+        const trabajo = as.length >= 2 && literal(as[0]) ? literal(as[0]) : null;
+        entradasPend.push({ metodo: "COLA", archivo, linea: linea(n), destinos: handlerDeEntrada(as[as.length - 1], archivo, `COLA ${q}${trabajo ? `/${trabajo}` : ""}`), ruta: rutaDeEntrada(q, trabajo) });
+        return;
+      }
+    }
+    // sqs-consumer: `Consumer.create({ queueUrl, handleMessage })`.
+    if (metodo === "create" && ts.isIdentifier(recv) && recv.text === "Consumer" && moduloDe(recv) === "sqs-consumer" && as[0] && ts.isObjectLiteralExpression(as[0])) {
+      const url = propiedad(as[0], "queueUrl");
+      const q = url ? (literal(url)?.split("/").pop() ?? nombreEnt(url)) : "sqs";
+      entradasPend.push({ metodo: "COLA", archivo, linea: linea(n), destinos: handlerDeEntrada(propiedad(as[0], "handleMessage") ?? propiedad(as[0], "handleMessageBatch"), archivo, `COLA ${q}`), ruta: rutaDeEntrada(q) });
+      return;
+    }
+    // KafkaJS: `consumer.run({ eachMessage })` del consumidor que hizo `consumer.subscribe({ topic | topics })`.
+    if (metodo === "run" && as[0] && ts.isObjectLiteralExpression(as[0]) && (propiedad(as[0], "eachMessage") || propiedad(as[0], "eachBatch"))) {
+      const d = ts.isIdentifier(recv) || ts.isPropertyAccessExpression(recv) ? declDe(recv) : undefined;
+      const topicos: string[] = [];
+      const ver = (x: ts.Node): void => {
+        if (ts.isCallExpression(x) && ts.isPropertyAccessExpression(x.expression) && x.expression.name.text === "subscribe" && declDe(x.expression.expression) === d && x.arguments[0] && ts.isObjectLiteralExpression(x.arguments[0])) {
+          const t = propiedad(x.arguments[0], "topic") ?? propiedad(x.arguments[0], "topics");
+          if (t && ts.isArrayLiteralExpression(t)) topicos.push(...t.elements.map((y) => nombreEnt(y)));
+          else if (t) topicos.push(nombreEnt(t));
+        }
+        ts.forEachChild(x, ver);
+      };
+      if (d) ver(n.getSourceFile());
+      const h = handlerDeEntrada(propiedad(as[0], "eachMessage") ?? propiedad(as[0], "eachBatch"), archivo, `COLA ${topicos.join(",") || "kafka"}`);
+      for (const t of topicos.length ? topicos : ["kafka"]) entradasPend.push({ metodo: "COLA", archivo, linea: linea(n), destinos: h, ruta: rutaDeEntrada(t) });
+      return;
+    }
+    // commander: `program.command("enviar <id>").action(fn)`; yargs: `.command("enviar", "desc", builder, handler)`.
+    if (metodo === "action" && as[0]) {
+      const cmd = previos(n).find((x) => x.nombre === "command");
+      const nombre = cmd && literal(cmd.args[0]);
+      if (nombre) {
+        const c = nombre.split(/\s+/)[0]!;
+        entradasPend.push({ metodo: "COMANDO", archivo, linea: linea(n), destinos: handlerDeEntrada(as[0], archivo, `COMANDO ${c}`), ruta: rutaDeEntrada(c) });
+        return;
+      }
+    }
+    if (metodo === "command" && as.length >= 4 && literal(as[0]) && funcionLiteral(sinEnvoltura(as[as.length - 1]!)) && fuentesYargs.has(archivo)) {
+      const c = literal(as[0])!.split(/\s+/)[0]!;
+      entradasPend.push({ metodo: "COMANDO", archivo, linea: linea(n), destinos: handlerDeEntrada(as[as.length - 1], archivo, `COMANDO ${c}`), ruta: rutaDeEntrada(c) });
+    }
+  };
+  const fuentesYargs = new Set(fuentes.filter((sf) => /["']yargs(?:\/[\w/]+)?["']/.test(sf.text)).map((sf) => rel(sf)));
   const entradas = (n: ts.Node, archivo: string, paquete: string, clientes: Map<string, ServicioProto[] | string>) => {
+    entradasDeFramework(n, archivo);
     // NestJS: @Cron, @Interval, @Timeout y @GrpcMethod en un método de clase.
     if (ts.isMethodDeclaration(n) && ts.isClassDeclaration(n.parent) && n.parent.name) {
       const clase = n.parent.name.text, m = nombreMiembro(n);
@@ -1835,6 +2180,802 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
       if (d && ts.isVariableDeclaration(d) && d.initializer) return implementacion(d.initializer, archivo, prof + 1);
     }
     return [];
+  };
+
+  // ---------- Accesos a datos: ORMs, query builders y SQL escrito a mano (dec. 276) ----------
+  // Cada uno da tabla, verbo y, cuando el código las nombra, columnas. Solo con el módulo importado en algún archivo.
+  const importaModulo = (re: RegExp) => fuentes.some((sf) => re.test(sf.text));
+  const usaTypeorm = importaModulo(/["'](?:typeorm|@nestjs\/typeorm)["']/);
+  const usaSequelize = importaModulo(/["']sequelize(?:-typescript)?["']/);
+  const usaMongoose = importaModulo(/["'](?:mongoose|@nestjs\/mongoose)["']/);
+  const usaMongo = importaModulo(/["']mongodb["']/);
+  const usaDrizzle = importaModulo(/["']drizzle-orm(?:\/[\w-]+)?["']/);
+  const usaKnex = importaModulo(/["'](?:knex|nestjs-knex)["']/);
+  /** Claves de un objeto literal que nombran columnas (sin operadores `$and`, `AND`, `OR`, `NOT`, `_count`). */
+  const columnasDeObjeto = (e: ts.Expression | undefined, profundo = false): string[] => {
+    const x = e && sinEnvoltura(e);
+    if (!x) return [];
+    if (ts.isArrayLiteralExpression(x)) return x.elements.flatMap((y) => (ts.isStringLiteralLike(y) ? [y.text.split(".").pop()!.split(/\s+as\s+/i)[0]!.trim()] : columnasDeObjeto(y, profundo)));
+    if (!ts.isObjectLiteralExpression(x)) return [];
+    const out: string[] = [];
+    for (const p of x.properties) {
+      const k = p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : null;
+      if (!k) continue;
+      if (/^(\$|_)|^(AND|OR|NOT)$/.test(k)) {
+        if (profundo && ts.isPropertyAssignment(p)) out.push(...columnasDeObjeto(p.initializer, profundo));
+        continue;
+      }
+      out.push(k);
+    }
+    return out;
+  };
+  const unicas = (xs: string[]) => [...new Set(xs.filter((c) => /^[A-Za-z_][\w]*$/.test(c)))].sort(cmp);
+  /** Los eslabones que siguen a una llamada en una cadena (`q.where(…).set(…)`): nombre y argumentos. */
+  const eslabones = (call: ts.CallExpression): Array<{ nombre: string; args: readonly ts.Expression[]; call: ts.CallExpression }> => {
+    const out: Array<{ nombre: string; args: readonly ts.Expression[]; call: ts.CallExpression }> = [];
+    let n: ts.Node = call;
+    while (ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n && ts.isCallExpression(n.parent.parent) && n.parent.parent.expression === n.parent) {
+      out.push({ nombre: n.parent.name.text, args: n.parent.parent.arguments, call: n.parent.parent });
+      n = n.parent.parent;
+    }
+    return out;
+  };
+  /** Los eslabones de antes en la cadena (`db.select(…).from(t)` → `select`), del más cercano al primero. */
+  const previos = (call: ts.CallExpression): Array<{ nombre: string; args: readonly ts.Expression[] }> => {
+    const out: Array<{ nombre: string; args: readonly ts.Expression[] }> = [];
+    let e = call.expression;
+    while (ts.isPropertyAccessExpression(e) && ts.isCallExpression(e.expression) && ts.isPropertyAccessExpression(e.expression.expression)) {
+      out.push({ nombre: e.expression.expression.name.text, args: e.expression.arguments });
+      e = e.expression.expression;
+    }
+    return out;
+  };
+  /** La clase de una entidad o modelo (`User`) si la expresión la nombra. */
+  const claseDe = (e: ts.Expression | undefined): ts.ClassDeclaration | null => {
+    if (!e) return null;
+    let x = sinEnvoltura(e);
+    // `User.name` (Mongoose con Nest: `@InjectModel(User.name)`).
+    if (ts.isPropertyAccessExpression(x) && x.name.text === "name") x = x.expression;
+    const d = ts.isIdentifier(x) || ts.isPropertyAccessExpression(x) ? declDe(x) : undefined;
+    return d && ts.isClassDeclaration(d) && d.name && delRepo(d.getSourceFile()) ? d : null;
+  };
+  const esEntidad = (c: ts.ClassDeclaration | null): c is ts.ClassDeclaration => !!c && !!(decorador(c, "Entity") || decorador(c, "ViewEntity"));
+  /** Primer argumento de tipo de una anotación (`Repository<User>`, `Model<UserDocument>`) si el tipo es de ese módulo. */
+  const argDeTipo = (t: ts.TypeNode | undefined, nombres: RegExp, modulos: RegExp): ts.TypeNode | null => {
+    if (!t || !ts.isTypeReferenceNode(t) || !t.typeArguments?.length) return null;
+    const n = t.typeName;
+    const izq = ts.isQualifiedName(n) ? n.left : n;
+    const nombre = ts.isQualifiedName(n) ? n.right.text : n.text;
+    return nombres.test(nombre) && ts.isIdentifier(izq) && modulos.test(moduloDe(izq) ?? "") ? t.typeArguments[0]! : null;
+  };
+  const claseDeTipo = (t: ts.TypeNode | null): ts.ClassDeclaration | null => {
+    if (!t || !ts.isTypeReferenceNode(t)) return null;
+    const d = real(checker.getSymbolAtLocation(t.typeName))?.declarations?.[0];
+    return d && ts.isClassDeclaration(d) && d.name ? d : null;
+  };
+  /** La declaración de un receptor (`this.repo`, `repo`, `userModel`). */
+  const declReceptor = (e: ts.Expression): ts.Declaration | undefined => {
+    const x = sinEnvoltura(e);
+    return ts.isIdentifier(x) || ts.isPropertyAccessExpression(x) ? declDe(x) : undefined;
+  };
+  const OPS_TYPEORM_LEE = new Set(["find", "findOne", "findBy", "findOneBy", "findOneOrFail", "findOneByOrFail", "findAndCount", "findAndCountBy", "count", "countBy", "exist", "exists", "existsBy", "sum", "average", "minimum", "maximum", "createQueryBuilder", "preload"]);
+  const OPS_TYPEORM_ESCRIBE = new Set(["save", "insert", "update", "upsert", "delete", "remove", "softDelete", "softRemove", "restore", "recover", "increment", "decrement", "clear"]);
+  /** TypeORM: la entidad de un receptor `Repository<User>`, `@InjectRepository(User)`, `getRepository(User)` o una clase que extiende `Repository<User>`. */
+  const entidadTypeorm = (recv: ts.Expression): ts.ClassDeclaration | null => {
+    const x = sinEnvoltura(recv);
+    if (ts.isCallExpression(x) && ts.isPropertyAccessExpression(x.expression) ? x.expression.name.text === "getRepository" : ts.isCallExpression(x) && ts.isIdentifier(x.expression) && x.expression.text === "getRepository") {
+      const c = claseDe((x as ts.CallExpression).arguments[0]);
+      return esEntidad(c) ? c : null;
+    }
+    if (x.kind === ts.SyntaxKind.ThisKeyword) {
+      let c: ts.Node | undefined = x.parent;
+      while (c && !ts.isClassDeclaration(c)) c = c.parent;
+      const ext = c && ts.isClassDeclaration(c) ? c.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword)?.types[0] : undefined;
+      const arg = ext?.typeArguments?.[0];
+      const base = ext && ts.isIdentifier(ext.expression) ? ext.expression : null;
+      return arg && base && /Repository$/.test(base.text) && /typeorm/.test(moduloDe(base) ?? "") ? claseDeTipo(arg) : null;
+    }
+    const d = declReceptor(x);
+    if (!d) return null;
+    if (ts.isParameter(d) || ts.isPropertyDeclaration(d)) {
+      const inj = decorador(d, "InjectRepository");
+      if (inj && ts.isCallExpression(inj)) {
+        const c = claseDe(inj.arguments[0]);
+        if (c) return c;
+      }
+    }
+    if (ts.isParameter(d) || ts.isPropertyDeclaration(d) || ts.isVariableDeclaration(d)) {
+      const c = claseDeTipo(argDeTipo(d.type, /^(Repository|TreeRepository|MongoRepository)$/, /typeorm/));
+      if (c) return c;
+      if (d.initializer) return entidadTypeorm(d.initializer);
+    }
+    return null;
+  };
+  const OPS_SEQ_LEE = new Set(["findAll", "findOne", "findByPk", "findAndCountAll", "count", "max", "min", "sum", "aggregate"]);
+  const OPS_SEQ_ESCRIBE = new Set(["create", "bulkCreate", "update", "destroy", "upsert", "increment", "decrement", "truncate", "restore", "findOrCreate", "findCreateFind"]);
+  /** Sequelize: el modelo de un receptor (clase que extiende `Model`, o `sequelize.define("x", …)`) y su tabla. */
+  const modeloSequelize = (recv: ts.Expression): { nombre: string; tabla: string | null } | null => {
+    const x = sinEnvoltura(recv);
+    const d = declReceptor(x);
+    if (d && ts.isClassDeclaration(d) && d.name) {
+      const ext = d.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
+      const base = ext && ts.isIdentifier(ext.expression) ? ext.expression : null;
+      if (!base || base.text !== "Model" || !/^sequelize(-typescript)?$/.test(moduloDe(base) ?? "")) return null;
+      const t = decorador(d, "Table");
+      const o = t && ts.isCallExpression(t) && t.arguments[0] && ts.isObjectLiteralExpression(t.arguments[0]) ? t.arguments[0] : null;
+      return { nombre: d.name.text, tabla: o ? (literal(propiedad(o, "tableName")) ?? null) : tablaDeInit.get(d) ?? null };
+    }
+    if (d && ts.isVariableDeclaration(d) && d.initializer) {
+      const i = sinEnvoltura(d.initializer);
+      if (ts.isCallExpression(i) && ts.isPropertyAccessExpression(i.expression) && i.expression.name.text === "define" && i.arguments[0] && literal(i.arguments[0])) {
+        const o = i.arguments[2] && ts.isObjectLiteralExpression(i.arguments[2]) ? i.arguments[2] : null;
+        return { nombre: literal(i.arguments[0])!, tabla: (o ? literal(propiedad(o, "tableName")) : null) ?? null };
+      }
+    }
+    return null;
+  };
+  /** `User.init({…}, { tableName: "users" })`: la tabla de un modelo de Sequelize que no la dice en un decorador. */
+  const tablaDeInit = new Map<ts.Node, string>();
+  if (usaSequelize) {
+    for (const sf of fuentes) {
+      const ver = (n: ts.Node): void => {
+        if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === "init" && n.arguments[1] && ts.isObjectLiteralExpression(n.arguments[1])) {
+          const c = declDe(n.expression.expression);
+          const t = propiedad(n.arguments[1], "tableName");
+          if (c && t && ts.isStringLiteralLike(t)) tablaDeInit.set(c, t.text);
+        }
+        ts.forEachChild(n, ver);
+      };
+      ver(sf);
+    }
+  }
+  const OPS_MONGO_LEE = new Set(["find", "findOne", "findById", "countDocuments", "estimatedDocumentCount", "aggregate", "distinct", "exists", "where"]);
+  const OPS_MONGO_ESCRIBE = new Set(["create", "insertMany", "updateOne", "updateMany", "findByIdAndUpdate", "findOneAndUpdate", "replaceOne", "deleteOne", "deleteMany", "findByIdAndDelete", "findOneAndDelete", "findOneAndRemove", "findByIdAndRemove", "findOneAndReplace", "bulkWrite", "insertOne"]);
+  /** Mongoose: el modelo de un receptor (`model("User", schema)`, `@InjectModel(User.name)`, `Model<User>`). */
+  const modeloMongoose = (recv: ts.Expression): { nombre: string; tabla: string | null } | null => {
+    const d = declReceptor(sinEnvoltura(recv));
+    if (!d) return null;
+    if (ts.isParameter(d) || ts.isPropertyDeclaration(d)) {
+      const inj = decorador(d, "InjectModel");
+      const a = inj && ts.isCallExpression(inj) ? inj.arguments[0] : undefined;
+      if (a) {
+        const lit = literal(a);
+        const c = claseDe(a);
+        if (lit || c) return { nombre: lit ?? c!.name!.text, tabla: null };
+      }
+      const c = claseDeTipo(argDeTipo(d.type, /^Model$/, /mongoose/));
+      if (c?.name) return { nombre: c.name.text.replace(/Document$/, ""), tabla: null };
+    }
+    if (ts.isVariableDeclaration(d) && d.initializer) {
+      const i = sinEnvoltura(d.initializer);
+      const c = ts.isCallExpression(i) ? i.expression : null;
+      const nombre = c && (ts.isIdentifier(c) ? c.text : ts.isPropertyAccessExpression(c) ? c.name.text : "");
+      const base = c && (ts.isIdentifier(c) ? c : ts.isPropertyAccessExpression(c) && ts.isIdentifier(c.expression) ? c.expression : null);
+      if (nombre === "model" && base && /mongoose/.test(moduloDe(base) ?? "") && ts.isCallExpression(i) && literal(i.arguments[0])) return { nombre: literal(i.arguments[0])!, tabla: literal(i.arguments[2]) };
+    }
+    return null;
+  };
+  /** Driver nativo de MongoDB: la colección de `db.collection("x")`, directa o guardada en una variable. */
+  const coleccionMongo = (recv: ts.Expression): string | null => {
+    let x = sinEnvoltura(recv);
+    if (ts.isIdentifier(x)) {
+      const d = declReceptor(x);
+      if (!d || !ts.isVariableDeclaration(d) || !d.initializer) return null;
+      x = sinEnvoltura(d.initializer);
+    }
+    return ts.isCallExpression(x) && ts.isPropertyAccessExpression(x.expression) && x.expression.name.text === "collection" ? literal(x.arguments[0]) : null;
+  };
+  /** Drizzle: tablas declaradas con `pgTable("users", …)` (o `mysqlTable`, `sqliteTable`…), por su variable. */
+  const tablaDrizzle = (e: ts.Expression | undefined): string | null => {
+    const d = e ? declReceptor(e) : undefined;
+    const i = d && ts.isVariableDeclaration(d) && d.initializer ? sinEnvoltura(d.initializer) : null;
+    if (!i || !ts.isCallExpression(i) || !ts.isIdentifier(i.expression) || !/Table$/.test(i.expression.text) || !/drizzle-orm/.test(moduloDe(i.expression) ?? "")) return null;
+    return literal(i.arguments[0]);
+  };
+  /** Columnas `tabla.col` que nombra una cadena de Drizzle (`eq(users.email, x)`, `select({ id: users.id })`). */
+  const columnasDrizzle = (raiz: ts.Node, tablaVar: ts.Expression): string[] => {
+    const decl = declReceptor(tablaVar);
+    const out: string[] = [];
+    const ver = (n: ts.Node): void => {
+      if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression) && declDe(n.expression) === decl) out.push(n.name.text);
+      ts.forEachChild(n, ver);
+    };
+    ver(raiz);
+    return out;
+  };
+  /** Knex: una instancia (`knex(config)`, `require("knex")(…)`, un parámetro o campo de tipo `Knex`). */
+  const esKnex = (e: ts.Expression): boolean => {
+    const d = declReceptor(e);
+    if (!d) return false;
+    if ((ts.isParameter(d) || ts.isPropertyDeclaration(d) || ts.isVariableDeclaration(d)) && d.type && ts.isTypeReferenceNode(d.type)) {
+      const n = d.type.typeName;
+      const izq = ts.isQualifiedName(n) ? n.left : n;
+      if (ts.isIdentifier(izq) && /knex/.test(moduloDe(izq) ?? "")) return true;
+    }
+    if (ts.isVariableDeclaration(d) && d.initializer) {
+      const i = sinEnvoltura(d.initializer);
+      if (ts.isCallExpression(i)) return /^knex$/.test(moduloDeExpr(i.expression) ?? "");
+    }
+    return false;
+  };
+  const ESCRIBE_KNEX = new Set(["insert", "update", "del", "delete", "truncate", "upsert", "increment", "decrement", "merge", "onConflict"]);
+  /** Columnas del SQL escrito a mano para una tabla: `INSERT INTO t (a, b)`, `UPDATE t SET a = …`, `SELECT x.a, b FROM t`, `WHERE c = …`. */
+  const columnasDeSql = (sql: string, tabla: string): string[] => {
+    const out: string[] = [];
+    const t = tabla.toLowerCase();
+    const ins = new RegExp(`insert\\s+(?:ignore\\s+)?into\\s+[\`"\\[]?(?:\\w+[\`"\\]]?\\.[\`"\\[]?)?${tabla}[\`"\\]]?\\s*\\(([^)]*)\\)`, "i").exec(sql);
+    if (ins) out.push(...ins[1]!.split(",").map((c) => c.trim().replace(/[`"[\]]/g, "")));
+    const upd = new RegExp(`update\\s+[\`"\\[]?(?:\\w+[\`"\\]]?\\.[\`"\\[]?)?${tabla}[\`"\\]]?(?:\\s+\\w+)?\\s+set\\s+([\\s\\S]*?)(?:\\bwhere\\b|$)`, "i").exec(sql);
+    if (upd) for (const m of upd[1]!.matchAll(/(?:^|,)\s*(?:\w+\.)?[`"]?(\w+)[`"]?\s*=/g)) out.push(m[1]!);
+    // Alias de cada tabla nombrada en FROM/JOIN/UPDATE/DELETE: `x.col` va a la tabla de `x`.
+    const alias = new Map<string, string>();
+    const nombradas = new Set<string>();
+    for (const m of sql.matchAll(/\b(?:from|join|update|into)\s+[`"[]?(?:\w+[`"\]]?\.[`"[]?)?(\w+)[`"\]]?(?:\s+(?:as\s+)?(?!where|set|on|inner|left|right|join|group|order|limit|values|using|natural|cross|full)(\w+))?/gi)) {
+      nombradas.add(m[1]!.toLowerCase());
+      alias.set((m[2] ?? m[1]!).toLowerCase(), m[1]!.toLowerCase());
+      alias.set(m[1]!.toLowerCase(), m[1]!.toLowerCase());
+    }
+    const sola = nombradas.size === 1 && nombradas.has(t);
+    const deEsta = (q: string | undefined) => (q ? alias.get(q.toLowerCase()) === t : sola);
+    const sel = /\bselect\s+(?:distinct\s+)?([\s\S]*?)\bfrom\b/i.exec(sql);
+    if (sel) for (const item of sel[1]!.split(",")) {
+      const m = /^\s*(?:(\w+)\.)?[`"]?(\w+)[`"]?(?:\s+(?:as\s+)?\w+)?\s*$/i.exec(item);
+      if (m && m[2] !== "*" && deEsta(m[1])) out.push(m[2]!);
+    }
+    const donde = /\bwhere\b([\s\S]*)/i.exec(sql);
+    if (donde) for (const m of donde[1]!.matchAll(/(?:(\w+)\.)?[`"]?(\w+)[`"]?\s*(?:=|<>|!=|<=|>=|<|>|\bin\b|\blike\b|\bis\b|\bbetween\b)/gi)) if (deEsta(m[1]) && !/^(and|or|not|null)$/i.test(m[2]!)) out.push(m[2]!);
+    return unicas(out);
+  };
+  /** Texto de un SQL que se pasa como argumento (literal, template o constante); las partes dinámicas como `?`. */
+  const textoSql = (e: ts.Expression | undefined): string | null => {
+    if (!e) return null;
+    const partes = evaluar(e);
+    const t = partes.map((p) => ("lit" in p ? p.lit : " ? ")).join("");
+    return /^\s*\(?\s*(select|insert|update|delete|with|replace|merge)\b/i.test(t) ? t : null;
+  };
+  const METODOS_SQL = new Set(["query", "execute", "raw", "run", "all", "get", "exec", "$queryRawUnsafe", "$executeRawUnsafe", "many", "one", "oneOrNone", "any", "none", "manyOrNone"]);
+  /** Accesos a datos de una llamada (sin Prisma ni Kysely, que se leen aparte). */
+  const accesosDe = (call: ts.CallExpression): Array<{ modelo: string; verbo: "lee_de" | "escribe_en"; columnas?: string[]; tabla?: string | null }> => {
+    const c = call.expression;
+    const out: Array<{ modelo: string; verbo: "lee_de" | "escribe_en"; columnas?: string[]; tabla?: string | null }> = [];
+    const cols = (xs: string[]) => {
+      const u = unicas(xs);
+      return u.length ? { columnas: u } : {};
+    };
+    if (ts.isPropertyAccessExpression(c)) {
+      const op = c.name.text;
+      const recv = c.expression;
+      const a = call.arguments;
+      // SQL escrito a mano: `pool.query("SELECT …")`, `db.execute(sql)`, `knex.raw(…)`, `$queryRawUnsafe(…)`.
+      if (METODOS_SQL.has(op)) {
+        const sql = textoSql(a[0]);
+        if (sql) {
+          for (const t of tablasDeSql(sql)) out.push({ modelo: t.tabla, verbo: t.verbo, ...cols(columnasDeSql(sql, t.tabla)) });
+          return out;
+        }
+      }
+      if (usaTypeorm && (OPS_TYPEORM_LEE.has(op) || OPS_TYPEORM_ESCRIBE.has(op))) {
+        // `manager.find(User, opts)`, `manager.save(User, x)`: la entidad es el primer argumento.
+        const primera = claseDe(a[0]);
+        const ent = esEntidad(primera) ? primera : entidadTypeorm(recv);
+        if (ent?.name) {
+          const resto = esEntidad(primera) ? a.slice(1) : a;
+          const verbo = OPS_TYPEORM_ESCRIBE.has(op) ? "escribe_en" : "lee_de";
+          let xs: string[] = [];
+          if (/By$|^(update|delete|softDelete|restore|increment|decrement|exist)$/.test(op) || /ByOrFail$/.test(op)) xs.push(...columnasDeObjeto(resto[0], true));
+          if (op === "update") xs.push(...columnasDeObjeto(resto[1]));
+          if (/^(save|insert|upsert|create|preload)$/.test(op)) xs.push(...columnasDeObjeto(resto[0]));
+          if (/^(increment|decrement)$/.test(op) && literal(resto[1])) xs.push(literal(resto[1])!);
+          const o = resto[0] && ts.isObjectLiteralExpression(sinEnvoltura(resto[0])) ? (sinEnvoltura(resto[0]) as ts.ObjectLiteralExpression) : null;
+          if (o && /^find|^count|^exist/.test(op)) for (const k of ["where", "select", "order"]) xs.push(...columnasDeObjeto(propiedad(o, k), true));
+          if (op === "createQueryBuilder") {
+            const verbos = eslabones(call).map((x) => x.nombre);
+            const escribe = verbos.some((v) => /^(update|insert|delete|softDelete|restore)$/.test(v));
+            for (const x of eslabones(call)) if (/^(set|values)$/.test(x.nombre)) xs.push(...columnasDeObjeto(x.args[0]));
+            out.push({ modelo: ent.name.text, verbo: escribe ? "escribe_en" : "lee_de", ...cols(xs) });
+            return out;
+          }
+          xs = xs.filter(Boolean);
+          out.push({ modelo: ent.name.text, verbo, ...cols(xs) });
+          return out;
+        }
+      }
+      if (usaSequelize && (OPS_SEQ_LEE.has(op) || OPS_SEQ_ESCRIBE.has(op))) {
+        const m = modeloSequelize(recv);
+        if (m) {
+          const xs: string[] = [];
+          const o = a[0] && ts.isObjectLiteralExpression(sinEnvoltura(a[0])) ? (sinEnvoltura(a[0]) as ts.ObjectLiteralExpression) : null;
+          if (/^(create|bulkCreate|upsert)$/.test(op)) xs.push(...columnasDeObjeto(a[0]));
+          if (op === "update") {
+            xs.push(...columnasDeObjeto(a[0]));
+            const w = a[1] && ts.isObjectLiteralExpression(sinEnvoltura(a[1])) ? (sinEnvoltura(a[1]) as ts.ObjectLiteralExpression) : null;
+            if (w) xs.push(...columnasDeObjeto(propiedad(w, "where"), true));
+          } else if (o) for (const k of ["where", "attributes", "order"]) xs.push(...columnasDeObjeto(propiedad(o, k), true));
+          out.push({ modelo: m.nombre, tabla: m.tabla, verbo: OPS_SEQ_ESCRIBE.has(op) ? "escribe_en" : "lee_de", ...cols(xs) });
+          return out;
+        }
+      }
+      if ((usaMongoose || usaMongo) && (OPS_MONGO_LEE.has(op) || OPS_MONGO_ESCRIBE.has(op))) {
+        const col = usaMongo ? coleccionMongo(recv) : null;
+        const m = col ? { nombre: col, tabla: col } : usaMongoose ? modeloMongoose(recv) : null;
+        if (m) {
+          const xs = [...columnasDeObjeto(a[0], true)];
+          if (/update|Update|replace|Replace/.test(op) && a[1]) {
+            const u = sinEnvoltura(a[1]);
+            xs.push(...columnasDeObjeto(u));
+            if (ts.isObjectLiteralExpression(u)) for (const k of ["$set", "$inc", "$push", "$pull", "$unset", "$addToSet"]) xs.push(...columnasDeObjeto(propiedad(u, k)));
+          }
+          out.push({ modelo: m.nombre, tabla: m.tabla, verbo: OPS_MONGO_ESCRIBE.has(op) ? "escribe_en" : "lee_de", ...cols(xs) });
+          return out;
+        }
+      }
+      if (usaDrizzle && /^(from|insert|update|delete|innerJoin|leftJoin|rightJoin|fullJoin)$/.test(op) && a[0]) {
+        const tabla = tablaDrizzle(a[0]);
+        if (tabla) {
+          const cadena = eslabones(call);
+          const raiz = cadena.length ? cadena[cadena.length - 1]!.call : call;
+          const xs = columnasDrizzle(raiz, a[0]);
+          for (const x of cadena) if (/^(set|values)$/.test(x.nombre)) xs.push(...columnasDeObjeto(x.args[0]));
+          // `db.select({ id: users.id }).from(users)`: lo de antes en la cadena también nombra columnas.
+          for (const x of previos(call)) for (const y of x.args) xs.push(...columnasDrizzle(y, a[0]));
+          out.push({ modelo: tabla, verbo: /^(insert|update|delete)$/.test(op) ? "escribe_en" : "lee_de", ...cols(xs) });
+          return out;
+        }
+      }
+      // Drizzle, consultas relacionales: `db.query.users.findMany(…)`.
+      if (usaDrizzle && /^(findMany|findFirst)$/.test(op) && ts.isPropertyAccessExpression(recv) && ts.isPropertyAccessExpression(recv.expression) && recv.expression.name.text === "query") {
+        const o = a[0] && ts.isObjectLiteralExpression(sinEnvoltura(a[0])) ? (sinEnvoltura(a[0]) as ts.ObjectLiteralExpression) : null;
+        out.push({ modelo: recv.name.text, verbo: "lee_de", ...cols(o ? columnasDeObjeto(propiedad(o, "columns")) : []) });
+        return out;
+      }
+      // Knex: `db.table("x")`, `db.from("x")`, `db.into("x")`.
+      if (usaKnex && /^(table|from|into)$/.test(op) && literal(a[0]) && esKnex(recv)) return [accesoKnex(call, literal(a[0])!)];
+    }
+    // Knex: `db("users").where(…)`.
+    if (usaKnex && ts.isIdentifier(c) || (usaKnex && ts.isPropertyAccessExpression(c) && c.expression.kind === ts.SyntaxKind.ThisKeyword)) {
+      const t = literal(call.arguments[0]);
+      if (t && esKnex(c)) return [accesoKnex(call, t.split(/\s+as\s+/i)[0]!.trim())];
+    }
+    return out;
+  };
+  const accesoKnex = (call: ts.CallExpression, tabla: string) => {
+    const cadena = eslabones(call);
+    const escribe = cadena.some((x) => ESCRIBE_KNEX.has(x.nombre));
+    const xs: string[] = [];
+    for (const x of cadena) {
+      if (/^(where|andWhere|orWhere|whereNot|whereIn|whereNotIn|whereNull|whereNotNull|first|select|pluck|insert|update|increment|decrement|orderBy|returning)$/.test(x.nombre)) {
+        for (const y of x.args) {
+          const l = literal(y);
+          if (l) xs.push(l.split(".").pop()!.split(/\s+as\s+/i)[0]!.trim());
+          else xs.push(...columnasDeObjeto(y));
+        }
+      }
+    }
+    return { modelo: tabla, verbo: (escribe ? "escribe_en" : "lee_de") as "lee_de" | "escribe_en", ...(unicas(xs).length ? { columnas: unicas(xs) } : {}) };
+  };
+
+  // ---------- Huecos de lectura por archivo (dec. 278) ----------
+  // Lo que el parser no pudo leer de un archivo: errores de sintaxis, imports del repo que no resuelven, rutas o
+  // prefijos que no se pueden evaluar. Llega a `coverage` y a la fidelidad del archivo.
+  const lectura = new Map<string, Array<{ linea: number; tipo: "sintaxis" | "import" | "ruta" | "prefijo"; detalle: string }>>();
+  const anotar = (archivo: string, linea: number, tipo: "sintaxis" | "import" | "ruta" | "prefijo", detalle: string) => {
+    const l = lectura.get(archivo) ?? lectura.set(archivo, []).get(archivo)!;
+    if (!l.some((x) => x.linea === linea && x.tipo === tipo && x.detalle === detalle)) l.push({ linea, tipo, detalle });
+  };
+
+  // ---------- Servidores HTTP: Express, Fastify, Koa y Hono (dec. 270 y 271) ----------
+  // Cada registro de ruta (`router.get("/x", h)`, `app.route("/x").post(h)`, `fastify.route({ method, url, handler })`)
+  // es un endpoint de la instancia que lo recibe. Las instancias se reconocen por cómo se crean (`express()`,
+  // `Router()`, `fastify()`, `new Koa()`, `new Router({ prefix })` de Koa, `new Hono()`), por el tipo anotado
+  // (`r: Router`, `app: FastifyInstance`) o porque se las pasan (`registrar(app)`, `fastify.register(plugin)`). Cada
+  // montaje (`app.use("/api", router)`, `router.use("/x", otro)`, `app.use(router.routes())`, `app.route("/x", sub)`,
+  // `fastify.register(plugin, { prefix })`, `basePath`) suma su prefijo, en cadena, a las rutas de la montada.
+  type Marco = "express" | "fastify" | "koa" | "hono";
+  const MODULOS_MARCO: Record<string, Marco> = { express: "express", fastify: "fastify", koa: "koa", "@koa/router": "koa", "koa-router": "koa", hono: "hono" };
+  const TIPOS_MARCO = new Set(["Router", "IRouter", "Express", "Application", "FastifyInstance", "Hono", "Koa"]);
+  const TIPOS_PLUGIN = new Set(["FastifyPluginAsync", "FastifyPluginCallback"]);
+  const METODOS_RUTA = new Set<string>([...METODOS_HTTP, "all", "del"]);
+  // Solo si algún archivo importa uno de esos módulos (no alcanza con el package.json: en un monorepo suele estar en otro).
+  const usaServidor = fuentes.some((sf) => /["'](?:express|fastify|koa|@koa\/router|koa-router|hono)["']/.test(sf.text));
+  const marcos = new Map<ts.Node, Marco>();
+  const prefijoPropio = new Map<ts.Node, string>();
+  /** Routers que se crean para montarse (`Router()`, `new Router()` de Koa): dónde, para avisar si nadie los monta. */
+  const paraMontar = new Map<ts.Node, { archivo: string; linea: number }>();
+  interface Montaje {
+    padre: ts.Node;
+    hijo: ts.Node;
+    prefijo: string;
+  }
+  const montajes: Montaje[] = [];
+  const montado = (padre: ts.Node, hijo: ts.Node, prefijo: string) => {
+    if (padre !== hijo && !montajes.some((m) => m.padre === padre && m.hijo === hijo && m.prefijo === prefijo)) montajes.push({ padre, hijo, prefijo });
+  };
+  /** Una ruta escrita en el código (`"/x"`, `RUTAS.crear`, `` `/v${n}` ``): lo que no se sabe va como `{parametro}`. */
+  const textoRuta = (e: ts.Expression | undefined): string | null => {
+    if (!e) return null;
+    const partes = evaluar(e);
+    if (!partes.length) return null;
+    return partes.map((p) => ("lit" in p ? p.lit : `{${p.din.split(/\W+/).filter(Boolean).pop() ?? "param"}}`)).join("");
+  };
+  const tipoDeMarco = (t: ts.TypeNode | undefined): Marco | null => {
+    if (!t || !ts.isTypeReferenceNode(t)) return null;
+    const n = t.typeName;
+    const izq = ts.isQualifiedName(n) ? n.left : n;
+    const nombre = ts.isQualifiedName(n) ? n.right.text : n.text;
+    const mod = ts.isIdentifier(izq) ? moduloDe(izq) : null;
+    const m = mod ? MODULOS_MARCO[mod] : undefined;
+    if (m && TIPOS_MARCO.has(nombre)) return m;
+    if (m === "fastify" && TIPOS_PLUGIN.has(nombre)) return m;
+    return null;
+  };
+  /** Cómo se crea una instancia: `express()`, `Router()`, `fastify()`, `new Koa()`, `new Router({ prefix })`, `new Hono()`, `x.basePath("/p")`. */
+  const creacion = (e: ts.Expression): { marco: Marco; raiz: boolean; prefijo?: string; deriva?: ts.Expression } | null => {
+    let x = sinEnvoltura(e);
+    if (ts.isAwaitExpression(x)) x = sinEnvoltura(x.expression);
+    if (!ts.isCallExpression(x) && !ts.isNewExpression(x)) return null;
+    const c = x.expression;
+    if (ts.isCallExpression(x) && ts.isPropertyAccessExpression(c) && c.name.text === "basePath") return { marco: "hono", raiz: false, prefijo: textoRuta(x.arguments[0]) ?? "", deriva: c.expression };
+    const mod = moduloDeExpr(ts.isPropertyAccessExpression(c) ? c.expression : c);
+    const marco = mod ? MODULOS_MARCO[mod] : undefined;
+    if (!marco || !mod) return null;
+    const nombre = ts.isPropertyAccessExpression(c) ? c.name.text : ts.isIdentifier(c) ? c.text : "";
+    if (marco === "express") return { marco, raiz: !/Router$/.test(nombre) };
+    if (marco === "koa" && mod !== "koa") {
+      const o = x.arguments?.[0];
+      const pre = o && ts.isObjectLiteralExpression(o) ? textoRuta(propiedad(o, "prefix")) : null;
+      return { marco, raiz: false, ...(pre ? { prefijo: pre } : {}) };
+    }
+    return { marco, raiz: true };
+  };
+  const enCurso = new Set<ts.Node>();
+  /** La instancia (su declaración) a la que se refiere una expresión, o `null`. */
+  const instanciaDe = (e: ts.Expression | undefined): ts.Node | null => {
+    if (!e) return null;
+    let x = sinEnvoltura(e);
+    if (ts.isAwaitExpression(x)) x = sinEnvoltura(x.expression);
+    if (ts.isCallExpression(x)) {
+      const c = x.expression;
+      // Koa: `router.routes()`/`router.middleware()`; encadenado: `router.get(…).post(…)` devuelve el mismo router.
+      if (ts.isPropertyAccessExpression(c) && (/^(routes|middleware)$/.test(c.name.text) || METODOS_RUTA.has(c.name.text) || c.name.text === "use")) return instanciaDe(c.expression);
+      // `require("./usuarios")`: lo que exporta ese archivo.
+      const m = moduloCargado(x);
+      if (m) {
+        const exp = checker.getExportsOfModule(m).find((s) => s.name === "export=" || s.name === "default");
+        const d = real(exp)?.declarations?.[0];
+        return d ? instanciaDeDecl(d) : null;
+      }
+      // Una función del repo que devuelve una instancia (`crearRouter()`).
+      const d = ts.isIdentifier(c) || ts.isPropertyAccessExpression(c) ? declDe(c) : undefined;
+      const f = d ? fnDeDecl(d) : null;
+      if (!f || !delRepo(f.getSourceFile()) || enCurso.has(f)) return null;
+      enCurso.add(f);
+      try {
+        for (const r of retornos(f)) {
+          const i = instanciaDe(r);
+          if (i) return i;
+        }
+      } finally {
+        enCurso.delete(f);
+      }
+      return null;
+    }
+    if (ts.isIdentifier(x) || ts.isPropertyAccessExpression(x)) {
+      const d = ts.isIdentifier(x) ? declaracion(x) : declDe(x);
+      return d ? instanciaDeDecl(d) : null;
+    }
+    return null;
+  };
+  const instanciaDeDecl = (d: ts.Node): ts.Node | null => {
+    if (marcos.has(d)) return d;
+    if (enCurso.has(d)) return null;
+    enCurso.add(d);
+    try {
+      if (ts.isVariableDeclaration(d) || ts.isPropertyDeclaration(d)) {
+        if (d.initializer) {
+          const c = creacion(d.initializer);
+          if (c) {
+            marcos.set(d, c.marco);
+            const padre = c.deriva ? instanciaDe(c.deriva) : null;
+            if (padre) montado(padre, d, c.prefijo ?? "");
+            else if (c.prefijo) prefijoPropio.set(d, c.prefijo);
+            if (!c.raiz && !c.deriva) paraMontar.set(d, { archivo: rel(d.getSourceFile()), linea: linea(d) });
+            return d;
+          }
+          const i = instanciaDe(d.initializer);
+          if (i) return i;
+        }
+        const m = tipoDeMarco(d.type);
+        if (m) {
+          marcos.set(d, m);
+          return d;
+        }
+        return null;
+      }
+      if (ts.isParameter(d)) {
+        let m = tipoDeMarco(d.type);
+        // `const plugin: FastifyPluginAsync = async (app) => …`: el primer parámetro es la instancia.
+        const fn = d.parent;
+        if (!m && fn.parameters[0] === d && (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) && ts.isVariableDeclaration(fn.parent)) m = tipoDeMarco(fn.parent.type);
+        // `export default fp(async (app) => …)` (fastify-plugin).
+        if (!m && fn.parameters[0] === d && ts.isCallExpression(fn.parent) && ts.isIdentifier(fn.parent.expression) && moduloDe(fn.parent.expression) === "fastify-plugin") m = "fastify";
+        if (m) marcos.set(d, m);
+        return m ? d : null;
+      }
+      if (ts.isExportAssignment(d)) return instanciaDe(d.expression);
+      // `const { router } = await import("./rutas")` o `= require("./rutas")`: lo que exporta ese archivo con ese nombre.
+      if (ts.isBindingElement(d) && ts.isObjectBindingPattern(d.parent) && ts.isVariableDeclaration(d.parent.parent)) {
+        const m = moduloCargado(d.parent.parent.initializer);
+        const nombre = (d.propertyName ?? d.name).getText();
+        const exp = m ? checker.getExportsOfModule(m).find((s) => s.name === nombre) : undefined;
+        const x = real(exp)?.declarations?.[0];
+        return x ? instanciaDeDecl(x) : null;
+      }
+      // `module.exports = router`.
+      if (ts.isBinaryExpression(d)) return instanciaDe(d.right);
+      if (ts.isPropertyAccessExpression(d) && ts.isBinaryExpression(d.parent) && d.parent.left === d) return instanciaDe(d.parent.right);
+      return null;
+    } finally {
+      enCurso.delete(d);
+    }
+  };
+  /** La función que recibe una instancia: un literal, una declarada, o la envuelta en `fp(…)`. */
+  const funcionPasada = (e: ts.Expression | undefined): ts.SignatureDeclaration | null => {
+    if (!e) return null;
+    const x = sinEnvoltura(e);
+    const lit = funcionLiteral(x);
+    if (lit) return lit;
+    if (ts.isCallExpression(x)) return x.arguments.map((a) => funcionPasada(a)).find(Boolean) ?? null;
+    const d = ts.isIdentifier(x) || ts.isPropertyAccessExpression(x) ? declaracion(x) : undefined;
+    if (d && ts.isExportAssignment(d)) return funcionPasada(d.expression);
+    return d ? fnDeDecl(d) : null;
+  };
+  interface RutaServidor {
+    call: ts.CallExpression;
+    archivo: string;
+    inst: ts.Node;
+    marco: Marco;
+    metodos: string[];
+    /** Las rutas tal como se escribieron (sin prefijo). */
+    rutas: string[];
+    handler: ts.Expression | undefined;
+    /** Símbolo sintético del handler escrito en el lugar (se crea al leer su archivo). */
+    sintetico?: { nombre: string; linea: number };
+  }
+  const rutasServidor = new Map<string, RutaServidor[]>();
+  const registrosDeRuta = new Set<ts.Node>();
+  /** Un registro de ruta: `x.get("/p", …h)`, `x.route("/p").get(h)`, `fastify.route({ method, url, handler })`. */
+  const registroDeRuta = (call: ts.CallExpression, archivo: string): RutaServidor | null => {
+    if (!ts.isPropertyAccessExpression(call.expression)) return null;
+    const m = call.expression.name.text;
+    let recv = call.expression.expression;
+    let rutaExpr: ts.Expression | undefined;
+    let args: readonly ts.Expression[] = call.arguments;
+    let metodos: string[];
+    if (METODOS_RUTA.has(m)) {
+      let r = recv;
+      while (ts.isCallExpression(r) && ts.isPropertyAccessExpression(r.expression) && METODOS_RUTA.has(r.expression.name.text)) r = r.expression.expression;
+      if (ts.isCallExpression(r) && ts.isPropertyAccessExpression(r.expression) && r.expression.name.text === "route" && r.arguments.length === 1) {
+        rutaExpr = r.arguments[0];
+        recv = r.expression.expression;
+      } else {
+        if (args.length < 2) return null;
+        rutaExpr = args[0];
+        args = args.slice(1);
+      }
+      metodos = m === "all" ? ["GET", "POST", "PUT", "PATCH", "DELETE"] : [m === "del" ? "DELETE" : m.toUpperCase()];
+    } else if (m === "route" && call.arguments.length === 1 && ts.isObjectLiteralExpression(call.arguments[0]!)) {
+      const o = call.arguments[0];
+      const met = propiedad(o, "method");
+      const lista = met && ts.isArrayLiteralExpression(met) ? met.elements : met ? [met] : [];
+      metodos = lista.flatMap((x) => (ts.isStringLiteralLike(x) ? [x.text.toUpperCase()] : []));
+      rutaExpr = propiedad(o, "url") ?? propiedad(o, "path");
+      args = [propiedad(o, "handler")].filter((x): x is ts.Expression => !!x);
+      if (!metodos.length || !args.length) return null;
+    } else return null;
+    const inst = instanciaDe(recv);
+    const marco = inst ? marcos.get(inst) : undefined;
+    if (!inst || !marco || (m === "route" && marco !== "fastify")) return null;
+    const exprs = rutaExpr && ts.isArrayLiteralExpression(rutaExpr) ? [...rutaExpr.elements] : rutaExpr ? [rutaExpr] : [];
+    const rutas: string[] = [];
+    for (const x of exprs) {
+      const t = textoRuta(x);
+      if (t !== null && (t === "" || t.startsWith("/"))) rutas.push(t);
+      else anotar(archivo, linea(call), "ruta", `route path that could not be read: \`${x.getText().replace(/\s+/g, " ")}\``);
+    }
+    if (!rutas.length) return null;
+    // El handler es el último argumento (los anteriores son middleware); Fastify acepta `{ handler }` como opciones.
+    let h: ts.Expression | undefined = args[args.length - 1];
+    if (h && marco === "fastify" && ts.isObjectLiteralExpression(h)) h = propiedad(h, "handler");
+    // `asyncHandler(async (req, res) => …)`, `wrap(ctrl.listar)`: el handler es la función que se pasa.
+    while (h && ts.isCallExpression(sinEnvoltura(h))) {
+      const c = sinEnvoltura(h) as ts.CallExpression;
+      const f = [...c.arguments].reverse().find((a) => funcionLiteral(sinEnvoltura(a)) || ((ts.isIdentifier(a) || ts.isPropertyAccessExpression(a)) && !!declDe(a) && esFuncion(declDe(a)!)));
+      if (!f) break;
+      h = f;
+    }
+    return { call, archivo, inst, marco, metodos, rutas: [...new Set(rutas)], handler: h };
+  };
+  if (usaServidor) {
+    // Instancias que se pasan a una función del repo (`registrar(app)`, `fastify.register(plugin, { prefix })`): su
+    // parámetro es esa instancia, montada con ese prefijo. Vueltas hasta que no aparezca ninguna nueva.
+    const llamadasConArgs: Array<{ call: ts.CallExpression; f: ts.SignatureDeclaration | null }> = [];
+    for (const sf of fuentes) {
+      const ver = (n: ts.Node): void => {
+        if (ts.isCallExpression(n) && n.arguments.length) {
+          const c = n.expression;
+          const d = ts.isIdentifier(c) || ts.isPropertyAccessExpression(c) ? declDe(c) : undefined;
+          const f = d && delRepo(d.getSourceFile()) ? fnDeDecl(d) : null;
+          if (f || (ts.isPropertyAccessExpression(c) && c.name.text === "register")) llamadasConArgs.push({ call: n, f });
+        }
+        ts.forEachChild(n, ver);
+      };
+      ver(sf);
+    }
+    for (let cambio = true; cambio; ) {
+      cambio = false;
+      for (const { call, f } of llamadasConArgs) {
+        const c = call.expression;
+        if (!f && ts.isPropertyAccessExpression(c) && c.name.text === "register") {
+          const padre = instanciaDe(c.expression);
+          const plugin = padre && marcos.get(padre) === "fastify" ? funcionPasada(call.arguments[0]) : null;
+          const p = plugin?.parameters[0];
+          if (!padre || !p || marcos.has(p)) continue;
+          marcos.set(p, "fastify");
+          const o = call.arguments[1];
+          montado(padre, p, (o && ts.isObjectLiteralExpression(o) ? textoRuta(propiedad(o, "prefix")) : null) ?? "");
+          cambio = true;
+          continue;
+        }
+        call.arguments.forEach((a, i) => {
+          const p = f?.parameters[i];
+          if (!p || marcos.has(p)) return;
+          const inst = ts.isIdentifier(a) || ts.isPropertyAccessExpression(a) ? instanciaDe(a) : null;
+          if (!inst) return;
+          marcos.set(p, marcos.get(inst)!);
+          montado(inst, p, "");
+          cambio = true;
+        });
+      }
+    }
+    // Registros de rutas y montajes.
+    for (const sf of fuentes) {
+      const archivo = rel(sf);
+      const ver = (n: ts.Node): void => {
+        if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) {
+          const r = registroDeRuta(n, archivo);
+          if (r) {
+            (rutasServidor.get(archivo) ?? rutasServidor.set(archivo, []).get(archivo)!).push(r);
+            registrosDeRuta.add(n);
+          }
+          const nombre = n.expression.name.text;
+          if (!r && (nombre === "use" || nombre === "route")) {
+            const padre = instanciaDe(n.expression.expression);
+            const marco = padre ? marcos.get(padre) : undefined;
+            if (padre && marco && (nombre === "use" ? marco !== "hono" && marco !== "fastify" : marco === "hono")) {
+              const [a0, ...resto] = n.arguments;
+              const pre = a0 && !instanciaDe(a0) && !funcionLiteral(sinEnvoltura(a0)) ? textoRuta(a0) : null;
+              const conPrefijo = pre !== null && (pre === "" || pre.startsWith("/"));
+              if (a0 && pre !== null && !conPrefijo && !ts.isIdentifier(a0) && !ts.isCallExpression(a0)) anotar(archivo, linea(n), "prefijo", `mount prefix that could not be read: \`${a0.getText().replace(/\s+/g, " ")}\``);
+              for (const a of conPrefijo ? resto : n.arguments) {
+                const hijo = instanciaDe(a);
+                if (hijo && hijo !== padre) montado(padre, hijo, conPrefijo ? pre! : "");
+              }
+            }
+          }
+        }
+        ts.forEachChild(n, ver);
+      };
+      ver(sf);
+    }
+  }
+  /** Los prefijos con que se sirve una instancia: los de cada cadena de montajes hasta una raíz, más el suyo propio. */
+  const prefijosDe = (nodo: ts.Node, camino: Set<ts.Node> = new Set()): string[] => {
+    const propio = prefijoPropio.get(nodo) ?? "";
+    const arriba = montajes.filter((m) => m.hijo === nodo && !camino.has(m.padre));
+    if (!arriba.length) return [propio];
+    const sig = new Set(camino).add(nodo);
+    return [...new Set(arriba.flatMap((m) => prefijosDe(m.padre, sig).map((p) => p + m.prefijo + propio)))];
+  };
+
+  // ---------- NestJS: prefijo global, versión y RouterModule (dec. 271) ----------
+  /** Rutas de un argumento de `@Controller`/`@Get`: literal, constante, template o arreglo; vacío si no hay. */
+  const rutasNest = (e: ts.Expression | undefined, archivo: string, lin: number): string[] => {
+    if (!e) return [""];
+    const x = sinEnvoltura(e);
+    const xs = ts.isArrayLiteralExpression(x) ? [...x.elements] : [x];
+    const out: string[] = [];
+    for (const y of xs) {
+      const t = textoRuta(y);
+      if (t === null) anotar(archivo, lin, "ruta", `route path that could not be read: \`${y.getText().replace(/\s+/g, " ")}\``);
+      else out.push(t);
+    }
+    return out.length ? out : [""];
+  };
+  /** Versiones de `version: "1"`, `["1", "2"]` o `VERSION_NEUTRAL` (`[]`: sin versión en la ruta). */
+  const versionesNest = (e: ts.Expression | undefined): string[] | null => {
+    if (!e) return null;
+    const x = sinEnvoltura(e);
+    const xs = ts.isArrayLiteralExpression(x) ? [...x.elements] : [x];
+    return xs.flatMap((y) => (/VERSION_NEUTRAL$/.test(y.getText()) ? [] : [textoRuta(y) ?? `{version}`]));
+  };
+  interface PendienteNest {
+    paquete: string;
+    metodo: string;
+    ruta: string;
+    versiones: string[] | null;
+    clase: ts.ClassDeclaration;
+    request: string | null;
+    response: string | null;
+    query: string | null;
+    archivo: string;
+    linea: number;
+  }
+  const nestPend: PendienteNest[] = [];
+  const globalNest = new Map<string, { prefijo: string; excluir: Array<{ ruta: string; metodo: string | null }>; archivo: string; linea: number }>();
+  const versionadoNest = new Map<string, { uri: boolean; prefijo: string; porDefecto: string[] | null }>();
+  /** Módulo de Nest → la ruta con que lo monta `RouterModule.register([...])`. */
+  const rutaDeModulo = new Map<ts.Node, string>();
+  /** Controlador → los módulos que lo declaran en `@Module({ controllers })`. */
+  const moduloDeControlador = new Map<ts.Node, ts.Node[]>();
+  const configNest = (n: ts.Node, archivo: string, paquete: string) => {
+    if (ts.isClassDeclaration(n)) {
+      const mod = decorador(n, "Module");
+      const o = mod && ts.isCallExpression(mod) && mod.arguments[0] && ts.isObjectLiteralExpression(mod.arguments[0]) ? mod.arguments[0] : null;
+      const ctrls = o ? propiedad(o, "controllers") : undefined;
+      if (ctrls && ts.isArrayLiteralExpression(ctrls)) for (const c of ctrls.elements) {
+        const d = declDe(c);
+        if (d) moduloDeControlador.set(d, [...(moduloDeControlador.get(d) ?? []), n]);
+      }
+    }
+    if (!ts.isCallExpression(n) || !ts.isPropertyAccessExpression(n.expression)) return;
+    const m = n.expression.name.text;
+    if (m === "setGlobalPrefix" && n.arguments[0]) {
+      const prefijo = textoRuta(n.arguments[0]);
+      if (prefijo === null) {
+        anotar(archivo, linea(n), "prefijo", `global prefix that could not be read: \`${n.arguments[0].getText()}\``);
+        return;
+      }
+      const opts = n.arguments[1] && ts.isObjectLiteralExpression(n.arguments[1]) ? n.arguments[1] : null;
+      const ex = opts ? propiedad(opts, "exclude") : undefined;
+      const excluir = ex && ts.isArrayLiteralExpression(ex)
+        ? ex.elements.flatMap((x) => {
+            if (ts.isObjectLiteralExpression(x)) {
+              const r = textoRuta(propiedad(x, "path"));
+              const met = propiedad(x, "method")?.getText().split(".").pop() ?? null;
+              return r === null ? [] : [{ ruta: r, metodo: met && met !== "ALL" ? met : null }];
+            }
+            const r = textoRuta(x);
+            return r === null ? [] : [{ ruta: r, metodo: null }];
+          })
+        : [];
+      const previo = globalNest.get(paquete);
+      if (previo && previo.prefijo !== prefijo) anotar(archivo, linea(n), "prefijo", `another global prefix for the same package (${previo.prefijo} in ${previo.archivo}:${previo.linea}): only the first is applied`);
+      else globalNest.set(paquete, { prefijo, excluir, archivo, linea: linea(n) });
+    }
+    if (m === "enableVersioning") {
+      const o = n.arguments[0] && ts.isObjectLiteralExpression(n.arguments[0]) ? n.arguments[0] : null;
+      const tipo = o ? propiedad(o, "type")?.getText() : undefined;
+      const pre = o ? propiedad(o, "prefix") : undefined;
+      versionadoNest.set(paquete, {
+        uri: !tipo || /URI$/.test(tipo),
+        prefijo: pre?.kind === ts.SyntaxKind.FalseKeyword ? "" : (pre ? textoRuta(pre) : null) ?? "v",
+        porDefecto: o ? versionesNest(propiedad(o, "defaultVersion")) : null,
+      });
+    }
+    // `RouterModule.register([{ path, module, children }])` (también `forRoutes`).
+    if ((m === "register" || m === "forRoutes") && ts.isIdentifier(n.expression.expression) && n.expression.expression.text === "RouterModule" && n.arguments[0] && ts.isArrayLiteralExpression(n.arguments[0])) {
+      const recorrer = (arr: ts.ArrayLiteralExpression, base: string) => {
+        for (const x of arr.elements) {
+          if (!ts.isObjectLiteralExpression(x)) continue;
+          const ruta = `${base}/${textoRuta(propiedad(x, "path")) ?? ""}`;
+          const mod = declDe(propiedad(x, "module"));
+          if (mod) rutaDeModulo.set(mod, ruta);
+          const hijos = propiedad(x, "children");
+          if (hijos && ts.isArrayLiteralExpression(hijos)) recorrer(hijos, ruta);
+        }
+      };
+      recorrer(n.arguments[0], "");
+    }
   };
 
   // ---------- Pantallas y navegación del front ----------
@@ -2517,9 +3658,27 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
           }
         }
       }
-      if ((ts.isImportDeclaration(st) || ts.isExportDeclaration(st)) && st.moduleSpecifier) {
-        const d = checker.getSymbolAtLocation(st.moduleSpecifier)?.declarations?.[0];
+      // CommonJS: `exports.x = function…`, `module.exports.x = (…) => …`, `module.exports = function f() {…}` y
+      // `module.exports = { a() {…}, b: () => … }` son símbolos con el nombre exportado (dec. 275).
+      for (const [nombre, fn, nodo] of funcionesCjs(st)) {
+        simbolos.push({ linea: linea(nodo), nombre, tipo: "funcion", fin: finDe(nodo) });
+        invocacionesDe(fn, nombre, archivo, invoca, sinResolver);
+      }
+      // Imports: `import … from`, `export … from`, `import x = require()`, y los `require("…")` literales de CommonJS.
+      const especificadores: ts.Expression[] = [];
+      if ((ts.isImportDeclaration(st) || ts.isExportDeclaration(st)) && st.moduleSpecifier) especificadores.push(st.moduleSpecifier);
+      if (ts.isImportEqualsDeclaration(st) && ts.isExternalModuleReference(st.moduleReference)) especificadores.push(st.moduleReference.expression);
+      if (ts.isVariableStatement(st) || ts.isExpressionStatement(st)) {
+        const req = (n: ts.Node): void => {
+          if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === "require" && n.arguments[0] && ts.isStringLiteralLike(n.arguments[0])) especificadores.push(n.arguments[0]);
+          if (!ts.isFunctionLike(n)) ts.forEachChild(n, req);
+        };
+        req(st);
+      }
+      for (const esp of especificadores) {
+        const d = checker.getSymbolAtLocation(esp)?.declarations?.[0];
         if (d && ts.isSourceFile(d) && delRepo(d) && d !== sf) importa.add(rel(d));
+        else if (!d && ts.isStringLiteralLike(esp) && esPropio(esp.text, archivo)) anotar(archivo, linea(esp), "import", `import of the repo that does not resolve: \`${esp.text}\``);
       }
       const forma = formaDe(st);
       if (forma && !(forma.nombre in formas)) formas[forma.nombre] = forma.forma;
@@ -2532,6 +3691,22 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
         simbolos.push({ linea: linea(st), nombre: "default", tipo: "funcion", fin: finDe(st) });
         invocacionesDe(cuerpo, "default", archivo, invoca, sinResolver);
       }
+    }
+    // Handlers escritos en el lugar (`router.get("/x", async (req, res) => …)`): un símbolo `GET /x` con su rango y lo
+    // que llama su cuerpo, para que el endpoint tenga quién lo atienda (dec. 270).
+    for (const r of rutasServidor.get(archivo) ?? []) {
+      const fn = r.handler ? funcionLiteral(sinEnvoltura(r.handler)) : null;
+      if (!fn) continue;
+      let nombre = `${r.metodos.length > 1 ? "ALL" : r.metodos[0]} ${r.rutas[0] || "/"}`;
+      if (simbolos.some((s) => s.nombre === nombre)) nombre = `${nombre} (L${linea(fn)})`;
+      simbolos.push({ linea: linea(fn), nombre, tipo: "funcion", fin: finDe(fn) });
+      invocacionesDe(fn, nombre, archivo, invoca, sinResolver);
+      r.sintetico = { nombre, linea: linea(fn) };
+    }
+    // Errores de sintaxis: el archivo se leyó a medias.
+    for (const d of programa.getSyntacticDiagnostics(sf)) {
+      const l = d.start !== undefined ? sf.getLineAndCharacterOfPosition(d.start).line + 1 : 1;
+      anotar(archivo, l, "sintaxis", ts.flattenDiagnosticMessageText(d.messageText, " "));
     }
     // Funciones de adentro de un hook o un Provider que se exponen: símbolo propio, con lo que llaman, y el dueño las tiene.
     for (const i of internasDe.get(archivo) ?? []) {
@@ -2619,15 +3794,19 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
     const clientes = clientesGrpc(sf);
     const visitar = (n: ts.Node): void => {
       if (ts.isClassDeclaration(n)) nest(n);
+      configNest(n, archivo, paquete);
       mensajes(n, archivo);
       entradas(n, archivo, paquete, clientes);
-      if (usaKysely && ts.isTaggedTemplateExpression(n)) sqlCrudo(n);
+      if (ts.isTaggedTemplateExpression(n)) {
+        if (usaKysely && ts.isIdentifier(n.tag) && n.tag.text === "sql" && moduloDe(n.tag) === "kysely") sqlCrudo(n);
+        else sqlEtiquetado(n);
+      }
       if ((usaRouter || usaNavegacionNativa) && (/\.[cm]?[jt]sx?$/.test(archivo) || EXT_SFC.test(archivo))) {
         pantallas(n, archivo, paquete);
         navegaciones(n, archivo, paquete);
       } else if (paquetesConRutas.has(paquete) && (/\.[cm]?[jt]sx?$/.test(archivo) || EXT_SFC.test(archivo))) navegaciones(n, archivo, paquete);
       if (ts.isCallExpression(n)) {
-        ruta(n) || saliente(n) || prisma(n) || (usaKysely && kysely(n));
+        if (!registrosDeRuta.has(n)) saliente(n) || prisma(n) || (usaKysely && kysely(n)) || datos(n);
       }
       ts.forEachChild(n, visitar);
     };
@@ -2662,94 +3841,40 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
       return r;
     };
 
-    // NestJS: @Controller("x") + @Get("y")
+    // NestJS: @Controller("x") + @Get("y"). La ruta final (prefijo global, versión, RouterModule) se arma al final,
+    // cuando ya se leyeron `setGlobalPrefix`, `enableVersioning` y los módulos de todos los archivos (dec. 271).
     const nest = (c: ts.ClassDeclaration) => {
       const ctrl = decorador(c, "Controller");
       if (!ctrl) return;
-      const prefijo = argTexto(ctrl) ?? "";
+      const a0 = ts.isCallExpression(ctrl) ? ctrl.arguments[0] : undefined;
+      const opciones = a0 && ts.isObjectLiteralExpression(sinEnvoltura(a0)) ? (sinEnvoltura(a0) as ts.ObjectLiteralExpression) : null;
+      const prefijos = rutasNest(opciones ? propiedad(opciones, "path") : a0, archivo, linea(c));
+      const versionCtrl = opciones ? versionesNest(propiedad(opciones, "version")) : null;
       for (const m of c.members) {
         if (!ts.isMethodDeclaration(m)) continue;
-        const rutas: Array<{ metodo: string; ruta: string | null }> = [];
+        const rutas: Array<{ metodo: string; rutas: string[] }> = [];
         for (const [nombre, metodo] of Object.entries(DECORADORES_NEST)) {
           const d = decorador(m, nombre);
-          if (d) rutas.push({ metodo, ruta: argTexto(d) });
+          if (d) rutas.push({ metodo, rutas: rutasNest(ts.isCallExpression(d) ? d.arguments[0] : undefined, archivo, linea(m)) });
         }
         // Decoradores propios que envuelven uno de Nest: `MiPost = (p) => applyDecorators(Post(p), HttpCode(200))`.
         for (const d of ts.getDecorators(m) ?? []) {
           const r = rutaEnvuelta(d);
-          if (r) rutas.push(r);
+          if (r) rutas.push({ metodo: r.metodo, rutas: [r.ruta ?? ""] });
         }
-        for (const { metodo, ruta } of rutas) {
-          // El cuerpo llega por `@Body()` o por un decorador propio que lo envuelve (`@FormBody()`, `@JsonBody()`).
-          const body = m.parameters.find((p) => (ts.getDecorators(p) ?? []).some((d) => /Body$/.test(nombreDecorador(d))));
-          out.endpoints.push({
-            paquete,
-            metodo,
-            ruta: normalizarRuta(`/${prefijo}/${ruta ?? ""}`),
-            request: nombreTipo(body?.type),
-            response: tipoDeRetorno(m, formas),
-            query: tipoDeQuery(m, formas),
-            archivo,
-            linea: linea(m),
-          });
-        }
-      }
-    };
-
-    // Express / Fastify: app.get("/x", handler)
-    const ruta = (call: ts.CallExpression): boolean => {
-      if (!ts.isPropertyAccessExpression(call.expression)) return false;
-      const metodo = call.expression.name.text;
-      if (!(METODOS_HTTP as readonly string[]).includes(metodo)) return false;
-      const [primero] = call.arguments;
-      if (!primero || !(ts.isStringLiteral(primero) || ts.isNoSubstitutionTemplateLiteral(primero)) || !primero.text.startsWith("/")) return false;
-      const fw = frameworkDeInstancia(call.expression.expression);
-      if (!fw) return false;
-      let request: string | null = null;
-      let response: string | null = null;
-      let lineaEv = linea(call);
-      let archivoEv = archivo;
-      if (fw === "fastify") {
-        const gen = call.typeArguments?.[0];
-        if (gen && ts.isTypeLiteralNode(gen)) {
-          for (const mem of gen.members) {
-            if (!ts.isPropertySignature(mem) || !mem.name) continue;
-            const k = mem.name.getText();
-            if (k === "Body") request = nombreTipo(mem.type);
-            if (k === "Reply") response = nombreTipo(mem.type);
+        const v = decorador(m, "Version");
+        const versiones = (v && ts.isCallExpression(v) ? versionesNest(v.arguments[0]) : null) ?? versionCtrl;
+        // El cuerpo llega por `@Body()` o por un decorador propio que lo envuelve (`@FormBody()`, `@JsonBody()`).
+        const body = m.parameters.find((p) => (ts.getDecorators(p) ?? []).some((d) => /Body$/.test(nombreDecorador(d))));
+        const request = rutas.length ? nombreTipo(body?.type) : null;
+        const response = rutas.length ? tipoDeRetorno(m, formas) : null;
+        const query = rutas.length ? tipoDeQuery(m, formas) : null;
+        for (const r of rutas) {
+          for (const metodo of r.metodo === "ALL" ? ["GET", "POST", "PUT", "PATCH", "DELETE"] : [r.metodo]) {
+            for (const pre of prefijos) for (const ruta of r.rutas) nestPend.push({ paquete, metodo, ruta: `/${pre}/${ruta}`, versiones, clase: c, request, response, query, archivo, linea: linea(m) });
           }
         }
-      } else {
-        const handler = funcionDe(call.arguments[call.arguments.length - 1]);
-        if (handler) {
-          // Un handler importado vive en otro archivo: la evidencia es la de su declaración, en su archivo.
-          if (handler.nombrada) {
-            lineaEv = linea(handler.nodo);
-            archivoEv = rel(handler.nodo.getSourceFile());
-          }
-          const [req, res] = handler.fn.parameters;
-          const reqT = req?.type && ts.isTypeReferenceNode(req.type) ? req.type.typeArguments : undefined;
-          const resT = res?.type && ts.isTypeReferenceNode(res.type) ? res.type.typeArguments : undefined;
-          request = nombreTipo(reqT?.[2]);
-          response = nombreTipo(resT?.[0]) ?? nombreTipo(reqT?.[1]);
-        }
       }
-      const declarado = archivoEv !== archivo || lineaEv !== linea(call) ? { declarado: { archivo, linea: linea(call) } } : {};
-      out.endpoints.push({ paquete, metodo: metodo.toUpperCase(), ruta: normalizarRuta(primero.text), request, response, archivo: archivoEv, linea: lineaEv, ...declarado });
-      return true;
-    };
-
-    const funcionDe = (e: ts.Expression | undefined): { fn: ts.SignatureDeclaration; nodo: ts.Node; nombrada: boolean } | null => {
-      if (!e) return null;
-      if (ts.isArrowFunction(e) || ts.isFunctionExpression(e)) return { fn: e, nodo: e, nombrada: false };
-      if (ts.isIdentifier(e)) {
-        const d = resolver(e)?.declarations?.[0];
-        if (d && ts.isFunctionDeclaration(d)) return { fn: d, nodo: d, nombrada: true };
-        if (d && ts.isVariableDeclaration(d) && d.initializer && (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer))) {
-          return { fn: d.initializer, nodo: d.parent.parent, nombrada: true };
-        }
-      }
-      return null;
     };
 
     // Salientes: fetch(url, init), axios.m(url, body), axios(config), instancia.m(url, body), y las funciones del
@@ -2790,10 +3915,68 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
       if (!modelo) return false;
       const verbo: AccesoTabla["verbo"] | null = OPS_PRISMA_ESCRITURA.has(op) ? "escribe_en" : OPS_PRISMA_LECTURA.has(op) ? "lee_de" : null;
       if (!verbo) return false;
-      out.tablas.push({ paquete, archivo, linea: linea(call), modelo, verbo });
+      // Columnas: las claves de `where`, `data`, `select`, `orderBy`, `create`/`update` del argumento (dec. 276).
+      const o = call.arguments[0] && ts.isObjectLiteralExpression(sinEnvoltura(call.arguments[0])) ? (sinEnvoltura(call.arguments[0]) as ts.ObjectLiteralExpression) : null;
+      const xs = o ? ["where", "data", "select", "orderBy", "create", "update", "by", "_sum", "_avg", "_min", "_max"].flatMap((k) => columnasDeObjeto(propiedad(o, k), true)) : [];
+      const cs = unicas(xs);
+      out.tablas.push({ paquete, archivo, linea: linea(call), modelo, verbo, ...(cs.length ? { columnas: cs } : {}) });
       return true;
     };
 
+    // Los demás accesos: TypeORM, Sequelize, Mongoose, Drizzle, Knex y SQL escrito a mano (dec. 276).
+    const datos = (call: ts.CallExpression): boolean => {
+      const xs = accesosDe(call);
+      for (const a of xs) {
+        out.tablas.push({ paquete, archivo, linea: linea(call), modelo: a.modelo, verbo: a.verbo, ...(a.columnas ? { columnas: a.columnas } : {}) });
+        if (a.tabla && !out.modelos.some((m) => m.paquete === paquete && m.nombre === a.modelo)) out.modelos.push({ paquete, nombre: a.modelo, tabla: a.tabla, archivo, linea: linea(call) });
+      }
+      return xs.length > 0;
+    };
+    // SQL en una plantilla etiquetada que no es de Kysely (`sql\`…\``, `prisma.$queryRaw\`…\``, `db.query\`…\``): solo si el texto es una sentencia SQL.
+    const sqlEtiquetado = (t: ts.TaggedTemplateExpression) => {
+      const nombre = ts.isIdentifier(t.tag) ? t.tag.text : ts.isPropertyAccessExpression(t.tag) ? t.tag.name.text : "";
+      if (!/^(sql|SQL|\$queryRaw|\$executeRaw|query|execute|unsafe)$/.test(nombre)) return;
+      const tpl = t.template;
+      const texto = ts.isNoSubstitutionTemplateLiteral(tpl) ? tpl.text : [tpl.head.text, ...tpl.templateSpans.map((x) => x.literal.text)].join(" ? ");
+      if (!/^\s*\(?\s*(select|insert|update|delete|with|replace|merge)\b/i.test(texto)) return;
+      const base = linea(tpl);
+      for (const c of ctesDeSql(texto)) ctesRepo.add(c);
+      for (const a of tablasDeSql(texto)) {
+        const cs = columnasDeSql(texto, a.tabla);
+        deSql.add(out.tablas[out.tablas.push({ paquete, archivo, linea: base + a.saltos, modelo: a.tabla, verbo: a.verbo, ...(cs.length ? { columnas: cs } : {}) }) - 1]!);
+      }
+    };
+
+    /**
+     * Columnas de una consulta de Kysely para su tabla (`"tabla as t"`): `.select(["t.a", "b"])`, `.where("c", "=", x)`,
+     * `.set({ … })`, `.values({ … })`, `.orderBy("d")`. Una columna calificada con otro alias es de otra tabla; una sin
+     * calificar cuenta solo si la consulta tiene una tabla (dec. 276).
+     */
+    const columnasKysely = (call: ts.CallExpression, texto: string): { columnas?: string[] } => {
+      const [tabla, alias] = texto.trim().split(/\s+as\s+/i).map((x) => x.trim());
+      const propios = new Set([tabla!.split(".").pop()!, ...(alias ? [alias] : [])]);
+      const cadena = [...eslabones(call), ...previos(call)];
+      const conJoin = cadena.some((x) => /Join$/.test(x.nombre)) || /Join$/.test((call.expression as ts.PropertyAccessExpression).name.text);
+      const xs: string[] = [];
+      const ref = (t: string) => {
+        const limpio = t.split(/\s+as\s+/i)[0]!.trim();
+        const [q, col] = limpio.includes(".") ? [limpio.slice(0, limpio.lastIndexOf(".")), limpio.slice(limpio.lastIndexOf(".") + 1)] : [null, limpio];
+        if (col !== "*" && (q ? propios.has(q) : !conJoin)) xs.push(col!);
+      };
+      for (const x of cadena) {
+        if (/^(select|where|orWhere|whereRef|orderBy|groupBy|returning|having)$/.test(x.nombre)) {
+          for (const y of x.args) {
+            const v = sinEnvoltura(y);
+            if (ts.isStringLiteralLike(v)) ref(v.text);
+            else if (ts.isArrayLiteralExpression(v)) for (const z of v.elements) if (ts.isStringLiteralLike(z)) ref(z.text);
+            if (x.nombre !== "select") break;
+          }
+        }
+        if (/^(set|values)$/.test(x.nombre)) xs.push(...columnasDeObjeto(x.args[0]));
+      }
+      const u = unicas(xs);
+      return u.length ? { columnas: u } : {};
+    };
     // Kysely: db.selectFrom("tabla as t"), .insertInto("tabla"), .innerJoin("otra as o", …). Solo literales.
     const kysely = (call: ts.CallExpression): boolean => {
       const c = call.expression;
@@ -2805,7 +3988,7 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
         if (!ts.isStringLiteralLike(l)) continue;
         const tabla = l.text.trim().split(/\s+as\s+/i)[0]!.split(".").pop()!;
         if (!/^\w+$/.test(tabla)) continue;
-        out.tablas.push({ paquete, archivo, linea: linea(call), modelo: tabla, verbo: OPS_KYSELY[c.name.text]! });
+        out.tablas.push({ paquete, archivo, linea: linea(call), modelo: tabla, verbo: OPS_KYSELY[c.name.text]!, ...columnasKysely(call, l.text) });
         alguna = true;
       }
       return alguna;
@@ -2818,7 +4001,10 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
       const texto = ts.isNoSubstitutionTemplateLiteral(tpl) ? tpl.text : [tpl.head.text, ...tpl.templateSpans.map((x) => x.literal.text)].join(" ? ");
       const base = linea(tpl);
       for (const c of ctesDeSql(texto)) ctesRepo.add(c);
-      for (const a of tablasDeSql(texto)) deSql.add(out.tablas[out.tablas.push({ paquete, archivo, linea: base + a.saltos, modelo: a.tabla, verbo: a.verbo }) - 1]!);
+      for (const a of tablasDeSql(texto)) {
+        const cs = columnasDeSql(texto, a.tabla);
+        deSql.add(out.tablas[out.tablas.push({ paquete, archivo, linea: base + a.saltos, modelo: a.tabla, verbo: a.verbo, ...(cs.length ? { columnas: cs } : {}) }) - 1]!);
+      }
       // Fragmentos compartidos: `${BASE_FROM}` → la constante es otro sql`…`; sus tablas van a la línea donde se usa.
       const fragmentos = (tp: ts.TemplateLiteral, l: number | null, prof: number) => {
         if (ts.isNoSubstitutionTemplateLiteral(tp) || prof > 3) return;
@@ -2830,7 +4016,10 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
           const txt = ts.isNoSubstitutionTemplateLiteral(t2) ? t2.text : [t2.head.text, ...t2.templateSpans.map((x) => x.literal.text)].join(" ? ");
           const donde = l ?? linea(sp.expression);
           for (const c of ctesDeSql(txt)) ctesRepo.add(c);
-          for (const a of tablasDeSql(txt)) deSql.add(out.tablas[out.tablas.push({ paquete, archivo, linea: donde, modelo: a.tabla, verbo: a.verbo }) - 1]!);
+          for (const a of tablasDeSql(txt)) {
+            const cs = columnasDeSql(txt, a.tabla);
+            deSql.add(out.tablas[out.tablas.push({ paquete, archivo, linea: donde, modelo: a.tabla, verbo: a.verbo, ...(cs.length ? { columnas: cs } : {}) }) - 1]!);
+          }
           fragmentos(t2, donde, prof + 1);
         }
       };
@@ -2845,6 +4034,83 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
     }
 
     ts.forEachChild(sf, visitar);
+  }
+
+  // Endpoints de NestJS: `/<prefijo global>/<versión>/<ruta del RouterModule>/<controlador>/<método>`, como los arma Nest.
+  for (const e of nestPend) {
+    const g = globalNest.get(e.paquete);
+    const v = versionadoNest.get(e.paquete);
+    const modulos = moduloDeControlador.get(e.clase) ?? [];
+    const rutasModulo = [...new Set(modulos.map((m) => rutaDeModulo.get(m) ?? ""))];
+    const versiones = v?.uri ? (e.versiones ?? v.porDefecto ?? []) : [];
+    for (const rm of rutasModulo.length ? rutasModulo : [""]) {
+      const local = normalizarRuta(`${rm}/${e.ruta}`);
+      const excluida = !!g?.excluir.some((x) => (x.metodo === null || x.metodo === e.metodo) && (normalizarRuta(x.ruta) === local || (/\(\.\*\)$|\*$/.test(x.ruta) && local.startsWith(normalizarRuta(x.ruta.replace(/\/?(\(\.\*\)|\*)$/, ""))))));
+      const global = g && !excluida ? g.prefijo : "";
+      for (const ver of versiones.length ? versiones : [null]) {
+        const ruta = normalizarRuta(`/${global}/${ver === null ? "" : `${v!.prefijo}${ver}`}/${local}`);
+        out.endpoints.push({ paquete: e.paquete, metodo: e.metodo, ruta, request: e.request, response: e.response, query: e.query, archivo: e.archivo, linea: e.linea });
+      }
+    }
+  }
+  // Endpoints de Express, Fastify, Koa y Hono: cada ruta con cada prefijo con que se monta su instancia. La evidencia es
+  // el handler: el símbolo sintético del que está escrito en el lugar, o el declarado (con `declarado` en el registro).
+  for (const [archivo, rs] of rutasServidor) {
+    const paquete = paqueteDe(repo, archivo);
+    for (const r of rs) {
+      let archivoEv = archivo;
+      let lineaEv = linea(r.call);
+      let fn: ts.SignatureDeclaration | null = null;
+      if (r.sintetico) {
+        lineaEv = r.sintetico.linea;
+        fn = funcionLiteral(sinEnvoltura(r.handler!));
+      } else if (r.handler && (ts.isIdentifier(r.handler) || ts.isPropertyAccessExpression(r.handler))) {
+        const d = declDe(r.handler);
+        const ds = d ? destinos(d) : [];
+        const sim = ds.length === 1 ? porRuta.get(ds[0]!.archivo)?.simbolos.find((x) => x.nombre === ds[0]!.simbolo) : undefined;
+        if (sim) {
+          archivoEv = ds[0]!.archivo;
+          lineaEv = sim.linea;
+        }
+        fn = d ? fnDeDecl(d) : null;
+      }
+      let request: string | null = null;
+      let response: string | null = null;
+      if (r.marco === "fastify") {
+        const gen = r.call.typeArguments?.[0];
+        if (gen && ts.isTypeLiteralNode(gen)) {
+          for (const mem of gen.members) {
+            if (!ts.isPropertySignature(mem) || !mem.name) continue;
+            const k = mem.name.getText();
+            if (k === "Body") request = nombreTipo(mem.type);
+            if (k === "Reply") response = nombreTipo(mem.type);
+          }
+        }
+      } else if (r.marco === "express" && fn) {
+        const [req, res] = fn.parameters;
+        const reqT = req?.type && ts.isTypeReferenceNode(req.type) ? req.type.typeArguments : undefined;
+        const resT = res?.type && ts.isTypeReferenceNode(res.type) ? res.type.typeArguments : undefined;
+        request = nombreTipo(reqT?.[2]);
+        response = nombreTipo(resT?.[0]) ?? nombreTipo(reqT?.[1]);
+      }
+      const declarado = archivoEv !== archivo || lineaEv !== linea(r.call) ? { declarado: { archivo, linea: linea(r.call) } } : {};
+      const vistas = new Set<string>();
+      for (const pre of prefijosDe(r.inst)) {
+        for (const ruta of r.rutas) {
+          const completa = normalizarRuta(`${pre}/${ruta}`);
+          for (const metodo of r.metodos) {
+            if (vistas.has(`${metodo} ${completa}`)) continue;
+            vistas.add(`${metodo} ${completa}`);
+            out.endpoints.push({ paquete, metodo, ruta: completa, request, response, archivo: archivoEv, linea: lineaEv, ...declarado });
+          }
+        }
+      }
+    }
+  }
+  // Un router que se crea para montarse y nadie monta en el repo: sus rutas salen sin el prefijo que reciba afuera.
+  for (const [inst, donde] of paraMontar) {
+    const conRutas = [...rutasServidor.values()].some((rs) => rs.some((r) => r.inst === inst));
+    if (conRutas && !montajes.some((m) => m.hijo === inst)) anotar(donde.archivo, donde.linea, "prefijo", "router never mounted in the repo: its routes are published without the prefix it gets where it is mounted");
   }
 
   for (const p of publicaciones) {
@@ -2973,6 +4239,10 @@ function extraer(repo: RepoFuente, avance?: (fraccion: number) => void): Extracc
     const ruta = rutasConNombre.get(`${v.paquete}\u0000${v.ruta.slice(POR_NOMBRE.length)}`);
     return ruta ? [{ ...v, ruta }] : [];
   });
+  for (const [a, l] of lectura) {
+    const arc = porRuta.get(a);
+    if (arc) arc.lectura = l.sort((x, y) => x.linea - y.linea || cmp(x.tipo, y.tipo) || cmp(x.detalle, y.detalle));
+  }
   ordenar(out);
   return out;
 }

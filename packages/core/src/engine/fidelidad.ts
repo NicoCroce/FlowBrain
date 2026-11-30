@@ -1,7 +1,7 @@
 import { cmp } from "../canonical.js";
 import { capaDe, despachosSinResolver, ES_TEST, LEE_CAMINO_DE_ERROR, LEE_ENVOLTURA, METODOS_CON_ENVOLTURA, type DespachoSinResolver, type Ficha } from "../funcionalidades.js";
 import { esMarcaDeEndpoint, type MarcaNoProducto } from "../no-producto.js";
-import { dentroDe, type Contrato, type Graph } from "../schema.js";
+import { dentroDe, SIN_LLAMADOR, type Contrato, type Graph } from "../schema.js";
 import { ajustarLista, crearIndiceCodigo, pantallasSinLlamadas } from "./codigo.js";
 import { crearContexto, type Contexto } from "./contexto.js";
 import { ConsultaError, normalizar } from "./herramientas.js";
@@ -17,11 +17,11 @@ import { ConsultaError, normalizar } from "./herramientas.js";
  * puntaje: su fidelidad es incierta. No cuenta como 100 ni como 0, no entra al promedio y se informa aparte.
  */
 
-export const SIGNALS = ["llamadas", "http", "datos", "entradas", "contrato", "pantallas", "efectos", "errores", "envoltura"] as const;
+export const SIGNALS = ["llamadas", "http", "datos", "entradas", "contrato", "pantallas", "efectos", "errores", "envoltura", "lectura"] as const;
 export type Signal = (typeof SIGNALS)[number];
 
 /** Peso de cada signal en el puntaje. Las que dicen por dónde pasa el dato pesan el doble. */
-export const PESOS: Record<Signal, number> = { llamadas: 2, http: 2, datos: 2, entradas: 2, contrato: 1, pantallas: 1, efectos: 1, errores: 1, envoltura: 1 };
+export const PESOS: Record<Signal, number> = { llamadas: 2, http: 2, datos: 2, entradas: 2, contrato: 1, pantallas: 1, efectos: 1, errores: 1, envoltura: 1, lectura: 1 };
 
 /** Qué mide cada signal, para quien lee el informe. */
 export const QUE_MIDE: Record<Signal, string> = {
@@ -34,6 +34,7 @@ export const QUE_MIDE: Record<Signal, string> = {
   efectos: "calls to third-party dependencies (SDKs, libraries) classified as an external effect (mail, storage, payments…)",
   errores: "calls in a language whose error path (catch/except/rescue) FlowBrain cannot read, classified by an extractor (si_falla)",
   envoltura: "HTTP endpoints served in a language whose middleware, guards and interceptors FlowBrain cannot read, declared by an extractor (envuelve)",
+  lectura: "what the parser could read of the file: imports of the repo that resolve, against syntax errors, imports that do not resolve and route paths or prefixes it could not evaluate",
 };
 
 export interface FidelidadArchivo {
@@ -232,7 +233,7 @@ export function fidelidadDeArchivos(ctx: Contexto, opciones: OpcionesFidelidad =
       }
       if (!ix.recorredor.desdeEndpoint(ep).pasos.some((x) => x.toca.length)) e.sinDestino.push(ref);
       // Una tarea programada no devuelve nada a nadie: no cuenta para el contrato.
-      if (n?.atributos["metodo"] === "CRON") e.programadas++;
+      if (SIN_LLAMADOR.has(String(n?.atributos["metodo"] ?? ""))) e.programadas++;
       else if (n?.atributos["response"] == null) e.sinRespuesta.push(ref);
     }
   }
@@ -347,6 +348,26 @@ export function fidelidadDeArchivos(ctx: Contexto, opciones: OpcionesFidelidad =
         }
       }
       if (en.sinRespuesta.length) tarea("contrato", "agente", `${cuantos(en.sinRespuesta.length, "endpoint", "endpoints")} with an unknown return type (${refs([...en.sinRespuesta].sort(cmp))})`, "Teach the index to read the response type, with an extractor.");
+    }
+
+    // Lectura (dec. 278): solo aplica si el parser dejó huecos en el archivo; cuenta los imports del repo que sí resolvieron.
+    const huecos = e.lectura ?? [];
+    if (huecos.length) {
+      signals.lectura = { ok: e.importa.length, total: e.importa.length + huecos.length };
+      const de = (t: string) => huecos.filter((h) => h.tipo === t);
+      const sint = de("sintaxis"), imp = de("import"), rutas = [...de("ruta"), ...de("prefijo")];
+      if (sint.length) {
+        faltas.push(`${cuantos(sint.length, "syntax error", "syntax errors")} (${lineas(sint.map((h) => h.linea))}): the file was read only in part, what comes after may be missing`);
+        tarea("lectura", "persona", `${cuantos(sint.length, "syntax error", "syntax errors")}: the parser read the file only in part`, "Fix the code (or check it is not a template or another dialect): until then what the file does is only partly in the graph.", sint.map((h) => h.linea));
+      }
+      if (imp.length) {
+        faltas.push(`${cuantos(imp.length, "import of the repo", "imports of the repo")} that ${imp.length === 1 ? "does" : "do"} not resolve (${lineas(imp.map((h) => h.linea))}): ${imp.map((h) => h.detalle.replace(/^.*: /, "")).join(", ")}`);
+        tarea("lectura", "agente", `${cuantos(imp.length, "import", "imports")} that should go to a file of the repo and do not resolve: what they bring is not linked`, COMO_RESOLVER.lectura, imp.map((h) => h.linea));
+      }
+      if (rutas.length) {
+        faltas.push(`${cuantos(rutas.length, "route path or prefix", "route paths or prefixes")} that could not be read (${lineas(rutas.map((h) => h.linea))})`);
+        tarea("lectura", "agente", `${cuantos(rutas.length, "route path or mount prefix", "route paths or mount prefixes")} the parser could not evaluate: ${rutas.map((h) => h.detalle).join("; ")}`, "Read how the path is built and declare the endpoint with an extractor (`flowbrain coverage --guide`), with the full path.", rutas.map((h) => h.linea));
+      }
     }
 
     const pa = pantallas.get(archivo);
@@ -507,6 +528,7 @@ export const COMO_RESOLVER: Record<Signal, string> = {
   pantallas: "Run `flowbrain screen <path>` and look in the code for how the screen requests its data (a store, a hook, its own client). If it calls through a path the index does not follow, declare it in `calls.yaml` or teach it with an extractor (`flowbrain coverage --guide`). If the screen really does not call the back end, note it.",
   errores: "Open the file and find the calls that only happen when something fails (inside a catch/except/rescue block, an error callback, an `Err`/`Left` branch, a registered error handler). Mark them with a project extractor (`flowbrain coverage --guide`): the invocation with `\"si_falla\": true` (`invocaciones: [{ desde, hacia, linea, si_falla: true }]`). They stop being flow steps and show as what the method does if it fails. If the file has no error path, note it and move on.",
   envoltura: "Open where the app registers its middleware, guards, interceptors, validation pipes and filters (the app setup, the router, the route itself, decorators or attributes of the handler and its class, a `plug`/`pipe_through`, a `before_action`). Declare them with a project extractor (`flowbrain coverage --guide`): `envuelve: [{ nombre, rol: \"guarda\" | \"validacion\" | \"log\" | \"manejo_errores\" | \"cors\" | \"parseo\" | \"limite\" | \"seguridad\" | \"cache\" | \"transaccion\" | \"middleware\", archivo, linea, simbolo?, metodo?, ruta? }]` (`ruta` with `*` at the end is a prefix; without `ruta`, every endpoint of the package). They show apart from the flow steps, in order, and `impacto` on them reaches the endpoints they wrap. If these endpoints have nothing around them, note it and move on.",
+  lectura: "Open the import at the given line: if it goes to a file of the repo, check the `paths`/`baseUrl` of the tsconfig (of the package or of the root), the `name` and `exports`/`main` of the workspace package it names, or whether the file was moved or deleted. If it points to generated code (not committed), note it. Do not edit project code.",
   efectos: "Open the call at the given line and read what the dependency does. If it sends something out of the process (mail, files, payments, messages, cache, an AI model, a third-party API), classify it with a project extractor (`flowbrain coverage --guide`): `efectos: [{ archivo, linea, categoria: \"mail\" | \"almacenamiento\" | \"pagos\" | \"mensajeria\" | \"cache\" | \"ia\" | \"http_externo\", servicio: \"SMTP\", dependencia, llamada, env: [\"SMTP_HOST\"] }]`. If it is not an effect (a pure utility, logging, validation), remove it: `quitar: [{ tipo: \"efecto\", archivo, linea }]`. Also add the effects the index missed (an SDK through a wrapper or a client injected by a container).",
 };
 

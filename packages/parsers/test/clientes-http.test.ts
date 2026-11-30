@@ -53,7 +53,7 @@ describe("Angular HttpClient (fixtures/clientes-http/angular)", () => {
   });
   it("el <T> es lo que espera, el cuerpo lo que manda y { params } la query", () => {
     const c = campos("angular");
-    expect(c[26]).toEqual({ query: { tipo: "Filtro", forma: { pagina: "number" } }, espera: { tipo: "Pedido[]", forma: {} } });
+    expect(c[26]).toEqual({ query: { tipo: "Filtro", forma: { pagina: "number" } }, espera: { tipo: "Pedido[]" } });
     expect(c[29]!.espera).toEqual(pedido);
     expect(c[32]).toEqual({ envia: nuevo, espera: pedido });
     expect(c[38]).toEqual({ envia: { tipo: "{ estado: string; }", forma: { estado: "string" } } });
@@ -73,7 +73,7 @@ describe("ky (fixtures/clientes-http/ky)", () => {
   });
   it("json: es el cuerpo, searchParams la query y .json<T>() o get<T> lo que espera", () => {
     const c = campos("ky");
-    expect(c[17]).toEqual({ query: { tipo: "{ pagina: number; }", forma: { pagina: "number" } }, espera: { tipo: "Pedido[]", forma: {} } });
+    expect(c[17]).toEqual({ query: { tipo: "{ pagina: number; }", forma: { pagina: "number" } }, espera: { tipo: "Pedido[]" } });
     expect(c[18]!.espera).toEqual(pedido);
     expect(c[19]).toEqual({ envia: nuevo, espera: pedido });
     expect(c[20]).toEqual({ envia: { tipo: "{ estado: string; }", forma: { estado: "string" } } });
@@ -94,7 +94,7 @@ describe("$fetch / ofetch y useFetch de Nuxt (fixtures/clientes-http/ofetch)", (
   });
   it("body es el cuerpo, query la query y el <T> lo que espera", () => {
     const c = campos("ofetch");
-    expect(c[16]).toEqual({ query: { tipo: "{ pagina: number; }", forma: { pagina: "number" } }, espera: { tipo: "Pedido[]", forma: {} } });
+    expect(c[16]).toEqual({ query: { tipo: "{ pagina: number; }", forma: { pagina: "number" } }, espera: { tipo: "Pedido[]" } });
     expect(c[17]).toEqual({ envia: nuevo, espera: pedido });
     expect(c[19]!.espera).toEqual(pedido);
   });
