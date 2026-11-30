@@ -6,28 +6,28 @@ resumen: The store refunds an approved payment or cancels a pending one, with it
 aliases: [Refunds, Reembolsos]
 codigo:
   - repo-tienda:apps/payments/src/routes/operaciones.ts
-  - repo-tienda:apps/payments/src/servicios/pagos.ts
-  - repo-tienda:apps/payments/src/casos/ejecutor.ts
-  - repo-tienda:apps/payments/src/casos/ReembolsarPago.ts
-  - repo-tienda:apps/payments/src/casos/CancelarPago.ts
+  - repo-tienda:apps/payments/src/services/pagos.ts
+  - repo-tienda:apps/payments/src/usecases/ejecutor.ts
+  - repo-tienda:apps/payments/src/usecases/ReembolsarPago.ts
+  - repo-tienda:apps/payments/src/usecases/CancelarPago.ts
 especificaciones:
   - id: refund-only-approved
     texto: Only an approved payment can be refunded.
     tipo: negocio
     archivos:
-      - repo-tienda:apps/payments/src/casos/ReembolsarPago.ts#L8
+      - repo-tienda:apps/payments/src/usecases/ReembolsarPago.ts#L8
     estado: propuesta
   - id: refund-recorded
     texto: A refund records the amount and the reason, and marks the payment as refunded.
     tipo: negocio
     archivos:
-      - repo-tienda:apps/payments/src/casos/ReembolsarPago.ts#L9
+      - repo-tienda:apps/payments/src/usecases/ReembolsarPago.ts#L9
     estado: propuesta
   - id: cancel-with-reason
     texto: A cancelled payment keeps the reason it was cancelled for.
     tipo: negocio
     archivos:
-      - repo-tienda:apps/payments/src/casos/CancelarPago.ts#L7
+      - repo-tienda:apps/payments/src/usecases/CancelarPago.ts#L7
     estado: propuesta
 casos:
   - id: refund-payment

@@ -1,6 +1,6 @@
 import { prisma } from "../db.js";
 import type { CasoDeUso } from "./ejecutor.js";
-import { AvisosPorMail } from "../servicios/avisos.js";
+import { AvisosPorMail } from "../adapters/avisos.js";
 
 /** Devuelve el pago: lo marca reembolsado, registra el reembolso y le manda el comprobante al cliente. */
 export class ReembolsarPago implements CasoDeUso<{ id: string; motivo: string }, void> {

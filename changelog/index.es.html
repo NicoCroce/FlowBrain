@@ -20,7 +20,8 @@
   <aside class="indice">
     <p class="lbl">Versiones</p>
     <ol>
-<li><a href="#v0-9-0"><span class="nv">0.9.0</span><span class="chip on">última</span><span class="nd">2026-11-30</span></a></li>
+<li><a href="#v0-10-0"><span class="nv">0.10.0</span><span class="chip on">última</span><span class="nd">2026-11-30</span></a></li>
+<li><a href="#v0-9-0"><span class="nv">0.9.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-8-0"><span class="nv">0.8.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-7-0"><span class="nv">0.7.0</span><span class="nd">2026-11-29</span></a></li>
 <li><a href="#v0-6-0"><span class="nv">0.6.0</span><span class="nd">2026-11-29</span></a></li>
@@ -39,9 +40,44 @@
     <p class="intro">Cada versión publicada, de la más nueva a la más vieja: qué hace cada funcionalidad, para qué sirve y cómo se usa.</p>
     <p class="note">Las capturas son de un proyecto de ejemplo chico (una tienda online dividida en tres servicios: <code>tienda</code>, <code>catalogo</code> y <code>envios</code>), sacadas con el código de cada versión. En tu proyecto vas a ver tus propios nombres.</p>
 
+<section class="version" id="v0-10-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.10.0</h2><span class="chip on">última</span><time datetime="2026-11-30">2026-11-30</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.10.0">Release en GitHub</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.10.0">npm 0.10.0</a></div>
+  </header>
+  <p class="summary">«Nivel» eran tres cosas; ahora son dos, con nombres distintos: la <b>capa</b> de una pieza (entrada, lógica, dominio, datos, interfaz) y su <b>profundidad</b> (a cuántos saltos está de lo que preguntaste). El diagrama filtra por capa, y «si cambia esto, qué se rompe» da la misma respuesta en el visor y por MCP.</p>
+  <p class="note"><b>Incompatible con los índices y algunas respuestas de la 0.9.</b> Los proyectos ya indexados se reindexan solos. En las respuestas del MCP, <code>nivel</code> deja de existir en <code>recorrido</code>, <code>trazabilidad</code>, <code>quien_llama</code>, <code>impacto</code>, <code>trazar</code> y <code>recorrer_grafo</code>: en su lugar van <code>capa</code> y <code>profundidad</code>. En <code>trazabilidad</code>, lo que antes era <code>capa</code> (qué es la pieza: funcionalidad, endpoint, tabla…) ahora es <code>pieza</code>. <code>riesgo.nivel</code> (bajo, medio, alto) no cambia.</p>
+  
+<article class="feat" id="v0-10-0-layer-depth">
+  <h3>Capa y profundidad</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> <code>capa</code> es la capa de arquitectura de una pieza de código: entrada (controladores, rutas), lógica (servicios, casos de uso), dominio (entidades, tipos), datos (repositorios, clientes, adaptadores), interfaz (componentes) o «sin capa» cuando no se puede saber, a la vista y contada en Fidelidad en vez de metida en otra. <code>profundidad</code> es a cuántos saltos está una pieza de lo que preguntaste, la menor cantidad: la misma en <code>recorrido</code>, <code>trazabilidad</code>, <code>quien_llama</code>, <code>impacto</code> y el visor. Cada respuesta cuenta sus piezas por capa y por profundidad en <code>resumen</code>. Por ahora la capa sale de la convención de nombres (sufijo y carpeta del archivo), desde un solo lugar, así el perfil del proyecto puede declararla después sin cambiar nada más.</p>
+<p><strong>Para qué sirve.</strong> La profundidad ya no depende del orden en que están escritas las llamadas: antes el mismo método salía en nivel 1 o 3 según qué línea iba primero. En tres backs reales cambian de número entre el 12 y el 18 % de los métodos de cada recorrido.</p>
+<p><strong>Cómo se usa.</strong> En el «Diagrama (2D)», cada caja muestra su profundidad (↓2 bajando desde el inicio, ↑3 subiendo), y su ficha dice capa y profundidad en palabras.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/100-trace-layers-depth.webp" title="Abrir la imagen en tamaño completo"><img src="img/100-trace-layers-depth.webp" width="2400" height="1370" alt="Diagrama de la traza de Reembolsos y cancelaciones con columnas por capa (Método · Entrada, Método · Lógica, Método · Datos), cada caja con su profundidad (↓2, ↓3, ↓5), el filtro Capas con Entrada 3, Lógica 6 y Datos 1, y la ficha de ReembolsarPago.execute: Capa y profundidad, Lógica (servicios, casos de uso, handlers), profundidad 5 debajo del inicio (la menor cantidad de saltos)" loading="lazy" decoding="async"></a><figcaption>Columnas por capa, cada caja con su profundidad, y la ficha de <code>ReembolsarPago.execute</code>: capa «Lógica» y profundidad 5 desde el inicio.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-10-0-layers-filter">
+  <h3>En el diagrama, el filtro es por capa</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> «Capas» prende y apaga controladores, servicios, repositorios…, cada uno con cuántos métodos tiene. Lo que se apaga se va y sus relaciones no: la flecha punteada dice por qué métodos pasa. Las columnas van en el orden de las capas (interfaz → entrada → lógica → dominio → datos) y, dentro de cada una, en el orden de sus llamadas; un método sin capa va al lado de la capa de quien lo llama, con borde punteado. «En los cerebros (3D)» sigue el mismo filtro y avisa qué capas están ocultas.</p>
+<p><strong>Para qué sirve.</strong> Para mirar una cadena por arquitectura (solo la entrada y los datos, por ejemplo) en vez de por un número de llamada que cambiaba con el orden del código.</p>
+<p><strong>Cómo se usa.</strong> Trazá una pieza, elegí «Diagrama (2D)» y tocá las capas. «Ver todas» las vuelve a prender.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-10-0-same-impact">
+  <h3>«Si cambia esto, qué se rompe» es igual en el visor y por MCP</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> <code>impacto</code> de un método o una clase ya no es solo quién lo llama: también quién usa sus tipos o constantes y, desde los endpoints que atiende o envuelve y las funcionalidades dueñas de su código, el impacto en el producto, cada pieza con su profundidad y su capa. Es la misma implementación que la vista Impacto del visor. <code>quien_llama</code> sigue siendo solo las llamadas, línea por línea, ahora cada una una vez y en su profundidad mínima. En el visor, la funcionalidad dueña de un archivo por su carpeta ahora cuenta (antes solo si nombraba el archivo exacto), también con varios cerebros.</p>
+<p><strong>Para qué sirve.</strong> El agente y vos reciben la misma respuesta a la misma pregunta.</p></div>
+  
+  
+</article>
+</section>
+
 <section class="version" id="v0-9-0">
   <header class="vhead">
-    <div class="vtitle"><h2>0.9.0</h2><span class="chip on">última</span><time datetime="2026-11-30">2026-11-30</time></div>
+    <div class="vtitle"><h2>0.9.0</h2><time datetime="2026-11-30">2026-11-30</time></div>
     <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.9.0">Release en GitHub</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.9.0">npm 0.9.0</a></div>
   </header>
   <p class="summary">El índice lee solo mucho más código TypeScript y JavaScript: handlers escritos en el lugar, prefijos de rutas, monorepos, CommonJS, los ORMs comunes con sus columnas, y colas, eventos y comandos como puntos de entrada. Y lo que no pudo leer lo dice, archivo por archivo.</p>

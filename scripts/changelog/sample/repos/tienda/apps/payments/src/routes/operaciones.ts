@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { pagos } from "../servicios/pagos.js";
+import { pagos } from "../services/pagos.js";
 import { exigirSesion } from "../middleware/sesion.js";
 
 export async function postReembolso(req: Request<{ id: string }, void, { motivo: string }>, res: Response) {

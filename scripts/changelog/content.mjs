@@ -138,7 +138,59 @@ const fig = (src, en, es, wide) => ({ src, alt: { en: en[0], es: es[0] }, cap: {
 
 export const VERSIONS = [
   {
-    v: '0.9.0', date: '2026-11-30', latest: true, tag: true,
+    v: '0.10.0', date: '2026-11-30', latest: true, tag: true,
+    summary: {
+      en: '«Level» meant three things; now there are two, with different names: the <b>layer</b> of a piece (entry, logic, domain, data, interface) and its <b>depth</b> (how many hops it is from what you asked about). The diagram filters by layer, and «if this changes, what breaks» gives the same answer in the viewer and over MCP.',
+      es: '«Nivel» eran tres cosas; ahora son dos, con nombres distintos: la <b>capa</b> de una pieza (entrada, lógica, dominio, datos, interfaz) y su <b>profundidad</b> (a cuántos saltos está de lo que preguntaste). El diagrama filtra por capa, y «si cambia esto, qué se rompe» da la misma respuesta en el visor y por MCP.',
+    },
+    note: {
+      en: '<b>Incompatible with 0.9 indexes and some answers.</b> Projects already indexed are reindexed by themselves. In MCP answers, <code>nivel</code> is gone from <code>recorrido</code>, <code>trazabilidad</code>, <code>quien_llama</code>, <code>impacto</code>, <code>trazar</code> and <code>recorrer_grafo</code>: <code>capa</code> and <code>profundidad</code> take its place. In <code>trazabilidad</code>, what used to be <code>capa</code> (what the piece is: feature, endpoint, table…) is now <code>pieza</code>. <code>riesgo.nivel</code> (low, medium, high) doesn’t change.',
+      es: '<b>Incompatible con los índices y algunas respuestas de la 0.9.</b> Los proyectos ya indexados se reindexan solos. En las respuestas del MCP, <code>nivel</code> deja de existir en <code>recorrido</code>, <code>trazabilidad</code>, <code>quien_llama</code>, <code>impacto</code>, <code>trazar</code> y <code>recorrer_grafo</code>: en su lugar van <code>capa</code> y <code>profundidad</code>. En <code>trazabilidad</code>, lo que antes era <code>capa</code> (qué es la pieza: funcionalidad, endpoint, tabla…) ahora es <code>pieza</code>. <code>riesgo.nivel</code> (bajo, medio, alto) no cambia.',
+    },
+    features: [
+      {
+        id: 'layer-depth',
+        title: { en: 'Layer and depth', es: 'Capa y profundidad' },
+        body: {
+          en: `<p><strong>What it does.</strong> <code>capa</code> is the architecture layer of a piece of code: entry (controllers, routes), logic (services, use cases), domain (entities, types), data (repositories, clients, adapters), interface (components), or «no layer» when it can’t be known, shown and counted in Fidelity instead of forced into another. <code>profundidad</code> is how many hops a piece is from what you asked about, the fewest: the same in <code>recorrido</code>, <code>trazabilidad</code>, <code>quien_llama</code>, <code>impacto</code> and the viewer. Every answer counts its pieces by layer and by depth in <code>resumen</code>. For now the layer comes from the naming convention (the file’s suffix and folder), from a single place, so the project profile can declare it later without changing anything else.</p>
+<p><strong>What it is for.</strong> Depth no longer depends on the order the calls are written in: before, the same method came out at level 1 or 3 depending on which line went first. In three real backs, between 12 and 18 % of the methods of each walk change number.</p>
+<p><strong>How to use it.</strong> In the «Diagram (2D)», each box shows its depth (↓2 going down from the start, ↑3 going up), and its card says layer and depth in words.</p>`,
+          es: `<p><strong>Qué hace.</strong> <code>capa</code> es la capa de arquitectura de una pieza de código: entrada (controladores, rutas), lógica (servicios, casos de uso), dominio (entidades, tipos), datos (repositorios, clientes, adaptadores), interfaz (componentes) o «sin capa» cuando no se puede saber, a la vista y contada en Fidelidad en vez de metida en otra. <code>profundidad</code> es a cuántos saltos está una pieza de lo que preguntaste, la menor cantidad: la misma en <code>recorrido</code>, <code>trazabilidad</code>, <code>quien_llama</code>, <code>impacto</code> y el visor. Cada respuesta cuenta sus piezas por capa y por profundidad en <code>resumen</code>. Por ahora la capa sale de la convención de nombres (sufijo y carpeta del archivo), desde un solo lugar, así el perfil del proyecto puede declararla después sin cambiar nada más.</p>
+<p><strong>Para qué sirve.</strong> La profundidad ya no depende del orden en que están escritas las llamadas: antes el mismo método salía en nivel 1 o 3 según qué línea iba primero. En tres backs reales cambian de número entre el 12 y el 18 % de los métodos de cada recorrido.</p>
+<p><strong>Cómo se usa.</strong> En el «Diagrama (2D)», cada caja muestra su profundidad (↓2 bajando desde el inicio, ↑3 subiendo), y su ficha dice capa y profundidad en palabras.</p>`,
+        },
+        figs: [
+          fig('100-trace-layers-depth.webp', ['Trace diagram of Refunds and cancellations with columns by layer (Method · Entry, Method · Logic, Method · Data), each box with its depth (↓2, ↓3, ↓5), the Layers filter with Entry 3, Logic 6 and Data 1, and the card of ReembolsarPago.execute: Layer and depth, Logic (services, use cases, handlers), Depth 5 below the start (fewest hops)', 'Columns by layer, each box with its depth, and the card of <code>ReembolsarPago.execute</code>: «Logic», «Depth 5 below the start».'], ['Diagrama de la traza de Reembolsos y cancelaciones con columnas por capa (Método · Entrada, Método · Lógica, Método · Datos), cada caja con su profundidad (↓2, ↓3, ↓5), el filtro Capas con Entrada 3, Lógica 6 y Datos 1, y la ficha de ReembolsarPago.execute: Capa y profundidad, Lógica (servicios, casos de uso, handlers), profundidad 5 debajo del inicio (la menor cantidad de saltos)', 'Columnas por capa, cada caja con su profundidad, y la ficha de <code>ReembolsarPago.execute</code>: capa «Lógica» y profundidad 5 desde el inicio.'], true),
+        ],
+      },
+      {
+        id: 'layers-filter',
+        title: { en: 'In the diagram, the filter is by layer', es: 'En el diagrama, el filtro es por capa' },
+        body: {
+          en: `<p><strong>What it does.</strong> «Layers» turns controllers, services, repositories… on and off, each with how many methods it has. What you turn off goes away and its relations don’t: the dotted arrow says which methods it passes through. Columns go in layer order (interface → entry → logic → domain → data) and, inside each one, in the order of their calls; a method without a layer goes next to its caller’s layer, with a dotted border. «In the brains (3D)» follows the same filter and says which layers are hidden.</p>
+<p><strong>What it is for.</strong> To look at a chain by architecture (only the entry and the data, say) instead of by a call number that changed with the order of the code.</p>
+<p><strong>How to use it.</strong> Trace a piece, pick «Diagram (2D)» and click the layers. «Show all» turns them back on.</p>`,
+          es: `<p><strong>Qué hace.</strong> «Capas» prende y apaga controladores, servicios, repositorios…, cada uno con cuántos métodos tiene. Lo que se apaga se va y sus relaciones no: la flecha punteada dice por qué métodos pasa. Las columnas van en el orden de las capas (interfaz → entrada → lógica → dominio → datos) y, dentro de cada una, en el orden de sus llamadas; un método sin capa va al lado de la capa de quien lo llama, con borde punteado. «En los cerebros (3D)» sigue el mismo filtro y avisa qué capas están ocultas.</p>
+<p><strong>Para qué sirve.</strong> Para mirar una cadena por arquitectura (solo la entrada y los datos, por ejemplo) en vez de por un número de llamada que cambiaba con el orden del código.</p>
+<p><strong>Cómo se usa.</strong> Trazá una pieza, elegí «Diagrama (2D)» y tocá las capas. «Ver todas» las vuelve a prender.</p>`,
+        },
+        figs: [],
+      },
+      {
+        id: 'same-impact',
+        title: { en: '«If this changes, what breaks» is the same in the viewer and over MCP', es: '«Si cambia esto, qué se rompe» es igual en el visor y por MCP' },
+        body: {
+          en: `<p><strong>What it does.</strong> <code>impacto</code> of a method or a class is no longer only who calls it: also who uses its types or constants and, from the endpoints it serves or wraps and the features that own its code, the impact on the product, each piece with its depth and its layer. It is the same implementation as the viewer’s Impact view. <code>quien_llama</code> is still only the calls, line by line, now each once and at its smallest depth. In the viewer, the feature that owns a file by its folder now counts (before, only if it named the exact file), also with several brains.</p>
+<p><strong>What it is for.</strong> The agent and you get the same answer to the same question.</p>`,
+          es: `<p><strong>Qué hace.</strong> <code>impacto</code> de un método o una clase ya no es solo quién lo llama: también quién usa sus tipos o constantes y, desde los endpoints que atiende o envuelve y las funcionalidades dueñas de su código, el impacto en el producto, cada pieza con su profundidad y su capa. Es la misma implementación que la vista Impacto del visor. <code>quien_llama</code> sigue siendo solo las llamadas, línea por línea, ahora cada una una vez y en su profundidad mínima. En el visor, la funcionalidad dueña de un archivo por su carpeta ahora cuenta (antes solo si nombraba el archivo exacto), también con varios cerebros.</p>
+<p><strong>Para qué sirve.</strong> El agente y vos reciben la misma respuesta a la misma pregunta.</p>`,
+        },
+        figs: [],
+      },
+    ],
+  },
+  {
+    v: '0.9.0', date: '2026-11-30', tag: true,
     summary: {
       en: 'The index reads much more TypeScript and JavaScript code by itself: handlers written in place, route prefixes, monorepos, CommonJS, the common ORMs with their columns, and queues, events and commands as entry points. And what it couldn’t read, it says, file by file.',
       es: 'El índice lee solo mucho más código TypeScript y JavaScript: handlers escritos en el lugar, prefijos de rutas, monorepos, CommonJS, los ORMs comunes con sus columnas, y colas, eventos y comandos como puntos de entrada. Y lo que no pudo leer lo dice, archivo por archivo.',

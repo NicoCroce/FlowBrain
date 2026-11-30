@@ -1,6 +1,6 @@
-import { CancelarPago } from "../casos/CancelarPago.js";
-import { ReembolsarPago } from "../casos/ReembolsarPago.js";
-import { ejecutar, type CasoDeUso } from "../casos/ejecutor.js";
+import { CancelarPago } from "../usecases/CancelarPago.js";
+import { ReembolsarPago } from "../usecases/ReembolsarPago.js";
+import { ejecutar, type CasoDeUso } from "../usecases/ejecutor.js";
 
 type Operacion = CasoDeUso<{ id: string; motivo: string }, void>;
 

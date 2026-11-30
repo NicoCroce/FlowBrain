@@ -20,7 +20,8 @@
   <aside class="indice">
     <p class="lbl">Versions</p>
     <ol>
-<li><a href="#v0-9-0"><span class="nv">0.9.0</span><span class="chip on">latest</span><span class="nd">2026-11-30</span></a></li>
+<li><a href="#v0-10-0"><span class="nv">0.10.0</span><span class="chip on">latest</span><span class="nd">2026-11-30</span></a></li>
+<li><a href="#v0-9-0"><span class="nv">0.9.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-8-0"><span class="nv">0.8.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-7-0"><span class="nv">0.7.0</span><span class="nd">2026-11-29</span></a></li>
 <li><a href="#v0-6-0"><span class="nv">0.6.0</span><span class="nd">2026-11-29</span></a></li>
@@ -39,9 +40,44 @@
     <p class="intro">Every published version, newest first: what each feature does, what it is for and how to use it.</p>
     <p class="note">Screenshots come from a small sample project (an online shop split into three services: <code>tienda</code>, <code>catalogo</code> and <code>envios</code>), taken with the code of each version. Your project will show its own names.</p>
 
+<section class="version" id="v0-10-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.10.0</h2><span class="chip on">latest</span><time datetime="2026-11-30">2026-11-30</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.10.0">GitHub release</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.10.0">npm 0.10.0</a></div>
+  </header>
+  <p class="summary">«Level» meant three things; now there are two, with different names: the <b>layer</b> of a piece (entry, logic, domain, data, interface) and its <b>depth</b> (how many hops it is from what you asked about). The diagram filters by layer, and «if this changes, what breaks» gives the same answer in the viewer and over MCP.</p>
+  <p class="note"><b>Incompatible with 0.9 indexes and some answers.</b> Projects already indexed are reindexed by themselves. In MCP answers, <code>nivel</code> is gone from <code>recorrido</code>, <code>trazabilidad</code>, <code>quien_llama</code>, <code>impacto</code>, <code>trazar</code> and <code>recorrer_grafo</code>: <code>capa</code> and <code>profundidad</code> take its place. In <code>trazabilidad</code>, what used to be <code>capa</code> (what the piece is: feature, endpoint, table…) is now <code>pieza</code>. <code>riesgo.nivel</code> (low, medium, high) doesn’t change.</p>
+  
+<article class="feat" id="v0-10-0-layer-depth">
+  <h3>Layer and depth</h3>
+  <div class="txt"><p><strong>What it does.</strong> <code>capa</code> is the architecture layer of a piece of code: entry (controllers, routes), logic (services, use cases), domain (entities, types), data (repositories, clients, adapters), interface (components), or «no layer» when it can’t be known, shown and counted in Fidelity instead of forced into another. <code>profundidad</code> is how many hops a piece is from what you asked about, the fewest: the same in <code>recorrido</code>, <code>trazabilidad</code>, <code>quien_llama</code>, <code>impacto</code> and the viewer. Every answer counts its pieces by layer and by depth in <code>resumen</code>. For now the layer comes from the naming convention (the file’s suffix and folder), from a single place, so the project profile can declare it later without changing anything else.</p>
+<p><strong>What it is for.</strong> Depth no longer depends on the order the calls are written in: before, the same method came out at level 1 or 3 depending on which line went first. In three real backs, between 12 and 18 % of the methods of each walk change number.</p>
+<p><strong>How to use it.</strong> In the «Diagram (2D)», each box shows its depth (↓2 going down from the start, ↑3 going up), and its card says layer and depth in words.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/100-trace-layers-depth.webp" title="Open the full-size image"><img src="img/100-trace-layers-depth.webp" width="2400" height="1370" alt="Trace diagram of Refunds and cancellations with columns by layer (Method · Entry, Method · Logic, Method · Data), each box with its depth (↓2, ↓3, ↓5), the Layers filter with Entry 3, Logic 6 and Data 1, and the card of ReembolsarPago.execute: Layer and depth, Logic (services, use cases, handlers), Depth 5 below the start (fewest hops)" loading="lazy" decoding="async"></a><figcaption>Columns by layer, each box with its depth, and the card of <code>ReembolsarPago.execute</code>: «Logic», «Depth 5 below the start».</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-10-0-layers-filter">
+  <h3>In the diagram, the filter is by layer</h3>
+  <div class="txt"><p><strong>What it does.</strong> «Layers» turns controllers, services, repositories… on and off, each with how many methods it has. What you turn off goes away and its relations don’t: the dotted arrow says which methods it passes through. Columns go in layer order (interface → entry → logic → domain → data) and, inside each one, in the order of their calls; a method without a layer goes next to its caller’s layer, with a dotted border. «In the brains (3D)» follows the same filter and says which layers are hidden.</p>
+<p><strong>What it is for.</strong> To look at a chain by architecture (only the entry and the data, say) instead of by a call number that changed with the order of the code.</p>
+<p><strong>How to use it.</strong> Trace a piece, pick «Diagram (2D)» and click the layers. «Show all» turns them back on.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-10-0-same-impact">
+  <h3>«If this changes, what breaks» is the same in the viewer and over MCP</h3>
+  <div class="txt"><p><strong>What it does.</strong> <code>impacto</code> of a method or a class is no longer only who calls it: also who uses its types or constants and, from the endpoints it serves or wraps and the features that own its code, the impact on the product, each piece with its depth and its layer. It is the same implementation as the viewer’s Impact view. <code>quien_llama</code> is still only the calls, line by line, now each once and at its smallest depth. In the viewer, the feature that owns a file by its folder now counts (before, only if it named the exact file), also with several brains.</p>
+<p><strong>What it is for.</strong> The agent and you get the same answer to the same question.</p></div>
+  
+  
+</article>
+</section>
+
 <section class="version" id="v0-9-0">
   <header class="vhead">
-    <div class="vtitle"><h2>0.9.0</h2><span class="chip on">latest</span><time datetime="2026-11-30">2026-11-30</time></div>
+    <div class="vtitle"><h2>0.9.0</h2><time datetime="2026-11-30">2026-11-30</time></div>
     <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.9.0">GitHub release</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.9.0">npm 0.9.0</a></div>
   </header>
   <p class="summary">The index reads much more TypeScript and JavaScript code by itself: handlers written in place, route prefixes, monorepos, CommonJS, the common ORMs with their columns, and queues, events and commands as entry points. And what it couldn’t read, it says, file by file.</p>
