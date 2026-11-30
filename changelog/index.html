@@ -20,7 +20,8 @@
   <aside class="indice">
     <p class="lbl">Versions</p>
     <ol>
-<li><a href="#v0-10-0"><span class="nv">0.10.0</span><span class="chip on">latest</span><span class="nd">2026-11-30</span></a></li>
+<li><a href="#v0-11-0"><span class="nv">0.11.0</span><span class="chip on">latest</span><span class="nd">2026-11-30</span></a></li>
+<li><a href="#v0-10-0"><span class="nv">0.10.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-9-0"><span class="nv">0.9.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-8-0"><span class="nv">0.8.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-7-0"><span class="nv">0.7.0</span><span class="nd">2026-11-29</span></a></li>
@@ -40,9 +41,67 @@
     <p class="intro">Every published version, newest first: what each feature does, what it is for and how to use it.</p>
     <p class="note">Screenshots come from a small sample project (an online shop split into three services: <code>tienda</code>, <code>catalogo</code> and <code>envios</code>), taken with the code of each version. Your project will show its own names.</p>
 
+<section class="version" id="v0-11-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.11.0</h2><span class="chip on">latest</span><time datetime="2026-11-30">2026-11-30</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.11.0">GitHub release</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.11.0">npm 0.11.0</a></div>
+  </header>
+  <p class="summary">Python, Go, Java, Kotlin, C# and Ruby are read without writing an extractor, the common frameworks of each are recognized by themselves, and what is particular to each repo is declared in a <b>project profile</b>: rules, not programs, checked on every indexing.</p>
+  <p class="note"><b>Incompatible with 0.10 indexes.</b> Projects already indexed are reindexed by themselves (<code>flowbrain status</code> marks them and <code>sync</code> reindexes them). The package weighs more: the six grammars add 13.9 MB uncompressed (1 MB compressed); a project loads only those of its languages.</p>
+  
+<article class="feat" id="v0-11-0-six-languages">
+  <h3>Six more languages, without an extractor</h3>
+  <div class="txt"><p><strong>What it does.</strong> A syntactic base (tree-sitter grammars in WASM, each loaded only if the repo has that language) gives classes, methods and functions in Python, Go, Java, Kotlin, C# and Ruby, and the calls between them resolved by imports and declared types; what can’t be resolved stays as a reported gap, never as an invented relation. The error path (<code>except</code>, <code>catch</code>, <code>rescue</code>, <code>if err != nil</code>) is read from the tree. Recognized by themselves: endpoints of FastAPI, Flask, Spring, ASP.NET (attributes and minimal APIs), chi, gin, echo, fiber and Rails (<code>routes.rb</code> with <code>resources</code>); entries of Celery, Spring’s <code>@RabbitListener</code>, <code>@KafkaListener</code> and <code>@Scheduled</code>, and Rails jobs.</p>
+<p><strong>What it is for.</strong> Until 0.10 those languages only existed if a model wrote an extractor. Now a back end in any of them has its walks from the first index.</p>
+<p><strong>How to use it.</strong> Nothing to do: index the project.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-11-0-project-profile">
+  <h3>The project profile</h3>
+  <div class="txt"><p><strong>What it does.</strong> What is particular to each repo (which call reads or writes a table, how a message reaches its handler, what a container registers, what an entry point is, which layer each folder is) is declared in <code>.flowbrain/&lt;brain&gt;/profiles/&lt;repo&gt;.yaml</code> as rules, not programs, in any language. What it adds comes with origin <code>perfil</code> and the rule’s name, in the walk, fidelity and the MCP; declared layers replace the ones deduced by name. Each rule is checked on every indexing: <code>flowbrain profile</code> says what each rule found, with evidence, and which match nothing or contradict the code. <code>status</code>, <code>coverage</code> and the MCP warn when the profile went stale (rules that stopped matching, new dependencies, code nothing covers, falling coverage) and what has to be studied again; it is never rewritten by itself.</p>
+<p><strong>What it is for.</strong> A rule can be read in a diff and runs nothing; an extractor is a program. Extractors keep working for what a rule can’t say, and the guide explains how to move an existing one to rules.</p>
+<p><strong>How to use it.</strong> <code>/flowbrain-study</code> writes the profile; <code>flowbrain profile check &lt;file&gt;</code> validates the format and <code>flowbrain profile</code> reports each rule.</p></div>
+  <figure class="term"><div class="term-bar"><span></span><span></span><span></span><em>flowbrain profile</em></div><pre><span class="t-p">$ </span>flowbrain profile --brain tienda
+      "cobertura": { "archivos": 26, "cubiertos": 26, "pct": 100, "sinCubrir": [] },
+      "perfil": "profiles/repo-tienda.yaml",
+      "reglas": [
+        { "aportes": 0, "coincidencias": 1, "confirma": 1, "estado": "ok", "id": "avisos-inyectados", "origen": "perfil", "tipo": "inyeccion" },
+        { "aportes": 1, "coincidencias": 1, "confirma": 0, "estado": "ok", "id": "capa-1-entrada", "origen": "perfil", "tipo": "capa" },
+        { "aportes": 1, "coincidencias": 1, "confirma": 0, "estado": "ok", "id": "capa-2-datos", "origen": "perfil", "tipo": "capa" }
+      ],
+      "repo": "repo-tienda",
+      "vigente": true
+<span class="t-dim">…</span></pre></figure>
+  
+</article>
+
+<article class="feat" id="v0-11-0-check-routes">
+  <h3>Compare the graph with the framework’s route list</h3>
+  <div class="txt"><p><strong>What it does.</strong> <code>flowbrain check --routes &lt;file&gt;</code> reads the framework’s own route list (<code>debug:router</code>, <code>route:list</code>, <code>rails routes</code>, Nest’s startup log or one <code>METHOD /route</code> per line) and says which routes are missing from the graph, which are extra and which match if a prefix is ignored, with recall and precision.</p>
+<p><strong>What it is for.</strong> It is the cheapest outside truth for knowing whether the index found every endpoint.</p></div>
+  <figure class="term"><div class="term-bar"><span></span><span></span><span></span><em>flowbrain check --routes</em></div><pre><span class="t-p">$ </span>flowbrain check --routes rutas.txt --brain tienda
+<span class="t-dim">…</span>
+<span class="t-ok">framework 7 routes, graph 7 endpoints: 7 match (recall 100%, precision 100%); 0 missing in the graph, 0 not in the framework</span></pre></figure>
+  
+</article>
+
+<article class="feat" id="v0-11-0-more-entries">
+  <h3>Guards and entries that were lost, and safer extractors</h3>
+  <div class="txt"><ul>
+<li><b>Guards.</b> Middleware of a Go group written with a closure (chi, gin, echo), middleware declared in a Laravel controller’s constructor and Django REST Framework’s default permissions.</li>
+<li><b>PHP.</b> Console commands, Messenger handlers, queued jobs and event listeners are entry points with a walk.</li>
+<li><b>Extractors on macOS</b> run without network, without reading the home, credentials or <code>.env</code>, writing only to their own temp folder. What they declare about screens, navigations, events and effects is checked against the cited line.</li>
+</ul></div>
+  
+  
+</article>
+</section>
+
 <section class="version" id="v0-10-0">
   <header class="vhead">
-    <div class="vtitle"><h2>0.10.0</h2><span class="chip on">latest</span><time datetime="2026-11-30">2026-11-30</time></div>
+    <div class="vtitle"><h2>0.10.0</h2><time datetime="2026-11-30">2026-11-30</time></div>
     <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.10.0">GitHub release</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.10.0">npm 0.10.0</a></div>
   </header>
   <p class="summary">«Level» meant three things; now there are two, with different names: the <b>layer</b> of a piece (entry, logic, domain, data, interface) and its <b>depth</b> (how many hops it is from what you asked about). The diagram filters by layer, and «if this changes, what breaks» gives the same answer in the viewer and over MCP.</p>

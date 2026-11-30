@@ -20,7 +20,8 @@
   <aside class="indice">
     <p class="lbl">Versiones</p>
     <ol>
-<li><a href="#v0-10-0"><span class="nv">0.10.0</span><span class="chip on">última</span><span class="nd">2026-11-30</span></a></li>
+<li><a href="#v0-11-0"><span class="nv">0.11.0</span><span class="chip on">última</span><span class="nd">2026-11-30</span></a></li>
+<li><a href="#v0-10-0"><span class="nv">0.10.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-9-0"><span class="nv">0.9.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-8-0"><span class="nv">0.8.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-7-0"><span class="nv">0.7.0</span><span class="nd">2026-11-29</span></a></li>
@@ -40,9 +41,67 @@
     <p class="intro">Cada versión publicada, de la más nueva a la más vieja: qué hace cada funcionalidad, para qué sirve y cómo se usa.</p>
     <p class="note">Las capturas son de un proyecto de ejemplo chico (una tienda online dividida en tres servicios: <code>tienda</code>, <code>catalogo</code> y <code>envios</code>), sacadas con el código de cada versión. En tu proyecto vas a ver tus propios nombres.</p>
 
+<section class="version" id="v0-11-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.11.0</h2><span class="chip on">última</span><time datetime="2026-11-30">2026-11-30</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.11.0">Release en GitHub</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.11.0">npm 0.11.0</a></div>
+  </header>
+  <p class="summary">Python, Go, Java, Kotlin, C# y Ruby se leen sin escribir un extractor, los frameworks comunes de cada uno se reconocen solos, y lo propio de cada repo se declara en un <b>perfil del proyecto</b>: reglas, no programas, que se comprueban en cada indexado.</p>
+  <p class="note"><b>Incompatible con los índices de la 0.10.</b> Los proyectos ya indexados se reindexan solos (<code>flowbrain status</code> los marca y <code>sync</code> los reindexa). El paquete pesa más: las seis gramáticas suman 13,9 MB sin comprimir (1 MB comprimidas); un proyecto solo carga las de sus lenguajes.</p>
+  
+<article class="feat" id="v0-11-0-six-languages">
+  <h3>Seis lenguajes más, sin extractor</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> Una base sintáctica (gramáticas tree-sitter en WASM, cada una cargada solo si el repo tiene ese lenguaje) da clases, métodos y funciones en Python, Go, Java, Kotlin, C# y Ruby, y las llamadas entre ellos resueltas por imports y tipos declarados; lo que no se puede resolver queda avisado como hueco, nunca como una relación inventada. El camino de error (<code>except</code>, <code>catch</code>, <code>rescue</code>, <code>if err != nil</code>) se lee del árbol. Se reconocen solos: endpoints de FastAPI, Flask, Spring, ASP.NET (atributos y minimal APIs), chi, gin, echo, fiber y Rails (<code>routes.rb</code> con <code>resources</code>); entradas de Celery, <code>@RabbitListener</code>, <code>@KafkaListener</code> y <code>@Scheduled</code> de Spring y jobs de Rails.</p>
+<p><strong>Para qué sirve.</strong> Hasta la 0.10 esos lenguajes solo existían si un modelo escribía un extractor. Ahora un back en cualquiera de ellos tiene sus recorridos desde el primer indexado.</p>
+<p><strong>Cómo se usa.</strong> No hay que hacer nada: indexá el proyecto.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-11-0-project-profile">
+  <h3>El perfil del proyecto</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> Lo que es propio de cada repo (qué llamada lee o escribe una tabla, cómo llega un mensaje a su handler, qué registra un contenedor, qué es un punto de entrada, en qué capa está cada carpeta) se declara en <code>.flowbrain/&lt;cerebro&gt;/profiles/&lt;repo&gt;.yaml</code> como reglas, no como programas, en cualquier lenguaje. Lo que suma sale con origen <code>perfil</code> y el nombre de la regla, en el recorrido, la fidelidad y el MCP; las capas declaradas reemplazan a las deducidas por nombre. Cada regla se comprueba en cada indexado: <code>flowbrain profile</code> dice qué encontró cada regla, con evidencia, y cuáles no coinciden con nada o contradicen al código. <code>status</code>, <code>coverage</code> y el MCP avisan cuando el perfil quedó viejo (reglas que dejaron de coincidir, dependencias nuevas, código que nada cubre, cobertura que cae) y qué hay que volver a estudiar; nunca se reescribe solo.</p>
+<p><strong>Para qué sirve.</strong> Una regla se lee en un diff y no ejecuta nada; un extractor es un programa. Los extractores siguen funcionando para lo que una regla no puede decir, y la guía explica cómo pasar uno existente a reglas.</p>
+<p><strong>Cómo se usa.</strong> <code>/flowbrain-study</code> escribe el perfil; <code>flowbrain profile check &lt;archivo&gt;</code> valida el formato y <code>flowbrain profile</code> informa cada regla.</p></div>
+  <figure class="term"><div class="term-bar"><span></span><span></span><span></span><em>flowbrain profile</em></div><pre><span class="t-p">$ </span>flowbrain profile --brain tienda
+      "cobertura": { "archivos": 26, "cubiertos": 26, "pct": 100, "sinCubrir": [] },
+      "perfil": "profiles/repo-tienda.yaml",
+      "reglas": [
+        { "aportes": 0, "coincidencias": 1, "confirma": 1, "estado": "ok", "id": "avisos-inyectados", "origen": "perfil", "tipo": "inyeccion" },
+        { "aportes": 1, "coincidencias": 1, "confirma": 0, "estado": "ok", "id": "capa-1-entrada", "origen": "perfil", "tipo": "capa" },
+        { "aportes": 1, "coincidencias": 1, "confirma": 0, "estado": "ok", "id": "capa-2-datos", "origen": "perfil", "tipo": "capa" }
+      ],
+      "repo": "repo-tienda",
+      "vigente": true
+<span class="t-dim">…</span></pre></figure>
+  
+</article>
+
+<article class="feat" id="v0-11-0-check-routes">
+  <h3>Comparar el grafo con la lista de rutas del framework</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> <code>flowbrain check --routes &lt;archivo&gt;</code> lee la lista de rutas del propio framework (<code>debug:router</code>, <code>route:list</code>, <code>rails routes</code>, el log de arranque de Nest o un <code>MÉTODO /ruta</code> por línea) y dice qué rutas faltan en el grafo, cuáles sobran y cuáles coinciden si se ignora un prefijo, con recall y precisión.</p>
+<p><strong>Para qué sirve.</strong> Es la verdad externa más barata para saber si el índice encontró todos los endpoints.</p></div>
+  <figure class="term"><div class="term-bar"><span></span><span></span><span></span><em>flowbrain check --routes</em></div><pre><span class="t-p">$ </span>flowbrain check --routes rutas.txt --brain tienda
+<span class="t-dim">…</span>
+<span class="t-ok">framework 7 rutas, grafo 7 endpoints: 7 coinciden (recall 100%, precisión 100%); 0 faltan en el grafo, 0 no están en el framework</span></pre></figure>
+  
+</article>
+
+<article class="feat" id="v0-11-0-more-entries">
+  <h3>Guardas y entradas que se perdían, y extractores más seguros</h3>
+  <div class="txt"><ul>
+<li><b>Guardas.</b> Middleware de un grupo de Go escrito con closure (chi, gin, echo), middleware declarado en el constructor de un controlador de Laravel y permisos por defecto de Django REST Framework.</li>
+<li><b>PHP.</b> Comandos de consola, handlers de Messenger, jobs en cola y listeners de eventos son puntos de entrada con recorrido.</li>
+<li><b>Extractores en macOS</b> corren sin red, sin leer el home, credenciales ni <code>.env</code>, escribiendo solo en un temporal propio. Lo que declaran sobre pantallas, navegaciones, eventos y efectos se valida contra la línea citada.</li>
+</ul></div>
+  
+  
+</article>
+</section>
+
 <section class="version" id="v0-10-0">
   <header class="vhead">
-    <div class="vtitle"><h2>0.10.0</h2><span class="chip on">última</span><time datetime="2026-11-30">2026-11-30</time></div>
+    <div class="vtitle"><h2>0.10.0</h2><time datetime="2026-11-30">2026-11-30</time></div>
     <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.10.0">Release en GitHub</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.10.0">npm 0.10.0</a></div>
   </header>
   <p class="summary">«Nivel» eran tres cosas; ahora son dos, con nombres distintos: la <b>capa</b> de una pieza (entrada, lógica, dominio, datos, interfaz) y su <b>profundidad</b> (a cuántos saltos está de lo que preguntaste). El diagrama filtra por capa, y «si cambia esto, qué se rompe» da la misma respuesta en el visor y por MCP.</p>

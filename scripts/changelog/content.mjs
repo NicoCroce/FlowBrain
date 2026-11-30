@@ -134,11 +134,110 @@ const EXTRACTORS_ES = [
   ['dim', 'corren la próxima vez que indexes (flowbrain brains apply, index o sync)'],
 ];
 
+// Real output of flowbrain profile and flowbrain check --routes in the sample project, indexed by 0.11.0
+// with scripts/changelog/sample/flowbrain/tienda/profiles/repo-tienda.yaml (JSON compacted, cut where it says …).
+const PROFILE = [
+  ['p', '$ ', '', '', 'flowbrain profile --brain tienda'],
+  ['', '      "cobertura": { "archivos": 26, "cubiertos": 26, "pct": 100, "sinCubrir": [] },'],
+  ['', '      "perfil": "profiles/repo-tienda.yaml",'],
+  ['', '      "reglas": ['],
+  ['', '        { "aportes": 0, "coincidencias": 1, "confirma": 1, "estado": "ok", "id": "avisos-inyectados", "origen": "perfil", "tipo": "inyeccion" },'],
+  ['', '        { "aportes": 1, "coincidencias": 1, "confirma": 0, "estado": "ok", "id": "capa-1-entrada", "origen": "perfil", "tipo": "capa" },'],
+  ['', '        { "aportes": 1, "coincidencias": 1, "confirma": 0, "estado": "ok", "id": "capa-2-datos", "origen": "perfil", "tipo": "capa" }'],
+  ['', '      ],'],
+  ['', '      "repo": "repo-tienda",'],
+  ['', '      "vigente": true'],
+  ['dim', '…'],
+];
+const ROUTES_EN = [
+  ['p', '$ ', '', '', 'flowbrain check --routes rutas.txt --brain tienda'],
+  ['dim', '…'],
+  ['ok', 'framework 7 routes, graph 7 endpoints: 7 match (recall 100%, precision 100%); 0 missing in the graph, 0 not in the framework'],
+];
+const ROUTES_ES = [
+  ['p', '$ ', '', '', 'flowbrain check --routes rutas.txt --brain tienda'],
+  ['dim', '…'],
+  ['ok', 'framework 7 rutas, grafo 7 endpoints: 7 coinciden (recall 100%, precisión 100%); 0 faltan en el grafo, 0 no están en el framework'],
+];
+
 const fig = (src, en, es, wide) => ({ src, alt: { en: en[0], es: es[0] }, cap: { en: en[1], es: es[1] }, wide });
 
 export const VERSIONS = [
   {
-    v: '0.10.0', date: '2026-11-30', latest: true, tag: true,
+    v: '0.11.0', date: '2026-11-30', latest: true, tag: true,
+    summary: {
+      en: 'Python, Go, Java, Kotlin, C# and Ruby are read without writing an extractor, the common frameworks of each are recognized by themselves, and what is particular to each repo is declared in a <b>project profile</b>: rules, not programs, checked on every indexing.',
+      es: 'Python, Go, Java, Kotlin, C# y Ruby se leen sin escribir un extractor, los frameworks comunes de cada uno se reconocen solos, y lo propio de cada repo se declara en un <b>perfil del proyecto</b>: reglas, no programas, que se comprueban en cada indexado.',
+    },
+    note: {
+      en: '<b>Incompatible with 0.10 indexes.</b> Projects already indexed are reindexed by themselves (<code>flowbrain status</code> marks them and <code>sync</code> reindexes them). The package weighs more: the six grammars add 13.9 MB uncompressed (1 MB compressed); a project loads only those of its languages.',
+      es: '<b>Incompatible con los índices de la 0.10.</b> Los proyectos ya indexados se reindexan solos (<code>flowbrain status</code> los marca y <code>sync</code> los reindexa). El paquete pesa más: las seis gramáticas suman 13,9 MB sin comprimir (1 MB comprimidas); un proyecto solo carga las de sus lenguajes.',
+    },
+    features: [
+      {
+        id: 'six-languages',
+        title: { en: 'Six more languages, without an extractor', es: 'Seis lenguajes más, sin extractor' },
+        body: {
+          en: `<p><strong>What it does.</strong> A syntactic base (tree-sitter grammars in WASM, each loaded only if the repo has that language) gives classes, methods and functions in Python, Go, Java, Kotlin, C# and Ruby, and the calls between them resolved by imports and declared types; what can’t be resolved stays as a reported gap, never as an invented relation. The error path (<code>except</code>, <code>catch</code>, <code>rescue</code>, <code>if err != nil</code>) is read from the tree. Recognized by themselves: endpoints of FastAPI, Flask, Spring, ASP.NET (attributes and minimal APIs), chi, gin, echo, fiber and Rails (<code>routes.rb</code> with <code>resources</code>); entries of Celery, Spring’s <code>@RabbitListener</code>, <code>@KafkaListener</code> and <code>@Scheduled</code>, and Rails jobs.</p>
+<p><strong>What it is for.</strong> Until 0.10 those languages only existed if a model wrote an extractor. Now a back end in any of them has its walks from the first index.</p>
+<p><strong>How to use it.</strong> Nothing to do: index the project.</p>`,
+          es: `<p><strong>Qué hace.</strong> Una base sintáctica (gramáticas tree-sitter en WASM, cada una cargada solo si el repo tiene ese lenguaje) da clases, métodos y funciones en Python, Go, Java, Kotlin, C# y Ruby, y las llamadas entre ellos resueltas por imports y tipos declarados; lo que no se puede resolver queda avisado como hueco, nunca como una relación inventada. El camino de error (<code>except</code>, <code>catch</code>, <code>rescue</code>, <code>if err != nil</code>) se lee del árbol. Se reconocen solos: endpoints de FastAPI, Flask, Spring, ASP.NET (atributos y minimal APIs), chi, gin, echo, fiber y Rails (<code>routes.rb</code> con <code>resources</code>); entradas de Celery, <code>@RabbitListener</code>, <code>@KafkaListener</code> y <code>@Scheduled</code> de Spring y jobs de Rails.</p>
+<p><strong>Para qué sirve.</strong> Hasta la 0.10 esos lenguajes solo existían si un modelo escribía un extractor. Ahora un back en cualquiera de ellos tiene sus recorridos desde el primer indexado.</p>
+<p><strong>Cómo se usa.</strong> No hay que hacer nada: indexá el proyecto.</p>`,
+        },
+        figs: [],
+      },
+      {
+        id: 'project-profile',
+        title: { en: 'The project profile', es: 'El perfil del proyecto' },
+        body: {
+          en: `<p><strong>What it does.</strong> What is particular to each repo (which call reads or writes a table, how a message reaches its handler, what a container registers, what an entry point is, which layer each folder is) is declared in <code>.flowbrain/&lt;brain&gt;/profiles/&lt;repo&gt;.yaml</code> as rules, not programs, in any language. What it adds comes with origin <code>perfil</code> and the rule’s name, in the walk, fidelity and the MCP; declared layers replace the ones deduced by name. Each rule is checked on every indexing: <code>flowbrain profile</code> says what each rule found, with evidence, and which match nothing or contradict the code. <code>status</code>, <code>coverage</code> and the MCP warn when the profile went stale (rules that stopped matching, new dependencies, code nothing covers, falling coverage) and what has to be studied again; it is never rewritten by itself.</p>
+<p><strong>What it is for.</strong> A rule can be read in a diff and runs nothing; an extractor is a program. Extractors keep working for what a rule can’t say, and the guide explains how to move an existing one to rules.</p>
+<p><strong>How to use it.</strong> <code>/flowbrain-study</code> writes the profile; <code>flowbrain profile check &lt;file&gt;</code> validates the format and <code>flowbrain profile</code> reports each rule.</p>`,
+          es: `<p><strong>Qué hace.</strong> Lo que es propio de cada repo (qué llamada lee o escribe una tabla, cómo llega un mensaje a su handler, qué registra un contenedor, qué es un punto de entrada, en qué capa está cada carpeta) se declara en <code>.flowbrain/&lt;cerebro&gt;/profiles/&lt;repo&gt;.yaml</code> como reglas, no como programas, en cualquier lenguaje. Lo que suma sale con origen <code>perfil</code> y el nombre de la regla, en el recorrido, la fidelidad y el MCP; las capas declaradas reemplazan a las deducidas por nombre. Cada regla se comprueba en cada indexado: <code>flowbrain profile</code> dice qué encontró cada regla, con evidencia, y cuáles no coinciden con nada o contradicen al código. <code>status</code>, <code>coverage</code> y el MCP avisan cuando el perfil quedó viejo (reglas que dejaron de coincidir, dependencias nuevas, código que nada cubre, cobertura que cae) y qué hay que volver a estudiar; nunca se reescribe solo.</p>
+<p><strong>Para qué sirve.</strong> Una regla se lee en un diff y no ejecuta nada; un extractor es un programa. Los extractores siguen funcionando para lo que una regla no puede decir, y la guía explica cómo pasar uno existente a reglas.</p>
+<p><strong>Cómo se usa.</strong> <code>/flowbrain-study</code> escribe el perfil; <code>flowbrain profile check &lt;archivo&gt;</code> valida el formato y <code>flowbrain profile</code> informa cada regla.</p>`,
+        },
+        terms: [
+          { title: { en: 'flowbrain profile', es: 'flowbrain profile' }, lines: { en: PROFILE, es: PROFILE } },
+        ],
+        figs: [],
+      },
+      {
+        id: 'check-routes',
+        title: { en: 'Compare the graph with the framework’s route list', es: 'Comparar el grafo con la lista de rutas del framework' },
+        body: {
+          en: `<p><strong>What it does.</strong> <code>flowbrain check --routes &lt;file&gt;</code> reads the framework’s own route list (<code>debug:router</code>, <code>route:list</code>, <code>rails routes</code>, Nest’s startup log or one <code>METHOD /route</code> per line) and says which routes are missing from the graph, which are extra and which match if a prefix is ignored, with recall and precision.</p>
+<p><strong>What it is for.</strong> It is the cheapest outside truth for knowing whether the index found every endpoint.</p>`,
+          es: `<p><strong>Qué hace.</strong> <code>flowbrain check --routes &lt;archivo&gt;</code> lee la lista de rutas del propio framework (<code>debug:router</code>, <code>route:list</code>, <code>rails routes</code>, el log de arranque de Nest o un <code>MÉTODO /ruta</code> por línea) y dice qué rutas faltan en el grafo, cuáles sobran y cuáles coinciden si se ignora un prefijo, con recall y precisión.</p>
+<p><strong>Para qué sirve.</strong> Es la verdad externa más barata para saber si el índice encontró todos los endpoints.</p>`,
+        },
+        terms: [
+          { title: { en: 'flowbrain check --routes', es: 'flowbrain check --routes' }, lines: { en: ROUTES_EN, es: ROUTES_ES } },
+        ],
+        figs: [],
+      },
+      {
+        id: 'more-entries',
+        title: { en: 'Guards and entries that were lost, and safer extractors', es: 'Guardas y entradas que se perdían, y extractores más seguros' },
+        body: {
+          en: `<ul>
+<li><b>Guards.</b> Middleware of a Go group written with a closure (chi, gin, echo), middleware declared in a Laravel controller’s constructor and Django REST Framework’s default permissions.</li>
+<li><b>PHP.</b> Console commands, Messenger handlers, queued jobs and event listeners are entry points with a walk.</li>
+<li><b>Extractors on macOS</b> run without network, without reading the home, credentials or <code>.env</code>, writing only to their own temp folder. What they declare about screens, navigations, events and effects is checked against the cited line.</li>
+</ul>`,
+          es: `<ul>
+<li><b>Guardas.</b> Middleware de un grupo de Go escrito con closure (chi, gin, echo), middleware declarado en el constructor de un controlador de Laravel y permisos por defecto de Django REST Framework.</li>
+<li><b>PHP.</b> Comandos de consola, handlers de Messenger, jobs en cola y listeners de eventos son puntos de entrada con recorrido.</li>
+<li><b>Extractores en macOS</b> corren sin red, sin leer el home, credenciales ni <code>.env</code>, escribiendo solo en un temporal propio. Lo que declaran sobre pantallas, navegaciones, eventos y efectos se valida contra la línea citada.</li>
+</ul>`,
+        },
+        figs: [],
+      },
+    ],
+  },
+  {
+    v: '0.10.0', date: '2026-11-30', tag: true,
     summary: {
       en: '«Level» meant three things; now there are two, with different names: the <b>layer</b> of a piece (entry, logic, domain, data, interface) and its <b>depth</b> (how many hops it is from what you asked about). The diagram filters by layer, and «if this changes, what breaks» gives the same answer in the viewer and over MCP.',
       es: '«Nivel» eran tres cosas; ahora son dos, con nombres distintos: la <b>capa</b> de una pieza (entrada, lógica, dominio, datos, interfaz) y su <b>profundidad</b> (a cuántos saltos está de lo que preguntaste). El diagrama filtra por capa, y «si cambia esto, qué se rompe» da la misma respuesta en el visor y por MCP.',
