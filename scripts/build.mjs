@@ -1,7 +1,8 @@
 // Empaqueta el CLI (y con él core, motor, parsers, indexador, hooks y MCP) en un único ESM para `flowbrain`.
 // Las dependencias de terceros quedan externas: se instalan con el paquete y se resuelven en tiempo de ejecución
-// (Cytoscape se lee por ruta). La gramática WASM de PHP se copia a dist/: así el paquete no depende de
-// tree-sitter-php, que compila un binario nativo al instalarse aunque solo se use su .wasm.
+// (Cytoscape se lee por ruta). Las gramáticas WASM (PHP y las de la base sintáctica: Python, Go, Java, C#, Ruby,
+// Kotlin) se copian a dist/: así el paquete no depende de los paquetes tree-sitter-*, que compilan un binario nativo
+// al instalarse aunque solo se use su .wasm. Cada una se carga recién cuando un repo tiene archivos de ese lenguaje.
 import { build } from "esbuild";
 import { chmod, copyFile, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -29,7 +30,16 @@ await build({
 });
 await chmod(salida, 0o755);
 const reqParsers = createRequire(join(raiz, "packages/parsers/package.json"));
-await copyFile(reqParsers.resolve("tree-sitter-php/tree-sitter-php.wasm"), join(pkgDir, "dist/tree-sitter-php.wasm"));
+for (const g of [
+  "tree-sitter-php/tree-sitter-php.wasm",
+  "tree-sitter-python/tree-sitter-python.wasm",
+  "tree-sitter-go/tree-sitter-go.wasm",
+  "tree-sitter-java/tree-sitter-java.wasm",
+  "tree-sitter-c-sharp/tree-sitter-c_sharp.wasm",
+  "tree-sitter-ruby/tree-sitter-ruby.wasm",
+  "@tree-sitter-grammars/tree-sitter-kotlin/tree-sitter-kotlin.wasm",
+])
+  await copyFile(reqParsers.resolve(g), join(pkgDir, "dist", g.split("/").pop()));
 for (const f of ["SCHEMA.md", "LICENSE"]) await copyFile(join(raiz, f), join(pkgDir, f));
 // El README del paquete es el del repo: npm no resuelve rutas relativas, así que imágenes y links pasan a GitHub.
 const GITHUB = "https://github.com/NicoCroce/FlowBrain";

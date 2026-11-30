@@ -278,7 +278,11 @@ interface Registro {
   enLinea?: true;
   /** El nombre no es de un símbolo (`input` de tRPC): no se busca. */
   sinSimbolo?: true;
+  /** Default de DRF (`REST_FRAMEWORK`): solo para las vistas de DRF que no declaran su propia lista de ese tipo. */
+  drf?: TipoDrf;
 }
+
+type TipoDrf = "permission" | "authentication" | "throttle";
 
 const ES_APP = /^(?:app|application|server|srv|fastify|instance|koa|hono|api|expressApp|httpServer|webApp|builder)$|App$/;
 /** Receptores de `.use(` que no son middleware HTTP (plugins de librerías). */
@@ -744,9 +748,14 @@ function decoradoresDeEndpoint(f: Fuente, l: number, quitaGuarda: (marca: string
     clase = deDecoradores(f, decoradoresDe(f, c.linea), "clase");
     // DRF: `permission_classes = [IsAuthenticated]` en el cuerpo de la clase.
     if (f.eco === "python") {
-      const cuerpo = f.sc.slice(posDeLinea(f, c.linea), posDeLinea(f, d));
-      for (const m of cuerpo.matchAll(/^\s*(permission_classes|authentication_classes|throttle_classes)\s*=\s*[[(]([^\])]*)[\])]/gm)) {
-        for (const n of m[2]!.split(",").map((s) => s.trim()).filter(Boolean)) clase.push(reg(f, n.split(".").pop()!, lineaDe(f, posDeLinea(f, c.linea) + m.index!), "clase", {}, m[1]!.startsWith("throttle") ? "limite" : rolDeEnvoltura(n, "guarda")));
+      // Todo el cuerpo de la clase (por sangría), aunque la lista vaya después de los métodos.
+      const py = clasePyEn(f, c.linea);
+      const base = posDeLinea(f, c.linea);
+      const cuerpo = f.sc.slice(base, py && py.fin < f.inicios.length ? posDeLinea(f, py.fin + 1) : f.sc.length);
+      for (const m of cuerpo.matchAll(/^[ \t]*(permission_classes|authentication_classes|throttle_classes)\s*=\s*[[(]([^\])]*)[\])]/gm)) {
+        const l = lineaDe(f, base + m.index! + m[0].indexOf(m[1]!));
+        // La autenticación solo registra quién es; los permisos exigen; el throttling limita.
+        for (const n of m[2]!.split(",").map((s) => s.trim()).filter(Boolean)) clase.push(reg(f, n.split(".").pop()!, l, "clase", {}, m[1]!.startsWith("throttle") ? "limite" : m[1]!.startsWith("authentication") ? "middleware" : rolDeEnvoltura(n, "guarda")));
       }
     }
   }
@@ -894,6 +903,101 @@ function rutaPhp(f: Fuente, linea: number): Registro[] {
   return out;
 }
 
+/** La acción y la fuente del controlador de Laravel que atiende un endpoint: el método en esa línea, o el de la ruta. */
+function accionLaravel(fh: Fuente | undefined, linea: number, fd: Fuente | undefined, lineaDecl: number, todo: Map<string, Fuente>): { f: Fuente; linea: number; accion: string } | null {
+  if (fh) {
+    const d = declaracionDesde(fh, linea);
+    const m = /\bfunction\s+&?\s*(\w+)\s*\(/.exec(textoDeLinea(fh, d));
+    if (m) return { f: fh, linea: d, accion: m[1]! };
+  }
+  if (!fd) return null;
+  // `[PostController::class, 'store']` o `'PostController@store'` en la declaración de la ruta.
+  const s = fd.sc.slice(posDeLinea(fd, lineaDecl), Math.max(fd.sc.indexOf(";", posDeLinea(fd, lineaDecl)), posDeLinea(fd, lineaDecl + 1)));
+  const r = /\[\s*\\?([\w\\]+)::class\s*,\s*['"](\w+)['"]/.exec(s) ?? /['"]\\?([\w\\]+)@(\w+)['"]/.exec(s);
+  if (!r) return null;
+  const clase = r[1]!.split("\\").pop()!;
+  for (const f of todo.values()) {
+    if (f.eco !== "php") continue;
+    const c = new RegExp(`\\bclass\\s+${clase}\\b`).exec(f.t);
+    if (!c) continue;
+    const m = new RegExp(`\\bfunction\\s+&?\\s*${r[2]}\\s*\\(`).exec(f.t.slice(c.index));
+    if (m) return { f, linea: lineaDe(f, c.index + m.index), accion: r[2]! };
+  }
+  return null;
+}
+
+/**
+ * Laravel: el middleware que declara el controlador para sus acciones (alcance `clase`), respetando `only`/`except`:
+ * `$this->middleware('auth')->only(['store'])` en el constructor (Laravel ≤10) y `public static function middleware()`
+ * con `new Middleware('x', only: [...], except: [...])` (Laravel 11, `HasMiddleware`).
+ */
+function middlewareDeControlador(f: Fuente, linea: number, accion: string): Registro[] {
+  const c = claseQueContiene(f, linea);
+  if (!c) return [];
+  const desde = posDeLinea(f, c.linea);
+  const hasta = c.fin < f.inicios.length ? posDeLinea(f, c.fin + 1) : f.t.length;
+  const clase = f.t.slice(desde, hasta);
+  const out: Registro[] = [];
+  const lista = (a: Arg | undefined) => (a ? nombresDeLista(f, a).flatMap((n) => (n.nombre ? [n.nombre] : [])) : undefined);
+  const aplica = (solo?: string[], excepto?: string[]) => (!solo || solo.includes(accion)) && !excepto?.includes(accion);
+  const cuerpoDe = (re: RegExp): [number, number] | null => {
+    const m = re.exec(clase);
+    if (!m) return null;
+    const abre = desde + m.index + m[0].length - 1;
+    const cierre = cerrar(f.t, abre);
+    return cierre < 0 ? null : [abre, cierre];
+  };
+  const agregar = (a: Arg, solo?: string[], excepto?: string[]) => {
+    if (!aplica(solo, excepto)) return;
+    for (const n of nombresDeLista(f, a)) {
+      const enLinea = !n.nombre;
+      out.push(reg(f, n.nombre ?? "(anonymous)", n.linea, "clase", { ...(solo ? { solo } : {}), ...(excepto ? { excepto } : {}), ...(enLinea ? { enLinea: true as const } : {}) }));
+    }
+  };
+  // Constructor: `$this->middleware(x)->only(…)->except(…)`.
+  const ctor = cuerpoDe(/\bfunction\s+__construct\s*\([^)]*\)[^{;]*\{/);
+  if (ctor) {
+    for (const m of f.t.slice(ctor[0], ctor[1]).matchAll(/\$this\s*->\s*middleware\s*\(/g)) {
+      const { args, cierre } = argumentos(f, ctor[0] + m.index! + m[0].length - 1);
+      let solo: string[] | undefined, excepto: string[] | undefined;
+      for (let k = cierre + 1; ; ) {
+        const s = /^\s*->\s*(only|except)\s*\(/.exec(f.t.slice(k, k + 100));
+        if (!s) break;
+        const sub = argumentos(f, k + s[0].length - 1);
+        const nombres = sub.args.flatMap((a) => lista(a) ?? []);
+        if (s[1] === "only") solo = nombres;
+        else excepto = nombres;
+        k = sub.cierre + 1;
+      }
+      for (const a of args) agregar(a, solo, excepto);
+    }
+  }
+  // Laravel 11: `public static function middleware(): array { return ['auth', new Middleware('log', only: [...])]; }`.
+  const est = cuerpoDe(/\bstatic\s+function\s+middleware\s*\(\s*\)[^{;]*\{/);
+  if (est) {
+    const ret = /\breturn\s*\[/.exec(f.t.slice(est[0], est[1]));
+    if (ret) {
+      for (const a of argumentos(f, est[0] + ret.index + ret[0].length - 1).args) {
+        const nuevo = /^new\s+\\?(?:[\w\\]*\\)?Middleware\s*\(/.exec(tDe(f, a));
+        if (!nuevo) {
+          agregar(a);
+          continue;
+        }
+        const sub = argumentos(f, a.pos + nuevo[0].length - 1).args;
+        const nombrado = (k: string) => {
+          const x = sub.find((y) => new RegExp(`^${k}\\s*:(?!:)`).test(y.texto));
+          if (!x) return undefined;
+          const off = /^\w+\s*:\s*/.exec(x.texto)![0].length;
+          return lista({ texto: x.texto.slice(off), pos: x.pos + off });
+        };
+        const primero = sub.find((y) => !/^\w+\s*:(?!:)/.test(y.texto));
+        if (primero) agregar(primero, nombrado("only"), nombrado("except"));
+      }
+    }
+  }
+  return out;
+}
+
 // ---------- Python (Django, Flask, FastAPI)
 
 function registrosPython(f: Fuente): Registro[] {
@@ -915,6 +1019,24 @@ function registrosPython(f: Fuente): Registro[] {
     const global = ES_APP.test(m[1]!) || m[2] === "before_app_request";
     out.push(reg(f, m[3]!, lineaDe(f, m.index! + m[0].lastIndexOf("def")), global ? "global" : "grupo", global ? {} : { receptor: m[1]! }));
   }
+  // DRF: `REST_FRAMEWORK = { "DEFAULT_PERMISSION_CLASSES": [...], … }` (o `dict(DEFAULT_…=[...])`) en settings: las
+  // clases por defecto de las vistas de DRF. Los permisos exigen (guarda; `AllowAny` es público y no entra), la
+  // autenticación solo registra quién es (middleware) y el throttling limita.
+  for (const m of f.t.matchAll(/^REST_FRAMEWORK\s*=\s*(?:dict\s*\(|\{)/gm)) {
+    for (const a of argumentos(f, m.index! + m[0].length - 1).args) {
+      const k = /^(?:['"](DEFAULT_(PERMISSION|AUTHENTICATION|THROTTLE)_CLASSES)['"]\s*:|(DEFAULT_(PERMISSION|AUTHENTICATION|THROTTLE)_CLASSES)\s*=)\s*/.exec(a.texto);
+      if (!k) continue;
+      const tipo = (k[2] ?? k[4])!.toLowerCase() as TipoDrf;
+      const p = a.pos + k[0].length;
+      const valores = f.t[p] === "[" || f.t[p] === "(" ? argumentos(f, p).args : [];
+      for (const x of valores) {
+        const n = nombreDeExpresion(x.texto)?.split(".").pop();
+        if (!n || PUBLICO.test(n)) continue;
+        const rol: RolEnvoltura = tipo === "permission" ? rolDeEnvoltura(n, "guarda") : tipo === "throttle" ? "limite" : "middleware";
+        out.push(reg(f, n, lineaDe(f, x.pos), "global", { drf: tipo }, rol));
+      }
+    }
+  }
   // `router = APIRouter(dependencies=[Depends(x)])` / `app = FastAPI(dependencies=[...])`.
   for (const m of f.t.matchAll(/^(\w+)\s*=\s*(?:fastapi\.)?(APIRouter|FastAPI)\s*\(/gm)) {
     for (const a of argumentos(f, m.index! + m[0].length - 1).args) {
@@ -927,6 +1049,89 @@ function registrosPython(f: Fuente): Registro[] {
     }
   }
   return out;
+}
+
+/** Una clase de Python: su línea, la última de su cuerpo (por sangría) y sus bases. */
+interface ClasePy {
+  f: Fuente;
+  linea: number;
+  fin: number;
+  bases: string[];
+}
+function clasePyEn(f: Fuente, linea: number): ClasePy | null {
+  const m = /^([ \t]*)class\s+\w+\s*(?:\(([^)]*)\))?/.exec(textoDeLinea(f, linea));
+  if (!m) return null;
+  let fin = linea;
+  for (let i = linea + 1; i <= f.inicios.length; i++) {
+    const s = textoDeLinea(f, i);
+    if (!s.trim()) continue;
+    if (/^[ \t]*/.exec(s)![0].length <= m[1]!.length) break;
+    fin = i;
+  }
+  return { f, linea, fin, bases: (m[2] ?? "").split(",").map((b) => b.trim().split(".").pop()!).filter((b) => b && !/=/.test(b)) };
+}
+
+/** Clases de DRF: las del framework por su nombre (`APIView`, `GenericAPIView`, `ModelViewSet`, `ListAPIView`…). */
+const CLASE_DRF = /^(?:\w*APIView|\w*ViewSet|ViewSetMixin)$/;
+const DECLARA_DRF = /^[ \t]+(permission|authentication|throttle)_classes\s*(?::[^=\n]+)?=/gm;
+
+/**
+ * ¿El endpoint lo atiende una vista de DRF? (una función con `@api_view` o una clase que hereda, directo o por clases
+ * del repo, de `APIView`/`ViewSet`). Devuelve qué listas declara la vista (o una clase del repo de la que hereda), que
+ * reemplazan a las de `REST_FRAMEWORK`, y las envolturas que trae de esas clases padre.
+ */
+function vistaDrf(f: Fuente, linea: number, fuentes: Fuente[]): { declara: Set<TipoDrf>; heredadas: Registro[] } | null {
+  const d = declaracionDesde(f, linea);
+  const declara = new Set<TipoDrf>();
+  const heredadas: Registro[] = [];
+  if (decoradoresDe(f, d).some((x) => x.nombre === "api_view")) {
+    for (const x of decoradoresDe(f, d)) if (/^(?:permission|authentication|throttle)_classes$/.test(x.nombre)) declara.add(x.nombre.replace(/_classes$/, "") as TipoDrf);
+    return { declara, heredadas };
+  }
+  const propia = clasePyEn(f, d) ?? (() => {
+    const c = claseQueContiene(f, d);
+    return c ? clasePyEn(f, c.linea) : null;
+  })();
+  if (!propia) return null;
+  // Las clases del repo por nombre, para seguir la herencia (`class Base(APIView)` en otro archivo).
+  const delRepo = (nombre: string): ClasePy | null => {
+    for (const x of fuentes) {
+      if (x.eco !== "python") continue;
+      const m = new RegExp(`^[ \\t]*class\\s+${nombre}\\b`, "m").exec(x.t);
+      if (m) return clasePyEn(x, lineaDe(x, m.index + m[0].indexOf("class")));
+    }
+    return null;
+  };
+  let esDrf = false;
+  const vistas = new Set<string>();
+  const pendientes: Array<{ c: ClasePy; propia: boolean }> = [{ c: propia, propia: true }];
+  while (pendientes.length) {
+    const { c, propia: esPropia } = pendientes.shift()!;
+    const clave = `${c.f.archivo}:${c.linea}`;
+    if (vistas.has(clave)) continue;
+    vistas.add(clave);
+    const cuerpo = c.f.sc.slice(posDeLinea(c.f, c.linea + 1), c.fin < c.f.inicios.length ? posDeLinea(c.f, c.fin + 1) : c.f.sc.length);
+    for (const m of cuerpo.matchAll(DECLARA_DRF)) {
+      const tipo = m[1] as TipoDrf;
+      if (declara.has(tipo) && !esPropia) continue;
+      declara.add(tipo);
+      // Las de la vista misma ya las lee `decoradoresDeEndpoint`; las de una clase padre del repo se suman acá.
+      if (esPropia) continue;
+      const desde = posDeLinea(c.f, c.linea + 1) + m.index! + m[0].length;
+      const lista = /^\s*[[(]([^\])]*)[\])]/.exec(c.f.sc.slice(desde));
+      for (const n of (lista?.[1] ?? "").split(",").map((x) => x.trim()).filter(Boolean)) {
+        const nombre = n.split(".").pop()!;
+        if (PUBLICO.test(nombre)) continue;
+        heredadas.push(reg(c.f, nombre, lineaDe(c.f, desde), "clase", {}, tipo === "throttle" ? "limite" : tipo === "authentication" ? "middleware" : rolDeEnvoltura(nombre, "guarda")));
+      }
+    }
+    for (const b of c.bases) {
+      if (CLASE_DRF.test(b)) esDrf = true;
+      const padre = delRepo(b);
+      if (padre) pendientes.push({ c: padre, propia: false });
+    }
+  }
+  return esDrf ? { declara, heredadas } : null;
 }
 
 // ---------- JVM (Spring)
@@ -1090,9 +1295,134 @@ function cadenaNet(f: Fuente, desde: number): Registro[] {
 
 // ---------- Go (gin, chi, echo, fiber, gorilla, net/http)
 
+/** Una función de Go, con nombre o escrita en el lugar (`func(r chi.Router) { … }`), y el rango de llaves de su cuerpo. */
+interface FuncionGo {
+  pos: number;
+  abre: number;
+  cierre: number;
+  literal: boolean;
+  /** Literal: el nombre de su primer parámetro (`r` en `func(r chi.Router)`). */
+  param: string | null;
+}
+
+/** Las funciones de una fuente de Go con cuerpo (no los tipos `func(…)` de una firma o un campo). */
+function funcionesGo(f: Fuente): FuncionGo[] {
+  const t = f.t;
+  const out: FuncionGo[] = [];
+  const blancos = (k: number) => {
+    while (k < t.length && (t[k] === " " || t[k] === "\t")) k++;
+    return k;
+  };
+  for (const m of t.matchAll(/\bfunc\b/g)) {
+    let k = blancos(m.index! + 4);
+    let params = -1;
+    if (t[k] === "(") {
+      params = k;
+      const c = cerrar(t, k);
+      if (c < 0) continue;
+      k = blancos(c + 1);
+    }
+    // `func main(`, `func (h *H) Crear(`, `func Map[T any](`: con nombre. Sin nombre y con parámetros: literal.
+    const nombre = /^[A-Za-z_]\w*(?=\s*[([])/.exec(t.slice(k, k + 200));
+    const literal = !nombre;
+    if (nombre) {
+      k = blancos(k + nombre[0].length);
+      if (t[k] === "[") {
+        const c = cerrar(t, k);
+        if (c < 0) continue;
+        k = blancos(c + 1);
+      }
+      if (t[k] !== "(") continue;
+      params = k;
+      const c = cerrar(t, k);
+      if (c < 0) continue;
+      k = c + 1;
+    } else if (params < 0) continue;
+    // El cuerpo: la primera `{` de primer nivel en la misma línea, saltando los `interface{}`/`struct{}` del tipo de retorno.
+    let abre = -1, prof = 0;
+    for (let j = k; j < t.length && t[j] !== "\n"; j++) {
+      const c = t[j]!;
+      if (c === "(" || c === "[") prof++;
+      else if (c === ")" || c === "]") {
+        if (--prof < 0) break;
+      } else if (c === "{" && prof === 0) {
+        if (/\b(?:interface|struct)\s*$/.test(t.slice(k, j))) {
+          const c2 = cerrar(t, j);
+          if (c2 < 0) break;
+          j = c2;
+          continue;
+        }
+        abre = j;
+        break;
+      } else if (prof === 0 && (c === "=" || c === ";" || c === ",")) break;
+    }
+    if (abre < 0) continue;
+    const cierre = cerrar(t, abre);
+    if (cierre < 0) continue;
+    const param = literal ? (/^\(\s*([A-Za-z_]\w*)\s+[^,)\s]/.exec(t.slice(params, params + 200))?.[1] ?? null) : null;
+    out.push({ pos: m.index!, abre, cierre, literal, param });
+  }
+  return out;
+}
+
+/** La función más interna cuyo cuerpo contiene la posición. */
+const funcionEn = (fs: FuncionGo[], pos: number): FuncionGo | null =>
+  fs.reduce<FuncionGo | null>((mejor, x) => (x.abre < pos && pos < x.cierre && (!mejor || x.abre > mejor.abre) ? x : mejor), null);
+
+/** Índice del que abre al que cierra en `i` (hacia atrás, sobre el texto sin textos), o -1. */
+function abrirDesde(t: string, i: number): number {
+  let prof = 0;
+  for (let k = i; k >= 0; k--) {
+    if (CIERRA.includes(t[k]!)) prof++;
+    else if (ABRE.includes(t[k]!) && --prof === 0) return k;
+  }
+  return -1;
+}
+
+/** El `(` de la llamada de la que `pos` es argumento (si lo más cercano que abre es una llave, no es argumento): -1. */
+function llamadaQueContiene(t: string, pos: number): number {
+  let prof = 0;
+  for (let k = pos - 1; k >= 0; k--) {
+    const c = t[k]!;
+    if (CIERRA.includes(c)) prof++;
+    else if (ABRE.includes(c)) {
+      if (prof === 0) return c === "(" ? k : -1;
+      prof--;
+    }
+  }
+  return -1;
+}
+
+/**
+ * `r.With(a, b).Group(func(r chi.Router) { … })`: los argumentos de los `With` de la cadena que recibe la función
+ * escrita en el lugar, que envuelven a lo que se declara en su cuerpo.
+ */
+function withDeLlamada(f: Fuente, fn: FuncionGo): Arg[] {
+  const out: Arg[] = [];
+  const primera = llamadaQueContiene(f.t, fn.pos);
+  let k = primera;
+  while (k > 0) {
+    const antes = /\.\s*(\w+)\s*$/.exec(f.t.slice(Math.max(0, k - 200), k));
+    if (!antes) break;
+    const punto = k - antes[0].length;
+    if (antes[1] === "With" && k !== primera) out.unshift(...argumentos(f, k).args);
+    let j = punto - 1;
+    while (j >= 0 && /\s/.test(f.t[j]!)) j--;
+    if (f.t[j] !== ")") break;
+    k = abrirDesde(f.t, j);
+  }
+  return out;
+}
+
 function registrosGo(f: Fuente): Registro[] {
   const out: Registro[] = [];
   const raices = new Set<string>();
+  const fns = funcionesGo(f);
+  // Alcance léxico: lo registrado dentro de una función vale hasta el fin de su cuerpo (desde la línea del registro).
+  const hastaFin = (desde: number): Partial<Registro> => {
+    const fn = funcionEn(fns, desde);
+    return fn ? { rango: [lineaDe(f, desde), lineaDe(f, fn.cierre)] } : {};
+  };
   for (const m of f.t.matchAll(/\b(\w+)\s*:?=\s*(gin\.(Default|New)|chi\.NewRouter|echo\.New|fiber\.New|mux\.NewRouter|http\.NewServeMux)\s*\(/g)) {
     raices.add(m[1]!);
     // gin.Default() trae Logger y Recovery.
@@ -1103,11 +1433,17 @@ function registrosGo(f: Fuente): Registro[] {
   }
   for (const m of f.t.matchAll(/\b(\w+)\s*\.\s*(Use|Pre|UseMiddleware)\s*\(/g)) {
     const receptor = m[1]!;
-    const global = raices.has(receptor);
+    // chi: `r.Group(func(r chi.Router) { r.Use(X); … })` / `r.Route("/x", func(r chi.Router) { … })`: el `r` de adentro
+    // es el parámetro de la función, no el router raíz; `X` envuelve solo lo que se declara después en ese cuerpo (y en
+    // sus funciones anidadas).
+    const fn = funcionEn(fns, m.index!);
+    const local = !!fn?.literal && fn.param === receptor;
+    const global = !local && raices.has(receptor);
     for (const a of argumentos(f, m.index! + m[0].length - 1).args) {
       if (/^['"`]/.test(a.texto)) continue;
       const n = nombreDeExpresion(a.texto) ?? "(anonymous)";
-      out.push(reg(f, n, lineaDe(f, a.pos), global ? "global" : "grupo", global ? {} : { receptor }));
+      const extra: Partial<Registro> = local ? { rango: [lineaDe(f, m.index!), lineaDe(f, fn!.cierre)] } : global ? {} : { receptor, ...hastaFin(m.index!) };
+      out.push(reg(f, n, lineaDe(f, a.pos), global ? "global" : "grupo", extra));
     }
   }
   // Grupos con middleware: `api := r.Group("/api", auth)` (gin, echo); chi `r.With(mw)` va por ruta.
@@ -1115,7 +1451,15 @@ function registrosGo(f: Fuente): Registro[] {
     const { args } = argumentos(f, m.index! + m[0].length - 1);
     for (const a of args.slice(1)) {
       const n = nombreDeExpresion(a.texto);
-      if (n) out.push(reg(f, n, lineaDe(f, a.pos), "grupo", { receptor: m[1]! }));
+      if (n) out.push(reg(f, n, lineaDe(f, a.pos), "grupo", { receptor: m[1]!, ...hastaFin(m.index!) }));
+    }
+  }
+  // chi: `r.With(mw).Group(func(r chi.Router) { … })`: el middleware de `With` envuelve lo del cuerpo.
+  for (const fn of fns) {
+    if (!fn.literal) continue;
+    for (const a of withDeLlamada(f, fn)) {
+      const n = nombreDeExpresion(a.texto);
+      if (n) out.push(reg(f, n, lineaDe(f, a.pos), "grupo", { rango: [lineaDe(f, fn.abre), lineaDe(f, fn.cierre)] }));
     }
   }
   return out;
@@ -1248,10 +1592,13 @@ export function envolturasDelRepo(repo: RepoFuente, x: Extraccion): void {
     const fd = todo.get(decl.archivo), fh = todo.get(ep.archivo);
     const eco = ecosistemaDeEnvoltura(decl.archivo);
     const receptor = fd ? receptorEn(fd, decl.linea) : null;
+    // DRF: las clases por defecto de `REST_FRAMEWORK` valen para las vistas de DRF que no declaran las suyas.
+    const drf = fh?.eco === "python" && registros.some((r) => r.drf && r.paquete === ep.paquete) ? vistaDrf(fh, ep.linea, fuentes) : null;
     const lista: Registro[] = [];
     for (const r of registros) {
       if (r.paquete !== ep.paquete || r.eco !== eco) continue;
       if (r.alcance === "global") {
+        if (r.drf && (!drf || drf.declara.has(r.drf))) continue;
         if (r.archivo === decl.archivo && r.linea > decl.linea && !r.receptor) continue;
         if (r.prefijos && !r.prefijos.some((p) => empiezaCon(ep.ruta, p))) continue;
         // express-jwt y similares: `.unless({ path: [...] })` deja afuera esas rutas.
@@ -1260,14 +1607,22 @@ export function envolturasDelRepo(repo: RepoFuente, x: Extraccion): void {
         if (r.receptor && !decl.archivo.endsWith(r.receptor)) continue;
         const rol = r.porRuta?.(ep.metodo, ep.ruta);
         lista.push(rol && rol !== r.rol ? { ...r, rol } : r);
-      } else if (r.alcance === "grupo" && r.archivo === decl.archivo) {
-        if (r.rango ? decl.linea >= r.rango[0] && decl.linea <= r.rango[1] : r.receptor && r.receptor === receptor && r.linea < decl.linea) lista.push(r);
+      } else if (r.alcance === "grupo" && r.archivo === decl.archivo && (r.rango || r.receptor)) {
+        // Un rango (el cuerpo de un grupo) y un receptor (el router del grupo): si están, los dos tienen que coincidir.
+        const enRango = !r.rango || (decl.linea >= r.rango[0] && decl.linea <= r.rango[1]);
+        const delReceptor = !r.receptor || (r.receptor === receptor && r.linea < decl.linea);
+        if (enRango && delReceptor) lista.push(r);
       }
     }
     if (fd) {
       // tRPC: el procedimiento está en el handler (`x = protectedProcedure.input(…).mutation(…)`), no donde se monta.
       if (fd.eco === "js") lista.push(...rutaJs(fd, decl.linea, procs), ...(fh && fh !== fd ? rutaJs(fh, ep.linea, procs) : []));
-      if (fd.eco === "php") lista.push(...rutaPhp(fd, decl.linea));
+      if (fd.eco === "php") {
+        // El middleware que declara el controlador (constructor o `HasMiddleware`) para la acción que atiende.
+        const a = accionLaravel(fh, ep.linea, fd, decl.linea, todo);
+        if (a) lista.push(...middlewareDeControlador(a.f, a.linea, a.accion));
+        lista.push(...rutaPhp(fd, decl.linea));
+      }
       if (fd.eco === "go") lista.push(...rutaGo(fd, decl.linea));
       if (fd.eco === "dotnet") {
         const r = LLAMADA_RUTA.exec(fd.t.slice(posDeLinea(fd, decl.linea), posDeLinea(fd, decl.linea + 2)));
@@ -1283,10 +1638,13 @@ export function envolturasDelRepo(repo: RepoFuente, x: Extraccion): void {
       // En Nest, `@Public()` no es del framework: es metadata (`SetMetadata(CLAVE, true)`) que solo apaga un guard que
       // la lee (`reflector.getAllAndOverride(CLAVE, …)`). Se quita el guard solo si su código lee esa clave (dec. 279).
       // En ASP.NET, Spring y DRF la marca la respeta el framework.
-      const quita = fh.eco === "js" ? (marca: string, g: Registro) => leeMarcaPublica(marca, g.nombre, fuentes) : () => true;
+      // `AllowAny` de DRF solo reemplaza los permisos de DRF (los por defecto ya no aplican porque la vista declara los
+      // suyos): no apaga una guarda de Django que corre antes (un middleware que exige sesión).
+      const quita =
+        fh.eco === "js" ? (marca: string, g: Registro) => leeMarcaPublica(marca, g.nombre, fuentes) : fh.eco === "python" ? (marca: string, g: Registro) => marca !== "AllowAny" || g.alcance === "clase" || g.alcance === "ruta" : () => true;
       const d = decoradoresDeEndpoint(fh, ep.linea, quita);
       if (d.publico) for (let i = lista.length - 1; i >= 0; i--) if (lista[i]!.rol === "guarda" && quita(d.publico, lista[i]!)) lista.splice(i, 1);
-      lista.push(...d.clase, ...d.ruta);
+      lista.push(...(drf?.heredadas.filter((r) => !(d.publico && r.rol === "guarda")) ?? []), ...d.clase, ...d.ruta);
     }
     // Lo que se quita (`skip_before_action`, `withoutMiddleware`) saca lo anterior con ese nombre.
     const cadena: Registro[] = [];

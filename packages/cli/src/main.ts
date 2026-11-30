@@ -24,6 +24,11 @@ import {
   buscarRegistro,
   CARPETA_PROYECTO,
   cargarContexto,
+  avisosDelPerfil,
+  compararRutas,
+  leerInformesDePerfil,
+  leerRutasDelFramework,
+  resumenDelPerfil,
   esRegistro,
   leerRegistro,
   CompileError,
@@ -61,7 +66,7 @@ import { refrescarMcp } from "./agentes.js";
 import { comandoBrain, comillas, init, instalarComando, instalarHooksClaudeCode, VERSION } from "./init.js";
 import { promover } from "./promover.js";
 import { idioma as idiomaDelMenu, L, resolverIdioma } from "./idioma.js";
-import { aprobarExtractores, ENV_SIN_SANDBOX, escribirIndex, haySandboxEnEsteSistema, indexar, listarExtractores } from "@flowbrain/parsers";
+import { aprobarExtractores, ENV_SIN_SANDBOX, escribirIndex, haySandboxEnEsteSistema, indexar, listarExtractores, validarPerfilTexto } from "@flowbrain/parsers";
 
 const AYUDA_EN = `flowbrain <command> [options]
 
@@ -92,6 +97,12 @@ Commands:
                                           A new or changed one never runs until approved, and never from serve --sync.
                                           Outside macOS there is no sandbox: --without-sandbox (or
                                           FLOWBRAIN_EXTRACTORES_SIN_SANDBOX=1) accepts running them without it
+  profile [--repo <repo-id>]              the project profile of each repo (profiles/<repo>.yaml): rules, what each one
+                                          matched, code coverage and whether it is out of date; exits with 1 if it is
+  profile check <file>                    validates a profile without indexing
+  check --routes <file> [--repo <id>]     compares the framework's own route list (debug:router, route:list, rails
+                                          routes, Nest's startup log, JSON or METHOD /path lines; - reads stdin)
+                                          with the graph's endpoints: which are missing and which are extra
   brains viewer                           regenerates flowbrain.html (after changing communication or connections)
   viewer [--serve] [--port n]             regenerates flowbrain.html; with --serve serves it at http://127.0.0.1:4780 and
                                           lets you fix things from the Fidelity screen (add a file to a feature,
@@ -196,6 +207,12 @@ Comandos:
                                           o cambiado nunca corre hasta aprobarlo, y nunca desde serve --sync. Fuera de
                                           macOS no hay sandbox: --without-sandbox (o FLOWBRAIN_EXTRACTORES_SIN_SANDBOX=1)
                                           acepta correrlos sin él
+  profile [--repo <repo-id>]              el perfil del proyecto de cada repo (profiles/<repo>.yaml): reglas, qué
+                                          encontró cada una, cobertura del código y si quedó viejo; sale con 1 si sí
+  profile check <archivo>                 valida un perfil sin indexar
+  check --routes <archivo> [--repo <id>]  compara la lista de rutas del propio framework (debug:router, route:list,
+                                          rails routes, el log de arranque de Nest, JSON o líneas MÉTODO /ruta; - lee
+                                          stdin) con los endpoints del grafo: cuáles faltan y cuáles sobran
   brains viewer                           regenera flowbrain.html (tras cambiar comunicacion o conexiones)
   viewer [--serve] [--port n]             regenera flowbrain.html; con --serve lo sirve en http://127.0.0.1:4780 y deja
                                           corregir desde la pantalla Fidelidad (sumar un archivo a una funcionalidad,
@@ -383,6 +400,7 @@ export async function ejecutar(
         force: { type: "boolean" },
         "approve-extractors": { type: "boolean" },
         "without-sandbox": { type: "boolean" },
+        routes: { type: "string" },
         all: { type: "boolean" },
         overwrite: { type: "boolean" },
         json: { type: "boolean" },
@@ -664,6 +682,36 @@ export async function ejecutar(
         ...(faltan ? [L(`${faltan} without approval: read them and approve them with flowbrain extractors approve${sinSandbox}`, `${faltan} sin aprobar: leelos y aprobalos con flowbrain extractors approve${sinSandbox}`)] : []),
       ];
       return { codigo: faltan ? 1 : 0, stdout: lineas.join("\n") + "\n", stderr: "" };
+    }
+
+    if (comando === "profile") {
+      // El perfil del proyecto (dec. 285-287): `profile check <archivo>` valida uno sin indexar; sin argumentos, lo que
+      // dejó la última indexación de cada repo (reglas, coincidencias, cobertura y vigencia).
+      if (arg === "check") {
+        const archivo = positionals[2];
+        if (!archivo) throw new ConsultaError("parametro_invalido", L("usage: flowbrain profile check <profiles/repo.yaml>", "uso: flowbrain profile check <profiles/repo.yaml>"));
+        const texto = await readFile(resolve(cwd, archivo), "utf8");
+        const v = validarPerfilTexto(texto);
+        if (v.errores.length) return { codigo: 1, stdout: "", stderr: [L(`${archivo}: ${v.errores.length} error(s), the profile would not be applied:`, `${archivo}: ${v.errores.length} error(es), el perfil no se aplicaría:`), ...v.errores.map((e) => `  ${e}`)].join("\n") + "\n" };
+        return { codigo: 0, stdout: L(`${archivo}: valid (${v.perfil!.reglas?.length ?? 0} rules, ${v.perfil!.capas?.length ?? 0} layer rules); index to see what each rule matches\n`, `${archivo}: válido (${v.perfil!.reglas?.length ?? 0} reglas, ${v.perfil!.capas?.length ?? 0} de capas); indexá para ver qué encuentra cada regla\n`), stderr: "" };
+      }
+      if (arg !== undefined) throw new ConsultaError("parametro_invalido", L(`unknown subcommand: ${arg} (use: flowbrain profile [check <file>])`, `subcomando desconocido: ${arg} (usá: flowbrain profile [check <archivo>])`));
+      const informes = (await leerInformesDePerfil(raiz)).filter((i) => !o.repo || i.repo === o.repo);
+      const avisos = avisosDelPerfil(informes);
+      return { codigo: informes.some((i) => i.errores.length || i.vigencia?.vigente === false) ? 1 : 0, stdout: stringifyCanonical({ perfiles: resumenDelPerfil(informes), avisos }), stderr: "" };
+    }
+
+    if (comando === "check") {
+      // La lista de rutas del framework contra los endpoints del grafo: el recall medido en el proyecto real (dec. 289).
+      if (!o.routes) throw new ConsultaError("parametro_invalido", L("usage: flowbrain check --routes <file> [--repo <repo-id>] (the output of debug:router, route:list, rails routes, Nest's startup log, JSON, or one `METHOD /path` per line)", "uso: flowbrain check --routes <archivo> [--repo <repo-id>] (la salida de debug:router, route:list, rails routes, el log de arranque de Nest, JSON, o un `MÉTODO /ruta` por línea)"));
+      const texto = o.routes === "-" ? await new Promise<string>((ok) => { let t = ""; process.stdin.on("data", (d) => (t += d)).on("end", () => ok(t)); }) : await readFile(resolve(cwd, o.routes), "utf8");
+      const ctx = await cargarContexto(raiz);
+      const r = compararRutas(ctx, leerRutasDelFramework(texto), o.repo ? { repo: o.repo } : {});
+      return {
+        codigo: r.faltan.length || r.sobran.length ? 1 : 0,
+        stdout: stringifyCanonical(r),
+        stderr: L(`framework ${r.framework} routes, graph ${r.grafo} endpoints: ${r.coinciden} match (recall ${r.recall ?? "—"}%, precision ${r.precision ?? "—"}%); ${r.faltan.length} missing in the graph, ${r.sobran.length} not in the framework\n`, `framework ${r.framework} rutas, grafo ${r.grafo} endpoints: ${r.coinciden} coinciden (recall ${r.recall ?? "—"}%, precisión ${r.precision ?? "—"}%); ${r.faltan.length} faltan en el grafo, ${r.sobran.length} no están en el framework\n`),
+      };
     }
 
     if (comando === "compile") {

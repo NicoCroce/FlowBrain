@@ -1,3 +1,4 @@
+import { avisosDelPerfil, resumenDelPerfil } from "./perfil.js";
 import { parse } from "yaml";
 import { cmp } from "../canonical.js";
 import { despachosSinResolver, LEE_CAMINO_DE_ERROR, LEE_ENVOLTURA, METODOS_CON_ENVOLTURA, rolesDeManejoDeErrores } from "../funcionalidades.js";
@@ -140,6 +141,7 @@ export function cobertura(ctx: Contexto, p: CoberturaParams = {}) {
     ...extractores.filter((e) => e.caida).map((e) => `extractor ${e.repo}/${e.extractor} returned much less than last time (${e.antes} before): the code changed and it may be outdated`),
     ...extractores.filter((e) => e.rechazados).map((e) => `extractor ${e.repo}/${e.extractor} had ${e.rechazados} rejected items: ${e.motivos[0] ?? ""}`),
     ...(fallan.length ? [`${fallan.length} of ${(p.controles ?? []).length} checks no longer pass: something that was verified stopped showing up`] : []),
+    ...avisosDelPerfil(ctx.perfiles ?? []),
   ];
   // Efectos externos (SDKs, librerías, APIs de terceros): los que el índice no pudo clasificar son trabajo del análisis.
   const efectos = { total: 0, sinClasificar: [] as string[] };
@@ -218,6 +220,8 @@ export function cobertura(ctx: Contexto, p: CoberturaParams = {}) {
     tablas: { total: tablas.length, conColumnas: tablas.length - sinColumnas.length, pct: pct(tablas.length - sinColumnas.length, tablas.length), sinColumnas: sinColumnas.slice(0, 30).map((n) => n.nombre) },
     extractores: extractores.map((e) => ({ extractor: `${e.repo}/${e.extractor}`, aceptados: Object.fromEntries(Object.entries(e.aceptados).filter(([, n]) => n)), rechazados: e.rechazados, ...(e.error ? { error: e.error } : {}), ...(e.caida ? { caida: true } : {}), ...(e.bloqueado ? { bloqueado: e.bloqueado } : {}), ...(e.previa ? { previa: true } : {}) })),
     controles: { total: (p.controles ?? []).length, fallan },
+    // El perfil de cada repo y los frameworks reconocidos: reglas con sus coincidencias, cobertura y vigencia (dec. 285-287).
+    ...(ctx.perfiles?.length ? { perfil: resumenDelPerfil(ctx.perfiles) } : {}),
     ...(Object.values(lectura).some((x) => x.length) ? { lectura: Object.fromEntries(Object.entries(lectura).filter(([, x]) => x.length)) } : {}),
     ...(listados.length
       ? {

@@ -80,6 +80,28 @@ describe("envuelve: lectura por ecosistema", () => {
     ]);
   });
 
+  it("Laravel: middleware del controlador (constructor con only/except, y HasMiddleware de Laravel 11) envuelve las acciones que atiende, con alcance clase", async () => {
+    const repo = leerRepo(FX("laravel-controlador"));
+    const x = await phpParser.extract(repo);
+    envolturasDelRepo(repo, x);
+    expect(cadenas(x)).toEqual([
+      "GET /api/posts/{id}: auth:sanctum(guarda,clase) → log(log,clase) → (anonymous)(middleware,clase) → throttle:60,1(limite,ruta)",
+      "GET /api/posts: auth:sanctum(guarda,clase)",
+      "GET /api/tags: auth(guarda,clase)",
+      "POST /api/posts: auth:sanctum(guarda,clase) → can:admin(guarda,clase) → log(log,clase)",
+      "POST /api/tags: auth(guarda,clase) → subscribed(middleware,clase) → EnsureAdmin(guarda,clase)",
+    ]);
+    // La evidencia es la línea del registro en el controlador; una función escrita ahí va al constructor.
+    const show = x.endpoints.find((e) => e.ruta === "/api/posts/{id}")!.envuelve!;
+    expect(show[0]).toMatchObject({ archivo: "app/Http/Controllers/PostController.php", linea: 9 });
+    expect(show[2]).toMatchObject({ linea: 13, simbolo: "app/Http/Controllers/PostController.php#PostController.__construct" });
+    // Declarados por un extractor (la línea de la ruta, sin handler): la acción sale de `[X::class, 'accion']`.
+    expect(cadenas(conEndpoints("laravel-controlador", [["POST", "/posts", "routes/api.php", 8], ["GET", "/posts", "routes/api.php", 7]]))).toEqual([
+      "GET /posts: auth:sanctum(guarda,clase)",
+      "POST /posts: auth:sanctum(guarda,clase) → can:admin(guarda,clase) → log(log,clase)",
+    ]);
+  });
+
   it("Python: FastAPI (add_middleware, @app.middleware, dependencies del router y de la ruta, Depends), Django (MIDDLEWARE, decoradores, DRF) y Flask (before_request)", () => {
     expect(cadenas(conEndpoints("fastapi", [["GET", "/pedidos", "app/main.py", 18], ["DELETE", "/pedidos/{id}", "app/main.py", 22], ["GET", "/salud", "app/main.py", 27]]))).toEqual([
       "DELETE /pedidos/{id}: CORSMiddleware(cors,global) → log_requests(log,global) → verify_api_key(guarda,grupo) → require_admin(guarda,ruta)",
@@ -94,6 +116,31 @@ describe("envuelve: lectura por ecosistema", () => {
     expect(cadenas(conEndpoints("flask", [["GET", "/pedidos", "app/routes.py", 19], ["GET", "/salud", "app/routes.py", 25]]))).toEqual([
       "GET /pedidos: abrir_sesion(middleware,global) → cargar_usuario(middleware,grupo) → login_required(guarda,ruta)",
       "GET /salud: abrir_sesion(middleware,global)",
+    ]);
+  });
+
+  it("DRF: DEFAULT_PERMISSION_CLASSES es guarda global de las vistas de DRF (no de las de Django), salvo las que declaran la suya; AllowAny es público y la autenticación por defecto solo identifica", () => {
+    const V = "app/views.py";
+    const G = "SecurityMiddleware(seguridad,global) → AuthenticationMiddleware(middleware,global)";
+    const A = "SessionAuthentication(middleware,global) → JWTAuthentication(middleware,global)";
+    expect(
+      cadenas(
+        conEndpoints("drf", [["GET", "/salud", V, 10], ["GET", "/pedidos", V, 15], ["GET", "/catalogo", V, 22], ["POST", "/webhook", V, 30], ["GET", "/reportes", V, 35], ["GET", "/perfil", V, 42], ["POST", "/registro", V, 48], ["GET", "/auditoria", V, 53]]),
+      ),
+    ).toEqual([
+      // Hereda de una clase del repo que hereda de GenericAPIView y declara sus permisos: reemplazan al default.
+      `GET /auditoria: ${G} → ${A} → IsAdminUser(guarda,clase)`,
+      // `permission_classes = [AllowAny]`: público, el default de permisos no aplica; la autenticación sí.
+      `GET /catalogo: ${G} → ${A}`,
+      `GET /pedidos: ${G} → ${A} → IsAuthenticated(guarda,global)`,
+      `GET /perfil: ${G} → ${A} → IsAuthenticated(guarda,global)`,
+      // Declarada después del método: igual reemplaza.
+      `GET /reportes: ${G} → ${A} → IsAdminUser(guarda,clase)`,
+      // Una vista de Django sin DRF: los defaults de DRF no la envuelven.
+      `GET /salud: ${G}`,
+      `POST /registro: ${G} → ${A}`,
+      // Listas vacías: sin permisos ni autenticación de DRF.
+      `POST /webhook: ${G}`,
     ]);
   });
 
@@ -125,6 +172,31 @@ describe("envuelve: lectura por ecosistema", () => {
       "GET /salud: gin.Logger(log,global) → gin.Recovery(manejo_errores,global) → CORS(cors,global)",
       "POST /api/pedidos: gin.Logger(log,global) → gin.Recovery(manejo_errores,global) → CORS(cors,global) → RequireAuth(guarda,grupo) → RateLimit(limite,grupo) → ValidarPedido(validacion,ruta)",
     ]);
+  });
+
+  it("Go (chi): un r.Use dentro de la función de un Group/Route vale solo para las rutas de ese cuerpo (y de las anidadas), no para lo que sigue en el archivo; r.With(…).Group(…) también", () => {
+    const M = "main.go";
+    expect(
+      cadenas(conEndpoints("chi", [["GET", "/users/{id}", M, 13], ["POST", "/users", M, 16], ["PUT", "/users/{id}/roles", M, 18], ["DELETE", "/users/{id}", M, 21], ["GET", "/search", M, 24], ["GET", "/public", M, 26]])),
+    ).toEqual([
+      "DELETE /users/{id}: Logger(log,global)",
+      // Declarada en el cuerpo del Route, antes del Group: RequireAdmin no la envuelve.
+      "GET /public: Logger(log,global)",
+      "GET /search: Logger(log,global) → RateLimit(limite,grupo)",
+      "GET /users/{id}: Logger(log,global)",
+      "POST /users: Logger(log,global) → RequireAdmin(guarda,grupo)",
+      // Un Route anidado adentro del Group hereda su middleware.
+      "PUT /users/{id}/roles: Logger(log,global) → RequireAdmin(guarda,grupo)",
+    ]);
+  });
+
+  it("Go (echo, gin): el middleware de un grupo por variable no se filtra a otras rutas del router ni a otra función con la misma variable", () => {
+    expect(cadenas(conEndpoints("echo", [["GET", "/admin/stats", "rutas.go", 10], ["GET", "/public", "rutas.go", 11], ["GET", "/v2/items", "rutas.go", 18]]))).toEqual([
+      "GET /admin/stats: middleware.Logger(log,global) → RequireAdmin(guarda,grupo) → AuditLog(log,grupo)",
+      "GET /public: middleware.Logger(log,global) → CacheControl(cache,ruta)",
+      "GET /v2/items: middleware.Logger(log,global)",
+    ]);
+    expect(cadenas(conEndpoints("gin-grupos", [["GET", "/admin/panel", "rutas.go", 10], ["GET", "/public", "rutas.go", 12]]))).toEqual(["GET /admin/panel: Auth(guarda,grupo)", "GET /public: "]);
   });
 
   it("Rails: before_action heredado, only/except por acción, skip_before_action y config.middleware", () => {
@@ -181,6 +253,18 @@ async function brainExpress(extractor?: string) {
 }
 
 describe("envuelve: del índice al MCP", () => {
+  it("Go (chi) indexado de punta a punta: la base sintáctica saca las rutas y RequireAdmin envuelve solo el POST del grupo, con su código", async () => {
+    const brain = await mkdtemp(join(tmpdir(), "brain-envuelve-go-"));
+    dirs.push(brain);
+    await mkdir(join(brain, "technology"), { recursive: true });
+    await writeFile(join(brain, "technology", "repo-usuarios.md"), pagina("repo-usuarios", "repo"));
+    await writeFile(join(brain, "technology", "svc-usuarios.md"), pagina("svc-usuarios", "svc", ["vive_en: [repo-usuarios]", "puntos_de_entrada:", "  arranque: cmd/api/main.go"]));
+    const r = await indexar(join(RAIZ, "fixtures/lenguajes/go"), brain, { repo: "repo-usuarios" });
+    const eps = r.contratos.flatMap((c) => c.endpoints).map((e) => `${e.metodo} ${e.ruta}: ${(e.envuelve ?? []).map((w) => `${w.nombre}(${w.rol},${w.alcance}) ${w.evidencia} ${w.simbolo ?? "-"}`).join(" → ")}`);
+    expect(eps.sort()).toEqual(["GET /users/{id}: ", "POST /users: RequireAdmin(guarda,grupo) repo-usuarios:cmd/api/main.go#L23 repo-usuarios:cmd/api/middleware.go#RequireAdmin"]);
+  });
+
+
   it("el contrato y el nodo del endpoint guardan la envoltura con su evidencia; recorrido la da aparte de los pasos", async () => {
     const { brain, ctx } = await brainExpress();
     const c = JSON.parse(await readFile(join(brain, "_build/contracts/svc-api.json"), "utf8")) as Contrato;

@@ -322,79 +322,174 @@ $ARGUMENTS
 export const NOMBRE_ESTUDIO = "flowbrain-study";
 
 export const GUIA_ESTUDIO = `---
-description: Study how each repo is built and write the extractors that complete the FlowBrain index
+description: Study how each repo is built and write its project profile, the declarative rules that complete the FlowBrain index
 ---
 
-You are going to study how each repo of this project is built and write, for each one, the extractors needed for
-FlowBrain to understand it fully: from the screen to the table, with the columns that are read and written. The
-language and the framework do not matter: if FlowBrain's parsers do not understand it, you teach it with an extractor.
+You are going to study how each repo of this project is built and write, for each one, its **project profile**: a
+YAML file of declarative rules that tells FlowBrain what the syntax does not say and is particular to this project
+(which piece is in which layer, what declares an endpoint, what is an entry point, how a dispatch reaches its target,
+which call is a data access and to which table, what is a guard). FlowBrain applies the rules on every indexing,
+without a model and without running anything, counts what each one matched and warns when the profile goes stale.
+
+FlowBrain already reads the **syntax** of TS/JS, PHP, Python, Go, Java, Kotlin, C# and Ruby by itself (symbols, calls
+between methods resolved by imports and declared types, the error path, the wrapping of the usual frameworks) and the
+routes of FastAPI, Flask, Celery, Spring, ASP.NET, chi, gin/echo/fiber and Rails. The profile is for the
+**architecture**: what is particular to this repo.
 
 $ARGUMENTS
 
 ## Rules
 
-- **Understand before extracting.** Do not write an extractor until you have read how this repo does it and written
-  it down in the profile. An extractor written by analogy with another project returns convincing garbage.
-- **Never open real environment files** (\`.env\`, \`.env.local\`, \`.env.production\`, \`env.prod\`). Extractors
-  cannot read them either.
+- **Understand before writing rules.** Do not write a rule until you have read how this repo does it. A rule written
+  by analogy with another project matches the wrong things.
+- **Rules, not programs.** The profile is data: globs and templates over what the parser read. Write an extractor
+  (a program) only for what no rule can express, and say why.
+- **Never open real environment files** (\`.env\`, \`.env.local\`, \`.env.production\`, \`env.prod\`).
 - **Do not modify the repositories.** Everything you write goes in \`.flowbrain/<brain>/\`.
-- **An extractor does not guess.** Every piece of data cites a real file and line. If for some case you cannot
-  determine the destination with a rule, leave it out and resolve it by hand in \`calls.yaml\`; do not make it up.
-- **Deterministic.** Same repo, same output: no network, no dates, no randomness, with sorted output.
+- **A rule does not guess.** Every rule must match real code; FlowBrain shows each match with its file and line. What a
+  rule cannot resolve is reported as a problem, never turned into a relation. A one-off case goes to \`calls.yaml\`.
 - **Do not skimp on reading.** An incomplete index is worse than spending more on understanding the code.
 - Reply in the user's language.
 
 ## Steps
 
 1. **Starting point.** If \`.flowbrain/flowbrain.yaml\` does not exist, \`flowbrain install\`. Then, for each brain,
-   \`flowbrain coverage --brain <brain>\`: that is the number to raise. Note where each one starts.
+   \`flowbrain coverage --brain <brain>\` and \`flowbrain profile --brain <brain>\`: coverage is the number to raise;
+   \`profile\` says, per repo, which code files no parser and no rule covers yet (\`cobertura.sinCubrir\`) and which
+   frameworks FlowBrain already recognized on its own. Note where each one starts.
 
-2. **Study each repo and write its profile** in \`.flowbrain/<brain>/profile.md\`. Really read the code:
-   manifests, the entry point, two or three complete modules end to end. The profile answers, with an example file and
-   line for each answer:
+2. **Study each repo** and write down what you learn in \`.flowbrain/<brain>/profile.md\` (notes for people). Really
+   read the code: manifests, the entry point, two or three complete modules end to end. Answer, with an example file
+   and line for each answer:
 
-   **If it is a front (web or mobile):**
-   - Language, framework and the libraries that define the architecture (router, state, remote data).
-   - **How it routes:** where routes are declared, in what shape (object, JSX, files by convention, nested
-     navigators), how layouts and guards are nested, and how a screen's final route is built.
-   - **Screens:** what a screen is here, how you get from the route registry to the component (direct import, lazy,
-     a map of names), and how navigation between them works.
-   - **Calls to services:** the HTTP client and all its wrappers; where the paths are defined (constants, a table,
-     functions that build them); how the base is chosen (one variable per backend, a proxy); how a screen reaches the
-     call (hooks, stores, sagas, queries by reference, events).
+   **If it is a front (web or mobile):** how it routes, what a screen is, how screens navigate, the HTTP client and its
+   wrappers, where the paths and the bases come from, how a screen reaches a call.
 
    **If it is a back:**
    - Language, framework and architecture: which layers exist and what they are called here (controller, use case,
      service, repository, model), and how they are wired (dependency injection, container, factories, static calls).
-   - **Endpoints:** where they are declared (decorators, routes file, naming convention), how the final route is
-     built (global prefixes, groups, versions) and how you get to the method that serves it.
-   - **Services and repositories:** how one layer calls the next and why the receiver's type may not be declared.
-   - **Generic executors and dynamic dispatch:** whether there is a piece that runs *whatever it is given* through an
-     interface, abstract class, callable or generic (an \`executeUseCase({ useCase })\`, a \`UseCaseExecutor.run\`,
-     \`handler.handle()\`, a command bus, a mediator, a strategy map, a middleware chain, a decorator), and how each
-     caller says which implementation it passes (an injected field with its concrete class, a name in the container,
-     \`new X()\`, the message type of a bus). Statically such a call reaches every implementation; really it reaches
-     one per call site. Check \`flowbrain coverage\` (\`despachos.sinResolver\`) and \`flowbrain flow\` on two endpoints
-     that share the executor: if either one shows the other's tables, the dispatch is open.
-   - **Tables:** the ORM or data access (entities, query builder, hand-written SQL, procedures); how to tell which
-     table each access touches, whether it reads or writes, and **which columns**: those in the \`select\`, those
-     assigned before saving, those in an \`update\`, those in a \`where\`.
-   - **Schema:** where the current definition of each table lives (SQL or code migrations, ORM models, types generated
-     from the database, a \`schema.*\`) and which columns it has. FlowBrain already reads DDL, Prisma, Drizzle,
-     Kysely, Knex, Laravel, Rails, TypeORM, MikroORM, Sequelize, Mongoose, Doctrine, JPA, GORM, Django and SQLAlchemy;
-     \`flowbrain coverage\` shows in \`tablas.sinColumnas\` the tables left without a definition.
+   - **Endpoints and entry points:** where they are declared (decorators, a routes file, a convention), how the final
+     route is built (prefixes, groups, versions), and what else starts work: queues, events, console commands, crons.
+   - **Generic executors and dynamic dispatch:** a piece that runs *whatever it is given* (\`executeUseCase({ useCase })\`,
+     a command bus, a mediator, \`handler.handle()\`) and how each caller says which implementation it passes (an
+     injected field, a name in the container, \`new X()\`, the message type). Check \`flowbrain coverage\`
+     (\`despachos.sinResolver\`) and \`flowbrain flow\` on two endpoints that share the executor.
+   - **Tables:** the ORM or data access, how to tell which table each access touches and whether it reads or writes.
+   - **Layers:** which folders, names, decorators or base classes mark each layer, and which pieces contradict the
+     folder they live in (an executor of use cases inside an \`Adapters\` folder is logic, not data).
 
-   Close the profile with **"What FlowBrain already understands"** and **"What is missing"**, comparing what you read
-   with \`flowbrain coverage\`, \`flowbrain calls --brain <brain>\` and a sample: pick five screens (or endpoints) at
-   random, follow them by hand in the code and compare with \`flowbrain screen <route>\` or
-   \`flowbrain flow "<METHOD /route>"\`.
+3. **Write the profile** in \`.flowbrain/<brain>/profiles/<repo-id>.yaml\` (the repo id is the one
+   \`flowbrain status\` shows). Validate it with \`flowbrain profile check <file>\` while you write it.
 
-3. **Write one extractor for each missing thing**, in \`.flowbrain/<brain>/extractors/<repo-id>/\` (the repo id is
-   the one \`flowbrain status\` shows). One per topic, with a name that says so: \`10-routes.mjs\`, \`20-screens.mjs\`,
-   \`30-calls.mjs\`, \`40-endpoints.mjs\`, \`50-layers.mjs\`, \`60-tables.mjs\`. They run in alphabetical order, after
-   FlowBrain's parsers, and each one can use the symbols the previous one declared.
+   \`\`\`yaml
+   version: 1
+   estudio:                       # what you saw: with this FlowBrain detects, without a model, when the profile goes stale
+     commit: 1a2b3c4              # the HEAD you studied
+     fecha: 2026-11-30
+     dependencias: [express, sequelize, awilix]   # all the dependencies of the manifests the profile considers
+     archivos: 563                # code files (flowbrain profile → cobertura.archivos)
+     cobertura: 0.97              # covered fraction after your rules (flowbrain profile → cobertura)
+   capas:                         # first match wins; a piece no rule names follows the naming convention
+     - { capa: logica, donde: { simbolo: executeUseCase }, nota: "lives in Adapters/ but runs use cases" }
+     - { capa: entrada, donde: { ruta: "src/**/controllers/**" } }
+     - { capa: datos, donde: { hereda: "Model" } }
+   reglas:
+     - id: rutas-api              # endpoint declared by a call (or by an annotation, see below)
+       tipo: endpoint
+       llamada: "router.get|router.post|router.put|router.delete"
+       si: { "{a0}": "/*" }       # only when the first argument looks like a path
+       verbo: "{nombre|mayusculas}"
+       ruta: "{a0}"
+       prefijo: "{origen.a0}"     # the argument of the call that created the receiver (\`r = express.Router("/v1")\`)
+       handler: "{a-1}"           # the last argument names the method that serves it
+     - id: controladores          # endpoint declared by an annotation, decorator or attribute
+       tipo: endpoint
+       anotacion: "Get|Post|Put|Delete|Patch"
+       verbo: "{nombre|mayusculas}"
+       ruta: ["{a0}", "/"]
+       prefijo: "{clase@Controller.a0}"   # an argument of an annotation of the class
+     - id: colas
+       tipo: entrada
+       entrada: COLA             # COLA, EVENTO, COMANDO or CRON
+       anotacion: "Process|OnQueueEvent"
+       nombre: "{a0}"
+     - id: bus-comandos
+       tipo: despacho
+       llamada: "*.commandBus.execute"
+       mensaje: "{a0}"            # the class of \`new X(...)\`, of \`X.class\`, or the declared type of the variable
+       destino: "{mensaje|sin_sufijo:Command}Handler.handle"
+     - id: contenedor
+       tipo: inyeccion
+       registro: "asClass"        # \`_repo: asClass(PgRepo)\` → \`this._repo.save()\` goes to \`PgRepo.save\`
+     - id: ejecutor
+       tipo: despacho
+       llamada: "executeUseCase"
+       mensaje: "{a0.useCase}"    # a field of an object argument, resolved through the container
+       destino: "{mensaje}.execute"
+     - id: repositorios
+       tipo: acceso
+       llamada: "*Repository.*"
+       lee: "find*|get*|count*"
+       escribe: "save|insert*|update*|delete*|remove*"
+       tabla: "{receptor|ultimo|sin_prefijo:_|sin_sufijo:Repository|snake|plural}"
+     - id: sql-a-mano
+       tipo: acceso
+       llamada: "*.db.Query*|*.db.Exec*"
+       sql: ["{a0}", "{a1}"]      # the first that looks like SQL decides the table and whether it reads or writes
+     - id: guardas
+       tipo: envoltura
+       anotacion: "RequireRole"
+       rol: guarda
+     - id: no-es-middleware
+       tipo: envoltura
+       quitar: "executeService*"  # what the text took for middleware and is not
+   \`\`\`
 
-   **Contract.** The program receives the repo path as its first argument, runs from inside it and prints **one JSON**
+   - **Where a rule looks:** \`anotacion\` (decorators, annotations, attributes, Ruby class DSL like \`queue_as\`; on
+     the method or its class) or \`llamada\` (\`receiver.name\`; without a dot in the glob, the name alone).
+     \`en\` restricts to pieces of a selector; \`si\` adds conditions on the values (\`{ "{a0}": "/*" }\`).
+   - **Selectors** (\`donde\`, \`en\`): \`ruta\` (file glob: \`*\` does not cross \`/\`, \`**\` does), \`simbolo\`,
+     \`clase\`, \`anotacion\`, \`hereda\` (a base class or interface), \`tipo\` (\`clase\`, \`interfaz\`,
+     \`metodo\`, \`funcion\`). Globs accept \`a|b\` alternatives.
+   - **Template variables:** \`{a0}\`, \`{a1}\`, \`{a-1}\` (positional arguments), \`{a.name}\` (a named argument),
+     \`{a0.field}\` (a field of an object argument), \`{nombre}\` (the annotation or the called name), \`{receptor}\`,
+     \`{asignado}\` (what the call is assigned to), \`{simbolo}\`, \`{metodo}\`, \`{clase}\`, \`{controlador}\`
+     (the class without \`Controller\`), \`{archivo}\`, \`{origen.a0}\` (an argument of the call that created the
+     receiver), \`{clase@Annotation.a0}\`, \`{mensaje}\` (in \`destino\`), \`{sql_tabla}\` (in \`acceso\` with
+     \`sql\`). A list of templates takes the first that gives a value.
+   - **Filters:** \`mayusculas\`, \`minusculas\`, \`sin_sufijo:X\`, \`sin_prefijo:X\`, \`snake\`, \`kebab\`,
+     \`pascal\`, \`camel\`, \`plural\`, \`singular\`, \`ultimo\`, \`primero\`, \`primero_de_lista\`, \`simbolo\`,
+     \`si_vacio:X\` (or \`si_vacio:$variable\`), \`reemplazar:A:B\`.
+   - **What enters, and with what origin.** Everything a rule adds goes in with \`origen: perfil\` (confidence 0.8,
+     between the parser's 0.9 and an extractor's 0.7) and the rule's id: the endpoint, the call between methods (it
+     replaces an open dispatch or the method of an interface on the same line, and removes the gap), the access, the
+     wrapping, the layer. A rule never overrides a concrete fact the parser read: it reports the contradiction.
+
+4. **Index and measure.** \`flowbrain brains apply <brain>\`, then \`flowbrain profile --brain <brain>\`: per rule,
+   \`coincidencias\` (places it matched), \`aportes\` (what it added), \`confirma\` (what the parser already had)
+   and \`problemas\` (a target that is not a symbol, a handler with several candidates, a contradiction). The complete
+   evidence of each rule is in \`_build/profile/<repo>.json\`. Fix every rule with no matches or with problems, until
+   \`cobertura.sinCubrir\` only lists what really is not code of the system. Then fill \`estudio\` with the numbers
+   \`flowbrain profile\` gives (dependencies, files, coverage) and the commit: from then on \`status\`, \`coverage\` and
+   the MCP say when the profile goes stale (a rule that stops matching, new dependencies, files no rule covers, coverage
+   that falls) and which part to study again.
+   **Recall against the framework.** If the framework can list its own routes without secrets (\`php bin/console
+   debug:router\`, \`php artisan route:list\`, \`rails routes\`, Nest's startup log, an OpenAPI export), save that list
+   and run \`flowbrain check --routes <file> --brain <brain>\`: \`faltan\` are routes the graph does not have (a rule
+   is missing), \`sobran\` are endpoints the framework does not have (a rule matches too much). If you cannot run it,
+   ask the user to.
+
+5. **Only what the profile cannot express: extractors (the old path).** Some things are not a rule over syntax: a
+   route table built at runtime, a convention spread across languages, screens of an unsupported UI framework. For
+   those, an extractor: a program in \`.flowbrain/<brain>/extractors/<repo-id>/\` that prints JSON. It only runs once
+   its content is approved on this machine (\`--approve-extractors\`) and its data enters with \`origen: extractor\`.
+   **If the brain already has extractors, migrate them:** for each one, move into the profile everything it does that a
+   rule can say (layers, endpoints by annotation or by call, entry points, dispatch by message, container bindings,
+   accesses by call or by SQL, guards by annotation, wrappers to remove), index, check with \`flowbrain profile\` that
+   the rules give the same (\`confirma\` and \`aportes\`), and delete that part from the extractor. Keep the extractor
+   only for what is left, and say in a comment at its top why the profile cannot express it.
+
+   **Contract (extractors).** The program receives the repo path as its first argument, runs from inside it and prints **one JSON**
    to standard output. It can be \`.mjs\`/\`.js\` (Node), \`.py\`, \`.sh\`, \`.rb\` or \`.php\`: use whatever reads that
    code best. It runs with a time limit; on macOS also without network and without being able to write to disk (other
    systems have no sandbox: there it only runs if the person accepts that). It only runs once its content is approved
@@ -562,19 +657,14 @@ $ARGUMENTS
    Test each extractor on its own before indexing:
    \`node .flowbrain/<brain>/extractors/<repo-id>/30-calls.mjs /path/to/the/repo | head -c 2000\`.
 
-4. **Index and measure.** \`flowbrain brains apply <brain> --approve-extractors\` (approves the content of the extractors
-   you wrote, so they run; a new or changed one never runs without approval, and never from \`serve --sync\`) and
-   \`flowbrain coverage --brain <brain>\`:
-   - \`extractores\` says how much it accepted from each one and how much it rejected, with the reason: fix the
-     extractor until it rejects nothing.
-   - The percentages must go up. If one does not move, the extractor is not finding what you think: read again.
-   - \`flowbrain calls --brain <brain>\` shows what is still cut off: endpoints that do not reach a table, features
-     without calls, calls without a path. Each repeated pattern is a missing extractor; a one-off case that does not
-     fit a rule goes to \`.flowbrain/<brain>/calls.yaml\`.
-   Repeat steps 3 and 4 until coverage stops going up or what is left cannot be determined by reading code.
+   Test each extractor on its own before indexing:
+   \`node .flowbrain/<brain>/extractors/<repo-id>/30-calls.mjs /path/to/the/repo | head -c 2000\`, and index with
+   \`flowbrain brains apply <brain> --approve-extractors\`: \`flowbrain coverage\` → \`extractores\` says how much it
+   accepted and rejected, with the reason.
 
-5. **Verify that what was extracted is true, not just that it is a lot.** For each extractor, pick ten pieces of its
-   output at random and check each one by opening the file at that line. If any is wrong, the rule is wrong: fix it.
+6. **Verify that what was declared is true, not just that it is a lot.** For each rule (and each extractor), pick ten
+   pieces of its evidence (\`flowbrain profile\`) at random and check each one by opening the file at that line. If any
+   is wrong, the rule is wrong: fix it.
    More is not better: an endpoint whose flow reaches tables its code never touches is a false path (usually an open
    dynamic dispatch, see step 2), and it is worse than a gap. Compare two endpoints that share a generic executor:
    each one must reach only its own tables.
@@ -615,7 +705,7 @@ $ARGUMENTS
    any other node: it appears in the index, on the 3D map with its own color and in the impact in both directions. Do
    not use a custom type for something that already has one: what is an endpoint or a table goes with its own.
 
-6. **Join the brains.** What is imported by package name is already joined on its own: FlowBrain reads each repo's
+7. **Join the brains.** What is imported by package name is already joined on its own: FlowBrain reads each repo's
    manifests (\`package.json\`, \`go.mod\`, \`pubspec.yaml\`, \`composer.json\`…), knows which package each one publishes
    and who declares it as a dependency, and joins screens with the design-system components they draw
    (\`flowbrain connections\`, under \`porPaquetes\`). If a repo uses a library from another one and it does not show up
@@ -623,14 +713,15 @@ $ARGUMENTS
    \`componentes\` and \`usos\`. With complete indexes, continue with \`/${NOMBRE_COMANDO}\` (which service each call
    goes to) and \`/${NOMBRE_FUNCIONALIDADES}\` (the product features). At the end, \`flowbrain brains viewer\`.
 
-7. **Report to the user**, briefly:
+8. **Report to the user**, briefly:
    - Per brain: coverage before and after, in a table.
-   - What you understood about each repo that FlowBrain did not know, in two or three lines, and which extractors you
-     wrote.
+   - What you understood about each repo that FlowBrain did not know, in two or three lines, and which rules you wrote
+     (and which extractors are left, and why the profile could not express them).
    - What was left undetermined and why.
    - The patterns worth adding to FlowBrain's parsers, each with a minimal example.
-   - That the extractors, the profile and the checks are in \`.flowbrain/<brain>/\`, can be read and versioned, and
-     run on their own on every indexing; \`coverage\` warns if any goes stale.
+   - That the profile, the checks (and any extractor left) are in \`.flowbrain/<brain>/\`, can be read and versioned,
+     and apply on their own on every indexing, without a model; \`status\` and \`coverage\` say when the profile goes
+     stale and which part to study again. It is never regenerated on its own.
 `;
 
 export const NOMBRE_ESPECIFICACIONES = "flowbrain-specs";

@@ -1385,6 +1385,7 @@ describe("extractores del proyecto", () => {
   it("handler, host, eventos, importa, navegación desde una pantalla y quitar lo que el parser inventó", async () => {
     await writeFile(join(repo, "src/app.dart"), ["import 'pedidos.dart';", "class PedidosPage {", "  void abrir() {", "    context.go('/pedidos/1');", "  }", "}", ""].join("\n"));
     await writeFile(join(repo, "src/pedidos.dart"), ["// api", "Future<void> cobrar() => http.post(Uri.parse('https://api.stripe.com/v1/charges'));", ""].join("\n"));
+    await writeFile(join(repo, "src/eventos.dart"), ["const pedidoNuevo = 'pedido.creado';", "", "void avisar() => bus.publish(pedidoNuevo);", ""].join("\n"));
     await extractor("50-mas.mjs", {
       simbolos: [
         { archivo: "src/handler.go", nombre: "PedidosHandler.Crear", tipo: "metodo", linea: 3, fin: 5 },
@@ -1398,8 +1399,11 @@ describe("extractores del proyecto", () => {
       pantallas: [{ ruta: "/pedidos", archivo: "src/app.dart", linea: 2, componente: { archivo: "src/app.dart", simbolo: "PedidosPage" } }],
       navegaciones: [{ archivo: "src/app.dart", linea: 4, desde: "/pedidos", ruta: "/pedidos/{id}" }],
       eventos: [
-        { archivo: "src/repo.go", linea: 4, nombre: "pedido.creado", direccion: "publica" },
+        // La línea publica por la constante que nombra al evento.
+        { archivo: "src/eventos.dart", linea: 3, nombre: "pedido.creado", constante: "pedidoNuevo", direccion: "publica" },
         { archivo: "src/repo.go", linea: 4, nombre: "x", direccion: "manda" },
+        // La línea 4 de repo.go es un UPDATE: no publica ningún evento.
+        { archivo: "src/repo.go", linea: 4, nombre: "pedido.creado", direccion: "publica" },
       ],
       importa: [{ archivo: "src/app.dart", importa: ["src/pedidos.dart"] }],
     });
@@ -1411,17 +1415,17 @@ describe("extractores del proyecto", () => {
     const inf = await correrExtractores(brain, "repo-pedidos", leerRepo(repo), x, { aprobar: true });
     const mas = inf.find((i) => i.extractor === "50-mas.mjs")!;
     expect(mas.aceptados).toMatchObject({ endpoints: 1, llamadas: 1, eventos: 1, importa: 1, navegaciones: 1 });
-    expect(mas.motivos.join("\n")).toMatch(/símbolo del `handler`[\s\S]*`direccion`/);
+    expect(mas.motivos.join("\n")).toMatch(/símbolo del `handler`[\s\S]*`direccion`[\s\S]*eventos: en la línea 4 no aparece el evento \(«pedido.creado»\)/);
     // El endpoint queda donde se atiende: de ahí arrancan el recorrido y la traza.
     expect(x.endpoints.map((e) => `${e.metodo} ${e.ruta} ${e.archivo}#${e.linea}`)).toEqual(["POST /api/pedidos src/handler.go#3"]);
     expect(x.llamadas[0]!.url).toEqual({ base: "literal", host: "api.stripe.com", ruta: "/v1/charges", texto: "https://api.stripe.com/v1/charges" });
-    expect(x.eventos).toEqual([{ paquete: "", archivo: "src/repo.go", linea: 4, nombre: "pedido.creado", direccion: "publica", extractor: true }]);
+    expect(x.eventos).toEqual([{ paquete: "", archivo: "src/eventos.dart", linea: 3, nombre: "pedido.creado", direccion: "publica", extractor: true }]);
     expect(x.navegaciones[0]!.desde).toBe("PedidosPage");
     expect(x.archivos.find((a) => a.ruta === "src/app.dart")!.importa).toEqual(["src/pedidos.dart"]);
     expect(x.tablas.map((t) => t.modelo)).toEqual(["pedidos"]);
     expect(inf.find((i) => i.extractor === "60-quitar.mjs")).toMatchObject({ aceptados: { quitar: 2 }, rechazados: 1 });
     for (const n of ["50-mas.mjs", "60-quitar.mjs"]) await rm(join(brain, "extractors/repo-pedidos", n));
-    for (const n of ["src/app.dart", "src/pedidos.dart"]) await rm(join(repo, n));
+    for (const n of ["src/app.dart", "src/pedidos.dart", "src/eventos.dart"]) await rm(join(repo, n));
   });
 
   it("un extractor que corrige una llamada conserva los campos del parser y puede declarar los suyos", async () => {

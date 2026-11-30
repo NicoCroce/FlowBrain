@@ -1,0 +1,36 @@
+# Perfil del fixture de Python (FastAPI + SQLAlchemy). Reglas declarativas: no se ejecuta nada.
+version: 1
+estudio:
+  fecha: 2026-11-30
+  dependencias: [fastapi, sqlalchemy, celery]
+  archivos: 12
+  cobertura: 1
+capas:
+  - capa: logica
+    donde: { simbolo: execute_use_case }
+    nota: vive en infrastructure/adapters pero es el ejecutor de casos de uso
+  - capa: entrada
+    donde: { ruta: "app/api/**" }
+  - capa: logica
+    donde: { ruta: "app/application/**" }
+  - capa: dominio
+    donde: { ruta: "app/domain/**" }
+  - capa: datos
+    donde: { ruta: "app/infrastructure/**" }
+reglas:
+  - id: bus-comandos
+    tipo: despacho
+    llamada: "*.bus.dispatch"
+    destino: "{mensaje|sin_sufijo:Command}Handler.handle"
+  - id: notificador
+    tipo: inyeccion
+    mapa: { notifier: EmailNotifier }
+    nota: el contenedor de la app inyecta EmailNotifier
+  - id: sqlalchemy
+    tipo: acceso
+    llamada: "session.query|session.add|session.delete"
+    escribe: "add|delete"
+    tabla: "{a0|snake|plural}"
+  - id: proveedor-no-es-middleware
+    tipo: envoltura
+    quitar: get_service

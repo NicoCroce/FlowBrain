@@ -18,7 +18,7 @@ import {
 import { dependenciasDelGrafo, dependeDe as recorrerDependencias, impacto as recorrerImpacto, impactoDeCodigo, type Dependencia, type EntradaImpactoCodigo } from "../impacto.js";
 import { dentroDe, ENDPOINT_REF, normalizarRuta, SIN_LLAMADOR, type EnvolturaEndpoint, type Graph, type GraphNode } from "../schema.js";
 import { compactarEnvoltura } from "../trazabilidad.js";
-import { capaDe, contarPorCapa, type Capa } from "../capas.js";
+import { capaDe, contarPorCapa, registrarCapasDelPerfil, type Capa } from "../capas.js";
 import { claseDeClave, firmaSubida, subirPorLlamada, type LlamadaParaSubir, type RestriccionSubida } from "../subir.js";
 import { notasDe, type Contexto } from "./contexto.js";
 import { ConsultaError, normalizar, rutaCoincide } from "./herramientas.js";
@@ -121,7 +121,8 @@ export function crearIndiceCodigo(graph: Graph, fichas: Ficha[], archivos: strin
   const sinReferencias = new Set<string>();
   for (const c of archivos) {
     try {
-      const j = JSON.parse(c) as { repo: string; commit?: string; raiz?: string; version?: number; archivos: Array<{ ruta: string } & Partial<EstructuraArchivo>> };
+      const j = JSON.parse(c) as { repo: string; commit?: string; raiz?: string; version?: number; capas?: { archivos: Record<string, Capa>; simbolos: Record<string, Capa> }; archivos: Array<{ ruta: string } & Partial<EstructuraArchivo>> };
+      registrarCapasDelPerfil(j.repo, j.capas);
       if (j.commit) commits[j.repo] = j.commit;
       if (versionDeIndice(j) < VERSION_INDICE) indiceAnterior.push(j.repo);
       if (j.raiz) raices[j.repo] = j.raiz;
@@ -378,6 +379,8 @@ const paso = (ix: IndiceCodigo, p: Paso) => ({
   ...(p.rol ? { rol: p.rol } : {}),
   // El paso corre solo si algo falla (se llegó por el camino de error de uno de arriba): se recorre igual (dec. 265).
   ...(p.soloSiFalla ? { soloSiFalla: true } : {}),
+  // La llamada que lleva a este paso la unió una regla del perfil del proyecto (origen `perfil`, confianza 0,8).
+  ...(p.perfil ? { origen: `perfil:${p.perfil}` } : {}),
   // Lo que hace este método solo si algo falla: se recorre abajo, en pasos con `soloSiFalla`.
   ...(p.siFalla?.length ? { siFalla: p.siFalla.map((f) => ({ llama: f.simbolo, ev: f.evidencia, ...(f.rol ? { rol: f.rol } : {}) })) } : {}),
 });

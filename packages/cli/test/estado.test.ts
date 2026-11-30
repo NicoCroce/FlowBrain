@@ -47,12 +47,14 @@ describe("flowbrain sync, estado y doctor", () => {
   });
 
   it("el texto del estado sale en inglés o en castellano", () => {
-    const e = { repos: [{ repo: "r", indexado: null, clon: null, actual: null, estado: "al día" as const }], nodos: {}, aristas: {}, huecos: [], desactualizado: false };
+    const e = { repos: [{ repo: "r", indexado: null, clon: null, actual: null, estado: "al día" as const }], nodos: {}, aristas: {}, huecos: [], perfiles: [], desactualizado: false };
     expect(textoEstado(e)).toContain("r: up to date");
     fijarIdioma("es");
     try {
       expect(textoEstado(e)).toContain("Repos indexados:\n  r: al día (indexado —, clon —)");
       expect(textoEstado(e)).toContain("Huecos: ninguno");
+      const viejo = { ...e, perfiles: [{ repo: "r", perfil: "profiles/r.yaml", vigente: false, cobertura: "9/10", avisos: ["r: the project profile is out of date"] }] };
+      expect(textoEstado(viejo)).toContain("Perfiles del proyecto:\n  r: profiles/r.yaml — VIEJO, código cubierto 9/10");
     } finally {
       fijarIdioma("en");
     }

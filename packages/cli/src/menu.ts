@@ -137,7 +137,7 @@ export async function contextoMenu(
     cerebros,
     faltaIndice: lista.filter((c) => !existsSync(join(c.raiz, "_build/graph.json"))).map((c) => c.nombre),
     indiceViejo: lista.filter((c) => existsSync(join(c.raiz, "_build/graph.json")) && indiceAnterior(c.raiz)).map((c) => c.nombre),
-    faltaAnalisis: lista.filter((c) => !existsSync(join(c.raiz, "profile.md"))).map((c) => c.nombre),
+    faltaAnalisis: lista.filter((c) => !existsSync(join(c.raiz, "profile.md")) && !existsSync(join(c.raiz, "profiles"))).map((c) => c.nombre),
     visor,
     mcp: mcpEn.length > 0,
     mcpEn,

@@ -1,3 +1,4 @@
+import { registrarCapasDelPerfil } from "./capas.js";
 import type { ZodIssue } from "zod";
 import { cmp, cmpTuple, stringifyCanonical } from "./canonical.js";
 import { CompileError, parsePagina, type ErrorCompilacion } from "./frontmatter.js";
@@ -262,6 +263,7 @@ export function compile(entradas: Entradas): Salidas {
       if (!rotos.has(a.repo)) errores.push({ archivo: f.ruta, linea: null, mensaje: `nonexistent repo: ${a.repo}` });
       continue;
     }
+    registrarCapasDelPerfil(a.repo, a.capas);
     a.archivos.forEach((arc, i) => {
       if (!evidenciaValida(`${a.repo}:${arc.ruta}`)) {
         errores.push({ archivo: f.ruta, linea: null, mensaje: `archivos[${i}]: invalid path: "${arc.ruta}"` });

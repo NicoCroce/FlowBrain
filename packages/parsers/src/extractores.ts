@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { accessSync, constants, existsSync, readFileSync, realpathSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { ALCANCES_ENVOLTURA, cmp, ROLES_ENVOLTURA } from "@flowbrain/core";
@@ -15,8 +16,10 @@ import { CATEGORIAS_EFECTO, paqueteDe, type AlcanceEnvoltura, type CategoriaEfec
  * Contrato: el programa recibe la ruta del repo como primer argumento (y en `FLOWBRAIN_REPO`), corre parado en ella e
  * imprime un JSON por la salida estándar. Cómo lo arma es asunto suyo: el lenguaje del repo no importa. FlowBrain no le
  * cree: cada dato tiene que citar un archivo del repo y una línea que exista y que diga lo que el dato afirma (el nombre
- * del símbolo, de lo que se llama, un segmento de la ruta o el método, la tabla o su modelo, la envoltura); una línea en
- * blanco nunca vale. Lo que no se comprueba se descarta y queda en el informe. Lo que entra sale con `origen: extractor`
+ * del símbolo, de lo que se llama, un segmento de la ruta o el método, la tabla o su modelo, la envoltura; la ruta de la
+ * pantalla o su componente; la ruta de la navegación, o el método que navega si la ruta se arma; el nombre del evento o
+ * la constante que lo nombra; lo que llama un efecto o su dependencia), en ella o en las dos siguientes sin salirse del
+ * símbolo que la contiene; una línea en blanco nunca vale. Lo que no se comprueba se descarta y queda en el informe. Lo que entra sale con `origen: extractor`
  * (confianza menor que la de un parser): lo escribió un programa del proyecto, no lo leyó FlowBrain.
  *
  * Seguridad: un extractor es código del repo que se ejecuta. Solo corre si su contenido está aprobado en esta máquina
@@ -38,7 +41,7 @@ import { CATEGORIAS_EFECTO, paqueteDe, type AlcanceEnvoltura, type CategoriaEfec
  *   "llamadas":     [{ "archivo": "src/api.ts", "linea": 30, "metodo": "GET", "ruta": "/pedidos/{id}", "base": "API_URL" }, { "archivo": "…", "linea": 9, "metodo": "POST", "ruta": "/v1/charges", "host": "api.stripe.com", "envia": { "monto": "number", "nota?": "string" }, "espera": { "id": "string" } }],
  *   "pantallas":    [{ "ruta": "/pedidos", "archivo": "src/rutas.tsx", "linea": 8, "componente": { "archivo": "…", "simbolo": "Pedidos" } }],
  *   "navegaciones": [{ "archivo": "…", "linea": 14, "desde": "PedidosPage.irAlDetalle", "ruta": "/pedidos/{id}", "tipo": "navega" }],
- *   "eventos":      [{ "archivo": "…", "linea": 50, "nombre": "pago.confirmado", "direccion": "publica" }],
+ *   "eventos":      [{ "archivo": "…", "linea": 50, "nombre": "pago.confirmado", "direccion": "publica" }, { "archivo": "…", "linea": 61, "nombre": "pago.rechazado", "constante": "PAGO_FALLIDO", "direccion": "consume" }],
  *   "importa":      [{ "archivo": "lib/pedidos_page.dart", "importa": ["lib/api/pedidos.dart"] }],
  *   "componentes":  [{ "archivo": "lib/src/boton.dart", "nombre": "BotonPrimario", "linea": 12 }],
  *   "usos":         [{ "archivo": "lib/pedidos_page.dart", "linea": 40, "paquete": "empresa_ui", "simbolo": "BotonPrimario", "desde": "PedidosPage.build" }],
@@ -227,31 +230,125 @@ export interface InformeExtractor {
 }
 
 /**
- * macOS: el extractor corre sin red, sin poder escribir en el disco y sin leer archivos de entorno reales. En otros
- * sistemas no hay sandbox: corre (solo con la aceptación explícita, ver `OpcionesExtractores`) con el entorno recortado
- * (sin variables del usuario) y el mismo tope de tiempo.
+ * macOS: el extractor corre bajo `sandbox-exec` con un perfil cerrado (`deny default`, ver `perfilSandbox`): sin red, sin
+ * escribir fuera de un directorio temporal propio, sin leer el home fuera del repo y sin lanzar otros programas que su
+ * intérprete. En otros sistemas no hay sandbox: corre (solo con la aceptación explícita, ver `OpcionesExtractores`) con
+ * el entorno recortado (sin variables del usuario) y el mismo tope de tiempo.
  */
-const PERFIL_SANDBOX = [
-  "(version 1)",
-  "(allow default)",
-  "(deny network*)",
-  '(deny file-write* (subpath "/"))',
-  '(allow file-write* (subpath "/dev"))',
-  '(deny file-read* (regex #"/\\.env$") (regex #"/\\.env\\.(local|prod|production|development|dev|staging|test)$") (regex #"/env\\.(prod|production|local)$"))',
-].join("");
 const ejecutar = promisify(execFile);
 
 const haySandbox = (plataforma: NodeJS.Platform) => plataforma === "darwin" && existsSync("/usr/bin/sandbox-exec");
 /** Si en este sistema los extractores corren aislados (solo macOS, con `sandbox-exec`). */
 export const haySandboxEnEsteSistema = () => haySandbox(process.platform);
 
+/** La ruta real (sin enlaces simbólicos): el sandbox compara contra ella (`/tmp` es `/private/tmp`, `/var` es `/private/var`). */
+const real = (p: string) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+};
+/** El programa `cmd` tal como lo encuentra el PATH (o null). */
+function enPath(cmd: string, path: string): string | null {
+  for (const d of path.split(":").filter(Boolean)) {
+    const p = join(d, cmd);
+    try {
+      accessSync(p, constants.X_OK);
+      return p;
+    } catch {
+      // sigue buscando
+    }
+  }
+  return null;
+}
+/** Carpetas del sistema que se leen enteras: bibliotecas, frameworks, el caché de dyld y los intérpretes instalados. */
+const LECTURA_SISTEMA = ["/usr", "/System", "/Library", "/bin", "/sbin", "/opt/homebrew", "/usr/local", "/private/var/db/timezone", "/private/var/db/dyld"];
+/** Dispositivos que un intérprete abre al arrancar (entropía, la salida descartada). */
+const DISPOSITIVOS = ["/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/fd", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/dev/dtracehelper"];
+/**
+ * Lo que puede ejecutar un extractor `.sh`: `/bin/sh` en macOS es un lanzador que ejecuta el shell de
+ * `/private/var/select/sh` (bash), y un script de shell sin herramientas de texto no lee nada. Se permiten solo las que
+ * leen y transforman texto; nada que hable por la red (`curl`, `nc`, `ssh`), compile o cambie permisos. Los demás
+ * intérpretes no lanzan nada más que a sí mismos.
+ */
+const HERRAMIENTAS_SH = ["bash", "sh", "zsh", "dash", "cat", "grep", "egrep", "fgrep", "sed", "awk", "find", "head", "tail", "wc", "sort", "uniq", "tr", "cut", "xargs", "printf", "echo", "test", "[", "basename", "dirname", "ls", "expr", "paste", "comm", "join", "nl", "rev", "true", "false", "jq", "realpath", "readlink", "env"];
+/**
+ * Argumentos que un intérprete necesita para arrancar dentro del sandbox: el Ruby del sistema, con RubyGems, arma
+ * `RbConfig` ejecutando `uname`, `xcode-select` y `xcrun` por un shell; sin gems usa solo la biblioteca estándar.
+ */
+const ARGS_SANDBOX: Record<string, string[]> = { ruby: ["--disable-gems"] };
+/** Secretos del usuario que nunca se leen, aunque caigan bajo algo permitido (un intérprete instalado en el home). */
+const SECRETOS_HOME = [".ssh", ".aws", ".config", ".gnupg", "Library/Keychains", ".netrc", ".npmrc", ".pypirc", ".docker", ".kube", ".git-credentials", ".zsh_history", ".bash_history"];
+/** Un intérprete instalado en una carpeta propia (nvm, pyenv, el framework de Python): se lee y ejecuta entera. */
+const prefijoPropio = (p: string) => {
+  const pre = dirname(dirname(p));
+  return LECTURA_SISTEMA.includes(pre) || pre === "/" || pre.split("/").filter(Boolean).length < 3 ? null : pre;
+};
+const sb = (p: string) => JSON.stringify(p);
+
+/**
+ * El perfil de sandbox de macOS con el que corre un extractor. Cerrado por defecto (`deny default`; en SBPL gana la
+ * última regla que coincide, por eso las negaciones van al final):
+ *
+ * - lee: el repo que se indexa, el propio extractor, las carpetas del sistema (`LECTURA_SISTEMA`), la carpeta del
+ *   intérprete y la de `process.execPath` si no son del sistema (`~/.nvm/versions/node/vX`, el framework de Python), su
+ *   directorio temporal y los dispositivos de `DISPOSITIVOS`; de lo demás solo los metadatos (para resolver rutas);
+ * - escribe: solo `/dev/null` (y los descriptores de la salida) y su directorio temporal;
+ * - ejecuta: solo su intérprete (y, para `.sh`, las herramientas de `HERRAMIENTAS_SH`), puede hacer `fork` y leer
+ *   `sysctl`; ningún servicio de mach salvo los que el sistema necesita para resolver usuarios y la zona horaria;
+ * - niega aunque algo de arriba lo permita: la red, los secretos del home (`SECRETOS_HOME`, también sus metadatos) y
+ *   los archivos de entorno reales (`.env`, `.env.local`, `.env.production`, `env.prod`…; `.env.example` sí se lee).
+ */
+export function perfilSandbox(o: { interprete: string; extractor: string; repo: string; tmp: string; home?: string; nombre?: string; execPath?: string }): string {
+  const interp = [o.interprete, real(o.interprete)];
+  const prefijos = [...new Set([...interp, ...(o.execPath ? [real(o.execPath)] : [])].map(prefijoPropio).filter((p): p is string => !!p))];
+  const lee = [...LECTURA_SISTEMA, ...prefijos, real(o.repo), real(o.tmp)];
+  const exec = [...new Set(interp)].map((p) => `(literal ${sb(p)})`);
+  // El intérprete puede ser un lanzador que ejecuta su binario real (el `python3.x` del framework ejecuta Python.app).
+  for (const p of prefijos.filter((p) => interp.some((i) => i.startsWith(p + "/")))) exec.push(`(subpath ${sb(p)})`);
+  if (o.nombre === "sh") for (const h of HERRAMIENTAS_SH) for (const d of ["/bin", "/usr/bin", "/opt/homebrew/bin", "/usr/local/bin"]) exec.push(`(literal ${sb(`${d}/${h}`)})`);
+  const home = o.home ? real(o.home) : null;
+  return [
+    "(version 1)",
+    "(deny default)",
+    "(allow process-fork)",
+    "(allow signal (target same-sandbox))",
+    "(allow sysctl-read)",
+    "(allow process-info* (target self))",
+    '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.system.notification_center") (global-name "com.apple.system.logger"))',
+    "(allow file-read-metadata)",
+    `(allow file-read* (literal "/") (literal "/private/var/select/sh") ${lee.map((p) => `(subpath ${sb(p)})`).join(" ")} (literal ${sb(real(o.extractor))}) ${DISPOSITIVOS.map((p) => `(subpath ${sb(p)})`).join(" ")})`,
+    `(allow file-write* ${DISPOSITIVOS.map((p) => `(subpath ${sb(p)})`).join(" ")} (subpath ${sb(real(o.tmp))}))`,
+    `(allow file-ioctl ${DISPOSITIVOS.map((p) => `(subpath ${sb(p)})`).join(" ")})`,
+    `(allow process-exec ${exec.join(" ")})`,
+    "(deny network*)",
+    ...(home ? [`(deny file-read* ${SECRETOS_HOME.map((s) => `(subpath ${sb(join(home, s))})`).join(" ")})`] : []),
+    '(deny file-read-data (regex #"/\\.env$") (regex #"/\\.env\\.(local|prod|production|development|dev|staging|stage|test|qa)(\\.local)?$") (regex #"/env\\.(prod|production|local)$"))',
+  ].join("\n");
+}
+
 async function correr(archivo: string, repo: RepoFuente, sandbox: boolean): Promise<string> {
   const ext = archivo.slice(archivo.lastIndexOf("."));
-  const base = [INTERPRETES[ext]!, archivo, repo.raiz];
-  const [cmd, ...args] = sandbox ? ["/usr/bin/sandbox-exec", "-p", PERFIL_SANDBOX, ...base] : base;
-  const env = { PATH: process.env["PATH"] ?? "/usr/bin:/bin", LANG: "C.UTF-8", FLOWBRAIN_REPO: repo.raiz };
-  const { stdout } = await ejecutar(cmd!, args, { cwd: repo.raiz, env, timeout: TIEMPO_MS, maxBuffer: 256 * 1024 * 1024 });
-  return stdout;
+  const path = process.env["PATH"] ?? "/usr/bin:/bin";
+  const nombre = INTERPRETES[ext]!;
+  if (!sandbox) {
+    const env = { PATH: path, LANG: "C.UTF-8", FLOWBRAIN_REPO: repo.raiz };
+    const { stdout } = await ejecutar(nombre, [archivo, repo.raiz], { cwd: repo.raiz, env, timeout: TIEMPO_MS, maxBuffer: 256 * 1024 * 1024 });
+    return stdout;
+  }
+  // Con sandbox, el intérprete va por su ruta absoluta (el perfil solo deja ejecutar esa) y con un temporal propio.
+  const interprete = enPath(nombre, path);
+  if (!interprete) throw new Error(`interpreter not found in PATH: ${nombre} (needed to run ${archivo.slice(archivo.lastIndexOf("/") + 1)})`);
+  const tmp = await mkdtemp(join(tmpdir(), "flowbrain-extractor-"));
+  try {
+    const perfil = perfilSandbox({ interprete, extractor: archivo, repo: repo.raiz, tmp, home: homedir(), nombre, execPath: process.execPath });
+    const env = { PATH: path, LANG: "C.UTF-8", FLOWBRAIN_REPO: repo.raiz, TMPDIR: tmp + "/", HOME: tmp, PYTHONDONTWRITEBYTECODE: "1" };
+    const { stdout } = await ejecutar("/usr/bin/sandbox-exec", ["-p", perfil, interprete, ...(ARGS_SANDBOX[nombre] ?? []), archivo, repo.raiz], { cwd: repo.raiz, env, timeout: TIEMPO_MS, maxBuffer: 256 * 1024 * 1024 });
+    return stdout;
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
 }
 
 const esTexto = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
@@ -298,6 +395,10 @@ const literalesDeRuta = (ruta: string) =>
 /** El texto nombra un token: comparación sin mayúsculas ni separadores. */
 const nombra = (texto: string, token: string) => compacto(token).length > 0 && compacto(texto).includes(compacto(token));
 
+/** Una ruta que se arma con parámetros (`/pedidos/{id}`, `/pedidos/:id`, `/[slug]`). */
+const RUTA_ARMADA = /[{:[*$<]/;
+/** Lo que navega cuando la ruta se arma en otra parte: `navigate(destino)`, `router.push(url)`, `<Link to={...}>`. */
+const METODOS_NAVEGACION = ["navigate", "navigation", "push", "replace", "go", "redirect", "href", "link", "router", "location"];
 const RUTA_PARAM = /^(\?|\d+(\.[A-Za-z_$][\w$]*)*)$/;
 /** `despacho` de una invocación de un extractor: `undefined` si no vino, `false` si vino mal. */
 function despachoDe(v: unknown, hacia: string): Despacho | undefined | false {
@@ -381,7 +482,11 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
         salida = JSON.parse(await correr(join(dir, nombre), repo, sandbox)) as Record<string, unknown>;
       } catch (e) {
         inf.ms = Date.now() - t0;
-        inf.error = (e as Error).message.split("\n").slice(0, 3).join(" ").slice(0, 300);
+        // Lo que dijo el programa (las últimas líneas: ahí está el error de una traza de Python o de Ruby); si no dijo
+        // nada, el mensaje del proceso sin el comando (que con sandbox lleva el perfil entero).
+        const err = ((e as { stderr?: string }).stderr ?? "").trim().split("\n").filter((l) => l.trim());
+        const msj = (e as Error).message.replace(/^Command failed: [^\n]*\n?/, "").split("\n").slice(0, 3).join(" ") || (e as Error).message;
+        inf.error = (err.length ? err.slice(-3).join(" ") : msj).slice(0, 300);
         continue;
       }
       if (salida && typeof salida === "object") {
@@ -423,6 +528,25 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
       if (t.includes(ruta) || segs.some((k) => nombra(t, k)) || extra.some((k) => nombra(t, k)) || palabras(t).includes(metodo.toLowerCase())) return null;
       return `en la línea ${linea} no aparece la ruta ${ruta} (${segs.length ? segs.map((k) => `«${k}»`).join(", ") + " o " : ""}el método ${metodo.toUpperCase()}): la cita no dice lo que afirma (¿líneas corridas?)`;
     };
+    /** Dónde termina el símbolo más chico que contiene la línea (si se conoce su rango): la cita no lo pasa. */
+    const finDe = (archivo: string, linea: number): number | undefined => {
+      const fines = (x.archivos.find((f) => f.ruta === archivo)?.simbolos ?? []).filter((s) => s.fin !== undefined && s.linea <= linea && linea <= s.fin).map((s) => s.fin!);
+      return fines.length ? Math.min(...fines) : undefined;
+    };
+    /**
+     * Una pantalla o una navegación: la ruta entera, su último segmento literal o, si se dan, otros nombres (el
+     * componente de la pantalla; el método de navegación cuando la ruta se arma con parámetros).
+     */
+    const diceDestino = (archivo: string, linea: number, ruta: string, nombres: string[], metodos: string[], que: string): string | null => {
+      const t = citado(archivo, linea, finDe(archivo, linea));
+      const segs = literalesDeRuta(ruta).slice(-1);
+      // Los métodos de navegación son palabras enteras (`go` no vale dentro de `category`); lo demás, como en el resto.
+      if (t.includes(ruta) || [...segs, ...nombres].some((k) => nombra(t, k)) || metodos.some((k) => palabras(t).includes(k))) return null;
+      const opciones = [...segs, ...nombres, ...(metodos.length ? ["a navigation method"] : [])].map((k) => `«${k}»`);
+      return `en la línea ${linea} no aparece ${que} ${ruta}${opciones.length ? ` (${opciones.join(" ni ")})` : ""}: la cita no dice lo que afirma (¿líneas corridas?)`;
+    };
+    /** Una línea de algún archivo del repo nombra a la vez la constante y el evento (la declaración de la constante). */
+    const constanteNombra = (constante: string, nombre: string) => [...enRepo].some((a) => textoDe(a).some((l) => l.includes(constante) && l.includes(nombre)));
     const archivoDe = (ruta: string) => {
       let a = x.archivos.find((f) => f.ruta === ruta);
       if (!a) {
@@ -581,7 +705,13 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
     }
     for (const d of lista(salida["pantallas"])) {
       const c = d["componente"] as Record<string, unknown> | null | undefined;
-      const m = cita(d["archivo"], d["linea"]) ?? (!esTexto(d["ruta"]) || !d["ruta"].startsWith("/") ? "falta `ruta` (que empiece con /)" : c && !simbolo(c["archivo"], c["simbolo"]) ? "no existe el símbolo del `componente` (declaralo en `simbolos`)" : null);
+      const m =
+        cita(d["archivo"], d["linea"]) ??
+        (!esTexto(d["ruta"]) || !d["ruta"].startsWith("/")
+          ? "falta `ruta` (que empiece con /)"
+          : c && !simbolo(c["archivo"], c["simbolo"])
+            ? "no existe el símbolo del `componente` (declaralo en `simbolos`)"
+            : diceDestino(d["archivo"] as string, d["linea"] as number, d["ruta"], c ? nombresCortos(c["simbolo"] as string) : [], [], "la pantalla"));
       if (m) {
         rechazar("pantallas", d, m);
         continue;
@@ -597,7 +727,9 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
     }
     for (const d of lista(salida["navegaciones"])) {
       const tipo = d["tipo"] === "enlace" || d["tipo"] === "redirige" ? d["tipo"] : "navega";
-      const m = cita(d["archivo"], d["linea"]) ?? (!esTexto(d["ruta"]) ? "falta `ruta`" : null);
+      const m =
+        cita(d["archivo"], d["linea"]) ??
+        (!esTexto(d["ruta"]) ? "falta `ruta`" : diceDestino(d["archivo"] as string, d["linea"] as number, d["ruta"], [], RUTA_ARMADA.test(d["ruta"]) || !literalesDeRuta(d["ruta"]).length ? METODOS_NAVEGACION : [], "la ruta"));
       if (m) {
         rechazar("navegaciones", d, m);
         continue;
@@ -644,7 +776,16 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
     }
     for (const d of lista(salida["eventos"])) {
       const dir = d["direccion"] === "publica" || d["direccion"] === "consume" ? (d["direccion"] as "publica" | "consume") : null;
-      const m = cita(d["archivo"], d["linea"]) ?? (!esTexto(d["nombre"]) ? "falta `nombre` (la clave del evento, el tópico o la cola)" : !dir ? "`direccion` tiene que ser `publica` o `consume`" : null);
+      const constante = esTexto(d["constante"]) ? d["constante"] : null;
+      const m =
+        cita(d["archivo"], d["linea"]) ??
+        (!esTexto(d["nombre"])
+          ? "falta `nombre` (la clave del evento, el tópico o la cola)"
+          : !dir
+            ? "`direccion` tiene que ser `publica` o `consume`"
+            : constante && !constanteNombra(constante, d["nombre"])
+              ? `ninguna línea del repo declara la constante «${constante}» con el evento «${d["nombre"]}»`
+              : dice(d["archivo"] as string, d["linea"] as number, [d["nombre"], ...(constante ? [constante] : [])], "el evento", finDe(d["archivo"] as string, d["linea"] as number)));
       if (m || !dir) {
         rechazar("eventos", d, m ?? "dirección inválida");
         continue;
@@ -699,7 +840,16 @@ export async function correrExtractores(raizBrain: string, repoId: string, repo:
     }
     for (const d of lista(salida["efectos"])) {
       const categoria = (CATEGORIAS_EFECTO as readonly string[]).includes(String(d["categoria"])) ? (d["categoria"] as CategoriaEfecto) : null;
-      const m = cita(d["archivo"], d["linea"]) ?? (!categoria ? `\`categoria\` tiene que ser ${CATEGORIAS_EFECTO.join(", ")}` : !esTexto(d["servicio"]) ? "falta `servicio` (el proveedor: SMTP, AWS S3, un host)" : null);
+      // Lo que se llama (`smtp.SendMail` o `SendMail`), la dependencia (`net/smtp` o `smtp`) o el host; sin ninguno, el servicio.
+      const llamadaE = esTexto(d["llamada"]) ? d["llamada"].replace(/\(.*$/s, "") : null, dep = esTexto(d["dependencia"]) ? d["dependencia"] : null;
+      const nombresE = [...(llamadaE ? [llamadaE, ...nombresCortos(llamadaE)] : []), ...(dep ? [dep, dep.split("/").pop()!] : []), ...(esTexto(d["host"]) ? [d["host"]] : [])];
+      const m =
+        cita(d["archivo"], d["linea"]) ??
+        (!categoria
+          ? `\`categoria\` tiene que ser ${CATEGORIAS_EFECTO.join(", ")}`
+          : !esTexto(d["servicio"])
+            ? "falta `servicio` (el proveedor: SMTP, AWS S3, un host)"
+            : dice(d["archivo"] as string, d["linea"] as number, nombresE.length ? nombresE : [d["servicio"]], "lo que se llama ni la dependencia", finDe(d["archivo"] as string, d["linea"] as number)));
       if (m || !categoria) {
         rechazar("efectos", d, m ?? "categoría inválida");
         continue;

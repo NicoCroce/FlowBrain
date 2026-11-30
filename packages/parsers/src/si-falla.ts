@@ -130,6 +130,7 @@ export function rangosDeError(src: string, lenguaje: LenguajeError): Array<[numb
   return out;
 }
 
+const BASE_CON_ARBOL = new Set(["python", "go", "java", "csharp", "ruby", "kotlin"]);
 const dentro = (rangos: Array<[number, number]>, l: number) => rangos.some(([a, b]) => l >= a && l <= b);
 
 /**
@@ -139,7 +140,10 @@ const dentro = (rangos: Array<[number, number]>, l: number) => rangos.some(([a, 
  */
 export function marcarSiFallaPorTexto(repo: RepoFuente, x: Extraccion): void {
   for (const a of x.archivos) {
-    const sinDecidir = (a.invoca ?? []).filter((i) => i.siFalla === undefined);
+    // La base sintáctica (dec. 284) ya decidió el camino de error de sus llamadas por el árbol: el texto solo mira lo
+    // que sumó un extractor.
+    const porArbol = BASE_CON_ARBOL.has(a.lenguaje);
+    const sinDecidir = (a.invoca ?? []).filter((i) => i.siFalla === undefined && (!porArbol || i.extractor));
     const lenguaje = sinDecidir.length ? lenguajeDeError(a.ruta) : null;
     if (lenguaje) {
       let src: string | null = null;

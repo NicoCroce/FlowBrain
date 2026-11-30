@@ -1,4 +1,5 @@
 import type { ALCANCES_ENVOLTURA, ROLES_ENVOLTURA } from "@flowbrain/core";
+import type { BaseArchivo } from "./base/tipos.js";
 /** Contratos entre parsers e indexador. Todo lo que sale de un parser es crudo: sin ids de nodos. */
 
 export interface RepoFuente {
@@ -67,6 +68,8 @@ export interface Invocacion {
   siFalla?: boolean;
   /** La declaró un extractor del proyecto (no la leyó un parser). */
   extractor?: true;
+  /** La unió una regla del perfil del proyecto (despacho, contenedor): el id de la regla. */
+  perfil?: string;
 }
 
 /** Ver `Invocacion.despacho`. */
@@ -193,7 +196,9 @@ export interface EndpointCrudo {
    * Quién lo leyó, si no es un parser de código: un evento http de serverless (`infra-parser`) o un extractor del
    * proyecto (`extractor`, que también lo marca en el contrato). Decide la `fuente` del contrato.
    */
-  origen?: "infra-parser" | "extractor";
+  origen?: "infra-parser" | "extractor" | "perfil";
+  /** `perfil`: el id de la regla que lo declaró. */
+  regla?: string;
   /** `CRON`: cuándo corre, como lo escribe el código (`0 3 * * *`, `cada 60000 ms`, `daily`). */
   horario?: string;
   /** `GRPC`: el rpc en el `.proto` que este método implementa. */
@@ -221,6 +226,8 @@ export interface Envoltura {
   linea: number;
   /** Símbolo del repo con su código (`archivo#Símbolo`), si se encontró. */
   simbolo?: string;
+  /** La declaró una regla del perfil del proyecto. */
+  origen?: "perfil";
 }
 
 /** URL analizada estáticamente. `ruta` usa `{param}` para segmentos dinámicos. */
@@ -274,6 +281,8 @@ export interface AccesoTabla {
   columnas?: string[];
   /** Lo declaró un extractor del proyecto: sus aristas salen con `origen: extractor`. */
   extractor?: true;
+  /** Lo declaró una regla del perfil del proyecto (el id de la regla): sus aristas salen con `origen: perfil`. */
+  perfil?: string;
 }
 
 export interface ModeloCrudo {
@@ -433,6 +442,11 @@ export interface Extraccion {
     agregar: Array<Omit<Envoltura, "rol" | "alcance"> & { rol?: RolEnvoltura; alcance?: AlcanceEnvoltura; metodo?: string; ruta?: string }>;
     quitar: Array<{ nombre: string; metodo?: string; ruta?: string }>;
   };
+  /**
+   * La base sintáctica de los archivos con gramática (dec. 284): símbolos, llamadas con receptor y argumentos,
+   * anotaciones, imports. Sobre ella se aplican las reglas de los frameworks y el perfil del proyecto. Solo mientras se indexa.
+   */
+  base?: BaseArchivo[];
   /** Accesos a tablas que un extractor quitó (`quitar`): los accesos aprendidos no los vuelven a sumar. */
   accesosQuitados?: Array<{ archivo: string; linea: number }>;
 }

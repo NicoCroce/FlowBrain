@@ -36,13 +36,15 @@ export const ESTADOS = ["vigente", "dudoso", "deprecado"] as const;
 /**
  * De dónde sale un dato: `curado` (una página escrita o revisada), `parser` (un parser de FlowBrain leyó el código),
  * `extractor` (lo declaró un extractor del proyecto, un programa que escribió un modelo o una persona: FlowBrain
- * comprueba que la línea citada lo diga, pero no lo leyó él) o `inferido` (unido por nombre o por ruta, sin lectura).
+ * comprueba que la línea citada lo diga, pero no lo leyó él), `perfil` (una regla declarativa del perfil del proyecto
+ * aplicada por FlowBrain sobre la base sintáctica: la escribió un modelo o una persona, pero no se ejecuta y cada
+ * coincidencia se verifica contra el código, dec. 285) o `inferido` (unido por nombre o por ruta, sin lectura).
  */
-export const ORIGENES = ["curado", "parser", "extractor", "inferido"] as const;
+export const ORIGENES = ["curado", "parser", "perfil", "extractor", "inferido"] as const;
 export type Estado = (typeof ESTADOS)[number];
 export type Origen = (typeof ORIGENES)[number];
 
-export const CONFIANZA: Record<Origen, number> = { curado: 1, parser: 0.9, extractor: 0.7, inferido: 0.5 };
+export const CONFIANZA: Record<Origen, number> = { curado: 1, parser: 0.9, perfil: 0.8, extractor: 0.7, inferido: 0.5 };
 
 export const VERBOS = [
   "llama_a",
@@ -304,6 +306,8 @@ export interface EnvolturaEndpoint {
   alcance: (typeof ALCANCES_ENVOLTURA)[number];
   evidencia: string;
   simbolo?: string | undefined;
+  /** La declaró una regla del perfil del proyecto. */
+  origen?: "perfil" | undefined;
 }
 
 export const ContratoSchema = z
@@ -324,8 +328,8 @@ export const ContratoSchema = z
           /** GRPC: dónde se declara el rpc en el `.proto` (`repo:ruta#Ln`). */
           proto: z.string().optional(),
           evidencia: z.string(),
-          /** `extractor`: el endpoint lo declaró un extractor del proyecto, no un parser. Ausente: lo leyó el parser. */
-          origen: z.literal("extractor").optional(),
+          /** `extractor`: lo declaró un extractor del proyecto; `perfil`: una regla del perfil del proyecto. Ausente: lo leyó el parser. */
+          origen: z.enum(["extractor", "perfil"]).optional(),
           /**
            * Envoltura: lo que corre antes o alrededor del handler (middleware, guardas, validación…), en orden.
            * `evidencia` es dónde se registra; `simbolo`, el código (`repo:archivo#Símbolo`) si es del repo.
@@ -339,6 +343,8 @@ export const ContratoSchema = z
                   alcance: z.enum(ALCANCES_ENVOLTURA),
                   evidencia: z.string(),
                   simbolo: z.string().optional(),
+                  /** La declaró una regla del perfil del proyecto (no la leyó el parser). */
+                  origen: z.literal("perfil").optional(),
                 })
                 .strict(),
             )
@@ -396,6 +402,8 @@ export const ArchivosSchema = z
                   siFalla: z.literal(true).optional(),
                   /** La declaró un extractor del proyecto (no la leyó un parser). */
                   extractor: z.literal(true).optional(),
+                  /** La unió una regla del perfil del proyecto (un despacho, un contenedor): `perfil` es el id de la regla. */
+                  perfil: z.string().min(1).optional(),
                 })
                 .strict(),
             )
@@ -475,6 +483,17 @@ export const ArchivosSchema = z
           })
           .strict(),
       )
+      .optional(),
+    /**
+     * Lo que el perfil del proyecto declara de este repo (dec. 285): la capa de archivos y símbolos (`archivo#Símbolo`)
+     * según sus reglas. La lee `capaDe` antes que la convención de nombres.
+     */
+    capas: z
+      .object({
+        archivos: z.record(z.string(), z.enum(["entrada", "logica", "dominio", "datos", "interfaz", "sin_capa"])),
+        simbolos: z.record(z.string(), z.enum(["entrada", "logica", "dominio", "datos", "interfaz", "sin_capa"])),
+      })
+      .strict()
       .optional(),
     /** Esquema de las tablas con página: columnas y claves foráneas. */
     esquema: z

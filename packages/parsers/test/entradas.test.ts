@@ -82,15 +82,21 @@ describe("tareas programadas en PHP (fixtures/entradas/cron-php)", () => {
   it("Laravel ($schedule en Kernel.php y Schedule:: en routes/console.php), Symfony Scheduler y el crontab del Dockerfile, por el comando", () => {
     expect(entradas(r, "svc-app")).toEqual([
       "CRON /EnviarRecordatorios app/Console/Commands/EnviarRecordatorios.php#L12 [0 */6 * * *]",
+      // El mensaje del Scheduler de Symfony también lo atiende un handler de Messenger (dec. 290).
+      "COLA /GenerarReporte src/Scheduler/Tareas.php#L35",
       "CRON /GenerarReporte src/Scheduler/Tareas.php#L35 [0 7 * * 1]",
       "CRON /Latido app/Jobs/Latido.php#L9 [everyFiveMinutes]",
       "CRON /PurgarSesiones src/Scheduler/Tareas.php#L14 [15 2 * * *]",
       "CRON /RefrescarCache src/Scheduler/Tareas.php#L23 [cada 1 hour]",
       // Comandos de Symfony corridos por el crontab del Dockerfile; el comentado y `cache:clear` (no es del repo) no.
+      // Cada comando de consola es también una entrada propia (`COMANDO`), además de la tarea que lo agenda.
+      "COMANDO /app-sincronizar-categorias src/Command/SincronizarCategorias.php#L12",
       "CRON /app-sincronizar-categorias src/Command/SincronizarCategorias.php#L12 [5 0 * * *]",
+      "COMANDO /app-vencer-tokens src/Command/VencerTokens.php#L11",
       "CRON /app-vencer-tokens src/Command/VencerTokens.php#L11 [0 2 * * *]",
       // Una función en línea: queda en el método que la agenda.
       "CRON /call app/Console/Kernel.php#L17 [hourly]",
+      "COMANDO /recordatorios-enviar app/Console/Commands/EnviarRecordatorios.php#L12",
       "CRON /recordatorios-enviar app/Console/Commands/EnviarRecordatorios.php#L12 [dailyAt(09:00)]",
       "CRON /recordatorios-enviar-2 app/Console/Commands/EnviarRecordatorios.php#L12 [weeklyOn(1, 8:00)]",
     ]);

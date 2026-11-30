@@ -102,7 +102,7 @@ interface RelacionBorrador {
   endpoint?: string;
   dato?: string;
   evidencia: string;
-  origen: "parser" | "extractor" | "inferido";
+  origen: "parser" | "perfil" | "extractor" | "inferido";
 }
 
 interface PaginaExistente {

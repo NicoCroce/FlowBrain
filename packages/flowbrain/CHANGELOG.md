@@ -1,5 +1,19 @@
 # Cambios
 
+## 0.11.0 · 2026-11-30
+
+- **Incompatible con los índices de la 0.10.** Los proyectos ya indexados se reindexan solos (`flowbrain status` los marca y `sync` los reindexa).
+- **Python, Go, Java, Kotlin, C# y Ruby se leen sin extractor.** Una base sintáctica (gramáticas tree-sitter en WASM, cada una cargada solo si el repo tiene ese lenguaje) da clases, métodos y funciones, y las llamadas entre ellos resueltas por imports y tipos declarados; lo que no se puede resolver queda avisado como hueco, nunca como una relación inventada. El camino de error (`except`, `catch`, `rescue`, `if err != nil`) se lee del árbol.
+- **Frameworks reconocidos solos:** endpoints de FastAPI, Flask, Spring, ASP.NET (atributos y minimal APIs), chi, gin, echo, fiber y Rails (`routes.rb` con `resources`); entradas de Celery, `@RabbitListener`, `@KafkaListener` y `@Scheduled` de Spring y jobs de Rails.
+- **El perfil del proyecto.** Lo que es propio de cada repo (qué llamada lee o escribe una tabla, cómo llega un mensaje a su handler, qué registra un contenedor, qué es un punto de entrada, en qué capa está cada carpeta) se declara en `.flowbrain/<cerebro>/profiles/<repo>.yaml` como reglas, no como programas, en cualquier lenguaje. Lo que suma sale con origen `perfil` y el nombre de la regla, en el recorrido, la fidelidad y el MCP; las capas declaradas reemplazan a las deducidas por nombre.
+- **Cada regla se comprueba en cada indexado.** `flowbrain profile` dice qué encontró cada regla, con evidencia, y cuáles no coinciden con nada o contradicen al código. `status`, `coverage` y el MCP avisan cuando el perfil quedó viejo (reglas que dejaron de coincidir, dependencias nuevas, código que nada cubre, cobertura que cae) y qué hay que volver a estudiar; nunca se reescribe solo. `flowbrain profile check <archivo>` valida el formato.
+- **`/flowbrain-study` escribe un perfil.** Los extractores siguen funcionando para lo que una regla no puede decir, y la guía explica cómo pasar uno existente a reglas.
+- **`flowbrain check --routes <archivo>`** compara el grafo con la lista de rutas del propio framework (`debug:router`, `route:list`, `rails routes`, el log de arranque de Nest o un `MÉTODO /ruta` por línea): qué rutas faltan, cuáles sobran y cuáles coinciden si se ignora un prefijo.
+- **Guardas que se perdían:** middleware de un grupo de Go escrito con closure (chi, gin, echo), middleware declarado en el constructor de un controlador de Laravel y permisos por defecto de Django REST Framework.
+- **PHP:** comandos de consola, handlers de Messenger, jobs en cola y listeners de eventos son puntos de entrada con recorrido.
+- **Extractores más seguros en macOS:** sin red, sin leer el home, credenciales ni `.env`, escribiendo solo en un temporal propio. Lo que declaran sobre pantallas, navegaciones, eventos y efectos se valida contra la línea citada.
+- **El paquete pesa más:** las seis gramáticas suman 13,9 MB sin comprimir (1 MB comprimidas); un proyecto solo carga las de sus lenguajes.
+
 ## 0.10.0 · 2026-11-30
 
 - **Incompatible con los índices y algunas respuestas de la 0.9.** Los proyectos ya indexados se reindexan solos (`flowbrain status` los marca y `sync` los reindexa). En las respuestas del MCP, `nivel` deja de existir en `recorrido`, `trazabilidad`, `quien_llama`, `impacto`, `trazar` y `recorrer_grafo`: en su lugar van `capa` y `profundidad` (abajo). En `trazabilidad`, lo que antes era `capa` (qué es la pieza: funcionalidad, endpoint, tabla…) ahora es `pieza`. `riesgo.nivel` (bajo, medio, alto) no cambia.

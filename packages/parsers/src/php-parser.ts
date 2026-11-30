@@ -14,7 +14,9 @@ import { extraccionVacia, paqueteDe, type Extraccion, type Forma, type Liga, typ
  *   y de Symfony (atributos `#[Route]` y anotaciones `@Route` en docblocks, con prefijo de clase);
  * - tipos de request (FormRequest → forma desde `rules()`) y de response (tipo de retorno; JsonResource → claves de `toArray()`);
  * - llamadas HTTP: facade `Http::`, clientes tipo Guzzle con URL absoluta, `->request('POST', url)` y `curl_init(url)`;
- * - modelos Eloquent (`$table` o nombre por convención) y entidades Doctrine (`Entity`/`Table`), con sus accesos.
+ * - modelos Eloquent (`$table` o nombre por convención) y entidades Doctrine (`Entity`/`Table`), con sus accesos;
+ * - entradas que no son HTTP: `CRON` (schedule de Laravel, Symfony Scheduler, crontab), `COMANDO` (consola de Symfony y
+ *   Laravel), `COLA` (Symfony Messenger, jobs `ShouldQueue`) y `EVENTO` (listeners de Laravel, `#[AsEventListener]`).
  */
 
 const METODOS = ["get", "post", "put", "patch", "delete", "options"];
@@ -38,7 +40,7 @@ function enCaminoDeError(n: Node, tope: Node): boolean {
 
 let parserListo: Promise<TSParser> | null = null;
 /** Inicializa tree-sitter WASM una sola vez por proceso. */
-function obtenerParser(): Promise<TSParser> {
+export function obtenerParser(): Promise<TSParser> {
   parserListo ??= (async () => {
     const req = createRequire(import.meta.url);
     await TSParser.init();
@@ -680,15 +682,21 @@ function extraer(repo: RepoFuente, parser: TSParser, avance?: (fraccion: number)
     if (nombre) comandos.set(nombre, { clase: c, m });
   }
   const usadas = new Set<string>();
-  const entrada = (nombre: string, horario: string, destino: { clase: Clase; m: Metodo } | null, archivo: string, lin: number) => {
+  /**
+   * Una entrada que no es HTTP (`CRON`, `COMANDO`, `COLA`, `EVENTO`) en el método que la atiende, o en la línea que la
+   * declara si ese método no está en el repo. `partes` son los segmentos de la ruta (`COLA /cola/Trabajo`). Dos entradas
+   * del mismo tipo con la misma ruta en un paquete se numeran (`-2`), como las tareas programadas.
+   */
+  const agregarEntrada = (metodo: "CRON" | "COMANDO" | "COLA" | "EVENTO", partes: string[], destino: { clase: Clase; m: Metodo } | null, archivo: string, lin: number, horario?: string) => {
     const donde = destino ? { archivo: destino.clase.archivo, linea: destino.m.linea } : { archivo, linea: lin };
     const paquete = paqueteDe(repo, donde.archivo);
-    const base = rutaCron(nombre);
+    const base = partes.map(rutaCron).filter((p) => p !== "/").join("");
     let ruta = base;
-    for (let i = 2; usadas.has(`${paquete}\u0000${ruta}`); i++) ruta = `${base}-${i}`;
-    usadas.add(`${paquete}\u0000${ruta}`);
-    out.endpoints.push({ paquete, metodo: "CRON", ruta, request: null, response: null, ...donde, horario });
+    for (let i = 2; usadas.has(`${paquete}\u0000${metodo}\u0000${ruta}`); i++) ruta = `${base}-${i}`;
+    usadas.add(`${paquete}\u0000${metodo}\u0000${ruta}`);
+    out.endpoints.push({ paquete, metodo, ruta, request: null, response: null, ...donde, ...(horario !== undefined ? { horario } : {}) });
   };
+  const entrada = (nombre: string, horario: string, destino: { clase: Clase; m: Metodo } | null, archivo: string, lin: number) => agregarEntrada("CRON", [nombre], destino, archivo, lin, horario);
   const claseDe = (n: Node | undefined): Clase | null => {
     if (!n || (n.type !== "class_constant_access_expression" && n.type !== "object_creation_expression")) return null;
     return clases.get(ultimo(hijos(n)[0]?.text ?? "")) ?? null;
@@ -753,6 +761,164 @@ function extraer(repo: RepoFuente, parser: TSParser, avance?: (fraccion: number)
   for (const l of leerCrontabs(repo)) {
     const d = comandos.get(l.comando);
     if (d) entrada(l.comando, l.horario, d, l.archivo, l.linea);
+  }
+
+  // ---------- 7. Comandos de consola, handlers de mensajes y listeners de eventos (dec. 277) ----------
+  // `COMANDO /nombre`: Symfony (`#[AsCommand]`, `$defaultName`, `setName` en `configure`) y Laravel (`$signature`,
+  // `$name`) en una clase que extiende `Command`, atendido por `execute`/`__invoke` o `handle`. `COLA /Mensaje`: Symfony
+  // Messenger (`#[AsMessageHandler]` en la clase o en un método, `MessageHandlerInterface`), por la clase del mensaje.
+  // `COLA [/cola]/Trabajo`: un job de Laravel (`implements ShouldQueue` con `handle`), con la cola que declara.
+  // `EVENTO /Evento`: listeners de Laravel (`app/Listeners`, o el `$listen` de un provider) y `#[AsEventListener]` de
+  // Symfony. Solo lo que el código declara: una clase que se llama `XCommand` y no extiende `Command` no es un comando.
+  const propDe = (c: Clase, nombre: string): string | null =>
+    textoString(
+      hijos(campo(c.nodo, "body"))
+        .filter((x) => x.type === "property_declaration")
+        .find((p) => p.descendantsOfType("variable_name").some((v) => v?.text === `$${nombre}`))
+        ?.descendantsOfType("string")[0],
+    );
+  const interfacesDe = (c: Clase): string[] => hijos(hijos(c.nodo).find((x) => x.type === "class_interface_clause")).map((i) => ultimo(i.text));
+  /** La clase (o alguna de las que extiende dentro del repo) implementa una interfaz que cumple `es`. */
+  const implementa = (c: Clase, es: (i: string) => boolean): boolean => {
+    const vistas = new Set<string>();
+    for (let x: Clase | undefined = c; x && !vistas.has(x.nombre); x = x.extiende ? clases.get(x.extiende) : undefined) {
+      vistas.add(x.nombre);
+      if (interfacesDe(x).some(es)) return true;
+    }
+    return false;
+  };
+  /** Clase nombrada por `X::class` o por un string `'App\\X'`. */
+  const nombreClase = (n: Node | null | undefined): string | null => {
+    if (!n) return null;
+    if (n.type === "class_constant_access_expression" && hijos(n)[1]?.text === "class") return ultimo(hijos(n)[0]?.text ?? "") || null;
+    const s = textoString(n);
+    return s ? ultimo(s.replace(/\\\\/g, "\\")) || null : null;
+  };
+  /** Clases del primer parámetro de un método (`A|B` son dos); los tipos del lenguaje no cuentan. */
+  const tiposPrimerParam = (m: Metodo): string[] => {
+    const t = campo(hijos(campo(m.nodo, "parameters"))[0], "type")?.text ?? "";
+    return t
+      .replace(/^\?/, "")
+      .split("|")
+      .map((x) => ultimo(x.trim()))
+      .filter((x) => /^[A-Z]/.test(x) && !SIN_TIPO.has(x));
+  };
+  /** El primero de esos métodos que tiene la clase, propio o heredado de otra clase del repo. */
+  const propio = (c: Clase, ...nombres: string[]): { clase: Clase; m: Metodo } | null => {
+    for (const n of nombres) {
+      const r = metodoDe(c.nombre, n);
+      if (r) return r;
+    }
+    return null;
+  };
+
+  // Comandos de consola.
+  for (const c of clases.values()) {
+    if (esAbstracta(c.nombre)) continue;
+    const a = atributo(c.nodo, "AsCommand");
+    const deConsola = hereda(c.extiende, new Set(["Command"]));
+    if (!a && !deConsola) continue;
+    const setName = c.metodos.get("configure")?.nodo.descendantsOfType("member_call_expression").find((x) => campo(x, "name")?.text === "setName");
+    const symfony = (a && (textoString(argNombrado(a, "name")) ?? textoString(args(a)[0]))) ?? (deConsola ? (propDe(c, "defaultName") ?? (setName ? textoString(args(setName)[0]) : null)) : null);
+    const laravel = deConsola && !symfony ? (propDe(c, "signature")?.trim().split(/\s/)[0] ?? propDe(c, "name")) : null;
+    const nombre = symfony ?? laravel;
+    if (!nombre) continue;
+    const destino = symfony ? propio(c, "execute", "__invoke") : propio(c, "handle", "__invoke");
+    agregarEntrada("COMANDO", [nombre], destino, c.archivo, c.linea);
+  }
+
+  // Symfony Messenger.
+  for (const c of clases.values()) {
+    if (esAbstracta(c.nombre)) continue;
+    const hechos = new Set<string>();
+    const handler = (m: Metodo | undefined, attr: Node | null) => {
+      if (!m || hechos.has(m.nombre)) return;
+      const handles = attr ? nombreClase(argNombrado(attr, "handles")) : null;
+      const mensajes = handles ? [handles] : tiposPrimerParam(m);
+      if (!mensajes.length) return;
+      hechos.add(m.nombre);
+      for (const msg of mensajes) agregarEntrada("COLA", [msg], { clase: c, m }, c.archivo, m.linea);
+    };
+    for (const m of c.metodos.values()) {
+      const am = atributo(m.nodo, "AsMessageHandler");
+      if (am) handler(m, am);
+    }
+    const a = atributo(c.nodo, "AsMessageHandler");
+    if (a) handler(c.metodos.get(textoString(argNombrado(a, "method")) ?? "__invoke"), a);
+    else if (implementa(c, (i) => i === "MessageHandlerInterface")) handler(c.metodos.get("__invoke"), null);
+  }
+
+  // Listeners de eventos: Symfony `#[AsEventListener]` y Laravel.
+  const escuchan = new Map<string, Array<{ evento: string; metodo: string | null; archivo: string; linea: number }>>();
+  for (const c of clases.values()) {
+    for (const p of hijos(campo(c.nodo, "body"))) {
+      if (p.type !== "property_declaration" || !p.descendantsOfType("variable_name").some((v) => v?.text === "$listen")) continue;
+      const mapa = p.descendantsOfType("array_creation_expression")[0];
+      for (const el of hijos(mapa)) {
+        const [k, v] = hijos(el);
+        const evento = nombreClase(k);
+        if (!evento || v?.type !== "array_creation_expression") continue;
+        for (const l of hijos(v).map((e) => hijos(e)[0])) {
+          // `L::class`, `'App\\L@metodo'` o `[L::class, 'metodo']`.
+          let cls: string | null = null, metodo: string | null = null;
+          if (l?.type === "array_creation_expression") [cls, metodo] = [nombreClase(hijos(hijos(l)[0])[0]), textoString(hijos(hijos(l)[1])[0])];
+          else {
+            const s = textoString(l);
+            if (s?.includes("@")) [cls, metodo] = [ultimo(s.split("@")[0]!.replace(/\\\\/g, "\\")), s.split("@")[1]!];
+            else cls = nombreClase(l);
+          }
+          if (cls) escuchan.set(cls, [...(escuchan.get(cls) ?? []), { evento, metodo, archivo: c.archivo, linea: linea(l!) }]);
+        }
+      }
+    }
+  }
+  const listeners = new Set<string>();
+  for (const c of clases.values()) {
+    if (esAbstracta(c.nombre)) continue;
+    // Symfony: en la clase (repetible) o en un método.
+    for (const a of atributos(c.nodo).filter((x) => ultimo(hijos(x)[0]?.text ?? "") === "AsEventListener")) {
+      const m = c.metodos.get(textoString(argNombrado(a, "method")) ?? "__invoke");
+      const ev = nombreClase(argNombrado(a, "event")) ?? textoString(args(a)[0]) ?? (m ? tiposPrimerParam(m)[0] : null);
+      if (ev) agregarEntrada("EVENTO", [ev], m ? { clase: c, m } : null, c.archivo, c.linea);
+    }
+    for (const m of c.metodos.values()) {
+      const a = atributo(m.nodo, "AsEventListener");
+      const ev = a ? (nombreClase(argNombrado(a, "event")) ?? textoString(args(a)[0]) ?? tiposPrimerParam(m)[0]) : null;
+      if (ev) agregarEntrada("EVENTO", [ev], { clase: c, m }, c.archivo, m.linea);
+    }
+    // Laravel: registrado en un `$listen`, o en `Listeners/` con `handle(Evento $e)` (el descubrimiento de eventos).
+    const hechos = new Set<string>();
+    for (const r of escuchan.get(c.nombre) ?? []) {
+      const destino = r.metodo ? propio(c, r.metodo) : propio(c, "handle", "__invoke");
+      if (hechos.has(`${r.evento}\u0000${destino?.m.nombre ?? ""}`)) continue;
+      hechos.add(`${r.evento}\u0000${destino?.m.nombre ?? ""}`);
+      agregarEntrada("EVENTO", [r.evento], destino, r.archivo, r.linea);
+      listeners.add(c.nombre);
+    }
+    if (/(^|\/)Listeners\//.test(c.archivo)) {
+      const destino = propio(c, "handle", "__invoke");
+      for (const ev of destino ? tiposPrimerParam(destino.m) : []) {
+        if (hechos.has(`${ev}\u0000${destino!.m.nombre}`)) continue;
+        hechos.add(`${ev}\u0000${destino!.m.nombre}`);
+        agregarEntrada("EVENTO", [ev], destino, c.archivo, c.linea);
+        listeners.add(c.nombre);
+      }
+    }
+  }
+
+  // Jobs de Laravel: `implements ShouldQueue` con `handle`; un listener encolado sigue siendo un listener.
+  for (const c of clases.values()) {
+    if (esAbstracta(c.nombre) || listeners.has(c.nombre) || !implementa(c, (i) => /^ShouldQueue/.test(i))) continue;
+    const destino = propio(c, "handle");
+    if (!destino) continue;
+    // La cola: `public $queue = 'x'`, o `$this->onQueue('x')` / `$this->queue = 'x'` en el constructor.
+    let cola = propDe(c, "queue");
+    const ctor = c.metodos.get("__construct")?.nodo;
+    for (const n of ctor ? (ctor.descendantsOfType(["member_call_expression", "assignment_expression"]).filter(Boolean) as Node[]) : []) {
+      if (n.type === "member_call_expression" && campo(n, "object")?.text === "$this" && campo(n, "name")?.text === "onQueue") cola = textoString(args(n)[0]) ?? cola;
+      if (n.type === "assignment_expression" && campo(n, "left")?.text.replace(/\s+/g, "") === "$this->queue") cola = textoString(campo(n, "right")) ?? cola;
+    }
+    agregarEntrada("COLA", cola ? [cola, c.nombre] : [c.nombre], destino, c.archivo, c.linea);
   }
   return out;
 }

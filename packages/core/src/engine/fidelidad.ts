@@ -1,3 +1,4 @@
+import { avisosDelPerfil } from "./perfil.js";
 import { cmp } from "../canonical.js";
 import { capaDe, SIN_CAPA } from "../capas.js";
 import { despachosSinResolver, ES_TEST, LEE_CAMINO_DE_ERROR, LEE_ENVOLTURA, METODOS_CON_ENVOLTURA, type DespachoSinResolver, type Ficha } from "../funcionalidades.js";
@@ -623,6 +624,13 @@ function agrupar(xs: FidelidadArchivo[], claves: (x: FidelidadArchivo) => string
  * por funcionalidad, capa y lenguaje, y los archivos de menor puntaje con lo que les falta. Los filtros recortan la
  * lista de archivos; el resumen de arriba es siempre el del brain entero.
  */
+/** Cuántas llamadas entre métodos del índice salen de cada origen (`parser`, `perfil`, `extractor`). */
+function origenDeLlamadas(ctx: Contexto): Record<string, number> {
+  const out: Record<string, number> = { parser: 0, perfil: 0, extractor: 0 };
+  for (const e of ctx.codigo?.estructura.values() ?? []) for (const i of e.invoca) out[i.perfil ? "perfil" : i.extractor ? "extractor" : "parser"]!++;
+  return out;
+}
+
 export function fidelidad(ctx: Contexto, p: FidelidadParams = {}) {
   const { archivos, inciertos, sinAsociar: sueltos } = fidelidadDeArchivos(ctx, p.cruzadas ? { cruzadas: p.cruzadas } : {});
 
@@ -709,7 +717,10 @@ export function fidelidad(ctx: Contexto, p: FidelidadParams = {}) {
       ...(sinCapa ? [`${sinCapa} files have no architecture layer (\`sin_capa\` in \`porCapa\`): neither the project nor the naming convention says whether they are a controller, a service, a repository…; they are shown as they are, not forced into one`] : []),
       ...(sueltos.length ? [`${sueltos.length} files belong to no feature or library. They do not lower the score: \`sin_asociar\` lists them by folder with the recommended feature`] : []),
       "an HTTP call with a path not linked to an endpoint of this brain counts as understood: it may go to another brain (see `conexiones`)",
+      ...avisosDelPerfil(ctx.perfiles ?? []),
     ],
+    // De dónde salen las llamadas entre métodos: lo leyó un parser, lo unió una regla del perfil o lo declaró un extractor.
+    origenDeLlamadas: origenDeLlamadas(ctx),
   };
   return ajustarLista(r, ["lista", "porFuncionalidad", "porLenguaje"], p.budget_tokens);
 }

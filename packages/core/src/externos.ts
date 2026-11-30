@@ -64,7 +64,12 @@ export function externosDeExtracciones(contenidos: string[]): ExternoExtraido[] 
  * - 7: fase 2 (dec. 280-283): cada paso de un recorrido lleva su `profundidad` (distancia mínima desde el inicio, que
  *   no depende del orden de las llamadas) y su `capa` sale del punto de entrada único (`sin_capa` en vez de `otros`);
  *   una función suelta en el camino a algo que se tocó se ve aunque ese algo se haya recorrido antes.
+ * - 8: fase 3 (dec. 284-290): base sintáctica de Python, Go, Java, Kotlin, C# y Ruby (símbolos y llamadas resueltas
+ *   por imports y tipos; lo no resuelto es un hueco), frameworks reconocidos solos, el perfil del proyecto
+ *   (`profiles/<repo>.yaml`, origen `perfil`, capas en `capas`, informe en `_build/profile/<repo>.json`), guardas de
+ *   Go por closure, middleware de controlador de Laravel, permisos por defecto de DRF y entradas de consola y
+ *   mensajería de PHP.
  */
-export const VERSION_INDICE = 7;
+export const VERSION_INDICE = 8;
 /** La versión de un `_build/files/<repo>.json` ya leído. */
 export const versionDeIndice = (j: { version?: unknown } | null | undefined) => (typeof j?.version === "number" ? j.version : 1);

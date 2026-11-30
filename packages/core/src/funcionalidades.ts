@@ -129,6 +129,10 @@ export interface InvocacionEstructura {
   liga?: Array<{ por: string; a?: string[][] | undefined; de?: string | undefined }> | undefined;
   /** La llamada solo ocurre en el camino de error (`si_falla`): no es un paso, es lo que hace el que llama si falla. */
   siFalla?: true | undefined;
+  /** La unió una regla del perfil del proyecto (dec. 285): el id de la regla. */
+  perfil?: string | undefined;
+  /** La declaró un extractor del proyecto. */
+  extractor?: true | undefined;
 }
 
 /**
@@ -283,6 +287,8 @@ export interface Paso {
    * igual, y lo que toca cuenta (un «buscar o crear» que inserta en el catch escribe de verdad), pero marcado (dec. 265).
    */
   soloSiFalla?: true;
+  /** Se llega por una llamada que unió una regla del perfil del proyecto (origen `perfil`, dec. 285): el id de la regla. */
+  perfil?: string;
 }
 
 /** Ver `Paso.siFalla`. */
@@ -562,6 +568,8 @@ export function despachosSinResolver(estructura: Map<string, EstructuraArchivo>)
   }
   for (const [k, e] of estructura) {
     const repo = k.slice(0, k.indexOf(":"));
+    // Un test no define flujos: lo que llama a un ejecutor (o lee su mock) no deja un despacho por resolver.
+    if (ES_TEST.test(k.slice(repo.length + 1))) continue;
     for (const i of e.invoca) {
       const destino = ejecutores.get(`${repo}:${i.archivo}#${i.simbolo}`);
       if (!destino || i.despacho) continue;
@@ -636,7 +644,7 @@ export function crearRecorredor(
     // Lo que tocó cada método visitado, sumando lo que llama; `null` mientras se está recorriendo (recursión).
     const resumen = new Map<string, Toque[] | null>();
     let visibles = 0;
-    const visitar = (archivo: string, simbolo: string, nivel: number, desde: string | null, via?: string, ligas?: Ligas, enFalla = false) => {
+    const visitar = (archivo: string, simbolo: string, nivel: number, desde: string | null, via?: string, ligas?: Ligas, enFalla = false, porPerfil?: string) => {
       // Un ejecutor genérico es otro según lo que le pasan: su resumen va por ligadura.
       const k = `${archivo}#${simbolo}${ligas?.size ? `|${firmaLigas(ligas)}` : ""}`;
       // Solo cuentan los pasos que se ven; las funciones sueltas que no tocan nada se podan después.
@@ -647,7 +655,7 @@ export function crearRecorredor(
       const est = estructura.get(archivo);
       const s = est?.simbolos.find((x) => x.nombre === simbolo);
       const desdeL = s?.linea ?? 1, hastaL = s?.fin ?? desdeL;
-      const base = { simbolo, evidencia: `${archivo}#L${desdeL}`, capa: capaDe(archivo, simbolo), nivel, desde, ...(via ? { via } : {}), ...(roles.has(`${archivo}#${simbolo}`) ? { rol: ROL_MANEJO_ERRORES } : {}), ...(enFalla ? { soloSiFalla: true as const } : {}) };
+      const base = { simbolo, evidencia: `${archivo}#L${desdeL}`, capa: capaDe(archivo, simbolo), nivel, desde, ...(via ? { via } : {}), ...(roles.has(`${archivo}#${simbolo}`) ? { rol: ROL_MANEJO_ERRORES } : {}), ...(enFalla ? { soloSiFalla: true as const } : {}), ...(porPerfil ? { perfil: porPerfil } : {}) };
       if (resumen.has(k)) {
         const r = resumen.get(k);
         pasos.push({ ...base, toca: r ? [...r] : [], repite: r ? "antes" : "ciclo" });
@@ -705,7 +713,7 @@ export function crearRecorredor(
         const h = `${i.archivo}#${i.simbolo}\u0000${i.via ?? ""}\u0000${hl ? firmaLigas(hl) : ""}`;
         if (hijos.has(h)) continue;
         hijos.add(h);
-        visitar(`${repo}:${i.archivo}`, i.simbolo, nivel + 1, simbolo, i.via, hl, enFalla);
+        visitar(`${repo}:${i.archivo}`, i.simbolo, nivel + 1, simbolo, i.via, hl, enFalla, i.perfil);
       }
       // Lo que también se llama en el flujo ya es un paso: no se repite como camino de error.
       const soloSiFalla = [...fallos].filter(([k]) => !delFlujo.has(k)).map(([, f]) => f);
@@ -718,7 +726,7 @@ export function crearRecorredor(
         const h = `${i.archivo}#${i.simbolo}\u0000${i.via ?? ""}\u0000${hl ? firmaLigas(hl) : ""}`;
         if (hijos.has(h)) continue;
         hijos.add(h);
-        visitar(`${repo}:${i.archivo}`, i.simbolo, nivel + 1, simbolo, i.via, hl, true);
+        visitar(`${repo}:${i.archivo}`, i.simbolo, nivel + 1, simbolo, i.via, hl, true, i.perfil);
       }
       if (soloSiFalla.length) pasos[desdeI]!.siFalla = soloSiFalla.sort((a, b) => cmp(a.evidencia, b.evidencia) || cmp(a.simbolo, b.simbolo));
       for (const grupo of sinLigar.values()) {

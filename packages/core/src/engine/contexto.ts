@@ -7,6 +7,7 @@ import type { Ficha } from "../funcionalidades.js";
 import { cargarNoProducto, type MarcaNoProducto } from "../no-producto.js";
 import type { Contrato, Graph, GraphEdge, GraphNode } from "../schema.js";
 import { actualizarHeads, crearIndiceCodigo, type IndiceCodigo } from "./codigo.js";
+import { leerInformesDePerfil, type InformePerfilBreve } from "./perfil.js";
 
 /** Todo lo que el motor necesita, ya indexado. Inmutable después de construido. */
 export interface Contexto {
@@ -23,6 +24,8 @@ export interface Contexto {
   notas: Map<string, string[]>;
   /** Lo marcado como no de producto (`not-product.yaml`): no se lista como sin asociar. Ausente: nada marcado. */
   noProducto?: MarcaNoProducto[];
+  /** Lo que dejó el perfil de cada repo al indexar (`_build/profile`, dec. 285-287). Ausente: ninguno. */
+  perfiles?: InformePerfilBreve[];
 }
 
 /** Nombre de archivo de las notas de un nodo: su id con lo que no es letra, número o guion pasado a `_`. */
@@ -102,5 +105,6 @@ export async function cargarContexto(raiz: string): Promise<Contexto> {
     if (lineas.length) notas.set(n.slice(0, -3), lineas);
   }
   const noProducto = await cargarNoProducto(raiz);
-  return { ...crearContexto(graph, contratos, prosa, codigo, notas), ...(noProducto.length ? { noProducto } : {}) };
+  const perfiles = await leerInformesDePerfil(raiz);
+  return { ...crearContexto(graph, contratos, prosa, codigo, notas), ...(noProducto.length ? { noProducto } : {}), ...(perfiles.length ? { perfiles } : {}) };
 }

@@ -11,3 +11,7 @@ export * from "./extractores.js";
 export * from "./efectos.js";
 export * from "./si-falla.js";
 export * from "./envuelve.js";
+export * from "./perfil/index.js";
+export { baseParser, leerBase, modulosGo, LECTORES, lenguajeDeArchivo, gramaticasCargadas, GRAMATICAS, resolverBase, type BaseArchivo } from "./base/index.js";
+export { leerTypescript, leerBaseTypescript } from "./base/typescript.js";
+export { leerBasePhp } from "./base/php.js";

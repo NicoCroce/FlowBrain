@@ -1,13 +1,15 @@
 import { readFileSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { VERSION_INDICE, type PaqueteDelRepo, avisar, type Progreso, ES_TEST, aplicarLlamadasDeclaradas, ARCHIVO_LLAMADAS, httpDeclaradasDe, cmp, cmpTuple, commitDe, ConsultaError, FrontmatterSchema, leerLlamadasDeclaradas, parsePagina, stringifyCanonical, endpointId, type Contrato } from "@flowbrain/core";
+import { VERSION_INDICE, type Capa, type PaqueteDelRepo, avisar, type Progreso, ES_TEST, aplicarLlamadasDeclaradas, ARCHIVO_LLAMADAS, httpDeclaradasDe, cmp, cmpTuple, commitDe, ConsultaError, FrontmatterSchema, leerLlamadasDeclaradas, parsePagina, stringifyCanonical, endpointId, type Contrato } from "@flowbrain/core";
 import { completarAccesosAprendidos } from "./accesos-aprendidos.js";
 import { correrExtractores, RUTA_INFORME_EXTRACTORES, type InformeExtractor, type OpcionesExtractores } from "./extractores.js";
 import { leerRepo, podarPaquetes } from "./repo.js";
 import { openapiParser } from "./openapi-parser.js";
 import { tsParser } from "./ts-parser.js";
 import { phpParser } from "./php-parser.js";
+import { baseParser } from "./base/index.js";
+import { aplicarPerfilDelRepo, RUTA_INFORME_PERFIL, type InformePerfil } from "./perfil/index.js";
 import { esquemaParser } from "./esquema-parser.js";
 import { infraParser } from "./infra-parser.js";
 import type { CamposLlamada, Extraccion, Forma, InfraCruda, ListadoRepo, LlamadaCruda, Parser, RepoFuente } from "./tipos.js";
@@ -20,7 +22,7 @@ import { aplicarEnvolturasDeExtractores, envolturasDelRepo } from "./envuelve.js
 import type { CategoriaEfecto, EfectoCrudo } from "./tipos.js";
 
 /** Parsers en orden de prioridad: los posteriores pisan formas y, si son autoritativos, endpoints. */
-export const PARSERS: Parser[] = [tsParser, phpParser, openapiParser, esquemaParser, infraParser];
+export const PARSERS: Parser[] = [tsParser, phpParser, baseParser, openapiParser, esquemaParser, infraParser];
 
 export interface NodoPagina {
   id: string;
@@ -38,7 +40,7 @@ export interface AristaExtraida {
   evidencia: string;
   hasta: string;
   /** `extractor`: la llamada, el acceso, el efecto o el evento lo declaró un extractor del proyecto (confianza menor). */
-  origen: "parser" | "extractor" | "inferido";
+  origen: "parser" | "perfil" | "extractor" | "inferido";
   verbo: "llama_a" | "lee_de" | "escribe_en" | "publica_en" | "consume_de";
   /** Columnas leídas o escritas, en los accesos a tablas donde se conocen. */
   columnas?: string[];
@@ -115,6 +117,8 @@ export interface Pendiente {
 export interface ResultadoIndex {
   /** Qué hizo cada extractor del proyecto en esta corrida. */
   extractores: InformeExtractor[];
+  /** El perfil del proyecto y los frameworks reconocidos: reglas, coincidencias, cobertura y vigencia (dec. 285-287). */
+  perfil: InformePerfil;
   /** Cómo se listó el repo y lo que no se leyó (sin git, archivos grandes o minificados, carpetas salteadas), si hay algo que avisar. */
   listado?: ListadoRepo;
   repo: string;
@@ -148,7 +152,9 @@ export interface ResultadoIndex {
     paquetes?: PaqueteDelRepo[];
     repo: string; commit?: string; /** Ruta del clon relativa al brain, para comparar su HEAD actual con `commit`. */ raiz: string;
     /** Versión del índice (`VERSION_INDICE`): uno anterior no ve todo lo que ve este, y se pide reindexar. */
-    version: number };
+    version: number;
+    /** Capas que declara el perfil del proyecto, por archivo y por `archivo#Símbolo`. */
+    capas?: { archivos: Record<string, Capa>; simbolos: Record<string, Capa> } };
 }
 
 export const normalizar = (s: string) =>
@@ -275,6 +281,7 @@ export function fusionar(xs: Extraccion[]): Extraccion {
     sumar((out.eventos ??= []), (x.eventos ?? []).filter((e) => !esArchivoDeTest(e.archivo)));
     sumar(out.pantallas, (x.pantallas ?? []).filter((p) => !esArchivoDeTest(p.archivo)));
     sumar(out.navegaciones, (x.navegaciones ?? []).filter((n) => !esArchivoDeTest(n.archivo)));
+    if (x.base) sumar((out.base ??= []), x.base);
     for (const [p, fs] of Object.entries(x.formas)) Object.assign((formas[p] ??= {}), fs);
   }
   out.archivos = [...archivos.values()].sort((a, b) => cmp(a.ruta, b.ruta));
@@ -381,13 +388,18 @@ export async function indexar(
   const x = fusionar(extracciones);
   // Efectos externos (SDKs, librerías, APIs de terceros), en cualquier lenguaje: antes de los extractores, que los corrigen.
   x.efectos = efectosDelRepo(repo, { esTest: esArchivoDeTest, propios: paquetesPublicados(repo).flatMap((p) => (p.nombre ? [p.nombre] : [])) });
-  // Extractores escritos para este repo (`extractors/<repo>/`): completan lo que los parsers no entienden.
+  // Extractores escritos para este repo (`extractors/<repo>/`): completan lo que los parsers no entienden (camino viejo).
   avisar(progreso, { etapa: "extractores", repo: repoId });
   const extractores = await correrExtractores(raizBrain, repoId, repo, x, opciones.extractores);
+  // Frameworks reconocidos y perfil del proyecto (`profiles/<repo>.yaml`): reglas declarativas sobre la base sintáctica.
+  // Van después de los extractores: así ven todos los símbolos (los que declara un extractor también) y confirman o
+  // contradicen lo que estos dicen, en vez de que un extractor viejo pise una regla.
+  const perfil = await aplicarPerfilDelRepo(raizBrain, repoId, repo, x);
   // Camino de error (`si_falla`) en los lenguajes sin parser con árbol, sobre lo que trajeron los extractores.
   marcarSiFallaPorTexto(repo, x);
   // Envoltura de cada endpoint (middleware, guardas, validación…), en cualquier lenguaje, y lo que corrigen los extractores.
   envolturasDelRepo(repo, x);
+  perfil.envolturas();
   aplicarEnvolturasDeExtractores(repo, x);
   // Las llamadas iguales a accesos ya reconocidos que el parser o el extractor no vieron (dec. 245).
   completarAccesosAprendidos(repo, x, x.accesosQuitados, esArchivoDeTest);
@@ -454,11 +466,22 @@ export async function indexar(
     if (eps.length === 0 && eventos.size === 0) continue;
     eventosPorSvc.set(svc, [...eventos.values()].sort((a, b) => cmpTuple([a.nombre, a.direccion], [b.nombre, b.direccion])));
     // Lo que declaró un extractor no lo leyó ningún parser: si todos los endpoints vienen de extractores, la fuente es esa.
-    const leidos = eps.filter((e) => e.origen !== "extractor");
-    const fuente = x.autoritativo.includes(paquete) ? "openapi-parser" : eps.length && !leidos.length ? "extractor" : leidos.length && leidos.every((e) => e.origen === "infra-parser") ? "infra-parser" : leidos.some((e) => e.archivo.endsWith(".php")) ? "php-parser" : "ts-parser";
+    const leidos = eps.filter((e) => e.origen !== "extractor" && e.origen !== "perfil");
+    const deCodigo = leidos.filter((e) => e.origen !== "infra-parser");
+    const fuente = x.autoritativo.includes(paquete)
+      ? "openapi-parser"
+      : eps.length && !leidos.length
+        ? eps.some((e) => e.origen === "perfil") ? "perfil" : "extractor"
+        : leidos.length && !deCodigo.length
+          ? "infra-parser"
+          : deCodigo.some((e) => e.archivo.endsWith(".php"))
+            ? "php-parser"
+            : deCodigo.every((e) => /\.(py|go|java|kt|kts|cs|rb|rake)$/.test(e.archivo))
+              ? "base-sintactica"
+              : "ts-parser";
     contratos.push({
       endpoints: eps
-        .map((e) => ({ evidencia: ev(e.archivo, e.linea), metodo: e.metodo as Contrato["endpoints"][number]["metodo"], request: e.request, response: e.response, ruta: e.ruta, ...(e.origen === "extractor" ? { origen: "extractor" as const } : {}), ...(e.query ? { query: e.query } : {}), ...(e.horario ? { horario: e.horario } : {}), ...(e.proto ? { proto: ev(e.proto.archivo, e.proto.linea) } : {}), ...(e.envuelve?.length ? { envuelve: e.envuelve.map((w) => ({ nombre: w.nombre, rol: w.rol, alcance: w.alcance, evidencia: ev(w.archivo, w.linea), ...(w.simbolo ? { simbolo: `${repoId}:${w.simbolo}` } : {}) })) } : {}) }))
+        .map((e) => ({ evidencia: ev(e.archivo, e.linea), metodo: e.metodo as Contrato["endpoints"][number]["metodo"], request: e.request, response: e.response, ruta: e.ruta, ...(e.origen === "extractor" || e.origen === "perfil" ? { origen: e.origen } : {}), ...(e.query ? { query: e.query } : {}), ...(e.horario ? { horario: e.horario } : {}), ...(e.proto ? { proto: ev(e.proto.archivo, e.proto.linea) } : {}), ...(e.envuelve?.length ? { envuelve: e.envuelve.map((w) => ({ nombre: w.nombre, rol: w.rol, alcance: w.alcance, evidencia: ev(w.archivo, w.linea), ...(w.simbolo ? { simbolo: `${repoId}:${w.simbolo}` } : {}), ...(w.origen ? { origen: w.origen } : {}) })) } : {}) }))
         .sort((a, b) => cmpTuple([a.ruta, a.metodo], [b.ruta, b.metodo])),
       eventos: eventosPorSvc.get(svc)!,
       fuente,
@@ -587,7 +610,7 @@ export async function indexar(
     const hits = [...new Set(claves.flatMap((k) => destinosPorClave(k, ["tabla"]).map((n) => n.id)))].sort(cmp);
     for (const desde of svcsDe.get(t.paquete) ?? []) {
       const evidencia = ev(t.archivo, t.linea);
-      if (hits.length === 1) aristas.push({ dato: t.modelo, desde, endpoint: null, evidencia, hasta: hits[0]!, origen: t.extractor ? "extractor" : "parser", verbo: t.verbo, ...(t.columnas?.length ? { columnas: t.columnas } : {}) });
+      if (hits.length === 1) aristas.push({ dato: t.modelo, desde, endpoint: null, evidencia, hasta: hits[0]!, origen: t.extractor ? "extractor" : t.perfil ? "perfil" : "parser", verbo: t.verbo, ...(t.columnas?.length ? { columnas: t.columnas } : {}) });
       else
         pendientes.push({
           candidatos: hits.map((h) => ({ endpoint: null, hasta: h })),
@@ -745,9 +768,13 @@ export async function indexar(
   // Lo que el código no dice con tipos y quedó resuelto en `calls.yaml`: se suma acá para que sobreviva a reindexar.
   if (declaradas) aplicarLlamadasDeclaradas(x.archivos, repoId, declaradas.llamadas);
   const publicados = paquetesPublicados(repo);
+  const informePerfil = await perfil.informe(x, esArchivoDeTest);
+  const capasPerfil = perfil.capas as NonNullable<ResultadoIndex["archivos"]["capas"]>;
+  const hayCapas = Object.keys(capasPerfil.archivos).length + Object.keys(capasPerfil.simbolos).length > 0;
 
   return {
     extractores,
+    perfil: informePerfil,
     ...(repo.listado?.avisos.length ? { listado: repo.listado } : {}),
     repo: repoId,
     repoNuevo,
@@ -766,7 +793,7 @@ export async function indexar(
       ...(esquema.length ? { esquema } : {}),
       ...(infra.length ? { infra } : {}),
       ...(publicados.length ? { paquetes: publicados } : {}),
-      raiz: ubicacion, repo: repoId, ...(commit ? { commit } : {}), version: VERSION_INDICE },
+      raiz: ubicacion, repo: repoId, ...(commit ? { commit } : {}), version: VERSION_INDICE, ...(hayCapas ? { capas: capasPerfil } : {}) },
   };
 }
 
@@ -862,6 +889,7 @@ export async function escribirIndex(raizBrain: string, r: ResultadoIndex): Promi
   for (const c of r.contratos) salidas[rutas.contrato(c.svc)] = stringifyCanonical(c);
   if (r.extractores.length) salidas[RUTA_INFORME_EXTRACTORES(r.repo)] = stringifyCanonical({ extractores: r.extractores, repo: r.repo });
   if (r.listado) salidas[rutas.listado] = stringifyCanonical({ ...r.listado, repo: r.repo });
+  salidas[RUTA_INFORME_PERFIL(r.repo)] = stringifyCanonical(r.perfil);
   const escritos: string[] = [];
   // Si ya no hay nada que avisar, el aviso viejo se borra.
   if (!r.listado && (await rm(join(raizBrain, rutas.listado)).then(() => true, () => false))) escritos.push(rutas.listado);

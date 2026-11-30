@@ -2,7 +2,7 @@ import { compileDirConVisor } from "@flowbrain/viewer";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { avisar, cargarContexto, cmp, commitDe, dentroDe, ES_TEST, VERSION_INDICE, versionDeIndice, type Contexto, type Progreso } from "@flowbrain/core";
+import { avisar, avisosDelPerfil, cargarContexto, cmp, commitDe, dentroDe, ES_TEST, VERSION_INDICE, versionDeIndice, type Contexto, type Progreso } from "@flowbrain/core";
 import { escribirIndex, indexar, type OpcionesExtractores } from "@flowbrain/parsers";
 import { L } from "./idioma.js";
 
@@ -97,6 +97,9 @@ export interface Estado {
   aristas: Record<string, number>;
   /** Huecos conocidos: cada uno con cuántos casos hay y de cuántos. */
   huecos: Array<{ que: string; cuantos: number; de: number; ejemplos: string[] }>;
+  /** El perfil de cada repo (dec. 285-287): si está vigente, qué volver a estudiar y la cobertura. */
+  perfiles: Array<{ repo: string; perfil: string | null; vigente: boolean | null; cobertura: string; avisos: string[] }>;
+  /** Un repo avanzó desde que se indexó, o un perfil del proyecto quedó viejo. */
   desactualizado: boolean;
 }
 
@@ -142,7 +145,21 @@ export async function estado(raiz: string, carpetas: string[] = [], ctx?: Contex
     hueco(L("drafts not promoted", "borradores sin promover"), drafts, drafts.length),
     hueco(L("nodes with unreviewed notes", "nodos con notas sin revisar"), [...c.notas.keys()].sort(cmp), c.notas.size),
   ].filter((h) => h.cuantos > 0);
-  return { repos, nodos: contar(g.nodes.map((n) => n.tipo)), aristas: contar(g.edges.map((e) => e.verbo)), huecos, desactualizado: repos.some((r) => r.estado === "desactualizado" || r.estado === "version anterior") };
+  const perfiles = (c.perfiles ?? []).map((i) => ({
+    repo: i.repo,
+    perfil: i.archivo,
+    vigente: i.vigencia ? i.vigencia.vigente && !i.errores.length : i.errores.length ? false : null,
+    cobertura: `${i.cobertura.cubiertos}/${i.cobertura.archivos}`,
+    avisos: avisosDelPerfil([i]),
+  }));
+  return {
+    repos,
+    nodos: contar(g.nodes.map((n) => n.tipo)),
+    aristas: contar(g.edges.map((e) => e.verbo)),
+    huecos,
+    perfiles,
+    desactualizado: repos.some((r) => r.estado === "desactualizado" || r.estado === "version anterior") || perfiles.some((p) => p.vigente === false),
+  };
 }
 
 const corto = (c: string | null) => (c ? c.slice(0, 12) : "—");
@@ -159,6 +176,17 @@ export function textoEstado(e: Estado): string {
     ...(e.repos.length ? e.repos.map((r) => L(`  ${r.repo}: ${textoDeEstadoRepo(r.estado)} (indexed ${corto(r.indexado)}, clone ${corto(r.actual)})`, `  ${r.repo}: ${r.estado} (indexado ${corto(r.indexado)}, clon ${corto(r.actual)})`)) : [L("  none (run flowbrain index <repo-path>)", "  ninguno (corré flowbrain index <ruta-repo>)")]),
     L(`Nodes: ${total(e.nodos)} (${lista(e.nodos)})`, `Nodos: ${total(e.nodos)} (${lista(e.nodos)})`),
     L(`Relations: ${total(e.aristas)} (${lista(e.aristas)})`, `Relaciones: ${total(e.aristas)} (${lista(e.aristas)})`),
+    ...(e.perfiles.length
+      ? [
+          L("Project profiles:", "Perfiles del proyecto:"),
+          ...e.perfiles.map((p) =>
+            p.perfil
+              ? L(`  ${p.repo}: ${p.perfil} — ${p.vigente ? "up to date" : "OUT OF DATE"}, code covered ${p.cobertura}`, `  ${p.repo}: ${p.perfil} — ${p.vigente ? "vigente" : "VIEJO"}, código cubierto ${p.cobertura}`)
+              : L(`  ${p.repo}: no profile, code covered ${p.cobertura}`, `  ${p.repo}: sin perfil, código cubierto ${p.cobertura}`),
+          ),
+          ...e.perfiles.flatMap((p) => p.avisos.map((a) => `  ${L("warning", "aviso")}: ${a}`)),
+        ]
+      : []),
     ...(e.huecos.length ? [L("Gaps:", "Huecos:"), ...e.huecos.map((h) => `  ${h.que}: ${h.cuantos}${h.de !== h.cuantos ? L(` of ${h.de}`, ` de ${h.de}`) : ""} — ${h.ejemplos.join(", ")}${h.cuantos > h.ejemplos.length ? ", …" : ""}`)] : [L("Gaps: none", "Huecos: ninguno")]),
   ].join("\n") + "\n";
 }

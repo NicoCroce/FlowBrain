@@ -111,3 +111,35 @@ export function contarPorCapa(capas: Iterable<Capa>): Partial<Record<Capa, numbe
   for (const c of CAPAS) if (m.has(c)) out[c] = m.get(c)!;
   return out;
 }
+
+/** Capas que declara el perfil de cada repo (dec. 285), tal como quedaron en `_build/files/<repo>.json` (`capas`). */
+const capasDelPerfil = new Map<string, { archivos: Record<string, Capa>; simbolos: Record<string, Capa> }>();
+let quitarFuenteDelPerfil: (() => void) | null = null;
+
+/**
+ * Registra (o, con `undefined`, olvida) las capas que el perfil del proyecto declara para un repo. Las lee una sola
+ * fuente, `perfil`, que va antes que la convención: una pieza que el perfil no nombra sigue por convención.
+ */
+export function registrarCapasDelPerfil(repo: string, capas: { archivos: Record<string, Capa>; simbolos: Record<string, Capa> } | undefined): void {
+  if (capas && (Object.keys(capas.archivos).length || Object.keys(capas.simbolos).length)) capasDelPerfil.set(repo, capas);
+  else capasDelPerfil.delete(repo);
+  if (capasDelPerfil.size && !quitarFuenteDelPerfil) {
+    quitarFuenteDelPerfil = registrarFuenteDeCapas({
+      nombre: "perfil",
+      capa: (p) => {
+        const repos = p.repo ? [p.repo] : [...capasDelPerfil.keys()];
+        for (const r of repos) {
+          const c = capasDelPerfil.get(r);
+          if (!c) continue;
+          const s = p.simbolo ? c.simbolos[`${p.ruta}#${p.simbolo}`] : undefined;
+          if (s) return s;
+          if (c.archivos[p.ruta]) return c.archivos[p.ruta];
+        }
+        return undefined;
+      },
+    });
+  } else if (!capasDelPerfil.size && quitarFuenteDelPerfil) {
+    quitarFuenteDelPerfil();
+    quitarFuenteDelPerfil = null;
+  }
+}

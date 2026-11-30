@@ -1,0 +1,27 @@
+# Perfil del fixture de Go (chi + database/sql).
+version: 1
+estudio: { fecha: 2026-11-30, dependencias: [github.com/go-chi/chi/v5], archivos: 11, cobertura: 1 }
+capas:
+  - { capa: logica, donde: { simbolo: ExecuteUseCase }, nota: "en infrastructure/adapters, pero ejecuta casos de uso" }
+  - { capa: entrada, donde: { ruta: "internal/api/**" } }
+  - { capa: logica, donde: { ruta: "internal/application/**" } }
+  - { capa: dominio, donde: { ruta: "internal/domain/**" } }
+  - { capa: datos, donde: { ruta: "internal/infrastructure/**" } }
+reglas:
+  - id: bus-comandos
+    tipo: despacho
+    llamada: "*.bus.Dispatch"
+    destino: "{mensaje|sin_sufijo:Command}Handler.Handle"
+  - id: cola-emails
+    tipo: entrada
+    entrada: COLA
+    llamada: "*.Subscribe"
+    nombre: "{a0}"
+    handler: "{a1}"
+  - id: sql
+    tipo: acceso
+    llamada: "*.db.Query*|*.db.Exec*"
+    sql: ["{a0}", "{a1}"]
+  - id: notificador
+    tipo: inyeccion
+    mapa: { notifier: EmailNotifier }

@@ -55,11 +55,12 @@ Impact follows the direction of the relationships (a table → the methods and e
 | Language | Symbols, calls, endpoints, table accesses | Wrapping (middleware, guards) and error path | External effects |
 |---|---|---|---|
 | TypeScript / JavaScript (ESM and CommonJS) | parser: Express, Fastify, Koa, Hono and NestJS routes with their mount, global and version prefixes, inline handlers, file routes (Next, Nuxt, SvelteKit, Expo); Prisma, TypeORM, Sequelize, Mongoose, the MongoDB driver, Drizzle, Knex, Kysely and hand-written SQL with their columns; queue, event and console entries (`COLA`, `EVENTO`, `COMANDO`). tRPC, GraphQL and server actions need an extractor | parser / text | parser |
-| PHP | parser (partial: no namespaces, traits, facades or `Route::resource`) | parser / text | parser |
-| Python, Go, Java, Kotlin, C#, Ruby, Scala, Swift, Dart | **extractor required** | text, **only over what an extractor declared** | text, hung on the service (on the method only if an extractor declared symbols) |
-| Any language | database schemas (SQL, ORM models), OpenAPI, infrastructure (Docker, compose, Kubernetes, Helm, Terraform, CI, serverless) and manifests | | |
+| PHP | parser (partial: no namespaces, traits, facades or `Route::resource`); console commands, Messenger handlers, queued jobs and event listeners as entries | parser / text (also middleware in a controller's constructor) | parser |
+| Python, Go, Java, Kotlin, C#, Ruby | **syntactic base** (tree-sitter, no model): symbols, calls between methods resolved by imports and declared types (what cannot be resolved stays as a flagged gap, never a relation). Endpoints on their own for FastAPI, Flask, Spring, ASP.NET (attributes and minimal APIs), chi, gin/echo/fiber and Rails (`routes.rb` with `resources`); entries for Celery, Spring `@RabbitListener`/`@KafkaListener`/`@Scheduled` and Rails jobs. Table accesses, dispatch by message, containers, other entries and layers: **project profile** | error path by the tree; wrapping by text (Go groups with closures, DRF default permissions) | text, on the method |
+| Scala, Swift, Dart and others | **extractor required** | text, only over what an extractor declared | text, hung on the service |
+| Any language | **project profile** (`profiles/<repo>.yaml`): layers, endpoints, entries, dispatch, container, data access and guards as declarative rules, checked on every indexing; database schemas (SQL, ORM models), OpenAPI, infrastructure (Docker, compose, Kubernetes, Helm, Terraform, CI, serverless) and manifests | | |
 
-Without an extractor, a repo in a language with no parser shows up as a service with no flow: `coverage` and `fidelity` say how many of its files were not read. Extractors are code from the repo that runs when indexing: a new or changed one does not run until someone approves it (`flowbrain extractors approve`), it never runs from `serve --sync`, and outside macOS (where there is no sandbox) it needs an explicit acceptance. The graph only sees the files `git ls-files` lists (committed or new and not ignored).
+The **project profile** is what the model writes after studying a repo: rules, not programs (globs and templates over what the syntax already says). FlowBrain applies it on every indexing without a model, says what each rule matched (`flowbrain profile`), marks what it adds with origin `perfil` and warns in `status`, `coverage` and the MCP when it goes stale (a rule that stops matching, new dependencies, code no rule covers). `flowbrain check --routes` compares the graph with the framework's own route list. A code file that no parser and no rule covers is counted and listed. Extractors (the old path, still supported) are code from the repo that runs when indexing: a new or changed one does not run until someone approves it (`flowbrain extractors approve`), it never runs from `serve --sync`, and outside macOS (where there is no sandbox) it needs an explicit acceptance. The graph only sees the files `git ls-files` lists (committed or new and not ignored).
 
 ## Installation
 
@@ -100,7 +101,7 @@ Running `flowbrain install` again updates it. Full details, manual installation 
 
 With Claude Code open in the project folder (with another agent, the menu gives a single prompt that goes through the same steps with `flowbrain coverage --guide`, `evidence --guide`, `feature --guide` and `specs --guide`):
 
-1. **`/flowbrain-study`**: the model studies how each repo is built, writes `profile.md`, extractors in `.flowbrain/<brain>/extractors/<repo-id>/` for what the parsers do not see, and checks (`checks.yaml`) that must keep passing. `flowbrain coverage` measures the progress.
+1. **`/flowbrain-study`**: the model studies how each repo is built, writes its notes (`profile.md`) and the **project profile** (`.flowbrain/<brain>/profiles/<repo-id>.yaml`): declarative rules for what the parsers do not see, plus checks (`checks.yaml`) that must keep passing. Only what no rule can express goes to an extractor. `flowbrain profile` and `flowbrain coverage` measure the progress.
 2. **`/flowbrain-index`**: decides which service each call between repos goes to (by base URL, configuration and infrastructure) and declares it with evidence.
 3. **`/flowbrain-features`**: deduces the product features, explains them and links them to their screens, endpoints and tables.
 4. **`/flowbrain-specs`**: deduces from tests and code the specifications of each feature (business and product requirements), with the file that implements them and the case that verifies them; they stay as proposals until a person confirms them.
@@ -115,7 +116,7 @@ Everything the model writes stays in `.flowbrain/`, readable and versionable nex
 | Package | What it does |
 |---|---|
 | `packages/core` | Schema, compiling pages into `graph.json`, queries, impact and crossings between brains |
-| `packages/parsers` | Parsers (TypeScript, PHP, OpenAPI, schema, infra), project extractors and indexer |
+| `packages/parsers` | Parsers (TypeScript, PHP, OpenAPI, schema, infra), the syntactic base for Python, Go, Java, Kotlin, C# and Ruby, the project profile, project extractors and indexer |
 | `packages/indexer` | Page drafts from the code |
 | `packages/mcp` | MCP server |
 | `packages/hooks` | Claude Code hooks (context on every prompt, notes when the session closes) |

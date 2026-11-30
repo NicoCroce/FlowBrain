@@ -65,12 +65,19 @@ describe("si_falla: detección por lenguaje", () => {
     for (const f of ["a.ex", "a.rs", "a.lua"]) expect(LEE_CAMINO_DE_ERROR.test(f)).toBe(false);
   });
 
-  it("marca las invocaciones que trajo un extractor en un lenguaje sin árbol; lo que el extractor decidió no se toca", () => {
+  it("marca las invocaciones que trajo un extractor; lo que el extractor decidió no se toca", () => {
     const x = extraccionVacia("prueba");
-    const inv = (linea: number, siFalla?: boolean) => ({ desde: "cobrar", archivo: "app/repositorio.py", simbolo: `f${linea}`, linea, ...(siFalla !== undefined ? { siFalla } : {}) });
+    const inv = (linea: number, siFalla?: boolean) => ({ desde: "cobrar", archivo: "app/repositorio.py", simbolo: `f${linea}`, linea, extractor: true as const, ...(siFalla !== undefined ? { siFalla } : {}) });
     x.archivos.push({ lenguaje: "python", ruta: "app/pagos.py", simbolos: [], invoca: [inv(7), inv(9), inv(10, false), inv(11)] });
     marcarSiFallaPorTexto(leerRepo(FX("python")), x);
     expect(x.archivos[0]!.invoca!.map((i) => `${i.linea}${i.siFalla ? " si falla" : ""}${"siFalla" in i ? "" : " ·"}`)).toEqual(["7 ·", "9 si falla", "10 ·", "11 si falla"]);
+  });
+
+  it("lo que leyó la base sintáctica por el árbol no lo pisa el texto (dec. 284)", () => {
+    const x = extraccionVacia("prueba");
+    x.archivos.push({ lenguaje: "python", ruta: "app/pagos.py", simbolos: [], invoca: [{ desde: "cobrar", archivo: "app/repositorio.py", simbolo: "f9", linea: 9 }] });
+    marcarSiFallaPorTexto(leerRepo(FX("python")), x);
+    expect(x.archivos[0]!.invoca![0]!.siFalla).toBeUndefined();
   });
 });
 

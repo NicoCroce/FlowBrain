@@ -241,6 +241,13 @@ export function dependenciasPorCarpeta(repo: RepoFuente): Map<string, Set<string
       for (const m of leer(ruta).matchAll(/<groupId>\s*([\w.-]+)\s*<\/groupId>\s*<artifactId>\s*([\w.-]+)\s*<\/artifactId>/g)) deps.push(`${m[1]}:${m[2]}`);
     } else if (/^build\.gradle(\.kts)?$/.test(nombre)) {
       for (const m of leer(ruta).matchAll(/['"]([\w.-]+):([\w.-]+)(?::[^'"]*)?['"]/g)) deps.push(`${m[1]}:${m[2]}`);
+    } else if (nombre === "Gemfile") {
+      for (const m of leer(ruta).matchAll(/^\s*gem\s+["']([\w.-]+)["']/gm)) deps.push(m[1]!);
+    } else if (/\.csproj$/.test(nombre)) {
+      const t = leer(ruta);
+      for (const m of t.matchAll(/<(?:PackageReference|FrameworkReference)\s+Include="([\w.-]+)"/g)) deps.push(m[1]!);
+      const sdk = /<Project\s+Sdk="([\w.-]+)"/.exec(t)?.[1];
+      if (sdk) deps.push(sdk);
     } else continue;
     const s = out.get(carpeta) ?? out.set(carpeta, new Set()).get(carpeta)!;
     for (const d of deps) s.add(d.toLowerCase());
