@@ -10,7 +10,7 @@
 // Cada paso mira si ya está hecho (versión en npm, tag local, tag en origin), así que se puede repetir si algo falla a
 // mitad. Las versiones van en orden: no publica una menor que la última en npm ni saltea una del CHANGELOG.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -344,6 +344,8 @@ async function publicarDesdeCorte({ pedido: version, desde, seco, preparar, sinC
     if (ramaExiste) correr("git", ["worktree", "add", "-q", dir, rama]);
     else correr("git", ["worktree", "add", "-q", "-b", rama, dir, corte]);
   } else if (gitEn(dir, "rev-parse", "--abbrev-ref", "HEAD") !== rama) throw new Error(`el worktree ${dir} no está en ${rama}: borralo (git worktree remove --force ${dir})`);
+  // Un worktree que ya estaba puede venir incompleto: el sistema limpia el tmp por antigüedad. Se vuelve a lo commiteado.
+  if (registrado) correr("git", ["reset", "-q", "--hard"], { cwd: dir, mostrar: false });
   const pkgDirW = join(dir, PKG_REL);
 
   // Commit «Version x.y.z»: la versión y el CHANGELOG hasta esa versión.
@@ -359,6 +361,9 @@ async function publicarDesdeCorte({ pedido: version, desde, seco, preparar, sinC
   const commit = git("rev-parse", rama);
 
   paso("Dependencias del worktree");
+  // Siempre de cero: los archivos que pnpm enlaza desde su store conservan su fecha vieja, la limpieza del tmp los borra
+  // de un día para el otro y deja las carpetas, y pnpm da por completo un node_modules que ya no lo está.
+  for (const nm of [dir, ...readdirSync(join(dir, "packages")).map((p) => join(dir, "packages", p))]) rmSync(join(nm, "node_modules"), { recursive: true, force: true });
   correr("pnpm", ["install", "--frozen-lockfile", "--prefer-offline", "--silent"], { cwd: dir });
 
   if (preparar) {
