@@ -20,7 +20,8 @@
   <aside class="indice">
     <p class="lbl">Versions</p>
     <ol>
-<li><a href="#v0-7-0"><span class="nv">0.7.0</span><span class="chip on">latest</span><span class="nd">2026-11-29</span></a></li>
+<li><a href="#v0-8-0"><span class="nv">0.8.0</span><span class="chip on">latest</span><span class="nd">2026-11-30</span></a></li>
+<li><a href="#v0-7-0"><span class="nv">0.7.0</span><span class="nd">2026-11-29</span></a></li>
 <li><a href="#v0-6-0"><span class="nv">0.6.0</span><span class="nd">2026-11-29</span></a></li>
 <li><a href="#v0-5-0"><span class="nv">0.5.0</span><span class="nd">2026-11-28</span></a></li>
 <li><a href="#v0-4-0"><span class="nv">0.4.0</span><span class="nd">2026-11-27</span></a></li>
@@ -37,9 +38,98 @@
     <p class="intro">Every published version, newest first: what each feature does, what it is for and how to use it.</p>
     <p class="note">Screenshots come from a small sample project (an online shop split into three services: <code>tienda</code>, <code>catalogo</code> and <code>envios</code>), taken with the code of each version. Your project will show its own names.</p>
 
+<section class="version" id="v0-8-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.8.0</h2><span class="chip on">latest</span><time datetime="2026-11-30">2026-11-30</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.8.0">GitHub release</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.8.0">npm 0.8.0</a></div>
+  </header>
+  <p class="summary">Nothing gets cut anymore: walks go end to end and MCP answers arrive in pages instead of being trimmed. The trace shows what runs before an endpoint (its wrapping) and what runs only when something fails, and what an extractor declares is marked as such and runs only after you approve it.</p>
+  <p class="note"><b>Incompatible with 0.7 indexes and answers.</b> Projects already indexed are reindexed by themselves (<code>flowbrain status</code> marks them and <code>sync</code> reindexes them). An index made by 0.8 can’t be read by 0.7: in a team with <code>.flowbrain/</code> in the repo, update together.</p>
+  
+<article class="feat" id="v0-8-0-no-caps">
+  <h3>FlowBrain no longer trims what it understands</h3>
+  <div class="txt"><p><strong>What it does.</strong> Walks had caps since the first version: 25 steps and 6 levels in the cards (where the «Diagram (2D)», the 3D view and <code>trazabilidad</code> come from), 200 steps for the agent, 300 in screens, 60 between brains, and every MCP answer was trimmed to about 2,000 tokens by default. Now walks go whole, end to end, and the last caps that cut without warning (when compiling, in impact between brains, in screens, in nested HTTP wrappers) are gone. A test fails if a new cap shows up without a notice.</p>
+<p><strong>What it is for.</strong> In a real back end, an endpoint with nested use cases lost 13 methods and a table; two backs lost 49 and 60 endpoint→table relations when compiling. Now the chain is the whole chain, and indexing takes no longer.</p>
+<p><strong>How to use it.</strong> Nothing to do: reindex and the chains are complete.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-8-0-mcp-pages">
+  <h3>MCP answers come in pages, and none is cut</h3>
+  <div class="txt"><p><strong>What it does.</strong> Each answer is built whole and, if it doesn’t fit in 20,000 tokens, it is split into pages: the first one has the closest items, and <code>_paginacion</code> says how many pages there are, how many items each list has and how to ask for the next one (<code>pagina</code>). Every tool takes <code>budget_tokens</code>. <code>trazabilidad</code> also says where it could not go on: <code>huecos</code> lists each unresolved call and each HTTP call without an endpoint, and with several brains each call another brain serves, with its endpoint; <code>resumen</code> counts the pieces by layer and the gaps by type.</p>
+<p><strong>What it is for.</strong> Without a budget, one trace could weigh more than a million tokens: more than an agent can read and than Claude Code accepts. Measured in two real backs, the trace of a service went from 1,238,593 tokens to pages under 18,000, and no answer goes over 20,000. Before, over MCP a chain ended at an unresolved call without saying so.</p>
+<p><strong>How to use it.</strong> Nothing to do: the agent reads <code>_paginacion</code> and asks for more pages when it needs them.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-8-0-wrapping">
+  <h3>The endpoint’s wrapping: what runs before its code</h3>
+  <div class="txt"><p><strong>What it does.</strong> Middleware, authentication guards, interceptors, validation and filters are the endpoint’s «wrapping», in the order they run (for example <code>cors → cookieParser → pinoHttp → isAuthed → input → handler</code>), each with its role (guard, validation, log, error handling, cors…) and the line where it is registered. In the «Diagram (2D)», the endpoint box carries the strip of its wrapping, each chip in the color of its role; hovering a chip lights up every box that uses it, and clicking it opens its card. The endpoint card adds «Wrapping», and the card of a middleware says «Wraps N endpoints», with «If it changes» reaching all of them. The walk and the trace show it apart (<code>envueltoPor</code>).</p>
+<p><strong>What it is for.</strong> To know what protects an endpoint without mixing it into the flow, and what breaks if you touch a middleware: <code>impacto</code> on <code>isAuthed</code> reaches every endpoint it wraps and their features. In a real back, the tRPC guard wraps 47 of 53 endpoints, and the ones it doesn’t are the public ones.</p>
+<p><strong>How to use it.</strong> Read by the parser in Express, Koa, Fastify, Hono, tRPC, NestJS, Next.js and Laravel, and in Django, Flask, FastAPI, Spring, ASP.NET, Go and Rails on the endpoints an extractor declared; in other languages, extractors declare it (<code>envuelve</code>). <code>flowbrain coverage</code> counts how many endpoints each piece wraps.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/080-endpoint-wrapping.webp" title="Open the full-size image"><img src="img/080-endpoint-wrapping.webp" width="2400" height="1370" alt="Trace diagram of Refunds and cancellations with POST /payments/{id}/refund selected: its box carries the chips cors, express.json and exigirSesion; the card on the right lists the Wrapping in order, cors (CORS, global, main.ts#L8), express.json (parsing, global, main.ts#L9) and exigirSesion (middleware, route, operaciones.ts#L21); the method ejecutar has the badge ⚠ adaptarError" loading="lazy" decoding="async"></a><figcaption>The refund endpoint and its wrapping: <code>cors</code>, <code>express.json</code> and <code>exigirSesion</code>, in order, with their role and line. On <code>ejecutar</code>, the badge «⚠ adaptarError» is what it calls only if something fails.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-8-0-error-path">
+  <h3>The error path is walked, and marked</h3>
+  <div class="txt"><p><strong>What it does.</strong> A call inside a <code>catch</code>, <code>except</code> or <code>rescue</code>, a promise’s <code>.catch(…)</code>, an <code>onError</code> or Go’s <code>if err != nil</code> is reported on the step that makes it (<code>siFalla</code>) and walked marked (<code>soloSiFalla</code>), and its tables count. An error adapter, an error log or a rollback called almost always that way is marked as error handling and stays out of the diagram: the method that calls it carries a small badge («⚠ adapt»: «if it fails → TRPCErrorAdapter.adapt · L42»), without an arrow, and its card has «If it fails».</p>
+<p><strong>What it is for.</strong> A «find or create» that looks up the existing row in the <code>catch</code> left that read out of the flow, and <code>impacto</code> said the endpoint didn’t touch that table. And an error adapter no longer takes 10 steps of a flow.</p>
+<p><strong>How to use it.</strong> Nothing to do in TypeScript/JavaScript and PHP; in Python, Ruby, Go, Java, Kotlin, C#, Scala, Swift and Dart it is read on what an extractor declared, which can also mark what isn’t recognized (<code>si_falla</code>).</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-8-0-method-levels">
+  <h3>Method levels in the diagram</h3>
+  <div class="txt"><p><strong>What it does.</strong> In the «Diagram (2D)», <b>Method levels</b> turns each level of the chain on and off. The start (feature, screen, endpoint) and the end (tables, externals, queues, endpoints it calls) are always shown; what you turn off goes away but its relations don’t: a dotted arrow goes from the method in view to the closest thing the hidden ones touched («Through 3 hidden methods: …»), following the real paths. Each piece has a small dot in its box’s color right on the edge where each arrow leaves. The card of a feature and of a screen has «See its full traceability →», which opens its chain straight in the diagram; the link is <code>#/traza/&lt;id&gt;</code>, so it can be shared.</p>
+<p><strong>What it is for.</strong> To read a long chain by parts without losing where it goes.</p>
+<p><strong>How to use it.</strong> Trace a piece, pick «Diagram (2D)» and click the level numbers. «All» turns them back on.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/080-method-levels.webp" title="Open the full-size image"><img src="img/080-method-levels.webp" width="1853" height="420" alt="Trace diagram of Refunds and cancellations with one method level turned off: dotted arrows go from PagosServicio.cancelar and PagosServicio.reembolsar to CancelarPago.execute and ReembolsarPago.execute, passing through the hidden level; the Method levels box at the top right" loading="lazy" decoding="async"></a><figcaption>One level off (the shared executor’s): the dotted arrows still say where the chain goes.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-8-0-shared-executor-paths">
+  <h3>A shared executor no longer mixes other paths</h3>
+  <div class="txt"><p><strong>What it does.</strong> Going up or down through an <code>executeUseCase</code>, a mediator or a bus no longer mixes in the paths of everyone else who uses it. Picking a method in the «Diagram (2D)» lights only what really calls it and what runs under it. The same in «Show full traceability», the 3D view, the Impact view of a symbol and the MCP tools <code>trazabilidad</code>, <code>quien_llama</code>, <code>impacto</code> and <code>riesgo</code>.</p>
+<p><strong>What it is for.</strong> In a real back, picking one use case lit 22 methods (every use case that goes through the executor) and now 6, the real path to the endpoint; <code>quien_llama</code> on it went from 51 endpoints to 1.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-8-0-extractor-approval">
+  <h3>What an extractor declares is marked, and it runs only if you approve it</h3>
+  <div class="txt"><p><strong>What it does.</strong> What a project extractor declares no longer passes for parser data: it comes with origin <code>extractor</code> and less confidence (0.7), and the line it cites has to say what it claims (the method, the route, the table); a citation on a blank line or on a line that moved is rejected, with the reason. A new or changed extractor doesn’t run until you approve it; from the MCP (<code>serve --sync</code>) an unapproved one never runs, and outside macOS, where there is no sandbox, you also have to accept that (<code>FLOWBRAIN_EXTRACTORES_SIN_SANDBOX=1</code> or <code>approve --without-sandbox</code>). Meanwhile its last approved output is used, and the notice shows in <code>index</code>, <code>sync</code>, <code>brains apply</code> and <code>coverage</code>.</p>
+<p><strong>What it is for.</strong> An extractor is a program written by a model: you decide when it runs on your machine, and you know which facts come from it.</p>
+<p><strong>How to use it.</strong> <code>flowbrain extractors</code> lists them with their state; read them and approve them with <code>flowbrain extractors approve</code>, or with <code>--approve-extractors</code> when indexing by hand.</p></div>
+  <figure class="term"><div class="term-bar"><span></span><span></span><span></span><em>flowbrain extractors → approve</em></div><pre><span class="t-p">$ </span>flowbrain extractors --brain tienda
+  extractors/repo-tienda/10-columnas-prisma.mjs 76a297e98bad: NEW, not approved: it does not run
+<span class="t-dim">1 without approval: read them and approve them with flowbrain extractors approve</span>
+<span class="t-p">$ </span>flowbrain extractors approve --brain tienda
+<span class="t-ok">approved 1 extractor(s):</span>
+  extractors/repo-tienda/10-columnas-prisma.mjs 76a297e98bad
+<span class="t-dim">they run the next time you index (flowbrain brains apply, index or sync)</span></pre></figure>
+  
+</article>
+
+<article class="feat" id="v0-8-0-fewer-false">
+  <h3>Fewer false relations, and only what git lists</h3>
+  <div class="txt"><ul>
+<li><b>Hosts compared whole.</b> A URL to a third party is no longer joined to one of your services because they share part of the host (<code>api.tercero.com</code> is not <code>svc-api</code>).</li>
+<li><b>A guard rejects requests.</b> <code>passport.initialize</code>, Django’s <code>AuthenticationMiddleware</code> or ASP.NET’s <code>UseAuthentication</code> become middleware; <code>@Public()</code>/<code>[AllowAnonymous]</code> also remove global guards, Spring’s <code>permitAll</code> rules are read, and a rate limiter is <code>limite</code>. A method’s decorators no longer stick to the next endpoints of the class: in a real NestJS back, guards went from 1,122 to 443.</li>
+<li><b>The index reads only what git lists.</b> Files come from <code>git ls-files</code> (versioned, or new and not ignored): an ignored file no longer reaches the viewer or <code>_drafts/</code>. Without git the disk is read, with a notice. A file over 1 MB of code (8 MB of data) or minified isn’t parsed and is reported, instead of leaving the whole repo unindexed; looping symlinks no longer break it. <code>flowbrain index</code> and <code>coverage</code> list what wasn’t read.</li>
+<li><b>The docs say what there is.</b> The README has a table of what each language gets and what needs an extractor.</li>
+</ul></div>
+  
+  
+</article>
+</section>
+
 <section class="version" id="v0-7-0">
   <header class="vhead">
-    <div class="vtitle"><h2>0.7.0</h2><span class="chip on">latest</span><time datetime="2026-11-29">2026-11-29</time></div>
+    <div class="vtitle"><h2>0.7.0</h2><time datetime="2026-11-29">2026-11-29</time></div>
     <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.7.0">GitHub release</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.7.0">npm 0.7.0</a></div>
   </header>
   <p class="summary">The chain now reaches outside your code: sending a mail, uploading a file or charging a card shows up as an external effect. The trace diagram reads like the walk, by call level and without the pieces everybody calls, tables show their columns per method, and every piece has one card with the same sections everywhere.</p>

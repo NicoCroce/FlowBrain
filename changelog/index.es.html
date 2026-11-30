@@ -20,7 +20,8 @@
   <aside class="indice">
     <p class="lbl">Versiones</p>
     <ol>
-<li><a href="#v0-7-0"><span class="nv">0.7.0</span><span class="chip on">última</span><span class="nd">2026-11-29</span></a></li>
+<li><a href="#v0-8-0"><span class="nv">0.8.0</span><span class="chip on">última</span><span class="nd">2026-11-30</span></a></li>
+<li><a href="#v0-7-0"><span class="nv">0.7.0</span><span class="nd">2026-11-29</span></a></li>
 <li><a href="#v0-6-0"><span class="nv">0.6.0</span><span class="nd">2026-11-29</span></a></li>
 <li><a href="#v0-5-0"><span class="nv">0.5.0</span><span class="nd">2026-11-28</span></a></li>
 <li><a href="#v0-4-0"><span class="nv">0.4.0</span><span class="nd">2026-11-27</span></a></li>
@@ -37,9 +38,98 @@
     <p class="intro">Cada versión publicada, de la más nueva a la más vieja: qué hace cada funcionalidad, para qué sirve y cómo se usa.</p>
     <p class="note">Las capturas son de un proyecto de ejemplo chico (una tienda online dividida en tres servicios: <code>tienda</code>, <code>catalogo</code> y <code>envios</code>), sacadas con el código de cada versión. En tu proyecto vas a ver tus propios nombres.</p>
 
+<section class="version" id="v0-8-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.8.0</h2><span class="chip on">última</span><time datetime="2026-11-30">2026-11-30</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.8.0">Release en GitHub</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.8.0">npm 0.8.0</a></div>
+  </header>
+  <p class="summary">Ya no se recorta nada: los recorridos van de punta a punta y las respuestas del MCP llegan por páginas en vez de cortarse. La traza muestra lo que corre antes de un endpoint (su envoltura) y lo que corre solo cuando algo falla, y lo que declara un extractor se marca como tal y corre solo cuando lo aprobás.</p>
+  <p class="note"><b>Incompatible con los índices y las respuestas de la 0.7.</b> Los proyectos ya indexados se reindexan solos (<code>flowbrain status</code> los marca y <code>sync</code> los reindexa). Un índice hecho por la 0.8 no lo lee la 0.7: en un equipo con <code>.flowbrain/</code> versionado, conviene que todos actualicen juntos.</p>
+  
+<article class="feat" id="v0-8-0-no-caps">
+  <h3>FlowBrain ya no recorta lo que entiende del proyecto</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> Los recorridos tenían topes desde la primera versión: 25 pasos y 6 niveles en las fichas (de ahí salen el «Diagrama (2D)», el 3D y <code>trazabilidad</code>), 200 pasos para el agente, 300 en las pantallas, 60 entre cerebros, y cada respuesta del MCP se recortaba por defecto a unos 2000 tokens. Ahora los recorridos van enteros, de punta a punta, y se sacaron los últimos topes que cortaban sin avisar (al compilar, en el impacto entre cerebros, en las pantallas, en las envolturas HTTP anidadas). Un test falla si aparece un tope nuevo sin aviso.</p>
+<p><strong>Para qué sirve.</strong> En un back real, un endpoint con casos de uso anidados perdía 13 métodos y una tabla; en dos backs se perdían 49 y 60 relaciones endpoint→tabla al compilar. Ahora la cadena es la cadena entera, e indexar no tarda más.</p>
+<p><strong>Cómo se usa.</strong> No hay que hacer nada: reindexá y las cadenas quedan completas.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-8-0-mcp-pages">
+  <h3>Las respuestas del MCP llegan por páginas, y ninguna se corta</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> Cada respuesta se arma entera y, si no entra en 20.000 tokens, se reparte en páginas: la primera trae lo más cercano, y <code>_paginacion</code> dice cuántas páginas hay, cuántos elementos tiene cada lista y cómo pedir la siguiente (<code>pagina</code>). Todas las herramientas aceptan <code>budget_tokens</code>. Además, <code>trazabilidad</code> dice dónde no pudo seguir: <code>huecos</code> trae cada llamada sin resolver y cada HTTP sin endpoint, y con varios cerebros cada llamada que atiende otro cerebro, con su endpoint; <code>resumen</code> cuenta las piezas por capa y los huecos por tipo.</p>
+<p><strong>Para qué sirve.</strong> Sin presupuesto, una trazabilidad podía pesar más de un millón de tokens: más de lo que un agente puede leer y de lo que acepta Claude Code. Medido en dos backs reales, la trazabilidad de un servicio pasó de 1.238.593 tokens a páginas de menos de 18.000, y ninguna respuesta pasa de 20.000. Antes, por MCP la cadena terminaba en una llamada sin resolver sin decirlo.</p>
+<p><strong>Cómo se usa.</strong> No hay que hacer nada: el agente lee <code>_paginacion</code> y pide más páginas cuando las necesita.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-8-0-wrapping">
+  <h3>La envoltura del endpoint: lo que corre antes de su código</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> Middleware, guardas de autenticación, interceptores, validación y filtros son la «envoltura» del endpoint, en el orden en que corren (por ejemplo <code>cors → cookieParser → pinoHttp → isAuthed → input → handler</code>), cada pieza con su rol (guarda, validación, log, manejo de errores, cors…) y la línea donde se registra. En el «Diagrama (2D)», la caja del endpoint lleva la tira de su envoltura, cada chip con el color de su rol; pasar el mouse por un chip ilumina todas las cajas que lo usan, y hacer clic abre su ficha. La ficha del endpoint suma «Envoltura», y la de un middleware dice «Envuelve a N endpoints», con «Si cambia» llegando a todos. El recorrido y la trazabilidad la muestran aparte (<code>envueltoPor</code>).</p>
+<p><strong>Para qué sirve.</strong> Para saber qué protege a un endpoint sin mezclarlo con el flujo, y qué se rompe si tocás un middleware: <code>impacto</code> sobre <code>isAuthed</code> llega a todos los endpoints que envuelve y a sus funcionalidades. En un back real, la guarda de tRPC envuelve 47 de los 53 endpoints, y los que no son los públicos.</p>
+<p><strong>Cómo se usa.</strong> La lee el parser en Express, Koa, Fastify, Hono, tRPC, NestJS, Next.js y Laravel, y en Django, Flask, FastAPI, Spring, ASP.NET, Go y Rails sobre los endpoints que declaró un extractor; en otros lenguajes la declaran los extractores (<code>envuelve</code>). <code>flowbrain coverage</code> cuenta cuántos endpoints envuelve cada pieza.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/080-endpoint-wrapping.webp" title="Abrir la imagen en tamaño completo"><img src="img/080-endpoint-wrapping.webp" width="2400" height="1370" alt="Diagrama de la traza de Reembolsos y cancelaciones con POST /payments/{id}/refund elegido: su caja lleva los chips cors, express.json y exigirSesion; la ficha de la derecha lista la Envoltura en orden, cors (CORS, global, main.ts#L8), express.json (parseo, global, main.ts#L9) y exigirSesion (middleware, ruta, operaciones.ts#L21); el método ejecutar lleva la insignia ⚠ adaptarError" loading="lazy" decoding="async"></a><figcaption>El endpoint del reembolso y su envoltura: <code>cors</code>, <code>express.json</code> y <code>exigirSesion</code>, en orden, con su rol y su línea. En <code>ejecutar</code>, la insignia «⚠ adaptarError» es lo que llama solo si algo falla.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-8-0-error-path">
+  <h3>El camino de error se recorre, y queda marcado</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> Una llamada dentro de un <code>catch</code>, <code>except</code> o <code>rescue</code>, de un <code>.catch(…)</code> de una promesa, de un <code>onError</code> o, en Go, de un <code>if err != nil</code> se informa en el paso que la hace (<code>siFalla</code>) y se recorre marcada (<code>soloSiFalla</code>), y sus tablas cuentan. Un adaptador de errores, un log de errores o un rollback que se llama casi siempre así queda marcado como manejo de errores y fuera del diagrama: el método que lo llama lleva una insignia chica («⚠ adapt»: «si falla → TRPCErrorAdapter.adapt · L42»), sin flecha, y su ficha tiene «Si falla».</p>
+<p><strong>Para qué sirve.</strong> Un «buscar o crear» que busca el existente en el <code>catch</code> dejaba esa lectura fuera del flujo, e <code>impacto</code> decía que el endpoint no tocaba esa tabla. Y un adaptador de errores ya no ocupa 10 pasos de un flujo.</p>
+<p><strong>Cómo se usa.</strong> No hay que hacer nada en TypeScript/JavaScript y PHP; en Python, Ruby, Go, Java, Kotlin, C#, Scala, Swift y Dart se lee sobre lo que declaró un extractor, que también puede marcar lo que no se reconoce (<code>si_falla</code>).</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-8-0-method-levels">
+  <h3>Niveles de métodos en el diagrama</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> En el «Diagrama (2D)», <b>Niveles de métodos</b> prende y apaga cada nivel de la cadena. El inicio (funcionalidad, pantalla, endpoint) y el final (tablas, externos, colas, endpoints que llama) se ven siempre; lo que se apaga se va, pero sus relaciones no: una flecha punteada va del método a la vista más cercano a lo que tocaban los ocultos («Pasa por 3 métodos ocultos: …»), siguiendo los caminos reales. Cada pieza tiene un punto chico del color de su caja, justo en el borde, donde sale cada flecha. La ficha de una funcionalidad y la de una pantalla tienen «Ver su trazabilidad completa →», que abre su cadena directo en el diagrama; el enlace es <code>#/traza/&lt;id&gt;</code>, así que se puede compartir.</p>
+<p><strong>Para qué sirve.</strong> Para leer una cadena larga por partes sin perder adónde llega.</p>
+<p><strong>Cómo se usa.</strong> Trazá una pieza, elegí «Diagrama (2D)» y tocá los números de nivel. «Todos» los vuelve a prender.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/080-method-levels.webp" title="Abrir la imagen en tamaño completo"><img src="img/080-method-levels.webp" width="1853" height="420" alt="Diagrama de la traza de Reembolsos y cancelaciones con un nivel de métodos apagado: flechas punteadas van de PagosServicio.cancelar y PagosServicio.reembolsar a CancelarPago.execute y ReembolsarPago.execute, pasando por el nivel oculto; arriba a la derecha, el recuadro Niveles de métodos" loading="lazy" decoding="async"></a><figcaption>Un nivel apagado (el del ejecutor compartido): las flechas punteadas siguen diciendo adónde va la cadena.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-8-0-shared-executor-paths">
+  <h3>Un ejecutor compartido ya no mezcla caminos ajenos</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> Subir o bajar por un <code>executeUseCase</code>, un mediador o un bus ya no mezcla los caminos de todos los que lo usan. Al elegir un método en el «Diagrama (2D)» se encienden solo los que de verdad lo llaman y lo que corre debajo de él. Lo mismo en «Mostrar trazabilidad completa», en el 3D, en la vista Impacto de un símbolo y en las herramientas <code>trazabilidad</code>, <code>quien_llama</code>, <code>impacto</code> y <code>riesgo</code> del MCP.</p>
+<p><strong>Para qué sirve.</strong> En un back real, elegir un caso de uso encendía 22 métodos (todos los que pasan por el ejecutor) y ahora 6, el camino real hasta el endpoint; <code>quien_llama</code> sobre él pasó de 51 endpoints a 1.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-8-0-extractor-approval">
+  <h3>Lo que declara un extractor se marca, y corre solo si lo aprobás</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> Lo que declara un extractor del proyecto ya no pasa por dato del parser: sale con origen <code>extractor</code> y menos confianza (0,7), y la línea que cita tiene que decir lo que afirma (el método, la ruta, la tabla); una cita en una línea en blanco o en una línea que se corrió se rechaza, con el motivo. Un extractor nuevo o cambiado no corre hasta que lo aprobás; desde el MCP (<code>serve --sync</code>) nunca corre uno sin aprobar, y fuera de macOS, donde no hay sandbox, además hay que aceptarlo (<code>FLOWBRAIN_EXTRACTORES_SIN_SANDBOX=1</code> o <code>approve --without-sandbox</code>). Mientras tanto se usa su última salida aprobada, y el aviso aparece en <code>index</code>, <code>sync</code>, <code>brains apply</code> y <code>coverage</code>.</p>
+<p><strong>Para qué sirve.</strong> Un extractor es un programa escrito por un modelo: vos decidís cuándo corre en tu máquina, y sabés qué datos salen de él.</p>
+<p><strong>Cómo se usa.</strong> <code>flowbrain extractors</code> los lista con su estado; leelos y aprobalos con <code>flowbrain extractors approve</code>, o con <code>--approve-extractors</code> al indexar a mano.</p></div>
+  <figure class="term"><div class="term-bar"><span></span><span></span><span></span><em>flowbrain extractors → approve</em></div><pre><span class="t-p">$ </span>flowbrain extractors --brain tienda
+  extractors/repo-tienda/10-columnas-prisma.mjs 76a297e98bad: NUEVO, sin aprobar: no corre
+<span class="t-dim">1 sin aprobar: leelos y aprobalos con flowbrain extractors approve</span>
+<span class="t-p">$ </span>flowbrain extractors approve --brain tienda
+<span class="t-ok">aprobados 1 extractor(es):</span>
+  extractors/repo-tienda/10-columnas-prisma.mjs 76a297e98bad
+<span class="t-dim">corren la próxima vez que indexes (flowbrain brains apply, index o sync)</span></pre></figure>
+  
+</article>
+
+<article class="feat" id="v0-8-0-fewer-false">
+  <h3>Menos relaciones falsas, y solo lo que lista git</h3>
+  <div class="txt"><ul>
+<li><b>Hosts comparados enteros.</b> Una URL a un tercero ya no se une a un servicio propio porque comparten una parte del host (<code>api.tercero.com</code> no es <code>svc-api</code>).</li>
+<li><b>Una guarda rechaza pedidos.</b> <code>passport.initialize</code>, el <code>AuthenticationMiddleware</code> de Django o <code>UseAuthentication</code> de ASP.NET pasan a middleware; <code>@Public()</code>/<code>[AllowAnonymous]</code> quitan también las guardas globales, se leen las reglas <code>permitAll</code> de Spring y un limitador de tasa es <code>limite</code>. Los decoradores de un método ya no se pegan a los endpoints siguientes de la clase: en un back NestJS real, las guardas pasaron de 1.122 a 443.</li>
+<li><b>El índice lee solo lo que lista git.</b> Los archivos salen de <code>git ls-files</code> (versionados, o nuevos y no ignorados): un archivo ignorado ya no llega al visor ni a <code>_drafts/</code>. Sin git se lee el disco y se avisa. Un archivo de más de 1 MB de código (8 MB de datos) o minificado no se parsea y se avisa, en vez de dejar el repo entero sin indexar; los symlinks en bucle ya no lo rompen. <code>flowbrain index</code> y <code>coverage</code> listan lo que no se leyó.</li>
+<li><b>La documentación dice lo que hay.</b> El README tiene una tabla de qué recibe cada lenguaje y qué requiere extractor.</li>
+</ul></div>
+  
+  
+</article>
+</section>
+
 <section class="version" id="v0-7-0">
   <header class="vhead">
-    <div class="vtitle"><h2>0.7.0</h2><span class="chip on">última</span><time datetime="2026-11-29">2026-11-29</time></div>
+    <div class="vtitle"><h2>0.7.0</h2><time datetime="2026-11-29">2026-11-29</time></div>
     <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.7.0">Release en GitHub</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.7.0">npm 0.7.0</a></div>
   </header>
   <p class="summary">La cadena llega ahora afuera de tu código: mandar un mail, subir un archivo o cobrar se ve como un efecto externo. El diagrama de la trazabilidad se lee como el recorrido, por nivel de llamada y sin las piezas que llaman todos, las tablas muestran sus columnas por método y cada pieza tiene una sola ficha, con las mismas secciones en todos lados.</p>

@@ -7,6 +7,8 @@
 //   node scripts/changelog/cdp.mjs eval "<js>"                  run JS in the page (wrap it in (()=>{...})() to avoid
 //                                                               redeclaring const between calls; promises are awaited)
 //   node scripts/changelog/cdp.mjs click <selector|x,y> [n]     real mouse click on the n-th visible match, in CSS px
+//   node scripts/changelog/cdp.mjs drag <x1,y1> <x2,y2>          press, move and release (pan a canvas), in CSS px
+//   node scripts/changelog/cdp.mjs hover <x,y>                  move the mouse there (hover states)
 //   node scripts/changelog/cdp.mjs shot <file.webp|png> [x,y,w,h] [quality]   screenshot, or a crop in CSS px
 //   node scripts/changelog/cdp.mjs check <url>                  load a page, all images eagerly; print console errors,
 //                                                               exceptions and broken images as JSON; exit 1 on any
@@ -59,6 +61,17 @@ if (cmd === "eval") {
   }
   for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
   console.log("click", Math.round(x), Math.round(y));
+} else if (cmd === "drag" || cmd === "hover") {
+  // drag x1,y1 x2,y2: press, move in steps and release (to pan a canvas). hover x,y: move the mouse there.
+  const [x1, y1] = a[0].split(",").map(Number);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x1, y: y1 });
+  if (cmd === "drag") {
+    const [x2, y2] = a[1].split(",").map(Number);
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x: x1, y: y1, button: "left", buttons: 1, clickCount: 1 });
+    for (let i = 1; i <= 12; i++) await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x1 + ((x2 - x1) * i) / 12, y: y1 + ((y2 - y1) * i) / 12, button: "left", buttons: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: x2, y: y2, button: "left", buttons: 0, clickCount: 1 });
+  }
+  await sleep(300); console.log(cmd, a.join(" "));
 } else if (cmd === "shot") {
   const p = { format: a[0].endsWith(".png") ? "png" : "webp", quality: +(a[2] ?? 88), captureBeyondViewport: false };
   if (a[1] && a[1] !== "-") {

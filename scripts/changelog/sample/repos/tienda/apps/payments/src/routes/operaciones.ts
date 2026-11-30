@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { pagos } from "../servicios/pagos.js";
+import { exigirSesion } from "../middleware/sesion.js";
 
 export async function postReembolso(req: Request<{ id: string }, void, { motivo: string }>, res: Response) {
   await pagos.reembolsar(req.params.id, req.body.motivo);
@@ -17,6 +18,6 @@ export async function postOperacion(req: Request<{ id: string; accion: string }>
 }
 
 export const router = Router();
-router.post("/payments/:id/refund", postReembolso);
-router.post("/payments/:id/cancel", postCancelacion);
+router.post("/payments/:id/refund", exigirSesion, postReembolso);
+router.post("/payments/:id/cancel", exigirSesion, postCancelacion);
 router.post("/payments/:id/:accion", postOperacion);
