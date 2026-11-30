@@ -13,8 +13,8 @@
     {
       "estado": "vigente",
       "id": "svc-payments",
-      "nivel": 0,
       "nombre": "Servicio de pagos",
+      "profundidad": 0,
       "resumen": "Cobra pedidos a través de la pasarela y registra cada pago.",
       "tipo": "svc",
       "via": null
@@ -22,8 +22,8 @@
     {
       "estado": "vigente",
       "id": "ext-pasarela",
-      "nivel": 1,
       "nombre": "Pasarela de pagos",
+      "profundidad": 1,
       "resumen": "Proveedor externo que procesa tarjetas y notifica el resultado por webhook.",
       "tipo": "ext",
       "via": {
@@ -39,8 +39,8 @@
     {
       "estado": "vigente",
       "id": "svc-bff",
-      "nivel": 1,
       "nombre": "BFF de la tienda",
+      "profundidad": 1,
       "resumen": "Backend-for-frontend que orquesta el checkout para la web.",
       "tipo": "svc",
       "via": {
@@ -56,8 +56,8 @@
     {
       "estado": "vigente",
       "id": "svc-bff:POST:/checkout",
-      "nivel": 1,
       "nombre": "POST /checkout",
+      "profundidad": 1,
       "resumen": null,
       "tipo": "endpoint",
       "via": {
@@ -73,8 +73,8 @@
     {
       "estado": "vigente",
       "id": "svc-payments:POST:/payments",
-      "nivel": 2,
       "nombre": "POST /payments",
+      "profundidad": 2,
       "resumen": null,
       "tipo": "endpoint",
       "via": {
@@ -90,8 +90,8 @@
     {
       "estado": "vigente",
       "id": "svc-web",
-      "nivel": 2,
       "nombre": "Web de la tienda",
+      "profundidad": 2,
       "resumen": "SPA donde el cliente arma el carrito y paga.",
       "tipo": "svc",
       "via": {

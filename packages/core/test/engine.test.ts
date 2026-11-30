@@ -65,7 +65,7 @@ describe("golden de las cuatro herramientas", () => {
 describe("criterios de aceptación", () => {
   it("trazar --from /checkout devuelve los 5 saltos esperados, con evidencia y tipos", () => {
     const r = trazar(ctx, { desde: "/checkout" });
-    expect(r.saltos.map((s) => [s.nivel, s.desde, s.hasta, s.verbo, s.dato, s.confianza, s.evidencia])).toEqual([
+    expect(r.saltos.map((s) => [s.profundidad, s.desde, s.hasta, s.verbo, s.dato, s.confianza, s.evidencia])).toEqual([
       [1, "svc-web", "svc-bff", "llama_a", "CheckoutRequest → CheckoutResponse", 0.5, "repo-tienda:apps/web/src/api/checkout.ts#L9"],
       [2, "svc-bff", "svc-payments", "llama_a", "CrearPagoRequest → Pago", 0.9, "repo-tienda:apps/bff/src/clients/payments.ts#L11"],
       [3, "svc-payments", "ext-pasarela", "llama_a", "CargoPasarela", 0.9, "repo-tienda:apps/payments/src/clients/pasarela.ts#L8"],

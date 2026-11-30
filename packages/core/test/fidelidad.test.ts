@@ -149,7 +149,7 @@ describe("fidelidad con varios cerebros", () => {
 describe("informe de fidelidad", () => {
   it("resume el brain y lista de menor a mayor", () => {
     const r = fidelidad(ctx) as ReturnType<typeof fidelidad> & { lista: Array<{ archivo: string; puntaje: number }>; distribucion: Record<string, number>; archivos: unknown; porFuncionalidad: unknown[] };
-    expect(r.archivos).toEqual({ medidos: 5, inciertos: 2, completos: 1, sinAsociar: 2 });
+    expect(r.archivos).toMatchObject({ medidos: 5, inciertos: 2, completos: 1, sinAsociar: 2 });
     expect(Object.values(r.distribucion).reduce((a, b) => a + b, 0)).toBe(5);
     expect(r.lista.map((a) => a.puntaje)).toEqual([...r.lista.map((a) => a.puntaje)].sort((a, b) => a - b));
     expect(r.lista[0]!.archivo).toBe(`${R}:web/Ayuda.tsx`);

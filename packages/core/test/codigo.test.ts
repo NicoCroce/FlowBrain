@@ -280,8 +280,9 @@ describe("consultas de código", () => {
     const r = recorrido(ctx, { desde: "POST /checkout" }) as { atiende: string; pasos: Array<{ n: number; simbolo: string; ev: string; toca?: string[] }> };
     expect(r.atiende).toBe("postCheckout @ repo-tienda:apps/bff/src/routes/checkout.ts#L14");
     expect(r.pasos).toEqual([
-      { n: 0, simbolo: "postCheckout", ev: "repo-tienda:apps/bff/src/routes/checkout.ts#L14", toca: ["escribe_en tabla-pagos"] },
-      { n: 1, simbolo: "crearPago", ev: "repo-tienda:apps/bff/src/clients/payments.ts#L10", toca: ["llama_a svc-payments:POST:/payments"] },
+      // Desde el endpoint: él es 0 y su método, 1 (dec. 281); `n` es la sangría del árbol.
+      { n: 0, simbolo: "postCheckout", ev: "repo-tienda:apps/bff/src/routes/checkout.ts#L14", capa: "entrada", profundidad: 1, toca: ["escribe_en tabla-pagos"] },
+      { n: 1, simbolo: "crearPago", ev: "repo-tienda:apps/bff/src/clients/payments.ts#L10", capa: "datos", profundidad: 2, toca: ["llama_a svc-payments:POST:/payments"] },
     ]);
   });
 
@@ -323,7 +324,7 @@ describe("consultas de código", () => {
 
   it("quien_llama sube por las invocaciones y dice qué endpoints y funcionalidades alcanza", () => {
     const r = quienLlama(ctx, { simbolo: "crearPago" });
-    expect(r.llamadas).toEqual([{ nivel: 1, quien: "postCheckout @ repo-tienda:apps/bff/src/routes/checkout.ts#L15", llama_a: "crearPago" }]);
+    expect(r.llamadas).toEqual([{ profundidad: 1, capa: "entrada", quien: "postCheckout @ repo-tienda:apps/bff/src/routes/checkout.ts#L15", llama_a: "crearPago" }]);
     expect(r.endpoints).toEqual(["svc-bff:POST:/checkout"]);
     expect(r.funcionalidades).toEqual(["feat-checkout"]);
     expect(r.consumenEsosEndpoints).toEqual(["feat-carrito"]);
@@ -349,8 +350,8 @@ describe("consultas de código", () => {
   });
 
   it("impacto de una tabla: funcionalidades por niveles con el porqué y qué métodos la tocan", () => {
-    const r = impactoDe(ctx, { pieza: "tabla-pagos" }) as { funcionalidades: Array<{ id: string; nivel: number; porque: string }>; tocadaPor: Array<{ quien: string; verbo: string }> };
-    expect(r.funcionalidades.map((f) => `${f.nivel} ${f.id}: ${f.porque}`)).toEqual(["1 feat-checkout: writes to tabla-pagos", "2 feat-carrito: uses feat-checkout, which writes to tabla-pagos"]);
+    const r = impactoDe(ctx, { pieza: "tabla-pagos" }) as unknown as { funcionalidades: Array<{ id: string; profundidad: number; porque: string }>; tocadaPor: Array<{ quien: string; verbo: string }> };
+    expect(r.funcionalidades.map((f) => `${f.profundidad} ${f.id}: ${f.porque}`)).toEqual(["1 feat-checkout: writes to tabla-pagos", "2 feat-carrito: uses feat-checkout, which writes to tabla-pagos"]);
     expect(r.tocadaPor).toEqual([{ verbo: "escribe_en", quien: "postCheckout @ repo-tienda:apps/bff/src/routes/checkout.ts#L14", ev: "repo-tienda:apps/bff/src/routes/checkout.ts#L16" }]);
     // Un símbolo de código delega en quien_llama.
     expect(impactoDe(ctx, { pieza: "crearPago" })).toMatchObject({ endpoints: ["svc-bff:POST:/checkout"] });

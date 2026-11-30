@@ -171,7 +171,7 @@ describe("trazabilidad de un nodo", () => {
     // La herramienta del MCP: por nombre, con la capa de cada paso y su evidencia.
     const ctx = crearContexto(g, [], new Map());
     const r = trazabilidadDe(ctx, { nodo: "tabla-x" });
-    expect(r.cadena.map((c) => `${c.capa} ${c.id} ${c.lado}`)).toEqual(["feature feat-a arriba", "endpoint svc-a:GET:/x arriba", "service/method svc-a arriba", "table tabla-x origen"]);
+    expect(r.cadena.map((c) => `${c.pieza} ${c.id} ${c.lado} ${c.profundidad}`)).toEqual(["feature feat-a arriba 2", "endpoint svc-a:GET:/x arriba 1", "service/method svc-a arriba 2", "table tabla-x origen 0"]);
     expect(r.aristas).toContainEqual({ desde: "svc-a:GET:/x", verbo: "lee_de", hasta: "tabla-x", ev: "repo-a:x.ts#L7" });
     expect(() => trazabilidadDe(ctx, { nodo: "nada" })).toThrow(ConsultaError);
   });
@@ -292,7 +292,7 @@ describe("trazabilidad de un nodo", () => {
       [m("svc.ts", "Svc.run"), m("a.ts", "CasoA.execute"), ["exec"]],
     ]);
     expect(v.chips[m("b.ts", "CasoB.execute")]).toEqual(["Err.adapt"]);
-    expect(v.nivel[m("repo-b.ts", "RepoB.get")]).toBe(4);
+    expect(v.columna[m("repo-b.ts", "RepoB.get")]!.orden).toBe(4);
     // Sin los recorridos no se puede unir a nadie: el ejecutor queda a la vista (no se inventa un camino).
     const sin = vistaDeTraza(t, []);
     expect(sin.oculto[m("exec.ts", "exec")]).toBeUndefined();
@@ -352,19 +352,19 @@ describe("ejecutor compartido: la trazabilidad sigue las pilas de los recorridos
     expect(ids(t)).toEqual(expect.arrayContaining(["tabla-licencias", "tabla-pendientes"]));
   });
 
-  it("niveles ocultos: la pieza se va, la relación no (del método a la vista más cercano a la tabla), sin cruzar caminos (dec. 260)", () => {
+  it("capas ocultas: la pieza se va, la relación no (del método a la vista más cercano a la tabla), sin cruzar caminos (dec. 260)", () => {
     const r = red();
     const t = trazabilidad(r, "svc:POST:/generar")!;
     const fichas = [{ id: "feat-reporte", recorridos: [{ endpoint: "svc:POST:/generar", pasos: r.recs[0]!.mids.map((m, i) => ({ simbolo: m.slice(m.lastIndexOf("#") + 1), evidencia: m.slice(2, m.lastIndexOf("#")) + "#L1", capa: "logica", nivel: r.recs[0]!.niv[i]!, desde: null, toca: [] })) }] }] as unknown as NonNullable<EntradaRed["fichas"]>;
     const recs = recorridosDeTraza(fichas);
     const v0 = vistaDeTraza(t, recs, true);
     // Se ocultan los métodos de más abajo que GenerateDailyReport y GetStatisticalSummary (los casos de uso hijos y el repo).
-    const ocultar = Object.keys(v0.nivel).filter((id) => /Expiring|Licencias|Count/.test(id));
+    const ocultar = Object.keys(v0.columna).filter((id) => /Expiring|Licencias|Count/.test(id));
     const v = vistaDeTraza(t, recs, true, ocultar);
     const ids = v.nodos.map((n) => n.id);
     expect(ids).not.toContain("m:repo:src/Expiring.ts#GetExpiringLicenses.execute");
     expect(ids).toEqual(expect.arrayContaining(["tabla-licencias", "tabla-pendientes"]));
-    const a = (h: string) => v.aristas.filter((x) => x.hasta === h).map((x) => `${x.desde.slice(x.desde.lastIndexOf("#") + 1)} ${x.verbo}${x.porNivel ? ` por ${x.por!.join(",")}` : ""}`);
+    const a = (h: string) => v.aristas.filter((x) => x.hasta === h).map((x) => `${x.desde.slice(x.desde.lastIndexOf("#") + 1)} ${x.verbo}${x.porCapa ? ` por ${x.por!.join(",")}` : ""}`);
     // La tabla de licencias cuelga del executeUseCase que corre GetExpiringLicenses; la de pendientes, del de GetStatisticalSummary.
     expect(a("tabla-licencias")).toEqual(["executeUseCase lee_de por GetExpiringLicenses.execute,LicenciasRepo.vencen"]);
     expect(a("tabla-pendientes")).toEqual(["executeUseCase lee_de por CountPending.execute"]);

@@ -307,7 +307,7 @@ button.pestana { border-top: 0; border-left: 0; border-right: 0; background: non
 .lista small { color: var(--suave); }
 .capa { display: inline-block; padding: 1px 7px; border-radius: 6px; font-size: 11px; font-weight: 600; color: #0A0C11; background: var(--archivo); }
 .capa-entrada { background: var(--svc); color: #FFFFFF; } .capa-logica { background: var(--repo); } .capa-dominio { background: var(--feat); }
-.capa-datos { background: var(--tabla); } .capa-interfaz { background: var(--endpoint); } .capa-otros { background: var(--archivo); }
+.capa-datos { background: var(--tabla); } .capa-interfaz { background: var(--endpoint); } .capa-otros, .capa-sin_capa { background: var(--archivo); }
 .recorrido { border: 1px solid var(--borde); border-radius: 12px; padding: 10px 14px; margin: 0 0 8px; background: var(--tarjeta); }
 .recorrido summary { cursor: pointer; }
 .traza { margin: 8px 0 4px; border: 1px solid var(--borde); border-radius: 10px; overflow: hidden; background: var(--fondo); }

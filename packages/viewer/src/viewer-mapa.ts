@@ -1,12 +1,17 @@
-import { BAJAR_JS, DEPENDE_JS, IMPACTO_JS, SUBIR_JS } from "@flowbrain/core";
+import { BAJAR_JS, DEPENDE_JS, IMPACTO_CODIGO_JS, IMPACTO_JS, SUBIR_JS } from "@flowbrain/core";
+import { IMPACTO_VISOR_JS } from "./impacto-visor.js";
 
 /**
- * "Impacto" (si cambia esta pieza, qué se ve afectado, por niveles y con el porqué) y el enrutador de todo el visor:
+ * "Impacto" (si cambia esta pieza, qué se ve afectado, por profundidad y con el porqué) y el enrutador de todo el visor:
  * `#/funcionalidades`, `#/f/<id>`, `#/impacto[/<id>]`, `#/fidelidad`, `#/especificaciones[/<feat>]`, `#/sin-asociar`, `#/contratos`, `#/n/<id>` (ficha técnica de cualquier pieza), `#/grafo[/<id>]`, `#/traza/<id>` (su trazabilidad completa en el Diagrama 2D). Los enlaces viejos `#/mapa[/<id>]` (la vista
  * de dependencias, que se quitó) abren el mapa 3D. JavaScript plano dentro de `String.raw`: sin backticks ni `${`.
  */
 export const MAPA_JS =
   IMPACTO_JS +
+  "\n" +
+  IMPACTO_CODIGO_JS +
+  "\n" +
+  IMPACTO_VISOR_JS +
   "\n" +
   DEPENDE_JS +
   "\n" +
@@ -22,20 +27,7 @@ export const MAPA_JS =
   fichas.forEach(function (f) { porFicha[f.id] = f; });
   // Símbolos del índice de código (clases, métodos, funciones, hooks…): no son nodos del grafo, pero también tienen
   // impacto, el de quién los llama o los usa. Id: "archivo#Nombre", como los cita el motor.
-  var COD = D.codigo || null, SIMS = [], SIM = {}, simsDeArchivo = {}, llamanA = {}, llamaDe = {}, atiendeDe = {};
-  if (COD) {
-    COD.archivos.forEach(function (a) {
-      var lista = simsDeArchivo[a[0]] = [];
-      a[1].forEach(function (x) { var y = { id: a[0] + "#" + x[0], n: x[0], t: x[1], a: a[0], l: x[2], i: SIMS.length }; SIMS.push(y); SIM[y.id] = y; lista.push(y.i); });
-    });
-    var arista = function (v) { return function (r) { (llamanA[r[0]] = llamanA[r[0]] || []).push({ o: r[1], l: r[2], v: v, x: r[3] || null }); (llamaDe[r[1]] = llamaDe[r[1]] || []).push({ o: r[0], l: r[2], v: v, x: r[3] || null }); }; };
-    COD.llaman.forEach(arista("llama_a"));
-    COD.usan.forEach(arista("usa"));
-    COD.atiende.forEach(function (r) { (atiendeDe[r[0]] = atiendeDe[r[0]] || []).push(r[1]); });
-  }
-  // Las funcionalidades dueñas de cada archivo.
-  var duenas = {};
-  fichas.forEach(function (f) { (f.codigo || []).forEach(function (a) { (duenas[a] = duenas[a] || []).push(f.id); }); });
+  var COD = D.codigo || null, IXV = indiceDelVisor(COD), SIMS = IXV.SIMS, SIM = IXV.SIM, simsDeArchivo = IXV.simsDeArchivo, llamanA = IXV.llamanA, llamaDe = IXV.llamaDe, atiendeDe = IXV.atiendeDe;
   var nombre = function (id) { return porId[id] ? porId[id].n : SIM[id] ? SIM[id].n : id; };
   var tipo = function (id) { return porId[id] ? porId[id].t : SIM[id] ? SIM[id].t : ""; };
   // Dónde está un símbolo: "repo:ruta#Ln".
@@ -61,8 +53,8 @@ export const MAPA_JS =
         archivo: "archivos", test: "archivos de test", contrato: "contratos", team: "equipos", decision: "decisiones",
         hook: "hooks", clase: "clases", metodo: "métodos", funcion: "funciones", interfaz: "interfaces", tipo: "tipos", enum: "enums", constante: "constantes", modelo: "modelos", objeto: "objetos" });
     VERBO = L(
-      { se_atiende_con: "is served by", tiene_codigo: "holds the code of", usa: "uses", escribe_en: "writes to", lee_de: "reads", llama_a: "calls", implementa: "is implemented by", vive_en: "lives in", publica_en: "publishes to", consume_de: "consumes from", depende_de: "depends on", alimenta: "receives messages from" },
-      { se_atiende_con: "se atiende con", tiene_codigo: "tiene el código de", usa: "usa", escribe_en: "escribe en", lee_de: "lee", llama_a: "llama a", implementa: "está implementada por", vive_en: "vive en", publica_en: "publica en", consume_de: "consume de", depende_de: "depende de", alimenta: "recibe mensajes de" });
+      { se_atiende_con: "is served by", envuelve: "is wrapped by", tiene_codigo: "holds the code of", usa: "uses", escribe_en: "writes to", lee_de: "reads", llama_a: "calls", implementa: "is implemented by", vive_en: "lives in", publica_en: "publishes to", consume_de: "consumes from", depende_de: "depends on", alimenta: "receives messages from" },
+      { se_atiende_con: "se atiende con", envuelve: "está envuelto por", tiene_codigo: "tiene el código de", usa: "usa", escribe_en: "escribe en", lee_de: "lee", llama_a: "llama a", implementa: "está implementada por", vive_en: "vive en", publica_en: "publica en", consume_de: "consume de", depende_de: "depende de", alimenta: "recibe mensajes de" });
     VERBO_IDA = L(
       { usa: "uses", escribe_en: "writes to", lee_de: "reads", llama_a: "calls", implementa: "relies on", vive_en: "lives in", publica_en: "publishes to", consume_de: "consumes from", depende_de: "depends on", alimenta: "receives messages from" },
       { usa: "usa", escribe_en: "escribe en", lee_de: "lee", llama_a: "llama a", implementa: "se apoya en", vive_en: "vive en", publica_en: "publica en", consume_de: "consume de", depende_de: "depende de", alimenta: "recibe mensajes de" });
@@ -237,54 +229,9 @@ export const MAPA_JS =
    * Igual que en el impacto, "implementa" solo se sigue desde el origen, y un servicio alcanzado no se expande: sería
    * todo lo que ese servicio toca. Los verbos de esa dirección están en VERBO_IDA (tablas()).
    */
-  /**
-   * El impacto de un símbolo o de un archivo, como quien_llama: quién lo llama o lo usa, y quién llama a esos, por
-   * niveles. Desde el código salta al grafo por dos puentes: el endpoint que atiende un símbolo alcanzado y la
-   * funcionalidad dueña de su archivo; de ahí sigue el impacto del grafo.
-   */
-  function impactoDeCodigo(id) {
-    var origen = SIM[id] ? [SIM[id].i] : simsDeArchivo[id] || [];
-    var visto = {}, niveles = [], puentes = [];
-    visto[id] = true;
-    origen.forEach(function (i) { visto[SIMS[i].id] = true; });
-    var poner = function (nv, x) { while (niveles.length <= nv) niveles.push([]); niveles[nv].push(x); };
-    var alPuente = function (i, nv) {
-      (atiendeDe[i] || []).forEach(function (ep) { puentes.push({ id: ep, via: SIMS[i].id, verbo: "se_atiende_con", nv: nv + 1 }); });
-      (duenas[SIMS[i].a] || []).forEach(function (f) { puentes.push({ id: f, via: SIMS[i].a === id ? id : SIMS[i].id, verbo: "tiene_codigo", nv: nv + 1 }); });
-    };
-    origen.forEach(function (i) { alPuente(i, -1); });
-    // Por encima de un ejecutor genérico solo se sigue a los llamadores que le pasan la clase por la que se llegó
-    // (subirPorLlamada, la misma regla que quien_llama): un caso de uso no arrastra a todos los endpoints (dec. 259).
-    var clase = function (sid) { var h = sid.indexOf("#"), p = sid.lastIndexOf("."); return p > h && h > 0 ? sid.slice(sid.indexOf(":") + 1, p) : null; };
-    var frente = origen.map(function (i) { return { i: i, r: null }; }), nv = 0, expandido = {};
-    origen.forEach(function (i) { expandido[i + "|"] = true; });
-    while (frente.length) {
-      var sig = [];
-      frente.forEach(function (f) {
-        var i = f.i;
-        (llamanA[i] || []).forEach(function (r) {
-          var s = subirPorLlamada(f.r, r.x || {}, clase(SIMS[i].id));
-          if (!s.sigue) return;
-          var o = SIMS[r.o], e = r.o + "|" + (s.r ? s.r.por + "=" + s.r.clase : "");
-          if (!visto[o.id]) {
-            visto[o.id] = true;
-            poner(nv, { id: o.id, via: SIMS[i].id, verbo: r.v });
-            alPuente(r.o, nv);
-          }
-          if (!expandido[e]) { expandido[e] = true; sig.push({ i: r.o, r: s.r }); }
-        });
-      });
-      frente = sig; nv++;
-    }
-    puentes.sort(function (a, b) { return a.nv - b.nv; }).forEach(function (p) {
-      if (visto[p.id] || !porId[p.id]) return;
-      visto[p.id] = true;
-      poner(p.nv, { id: p.id, via: p.via, verbo: p.verbo });
-      impacto(deps, p.id).forEach(function (nivel, j) { nivel.forEach(function (x) { if (!visto[x.id]) { visto[x.id] = true; poner(p.nv + j + 1, x); } }); });
-    });
-    return niveles.filter(function (x) { return x.length; }).map(function (x) { return x.sort(function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; }); });
-  }
-  /** De qué depende un símbolo o un archivo: lo que llama y lo que usa, por niveles (hasta 8, como en el grafo). */
+  /** El impacto de un símbolo o de un archivo (dec. 283): impactoDelVisor, sobre impactoDeCodigo del core, como el MCP. */
+  function impactoDelCodigo(id) { return impactoDelVisor(id, IXV, { nodes: D.nodes, fichas: fichas, deps: deps, porId: porId }); }
+  /** De qué depende un símbolo o un archivo: lo que llama y lo que usa, por profundidad (sin tope, como en el grafo). */
   function dependeDeCodigo(id) {
     var origen = SIM[id] ? [SIM[id].i] : simsDeArchivo[id] || [];
     // Desde un ejecutor genérico solo se baja a lo que le pasó quien lo llamó (bajarPorLlamada, dec. 259).
@@ -312,6 +259,7 @@ export const MAPA_JS =
   }
   function conNivel(niveles) {
     var info = {};
+    // Profundidad: a cuántos saltos de la pieza está cada una, el camino más corto (dec. 281).
     niveles.forEach(function (nv, i) { nv.forEach(function (x) { x.nivel = i + 1; info[x.id] = x; }); });
     return { todos: [].concat.apply([], niveles), info: info };
   }
@@ -319,7 +267,7 @@ export const MAPA_JS =
   // ---------- Detalle: lo que afecta una pieza o de qué depende, con su filtro ----------
   // DET: { id, items: [{ id, t, c, nivel, porque }] } de la pestaña a la vista.
   var DET = { id: "", activa: "afecta", items: [] };
-  var nivelDe = function (v) { return v === "1" ? L("Direct", "Directo") : L("Level ", "Nivel ") + v; };
+  var nivelDe = function (v) { return v === "1" ? L("Direct", "Directo") : L("Depth ", "Profundidad ") + v; };
   var cfgDet = function () {
     return {
       pre: "imd", unidad: L(["piece", "pieces", "f"], ["pieza", "piezas", "f"]), todos: L("everything reached", "todo lo alcanzado"),
@@ -332,13 +280,13 @@ export const MAPA_JS =
       buscar: { ph: L("Search what is reached: name, id or why…", "Buscar en lo alcanzado: nombre, id o por qué…"), texto: function (x) { return nombre(x.id) + " " + x.id + " " + x.porque; } },
       campos: [
         campoTipo(L("All", "Todos")), campoCerebro(),
-        { id: "nivel", etiqueta: L("Level", "Nivel"), propio: L("the chosen level", "el nivel elegido"), de: function (x) { return String(x.nivel); },
+        { id: "nivel", etiqueta: L("Depth", "Profundidad"), propio: L("the chosen depth", "la profundidad elegida"), de: function (x) { return String(x.nivel); },
           valores: function () { var n = {}; DET.items.forEach(function (x) { n[x.nivel] = (n[x.nivel] || 0) + 1; }); return Object.keys(n).sort(function (a, b) { return a - b; }).map(function (v) { return [v, nivelDe(v), n[v]]; }); },
           etiquetaDe: nivelDe, palabra: function (v) { return nivelDe(v).toLowerCase(); } }
       ],
       paneles: [
         { titulo: L("By piece type", "Por tipo de pieza"), campo: "tipo" },
-        { titulo: L("By level", "Por nivel"), campo: "nivel", orden: "fijo" },
+        { titulo: L("By depth", "Por profundidad"), campo: "nivel", orden: "fijo" },
         { titulo: L("By brain", "Por cerebro"), campo: "cerebro" }
       ],
       alCambiar: function (todo) { var l = document.getElementById("imd-lista"); if (!todo && l) l.innerHTML = listaDetalle(); else mostrarImpacto(DET.id, DET.activa); }
@@ -362,7 +310,7 @@ export const MAPA_JS =
     var porTipo = {};
     xs.forEach(function (x) { (porTipo[x.t] = porTipo[x.t] || []).push(x); });
     var porNivel = function (ys) { return ys.slice().sort(function (a, b) { return a.nivel - b.nivel || (nombre(a.id) < nombre(b.id) ? -1 : 1); }); };
-    var item = function (x) { return "<li>" + ligado(x.id) + " <small>· " + (SIM[x.id] ? "<code>" + esc(donde(x.id)) + "</code> · " : "") + (x.nivel > 1 ? L("level ", "nivel ") + x.nivel : L("direct", "directo")) + enlaceImp(x) + "</small><br><small>" + esc(x.porque) + "</small></li>"; };
+    var item = function (x) { return "<li>" + ligado(x.id) + " <small>· " + (SIM[x.id] ? "<code>" + esc(donde(x.id)) + "</code> · " : "") + (x.nivel > 1 ? L("depth ", "profundidad ") + x.nivel : L("direct", "directo")) + enlaceImp(x) + "</small><br><small>" + esc(x.porque) + "</small></li>"; };
     var tipos = Object.keys(porTipo).sort(porOrden);
     return flDet.resultado(xs, "", DET.activa === "afecta" ? '<button type="button" class="boton" id="copiar-impacto">' + L("Copy as list", "Copiar como lista") + "</button>" : "") +
       '<div class="grupos-impacto' + (tipos.length === 1 ? " uno" : "") + '">' + tipos.map(function (t) {
@@ -377,7 +325,7 @@ export const MAPA_JS =
     var xs = flDet.filtrar(), n = porId[DET.id];
     var feats = xs.filter(function (x) { return porFicha[x.id]; }), tecnicas = xs.filter(function (x) { return !porFicha[x.id]; });
     var porNivel = function (ys) { return ys.slice().sort(function (a, b) { return a.nivel - b.nivel || (nombre(a.id) < nombre(b.id) ? -1 : 1); }); };
-    var plano = function (x) { return "- " + nombre(x.id) + " (" + (TIPO[x.t] || x.t) + (SIM[x.id] ? ", " + donde(x.id) : "") + ", " + (x.nivel > 1 ? L("level ", "nivel ") + x.nivel : L("direct", "directo")) + "): " + x.porque; };
+    var plano = function (x) { return "- " + nombre(x.id) + " (" + (TIPO[x.t] || x.t) + (SIM[x.id] ? ", " + donde(x.id) : "") + ", " + (x.nivel > 1 ? L("depth ", "profundidad ") + x.nivel : L("direct", "directo")) + "): " + x.porque; };
     copia = L("Impact of changing ", "Impacto de cambiar ") + (n ? n.n : DET.id) + " (" + DET.id + ")" + (flDet.activos().length ? " — " + flDet.activos().join(", ") : "") + "\n\n" +
       (feats.length ? L("Features:\n", "Funcionalidades:\n") + porNivel(feats).map(plano).join("\n") + "\n\n" : "") +
       (tecnicas.length ? L("Technical pieces:\n", "Piezas técnicas:\n") + porNivel(tecnicas).map(plano).join("\n") + "\n" : "");
@@ -388,7 +336,7 @@ export const MAPA_JS =
     if (!id || (!porId[id] && !SIM[id])) return inicioImpacto();
     cerebroActual = cerebroDe(id);
     var codigo = SIM[id] || simsDeArchivo[id];
-    var imp = conNivel(codigo ? impactoDeCodigo(id) : impacto(deps, id)), dep = conNivel(codigo ? dependeDeCodigo(id) : dependeDe(deps, id, tipo));
+    var imp = conNivel(codigo ? impactoDelCodigo(id) : impacto(deps, id)), dep = conNivel(codigo ? dependeDeCodigo(id) : dependeDe(deps, id, tipo));
     // Afectados: "lee Club, que …" (de la pieza hacia atrás). Dependencias: "se apoya en /x, que llama a …" (de la pieza hacia adelante).
     var porque = function (x) {
       var partes = [];

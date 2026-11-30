@@ -324,7 +324,7 @@ export const PRODUCTO_JS = String.raw`
 
   // ---------- Cómo está construida ----------
   // Tablas de etiquetas como funciones: se leen al pintar, en el idioma del momento.
-  var CAPA = function () { return { entrada: L("Entry", "Entrada"), logica: L("Logic", "Lógica"), dominio: L("Domain", "Dominio"), datos: L("Data and integrations", "Datos e integraciones"), interfaz: L("Interface", "Interfaz"), otros: L("Other", "Otros") }; };
+  var CAPA = function () { return { entrada: L("Entry", "Entrada"), logica: L("Logic", "Lógica"), dominio: L("Domain", "Dominio"), datos: L("Data and integrations", "Datos e integraciones"), interfaz: L("Interface", "Interfaz"), sin_capa: L("No layer", "Sin capa"), otros: L("No layer", "Sin capa") }; };
   var VERBO_TOQUE = function () { return { lee_de: L("reads", "lee"), escribe_en: L("writes to", "escribe en"), llama_a: L("calls", "llama a") }; };
   var capa = function (c) { return '<span class="capa capa-' + esc(c) + '">' + esc(CAPA()[c] || c) + "</span>"; };
   function corta(f, archivo) {

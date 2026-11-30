@@ -17,7 +17,7 @@ type Vistas = {
   acomodarDiagrama: (r: unknown) => { pos: Pos; cajas: Array<{ c: number; x: number; ancho: number }> };
   fichaDe: (id: string) => string;
   cerebrosEnOrden: (r: unknown) => number[];
-  vistaDiagrama: (r: unknown, verTodo?: boolean) => { nodos: Array<{ id: string; _niv?: number }>; aristas: Array<{ desde: string; hasta: string; por?: string[] }>; chips: Record<string, string[]>; nTransv: number };
+  vistaDiagrama: (r: unknown, verTodo?: boolean, capaOff?: Record<string, boolean>) => { nodos: Array<{ id: string; profundidad?: number; _cc?: { capa: string; clave: number; orden: number }; _col?: number }>; aristas: Array<{ desde: string; hasta: string; por?: string[]; porCapa?: true }>; chips: Record<string, string[]>; nTransv: number };
   r: unknown;
   caminoDiagrama: (id: string, aristas: Array<{ desde: string; hasta: string }>) => { nodos: Record<string, boolean>; flechas: Record<string, boolean> };
   curvaDg: (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) => { d: string; sx: number; sy: number };
@@ -103,7 +103,7 @@ describe("trazabilidad: Diagrama (2D) y ficha del nodo", () => {
     expect(Math.abs(p["api/tabla-x"]!.y - p["api/tabla-y"]!.y)).toBeGreaterThanOrEqual(p["api/tabla-x"]!.h);
   });
 
-  it("el diagrama oculta las piezas transversales, une cada llamador con lo que el ejecutor llamó para él y pone los métodos por nivel", () => {
+  it("el diagrama oculta las piezas transversales, une cada llamador con lo que el ejecutor llamó para él y ordena los métodos de la misma capa por sus llamadas", () => {
     const paso = (simbolo: string, archivo: string, nivel: number, toca: unknown[] = []) => ({ simbolo, evidencia: `repo:${archivo}#L1`, capa: "logica", nivel, desde: null, toca });
     const D = {
       cerebros: [], dependencias: [],
@@ -145,17 +145,54 @@ describe("trazabilidad: Diagrama (2D) y ficha del nodo", () => {
     const via = oc.aristas.filter((a) => a.por).map((a) => `${a.desde} -> ${a.hasta} (${a.por!.join()})`);
     expect(via.sort()).toEqual([`${m("a.ts", "CasoA.execute")} -> ${m("b.ts", "CasoB.execute")} (exec)`, `${m("svc.ts", "Svc.run")} -> ${m("a.ts", "CasoA.execute")} (exec)`].sort());
     expect(oc.chips[m("b.ts", "CasoB.execute")]).toEqual(["Err.adapt"]);
-    // Niveles: la sangría del recorrido sin el ejecutor.
-    const niv = Object.fromEntries(oc.nodos.filter((x) => x._niv !== undefined).map((x) => [x.id.slice(x.id.indexOf("#") + 1), x._niv]));
+    // Columnas: todos son de la capa lógica; dentro de ella, el orden de las llamadas sin el ejecutor (dec. 282).
+    const niv = Object.fromEntries(oc.nodos.filter((x) => x._cc !== undefined).map((x) => [x.id.slice(x.id.indexOf("#") + 1), x._cc!.orden]));
     expect(niv).toEqual({ "Ctrl.run": 0, "Svc.run": 1, "CasoA.execute": 2, "RepoA.save": 3, "CasoB.execute": 3, "RepoB.get": 4 });
     // Con todo a la vista: nada oculto ni unido por un ejecutor, y el ciclo exec → CasoA → exec no dispara los niveles.
     const todo = v.vistaDiagrama(v.r, true);
     expect(todo.nTransv).toBe(0);
     expect(todo.aristas.some((a) => a.por)).toBe(false);
-    const nivT = Object.fromEntries(todo.nodos.filter((x) => x._niv !== undefined).map((x) => [x.id.slice(x.id.indexOf("#") + 1), x._niv]));
+    const nivT = Object.fromEntries(todo.nodos.filter((x) => x._cc !== undefined).map((x) => [x.id.slice(x.id.indexOf("#") + 1), x._cc!.orden]));
     expect(nivT["exec"]).toBe(2);
     expect(nivT["CasoA.execute"]).toBe(3);
     expect(Math.max(...Object.values(nivT) as number[])).toBeLessThan(8);
+  });
+
+  it("el filtro es por capa (dec. 282): columnas en el orden del flujo, lo apagado se va con flechas puenteadas, y la profundidad no cambia", () => {
+    // entrada → lógica → (sin capa) → datos → tabla; la lógica también lee directo otra tabla.
+    const paso = (simbolo: string, archivo: string, capa: string, nivel: number, toca: unknown[] = []) => ({ simbolo, evidencia: `repo:${archivo}#L1`, capa, nivel, desde: null, toca });
+    const D = {
+      cerebros: [], dependencias: [],
+      nodes: [{ id: "svc:GET:/x", t: "endpoint", n: "GET /x" }, { id: "tabla-a", t: "tabla", n: "a" }, { id: "tabla-b", t: "tabla", n: "b" }],
+      edges: [],
+      funcionalidades: [{ id: "feat-x", recorridos: [{ endpoint: "svc:GET:/x", pasos: [
+        paso("XController.get", "x.controller.ts", "entrada", 0),
+        paso("XService.get", "x.service.ts", "logica", 1, [{ verbo: "lee_de", hasta: "tabla-b", endpoint: null }]),
+        paso("armar", "util/armar.ts", "sin_capa", 2),
+        paso("XRepo.find", "x.repository.ts", "datos", 3, [{ verbo: "lee_de", hasta: "tabla-a", endpoint: null }]),
+      ] }] }],
+    };
+    const v = vistas(D, false, "svc:GET:/x");
+    const m = (a: string, s: string) => `m:repo:${a}#${s}`;
+    const todo = v.vistaDiagrama(v.r, true, {});
+    const col = (id: string) => todo.nodos.find((x) => x.id === id)!._col!;
+    // Entrada, lógica, el sin capa al lado de quien lo llama (lógica), datos: de izquierda a derecha.
+    expect(col(m("x.controller.ts", "XController.get"))).toBeLessThan(col(m("x.service.ts", "XService.get")));
+    expect(col(m("x.service.ts", "XService.get"))).toBeLessThan(col(m("util/armar.ts", "armar")));
+    expect(col(m("util/armar.ts", "armar"))).toBeLessThan(col(m("x.repository.ts", "XRepo.find")));
+    expect(todo.nodos.find((x) => x.id === m("util/armar.ts", "armar"))!._cc!.capa).toBe("sin_capa");
+    // Profundidad desde el endpoint: el controlador 1, el servicio 2, el sin capa 3, el repo 4.
+    expect(Object.fromEntries(todo.nodos.filter((x) => x._cc).map((x) => [x.id.slice(x.id.indexOf("#") + 1), x.profundidad]))).toEqual({ "XController.get": 1, "XService.get": 2, armar: 3, "XRepo.find": 4 });
+    // Apagar «lógica» y «sin capa»: se van, y el controlador queda unido al repo y a la tabla que leía el servicio.
+    const sin = v.vistaDiagrama(v.r, true, { logica: true, sin_capa: true });
+    const ids = sin.nodos.map((x) => x.id);
+    expect(ids).not.toContain(m("x.service.ts", "XService.get"));
+    expect(ids).not.toContain(m("util/armar.ts", "armar"));
+    const puentes = sin.aristas.filter((a) => a.porCapa).map((a) => `${a.desde.slice(a.desde.indexOf("#") + 1)} -> ${a.hasta.slice(a.hasta.indexOf("#") + 1)} (${a.por!.join(",")})`).sort();
+    expect(puentes).toEqual(["XController.get -> XRepo.find (XService.get,armar)", "XController.get -> tabla-b (XService.get)"]);
+    // Lo que queda conserva su profundidad y su columna (no dependen de lo que se oculta).
+    expect(sin.nodos.find((x) => x.id === m("x.repository.ts", "XRepo.find"))!.profundidad).toBe(4);
+    expect(sin.nodos.find((x) => x.id === m("x.repository.ts", "XRepo.find"))!._col).toBe(col(m("x.repository.ts", "XRepo.find")));
   });
 
   it("cada flecha sale de un punto en el borde de su caja (derecho, o izquierdo si va hacia atrás)", () => {

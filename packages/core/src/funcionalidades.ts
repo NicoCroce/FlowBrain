@@ -1,4 +1,5 @@
 import { cmp, cmpTuple } from "./canonical.js";
+import { capaDe, type Capa } from "./capas.js";
 import { MARCA_FIN, MARCA_INICIO } from "./render.js";
 import { dentroDe, TEST_REF, type CasoDeUso, type Especificacion, type Graph, type Hallazgo } from "./schema.js";
 
@@ -111,32 +112,6 @@ export interface PantallaFicha {
   /** Endpoints que llama, en el orden del recorrido. */
   endpoints: string[];
   recorrido: { pasos: Paso[]; truncado?: true };
-}
-
-/** Capa de un archivo, por convención de nombres (sufijo del archivo y, si no, la carpeta más profunda que coincida). */
-export type Capa = "entrada" | "logica" | "dominio" | "datos" | "interfaz" | "otros";
-export const CAPAS: readonly Capa[] = ["entrada", "logica", "dominio", "datos", "interfaz", "otros"];
-
-const SUFIJOS: Array<[RegExp, Capa]> = [
-  [/[.-](controller|resolver|routes?|router|gateway)\.[^.]+$|Controller\.php$|(^|\/)route\.[cm]?[jt]sx?$/i, "entrada"],
-  [/[.-](service|use-?case|interactor|command|handler|saga|job|listener|action)\.[^.]+$|(Service|Action|Job|Listener)\.php$/i, "logica"],
-  [/[.-](repository|repo|dao|sql|migration|client|adapter|api)\.[^.]+$|Repository\.php$/i, "datos"],
-  [/[.-](entity|model|vo|value-object|aggregate|enum|types?)\.[^.]+$|(^|\/)(types?|models?|entities)\.[^./]+$/i, "dominio"],
-  [/\.(tsx|jsx|vue|svelte|blade\.php|twig)$/i, "interfaz"],
-];
-const CARPETAS: Array<[RegExp, Capa]> = [
-  [/^(controllers?|routes?|resolvers?|endpoints?)$/i, "entrada"],
-  [/^(services?|application|use-?cases?|usecases|actions|commands|queries|hooks|store|stores|slices|state|jobs|listeners)$/i, "logica"],
-  [/^(domain|domains|entities|entity|models?|value-?objects?|types|enums)$/i, "dominio"],
-  [/^(repositor(y|ies)|persistence|infrastructure|infra|db|database|migrations|dao|api|clients?|adapters|integrations|external)$/i, "datos"],
-  [/^(components?|pages?|views?|screens?|ui|layouts?|templates|resources)$/i, "interfaz"],
-];
-
-export function capaDe(ruta: string): Capa {
-  for (const [re, c] of SUFIJOS) if (re.test(ruta)) return c;
-  const carpetas = ruta.split("/").slice(0, -1).reverse();
-  for (const d of carpetas) for (const [re, c] of CARPETAS) if (re.test(d)) return c;
-  return "otros";
 }
 
 /**
@@ -272,8 +247,18 @@ export interface Paso {
   simbolo: string;
   evidencia: string;
   capa: Capa;
-  /** Profundidad en el recorrido (0 = el método que atiende el endpoint) y quién lo llama. */
+  /**
+   * Posición en el árbol del recorrido (la sangría: 0 = el método de inicio) y quién lo llama (`desde`). Es la forma
+   * del árbol, no una medida: un método llamado desde dos lugares se expande donde el recorrido llegó primero. Para
+   * medir, `profundidad` (dec. 281).
+   */
   nivel: number;
+  /**
+   * Distancia mínima, en llamadas, desde el inicio de la pregunta (el endpoint o la pantalla es 0, su método 1; desde
+   * un método, ese método es 0), por los pasos del recorrido. Igual en todas las apariciones del método y no depende
+   * del orden en que están escritas las llamadas (dec. 281). Ausente en índices anteriores a la versión 7.
+   */
+  profundidad?: number;
   desde: string | null;
   toca: Toque[];
   /** Hueco conocido: p. ej. un repositorio sin acceso a tabla detectado. Ausente si no hay nada que advertir. */
@@ -416,8 +401,10 @@ export function podar(pasos: Paso[]): Paso[] {
   // Las funciones en el camino hacia algo que toca datos o servicios también se ven: en el front son los
   // componentes y hooks entre la pantalla y la llamada a la API.
   const camino = new Set<Paso>();
+  // Un paso repetido que resume lo que tocó también cuenta: si no, una función suelta se ve o no según qué llamada
+  // está escrita primero (la que expandió al método la primera vez), y el recorrido dependería del orden (dec. 281).
   pasos.forEach((p, i) => {
-    if (!p.toca.length || p.repite) return;
+    if (!p.toca.length) return;
     let nivel = p.nivel;
     for (let j = i - 1; j >= 0 && nivel > 0; j--) {
       if (pasos[j]!.nivel < nivel) {
@@ -439,6 +426,35 @@ export function podar(pasos: Paso[]): Paso[] {
     } else pila.push({ nivel: p.nivel, visible: null });
   }
   return out;
+}
+/**
+ * La profundidad de cada paso (dec. 281): la distancia mínima en llamadas desde el inicio, por las aristas del árbol
+ * (cada paso cuelga del de arriba en su sangría), con un recorrido a lo ancho. Un método es el mismo en todas sus
+ * apariciones (la primera que se expandió y las `repite`), así que todas llevan el mismo número, y no depende del orden
+ * en que están escritas las llamadas. `base`: la profundidad de los pasos de sangría 0.
+ */
+export function conProfundidad(pasos: Paso[], base = 0): Paso[] {
+  const clave = (p: Paso) => `${p.evidencia.slice(0, p.evidencia.indexOf("#") < 0 ? undefined : p.evidencia.indexOf("#"))}#${p.simbolo}`;
+  const hijos = new Map<string, string[]>();
+  const raices: string[] = [];
+  const pila: string[] = [];
+  for (const p of pasos) {
+    const k = clave(p);
+    pila.length = p.nivel;
+    const padre = p.nivel > 0 ? pila[p.nivel - 1] : undefined;
+    if (padre === undefined) raices.push(k);
+    else if (padre !== k) (hijos.get(padre) ?? hijos.set(padre, []).get(padre)!).push(k);
+    pila[p.nivel] = k;
+  }
+  const prof = new Map<string, number>();
+  const cola: string[] = [];
+  for (const k of raices) if (!prof.has(k)) { prof.set(k, base); cola.push(k); }
+  for (let i = 0; i < cola.length; i++) {
+    const k = cola[i]!, d = prof.get(k)!;
+    for (const h of hijos.get(k) ?? []) if (!prof.has(h)) { prof.set(h, d + 1); cola.push(h); }
+  }
+  for (const p of pasos) p.profundidad = prof.get(clave(p)) ?? base + p.nivel;
+  return pasos;
 }
 /** Solo la raíz, lo que toca datos o servicios y los pasos en el camino hacia eso (para recorridos de pantallas). */
 export function soloCamino(pasos: Paso[]): Paso[] {
@@ -581,7 +597,8 @@ export interface Recorredor {
   /** Método o función que atiende un endpoint (por la evidencia del endpoint). */
   atiende(endpoint: string): { archivo: string; simbolo: string } | null;
   desdeEndpoint(endpoint: string): Recorrido;
-  desdeSimbolo(archivo: string, simbolo: string): { pasos: Paso[]; truncado: boolean };
+  /** `base`: la profundidad del método de inicio (0 si se pregunta por él; 1 si se llegó desde un endpoint o pantalla). */
+  desdeSimbolo(archivo: string, simbolo: string, base?: number): { pasos: Paso[]; truncado: boolean };
 }
 
 /** Recorridos sobre las invocaciones de `_build/files`, con los accesos y llamadas de la extracción atribuidos a cada método. */
@@ -613,7 +630,7 @@ export function crearRecorredor(
     const h = e ? simboloDeLinea(e, Number(m![2])) : null;
     return h ? { archivo: m![1]!, simbolo: h.nombre } : null;
   };
-  const desdeSimbolo = (inicio: string, simboloInicio: string) => {
+  const desdeSimbolo = (inicio: string, simboloInicio: string, base = 0) => {
     const pasos: Paso[] = [];
     let truncado = false;
     // Lo que tocó cada método visitado, sumando lo que llama; `null` mientras se está recorriendo (recursión).
@@ -630,7 +647,7 @@ export function crearRecorredor(
       const est = estructura.get(archivo);
       const s = est?.simbolos.find((x) => x.nombre === simbolo);
       const desdeL = s?.linea ?? 1, hastaL = s?.fin ?? desdeL;
-      const base = { simbolo, evidencia: `${archivo}#L${desdeL}`, capa: capaDe(archivo.slice(archivo.indexOf(":") + 1)), nivel, desde, ...(via ? { via } : {}), ...(roles.has(`${archivo}#${simbolo}`) ? { rol: ROL_MANEJO_ERRORES } : {}), ...(enFalla ? { soloSiFalla: true as const } : {}) };
+      const base = { simbolo, evidencia: `${archivo}#L${desdeL}`, capa: capaDe(archivo, simbolo), nivel, desde, ...(via ? { via } : {}), ...(roles.has(`${archivo}#${simbolo}`) ? { rol: ROL_MANEJO_ERRORES } : {}), ...(enFalla ? { soloSiFalla: true as const } : {}) };
       if (resumen.has(k)) {
         const r = resumen.get(k);
         pasos.push({ ...base, toca: r ? [...r] : [], repite: r ? "antes" : "ciclo" });
@@ -729,7 +746,7 @@ export function crearRecorredor(
       resumen.set(k, total.sort(ordenToque));
     };
     visitar(inicio, simboloInicio, 0, null);
-    return { pasos: marcarHuecos(podar(pasos)), truncado };
+    return { pasos: conProfundidad(marcarHuecos(podar(pasos)), base), truncado };
   };
   return {
     atiende,
@@ -737,7 +754,7 @@ export function crearRecorredor(
     desdeEndpoint: (ep) => {
       const h = atiende(ep);
       if (!h) return { endpoint: ep, pasos: [] };
-      const r = desdeSimbolo(h.archivo, h.simbolo);
+      const r = desdeSimbolo(h.archivo, h.simbolo, 1);
       return r.truncado ? { endpoint: ep, pasos: r.pasos, truncado: true } : { endpoint: ep, pasos: r.pasos };
     },
   };
@@ -774,7 +791,8 @@ export function fichasDeFuncionalidades(
           .map((c) => ({ c, r: recPantalla.desdeSimbolo(c.slice(0, c.lastIndexOf("#")), c.slice(c.lastIndexOf("#") + 1)) }))
           .filter((x) => x.c === propio || x.r.pasos.some((p) => p.toca.length))
           .map((x) => x.r);
-        const r = { pasos: soloCamino(crudos.flatMap((c) => c.pasos)), truncado: crudos.some((c) => c.truncado) };
+        // La pantalla es 0 y lo que dibuja, 1; después de quedarse con el camino a la API, la profundidad se vuelve a medir.
+        const r = { pasos: conProfundidad(soloCamino(crudos.flatMap((c) => c.pasos)), 1), truncado: crudos.some((c) => c.truncado) };
         const endpoints = [...new Set(r.pasos.flatMap((p) => p.toca.flatMap((t) => (t.verbo === "llama_a" && t.endpoint ? [t.endpoint] : []))))];
         return [
           {
@@ -854,9 +872,9 @@ export function fichasDeFuncionalidades(
     const agregarDominio = (k: string) => {
       const e = estructura.get(k);
       if (!e) return;
-      if (capaDe(k.slice(k.indexOf(":") + 1)) === "dominio") dominio.add(k);
+      if (capaDe(k) === "dominio") dominio.add(k);
       const repo = k.slice(0, k.indexOf(":"));
-      for (const i of e.importa) if (capaDe(i) === "dominio" && !ES_TEST.test(i)) dominio.add(`${repo}:${i}`);
+      for (const i of e.importa) if (capaDe(`${repo}:${i}`) === "dominio" && !ES_TEST.test(i)) dominio.add(`${repo}:${i}`);
     };
     propios.forEach(agregarDominio);
     for (const r of recorridos) for (const p of r.pasos) agregarDominio(EV.exec(p.evidencia)![1]!);

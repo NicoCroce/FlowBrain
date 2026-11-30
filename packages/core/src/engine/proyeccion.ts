@@ -118,7 +118,7 @@ export function endpointsDe(ctx: Contexto, svc: string): EndpointProyectado[] {
   return out;
 }
 
-/** Proyecta un nodo. `extra` se agrega tal cual (nivel, via, coincidencia…). */
+/** Proyecta un nodo. `extra` se agrega tal cual (profundidad, via, coincidencia…). */
 export function proyectar(ctx: Contexto, n: GraphNode, p: Proyeccion, extra: Record<string, unknown> = {}): Item {
   const it: Item = { estado: n.estado, id: n.id, nombre: n.nombre, resumen: n.resumen, tipo: n.tipo, ...extra };
   if (p === "resumen") return it;

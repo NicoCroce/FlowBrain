@@ -204,7 +204,7 @@ export function recorrerGrafo(ctx: Contexto, p: RecorrerParams) {
   const verbos = expandirVerbos(p.verbos);
 
   const visitados = new Set([raiz.id]);
-  const nodos: Item[] = [proyectar(ctx, raiz, proyeccion, { nivel: 0, via: null })];
+  const nodos: Item[] = [proyectar(ctx, raiz, proyeccion, { profundidad: 0, via: null })];
   let frontera = [raiz.id];
   for (let nivel = 1; nivel <= profundidad && frontera.length > 0; nivel++) {
     const mejor = new Map<string, GraphEdge>();
@@ -224,7 +224,7 @@ export function recorrerGrafo(ctx: Contexto, p: RecorrerParams) {
     for (const [id, e] of nivelOrdenado) {
       visitados.add(id);
       frontera.push(id);
-      nodos.push(proyectar(ctx, ctx.nodo.get(id)!, proyeccion, { nivel, via: ref(e) }));
+      nodos.push(proyectar(ctx, ctx.nodo.get(id)!, proyeccion, { profundidad: nivel, via: ref(e) }));
     }
   }
   return ajustar(
@@ -285,7 +285,8 @@ export interface TrazarParams extends Comunes {
 
 export interface Salto extends AristaRef {
   dato: string | null;
-  nivel: number;
+  /** A cuántos saltos del inicio está esta arista (1 = sale del inicio), la menor: a lo ancho (dec. 281). */
+  profundidad: number;
 }
 
 /** Coincide una ruta concreta contra un patrón con `{param}`. */
@@ -381,7 +382,7 @@ export function trazar(ctx: Contexto, p: TrazarParams) {
       const k = claveE(e).join("\u0000");
       if (usadas.has(k)) continue;
       usadas.add(k);
-      saltos.push({ ...ref(e), dato: datoDe(ctx, e), nivel });
+      saltos.push({ ...ref(e), dato: datoDe(ctx, e), profundidad: nivel });
       const destino = flujo(e)[1];
       if (!expandidos.has(destino) && !nuevos.includes(destino)) nuevos.push(destino);
     }
@@ -411,13 +412,13 @@ export function trazar(ctx: Contexto, p: TrazarParams) {
     alcanzado = llegan.length > 0;
     if (!alcanzado) resultado = [];
     else {
-      const nivelMin = Math.min(...llegan.map((s) => s.nivel));
+      const nivelMin = Math.min(...llegan.map((s) => s.profundidad));
       const elegidos = new Set<Salto>();
       let buscados = new Set([objetivo]);
       for (let nivel = nivelMin; nivel >= 1 && buscados.size > 0; nivel--) {
         const siguientes = new Set<string>();
         for (const s of saltos) {
-          if (s.nivel !== nivel) continue;
+          if (s.profundidad !== nivel) continue;
           const [de, a] = flujo(s as unknown as GraphEdge);
           if (buscados.has(a)) {
             elegidos.add(s);

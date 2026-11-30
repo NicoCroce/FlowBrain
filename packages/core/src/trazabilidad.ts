@@ -2,6 +2,7 @@ import type { Contexto } from "./engine/contexto.js";
 import { ConsultaError, normalizar } from "./engine/herramientas.js";
 import type { Ficha, Paso } from "./funcionalidades.js";
 import type { EnvolturaEndpoint, Graph } from "./schema.js";
+import { capaDe, contarPorCapa, SIN_CAPA, type Capa } from "./capas.js";
 
 /**
  * Trazabilidad completa de un nodo: la cadena de punta a punta que pasa por él, en las dos direcciones y solo por
@@ -116,7 +117,8 @@ export const RED_FLUJO_JS = String.raw`function redDeFlujo(d) {
       var archivo = p.evidencia.split("#")[0], mid = "m:" + p0 + archivo + "#" + p.simbolo;
       rec.mids.push(mid); rec.niv.push(p.nivel);
       if (!metodo[mid]) {
-        metodo[mid] = { id: mid, simbolo: p.simbolo, ev: p.evidencia, capa: p.capa, archivo: tipo[p0 + archivo] ? p0 + archivo : null, c: cer[duenio], front: front };
+        // Un índice anterior a la versión 7 dice "otros" para lo que no tiene capa (dec. 280).
+        metodo[mid] = { id: mid, simbolo: p.simbolo, ev: p.evidencia, capa: !p.capa || p.capa === "otros" ? "sin_capa" : p.capa, archivo: tipo[p0 + archivo] ? p0 + archivo : null, c: cer[duenio], front: front };
         if (metodo[mid].archivo) (porArchivo[p0 + archivo] = porArchivo[p0 + archivo] || []).push(mid);
         // Por archivo de la evidencia, haya o no un nodo del archivo en el grafo: ahí se ubican los huecos.
         (enArchivo[p0 + archivo] = enArchivo[p0 + archivo] || []).push(mid);
@@ -234,13 +236,13 @@ function trazabilidad(red, origen, tope) {
   // lo llaman (usadoSiFalla), sin flujo.
   if (!red.tipo[origen] && red.fallaDe && red.fallaDe[origen]) {
     var fo = red.fallaDe[origen];
-    return { origen: origen, nodos: [{ id: origen, tipo: "metodo", nombre: fo.nombre, c: null, capa: 5, lado: "origen", dist: 0, archivo: fo.archivo, rol: fo.rol }], aristas: [], huecos: [], siFalla: [], usadoSiFalla: fo.desde.map(function (u) { return { manejador: origen, nombre: fo.nombre, desde: u.id, nombreDesde: u.nombre, ev: u.ev }; }), envueltoPor: [], envuelveA: [], truncado: null };
+    return { origen: origen, nodos: [{ id: origen, tipo: "metodo", nombre: fo.nombre, c: null, capa: 5, lado: "origen", dist: 0, profundidad: 0, archivo: fo.archivo, rol: fo.rol }], aristas: [], huecos: [], siFalla: [], usadoSiFalla: fo.desde.map(function (u) { return { manejador: origen, nombre: fo.nombre, desde: u.id, nombreDesde: u.nombre, ev: u.ev }; }), envueltoPor: [], envuelveA: [], truncado: null };
   }
   // Un middleware (o guarda, interceptor…) que no es un paso de ningún recorrido: su cadena es a qué endpoints envuelve.
   var ep0 = red.envuelvePor || {};
   if (!red.tipo[origen] && ep0[origen]) {
     var w0 = ep0[origen][0];
-    return { origen: origen, nodos: [{ id: origen, tipo: "metodo", nombre: w0.simbolo ? w0.simbolo.split("#").pop() : w0.nombre, c: null, capa: 5, lado: "origen", dist: 0, archivo: null, rol: w0.rol }], aristas: [], huecos: [], siFalla: [], usadoSiFalla: [], envueltoPor: [], envuelveA: ep0[origen].map(function (x) { return { nombre: x.nombre, rol: x.rol, ev: x.ev, endpoints: x.endpoints.slice().sort() }; }), truncado: null };
+    return { origen: origen, nodos: [{ id: origen, tipo: "metodo", nombre: w0.simbolo ? w0.simbolo.split("#").pop() : w0.nombre, c: null, capa: 5, lado: "origen", dist: 0, profundidad: 0, archivo: null, rol: w0.rol }], aristas: [], huecos: [], siFalla: [], usadoSiFalla: [], envueltoPor: [], envuelveA: ep0[origen].map(function (x) { return { nombre: x.nombre, rol: x.rol, ev: x.ev, endpoints: x.endpoints.slice().sort() }; }), truncado: null };
   }
   if (!red.tipo[origen]) return null;
   var CAPA = { feat: 0, pantalla: 1, componente: 2, archivo: 3, test: 3, endpoint: 4, svc: 5, queue: 6, tabla: 7, db: 7, ext: 8, lib: 8 };
@@ -252,7 +254,7 @@ function trazabilidad(red, origen, tope) {
   var metodosInicio = {};
   inicio.forEach(function (x) { if (red.tipo[x] === "metodo") metodosInicio[x] = true; });
   var camino = Object.keys(metodosInicio).length ? enCaminosDe(red.recs, metodosInicio) : null;
-  var lado = {}, dist = {}, orden = [], usadas = [];
+  var lado = {}, dist = {}, orden = [], usadas = [], bajan = [], suben = [];
   inicio.forEach(function (x) { lado[x] = "origen"; dist[x] = 0; orden.push(x); });
   // Por cada paso alcanzado, los recorridos (dueños) por los que se llegó: null es cualquiera. Una arista con dueños
   // solo se sigue si alguno está entre los de su punta; así un método compartido (un ejecutor genérico) no abre los
@@ -282,7 +284,7 @@ function trazabilidad(red, origen, tope) {
           if (!alguno) continue;
         }
         if (red.tipo[y] !== "metodo") ay = null;
-        usadas.push(e);
+        usadas.push(e); (haciaAbajo ? bajan : suben).push(e);
         if (yLibre && vistos[y] && !libre[y]) { libre[y] = true; cola.push(y); }
         if (yLibre) libre[y] = true;
         if (!vistos[y]) {
@@ -300,6 +302,18 @@ function trazabilidad(red, origen, tope) {
     }
   }
   correr(true); correr(false);
+  // Profundidad (dec. 281): la distancia mínima desde el origen por las aristas que la cadena usó, a lo ancho y en su
+  // dirección (bajando para lo de abajo, subiendo para lo de arriba). La cola del recorrido de arriba puede volver a
+  // expandir una pieza cuando se suman recorridos, así que el orden en que se la encontró no es la distancia.
+  function aLoAncho(lista, haciaAbajo) {
+    var ady = {}, d = {}, cola = inicio.slice();
+    lista.forEach(function (e) { var a = haciaAbajo ? e.a : e.b, b = haciaAbajo ? e.b : e.a; (ady[a] = ady[a] || []).push(b); });
+    inicio.forEach(function (x) { d[x] = 0; });
+    for (var i = 0; i < cola.length; i++) (ady[cola[i]] || []).forEach(function (y) { if (d[y] === undefined) { d[y] = d[cola[i]] + 1; cola.push(y); } });
+    return d;
+  }
+  var dAbajo = aLoAncho(bajan, true), dArriba = aLoAncho(suben, false);
+  orden.forEach(function (x) { var v = lado[x] === "arriba" ? dArriba[x] : lado[x] === "abajo" ? dAbajo[x] : 0; if (v !== undefined) dist[x] = v; });
   // Primero lo más cercano al origen: si hay que cortar, se corta lo más lejano.
   var todos = orden.slice().sort(function (a, b) { return dist[a] - dist[b] || (a < b ? -1 : a > b ? 1 : 0); });
   var quedan = todos.slice(0, tope), dentro = {};
@@ -318,7 +332,7 @@ function trazabilidad(red, origen, tope) {
   });
   aristas.sort(function (a, b) { return a.desde < b.desde ? -1 : a.desde > b.desde ? 1 : a.hasta < b.hasta ? -1 : a.hasta > b.hasta ? 1 : 0; });
   var nodos = quedan.map(function (id) {
-    var m = red.metodo[id], n = { id: id, tipo: red.tipo[id], nombre: red.nombre[id], c: red.cer[id], capa: capa(id), lado: lado[id], dist: dist[id] };
+    var m = red.metodo[id], n = { id: id, tipo: red.tipo[id], nombre: red.nombre[id], c: red.cer[id], capa: capa(id), lado: lado[id], dist: dist[id], profundidad: dist[id] };
     if (m) { n.ev = m.ev; n.archivo = m.archivo; n.capaCodigo = m.capa; if (m.rol) n.rol = m.rol; if (m.soloSiFalla) n.soloSiFalla = true; if ((red.envuelvePor || {})[id]) n.envoltura = red.envuelvePor[id][0].rol; }
     return n;
   }).sort(function (a, b) { return a.capa - b.capa || a.dist - b.dist || (a.nombre < b.nombre ? -1 : a.nombre > b.nombre ? 1 : 0); });
@@ -359,7 +373,8 @@ function trazabilidad(red, origen, tope) {
 }`;
 
 /**
- * La lectura de una trazabilidad (dec. 246-247): la cadena sin las piezas transversales y con los métodos por nivel.
+ * La lectura de una trazabilidad (dec. 246-247, 282): la cadena sin las piezas transversales y con la columna de cada
+ * método (por capa de arquitectura).
  * Una sola implementación: la embebe el visor (el «Diagrama (2D)») y la usa la herramienta `trazabilidad` del MCP.
  *
  * - Transversal: un paso (no el origen) al que llaman dos o más piezas de la cadena y que solo llama a otros pasos.
@@ -369,11 +384,12 @@ function trazabilidad(red, origen, tope) {
  *   llamador se une a lo que ese ejecutor llamó para él, según los recorridos (`recs`: la pila de niveles de cada
  *   uno), con una arista `por: [<ejecutor>]`. Si los recorridos no alcanzan para unir a todos sus llamadores y
  *   llamados, el ejecutor queda a la vista: nunca se inventa un camino (dec. 244).
- * - Nivel: dentro de cada cerebro y capa, cada método va a la profundidad del camino más largo desde los que nadie
- *   de su grupo llama; los ciclos (un ejecutor que vuelve a llamarse) no cuentan.
+ * - Columna (dec. 282): la capa de arquitectura del método y, dentro de ella, el orden de las llamadas entre sus
+ *   métodos (ver `columna`). Solo dibuja: no cambia con lo que se oculta y no es la profundidad.
+ * - `ocultar`: métodos de capas apagadas; se van y sus relaciones quedan como flechas puenteadas (`porCapa`).
  *
  * `recs`: los recorridos de la cadena, `{ duenio, pasos, mids }` (`mids[i]`: el id del paso i, como en la red).
- * `verTodo`: no oculta nada (solo calcula los niveles). JavaScript plano dentro de `String.raw`.
+ * `verTodo`: no oculta nada (solo calcula las columnas). JavaScript plano dentro de `String.raw`.
  */
 export const VISTA_TRAZA_JS = String.raw`function vistaDeTraza(r, recs, verTodo, ocultar) {
   var idx = {}, sale = {}, entra = {};
@@ -442,11 +458,11 @@ export const VISTA_TRAZA_JS = String.raw`function vistaDeTraza(r, recs, verTodo,
     }
     nTransv = Object.keys(oculto).length;
   }
-  // Niveles que no se quieren ver (ocultar: ids de métodos): la pieza se va, sus relaciones no. Cada llamador a la
+  // Capas que no se quieren ver (ocultar: ids de métodos, dec. 282): la pieza se va, sus relaciones no. Cada llamador a la
   // vista se une a lo que la pieza oculta llamaba, y lo que ella tocaba (tablas, externos, endpoints) cuelga del
   // método a la vista más cercano, siguiendo las pilas de los recorridos: nunca se inventa un camino (dec. 260).
   var puentes = {};
-  (ocultar || []).forEach(function (id) { if (esM(id) && idx[id].lado !== "origen" && !oculto[id]) oculto[id] = "n"; });
+  (ocultar || []).forEach(function (id) { if (esM(id) && idx[id].lado !== "origen" && !oculto[id]) oculto[id] = "c"; });
   if ((ocultar || []).length) {
     var puente = function (desde, hasta, via, a) {
       if (!idx[desde] || desde === hasta) return;
@@ -459,12 +475,12 @@ export const VISTA_TRAZA_JS = String.raw`function vistaDeTraza(r, recs, verTodo,
         var mid = w.mids[i];
         pila.length = p.nivel; pila[p.nivel] = mid;
         if (!idx[mid]) return;
-        // El método a la vista más cercano por encima, saltando los niveles ocultos (y lo que se ocultó por ellos).
+        // El método a la vista más cercano por encima, saltando las capas ocultas (y lo que se ocultó por ellas).
         var k = p.nivel - 1, pasa = [];
-        while (k >= 0 && oculto[pila[k]] === "n") { pasa.unshift(pila[k]); k--; }
+        while (k >= 0 && oculto[pila[k]] === "c") { pasa.unshift(pila[k]); k--; }
         if (k >= 0 && oculto[pila[k]]) return;
         var arriba = k >= 0 ? pila[k] : w.duenio;
-        if (oculto[mid] === "n") {
+        if (oculto[mid] === "c") {
           pasa.push(mid);
           // Lo que toca la pieza oculta (no otros métodos) pasa al de arriba.
           sale[mid].forEach(function (a) { if (!esM(a.hasta) && !oculto[a.hasta]) puente(arriba, a.hasta, pasa, a); });
@@ -484,7 +500,7 @@ export const VISTA_TRAZA_JS = String.raw`function vistaDeTraza(r, recs, verTodo,
   Object.keys(puentes).forEach(function (k) {
     var d = puentes[k];
     if (directas[k] || derivadas[k] || !idx[d.desde] || !idx[d.hasta] || oculto[d.desde] || oculto[d.hasta]) return;
-    var ca = idx[d.desde].c, cb = idx[d.hasta].c, x = { desde: d.desde, hasta: d.hasta, verbo: d.verbo, ev: d.ev, via: null, cruza: ca !== cb, por: d.via.map(function (e) { return idx[e].nombre; }), porNivel: true };
+    var ca = idx[d.desde].c, cb = idx[d.hasta].c, x = { desde: d.desde, hasta: d.hasta, verbo: d.verbo, ev: d.ev, via: null, cruza: ca !== cb, por: d.via.map(function (e) { return idx[e].nombre; }), porCapa: true };
     if (d.columnas) x.columnas = d.columnas;
     aristas.push(x);
     directas[k] = true;
@@ -492,29 +508,65 @@ export const VISTA_TRAZA_JS = String.raw`function vistaDeTraza(r, recs, verTodo,
   // Chips: las utilidades ocultas que llama cada pieza a la vista.
   var chips = {};
   nodos.forEach(function (x) { sale[x.id].forEach(function (a) { if (oculto[a.hasta] === "u") { var l = chips[x.id] = chips[x.id] || []; if (l.indexOf(idx[a.hasta].nombre) < 0) l.push(idx[a.hasta].nombre); } }); });
-  // Nivel de cada método dentro de su cerebro y su capa: el camino más largo desde los que nadie de su grupo llama.
-  // Un ciclo (un ejecutor compartido que vuelve a llamarse por otro caso de uso) no cuenta: se recorre en
-  // profundidad desde los que nadie del grupo llama y se ignoran las aristas que vuelven a uno abierto.
-  var niv = {}, grupo = function (x) { return x.c + "|" + x.capa; }, hijos = {}, conPadre = {};
-  nodos.forEach(function (x) { if (x.tipo === "metodo") { niv[x.id] = 0; hijos[x.id] = []; } });
+  // Columna de cada método (dec. 282): primero su capa de arquitectura, en el orden del flujo (interfaz, entrada,
+  // lógica, dominio, datos); un método sin capa va al lado de la capa de quien lo llama (o antes de la de lo que llama),
+  // sin meterlo en ella. Dentro de una misma capa, las llamadas entre sus métodos siguen yendo de izquierda a derecha:
+  // el orden es el camino más largo desde los que nadie de su grupo llama, ignorando las aristas que vuelven (un ciclo).
+  // Es solo para dibujar: la medida es la profundidad, y la capa es la de la pieza.
+  var RANGO = { interfaz: 0, entrada: 1, logica: 2, dominio: 3, datos: 4 };
+  var capaM = function (x) { return x.capaCodigo && x.capaCodigo !== "otros" ? x.capaCodigo : "sin_capa"; };
+  var clave = {}, metodos = nodos.filter(function (x) { return x.tipo === "metodo"; }), vis = {};
+  nodos.forEach(function (x) { vis[x.id] = x; });
+  metodos.forEach(function (x) { var k = RANGO[capaM(x)]; if (k !== undefined) clave[x.id] = k; });
+  var mismoTipo = function (a, b) { return vis[a] && vis[b] && vis[a].tipo === "metodo" && vis[b].tipo === "metodo" && vis[a].c === vis[b].c && vis[a].capa === vis[b].capa; };
+  // Los sin capa toman la clave de sus vecinos con capa (o ya ubicados), hasta que no cambie nada: cada vuelta ubica al
+  // menos uno más, así que termina.
+  var entraV = {}, saleV = {};
+  aristas.forEach(function (a) { if (a.desde !== a.hasta && mismoTipo(a.desde, a.hasta)) { (saleV[a.desde] = saleV[a.desde] || []).push(a.hasta); (entraV[a.hasta] = entraV[a.hasta] || []).push(a.desde); } });
+  var sinUbicar = metodos.filter(function (x) { return clave[x.id] === undefined; });
+  for (var cambia = sinUbicar.length > 0; cambia; ) {
+    cambia = false;
+    var puestas = {};
+    sinUbicar.forEach(function (x) {
+      if (clave[x.id] !== undefined) return;
+      var arriba = null, abajo = null;
+      (entraV[x.id] || []).forEach(function (y) { if (clave[y] !== undefined && !puestas[y]) arriba = Math.max(arriba === null ? -1 : arriba, Math.floor(clave[y])); });
+      (saleV[x.id] || []).forEach(function (y) { if (clave[y] !== undefined && !puestas[y]) abajo = Math.min(abajo === null ? 9 : abajo, Math.ceil(clave[y])); });
+      if (arriba !== null) clave[x.id] = arriba + 0.5;
+      else if (abajo !== null) clave[x.id] = abajo - 0.5;
+      if (clave[x.id] !== undefined) { puestas[x.id] = true; cambia = true; }
+    });
+  }
+  metodos.forEach(function (x) { if (clave[x.id] === undefined) clave[x.id] = 5; });
+  var niv = {}, grupo = function (x) { return x.c + "|" + x.capa + "|" + clave[x.id]; }, hijos = {}, conPadre = {};
+  metodos.forEach(function (x) { niv[x.id] = 0; hijos[x.id] = []; });
   aristas.forEach(function (a) {
     if (niv[a.desde] === undefined || niv[a.hasta] === undefined || grupo(idx[a.desde]) !== grupo(idx[a.hasta]) || a.desde === a.hasta) return;
     if (hijos[a.desde].indexOf(a.hasta) < 0) hijos[a.desde].push(a.hasta);
     conPadre[a.hasta] = true;
   });
+  // En profundidad con una pila explícita (sin recursión: una cadena muy larga no desborda la pila de JavaScript).
   var estado = {}, orden = [], adelante = {};
-  var dfs = function (m) {
-    estado[m] = 1;
-    adelante[m] = [];
-    hijos[m].forEach(function (h) { if (estado[h] === 1) return; adelante[m].push(h); if (!estado[h]) dfs(h); });
-    estado[m] = 2;
-    orden.push(m);
+  var dfs = function (m0) {
+    var pila = [[m0, 0]];
+    estado[m0] = 1; adelante[m0] = [];
+    while (pila.length) {
+      var tope = pila[pila.length - 1], m = tope[0], hs = hijos[m];
+      if (tope[1] < hs.length) {
+        var h = hs[tope[1]++];
+        if (estado[h] === 1) continue;
+        adelante[m].push(h);
+        if (!estado[h]) { estado[h] = 1; adelante[h] = []; pila.push([h, 0]); }
+      } else { estado[m] = 2; orden.push(m); pila.pop(); }
+    }
   };
   var ms = Object.keys(niv);
   ms.filter(function (m) { return !conPadre[m]; }).concat(ms).forEach(function (m) { if (!estado[m]) dfs(m); });
   // El orden inverso de salida es topológico sin las aristas de vuelta: el camino más largo en una pasada.
   orden.reverse().forEach(function (m) { adelante[m].forEach(function (h) { if (niv[h] < niv[m] + 1) niv[h] = niv[m] + 1; }); });
-  return { origen: r.origen, nodos: nodos, aristas: aristas, chips: chips, nTransv: nTransv, oculto: oculto, nivel: niv };
+  var columna = {};
+  metodos.forEach(function (x) { columna[x.id] = { capa: capaM(x), clave: clave[x.id], orden: niv[x.id] }; });
+  return { origen: r.origen, nodos: nodos, aristas: aristas, chips: chips, nTransv: nTransv, oculto: oculto, columna: columna };
 }
 `;
 
@@ -523,16 +575,22 @@ export interface VistaDeTraza {
   nodos: Trazabilidad["nodos"];
   /**
    * Las de la cadena entre piezas a la vista, más las que pasan por un ejecutor oculto (`por`: sus nombres) o por
-   * niveles que no se quieren ver (`porNivel`: puentean los métodos ocultos, `por` dice cuáles).
+   * capas que no se quieren ver (`porCapa`: puentean los métodos ocultos, `por` dice cuáles).
    */
-  aristas: Array<Trazabilidad["aristas"][number] & { por?: string[]; porNivel?: true }>;
+  aristas: Array<Trazabilidad["aristas"][number] & { por?: string[]; porCapa?: true }>;
   /** Pieza a la vista → nombres de las utilidades ocultas que llama. */
   chips: Record<string, string[]>;
   nTransv: number;
-  /** Id → `"e"` (ejecutor compartido), `"u"` (utilidad) o `"n"` (de un nivel que no se quiere ver). */
-  oculto: Record<string, "e" | "u" | "n">;
-  /** Id de cada método a la vista → su nivel (0 es el primero de su capa). */
-  nivel: Record<string, number>;
+  /** Id → `"e"` (ejecutor compartido), `"u"` (utilidad) o `"c"` (de una capa que no se quiere ver). */
+  oculto: Record<string, "e" | "u" | "c">;
+  /**
+   * Id de cada método a la vista → dónde se dibuja (dec. 282): su `capa` de arquitectura (`sin_capa` si no tiene),
+   * `clave` (el orden de la columna: 0 interfaz, 1 entrada, 2 lógica, 3 dominio, 4 datos; un sin capa va en x.5, al
+   * lado de la de quien lo llama, y en 5 si no tiene vecinos con capa) y `orden` (la sub-columna dentro de esa capa,
+   * para que las llamadas entre métodos de la misma capa vayan de izquierda a derecha). No es una medida: la medida
+   * es `profundidad`, en cada nodo.
+   */
+  columna: Record<string, { capa: string; clave: number; orden: number }>;
 }
 
 export interface RecorridoDeTraza {
@@ -585,10 +643,12 @@ export interface RedDeFlujo {
 export interface Trazabilidad {
   origen: string;
   /**
-   * Ordenados por capa (0 funcionalidad, 1 pantalla, 2 hook o componente, 3 archivo, 4 endpoint, 5 servicio o método,
-   * 6 cola, 7 tabla, 8 externo) y distancia al origen. `tipo: "metodo"` es un paso de un recorrido, con su evidencia.
+   * Ordenados por tipo de pieza (`capa`, un número: 0 funcionalidad, 1 pantalla, 2 hook o componente, 3 archivo,
+   * 4 endpoint, 5 servicio o método, 6 cola, 7 tabla, 8 externo) y profundidad. `tipo: "metodo"` es un paso de un
+   * recorrido, con su evidencia y `capaCodigo` (su capa de arquitectura, dec. 280). `profundidad` (= `dist`): la
+   * distancia mínima al origen por las aristas de la cadena, en su dirección (dec. 281).
    */
-  nodos: Array<{ id: string; tipo: string; nombre: string; c: string | number | null; capa: number; lado: "origen" | "arriba" | "abajo"; dist: number; ev?: string; archivo?: string | null; capaCodigo?: string; rol?: string; envoltura?: string; soloSiFalla?: true }>;
+  nodos: Array<{ id: string; tipo: string; nombre: string; c: string | number | null; capa: number; lado: "origen" | "arriba" | "abajo"; dist: number; profundidad: number; ev?: string; archivo?: string | null; capaCodigo?: string; rol?: string; envoltura?: string; soloSiFalla?: true }>;
   /** `columnas`: en un acceso a una tabla (`lee_de` / `escribe_en`), las que lee o escribe, si se detectaron. */
   aristas: Array<{ desde: string; hasta: string; verbo: string; ev: string | null; via: string | null; cruza: boolean; columnas?: string[] }>;
   /**
@@ -711,14 +771,28 @@ export function trazabilidadDe(ctx: Contexto, p: TrazabilidadParams, cruces?: Cr
     }
   }
   const t = trazabilidad(red, id, tope)!;
-  // La lectura del camino principal (la misma del diagrama del visor): qué piezas son transversales, el nivel de cada
-  // método y los atajos de cada llamador a lo que un ejecutor compartido llamó para él.
+  // La lectura del camino principal (la misma del diagrama del visor): qué piezas son transversales y los atajos de
+  // cada llamador a lo que un ejecutor compartido llamó para él.
   const v = vistaDeTraza(t, recorridosDeTraza(ctx.codigo ? [...ctx.codigo.fichas.values()] : []));
-  const TRANSV = { e: "shared_executor", u: "utility", n: "hidden_level" } as const;
+  const TRANSV = { e: "shared_executor", u: "utility", c: "hidden_layer" } as const;
   const atajos = v.aristas.filter((a) => a.por).map((a) => ({ desde: a.desde, hasta: a.hasta, via: a.por! }));
-  // Conteos al frente: cuántas piezas hay por capa y cuántos huecos por tipo, aunque la cadena venga en páginas.
-  const porCapa: Record<string, number> = {};
-  for (const n of t.nodos) porCapa[CAPAS_TXT[n.capa] ?? "other"] = (porCapa[CAPAS_TXT[n.capa] ?? "other"] ?? 0) + 1;
+  // La capa de arquitectura de cada pieza que es código (dec. 280): la del paso, o la del archivo por el punto de entrada.
+  const capaDeNodo = (n: Trazabilidad["nodos"][number]): Capa | null => {
+    if (n.tipo === "metodo") return n.capaCodigo && n.capaCodigo !== "otros" ? (n.capaCodigo as Capa) : SIN_CAPA;
+    if (n.tipo === "archivo" || n.tipo === "test") return capaDe(n.id);
+    if (n.tipo === "componente") {
+      const a = ctx.nodo.get(n.id)?.atributos["archivo"];
+      return typeof a === "string" ? capaDe(a, n.nombre) : null;
+    }
+    return null;
+  };
+  // Conteos al frente: cuántas piezas hay por tipo, por capa (las que son código) y por profundidad, y cuántos huecos
+  // por tipo, aunque la cadena venga en páginas.
+  const porPieza: Record<string, number> = {};
+  for (const n of t.nodos) porPieza[CAPAS_TXT[n.capa] ?? "other"] = (porPieza[CAPAS_TXT[n.capa] ?? "other"] ?? 0) + 1;
+  const capas = t.nodos.flatMap((n) => { const c = capaDeNodo(n); return c ? [c] : []; });
+  const porProfundidad: Record<string, number> = {};
+  for (const n of [...t.nodos].sort((a, b) => a.profundidad - b.profundidad)) if (n.lado !== "origen") porProfundidad[`${n.lado === "arriba" ? "-" : ""}${n.profundidad}`] = (porProfundidad[`${n.lado === "arriba" ? "-" : ""}${n.profundidad}`] ?? 0) + 1;
   const porHueco: Record<string, number> = {};
   for (const h of t.huecos) {
     const k = h.texto.includes(":") ? h.texto.slice(0, h.texto.indexOf(":")) : h.texto;
@@ -726,13 +800,14 @@ export function trazabilidadDe(ctx: Contexto, p: TrazabilidadParams, cruces?: Cr
   }
   return {
     origen: t.origen,
-    resumen: { piezas: t.nodos.length, porCapa, aristas: t.aristas.length, huecos: t.huecos.length, ...(t.huecos.length ? { huecosPorTipo: porHueco } : {}) },
+    resumen: { piezas: t.nodos.length, porPieza, ...(capas.length ? { porCapa: contarPorCapa(capas) } : {}), porProfundidad, aristas: t.aristas.length, huecos: t.huecos.length, ...(t.huecos.length ? { huecosPorTipo: porHueco } : {}) },
     cadena: t.nodos.map((n) => ({
-      capa: CAPAS_TXT[n.capa] ?? "other",
+      pieza: CAPAS_TXT[n.capa] ?? "other",
+      ...(capaDeNodo(n) ? { capa: capaDeNodo(n)! } : {}),
       id: n.id,
       ...(n.tipo === "metodo" ? { metodo: n.nombre, ev: n.ev } : { tipo: n.tipo }),
       lado: n.lado,
-      ...(v.nivel[n.id] !== undefined ? { nivel: v.nivel[n.id] } : {}),
+      profundidad: n.profundidad,
       ...(v.oculto[n.id] ? { transversal: TRANSV[v.oculto[n.id]!] } : {}),
       ...(n.rol ? { rol: n.rol } : {}),
       ...(n.soloSiFalla ? { siFalla: true } : {}),

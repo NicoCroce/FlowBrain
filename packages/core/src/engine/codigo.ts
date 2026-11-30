@@ -4,6 +4,7 @@ import { commitDe } from "../git.js";
 import { VERSION_INDICE, versionDeIndice } from "../externos.js";
 import {
   aristasDeExtracciones,
+  conProfundidad,
   crearRecorredor,
   ES_TEST,
   LIMITES_AGENTE,
@@ -14,9 +15,10 @@ import {
   type Paso,
   type Recorredor,
 } from "../funcionalidades.js";
-import { dependenciasDelGrafo, dependeDe as recorrerDependencias, impacto as recorrerImpacto, type Dependencia } from "../impacto.js";
+import { dependenciasDelGrafo, dependeDe as recorrerDependencias, impacto as recorrerImpacto, impactoDeCodigo, type Dependencia, type EntradaImpactoCodigo } from "../impacto.js";
 import { dentroDe, ENDPOINT_REF, normalizarRuta, SIN_LLAMADOR, type EnvolturaEndpoint, type Graph, type GraphNode } from "../schema.js";
 import { compactarEnvoltura } from "../trazabilidad.js";
+import { capaDe, contarPorCapa, type Capa } from "../capas.js";
 import { claseDeClave, firmaSubida, subirPorLlamada, type LlamadaParaSubir, type RestriccionSubida } from "../subir.js";
 import { notasDe, type Contexto } from "./contexto.js";
 import { ConsultaError, normalizar, rutaCoincide } from "./herramientas.js";
@@ -363,9 +365,12 @@ function sugerencias(ix: IndiceCodigo, ref: string): string[] {
 
 const toque = (t: { verbo: string; hasta: string; endpoint: string | null; sinPagina?: true }) => `${t.verbo} ${t.endpoint ?? t.hasta}${t.sinPagina ? " (table without a page in the brain)" : ""}`;
 const paso = (ix: IndiceCodigo, p: Paso) => ({
+  // `n`: la sangría del árbol (quién expandió primero); `profundidad`: la distancia mínima desde el inicio (dec. 281).
   n: p.nivel,
   simbolo: p.simbolo,
   ev: p.evidencia,
+  capa: p.capa,
+  profundidad: p.profundidad ?? p.nivel,
   ...(p.toca.length ? { toca: p.toca.map(toque) } : {}),
   ...(p.aviso ? { aviso: p.aviso } : {}),
   ...(p.via ? { via: p.via.startsWith("HTTP ") ? `over HTTP: ${p.via.slice(5)}` : `deferred, through event or queue ${p.via}` } : {}),
@@ -747,7 +752,7 @@ function resolverPantalla(ctx: Contexto, ref: string): GraphNode | null {
 function recorridoPantalla(ctx: Contexto, ix: IndiceCodigo, n: GraphNode) {
   const a = n.atributos as AtrPantalla;
   const componente = a.componentes[a.componentes.length - 1] ?? null;
-  const pasos: ReturnType<typeof paso>[] = [];
+  const crudos: Paso[] = [];
   let truncado = false;
   // Con varios componentes (la misma ruta declarada dos veces) se recorren todos, y también lo que la envuelve: lo que
   // hace un layout al abrirse lo hace cada pantalla de adentro.
@@ -759,9 +764,11 @@ function recorridoPantalla(ctx: Contexto, ix: IndiceCodigo, n: GraphNode) {
     const propio = a.componentes.includes(c);
     if (!propio && !r.pasos.some((x) => x.toca.length)) continue;
     if (!propio) envolturas.push(c);
-    pasos.push(...r.pasos.map((x) => paso(ix, x)));
+    crudos.push(...r.pasos);
     truncado ||= r.truncado;
   }
+  // La pantalla es 0 y cada componente de inicio (ella y lo que la envuelve), 1 (dec. 281).
+  const pasos = conProfundidad(crudos, 1).map((x) => paso(ix, x));
   const avisos = [
     ...(a.componentes.length > 1 ? [`route ${a.ruta} is declared ${a.componentes.length} times: all its components are walked`] : []),
     ...(a.componentes.length === 0 ? ["the screen component was not found"] : []),
@@ -830,6 +837,13 @@ export function pantalla(ctx: Contexto, p: PantallaParams) {
 
 // ------------------------------------------------------------------ quien_llama
 
+/** Cuántas piezas hay a cada profundidad (`"1"`, `"2"`…). */
+function porProfundidad(xs: Array<{ profundidad: number }>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const x of [...xs].sort((a, b) => a.profundidad - b.profundidad)) out[String(x.profundidad)] = (out[String(x.profundidad)] ?? 0) + 1;
+  return out;
+}
+
 export interface QuienLlamaParams {
   simbolo: string;
   profundidad?: number;
@@ -847,18 +861,29 @@ export function quienLlama(ctx: Contexto, p: QuienLlamaParams) {
     throw new ConsultaError("nodo_inexistente", `no such symbol: ${p.simbolo}${s.length ? ` (${s.join(", ")}?)` : ""}`);
   }
   const vistos = new Set(inicio);
-  const llamadas: Array<{ nivel: number; quien: string; llama_a: string; via?: string; siFalla?: true }> = [];
+  // `profundidad`: a cuántas llamadas del símbolo está quien llama (1 = lo llama directo), la mínima: la primera vez
+  // que se lo encuentra a lo ancho (dec. 281). `capa`: la de quien llama (dec. 280).
+  const llamadas: Array<{ profundidad: number; capa: Capa; quien: string; llama_a: string; via?: string; siFalla?: true }> = [];
+  const yaCitada = new Set<string>();
+  const capaDeQuien = new Map<string, Capa>();
+  const profDeQuien: Array<{ profundidad: number }> = [];
   // Por encima de un ejecutor genérico solo se sigue a los llamadores que le pasan la clase por la que se llegó (dec. 259).
   let frente: Array<{ k: string; r: RestriccionSubida | null }> = inicio.map((k) => ({ k, r: null }));
   const expandidos = new Set(inicio.map((k) => `${k}|`));
-  for (let nivel = 1; nivel <= prof && frente.length; nivel++) {
+  for (let profundidad = 1; profundidad <= prof && frente.length; profundidad++) {
     const siguiente: typeof frente = [];
     for (const { k, r } of frente) {
       for (const l of [...(ix.llamadores.get(k) ?? [])].sort((a, b) => cmp(a.clave, b.clave))) {
         const s = subirPorLlamada(r, l, claseDeClave(k));
         if (!s.sigue) continue;
-        if (!llamadas.some((x) => x.nivel === nivel && x.quien === cita(ix, l.clave, l.linea) && x.llama_a === partes(k).simbolo))
-          llamadas.push({ nivel, quien: cita(ix, l.clave, l.linea), llama_a: partes(k).simbolo, ...(l.via ? { via: `event or queue ${l.via}` } : {}), ...(l.siFalla ? { siFalla: true as const } : {}) });
+        const quien = cita(ix, l.clave, l.linea), llama_a = partes(k).simbolo;
+        // Una llamada se cita una vez, en la profundidad mínima (antes, una vez por nivel y con una búsqueda lineal).
+        if (!yaCitada.has(`${quien}\u0000${llama_a}`)) {
+          yaCitada.add(`${quien}\u0000${llama_a}`);
+          const c = capaDe(partes(l.clave).archivo, partes(l.clave).simbolo);
+          if (!capaDeQuien.has(l.clave)) { capaDeQuien.set(l.clave, c); profDeQuien.push({ profundidad }); }
+          llamadas.push({ profundidad, capa: c, quien, llama_a, ...(l.via ? { via: `event or queue ${l.via}` } : {}), ...(l.siFalla ? { siFalla: true as const } : {}) });
+        }
         vistos.add(l.clave);
         const e = `${l.clave}|${firmaSubida(s.r)}`;
         if (!expandidos.has(e)) {
@@ -888,6 +913,8 @@ export function quienLlama(ctx: Contexto, p: QuienLlamaParams) {
     porHttp: endpoints.flatMap((ep) =>
       (ix.llamanEndpoint.get(ep) ?? []).map((l) => ({ endpoint: ep, quien: l.clave.includes("#L") ? l.clave : cita(ix, l.clave, Number(/#L(\d+)$/.exec(l.evidencia)?.[1])) })),
     ),
+    // Conteos al frente (aunque `llamadas` venga en páginas): quiénes llaman, por capa y por profundidad.
+    resumen: { llamadores: capaDeQuien.size, porCapa: contarPorCapa(capaDeQuien.values()), porProfundidad: porProfundidad(profDeQuien) },
     llamadas,
     avisos: [
       ...(frente.length ? [`there are more callers above depth ${prof}`] : []),
@@ -1004,6 +1031,83 @@ function columnasDe(ctx: Contexto, id: string): string[] | null {
   return cols?.length ? cols.map((c) => `${c.nombre} ${c.tipo}${c.pk ? " pk" : ""}${c.nulo ? " null" : ""}`) : null;
 }
 
+/** La entrada del impacto de código (`impactoDeCodigo`) sobre el índice: la misma que arma el visor con sus datos. */
+export function entradaImpactoCodigo(ctx: Contexto, ix: IndiceCodigo): EntradaImpactoCodigo {
+  return {
+    sube: (k) => [
+      ...(ix.llamadores.get(k) ?? []).map((l) => ({ o: l.clave, v: "llama_a", x: { ...(l.despacho ? { despacho: l.despacho } : {}), ...(l.liga?.length ? { liga: l.liga } : {}) } })),
+      ...(ix.usan.get(k) ?? []).map((u) => ({ o: u.clave, v: "usa" })),
+    ].filter((r) => r.o !== k),
+    clase: claseDeClave,
+    puentes: (k) => [
+      ...(ix.atiende.get(k) ?? []).map((ep) => ({ id: ep, verbo: "se_atiende_con" })),
+      ...(ix.envuelvePor.get(k) ?? []).flatMap((w) => w.endpoints.map((ep) => ({ id: ep, verbo: "envuelve" }))),
+      ...dueñas(ix, partes(k).archivo).map((f) => ({ id: f, verbo: "tiene_codigo" })),
+    ],
+    deps: ix.dependencias,
+    esPieza: (id) => ctx.nodo.has(id),
+  };
+}
+
+const VERBO_CODIGO: Record<string, string> = { llama_a: "calls", usa: "uses", se_atiende_con: "is served by", envuelve: "is wrapped by", tiene_codigo: "holds the code of" };
+
+/** `impacto` de un símbolo de código (dec. 283): `impactoDeCodigo`, la misma función que usa el Impacto del visor. */
+function impactoDeSimbolo(ctx: Contexto, ix: IndiceCodigo, claves: string[], budget: number | null | undefined) {
+  const niveles = impactoDeCodigo(claves, entradaImpactoCodigo(ctx, ix));
+  const info = new Map<string, { via: string; verbo: string }>();
+  for (const nv of niveles) for (const x of nv) info.set(x.id, x);
+  const esCodigo = (k: string) => !ctx.nodo.has(k) && k.includes("#");
+  const nombre = (k: string) => (esCodigo(k) ? cita(ix, k) : k);
+  // El porqué, del afectado hacia el símbolo: «calls X, which calls Y».
+  const porque = (x: string) => {
+    const out: string[] = [];
+    for (let c = info.get(x); c; c = info.get(c.via)) out.push(`${VERBO_CODIGO[c.verbo] ?? VERBO[c.verbo] ?? c.verbo} ${esCodigo(c.via) ? partes(c.via).simbolo : c.via}`);
+    return out.join(", which ");
+  };
+  const tipoDe = (k: string) => (esCodigo(k) ? (ix.estructura.get(partes(k).archivo)?.simbolos.find((s) => s.nombre === partes(k).simbolo)?.tipo ?? "simbolo") : (ctx.nodo.get(k)?.tipo ?? ""));
+  const afectados = niveles.flat().map((x) => ({
+    profundidad: x.profundidad,
+    pieza: nombre(x.id),
+    tipo: tipoDe(x.id),
+    ...(esCodigo(x.id) ? { capa: capaDe(partes(x.id).archivo, partes(x.id).simbolo) } : capaDeNodo(ctx, x.id)),
+    porque: porque(x.id),
+  }));
+  const ids = niveles.flat().map((x) => x.id);
+  const ea = envuelveA(ix, claves);
+  const res = {
+    simbolo: claves.map((k) => cita(ix, k)),
+    resumen: resumenDePiezas(afectados),
+    endpoints: ids.filter((k) => ctx.nodo.get(k)?.tipo === "endpoint").sort(cmp),
+    funcionalidades: ids.filter((k) => ctx.nodo.get(k)?.tipo === "feat").sort(cmp),
+    ...(ea.length ? { envuelve: ea } : {}),
+    afectados,
+    avisos: [
+      ...(afectados.length ? [] : ["nothing in the index calls or names it: if the framework invokes it (a handler, a subscriber, a command), that caller is not visible here"]),
+      ...sinResolverConNombre(ix, claves),
+      ...avisosIndice(ix),
+    ],
+    indice: versiones(ix),
+    nota: "it is a code symbol: impact = who calls it or names it (types, constants) and, from the endpoints, wrapped endpoints and features reached, the graph impact; `quien_llama` lists only the calls, line by line",
+  };
+  return ajustarLista(res, ["afectados", "endpoints", "funcionalidades"], budget);
+}
+
+/** La capa de un nodo del grafo que es código (un archivo, un componente, un test), por su ruta; nada si no lo es. */
+function capaDeNodo(ctx: Contexto, id: string): { capa?: Capa } {
+  const n = ctx.nodo.get(id);
+  if (!n) return {};
+  const archivo = n.tipo === "archivo" || n.tipo === "test" ? id : n.tipo === "componente" ? (n.atributos["archivo"] as string | undefined) : undefined;
+  return archivo ? { capa: capaDe(archivo, n.tipo === "componente" ? n.nombre : undefined) } : {};
+}
+
+/** Cuántas piezas por tipo, por capa (solo las que son código) y por profundidad. */
+function resumenDePiezas(xs: Array<{ tipo: string; capa?: Capa; profundidad: number }>) {
+  const porTipo: Record<string, number> = {};
+  for (const x of xs) porTipo[x.tipo] = (porTipo[x.tipo] ?? 0) + 1;
+  const capas = xs.flatMap((x) => (x.capa ? [x.capa] : []));
+  return { piezas: xs.length, porTipo: Object.fromEntries(Object.entries(porTipo).sort(([a], [b]) => cmp(a, b))), ...(capas.length ? { porCapa: contarPorCapa(capas) } : {}), porProfundidad: porProfundidad(xs) };
+}
+
 const VERBO_IDA: Record<string, string> = { usa: "uses", escribe_en: "writes to", lee_de: "reads", llama_a: "calls", implementa: "relies on", vive_en: "lives in", publica_en: "publishes to", consume_de: "consumes from", depende_de: "depends on", alimenta: "receives messages from" };
 
 export function impactoDe(ctx: Contexto, p: ImpactoParams) {
@@ -1023,8 +1127,9 @@ export function impactoDe(ctx: Contexto, p: ImpactoParams) {
     const ea = envuelveA(ix, [], p.pieza);
     if (ea.length) return { ...impactoDeEnvoltura(ctx, ix, ea, p.budget_tokens), nota: "it wraps endpoints (middleware, guard, validation…): impact = the endpoints it wraps and their features" };
   }
-  // Un símbolo de código: el impacto es quién lo llama.
-  if (!id && resolverSimbolo(ix, p.pieza).length) return { ...quienLlama(ctx, { simbolo: p.pieza, ...(p.budget_tokens !== undefined ? { budget_tokens: p.budget_tokens } : {}) }), nota: "it is a code symbol: impact = who calls it" };
+  // Un símbolo de código: quién lo llama o lo nombra y, desde los endpoints y funcionalidades alcanzados, el impacto
+  // del grafo; lo mismo que el Impacto del visor, con la misma implementación (dec. 283).
+  if (!id && resolverSimbolo(ix, p.pieza).length) return impactoDeSimbolo(ctx, ix, resolverSimbolo(ix, p.pieza), p.budget_tokens);
   if (!id) throw new ConsultaError("nodo_inexistente", `could not resolve the piece: ${p.pieza}`);
 
   const niveles = recorrerImpacto(ix.dependencias, id);
@@ -1035,7 +1140,8 @@ export function impactoDe(ctx: Contexto, p: ImpactoParams) {
     for (let c = info.get(x); c; c = info.get(c.via)) out.push(`${VERBO[c.verbo] ?? c.verbo} ${c.via}`);
     return out.join(", which ");
   };
-  const afectados = niveles.flatMap((nv, i) => nv.map((x) => ({ nivel: i + 1, id: x.id, tipo: ctx.nodo.get(x.id)?.tipo ?? "", porque: porque(x.id) })));
+  // `profundidad`: a cuántos saltos de la pieza está cada afectada, el camino más corto (dec. 281); `capa`, si es código.
+  const afectados = niveles.flatMap((nv, i) => nv.map((x) => ({ profundidad: i + 1, id: x.id, tipo: ctx.nodo.get(x.id)?.tipo ?? "", ...capaDeNodo(ctx, x.id), porque: porque(x.id) })));
   // La otra dirección: de qué depende la pieza (si cambia algo de esto, la afecta a ella).
   const ida = recorrerDependencias(ix.dependencias, id, (n) => ctx.nodo.get(n)?.tipo);
   const infoIda = new Map<string, { via: string; verbo: string }>();
@@ -1045,10 +1151,13 @@ export function impactoDe(ctx: Contexto, p: ImpactoParams) {
     for (let c = infoIda.get(x); c; c = infoIda.get(c.via)) out.unshift(`${c.via} ${VERBO_IDA[c.verbo] ?? c.verbo}`);
     return out.join(", which ") + ` ${x}`;
   };
-  const dependeDe = ida.flatMap((nv, i) => nv.map((x) => ({ nivel: i + 1, id: x.id, tipo: ctx.nodo.get(x.id)?.tipo ?? "", porque: porqueIda(x.id) })));
+  const dependeDe = ida.flatMap((nv, i) => nv.map((x) => ({ profundidad: i + 1, id: x.id, tipo: ctx.nodo.get(x.id)?.tipo ?? "", ...capaDeNodo(ctx, x.id), porque: porqueIda(x.id) })));
   const res = {
     pieza: id,
     tipo: ctx.nodo.get(id)?.tipo ?? "",
+    ...capaDeNodo(ctx, id),
+    // Conteos al frente, aunque las listas vengan en páginas: por tipo de pieza, por capa (las de código) y por profundidad.
+    resumen: resumenDePiezas(afectados),
     funcionalidades: afectados.filter((a) => a.tipo === "feat"),
     ...(columnasDe(ctx, id) ? { columnas: columnasDe(ctx, id) } : {}),
     ...contextoHumano(ctx, id, afectados.map((a) => a.id)),

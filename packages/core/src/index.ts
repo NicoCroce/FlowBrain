@@ -29,3 +29,4 @@ export * from "./progreso.js";
 export * from "./trazabilidad.js";
 export * from "./externos.js";
 export * from "./subir.js";
+export * from "./capas.js";

@@ -44,4 +44,5 @@ export async function visorDeCerebros(cerebros: CerebroVisor[], cruces: Cruce[],
   return renderViewerCerebros(cerebros, cruces, conexiones, trazas, paquetes);
 }
 export { GRAFO3D_JS } from "./viewer-3d.js";
+export { IMPACTO_VISOR_JS } from "./impacto-visor.js";
 export { ORDEN_CEREBROS_JS } from "./orden-cerebros.js";

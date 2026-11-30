@@ -59,7 +59,7 @@
       "estado": "vigente",
       "evidencia": "repo-tienda:apps/web/src/api/checkout.ts#L9",
       "hasta": "svc-bff",
-      "nivel": 1,
+      "profundidad": 1,
       "verbo": "llama_a"
     },
     {
@@ -70,7 +70,7 @@
       "estado": "vigente",
       "evidencia": "repo-tienda:apps/bff/src/clients/payments.ts#L11",
       "hasta": "svc-payments",
-      "nivel": 2,
+      "profundidad": 2,
       "verbo": "llama_a"
     },
     {
@@ -81,7 +81,7 @@
       "estado": "vigente",
       "evidencia": "repo-tienda:apps/payments/src/clients/pasarela.ts#L8",
       "hasta": "ext-pasarela",
-      "nivel": 3,
+      "profundidad": 3,
       "verbo": "llama_a"
     },
     {
@@ -92,7 +92,7 @@
       "estado": "vigente",
       "evidencia": "repo-tienda:apps/payments/src/routes/payments.ts#L21",
       "hasta": "tabla-pagos",
-      "nivel": 3,
+      "profundidad": 3,
       "verbo": "escribe_en"
     },
     {
@@ -103,7 +103,7 @@
       "estado": "vigente",
       "evidencia": "repo-tienda:apps/payments/src/routes/webhooks.ts#L7",
       "hasta": "svc-payments",
-      "nivel": 4,
+      "profundidad": 4,
       "verbo": "llama_a"
     }
   ],

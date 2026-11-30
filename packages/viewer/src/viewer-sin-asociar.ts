@@ -37,8 +37,8 @@ export const SIN_ASOCIAR_JS = String.raw`
   var ED = window.FLOWBRAIN_EDICION || null;
   var L = function (en, es) { return window.brainI18n && window.brainI18n.lang === "es" ? es : en; };
   var num = function (n) { return Number(n).toLocaleString(window.brainI18n && window.brainI18n.lang === "es" ? "es" : "en"); };
-  var CAPA_EN = { entrada: "Entry", logica: "Logic", dominio: "Domain", datos: "Data", interfaz: "Interface", otros: "Other" };
-  var CAPA_ES = { entrada: "Entrada", logica: "Lógica", dominio: "Dominio", datos: "Datos", interfaz: "Interfaz", otros: "Otros" };
+  var CAPA_EN = { entrada: "Entry", logica: "Logic", dominio: "Domain", datos: "Data", interfaz: "Interface", sin_capa: "No layer", otros: "No layer" };
+  var CAPA_ES = { entrada: "Entrada", logica: "Lógica", dominio: "Dominio", datos: "Datos", interfaz: "Interfaz", sin_capa: "Sin capa", otros: "Sin capa" };
   var capa = function (k) { return L(CAPA_EN[k], CAPA_ES[k]) || k; };
   // TOPE_PEDIDO: los que lleva el texto para copiar. TANDA: los archivos de una tanda del lote en el servidor.
   var PASO = 30, VISIBLES = 8, TOPE_PEDIDO = 80, TANDA = 30;

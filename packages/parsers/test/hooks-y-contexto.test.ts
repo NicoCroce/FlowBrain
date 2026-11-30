@@ -103,7 +103,7 @@ describe("contexto: lo que publica un Provider llega a quien lo consume (fixture
     expect([...llama(ctx, "/login")].sort()).toEqual(["svc-api:GET:/api/permisos", "svc-api:POST:/api/login", "svc-api:PUT:/api/token"]);
     expect([...llama(ctx, "/perfil")].sort()).toEqual(["svc-api:GET:/api/permisos", "svc-api:POST:/api/logout"]);
     expect([...llama(ctx, "/tienda")].sort()).toEqual(["svc-api:DELETE:/api/carrito", "svc-api:POST:/api/carrito/{id}"]);
-    expect(quienLlama(ctx, { simbolo: "SesionProvider.entrar", budget_tokens: null }).llamadas.filter((l) => l.nivel === 1).map((l) => l.quien.split(" @ ")[0]).sort()).toEqual(["Login", "SesionProvider"]);
+    expect(quienLlama(ctx, { simbolo: "SesionProvider.entrar", budget_tokens: null }).llamadas.filter((l) => l.profundidad === 1).map((l) => l.quien.split(" @ ")[0]).sort()).toEqual(["Login", "SesionProvider"]);
   });
 });
 
@@ -129,7 +129,7 @@ describe("objeto de un hook: la llamada va a la función de adentro del hook (fi
   });
 
   it("quien_llama llega de la función del hook a la pantalla, y la pantalla a los endpoints", () => {
-    expect(quienLlama(ctx, { simbolo: "usePedidos.borrar", budget_tokens: null }).llamadas.filter((l) => l.nivel === 1).map((l) => l.quien.split(" @ ")[0]).sort()).toEqual(["Pedido", "usePedidos"]);
+    expect(quienLlama(ctx, { simbolo: "usePedidos.borrar", budget_tokens: null }).llamadas.filter((l) => l.profundidad === 1).map((l) => l.quien.split(" @ ")[0]).sort()).toEqual(["Pedido", "usePedidos"]);
     expect([...llama(ctx, "/pedidos/{id}")].sort()).toEqual(["svc-api:DELETE:/api/pedidos/{id}", "svc-api:GET:/api/pedidos", "svc-api:POST:/api/otp", "svc-api:POST:/api/pedidos"]);
   });
 });

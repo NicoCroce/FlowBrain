@@ -49,8 +49,8 @@
       ],
       "estado": "vigente",
       "id": "svc-bff",
-      "nivel": 0,
       "nombre": "BFF de la tienda",
+      "profundidad": 0,
       "resumen": "Backend-for-frontend que orquesta el checkout para la web.",
       "tipo": "svc",
       "via": null
@@ -87,8 +87,8 @@
       ],
       "estado": "vigente",
       "id": "feat-checkout",
-      "nivel": 1,
       "nombre": "Checkout",
+      "profundidad": 1,
       "resumen": "El cliente confirma el carrito, paga con tarjeta y recibe el estado del pedido.",
       "tipo": "feat",
       "via": {
@@ -133,8 +133,8 @@
       ],
       "estado": "vigente",
       "id": "repo-tienda",
-      "nivel": 1,
       "nombre": "Monorepo de la tienda",
+      "profundidad": 1,
       "resumen": "Monorepo pnpm con la web, el BFF y el servicio de pagos en apps/.",
       "tipo": "repo",
       "via": {
@@ -215,8 +215,8 @@
       ],
       "estado": "vigente",
       "id": "svc-payments",
-      "nivel": 1,
       "nombre": "Servicio de pagos",
+      "profundidad": 1,
       "resumen": "Cobra pedidos a través de la pasarela y registra cada pago.",
       "tipo": "svc",
       "via": {
@@ -261,8 +261,8 @@
       ],
       "estado": "vigente",
       "id": "svc-web",
-      "nivel": 1,
       "nombre": "Web de la tienda",
+      "profundidad": 1,
       "resumen": "SPA donde el cliente arma el carrito y paga.",
       "tipo": "svc",
       "via": {

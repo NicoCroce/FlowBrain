@@ -61,7 +61,10 @@ export function externosDeExtracciones(contenidos: string[]): ExternoExtraido[] 
  * - 6: fase 1 (dec. 270-279): handlers en línea, prefijos de montaje y de Nest, imports de workspace, tipos mínimos de
  *   `Promise`/`Array`, redefiniciones y campos inyectados como despacho, CommonJS, accesos de los ORMs con columnas,
  *   entradas `COLA`/`EVENTO`/`COMANDO`, huecos de lectura por archivo (`lectura`) y guardas confirmadas por el código.
+ * - 7: fase 2 (dec. 280-283): cada paso de un recorrido lleva su `profundidad` (distancia mínima desde el inicio, que
+ *   no depende del orden de las llamadas) y su `capa` sale del punto de entrada único (`sin_capa` en vez de `otros`);
+ *   una función suelta en el camino a algo que se tocó se ve aunque ese algo se haya recorrido antes.
  */
-export const VERSION_INDICE = 6;
+export const VERSION_INDICE = 7;
 /** La versión de un `_build/files/<repo>.json` ya leído. */
 export const versionDeIndice = (j: { version?: unknown } | null | undefined) => (typeof j?.version === "number" ? j.version : 1);

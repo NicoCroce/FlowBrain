@@ -494,10 +494,13 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
   /**
    * Lo que la cadena prende en «En los cerebros»: la misma lectura que el diagrama (vistaDeTraza, dec. 246-247), así
    * las piezas transversales (un ejecutor compartido, un adaptador de errores) no prenden su archivo ni tiran líneas
-   * hacia él, y cada llamador va directo a lo que el ejecutor llamó para él. Con «Mostrar transversales», todo.
+   * hacia él, y cada llamador va directo a lo que el ejecutor llamó para él. Con «Mostrar transversales», todo. Las
+   * capas apagadas en el diagrama se van igual que ahí.
    */
   function piezas3D(r, verTodo) {
-    var v = vistaDeTraza(r, indices().recs, verTodo), ns = new Set(), es = [], ya = {};
+    // Las capas apagadas en el diagrama tampoco se prenden acá: el mismo filtro, puenteado igual (dec. 282).
+    var v = vistaDeTraza(r, indices().recs, verTodo), ns = new Set(), es = [], ya = {}, oc = ocultarPorCapa(v);
+    if (oc.length) v = vistaDeTraza(r, indices().recs, verTodo, oc);
     v.nodos.forEach(function (x) { var n = en3(x.id); if (n) ns.add(n); });
     v.aristas.forEach(function (a) {
       var p = en3(a.desde), q = en3(a.hasta);
@@ -992,7 +995,7 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
     var linea = '<div class="tz-cnx">' + L("<b>" + num(n.uso) + "</b>" + pl(n.uso, " use", " uses") + " in code · <b>" + num(n.deg) + "</b>" + pl(n.deg, " connection", " connections") + " · <b>" + num(hijos) + "</b>" + pl(hijos, " child", " children"),
       "<b>" + n.uso + "</b>" + (n.uso === 1 ? " uso" : " usos") + " en código · <b>" + n.deg + "</b>" + (n.deg === 1 ? " conexión" : " conexiones") + " · <b>" + hijos + "</b>" + (hijos === 1 ? " hijo" : " hijos")) + "</div>";
     var rec;
-    if (TZ) rec = falta(L("In traceability the end-to-end flow is the whole chain: it's below, by layer.", "En la trazabilidad, el recorrido de punta a punta es la cadena entera: está abajo, por capa."));
+    if (TZ) rec = falta(L("In traceability the end-to-end flow is the whole chain: it's below, by type of piece.", "En la trazabilidad, el recorrido de punta a punta es la cadena entera: está abajo, por tipo de pieza."));
     else if (n.tipo !== "feat" && n.tipo !== "pantalla" && n.tipo !== "endpoint") rec = falta(L("The end-to-end summary starts from a feature, a screen or an endpoint. For this piece, use Show full traceability.", "El recorrido resumido se arma desde una funcionalidad, una pantalla o un endpoint. Para esta pieza, usá Mostrar trazabilidad completa."));
     else {
       var r = recorridoDe(n);
@@ -1045,7 +1048,7 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
 `
   + TRAZA_VISTAS_JS +
   String.raw`
-  /** La trazabilidad puesta: la cadena por capa, con el cerebro y la evidencia de cada paso, los huecos y lo que quedó afuera. */
+  /** La trazabilidad puesta: la cadena por tipo de pieza, con el cerebro y la evidencia de cada paso, los huecos y lo que quedó afuera. */
   function panelTraza() {
     var r = TZ.r, o = TZ.idx[TZ.id], ev = {};
     // Evidencia de cada elemento: la suya (un paso) o la de la arista que lo une a la cadena, del lado del origen.
@@ -1095,11 +1098,13 @@ export const GRAFO3D_JS = ORDEN_CEREBROS_JS + RED_FLUJO_JS + "\n" + TRAZABILIDAD
       '<h2 class="m3-nombre">' + (o && by[o.id] ? sw(o.tipo) + " " : "") + esc(o ? o.nombre : TZ.id) + "</h2><code>" + esc(TZ.id) + "</code>" +
       '<p class="m3-resumen">' + L(num(r.nodos.length) + pl(r.nodos.length, " piece", " pieces") + (MULTI ? " in " + cerebrosEn.length + pl(cerebrosEn.length, " brain", " brains") + " · " + saltos + pl(saltos, " jump", " jumps") + " between brains" : "") + ". ↑ reaches it · ↓ it reaches.",
         r.nodos.length + " piezas" + (MULTI ? " en " + cerebrosEn.length + (cerebrosEn.length === 1 ? " cerebro" : " cerebros") + " · " + saltos + (saltos === 1 ? " salto" : " saltos") + " entre cerebros" : "") + ". ↑ llega a ella · ↓ llega desde ella.") + "</p>" + ruta + "</div>" +
+      // Las capas apagadas en el diagrama tampoco se prenden acá: se dice cuáles y cómo volver a verlas (dec. 282).
+      (MODO_TZ === "cerebros" && DG && DG.capaOff && Object.keys(DG.capaOff).length ? '<p class="m3-resumen tz-marcas">' + esc(L("Layers hidden in the Diagram (2D): ", "Capas ocultas en el Diagrama (2D): ") + Object.keys(DG.capaOff).map(capaTxt).join(", ") + L(". Their methods don't light up here either; the lines go through them. Turn them back on in the Diagram's Layers.", ". Sus métodos tampoco se prenden acá; las líneas pasan por encima. Se vuelven a prender en «Capas» del diagrama.")) + "</p>" : "") +
       (MODO_TZ === "cerebros" && TZ.marca && TZ.marca.size ? '<p class="m3-resumen tz-marcas">' + L("⚠ the file has a method that calls something only if it fails · ◆ endpoint with wrapping (middleware, guards…). Neither lights up as part of the flow: open the piece's card to see them.", "⚠ el archivo tiene un método que llama algo solo si falla · ◆ endpoint con envoltura (middleware, guardas…). Ninguno se prende como parte del flujo: abrí la ficha de la pieza para verlos.") + "</p>" : "") +
       '<div class="tz-modo"><span class="lbl">' + L("Show", "Ver") + '</span><div class="seg">' + seg("tzmodo", [["diagrama", L("Diagram (2D)", "Diagrama (2D)")], ["cerebros", L("In the brains (3D)", "En los cerebros (3D)")]], MODO_TZ) + "</div></div>" +
       '<div class="m3-acciones"><button type="button" class="btn pri" data-acc="tz-salir">' + L("Exit traceability", "Salir de la trazabilidad") + '</button><button type="button" class="btn" data-acc="tz-encuadrar">' + L("Frame the chain", "Encuadrar la cadena") + "</button></div>" +
       (TZ.ficha ? fichaDe(TZ.ficha) : '<p class="vacio">' + L("Click a piece of the chain (in the diagram, the map or the list) to see its card.", "Hacé clic en una pieza de la cadena (en el diagrama, el mapa o la lista) para ver su ficha.") + "</p>") +
-      corte + vacia + huecos + '<h3 class="lbl tz-cadena">' + L("The chain, by layer", "La cadena, por capa") + "</h3>" + capas +
+      corte + vacia + huecos + '<h3 class="lbl tz-cadena">' + L("The chain, by type of piece", "La cadena, por tipo de pieza") + "</h3>" + capas +
       (sinMapa ? '<p class="vacio">' + L(num(sinMapa) + pl(sinMapa, " piece of the chain has", " pieces of the chain have") + " no point on the map (their file isn't indexed as a node, or it's a table without a page): they're only listed here.",
         sinMapa + " piezas de la cadena no tienen punto en el mapa (su archivo no está indexado como nodo, o es una tabla sin página): solo se listan acá.") + "</p>" : "");
   }

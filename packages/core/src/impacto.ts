@@ -1,6 +1,7 @@
 import { cmpTuple } from "./canonical.js";
 import type { Ficha } from "./funcionalidades.js";
 import type { Graph } from "./schema.js";
+import { SUBIR_JS, type LlamadaParaSubir } from "./subir.js";
 
 /**
  * Modelo de dependencias del visor: "A depende de B" (si B cambia, A puede verse afectado). Alimenta dos vistas:
@@ -133,3 +134,80 @@ export interface Afectado {
 
 export const impacto = new Function(`${IMPACTO_JS}; return impacto;`)() as (deps: Dependencia[], origen: string) => Afectado[][];
 export const dependeDe = new Function(`${DEPENDE_JS}; return dependeDe;`)() as (deps: Dependencia[], origen: string, tipo: (id: string) => string | undefined, tope?: number) => Afectado[][];
+
+/**
+ * El impacto de código (un símbolo o los de un archivo), con una sola implementación para el MCP (`impacto` de un
+ * símbolo) y el visor (Impacto), dec. 283. Antes eran dos: el visor seguía llamadas y usos de tipos y saltaba al grafo
+ * por los endpoints y las funcionalidades alcanzados; `impacto` del MCP era `quien_llama` (solo llamadas, sin seguir
+ * por el grafo), y la misma pregunta daba dos respuestas.
+ *
+ * A lo ancho desde `origen` (ids de símbolos), así cada pieza queda en su `profundidad` mínima (dec. 281):
+ * - Código: quien llama (`llama_a`) o nombra (`usa`) a cada símbolo alcanzado; por encima de un ejecutor genérico, solo
+ *   los llamadores que le pasan la clase por la que se llegó (`subirPorLlamada`, dec. 259).
+ * - Puentes al grafo (`e.puentes(id)`): el endpoint que atiende un símbolo, el que envuelve (un middleware, una guarda)
+ *   y la funcionalidad dueña de su archivo.
+ * - Grafo: las mismas reglas que `impacto` (`implementa` solo desde una pieza a la que se llegó por un puente; una cola
+ *   a la que se llegó porque cambió quien publica afecta a los que consumen).
+ *
+ * `e`: `{ sube(id) → [{ o, v, x }], clase(id), puentes(id) → [{ id, verbo, via? }], deps, esPieza(id), marcados? }`.
+ * Devuelve las piezas por profundidad (`niveles[i]` = profundidad i + 1; puede haber una vacía en el medio, cuando lo
+ * único que pasa a esa profundidad es volver a subir por un ejecutor con otra clase). Necesita `SUBIR_JS`.
+ */
+export const IMPACTO_CODIGO_JS = String.raw`function impactoDeCodigo(origen, e) {
+  var entran = {};
+  (e.deps || []).forEach(function (d) { (entran[d[1]] = entran[d[1]] || []).push(d); });
+  var visto = {}, por = {}, puenteada = {}, niveles = [], frente = [], expandido = {};
+  (e.marcados || []).forEach(function (id) { visto[id] = true; });
+  origen.forEach(function (id) { visto[id] = true; expandido[id + "|"] = true; frente.push({ id: id, r: null, cod: true }); });
+  var porId = function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; };
+  // Todo en orden de id: el MCP y el visor nombran igual cada símbolo (repo:ruta#Nombre), así llegan a lo mismo y por
+  // el mismo camino (el "via" de cada pieza), sea cual sea el orden en que cada uno guarda las llamadas.
+  for (var prof = 1; frente.length; prof++) {
+    var nivel = [], sig = [];
+    frente.sort(function (a, b) { return porId(a, b) || ((a.r ? a.r.por + "=" + a.r.clase : "") < (b.r ? b.r.por + "=" + b.r.clase : "") ? -1 : 1); });
+    frente.forEach(function (f) {
+      if (f.cod) {
+        e.sube(f.id).slice().sort(function (a, b) { return a.o < b.o ? -1 : a.o > b.o ? 1 : a.v < b.v ? -1 : a.v > b.v ? 1 : 0; }).forEach(function (r) {
+          var s = subirPorLlamada(f.r, r.x || {}, e.clase(f.id));
+          if (!s.sigue) return;
+          if (!visto[r.o]) { visto[r.o] = true; nivel.push({ id: r.o, via: f.id, verbo: r.v, profundidad: prof }); }
+          var k = r.o + "|" + (s.r ? s.r.por + "=" + s.r.clase : "");
+          if (!expandido[k]) { expandido[k] = true; sig.push({ id: r.o, r: s.r, cod: true }); }
+        });
+        e.puentes(f.id).slice().sort(porId).forEach(function (p) {
+          if (visto[p.id] || !e.esPieza(p.id)) return;
+          visto[p.id] = true; puenteada[p.id] = true;
+          nivel.push({ id: p.id, via: p.via || f.id, verbo: p.verbo, profundidad: prof });
+          sig.push({ id: p.id, cod: false });
+        });
+      } else {
+        (entran[f.id] || []).forEach(function (d) {
+          if (d[2] === "implementa" && !puenteada[f.id]) return;
+          if (d[2] === "publica_en" && por[f.id] === "alimenta") return;
+          if (visto[d[0]]) return;
+          visto[d[0]] = true; por[d[0]] = d[2];
+          nivel.push({ id: d[0], via: f.id, verbo: d[2], profundidad: prof });
+          sig.push({ id: d[0], cod: false });
+        });
+      }
+    });
+    nivel.sort(function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; });
+    niveles.push(nivel);
+    frente = sig;
+  }
+  while (niveles.length && !niveles[niveles.length - 1].length) niveles.pop();
+  return niveles;
+}`;
+
+export interface AfectadoDeCodigo extends Afectado {
+  profundidad: number;
+}
+export interface EntradaImpactoCodigo {
+  sube(id: string): Array<{ o: string; v: string; x?: LlamadaParaSubir | null }>;
+  clase(id: string): string | null;
+  puentes(id: string): Array<{ id: string; verbo: string; via?: string }>;
+  deps: Dependencia[];
+  esPieza(id: string): boolean;
+  marcados?: string[];
+}
+export const impactoDeCodigo = new Function(`${SUBIR_JS}; ${IMPACTO_CODIGO_JS}; return impactoDeCodigo;`)() as (origen: string[], e: EntradaImpactoCodigo) => AfectadoDeCodigo[][];

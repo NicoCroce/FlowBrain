@@ -1,6 +1,6 @@
 import { cmp } from "../canonical.js";
 import type { Conexion, Interna } from "../registro.js";
-import { aristasDeExtracciones, crearRecorredor, LIMITES_PANTALLA, tablasSinPagina, type AristaExtraccion, type EstructuraArchivo, type Paso, type Toque } from "../funcionalidades.js";
+import { aristasDeExtracciones, conProfundidad, crearRecorredor, LIMITES_PANTALLA, tablasSinPagina, type AristaExtraccion, type EstructuraArchivo, type Paso, type Toque } from "../funcionalidades.js";
 import type { Graph } from "../schema.js";
 import { alcancePorPantalla, raicesDePantalla } from "../pantallas.js";
 import { paqueteDeArchivo, quienesUsan, type PaqueteDelRepo, type RepoLeido } from "../componentes.js";
@@ -503,7 +503,8 @@ export function trazasCruzadas(fuentes: FuenteTraza[], cruces: Cruce[]): TrazasC
           pasos.push({ ...p, toca });
         }
       }
-      if (endpoints.length) out.pantallas[`${f.nombre}/${n.id}`] = { pasos, endpoints };
+      // Varios componentes de inicio (la pantalla y lo que la envuelve): la pantalla es 0 y cada uno, 1 (dec. 281).
+      if (endpoints.length) out.pantallas[`${f.nombre}/${n.id}`] = { pasos: conProfundidad(pasos, 1), endpoints };
     }
   }
   // El otro lado del HTTP: lo que ejecuta cada endpoint cruzado, una vez. Si ese back llama a su vez a otro cerebro

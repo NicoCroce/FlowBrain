@@ -116,7 +116,8 @@ describe("funcionalidades", () => {
     expect(capaDe("src/features/payments/ui/Planes.tsx")).toBe("interfaz");
     expect(capaDe("src/features/payments/hooks/usePlanes.ts")).toBe("logica");
     expect(capaDe("shared/infrastructure/external/http/outbound-http.ts")).toBe("datos");
-    expect(capaDe("src/main.ts")).toBe("otros");
+    // Lo que no se puede determinar queda sin capa, no metido en una (dec. 280).
+    expect(capaDe("src/main.ts")).toBe("sin_capa");
   });
 
   it("la ficha muestra cómo está construida: recorrido de cada endpoint con lo que toca, y dominio", () => {
@@ -128,12 +129,13 @@ describe("funcionalidades", () => {
       {
         endpoint: "svc-bff:POST:/checkout",
         pasos: [
-          { simbolo: "postCheckout", evidencia: "repo-tienda:apps/bff/src/routes/checkout.ts#L14", capa: "entrada", nivel: 0, desde: null, toca: [] },
+          { simbolo: "postCheckout", evidencia: "repo-tienda:apps/bff/src/routes/checkout.ts#L14", capa: "entrada", nivel: 0, profundidad: 1, desde: null, toca: [] },
           {
             simbolo: "crearPago",
             evidencia: "repo-tienda:apps/bff/src/clients/payments.ts#L10",
             capa: "datos",
             nivel: 1,
+            profundidad: 2,
             desde: "postCheckout",
             toca: [{ verbo: "llama_a", hasta: "svc-payments", endpoint: "svc-payments:POST:/payments" }],
           },

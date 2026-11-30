@@ -56,8 +56,8 @@ export const FIDELIDAD_JS = String.raw`
   var ORDEN_SIGNAL = ["llamadas", "http", "datos", "entradas", "contrato", "pantallas", "efectos", "errores", "envoltura", "lectura"];
   // La cadena de trazabilidad: del producto a los datos. Cada eslabón junta una o dos signals.
   var CADENA = [[["Screen", "Pantalla"], ["pantallas"]], [["HTTP", "HTTP"], ["http"]], [["Endpoint", "Endpoint"], ["entradas", "contrato"]], [["Calls", "Llamadas"], ["llamadas"]], [["Data", "Datos"], ["datos"]], [["External", "Externos"], ["efectos"]]];
-  var CAPA_EN = { entrada: "Entry", logica: "Logic", dominio: "Domain", datos: "Data", interfaz: "Interface", otros: "Other" };
-  var CAPA_ES = { entrada: "Entrada", logica: "Lógica", dominio: "Dominio", datos: "Datos", interfaz: "Interfaz", otros: "Otros" };
+  var CAPA_EN = { entrada: "Entry", logica: "Logic", dominio: "Domain", datos: "Data", interfaz: "Interface", sin_capa: "No layer", otros: "No layer" };
+  var CAPA_ES = { entrada: "Entrada", logica: "Lógica", dominio: "Dominio", datos: "Datos", interfaz: "Interfaz", sin_capa: "Sin capa", otros: "Sin capa" };
   var capa = function (k) { return L(CAPA_EN[k], CAPA_ES[k]) || k; };
   var TRAMOS = [[0, 19], [20, 39], [40, 59], [60, 79], [80, 99], [100, 100]];
   var NINGUNA = "__ninguna";

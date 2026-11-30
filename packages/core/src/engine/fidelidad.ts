@@ -1,5 +1,6 @@
 import { cmp } from "../canonical.js";
-import { capaDe, despachosSinResolver, ES_TEST, LEE_CAMINO_DE_ERROR, LEE_ENVOLTURA, METODOS_CON_ENVOLTURA, type DespachoSinResolver, type Ficha } from "../funcionalidades.js";
+import { capaDe, SIN_CAPA } from "../capas.js";
+import { despachosSinResolver, ES_TEST, LEE_CAMINO_DE_ERROR, LEE_ENVOLTURA, METODOS_CON_ENVOLTURA, type DespachoSinResolver, type Ficha } from "../funcionalidades.js";
 import { esMarcaDeEndpoint, type MarcaNoProducto } from "../no-producto.js";
 import { dentroDe, SIN_LLAMADOR, type Contrato, type Graph } from "../schema.js";
 import { ajustarLista, crearIndiceCodigo, pantallasSinLlamadas } from "./codigo.js";
@@ -264,7 +265,7 @@ export function fidelidadDeArchivos(ctx: Contexto, opciones: OpcionesFidelidad =
     const marca = suyos.length || !hayFuncionalidades ? undefined : marcaDe(archivo);
     if (marca) tapados.set(marca.entrada, tapados.get(marca.entrada)! + 1);
     if (suyos.length) featsDe.set(archivo, [...new Set(suyos.filter((x) => x.feat).map((x) => x.id))].sort(cmp));
-    else if (hayFuncionalidades && !marca) sueltos.push({ archivo, lenguaje, capa: capaDe(ruta) });
+    else if (hayFuncionalidades && !marca) sueltos.push({ archivo, lenguaje, capa: capaDe(archivo) });
     const signals: FidelidadArchivo["signals"] = {};
     const faltas: string[] = [];
     const tareas: Tarea[] = [];
@@ -379,7 +380,7 @@ export function fidelidadDeArchivos(ctx: Contexto, opciones: OpcionesFidelidad =
 
     // Sin ninguna relación que medir, la fidelidad es incierta: no hay con qué decir cuánto se entendió.
     if (!Object.keys(signals).length) {
-      inciertos.push({ archivo, motivo: e.simbolos.length ? "sin_relaciones" : "sin_nada", lenguaje, capa: capaDe(ruta), funcionalidades: featsDe.get(archivo) ?? [] });
+      inciertos.push({ archivo, motivo: e.simbolos.length ? "sin_relaciones" : "sin_nada", lenguaje, capa: capaDe(archivo), funcionalidades: featsDe.get(archivo) ?? [] });
       continue;
     }
 
@@ -390,7 +391,7 @@ export function fidelidadDeArchivos(ctx: Contexto, opciones: OpcionesFidelidad =
       suma += PESOS[s] * (v.ok / v.total);
       peso += PESOS[s];
     }
-    archivos.push({ archivo, puntaje: Math.round((100 * suma) / peso), lenguaje, capa: capaDe(ruta), funcionalidades: featsDe.get(archivo) ?? [], signals, faltas, tareas, ...(!suyos.length && hayFuncionalidades && !marca ? { sinAsociar: true as const } : {}) });
+    archivos.push({ archivo, puntaje: Math.round((100 * suma) / peso), lenguaje, capa: capaDe(archivo), funcionalidades: featsDe.get(archivo) ?? [], signals, faltas, tareas, ...(!suyos.length && hayFuncionalidades && !marca ? { sinAsociar: true as const } : {}) });
   }
 
   const noProducto = marcas.map((m) => ({ ...m, archivos: tapados.get(m.entrada) ?? 0 })).sort((a, b) => cmp(a.entrada, b.entrada));
@@ -689,10 +690,12 @@ export function fidelidad(ctx: Contexto, p: FidelidadParams = {}) {
   );
   const limite = p.limite ?? 30;
   const hayFiltro = min > 0 || max < 100 || !!p.funcionalidad || !!tipo || !!p.signal;
+  const sinCapa = archivos.filter((a) => a.capa === SIN_CAPA).length + inciertos.filter((a) => a.capa === SIN_CAPA).length;
   const r = {
     herramienta: "fidelidad",
     puntaje: promedio(archivos),
-    archivos: { medidos: archivos.length, inciertos: inciertos.length, completos: archivos.filter((a) => a.puntaje === 100).length, sinAsociar: sueltos.length },
+    // Sin capa: ni el proyecto ni la convención de nombres dicen de qué capa es; se cuenta a la vista (dec. 280).
+    archivos: { medidos: archivos.length, inciertos: inciertos.length, completos: archivos.filter((a) => a.puntaje === 100).length, sinAsociar: sueltos.length, sinCapa },
     distribucion: Object.fromEntries(TRAMOS.map(([k, a, b]) => [k, archivos.filter((x) => x.puntaje >= a && x.puntaje <= b).length])),
     porSignal,
     porFuncionalidad: agrupar(archivos, (a) => (a.funcionalidades.length ? a.funcionalidades : ["ninguna"])),
@@ -703,6 +706,7 @@ export function fidelidad(ctx: Contexto, p: FidelidadParams = {}) {
     ...(filtrados.length > limite ? { listaOmitidos: filtrados.length - limite } : {}),
     avisos: [
       ...(inciertos.length ? [`${inciertos.length} files with uncertain fidelity: the index found no relation to measure in them. They have no score and do not enter the average. \`inciertos: true\` lists them`] : []),
+      ...(sinCapa ? [`${sinCapa} files have no architecture layer (\`sin_capa\` in \`porCapa\`): neither the project nor the naming convention says whether they are a controller, a service, a repository…; they are shown as they are, not forced into one`] : []),
       ...(sueltos.length ? [`${sueltos.length} files belong to no feature or library. They do not lower the score: \`sin_asociar\` lists them by folder with the recommended feature`] : []),
       "an HTTP call with a path not linked to an endpoint of this brain counts as understood: it may go to another brain (see `conexiones`)",
     ],

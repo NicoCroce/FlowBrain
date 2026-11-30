@@ -3,8 +3,8 @@
  * (`GRAFO3D_JS`): comparten su alcance (D, porId, by, TZ, RED, CEREBROS, colorC, L, esc…).
  *
  * - «Diagrama (2D)»: la cadena como diagrama de flujo de izquierda a derecha, en SVG y sin librerías. Cada cerebro es
- *   una caja con borde neón de su color (el mismo del mapa 3D); adentro, una columna por capa (Funcionalidad →
- *   Pantalla → Hook / Componente → Archivo | Endpoint → Método → Tabla | Cola). Las cajas siguen el sentido de los
+ *   una caja con borde neón de su color (el mismo del mapa 3D); adentro, una columna por tipo de pieza (Funcionalidad →
+ *   Pantalla → Hook / Componente → Archivo | Endpoint → Método → Tabla | Cola; los métodos, por capa de arquitectura). Las cajas siguen el sentido de los
  *   saltos; dentro de cada columna, el orden baja los cruces (baricentro). Los saltos entre cerebros van en dorado con
  *   su rótulo («→ nestjs-api · HTTP»); las aristas internas, grises con trazos que corren. Arrastrar desplaza, la rueda
  *   acerca, y −, + y «Ajustar» hacen lo mismo con botones.
@@ -50,24 +50,47 @@ export const TRAZA_VISTAS_JS = String.raw`
    * Lo que dibuja el diagrama (dec. 246-247): la lectura del core (vistaDeTraza: sin piezas transversales, con los
    * métodos por nivel), con la columna de cada pieza.
    */
-  function vistaDiagrama(r, verTodo) {
+  // Las capas de arquitectura de los métodos (dec. 280), en el orden del flujo: [id, inglés, español, qué agrupa].
+  var CAPAS_ARQ = [
+    ["interfaz", "Interface", "Interfaz", "components and views", "componentes y vistas"],
+    ["entrada", "Entry", "Entrada", "controllers, routes, resolvers", "controladores, rutas, resolvers"],
+    ["logica", "Logic", "Lógica", "services, use cases, handlers", "servicios, casos de uso, handlers"],
+    ["dominio", "Domain", "Dominio", "entities, models, types", "entidades, modelos, tipos"],
+    ["datos", "Data", "Datos", "repositories, clients, adapters", "repositorios, clientes, adaptadores"],
+    ["sin_capa", "No layer", "Sin capa", "neither the project nor the file's name or folder says which layer it is: it is shown as it is, not forced into one", "ni el proyecto ni el nombre o la carpeta del archivo dicen de qué capa es: se muestra así, no se la mete en una"]
+  ];
+  var capaArq = function (c) { for (var i = 0; i < CAPAS_ARQ.length; i++) if (CAPAS_ARQ[i][0] === c) return CAPAS_ARQ[i]; return CAPAS_ARQ[CAPAS_ARQ.length - 1]; };
+  var capaTxt = function (c) { var k = capaArq(c); return L(k[1], k[2]); };
+  var capaQue = function (c) { var k = capaArq(c); return L(k[3], k[4]); };
+  /** Los métodos de las capas apagadas (los ids que vistaDeTraza oculta); los usan el diagrama y el 3D. */
+  function ocultarPorCapa(v0, off) {
+    off = off || (DG && DG.capaOff) || {};
+    return Object.keys(v0.columna).filter(function (id) { return off[v0.columna[id].capa]; });
+  }
+  /** La profundidad de una pieza, en palabras (dec. 281). */
+  function profTxt(x) {
+    if (x.lado === "origen") return L("Depth 0: it is the start", "Profundidad 0: es el inicio");
+    return L("Depth " + x.profundidad + (x.lado === "arriba" ? " above" : " below") + " the start (fewest hops)", "Profundidad " + x.profundidad + (x.lado === "arriba" ? " por encima" : " por debajo") + " del inicio (la menor cantidad de saltos)");
+  }
+  /** capaOff: las capas apagadas (por defecto, las del diagrama). */
+  function vistaDiagrama(r, verTodo, capaOff) {
     indices();
     var v0 = vistaDeTraza(r, IX.recs, verTodo), v = v0;
-    // Niveles de métodos de la cadena (el número de columna, como lo calcula el core con todo a la vista).
+    // Las capas de los métodos de la cadena y cuántos hay en cada una (con todo a la vista).
     var cuenta = {};
-    Object.keys(v0.nivel).forEach(function (id) { var n = v0.nivel[id]; cuenta[n] = (cuenta[n] || 0) + 1; });
-    // Sin diagrama armado (una prueba, la lectura sola), no hay niveles apagados.
+    Object.keys(v0.columna).forEach(function (id) { var c = v0.columna[id].capa; cuenta[c] = (cuenta[c] || 0) + 1; });
+    // Sin diagrama armado (una prueba, la lectura sola), no hay capas apagadas.
     var est = DG || {};
-    est.niveles = Object.keys(cuenta).map(Number).sort(function (a, b) { return a - b; }).map(function (n) { return { n: n, cuantos: cuenta[n] }; });
-    est.nivOff = est.nivOff || {};
-    Object.keys(est.nivOff).forEach(function (n) { if (cuenta[n] === undefined) delete est.nivOff[n]; });
-    // Los niveles apagados se van, sus relaciones no: el core puentea de lo que queda a la vista a lo que tocaban (dec. 260).
-    var ocultar = Object.keys(v0.nivel).filter(function (id) { return est.nivOff[v0.nivel[id]]; });
+    est.capas = CAPAS_ARQ.filter(function (k) { return cuenta[k[0]]; }).map(function (k) { return { c: k[0], cuantos: cuenta[k[0]] }; });
+    est.capaOff = capaOff || est.capaOff || {};
+    // Las capas apagadas se van, sus relaciones no: el core puentea de lo que queda a la vista a lo que tocaban (dec. 260, 282).
+    var ocultar = ocultarPorCapa(v0, est.capaOff);
     if (ocultar.length) v = vistaDeTraza(r, IX.recs, verTodo, ocultar);
-    v.nodos.forEach(function (x) { var n = v0.nivel[x.id]; x._niv = n; x._col = n === undefined ? x.capa : x.capa + (n + 1) / 1000; });
+    // La columna: el tipo de pieza y, en los métodos, su capa y el orden de las llamadas dentro de ella (core, dec. 282).
+    v.nodos.forEach(function (x) { var k = v0.columna[x.id]; x._cc = k; x._col = k ? x.capa + k.clave / 10 + (k.orden + 1) / 1e6 : x.capa; });
     return v;
   }
-  /** Ubica cada pieza: una caja por cerebro, una columna por capa (los métodos, una por nivel), el orden por baricentro. */
+  /** Ubica cada pieza: una caja por cerebro, una columna por tipo (los métodos, por capa de arquitectura), el orden por baricentro. */
   function acomodarDiagrama(r) {
     var idx = {}, vec = {};
     r.nodos.forEach(function (x, i) { idx[x.id] = x; x._i = i; vec[x.id] = []; });
@@ -80,7 +103,7 @@ export const TRAZA_VISTAS_JS = String.raw`
       var caja = { c: c, cols: [] };
       ks.forEach(function (k) {
         var l = porCapa[k].sort(function (p, q) { var lp = p.lado === "arriba" ? 0 : p.lado === "origen" ? 1 : 2, lq = q.lado === "arriba" ? 0 : q.lado === "origen" ? 1 : 2; return lp - lq || p.dist - q.dist || p._i - q._i; });
-        var col = { capa: Math.floor(k), niv: l[0]._niv, nodos: l, caja: caja };
+        var col = { capa: Math.floor(k), cc: l[0]._cc, nodos: l, caja: caja };
         caja.cols.push(col); cols.push(col);
       });
       cajas.push(caja);
@@ -167,12 +190,13 @@ export const TRAZA_VISTAS_JS = String.raw`
       if (b.dataset.dg === "mas") zoomEn(DG.k * 1.25, r.width / 2, r.height / 2);
       else if (b.dataset.dg === "menos") zoomEn(DG.k / 1.25, r.width / 2, r.height / 2);
       else if (b.dataset.dg === "transv") { DG.verTodo = !DG.verTodo; armarDiagrama(); ajustarDiagrama(); if (typeof rehacer3D === "function") rehacer3D(); }
-      else if (b.dataset.dg === "niv") {
-        var n = b.dataset.n;
-        if (n === "todos") DG.nivOff = {};
-        else if (DG.nivOff[n]) delete DG.nivOff[n];
-        else DG.nivOff[n] = true;
-        armarDiagrama(); ajustarDiagrama();
+      else if (b.dataset.dg === "capa") {
+        var c = b.dataset.c;
+        if (c === "todas") DG.capaOff = {};
+        else if (DG.capaOff[c]) delete DG.capaOff[c];
+        else DG.capaOff[c] = true;
+        // El mismo filtro en «En los cerebros (3D)»: lo apagado no se prende y las líneas pasan por encima.
+        armarDiagrama(); ajustarDiagrama(); if (typeof rehacer3D === "function") rehacer3D();
       }
       else ajustarDiagrama();
     });
@@ -332,7 +356,7 @@ export const TRAZA_VISTAS_JS = String.raw`
       var t2 = el("text", { x: caja.x + DG_PAD, y: caja.y + 30, fill: cc, "class": "tz-dg-cer" }, raiz); t2.textContent = tt;
       caja.cols.forEach(function (col) {
         var h = el("text", { x: col.x, y: col.y + 12, "class": "tz-dg-capa" }, raiz);
-        h.textContent = (col.niv === undefined ? L(CAPAS_TZ[col.capa][0], CAPAS_TZ[col.capa][1]) : (col.capa === 2 ? L("Hook / function", "Hook / función") : L("Method", "Método")) + " · " + L("level ", "nivel ") + (col.niv + 1)).toUpperCase() + "  " + col.nodos.length;
+        h.textContent = (!col.cc ? L(CAPAS_TZ[col.capa][0], CAPAS_TZ[col.capa][1]) : (col.capa === 2 ? L("Hook / function", "Hook / función") : L("Method", "Método")) + " · " + capaTxt(col.cc.capa)).toUpperCase() + "  " + col.nodos.length;
       });
     });
     // Aristas: las internas grises con trazos que corren; los saltos entre cerebros, dorados con brillo y rótulo.
@@ -362,7 +386,7 @@ export const TRAZA_VISTAS_JS = String.raw`
         DG.aristas.push({ a: a, el: pa });
       } else {
         var pi = el("path", { d: cv.d, fill: "none", stroke: "#7D8699", "stroke-width": 1.2, opacity: 0.75, "marker-end": "url(#tz-fl)", "class": "tz-dg-flujo" + (a.por ? " tz-dg-via" : "") }, capaA);
-        var ti = el("title", {}, pi); ti.textContent = a.porNivel ? L("Through " + a.por.length + " hidden " + (a.por.length === 1 ? "method" : "methods") + ": ", "Pasa por " + a.por.length + (a.por.length === 1 ? " método oculto" : " métodos ocultos") + ": ") + a.por.join(", ") : a.por ? L("through ", "vía ") + a.por.join(", ") : a.verbo + (a.ev ? " · " + a.ev : "");
+        var ti = el("title", {}, pi); ti.textContent = a.porCapa ? L("Through " + a.por.length + " hidden " + (a.por.length === 1 ? "method" : "methods") + ": ", "Pasa por " + a.por.length + (a.por.length === 1 ? " método oculto" : " métodos ocultos") + ": ") + a.por.join(", ") : a.por ? L("through ", "vía ") + a.por.join(", ") : a.verbo + (a.ev ? " · " + a.ev : "");
         DG.aristas.push({ a: a, el: pi });
       }
     });
@@ -376,12 +400,14 @@ export const TRAZA_VISTAS_JS = String.raw`
       var p = M.pos[id], x = p.n, cc = MULTI ? colorC(x.c) : colorC(0), origen = x.lado === "origen";
       var g = el("g", { "class": "tz-dg-n" + (origen ? " origen" : ""), "data-id": id, transform: "translate(" + p.x + "," + p.y + ")" }, capaN);
       var ch = mc.chips[id];
-      var tt = el("title", {}, g); tt.textContent = x.nombre + (x.ev ? "\n" + x.ev : "") + (ch ? "\n" + L("Also calls (cross-cutting, hidden): ", "También llama (transversales, ocultas): ") + ch.join(", ") : "");
+      var tt = el("title", {}, g); tt.textContent = x.nombre + (x.ev ? "\n" + x.ev : "") + (x._cc ? "\n" + L("Layer: ", "Capa: ") + capaTxt(x._cc.capa) : "") + (origen ? "" : "\n" + profTxt(x)) + (ch ? "\n" + L("Also calls (cross-cutting, hidden): ", "También llama (transversales, ocultas): ") + ch.join(", ") : "");
       if (origen) el("rect", { x: -2, y: -2, width: p.w + 4, height: p.h + 4, rx: 11, fill: "none", stroke: cc, "stroke-width": 4, opacity: 0.8, filter: "url(#tz-neon)" }, g);
       el("rect", { width: p.w, height: p.h, rx: 9, fill: "#121621", stroke: cc, "stroke-width": origen ? 2.6 : 1.1, "class": "tz-dg-caja" }, g);
       var t1 = el("text", { x: 11, y: 17, fill: cc, "class": "tz-dg-tipo" }, g); t1.textContent = cortar(tipoTxt(x).toUpperCase(), 30);
       var t2 = el("text", { x: 11, y: 35, "class": "tz-dg-nom" }, g); t2.textContent = cortar(nombreCorto(x), 29);
       if (ch) { var t3 = el("text", { x: p.w - 9, y: 17, "text-anchor": "end", "class": "tz-dg-chip" }, g); t3.textContent = "+" + ch.length; }
+      // La profundidad, como dato de la pieza (dec. 281): ↓ bajando desde el origen, ↑ subiendo.
+      if (!origen && x.profundidad !== undefined) { var t4 = el("text", { x: p.w - 9, y: 35, "text-anchor": "end", "class": "tz-dg-prof" }, g); t4.textContent = (x.lado === "arriba" ? "↑" : "↓") + x.profundidad; }
       Object.keys(salidas[id] || {}).forEach(function (k) { var xy = k.split(","); el("circle", { cx: xy[0], cy: xy[1], r: 3.2, fill: cc, stroke: "#121621", "stroke-width": 1, "class": "tz-dg-sale" }, g); });
       // La tira de envoltura del endpoint: los chips en orden (global → grupo → clase → ruta), sin flechas.
       var tr = x._tira;
@@ -422,8 +448,8 @@ export const TRAZA_VISTAS_JS = String.raw`
     });
     var guia = DG.host.querySelector(".tz-dg-guia");
     guia.innerHTML = '<span><i class="tz-l-int"></i>' + L("call inside a brain", "llamada dentro de un cerebro") + "</span>" +
-      (r.aristas.some(function (a) { return a.por && !a.porNivel; }) ? '<span><i class="tz-l-via"></i>' + L("through a shared executor (hidden)", "vía un ejecutor compartido (oculto)") + "</span>" : "") +
-      (r.aristas.some(function (a) { return a.porNivel; }) ? '<span><i class="tz-l-via"></i>' + L("through hidden levels (hover it to see which methods)", "pasa por niveles ocultos (pasá el mouse para ver qué métodos)") + "</span>" : "") +
+      (r.aristas.some(function (a) { return a.por && !a.porCapa; }) ? '<span><i class="tz-l-via"></i>' + L("through a shared executor (hidden)", "vía un ejecutor compartido (oculto)") + "</span>" : "") +
+      (r.aristas.some(function (a) { return a.porCapa; }) ? '<span><i class="tz-l-via"></i>' + L("through hidden layers (hover it to see which methods)", "pasa por capas ocultas (pasá el mouse para ver qué métodos)") + "</span>" : "") +
       '<span><i class="tz-l-oro"></i>' + L("jump between brains", "salto entre cerebros") + "</span>" +
       (Object.keys(mc.insignias).length ? '<span><b class="tz-l-ins">⚠</b>' + L("only if something fails (no arrow): hover it to see who else uses it", "solo si algo falla (sin flecha): pasá el mouse para ver quién más la usa") + "</span>" : "") +
       (Object.keys(M.pos).some(function (id) { return M.pos[id].n._tira; }) ? '<span><i class="tz-l-tira"></i>' + L("endpoint wrapping, in order (middleware, guards, validation…), no arrows", "envoltura del endpoint, en orden (middleware, guardas, validación…), sin flechas") + "</span>" : "") + "<span>" + L("Drag to move · scroll to zoom · click a piece for its card", "Arrastrá para mover · rueda para acercar · clic en una pieza para su ficha") + "</span>";
@@ -432,16 +458,17 @@ export const TRAZA_VISTAS_JS = String.raw`
     bt.hidden = !DG.verTodo && !r.nTransv;
     // Sin piezas para ocultar, el botón no aparece (el CSS de .ov le gana al atributo hidden).
     bt.style.display = bt.hidden ? "none" : "";
-    // Filtro por niveles: cada nivel de métodos se prende o se apaga; el inicio (funcionalidad, endpoint, pantalla) y el
-    // final (tablas, externos, colas, endpoints que llama) siempre se ven, y las flechas pasan por lo que se apagó.
-    var nv = DG.host.querySelector(".tz-dg-niveles"), apagados = Object.keys(DG.nivOff || {}).length;
-    nv.style.display = (DG.niveles || []).length > 1 ? "" : "none";
-    nv.innerHTML = '<span class="tz-dg-niv-t">' + L("Method levels", "Niveles de métodos") + "</span>" +
-      (DG.niveles || []).map(function (x) {
-        var on = !DG.nivOff[x.n];
-        return '<button type="button" class="tz-dg-niv' + (on ? " on" : "") + '" data-dg="niv" data-n="' + x.n + '" aria-pressed="' + on + '" title="' + esc(L("Level " + x.n + ": " + x.cuantos + (x.cuantos === 1 ? " method" : " methods") + (on ? ". Click to hide it: the arrows pass through." : ". Click to show it."), "Nivel " + x.n + ": " + x.cuantos + (x.cuantos === 1 ? " método" : " métodos") + (on ? ". Clic para ocultarlo: las flechas pasan igual." : ". Clic para mostrarlo."))) + '">' + x.n + "</button>";
-      }).join("") +
-      (apagados ? '<button type="button" class="tz-dg-niv todos" data-dg="niv" data-n="todos">' + L("All", "Todos") + "</button>" : "");
+    // Filtro por capa (dec. 282): cada capa de arquitectura de los métodos se prende o se apaga; el inicio
+    // (funcionalidad, endpoint, pantalla) y el final (tablas, externos, colas, endpoints que llama) siempre se ven, y
+    // las flechas pasan por lo que se apagó. Sin métodos en la cadena no hay capas que filtrar, y se dice.
+    var nv = DG.host.querySelector(".tz-dg-niveles"), apagadas = (DG.capas || []).filter(function (x) { return DG.capaOff[x.c]; });
+    nv.style.display = "";
+    nv.innerHTML = '<span class="tz-dg-niv-t">' + L("Layers", "Capas") + "</span>" +
+      ((DG.capas || []).length ? (DG.capas || []).map(function (x) {
+        var on = !DG.capaOff[x.c], n = x.cuantos + " " + L(x.cuantos === 1 ? "method" : "methods", x.cuantos === 1 ? "método" : "métodos");
+        return '<button type="button" class="tz-dg-niv' + (on ? " on" : "") + (x.c === "sin_capa" ? " sin" : "") + '" data-dg="capa" data-c="' + x.c + '" aria-pressed="' + on + '" title="' + esc(capaTxt(x.c) + " (" + capaQue(x.c) + "): " + n + ". " + (on ? L("Click to hide them: the arrows pass through.", "Clic para ocultarlos: las flechas pasan igual.") : L("Hidden: the arrows that go through them say which ones. Click to show them.", "Ocultos: las flechas que pasan por ellos dicen cuáles. Clic para mostrarlos."))) + '">' + esc(capaTxt(x.c)) + " <small>" + x.cuantos + "</small></button>";
+      }).join("") : '<span class="tz-dg-niv-v">' + esc(L("no methods in this chain: nothing to filter by layer", "sin métodos en esta cadena: no hay capas para filtrar")) + "</span>") +
+      (apagadas.length ? '<button type="button" class="tz-dg-niv todos" data-dg="capa" data-c="todas" title="' + esc(L("Show every layer again", "Volver a mostrar todas las capas")) + '">' + L("Show all", "Ver todas") + "</button>" : "");
     bt.textContent = DG.verTodo ? L("Hide cross-cutting", "Ocultar transversales") : L("Show cross-cutting (" + r.nTransv + ")", "Mostrar transversales (" + r.nTransv + ")");
     bt.title = L("Pieces many others call and the index didn't classify (a shared executor, a helper): hidden so the main path reads better. Error handling and wrapping go as badges and strips.", "Piezas que llaman muchas otras y que el índice no clasificó (un ejecutor compartido, una utilidad): se ocultan para que el camino principal se lea mejor. El manejo de errores y la envoltura van como insignias y tiras.");
     marcarDiagrama();
@@ -773,13 +800,16 @@ export const TRAZA_VISTAS_JS = String.raw`
       return fx(L("Walk", "Recorrido"), falta(L("It isn't a step of any walk: the index sees it only on the error path or as the code of a wrapper, so it doesn't draw it as part of the flow.", "No es un paso de ningún recorrido: el índice la ve solo en el camino de error o como código de una envoltura, así que no la dibuja como parte del flujo."))) + fueraDelFlujoHtml(x);
     }
     var m = RED.metodo[x.id], out = "", ps = IX.paso[x.id], s = simboloDeMetodo(m, arch);
+    // Capa de arquitectura y profundidad: dos datos distintos de la pieza (dec. 280-281).
+    var cm = !m.capa || m.capa === "otros" ? "sin_capa" : m.capa;
+    out += fx(L("Layer and depth", "Capa y profundidad"), esc(capaTxt(cm)) + " <small>(" + esc(capaQue(cm)) + ")</small><br>" + esc(profTxt(x)));
     if (x.capa === 2) {
       var ss = simbolosDe(arch);
       out += fx(L("Exposes", "Expone"), ss ? ss.filter(function (y) { return y.t !== "constante" && y.t !== "tipo" && y.t !== "interfaz"; }).slice(0, 14).map(function (y) { return codigo(y.n) + " <small>" + esc(y.t) + "</small>"; }).join(" · ") || L("nothing besides types and constants", "nada aparte de tipos y constantes") : falta(L("Its file isn't in the code index.", "Su archivo no está en el índice de código.")));
       var usan = s ? quienUsa([s]) : [];
       out += fx(L("Who uses it", "Quién lo usa"), s ? (usan.length ? listaArchivos(usan) : L("no other file calls it", "ningún otro archivo lo llama")) : falta(L("The symbol isn't in the code index.", "El símbolo no está en el índice de código.")));
     } else {
-      out += fx(L("Walk", "Recorrido"), ps ? '<ol class="tz-ol">' + [ps.p].concat(ps.debajo).slice(0, 18).map(function (p) { return '<li style="margin-left:' + Math.min(5, p.nivel - ps.p.nivel) * 12 + 'px">' + codigo(p.simbolo) + (p.capa ? " <small>" + esc(p.capa) + "</small>" : "") + "</li>"; }).join("") + "</ol>" + (ps.debajo.length > 17 ? '<span class="tz-mas">' + L("and " + (ps.debajo.length - 17) + " more steps", "y " + (ps.debajo.length - 17) + " pasos más") + "</span>" : "") : falta(L("Its walk isn't in the page.", "Su recorrido no está en la página.")));
+      out += fx(L("Walk", "Recorrido"), ps ? '<ol class="tz-ol">' + [ps.p].concat(ps.debajo).slice(0, 18).map(function (p) { return '<li style="margin-left:' + Math.min(5, p.nivel - ps.p.nivel) * 12 + 'px">' + codigo(p.simbolo) + (p.capa ? " <small>" + esc(capaTxt(p.capa === "otros" ? "sin_capa" : p.capa)) + "</small>" : "") + "</li>"; }).join("") + "</ol>" + (ps.debajo.length > 17 ? '<span class="tz-mas">' + L("and " + (ps.debajo.length - 17) + " more steps", "y " + (ps.debajo.length - 17) + " pasos más") + "</span>" : "") : falta(L("Its walk isn't in the page.", "Su recorrido no está en la página.")));
       var ef = efectosDeMetodo(x.id), th = tablasMetodoHtml(x.id);
       out += fx(L("External effects", "Efectos externos"), ef.length ? efectosHtml(ef) : L("none detected: it calls no SDK, library or third-party API that the index recognizes", "ninguno detectado: no llama a un SDK, una librería ni una API de terceros que el índice reconozca"));
       out += fx(L("If it fails", "Si falla"), siFallaHtml(x.id));
@@ -1199,6 +1229,7 @@ export const TRAZA_CSS =
   "#tz-dg{position:absolute;inset:0;background:var(--fondo);z-index:3;overflow:hidden}#tz-dg[hidden]{display:none}" +
   ".tz-svg{width:100%;height:100%;display:block;cursor:grab;touch-action:none;user-select:none}#tz-dg.arrastra .tz-svg{cursor:grabbing}" +
   ".tz-dg-barra{position:absolute;top:14px;right:14px;display:flex;gap:8px}.tz-dg-barra .ov{min-width:36px;justify-content:center}" +
+  ".tz-dg-niveles{flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 28px)}.tz-dg-niv{white-space:nowrap}.tz-dg-niv.sin{border-style:dashed}.tz-dg-niv small{opacity:.7;font-weight:500;margin-left:3px}.tz-dg-niv-v{color:var(--suave);font:500 11px var(--sans)}.tz-dg-prof{fill:#7D8699;font:600 10px var(--sans)}" +
   ".tz-dg-niveles{position:absolute;top:58px;right:14px;display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid #262C3A;border-radius:10px;background:rgba(14,17,24,.86);backdrop-filter:blur(6px)}" +
   ".tz-dg-niv-t{color:var(--suave);font:600 10.5px var(--sans);text-transform:uppercase;letter-spacing:.06em;margin-right:2px}" +
   ".tz-dg-niv{min-width:26px;height:24px;padding:0 7px;border:1px solid #2E3546;border-radius:7px;background:none;color:var(--suave);font:600 11.5px var(--sans);cursor:pointer}" +
