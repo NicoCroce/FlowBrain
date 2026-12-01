@@ -1,0 +1,10 @@
+datasource db {
+  provider = "postgresql"
+}
+
+model Producto {
+  id     String @id
+  nombre String
+  precio Int
+  stock  Int
+}

@@ -20,7 +20,8 @@
   <aside class="indice">
     <p class="lbl">Versiones</p>
     <ol>
-<li><a href="#v0-13-1"><span class="nv">0.13.1</span><span class="chip on">última</span><span class="nd">2026-11-30</span></a></li>
+<li><a href="#v0-14-0"><span class="nv">0.14.0</span><span class="chip on">última</span><span class="nd">2026-12-01</span></a></li>
+<li><a href="#v0-13-1"><span class="nv">0.13.1</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-13-0"><span class="nv">0.13.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-12-0"><span class="nv">0.12.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-11-0"><span class="nv">0.11.0</span><span class="nd">2026-11-30</span></a></li>
@@ -44,9 +45,68 @@
     <p class="intro">Cada versión publicada, de la más nueva a la más vieja: qué hace cada funcionalidad, para qué sirve y cómo se usa.</p>
     <p class="note">Las capturas son de un proyecto de ejemplo chico (una tienda online dividida en tres servicios: <code>tienda</code>, <code>catalogo</code> y <code>envios</code>), sacadas con el código de cada versión. En tu proyecto vas a ver tus propios nombres.</p>
 
+<section class="version" id="v0-14-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.14.0</h2><span class="chip on">última</span><time datetime="2026-12-01">2026-12-01</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.14.0">Release en GitHub</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.14.0">npm 0.14.0</a></div>
+  </header>
+  <p class="summary">Entre servicios cambian dos cosas: el recorrido ya no se corta donde un back llama a otro cerebro, sigue ahí hasta sus tablas; y antes de declarar a qué servicio va una llamada, el agente te pregunta en vez de suponerlo.</p>
+  
+  
+<article class="feat" id="v0-14-0-walk-crosses-brains">
+  <h3>El recorrido cruza de un back a otro cerebro</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> Cuando el back de un cerebro le pide datos a un servicio de otro cerebro (una tienda que consulta a su core, un BFF que consulta el catálogo), <code>flowbrain flow</code>, <code>recorrido</code> en el MCP y la traza del visor terminaban en el método que hace la llamada. Ahora ese método dice a qué endpoint del otro cerebro va (<code>llama_a &lt;cerebro&gt;/&lt;endpoint&gt;</code>) y el recorrido sigue ahí, hasta sus tablas, con cada paso rotulado con su <code>cerebro</code>. También sigue una llamada que vuelve al primer cerebro. Si dos servicios se llaman entre sí, o el otro cerebro no se pudo cargar, el paso lo avisa en vez de cortar en silencio. El visor dibuja el mismo salto, la tabla del otro cerebro sube hasta las pantallas del primero y el método que llama ya no queda con el hueco «no se detectó a qué tabla accede». <code>flowbrain connections</code> suma <code>pantallasPorSuBack</code>: cuántas pantallas llegan a esas llamadas pasando por su propio back.</p>
+<p><strong>Para qué sirve.</strong> Una pantalla que llama a su propio back, que a su vez llama a otro servicio, ahora se lee de punta a punta: del botón a la tabla del servicio que de verdad responde.</p>
+<p><strong>Cómo se usa.</strong> No hay nada que activar: con varios cerebros y la comunicación activa entre ellos, el recorrido cruza solo, desde un endpoint, un método o una pantalla. En el visor, abrí una funcionalidad o una pantalla y mirá su «Traza».</p></div>
+  <figure class="term"><div class="term-bar"><span></span><span></span><span></span><em>flowbrain flow</em></div><pre><span class="t-p">$ </span>flowbrain flow "GET /productos/:id" --brain tienda
+<span class="t-dim">…</span>
+    {
+      "capa": "datos",
+      "ev": "repo-tienda:apps/bff/src/clients/catalogo.ts#L10",
+      "simbolo": "leerStock",
+      "toca": [ "llama_a catalogo/svc-catalogo:GET:/stock/{id}" ]
+    },
+    {
+      "cerebro": "catalogo",
+      "ev": "repo-catalogo:src/stock.ts#L4",
+      "simbolo": "getStock",
+      "via": "over HTTP: catalogo/svc-catalogo:GET:/stock/{id}"
+    },
+    {
+      "cerebro": "catalogo",
+      "ev": "repo-catalogo:src/repositorios/productos.ts#L3",
+      "simbolo": "stockDe",
+      "toca": [ "lee_de tabla-producto" ]
+    }
+<span class="t-dim">…</span></pre></figure>
+  <div class="shots"><figure class="shot wide"><a href="img/140-trace-crosses-brains.webp" title="Abrir la imagen en tamaño completo"><img src="img/140-trace-crosses-brains.webp" width="1770" height="1020" alt="Traza de la pantalla Producto (funcionalidad Product page) en la tienda de ejemplo: Producto y leerProducto en la web, GET /productos/{id} por HTTP al bff, getProducto, leerStock, GET /stock/{id} por HTTP a catalogo, getStock y stockDe en el cerebro del catálogo, y la tabla Producto que lee" loading="lazy" decoding="async"></a><figcaption>La pantalla de «Product page» llama a su propio back (<code>bff</code>), que le pide el stock al catálogo: la traza ahora sigue dentro del cerebro <code>catalogo</code>, por <code>getStock</code> y <code>stockDe</code>, hasta la tabla <code>Producto</code>.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-14-0-ask-before-connecting">
+  <h3>Antes de declarar una conexión entre servicios, el agente te pregunta</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> <code>flowbrain evidence</code> ahora devuelve <code>candidatas</code>: por cada base de URL que ninguna persona confirmó, a qué servicio parece ir, en qué se apoya, qué dato falta (casi siempre el valor de una variable que vive en un <code>.env</code> real, que FlowBrain nunca abre) y la pregunta ya escrita. Solo es <code>firme</code> lo que un valor escrito en el proyecto ubica en un único cerebro (un host donde un servicio dice que se lo sirve, un puerto donde escucha): eso se declara sin preguntar, y se avisa. Que otro servicio solo nombre ese host no alcanza, porque un cliente también lo nombra.</p>
+<p><strong>Para qué sirve.</strong> Dos back que atienden casi las mismas rutas, o que arrancan en el mismo puerto por defecto, no se distinguen por el código; vos sabés cuál es en un segundo. Una pregunta de una línea al principio evita una conexión equivocada y todos los recorridos que se arman sobre ella.</p>
+<p><strong>Cómo se usa.</strong> Corré <code>/flowbrain-index</code> (o «Analizar el proyecto completo» en el menú): su guía (<code>flowbrain evidence --guide</code>) hace que el agente te pregunte todas las candidatas juntas y espere la respuesta. Lo que confirmás queda escrito con <code>origen: persona</code>; lo que nadie pudo contestar queda con <code>origen: modelo</code>, va a <code>preguntas</code> y vuelve a salir como candidata en la próxima corrida.</p></div>
+  <figure class="term"><div class="term-bar"><span></span><span></span><span></span><em>flowbrain evidence</em></div><pre><span class="t-p">$ </span>flowbrain evidence --lang es
+<span class="t-dim">…</span>
+  "candidatas": [
+    {
+      "apoyo": [ "2 de 2 llamadas coinciden con catalogo/svc-catalogo (2 solo ahí)" ],
+      "base": "catalogo",
+      "desde": "tienda/svc-bff",
+      "falta": [],
+      "firme": false,
+      "hacia": "catalogo/svc-catalogo",
+      "pregunta": "«catalogo» (2 llamadas desde tienda/svc-bff) parece ir a catalogo/svc-catalogo. ¿Es la relación que esperás?"
+    },
+<span class="t-dim">…</span></pre></figure>
+  
+</article>
+</section>
+
 <section class="version" id="v0-13-1">
   <header class="vhead">
-    <div class="vtitle"><h2>0.13.1</h2><span class="chip on">última</span><time datetime="2026-11-30">2026-11-30</time></div>
+    <div class="vtitle"><h2>0.13.1</h2><time datetime="2026-11-30">2026-11-30</time></div>
     <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.13.1">Release en GitHub</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.13.1">npm 0.13.1</a></div>
   </header>
   <p class="summary">Un arreglo en el «Diagrama (2D)»: apagar una capa ya no deja sin flechas a las piezas que vienen después cuando el camino pasa además por un ejecutor compartido.</p>

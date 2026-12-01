@@ -160,11 +160,108 @@ const ROUTES_ES = [
   ['ok', 'framework 7 rutas, grafo 7 endpoints: 7 coinciden (recall 100%, precisión 100%); 0 faltan en el grafo, 0 no están en el framework'],
 ];
 
+const CROSS_FLOW = [
+  ['p', '$ ', '', '', 'flowbrain flow "GET /productos/:id" --brain tienda'],
+  ['dim', '…'],
+  ['', '    {'],
+  ['', '      "capa": "datos",'],
+  ['', '      "ev": "repo-tienda:apps/bff/src/clients/catalogo.ts#L10",'],
+  ['', '      "simbolo": "leerStock",'],
+  ['', '      "toca": [ "llama_a catalogo/svc-catalogo:GET:/stock/{id}" ]'],
+  ['', '    },'],
+  ['', '    {'],
+  ['', '      "cerebro": "catalogo",'],
+  ['', '      "ev": "repo-catalogo:src/stock.ts#L4",'],
+  ['', '      "simbolo": "getStock",'],
+  ['', '      "via": "over HTTP: catalogo/svc-catalogo:GET:/stock/{id}"'],
+  ['', '    },'],
+  ['', '    {'],
+  ['', '      "cerebro": "catalogo",'],
+  ['', '      "ev": "repo-catalogo:src/repositorios/productos.ts#L3",'],
+  ['', '      "simbolo": "stockDe",'],
+  ['', '      "toca": [ "lee_de tabla-producto" ]'],
+  ['', '    }'],
+  ['dim', '…'],
+];
+const CANDIDATE_EN = [
+  ['p', '$ ', '', '', 'flowbrain evidence'],
+  ['dim', '…'],
+  ['', '  "candidatas": ['],
+  ['', '    {'],
+  ['', '      "apoyo": [ "2 of 2 calls match catalogo/svc-catalogo (2 only there)" ],'],
+  ['', '      "base": "catalogo",'],
+  ['', '      "desde": "tienda/svc-bff",'],
+  ['', '      "falta": [],'],
+  ['', '      "firme": false,'],
+  ['', '      "hacia": "catalogo/svc-catalogo",'],
+  ['', '      "pregunta": "\\"catalogo\\" (2 calls from tienda/svc-bff) looks like it goes to catalogo/svc-catalogo. Is that the relation you expect?"'],
+  ['', '    },'],
+  ['dim', '…'],
+];
+const CANDIDATE_ES = [
+  ['p', '$ ', '', '', 'flowbrain evidence --lang es'],
+  ['dim', '…'],
+  ['', '  "candidatas": ['],
+  ['', '    {'],
+  ['', '      "apoyo": [ "2 de 2 llamadas coinciden con catalogo/svc-catalogo (2 solo ahí)" ],'],
+  ['', '      "base": "catalogo",'],
+  ['', '      "desde": "tienda/svc-bff",'],
+  ['', '      "falta": [],'],
+  ['', '      "firme": false,'],
+  ['', '      "hacia": "catalogo/svc-catalogo",'],
+  ['', '      "pregunta": "«catalogo» (2 llamadas desde tienda/svc-bff) parece ir a catalogo/svc-catalogo. ¿Es la relación que esperás?"'],
+  ['', '    },'],
+  ['dim', '…'],
+];
+
 const fig = (src, en, es, wide) => ({ src, alt: { en: en[0], es: es[0] }, cap: { en: en[1], es: es[1] }, wide });
 
 export const VERSIONS = [
   {
-    v: '0.13.1', date: '2026-11-30', latest: true, tag: true,
+    v: '0.14.0', date: '2026-12-01', latest: true, tag: true,
+    summary: {
+      en: 'Between services, two things change: the walk no longer stops where a back end calls another brain, it goes on there down to its tables; and before declaring which service a call goes to, the agent asks you instead of guessing.',
+      es: 'Entre servicios cambian dos cosas: el recorrido ya no se corta donde un back llama a otro cerebro, sigue ahí hasta sus tablas; y antes de declarar a qué servicio va una llamada, el agente te pregunta en vez de suponerlo.',
+    },
+    features: [
+      {
+        id: 'walk-crosses-brains',
+        title: { en: 'The walk crosses from a back end into another brain', es: 'El recorrido cruza de un back a otro cerebro' },
+        body: {
+          en: `<p><strong>What it does.</strong> When the back end of one brain asks a service of another brain for data (a shop asking its core, a BFF asking the catalog), <code>flowbrain flow</code>, <code>recorrido</code> in the MCP and the viewer’s trace used to end at the method that makes the call. Now that method says which endpoint of the other brain it goes to (<code>llama_a &lt;brain&gt;/&lt;endpoint&gt;</code>) and the walk goes on there, down to its tables, with each step labeled with its <code>cerebro</code>. It also follows a call that comes back to the first brain. If two services call each other, or the other brain could not be loaded, the step says so instead of stopping in silence. The viewer draws the same jump, the other brain’s table reaches the first brain’s screens, and the calling method no longer gets the gap «could not detect which table it accesses». <code>flowbrain connections</code> adds <code>pantallasPorSuBack</code>: how many screens reach those calls through their own back end.</p>
+<p><strong>What it is for.</strong> A screen that calls its own back end, which in turn calls another service, can now be read end to end: from the button to the table of the service that really answers.</p>
+<p><strong>How to use it.</strong> Nothing to turn on: with several brains and active communication between them, the walk crosses by itself, from an endpoint, a method or a screen. In the viewer, open a feature or a screen and look at its «Trace».</p>`,
+          es: `<p><strong>Qué hace.</strong> Cuando el back de un cerebro le pide datos a un servicio de otro cerebro (una tienda que consulta a su core, un BFF que consulta el catálogo), <code>flowbrain flow</code>, <code>recorrido</code> en el MCP y la traza del visor terminaban en el método que hace la llamada. Ahora ese método dice a qué endpoint del otro cerebro va (<code>llama_a &lt;cerebro&gt;/&lt;endpoint&gt;</code>) y el recorrido sigue ahí, hasta sus tablas, con cada paso rotulado con su <code>cerebro</code>. También sigue una llamada que vuelve al primer cerebro. Si dos servicios se llaman entre sí, o el otro cerebro no se pudo cargar, el paso lo avisa en vez de cortar en silencio. El visor dibuja el mismo salto, la tabla del otro cerebro sube hasta las pantallas del primero y el método que llama ya no queda con el hueco «no se detectó a qué tabla accede». <code>flowbrain connections</code> suma <code>pantallasPorSuBack</code>: cuántas pantallas llegan a esas llamadas pasando por su propio back.</p>
+<p><strong>Para qué sirve.</strong> Una pantalla que llama a su propio back, que a su vez llama a otro servicio, ahora se lee de punta a punta: del botón a la tabla del servicio que de verdad responde.</p>
+<p><strong>Cómo se usa.</strong> No hay nada que activar: con varios cerebros y la comunicación activa entre ellos, el recorrido cruza solo, desde un endpoint, un método o una pantalla. En el visor, abrí una funcionalidad o una pantalla y mirá su «Traza».</p>`,
+        },
+        terms: [
+          { title: { en: 'flowbrain flow', es: 'flowbrain flow' }, lines: { en: CROSS_FLOW, es: CROSS_FLOW } },
+        ],
+        figs: [
+          fig('140-trace-crosses-brains.webp', ['Trace of the Producto screen (feature Product page) in the sample shop: Producto and leerProducto in the web app, GET /productos/{id} over HTTP to the bff, getProducto, leerStock, GET /stock/{id} over HTTP to catalogo, getStock and stockDe in the catalog brain, and the table Producto it reads', 'The screen of «Product page» calls its own back end (<code>bff</code>), which asks the catalog for the stock: the trace now goes on into the <code>catalogo</code> brain, through <code>getStock</code> and <code>stockDe</code>, down to the <code>Producto</code> table.'], ['Traza de la pantalla Producto (funcionalidad Product page) en la tienda de ejemplo: Producto y leerProducto en la web, GET /productos/{id} por HTTP al bff, getProducto, leerStock, GET /stock/{id} por HTTP a catalogo, getStock y stockDe en el cerebro del catálogo, y la tabla Producto que lee', 'La pantalla de «Product page» llama a su propio back (<code>bff</code>), que le pide el stock al catálogo: la traza ahora sigue dentro del cerebro <code>catalogo</code>, por <code>getStock</code> y <code>stockDe</code>, hasta la tabla <code>Producto</code>.'], true),
+        ],
+      },
+      {
+        id: 'ask-before-connecting',
+        title: { en: 'The agent asks before declaring a connection between services', es: 'Antes de declarar una conexión entre servicios, el agente te pregunta' },
+        body: {
+          en: `<p><strong>What it does.</strong> <code>flowbrain evidence</code> now returns <code>candidatas</code>: for each base URL no person has confirmed, which service it seems to go to, what supports it, what is missing (almost always the value of a variable that lives in a real <code>.env</code>, which FlowBrain never opens) and the question already written. Only what a value written in the project places in a single brain (a host where a service says it is served, a port where it listens) is <code>firme</code>: that is declared without asking, with a notice. Another service merely naming that host is not enough, because a client names it too.</p>
+<p><strong>What it is for.</strong> Two back ends that serve almost the same routes, or that start on the same default port, can’t be told apart from the code; you know which one it is in a second. A one-line question at the start avoids a wrong connection and every walk built on it.</p>
+<p><strong>How to use it.</strong> Run <code>/flowbrain-index</code> (or «Analyze the whole project» in the menu): its guide (<code>flowbrain evidence --guide</code>) has the agent ask you all the candidates together and wait for the answer. What you confirm is written with <code>origen: persona</code>; what nobody could answer stays with <code>origen: modelo</code>, goes to <code>preguntas</code> and comes back as a candidate on the next run.</p>`,
+          es: `<p><strong>Qué hace.</strong> <code>flowbrain evidence</code> ahora devuelve <code>candidatas</code>: por cada base de URL que ninguna persona confirmó, a qué servicio parece ir, en qué se apoya, qué dato falta (casi siempre el valor de una variable que vive en un <code>.env</code> real, que FlowBrain nunca abre) y la pregunta ya escrita. Solo es <code>firme</code> lo que un valor escrito en el proyecto ubica en un único cerebro (un host donde un servicio dice que se lo sirve, un puerto donde escucha): eso se declara sin preguntar, y se avisa. Que otro servicio solo nombre ese host no alcanza, porque un cliente también lo nombra.</p>
+<p><strong>Para qué sirve.</strong> Dos back que atienden casi las mismas rutas, o que arrancan en el mismo puerto por defecto, no se distinguen por el código; vos sabés cuál es en un segundo. Una pregunta de una línea al principio evita una conexión equivocada y todos los recorridos que se arman sobre ella.</p>
+<p><strong>Cómo se usa.</strong> Corré <code>/flowbrain-index</code> (o «Analizar el proyecto completo» en el menú): su guía (<code>flowbrain evidence --guide</code>) hace que el agente te pregunte todas las candidatas juntas y espere la respuesta. Lo que confirmás queda escrito con <code>origen: persona</code>; lo que nadie pudo contestar queda con <code>origen: modelo</code>, va a <code>preguntas</code> y vuelve a salir como candidata en la próxima corrida.</p>`,
+        },
+        terms: [
+          { title: { en: 'flowbrain evidence', es: 'flowbrain evidence' }, lines: { en: CANDIDATE_EN, es: CANDIDATE_ES } },
+        ],
+        figs: [],
+      },
+    ],
+  },
+  {
+    v: '0.13.1', date: '2026-11-30', tag: true,
     summary: {
       en: 'A fix in the «Diagram (2D)»: hiding a layer no longer leaves the pieces after it without arrows when the path also goes through a shared executor.',
       es: 'Un arreglo en el «Diagrama (2D)»: apagar una capa ya no deja sin flechas a las piezas que vienen después cuando el camino pasa además por un ejecutor compartido.',

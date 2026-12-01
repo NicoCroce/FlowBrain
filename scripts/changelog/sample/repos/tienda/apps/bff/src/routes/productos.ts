@@ -1,8 +1,9 @@
 import { Router, type Request, type Response } from "express";
-import { leerProducto } from "../clients/catalogo.js";
+import { leerProducto, leerStock } from "../clients/catalogo.js";
 
 export async function getProducto(req: Request<{ id: string }>, res: Response) {
-  res.json(await leerProducto(req.params.id));
+  const [producto, stock] = await Promise.all([leerProducto(req.params.id), leerStock(req.params.id)]);
+  res.json({ ...producto, ...stock });
 }
 
 export const router = Router();
