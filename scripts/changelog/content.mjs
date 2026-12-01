@@ -164,7 +164,31 @@ const fig = (src, en, es, wide) => ({ src, alt: { en: en[0], es: es[0] }, cap: {
 
 export const VERSIONS = [
   {
-    v: '0.13.0', date: '2026-11-30', latest: true, tag: true,
+    v: '0.13.1', date: '2026-11-30', latest: true, tag: true,
+    summary: {
+      en: 'A fix in the «Diagram (2D)»: hiding a layer no longer leaves the pieces after it without arrows when the path also goes through a shared executor.',
+      es: 'Un arreglo en el «Diagrama (2D)»: apagar una capa ya no deja sin flechas a las piezas que vienen después cuando el camino pasa además por un ejecutor compartido.',
+    },
+    features: [
+      {
+        id: 'hidden-layer-arrows',
+        title: { en: 'Hiding a layer keeps the arrows', es: 'Apagar una capa no borra las flechas' },
+        body: {
+          en: `<p><strong>What it does.</strong> In the «Diagram (2D)», when you hide a layer, the pieces still in view stay joined by a dotted arrow that says which methods it goes through, as 0.10.0 promised. When the path also went through a shared executor (an <code>executeUseCase</code>, a mediator), the pieces after the hidden layer were left with no arrow at all. Now the dotted arrow is there, in «In the brains (3D)» too. It happened since 0.8.0, with the filter by levels.</p>
+<p><strong>What it is for.</strong> Hiding «Logic» to read a long chain no longer looks like the entry methods reach nothing: you still see which tables and services they end up in.</p>
+<p><strong>How to use it.</strong> In a trace, under «Layers», click a layer to hide it. Hover a dotted arrow to see the hidden methods it goes through.</p>`,
+          es: `<p><strong>Qué hace.</strong> En el «Diagrama (2D)», al apagar una capa, las piezas que quedan a la vista siguen unidas por una flecha punteada que dice por qué métodos pasa, como prometía la 0.10.0. Cuando el camino pasaba además por un ejecutor compartido (un <code>executeUseCase</code>, un mediador), las piezas que quedaban después de la capa oculta se quedaban sin ninguna flecha. Ahora la flecha punteada está, también en «En los cerebros (3D)». Pasaba desde la 0.8.0, con el filtro por niveles.</p>
+<p><strong>Para qué sirve.</strong> Apagar «Lógica» para leer una cadena larga ya no parece decir que los métodos de entrada no llegan a nada: se sigue viendo a qué tablas y servicios terminan llegando.</p>
+<p><strong>Cómo se usa.</strong> En una traza, en «Capas», hacé clic en una capa para ocultarla. Pasá el mouse por una flecha punteada para ver los métodos ocultos por los que pasa.</p>`,
+        },
+        figs: [
+          fig('131-diagram-hidden-layer-arrows.webp', ['Trace diagram of Refunds and cancellations with the Logic layer hidden (Layers: Entry 3, Logic 6 off, Data 1): dotted arrows go from postCancelacion and postReembolso to AvisosPorMail.comprobanteDeReembolso and the tables Pago and Reembolso; the legend says «through hidden layers (hover it to see which methods)»', 'With «Logic» hidden, the entry methods still reach the mail adapter and the tables. Hovering the arrow from <code>postReembolso</code> says «Through 3 hidden methods: PagosServicio.reembolsar, ejecutar, ReembolsarPago.execute».'], ['Diagrama de la traza de Reembolsos y cancelaciones con la capa Lógica apagada (Capas: Entrada 3, Lógica 6 apagada, Datos 1): flechas punteadas van de postCancelacion y postReembolso a AvisosPorMail.comprobanteDeReembolso y a las tablas Pago y Reembolso; la leyenda dice que pasan por capas ocultas', 'Con «Lógica» apagada, los métodos de entrada siguen llegando al adaptador de mail y a las tablas. La flecha que sale de <code>postReembolso</code> pasa por tres métodos ocultos: <code>PagosServicio.reembolsar</code>, <code>ejecutar</code> y <code>ReembolsarPago.execute</code>.'], true),
+        ],
+      },
+    ],
+  },
+  {
+    v: '0.13.0', date: '2026-11-30', tag: true,
     summary: {
       en: 'The viewer, audited view by view: what the index knew and didn’t show is now in view, no list is trimmed in silence, numbers and names are the same everywhere, and it works with the keyboard and in both languages.',
       es: 'El visor, auditado vista por vista: lo que el índice sabía y no se veía ahora está a la vista, ninguna lista se recorta en silencio, los números y los nombres son los mismos en todas partes, y se usa con el teclado y en los dos idiomas.',

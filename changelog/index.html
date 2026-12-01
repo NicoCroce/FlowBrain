@@ -20,7 +20,8 @@
   <aside class="indice">
     <p class="lbl">Versions</p>
     <ol>
-<li><a href="#v0-13-0"><span class="nv">0.13.0</span><span class="chip on">latest</span><span class="nd">2026-11-30</span></a></li>
+<li><a href="#v0-13-1"><span class="nv">0.13.1</span><span class="chip on">latest</span><span class="nd">2026-11-30</span></a></li>
+<li><a href="#v0-13-0"><span class="nv">0.13.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-12-0"><span class="nv">0.12.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-11-0"><span class="nv">0.11.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-10-0"><span class="nv">0.10.0</span><span class="nd">2026-11-30</span></a></li>
@@ -43,9 +44,27 @@
     <p class="intro">Every published version, newest first: what each feature does, what it is for and how to use it.</p>
     <p class="note">Screenshots come from a small sample project (an online shop split into three services: <code>tienda</code>, <code>catalogo</code> and <code>envios</code>), taken with the code of each version. Your project will show its own names.</p>
 
+<section class="version" id="v0-13-1">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.13.1</h2><span class="chip on">latest</span><time datetime="2026-11-30">2026-11-30</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.13.1">GitHub release</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.13.1">npm 0.13.1</a></div>
+  </header>
+  <p class="summary">A fix in the «Diagram (2D)»: hiding a layer no longer leaves the pieces after it without arrows when the path also goes through a shared executor.</p>
+  
+  
+<article class="feat" id="v0-13-1-hidden-layer-arrows">
+  <h3>Hiding a layer keeps the arrows</h3>
+  <div class="txt"><p><strong>What it does.</strong> In the «Diagram (2D)», when you hide a layer, the pieces still in view stay joined by a dotted arrow that says which methods it goes through, as 0.10.0 promised. When the path also went through a shared executor (an <code>executeUseCase</code>, a mediator), the pieces after the hidden layer were left with no arrow at all. Now the dotted arrow is there, in «In the brains (3D)» too. It happened since 0.8.0, with the filter by levels.</p>
+<p><strong>What it is for.</strong> Hiding «Logic» to read a long chain no longer looks like the entry methods reach nothing: you still see which tables and services they end up in.</p>
+<p><strong>How to use it.</strong> In a trace, under «Layers», click a layer to hide it. Hover a dotted arrow to see the hidden methods it goes through.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/131-diagram-hidden-layer-arrows.webp" title="Open the full-size image"><img src="img/131-diagram-hidden-layer-arrows.webp" width="1947" height="1275" alt="Trace diagram of Refunds and cancellations with the Logic layer hidden (Layers: Entry 3, Logic 6 off, Data 1): dotted arrows go from postCancelacion and postReembolso to AvisosPorMail.comprobanteDeReembolso and the tables Pago and Reembolso; the legend says «through hidden layers (hover it to see which methods)»" loading="lazy" decoding="async"></a><figcaption>With «Logic» hidden, the entry methods still reach the mail adapter and the tables. Hovering the arrow from <code>postReembolso</code> says «Through 3 hidden methods: PagosServicio.reembolsar, ejecutar, ReembolsarPago.execute».</figcaption></figure></div>
+</article>
+</section>
+
 <section class="version" id="v0-13-0">
   <header class="vhead">
-    <div class="vtitle"><h2>0.13.0</h2><span class="chip on">latest</span><time datetime="2026-11-30">2026-11-30</time></div>
+    <div class="vtitle"><h2>0.13.0</h2><time datetime="2026-11-30">2026-11-30</time></div>
     <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.13.0">GitHub release</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.13.0">npm 0.13.0</a></div>
   </header>
   <p class="summary">The viewer, audited view by view: what the index knew and didn’t show is now in view, no list is trimmed in silence, numbers and names are the same everywhere, and it works with the keyboard and in both languages.</p>
