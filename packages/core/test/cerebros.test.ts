@@ -150,6 +150,56 @@ describe("cruces entre cerebros", () => {
     expect(t.backs["pagos/svc-pagos:POST:/v1/cobros"]!.pasos.map(linea)).toEqual(["0 Cobrar → escribe_en pagos/tabla-pagos"]);
   });
 
+  it("un back que le pide los datos a otro cerebro (BFF): la traza de su endpoint sigue en el otro, y la conexión dice qué pantallas llegan por él", () => {
+    // La tienda: su pantalla llama por HTTP a su propio back (ya unido en su cerebro) y ese back le pide los clientes al core.
+    const tienda: Graph = {
+      version: 1,
+      nodes: [
+        nodo("svc-app", "svc"),
+        nodo("svc-bff", "svc"),
+        nodo("svc-app:/clientes", "pantalla", { ruta: "/clientes", componentes: ["repo-tienda:app/Clientes.tsx#Clientes"] }),
+        nodo("svc-bff:GET:/api/clientes", "endpoint", { metodo: "GET", ruta: "/api/clientes", evidencia: "repo-tienda:server/clientes.controller.ts#L2" }),
+        nodo("svc-bff:GET:/api/salud", "endpoint", { metodo: "GET", ruta: "/api/salud", evidencia: "repo-tienda:server/salud.ts#L1" }),
+      ],
+      edges: [],
+    };
+    const archivosTienda = JSON.stringify({
+      repo: "repo-tienda",
+      archivos: [
+        { ruta: "app/Clientes.tsx", simbolos: [{ nombre: "Clientes", tipo: "funcion", linea: 1, fin: 5 }] },
+        { ruta: "server/clientes.controller.ts", simbolos: [{ nombre: "ClientesController.listar", tipo: "metodo", linea: 2, fin: 4 }], invoca: [{ desde: "ClientesController.listar", archivo: "server/clientes.repository.ts", simbolo: "ClientesRepository.todos", linea: 3 }] },
+        { ruta: "server/clientes.repository.ts", simbolos: [{ nombre: "ClientesRepository.todos", tipo: "metodo", linea: 2, fin: 6 }] },
+        { ruta: "server/salud.ts", simbolos: [{ nombre: "salud", tipo: "funcion", linea: 1, fin: 2 }] },
+      ],
+    });
+    const extraccionTienda = JSON.stringify({
+      aristas: [{ desde: "svc-app", verbo: "llama_a", hasta: "svc-bff", endpoint: "svc-bff:GET:/api/clientes", evidencia: "repo-tienda:app/Clientes.tsx#L3" }],
+      pendientes: [{ verbo: "llama_a", desde: "svc-bff", evidencia: "repo-tienda:server/clientes.repository.ts#L4", llamada: { metodo: "GET", ruta: "/api/clientes.todos", base: "core_url" } }],
+    });
+    const core: Graph = { version: 1, nodes: [nodo("svc-core", "svc"), nodo("svc-core:GET:/api/clientes.todos", "endpoint", { metodo: "GET", ruta: "/api/clientes.todos", evidencia: "repo-core:clientes.ts#L5" }), nodo("tabla-clientes", "tabla")], edges: [] };
+    const archivosCore = JSON.stringify({ repo: "repo-core", archivos: [{ ruta: "clientes.ts", simbolos: [{ nombre: "Clientes.todos", tipo: "metodo", linea: 5, fin: 9 }] }] });
+    const extraccionCore = JSON.stringify({ accesos: [{ desde: "svc-core", verbo: "lee_de", hasta: "tabla-clientes", endpoint: null, evidencia: "repo-core:clientes.ts#L7" }] });
+    const lt = cerebroLiviano("tienda", tienda, [extraccionTienda], [archivosTienda]);
+    // Ninguna pantalla llega por código a la llamada del back; por su propio endpoint, sí.
+    expect(lt.pendientes.map((p) => [p.evidencia, p.pantallas, p.pantallasPorBack])).toEqual([["repo-tienda:server/clientes.repository.ts#L4", [], ["svc-app:/clientes"]]]);
+    const { cruces } = crucesDelRegistro([lt, cerebroLiviano("core", core, [extraccionCore], [archivosCore])], () => true, []);
+    expect(cruces.map((c) => [c.desde.pantallas, c.desde.pantallasPorBack, `${c.hacia.cerebro}/${c.hacia.endpoint}`])).toEqual([[[], ["svc-app:/clientes"], "core/svc-core:GET:/api/clientes.todos"]]);
+    expect(resumenConexiones(cruces, []).map((x) => [x.desde, x.hacia, x.llamadas, x.pantallas, x.pantallasPorSuBack])).toEqual([["tienda/svc-bff", "core/svc-core", 1, 0, 1]]);
+    const t = trazasCruzadas(
+      [
+        { nombre: "tienda", graph: tienda, extracciones: [extraccionTienda], archivos: [archivosTienda] },
+        { nombre: "core", graph: core, extracciones: [extraccionCore], archivos: [archivosCore] },
+      ],
+      cruces,
+    );
+    const linea = (p: { nivel: number; simbolo: string; toca: Array<{ verbo: string; hasta: string; endpoint: string | null }> }) => `${p.nivel} ${p.simbolo}${p.toca.map((x) => ` → ${x.verbo} ${x.endpoint ?? x.hasta}`).join("")}`;
+    // Entra el endpoint de la tienda que llega a la llamada (el de salud no) y, por él, el del core hasta su tabla.
+    expect(Object.keys(t.backs)).toEqual(["core/svc-core:GET:/api/clientes.todos", "tienda/svc-bff:GET:/api/clientes"]);
+    expect(t.backs["tienda/svc-bff:GET:/api/clientes"]!.pasos.map(linea)).toEqual(["0 ClientesController.listar", "1 ClientesRepository.todos → llama_a core/svc-core:GET:/api/clientes.todos"]);
+    expect(t.backs["core/svc-core:GET:/api/clientes.todos"]!.pasos.map(linea)).toEqual(["0 Clientes.todos → lee_de core/tabla-clientes"]);
+    expect(t.pantallas).toEqual({});
+  });
+
   it("entre dos rutas que coinciden gana la más literal, como en un router", () => {
     const g: Graph = { version: 1, nodes: [nodo("svc-api", "svc"), nodo("svc-api:POST:/api/login", "endpoint", { metodo: "POST", ruta: "/api/login" }), nodo("svc-api:POST:/api/imagen/{id}", "endpoint", { metodo: "POST", ruta: "/api/imagen/{id}" })], edges: [] };
     const llama = (ruta: string) => JSON.stringify({ pendientes: [{ verbo: "llama_a", desde: "svc-web", evidencia: "repo-web:src/api.ts#L1", llamada: { metodo: "POST", ruta, base: "API" } }] });

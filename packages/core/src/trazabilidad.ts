@@ -159,6 +159,11 @@ export const RED_FLUJO_JS = String.raw`function redDeFlujo(d) {
         arista(mid, h, t.verbo, t.linea ? p.evidencia.split("#")[0] + "#L" + t.linea : p.evidencia, null, duenio, t.columnas);
         alcanza[h] = true;
       });
+      // Un repositorio que le pide los datos a otro servicio no tiene "tabla sin detectar": el recorrido de su cerebro
+      // solo (la ficha) lo marcó porque ahí la llamada no se une a nada; con el cruce, ya se sabe a dónde va (dec. 319).
+      if (huecos[mid] && (p.toca || []).some(function (t) { return t.verbo === "llama_a" && t.endpoint && tipo[t.endpoint] && cer[t.endpoint] !== cer[mid]; })) {
+        huecos[mid] = huecos[mid].filter(function (x) { return x.texto.indexOf("could not detect which table") !== 0; });
+      }
     });
     if (truncado) hueco(duenio, "truncado", null);
     return alcanza;

@@ -147,6 +147,21 @@ describe("consultas de código", () => {
     expect(deriva(ctx, {})).not.toHaveProperty("atendidasEnOtrosCerebros");
   });
 
+  it("recorrido entre cerebros: un cruce que no se puede seguir lo avisa el paso que llama", () => {
+    const salientes = new Map([["repo-tienda:apps/web/src/api/checkout.ts#L9", { cerebro: "otro", endpoint: "svc-x:POST:/checkout" }]]);
+    type R = { pasos: Array<{ simbolo: string; toca?: string[]; aviso?: string; cerebro?: string }>; avisos: string[] };
+    const con = (noSeguido: "sin_compilar" | "sin_recorrido") => (recorrido(ctx, { desde: "confirmarCheckout", budget_tokens: null, cruzadas: { salientes, seguir: () => ({ noSeguido }) } }) as unknown as R).pasos.find((x) => x.simbolo === "confirmarCheckout")!;
+    // El cerebro que atiende no está compilado: el toque queda y el paso dice que lo de allá no se sabe.
+    const sinCompilar = con("sin_compilar");
+    expect(sinCompilar.toca).toContain("llama_a otro/svc-x:POST:/checkout");
+    expect(sinCompilar.aviso).toBe("calls otro/svc-x:POST:/checkout, but brain otro could not be loaded (not compiled): what that endpoint executes there is unknown, not empty");
+    expect(con("sin_recorrido").aviso).toContain("its flow could not be walked in brain otro");
+    // Cuando sí se sigue, no hay aviso y los pasos del otro cerebro van rotulados.
+    const seguido = recorrido(ctx, { desde: "confirmarCheckout", budget_tokens: null, cruzadas: { salientes, seguir: () => ({ pasos: [{ n: 0, simbolo: "cobrar", ev: "repo-x:src/main.ts#L1", capa: "sin_capa", profundidad: 1 }] }) } }) as unknown as R;
+    expect(seguido.pasos.find((x) => x.simbolo === "confirmarCheckout")).not.toHaveProperty("aviso");
+    expect(seguido.pasos.find((x) => x.simbolo === "cobrar")).toMatchObject({ cerebro: "otro" });
+  });
+
   it("deriva compara campos de una llamada que atiende otro cerebro, con el contrato de ese cerebro", () => {
     const L8 = "repo-tienda:apps/web/src/api/checkout.ts#L8";
     const L30 = "repo-tienda:apps/web/src/api/checkout.ts#L30";

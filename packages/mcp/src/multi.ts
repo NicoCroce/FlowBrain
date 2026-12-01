@@ -16,14 +16,17 @@ import { leerGrafo,
   leerRegistro,
   paridadEntre,
   pistas,
+  recorrido,
   resumenConexiones,
   riesgo,
   usosEntreCerebros,
   type CerebroLiviano,
   type Contexto,
   type Cruce,
+  type CrucesDeRecorrido,
   type DerivaCruzada,
   type Graph,
+  type PasoDeRecorrido,
   type Registro,
 } from "@flowbrain/core";
 import { cargadorConCache, type CerebroResuelto, type Multi } from "./server.js";
@@ -222,6 +225,62 @@ export function crearMulti(carpeta: string, opciones: { cwd?: string; sincroniza
     return { ...derivaCruzadaDe(nombre, await crucesDe(r), vecinos), contratoDe: (cerebro: string, endpoint: string) => (contextos.has(cerebro) ? contratoDeEndpoint(contextos.get(cerebro)!, endpoint) : null) };
   };
 
+  /**
+   * Lo que `recorrido` necesita para cruzar de cerebro desde `nombre`: las llamadas suyas que atiende otro y, para
+   * seguir, el recorrido de ese endpoint en su cerebro (que a su vez puede cruzar a un tercero). Los contextos de los
+   * cerebros alcanzables se cargan antes, porque el recorrido es sincrónico; también el de `nombre`, si otro cerebro
+   * le devuelve la llamada. Un endpoint que ya se está recorriendo no se vuelve a expandir (dos servicios que se
+   * llaman entre sí). Lo que no se puede seguir vuelve con su motivo: el paso que llama lo avisa.
+   */
+  const crucesDeRecorrido = async (r: Registro, nombre: string): Promise<CrucesDeRecorrido | null> => {
+    const cruces = (await crucesDe(r)).cruces;
+    const salientesDe = (n: string) => new Map(cruces.filter((x) => x.desde.cerebro === n).map((x) => [x.desde.evidencia, { cerebro: x.hacia.cerebro, endpoint: x.hacia.endpoint }]));
+    if (!salientesDe(nombre).size) return null;
+    const contextos = new Map<string, Contexto>();
+    const sinCompilar = new Set<string>();
+    const cola = [nombre];
+    for (let i = 0; i < cola.length; i++) {
+      for (const d of new Set([...salientesDe(cola[i]!).values()].map((x) => x.cerebro))) {
+        const reg = r.cerebro(d);
+        if (!reg || contextos.has(d) || sinCompilar.has(d)) continue;
+        try {
+          contextos.set(d, await cargador(reg.raiz)());
+          cola.push(d);
+        } catch {
+          // El toque queda, sin lo que ejecuta del otro lado; el paso que llama lo avisa.
+          sinCompilar.add(d);
+        }
+      }
+    }
+    const enCurso = new Set<string>();
+    const para = (n: string): CrucesDeRecorrido => ({
+      salientes: salientesDe(n),
+      abrir(endpoint) {
+        const k = `${n}/${endpoint}`;
+        // Si ya está en curso (se llegó por `seguir`), lo cierra quien lo abrió.
+        if (enCurso.has(k)) return () => {};
+        enCurso.add(k);
+        return () => enCurso.delete(k);
+      },
+      seguir(cerebro, endpoint) {
+        const ctxD = contextos.get(cerebro);
+        const k = `${cerebro}/${endpoint}`;
+        if (!ctxD) return { noSeguido: "sin_compilar" };
+        if (enCurso.has(k)) return { noSeguido: "en_curso" };
+        enCurso.add(k);
+        try {
+          const res = recorrido(ctxD, { desde: endpoint, budget_tokens: null, cruzadas: para(cerebro) }) as { pasos?: PasoDeRecorrido[]; envueltoPor?: string[] };
+          return res.pasos?.length ? { pasos: res.pasos, ...(res.envueltoPor ? { envueltoPor: res.envueltoPor } : {}) } : { noSeguido: "sin_recorrido" };
+        } catch {
+          return { noSeguido: "sin_recorrido" };
+        } finally {
+          enCurso.delete(k);
+        }
+      },
+    });
+    return para(nombre);
+  };
+
   return {
     registro,
     /**
@@ -254,6 +313,7 @@ export function crearMulti(carpeta: string, opciones: { cwd?: string; sincroniza
       "`llamadoDesdeOtrosCerebros` are real HTTP calls from another brain to an endpoint in the response: count them as affected by a change; if they include `pantallas`, those are the screens of the other brain that depend on that endpoint. `sinRevisar: true` marks a brain indexed without human review: say so when citing its data.",
       "In `impacto`, `enOtrosCerebros` follows the change into the brains that call the reached endpoints: their features and screens are affected too. `servicios` are calls that do not come from a screen (a job, another back end); `alcanceDeLosServicios` is what, in that brain, reaches those calls, and from there the impact continues to the next hop (`salto` 2, 3…).",
       "`llamaAOtrosCerebros` are the endpoints of another brain called by the screens in the response: the other half of the screen or feature; to see what they execute, use `recorrido` with that endpoint and `cerebro`.",
+      "`recorrido` crosses brains on its own: a method whose HTTP call is served by another brain shows it in `toca` (`llama_a <brain>/<endpoint>`) and the steps that follow with `cerebro: <brain>` are what that endpoint executes there (its wrapping, in the first one's `envueltoPor`), down to its tables. Their evidence belongs to that brain's repos.",
       "`conexiones` summarizes which services of one brain call services of another.",
       "`paridad` compares services of different brains: name each side as `brain/svc-x`, or just `brain` if it has a single service. This is the case of a migration with the old system in one brain and the new one in another.",
       "`deriva` cross-references brains: `atendidasEnOtrosCerebros` are calls of this brain served by an endpoint of another (they are not drift); `llamadasSinEndpoint` keeps only those served neither by this brain nor by the connected ones; an endpoint called from another brain is not listed as uncalled, and `consumidoresIndexados` includes those of other brains as `brain/service`. The fields of a call served by another brain are compared with the endpoint contract in that brain (`camposQueNoCoinciden` includes `cerebro`).",
@@ -286,9 +346,15 @@ export function crearMulti(carpeta: string, opciones: { cwd?: string; sincroniza
             const x = await cruzadasDe(r, c.nombre);
             return { ...(fidelidad(ctx, { ...(args as FidelidadParams), cruzadas: new Set([...x.salientes.keys(), ...(x.internas ?? [])]) }) as object), ...paquetes };
           }
+          // El recorrido sigue en el cerebro que atiende cada llamada que cruza (dec. 319): se rehace con los cruces.
+          let cruzado: Record<string, unknown> = {};
+          if (herramienta === "recorrido" && r.cerebros.length > 1) {
+            const x = await crucesDeRecorrido(r, c.nombre);
+            if (x) cruzado = recorrido(ctx, { ...(args as { desde: string; budget_tokens?: number | null }), cruzadas: x }) as Record<string, unknown>;
+          }
           const { propio, vecinos } = await vecindario(r, c.nombre, c.raiz);
-          if (!propio || !vecinos.length) return paquetes;
-          const extra: Record<string, unknown> = { ...paquetes };
+          if (!propio || !vecinos.length) return { ...paquetes, ...cruzado };
+          const extra: Record<string, unknown> = { ...paquetes, ...cruzado };
           const ps = pistas(args, vecinos);
           if (ps.length) extra["otrosCerebros"] = ps;
           // El impacto sigue en los cerebros que llaman a los endpoints alcanzados: sus pantallas y funcionalidades.

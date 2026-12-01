@@ -81,6 +81,8 @@ beforeAll(async () => {
       '  await fetch(`${API_URL}/pedidos`, { method: "POST", body: JSON.stringify(p) });',
       "}",
     ]),
+    // Una función suelta que no llama al back ella misma: llega por otra función suelta.
+    w("repos/tienda-web/src/tablero.ts", ['import { listarPedidos } from "./api";', "export async function cargarTablero(): Promise<unknown> {", "  return listarPedidos();", "}"]),
   ]);
 }, 60_000);
 afterAll(() => rm(dir, { recursive: true, force: true }));
@@ -188,6 +190,27 @@ describe("varios cerebros por MCP", () => {
     // El endpoint del back dice quién lo llama desde otro cerebro, también al pedir su recorrido.
     const flujo = await porConsola(["flow", "GET /pedidos", "--brain", "back"]);
     expect((flujo["llamadoDesdeOtrosCerebros"] as { total: number; llamadas: Array<Record<string, unknown>> }).llamadas[0]).toMatchObject({ endpoint: "svc-tienda-api:GET:/pedidos", cerebro: "front", desde: "svc-tienda-web" });
+    // Y el recorrido cruza solo (dec. 319): la función del front que llama dice a qué endpoint del back va, y siguen
+    // los pasos de ese endpoint en su cerebro, un nivel más abajo y rotulados. Por consola y por MCP, lo mismo.
+    type PasoX = { n: number; profundidad: number; simbolo: string; toca?: string[]; cerebro?: string; via?: string; ev: string };
+    const cruza = (await porConsola(["flow", "listarPedidos", "--brain", "front"])) as { pasos: PasoX[]; avisos: string[] };
+    expect(cruza.pasos.map((x) => [x.n, x.profundidad, x.cerebro ?? "front", x.simbolo, x.toca ?? [], x.via ?? ""])).toEqual([
+      [0, 0, "front", "listarPedidos", ["llama_a back/svc-tienda-api:GET:/pedidos"], ""],
+      [1, 1, "back", "listarPedidos", [], "over HTTP: back/svc-tienda-api:GET:/pedidos"],
+    ]);
+    expect(cruza.pasos[1]!.ev).toBe("repo-tienda-api:src/main.ts#L2");
+    expect(cruza.avisos.join(" ")).toContain("steps with `cerebro` run in another brain");
+    expect(((await llamar("recorrido", { desde: "listarPedidos" })) as unknown as { pasos: PasoX[] }).pasos).toEqual(cruza.pasos);
+    // La llamada al back está en una función suelta a la que se llega desde otra: no toca nada de su cerebro, pero
+    // cruza, así que se ve y el recorrido sigue en el back (antes se podaba por «no tocar nada» y el cruce se perdía).
+    const suelta = (await porConsola(["flow", "cargarTablero", "--brain", "front"])) as { pasos: PasoX[]; avisos: string[] };
+    expect(suelta.pasos.map((x) => [x.n, x.profundidad, x.cerebro ?? "front", x.simbolo, x.toca ?? [], x.via ?? ""])).toEqual([
+      [0, 0, "front", "cargarTablero", [], ""],
+      [1, 1, "front", "listarPedidos", ["llama_a back/svc-tienda-api:GET:/pedidos"], ""],
+      [2, 2, "back", "listarPedidos", [], "over HTTP: back/svc-tienda-api:GET:/pedidos"],
+    ]);
+    expect(suelta.avisos.join(" ")).toContain("steps with `cerebro` run in another brain");
+    expect(((await llamar("recorrido", { desde: "cargarTablero" })) as unknown as { pasos: PasoX[] }).pasos).toEqual(suelta.pasos);
     // El legado no se revisó: la consola también lo marca.
     expect((await porConsola(["search", "/pedidos", "--brain", "legado"]))["sinRevisar"]).toBe(true);
 
@@ -204,6 +227,7 @@ describe("varios cerebros por MCP", () => {
     await registro(["comunicacion:", "  - { entre: [front, back], activa: false }"]);
     expect(await llamar("buscar_nodo", { texto: "/pedidos" })).not.toHaveProperty("otrosCerebros");
     expect(await llamar("impacto", { pieza: "GET /pedidos", cerebro: "back" })).not.toHaveProperty("enOtrosCerebros");
+    expect(((await llamar("recorrido", { desde: "listarPedidos" })) as unknown as { pasos: Array<{ simbolo: string; toca?: string[] }> }).pasos).toEqual([expect.not.objectContaining({ toca: expect.anything() })]);
     // Y la deriva vuelve a ver las dos llamadas del front sin quien las atienda, y dice por qué.
     const apagada = (await llamar("deriva")) as unknown as Deriva;
     expect([apagada.llamadasSinEndpoint.length, apagada.comunicadoCon]).toEqual([2, []]);
@@ -307,6 +331,51 @@ describe("dentro de un proyecto", () => {
     expect(base.coincide).toEqual([{ destino: "tienda-api/svc-tienda-api", llamadas: 2, soloAhi: 0 }, { destino: "tienda-vieja/svc-tienda-vieja", llamadas: 2, soloAhi: 0 }]);
     // La definición sale del archivo de ejemplo; el .env real no se abre.
     expect(base.definiciones).toEqual([{ archivo: "tienda-web/.env.example#L1", nombre: "VITE_API_URL", texto: "VITE_API_URL=http://localhost:3000" }]);
+    // Antes de declarar nada, lo que hay que preguntar: las dos APIs atienden lo mismo y el valor del ejemplo (el
+    // puerto 3000) no ubica a ninguna, así que no se sugiere destino y la pregunta ofrece las dos.
+    const [cand] = antes.candidatas;
+    expect(antes.candidatas.length).toBe(1);
+    expect([cand!.desde, cand!.base, cand!.llamadas, cand!.hacia, cand!.firme, cand!.declarada]).toEqual(["tienda-web/svc-tienda-web", "${env:VITE_API_URL}", 2, null, false, null]);
+    expect(cand!.opciones).toEqual(["tienda-api/svc-tienda-api", "tienda-vieja/svc-tienda-vieja"]);
+    expect(cand!.apoyo).toContain("VITE_API_URL = http://localhost:3000 in tienda-web/.env.example#L1");
+    expect(cand!.falta.join(" | ")).toMatch(/whether the real value of VITE_API_URL is the one written in the project \(http:\/\/localhost:3000\).*\| which one serves these calls: tienda-api\/svc-tienda-api or tienda-vieja\/svc-tienda-vieja/);
+    expect(cand!.pregunta).toMatch(/^"VITE_API_URL" \(2 calls from tienda-web\/svc-tienda-web\) could go to tienda-api\/svc-tienda-api or tienda-vieja\/svc-tienda-vieja: which one\?/);
+    // Una de las dos dice que escucha en ese puerto: el valor la ubica y la candidata es firme (se puede declarar sin preguntar).
+    await w("repos/tienda-api/src/servidor.ts", ["export const PUERTO = process.env.PORT || 3000;"]);
+    const [firme] = (await ev()).candidatas;
+    expect([firme!.hacia, firme!.firme, firme!.falta]).toEqual(["tienda-api/svc-tienda-api", true, []]);
+    expect(firme!.apoyo).toContain("tienda-api listens on port 3000: tienda-api/src/servidor.ts#L1");
+    expect(firme!.pregunta).toBe('"VITE_API_URL" (2 calls from tienda-web/svc-tienda-web) looks like it goes to tienda-api/svc-tienda-api. Is that the relation you expect?');
+    // Si el que llama también escucha ahí, el puerto no los distingue: deja de ser firme y lo dice.
+    await w("repos/tienda-web/vite.config.ts", ["export default { server: { port: 3000 } };"]);
+    const [dudosa] = (await ev()).candidatas;
+    expect([dudosa!.hacia, dudosa!.firme]).toEqual(["tienda-api/svc-tienda-api", false]);
+    expect(dudosa!.falta).toEqual(["port 3000 is also where tienda-web itself listens: the port alone does not tell them apart"]);
+    await Promise.all([rm(join(proyecto, "tienda-api/src/servidor.ts")), rm(join(proyecto, "tienda-web/vite.config.ts"))]);
+    // Con un host en vez de un puerto: el back viejo lo nombra porque le reenvía pedidos al nuevo. Nombrarlo no dice
+    // que se lo sirva ahí (un cliente también lo nombra): no se sugiere destino, no es firme y se pregunta.
+    await w("repos/tienda-web/.env.example", ["VITE_API_URL=https://api.tienda.test"]);
+    await w("repos/tienda-vieja/src/reenvio.ts", ['export const API_NUEVA = "https://api.tienda.test";']);
+    const [nombrada] = (await ev()).candidatas;
+    expect([nombrada!.hacia, nombrada!.firme]).toEqual([null, false]);
+    expect(nombrada!.apoyo).toContain("tienda-vieja names api.tienda.test: tienda-vieja/src/reenvio.ts#L1");
+    expect(nombrada!.falta).toEqual([
+      "whether api.tienda.test is tienda-vieja: it names that host, but so does a client of it, and nothing says it is served there",
+      "which one serves these calls: tienda-api/svc-tienda-api or tienda-vieja/svc-tienda-vieja",
+    ]);
+    expect(nombrada!.pregunta).toMatch(/could go to tienda-api\/svc-tienda-api or tienda-vieja\/svc-tienda-vieja: which one\?/);
+    // El proxy del back nuevo dice que a él se lo sirve en ese host: eso sí lo ubica, aunque el viejo lo siga nombrando.
+    await w("repos/tienda-api/nginx.conf", ["server {", "  server_name api.tienda.test;", "}"]);
+    const [servida] = (await ev()).candidatas;
+    expect([servida!.hacia, servida!.firme, servida!.falta]).toEqual(["tienda-api/svc-tienda-api", true, []]);
+    expect(servida!.apoyo).toContain("tienda-api is served at api.tienda.test: tienda-api/nginx.conf#L2");
+    // Si al que llama también se lo sirve ahí (un proxy que reparte por prefijo), el host solo no los distingue.
+    await w("repos/tienda-web/nginx.conf", ["server_name api.tienda.test;"]);
+    const [mismoHost] = (await ev()).candidatas;
+    expect([mismoHost!.hacia, mismoHost!.firme]).toEqual(["tienda-api/svc-tienda-api", false]);
+    expect(mismoHost!.falta).toEqual(["api.tienda.test is also where tienda-web itself is served: the host alone does not tell them apart"]);
+    await Promise.all([rm(join(proyecto, "tienda-vieja/src/reenvio.ts")), rm(join(proyecto, "tienda-api/nginx.conf")), rm(join(proyecto, "tienda-web/nginx.conf"))]);
+    await w("repos/tienda-web/.env.example", ["VITE_API_URL=http://localhost:3000"]);
     const conn = async () => JSON.parse((await ejecutar(["connections", "--brain", "tienda-web"], {}, proyecto)).stdout) as { conexiones: Array<Record<string, unknown>>; avisos: string[] };
     expect((await conn()).conexiones).toEqual([]);
     expect((await conn()).avisos.join(" ")).toContain("2 calls match endpoints of more than one brain");
@@ -317,9 +386,16 @@ describe("dentro de un proyecto", () => {
     expect(despues.disputadas).toEqual([]);
     expect(despues.bases[0]!.declaradas).toEqual([{ hacia: "tienda-api/svc-tienda-api", origen: "modelo", por: "VITE_API_URL" }]);
     expect((await conn()).conexiones.map((x) => [x["desde"], x["hacia"], x["llamadas"], x["declarada"], x["origen"]])).toEqual([["tienda-web/svc-tienda-web", "tienda-api/svc-tienda-api", 2, true, "modelo"]]);
+    // Lo que declaró un modelo sigue siendo candidata: falta que una persona lo confirme. Confirmado, no se pregunta más.
+    expect(despues.candidatas.map((c) => [c.hacia, c.declarada, c.firme])).toEqual([["tienda-api/svc-tienda-api", "tienda-api/svc-tienda-api", false]]);
+    expect(despues.candidatas[0]!.pregunta).toMatch(/^The registry says "VITE_API_URL" \(2 calls from tienda-web\/svc-tienda-web\) goes to tienda-api\/svc-tienda-api, decided by a model and not confirmed by a person\. Is that the relation you expect\?/);
+    await writeFile(archivo, (await readFile(archivo, "utf8")).replace("origen: modelo", "origen: persona"));
+    expect((await ev()).candidatas).toEqual([]);
+    await writeFile(archivo, (await readFile(archivo, "utf8")).replace("origen: persona", "origen: modelo"));
     // Las instrucciones para el modelo: por consola y como comando de Claude Code, que deja `install`.
     const guia = (await ejecutar(["evidence", "--guide"], {}, dir)).stdout;
     expect(guia).toContain("Never open real environment files");
+    expect(guia).toContain("Ask the user about every candidate that is not `firme`");
     expect(await readFile(join(dir, "global/commands/flowbrain-index.md"), "utf8")).toBe(guia);
     const feats = (await ejecutar(["feature", "--guide"], {}, dir)).stdout;
     expect(feats).toContain("Group loose screens");

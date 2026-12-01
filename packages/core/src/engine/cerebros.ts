@@ -20,7 +20,19 @@ export interface CerebroLiviano {
   nombres: Array<{ id: string; tipo: string; claves: string[] }>;
   endpoints: Array<{ id: string; svc: string; metodo: string; ruta: string }>;
   /** Llamadas HTTP que el índice no pudo unir a un endpoint del propio cerebro, con las pantallas que llegan a cada una. */
-  pendientes: Array<{ desde: string; evidencia: string; metodo: string; ruta: string; base: string; pantallas: string[] }>;
+  pendientes: Array<{
+    desde: string;
+    evidencia: string;
+    metodo: string;
+    ruta: string;
+    base: string;
+    pantallas: string[];
+    /**
+     * Si ninguna pantalla llega por código (la llamada sale de un back): las pantallas del cerebro que llegan pasando
+     * por un endpoint propio (pantalla → HTTP → su back → esta llamada).
+     */
+    pantallasPorBack?: string[];
+  }>;
   /** Funcionalidades que implementa cada pantalla (`implementa` pantalla → feat), con su nombre. */
   funcionalidadesDe?: Record<string, Array<{ id: string; nombre: string }>>;
   /** Paquetes que publica el cerebro (por su manifiesto) y la pieza dueña de cada uno. */
@@ -132,8 +144,11 @@ export function usosEntreCerebros(cerebros: CerebroLiviano[]): { componentes: Us
  * Pantallas que llegan a cada llamada pendiente: se recorre el árbol de componentes de cada pantalla (componentes,
  * hooks, clientes de API) y la llamada es de la pantalla si cae dentro de un símbolo del recorrido. Sin `archivos`
  * (la estructura de `_build/files`) no se puede saber, y la llamada queda a nombre del servicio.
+ *
+ * Con `porHttp` (las relaciones de la extracción), el recorrido además sigue cada llamada HTTP a un endpoint del propio
+ * cerebro hasta el método que lo atiende: así una pantalla llega a la llamada que hace su back hacia otro servicio.
  */
-function pantallasPorPendiente(graph: Graph, archivos: string[], evidencias: string[]): string[][] {
+function pantallasPorPendiente(graph: Graph, archivos: string[], evidencias: string[], porHttp?: AristaExtraccion[]): string[][] {
   const out: string[][] = evidencias.map(() => []);
   const estructura = new Map<string, EstructuraArchivo>();
   for (const c of archivos) {
@@ -148,7 +163,7 @@ function pantallasPorPendiente(graph: Graph, archivos: string[], evidencias: str
   // Cada pendiente entra al recorredor como un toque propio, con su índice como destino.
   const MARCA = "\u0000";
   const aristas: AristaExtraccion[] = evidencias.map((evidencia, i) => ({ desde: "", verbo: "llama_a", hasta: `${MARCA}${i}`, endpoint: null, evidencia }));
-  const rec = crearRecorredor(graph, estructura, aristas, [], LIMITES_PANTALLA);
+  const rec = crearRecorredor(graph, estructura, porHttp ? [...porHttp, ...aristas] : aristas, [], porHttp ? { ...LIMITES_PANTALLA, cruzarHttp: true } : LIMITES_PANTALLA);
   for (const n of graph.nodes) {
     if (n.tipo !== "pantalla") continue;
     const vistas = new Set<number>();
@@ -184,6 +199,13 @@ export function cerebroLiviano(nombre: string, graph: Graph, extracciones: strin
   }
   pendientes.sort((a, b) => cmp(a.evidencia, b.evidencia));
   pantallasPorPendiente(graph, archivos, pendientes.map((p) => p.evidencia)).forEach((ps, i) => (pendientes[i]!.pantallas = ps));
+  // Las que no salen de ninguna pantalla (las hace un back): qué pantallas llegan pasando por un endpoint propio.
+  const deBack = pendientes.filter((p) => !p.pantallas.length);
+  if (deBack.length) {
+    pantallasPorPendiente(graph, archivos, deBack.map((p) => p.evidencia), aristasDeExtracciones(extracciones)).forEach((ps, i) => {
+      if (ps.length) deBack[i]!.pantallasPorBack = ps;
+    });
+  }
   const nodo = new Map(graph.nodes.map((n) => [n.id, n]));
   const funcionalidadesDe: Record<string, Array<{ id: string; nombre: string }>> = {};
   for (const e of graph.edges) {
@@ -223,8 +245,11 @@ export function pistas(args: Record<string, unknown>, vecinos: CerebroLiviano[])
 }
 
 export interface Cruce {
-  /** Quién llama: cerebro, servicio, línea de la llamada y las pantallas que llegan a ella (vacío si no es de ninguna). */
-  desde: { cerebro: string; svc: string; evidencia: string; pantallas: string[] };
+  /**
+   * Quién llama: cerebro, servicio, línea de la llamada y las pantallas que llegan a ella (vacío si no es de ninguna).
+   * `pantallasPorBack`: si la llamada sale de un back, las pantallas del cerebro que llegan a ella por un endpoint propio.
+   */
+  desde: { cerebro: string; svc: string; evidencia: string; pantallas: string[]; pantallasPorBack?: string[] };
   /** Qué endpoint la atiende, en el otro cerebro. */
   hacia: { cerebro: string; endpoint: string };
   /** La conexión entre esos dos servicios está declarada en el registro. */
@@ -331,7 +356,7 @@ export function crucesDesde(origen: CerebroLiviano, destinos: CerebroLiviano[], 
     const mejor = Math.max(0, ...unicos.map((u) => u.puntaje));
     unicos = unicos.filter((u) => u.puntaje === mejor);
     if (varios) ambiguas++;
-    else if (unicos.length === 1) out.push({ desde: { cerebro: origen.nombre, svc: p.desde, evidencia: p.evidencia, pantallas: p.pantallas }, hacia: { cerebro: unicos[0]!.destino, endpoint: unicos[0]!.endpoint }, declarada: aplicables.length > 0 });
+    else if (unicos.length === 1) out.push({ desde: { cerebro: origen.nombre, svc: p.desde, evidencia: p.evidencia, pantallas: p.pantallas, ...(p.pantallasPorBack ? { pantallasPorBack: p.pantallasPorBack } : {}) }, hacia: { cerebro: unicos[0]!.destino, endpoint: unicos[0]!.endpoint }, declarada: aplicables.length > 0 });
     else if (unicos.length > 1) entreCerebros.push({ cerebro: origen.nombre, svc: p.desde, evidencia: p.evidencia, metodo: p.metodo, ruta: p.ruta, base: p.base, candidatos: unicos.map((u) => `${u.destino}/${u.endpoint}`) });
   }
   return { cruces: out, ambiguas, entreCerebros, internas: deAdentro };
@@ -408,6 +433,11 @@ export interface ResumenConexion {
   endpoints: number;
   /** Pantallas distintas del servicio que llama desde las que sale alguna de esas llamadas. */
   pantallas: number;
+  /**
+   * Cuando quien llama es un back: pantallas de su cerebro que llegan a alguna de esas llamadas pasando por un endpoint
+   * propio (pantalla → su back → el otro servicio). Ausente si no hay ninguna.
+   */
+  pantallasPorSuBack?: number;
   /** Algunos ejemplos, con la línea de la llamada. */
   ejemplos: Array<{ evidencia: string; endpoint: string }>;
 }
@@ -424,7 +454,7 @@ export function resumenConexiones(cruces: Cruce[], conexiones: Conexion[]): Resu
   const out: ResumenConexion[] = [...grupos.entries()].map(([k, cs]) => {
     const [desde, hacia] = k.split("\u0000") as [string, string];
     const decl = conexiones.find((x) => `${x.desde.cerebro}/${x.desde.svc}` === desde && `${x.hacia.cerebro}/${x.hacia.svc}` === hacia);
-    return { desde, hacia, declarada: !!decl, origen: decl?.origen ?? null, por: decl?.por ?? null, llamadas: cs.length, endpoints: new Set(cs.map((c) => c.hacia.endpoint)).size, pantallas: new Set(cs.flatMap((c) => c.desde.pantallas)).size, ejemplos: cs.slice(0, 3).map((c) => ({ evidencia: c.desde.evidencia, endpoint: c.hacia.endpoint })) };
+    return { desde, hacia, declarada: !!decl, origen: decl?.origen ?? null, por: decl?.por ?? null, llamadas: cs.length, endpoints: new Set(cs.map((c) => c.hacia.endpoint)).size, pantallas: new Set(cs.flatMap((c) => c.desde.pantallas)).size, ...(cs.some((c) => c.desde.pantallasPorBack?.length) ? { pantallasPorSuBack: new Set(cs.flatMap((c) => c.desde.pantallasPorBack ?? [])).size } : {}), ejemplos: cs.slice(0, 3).map((c) => ({ evidencia: c.desde.evidencia, endpoint: c.hacia.endpoint })) };
   });
   for (const x of conexiones) {
     const desde = `${x.desde.cerebro}/${x.desde.svc}`, hacia = `${x.hacia.cerebro}/${x.hacia.svc}`;
@@ -447,7 +477,10 @@ export interface TrazasCruzadas {
    * otro cerebro figura como un toque hacia ese endpoint, y los endpoints que llama, en orden.
    */
   pantallas: Record<string, { pasos: Paso[]; endpoints: string[] }>;
-  /** Por endpoint cruzado (`cerebro/endpoint`): lo que ejecuta el back que lo atiende, hasta las tablas. */
+  /**
+   * Por endpoint cruzado (`cerebro/endpoint`): lo que ejecuta el back que lo atiende, hasta las tablas. También los
+   * endpoints de un cerebro desde los que sale una llamada a otro sin pasar por una pantalla (un back que llama a otro).
+   */
   backs: Record<string, { pasos: Paso[]; truncado?: true }>;
 }
 
@@ -522,6 +555,22 @@ export function trazasCruzadas(fuentes: FuenteTraza[], cruces: Cruce[]): TrazasC
   };
   const cola: string[] = [];
   for (const c of cruces) if (c.desde.pantallas.length && fuente.has(c.hacia.cerebro)) cola.push(`${c.hacia.cerebro}/${c.hacia.endpoint}`);
+  // Una llamada que cruza desde un back sin que la alcance una pantalla por código (un BFF: su front lo llama por HTTP
+  // y él le pide los datos a otro servicio) también es parte de la traza: se recorren los endpoints de ese cerebro
+  // que llegan a la línea que llama, y por ahí el endpoint del otro (dec. 319). Antes la cadena terminaba en el método
+  // que llama, y lo que ejecuta el otro cerebro quedaba suelto.
+  const yaRecorridos = new Map<string, ReturnType<ReturnType<typeof crearRecorredor>["desdeEndpoint"]>>();
+  for (const f of fuentes) {
+    if (!cruces.some((c) => c.desde.cerebro === f.nombre && !c.desde.pantallas.length && fuente.has(c.hacia.cerebro))) continue;
+    const { rec, salen } = recDe(f.nombre);
+    for (const n of f.graph.nodes) {
+      if (n.tipo !== "endpoint") continue;
+      const r = rec.desdeEndpoint(n.id);
+      if (!r.pasos.some((p) => !p.repite && p.toca.some((t) => t.hasta.startsWith(MARCA) && !salen[Number(t.hasta.slice(1))]!.desde.pantallas.length))) continue;
+      yaRecorridos.set(`${f.nombre}/${n.id}`, r);
+      cola.push(`${f.nombre}/${n.id}`);
+    }
+  }
   const vistos = new Set<string>();
   for (let i = 0; i < cola.length; i++) {
     const k = cola[i]!;
@@ -529,7 +578,7 @@ export function trazasCruzadas(fuentes: FuenteTraza[], cruces: Cruce[]): TrazasC
     vistos.add(k);
     const nombre = k.slice(0, k.indexOf("/")), ep = k.slice(k.indexOf("/") + 1);
     const { rec, propio, salen } = recDe(nombre);
-    const r = rec.desdeEndpoint(ep);
+    const r = yaRecorridos.get(k) ?? rec.desdeEndpoint(ep);
     const pasos = r.pasos.map((p) => ({
       ...p,
       toca: p.toca.map((t) => {

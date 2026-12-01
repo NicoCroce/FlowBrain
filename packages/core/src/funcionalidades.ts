@@ -602,12 +602,19 @@ function hijasLigas(i: InvocacionEstructura, ligas: Ligas | undefined): Ligas | 
   return out.size ? out : undefined;
 }
 
+/**
+ * Toques que no están en la extracción y valen para un recorrido, por archivo (`repo:ruta`) y línea: las llamadas que
+ * atiende otro cerebro (dec. 319). Entran antes de podar, como los de la extracción: una función suelta que solo llama
+ * a otro cerebro toca algo, y se ve.
+ */
+export type ToquesExtra = Map<string, Array<{ linea: number; toque: Toque }>>;
+
 export interface Recorredor {
   /** Método o función que atiende un endpoint (por la evidencia del endpoint). */
   atiende(endpoint: string): { archivo: string; simbolo: string } | null;
-  desdeEndpoint(endpoint: string): Recorrido;
+  desdeEndpoint(endpoint: string, extra?: ToquesExtra): Recorrido;
   /** `base`: la profundidad del método de inicio (0 si se pregunta por él; 1 si se llegó desde un endpoint o pantalla). */
-  desdeSimbolo(archivo: string, simbolo: string, base?: number): { pasos: Paso[]; truncado: boolean };
+  desdeSimbolo(archivo: string, simbolo: string, base?: number, extra?: ToquesExtra): { pasos: Paso[]; truncado: boolean };
 }
 
 /** Recorridos sobre las invocaciones de `_build/files`, con los accesos y llamadas de la extracción atribuidos a cada método. */
@@ -639,7 +646,7 @@ export function crearRecorredor(
     const h = e ? simboloDeLinea(e, Number(m![2])) : null;
     return h ? { archivo: m![1]!, simbolo: h.nombre } : null;
   };
-  const desdeSimbolo = (inicio: string, simboloInicio: string, base = 0) => {
+  const desdeSimbolo = (inicio: string, simboloInicio: string, base = 0, extra?: ToquesExtra) => {
     const pasos: Paso[] = [];
     let truncado = false;
     // Lo que tocó cada método visitado, sumando lo que llama; `null` mientras se está recorriendo (recursión).
@@ -668,7 +675,8 @@ export function crearRecorredor(
       }
       resumen.set(k, null);
       const toca: Toque[] = [];
-      for (const t of toques.get(archivo) ?? []) {
+      const deExtra = extra?.get(archivo);
+      for (const t of deExtra ? [...(toques.get(archivo) ?? []), ...deExtra] : (toques.get(archivo) ?? [])) {
         if (t.linea < desdeL || t.linea > hastaL) continue;
         const ya = toca.find((x) => mismoToque(x, t.toque));
         // Dos accesos a la misma tabla en el mismo método: un toque, con las columnas de los dos.
@@ -763,10 +771,10 @@ export function crearRecorredor(
   return {
     atiende,
     desdeSimbolo,
-    desdeEndpoint: (ep) => {
+    desdeEndpoint: (ep, extra) => {
       const h = atiende(ep);
       if (!h) return { endpoint: ep, pasos: [] };
-      const r = desdeSimbolo(h.archivo, h.simbolo, 1);
+      const r = desdeSimbolo(h.archivo, h.simbolo, 1, extra);
       return r.truncado ? { endpoint: ep, pasos: r.pasos, truncado: true } : { endpoint: ep, pasos: r.pasos };
     },
   };

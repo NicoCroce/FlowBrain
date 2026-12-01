@@ -160,6 +160,42 @@ describe("trazabilidad de un nodo", () => {
     expect(ids(svc)).not.toContain("web/svc-web:pantalla:/perfil");
   });
 
+  it("un back que llama a otro cerebro: su endpoint baja hasta la tabla del otro y el repositorio que llama no queda como «tabla sin detectar»", () => {
+    const SIN_TABLA = "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)";
+    const red = redDeFlujo({
+      multi: true,
+      nodos: [
+        { id: "tienda/svc-bff", tipo: "svc", c: 0 },
+        { id: "tienda/svc-bff:GET:/api/clientes", tipo: "endpoint", c: 0 },
+        { id: "core/svc-core", tipo: "svc", c: 1 },
+        { id: "core/svc-core:GET:/api/clientes.todos", tipo: "endpoint", c: 1 },
+        { id: "core/tabla-clientes", tipo: "tabla", c: 1 },
+      ],
+      aristas: [],
+      // La ficha de la tienda, sola, no sabe a dónde va la llamada: el repositorio queda con el aviso.
+      fichas: [{ id: "tienda/feat-clientes", recorridos: [{ endpoint: "tienda/svc-bff:GET:/api/clientes", pasos: [paso("Ctrl.listar", "repo-tienda:ctrl.ts#L2", 0), paso("Repo.todos", "repo-tienda:repo.ts#L2", 1, [], { aviso: SIN_TABLA })] }] }],
+      // Las trazas entre cerebros traen ese mismo recorrido con el toque al endpoint del core, y lo que ejecuta el core.
+      cruzado: {
+        pantallas: {},
+        backs: {
+          "tienda/svc-bff:GET:/api/clientes": { pasos: [paso("Ctrl.listar", "repo-tienda:ctrl.ts#L2", 0), paso("Repo.todos", "repo-tienda:repo.ts#L2", 1, [{ verbo: "llama_a", hasta: "core/svc-core", endpoint: "core/svc-core:GET:/api/clientes.todos" }])] },
+          "core/svc-core:GET:/api/clientes.todos": { pasos: [paso("Clientes.todos", "repo-core:clientes.ts#L5", 0, [{ verbo: "lee_de", hasta: "core/tabla-clientes", endpoint: null }])] },
+        },
+      },
+    });
+    const t = trazabilidad(red, "tienda/svc-bff:GET:/api/clientes")!;
+    expect(t.nodos.filter((n) => n.lado === "abajo").map((n) => n.id).sort()).toEqual([
+      "core/svc-core:GET:/api/clientes.todos",
+      "core/tabla-clientes",
+      "m:core/repo-core:clientes.ts#Clientes.todos",
+      "m:tienda/repo-tienda:ctrl.ts#Ctrl.listar",
+      "m:tienda/repo-tienda:repo.ts#Repo.todos",
+    ]);
+    expect(t.huecos).toEqual([]);
+    // Y al revés: la tabla del core sube hasta el endpoint de la tienda.
+    expect(trazabilidad(red, "core/tabla-clientes")!.nodos.map((n) => n.id)).toContain("tienda/svc-bff:GET:/api/clientes");
+  });
+
   it("un brain solo, desde el grafo y las fichas", () => {
     const n = (id: string, tipo: GraphNode["tipo"]): GraphNode => ({ actualizado: null, aliases: [], atributos: {}, estado: "vigente", id, nombre: id, origen: "parser", pagina: null, resumen: null, tecnologia: [], tipo, verificado: null });
     const e = (desde: string, verbo: string, hasta: string, evidencia = "repo-a:x.ts#L1") => ({ desde, verbo, hasta, evidencia, confianza: 0.9, origen: "parser", estado: "vigente", endpoint: null, dato: null }) as unknown as Graph["edges"][number];

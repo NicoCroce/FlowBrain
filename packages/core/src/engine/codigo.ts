@@ -4,6 +4,7 @@ import { commitDe } from "../git.js";
 import { VERSION_INDICE, versionDeIndice } from "../externos.js";
 import {
   aristasDeExtracciones,
+  AVISO_SIN_TABLA,
   conProfundidad,
   crearRecorredor,
   ES_TEST,
@@ -14,6 +15,7 @@ import {
   type Ficha,
   type Paso,
   type Recorredor,
+  type ToquesExtra,
 } from "../funcionalidades.js";
 import { dependenciasDelGrafo, dependeDe as recorrerDependencias, impacto as recorrerImpacto, impactoDeCodigo, type Dependencia, type EntradaImpactoCodigo } from "../impacto.js";
 import { dentroDe, ENDPOINT_REF, normalizarRuta, SIN_LLAMADOR, type EnvolturaEndpoint, type Graph, type GraphNode } from "../schema.js";
@@ -405,6 +407,7 @@ function sugerencias(ix: IndiceCodigo, ref: string): string[] {
   return [...ix.porNombre.keys()].filter((n) => normalizar(n).includes(q)).sort(cmp).slice(0, 8);
 }
 
+const REPITE_ANTES = "already walked: toca summarizes what it touched (itself and what it calls)";
 const toque = (t: { verbo: string; hasta: string; endpoint: string | null; sinPagina?: true }) => `${t.verbo} ${t.endpoint ?? t.hasta}${t.sinPagina ? " (table without a page in the brain)" : ""}`;
 const paso = (ix: IndiceCodigo, p: Paso) => ({
   // `n`: la sangría del árbol (quién expandió primero); `profundidad`: la distancia mínima desde el inicio (dec. 281).
@@ -416,7 +419,7 @@ const paso = (ix: IndiceCodigo, p: Paso) => ({
   ...(p.toca.length ? { toca: p.toca.map(toque) } : {}),
   ...(p.aviso ? { aviso: p.aviso } : {}),
   ...(p.via ? { via: p.via.startsWith("HTTP ") ? `over HTTP: ${p.via.slice(5)}` : `deferred, through event or queue ${p.via}` } : {}),
-  ...(p.repite ? { repite: p.repite === "ciclo" ? "recursive call: not expanded" : "already walked: toca summarizes what it touched (itself and what it calls)" } : {}),
+  ...(p.repite ? { repite: p.repite === "ciclo" ? "recursive call: not expanded" : REPITE_ANTES } : {}),
   ...(p.rol ? { rol: p.rol } : {}),
   // El paso corre solo si algo falla (se llegó por el camino de error de uno de arriba): se recorre igual (dec. 265).
   ...(p.soloSiFalla ? { soloSiFalla: true } : {}),
@@ -714,21 +717,151 @@ export function especificaciones(ctx: Contexto, p: EspecificacionesParams = {}) 
 export interface RecorridoParams {
   desde: string;
   budget_tokens?: number | null;
+  /** Con varios cerebros: las llamadas que atiende otro cerebro y cómo seguir el recorrido ahí (dec. 319). */
+  cruzadas?: CrucesDeRecorrido;
 }
+
+export type PasoDeRecorrido = ReturnType<typeof paso> & {
+  /** El paso corre en otro cerebro: es lo que ejecuta ahí el endpoint al que se llamó por HTTP. */
+  cerebro?: string;
+  /** En el primer paso de otro cerebro: la envoltura del endpoint al que se llegó (guardas, validación). */
+  envueltoPor?: string[];
+};
+
+/**
+ * Lo que un recorrido necesita para cruzar de cerebro. Una llamada HTTP que atiende otro cerebro no es una relación
+ * del cerebro que llama (queda pendiente en su extracción, la unen los cruces del registro): sin esto, el recorrido
+ * terminaba en el método que llama, sin decir a dónde iba.
+ */
+export interface CrucesDeRecorrido {
+  /** Llamadas de este cerebro que atiende un endpoint de otro, por su evidencia (`repo:ruta#Ln`). */
+  salientes: Map<string, { cerebro: string; endpoint: string }>;
+  /** Lo que ejecuta ese endpoint en su cerebro, ya como pasos de `recorrido`; o por qué no se puede seguir. */
+  seguir(cerebro: string, endpoint: string): { pasos: PasoDeRecorrido[]; envueltoPor?: string[] } | { noSeguido: CruceNoSeguido };
+  /**
+   * Marca que el recorrido de un endpoint de este cerebro está en curso y devuelve cómo cerrarlo: si otro cerebro le
+   * devuelve la llamada, no se expande de nuevo el endpoint por el que se preguntó.
+   */
+  abrir?(endpoint: string): () => void;
+}
+/**
+ * Por qué un cruce queda sin sus pasos: el cerebro que lo atiende no está compilado; el endpoint ya se está
+ * recorriendo más arriba (dos servicios que se llaman entre sí); o su recorrido no salió (no se encontró quién lo atiende).
+ */
+export type CruceNoSeguido = "sin_compilar" | "en_curso" | "sin_recorrido";
+const avisoNoSeguido = (destino: string, cerebro: string, motivo: CruceNoSeguido) =>
+  motivo === "sin_compilar"
+    ? `calls ${destino}, but brain ${cerebro} could not be loaded (not compiled): what that endpoint executes there is unknown, not empty`
+    : motivo === "en_curso"
+      ? `calls ${destino}, which is already being walked above (services that call each other): not expanded again`
+      : `calls ${destino}, but its flow could not be walked in brain ${cerebro} (the method serving it was not found): what it executes there is unknown, not empty`;
+
+/**
+ * Los pasos con lo que cruza de cerebro: el método que contiene una llamada atendida por otro cerebro la suma a su
+ * `toca` (`llama_a cerebro/endpoint`) y, después de lo que él llama en su cerebro, siguen los pasos de ese endpoint
+ * en el otro, marcados con `cerebro`, un nivel más abajo. Un endpoint que ya se expandió en este recorrido no se
+ * expande de nuevo: queda su primer paso con `repite` y el resumen de lo que tocó, como un método repetido dentro de
+ * un cerebro. Un cruce que no se puede seguir lo avisa el paso que llama: el silencio no es «no hace nada».
+ */
+/**
+ * Los cruces como toques del recorredor, para que entren antes de podar: una función suelta cuyo único efecto es
+ * llamar a otro cerebro se omitía por «no tocar nada», y con ella el cruce (pasa en Go, Python y TS sin clases).
+ * El toque se escribe igual que el que suma `conCruces` (`llama_a cerebro/endpoint`); sin `endpoint`, no se intenta
+ * seguirlo dentro de este cerebro.
+ */
+function toquesDeCruces(x: CrucesDeRecorrido | undefined): ToquesExtra | undefined {
+  if (!x?.salientes.size) return undefined;
+  const out: ToquesExtra = new Map();
+  for (const [ev, d] of x.salientes) {
+    const m = /^([^#]+)#L(\d+)/.exec(ev);
+    if (m) out.set(m[1]!, [...(out.get(m[1]!) ?? []), { linea: Number(m[2]), toque: { verbo: "llama_a", hasta: `${d.cerebro}/${d.endpoint}`, endpoint: null } }]);
+  }
+  return out;
+}
+
+function conCruces(ix: IndiceCodigo, pasos: PasoDeRecorrido[], x: CrucesDeRecorrido | undefined): PasoDeRecorrido[] {
+  if (!x?.salientes.size) return pasos;
+  const porArchivo = new Map<string, Array<{ linea: number; destino: string }>>();
+  for (const [ev, d] of x.salientes) {
+    const m = /^([^#]+)#L(\d+)/.exec(ev);
+    if (m) porArchivo.set(m[1]!, [...(porArchivo.get(m[1]!) ?? []), { linea: Number(m[2]), destino: `${d.cerebro}/${d.endpoint}` }]);
+  }
+  const out: PasoDeRecorrido[] = [];
+  // Los endpoints de otros cerebros ya expandidos en este recorrido: su primer paso y lo que tocó todo su recorrido.
+  const hechos = new Map<string, { primero: PasoDeRecorrido; toca: string[] }>();
+  // Lo del otro cerebro va al cerrar el subárbol del paso que llama: como el salto por HTTP dentro de un cerebro.
+  const abiertos: Array<{ n: number; extra: PasoDeRecorrido[] }> = [];
+  const cerrar = (n: number) => {
+    while (abiertos.length && abiertos[abiertos.length - 1]!.n >= n) out.push(...abiertos.pop()!.extra);
+  };
+  for (const p of pasos) {
+    cerrar(p.n);
+    // Un paso que ya viene de otro cerebro trae sus cruces resueltos.
+    const archivo = p.cerebro ? "" : p.ev.slice(0, p.ev.indexOf("#"));
+    const lineas = porArchivo.get(archivo);
+    if (!lineas) {
+      out.push(p);
+      continue;
+    }
+    const desdeL = Number(/#L(\d+)/.exec(p.ev)?.[1] ?? 0);
+    const simbolos = ix.estructura.get(archivo)?.simbolos ?? [];
+    const s = simbolos.find((y) => y.nombre === p.simbolo && y.linea === desdeL) ?? simbolos.find((y) => y.nombre === p.simbolo);
+    const hastaL = s?.fin ?? desdeL;
+    const destinos = [...new Set(lineas.filter((c) => c.linea >= desdeL && c.linea <= hastaL).map((c) => c.destino))].sort(cmp);
+    if (!destinos.length) {
+      out.push(p);
+      continue;
+    }
+    const { aviso, ...resto } = p;
+    const toca = [...new Set([...(p.toca ?? []), ...destinos.map((d) => `llama_a ${d}`)])];
+    // «No se detectó a qué tabla accede» deja de valer: lo que hace este repositorio es pedírselo a otro servicio.
+    const propio = aviso && aviso !== AVISO_SIN_TABLA ? [aviso] : [];
+    const extra: PasoDeRecorrido[] = [];
+    const noSeguidos: string[] = [];
+    // Un paso repetido no se expande: su `toca` ya resume lo que tocó la primera vez.
+    for (const d of p.repite ? [] : destinos) {
+      const cerebro = d.slice(0, d.indexOf("/")), endpoint = d.slice(d.indexOf("/") + 1);
+      const via = `over HTTP: ${d}`;
+      const ya = hechos.get(d);
+      if (ya) {
+        const { n: _n, simbolo, ev, capa, profundidad } = ya.primero;
+        extra.push({ n: p.n + 1, simbolo, ev, capa, profundidad: p.profundidad + profundidad, ...(ya.toca.length ? { toca: ya.toca } : {}), via, repite: REPITE_ANTES, cerebro: ya.primero.cerebro ?? cerebro });
+        continue;
+      }
+      const r = x.seguir(cerebro, endpoint);
+      if ("noSeguido" in r) {
+        noSeguidos.push(avisoNoSeguido(d, cerebro, r.noSeguido));
+        continue;
+      }
+      hechos.set(d, { primero: r.pasos[0]!, toca: [...new Set(r.pasos.flatMap((h) => h.toca ?? []))] });
+      r.pasos.forEach((h, i) => extra.push({ ...h, n: p.n + 1 + h.n, profundidad: p.profundidad + h.profundidad, cerebro: h.cerebro ?? cerebro, ...(i === 0 ? { via, ...(r.envueltoPor?.length ? { envueltoPor: r.envueltoPor } : {}) } : {}) }));
+    }
+    // «No se detectó a qué tabla accede» ya se quitó; lo que no se pudo seguir se suma al aviso del paso.
+    const avisos = [...propio, ...noSeguidos];
+    out.push({ ...resto, toca, ...(avisos.length ? { aviso: avisos.join("; ") } : {}) });
+    if (extra.length) abiertos.push({ n: p.n, extra });
+  }
+  cerrar(-1);
+  return out;
+}
+/** El aviso de un recorrido que cruzó de cerebro. */
+const AVISO_CRUCE = "steps with `cerebro` run in another brain: they are what the endpoint called over HTTP executes there (the brains are joined by the registry's connections); a step labeled with this same brain is a call that came back to it";
 
 export function recorrido(ctx: Contexto, p: RecorridoParams) {
   const ix = indice(ctx);
   const pant = resolverPantalla(ctx, p.desde);
+  const extra = toquesDeCruces(p.cruzadas);
   if (pant) {
-    const r = recorridoPantalla(ctx, ix, pant);
-    return ajustarLista({ inicio: pant.id, atiende: r.componente, pasos: r.pasos, ...(r.truncado ? { truncado: true as const } : {}), avisos: r.avisos, indice: versiones(ix) }, "pasos", p.budget_tokens);
+    const r = recorridoPantalla(ctx, ix, pant, extra);
+    const pasos = conCruces(ix, r.pasos, p.cruzadas);
+    return ajustarLista({ inicio: pant.id, atiende: r.componente, pasos, ...(r.truncado ? { truncado: true as const } : {}), avisos: [...r.avisos, ...(pasos.some((x) => x.cerebro) ? [AVISO_CRUCE] : [])], indice: versiones(ix) }, "pasos", p.budget_tokens);
   }
   const eps = resolverEndpoints(ctx, p.desde);
-  let recorridos: Array<{ inicio: string; atiende: string | null; envueltoPor?: string[]; envuelveA?: ReturnType<typeof envuelveA>; pasos: ReturnType<typeof paso>[]; truncado?: true }>;
+  let recorridos: Array<{ inicio: string; atiende: string | null; envueltoPor?: string[]; envuelveA?: ReturnType<typeof envuelveA>; pasos: PasoDeRecorrido[]; truncado?: true }>;
   if (eps.length) {
     recorridos = eps.map((ep) => {
       const h = ix.recorredor.atiende(ep);
-      const r = ix.recorredor.desdeEndpoint(ep);
+      const r = ix.recorredor.desdeEndpoint(ep, extra);
       // La envoltura (middleware, guardas, validación) corre antes del handler: va aparte de los pasos.
       const env = ix.envolturas.get(ep);
       return { inicio: ep, atiende: h ? cita(ix, clave(h.archivo, h.simbolo)) : null, ...(env ? { envueltoPor: env.map(compactarEnvoltura) } : {}), pasos: r.pasos.map((x) => paso(ix, x)), ...(r.truncado ? { truncado: true as const } : {}) };
@@ -741,15 +874,29 @@ export function recorrido(ctx: Contexto, p: RecorridoParams) {
     }
     recorridos = claves.map((k) => {
       const { archivo, simbolo } = partes(k);
-      const r = ix.recorredor.desdeSimbolo(archivo, simbolo);
+      const r = ix.recorredor.desdeSimbolo(archivo, simbolo, 0, extra);
       const ea = envuelveA(ix, [k]);
       return { inicio: k, atiende: cita(ix, k), ...(ea.length ? { envuelveA: ea } : {}), pasos: r.pasos.map((x) => paso(ix, x)), ...(r.truncado ? { truncado: true as const } : {}) };
+    });
+  }
+  // Las llamadas sin resolver se buscan en los pasos de este cerebro; después entra lo que cruza a otro.
+  const sinResolver = sinResolverEnPasos(ix, recorridos.flatMap((r) => r.pasos));
+  if (p.cruzadas) {
+    recorridos = recorridos.map((r) => {
+      // El endpoint por el que se pregunta está en curso mientras se siguen sus cruces.
+      const cerrar = eps.length ? p.cruzadas!.abrir?.(r.inicio) : undefined;
+      try {
+        return { ...r, pasos: conCruces(ix, r.pasos, p.cruzadas) };
+      } finally {
+        cerrar?.();
+      }
     });
   }
   const avisos = [
     ...(recorridos.some((r) => !r.atiende) ? ["the method serving some endpoint was not found at its evidence line (a handler built at run time, or a language or framework the parser does not read): the flow of that endpoint is unknown, not empty"] : []),
     ...(recorridos.some((r) => r.truncado) ? ["flow cut: the walk did not finish"] : []),
-    ...sinResolverEnPasos(ix, recorridos.flatMap((r) => r.pasos)),
+    ...(recorridos.some((r) => r.pasos.some((x) => x.cerebro)) ? [AVISO_CRUCE] : []),
+    ...sinResolver,
     ...avisosIndice(ix),
   ];
   const res = { recorridos, avisos, indice: versiones(ix) };
@@ -793,7 +940,7 @@ function resolverPantalla(ctx: Contexto, ref: string): GraphNode | null {
 }
 
 /** Recorrido de punta a punta desde el componente de una pantalla: cruza al back por HTTP. */
-function recorridoPantalla(ctx: Contexto, ix: IndiceCodigo, n: GraphNode) {
+function recorridoPantalla(ctx: Contexto, ix: IndiceCodigo, n: GraphNode, extra?: ToquesExtra) {
   const a = n.atributos as AtrPantalla;
   const componente = a.componentes[a.componentes.length - 1] ?? null;
   const crudos: Paso[] = [];
@@ -804,7 +951,7 @@ function recorridoPantalla(ctx: Contexto, ix: IndiceCodigo, n: GraphNode) {
   const envolturas: string[] = [];
   for (const c of [...raicesDePantalla(a).filter((c) => !a.componentes.includes(c)), ...a.componentes]) {
     const { archivo, simbolo } = partes(c);
-    const r = ix.recorredor.desdeSimbolo(archivo, simbolo);
+    const r = ix.recorredor.desdeSimbolo(archivo, simbolo, 0, extra);
     const propio = a.componentes.includes(c);
     if (!propio && !r.pasos.some((x) => x.toca.length)) continue;
     if (!propio) envolturas.push(c);

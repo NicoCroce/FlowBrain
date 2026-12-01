@@ -49,7 +49,8 @@ $ARGUMENTS
    - \`coincide\`: which services of other brains they match by method and path, and how many match **only** there;
    - \`definiciones\`: where each variable or function of the base is defined;
    - \`declaradas\`: what the registry already says;
-   and separately \`disputadas\`: calls that today join nothing because they match in more than one brain.
+   and separately \`disputadas\`: calls that today join nothing because they match in more than one brain, and
+   \`candidatas\`: what you have to ask the user before declaring anything (step 4).
 
 3. **Decide each base, from most to fewest calls.** For each one, find which service it really points to:
    - Open the \`definiciones\` and follow the variable to its value: example file, per-environment configuration,
@@ -70,7 +71,32 @@ $ARGUMENTS
        project.
      If it still does not add up, or the value only lives in a real environment file, ask the user.
 
-4. **Write what you confirmed** in \`.flowbrain/flowbrain.yaml\`:
+4. **Ask before you declare, then write what was confirmed.** A connection changes what every query answers, and the
+   value that settles it usually lives where you must not look (a real environment file): the person knows it and
+   answers in one line. So, before writing a single connection:
+   - \`candidatas\` (in \`flowbrain evidence\`) has one entry per base that no person has confirmed yet: the suggested
+     destination (\`hacia\`; or \`opciones\` when more than one service could serve those calls), what supports it
+     (\`apoyo\`), what only a person can say (\`falta\`: the real value of a variable, which of two APIs, a system whose
+     repo is not in the project) and the question already written (\`pregunta\`). Complete each one with what you found
+     in step 3.
+   - **Ask the user about every candidate that is not \`firme\`, all in one round, and wait for the answer.** Use your
+     question tool if you have one; otherwise ask in your reply and stop there. Each question says the base and how
+     many calls it carries, the relation you detected ("\`CORE_BASE_URL\`, 19 calls from the shop's back, looks like
+     it goes to \`core/svc-server\`: is that the relation you expect?"), the evidence in one line, and the data that is
+     missing. Offer: yes; no, it goes somewhere else (where); I don't know. Ask for hosts and ports, never for
+     credentials, and never write to the registry a value that looks like a secret.
+   - A \`firme\` candidate (a value written in the project places the destination in a single brain, which also serves
+     those calls) can be declared without asking: list it in the same message so the user can object.
+   - A candidate with \`declarada\` was written by a model in an earlier run and nobody confirmed it: ask about it too.
+   - **Write according to the answer.** "Yes": declare it with \`origen: persona\` and add to \`evidencia\` what the user
+     said ("confirmed by the user: locally CORE_BASE_URL is http://localhost:5500, the core's port"). "It goes
+     somewhere else": declare that destination the same way; if that system is not indexed, it is no connection:
+     leave it in \`preguntas:\` with what the user said. "I don't know", or nobody there to answer (a run without a
+     person): declare only what your own evidence proves, with \`origen: modelo\`, and leave the question in
+     \`preguntas:\`; it will be asked again on the next run.
+   - Do not ask again about what the registry already has with \`origen: persona\`: \`candidatas\` leaves it out.
+
+   What you write in \`.flowbrain/flowbrain.yaml\`:
    - \`comunicacion\`: leave \`activa: true\` only between brains that really talk to each other; set \`activa: false\`
      where you checked they do not.
    - \`conexiones\`: one for each confirmed destination.
@@ -80,10 +106,11 @@ $ARGUMENTS
      - desde: web/svc-shop-web
        hacia: api/svc-shop-api
        por: API_URL                # text found in the URL base of those calls
-       origen: modelo
+       origen: persona             # the user confirmed it; modelo if nobody could
        evidencia:
          - "shop-web/.env.example#L3"
          - "shop-api/docker-compose.yml#L12"
+         - "confirmed by the user: in production API_URL is https://api.shop.test"
        nota: "API_URL points to api.shop.test, which the shop-api compose publishes on port 3000"
    \`\`\`
 
@@ -229,7 +256,8 @@ $ARGUMENTS
    relations on the map is worse than spending more on reading its code.
 
 9. **Report to the user**, briefly and in this order:
-   - **Confirmed:** each declared connection, with its evidence in one line.
+   - **Confirmed:** each declared connection, with its evidence in one line and who confirmed it (the user, or only
+     your analysis).
    - **Traces:** how many endpoints now reach their tables and how many calls you declared in \`calls.yaml\`.
    - **Parser gaps:** which features had no calls and now do, and which pattern the parser did not understand.
    - **Open questions:** what you could not determine and what you need the user to answer. If there are none, say so.
