@@ -1,3 +1,0 @@
-model Pedido {
-  id String @id
-}

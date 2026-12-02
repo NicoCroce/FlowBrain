@@ -1,1 +1,0 @@
-{ "name": "raiz-monorepo", "private": true, "workspaces": ["apps/*", "packages/*"] }

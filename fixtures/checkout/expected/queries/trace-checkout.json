@@ -1,0 +1,111 @@
+{
+  "hops": [
+    {
+      "confidence": 0.5,
+      "data": "CheckoutRequest → CheckoutResponse",
+      "depth": 1,
+      "endpoint": "svc-bff:POST:/checkout",
+      "evidence": "repo-shop:apps/web/src/api/checkout.ts#L9",
+      "from": "svc-web",
+      "status": "active",
+      "to": "svc-bff",
+      "verb": "calls"
+    },
+    {
+      "confidence": 0.9,
+      "data": "CreatePaymentRequest → Payment",
+      "depth": 2,
+      "endpoint": "svc-payments:POST:/payments",
+      "evidence": "repo-shop:apps/bff/src/clients/payments.ts#L11",
+      "from": "svc-bff",
+      "status": "active",
+      "to": "svc-payments",
+      "verb": "calls"
+    },
+    {
+      "confidence": 0.9,
+      "data": "ChargeGateway",
+      "depth": 3,
+      "endpoint": null,
+      "evidence": "repo-shop:apps/payments/src/clients/gateway.ts#L8",
+      "from": "svc-payments",
+      "status": "active",
+      "to": "ext-gateway",
+      "verb": "calls"
+    },
+    {
+      "confidence": 0.9,
+      "data": "Payment",
+      "depth": 3,
+      "endpoint": null,
+      "evidence": "repo-shop:apps/payments/src/routes/payments.ts#L21",
+      "from": "svc-payments",
+      "status": "active",
+      "to": "table-payments",
+      "verb": "writes_to"
+    },
+    {
+      "confidence": 1,
+      "data": "EventGateway → null",
+      "depth": 4,
+      "endpoint": "svc-payments:POST:/webhooks/gateway",
+      "evidence": "repo-shop:apps/payments/src/routes/webhooks.ts#L7",
+      "from": "ext-gateway",
+      "status": "active",
+      "to": "svc-payments",
+      "verb": "calls"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "ext-gateway",
+      "name": "Pasarela de pagos",
+      "status": "active",
+      "summary": "Proveedor externo que procesa tarjetas y notifica el resultado por webhook.",
+      "type": "ext"
+    },
+    {
+      "id": "svc-bff",
+      "name": "BFF de la tienda",
+      "status": "active",
+      "summary": "Backend-for-frontend que orquesta el checkout para la web.",
+      "type": "svc"
+    },
+    {
+      "id": "svc-payments",
+      "name": "Servicio de pagos",
+      "status": "active",
+      "summary": "Cobra pedidos a través de la pasarela y registra cada pago.",
+      "type": "svc"
+    },
+    {
+      "id": "svc-web",
+      "name": "Web de la tienda",
+      "status": "active",
+      "summary": "SPA donde el cliente arma el carrito y paga.",
+      "type": "svc"
+    },
+    {
+      "id": "table-payments",
+      "name": "Tabla de pagos",
+      "status": "active",
+      "summary": "Un registro por intento de cobro, con su estado.",
+      "type": "table"
+    }
+  ],
+  "omitted": {
+    "edges": 0,
+    "endpoints": 0,
+    "hops": 0,
+    "nodes": 0,
+    "prose": 0
+  },
+  "query": {
+    "from": "/checkout",
+    "projection": "summary",
+    "to": null
+  },
+  "reached": null,
+  "tool": "trace",
+  "truncated": false
+}

@@ -31,22 +31,22 @@ A knowledge graph of a software system, built so a coding agent understands the 
 
 | Question | MCP | CLI |
 |---|---|---|
-| What does this product feature do? | `funcionalidad` | `flowbrain feature <id>` |
-| This screen, end to end | `pantalla` | `flowbrain screen </route>` |
-| What an endpoint runs, step by step | `recorrido` | `flowbrain flow "POST /x"` |
-| What breaks if I change this (and what it depends on) | `impacto` | `flowbrain impact <piece>` |
-| How risky is this diff | `riesgo` | `git diff \| flowbrain risk --diff -` |
-| Who calls this method | `quien_llama` | `flowbrain callers <Class.method>` |
-| Where a piece of data travels between services | `trazar` | `flowbrain trace --from <x>` |
-| What an endpoint receives and returns | `contrato_de` | `flowbrain contract <node>` |
-| Calls with no endpoint and unused endpoints | `deriva` | `flowbrain drift` |
-| What is left to migrate from one service to another | `paridad` | `flowbrain parity <old> <new>` |
+| What does this product feature do? | `feature` | `flowbrain feature <id>` |
+| This screen, end to end | `screen` | `flowbrain screen </route>` |
+| What an endpoint runs, step by step | `walk` | `flowbrain flow "POST /x"` |
+| What breaks if I change this (and what it depends on) | `impact` | `flowbrain impact <piece>` |
+| How risky is this diff | `risk` | `git diff \| flowbrain risk --diff -` |
+| Who calls this method | `who_calls` | `flowbrain callers <Class.method>` |
+| Where a piece of data travels between services | `trace` | `flowbrain trace --from <x>` |
+| What an endpoint receives and returns | `contract_of` | `flowbrain contract <node>` |
+| Calls with no endpoint and unused endpoints | `drift` | `flowbrain drift` |
+| What is left to migrate from one service to another | `parity` | `flowbrain parity <old> <new>` |
 | How it is built and deployed | `infra` | `flowbrain infra` |
-| What a feature must comply with, which file implements it and which test verifies it | `especificaciones` | `flowbrain specs [feat]` |
-| Which files belong to no feature, and which one each should join | `sin_asociar` | `flowbrain unassigned [folder]` |
-| How well each file is understood (0 to 100), what it is missing and a plan to reach 100 | `fidelidad` | `flowbrain fidelity [--plan]` |
-| Which calls cross between brains | `conexiones` | `flowbrain connections` |
-| Find a node / walk the graph | `buscar_nodo`, `recorrer_grafo` | `flowbrain search`, `flowbrain traverse` |
+| What a feature must comply with, which file implements it and which test verifies it | `specs` | `flowbrain specs [feat]` |
+| Which files belong to no feature, and which one each should join | `unassigned` | `flowbrain unassigned [folder]` |
+| How well each file is understood (0 to 100), what it is missing and a plan to reach 100 | `fidelity` | `flowbrain fidelity [--plan]` |
+| Which calls cross between brains | `connections` | `flowbrain connections` |
+| Find a node / walk the graph | `find_node`, `walk_graph` | `flowbrain search`, `flowbrain traverse` |
 
 Impact follows the direction of the relationships (a table → the methods and endpoints that use it → the screens and features that call them) and crosses from brain to brain, with no cap on hops: changing a table in a Go service (read through an extractor) reaches the Vue front-end screen that, through a Python API, ends up writing to it. Large answers come in pages (`budget_tokens`, 20,000 tokens per page by default): nothing is dropped, and the first page says how many pages there are.
 
@@ -54,13 +54,13 @@ Impact follows the direction of the relationships (a table → the methods and e
 
 | Language | Symbols, calls, endpoints, table accesses | Wrapping (middleware, guards) and error path | External effects |
 |---|---|---|---|
-| TypeScript / JavaScript (ESM and CommonJS) | parser: Express, Fastify, Koa, Hono and NestJS routes with their mount, global and version prefixes, inline handlers, file routes (Next, Nuxt, SvelteKit, Expo); Prisma, TypeORM, Sequelize, Mongoose, the MongoDB driver, Drizzle, Knex, Kysely and hand-written SQL with their columns; queue, event and console entries (`COLA`, `EVENTO`, `COMANDO`). tRPC, GraphQL and server actions need an extractor | parser / text | parser |
+| TypeScript / JavaScript (ESM and CommonJS) | parser: Express, Fastify, Koa, Hono and NestJS routes with their mount, global and version prefixes, inline handlers, file routes (Next, Nuxt, SvelteKit, Expo); Prisma, TypeORM, Sequelize, Mongoose, the MongoDB driver, Drizzle, Knex, Kysely and hand-written SQL with their columns; queue, event and console entries (`QUEUE`, `EVENT`, `COMMAND`). tRPC, GraphQL and server actions need an extractor | parser / text | parser |
 | PHP | parser (partial: no namespaces, traits, facades or `Route::resource`); console commands, Messenger handlers, queued jobs and event listeners as entries | parser / text (also middleware in a controller's constructor) | parser |
 | Python, Go, Java, Kotlin, C#, Ruby | **syntactic base** (tree-sitter, no model): symbols, calls between methods resolved by imports and declared types (what cannot be resolved stays as a flagged gap, never a relation). Endpoints on their own for FastAPI, Flask, Spring, ASP.NET (attributes and minimal APIs), chi, gin/echo/fiber and Rails (`routes.rb` with `resources`); entries for Celery, Spring `@RabbitListener`/`@KafkaListener`/`@Scheduled` and Rails jobs. Table accesses, dispatch by message, containers, other entries and layers: **project profile** | error path by the tree; wrapping by text (Go groups with closures, DRF default permissions) | text, on the method |
 | Scala, Swift, Dart and others | **extractor required** | text, only over what an extractor declared | text, hung on the service |
 | Any language | **project profile** (`profiles/<repo>.yaml`): layers, endpoints, entries, dispatch, container, data access and guards as declarative rules, checked on every indexing; database schemas (SQL, ORM models), OpenAPI, infrastructure (Docker, compose, Kubernetes, Helm, Terraform, CI, serverless) and manifests | | |
 
-The **project profile** is what the model writes after studying a repo: rules, not programs (globs and templates over what the syntax already says). FlowBrain applies it on every indexing without a model, says what each rule matched (`flowbrain profile`), marks what it adds with origin `perfil` and warns in `status`, `coverage` and the MCP when it goes stale (a rule that stops matching, new dependencies, code no rule covers). `flowbrain check --routes` compares the graph with the framework's own route list. A code file that no parser and no rule covers is counted and listed. Extractors (the old path, still supported) are code from the repo that runs when indexing: a new or changed one does not run until someone approves it (`flowbrain extractors approve`), it never runs from `serve --sync`, and outside macOS (where there is no sandbox) it needs an explicit acceptance. The graph only sees the files `git ls-files` lists (committed or new and not ignored).
+The **project profile** is what the model writes after studying a repo: rules, not programs (globs and templates over what the syntax already says). FlowBrain applies it on every indexing without a model, says what each rule matched (`flowbrain profile`), marks what it adds with origin `profile` and warns in `status`, `coverage` and the MCP when it goes stale (a rule that stops matching, new dependencies, code no rule covers). `flowbrain check --routes` compares the graph with the framework's own route list. A code file that no parser and no rule covers is counted and listed. Extractors (the old path, still supported) are code from the repo that runs when indexing: a new or changed one does not run until someone approves it (`flowbrain extractors approve`), it never runs from `serve --sync`, and outside macOS (where there is no sandbox) it needs an explicit acceptance. The graph only sees the files `git ls-files` lists (committed or new and not ignored).
 
 ## Installation
 
@@ -128,7 +128,7 @@ Documentation: [docs/GUIDE.md](https://github.com/NicoCroce/FlowBrain/blob/main/
 
 ## How accurate it is, measured
 
-`pnpm bench` indexes one small but realistic project per stack (`fixtures/banco/`), each with its expected graph labelled by hand from the code and with traps on purpose (inheritance, interface injection, bus dispatch, inline handlers, mount prefixes, `any`, dead code and relations that do not exist), and compares. CI fails if any number drops. These are the numbers as they are, precision / recall (`·`: the stack has none of that relation; `—`: FlowBrain claimed none). What is low, and why, is in [docs/auditoria/pendientes.md](https://github.com/NicoCroce/FlowBrain/blob/main/docs/auditoria/pendientes.md).
+`pnpm bench` indexes one small but realistic project per stack (`fixtures/bench/`), each with its expected graph labelled by hand from the code and with traps on purpose (inheritance, interface injection, bus dispatch, inline handlers, mount prefixes, `any`, dead code and relations that do not exist), and compares. CI fails if any number drops. These are the numbers as they are, precision / recall (`·`: the stack has none of that relation; `—`: FlowBrain claimed none). What is low, and why, is in [docs/auditoria/pendientes.md](https://github.com/NicoCroce/FlowBrain/blob/main/docs/auditoria/pendientes.md).
 
 Without a project profile (what FlowBrain reads on its own):
 
@@ -160,15 +160,15 @@ With the fixture's project profile (`flowbrain-study` writes one per repo; outsi
 
 Precision / recall. Relation types:
 - `endpoint`: HTTP endpoints (method + full path)
-- `entrada`: Non-HTTP entry points (queue, event, command, cron)
+- `entry`: Non-HTTP entry points (queue, event, command, cron)
 - `handler`: Endpoint → the method that serves it
-- `llamada`: Calls between methods of the repo
-- `si_falla`: Calls that only happen on the error path
-- `acceso`: Method → table it reads or writes
-- `columna`: Method → column it reads or writes
+- `call`: Calls between methods of the repo
+- `on_failure`: Calls that only happen on the error path
+- `access`: Method → table it reads or writes
+- `column`: Method → column it reads or writes
 - `http`: Front-end call → back-end endpoint
-- `envoltura`: Endpoint → guard/middleware that wraps it (with role)
-- `endpoint_tabla`: Endpoint → table it reaches end to end
+- `wrapper`: Endpoint → guard/middleware that wraps it (with role)
+- `endpoint_table`: Endpoint → table it reaches end to end
 
 ## Versioning
 
@@ -180,7 +180,7 @@ While FlowBrain is 0.x, a minor version (0.8 → 0.9) may break the MCP contract
 pnpm install
 pnpm typecheck
 pnpm test
-pnpm bench          # precision and recall against fixtures/banco; fails if a number drops
+pnpm bench          # precision and recall against fixtures/bench; fails if a number drops
 pnpm build          # packages/flowbrain/dist/flowbrain.mjs
 pnpm flowbrain help # the CLI from source, without bundling
 ```

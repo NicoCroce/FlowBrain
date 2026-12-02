@@ -6,47 +6,47 @@ Globals:
     CodeUri: src/
     Environment:
       Variables:
-        TABLA: !Ref Tabla
+        TABLE: !Ref Table
 Resources:
-  ListarFn:
+  ListFn:
     Type: AWS::Serverless::Function
     Properties:
-      Handler: app.listar
+      Handler: app.list
       Events:
-        Listar:
+        List:
           Type: Api
           Properties:
-            Path: /pedidos
+            Path: /orders
             Method: get
-  CrearFn:
+  CreateFn:
     Type: AWS::Serverless::Function
     Properties:
-      Handler: app.crear
+      Handler: app.create
       Environment:
         Variables:
-          CLAVE_PAGOS: clave-de-sam
+          KEY_PAYMENTS: key-de-sam
       Events:
-        Crear:
+        Create:
           Type: HttpApi
           Properties:
-            Path: /pedidos
+            Path: /orders
             Method: POST
-  ConsumirFn:
+  ConsumeFn:
     Type: AWS::Serverless::Function
     Properties:
-      Handler: app.consumir
+      Handler: app.consume
       Events:
-        Cola:
+        Queue:
           Type: SQS
           Properties:
-            Queue: !GetAtt ColaSam.Arn
-        Noche:
+            Queue: !GetAtt QueueSam.Arn
+        Night:
           Type: Schedule
           Properties:
             Schedule: cron(0 3 * * ? *)
-  ColaSam:
+  QueueSam:
     Type: AWS::SQS::Queue
     Properties:
-      QueueName: cola-sam
-  Tabla:
+      QueueName: queue-sam
+  Table:
     Type: AWS::DynamoDB::Table

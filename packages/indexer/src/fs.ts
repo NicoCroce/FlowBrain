@@ -1,29 +1,29 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { cmp, escribirAtomico, leerEntradas, taparSecretos, type Progreso } from "@flowbrain/core";
-import { indexar, type OpcionesExtractores } from "@flowbrain/parsers";
-import { generarBorradores, type Borradores } from "./borrador.js";
+import { cmp, writeAtomic, readInputs, maskSecrets, type Progress } from "@flowbrain/core";
+import { index, type ExtractorsOptions } from "@flowbrain/parsers";
+import { generateDrafts, type Drafts } from "./draft.js";
 
 /**
- * `flowbrain draft <repo>`: corre los parsers y escribe borradores en `_drafts/<repo>/`. No toca `_build/`,
- * `technology/` ni `product/`. Solo escribe archivos cuyo contenido cambió.
+ * `flowbrain draft <repo>`: runs the parsers and writes drafts in `_drafts/<repo>/`. It does not touch `_build/`,
+ * `technology/` or `product/`. It only writes files whose content changed.
  */
-export async function draftDir(rutaRepo: string, raizBrain: string, opciones: { repo?: string; progreso?: Progreso; extractores?: OpcionesExtractores } = {}): Promise<Borradores & { repo: string; escritos: string[] }> {
-  const r = await indexar(rutaRepo, raizBrain, { ...opciones, permitirRepoNuevo: true });
-  const { paginas } = await leerEntradas(raizBrain);
-  const dirProducto = join(raizBrain, "_drafts/product");
-  const nombres = (await readdir(dirProducto).catch(() => [] as string[])).filter((n) => n.endsWith(".md")).sort(cmp);
-  const borradoresProducto = await Promise.all(nombres.map(async (n) => ({ ruta: `_drafts/product/${n}`, contenido: await readFile(join(dirProducto, n), "utf8") })));
-  const b = generarBorradores(r, paginas, basename(resolve(rutaRepo)), borradoresProducto);
-  const escritos: string[] = [];
-  for (const ruta of Object.keys(b.archivos).sort(cmp)) {
-    const destino = join(raizBrain, ruta);
-    const previo = await readFile(destino, "utf8").catch(() => null);
-    // Como el índice, un borrador nunca lleva un secreto evidente en claro.
-    const contenido = taparSecretos(b.archivos[ruta]!);
-    if (previo === contenido) continue;
-    await escribirAtomico(destino, contenido);
-    escritos.push(ruta);
+export async function draftDir(pathRepo: string, brainRoot: string, options: { repo?: string; progress?: Progress; extractors?: ExtractorsOptions } = {}): Promise<Drafts & { repo: string; written: string[] }> {
+  const r = await index(pathRepo, brainRoot, { ...options, allowNewRepo: true });
+  const { pages } = await readInputs(brainRoot);
+  const dirProduct = join(brainRoot, "_drafts/product");
+  const names = (await readdir(dirProduct).catch(() => [] as string[])).filter((n) => n.endsWith(".md")).sort(cmp);
+  const draftsProduct = await Promise.all(names.map(async (n) => ({ path: `_drafts/product/${n}`, content: await readFile(join(dirProduct, n), "utf8") })));
+  const b = generateDrafts(r, pages, basename(resolve(pathRepo)), draftsProduct);
+  const written: string[] = [];
+  for (const path of Object.keys(b.files).sort(cmp)) {
+    const target = join(brainRoot, path);
+    const previous = await readFile(target, "utf8").catch(() => null);
+    // Like the index, a draft never carries an obvious secret in the clear.
+    const content = maskSecrets(b.files[path]!);
+    if (previous === content) continue;
+    await writeAtomic(target, content);
+    written.push(path);
   }
-  return { ...b, repo: r.repo, escritos };
+  return { ...b, repo: r.repo, written };
 }

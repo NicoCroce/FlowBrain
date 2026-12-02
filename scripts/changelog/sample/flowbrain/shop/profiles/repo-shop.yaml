@@ -1,0 +1,13 @@
+# Profile of the sample shop repo: declarative rules, nothing runs. Read by FlowBrain 0.11.0 and later.
+version: 1
+layers:
+  - layer: entry
+    where: { path: "apps/payments/src/middleware/**" }
+    note: middleware de Express, corre antes del handler
+  - layer: data
+    where: { path: "apps/payments/src/db.ts" }
+rules:
+  - id: notices-injected
+    type: injection
+    map: { notices: EmailNotices }
+    note: RefundPayment recibe EmailNotices por constructor

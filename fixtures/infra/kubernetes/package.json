@@ -1,1 +1,1 @@
-{ "name": "tienda", "dependencies": { "express": "4" } }
+{ "name": "shop", "dependencies": { "express": "4" } }

@@ -1,0 +1,47 @@
+{
+  "events": [],
+  "nodes": [
+    {
+      "endpoints": [
+        {
+          "called_by": [
+            "ext-gateway"
+          ],
+          "evidence": "repo-shop:apps/payments/src/routes/webhooks.ts#L7",
+          "id": "svc-payments:POST:/webhooks/gateway",
+          "method": "POST",
+          "path": "/webhooks/gateway",
+          "request": {
+            "name": "EventGateway",
+            "shape": {
+              "chargeId": "string",
+              "status": "'approved' | 'rejected'",
+              "type": "string"
+            }
+          },
+          "response": null
+        }
+      ],
+      "id": "svc-payments",
+      "name": "Servicio de pagos",
+      "status": "active",
+      "summary": "Cobra pedidos a través de la pasarela y registra cada pago.",
+      "type": "svc"
+    }
+  ],
+  "omitted": {
+    "edges": 0,
+    "endpoints": 0,
+    "hops": 0,
+    "nodes": 0,
+    "prose": 0
+  },
+  "query": {
+    "endpoint": "POST /webhooks/gateway",
+    "node": "svc-payments",
+    "projection": "summary"
+  },
+  "source": "ts-parser",
+  "tool": "contract_of",
+  "truncated": false
+}

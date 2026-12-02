@@ -1,0 +1,78 @@
+import { describe, expect, it } from "vitest";
+import type { Crossing, Graph, GraphEdge, GraphNode } from "@flowbrain/core";
+import { brainsData, GRAPH3D_JS, renderBrainsViewer } from "../src/index.js";
+
+const node = (id: string, kind: GraphNode["type"], attributes: Record<string, unknown> = {}): GraphNode => ({ updated: null, aliases: [], attributes: attributes, status: "active", id, name: id, origin: "parser", page: null, summary: null, technology: [], type: kind, verified: null });
+const edge = (sinceValue: string, verb: GraphEdge["verb"], to: string): GraphEdge => ({ confidence: 0.9, data: null, from: sinceValue, endpoint: null, status: "active", evidence: null, to: to, origin: "parser", verb: verb });
+const front: Graph = { version: 1, nodes: [node("repo-shop", "repo"), node("svc-web", "svc"), node("svc-web:/orders", "screen", { path: "/orders" })], edges: [edge("svc-web", "lives_in", "repo-shop")] };
+const back: Graph = {
+  version: 1,
+  // Same repo id as in the other brain, on purpose.
+  nodes: [node("repo-shop", "repo"), node("svc-api", "svc"), node("svc-api:GET:/orders", "endpoint", { method: "GET", path: "/orders" })],
+  edges: [edge("svc-api", "lives_in", "repo-shop"), edge("svc-api", "contains", "svc-api:GET:/orders")],
+};
+const crossings: Crossing[] = [
+  { from: { brain: "front", svc: "svc-web", evidence: "repo-shop:src/api.ts#L3", screens: [] }, toward: { brain: "back", endpoint: "svc-api:GET:/orders" }, declared: false },
+  { from: { brain: "front", svc: "svc-web", evidence: "repo-shop:src/api.ts#L9", screens: [] }, toward: { brain: "back", endpoint: "svc-api:GET:/orders" }, declared: false },
+  // This one comes from a hook a screen uses: the relation is the screen's, not the service's.
+  { from: { brain: "front", svc: "svc-web", evidence: "repo-shop:src/hooks/useOrders.ts#L4", screens: ["svc-web:/orders"] }, toward: { brain: "back", endpoint: "svc-api:GET:/orders" }, declared: false },
+];
+const brains = [
+  { name: "front", unreviewed: false, graph: front, features: [] },
+  { name: "back", unreviewed: true, graph: back, features: [] },
+];
+
+describe("multi-brain viewer", () => {
+  it("it joins the brains without mixing repeated ids, marks which brain each node is from and adds what crosses", () => {
+    const d = brainsData(brains, crossings, []);
+    expect(d.brains).toEqual([{ name: "front", unreviewed: false, nodes: 3 }, { name: "back", unreviewed: true, nodes: 3 }]);
+    expect(d.nodes.map((n) => `${n.c} ${n.id}`)).toEqual(["0 front/repo-shop", "0 front/svc-web", "0 front/svc-web:/orders", "1 back/repo-shop", "1 back/svc-api", "1 back/svc-api:GET:/orders"]);
+    // The technical card reads the node's attributes; the screens already come apart.
+    expect(d.nodes.find((n) => n.id === "back/svc-api:GET:/orders")?.at).toEqual({ method: "GET", path: "/orders" });
+    expect(d.nodes.find((n) => n.id === "front/svc-web:/orders")).not.toHaveProperty("at");
+    // Two calls to the same endpoint are one relation between brains, with their times.
+    expect(d.map3d.edges.filter((a) => a[0].startsWith("front/") && a[1].startsWith("back/"))).toEqual([["front/svc-web:/orders", "back/svc-api:GET:/orders", "calls", 1], ["front/svc-web", "back/svc-api:GET:/orders", "calls", 2]]);
+    expect(d.edges.filter((e) => e.s === "front/svc-web" && e.h === "back/svc-api").map((e) => e.p)).toEqual(["back/svc-api:GET:/orders"]);
+    // Impact also crosses: changing the back end's endpoint reaches the front-end screen that calls it.
+    expect(d.dependencies.filter((x) => x[2] === "calls" && x[0].startsWith("front/"))).toEqual([["front/svc-web:/orders", "back/svc-api:GET:/orders", "calls", 1]]);
+    // Without crossings (communication off) there are no relations between brains.
+    expect(brainsData(brains, [], []).map3d.edges.filter((a) => a[0].startsWith("front/") && a[1].startsWith("back/"))).toEqual([]);
+  });
+
+  it("the page embeds the brains and the switches, and the map's code is valid JavaScript", () => {
+    const html = renderBrainsViewer(brains, crossings, []);
+    expect(html).toContain('"brains":[{"name":"front"');
+    expect(html).toContain('id="m3-brains"');
+    // The traces between brains travel in the data, and the card draws them in cascade.
+    const trace = { screens: { "front/svc-web:/orders": { steps: [], endpoints: ["back/svc-api:GET:/orders"] } }, backs: {} };
+    expect(renderBrainsViewer(brains, crossings, [], trace)).toContain('"cross":{"screens":{"front/svc-web:/orders"');
+    expect(html).toContain('"cross":{"screens":{},"backs":{}}');
+    expect(html).toContain("function rowsTrace");
+    // The detail panel's edge is dragged to widen it.
+    expect(html).toContain('id="m3-handle"');
+    expect(html).toContain("var(--right, 300px)");
+    for (const piece of ["data-brain=", "data-focus-brain=", 'data-types="none"', "hiddenBrains", "data-all-items=", "data-tab-c=", "moveBrain", "m3-handle", "COLOR_C"]) expect(GRAPH3D_JS).toContain(piece);
+    expect(() => new Function(GRAPH3D_JS)).not.toThrow();
+  });
+
+  it("the 3D map speaks English by default and Spanish with the switch, and redoes its panels on changing language", () => {
+    for (const pair of [['"Turn all on"', '"Prender todo"'], ['"What travels between brains"', '"Qué viaja entre cerebros"'], ['["Features", "Feature", "Funcionalidades", "Funcionalidad"]'], ['calls: "calls"']]) for (const t of pair) expect(GRAPH3D_JS).toContain(t);
+    expect(GRAPH3D_JS).toContain("window.brainI18n.onChange(function () { relabel(); ui(); results(); panelLeft.relabel(); })");
+  });
+
+  it("fidelity: each row says which brain it is from, with prefixed ids; a brain without an index contributes no rows", () => {
+    const frontWithFile: Graph = { ...front, nodes: [...front.nodes, node("repo-shop:src/api.ts", "file"), node("feat-pedidos", "feat")] };
+    const row = { file: "repo-shop:src/api.ts", score: 50, coverage: 50, confidence: 85, byOrigin: { parser: 1, extractor: 1 }, language: "ts", layer: "otros", features: ["feat-pedidos"], signals: { http: { ok: 1, total: 2 } }, gaps: ["1 llamada HTTP sin ruta (L9)"], tasks: [{ signal: "http" as const, what: "1 llamada HTTP cuya ruta no se pudo leer", do: "Escribir la ruta.", resolves: "person" as const, lines: [9] }] };
+    const d = brainsData([{ ...brains[0]!, graph: frontWithFile, fidelity: { files: [row], uncertain: [{ file: "repo-shop:datos.json", reason: "none" as const, language: "json", layer: "otros", features: [] }] } }, brains[1]!], crossings, []);
+    expect(d.fidelity).toEqual({
+      files: [{ to: "front/repo-shop:src/api.ts", c: 0, p: 50, cf: 85, o: { parser: 1, extractor: 1 }, l: "ts", k: "otros", f: ["front/feat-pedidos"], s: { http: [1, 2] }, t: [["http", 1, "1 llamada HTTP cuya ruta no se pudo leer", "Escribir la ruta.", [9]]] }],
+      uncertain: [{ to: "repo-shop:datos.json", m: 0, l: "json", k: "otros", f: [], c: 0 }],
+      plan: { rules: expect.any(Array), as: expect.objectContaining({ http: expect.stringContaining("calls.yaml") }), closing: expect.any(Array) },
+    });
+    // Without a code index in any brain, the screen explains it instead of showing an empty list.
+    expect(brainsData(brains, crossings, []).fidelity).toBeNull();
+    const html = renderBrainsViewer(brains, crossings, []);
+    expect(html).toContain('href="#/fidelity"');
+    expect(html).toContain("No hay índice de código, así que no hay archivos para medir");
+  });
+});

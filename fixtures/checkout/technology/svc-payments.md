@@ -1,25 +1,25 @@
 ---
 id: svc-payments
-tipo: svc
-nombre: Servicio de pagos
-resumen: Cobra pedidos a través de la pasarela y registra cada pago.
-aliases: [payments, pagos]
-estado: vigente
-origen: curado
-actualizado: 2026-11-15
-verificado: 2026-11-15
-tecnologia: [typescript, express, prisma]
-vive_en: [repo-tienda]
-puntos_de_entrada:
-  arranque: apps/payments/src/main.ts
-  rutas_http: apps/payments/src/routes/
-  clientes_externos: apps/payments/src/clients/
-relaciones:
-  - { verbo: llama_a, destino: ext-pasarela, dato: CargoPasarela, evidencia: "repo-tienda:apps/payments/src/clients/pasarela.ts#L8", origen: parser }
-  - { verbo: escribe_en, destino: tabla-pagos, dato: Pago, evidencia: "repo-tienda:apps/payments/src/routes/payments.ts#L21", origen: parser }
-  - { verbo: implementa, destino: feat-checkout, origen: curado }
+type: svc
+name: Servicio de pagos
+summary: Cobra pedidos a través de la pasarela y registra cada pago.
+aliases: [payments]
+status: active
+origin: curated
+updated: 2026-11-15
+verified: 2026-11-15
+technology: [typescript, express, prisma]
+lives_in: [repo-shop]
+entry_points:
+  startup: apps/payments/src/main.ts
+  http_routes: apps/payments/src/routes/
+  external_clients: apps/payments/src/clients/
+relations:
+  - { verb: calls, target: ext-gateway, data: ChargeGateway, evidence: "repo-shop:apps/payments/src/clients/gateway.ts#L8", origin: parser }
+  - { verb: writes_to, target: table-payments, data: Payment, evidence: "repo-shop:apps/payments/src/routes/payments.ts#L21", origin: parser }
+  - { verb: implements, target: feat-checkout, origin: curated }
 ---
 
 # Servicio de pagos
 
-Crea el cargo en la pasarela y guarda el pago como `pendiente`. La pasarela confirma o rechaza después mediante `POST /webhooks/pasarela`.
+Crea el cargo en la pasarela y guarda el pago como `pending`. La pasarela confirma o rechaza después mediante `POST /webhooks/gateway`.

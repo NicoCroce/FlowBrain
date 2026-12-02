@@ -1,173 +1,177 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
-import { leerRepo, type Extraccion } from "../src/index.js";
-import { baseParser, type BaseArchivo } from "../src/base/index.js";
+import { readRepo, type Extraction } from "../src/index.js";
+import { baseParser, type FileBase } from "../src/base/index.js";
 
-/** Base sintáctica de Go sobre `fixtures/lenguajes/go`: el escenario «usuarios» (chi, servicio, repo, bus, worker). */
-const RAIZ = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const FX = join(RAIZ, "fixtures/lenguajes/go");
+/** Go syntactic base over `fixtures/languages/go`: the "users" scenario (chi, service, repo, bus, worker). */
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const FX = join(ROOT, "fixtures/languages/go");
 
-let x: Extraccion;
-const base = (ruta: string): BaseArchivo => x.base!.find((b) => b.ruta === ruta)!;
-const archivo = (ruta: string) => x.archivos.find((a) => a.ruta === ruta)!;
-const invocaciones = () => x.archivos.flatMap((a) => (a.invoca ?? []).map((i) => `${a.ruta}#L${i.linea} ${i.desde} → ${i.archivo}#${i.simbolo}${i.siFalla ? " (si falla)" : ""}`)).sort();
-const llamada = (ruta: string, nombre: string, l?: number) => base(ruta).llamadas.find((c) => c.nombre === nombre && (l === undefined || c.linea === l))!;
+let x: Extraction;
+const base = (path: string): FileBase => x.base!.find((b) => b.path === path)!;
+const file = (path: string) => x.files.find((a) => a.path === path)!;
+const invocations = () => x.files.flatMap((a) => (a.invokes ?? []).map((i) => `${a.path}#L${i.line} ${i.from} → ${i.file}#${i.symbol}${i.onFailure ? " (si failure)" : ""}`)).sort();
+const rawCall = (path: string, name: string, l?: number) => base(path).calls.find((c) => c.name === name && (l === undefined || c.line === l))!;
 
 beforeAll(async () => {
-  x = await baseParser.extract(leerRepo(FX));
+  x = await baseParser.extract(readRepo(FX));
 });
 
-describe("base Go: símbolos", () => {
-  it("funciones, métodos con receptor, structs con campos y embebidos, interfaces con sus métodos", () => {
-    const s = (ruta: string) => archivo(ruta).simbolos.map((y) => `${y.nombre}:${y.tipo}@${y.linea}-${y.fin}`);
+describe("Go base: symbols", () => {
+  it("functions, methods with receiver, structs with fields and embedded ones, interfaces with their methods", () => {
+    const s = (path: string) => file(path).symbols.map((y) => `${y.name}:${y.type}@${y.line}-${y.end}`);
     expect(s("internal/application/user_service.go")).toEqual([
-      "UserRepository:interfaz@10-14",
-      "UserRepository.FindByID:metodo@11-11",
-      "UserRepository.FindByEmail:metodo@12-12",
-      "UserRepository.Save:metodo@13-13",
-      "UserService:clase@18-22",
-      "NewUserService:funcion@24-26",
-      "UserService.FindUser:metodo@28-32",
-      "UserService.RegisterUser:metodo@34-43",
+      "UserRepository:interface@10-14",
+      "UserRepository.FindByID:method@11-11",
+      "UserRepository.FindByEmail:method@12-12",
+      "UserRepository.Save:method@13-13",
+      "UserService:class@18-22",
+      "NewUserService:function@24-26",
+      "UserService.FindUser:method@28-32",
+      "UserService.RegisterUser:method@34-43",
     ]);
     expect(s("internal/domain/notifier.go")).toEqual([
-      "Notifier:interfaz@8-10",
-      "Notifier.Notify:metodo@9-9",
-      "EmailNotifier:clase@12-14",
-      "EmailNotifier.Notify:metodo@16-18",
-      "Sender:clase@20-22",
-      "SmsNotifier:clase@24-27",
-      "SmsNotifier.Notify:metodo@29-31",
-      "LocalCache:clase@33-36",
-      "NewLocalCache:funcion@38-40",
-      "LocalCache.Invalidate:metodo@42-46",
+      "Notifier:interface@8-10",
+      "Notifier.Notify:method@9-9",
+      "EmailNotifier:class@12-14",
+      "EmailNotifier.Notify:method@16-18",
+      "Sender:class@20-22",
+      "SmsNotifier:class@24-27",
+      "SmsNotifier.Notify:method@29-31",
+      "LocalCache:class@33-36",
+      "NewLocalCache:function@38-40",
+      "LocalCache.Invalidate:method@42-46",
     ]);
-    expect(s("cmd/api/main.go")).toEqual(["main:funcion@14-28"]);
+    expect(s("cmd/api/main.go")).toEqual(["main:function@14-28"]);
 
     const svc = base("internal/application/user_service.go");
-    expect(svc.modulo).toBe("application");
-    const us = svc.simbolos.find((y) => y.nombre === "UserService")!;
-    expect(us.campos!.map((c) => `${c.nombre}:${c.tipo}@${c.linea}`)).toEqual(["repo:UserRepository@19", "notifier:Notifier@20", "bus:Bus@21"]);
-    const reg = svc.simbolos.find((y) => y.nombre === "UserService.RegisterUser")!;
-    expect(reg).toMatchObject({ tipo: "metodo", clase: "UserService", receptor: "s", params: [{ nombre: "ctx", tipo: "context.Context" }, { nombre: "email", tipo: "string" }] });
-    expect(svc.simbolos.find((y) => y.nombre === "UserRepository.Save")).toMatchObject({ clase: "UserRepository", tipo: "metodo" });
+    expect(svc.module).toBe("application");
+    const us = svc.symbols.find((y) => y.name === "UserService")!;
+    expect(us.fields!.map((c) => `${c.name}:${c.type}@${c.line}`)).toEqual(["repo:UserRepository@19", "notifier:Notifier@20", "bus:Bus@21"]);
+    const reg = svc.symbols.find((y) => y.name === "UserService.RegisterUser")!;
+    expect(reg).toMatchObject({ type: "method", class: "UserService", receiver: "s", params: [{ name: "ctx", type: "context.Context" }, { name: "email", type: "string" }] });
+    expect(svc.symbols.find((y) => y.name === "UserRepository.Save")).toMatchObject({ class: "UserRepository", type: "method" });
 
-    const sms = base("internal/domain/notifier.go").simbolos.find((y) => y.nombre === "SmsNotifier")!;
+    const sms = base("internal/domain/notifier.go").symbols.find((y) => y.name === "SmsNotifier")!;
     expect(sms.bases).toEqual(["Sender"]);
-    expect(sms.campos!.map((c) => c.nombre)).toEqual(["Sender", "retries"]);
-    // `ID, Email string`: dos campos de una declaración.
-    expect(base("internal/domain/models.go").simbolos[0]!.campos!.map((c) => c.nombre)).toEqual(["ID", "Email"]);
-    expect(x.base!.flatMap((b) => b.simbolos.flatMap((y) => y.anotaciones))).toEqual([]);
+    expect(sms.fields!.map((c) => c.name)).toEqual(["Sender", "retries"]);
+    // `ID, Email string`: two fields of one declaration.
+    expect(base("internal/domain/models.go").symbols[0]!.fields!.map((c) => c.name)).toEqual(["ID", "Email"]);
+    expect(x.base!.flatMap((b) => b.symbols.flatMap((y) => y.annotations))).toEqual([]);
   });
 
-  it("imports: con alias, en bloque y con sufijo de versión", () => {
-    expect(base("cmd/api/main.go").imports.map((i) => `${i.modulo} as ${i.alias}@${i.linea}`)).toEqual([
+  it("imports: aliased, in a block and with a version suffix", () => {
+    expect(base("cmd/api/main.go").imports.map((i) => `${i.module} as ${i.alias}@${i.line}`)).toEqual([
       "net/http as http@4",
       "github.com/go-chi/chi/v5 as chi@6",
-      "example.com/usuarios/internal/api as api@8",
-      "example.com/usuarios/internal/application as app@9",
-      "example.com/usuarios/internal/domain as domain@10",
-      "example.com/usuarios/internal/infrastructure as infrastructure@11",
+      "example.com/users/internal/api as api@8",
+      "example.com/users/internal/application as app@9",
+      "example.com/users/internal/domain as domain@10",
+      "example.com/users/internal/infrastructure as infrastructure@11",
     ]);
     expect(base("cmd/api/middleware.go").imports.map((i) => i.alias)).toEqual(["http"]);
   });
 
-  it("locales: literal compuesto, tipo escrito y parámetros de un closure", () => {
-    expect(base("cmd/api/main.go").locales.map((l) => `${l.desde} ${l.nombre}:${l.tipo}@${l.linea}`)).toEqual([
+  it("locals: composite literal, written type and closure parameters", () => {
+    expect(base("cmd/api/main.go").local.map((l) => `${l.from} ${l.name}:${l.type}@${l.line}`)).toEqual([
       "main repo:PgUserRepository@15",
       "main notifier:Notifier@16",
       "main h:UserHandler@18",
       "main r:Router@20",
       "main r:Router@22",
     ]);
-    expect(base("internal/infrastructure/pg_user_repository.go").locales.map((l) => `${l.nombre}:${l.tipo}@${l.linea}`)).toEqual(["user:User@15", "user:User@25"]);
+    expect(base("internal/infrastructure/pg_user_repository.go").local.map((l) => `${l.name}:${l.type}@${l.line}`)).toEqual(["user:User@15", "user:User@25"]);
   });
 });
 
 describe("base Go: llamadas", () => {
-  it("argumentos literales (rutas, cola, SQL interpretado y raw), nombres y literales compuestos", () => {
+  it("literal arguments (routes, queue, interpreted and raw SQL), names and composite literals", () => {
     const m = "cmd/api/main.go";
-    expect(llamada(m, "Route").args[0]).toMatchObject({ literal: "/users" });
-    expect(llamada(m, "Get").args.map((a) => a.literal ?? a.nombre)).toEqual(["/{id}", "h.GetUser"]);
-    expect(llamada(m, "Post").args.map((a) => a.literal ?? a.nombre)).toEqual(["/", "h.CreateUser"]);
-    expect(llamada(m, "Use").args).toMatchObject([{ nombre: "RequireAdmin" }]);
-    expect(llamada(m, "NewUserService")).toMatchObject({ receptor: "app", asignadoA: "svc", args: [{ nombre: "repo" }, { nombre: "notifier" }, { nuevo: "Bus" }] });
-    expect(llamada("internal/workers/emails.go", "Subscribe")).toMatchObject({ receptor: "consumer", args: [{ literal: "emails" }, { nombre: "w.SendWelcome" }] });
+    expect(rawCall(m, "Route").args[0]).toMatchObject({ literal: "/users" });
+    expect(rawCall(m, "Get").args.map((a) => a.literal ?? a.name)).toEqual(["/{id}", "h.GetUser"]);
+    expect(rawCall(m, "Post").args.map((a) => a.literal ?? a.name)).toEqual(["/", "h.CreateUser"]);
+    expect(rawCall(m, "Use").args).toMatchObject([{ name: "RequireAdmin" }]);
+    expect(rawCall(m, "NewUserService")).toMatchObject({ receiver: "app", assignedTo: "svc", args: [{ name: "repo" }, { name: "notifier" }, { new: "Bus" }] });
+    expect(rawCall("internal/workers/emails.go", "Subscribe")).toMatchObject({ receiver: "consumer", args: [{ literal: "emails" }, { name: "w.SendWelcome" }] });
     const repo = "internal/infrastructure/pg_user_repository.go";
-    expect(llamada(repo, "Query")).toMatchObject({ receptor: "r.db", asignadoA: "rows", args: [{ literal: "SELECT id, email FROM users WHERE email = $1" }, { nombre: "email" }] });
-    expect(llamada(repo, "QueryRowContext").args[1]).toMatchObject({ literal: "SELECT id, email FROM users WHERE id = $1" });
-    expect(llamada("internal/application/user_service.go", "Dispatch")).toMatchObject({
-      receptor: "s.bus",
-      texto: "s.bus.Dispatch(CreateUserCommand{Email: email})",
-      args: [{ nuevo: "CreateUserCommand", campos: { Email: { nombre: "email" } } }],
+    expect(rawCall(repo, "Query")).toMatchObject({ receiver: "r.db", assignedTo: "rows", args: [{ literal: "SELECT id, email FROM users WHERE email = $1" }, { name: "email" }] });
+    expect(rawCall(repo, "QueryRowContext").args[1]).toMatchObject({ literal: "SELECT id, email FROM users WHERE id = $1" });
+    expect(rawCall("internal/application/user_service.go", "Dispatch")).toMatchObject({
+      receiver: "s.bus",
+      text: "s.bus.Dispatch(CreateUserCommand{Email: email})",
+      args: [{ new: "CreateUserCommand", fields: { Email: { name: "email" } } }],
     });
   });
 
-  it("fin: las llamadas dentro de los closures de r.Route y r.Group caen en su rango", () => {
+  it("end: calls inside the closures of r.Route and r.Group fall within their range", () => {
     const m = "cmd/api/main.go";
-    expect(llamada(m, "Route")).toMatchObject({ linea: 20, fin: 26 });
-    expect(llamada(m, "Group")).toMatchObject({ linea: 22, fin: 25 });
-    expect(llamada(m, "Get")).toMatchObject({ linea: 21, fin: 21, desde: "main" });
-    expect(llamada(m, "Post")).toMatchObject({ linea: 24, desde: "main" });
+    expect(rawCall(m, "Route")).toMatchObject({ line: 20, end: 26 });
+    expect(rawCall(m, "Group")).toMatchObject({ line: 22, end: 25 });
+    expect(rawCall(m, "Get")).toMatchObject({ line: 21, end: 21, from: "main" });
+    expect(rawCall(m, "Post")).toMatchObject({ line: 24, from: "main" });
   });
 
-  it("asignadoA: variable, primer resultado de varios, clave de un literal compuesto", () => {
-    expect(llamada("internal/application/user_service.go", "FindByEmail").asignadoA).toBe("user");
-    expect(llamada("internal/application/user_service.go", "Save").asignadoA).toBe("user");
-    expect(llamada("internal/application/user_service.go", "NewLocalCache")).toMatchObject({ desde: null, asignadoA: "cache" });
-    expect(llamada("internal/workers/emails.go", "string").asignadoA).toBe("Email");
-    // `_, err := …`: el resultado se descarta.
-    expect(llamada("internal/application/commands.go", "Save").asignadoA).toBeUndefined();
+  it("assignedTo: variable, primer resultado de varios, clave de un literal compuesto", () => {
+    expect(rawCall("internal/application/user_service.go", "FindByEmail").assignedTo).toBe("user");
+    expect(rawCall("internal/application/user_service.go", "Save").assignedTo).toBe("user");
+    expect(rawCall("internal/application/user_service.go", "NewLocalCache")).toMatchObject({ from: null, assignedTo: "cache" });
+    expect(rawCall("internal/workers/emails.go", "string").assignedTo).toBe("Email");
+    // `_, err := …`: the result is discarded.
+    expect(rawCall("internal/application/commands.go", "Save").assignedTo).toBeUndefined();
   });
 
-  it("siFalla: el bloque de `if err != nil` y de `if err := f(); err != nil`; ni el inicializador ni el else", () => {
-    const sf = (ruta: string) => base(ruta).llamadas.filter((c) => c.siFalla).map((c) => `L${c.linea} ${c.receptor}.${c.nombre}`);
+  it("onFailure: the block of `if err != nil` and of `if err := f(); err != nil`; neither the initializer nor the else", () => {
+    const sf = (path: string) => base(path).calls.filter((c) => c.onFailure).map((c) => `L${c.line} ${c.receiver}.${c.name}`);
     expect(sf("internal/application/user_service.go")).toEqual(["L37 s.repo.Save"]);
     expect(sf("internal/api/user_handler.go")).toEqual(["L20 h.writeError", "L29 h.writeError", "L33 h.writeError"]);
     expect(sf("internal/workers/emails.go")).toEqual(["L25 w.logFailure"]);
-    expect(llamada("internal/api/user_handler.go", "WriteHeader").siFalla).toBeUndefined();
-    expect(llamada("internal/workers/emails.go", "Notify").siFalla).toBeUndefined();
+    expect(rawCall("internal/api/user_handler.go", "WriteHeader").onFailure).toBeUndefined();
+    expect(rawCall("internal/workers/emails.go", "Notify").onFailure).toBeUndefined();
   });
 });
 
-describe("base Go: resolución", () => {
-  /** Despacho por un campo de tipo interfaz: hasta que el resolutor sepa implementaciones estructurales, va al método de la interfaz. */
+describe("Go base: resolution", () => {
+  /**
+   * Dispatch through an interface-typed field: until the resolver knows structural implementations, it goes to the
+   * interface method.
+   */
   const PORINTERFAZ = /#(UserRepository|Notifier)\.\w+/;
 
-  it("invocaciones: paquete importado, campo del receptor, método propio, función del paquete, camino de error", () => {
-    expect(invocaciones().filter((i) => !PORINTERFAZ.test(i))).toEqual([
+  it("invocations: imported package, receiver field, own method, package function, error path", () => {
+    expect(invocations().filter((i) => !PORINTERFAZ.test(i))).toEqual([
       "cmd/api/main.go#L17 main → internal/application/user_service.go#NewUserService",
       "internal/api/user_handler.go#L18 UserHandler.GetUser → internal/application/user_service.go#UserService.FindUser",
-      "internal/api/user_handler.go#L20 UserHandler.GetUser → internal/api/user_handler.go#UserHandler.writeError (si falla)",
+      "internal/api/user_handler.go#L20 UserHandler.GetUser → internal/api/user_handler.go#UserHandler.writeError (si failure)",
       "internal/api/user_handler.go#L27 UserHandler.CreateUser → internal/application/user_service.go#UserService.RegisterUser",
-      "internal/api/user_handler.go#L29 UserHandler.CreateUser → internal/api/user_handler.go#UserHandler.writeError (si falla)",
-      "internal/api/user_handler.go#L33 UserHandler.CreateUser → internal/api/user_handler.go#UserHandler.writeError (si falla)",
+      "internal/api/user_handler.go#L29 UserHandler.CreateUser → internal/api/user_handler.go#UserHandler.writeError (si failure)",
+      "internal/api/user_handler.go#L33 UserHandler.CreateUser → internal/api/user_handler.go#UserHandler.writeError (si failure)",
       "internal/application/commands.go#L14 CreateUserHandler.Handle → internal/infrastructure/pg_user_repository.go#PgUserRepository.Save",
       "internal/application/user_service.go#L29 UserService.FindUser → internal/infrastructure/adapters/execute_use_case.go#ExecuteUseCase",
       "internal/application/user_service.go#L30 UserService.FindUser → internal/infrastructure/pg_user_repository.go#PgUserRepository.FindByID",
       "internal/application/user_service.go#L35 UserService.RegisterUser → internal/infrastructure/pg_user_repository.go#PgUserRepository.FindByEmail",
-      "internal/application/user_service.go#L37 UserService.RegisterUser → internal/infrastructure/pg_user_repository.go#PgUserRepository.Save (si falla)",
+      "internal/application/user_service.go#L37 UserService.RegisterUser → internal/infrastructure/pg_user_repository.go#PgUserRepository.Save (si failure)",
       "internal/application/user_service.go#L40 UserService.RegisterUser → internal/application/bus.go#Bus.Dispatch",
       "internal/workers/emails.go#L19 WelcomeWorker.Register → internal/workers/emails.go#Consumer.Subscribe",
-      "internal/workers/emails.go#L25 WelcomeWorker.SendWelcome → internal/workers/emails.go#WelcomeWorker.logFailure (si falla)",
+      "internal/workers/emails.go#L25 WelcomeWorker.SendWelcome → internal/workers/emails.go#WelcomeWorker.logFailure (si failure)",
     ]);
   });
 
-  it("huecos: receptor sin tipo declarado que se llama como un método del repo", () => {
-    expect(archivo("internal/application/user_service.go").sinResolver).toContainEqual(
-      { desde: "UserService.RegisterUser", linea: 41, llamada: "cache.Invalidate", candidatos: ["LocalCache.Invalidate"], motivo: "the receiver cache has no declared type" },
+  it("gaps: receiver without a declared type that is called like a repo method", () => {
+    expect(file("internal/application/user_service.go").unresolved).toContainEqual(
+      { from: "UserService.RegisterUser", line: 41, call: "cache.Invalidate", candidates: ["LocalCache.Invalidate"], reason: "the receiver cache has no declared type" },
     );
-    // Las llamadas a librerías (chi, net/http, database/sql) no son huecos: solo quedan el receptor sin tipo y la interfaz con dos implementaciones.
-    expect(x.archivos.flatMap((a) => (a.sinResolver ?? []).map((s) => s.llamada)).sort()).toEqual(["cache.Invalidate", ...x.archivos.flatMap((a) => (a.sinResolver ?? []).filter((s) => s.llamada.endsWith("notifier.Notify")).map((s) => s.llamada))].sort());
+    // Calls to libraries (chi, net/http, database/sql) are not gaps: only the untyped receiver and the interface with
+    // two implementations remain.
+    expect(x.files.flatMap((a) => (a.unresolved ?? []).map((s) => s.call)).sort()).toEqual(["cache.Invalidate", ...x.files.flatMap((a) => (a.unresolved ?? []).filter((s) => s.call.endsWith("notifier.Notify")).map((s) => s.call))].sort());
   });
 
-  it("despacho estructural: una struct con todos los métodos de la interfaz la implementa", () => {
-    const porInterfaz = invocaciones().filter((i) => /PgUserRepository|CreateUserHandler/.test(i));
-    expect(porInterfaz.some((i) => i.includes("#PgUserRepository.Save"))).toBe(true);
-    expect(invocaciones().filter((i) => /#(UserRepository|Notifier)\./.test(i))).toEqual([]);
-    const notif = x.archivos.flatMap((a) => a.sinResolver ?? []).filter((s) => s.llamada.endsWith("notifier.Notify"));
+  it("structural dispatch: a struct with all the interface's methods implements it", () => {
+    const byInterface = invocations().filter((i) => /PgUserRepository|CreateUserHandler/.test(i));
+    expect(byInterface.some((i) => i.includes("#PgUserRepository.Save"))).toBe(true);
+    expect(invocations().filter((i) => /#(UserRepository|Notifier)\./.test(i))).toEqual([]);
+    const notif = x.files.flatMap((a) => a.unresolved ?? []).filter((s) => s.call.endsWith("notifier.Notify"));
     expect(notif.length).toBeGreaterThan(0);
-    for (const s of notif) expect(s.candidatos).toEqual(["EmailNotifier.Notify", "SmsNotifier.Notify"]);
+    for (const s of notif) expect(s.candidates).toEqual(["EmailNotifier.Notify", "SmsNotifier.Notify"]);
   });
 });

@@ -1,0 +1,660 @@
+{
+  "impact table-audit-log": {
+    "error": false,
+    "response": {
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "nothing depends on this piece in the graph"
+      ],
+      "piece": "table-audit-log",
+      "summary": {
+        "byDepth": {},
+        "byType": {},
+        "pieces": 0
+      },
+      "technical": [],
+      "type": "table"
+    }
+  },
+  "impact table-books": {
+    "error": false,
+    "response": {
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "nothing depends on this piece in the graph"
+      ],
+      "piece": "table-books",
+      "summary": {
+        "byDepth": {},
+        "byType": {},
+        "pieces": 0
+      },
+      "technical": [],
+      "type": "table"
+    }
+  },
+  "impact table-holds": {
+    "error": false,
+    "response": {
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "nothing depends on this piece in the graph"
+      ],
+      "piece": "table-holds",
+      "summary": {
+        "byDepth": {},
+        "byType": {},
+        "pieces": 0
+      },
+      "technical": [],
+      "type": "table"
+    }
+  },
+  "impact table-loans": {
+    "error": false,
+    "response": {
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "nothing depends on this piece in the graph"
+      ],
+      "piece": "table-loans",
+      "summary": {
+        "byDepth": {},
+        "byType": {},
+        "pieces": 0
+      },
+      "technical": [],
+      "type": "table"
+    }
+  },
+  "impact table-users": {
+    "error": false,
+    "response": {
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "nothing depends on this piece in the graph"
+      ],
+      "piece": "table-users",
+      "summary": {
+        "byDepth": {},
+        "byType": {},
+        "pieces": 0
+      },
+      "technical": [],
+      "type": "table"
+    }
+  },
+  "traceability svc-api:GET:/api/v1/loans/overdue": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/api/v1/loans/overdue",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:cmd/api/main.go#L43",
+          "from": "svc-api",
+          "to": "svc-api:GET:/api/v1/loans/overdue",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/api/v1/loans/overdue",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "gin.Recovery (error_handling, global) @ repo-api:cmd/api/main.go#L30",
+            "web.AuthRequired (guard, group) @ repo-api:cmd/api/main.go#L40 · code AuthRequired @ repo-api:internal/web/middleware.go"
+          ],
+          "endpoints": [
+            "svc-api:GET:/api/v1/loans/overdue"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:GET:/api/v1/users/{id}": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/api/v1/users/{id}",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:internal/web/user_handler.go#L16",
+          "from": "svc-api",
+          "to": "svc-api:GET:/api/v1/users/{id}",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/api/v1/users/{id}",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "gin.Recovery (error_handling, global) @ repo-api:cmd/api/main.go#L30"
+          ],
+          "endpoints": [
+            "svc-api:GET:/api/v1/users/{id}"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:GET:/healthz": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/healthz",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:cmd/api/health.go#L5",
+          "from": "svc-api",
+          "to": "svc-api:GET:/healthz",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/healthz",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "gin.Recovery (error_handling, global) @ repo-api:cmd/api/main.go#L30"
+          ],
+          "endpoints": [
+            "svc-api:GET:/healthz"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:POST:/api/v1/loans": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:POST:/api/v1/loans",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:internal/web/loan_handler.go#L16",
+          "from": "svc-api",
+          "to": "svc-api:POST:/api/v1/loans",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:POST:/api/v1/loans",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "gin.Recovery (error_handling, global) @ repo-api:cmd/api/main.go#L30",
+            "web.AuthRequired (guard, group) @ repo-api:cmd/api/main.go#L40 · code AuthRequired @ repo-api:internal/web/middleware.go"
+          ],
+          "endpoints": [
+            "svc-api:POST:/api/v1/loans"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:POST:/api/v1/loans/{id}/return": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:POST:/api/v1/loans/{id}/return",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:internal/web/loan_handler.go#L33",
+          "from": "svc-api",
+          "to": "svc-api:POST:/api/v1/loans/{id}/return",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:POST:/api/v1/loans/{id}/return",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "gin.Recovery (error_handling, global) @ repo-api:cmd/api/main.go#L30",
+            "web.AuthRequired (guard, group) @ repo-api:cmd/api/main.go#L40 · code AuthRequired @ repo-api:internal/web/middleware.go"
+          ],
+          "endpoints": [
+            "svc-api:POST:/api/v1/loans/{id}/return"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:POST:/api/v1/users": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:POST:/api/v1/users",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:internal/web/user_handler.go#L30",
+          "from": "svc-api",
+          "to": "svc-api:POST:/api/v1/users",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:POST:/api/v1/users",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "gin.Recovery (error_handling, global) @ repo-api:cmd/api/main.go#L30"
+          ],
+          "endpoints": [
+            "svc-api:POST:/api/v1/users"
+          ]
+        }
+      ]
+    }
+  },
+  "walk GET /api/v1/loans/overdue": {
+    "error": false,
+    "response": {
+      "handler": "main @ repo-api:cmd/api/main.go#L17",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "unresolved call in main: loanService.Overdue (repo-api:cmd/api/main.go#L44): the receiver loanService has no declared type"
+      ],
+      "start": "svc-api:GET:/api/v1/loans/overdue",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:cmd/api/main.go#L17",
+          "layer": "data",
+          "n": 0,
+          "symbol": "main"
+        }
+      ],
+      "wrappedBy": [
+        "gin.Recovery (error_handling, global) @ repo-api:cmd/api/main.go#L30",
+        "web.AuthRequired (guard, group) @ repo-api:cmd/api/main.go#L40 · code AuthRequired @ repo-api:internal/web/middleware.go"
+      ]
+    }
+  },
+  "walk GET /api/v1/users/{id}": {
+    "error": false,
+    "response": {
+      "handler": "UserHandler.Get @ repo-api:internal/web/user_handler.go#L16",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "unresolved call in UserService.Get: s.store.FindByID (repo-api:internal/service/user_service.go#L22): UserStore has 2 implementations of FindByID: the code does not say which one"
+      ],
+      "start": "svc-api:GET:/api/v1/users/{id}",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:internal/web/user_handler.go#L16",
+          "layer": "no_layer",
+          "n": 0,
+          "symbol": "UserHandler.Get"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:internal/service/user_service.go#L21",
+          "layer": "logic",
+          "n": 1,
+          "symbol": "UserService.Get"
+        }
+      ],
+      "wrappedBy": [
+        "gin.Recovery (error_handling, global) @ repo-api:cmd/api/main.go#L30"
+      ]
+    }
+  },
+  "walk GET /healthz": {
+    "error": false,
+    "response": {
+      "handler": "healthz @ repo-api:cmd/api/health.go#L5",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:GET:/healthz",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:cmd/api/health.go#L5",
+          "layer": "data",
+          "n": 0,
+          "symbol": "healthz"
+        }
+      ],
+      "wrappedBy": [
+        "gin.Recovery (error_handling, global) @ repo-api:cmd/api/main.go#L30"
+      ]
+    }
+  },
+  "walk POST /api/v1/loans": {
+    "error": false,
+    "response": {
+      "handler": "LoanHandler.Create @ repo-api:internal/web/loan_handler.go#L16",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:POST:/api/v1/loans",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:internal/web/loan_handler.go#L16",
+          "layer": "no_layer",
+          "n": 0,
+          "symbol": "LoanHandler.Create"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:internal/service/loan_service.go#L17",
+          "layer": "logic",
+          "n": 1,
+          "onFailure": [
+            {
+              "calls": "LoanRepository.AddHold",
+              "ev": "repo-api:internal/service/loan_service.go#L20",
+              "role": "error_handling"
+            }
+          ],
+          "symbol": "LoanService.Borrow"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:internal/store/book_repository.go#L14",
+          "layer": "logic",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "BookRepository.Reserve"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:internal/store/loan_repository.go#L9",
+          "layer": "logic",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "LoanRepository.Create"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:internal/store/base_repository.go#L10",
+          "layer": "logic",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "BaseRepository.Audit"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:internal/store/loan_repository.go#L38",
+          "layer": "logic",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "onlyOnFailure": true,
+          "role": "error_handling",
+          "symbol": "LoanRepository.AddHold"
+        }
+      ],
+      "wrappedBy": [
+        "gin.Recovery (error_handling, global) @ repo-api:cmd/api/main.go#L30",
+        "web.AuthRequired (guard, group) @ repo-api:cmd/api/main.go#L40 · code AuthRequired @ repo-api:internal/web/middleware.go"
+      ]
+    }
+  },
+  "walk POST /api/v1/loans/{id}/return": {
+    "error": false,
+    "response": {
+      "handler": "LoanHandler.Return @ repo-api:internal/web/loan_handler.go#L33",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:POST:/api/v1/loans/{id}/return",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:internal/web/loan_handler.go#L33",
+          "layer": "no_layer",
+          "n": 0,
+          "symbol": "LoanHandler.Return"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:internal/service/loan_service.go#L29",
+          "layer": "logic",
+          "n": 1,
+          "symbol": "LoanService.Return"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:internal/store/loan_repository.go#L16",
+          "layer": "logic",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "LoanRepository.Close"
+        }
+      ],
+      "wrappedBy": [
+        "gin.Recovery (error_handling, global) @ repo-api:cmd/api/main.go#L30",
+        "web.AuthRequired (guard, group) @ repo-api:cmd/api/main.go#L40 · code AuthRequired @ repo-api:internal/web/middleware.go"
+      ]
+    }
+  },
+  "walk POST /api/v1/users": {
+    "error": false,
+    "response": {
+      "handler": "UserHandler.Create @ repo-api:internal/web/user_handler.go#L30",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "unresolved call in UserService.Register: s.store.Create (repo-api:internal/service/user_service.go#L26): UserStore has 2 implementations of Create: the code does not say which one",
+        "unresolved call in UserService.Register: s.store.FindByEmail (repo-api:internal/service/user_service.go#L29): UserStore has 2 implementations of FindByEmail: the code does not say which one"
+      ],
+      "start": "svc-api:POST:/api/v1/users",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:internal/web/user_handler.go#L30",
+          "layer": "no_layer",
+          "n": 0,
+          "symbol": "UserHandler.Create"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:internal/service/user_service.go#L25",
+          "layer": "logic",
+          "n": 1,
+          "symbol": "UserService.Register"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:internal/service/user_service.go#L35",
+          "layer": "logic",
+          "n": 2,
+          "symbol": "UserService.fire"
+        }
+      ],
+      "wrappedBy": [
+        "gin.Recovery (error_handling, global) @ repo-api:cmd/api/main.go#L30"
+      ]
+    }
+  }
+}

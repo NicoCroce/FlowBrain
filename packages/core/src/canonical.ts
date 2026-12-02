@@ -1,4 +1,4 @@
-/** Comparación por code units UTF-16. Nunca localeCompare (depende del entorno). */
+/** Comparison by UTF-16 code units. Never localeCompare (it depends on the environment). */
 export function cmp(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -13,7 +13,7 @@ export function cmpTuple(a: readonly string[], b: readonly string[]): number {
   return a.length - b.length;
 }
 
-/** Copia con claves de objeto ordenadas alfabéticamente a cualquier profundidad. */
+/** Copy with object keys sorted alphabetically at any depth. */
 export function canonicalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalize);
   if (value !== null && typeof value === "object") {
@@ -28,12 +28,12 @@ export function canonicalize(value: unknown): unknown {
   return value;
 }
 
-/** Serialización canónica legible: claves ordenadas, 2 espacios, `\n` final. */
+/** Readable canonical serialization: sorted keys, 2 spaces, trailing `\n`. */
 export function stringifyCanonical(value: unknown): string {
   return JSON.stringify(canonicalize(value), null, 2) + "\n";
 }
 
-/** Serialización canónica compacta: base para estimar tokens. */
+/** Compact canonical serialization: the basis for estimating tokens. */
 export function stringifyCompact(value: unknown): string {
   return JSON.stringify(canonicalize(value));
 }

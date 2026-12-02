@@ -1,0 +1,5 @@
+{
+  "name": "@object-hook/api",
+  "private": true,
+  "dependencies": { "express": "4" }
+}

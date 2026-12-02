@@ -1,0 +1,15 @@
+{
+  "description": "Aristas y endpoints etiquetados a mano en fixtures/repos/envios (Laravel). Oráculo del php-parser (criterio: ≥ 80%). La llamada curl a env('TRACKING_URL') no se etiqueta: su destino no se puede saber desde el código.",
+  "repo": "repo-shipments",
+  "edges": [
+    { "data": null, "endpoint": null, "evidence": "repo-shipments:app/Services/Email.php#L17", "from": "svc-shipments", "origin": "parser", "to": "ext-email", "verb": "calls" },
+    { "data": null, "endpoint": null, "evidence": "repo-shipments:app/Services/Email.php#L19", "from": "svc-shipments", "origin": "parser", "to": "svc-notifications", "verb": "calls" },
+    { "data": "Shipment", "endpoint": null, "evidence": "repo-shipments:app/Http/Controllers/ShipmentController.php#L20", "from": "svc-shipments", "origin": "parser", "to": "table-shipments", "verb": "writes_to" },
+    { "data": "Rate", "endpoint": null, "evidence": "repo-shipments:app/Http/Controllers/ShipmentController.php#L19", "from": "svc-shipments", "origin": "parser", "to": "table-rates", "verb": "reads_from" }
+  ],
+  "endpoints": [
+    { "evidence": "repo-shipments:app/Http/Controllers/ShipmentController.php#L17", "method": "POST", "path": "/api/shipments", "request": "CreateShipmentRequest", "response": "ShipmentResource", "svc": "svc-shipments" },
+    { "evidence": "repo-shipments:app/Http/Controllers/ShipmentController.php#L25", "method": "GET", "path": "/api/shipments/{shipment}", "request": null, "response": "ShipmentResource", "svc": "svc-shipments" },
+    { "evidence": "repo-shipments:app/Http/Controllers/ShipmentController.php#L30", "method": "POST", "path": "/api/shipments/{shipment}/cancel", "request": null, "response": null, "svc": "svc-shipments" }
+  ]
+}

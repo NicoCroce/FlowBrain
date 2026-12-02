@@ -22,7 +22,7 @@ Que el agente responda con evidencia preguntas de producto, código, infraestruc
 | 1 | Tipos en contratos de Nest | Hecho (`66e23b2`, decisión 119) |
 | 2 | Relaciones finas en el grafo | Hecho (decisión 120) |
 | 3 | MCP: respuestas compactas, búsqueda e instrucciones | Hecho (decisión 121) |
-| 4 | Comandos `sync`, `estado` y `doctor` | Hecho (decisión 122) |
+| 4 | Comandos `sync`, `status` y `doctor` | Hecho (decisión 122) |
 | 5 | Registro del MCP y los hooks | Hecho el 2026-11-17: a nivel usuario |
 | 6 | Eventos y colas | Hecho (decisión 123) |
 | 7 | Bases de datos y esquema | Hecho (decisión 124) |
@@ -34,7 +34,7 @@ Que el agente responda con evidencia preguntas de producto, código, infraestruc
 | 13 | Segundo proyecto de otra pila | Pendiente: falta elegir el proyecto (prueba de humo en decisión 131) |
 | 14 | Interfaz de parsers | Hecho: `docs/PARSERS.md`; lenguajes nuevos esperan al paso 13 |
 | 15 | Huecos de contratos | Hecho en parte (decisión 130) |
-| 16 | `riesgo` | Hecho (decisión 128) |
+| 16 | `risk` | Hecho (decisión 128) |
 | 17 | Deriva de contratos | Hecho (decisión 132) |
 | 18 | Paridad de migración | Hecho (decisión 134), sin probar con un caso real |
 | 19 | Decisiones y notas ancladas | Hecho (decisiones 126 y 133) |
@@ -54,13 +54,13 @@ Que el agente responda con evidencia preguntas de producto, código, infraestruc
 | 31b | Especificaciones: tipo, página, guía para el agente y consulta | Hecho (decisión 181) |
 | 31c | Pantalla Especificaciones | Hecho (decisión 182) |
 | 31d | Archivos sin asociar, con funcionalidad recomendada | Hecho (decisión 183) |
-| 32 | `deriva` entre cerebros | Hecho (decisión 185) |
-| 33 | `paridad` entre cerebros | Hecho (decisión 186) |
+| 32 | `drift` entre cerebros | Hecho (decisión 185) |
+| 33 | `parity` entre cerebros | Hecho (decisión 186) |
 | 34 | Pantalla Contratos: deriva y paridad | Hecho (decisión 187) |
 | 35 | Las consultas de la CLI cruzan cerebros | Hecho (decisión 188) |
 | 36 | Llamada interna del front y ruta comodín | Hecho (decisión 189) |
-| 37 | `riesgo` sigue tipos y constantes | Hecho (decisión 190) |
-| 38 | `deriva` compara campos | Hecho (decisión 191) |
+| 37 | `risk` sigue tipos y constantes | Hecho (decisión 190) |
+| 38 | `drift` compara campos | Hecho (decisión 191) |
 | 39 | Otros: Kubernetes, Helm, Terraform y serverless en `infra` | Hecho (decisión 192) |
 | 40 | Pantallas por archivo: Next, Nuxt, SvelteKit y Expo Router | Hecho (decisión 193) |
 | 41 | Más clientes HTTP: Angular `HttpClient`, `ky` y `$fetch` | Hecho (decisión 194) |
@@ -73,50 +73,50 @@ Que el agente responda con evidencia preguntas de producto, código, infraestruc
 
 ### Paso 2 · Relaciones finas en el grafo
 
-**Problema.** `graph.json` está a nivel servicio. El detalle (qué endpoint toca qué tabla, qué pantalla llama a qué endpoint) vive en `features.json` y en `_build/extraction`, así que `recorrer_grafo` e `impacto` no lo ven y cada consulta lo recalcula por su lado.
+**Problema.** `graph.json` está a nivel servicio. El detalle (qué endpoint toca qué tabla, qué pantalla llama a qué endpoint) vive en `features.json` y en `_build/extraction`, así que `walk_graph` e `impact` no lo ven y cada consulta lo recalcula por su lado.
 
-**Qué se hace.** `compile` genera estas aristas, todas con origen `parser` y evidencia `repo:ruta#Ln`:
+**Qué se hace.** `compile` genera estas aristas, todas con origen `parser` y evidencia `repo:path#Ln`:
 
 | Arista | Verbo | Fuente |
 |---|---|---|
-| endpoint → tabla | `lee_de` / `escribe_en` | recorrido del handler en la extracción |
-| pantalla → endpoint | `llama_a` | recorrido de la pantalla |
-| feat → endpoint | `expone` | endpoints cuyo handler cae en el código de la feat |
-| feat → tabla | `lee_de` / `escribe_en` | unión de sus endpoints |
-| feat → feat | `depende_de` | una feat consume un endpoint de otra |
+| endpoint → tabla | `reads_from` / `writes_to` | recorrido del handler en la extracción |
+| pantalla → endpoint | `calls` | recorrido de la pantalla |
+| feat → endpoint | `exposes` | endpoints cuyo handler cae en el código de la feat |
+| feat → tabla | `reads_from` / `writes_to` | unión de sus endpoints |
+| feat → feat | `depends_on` | una feat consume un endpoint de otra |
 
-**Archivos.** `packages/core/src/compile.ts`, `packages/core/src/schema*` (pares origen/destino permitidos por verbo), `SCHEMA.md`, motor de `impacto` y `funcionalidad` para que lean del grafo en vez de recalcular.
+**Archivos.** `packages/core/src/compile.ts`, `packages/core/src/schema*` (pares origen/destino permitidos por verbo), `SCHEMA.md`, motor de `impact` y `feature` para que lean del grafo en vez de recalcular.
 
-**A resolver en el paso.** Si `feat → feat` usa `depende_de` o un verbo nuevo; cómo se marca una arista derivada (unión de otras) para no confundirla con una observada.
+**A resolver en el paso.** Si `feat → feat` usa `depends_on` o un verbo nuevo; cómo se marca una arista derivada (unión de otras) para no confundirla con una observada.
 
-**Hecho cuando.** El fixture sintético fija cada arista en su golden; `recorrer_grafo` desde una tabla con `direccion: in` llega a endpoints, pantallas y feats; `impacto` da el mismo resultado o uno mayor que antes; eval sin regresiones.
+**Hecho cuando.** El fixture sintético fija cada arista en su golden; `walk_graph` desde una tabla con `direction: in` llega a endpoints, pantallas y feats; `impact` da el mismo resultado o uno mayor que antes; eval sin regresiones.
 
 ### Paso 3 · MCP: respuestas compactas, búsqueda e instrucciones
 
-**Problema.** `stringifyCanonical` indenta la salida, pero el presupuesto de tokens se mide sobre el texto compacto: el agente recibe más tokens que los presupuestados. `buscar_nodo "SessionService"` devuelve 0 porque solo busca id, nombre y alias. El servidor no declara `instructions`. `evaluar` cubre 5 de las 9 herramientas.
+**Problema.** `stringifyCanonical` indenta la salida, pero el presupuesto de tokens se mide sobre el texto compacto: el agente recibe más tokens que los presupuestados. `find_node "SessionService"` devuelve 0 porque solo busca id, nombre y alias. El servidor no declara `instructions`. `eval` cubre 5 de las 9 herramientas.
 
 **Qué se hace.**
 1. El MCP serializa compacto (la CLI conserva el indentado para humanos) y el presupuesto se mide sobre lo que se envía.
-2. `buscar_nodo` busca también símbolos de código (clases, métodos, funciones) y texto de las páginas (título, descripción). El resultado indica dónde coincidió.
+2. `find_node` busca también símbolos de código (clases, métodos, funciones) y texto de las páginas (título, descripción). El resultado indica dónde coincidió.
 3. `instructions` del servidor: qué herramienta usar para cada tipo de pregunta, en pocas líneas.
-4. `evaluar` acepta casos para `pantalla`, `quien_llama`, `impacto` y `recorrido`.
+4. `eval` acepta casos para `screen`, `who_calls`, `impact` y `walk`.
 
-**Archivos.** `packages/mcp/src/server.ts`, `packages/core/src/engine/` (búsqueda y presupuesto), `packages/cli/src/main.ts` (`evaluar`), tests del motor.
+**Archivos.** `packages/mcp/src/server.ts`, `packages/core/src/engine/` (búsqueda y presupuesto), `packages/cli/src/main.ts` (`eval`), tests del motor.
 
 **Hecho cuando.** Un test fija que el texto devuelto por el MCP no supera el presupuesto; buscar un símbolo del fixture devuelve su archivo y línea; hay casos de eval para las 9 herramientas.
 
-### Paso 4 · Comandos `sync`, `estado` y `doctor`
+### Paso 4 · Comandos `sync`, `status` y `doctor`
 
 **Problema.** Actualizar el brain exige encadenar `index` por repo y `compile` a mano. No hay forma de saber si el brain está al día respecto de los clones, ni de diagnosticar una instalación.
 
 **Qué se hace.**
 - `flowbrain sync`: lee un manifiesto de repos del brain (id, ruta o URL, rama), reindexa los que cambiaron de HEAD y compila. El manifiesto guarda rutas relativas o por variable, para que el brain sea portable entre máquinas (hoy `_build/files` guarda la ruta del clon de una máquina).
-- `flowbrain status`: por repo, HEAD indexado contra HEAD actual; conteo de nodos y aristas por tipo; huecos conocidos (endpoints sin response, tablas sin `vive_en`, archivos fuera de toda feat, borradores sin promover). Sale con código distinto de cero si está desactualizado.
+- `flowbrain status`: por repo, HEAD indexado contra HEAD actual; conteo de nodos y aristas por tipo; huecos conocidos (endpoints sin response, tablas sin `lives_in`, archivos fuera de toda feat, borradores sin promover). Sale con código distinto de cero si está desactualizado.
 - `flowbrain doctor`: verifica que el MCP y los hooks estén registrados, que el grafo cargue y que los clones existan.
 
 **Archivos.** `packages/cli/src/main.ts`, módulo nuevo para el manifiesto en `packages/core` o `packages/indexer`, `docs/INSTALACION.md`.
 
-**Hecho cuando.** Sobre un fixture con dos repos, `sync` reindexa solo el que cambió; `estado` lista los huecos y su código de salida refleja el desfase.
+**Hecho cuando.** Sobre un fixture con dos repos, `sync` reindexa solo el que cambió; `status` lista los huecos y su código de salida refleja el desfase.
 
 ### Paso 5 · Registro del MCP y los hooks
 
@@ -134,20 +134,20 @@ Que el agente responda con evidencia preguntas de producto, código, infraestruc
 
 ### Paso 6 · Eventos y colas
 
-`indexar.ts` deja `eventos: []` fijo; las colas solo aparecen como `via` en las invocaciones. Extraer publicadores y consumidores (emisores de eventos, colas, cron), crear nodos `queue` y aristas `publica_en` / `consume_de`, y llenar `eventos` del contrato. Fixture sintético con un productor y un consumidor en repos distintos.
+`index.ts` deja `events: []` fijo; las colas solo aparecen como `via` en las invocaciones. Extraer publicadores y consumidores (emisores de eventos, colas, cron), crear nodos `queue` y aristas `publishes_to` / `consumes_from`, y llenar `events` del contrato. Fixture sintético con un productor y un consumidor en repos distintos.
 
 ### Paso 7 · Bases de datos y esquema
 
-No hay nodos `db` y las tablas no tienen `vive_en`. Parser de DDL y migraciones: tablas, columnas, claves foráneas e índices. Aristas `tabla vive_en db` y relación entre tablas por clave foránea. Las columnas van en la ficha de la tabla, no como nodos. Permite responder "qué se rompe si cambio esta columna".
+No hay nodos `db` y las tablas no tienen `lives_in`. Parser de DDL y migraciones: tablas, columnas, claves foráneas e índices. Aristas `table lives_in db` y relación entre tablas por clave foránea. Las columnas van en la ficha de la tabla, no como nodos. Permite responder "qué se rompe si cambio esta columna".
 
 ### Paso 8 · Infraestructura
 
-Hoy no se modela. Parsers para Dockerfile y compose, pipelines de CI, configuración de proxy y variables de entorno de ejemplo. Aristas: `svc` desplegado por un pipeline, `svc depende_de ext` por variable de entorno, puertos y rutas del proxy hacia servicios. Cada parser es opcional y entra con su fixture.
+Hoy no se modela. Parsers para Dockerfile y compose, pipelines de CI, configuración de proxy y variables de entorno de ejemplo. Aristas: `svc` desplegado por un pipeline, `svc depends_on ext` por variable de entorno, puertos y rutas del proxy hacia servicios. Cada parser es opcional y entra con su fixture.
 
 ### Paso 9 · Código compartido, equipos y decisiones
 
-- Cerca del 28 % de los archivos del proyecto de referencia queda fuera de toda feat (código compartido, núcleo, sistema de diseño). Nodos `lib` para esos módulos y `feat depende_de lib`, para que `impacto` sobre código compartido llegue a las feats.
-- Nodos `team` y `decision` desde páginas curadas: `pertenece_a` y `decidido_por`. `flowbrain note` puede anclar una nota a un nodo.
+- Cerca del 28 % de los archivos del proyecto de referencia queda fuera de toda feat (código compartido, núcleo, sistema de diseño). Nodos `lib` para esos módulos y `feat depends_on lib`, para que `impact` sobre código compartido llegue a las feats.
+- Nodos `team` y `decision` desde páginas curadas: `belongs_to` y `decided_by`. `flowbrain note` puede anclar una nota a un nodo.
 - Correr `flowbrain verify` por primera vez y arreglar lo que marque.
 
 ---
@@ -160,11 +160,11 @@ Reindexar solo los archivos cambiados entre el HEAD indexado y el actual. Requie
 
 ### Paso 11 · Impacto desde un diff
 
-`impacto` acepta un diff o un rango de commits: de las líneas tocadas a los símbolos, de ahí a endpoints, pantallas, tablas y feats. Es la base de `riesgo` (paso 16).
+`impact` acepta un diff o un rango de commits: de las líneas tocadas a los símbolos, de ahí a endpoints, pantallas, tablas y feats. Es la base de `risk` (paso 16).
 
 ### Paso 12 · Promover borradores
 
-Comando para pasar un borrador de `draft` a página curada revisando el diff, y aviso en `estado` de los borradores viejos.
+Comando para pasar un borrador de `draft` a página curada revisando el diff, y aviso en `status` de los borradores viejos.
 
 ---
 
@@ -172,11 +172,11 @@ Comando para pasar un borrador de `draft` a página curada revisando el diff, y 
 
 ### Paso 13 · Segundo proyecto de otra pila
 
-Indexar un proyecto con otra pila (otro framework de back y de front) antes de dar por buena cualquier heurística. Cada fallo que aparezca se arregla con fixture sintético. Medir con `evaluar` y con `estado`.
+Indexar un proyecto con otra pila (otro framework de back y de front) antes de dar por buena cualquier heurística. Cada fallo que aparezca se arregla con fixture sintético. Medir con `eval` y con `status`.
 
 ### Paso 14 · Interfaz de parsers y pilas nuevas
 
-Hoy se extrae TS/JS y PHP, solo HTTP REST. Documentar el contrato de un parser (`packages/parsers/src/tipos.ts`) para que sumar un lenguaje no toque el indexador. Candidatos por orden de valor: GraphQL y gRPC como tipos de contrato; Python y Go vía tree-sitter. Se elige según el proyecto del paso 13.
+Hoy se extrae TS/JS y PHP, solo HTTP REST. Documentar el contrato de un parser (`packages/parsers/src/types.ts`) para que sumar un lenguaje no toque el indexador. Candidatos por orden de valor: GraphQL y gRPC como tipos de contrato; Python y Go vía tree-sitter. Se elige según el proyecto del paso 13.
 
 ### Paso 15 · Huecos de contratos
 
@@ -188,13 +188,13 @@ Lo que la decisión 119 dejó afuera: parámetros de query y de ruta, cuerpos le
 
 Ninguna alternativa revisada (memoria episódica, grafos de símbolos con tree-sitter, servidores LSP) tiene la funcionalidad de producto como nodo de primera clase, el camino pantalla → endpoint → servicio → tabla entre repos, evidencia verificable, verdad curada ni evals. Estos pasos profundizan esa diferencia.
 
-### Paso 16 · `riesgo <pieza|diff>`
+### Paso 16 · `risk <pieza|diff>`
 
 Una respuesta para "qué tan riesgoso es este cambio": alcance (feats, pantallas, repos), confianza de las aristas que lo sostienen, huecos conocidos en el camino y decisiones asociadas. Depende de los pasos 2 y 11.
 
 ### Paso 17 · Deriva de contratos
 
-Comparar lo que el front espera de un endpoint con lo que el back declara (campos, tipos, rutas que nadie atiende, endpoints que nadie llama). Sale como aviso en `verify` y en `contrato_de`.
+Comparar lo que el front espera de un endpoint con lo que el back declara (campos, tipos, rutas que nadie atiende, endpoints que nadie llama). Sale como aviso en `verify` y en `contract_of`.
 
 ### Paso 18 · Paridad de migración
 
@@ -202,7 +202,7 @@ Para migraciones de un sistema viejo a uno nuevo: emparejar endpoints, pantallas
 
 ### Paso 19 · Decisiones y notas ancladas
 
-Las notas de sesión y las decisiones quedan atadas a nodos y aparecen en la ficha de la pieza y en `riesgo`.
+Las notas de sesión y las decisiones quedan atadas a nodos y aparecen en la ficha de la pieza y en `risk`.
 
 ---
 
@@ -232,11 +232,11 @@ Un archivo de registro con los cerebros (nombre, carpeta, repos o carpetas que c
 
 **Conexiones declaradas.** El registro también guarda, por cada par comunicado, qué servicio llama a cuál: por ejemplo, que la web nueva llama a la API nueva y también a la API vieja. El alta lo pregunta. Es un dato curado, como las páginas: manda sobre lo que detecte el parser. Cada conexión puede indicar por dónde se distingue el destino (el host o la variable de la URL base), que es lo único que permite saber a cuál de dos APIs con las mismas rutas va una llamada.
 
-**Hecho cuando.** Con un registro de dos cerebros sintéticos, `estado` y `sync` trabajan sobre cada uno por nombre.
+**Hecho cuando.** Con un registro de dos cerebros sintéticos, `status` y `sync` trabajan sobre cada uno por nombre.
 
 ### Paso 24 · MCP y hooks con varios cerebros
 
-Un solo servidor MCP para todos. Cada consulta lleva `cerebro` (por defecto, el del repo actual) y cada respuesta dice de qué cerebro salió. El hook carga solo el cerebro del repo donde se está parado; fuera de todo repo conocido no inyecta nada. En consultas que juntan cerebros, cada id va con el nombre de su cerebro, porque dos cerebros pueden tener un `repo-x` o una `tabla-user` distintos.
+Un solo servidor MCP para todos. Cada consulta lleva `brain` (por defecto, el del repo actual) y cada respuesta dice de qué cerebro salió. El hook carga solo el cerebro del repo donde se está parado; fuera de todo repo conocido no inyecta nada. En consultas que juntan cerebros, cada id va con el nombre de su cerebro, porque dos cerebros pueden tener un `repo-x` o una `table-user` distintos.
 
 **Hecho cuando.** Un test fija que una consulta desde el repo de un cerebro no devuelve nada del otro con la comunicación desactivada, y que el hook no carga los grafos ajenos.
 
@@ -248,11 +248,11 @@ Al compilar, cada cerebro escribe un índice chico de nombres (ids, nombres, ali
 
 ### Paso 26 · Relaciones entre cerebros
 
-Lo que hace que una pista diga "el front de este cerebro llama a este endpoint de aquel" y no solo "allá hay algo con el mismo nombre". Hoy una llamada se une a su endpoint al indexar, contra los contratos del mismo cerebro. Para poder prenderlo y apagarlo sin reindexar, las llamadas que quedaron sin unir se resuelven al consultar contra los contratos de los cerebros comunicados. `impacto`, `riesgo`, `deriva` y `paridad` siguen ese cruce cuando la comunicación está activada. Es el paso más grande de la fase. Habilita `paridad` entre un cerebro viejo y uno nuevo, que hoy no se pudo probar con un caso real.
+Lo que hace que una pista diga "el front de este cerebro llama a este endpoint de aquel" y no solo "allá hay algo con el mismo nombre". Hoy una llamada se une a su endpoint al indexar, contra los contratos del mismo cerebro. Para poder prenderlo y apagarlo sin reindexar, las llamadas que quedaron sin unir se resuelven al consultar contra los contratos de los cerebros comunicados. `impact`, `risk`, `drift` y `parity` siguen ese cruce cuando la comunicación está activada. Es el paso más grande de la fase. Habilita `parity` entre un cerebro viejo y uno nuevo, que hoy no se pudo probar con un caso real.
 
 Las conexiones declaradas en el registro (paso 23) dicen contra qué servicios de otros cerebros se intenta unir cada llamada; lo detectado se contrasta con lo declarado: una conexión declarada sin ninguna llamada que la respalde, o llamadas hacia un cerebro sin conexión declarada, salen como aviso. Por cada conexión se informa cuántas llamadas van a cada destino, que en una migración es cuánto queda todavía contra el servicio viejo.
 
-**Hecho cuando.** Con dos cerebros sintéticos (un front y un back), `impacto` sobre un endpoint del segundo alcanza a la pantalla del primero solo con la comunicación activada.
+**Hecho cuando.** Con dos cerebros sintéticos (un front y un back), `impact` sobre un endpoint del segundo alcanza a la pantalla del primero solo con la comunicación activada.
 
 ### Paso 27 · Visor con varios cerebros
 
@@ -278,12 +278,12 @@ Estadística de todos los cerebros y filtros por rango de puntaje, cerebro, tipo
 
 ### Paso 30 · Editar desde el visor
 
-El visor hoy es un archivo estático. Un servidor local (`flowbrain viewer --serve`, solo en `127.0.0.1`) que permite guardar: sumar un archivo al `codigo` de una funcionalidad, declarar una llamada en `calls.yaml`, agregar un control. Se editan los archivos del cerebro, nunca el código fuente; lo guardado queda como curado y recompila.
+El visor hoy es un archivo estático. Un servidor local (`flowbrain viewer --serve`, solo en `127.0.0.1`) que permite guardar: sumar un archivo al `code` de una funcionalidad, declarar una llamada en `calls.yaml`, agregar un control. Se editan los archivos del cerebro, nunca el código fuente; lo guardado queda como curado y recompila.
 
 **Hecho cuando.** Un test fija que una edición escribe el archivo del cerebro esperado, que el puntaje del archivo sube al recompilar y que el servidor rechaza escribir fuera de `.flowbrain/`.
 
 ### Paso 30b · Fidelidad que se explica sola
-Cada fila con su cadena de trazabilidad y, por cada falta, qué pasa, qué hacer y quién lo resuelve. Sugerencia de funcionalidad por vecinos de carpeta. Plan en texto para un modelo (`flowbrain fidelity --plan`, `fidelidad` con `plan: true`, y desde la pantalla). `signal` en vez de `señal`.
+Cada fila con su cadena de trazabilidad y, por cada falta, qué pasa, qué hacer y quién lo resuelve. Sugerencia de funcionalidad por vecinos de carpeta. Plan en texto para un modelo (`flowbrain fidelity --plan`, `fidelity` con `plan: true`, y desde la pantalla). `signal` en vez de `señal`.
 
 ### Paso 31 · Especificaciones (antes "reglas de negocio")
 
@@ -296,11 +296,11 @@ Cada fila con su cadena de trazabilidad y, por cada falta, qué pasa, qué hacer
 
 ## Fase 9 · Entre cerebros
 
-### Paso 32 · `deriva` entre cerebros
+### Paso 32 · `drift` entre cerebros
 
-Con un cerebro por repo, `deriva` de un front lista todo como "sin endpoint". Que cruce con la misma regla que `impacto` (comunicación y conexiones declaradas).
+Con un cerebro por repo, `drift` de un front lista todo como "sin endpoint". Que cruce con la misma regla que `impact` (comunicación y conexiones declaradas).
 
-### Paso 33 · `paridad` entre cerebros
+### Paso 33 · `parity` entre cerebros
 
 Comparar un servicio de un cerebro con el de otro: el caso de una migración con el viejo y el nuevo en cerebros distintos.
 
@@ -318,11 +318,11 @@ El MCP ya cruza; la CLI no (decisión 171).
 
 Marcar en el registro una llamada como interna (URL relativa al propio front) y que una ruta comodín del back (`/{token}`) no atrape archivos estáticos (decisión 150).
 
-### Paso 37 · `riesgo` sigue tipos y constantes
+### Paso 37 · `risk` sigue tipos y constantes
 
 Hoy un cambio en un tipo o una constante sale como "fuera de funciones" (decisión 128).
 
-### Paso 38 · `deriva` compara campos
+### Paso 38 · `drift` compara campos
 
 Lo que el front manda o espera contra el tipo que declara el back (decisión 132).
 
@@ -367,21 +367,21 @@ Cron y gRPC como entradas de un recorrido: endpoints `CRON` (NestJS, node-cron, 
 
 1. **Paso 13:** qué proyecto de otra pila se usa como segundo banco de pruebas. De eso dependen los lenguajes nuevos del paso 14.
 2. **Paso 22:** publicar en npm. Resuelto el nombre: `@nicocroce/flowbrain` (dec. 210); el paquete está listo y falta que el usuario lo publique.
-3. Carpetas de ejemplo `afip` y `videoAnalysis` en `packages/indexer/test/borrador.test.ts`: renombrarlas si identifican al proyecto de referencia.
+3. Carpetas de ejemplo `afip` y `videoAnalysis` en `packages/indexer/test/draft.test.ts`: renombrarlas si identifican al proyecto de referencia.
 
 ## Pendientes anotados en las decisiones
 
 Lo que cada paso dejó afuera está en su decisión (120 a 152), bajo "Queda fuera". Los de más valor:
 
-- Que `impacto` y la ficha lean del grafo en vez de recalcular desde la extracción (120).
-- Preguntas de evaluación para las herramientas sin cubrir (121): hoy `buscar_nodo`, `contrato_de`, `recorrer_grafo`, `trazar`, `infra`, `riesgo`, `deriva` y `paridad`.
+- Que `impact` y la ficha lean del grafo en vez de recalcular desde la extracción (120).
+- Preguntas de evaluación para las herramientas sin cubrir (121): hoy `find_node`, `contract_of`, `walk_graph`, `trace`, `infra`, `risk`, `drift` y `parity`.
 - Proponer páginas de cola y de librería desde `draft` (123, 126).
-- Indexar en un mismo brain el servicio viejo y el nuevo de una migración para probar `paridad` y ver el esquema de las tablas (124, 134).
+- Indexar en un mismo brain el servicio viejo y el nuevo de una migración para probar `parity` y ver el esquema de las tablas (124, 134).
 - Kubernetes, Terraform y serverless en `infra` (125).
-- Seguir el uso de un tipo o una constante cambiados en `riesgo` (128).
+- Seguir el uso de un tipo o una constante cambiados en `risk` (128).
 - Comparar campos entre lo que el front espera y lo que el back declara (132).
 - Falsos positivos de llamadas (150): rutas comodín del back (`/{token}`) que atrapan archivos estáticos del propio front (paso 36). El `method` en las opciones y la query concatenada ya se leen (decisión 159).
 - Marcar en el registro una llamada como interna del front (URL relativa a su propio servidor), para que no se cruce con ningún cerebro (150).
-- `deriva` y `paridad` entre cerebros (139, 150).
+- `drift` y `parity` entre cerebros (139, 150).
 - Otros routers que hoy no dan pantallas: Expo Router (rutas por archivo), Next.js `pages/`/`app/` como pantallas, React Navigation con `createStaticNavigation` y pantallas declaradas como objetos (149).
 - Funcionalidades en un back por capas: que `draft` agrupe controllers por la funcionalidad del front que llama a sus endpoints; que `feature` de un front liste lo que consume de otro cerebro; ficha unida entre cerebros (152).

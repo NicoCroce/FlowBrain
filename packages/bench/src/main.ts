@@ -1,86 +1,86 @@
 #!/usr/bin/env node
 /**
- * `pnpm bench`: corre el banco de verdad conocida, imprime precisión y recall por stack y tipo de relación, y falla
- * (código 1) si algún número bajó frente a `fixtures/banco/linea-base.json`.
+ * `pnpm bench`: runs the known-truth bench, prints precision and recall per stack and relation type, and fails (code 1)
+ * if any number dropped against `fixtures/bench/baseline.json`.
  *
- *   pnpm bench                 compara con la línea de base
- *   pnpm bench --actualizar    reescribe la línea de base con esta corrida (después de mejorar, o al etiquetar más)
- *   pnpm bench --detalle       lista cada falso positivo y cada faltante
- *   pnpm bench --stack express solo esos stacks (separados por coma)
- *   pnpm bench --markdown      solo las tablas, para pegar en el README
- *   pnpm bench --golden        reescribe el golden de punta a punta (`fixtures/banco/<stack>/golden-mcp.json`)
+ *   pnpm bench                 compares with the baseline
+ *   pnpm bench --update        rewrites the baseline with this run (after improving, or when labeling more)
+ *   pnpm bench --detail        lists each false positive and each miss
+ *   pnpm bench --stack express only those stacks (comma-separated)
+ *   pnpm bench --markdown      only the tables, to paste into the README
+ *   pnpm bench --golden        rewrites the end-to-end golden (`fixtures/bench/<stack>/golden-mcp.json`)
  */
-import { correrBanco, escribirGolden, escribirLineaBase, goldenDelBanco, leerLineaBase, leyendaTipos, tablaMarkdown } from "./index.js";
-import { mejoras, regresiones } from "./comparar.js";
-import { TIPOS } from "./verdad.js";
+import { runBench, writeGolden, writeBaseline, benchGolden, readBaseline, typesLegend, markdownTable } from "./index.js";
+import { improvements, regressions } from "./compare.js";
+import { TYPES } from "./truth.js";
 
 const args = process.argv.slice(2);
-const tiene = (f: string) => args.includes(f);
-const valor = (f: string) => {
+const has = (f: string) => args.includes(f);
+const value = (f: string) => {
   const i = args.indexOf(f);
   return i >= 0 ? args[i + 1] : undefined;
 };
 
-const solo = valor("--stack")?.split(",").filter(Boolean);
-if (tiene("--golden")) {
-  for (const g of await goldenDelBanco(solo ? { solo } : {})) {
-    await escribirGolden(g.dir, g.respuestas);
-    console.log(`golden: fixtures/banco/${g.stack}/golden-mcp.json (${Object.keys(g.respuestas).length} responses)`);
+const solo = value("--stack")?.split(",").filter(Boolean);
+if (has("--golden")) {
+  for (const g of await benchGolden(solo ? { only: solo } : {})) {
+    await writeGolden(g.dir, g.responses);
+    console.log(`golden: fixtures/bench/${g.stack}/golden-mcp.json (${Object.keys(g.responses).length} responses)`);
   }
   process.exit(0);
 }
-const rs = await correrBanco(solo ? { solo } : {});
+const rs = await runBench(solo ? { only: solo } : {});
 
-if (tiene("--markdown")) {
+if (has("--markdown")) {
   console.log("Without a project profile (what FlowBrain reads on its own):\n");
-  console.log(tablaMarkdown(rs, "base"));
-  const conPerfil = tablaMarkdown(rs, "perfil");
-  if (conPerfil) console.log(`\nWith the fixture's project profile:\n\n${conPerfil}`);
-  console.log(`\nPrecision / recall. Relation types:\n${leyendaTipos()}`);
+  console.log(markdownTable(rs, "base"));
+  const withProfile = markdownTable(rs, "profile");
+  if (withProfile) console.log(`\nWith the fixture's project profile:\n\n${withProfile}`);
+  console.log(`\nPrecision / recall. Relation types:\n${typesLegend()}`);
   process.exit(0);
 }
 
-console.log(tablaMarkdown(rs, "base"));
-const conPerfil = tablaMarkdown(rs, "perfil");
-if (conPerfil) console.log(`\nwith profile:\n${conPerfil}`);
+console.log(markdownTable(rs, "base"));
+const withProfile = markdownTable(rs, "profile");
+if (withProfile) console.log(`\nwith profile:\n${withProfile}`);
 
-if (tiene("--detalle")) {
+if (has("--detail")) {
   for (const r of rs) {
-    for (const t of TIPOS) {
-      const d = r.tipos[t];
-      if (!d.falsos.length && !d.faltan.length) continue;
-      console.log(`\n## ${r.stack} · ${r.modo} · ${t}`);
-      for (const x of d.falsos) console.log(`  + ${x}   (false positive)`);
-      for (const x of d.faltan) console.log(`  - ${x}   (missing)`);
+    for (const t of TYPES) {
+      const d = r.types[t];
+      if (!d.false.length && !d.missing.length) continue;
+      console.log(`\n## ${r.stack} · ${r.mode} · ${t}`);
+      for (const x of d.false) console.log(`  + ${x}   (false positive)`);
+      for (const x of d.missing) console.log(`  - ${x}   (missing)`);
     }
-    if (r.negativasAfirmadas.length) console.log(`\n## ${r.stack} · ${r.modo} · claimed relations that do not exist:\n${r.negativasAfirmadas.map((n) => `  ! ${n}`).join("\n")}`);
+    if (r.assertedNegatives.length) console.log(`\n## ${r.stack} · ${r.mode} · claimed relations that do not exist:\n${r.assertedNegatives.map((n) => `  ! ${n}`).join("\n")}`);
   }
 }
 
-if (tiene("--actualizar")) {
+if (has("--update")) {
   if (solo) {
-    console.error("\n--actualizar needs the whole bench (without --stack).");
+    console.error("\n--update needs the whole bench (without --stack).");
     process.exit(2);
   }
-  await escribirLineaBase(rs);
-  console.log("\nbaseline updated: fixtures/banco/linea-base.json");
+  await writeBaseline(rs);
+  console.log("\nbaseline updated: fixtures/bench/baseline.json");
   process.exit(0);
 }
 
-const base = await leerLineaBase();
+const base = await readBaseline();
 if (!base) {
-  console.error("\nno baseline yet: run `pnpm bench --actualizar`.");
+  console.error("\nno baseline yet: run `pnpm bench --update`.");
   process.exit(1);
 }
-const corridos = new Set(rs.map((r) => r.stack));
-const filtrada = solo ? { ...base, resultados: Object.fromEntries(Object.entries(base.resultados).filter(([k]) => corridos.has(k.slice(0, k.lastIndexOf(" · "))))) } : base;
-const malas = regresiones(filtrada, rs);
-const negativas = rs.flatMap((r) => r.negativasAfirmadas.map((n) => `${r.stack} · ${r.modo}: ${n}`));
-if (negativas.length) console.log(`\nclaimed ${negativas.length} relation(s) the bench says do not exist (counted as false positives):\n${negativas.map((n) => `  ! ${n}`).join("\n")}`);
-const mejor = mejoras(filtrada, rs);
-if (malas.length) {
-  console.error(`\nREGRESSION against the baseline:\n${malas.map((m) => `  ✗ ${m}`).join("\n")}`);
+const run = new Set(rs.map((r) => r.stack));
+const filtered = solo ? { ...base, results: Object.fromEntries(Object.entries(base.results).filter(([k]) => run.has(k.slice(0, k.lastIndexOf(" · "))))) } : base;
+const bad = regressions(filtered, rs);
+const negatives = rs.flatMap((r) => r.assertedNegatives.map((n) => `${r.stack} · ${r.mode}: ${n}`));
+if (negatives.length) console.log(`\nclaimed ${negatives.length} relation(s) the bench says do not exist (counted as false positives):\n${negatives.map((n) => `  ! ${n}`).join("\n")}`);
+const best = improvements(filtered, rs);
+if (bad.length) {
+  console.error(`\nREGRESSION against the baseline:\n${bad.map((m) => `  ✗ ${m}`).join("\n")}`);
   process.exit(1);
 }
-if (mejor.length) console.log(`\nchanged against the baseline (run \`pnpm bench --actualizar\` to keep it):\n${mejor.map((m) => `  ↑ ${m}`).join("\n")}`);
+if (best.length) console.log(`\nchanged against the baseline (run \`pnpm bench --update\` to keep it):\n${best.map((m) => `  ↑ ${m}`).join("\n")}`);
 console.log("\nno regressions.");

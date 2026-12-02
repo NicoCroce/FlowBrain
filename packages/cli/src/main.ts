@@ -1,4 +1,4 @@
-import { compileDirConVisor } from "@flowbrain/viewer";
+import { compileDirWithViewer } from "@flowbrain/viewer";
 import { realpathSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -7,68 +7,69 @@ import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import {
-  buscarNodo,
-  ARCHIVO_REGISTRO,
-  ARCHIVO_CONTROLES,
-  cobertura,
-  especificaciones,
-  fidelidad,
-  sinAsociar,
-  leerControles,
-  type InformeExtractorBreve,
-  type ListadoBreve,
-  ARCHIVO_LLAMADAS,
-  leerLlamadasDeclaradas,
-  llamadasPorResolver,
-  MAX_CEREBROS,
-  buscarRegistro,
-  CARPETA_PROYECTO,
-  cargarContexto,
-  avisosDelPerfil,
-  compararRutas,
-  leerInformesDePerfil,
-  leerRutasDelFramework,
-  resumenDelPerfil,
-  esRegistro,
-  leerRegistro,
+  findNode,
+  REGISTRY_FILE,
+  CHECKS_FILE,
+  coverage,
+  specs,
+  fidelity,
+  unassigned,
+  readChecks,
+  type BriefExtractorReport,
+  type BriefListing,
+  CALLS_FILE,
+  readDeclaredCalls,
+  unresolvedCalls,
+  MAX_BRAINS,
+  findRegistry,
+  PROJECT_FOLDER,
+  loadContext,
+  profileNotices,
+  compareRoutes,
+  readProfileReports,
+  readFrameworkRoutes,
+  profileSummary,
+  isRegistry,
+  readRegistry,
   CompileError,
-  ConsultaError,
-  contratoDe,
-  deriva,
-  funcionalidad,
-  impactoDe,
+  QueryError,
+  contractOf,
+  drift,
+  feature,
+  impactOf,
   infra,
-  riesgo,
-  quienLlama,
-  recorrido,
-  pantalla,
-  paridad,
+  risk,
+  whoCalls,
+  walk,
+  screen,
+  parity,
   formatError,
-  recorrerGrafo,
+  walkGraph,
   stringifyCanonical,
-  trazar,
-  contextoParaPrompt,
-  evaluar,
-  leerPreguntas,
+  trace,
+  contextForPrompt,
+  evaluate,
+  readQuestions,
   verifyDir,
-  type Contexto,
-  type Proyeccion,
+  samePath,
+  type Context,
+  type Projection,
 } from "@flowbrain/core";
-import { crearMulti } from "@flowbrain/mcp";
-import { anotar, BUDGET_HOOK, DESTINOS, escribirReglas, generarReglas, hookSessionEnd, hookUserPromptSubmit, nombreRepo, repoDe, type Destino } from "@flowbrain/hooks";
+import { createMulti } from "@flowbrain/mcp";
+import { annotate, BUDGET_HOOK, TARGETS, writeRules, generateRules, hookSessionEnd, hookUserPromptSubmit, repoName, repoOf, type Target } from "@flowbrain/hooks";
 import { draftDir } from "@flowbrain/indexer";
-import { aplicar, type ResultadoCerebro, ARCHIVO_VISOR, asegurarGitignore, crearRegistro, encontrarRepos, escribirVisor, listar, proponer } from "./cerebros.js";
-import { doctor, estado, listaDeCarpetas, reposIndexados, sincronizarDesdeMcp, sync, textoDeEstadoRepo, textoEstado } from "./estado.js";
-import { evidencia } from "./evidencia.js";
-import { GUIA_ANALISIS, GUIA_ESPECIFICACIONES, GUIA_ESTUDIO, GUIA_FUNCIONALIDADES, GUIA_TESTS, NOMBRE_COMANDO, NOMBRE_ESPECIFICACIONES, NOMBRE_ESTUDIO, NOMBRE_FUNCIONALIDADES, NOMBRE_TESTS } from "./guia.js";
-import { crearReporte, duracion, type Reporte } from "./progreso.js";
-import { refrescarMcp } from "./agentes.js";
-import { comandoBrain, comillas, init, instalarComando, instalarHooksClaudeCode, VERSION } from "./init.js";
-import { promover } from "./promover.js";
-import { idioma as idiomaDelMenu, L, resolverIdioma } from "./idioma.js";
-import { aprobarExtractores, ENV_SIN_SANDBOX, escribirIndex, haySandboxEnEsteSistema, indexar, listarExtractores, validarPerfilTexto } from "@flowbrain/parsers";
+import { apply, type BrainResult, VIEWER_FILE, ensureGitignore, createRegistry, findRepos, writeViewer, list, propose } from "./brains.js";
+import { doctor, brainState, folderList, indexedRepos, syncFromMcp, sync, repoStateText, stateText, indexOutdated } from "./state.js";
+import { evidence } from "./evidence.js";
+import { ANALYSIS_GUIDE, SPECS_GUIDE, STUDY_GUIDE, FEATURES_GUIDE, TESTS_GUIDE, COMMAND_NAME, SPECS_NAME, STUDY_NAME, FEATURES_NAME, TESTS_NAME } from "./guide.js";
+import { createReport, duration, type Report } from "./progress.js";
+import { refreshMcp } from "./agents.js";
+import { brainCommand, quotes, init, installCommand, installHooksClaudeCode, mcpCommand, VERSION } from "./init.js";
+import { promote } from "./promote.js";
+import { locale as menuLocale, L, resolveLocale } from "./locale.js";
+import { approveExtractors, ENV_NO_SANDBOX, writeIndex, hasSandboxOnThisSystem, index, listExtractors, validateProfileText } from "@flowbrain/parsers";
 
-const AYUDA_EN = `flowbrain <command> [options]
+const HELP_EN = `flowbrain <command> [options]
 
 Knowledge graph of the system for coding agents. Start with "flowbrain install" from the project folder.
 
@@ -97,6 +98,7 @@ Commands:
   brains propose <folder...>              explores folders and writes a draft flowbrain.yaml with open questions
   brains apply [name]                     creates and indexes the brains in the registry (or just one);
                [--approve-extractors]     --approve-extractors approves the new or changed extractors and runs them
+               [--if-outdated]            --if-outdated reindexes only if this version changed the index format
   extractors [approve [path...]]          the project's extractors and whether this machine approved their content;
              [--without-sandbox]          approve saves their hash (all, or the given ones) so they run when indexing.
                                           A new or changed one never runs until approved, and never from serve --sync.
@@ -183,7 +185,7 @@ Common options:
                         by the menu, or lang: es in flowbrain.yaml also work
 `;
 
-const AYUDA_ES = `flowbrain <comando> [opciones]
+const HELP_ES = `flowbrain <comando> [opciones]
 
 Grafo de conocimiento del sistema para agentes de código. Empezá con "flowbrain install" parado en el proyecto.
 
@@ -212,6 +214,7 @@ Comandos:
   brains propose <carpeta...>             explora carpetas y escribe un borrador de flowbrain.yaml con preguntas abiertas
   brains apply [nombre]                   crea e indexa los cerebros del registro (o uno solo);
                [--approve-extractors]     --approve-extractors aprueba los extractores nuevos o cambiados y los corre
+               [--if-outdated]            --if-outdated reindexa solo si esta versión cambió el formato del índice
   extractors [approve [ruta...]]          los extractores del proyecto y si esta máquina aprobó su contenido; approve
              [--without-sandbox]          guarda su hash (todos, o los indicados) para que corran al indexar. Uno nuevo
                                           o cambiado nunca corre hasta aprobarlo, y nunca desde serve --sync. Fuera de
@@ -298,89 +301,93 @@ Opciones comunes:
                         guarda el menú, o lang: es en flowbrain.yaml
 `;
 
-const ayuda = () => L(AYUDA_EN, AYUDA_ES);
+const help = () => L(HELP_EN, HELP_ES);
 
-type Salida = { codigo: number; stdout: string; stderr: string };
+type Output = { code: number; stdout: string; stderr: string };
 
-/** Junta los avisos de secretos tapados al escribir el visor: van a stderr, una línea cada uno y sin el valor. */
-function avisosDeTapado() {
+/** Gathers the notices about secrets masked when writing the viewer: they go to stderr, one line each and without the value. */
+function maskedNotices() {
   const xs: string[] = [];
-  // `rs`: los cerebros aplicados, con lo que se tapó al escribir su índice.
-  const stderr = (rs: ResultadoCerebro[] = []) => [...rs.flatMap((r) => r.avisosSecretos ?? []), ...xs].map((a) => `${L("warning", "aviso")}: ${a}\n`).join("");
-  return { alTapar: (a: string) => void xs.push(a), stderr };
+  // `rs`: the applied brains, with what was masked when writing their index.
+  const stderr = (rs: BrainResult[] = []) => [...rs.flatMap((r) => r.secretsNotices ?? []), ...xs].map((a) => `${L("warning", "aviso")}: ${a}\n`).join("");
+  return { onMask: (a: string) => void xs.push(a), stderr };
 }
 
-const lista = (v: string | undefined) => (v === undefined ? undefined : v.split(",").map((s) => s.trim()).filter(Boolean));
-const entero = (v: string | undefined, nombre: string) => {
+const csvList = (v: string | undefined) => (v === undefined ? undefined : v.split(",").map((s) => s.trim()).filter(Boolean));
+const whole = (v: string | undefined, name: string) => {
   if (v === undefined) return undefined;
   const n = Number(v);
-  if (!Number.isInteger(n)) throw new ConsultaError("parametro_invalido", L(`${nombre} must be an integer`, `${nombre} debe ser entero`));
+  if (!Number.isInteger(n)) throw new QueryError("invalid_parameter", L(`${name} must be an integer`, `${name} debe ser entero`));
   return n;
 };
 
-/** La línea que informa los hooks de Claude Code. */
-const lineaHooks = (cambio: boolean, settings: string) =>
+/** The line that reports the Claude Code hooks. */
+const lineHooks = (change: boolean, settings: string) =>
   L(
-    `Claude Code hooks ${cambio ? "registered" : "were already registered"} in ${settings} (UserPromptSubmit and SessionEnd).`,
-    `Hooks de Claude Code ${cambio ? "registrados" : "ya estaban registrados"} en ${settings} (UserPromptSubmit y SessionEnd).`,
+    `Claude Code hooks ${change ? "registered" : "were already registered"} in ${settings} (UserPromptSubmit and SessionEnd).`,
+    `Hooks de Claude Code ${change ? "registrados" : "ya estaban registrados"} en ${settings} (UserPromptSubmit y SessionEnd).`,
   );
 
-/** Ejecuta la CLI sin efectos sobre el proceso: devuelve código y salidas. Testeable. */
-/** Los comandos de Claude Code que instala `prepararMaquina` (y quita `flowbrain uninstall`), en `commands/`. */
-const COMANDOS_CLAUDE_CODE = [NOMBRE_COMANDO, NOMBRE_FUNCIONALIDADES, NOMBRE_ESTUDIO, NOMBRE_ESPECIFICACIONES, NOMBRE_TESTS];
+/** Runs the CLI without side effects on the process: returns the exit code and outputs. Testable. */
+/** The Claude Code commands that `prepareMachine` installs (and `flowbrain uninstall` removes), in `commands/`. */
+const COMMANDS_CLAUDE_CODE = [COMMAND_NAME, FEATURES_NAME, STUDY_NAME, SPECS_NAME, TESTS_NAME];
 
 /**
- * Deja lista la máquina: el comando `flowbrain` en el PATH, los hooks y los comandos de Claude Code. Con `sinHooks`
- * (`--no-hooks`) no toca nada de `~/.claude`: ni hooks ni comandos.
+ * Gets the machine ready: the `flowbrain` command on the PATH, the hooks and the Claude Code commands. With `withoutHooks`
+ * (`--no-hooks`) it touches nothing of `~/.claude`: neither hooks nor commands.
  */
-async function prepararMaquina(env: NodeJS.ProcessEnv, cwd: string, settingsOpt?: string, binOpt?: string, sinHooks = false): Promise<string[]> {
-  const cmd = comandoBrain(env);
+async function prepareMachine(env: NodeJS.ProcessEnv, cwd: string, settingsOpt?: string, binOpt?: string, withoutHooks = false): Promise<string[]> {
+  const cmd = brainCommand(env);
   const settings = settingsOpt !== undefined ? resolve(cwd, settingsOpt) : join(homedir(), ".claude/settings.json");
-  const bin = VERSION === "dev" || binOpt !== undefined ? await instalarComando(env, binOpt !== undefined ? resolve(cwd, binOpt) : undefined) : null;
-  const lineaBin = bin
+  const bin = VERSION === "dev" || binOpt !== undefined ? await installCommand(env, binOpt !== undefined ? resolve(cwd, binOpt) : undefined) : null;
+  const addPath = (dir: string) =>
+    process.platform === "win32"
+      ? L(`add ${dir} to your PATH (Settings > System > About > Advanced system settings > Environment Variables)`, `agregá ${dir} a tu PATH (Configuración > Sistema > Acerca de > Configuración avanzada del sistema > Variables de entorno)`)
+      : L(`add export PATH="${dir}:$PATH" to your ~/.zshrc or ~/.bashrc`, `agregá export PATH="${dir}:$PATH" a tu ~/.zshrc o ~/.bashrc`);
+  const lineBin = bin
     ? [
         L(
-          `flowbrain command at ${bin.archivo}${bin.enPath ? "" : ` (that folder is not in your PATH: add export PATH="${dirname(bin.archivo)}:$PATH" to your ~/.zshrc)`}.`,
-          `Comando flowbrain en ${bin.archivo}${bin.enPath ? "" : ` (esa carpeta no está en tu PATH: agregá export PATH="${dirname(bin.archivo)}:$PATH" a tu ~/.zshrc)`}.`,
+          `flowbrain command at ${bin.file}${bin.inPath ? "" : ` (that folder is not in your PATH: ${addPath(dirname(bin.file))})`}.`,
+          `Comando flowbrain en ${bin.file}${bin.inPath ? "" : ` (esa carpeta no está en tu PATH: ${addPath(dirname(bin.file))})`}.`,
         ),
       ]
     : [];
-  if (sinHooks) return [...lineaBin, L(`--no-hooks: ${dirname(settings)} was not touched (no hooks, no Claude Code commands).`, `--no-hooks: no se tocó ${dirname(settings)} (ni hooks ni comandos de Claude Code).`)];
-  const cambio = await instalarHooksClaudeCode(settings, `${cmd} hook claude-code`);
-  // Los comandos de Claude Code (las guías para el modelo) van junto a los settings.
-  const comandos = join(dirname(settings), "commands");
-  await mkdir(comandos, { recursive: true });
-  const comandoCC = join(comandos, `${NOMBRE_COMANDO}.md`);
-  const comandoFeat = join(comandos, `${NOMBRE_FUNCIONALIDADES}.md`);
-  const comandoEstudio = join(comandos, `${NOMBRE_ESTUDIO}.md`);
-  await writeFile(comandoCC, GUIA_ANALISIS, "utf8");
-  await writeFile(comandoFeat, GUIA_FUNCIONALIDADES, "utf8");
-  const comandoSpecs = join(comandos, `${NOMBRE_ESPECIFICACIONES}.md`);
-  await writeFile(comandoEstudio, GUIA_ESTUDIO, "utf8");
-  await writeFile(comandoSpecs, GUIA_ESPECIFICACIONES, "utf8");
-  const comandoTests = join(comandos, `${NOMBRE_TESTS}.md`);
-  await writeFile(comandoTests, GUIA_TESTS, "utf8");
+  if (withoutHooks) return [...lineBin, L(`--no-hooks: ${dirname(settings)} was not touched (no hooks, no Claude Code commands).`, `--no-hooks: no se tocó ${dirname(settings)} (ni hooks ni comandos de Claude Code).`)];
+  const change = await installHooksClaudeCode(settings, `${cmd} hook claude-code`);
+  // The Claude Code commands (the guides for the model) go next to the settings.
+  const commands = join(dirname(settings), "commands");
+  await mkdir(commands, { recursive: true });
+  const commandCC = join(commands, `${COMMAND_NAME}.md`);
+  const featCommand = join(commands, `${FEATURES_NAME}.md`);
+  const studyCommand = join(commands, `${STUDY_NAME}.md`);
+  await writeFile(commandCC, ANALYSIS_GUIDE, "utf8");
+  await writeFile(featCommand, FEATURES_GUIDE, "utf8");
+  const commandSpecs = join(commands, `${SPECS_NAME}.md`);
+  await writeFile(studyCommand, STUDY_GUIDE, "utf8");
+  await writeFile(commandSpecs, SPECS_GUIDE, "utf8");
+  const commandTests = join(commands, `${TESTS_NAME}.md`);
+  await writeFile(commandTests, TESTS_GUIDE, "utf8");
   return [
-    ...lineaBin,
-    lineaHooks(cambio, settings),
-    L(`/${NOMBRE_COMANDO} command for Claude Code at ${comandoCC}: indexes the project and analyzes the real communication between services.`, `Comando /${NOMBRE_COMANDO} para Claude Code en ${comandoCC}: indexa el proyecto y analiza la comunicación real entre servicios.`),
-    L(`/${NOMBRE_FUNCIONALIDADES} command at ${comandoFeat}: deduces and completes the product features of each brain.`, `Comando /${NOMBRE_FUNCIONALIDADES} en ${comandoFeat}: deduce y completa las funcionalidades de producto de cada cerebro.`),
-    L(`/${NOMBRE_ESTUDIO} command at ${comandoEstudio}: studies how each repo is built and writes the extractors that complete the index.`, `Comando /${NOMBRE_ESTUDIO} en ${comandoEstudio}: estudia cómo está hecho cada repo y escribe los extractores que completan el índice.`),
-    L(`/${NOMBRE_ESPECIFICACIONES} command at ${comandoSpecs}: deduces the business and product specifications of each feature.`, `Comando /${NOMBRE_ESPECIFICACIONES} en ${comandoSpecs}: deduce las especificaciones de negocio y de producto de cada funcionalidad.`),
-    L(`/${NOMBRE_TESTS} command at ${comandoTests}: writes the missing tests for the specifications and records them in each rule.`, `Comando /${NOMBRE_TESTS} en ${comandoTests}: escribe los tests que faltan para las especificaciones y los anota en cada regla.`),
+    ...lineBin,
+    lineHooks(change, settings),
+    L(`/${COMMAND_NAME} command for Claude Code at ${commandCC}: indexes the project and analyzes the real communication between services.`, `Comando /${COMMAND_NAME} para Claude Code en ${commandCC}: indexa el proyecto y analiza la comunicación real entre servicios.`),
+    L(`/${FEATURES_NAME} command at ${featCommand}: deduces and completes the product features of each brain.`, `Comando /${FEATURES_NAME} en ${featCommand}: deduce y completa las funcionalidades de producto de cada cerebro.`),
+    L(`/${STUDY_NAME} command at ${studyCommand}: studies how each repo is built and writes the extractors that complete the index.`, `Comando /${STUDY_NAME} en ${studyCommand}: estudia cómo está hecho cada repo y escribe los extractores que completan el índice.`),
+    L(`/${SPECS_NAME} command at ${commandSpecs}: deduces the business and product specifications of each feature.`, `Comando /${SPECS_NAME} en ${commandSpecs}: deduce las especificaciones de negocio y de producto de cada funcionalidad.`),
+    L(`/${TESTS_NAME} command at ${commandTests}: writes the missing tests for the specifications and records them in each rule.`, `Comando /${TESTS_NAME} en ${commandTests}: escribe los tests que faltan para las especificaciones y los anota en cada regla.`),
   ];
 }
 
-export async function ejecutar(
+export async function execute(
   argv: string[],
   env: NodeJS.ProcessEnv = process.env,
   cwd = process.cwd(),
   stdin: () => Promise<string> = async () => "",
-  /** Para preguntarle al usuario en una terminal; sin esto, los comandos usan sus valores por defecto. */
-  preguntar?: (pregunta: string) => Promise<string>,
-  /** Dónde mostrar el progreso de un reindexado (`brains apply`, `install`, `sync`); sin esto, no se muestra. */
-  reporte?: Reporte,
-): Promise<Salida> {
+  /** To ask the user in a terminal; without this, the commands use their default values. */
+  ask?: (question: string) => Promise<string>,
+  /** Where to show the progress of a reindex (`brains apply`, `install`, `sync`); without this, it is not shown. */
+  report?: Report,
+): Promise<Output> {
   let parsed;
   try {
     parsed = parseArgs({
@@ -423,6 +430,7 @@ export async function ejecutar(
         write: { type: "boolean" },
         guide: { type: "boolean" },
         "guide-tests": { type: "boolean" },
+        "if-outdated": { type: "boolean" },
         force: { type: "boolean" },
         "approve-extractors": { type: "boolean" },
         "without-sandbox": { type: "boolean" },
@@ -443,704 +451,711 @@ export async function ejecutar(
       },
     });
   } catch (e) {
-    await resolverIdioma({ env, cwd });
-    return { codigo: 2, stdout: "", stderr: `${(e as Error).message}\n\n${ayuda()}` };
+    await resolveLocale({ env, cwd });
+    return { code: 2, stdout: "", stderr: `${(e as Error).message}\n\n${help()}` };
   }
   const { values: o, positionals } = parsed;
-  await resolverIdioma({ ...opt("flag", o.lang), env, cwd });
-  const [comando, arg] = positionals;
-  if (o.version) return { codigo: 0, stdout: `${VERSION}\n`, stderr: "" };
-  if (comando === "help") return { codigo: 0, stdout: ayuda(), stderr: "" };
-  if (comando === "menu") return { codigo: 2, stdout: "", stderr: L("the menu needs an interactive terminal; without one, use the commands (flowbrain help)\n", "el menú necesita una terminal interactiva; sin ella, usá los comandos (flowbrain help)\n") };
-  if (o.help || !comando) return { codigo: comando || o.help ? 0 : 2, stdout: ayuda(), stderr: "" };
-  // Sin --root ni $FLOWBRAIN_ROOT: el `.flowbrain` del proyecto donde se está parado (en esta carpeta o por encima).
-  const explicita = o.root ?? env.FLOWBRAIN_ROOT;
-  let raiz = resolve(cwd, explicita ?? (await buscarRegistro(cwd)) ?? ".");
-  // Con progreso, cada cerebro dice lo que tardó; sin él (tests, otros programas) la salida no cambia entre corridas.
-  const resumenCerebro = (r: ResultadoCerebro) => [
+  await resolveLocale({ ...opt("flag", o.lang), env, cwd });
+  const [command, arg] = positionals;
+  if (o.version) return { code: 0, stdout: `${VERSION}\n`, stderr: "" };
+  if (command === "help") return { code: 0, stdout: help(), stderr: "" };
+  if (command === "menu") return { code: 2, stdout: "", stderr: L("the menu needs an interactive terminal; without one, use the commands (flowbrain help)\n", "el menú necesita una terminal interactiva; sin ella, usá los comandos (flowbrain help)\n") };
+  if (o.help || !command) return { code: command || o.help ? 0 : 2, stdout: help(), stderr: "" };
+  // Without --root or $FLOWBRAIN_ROOT: the `.flowbrain` of the project you are standing in (in this folder or above it).
+  const explicit = o.root ?? env.FLOWBRAIN_ROOT;
+  let root = resolve(cwd, explicit ?? (await findRegistry(cwd)) ?? ".");
+  // With progress, each brain says how long it took; without it (tests, other programs) the output does not change between runs.
+  const brainSummary = (r: BrainResult) => [
     L(
-      `${r.nombre}${r.curado ? "" : " (not curated)"}: ${r.nodos} nodes, ${r.relaciones} relations; ${r.promovidas} pages created, ${r.borradores} drafts to review${reporte ? ` (${duracion(r.ms)})` : ""}`,
-      `${r.nombre}${r.curado ? "" : " (sin curar)"}: ${r.nodos} nodos, ${r.relaciones} relaciones; ${r.promovidas} páginas creadas, ${r.borradores} borradores para revisar${reporte ? ` (${duracion(r.ms)})` : ""}`,
+      `${r.name}${r.curated ? "" : " (not curated)"}: ${r.nodes} nodes, ${r.relations} relations; ${r.promoted} pages created, ${r.drafts} drafts to review${report ? ` (${duration(r.ms)})` : ""}`,
+      `${r.name}${r.curated ? "" : " (sin curar)"}: ${r.nodes} nodos, ${r.relations} relaciones; ${r.promoted} páginas creadas, ${r.drafts} borradores para revisar${report ? ` (${duration(r.ms)})` : ""}`,
     ),
-    ...r.repos.map((x) => `  ${x.repo ?? L("(not indexed)", "(sin indexar)")} ← ${x.ruta}${x.error ? `: ${x.error}` : ""}`),
-    ...r.errores.slice(0, 10).map((e) => L(`  did not compile and stayed as a draft: ${e}`, `  no compiló y quedó como borrador: ${e}`)),
-    ...(r.errores.length > 10 ? [L(`  … and ${r.errores.length - 10} more`, `  … y ${r.errores.length - 10} más`)] : []),
-    ...[...new Set(r.avisosExtractores ?? [])].map((a) => `  ${L("warning", "aviso")}: ${a}`),
+    ...r.repos.map((x) => `  ${x.repo ?? L("(not indexed)", "(sin indexar)")} ← ${x.path}${x.error ? `: ${x.error}` : ""}`),
+    ...r.errors.slice(0, 10).map((e) => L(`  did not compile and stayed as a draft: ${e}`, `  no compiló y quedó como borrador: ${e}`)),
+    ...(r.errors.length > 10 ? [L(`  … and ${r.errors.length - 10} more`, `  … y ${r.errors.length - 10} más`)] : []),
+    ...[...new Set(r.extractorsNotices ?? [])].map((a) => `  ${L("warning", "aviso")}: ${a}`),
   ];
-  // Extractores del proyecto: con --approve-extractors, quien indexa a mano aprueba los nuevos o cambiados (los acaba
-  // de escribir o revisar). Sin la opción, uno sin aprobar no corre y queda avisado.
-  const opcionesExtractores = o["approve-extractors"] === true ? { aprobar: true } : undefined;
-  // En una terminal, el resumen de cada cerebro aparece apenas termina; si no, va todo junto por stdout al final.
-  const enVivo = reporte?.resumenEnVivo === true;
-  const aplicarConProgreso = (registro: Awaited<ReturnType<typeof leerRegistro>>, solo?: string) =>
-    aplicar(registro, solo, { ...(reporte ? { progreso: reporte.progreso, ...(enVivo ? { alTerminar: (r: ResultadoCerebro) => reporte.linea(resumenCerebro(r).join("\n")) } : {}) } : {}), ...(opcionesExtractores ? { extractores: opcionesExtractores } : {}) });
-  /** Tiempo total y los repos que fallaron (los demás siguieron). Solo con progreso. */
-  const lineaTotal = (inicio: number, fallidos: string[]) =>
-    reporte
+  // Project extractors: with --approve-extractors, whoever indexes by hand approves the new or changed ones (they just
+  // wrote or reviewed them). Without the option, an unapproved one does not run and a notice is left.
+  const extractorsOptions = o["approve-extractors"] === true ? { approve: true } : undefined;
+  // In a terminal, each brain's summary appears as soon as it finishes; otherwise everything goes together on stdout at the end.
+  const inLive = report?.liveSummary === true;
+  const applyWithProgress = (registry: Awaited<ReturnType<typeof readRegistry>>, only?: string) =>
+    apply(registry, only, { ...(report ? { progress: report.progress, ...(inLive ? { onFinish: (r: BrainResult) => report.line(brainSummary(r).join("\n")) } : {}) } : {}), ...(extractorsOptions ? { extractors: extractorsOptions } : {}) });
+  /** Total time and the repos that failed (the others went on). Only with progress. */
+  const lineTotal = (start: number, failed: string[]) =>
+    report
       ? [
-          L(`Done in ${duracion(Date.now() - inicio)}.`, `Listo en ${duracion(Date.now() - inicio)}.`) +
-            (fallidos.length ? L(` ${fallidos.length} repo(s) failed and the rest went on: ${fallidos.join(", ")} (details above).`, ` Fallaron ${fallidos.length} repo(s) y los demás siguieron: ${fallidos.join(", ")} (detalle arriba).`) : ""),
+          L(`Done in ${duration(Date.now() - start)}.`, `Listo en ${duration(Date.now() - start)}.`) +
+            (failed.length ? L(` ${failed.length} repo(s) failed and the rest went on: ${failed.join(", ")} (details above).`, ` Fallaron ${failed.length} repo(s) y los demás siguieron: ${failed.join(", ")} (detalle arriba).`) : ""),
         ]
       : [];
-  const fallidosDe = (rs: ResultadoCerebro[]) => rs.flatMap((r) => r.repos.filter((x) => x.error).map((x) => `${r.nombre}/${x.repo ?? basename(x.ruta)}`));
-  const resumenAplicar = (rs: ResultadoCerebro[], visor: string | null, inicio?: number) => [
-    ...(enVivo ? [] : rs.flatMap(resumenCerebro)),
-    ...(visor ? [L(`viewer for all brains: ${visor}`, `visor de todos los cerebros: ${visor}`)] : []),
-    ...(inicio !== undefined ? lineaTotal(inicio, fallidosDe(rs)) : []),
+  const failedOf = (rs: BrainResult[]) => rs.flatMap((r) => r.repos.filter((x) => x.error).map((x) => `${r.name}/${x.repo ?? basename(x.path)}`));
+  const applySummary = (rs: BrainResult[], viewer: string | null, start?: number) => [
+    ...(inLive ? [] : rs.flatMap(brainSummary)),
+    ...(viewer ? [L(`viewer for all brains: ${viewer}`, `visor de todos los cerebros: ${viewer}`)] : []),
+    ...(start !== undefined ? lineTotal(start, failedOf(rs)) : []),
   ];
-  const fallo = (rs: Awaited<ReturnType<typeof aplicar>>) => rs.some((r) => r.repos.some((x) => x.error) || r.nodos === 0);
+  const failure = (rs: Awaited<ReturnType<typeof apply>>) => rs.some((r) => r.repos.some((x) => x.error) || r.nodes === 0);
 
   try {
-    if (comando === "init") {
+    if (command === "init") {
       const r = await init(resolve(cwd, arg ?? "."), { claudeCode: o["claude-code"] === true, ...(o.settings !== undefined ? { settings: resolve(cwd, o.settings) } : {}), env });
-      const lineas = [
-        L(`brain ready at ${r.raiz}`, `brain listo en ${r.raiz}`),
-        ...r.creados.map((c) => `  ${c}`),
+      const lines = [
+        L(`brain ready at ${r.root}`, `brain listo en ${r.root}`),
+        ...r.created.map((c) => `  ${c}`),
         "",
         L("MCP server (one line, only once):", "Servidor MCP (una línea, una sola vez):"),
         `  ${r.mcp}`,
         "",
         r.hooks
-          ? lineaHooks(r.hooks.cambio, r.hooks.settings)
+          ? lineHooks(r.hooks.change, r.hooks.settings)
           : L("Claude Code hooks: run it again with --claude-code to register them in ~/.claude/settings.json.", "Hooks de Claude Code: repetí con --claude-code para registrarlos en ~/.claude/settings.json."),
         "",
-        L(`Next: ${r.comando} draft /path/to/a/repo --root ${r.raiz}`, `Siguiente: ${r.comando} draft /ruta/a/un/repo --root ${r.raiz}`),
+        L(`Next: ${r.command} draft /path/to/a/repo --root ${r.root}`, `Siguiente: ${r.command} draft /ruta/a/un/repo --root ${r.root}`),
       ];
-      return { codigo: 0, stdout: lineas.join("\n") + "\n", stderr: "" };
+      return { code: 0, stdout: lines.join("\n") + "\n", stderr: "" };
     }
 
-    if (comando === "setup") {
-      // Solo la máquina: el comando en el PATH, los hooks y los comandos de Claude Code. No toca ningún proyecto.
-      // Con --mcp (lo usa «Actualizar FlowBrain»), además vuelve a registrar el servidor MCP con este comando.
-      const lineas = await prepararMaquina(env, cwd, o.settings, o.bin, o["no-hooks"] === true);
-      if (o.mcp) lineas.push(...(await refrescarMcp(comandoBrain(env))));
-      return { codigo: 0, stdout: lineas.join("\n") + "\n", stderr: "" };
+    if (command === "setup") {
+      // Only the machine: the command on the PATH, the hooks and the Claude Code commands. It touches no project.
+      // With --mcp (used by "Update FlowBrain"), it also registers the MCP server again with this command.
+      const lines = await prepareMachine(env, cwd, o.settings, o.bin, o["no-hooks"] === true);
+      if (o.mcp) lines.push(...(await refreshMcp(brainCommand(env))));
+      return { code: 0, stdout: lines.join("\n") + "\n", stderr: "" };
     }
 
-    if (comando === "uninstall") {
-      // Lo contrario de setup/install en la máquina: quita los hooks de FlowBrain (deja los ajenos) y los comandos de
-      // Claude Code que instaló. El servidor MCP lo registra Claude Code: se imprime la línea para quitarlo.
+    if (command === "uninstall") {
+      // The opposite of setup/install on the machine: removes FlowBrain's hooks (leaves others') and the Claude Code commands
+      // it installed. The MCP server is registered by Claude Code: the line to remove it is printed.
       const settings = o.settings !== undefined ? resolve(cwd, o.settings) : join(homedir(), ".claude/settings.json");
-      const quitados = await instalarHooksClaudeCode(settings, null);
-      const comandos = join(dirname(settings), "commands");
-      const borrados: string[] = [];
-      for (const n of COMANDOS_CLAUDE_CODE) {
-        const f = join(comandos, `${n}.md`);
-        if (await rm(f).then(() => true, () => false)) borrados.push(f);
+      const removed = await installHooksClaudeCode(settings, null);
+      const commands = join(dirname(settings), "commands");
+      const deleted: string[] = [];
+      for (const n of COMMANDS_CLAUDE_CODE) {
+        const f = join(commands, `${n}.md`);
+        if (await rm(f).then(() => true, () => false)) deleted.push(f);
       }
-      const lineas = [
-        quitados
+      const lines = [
+        removed
           ? L(`FlowBrain hooks removed from ${settings} (the others stay; the previous file is backed up next to it).`, `Hooks de FlowBrain quitados de ${settings} (los demás quedan; el archivo anterior quedó respaldado al lado).`)
           : L(`There were no FlowBrain hooks in ${settings}.`, `No había hooks de FlowBrain en ${settings}.`),
-        borrados.length
-          ? L(`Claude Code commands removed: ${borrados.join(", ")}`, `Comandos de Claude Code borrados: ${borrados.join(", ")}`)
-          : L(`There were no FlowBrain commands in ${comandos}.`, `No había comandos de FlowBrain en ${comandos}.`),
+        deleted.length
+          ? L(`Claude Code commands removed: ${deleted.join(", ")}`, `Comandos de Claude Code borrados: ${deleted.join(", ")}`)
+          : L(`There were no FlowBrain commands in ${commands}.`, `No había comandos de FlowBrain en ${commands}.`),
         "",
         L("To remove the MCP server, run:", "Para quitar el servidor MCP, corré:"),
         "  claude mcp remove --scope user flowbrain",
         L("The projects' .flowbrain/ folders are left as they are.", "Las carpetas .flowbrain/ de los proyectos quedan como están."),
       ];
-      return { codigo: 0, stdout: lineas.join("\n") + "\n", stderr: "" };
+      return { code: 0, stdout: lines.join("\n") + "\n", stderr: "" };
     }
 
-    if (comando === "install") {
-      // Un solo comando, parado en el proyecto. Deja lista la máquina (comando en el PATH y hooks de Claude Code, sin
-      // atarlos a una carpeta) y arma `.flowbrain/` en el proyecto: pregunta dónde están los repos y cómo dividirlos.
-      const proyecto = resolve(cwd, arg ?? ".");
-      const cmd = comandoBrain(env);
-      const lineas = [...(await prepararMaquina(env, cwd, o.settings, o.bin, o["no-hooks"] === true)), ""];
-      const reg = join(proyecto, CARPETA_PROYECTO);
+    if (command === "install") {
+      // A single command, standing in the project. It gets the machine ready (command on the PATH and Claude Code hooks, without
+      // tying them to a folder) and builds `.flowbrain/` in the project: it asks where the repos are and how to split them.
+      const project = resolve(cwd, arg ?? ".");
+      const cmd = brainCommand(env);
+      const lines = [...(await prepareMachine(env, cwd, o.settings, o.bin, o["no-hooks"] === true)), ""];
+      const reg = join(project, PROJECT_FOLDER);
       await mkdir(reg, { recursive: true });
-      if (!(await esRegistro(reg))) {
-        const resp = o.repos ?? (preguntar ? (await preguntar(L(`Which folder are the repositories in? (Enter: ${proyecto}) `, `¿En qué carpeta están los repositorios? (Enter: ${proyecto}) `))).trim() : "");
-        const carpeta = resolve(proyecto, resp || ".");
-        if (!(await stat(carpeta).then((x) => x.isDirectory(), () => false))) throw new ConsultaError("parametro_invalido", L(`folder does not exist: ${carpeta}`, `no existe la carpeta: ${carpeta}`));
-        // Una carpeta con código pero sin repos adentro: ella misma es el repo.
-        const encontrados = await encontrarRepos(carpeta);
-        const rutas = encontrados.length ? encontrados : [carpeta];
-        let dividir = false;
-        if (rutas.length > 1) {
-          if (rutas.length > MAX_CEREBROS) lineas.push(L(`There are ${rutas.length} repos and the maximum is ${MAX_CEREBROS} brains: they all go in one; group them in ${join(reg, ARCHIVO_REGISTRO)}.`, `Hay ${rutas.length} repos y el máximo es ${MAX_CEREBROS} cerebros: quedan todos en uno; agrupalos en ${join(reg, ARCHIVO_REGISTRO)}.`));
-          else if (o.split || o.single) dividir = o.split === true;
-          else if (preguntar) {
-            const r = (await preguntar(L(`Found ${rutas.length}: ${rutas.map((x) => basename(x)).join(", ")}.\nOne brain for each (1) or all in the same brain (2)? (Enter: 1) `, `Encontré ${rutas.length}: ${rutas.map((x) => basename(x)).join(", ")}.\n¿Un cerebro por cada uno (1) o todos en un mismo cerebro (2)? (Enter: 1) `))).trim();
-            dividir = r !== "2";
-          } else dividir = true;
+      if (!(await isRegistry(reg))) {
+        const resp = o.repos ?? (ask ? (await ask(L(`Which folder are the repositories in? (Enter: ${project}) `, `¿En qué carpeta están los repositorios? (Enter: ${project}) `))).trim() : "");
+        const folder = resolve(project, resp || ".");
+        if (!(await stat(folder).then((x) => x.isDirectory(), () => false))) throw new QueryError("invalid_parameter", L(`folder does not exist: ${folder}`, `no existe la carpeta: ${folder}`));
+        // A folder with code but no repos inside: it is the repo itself.
+        const found = await findRepos(folder);
+        const paths = found.length ? found : [folder];
+        let split = false;
+        if (paths.length > 1) {
+          if (paths.length > MAX_BRAINS) lines.push(L(`There are ${paths.length} repos and the maximum is ${MAX_BRAINS} brains: they all go in one; group them in ${join(reg, REGISTRY_FILE)}.`, `Hay ${paths.length} repos y el máximo es ${MAX_BRAINS} cerebros: quedan todos en uno; agrupalos en ${join(reg, REGISTRY_FILE)}.`));
+          else if (o.split || o.single) split = o.split === true;
+          else if (ask) {
+            const r = (await ask(L(`Found ${paths.length}: ${paths.map((x) => basename(x)).join(", ")}.\nOne brain for each (1) or all in the same brain (2)? (Enter: 1) `, `Encontré ${paths.length}: ${paths.map((x) => basename(x)).join(", ")}.\n¿Un cerebro por cada uno (1) o todos en un mismo cerebro (2)? (Enter: 1) `))).trim();
+            split = r !== "2";
+          } else split = true;
         }
-        const c = await crearRegistro(reg, proyecto, rutas, dividir);
-        lineas.push(
+        const c = await createRegistry(reg, project, paths, split);
+        lines.push(
           L(
-            `registry created at ${c.archivo}: ${c.repos.length} ${c.repos.length === 1 ? "repo" : "repos"} in ${c.cerebros.length === 1 ? "one brain" : `${c.cerebros.length} brains`}`,
-            `registro creado en ${c.archivo}: ${c.repos.length} ${c.repos.length === 1 ? "repo" : "repos"} en ${c.cerebros.length === 1 ? "un cerebro" : `${c.cerebros.length} cerebros`}`,
+            `registry created at ${c.file}: ${c.repos.length} ${c.repos.length === 1 ? "repo" : "repos"} in ${c.brains.length === 1 ? "one brain" : `${c.brains.length} brains`}`,
+            `registro creado en ${c.file}: ${c.repos.length} ${c.repos.length === 1 ? "repo" : "repos"} en ${c.brains.length === 1 ? "un cerebro" : `${c.brains.length} cerebros`}`,
           ),
-          ...c.repos.map((x) => `  ${x.nombre}: ${[...x.pila, ...x.lenguajes].join(", ") || L("no recognized code", "sin código reconocido")}; ${L(`${x.endpoints} endpoints, ${x.pantallas} screens, ${x.tablas} tables`, `${x.endpoints} endpoints, ${x.pantallas} pantallas, ${x.tablas} tablas`)}`),
+          ...c.repos.map((x) => `  ${x.name}: ${[...x.stack, ...x.languages].join(", ") || L("no recognized code", "sin código reconocido")}; ${L(`${x.endpoints} endpoints, ${x.screens} screens, ${x.tables} tables`, `${x.endpoints} endpoints, ${x.screens} pantallas, ${x.tables} tablas`)}`),
         );
-        await asegurarGitignore(reg);
-      } else lineas.push(L(`existing registry at ${join(reg, ARCHIVO_REGISTRO)}: updating it`, `registro existente en ${join(reg, ARCHIVO_REGISTRO)}: se actualiza`));
-      const registro = await leerRegistro(reg);
-      const inicio = Date.now();
-      const rs = await aplicarConProgreso(registro);
-      const tapado = avisosDeTapado();
-      const visor = await escribirVisor(registro, reporte?.progreso, tapado.alTapar);
-      reporte?.terminar();
-      lineas.push(
-        ...resumenAplicar(rs, visor, inicio),
+        await ensureGitignore(reg);
+      } else lines.push(L(`existing registry at ${join(reg, REGISTRY_FILE)}: updating it`, `registro existente en ${join(reg, REGISTRY_FILE)}: se actualiza`));
+      const registry = await readRegistry(reg);
+      const start = Date.now();
+      const rs = await applyWithProgress(registry);
+      const masked = maskedNotices();
+      const viewer = await writeViewer(registry, report?.progress, masked.onMask);
+      report?.finish();
+      lines.push(
+        ...applySummary(rs, viewer, start),
         "",
         L(
-          `To regroup the repos or turn off the communication between brains, edit ${join(reg, ARCHIVO_REGISTRO)} and run again: flowbrain install`,
-          `Para reagrupar los repos o apagar la comunicación entre cerebros, editá ${join(reg, ARCHIVO_REGISTRO)} y volvé a correr: flowbrain install`,
+          `To regroup the repos or turn off the communication between brains, edit ${join(reg, REGISTRY_FILE)} and run again: flowbrain install`,
+          `Para reagrupar los repos o apagar la comunicación entre cerebros, editá ${join(reg, REGISTRY_FILE)} y volvé a correr: flowbrain install`,
         ),
         "",
         L("MCP server (once per machine; if you already registered it, no need):", "Servidor MCP (una sola vez por máquina; si ya lo registraste, no hace falta):"),
         "  claude mcp remove --scope user flowbrain",
-        `  claude mcp add --scope user flowbrain -- ${cmd} serve --sync`,
+        `  claude mcp add --scope user flowbrain -- ${mcpCommand(cmd)} serve --sync`,
       );
-      return { codigo: fallo(rs) ? 1 : 0, stdout: lineas.join("\n") + "\n", stderr: tapado.stderr(rs) };
+      return { code: failure(rs) ? 1 : 0, stdout: lines.join("\n") + "\n", stderr: masked.stderr(rs) };
     }
 
-    if (comando === "viewer") {
-      if (!(await esRegistro(raiz))) throw new ConsultaError("parametro_invalido", L(`no ${ARCHIVO_REGISTRO} in ${raiz}: the viewer of a standalone brain is _build/viewer.html and flowbrain compile writes it`, `no hay ${ARCHIVO_REGISTRO} en ${raiz}: el visor de un brain suelto es _build/viewer.html y lo deja flowbrain compile`));
-      // El servidor queda corriendo: lo arranca el punto de entrada, no este despachador (que devuelve y termina).
-      if (o.serve) throw new ConsultaError("parametro_invalido", L("flowbrain viewer --serve runs directly from the terminal", "flowbrain viewer --serve se corre directo desde la terminal"));
-      const tapado = avisosDeTapado();
-      const visor = await escribirVisor(await leerRegistro(raiz), undefined, tapado.alTapar);
-      return { codigo: visor ? 0 : 1, stdout: visor ? `${visor}\n` : L("no brain is compiled: run flowbrain brains apply\n", "ningún cerebro está compilado: corré flowbrain brains apply\n"), stderr: tapado.stderr() };
+    if (command === "viewer") {
+      if (!(await isRegistry(root))) throw new QueryError("invalid_parameter", L(`no ${REGISTRY_FILE} in ${root}: the viewer of a standalone brain is _build/viewer.html and flowbrain compile writes it`, `no hay ${REGISTRY_FILE} en ${root}: el visor de un brain suelto es _build/viewer.html y lo deja flowbrain compile`));
+      // The server keeps running: the entry point starts it, not this dispatcher (which returns and finishes).
+      if (o.serve) throw new QueryError("invalid_parameter", L("flowbrain viewer --serve runs directly from the terminal", "flowbrain viewer --serve se corre directo desde la terminal"));
+      const masked = maskedNotices();
+      const viewer = await writeViewer(await readRegistry(root), undefined, masked.onMask);
+      return { code: viewer ? 0 : 1, stdout: viewer ? `${viewer}\n` : L("no brain is compiled: run flowbrain brains apply\n", "ningún cerebro está compilado: corré flowbrain brains apply\n"), stderr: masked.stderr() };
     }
-    if (comando === "brains") {
+    if (command === "brains") {
       if (arg === "propose") {
-        const carpetas = positionals.slice(2).map((c) => resolve(cwd, c));
-        if (!carpetas.length) throw new ConsultaError("parametro_invalido", L("usage: flowbrain brains propose <folder...> --root <registry folder>", "uso: flowbrain brains propose <carpeta...> --root <carpeta del registro>"));
-        const r = await proponer(raiz, carpetas);
-        const lineas = [
-          L(`proposal at ${r.archivo}: ${r.repos.length} repos`, `propuesta en ${r.archivo}: ${r.repos.length} repos`),
+        const folders = positionals.slice(2).map((c) => resolve(cwd, c));
+        if (!folders.length) throw new QueryError("invalid_parameter", L("usage: flowbrain brains propose <folder...> --root <registry folder>", "uso: flowbrain brains propose <carpeta...> --root <carpeta del registro>"));
+        const r = await propose(root, folders);
+        const lines = [
+          L(`proposal at ${r.file}: ${r.repos.length} repos`, `propuesta en ${r.file}: ${r.repos.length} repos`),
           ...r.repos.map((x) =>
             L(
-              `  ${x.nombre}: ${[...x.pila, ...x.lenguajes].join(", ") || "no recognized code"}; ${x.endpoints} endpoints, ${x.pantallas} screens, ${x.tablas} tables${x.bases.length ? `; calls through ${x.bases.map((b) => b.base).join(", ")}` : ""}`,
-              `  ${x.nombre}: ${[...x.pila, ...x.lenguajes].join(", ") || "sin código reconocido"}; ${x.endpoints} endpoints, ${x.pantallas} pantallas, ${x.tablas} tablas${x.bases.length ? `; llama por ${x.bases.map((b) => b.base).join(", ")}` : ""}`,
+              `  ${x.name}: ${[...x.stack, ...x.languages].join(", ") || "no recognized code"}; ${x.endpoints} endpoints, ${x.screens} screens, ${x.tables} tables${x.bases.length ? `; calls through ${x.bases.map((b) => b.base).join(", ")}` : ""}`,
+              `  ${x.name}: ${[...x.stack, ...x.languages].join(", ") || "sin código reconocido"}; ${x.endpoints} endpoints, ${x.screens} pantallas, ${x.tables} tablas${x.bases.length ? `; llama por ${x.bases.map((b) => b.base).join(", ")}` : ""}`,
             ),
           ),
           L("review the file (group the repos into brains and answer the questions) and run: flowbrain brains apply", "revisá el archivo (agrupá los repos en cerebros y respondé las preguntas) y corré: flowbrain brains apply"),
         ];
-        return { codigo: 0, stdout: lineas.join("\n") + "\n", stderr: "" };
+        return { code: 0, stdout: lines.join("\n") + "\n", stderr: "" };
       }
-      if (!(await esRegistro(raiz))) throw new ConsultaError("parametro_invalido", L(`no ${ARCHIVO_REGISTRO} in ${raiz}; create it with: flowbrain brains propose <folder> --root ${raiz}`, `no hay ${ARCHIVO_REGISTRO} en ${raiz}; creálo con: flowbrain brains propose <carpeta> --root ${raiz}`));
+      if (!(await isRegistry(root))) throw new QueryError("invalid_parameter", L(`no ${REGISTRY_FILE} in ${root}; create it with: flowbrain brains propose <folder> --root ${root}`, `no hay ${REGISTRY_FILE} en ${root}; creálo con: flowbrain brains propose <carpeta> --root ${root}`));
       if (arg === "apply") {
-        const registro = await leerRegistro(raiz);
-        const solo = positionals[2];
-        if (solo && !registro.cerebro(solo)) throw new ConsultaError("nodo_inexistente", L(`brain does not exist: ${solo}`, `no existe el cerebro: ${solo}`));
-        const inicio = Date.now();
-        const rs = await aplicarConProgreso(registro, solo);
-        const tapado = avisosDeTapado();
-        const visor = await escribirVisor(registro, reporte?.progreso, tapado.alTapar);
-        reporte?.terminar();
-        return { codigo: fallo(rs) ? 1 : 0, stdout: resumenAplicar(rs, visor, inicio).join("\n") + "\n", stderr: tapado.stderr(rs) };
+        const registry = await readRegistry(root);
+        const only = positionals[2];
+        if (only && !registry.brain(only)) throw new QueryError("unknown_node", L(`brain does not exist: ${only}`, `no existe el cerebro: ${only}`));
+        // `--if-outdated` (what the menu runs right after an update): reindex the whole project only when some brain
+        // was indexed or compiled with a format this version replaced; otherwise there is nothing to do.
+        if (o["if-outdated"]) {
+          const outdated = registry.brains.filter((b) => (!only || b.name === only) && indexOutdated(b.root)).map((b) => b.name);
+          if (!outdated.length) return { code: 0, stdout: L("The index is up to date with this version: nothing to reindex.\n", "El índice está al día con esta versión: no hace falta reindexar.\n"), stderr: "" };
+          process.stderr.write(L(`This version changed the index format (${outdated.join(", ")} used the earlier one): reindexing the whole project…\n`, `Esta versión cambió el formato del índice (${outdated.join(", ")} tenía el anterior): reindexo todo el proyecto…\n`));
+        }
+        const start = Date.now();
+        const rs = await applyWithProgress(registry, only);
+        const masked = maskedNotices();
+        const viewer = await writeViewer(registry, report?.progress, masked.onMask);
+        report?.finish();
+        return { code: failure(rs) ? 1 : 0, stdout: applySummary(rs, viewer, start).join("\n") + "\n", stderr: masked.stderr(rs) };
       }
       if (arg === "viewer") {
-        const tapado = avisosDeTapado();
-        const visor = await escribirVisor(await leerRegistro(raiz), undefined, tapado.alTapar);
-        return { codigo: visor ? 0 : 1, stdout: visor ? `${visor}\n` : L("no brain is compiled: run flowbrain brains apply\n", "ningún cerebro está compilado: corré flowbrain brains apply\n"), stderr: tapado.stderr() };
+        const masked = maskedNotices();
+        const viewer = await writeViewer(await readRegistry(root), undefined, masked.onMask);
+        return { code: viewer ? 0 : 1, stdout: viewer ? `${viewer}\n` : L("no brain is compiled: run flowbrain brains apply\n", "ningún cerebro está compilado: corré flowbrain brains apply\n"), stderr: masked.stderr() };
       }
       if (arg === "register") {
-        // Hooks de Claude Code apuntando al registro (cada prompt usa el cerebro del repo actual) y la línea del MCP.
-        const cmd = comandoBrain(env);
+        // Claude Code hooks pointing at the registry (each prompt uses the current repo's brain) and the MCP line.
+        const cmd = brainCommand(env);
         const settings = o.settings !== undefined ? resolve(cwd, o.settings) : join(homedir(), ".claude/settings.json");
-        const cambio = await instalarHooksClaudeCode(settings, `${cmd} hook claude-code --root ${comillas(raiz)}`);
-        const lineas = [
-          lineaHooks(cambio, settings),
+        const change = await installHooksClaudeCode(settings, `${cmd} hook claude-code --root ${quotes(root)}`);
+        const lines = [
+          lineHooks(change, settings),
           "",
           L(
             "MCP server (one line, only once; if there was one already, remove it first with: claude mcp remove --scope user flowbrain; the one from before the rename was called brain):",
             "Servidor MCP (una línea, una sola vez; si ya había uno, quitálo antes con: claude mcp remove --scope user flowbrain; el de antes del cambio de nombre se llamaba brain):",
           ),
-          `  claude mcp add --scope user flowbrain -- ${cmd} serve --sync --root ${comillas(raiz)}`,
+          `  claude mcp add --scope user flowbrain -- ${mcpCommand(cmd)} serve --sync --root ${quotes(root)}`,
         ];
-        return { codigo: 0, stdout: lineas.join("\n") + "\n", stderr: "" };
+        return { code: 0, stdout: lines.join("\n") + "\n", stderr: "" };
       }
-      if (arg) throw new ConsultaError("parametro_invalido", L(`unknown subcommand: brains ${arg}`, `subcomando desconocido: cerebros ${arg}`));
-      return { codigo: 0, stdout: await listar(raiz), stderr: "" };
+      if (arg) throw new QueryError("invalid_parameter", L(`unknown subcommand: brains ${arg}`, `subcomando desconocido: cerebros ${arg}`));
+      return { code: 0, stdout: await list(root), stderr: "" };
     }
 
-    // Con un registro de cerebros, el resto de los comandos trabaja sobre uno: el pedido, o el del repo actual.
-    // El hook elige el suyo más abajo, por el directorio que le manda Claude Code, y nunca falla.
-    const raizRegistro = (await esRegistro(raiz)) ? raiz : null;
-    if (comando === "coverage" && o.guide) return { codigo: 0, stdout: GUIA_ESTUDIO, stderr: "" };
-    if (comando === "feature" && o.guide) return { codigo: 0, stdout: GUIA_FUNCIONALIDADES, stderr: "" };
-    if (comando === "specs" && o.guide) return { codigo: 0, stdout: GUIA_ESPECIFICACIONES, stderr: "" };
-    if (comando === "specs" && o["guide-tests"]) return { codigo: 0, stdout: GUIA_TESTS, stderr: "" };
-    if (comando === "evidence") {
-      // Con --guide, las instrucciones para el modelo que va a analizar; sin él, el informe.
-      if (o.guide) return { codigo: 0, stdout: GUIA_ANALISIS, stderr: "" };
-      if (!raizRegistro) throw new ConsultaError("parametro_invalido", L(`evidence needs a registry: no ${ARCHIVO_REGISTRO} in ${raiz}`, `evidence necesita un registro: no hay ${ARCHIVO_REGISTRO} en ${raiz}`));
-      const registro = await leerRegistro(raizRegistro);
-      if (o.brain && !registro.cerebro(o.brain)) throw new ConsultaError("nodo_inexistente", L(`brain does not exist: ${o.brain}`, `no existe el cerebro: ${o.brain}`));
-      return { codigo: 0, stdout: stringifyCanonical(await evidencia(registro, o.brain)), stderr: "" };
+    // With a brain registry, the rest of the commands work on one: the requested one, or the current repo's.
+    // The hook picks its own further below, by the directory Claude Code sends it, and never fails.
+    const registryRoot = (await isRegistry(root)) ? root : null;
+    if (command === "coverage" && o.guide) return { code: 0, stdout: STUDY_GUIDE, stderr: "" };
+    if (command === "feature" && o.guide) return { code: 0, stdout: FEATURES_GUIDE, stderr: "" };
+    if (command === "specs" && o.guide) return { code: 0, stdout: SPECS_GUIDE, stderr: "" };
+    if (command === "specs" && o["guide-tests"]) return { code: 0, stdout: TESTS_GUIDE, stderr: "" };
+    if (command === "evidence") {
+      // With --guide, the instructions for the model that will analyze; without it, the report.
+      if (o.guide) return { code: 0, stdout: ANALYSIS_GUIDE, stderr: "" };
+      if (!registryRoot) throw new QueryError("invalid_parameter", L(`evidence needs a registry: no ${REGISTRY_FILE} in ${root}`, `evidence necesita un registro: no hay ${REGISTRY_FILE} en ${root}`));
+      const registry = await readRegistry(registryRoot);
+      if (o.brain && !registry.brain(o.brain)) throw new QueryError("unknown_node", L(`brain does not exist: ${o.brain}`, `no existe el cerebro: ${o.brain}`));
+      return { code: 0, stdout: stringifyCanonical(await evidence(registry, o.brain)), stderr: "" };
     }
-    if (comando === "connections") {
-      if (!raizRegistro) throw new ConsultaError("parametro_invalido", L(`connections needs a registry: no ${ARCHIVO_REGISTRO} in ${raiz}`, `conexiones necesita un registro: no hay ${ARCHIVO_REGISTRO} en ${raiz}`));
-      return { codigo: 0, stdout: stringifyCanonical(await crearMulti(raizRegistro, { cwd }).conexiones(o.brain)), stderr: "" };
+    if (command === "connections") {
+      if (!registryRoot) throw new QueryError("invalid_parameter", L(`connections needs a registry: no ${REGISTRY_FILE} in ${root}`, `conexiones necesita un registro: no hay ${REGISTRY_FILE} en ${root}`));
+      return { code: 0, stdout: stringifyCanonical(await createMulti(registryRoot, { cwd }).connections(o.brain)), stderr: "" };
     }
-    if (comando === "parity" && raizRegistro) {
-      // Con un registro, cada lado puede estar en su cerebro (`cerebro/svc-x`, o `cerebro` si tiene un solo servicio).
-      if (!arg || !positionals[2]) throw new ConsultaError("parametro_invalido", L("usage: flowbrain parity <old> <new>, each as svc-x, brain/svc-x or brain", "uso: flowbrain parity <viejo> <nuevo>, cada uno como svc-x, cerebro/svc-x o cerebro"));
-      const b = o.budget === undefined ? undefined : o.budget === "none" ? null : entero(o.budget, "--budget");
-      return { codigo: 0, stdout: stringifyCanonical(await crearMulti(raizRegistro, { cwd }).paridad({ viejo: arg, nuevo: positionals[2], ...(b !== undefined ? { budget_tokens: b } : {}) }, o.brain)), stderr: "" };
+    if (command === "parity" && registryRoot) {
+      // With a registry, each side can be in its own brain (`brain/svc-x`, or `brain` if it has a single service).
+      if (!arg || !positionals[2]) throw new QueryError("invalid_parameter", L("usage: flowbrain parity <old> <new>, each as svc-x, brain/svc-x or brain", "uso: flowbrain parity <viejo> <nuevo>, cada uno como svc-x, cerebro/svc-x o cerebro"));
+      const b = o.budget === undefined ? undefined : o.budget === "none" ? null : whole(o.budget, "--budget");
+      return { code: 0, stdout: stringifyCanonical(await createMulti(registryRoot, { cwd }).parity({ old: arg, new: positionals[2], ...(b !== undefined ? { budget_tokens: b } : {}) }, o.brain)), stderr: "" };
     }
-    if (raizRegistro && comando === "status" && !o.brain) {
-      // Con varios cerebros y sin --brain: el estado de cada uno, en vez de pedir que elija.
-      const registro = await leerRegistro(raiz);
-      const propio = registro.deDirectorio(cwd);
-      if (!propio && registro.cerebros.length > 1) {
-        const carpetas = listaDeCarpetas(o.repos ?? env.FLOWBRAIN_REPOS).map((d) => resolve(cwd, d));
-        const todos = await Promise.all(registro.cerebros.map(async (c) => ({ nombre: c.nombre, e: await estado(c.raiz, carpetas) })));
-        const codigo = todos.some((t) => t.e.desactualizado) ? 1 : 0;
-        if (o.json) return { codigo, stdout: stringifyCanonical(Object.fromEntries(todos.map((t) => [t.nombre, t.e]))), stderr: "" };
-        return { codigo, stdout: todos.map((t) => `== ${t.nombre} ==\n${textoEstado(t.e)}`).join("\n"), stderr: "" };
+    if (registryRoot && command === "status" && !o.brain) {
+      // With several brains and no --brain: the status of each one, instead of asking you to choose.
+      const registry = await readRegistry(root);
+      const own = registry.fromDirectory(cwd);
+      if (!own && registry.brains.length > 1) {
+        const folders = folderList(o.repos ?? env.FLOWBRAIN_REPOS).map((d) => resolve(cwd, d));
+        const all = await Promise.all(registry.brains.map(async (c) => ({ name: c.name, e: await brainState(c.root, folders) })));
+        const code = all.some((t) => t.e.stale) ? 1 : 0;
+        if (o.json) return { code: code, stdout: stringifyCanonical(Object.fromEntries(all.map((t) => [t.name, t.e]))), stderr: "" };
+        return { code: code, stdout: all.map((t) => `== ${t.name} ==\n${stateText(t.e)}`).join("\n"), stderr: "" };
       }
     }
-    // Con varios cerebros, las consultas cruzan como en el MCP: se anota lo que atiende, llama o usa otro cerebro.
-    let cruzar: { nombre: string } | null = null;
-    if (raizRegistro && comando !== "hook") {
-      const registro = await leerRegistro(raiz);
-      const c = o.brain ? registro.cerebro(o.brain) : (registro.deDirectorio(cwd) ?? (registro.cerebros.length === 1 ? registro.cerebros[0]! : null));
+    // With several brains, queries cross like in the MCP: what another brain serves, calls or uses is annotated.
+    let cross: { name: string } | null = null;
+    if (registryRoot && command !== "hook") {
+      const registry = await readRegistry(root);
+      const c = o.brain ? registry.brain(o.brain) : (registry.fromDirectory(cwd) ?? (registry.brains.length === 1 ? registry.brains[0]! : null));
       if (!c)
-        throw new ConsultaError(
-          "parametro_invalido",
+        throw new QueryError(
+          "invalid_parameter",
           o.brain
             ? L(`brain does not exist: ${o.brain}`, `no existe el cerebro: ${o.brain}`)
-            : L(`there are several brains (${registro.cerebros.map((x) => x.nombre).join(", ")}); pick one with --brain`, `hay varios cerebros (${registro.cerebros.map((x) => x.nombre).join(", ")}); elegí uno con --brain`),
+            : L(`there are several brains (${registry.brains.map((x) => x.name).join(", ")}); pick one with --brain`, `hay varios cerebros (${registry.brains.map((x) => x.name).join(", ")}); elegí uno con --brain`),
         );
-      raiz = c.raiz;
-      if (registro.cerebros.length > 1) cruzar = { nombre: c.nombre };
-    } else if (o.brain) throw new ConsultaError("parametro_invalido", L(`--brain needs a registry: no ${ARCHIVO_REGISTRO} in ${raiz}`, `--brain necesita un registro: no hay ${ARCHIVO_REGISTRO} en ${raiz}`));
+      root = c.root;
+      if (registry.brains.length > 1) cross = { name: c.name };
+    } else if (o.brain) throw new QueryError("invalid_parameter", L(`--brain needs a registry: no ${REGISTRY_FILE} in ${root}`, `--brain necesita un registro: no hay ${REGISTRY_FILE} en ${root}`));
 
-    if (comando === "extractors") {
-      // Aprobación por contenido: el hash de cada extractor aprobado queda en `_build/` (no se versiona), así que un
-      // extractor que llega con un `git pull` o que cambió no corre hasta que la persona lo apruebe acá.
-      if (arg !== undefined && arg !== "approve") throw new ConsultaError("parametro_invalido", L(`unknown subcommand: ${arg} (use: flowbrain extractors [approve [path...]])`, `subcomando desconocido: ${arg} (usá: flowbrain extractors [approve [ruta...]])`));
-      const sinSandbox = haySandboxEnEsteSistema() ? "" : L(" (no sandbox on this system)", " (sin sandbox en este sistema)");
+    if (command === "extractors") {
+      // Approval by content: the hash of each approved extractor stays in `_build/` (not versioned), so an
+      // extractor that arrives with a `git pull` or that changed does not run until the person approves it here.
+      if (arg !== undefined && arg !== "approve") throw new QueryError("invalid_parameter", L(`unknown subcommand: ${arg} (use: flowbrain extractors [approve [path...]])`, `subcomando desconocido: ${arg} (usá: flowbrain extractors [approve [ruta...]])`));
+      const withoutSandbox = hasSandboxOnThisSystem() ? "" : L(" (no sandbox on this system)", " (sin sandbox en este sistema)");
       if (arg === "approve") {
-        const hechos = await aprobarExtractores(raiz, { ...(o.repo !== undefined ? { repo: o.repo } : {}), rutas: positionals.slice(2), sinSandbox: o["without-sandbox"] === true });
-        if (!hechos.length) return { codigo: 1, stdout: "", stderr: L(`no extractors to approve in ${raiz}\n`, `no hay extractores para aprobar en ${raiz}\n`) };
-        const lineas = [
-          L(`approved ${hechos.length} extractor(s)${o["without-sandbox"] ? ", also to run without a sandbox" : ""}:`, `aprobados ${hechos.length} extractor(es)${o["without-sandbox"] ? ", también para correr sin sandbox" : ""}:`),
-          ...hechos.map((e) => `  ${e.ruta} ${e.sha256.slice(0, 12)}`),
-          ...(sinSandbox && !o["without-sandbox"] ? [L(`this system has no sandbox: they will not run until you accept it with --without-sandbox or ${ENV_SIN_SANDBOX}=1`, `este sistema no tiene sandbox: no van a correr hasta que lo aceptes con --without-sandbox o ${ENV_SIN_SANDBOX}=1`)] : []),
+        const facts = await approveExtractors(root, { ...(o.repo !== undefined ? { repo: o.repo } : {}), paths: positionals.slice(2), noSandbox: o["without-sandbox"] === true });
+        if (!facts.length) return { code: 1, stdout: "", stderr: L(`no extractors to approve in ${root}\n`, `no hay extractores para aprobar en ${root}\n`) };
+        const lines = [
+          L(`approved ${facts.length} extractor(s)${o["without-sandbox"] ? ", also to run without a sandbox" : ""}:`, `aprobados ${facts.length} extractor(es)${o["without-sandbox"] ? ", también para correr sin sandbox" : ""}:`),
+          ...facts.map((e) => `  ${e.path} ${e.sha256.slice(0, 12)}`),
+          ...(withoutSandbox && !o["without-sandbox"] ? [L(`this system has no sandbox: they will not run until you accept it with --without-sandbox or ${ENV_NO_SANDBOX}=1`, `este sistema no tiene sandbox: no van a correr hasta que lo aceptes con --without-sandbox o ${ENV_NO_SANDBOX}=1`)] : []),
           L("they run the next time you index (flowbrain brains apply, index or sync)", "corren la próxima vez que indexes (flowbrain brains apply, index o sync)"),
         ];
-        return { codigo: 0, stdout: lineas.join("\n") + "\n", stderr: "" };
+        return { code: 0, stdout: lines.join("\n") + "\n", stderr: "" };
       }
-      const xs = await listarExtractores(raiz, o.repo);
-      if (!xs.length) return { codigo: 0, stdout: L(`no extractors in ${raiz}/extractors\n`, `no hay extractores en ${raiz}/extractors\n`), stderr: "" };
-      const estadoDe = (e: (typeof xs)[number]) =>
-        e.aprobado ? L("approved", "aprobado") + (e.sinSandbox ? L(", also without a sandbox", ", también sin sandbox") : "") : e.cambiado ? L("CHANGED since it was approved: it does not run", "CAMBIÓ desde que se aprobó: no corre") : L("NEW, not approved: it does not run", "NUEVO, sin aprobar: no corre");
-      const faltan = xs.filter((e) => !e.aprobado).length;
-      const lineas = [
-        ...xs.map((e) => `  ${e.ruta} ${e.sha256.slice(0, 12)}: ${estadoDe(e)}`),
-        ...(faltan ? [L(`${faltan} without approval: read them and approve them with flowbrain extractors approve${sinSandbox}`, `${faltan} sin aprobar: leelos y aprobalos con flowbrain extractors approve${sinSandbox}`)] : []),
+      const xs = await listExtractors(root, o.repo);
+      if (!xs.length) return { code: 0, stdout: L(`no extractors in ${root}/extractors\n`, `no hay extractores en ${root}/extractors\n`), stderr: "" };
+      const statusOf = (e: (typeof xs)[number]) =>
+        e.approved ? L("approved", "aprobado") + (e.noSandbox ? L(", also without a sandbox", ", también sin sandbox") : "") : e.changed ? L("CHANGED since it was approved: it does not run", "CAMBIÓ desde que se aprobó: no corre") : L("NEW, not approved: it does not run", "NUEVO, sin aprobar: no corre");
+      const missing = xs.filter((e) => !e.approved).length;
+      const lines = [
+        ...xs.map((e) => `  ${e.path} ${e.sha256.slice(0, 12)}: ${statusOf(e)}`),
+        ...(missing ? [L(`${missing} without approval: read them and approve them with flowbrain extractors approve${withoutSandbox}`, `${missing} sin aprobar: leelos y aprobalos con flowbrain extractors approve${withoutSandbox}`)] : []),
       ];
-      return { codigo: faltan ? 1 : 0, stdout: lineas.join("\n") + "\n", stderr: "" };
+      return { code: missing ? 1 : 0, stdout: lines.join("\n") + "\n", stderr: "" };
     }
 
-    if (comando === "profile") {
-      // El perfil del proyecto (dec. 285-287): `profile check <archivo>` valida uno sin indexar; sin argumentos, lo que
-      // dejó la última indexación de cada repo (reglas, coincidencias, cobertura y vigencia).
+    if (command === "profile") {
+      // The project profile (dec. 285-287): `profile check <file>` validates one without indexing; without arguments, what
+      // the last indexing of each repo left (rules, matches, coverage and validity).
       if (arg === "check") {
-        const archivo = positionals[2];
-        if (!archivo) throw new ConsultaError("parametro_invalido", L("usage: flowbrain profile check <profiles/repo.yaml>", "uso: flowbrain profile check <profiles/repo.yaml>"));
-        const texto = await readFile(resolve(cwd, archivo), "utf8");
-        const v = validarPerfilTexto(texto);
-        if (v.errores.length) return { codigo: 1, stdout: "", stderr: [L(`${archivo}: ${v.errores.length} error(s), the profile would not be applied:`, `${archivo}: ${v.errores.length} error(es), el perfil no se aplicaría:`), ...v.errores.map((e) => `  ${e}`)].join("\n") + "\n" };
-        return { codigo: 0, stdout: L(`${archivo}: valid (${v.perfil!.reglas?.length ?? 0} rules, ${v.perfil!.capas?.length ?? 0} layer rules); index to see what each rule matches\n`, `${archivo}: válido (${v.perfil!.reglas?.length ?? 0} reglas, ${v.perfil!.capas?.length ?? 0} de capas); indexá para ver qué encuentra cada regla\n`), stderr: "" };
+        const file = positionals[2];
+        if (!file) throw new QueryError("invalid_parameter", L("usage: flowbrain profile check <profiles/repo.yaml>", "uso: flowbrain profile check <profiles/repo.yaml>"));
+        const text = await readFile(resolve(cwd, file), "utf8");
+        const v = validateProfileText(text);
+        if (v.errors.length) return { code: 1, stdout: "", stderr: [L(`${file}: ${v.errors.length} error(s), the profile would not be applied:`, `${file}: ${v.errors.length} error(es), el perfil no se aplicaría:`), ...v.errors.map((e) => `  ${e}`)].join("\n") + "\n" };
+        return { code: 0, stdout: L(`${file}: valid (${v.profile!.rules?.length ?? 0} rules, ${v.profile!.layers?.length ?? 0} layer rules); index to see what each rule matches\n`, `${file}: válido (${v.profile!.rules?.length ?? 0} reglas, ${v.profile!.layers?.length ?? 0} de capas); indexá para ver qué encuentra cada regla\n`), stderr: "" };
       }
-      if (arg !== undefined) throw new ConsultaError("parametro_invalido", L(`unknown subcommand: ${arg} (use: flowbrain profile [check <file>])`, `subcomando desconocido: ${arg} (usá: flowbrain profile [check <archivo>])`));
-      const informes = (await leerInformesDePerfil(raiz)).filter((i) => !o.repo || i.repo === o.repo);
-      const avisos = avisosDelPerfil(informes);
-      return { codigo: informes.some((i) => i.errores.length || i.vigencia?.vigente === false) ? 1 : 0, stdout: stringifyCanonical({ perfiles: resumenDelPerfil(informes), avisos }), stderr: "" };
+      if (arg !== undefined) throw new QueryError("invalid_parameter", L(`unknown subcommand: ${arg} (use: flowbrain profile [check <file>])`, `subcomando desconocido: ${arg} (usá: flowbrain profile [check <archivo>])`));
+      const reports = (await readProfileReports(root)).filter((i) => !o.repo || i.repo === o.repo);
+      const notices = profileNotices(reports);
+      return { code: reports.some((i) => i.errors.length || i.validity?.active === false) ? 1 : 0, stdout: stringifyCanonical({ profiles: profileSummary(reports), notices: notices }), stderr: "" };
     }
 
-    if (comando === "check") {
-      // La lista de rutas del framework contra los endpoints del grafo: el recall medido en el proyecto real (dec. 289).
-      if (!o.routes) throw new ConsultaError("parametro_invalido", L("usage: flowbrain check --routes <file> [--repo <repo-id>] (the output of debug:router, route:list, rails routes, Nest's startup log, JSON, or one `METHOD /path` per line)", "uso: flowbrain check --routes <archivo> [--repo <repo-id>] (la salida de debug:router, route:list, rails routes, el log de arranque de Nest, JSON, o un `MÉTODO /ruta` por línea)"));
-      const texto = o.routes === "-" ? await new Promise<string>((ok) => { let t = ""; process.stdin.on("data", (d) => (t += d)).on("end", () => ok(t)); }) : await readFile(resolve(cwd, o.routes), "utf8");
-      const ctx = await cargarContexto(raiz);
-      const r = compararRutas(ctx, leerRutasDelFramework(texto), o.repo ? { repo: o.repo } : {});
+    if (command === "check") {
+      // The framework's route list against the graph's endpoints: the recall measured on the real project (dec. 289).
+      if (!o.routes) throw new QueryError("invalid_parameter", L("usage: flowbrain check --routes <file> [--repo <repo-id>] (the output of debug:router, route:list, rails routes, Nest's startup log, JSON, or one `METHOD /path` per line)", "uso: flowbrain check --routes <archivo> [--repo <repo-id>] (la salida de debug:router, route:list, rails routes, el log de arranque de Nest, JSON, o un `MÉTODO /ruta` por línea)"));
+      const text = o.routes === "-" ? await new Promise<string>((ok) => { let t = ""; process.stdin.on("data", (d) => (t += d)).on("end", () => ok(t)); }) : await readFile(resolve(cwd, o.routes), "utf8");
+      const ctx = await loadContext(root);
+      const r = compareRoutes(ctx, readFrameworkRoutes(text), o.repo ? { repo: o.repo } : {});
       return {
-        codigo: r.faltan.length || r.sobran.length ? 1 : 0,
+        code: r.missing.length || r.extra.length ? 1 : 0,
         stdout: stringifyCanonical(r),
-        stderr: L(`framework ${r.framework} routes, graph ${r.grafo} endpoints: ${r.coinciden} match (recall ${r.recall ?? "—"}%, precision ${r.precision ?? "—"}%); ${r.faltan.length} missing in the graph, ${r.sobran.length} not in the framework\n`, `framework ${r.framework} rutas, grafo ${r.grafo} endpoints: ${r.coinciden} coinciden (recall ${r.recall ?? "—"}%, precisión ${r.precision ?? "—"}%); ${r.faltan.length} faltan en el grafo, ${r.sobran.length} no están en el framework\n`),
+        stderr: L(`framework ${r.framework} routes, graph ${r.graph} endpoints: ${r.match} match (recall ${r.recall ?? "—"}%, precision ${r.precision ?? "—"}%); ${r.missing.length} missing in the graph, ${r.extra.length} not in the framework\n`, `framework ${r.framework} rutas, grafo ${r.graph} endpoints: ${r.match} coinciden (recall ${r.recall ?? "—"}%, precisión ${r.precision ?? "—"}%); ${r.missing.length} faltan en el grafo, ${r.extra.length} no están en el framework\n`),
       };
     }
 
-    if (comando === "compile") {
-      const { salidas, escritos } = await compileDirConVisor(raiz);
-      const resumen = L(
-        `compiled: ${salidas.graph.nodes.length} nodes, ${salidas.graph.edges.length} edges; ${escritos.length} files written\n`,
-        `compilado: ${salidas.graph.nodes.length} nodos, ${salidas.graph.edges.length} aristas; ${escritos.length} archivos escritos\n`,
+    if (command === "compile") {
+      const { outputs: outputs, written: written } = await compileDirWithViewer(root);
+      const summary = L(
+        `compiled: ${outputs.graph.nodes.length} nodes, ${outputs.graph.edges.length} edges; ${written.length} files written\n`,
+        `compilado: ${outputs.graph.nodes.length} nodos, ${outputs.graph.edges.length} aristas; ${written.length} archivos escritos\n`,
       );
-      return { codigo: 0, stdout: resumen + escritos.map((e) => `  ${e}\n`).join(""), stderr: "" };
+      return { code: 0, stdout: summary + written.map((e) => `  ${e}\n`).join(""), stderr: "" };
     }
 
-    if (comando === "index") {
-      if (!arg) throw new ConsultaError("parametro_invalido", L("missing <repo-path>", "falta <ruta-repo>"));
-      const r = await indexar(resolve(cwd, arg), raiz, { ...(o.repo !== undefined ? { repo: o.repo } : {}), ...(opcionesExtractores ? { extractores: opcionesExtractores } : {}) });
-      // Secretos tapados antes de escribir: una línea por stderr, sin el valor (también queda en el listado y en coverage).
-      const tapados: string[] = [];
-      const escritos = await escribirIndex(raiz, r, { alTapar: (a) => tapados.push(a) });
-      const nuevos = r.servicios.filter((s) => s.nuevo).map((s) => `${s.svc} (${s.paquete || "."})`);
-      const lineas = [
+    if (command === "index") {
+      if (!arg) throw new QueryError("invalid_parameter", L("missing <repo-path>", "falta <ruta-repo>"));
+      const r = await index(resolve(cwd, arg), root, { ...(o.repo !== undefined ? { repo: o.repo } : {}), ...(extractorsOptions ? { extractors: extractorsOptions } : {}) });
+      // Secrets masked before writing: one line on stderr, without the value (they also stay in the listing and in coverage).
+      const masked: string[] = [];
+      const written = await writeIndex(root, r, { onMask: (a) => masked.push(a) });
+      const fresh = r.services.filter((s) => s.new).map((s) => `${s.svc} (${s.package || "."})`);
+      const lines = [
         L(
-          `indexed ${r.repo}: ${r.contratos.length} contracts, ${r.aristas.length} edges, ${r.pendientes.length} pending; ${escritos.length} files written`,
-          `indexado ${r.repo}: ${r.contratos.length} contratos, ${r.aristas.length} aristas, ${r.pendientes.length} pendientes; ${escritos.length} archivos escritos`,
+          `indexed ${r.repo}: ${r.contracts.length} contracts, ${r.edges.length} edges, ${r.pending.length} pending; ${written.length} files written`,
+          `indexado ${r.repo}: ${r.contracts.length} contratos, ${r.edges.length} aristas, ${r.pending.length} pendientes; ${written.length} archivos escritos`,
         ),
-        ...escritos.map((e) => `  ${e}`),
-        ...(nuevos.length ? [L(`services without a page (proposed by the indexer): ${nuevos.join(", ")}`, `servicios sin página (los propone el indexador): ${nuevos.join(", ")}`)] : []),
-        // Lo que el listado no leyó (sin git, archivos grandes o minificados, carpetas salteadas): también en `coverage`.
-        ...(r.listado?.avisos ?? []).filter((a) => !tapados.includes(a)).map((a) => `${L("warning", "aviso")}: ${a}`),
-        ...(r.avisos ?? []).map((a) => `${L("warning", "aviso")}: ${a}`),
-        ...r.extractores.flatMap((e) => (e.aviso ? [`${L("warning", "aviso")}: ${e.aviso}`] : [])),
+        ...written.map((e) => `  ${e}`),
+        ...(fresh.length ? [L(`services without a page (proposed by the indexer): ${fresh.join(", ")}`, `servicios sin página (los propone el indexador): ${fresh.join(", ")}`)] : []),
+        // What the listing did not read (without git, large or minified files, skipped folders): also in `coverage`.
+        ...(r.listing?.notices ?? []).filter((a) => !masked.includes(a)).map((a) => `${L("warning", "aviso")}: ${a}`),
+        ...(r.notices ?? []).map((a) => `${L("warning", "aviso")}: ${a}`),
+        ...r.extractors.flatMap((e) => (e.notice ? [`${L("warning", "aviso")}: ${e.notice}`] : [])),
       ];
-      return { codigo: 0, stdout: lineas.join("\n") + "\n", stderr: tapados.map((a) => `${L("warning", "aviso")}: ${a}\n`).join("") };
+      return { code: 0, stdout: lines.join("\n") + "\n", stderr: masked.map((a) => `${L("warning", "aviso")}: ${a}\n`).join("") };
     }
 
-    if (comando === "sync" || comando === "status" || comando === "doctor") {
-      const carpetas = listaDeCarpetas(o.repos ?? env.FLOWBRAIN_REPOS).map((d) => resolve(cwd, d));
-      if (comando === "sync") {
-        const inicio = Date.now();
-        const r = await sync(raiz, { carpetas, forzar: o.force === true, ...(reporte ? { progreso: reporte.progreso } : {}), ...(opcionesExtractores ? { extractores: opcionesExtractores } : {}) });
-        reporte?.terminar();
-        const lineas = [
-          ...r.repos.map((x) => `${x.repo}: ${x.error ? L(`could not be reindexed: ${x.error}`, `no se pudo reindexar: ${x.error}`) : x.reindexado ? L("reindexed", "reindexado") : x.estado === "sin clon" ? L("no clone (not reindexed)", "sin clon (no se reindexó)") : x.estado === "al día" || x.estado === "sin commit" ? L("up to date", "al día") : textoDeEstadoRepo(x.estado)}`),
+    if (command === "sync" || command === "status" || command === "doctor") {
+      const folders = folderList(o.repos ?? env.FLOWBRAIN_REPOS).map((d) => resolve(cwd, d));
+      if (command === "sync") {
+        const start = Date.now();
+        const r = await sync(root, { folders: folders, force: o.force === true, ...(report ? { progress: report.progress } : {}), ...(extractorsOptions ? { extractors: extractorsOptions } : {}) });
+        report?.finish();
+        const lines = [
+          ...r.repos.map((x) => `${x.repo}: ${x.error ? L(`could not be reindexed: ${x.error}`, `no se pudo reindexar: ${x.error}`) : x.reindexed ? L("reindexed", "reindexado") : x.status === "no clone" ? L("no clone (not reindexed)", "sin clon (no se reindexó)") : x.status === "up to date" || x.status === "no commit" ? L("up to date", "al día") : repoStateText(x.status)}`),
           r.repos.length
-            ? r.errorCompilacion
-              ? L(`COMPILE FAILED, the graph was not updated:\n${r.errorCompilacion}`, `FALLÓ LA COMPILACIÓN, el grafo no se actualizó:\n${r.errorCompilacion}`)
-              : r.compilados
-              ? L(`compiled: ${r.compilados.length} files changed`, `compilado: ${r.compilados.length} archivos cambiaron`)
+            ? r.compilationError
+              ? L(`COMPILE FAILED, the graph was not updated:\n${r.compilationError}`, `FALLÓ LA COMPILACIÓN, el grafo no se actualizó:\n${r.compilationError}`)
+              : r.compiled
+              ? L(`compiled: ${r.compiled.length} files changed`, `compilado: ${r.compiled.length} archivos cambiaron`)
               : L("no changes: no need to compile", "sin cambios: no hizo falta compilar")
             : L("no indexed repos (run flowbrain index <repo-path>)", "no hay repos indexados (corré flowbrain index <ruta-repo>)"),
-          ...[...new Set(r.avisos ?? [])].map((a) => `${L("warning", "aviso")}: ${a}`),
-          ...lineaTotal(inicio, []),
+          ...[...new Set(r.notices ?? [])].map((a) => `${L("warning", "aviso")}: ${a}`),
+          ...lineTotal(start, []),
         ];
-        return { codigo: r.errorCompilacion || r.repos.some((x) => x.estado === "sin clon" || x.error || x.estado === "ilegible") ? 1 : 0, stdout: lineas.join("\n") + "\n", stderr: "" };
+        return { code: r.compilationError || r.repos.some((x) => x.status === "no clone" || x.error || x.status === "unreadable") ? 1 : 0, stdout: lines.join("\n") + "\n", stderr: "" };
       }
-      if (comando === "status") {
-        const e = await estado(raiz, carpetas);
-        return { codigo: e.desactualizado ? 1 : 0, stdout: o.json ? stringifyCanonical(e) : textoEstado(e), stderr: "" };
+      if (command === "status") {
+        const e = await brainState(root, folders);
+        return { code: e.stale ? 1 : 0, stdout: o.json ? stringifyCanonical(e) : stateText(e), stderr: "" };
       }
-      const cs = await doctor(raiz, { carpetas, ...(o.settings !== undefined ? { settings: resolve(cwd, o.settings) } : {}) });
-      return { codigo: cs.every((c) => c.ok) ? 0 : 1, stdout: cs.map((c) => `${c.ok ? "ok   " : L("miss ", "falta")} ${c.que}: ${c.detalle}`).join("\n") + "\n", stderr: "" };
+      const cs = await doctor(root, { folders: folders, ...(o.settings !== undefined ? { settings: resolve(cwd, o.settings) } : {}) });
+      return { code: cs.every((c) => c.ok) ? 0 : 1, stdout: cs.map((c) => `${c.ok ? "ok   " : L("miss ", "falta")} ${c.what}: ${c.detail}`).join("\n") + "\n", stderr: "" };
     }
 
-    if (comando === "promote") {
-      const r = await promover(raiz, { ids: positionals.slice(1), todos: o.all === true, escribir: o.write === true, pisar: o.overwrite === true });
-      const fila = (c: { origen: string; destino: string; estado: string }) => `  ${c.origen} → ${c.destino} (${({ nuevo: L("new", "nuevo"), igual: L("unchanged", "igual"), distinto: L("different", "distinto") } as Record<string, string>)[c.estado] ?? c.estado})`;
-      const lineas = o.write
+    if (command === "promote") {
+      const r = await promote(root, { ids: positionals.slice(1), all: o.all === true, write: o.write === true, overwrite: o.overwrite === true });
+      const row = (c: { origin: string; target: string; status: string }) => `  ${c.origin} → ${c.target} (${({ new: L("new", "nuevo"), equal: L("unchanged", "igual"), different: L("different", "distinto") } as Record<string, string>)[c.status] ?? c.status})`;
+      const lines = o.write
         ? [
-            ...(r.movidos.length ? [L(`promoted ${r.movidos.length}:`, `promovidos ${r.movidos.length}:`), ...r.movidos.map(fila)] : []),
-            ...(r.salteados.length ? [L("not moved:", "sin mover:"), ...r.salteados.map((c) => `${fila(c)}: ${c.motivo}`)] : []),
-            ...(r.errores.length ? [L("nothing was promoted; errors:", "no se promovió nada; errores:"), ...r.errores.map((e) => `  ${e}`)] : []),
-            ...(!r.movidos.length && !r.salteados.length && !r.errores.length ? [L("nothing to promote (pass ids or --all)", "nada para promover (pasá ids o --all)")] : []),
+            ...(r.moved.length ? [L(`promoted ${r.moved.length}:`, `promovidos ${r.moved.length}:`), ...r.moved.map(row)] : []),
+            ...(r.skipped.length ? [L("not moved:", "sin mover:"), ...r.skipped.map((c) => `${row(c)}: ${c.reason}`)] : []),
+            ...(r.errors.length ? [L("nothing was promoted; errors:", "no se promovió nada; errores:"), ...r.errors.map((e) => `  ${e}`)] : []),
+            ...(!r.moved.length && !r.skipped.length && !r.errors.length ? [L("nothing to promote (pass ids or --all)", "nada para promover (pasá ids o --all)")] : []),
           ]
         : [
-            ...(r.candidatos.length
-              ? [L(`drafts (${r.candidatos.length}):`, `borradores (${r.candidatos.length}):`), ...r.candidatos.map(fila), L("promote with: flowbrain promote <id...> --write (or --all --write)", "promové con: flowbrain promote <id...> --write (o --all --write)")]
+            ...(r.candidates.length
+              ? [L(`drafts (${r.candidates.length}):`, `borradores (${r.candidates.length}):`), ...r.candidates.map(row), L("promote with: flowbrain promote <id...> --write (or --all --write)", "promové con: flowbrain promote <id...> --write (o --all --write)")]
               : [L("no drafts in _drafts/", "no hay borradores en _drafts/")]),
-            ...r.errores,
+            ...r.errors,
           ];
-      return { codigo: r.errores.length ? 1 : 0, stdout: lineas.join("\n") + "\n", stderr: "" };
+      return { code: r.errors.length ? 1 : 0, stdout: lines.join("\n") + "\n", stderr: "" };
     }
 
-    if (comando === "draft") {
-      if (!arg) throw new ConsultaError("parametro_invalido", L("missing <repo-path>", "falta <ruta-repo>"));
-      const r = await draftDir(resolve(cwd, arg), raiz, { ...(o.repo !== undefined ? { repo: o.repo } : {}), ...(opcionesExtractores ? { extractores: opcionesExtractores } : {}) });
-      const { paginas, relaciones, preguntas, tablas, externos, funcionalidades } = r.resumen;
-      const lineas = [
+    if (command === "draft") {
+      if (!arg) throw new QueryError("invalid_parameter", L("missing <repo-path>", "falta <ruta-repo>"));
+      const r = await draftDir(resolve(cwd, arg), root, { ...(o.repo !== undefined ? { repo: o.repo } : {}), ...(extractorsOptions ? { extractors: extractorsOptions } : {}) });
+      const { pages: pages, relations: relations, questions: questions, tables: tables, externals: externals, features: features } = r.summary;
+      const lines = [
         L(
-          `drafts of ${r.repo}: ${paginas} pages (${funcionalidades} features, ${tablas} tables and ${externos} external proposed), ${relaciones} new relations, ${preguntas} open questions; ${r.escritos.length} files written`,
-          `borradores de ${r.repo}: ${paginas} páginas (${funcionalidades} funcionalidades, ${tablas} tablas y ${externos} externos propuestos), ${relaciones} relaciones nuevas, ${preguntas} preguntas abiertas; ${r.escritos.length} archivos escritos`,
+          `drafts of ${r.repo}: ${pages} pages (${features} features, ${tables} tables and ${externals} external proposed), ${relations} new relations, ${questions} open questions; ${r.written.length} files written`,
+          `borradores de ${r.repo}: ${pages} páginas (${features} funcionalidades, ${tables} tablas y ${externals} externos propuestos), ${relations} relaciones nuevas, ${questions} preguntas abiertas; ${r.written.length} archivos escritos`,
         ),
-        ...r.escritos.map((e) => `  ${e}`),
+        ...r.written.map((e) => `  ${e}`),
         L(
           `review _drafts/${r.repo}/ and _drafts/product/ (or give PROMPT.md to an agent), move them to technology/ and product/ and run flowbrain index + flowbrain compile`,
           `revisá _drafts/${r.repo}/ y _drafts/product/ (o pasale PROMPT.md a un agente), movelos a technology/ y product/ y corré flowbrain index + flowbrain compile`,
         ),
       ];
-      return { codigo: 0, stdout: lineas.join("\n") + "\n", stderr: "" };
+      return { code: 0, stdout: lines.join("\n") + "\n", stderr: "" };
     }
 
-    if (comando === "verify") {
+    if (command === "verify") {
       const clones: Record<string, string> = {};
       for (const c of o.clone ?? []) {
         const i = c.indexOf("=");
-        if (i <= 0) throw new ConsultaError("parametro_invalido", L(`--clone expects <repo-id>=<path>, got "${c}"`, `--clone espera <repo-id>=<ruta>, llegó "${c}"`));
+        if (i <= 0) throw new QueryError("invalid_parameter", L(`--clone expects <repo-id>=<path>, got "${c}"`, `--clone espera <repo-id>=<ruta>, llegó "${c}"`));
         clones[c.slice(0, i)] = resolve(cwd, c.slice(i + 1));
       }
-      const carpetas = listaDeCarpetas(o.repos ?? env.FLOWBRAIN_REPOS).map((d) => resolve(cwd, d));
-      // Sin `--clone` para un repo, vale el clon que registró `flowbrain index`.
-      for (const r of await reposIndexados(raiz, carpetas)) if (r.clon && !clones[r.repo]) clones[r.repo] = r.clon;
-      const hoy = o.today ?? new Date().toISOString().slice(0, 10);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(hoy)) throw new ConsultaError("parametro_invalido", L("--today must be YYYY-MM-DD", "--today debe ser AAAA-MM-DD"));
-      const r = await verifyDir(raiz, { repos: clones, carpetas, hoy, dias: entero(o.days, "--days") ?? 90 });
-      const ev = (d: { desde: string; verbo: string; hasta: string; evidencia: string; motivo: string }) => `  ${d.desde} ${d.verbo} ${d.hasta} — ${d.evidencia}: ${d.motivo}`;
-      const lineas = [
+      const folders = folderList(o.repos ?? env.FLOWBRAIN_REPOS).map((d) => resolve(cwd, d));
+      // Without `--clone` for a repo, the clone that `flowbrain index` registered applies.
+      for (const r of await indexedRepos(root, folders)) if (r.clone && !clones[r.repo]) clones[r.repo] = r.clone;
+      const today = o.today ?? new Date().toISOString().slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(today)) throw new QueryError("invalid_parameter", L("--today must be YYYY-MM-DD", "--today debe ser AAAA-MM-DD"));
+      const r = await verifyDir(root, { repos: clones, folders: folders, today: today, days: whole(o.days, "--days") ?? 90 });
+      const ev = (d: { from: string; verb: string; to: string; evidence: string; reason: string }) => `  ${d.from} ${d.verb} ${d.to} — ${d.evidence}: ${d.reason}`;
+      const lines = [
         L(
-          `verified ${r.verificadas} edges: ${r.dudosas.length} doubtful (${r.nuevas.length} new, ${r.recuperadas.length} recovered)`,
-          `verificadas ${r.verificadas} aristas: ${r.dudosas.length} dudosas (${r.nuevas.length} nuevas, ${r.recuperadas.length} recuperadas)`,
+          `verified ${r.verified} edges: ${r.dubious.length} doubtful (${r.new.length} new, ${r.recovered.length} recovered)`,
+          `verificadas ${r.verified} aristas: ${r.dubious.length} dudosas (${r.new.length} nuevas, ${r.recovered.length} recuperadas)`,
         ),
-        ...(r.nuevas.length ? [L("new doubtful:", "nuevas dudosas:"), ...r.nuevas.map(ev)] : []),
-        ...(r.recuperadas.length ? [L("recovered:", "recuperadas:"), ...r.recuperadas.map(ev)] : []),
-        ...(r.noVerificables.length ? [L("no local clone (not verified): ", "sin clon local (no verificadas): ") + r.noVerificables.map((x) => `${x.repo} (${x.aristas})`).join(", ")] : []),
-        ...(r.sinVerificar.length
+        ...(r.new.length ? [L("new doubtful:", "nuevas dudosas:"), ...r.new.map(ev)] : []),
+        ...(r.recovered.length ? [L("recovered:", "recuperadas:"), ...r.recovered.map(ev)] : []),
+        ...(r.unverifiable.length ? [L("no local clone (not verified): ", "sin clon local (no verificadas): ") + r.unverifiable.map((x) => `${x.repo} (${x.edges})`).join(", ")] : []),
+        ...(r.unverified.length
           ? [
-              L(`nodes not verified in ${entero(o.days, "--days") ?? 90} days (${r.sinVerificar.length}): `, `nodos sin verificar en ${entero(o.days, "--days") ?? 90} días (${r.sinVerificar.length}): `) +
-                r.sinVerificar
+              L(`nodes not verified in ${whole(o.days, "--days") ?? 90} days (${r.unverified.length}): `, `nodos sin verificar en ${whole(o.days, "--days") ?? 90} días (${r.unverified.length}): `) +
+                r.unverified
                   .slice(0, 20)
                   .map((n) => n.id)
                   .join(", ") +
-                (r.sinVerificar.length > 20 ? L(`, … (+${r.sinVerificar.length - 20} more)`, `, … (+${r.sinVerificar.length - 20} más)`) : ""),
+                (r.unverified.length > 20 ? L(`, … (+${r.unverified.length - 20} more)`, `, … (+${r.unverified.length - 20} más)`) : ""),
             ]
           : []),
       ];
-      return { codigo: r.nuevas.length > 0 ? 1 : 0, stdout: lineas.join("\n") + "\n", stderr: "" };
+      return { code: r.new.length > 0 ? 1 : 0, stdout: lines.join("\n") + "\n", stderr: "" };
     }
 
-    if (comando === "gen") {
-      if (!arg || !(DESTINOS as readonly string[]).includes(arg)) throw new ConsultaError("parametro_invalido", L(`invalid target: ${arg ?? "(missing)"}; use ${DESTINOS.join(" | ")}`, `destino inválido: ${arg ?? "(falta)"}; usá ${DESTINOS.join(" | ")}`));
-      const ctx = await cargarContexto(raiz);
-      const dir = resolve(cwd, o.repo !== undefined && !ctx.nodo.has(o.repo) ? o.repo : ".");
-      const repo = repoDe(ctx, o.repo !== undefined && ctx.nodo.has(o.repo) ? o.repo : await nombreRepo(dir));
-      const r = generarReglas(arg as Destino, ctx, repo);
-      if (!o.write) return { codigo: 0, stdout: r.contenido, stderr: repo ? "" : L("flowbrain gen: the repo is not in the brain; generating the generic block\n", "flowbrain gen: el repo no está en el brain; se genera el bloque genérico\n") };
-      const cambio = await escribirReglas(dir, r);
-      return { codigo: 0, stdout: `${cambio ? L("written", "escrito") : L("no changes", "sin cambios")}: ${r.ruta}${repo ? ` (${repo.id})` : L(" (no repo node)", " (sin nodo de repo)")}\n`, stderr: "" };
+    if (command === "gen") {
+      if (!arg || !(TARGETS as readonly string[]).includes(arg)) throw new QueryError("invalid_parameter", L(`invalid target: ${arg ?? "(missing)"}; use ${TARGETS.join(" | ")}`, `destino inválido: ${arg ?? "(falta)"}; usá ${TARGETS.join(" | ")}`));
+      const ctx = await loadContext(root);
+      const dir = resolve(cwd, o.repo !== undefined && !ctx.node.has(o.repo) ? o.repo : ".");
+      const repo = repoOf(ctx, o.repo !== undefined && ctx.node.has(o.repo) ? o.repo : await repoName(dir));
+      const r = generateRules(arg as Target, ctx, repo);
+      if (!o.write) return { code: 0, stdout: r.content, stderr: repo ? "" : L("flowbrain gen: the repo is not in the brain; generating the generic block\n", "flowbrain gen: el repo no está en el brain; se genera el bloque genérico\n") };
+      const change = await writeRules(dir, r);
+      return { code: 0, stdout: `${change ? L("written", "escrito") : L("no changes", "sin cambios")}: ${r.path}${repo ? ` (${repo.id})` : L(" (no repo node)", " (sin nodo de repo)")}\n`, stderr: "" };
     }
 
-    if (comando === "note") {
-      const texto = positionals.slice(2).join(" ").trim();
-      if (!arg || !texto) throw new ConsultaError("parametro_invalido", L("usage: flowbrain note <node> <text>", "uso: flowbrain note <nodo> <texto>"));
-      const escritos = await anotar(raiz, [{ id: arg, texto }], "manual");
-      return { codigo: 0, stdout: escritos.length ? L(`note added: ${escritos.join(", ")}\n`, `nota agregada: ${escritos.join(", ")}\n`) : L("the note already existed\n", "la nota ya existía\n"), stderr: "" };
+    if (command === "note") {
+      const text = positionals.slice(2).join(" ").trim();
+      if (!arg || !text) throw new QueryError("invalid_parameter", L("usage: flowbrain note <node> <text>", "uso: flowbrain note <nodo> <texto>"));
+      const written = await annotate(root, [{ id: arg, text: text }], "manual");
+      return { code: 0, stdout: written.length ? L(`note added: ${written.join(", ")}\n`, `nota agregada: ${written.join(", ")}\n`) : L("the note already existed\n", "la nota ya existía\n"), stderr: "" };
     }
 
-    if (comando === "hook") {
-      if (arg !== "claude-code") return { codigo: 2, stdout: "", stderr: L(`unknown hook: ${arg ?? ""}\n`, `hook desconocido: ${arg ?? ""}\n`) };
+    if (command === "hook") {
+      if (arg !== "claude-code") return { code: 2, stdout: "", stderr: L(`unknown hook: ${arg ?? ""}\n`, `hook desconocido: ${arg ?? ""}\n`) };
       try {
-        const entrada = JSON.parse((await stdin()) || "{}") as { prompt?: string; cwd?: string; hook_event_name?: string; session_id?: string; transcript_path?: string };
-        // Sin raíz explícita manda la carpeta de la sesión: su `.flowbrain`, o nada si no está dentro de un proyecto.
-        const regHook = explicita ? raizRegistro : entrada.cwd ? await buscarRegistro(entrada.cwd) : raizRegistro;
-        if (!explicita && !regHook && !(await stat(join(raiz, "_build/graph.json")).then(() => true, () => false))) return { codigo: 0, stdout: "", stderr: "" };
+        const entry = JSON.parse((await stdin()) || "{}") as { prompt?: string; cwd?: string; hook_event_name?: string; session_id?: string; transcript_path?: string };
+        // Without an explicit root the session folder rules: its `.flowbrain`, or nothing if it is not inside a project.
+        const regHook = explicit ? registryRoot : entry.cwd ? await findRegistry(entry.cwd) : registryRoot;
+        if (!explicit && !regHook && !(await stat(join(root, "_build/graph.json")).then(() => true, () => false))) return { code: 0, stdout: "", stderr: "" };
         if (regHook) {
-          // Solo el cerebro del repo donde se está trabajando; fuera de todo repo conocido, nada.
-          const c = entrada.cwd ? (await leerRegistro(regHook)).deDirectorio(entrada.cwd) : null;
-          if (!c) return { codigo: 0, stdout: "", stderr: "" };
-          raiz = c.raiz;
+          // Only the brain of the repo being worked on; outside any known repo, nothing.
+          const c = entry.cwd ? (await readRegistry(regHook)).fromDirectory(entry.cwd) : null;
+          if (!c) return { code: 0, stdout: "", stderr: "" };
+          root = c.root;
         }
-        if (entrada.hook_event_name === "SessionEnd") {
-          const escritos = await hookSessionEnd(entrada, raiz);
-          return { codigo: 0, stdout: "", stderr: escritos.length ? L(`brain: notes saved in ${escritos.join(", ")}\n`, `brain: notas guardadas en ${escritos.join(", ")}\n`) : "" };
+        if (entry.hook_event_name === "SessionEnd") {
+          const written = await hookSessionEnd(entry, root);
+          return { code: 0, stdout: "", stderr: written.length ? L(`brain: notes saved in ${written.join(", ")}\n`, `brain: notas guardadas en ${written.join(", ")}\n`) : "" };
         }
-        const budget = o.budget === undefined ? BUDGET_HOOK : (entero(o.budget, "--budget") ?? BUDGET_HOOK);
-        return { codigo: 0, stdout: await hookUserPromptSubmit(entrada, () => cargarContexto(raiz), budget), stderr: "" };
+        const budget = o.budget === undefined ? BUDGET_HOOK : (whole(o.budget, "--budget") ?? BUDGET_HOOK);
+        return { code: 0, stdout: await hookUserPromptSubmit(entry, () => loadContext(root), budget), stderr: "" };
       } catch (e) {
-        // Un hook roto nunca debe bloquear el prompt del usuario.
-        return { codigo: 0, stdout: "", stderr: `flowbrain hook: ${(e as Error).message}\n` };
+        // A broken hook must never block the user's prompt.
+        return { code: 0, stdout: "", stderr: `flowbrain hook: ${(e as Error).message}\n` };
       }
     }
 
-    // Un comando que no existe se dice antes de cargar el grafo: fuera de un proyecto daría «no compiled graph».
-    if (!CONSULTAS.has(comando)) return { codigo: 2, stdout: "", stderr: L(`unknown command: ${comando}\n\n${ayuda()}`, `comando desconocido: ${comando}\n\n${ayuda()}`) };
-    const budget = o.budget === undefined ? undefined : o.budget === "none" ? null : entero(o.budget, "--budget");
-    const comunes = {
-      ...(o.projection !== undefined ? { proyeccion: o.projection as Proyeccion } : {}),
+    // A command that does not exist is reported before loading the graph: outside a project it would say "no compiled graph".
+    if (!QUERIES.has(command)) return { code: 2, stdout: "", stderr: L(`unknown command: ${command}\n\n${help()}`, `comando desconocido: ${command}\n\n${help()}`) };
+    const budget = o.budget === undefined ? undefined : o.budget === "none" ? null : whole(o.budget, "--budget");
+    const common = {
+      ...(o.projection !== undefined ? { projection: o.projection as Projection } : {}),
       ...(budget !== undefined ? { budget_tokens: budget } : {}),
     };
-    const resuelto = cruzar && CRUZAN.has(comando) ? await crearMulti(raizRegistro!, { cwd }).resolver(cruzar.nombre) : null;
-    const ctx: Contexto = resuelto ? resuelto.ctx : await cargarContexto(raiz);
-    // La consulta que se corre, con el nombre y los argumentos que tiene en el MCP: con eso se anotan los cruces.
-    let consulta: { herramienta: string; args: Record<string, unknown> } | null = null;
-    const q = <A extends object>(herramienta: string, args: A): A => {
-      consulta = { herramienta, args: args as Record<string, unknown> };
+    const resolved = cross && CROSS.has(command) ? await createMulti(registryRoot!, { cwd }).resolve(cross.name) : null;
+    const ctx: Context = resolved ? resolved.ctx : await loadContext(root);
+    // The query that runs, with the name and arguments it has in the MCP: with that the crossings are annotated.
+    let query: { tool: string; args: Record<string, unknown> } | null = null;
+    const q = <A extends object>(tool: string, args: A): A => {
+      query = { tool: tool, args: args as Record<string, unknown> };
       return args;
     };
-    let resultado: unknown;
-    switch (comando) {
+    let result: unknown;
+    switch (command) {
       case "search":
-        if (!arg) throw new ConsultaError("parametro_invalido", L("missing <text>", "falta <texto>"));
-        resultado = buscarNodo(ctx, q("buscar_nodo", { texto: arg, ...opt("tipos", lista(o.types)), ...opt("limite", entero(o.limit, "--limit")), ...comunes }));
+        if (!arg) throw new QueryError("invalid_parameter", L("missing <text>", "falta <texto>"));
+        result = findNode(ctx, q("find_node", { text: arg, ...opt("types", csvList(o.types)), ...opt("limit", whole(o.limit, "--limit")), ...common }));
         break;
       case "traverse":
-        if (!arg) throw new ConsultaError("parametro_invalido", "falta <nodo>");
-        resultado = recorrerGrafo(ctx, q("recorrer_grafo", {
-          nodo: arg,
-          ...opt("verbos", lista(o.verbs)),
-          ...opt("direccion", o.direction as "out" | "in" | "both" | undefined),
-          ...opt("profundidad", entero(o.depth, "--depth")),
-          ...comunes,
+        if (!arg) throw new QueryError("invalid_parameter", "falta <nodo>");
+        result = walkGraph(ctx, q("walk_graph", {
+          node: arg,
+          ...opt("verbs", csvList(o.verbs)),
+          ...opt("direction", o.direction as "out" | "in" | "both" | undefined),
+          ...opt("depth", whole(o.depth, "--depth")),
+          ...common,
         }));
         break;
       case "contract":
-        if (!arg) throw new ConsultaError("parametro_invalido", "falta <nodo>");
-        resultado = contratoDe(ctx, q("contrato_de", { nodo: arg, ...opt("endpoint", o.endpoint), ...comunes }));
+        if (!arg) throw new QueryError("invalid_parameter", "falta <nodo>");
+        result = contractOf(ctx, q("contract_of", { node: arg, ...opt("endpoint", o.endpoint), ...common }));
         break;
       case "trace": {
-        const desde = o.from ?? arg;
-        if (!desde) throw new ConsultaError("parametro_invalido", L("missing --from", "falta --from"));
-        resultado = trazar(ctx, q("trazar", { desde, ...opt("hasta", o.to), ...comunes }));
+        const from = o.from ?? arg;
+        if (!from) throw new QueryError("invalid_parameter", L("missing --from", "falta --from"));
+        result = trace(ctx, q("trace", { from: from, ...opt("to", o.to), ...common }));
         break;
       }
       case "feature":
-        if (!arg) throw new ConsultaError("parametro_invalido", L("missing <id>", "falta <id>"));
-        resultado = funcionalidad(ctx, q("funcionalidad", { id: arg, ...opt("budget_tokens", comunes.budget_tokens) }));
+        if (!arg) throw new QueryError("invalid_parameter", L("missing <id>", "falta <id>"));
+        result = feature(ctx, q("feature", { id: arg, ...opt("budget_tokens", common.budget_tokens) }));
         break;
       case "flow":
-        if (!arg) throw new ConsultaError("parametro_invalido", L("missing <endpoint or symbol>", "falta <endpoint o símbolo>"));
-        resultado = recorrido(ctx, q("recorrido", { desde: arg, ...opt("budget_tokens", comunes.budget_tokens) }));
+        if (!arg) throw new QueryError("invalid_parameter", L("missing <endpoint or symbol>", "falta <endpoint o símbolo>"));
+        result = walk(ctx, q("walk", { from: arg, ...opt("budget_tokens", common.budget_tokens) }));
         break;
       case "screen":
-        if (!arg) throw new ConsultaError("parametro_invalido", L("missing </path>", "falta </ruta>"));
-        resultado = pantalla(ctx, q("pantalla", { ruta: arg, ...opt("budget_tokens", comunes.budget_tokens) }));
+        if (!arg) throw new QueryError("invalid_parameter", L("missing </path>", "falta </ruta>"));
+        result = screen(ctx, q("screen", { path: arg, ...opt("budget_tokens", common.budget_tokens) }));
         break;
       case "callers":
-        if (!arg) throw new ConsultaError("parametro_invalido", L("missing <symbol>", "falta <símbolo>"));
-        resultado = quienLlama(ctx, q("quien_llama", { simbolo: arg, ...opt("profundidad", entero(o.depth, "--depth")), ...opt("budget_tokens", comunes.budget_tokens) }));
+        if (!arg) throw new QueryError("invalid_parameter", L("missing <symbol>", "falta <símbolo>"));
+        result = whoCalls(ctx, q("who_calls", { symbol: arg, ...opt("depth", whole(o.depth, "--depth")), ...opt("budget_tokens", common.budget_tokens) }));
         break;
       case "impact":
-        if (!arg) throw new ConsultaError("parametro_invalido", L("missing <piece>", "falta <pieza>"));
-        resultado = impactoDe(ctx, q("impacto", { pieza: arg, ...opt("budget_tokens", comunes.budget_tokens) }));
+        if (!arg) throw new QueryError("invalid_parameter", L("missing <piece>", "falta <pieza>"));
+        result = impactOf(ctx, q("impact", { piece: arg, ...opt("budget_tokens", common.budget_tokens) }));
         break;
       case "risk": {
         const diff = o.diff === undefined ? undefined : o.diff === "-" ? await stdin() : await readFile(resolve(cwd, o.diff), "utf8");
-        const archivos = positionals.slice(1);
-        resultado = riesgo(ctx, q("riesgo", { ...opt("diff", diff), ...(archivos.length ? { archivos } : {}), ...opt("repo", o.repo), ...opt("profundidad", entero(o.depth, "--depth")), ...opt("budget_tokens", comunes.budget_tokens) }));
+        const files = positionals.slice(1);
+        result = risk(ctx, q("risk", { ...opt("diff", diff), ...(files.length ? { files: files } : {}), ...opt("repo", o.repo), ...opt("depth", whole(o.depth, "--depth")), ...opt("budget_tokens", common.budget_tokens) }));
         break;
       }
       case "parity":
-        if (!arg || !positionals[2]) throw new ConsultaError("parametro_invalido", L("usage: flowbrain parity <old-svc> <new-svc>", "uso: flowbrain parity <svc-viejo> <svc-nuevo>"));
-        resultado = paridad(ctx, { viejo: arg, nuevo: positionals[2], ...opt("budget_tokens", comunes.budget_tokens) });
+        if (!arg || !positionals[2]) throw new QueryError("invalid_parameter", L("usage: flowbrain parity <old-svc> <new-svc>", "uso: flowbrain parity <svc-viejo> <svc-nuevo>"));
+        result = parity(ctx, { old: arg, new: positionals[2], ...opt("budget_tokens", common.budget_tokens) });
         break;
       case "specs":
-        resultado = especificaciones(ctx, { ...opt("funcionalidad", arg), ...opt("estado", o.state), ...opt("tipo", o.type), ...(o.untested ? { sin_test: true } : {}), ...(o.problems ? { con_problema: true } : {}), ...(o.findings ? { con_hallazgo: true } : {}), ...opt("budget_tokens", comunes.budget_tokens) });
+        result = specs(ctx, { ...opt("feature", arg), ...opt("status", o.state), ...opt("type", o.type), ...(o.untested ? { untested: true } : {}), ...(o.problems ? { with_problem: true } : {}), ...(o.findings ? { with_finding: true } : {}), ...opt("budget_tokens", common.budget_tokens) });
         break;
       case "unassigned":
-        resultado = sinAsociar(ctx, { ...opt("carpeta", arg), ...opt("funcionalidad", o.feature), ...opt("limite", entero(o.limit, "--limit")), ...opt("budget_tokens", comunes.budget_tokens) });
+        result = unassigned(ctx, { ...opt("folder", arg), ...opt("feature", o.feature), ...opt("limit", whole(o.limit, "--limit")), ...opt("budget_tokens", common.budget_tokens) });
         break;
       case "fidelity":
-        // Con varios cerebros la fidelidad cruza (se rehace al anotar), con la misma regla que el visor.
-        resultado = fidelidad(ctx, q("fidelidad", {
-          ...opt("archivo", arg),
-          ...opt("min", entero(o.min, "--min")),
-          ...opt("max", entero(o.max, "--max")),
-          ...opt("funcionalidad", o.feature),
-          ...opt("tipo", o.type),
+        // With several brains fidelity crosses (it is redone when annotating), with the same rule as the viewer.
+        result = fidelity(ctx, q("fidelity", {
+          ...opt("file", arg),
+          ...opt("min", whole(o.min, "--min")),
+          ...opt("max", whole(o.max, "--max")),
+          ...opt("feature", o.feature),
+          ...opt("type", o.type),
           ...opt("signal", o.signal),
-          ...opt("limite", entero(o.limit, "--limit")),
-          ...opt("budget_tokens", comunes.budget_tokens),
+          ...opt("limit", whole(o.limit, "--limit")),
+          ...opt("budget_tokens", common.budget_tokens),
           ...(o.plan ? { plan: true } : {}),
-          ...(o.uncertain ? { inciertos: true } : {}),
+          ...(o.uncertain ? { uncertain: true } : {}),
         }));
         break;
       case "calls": {
-        // Dónde se cortan los recorridos por llamadas sin tipo, y qué hay declarado en calls.yaml.
-        const decl = await readFile(join(raiz, ARCHIVO_LLAMADAS), "utf8").then(leerLlamadasDeclaradas, () => null);
-        resultado = {
-          ...llamadasPorResolver(ctx, { ...opt("limite", entero(o.limit, "--limit")), ...(decl ? { declaradas: decl.llamadas } : {}) }),
-          ...(decl?.http.length ? { httpDeclaradas: decl.http.length } : {}),
-          ...(decl?.rechazadas.length ? { malFormadas: decl.rechazadas } : {}),
+        // Where walks are cut by untyped calls, and what is declared in calls.yaml.
+        const decl = await readFile(join(root, CALLS_FILE), "utf8").then(readDeclaredCalls, () => null);
+        result = {
+          ...unresolvedCalls(ctx, { ...opt("limit", whole(o.limit, "--limit")), ...(decl ? { declared: decl.calls } : {}) }),
+          ...(decl?.http.length ? { declaredHttp: decl.http.length } : {}),
+          ...(decl?.rejected.length ? { malformed: decl.rejected } : {}),
         };
         break;
       }
       case "coverage": {
-        // Qué parte del código quedó conectada, cómo anduvo cada extractor del proyecto y si los controles siguen saliendo.
-        const controles = await readFile(join(raiz, ARCHIVO_CONTROLES), "utf8").then(leerControles, () => null);
-        const dirE = join(raiz, "_build/extractors");
-        const extractores = (
-          await Promise.all((await readdir(dirE).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort().map((n) => readFile(join(dirE, n), "utf8").then((t) => JSON.parse(t) as { repo: string; extractores: Array<Omit<InformeExtractorBreve, "repo">> })))
-        ).flatMap((j) => j.extractores.map((e) => ({ ...e, repo: j.repo })));
-        // Lo que el listado de cada repo no leyó (`_build/listing/<repo>.json`, solo si hay algo que avisar).
-        const dirL = join(raiz, "_build/listing");
-        const listados = await Promise.all(
-          (await readdir(dirL).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort().map((n) => readFile(join(dirL, n), "utf8").then((t) => JSON.parse(t) as ListadoBreve)),
+        // What part of the code ended up connected, how each project extractor performed and whether the checks still come out.
+        const controls = await readFile(join(root, CHECKS_FILE), "utf8").then(readChecks, () => null);
+        const dirE = join(root, "_build/extractors");
+        const extractors = (
+          await Promise.all((await readdir(dirE).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort().map((n) => readFile(join(dirE, n), "utf8").then((t) => JSON.parse(t) as { repo: string; extractors: Array<Omit<BriefExtractorReport, "repo">> })))
+        ).flatMap((j) => j.extractors.map((e) => ({ ...e, repo: j.repo })));
+        // What each repo's listing did not read (`_build/listing/<repo>.json`, only if there is something to report).
+        const dirL = join(root, "_build/listing");
+        const listings = await Promise.all(
+          (await readdir(dirL).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort().map((n) => readFile(join(dirL, n), "utf8").then((t) => JSON.parse(t) as BriefListing)),
         );
-        const decl = await readFile(join(raiz, ARCHIVO_LLAMADAS), "utf8").then(leerLlamadasDeclaradas, () => null);
-        resultado = {
-          ...cobertura(ctx, { ...(controles ? { controles: controles.controles } : {}), extractores, listados, ...(decl ? { declaradas: decl.llamadas } : {}) }),
-          ...(decl ? { declaradasEnCalls: { llamadas: decl.llamadas.length, http: decl.http.length } } : {}),
-          ...(controles?.malFormados.length ? { controlesMalFormados: controles.malFormados } : {}),
+        const decl = await readFile(join(root, CALLS_FILE), "utf8").then(readDeclaredCalls, () => null);
+        result = {
+          ...coverage(ctx, { ...(controls ? { controls: controls.controls } : {}), extractors: extractors, listings: listings, ...(decl ? { declared: decl.calls } : {}) }),
+          ...(decl ? { declaredInCalls: { calls: decl.calls.length, http: decl.http.length } } : {}),
+          ...(controls?.malformed.length ? { malformedControls: controls.malformed } : {}),
         };
         break;
       }
       case "drift":
-        // Con varios cerebros la deriva cruza (se rehace al anotar): lo que atiende otro cerebro no es deriva.
-        resultado = deriva(ctx, q("deriva", { ...opt("nodo", arg), ...opt("budget_tokens", comunes.budget_tokens) }));
+        // With several brains drift crosses (it is redone when annotating): what another brain serves is not drift.
+        result = drift(ctx, q("drift", { ...opt("node", arg), ...opt("budget_tokens", common.budget_tokens) }));
         break;
       case "infra":
-        resultado = infra(ctx, q("infra", { ...opt("nodo", arg), ...opt("texto", o.text), ...opt("budget_tokens", comunes.budget_tokens) }));
+        result = infra(ctx, q("infra", { ...opt("node", arg), ...opt("text", o.text), ...opt("budget_tokens", common.budget_tokens) }));
         break;
       case "eval": {
-        const archivo = resolve(raiz, arg ?? "evals/questions.json");
-        const r = evaluar(ctx, leerPreguntas(await readFile(archivo, "utf8")));
-        const minimo = o.min === undefined ? null : Number(o.min);
-        if (minimo !== null && Number.isNaN(minimo)) throw new ConsultaError("parametro_invalido", L("--min must be a number", "--min debe ser un número"));
-        return { codigo: minimo !== null && r.porcentaje < minimo ? 1 : 0, stdout: stringifyCanonical(r), stderr: L(
-            `${r.aciertos}/${r.total} correct (${r.porcentaje}%), coverage of the expected ${r.cobertura}%${r.sinPreguntas.length ? `; no questions: ${r.sinPreguntas.join(", ")}` : ""}\n`,
-            `${r.aciertos}/${r.total} correctas (${r.porcentaje}%), cobertura de lo esperado ${r.cobertura}%${r.sinPreguntas.length ? `; sin preguntas: ${r.sinPreguntas.join(", ")}` : ""}\n`,
+        const file = resolve(root, arg ?? "evals/questions.json");
+        const r = evaluate(ctx, readQuestions(await readFile(file, "utf8")));
+        const min = o.min === undefined ? null : Number(o.min);
+        if (min !== null && Number.isNaN(min)) throw new QueryError("invalid_parameter", L("--min must be a number", "--min debe ser un número"));
+        return { code: min !== null && r.percentage < min ? 1 : 0, stdout: stringifyCanonical(r), stderr: L(
+            `${r.hits}/${r.total} correct (${r.percentage}%), coverage of the expected ${r.coverage}%${r.noQuestions.length ? `; no questions: ${r.noQuestions.join(", ")}` : ""}\n`,
+            `${r.hits}/${r.total} correctas (${r.percentage}%), cobertura de lo esperado ${r.coverage}%${r.noQuestions.length ? `; sin preguntas: ${r.noQuestions.join(", ")}` : ""}\n`,
           ),
         };
       }
       case "context": {
-        if (!o.prompt) throw new ConsultaError("parametro_invalido", L("missing --prompt", "falta --prompt"));
-        const repoDir = o.repo !== undefined ? await nombreRepo(resolve(cwd, o.repo)) : null;
-        const r = contextoParaPrompt(ctx, {
+        if (!o.prompt) throw new QueryError("invalid_parameter", L("missing --prompt", "falta --prompt"));
+        const repoDir = o.repo !== undefined ? await repoName(resolve(cwd, o.repo)) : null;
+        const r = contextForPrompt(ctx, {
           prompt: o.prompt,
           repoDir,
           budget_tokens: typeof budget === "number" ? budget : BUDGET_HOOK,
         });
-        return { codigo: 0, stdout: r.texto, stderr: "" };
+        return { code: 0, stdout: r.text, stderr: "" };
       }
       default:
-        return { codigo: 2, stdout: "", stderr: L(`unknown command: ${comando}\n\n${ayuda()}`, `comando desconocido: ${comando}\n\n${ayuda()}`) };
+        return { code: 2, stdout: "", stderr: L(`unknown command: ${command}\n\n${help()}`, `comando desconocido: ${command}\n\n${help()}`) };
     }
-    const pedida = consulta as { herramienta: string; args: Record<string, unknown> } | null;
-    if (resuelto && pedida && typeof resultado === "object" && resultado !== null && !Array.isArray(resultado)) {
-      resultado = { ...resultado, cerebro: resuelto.nombre, ...(resuelto.sinRevisar ? { sinRevisar: true } : {}), ...(await resuelto.anotar(pedida.herramienta, pedida.args, resultado)) };
+    const requested = query as { tool: string; args: Record<string, unknown> } | null;
+    if (resolved && requested && typeof result === "object" && result !== null && !Array.isArray(result)) {
+      result = { ...result, brain: resolved.name, ...(resolved.unreviewed ? { unreviewed: true } : {}), ...(await resolved.annotate(requested.tool, requested.args, result)) };
     }
-    // El plan de fidelidad es texto para pegarle a un modelo: sale tal cual, no como JSON.
-    if (comando === "fidelity" && o.plan) return { codigo: 0, stdout: (resultado as { plan: string }).plan, stderr: "" };
-    return { codigo: 0, stdout: stringifyCanonical(resultado), stderr: "" };
+    // The fidelity plan is text to paste to a model: it comes out as is, not as JSON.
+    if (command === "fidelity" && o.plan) return { code: 0, stdout: (result as { plan: string }).plan, stderr: "" };
+    return { code: 0, stdout: stringifyCanonical(result), stderr: "" };
   } catch (e) {
-    if (e instanceof CompileError) return { codigo: 1, stdout: "", stderr: e.errores.map(formatError).join("\n") + "\n" };
-    if (e instanceof ConsultaError) {
-      return { codigo: 2, stdout: stringifyCanonical({ error: { codigo: e.codigo, mensaje: e.message } }), stderr: "" };
+    if (e instanceof CompileError) return { code: 1, stdout: "", stderr: e.errors.map(formatError).join("\n") + "\n" };
+    if (e instanceof QueryError) {
+      return { code: 2, stdout: stringifyCanonical({ error: { code: e.code, message: e.message } }), stderr: "" };
     }
-    // Cualquier otro error: el mensaje, sin la traza de Node salvo con FLOWBRAIN_DEBUG=1.
-    return { codigo: 1, stdout: "", stderr: mensajeDeError(e, env) };
+    // Any other error: the message, without Node's trace except with FLOWBRAIN_DEBUG=1.
+    return { code: 1, stdout: "", stderr: errorMessage(e, env) };
   }
 }
 
-/** Un error inesperado para la terminal: su mensaje y, solo con `FLOWBRAIN_DEBUG=1`, la traza. */
-export function mensajeDeError(e: unknown, env: NodeJS.ProcessEnv = process.env): string {
+/** An unexpected error for the terminal: its message and, only with `FLOWBRAIN_DEBUG=1`, the trace. */
+export function errorMessage(e: unknown, env: NodeJS.ProcessEnv = process.env): string {
   const err = e instanceof Error ? e : new Error(String(e));
   if (env["FLOWBRAIN_DEBUG"] === "1") return `flowbrain: ${err.stack ?? err.message}\n`;
   return `flowbrain: ${err.message}\n${L("(FLOWBRAIN_DEBUG=1 for details)", "(FLOWBRAIN_DEBUG=1 para ver el detalle)")}\n`;
 }
 
-/** Los comandos de consulta del `switch` final de `ejecutar`: los que cargan el grafo. Uno que no está, no existe. */
-const CONSULTAS = new Set(["search", "traverse", "contract", "trace", "feature", "flow", "screen", "callers", "impact", "risk", "parity", "specs", "unassigned", "fidelity", "calls", "coverage", "drift", "infra", "eval", "context"]);
+/** The query commands of the final `switch` of `execute`: those that load the graph. One that is not there does not exist. */
+const QUERIES = new Set(["search", "traverse", "contract", "trace", "feature", "flow", "screen", "callers", "impact", "risk", "parity", "specs", "unassigned", "fidelity", "calls", "coverage", "drift", "infra", "eval", "context"]);
 
-/** Comandos de consulta que, con varios cerebros, anotan lo que cruza a otros (los mismos que cruzan en el MCP). */
-const CRUZAN = new Set(["search", "traverse", "contract", "trace", "feature", "flow", "screen", "callers", "impact", "risk", "drift", "infra", "fidelity"]);
+/** Query commands that, with several brains, annotate what crosses into others (the same ones that cross in the MCP). */
+const CROSS = new Set(["search", "traverse", "contract", "trace", "feature", "flow", "screen", "callers", "impact", "risk", "drift", "infra", "fidelity"]);
 
-/** Omite la clave si el valor es undefined (exactOptionalPropertyTypes). */
+/** Omits the key if the value is undefined (exactOptionalPropertyTypes). */
 function opt<K extends string, V>(k: K, v: V | undefined): { [P in K]?: V } {
   return (v === undefined ? {} : { [k]: v }) as { [P in K]?: V };
 }
 
-async function leerStdin(): Promise<string> {
-  const partes: Buffer[] = [];
-  for await (const p of process.stdin) partes.push(p as Buffer);
-  return Buffer.concat(partes).toString("utf8");
+async function readStdin(): Promise<string> {
+  const parts: Buffer[] = [];
+  for await (const p of process.stdin) parts.push(p as Buffer);
+  return Buffer.concat(parts).toString("utf8");
 }
 
-// npx y `npm i -g` invocan el bin a través de un symlink: se compara contra la ruta real.
+// npx and `npm i -g` invoke the bin through a symlink: it is compared against the real path.
 const real = (p: string) => {
   try {
     return realpathSync(p);
@@ -1148,67 +1163,67 @@ const real = (p: string) => {
     return resolve(p);
   }
 };
-const esMain = process.argv[1] !== undefined && real(fileURLToPath(import.meta.url)) === real(process.argv[1]);
-if (esMain && process.argv[2] === "serve") {
-  const { servir } = await import("@flowbrain/mcp");
-  // Indexado automático (en las consultas del MCP): un extractor nuevo o cambiado (un `git pull`) nunca corre desde acá.
-  await servir(process.argv.slice(3), process.env, (raiz) => sincronizarDesdeMcp(raiz, process.env));
-} else if (esMain && process.argv[2] === "viewer" && process.argv.includes("--serve")) {
-  // El visor con edición: un servidor en 127.0.0.1 que queda corriendo hasta Ctrl+C.
+const isMain = process.argv[1] !== undefined && samePath(real(fileURLToPath(import.meta.url)), real(process.argv[1]));
+if (isMain && process.argv[2] === "serve") {
+  const { serve } = await import("@flowbrain/mcp");
+  // Automatic indexing (on MCP queries): a new or changed extractor (a `git pull`) never runs from here.
+  await serve(process.argv.slice(3), process.env, (root) => syncFromMcp(root, process.env));
+} else if (isMain && process.argv[2] === "viewer" && process.argv.includes("--serve")) {
+  // The viewer with editing: a server on 127.0.0.1 that keeps running until Ctrl+C.
   const { values } = parseArgs({ args: process.argv.slice(3), options: { serve: { type: "boolean" }, port: { type: "string" }, root: { type: "string" }, lang: { type: "string" } } });
-  await resolverIdioma({ ...opt("flag", values.lang), env: process.env, cwd: process.cwd() });
-  const carpeta = resolve(process.cwd(), values.root ?? process.env.FLOWBRAIN_ROOT ?? (await buscarRegistro(process.cwd())) ?? ".");
+  await resolveLocale({ ...opt("flag", values.lang), env: process.env, cwd: process.cwd() });
+  const folder = resolve(process.cwd(), values.root ?? process.env.FLOWBRAIN_ROOT ?? (await findRegistry(process.cwd())) ?? ".");
   try {
-    if (!(await esRegistro(carpeta))) throw new Error(L(`no ${ARCHIVO_REGISTRO} in ${carpeta}: run flowbrain install in the project`, `no hay ${ARCHIVO_REGISTRO} en ${carpeta}: corré flowbrain install en el proyecto`));
-    const puerto = values.port === undefined ? undefined : Number(values.port);
-    if (puerto !== undefined && (!Number.isInteger(puerto) || puerto < 0 || puerto > 65535)) throw new Error(L("--port must be a port (0 to 65535)", "--port debe ser un puerto (0 a 65535)"));
-    const { servirVisor } = await import("./servidor-visor.js");
-    const s = await servirVisor(carpeta, puerto);
+    if (!(await isRegistry(folder))) throw new Error(L(`no ${REGISTRY_FILE} in ${folder}: run flowbrain install in the project`, `no hay ${REGISTRY_FILE} en ${folder}: corré flowbrain install en el proyecto`));
+    const port = values.port === undefined ? undefined : Number(values.port);
+    if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535)) throw new Error(L("--port must be a port (0 to 65535)", "--port debe ser un puerto (0 a 65535)"));
+    const { serveViewer } = await import("./viewer-server.js");
+    const s = await serveViewer(folder, port);
     process.stdout.write(
       L(
-        `Editable viewer at ${s.url()}\nOnly this machine can open it. What you fix there is written to ${carpeta}.\nCtrl+C to close it.\n`,
-        `Visor con edición en ${s.url()}\nSolo esta máquina puede abrirlo. Lo que se corrige ahí se escribe en ${carpeta}.\nCtrl+C para cerrarlo.\n`,
+        `Editable viewer at ${s.url()}\nOnly this machine can open it. What you fix there is written to ${folder}.\nCtrl+C to close it.\n`,
+        `Visor con edición en ${s.url()}\nSolo esta máquina puede abrirlo. Lo que se corrige ahí se escribe en ${folder}.\nCtrl+C para cerrarlo.\n`,
       ),
     );
   } catch (e) {
     process.stderr.write(`${(e as Error).message}\n`);
     process.exit(1);
   }
-} else if (esMain) {
-  // Solo se pregunta cuando hay una persona del otro lado.
-  const interactivo = !!(process.stdin.isTTY && process.stdout.isTTY);
-  const preguntar = interactivo ? async (q: string) => {
+} else if (isMain) {
+  // It is only asked when there is a person on the other side.
+  const interactive = !!(process.stdin.isTTY && process.stdout.isTTY);
+  const ask = interactive ? async (q: string) => {
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     try { return await rl.question(q); } finally { rl.close(); }
   } : undefined;
   const args = process.argv.slice(2);
-  // `--lang es` vale también para el menú: se aparta para decidir si se abre.
-  const sinLang = args.filter((a, i) => !(a === "--lang" || a.startsWith("--lang=") || (i > 0 && args[i - 1] === "--lang")));
-  if (interactivo && (sinLang.length === 0 || (sinLang.length === 1 && sinLang[0] === "menu"))) {
-    // Sin argumentos y con una persona del otro lado: el menú.
+  // `--lang es` also applies to the menu: it is set aside to decide whether it opens.
+  const withoutLang = args.filter((a, i) => !(a === "--lang" || a.startsWith("--lang=") || (i > 0 && args[i - 1] === "--lang")));
+  if (interactive && (withoutLang.length === 0 || (withoutLang.length === 1 && withoutLang[0] === "menu"))) {
+    // Without arguments and with a person on the other side: the menu.
     const lang = args.find((a) => a.startsWith("--lang="))?.slice(7) ?? (args.includes("--lang") ? args[args.indexOf("--lang") + 1] : undefined);
-    await resolverIdioma({ ...opt("flag", lang), env: process.env, cwd: process.cwd() });
+    await resolveLocale({ ...opt("flag", lang), env: process.env, cwd: process.cwd() });
     const { menu, terminal } = await import("./menu.js");
-    // Cada comando que corre el menú usa el idioma del menú (que se puede cambiar desde ahí).
-    // El progreso de reindexar va a stderr, en la misma terminal: una línea viva y el resumen de cada cerebro al terminar.
-    const conProgreso = async (a: string[], cwd: string) => {
-      const reporte = crearReporte(process.stderr, { resumenEnVivo: true });
+    // Each command the menu runs uses the menu's language (which can be changed from there).
+    // Reindex progress goes to stderr, in the same terminal: a live line and each brain's summary when it finishes.
+    const withProgress = async (a: string[], cwd: string) => {
+      const report = createReport(process.stderr, { liveSummary: true });
       try {
-        return await ejecutar([...a, "--lang", idiomaDelMenu()], process.env, cwd, leerStdin, preguntar, reporte);
+        return await execute([...a, "--lang", menuLocale()], process.env, cwd, readStdin, ask, report);
       } finally {
-        reporte.terminar();
+        report.finish();
       }
     };
-    await menu(process.cwd(), terminal(conProgreso), { forzarMenu: sinLang[0] === "menu" });
+    await menu(process.cwd(), terminal(withProgress), { forceMenu: withoutLang[0] === "menu" });
     process.exit(0);
   }
-  // Progreso a stderr: una línea que se reescribe en una terminal, líneas simples en un log. Solo lo usan los comandos
-  // que reindexan (`brains apply`, `install`, `sync`); el resumen de cada cerebro sale en vivo si stdout es la terminal.
-  const reporte = crearReporte(process.stderr, { resumenEnVivo: !!process.stdout.isTTY });
-  const r = await ejecutar(args, process.env, process.cwd(), leerStdin, preguntar, reporte)
-    .catch((e: unknown) => ({ codigo: 1, stdout: "", stderr: mensajeDeError(e) }))
-    .finally(() => reporte.terminar());
+  // Progress to stderr: a line that is rewritten in a terminal, plain lines in a log. Only the commands
+  // that reindex use it (`brains apply`, `install`, `sync`); each brain's summary comes out live if stdout is the terminal.
+  const progressReport = createReport(process.stderr, { liveSummary: !!process.stdout.isTTY });
+  const r = await execute(args, process.env, process.cwd(), readStdin, ask, progressReport)
+    .catch((e: unknown) => ({ code: 1, stdout: "", stderr: errorMessage(e) }))
+    .finally(() => progressReport.finish());
   process.stdout.write(r.stdout);
   process.stderr.write(r.stderr);
-  process.exitCode = r.codigo;
+  process.exitCode = r.code;
 }

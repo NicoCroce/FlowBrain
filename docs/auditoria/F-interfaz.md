@@ -8,7 +8,7 @@ el análisis de código y dejaron la interfaz para el final.
 
 Cómo leer las marcas:
 - **[V]** visto por mí en el navegador (Chrome sin cabeza por `scripts/changelog/cdp.mjs` y el navegador del panel).
-- **[L]** leído en el código, con `archivo:línea` (líneas de antes del arreglo).
+- **[L]** leído en el código, con `file:línea` (líneas de antes del arreglo).
 - **[S]** sospecha: razonable, no confirmada.
 
 Y la clase de cada hallazgo:
@@ -29,7 +29,7 @@ Tres proyectos, cada uno con el `flowbrain.html` generado por la versión de est
 | gestDoc | real, tres cerebros (`app`, `design`, `server`); reindexado con `brains apply --approve-extractors` (los extractores habían cambiado de huella con la fase 4) | 3,7 MB | 1.524 |
 | Grande | copia de `~/Personal/Gloouds/.flowbrain` en el scratchpad, reindexada contra los clones (solo lectura), siete cerebros | 46,7 MB (47,0 MB después de los arreglos) | 10.037 |
 
-Las capturas que quedan en el repo (`docs/auditoria/interfaz/`) son solo del proyecto de ejemplo. Recorrí cada vista y
+Las capturas que quedan en el repo (`docs/auditoria/interface/`) son solo del proyecto de ejemplo. Recorrí cada vista y
 cada ficha en castellano e inglés, en 1366 × 860 y en 390 × 844 (teléfono), con la consola abierta
 (`cdp.mjs check`: sin errores ni excepciones en las ocho vistas de los tres proyectos, antes y después). El tema claro no
 existe: la página declara `color-scheme: dark` (`viewer.ts:191`) y se ve igual con el sistema en claro (ver D2).
@@ -38,7 +38,7 @@ existe: la página declara `color-scheme: dark` (`viewer.ts:191`) y se ve igual 
 
 | Medida | Ejemplo | gestDoc | Grande |
 |---|---|---|---|
-| HTML | 0,93 MB | 3,7 MB | 47,0 MB (45,9 MB son el JSON `datos`) |
+| HTML | 0,93 MB | 3,7 MB | 47,0 MB (45,9 MB son el JSON `data`) |
 | `DOMContentLoaded` (servido o `file://`, ya en caché) | 0,07–0,22 s | 0,21 s | 0,9 s |
 | Cambiar de vista (hasta el siguiente cuadro) | 6–72 ms | 3–48 ms | 1–112 ms (Sin asociar e Impacto, las más pesadas) |
 | Escribir en un buscador (peor tecla) | 16–19 ms | 19–38 ms | 20–108 ms (Impacto el peor) |
@@ -47,8 +47,8 @@ existe: la página declara `color-scheme: dark` (`viewer.ts:191`) y se ve igual 
 | Abrir la trazabilidad completa de una tabla | — | — | 73 ms |
 | Memoria JS | — | — | 116 MB |
 
-De qué está hecho el JSON del grande: `funcionalidades` 14,1 MB (13 MB son recorridos expandidos), `cruzado` 7,9 MB,
-`mapa3d` 7,2 MB (aristas 4,4 MB), `edges` 5,8 MB, `codigo` 3,5 MB, `nodes` 3,5 MB. Usable hoy; el peso es D4.
+De qué está hecho el JSON del grande: `features` 14,1 MB (13 MB son recorridos expandidos), `cruzado` 7,9 MB,
+`mapa3d` 7,2 MB (aristas 4,4 MB), `edges` 5,8 MB, `code` 3,5 MB, `nodes` 3,5 MB. Usable hoy; el peso es D4.
 
 ### Tres preguntas reales, cronometradas en el ejemplo
 
@@ -73,7 +73,7 @@ De qué está hecho el JSON del grande: `funcionalidades` 14,1 MB (13 MB son rec
 | Defectos fuera del visor, vistos al auditarlo | 3 | arreglados en el índice (sección 3, dec. 313–315) |
 | Decisiones de diseño | 15 | para el usuario, sin aplicar (D1–D15) |
 
-Lo más importante que se arregló: el visor ya muestra lo que las fases 0–4 agregaron y no se veía (origen `perfil` con
+Lo más importante que se arregló: el visor ya muestra lo que las fases 0–4 agregaron y no se veía (origen `profile` con
 su nombre, confianza al lado de la cobertura en la ficha, «solo si falla» y envoltura en todas las fichas, los huecos de
 lectura en Fidelidad y las llamadas sin resolver en la trazabilidad, como el MCP), no recorta listas en silencio, el
 Diagrama 2D se usa con teclado y cambia de idioma, y los números de la misma ficha coinciden.
@@ -99,32 +99,32 @@ texto que dice que se busca también en los tipos apagados y dónde mirar [V].
 
 **F3. [V] El Diagrama 2D no cambiaba de idioma.** Ejemplo → trazabilidad de `POST /checkout` → EN → ES: las columnas
 seguían en inglés («FEATURES 1», «Depth 1 above the start») y el resto de la página en castellano. El diagrama se arma
-una vez y no escuchaba el cambio de idioma (`viewer-traza.ts:157`). *Arreglo:* se rearma al cambiar de idioma, sin
+una vez y no escuchaba el cambio de idioma (`viewer-trace.ts:157`). *Arreglo:* se rearma al cambiar de idioma, sin
 moverse [V].
 
 **F4. [V] Las columnas del 2D, en singular en castellano y en plural en inglés** («FUNCIONALIDAD 1» / «FEATURES 1»,
-`CAPAS_TZ`, `viewer-3d.ts:1042`). *Arreglo:* plural en los dos («FUNCIONALIDADES», «HOOKS Y COMPONENTES»…) [V].
+`LAYERS_TZ`, `viewer-3d.ts:1042`). *Arreglo:* plural en los dos («FUNCIONALIDADES», «HOOKS Y COMPONENTES»…) [V].
 
 **F5. [L] Una pieza unida por el perfil del proyecto salía como «Inferido (perfil)».** `verificadoTxt`
-(`viewer-traza.ts:673`) solo conocía `curado`, `parser` y `extractor`; lo demás caía en «Inferido (…)», que es el origen
-de menos confianza (0,5) cuando el perfil vale 0,8. La ficha técnica (`viewer-mapa.ts:453`) mostraba el id crudo
+(`viewer-trace.ts:673`) solo conocía `curated`, `parser` y `extractor`; lo demás caía en «Inferido (…)», que es el origen
+de menos confianza (0,5) cuando el perfil vale 0,8. La ficha técnica (`viewer-map.ts:453`) mostraba el id crudo
 («perfil», «inferido») en los dos idiomas. *Arreglo:* los seis orígenes con su nombre en las dos fichas («Lo unió una
-regla del perfil del proyecto», «Leído con patrones de texto»…); test en `traza-visor.test.ts`.
+regla del perfil del proyecto», «Leído con patrones de texto»…); test en `trace-viewer.test.ts`.
 
 **F6. [V] Fidelidad: un archivo que solo fallaba en la lectura mostraba la cadena toda en gris.** gestDoc → Fidelidad →
 `eslint.config.js`, puntaje 0: «Pantalla › HTTP › Endpoint › Llamadas › Datos › Externos», todo «no aplica», y abajo
 «1 import that should go to a file of the repo and do not resolve». La señal `lectura` (huecos de lectura por archivo,
-fase 4) no estaba en ningún eslabón (`CADENA`, `viewer-fidelidad.ts:58`); tampoco `envoltura` ni `errores`. Un puntaje
+fase 4) no estaba en ningún eslabón (`CADENA`, `viewer-fidelity.ts:58`); tampoco `wrapper` ni `errors`. Un puntaje
 bajo sin «ahí se corta» es un vacío mudo. *Arreglo:* eslabón «Lectura» primero, la envoltura en «Endpoint» y el camino
-de error en «Llamadas»; ahora sale «Lectura 0/2» en rojo [V]. Test en `fidelidad-visor.test.ts`.
+de error en «Llamadas»; ahora sale «Lectura 0/2» en rojo [V]. Test en `fidelity-viewer.test.ts`.
 
 **F7. [V] Fidelidad mostraba el markdown del motor tal cual.** Mismo lugar: «check the \`paths\`/\`baseUrl\` of the
 tsconfig» con las comillas invertidas a la vista. *Arreglo:* lo que va entre comillas invertidas se muestra como
 código [V]. (Que esos textos estén en inglés es D5.)
 
-**F8. [L] Los pasos que solo corren si algo falla no se marcaban fuera de la trazabilidad.** `soloSiFalla` no aparecía
-en todo el visor: en Funcionalidades → «Cómo está construida» (`viewer-producto.ts:339`) y en la ficha técnica
-(`viewer-mapa.ts:464`) un `TRPCErrorAdapter.adapt` se veía como un paso más del flujo. *Arreglo:* chip «⚠ solo si falla»
+**F8. [L] Los pasos que solo corren si algo falla no se marcaban fuera de la trazabilidad.** `onlyOnFailure` no aparecía
+en todo el visor: en Funcionalidades → «Cómo está construida» (`viewer-product.ts:339`) y en la ficha técnica
+(`viewer-map.ts:464`) un `TRPCErrorAdapter.adapt` se veía como un paso más del flujo. *Arreglo:* chip «⚠ solo si falla»
 con su explicación, como la insignia del diagrama. Verificado en gestDoc, `GET /api/certificates.getCertificatesByCompany`
 [V].
 
@@ -132,22 +132,22 @@ con su explicación, como la insignia del diagrama. Verificado en gestDoc, `GET 
 la ficha de la trazabilidad y ninguna en `#/n/<id>` (Impacto → abrir una pieza → «ficha técnica»). *Arreglo:* sección
 «Envoltura», en orden, con rol, alcance y «del perfil» cuando la declaró una regla; vacía, dice por qué [V].
 
-**F10. [L] La ficha técnica mostraba la capa con su id** («logica», «otros», `viewer-mapa.ts:466`). *Arreglo:* el mismo
+**F10. [L] La ficha técnica mostraba la capa con su id** («logica», «otros», `viewer-map.ts:466`). *Arreglo:* el mismo
 nombre que en el resto («Lógica», «Sin capa») [V].
 
 **F11. [L] La trazabilidad del visor solo tenía los huecos HTTP.** `redFlujo()` (`viewer-3d.ts:479`) armaba los huecos
-con la deriva; las llamadas entre métodos que el parser no resolvió (`estructura.sinResolver`) no llegaban, y por MCP
-`trazabilidad` sí (`huecosDelIndice`, `core/src/trazabilidad.ts:727`). La ficha además decía para todo hueco «ningún
-endpoint atiende esa ruta» (`viewer-traza.ts:820`). *Arreglo:* `simbolosDelVisor` manda `sinResolver` (core,
-`engine/codigo.ts`), el visor los suma a la cadena con su propio texto («el parser no supo a qué método llama: el
+con la deriva; las llamadas entre métodos que el parser no resolvió (`estructura.unresolved`) no llegaban, y por MCP
+`traceability` sí (`indexGaps`, `core/src/traceability.ts:727`). La ficha además decía para todo hueco «ningún
+endpoint atiende esa ruta» (`viewer-trace.ts:820`). *Arreglo:* `viewerSymbols` manda `unresolved` (core,
+`engine/code.ts`), el visor los suma a la cadena con su propio texto («el parser no supo a qué método llama: el
 recorrido puede seguir por ahí»). En el grande, una traza de `usuarios` pasa de 0 a 20 huecos con línea [V]. Test en
-`core/test/codigo.test.ts`.
+`core/test/code.test.ts`.
 
 **F12. [L] La ficha de la trazabilidad no mostraba la confianza, y pintaba la fidelidad con otros tramos.**
-`fidelidadHtml` (`viewer-traza.ts:687`) mostraba solo la cobertura, verde desde 90 y con una variable `--ok` que no
+`fidelidadHtml` (`viewer-trace.ts:687`) mostraba solo la cobertura, verde desde 90 y con una variable `--ok` que no
 existe; Fidelidad pinta verde desde 80. Un archivo con 85 salía amarillo en un lado y verde en el otro. *Arreglo:* los
 tramos y colores de Fidelidad, y la confianza al lado («confianza 72», con su reparto por origen en el título) [V]. Test
-en `traza-visor.test.ts`.
+en `trace-viewer.test.ts`.
 
 ### Topes y vacíos
 
@@ -156,7 +156,7 @@ desde» (14), «Expone» (14), Infraestructura (6, y 4 detalles), las líneas de
 de una funcionalidad (12), las columnas por llamador (12, con «…») y las tablas de columnas (40), y con «y N más» pero sin
 forma de verlos en «Quién lo usa», «Llamadas en el código», «Recorrido» (18 pasos), campos que no coinciden (8) y toda
 lista de piezas (`listaIds`, 10–12). *Arreglo:* todas completas (la ficha ya tiene scroll); un test impide que vuelva un
-`slice(0, N)` a ese código. `topes.test.ts` sigue pasando.
+`slice(0, N)` a ese código. `caps.test.ts` sigue pasando.
 
 **F14. [V] «Huecos en la cadena» cortaba en 30 sin poder ver el resto, y sin huecos desaparecía.** `viewer-3d.ts:1084`.
 *Arreglo:* «Ver los N», como las capas de la misma ficha; sin huecos, «Ninguno registrado» con lo que eso significa y
@@ -169,23 +169,23 @@ dónde está lo que el índice no leyó [V].
 «confirmarCheckou / t» (`word-break: break-word` en `.tz-fx-v`). *Arreglo:* el chip ocupa a lo sumo el ancho de la
 columna y corta con «…», con el nombre completo en el título [V].
 
-**F24. [L] Una funcionalidad sin pantallas decía solo «ninguna»** (`viewer-traza.ts:1106`). *Arreglo:* dice las tres
+**F24. [L] Una funcionalidad sin pantallas decía solo «ninguna»** (`viewer-trace.ts:1106`). *Arreglo:* dice las tres
 causas posibles (no tiene front, el front no está indexado, sus pantallas no están asociadas) y adónde ir.
 
-**F23. [L] El impacto de un símbolo sin llamadores no mencionaba al framework** (`viewer-mapa.ts:360`), que es lo primero
-que avisa `quien_llama` desde la decisión 301. *Arreglo:* el mismo motivo que el MCP (listener, subscriber, handler
+**F23. [L] El impacto de un símbolo sin llamadores no mencionaba al framework** (`viewer-map.ts:360`), que es lo primero
+que avisa `who_calls` desde la decisión 301. *Arreglo:* el mismo motivo que el MCP (listener, subscriber, handler
 registrado por decorador o por nombre).
 
 ### Mismo dato, otro nombre
 
 **F17. [L] Capas y verbos con nombres distintos según la vista.** «Datos e integraciones» en Funcionalidades y «Datos»
-en el resto (`viewer-producto.ts:327`); `lee_de` era «lee» en Impacto y en Funcionalidades y «lee de» en el 3D; a la
-ficha técnica le faltaban `navega_a`, `pertenece_a`, `contiene`, `decidido_por` y `expone` (salían crudos); el 3D
+en el resto (`viewer-product.ts:327`); `reads_from` era «lee» en Impacto y en Funcionalidades y «lee de» en el 3D; a la
+ficha técnica le faltaban `navigates_to`, `belongs_to`, `contains`, `decided_by` y `exposes` (salían crudos); el 3D
 reemplazaba solo el primer guion bajo del verbo en castellano. *Arreglo:* «Datos» y «lee de» en todas, los verbos que
 faltaban, todos los guiones bajos.
 
 **F25. [L] El mismo recorte del recorrido, con dos explicaciones.** Funcionalidades: «recortado para que se pueda leer»;
-3D: «se cortó por profundidad o cantidad de pasos». Es el mismo `truncado`. *Arreglo:* el texto del 3D en los dos, con
+3D: «se cortó por profundidad o cantidad de pasos». Es el mismo `truncated`. *Arreglo:* el texto del 3D en los dos, con
 el comando para verlo completo.
 
 **F18. [L] El resumen de la trazabilidad en castellano decía «1 piezas» y números sin separador**
@@ -194,10 +194,10 @@ el comando para verlo completo.
 ### Teclado y accesibilidad
 
 **F19. [V] Las cifras que filtran no respondían al teclado, y al filtrar el foco se iba al principio.** Contratos → Tab
-hasta «llamadas que nadie atiende» → Enter: nada. Tienen `role="button" tabindex="0"` (`viewer-filtros.ts:36`) pero solo
+hasta «llamadas que nadie atiende» → Enter: nada. Tienen `role="button" tabindex="0"` (`viewer-filters.ts:36`) pero solo
 Especificaciones atendía Enter. Y como la vista se repinta entera, el foco volvía a `<body>`. *Arreglo:* todo lo que se
 presenta como botón sin serlo se activa con Enter o Espacio (una sola vez; si la pantalla ya lo atendió no se repite) y,
-al filtrar, el foco vuelve al mismo control [V]. Tests en `interfaz.test.ts`.
+al filtrar, el foco vuelve al mismo control [V]. Tests en `interface.test.ts`.
 
 **F20. [V] El Diagrama 2D no se podía usar con teclado.** Las cajas son `<g>` que solo responden al puntero; los botones
 de zoom tenían `aria-label="−"` y `"+"`; el `<svg role="img">` no tenía nombre. *Arreglo:* cada caja es un botón (Tab la
@@ -209,10 +209,10 @@ alcanza, se ilumina su camino, el diagrama se corre si quedó afuera, Enter abre
 
 ### Rendimiento
 
-**F22. [L] Búsquedas lineales repetidas.** `porArchivo` de Fidelidad recorría todas las filas por consulta
-(`viewer-fidelidad.ts:94`), y el pedido la llama por ítem: O(n²) con miles de archivos. `nombreDe` de la trazabilidad
+**F22. [L] Búsquedas lineales repetidas.** `byFile` de Fidelidad recorría todas las filas por consulta
+(`viewer-fidelity.ts:94`), y el pedido la llama por ítem: O(n²) con miles de archivos. `nombreDe` de la trazabilidad
 filtraba todos los nodos por hueco (`viewer-3d.ts:1082`). `verificadoTxt` calculaba algo que no usaba
-(`viewer-traza.ts:672`). *Arreglo:* un índice por archivo, el índice de la traza que ya existía y fuera el código
+(`viewer-trace.ts:672`). *Arreglo:* un índice por archivo, el índice de la traza que ya existía y fuera el código
 muerto. En el grande no se notaba (lo medido en la sección 0 ya era así); con pedidos de miles de archivos sí.
 
 ---
@@ -229,7 +229,7 @@ Eran del índice, no de la interfaz. Se arreglaron en el mismo commit, a pedido 
    Arreglado (dec. 314), con el caso sumado al banco: 23 → 0 columnas falsas; además el `include` ahora suma la tabla
    que lee (178 → 233 accesos).
 3. **[L] Contratos detectaba un índice viejo comparando el texto de un aviso**, y la regex confundía otro aviso.
-   Arreglado (dec. 315) con un dato del motor (`campos.reposSinCampos`).
+   Arreglado (dec. 315) con un dato del motor (`fields.reposWithoutFields`).
 
 ---
 
@@ -240,10 +240,10 @@ Cada una con opciones, qué gana y qué pierde, y mi recomendación marcada con 
 ### D1. Colores que significan dos cosas [V][L]
 
 Hoy: el segundo cerebro es dorado (`COLOR_C[1] = "#F5B94A"`, `viewer-3d.ts:78`), el mismo dorado de los saltos entre
-cerebros y de la insignia «solo si falla»; `cors` y `seguridad` comparten color en la envoltura; los chips de capa usan
+cerebros y de la insignia «solo si falla»; `cors` y `security` comparten color en la envoltura; los chips de capa usan
 los colores de los tipos de nodo (Interfaz = endpoint, Dominio = funcionalidad, Datos = tabla); con 9 cerebros o más los
 colores se repiten (`i % 8`). Tienda verde y Tablas verde conviven en el 3D. Captura:
-`interfaz/d1-paleta-cerebros-y-saltos.webp` (envíos en dorado).
+`interface/d1-paleta-brains-y-saltos.webp` (envíos en dorado).
 
 | Opción | Gana | Pierde |
 |---|---|---|
@@ -265,7 +265,7 @@ Hoy solo hay tema oscuro (`color-scheme: dark`), también con el sistema en clar
 
 Hoy a 390 px la cabecera ocupa 340 px (ocho enlaces, vista, idioma y agente en tres filas) y el Mapa 3D queda debajo de
 todo el panel izquierdo: para ver el mapa hay que bajar una pantalla y media. A 800 px el botón «Agente» ya pasa a otra
-fila. Nada queda cortado ni hay scroll horizontal. Captura: `interfaz/d2-mapa-3d-en-telefono.jpg`.
+fila. Nada queda cortado ni hay scroll horizontal. Captura: `interface/d2-mapa-3d-en-telefono.jpg`.
 
 | Opción | Gana | Pierde |
 |---|---|---|
@@ -275,8 +275,8 @@ fila. Nada queda cortado ni hay scroll horizontal. Captura: `interfaz/d2-mapa-3d
 
 ### D4. Peso del HTML en proyectos grandes [V]
 
-47 MB en el grande; carga en 0,9 s en esta máquina, pero se duplica: `edges` y `mapa3d.aristas` son casi las mismas
-aristas en dos formatos, y `funcionalidades` lleva los recorridos expandidos (13 MB) aunque `features.json` ya los guarda
+47 MB en el grande; carga en 0,9 s en esta máquina, pero se duplica: `edges` y `mapa3d.edges` son casi las mismas
+aristas en dos formatos, y `features` lleva los recorridos expandidos (13 MB) aunque `features.json` ya los guarda
 como grafo compartido desde la decisión 304.
 
 | Opción | Gana | Pierde |
@@ -302,7 +302,7 @@ texto de cada fila.
 ### D6. Perfil del proyecto, su vigencia y los avisos del índice [L]
 
 Nada de esto llega al visor: si el perfil quedó viejo (reglas que dejaron de coincidir, código que nada cubre), los
-`stacks` reconocidos, los avisos de `fidelidad`/`coverage` (archivos sin capa, perfil, inciertos) que el MCP sí da.
+`stacks` reconocidos, los avisos de `fidelity`/`coverage` (archivos sin capa, perfil, inciertos) que el MCP sí da.
 Para «¿qué no entendió FlowBrain?» es la pieza que falta.
 
 | Opción | Gana | Pierde |
@@ -314,7 +314,7 @@ Para «¿qué no entendió FlowBrain?» es la pieza que falta.
 ### D7. Filtro por capa en todas las vistas [L]
 
 Hoy filtran por capa Fidelidad, Sin asociar y el Diagrama 2D (que lo comparte con el 3D de la traza). Impacto (lista
-y detalle) y el Mapa 3D general no. El MCP `impacto` resume por capa.
+y detalle) y el Mapa 3D general no. El MCP `impact` resume por capa.
 
 | Opción | Gana | Pierde |
 |---|---|---|
@@ -358,7 +358,7 @@ Profundidad 1» en la traza.
 ### D11. «Vista» del Mapa 3D sin ninguna marcada al abrir [V]
 
 Al abrir, Tests y Archivos están apagados y eso no coincide con ningún preset (Producto, Arquitectura, Código, Todo), así
-que ninguno queda marcado. Captura: `interfaz/d3-vista-sin-preset-marcado.webp`.
+que ninguno queda marcado. Captura: `interface/d3-vista-sin-preset-marcado.webp`.
 
 | Opción | Gana | Pierde |
 |---|---|---|
@@ -379,8 +379,8 @@ La cabecera del panel cuenta lo visible; las filas de cerebros cuentan todo, con
 ### D13. Topes que avisan pero no tienen camino [L]
 
 Quedan tres, cada uno con su razón: 36 etiquetas en la trazabilidad 3D (`TOPE_ETQ`, legibilidad), 200 resultados por
-lista en el panel del agente (`viewer-pedido.ts:415`), y 590 caracteres del texto para el modelo en Contratos
-(`viewer-contratos.ts:284`).
+lista en el panel del agente (`viewer-order.ts:415`), y 590 caracteres del texto para el modelo en Contratos
+(`viewer-contracts.ts:284`).
 
 | Opción | Gana | Pierde |
 |---|---|---|
@@ -389,7 +389,7 @@ lista en el panel del agente (`viewer-pedido.ts:415`), y 590 caracteres del text
 
 ### D14. Buscadores sin espera entre teclas [V][L]
 
-Cada tecla repinta la vista entera (`viewer-filtros.ts:177-190`). Medido en el grande: hasta 108 ms por tecla en
+Cada tecla repinta la vista entera (`viewer-filters.ts:177-190`). Medido en el grande: hasta 108 ms por tecla en
 Impacto. Se nota apenas.
 
 | Opción | Gana | Pierde |

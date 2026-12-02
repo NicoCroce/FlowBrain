@@ -12,7 +12,7 @@ Both pages are generated from one shared source, `scripts/changelog/content.mjs`
 (`scripts/changelog/build.mjs`). Never edit the HTML by hand.
 
 Argument: the version (`0.6.0`). Optionally `--cut <commit>` when the version is published from a cut commit
-(`pnpm release x.y.z --desde <commit>`); then the code to shoot is that commit, not `main`.
+(`pnpm release x.y.z --from <commit>`); then the code to shoot is that commit, not `main`.
 
 Talk to the user in Spanish; the entries go in English and Spanish, in user language (what the user sees and does,
 not internals). Commit messages in English, never with Claude attribution (no Co-Authored-By, no «Generated with»).
@@ -52,12 +52,12 @@ node scripts/changelog/sample.mjs <scratchpad>/sample [--cli <checkout>] [--port
   (`git worktree add --detach <scratchpad>/wt <cut>` and `pnpm install --offline` in it) and pass `--cli <scratchpad>/wt`.
   Remove the worktree at the end (`git worktree remove --force`).
 - It runs with `HOME=<dir>/home`, so the MCP is never registered in the user's configuration.
-- It prints a `.claude/launch.json` entry (`changelog-sample`, with `FLOWBRAIN_AGENTE` pointing at
+- It prints a `.claude/launch.json` entry (`changelog-sample`, with `FLOWBRAIN_AGENT` pointing at
   `scripts/changelog/fake-agent.mjs`). Add it (pick a free port) and start it with `preview_start`; never run
   servers with Bash. `.claude/launch.json` is not versioned: remove the entry when done.
 - If a new feature needs data the sample lacks, add it to `scripts/changelog/sample/` (repos overlay or
   `flowbrain/<brain>/product|_drafts`) so the next run has it too, and say so in the commit.
-- The fake agent answers batches without cost: an «assign files» request resolves `productos.ts` and `carrito.ts`
+- The fake agent answers batches without cost: an «assign files» request resolves `products.ts` and `cart.ts`
   and leaves `App.tsx`/`main.tsx` unresolved with a reason; any other request leaves the draft
   `feat-pagos-webhook.md`. `FAKE_AGENT_WAIT` (ms, default 20000) gives time to shoot the Working stage.
 
@@ -65,16 +65,16 @@ Shoot with headless Chrome (sharp, 1.5x) through `scripts/changelog/cdp.mjs` (co
 
 ```bash
 node scripts/changelog/cdp.mjs launch <scratchpad>/chrome
-node scripts/changelog/cdp.mjs nav "http://127.0.0.1:4811/#/grafo"
+node scripts/changelog/cdp.mjs nav "http://127.0.0.1:4811/#/graph"
 node scripts/changelog/cdp.mjs click 'button[data-acc=tz]'
 node scripts/changelog/cdp.mjs shot changelog/img/060-<what>.webp          # whole viewport, 2400x1370
 node scripts/changelog/cdp.mjs shot changelog/img/060-<what>.webp 1180,60,420,800   # crop, CSS px
 node scripts/changelog/cdp.mjs stop
 ```
 
-- Routes: `#/funcionalidades`, `#/pantallas`, `#/grafo`, `#/especificaciones`, `#/sin-asociar`, `#/impacto`,
-  `#/contratos`, `#/fidelidad`, `#/borradores`, `#/f/<brain>%2F<feat>`, `#/p/<screen id>`. The viewer keeps its
-  state in `localStorage` (`flowbrain.pedido`); clear it to start clean. Prefer `click` (real mouse) over JS clicks:
+- Routes: `#/features`, `#/screens`, `#/graph`, `#/specs`, `#/unassigned`, `#/impact`,
+  `#/contracts`, `#/fidelity`, `#/drafts`, `#/f/<brain>%2F<feat>`, `#/p/<screen id>`. The viewer keeps its
+  state in `localStorage` (`flowbrain.request`); clear it to start clean. Prefer `click` (real mouse) over JS clicks:
   some panels only open on real input.
 - Name files `<version without dots, 3 digits>-<what in English>.webp` (`060-agent-history.webp`), WebP quality 88.
   Look at every shot before using it (convert a small JPEG copy with `sips` to view it). Keep each under ~200 KB.

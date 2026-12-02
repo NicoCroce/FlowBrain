@@ -1,44 +1,44 @@
-service: usuarios
+service: users
 provider:
   name: aws
   runtime: nodejs20.x
   environment:
-    TABLA_USUARIOS: usuarios-${sls:stage}
-    TOKEN_SECRETO: valor-de-serverless
+    TABLE_USERS: users-${sls:stage}
+    TOKEN_SECRET: valor-de-serverless
 functions:
-  listar:
-    handler: src/handlers/usuarios.listar
+  list:
+    handler: src/handlers/users.list
     events:
       - http:
-          path: usuarios
+          path: users
           method: get
-  obtener:
-    handler: src/handlers/usuarios.obtener
+  get:
+    handler: src/handlers/users.get
     events:
-      - http: GET usuarios/{id}
-  crear:
-    handler: src/handlers/usuarios.crear
+      - http: GET users/{id}
+  create:
+    handler: src/handlers/users.create
     events:
       - httpApi:
-          path: /usuarios
+          path: /users
           method: post
-  todo:
-    handler: src/handlers/usuarios.todo
+  all:
+    handler: src/handlers/users.all
     events:
       - httpApi: "*"
-  limpiar:
-    handler: src/tareas.limpiar
+  clean:
+    handler: src/tasks.clean
     events:
       - schedule: rate(1 day)
-  procesar:
-    handler: src/handlers/pedidos.procesar
+  process:
+    handler: src/handlers/orders.process
     events:
       - sqs:
           arn:
-            Fn::GetAtt: [ColaPedidos, Arn]
+            Fn::GetAtt: [QueueOrders, Arn]
 resources:
   Resources:
-    ColaPedidos:
+    QueueOrders:
       Type: AWS::SQS::Queue
       Properties:
-        QueueName: cola-pedidos
+        QueueName: queue-orders

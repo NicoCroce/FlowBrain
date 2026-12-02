@@ -1,3 +1,3 @@
-export async function buscar() {
+export async function find() {
   return [];
 }

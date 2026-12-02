@@ -1,0 +1,729 @@
+{
+  "impact table-ticket-comments": {
+    "error": false,
+    "response": {
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "nothing depends on this piece in the graph"
+      ],
+      "piece": "table-ticket-comments",
+      "summary": {
+        "byDepth": {},
+        "byType": {},
+        "pieces": 0
+      },
+      "technical": [],
+      "type": "table"
+    }
+  },
+  "impact table-ticket-events": {
+    "error": false,
+    "response": {
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "nothing depends on this piece in the graph"
+      ],
+      "piece": "table-ticket-events",
+      "summary": {
+        "byDepth": {},
+        "byType": {},
+        "pieces": 0
+      },
+      "technical": [],
+      "type": "table"
+    }
+  },
+  "impact table-tickets": {
+    "error": false,
+    "response": {
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "nothing depends on this piece in the graph"
+      ],
+      "piece": "table-tickets",
+      "summary": {
+        "byDepth": {},
+        "byType": {},
+        "pieces": 0
+      },
+      "technical": [],
+      "type": "table"
+    }
+  },
+  "traceability svc-api:DELETE:/api/v1/tickets/{id}": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:DELETE:/api/v1/tickets/{id}",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/controllers/api/v1/tickets_controller.rb#L24",
+          "from": "svc-api",
+          "to": "svc-api:DELETE:/api/v1/tickets/{id}",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:DELETE:/api/v1/tickets/{id}",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:GET:/api/v1/tickets": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/api/v1/tickets",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/controllers/api/v1/tickets_controller.rb#L6",
+          "from": "svc-api",
+          "to": "svc-api:GET:/api/v1/tickets",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/api/v1/tickets",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:GET:/api/v1/tickets/{id}": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/api/v1/tickets/{id}",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/controllers/api/v1/tickets_controller.rb#L10",
+          "from": "svc-api",
+          "to": "svc-api:GET:/api/v1/tickets/{id}",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/api/v1/tickets/{id}",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:GET:/health": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/health",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/controllers/health_controller.rb#L2",
+          "from": "svc-api",
+          "to": "svc-api:GET:/health",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/health",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:GET:/internal/stats": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/internal/stats",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/controllers/reports_controller.rb#L4",
+          "from": "svc-api",
+          "to": "svc-api:GET:/internal/stats",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/internal/stats",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "authenticate_user! (guard, class) @ repo-api:app/controllers/reports_controller.rb#L2 · code ApplicationController.authenticate_user! @ repo-api:app/controllers/application_controller.rb"
+          ],
+          "endpoints": [
+            "svc-api:GET:/internal/stats"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:PATCH:/api/v1/tickets/{id}": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:PATCH:/api/v1/tickets/{id}",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/controllers/api/v1/tickets_controller.rb#L19",
+          "from": "svc-api",
+          "to": "svc-api:PATCH:/api/v1/tickets/{id}",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:PATCH:/api/v1/tickets/{id}",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:POST:/api/v1/tickets": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:POST:/api/v1/tickets",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/controllers/api/v1/tickets_controller.rb#L14",
+          "from": "svc-api",
+          "to": "svc-api:POST:/api/v1/tickets",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:POST:/api/v1/tickets",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:POST:/api/v1/tickets/{ticket_id}/comments": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:POST:/api/v1/tickets/{ticket_id}/comments",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/controllers/api/v1/comments_controller.rb#L6",
+          "from": "svc-api",
+          "to": "svc-api:POST:/api/v1/tickets/{ticket_id}/comments",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:POST:/api/v1/tickets/{ticket_id}/comments",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:PUT:/api/v1/tickets/{id}": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:PUT:/api/v1/tickets/{id}",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/controllers/api/v1/tickets_controller.rb#L19",
+          "from": "svc-api",
+          "to": "svc-api:PUT:/api/v1/tickets/{id}",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:PUT:/api/v1/tickets/{id}",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:QUEUE:/escalations": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:QUEUE:/escalations",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/jobs/escalate_ticket_job.rb#L4",
+          "from": "svc-api",
+          "to": "svc-api:QUEUE:/escalations",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:QUEUE:/escalations",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "walk DELETE /api/v1/tickets/{id}": {
+    "error": false,
+    "response": {
+      "handler": "TicketsController.destroy @ repo-api:app/controllers/api/v1/tickets_controller.rb#L24",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:DELETE:/api/v1/tickets/{id}",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/controllers/api/v1/tickets_controller.rb#L24",
+          "layer": "data",
+          "n": 0,
+          "symbol": "TicketsController.destroy"
+        }
+      ]
+    }
+  },
+  "walk GET /api/v1/tickets": {
+    "error": false,
+    "response": {
+      "handler": "TicketsController.index @ repo-api:app/controllers/api/v1/tickets_controller.rb#L6",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:GET:/api/v1/tickets",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/controllers/api/v1/tickets_controller.rb#L6",
+          "layer": "data",
+          "n": 0,
+          "symbol": "TicketsController.index"
+        }
+      ]
+    }
+  },
+  "walk GET /api/v1/tickets/{id}": {
+    "error": false,
+    "response": {
+      "handler": "TicketsController.show @ repo-api:app/controllers/api/v1/tickets_controller.rb#L10",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:GET:/api/v1/tickets/{id}",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/controllers/api/v1/tickets_controller.rb#L10",
+          "layer": "data",
+          "n": 0,
+          "symbol": "TicketsController.show"
+        }
+      ]
+    }
+  },
+  "walk GET /health": {
+    "error": false,
+    "response": {
+      "handler": "HealthController.show @ repo-api:app/controllers/health_controller.rb#L2",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:GET:/health",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/controllers/health_controller.rb#L2",
+          "layer": "entry",
+          "n": 0,
+          "symbol": "HealthController.show"
+        }
+      ]
+    }
+  },
+  "walk GET /internal/stats": {
+    "error": false,
+    "response": {
+      "handler": "ReportsController.show @ repo-api:app/controllers/reports_controller.rb#L4",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:GET:/internal/stats",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/controllers/reports_controller.rb#L4",
+          "layer": "entry",
+          "n": 0,
+          "symbol": "ReportsController.show"
+        }
+      ],
+      "wrappedBy": [
+        "authenticate_user! (guard, class) @ repo-api:app/controllers/reports_controller.rb#L2 · code ApplicationController.authenticate_user! @ repo-api:app/controllers/application_controller.rb"
+      ]
+    }
+  },
+  "walk PATCH /api/v1/tickets/{id}": {
+    "error": false,
+    "response": {
+      "handler": "TicketsController.update @ repo-api:app/controllers/api/v1/tickets_controller.rb#L19",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:PATCH:/api/v1/tickets/{id}",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/controllers/api/v1/tickets_controller.rb#L19",
+          "layer": "data",
+          "n": 0,
+          "symbol": "TicketsController.update"
+        }
+      ]
+    }
+  },
+  "walk POST /api/v1/tickets": {
+    "error": false,
+    "response": {
+      "handler": "TicketsController.create @ repo-api:app/controllers/api/v1/tickets_controller.rb#L14",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:POST:/api/v1/tickets",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/controllers/api/v1/tickets_controller.rb#L14",
+          "layer": "data",
+          "n": 0,
+          "symbol": "TicketsController.create"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:app/controllers/application_controller.rb#L6",
+          "layer": "entry",
+          "n": 1,
+          "symbol": "ApplicationController.current_user_id"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:app/controllers/api/v1/tickets_controller.rb#L31",
+          "layer": "data",
+          "n": 1,
+          "symbol": "TicketsController.ticket_params"
+        }
+      ]
+    }
+  },
+  "walk POST /api/v1/tickets/{ticket_id}/comments": {
+    "error": false,
+    "response": {
+      "handler": "CommentsController.create @ repo-api:app/controllers/api/v1/comments_controller.rb#L6",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:POST:/api/v1/tickets/{ticket_id}/comments",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/controllers/api/v1/comments_controller.rb#L6",
+          "layer": "data",
+          "n": 0,
+          "symbol": "CommentsController.create"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:app/controllers/application_controller.rb#L6",
+          "layer": "entry",
+          "n": 1,
+          "symbol": "ApplicationController.current_user_id"
+        }
+      ]
+    }
+  },
+  "walk PUT /api/v1/tickets/{id}": {
+    "error": false,
+    "response": {
+      "handler": "TicketsController.update @ repo-api:app/controllers/api/v1/tickets_controller.rb#L19",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:PUT:/api/v1/tickets/{id}",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/controllers/api/v1/tickets_controller.rb#L19",
+          "layer": "data",
+          "n": 0,
+          "symbol": "TicketsController.update"
+        }
+      ]
+    }
+  },
+  "walk QUEUE /escalations": {
+    "error": false,
+    "response": {
+      "handler": "EscalateTicketJob.perform @ repo-api:app/jobs/escalate_ticket_job.rb#L4",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:QUEUE:/escalations",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/jobs/escalate_ticket_job.rb#L4",
+          "layer": "logic",
+          "n": 0,
+          "symbol": "EscalateTicketJob.perform"
+        }
+      ]
+    }
+  }
+}

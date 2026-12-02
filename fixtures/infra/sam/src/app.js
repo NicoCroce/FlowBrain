@@ -1,5 +1,5 @@
-exports.listar = async () => ({ statusCode: 200, body: "[]" });
+exports.list = async () => ({ statusCode: 200, body: "[]" });
 
-module.exports.crear = async (evento) => ({ statusCode: 201, body: evento.body });
+module.exports.create = async (event) => ({ statusCode: 201, body: event.body });
 
-exports.consumir = async (evento) => evento.Records.length;
+exports.consume = async (event) => event.Records.length;

@@ -1,4 +1,0 @@
-{
-  "name": "prueba/laravel-controlador",
-  "require": { "laravel/framework": "^10.0" }
-}

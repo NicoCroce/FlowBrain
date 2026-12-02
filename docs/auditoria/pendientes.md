@@ -1,13 +1,13 @@
 # Lo que queda abierto después de la fase 4
 
-Fecha: 2026-11-30 (versión 0.12.0). Cada punto dice por qué sigue abierto y qué número del banco de verdad conocida (`pnpm bench`, `fixtures/banco/linea-base.json`) lo muestra. Precisión / recall; «base» es sin perfil, «perfil» con el `perfiles/api.yaml` del stack.
+Fecha: 2026-11-30 (versión 0.12.0). Cada punto dice por qué sigue abierto y qué número del banco de verdad conocida (`pnpm bench`, `fixtures/bench/line-base.json`) lo muestra. Precisión / recall; «base» es sin perfil, «perfil» con el `perfiles/api.yaml` del stack.
 
 ## Lo que el banco mide bajo
 
 | Qué falta | Stack · relación (base) | Por qué sigue abierto |
 |---|---|---|
-| Handlers en el lugar fuera de TS: closures de Go (`r.GET("/x", func(c *gin.Context) {…})`), PHP (`Route::get('/x', function () {…})`) y lambdas de minimal API de C# (`app.MapGet("/x", () => …)`) | go · handler 0.83 / 0.83; laravel · handler 0.90 / 0.90; aspnet · handler 0.70 / 0.70 | La base sintáctica no crea símbolos sintéticos para funciones anónimas (TS sí, dec. 271). Hace falta el mismo símbolo `MÉTODO /ruta` en el lector de cada lenguaje y que el perfil lo use como handler. No es acotado: toca los tres lectores y la atribución de llamadas. |
-| MediatR (`_mediator.Send(new XCommand())` → `XCommandHandler.Handle`) | aspnet · llamada 1.00 / 0.65 | No hay regla incluida de despacho para MediatR; un perfil del proyecto la puede declarar (`tipo: despacho`). Falta la regla incluida y su test. |
+| Handlers en el lugar fuera de TS: closures de Go (`r.GET("/x", func(c *gin.Context) {…})`), PHP (`Route::get('/x', function () {…})`) y lambdas de minimal API de C# (`app.MapGet("/x", () => …)`) | go · handler 0.83 / 0.83; laravel · handler 0.90 / 0.90; aspnet · handler 0.70 / 0.70 | La base sintáctica no crea símbolos sintéticos para funciones anónimas (TS sí, dec. 271). Hace falta el mismo símbolo `MÉTODO /path` en el lector de cada lenguaje y que el perfil lo use como handler. No es acotado: toca los tres lectores y la atribución de llamadas. |
+| MediatR (`_mediator.Send(new XCommand())` → `XCommandHandler.Handle`) | aspnet · llamada 1.00 / 0.65 | No hay regla incluida de despacho para MediatR; un perfil del proyecto la puede declarar (`type: dispatch`). Falta la regla incluida y su test. |
 | `RequireAuthorization()` sobre un grupo de minimal APIs | aspnet · envoltura 1.00 / 0.60 | La envoltura de ASP.NET se lee por atributos; la cadena sobre `MapGroup` no se compone todavía. |
 | `before_action … only:/except:` de Rails | rails · envoltura 1.00 / 0.17 | El lector de Rails registra el `before_action` pero no filtra por acción; sin filtro sería un falso positivo, así que no se emite. |
 | `X.new(...).call` en Ruby | rails · llamada 1.00 / 0.75 | El receptor de una cadena con `.new` no se tipa en la base de Ruby. |
@@ -34,7 +34,7 @@ Revisados contra las decisiones 262–305. Los acotados se cerraron en la dec. 3
 |---|---|---|
 | C-A3b · resolución entre repos en `index` | Las llamadas se resuelven contra los contratos que hay en disco, en orden alfabético, y no se propagan a los repos que dependen de uno que cambió. | Hay que pasar la unión llamada → endpoint, acceso → tabla y evento → cola al `compile`. |
 | C-C1c · base dinámica no ligada a su servicio | Una base que viene de una variable se une a un endpoint propio por sufijo. | Hace falta modelar qué base va a qué servicio (una conexión declarada o un prefijo aprendido) antes de aceptar una unión por sufijo. La dec. 306 corta el caso de una variable de un proveedor externo. |
-| C-C2b · una relación curada rota aborta todo el `compile` | Una relación que nombra un nodo que ya no existe frena el compile. | Degradarla a `dudoso` sin motivo deja un vacío sin explicación: hace falta un canal de avisos del compile o un motivo en la arista (cambia el formato). |
+| C-C2b · una relación curada rota aborta todo el `compile` | Una relación que nombra un nodo que ya no existe frena el compile. | Degradarla a `dubious` sin motivo deja un vacío sin explicación: hace falta un canal de avisos del compile o un motivo en la arista (cambia el formato). |
 | C-M1 · el verificador casi no degrada nada | Una arista sigue «verificada» aunque la línea que cita cambie. | Hay que guardar un fragmento o hash de lo citado y compararlo en `sync`. |
 | C-M2b · acceso → tabla sin mirar a qué base pertenece | Plurales ingenuos y tablas de otra base con el mismo nombre. | Hay que resolver servicio → base → tablas y usar la pluralización de cada ORM. |
 | C-M3b · tópicos de una constante de otro paquete o de una variable de entorno | El evento queda sin unir. | Hace falta resolver constantes entre paquetes; normalizar `ORDER_CREATED` contra `order.created` sería inventar (en el broker son nombres distintos). |

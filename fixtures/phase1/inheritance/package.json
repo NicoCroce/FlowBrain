@@ -1,0 +1,1 @@
+{ "name": "inheritance", "private": true, "dependencies": { "@prisma/client": "^5.0.0", "@nestjs/common": "^10.0.0" } }

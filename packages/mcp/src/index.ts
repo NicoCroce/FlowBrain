@@ -1,3 +1,3 @@
 export * from "./server.js";
-export { servir } from "./main.js";
+export { serve } from "./main.js";
 export * from "./multi.js";

@@ -1,0 +1,15 @@
+{
+  "description": "Aristas y endpoints etiquetados a mano en fixtures/repos/tienda. Oráculo de precisión del ts-parser (criterio: ≥ 90%). El webhook ext-pasarela → svc-payments no se etiqueta: es entrante y ningún parser puede verlo desde el código.",
+  "repo": "repo-shop",
+  "edges": [
+    { "data": null, "endpoint": "svc-bff:POST:/checkout", "evidence": "repo-shop:apps/web/src/api/checkout.ts#L9", "from": "svc-web", "origin": "inferred", "to": "svc-bff", "verb": "calls" },
+    { "data": null, "endpoint": "svc-payments:POST:/payments", "evidence": "repo-shop:apps/bff/src/clients/payments.ts#L11", "from": "svc-bff", "origin": "parser", "to": "svc-payments", "verb": "calls" },
+    { "data": "ChargeGateway", "endpoint": null, "evidence": "repo-shop:apps/payments/src/clients/gateway.ts#L8", "from": "svc-payments", "origin": "parser", "to": "ext-gateway", "verb": "calls" },
+    { "columns": ["amount", "currency", "orderId", "status"], "data": "Payment", "endpoint": null, "evidence": "repo-shop:apps/payments/src/routes/payments.ts#L21", "from": "svc-payments", "origin": "parser", "to": "table-payments", "verb": "writes_to" }
+  ],
+  "endpoints": [
+    { "evidence": "repo-shop:apps/bff/src/routes/checkout.ts#L14", "method": "POST", "path": "/checkout", "request": "CheckoutRequest", "response": "CheckoutResponse", "svc": "svc-bff" },
+    { "evidence": "repo-shop:apps/payments/src/routes/payments.ts#L12", "method": "POST", "path": "/payments", "request": "CreatePaymentRequest", "response": "Payment", "svc": "svc-payments" },
+    { "evidence": "repo-shop:apps/payments/src/routes/webhooks.ts#L7", "method": "POST", "path": "/webhooks/gateway", "request": "EventGateway", "response": null, "svc": "svc-payments" }
+  ]
+}

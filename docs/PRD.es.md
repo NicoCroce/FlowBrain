@@ -9,7 +9,7 @@
 > - [`PLAN.md`](PLAN.md): qué se hizo y qué falta después de la auditoría del 2026-11-16.
 > - [`PARSERS.md`](PARSERS.md): cómo sumar un parser.
 >
-> Lo que hoy existe y este PRD no contempla: funcionalidades de producto y pantallas como nodos; relaciones a nivel de endpoint, pantalla y funcionalidad; consultas de código (`recorrido`, `quien_llama`, `impacto`, `pantalla`, `funcionalidad`), de cambio (`riesgo`), de contratos (`deriva`, `paridad`) y de infraestructura (`infra`); esquema de base de datos, eventos y colas; evaluación con preguntas de respuesta conocida; y los comandos `sync`, `estado`, `doctor` y `promover`. Varios puntos de "Fuera de alcance" de abajo ya no lo están.
+> Lo que hoy existe y este PRD no contempla: funcionalidades de producto y pantallas como nodos; relaciones a nivel de endpoint, pantalla y funcionalidad; consultas de código (`walk`, `who_calls`, `impact`, `screen`, `feature`), de cambio (`risk`), de contratos (`drift`, `parity`) y de infraestructura (`infra`); esquema de base de datos, eventos y colas; evaluación con preguntas de respuesta conocida; y los comandos `sync`, `status`, `doctor` y `promote`. Varios puntos de "Fuera de alcance" de abajo ya no lo están.
 
 Un grafo de conocimiento determinístico e independiente de la herramienta para agentes de código. Markdown y JSON planos en un repo git, compilados por scripts, servidos por MCP y hooks. La misma pregunta da la misma respuesta desde Claude Code, OpenCode, ChatGPT o Cursor.
 
@@ -33,7 +33,7 @@ Introspección de base de datos, memoria episódica de sesión, interfaz web con
 
 - Desarrollador trabajando dentro de un repo con cualquier agente compatible con MCP.
 - Tech lead que mantiene el mapa y revisa borradores del indexador.
-- Persona de producto que lee las páginas de `producto/` y el grafo renderizado.
+- Persona de producto que lee las páginas de `product/` y el grafo renderizado.
 
 ## Estructura del repositorio
 
@@ -62,39 +62,39 @@ brain/
 
 ## Modelo de datos
 
-**Tipos de nodo:** `repo`, `svc`, `lib`, `db`, `queue`, `ext`, `tabla`, `feat`, `team`, `decision`, `contrato`, `endpoint`, `archivo`.
+**Tipos de nodo:** `repo`, `svc`, `lib`, `db`, `queue`, `ext`, `table`, `feat`, `team`, `decision`, `contract`, `endpoint`, `file`.
 
-**Verbos de arista (origen → destino):** `llama_a`, `publica_en`, `consume_de`, `lee_de`, `escribe_en`, `depende_de`, `vive_en`, `implementa`, `pertenece_a`, `decidido_por`, `expone`, `contiene` (repo → archivo, svc → endpoint).
+**Verbos de arista (origen → destino):** `calls`, `publishes_to`, `consumes_from`, `reads_from`, `writes_to`, `depends_on`, `lives_in`, `implements`, `belongs_to`, `decided_by`, `exposes`, `contains` (repo → archivo, svc → endpoint).
 
-**Estados:** `vigente`, `dudoso`, `deprecado`. **Orígenes:** `curado`, `inferido`, `parser`.
+**Estados:** `active`, `dubious`, `deprecated`. **Orígenes:** `curated`, `inferred`, `parser`.
 
 **Frontmatter de página (escrito por humanos):**
 
 ```yaml
 id: svc-payments            # slug, único, nombre de archivo
-tipo: svc
-nombre: Servicio de pagos
+type: svc
+name: Servicio de pagos
 aliases: [payments, pagos]
-estado: vigente
-origen: curado
-actualizado: 2026-11-15
-verificado: 2026-11-15
-pertenece_a: [team-platform]
-vive_en: [repo-payments]
-puntos_de_entrada:
+status: active
+origin: curated
+updated: 2026-11-15
+verified: 2026-11-15
+belongs_to: [team-platform]
+lives_in: [repo-payments]
+entry_points:
   arranque: src/main.ts
   rutas_http: src/routes/
   clientes_externos: src/clients/
-relaciones:
-  - { verbo: llama_a, destino: svc-auth, evidencia: "repo-payments:src/clients/auth.ts#L12", origen: parser }
-  - { verbo: implementa, destino: feat-checkout, origen: curado }
+relations:
+  - { verb: calls, target: svc-auth, evidence: "repo-payments:src/clients/auth.ts#L12", origin: parser }
+  - { verb: implements, target: feat-checkout, origin: curated }
 ```
 
-**JSON generado (escrito por máquinas):** `contratos/<id>.json` con endpoints (método, ruta, tipos de request y response, evidencia) y eventos; `archivos/<repo-id>.json` con el árbol de archivos y símbolos por archivo; `graph.json` como `{nodes[], edges[]}` donde cada arista lleva `verbo`, `origen`, `evidencia`, `confianza`.
+**JSON generado (escrito por máquinas):** `contratos/<id>.json` con endpoints (método, ruta, tipos de request y response, evidencia) y eventos; `files/<repo-id>.json` con el árbol de archivos y símbolos por archivo; `graph.json` como `{nodes[], edges[]}` donde cada arista lleva `verb`, `origin`, `evidence`, `confianza`.
 
 **Formato de evidencia:** `<repo-id>:<ruta/relativa>[#L<línea>]`. Nunca rutas absolutas.
 
-**Proyecciones (fijas, definidas en SCHEMA.md):** `resumen` (identidad + una línea), `relaciones` (+ aristas con evidencia), `contrato` (+ endpoints), `completo` (+ prosa). Orden de recorte al exceder presupuesto: prosa → endpoints → aristas de baja confianza.
+**Proyecciones (fijas, definidas en SCHEMA.md):** `summary` (identidad + una línea), `relations` (+ aristas con evidencia), `contract` (+ endpoints), `full` (+ prosa). Orden de recorte al exceder presupuesto: prosa → endpoints → aristas de baja confianza.
 
 ## Componentes
 
@@ -104,30 +104,30 @@ Lee todos los frontmatters, valida contra `SCHEMA.md` (verbo, tipo, estado o des
 
 ### 2. Motor de consulta (`packages/core/engine`)
 
-Funciones puras sobre `graph.json`. Cuatro herramientas, cada una con parámetros `proyeccion` y `budget_tokens`:
+Funciones puras sobre `graph.json`. Cuatro herramientas, cada una con parámetros `projection` y `budget_tokens`:
 
 | Herramienta | Entrada | Salida |
 | --- | --- | --- |
-| `buscar_nodo` | texto (coincide con id, nombre, aliases; exacto > prefijo > difuso) | nodos ordenados, `resumen` por defecto |
-| `recorrer_grafo` | nodo, verbos\[\], direccion (out/in/both), profundidad (≤5) | nodos alcanzados por nivel, cada arista con evidencia |
-| `contrato_de` | nodo, endpoint? | endpoints + eventos del JSON de contrato |
-| `trazar` | desde (nodo, URL o ruta), hasta? | saltos ordenados, cada uno con verbo, evidencia, tipo de dato que viaja y confianza |
+| `find_node` | `text` (coincide con id, nombre, aliases; exacto > prefijo > difuso) | nodos ordenados, `summary` por defecto |
+| `walk_graph` | `node`, `verbs`\[\], `direction` (out/in/both), `depth` (≤5) | nodos alcanzados por nivel, cada arista con evidencia |
+| `contract_of` | `node`, `endpoint`? | endpoints + eventos del JSON de contrato |
+| `trace` | `from` (nodo, URL o ruta), `to`? | saltos ordenados, cada uno con verbo, evidencia, tipo de dato que viaja y confianza |
 
 Reglas de determinismo: orden estable (confianza desc, id asc), sin aleatoriedad, sin timestamps en la salida, estimación de tokens con un tokenizador fijo.
 
 ### 3. Parsers (`brain index <ruta-repo>`)
 
-Interfaz común `Parser { detect(repo): boolean; extract(repo): { archivos, endpoints, llamadas, tablas, eventos } }`.
+Interfaz común `Parser { detect(repo): boolean; extract(repo): { files, endpoints, calls, tables, events } }`.
 
 - **ts-parser:** API del compilador de TypeScript. Extrae handlers de rutas (Express, Fastify, rutas API de Next, decoradores de NestJS), sus tipos de retorno, llamadas salientes `fetch`/`axios` con URL literal, modelos de ORM (Prisma, TypeORM), publicadores de eventos.
 - **php-parser:** tree-sitter-php. Extrae rutas y controladores de Laravel/Symfony, llamadas Guzzle/cURL, modelos Eloquent/Doctrine.
 - **openapi-parser:** cualquier archivo `openapi.*`/`swagger.*` prevalece sobre tipos inferidos.
 
-Las URLs dinámicas (`${base}/x`) se emiten con `destino: null` y candidatos `origen: inferido` para que el indexador los resuelva.
+Las URLs dinámicas (`${base}/x`) se emiten con `target: null` y candidatos `origin: inferred` para que el indexador los resuelva.
 
 ### 4. Indexador (`brain draft <ruta-repo>`)
 
-Corre los parsers y luego un prompt fijo le pide al agente el borrador de la página del repo: identidad, puntos de entrada, una arista por dependencia externa encontrada, cada una citando evidencia; destinos sin resolver listados bajo "Preguntas abiertas". La salida va a `_drafts/`, nunca directo a `tecnologia/`. El humano la mueve tras revisarla.
+Corre los parsers y luego un prompt fijo le pide al agente el borrador de la página del repo: identidad, puntos de entrada, una arista por dependencia externa encontrada, cada una citando evidencia; destinos sin resolver listados bajo "Preguntas abiertas". La salida va a `_drafts/`, nunca directo a `technology/`. El humano la mueve tras revisarla.
 
 ### 5. Puertas
 
@@ -138,7 +138,7 @@ Corre los parsers y luego un prompt fijo le pide al agente el borrador de la pá
 
 ### 6. Verificador (`brain verify`)
 
-Para cada arista con evidencia: comprueba que la ruta exista (y que la línea aún contenga el símbolo referido cuando se conoce). Si falta → estado `dudoso`. Reporta nodos sin verificar en N días. Código de salida distinto de cero cuando aparecen nuevas aristas dudosas (apto para CI).
+Para cada arista con evidencia: comprueba que la ruta exista (y que la línea aún contenga el símbolo referido cuando se conoce). Si falta → estado `dubious`. Reporta nodos sin verificar en N días. Código de salida distinto de cero cuando aparecen nuevas aristas dudosas (apto para CI).
 
 ### 7. Visor (`_build/viewer.html`)
 
@@ -158,11 +158,11 @@ HTML estático con Cytoscape.js: filtro por tipo, estado y origen; búsqueda por
 ## Criterios de aceptación
 
 - `brain compile` sobre fixtures es idempotente y falla ruidosamente ante un verbo desconocido.
-- `trazar --desde /checkout` sobre fixtures devuelve 5 saltos con evidencia y tipos de dato, idénticos por CLI, MCP y hook.
-- `recorrer_grafo svc-payments --verbos depende_de --direccion in` devuelve el mismo conjunto ordenado en 10 ejecuciones consecutivas.
+- `trace --from /checkout` sobre fixtures devuelve 5 saltos con evidencia y tipos de dato, idénticos por CLI, MCP y hook.
+- `walk_graph svc-payments --verbs depends_on --direction in` devuelve el mismo conjunto ordenado en 10 ejecuciones consecutivas.
 - Toda herramienta respeta `budget_tokens` con margen del 5% usando el tokenizador fijo.
 - `brain index` sobre el repo TS de muestra produce ≥ 90% de las aristas etiquetadas a mano; sobre el PHP de muestra ≥ 80%.
-- `brain verify` marca una arista como `dudoso` tras borrar su archivo de evidencia.
+- `brain verify` marca una arista como `dubious` tras borrar su archivo de evidencia.
 - Instalación para un usuario nuevo: `npx brain init` + una línea en la configuración de Claude Code, en menos de 5 minutos.
 
 ## Stack
@@ -173,7 +173,7 @@ TypeScript, Node ≥ 20, pnpm workspaces. `@modelcontextprotocol/sdk`, API del c
 
 - Tokenizador para presupuestos (tiktoken `cl100k` vs una estimación barata por caracteres).
 - Dónde se revisan los `_drafts/`: PR sobre el repo brain por defecto.
-- Si `trazar` debe cruzar hacia el OpenAPI público de sistemas externos cuando la página `ext` provee una URL.
+- Si `trace` debe cruzar hacia el OpenAPI público de sistemas externos cuando la página `ext` provee una URL.
 
 ## Prompt de arranque para Claude Code
 

@@ -1,57 +1,57 @@
 import { join, posix } from "node:path";
 import ts from "typescript";
-import { cmp } from "@flowbrain/core";
-import type { RepoFuente } from "./tipos.js";
+import { cmp, isInside, toPosix } from "@flowbrain/core";
+import type { SourceRepo } from "./types.js";
 
 /**
- * Librerías internas por alias: un sistema de diseño que vive en una carpeta del mismo repo y se importa con un alias
- * exacto del tsconfig (`"@ds": ["./design-system/src"]`), sin `package.json` propio. El alias es su nombre: se
- * importa igual que un paquete publicado y cumple el mismo papel. Solo cuenta un alias sin `*` que apunta a una
- * carpeta con `index` (su punto de entrada) o a ese `index`; uno que apunta a la raíz o a `src` del paquete es un
- * atajo a toda la app, no una librería.
+ * Internal libraries by alias: a design system that lives in a folder of the same repo and is imported with an exact
+ * tsconfig alias (`"@ds": ["./design-system/src"]`), without its own `package.json`. The alias is its name: it is
+ * imported like a published package and plays the same role. Only an alias without `*` that points to a folder with an
+ * `index` (its entry point) or to that `index` counts; one that points to the package root or `src` is a shortcut to
+ * the whole app, not a library.
  */
-export interface LibreriaPorAlias {
-  /** Carpeta de la librería en el repo. */
-  carpeta: string;
-  /** El alias, que es el nombre con el que se importa. */
-  nombre: string;
-  /** tsconfig que declara el alias. */
-  manifiesto: string;
+export interface LibraryByAlias {
+  /** Library folder in the repo. */
+  folder: string;
+  /** The alias, which is the name it is imported with. */
+  name: string;
+  /** tsconfig that declares the alias. */
+  manifest: string;
 }
 
 const INDEX = /(^|\/)index\.(ts|tsx|js|jsx|mts|mjs)$/;
 
-export function libreriasPorAlias(repo: RepoFuente): LibreriaPorAlias[] {
-  const archivos = new Set(repo.archivos);
-  const out = new Map<string, LibreriaPorAlias>();
-  for (const paquete of [...new Set(["", ...repo.paquetes])].sort(cmp)) {
-    const tsconfigs = repo.archivos.filter((a) => (a.includes("/") ? a.slice(0, a.lastIndexOf("/")) : "") === paquete && /(^|\/)[tj]sconfig[^/]*\.json$/.test(a)).sort(cmp);
+export function librariesByAlias(repo: SourceRepo): LibraryByAlias[] {
+  const files = new Set(repo.files);
+  const out = new Map<string, LibraryByAlias>();
+  for (const pkg of [...new Set(["", ...repo.packages])].sort(cmp)) {
+    const tsconfigs = repo.files.filter((a) => (a.includes("/") ? a.slice(0, a.lastIndexOf("/")) : "") === pkg && /(^|\/)[tj]sconfig[^/]*\.json$/.test(a)).sort(cmp);
     for (const t of tsconfigs) {
-      const abs = join(repo.raiz, t);
-      const leido = ts.readConfigFile(abs, ts.sys.readFile);
-      if (leido.error) continue;
-      const o = ts.parseJsonConfigFileContent(leido.config, ts.sys, join(abs, ".."), undefined, abs).options;
+      const abs = join(repo.root, t);
+      const read = ts.readConfigFile(abs, ts.sys.readFile);
+      if (read.error) continue;
+      const o = ts.parseJsonConfigFileContent(read.config, ts.sys, join(abs, ".."), undefined, abs).options;
       if (!o.paths) continue;
       const base = o.baseUrl ?? (o["pathsBasePath"] as string | undefined) ?? join(abs, "..");
-      for (const [nombre, destinos] of Object.entries(o.paths)) {
-        const destino = destinos[0];
-        if (nombre.includes("*") || !destino || destino.includes("*")) continue;
-        const absDestino = join(base, destino);
-        if (!absDestino.startsWith(repo.raiz + "/")) continue;
-        let carpeta = posix.normalize(absDestino.slice(repo.raiz.length + 1)).replace(/\/$/, "");
-        if (INDEX.test(carpeta)) carpeta = carpeta.includes("/") ? carpeta.slice(0, carpeta.lastIndexOf("/")) : "";
-        else if (![...archivos].some((a) => a.startsWith(`${carpeta}/`) && INDEX.test(a.slice(carpeta.length + 1)) && !a.slice(carpeta.length + 1).includes("/"))) continue;
-        if (!carpeta || carpeta === paquete || carpeta === (paquete ? `${paquete}/src` : "src")) continue;
-        if (!out.has(carpeta)) out.set(carpeta, { carpeta, nombre, manifiesto: t });
+      for (const [name, targets] of Object.entries(o.paths)) {
+        const target = targets[0];
+        if (name.includes("*") || !target || target.includes("*")) continue;
+        const absTarget = join(base, target);
+        if (!isInside(absTarget, repo.root)) continue;
+        let folder = posix.normalize(toPosix(absTarget).slice(toPosix(repo.root).length + 1)).replace(/\/$/, "");
+        if (INDEX.test(folder)) folder = folder.includes("/") ? folder.slice(0, folder.lastIndexOf("/")) : "";
+        else if (![...files].some((a) => a.startsWith(`${folder}/`) && INDEX.test(a.slice(folder.length + 1)) && !a.slice(folder.length + 1).includes("/"))) continue;
+        if (!folder || folder === pkg || folder === (pkg ? `${pkg}/src` : "src")) continue;
+        if (!out.has(folder)) out.set(folder, { folder, name, manifest: t });
       }
     }
   }
-  return [...out.values()].sort((a, b) => cmp(a.carpeta, b.carpeta));
+  return [...out.values()].sort((a, b) => cmp(a.folder, b.folder));
 }
 
-/** La librería por alias más específica que contiene un archivo. */
-export function libreriaPorAliasDe(libs: LibreriaPorAlias[], archivo: string): LibreriaPorAlias | null {
-  let mejor: LibreriaPorAlias | null = null;
-  for (const l of libs) if (archivo.startsWith(`${l.carpeta}/`) && (!mejor || l.carpeta.length > mejor.carpeta.length)) mejor = l;
-  return mejor;
+/** The most specific alias library that contains a file. */
+export function libraryByAliasOf(libs: LibraryByAlias[], file: string): LibraryByAlias | null {
+  let best: LibraryByAlias | null = null;
+  for (const l of libs) if (file.startsWith(`${l.folder}/`) && (!best || l.folder.length > best.folder.length)) best = l;
+  return best;
 }

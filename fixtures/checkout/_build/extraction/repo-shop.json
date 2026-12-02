@@ -1,0 +1,149 @@
+{
+  "accesses": [
+    {
+      "data": null,
+      "endpoint": "svc-payments:POST:/payments",
+      "evidence": "repo-shop:apps/bff/src/clients/payments.ts#L11",
+      "from": "svc-bff",
+      "origin": "parser",
+      "to": "svc-payments",
+      "verb": "calls"
+    },
+    {
+      "data": "ChargeGateway",
+      "endpoint": null,
+      "evidence": "repo-shop:apps/payments/src/clients/gateway.ts#L8",
+      "from": "svc-payments",
+      "origin": "parser",
+      "to": "ext-gateway",
+      "verb": "calls"
+    },
+    {
+      "columns": [
+        "amount",
+        "currency",
+        "orderId",
+        "status"
+      ],
+      "data": "Payment",
+      "endpoint": null,
+      "evidence": "repo-shop:apps/payments/src/routes/payments.ts#L21",
+      "from": "svc-payments",
+      "origin": "parser",
+      "to": "table-payments",
+      "verb": "writes_to"
+    },
+    {
+      "data": null,
+      "endpoint": "svc-bff:POST:/checkout",
+      "evidence": "repo-shop:apps/web/src/api/checkout.ts#L9",
+      "from": "svc-web",
+      "origin": "inferred",
+      "to": "svc-bff",
+      "verb": "calls"
+    }
+  ],
+  "edges": [
+    {
+      "data": null,
+      "endpoint": "svc-payments:POST:/payments",
+      "evidence": "repo-shop:apps/bff/src/clients/payments.ts#L11",
+      "from": "svc-bff",
+      "origin": "parser",
+      "to": "svc-payments",
+      "verb": "calls"
+    },
+    {
+      "data": "ChargeGateway",
+      "endpoint": null,
+      "evidence": "repo-shop:apps/payments/src/clients/gateway.ts#L8",
+      "from": "svc-payments",
+      "origin": "parser",
+      "to": "ext-gateway",
+      "verb": "calls"
+    },
+    {
+      "columns": [
+        "amount",
+        "currency",
+        "orderId",
+        "status"
+      ],
+      "data": "Payment",
+      "endpoint": null,
+      "evidence": "repo-shop:apps/payments/src/routes/payments.ts#L21",
+      "from": "svc-payments",
+      "origin": "parser",
+      "to": "table-payments",
+      "verb": "writes_to"
+    },
+    {
+      "data": null,
+      "endpoint": "svc-bff:POST:/checkout",
+      "evidence": "repo-shop:apps/web/src/api/checkout.ts#L9",
+      "from": "svc-web",
+      "origin": "inferred",
+      "to": "svc-bff",
+      "verb": "calls"
+    }
+  ],
+  "fields": {
+    "repo-shop:apps/bff/src/clients/payments.ts#L11": {
+      "expects": {
+        "shape": {
+          "orderId": "string",
+          "status": "'pending' | 'approved' | 'rejected'"
+        },
+        "type": "PaymentCreated"
+      },
+      "sends": {
+        "shape": {
+          "amount": "number",
+          "currency": "string",
+          "orderId": "string",
+          "paymentMethod": "string"
+        },
+        "type": "{ orderId: string; amount: number; currency: string; paymentMethod: string; }"
+      }
+    },
+    "repo-shop:apps/payments/src/clients/gateway.ts#L8": {
+      "sends": {
+        "shape": {
+          "amount": "number",
+          "currency": "string",
+          "token": "string"
+        },
+        "type": "ChargeGateway"
+      }
+    },
+    "repo-shop:apps/web/src/api/checkout.ts#L9": {
+      "sends": {
+        "shape": {
+          "cartId": "string",
+          "paymentMethod": "string"
+        },
+        "type": "CheckoutRequest"
+      }
+    }
+  },
+  "pending": [],
+  "repo": "repo-shop",
+  "services": [
+    {
+      "new": false,
+      "package": "apps/bff",
+      "svc": "svc-bff"
+    },
+    {
+      "new": false,
+      "package": "apps/payments",
+      "svc": "svc-payments"
+    },
+    {
+      "new": false,
+      "package": "apps/web",
+      "svc": "svc-web"
+    }
+  ],
+  "version": 11
+}

@@ -1,0 +1,4 @@
+{
+    "name": "shop/shipments",
+    "require": { "laravel/framework": "^11.0" }
+}

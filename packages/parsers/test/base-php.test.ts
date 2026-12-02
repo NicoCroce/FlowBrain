@@ -1,155 +1,159 @@
 import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
-import { leerBasePhp } from "../src/base/php.js";
-import type { BaseArchivo } from "../src/base/tipos.js";
+import { readBasePhp } from "../src/base/php.js";
+import type { FileBase } from "../src/base/types.js";
 
-const raiz = fileURLToPath(new URL("../../../fixtures/lenguajes/php/", import.meta.url));
-let base: BaseArchivo[] = [];
-const archivo = (r: string) => base.find((b) => b.ruta === r)!;
-const simbolo = (r: string, n: string) => archivo(r).simbolos.find((s) => s.nombre === n)!;
-const llamada = (r: string, nombre: string, receptor?: string | null) =>
-  archivo(r).llamadas.find((l) => l.nombre === nombre && (receptor === undefined || l.receptor === receptor))!;
+const root = fileURLToPath(new URL("../../../fixtures/languages/php/", import.meta.url));
+let base: FileBase[] = [];
+const file = (r: string) => base.find((b) => b.path === r)!;
+const symbol = (r: string, n: string) => file(r).symbols.find((s) => s.name === n)!;
+const rawCall = (r: string, name: string, receiver?: string | null) =>
+  file(r).calls.find((l) => l.name === name && (receiver === undefined || l.receiver === receiver))!;
 
 const CTRL = "app/Http/Controllers/UserController.php";
 const SERV = "app/Services/UserService.php";
 const SYM = "src/Controller/OrderController.php";
-const RUTAS = "routes/api.php";
+const PATHS = "routes/api.php";
 
 beforeAll(async () => {
-  const archivos = readdirSync(raiz, { recursive: true }).map(String).filter((a) => a.endsWith(".php")).sort();
-  base = await leerBasePhp({ raiz, archivos, paquetes: [""] });
+  // Repo files are git paths (always `/`); readdir gives `\` on Windows.
+  const files = readdirSync(root, { recursive: true })
+    .map((a) => String(a).replace(/\\/g, "/"))
+    .filter((a) => a.endsWith(".php"))
+    .sort();
+  base = await readBasePhp({ root, files, packages: [""] });
 });
 
-describe("base sintáctica de PHP", () => {
-  it("lee cada archivo sin errores, con su namespace", () => {
-    expect(base.map((b) => b.ruta).sort()).toEqual([CTRL, SERV, RUTAS, SYM].sort());
+describe("PHP syntactic base", () => {
+  it("reads each file without errors, with its namespace", () => {
+    expect(base.map((b) => b.path).sort()).toEqual([CTRL, SERV, PATHS, SYM].sort());
     for (const b of base) {
-      expect(b.lenguaje).toBe("php");
-      expect(b.errores).toEqual([]);
+      expect(b.language).toBe("php");
+      expect(b.errors).toEqual([]);
     }
-    expect(archivo(CTRL).modulo).toBe("App\\Http\\Controllers");
-    expect(archivo(RUTAS).modulo).toBeUndefined();
+    expect(file(CTRL).module).toBe("App\\Http\\Controllers");
+    expect(file(PATHS).module).toBeUndefined();
   });
 
-  it("símbolos con los nombres de php-parser: clases, interfaces, traits, métodos y funciones sueltas", () => {
-    const tipos = Object.fromEntries(base.flatMap((b) => b.simbolos.map((s) => [s.nombre, s.tipo])));
-    expect(tipos).toMatchObject({
-      UserController: "clase",
-      "UserController.show": "metodo",
-      "UserController.store": "metodo",
-      helper_format: "funcion",
-      UserServiceContract: "interfaz",
-      LogsActivity: "clase",
-      "LogsActivity.log": "metodo",
-      UserService: "clase",
-      "UserService.find": "metodo",
+  it("symbols with php-parser's names: classes, interfaces, traits, methods and loose functions", () => {
+    const types = Object.fromEntries(base.flatMap((b) => b.symbols.map((s) => [s.name, s.type])));
+    expect(types).toMatchObject({
+      UserController: "class",
+      "UserController.show": "method",
+      "UserController.store": "method",
+      helper_format: "function",
+      UserServiceContract: "interface",
+      LogsActivity: "class",
+      "LogsActivity.log": "method",
+      UserService: "class",
+      "UserService.find": "method",
     });
-    const show = simbolo(CTRL, "UserController.show");
-    expect([show.linea, show.fin, show.clase]).toEqual([15, 19, "UserController"]);
-    expect(show.params).toEqual([{ nombre: "id", tipo: "int" }]);
-    expect(simbolo(CTRL, "helper_format").clase).toBeUndefined();
+    const show = symbol(CTRL, "UserController.show");
+    expect([show.line, show.end, show.class]).toEqual([15, 19, "UserController"]);
+    expect(show.params).toEqual([{ name: "id", type: "int" }]);
+    expect(symbol(CTRL, "helper_format").class).toBeUndefined();
   });
 
-  it("bases: extends e implements, nombre corto", () => {
-    expect(simbolo(SYM, "OrderController").bases).toEqual(["AbstractController", "LoggerAware", "Countable"]);
-    expect(simbolo(SERV, "UserService").bases).toEqual(["UserServiceContract"]);
-    expect(simbolo(CTRL, "UserController").bases).toEqual(["Controller"]);
+  it("bases: extends and implements, short name", () => {
+    expect(symbol(SYM, "OrderController").bases).toEqual(["AbstractController", "LoggerAware", "Countable"]);
+    expect(symbol(SERV, "UserService").bases).toEqual(["UserServiceContract"]);
+    expect(symbol(CTRL, "UserController").bases).toEqual(["Controller"]);
   });
 
-  it("atributos PHP 8 con argumentos literales y con nombre; la línea incluye el atributo", () => {
-    const clase = simbolo(SYM, "OrderController");
-    expect(clase.linea).toBe(7);
-    expect(clase.anotaciones).toEqual([{ nombre: "Route", linea: 7, args: [{ texto: "'/orders'", literal: "/orders" }] }]);
-    const show = simbolo(SYM, "OrderController.show");
-    expect(show.linea).toBe(10);
-    const [ruta] = show.anotaciones;
-    expect(ruta!.nombre).toBe("Route");
-    expect(ruta!.args[0]).toEqual({ texto: "'/{id}'", literal: "/{id}" });
-    expect(ruta!.args[1]).toMatchObject({ clave: "name", literal: "order_show" });
-    expect(ruta!.args[2]).toMatchObject({ clave: "methods", texto: "['GET']" });
+  it("PHP 8 attributes with literal and named arguments; the line includes the attribute", () => {
+    const cls = symbol(SYM, "OrderController");
+    expect(cls.line).toBe(7);
+    expect(cls.annotations).toEqual([{ name: "Route", line: 7, args: [{ text: "'/orders'", literal: "/orders" }] }]);
+    const show = symbol(SYM, "OrderController.show");
+    expect(show.line).toBe(10);
+    const [path] = show.annotations;
+    expect(path!.name).toBe("Route");
+    expect(path!.args[0]).toEqual({ text: "'/{id}'", literal: "/{id}" });
+    expect(path!.args[1]).toMatchObject({ key: "name", literal: "order_show" });
+    expect(path!.args[2]).toMatchObject({ key: "methods", text: "['GET']" });
   });
 
-  it("anotaciones de docblock: nombre, primer string literal y claves; el docblock no entra en la línea", () => {
-    const index = simbolo(SYM, "OrderController.index");
-    expect(index.linea).toBe(23);
-    expect(index.anotaciones.map((a) => a.nombre)).toEqual(["Route", "IsGranted"]);
-    const [ruta, permiso] = index.anotaciones;
-    expect(ruta!.linea).toBe(20);
-    expect(ruta!.args[0]).toEqual({ texto: '"/"', literal: "/" });
-    expect(ruta!.args[1]).toMatchObject({ clave: "methods", texto: '{"GET"}' });
-    expect(permiso!.args).toEqual([{ texto: '"ROLE_USER"', literal: "ROLE_USER" }]);
+  it("docblock annotations: name, first string literal and keys; the docblock is not part of the line", () => {
+    const index = symbol(SYM, "OrderController.index");
+    expect(index.line).toBe(23);
+    expect(index.annotations.map((a) => a.name)).toEqual(["Route", "IsGranted"]);
+    const [path, permission] = index.annotations;
+    expect(path!.line).toBe(20);
+    expect(path!.args[0]).toEqual({ text: '"/"', literal: "/" });
+    expect(path!.args[1]).toMatchObject({ key: "methods", text: '{"GET"}' });
+    expect(permission!.args).toEqual([{ text: '"ROLE_USER"', literal: "ROLE_USER" }]);
   });
 
-  it("campos: propiedades tipadas, parámetros promovidos y asignaciones en el constructor", () => {
-    const campos = (r: string, c: string) => Object.fromEntries((simbolo(r, c).campos ?? []).map((x) => [x.nombre, x.tipo]));
-    expect(campos(CTRL, "UserController")).toEqual({ users: "UserService", notifier: "Notifier" });
-    expect(campos(SERV, "UserService")).toEqual({ repo: "Repo", cache: "Cache", client: "HttpClient" });
+  it("fields: typed properties, promoted parameters and constructor assignments", () => {
+    const fields = (r: string, c: string) => Object.fromEntries((symbol(r, c).fields ?? []).map((x) => [x.name, x.type]));
+    expect(fields(CTRL, "UserController")).toEqual({ users: "UserService", notifier: "Notifier" });
+    expect(fields(SERV, "UserService")).toEqual({ repo: "Repo", cache: "Cache", client: "HttpClient" });
   });
 
-  it("imports: simples, con alias y agrupados", () => {
-    const imps = archivo(CTRL).imports.map((i) => [i.modulo, i.alias]);
+  it("imports: simple, aliased and grouped", () => {
+    const imps = file(CTRL).imports.map((i) => [i.module, i.alias]);
     expect(imps).toEqual([
       ["App\\Services\\UserService", "UserService"],
       ["App\\Services\\AuditLog", "AuditLog"],
       ["App\\Services\\Mailer", "Notifier"],
       ["Illuminate\\Http\\Request", "Request"],
     ]);
-    expect(archivo(SERV).imports.find((i) => i.alias === "Repo")?.modulo).toBe("App\\Repositories\\UserRepositoryInterface");
+    expect(file(SERV).imports.find((i) => i.alias === "Repo")?.module).toBe("App\\Repositories\\UserRepositoryInterface");
   });
 
-  it("llamadas con el receptor normalizado", () => {
-    expect(llamada(SERV, "save")).toMatchObject({ desde: "UserService.create", receptor: "this.repo", texto: "$this->repo->save($payload, User::class)" });
-    expect(llamada(SERV, "save").args[0]).toEqual({ texto: "$payload", nombre: "payload" });
-    expect(llamada(SERV, "write").receptor).toBe("self");
-    expect(llamada(SERV, "touch").receptor).toBe("self"); // static::
-    expect(llamada(CTRL, "record").receptor).toBe("AuditLog");
-    expect(llamada(CTRL, "all").receptor).toBe("request");
-    expect(llamada(CTRL, "strtoupper")).toMatchObject({ receptor: null, desde: "helper_format" });
-    // `new X()` no es una llamada.
-    expect(archivo(CTRL).llamadas.some((l) => l.nombre === "WelcomeMail")).toBe(false);
+  it("calls with the normalized receiver", () => {
+    expect(rawCall(SERV, "save")).toMatchObject({ from: "UserService.create", receiver: "this.repo", text: "$this->repo->save($payload, User::class)" });
+    expect(rawCall(SERV, "save").args[0]).toEqual({ text: "$payload", name: "payload" });
+    expect(rawCall(SERV, "write").receiver).toBe("self");
+    expect(rawCall(SERV, "touch").receiver).toBe("self"); // static::
+    expect(rawCall(CTRL, "record").receiver).toBe("AuditLog");
+    expect(rawCall(CTRL, "all").receiver).toBe("request");
+    expect(rawCall(CTRL, "strtoupper")).toMatchObject({ receiver: null, from: "helper_format" });
+    // `new X()` is not a call.
+    expect(file(CTRL).calls.some((l) => l.name === "WelcomeMail")).toBe(false);
   });
 
-  it("argumentos: nuevo, campos de un array asociativo y X::class como nombre", () => {
-    const send = llamada(CTRL, "send", "this.notifier");
-    expect(send.args[0]).toEqual({ texto: "new WelcomeMail($user)", nuevo: "WelcomeMail" });
-    expect(send.args[1]!.campos).toEqual({ channel: { texto: "'email'", literal: "email" } });
-    const trim = llamada(SERV, "trim");
-    expect(trim.asignadoA).toBe("name");
+  it("arguments: new, fields of an associative array and X::class as a name", () => {
+    const send = rawCall(CTRL, "send", "this.notifier");
+    expect(send.args[0]).toEqual({ text: "new WelcomeMail($user)", new: "WelcomeMail" });
+    expect(send.args[1]!.fields).toEqual({ channel: { text: "'email'", literal: "email" } });
+    const trim = rawCall(SERV, "trim");
+    expect(trim.assignedTo).toBe("name");
   });
 
-  it("asignadoA: variable, clave de array", () => {
-    expect(llamada(CTRL, "find", "this.users").asignadoA).toBe("user");
-    expect(llamada(SERV, "findById").asignadoA).toBe("found");
-    expect(llamada(SYM, "ttl_for").asignadoA).toBe("ttl");
-    expect(llamada(SERV, "save").asignadoA).toBeUndefined();
+  it("assignedTo: variable, clave de array", () => {
+    expect(rawCall(CTRL, "find", "this.users").assignedTo).toBe("user");
+    expect(rawCall(SERV, "findById").assignedTo).toBe("found");
+    expect(rawCall(SYM, "ttl_for").assignedTo).toBe("ttl");
+    expect(rawCall(SERV, "save").assignedTo).toBeUndefined();
   });
 
-  it("siFalla solo en el cuerpo de un catch", () => {
-    expect(llamada(CTRL, "record").siFalla).toBe(true);
-    expect(llamada(CTRL, "getMessage").siFalla).toBe(true);
-    expect(llamada(CTRL, "create").siFalla).toBeUndefined();
-    expect(llamada(CTRL, "send").siFalla).toBeUndefined();
+  it("onFailure only in the body of a catch", () => {
+    expect(rawCall(CTRL, "record").onFailure).toBe(true);
+    expect(rawCall(CTRL, "getMessage").onFailure).toBe(true);
+    expect(rawCall(CTRL, "create").onFailure).toBeUndefined();
+    expect(rawCall(CTRL, "send").onFailure).toBeUndefined();
   });
 
-  it("locales creadas con new", () => {
-    expect(archivo(SYM).locales).toEqual([{ desde: "OrderController.index", nombre: "cache", tipo: "OrderCache", linea: 25 }]);
-    expect(llamada(SYM, "warm").receptor).toBe("cache");
+  it("locals created with new", () => {
+    expect(file(SYM).local).toEqual([{ from: "OrderController.index", name: "cache", type: "OrderCache", line: 25 }]);
+    expect(rawCall(SYM, "warm").receiver).toBe("cache");
   });
 
-  it("rutas de Laravel: llamadas de archivo con receptor Route, args y fin para los grupos", () => {
-    const get = llamada(RUTAS, "get");
-    expect(get).toMatchObject({ desde: null, receptor: "Route", linea: 6 });
-    expect(get.args).toEqual([{ texto: "'/users/{id}'", literal: "/users/{id}" }, { texto: "[UserController::class, 'show']" }]);
-    const grupo = llamada(RUTAS, "group");
-    const post = llamada(RUTAS, "post");
-    expect(post).toMatchObject({ desde: null, receptor: "Route" });
-    expect(post.linea).toBeGreaterThan(grupo.linea);
-    expect(post.linea).toBeLessThanOrEqual(grupo.fin!);
-    expect(llamada(RUTAS, "prefix").args[0]!.literal).toBe("admin");
+  it("Laravel routes: file-level calls with a Route receiver, args and end for groups", () => {
+    const get = rawCall(PATHS, "get");
+    expect(get).toMatchObject({ from: null, receiver: "Route", line: 6 });
+    expect(get.args).toEqual([{ text: "'/users/{id}'", literal: "/users/{id}" }, { text: "[UserController::class, 'show']" }]);
+    const group = rawCall(PATHS, "group");
+    const post = rawCall(PATHS, "post");
+    expect(post).toMatchObject({ from: null, receiver: "Route" });
+    expect(post.line).toBeGreaterThan(group.line);
+    expect(post.line).toBeLessThanOrEqual(group.end!);
+    expect(rawCall(PATHS, "prefix").args[0]!.literal).toBe("admin");
   });
 
-  it("X::class en un argumento es un nombre", () => {
-    expect(llamada(SERV, "save").args[1]).toEqual({ texto: "User::class", nombre: "User" });
+  it("X::class in an argument is a name", () => {
+    expect(rawCall(SERV, "save").args[1]).toEqual({ text: "User::class", name: "User" });
   });
 });

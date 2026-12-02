@@ -1,0 +1,42 @@
+openapi: 3.0.3
+info:
+  title: Catalog
+  version: 1.0.0
+paths:
+  /products/{id}:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+  /products:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewProduct"
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+components:
+  schemas:
+    Product:
+      type: object
+      required: [id, name, price]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        price: { type: integer }
+        status: { type: string, enum: [active, paused] }
+    NewProduct:
+      type: object
+      required: [name, price]
+      properties:
+        name: { type: string }
+        price: { type: integer }

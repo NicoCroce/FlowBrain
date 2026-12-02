@@ -3,75 +3,75 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { Graph } from "@flowbrain/core";
-import { redDeFlujo, trazabilidad } from "@flowbrain/core";
+import { flowNetwork, traceability } from "@flowbrain/core";
 import { renderViewer } from "../src/index.js";
 
-const RAIZ = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const graph = async () => JSON.parse(await readFile(join(RAIZ, "fixtures/checkout/expected/graph.json"), "utf8")) as Graph;
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const graph = async () => JSON.parse(await readFile(join(ROOT, "fixtures/checkout/expected/graph.json"), "utf8")) as Graph;
 
-const datos = (html: string) => JSON.parse(/<script type="application\/json" id="datos">([\s\S]*?)<\/script>/.exec(html)![1]!.replace(/<\\\//g, "</").replace(/<\\!--/g, "<!--")) as { nodes: Array<{ id: string; n: string }>; edges: unknown[]; tiposIniciales: string[] };
+const data = (html: string) => JSON.parse(/<script type="application\/json" id="data">([\s\S]*?)<\/script>/.exec(html)![1]!.replace(/<\\\//g, "</").replace(/<\\!--/g, "<!--")) as { nodes: Array<{ id: string; n: string }>; edges: unknown[]; initialTypes: string[] };
 
 describe("viewer.html", () => {
-  it("es determinístico, autocontenido y trae el grafo entero", async () => {
+  it("it is deterministic, self-contained and carries the whole graph", async () => {
     const g = await graph();
     const a = renderViewer(g);
     expect(renderViewer(g)).toBe(a);
-    // Ninguna referencia a la red: todo va embebido.
+    // No reference to the network: everything is embedded.
     expect(renderViewer(g)).not.toMatch(/<script[^>]+src=|<link[^>]+href="(?!data:)|https?:\/\//);
-    const d = datos(a);
+    const d = data(a);
     expect(d.nodes.map((n) => n.id)).toEqual(g.nodes.map((n) => n.id));
     expect(d.edges).toHaveLength(g.edges.length);
-    expect(d.tiposIniciales).not.toContain("archivo");
+    expect(d.initialTypes).not.toContain("file");
   });
 
-  it("el pedido al agente es uno solo para todo el visor: bandeja en la barra superior, un panel, y antes que las pantallas", async () => {
+  it("the agent request is one for the whole viewer: tray in the top bar, one panel, and before the screens", async () => {
     const html = renderViewer(await graph());
-    const cabecera = html.slice(html.indexOf('<header id="cabecera">'), html.indexOf("</header>"));
-    expect(cabecera).toContain('<span id="pedido-bandeja" class="pedido-bandeja"></span>');
-    expect(html.match(/<aside id="pedido-panel"/g)).toHaveLength(1);
-    // Un solo botón «Agente» (dec. 236): Borradores no tiene pestaña ni cuenta propia en la navegación (su pantalla sigue).
-    expect(cabecera).not.toContain('href="#/borradores"');
-    expect(html).not.toContain('id="nav-borradores"');
-    expect(html).toContain('<div id="borradores" class="pagina oculto"></div>');
-    // Ninguna pantalla trae su propio panel.
+    const header = html.slice(html.indexOf('<header id="header">'), html.indexOf("</header>"));
+    expect(header).toContain('<span id="request-tray" class="request-tray"></span>');
+    expect(html.match(/<aside id="request-panel"/g)).toHaveLength(1);
+    // A single "Agent" button (dec. 236): Drafts has no tab or count of its own in the navigation (its screen remains).
+    expect(header).not.toContain('href="#/drafts"');
+    expect(html).not.toContain('id="nav-drafts"');
+    expect(html).toContain('<div id="drafts" class="page hidden"></div>');
+    // No screen carries its own panel.
     expect(html).not.toMatch(/id="(es|sa)-panel"|id="(es|sa)-bandeja"/);
-    const pedido = html.indexOf("window.brainPedido = {");
-    expect(pedido).toBeGreaterThan(0);
-    for (const p of ["window.brainEspecificaciones = {", "window.brainSinAsociar = {"]) expect(html.indexOf(p)).toBeGreaterThan(pedido);
+    const requestItem = html.indexOf("window.requestBrain = {");
+    expect(requestItem).toBeGreaterThan(0);
+    for (const p of ["window.specsBrain = {", "window.brainUnassigned = {"]) expect(html.indexOf(p)).toBeGreaterThan(requestItem);
   });
 
-  it("el panel izquierdo del Mapa 3D se pliega con un botón accesible, antes del panel en el orden del foco", async () => {
+  it("the 3D Map's left panel folds with an accessible button, before the panel in focus order", async () => {
     const html = renderViewer(await graph());
-    const btn = /<button type="button" id="m3-izq-btn"[^>]*>/.exec(html)![0];
-    expect(btn).toContain('aria-controls="m3-izq"');
+    const btn = /<button type="button" id="m3-left-btn"[^>]*>/.exec(html)![0];
+    expect(btn).toContain('aria-controls="m3-left"');
     expect(btn).toContain('aria-expanded="true"');
     expect(btn).toContain("aria-keyshortcuts=");
-    // El botón va antes del panel: con Tab se llega al botón (que lo asoma) y de ahí adentro del panel.
-    expect(html.indexOf('id="m3-izq-btn"')).toBeLessThan(html.indexOf('<aside id="m3-izq"'));
-    expect(html).toContain('localStorage.getItem("flowbrain-m3-izq")');
-    expect(html).toMatch(/prefers-reduced-motion: reduce\) \{ #app\.izq-plegada \.m3-izq/);
+    // The button goes before the panel: with Tab you reach the button (which makes it peek) and from there inside the panel.
+    expect(html.indexOf('id="m3-left-btn"')).toBeLessThan(html.indexOf('<aside id="m3-left"'));
+    expect(html).toContain('localStorage.getItem("flowbrain-m3-left")');
+    expect(html).toMatch(/prefers-reduced-motion: reduce\) \{ #app\.left-plegada \.m3-left/);
   });
 
-  it("el Mapa 3D trae la trazabilidad completa del core, y con los datos de la página arma la cadena de un endpoint", async () => {
+  it("the 3D Map carries the core's full traceability, and with the page data builds an endpoint's chain", async () => {
     const html = renderViewer(await graph());
-    expect(html).toContain("function redDeFlujo(d)");
-    expect(html).toContain("function trazabilidad(red, origen, tope)");
+    expect(html).toContain("function flowNetwork(d)");
+    expect(html).toContain("function traceability(network, origin, limit)");
     expect(html).toContain("Mostrar trazabilidad completa");
     expect(html).toContain("Salir de la trazabilidad");
-    // Lo mismo que hace el visor con sus datos: la red sale de nodes, edges y fichas tal como los embebe la página.
-    const d = datos(html) as unknown as { nodes: Array<{ id: string; t: string; n: string }>; edges: Array<{ s: string; h: string; v: string; ev: string; p: string | null }> };
-    const red = redDeFlujo({ nodos: d.nodes.map((n) => ({ id: n.id, tipo: n.t, c: 0, nombre: n.n })), aristas: d.edges });
-    const ep = d.nodes.find((n) => n.t === "endpoint" && d.edges.some((e) => e.s === n.id && (e.v === "lee_de" || e.v === "escribe_en")))!;
-    const t = trazabilidad(red, ep.id)!;
-    expect(t.nodos.some((n) => n.tipo === "tabla" && n.lado === "abajo")).toBe(true);
-    expect(t.aristas.every((a) => !a.cruza)).toBe(true);
+    // The same as the viewer does with its data: the network comes from nodes, edges and cards as the page embeds them.
+    const d = data(html) as unknown as { nodes: Array<{ id: string; t: string; n: string }>; edges: Array<{ s: string; h: string; v: string; ev: string; p: string | null }> };
+    const net = flowNetwork({ nodes: d.nodes.map((n) => ({ id: n.id, type: n.t, c: 0, name: n.n })), edges: d.edges });
+    const ep = d.nodes.find((n) => n.t === "endpoint" && d.edges.some((e) => e.s === n.id && (e.v === "reads_from" || e.v === "writes_to")))!;
+    const t = traceability(net, ep.id)!;
+    expect(t.nodes.some((n) => n.type === "table" && n.side === "down")).toBe(true);
+    expect(t.edges.every((a) => !a.crosses)).toBe(true);
   });
 
-  it("escapa nombres que podrían cerrar el script", async () => {
+  it("it escapes names that could close the script", async () => {
     const g = await graph();
-    const malo = { ...g, nodes: g.nodes.map((n, i) => (i === 0 ? { ...n, nombre: "</script><script>alert(1)</script><!--" } : n)) };
-    const html = renderViewer(malo);
+    const bad = { ...g, nodes: g.nodes.map((n, i) => (i === 0 ? { ...n, name: "</script><script>alert(1)</script><!--" } : n)) };
+    const html = renderViewer(bad);
     expect(html.match(/<\/script>/g)).toHaveLength(13);
-    expect(datos(html).nodes[0]!.n).toBe("</script><script>alert(1)</script><!--");
+    expect(data(html).nodes[0]!.n).toBe("</script><script>alert(1)</script><!--");
   });
 });

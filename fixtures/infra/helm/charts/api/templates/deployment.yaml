@@ -1,7 +1,7 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "catalogo.fullname" . }}
+  name: {{ include "catalog.fullname" . }}
 spec:
   replicas: {{ .Values.replicaCount }}
   template:

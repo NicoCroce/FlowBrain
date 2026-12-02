@@ -1,13 +1,13 @@
 ---
 id: feat-checkout
-tipo: feat
-nombre: Checkout
-resumen: El cliente confirma el carrito, paga con tarjeta y recibe el estado del pedido.
-aliases: [compra, pago del carrito]
-estado: vigente
-origen: curado
-actualizado: 2026-11-15
-verificado: 2026-11-15
+type: feat
+name: Checkout
+summary: El cliente confirma el carrito, paga con tarjeta y recibe el estado del pedido.
+aliases: [purchase, cart payment]
+status: active
+origin: curated
+updated: 2026-11-15
+verified: 2026-11-15
 ---
 
 # Checkout

@@ -21,7 +21,7 @@ El cambio radical que hace falta no es de arquitectura. Es de método: medir con
 
 ## Cómo se hizo
 
-- Cinco auditorías independientes, cada una leyó su parte entera y reprodujo lo que pudo con repos sintéticos. Informes completos, con evidencia `archivo:línea` por hallazgo: [A · parser TS/JS](A-parser-ts.md), [B · otros lenguajes](B-otros-lenguajes.md), [C · indexador](C-indexador.md), [D · motor y niveles](D-motor-y-niveles.md), [E · librería](E-libreria.md).
+- Cinco auditorías independientes, cada una leyó su parte entera y reprodujo lo que pudo con repos sintéticos. Informes completos, con evidencia `file:línea` por hallazgo: [A · parser TS/JS](A-parser-ts.md), [B · otros lenguajes](B-otros-lenguajes.md), [C · indexador](C-indexador.md), [D · motor y niveles](D-motor-y-niveles.md), [E · librería](E-libreria.md).
 - Mediciones sobre proyectos reales (gestDoc y los cuatro repos grandes de Gloouds), siempre sobre copias: no se tocó ningún `.flowbrain` real.
 
 Marca de cada hallazgo:
@@ -38,7 +38,7 @@ Marca de cada hallazgo:
 - PHP: tree-sitter (WASM, sin compilar nada nativo).
 - Todo lo demás (Python, Go, Java, Kotlin, C#, Ruby, Scala, Swift, Dart): **no hay parser**. Solo se lee por texto el esquema SQL, la infraestructura y los manifiestos.
 
-**Llamadas entre símbolos.** Un símbolo es `archivo` + `Clase.metodo`. El checker resuelve imports relativos, barrels, alias del `tsconfig` del paquete, callbacks por referencia y despacho por parámetro (dec. 244). Lo que no resuelve queda en `sinResolver`, pero varios casos se pierden sin dejar ni eso.
+**Llamadas entre símbolos.** Un símbolo es `file` + `Clase.method`. El checker resuelve imports relativos, barrels, alias del `tsconfig` del paquete, callbacks por referencia y despacho por parámetro (dec. 244). Lo que no resuelve queda en `unresolved`, pero varios casos se pierden sin dejar ni eso.
 
 **Extractores.** Para lo que el parser no ve, un modelo escribe un programa (Node, Python, sh, Ruby o PHP) dentro de `.flowbrain/<cerebro>/extractors/`. Corre en cada indexación y declara símbolos, llamadas, endpoints y accesos.
 
@@ -46,7 +46,7 @@ Marca de cada hallazgo:
 
 **Niveles.** No son capas de arquitectura. Hay tres cálculos distintos con el mismo nombre (ver sección 4).
 
-**Cadena de punta a punta.** `compile` recorre cada endpoint y escribe en el grafo las relaciones endpoint→tabla. `recorrido` hace un DFS con memoria; `trazabilidad`, un BFS con visitados. No hay explosión combinatoria.
+**Cadena de punta a punta.** `compile` recorre cada endpoint y escribe en el grafo las relaciones endpoint→tabla. `walk` hace un DFS con memoria; `traceability`, un BFS con visitados. No hay explosión combinatoria.
 
 ## Números medidos
 
@@ -65,15 +65,15 @@ Tamaño de las respuestas sin presupuesto, en tokens (≈4 caracteres por token)
 
 | Consulta | Repo | Mediana | Máximo | Respuestas de más de 25.000 |
 |---|---|---|---|---|
-| `recorrido` de un endpoint | newapi | 1.500 | 27.000 | 1 de 1.040 |
-| `trazabilidad` de un endpoint | newapi | 4.000 | 75.000 | 39 de 1.040 |
-| `trazabilidad` de una funcionalidad | newapi | 39.000 | 175.000 | 25 de 40 |
-| `trazabilidad` de una tabla | newapi | 5.500 | 502.000 | 41 de 201 |
-| `trazabilidad` de una funcionalidad | nestjs-api | 21.000 | 210.000 | 9 de 21 |
-| `impacto` de una tabla | newapi | 1.900 | 57.000 | 23 de 201 |
-| `trazabilidad` de una tabla | gestDoc | 9.500 | 34.000 | 1 de 19 |
+| `walk` de un endpoint | newapi | 1.500 | 27.000 | 1 de 1.040 |
+| `traceability` de un endpoint | newapi | 4.000 | 75.000 | 39 de 1.040 |
+| `traceability` de una funcionalidad | newapi | 39.000 | 175.000 | 25 de 40 |
+| `traceability` de una tabla | newapi | 5.500 | 502.000 | 41 de 201 |
+| `traceability` de una funcionalidad | nestjs-api | 21.000 | 210.000 | 9 de 21 |
+| `impact` de una tabla | newapi | 1.900 | 57.000 | 23 de 201 |
+| `traceability` de una tabla | gestDoc | 9.500 | 34.000 | 1 de 19 |
 
-La auditoría midió además `trazabilidad` del servicio de newapi: 1.238.593 tokens **[R]**.
+La auditoría midió además `traceability` del servicio de newapi: 1.238.593 tokens **[R]**.
 
 ---
 
@@ -85,11 +85,11 @@ Un dato falso cuesta más que uno faltante: el agente lo cree y actúa.
 
 | # | Qué pasa | Marca |
 |---|---|---|
-| 1.1 | `fetch("https://api.mercadopago.com/…")` queda como `svc-web llama_a svc-api`, origen parser, confianza 0,9. El host se parte por puntos y «api» coincide con el nombre del servicio (`indexar.ts:493`). | **[V]** |
+| 1.1 | `fetch("https://api.mercadopago.com/…")` queda como `svc-web calls svc-api`, origen parser, confianza 0,9. El host se parte por puntos y «api» coincide con el nombre del servicio (`index.ts:493`). | **[V]** |
 | 1.2 | `app.use("/api/users", router)` no compone el prefijo: el endpoint sale `GET /{id}` y la llamada del front a `/api/users/{id}` queda sin unir. | **[V]** |
 | 1.3 | NestJS: `@Controller(CONSTANTE)` y `@Controller({ path })` pierden el prefijo; `@Get(["a","b"])` produce `GET /`, una ruta que no existe; `@All` no se detecta; `setGlobalPrefix` y el versionado se ignoran. | [R] |
 | 1.4 | Guardas falsas: aparecen como guarda de un endpoint público el `AuthenticationMiddleware` de Django, `UseAuthentication` de ASP.NET, un `SecurityFilterChain` con `permitAll`, `passport.initialize`, el `APP_GUARD` de Nest con `@Public()`. Da falsa sensación de seguridad. | [R] |
-| 1.5 | Lo que declara un extractor entra como `origen: parser`, confianza 0,9. La validación solo mira que el archivo y la línea existan (`extractores.ts:206`), no que la línea diga eso. Un endpoint en una línea en blanco y una escritura inventada a `payments` entraron con 0 rechazos. | **[V]** el código, [R] el caso |
+| 1.5 | Lo que declara un extractor entra como `origin: parser`, confianza 0,9. La validación solo mira que el archivo y la línea existan (`extractors.ts:206`), no que la línea diga eso. Un endpoint en una línea en blanco y una escritura inventada a `payments` entraron con 0 rechazos. | **[V]** el código, [R] el caso |
 | 1.6 | Cuando una subclase redefine un método, la llamada va al método de la base y el recorrido marca la tabla equivocada. | [R] |
 | 1.7 | Un `openapi.yaml` en el paquete reemplaza al endpoint del código y le borra el método que lo atiende. | [R] |
 | 1.8 | PHP ignora los namespaces: una ruta de `Api\UserController` terminó en `Admin\UserController`. | [R] |
@@ -101,18 +101,18 @@ Un dato falso cuesta más que uno faltante: el agente lo cree y actúa.
 
 | # | Qué pasa | Marca |
 |---|---|---|
-| 2.1 | **El camino de error saca lógica de negocio.** Lo que se llama dentro de un `catch` no se recorre (`funcionalidades.ts:648`). Caso real en nestjs-api: `PaymentService.insert` atrapa el duplicado y busca el pago existente; `PaymentRepository.findBySourceAndPayId` quedó marcado como «manejo de errores» y fuera del flujo. El «buscar o crear» de Python y el `if err != nil { insert }` de Go dejan la escritura afuera, y `impacto` dice que el endpoint solo lee. | **[V]** |
+| 2.1 | **El camino de error saca lógica de negocio.** Lo que se llama dentro de un `catch` no se recorre (`features.ts:648`). Caso real en nestjs-api: `PaymentService.insert` atrapa el duplicado y busca el pago existente; `PaymentRepository.findBySourceAndPayId` quedó marcado como «manejo de errores» y fuera del flujo. El «buscar o crear» de Python y el `if err != nil { insert }` de Go dejan la escritura afuera, y `impact` dice que el endpoint solo lee. | **[V]** |
 | 2.2 | **Handlers en línea.** `router.get("/x", (req, res) => …)` crea el endpoint pero su recorrido sale vacío, con el aviso «¿framework no soportado?». Es la forma más común de escribir Express. Los fixtures solo usan handlers con nombre. | **[V]** |
 | 2.3 | **Monorepos.** Los imports entre paquetes del workspace (`@acme/shared`) nunca se resuelven, y los `paths` declarados solo en el `tsconfig` raíz se ignoran. No queda aviso. | [R] |
-| 2.4 | **`noLib`.** Se pierde lo que pasa por `await x`, `.then`, `.map` sobre arreglos o desestructurar un `Promise.all`. Tampoco queda en `sinResolver`. | [R] |
-| 2.5 | **`trazabilidad` no muestra sus huecos por MCP.** En newapi, 978 de 1.040 cadenas tienen llamadas sin resolver y ninguna lo dice. `redDelGrafo` no pasa los huecos (`trazabilidad.ts:614`); el visor sí. La descripción de la herramienta promete que `huecos` las lista. | **[V]** el código, [R] el conteo |
-| 2.6 | **Código que invoca el framework.** En newapi, 5.015 de 10.034 métodos no tienen llamador. `quien_llama` de un handler de Messenger o de un subscriber de Doctrine devuelve 0, y `riesgo` de ese archivo dice «bajo». newapi tiene 38 comandos de consola y 12 handlers de mensajes, y el grafo no tiene ningún nodo de job ni de cola. | [R], conteo **[V]** |
+| 2.4 | **`noLib`.** Se pierde lo que pasa por `await x`, `.then`, `.map` sobre arreglos o desestructurar un `Promise.all`. Tampoco queda en `unresolved`. | [R] |
+| 2.5 | **`traceability` no muestra sus huecos por MCP.** En newapi, 978 de 1.040 cadenas tienen llamadas sin resolver y ninguna lo dice. `graphNetwork` no pasa los huecos (`traceability.ts:614`); el visor sí. La descripción de la herramienta promete que `gaps` las lista. | **[V]** el código, [R] el conteo |
+| 2.6 | **Código que invoca el framework.** En newapi, 5.015 de 10.034 métodos no tienen llamador. `who_calls` de un handler de Messenger o de un subscriber de Doctrine devuelve 0, y `risk` de ese archivo dice «bajo». newapi tiene 38 comandos de consola y 12 handlers de mensajes, y el grafo no tiene ningún nodo de job ni de cola. | [R], conteo **[V]** |
 | 2.7 | **Interfaz inyectada en un campo.** `this.pasarela.cobrar()` se abre a todas las implementaciones como pasos ciertos, sin aviso. La dec. 244 lo resolvió solo para parámetros. | [R] |
 | 2.8 | **CommonJS.** `require("express")` y `require("axios")` no se reconocen: sin endpoints ni llamadas. `exports.x = function` no crea símbolo. | [R] |
 | 2.9 | **Accesos a tablas en TS.** Solo Prisma y Kysely. TypeORM, Sequelize, Mongoose, Drizzle, Knex y el SQL crudo no dan accesos. En nestjs-api solo el 51 % de los accesos tiene columnas. | [L], porcentaje **[V]** |
 | 2.10 | **Symfony sin envoltura.** En newapi, 0 de 1.035 endpoints tienen envoltura. | **[V]** |
 | 2.11 | **Front.** SWR, RTK Query, enums y `static readonly` no dan ruta. Sin soporte nativo: tRPC, GraphQL, server actions, Koa, Hono, Remix, Socket.IO. | [R] / [L] |
-| 2.12 | **Embudos que tocan datos.** Un método como `RoleRepository.getRoleByUserAndDefaultClub`, llamado desde 889 endpoints, hace que la trazabilidad de `tabla-country` incluya 904 de 1.040 endpoints. La dec. 259 solo cubre ejecutores cuyas salidas son todas métodos. | [R] |
+| 2.12 | **Embudos que tocan datos.** Un método como `RoleRepository.getRoleByUserAndDefaultClub`, llamado desde 889 endpoints, hace que la trazabilidad de `table-country` incluya 904 de 1.040 endpoints. La dec. 259 solo cubre ejecutores cuyas salidas son todas métodos. | [R] |
 | 2.13 | Un archivo con error de sintaxis se indexa a medias sin aviso. Las carpetas `bin`, `build`, `out`, `var`, `tmp` y los archivos con espacios en el nombre se saltan en cualquier nivel, sin aviso. | [R] |
 
 ### 3. Lenguajes: lo que se dice y lo que hay
@@ -132,13 +132,13 @@ Un dato falso cuesta más que uno faltante: el agente lo cree y actúa.
 
 «Nivel» tiene tres definiciones con el mismo nombre **[R]**, **[L]**:
 
-1. En `recorrido`: la profundidad de la **primera visita** del DFS. Depende del orden en que están escritas las llamadas. El mismo método sale en nivel 1 o 3 según qué línea va primero.
-2. En `trazabilidad` y en el 2D: el **camino más largo** dentro de cada grupo, sobre la unión de todos los recorridos de la traza. El MCP lo describe como «call depth» y no lo es. En el 2D cambia al prender «Mostrar transversales».
-3. En `quien_llama` e `impacto`: distancia BFS.
+1. En `walk`: la profundidad de la **primera visita** del DFS. Depende del orden en que están escritas las llamadas. El mismo método sale en nivel 1 o 3 según qué línea va primero.
+2. En `traceability` y en el 2D: el **camino más largo** dentro de cada grupo, sobre la unión de todos los recorridos de la traza. El MCP lo describe como «call depth» y no lo es. En el 2D cambia al prender «Mostrar transversales».
+3. En `who_calls` e `impact`: distancia BFS.
 
-Ninguno es una capa de arquitectura, que es lo que una persona espera apagar («no me muestres los repositorios»). La capa ya se calcula por archivo (`capaDe`) y el MCP no la devuelve.
+Ninguno es una capa de arquitectura, que es lo que una persona espera apagar («no me muestres los repositorios»). La capa ya se calcula por archivo (`layerOf`) y el MCP no la devuelve.
 
-Propuesta: dos ejes con nombres distintos. `capa` (controlador, servicio, caso de uso, repositorio, adaptador) para las columnas y el filtro del 2D; `profundidad` como distancia mínima desde el inicio, por recorrido. Estables entre MCP, 2D y 3D.
+Propuesta: dos ejes con nombres distintos. `layer` (controlador, servicio, caso de uso, repositorio, adaptador) para las columnas y el filtro del 2D; `depth` como distancia mínima desde el inicio, por recorrido. Estables entre MCP, 2D y 3D.
 
 ### 5. Topes que quedan después de la decisión 260
 
@@ -146,24 +146,24 @@ El changelog dice «ahora todo va entero». No es así. Estos **cortan relacione
 
 | Dónde | Qué corta | Valor |
 |---|---|---|
-| `core/src/finas.ts:24` | Recorrido de cada endpoint al compilar: de ahí salen las relaciones endpoint→tabla del grafo | 200 pasos, 12 niveles |
-| `core/src/impacto.ts:107` | Niveles de «de qué depende» en `impacto` y en el visor | 8 |
+| `core/src/fine.ts:24` | Recorrido de cada endpoint al compilar: de ahí salen las relaciones endpoint→tabla del grafo | 200 pasos, 12 niveles |
+| `core/src/impact.ts:107` | Niveles de «de qué depende» en `impact` y en el visor | 8 |
 | `mcp/src/multi.ts:145` | Saltos del impacto entre cerebros | 4 |
-| `core/src/engine/codigo.ts:1789` | Símbolos recorridos para decidir si una pantalla llama al back; pasado el tope queda «sin llamadas» | 3.000 |
-| `core/src/engine/codigo.ts:1735` | Símbolos recorridos en las llamadas de una pantalla | 5.000 |
-| `core/src/pantallas.ts:69` | Profundidad para atribuir navegaciones a una pantalla | 8 |
+| `core/src/engine/code.ts:1789` | Símbolos recorridos para decidir si una pantalla llama al back; pasado el tope queda «sin llamadas» | 3.000 |
+| `core/src/engine/code.ts:1735` | Símbolos recorridos en las llamadas de una pantalla | 5.000 |
+| `core/src/screens.ts:69` | Profundidad para atribuir navegaciones a una pantalla | 8 |
 | `parsers/src/ts-parser.ts:2396` | Vueltas para descubrir envolturas HTTP anidadas: una llamada a través de 5 envolturas desaparece | 3 |
 
-El primero es el mismo error que encontraste, todavía vivo. Medido: en nestjs-api, 12 endpoints pasan los 200 pasos (máximo 352) y 11 pasan el nivel 12 (máximo 17); **9 endpoints pierden 48 relaciones con tablas**. En newapi, **15 endpoints pierden 55**. Eso significa que `impacto` de esas tablas no nombra a esos endpoints.
+El primero es el mismo error que encontraste, todavía vivo. Medido: en nestjs-api, 12 endpoints pasan los 200 pasos (máximo 352) y 11 pasan el nivel 12 (máximo 17); **9 endpoints pierden 48 relaciones con tablas**. En newapi, **15 endpoints pierden 55**. Eso significa que `impact` de esas tablas no nombra a esos endpoints.
 
 Además quedan unos 40 topes de listas y ejemplos; la mayoría avisa con un total. La tabla completa está en [D · motor y niveles](D-motor-y-niveles.md).
 
 ### 6. Lo que recibe el agente
 
 - Sin presupuesto por defecto, 25 de 40 funcionalidades de newapi devuelven más de 25.000 tokens y hay tablas de 500.000. **[V]**
-- Claude Code corta por defecto las respuestas MCP en unos 25.000 tokens. Esto no lo probé contra el cliente. Una respuesta mayor llega cortada por el cliente, sin `truncado`, o no llega. **[S]**
+- Claude Code corta por defecto las respuestas MCP en unos 25.000 tokens. Esto no lo probé contra el cliente. Una respuesta mayor llega cortada por el cliente, sin `truncated`, o no llega. **[S]**
 - Las fichas repiten el subárbol compartido por cada endpoint que lo usa, en vez de nombrar cada método una vez. **[R]**
-- `trazabilidad` no acepta `budget_tokens`. Con varios cerebros, `impacto` con presupuesto 2.000 devuelve 33.000, porque se agregan datos después de recortar. Los `avisos` no se recortan nunca. **[R]**
+- `traceability` no acepta `budget_tokens`. Con varios cerebros, `impact` con presupuesto 2.000 devuelve 33.000, porque se agregan datos después de recortar. Los `notices` no se recortan nunca. **[R]**
 - El norte original era «frugal en tokens» y la dec. 260 era «no ocultar nada». Se pueden cumplir los dos: respuesta compacta por defecto (conteos por capa, cada método una vez, caminos principales con evidencia) con paginación explícita. Nada se oculta: el agente ve cuánto hay y pide el resto.
 
 ### 7. Frescura y estado
@@ -182,7 +182,7 @@ Además quedan unos 40 topes de listas y ejemplos; la mayoría avisa con un tota
 
 | # | Qué pasa | Marca |
 |---|---|---|
-| 8.1 | **Los extractores son código del repo que se ejecuta al indexar, sin pedir permiso.** El sandbox existe solo en macOS (`extractores.ts:133`); en Linux y Windows corren con red y escritura. `SCHEMA.md` promete «sin red y sin escribir en disco». Con `serve --sync`, un extractor que llega por `git pull` corre en la próxima consulta. | **[V]** el código, [R] en macOS |
+| 8.1 | **Los extractores son código del repo que se ejecuta al indexar, sin pedir permiso.** El sandbox existe solo en macOS (`extractors.ts:133`); en Linux y Windows corren con red y escritura. `SCHEMA.md` promete «sin red y sin escribir en disco». Con `serve --sync`, un extractor que llega por `git pull` corre en la próxima consulta. | **[V]** el código, [R] en macOS |
 | 8.2 | Un archivo ignorado por git con un token en una URL terminó en `flowbrain.html` y en `_drafts/`, que se versiona. | [R] |
 | 8.3 | El agente del visor: los pedidos de tests corren con edición aceptada y `npm test` permitido, lo que alcanza para ejecutar cualquier cosa. El README dice que el visor «solo escribe dentro de `.flowbrain/`» y no es cierto para tests y deriva. Sin tope de costo ni de tiempo. | [R] |
 | 8.4 | `install` escribe hooks en `~/.claude` sin preguntar y no existe `uninstall`. El hook corre en cada prompt de cada proyecto (0,8 s en caliente, 5,9 s en frío). | [R] |
@@ -217,8 +217,8 @@ A favor: el servidor del visor está bien protegido (solo `127.0.0.1`, token, ch
 
 1. **Respuestas del MCP.** Forma compacta por defecto (cada método una vez, conteos por capa, caminos principales), paginación con total explícito, `budget_tokens` en todas las herramientas y aplicado al final. Nada se oculta; se entrega por partes.
 2. **Sacar los siete topes de la sección 5**, o que cada uno deje una marca que llegue a la respuesta y a la fidelidad.
-3. **`trazabilidad` por MCP con huecos**, armada con las mismas entradas que el visor.
-4. **Camino de error.** Lo que se llama al fallar se sigue recorriendo y sus tablas cuentan para `impacto`; se marca `siFalla` en vez de excluirse.
+3. **`traceability` por MCP con huecos**, armada con las mismas entradas que el visor.
+4. **Camino de error.** Lo que se llama al fallar se sigue recorriendo y sus tablas cuentan para `impact`; se marca `onFailure` en vez de excluirse.
 5. **Extractores.** Origen propio (`extractor`) y confianza menor; validar que la línea citada contenga el símbolo; pedir aprobación por contenido antes de correr uno nuevo o cambiado; fuera de macOS, no correr sin aceptación explícita; nunca correr uno cambiado desde `serve --sync`.
 6. **Relaciones falsas.** Emparejar el host entero, no sus partes. Una pieza es «guarda» solo si rechaza pedidos.
 7. **Listar archivos con `git ls-files`.** Arregla de una vez el secreto filtrado, el minificado que rompe el índice y la promesa de «solo lo commiteado». Más un tope de tamaño por archivo, con aviso.
@@ -230,9 +230,9 @@ Handlers en línea, prefijos de montaje y de NestJS, imports de workspace y `tsc
 
 ### Fase 2 · Niveles
 
-Separar `capa` de `profundidad`, devolver las dos por MCP, y que el filtro del 2D vaya por capa.
+Separar `layer` de `depth`, devolver las dos por MCP, y que el filtro del 2D vaya por capa.
 
-La capa sale del perfil del proyecto (fase 3, dec. 261). Mientras el perfil no exista, de `capaDe`.
+La capa sale del perfil del proyecto (fase 3, dec. 261). Mientras el perfil no exista, de `layerOf`.
 
 ### Fase 3 · Lenguajes
 
@@ -254,10 +254,10 @@ Propuesta:
 
 1. **Base sintáctica por lenguaje** (tree-sitter), determinista. Entrega hechos crudos con evidencia.
 2. **Perfil del proyecto**, generado por el modelo después de estudiar el repo. Son **reglas declarativas sobre la base**, no programas: «clase con decorador X bajo `application/` es un caso de uso», «`bus.dispatch(new XCommand)` llama a `XHandler.handle`», «`domain/`, `application/`, `infrastructure/` son las capas». El perfil también define las capas del punto de niveles (fase 2).
-3. **Verificación de cada regla** contra el repo: cuántas coincidencias tuvo, con qué evidencia, y contraste con una verdad externa cuando existe (la lista de rutas del framework). Lo que sale del perfil lleva origen `perfil` y su confianza, nunca `parser`.
+3. **Verificación de cada regla** contra el repo: cuántas coincidencias tuvo, con qué evidencia, y contraste con una verdad externa cuando existe (la lista de rutas del framework). Lo que sale del perfil lleva origen `profile` y su confianza, nunca `parser`.
 4. **El perfil se guarda y se versiona en el repo; no se regenera en cada corrida.** En cada corrida se comprueba, sin modelo, si quedó viejo: reglas que dejaron de coincidir, archivos que ninguna regla cubre, dependencias nuevas en el manifiesto, caída de cobertura. Solo entonces se le pide al modelo que estudie lo que cambió.
 
-Por qué no regenerar siempre: dos corridas darían dos grafos distintos, y `riesgo`, `deriva` e `impacto` dejan de ser comparables entre ayer y hoy. Tampoco correría en CI sin un modelo.
+Por qué no regenerar siempre: dos corridas darían dos grafos distintos, y `risk`, `drift` e `impact` dejan de ser comparables entre ayer y hoy. Tampoco correría en CI sin un modelo.
 
 Qué resuelve respecto de los extractores de hoy: dejan de ser código que se ejecuta (problema de seguridad A5), dejan de citar líneas fijas que se corren (M1), dejan de entrar como dato del parser (C1) y ya no tienen que resolver ellos las llamadas entre métodos, que es lo que un script escrito por un modelo hace peor.
 

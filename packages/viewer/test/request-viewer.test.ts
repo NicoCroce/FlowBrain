@@ -1,0 +1,429 @@
+import { resolveObjectURL } from "node:buffer";
+import { describe, expect, it } from "vitest";
+import { agentCount } from "./agent-helper.js";
+import { REQUEST_JS } from "../src/viewer-request.js";
+
+/** The agent request, the viewer's single component, with a minimal DOM and two test types registered. */
+type Listener = (ev: { target: Record<string, unknown> }) => void;
+type Item = { type: string; k: string; brain: string; repo: string | null; data: Record<string, unknown> };
+interface RequestItem {
+  register(kind: string, def: Record<string, unknown>): void;
+  button(o: { type: string; k: string; et: string; keys?: string[] }): string;
+  add(kind: string, k: string): void;
+  update(): void;
+  this(kind: string, k: string): boolean;
+  items(kind: string): Item[];
+  prune(kind: string, fn: (x: Item) => Item | null): void;
+  listen(f: (ev: string) => void): void;
+}
+
+function mount(options: { local?: Map<string, string>; agent?: boolean; fetch?: (url: string, init: { method: string; body?: string }) => Promise<unknown>; lang?: "es" } = {}) {
+  const local = options.local ?? new Map<string, string>();
+  const localStorage = { getItem: (k: string) => local.get(k) ?? null, setItem: (k: string, v: string) => void local.set(k, v), removeItem: (k: string) => void local.delete(k) };
+  const elements = new Map<string, { innerHTML: string; className: string; listeners: Record<string, Listener>; addEventListener(t: string, f: Listener): void }>();
+  const el = (id: string) => {
+    if (!elements.has(id)) {
+      const e = { innerHTML: "", className: "", listeners: {} as Record<string, Listener>, addEventListener(t: string, f: Listener) { e.listeners[t] = f; } };
+      elements.set(id, e);
+    }
+    return elements.get(id)!;
+  };
+  const downloaded: Array<{ name: string; text: () => Promise<string> }> = [];
+  const classes = new Set<string>();
+  const doc = {
+    getElementById: el,
+    body: { appendChild() {}, removeChild() {}, classList: { add: (c: string) => void classes.add(c), remove: (c: string) => void classes.delete(c) } },
+    createElement: () => ({ href: "", download: "", click() { const h = this.href; downloaded.push({ name: this.download, text: () => resolveObjectURL(h)!.text() }); } }),
+  };
+  const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const agentLocal = { unavailable: null, providers: [{ id: "claude-code", name: "Claude Code", models: [{ id: "opus", name: "Opus", default: true, costByRuleUsd: 0.4, costByFileUsd: 0.1 }, { id: "other", name: "Otro" }] }] };
+  const window = { viewerBrain: { esc }, FLOWBRAIN_EDITING: options.agent ? { token: "t", agent: agentLocal } : null, brainI18n: options.lang ? { lang: options.lang } : undefined, requestBrain: null as unknown as RequestItem };
+  new Function("window", "document", "localStorage", "fetch", REQUEST_JS)(window, doc, localStorage, options.fetch);
+  const P = window.requestBrain;
+  const buttonLocal = (attrs: Record<string, string>) => ({ closest: () => ({ getAttribute: (k: string) => attrs[k] ?? null }) });
+  return {
+    P,
+    panel: () => el("request-panel").innerHTML,
+    open: () => el("request-panel").className === "sp-panel abierto" && classes.has("con-pedido"),
+    tray: () => el("request-tray").innerHTML,
+    touch: (attrs: Record<string, string>) => el(attrs["data-action"] === "panel" ? "request-tray" : "request-panel").listeners["click"]!({ target: buttonLocal(attrs) }),
+    change: (id: string, value: string) => el("request-panel").listeners["change"]!({ target: { id, value } }),
+    saved: () => JSON.parse(local.get("flowbrain.request")!) as { items: Item[]; panel: boolean; chosen: Record<string, string>; hidden: string[]; stage: string },
+    downloaded: downloaded,
+  };
+}
+
+// Two test types: rules (like Specifications) and files (like Unassigned). Each button "k" adds its items.
+const rule = (id: string, brainLocal = "web"): Item => ({ type: "test", k: `${brainLocal}/feat|${id}`, brain: brainLocal, repo: "repo-web", data: { rule: id, text: `La regla ${id}` } });
+const file = (path: string): Item => ({ type: "assign", k: `web|repo-web:${path}`, brain: "web", repo: "repo-web", data: { file: `repo-web:${path}` } });
+const BUTTONS: Record<string, Item[]> = { r1: [rule("r1")], case: [rule("r1"), rule("r2")], a: [file("src/a.ts")], folder: [file("src/a.ts"), file("src/b.ts"), file("src/c.ts")] };
+// What the "test" type has to review (the rules to decide): a run that leaves more moves the panel to "To review".
+const REVIEW = { n: 1, loading: false };
+function registerLocal(P: RequestItem) {
+  REVIEW.n = 1; REVIEW.loading = false;
+  P.register("test", {
+    name: "Tests", unit: ["rule", "rules", "regla", "reglas"],
+    keys: (k: string) => (BUTTONS[k] ?? []).filter((x) => x.type === "test").map((x) => x.k),
+    items: (k: string) => (BUTTONS[k] ?? []).filter((x) => x.type === "test"),
+    card: (it: Item) => `<p>${String(it.data["text"])}</p>`,
+    summary: (xs: Item[]) => [`${xs.length} de negocio`],
+    cost: (mo: { costByRuleUsd?: number }) => mo.costByRuleUsd ?? null,
+    run: (xs: Item[]) => ({ type: "test", rules: xs.map((x) => ({ rule: x.data["rule"] })) }),
+    md: { file: "requested-tests.md", text: (xs: Item[]) => `# Tests\n${xs.map((x) => `- ${String(x.data["rule"])}`).join("\n")}\n` },
+    key: (it: Item) => String(it.data["rule"]),
+    batch: { list: "rules", key: (x: string) => x },
+    tracking: { reindexing: "Reindexando", asking: (n: number) => `Pidiendo ${n} reglas`, summary: () => "listo" },
+    review: () => ({ n: REVIEW.n, html: "<p>Resultados de los tests</p>", loading: REVIEW.loading }),
+  });
+  P.register("assign", {
+    name: "Files to assign", unit: ["file", "files", "archivo", "archivos"],
+    keys: (k: string) => (BUTTONS[k] ?? []).filter((x) => x.type === "assign").map((x) => x.k),
+    items: (k: string) => (BUTTONS[k] ?? []).filter((x) => x.type === "assign"),
+    card: (it: Item) => `<code>${String(it.data["file"])}</code>`,
+    cost: (mo: { costByFileUsd?: number }) => mo.costByFileUsd ?? null,
+    run: (xs: Item[]) => ({ type: "assign", files: xs.map((x) => ({ file: x.data["file"] })) }),
+    md: { file: "requested-files.md", text: (xs: Item[]) => `# Files\n${xs.map((x) => `- ${String(x.data["file"])}`).join("\n")}\n` },
+    batch: { list: "files", key: (x: string) => x },
+    tracking: { asking: (n: number) => `Asociando ${n}` },
+  });
+}
+const wait = async () => { for (let i = 0; i < 6; i++) await new Promise((ok) => setTimeout(ok, 0)); };
+
+describe("the agent request (single component)", () => {
+  it("a single list for all types: the light-blue button, the \"Agent\" button with ONE number and the panel in three stages", () => {
+    const v = mount();
+    registerLocal(v.P);
+    // The "Agent" button is always there; its number is what waits for the person: to request + to review ("1" to decide).
+    expect(v.tray()).toContain('data-action="panel" aria-expanded="false" aria-controls="request-panel"');
+    expect(v.tray()).toContain("Agent");
+    expect(agentCount(v.tray())).toBe("1");
+    expect(agentCount(mount().tray())).toBe("");
+    expect(v.P.button({ type: "test", k: "case", et: "Request the test" })).toContain('data-action="request" data-type="test" data-k="case" data-et="Request the test" aria-pressed="false"');
+    v.P.add("test", "r1");
+    // Already requested: the same button says "✔ In the request"; the whole case's does not, because r2 is missing.
+    expect(v.P.button({ type: "test", k: "r1", et: "Request" })).toContain('aria-pressed="true" title="Click to remove it from the request">✔ In the request</button>');
+    expect(v.P.button({ type: "test", k: "case", et: "Request" })).toContain('aria-pressed="false"');
+    v.P.add("assign", "folder");
+    v.P.add("test", "case");
+    expect(v.open()).toBe(true);
+    // ONE number: 5 to request + 1 to review; the detail goes in the title and in the stages.
+    expect(agentCount(v.tray())).toBe("6");
+    expect(v.tray()).toContain('title="5 to request · 0 working · 1 to review"');
+    const p = v.panel();
+    expect(p).toContain("<h2>Agent</h2>");
+    expect(p).toContain('data-action="stage" data-k="request">To request <span class="rq-num">5</span>');
+    expect(p).toContain('data-action="stage" data-k="working">Working <span class="rq-num">0</span>');
+    expect(p).toContain('data-action="stage" data-k="review">To review <span class="rq-num">1</span>');
+    expect(p).toContain('<div class="rq-stage" data-stage="request">');
+    expect(p).toContain("<b>2 rules</b><small>Tests</small><span>2 de negocio</span>");
+    expect(p).toContain("<b>3 files</b><small>Files to assign</small>");
+    expect(p).toContain('<section class="rq-group" data-type="test"><h3>Tests <span class="chip">2</span></h3>');
+    expect(p).toContain('<code>repo-web:src/b.ts</code></div><button type="button" class="button small" data-action="remove" data-type="assign" data-k="web|repo-web:src/b.ts"');
+    // What a type has to review goes in "To review", not in "To request".
+    expect(p).not.toContain("<p>Resultados de los tests</p>");
+    v.touch({ "data-action": "stage", "data-k": "review" });
+    expect(v.panel()).toContain('<div class="rq-stage" data-stage="review"><section class="rq-review" data-type="test"><p>Resultados de los tests</p></section></div>');
+    expect(v.saved().stage).toBe("review");
+    v.touch({ "data-action": "stage", "data-k": "working" });
+    expect(v.panel()).toContain("Nothing runs from this page");
+    v.touch({ "data-action": "stage", "data-k": "request" });
+    // Without a server: nothing is sent, the .md is downloaded.
+    expect(p).toContain("This page is read-only");
+    expect(p).toMatch(/data-action="request-all" disabled>Request all \(5\)<\/button>/);
+    // Touching an already requested button again removes it; "Remove" removes one; "Empty" everything.
+    v.P.add("test", "case");
+    expect(v.P.items("test")).toEqual([]);
+    v.touch({ "data-action": "remove", "data-type": "assign", "data-k": "web|repo-web:src/b.ts" });
+    expect(v.P.items("assign").map((x) => x.k)).toEqual(["web|repo-web:src/a.ts", "web|repo-web:src/c.ts"]);
+    expect(v.saved().items).toHaveLength(2);
+    // A "Request" button painted inside the panel (what a type puts at the end) adds just like on the screen.
+    v.touch({ "data-action": "request", "data-type": "test", "data-k": "r1" });
+    expect(v.P.items("test").map((x) => x.k)).toEqual(["web/feat|r1"]);
+    v.touch({ "data-action": "empty" });
+    expect(v.panel()).toContain("Nothing to request. Click «Request» on a rule, a file or a folder, on any screen");
+    expect(v.panel()).toContain('data-action="stage" data-k="review">Review what came back</button>');
+    // In Spanish.
+    const es = mount({ lang: "es" });
+    registerLocal(es.P);
+    es.P.add("assign", "a");
+    expect(es.tray()).toContain("Agente");
+    expect(agentCount(es.tray())).toBe("2");
+    expect(es.panel()).toContain("<h2>Agente</h2>");
+    expect(es.panel()).toContain("Por pedir <span");
+    expect(es.panel()).toContain("A revisar <span");
+    expect(es.panel()).toContain("<b>1 archivo</b>");
+    expect(es.P.button({ type: "assign", k: "a", et: "Pedir" })).toContain(">✔ En el pedido</button>");
+  });
+
+  it("it lasts under a single key, survives reload and opens and closes from the tray", () => {
+    const local = new Map<string, string>();
+    const v = mount({ local });
+    registerLocal(v.P);
+    v.P.add("test", "r1");
+    v.P.add("assign", "a");
+    expect([...local.keys()]).toEqual(["flowbrain.request"]);
+    expect(v.saved()).toMatchObject({ panel: true, items: [{ type: "test", k: "web/feat|r1", brain: "web", repo: "repo-web" }, { type: "assign", k: "web|repo-web:src/a.ts" }] });
+    // Another page, the same browser: the list comes back, even if the type is not registered yet.
+    const w = mount({ local });
+    expect(agentCount(w.tray())).toBe("2");
+    registerLocal(w.P);
+    expect(w.P.this("test", "web/feat|r1")).toBe(true);
+    w.touch({ "data-action": "close-panel" });
+    expect(w.open()).toBe(false);
+    expect(w.saved().panel).toBe(false);
+    w.touch({ "data-action": "panel" });
+    expect(w.open()).toBe(true);
+    // Prune: the screen removes what is no longer pending (it was assigned elsewhere) and brings the rest up to date.
+    w.P.prune("assign", () => null);
+    expect(w.saved().items.map((x) => x.type)).toEqual(["test"]);
+  });
+
+  it("it moves the earlier lists (one per screen) to the new key, losing nothing, and deletes the old ones", () => {
+    const local = new Map<string, string>([
+      ["flowbrain.especificaciones.pedidos", JSON.stringify([{ k: "web/feat-pagos|motivo", brain: "web", feature: "feat-pagos", rule: "reason", type: "business", text: "El motivo", files: [], repo: "repo-web", line: "- Brain web…" }, { broken: true }])],
+      ["flowbrain.especificaciones.panel", "false"],
+      ["flowbrain.especificaciones.agente", JSON.stringify({ provider: "claude-code", model: "other" })],
+      ["flowbrain.especificaciones.lotes", JSON.stringify(["L0", "oculto:L1"])],
+      ["flowbrain.sinasociar.pedidos", JSON.stringify([{ k: "web|repo-web:src/a.ts", brain: "web", file: "repo-web:src/a.ts", name: "a.ts", class: "nohint", line: "- repo-web:src/a.ts" }])],
+      ["flowbrain.sinasociar.panel", "true"],
+      ["flowbrain.sinasociar.lotes", JSON.stringify(["L2"])],
+      ["flowbrain.specs.brains", JSON.stringify(["web"])],
+    ]);
+    const v = mount({ local, agent: true });
+    const g = v.saved();
+    expect(g.items).toEqual([
+      { type: "test", k: "web/feat-pagos|motivo", brain: "web", repo: "repo-web", data: expect.objectContaining({ rule: "reason", text: "El motivo" }) },
+      { type: "assign", k: "web|repo-web:src/a.ts", brain: "web", repo: "repo-web", data: expect.objectContaining({ name: "a.ts" }) },
+    ]);
+    expect(g.panel).toBe(true);
+    expect(g.chosen).toEqual({ provider: "claude-code", model: "other" });
+    expect(g.hidden).toEqual(["L1", "L2"]);
+    // The earlier request's keys are deleted; what is not part of the request (the chosen brains) stays.
+    expect([...local.keys()].sort()).toEqual(["flowbrain.request", "flowbrain.specs.brains"]);
+    expect(agentCount(v.tray())).toBe("2");
+    // Once migrated, it is not migrated again.
+    local.set("flowbrain.sinasociar.pedidos", JSON.stringify([{ k: "other", line: "x" }]));
+    expect(mount({ local }).saved().items).toHaveLength(2);
+  });
+
+  it("a list saved with the old Spanish names (types, keys, fields, stage) is renamed on load, nothing is orphaned", () => {
+    const spanish = {
+      v: 1,
+      items: [
+        { tipo: "agrupar", k: "web/feat-a", cerebro: "web", repo: null, datos: { cerebro: "web", funcionalidad: "feat-a", nombre: "A", n: 2, linea: "- a" } },
+        { tipo: "escribir", k: "web/feat-b", cerebro: "web", repo: null, datos: { cerebro: "web", funcionalidad: "feat-b", nombre: "B", linea: "- b" } },
+        { tipo: "corregir", k: "web/feat-c|regla|r1", cerebro: "web", repo: "repo-web", datos: { cerebro: "web", regla: "r1", texto: "T", hoy: "x", linea: "- c" } },
+        { tipo: "corregir", k: "web/feat-c|caso|c1", cerebro: "web", repo: "repo-web", datos: { caso: "c1", casoNombre: "C", problema: "P", linea: "- c1" } },
+        { tipo: "funcionalidad", k: "proponer|web", cerebro: "web", repo: null, datos: { cerebro: "web", funcionalidad: "", repos: [], linea: "- web" } },
+        { tipo: "fidelidad", k: "web|repo-web:a.ts", cerebro: "web", repo: "repo-web", datos: { a: "web|repo-web:a.ts", cerebro: "web", archivo: "repo-web:a.ts", p: 50, t: [] } },
+      ],
+      panel: true,
+      elegido: { proveedor: "claude-code", modelo: "other" },
+      limpios: ["L0"], ocultos: ["L1"], seguidos: [], avisos: [],
+      res: { "corregir|web/feat-c|regla|r1": { l: "L0", ok: true, c: { borrador: "d1" }, m: null, it: { tipo: "corregir", k: "web/feat-c|regla|r1", cerebro: "web", repo: null, datos: { regla: "r1" } } } },
+      etapa: "revisar", alTerminar: null,
+    };
+    const v = mount({ local: new Map([["flowbrain.request", JSON.stringify(spanish)]]), agent: true });
+    const g = v.saved() as unknown as { items: Item[]; chosen: Record<string, string>; stage: string; hidden: string[]; res: Record<string, { c: unknown; it: Item }>; clean: string[] };
+    expect(g.items.map((x) => `${x.type}|${x.k}`)).toEqual(["group|web/feat-a", "write|web/feat-b", "fix|web/feat-c|rule|r1", "fix|web/feat-c|case|c1", "feature|propose|web", "fidelity|web|repo-web:a.ts"]);
+    expect(g.items[0]).toEqual({ type: "group", k: "web/feat-a", brain: "web", repo: null, data: { brain: "web", feature: "feat-a", name: "A", n: 2, line: "- a" } });
+    expect(g.items[2]!.data).toEqual({ brain: "web", rule: "r1", text: "T", today: "x", line: "- c" });
+    expect(g.items[3]!.data).toEqual({ case: "c1", caseName: "C", problem: "P", line: "- c1" });
+    expect(g.items[5]!.data).toMatchObject({ to: "web|repo-web:a.ts", file: "repo-web:a.ts" });
+    expect(g.chosen).toEqual({ provider: "claude-code", model: "other" });
+    expect(g.stage).toBe("review");
+    expect(g.hidden).toEqual(["L1"]);
+    expect(Object.keys(g.res)).toEqual(["fix|web/feat-c|rule|r1"]);
+    expect(g.res["fix|web/feat-c|rule|r1"]!.c).toEqual({ draft: "d1" });
+    expect(g.res["fix|web/feat-c|rule|r1"]!.it.type).toBe("fix");
+  });
+
+  it("with an agent: it estimates the total cost, Request all sends one run per type and follows each; what is resolved leaves the list", async () => {
+    const calls: Array<{ url: string; body: Record<string, any> | null }> = [];
+    const status: { jobs: Array<Record<string, unknown>>; runs: Array<Record<string, unknown>> } = { jobs: [], runs: [] };
+    const fetch = (url: string, init: { method: string; body?: string }) => {
+      const bodyContent = init.body ? (JSON.parse(init.body) as Record<string, any>) : null;
+      calls.push({ url, body: bodyContent });
+      const j = url === "/api/agent/run" ? { run: { id: bodyContent!["type"] === "test" ? "LT" : "LA", type: bodyContent!["type"], status: "running" }, jobs: [] } : url === "/api/agent" ? status : {};
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(j) });
+    };
+    const local = new Map<string, string>();
+    const v = mount({ agent: true, fetch, local });
+    registerLocal(v.P);
+    const notices: string[] = [];
+    v.P.listen((ev) => notices.push(ev));
+    await wait();
+    v.P.add("test", "case");
+    v.P.add("assign", "a");
+    let p = v.panel();
+    expect(p).toContain('<select id="request-model">');
+    // By type and in total: 2 rules at 0.40 and 1 file at 0.10.
+    expect(p).toContain("Estimated cost: ≈ US$ 0.80 <small>(approx., with Opus)</small>");
+    expect(p).toContain("Estimated cost: ≈ US$ 0.10 <small>(approx., with Opus)</small>");
+    expect(p).toContain("<b>Total: 3 items</b><span>Estimated cost: ≈ US$ 0.90</span>");
+    expect(p).toContain('data-action="request-all">Request all (3)</button>');
+    // A model without an estimate says so, and the total warns that something is missing.
+    v.change("request-model", "other");
+    expect(v.saved().chosen).toEqual({ provider: "claude-code", model: "other" });
+    expect(notices).toContain("chosen");
+    expect(v.panel()).toContain("no estimate for this model");
+    expect(v.panel()).toContain(" (plus what has no estimate)");
+    v.change("request-model", "opus");
+
+    v.touch({ "data-action": "request-all" });
+    status.runs = [{ id: "LT", type: "test", status: "running" }, { id: "LA", type: "assign", status: "running" }];
+    status.jobs = [
+      { id: "t1", run: "LT", repo: "repo-web", batch: { n: 1, of: 1 }, status: "running", steps: ["Corre los tests"], rules: ["r1", "r2"] },
+      { id: "a1", run: "LA", repo: "repo-web", batch: { n: 1, of: 1 }, status: "running", steps: [], files: ["web|repo-web:src/a.ts"] },
+    ];
+    await wait();
+    const runsLocal = calls.filter((x) => x.url === "/api/agent/run").map((x) => x.body);
+    expect(runsLocal).toEqual([
+      { type: "test", rules: [{ rule: "r1" }, { rule: "r2" }], provider: "claude-code", model: "opus" },
+      { type: "assign", files: [{ file: "repo-web:src/a.ts" }], provider: "claude-code", model: "opus" },
+    ]);
+    p = v.panel();
+    expect(p).toContain('<section class="sp-run" data-type="test"><div class="sp-heading"><h3>Pidiendo 2 reglas</h3>');
+    expect(p).toContain("<h3>Asociando 1</h3>");
+    expect(p).toContain("Corre los tests");
+    // On sending, the panel moves by itself to "Working": what goes in a run is seen there, without "Remove", and does not add to the button.
+    expect(p).toContain('<div class="rq-stage" data-stage="working">');
+    expect(v.saved().stage).toBe("working");
+    expect(p).toContain('<p class="rq-status na">The agent is working on it…</p>');
+    expect(p).not.toMatch(/data-action="remove" data-type="test"/);
+    expect(p).toContain('data-k="working">Working <span class="rq-num">3</span>');
+    expect(p).toContain('data-k="request">To request <span class="rq-num">0</span>');
+    expect(agentCount(v.tray())).toBe("1");
+    expect(v.tray()).toContain('<span class="rq-live"');
+    // With the two runs in progress, another is not sent.
+    v.touch({ "data-action": "stage", "data-k": "request" });
+    expect(v.panel()).toContain("Nothing to request");
+    expect(v.panel()).toContain('data-action="stage" data-k="working">See what\'s running</button>');
+    v.touch({ "data-action": "stage", "data-k": "working" });
+
+    // They finish with the panel closed: r1 was resolved, r2 did not come back; the file was assigned. Each item carries its outcome.
+    v.touch({ "data-action": "close-panel" });
+    status.runs = [{ id: "LT", type: "test", status: "finished" }, { id: "LA", type: "assign", status: "finished" }];
+    status.jobs = [
+      { ...status.jobs[0], status: "finished", costUsd: 0.5, result: "Listo.", outcomes: [{ item: "r1", resolved: true, change: { result: "a", tests: ["repo-web:a.test.ts::r1"] } }, { item: "r2", resolved: false, reason: { code: "no_response", agent: "Needs a database", detail: "the agent did not return a valid outcome for this rule" } }] },
+      { ...status.jobs[1], status: "finished", outcomes: [{ item: "web|repo-web:src/a.ts", resolved: true, change: { assigned: true } }] },
+    ];
+    v.touch({ "data-action": "cancel-run", "data-k": "LT" });
+    await wait();
+    expect(calls.find((x) => x.url === "/api/agent/run/cancel")!.body).toEqual({ id: "LT" });
+    p = v.panel();
+    // It left nothing new to review: it stays on "Working", which shows how each item ended.
+    expect(v.saved().stage).toBe("working");
+    expect(p).toContain("Finished · Tests");
+    expect(p).toContain("Actual cost: US$ 0.50");
+    // Everything in the runs leaves the list and stays with its outcome (dec. 235), the same for both types.
+    expect(v.P.items("test")).toEqual([]);
+    expect(v.P.items("assign")).toEqual([]);
+    expect(notices).toContain("jobs");
+    expect(notices).toContain("list");
+    expect(p).toContain("<span>1 resolved · 1 could not be resolved · listo.</span>");
+    expect(p).toContain("<small>1 resolved · 1 could not be resolved</small>");
+    expect(p).toContain('<summary>What the agent said</summary><p class="sp-result">Listo.</p>');
+    expect(p).toContain('<p class="rq-status no">✕ It could not resolve it: the agent didn\'t return a valid result. The agent says: «Needs a database» <small>(the agent did not return a valid outcome for this rule)</small></p>');
+    expect(p).toContain('<button type="button" class="button small" data-action="other-time" data-type="test" data-k="web/feat|r2">Request again</button>');
+    expect(p).toContain('<p class="rq-status ok">✔ Resolved by the agent · new test <code>repo-web:a.test.ts::r1</code></p>');
+    expect(p).toContain('<p class="rq-status ok">✔ Resolved by the agent · file assigned</p>');
+    expect(p).not.toContain("Reload to see the changes");
+    // The same mark next to each "Request" button: resolved, or not (and the button says "Request again").
+    expect(v.P.button({ type: "test", k: "r1", et: "Request" })).toContain('>Request</button><span class="rq-mark ok" title="Resolved by the agent: new test repo-web:a.test.ts::r1">✔ Resolved by the agent · new test <code>repo-web:a.test.ts::r1</code></span>');
+    expect(v.P.button({ type: "test", k: "case", et: "Request both" })).toContain('>Request again</button><span class="rq-mark no" title="the agent didn&#39;t return a valid result. The agent says: «Needs a database» (the agent did not return a valid outcome for this rule)">✕ It could not resolve it</span>');
+    expect(v.P.button({ type: "assign", k: "a", et: "Request" })).toContain("✔ Resolved by the agent · file assigned");
+    // The "Agent" button announces it finished (with the panel closed) until the panel is opened.
+    expect(v.tray()).toContain('<span class="rq-notice"');
+    expect(v.tray()).toContain(">finished</span>");
+    v.touch({ "data-action": "panel" });
+    v.touch({ "data-action": "panel" });
+    expect(v.tray()).not.toContain("rq-notice");
+    // "Request again" adds it back, with its mark gone.
+    v.touch({ "data-action": "other-time", "data-type": "test", "data-k": "web/feat|r2" });
+    expect(v.P.items("test").map((x) => x.k)).toEqual(["web/feat|r2"]);
+    expect(v.P.button({ type: "test", k: "case", et: "Request both" })).not.toContain("rq-mark");
+    v.touch({ "data-action": "stage", "data-k": "request" });
+    expect(v.panel()).toContain('data-action="request-all">Request all (1)</button>');
+    v.touch({ "data-action": "stage", "data-k": "working" });
+    // Closing a summary hides it (and is remembered), along with that run's outcomes.
+    v.touch({ "data-action": "close-run", "data-k": "LT" });
+    expect(v.P.button({ type: "test", k: "r1", et: "Request" })).not.toContain("rq-mark");
+    expect(v.P.button({ type: "assign", k: "a", et: "Request" })).toContain("rq-mark ok");
+    expect(v.panel()).not.toContain('data-type="test"><div class="sp-heading"><h3>Finished');
+    expect(v.saved().hidden).toEqual(["LT"]);
+    // A run cleans the list only once: if r1 is requested again, it stays.
+    v.P.add("test", "r1");
+    v.P.add("test", "r1");
+    v.P.add("test", "r1");
+    await wait();
+    expect(v.P.this("test", "web/feat|r1")).toBe(true);
+
+    // Real test: a cancelled run reports no cost (it does not show "US$ 0" as if nothing had been spent), and what is in
+    // progress goes above the finished summaries, so that "Cancel all" does not end up out of view.
+    status.runs = [{ id: "LT3", type: "test", status: "finished" }, { id: "LA2", type: "assign", status: "running" }];
+    status.jobs = [
+      { id: "t3", run: "LT3", repo: "repo-web", batch: { n: 1, of: 1 }, status: "cancelled", steps: [], rules: ["r9"], outcomes: [{ item: "r9", resolved: false, reason: { code: "cancelled" } }] },
+      { id: "a2", run: "LA2", repo: "repo-web", batch: { n: 1, of: 1 }, status: "running", steps: [], files: ["web|repo-web:src/b.ts"] },
+    ];
+    v.P.update();
+    await wait();
+    v.touch({ "data-action": "stage", "data-k": "working" });
+    p = v.panel();
+    const inProgress = p.indexOf('<section class="sp-run" data-type="assign">'), finished = p.indexOf('<section class="sp-run" data-type="test">');
+    expect(inProgress).toBeGreaterThanOrEqual(0);
+    expect(finished).toBeGreaterThan(inProgress);
+    expect(p).toContain('<small class="rq-none-cost"> (without the canceled batches: the agent reports no cost for them)</small>');
+  });
+
+  it("a run that finishes and leaves something new to review moves the panel to \"To review\" (and it is remembered on reload)", async () => {
+    const status: { jobs: Array<Record<string, unknown>>; runs: Array<Record<string, unknown>> } = { jobs: [], runs: [] };
+    const fetch = (url: string, init: { body?: string }) => {
+      const bodyContent = init.body ? (JSON.parse(init.body) as Record<string, any>) : null;
+      const j = url === "/api/agent/run" ? { run: { id: "LT", type: bodyContent!["type"], status: "running" }, jobs: [] } : url === "/api/agent" ? status : {};
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(j) });
+    };
+    const local = new Map<string, string>();
+    const v = mount({ agent: true, fetch, local });
+    registerLocal(v.P);
+    await wait();
+    v.P.add("test", "r1");
+    status.runs = [{ id: "LT", type: "test", status: "running" }];
+    status.jobs = [{ id: "t1", run: "LT", repo: "repo-web", batch: { n: 1, of: 1 }, status: "running", rules: ["r1"] }];
+    v.touch({ "data-action": "request-all" });
+    await wait();
+    expect(v.saved().stage).toBe("working");
+    // It finishes; while the screen reads its own again, the panel waits (it does not decide with the old number).
+    REVIEW.loading = true;
+    status.runs = [{ id: "LT", type: "test", status: "finished" }];
+    status.jobs = [{ ...status.jobs[0], status: "finished", outcomes: [{ item: "r1", resolved: true, change: { result: "c" } }] }];
+    (v.P as unknown as { update(): void }).update();
+    await wait();
+    expect(v.saved().stage).toBe("working");
+    // It already read: there is one more rule to decide.
+    REVIEW.n = 2; REVIEW.loading = false;
+    (v.P as unknown as { paint(): void }).paint();
+    await wait();
+    expect(v.saved().stage).toBe("review");
+    expect(v.panel()).toContain('<div class="rq-stage" data-stage="review">');
+    expect(agentCount(v.tray())).toBe("2");
+    // With the panel open, the stage that changed by itself already shows it: the button does not add the "finished" notice.
+    expect(v.tray()).not.toContain("rq-notice");
+    // The open stage is remembered.
+    const other = mount({ local });
+    registerLocal(other.P);
+    expect(other.panel()).toContain('<div class="rq-stage" data-stage="review">');
+  });
+
+  it("the .md carries each type; with a single type, its file", async () => {
+    const v = mount();
+    registerLocal(v.P);
+    v.P.add("assign", "a");
+    v.touch({ "data-action": "download-list" });
+    expect(v.downloaded[0]!.name).toBe("requested-files.md");
+    v.P.add("test", "r1");
+    v.touch({ "data-action": "download-list" });
+    expect(v.downloaded[1]!.name).toBe("flowbrain-request.md");
+    expect(await v.downloaded[1]!.text()).toBe("# Tests\n- r1\n\n---\n\n# Files\n- repo-web:src/a.ts\n");
+  });
+});

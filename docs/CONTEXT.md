@@ -24,8 +24,8 @@ Loaded once, and it **does not grow with the size of the project**.
 
 When you type a question, the hook analyzes it with fixed rules, no AI involved:
 
-- It detects HTTP routes (`POST /auth/login`) and file paths, and prepares up to **3 traces** (`trazar`).
-- It detects exact node names (service, table, feature, repo…) and prepares up to **5 neighborhoods** (`recorrer_grafo`).
+- It detects HTTP routes (`POST /auth/login`) and file paths, and prepares up to **3 traces** (`trace`).
+- It detects exact node names (service, table, feature, repo…) and prepares up to **5 neighborhoods** (`walk_graph`).
 - It builds a `<flowbrain-context>` block section by section. Each section gets **only what is left of the budget**. If fewer than 80 tokens remain, the section is skipped and reported ("N sections omitted due to budget").
 - If the question names nothing it recognizes, it injects nothing (or only the current repo's line).
 
@@ -33,15 +33,15 @@ A vague question costs almost nothing. One that names the endpoint and the table
 
 ### 3. On demand: MCP tools (pages of ≤20,000 tokens by default)
 
-The agent decides what to query (`recorrido`, `impacto`, `pantalla`, `funcionalidad`, `quien_llama`…). Each answer is bounded this way:
+The agent decides what to query (`walk`, `impact`, `screen`, `feature`, `who_calls`…). Each answer is bounded this way:
 
 | Mechanism | What it does |
 |---|---|
-| `budget_tokens` and `pagina` | On every tool. 20,000 tokens per page by default, adjustable (`null` returns everything at once). Nothing is cut: if the answer does not fit, it is split into pages and `_paginacion` (first) says how many there are, how many items each list has and how to ask for the next one. It is applied last, after everything added with several brains (dec. 262). |
-| Projection | `resumen` (summary), `relaciones` (relations), `contrato` (contract) or `completo` (full). Only the view that is needed is requested. |
-| Complete walks | no cap on levels, steps or depth (dec. 260 and 264): what is understood of the flow is delivered whole, in pages. `tope` (trazabilidad) and `profundidad` (quien_llama, riesgo, recorrer_grafo) only if the agent asks, and what is left out is counted. |
+| `budget_tokens` and `page` | On every tool. 20,000 tokens per page by default, adjustable (`null` returns everything at once). Nothing is cut: if the answer does not fit, it is split into pages and `_pagination` (first) says how many there are, how many items each list has and how to ask for the next one. It is applied last, after everything added with several brains (dec. 262). |
+| Projection | `summary`, `relations`, `contract` or `full`. Only the view that is needed is requested. |
+| Complete walks | no cap on levels, steps or depth (dec. 260 and 264): what is understood of the flow is delivered whole, in pages. `cap` (traceability) and `depth` (who_calls, risk, walk_graph) only if the agent asks, and what is left out is counted. |
 | Compact JSON | no whitespace or empty fields. The budget is measured on that same text. |
-| `avisos` | mark where the graph does not know (unresolved calls, index behind the commit). That is where reading the code pays off, and only there. |
+| `notices` | mark where the graph does not know (unresolved calls, index behind the commit). That is where reading the code pays off, and only there. |
 
 ## In numbers
 
@@ -59,7 +59,7 @@ In a 7-brain project, a typical question adds about 3–8k tokens from FlowBrain
 - **Scales**: the cost depends on the question, not on the size of the repository.
 - **More accuracy**: less noise in the context means less confusion and less hallucination. Every fact has verifiable evidence.
 - **Deterministic**: no query calls an LLM. The same question returns the same answer, with the same evidence.
-- **Honest about what is missing**: `truncado` and `avisos` say what was left out instead of hiding it.
+- **Honest about what is missing**: `truncated` and `notices` say what was left out instead of hiding it.
 - **Leaves room to work**: the context window stays free for the code to be written, not for rebuilding how the system works.
 
 ## While you develop: how it stays current
@@ -67,13 +67,13 @@ In a 7-brain project, a typical question adds about 3–8k tokens from FlowBrain
 **Does a new feature come in end to end?**
 
 - **The technical side comes in by itself.** Endpoints, methods, calls, tables, screens and infrastructure are regenerated from the code. With `serve --sync`, when a repo has a new commit, the next query reindexes it and already sees the whole flow, from screen to table. Uncommitted work is not visible: the graph stays at the previous commit and answers warn that the index fell behind.
-- **The product side is proposed, and you review it.** What feature it is, its business rules and its tests are not added on their own. New files show up in `sin_asociar` with a suggestion of which feature they belong to. `/flowbrain-features` and `/flowbrain-specs` produce drafts, and `flowbrain promote` confirms them.
+- **The product side is proposed, and you review it.** What feature it is, its business rules and its tests are not added on their own. New files show up in `unassigned` with a suggestion of which feature they belong to. `/flowbrain-features` and `/flowbrain-specs` produce drafts, and `flowbrain promote` confirms them.
 
 ### New code comes in by itself, at the commit
 
 The code graph (endpoints, methods, calls, tables, screens, infrastructure) is **regenerated from the code**, not written by hand. With the MCP server in `serve --sync` mode, on every query FlowBrain compares the indexed commit with each clone's `HEAD`. If a clone moved, it reindexes and recompiles that repo before answering. The project's own extractors run again and are verified on every indexing.
 
-When the agent adds a new feature (screen → endpoint → service → table), **after the commit** the next query already sees it end to end: `recorrido`, `pantalla`, `impacto` and `quien_llama` include it. Without `--sync`, `flowbrain sync` does the same.
+When the agent adds a new feature (screen → endpoint → service → table), **after the commit** the next query already sees it end to end: `walk`, `screen`, `impact` and `who_calls` include it. Without `--sync`, `flowbrain sync` does the same.
 
 Uncommitted work is not visible yet: the graph stays at the previous commit, and answers say so when the index fell behind.
 
@@ -81,11 +81,11 @@ Uncommitted work is not visible yet: the graph stays at the previous commit, and
 
 **Features** (what a feature is, which business rules it meets, which test verifies it) are product knowledge: they are deduced, but never silently guessed.
 
-- New files that belong to no feature show up in `sin_asociar` (and in the viewer's *Unassigned* screen), with a suggestion of where to assign them.
+- New files that belong to no feature show up in `unassigned` (and in the viewer's *Unassigned* screen), with a suggestion of where to assign them.
 - `/flowbrain-features` and `/flowbrain-specs` have the agent deduce or complete features and specifications as **drafts** in `_drafts/`.
 - While it develops, the agent follows the same path on its own: a new feature's draft already carries its use cases and specifications, and when an existing feature changes it updates its specifications (new rules as unconfirmed proposals; a confirmed one the code contradicts is reported, not changed).
 - `flowbrain promote` moves them into `product/` and `technology/`. If the brain stops compiling with the new pages, it undoes everything.
-- `fidelidad` (fidelity) scores from 0 to 100 how well each file or feature is understood, and what is missing.
+- `fidelity` (fidelity) scores from 0 to 100 how well each file or feature is understood, and what is missing.
 
 ### What it costs to stay current
 
@@ -104,19 +104,19 @@ While you develop without committing, FlowBrain spends nothing on staying curren
 
 ### When the code contradicts the graph
 
-If, while working, the agent sees that the code says something different from the graph, it writes a line `flowbrain-nota <node>: <what changed>` in its answer. The `SessionEnd` hook saves those notes in `_drafts/notes/` for you to review. **FlowBrain does not rewrite its curated knowledge on its own**: the code layer is regenerated from the code, and the product layer goes through your review. That control is what keeps it trustworthy.
+If, while working, the agent sees that the code says something different from the graph, it writes a line `flowbrain-note <node>: <what changed>` in its answer. The `SessionEnd` hook saves those notes in `_drafts/notes/` for you to review. **FlowBrain does not rewrite its curated knowledge on its own**: the code layer is regenerated from the code, and the product layer goes through your review. That control is what keeps it trustworthy.
 
 ### What the rules ask of the agent
 
 The rules block (`flowbrain gen …`) and the MCP server instructions teach the agent to keep the graph current while it develops:
 
 - **Uncommitted work is read from the code.** For files it created or changed and has not committed, it reads the code, not the graph.
-- **Check who uses it before changing it.** Before touching a method, an endpoint or a table, it asks `quien_llama` or `impacto`.
-- **New things are proposed, not imposed.** When it adds a feature or new files, once they are committed it checks `sin_asociar` and says which feature each file belongs to. For a new feature it proposes the page as a draft in `_drafts/product/feat-<id>.md`. It never edits `product/` or `technology/` directly: you review and promote with `flowbrain promote`.
+- **Check who uses it before changing it.** Before touching a method, an endpoint or a table, it asks `who_calls` or `impact`.
+- **New things are proposed, not imposed.** When it adds a feature or new files, once they are committed it checks `unassigned` and says which feature each file belongs to. For a new feature it proposes the page as a draft in `_drafts/product/feat-<id>.md`. It never edits `product/` or `technology/` directly: you review and promote with `flowbrain promote`.
 
 ### What about improvements to the code itself?
 
-FlowBrain does not modify your code: it gives the agent the map to change it with less risk. Before touching something, the agent can ask `quien_llama` (who uses this method, even over HTTP, events or queues from other repos), `impacto` (which features are affected) and `riesgo` (what a diff reaches and whom to tell). The fixes or improvements are decided by the agent, or requested by you. FlowBrain makes sure they do not break something in another service without anyone noticing.
+FlowBrain does not modify your code: it gives the agent the map to change it with less risk. Before touching something, the agent can ask `who_calls` (who uses this method, even over HTTP, events or queues from other repos), `impact` (which features are affected) and `risk` (what a diff reaches and whom to tell). The fixes or improvements are decided by the agent, or requested by you. FlowBrain makes sure they do not break something in another service without anyone noticing.
 
 ## Learn more
 

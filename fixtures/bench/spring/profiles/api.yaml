@@ -1,0 +1,52 @@
+# Perfil del banco Spring: inventario de un depósito (Spring MVC + Data JPA + JdbcTemplate + Rabbit + eventos).
+version: 1
+study:
+  date: 2026-11-30
+  files: 15
+  coverage: 1
+  dependencies:
+    - org.springframework.boot:spring-boot-starter-web
+    - org.springframework.boot:spring-boot-starter-data-jpa
+    - org.springframework.boot:spring-boot-starter-jdbc
+    - org.springframework.boot:spring-boot-starter-security
+    - org.springframework.boot:spring-boot-starter-amqp
+    - org.postgresql:postgresql
+layers:
+  - { layer: entry, where: { class: ItemEventsListener }, note: "vive en application pero es el punto de entrada del evento ItemCreatedEvent" }
+  - { layer: entry, where: { path: ["**/warehouse/api/**", "**/warehouse/messaging/**"] } }
+  - { layer: logic, where: { path: "**/warehouse/application/**" } }
+  - { layer: domain, where: { path: "**/warehouse/domain/**" } }
+  - { layer: data, where: { path: "**/warehouse/infrastructure/**" } }
+rules:
+  - id: event-application
+    type: entry
+    note: "@EventListener onX(XEvent): el evento es el tipo del parámetro; en este repo el método siempre se llama on<Evento sin Event>"
+    entry: EVENT
+    annotation: EventListener
+    name: "{method|no_prefix:on}Event"
+  - id: guard-method
+    type: wrapper
+    note: "@PreAuthorize solo está en PUT y DELETE de ItemController (habilitado por @EnableMethodSecurity)"
+    annotation: PreAuthorize
+    role: guard
+  - id: jdbc
+    type: access
+    note: "SQL a mano en el repositorio base y en MovementJdbcRepository"
+    call: "jdbc.update|jdbc.queryForObject|jdbc.query"
+    sql: "{a0}"
+  - id: spring-data-heredados
+    type: access
+    note: "findById/save/deleteById vienen de JpaRepository<Item, Long>; Item se mapea a items con @Table. Los métodos con @Query (findBySku, findLowStock) se leen de su propia anotación, no de quien los llama"
+    call: "items.findById|items.save|items.deleteById"
+    table: items
+    writes: "save|deleteById"
+  - id: alerta-calificada
+    type: injection
+    note: "StockService pide @Qualifier(\"slackStockAlert\")"
+    en: { class: StockService }
+    map: { alert: SlackStockAlert }
+  - id: alerta-primaria
+    type: injection
+    note: "sin calificador gana EmailStockAlert, que es @Primary"
+    en: { class: NightlyJobs }
+    map: { alert: EmailStockAlert }

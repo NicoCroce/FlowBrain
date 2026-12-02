@@ -1,0 +1,19 @@
+{
+  "nodes": [],
+  "omitted": {
+    "edges": 0,
+    "endpoints": 0,
+    "hops": 0,
+    "nodes": 0,
+    "prose": 0
+  },
+  "query": {
+    "limit": 10,
+    "projection": "summary",
+    "text": "pasarla",
+    "types": []
+  },
+  "tool": "find_node",
+  "total": 0,
+  "truncated": false
+}

@@ -1,1 +1,1 @@
-{ "name": "catalogo", "dependencies": { "express": "4" } }
+{ "name": "catalog", "dependencies": { "express": "4" } }

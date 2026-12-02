@@ -1,813 +1,812 @@
 {
   "edges": [
     {
-      "confianza": 1,
-      "dato": null,
-      "desde": "ext-pasarela",
-      "endpoint": "svc-payments:POST:/webhooks/pasarela",
-      "estado": "vigente",
-      "evidencia": "repo-tienda:apps/payments/src/routes/webhooks.ts#L7",
-      "hasta": "svc-payments",
-      "origen": "curado",
-      "verbo": "llama_a"
+      "confidence": 1,
+      "data": null,
+      "endpoint": "svc-payments:POST:/webhooks/gateway",
+      "evidence": "repo-shop:apps/payments/src/routes/webhooks.ts#L7",
+      "from": "ext-gateway",
+      "origin": "curated",
+      "status": "active",
+      "to": "svc-payments",
+      "verb": "calls"
     },
     {
-      "confianza": 0.9,
-      "dato": null,
-      "desde": "repo-tienda",
+      "confidence": 0.9,
+      "data": null,
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": null,
-      "hasta": "repo-tienda:apps/bff/src/clients/payments.ts",
-      "origen": "parser",
-      "verbo": "contiene"
+      "evidence": null,
+      "from": "repo-shop",
+      "origin": "parser",
+      "status": "active",
+      "to": "repo-shop:apps/bff/src/clients/payments.ts",
+      "verb": "contains"
     },
     {
-      "confianza": 0.9,
-      "dato": null,
-      "desde": "repo-tienda",
+      "confidence": 0.9,
+      "data": null,
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": null,
-      "hasta": "repo-tienda:apps/bff/src/main.ts",
-      "origen": "parser",
-      "verbo": "contiene"
+      "evidence": null,
+      "from": "repo-shop",
+      "origin": "parser",
+      "status": "active",
+      "to": "repo-shop:apps/bff/src/main.ts",
+      "verb": "contains"
     },
     {
-      "confianza": 0.9,
-      "dato": null,
-      "desde": "repo-tienda",
+      "confidence": 0.9,
+      "data": null,
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": null,
-      "hasta": "repo-tienda:apps/bff/src/routes/checkout.ts",
-      "origen": "parser",
-      "verbo": "contiene"
+      "evidence": null,
+      "from": "repo-shop",
+      "origin": "parser",
+      "status": "active",
+      "to": "repo-shop:apps/bff/src/routes/checkout.ts",
+      "verb": "contains"
     },
     {
-      "confianza": 0.9,
-      "dato": null,
-      "desde": "repo-tienda",
+      "confidence": 0.9,
+      "data": null,
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": null,
-      "hasta": "repo-tienda:apps/payments/prisma/schema.prisma",
-      "origen": "parser",
-      "verbo": "contiene"
+      "evidence": null,
+      "from": "repo-shop",
+      "origin": "parser",
+      "status": "active",
+      "to": "repo-shop:apps/payments/prisma/schema.prisma",
+      "verb": "contains"
     },
     {
-      "confianza": 0.9,
-      "dato": null,
-      "desde": "repo-tienda",
+      "confidence": 0.9,
+      "data": null,
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": null,
-      "hasta": "repo-tienda:apps/payments/src/clients/pasarela.ts",
-      "origen": "parser",
-      "verbo": "contiene"
+      "evidence": null,
+      "from": "repo-shop",
+      "origin": "parser",
+      "status": "active",
+      "to": "repo-shop:apps/payments/src/clients/gateway.ts",
+      "verb": "contains"
     },
     {
-      "confianza": 0.9,
-      "dato": null,
-      "desde": "repo-tienda",
+      "confidence": 0.9,
+      "data": null,
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": null,
-      "hasta": "repo-tienda:apps/payments/src/main.ts",
-      "origen": "parser",
-      "verbo": "contiene"
+      "evidence": null,
+      "from": "repo-shop",
+      "origin": "parser",
+      "status": "active",
+      "to": "repo-shop:apps/payments/src/main.ts",
+      "verb": "contains"
     },
     {
-      "confianza": 0.9,
-      "dato": null,
-      "desde": "repo-tienda",
+      "confidence": 0.9,
+      "data": null,
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": null,
-      "hasta": "repo-tienda:apps/payments/src/routes/payments.ts",
-      "origen": "parser",
-      "verbo": "contiene"
+      "evidence": null,
+      "from": "repo-shop",
+      "origin": "parser",
+      "status": "active",
+      "to": "repo-shop:apps/payments/src/routes/payments.ts",
+      "verb": "contains"
     },
     {
-      "confianza": 0.9,
-      "dato": null,
-      "desde": "repo-tienda",
+      "confidence": 0.9,
+      "data": null,
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": null,
-      "hasta": "repo-tienda:apps/payments/src/routes/webhooks.ts",
-      "origen": "parser",
-      "verbo": "contiene"
+      "evidence": null,
+      "from": "repo-shop",
+      "origin": "parser",
+      "status": "active",
+      "to": "repo-shop:apps/payments/src/routes/webhooks.ts",
+      "verb": "contains"
     },
     {
-      "confianza": 0.9,
-      "dato": null,
-      "desde": "repo-tienda",
+      "confidence": 0.9,
+      "data": null,
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": null,
-      "hasta": "repo-tienda:apps/web/src/api/checkout.ts",
-      "origen": "parser",
-      "verbo": "contiene"
+      "evidence": null,
+      "from": "repo-shop",
+      "origin": "parser",
+      "status": "active",
+      "to": "repo-shop:apps/web/src/api/checkout.ts",
+      "verb": "contains"
     },
     {
-      "confianza": 0.9,
-      "dato": null,
-      "desde": "repo-tienda",
+      "confidence": 0.9,
+      "data": null,
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": null,
-      "hasta": "repo-tienda:apps/web/src/main.tsx",
-      "origen": "parser",
-      "verbo": "contiene"
+      "evidence": null,
+      "from": "repo-shop",
+      "origin": "parser",
+      "status": "active",
+      "to": "repo-shop:apps/web/src/main.tsx",
+      "verb": "contains"
     },
     {
-      "confianza": 0.9,
-      "dato": null,
-      "desde": "svc-bff",
-      "endpoint": null,
-      "estado": "vigente",
-      "evidencia": "repo-tienda:apps/bff/src/routes/checkout.ts#L14",
-      "hasta": "svc-bff:POST:/checkout",
-      "origen": "parser",
-      "verbo": "contiene"
-    },
-    {
-      "confianza": 0.9,
-      "dato": null,
-      "desde": "svc-bff",
-      "endpoint": null,
-      "estado": "vigente",
-      "evidencia": null,
-      "hasta": "svc-bff:contrato",
-      "origen": "parser",
-      "verbo": "expone"
-    },
-    {
-      "confianza": 1,
-      "dato": null,
-      "desde": "svc-bff",
-      "endpoint": null,
-      "estado": "vigente",
-      "evidencia": null,
-      "hasta": "feat-checkout",
-      "origen": "curado",
-      "verbo": "implementa"
-    },
-    {
-      "confianza": 0.9,
-      "dato": null,
-      "desde": "svc-bff",
+      "confidence": 0.9,
+      "data": null,
       "endpoint": "svc-payments:POST:/payments",
-      "estado": "vigente",
-      "evidencia": "repo-tienda:apps/bff/src/clients/payments.ts#L11",
-      "hasta": "svc-payments",
-      "origen": "parser",
-      "verbo": "llama_a"
+      "evidence": "repo-shop:apps/bff/src/clients/payments.ts#L11",
+      "from": "svc-bff",
+      "origin": "parser",
+      "status": "active",
+      "to": "svc-payments",
+      "verb": "calls"
     },
     {
-      "confianza": 1,
-      "dato": null,
-      "desde": "svc-bff",
+      "confidence": 0.9,
+      "data": null,
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": null,
-      "hasta": "repo-tienda",
-      "origen": "curado",
-      "verbo": "vive_en"
+      "evidence": "repo-shop:apps/bff/src/routes/checkout.ts#L14",
+      "from": "svc-bff",
+      "origin": "parser",
+      "status": "active",
+      "to": "svc-bff:POST:/checkout",
+      "verb": "contains"
     },
     {
-      "confianza": 0.9,
-      "dato": null,
-      "desde": "svc-bff:POST:/checkout",
+      "confidence": 0.9,
+      "data": null,
+      "endpoint": null,
+      "evidence": null,
+      "from": "svc-bff",
+      "origin": "parser",
+      "status": "active",
+      "to": "svc-bff:contract",
+      "verb": "exposes"
+    },
+    {
+      "confidence": 1,
+      "data": null,
+      "endpoint": null,
+      "evidence": null,
+      "from": "svc-bff",
+      "origin": "curated",
+      "status": "active",
+      "to": "feat-checkout",
+      "verb": "implements"
+    },
+    {
+      "confidence": 1,
+      "data": null,
+      "endpoint": null,
+      "evidence": null,
+      "from": "svc-bff",
+      "origin": "curated",
+      "status": "active",
+      "to": "repo-shop",
+      "verb": "lives_in"
+    },
+    {
+      "confidence": 0.9,
+      "data": null,
       "endpoint": "svc-payments:POST:/payments",
-      "estado": "vigente",
-      "evidencia": "repo-tienda:apps/bff/src/clients/payments.ts#L11",
-      "hasta": "svc-payments",
-      "origen": "parser",
-      "verbo": "llama_a"
+      "evidence": "repo-shop:apps/bff/src/clients/payments.ts#L11",
+      "from": "svc-bff:POST:/checkout",
+      "origin": "parser",
+      "status": "active",
+      "to": "svc-payments",
+      "verb": "calls"
     },
     {
-      "confianza": 0.9,
-      "dato": null,
-      "desde": "svc-payments",
+      "confidence": 0.9,
+      "data": "ChargeGateway",
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": "repo-tienda:apps/payments/src/routes/payments.ts#L12",
-      "hasta": "svc-payments:POST:/payments",
-      "origen": "parser",
-      "verbo": "contiene"
+      "evidence": "repo-shop:apps/payments/src/clients/gateway.ts#L8",
+      "from": "svc-payments",
+      "origin": "parser",
+      "status": "active",
+      "to": "ext-gateway",
+      "verb": "calls"
     },
     {
-      "confianza": 0.9,
-      "dato": null,
-      "desde": "svc-payments",
+      "confidence": 0.9,
+      "data": null,
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": "repo-tienda:apps/payments/src/routes/webhooks.ts#L7",
-      "hasta": "svc-payments:POST:/webhooks/pasarela",
-      "origen": "parser",
-      "verbo": "contiene"
+      "evidence": "repo-shop:apps/payments/src/routes/payments.ts#L12",
+      "from": "svc-payments",
+      "origin": "parser",
+      "status": "active",
+      "to": "svc-payments:POST:/payments",
+      "verb": "contains"
     },
     {
-      "confianza": 0.9,
-      "dato": "Pago",
-      "desde": "svc-payments",
+      "confidence": 0.9,
+      "data": null,
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": "repo-tienda:apps/payments/src/routes/payments.ts#L21",
-      "hasta": "tabla-pagos",
-      "origen": "parser",
-      "verbo": "escribe_en"
+      "evidence": "repo-shop:apps/payments/src/routes/webhooks.ts#L7",
+      "from": "svc-payments",
+      "origin": "parser",
+      "status": "active",
+      "to": "svc-payments:POST:/webhooks/gateway",
+      "verb": "contains"
     },
     {
-      "confianza": 0.9,
-      "dato": null,
-      "desde": "svc-payments",
+      "confidence": 0.9,
+      "data": null,
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": null,
-      "hasta": "svc-payments:contrato",
-      "origen": "parser",
-      "verbo": "expone"
+      "evidence": null,
+      "from": "svc-payments",
+      "origin": "parser",
+      "status": "active",
+      "to": "svc-payments:contract",
+      "verb": "exposes"
     },
     {
-      "confianza": 1,
-      "dato": null,
-      "desde": "svc-payments",
+      "confidence": 1,
+      "data": null,
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": null,
-      "hasta": "feat-checkout",
-      "origen": "curado",
-      "verbo": "implementa"
+      "evidence": null,
+      "from": "svc-payments",
+      "origin": "curated",
+      "status": "active",
+      "to": "feat-checkout",
+      "verb": "implements"
     },
     {
-      "confianza": 0.9,
-      "dato": "CargoPasarela",
-      "desde": "svc-payments",
+      "confidence": 1,
+      "data": null,
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": "repo-tienda:apps/payments/src/clients/pasarela.ts#L8",
-      "hasta": "ext-pasarela",
-      "origen": "parser",
-      "verbo": "llama_a"
+      "evidence": null,
+      "from": "svc-payments",
+      "origin": "curated",
+      "status": "active",
+      "to": "repo-shop",
+      "verb": "lives_in"
     },
     {
-      "confianza": 1,
-      "dato": null,
-      "desde": "svc-payments",
+      "confidence": 0.9,
+      "data": "Payment",
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": null,
-      "hasta": "repo-tienda",
-      "origen": "curado",
-      "verbo": "vive_en"
+      "evidence": "repo-shop:apps/payments/src/routes/payments.ts#L21",
+      "from": "svc-payments",
+      "origin": "parser",
+      "status": "active",
+      "to": "table-payments",
+      "verb": "writes_to"
     },
     {
-      "confianza": 0.9,
-      "dato": "Pago",
-      "desde": "svc-payments:POST:/payments",
+      "confidence": 0.9,
+      "data": "ChargeGateway",
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": "repo-tienda:apps/payments/src/routes/payments.ts#L21",
-      "hasta": "tabla-pagos",
-      "origen": "parser",
-      "verbo": "escribe_en"
+      "evidence": "repo-shop:apps/payments/src/clients/gateway.ts#L8",
+      "from": "svc-payments:POST:/payments",
+      "origin": "parser",
+      "status": "active",
+      "to": "ext-gateway",
+      "verb": "calls"
     },
     {
-      "confianza": 0.9,
-      "dato": "CargoPasarela",
-      "desde": "svc-payments:POST:/payments",
+      "confidence": 0.9,
+      "data": "Payment",
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": "repo-tienda:apps/payments/src/clients/pasarela.ts#L8",
-      "hasta": "ext-pasarela",
-      "origen": "parser",
-      "verbo": "llama_a"
+      "evidence": "repo-shop:apps/payments/src/routes/payments.ts#L21",
+      "from": "svc-payments:POST:/payments",
+      "origin": "parser",
+      "status": "active",
+      "to": "table-payments",
+      "verb": "writes_to"
     },
     {
-      "confianza": 1,
-      "dato": null,
-      "desde": "svc-web",
-      "endpoint": null,
-      "estado": "vigente",
-      "evidencia": null,
-      "hasta": "feat-checkout",
-      "origen": "curado",
-      "verbo": "implementa"
-    },
-    {
-      "confianza": 0.5,
-      "dato": null,
-      "desde": "svc-web",
+      "confidence": 0.5,
+      "data": null,
       "endpoint": "svc-bff:POST:/checkout",
-      "estado": "vigente",
-      "evidencia": "repo-tienda:apps/web/src/api/checkout.ts#L9",
-      "hasta": "svc-bff",
-      "origen": "inferido",
-      "verbo": "llama_a"
+      "evidence": "repo-shop:apps/web/src/api/checkout.ts#L9",
+      "from": "svc-web",
+      "origin": "inferred",
+      "status": "active",
+      "to": "svc-bff",
+      "verb": "calls"
     },
     {
-      "confianza": 1,
-      "dato": null,
-      "desde": "svc-web",
+      "confidence": 1,
+      "data": null,
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": null,
-      "hasta": "repo-tienda",
-      "origen": "curado",
-      "verbo": "vive_en"
+      "evidence": null,
+      "from": "svc-web",
+      "origin": "curated",
+      "status": "active",
+      "to": "feat-checkout",
+      "verb": "implements"
     },
     {
-      "confianza": 1,
-      "dato": null,
-      "desde": "tabla-pagos",
+      "confidence": 1,
+      "data": null,
       "endpoint": null,
-      "estado": "vigente",
-      "evidencia": null,
-      "hasta": "db-tienda",
-      "origen": "curado",
-      "verbo": "vive_en"
+      "evidence": null,
+      "from": "svc-web",
+      "origin": "curated",
+      "status": "active",
+      "to": "repo-shop",
+      "verb": "lives_in"
+    },
+    {
+      "confidence": 1,
+      "data": null,
+      "endpoint": null,
+      "evidence": null,
+      "from": "table-payments",
+      "origin": "curated",
+      "status": "active",
+      "to": "db-shop",
+      "verb": "lives_in"
     }
   ],
-  "entradas": "8757c000c8b33b00",
+  "inputs": "029c6804c6c54bb6",
   "nodes": [
     {
-      "actualizado": "2026-11-15",
       "aliases": [
-        "postgres tienda"
+        "postgres shop"
       ],
-      "atributos": {},
-      "estado": "vigente",
-      "id": "db-tienda",
-      "nombre": "Base de datos de la tienda",
-      "origen": "curado",
-      "pagina": "technology/db-tienda.md",
-      "resumen": "PostgreSQL principal de la tienda.",
-      "tecnologia": [
+      "attributes": {},
+      "id": "db-shop",
+      "name": "Base de datos de la tienda",
+      "origin": "curated",
+      "page": "technology/db-shop.md",
+      "status": "active",
+      "summary": "PostgreSQL principal de la tienda.",
+      "technology": [
         "postgresql"
       ],
-      "tipo": "db",
-      "verificado": "2026-11-15"
+      "type": "db",
+      "updated": "2026-11-15",
+      "verified": "2026-11-15"
     },
     {
-      "actualizado": "2026-11-15",
       "aliases": [
-        "pasarela",
-        "gateway de pagos"
+        "gateway",
+        "payment gateway"
       ],
-      "atributos": {},
-      "estado": "vigente",
-      "id": "ext-pasarela",
-      "nombre": "Pasarela de pagos",
-      "origen": "curado",
-      "pagina": "technology/ext-pasarela.md",
-      "resumen": "Proveedor externo que procesa tarjetas y notifica el resultado por webhook.",
-      "tecnologia": [],
-      "tipo": "ext",
-      "verificado": "2026-11-15"
+      "attributes": {},
+      "id": "ext-gateway",
+      "name": "Pasarela de pagos",
+      "origin": "curated",
+      "page": "technology/ext-gateway.md",
+      "status": "active",
+      "summary": "Proveedor externo que procesa tarjetas y notifica el resultado por webhook.",
+      "technology": [],
+      "type": "ext",
+      "updated": "2026-11-15",
+      "verified": "2026-11-15"
     },
     {
-      "actualizado": "2026-11-15",
       "aliases": [
-        "compra",
-        "pago del carrito"
+        "purchase",
+        "cart payment"
       ],
-      "atributos": {},
-      "estado": "vigente",
+      "attributes": {},
       "id": "feat-checkout",
-      "nombre": "Checkout",
-      "origen": "curado",
-      "pagina": "product/feat-checkout.md",
-      "resumen": "El cliente confirma el carrito, paga con tarjeta y recibe el estado del pedido.",
-      "tecnologia": [],
-      "tipo": "feat",
-      "verificado": "2026-11-15"
+      "name": "Checkout",
+      "origin": "curated",
+      "page": "product/feat-checkout.md",
+      "status": "active",
+      "summary": "El cliente confirma el carrito, paga con tarjeta y recibe el estado del pedido.",
+      "technology": [],
+      "type": "feat",
+      "updated": "2026-11-15",
+      "verified": "2026-11-15"
     },
     {
-      "actualizado": "2026-11-15",
       "aliases": [
-        "tienda"
+        "shop"
       ],
-      "atributos": {},
-      "estado": "vigente",
-      "id": "repo-tienda",
-      "nombre": "Monorepo de la tienda",
-      "origen": "curado",
-      "pagina": "technology/repo-tienda.md",
-      "resumen": "Monorepo pnpm con la web, el BFF y el servicio de pagos en apps/.",
-      "tecnologia": [
+      "attributes": {},
+      "id": "repo-shop",
+      "name": "Monorepo de la tienda",
+      "origin": "curated",
+      "page": "technology/repo-shop.md",
+      "status": "active",
+      "summary": "Monorepo pnpm con la web, el BFF y el servicio de pagos en apps/.",
+      "technology": [
         "typescript",
         "pnpm"
       ],
-      "tipo": "repo",
-      "verificado": "2026-11-15"
+      "type": "repo",
+      "updated": "2026-11-15",
+      "verified": "2026-11-15"
     },
     {
-      "actualizado": null,
       "aliases": [],
-      "atributos": {
-        "lenguaje": "typescript",
-        "repo": "repo-tienda",
-        "ruta": "apps/bff/src/clients/payments.ts"
+      "attributes": {
+        "language": "typescript",
+        "path": "apps/bff/src/clients/payments.ts",
+        "repo": "repo-shop"
       },
-      "estado": "vigente",
-      "id": "repo-tienda:apps/bff/src/clients/payments.ts",
-      "nombre": "apps/bff/src/clients/payments.ts",
-      "origen": "parser",
-      "pagina": null,
-      "resumen": null,
-      "tecnologia": [],
-      "tipo": "archivo",
-      "verificado": null
+      "id": "repo-shop:apps/bff/src/clients/payments.ts",
+      "name": "apps/bff/src/clients/payments.ts",
+      "origin": "parser",
+      "page": null,
+      "status": "active",
+      "summary": null,
+      "technology": [],
+      "type": "file",
+      "updated": null,
+      "verified": null
     },
     {
-      "actualizado": null,
       "aliases": [],
-      "atributos": {
-        "lenguaje": "typescript",
-        "repo": "repo-tienda",
-        "ruta": "apps/bff/src/main.ts"
+      "attributes": {
+        "language": "typescript",
+        "path": "apps/bff/src/main.ts",
+        "repo": "repo-shop"
       },
-      "estado": "vigente",
-      "id": "repo-tienda:apps/bff/src/main.ts",
-      "nombre": "apps/bff/src/main.ts",
-      "origen": "parser",
-      "pagina": null,
-      "resumen": null,
-      "tecnologia": [],
-      "tipo": "archivo",
-      "verificado": null
+      "id": "repo-shop:apps/bff/src/main.ts",
+      "name": "apps/bff/src/main.ts",
+      "origin": "parser",
+      "page": null,
+      "status": "active",
+      "summary": null,
+      "technology": [],
+      "type": "file",
+      "updated": null,
+      "verified": null
     },
     {
-      "actualizado": null,
       "aliases": [],
-      "atributos": {
-        "lenguaje": "typescript",
-        "repo": "repo-tienda",
-        "ruta": "apps/bff/src/routes/checkout.ts"
+      "attributes": {
+        "language": "typescript",
+        "path": "apps/bff/src/routes/checkout.ts",
+        "repo": "repo-shop"
       },
-      "estado": "vigente",
-      "id": "repo-tienda:apps/bff/src/routes/checkout.ts",
-      "nombre": "apps/bff/src/routes/checkout.ts",
-      "origen": "parser",
-      "pagina": null,
-      "resumen": null,
-      "tecnologia": [],
-      "tipo": "archivo",
-      "verificado": null
+      "id": "repo-shop:apps/bff/src/routes/checkout.ts",
+      "name": "apps/bff/src/routes/checkout.ts",
+      "origin": "parser",
+      "page": null,
+      "status": "active",
+      "summary": null,
+      "technology": [],
+      "type": "file",
+      "updated": null,
+      "verified": null
     },
     {
-      "actualizado": null,
       "aliases": [],
-      "atributos": {
-        "lenguaje": "prisma",
-        "repo": "repo-tienda",
-        "ruta": "apps/payments/prisma/schema.prisma"
+      "attributes": {
+        "language": "prisma",
+        "path": "apps/payments/prisma/schema.prisma",
+        "repo": "repo-shop"
       },
-      "estado": "vigente",
-      "id": "repo-tienda:apps/payments/prisma/schema.prisma",
-      "nombre": "apps/payments/prisma/schema.prisma",
-      "origen": "parser",
-      "pagina": null,
-      "resumen": null,
-      "tecnologia": [],
-      "tipo": "archivo",
-      "verificado": null
+      "id": "repo-shop:apps/payments/prisma/schema.prisma",
+      "name": "apps/payments/prisma/schema.prisma",
+      "origin": "parser",
+      "page": null,
+      "status": "active",
+      "summary": null,
+      "technology": [],
+      "type": "file",
+      "updated": null,
+      "verified": null
     },
     {
-      "actualizado": null,
       "aliases": [],
-      "atributos": {
-        "lenguaje": "typescript",
-        "repo": "repo-tienda",
-        "ruta": "apps/payments/src/clients/pasarela.ts"
+      "attributes": {
+        "language": "typescript",
+        "path": "apps/payments/src/clients/gateway.ts",
+        "repo": "repo-shop"
       },
-      "estado": "vigente",
-      "id": "repo-tienda:apps/payments/src/clients/pasarela.ts",
-      "nombre": "apps/payments/src/clients/pasarela.ts",
-      "origen": "parser",
-      "pagina": null,
-      "resumen": null,
-      "tecnologia": [],
-      "tipo": "archivo",
-      "verificado": null
+      "id": "repo-shop:apps/payments/src/clients/gateway.ts",
+      "name": "apps/payments/src/clients/gateway.ts",
+      "origin": "parser",
+      "page": null,
+      "status": "active",
+      "summary": null,
+      "technology": [],
+      "type": "file",
+      "updated": null,
+      "verified": null
     },
     {
-      "actualizado": null,
       "aliases": [],
-      "atributos": {
-        "lenguaje": "typescript",
-        "repo": "repo-tienda",
-        "ruta": "apps/payments/src/main.ts"
+      "attributes": {
+        "language": "typescript",
+        "path": "apps/payments/src/main.ts",
+        "repo": "repo-shop"
       },
-      "estado": "vigente",
-      "id": "repo-tienda:apps/payments/src/main.ts",
-      "nombre": "apps/payments/src/main.ts",
-      "origen": "parser",
-      "pagina": null,
-      "resumen": null,
-      "tecnologia": [],
-      "tipo": "archivo",
-      "verificado": null
+      "id": "repo-shop:apps/payments/src/main.ts",
+      "name": "apps/payments/src/main.ts",
+      "origin": "parser",
+      "page": null,
+      "status": "active",
+      "summary": null,
+      "technology": [],
+      "type": "file",
+      "updated": null,
+      "verified": null
     },
     {
-      "actualizado": null,
       "aliases": [],
-      "atributos": {
-        "lenguaje": "typescript",
-        "repo": "repo-tienda",
-        "ruta": "apps/payments/src/routes/payments.ts"
+      "attributes": {
+        "language": "typescript",
+        "path": "apps/payments/src/routes/payments.ts",
+        "repo": "repo-shop"
       },
-      "estado": "vigente",
-      "id": "repo-tienda:apps/payments/src/routes/payments.ts",
-      "nombre": "apps/payments/src/routes/payments.ts",
-      "origen": "parser",
-      "pagina": null,
-      "resumen": null,
-      "tecnologia": [],
-      "tipo": "archivo",
-      "verificado": null
+      "id": "repo-shop:apps/payments/src/routes/payments.ts",
+      "name": "apps/payments/src/routes/payments.ts",
+      "origin": "parser",
+      "page": null,
+      "status": "active",
+      "summary": null,
+      "technology": [],
+      "type": "file",
+      "updated": null,
+      "verified": null
     },
     {
-      "actualizado": null,
       "aliases": [],
-      "atributos": {
-        "lenguaje": "typescript",
-        "repo": "repo-tienda",
-        "ruta": "apps/payments/src/routes/webhooks.ts"
+      "attributes": {
+        "language": "typescript",
+        "path": "apps/payments/src/routes/webhooks.ts",
+        "repo": "repo-shop"
       },
-      "estado": "vigente",
-      "id": "repo-tienda:apps/payments/src/routes/webhooks.ts",
-      "nombre": "apps/payments/src/routes/webhooks.ts",
-      "origen": "parser",
-      "pagina": null,
-      "resumen": null,
-      "tecnologia": [],
-      "tipo": "archivo",
-      "verificado": null
+      "id": "repo-shop:apps/payments/src/routes/webhooks.ts",
+      "name": "apps/payments/src/routes/webhooks.ts",
+      "origin": "parser",
+      "page": null,
+      "status": "active",
+      "summary": null,
+      "technology": [],
+      "type": "file",
+      "updated": null,
+      "verified": null
     },
     {
-      "actualizado": null,
       "aliases": [],
-      "atributos": {
-        "lenguaje": "typescript",
-        "repo": "repo-tienda",
-        "ruta": "apps/web/src/api/checkout.ts"
+      "attributes": {
+        "language": "typescript",
+        "path": "apps/web/src/api/checkout.ts",
+        "repo": "repo-shop"
       },
-      "estado": "vigente",
-      "id": "repo-tienda:apps/web/src/api/checkout.ts",
-      "nombre": "apps/web/src/api/checkout.ts",
-      "origen": "parser",
-      "pagina": null,
-      "resumen": null,
-      "tecnologia": [],
-      "tipo": "archivo",
-      "verificado": null
+      "id": "repo-shop:apps/web/src/api/checkout.ts",
+      "name": "apps/web/src/api/checkout.ts",
+      "origin": "parser",
+      "page": null,
+      "status": "active",
+      "summary": null,
+      "technology": [],
+      "type": "file",
+      "updated": null,
+      "verified": null
     },
     {
-      "actualizado": null,
       "aliases": [],
-      "atributos": {
-        "lenguaje": "typescript",
-        "repo": "repo-tienda",
-        "ruta": "apps/web/src/main.tsx"
+      "attributes": {
+        "language": "typescript",
+        "path": "apps/web/src/main.tsx",
+        "repo": "repo-shop"
       },
-      "estado": "vigente",
-      "id": "repo-tienda:apps/web/src/main.tsx",
-      "nombre": "apps/web/src/main.tsx",
-      "origen": "parser",
-      "pagina": null,
-      "resumen": null,
-      "tecnologia": [],
-      "tipo": "archivo",
-      "verificado": null
+      "id": "repo-shop:apps/web/src/main.tsx",
+      "name": "apps/web/src/main.tsx",
+      "origin": "parser",
+      "page": null,
+      "status": "active",
+      "summary": null,
+      "technology": [],
+      "type": "file",
+      "updated": null,
+      "verified": null
     },
     {
-      "actualizado": "2026-11-15",
       "aliases": [
         "bff",
         "backend for frontend"
       ],
-      "atributos": {
-        "puntos_de_entrada": {
-          "arranque": "apps/bff/src/main.ts",
-          "clientes_externos": "apps/bff/src/clients/",
-          "rutas_http": "apps/bff/src/routes/"
+      "attributes": {
+        "entry_points": {
+          "external_clients": "apps/bff/src/clients/",
+          "http_routes": "apps/bff/src/routes/",
+          "startup": "apps/bff/src/main.ts"
         }
       },
-      "estado": "vigente",
       "id": "svc-bff",
-      "nombre": "BFF de la tienda",
-      "origen": "curado",
-      "pagina": "technology/svc-bff.md",
-      "resumen": "Backend-for-frontend que orquesta el checkout para la web.",
-      "tecnologia": [
+      "name": "BFF de la tienda",
+      "origin": "curated",
+      "page": "technology/svc-bff.md",
+      "status": "active",
+      "summary": "Backend-for-frontend que orquesta el checkout para la web.",
+      "technology": [
         "typescript",
         "express"
       ],
-      "tipo": "svc",
-      "verificado": "2026-11-15"
+      "type": "svc",
+      "updated": "2026-11-15",
+      "verified": "2026-11-15"
     },
     {
-      "actualizado": null,
       "aliases": [],
-      "atributos": {
-        "evidencia": "repo-tienda:apps/bff/src/routes/checkout.ts#L14",
-        "metodo": "POST",
+      "attributes": {
+        "evidence": "repo-shop:apps/bff/src/routes/checkout.ts#L14",
+        "method": "POST",
+        "path": "/checkout",
         "request": "CheckoutRequest",
-        "response": "CheckoutResponse",
-        "ruta": "/checkout"
+        "response": "CheckoutResponse"
       },
-      "estado": "vigente",
       "id": "svc-bff:POST:/checkout",
-      "nombre": "POST /checkout",
-      "origen": "parser",
-      "pagina": null,
-      "resumen": null,
-      "tecnologia": [],
-      "tipo": "endpoint",
-      "verificado": null
+      "name": "POST /checkout",
+      "origin": "parser",
+      "page": null,
+      "status": "active",
+      "summary": null,
+      "technology": [],
+      "type": "endpoint",
+      "updated": null,
+      "verified": null
     },
     {
-      "actualizado": null,
       "aliases": [],
-      "atributos": {
-        "fuente": "ts-parser",
+      "attributes": {
+        "source": "ts-parser",
         "svc": "svc-bff"
       },
-      "estado": "vigente",
-      "id": "svc-bff:contrato",
-      "nombre": "contrato svc-bff",
-      "origen": "parser",
-      "pagina": null,
-      "resumen": null,
-      "tecnologia": [],
-      "tipo": "contrato",
-      "verificado": null
+      "id": "svc-bff:contract",
+      "name": "contrato svc-bff",
+      "origin": "parser",
+      "page": null,
+      "status": "active",
+      "summary": null,
+      "technology": [],
+      "type": "contract",
+      "updated": null,
+      "verified": null
     },
     {
-      "actualizado": "2026-11-15",
       "aliases": [
-        "payments",
-        "pagos"
+        "payments"
       ],
-      "atributos": {
-        "puntos_de_entrada": {
-          "arranque": "apps/payments/src/main.ts",
-          "clientes_externos": "apps/payments/src/clients/",
-          "rutas_http": "apps/payments/src/routes/"
+      "attributes": {
+        "entry_points": {
+          "external_clients": "apps/payments/src/clients/",
+          "http_routes": "apps/payments/src/routes/",
+          "startup": "apps/payments/src/main.ts"
         }
       },
-      "estado": "vigente",
       "id": "svc-payments",
-      "nombre": "Servicio de pagos",
-      "origen": "curado",
-      "pagina": "technology/svc-payments.md",
-      "resumen": "Cobra pedidos a través de la pasarela y registra cada pago.",
-      "tecnologia": [
+      "name": "Servicio de pagos",
+      "origin": "curated",
+      "page": "technology/svc-payments.md",
+      "status": "active",
+      "summary": "Cobra pedidos a través de la pasarela y registra cada pago.",
+      "technology": [
         "typescript",
         "express",
         "prisma"
       ],
-      "tipo": "svc",
-      "verificado": "2026-11-15"
+      "type": "svc",
+      "updated": "2026-11-15",
+      "verified": "2026-11-15"
     },
     {
-      "actualizado": null,
       "aliases": [],
-      "atributos": {
-        "evidencia": "repo-tienda:apps/payments/src/routes/payments.ts#L12",
-        "metodo": "POST",
-        "request": "CrearPagoRequest",
-        "response": "Pago",
-        "ruta": "/payments"
+      "attributes": {
+        "evidence": "repo-shop:apps/payments/src/routes/payments.ts#L12",
+        "method": "POST",
+        "path": "/payments",
+        "request": "CreatePaymentRequest",
+        "response": "Payment"
       },
-      "estado": "vigente",
       "id": "svc-payments:POST:/payments",
-      "nombre": "POST /payments",
-      "origen": "parser",
-      "pagina": null,
-      "resumen": null,
-      "tecnologia": [],
-      "tipo": "endpoint",
-      "verificado": null
+      "name": "POST /payments",
+      "origin": "parser",
+      "page": null,
+      "status": "active",
+      "summary": null,
+      "technology": [],
+      "type": "endpoint",
+      "updated": null,
+      "verified": null
     },
     {
-      "actualizado": null,
       "aliases": [],
-      "atributos": {
-        "evidencia": "repo-tienda:apps/payments/src/routes/webhooks.ts#L7",
-        "metodo": "POST",
-        "request": "EventoPasarela",
-        "response": null,
-        "ruta": "/webhooks/pasarela"
+      "attributes": {
+        "evidence": "repo-shop:apps/payments/src/routes/webhooks.ts#L7",
+        "method": "POST",
+        "path": "/webhooks/gateway",
+        "request": "EventGateway",
+        "response": null
       },
-      "estado": "vigente",
-      "id": "svc-payments:POST:/webhooks/pasarela",
-      "nombre": "POST /webhooks/pasarela",
-      "origen": "parser",
-      "pagina": null,
-      "resumen": null,
-      "tecnologia": [],
-      "tipo": "endpoint",
-      "verificado": null
+      "id": "svc-payments:POST:/webhooks/gateway",
+      "name": "POST /webhooks/gateway",
+      "origin": "parser",
+      "page": null,
+      "status": "active",
+      "summary": null,
+      "technology": [],
+      "type": "endpoint",
+      "updated": null,
+      "verified": null
     },
     {
-      "actualizado": null,
       "aliases": [],
-      "atributos": {
-        "fuente": "ts-parser",
+      "attributes": {
+        "source": "ts-parser",
         "svc": "svc-payments"
       },
-      "estado": "vigente",
-      "id": "svc-payments:contrato",
-      "nombre": "contrato svc-payments",
-      "origen": "parser",
-      "pagina": null,
-      "resumen": null,
-      "tecnologia": [],
-      "tipo": "contrato",
-      "verificado": null
+      "id": "svc-payments:contract",
+      "name": "contrato svc-payments",
+      "origin": "parser",
+      "page": null,
+      "status": "active",
+      "summary": null,
+      "technology": [],
+      "type": "contract",
+      "updated": null,
+      "verified": null
     },
     {
-      "actualizado": "2026-11-15",
       "aliases": [
         "web",
         "storefront"
       ],
-      "atributos": {
-        "puntos_de_entrada": {
-          "arranque": "apps/web/src/main.tsx",
-          "clientes_http": "apps/web/src/api/"
+      "attributes": {
+        "entry_points": {
+          "http_clients": "apps/web/src/api/",
+          "startup": "apps/web/src/main.tsx"
         }
       },
-      "estado": "vigente",
       "id": "svc-web",
-      "nombre": "Web de la tienda",
-      "origen": "curado",
-      "pagina": "technology/svc-web.md",
-      "resumen": "SPA donde el cliente arma el carrito y paga.",
-      "tecnologia": [
+      "name": "Web de la tienda",
+      "origin": "curated",
+      "page": "technology/svc-web.md",
+      "status": "active",
+      "summary": "SPA donde el cliente arma el carrito y paga.",
+      "technology": [
         "typescript",
         "react",
         "vite"
       ],
-      "tipo": "svc",
-      "verificado": "2026-11-15"
+      "type": "svc",
+      "updated": "2026-11-15",
+      "verified": "2026-11-15"
     },
     {
-      "actualizado": "2026-11-15",
       "aliases": [
-        "pagos tabla",
-        "Pago"
+        "payments table",
+        "Payment"
       ],
-      "atributos": {
-        "columnas": [
+      "attributes": {
+        "columns": [
           {
-            "nombre": "id",
-            "nulo": false,
+            "name": "id",
+            "nullable": false,
             "pk": true,
-            "tipo": "string"
+            "type": "string"
           },
           {
-            "nombre": "pedidoId",
-            "nulo": false,
+            "name": "orderId",
+            "nullable": false,
             "pk": false,
-            "tipo": "string"
+            "type": "string"
           },
           {
-            "nombre": "monto",
-            "nulo": false,
+            "name": "amount",
+            "nullable": false,
             "pk": false,
-            "tipo": "int"
+            "type": "int"
           },
           {
-            "nombre": "moneda",
-            "nulo": false,
+            "name": "currency",
+            "nullable": false,
             "pk": false,
-            "tipo": "string"
+            "type": "string"
           },
           {
-            "nombre": "estado",
-            "nulo": false,
+            "name": "status",
+            "nullable": false,
             "pk": false,
-            "tipo": "string"
+            "type": "string"
           }
         ],
-        "esquema": "repo-tienda:apps/payments/prisma/schema.prisma#L5"
+        "schema": "repo-shop:apps/payments/prisma/schema.prisma#L5"
       },
-      "estado": "vigente",
-      "id": "tabla-pagos",
-      "nombre": "Tabla de pagos",
-      "origen": "curado",
-      "pagina": "technology/tabla-pagos.md",
-      "resumen": "Un registro por intento de cobro, con su estado.",
-      "tecnologia": [],
-      "tipo": "tabla",
-      "verificado": "2026-11-15"
+      "id": "table-payments",
+      "name": "Tabla de pagos",
+      "origin": "curated",
+      "page": "technology/table-payments.md",
+      "status": "active",
+      "summary": "Un registro por intento de cobro, con su estado.",
+      "technology": [],
+      "type": "table",
+      "updated": "2026-11-15",
+      "verified": "2026-11-15"
     }
   ],
-  "version": 2
+  "version": 3
 }

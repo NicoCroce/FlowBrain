@@ -1,0 +1,811 @@
+{
+  "impact table-bookings": {
+    "error": false,
+    "response": {
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "nothing depends on this piece in the graph"
+      ],
+      "piece": "table-bookings",
+      "summary": {
+        "byDepth": {},
+        "byType": {},
+        "pieces": 0
+      },
+      "technical": [],
+      "type": "table"
+    }
+  },
+  "impact table-change-log": {
+    "error": false,
+    "response": {
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "nothing depends on this piece in the graph"
+      ],
+      "piece": "table-change-log",
+      "summary": {
+        "byDepth": {},
+        "byType": {},
+        "pieces": 0
+      },
+      "technical": [],
+      "type": "table"
+    }
+  },
+  "impact table-rooms": {
+    "error": false,
+    "response": {
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "nothing depends on this piece in the graph"
+      ],
+      "piece": "table-rooms",
+      "summary": {
+        "byDepth": {},
+        "byType": {},
+        "pieces": 0
+      },
+      "technical": [],
+      "type": "table"
+    }
+  },
+  "traceability svc-api:DELETE:/api/Bookings/{id}": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:DELETE:/api/Bookings/{id}",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:Controllers/BookingsController.cs#L36",
+          "from": "svc-api",
+          "to": "svc-api:DELETE:/api/Bookings/{id}",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:DELETE:/api/Bookings/{id}",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "Authorize (guard, class) @ repo-api:Controllers/BookingsController.cs#L10"
+          ],
+          "endpoints": [
+            "svc-api:DELETE:/api/Bookings/{id}"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:DELETE:/api/Rooms/{id}": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:DELETE:/api/Rooms/{id}",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:Controllers/RoomsController.cs#L27",
+          "from": "svc-api",
+          "to": "svc-api:DELETE:/api/Rooms/{id}",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:DELETE:/api/Rooms/{id}",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:GET:/api/Bookings/availability": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/api/Bookings/availability",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:Controllers/BookingsController.cs#L43",
+          "from": "svc-api",
+          "to": "svc-api:GET:/api/Bookings/availability",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/api/Bookings/availability",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:GET:/api/Bookings/{id}": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/api/Bookings/{id}",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:Controllers/BookingsController.cs#L22",
+          "from": "svc-api",
+          "to": "svc-api:GET:/api/Bookings/{id}",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/api/Bookings/{id}",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "Authorize (guard, class) @ repo-api:Controllers/BookingsController.cs#L10"
+          ],
+          "endpoints": [
+            "svc-api:GET:/api/Bookings/{id}"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:GET:/api/Rooms": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/api/Rooms",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:Controllers/RoomsController.cs#L17",
+          "from": "svc-api",
+          "to": "svc-api:GET:/api/Rooms",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/api/Rooms",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:GET:/api/reports": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/api/reports",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:Program.cs#L28",
+          "from": "svc-api",
+          "to": "svc-api:GET:/api/reports",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/api/reports",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:GET:/api/reports/rooms/{roomId}": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/api/reports/rooms/{roomId}",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:Program.cs#L34",
+          "from": "svc-api",
+          "to": "svc-api:GET:/api/reports/rooms/{roomId}",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/api/reports/rooms/{roomId}",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:GET:/health": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/health",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:Program.cs#L23",
+          "from": "svc-api",
+          "to": "svc-api:GET:/health",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/health",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:POST:/api/Bookings": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:POST:/api/Bookings",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:Controllers/BookingsController.cs#L29",
+          "from": "svc-api",
+          "to": "svc-api:POST:/api/Bookings",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:POST:/api/Bookings",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "Authorize (guard, class) @ repo-api:Controllers/BookingsController.cs#L10"
+          ],
+          "endpoints": [
+            "svc-api:POST:/api/Bookings"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:PUT:/api/Rooms/{id}": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:PUT:/api/Rooms/{id}",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:Controllers/RoomsController.cs#L20",
+          "from": "svc-api",
+          "to": "svc-api:PUT:/api/Rooms/{id}",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:PUT:/api/Rooms/{id}",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "walk DELETE /api/Bookings/{id}": {
+    "error": false,
+    "response": {
+      "handler": "BookingsController.Cancel @ repo-api:Controllers/BookingsController.cs#L36",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:DELETE:/api/Bookings/{id}",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:Controllers/BookingsController.cs#L36",
+          "layer": "entry",
+          "n": 0,
+          "symbol": "BookingsController.Cancel"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:Application/BookingService.cs#L26",
+          "layer": "logic",
+          "n": 1,
+          "symbol": "BookingService.Cancel"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:Data/RepositoryBase.cs#L15",
+          "layer": "no_layer",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "RepositoryBase.LogChange"
+        }
+      ],
+      "wrappedBy": [
+        "Authorize (guard, class) @ repo-api:Controllers/BookingsController.cs#L10"
+      ]
+    }
+  },
+  "walk DELETE /api/Rooms/{id}": {
+    "error": false,
+    "response": {
+      "handler": "RoomsController.Archive @ repo-api:Controllers/RoomsController.cs#L27",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:DELETE:/api/Rooms/{id}",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:Controllers/RoomsController.cs#L27",
+          "layer": "entry",
+          "n": 0,
+          "symbol": "RoomsController.Archive"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:Data/RoomRepository.cs#L22",
+          "layer": "no_layer",
+          "n": 1,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "RoomRepository.Archive"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:Data/RepositoryBase.cs#L15",
+          "layer": "no_layer",
+          "n": 1,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "RepositoryBase.LogChange"
+        }
+      ]
+    }
+  },
+  "walk GET /api/Bookings/availability": {
+    "error": false,
+    "response": {
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "walks": [
+        {
+          "handler": "BookingsController.Availability @ repo-api:Controllers/BookingsController.cs#L43",
+          "start": "svc-api:GET:/api/Bookings/availability",
+          "steps": [
+            {
+              "depth": 1,
+              "ev": "repo-api:Controllers/BookingsController.cs#L43",
+              "layer": "entry",
+              "n": 0,
+              "symbol": "BookingsController.Availability"
+            },
+            {
+              "depth": 2,
+              "ev": "repo-api:Application/BookingService.cs#L24",
+              "layer": "logic",
+              "n": 1,
+              "symbol": "BookingService.IsFree"
+            },
+            {
+              "depth": 3,
+              "ev": "repo-api:Data/OccupancyQueries.cs#L17",
+              "layer": "no_layer",
+              "n": 2,
+              "symbol": "OccupancyQueries.HoursBooked"
+            }
+          ]
+        },
+        {
+          "handler": "BookingsController.Get @ repo-api:Controllers/BookingsController.cs#L22",
+          "start": "svc-api:GET:/api/Bookings/{id}",
+          "steps": [
+            {
+              "depth": 1,
+              "ev": "repo-api:Controllers/BookingsController.cs#L22",
+              "layer": "entry",
+              "n": 0,
+              "symbol": "BookingsController.Get"
+            },
+            {
+              "depth": 2,
+              "ev": "repo-api:Application/BookingService.cs#L20",
+              "layer": "logic",
+              "n": 1,
+              "symbol": "BookingService.Find"
+            }
+          ],
+          "wrappedBy": [
+            "Authorize (guard, class) @ repo-api:Controllers/BookingsController.cs#L10"
+          ]
+        }
+      ]
+    }
+  },
+  "walk GET /api/Bookings/{id}": {
+    "error": false,
+    "response": {
+      "handler": "BookingsController.Get @ repo-api:Controllers/BookingsController.cs#L22",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:GET:/api/Bookings/{id}",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:Controllers/BookingsController.cs#L22",
+          "layer": "entry",
+          "n": 0,
+          "symbol": "BookingsController.Get"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:Application/BookingService.cs#L20",
+          "layer": "logic",
+          "n": 1,
+          "symbol": "BookingService.Find"
+        }
+      ],
+      "wrappedBy": [
+        "Authorize (guard, class) @ repo-api:Controllers/BookingsController.cs#L10"
+      ]
+    }
+  },
+  "walk GET /api/Rooms": {
+    "error": false,
+    "response": {
+      "handler": "RoomsController.List @ repo-api:Controllers/RoomsController.cs#L17",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:GET:/api/Rooms",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:Controllers/RoomsController.cs#L17",
+          "layer": "entry",
+          "n": 0,
+          "symbol": "RoomsController.List"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:Data/RoomRepository.cs#L12",
+          "layer": "no_layer",
+          "n": 1,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "RoomRepository.ListActive"
+        }
+      ]
+    }
+  },
+  "walk GET /api/reports": {
+    "error": false,
+    "response": {
+      "handler": null,
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "the method serving some endpoint was not found at its evidence line (a handler built at run time, or a language or framework the parser does not read): the flow of that endpoint is unknown, not empty"
+      ],
+      "start": "svc-api:GET:/api/reports",
+      "steps": []
+    }
+  },
+  "walk GET /api/reports/rooms/{roomId}": {
+    "error": false,
+    "response": {
+      "handler": null,
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "the method serving some endpoint was not found at its evidence line (a handler built at run time, or a language or framework the parser does not read): the flow of that endpoint is unknown, not empty"
+      ],
+      "start": "svc-api:GET:/api/reports/rooms/{roomId}",
+      "steps": []
+    }
+  },
+  "walk GET /health": {
+    "error": false,
+    "response": {
+      "handler": null,
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "the method serving some endpoint was not found at its evidence line (a handler built at run time, or a language or framework the parser does not read): the flow of that endpoint is unknown, not empty"
+      ],
+      "start": "svc-api:GET:/health",
+      "steps": []
+    }
+  },
+  "walk POST /api/Bookings": {
+    "error": false,
+    "response": {
+      "handler": "BookingsController.Create @ repo-api:Controllers/BookingsController.cs#L29",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:POST:/api/Bookings",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:Controllers/BookingsController.cs#L29",
+          "layer": "entry",
+          "n": 0,
+          "symbol": "BookingsController.Create"
+        }
+      ],
+      "wrappedBy": [
+        "Authorize (guard, class) @ repo-api:Controllers/BookingsController.cs#L10"
+      ]
+    }
+  },
+  "walk PUT /api/Rooms/{id}": {
+    "error": false,
+    "response": {
+      "handler": "RoomsController.Rename @ repo-api:Controllers/RoomsController.cs#L20",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:PUT:/api/Rooms/{id}",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:Controllers/RoomsController.cs#L20",
+          "layer": "entry",
+          "n": 0,
+          "symbol": "RoomsController.Rename"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:Data/RoomRepository.cs#L14",
+          "layer": "no_layer",
+          "n": 1,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "RoomRepository.Rename"
+        }
+      ]
+    }
+  }
+}

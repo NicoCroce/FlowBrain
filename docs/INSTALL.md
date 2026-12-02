@@ -63,7 +63,7 @@ The `/flowbrain-*` commands and the hooks are Claude Code features; with other a
 
 The console matches calls to endpoints by method and path. That isn't enough to know which server a call goes to: two APIs can expose the same paths. When a call matches in more than one brain, it isn't linked to any of them and stays disputed, until a connection declared in `.flowbrain/flowbrain.yaml` states which service each base URL points to.
 
-That analysis is done by a model. `flowbrain install` adds the `/flowbrain-index` command to Claude Code: open Claude Code in the project folder and type `/flowbrain-index` (or ask it to "index this project with FlowBrain"). The model reindexes, runs `flowbrain evidence`, follows each URL variable to its value in example, configuration and infrastructure files, writes the connections it could confirm (`origen: modelo`, with its `evidencia`) and reports back what it confirmed, its doubts and opportunities for improvement. It doesn't open real `.env` files: if a value only lives there, it asks you.
+That analysis is done by a model. `flowbrain install` adds the `/flowbrain-index` command to Claude Code: open Claude Code in the project folder and type `/flowbrain-index` (or ask it to "index this project with FlowBrain"). The model reindexes, runs `flowbrain evidence`, follows each URL variable to its value in example, configuration and infrastructure files, writes the connections it could confirm (`origin: modelo`, with its `evidence`) and reports back what it confirmed, its doubts and opportunities for improvement. It doesn't open real `.env` files: if a value only lives there, it asks you.
 
 With another agent, the same instructions come from `flowbrain evidence --guide`.
 
@@ -73,7 +73,7 @@ The rest of this document describes the manual installation, with the brain fold
 
 `flowbrain install` and `setup` add FlowBrain's hooks to `~/.claude/settings.json` (keeping a dated backup, `settings.json.flowbrain.<date>.bak`, never overwriting an earlier one) and five slash commands to `~/.claude/commands/`. `--no-hooks` skips both. `flowbrain uninstall` removes FlowBrain's hooks (other hooks stay), deletes those commands and prints the line that removes the MCP server (`claude mcp remove --scope user flowbrain`).
 
-Environment variables: `FLOWBRAIN_AGENTE_TIMEOUT_MS` (how long an agent run may take, 30 minutes by default; then it is stopped and marked `timeout`), `FLOWBRAIN_AGENTE_TOPE_USD` (spending cap for a batch: once passed, the remaining batches are cancelled), `FLOWBRAIN_NO_UPDATE_CHECK` (do not ask npm for the latest version), `FLOWBRAIN_SYNC_ESPERA_MS` (how long `serve --sync` waits for a reindex before answering from the previous graph, 20 seconds by default) and `FLOWBRAIN_DEBUG=1` (print the stack trace of an error). A «test» request to the agent can only write test files and cannot edit manifests, `.git` or CI.
+Environment variables: `FLOWBRAIN_AGENT_TIMEOUT_MS` (how long an agent run may take, 30 minutes by default; then it is stopped and marked `timeout`), `FLOWBRAIN_AGENT_CAP_USD` (spending cap for a batch: once passed, the remaining batches are cancelled), `FLOWBRAIN_NO_UPDATE_CHECK` (do not ask npm for the latest version), `FLOWBRAIN_SYNC_WAIT_MS` (how long `serve --sync` waits for a reindex before answering from the previous graph, 20 seconds by default) and `FLOWBRAIN_DEBUG=1` (print the stack trace of an error). A «test» request to the agent can only write test files and cannot edit manifests, `.git` or CI.
 
 ## With the published package (`@nicocroce/flowbrain`)
 
@@ -131,8 +131,8 @@ In `~/.claude/settings.json`, replacing the paths:
 The hook reads the JSON that Claude Code sends on stdin (`prompt`, `cwd`) and injects a `<flowbrain-context>` block with:
 
 - the current repo, if the name of the git root directory matches the id (without `repo-`), the name or an alias of a `repo` node;
-- `trazar` for each HTTP path or file mentioned that exists in the graph (at most 3);
-- `recorrer_grafo` (neighbors in both directions) for each node mentioned by exact id, name or alias (at most 5).
+- `trace` for each HTTP path or file mentioned that exists in the graph (at most 3);
+- `walk_graph` (neighbors in both directions) for each node mentioned by exact id, name or alias (at most 5).
 
 The default budget is 1500 tokens. If anything fails, the hook exits with code 0 and no output: it never blocks the prompt.
 
@@ -154,7 +154,7 @@ Same command, also registered under `SessionEnd`:
 }
 ```
 
-The hook tells the events apart by `hook_event_name`. When the agent finds that the code contradicts the brain, it writes a `flowbrain-nota <id-del-nodo>: <qué cambió>` line in its response (as requested by the `<flowbrain-context>` block and the rules block in `CLAUDE.md`). When the session closes, the hook reads the transcript and appends those lines to `_drafts/notes/<id>.md`. It spends no tokens and blocks nothing. By hand: `flowbrain note <id> <texto>`.
+The hook tells the events apart by `hook_event_name`. When the agent finds that the code contradicts the brain, it writes a `flowbrain-note <id-del-nodo>: <qué cambió>` line in its response (as requested by the `<flowbrain-context>` block and the rules block in `CLAUDE.md`). When the session closes, the hook reads the transcript and appends those lines to `_drafts/notes/<id>.md`. It spends no tokens and blocks nothing. By hand: `flowbrain note <id> <texto>`.
 
 ## 5. Verification in CI
 
@@ -162,7 +162,7 @@ The hook tells the events apart by `hook_event_name`. When the agent finds that 
 pnpm -s -C "$FLOWBRAIN_TOOL" flowbrain verify --root "$FLOWBRAIN_ROOT" --repos /ruta/a/los/clones
 ```
 
-It looks for each repo's clone as `<carpeta>/<id>`, `<carpeta>/<id sin repo->` or `<carpeta>/<alias>` (or `--clone repo-x=/ruta`). It exits with 1 if new doubtful edges show up. Edges from repos without a local clone aren't verified and keep their previous state.
+It looks for each repo's clone as `<carpeta>/<id>`, `<carpeta>/<id sin repo->` or `<carpeta>/<alias>` (or `--clone repo-x=/path`). It exits with 1 if new doubtful edges show up. Edges from repos without a local clone aren't verified and keep their previous state.
 
 ### Keeping the brain up to date
 
@@ -192,25 +192,25 @@ open ~/cerebros/flowbrain.html                                                  
 
 ```yaml
 version: 1
-cerebros:
-  - nombre: vigente
+brains:
+  - name: vigente
     repos:
-      - ruta: /ruta/a/web
-      - ruta: /ruta/a/api
-  - nombre: historico
-    curado: false            # no human review: every answer warns about it
+      - path: /ruta/a/web
+      - path: /ruta/a/api
+  - name: historico
+    curated: false            # no human review: every answer warns about it
     repos:
-      - ruta: /ruta/a/api-vieja
-comunicacion:
-  - entre: [vigente, historico]
-    activa: true             # false: no hints or relationships between the two
-conexiones:                  # optional: which service calls which, and what tells them apart
-  - desde: vigente/svc-web
-    hacia: historico/svc-api-vieja
-    por: LEGACY_API_URL      # base URL or host variable
+      - path: /ruta/a/api-vieja
+communication:
+  - between: [vigente, historico]
+    active: true             # false: no hints or relationships between the two
+connections:                  # optional: which service calls which, and what tells them apart
+  - from: vigente/svc-web
+    toward: historico/svc-api-vieja
+    by: LEGACY_API_URL      # base URL or host variable
 ```
 
-The MCP server and the hooks point to the registry folder instead of a single brain. `flowbrain brains register --root ~/cerebros` registers the hooks in Claude Code (replacing those of a previous brain) and prints the `claude mcp add` line for the server. Each query uses the brain of the repo you're in; `cerebro` (or `--brain` on the CLI) picks another one. Running `aplicar` again updates; changing `comunicacion` or `conexiones` takes effect on the next query, without reindexing.
+The MCP server and the hooks point to the registry folder instead of a single brain. `flowbrain brains register --root ~/brains` registers the hooks in Claude Code (replacing those of a previous brain) and prints the `claude mcp add` line for the server. Each query uses the brain of the repo you're in; `brain` (or `--brain` on the CLI) picks another one. Running `apply` again updates; changing `communication` or `connections` takes effect on the next query, without reindexing.
 
 ## 6. Rules for the agent
 
@@ -219,7 +219,7 @@ cd /ruta/a/un/repo
 pnpm -s -C "$FLOWBRAIN_TOOL" flowbrain gen claude --root "$FLOWBRAIN_ROOT" --repo "$PWD" --write
 ```
 
-Targets: `claude` (block in `CLAUDE.md`), `agents` (block in `AGENTS.md`), `cursor` (`.cursor/rules/flowbrain.mdc`) and `windsurf` (`.windsurf/rules/flowbrain.md`). In `CLAUDE.md` and `AGENTS.md` the block sits between `<!-- flowbrain:reglas:inicio -->` and `<!-- flowbrain:reglas:fin -->`, so regenerating it doesn't touch the rest of the file. Without `--write`, it prints it. `--repo` accepts a directory or a repo id.
+Targets: `claude` (block in `CLAUDE.md`), `agents` (block in `AGENTS.md`), `cursor` (`.cursor/rules/flowbrain.mdc`) and `windsurf` (`.windsurf/rules/flowbrain.md`). In `CLAUDE.md` and `AGENTS.md` the block sits between `<!-- flowbrain:rules:start -->` and `<!-- flowbrain:rules:end -->`, so regenerating it doesn't touch the rest of the file. Without `--write`, it prints it. `--repo` accepts a directory or a repo id.
 
 ## 7. Viewer
 
@@ -242,7 +242,7 @@ First add a `## x.y.z` section to `packages/flowbrain/CHANGELOG.md` with what ch
 Try the version with `npx -y @nicocroce/flowbrain@next --version` and then promote it:
 
 ```bash
-pnpm release 0.3.0 --promover            # moves latest to 0.3.0 (asks for 2FA); --dry-run shows the dist-tags
+pnpm release 0.3.0 --promote            # moves latest to 0.3.0 (asks for 2FA); --dry-run shows the dist-tags
 ```
 
 It refuses a version that is not published or that is lower than the current `latest`.
@@ -252,13 +252,13 @@ It refuses a version that is not published or that is lower than the current `la
 When `main` piled up changes that read better as several versions, each one is published from its cut commit:
 
 ```bash
-pnpm release 0.3.0 --desde a4486a8 --dry-run    # what is missing, touches nothing
-pnpm release 0.3.0 --desde a4486a8 --preparar   # builds the branch and checks it, no publishing
-pnpm release 0.3.0 --desde a4486a8              # publishes
+pnpm release 0.3.0 --from a4486a8 --dry-run    # what is missing, touches nothing
+pnpm release 0.3.0 --from a4486a8 --prepare   # builds the branch and checks it, no publishing
+pnpm release 0.3.0 --from a4486a8              # publishes
 ```
 
-First, the committed CHANGELOG on `main` must have the `## x.y.z` section for each version. The command builds the `release/vx.y.z` branch in a temporary worktree (the `main` checkout is not touched): the cut plus a "Version x.y.z" commit with that version in `package.json` and the CHANGELOG up to that version. It requires a green CI run for the cut commit (CI runs on `main`; the branch only adds the version), runs `npm publish --tag next` from there (typecheck, tests, build and 2FA), waits for npm to show the version, pushes the branch, creates the `vx.y.z` tag on the version commit, pushes it and creates the release if `gh` is installed. `--preparar` does everything short of publishing: the branch, typecheck, tests, build and `npm pack --dry-run`; it pushes nothing. Versions go in order: the command refuses one lower than the latest on npm, or one while an earlier CHANGELOG version is still unpublished. Like the normal mode, it can be run again if something fails halfway.
+First, the committed CHANGELOG on `main` must have the `## x.y.z` section for each version. The command builds the `release/vx.y.z` branch in a temporary worktree (the `main` checkout is not touched): the cut plus a "Version x.y.z" commit with that version in `package.json` and the CHANGELOG up to that version. It requires a green CI run for the cut commit (CI runs on `main`; the branch only adds the version), runs `npm publish --tag next` from there (typecheck, tests, build and 2FA), waits for npm to show the version, pushes the branch, creates the `vx.y.z` tag on the version commit, pushes it and creates the release if `gh` is installed. `--prepare` does everything short of publishing: the branch, typecheck, tests, build and `npm pack --dry-run`; it pushes nothing. Versions go in order: the command refuses one lower than the latest on npm, or one while an earlier CHANGELOG version is still unpublished. Like the normal mode, it can be run again if something fails halfway.
 
-CI runs only for the tip commit of each push to `main`, so a cut that was pushed together with later commits has no run of its own. `--sin-ci` (only with `--desde`) publishes such a cut anyway: it prints the state of that commit's CI and a warning, and the only check left is the typecheck, tests and build that `npm publish` runs on your machine. Push each cut on its own to avoid needing it.
+CI runs only for the tip commit of each push to `main`, so a cut that was pushed together with later commits has no run of its own. `--no-ci` (only with `--from`) publishes such a cut anyway: it prints the state of that commit's CI and a warning, and the only check left is the typecheck, tests and build that `npm publish` runs on your machine. Push each cut on its own to avoid needing it.
 
 After each release, update the visual changelog (`changelog/`, served by GitHub Pages at https://nicocroce.github.io/FlowBrain/changelog/). In Claude Code, `/release-changelog x.y.z` does it end to end: it writes the version's English and Spanish entries in `scripts/changelog/content.mjs` from the CHANGELOG and DECISIONS, shoots the new features in the sample project (`scripts/changelog/sample.mjs`, never a real project), rebuilds both pages with `pnpm changelog`, checks them in a browser and commits without pushing. `pnpm changelog --check` tells whether the pages are up to date with `content.mjs`.

@@ -1,5 +1,5 @@
-// Builds the visual changelog: changelog/index.html (English) and changelog/index.es.html (Spanish)
-// from scripts/changelog/content.mjs. The style lives in changelog/changelog.css (the viewer's palette).
+// Builds the visual changelog: changelog/index.html (English) and changelog/index.es.html (Spanish) from
+// scripts/changelog/content.mjs. The style lives in changelog/changelog.css (the viewer's palette).
 //
 //   node scripts/changelog/build.mjs           writes both pages
 //   node scripts/changelog/build.mjs --check   writes nothing; fails if the pages are out of date

@@ -1,196 +1,196 @@
-import { readFileSync } from "node:fs";
+import { readText } from "./read-text.js";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { cmp, limpiarUrl } from "@flowbrain/core";
-import { extraccionVacia, paqueteDe, type Extraccion, type InfraCruda, type Parser, type RepoFuente } from "./tipos.js";
-import { base, corto, esMapa, lineaClave, lineaDe, lista } from "./infra-comun.js";
-import { ES_NUBE, nube } from "./infra-nube.js";
+import { cmp, cleanUrl } from "@flowbrain/core";
+import { emptyExtraction, packageOf, type Extraction, type RawInfra, type Parser, type SourceRepo } from "./types.js";
+import { base, short, isMap, keyLine, lineOf, list } from "./infra-common.js";
+import { IS_CLOUD, cloud } from "./infra-cloud.js";
 
 /**
- * Infraestructura declarada en el repo, sin depender del lenguaje del código: imágenes (Dockerfile), servicios de
- * compose, pipelines de CI (Bitbucket, GitHub Actions, GitLab), variables de entorno de ejemplo y rutas de proxy
- * (nginx). De los archivos de variables solo se leen los de ejemplo y solo los nombres: nunca un `.env` real ni un valor.
- * Kubernetes, Helm, Terraform y serverless los lee `infra-nube`.
+ * Infrastructure declared in the repo, independent of the code's language: images (Dockerfile), compose services, CI
+ * pipelines (Bitbucket, GitHub Actions, GitLab), example environment variables and proxy routes (nginx). Of the
+ * variables files only the example ones are read and only the names: never a real `.env` or a value. Kubernetes, Helm,
+ * Terraform and serverless are read by `infra-cloud`.
  */
 
-const ES_DOCKERFILE = (a: string) => /^Dockerfile(\..+)?$|\.dockerfile$/i.test(base(a));
-const ES_COMPOSE = (a: string) => /^(docker-)?compose(\.[\w-]+)?\.ya?ml$/i.test(base(a));
-const ES_ENV_EJEMPLO = (a: string) => /^\.?env[.-](example|sample|dist|template|defaults)$|^\.env\.[\w-]+\.(example|sample|dist|template)$|^(example|sample)\.env$/i.test(base(a));
-const ES_BITBUCKET = (a: string) => base(a) === "bitbucket-pipelines.yml";
-const ES_GITHUB = (a: string) => /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/.test(a);
-const ES_GITLAB = (a: string) => base(a) === ".gitlab-ci.yml";
-const ES_PROXY = (a: string) => /\.conf(\.template)?$/i.test(base(a));
-const candidato = (a: string) => ES_DOCKERFILE(a) || ES_COMPOSE(a) || ES_ENV_EJEMPLO(a) || ES_BITBUCKET(a) || ES_GITHUB(a) || ES_GITLAB(a) || ES_PROXY(a);
+const IS_DOCKERFILE = (a: string) => /^Dockerfile(\..+)?$|\.dockerfile$/i.test(base(a));
+const IS_COMPOSE = (a: string) => /^(docker-)?compose(\.[\w-]+)?\.ya?ml$/i.test(base(a));
+const IS_ENV_EXAMPLE = (a: string) => /^\.?env[.-](example|sample|dist|template|defaults)$|^\.env\.[\w-]+\.(example|sample|dist|template)$|^(example|sample)\.env$/i.test(base(a));
+const IS_BITBUCKET = (a: string) => base(a) === "bitbucket-pipelines.yml";
+const IS_GITHUB = (a: string) => /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/.test(a);
+const IS_GITLAB = (a: string) => base(a) === ".gitlab-ci.yml";
+const IS_PROXY = (a: string) => /\.conf(\.template)?$/i.test(base(a));
+const candidate = (a: string) => IS_DOCKERFILE(a) || IS_COMPOSE(a) || IS_ENV_EXAMPLE(a) || IS_BITBUCKET(a) || IS_GITHUB(a) || IS_GITLAB(a) || IS_PROXY(a);
 
 
-function dockerfile(texto: string): Array<Omit<InfraCruda, "paquete" | "archivo">> {
-  const lineas = texto.replace(/\\\n/g, " ").split("\n");
-  const etapas: string[] = [], detalle: string[] = [];
-  let final = "", lineaFinal = 1;
-  // `ARG IMAGEN=node:22` + `FROM ${IMAGEN}` y `FROM etapa-anterior`: se resuelven a la imagen real.
-  const args = new Map<string, string>(), deEtapa = new Map<string, string>();
-  texto.split("\n").forEach((l, i) => {
+function dockerfile(text: string): Array<Omit<RawInfra, "package" | "file">> {
+  const lines = text.replace(/\\\n/g, " ").split("\n");
+  const stages: string[] = [], detail: string[] = [];
+  let final = "", finalLine = 1;
+  // `ARG IMAGE=node:22` + `FROM ${IMAGE}` and `FROM previous-stage`: they resolve to the real image.
+  const args = new Map<string, string>(), ofStage = new Map<string, string>();
+  text.split("\n").forEach((l, i) => {
     const a = /^\s*ARG\s+(\w+)=(\S+)/i.exec(l);
     if (a) args.set(a[1]!, a[2]!.replace(/^["']|["']$/g, ""));
     const m = /^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?/i.exec(l);
     if (!m) return;
-    const conArgs = m[1]!.replace(/\$\{?(\w+)\}?/g, (todo, n: string) => args.get(n) ?? todo);
-    const imagen = deEtapa.get(conArgs) ?? conArgs;
-    if (m[2]) deEtapa.set(m[2], imagen);
-    etapas.push(m[2] ? `etapa ${m[2]}: ${imagen}` : `base ${imagen}`);
-    final = imagen;
-    lineaFinal = i + 1;
+    const withArgs = m[1]!.replace(/\$\{?(\w+)\}?/g, (whole, n: string) => args.get(n) ?? whole);
+    const image = ofStage.get(withArgs) ?? withArgs;
+    if (m[2]) ofStage.set(m[2], image);
+    stages.push(m[2] ? `stage ${m[2]}: ${image}` : `base ${image}`);
+    final = image;
+    finalLine = i + 1;
   });
   if (!final) return [];
-  for (const l of lineas) {
+  for (const l of lines) {
     const e = /^\s*EXPOSE\s+(.+)$/i.exec(l);
-    if (e) for (const p of e[1]!.trim().split(/\s+/)) detalle.push(`puerto ${p}`);
+    if (e) for (const p of e[1]!.trim().split(/\s+/)) detail.push(`port ${p}`);
     const c = /^\s*(CMD|ENTRYPOINT)\s+(.+)$/i.exec(l);
-    if (c) detalle.push(`${c[1]!.toLowerCase() === "cmd" ? "comando" : "entrada"} ${corto(c[2]!)}`);
+    if (c) detail.push(`${c[1]!.toLowerCase() === "cmd" ? "command" : "entrypoint"} ${short(c[2]!)}`);
     const w = /^\s*WORKDIR\s+(\S+)/i.exec(l);
-    if (w) detalle.push(`directorio ${w[1]}`);
+    if (w) detail.push(`directory ${w[1]}`);
   }
-  return [{ clase: "imagen", nombre: final, linea: lineaFinal, detalle: [...etapas, ...new Set(detalle)] }];
+  return [{ class: "image", name: final, line: finalLine, detail: [...stages, ...new Set(detail)] }];
 }
 
-function compose(texto: string): Array<Omit<InfraCruda, "paquete" | "archivo">> {
-  const doc = parse(texto, { merge: true }) as unknown;
-  const servicios = esMapa(doc) && esMapa(doc["services"]) ? doc["services"] : {};
-  return Object.entries(servicios).flatMap(([nombre, s]) => {
-    if (!esMapa(s)) return [];
-    const detalle: string[] = [];
-    if (typeof s["image"] === "string") detalle.push(`imagen ${s["image"]}`);
+function compose(text: string): Array<Omit<RawInfra, "package" | "file">> {
+  const doc = parse(text, { merge: true }) as unknown;
+  const services = isMap(doc) && isMap(doc["services"]) ? doc["services"] : {};
+  return Object.entries(services).flatMap(([name, s]) => {
+    if (!isMap(s)) return [];
+    const detail: string[] = [];
+    if (typeof s["image"] === "string") detail.push(`image ${s["image"]}`);
     const build = s["build"];
-    if (typeof build === "string") detalle.push(`construye ${build}`);
-    else if (esMapa(build)) detalle.push(`construye ${String(build["context"] ?? ".")}${build["dockerfile"] ? ` (${String(build["dockerfile"])})` : ""}`);
-    for (const p of lista(s["ports"])) detalle.push(`puerto ${esMapa(p) ? `${String(p["published"] ?? "")}:${String(p["target"] ?? "")}` : String(p)}`);
+    if (typeof build === "string") detail.push(`builds ${build}`);
+    else if (isMap(build)) detail.push(`builds ${String(build["context"] ?? ".")}${build["dockerfile"] ? ` (${String(build["dockerfile"])})` : ""}`);
+    for (const p of list(s["ports"])) detail.push(`port ${isMap(p) ? `${String(p["published"] ?? "")}:${String(p["target"] ?? "")}` : String(p)}`);
     const dep = s["depends_on"];
-    const dependeDe = (esMapa(dep) ? Object.keys(dep) : lista(dep).map(String)).sort(cmp);
-    for (const d of dependeDe) detalle.push(`depende de ${d}`);
+    const dependsOn = (isMap(dep) ? Object.keys(dep) : list(dep).map(String)).sort(cmp);
+    for (const d of dependsOn) detail.push(`depends on ${d}`);
     const env = s["environment"];
-    const vars = esMapa(env) ? Object.keys(env) : lista(env).map((v) => String(v).split("=")[0]!);
-    for (const v of vars.sort(cmp)) detalle.push(`variable ${v}`);
-    for (const f of lista(s["env_file"])) detalle.push(`archivo de variables ${esMapa(f) ? String(f["path"]) : String(f)}`);
-    return [{ clase: "servicio", nombre, linea: lineaClave(texto, nombre), detalle, ...(dependeDe.length ? { dependeDe } : {}) }];
+    const vars = isMap(env) ? Object.keys(env) : list(env).map((v) => String(v).split("=")[0]!);
+    for (const v of vars.sort(cmp)) detail.push(`variable ${v}`);
+    for (const f of list(s["env_file"])) detail.push(`variables file ${isMap(f) ? String(f["path"]) : String(f)}`);
+    return [{ class: "service", name, line: keyLine(text, name), detail, ...(dependsOn.length ? { dependsOn } : {}) }];
   });
 }
 
-/** Nombre y comandos de un paso de CI, en cualquiera de los tres formatos. */
-function pasos(v: unknown): string[] {
+/** Name and commands of a CI step, in any of the three formats. */
+function steps(v: unknown): string[] {
   const out: string[] = [];
-  const visitar = (x: unknown) => {
-    if (Array.isArray(x)) return x.forEach(visitar);
-    if (!esMapa(x)) return;
-    const paso = esMapa(x["step"]) ? x["step"] : x;
-    if (esMapa(x["parallel"]) || Array.isArray(x["parallel"])) visitar(esMapa(x["parallel"]) ? x["parallel"]["steps"] : x["parallel"]);
-    if (typeof paso["name"] === "string") out.push(`paso ${paso["name"]}`);
-    if (typeof paso["uses"] === "string") out.push(`usa ${paso["uses"]}`);
-    if (typeof paso["deployment"] === "string") out.push(`despliega en ${paso["deployment"]}`);
-    for (const s of lista(paso["script"] ?? paso["run"])) if (typeof s === "string") for (const l of s.split("\n")) if (l.trim()) out.push(`corre ${corto(l)}`);
+  const visit = (x: unknown) => {
+    if (Array.isArray(x)) return x.forEach(visit);
+    if (!isMap(x)) return;
+    const step = isMap(x["step"]) ? x["step"] : x;
+    if (isMap(x["parallel"]) || Array.isArray(x["parallel"])) visit(isMap(x["parallel"]) ? x["parallel"]["steps"] : x["parallel"]);
+    if (typeof step["name"] === "string") out.push(`step ${step["name"]}`);
+    if (typeof step["uses"] === "string") out.push(`uses ${step["uses"]}`);
+    if (typeof step["deployment"] === "string") out.push(`deploys to ${step["deployment"]}`);
+    for (const s of list(step["script"] ?? step["run"])) if (typeof s === "string") for (const l of s.split("\n")) if (l.trim()) out.push(`runs ${short(l)}`);
   };
-  visitar(v);
+  visit(v);
   return out;
 }
 
-function bitbucket(texto: string): Array<Omit<InfraCruda, "paquete" | "archivo">> {
-  const doc = parse(texto, { merge: true }) as unknown;
-  const p = esMapa(doc) && esMapa(doc["pipelines"]) ? doc["pipelines"] : {};
-  const out: Array<Omit<InfraCruda, "paquete" | "archivo">> = [];
-  for (const [disparador, v] of Object.entries(p)) {
-    if (Array.isArray(v)) out.push({ clase: "pipeline", nombre: disparador, linea: lineaClave(texto, disparador), detalle: pasos(v) });
-    else if (esMapa(v)) for (const [patron, w] of Object.entries(v)) out.push({ clase: "pipeline", nombre: `${disparador} ${patron}`, linea: lineaClave(texto, patron), detalle: pasos(w) });
+function bitbucket(text: string): Array<Omit<RawInfra, "package" | "file">> {
+  const doc = parse(text, { merge: true }) as unknown;
+  const p = isMap(doc) && isMap(doc["pipelines"]) ? doc["pipelines"] : {};
+  const out: Array<Omit<RawInfra, "package" | "file">> = [];
+  for (const [trigger, v] of Object.entries(p)) {
+    if (Array.isArray(v)) out.push({ class: "pipeline", name: trigger, line: keyLine(text, trigger), detail: steps(v) });
+    else if (isMap(v)) for (const [pattern, w] of Object.entries(v)) out.push({ class: "pipeline", name: `${trigger} ${pattern}`, line: keyLine(text, pattern), detail: steps(w) });
   }
   return out;
 }
 
-function github(texto: string): Array<Omit<InfraCruda, "paquete" | "archivo">> {
-  const doc = parse(texto, { merge: true }) as unknown;
-  if (!esMapa(doc) || !esMapa(doc["jobs"])) return [];
-  // YAML 1.1 lee la clave `on` como booleano: se acepta de las dos formas.
+function github(text: string): Array<Omit<RawInfra, "package" | "file">> {
+  const doc = parse(text, { merge: true }) as unknown;
+  if (!isMap(doc) || !isMap(doc["jobs"])) return [];
+  // YAML 1.1 reads the key `on` as a boolean: it is accepted both ways.
   const on = doc["on"] ?? doc["true"];
-  const cuando = typeof on === "string" ? [on] : Array.isArray(on) ? on.map(String) : esMapa(on) ? Object.keys(on) : [];
-  const flujo = typeof doc["name"] === "string" ? doc["name"] : "";
+  const when = typeof on === "string" ? [on] : Array.isArray(on) ? on.map(String) : isMap(on) ? Object.keys(on) : [];
+  const flow = typeof doc["name"] === "string" ? doc["name"] : "";
   return Object.entries(doc["jobs"]).flatMap(([job, j]) =>
-    esMapa(j) ? [{ clase: "pipeline" as const, nombre: flujo ? `${flujo}: ${job}` : job, linea: lineaClave(texto, job), detalle: [...(cuando.length ? [`cuando ${cuando.join(", ")}`] : []), ...(typeof j["environment"] === "string" ? [`despliega en ${j["environment"]}`] : []), ...pasos(j["steps"])] }] : [],
+    isMap(j) ? [{ class: "pipeline" as const, name: flow ? `${flow}: ${job}` : job, line: keyLine(text, job), detail: [...(when.length ? [`when ${when.join(", ")}`] : []), ...(typeof j["environment"] === "string" ? [`deploys to ${j["environment"]}`] : []), ...steps(j["steps"])] }] : [],
   );
 }
 
-function gitlab(texto: string): Array<Omit<InfraCruda, "paquete" | "archivo">> {
-  const doc = parse(texto, { merge: true }) as unknown;
-  if (!esMapa(doc)) return [];
+function gitlab(text: string): Array<Omit<RawInfra, "package" | "file">> {
+  const doc = parse(text, { merge: true }) as unknown;
+  if (!isMap(doc)) return [];
   return Object.entries(doc).flatMap(([job, j]) =>
-    esMapa(j) && j["script"] !== undefined && !job.startsWith(".")
-      ? [{ clase: "pipeline" as const, nombre: job, linea: lineaClave(texto, job), detalle: [...(typeof j["stage"] === "string" ? [`etapa ${j["stage"]}`] : []), ...(esMapa(j["environment"]) && j["environment"]["name"] ? [`despliega en ${String(j["environment"]["name"])}`] : typeof j["environment"] === "string" ? [`despliega en ${j["environment"]}`] : []), ...pasos(j)] }]
+    isMap(j) && j["script"] !== undefined && !job.startsWith(".")
+      ? [{ class: "pipeline" as const, name: job, line: keyLine(text, job), detail: [...(typeof j["stage"] === "string" ? [`stage ${j["stage"]}`] : []), ...(isMap(j["environment"]) && j["environment"]["name"] ? [`deploys to ${String(j["environment"]["name"])}`] : typeof j["environment"] === "string" ? [`deploys to ${j["environment"]}`] : []), ...steps(j)] }]
       : [],
   );
 }
 
-function variables(texto: string, archivo: string): Array<Omit<InfraCruda, "paquete" | "archivo">> {
-  const nombres = [...new Set([...texto.matchAll(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/gm)].map((m) => m[1]!))].sort(cmp);
-  return nombres.length ? [{ clase: "variables", nombre: base(archivo), linea: 1, detalle: nombres }] : [];
+function variables(text: string, file: string): Array<Omit<RawInfra, "package" | "file">> {
+  const names = [...new Set([...text.matchAll(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/gm)].map((m) => m[1]!))].sort(cmp);
+  return names.length ? [{ class: "variables", name: base(file), line: 1, detail: names }] : [];
 }
 
-function proxy(texto: string): Array<Omit<InfraCruda, "paquete" | "archivo">> {
-  if (!/\bproxy_pass\b|\bserver\s*\{/.test(texto)) return [];
-  const out: Array<Omit<InfraCruda, "paquete" | "archivo">> = [];
-  const lineas = texto.split("\n");
-  const escucha = [...new Set([...texto.matchAll(/^\s*listen\s+([^;]+);/gm)].map((m) => m[1]!.trim()))];
-  const nombres = [...new Set([...texto.matchAll(/^\s*server_name\s+([^;]+);/gm)].flatMap((m) => m[1]!.trim().split(/\s+/)))];
-  let actual: { nombre: string; linea: number; nivel: number; detalle: string[] } | null = null;
-  let nivel = 0;
-  lineas.forEach((l, i) => {
+function proxy(text: string): Array<Omit<RawInfra, "package" | "file">> {
+  if (!/\bproxy_pass\b|\bserver\s*\{/.test(text)) return [];
+  const out: Array<Omit<RawInfra, "package" | "file">> = [];
+  const lines = text.split("\n");
+  const listens = [...new Set([...text.matchAll(/^\s*listen\s+([^;]+);/gm)].map((m) => m[1]!.trim()))];
+  const names = [...new Set([...text.matchAll(/^\s*server_name\s+([^;]+);/gm)].flatMap((m) => m[1]!.trim().split(/\s+/)))];
+  let current: { name: string; line: number; level: number; detail: string[] } | null = null;
+  let level = 0;
+  lines.forEach((l, i) => {
     const loc = /^\s*location\s+(?:[=~^*]+\s+)?(\S+)\s*\{/.exec(l);
-    if (loc && !actual) actual = { nombre: loc[1]!, linea: i + 1, nivel, detalle: [] };
+    if (loc && !current) current = { name: loc[1]!, line: i + 1, level, detail: [] };
     const pp = /^\s*proxy_pass\s+([^;]+);/.exec(l);
-    // Sin `usuario:clave@` ni query string (`limpiarUrl`): el destino es esquema, host y ruta.
-    if (pp && actual) actual.detalle.push(`→ ${limpiarUrl(pp[1]!.trim())}`);
-    const raiz = /^\s*(root|alias)\s+([^;]+);/.exec(l);
-    if (raiz && actual) actual.detalle.push(`archivos de ${raiz[2]!.trim()}`);
-    nivel += (l.match(/\{/g) ?? []).length - (l.match(/\}/g) ?? []).length;
-    if (actual && nivel <= actual.nivel) {
-      if (actual.detalle.length) out.push({ clase: "proxy", nombre: actual.nombre, linea: actual.linea, detalle: actual.detalle });
-      actual = null;
+    // Without `user:password@` or query string (`cleanUrl`): the target is scheme, host and path.
+    if (pp && current) current.detail.push(`→ ${cleanUrl(pp[1]!.trim())}`);
+    const root = /^\s*(root|alias)\s+([^;]+);/.exec(l);
+    if (root && current) current.detail.push(`files of ${root[2]!.trim()}`);
+    level += (l.match(/\{/g) ?? []).length - (l.match(/\}/g) ?? []).length;
+    if (current && level <= current.level) {
+      if (current.detail.length) out.push({ class: "proxy", name: current.name, line: current.line, detail: current.detail });
+      current = null;
     }
   });
-  if (escucha.length || nombres.length) out.unshift({ clase: "proxy", nombre: "servidor", linea: lineaDe(texto, /\bserver\s*\{/), detalle: [...escucha.map((e) => `escucha ${e}`), ...nombres.map((n) => `nombre ${n}`)] });
+  if (listens.length || names.length) out.unshift({ class: "proxy", name: "server", line: lineOf(text, /\bserver\s*\{/), detail: [...listens.map((e) => `listens on ${e}`), ...names.map((n) => `name ${n}`)] });
   return out;
 }
 
 export const infraParser: Parser = {
-  nombre: "infra-parser",
-  detect: (repo) => repo.archivos.some((a) => candidato(a) || ES_NUBE(a)),
-  extract(repo: RepoFuente): Extraccion {
-    const out = extraccionVacia("infra-parser");
-    const infra: InfraCruda[] = [];
-    for (const archivo of repo.archivos.filter(candidato)) {
-      let texto: string;
+  name: "infra-parser",
+  detect: (repo) => repo.files.some((a) => candidate(a) || IS_CLOUD(a)),
+  extract(repo: SourceRepo): Extraction {
+    const out = emptyExtraction("infra-parser");
+    const infra: RawInfra[] = [];
+    for (const file of repo.files.filter(candidate)) {
+      let text: string;
       try {
-        texto = readFileSync(join(repo.raiz, archivo), "utf8");
+        text = readText(join(repo.root, file));
       } catch {
         continue;
       }
-      let items: Array<Omit<InfraCruda, "paquete" | "archivo">> = [];
+      let items: Array<Omit<RawInfra, "package" | "file">> = [];
       try {
-        if (ES_DOCKERFILE(archivo)) items = dockerfile(texto);
-        else if (ES_COMPOSE(archivo)) items = compose(texto);
-        else if (ES_BITBUCKET(archivo)) items = bitbucket(texto);
-        else if (ES_GITHUB(archivo)) items = github(texto);
-        else if (ES_GITLAB(archivo)) items = gitlab(texto);
-        else if (ES_ENV_EJEMPLO(archivo)) items = variables(texto, archivo);
-        else if (ES_PROXY(archivo)) items = proxy(texto);
+        if (IS_DOCKERFILE(file)) items = dockerfile(text);
+        else if (IS_COMPOSE(file)) items = compose(text);
+        else if (IS_BITBUCKET(file)) items = bitbucket(text);
+        else if (IS_GITHUB(file)) items = github(text);
+        else if (IS_GITLAB(file)) items = gitlab(text);
+        else if (IS_ENV_EXAMPLE(file)) items = variables(text, file);
+        else if (IS_PROXY(file)) items = proxy(text);
       } catch {
-        // YAML inválido o un formato inesperado: ese archivo no aporta, el resto sigue.
+        // Invalid YAML or an unexpected format: that file contributes nothing, the rest continues.
         continue;
       }
-      // Solo los pipelines se recortan (pueden tener cientos de comandos); las variables van todas, para poder buscarlas.
-      for (const it of items) infra.push({ ...it, detalle: it.detalle, paquete: paqueteDe(repo, archivo), archivo });
+      // Only the pipelines are trimmed (they may have hundreds of commands); the variables all go, to be searchable.
+      for (const it of items) infra.push({ ...it, detail: it.detail, package: packageOf(repo, file), file });
     }
-    // Kubernetes, Helm, Terraform y serverless: los eventos http de una función son endpoints; sus colas, eventos.
-    const n = nube(repo, candidato);
+    // Kubernetes, Helm, Terraform and serverless: the http events of a function are endpoints; its queues, events.
+    const n = cloud(repo, candidate);
     infra.push(...n.infra);
     out.endpoints = n.endpoints;
-    if (n.eventos.length) out.eventos = n.eventos;
-    out.infra = infra.sort((a, b) => cmp(a.archivo, b.archivo) || a.linea - b.linea || cmp(a.nombre, b.nombre));
+    if (n.events.length) out.events = n.events;
+    out.infra = infra.sort((a, b) => cmp(a.file, b.file) || a.line - b.line || cmp(a.name, b.name));
     return out;
   },
 };

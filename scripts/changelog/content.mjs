@@ -1,11 +1,12 @@
-// Shared source of the visual changelog (changelog/index.html and changelog/index.es.html).
-// One entry per version, newest first. Every text has its English and Spanish version side by side,
+// Shared source of the visual changelog (changelog/index.html and changelog/index.es.html). One entry per version,
+// newest first. Every text has its English and Spanish version side by side,
 // and both pages use the same screenshots from changelog/img/ (named <version prefix>-<what>.webp, e.g. 050-trace-2d.webp).
 // Write only what packages/flowbrain/CHANGELOG.md and docs/DECISIONS.md say. Build with: pnpm changelog
 //
 // fig(src, [altEN, captionEN], [altES, captionES], wide): wide = true spans both columns, 'narrow' caps the height (tall crops).
-// A feature has: id, title {en, es}, body {en, es} (HTML), figs [], and optionally terms [] (terminal blocks).
-// A version has: v, date, latest (only the newest), tag (false when there is no GitHub release), summary, optional note, features.
+// A feature has: id, title {en, es}, body {en, es} (HTML), figs [], and optionally terms [] (terminal blocks). A
+// version has: v, date, latest (only the newest), tag (false when there is no GitHub release), summary, optional note,
+// features.
 
 export const UI = {
   en: {
@@ -95,7 +96,7 @@ const INSTALL = {
   es: [['p', '$ ', '', '', 'npm install -g @nicocroce/flowbrain'], ['c', '# configura el proyecto, detecta los repos, arma los cerebros, indexa y deja hooks y comandos de Claude Code'], ['p', '$ ', '', '', 'flowbrain install'], ['c', '# el menú: analizar, reindexar, abrir el visor, conectar el MCP…'], ['p', '$ ', '', '', 'flowbrain']],
 };
 
-// Real output in the sample project, with the tienda index made by 0.6.0 (no index version).
+// Real output in the sample project, with the shop index made by 0.6.0 (no index version).
 const STATUS_OLD = [
   ['p', '$ ', '', '', 'flowbrain status'],
   ['b', '== tienda =='],

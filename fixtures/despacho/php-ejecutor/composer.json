@@ -1,4 +1,0 @@
-{
-  "name": "ejemplo/despacho-php",
-  "require": { "symfony/framework-bundle": "^7.0", "doctrine/orm": "^3.0" }
-}

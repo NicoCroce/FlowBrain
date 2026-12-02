@@ -1,6 +1,6 @@
 replicaCount: 2
 image:
-  repository: registry.example.com/catalogo
+  repository: registry.example.com/catalog
   tag: ""
 service:
   type: ClusterIP
@@ -9,12 +9,12 @@ service:
 ingress:
   enabled: true
   hosts:
-    - host: catalogo.example.com
+    - host: catalog.example.com
       paths:
-        - path: /catalogo
+        - path: /catalog
           pathType: Prefix
 env:
   - name: REDIS_URL
     value: redis://redis:6379
   - name: API_KEY
-    value: clave-de-values
+    value: key-de-values

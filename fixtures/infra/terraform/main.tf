@@ -5,27 +5,27 @@ terraform {
 # resource "aws_s3_bucket" "comentado" {}
 
 resource "aws_lambda_function" "api" {
-  function_name = "productos"
+  function_name = "products"
   handler       = "dist/lambda.handler"
   runtime       = "nodejs20.x"
   memory_size   = 512
   environment {
     variables = {
-      TABLA = "productos"
-      CLAVE = var.clave
+      TABLE = "products"
+      KEY = var.key
     }
   }
 }
 
-resource "aws_apigatewayv2_route" "listar" {
+resource "aws_apigatewayv2_route" "list" {
   api_id    = aws_apigatewayv2_api.http.id
-  route_key = "GET /productos"
+  route_key = "GET /products"
   target    = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
 
-resource "aws_apigatewayv2_route" "resto" {
+resource "aws_apigatewayv2_route" "rest" {
   api_id    = aws_apigatewayv2_api.http.id
-  route_key = "ANY /productos/{proxy+}"
+  route_key = "ANY /products/{proxy+}"
 }
 
 module "red" {

@@ -1,0 +1,288 @@
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { loadContext, fidelity, readRegistry, toPosix } from "@flowbrain/core";
+import { createAgent } from "../src/agent.js";
+import { pathInside } from "../src/editing.js";
+import { execute } from "../src/main.js";
+import { createViewerServer, type ViewerServer } from "../src/viewer-server.js";
+
+/**
+ * A minimal back end with three known gaps in `src/notices.ts`: it belongs to no feature, it has an unresolved
+ * call (L4) and an HTTP call without a path (L5). The viewer server fixes all three and measures again.
+ */
+let dir: string, reg: string, s: ViewerServer;
+const R = "repo-shop-api", NOTICES = `${R}:src/notices.ts`;
+const w = async (path: string, lines: string[]) => {
+  await mkdir(dirname(join(dir, path)), { recursive: true });
+  await writeFile(join(dir, path), lines.join("\n") + "\n");
+};
+
+interface Response { status: number; body: string; json: Record<string, unknown> }
+function httpRequest(method: string, path: string, options: { body?: unknown; headers?: Record<string, string>; token?: string | null } = {}): Promise<Response> {
+  const port = (s.server.address() as { port: number }).port;
+  const data = options.body === undefined ? null : typeof options.body === "string" ? options.body : JSON.stringify(options.body);
+  const token = options.token === undefined ? s.token : options.token;
+  return new Promise((ok, wrong) => {
+    const req = request({ host: "127.0.0.1", port: port, method: method, path: path, headers: { host: `127.0.0.1:${port}`, ...(data !== null ? { "content-type": "application/json" } : {}), ...(token ? { "x-flowbrain-token": token } : {}), ...options.headers } }, (res) => {
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", (c: string) => (body += c));
+      res.on("end", () => {
+        let json: Record<string, unknown> = {};
+        try { json = JSON.parse(body) as Record<string, unknown>; } catch { /* html */ }
+        ok({ status: res.statusCode ?? 0, body: body, json });
+      });
+    });
+    req.on("error", wrong);
+    req.end(data ?? undefined);
+  });
+}
+const edit = (body: Record<string, unknown>) => httpRequest("POST", "/api/edit", { body: { brain: "shop", file: NOTICES, ...body } });
+const measure = async () => fidelity(await loadContext(join(reg, "shop")), { file: "src/notices.ts" }) as unknown as { score: number; gaps: string[]; features: string[] };
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), "brain-visor-"));
+  reg = join(dir, "registro");
+  await mkdir(reg, { recursive: true });
+  await w("repos/shop-api/package.json", ['{ "name": "shop-api", "dependencies": { "express": "4" } }']);
+  await w("repos/shop-api/src/main.ts", [
+    'import { Router, type Request, type Response } from "express";',
+    'import { avisar } from "./avisos";',
+    "export async function crearPedido(req: Request, res: Response) {",
+    "  await avisar(req.body);",
+    "  res.status(201).end();",
+    "}",
+    "export const router = Router();",
+    'router.post("/orders", crearPedido);',
+  ]);
+  await w("repos/shop-api/src/notices.ts", [
+    "const destinos: Record<string, string> = {};",
+    "export async function avisar(pedido: { canal: string }) {",
+    "  const servicio: any = pedido;",
+    "  servicio.registrar(pedido);",
+    '  await fetch(destinos[pedido.canal]!, { method: "POST" });',
+    "}",
+    "export function registrar(pedido: unknown) {",
+    "  return pedido;",
+    "}",
+  ]);
+  await writeFile(join(reg, "flowbrain.yaml"), ["version: 1", "brains:", "  - name: shop", "    repos: [{ path: ../repos/shop-api }]", ""].join("\n"));
+  expect((await execute(["brains", "apply", "--root", reg], {}, dir)).code).toBe(0);
+  await writeFile(join(reg, "shop/product/feat-pedidos.md"), ["---", "id: feat-pedidos", "type: feat", 'name: "Pedidos"', 'summary: "Alta de pedidos." # lo que ve el cliente', "code:", `  - ${R}:src/main.ts`, "---", "# Pedidos", ""].join("\n"));
+  expect((await execute(["brains", "apply", "--root", reg], {}, dir)).code).toBe(0);
+  // Without a real Claude Code: the agent is tested in agent.test.ts.
+  s = createViewerServer(reg, { agent: createAgent(() => readRegistry(reg), { command: join(dir, "sin-claude") }) });
+  await new Promise<void>((ok) => s.server.listen(0, "127.0.0.1", ok));
+}, 60_000);
+afterAll(async () => {
+  await new Promise((ok) => s.server.close(ok));
+  await rm(dir, { recursive: true, force: true });
+});
+
+describe("flowbrain viewer --serve", () => {
+  it("serves the viewer with the edit token inside, and nothing from outside", async () => {
+    const r = await httpRequest("GET", "/", { token: null });
+    expect(r.status).toBe(200);
+    expect(r.body).toContain(`window.FLOWBRAIN_EDITING={"token":"${s.token}","unapplied":[],"agent":{"unavailable":`);
+    expect(r.body).not.toMatch(/<script[^>]+src=|<link[^>]+href="(?!data:)/);
+    // The file on disk stays read-only: the token is never written.
+    expect(await readFile(join(reg, "flowbrain.html"), "utf8")).not.toContain("FLOWBRAIN_EDITING=");
+  });
+
+  it("answers the old Spanish routes as aliases of the English ones, and the agent status has its documented shape", async () => {
+    const agent = await httpRequest("GET", "/api/agent");
+    const old = await httpRequest("GET", "/api/agente");
+    expect(agent.status).toBe(200);
+    expect(old.status).toBe(200);
+    expect(Object.keys(agent.json).sort()).toEqual(["jobs", "providers", "runs", "unavailable"]);
+    expect(old.json).toEqual(agent.json);
+    expect((await httpRequest("GET", "/api/drafts")).status).toBe(200);
+    const oldDrafts = await httpRequest("GET", "/api/borradores");
+    expect(oldDrafts.status).toBe(200);
+    expect(Object.keys(oldDrafts.json)).toEqual(["drafts"]);
+    expect((await httpRequest("GET", "/api/archivo?brain=shop&file=" + encodeURIComponent(NOTICES))).status).toBe(200);
+    expect((await httpRequest("GET", "/api/agente", { token: null })).status).toBe(403);
+  });
+
+  it("does not serve another host, another origin or whoever lacks the token", async () => {
+    const port = (s.server.address() as { port: number }).port;
+    expect((await httpRequest("GET", "/", { headers: { host: "otro.example" } })).status).toBe(403);
+    expect((await httpRequest("GET", "/", { headers: { host: `other.example:${port}` } })).status).toBe(403);
+    expect((await edit({ type: "feature", feature: "feat-pedidos" }).then(() => httpRequest("POST", "/api/edit", { body: {}, headers: { origin: "http://otro.example" } }))).status).toBe(403);
+    expect((await httpRequest("GET", `/api/file?brain=shop&file=${encodeURIComponent(NOTICES)}`, { token: null })).status).toBe(403);
+    expect((await httpRequest("POST", "/api/edit", { body: {}, token: "x".repeat(64) })).status).toBe(403);
+    expect((await httpRequest("POST", "/api/edit", { body: "no es json" })).status).toBe(400);
+    expect((await httpRequest("GET", "/flowbrain.yaml")).status).toBe(404);
+  });
+
+  it("adding a file to a feature writes its page and recompiles: it stops being unassigned", async () => {
+    // The request above already added it: the page ended up with the entry and its comment.
+    const page = await readFile(join(reg, "shop/product/feat-pedidos.md"), "utf8");
+    expect(page).toContain(`  - ${R}:src/main.ts\n  - ${NOTICES}\n---\n# Pedidos`);
+    expect(page).toContain("# lo que ve el cliente");
+    const m = await measure();
+    expect(m.features).toEqual(["feat-pedidos"]);
+    // Having a feature does not change the score: its two calls are still missing.
+    expect(m.score).toBe(0);
+    expect((await execute(["unassigned", "--root", join(reg, "shop")], {}, dir)).stdout).not.toContain("src/notices.ts");
+    // Repeating it writes nothing.
+    expect((await edit({ type: "feature", feature: "feat-pedidos" })).json).toMatchObject({ change: false, missingReindex: false });
+  });
+
+  it("says what can be corrected in a file", async () => {
+    const r = await httpRequest("GET", `/api/file?brain=shop&file=${encodeURIComponent(NOTICES)}`);
+    expect(r.json).toMatchObject({
+      brain: "shop",
+      inputs: [NOTICES, `${R}:src`],
+      features: [{ id: "feat-pedidos", name: "Pedidos" }],
+      owners: ["feat-pedidos"],
+      http: [{ line: 5, method: "POST", from: "avisar" }],
+      calls: [{ line: 4, from: "avisar", call: "servicio.registrar" }],
+    });
+    expect((await httpRequest("GET", "/api/file?brain=shop&file=repo-x:no/existe.ts")).status).toBe(404);
+  });
+
+  it("with content=1 returns the file's code, read from the indexed clone ('View code' of Unassigned)", async () => {
+    const r = await httpRequest("GET", `/api/file?brain=shop&file=${encodeURIComponent(`${R}:src/main.ts`)}&content=1`);
+    expect(r.json).toMatchObject({ brain: "shop", file: `${R}:src/main.ts`, repo: R, path: "src/main.ts" });
+    expect((r.json["lines"] as string[])[0]).toBe('import { Router, type Request, type Response } from "express";');
+    expect(r.json["lines"]).toHaveLength(8);
+    expect(r.json["trimmed"]).toBeUndefined();
+    // Only files of the index, and with the session token.
+    expect((await httpRequest("GET", "/api/file?brain=shop&file=repo-x:no/existe.ts&content=1")).status).toBe(404);
+    expect((await httpRequest("GET", `/api/file?brain=shop&file=${encodeURIComponent(`${R}:src/main.ts`)}&content=1`, { token: null })).status).toBe(403);
+  });
+
+  it("declaring the calls writes calls.yaml; they enter the index on reindex and the file reaches 100", async () => {
+    const http = await edit({ type: "http", line: 5, method: "post", path: "/avisos" });
+    expect(http.json).toMatchObject({ written: "shop/calls.yaml", change: true, missingReindex: true, unapplied: ["shop"] });
+    expect((await edit({ type: "call", line: 4, toward: `${NOTICES}#registrar` })).json).toMatchObject({ change: true });
+    const calls = await readFile(join(reg, "shop/calls.yaml"), "utf8");
+    expect(calls).toContain(`from: "${NOTICES}#avisar"`);
+    expect(calls).toContain('path: "/avisos"');
+    expect(calls).toContain(`toward: "${NOTICES}#registrar"`);
+    // Saved, but not measured yet: the page says so on reload.
+    expect((await httpRequest("GET", "/")).body).toContain('"unapplied":["shop"]');
+    expect((await measure()).score).toBe(0);
+    const ap = await httpRequest("POST", "/api/apply", { body: { brain: "shop" } });
+    expect(ap.json).toMatchObject({ brain: "shop", errors: [], unapplied: [] });
+    expect(await measure()).toMatchObject({ score: 100, gaps: [] });
+  }, 60_000);
+
+  it("rejects what it cannot check against the index", async () => {
+    const wrong = async (body: Record<string, unknown>) => (await edit(body)).status;
+    expect(await wrong({ type: "http", line: 8, method: "GET", path: "/x" })).toBe(400); // there is no HTTP call without a path there
+    expect(await wrong({ type: "http", line: 5, method: "BORRAR", path: "/x" })).toBe(400);
+    expect(await wrong({ type: "http", line: 5, method: "GET", path: "sin-barra" })).toBe(400);
+    expect(await wrong({ type: "call", line: 4, toward: "repo-otro:src/x.ts#f" })).toBe(400);
+    expect(await wrong({ type: "feature", feature: "feat-pedidos", entry: `${R}:src/otra-carpeta` })).toBe(400);
+    expect(await wrong({ type: "feature", feature: "feat-no-existe" })).toBe(404);
+    expect(await wrong({ type: "borrar-todo" })).toBe(400);
+    expect((await httpRequest("POST", "/api/edit", { body: { brain: "no-existe", file: NOTICES, type: "http" } })).status).toBe(404);
+  });
+
+  it("confirms a specification: the status changes in the page and the brain is recompiled", async () => {
+    const path = join(reg, "shop/product/feat-pedidos.md");
+    const previous = await readFile(path, "utf8");
+    await writeFile(path, previous.replace("\n---\n# Pedidos", "\nspecs:\n  - id: alta\n    text: Se puede dar de alta un pedido.\n    type: product\n    files: [" + R + ":src/main.ts]\n---\n# Pedidos"));
+    expect((await execute(["brains", "apply", "--root", reg], {}, dir)).code).toBe(0);
+    const status = async () => ((await execute(["specs", "pedidos", "--root", join(reg, "shop")], {}, dir)).stdout.match(/"status": "(\w+)"/) ?? [])[1];
+    expect(await status()).toBe("proposed");
+    const confirm = (body: Record<string, unknown>) => httpRequest("POST", "/api/edit", { body: { brain: "shop", type: "spec", feature: "feat-pedidos", id: "alta", status: "confirmed", ...body } });
+    const r = await confirm({});
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({ written: "shop/product/feat-pedidos.md", change: true, missingReindex: false });
+    expect(await readFile(path, "utf8")).toContain("    type: product\n    files: [" + R + ":src/main.ts]\n    status: confirmed\n");
+    expect(await status()).toBe("confirmed");
+    expect((await confirm({})).json).toMatchObject({ change: false });
+    expect((await confirm({ id: "no-existe" })).status).toBe(404);
+    expect((await confirm({ status: "lista" })).status).toBe(400);
+    expect((await confirm({ feature: "feat-no-existe" })).status).toBe(404);
+    expect((await confirm({ status: "proposed" })).json).toMatchObject({ change: true });
+  }, 60_000);
+
+  it("marks a use case as wrong: writes the problem in the page, the agent sees it and an empty one removes it", async () => {
+    const path = join(reg, "shop/product/feat-pedidos.md");
+    const previous = await readFile(path, "utf8");
+    if (!previous.includes("cases:")) await writeFile(path, previous.replace("\n---\n# Pedidos", "\ncases:\n  - id: dar-de-alta\n    name: Dar de alta un pedido\n    specs: [alta]\n---\n# Pedidos"));
+    expect((await execute(["brains", "apply", "--root", reg], {}, dir)).code).toBe(0);
+    const mark = (body: Record<string, unknown>) => httpRequest("POST", "/api/edit", { body: { brain: "shop", type: "case", feature: "feat-pedidos", id: "dar-de-alta", problem: "falta pedir el domicilio", ...body } });
+    const r = await mark({});
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({ written: "shop/product/feat-pedidos.md", change: true });
+    expect(await readFile(path, "utf8")).toContain('    problem: "falta pedir el domicilio"\n');
+    const specs = (await execute(["specs", "pedidos", "--problems", "--root", join(reg, "shop")], {}, dir)).stdout;
+    expect(specs).toContain('"problem": "falta pedir el domicilio"');
+    expect((await mark({ id: "no-existe" })).status).toBe(404);
+    expect((await mark({ problem: 3 })).status).toBe(400);
+    expect((await mark({ problem: null })).json).toMatchObject({ change: true });
+    expect(await readFile(path, "utf8")).not.toContain("problema");
+  }, 60_000);
+
+  it("'Needs no test' stores the reason in the specification and it stops counting as untested", async () => {
+    const path = join(reg, "shop/product/feat-pedidos.md");
+    const put = (reason: unknown) => httpRequest("POST", "/api/edit", { body: { brain: "shop", type: "manual", feature: "feat-pedidos", id: "alta", reason: reason } });
+    const r = await put("se prueba a mano");
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({ change: true });
+    expect(await readFile(path, "utf8")).toContain('    manual: "se prueba a mano"\n');
+    const specs = (await execute(["specs", "pedidos", "--root", join(reg, "shop")], {}, dir)).stdout;
+    expect(specs).toContain('"manual": "se prueba a mano"');
+    expect((await put(3)).status).toBe(400);
+    expect((await put(null)).json).toMatchObject({ change: true });
+    expect(await readFile(path, "utf8")).not.toContain("manual:");
+  }, 60_000);
+
+  it("'Not product': writes not-product.yaml, recompiles (the viewer and unassigned count it) and can be undone", async () => {
+    const path = join(reg, "shop/not-product.yaml");
+    const mark = (body: Record<string, unknown>) => httpRequest("POST", "/api/edit", { body: { brain: "shop", type: "not_product", file: NOTICES, ...body } });
+    // Only the file or a folder that contains it, with a known reason.
+    expect((await mark({ entry: `${R}:otra`, reason: "script" })).status).toBe(400);
+    expect((await mark({ entry: `${R}:src`, reason: "porque sí" })).status).toBe(400);
+    expect((await mark({ entry: `${R}:src`, reason: 3 })).status).toBe(400);
+    expect((await mark({ file: `${R}:no-existe.ts`, entry: `${R}:no-existe.ts`, reason: "other" })).status).toBe(404);
+    const r = await mark({ entry: `${R}:src`, reason: "config" });
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({ change: true, written: "shop/not-product.yaml", missingReindex: false });
+    expect(await readFile(path, "utf8")).toContain(`  - entry: "${R}:src"\n    reason: config\n    origin: person\n`);
+    // The disk context and the recompiled viewer carry the mark (src/ already has an owner: it covers no unassigned file).
+    const q = JSON.parse((await execute(["unassigned", "--root", join(reg, "shop")], {}, dir)).stdout) as { ignored: number; notProduct: unknown[] };
+    expect(q.notProduct).toEqual([{ entry: `${R}:src`, reason: "config", files: 0 }]);
+    expect(q.ignored).toBe(0);
+    expect(await readFile(join(reg, "shop/_build/viewer.html"), "utf8")).toContain(`"notProduct":[{"e":"${R}:src","m":"config","n":0}]`);
+    expect((await mark({ entry: `${R}:src`, reason: "config" })).json).toMatchObject({ change: false });
+    // Undo: with a null reason, without a file.
+    const d = await httpRequest("POST", "/api/edit", { body: { brain: "shop", type: "not_product", entry: `${R}:src`, reason: null } });
+    expect(d.json).toMatchObject({ change: true });
+    expect(await readFile(path, "utf8")).not.toContain("entry:");
+    expect(await readFile(join(reg, "shop/_build/viewer.html"), "utf8")).toContain('"notProduct":[]');
+  }, 60_000);
+
+  it("assigns shared code to a library: writes the code of its lib page", async () => {
+    const { compileDirWithViewer } = await import("@flowbrain/viewer");
+    const path = join(reg, "shop/technology/lib-comun.md");
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, ["---", "id: lib-comun", "type: lib", 'name: "Común"', 'summary: "Código que usan varias funcionalidades."', "---", "# Común", ""].join("\n"));
+    await compileDirWithViewer(join(reg, "shop"));
+    const r = await httpRequest("POST", "/api/edit", { body: { brain: "shop", type: "feature", file: NOTICES, feature: "lib-comun" } });
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({ change: true, written: "shop/technology/lib-comun.md" });
+    expect(await readFile(path, "utf8")).toContain(`code:\n  - ${NOTICES}\n---`);
+    // Another page type does not: only features and libraries declare code.
+    expect((await httpRequest("POST", "/api/edit", { body: { brain: "shop", type: "feature", file: NOTICES, feature: R } })).status).toBe(404);
+  }, 60_000);
+
+  it("never writes outside the brain folder", async () => {
+    const base = join(reg, "shop");
+    await expect(pathInside(base, "../flowbrain.yaml")).rejects.toThrow(/leaves the brain folder/);
+    await expect(pathInside(base, "/etc/hosts")).rejects.toThrow(/leaves the brain folder/);
+    // A brain folder that is actually a link pointing outside does not pass either.
+    await symlink(dir, join(base, "afuera"));
+    await expect(pathInside(base, "afuera/nota.md")).rejects.toThrow(/leaves the brain folder/);
+    // A native path (with `\` on Windows): the file it writes.
+    expect(toPosix(await pathInside(base, "calls.yaml"))).toMatch(/shop\/calls\.yaml$/);
+  });
+});

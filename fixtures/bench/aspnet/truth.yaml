@@ -1,0 +1,133 @@
+stack: ASP.NET Core
+description: >-
+  API de reservas de salas en ASP.NET Core 8 (C# 12): controladores con [Route("api/[controller]")], minimal APIs en un
+  MapGroup con RequireAuthorization, MediatR para el alta, una tarifa por interfaz registrada con AddScoped, EF Core
+  (DbSet, [Table], ToTable, LINQ) y SQL a mano con Dapper y ExecuteSqlRawAsync, un repositorio base con un método
+  virtual redefinido y un BackgroundService.
+repos:
+  - { id: api, svc: api }
+tables: [bookings, rooms, change_log]
+pitfalls:
+  - "token de ruta: [Route(\"api/[controller]\")] da /api/Bookings y /api/Rooms (el nombre de la clase sin Controller, con su mayúscula)"
+  - "minimal APIs: var g = app.MapGroup(\"/api/reports\") y g.MapGet(\"/\", ...) da GET /api/reports; los handlers son lambdas en Program.cs (L28 y L34); /health está fuera del grupo"
+  - "guardas en parte: [Authorize] a nivel de clase en BookingsController con [AllowAnonymous] en Availability; RoomsController no tiene guarda; g.RequireAuthorization() solo cubre el grupo /api/reports"
+  - "MediatR: _mediator.Send(new CreateBookingCommand(...)) llega a CreateBookingHandler.Handle"
+  - "interfaz con dos implementaciones: AddScoped<IPriceCalculator, StandardPriceCalculator>() registra Standard; WeekendPriceCalculator existe pero no se registra"
+  - "herencia: RoomRepository.Archive redefine RepositoryBase.Archive (escribe rooms, no change_log); LogChange solo existe en la base y se llama sobre RoomRepository"
+  - "entidad a tabla y columnas: Booking por [Table(\"bookings\")] y [Column(\"room_id\")] (RoomId -> room_id); Room por ToTable(\"rooms\") y HasColumnName en OnModelCreating"
+  - "camino de error: CreateBookingHandler.Handle registra el conflicto con LogChange en el catch de DbUpdateException"
+  - "BackgroundService: ReminderWorker corre en un bucle con PeriodicTimer, sin cola, evento, comando ni cron con nombre: no se puede nombrar como entrada y no está en entrada; sus llamadas sí cuentan"
+  - "service locator tipado: GetRequiredService<OccupancyQueries>() en ReminderWorker sí dice el tipo"
+  - "dynamic: sender.Remind(id) sobre un servicio cuyo tipo sale de la configuración no se resuelve"
+  - "código muerto: BookingService.BusiestRoom no lo llama nadie (pero sí llama a DailyOccupancy)"
+  - "guardar una entidad entera (Add con inicializador, Remove) no nombra columnas"
+endpoint:
+  - GET /health
+  - GET /api/reports
+  - GET /api/reports/rooms/{roomId}
+  - GET /api/Bookings/{id}
+  - POST /api/Bookings
+  - DELETE /api/Bookings/{id}
+  - GET /api/Bookings/availability
+  - GET /api/Rooms
+  - PUT /api/Rooms/{id}
+  - DELETE /api/Rooms/{id}
+handler:
+  - GET /health -> api:Program.cs#(inline:L23)
+  - GET /api/reports -> api:Program.cs#(inline:L28)
+  - GET /api/reports/rooms/{roomId} -> api:Program.cs#(inline:L34)
+  - GET /api/Bookings/{id} -> api:Controllers/BookingsController.cs#BookingsController.Get
+  - POST /api/Bookings -> api:Controllers/BookingsController.cs#BookingsController.Create
+  - DELETE /api/Bookings/{id} -> api:Controllers/BookingsController.cs#BookingsController.Cancel
+  - GET /api/Bookings/availability -> api:Controllers/BookingsController.cs#BookingsController.Availability
+  - GET /api/Rooms -> api:Controllers/RoomsController.cs#RoomsController.List
+  - PUT /api/Rooms/{id} -> api:Controllers/RoomsController.cs#RoomsController.Rename
+  - DELETE /api/Rooms/{id} -> api:Controllers/RoomsController.cs#RoomsController.Archive
+call:
+  - api:Program.cs#(inline:L28) -> api:Data/OccupancyQueries.cs#OccupancyQueries.DailyOccupancy
+  - api:Program.cs#(inline:L34) -> api:Application/BookingService.cs#BookingService.ForRoom
+  - api:Controllers/BookingsController.cs#BookingsController.Get -> api:Application/BookingService.cs#BookingService.Find
+  - api:Controllers/BookingsController.cs#BookingsController.Create -> api:Application/CreateBooking.cs#CreateBookingHandler.Handle
+  - api:Controllers/BookingsController.cs#BookingsController.Cancel -> api:Application/BookingService.cs#BookingService.Cancel
+  - api:Controllers/BookingsController.cs#BookingsController.Availability -> api:Application/BookingService.cs#BookingService.IsFree
+  - api:Controllers/RoomsController.cs#RoomsController.List -> api:Data/RoomRepository.cs#RoomRepository.ListActive
+  - api:Controllers/RoomsController.cs#RoomsController.Rename -> api:Data/RoomRepository.cs#RoomRepository.Rename
+  - api:Controllers/RoomsController.cs#RoomsController.Archive -> api:Data/RoomRepository.cs#RoomRepository.Archive
+  - api:Controllers/RoomsController.cs#RoomsController.Archive -> api:Data/RepositoryBase.cs#RepositoryBase.LogChange
+  - api:Application/CreateBooking.cs#CreateBookingHandler.Handle -> api:Application/PriceCalculators.cs#StandardPriceCalculator.Quote
+  - api:Application/CreateBooking.cs#CreateBookingHandler.Handle -> api:Data/RepositoryBase.cs#RepositoryBase.LogChange
+  - api:Application/BookingService.cs#BookingService.IsFree -> api:Data/OccupancyQueries.cs#OccupancyQueries.HoursBooked
+  - api:Application/BookingService.cs#BookingService.Cancel -> api:Data/RepositoryBase.cs#RepositoryBase.LogChange
+  - api:Application/BookingService.cs#BookingService.BusiestRoom -> api:Data/OccupancyQueries.cs#OccupancyQueries.DailyOccupancy
+  - api:Workers/ReminderWorker.cs#ReminderWorker.ExecuteAsync -> api:Data/OccupancyQueries.cs#OccupancyQueries.StartingSoon
+  - api:Workers/ReminderWorker.cs#ReminderWorker.ExecuteAsync -> api:Data/OccupancyQueries.cs#OccupancyQueries.MarkReminded
+on_failure:
+  - api:Application/CreateBooking.cs#CreateBookingHandler.Handle -> api:Data/RepositoryBase.cs#RepositoryBase.LogChange
+access:
+  - api:Application/BookingService.cs#BookingService.Find reads bookings
+  - api:Application/BookingService.cs#BookingService.ForRoom reads bookings
+  - api:Application/BookingService.cs#BookingService.Cancel reads bookings
+  - api:Application/BookingService.cs#BookingService.Cancel writes bookings
+  - api:Application/CreateBooking.cs#CreateBookingHandler.Handle writes bookings
+  - api:Data/RoomRepository.cs#RoomRepository.ListActive reads rooms
+  - api:Data/RoomRepository.cs#RoomRepository.Rename reads rooms
+  - api:Data/RoomRepository.cs#RoomRepository.Rename writes rooms
+  - api:Data/RoomRepository.cs#RoomRepository.Archive writes rooms
+  - api:Data/RepositoryBase.cs#RepositoryBase.LogChange writes change_log
+  - api:Data/RepositoryBase.cs#RepositoryBase.Archive writes change_log
+  - api:Data/OccupancyQueries.cs#OccupancyQueries.HoursBooked reads bookings
+  - api:Data/OccupancyQueries.cs#OccupancyQueries.DailyOccupancy reads bookings
+  - api:Data/OccupancyQueries.cs#OccupancyQueries.StartingSoon reads bookings
+  - api:Data/OccupancyQueries.cs#OccupancyQueries.MarkReminded writes bookings
+column:
+  - api:Application/BookingService.cs#BookingService.Find reads bookings.id
+  - api:Application/BookingService.cs#BookingService.ForRoom reads bookings.room_id
+  - api:Data/RoomRepository.cs#RoomRepository.ListActive reads rooms.active
+  - api:Data/RoomRepository.cs#RoomRepository.Rename writes rooms.name
+  - api:Data/RoomRepository.cs#RoomRepository.Archive writes rooms.active
+  - api:Data/RepositoryBase.cs#RepositoryBase.LogChange writes change_log.entity_id
+  - api:Data/RepositoryBase.cs#RepositoryBase.LogChange writes change_log.change
+  - api:Data/RepositoryBase.cs#RepositoryBase.Archive writes change_log.archived
+  - api:Data/OccupancyQueries.cs#OccupancyQueries.HoursBooked reads bookings.hours
+  - api:Data/OccupancyQueries.cs#OccupancyQueries.HoursBooked reads bookings.room_id
+  - api:Data/OccupancyQueries.cs#OccupancyQueries.HoursBooked reads bookings.day
+  - api:Data/OccupancyQueries.cs#OccupancyQueries.DailyOccupancy reads bookings.room_id
+  - api:Data/OccupancyQueries.cs#OccupancyQueries.DailyOccupancy reads bookings.hours
+  - api:Data/OccupancyQueries.cs#OccupancyQueries.DailyOccupancy reads bookings.day
+  - api:Data/OccupancyQueries.cs#OccupancyQueries.StartingSoon reads bookings.id
+  - api:Data/OccupancyQueries.cs#OccupancyQueries.StartingSoon reads bookings.day
+  - api:Data/OccupancyQueries.cs#OccupancyQueries.StartingSoon reads bookings.reminded
+  - api:Data/OccupancyQueries.cs#OccupancyQueries.MarkReminded writes bookings.reminded
+wrapper:
+  - GET /api/reports -> RequireAuthorization:guard
+  - GET /api/reports/rooms/{roomId} -> RequireAuthorization:guard
+  - GET /api/Bookings/{id} -> Authorize:guard
+  - POST /api/Bookings -> Authorize:guard
+  - DELETE /api/Bookings/{id} -> Authorize:guard
+endpoint_table:
+  - GET /api/reports reads bookings
+  - GET /api/reports/rooms/{roomId} reads bookings
+  - GET /api/Bookings/{id} reads bookings
+  - POST /api/Bookings writes bookings
+  - POST /api/Bookings writes change_log
+  - DELETE /api/Bookings/{id} reads bookings
+  - DELETE /api/Bookings/{id} writes bookings
+  - DELETE /api/Bookings/{id} writes change_log
+  - GET /api/Bookings/availability reads bookings
+  - GET /api/Rooms reads rooms
+  - PUT /api/Rooms/{id} reads rooms
+  - PUT /api/Rooms/{id} writes rooms
+  - DELETE /api/Rooms/{id} writes rooms
+  - DELETE /api/Rooms/{id} writes change_log
+no:
+  - "endpoint: GET /api/[controller]/{id}"
+  - "endpoint: GET /"
+  - "call: api:Application/CreateBooking.cs#CreateBookingHandler.Handle -> api:Application/PriceCalculators.cs#WeekendPriceCalculator.Quote"
+  - "call: api:Controllers/RoomsController.cs#RoomsController.Archive -> api:Data/RepositoryBase.cs#RepositoryBase.Archive"
+  - "access: api:Data/RoomRepository.cs#RoomRepository.Archive writes change_log"
+  - "endpoint_table: PUT /api/Rooms/{id} writes change_log"
+  - "wrapper: GET /api/Bookings/availability -> Authorize:guard"
+  - "wrapper: GET /api/Rooms -> Authorize:guard"
+  - "wrapper: DELETE /api/Rooms/{id} -> Authorize:guard"
+  - "wrapper: GET /health -> RequireAuthorization:guard"
+  - "entry: CRON /ReminderWorker"

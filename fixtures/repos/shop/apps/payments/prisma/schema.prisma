@@ -1,0 +1,11 @@
+datasource db {
+  provider = "postgresql"
+}
+
+model Payment {
+  id       String @id
+  orderId String
+  amount    Int
+  currency   String
+  status   String
+}

@@ -1,22 +1,22 @@
 ---
 id: svc-bff
-tipo: svc
-nombre: BFF de la tienda
-resumen: Backend-for-frontend que orquesta el checkout para la web.
+type: svc
+name: BFF de la tienda
+summary: Backend-for-frontend que orquesta el checkout para la web.
 aliases: [bff, backend for frontend]
-estado: vigente
-origen: curado
-actualizado: 2026-11-15
-verificado: 2026-11-15
-tecnologia: [typescript, express]
-vive_en: [repo-tienda]
-puntos_de_entrada:
-  arranque: apps/bff/src/main.ts
-  rutas_http: apps/bff/src/routes/
-  clientes_externos: apps/bff/src/clients/
-relaciones:
-  - { verbo: llama_a, destino: svc-payments, endpoint: "POST /payments", evidencia: "repo-tienda:apps/bff/src/clients/payments.ts#L11", origen: parser }
-  - { verbo: implementa, destino: feat-checkout, origen: curado }
+status: active
+origin: curated
+updated: 2026-11-15
+verified: 2026-11-15
+technology: [typescript, express]
+lives_in: [repo-shop]
+entry_points:
+  startup: apps/bff/src/main.ts
+  http_routes: apps/bff/src/routes/
+  external_clients: apps/bff/src/clients/
+relations:
+  - { verb: calls, target: svc-payments, endpoint: "POST /payments", evidence: "repo-shop:apps/bff/src/clients/payments.ts#L11", origin: parser }
+  - { verb: implements, target: feat-checkout, origin: curated }
 ---
 
 # BFF de la tienda

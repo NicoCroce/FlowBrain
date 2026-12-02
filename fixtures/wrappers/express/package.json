@@ -1,0 +1,1 @@
+{ "name": "shop-express", "dependencies": { "express": "^4.19.0", "cors": "^2.8.5", "helmet": "^7.0.0" } }

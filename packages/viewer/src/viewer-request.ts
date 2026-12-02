@@ -1,0 +1,814 @@
+/**
+ * The agent request: ONE component for the whole viewer (dec. 229). It sets `window.requestBrain`.
+ *
+ * There is a single request list, saved under a single key of this browser (`flowbrain.request`, localStorage), that
+ * stays alive when changing screens. Each item is `{ type, k, brain, repo, data }`: the type (`test`, `assign` and
+ * whatever comes), its key within the type, the brain and repo, and what its card shows (`data`, built by the
+ * screen). What came before (`flowbrain.especificaciones.pedidos`, `flowbrain.sinasociar.pedidos` and their panel,
+ * model and batch keys) is moved to the new key the first time, so nothing is lost.
+ *
+ * Each screen REGISTERS its type with `register(type, def)` and places its button with `button(...)`; the component does everything
+ * others: the light-blue "Request" / "✔ In the request" button, the "Agent" button in the top bar (`#request-tray`,
+ * visible from any screen) and its side panel (`#request-panel`). The button works like a cart (dec. 236):
+ * it carries ONE number, what waits for the person (what is left to request plus what is left to review), and the panel has three
+ * stages, each with its number:
+ * - "To request": Provider and Model, the summary grouped by type with the total estimated cost, "Request all" (one run
+ *   per type, `/api/agent/run`), "Download .md", "Empty the list" and "Remove" per card;
+ * - "Working": the tracking of the batches (progress, "Cancel all", what each run carries and how each
+ *   item ended); runs in progress do not add to the button's number;
+ * - "To review": what each type puts with `review()` (the drafts, the rules to decide).
+ * On sending a run, the panel moves by itself to "Working"; when it finishes and left something new to review, to "To review".
+ * The open stage is remembered. It also queries the agent's state (`/api/agent`) for the whole viewer: the
+ * screens listen with `listen`.
+ *
+ * `def` (what each type provides; what is marked with ? is optional):
+ * - `name`: title of the group in the panel (getter, in the language of that moment); `unit`: [in one, in several, es one,
+ *   es several] ("rule", "rules", "regla", "reglas");
+ * - `root`: the screen's element with its `request` buttons; `keys(k)`: the item keys the button `k` adds;
+ *   `items(k)`: those items built (`keys(k, memo)`: memo lasts one pass over the buttons); `repaint?()`: if the buttons cannot be marked without repainting;
+ * - `card(item)`: the card's HTML (the state, "The agent is resolving it…" or how it ended, is put by the component); `order?(a, b)`; `summary?(items)`: texts under the type's total;
+ *   `notes?(items)`: notices of the type; `cost(model, item)`: estimated US$ of that item (the same for all, if the type
+ *   does not distinguish), or null if that model has no estimate;
+ * - `run(items)`: the body of `/api/agent/run` without provider or model (`{ type, rules }` or `{ type, files }`);
+ *   `md`: `{ file, text(items) }`, the .md for any agent (in English);
+ * - the tracking: `key?(item)` (how the list's item is recognized in a run; by default `k`), `batch`
+ *   (`{ list, key }`: in which field of the run its items come and each one's key, the same as `key(item)`),
+ *   and `tracking` (what the batch says: `requesting(n, repos)`, `reindexing?`, `summary?(ts)`: what the type adds
+ *   to the common summary);
+ * - `review?()`: what the type puts in the "To review" stage, `{ n, html, loading }`: how many things wait for
+ *   a decision from the person (they add to the number of the button and the stage; the same number the type's screen shows),
+ *   their HTML (it can carry `button(...)` buttons, which the panel handles the same as the screen) and whether it is still being
+ *   read (the number is not final); `action?(act, k, button)`: the panel's own buttons (true if it
+ *   handled it; a `request` of its type goes through here first, in case the screen has to read something before adding).
+ *
+ * A button of a type can be on a different screen than the one that registered it (a feature's card asks for
+ * "write", which belongs to Specifications: same type and key, so the button says "✔ In the request" on both). That
+ * screen reports where it paints with `root(el)`, and the component marks the buttons of any type there too.
+ *
+ * How each item ends (dec. 235): the server returns in each run its `outcomes` (`{ item, resolved, change,
+ * reason }`, the same for all types). When the run ends, its items leave the list and stay in `res` with their
+ * state: "✔ Resolved by the agent" (with what changed) or "Could not resolve" (with the reason and "Request again",
+ * which adds it back). The state is seen in the panel and next to each "Request" button on the screens (`mark`, painted
+ * by `button` and updated by `mark`, without repainting). When a run that changed something ends, the page reloads
+ * by itself (when nobody is typing) and returns to the same screen and scroll: the filters and the list already live in this
+ * browser. If it ended while another screen was being viewed (or with the panel closed), the "Agent" button announces it.
+ *
+ * What goes to the model, in English only (dec. 214). Plain JavaScript inside `String.raw`: no backticks or `${`.
+ */
+export const REQUEST_JS = String.raw`
+(function () {
+  "use strict";
+  var esc = function (s) { return window.viewerBrain.esc(s); };
+  var L = function (en, es) { return window.brainI18n && window.brainI18n.lang === "es" ? es : en; };
+  var num = function (n) { return Number(n).toLocaleString(window.brainI18n && window.brainI18n.lang === "es" ? "es" : "en"); };
+  var plural = function (n, one, several) { return num(n) + " " + (n === 1 ? one : several); };
+  var pl = function (n, u) { return L(plural(n, u[0], u[1]), plural(n, u[2], u[3])); };
+  var elem = function (id) { return typeof document !== "undefined" && document.getElementById ? document.getElementById(id) : null; };
+  var ED = window.FLOWBRAIN_EDITING || null;
+  // With the viewer served and an agent installed, the run is sent directly; otherwise, the .md is the way.
+  var AG = !!(ED && ED.agent && !ED.agent.unavailable);
+  var PROVS = AG && ED.agent.providers ? ED.agent.providers : [];
+  // The server accepts up to 3000 items per run.
+  var CAP = 3000;
+
+  // ---------- What is saved: a single key ----------
+  var KEY = "flowbrain.request", STAGES = ["request", "working", "review"];
+  var read = function (k) { try { if (typeof localStorage !== "undefined") { var v = localStorage.getItem(k); if (v !== null) return JSON.parse(v); } } catch (e) { /* sin almacenamiento */ } return null; };
+  var deleteItem = function (k) { try { if (typeof localStorage !== "undefined" && localStorage.removeItem) localStorage.removeItem(k); } catch (e) { /* sin almacenamiento */ } };
+  var valid = function (x) { return x && typeof x.type === "string" && typeof x.k === "string" && x.data && typeof x.data === "object"; };
+  // E: { items, panel (open), chosen: { provider, model }, cleaned: runs whose result already cleaned the list, hidden: runs with the summary closed,
+  // res: "type|k" → how that item ended { l: run, ok, c: change, m: reason, it: the item, to request it again }, followed: runs seen
+  // running (on finishing it is announced and reloaded), notices: runs that finished without being looked at { l, ok, no },
+  // stage: the panel's open stage (request, working or review), onFinish: a run just finished { n: what
+  // there was to review before, l: its ids }: when the new is known, the panel moves to "To review" if something appeared }.
+  // What an earlier version saved under Spanish names (keys, item types, data fields, stages) is renamed on load, so nothing is orphaned.
+  function legacyRequest(o) {
+    if (!o || typeof o !== "object" || Array.isArray(o)) return o;
+    var TYPE = { agrupar: "group", escribir: "write", corregir: "fix", asociar: "assign", funcionalidad: "feature", deriva: "drift", fidelidad: "fidelity", borrador: "draft" };
+    var FIELD = { cerebro: "brain", funcionalidad: "feature", nombre: "name", linea: "line", regla: "rule", texto: "text", hoy: "today", cambio: "change", caso: "case", casoNombre: "caseName", problema: "problem", archivo: "file", clase: "class", origen: "origin", nota: "note", que: "what", llamada: "call", archivos: "files" };
+    var STAGE = { pedir: "request", trabajando: "working", revisar: "review" };
+    var key = function (k) { return typeof k === "string" ? k.replace(/\|regla\|/, "|rule|").replace(/\|caso\|/, "|case|").replace(/^proponer\|/, "propose|") : k; };
+    var typed = function (k) { var i = typeof k === "string" ? k.indexOf("|") : -1; return i > 0 && TYPE[k.slice(0, i)] ? TYPE[k.slice(0, i)] + "|" + key(k.slice(i + 1)) : key(k); };
+    var data = function (d, type) {
+      if (!d || typeof d !== "object" || Array.isArray(d)) return d;
+      var r = {};
+      Object.keys(d).forEach(function (f) { r[type === "fidelity" && f === "a" ? "to" : FIELD[f] || f] = f === "k" ? key(d[f]) : d[f]; });
+      return r;
+    };
+    var item = function (x) {
+      if (!x || typeof x !== "object") return x;
+      if (typeof x.tipo !== "string" && x.datos === undefined && x.cerebro === undefined) return x;
+      var t = typeof x.tipo === "string" ? (TYPE[x.tipo] || x.tipo) : x.type;
+      return { type: t, k: key(x.k), brain: x.cerebro !== undefined ? x.cerebro : x.brain, repo: x.repo, data: data(x.datos !== undefined ? x.datos : x.data, t) };
+    };
+    var list = function (xs) { return Array.isArray(xs) ? xs.map(typed) : xs; };
+    var res = null;
+    if (o.res && typeof o.res === "object" && !Array.isArray(o.res)) {
+      res = {};
+      Object.keys(o.res).forEach(function (k) {
+        var r = o.res[k];
+        if (r && typeof r === "object") {
+          r = { l: r.l, ok: r.ok, c: r.c && typeof r.c === "object" && r.c.borrador !== undefined && r.c.draft === undefined ? { draft: r.c.borrador } : r.c, m: r.m, it: item(r.it) };
+        }
+        res[typed(k)] = r;
+      });
+    }
+    var el = o.elegido || o.chosen, fin = o.alTerminar || o.onFinish;
+    return {
+      v: o.v, items: Array.isArray(o.items) ? o.items.map(item) : o.items, panel: o.panel,
+      chosen: el && typeof el === "object" ? { provider: el.proveedor !== undefined ? el.proveedor : el.provider, model: el.modelo !== undefined ? el.modelo : el.model } : el,
+      clean: list(o.limpios || o.clean), hidden: list(o.ocultos || o.hidden), res: res || o.res, followed: o.seguidos || o.followed, notices: o.avisos || o.notices,
+      stage: STAGE[o.etapa] || STAGE[o.stage] || o.etapa || o.stage, onFinish: fin
+    };
+  }
+  var RAW = read(KEY);
+  var OLD_NAMES = !!RAW && typeof RAW === "object" && (RAW.elegido !== undefined || RAW.etapa !== undefined || (Array.isArray(RAW.items) && RAW.items.some(function (x) { return x && typeof x.tipo === "string"; })));
+  var E = legacyRequest(RAW);
+  if (!E || typeof E !== "object") E = migrate();
+  E = {
+    items: Array.isArray(E.items) ? E.items.filter(valid) : [],
+    panel: E.panel === true,
+    chosen: E.chosen && typeof E.chosen === "object" ? { provider: String(E.chosen.provider || ""), model: String(E.chosen.model || "") } : { provider: "", model: "" },
+    clean: Array.isArray(E.clean) ? E.clean : [],
+    hidden: Array.isArray(E.hidden) ? E.hidden : [],
+    res: E.res && typeof E.res === "object" && !Array.isArray(E.res) ? E.res : {},
+    followed: Array.isArray(E.followed) ? E.followed : [],
+    notices: Array.isArray(E.notices) ? E.notices : [],
+    stage: STAGES.indexOf(E.stage) >= 0 ? E.stage : "request",
+    onFinish: E.onFinish && typeof E.onFinish === "object" && Array.isArray(E.onFinish.l) ? E.onFinish : null
+  };
+  if (OLD_NAMES) save();
+  // The earlier lists (one per screen) move to the new key, with their type; the old keys are deleted.
+  function migrate() {
+    var out = { items: [], panel: false, chosen: null, clean: [], hidden: [], res: {}, followed: [], notices: [] };
+    var old = [["flowbrain.especificaciones.pedidos", "test"], ["flowbrain.sinasociar.pedidos", "assign"]];
+    old.forEach(function (v) {
+      var xs = read(v[0]);
+      if (Array.isArray(xs)) xs.forEach(function (x) {
+        if (!x || typeof x.k !== "string" || (typeof x.line !== "string" && typeof x.linea !== "string")) return;
+        var it = legacyRequest({ items: [{ tipo: v[1], k: x.k, cerebro: x.cerebro || x.brain || "", repo: x.repo || null, datos: x }] }).items[0];
+        var repo = v[1] === "assign" ? String(it.data.file || "").split(":")[0] : x.repo || null;
+        out.items.push({ type: v[1], k: it.k, brain: it.brain || "", repo: repo, data: it.data });
+      });
+    });
+    out.panel = out.items.length > 0 && (read("flowbrain.especificaciones.panel") === true || read("flowbrain.sinasociar.panel") === true);
+    var el = read("flowbrain.especificaciones.agente") || read("flowbrain.sinasociar.modelo");
+    if (el && typeof el === "object") out.chosen = el;
+    var ve = read("flowbrain.especificaciones.lotes");
+    if (Array.isArray(ve)) ve.forEach(function (x) { if (typeof x === "string" && x.indexOf("oculto:") === 0) out.hidden.push(x.slice(7)); });
+    var vs = read("flowbrain.sinasociar.lotes");
+    if (Array.isArray(vs)) vs.forEach(function (x) { if (typeof x === "string") out.hidden.push(x); });
+    ["flowbrain.especificaciones.pedidos", "flowbrain.especificaciones.panel", "flowbrain.especificaciones.agente", "flowbrain.especificaciones.lotes",
+      "flowbrain.sinasociar.pedidos", "flowbrain.sinasociar.panel", "flowbrain.sinasociar.modelo", "flowbrain.sinasociar.lotes"].forEach(deleteItem);
+    E = out; save();
+    return out;
+  }
+  function save() {
+    try { if (typeof localStorage !== "undefined") localStorage.setItem(KEY, JSON.stringify({ v: 1, items: E.items, panel: E.panel, chosen: E.chosen, clean: E.clean.slice(-400), hidden: E.hidden.slice(-60), res: E.res, followed: E.followed.slice(-20), notices: E.notices.slice(-10), stage: E.stage, onFinish: E.onFinish })); } catch (e) { /* sin almacenamiento */ }
+  }
+  // Index type|k → item, to know at a glance whether something is already in the list.
+  var INDEX = {};
+  var index = function () { INDEX = {}; E.items.forEach(function (x) { INDEX[x.type + "|" + x.k] = x; }); };
+  index();
+
+  // ---------- The types ----------
+  var TYPES = {}, ORDER = [], ROOTS = [];
+  var def = function (type) { return TYPES[type] || null; };
+  var itemsOf = function (type) {
+    var xs = E.items.filter(function (x) { return x.type === type; }), d = def(type);
+    return d && d.order ? xs.slice().sort(d.order) : xs;
+  };
+  // The types with something in the list: the registered ones in their order and, at the end, those of a screen this viewer does not have.
+  function typesInList() {
+    var out = ORDER.filter(function (t) { return INDEX_TYPE()[t]; });
+    Object.keys(INDEX_TYPE()).forEach(function (t) { if (out.indexOf(t) < 0) out.push(t); });
+    return out;
+  }
+  function INDEX_TYPE() { var m = {}; E.items.forEach(function (x) { m[x.type] = true; }); return m; }
+  var unitOf = function (type) { var d = def(type); return d && d.unit ? d.unit : ["item", "items", "ítem", "ítems"]; };
+  var nameOf = function (type) { var d = def(type); return d && d.name ? d.name : type; };
+
+  // ---------- The agent: provider, model and what is running ----------
+  var JOBS = [], RUNS = [], WAIT = null, LISTENERS = [], ASKING = false, ERROR = "", NOTE = "";
+  var live = function (t) { return t.status === "queued" || t.status === "running"; };
+  var status = function (e) {
+    var T = { queued: [L("Queued", "En cola"), "na"], running: [L("Working…", "Trabajando…"), "na"], finished: [L("Finished", "Terminó"), "ok"], failure: [L("Failed", "Falló"), "no"], cancelled: [L("Canceled", "Cancelado"), "na"] };
+    return T[e] || [e, "na"];
+  };
+  var dollars = function (n) { return "US$ " + (n < 0.1 ? n.toFixed(3) : n.toFixed(2)); };
+  var batches = function (LT) { return JOBS.filter(function (t) { return t.run === LT.id; }).sort(function (a, b) { return a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : a.batch.n - b.batch.n; }); };
+  var runLive = function (LT) { return !!LT && (LT.status !== "finished" || batches(LT).some(live)); };
+  var typeOfRun = function (LT) { return LT.type || "test"; };
+  // The run shown for each type: the newest, until its summary is closed.
+  function runOf(type) {
+    for (var i = 0; i < RUNS.length; i++) if (typeOfRun(RUNS[i]) === type && E.hidden.indexOf(RUNS[i].id) < 0) return RUNS[i];
+    return null;
+  }
+  var runsVisible = function () { var out = []; ORDER.concat(Object.keys(TYPES_OF_RUNS())).forEach(function (t) { var LT = runOf(t); if (LT && out.indexOf(LT) < 0) out.push(LT); }); return out; };
+  function TYPES_OF_RUNS() { var m = {}; RUNS.forEach(function (LT) { m[typeOfRun(LT)] = true; }); return m; }
+  function provider() {
+    for (var i = 0; i < PROVS.length; i++) if (PROVS[i].id === E.chosen.provider) return PROVS[i];
+    return PROVS[0] || null;
+  }
+  function model() {
+    var p = provider(); if (!p) return null;
+    for (var i = 0; i < p.models.length; i++) if (p.models[i].id === E.chosen.model) return p.models[i];
+    for (var j = 0; j < p.models.length; j++) if (p.models[j].default) return p.models[j];
+    return p.models[0] || null;
+  }
+  function choose(prov, mod) {
+    if (prov !== undefined && prov !== null && prov !== (provider() ? provider().id : "")) E.chosen = { provider: String(prov), model: "" };
+    else E.chosen.provider = provider() ? provider().id : "";
+    if (mod !== undefined && mod !== null) E.chosen.model = String(mod);
+    save(); warn("chosen"); paint();
+  }
+  // The selects carry id pre + "-prov" and pre + "-model": the panel's is handled by the component; the screens'
+  // (pedidos sueltos) llaman a elegir.
+  function selector(pre, disabled) {
+    var pr = provider(), mo = model(), dis = disabled ? " disabled" : "";
+    if (!pr) return "";
+    return '<div class="sp-agent-select"><label>' + L("Provider", "Proveedor") + '<select id="' + pre + '-prov"' + dis + ">" + PROVS.map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === pr.id ? " selected" : "") + ">" + esc(p.name) + "</option>"; }).join("") + "</select></label>" +
+      "<label>" + L("Model", "Modelo") + '<select id="' + pre + '-model"' + dis + ">" + pr.models.map(function (m) { return '<option value="' + esc(m.id) + '"' + (mo && m.id === mo.id ? " selected" : "") + ">" + esc(m.name) + (m.default ? L(" (default)", " (por defecto)") : "") + "</option>"; }).join("") + "</select></label></div>";
+  }
+  function call(path, bodyContent) {
+    return fetch(path, bodyContent ? { method: "POST", headers: { "content-type": "application/json", "x-flowbrain-token": ED.token }, body: JSON.stringify(bodyContent) } : { method: "GET", headers: { "x-flowbrain-token": ED.token } })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || L("the server responded ", "el servidor respondió ") + r.status); return j; }); });
+  }
+  var warn = function (ev) { LISTENERS.forEach(function (f) { try { f(ev); } catch (e) { /* one screen does not block the others */ } }); };
+  // The agent's state, for the whole viewer: every 2 s while something runs.
+  function update() {
+    if (!AG) return;
+    if (WAIT) { clearTimeout(WAIT); WAIT = null; }
+    var p;
+    try { p = call("/api/agent"); } catch (e) { return; }
+    p.then(function (j) {
+      JOBS = j.jobs || []; RUNS = j.runs || [];
+      clear();
+      var reload = finish();
+      warn("jobs"); paint();
+      if (reload) { reloadOnly(); return; }
+      if (JOBS.some(live) || RUNS.some(runLive)) WAIT = setTimeout(update, 2000);
+    }).catch(function () { WAIT = setTimeout(update, 5000); });
+  }
+  var runWithId = function (id) { for (var i = 0; i < RUNS.length; i++) if (RUNS[i].id === id) return RUNS[i]; return null; };
+  // Each run that finished, only once: its items leave the list and stay with their outcome (resolved or not, and
+  // why). A run without outcomes (cancelled before starting) leaves its items in the list.
+  function clear() {
+    var before = E.items.length, change = false;
+    JOBS.forEach(function (t) {
+      if (!t.run || live(t) || E.clean.indexOf(t.id) >= 0) return;
+      var LT = runWithId(t.run), type = LT ? typeOfRun(LT) : "", d = def(type);
+      if (!d) return;
+      E.clean.push(t.id); change = true;
+      if (!Array.isArray(t.outcomes)) return;
+      var byKey = {}, outside = {}, cl = batchOf(d).key;
+      E.items.forEach(function (x) { if (x.type === type) byKey[keyOf(x)] = x; });
+      t.outcomes.forEach(function (ds) {
+        var c = cl(ds.item), x = byKey[c];
+        E.res[type + "|" + (x ? x.k : c)] = { l: LT.id, ok: !!ds.resolved, c: ds.change || null, m: ds.reason || null, it: x || null };
+        if (x) outside[x.k] = true;
+      });
+      E.items = E.items.filter(function (x) { return x.type !== type || !outside[x.k]; });
+    });
+    if (E.items.length !== before) { index(); warn("list"); }
+    if (change) { save(); markItem(); }
+  }
+  // The runs that were seen running and already finished: the "Agent" button announces if they were not being watched, and if they changed
+  // something after this page loaded, the new data has to be fetched (returns true).
+  var LOADED = Date.now();
+  function finish() {
+    var reload = false, change = false;
+    RUNS.forEach(function (LT) {
+      var i = E.followed.indexOf(LT.id);
+      if (runLive(LT)) { if (i < 0) { E.followed.push(LT.id); change = true; } return; }
+      if (i < 0) return;
+      E.followed.splice(i, 1); change = true;
+      var ts = batches(LT), c = countRes(LT.id), d = def(typeOfRun(LT)), rv = byReview();
+      E.onFinish = { n: E.onFinish ? E.onFinish.n : rv.n, l: (E.onFinish ? E.onFinish.l : []).concat([LT.id]) };
+      if (!E.panel || !d || !inScreen(d.root)) E.notices = E.notices.filter(function (a) { return a.l !== LT.id; }).concat([{ l: LT.id, ok: c.ok, no: c.no }]);
+      var end = ts.reduce(function (m, t) { return Math.max(m, t.finished || 0); }, 0);
+      if (end >= LOADED && (c.ok || ts.some(function (t) { return t.changes && t.changes.length; }))) reload = true;
+    });
+    if (change) save();
+    return reload;
+  }
+  // Whether an element is visible: neither it nor what contains it is hidden (the screens not being viewed carry "hidden").
+  function inScreen(el) {
+    for (var n = el; n && n.classList; n = n.parentNode) if (n.classList.contains("hidden")) return false;
+    return !!el;
+  }
+  var countRes = function (l) { var c = { ok: 0, no: 0 }; Object.keys(E.res).forEach(function (k) { var r = E.res[k]; if (r.l === l) c[r.ok ? "ok" : "no"]++; }); return c; };
+  var keyOf = function (x) { var d = def(x.type); return d && d.key ? d.key(x) : x.k; };
+  // Where the items of a type come in a run, and with which key.
+  var batchOf = function (d) { return d && d.batch ? d.batch : { list: "items", key: function (x) { return x.k; } }; };
+  var ofBatch = function (d, t) { var o = batchOf(d); return t[o.list] || []; };
+  function inBatches() {
+    var m = {};
+    runsVisible().forEach(function (LT) {
+      if (!runLive(LT)) return;
+      var d = def(typeOfRun(LT));
+      if (d) batches(LT).forEach(function (t) { if (live(t)) ofBatch(d, t).forEach(function (x) { m[typeOfRun(LT) + "|" + batchOf(d).key(x)] = true; }); });
+    });
+    return m;
+  }
+
+  // ---------- The list ----------
+  var isIn = function (type, k) { return !!INDEX[type + "|" + k]; };
+  // Whether button k is already entirely in the list (null: the button adds nothing). ks: its keys, if the screen already has them;
+  // memo: an object that lasts one marking pass, so the screen does not recompute the same thing on each button.
+  function ya(type, k, ks, memo) {
+    var d = def(type);
+    if (!ks) { if (!d || !d.keys) return null; ks = d.keys(k, memo || {}); }
+    return ks.length ? ks.every(function (c) { return isIn(type, c); }) : null;
+  }
+  // Touching a button: if everything was already there, it removes it; if not, it adds what is missing and opens the panel.
+  function add(type, k) {
+    var d = def(type); if (!d) return;
+    var xs = d.items(k).filter(valid);
+    if (!xs.length) return;
+    if (xs.every(function (x) { return isIn(type, x.k); })) {
+      var outside = {}; xs.forEach(function (x) { outside[x.k] = true; });
+      E.items = E.items.filter(function (x) { return x.type !== type || !outside[x.k]; });
+    } else {
+      xs.forEach(function (x) { if (!isIn(type, x.k)) { E.items.push(x); INDEX[type + "|" + x.k] = x; delete E.res[type + "|" + x.k]; } });
+      E.panel = true; E.stage = "request";
+    }
+    ERROR = "";
+    change();
+  }
+  // "Request again" from the panel: the same item that had been requested goes back to the list.
+  function otherTime(type, k) {
+    var r = E.res[type + "|" + k];
+    if (!r || !valid(r.it)) return;
+    delete E.res[type + "|" + k];
+    if (!isIn(type, r.it.k)) E.items.push(r.it);
+    E.panel = true; E.stage = "request"; ERROR = "";
+    change();
+  }
+  function remove(type, k) { E.items = E.items.filter(function (x) { return x.type !== type || x.k !== k; }); change(); }
+  function emptyItem() { var liveItem = inBatches(); E.items = E.items.filter(function (x) { return liveItem[x.type + "|" + keyOf(x)]; }); change(); }
+  // Brings up to date (or removes, if fn returns null) the items of a type: what is no longer pending on the screen.
+  function prune(type, fn) {
+    var before = E.items.length, out = [];
+    E.items.forEach(function (x) { if (x.type !== type) { out.push(x); return; } var y = fn(x); if (valid(y)) out.push(y); });
+    E.items = out;
+    if (out.length !== before) change(); else { index(); save(); }
+  }
+  function change() { index(); save(); warn("list"); markItem(); paint(); }
+
+  // ---------- The light-blue button ----------
+  var TEXTS = {
+    get already() { return L("✔ In the request", "✔ En el pedido"); },
+    get title() { return L("Adds it to the request to the agent: nothing is sent until «Request all», in the panel", "Lo suma al pedido al agente: no se manda nada hasta «Pedir todos», en el panel"); },
+    get titleAlready() { return L("Click to remove it from the request", "Tocalo para sacarlo del pedido"); },
+    get otherTime() { return L("Request again", "Pedir de nuevo"); },
+    get resolved() { return L("Resolved by the agent", "Resuelto por el agente"); },
+    get couldNot() { return L("It could not resolve it", "No lo pudo resolver"); },
+    get working() { return L("The agent is working on it…", "El agente lo está resolviendo…"); }
+  };
+  // What a resolved item changed and why another was not resolved, in the page's language (HTML).
+  function textChange(c) {
+    if (!c) return "";
+    var code = function (x) { return "<code>" + esc(x) + "</code>"; };
+    if (c.result) return ({ a: L("new test", "test nuevo"), b: L("it already had a test", "ya tenía test"), c: L("the code doesn't fulfill it: to decide", "el código no la cumple: para decidir"), d: L("it can't be tested without touching the code", "no se puede testear sin tocar el código") })[c.result] + (c.tests && c.tests.length ? " " + c.tests.map(code).join(" ") : "");
+    if (c.assigned) return L("file assigned", "archivo asociado");
+    if (c.score) return L("score ", "puntaje ") + num(c.score.before) + " → " + (c.score.after === null || c.score.after === undefined ? "—" : num(c.score.after));
+    if (c.fixed) return L("no longer in the drift", "ya no está en la deriva");
+    if (c.draft) return '<a href="#/drafts">' + L("new draft to review", "borrador nuevo para revisar") + "</a>";
+    if (c.page) return L("page updated: ", "página actualizada: ") + code(c.page);
+    return "";
+  }
+  function textReason(m) {
+    if (!m) return "";
+    var T = { follows: L("after the batch it is still pending", "después de la tanda sigue pendiente"), failure: L("the batch failed", "la tanda falló"), cancelled: L("the batch was canceled", "la tanda se canceló"), no_response: L("the agent didn't return a valid result", "el agente no devolvió un resultado válido") };
+    return (T[m.code] || esc(m.code)) + (m.agent ? ". " + L("The agent says: ", "El agente dice: ") + "«" + esc(m.agent) + "»" : "") + (m.detail ? ' <small>(' + esc(m.detail) + ")</small>" : "");
+  }
+  var flat = function (h) { return String(h).replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"); };
+  // A button's state: null (there is no outcome for everything it adds, or something is in the list), resolved or not.
+  function statusOf(type, ks) {
+    if (!ks || !ks.length || ks.some(function (c) { return isIn(type, c); })) return null;
+    var rs = ks.map(function (c) { return E.res[type + "|" + c]; });
+    if (rs.some(function (r) { return !r; })) return null;
+    var no = rs.filter(function (r) { return !r.ok; });
+    return { ok: !no.length, r: no.length ? no[0] : rs[0], one: rs.length === 1 };
+  }
+  // The mark next to the button: the same on all screens.
+  function htmlMark(e) {
+    if (!e) return "";
+    if (e.ok) { var c = e.one ? textChange(e.r.c) : ""; return '<span class="rq-mark ok" title="' + esc(TEXTS.resolved + (c ? ": " + flat(c) : "")) + '">✔ ' + TEXTS.resolved + (c ? " · " + c : "") + "</span>"; }
+    return '<span class="rq-mark no" title="' + esc(flat(textReason(e.r.m))) + '">✕ ' + TEXTS.couldNot + "</span>";
+  }
+  // o: { type, k, et: what it says without adding, keys?: the item keys it adds (otherwise def.keys(k)) }. The
+  // screen handles data-action="request" with add(type, k).
+  function button(o) {
+    var d = def(o.type), ks = o.keys || (d && d.keys ? d.keys(o.k, {}) : []), y = ya(o.type, o.k, ks) === true, e = y ? null : statusOf(o.type, ks);
+    return '<button type="button" class="button sp-request' + (y ? " en-list" : "") + '" data-action="request" data-type="' + esc(o.type) + '" data-k="' + esc(o.k) + '" data-et="' + esc(o.et) + '" aria-pressed="' + y + '" title="' + esc(y ? TEXTS.titleAlready : TEXTS.title) + '">' + esc(y ? TEXTS.already : e && !e.ok ? TEXTS.otherTime : o.et) + "</button>" + htmlMark(e);
+  }
+  // Changes the already painted buttons without repainting the screen (so what was being looked at does not close).
+  function markItem() {
+    ORDER.forEach(function (type) {
+      var d = def(type), roots = [d.root].concat(ROOTS).filter(function (r, i, xs) { return r && r.querySelectorAll && xs.indexOf(r) === i; });
+      if (!d.root || !d.root.querySelectorAll) { if (d.repaint) d.repaint(); }
+      var bs = [], memo = {};
+      roots.forEach(function (r) { var xs = r.querySelectorAll('[data-action="request"]'); for (var j = 0; j < xs.length; j++) bs.push(xs[j]); });
+      for (var i = 0; i < bs.length; i++) {
+        var b = bs[i];
+        if (b.getAttribute("data-type") !== type) continue;
+        var ks = d.keys ? d.keys(b.getAttribute("data-k"), memo) : null, y = ya(type, b.getAttribute("data-k"), ks, memo);
+        if (y === null) continue;
+        var e = y ? null : statusOf(type, ks);
+        b.setAttribute("aria-pressed", String(y));
+        b.setAttribute("title", y ? TEXTS.titleAlready : TEXTS.title);
+        if (b.classList) { if (y) b.classList.add("en-list"); else b.classList.remove("en-list"); }
+        b.textContent = y ? TEXTS.already : e && !e.ok ? TEXTS.otherTime : (b.getAttribute("data-et") || "");
+        putMark(b, htmlMark(e));
+      }
+    });
+  }
+
+  // The mark goes right after the button: it is changed, added or removed without touching the rest.
+  function putMark(b, h) {
+    var sig = b.nextElementSibling, has = !!(sig && sig.classList && sig.classList.contains("rq-mark"));
+    if (has && !h) { sig.parentNode.removeChild(sig); return; }
+    if (!h) return;
+    if (has) { if (sig.outerHTML !== h) sig.outerHTML = h; }
+    else if (b.insertAdjacentHTML) b.insertAdjacentHTML("afterend", h);
+  }
+
+  // ---------- Tracking a run ----------
+  function htmlBatch(t, o, u, d) {
+    var e = status(t.status), steps = (t.steps || []).slice(-2);
+    return '<li class="sp-batch"><div class="sp-heading"><span>' + (t.batch.of > 1 ? L("Batch " + t.batch.n + " of " + t.batch.of, "Tanda " + t.batch.n + " de " + t.batch.of) : L("One batch", "Una tanda")) + " · " + pl(ofBatch(d, t).length, u) + '</span><span class="fd-state ' + e[1] + '">' + e[0] + "</span></div>" +
+      (live(t) && steps.length ? '<ul class="sp-steps">' + steps.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" : "") +
+      (t.status === "queued" ? "<small>" + L("Waits for the previous batch to finish.", "Espera a que termine la tanda anterior.") + "</small>" : "") +
+      (t.error ? '<p class="fd-msg error">' + esc(t.error) + "</p>" : "") + (live(t) ? "" : figuresBatch(t)) + "</li>";
+  }
+  // How a run ended: how many it resolved and how many not, and what the agent said.
+  function figuresBatch(t) {
+    var ds = Array.isArray(t.outcomes) ? t.outcomes : null, ok = ds ? ds.filter(function (x) { return x.resolved; }).length : 0;
+    return (ds ? "<small>" + figures(ok, ds.length - ok) + "</small>" : "") +
+      (t.result ? '<details class="tf"><summary>' + L("What the agent said", "Lo que dijo el agente") + '</summary><p class="sp-result">' + esc(t.result) + "</p></details>" : "");
+  }
+  var figuresRun = function (ts) { var ok = 0, allItem = 0; ts.forEach(function (t) { (t.outcomes || []).forEach(function (x) { allItem++; if (x.resolved) ok++; }); }); return figures(ok, allItem - ok); };
+  var figures = function (ok, no) { return L(num(ok) + " resolved · " + num(no) + " could not be resolved", plural(ok, "resuelto", "resueltos") + " · " + num(no) + " sin resolver"); };
+  // What a run left, item by item: first what was not resolved (with "Request again"), then what was resolved.
+  function htmlResults(LT) {
+    var type = typeOfRun(LT), d = def(type), rs = [];
+    Object.keys(E.res).forEach(function (k) { var r = E.res[k]; if (r.l === LT.id) rs.push({ k: k.slice(type.length + 1), r: r }); });
+    if (!rs.length) return "";
+    var MAX = 200;
+    var li = function (x) {
+      var r = x.r, bodyContent = r.it && d && d.card ? d.card(r.it, false) : "<code>" + esc(x.k) + "</code>";
+      var status = r.ok ? '<p class="rq-status ok">✔ ' + TEXTS.resolved + (r.c ? " · " + textChange(r.c) : "") + "</p>" : '<p class="rq-status no">✕ ' + TEXTS.couldNot + ": " + textReason(r.m) + "</p>";
+      return '<li class="sp-request-item rq-res' + (r.ok ? " ok" : " no") + '"><div>' + bodyContent + status + "</div>" + (!r.ok && r.it ? '<button type="button" class="button small" data-action="other-time" data-type="' + esc(type) + '" data-k="' + esc(x.k) + '">' + TEXTS.otherTime + "</button>" : "") + "</li>";
+    };
+    var no = rs.filter(function (x) { return !x.r.ok; }), ok = rs.filter(function (x) { return x.r.ok; });
+    var mas = function (n) { return n > MAX ? '<p class="fd-note">' + L("And " + num(n - MAX) + " more.", "Y " + num(n - MAX) + " más.") + "</p>" : ""; };
+    return '<div class="rq-results">' +
+      (no.length ? "<h4>" + TEXTS.couldNot + ' <span class="chip">' + num(no.length) + '</span></h4><ul class="sp-requests">' + no.slice(0, MAX).map(li).join("") + "</ul>" + mas(no.length) : "") +
+      (ok.length ? '<details class="tf"' + (no.length ? "" : " open") + "><summary>" + TEXTS.resolved + ' <span class="chip">' + num(ok.length) + '</span></summary><ul class="sp-requests">' + ok.slice(0, MAX).map(li).join("") + "</ul>" + mas(ok.length) + "</details>" : "") + "</div>";
+  }
+  function htmlRun(LT) {
+    var d = def(typeOfRun(LT)); if (!d || !d.tracking) return "";
+    var o = d.tracking, u = unitOf(typeOfRun(LT)), ts = batches(LT);
+    var v = LT.status !== "finished" || ts.some(live), done = ts.filter(function (t) { return !live(t); }).length;
+    var byRepo = {}, repos = []; ts.forEach(function (t) { if (!byRepo[t.repo]) { byRepo[t.repo] = []; repos.push(t.repo); } byRepo[t.repo].push(t); });
+    var bodyContent = repos.map(function (r) { return '<div class="sp-repo"><h4>' + esc(r) + "</h4><ul>" + byRepo[r].map(function (t) { return htmlBatch(t, o, u, d); }).join("") + "</ul></div>"; }).join("");
+    var n = ts.reduce(function (s, t) { return s + ofBatch(d, t).length; }, 0);
+    var cost = ts.reduce(function (s, t) { return s + (t.costUsd || 0); }, 0);
+    var failed = ts.filter(function (t) { return t.status === "failure"; }).length, cancelled = ts.filter(function (t) { return t.status === "cancelled"; }).length;
+    var cab = v ? (LT.status === "reindexing" ? o.reindexing || L("Finishing…", "Terminando…") : o.asking(n, repos.length)) : L("Finished", "Terminó") + " · " + esc(nameOf(typeOfRun(LT)));
+    // A cancelled run does not get to report its cost: it says so instead of showing it as if nothing had been spent.
+    var noCost = ts.filter(function (t) { return t.status === "cancelled" && typeof t.costUsd !== "number"; }).length;
+    var end = !v
+      ? '<div class="sp-end"><b>' + L("Actual cost: ", "Costo real: ") + dollars(cost) + "</b>" +
+        (noCost ? '<small class="rq-none-cost">' + L(" (without the canceled batches: the agent reports no cost for them)", " (sin las tandas canceladas: el agente no informa su costo)") + "</small>" : "") + "<span>" + figuresRun(ts) + (o.summary ? " · " + o.summary(ts) : "") +
+        (failed ? " · " + pl(failed, ["batch failed", "batches failed", "tanda falló", "tandas fallaron"]) : "") + (cancelled ? " · " + pl(cancelled, ["batch canceled", "batches canceled", "tanda cancelada", "tandas canceladas"]) : "") + ".</span>" +
+        (LT.error ? '<p class="fd-msg error">' + esc(LT.error) + "</p>" : "") + "</div>" + htmlResults(LT)
+      : '<div class="sp-end"><span>' + L("Cost so far: ", "Costo hasta ahora: ") + dollars(cost) + "</span></div>";
+    return '<section class="sp-run" data-type="' + esc(typeOfRun(LT)) + '"><div class="sp-heading"><h3>' + cab + '</h3><span class="fd-state ' + (v ? "na" : failed ? "no" : "ok") + '">' + L(done + " of " + ts.length + " batches", done + " de " + ts.length + " tandas") + "</span></div>" +
+      '<progress max="' + Math.max(1, ts.length) + '" value="' + done + '"></progress>' + bodyContent + end +
+      '<div class="fd-action">' + (v ? '<button type="button" class="button" data-action="cancel-run" data-k="' + esc(LT.id) + '">' + L("Cancel all", "Cancelar todo") + "</button>" : '<button type="button" class="button" data-action="close-run" data-k="' + esc(LT.id) + '">' + L("Close the summary", "Cerrar el resumen") + "</button>") + "</div></section>";
+  }
+
+  // ---------- Request all: one run per type ----------
+  // What can be sent now: the types without a run in progress, up to CAP each.
+  function sendable() {
+    return typesInList().filter(function (t) { var d = def(t); return d && d.run && !runLive(runOf(t)); })
+      .map(function (t) { return { type: t, items: itemsOf(t).slice(0, CAP) }; });
+  }
+  function requestAll() {
+    var ms = sendable(), pr = provider(), mo = model();
+    if (!ms.length || !AG || !pr || ASKING) return;
+    ASKING = true; ERROR = ""; paint();
+    var errors = [], chain = Promise.resolve();
+    // One by one: if the server rejects a type, the others still go out.
+    ms.forEach(function (m) {
+      chain = chain.then(function () {
+        var bodyContent = def(m.type).run(m.items);
+        bodyContent.provider = pr.id; if (mo) bodyContent.model = mo.id;
+        return call("/api/agent/run", bodyContent).then(function (j) {
+          if (j && j.run) {
+            E.hidden = E.hidden.filter(function (id) { return id !== j.run.id; });
+            RUNS = [j.run].concat(RUNS.filter(function (l) { return l.id !== j.run.id; }));
+            JOBS = (j.jobs || []).concat(JOBS);
+          }
+        }, function (e) { errors.push(nameOf(m.type) + ": " + e.message); });
+      });
+    });
+    chain.then(function () {
+      ASKING = false;
+      // What went out is followed in "Working"; if nothing went out, it stays in "To request" with the error.
+      if (errors.length < ms.length) { E.stage = "working"; E.panel = true; save(); }
+      if (errors.length) ERROR = L("It could not be sent: ", "No se pudo mandar: ") + errors.join(" · ");
+      paint(); update();
+    });
+  }
+  // The .md: each type's part, one after the other, for any agent with access to the repos.
+  function md() {
+    var ts = typesInList().filter(function (t) { var d = def(t); return d && d.md; });
+    if (!ts.length) return null;
+    if (ts.length === 1) return { file: def(ts[0]).md.file, text: def(ts[0]).md.text(itemsOf(ts[0])) };
+    return { file: "flowbrain-request.md", text: ts.map(function (t) { return def(t).md.text(itemsOf(t)); }).join("\n---\n\n") };
+  }
+  // Downloads a text file with the page's document: true if the browser allowed it.
+  function download(file, text) {
+    try {
+      var blob = new Blob([text], { type: "text/markdown;charset=utf-8" }), url = URL.createObjectURL(blob), a = document.createElement("a");
+      a.href = url; a.download = file; document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+      return true;
+    } catch (e) { return false; }
+  }
+
+  // ---------- The panel and the "Agent" button ----------
+  var buttonP = function (b, pri) { return '<button type="button" class="button' + (pri ? " pri" : "") + '" data-action="' + b[0] + '"' + (b[2] ? " disabled" : "") + ">" + b[1] + "</button>"; };
+  // What each type has to review: { n: the total, loading: whether some type does not know yet, types: [{ type, n, html }] }.
+  function byReview() {
+    var out = { n: 0, loading: false, types: [] };
+    ORDER.forEach(function (t) {
+      var d = def(t), r = d && d.review ? d.review() : null;
+      if (!r) return;
+      out.n += r.n || 0; if (r.loading) out.loading = true;
+      out.types.push({ type: t, n: r.n || 0, html: r.html || "" });
+    });
+    return out;
+  }
+  // The stage numbers: what can be requested (what is not in a run), what is in a run and what
+  // waits for a decision. The button adds the first and the last: what waits for the person.
+  function counts() {
+    var liveItem = inBatches(), working = E.items.filter(function (x) { return liveItem[x.type + "|" + keyOf(x)]; }).length;
+    return { request: E.items.length - working, working: working, review: byReview().n };
+  }
+  function htmlStages(c) {
+    var et = { request: L("To request", "Por pedir"), working: L("Working", "Trabajando"), review: L("To review", "A revisar") };
+    return '<div class="seg rq-stages" role="tablist" aria-label="' + esc(L("Stages", "Etapas")) + '">' + STAGES.map(function (e) {
+      var on = E.stage === e;
+      return '<button type="button" class="sb' + (on ? " on" : "") + '" role="tab" aria-selected="' + on + '" data-action="stage" data-k="' + e + '">' + et[e] + ' <span class="rq-num">' + num(c[e]) + "</span></button>";
+    }).join("") + "</div>";
+  }
+  // The list's cards, grouped by type. blocked: true for what is in a run in progress, false for the rest.
+  function htmlGroups(blocked) {
+    var liveItem = inBatches(), ts = typesInList(), out = [];
+    ts.forEach(function (t) {
+      var d = def(t), xs = itemsOf(t).filter(function (x) { return !!liveItem[t + "|" + keyOf(x)] === blocked; });
+      if (!xs.length) return;
+      out.push({ t: t, d: d, xs: xs });
+    });
+    return out.map(function (g) {
+      return '<section class="rq-group" data-type="' + esc(g.t) + '">' + (out.length > 1 || blocked ? '<h3>' + esc(nameOf(g.t)) + ' <span class="chip">' + num(g.xs.length) + "</span></h3>" : "") + '<ul class="sp-requests">' + g.xs.map(function (x) {
+        return '<li class="sp-request-item"><div>' + (g.d && g.d.card ? g.d.card(x, blocked) : "<code>" + esc(x.k) + "</code>") + (blocked ? '<p class="rq-status na">' + TEXTS.working + "</p>" : "") + "</div>" +
+          (blocked ? "" : '<button type="button" class="button small" data-action="remove" data-type="' + esc(g.t) + '" data-k="' + esc(x.k) + '" aria-label="' + L("Remove from the list", "Quitar de la lista") + '">' + L("Remove", "Quitar") + "</button>") + "</li>";
+      }).join("") + "</ul></section>";
+    }).join("");
+  }
+  var goTo = function (e, text) { return '<button type="button" class="button small" data-action="stage" data-k="' + e + '">' + text + "</button>"; };
+  // "To request": the usual (provider, model, cost, "Request all", .md, "Empty"), without what is already in a run.
+  function htmlRequest(c) {
+    var liveItem = inBatches(), ts = typesInList().filter(function (t) { return itemsOf(t).some(function (x) { return !liveItem[t + "|" + keyOf(x)]; }); });
+    var pr = provider(), mo = model(), running = runsVisible().some(runLive);
+    var free = function (t) { return itemsOf(t).filter(function (x) { return !liveItem[t + "|" + keyOf(x)]; }); };
+    var ms = sendable(), send = ms.reduce(function (s, m) { return s + m.items.length; }, 0);
+    var sel = AG && pr
+      ? selector("request", running)
+      : '<p class="fd-note">' + (ED ? L("There's no agent installed on this machine", "No hay ningún agente instalado en esta máquina") + (ED.agent && ED.agent.unavailable ? ": " + esc(ED.agent.unavailable) : "") + "." : L("This page is read-only: it can't send the requests.", "Esta página es de solo lectura: no puede mandar los pedidos.")) +
+        L(" Download the .md and give it to your agent (with access to the repos, not a web chat).", " Descargá el .md y dáselo a tu agente (con acceso a los repos, no un chat web).") + "</p>";
+    if (!c.request) {
+      var empty = '<p class="fd-note">' + L("Nothing to request. Click «Request» on a rule, a file or a folder, on any screen: it's added here, and only «Request all» sends it.", "No hay nada por pedir. Tocá «Pedir» en una regla, un archivo o una carpeta, en cualquier pantalla: se suma acá, y recién «Pedir todos» lo manda.") + "</p>";
+      var othersItem = [];
+      if (c.working || runsVisible().length) othersItem.push(goTo("working", L("See what's running", "Ver lo que está en curso")));
+      if (c.review) othersItem.push(goTo("review", L("Review what came back", "Revisar lo que volvió")));
+      return empty + (othersItem.length ? '<div class="fd-action">' + othersItem.join("") + "</div>" : "");
+    }
+    // The summary, grouped by type, with its cost; below, the total if there is more than one.
+    var costTotal = 0, noEstimate = false;
+    var totals = ts.map(function (t) {
+      // The type's cost: the sum of what each item in the request estimates (null if any has no estimate).
+      var d = def(t), xs = free(t), c2 = d && d.cost && mo ? xs.slice(0, CAP).reduce(function (s, x) { var u = s === null ? null : d.cost(mo, x); return typeof u === "number" ? s + u : null; }, 0) : null;
+      if (typeof c2 === "number") costTotal += c2; else noEstimate = true;
+      var cost = AG && mo ? "<span>" + L("Estimated cost: ", "Costo estimado: ") + (typeof c2 !== "number" ? L("no estimate for this model: the actual cost shows while it runs", "sin estimación para este modelo: el costo real se ve mientras corre") : (c2 ? "≈ " + dollars(c2) : dollars(0)) + " <small>(" + L("approx., with ", "aprox., con ") + esc(mo.name) + ")</small>") + "</span>" : "";
+      return '<div class="sp-totals" data-type="' + esc(t) + '"><b>' + pl(xs.length, unitOf(t)) + "</b>" + (ts.length > 1 ? "<small>" + esc(nameOf(t)) + "</small>" : "") +
+        (d && d.summary ? d.summary(xs).filter(Boolean).map(function (s) { return "<span>" + s + "</span>"; }).join("") : "") + cost + "</div>";
+    }).join("");
+    if (ts.length > 1 && AG && mo) totals += '<div class="sp-totals rq-total"><b>' + L("Total: ", "Total: ") + plural(c.request, L("item", "ítem"), L("items", "ítems")) + "</b><span>" + L("Estimated cost: ", "Costo estimado: ") + "≈ " + dollars(costTotal) + (noEstimate ? L(" (plus what has no estimate)", " (más lo que no tiene estimación)") : "") + "</span></div>";
+    var notes = [];
+    ts.forEach(function (t) { var d = def(t); if (d && d.notes) notes = notes.concat(d.notes(free(t))); });
+    ts.forEach(function (t) { if (AG && free(t).length > CAP) notes.push(L("A request carries up to " + num(CAP) + " per type: it takes the first " + num(CAP) + " of " + num(free(t).length) + " " + esc(nameOf(t)) + "; request the rest when it finishes. The .md carries them all.", "Un pedido lleva hasta " + num(CAP) + " por tipo: lleva los primeros " + num(CAP) + " de " + num(free(t).length) + " (" + esc(nameOf(t)) + "); el resto se pide cuando termine. El .md los lleva todos.")); });
+    ts.forEach(function (t) { if (AG && runLive(runOf(t))) notes.push(L("A batch of " + esc(nameOf(t)) + " is running: these go when it finishes (see «Working»).", "Hay un lote de " + esc(nameOf(t)) + " en curso: estos salen cuando termine (mirá «Trabajando»).")); });
+    var buttons = '<div class="fd-action">' + buttonP(["request-all", ASKING ? L("Sending…", "Mandando…") : L("Request all", "Pedir todos") + (send ? " (" + num(send) + ")" : ""), !AG || !send || ASKING], true) +
+      buttonP(["download-list", L("Download .md", "Descargar .md"), !c.request], false) + buttonP(["empty", L("Empty the list", "Vaciar la lista"), !c.request], false) + "</div>";
+    return sel + totals + buttons + notes.map(function (t) { return '<p class="fd-note">' + t + "</p>"; }).join("") + htmlGroups(false);
+  }
+  // "Working": each run with its progress and, when it ends, how each item ended; below, what the runs in progress carry.
+  function htmlWorking(c) {
+    var runs = runsVisible();
+    if (!runs.length && !c.working) {
+      return '<p class="fd-note">' + (AG ? L("Nothing is running. When you click «Request all» in «To request», the progress of each batch shows here, and then how each item ended.", "No hay nada en curso. Cuando tocás «Pedir todos» en «Por pedir», acá se ve el avance de cada tanda y después cómo terminó cada ítem.")
+        : L("Nothing runs from this page: without the served viewer and an installed agent, the request goes as a .md (in «To request») and the agent works outside.", "Desde esta página no corre nada: sin el visor servido y un agente instalado, el pedido va como .md (en «Por pedir») y el agente trabaja afuera.")) + "</p>" +
+        (c.request ? '<div class="fd-action">' + goTo("request", L("Go to «To request»", "Ir a «Por pedir»")) + "</div>" : "");
+    }
+    // What is in progress on top: the summaries of finished runs do not push it out of view.
+    return runs.filter(runLive).concat(runs.filter(function (LT) { return !runLive(LT); })).map(htmlRun).join("") + htmlGroups(true);
+  }
+  // "To review": what each type puts (the drafts, the rules to decide).
+  function htmlReview(rv) {
+    var con = rv.types.filter(function (x) { return x.html; });
+    if (!con.length) return '<p class="fd-note">' + L("Nothing to review. What the agent leaves for you to decide (drafts, rules the code doesn't fulfill) shows here.", "No hay nada para revisar. Acá aparece lo que el agente te deja para decidir (borradores, reglas que el código no cumple).") + "</p>";
+    return con.map(function (x) {
+      return '<section class="rq-review" data-type="' + esc(x.type) + '">' + (con.length > 1 ? "<h3>" + esc(nameOf(x.type)) + ' <span class="chip">' + num(x.n) + "</span></h3>" : "") + x.html + "</section>";
+    }).join("");
+  }
+  function htmlPanel() {
+    var c = counts(), rv = byReview(), e = E.stage;
+    var bodyContent = e === "working" ? htmlWorking(c) : e === "review" ? htmlReview(rv) : htmlRequest(c);
+    return '<div class="sp-panel-heading"><h2>' + L("Agent", "Agente") + '</h2><button type="button" class="button small" data-action="close-panel" aria-label="' + L("Close the panel", "Cerrar el panel") + '">✕</button></div>' +
+      htmlStages(c) +
+      (ERROR ? '<p class="fd-msg error">' + esc(ERROR) + "</p>" : NOTE ? '<p class="fd-note">' + esc(NOTE) + "</p>" : "") +
+      '<div class="rq-stage" data-stage="' + e + '">' + bodyContent + "</div>";
+  }
+  // The bar's button: always there (it is the door to the agent), with ONE number: what waits for the person.
+  function htmlTray() {
+    var c = counts(), n = c.request + c.review, running = runsVisible().some(runLive);
+    var title = L(c.request + " to request · " + c.working + " working · " + c.review + " to review", c.request + " por pedir · " + c.working + " trabajando · " + c.review + " a revisar");
+    var notice = E.notices.length ? ' <span class="rq-notice" title="' + esc(L("A batch finished: open the panel to see how it ended", "Terminó un lote: abrí el panel para ver cómo terminó")) + '">' + L("finished", "terminó") + "</span>" : running ? ' <span class="rq-live" title="' + esc(L("The agent is working", "El agente está trabajando")) + '">' + L("working…", "trabajando…") + "</span>" : "";
+    return '<button type="button" class="button sp-request rq-agent' + (running ? " rq-running" : "") + '" data-action="panel" aria-expanded="' + E.panel + '" aria-controls="request-panel" title="' + esc(title) + '">' +
+      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"></path><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"></path></svg>' +
+      L("Agent", "Agente") + (n ? ' <span class="rq-count" aria-label="' + esc(title) + '">' + num(n) + "</span>" : "") + notice + "</button>";
+  }
+  // Repaints the panel (keeping the scroll) and the "Agent" button, and leaves room on the right of the page while it is open.
+  function paint() {
+    var el = elem("request-panel");
+    // Someone is typing in the panel (the "Request correction" note): the field is not erased; it repaints on leaving.
+    if (el && writingIn(el)) { DEFERRED = true; el = null; }
+    if (el) {
+      var before = typeof el.scrollTop === "number" ? el.scrollTop : 0;
+      el.innerHTML = htmlPanel();
+      el.className = "sp-panel" + (E.panel ? " abierto" : "");
+      if (typeof el.scrollTop === "number") el.scrollTop = before;
+    }
+    var b = elem("request-tray"); if (b) b.innerHTML = htmlTray();
+    var body = typeof document !== "undefined" ? document.body : null;
+    if (body && body.classList) { if (E.panel) body.classList.add("con-pedido"); else body.classList.remove("con-pedido"); }
+    adjustHeight();
+    if (E.onFinish && !RESOLVING) { RESOLVING = true; setTimeout(resolveStage, 0); }
+  }
+  var DEFERRED = false;
+  function writingIn(el) {
+    var a = typeof document !== "undefined" ? document.activeElement : null;
+    if (!a || !el.contains || !el.contains(a)) return false;
+    var tag = String(a.tagName || "").toLowerCase();
+    return tag === "textarea" || (tag === "input" && /^(text|number|email|url|search)$/.test(a.type || "text"));
+  }
+  // A run finished: when all the types already know what they have to review (after each screen read
+  // its own again), the panel moves to "To review" if something new appeared (or the run left a draft); if not, it stays on
+  // "Working", which shows how each item ended. It waits for the next turn: so all the screens registered
+  // their type and started reading.
+  var RESOLVING = false;
+  function resolveStage() {
+    RESOLVING = false;
+    var a = E.onFinish, rv = byReview();
+    if (!a || rv.loading) return;
+    var left = Object.keys(E.res).some(function (k) { var r = E.res[k]; return a.l.indexOf(r.l) >= 0 && r.ok && r.c && r.c.draft; });
+    E.onFinish = null;
+    E.stage = rv.n && (rv.n > a.n || left) ? "review" : "working";
+    // With the panel open, the stage that changed by itself already shows how it ended: the button's notice is redundant.
+    if (E.panel) E.notices = [];
+    save(); paint();
+  }
+  // The panel starts below the top bar, which on narrow screens takes more than one line: so it does not cover the "Agent" button.
+  function adjustHeight() {
+    var c = elem("header"), root = typeof document !== "undefined" ? document.documentElement : null;
+    if (c && c.offsetHeight && root && root.style && root.style.setProperty) root.style.setProperty("--header-height", c.offsetHeight + "px");
+  }
+  function openItem(open) { E.panel = open; if (open) E.notices = []; save(); paint(); }
+
+  // ---------- New data, by itself ----------
+  // Each screen builds its indexes once, with the page's data: bringing the new ones means reloading it. It
+  // happens by itself, when nobody is typing, and returns to the same screen and the same scroll (the filters and the list already
+  // live in this browser).
+  var VIEW = "flowbrain.request.view";
+  function editing() {
+    var a = typeof document !== "undefined" ? document.activeElement : null;
+    if (!a) return false;
+    if (a.isContentEditable) return true;
+    var tag = String(a.tagName || "").toLowerCase();
+    return tag === "textarea" ? !!a.value : tag === "input" && /^(text|number|email|url)$/.test(a.type || "text") && !!a.value;
+  }
+  function reloadOnly() {
+    if (!(window.location && window.location.reload)) return;
+    if (editing()) { setTimeout(reloadOnly, 1500); return; }
+    try {
+      var p = elem("request-panel");
+      sessionStorage.setItem(VIEW, JSON.stringify({ h: window.location.hash || "", x: window.scrollX || 0, y: window.scrollY || 0, p: p ? p.scrollTop : 0, n: Date.now() }));
+    } catch (e) { /* sin almacenamiento: se recarga igual */ }
+    window.location.reload();
+  }
+  function restoreView() {
+    var v = null;
+    try { if (typeof sessionStorage !== "undefined") { v = JSON.parse(sessionStorage.getItem(VIEW) || "null"); sessionStorage.removeItem(VIEW); } } catch (e) { v = null; }
+    if (!v || Date.now() - v.n > 60000 || !window.location || (window.location.hash || "") !== v.h) return;
+    // The screens paint on load (Drafts, after requesting their list): the scroll is restored a couple of times.
+    var go = function () { if (window.scrollTo) window.scrollTo(v.x, v.y); var p = elem("request-panel"); if (p) p.scrollTop = v.p; };
+    if (window.addEventListener) window.addEventListener("load", function () { go(); setTimeout(go, 300); setTimeout(go, 900); });
+  }
+
+  // ---------- The panel's and the "Agent" button's buttons ----------
+  function actionName(b) {
+    var action = b.getAttribute("data-action"), k = b.getAttribute("data-k");
+    if (action === "panel") { openItem(!E.panel); return; }
+    if (action === "stage") { if (STAGES.indexOf(k) >= 0) { E.stage = k; E.notices = []; save(); paint(); var p = elem("request-panel"); if (p && typeof p.scrollTop === "number") p.scrollTop = 0; } return; }
+    if (action === "close-panel") { openItem(false); return; }
+    if (action === "remove") { remove(b.getAttribute("data-type"), k); return; }
+    // A "Request" button painted inside the panel (in what a type puts at the end, like "Request the correction").
+    // Its type sees it first, in case it has to read something before (a draft's note).
+    if (action === "request") { var dp = def(b.getAttribute("data-type")); if (dp && dp.action && dp.action(action, k, b) === true) return; add(b.getAttribute("data-type"), k); return; }
+    if (action === "empty") { emptyItem(); return; }
+    if (action === "request-all") { requestAll(); return; }
+    if (action === "download-list") { var m = md(); if (m && !download(m.file, m.text)) { ERROR = L("It couldn't be downloaded.", "No se pudo descargar."); paint(); } return; }
+    if (action === "cancel-run") { call("/api/agent/run/cancel", { id: k }).then(update, update); return; }
+    if (action === "other-time") { otherTime(b.getAttribute("data-type"), k); return; }
+    // Closing the summary also forgets how each item of that run ended (the screens' marks go away).
+    if (action === "close-run") {
+      E.hidden.push(k);
+      Object.keys(E.res).forEach(function (c) { if (E.res[c].l === k) delete E.res[c]; });
+      E.notices = E.notices.filter(function (a) { return a.l !== k; });
+      save(); markItem(); paint(); return;
+    }
+    // The rest belongs to a type (the tests' results, the drafts): whoever painted it handles it.
+    for (var i = 0; i < ORDER.length; i++) { var d = def(ORDER[i]); if (d.action && d.action(action, k, b) === true) return; }
+  }
+  var toClick = function (ev) { var b = ev.target && ev.target.closest ? ev.target.closest("[data-action]") : null; if (b && !b.disabled) actionName(b); };
+  var panelEl = elem("request-panel"), tray = elem("request-tray");
+  if (panelEl && panelEl.addEventListener) {
+    panelEl.addEventListener("click", toClick);
+    panelEl.addEventListener("focusout", function () { if (DEFERRED) setTimeout(function () { if (DEFERRED && !writingIn(panelEl)) { DEFERRED = false; paint(); } }, 0); });
+    panelEl.addEventListener("change", function (ev) {
+      var id = ev.target ? ev.target.id : "";
+      if (id === "request-prov") choose(String(ev.target.value || ""), null);
+      else if (id === "request-model") choose(null, String(ev.target.value || ""));
+    });
+  }
+  if (tray && tray.addEventListener) tray.addEventListener("click", toClick);
+  if (window.addEventListener) window.addEventListener("resize", adjustHeight);
+  if (window.brainI18n && window.brainI18n.onChange) window.brainI18n.onChange(function () { paint(); });
+  // Another tab changed the request: this one takes it, so both show the same list.
+  if (window.addEventListener) window.addEventListener("storage", function (ev) {
+    if (ev.key !== KEY || !ev.newValue) return;
+    try {
+      var n = JSON.parse(ev.newValue);
+      if (!n || !Array.isArray(n.items)) return;
+      E.items = n.items.filter(valid); E.panel = n.panel === true;
+      if (n.chosen) E.chosen = n.chosen;
+      if (Array.isArray(n.clean)) E.clean = n.clean;
+      if (Array.isArray(n.hidden)) E.hidden = n.hidden;
+      if (n.res && typeof n.res === "object") E.res = n.res;
+      if (Array.isArray(n.followed)) E.followed = n.followed;
+      if (Array.isArray(n.notices)) E.notices = n.notices;
+      if (STAGES.indexOf(n.stage) >= 0) E.stage = n.stage;
+      index(); warn("list"); markItem(); paint();
+    } catch (e) { /* no era JSON */ }
+  });
+
+  window.requestBrain = {
+    // Register a type (see def above). It can be called once per type; it repaints.
+    register: function (type, d) { if (!TYPES[type]) ORDER.push(type); TYPES[type] = d; paint(); },
+    // Another screen with "Request" buttons (of any type): the component marks them there too.
+    root: function (el) { if (el && ROOTS.indexOf(el) < 0) ROOTS.push(el); },
+    button: button, add: add, remove: remove, this: isIn, prune: prune, items: itemsOf, paint: paint, open: openItem,
+    listen: function (f) { LISTENERS.push(f); },
+    // The agent, for the whole viewer.
+    agent: AG, providers: PROVS, provider: provider, model: model, choose: choose, selector: selector, call: call, update: update,
+    jobs: function () { return JOBS; }, runs: runsVisible, run: runOf, batches: batches, runLive: runLive,
+    // Notices in the panel (a type's results use them when saving something).
+    notice: function (o) { ERROR = o && o.error ? o.error : ""; NOTE = o && o.note ? o.note : ""; paint(); },
+    live: live, status: status, dollars: dollars, download: download,
+    // How an item of the list ended in its last run (null if there is no outcome).
+    result: function (type, k) { return E.res[type + "|" + k] || null; },
+    // The panel's stage: stage() says it, stage("review") opens it (with the panel).
+    stage: function (e) { if (e && STAGES.indexOf(e) >= 0) { E.stage = e; E.panel = true; save(); paint(); } return E.stage; }
+  };
+  restoreView();
+  paint();
+  update();
+})();
+`;

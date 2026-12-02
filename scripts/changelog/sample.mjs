@@ -1,6 +1,6 @@
 // Builds the disposable sample project for the changelog screenshots: an online shop in three repos
-// (tienda, catalogo, envios) copied from fixtures/repos, plus the files in scripts/changelog/sample/repos
-// (a web app with routes and pages, a BFF call to catalogo and a test), indexed as three brains,
+// (shop, catalog, shipments) copied from fixtures/repos, plus the files in scripts/changelog/sample/repos
+// (a web app with routes and pages, a BFF call to catalog and a test), indexed as three brains,
 // with the product pages and drafts in scripts/changelog/sample/flowbrain.
 //
 //   node scripts/changelog/sample.mjs <empty dir> [--cli <checkout>] [--port <n>]
@@ -31,7 +31,7 @@ const run = (argv, cwd = dir) => execFileSync(tsx, [main, ...argv], { cwd, env: 
 const git = (cwd, ...argv) => execFileSync("git", ["-c", "user.name=Sample", "-c", "user.email=sample@example.invalid", ...argv], { cwd, stdio: "ignore" });
 
 fs.mkdirSync(home, { recursive: true });
-for (const repo of ["tienda", "catalogo", "envios"]) {
+for (const repo of ["shop", "catalog", "shipments"]) {
   const to = path.join(dir, "repos", repo);
   fs.cpSync(path.join(ROOT, "fixtures/repos", repo), to, { recursive: true });
   const extra = path.join(HERE, "sample/repos", repo);
@@ -40,17 +40,17 @@ for (const repo of ["tienda", "catalogo", "envios"]) {
 }
 console.log(run(["install", "--bin", path.join(home, "bin"), "--repos", "repos", "--split"]).trim().split("\n").slice(-3).join("\n"));
 // install proposes feature drafts from the screens (e.g. Checkout); the sample brings its own pages and drafts instead.
-for (const brain of ["catalogo", "envios", "tienda"]) fs.rmSync(path.join(dir, ".flowbrain", brain, "_drafts", "product"), { recursive: true, force: true });
+for (const brain of ["catalog", "shipments", "shop"]) fs.rmSync(path.join(dir, ".flowbrain", brain, "_drafts", "product"), { recursive: true, force: true });
 fs.cpSync(path.join(HERE, "sample/flowbrain"),path.join(dir, ".flowbrain"), { recursive: true });
 // A brain that brings its own extractors (e.g. table columns) is indexed again so they run.
-for (const brain of ["catalogo", "envios", "tienda"])
+for (const brain of ["catalog", "shipments", "shop"])
   if (fs.existsSync(path.join(dir, ".flowbrain", brain, "extractors"))) run(["index", path.join("repos", brain), "--brain", brain]);
-for (const brain of ["catalogo", "envios", "tienda"]) run(["compile", "--brain", brain]);
+for (const brain of ["catalog", "shipments", "shop"]) run(["compile", "--brain", brain]);
 
 const agent = path.join(HERE, "fake-agent.mjs");
 const root = path.join(dir, ".flowbrain");
 // flowbrain.html was written by install, before the sample's pages and extractors: write it again.
 run(["viewer", "--root", root]);
-console.log(`\nSample project ready in ${dir}\nServe the viewer (fake agent included):\n  HOME=${home} FLOWBRAIN_AGENTE=${agent} ${tsx} ${main} viewer --serve --port ${port} --root ${root}\n`);
+console.log(`\nSample project ready in ${dir}\nServe the viewer (fake agent included):\n  HOME=${home} FLOWBRAIN_AGENT=${agent} ${tsx} ${main} viewer --serve --port ${port} --root ${root}\n`);
 console.log("Or add this to .claude/launch.json and start it with the preview tools:");
-console.log(JSON.stringify({ name: "changelog-sample", runtimeExecutable: tsx, runtimeArgs: [main, "viewer", "--serve", "--port", port, "--root", root], port: Number(port), env: { HOME: home, FLOWBRAIN_AGENTE: agent } }, null, 2));
+console.log(JSON.stringify({ name: "changelog-sample", runtimeExecutable: tsx, runtimeArgs: [main, "viewer", "--serve", "--port", port, "--root", root], port: Number(port), env: { HOME: home, FLOWBRAIN_AGENT: agent } }, null, 2));

@@ -1,0 +1,20 @@
+# Perfil del fixture de Ruby (Rails + ActiveRecord).
+version: 1
+study: { date: 2026-11-30, dependencies: [rails, pg], files: 12, coverage: 1 }
+layers:
+  - { layer: entry, where: { path: ["app/controllers/**", "app/jobs/**"] } }
+  - { layer: logic, where: { path: ["app/services/**", "app/commands/**"] } }
+  - { layer: data, where: { path: "app/repositories/**" } }
+  - { layer: domain, where: { path: "app/models/**" } }
+rules:
+  - id: bus-commands
+    type: dispatch
+    call: "@bus.dispatch"
+    target: "{message|no_suffix:Command}Handler.handle"
+  - id: active-record
+    type: access
+    call: "User.*"
+    en: { path: "app/repositories/**" }
+    reads: "find*|where|all|first|last|exists?"
+    writes: "create*|update*|destroy*|delete*|insert*|upsert*"
+    table: "{receiver|snake|plural}"

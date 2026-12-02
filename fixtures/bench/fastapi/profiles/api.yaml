@@ -1,0 +1,47 @@
+# Perfil del proyecto «api» (agenda de turnos: FastAPI + SQLAlchemy + Celery). Reglas declarativas: no se ejecuta nada.
+version: 1
+study:
+  date: 2026-11-30
+  dependencies: [fastapi, uvicorn, sqlalchemy, psycopg, celery]
+  files: 15
+  coverage: 1
+layers:
+  - layer: entry
+    where: { path: "app/tasks.py" }
+    note: la task Celery es un punto de entry (queue reminders)
+  - layer: entry
+    where: { path: ["app/main.py", "app/security.py", "app/routers/**"] }
+  - layer: logic
+    where: { path: "app/services/**" }
+  - layer: domain
+    where: { path: "app/models.py" }
+  - layer: data
+    where: { path: ["app/db.py", "app/repositories/**", "app/notifications/**"] }
+    note: notifications son adaptadores de salida (mail, SMS)
+  - layer: no_layer
+    where: { path: "app/legacy/**" }
+    note: exportación old que ya no importa nadie
+rules:
+  - id: notifier
+    type: injection
+    map: { notifier: EmailNotifier }
+    note: get_notifier() (notifications/provider.py) construye EmailNotifier; SmsNotifier no se uses
+  - id: sqlalchemy-orm
+    type: access
+    en: { path: "app/repositories/**" }
+    call: "*.session.query|*.session.add"
+    writes: "add"
+    table: "{a0|snake|plural}"
+    note: >-
+      query(Model) reads y add(entity) writes; la table física sale del __tablename__ de app/models.py
+      (AuditEntry es audit_log). El query(...).filter(...).update(...) de AppointmentRepository.cancel writes.
+  - id: sql-a-mano
+    type: access
+    en: { path: "app/repositories/**" }
+    call: "*.session.execute"
+    sql: "{a0}"
+    note: el SQL va envuelto en text(...); INSERT writes y SELECT reads
+  - id: proveedores-no-son-middleware
+    type: wrapper
+    remove: "get_session|get_patient_service|get_appointment_service"
+    note: los Depends de proveedores inyectan services; la única guard es require_user

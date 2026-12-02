@@ -1,0 +1,4 @@
+{
+  "name": "test/laravel-controller",
+  "require": { "laravel/framework": "^10.0" }
+}

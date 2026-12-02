@@ -1,0 +1,55 @@
+# Perfil del banco ASP.NET Core: reservas de salas (controladores + minimal APIs, MediatR, EF Core, Dapper).
+version: 1
+study:
+  date: 2026-11-30
+  files: 14
+  coverage: 1
+  dependencies:
+    - Microsoft.NET.Sdk.Web
+    - Dapper
+    - MediatR
+    - Microsoft.AspNetCore.Authentication.JwtBearer
+    - Microsoft.EntityFrameworkCore
+    - Npgsql
+    - Npgsql.EntityFrameworkCore.PostgreSQL
+layers:
+  - { layer: entry, where: { path: ["Program.cs", "Controllers/**", "Workers/**"] } }
+  - { layer: logic, where: { path: "Application/**" } }
+  - { layer: domain, where: { path: "Domain/**" } }
+  - { layer: data, where: { path: "Data/**" } }
+rules:
+  - id: mediatr
+    type: dispatch
+    note: "cada XCommand tiene su XHandler : IRequestHandler<XCommand, T> en el mismo archivo"
+    call: "_mediator.Send"
+    target: "{message|no_suffix:Command}Handler.Handle"
+  - id: rate
+    type: injection
+    note: "Program.cs registra AddScoped<IPriceCalculator, StandardPriceCalculator>(); WeekendPriceCalculator no se registra"
+    map: { _prices: StandardPriceCalculator }
+  - id: ef-core
+    type: access
+    note: "DbSet<Booking> Bookings -> bookings ([Table]); DbSet<Room> Rooms -> rooms (ToTable). El UPDATE de Rename (asignar y SaveChangesAsync) no lo dice ninguna llamada"
+    call: "_db.*.FirstOrDefaultAsync|_db.*.FindAsync|_db.*.Where|_db.*.Add|_db.*.Remove|Db.*.FindAsync|Db.*.Where"
+    writes: "Add|Remove"
+    table: "{receiver|last|snake}"
+  - id: sql-raw-ef
+    type: access
+    note: "RepositoryBase y RoomRepository escriben con SQL a mano"
+    call: "Db.Database.ExecuteSqlRawAsync"
+    sql: "{a0}"
+  - id: dapper
+    type: access
+    note: "OccupancyQueries abre una NpgsqlConnection por consulta"
+    call: "conn.ExecuteScalarAsync|conn.QueryAsync|conn.ExecuteAsync"
+    sql: "{a0}"
+  - id: authorized
+    type: wrapper
+    note: "[Authorize] a nivel de clase en BookingsController; RequireAuthorization del grupo /api/reports no es un atributo y no lo dice esta regla"
+    annotation: Authorize
+    role: guard
+  - id: anonymous
+    type: wrapper
+    note: "[AllowAnonymous] en Availability anula el [Authorize] de la clase"
+    en: { annotation: AllowAnonymous }
+    remove: Authorize

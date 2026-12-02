@@ -1,8 +1,8 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: tienda-api
-  namespace: tienda
+  name: shop-api
+  namespace: shop
   labels:
     app: api
 spec:
@@ -17,28 +17,28 @@ spec:
     spec:
       containers:
         - name: api
-          image: registry.example.com/tienda/api:1.4.0
+          image: registry.example.com/shop/api:1.4.0
           command: ["node", "dist/server.js"]
-          args: ["--clave", "argumento-secreto"]
+          args: ["--key", "argument-secret"]
           ports:
             - containerPort: 3000
           env:
-            - name: PUERTO
+            - name: PORT
               value: "3000"
             - name: DB_URL
               valueFrom:
                 secretKeyRef:
-                  name: tienda-secretos
+                  name: shop-secrets
                   key: db-url
           envFrom:
             - configMapRef:
-                name: tienda-config
+                name: shop-config
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: api
-  namespace: tienda
+  namespace: shop
 spec:
   type: ClusterIP
   selector:
