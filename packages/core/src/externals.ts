@@ -78,3 +78,21 @@ export function extractionExternals(contents: string[]): ExtractedExternal[] {
 export const INDEX_VERSION = 11;
 /** The version of an already-read `_build/files/<repo>.json`. */
 export const indexVersion = (j: { version?: unknown } | null | undefined) => (typeof j?.version === "number" ? j.version : 1);
+
+/**
+ * Version of the full analysis (dec. 322): what the model writes in a brain (profiles, extractors, notes, checks,
+ * connections, features and specifications). The coordinator stamps it in each brain's `analysis.json` when the analysis
+ * finishes (`flowbrain plan --done`). A brain analyzed before the stamp existed counts as version 1.
+ *
+ * Raise it only when a FlowBrain version makes the existing analyses wrong or incomplete (a new kind of rule the study
+ * must write, a layout the old profiles do not follow): every project analyzed with an earlier version is then asked,
+ * right after the update and when the menu opens, to reindex and analyze the whole project again FROM SCRATCH. That
+ * takes long, so never raise it for something a reindex or a partial analysis already fixes.
+ *
+ * - 1: the analysis as of 0.15 (coordinator and subagents, dec. 321).
+ */
+export const ANALYSIS_VERSION = 1;
+/** The stamp of the last full analysis, in the brain's folder. */
+export const ANALYSIS_FILE = "analysis.json";
+/** The version of an already-read `analysis.json` (one without a number counts as 1). */
+export const analysisVersion = (j: { version?: unknown } | null | undefined) => (typeof j?.version === "number" ? j.version : 1);

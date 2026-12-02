@@ -923,7 +923,7 @@ $ARGUMENTS
 
 ## Steps
 
-1. **Plan.** \`flowbrain plan --json\` (\`--all\` if the user asked to study everything again; \`--parallel <n>\` if your
+1. **Plan.** \`flowbrain plan --json\` (\`--all\` if the user asked to study everything again or from scratch; \`--parallel <n>\` if your
    agent runs fewer subagents at once, for example Codex's \`agents.max_threads\`). If a brain has \`indexed: false\`,
    run \`flowbrain brains apply <brain>\` and plan again. Tell the user in two lines what you are about to do: how many
    repos in how many waves, and which brains.
@@ -949,9 +949,18 @@ $ARGUMENTS
    its turn). Re-send a batch that returns broken references or specifications without a use case. Align the use-case
    ids the reports say another brain should reuse.
 
-6. **Close.** \`flowbrain brains apply\`, \`flowbrain brains viewer\`, and a short report: per brain, coverage before →
+6. **Close.** \`flowbrain brains apply\`, \`flowbrain brains viewer\`, \`flowbrain plan --done\` (stamps the analysis as
+   finished with this version: never skip it, an update uses it to know whether the project must be analyzed again), and a short report: per brain, coverage before →
    after (a table), how many features and use cases, what changed, and every doubt and open question the subagents
    returned, grouped; then what is still undetermined.
+
+## From scratch
+
+When the user asked to start from scratch, it is as if FlowBrain had never analyzed this project: plan with
+\`flowbrain plan --json --all\` and tell every study subagent "from scratch: rewrite the profile and the extractors of
+this repo from the code, do not patch the existing ones" (the same for notes and checks). Connections, features and
+specifications are reviewed again in full. Never delete what a person confirmed: connections with \`origin: person\`,
+curated pages and approvals that still match the code stay as they are.
 
 ## Without subagents
 

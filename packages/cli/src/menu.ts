@@ -3,8 +3,8 @@ import { dirname, join, resolve } from "node:path";
 import { emitKeypressEvents } from "node:readline";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { REPOS_FOLDER, findRegistry, openCommand, pathEntries, readRegistry, resolveOnWindows, shellLine, spawnCommand } from "@flowbrain/core";
-import { indexOutdated } from "./state.js";
+import { findRegistry, openCommand, pathEntries, readRegistry, resolveOnWindows, shellLine, spawnCommand } from "@flowbrain/core";
+import { analysisOutdated, hasAnalysis, indexOutdated } from "./state.js";
 import { AGENTS, agentsWithMcp, analyzeWith, CONFIGS_MCP, connectMcp, chooseAgent, type Agent } from "./agents.js";
 import { VIEWER_FILE } from "./brains.js";
 import { brainCommand, PACKAGE, VERSION } from "./init.js";
@@ -37,6 +37,8 @@ export interface MenuContext {
   /** Brains indexed by an earlier FlowBrain (they do not see external effects, …): they are reindexed before analyzing. */
   oldIndex?: string[];
   missingAnalysis: string[];
+  /** Brains analyzed by an earlier FlowBrain whose analysis this version replaced (`ANALYSIS_VERSION`): analyze them again from scratch. */
+  oldAnalysis?: string[];
   viewer: string | null;
   /** Whether any agent already has FlowBrain's MCP server, and which ones. */
   mcp: boolean;
@@ -79,8 +81,27 @@ export const ANALYSIS_PROMPT = [
   "Run the full FlowBrain analysis of this project as its coordinator. First read in full the instructions printed by `flowbrain plan --guide` and follow them, in order and without skipping steps.",
   "I explicitly ask you to use subagents and parallel agent work: plan with `flowbrain plan --json`, then launch one `flowbrain-study` subagent per repo (one wave at a time, every subagent of a wave in the same message), reindex each brain once per wave, then one `flowbrain-features` per brain and one `flowbrain-specs` per batch of features. Give each subagent only its task, never this conversation. If you cannot launch subagents, do the same tasks yourself one by one, as the guide says.",
   "Analyze the communication between services yourself: before declaring a connection, ask me all the questions together and wait for my answer.",
-  "When you finish, run `flowbrain brains viewer` and give me a short report: what changed in each brain and what is still undetermined.",
+  "When you finish, run `flowbrain brains viewer` and `flowbrain plan --done`, and give me a short report: what changed in each brain and what is still undetermined.",
 ].join("\n");
+
+/**
+ * What a from-scratch analysis adds to the request (dec. 322): every repo is studied again and what the model wrote is
+ * rewritten, not patched; what a person confirmed stays.
+ */
+export const FROM_SCRATCH_PROMPT = [
+  "Start FROM SCRATCH, as if FlowBrain had never analyzed this project: plan with `flowbrain plan --json --all` so every repo is studied again, and tell each study subagent to rewrite (not patch) the existing profile, extractors, notes and checks of its repo from the code. Then review the connections, features and specifications again in full.",
+  "Never delete what a person confirmed: connections with `origin: person`, curated pages and approvals that still match the code stay as they are.",
+].join("\n");
+
+/** The request for the coordinator: the full analysis, from scratch or not. */
+export const analysisPrompt = (fromScratch: boolean) => (fromScratch ? `${ANALYSIS_PROMPT}\n${FROM_SCRATCH_PROMPT}` : ANALYSIS_PROMPT);
+
+/** What starting from scratch means, for the person: the same text in the question and in the notice after an update. */
+export const fromScratchExplanation = () =>
+  L(
+    "From scratch is as if FlowBrain had never been installed: it studies every repo again and rewrites the profiles, the extractors, the notes and the checks, then the connections, the features and the specifications. What a person confirmed (confirmed connections, curated pages, approvals) is kept. It takes long: about as long as the first analysis.\n",
+    "Desde cero es como si FlowBrain nunca se hubiera instalado: vuelve a estudiar cada repo y reescribe los perfiles, los extractores, las notas y los controles, y después las conexiones, las funcionalidades y las especificaciones. Lo que confirmó una persona (conexiones confirmadas, páginas curadas, aprobaciones) se conserva. Tarda: más o menos lo mismo que el primer análisis.\n",
+  );
 
 /** Is `a` a later version than `b`? Compares major.minor.patch; a version with a suffix (`-stage`) never wins. */
 export function isNewer(a: string, b: string): boolean {
@@ -127,7 +148,8 @@ export async function menuContext(
     brains: brains,
     missingIndex: list.filter((c) => !existsSync(join(c.root, "_build/graph.json"))).map((c) => c.name),
     oldIndex: list.filter((c) => indexOutdated(c.root)).map((c) => c.name),
-    missingAnalysis: list.filter((c) => !existsSync(join(c.root, "profile.md")) && !existsSync(join(c.root, "profiles")) && !existsSync(join(c.root, REPOS_FOLDER))).map((c) => c.name),
+    missingAnalysis: list.filter((c) => !hasAnalysis(c.root)).map((c) => c.name),
+    oldAnalysis: list.filter((c) => analysisOutdated(c.root)).map((c) => c.name),
     viewer: viewer,
     mcp: mcpIn.length > 0,
     mcpIn: mcpIn,
@@ -203,6 +225,9 @@ export function options(c: MenuContext): Option[] {
 export function next(c: MenuContext): { key: Key; reason: string } | null {
   const names = (xs: string[]) => (xs.length === c.brains.length && xs.length > 1 ? L("all the brains", "todos los cerebros") : xs.join(", "));
   if (!c.registry || !c.brains.length) return { key: "configure", reason: L("the project is not set up", "el proyecto no está configurado") };
+  // The from-scratch analysis indexes first: it also covers a missing or outdated index.
+  if (c.oldAnalysis?.length)
+    return { key: "analyze", reason: L(`this FlowBrain version requires analyzing ${names(c.oldAnalysis)} again from scratch`, `esta versión de FlowBrain requiere volver a analizar ${names(c.oldAnalysis)} desde cero`) };
   if (c.missingIndex.length) return { key: "reindex", reason: L(`${names(c.missingIndex)} not indexed yet`, `falta indexar ${names(c.missingIndex)}`) };
   if (c.oldIndex?.length) return { key: "reindex", reason: L(`${names(c.oldIndex)} indexed by an earlier FlowBrain whose index format changed`, `${names(c.oldIndex)} lo indexó un FlowBrain anterior y cambió el formato del índice`) };
   if (c.missingAnalysis.length) return { key: "analyze", reason: L(`full analysis missing in ${names(c.missingAnalysis)}`, `falta el análisis completo en ${names(c.missingAnalysis)}`) };
@@ -282,11 +307,15 @@ export async function action(o: Option, c: MenuContext, e: Environment): Promise
         await wizard(c, e);
         break;
       }
-      if (c.missingIndex.length || c.oldIndex?.length) {
-        e.write(L("First indexing what is missing…\n", "Primero indexo lo que falta…\n"));
-        show(await e.flowbrain(["brains", "apply"], c.project));
+      // A version that raised ANALYSIS_VERSION requires starting from scratch; otherwise, with an analysis already
+      // there, the person decides (no by default). Without an analysis it is already from scratch: nothing to ask.
+      let fromScratch = !!c.oldAnalysis?.length;
+      if (fromScratch) e.write(L("This FlowBrain version requires analyzing the whole project again from scratch.\n", "Esta versión de FlowBrain requiere volver a analizar todo el proyecto desde cero.\n") + fromScratchExplanation());
+      else if (c.brains.length > c.missingAnalysis.length) {
+        e.write(fromScratchExplanation());
+        fromScratch = isYes(await e.ask(L("The project already has an analysis. Start from scratch? (y/N) ", "El proyecto ya tiene un análisis. ¿Empiezo desde cero? (s/N) ")));
       }
-      await analyzeWith(await chooseAgent(c, e, "analyze"), ANALYSIS_PROMPT, c, e);
+      await startAnalysis(c, e, fromScratch);
       break;
     }
     case "reindex":
@@ -303,13 +332,22 @@ export async function action(o: Option, c: MenuContext, e: Environment): Promise
       await connectMcp(c, e);
       break;
     case "update":
-      await update(c, e);
-      break;
+      return update(c, e);
     case "locale":
       await changeLocale(e);
       break;
   }
   return true;
+}
+
+/** Indexes what is missing or outdated and opens the agent the person picks with the full analysis. */
+async function startAnalysis(c: MenuContext, e: Environment, fromScratch: boolean): Promise<void> {
+  if (c.missingIndex.length || c.oldIndex?.length) {
+    e.write(L("First indexing what is missing…\n", "Primero indexo lo que falta…\n"));
+    const r = await e.flowbrain(["brains", "apply"], c.project);
+    e.write(r.stdout + (r.stderr ? r.stderr : ""));
+  }
+  await analyzeWith(await chooseAgent(c, e, "analyze"), analysisPrompt(fromScratch), c, e);
 }
 
 /** Changes the menu language (English ↔ Spanish), stores it and says where. The menu redraws in the new language. */
@@ -400,53 +438,82 @@ export async function openViewer(c: MenuContext, e: Environment): Promise<void> 
 /** FlowBrain repo when running from the code (version "dev"). */
 const repoFlowbrain = () => resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
-async function update(c: MenuContext, e: Environment): Promise<void> {
+/** Updates FlowBrain. Returns false when the new version's menu took over (this one, with the old code, closes). */
+async function update(c: MenuContext, e: Environment): Promise<boolean> {
   if (c.version !== "dev") {
     const last = c.new ?? (await lastPublished());
     if (last && !isNewer(last, c.version)) {
       e.write(L(`You already have the latest published version (${c.version}).\n`, `Ya tenés la última versión publicada (${c.version}).\n`));
-      return;
+      return true;
     }
-    if (!isYes(await e.ask(L(`I will install the latest published version (npm install -g ${PACKAGE}@latest). Continue? (y/N) `, `Voy a instalar la última versión publicada (npm install -g ${PACKAGE}@latest). ¿Sigo? (s/N) `)))) return;
+    if (!isYes(await e.ask(L(`I will install the latest published version (npm install -g ${PACKAGE}@latest). Continue? (y/N) `, `Voy a instalar la última versión publicada (npm install -g ${PACKAGE}@latest). ¿Sigo? (s/N) `)))) return true;
     if ((await e.run("npm", ["install", "-g", `${PACKAGE}@latest`], c.project)) !== 0) {
       e.write(L("npm could not install it: check the message above.\n", "npm no pudo instalarla: revisá el mensaje de arriba.\n"));
-      return;
+      return true;
     }
     // The new binary brings the machine up to date and registers the MCP again with its version (the old one would stay pinned).
     await e.run("flowbrain", ["setup", "--mcp"], c.project);
-    await reindexIfRequired(c, e, "flowbrain", []);
-    return;
+    return continueInNewVersion(c, e, "flowbrain", []);
   }
   const repo = repoFlowbrain();
-  if (!isYes(await e.ask(L(`I will pull the latest version of the FlowBrain repo (${repo}: git pull and pnpm install) and bring the machine up to date. Continue? (y/N) `, `Voy a traer la última versión del repo de FlowBrain (${repo}: git pull y pnpm install) y dejar la máquina al día. ¿Sigo? (s/N) `)))) return;
+  if (!isYes(await e.ask(L(`I will pull the latest version of the FlowBrain repo (${repo}: git pull and pnpm install) and bring the machine up to date. Continue? (y/N) `, `Voy a traer la última versión del repo de FlowBrain (${repo}: git pull y pnpm install) y dejar la máquina al día. ¿Sigo? (s/N) `)))) return true;
   if ((await e.run("git", ["-C", repo, "pull", "--ff-only"], repo)) !== 0) {
     e.write(L("git pull could not move forward (local changes or diverging branches): fix it in the repo and try again.\n", "git pull no pudo avanzar (cambios locales o ramas que divergen): resolvelo en el repo y volvé a intentar.\n"));
-    return;
+    return true;
   }
   if ((await e.run("pnpm", ["install", "--frozen-lockfile"], repo)) !== 0) {
     e.write(L("pnpm install failed: check the message above.\n", "pnpm install falló: revisá el mensaje de arriba.\n"));
-    return;
+    return true;
   }
   // The new code brings the machine up to date (Claude Code commands and hooks); this process still has the old one.
   const line = shellLine(process.platform, `${brainCommand()} setup --mcp`);
   await e.run(line.program, line.args, c.project);
   const fresh = shellLine(process.platform, brainCommand());
-  await reindexIfRequired(c, e, fresh.program, fresh.args);
+  return continueInNewVersion(c, e, fresh.program, fresh.args);
 }
 
 /**
  * After an update: this process still runs the old code, so it cannot know whether the new version changed the index
- * format. The NEW binary decides (`brains apply --if-outdated`): if any brain was indexed or compiled with a format the
- * new version replaced (a breaking change), it reindexes the whole project; otherwise it does nothing.
+ * format or the analysis. The NEW binary decides: its menu opens with `--after-update`, which reindexes when the index
+ * format changed and, when the analysis version changed (dec. 322), says that the project has to be analyzed again from
+ * scratch and offers to start it. The person goes on in the new menu; this one closes.
  */
-async function reindexIfRequired(c: MenuContext, e: Environment, program: string, prefix: string[]): Promise<void> {
+async function continueInNewVersion(c: MenuContext, e: Environment, program: string, prefix: string[]): Promise<boolean> {
   if (!c.registry || !c.brains.length) {
     e.write(L("FlowBrain updated.\n", "FlowBrain actualizado.\n"));
-    return;
+    return true;
   }
-  e.write(L("FlowBrain updated. Checking whether the new version needs the project reindexed…\n", "FlowBrain actualizado. Reviso si la versión nueva necesita reindexar el proyecto…\n"));
-  if ((await e.run(program, [...prefix, "brains", "apply", "--if-outdated", "--root", c.registry], c.project)) !== 0)
-    e.write(L("The reindex did not finish: check the message above and pick Re-index.\n", "La reindexación no terminó: revisá el mensaje de arriba y elegí Reindexar.\n"));
+  e.write(L("FlowBrain updated. Opening the new version, which checks whether the project has to be reindexed or analyzed again…\n", "FlowBrain actualizado. Abro la versión nueva, que revisa si hay que reindexar o volver a analizar el proyecto…\n"));
+  if ((await e.run(program, [...prefix, "menu", "--after-update", "--lang", locale()], c.project)) === 0) return false;
+  e.write(
+    L(
+      "The new version did not open: check the message above and run flowbrain again (it reindexes or asks to analyze again if this version requires it).\n",
+      "La versión nueva no abrió: revisá el mensaje de arriba y volvé a correr flowbrain (reindexa o pide volver a analizar si esta versión lo requiere).\n",
+    ),
+  );
+  return true;
+}
+
+/**
+ * A project analyzed by an earlier FlowBrain whose analysis this version replaced (`ANALYSIS_VERSION`, dec. 322): before
+ * the menu, it says that the whole project has to be reindexed and analyzed again from scratch and offers to start now.
+ * On no, it stays pending (the menu's next step points to it); an index of an older format is reindexed anyway.
+ */
+export async function requireReanalysis(c: MenuContext, e: Environment): Promise<boolean> {
+  if (!c.registry || !c.oldAnalysis?.length) return false;
+  e.write(
+    L(
+      "This FlowBrain version requires reindexing and analyzing the whole project again from scratch.\n",
+      "Esta versión de FlowBrain requiere reindexar y volver a analizar todo el proyecto desde cero.\n",
+    ) + fromScratchExplanation(),
+  );
+  if (isYesByDefault(await e.ask(L("Start now? (Y/n) ", "¿Empiezo ahora? (S/n) ")))) {
+    await startAnalysis(c, e, true);
+    return true;
+  }
+  e.write(L("It stays pending: the menu's next step points to it.\n", "Queda pendiente: el siguiente paso del menú lo señala.\n"));
+  await reindexOutdated(c, e);
+  return true;
 }
 
 /**
@@ -468,15 +535,27 @@ export async function reindexOutdated(c: MenuContext, e: Environment): Promise<b
   return true;
 }
 
-export async function menu(cwd: string, e: Environment, optionsMenu: { forceMenu?: boolean } = {}): Promise<void> {
+/**
+ * What a new version requires before the menu: analyzing again from scratch (which also reindexes) or, when only the
+ * index format changed, reindexing. Right after an update it also says when nothing is needed. True if it wrote anything.
+ */
+export async function versionChecks(c: MenuContext, e: Environment, afterUpdate = false): Promise<boolean> {
+  if (await requireReanalysis(c, e)) return true;
+  if (await reindexOutdated(c, e)) return true;
+  if (!afterUpdate || !c.registry) return false;
+  e.write(L(`FlowBrain ${c.version}: the index and the analysis are up to date with this version.\n`, `FlowBrain ${c.version}: el índice y el análisis están al día con esta versión.\n`));
+  return true;
+}
+
+export async function menu(cwd: string, e: Environment, optionsMenu: { forceMenu?: boolean; afterUpdate?: boolean } = {}): Promise<void> {
   // An unconfigured project starts with the wizard; afterwards (or if it is left half done), the menu.
   const read = e.context ?? menuContext;
   const initial = await read(cwd);
-  if (!initial.registry && !optionsMenu.forceMenu) {
+  if (!initial.registry && !optionsMenu.forceMenu && !optionsMenu.afterUpdate) {
     await wizard(initial, e);
     // So the wizard's summary is not erased: the menu appears only when the person asks for it.
     await e.ask(L("\nEnter to go to the menu ", "\nEnter para ir al menú "));
-  } else if (await reindexOutdated(initial, e)) {
+  } else if (await versionChecks(initial, e, optionsMenu.afterUpdate)) {
     await e.ask(L("\nEnter to go to the menu ", "\nEnter para ir al menú "));
   }
   for (;;) {
