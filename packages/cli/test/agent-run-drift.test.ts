@@ -70,7 +70,7 @@ beforeAll(async () => {
     'import { join } from "node:path";',
     "const a = process.argv.slice(2);",
     'if (a[0] === "--version") { console.log("9.9.9 (Claude Code)"); process.exit(0); }',
-    'const prompt = a[a.indexOf("-p") + 1];',
+    'const prompt = readFileSync(0, "utf8");',
     "const items = [...prompt.matchAll(/^- \\[ \\] (.+)$/gm)].map((m) => m[1]);",
     "const desde = Date.now();",
     "await new Promise((r) => setTimeout(r, 150));",

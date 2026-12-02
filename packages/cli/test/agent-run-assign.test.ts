@@ -80,7 +80,7 @@ beforeAll(async () => {
     'import { join } from "node:path";',
     "const a = process.argv.slice(2);",
     'if (a[0] === "--version") { console.log("9.9.9 (Claude Code)"); process.exit(0); }',
-    'const prompt = a[a.indexOf("-p") + 1];',
+    'const prompt = readFileSync(0, "utf8");',
     "const desde = Date.now();",
     "const cerebro = (/\\(brain ([a-z]+)[,)]/.exec(prompt) || [])[1];",
     "const archivos = [...prompt.matchAll(/^- (repo-[a-z]+:\\S+) \\(brain/gm)].map((m) => m[1]);",

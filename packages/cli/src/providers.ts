@@ -108,7 +108,11 @@ export interface AgentAdapter {
   name: string;
   detect(): { installed: boolean; version?: string; reason?: string };
   models(): AgentModel[];
-  build(invocation: AgentInvocation): { command: string; args: string[] };
+  /**
+   * `stdin`, when present, is written to the process and closed: the prompt goes there instead of the command line, which
+   * on Windows (`.cmd` shims through `cmd.exe`) is capped at about 8 KB and loses its line breaks.
+   */
+  build(invocation: AgentInvocation): { command: string; args: string[]; stdin?: string };
   readLine(line: string, cwd: string): AgentEvent | null;
 }
 
@@ -208,7 +212,7 @@ export function claudeCode(command = process.env["FLOWBRAIN_AGENT"] ?? "claude",
       command: command,
       args: [
         ...leadingArgs,
-        "-p", o.prompt,
+        "-p",
         "--output-format", "stream-json", "--verbose",
         ...(o.model ? ["--model", o.model] : []),
         "--permission-mode", toolsOf(o).mode,
@@ -216,6 +220,8 @@ export function claudeCode(command = process.env["FLOWBRAIN_AGENT"] ?? "claude",
         "--disallowedTools", ...FORBIDDEN_TOOLS, ...forbiddenOf(o),
         ...(o.extraFolders.length ? ["--add-dir", ...o.extraFolders] : []),
       ],
+      // `claude -p` without a prompt argument reads it from stdin.
+      stdin: o.prompt,
     }),
     readLine(line, cwd) {
       let ev: { type?: string; result?: string; is_error?: boolean; total_cost_usd?: number };

@@ -74,11 +74,11 @@ beforeAll(async () => {
   const fake = join(dir, "claude-falso.mjs");
   await writeFile(fake, [
     "#!/usr/bin/env node",
-    'import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";',
+    'import { appendFileSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";',
     'import { join } from "node:path";',
     "const a = process.argv.slice(2);",
     'if (a[0] === "--version") { console.log("9.9.9 (Claude Code)"); process.exit(0); }',
-    'const prompt = a[a.indexOf("-p") + 1];',
+    'const prompt = readFileSync(0, "utf8");',
     "const describir = [...prompt.matchAll(/^- (feat-[a-z]+) \\(today: [^)]*\\), brain ([a-z]+)/gm)].map((m) => ({ feat: m[1], brain: m[2] }));",
     "const proponer = [...prompt.matchAll(/^- brain ([a-z]+)\\b/gm)].map((m) => m[1]);",
     `appendFileSync(${JSON.stringify(join(dir, "tandas.jsonl"))}, JSON.stringify({ describir, proponer, args: a, guide: prompt.includes("complete this project's feature catalog"), onlyDrafts: prompt.includes("write ONLY drafts") }) + "\\n");`,

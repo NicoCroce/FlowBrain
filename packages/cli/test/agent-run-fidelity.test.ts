@@ -82,11 +82,11 @@ beforeAll(async () => {
   const fake = join(dir, "claude-falso.mjs");
   await writeFile(fake, [
     "#!/usr/bin/env node",
-    'import { appendFileSync, writeFileSync } from "node:fs";',
+    'import { appendFileSync, writeFileSync, readFileSync } from "node:fs";',
     'import { join } from "node:path";',
     "const a = process.argv.slice(2);",
     'if (a[0] === "--version") { console.log("9.9.9 (Claude Code)"); process.exit(0); }',
-    'const prompt = a[a.indexOf("-p") + 1];',
+    'const prompt = readFileSync(0, "utf8");',
     "const archivos = [...prompt.matchAll(/^### (\\S+) \\(\\d+\\/100\\)/gm)].map((m) => m[1]);",
     "const desde = Date.now();",
     "await new Promise((r) => setTimeout(r, 150));",

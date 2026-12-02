@@ -62,11 +62,11 @@ beforeAll(async () => {
   fake = join(dir, "claude-falso.mjs");
   await writeFile(fake, [
     "#!/usr/bin/env node",
-    'import { writeFileSync, appendFileSync } from "node:fs";',
+    'import { writeFileSync, appendFileSync, readFileSync } from "node:fs";',
     "const a = process.argv.slice(2);",
     'if (a[0] === "--version") { console.log("9.9.9 (Claude Code)"); process.exit(0); }',
-    `appendFileSync(${JSON.stringify(join(dir, "llamadas.jsonl"))}, JSON.stringify({ args: a, cwd: process.cwd(), root: process.env.FLOWBRAIN_ROOT }) + "\\n");`,
-    'const prompt = a[a.indexOf("-p") + 1];',
+    'const prompt = readFileSync(0, "utf8");',
+    `appendFileSync(${JSON.stringify(join(dir, "llamadas.jsonl"))}, JSON.stringify({ args: a, prompt, cwd: process.cwd(), root: process.env.FLOWBRAIN_ROOT }) + "\\n");`,
     'if (prompt.includes("LENTO")) await new Promise((r) => setTimeout(r, 20000));',
     'writeFileSync("repos/shop/src/main.test.ts", "test(\'lista\', () => {});\\n");',
     'const ev = (o) => console.log(JSON.stringify(o));',
@@ -93,11 +93,14 @@ describe("the viewer's agent", () => {
     expect(t).toMatchObject({ status: "finished", label: "1 test: Listar pedidos", result: "Escribí 1 test en src/main.test.ts.", costUsd: 0.05 });
     expect(t["steps"]).toEqual(["Miro cómo testea el repo.", "Reads repos/shop/package.json", "Writes repos/shop/src/main.test.ts", "Runs: npx vitest run src/main.test.ts"]);
     expect(t["changes"]).toEqual([{ repo: "repos/shop", files: ["src/main.test.ts"] }]);
-    const call = JSON.parse((await readFile(join(dir, "llamadas.jsonl"), "utf8")).trim().split("\n")[0]!) as { args: string[]; cwd: string; root: string };
+    const call = JSON.parse((await readFile(join(dir, "llamadas.jsonl"), "utf8")).trim().split("\n")[0]!) as { args: string[]; prompt: string; cwd: string; root: string };
     // In the project folder, with the tests guide and the request inside.
     expect(await import("node:fs").then((f) => f.realpathSync(call.cwd))).toBe(await import("node:fs").then((f) => f.realpathSync(dir)));
     expect(call.root).toBe(reg);
-    const prompt = call.args[call.args.indexOf("-p") + 1]!;
+    // The prompt goes on stdin, not on the command line (Windows caps a .cmd command line at about 8 KB).
+    expect(call.args).toContain("-p");
+    expect(call.args.join(" ")).not.toContain("Never modify the product code.");
+    const prompt = call.prompt;
     expect(prompt).toContain("Never modify the product code.");
     expect(prompt).toContain("Escribí el test de la regla listar.");
     expect(prompt).not.toContain("$ARGUMENTS");
@@ -157,8 +160,7 @@ describe("the viewer's agent", () => {
     const t = await wait(r.json["id"] as string);
     expect(t).toMatchObject({ type: "assign", label: "Asociar 2 archivos" });
     const lines = (await readFile(join(dir, "llamadas.jsonl"), "utf8")).trim().split("\n");
-    const { args } = JSON.parse(lines[lines.length - 1]!) as { args: string[] };
-    const prompt = args[args.indexOf("-p") + 1]!;
+    const { args, prompt } = JSON.parse(lines[lines.length - 1]!) as { args: string[]; prompt: string };
     expect(prompt).toContain("Assign these 2 files to their feature in FlowBrain.");
     expect(prompt).toContain("This request can only write");
     expect(prompt).not.toContain("$ARGUMENTS");
@@ -180,6 +182,14 @@ describe("the viewer's agent", () => {
     expect(common[common.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
     expect(common).toContain("Edit");
   }, 30_000);
+
+  it("the prompt goes on stdin, never on the command line: a long one with line breaks reaches the agent whole", () => {
+    const prompt = `${"line\n".repeat(4000)}end`;
+    const built = claudeCode("claude").build({ prompt, cwd: "/p", extraFolders: [] });
+    expect(built.stdin).toBe(prompt);
+    expect(built.args).toContain("-p");
+    expect(built.args.some((a) => a.includes("line"))).toBe(false);
+  });
 
   it("without Claude Code it says so, and each request type's guide is the matching one", async () => {
     const without = createAgent(() => readRegistry(reg), { command: join(dir, "no-existe") });

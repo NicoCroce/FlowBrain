@@ -88,7 +88,7 @@ beforeAll(async () => {
     'import { join } from "node:path";',
     "const a = process.argv.slice(2);",
     'if (a[0] === "--version") { console.log("9.9.9 (Claude Code)"); process.exit(0); }',
-    'const prompt = a[a.indexOf("-p") + 1];',
+    'const prompt = readFileSync(0, "utf8");',
     'const tipo = prompt.includes("Group into use cases the specifications that are not") ? "group" : prompt.includes("Write the use cases and specifications of") ? "write" : "fix";',
     "const items = [...prompt.matchAll(/^- (feat-[a-z]+)\\b.*?brain ([a-z]+)/gm)].map((m) => ({ feat: m[1], brain: m[2] }));",
     "const desde = Date.now();",

@@ -937,10 +937,15 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     const outside = all.filter((r) => !isInside(resolve(r), cwd));
     const roots = t.brains.map((n) => reg.brain(n)?.root).filter((r): r is string => !!r).map((r) => resolve(r));
     const request = onlyRepo && t.repo ? `${t.request.trim()}\n\n${whereIsRepo(t.repo, onlyRepo, cwd)}` : t.request;
-    const { command: command, args } = a.build({ prompt: requestHints(t.type, request), ...(t.model ? { model: t.model } : {}), cwd, extraFolders: outside, ...requestPermissions(t.type, roots, t.type === "test" ? repos.map((r) => resolve(r)) : onlyRepo ? [resolve(onlyRepo)] : []) });
+    const { command: command, args, stdin } = a.build({ prompt: requestHints(t.type, request), ...(t.model ? { model: t.model } : {}), cwd, extraFolders: outside, ...requestPermissions(t.type, roots, t.type === "test" ? repos.map((r) => resolve(r)) : onlyRepo ? [resolve(onlyRepo)] : []) });
     await new Promise<void>((ready) => {
-      const p = spawnCommand(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, FLOWBRAIN_ROOT: reg.folder } });
+      const p = spawnCommand(command, args, { cwd, stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, FLOWBRAIN_ROOT: reg.folder } });
       processes.set(t.id, p);
+      if (stdin !== undefined) {
+        // An agent that exits before reading it all closes the pipe: that is reported by its exit, not as an EPIPE crash.
+        p.stdin!.on("error", () => {});
+        p.stdin!.end(stdin);
+      }
       // A hung agent does not run forever: past the deadline it is terminated and the batch ends with a "timeout" error.
       let expired = false;
       const clock = setTimeout(() => {
