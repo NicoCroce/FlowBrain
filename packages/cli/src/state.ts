@@ -1,9 +1,10 @@
 import { compileDirWithViewer } from "@flowbrain/viewer";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
-import { toPosix, warn, profileNotices, lockBrain, loadContext, cmp, commitOf, CompileError, isWithin, IS_TEST, formatError, staleGraph, readGraph, GRAPH_FORMAT, INDEX_VERSION, indexVersion, type Context, type Progress } from "@flowbrain/core";
+import { toPosix, warn, profileNotices, lockBrain, loadContext, cmp, commitOf, CompileError, isWithin, IS_TEST, formatError, staleGraph, readGraph, GRAPH_FORMAT, INDEX_VERSION, indexVersion, ANALYSIS_VERSION, ANALYSIS_FILE, analysisVersion, REPOS_FOLDER, type Context, type Progress } from "@flowbrain/core";
 import { writeIndex, index, type ExtractorsOptions } from "@flowbrain/parsers";
 import { L } from "./locale.js";
 
@@ -34,6 +35,38 @@ export function indexOutdated(root: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Whether the model already analyzed a brain: it has a project profile, per-repo files or the notes of the layout before 0.15. */
+export function hasAnalysis(root: string): boolean {
+  return existsSync(join(root, "profile.md")) || existsSync(join(root, "profiles")) || existsSync(join(root, REPOS_FOLDER));
+}
+
+/**
+ * The version of a brain's last full analysis (dec. 322): the one stamped in `analysis.json`, 1 for an analysis made
+ * before the stamp existed (so an update does not force every project to analyze again), and null if it was never analyzed.
+ */
+export function analysisVersionOf(root: string): number | null {
+  const file = join(root, ANALYSIS_FILE);
+  if (existsSync(file)) {
+    try {
+      return analysisVersion(JSON.parse(readFileSync(file, "utf8")) as { version?: unknown });
+    } catch {
+      return 1;
+    }
+  }
+  return hasAnalysis(root) ? 1 : null;
+}
+
+/** Whether a brain was analyzed by an earlier FlowBrain whose analysis this version replaced: it has to be analyzed again from scratch. */
+export function analysisOutdated(root: string): boolean {
+  const v = analysisVersionOf(root);
+  return v !== null && v < ANALYSIS_VERSION;
+}
+
+/** Stamps a finished full analysis in the brain's folder: this version's `ANALYSIS_VERSION` and the date. */
+export async function stampAnalysis(root: string, now: Date = new Date()): Promise<void> {
+  await writeFile(join(root, ANALYSIS_FILE), JSON.stringify({ version: ANALYSIS_VERSION, date: now.toISOString().slice(0, 10) }, null, 2) + "\n");
 }
 
 /**

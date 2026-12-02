@@ -7,9 +7,9 @@ import { agentsWithMcp, split, refreshMcp } from "../src/agents.js";
 import { wizard } from "../src/wizard.js";
 import { execute } from "../src/main.js";
 import { setLocale, locale } from "../src/locale.js";
-import { action, menu, menuContext, draw, choose, isNewer, options, ANALYSIS_PROMPT, next, lastPublished, type MenuContext, type Environment } from "../src/menu.js";
-import { indexOutdated } from "../src/state.js";
-import { GRAPH_FORMAT, INDEX_VERSION } from "@flowbrain/core";
+import { action, menu, menuContext, draw, choose, isNewer, options, ANALYSIS_PROMPT, FROM_SCRATCH_PROMPT, analysisPrompt, next, lastPublished, type MenuContext, type Environment } from "../src/menu.js";
+import { indexOutdated, analysisOutdated, analysisVersionOf, stampAnalysis } from "../src/state.js";
+import { GRAPH_FORMAT, INDEX_VERSION, ANALYSIS_VERSION, ANALYSIS_FILE } from "@flowbrain/core";
 import { mcpCommand } from "../src/init.js";
 
 /** How a registration line is run: through `sh -c` on POSIX; on Windows split into words, without a shell (shellLine). */
@@ -291,25 +291,33 @@ describe("new version and Update FlowBrain", () => {
     expect(f.runs).toEqual(["npm install -g @nicocroce/flowbrain@latest @/p", "flowbrain setup --mcp @/p"]);
   });
 
-  it("after updating a configured project, the NEW binary reindexes it if the version changed the index format", async () => {
+  it("after updating a configured project, the NEW binary's menu takes over to check the index and the analysis", async () => {
     const f = fake([], ["s"]);
     const c: MenuContext = { ...base, registry: "/p/.flowbrain", brains: ["web", "api"], version: "0.1.1", new: "0.2.0" };
-    await action(options(c).find((o) => o.key === "update")!, c, f.e);
+    // The old menu closes: the person goes on in the new version's menu.
+    expect(await action(options(c).find((o) => o.key === "update")!, c, f.e)).toBe(false);
     expect(f.runs).toEqual([
       "npm install -g @nicocroce/flowbrain@latest @/p",
       "flowbrain setup --mcp @/p",
-      // Cut at 40 characters by the fake: brains apply --if-outdated --root /p/.flowbrain.
-      "flowbrain brains apply --if-outdated --root /p/.fl @/p",
+      `flowbrain menu --after-update --lang ${locale()} @/p`,
     ]);
-    expect(f.output.join("")).toMatch(/needs the project reindexed/);
+    expect(f.output.join("")).toMatch(/Opening the new version/);
   });
 
-  it("a failed reindex after the update says so and points to Re-index", async () => {
+  it("if the new version does not open after the update, it says so and the old menu stays", async () => {
     const f = fake([], ["s"]);
-    f.e.run = async (p, args) => (args.includes("--if-outdated") ? 1 : 0);
+    f.e.run = async (p, args) => (args.includes("--after-update") ? 1 : 0);
     const c: MenuContext = { ...base, registry: "/p/.flowbrain", brains: ["web"], version: "0.1.1", new: "0.2.0" };
-    await action(options(c).find((o) => o.key === "update")!, c, f.e);
-    expect(f.output.join("")).toMatch(/did not finish[\s\S]*Re-index/);
+    expect(await action(options(c).find((o) => o.key === "update")!, c, f.e)).toBe(true);
+    expect(f.output.join("")).toMatch(/did not open[\s\S]*run flowbrain again/);
+  });
+
+  it("the new menu after an update says when the index and the analysis are already up to date", async () => {
+    const f = fake(["exit"], [""]);
+    const c: MenuContext = { ...base, registry: "/p/.flowbrain", brains: ["web"], oldIndex: [], oldAnalysis: [], version: "0.2.0" };
+    await menu("/p", { ...f.e, context: async () => c }, { afterUpdate: true });
+    expect(f.runs).toEqual([]);
+    expect(f.output.join("")).toMatch(/0\.2\.0: the index and the analysis are up to date/);
   });
 
   it("opening the menu on a project indexed with an earlier format reindexes it before showing the menu", async () => {
@@ -385,5 +393,97 @@ describe("index format after an update", () => {
 
   it("a brain never compiled is missing, not outdated", async () => {
     expect(indexOutdated(await brain(undefined))).toBe(false);
+  });
+});
+
+describe("from-scratch analysis and analysis version (dec. 322)", () => {
+  const analyzed: MenuContext = { ...base, registry: "/p/.flowbrain", brains: ["web"], missingAnalysis: [], oldAnalysis: [], mcp: true };
+  const claude = (prompt: string) => `claude ${["--model", "opus", prompt].join(" ").slice(0, 40)} @/p`;
+
+  it("with an analysis already there it asks, explaining what from scratch means; no by default", async () => {
+    const f = fake([], ["", "1"]);
+    await action(options(analyzed)[1]!, analyzed, f.e);
+    expect(f.output.join("")).toMatch(/as if FlowBrain had never been installed[\s\S]*rewrites the profiles, the extractors, the notes and the checks[\s\S]*connections, the features and the specifications[\s\S]*takes long/);
+    expect(f.runs).toEqual([claude(ANALYSIS_PROMPT)]);
+  });
+
+  it("on yes the coordinator plans with --all and rewrites, keeping what a person confirmed", async () => {
+    const f = fake([], ["y", "1"]);
+    const seen: string[] = [];
+    f.e.run = async (p, args) => (seen.push(args.at(-1)!), 0);
+    await action(options(analyzed)[1]!, analyzed, f.e);
+    expect(seen).toEqual([analysisPrompt(true)]);
+    expect(analysisPrompt(true)).toContain(FROM_SCRATCH_PROMPT);
+    expect(FROM_SCRATCH_PROMPT).toMatch(/flowbrain plan --json --all[\s\S]*rewrite \(not patch\)[\s\S]*origin: person[\s\S]*curated pages/);
+    expect(ANALYSIS_PROMPT).toMatch(/flowbrain plan --done/);
+  });
+
+  it("without an analysis there is no question: it is already from scratch", async () => {
+    const f = fake();
+    const c = { ...analyzed, missingAnalysis: ["web"] };
+    await action(options(c)[1]!, c, f.e);
+    expect(f.output.join("")).not.toMatch(/Start from scratch/);
+    expect(f.runs).toEqual([claude(ANALYSIS_PROMPT)]);
+  });
+
+  it("an older analysis version is the next step, before the index", () => {
+    const s = next({ ...analyzed, missingIndex: ["web"], oldAnalysis: ["web"] });
+    expect(s?.key).toBe("analyze");
+    expect(s?.reason).toMatch(/requires analyzing web again from scratch/);
+  });
+
+  it("on open, an older analysis says so before the menu and, on yes, reindexes and starts from scratch", async () => {
+    const f = fake(["exit"], ["", "1", ""]);
+    const seen: string[] = [];
+    f.e.run = async (p, args) => (seen.push(`${p} ${args.at(-1)}`), 0);
+    const c = { ...analyzed, oldIndex: ["web"], oldAnalysis: ["web"] };
+    await menu("/p", { ...f.e, context: async () => c });
+    const out = f.output.join("");
+    // One message, even though the index format changed too: the analysis indexes first.
+    expect(out).toMatch(/requires reindexing and analyzing the whole project again from scratch[\s\S]*as if FlowBrain had never been installed/);
+    expect(out).not.toMatch(/indexed by an earlier FlowBrain/);
+    expect(f.runs).toEqual(["flowbrain brains apply @/p"]);
+    expect(seen).toEqual([`claude ${analysisPrompt(true)}`]);
+  });
+
+  it("on open, a no leaves it pending (the next step points to it) and only reindexes an outdated index", async () => {
+    const f = fake(["exit"], ["n", ""]);
+    const c = { ...analyzed, oldIndex: ["web"], oldAnalysis: ["web"] };
+    const draws: string[] = [];
+    const write = f.e.write;
+    await menu("/p", { ...f.e, write: (t) => (draws.push(t), write(t)), context: async () => c });
+    expect(f.output.join("")).toMatch(/stays pending/);
+    expect(f.runs).toEqual(["flowbrain brains apply @/p"]);
+    expect(draws.join("")).toMatch(/Next step:.*Analyze the whole project.*again from scratch/);
+  });
+
+  it("the analysis version: unstamped analysis counts as 1, never analyzed is null, a lower stamp is outdated", async () => {
+    const root = join(dir, "brain");
+    await mkdir(root, { recursive: true });
+    expect(analysisVersionOf(root)).toBeNull();
+    expect(analysisOutdated(root)).toBe(false);
+    await mkdir(join(root, "profiles"));
+    expect(analysisVersionOf(root)).toBe(1);
+    expect(analysisOutdated(root)).toBe(ANALYSIS_VERSION > 1);
+    await writeFile(join(root, ANALYSIS_FILE), JSON.stringify({ version: 0 }));
+    expect(analysisOutdated(root)).toBe(true);
+    await stampAnalysis(root, new Date("2026-12-02T10:00:00Z"));
+    expect(JSON.parse(readFileSync(join(root, ANALYSIS_FILE), "utf8"))).toEqual({ version: ANALYSIS_VERSION, date: "2026-12-02" });
+    expect(analysisOutdated(root)).toBe(false);
+  });
+
+  it("flowbrain plan --done stamps every brain (or the one given) and the menu reads it", async () => {
+    await mkdir(join(dir, ".flowbrain"), { recursive: true });
+    await writeFile(join(dir, ".flowbrain/flowbrain.yaml"), 'version: 1\nbrains:\n  - name: web\n    repos:\n      - path: "../web"\n  - name: api\n    repos:\n      - path: "../api"\n');
+    const reg = join(dir, ".flowbrain");
+    for (const b of ["web", "api"]) await mkdir(join(reg, b), { recursive: true });
+    const r = await execute(["plan", "--done", "--brain", "web", "--root", reg], {}, dir, async () => "");
+    expect(r.stderr).toBe("");
+    expect(r.code).toBe(0);
+    expect(r.stdout).toMatch(/stamped as finished.*in web\./);
+    const c = await menuContext(dir, { hasCommand: () => false, mcpConfig: [] });
+    expect(c.oldAnalysis).toEqual([]);
+    const all = await execute(["plan", "--done", "--root", reg], {}, dir, async () => "");
+    expect(all.stdout).toMatch(/in web, api\./);
   });
 });

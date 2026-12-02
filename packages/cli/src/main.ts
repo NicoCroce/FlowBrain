@@ -1,5 +1,5 @@
 import { compileDirWithViewer } from "@flowbrain/viewer";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -54,12 +54,13 @@ import {
   type Projection,
   type Brain,
   lockBrain,
+  ANALYSIS_VERSION,
 } from "@flowbrain/core";
 import { createMulti } from "@flowbrain/mcp";
 import { annotate, BUDGET_HOOK, TARGETS, writeRules, generateRules, hookSessionEnd, hookUserPromptSubmit, repoName, repoOf, type Target } from "@flowbrain/hooks";
 import { draftDir } from "@flowbrain/indexer";
 import { apply, type BrainResult, VIEWER_FILE, ensureGitignore, createRegistry, findRepos, writeViewer, list, propose } from "./brains.js";
-import { doctor, brainState, folderList, indexedRepos, syncFromMcp, sync, repoStateText, stateText, indexOutdated } from "./state.js";
+import { doctor, brainState, folderList, indexedRepos, syncFromMcp, sync, repoStateText, stateText, indexOutdated, analysisOutdated, stampAnalysis } from "./state.js";
 import { evidence } from "./evidence.js";
 import { ANALYSIS_GUIDE, SPECS_GUIDE, STUDY_GUIDE, FEATURES_GUIDE, TESTS_GUIDE, COORDINATOR_GUIDE, COMMAND_NAME, SPECS_NAME, STUDY_NAME, FEATURES_NAME, TESTS_NAME, COORDINATOR_NAME } from "./guide.js";
 import { plan, planText, testRepo } from "./plan.js";
@@ -117,6 +118,8 @@ Commands:
        [--specs-batch n] [--guide]        whether they need studying, study waves, features and specs tasks; --all
        [--role study|features|specs]      studies every repo; --guide prints the coordinator's instructions, --role
                                           a subagent role's (to run it by hand without subagents)
+  plan --done [--brain <name>]            stamps the full analysis as finished in each brain (analysis.json, with
+                                          this version's analysis version): the coordinator's last step
   check --routes <file> [--repo <id>]     compares the framework's own route list (debug:router, route:list, rails
                                           routes, Nest's startup log, JSON or METHOD /path lines; - reads stdin)
                                           with the graph's endpoints: which are missing and which are extra
@@ -242,6 +245,8 @@ Comandos:
        [--role study|features|specs]      funcionalidades y de especificaciones; --all estudia todos los repos;
                                           --guide imprime las instrucciones del coordinador, --role las de un rol
                                           de subagente (para hacerlo a mano sin subagentes)
+  plan --done [--brain <nombre>]          marca el análisis completo como terminado en cada cerebro (analysis.json,
+                                          con la versión de análisis de esta versión): el último paso del coordinador
   check --routes <archivo> [--repo <id>]  compara la lista de rutas del propio framework (debug:router, route:list,
                                           rails routes, el log de arranque de Nest, JSON o líneas MÉTODO /ruta; - lee
                                           stdin) con los endpoints del grafo: cuáles faltan y cuáles sobran
@@ -467,6 +472,7 @@ export async function execute(
         "specs-batch": { type: "string" },
         role: { type: "string" },
         all: { type: "boolean" },
+        done: { type: "boolean" },
         overwrite: { type: "boolean" },
         json: { type: "boolean" },
         "claude-code": { type: "boolean" },
@@ -672,7 +678,12 @@ export async function execute(
         // was indexed or compiled with a format this version replaced; otherwise there is nothing to do.
         if (o["if-outdated"]) {
           const outdated = registry.brains.filter((b) => (!only || b.name === only) && indexOutdated(b.root)).map((b) => b.name);
-          if (!outdated.length) return { code: 0, stdout: L("The index is up to date with this version: nothing to reindex.\n", "El índice está al día con esta versión: no hace falta reindexar.\n"), stderr: "" };
+          // Updates from a menu older than 0.15 land here: it can only say that the analysis has to be redone (dec. 322).
+          const reanalyze = registry.brains.some((b) => (!only || b.name === only) && analysisOutdated(b.root))
+            ? L("This version also requires analyzing the whole project again from scratch: open flowbrain and pick Analyze the whole project.\n", "Esta versión además requiere volver a analizar todo el proyecto desde cero: abrí flowbrain y elegí Analizar el proyecto completo.\n")
+            : "";
+          if (!outdated.length) return { code: 0, stdout: L("The index is up to date with this version: nothing to reindex.\n", "El índice está al día con esta versión: no hace falta reindexar.\n") + reanalyze, stderr: "" };
+          if (reanalyze) process.stderr.write(reanalyze);
           process.stderr.write(L(`This version changed the index format (${outdated.join(", ")} used the earlier one): reindexing the whole project…\n`, `Esta versión cambió el formato del índice (${outdated.join(", ")} tenía el anterior): reindexo todo el proyecto…\n`));
         }
         const start = Date.now();
@@ -725,6 +736,14 @@ export async function execute(
       if (!registryRoot) throw new QueryError("invalid_parameter", L(`plan needs a registry: no ${REGISTRY_FILE} in ${root}`, `plan necesita un registro: no hay ${REGISTRY_FILE} en ${root}`));
       const registry = await readRegistry(registryRoot);
       if (o.brain && !registry.brain(o.brain)) throw new QueryError("unknown_node", L(`brain does not exist: ${o.brain}`, `no existe el cerebro: ${o.brain}`));
+      if (o.done) {
+        // The coordinator's last step (dec. 322): the analysis of this version is stamped, so an update that raises
+        // ANALYSIS_VERSION knows this project has to be analyzed again from scratch.
+        // A brain never created (no folder) was not analyzed either: it is left without a stamp.
+        const brains = registry.brains.filter((b) => (!o.brain || b.name === o.brain) && existsSync(b.root));
+        for (const b of brains) await stampAnalysis(b.root);
+        return { code: 0, stdout: L(`Analysis stamped as finished (version ${ANALYSIS_VERSION}) in ${brains.map((b) => b.name).join(", ")}.\n`, `Análisis marcado como terminado (versión ${ANALYSIS_VERSION}) en ${brains.map((b) => b.name).join(", ")}.\n`), stderr: "" };
+      }
       const p = await plan(registry, { ...opt("parallel", whole(o.parallel, "--parallel")), ...opt("specsBatch", whole(o["specs-batch"], "--specs-batch")), ...(o.all ? { all: true } : {}), ...opt("brain", o.brain) });
       return { code: 0, stdout: o.json ? stringifyCanonical(p) : planText(p), stderr: "" };
     }
@@ -1262,7 +1281,9 @@ if (isMain && process.argv[2] === "serve") {
   const args = process.argv.slice(2);
   // `--lang es` also applies to the menu: it is set aside to decide whether it opens.
   const withoutLang = args.filter((a, i) => !(a === "--lang" || a.startsWith("--lang=") || (i > 0 && args[i - 1] === "--lang")));
-  if (interactive && (withoutLang.length === 0 || (withoutLang.length === 1 && withoutLang[0] === "menu"))) {
+  // `menu --after-update`: what the previous version's menu opens right after updating (dec. 322).
+  const afterUpdate = withoutLang.length === 2 && withoutLang[0] === "menu" && withoutLang[1] === "--after-update";
+  if (interactive && (withoutLang.length === 0 || (withoutLang.length === 1 && withoutLang[0] === "menu") || afterUpdate)) {
     // Without arguments and with a person on the other side: the menu.
     const lang = args.find((a) => a.startsWith("--lang="))?.slice(7) ?? (args.includes("--lang") ? args[args.indexOf("--lang") + 1] : undefined);
     await resolveLocale({ ...opt("flag", lang), env: process.env, cwd: process.cwd() });
@@ -1277,7 +1298,7 @@ if (isMain && process.argv[2] === "serve") {
         report.finish();
       }
     };
-    await menu(process.cwd(), terminal(withProgress), { forceMenu: withoutLang[0] === "menu" });
+    await menu(process.cwd(), terminal(withProgress), { forceMenu: withoutLang[0] === "menu", afterUpdate });
     process.exit(0);
   }
   // Progress to stderr: a line that is rewritten in a terminal, plain lines in a log. Only the commands
