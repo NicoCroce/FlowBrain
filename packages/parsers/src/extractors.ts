@@ -170,11 +170,15 @@ export const ENV_NO_SANDBOX = "FLOWBRAIN_EXTRACTORS_NO_SANDBOX";
  *   `/flowbrain-study` flow): new or changed ones are approved (their hash is saved) and run.
  * - `automatic`: indexing nobody watches (`sync`, `serve --sync` from the MCP). An unapproved one never runs, even if
  *   `approve` comes: so an extractor that arrives with a `git pull` is not executed on the next query.
+ * - `dryRun`: a read-only check (`flowbrain profile test`, dec. 321): with `approve`, new or changed ones run but their
+ *   approval is not saved, and no output is kept. The brain's `_build/` is not touched; the coordinator's
+ *   `brains apply --approve-extractors` approves them afterwards.
  * - `platform` and `env`: for the tests (by default, those of the process).
  */
 export interface ExtractorsOptions {
   approve?: boolean;
   automatic?: boolean;
+  dryRun?: boolean;
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
 }
@@ -567,7 +571,7 @@ export async function runExtractors(brainRoot: string, repoId: string, repo: Sou
         inf.error = (err.length ? err.slice(-3).join(" ") : msj).slice(0, 300);
         continue;
       }
-      if (output && typeof output === "object") {
+      if (output && typeof output === "object" && !options.dryRun) {
         const target = join(brainRoot, PREVIOUS_OUTPUT_PATH(repoId, name));
         await writeAtomic(target, JSON.stringify({ sha256, output })).catch(() => undefined);
       }
@@ -1083,7 +1087,7 @@ export async function runExtractors(brainRoot: string, repoId: string, repo: Sou
       if (inf.before >= 10 && total < inf.before * 0.7) inf.drop = true;
     }
   }
-  if (approvedChanged) await writeApproved(brainRoot, approved);
+  if (approvedChanged && !options.dryRun) await writeApproved(brainRoot, approved);
   x.files.sort((a, b) => cmp(a.path, b.path));
   for (const a of x.files) if (a.unresolved && !a.unresolved.length) delete a.unresolved;
   return reports;

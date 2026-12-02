@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { emitKeypressEvents } from "node:readline";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { findRegistry, openCommand, pathEntries, readRegistry, resolveOnWindows, shellLine, spawnCommand } from "@flowbrain/core";
+import { REPOS_FOLDER, findRegistry, openCommand, pathEntries, readRegistry, resolveOnWindows, shellLine, spawnCommand } from "@flowbrain/core";
 import { indexOutdated } from "./state.js";
 import { AGENTS, agentsWithMcp, analyzeWith, CONFIGS_MCP, connectMcp, chooseAgent, type Agent } from "./agents.js";
 import { VIEWER_FILE } from "./brains.js";
@@ -70,14 +70,16 @@ export interface Environment {
   saveLocale?: (lang: Locale) => Promise<string | null>;
 }
 
-/** The request for the agent that analyzes: it goes to the model, so always in English. */
+/**
+ * The request for the agent that analyzes: it goes to the model, so always in English. The agent coordinates (dec. 321): it
+ * plans with `flowbrain plan`, delegates each repo, brain and batch of features to a subagent and only reindexes, asks the
+ * connection questions and reports. Codex delegates only when asked explicitly: hence the explicit request.
+ */
 export const ANALYSIS_PROMPT = [
-  "Run the full FlowBrain analysis in this project, in order and without skipping steps.",
-  "1. Study each repo and write the extractors that complete the index, including its external effects (calls to SDKs, libraries that execute something and third-party APIs: classify or remove the ones the index could not, add the ones it missed) and its error path (calls made only when something fails, inside a catch/except/rescue or an error callback, are `on_failure`, not flow steps: mark the ones the index could not read, unmark the ones it marked wrong) and its wrapping (middleware, guards, interceptors, validation pipes and filters that run before an endpoint's handler are `wraps`, not flow steps: check that each endpoint shows the ones the code registers, declare the ones the index could not read, remove the ones that are not middleware): follow the instructions printed by `flowbrain coverage --guide`.",
-  "2. Analyze the real communication between services: follow the ones from `flowbrain evidence --guide`. Before declaring a connection, ask me whether each relation you detected is the one I expect, and wait for my answer.",
-  "3. Deduce and complete the product features: follow the ones from `flowbrain feature --guide`.",
-  "4. Deduce the specifications of each feature (use cases and rules, with the file that satisfies them and the test that verifies them): follow the ones from `flowbrain specs --guide`.",
-  "Read each guide in full before starting its step. When you finish, run `flowbrain brains viewer` and give me a short report: what changed in each brain and what is still undetermined.",
+  "Run the full FlowBrain analysis of this project as its coordinator. First read in full the instructions printed by `flowbrain plan --guide` and follow them, in order and without skipping steps.",
+  "I explicitly ask you to use subagents and parallel agent work: plan with `flowbrain plan --json`, then launch one `flowbrain-study` subagent per repo (one wave at a time, every subagent of a wave in the same message), reindex each brain once per wave, then one `flowbrain-features` per brain and one `flowbrain-specs` per batch of features. Give each subagent only its task, never this conversation. If you cannot launch subagents, do the same tasks yourself one by one, as the guide says.",
+  "Analyze the communication between services yourself: before declaring a connection, ask me all the questions together and wait for my answer.",
+  "When you finish, run `flowbrain brains viewer` and give me a short report: what changed in each brain and what is still undetermined.",
 ].join("\n");
 
 /** Is `a` a later version than `b`? Compares major.minor.patch; a version with a suffix (`-stage`) never wins. */
@@ -125,7 +127,7 @@ export async function menuContext(
     brains: brains,
     missingIndex: list.filter((c) => !existsSync(join(c.root, "_build/graph.json"))).map((c) => c.name),
     oldIndex: list.filter((c) => indexOutdated(c.root)).map((c) => c.name),
-    missingAnalysis: list.filter((c) => !existsSync(join(c.root, "profile.md")) && !existsSync(join(c.root, "profiles"))).map((c) => c.name),
+    missingAnalysis: list.filter((c) => !existsSync(join(c.root, "profile.md")) && !existsSync(join(c.root, "profiles")) && !existsSync(join(c.root, REPOS_FOLDER))).map((c) => c.name),
     viewer: viewer,
     mcp: mcpIn.length > 0,
     mcpIn: mcpIn,

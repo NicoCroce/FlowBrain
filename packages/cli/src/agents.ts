@@ -29,7 +29,8 @@ export const AGENTS: Agent[] = [
     id: "claude",
     name: "Claude Code",
     command: "claude",
-    analyze: (p) => ({ program: "claude", args: [p] }),
+    // The coordinator of the analysis runs on Opus (dec. 321); its subagents carry their own model.
+    analyze: (p) => ({ program: "claude", args: ["--model", "opus", p] }),
     mcp: (cmd) => ({ run: `claude mcp add --scope user flowbrain -- ${mcpCommand(cmd)} serve --sync`, remove: { program: "claude", args: ["mcp", "remove", "--scope", "user", "flowbrain"] } }),
   },
   {
