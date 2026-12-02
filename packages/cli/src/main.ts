@@ -59,7 +59,7 @@ import { createMulti } from "@flowbrain/mcp";
 import { annotate, BUDGET_HOOK, TARGETS, writeRules, generateRules, hookSessionEnd, hookUserPromptSubmit, repoName, repoOf, type Target } from "@flowbrain/hooks";
 import { draftDir } from "@flowbrain/indexer";
 import { apply, type BrainResult, VIEWER_FILE, ensureGitignore, createRegistry, findRepos, writeViewer, list, propose } from "./brains.js";
-import { doctor, brainState, folderList, indexedRepos, syncFromMcp, sync, repoStateText, stateText } from "./state.js";
+import { doctor, brainState, folderList, indexedRepos, syncFromMcp, sync, repoStateText, stateText, indexOutdated } from "./state.js";
 import { evidence } from "./evidence.js";
 import { ANALYSIS_GUIDE, SPECS_GUIDE, STUDY_GUIDE, FEATURES_GUIDE, TESTS_GUIDE, COMMAND_NAME, SPECS_NAME, STUDY_NAME, FEATURES_NAME, TESTS_NAME } from "./guide.js";
 import { createReport, duration, type Report } from "./progress.js";
@@ -98,6 +98,7 @@ Commands:
   brains propose <folder...>              explores folders and writes a draft flowbrain.yaml with open questions
   brains apply [name]                     creates and indexes the brains in the registry (or just one);
                [--approve-extractors]     --approve-extractors approves the new or changed extractors and runs them
+               [--if-outdated]            --if-outdated reindexes only if this version changed the index format
   extractors [approve [path...]]          the project's extractors and whether this machine approved their content;
              [--without-sandbox]          approve saves their hash (all, or the given ones) so they run when indexing.
                                           A new or changed one never runs until approved, and never from serve --sync.
@@ -213,6 +214,7 @@ Comandos:
   brains propose <carpeta...>             explora carpetas y escribe un borrador de flowbrain.yaml con preguntas abiertas
   brains apply [nombre]                   crea e indexa los cerebros del registro (o uno solo);
                [--approve-extractors]     --approve-extractors aprueba los extractores nuevos o cambiados y los corre
+               [--if-outdated]            --if-outdated reindexa solo si esta versión cambió el formato del índice
   extractors [approve [ruta...]]          los extractores del proyecto y si esta máquina aprobó su contenido; approve
              [--without-sandbox]          guarda su hash (todos, o los indicados) para que corran al indexar. Uno nuevo
                                           o cambiado nunca corre hasta aprobarlo, y nunca desde serve --sync. Fuera de
@@ -428,6 +430,7 @@ export async function execute(
         write: { type: "boolean" },
         guide: { type: "boolean" },
         "guide-tests": { type: "boolean" },
+        "if-outdated": { type: "boolean" },
         force: { type: "boolean" },
         "approve-extractors": { type: "boolean" },
         "without-sandbox": { type: "boolean" },
@@ -633,6 +636,13 @@ export async function execute(
         const registry = await readRegistry(root);
         const only = positionals[2];
         if (only && !registry.brain(only)) throw new QueryError("unknown_node", L(`brain does not exist: ${only}`, `no existe el cerebro: ${only}`));
+        // `--if-outdated` (what the menu runs right after an update): reindex the whole project only when some brain
+        // was indexed or compiled with a format this version replaced; otherwise there is nothing to do.
+        if (o["if-outdated"]) {
+          const outdated = registry.brains.filter((b) => (!only || b.name === only) && indexOutdated(b.root)).map((b) => b.name);
+          if (!outdated.length) return { code: 0, stdout: L("The index is up to date with this version: nothing to reindex.\n", "El índice está al día con esta versión: no hace falta reindexar.\n"), stderr: "" };
+          process.stderr.write(L(`This version changed the index format (${outdated.join(", ")} used the earlier one): reindexing the whole project…\n`, `Esta versión cambió el formato del índice (${outdated.join(", ")} tenía el anterior): reindexo todo el proyecto…\n`));
+        }
         const start = Date.now();
         const rs = await applyWithProgress(registry, only);
         const masked = maskedNotices();

@@ -7,7 +7,9 @@ import { agentsWithMcp, split, refreshMcp } from "../src/agents.js";
 import { wizard } from "../src/wizard.js";
 import { execute } from "../src/main.js";
 import { setLocale, locale } from "../src/locale.js";
-import { action, menuContext, draw, choose, isNewer, options, ANALYSIS_PROMPT, next, lastPublished, type MenuContext, type Environment } from "../src/menu.js";
+import { action, menu, menuContext, draw, choose, isNewer, options, ANALYSIS_PROMPT, next, lastPublished, type MenuContext, type Environment } from "../src/menu.js";
+import { indexOutdated } from "../src/state.js";
+import { GRAPH_FORMAT, INDEX_VERSION } from "@flowbrain/core";
 
 let dir: string;
 beforeEach(async () => {
@@ -133,7 +135,7 @@ describe("menu", () => {
     expect(next({ ...c, missingIndex: ["web"], missingAnalysis: ["web", "api"] })?.key).toBe("reindex");
     expect(next({ ...c, missingAnalysis: ["web", "api"] })).toEqual({ key: "analyze", reason: "full analysis missing in all the brains" });
     // A brain indexed by an earlier FlowBrain is reindexed before the analysis (otherwise the analysis does not see the external effects).
-    expect(next({ ...c, oldIndex: ["api"], missingAnalysis: ["web", "api"] })).toEqual({ key: "reindex", reason: "api indexed by an older FlowBrain (it does not see external effects, the error path or the wrapping of endpoints)" });
+    expect(next({ ...c, oldIndex: ["api"], missingAnalysis: ["web", "api"] })).toEqual({ key: "reindex", reason: "api indexed by an earlier FlowBrain whose index format changed" });
     expect(next(c)?.key).toBe("mcp");
     expect(next({ ...c, mcp: true })).toBeNull();
     const withAnalysis = { ...c, missingAnalysis: ["api"] };
@@ -283,6 +285,42 @@ describe("new version and Update FlowBrain", () => {
     expect(f.runs).toEqual(["npm install -g @nicocroce/flowbrain@latest @/p", "flowbrain setup --mcp @/p"]);
   });
 
+  it("after updating a configured project, the NEW binary reindexes it if the version changed the index format", async () => {
+    const f = fake([], ["s"]);
+    const c: MenuContext = { ...base, registry: "/p/.flowbrain", brains: ["web", "api"], version: "0.1.1", new: "0.2.0" };
+    await action(options(c).find((o) => o.key === "update")!, c, f.e);
+    expect(f.runs).toEqual([
+      "npm install -g @nicocroce/flowbrain@latest @/p",
+      "flowbrain setup --mcp @/p",
+      // Cut at 40 characters by the fake: brains apply --if-outdated --root /p/.flowbrain.
+      "flowbrain brains apply --if-outdated --root /p/.fl @/p",
+    ]);
+    expect(f.output.join("")).toMatch(/needs the project reindexed/);
+  });
+
+  it("a failed reindex after the update says so and points to Re-index", async () => {
+    const f = fake([], ["s"]);
+    f.e.run = async (p, args) => (args.includes("--if-outdated") ? 1 : 0);
+    const c: MenuContext = { ...base, registry: "/p/.flowbrain", brains: ["web"], version: "0.1.1", new: "0.2.0" };
+    await action(options(c).find((o) => o.key === "update")!, c, f.e);
+    expect(f.output.join("")).toMatch(/did not finish[\s\S]*Re-index/);
+  });
+
+  it("opening the menu on a project indexed with an earlier format reindexes it before showing the menu", async () => {
+    const f = fake(["exit"], [""]);
+    const c: MenuContext = { ...base, registry: "/p/.flowbrain", brains: ["web", "api"], oldIndex: ["web", "api"] };
+    await menu("/p", { ...f.e, context: async () => c });
+    expect(f.runs).toEqual(["flowbrain brains apply @/p"]);
+    expect(f.output.join("")).toMatch(/All the brains were indexed by an earlier FlowBrain[\s\S]*reindexing the whole project/);
+  });
+
+  it("an index of the current format does not trigger the reindex on open", async () => {
+    const f = fake(["exit"], []);
+    const c: MenuContext = { ...base, registry: "/p/.flowbrain", brains: ["web"], oldIndex: [] };
+    await menu("/p", { ...f.e, context: async () => c });
+    expect(f.runs).toEqual([]);
+  });
+
   it("refreshMcp registers again only where it points to another version", async () => {
     const cmd = "npx -y @nicocroce/flowbrain@0.1.2";
     const claude = join(dir, "claude.json"), codex = join(dir, "config.toml"), opencode = join(dir, "opencode.json");
@@ -313,5 +351,33 @@ describe("new version notice", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("index format after an update", () => {
+  const brain = async (graph: unknown, files: Record<string, unknown> = {}) => {
+    const root = join(dir, "brain");
+    await mkdir(join(root, "_build/files"), { recursive: true });
+    if (graph !== undefined) await writeFile(join(root, "_build/graph.json"), JSON.stringify(graph));
+    for (const [n, j] of Object.entries(files)) await writeFile(join(root, "_build/files", n), JSON.stringify(j));
+    return root;
+  };
+
+  it("a brain compiled and indexed with the current formats is not outdated", async () => {
+    expect(indexOutdated(await brain({ version: GRAPH_FORMAT }, { "repo-a.json": { version: INDEX_VERSION } }))).toBe(false);
+  });
+
+  it("an older graph format (or a graph without version, before 0.12) is outdated", async () => {
+    expect(indexOutdated(await brain({ version: GRAPH_FORMAT - 1 }, { "repo-a.json": { version: INDEX_VERSION } }))).toBe(true);
+    await rm(join(dir, "brain"), { recursive: true, force: true });
+    expect(indexOutdated(await brain({}, { "repo-a.json": { version: INDEX_VERSION } }))).toBe(true);
+  });
+
+  it("a repo indexed with an older index version is outdated", async () => {
+    expect(indexOutdated(await brain({ version: GRAPH_FORMAT }, { "repo-a.json": { version: INDEX_VERSION }, "repo-b.json": { version: INDEX_VERSION - 1 } }))).toBe(true);
+  });
+
+  it("a brain never compiled is missing, not outdated", async () => {
+    expect(indexOutdated(await brain(undefined))).toBe(false);
   });
 });

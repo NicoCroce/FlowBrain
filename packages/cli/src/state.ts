@@ -1,10 +1,40 @@
 import { compileDirWithViewer } from "@flowbrain/viewer";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
-import { toPosix, warn, profileNotices, lockBrain, loadContext, cmp, commitOf, CompileError, isWithin, IS_TEST, formatError, staleGraph, readGraph, INDEX_VERSION, indexVersion, type Context, type Progress } from "@flowbrain/core";
+import { toPosix, warn, profileNotices, lockBrain, loadContext, cmp, commitOf, CompileError, isWithin, IS_TEST, formatError, staleGraph, readGraph, GRAPH_FORMAT, INDEX_VERSION, indexVersion, type Context, type Progress } from "@flowbrain/core";
 import { writeIndex, index, type ExtractorsOptions } from "@flowbrain/parsers";
 import { L } from "./locale.js";
+
+/**
+ * Whether a compiled brain was indexed or compiled by an earlier FlowBrain whose formats this one replaced: some repo's
+ * manifest (`_build/files/<repo>.json`) has an older `INDEX_VERSION`, or `_build/graph.json` an older `GRAPH_FORMAT`
+ * (a graph without `version` predates 0.12). After an update that changes them, the whole project has to be reindexed.
+ * A brain that was never compiled is not "outdated": it is missing, which the menu handles on its own.
+ */
+export function indexOutdated(root: string): boolean {
+  const graph = join(root, "_build/graph.json");
+  if (!existsSync(graph)) return false;
+  try {
+    const version = (JSON.parse(readFileSync(graph, "utf8")) as { version?: unknown }).version;
+    if (typeof version !== "number" || version < GRAPH_FORMAT) return true;
+  } catch {
+    /* an unreadable graph is reported by compile, not here */
+  }
+  const dir = join(root, "_build/files");
+  try {
+    return readdirSync(dir).filter((n) => n.endsWith(".json")).some((n) => {
+      try {
+        return indexVersion(JSON.parse(readFileSync(join(dir, n), "utf8")) as { version?: unknown }) < INDEX_VERSION;
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
 
 /**
  * A list of folders in a single variable (`FLOWBRAIN_REPOS`, `--repos`, `PATH`): separated by `path.delimiter`

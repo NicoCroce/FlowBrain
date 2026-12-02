@@ -1,9 +1,10 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { emitKeypressEvents } from "node:readline";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { findRegistry, openCommand, pathEntries, readRegistry, resolveOnWindows, shellLine, spawnCommand, INDEX_VERSION, indexVersion } from "@flowbrain/core";
+import { findRegistry, openCommand, pathEntries, readRegistry, resolveOnWindows, shellLine, spawnCommand } from "@flowbrain/core";
+import { indexOutdated } from "./state.js";
 import { AGENTS, agentsWithMcp, analyzeWith, CONFIGS_MCP, connectMcp, chooseAgent, type Agent } from "./agents.js";
 import { VIEWER_FILE } from "./brains.js";
 import { brainCommand, PACKAGE, VERSION } from "./init.js";
@@ -102,22 +103,6 @@ export function lastPublished(env: NodeJS.ProcessEnv = process.env): Promise<str
   return lastCache;
 }
 
-/** Some repo of the brain was indexed by an earlier FlowBrain (`version` of `_build/files/<repo>.json`). */
-function previousIndex(root: string): boolean {
-  const dir = join(root, "_build/files");
-  try {
-    return readdirSync(dir).filter((n) => n.endsWith(".json")).some((n) => {
-      try {
-        return indexVersion(JSON.parse(readFileSync(join(dir, n), "utf8")) as { version?: unknown }) < INDEX_VERSION;
-      } catch {
-        return false;
-      }
-    });
-  } catch {
-    return false;
-  }
-}
-
 export async function menuContext(
   cwd: string,
   environment: { hasCommand(displayName: string): boolean; mcpConfig?: string[]; last?: () => Promise<string | null> } = { hasCommand: hasCommand },
@@ -139,7 +124,7 @@ export async function menuContext(
     registry: registry,
     brains: brains,
     missingIndex: list.filter((c) => !existsSync(join(c.root, "_build/graph.json"))).map((c) => c.name),
-    oldIndex: list.filter((c) => existsSync(join(c.root, "_build/graph.json")) && previousIndex(c.root)).map((c) => c.name),
+    oldIndex: list.filter((c) => indexOutdated(c.root)).map((c) => c.name),
     missingAnalysis: list.filter((c) => !existsSync(join(c.root, "profile.md")) && !existsSync(join(c.root, "profiles"))).map((c) => c.name),
     viewer: viewer,
     mcp: mcpIn.length > 0,
@@ -217,7 +202,7 @@ export function next(c: MenuContext): { key: Key; reason: string } | null {
   const names = (xs: string[]) => (xs.length === c.brains.length && xs.length > 1 ? L("all the brains", "todos los cerebros") : xs.join(", "));
   if (!c.registry || !c.brains.length) return { key: "configure", reason: L("the project is not set up", "el proyecto no está configurado") };
   if (c.missingIndex.length) return { key: "reindex", reason: L(`${names(c.missingIndex)} not indexed yet`, `falta indexar ${names(c.missingIndex)}`) };
-  if (c.oldIndex?.length) return { key: "reindex", reason: L(`${names(c.oldIndex)} indexed by an older FlowBrain (it does not see external effects, the error path or the wrapping of endpoints)`, `${names(c.oldIndex)} lo indexó un FlowBrain anterior (no ve los efectos externos, el camino de error ni la envoltura de los endpoints)`) };
+  if (c.oldIndex?.length) return { key: "reindex", reason: L(`${names(c.oldIndex)} indexed by an earlier FlowBrain whose index format changed`, `${names(c.oldIndex)} lo indexó un FlowBrain anterior y cambió el formato del índice`) };
   if (c.missingAnalysis.length) return { key: "analyze", reason: L(`full analysis missing in ${names(c.missingAnalysis)}`, `falta el análisis completo en ${names(c.missingAnalysis)}`) };
   if (!c.mcp) return { key: "mcp", reason: L("no agent queries FlowBrain yet", "ningún agente consulta FlowBrain todavía") };
   return null;
@@ -427,7 +412,7 @@ async function update(c: MenuContext, e: Environment): Promise<void> {
     }
     // The new binary brings the machine up to date and registers the MCP again with its version (the old one would stay pinned).
     await e.run("flowbrain", ["setup", "--mcp"], c.project);
-    e.write(L("FlowBrain updated. If something in the index changed, pick Re-index.\n", "FlowBrain actualizado. Si cambió algo del índice, elegí Reindexar.\n"));
+    await reindexIfRequired(c, e, "flowbrain", []);
     return;
   }
   const repo = repoFlowbrain();
@@ -443,7 +428,42 @@ async function update(c: MenuContext, e: Environment): Promise<void> {
   // The new code brings the machine up to date (Claude Code commands and hooks); this process still has the old one.
   const line = shellLine(process.platform, `${brainCommand()} setup --mcp`);
   await e.run(line.program, line.args, c.project);
-  e.write(L("FlowBrain updated. If something in the index changed, pick Re-index.\n", "FlowBrain actualizado. Si cambió algo del índice, elegí Reindexar.\n"));
+  const fresh = shellLine(process.platform, brainCommand());
+  await reindexIfRequired(c, e, fresh.program, fresh.args);
+}
+
+/**
+ * After an update: this process still runs the old code, so it cannot know whether the new version changed the index
+ * format. The NEW binary decides (`brains apply --if-outdated`): if any brain was indexed or compiled with a format the
+ * new version replaced (a breaking change), it reindexes the whole project; otherwise it does nothing.
+ */
+async function reindexIfRequired(c: MenuContext, e: Environment, program: string, prefix: string[]): Promise<void> {
+  if (!c.registry || !c.brains.length) {
+    e.write(L("FlowBrain updated.\n", "FlowBrain actualizado.\n"));
+    return;
+  }
+  e.write(L("FlowBrain updated. Checking whether the new version needs the project reindexed…\n", "FlowBrain actualizado. Reviso si la versión nueva necesita reindexar el proyecto…\n"));
+  if ((await e.run(program, [...prefix, "brains", "apply", "--if-outdated", "--root", c.registry], c.project)) !== 0)
+    e.write(L("The reindex did not finish: check the message above and pick Re-index.\n", "La reindexación no terminó: revisá el mensaje de arriba y elegí Reindexar.\n"));
+}
+
+/**
+ * A project indexed by an earlier FlowBrain whose index or graph format changed (it was updated outside the menu, or by a
+ * version whose menu did not reindex): its answers would be incomplete or unreadable, so it is reindexed before
+ * showing the menu, saying why.
+ */
+export async function reindexOutdated(c: MenuContext, e: Environment): Promise<boolean> {
+  if (!c.registry || !c.oldIndex?.length) return false;
+  const all = c.oldIndex.length === c.brains.length && c.brains.length > 1;
+  e.write(
+    L(
+      `${all ? "All the brains were" : `${c.oldIndex.join(", ")} ${c.oldIndex.length === 1 ? "was" : "were"}`} indexed by an earlier FlowBrain whose index format changed in this version: reindexing the whole project…\n`,
+      `${all ? "Todos los cerebros los indexó" : `${c.oldIndex.join(", ")} lo indexó`} un FlowBrain anterior y esta versión cambió el formato del índice: reindexo todo el proyecto…\n`,
+    ),
+  );
+  const r = await e.flowbrain(["brains", "apply"], c.project);
+  e.write(r.stdout + (r.stderr ? r.stderr : ""));
+  return true;
 }
 
 export async function menu(cwd: string, e: Environment, optionsMenu: { forceMenu?: boolean } = {}): Promise<void> {
@@ -453,6 +473,8 @@ export async function menu(cwd: string, e: Environment, optionsMenu: { forceMenu
   if (!initial.registry && !optionsMenu.forceMenu) {
     await wizard(initial, e);
     // So the wizard's summary is not erased: the menu appears only when the person asks for it.
+    await e.ask(L("\nEnter to go to the menu ", "\nEnter para ir al menú "));
+  } else if (await reindexOutdated(initial, e)) {
     await e.ask(L("\nEnter to go to the menu ", "\nEnter para ir al menú "));
   }
   for (;;) {
