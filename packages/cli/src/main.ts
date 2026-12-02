@@ -51,6 +51,7 @@ import {
   evaluate,
   readQuestions,
   verifyDir,
+  samePath,
   type Context,
   type Projection,
 } from "@flowbrain/core";
@@ -337,11 +338,15 @@ async function prepareMachine(env: NodeJS.ProcessEnv, cwd: string, settingsOpt?:
   const cmd = brainCommand(env);
   const settings = settingsOpt !== undefined ? resolve(cwd, settingsOpt) : join(homedir(), ".claude/settings.json");
   const bin = VERSION === "dev" || binOpt !== undefined ? await installCommand(env, binOpt !== undefined ? resolve(cwd, binOpt) : undefined) : null;
+  const addPath = (dir: string) =>
+    process.platform === "win32"
+      ? L(`add ${dir} to your PATH (Settings > System > About > Advanced system settings > Environment Variables)`, `agregá ${dir} a tu PATH (Configuración > Sistema > Acerca de > Configuración avanzada del sistema > Variables de entorno)`)
+      : L(`add export PATH="${dir}:$PATH" to your ~/.zshrc or ~/.bashrc`, `agregá export PATH="${dir}:$PATH" a tu ~/.zshrc o ~/.bashrc`);
   const lineBin = bin
     ? [
         L(
-          `flowbrain command at ${bin.file}${bin.inPath ? "" : ` (that folder is not in your PATH: add export PATH="${dirname(bin.file)}:$PATH" to your ~/.zshrc)`}.`,
-          `Comando flowbrain en ${bin.file}${bin.inPath ? "" : ` (esa carpeta no está en tu PATH: agregá export PATH="${dirname(bin.file)}:$PATH" a tu ~/.zshrc)`}.`,
+          `flowbrain command at ${bin.file}${bin.inPath ? "" : ` (that folder is not in your PATH: ${addPath(dirname(bin.file))})`}.`,
+          `Comando flowbrain en ${bin.file}${bin.inPath ? "" : ` (esa carpeta no está en tu PATH: ${addPath(dirname(bin.file))})`}.`,
         ),
       ]
     : [];
@@ -1148,7 +1153,7 @@ const real = (p: string) => {
     return resolve(p);
   }
 };
-const isMain = process.argv[1] !== undefined && real(fileURLToPath(import.meta.url)) === real(process.argv[1]);
+const isMain = process.argv[1] !== undefined && samePath(real(fileURLToPath(import.meta.url)), real(process.argv[1]));
 if (isMain && process.argv[2] === "serve") {
   const { serve } = await import("@flowbrain/mcp");
   // Automatic indexing (on MCP queries): a new or changed extractor (a `git pull`) never runs from here.

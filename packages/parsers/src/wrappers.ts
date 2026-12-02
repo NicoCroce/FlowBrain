@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readText } from "./read-text.js";
 import { METHODS_WITH_WRAPPER, normalizePath } from "@flowbrain/core";
 import { join } from "node:path";
 import { packageOf, type WrapperScope, type RawFile, type RawEndpoint, type Wrapper, type Extraction, type SourceRepo, type WrapperRole } from "./types.js";
@@ -162,7 +162,7 @@ function clean(src: string, echo: Ecosystem, clearTexts: boolean): string {
 function source(repo: SourceRepo, file: string, echo: Ecosystem): Source | null {
   let src: string;
   try {
-    src = readFileSync(join(repo.root, file), "utf8");
+    src = readText(join(repo.root, file));
   } catch {
     return null;
   }

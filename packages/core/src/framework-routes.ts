@@ -64,7 +64,7 @@ export function readFrameworkRoutes(text: string): FrameworkRoute[] {
   const json = /^\s*[[{]/.test(text) ? fromJson(text) : null;
   if (json) return json;
   const out: FrameworkRoute[] = [];
-  text.split("\n").forEach((l, i) => {
+  text.split(/\r?\n/).forEach((l, i) => {
     const line = i + 1;
     // Nest: `[RouterExplorer] Mapped {/users/:id, GET} route`.
     const nest = /Mapped \{([^,}]+),\s*(\w+)\}/.exec(l);

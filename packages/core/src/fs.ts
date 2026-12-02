@@ -3,6 +3,8 @@ import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "nod
 import { dirname, join } from "node:path";
 import { cmp } from "./canonical.js";
 import { compile, inputsFingerprint, type Inputs, type Source, type Outputs } from "./compile.js";
+import { normalizeEol } from "./paths.js";
+import { eolOf, withEol } from "./platform.js";
 import { warn, type Progress } from "./progress.js";
 import { VERIFICATION_PATH } from "./schema.js";
 
@@ -36,6 +38,23 @@ export async function readInputs(root: string): Promise<Inputs> {
 }
 
 /**
+ * `rename` over an existing file. On Windows it fails with EPERM/EBUSY/EACCES while a reader (another process, an antivirus
+ * scan) has the target open; the lock is gone in milliseconds, so it is retried a few times before giving up.
+ */
+async function renameRetrying(from: string, to: string, attempts = 8): Promise<void> {
+  for (let n = 1; ; n++) {
+    try {
+      await rename(from, to);
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (n >= attempts || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) throw e;
+      await new Promise((r) => setTimeout(r, 15 * n));
+    }
+  }
+}
+
+/**
  * Writes a file in one go: first to a temporary file next to it and then `rename`, which on the same file system is atomic.
  * A concurrent reader sees the old file or the new one, never one half written (the audit measured 19 of 1,225 reads of
  * `graph.json` broken while compiling; dec. 293).
@@ -45,7 +64,7 @@ export async function writeAtomic(target: string, content: string): Promise<void
   const tmp = `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   try {
     await writeFile(tmp, content, "utf8");
-    await rename(tmp, target);
+    await renameRetrying(tmp, target);
   } catch (e) {
     await rm(tmp, { force: true });
     throw e;
@@ -116,8 +135,9 @@ export async function writeOutputs(root: string, s: Outputs): Promise<string[]> 
     } catch {
       previous = null;
     }
-    if (previous === fresh) continue;
-    await writeAtomic(target, fresh);
+    // A file the person's git turned into CRLF (autocrlf on Windows) is the same file: it is neither rewritten nor flipped back to LF.
+    if (previous !== null && normalizeEol(previous) === normalizeEol(fresh)) continue;
+    await writeAtomic(target, previous === null ? fresh : withEol(normalizeEol(fresh), eolOf(previous)));
     written.push(path);
   }
   return written;

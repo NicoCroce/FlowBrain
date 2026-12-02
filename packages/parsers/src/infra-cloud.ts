@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readText } from "./read-text.js";
 import { join, posix } from "node:path";
 import { parse, parseAllDocuments } from "yaml";
 import { cmp, cleanUrl, METHODS } from "@flowbrain/core";
@@ -493,7 +493,7 @@ export function cloud(repo: SourceRepo, alreadyRead: (a: string) => boolean): Cl
   const read = (a: string) => {
     if (!cache.has(a)) {
       try {
-        const t = readFileSync(join(repo.root, a), "utf8");
+        const t = readText(join(repo.root, a));
         // No cap of its own: the repo listing already skips (and reports) files that are too large (dec. 268).
         cache.set(a, t);
       } catch {

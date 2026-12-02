@@ -1,3 +1,4 @@
+import { normalizeEol } from "./paths.js";
 import { isMap, isScalar, isSeq, parseDocument, type Document } from "yaml";
 
 /**
@@ -64,7 +65,8 @@ export function migrateLegacyYaml(doc: Document): boolean {
 
 /** Parses a brain YAML file with the Spanish names of older versions migrated (a YAML error throws, as `parse` does). */
 export function parseLegacyYaml(text: string): unknown {
-  const doc = parseDocument(text, { version: "1.2", schema: "core" });
+  // CRLF and a BOM (Windows editors) are normalized first: the lines and the first key read the same everywhere.
+  const doc = parseDocument(normalizeEol(text.replace(/^\uFEFF/, "")), { version: "1.2", schema: "core" });
   if (doc.errors.length) throw doc.errors[0]!;
   migrateLegacyYaml(doc);
   return doc.toJS();

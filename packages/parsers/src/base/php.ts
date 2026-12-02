@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readText } from "../read-text.js";
 import { join } from "node:path";
 import type { Node } from "web-tree-sitter";
 import { getParser } from "../php-parser.js";
@@ -368,7 +368,7 @@ export async function readBasePhp(repo: SourceRepo, filter: (path: string) => bo
   for (const path of files) {
     let src: string;
     try {
-      src = readFileSync(join(repo.root, path), "utf8");
+      src = readText(join(repo.root, path));
     } catch {
       continue;
     }

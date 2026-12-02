@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { findRegistry, isRegistry } from "@flowbrain/core";
 import { createMulti } from "./multi.js";
@@ -22,5 +23,5 @@ export async function serve(argv: string[], env: NodeJS.ProcessEnv = process.env
 }
 
 // Only when this file is run directly; inside the bundled package everything is one file and it starts the CLI.
-const isMain = process.argv[1] !== undefined && /[\\/]mcp[\\/]src[\\/]main\.[cm]?[jt]s$/.test(process.argv[1]) && import.meta.url === new URL(`file://${resolve(process.argv[1])}`).href;
+const isMain = process.argv[1] !== undefined && /[\\/]mcp[\\/]src[\\/]main\.[cm]?[jt]s$/.test(process.argv[1]) && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
 if (isMain) await serve(process.argv.slice(2));

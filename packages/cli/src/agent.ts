@@ -1,8 +1,8 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { loadContext, DRIFT_CLOSING, parsePage, HOW_TO_RESOLVE_DRIFT, QueryError, specs, DRIFT_RULES, filesFidelity, fidelityPlan, TEST_REF, type Context, type FileFidelity, type Registry, type Signal } from "@flowbrain/core";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { isInside, killChild, toPosix, spawnCommand, loadContext, DRIFT_CLOSING, parsePage, HOW_TO_RESOLVE_DRIFT, QueryError, specs, DRIFT_RULES, filesFidelity, fidelityPlan, TEST_REF, type Context, type FileFidelity, type Registry, type Signal } from "@flowbrain/core";
 import type { ViewerDrift } from "@flowbrain/viewer";
 import { compileDirWithViewer } from "@flowbrain/viewer";
 import { reviewedDraft } from "./drafts.js";
@@ -464,7 +464,7 @@ export function pendingClosing(ref: string): string {
 /** What the agent said it could not resolve: the last ```flowbrain-pending block (ref → reason). */
 export function agentPending(text: string | undefined): Map<string, string> {
   const out = new Map<string, string>();
-  const blocks = [...(text ?? "").matchAll(/```flowbrain-pending\s*\n([\s\S]*?)```/g)];
+  const blocks = [...(text ?? "").matchAll(/```flowbrain-pending[ \t]*\r?\n([\s\S]*?)```/g)];
   const last = blocks[blocks.length - 1];
   if (!last) return out;
   let list: unknown;
@@ -586,8 +586,9 @@ export function requestHints(type: RequestType, request: string): string {
  */
 export function whereIsRepo(repo: string, path: string, cwd: string): string {
   const rel = relative(cwd, path);
-  const folder = !rel ? "." : rel.startsWith("..") || isAbsolute(rel) ? resolve(path) : rel;
-  return `Where the repo is: ${repo} is the folder \`${folder}/\`${folder === resolve(path) ? "" : " (from the working folder)"}, so a reference ${repo}:path is the file \`${folder === "." ? "" : `${folder}/`}path\`.`;
+  const raw = !rel ? "." : rel.startsWith("..") || isAbsolute(rel) ? resolve(path) : rel;
+  const folder = toPosix(raw);
+  return `Where the repo is: ${repo} is the folder \`${folder}/\`${raw === resolve(path) ? "" : " (from the working folder)"}, so a reference ${repo}:path is the file \`${folder === "." ? "" : `${folder}/`}path\`.`;
 }
 
 /** A batch's request: the rules and how it must answer (the server notes; the agent does not touch the pages). */
@@ -776,7 +777,7 @@ export async function resolvedInDraft(root: string, x: Pick<PageItem, "feature">
 
 /** What the agent answered: the list of the last ```flowbrain-results block (the old name `flowbrain-resultados` is also accepted), already validated. */
 export function extractResults(text: string): { results: RuleResult[]; errors: string[] } {
-  const blocks = [...text.matchAll(/```flowbrain-(?:results|resultados)\s*\n([\s\S]*?)```/g)];
+  const blocks = [...text.matchAll(/```flowbrain-(?:results|resultados)[ \t]*\r?\n([\s\S]*?)```/g)];
   const last = blocks[blocks.length - 1];
   if (!last) return { results: [], errors: ["the answer has no flowbrain-results block"] };
   let list: unknown;
@@ -833,7 +834,7 @@ export interface Agent {
 function gitStatus(repo: string): Set<string> | null {
   const r = spawnSync("git", ["status", "--porcelain", "--untracked-files=all"], { cwd: repo, encoding: "utf8", timeout: 20_000 });
   if (r.status !== 0) return null;
-  return new Set(r.stdout.split("\n").filter(Boolean).map((l) => l.slice(3)));
+  return new Set(r.stdout.split(/\r?\n/).filter(Boolean).map((l) => l.slice(3)));
 }
 
 export interface AgentOptions {
@@ -931,19 +932,19 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     const all = [...new Set(reg.brains.flatMap((c) => c.repos.map((r) => r.path)))];
     const repos = onlyRepo ? [onlyRepo] : all;
     const before = new Map(repos.map((r) => [r, gitStatus(r)]));
-    const outside = all.filter((r) => !resolve(r).startsWith(cwd + sep));
+    const outside = all.filter((r) => !isInside(resolve(r), cwd));
     const roots = t.brains.map((n) => reg.brain(n)?.root).filter((r): r is string => !!r).map((r) => resolve(r));
     const request = onlyRepo && t.repo ? `${t.request.trim()}\n\n${whereIsRepo(t.repo, onlyRepo, cwd)}` : t.request;
     const { command: command, args } = a.build({ prompt: requestHints(t.type, request), ...(t.model ? { model: t.model } : {}), cwd, extraFolders: outside, ...requestPermissions(t.type, roots, t.type === "test" ? repos.map((r) => resolve(r)) : onlyRepo ? [resolve(onlyRepo)] : []) });
     await new Promise<void>((ready) => {
-      const p = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, FLOWBRAIN_ROOT: reg.folder } });
+      const p = spawnCommand(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, FLOWBRAIN_ROOT: reg.folder } });
       processes.set(t.id, p);
       // A hung agent does not run forever: past the deadline it is terminated and the batch ends with a "timeout" error.
       let expired = false;
       const clock = setTimeout(() => {
         expired = true;
         t.error = "timeout";
-        p.kill("SIGTERM");
+        killChild(p);
       }, agentDeadlineMs());
       clock.unref?.();
       let rest = "", errors = "";
@@ -954,7 +955,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       p.stdout!.setEncoding("utf8");
       p.stdout!.on("data", (d: string) => {
         rest += d;
-        const lines = rest.split("\n");
+        const lines = rest.split(/\r?\n/);
         rest = lines.pop() ?? "";
         for (const l of lines) {
           if (!l.trim()) continue;
@@ -983,7 +984,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
           t.error = "timeout";
           return ready();
         }
-        if (code !== 0 && !t.error) t.error = errors.trim().split("\n").slice(-3).join(" ") || `${a.name} exited with code ${code}`;
+        if (code !== 0 && !t.error) t.error = errors.trim().split(/\r?\n/).slice(-3).join(" ") || `${a.name} exited with code ${code}`;
         ready();
       });
     });
@@ -1382,7 +1383,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       const p = processes.get(id);
       t.status = "cancelled";
       t.finished = Date.now();
-      if (p) p.kill("SIGTERM");
+      if (p) killChild(p);
       return t;
     },
     cancelRun(id) {

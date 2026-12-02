@@ -3,7 +3,7 @@ import { access, chmod, constants, mkdir, readFile, writeFile } from "node:fs/pr
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cmp } from "@flowbrain/core";
+import { binDirs, cmp, pathEntries, splitWords, wrapperScript } from "@flowbrain/core";
 import { folderList } from "./state.js";
 import { L } from "./locale.js";
 
@@ -18,10 +18,21 @@ export function brainCommand(env: NodeJS.ProcessEnv = process.env): string {
   if (VERSION !== "dev") return `npx -y ${PACKAGE}@${VERSION}`;
   const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
   // Direct, without going through pnpm: so the command runs in the folder it is called from.
-  return `${quotes(join(repo, "node_modules/.bin/tsx"))} ${quotes(join(repo, "packages/cli/src/main.ts"))}`;
+  return `${quotes(join(repo, process.platform === "win32" ? "node_modules/.bin/tsx.cmd" : "node_modules/.bin/tsx"))} ${quotes(join(repo, "packages/cli/src/main.ts"))}`;
 }
 
-export const quotes = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+/** One word of a command line: bare when it is safe, otherwise in single quotes (POSIX shells) or double quotes (Windows, where `cmd.exe` does not know single ones). */
+export const quotes = (s: string, platform: NodeJS.Platform = process.platform) =>
+  /^[\w@%+=:,./-]+$/.test(s) ? s : platform === "win32" ? `"${s.replace(/"/g, '\\"')}"` : `'${s.replace(/'/g, `'\\''`)}'`;
+
+/**
+ * The command an MCP client launches. On native Windows a client cannot start a `.cmd` shim (`npx`, `tsx.cmd`) directly: it goes
+ * through `cmd /c`, as Claude Code's own documentation says for `npx` servers.
+ */
+export function mcpCommand(cmd: string, platform: NodeJS.Platform = process.platform): string {
+  const first = splitWords(cmd)[0] ?? "";
+  return platform === "win32" && (/^npx(\.cmd)?$/i.test(first) || /\.(cmd|bat)$/i.test(first)) ? `cmd /c ${cmd}` : cmd;
+}
 
 /** SCHEMA.md that ships with the package (dist/../SCHEMA.md) or with the repo in development. */
 async function readSchema(): Promise<string> {
@@ -92,7 +103,7 @@ export async function init(
     const settings = options.settings ?? join(homedir(), ".claude/settings.json");
     hooks = { settings, change: await installHooksClaudeCode(settings, base) };
   }
-  return { root: root, created: [...new Set(created)].sort(cmp), hooks, command: cmd, mcp: `claude mcp add --scope user flowbrain -- ${cmd} serve --root ${quotes(root)}` };
+  return { root: root, created: [...new Set(created)].sort(cmp), hooks, command: cmd, mcp: `claude mcp add --scope user flowbrain -- ${mcpCommand(cmd)} serve --root ${quotes(root)}` };
 }
 
 type Settings = { hooks?: Record<string, Array<{ matcher?: string; hooks?: Array<{ type?: string; command?: string }> }>> } & Record<string, unknown>;
@@ -158,17 +169,24 @@ export async function backUp(file: string, previous: string, now = new Date()): 
  * same code. With the package installed (`npm i -g @nicocroce/flowbrain`) it is not needed. Returns where it ended up and whether that directory
  * is in the PATH.
  */
-export async function installCommand(env: NodeJS.ProcessEnv = process.env, bin?: string): Promise<{ file: string; inPath: boolean }> {
-  const inPath = folderList(env.PATH);
+export async function installCommand(
+  env: NodeJS.ProcessEnv = process.env,
+  bin?: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<{ file: string; inPath: boolean }> {
+  const inPath = pathEntries(env.PATH, platform).map((d) => (platform === "win32" ? d.replace(/[\\/]+$/, "").toLowerCase() : d));
+  const has = (d: string) => inPath.includes(platform === "win32" ? d.toLowerCase() : d);
   const writable = (d: string) => access(d, constants.W_OK).then(() => true, () => false);
-  const local = join(homedir(), ".local/bin");
-  // `--bin` accepts the folder or the file itself (`…/bin/flowbrain`).
-  let dir = bin && basename(bin) === "flowbrain" ? dirname(bin) : bin;
-  if (!dir) for (const d of ["/opt/homebrew/bin", "/usr/local/bin", local]) if (inPath.includes(d) && (await writable(d))) { dir = d; break; }
-  dir ??= local;
+  const { candidates, fallback } = binDirs(platform, env, homedir());
+  const wrapper = wrapperScript(platform, brainCommand(env));
+  // `--bin` accepts the folder or the file itself (`…/bin/flowbrain`, `…\bin\flowbrain.cmd`).
+  const isFile = bin && /^flowbrain(\.cmd)?$/i.test(basename(bin.replace(/\\/g, "/")));
+  let dir = bin && isFile ? dirname(bin) : bin;
+  if (!dir) for (const d of candidates) if (has(d) && (await writable(d))) { dir = d; break; }
+  dir ??= fallback;
   await mkdir(dir, { recursive: true });
-  const file = join(dir, "flowbrain");
-  await writeFile(file, `#!/bin/sh\n# Written by \`flowbrain install\`.\nexec ${brainCommand(env)} "$@"\n`, "utf8");
-  await chmod(file, 0o755);
-  return { file: file, inPath: inPath.includes(dir) };
+  const file = join(dir, wrapper.name);
+  await writeFile(file, wrapper.content, "utf8");
+  if (wrapper.executable) await chmod(file, 0o755);
+  return { file: file, inPath: has(dir) };
 }

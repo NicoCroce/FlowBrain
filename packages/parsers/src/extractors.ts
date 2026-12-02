@@ -1,6 +1,7 @@
+import { readText } from "./read-text.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, constants, existsSync, readFileSync, realpathSync } from "node:fs";
+import { accessSync, constants, existsSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -513,7 +514,7 @@ export async function runExtractors(brainRoot: string, repoId: string, repo: Sou
   const previousList = await readFile(join(brainRoot, EXTRACTORS_REPORT_PATH(repoId)), "utf8").then((t) => (JSON.parse(t) as { extractors?: ExtractorReport[] }).extractors ?? [], () => [] as ExtractorReport[]);
   const inRepo = new Set(repo.files);
   const texts = new Map<string, string[]>();
-  const textOf = (a: string) => texts.get(a) ?? texts.set(a, readFileSync(join(repo.root, a), "utf8").split("\n")).get(a)!;
+  const textOf = (a: string) => texts.get(a) ?? texts.set(a, readText(join(repo.root, a)).split("\n")).get(a)!;
   const linesOf = (a: string) => textOf(a).length;
   const reports: ExtractorReport[] = [];
   // What came from the parsers: it is the only thing an extractor can correct or remove.
@@ -885,7 +886,7 @@ export async function runExtractors(brainRoot: string, repoId: string, repo: Sou
       inf.accepted.imports++;
     }
     // What is cited has to be written on that line: the name of the component or of the imported symbol.
-    const namesIn = (file: string, line: number, name: string) => (readFileSync(join(repo.root, file), "utf8").split("\n")[line - 1] ?? "").includes(name);
+    const namesIn = (file: string, line: number, name: string) => (readText(join(repo.root, file)).split("\n")[line - 1] ?? "").includes(name);
     for (const d of list(output["components"])) {
       const m = quote(d["file"], d["line"]) ?? (!isText(d["name"]) ? "`name` is missing" : !namesIn(d["file"] as string, d["line"] as number, d["name"] as string) ? "the name does not appear on that line" : null);
       if (m) {
@@ -1053,7 +1054,7 @@ export async function runExtractors(brainRoot: string, repoId: string, repo: Sou
         continue;
       }
       // The table or some of its columns has to appear in the cited file.
-      const text = readFileSync(join(repo.root, d["file"] as string), "utf8").toLowerCase();
+      const text = readText(join(repo.root, d["file"] as string)).toLowerCase();
       if (![d["table"] as string, ...cols.map((c) => c["name"] as string)].some((n) => text.includes(n.toLowerCase()))) {
         reject("schema", d, "neither the table nor its columns appear in that file");
         continue;

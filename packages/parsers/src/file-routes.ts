@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readText } from "./read-text.js";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { normalizePath } from "@flowbrain/core";
 import type { SourceRepo } from "./types.js";
@@ -61,7 +62,7 @@ export function routesFolders(repo: SourceRepo): RoutesFolder[] {
     const en = (r: string) => (pkg ? `${pkg}/${r}` : r);
     let deps: string[] = [];
     try {
-      const pj = JSON.parse(readFileSync(join(repo.root, en("package.json")), "utf8")) as Record<string, Record<string, string> | undefined>;
+      const pj = JSON.parse(readText(join(repo.root, en("package.json")))) as Record<string, Record<string, string> | undefined>;
       deps = [...Object.keys(pj["dependencies"] ?? {}), ...Object.keys(pj["devDependencies"] ?? {})];
     } catch {
       /* no package.json: only by config file */

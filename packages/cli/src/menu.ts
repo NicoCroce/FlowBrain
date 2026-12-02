@@ -1,10 +1,9 @@
-import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { emitKeypressEvents } from "node:readline";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { findRegistry, readRegistry, INDEX_VERSION, indexVersion } from "@flowbrain/core";
+import { findRegistry, openCommand, pathEntries, readRegistry, resolveOnWindows, shellLine, spawnCommand, INDEX_VERSION, indexVersion } from "@flowbrain/core";
 import { AGENTS, agentsWithMcp, analyzeWith, CONFIGS_MCP, connectMcp, chooseAgent, type Agent } from "./agents.js";
 import { VIEWER_FILE } from "./brains.js";
 import { brainCommand, PACKAGE, VERSION } from "./init.js";
@@ -343,7 +342,11 @@ async function changeLocale(e: Environment): Promise<void> {
   );
 }
 
-const opener = () => (process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open");
+/** Opens a URL or a file in the default application: `open` (macOS), `cmd /c start` (Windows), `xdg-open` (Linux). */
+const opener = (target: string, e: Environment, cwd: string) => {
+  const o = openCommand(process.platform, target);
+  return e.run(o.command, o.args, cwd);
+};
 
 /** Ctrl+C while the viewer runs: it stops it and goes back to the menu instead of closing FlowBrain. */
 const waitForSigint = () => new Promise<void>((ok) => process.once("SIGINT", () => ok()));
@@ -357,7 +360,7 @@ export async function openViewer(c: MenuContext, e: Environment): Promise<void> 
     ? await (e.localViewer ?? ((reg) => prepareViewer(reg, realDeps(reg))))(c.registry).catch((x: Error) => ({ mode: "static" as const, reason: x.message }))
     : { mode: "static", reason: L("the project has no .flowbrain/", "el proyecto no tiene .flowbrain/") };
   if (r.mode === "reuses") {
-    await e.run(opener(), [r.url], c.project);
+    await opener(r.url, e, c.project);
     e.write(
       L(
         `A FlowBrain viewer was already running for this project: opened ${r.url}\nI did not start another one. Stop it with Ctrl+C in the terminal where it was opened.\n`,
@@ -367,7 +370,7 @@ export async function openViewer(c: MenuContext, e: Environment): Promise<void> 
     return;
   }
   if (r.mode === "new") {
-    await e.run(opener(), [r.url], c.project);
+    await opener(r.url, e, c.project);
     e.write(
       [
         L(`Editable viewer at ${r.url}`, `Visor con edición en ${r.url}`),
@@ -396,7 +399,7 @@ export async function openViewer(c: MenuContext, e: Environment): Promise<void> 
     );
     return;
   }
-  await e.run(opener(), [c.viewer], c.project);
+  await opener(c.viewer, e, c.project);
   e.write(
     L(
       `Could not open the viewer on localhost: ${r.reason}.\nOpened the static file, which shows the same but does not save fixes: ${c.viewer}\n` +
@@ -438,7 +441,8 @@ async function update(c: MenuContext, e: Environment): Promise<void> {
     return;
   }
   // The new code brings the machine up to date (Claude Code commands and hooks); this process still has the old one.
-  await e.run("sh", ["-c", `${brainCommand()} setup --mcp`], c.project);
+  const line = shellLine(process.platform, `${brainCommand()} setup --mcp`);
+  await e.run(line.program, line.args, c.project);
   e.write(L("FlowBrain updated. If something in the index changed, pick Re-index.\n", "FlowBrain actualizado. Si cambió algo del índice, elegí Reindexar.\n"));
 }
 
@@ -461,7 +465,8 @@ export async function menu(cwd: string, e: Environment, optionsMenu: { forceMenu
 }
 
 function hasCommand(name: string): boolean {
-  return (process.env.PATH ?? "").split(process.platform === "win32" ? ";" : ":").some((d) => d && existsSync(join(d, name)));
+  if (process.platform === "win32") return resolveOnWindows(name) !== null;
+  return pathEntries(process.env.PATH).some((d) => existsSync(join(d, name)));
 }
 
 /** The real terminal: keys in raw mode, questions with readline and programs with the terminal attached. */
@@ -471,7 +476,7 @@ export function terminal(flowbrain: Environment["flowbrain"]): Environment {
     flowbrain,
     run: (program, args, cwd) =>
       new Promise((res) => {
-        const p = spawn(program, args, { cwd, stdio: "inherit" });
+        const p = spawnCommand(program, args, { cwd, stdio: "inherit" });
         p.on("error", () => res(127));
         p.on("close", (code) => res(code ?? 1));
       }),

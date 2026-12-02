@@ -1,7 +1,8 @@
-import { readFileSync } from "node:fs";
+import { readText } from "./read-text.js";
 import { dirname, join, resolve } from "node:path";
 import ts from "typescript";
-import { cmp, cleanUrl, normalizePath } from "@flowbrain/core";
+import { cmp, cleanUrl, normalizePath, toPosix, normalizeEol } from "@flowbrain/core";
+import { tsRoot } from "./ts-paths.js";
 import { analyzeUrl, type Part } from "./url.js";
 import { everyMs, isCron, readProtos, rpcOf, cronPath, grpcPath, protoService, type ProtoService } from "./entrypoints.js";
 import { libraryByAliasOf, librariesByAlias } from "./alias.js";
@@ -194,7 +195,7 @@ function workspacePackages(repo: SourceRepo): Map<string, WorkspacePackage> {
     if (a !== "package.json" && !a.endsWith("/package.json")) continue;
     let pj: Record<string, unknown>;
     try {
-      pj = JSON.parse(readFileSync(join(repo.root, a), "utf8")) as Record<string, unknown>;
+      pj = JSON.parse(readText(join(repo.root, a))) as Record<string, unknown>;
     } catch {
       continue;
     }
@@ -255,6 +256,8 @@ function createProgram(repo: SourceRepo, onRead?: () => void): { program: ts.Pro
     optionsByPackage.set(pkg, o);
   }
   const workspace = workspacePackages(repo);
+  // TypeScript reports every path with `/`, while `repo.root` is native (`\` on Windows): compare through `within`.
+  const { within, withinOrEqual, relative: relToRoot } = tsRoot(repo.root);
   /** `@acme/shared` or `@acme/shared/sub`: the repo file it goes to, if it is a workspace package. */
   const ofWorkspace = (lit: string): string | null => {
     const name = packageName(lit);
@@ -274,17 +277,17 @@ function createProgram(repo: SourceRepo, onRead?: () => void): { program: ts.Pro
   };
   // Only resolutions inside the repo: deterministic and independent of node_modules.
   host.resolveModuleNameLiterals = (literals, container, _redir, opts) => {
-    const relContainer = container.startsWith(repo.root + "/") ? container.slice(repo.root.length + 1) : "";
+    const relContainer = within(container) ? relToRoot(container) : "";
     const o = optionsByPackage.get(packageOf(repo, relContainer)) ?? opts;
     return literals.map((lit) => {
       const ws = lit.text.startsWith(".") ? null : ofWorkspace(lit.text);
       if (ws) {
         const ext = /\.[cm]?tsx?$/.test(ws) ? (ws.endsWith(".tsx") ? ts.Extension.Tsx : ts.Extension.Ts) : ws.endsWith(".jsx") ? ts.Extension.Jsx : ts.Extension.Js;
-        return { resolvedModule: { resolvedFileName: join(repo.root, ws), extension: ext, isExternalLibraryImport: false } };
+        return { resolvedModule: { resolvedFileName: toPosix(join(repo.root, ws)), extension: ext, isExternalLibraryImport: false } };
       }
       const r = ts.resolveModuleName(lit.text, container, lit.text.startsWith(".") ? opts : o, host);
       const m = r.resolvedModule;
-      if (!m || m.isExternalLibraryImport || !m.resolvedFileName.startsWith(repo.root + "/") || m.resolvedFileName.includes("/node_modules/")) {
+      if (!m || m.isExternalLibraryImport || !within(m.resolvedFileName) || m.resolvedFileName.includes("/node_modules/")) {
         return { resolvedModule: undefined };
       }
       return r;
@@ -301,7 +304,7 @@ function createProgram(repo: SourceRepo, onRead?: () => void): { program: ts.Pro
     // An import that leaves the repo (a `../../` that goes past the root, or an alias whose target is another folder,
     // like the neighboring package in a monorepo indexed as another brain) is not a file of the repo: it is not a gap
     // of this one.
-    const inside = (abs: string) => abs === repo.root || abs.startsWith(repo.root + "/");
+    const inside = withinOrEqual;
     if (lit.startsWith(".")) return inside(resolve(repo.root, dirname(relContainer), lit));
     if (lit.startsWith("/")) return true;
     if (workspace.has(packageName(lit))) return true;
@@ -321,10 +324,10 @@ function createProgram(repo: SourceRepo, onRead?: () => void): { program: ts.Pro
   const original = host.getSourceFile.bind(host);
   host.getSourceFile = (name, language, onError, create) => {
     if (name === MINIMAL_LIB_PATH) return ts.createSourceFile(name, MINIMAL_LIB, language, true, ts.ScriptKind.TS);
-    if (onRead && name.startsWith(repo.root + "/")) onRead();
+    if (onRead && within(name)) onRead();
     if (name.endsWith(SUFFIX_SFC) && EXT_SFC.test(name.slice(0, -SUFFIX_SFC.length))) {
       const text = ts.sys.readFile(name.slice(0, -SUFFIX_SFC.length));
-      return text === undefined ? undefined : ts.createSourceFile(name, sfcScript(text), language, true, ts.ScriptKind.TS);
+      return text === undefined ? undefined : ts.createSourceFile(name, sfcScript(normalizeEol(text)), language, true, ts.ScriptKind.TS);
     }
     return original(name, language, onError, create);
   };
@@ -337,10 +340,10 @@ function createProgram(repo: SourceRepo, onRead?: () => void): { program: ts.Pro
       if (!EXT_SFC.test(lit.text) || base[i]?.resolvedModule) return base[i]!;
       // Relative `./X.vue`, or with an alias (`@/components/X.vue`): the real file is looked up and pointed to its
       // `.ts` version.
-      const relContainer = container.startsWith(repo.root + "/") ? container.slice(repo.root.length + 1) : "";
+      const relContainer = within(container) ? relToRoot(container) : "";
       const o = lit.text.startsWith(".") ? opts : (optionsByPackage.get(packageOf(repo, relContainer)) ?? opts);
       const r = ts.resolveModuleName(lit.text + SUFFIX_SFC, container, { ...o, allowImportingTsExtensions: true }, host).resolvedModule;
-      return r && r.resolvedFileName.startsWith(repo.root + "/") ? { resolvedModule: { resolvedFileName: r.resolvedFileName, extension: ts.Extension.Ts, isExternalLibraryImport: false } } : base[i]!;
+      return r && within(r.resolvedFileName) ? { resolvedModule: { resolvedFileName: r.resolvedFileName, extension: ts.Extension.Ts, isExternalLibraryImport: false } } : base[i]!;
     });
   };
   const files = repo.files.filter(isSourceTs).map((a) => join(repo.root, a) + (EXT_SFC.test(a) ? SUFFIX_SFC : ""));
@@ -360,12 +363,13 @@ function extract(repo: SourceRepo, progress?: (fraction: number) => void): Extra
   const { program, isOwn } = createProgram(repo, progress && (() => progress(0.4 * Math.min(1, ++read / tsSources))));
   progress?.(0.4);
   const checker = program.getTypeChecker();
-  const rel = (sf: ts.SourceFile) => sfcReal(sf.fileName.slice(repo.root.length + 1).split("\\").join("/"));
+  const { within: inRepo, relative: relToRoot } = tsRoot(repo.root);
+  const rel = (sf: ts.SourceFile) => sfcReal(relToRoot(sf.fileName));
   const line = (n: ts.Node) => n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line + 1;
 
   // ---------- Prisma ----------
   for (const a of repo.files.filter((x) => x.endsWith(".prisma"))) {
-    const text = readFileSync(join(repo.root, a), "utf8");
+    const text = readText(join(repo.root, a));
     const symbols: Symbol[] = [];
     const lines = text.split("\n");
     lines.forEach((l, i) => {
@@ -690,17 +694,17 @@ function extract(repo: SourceRepo, progress?: (fraction: number) => void): Extra
   // Kysely only if some package declares it as a dependency (avoids confusing other libraries' `.leftJoin("x")`).
   const usesKysely = repo.files
     .filter((a) => a === "package.json" || a.endsWith("/package.json"))
-    .some((a) => /"kysely"\s*:/.test(readFileSync(join(repo.root, a), "utf8")));
+    .some((a) => /"kysely"\s*:/.test(readText(join(repo.root, a))));
 
   // Front router: only if some package declares one (avoids reading any object with `path` as a screen).
   const usesRouter = repo.files
     .filter((a) => a === "package.json" || a.endsWith("/package.json"))
-    .some((a) => /"(react-router|react-router-dom|@remix-run\/react|@tanstack\/react-router|vue-router|@angular\/router)"\s*:/.test(readFileSync(join(repo.root, a), "utf8")));
+    .some((a) => /"(react-router|react-router-dom|@remix-run\/react|@tanstack\/react-router|vue-router|@angular\/router)"\s*:/.test(readText(join(repo.root, a))));
   // React Navigation (React Native apps): screens are `<Stack.Screen name component>` and navigation is by name,
   // without a URL; the screen's path is `/<name>`.
   const usesNavigationNative = repo.files
     .filter((a) => a === "package.json" || a.endsWith("/package.json"))
-    .some((a) => /"@react-navigation\/[\w-]+"\s*:/.test(readFileSync(join(repo.root, a), "utf8")));
+    .some((a) => /"@react-navigation\/[\w-]+"\s*:/.test(readText(join(repo.root, a))));
 
   // ---------- Components across packages (a design system and whoever uses it) ---------- A library is published for
   // another to import: its package.json says where to enter (`main`, `exports`…).
@@ -711,7 +715,7 @@ function extract(repo: SourceRepo, progress?: (fraction: number) => void): Extra
     if (!libraries.has(pkg)) {
       let pj: Record<string, unknown> = {};
       try {
-        pj = JSON.parse(readFileSync(join(repo.root, pkg, "package.json"), "utf8")) as Record<string, unknown>;
+        pj = JSON.parse(readText(join(repo.root, pkg, "package.json"))) as Record<string, unknown>;
       } catch {
         /* no package.json: not a JavaScript library */
       }
@@ -831,12 +835,12 @@ function extract(repo: SourceRepo, progress?: (fraction: number) => void): Extra
   // ---------- Walk ----------
   const sources = program
     .getSourceFiles()
-    .filter((sf) => sf.fileName.startsWith(repo.root + "/") && !sf.isDeclarationFile)
+    .filter((sf) => inRepo(sf.fileName) && !sf.isDeclarationFile)
     .sort((a, b) => cmp(a.fileName, b.fileName));
 
   // ---------- Internal structure: symbols with range, imports and invocations ----------
   const ofRepo = (sf: ts.SourceFile | undefined): sf is ts.SourceFile =>
-    !!sf && sf.fileName.startsWith(repo.root + "/") && !sf.isDeclarationFile && !sf.fileName.includes("/node_modules/");
+    !!sf && inRepo(sf.fileName) && !sf.isDeclarationFile && !sf.fileName.includes("/node_modules/");
   const endOf = (n: ts.Node) => n.getSourceFile().getLineAndCharacterOfPosition(n.getEnd()).line + 1;
   const nameMember = (m: ts.ClassElement | ts.TypeElement): string | null =>
     m.name && (ts.isIdentifier(m.name) || ts.isPrivateIdentifier(m.name) || ts.isStringLiteral(m.name)) ? m.name.text : null;
@@ -4006,7 +4010,7 @@ function extract(repo: SourceRepo, progress?: (fraction: number) => void): Extra
       const calls = new Set([...invokes.values()].filter((i) => i.from === comp && i.file === file).map((i) => i.symbol));
       for (const f of symbols) if (f.name !== comp && !calls.has(f.name) && (f.type === "function" || f.type === "object")) invokes.set(`${comp}\u0000${file}\u0000${f.name}`, { from: comp, file, symbol: f.name, line: f.line });
       // Template navigations (outside the `<script>`): links and router calls in events.
-      const original = readFileSync(join(repo.root, file), "utf8").split("\n");
+      const original = readText(join(repo.root, file)).split("\n");
       const script = sfcScript(original.join("\n")).split("\n");
       original.forEach((l, i) => {
         if (script[i]!.trim()) return;

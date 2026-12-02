@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readText } from "./read-text.js";
 import { join } from "node:path";
 import { cmp } from "@flowbrain/core";
 import { packageOf, type TableAccess, type Extraction, type SourceRepo } from "./types.js";
@@ -49,7 +49,7 @@ export function completeLearnedAccesses(repo: SourceRepo, x: Extraction, removed
   const lines = (file: string) => {
     if (!read.has(file)) {
       try {
-        read.set(file, readFileSync(join(repo.root, file), "utf8").split("\n"));
+        read.set(file, readText(join(repo.root, file)).split("\n"));
       } catch {
         read.set(file, null);
       }

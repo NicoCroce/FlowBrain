@@ -1,6 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { cmp } from "../canonical.js";
+import { normalizeEol } from "../paths.js";
 import type { Outputs } from "../compile.js";
 import { END_MARK, START_MARK } from "../render.js";
 import type { Card } from "../features.js";
@@ -48,7 +49,7 @@ export function createContext(graph: Graph, contracts: Contract[], prose: Map<st
 
 /** Page body → prose: without the backlinks section and without extra whitespace. */
 export function extractProse(pageContent: string): string {
-  const text = pageContent.replace(/\r\n/g, "\n");
+  const text = normalizeEol(pageContent.replace(/^\uFEFF/, ""));
   const closing = /^---[ \t]*$/m.exec(text.slice(4));
   let body = closing ? text.slice(4 + closing.index + closing[0].length) : text;
   const i = body.indexOf(START_MARK);
@@ -104,7 +105,7 @@ export async function loadContext(root: string): Promise<Context> {
   const notes = new Map<string, string[]>();
   const notesDir = join(root, "_drafts/notes");
   for (const n of (await readdir(notesDir).catch(() => [] as string[])).filter((x) => x.endsWith(".md")).sort(cmp)) {
-    const lines = (await readFile(join(notesDir, n), "utf8")).split("\n").filter((l) => l.startsWith("- ")).map((l) => l.slice(2).trim());
+    const lines = (await readFile(join(notesDir, n), "utf8")).split(/\r?\n/).filter((l) => l.startsWith("- ")).map((l) => l.slice(2).trim());
     if (lines.length) notes.set(n.slice(0, -3), lines);
   }
   const notProduct = await loadNotProduct(root);

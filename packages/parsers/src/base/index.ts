@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readText } from "../read-text.js";
 import { join } from "node:path";
 import type { Node } from "web-tree-sitter";
 import { emptyExtraction, type Parser, type SourceRepo } from "../types.js";
@@ -39,7 +39,7 @@ export async function readBase(repo: SourceRepo, filter: (path: string) => boole
     const l = fileLanguage(path)!;
     let src: string;
     try {
-      src = readFileSync(join(repo.root, path), "utf8");
+      src = readText(join(repo.root, path));
     } catch {
       continue;
     }
@@ -56,7 +56,7 @@ export function goModules(repo: SourceRepo): NonNullable<ResolverOptions["goModu
   const out: NonNullable<ResolverOptions["goModules"]> = [];
   for (const path of repo.files.filter((a) => a === "go.mod" || a.endsWith("/go.mod"))) {
     try {
-      const m = /^module\s+(\S+)/m.exec(readFileSync(join(repo.root, path), "utf8"))?.[1];
+      const m = /^module\s+(\S+)/m.exec(readText(join(repo.root, path)))?.[1];
       if (m) out.push({ folder: path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "", module: m });
     } catch {
       /* go.mod ilegible: sus imports quedan sin resolver */

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readText } from "./read-text.js";
 import { join } from "node:path";
 import { isMap, isPair, isScalar, LineCounter, parseDocument, type YAMLMap } from "yaml";
 import { cmp, normalizePath } from "@flowbrain/core";
@@ -41,7 +41,7 @@ function typeText(s: unknown): string {
 function extract(repo: SourceRepo): Extraction {
   const out = emptyExtraction("openapi-parser");
   for (const file of repo.files.filter((a) => IS_SPEC.test(a))) {
-    const text = readFileSync(join(repo.root, file), "utf8");
+    const text = readText(join(repo.root, file));
     const lc = new LineCounter();
     const doc = parseDocument(text, { lineCounter: lc, version: "1.2", schema: "core" });
     if (doc.errors.length > 0) continue;

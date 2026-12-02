@@ -1,4 +1,5 @@
 import { request } from "node:http";
+import { samePath } from "@flowbrain/core";
 import { L } from "./locale.js";
 import { FINGERPRINT, VIEWER_PORT, realPath, serveViewer, type ViewerServer } from "./viewer-server.js";
 
@@ -37,7 +38,7 @@ export const candidatePorts = (base = VIEWER_PORT, attempts = PORT_ATTEMPTS): nu
 
 export async function prepareViewer(registry: string, deps: LocalViewerDeps, options: { base?: number; attempts?: number } = {}): Promise<ViewerResult> {
   const ports = candidatePorts(options.base, options.attempts);
-  const same = deps.samePath ?? ((a, b) => realPath(a) === realPath(b));
+  const same = deps.samePath ?? ((a, b) => samePath(realPath(a), realPath(b)));
   const fingerprint = deps.fingerprint ?? FINGERPRINT;
   const old: string[] = [];
   for (const p of ports) {

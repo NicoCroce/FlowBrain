@@ -1,6 +1,6 @@
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { dirname, join, relative, resolve, sep } from "node:path";
-import { writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecStatus, decideFinding, type RuleResult, markCaseProblem, markManualTest, CALLS_FILE, loadContext, cmp, QueryError, isWithin, type Brain, type Context, type Registry } from "@flowbrain/core";
+import { dirname, join, relative, resolve } from "node:path";
+import { writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecStatus, decideFinding, type RuleResult, markCaseProblem, markManualTest, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, type Brain, type Context, type Registry } from "@flowbrain/core";
 import { compileDirWithViewer } from "@flowbrain/viewer";
 
 /**
@@ -50,10 +50,10 @@ const invalid = (m: string) => new QueryError("invalid_parameter", m);
 export async function pathInside(base: string, rel: string): Promise<string> {
   const root = await realpath(base);
   const target = resolve(root, rel);
-  if (target !== root && !target.startsWith(root + sep)) throw invalid(`the path leaves the brain folder: ${rel}`);
+  if (!isInside(target, root, { orEqual: true })) throw invalid(`the path leaves the brain folder: ${rel}`);
   // The folder where it will write, already resolved: a symbolic link cannot take it out of the brain.
   const folder = await realpath(dirname(target)).catch(() => dirname(target));
-  if (folder !== root && !folder.startsWith(root + sep)) throw invalid(`the path leaves the brain folder: ${rel}`);
+  if (!isInside(folder, root, { orEqual: true })) throw invalid(`the path leaves the brain folder: ${rel}`);
   return target;
 }
 
@@ -123,7 +123,7 @@ export async function fileCode(registry: Registry, brainName: unknown, idFile: u
   } catch {
     return { ...base, error: `the file is not in the clone (${join(root, path)}): it was moved or deleted since it was indexed` };
   }
-  if (!target.startsWith(rootRepo + sep)) throw invalid(`the path leaves the repo: ${path}`);
+  if (!isInside(target, rootRepo)) throw invalid(`the path leaves the repo: ${path}`);
   const buf = await readFile(target);
   if (buf.subarray(0, 8000).includes(0)) return { ...base, error: "it is a binary file: there is no text to show" };
   const all = buf.subarray(0, CODE_BYTES_CAP).toString("utf8").split(/\r?\n/);
@@ -139,7 +139,7 @@ export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
   const ctx = await loadContext(c.root);
   // `pathInside` returns already-resolved paths; the registry folder is resolved the same way to report a short path.
   const folder = await realpath(registry.folder).catch(() => registry.folder);
-  const rel = (abs: string) => relative(folder, abs);
+  const rel = (abs: string) => toPosix(relative(folder, abs));
 
   if (ed.type === "spec") {
     const n = typeof ed.feature === "string" ? ctx.node.get(ed.feature) : undefined;

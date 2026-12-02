@@ -1,3 +1,4 @@
+import { normalizeEol } from "./paths.js";
 import { isMap, isPair, isScalar, isSeq, LineCounter, parseDocument, type Document } from "yaml";
 
 export interface CompilationError {
@@ -35,7 +36,7 @@ const OPENING = "---\n";
  * to report errors with a line.
  */
 export function parsePage(file: string, content: string): ParsedPage {
-  const text = content.replace(/\r\n/g, "\n");
+  const text = normalizeEol(content.replace(/^\uFEFF/, ""));
   if (!text.startsWith(OPENING)) {
     throw new CompileError([{ file: file, line: 1, message: "missing frontmatter (the page must start with ---)" }]);
   }

@@ -1,7 +1,7 @@
-import { readFileSync } from "node:fs";
+import { readText } from "./read-text.js";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, join, relative, resolve } from "node:path";
-import { INDEX_VERSION, secretsNotice, type SecretFinding, maskWithReport, maskSecrets, writeAtomic, type Layer, type RepoPackage, warn, type Progress, IS_TEST, applyDeclaredCalls, CALLS_FILE, declaredHttpOf, cmp, cmpTuple, commitOf, QueryError, FrontmatterSchema, readDeclaredCalls, parsePage, stringifyCanonical, endpointId, type Contract } from "@flowbrain/core";
+import { basename, dirname, join, resolve } from "node:path";
+import { INDEX_VERSION, secretsNotice, type SecretFinding, maskWithReport, maskSecrets, writeAtomic, type Layer, type RepoPackage, warn, type Progress, IS_TEST, applyDeclaredCalls, CALLS_FILE, declaredHttpOf, relativePosix, normalizeEol, cmp, cmpTuple, commitOf, QueryError, FrontmatterSchema, readDeclaredCalls, parsePage, stringifyCanonical, endpointId, type Contract } from "@flowbrain/core";
 import { completeLearnedAccesses } from "./learned-accesses.js";
 import { runExtractors, EXTRACTORS_REPORT_PATH, type ExtractorReport, type ExtractorsOptions } from "./extractors.js";
 import { uncommittedChanges, readRepo, prunePackages } from "./repo.js";
@@ -202,7 +202,7 @@ export async function readPageNodes(brainRoot: string): Promise<PageNode[]> {
     }
     for (const n of names) {
       try {
-        const p = parsePage(`${dir}/${n}`, await readFile(join(brainRoot, dir, n), "utf8"));
+        const p = parsePage(`${dir}/${n}`, normalizeEol(await readFile(join(brainRoot, dir, n), "utf8")));
         const r = FrontmatterSchema.safeParse(p.data);
         if (!r.success) continue;
         const fm = r.data;
@@ -253,7 +253,7 @@ export function addTestCases(repo: SourceRepo, x: Extraction): void {
     if ((!safe && !LOOKS_TEST.test(path)) || !IS_TEST_CODE.test(path) || /(^|\/)(__mocks__|fixtures)\//.test(path)) continue;
     let text: string;
     try {
-      text = readFileSync(join(repo.root, path), "utf8");
+      text = readText(join(repo.root, path));
     } catch {
       continue;
     }
@@ -386,7 +386,7 @@ export async function index(
   const repo = readRepo(pathRepo);
   const commit = await commitOf(repo.root);
   const dirty = commit ? uncommittedChanges(repo.root) : 0;
-  const location = relative(resolve(brainRoot), repo.root) || ".";
+  const location = relativePosix(resolve(brainRoot), repo.root) || ".";
   const nodes = await readPageNodes(brainRoot);
   const byId = new Map(nodes.map((n) => [n.id, n]));
 
@@ -446,7 +446,7 @@ export async function index(
   const ev = (file: string, line: number) => `${repoId}:${file}#L${line}`;
   // What someone resolved by reading the code and left in `calls.yaml`: HTTP calls the parser did not see or could not
   // route (here, before joining them to endpoints) and calls between methods (further down). It survives reindexing.
-  const declared = await readFile(join(brainRoot, CALLS_FILE), "utf8").then(readDeclaredCalls, () => null);
+  const declared = await readFile(join(brainRoot, CALLS_FILE), "utf8").then((t) => readDeclaredCalls(normalizeEol(t)), () => null);
   const fixed = new Set<string>();
   // What `calls.yaml` declares and could not be used (malformed, a symbol that does not exist, a line outside it) is
   // reported.
@@ -957,7 +957,7 @@ export function publishedPackages(repo: SourceRepo): RepoPackage[] {
       if (!repo.files.includes(path)) continue;
       let text = "";
       try {
-        text = readFileSync(join(repo.root, path), "utf8");
+        text = readText(join(repo.root, path));
       } catch {
         continue;
       }

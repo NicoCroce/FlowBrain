@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readText } from "./read-text.js";
 import { join } from "node:path";
 import { cmp } from "@flowbrain/core";
 import { packageOf, type EffectCategory, type RawEffect, type SourceRepo } from "./types.js";
@@ -221,7 +221,7 @@ export function dependenciesByFolder(repo: SourceRepo): Map<string, Set<string>>
   const out = new Map<string, Set<string>>();
   const read = (path: string) => {
     try {
-      return readFileSync(join(repo.root, path), "utf8");
+      return readText(join(repo.root, path));
     } catch {
       return "";
     }
@@ -454,7 +454,7 @@ export function repoEffects(repo: SourceRepo, options: EffectsOptions = {}): Raw
     if (!texts.has(a)) {
       let t = "";
       try {
-        t = readFileSync(join(repo.root, a), "utf8");
+        t = readText(join(repo.root, a));
       } catch {
         /* ilegible */
       }

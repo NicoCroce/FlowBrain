@@ -1,6 +1,6 @@
-import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { relative, sep } from "node:path";
+import { relative } from "node:path";
+import { isInside, spawnSyncCommand, toPosix } from "@flowbrain/core";
 
 /**
  * The agents that can serve a viewer request, behind a single interface: so adding Codex, Gemini CLI or
@@ -128,7 +128,7 @@ export function eventSteps(ev: unknown, cwd: string): string[] {
   const bases = [cwd, realReal(cwd)];
   const rel = (p: unknown) => {
     if (typeof p !== "string") return "";
-    const b = bases.find((x) => p.startsWith(x + sep));
+    const b = bases.find((x) => isInside(p, x));
     return b ? relative(b, p) : p;
   };
   const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -151,13 +151,22 @@ export const ALLOWED_TOOLS = [
   ...POLICY.allowedCommands.map((c) => `Bash(${c}:*)`),
 ];
 /**
+ * An absolute path as Claude Code's permission rules want it: `//path`. On Windows `C:\\Users\\me\\x` is `//c/Users/me/x`
+ * (the drive as the first segment, in lowercase, with `/`).
+ */
+export function absoluteRule(r: string): string {
+  const p = toPosix(r).replace(/^([A-Za-z]):(?=\/|$)/, (_, d: string) => `/${d.toLowerCase()}`);
+  return `/${p.startsWith("/") ? p : `/${p}`}`;
+}
+
+/**
  * Claude Code's tools for an invocation: with `write`, edit and write only on those paths (absolute `//path`)
  * and run only `commands`; without, the usual ones. With limited permissions they do not go in `acceptEdits` mode, which
  * would accept any edit inside the folder: whatever is not allowed is rejected by itself (`-p` does not ask).
  */
 export function toolsOf(o: Pick<AgentInvocation, "write" | "commands">): { allowed: string[]; mode: string } {
   if (!o.write) return { allowed: ALLOWED_TOOLS, mode: "acceptEdits" };
-  const abs = (r: string) => `/${r.startsWith("/") ? r : `/${r}`}`;
+  const abs = absoluteRule;
   return {
     allowed: ["Read", "Glob", "Grep", "TodoWrite", ...o.write.flatMap((r) => [`Edit(${abs(r)})`, `MultiEdit(${abs(r)})`, `Write(${abs(r)})`]), ...(o.commands ?? []).map((c) => `Bash(${c}:*)`)],
     mode: "default",
@@ -165,7 +174,7 @@ export function toolsOf(o: Pick<AgentInvocation, "write" | "commands">): { allow
 }
 /** The paths an invocation may not edit or write (`forbidden`), as Claude Code rules that deny. */
 export function forbiddenOf(o: Pick<AgentInvocation, "forbidden">): string[] {
-  const abs = (r: string) => `/${r.startsWith("/") ? r : `/${r}`}`;
+  const abs = absoluteRule;
   return (o.forbidden ?? []).flatMap((r) => [`Edit(${abs(r)})`, `MultiEdit(${abs(r)})`, `Write(${abs(r)})`]);
 }
 export const FORBIDDEN_TOOLS = [...POLICY.forbiddenCommands.map((c) => `Bash(${c}:*)`), ...POLICY.forbiddenFiles.map((a) => `Read(${a})`), "WebFetch", "WebSearch"];
@@ -181,10 +190,10 @@ export function claudeCode(command = process.env["FLOWBRAIN_AGENT"] ?? "claude")
     name: "Claude Code",
     detect() {
       if (!seen) {
-        const test = spawnSync(command, ["--version"], { encoding: "utf8", timeout: 15_000 });
+        const test = spawnSyncCommand(command, ["--version"], { encoding: "utf8", timeout: 15_000 });
         seen = test.error || test.status !== 0
           ? { installed: false, reason: `Claude Code (${command}) was not found on this machine: install it, or copy the request and paste it into your agent` }
-          : { installed: true, version: test.stdout.trim().split("\n")[0] ?? "" };
+          : { installed: true, version: String(test.stdout).trim().split(/\r?\n/)[0] ?? "" };
       }
       return seen;
     },

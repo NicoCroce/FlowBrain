@@ -2,7 +2,7 @@ import { compileDirWithViewer } from "@flowbrain/viewer";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
-import { warn, profileNotices, lockBrain, loadContext, cmp, commitOf, CompileError, isWithin, IS_TEST, formatError, staleGraph, readGraph, INDEX_VERSION, indexVersion, type Context, type Progress } from "@flowbrain/core";
+import { toPosix, warn, profileNotices, lockBrain, loadContext, cmp, commitOf, CompileError, isWithin, IS_TEST, formatError, staleGraph, readGraph, INDEX_VERSION, indexVersion, type Context, type Progress } from "@flowbrain/core";
 import { writeIndex, index, type ExtractorsOptions } from "@flowbrain/parsers";
 import { L } from "./locale.js";
 
@@ -52,7 +52,8 @@ export async function indexedRepos(root: string, folders: string[] = []): Promis
       continue;
     }
     if (!j.repo) continue;
-    const candidates = [...(j.root ? [resolve(root, j.root)] : []), ...(j.root ? folders.map((c) => join(c, basename(resolve(root, j.root!)))) : [])];
+    const jr = j.root ? toPosix(j.root) : null;
+    const candidates = [...(jr ? [resolve(root, jr)] : []), ...(jr ? folders.map((c) => join(c, basename(resolve(root, jr)))) : [])];
     let clone: string | null = null;
     for (const c of candidates) if (await exists(c)) { clone = c; break; }
     const current = clone ? await commitOf(clone) : null;

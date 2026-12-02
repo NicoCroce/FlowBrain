@@ -3,6 +3,7 @@ import { INDEX_VERSION } from "./externals.js";
 import { registerProfileLayers } from "./layers.js";
 import type { ZodIssue } from "zod";
 import { cmp, cmpTuple, stringifyCanonical } from "./canonical.js";
+import { normalizeEol } from "./paths.js";
 import { CompileError, parsePage, type CompilationError } from "./frontmatter.js";
 import { applyBacklinks, END_MARK, START_MARK, renderBacklinksJson, renderIndex, renderMermaid } from "./render.js";
 import {
@@ -104,7 +105,7 @@ export function inputsFingerprint(e: Inputs): string {
     return (i !== -1 && f > i ? t.slice(0, i) + t.slice(f + END_MARK.length) : t).trimEnd();
   };
   const pages = new Set(e.pages.map((p) => p.path));
-  for (const f of sources) h.update(f.path).update("\0").update(pages.has(f.path) ? withoutBacklinks(f.content) : f.content).update("\0");
+  for (const f of sources) h.update(f.path).update("\0").update(normalizeEol(pages.has(f.path) ? withoutBacklinks(f.content) : f.content)).update("\0");
   return h.digest("hex").slice(0, 16);
 }
 

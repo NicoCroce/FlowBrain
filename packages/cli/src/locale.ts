@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { writeAtomic, findRegistry, readRegistry } from "@flowbrain/core";
+import { configHome, writeAtomic, findRegistry, readRegistry } from "@flowbrain/core";
 
 /**
  * Language of the CLI and the menu (dec. 214): English by default, Spanish as the second option.
@@ -30,8 +30,10 @@ export const L = (en: string, es: string): string => (current === "es" ? es : en
 export const isLocale = (v: unknown): v is Locale => v === "en" || v === "es";
 
 /** The person's preferences file. Without `HOME` (tests that pass their own environment) there are no preferences. */
-export const preferencesFile = (env: NodeJS.ProcessEnv): string | null =>
-  env.XDG_CONFIG_HOME ? join(env.XDG_CONFIG_HOME, "flowbrain/config.json") : env.HOME ? join(env.HOME, ".config/flowbrain/config.json") : null;
+export const preferencesFile = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): string | null => {
+  const base = configHome(env, platform);
+  return base ? join(base, "flowbrain/config.json") : null;
+};
 
 async function readPreferences(env: NodeJS.ProcessEnv): Promise<Record<string, unknown>> {
   const file = preferencesFile(env);

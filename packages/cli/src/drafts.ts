@@ -1,6 +1,6 @@
 import { readdir, readFile, realpath, rm, stat } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
-import { cmp, QueryError, END_MARK, START_MARK, type Brain } from "@flowbrain/core";
+import { join, resolve } from "node:path";
+import { cmp, isInside, QueryError, END_MARK, START_MARK, type Brain } from "@flowbrain/core";
 import { promotableDrafts, promote, type Candidate, type PromoteResult } from "./promote.js";
 
 /**
@@ -65,7 +65,7 @@ export async function draftPath(root: string, origin: unknown): Promise<string> 
   } catch {
     throw new QueryError("unknown_node", `no such draft: ${origin}`);
   }
-  if (!target.startsWith(base + sep)) throw invalid(`the path leaves _drafts/: ${origin}`);
+  if (!isInside(target, base)) throw invalid(`the path leaves _drafts/: ${origin}`);
   return target;
 }
 

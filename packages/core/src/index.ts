@@ -4,6 +4,8 @@ export * from "./frontmatter.js";
 export * from "./compile.js";
 export * from "./render.js";
 export * from "./fs.js";
+export * from "./paths.js";
+export * from "./platform.js";
 export * from "./engine/context.js";
 export * from "./engine/graph-io.js";
 export * from "./engine/cards-io.js";

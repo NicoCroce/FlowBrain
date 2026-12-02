@@ -1,10 +1,10 @@
-import { spawnSync } from "node:child_process";
+import { shellLine, spawnSyncCommand, splitWords } from "@flowbrain/core";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { registeredMcp } from "./state.js";
 import { L } from "./locale.js";
-import { brainCommand } from "./init.js";
+import { brainCommand, mcpCommand } from "./init.js";
 import { isYes, type MenuContext, type Environment } from "./menu.js";
 
 /**
@@ -30,14 +30,14 @@ export const AGENTS: Agent[] = [
     name: "Claude Code",
     command: "claude",
     analyze: (p) => ({ program: "claude", args: [p] }),
-    mcp: (cmd) => ({ run: `claude mcp add --scope user flowbrain -- ${cmd} serve --sync`, remove: { program: "claude", args: ["mcp", "remove", "--scope", "user", "flowbrain"] } }),
+    mcp: (cmd) => ({ run: `claude mcp add --scope user flowbrain -- ${mcpCommand(cmd)} serve --sync`, remove: { program: "claude", args: ["mcp", "remove", "--scope", "user", "flowbrain"] } }),
   },
   {
     id: "codex",
     name: "Codex (OpenAI)",
     command: "codex",
     analyze: (p) => ({ program: "codex", args: [p] }),
-    mcp: (cmd) => ({ run: `codex mcp add flowbrain -- ${cmd} serve --sync`, remove: { program: "codex", args: ["mcp", "remove", "flowbrain"] } }),
+    mcp: (cmd) => ({ run: `codex mcp add flowbrain -- ${mcpCommand(cmd)} serve --sync`, remove: { program: "codex", args: ["mcp", "remove", "flowbrain"] } }),
   },
   {
     id: "opencode",
@@ -47,18 +47,13 @@ export const AGENTS: Agent[] = [
     // OpenCode has no command to add it without questions: the entry for its configuration goes instead.
     mcp: (cmd) => ({
       file: "~/.config/opencode/opencode.json",
-      paste: JSON.stringify({ mcp: { flowbrain: { type: "local", command: [...split(cmd), "serve", "--sync"], enabled: true } } }, null, 2),
+      paste: JSON.stringify({ mcp: { flowbrain: { type: "local", command: [...split(mcpCommand(cmd)), "serve", "--sync"], enabled: true } } }, null, 2),
     }),
   },
 ];
 
-/** Splits a shell command into words, respecting the single quotes that `quotes` adds. */
-export function split(cmd: string): string[] {
-  const out: string[] = [];
-  const re = /'((?:[^']|'\\'')*)'|(\S+)/g;
-  for (const m of cmd.matchAll(re)) out.push(m[1] !== undefined ? m[1].replace(/'\\''/g, "'") : m[2]!);
-  return out;
-}
+/** Splits a shell command into words, respecting the quotes that `quotes` adds (single on POSIX, double on Windows). */
+export const split = splitWords;
 
 /** Configurations where each agent stores its MCP servers. */
 export const CONFIGS_MCP = (): string[] => [
@@ -175,7 +170,8 @@ export async function connectMcp(c: MenuContext, e: Environment, confirm = true)
   )
     return;
   if (c.mcpIn.includes(a.id)) await e.run(m.remove.program, m.remove.args, c.project);
-  const code = await e.run("sh", ["-c", m.run], c.project);
+  const line = shellLine(process.platform, m.run);
+  const code = await e.run(line.program, line.args, c.project);
   e.write(
     code === 0
       ? L(`Done: open ${a.name} again so it picks it up.\n`, `Listo: abrí ${a.name} de nuevo para que lo tome.\n`)
@@ -197,14 +193,19 @@ export async function refreshMcp(
     codex: join(homedir(), ".codex/config.toml"),
     opencode: [join(homedir(), ".config/opencode/opencode.json"), join(homedir(), ".config/opencode/opencode.jsonc")],
   };
-  const run = options.run ?? ((program: string, args: string[]) => spawnSync(program, args, { stdio: "inherit" }).status ?? 1);
+  const run =
+    options.run ??
+    ((program: string, args: string[]) => {
+      return spawnSyncCommand(program, args, { stdio: "inherit" }).status ?? 1;
+    });
   const tokens = split(cmd);
   const out: string[] = [];
   const register = (a: Agent) => {
     const m = a.mcp(cmd);
     if (!("run" in m)) return;
     run(m.remove.program, m.remove.args);
-    const ok = run("sh", ["-c", m.run]) === 0;
+    const line = shellLine(process.platform, m.run);
+    const ok = run(line.program, line.args) === 0;
     out.push(
       ok
         ? L(`MCP server in ${a.name} registered again with ${cmd}: open ${a.name} again so it picks it up.`, `Servidor MCP en ${a.name} registrado de nuevo con ${cmd}: abrí ${a.name} de nuevo para que lo tome.`)

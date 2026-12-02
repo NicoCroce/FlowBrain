@@ -32,7 +32,7 @@ export async function commitOf(root: string): Promise<string | null> {
     const loose = await read(join(b, ref));
     if (loose && /^[0-9a-f]{40}$/.test(loose)) return loose;
     const packed = await read(join(b, "packed-refs"));
-    const m = packed?.split("\n").find((l) => l.endsWith(" " + ref));
+    const m = packed?.split(/\r?\n/).find((l) => l.endsWith(" " + ref));
     if (m) return m.slice(0, 40);
   }
   return null;

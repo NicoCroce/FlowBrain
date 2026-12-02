@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
-import { WRAPPER_ROLES, WRAPPER_SCOPES } from "@flowbrain/core";
+import { WRAPPER_ROLES, WRAPPER_SCOPES, normalizeEol } from "@flowbrain/core";
 import { FILTER_NAMES, templateParts } from "./template.js";
 
 /**
@@ -270,7 +270,7 @@ export async function readProfile(brainRoot: string, repo: string): Promise<Read
     const path = `${PROFILES_FOLDER}/${repo}.${ext}`;
     let text: string;
     try {
-      text = await readFile(join(brainRoot, path), "utf8");
+      text = normalizeEol(await readFile(join(brainRoot, path), "utf8"));
     } catch {
       continue;
     }

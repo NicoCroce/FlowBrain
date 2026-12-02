@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cmp } from "@flowbrain/core";
+import { cmp, normalizeEol } from "@flowbrain/core";
 import { applyOrm, type Applier } from "./orm-schema.js";
 import { emptyExtraction, packageOf, type RawColumn, type Extraction, type Parser, type SourceRepo, type SchemaTable } from "./types.js";
 
@@ -160,8 +160,33 @@ function withoutRollbackByIndent(text: string): string {
   return lines.join("\n");
 }
 
+/**
+ * Files whose DDL is not the project's schema: tests and their support code. A `CREATE TABLE` in a template literal of
+ * a test creates scratch tables, not product tables. Excluded: any folder named `__tests__`, `__mocks__`, `test`,
+ * `tests`, `spec`, `specs`, `e2e` or `cypress` (at any depth); `*.test.*`, `*.spec.*`, `*.e2e-spec.*`, `*.cy.*`;
+ * `test_*.py`, `*_test.<ext>` (Go, Python, Ruby) and `*Test(s).<ext>` (PHP, Java, Kotlin, C#). Real migration folders
+ * (`migrations/`, `db/migrate/`, `prisma/migrations/`…) are never excluded by name.
+ */
+export const isSchemaTestFile = (path: string): boolean =>
+  /(^|\/)(__tests__|__mocks__|tests?|specs?|e2e|cypress)\//.test(path) ||
+  /[._-](test|spec|e2e-spec|cy)s?\.[^./]+$/.test(path) ||
+  /(^|\/)test_[^/]+\.py$/.test(path) ||
+  /_test\.[^./]+$/.test(path) ||
+  /Tests?\.(php|java|kt|cs)$/.test(path);
+
+/** Renames a table: its foreign keys, and those of the other tables pointing to it, follow the new name. */
+function renameTable(e: Status, from: string, to: string) {
+  if (from === to) return;
+  const t = e.tables.get(from);
+  e.tables.delete(from);
+  if (!t) return;
+  t.table = to;
+  e.tables.set(to, t);
+  for (const x of e.tables.values()) for (const f of x.fks) if (f.table === from) f.table = to;
+}
+
 function applyDdl(e: Status, originalText: string, file: string) {
-  const text = withoutRollback(originalText);
+  const text = withoutRollback(normalizeEol(originalText));
   const lineOf = (pos: number) => text.slice(0, pos).split("\n").length;
   const statement = new RegExp(`\\b(CREATE|ALTER|DROP)\\s+(?:TEMPORARY\\s+|UNLOGGED\\s+)?TABLE\\s+(?:IF\\s+(?:NOT\\s+)?EXISTS\\s+)?(?:ONLY\\s+)?${NAME}`, "gi");
   for (let m = statement.exec(text); m; m = statement.exec(text)) {
@@ -169,6 +194,9 @@ function applyDdl(e: Status, originalText: string, file: string) {
     const end = m.index + m[0].length;
     if (action === "DROP") {
       e.tables.delete(name);
+      // `DROP TABLE a, b, c`
+      const more = /^(?:\s*,\s*(?:IF\s+EXISTS\s+)?(?:[`"[]?[A-Za-z_][\w$]*[`"\]]?\s*\.\s*)?[`"[]?([A-Za-z_][\w$]*)[`"\]]?)+/i.exec(text.slice(end, end + 500));
+      if (more) for (const n of more[0].matchAll(/,\s*(?:IF\s+EXISTS\s+)?(?:[`"[]?[A-Za-z_][\w$]*[`"\]]?\s*\.\s*)?[`"[]?([A-Za-z_][\w$]*)[`"\]]?/gi)) e.tables.delete(n[1]!);
       continue;
     }
     if (action === "CREATE") {
@@ -187,12 +215,28 @@ function applyDdl(e: Status, originalText: string, file: string) {
     const cut = /;|['"`]\s*[),;]/.exec(rest);
     const actions = rest.slice(0, cut ? cut.index : rest.length);
     const t = e.tables.get(name) ?? { package: "", table: name, file, line: lineOf(m.index), columns: [], fks: [] };
-    let touched = false;
+    let touched = false, renamed = false;
     for (const p of parts(actions)) {
       const a = p.text.trim();
       const l = lineOf(end + p.pos);
       const adds = /^ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(.+)$/is.exec(a);
       const removes = new RegExp(`^DROP\\s+(?:COLUMN\\s+)?(?:IF\\s+EXISTS\\s+)?${ID}`, "i").exec(a);
+      const renamesTable = new RegExp(`^RENAME\\s+(?:TO|AS)\\s+${NAME}\\s*$`, "i").exec(a);
+      const renamesColumn = new RegExp(`^RENAME\\s+(?:COLUMN\\s+)?${ID}\\s+TO\\s+${ID}\\s*$`, "i").exec(a);
+      if (renamesTable) {
+        renameTable(e, name, renamesTable[2]!);
+        renamed = true;
+        break;
+      }
+      if (renamesColumn) {
+        const col = t.columns.find((c) => c.name === renamesColumn[1]);
+        if (col) {
+          col.name = renamesColumn[2]!;
+          for (const f of t.fks) f.columns = f.columns.map((c) => (c === renamesColumn[1] ? renamesColumn[2]! : c));
+          touched = true;
+        }
+        continue;
+      }
       const changes = new RegExp(`^(?:MODIFY|CHANGE)\\s+(?:COLUMN\\s+)?(?:${ID}\\s+)?(${ID}\\s+.+)$`, "is").exec(a);
       if (adds) {
         const def = adds[1]!.replace(/^CONSTRAINT\s+\S+\s+(?=FOREIGN|PRIMARY)/i, "");
@@ -210,7 +254,7 @@ function applyDdl(e: Status, originalText: string, file: string) {
         touched = true;
       }
     }
-    if (touched) e.tables.set(name, t);
+    if (touched && !renamed) e.tables.set(name, t);
   }
 }
 
@@ -313,6 +357,7 @@ export const schemaParser: Parser = {
     for (const file of repo.files) {
       const prisma = IS_PRISMA.test(file);
       if (!prisma && !WITH_DDL.test(file)) continue;
+      if (isSchemaTestFile(file)) continue;
       let text: string;
       try {
         text = readFileSync(join(repo.root, file), "utf8");

@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readText } from "./read-text.js";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -177,7 +178,7 @@ function extract(repo: SourceRepo, parser: TSParser, progress?: (fraction: numbe
   let parsed = 0;
   for (const file of php) {
     progress?.((0.5 * parsed++) / php.length);
-    const tree = parser.parse(readFileSync(join(repo.root, file), "utf8"));
+    const tree = parser.parse(readText(join(repo.root, file)));
     if (tree) trees.push({ file, root: tree.rootNode });
   }
 

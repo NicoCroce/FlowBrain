@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readText } from "./read-text.js";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { cmp, cleanUrl } from "@flowbrain/core";
@@ -165,7 +165,7 @@ export const infraParser: Parser = {
     for (const file of repo.files.filter(candidate)) {
       let text: string;
       try {
-        text = readFileSync(join(repo.root, file), "utf8");
+        text = readText(join(repo.root, file));
       } catch {
         continue;
       }

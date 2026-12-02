@@ -2,6 +2,8 @@ import { isMap, isSeq, parseDocument, Scalar, YAMLSeq } from "yaml";
 import { parsePage, parseFrontmatterDoc } from "./frontmatter.js";
 import { CALLS_FILE, type DeclaredHttp, type DeclaredCall } from "./calls.js";
 import { migrateLegacyYaml } from "./legacy-yaml.js";
+import { normalizeEol } from "./paths.js";
+import { eolOf, withEol } from "./platform.js";
 import { CODE, isWithin, FINDING_DECISIONS, SPEC_STATUSES, FindingSchema, TEST_REF, type Finding } from "./schema.js";
 
 /**
@@ -26,7 +28,7 @@ export function addCodeToPage(file: string, content: string, entry: string): { c
   }
   (seq as YAMLSeq).items.push(doc.createNode(entry));
   const frontmatter = doc.toString({ lineWidth: 0, flowCollectionPadding: false });
-  return { content: `---\n${frontmatter.endsWith("\n") ? frontmatter : `${frontmatter}\n`}---\n${p.body}`, change: true };
+  return keep(content, { content: `---\n${frontmatter.endsWith("\n") ? frontmatter : `${frontmatter}\n`}---\n${p.body}`, change: true });
 }
 
 /**
@@ -43,7 +45,7 @@ export function changeSpecStatus(file: string, content: string, id: string, stat
   if ((item.get("status") ?? "proposed") === status) return { content: content, change: false };
   item.set("status", status);
   const frontmatter = doc.toString({ lineWidth: 0, flowCollectionPadding: false });
-  return { content: `---\n${frontmatter.endsWith("\n") ? frontmatter : `${frontmatter}\n`}---\n${p.body}`, change: true };
+  return keep(content, { content: `---\n${frontmatter.endsWith("\n") ? frontmatter : `${frontmatter}\n`}---\n${p.body}`, change: true });
 }
 
 /**
@@ -68,6 +70,9 @@ export interface RuleResult {
   tests?: string[];
   finding?: Finding | null;
 }
+
+/** The edited text with the end of line the file already had (`\r\n` stays `\r\n`): the editors below build their output with `\n`. */
+const keep = <T extends { content: string }>(original: string, r: T): T => ({ ...r, content: withEol(r.content, eolOf(original)) });
 
 const newBody = (p: { body: string }, doc: ReturnType<typeof parseDocument>) => {
   const frontmatter = doc.toString({ lineWidth: 0, flowCollectionPadding: false });
@@ -122,7 +127,7 @@ export function annotateResults(file: string, content: string, results: RuleResu
       }
     }
   }
-  return change ? { content: newBody(p, doc), change: true } : { content: content, change: false };
+  return change ? keep(content, { content: newBody(p, doc), change: true }) : { content: content, change: false };
 }
 
 /**
@@ -141,7 +146,7 @@ export function decideFinding(file: string, content: string, id: string, decisio
   if ((h.get("decision") ?? null) === decision) return { content: content, change: false };
   if (decision) h.set("decision", decision);
   else h.delete("decision");
-  return { content: newBody(p, doc), change: true };
+  return keep(content, { content: newBody(p, doc), change: true });
 }
 
 /** Sets (or deletes, if empty) a quoted text on the `id` element of a frontmatter list, text to text. */
@@ -160,7 +165,7 @@ function putText(file: string, content: string, o: { list: string; what: string;
     item.set(o.field, v);
   } else item.delete(o.field);
   const frontmatter = doc.toString({ lineWidth: 0, flowCollectionPadding: false });
-  return { content: `---\n${frontmatter.endsWith("\n") ? frontmatter : `${frontmatter}\n`}---\n${p.body}`, change: true };
+  return keep(content, { content: `---\n${frontmatter.endsWith("\n") ? frontmatter : `${frontmatter}\n`}---\n${p.body}`, change: true });
 }
 
 const HEADER = "# Calls the code does not declare with types, resolved by reading the code. Applied when indexing.\n";
@@ -169,13 +174,14 @@ const HEADER = "# Calls the code does not declare with types, resolved by readin
 export function addDeclaration(text: string | null, section: "calls", item: DeclaredCall): { content: string; change: boolean };
 export function addDeclaration(text: string | null, section: "http", item: DeclaredHttp): { content: string; change: boolean };
 export function addDeclaration(text: string | null, section: "calls" | "http", item: DeclaredCall | DeclaredHttp): { content: string; change: boolean } {
-  const previous = text ?? HEADER;
+  const eol = eolOf(text ?? "");
+  const previous = normalizeEol(text ?? HEADER);
   const doc = parseDocument(previous, { version: "1.2", schema: "core" });
   if (doc.errors.length) throw new Error(`${CALLS_FILE}: invalid YAML (${doc.errors[0]!.message.split("\n")[0]}); fix it before adding declarations`);
   migrateLegacyYaml(doc);
   let seq = doc.get(section, true);
   const ya = (isSeq(seq) ? (seq.toJSON() as Array<Record<string, unknown>>) : []).some((x) => x?.["from"] === item.from && x["line"] === item.line);
-  if (ya) return { content: previous, change: false };
+  if (ya) return { content: text ?? previous, change: false };
   if (!isSeq(seq)) {
     seq = new YAMLSeq();
     doc.set(section, seq);
@@ -184,5 +190,5 @@ export function addDeclaration(text: string | null, section: "calls" | "http", i
   // Texts are quoted, as in hand-written files: a `#` or a `:` breaks nothing.
   for (const it of (node as { items: Array<{ value: unknown }> }).items) if (it.value instanceof Scalar && typeof it.value.value === "string") it.value.type = Scalar.QUOTE_DOUBLE;
   (seq as YAMLSeq).items.push(node);
-  return { content: doc.toString({ lineWidth: 0 }), change: true };
+  return { content: withEol(doc.toString({ lineWidth: 0 }), eol), change: true };
 }

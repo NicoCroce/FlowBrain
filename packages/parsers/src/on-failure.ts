@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readText } from "./read-text.js";
 import { join } from "node:path";
 import type { Extraction, SourceRepo } from "./types.js";
 
@@ -149,7 +149,7 @@ export function markOnFailureByText(repo: SourceRepo, x: Extraction): void {
     if (language) {
       let src: string | null = null;
       try {
-        src = readFileSync(join(repo.root, a.path), "utf8");
+        src = readText(join(repo.root, a.path));
       } catch {
         /* sin el archivo no se marca nada */
       }

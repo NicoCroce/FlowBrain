@@ -2,6 +2,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isMap, isSeq, parseDocument, Scalar, YAMLSeq } from "yaml";
 import { migrateLegacyYaml, parseLegacyYaml } from "./legacy-yaml.js";
+import { normalizeEol } from "./paths.js";
+import { eolOf, withEol } from "./platform.js";
 import { CODE } from "./schema.js";
 
 /**
@@ -93,7 +95,8 @@ export function markNotProduct(text: string | null, entry: string, reason: strin
   if (!CODE.test(entry) && !ENDPOINT_ID.test(entry)) throw new Error(`invalid entry: ${entry} (format: repo-x:path/inside/the/repo, or an endpoint id svc-x:METHOD:/route)`);
   const no = reason === null ? null : invalid(entry, reason);
   if (no) throw new Error(no);
-  const previous = text ?? HEADER;
+  const eol = eolOf(text ?? "");
+  const previous = normalizeEol(text ?? HEADER);
   const doc = parseDocument(previous, { version: "1.2", schema: "core" });
   if (doc.errors.length) throw new Error(`${NOT_PRODUCT_FILE}: invalid YAML (${doc.errors[0]!.message.split("\n")[0]}); fix it before marking`);
   migrateLegacyYaml(doc);
@@ -101,15 +104,15 @@ export function markNotProduct(text: string | null, entry: string, reason: strin
   const items = isSeq(seq) ? seq.items : [];
   const i = items.findIndex((x) => isMap(x) && x.get("entry") === entry);
   if (reason === null) {
-    if (i < 0) return { content: previous, change: false };
+    if (i < 0) return { content: text ?? previous, change: false };
     (seq as YAMLSeq).items.splice(i, 1);
-    return { content: doc.toString({ lineWidth: 0 }), change: true };
+    return { content: withEol(doc.toString({ lineWidth: 0 }), eol), change: true };
   }
   const m = i >= 0 ? items[i] : undefined;
   if (isMap(m)) {
-    if (m.get("reason") === reason) return { content: previous, change: false };
+    if (m.get("reason") === reason) return { content: text ?? previous, change: false };
     m.set("reason", reason);
-    return { content: doc.toString({ lineWidth: 0 }), change: true };
+    return { content: withEol(doc.toString({ lineWidth: 0 }), eol), change: true };
   }
   if (!isSeq(seq)) {
     seq = new YAMLSeq();
@@ -118,5 +121,5 @@ export function markNotProduct(text: string | null, entry: string, reason: strin
   const node = doc.createNode({ entry: entry, reason: reason, origin: "person" });
   for (const it of (node as { items: Array<{ value: unknown }> }).items) if (it.value instanceof Scalar && typeof it.value.value === "string" && it.value.value === entry) it.value.type = Scalar.QUOTE_DOUBLE;
   (seq as YAMLSeq).items.push(node);
-  return { content: doc.toString({ lineWidth: 0 }), change: true };
+  return { content: withEol(doc.toString({ lineWidth: 0 }), eol), change: true };
 }

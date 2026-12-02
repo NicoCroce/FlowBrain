@@ -1,6 +1,6 @@
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { writeAtomic, contextForPrompt, type Context } from "@flowbrain/core";
+import { writeAtomic, contextForPrompt, eolOf, normalizeEol, withEol, type Context } from "@flowbrain/core";
 
 export const BUDGET_HOOK = 1500;
 
@@ -60,7 +60,7 @@ const NOTE_LINE = new RegExp(`^(?:${NOTE_PREFIX}|${LEGACY_NOTE_PREFIX})\\s+(\\S+
 /** Lines `flowbrain-note <id>: <text>` in a text (tolerates bullets, quotes and backticks around them; the legacy `flowbrain-nota` prefix too). */
 export function extractNotes(text: string): Note[] {
   const out: Note[] = [];
-  for (const raw of text.split("\n")) {
+  for (const raw of text.split(/\r?\n/)) {
     let l = raw.replace(/^[\s>*-]*/, "").trimEnd();
     if (l.startsWith("`") && l.endsWith("`") && l.length > 1) l = l.slice(1, -1);
     const m = NOTE_LINE.exec(l);
@@ -72,7 +72,7 @@ export function extractNotes(text: string): Note[] {
 /** Notes written by the assistant in a Claude Code JSONL transcript. Unreadable lines are ignored. */
 export function transcriptNotes(jsonl: string): Note[] {
   const out: Note[] = [];
-  for (const line of jsonl.split("\n")) {
+  for (const line of jsonl.split(/\r?\n/)) {
     if (!line.trim()) continue;
     let ev: { type?: string; message?: { content?: unknown } };
     try {
@@ -101,12 +101,14 @@ export async function annotate(rootBrain: string, notes: Note[], source: string)
   for (const [id, lines] of [...byId].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
     const path = noteFile(id);
     const target = join(rootBrain, path);
-    const previous = await readFile(target, "utf8").catch(() => `# Notes on \`${id}\`\n\n`);
+    const raw = await readFile(target, "utf8").catch(() => `# Notes on \`${id}\`\n\n`);
+    const eol = eolOf(raw);
+    const previous = normalizeEol(raw);
     const existing = new Set(previous.split("\n"));
     const fresh = [...new Set(lines)].filter((l) => !existing.has(l));
     if (fresh.length === 0) continue;
     await mkdir(dirname(target), { recursive: true });
-    await writeAtomic(target, (previous.endsWith("\n") ? previous : `${previous}\n`) + fresh.join("\n") + "\n");
+    await writeAtomic(target, withEol((previous.endsWith("\n") ? previous : `${previous}\n`) + fresh.join("\n") + "\n", eol));
     written.push(path);
   }
   return written;

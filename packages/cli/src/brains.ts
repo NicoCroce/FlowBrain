@@ -1,6 +1,6 @@
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
-import { readGraph, readCards, writeAtomic, secretsNotice, maskWithReport, maskSecrets,REGISTRY_FILE, warn, loadNotProduct, type Progress, lightBrain, cmp, sourcesContext, endpointContract, drift, crossDriftOf, filesFidelity, viewerSymbols, CompileError, registryCrossings, crossBrainUses, isRegistry, readRegistry, MAX_BRAINS, connectionsSummary, crossTraces, type Brain, type TraceSource, type LightBrain, type Contract, type Crossing, type NotProductMark, type Card, type Graph, type Registry } from "@flowbrain/core";
+import { readGraph, readCards, writeAtomic, secretsNotice, maskWithReport, maskSecrets,REGISTRY_FILE, warn, loadNotProduct, type Progress, lightBrain, cmp, toPosix, sourcesContext, endpointContract, drift, crossDriftOf, filesFidelity, viewerSymbols, CompileError, registryCrossings, crossBrainUses, isRegistry, readRegistry, MAX_BRAINS, connectionsSummary, crossTraces, type Brain, type TraceSource, type LightBrain, type Contract, type Crossing, type NotProductMark, type Card, type Graph, type Registry } from "@flowbrain/core";
 import { draftDir } from "@flowbrain/indexer";
 import { writeIndex, merge, IGNORE, index, readRepo, PARSERS, slug, type ExtractorsOptions } from "@flowbrain/parsers";
 import { compileDirWithViewer, brainsViewer, type ViewerBrain } from "@flowbrain/viewer";
@@ -122,8 +122,8 @@ const y = (s: string) => JSON.stringify(s);
 export function proposalText(registryFolder: string, name: string, repos: DetectedRepo[], groups: Array<{ name: string; repos: DetectedRepo[] }> = [{ name: name, repos }]): string {
   // Relative if the repo is near the registry (so the file works on another machine); otherwise, absolute.
   const rel = (p: string) => {
-    const r = relative(resolve(registryFolder), p) || ".";
-    return r.split("/").filter((x) => x === "..").length > 2 ? p : r;
+    const r = toPosix(relative(resolve(registryFolder), p)) || ".";
+    return r.split("/").filter((x) => x === "..").length > 2 ? toPosix(p) : r;
   };
   // Questions are only asked about bases that look like a configuration variable and concentrate calls; the rest stays in `detected`.
   const askable = (b: { base: string; calls: number }) => b.calls >= 3 && /^\$\{[\w.:$>-]+\}$/.test(b.base);

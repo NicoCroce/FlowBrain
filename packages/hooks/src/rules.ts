@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { writeAtomic, cmp, repoByDirectory, type Context, type GraphNode } from "@flowbrain/core";
+import { writeAtomic, cmp, eolOf, normalizeEol, withEol, repoByDirectory, type Context, type GraphNode } from "@flowbrain/core";
 
 /**
  * Rule generators (`flowbrain gen claude|agents|cursor|windsurf`): the block that tells the agent the brain exists, which
@@ -126,6 +126,9 @@ export function generateRules(target: Target, ctx: Context | null, repo: GraphNo
 /** Inserts or replaces the block between markers; if there are no markers, it appends it at the end. */
 export function mergeBlock(previous: string | null, wrapped: string): string {
   if (previous === null || previous.trim() === "") return wrapped;
+  // A file with Windows line endings keeps them: the block is merged on `\n` text and written back with the file's own end of line.
+  const eol = eolOf(previous);
+  if (eol === "\r\n") return withEol(mergeBlock(normalizeEol(previous), normalizeEol(wrapped)), eol);
   // Blocks written with the legacy markers are replaced the same way, without duplicating.
   for (const legacy of LEGACY_RULES_MARKS) previous = previous.replace(legacy.start, RULES_START_MARK).replace(legacy.end, RULES_END_MARK);
   const i = previous.indexOf(RULES_START_MARK);
@@ -142,8 +145,8 @@ export async function writeRules(dirRepo: string, r: Rules): Promise<boolean> {
   const target = join(dirRepo, r.path);
   const previous = await readFile(target, "utf8").catch(() => null);
   const fresh = r.mode === "block" ? mergeBlock(previous, r.content) : r.content;
-  if (fresh === previous) return false;
+  if (previous !== null && normalizeEol(fresh) === normalizeEol(previous)) return false;
   await mkdir(dirname(target), { recursive: true });
-  await writeAtomic(target, fresh);
+  await writeAtomic(target, previous === null ? fresh : withEol(normalizeEol(fresh), eolOf(previous)));
   return true;
 }

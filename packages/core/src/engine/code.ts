@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { cmp } from "../canonical.js";
 import { commitOf } from "../git.js";
+import { toPosix } from "../paths.js";
 import { INDEX_VERSION, indexVersion } from "../externals.js";
 import {
   extractionEdges,
@@ -137,7 +138,8 @@ export function createCodeIndex(graph: Graph, cards: Card[], files: string[], ex
       const dirtyCount = (j as { dirty?: unknown }).dirty;
       if (typeof dirtyCount === "number" && dirtyCount > 0) dirty[j.repo] = dirtyCount;
       if (indexVersion(j) < INDEX_VERSION) previousIndex.push(j.repo);
-      if (j.root) roots[j.repo] = j.root;
+      // The clone path is written relative to the brain; one made on Windows may carry `\\`: read it with `/`, which every OS resolves.
+      if (j.root) roots[j.repo] = toPosix(j.root);
       for (const a of j.files ?? []) structure.set(`${j.repo}:${a.path}`, { symbols: a.symbols ?? [], imports: a.imports ?? [], invokes: a.invokes ?? [], unresolved: a.unresolved, ...(a.references ? { references: a.references } : {}), ...(a.cases ? { cases: a.cases } : {}), ...(a.readIssues ? { readIssues: a.readIssues } : {}) });
       if (!(j.files ?? []).some((a) => a.references)) withoutReferences.add(j.repo);
     } catch {

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readText } from "./read-text.js";
 import { join } from "node:path";
 import type { Shape, SourceRepo } from "./types.js";
 
@@ -52,7 +52,7 @@ export function readProtos(repo: SourceRepo): Protos {
   for (const file of repo.files.filter((a) => a.endsWith(".proto"))) {
     let t: string;
     try {
-      t = withoutComments(readFileSync(join(repo.root, file), "utf8"));
+      t = withoutComments(readText(join(repo.root, file)));
     } catch {
       continue;
     }
@@ -129,7 +129,7 @@ export function readCrontabs(repo: SourceRepo): Array<CrontabLine & { file: stri
   for (const file of repo.files.filter((a) => candidate.test(a))) {
     let t: string;
     try {
-      t = readFileSync(join(repo.root, file), "utf8");
+      t = readText(join(repo.root, file));
     } catch {
       continue;
     }

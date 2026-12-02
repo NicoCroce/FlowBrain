@@ -1,5 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { isInside } from "./paths.js";
 import { parseLegacyYaml } from "./legacy-yaml.js";
 import { z } from "zod";
 import { cmp } from "./canonical.js";
@@ -125,7 +126,7 @@ export interface Registry {
 
 export class RegistryError extends Error {}
 
-const inside = (dir: string, base: string) => dir === base || dir.startsWith(base.endsWith(sep) ? base : base + sep);
+const inside = (dir: string, base: string) => isInside(dir, base, { orEqual: true });
 
 export function interpretRegistry(text: string, folder: string): Registry {
   let raw: unknown;

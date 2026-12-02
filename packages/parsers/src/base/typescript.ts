@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readText } from "../read-text.js";
 import { join } from "node:path";
 import ts from "typescript";
 import type { SourceRepo } from "../types.js";
@@ -169,7 +169,7 @@ export function readBaseTypescript(repo: SourceRepo, filter: (path: string) => b
   for (const path of repo.files) {
     if (!IS_TS_JS.test(path) || path.endsWith(".d.ts") || !filter(path)) continue;
     try {
-      out.push(readTypescript(readFileSync(join(repo.root, path), "utf8"), path));
+      out.push(readTypescript(readText(join(repo.root, path)), path));
     } catch {
       /* ilegible: el listado ya lo avisa */
     }

@@ -112,7 +112,7 @@ async function definitionsIn(repos: string[], names: string[]): Promise<Map<stri
   await byFile(repos, (root, a, text) => {
     const low = names.some(withoutBox) ? text.toLowerCase() : "";
     if (!names.some((n) => (withoutBox(n) ? low.includes(n) : text.includes(n)))) return;
-    text.split("\n").forEach((line, i) => {
+    text.split(/\r?\n/).forEach((line, i) => {
       for (const { n, re } of patterns) {
         if (!(withoutBox(n) ? line.toLowerCase().includes(n) : line.includes(n)) || !re.test(line)) continue;
         const withUrl = /https?:\/\/|localhost|\d+\.\d+\.\d+\.\d+|:\d{2,5}\b/.test(line);
@@ -184,7 +184,7 @@ async function mentionsOf(needles: Array<{ type: "host" | "port"; text: string }
       const low = text.toLowerCase();
       const here = withIt.filter((a) => low.includes(a.text));
       if (!here.length) return;
-      text.split("\n").forEach((line, i) => {
+      text.split(/\r?\n/).forEach((line, i) => {
         for (const a of here) {
           if (a.re ? !a.re.test(line) || !LISTENS.test(line) : !line.toLowerCase().includes(a.text)) continue;
           const callsByName = out.get(a.key)!;

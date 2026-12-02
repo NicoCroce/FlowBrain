@@ -1,6 +1,6 @@
 import { join, posix } from "node:path";
 import ts from "typescript";
-import { cmp } from "@flowbrain/core";
+import { cmp, isInside, toPosix } from "@flowbrain/core";
 import type { SourceRepo } from "./types.js";
 
 /**
@@ -37,8 +37,8 @@ export function librariesByAlias(repo: SourceRepo): LibraryByAlias[] {
         const target = targets[0];
         if (name.includes("*") || !target || target.includes("*")) continue;
         const absTarget = join(base, target);
-        if (!absTarget.startsWith(repo.root + "/")) continue;
-        let folder = posix.normalize(absTarget.slice(repo.root.length + 1)).replace(/\/$/, "");
+        if (!isInside(absTarget, repo.root)) continue;
+        let folder = posix.normalize(toPosix(absTarget).slice(toPosix(repo.root).length + 1)).replace(/\/$/, "");
         if (INDEX.test(folder)) folder = folder.includes("/") ? folder.slice(0, folder.lastIndexOf("/")) : "";
         else if (![...files].some((a) => a.startsWith(`${folder}/`) && INDEX.test(a.slice(folder.length + 1)) && !a.slice(folder.length + 1).includes("/"))) continue;
         if (!folder || folder === pkg || folder === (pkg ? `${pkg}/src` : "src")) continue;
