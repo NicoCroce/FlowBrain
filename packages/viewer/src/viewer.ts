@@ -23,6 +23,11 @@ import { attr, bilingual, LOCALE_JS, LOCALE_SWITCH } from "./locale.js";
 const TYPES_INITIAL = ["feat", "screen", "component", "endpoint", "table", "svc", "repo", "lib", "ext", "queue", "db", "team", "decision"];
 
 const safeInScript = (s: string) => s.replace(/<\/(script)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");
+/**
+ * JSON inside a `<script>`: every `<` as `\u003c`, which JSON.parse and JS read back as `<`. `safeInScript`'s `<\!--` is
+ * valid JS but not JSON (`\!` is not a JSON escape): a page with an HTML comment broke the whole viewer.
+ */
+export const jsonInScript = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
 
 /** A brain's fidelity as the engine computes it (`filesFidelity`). */
 export interface ViewerFidelity {
@@ -706,7 +711,7 @@ a.nb { text-decoration: none; }
   </main>
   <aside class="m3-panel m3-right"><div id="m3-detail"></div></aside>
 </div>
-<script type="application/json" id="data">${safeInScript(JSON.stringify(data))}</script>
+<script type="application/json" id="data">${jsonInScript(data)}</script>
 <script>${safeInScript(LOCALE_JS)}</script>
 <script>${safeInScript(GRAPH3D_JS)}</script>
 <script>${safeInScript(FILTERS_JS)}</script>
@@ -714,7 +719,7 @@ a.nb { text-decoration: none; }
 <script>${safeInScript(PRODUCT_JS)}</script>
 <script>${safeInScript(SCREENS_JS)}</script>
 <script>${safeInScript(FIDELITY_JS)}</script>
-<script>window.FLOWBRAIN_TESTS_GUIDE=${safeInScript(JSON.stringify(TESTS_GUIDE))};
+<script>window.FLOWBRAIN_TESTS_GUIDE=${jsonInScript(TESTS_GUIDE)};
 ${safeInScript(SPECS_JS)}</script>
 <script>${safeInScript(UNASSIGNED_JS)}</script>
 <script>${safeInScript(CONTRACTS_JS)}</script>

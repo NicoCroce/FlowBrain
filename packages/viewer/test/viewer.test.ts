@@ -9,7 +9,8 @@ import { renderViewer } from "../src/index.js";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const graph = async () => JSON.parse(await readFile(join(ROOT, "fixtures/checkout/expected/graph.json"), "utf8")) as Graph;
 
-const data = (html: string) => JSON.parse(/<script type="application\/json" id="data">([\s\S]*?)<\/script>/.exec(html)![1]!.replace(/<\\\//g, "</").replace(/<\\!--/g, "<!--")) as { nodes: Array<{ id: string; n: string }>; edges: unknown[]; initialTypes: string[] };
+// Parsed as the browser does: the raw text of the script, with no unescaping.
+const data = (html: string) => JSON.parse(/<script type="application\/json" id="data">([\s\S]*?)<\/script>/.exec(html)![1]!) as { nodes: Array<{ id: string; n: string }>; edges: unknown[]; initialTypes: string[] };
 
 describe("viewer.html", () => {
   it("it is deterministic, self-contained and carries the whole graph", async () => {
@@ -22,6 +23,16 @@ describe("viewer.html", () => {
     expect(d.nodes.map((n) => n.id)).toEqual(g.nodes.map((n) => n.id));
     expect(d.edges).toHaveLength(g.edges.length);
     expect(d.initialTypes).not.toContain("file");
+  });
+
+  it("text with an HTML comment or a closing script tag neither breaks the data nor closes the script", async () => {
+    const g = await graph();
+    const name = "<!-- brain:backlinks:start --> </script><script>alert(1)</script>";
+    g.nodes[0] = { ...g.nodes[0]!, name };
+    const html = renderViewer(g);
+    const block = /<script type="application\/json" id="data">([\s\S]*?)<\/script>/.exec(html)![1]!;
+    expect(block).not.toMatch(/<!--|<\/script/i);
+    expect(data(html).nodes[0]!.n).toBe(name);
   });
 
   it("the agent request is one for the whole viewer: tray in the top bar, one panel, and before the screens", async () => {
