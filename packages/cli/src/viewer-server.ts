@@ -1,0 +1,397 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { readdirSync, realpathSync, statSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { QueryError, readRegistry, SIGNALS, type Registry, type Signal } from "@flowbrain/core";
+import { applyBrain, viewerHtml } from "./brains.js";
+import { DRIFT_CLASSES, createAgent, isPageType, REQUEST_TYPES, type Agent, type FidelityFile, type DriftClass, type DriftProblem, type RequestFile, type PageItem, type RequestRule, type RequestType } from "./agent.js";
+import { acceptDrafts, discardDraft, draftDiff, listDrafts, draftPath } from "./drafts.js";
+import { fileCode, fileDetail, edit, type Edit } from "./editing.js";
+import { L } from "./locale.js";
+import { VERSION } from "./init.js";
+
+/**
+ * `flowbrain viewer --serve`: the viewer served from this machine, with editing. The `flowbrain.html` file is static
+ * and cannot save anything; this server delivers the same page and also receives the corrections made from
+ * the Fidelity screen and writes them to the brain's files.
+ *
+ * It writes to disk, so it is careful about who talks to it:
+ * - it listens only on `127.0.0.1`;
+ * - every request must come to `127.0.0.1` or `localhost` with its own port (a page from another site that points a
+ *   name of theirs at this machine does not pass), and if it carries `Origin`, it must be its own;
+ * - everything that is not the page asks for a token that is generated at startup and only travels inside the served page.
+ */
+
+export const VIEWER_PORT = 4780;
+
+/**
+ * Which code this viewer serves. The menu reuses an already open viewer only if its fingerprint is the same: one started before
+ * updating FlowBrain keeps serving the old screen. Published, it is the version; in development (`dev`), a hash
+ * of the dates and sizes of the sources in `packages/` (it changes with every edit or `git pull`).
+ */
+export const FINGERPRINT: string = VERSION !== "dev" ? VERSION : fingerprintDev();
+
+function fingerprintDev(): string {
+  const h = createHash("sha1");
+  const packages = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const walk = (d: string): void => {
+    let entries: string[];
+    try {
+      entries = readdirSync(d).sort();
+    } catch {
+      return;
+    }
+    for (const n of entries) {
+      const f = join(d, n);
+      const st = statSync(f, { throwIfNoEntry: false });
+      if (!st) continue;
+      if (st.isDirectory()) walk(f);
+      else if (n.endsWith(".ts")) h.update(`${f}:${st.mtimeMs}:${st.size}\n`);
+    }
+  };
+  try {
+    for (const p of readdirSync(packages).sort()) walk(join(packages, p, "src"));
+  } catch {
+    return "dev";
+  }
+  return "dev-" + h.digest("hex").slice(0, 12);
+}
+
+/** The path without symlinks, to compare the registry of two servers. */
+export function realPath(p: string): string {
+  try {
+    return realpathSync(resolve(p));
+  } catch {
+    return resolve(p);
+  }
+}
+/** Old Spanish routes (an open old viewer tab or a script may still call them): they answer as their English twins. */
+const ROUTE_ALIASES: Record<string, string> = {
+  "/api/archivo": "/api/file", "/api/editar": "/api/edit", "/api/agente": "/api/agent", "/api/agente/lote": "/api/agent/run",
+  "/api/agente/lote/cancelar": "/api/agent/run/cancel", "/api/agente/cancelar": "/api/agent/cancel", "/api/borradores": "/api/drafts",
+  "/api/borradores/diff": "/api/drafts/diff", "/api/borradores/aceptar": "/api/drafts/accept", "/api/borradores/descartar": "/api/drafts/discard",
+  "/api/aplicar": "/api/apply", "/api/quien": "/api/who",
+};
+
+const MAX_BODY = 64 * 1024;
+const DATA_MARK = '<script type="application/json" id="data">';
+
+export interface ViewerServer {
+  server: Server;
+  token: string;
+  /** `http://127.0.0.1:<port>/` once it listens. */
+  url(): string;
+}
+
+class ErrorHttp extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+async function bodyJson(req: IncomingMessage, max = MAX_BODY): Promise<Record<string, unknown>> {
+  if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) throw new ErrorHttp(415, "the body must be application/json");
+  const parts: Buffer[] = [];
+  let total = 0;
+  for await (const p of req) {
+    total += (p as Buffer).length;
+    if (total > max) throw new ErrorHttp(413, "the request is too large");
+    parts.push(p as Buffer);
+  }
+  try {
+    const j: unknown = JSON.parse(Buffer.concat(parts).toString("utf8"));
+    if (j === null || typeof j !== "object" || Array.isArray(j)) throw new Error("not an object");
+    return j as Record<string, unknown>;
+  } catch {
+    throw new ErrorHttp(400, "the body is not a valid JSON object");
+  }
+}
+
+const requestBrain = (registry: Registry, name: unknown) => {
+  const c = typeof name === "string" ? registry.brain(name) : null;
+  if (!c) throw new ErrorHttp(404, `no such brain: ${String(name)}`);
+  return c;
+};
+
+/** The server, not yet listening. `folder` is the registry's (`.flowbrain`). */
+export function createViewerServer(folder: string, options: { token?: string; agent?: Agent } = {}): ViewerServer {
+  const token = options.token ?? randomBytes(32).toString("hex");
+  const folderReal = realPath(folder);
+  /** Brains with declarations in `calls.yaml` that have not yet entered the index. */
+  const withoutApply = new Set<string>();
+  // Writes go one at a time: two consecutive edits of the same file do not overwrite each other.
+  let queue: Promise<unknown> = Promise.resolve();
+  const inQueue = <T>(f: () => Promise<T>): Promise<T> => {
+    const r = queue.then(f, f);
+    queue = r.catch(() => undefined);
+    return r;
+  };
+  // The requests the page sends to the agent (Specifications and Unassigned screens). What the agent resolves is noted through
+  // the same edit queue, and when a batch finishes the brain's index is updated.
+  const agent = options.agent ?? createAgent(() => readRegistry(folder), {
+    apply: async (ed) => inQueue(async () => edit(await readRegistry(folder), ed)),
+    reindex: async (name) => {
+      await inQueue(async () => {
+        const c = (await readRegistry(folder)).brain(name);
+        if (c) {
+          await applyBrain(c);
+          withoutApply.delete(name);
+        }
+      });
+    },
+  });
+  const port = () => (server.address() as { port: number } | null)?.port ?? 0;
+  const own = () => new Set([`127.0.0.1:${port()}`, `localhost:${port()}`]);
+
+  const tokenValid = (req: IncomingMessage) => {
+    const t = req.headers["x-flowbrain-token"];
+    if (typeof t !== "string" || t.length !== token.length) return false;
+    return timingSafeEqual(Buffer.from(t), Buffer.from(token));
+  };
+
+  async function handle(req: IncomingMessage, url: URL, registry: Registry): Promise<{ status?: number; html?: string; json?: unknown }> {
+    if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
+      const html = await viewerHtml(registry);
+      if (html === null) throw new ErrorHttp(409, "no brain is compiled: run flowbrain brains apply");
+      const editing = JSON.stringify({ token, unapplied: [...withoutApply].sort(), agent: { unavailable: agent.unavailable(), providers: agent.providers() } }).replace(/</g, "\\u003c");
+      return { html: html.replace(DATA_MARK, `<script>window.FLOWBRAIN_EDITING=${editing};</script>\n${DATA_MARK}`) };
+    }
+    if (!url.pathname.startsWith("/api/")) throw new ErrorHttp(404, "not found");
+    if (!tokenValid(req)) throw new ErrorHttp(403, "the edit token is missing or is not this session's: reload the page");
+    if (req.method === "GET" && url.pathname === "/api/file") {
+      // With content=1, the file's code ("View code" of Unassigned); without it, what can be corrected (Fidelity).
+      if (url.searchParams.get("content") === "1") return { json: await fileCode(registry, url.searchParams.get("brain"), url.searchParams.get("file")) };
+      return { json: await fileDetail(registry, url.searchParams.get("brain"), url.searchParams.get("file")) };
+    }
+    if (req.method === "POST" && url.pathname === "/api/edit") {
+      const ed = (await bodyJson(req)) as unknown as Edit;
+      return {
+        json: await inQueue(async () => {
+          const r = await edit(registry, ed);
+          if (r.missingReindex) withoutApply.add(ed.brain);
+          return { ...r, unapplied: [...withoutApply].sort() };
+        }),
+      };
+    }
+    if (req.method === "GET" && url.pathname === "/api/agent") return { json: { unavailable: agent.unavailable(), providers: agent.providers(), jobs: agent.list(), runs: agent.runs() } };
+    if (req.method === "POST" && url.pathname === "/api/agent/run") {
+      // A batch: rules to test (Specifications, `type` test or no type), files to assign (Unassigned),
+      // features, cases and rules to group, write or fix (Specifications), features to describe or
+      // brains to propose theirs to (Features), files to take to 100
+      // (Fidelity) or drift problems (Contracts). All with the same limits: up to 3000 and 2 MB.
+      const b = await bodyJson(req, 2 * 1024 * 1024);
+      const type = b["type"] ?? "test", provider = b["provider"], model = b["model"];
+      if (type !== "test" && type !== "assign" && type !== "fidelity" && type !== "drift" && !isPageType(type)) throw new ErrorHttp(400, `unknown batch type: ${String(type)}`);
+      if ((provider !== undefined && typeof provider !== "string") || (model !== undefined && typeof model !== "string")) throw new ErrorHttp(400, "proveedor and modelo must be text");
+      const chosen = { ...(provider ? { provider: provider } : {}), ...(model ? { model: model } : {}) };
+      if (type === "assign") {
+        const files = b["files"];
+        if (!Array.isArray(files) || !files.length || files.length > 3000) throw new ErrorHttp(400, "archivos must be a list of 1 to 3000 files");
+        const seen = new Set<string>();
+        const valid: RequestFile[] = files.map((x: Record<string, unknown>) => {
+          const { brain: brain, file: file, line: line } = x ?? {};
+          // `repo-x:path`, one line: the repo comes from there and builds the batches.
+          if (typeof brain !== "string" || !registry.brain(brain) || typeof file !== "string" || !/^[^:\s]+:[^\n]+$/.test(file) || file.length > 1000 || typeof line !== "string" || !line.trim() || line.length > 4000) throw new ErrorHttp(400, `invalid file: ${JSON.stringify(x).slice(0, 160)}`);
+          if (seen.has(`${brain}|${file}`)) throw new ErrorHttp(400, `repeated file: ${brain} ${file}`);
+          seen.add(`${brain}|${file}`);
+          return { brain: brain, file: file, line: line };
+        });
+        const no = agent.unavailable();
+        if (no) throw new ErrorHttp(409, no);
+        return { json: agent.enqueueRun({ type: "assign", files: valid, ...chosen }) };
+      }
+      if (type === "drift") {
+        const problems = b["problems"];
+        if (!Array.isArray(problems) || !problems.length || problems.length > 3000) throw new ErrorHttp(400, "problemas must be a list of 1 to 3000 problems");
+        const seen = new Set<string>();
+        const line = (v: unknown, max: number) => typeof v === "string" && !!v.trim() && v.length <= max && !/\n/.test(v);
+        // Each problem: its class, its evidence (repo:path#Ln), the call or the endpoint, and what is broken in one line.
+        const valid: DriftProblem[] = problems.map((x: Record<string, unknown>) => {
+          const { brain: brain, class: cls, ev, call: call, endpoint, what: what } = x ?? {};
+          const isEndpoint = cls === "noCalls";
+          if (typeof brain !== "string" || !registry.brain(brain) || !DRIFT_CLASSES.includes(cls as DriftClass) ||
+            typeof ev !== "string" || !/^[^:\s]+:[^\s#]+#L\d+(-L\d+)?$/.test(ev) || ev.length > 1000 || !line(what, 600) ||
+            (isEndpoint ? !line(endpoint, 500) || call !== undefined : !line(call, 500) || endpoint !== undefined)) throw new ErrorHttp(400, `invalid problem: ${JSON.stringify(x).slice(0, 160)}`);
+          const p: DriftProblem = { brain: brain, class: cls as DriftClass, ev, ...(isEndpoint ? { endpoint: endpoint as string } : { call: (call as string).trim() }), what: (what as string).trim() };
+          const k = `${p.brain}|${p.class}|${p.ev}|${p.endpoint ?? p.call}`;
+          if (seen.has(k)) throw new ErrorHttp(400, `repeated problem: ${p.brain} ${p.ev}`);
+          seen.add(k);
+          return p;
+        });
+        const no = agent.unavailable();
+        if (no) throw new ErrorHttp(409, no);
+        return { json: agent.enqueueRun({ type: "drift", problems: valid, ...chosen }) };
+      }
+      if (type === "fidelity") {
+        const files = b["files"];
+        if (!Array.isArray(files) || !files.length || files.length > 3000) throw new ErrorHttp(400, "archivos must be a list of 1 to 3000 files");
+        const seen = new Set<string>();
+        // Each gap: a known relation, what happens (a line of text) and its lines in the file.
+        const task = (t: Record<string, unknown>) =>
+          !!t && SIGNALS.includes(t["signal"] as Signal) && typeof t["what"] === "string" && !!t["what"].trim() && t["what"].length <= 600 && !/\n/.test(t["what"]) &&
+          Array.isArray(t["lines"]) && t["lines"].length <= 500 && t["lines"].every((l) => Number.isInteger(l) && (l as number) > 0);
+        const valid: FidelityFile[] = files.map((x: Record<string, unknown>) => {
+          const { brain: brain, file: file, score: score, tasks: tasks } = x ?? {};
+          if (typeof brain !== "string" || !registry.brain(brain) || typeof file !== "string" || !/^[^:\s]+:[^\n]+$/.test(file) || file.length > 1000 ||
+            typeof score !== "number" || !(score >= 0 && score <= 100) || !Array.isArray(tasks) || !tasks.length || tasks.length > 50 || !tasks.every(task)) throw new ErrorHttp(400, `invalid file: ${JSON.stringify(x).slice(0, 160)}`);
+          if (seen.has(`${brain}|${file}`)) throw new ErrorHttp(400, `repeated file: ${brain} ${file}`);
+          seen.add(`${brain}|${file}`);
+          return { brain: brain, file: file, score: score, tasks: (tasks as Array<Record<string, unknown>>).map((t) => ({ signal: t["signal"] as Signal, what: (t["what"] as string).trim(), lines: t["lines"] as number[] })) };
+        });
+        const no = agent.unavailable();
+        if (no) throw new ErrorHttp(409, no);
+        return { json: agent.enqueueRun({ type: "fidelity", files: valid, ...chosen }) };
+      }
+      if (isPageType(type)) {
+        const items = b["items"];
+        if (!Array.isArray(items) || !items.length || items.length > 3000) throw new ErrorHttp(400, "items must be a list of 1 to 3000 items");
+        const seen = new Set<string>();
+        const text = (v: unknown) => typeof v === "string" && /^[^\s|]{1,200}$/.test(v);
+        const valid: PageItem[] = items.map((x: Record<string, unknown>) => {
+          const { brain: brain, feature: feature, case: useCase, rule: rule, draft: draft, line: line } = x ?? {};
+          // group and write: a feature. fix: a marked case or a rule, of a feature (either one).
+          // feature: a feature to describe or, without it, the brain to propose theirs to.
+          const shape = type === "fix" ? (useCase === undefined) !== (rule === undefined) && (useCase === undefined || text(useCase)) && (rule === undefined || text(rule)) : useCase === undefined && rule === undefined;
+          const proposed = type === "feature" && feature === undefined;
+          // draft: the path of the draft or the note in `_drafts/` (it is checked below that it exists and does not escape).
+          const withDraft = type === "draft" ? typeof draft === "string" && draft.length <= 1000 : draft === undefined;
+          if (typeof brain !== "string" || !registry.brain(brain) || (!proposed && !text(feature)) || !shape || !withDraft || typeof line !== "string" || !line.trim() || line.length > 4000) throw new ErrorHttp(400, `invalid item: ${JSON.stringify(x).slice(0, 160)}`);
+          const k = `${brain}|${String(feature)}|${String(useCase ?? "")}|${String(rule ?? "")}|${String(draft ?? "")}`;
+          if (seen.has(k)) throw new ErrorHttp(400, `repeated item: ${k}`);
+          seen.add(k);
+          return { brain: brain, feature: proposed ? "" : (feature as string), ...(typeof useCase === "string" ? { case: useCase } : {}), ...(typeof rule === "string" ? { rule: rule } : {}), ...(typeof draft === "string" ? { draft: draft } : {}), line: line };
+        });
+        for (const x of valid) if (x.draft !== undefined) await draftPath(registry.brain(x.brain)!.root, x.draft);
+        const no = agent.unavailable();
+        if (no) throw new ErrorHttp(409, no);
+        return { json: agent.enqueueRun({ type: type, items: valid, ...chosen }) };
+      }
+      const rules = b["rules"];
+      if (!Array.isArray(rules) || !rules.length || rules.length > 3000) throw new ErrorHttp(400, "reglas must be a list of 1 to 3000 rules");
+      const validRules: RequestRule[] = rules.map((x: Record<string, unknown>) => {
+        const { brain: brain, feature: feature, rule: rule, repo, line: line } = x ?? {};
+        if (typeof brain !== "string" || !registry.brain(brain) || typeof feature !== "string" || typeof rule !== "string" || typeof line !== "string" || !line.trim() || line.length > 4000 || (repo !== null && repo !== undefined && typeof repo !== "string")) throw new ErrorHttp(400, `invalid rule: ${JSON.stringify(x).slice(0, 160)}`);
+        return { brain: brain, feature: feature, rule: rule, repo: typeof repo === "string" ? repo : null, line: line };
+      });
+      const no = agent.unavailable();
+      if (no) throw new ErrorHttp(409, no);
+      return { json: agent.enqueueRun({ rules: validRules, ...chosen }) };
+    }
+    if (req.method === "POST" && url.pathname === "/api/agent/run/cancel") {
+      const { id } = await bodyJson(req);
+      const ts = typeof id === "string" ? agent.cancelRun(id) : null;
+      if (!ts) throw new ErrorHttp(404, `no such batch: ${String(id)}`);
+      return { json: { jobs: ts } };
+    }
+    if (req.method === "POST" && url.pathname === "/api/agent") {
+      const b = await bodyJson(req);
+      const type = b["type"], request = b["request"], label = b["label"], brains = b["brains"], provider = b["provider"], model = b["model"];
+      if (!REQUEST_TYPES.includes(type as RequestType)) throw new ErrorHttp(400, `unknown request type: ${String(type)}`);
+      if (typeof request !== "string" || !request.trim() || request.length > 40_000) throw new ErrorHttp(400, "the request is missing, or too long");
+      if (!Array.isArray(brains) || brains.some((c) => typeof c !== "string" || !registry.brain(c))) throw new ErrorHttp(400, "cerebros must be a list of brains from the registry");
+      const no = agent.unavailable();
+      if (no) throw new ErrorHttp(409, no);
+      return { json: agent.enqueue({ type: type as RequestType, request: request, label: typeof label === "string" && label.trim() ? label.trim().slice(0, 200) : "Viewer request", brains: brains as string[], ...(typeof provider === "string" ? { provider: provider } : {}), ...(typeof model === "string" ? { model: model } : {}) }) };
+    }
+    if (req.method === "POST" && url.pathname === "/api/agent/cancel") {
+      const { id } = await bodyJson(req);
+      const t = typeof id === "string" ? agent.cancel(id) : null;
+      if (!t) throw new ErrorHttp(404, `no such request: ${String(id)}`);
+      return { json: t };
+    }
+    // Drafts (dec. 234): what awaits review in each brain's `_drafts/`, what changes against the page,
+    // accepting it (the logic of `flowbrain promote`) and discarding it. Only paths inside `_drafts/`.
+    if (req.method === "GET" && url.pathname === "/api/drafts") {
+      const drafts = [];
+      for (const c of registry.brains) drafts.push(...(await listDrafts(c)));
+      return { json: { drafts: drafts } };
+    }
+    if (req.method === "GET" && url.pathname === "/api/drafts/diff") {
+      return { json: await draftDiff(requestBrain(registry, url.searchParams.get("brain")), url.searchParams.get("origin")) };
+    }
+    if (req.method === "POST" && url.pathname === "/api/drafts/accept") {
+      // { drafts: [{ brain, origin }] }: one or the whole filtered list. Each brain is promoted together: if it stops
+      // compiling, its part is undone and the errors come back; the other brains go on.
+      const { drafts: drafts } = await bodyJson(req, 2 * 1024 * 1024);
+      if (!Array.isArray(drafts) || !drafts.length || drafts.length > 3000) throw new ErrorHttp(400, "borradores must be a list of 1 to 3000 drafts");
+      const byBrain = new Map<string, string[]>();
+      for (const b of drafts as Array<Record<string, unknown>>) {
+        const c = requestBrain(registry, b?.["brain"]);
+        byBrain.set(c.name, [...(byBrain.get(c.name) ?? []), String(b["origin"])]);
+      }
+      return {
+        json: await inQueue(async () => {
+          const brains = [];
+          for (const [name, origins] of byBrain) {
+            const r = await acceptDrafts(registry.brain(name)!, origins);
+            brains.push({ brain: name, moved: r.moved.map((m) => m.origin), skipped: r.skipped.map((m) => ({ origin: m.origin, reason: m.reason })), errors: r.errors });
+          }
+          return { brains: brains };
+        }),
+      };
+    }
+    if (req.method === "POST" && url.pathname === "/api/drafts/discard") {
+      const { brain: brain, origin: origin } = await bodyJson(req);
+      const c = requestBrain(registry, brain);
+      return { json: await inQueue(() => discardDraft(c, origin)) };
+    }
+    if (req.method === "POST" && url.pathname === "/api/apply") {
+      const { brain: brain } = await bodyJson(req);
+      const c = typeof brain === "string" ? registry.brain(brain) : null;
+      if (!c) throw new ErrorHttp(404, `no such brain: ${String(brain)}`);
+      return {
+        json: await inQueue(async () => {
+          const r = await applyBrain(c);
+          const errors = [...r.errors, ...r.repos.filter((x) => x.error).map((x) => `${x.path}: ${x.error}`)];
+          if (!errors.length) withoutApply.delete(c.name);
+          return { brain: c.name, nodes: r.nodes, relations: r.relations, errors: errors, unapplied: [...withoutApply].sort() };
+        }),
+      };
+    }
+    throw new ErrorHttp(404, "not found");
+  }
+
+  const server = createServer((req, res: ServerResponse) => {
+    const respond = (status: number, type: string, body: string) => {
+      res.writeHead(status, {
+        "content-type": `${type}; charset=utf-8`,
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer",
+        // The page is self-contained: nothing from outside, and it only connects to this same server.
+        "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      });
+      res.end(body);
+    };
+    void (async () => {
+      try {
+        const host = req.headers.host ?? "";
+        if (!own().has(host)) throw new ErrorHttp(403, "this server only serves 127.0.0.1");
+        const origin = req.headers.origin;
+        if (origin !== undefined && origin !== `http://${host}`) throw new ErrorHttp(403, "request from another origin");
+        const url = new URL(req.url ?? "/", `http://${host}`);
+        if (ROUTE_ALIASES[url.pathname]) url.pathname = ROUTE_ALIASES[url.pathname]!;
+        // Without a token or registry: the menu asks whether a FlowBrain viewer for its registry is already on a port, and reuses it.
+        if (req.method === "GET" && url.pathname === "/api/who") return respond(200, "application/json", JSON.stringify({ flowbrain: true, registry: folderReal, fingerprint: FINGERPRINT }));
+        // The registry is read on every request: if someone edits it by hand, what is on disk counts.
+        const r = await handle(req, url, await readRegistry(folder));
+        if (r.html !== undefined) respond(200, "text/html", r.html);
+        else respond(200, "application/json", JSON.stringify(r.json));
+      } catch (e) {
+        const status = e instanceof ErrorHttp ? e.status : e instanceof QueryError ? (e.code === "unknown_node" ? 404 : 400) : 500;
+        respond(status, "application/json", JSON.stringify({ error: (e as Error).message }));
+      }
+    })();
+  });
+  return { server, token, url: () => `http://127.0.0.1:${port()}/` };
+}
+
+/** Starts the server on `127.0.0.1` and waits for it to listen. With `port` 0, the system picks a free one. */
+export function serveViewer(folder: string, port = VIEWER_PORT): Promise<ViewerServer> {
+  const s = createViewerServer(folder);
+  return new Promise((ok, wrong) => {
+    s.server.once("error", (e: NodeJS.ErrnoException) => wrong(e.code === "EADDRINUSE" ? Object.assign(new Error(L(`port ${port} is in use: try --port <another>`, `el puerto ${port} está en uso: probá con --port <otro>`)), { code: e.code }) : e));
+    s.server.listen(port, "127.0.0.1", () => ok(s));
+  });
+}

@@ -1,175 +1,175 @@
 import { z } from "zod";
 
-/** Constantes y validaciones de SCHEMA.md. Cualquier cambio acá tiene que reflejarse allá. */
+/** Constants and validations of SCHEMA.md. Any change here must be reflected there. */
 
-export const TIPOS_PAGINA = ["repo", "svc", "lib", "db", "queue", "ext", "tabla", "feat", "team", "decision"] as const;
-export const TIPOS_GENERADOS = ["contrato", "endpoint", "archivo", "pantalla", "componente"] as const;
-export type TipoConocido = (typeof TIPOS_PAGINA)[number];
+export const PAGE_TYPES = ["repo", "svc", "lib", "db", "queue", "ext", "table", "feat", "team", "decision"] as const;
+export const GENERATED_TYPES = ["contract", "endpoint", "file", "screen", "component"] as const;
+export type KnownType = (typeof PAGE_TYPES)[number];
 /**
- * Tipo de una página: uno de los conocidos o uno propio del proyecto (`job`, `topic`, `worker`, `webhook`…), en
- * minúsculas. Un tipo propio va en `technology/` o en `product/`, acepta las relaciones de datos y de dependencia con
- * cualquier pieza, y fluye igual al impacto, al visor y a las consultas.
+ * Type of a page: one of the known ones or one of the project's own (`job`, `topic`, `worker`, `webhook`…), in
+ * lowercase. An own type goes in `technology/` or `product/`, accepts data and dependency relations with any piece,
+ * and flows the same into impact, the viewer and queries.
  */
-export type TipoPagina = TipoConocido | (string & {});
-export type Tipo = TipoPagina | (typeof TIPOS_GENERADOS)[number];
-export const TIPO_PROPIO = /^[a-z][a-z0-9_]{1,30}$/;
-export const esTipoPropio = (t: string) => !(TIPOS_PAGINA as readonly string[]).includes(t) && !(TIPOS_GENERADOS as readonly string[]).includes(t);
-/** Verbos que acepta un tipo propio, de un lado o del otro. */
-const VERBOS_TIPO_PROPIO = new Set(["llama_a", "publica_en", "consume_de", "lee_de", "escribe_en", "depende_de", "usa", "implementa", "decidido_por", "pertenece_a"]);
-/** Carpeta de una página: la de su tipo; un tipo propio puede ir en cualquiera de las dos. */
-export const carpetasDeTipo = (t: string): Array<"product" | "technology"> => (esTipoPropio(t) ? ["technology", "product"] : [CARPETA_POR_TIPO[t as TipoConocido]]);
+export type PageType = KnownType | (string & {});
+export type Type = PageType | (typeof GENERATED_TYPES)[number];
+export const OWN_TYPE = /^[a-z][a-z0-9_]{1,30}$/;
+export const isOwnType = (t: string) => !(PAGE_TYPES as readonly string[]).includes(t) && !(GENERATED_TYPES as readonly string[]).includes(t);
+/** Verbs an own type accepts, on either side. */
+const OWN_TYPE_VERBS = new Set(["calls", "publishes_to", "consumes_from", "reads_from", "writes_to", "depends_on", "uses", "implements", "decided_by", "belongs_to"]);
+/** Folder of a page: that of its type; an own type can go in either of the two. */
+export const typeFolders = (t: string): Array<"product" | "technology"> => (isOwnType(t) ? ["technology", "product"] : [FOLDER_BY_TYPE[t as KnownType]]);
 
-export const CARPETA_POR_TIPO: Record<TipoConocido, "product" | "technology"> = {
+export const FOLDER_BY_TYPE: Record<KnownType, "product" | "technology"> = {
   repo: "technology",
   svc: "technology",
   lib: "technology",
   db: "technology",
   queue: "technology",
   ext: "technology",
-  tabla: "technology",
+  table: "technology",
   feat: "product",
   team: "product",
   decision: "product",
 };
 
-export const ESTADOS = ["vigente", "dudoso", "deprecado"] as const;
+export const STATUSES = ["active", "dubious", "deprecated"] as const;
 /**
- * De dónde sale un dato: `curado` (una página escrita o revisada), `parser` (un parser de FlowBrain leyó el código),
- * `extractor` (lo declaró un extractor del proyecto, un programa que escribió un modelo o una persona: FlowBrain
- * comprueba que la línea citada lo diga, pero no lo leyó él), `perfil` (una regla declarativa del perfil del proyecto
- * aplicada por FlowBrain sobre la base sintáctica: la escribió un modelo o una persona, pero no se ejecuta y cada
- * coincidencia se verifica contra el código, dec. 285) o `inferido` (unido por nombre o por ruta, sin lectura).
+ * Where a fact comes from: `curated` (a page written or reviewed), `parser` (a FlowBrain parser read the code),
+ * `extractor` (declared by a project extractor, a program written by a model or a person: FlowBrain checks that the cited
+ * line says so, but did not read it itself), `profile` (a declarative rule of the project profile applied by FlowBrain over
+ * the syntactic base: written by a model or a person, but not executed, and every match is verified against the code,
+ * dec. 285) or `inferred` (joined by name or by path, with no reading).
  */
-export const ORIGENES = ["curado", "parser", "perfil", "extractor", "inferido"] as const;
-export type Estado = (typeof ESTADOS)[number];
-export type Origen = (typeof ORIGENES)[number];
+export const ORIGINS = ["curated", "parser", "profile", "extractor", "inferred"] as const;
+export type Status = (typeof STATUSES)[number];
+export type Origin = (typeof ORIGINS)[number];
 
-export const CONFIANZA: Record<Origen, number> = { curado: 1, parser: 0.9, perfil: 0.8, extractor: 0.7, inferido: 0.5 };
+export const CONFIDENCE: Record<Origin, number> = { curated: 1, parser: 0.9, profile: 0.8, extractor: 0.7, inferred: 0.5 };
 
-export const VERBOS = [
-  "llama_a",
-  "publica_en",
-  "consume_de",
-  "lee_de",
-  "escribe_en",
-  "depende_de",
-  "vive_en",
-  "implementa",
-  "pertenece_a",
-  "decidido_por",
-  "expone",
-  "contiene",
-  "navega_a",
-  "usa",
+export const VERBS = [
+  "calls",
+  "publishes_to",
+  "consumes_from",
+  "reads_from",
+  "writes_to",
+  "depends_on",
+  "lives_in",
+  "implements",
+  "belongs_to",
+  "decided_by",
+  "exposes",
+  "contains",
+  "navigates_to",
+  "uses",
 ] as const;
-export type Verbo = (typeof VERBOS)[number];
+export type Verb = (typeof VERBS)[number];
 
-/** Verbos que se escriben dentro de `relaciones`. */
-export const VERBOS_RELACION = [
-  "llama_a",
-  "publica_en",
-  "consume_de",
-  "lee_de",
-  "escribe_en",
-  "depende_de",
-  "implementa",
-  "decidido_por",
+/** Verbs written inside `relations`. */
+export const RELATION_VERBS = [
+  "calls",
+  "publishes_to",
+  "consumes_from",
+  "reads_from",
+  "writes_to",
+  "depends_on",
+  "implements",
+  "decided_by",
 ] as const;
 
-/** Verbos que llevan datos (los que recorre `trazar`). */
-export const VERBOS_DATOS: readonly Verbo[] = ["llama_a", "publica_en", "consume_de", "lee_de", "escribe_en"];
+/** Verbs that carry data (the ones `trace` follows). */
+export const DATA_VERBS: readonly Verb[] = ["calls", "publishes_to", "consumes_from", "reads_from", "writes_to"];
 
-/** Pares (desde → hasta) permitidos por verbo. */
-const TODOS_PAGINA: readonly Tipo[] = TIPOS_PAGINA;
-export const DOMINIO: Record<Verbo, ReadonlyArray<readonly [readonly Tipo[], readonly Tipo[]]>> = {
-  llama_a: [
+/** Allowed (from → to) pairs per verb. */
+const PAGE_ALL: readonly Type[] = PAGE_TYPES;
+export const DOMAIN: Record<Verb, ReadonlyArray<readonly [readonly Type[], readonly Type[]]>> = {
+  calls: [
     [["svc", "lib", "ext"], ["svc", "ext"]],
-    [["pantalla", "endpoint", "feat"], ["svc", "ext"]],
+    [["screen", "endpoint", "feat"], ["svc", "ext"]],
   ],
-  publica_en: [[["svc", "endpoint", "feat"], ["queue"]]],
-  consume_de: [[["svc", "endpoint", "feat"], ["queue"]]],
-  lee_de: [
-    [["svc"], ["db", "tabla"]],
-    [["endpoint", "feat"], ["db", "tabla"]],
+  publishes_to: [[["svc", "endpoint", "feat"], ["queue"]]],
+  consumes_from: [[["svc", "endpoint", "feat"], ["queue"]]],
+  reads_from: [
+    [["svc"], ["db", "table"]],
+    [["endpoint", "feat"], ["db", "table"]],
   ],
-  escribe_en: [
-    [["svc"], ["db", "tabla"]],
-    [["endpoint", "feat"], ["db", "tabla"]],
+  writes_to: [
+    [["svc"], ["db", "table"]],
+    [["endpoint", "feat"], ["db", "table"]],
   ],
-  depende_de: [
+  depends_on: [
     [["repo", "svc", "lib"], ["repo", "svc", "lib", "db", "queue", "ext"]],
     [["feat"], ["feat", "lib"]],
-    [["tabla"], ["tabla"]],
+    [["table"], ["table"]],
   ],
-  implementa: [
+  implements: [
     [["svc", "lib", "repo"], ["feat"]],
-    [["pantalla", "endpoint"], ["feat"]],
+    [["screen", "endpoint"], ["feat"]],
   ],
-  decidido_por: [[TODOS_PAGINA, ["decision"]]],
-  vive_en: [
+  decided_by: [[PAGE_ALL, ["decision"]]],
+  lives_in: [
     [["svc", "lib"], ["repo"]],
-    [["tabla"], ["db"]],
+    [["table"], ["db"]],
   ],
-  pertenece_a: [[["repo", "svc", "lib", "db", "queue", "ext", "feat", "tabla"], ["team"]]],
-  expone: [[["svc"], ["contrato"]]],
-  contiene: [
-    [["repo"], ["archivo"]],
+  belongs_to: [[["repo", "svc", "lib", "db", "queue", "ext", "feat", "table"], ["team"]]],
+  exposes: [[["svc"], ["contract"]]],
+  contains: [
+    [["repo"], ["file"]],
     [["svc"], ["endpoint"]],
-    [["svc", "repo"], ["pantalla"]],
-    [["svc", "repo"], ["componente"]],
+    [["svc", "repo"], ["screen"]],
+    [["svc", "repo"], ["component"]],
   ],
-  navega_a: [[["pantalla"], ["pantalla"]]],
-  /** Un componente de una librería (un sistema de diseño) que otra pieza dibuja. */
-  usa: [[["pantalla", "svc", "repo", "lib", "componente"], ["componente"]]],
+  navigates_to: [[["screen"], ["screen"]]],
+  /** A component of a library (a design system) that another piece renders. */
+  uses: [[["screen", "svc", "repo", "lib", "component"], ["component"]]],
 };
 
-export function verboAdmite(verbo: Verbo, desde: Tipo, hasta: Tipo): boolean {
-  if ((esTipoPropio(desde) || esTipoPropio(hasta)) && VERBOS_TIPO_PROPIO.has(verbo)) return true;
-  return DOMINIO[verbo].some(([ds, hs]) => ds.includes(desde) && hs.includes(hasta));
+export function verbAllows(verb: Verb, from: Type, until: Type): boolean {
+  if ((isOwnType(from) || isOwnType(until)) && OWN_TYPE_VERBS.has(verb)) return true;
+  return DOMAIN[verb].some(([ds, hs]) => ds.includes(from) && hs.includes(until));
 }
 
-export const ID_PAGINA = /^[a-z]+-[a-z0-9]+(-[a-z0-9]+)*$/;
-/** Ruta de código de una funcionalidad: `<repo-id>:<carpeta o archivo>`, sin línea. */
-export const CODIGO = /^(repo-[a-z0-9-]+):((?!\/)(?!\.\.?\/)(?!.*\/\.\.?(\/|$))[^\s#:]+?)\/?$/;
+export const PAGE_ID = /^[a-z]+-[a-z0-9]+(-[a-z0-9]+)*$/;
+/** Code path of a feature: `<repo-id>:<folder or file>`, without line. */
+export const CODE = /^(repo-[a-z0-9-]+):((?!\/)(?!\.\.?\/)(?!.*\/\.\.?(\/|$))[^\s#:]+?)\/?$/;
 
-/** ¿La evidencia `repo:ruta#L…` cae dentro de la ruta de código `repo:carpeta`? */
-export function dentroDe(evidencia: string, codigo: string): boolean {
-  const m = CODIGO.exec(codigo);
-  const e = EVIDENCIA.exec(evidencia);
+/** Does the evidence `repo:path#L…` fall inside the code path `repo:folder`? */
+export function isWithin(evidence: string, code: string): boolean {
+  const m = CODE.exec(code);
+  const e = EVIDENCE.exec(evidence);
   if (!m || !e || m[1] !== e[1]) return false;
   return e[2] === m[2] || e[2]!.startsWith(`${m[2]}/`);
 }
 
-export const EVIDENCIA = /^(repo-[a-z0-9-]+):([^\s#:]+)(#L\d+(-L\d+)?)?$/;
-export const ENDPOINT_REF = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|CRON|GRPC|COLA|EVENTO|COMANDO) (\/\S*)$/;
-export const FECHA = /^\d{4}-\d{2}-\d{2}$/;
-export const METODOS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;
+export const EVIDENCE = /^(repo-[a-z0-9-]+):([^\s#:]+)(#L\d+(-L\d+)?)?$/;
+export const ENDPOINT_REF = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|CRON|GRPC|QUEUE|EVENT|COMMAND) (\/\S*)$/;
+export const DATE = /^\d{4}-\d{2}-\d{2}$/;
+export const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;
 /**
- * Entradas que no son HTTP, con la forma de un endpoint para que se recorran igual: `CRON /nombre` (una tarea
- * programada; nadie la llama) y `GRPC /paquete.Servicio/Metodo` (un rpc de un `.proto`, con la ruta que usa HTTP/2).
+ * Entries that are not HTTP, shaped like an endpoint so they are walked the same: `CRON /name` (a scheduled task;
+ * nobody calls it) and `GRPC /package.Service/Method` (an rpc from a `.proto`, with the path HTTP/2 uses).
  */
-export const METODOS_ENTRADA = [...METODOS, "CRON", "GRPC", "COLA", "EVENTO", "COMANDO"] as const;
+export const ENTRY_METHODS = [...METHODS, "CRON", "GRPC", "QUEUE", "EVENT", "COMMAND"] as const;
 /**
- * Entradas que nadie llama por HTTP: las dispara un horario (`CRON`), un mensaje de una cola (`COLA /cola[/trabajo]`),
- * un evento o un mensaje de un broker o un socket (`EVENTO /nombre`) o alguien desde la consola (`COMANDO /nombre`)
- * (dec. 277). `deriva` no las cuenta como sin llamadas y no tienen contrato de respuesta.
+ * Entries nobody calls over HTTP: fired by a schedule (`CRON`), a queue message (`QUEUE /queue[/job]`), an event or a
+ * message from a broker or a socket (`EVENT /name`) or someone from the console (`COMMAND /name`) (dec. 277). `drift` does
+ * not count them as having no calls and they have no response contract.
  */
-export const SIN_LLAMADOR = new Set(["CRON", "COLA", "EVENTO", "COMANDO"]);
+export const NO_CALLER = new Set(["CRON", "QUEUE", "EVENT", "COMMAND"]);
 
-export function evidenciaValida(e: string): boolean {
-  const m = EVIDENCIA.exec(e);
+export function isValidEvidence(e: string): boolean {
+  const m = EVIDENCE.exec(e);
   if (!m) return false;
-  const ruta = m[2]!;
-  return !ruta.startsWith("/") && !ruta.split("/").some((s) => s === ".." || s === "." || s === "");
+  const path = m[2]!;
+  return !path.startsWith("/") && !path.split("/").some((s) => s === ".." || s === "." || s === "");
 }
 
 /**
- * Normaliza una ruta HTTP: `:id`, `[id]`, `[...id]` → `{id}`; sin barra final; barras simples. Un `:` es parámetro
- * solo al inicio de un segmento o después de `-` o `.` (`/f/:from-:to`): en medio de un segmento es literal
- * (`/v1/{name}:cancel` de Google, `/at/10:30`).
+ * Normalizes an HTTP path: `:id`, `[id]`, `[...id]` → `{id}`; no trailing slash; single slashes. A `:` is a parameter
+ * only at the start of a segment or after `-` or `.` (`/f/:from-:to`): in the middle of a segment it is literal
+ * (Google's `/v1/{name}:cancel`, `/at/10:30`).
  */
-export function normalizarRuta(ruta: string): string {
-  let r = ruta
+export function normalizePath(path: string): string {
+  let r = path
     .replace(/\[(?:\.\.\.)?([A-Za-z0-9_]+)\]/g, "{$1}")
     .replace(/(^|[\/\-.]):([A-Za-z_][A-Za-z0-9_]*)/g, "$1{$2}")
     .replace(/\/{2,}/g, "/");
@@ -178,179 +178,179 @@ export function normalizarRuta(ruta: string): string {
   return r;
 }
 
-export const endpointId = (svc: string, metodo: string, ruta: string) => `${svc}:${metodo}:${normalizarRuta(ruta)}`;
+export const endpointId = (svc: string, method: string, path: string) => `${svc}:${method}:${normalizePath(path)}`;
 
 // ---------- Frontmatter ----------
 
-const fecha = z.string().regex(FECHA, "invalid date, expected YYYY-MM-DD");
+const date = z.string().regex(DATE, "invalid date, expected YYYY-MM-DD");
 
-export const RelacionSchema = z
+export const RelationSchema = z
   .object({
-    verbo: z.string(),
-    destino: z.string(),
+    verb: z.string(),
+    target: z.string(),
     endpoint: z.string().optional(),
-    dato: z.string().min(1).optional(),
-    evidencia: z.string().optional(),
-    origen: z.enum(ORIGENES).optional(),
-    estado: z.enum(ESTADOS).optional(),
+    data: z.string().min(1).optional(),
+    evidence: z.string().optional(),
+    origin: z.enum(ORIGINS).optional(),
+    status: z.enum(STATUSES).optional(),
   })
   .strict();
 
-export const TIPOS_ESPECIFICACION = ["negocio", "producto"] as const;
-export const ESTADOS_ESPECIFICACION = ["propuesta", "confirmada"] as const;
-/** Caso de test que verifica una especificación: `repo:ruta` (el archivo entero) o `repo:ruta::nombre del caso`. */
+export const SPEC_TYPES = ["business", "product"] as const;
+export const SPEC_STATUSES = ["proposed", "confirmed"] as const;
+/** Test case that verifies a specification: `repo:path` (the whole file) or `repo:path::case name`. */
 export const TEST_REF = /^(repo-[a-z0-9-]+):([^\s#:]+)(?:::(.+))?$/;
 
-export const RESULTADOS_HALLAZGO = ["codigo_no_cumple", "no_testeable"] as const;
-export const DECISIONES_HALLAZGO = ["regla_mal", "codigo_mal"] as const;
+export const FINDING_RESULTS = ["code_does_not_comply", "not_testable"] as const;
+export const FINDING_DECISIONS = ["rule_wrong", "code_wrong"] as const;
 /**
- * Informe de una regla que no quedó verificada con un test: `codigo_no_cumple` (el código hace otra cosa que la regla)
- * o `no_testeable` (no se puede testear sin tocar el código). `hoy` dice qué hace el código hoy (`archivo#Ln`), `cambio`
- * qué habría que cambiar (o, en `no_testeable`, el ajuste mínimo), `test` el test que lo demuestra (solo va acá: nunca
- * queda un test fallando en el repo). `decision` la toma una persona: `regla_mal` (la corrige el agente con
- * /flowbrain-specs y se borra el hallazgo) o `codigo_mal` (pasa a desarrollo).
+ * Report of a rule that was not verified with a test: `code_does_not_comply` (the code does something other than the rule) or
+ * `not_testable` (it cannot be tested without touching the code). `today` says what the code does today (`file#Ln`), `change`
+ * what would have to change (or, in `not_testable`, the minimal adjustment), `test` the test that proves it (it only goes
+ * here: a failing test is never left in the repo). `decision` is made by a person: `rule_wrong` (the agent fixes it with
+ * /flowbrain-specs and the finding is deleted) or `code_wrong` (it goes to development).
  */
-export const HallazgoSchema = z
+export const FindingSchema = z
   .object({
-    resultado: z.enum(RESULTADOS_HALLAZGO),
-    hoy: z.string().min(1).max(1200).optional(),
-    cambio: z.string().min(1).max(1200),
+    result: z.enum(FINDING_RESULTS),
+    today: z.string().min(1).max(1200).optional(),
+    change: z.string().min(1).max(1200),
     test: z.string().min(1).max(4000).optional(),
-    decision: z.enum(DECISIONES_HALLAZGO).optional(),
+    decision: z.enum(FINDING_DECISIONS).optional(),
   })
   .strict();
-export type Hallazgo = z.infer<typeof HallazgoSchema>;
+export type Finding = z.infer<typeof FindingSchema>;
 
 /**
- * Un requisito de una funcionalidad, en llano: qué tiene que cumplirse para que el caso de uso pase. `negocio` es una
- * regla del negocio (vale aunque cambie la pantalla); `producto`, cómo se comporta el producto para quien lo usa.
+ * A requirement of a feature, in plain words: what must hold for the use case to pass. `business` is a business rule
+ * (valid even if the screen changes); `product`, how the product behaves for whoever uses it.
  */
-export const EspecificacionSchema = z
+export const SpecSchema = z
   .object({
     id: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "specification id: lowercase letters, numbers and hyphens"),
-    texto: z.string().min(1).max(400, "texto: 400 characters max"),
-    tipo: z.enum(TIPOS_ESPECIFICACION),
-    /** Archivos que la cumplen: `repo:ruta`, con `#Ln` si se sabe la línea. */
-    archivos: z.array(z.string()).optional(),
-    /** Casos de test que la verifican. */
+    text: z.string().min(1).max(400, "text: 400 characters max"),
+    type: z.enum(SPEC_TYPES),
+    /** Files that satisfy it: `repo:path`, with `#Ln` if the line is known. */
+    files: z.array(z.string()).optional(),
+    /** Test cases that verify it. */
     tests: z.array(z.string()).optional(),
-    /** `propuesta` (la dedujo un modelo, por defecto) o `confirmada` (la revisó una persona). */
-    estado: z.enum(ESTADOS_ESPECIFICACION).optional(),
+    /** `proposed` (deduced by a model, the default) or `confirmed` (reviewed by a person). */
+    status: z.enum(SPEC_STATUSES).optional(),
     /**
-     * Por qué no necesita un test automático: una persona decidió probarla a mano ("se ve en el celular"). Cuenta como
-     * verificada; la escribe la persona desde el visor y el agente no la toca.
+     * Why it needs no automatic test: a person decided to test it by hand ("seen on the phone"). It counts as verified;
+     * the person writes it from the viewer and the agent does not touch it.
      */
     manual: z.string().min(1).max(300, "manual: 300 characters max").optional(),
     /**
-     * Lo que el agente encontró al intentar testearla y que no se resuelve con un test: el código no la cumple o no se
-     * puede testear sin tocarlo. El agente nunca cambia el código del producto: deja el informe acá.
+     * What the agent found when trying to test it and that a test cannot solve: the code does not satisfy it or it cannot be
+     * tested without touching it. The agent never changes the product's code: it leaves the report here.
      */
-    hallazgo: HallazgoSchema.optional(),
+    finding: FindingSchema.optional(),
   })
   .strict();
 
 /**
- * Un caso de uso de una funcionalidad: algo que alguien puede hacer con el producto ("Votar al mejor jugador del
- * partido"), con las especificaciones que lo componen. El mismo caso en otro cerebro (el front y la API que lo atiende)
- * lleva el mismo `id`: así se ve de punta a punta. `problema` lo escribe una persona cuando lo que dedujo el modelo está
- * mal; el agente lo corrige y lo borra.
+ * A use case of a feature: something someone can do with the product ("Vote for the best player of the match"), with
+ * the specifications that make it up. The same case in another brain (the front end and the API that serves it) carries
+ * the same `id`: that is how it is seen end to end. `problem` is written by a person when what the model deduced is wrong;
+ * the agent fixes it and deletes it.
  */
-export const CasoDeUsoSchema = z
+export const UseCaseSchema = z
   .object({
     id: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "use case id: lowercase letters, numbers and hyphens"),
-    nombre: z.string().min(1).max(160, "nombre: 160 characters max"),
-    /** Quién lo hace: "Jugador que participó del partido", "Administrador del club". */
-    quien: z.string().min(1).max(160).optional(),
-    /** ids de las especificaciones de esta página que lo componen. */
-    especificaciones: z.array(z.string()).optional(),
-    problema: z.string().min(1).max(1000).optional(),
+    name: z.string().min(1).max(160, "name: 160 characters max"),
+    /** Who does it: "Player who took part in the match", "Club administrator". */
+    who: z.string().min(1).max(160).optional(),
+    /** ids of the specifications of this page that make it up. */
+    specs: z.array(z.string()).optional(),
+    problem: z.string().min(1).max(1000).optional(),
   })
   .strict();
 
 export const FrontmatterSchema = z
   .object({
     id: z.string(),
-    tipo: z.union([z.enum(TIPOS_PAGINA), z.string().regex(TIPO_PROPIO, "tipo: a known one or a custom one in lowercase (job, topic, componente…)").refine((t) => !(TIPOS_GENERADOS as readonly string[]).includes(t), "tipo: FlowBrain generates that type, it is not written in a page")]),
-    nombre: z.string().min(1),
-    resumen: z
+    type: z.union([z.enum(PAGE_TYPES), z.string().regex(OWN_TYPE, "type: a known one or a custom one in lowercase (job, topic, componente…)").refine((t) => !(GENERATED_TYPES as readonly string[]).includes(t), "type: FlowBrain generates that type, it is not written in a page")]),
+    name: z.string().min(1),
+    summary: z
       .string()
       .min(1)
-      .max(140, "resumen: 140 characters max")
-      .refine((s) => !s.includes("\n"), "resumen: a single line"),
+      .max(140, "summary: 140 characters max")
+      .refine((s) => !s.includes("\n"), "summary: a single line"),
     aliases: z.array(z.string().min(1)).optional(),
-    estado: z.enum(ESTADOS).optional(),
-    origen: z.enum(ORIGENES).optional(),
-    actualizado: fecha.optional(),
-    verificado: fecha.optional(),
-    tecnologia: z.array(z.string().min(1)).optional(),
-    vive_en: z.array(z.string()).optional(),
-    pertenece_a: z.array(z.string()).optional(),
-    puntos_de_entrada: z.record(z.string().regex(/^[a-z0-9_]+$/), z.string().min(1)).optional(),
-    codigo: z.array(z.string()).optional(),
-    relaciones: z.array(RelacionSchema).optional(),
-    especificaciones: z.array(EspecificacionSchema).optional(),
-    casos: z.array(CasoDeUsoSchema).optional(),
+    status: z.enum(STATUSES).optional(),
+    origin: z.enum(ORIGINS).optional(),
+    updated: date.optional(),
+    verified: date.optional(),
+    technology: z.array(z.string().min(1)).optional(),
+    lives_in: z.array(z.string()).optional(),
+    belongs_to: z.array(z.string()).optional(),
+    entry_points: z.record(z.string().regex(/^[a-z0-9_]+$/), z.string().min(1)).optional(),
+    code: z.array(z.string()).optional(),
+    relations: z.array(RelationSchema).optional(),
+    specs: z.array(SpecSchema).optional(),
+    cases: z.array(UseCaseSchema).optional(),
   })
   .strict();
 
-export type CasoDeUso = z.infer<typeof CasoDeUsoSchema>;
-export type Especificacion = z.infer<typeof EspecificacionSchema>;
+export type UseCase = z.infer<typeof UseCaseSchema>;
+export type Spec = z.infer<typeof SpecSchema>;
 export type Frontmatter = z.infer<typeof FrontmatterSchema>;
-export type Relacion = z.infer<typeof RelacionSchema>;
+export type Relation = z.infer<typeof RelationSchema>;
 
-// ---------- JSON de parsers ----------
+// ---------- Parsers' JSON ----------
 
-/** Para qué está una pieza de la envoltura de un endpoint (ver `packages/parsers/src/envuelve.ts`). */
-export const ROLES_ENVOLTURA = ["guarda", "validacion", "log", "manejo_errores", "cors", "parseo", "limite", "seguridad", "cache", "transaccion", "middleware"] as const;
-/** Dónde se registra: en la app, en un router o grupo, en la clase del controlador o en la ruta. */
-export const ALCANCES_ENVOLTURA = ["global", "grupo", "clase", "ruta"] as const;
-export interface EnvolturaEndpoint {
-  nombre: string;
-  rol: (typeof ROLES_ENVOLTURA)[number];
-  alcance: (typeof ALCANCES_ENVOLTURA)[number];
-  evidencia: string;
-  simbolo?: string | undefined;
-  /** La declaró una regla del perfil del proyecto. */
-  origen?: "perfil" | undefined;
+/** What a piece of an endpoint's wrapping is for (see `packages/parsers/src/wrappers.ts`). */
+export const WRAPPER_ROLES = ["guard", "validation", "log", "error_handling", "cors", "parsing", "limit", "security", "cache", "transaction", "middleware"] as const;
+/** Where it is registered: in the app, in a router or group, in the controller class or in the route. */
+export const WRAPPER_SCOPES = ["global", "group", "class", "path"] as const;
+export interface EndpointWrapper {
+  name: string;
+  role: (typeof WRAPPER_ROLES)[number];
+  scope: (typeof WRAPPER_SCOPES)[number];
+  evidence: string;
+  symbol?: string | undefined;
+  /** Declared by a rule of the project profile. */
+  origin?: "profile" | undefined;
 }
 
-export const ContratoSchema = z
+export const ContractSchema = z
   .object({
     svc: z.string(),
-    /** Versión del índice que lo escribió (`VERSION_INDICE`); ausente antes de la 0.12. */
+    /** Version of the index that wrote it (`INDEX_VERSION`); absent before 0.12. */
     version: z.number().int().positive().optional(),
-    fuente: z.string().min(1),
+    source: z.string().min(1),
     endpoints: z.array(
       z
         .object({
-          metodo: z.enum(METODOS_ENTRADA),
-          ruta: z.string().min(1),
+          method: z.enum(ENTRY_METHODS),
+          path: z.string().min(1),
           request: z.string().nullable(),
           response: z.string().nullable(),
-          /** Tipo de los parámetros de query; ausente si no se determinó. */
+          /** Type of the query parameters; absent if not determined. */
           query: z.string().optional(),
-          /** CRON: cuándo corre, como lo dice el código (`0 3 * * *`, `cada 5000 ms`, `daily`). */
-          horario: z.string().optional(),
-          /** GRPC: dónde se declara el rpc en el `.proto` (`repo:ruta#Ln`). */
+          /** CRON: when it runs, as the code says it (`0 3 * * *`, `every 5000 ms`, `daily`). */
+          schedule: z.string().optional(),
+          /** GRPC: where the rpc is declared in the `.proto` (`repo:path#Ln`). */
           proto: z.string().optional(),
-          evidencia: z.string(),
-          /** `extractor`: lo declaró un extractor del proyecto; `perfil`: una regla del perfil del proyecto. Ausente: lo leyó el parser. */
-          origen: z.enum(["extractor", "perfil"]).optional(),
+          evidence: z.string(),
+          /** `extractor`: declared by a project extractor; `profile`: a rule of the project profile. Absent: the parser read it. */
+          origin: z.enum(["extractor", "profile"]).optional(),
           /**
-           * Envoltura: lo que corre antes o alrededor del handler (middleware, guardas, validación…), en orden.
-           * `evidencia` es dónde se registra; `simbolo`, el código (`repo:archivo#Símbolo`) si es del repo.
+           * Wrapping: what runs before or around the handler (middleware, guards, validation…), in order. `evidence` is where it
+           * is registered; `symbol`, the code (`repo:file#Symbol`) if it belongs to the repo.
            */
-          envuelve: z
+          wraps: z
             .array(
               z
                 .object({
-                  nombre: z.string().min(1),
-                  rol: z.enum(ROLES_ENVOLTURA),
-                  alcance: z.enum(ALCANCES_ENVOLTURA),
-                  evidencia: z.string(),
-                  simbolo: z.string().optional(),
-                  /** La declaró una regla del perfil del proyecto (no la leyó el parser). */
-                  origen: z.literal("perfil").optional(),
+                  name: z.string().min(1),
+                  role: z.enum(WRAPPER_ROLES),
+                  scope: z.enum(WRAPPER_SCOPES),
+                  evidence: z.string(),
+                  symbol: z.string().optional(),
+                  /** Declared by a rule of the project profile (the parser did not read it). */
+                  origin: z.literal("profile").optional(),
                 })
                 .strict(),
             )
@@ -358,160 +358,160 @@ export const ContratoSchema = z
         })
         .strict(),
     ),
-    eventos: z.array(
+    events: z.array(
       z
         .object({
-          nombre: z.string().min(1),
-          direccion: z.enum(["publica", "consume"]),
-          cola: z.string().nullable(),
+          name: z.string().min(1),
+          direction: z.enum(["publishes", "consumes"]),
+          queue: z.string().nullable(),
           payload: z.string().nullable(),
-          evidencia: z.string(),
+          evidence: z.string(),
         })
         .strict(),
     ),
-    tipos: z.record(z.string(), z.record(z.string(), z.string())),
+    types: z.record(z.string(), z.record(z.string(), z.string())),
   })
   .strict();
 
-const RefSimboloSchema = z.object({ archivo: z.string().min(1), simbolo: z.string().min(1) }).strict();
+const RefSymbolSchema = z.object({ file: z.string().min(1), symbol: z.string().min(1) }).strict();
 
-export const ArchivosSchema = z
+export const FilesSchema = z
   .object({
     repo: z.string(),
-    /** Commit de HEAD del clon indexado, si se pudo leer. */
+    /** HEAD commit of the indexed clone, if it could be read. */
     commit: z.string().optional(),
-    /** Versión del índice (`VERSION_INDICE`); sin ella, 1. */
+    /** Index version (`INDEX_VERSION`); without it, 1. */
     version: z.number().int().positive().optional(),
-    /** Ruta del clon relativa al brain (para avisar si su HEAD avanzó desde que se indexó). */
-    raiz: z.string().optional(),
-    /** Archivos con cambios sin commitear al indexar (`git status`): el índice no es el de `commit` tal cual. */
-    sucio: z.number().int().positive().optional(),
-    archivos: z.array(
+    /** Path of the clone relative to the brain (to warn if its HEAD advanced since it was indexed). */
+    root: z.string().optional(),
+    /** Files with uncommitted changes at indexing time (`git status`): the index is not exactly that of `commit`. */
+    dirty: z.number().int().positive().optional(),
+    files: z.array(
       z
         .object({
-          ruta: z.string().min(1),
-          lenguaje: z.string().min(1),
-          simbolos: z.array(
-            z.object({ nombre: z.string(), tipo: z.string(), linea: z.number().int().positive(), fin: z.number().int().positive().optional() }).strict(),
+          path: z.string().min(1),
+          language: z.string().min(1),
+          symbols: z.array(
+            z.object({ name: z.string(), type: z.string(), line: z.number().int().positive(), end: z.number().int().positive().optional() }).strict(),
           ),
-          importa: z.array(z.string()).optional(),
-          invoca: z
+          imports: z.array(z.string()).optional(),
+          invokes: z
             .array(
               z
                 .object({
-                  desde: z.string(),
-                  archivo: z.string(),
-                  simbolo: z.string(),
-                  linea: z.number().int().positive(),
+                  from: z.string(),
+                  file: z.string(),
+                  symbol: z.string(),
+                  line: z.number().int().positive(),
                   via: z.string().optional(),
-                  despacho: z.object({ por: z.string(), abstracto: z.string(), candidatos: z.number().int().nonnegative(), llamada: z.string() }).strict().optional(),
-                  liga: z.array(z.object({ por: z.string(), a: z.array(z.array(z.string())).optional(), de: z.string().optional() }).strict()).optional(),
-                  /** La llamada solo ocurre en el camino de error (`si_falla`). */
-                  siFalla: z.literal(true).optional(),
-                  /** La declaró un extractor del proyecto (no la leyó un parser). */
+                  dispatch: z.object({ by: z.string(), abstract: z.string(), candidates: z.number().int().nonnegative(), call: z.string() }).strict().optional(),
+                  binding: z.array(z.object({ by: z.string(), to: z.array(z.array(z.string())).optional(), of: z.string().optional() }).strict()).optional(),
+                  /** The call only happens on the error path (`onFailure`). */
+                  onFailure: z.literal(true).optional(),
+                  /** Declared by a project extractor (not read by a parser). */
                   extractor: z.literal(true).optional(),
-                  /** La unió una regla del perfil del proyecto (un despacho, un contenedor): `perfil` es el id de la regla. */
-                  perfil: z.string().min(1).optional(),
+                  /** Joined by a rule of the project profile (a dispatch, a container): `profile` is the id of the rule. */
+                  profile: z.string().min(1).optional(),
                 })
                 .strict(),
             )
             .optional(),
-          /** Tipos, interfaces, enums, clases y constantes del repo que nombra cada símbolo. */
-          referencias: z.array(z.object({ desde: z.string(), archivo: z.string(), simbolo: z.string(), linea: z.number().int().positive() }).strict()).optional(),
-          sinResolver: z.array(z.object({ desde: z.string(), linea: z.number().int().positive(), llamada: z.string(), candidatos: z.array(z.string()).optional(), motivo: z.string().optional() }).strict()).optional(),
-          /** Lo que el parser no pudo leer del archivo: sintaxis, imports del repo sin resolver, rutas o prefijos (dec. 278). */
-          lectura: z.array(z.object({ linea: z.number().int().positive(), tipo: z.enum(["sintaxis", "import", "ruta", "prefijo"]), detalle: z.string() }).strict()).optional(),
-          /** Casos de prueba, si es un archivo de test. */
-          casos: z.array(z.object({ nombre: z.string().min(1), linea: z.number().int().positive(), grupo: z.string().optional() }).strict()).optional(),
-          componentes: z.array(z.object({ nombre: z.string().min(1), linea: z.number().int().positive() }).strict()).optional(),
-          usaPaquetes: z
-            .array(z.object({ desde: z.string().nullable(), paquete: z.string().min(1), simbolo: z.string().min(1), linea: z.number().int().positive() }).strict())
+          /** Types, interfaces, enums, classes and constants of the repo that each symbol names. */
+          references: z.array(z.object({ from: z.string(), file: z.string(), symbol: z.string(), line: z.number().int().positive() }).strict()).optional(),
+          unresolved: z.array(z.object({ from: z.string(), line: z.number().int().positive(), call: z.string(), candidates: z.array(z.string()).optional(), reason: z.string().optional() }).strict()).optional(),
+          /** What the parser could not read from the file: syntax, unresolved repo imports, paths or prefixes (dec. 278). */
+          readIssues: z.array(z.object({ line: z.number().int().positive(), type: z.enum(["syntax", "import", "path", "prefix"]), detail: z.string() }).strict()).optional(),
+          /** Test cases, if it is a test file. */
+          cases: z.array(z.object({ name: z.string().min(1), line: z.number().int().positive(), group: z.string().optional() }).strict()).optional(),
+          components: z.array(z.object({ name: z.string().min(1), line: z.number().int().positive() }).strict()).optional(),
+          usesPackages: z
+            .array(z.object({ from: z.string().nullable(), package: z.string().min(1), symbol: z.string().min(1), line: z.number().int().positive() }).strict())
             .optional(),
         })
         .strict(),
     ),
-    pantallas: z
+    screens: z
       .array(
         z
           .object({
-            paquete: z.string(),
-            ruta: z.string().startsWith("/"),
-            archivo: z.string().min(1),
-            linea: z.number().int().positive(),
-            componente: RefSimboloSchema.nullable(),
-            envuelta: z.array(RefSimboloSchema),
-            pendiente: z.string().optional(),
+            package: z.string(),
+            path: z.string().startsWith("/"),
+            file: z.string().min(1),
+            line: z.number().int().positive(),
+            component: RefSymbolSchema.nullable(),
+            wrappedIn: z.array(RefSymbolSchema),
+            pending: z.string().optional(),
           })
           .strict(),
       )
       .optional(),
-    navegaciones: z
+    navigations: z
       .array(
         z
           .object({
-            paquete: z.string(),
-            archivo: z.string().min(1),
-            linea: z.number().int().positive(),
-            desde: z.string().nullable(),
-            ruta: z.string().startsWith("/"),
-            tipo: z.enum(["navega", "enlace", "redirige"]),
+            package: z.string(),
+            file: z.string().min(1),
+            line: z.number().int().positive(),
+            from: z.string().nullable(),
+            path: z.string().startsWith("/"),
+            type: z.enum(["navigate", "link", "redirect"]),
           })
           .strict(),
       )
       .optional(),
-    /** Nombre con el que se publica cada paquete del repo, según su manifiesto. */
-    paquetes: z
+    /** Name under which each package of the repo is published, according to its manifest. */
+    packages: z
       .array(
         z
           .object({
-            carpeta: z.string(),
-            manifiesto: z.string().optional(),
-            nombre: z.string().min(1).optional(),
-            dependeDe: z.array(z.object({ nombre: z.string().min(1), linea: z.number().int().positive() }).strict()).optional(),
+            folder: z.string(),
+            manifest: z.string().optional(),
+            name: z.string().min(1).optional(),
+            dependsOn: z.array(z.object({ name: z.string().min(1), line: z.number().int().positive() }).strict()).optional(),
           })
           .strict(),
       )
       .optional(),
-    /** Infraestructura declarada en el repo, por nodo dueño (servicio, base, cola, externo o el repo). */
+    /** Infrastructure declared in the repo, by owner node (service, database, queue, external or the repo). */
     infra: z
       .array(
         z
           .object({
-            de: z.string().min(1),
-            clase: z.enum(["imagen", "servicio", "pipeline", "variables", "proxy", "kubernetes", "helm", "terraform", "funcion"]),
-            nombre: z.string().min(1),
-            detalle: z.array(z.string()),
-            evidencia: z.string(),
-            dependeDe: z.array(z.string()).optional(),
-            /** Endpoints del dueño a los que llega una ruta de Ingress, un evento http o un `route_key`. */
+            of: z.string().min(1),
+            class: z.enum(["image", "service", "pipeline", "variables", "proxy", "kubernetes", "helm", "terraform", "function"]),
+            name: z.string().min(1),
+            detail: z.array(z.string()),
+            evidence: z.string(),
+            dependsOn: z.array(z.string()).optional(),
+            /** Endpoints of the owner that an Ingress route, an http event or a `route_key` reaches. */
             endpoints: z.array(z.string()).optional(),
             endpointsTotal: z.number().int().positive().optional(),
-            /** Función del código que atiende una función serverless. */
-            atiende: z.object({ simbolo: z.string().min(1), evidencia: z.string() }).strict().optional(),
+            /** Function of the code that serves a serverless function. */
+            handler: z.object({ symbol: z.string().min(1), evidence: z.string() }).strict().optional(),
           })
           .strict(),
       )
       .optional(),
     /**
-     * Lo que el perfil del proyecto declara de este repo (dec. 285): la capa de archivos y símbolos (`archivo#Símbolo`)
-     * según sus reglas. La lee `capaDe` antes que la convención de nombres.
+     * What the project profile declares about this repo (dec. 285): the layer of files and symbols (`file#Symbol`) according
+     * to its rules. `layerOf` reads it before the naming convention.
      */
-    capas: z
+    layers: z
       .object({
-        archivos: z.record(z.string(), z.enum(["entrada", "logica", "dominio", "datos", "interfaz", "sin_capa"])),
-        simbolos: z.record(z.string(), z.enum(["entrada", "logica", "dominio", "datos", "interfaz", "sin_capa"])),
+        files: z.record(z.string(), z.enum(["entry", "logic", "domain", "data", "interface", "no_layer"])),
+        symbols: z.record(z.string(), z.enum(["entry", "logic", "domain", "data", "interface", "no_layer"])),
       })
       .strict()
       .optional(),
-    /** Esquema de las tablas con página: columnas y claves foráneas. */
-    esquema: z
+    /** Schema of the tables with a page: columns and foreign keys. */
+    schema: z
       .array(
         z
           .object({
-            tabla: z.string().min(1),
-            evidencia: z.string(),
-            columnas: z.array(z.object({ nombre: z.string().min(1), tipo: z.string(), nulo: z.boolean(), pk: z.boolean() }).strict()),
-            fks: z.array(z.object({ columnas: z.array(z.string()), hasta: z.string().min(1), columnasRef: z.array(z.string()), evidencia: z.string() }).strict()),
+            table: z.string().min(1),
+            evidence: z.string(),
+            columns: z.array(z.object({ name: z.string().min(1), type: z.string(), nullable: z.boolean(), pk: z.boolean() }).strict()),
+            fks: z.array(z.object({ columns: z.array(z.string()), to: z.string().min(1), refColumns: z.array(z.string()), evidence: z.string() }).strict()),
           })
           .strict(),
       )
@@ -519,72 +519,72 @@ export const ArchivosSchema = z
   })
   .strict();
 
-export type Contrato = z.infer<typeof ContratoSchema>;
-export type Archivos = z.infer<typeof ArchivosSchema>;
+export type Contract = z.infer<typeof ContractSchema>;
+export type Files = z.infer<typeof FilesSchema>;
 
 // ---------- graph.json ----------
 
 export interface GraphNode {
-  actualizado: string | null;
+  updated: string | null;
   aliases: string[];
-  atributos: Record<string, unknown>;
-  estado: Estado;
+  attributes: Record<string, unknown>;
+  status: Status;
   id: string;
-  nombre: string;
-  origen: Origen;
-  pagina: string | null;
-  resumen: string | null;
-  tecnologia: string[];
-  tipo: Tipo;
-  verificado: string | null;
+  name: string;
+  origin: Origin;
+  page: string | null;
+  summary: string | null;
+  technology: string[];
+  type: Type;
+  verified: string | null;
 }
 
 export interface GraphEdge {
-  confianza: number;
-  dato: string | null;
-  desde: string;
+  confidence: number;
+  data: string | null;
+  from: string;
   endpoint: string | null;
-  estado: Estado;
-  evidencia: string | null;
-  hasta: string;
-  origen: Origen;
-  verbo: Verbo;
+  status: Status;
+  evidence: string | null;
+  to: string;
+  origin: Origin;
+  verb: Verb;
 }
 
 /**
- * Versión del formato de `graph.json`. 2 (0.12): lleva `entradas`, la huella de lo que se compiló. Un grafo de formato
- * mayor lo escribió un FlowBrain más nuevo y no se lee a medias: se pide actualizar (dec. 294).
+ * Format version of `graph.json`. 2 (0.12): carries `inputs`, the fingerprint of what was compiled. A graph of a higher
+ * format was written by a newer FlowBrain and is not read halfway: an update is requested (dec. 294).
  */
-export const FORMATO_GRAFO = 2;
+export const GRAPH_FORMAT = 3;
 
 export interface Graph {
   edges: GraphEdge[];
   nodes: GraphNode[];
-  /** Formato (`FORMATO_GRAFO`); los grafos anteriores a la 0.12 dicen 1. */
+  /** Format (`GRAPH_FORMAT`); graphs before 0.12 say 1. */
   version: number;
-  /** Huella de las entradas con que se compiló (`huellaDeEntradas`). Ausente en grafos anteriores a la 0.12. */
-  entradas?: string;
+  /** Fingerprint of the inputs it was compiled with (`inputsFingerprint`). Absent in graphs before 0.12. */
+  inputs?: string;
 }
 
-// ---------- Verificación (`flowbrain verify`) ----------
+// ---------- Verification (`flowbrain verify`) ----------
 
-export const RUTA_VERIFICACION = "_build/verification.json";
+export const VERIFICATION_PATH = "_build/verification.json";
 
-export const DudosaSchema = z
+export const DubiousSchema = z
   .object({
-    desde: z.string(),
+    from: z.string(),
     endpoint: z.string().nullable(),
-    evidencia: z.string(),
-    hasta: z.string(),
-    motivo: z.string(),
-    verbo: z.string(),
+    evidence: z.string(),
+    to: z.string(),
+    reason: z.string(),
+    verb: z.string(),
   })
   .strict();
-export const VerificacionSchema = z.object({ dudosas: z.array(DudosaSchema), version: z.literal(1) }).strict();
-export type Dudosa = z.infer<typeof DudosaSchema>;
-export type Verificacion = z.infer<typeof VerificacionSchema>;
+export const VerificationSchema = z.object({ dubious: z.array(DubiousSchema), version: z.literal(1) }).strict();
+export type Dubious = z.infer<typeof DubiousSchema>;
+export type Verification = z.infer<typeof VerificationSchema>;
 
-/** Clave de una dudosa: la arista y la evidencia que falló (si la evidencia cambia, deja de ser la misma). */
-export const claveDudosa = (d: Pick<Dudosa, "desde" | "verbo" | "hasta" | "endpoint" | "evidencia">) =>
-  [d.desde, d.verbo, d.hasta, d.endpoint ?? "", d.evidencia].join("\u0000");
+/** Key of a dubious edge: the edge and the evidence that failed (if the evidence changes, it is no longer the same). */
+export const dubiousKey = (d: Pick<Dubious, "from" | "verb" | "to" | "endpoint" | "evidence">) =>
+  [d.from, d.verb, d.to, d.endpoint ?? "", d.evidence].join("\u0000");
 

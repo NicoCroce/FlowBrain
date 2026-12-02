@@ -1,45 +1,45 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { leerGrafo,
-  ARCHIVO_REGISTRO,
-  cerebroLiviano,
+import { readGraph,
+  REGISTRY_FILE,
+  lightBrain,
   cmp,
-  ConsultaError,
-  crucesDelRegistro,
-  deriva,
-  derivaCruzadaDe,
-  fidelidad,
-  type FidelidadParams,
-  contratoDeEndpoint,
-  impactoCruzado,
-  impactoDe,
-  leerRegistro,
-  paridadEntre,
-  pistas,
-  recorrido,
-  resumenConexiones,
-  riesgo,
-  usosEntreCerebros,
-  type CerebroLiviano,
-  type Contexto,
-  type Cruce,
-  type CrucesDeRecorrido,
-  type DerivaCruzada,
+  QueryError,
+  registryCrossings,
+  drift,
+  crossDriftOf,
+  fidelity,
+  type FidelityParams,
+  endpointContract,
+  crossImpact,
+  impactOf,
+  readRegistry,
+  parityBetween,
+  hints,
+  walk,
+  connectionsSummary,
+  risk,
+  crossBrainUses,
+  type LightBrain,
+  type Context,
+  type Crossing,
+  type WalkCrossings,
+  type CrossDrift,
   type Graph,
-  type PasoDeRecorrido,
-  type Registro,
+  type WalkStep,
+  type Registry,
 } from "@flowbrain/core";
-import { cargadorConCache, type CerebroResuelto, type Multi } from "./server.js";
+import { cachedLoader, type ResolvedBrain, type Multi } from "./server.js";
 
-/** Todos los textos de un JSON (valores y claves), con una pila explícita: lo que antes se buscaba con `includes`. */
-export function textosDe(x: unknown): Set<string> {
+/** All the texts of a JSON (values and keys), with an explicit stack: what used to be searched with `includes`. */
+export function textsOf(x: unknown): Set<string> {
   const out = new Set<string>();
-  const pila: unknown[] = [x];
-  while (pila.length) {
-    const v = pila.pop();
+  const stack: unknown[] = [x];
+  while (stack.length) {
+    const v = stack.pop();
     if (typeof v === "string") out.add(v);
-    else if (Array.isArray(v)) for (const y of v) pila.push(y);
-    else if (v && typeof v === "object") for (const [k, y] of Object.entries(v)) { out.add(k); pila.push(y); }
+    else if (Array.isArray(v)) for (const y of v) stack.push(y);
+    else if (v && typeof v === "object") for (const [k, y] of Object.entries(v)) { out.add(k); stack.push(y); }
   }
   return out;
 }
@@ -47,383 +47,382 @@ export function textosDe(x: unknown): Set<string> {
 const mtime = (p: string) => stat(p).then((s) => s.mtimeMs, () => 0);
 
 /**
- * Varios cerebros detrás de un servidor. El contexto completo se carga solo del cerebro consultado; de los vecinos
- * (los que tienen la comunicación activa con él) se lee una versión liviana, para pistas y cruces. El registro se
- * relee cuando cambia: prender o apagar la comunicación no requiere reiniciar el servidor ni reindexar.
+ * Several brains behind one server. The full context is loaded only for the queried brain; for the neighbors (those with
+ * communication active with it) a light version is read, for hints and crossings. The registry is re-read when it changes:
+ * turning communication on or off requires neither restarting the server nor reindexing.
  */
-export function crearMulti(carpeta: string, opciones: { cwd?: string; sincronizar?: (raiz: string) => Promise<unknown> } = {}): Multi & { conexiones(cerebro?: string): Promise<unknown>; registro(): Promise<Registro>; cruzadas(cerebro?: string): Promise<DerivaCruzada> } {
-  let reg: { m: number; r: Registro } | null = null;
-  const registro = async () => {
-    const m = await mtime(join(carpeta, ARCHIVO_REGISTRO));
-    if (!reg || reg.m !== m) reg = { m, r: await leerRegistro(carpeta) };
+export function createMulti(folder: string, options: { cwd?: string; sync?: (root: string) => Promise<unknown> } = {}): Multi & { connections(brain?: string): Promise<unknown>; registry(): Promise<Registry>; cross(brain?: string): Promise<CrossDrift> } {
+  let reg: { m: number; r: Registry } | null = null;
+  const registry = async () => {
+    const m = await mtime(join(folder, REGISTRY_FILE));
+    if (!reg || reg.m !== m) reg = { m, r: await readRegistry(folder) };
     return reg.r;
   };
-  const cargadores = new Map<string, () => Promise<Contexto>>();
-  const cargador = (raiz: string) => {
-    if (!cargadores.has(raiz)) cargadores.set(raiz, cargadorConCache(raiz, opciones.sincronizar ? () => opciones.sincronizar!(raiz) : undefined));
-    return cargadores.get(raiz)!;
+  const loaders = new Map<string, () => Promise<Context>>();
+  const loader = (root: string) => {
+    if (!loaders.has(root)) loaders.set(root, cachedLoader(root, options.sync ? () => options.sync!(root) : undefined));
+    return loaders.get(root)!;
   };
-  const livianos = new Map<string, { m: number; c: CerebroLiviano }>();
-  const liviano = async (nombre: string, raiz: string): Promise<CerebroLiviano | null> => {
-    const m = await mtime(join(raiz, "_build/graph.json"));
+  const light = new Map<string, { m: number; c: LightBrain }>();
+  const loadLight = async (name: string, root: string): Promise<LightBrain | null> => {
+    const m = await mtime(join(root, "_build/graph.json"));
     if (!m) return null;
-    const previo = livianos.get(raiz);
-    if (previo && previo.m === m && previo.c.nombre === nombre) return previo.c;
-    const graph = (await leerGrafo(raiz));
-    const dir = join(raiz, "_build/extraction");
-    const extracciones = await Promise.all((await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort(cmp).map((n) => readFile(join(dir, n), "utf8")));
-    const dirA = join(raiz, "_build/files");
-    const archivos = await Promise.all((await readdir(dirA).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort(cmp).map((n) => readFile(join(dirA, n), "utf8")));
-    const c = cerebroLiviano(nombre, graph, extracciones, archivos);
-    livianos.set(raiz, { m, c });
+    const previous = light.get(root);
+    if (previous && previous.m === m && previous.c.name === name) return previous.c;
+    const graph = (await readGraph(root));
+    const dir = join(root, "_build/extraction");
+    const extractions = await Promise.all((await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort(cmp).map((n) => readFile(join(dir, n), "utf8")));
+    const dirA = join(root, "_build/files");
+    const files = await Promise.all((await readdir(dirA).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort(cmp).map((n) => readFile(join(dirA, n), "utf8")));
+    const c = lightBrain(name, graph, extractions, files);
+    light.set(root, { m, c });
     return c;
   };
-  const elegir = async (nombre?: string) => {
-    const r = await registro();
-    const c = nombre ? r.cerebro(nombre) : (r.deDirectorio(opciones.cwd ?? process.cwd()) ?? r.cerebros[0]!);
-    if (!c) throw new ConsultaError("nodo_inexistente", `no such brain: ${nombre}; available: ${r.cerebros.map((x) => x.nombre).join(", ")}`);
+  const choose = async (name?: string) => {
+    const r = await registry();
+    const c = name ? r.brain(name) : (r.fromDirectory(options.cwd ?? process.cwd()) ?? r.brains[0]!);
+    if (!c) throw new QueryError("unknown_node", `no such brain: ${name}; available: ${r.brains.map((x) => x.name).join(", ")}`);
     return { r, c };
   };
-  /** El cerebro y sus vecinos en versión liviana; los vecinos sin compilar se saltean. */
-  const vecindario = async (r: Registro, nombre: string, raiz: string) => {
-    const propio = await liviano(nombre, raiz);
-    const vecinos: CerebroLiviano[] = [];
-    for (const v of r.vecinos(nombre)) {
-      const l = await liviano(v.nombre, v.raiz);
-      if (l) vecinos.push(l);
+  /** The brain and its neighbors in light version; neighbors that are not compiled are skipped. */
+  const neighborhood = async (r: Registry, name: string, root: string) => {
+    const own = await loadLight(name, root);
+    const neighbors: LightBrain[] = [];
+    for (const v of r.neighbors(name)) {
+      const l = await loadLight(v.name, v.root);
+      if (l) neighbors.push(l);
     }
-    return { propio, vecinos };
+    return { own: own, neighbors: neighbors };
   };
 
-  /** Todos los cruces del registro, con los cerebros que estén compilados. Una llamada se cruza contra todos los vecinos de su cerebro a la vez. */
-  const crucesDe = async (r: Registro) => (await todoDe(r)).cruces;
-  // Cruces y usos entre cerebros, en caché mientras no cambien el registro ni ningún cerebro (H9, dec. 303): antes se
-  // rehacían en cada consulta (0,35–0,8 s por llamada con varios cerebros). Cada liviano ya se relee solo si cambió su
-  // grafo, así que los mismos objetos quieren decir los mismos datos.
-  let todo: { r: Registro; ls: CerebroLiviano[]; cruces: ReturnType<typeof crucesDelRegistro>; usos?: ReturnType<typeof usosEntreCerebros> } | null = null;
-  const todoDe = async (r: Registro) => {
-    const ls: CerebroLiviano[] = [];
-    for (const x of r.cerebros) {
-      const l = await liviano(x.nombre, x.raiz);
+  /** All the registry's crossings, with the brains that are compiled. A call is crossed against all the neighbors of its brain at once. */
+  const crossingsOf = async (r: Registry) => (await allOf(r)).crossings;
+  // Crossings and uses between brains, cached while neither the registry nor any brain changes (H9, dec. 303): before, they
+  // were redone on every query (0.35-0.8 s per call with several brains). Each light brain is already re-read only if its
+  // graph changed, so the same objects mean the same data.
+  let all: { r: Registry; ls: LightBrain[]; crossings: ReturnType<typeof registryCrossings>; uses?: ReturnType<typeof crossBrainUses> } | null = null;
+  const allOf = async (r: Registry) => {
+    const ls: LightBrain[] = [];
+    for (const x of r.brains) {
+      const l = await loadLight(x.name, x.root);
       if (l) ls.push(l);
     }
-    if (!todo || todo.r !== r || todo.ls.length !== ls.length || todo.ls.some((l, i) => l !== ls[i])) todo = { r, ls, cruces: crucesDelRegistro(ls, r.comunicados, r.conexiones, r.internas) };
-    const t = todo;
-    return { cruces: t.cruces, livianos: t.ls, usos: () => (t.usos ??= usosEntreCerebros(t.ls)) };
+    if (!all || all.r !== r || all.ls.length !== ls.length || all.ls.some((l, i) => l !== ls[i])) all = { r, ls, crossings: registryCrossings(ls, r.connected, r.connections, r.internal) };
+    const t = all;
+    return { crossings: t.crossings, light: t.ls, uses: () => (t.uses ??= crossBrainUses(t.ls)) };
   };
 
   /**
-   * Lo que une al cerebro `nombre` con otros por paquetes: los componentes suyos que dibujan otros cerebros (de los
-   * nodos en `ids`) y los componentes de otros cerebros que dibujan sus pantallas (las de `ids`). Un import nombra el
-   * paquete sin dudas, así que no depende de la comunicación entre cerebros.
+   * What joins brain `name` with others through packages: its components that other brains render (from the nodes in `ids`)
+   * and the components of other brains that render its screens (those in `ids`). An import names the package unambiguously,
+   * so it does not depend on communication between brains.
    */
-  const porPaquetes = async (r: Registro, nombre: string, ids: (id: string) => boolean) => {
-    const { livianos, usos } = await todoDe(r);
-    const u = usos();
+  const byPackages = async (r: Registry, name: string, ids: (id: string) => boolean) => {
+    const { light: light, uses: uses } = await allOf(r);
+    const u = uses();
     const out: Record<string, unknown> = {};
-    const entran = u.componentes.filter((x) => x.hacia.cerebro === nombre && ids(x.hacia.componente));
-    if (entran.length) {
-      const por = new Map<string, { pantallas: Set<string>; servicios: Set<string>; componentes: Set<string>; funcionalidades: Map<string, string> }>();
-      for (const x of entran) {
-        const b = por.get(x.desde.cerebro) ?? por.set(x.desde.cerebro, { pantallas: new Set(), servicios: new Set(), componentes: new Set(), funcionalidades: new Map() }).get(x.desde.cerebro)!;
-        b.componentes.add(x.hacia.componente);
-        if (!x.desde.pantallas.length) b.servicios.add(x.desde.svc);
-        const fd = livianos.find((l) => l.nombre === x.desde.cerebro)?.funcionalidadesDe ?? {};
-        for (const p of x.desde.pantallas) {
-          b.pantallas.add(p);
-          for (const f of fd[p] ?? []) b.funcionalidades.set(f.id, f.nombre);
+    const enter = u.components.filter((x) => x.toward.brain === name && ids(x.toward.component));
+    if (enter.length) {
+      const by = new Map<string, { screens: Set<string>; services: Set<string>; components: Set<string>; features: Map<string, string> }>();
+      for (const x of enter) {
+        const b = by.get(x.from.brain) ?? by.set(x.from.brain, { screens: new Set(), services: new Set(), components: new Set(), features: new Map() }).get(x.from.brain)!;
+        b.components.add(x.toward.component);
+        if (!x.from.screens.length) b.services.add(x.from.svc);
+        const fd = light.find((l) => l.name === x.from.brain)?.featuresOf ?? {};
+        for (const p of x.from.screens) {
+          b.screens.add(p);
+          for (const f of fd[p] ?? []) b.features.set(f.id, f.name);
         }
       }
-      out["usadoEnOtrosCerebros"] = [...por.entries()].sort(([a], [b]) => cmp(a, b)).map(([cerebro, b]) => ({
-        cerebro,
-        componentes: [...b.componentes].sort(cmp),
-        funcionalidades: [...b.funcionalidades.entries()].sort(([a], [b2]) => cmp(a, b2)).map(([id, n]) => ({ id, nombre: n })),
-        pantallas: { total: b.pantallas.size, lista: [...b.pantallas].sort(cmp) },
-        ...(b.servicios.size ? { servicios: [...b.servicios].sort(cmp) } : {}),
+      out["usedInOtherBrains"] = [...by.entries()].sort(([a], [b]) => cmp(a, b)).map(([brain, b]) => ({
+        brain: brain,
+        components: [...b.components].sort(cmp),
+        features: [...b.features.entries()].sort(([a], [b2]) => cmp(a, b2)).map(([id, n]) => ({ id, name: n })),
+        screens: { total: b.screens.size, list: [...b.screens].sort(cmp) },
+        ...(b.services.size ? { services: [...b.services].sort(cmp) } : {}),
       }));
     }
-    const dependen = u.dependencias.filter((x) => x.hacia.cerebro === nombre && ids(x.hacia.nodo));
-    if (dependen.length) out["dependenDesdeOtrosCerebros"] = dependen.map((x) => ({ cerebro: x.desde.cerebro, desde: x.desde.svc, paquete: x.hacia.paquete, ev: x.desde.evidencia }));
-    const salen = u.componentes.filter((x) => x.desde.cerebro === nombre && x.desde.pantallas.some(ids));
-    if (salen.length) {
-      const por = new Map<string, { cerebro: string; componente: string; ev: string; pantallas: Set<string> }>();
-      for (const x of salen) {
-        const k = `${x.hacia.cerebro}/${x.hacia.componente}`;
-        const v = por.get(k) ?? por.set(k, { cerebro: x.hacia.cerebro, componente: x.hacia.componente, ev: x.desde.evidencia, pantallas: new Set() }).get(k)!;
-        for (const p of x.desde.pantallas) if (ids(p)) v.pantallas.add(p);
+    const depend = u.dependencies.filter((x) => x.toward.brain === name && ids(x.toward.node));
+    if (depend.length) out["dependedOnFromOtherBrains"] = depend.map((x) => ({ brain: x.from.brain, from: x.from.svc, package: x.toward.package, ev: x.from.evidence }));
+    const leave = u.components.filter((x) => x.from.brain === name && x.from.screens.some(ids));
+    if (leave.length) {
+      const by = new Map<string, { brain: string; component: string; ev: string; screens: Set<string> }>();
+      for (const x of leave) {
+        const k = `${x.toward.brain}/${x.toward.component}`;
+        const v = by.get(k) ?? by.set(k, { brain: x.toward.brain, component: x.toward.component, ev: x.from.evidence, screens: new Set() }).get(k)!;
+        for (const p of x.from.screens) if (ids(p)) v.screens.add(p);
       }
-      const lista = [...por.values()].sort((a, b) => cmp(a.cerebro + a.componente, b.cerebro + b.componente));
-      out["usaDeOtrosCerebros"] = { total: lista.length, componentes: lista.map((v) => ({ cerebro: v.cerebro, componente: v.componente, ev: v.ev, pantallas: [...v.pantallas].sort(cmp) })) };
+      const list = [...by.values()].sort((a, b) => cmp(a.brain + a.component, b.brain + b.component));
+      out["usesFromOtherBrains"] = { total: list.length, components: list.map((v) => ({ brain: v.brain, component: v.component, ev: v.ev, screens: [...v.screens].sort(cmp) })) };
     }
     return out;
   };
 
   /**
-   * El impacto de unos endpoints de `cerebro`, siguiendo a quien los llama de cerebro en cerebro. Una llamada desde una
-   * pantalla deja afectadas la pantalla y sus funcionalidades; una llamada desde otro back (sin pantalla) deja afectado
-   * lo que, en ese cerebro, llega a la línea que llama (sus endpoints, pantallas y funcionalidades), y desde esos
-   * endpoints sigue el salto siguiente, sin repetir un endpoint: termina cuando no queda frente (dec. 264; antes, 4
-   * saltos sin aviso).
+   * The impact of some endpoints of `brain`, following whoever calls them from brain to brain. A call from a screen leaves
+   * the screen and its features affected; a call from another back end (without a screen) leaves affected what, in that
+   * brain, reaches the calling line (its endpoints, screens and features), and from those endpoints the next hop continues,
+   * without repeating an endpoint: it ends when no frontier is left (dec. 264; before, 4 hops with no notice).
    */
-  const impactoEnCadena = async (r: Registro, cerebro: string, endpoints: string[]) => {
-    const { cruces, livianos } = await todoDe(r);
+  const impactInChain = async (r: Registry, brain: string, endpoints: string[]) => {
+    const { crossings: crossings, light: light } = await allOf(r);
     const out: Array<Record<string, unknown>> = [];
-    const vistos = new Set(endpoints.map((e) => `${cerebro}/${e}`));
-    let frente: Array<{ cerebro: string; endpoints: string[]; via: string | null }> = [{ cerebro, endpoints, via: null }];
-    for (let salto = 1; frente.length; salto++) {
-      const siguiente: typeof frente = [];
-      for (const f of frente) {
-        for (const x of impactoCruzado(f.cerebro, f.endpoints, cruces.cruces, livianos.filter((l) => l.nombre !== f.cerebro))) {
-          // Lo que alcanza, en su cerebro, cada llamada que no sale de una pantalla: quién llega a esa línea.
-          const alcance = { endpoints: new Set<string>(), funcionalidades: new Set<string>(), pantallas: new Set<string>() };
-          const reg = r.cerebros.find((y) => y.nombre === x.cerebro);
-          if (reg && x.servicios.length) {
-            const ctxX = await cargador(reg.raiz)();
-            for (const sv of x.servicios) {
+    const seen = new Set(endpoints.map((e) => `${brain}/${e}`));
+    let front: Array<{ brain: string; endpoints: string[]; via: string | null }> = [{ brain: brain, endpoints, via: null }];
+    for (let hop = 1; front.length; hop++) {
+      const next: typeof front = [];
+      for (const f of front) {
+        for (const x of crossImpact(f.brain, f.endpoints, crossings.crossings, light.filter((l) => l.name !== f.brain))) {
+          // What each call that does not come from a screen reaches, in its brain: who arrives at that line.
+          const scope = { endpoints: new Set<string>(), features: new Set<string>(), screens: new Set<string>() };
+          const reg = r.brains.find((y) => y.name === x.brain);
+          if (reg && x.services.length) {
+            const ctxX = await loader(reg.root)();
+            for (const sv of x.services) {
               const m = /^(repo-[a-z0-9-]+):([^#]+)#L(\d+)/.exec(sv.ev);
               if (!m) continue;
               try {
-                const rr = riesgo(ctxX, { diff: `--- a/${m[2]}\n+++ b/${m[2]}\n@@ -${m[3]} +${m[3]} @@\n`, repo: m[1]!, budget_tokens: null }) as { endpoints?: string[]; funcionalidades?: string[]; pantallas?: string[] };
-                for (const e of rr.endpoints ?? []) alcance.endpoints.add(e);
-                for (const e of rr.funcionalidades ?? []) alcance.funcionalidades.add(e);
-                for (const e of rr.pantallas ?? []) alcance.pantallas.add(e);
+                const rr = risk(ctxX, { diff: `--- a/${m[2]}\n+++ b/${m[2]}\n@@ -${m[3]} +${m[3]} @@\n`, repo: m[1]!, budget_tokens: null }) as { endpoints?: string[]; features?: string[]; screens?: string[] };
+                for (const e of rr.endpoints ?? []) scope.endpoints.add(e);
+                for (const e of rr.features ?? []) scope.features.add(e);
+                for (const e of rr.screens ?? []) scope.screens.add(e);
               } catch {
-                /* la línea ya no está en el índice: queda solo el servicio */
+                /* the line is no longer in the index: only the service remains */
               }
             }
           }
-          const nuevos = [...alcance.endpoints].filter((e) => !vistos.has(`${x.cerebro}/${e}`));
-          for (const e of nuevos) vistos.add(`${x.cerebro}/${e}`);
-          if (nuevos.length) siguiente.push({ cerebro: x.cerebro, endpoints: nuevos, via: f.cerebro });
+          const fresh = [...scope.endpoints].filter((e) => !seen.has(`${x.brain}/${e}`));
+          for (const e of fresh) seen.add(`${x.brain}/${e}`);
+          if (fresh.length) next.push({ brain: x.brain, endpoints: fresh, via: f.brain });
           out.push({
-            salto,
-            cerebro: x.cerebro,
-            ...(f.via ? { porQue: `calls endpoints of ${f.cerebro} reached from ${f.via}` } : {}),
-            funcionalidades: x.funcionalidades,
-            pantallas: { total: x.pantallas.length, lista: x.pantallas.map((p) => ({ id: p.id, endpoints: p.endpoints, ev: p.ev })) },
-            ...(x.servicios.length ? { servicios: { total: x.servicios.length, lista: x.servicios } } : {}),
-            ...(alcance.endpoints.size || alcance.funcionalidades.size
-              ? { alcanceDeLosServicios: { endpoints: [...alcance.endpoints].sort(cmp), funcionalidades: [...alcance.funcionalidades].sort(cmp), pantallas: [...alcance.pantallas].sort(cmp) } }
+            hop: hop,
+            brain: x.brain,
+            ...(f.via ? { why: `calls endpoints of ${f.brain} reached from ${f.via}` } : {}),
+            features: x.features,
+            screens: { total: x.screens.length, list: x.screens.map((p) => ({ id: p.id, endpoints: p.endpoints, ev: p.ev })) },
+            ...(x.services.length ? { services: { total: x.services.length, list: x.services } } : {}),
+            ...(scope.endpoints.size || scope.features.size
+              ? { servicesScope: { endpoints: [...scope.endpoints].sort(cmp), features: [...scope.features].sort(cmp), screens: [...scope.screens].sort(cmp) } }
               : {}),
           });
         }
       }
-      frente = siguiente;
+      front = next;
     }
     return out;
   };
 
-  /** Lo que cruza de cerebro visto desde uno, para `deriva`: con los vecinos que estén compilados. */
-  const cruzadasDe = async (r: Registro, nombre: string) => {
-    const vecinos = (await todoDe(r)).livianos.map((l) => l.nombre).filter((n) => n !== nombre && r.comunicados(nombre, n));
-    // El contrato de los endpoints de cada vecino, para comparar los campos de lo que este cerebro les manda.
-    const contextos = new Map<string, Contexto>();
-    for (const v of vecinos) {
-      const reg = r.cerebro(v);
-      if (reg) contextos.set(v, await cargador(reg.raiz)());
+  /** What crosses between brains seen from one, for `drift`: with the neighbors that are compiled. */
+  const crossOf = async (r: Registry, name: string) => {
+    const neighbors = (await allOf(r)).light.map((l) => l.name).filter((n) => n !== name && r.connected(name, n));
+    // The contract of each neighbor's endpoints, to compare the fields of what this brain sends them.
+    const contexts = new Map<string, Context>();
+    for (const v of neighbors) {
+      const reg = r.brain(v);
+      if (reg) contexts.set(v, await loader(reg.root)());
     }
-    return { ...derivaCruzadaDe(nombre, await crucesDe(r), vecinos), contratoDe: (cerebro: string, endpoint: string) => (contextos.has(cerebro) ? contratoDeEndpoint(contextos.get(cerebro)!, endpoint) : null) };
+    return { ...crossDriftOf(name, await crossingsOf(r), neighbors), contractOf: (brain: string, endpoint: string) => (contexts.has(brain) ? endpointContract(contexts.get(brain)!, endpoint) : null) };
   };
 
   /**
-   * Lo que `recorrido` necesita para cruzar de cerebro desde `nombre`: las llamadas suyas que atiende otro y, para
-   * seguir, el recorrido de ese endpoint en su cerebro (que a su vez puede cruzar a un tercero). Los contextos de los
-   * cerebros alcanzables se cargan antes, porque el recorrido es sincrónico; también el de `nombre`, si otro cerebro
-   * le devuelve la llamada. Un endpoint que ya se está recorriendo no se vuelve a expandir (dos servicios que se
-   * llaman entre sí). Lo que no se puede seguir vuelve con su motivo: el paso que llama lo avisa.
+   * What `walk` needs to cross brains from `name`: its calls that another brain serves and, to continue, the walk of that
+   * endpoint in its brain (which in turn may cross to a third). The contexts of the reachable brains are loaded beforehand,
+   * because the walk is synchronous; also that of `name`, if another brain calls back into it. An endpoint already being
+   * walked is not expanded again (two services that call each other). What cannot be followed comes back with its reason:
+   * the calling step reports it.
    */
-  const crucesDeRecorrido = async (r: Registro, nombre: string): Promise<CrucesDeRecorrido | null> => {
-    const cruces = (await crucesDe(r)).cruces;
-    const salientesDe = (n: string) => new Map(cruces.filter((x) => x.desde.cerebro === n).map((x) => [x.desde.evidencia, { cerebro: x.hacia.cerebro, endpoint: x.hacia.endpoint }]));
-    if (!salientesDe(nombre).size) return null;
-    const contextos = new Map<string, Contexto>();
-    const sinCompilar = new Set<string>();
-    const cola = [nombre];
-    for (let i = 0; i < cola.length; i++) {
-      for (const d of new Set([...salientesDe(cola[i]!).values()].map((x) => x.cerebro))) {
-        const reg = r.cerebro(d);
-        if (!reg || contextos.has(d) || sinCompilar.has(d)) continue;
+  const walkCrossings = async (r: Registry, name: string): Promise<WalkCrossings | null> => {
+    const crossings = (await crossingsOf(r)).crossings;
+    const outgoingOf = (n: string) => new Map(crossings.filter((x) => x.from.brain === n).map((x) => [x.from.evidence, { brain: x.toward.brain, endpoint: x.toward.endpoint }]));
+    if (!outgoingOf(name).size) return null;
+    const contexts = new Map<string, Context>();
+    const withoutCompile = new Set<string>();
+    const queue = [name];
+    for (let i = 0; i < queue.length; i++) {
+      for (const d of new Set([...outgoingOf(queue[i]!).values()].map((x) => x.brain))) {
+        const reg = r.brain(d);
+        if (!reg || contexts.has(d) || withoutCompile.has(d)) continue;
         try {
-          contextos.set(d, await cargador(reg.raiz)());
-          cola.push(d);
+          contexts.set(d, await loader(reg.root)());
+          queue.push(d);
         } catch {
-          // El toque queda, sin lo que ejecuta del otro lado; el paso que llama lo avisa.
-          sinCompilar.add(d);
+          // The touch stays, without what it runs on the other side; the calling step reports it.
+          withoutCompile.add(d);
         }
       }
     }
-    const enCurso = new Set<string>();
-    const para = (n: string): CrucesDeRecorrido => ({
-      salientes: salientesDe(n),
-      abrir(endpoint) {
+    const inProgress = new Set<string>();
+    const crossingsFor = (n: string): WalkCrossings => ({
+      outgoing: outgoingOf(n),
+      open(endpoint) {
         const k = `${n}/${endpoint}`;
-        // Si ya está en curso (se llegó por `seguir`), lo cierra quien lo abrió.
-        if (enCurso.has(k)) return () => {};
-        enCurso.add(k);
-        return () => enCurso.delete(k);
+        // If it is already in progress (it was reached through `open`), whoever opened it closes it.
+        if (inProgress.has(k)) return () => {};
+        inProgress.add(k);
+        return () => inProgress.delete(k);
       },
-      seguir(cerebro, endpoint) {
-        const ctxD = contextos.get(cerebro);
-        const k = `${cerebro}/${endpoint}`;
-        if (!ctxD) return { noSeguido: "sin_compilar" };
-        if (enCurso.has(k)) return { noSeguido: "en_curso" };
-        enCurso.add(k);
+      follow(brain, endpoint) {
+        const ctxD = contexts.get(brain);
+        const k = `${brain}/${endpoint}`;
+        if (!ctxD) return { notFollowed: "uncompiled" };
+        if (inProgress.has(k)) return { notFollowed: "in_progress" };
+        inProgress.add(k);
         try {
-          const res = recorrido(ctxD, { desde: endpoint, budget_tokens: null, cruzadas: para(cerebro) }) as { pasos?: PasoDeRecorrido[]; envueltoPor?: string[] };
-          return res.pasos?.length ? { pasos: res.pasos, ...(res.envueltoPor ? { envueltoPor: res.envueltoPor } : {}) } : { noSeguido: "sin_recorrido" };
+          const res = walk(ctxD, { from: endpoint, budget_tokens: null, cross: crossingsFor(brain) }) as { steps?: WalkStep[]; wrappedBy?: string[] };
+          return res.steps?.length ? { steps: res.steps, ...(res.wrappedBy ? { wrappedBy: res.wrappedBy } : {}) } : { notFollowed: "no_walk" };
         } catch {
-          return { noSeguido: "sin_recorrido" };
+          return { notFollowed: "no_walk" };
         } finally {
-          enCurso.delete(k);
+          inProgress.delete(k);
         }
       },
     });
-    return para(nombre);
+    return crossingsFor(name);
   };
 
   return {
-    registro,
+    registry: registry,
     /**
-     * Paridad con cada servicio en su cerebro. Cada lado se nombra `cerebro/svc-x`, o solo `cerebro` si ese cerebro
-     * tiene un único servicio con endpoints o pantallas; sin cerebro, es un servicio del cerebro consultado.
+     * Parity with each service in its brain. Each side is named `brain/svc-x`, or just `brain` if that brain has a single service
+     * with endpoints or screens; without a brain, it is a service of the queried brain.
      */
-    async paridad(args: { viejo: string; nuevo: string; budget_tokens?: number | null }, nombre?: string) {
-      const r = await registro();
-      const lado = async (ref: string) => {
+    async parity(args: { old: string; new: string; budget_tokens?: number | null }, name?: string) {
+      const r = await registry();
+      const side = async (ref: string) => {
         const i = ref.indexOf("/");
-        const partido = i > 0 && r.cerebro(ref.slice(0, i)) ? { cerebro: ref.slice(0, i), svc: ref.slice(i + 1) } : r.cerebro(ref) ? { cerebro: ref, svc: "" } : null;
-        const c = partido ? r.cerebro(partido.cerebro)! : (await elegir(nombre)).c;
-        const ctx = await cargador(c.raiz)();
-        if (partido && !partido.svc) {
-          const svcs = ctx.graph.nodes.filter((n) => n.tipo === "svc" && (ctx.salientes.get(n.id) ?? []).some((e) => e.verbo === "contiene")).map((n) => n.id).sort(cmp);
-          if (svcs.length !== 1) throw new ConsultaError("parametro_invalido", `brain ${c.nombre} has ${svcs.length} services with endpoints or screens${svcs.length ? ` (${svcs.join(", ")})` : ""}: say which one, as ${c.nombre}/svc-…`);
-          return { ctx, svc: svcs[0]!, cerebro: c.nombre };
+        const match = i > 0 && r.brain(ref.slice(0, i)) ? { brain: ref.slice(0, i), svc: ref.slice(i + 1) } : r.brain(ref) ? { brain: ref, svc: "" } : null;
+        const c = match ? r.brain(match.brain)! : (await choose(name)).c;
+        const ctx = await loader(c.root)();
+        if (match && !match.svc) {
+          const svcs = ctx.graph.nodes.filter((n) => n.type === "svc" && (ctx.outgoing.get(n.id) ?? []).some((e) => e.verb === "contains")).map((n) => n.id).sort(cmp);
+          if (svcs.length !== 1) throw new QueryError("invalid_parameter", `brain ${c.name} has ${svcs.length} services with endpoints or screens${svcs.length ? ` (${svcs.join(", ")})` : ""}: say which one, as ${c.name}/svc-…`);
+          return { ctx, svc: svcs[0]!, brain: c.name };
         }
-        return { ctx, svc: partido ? partido.svc : ref, cerebro: c.nombre };
+        return { ctx, svc: match ? match.svc : ref, brain: c.name };
       };
-      return paridadEntre(await lado(args.viejo), await lado(args.nuevo), args.budget_tokens);
+      return parityBetween(await side(args.old), await side(args.new), args.budget_tokens);
     },
-    async cruzadas(nombre?: string) {
-      const { r, c } = await elegir(nombre);
-      return cruzadasDe(r, c.nombre);
+    async cross(name?: string) {
+      const { r, c } = await choose(name);
+      return crossOf(r, c.name);
     },
-    descripcion: [
-      "This server has several brains, each with its own repos. By default it queries the brain of the repo you are in; pass `cerebro` to query another one. Every response says which `cerebro` (brain) it came from.",
-      "If the response includes `otrosCerebros`, there is something with the same name in another brain: tell the user in one line (which brain and what you found) and query it only if the task needs it or the user asks.",
-      "`llamadoDesdeOtrosCerebros` are real HTTP calls from another brain to an endpoint in the response: count them as affected by a change; if they include `pantallas`, those are the screens of the other brain that depend on that endpoint. `sinRevisar: true` marks a brain indexed without human review: say so when citing its data.",
-      "In `impacto`, `enOtrosCerebros` follows the change into the brains that call the reached endpoints: their features and screens are affected too. `servicios` are calls that do not come from a screen (a job, another back end); `alcanceDeLosServicios` is what, in that brain, reaches those calls, and from there the impact continues to the next hop (`salto` 2, 3…).",
-      "`llamaAOtrosCerebros` are the endpoints of another brain called by the screens in the response: the other half of the screen or feature; to see what they execute, use `recorrido` with that endpoint and `cerebro`.",
-      "`recorrido` crosses brains on its own: a method whose HTTP call is served by another brain shows it in `toca` (`llama_a <brain>/<endpoint>`) and the steps that follow with `cerebro: <brain>` are what that endpoint executes there (its wrapping, in the first one's `envueltoPor`), down to its tables. Their evidence belongs to that brain's repos.",
-      "`conexiones` summarizes which services of one brain call services of another.",
-      "`paridad` compares services of different brains: name each side as `brain/svc-x`, or just `brain` if it has a single service. This is the case of a migration with the old system in one brain and the new one in another.",
-      "`deriva` cross-references brains: `atendidasEnOtrosCerebros` are calls of this brain served by an endpoint of another (they are not drift); `llamadasSinEndpoint` keeps only those served neither by this brain nor by the connected ones; an endpoint called from another brain is not listed as uncalled, and `consumidoresIndexados` includes those of other brains as `brain/service`. The fields of a call served by another brain are compared with the endpoint contract in that brain (`camposQueNoCoinciden` includes `cerebro`).",
-      "`usadoEnOtrosCerebros` are components of this brain (a design system, a library) that render screens of another brain: a change in them affects those screens, and with them their features. `usaDeOtrosCerebros` are the components of another brain that render the screens in the response. `dependenDesdeOtrosCerebros`: repos of another brain whose manifest declares a dependency on a package of this one. They come from imports and manifests, regardless of the communication between brains.",
+    description: [
+      "This server has several brains, each with its own repos. By default it queries the brain of the repo you are in; pass `brain` to query another one. Every response says which `brain` (brain) it came from.",
+      "If the response includes `otherBrains`, there is something with the same name in another brain: tell the user in one line (which brain and what you found) and query it only if the task needs it or the user asks.",
+      "`calledFromOtherBrains` are real HTTP calls from another brain to an endpoint in the response: count them as affected by a change; if they include `screens`, those are the screens of the other brain that depend on that endpoint. `unreviewed: true` marks a brain indexed without human review: say so when citing its data.",
+      "In `impact`, `inOtherBrains` follows the change into the brains that call the reached endpoints: their features and screens are affected too. `services` are calls that do not come from a screen (a job, another back end); `servicesScope` is what, in that brain, reaches those calls, and from there the impact continues to the next hop (`hop` 2, 3…).",
+      "`callsOtherBrains` are the endpoints of another brain called by the screens in the response: the other half of the screen or feature; to see what they execute, use `walk` with that endpoint and `brain`.",
+      "`walk` crosses brains on its own: a method whose HTTP call is served by another brain shows it in `touches` (`calls <brain>/<endpoint>`) and the steps that follow with `cerebro: <brain>` are what that endpoint executes there (its wrapping, in the first one's `wrappedBy`), down to its tables. Their evidence belongs to that brain's repos.",
+      "`connections` summarizes which services of one brain call services of another.",
+      "`parity` compares services of different brains: name each side as `brain/svc-x`, or just `brain` if it has a single service. This is the case of a migration with the old system in one brain and the new one in another.",
+      "`drift` cross-references brains: `handledInOtherBrains` are calls of this brain served by an endpoint of another (they are not drift); `callsWithoutEndpoint` keeps only those served neither by this brain nor by the connected ones; an endpoint called from another brain is not listed as uncalled, and `indexedConsumers` includes those of other brains as `brain/service`. The fields of a call served by another brain are compared with the endpoint contract in that brain (`mismatchedFields` includes `brain`).",
+      "`usedInOtherBrains` are components of this brain (a design system, a library) that render screens of another brain: a change in them affects those screens, and with them their features. `usesFromOtherBrains` are the components of another brain that render the screens in the response. `dependedOnFromOtherBrains`: repos of another brain whose manifest declares a dependency on a package of this one. They come from imports and manifests, regardless of the communication between brains.",
     ].join("\n"),
-    async resolver(nombre?: string): Promise<CerebroResuelto> {
-      const { r, c } = await elegir(nombre);
-      const ctx = await cargador(c.raiz)();
+    async resolve(name?: string): Promise<ResolvedBrain> {
+      const { r, c } = await choose(name);
+      const ctx = await loader(c.root)();
       return {
         ctx,
-        nombre: c.nombre,
-        sinRevisar: !c.curado,
-        async anotar(herramienta, args, resultado) {
-          // Los textos de la respuesta (valores y claves) en un Set: preguntar si un id aparece es O(1), no una búsqueda en
-          // todo el JSON por cada id (H9, dec. 303).
-          const textos = textosDe(resultado);
-          const esta = (id: string) => textos.has(id);
-          // Por paquetes (un sistema de diseño en otro cerebro): no depende de la comunicación.
-          const pieza0 = (resultado as { pieza?: unknown } | null)?.pieza;
-          const enRespuesta =
-            herramienta === "impacto" && typeof pieza0 === "string"
-              ? (id: string) => id === pieza0 || id.startsWith(`${pieza0}:componente:`) || esta(id)
-              : esta;
-          const paquetes = r.cerebros.length > 1 ? await porPaquetes(r, c.nombre, enRespuesta) : {};
-          // La deriva se rehace con lo que cruza: sin eso, todo lo que un front llama figura como "sin endpoint".
-          if (herramienta === "deriva" && r.cerebros.length > 1) return { ...deriva(ctx, { ...(args as { nodo?: string; budget_tokens?: number | null }), cruzadas: await cruzadasDe(r, c.nombre) }), ...paquetes };
-          // La fidelidad también, con la regla del visor: una llamada que atiende otro cerebro o que es interna cuenta
-          // como unida, y una con ruta que no atiende nadie, como falta. Sin eso la consola y el visor dan puntajes distintos.
-          if (herramienta === "fidelidad" && r.cerebros.length > 1) {
-            const x = await cruzadasDe(r, c.nombre);
-            return { ...(fidelidad(ctx, { ...(args as FidelidadParams), cruzadas: new Set([...x.salientes.keys(), ...(x.internas ?? [])]) }) as object), ...paquetes };
+        name: c.name,
+        unreviewed: !c.curated,
+        async annotate(tool, args, result) {
+          // The response's texts (values and keys) in a Set: asking whether an id appears is O(1), not a search through the whole JSON
+          // for each id (H9, dec. 303).
+          const texts = textsOf(result);
+          const inBrain = (id: string) => texts.has(id);
+          // By packages (a design system in another brain): it does not depend on communication.
+          const pieceId = (result as { piece?: unknown } | null)?.piece;
+          const inResponse =
+            tool === "impact" && typeof pieceId === "string"
+              ? (id: string) => id === pieceId || id.startsWith(`${pieceId}:component:`) || inBrain(id)
+              : inBrain;
+          const packages = r.brains.length > 1 ? await byPackages(r, c.name, inResponse) : {};
+          // Drift is redone with what crosses: without that, everything a front end calls shows up as "no endpoint".
+          if (tool === "drift" && r.brains.length > 1) return { ...drift(ctx, { ...(args as { node?: string; budget_tokens?: number | null }), cross: await crossOf(r, c.name) }), ...packages };
+          // Fidelity too, with the viewer's rule: a call that another brain serves or that is internal counts as joined, and one
+          // with a path nobody serves, as missing. Without that, the console and the viewer give different scores.
+          if (tool === "fidelity" && r.brains.length > 1) {
+            const x = await crossOf(r, c.name);
+            return { ...(fidelity(ctx, { ...(args as FidelityParams), cross: new Set([...x.outgoing.keys(), ...(x.internal ?? [])]) }) as object), ...packages };
           }
-          // El recorrido sigue en el cerebro que atiende cada llamada que cruza (dec. 319): se rehace con los cruces.
-          let cruzado: Record<string, unknown> = {};
-          if (herramienta === "recorrido" && r.cerebros.length > 1) {
-            const x = await crucesDeRecorrido(r, c.nombre);
-            if (x) cruzado = recorrido(ctx, { ...(args as { desde: string; budget_tokens?: number | null }), cruzadas: x }) as Record<string, unknown>;
+          // The walk continues in the brain that serves each crossing call (dec. 319): it is redone with the crossings.
+          let cross: Record<string, unknown> = {};
+          if (tool === "walk" && r.brains.length > 1) {
+            const x = await walkCrossings(r, c.name);
+            if (x) cross = walk(ctx, { ...(args as { from: string; budget_tokens?: number | null }), cross: x }) as Record<string, unknown>;
           }
-          const { propio, vecinos } = await vecindario(r, c.nombre, c.raiz);
-          if (!propio || !vecinos.length) return { ...paquetes, ...cruzado };
-          const extra: Record<string, unknown> = { ...paquetes, ...cruzado };
-          const ps = pistas(args, vecinos);
-          if (ps.length) extra["otrosCerebros"] = ps;
-          // El impacto sigue en los cerebros que llaman a los endpoints alcanzados: sus pantallas y funcionalidades.
-          const pieza = (resultado as { pieza?: unknown } | null)?.pieza;
-          if (herramienta === "impacto" && typeof pieza === "string") {
-            const completo = impactoDe(ctx, { pieza, budget_tokens: null }) as { pieza: string; tipo: string; tecnicas: Array<{ id: string; tipo: string }> };
-            const eps = [...(completo.tipo === "endpoint" ? [completo.pieza] : []), ...completo.tecnicas.filter((t) => t.tipo === "endpoint").map((t) => t.id)];
-            const cruzado = eps.length ? await impactoEnCadena(r, c.nombre, eps) : [];
-            if (cruzado.length) extra["enOtrosCerebros"] = cruzado;
+          const { own: own, neighbors: neighbors } = await neighborhood(r, c.name, c.root);
+          if (!own || !neighbors.length) return { ...packages, ...cross };
+          const extra: Record<string, unknown> = { ...packages, ...cross };
+          const ps = hints(args, neighbors);
+          if (ps.length) extra["otherBrains"] = ps;
+          // Impact continues in the brains that call the endpoints reached: their screens and features.
+          const piece = (result as { piece?: unknown } | null)?.piece;
+          if (tool === "impact" && typeof piece === "string") {
+            const full = impactOf(ctx, { piece: piece, budget_tokens: null }) as { piece: string; type: string; technical: Array<{ id: string; type: string }> };
+            const eps = [...(full.type === "endpoint" ? [full.piece] : []), ...full.technical.filter((t) => t.type === "endpoint").map((t) => t.id)];
+            const cross = eps.length ? await impactInChain(r, c.name, eps) : [];
+            if (cross.length) extra["inOtherBrains"] = cross;
             return extra;
           }
-          // Llamadas desde otros cerebros a endpoints que aparecen en esta respuesta.
-          const todos = (await crucesDe(r)).cruces;
-          const entrantes: Cruce[] = todos.filter((x) => x.hacia.cerebro === c.nombre && esta(x.hacia.endpoint));
-          // Y la otra mitad: lo que las pantallas de la respuesta (una pantalla, las de una funcionalidad) llaman en otro cerebro.
-          const salientes = todos.filter((x) => x.desde.cerebro === c.nombre && x.desde.pantallas.some(esta));
-          if (salientes.length) {
-            const porEndpoint = new Map<string, { cerebro: string; endpoint: string; ev: string; pantallas: Set<string> }>();
-            for (const x of salientes) {
-              const k = `${x.hacia.cerebro}/${x.hacia.endpoint}`;
-              const v = porEndpoint.get(k) ?? porEndpoint.set(k, { cerebro: x.hacia.cerebro, endpoint: x.hacia.endpoint, ev: x.desde.evidencia, pantallas: new Set() }).get(k)!;
-              for (const p of x.desde.pantallas) if (esta(p)) v.pantallas.add(p);
+          // Calls from other brains to endpoints that appear in this response.
+          const all = (await crossingsOf(r)).crossings;
+          const incoming: Crossing[] = all.filter((x) => x.toward.brain === c.name && inBrain(x.toward.endpoint));
+          // And the other half: what the response's screens (a screen, those of a feature) call in another brain.
+          const outgoing = all.filter((x) => x.from.brain === c.name && x.from.screens.some(inBrain));
+          if (outgoing.length) {
+            const byEndpoint = new Map<string, { brain: string; endpoint: string; ev: string; screens: Set<string> }>();
+            for (const x of outgoing) {
+              const k = `${x.toward.brain}/${x.toward.endpoint}`;
+              const v = byEndpoint.get(k) ?? byEndpoint.set(k, { brain: x.toward.brain, endpoint: x.toward.endpoint, ev: x.from.evidence, screens: new Set() }).get(k)!;
+              for (const p of x.from.screens) if (inBrain(p)) v.screens.add(p);
             }
-            const lista = [...porEndpoint.values()].sort((a, b) => cmp(a.cerebro + a.endpoint, b.cerebro + b.endpoint));
-            extra["llamaAOtrosCerebros"] = { total: lista.length, llamadas: lista.map((v) => ({ cerebro: v.cerebro, endpoint: v.endpoint, ev: v.ev, pantallas: [...v.pantallas].sort(cmp) })) };
+            const list = [...byEndpoint.values()].sort((a, b) => cmp(a.brain + a.endpoint, b.brain + b.endpoint));
+            extra["callsOtherBrains"] = { total: list.length, calls: list.map((v) => ({ brain: v.brain, endpoint: v.endpoint, ev: v.ev, screens: [...v.screens].sort(cmp) })) };
           }
-          if (entrantes.length) {
-            extra["llamadoDesdeOtrosCerebros"] = { total: entrantes.length, llamadas: entrantes.map((x) => ({ endpoint: x.hacia.endpoint, cerebro: x.desde.cerebro, desde: x.desde.svc, ev: x.desde.evidencia, ...(x.desde.pantallas.length ? { pantallas: x.desde.pantallas } : {}) })) };
+          if (incoming.length) {
+            extra["calledFromOtherBrains"] = { total: incoming.length, calls: incoming.map((x) => ({ endpoint: x.toward.endpoint, brain: x.from.brain, from: x.from.svc, ev: x.from.evidence, ...(x.from.screens.length ? { screens: x.from.screens } : {}) })) };
           }
           return extra;
         },
       };
     },
-    async conexiones(nombre?: string) {
-      const { r, c } = await elegir(nombre);
-      const { propio, vecinos } = await vecindario(r, c.nombre, c.raiz);
-      if (!propio) throw new ConsultaError("parametro_invalido", `brain ${c.nombre} is not compiled: run flowbrain brains apply`);
-      const mios = (x: { desde: { cerebro: string }; hacia: { cerebro: string } }) => x.desde.cerebro === c.nombre || x.hacia.cerebro === c.nombre;
-      const global = await crucesDe(r);
-      const todos = global.cruces.filter(mios);
-      // Disputadas que tocan a este cerebro: las que salen de él y las que lo tienen entre sus destinos posibles.
-      const disputadas = global.entreCerebros.filter((d) => d.cerebro === c.nombre || d.candidatos.some((k) => k.startsWith(`${c.nombre}/`)));
-      const ambiguas = crucesDelRegistro([propio, ...vecinos], (a, b) => (a === c.nombre || b === c.nombre) && r.comunicados(a, b), r.conexiones, r.internas).ambiguas;
-      const resumen = resumenConexiones(todos, r.conexiones.filter(mios).filter((x) => r.comunicados(x.desde.cerebro, x.hacia.cerebro)));
-      const apagados = r.cerebros.filter((x) => x.nombre !== c.nombre && !r.comunicados(c.nombre, x.nombre)).map((x) => x.nombre);
-      // Por paquetes: componentes que una pantalla toma de una librería de otro cerebro y dependencias declaradas.
-      const u = (await todoDe(r)).usos();
-      const pares = new Map<string, { desde: string; hacia: string; paquetes: Set<string>; componentes: Set<string>; pantallas: Set<string>; ejemplo: string }>();
-      const par = (desde: string, hacia: string, ev: string) => pares.get(`${desde}\u0000${hacia}`) ?? pares.set(`${desde}\u0000${hacia}`, { desde, hacia, paquetes: new Set(), componentes: new Set(), pantallas: new Set(), ejemplo: ev }).get(`${desde}\u0000${hacia}`)!;
-      for (const x of u.dependencias) if (mios(x)) par(`${x.desde.cerebro}/${x.desde.svc}`, `${x.hacia.cerebro}/${x.hacia.nodo}`, x.desde.evidencia).paquetes.add(x.hacia.paquete);
-      for (const x of u.componentes) {
-        if (!mios(x)) continue;
-        const dueño = x.hacia.componente.slice(0, x.hacia.componente.indexOf(":componente:"));
-        const v = par(`${x.desde.cerebro}/${x.desde.svc}`, `${x.hacia.cerebro}/${dueño}`, x.desde.evidencia);
-        v.componentes.add(x.hacia.componente);
-        x.desde.pantallas.forEach((p) => v.pantallas.add(p));
+    async connections(name?: string) {
+      const { r, c } = await choose(name);
+      const { own: own, neighbors: neighbors } = await neighborhood(r, c.name, c.root);
+      if (!own) throw new QueryError("invalid_parameter", `brain ${c.name} is not compiled: run flowbrain brains apply`);
+      const involvesBrain = (x: { from: { brain: string }; toward: { brain: string } }) => x.from.brain === c.name || x.toward.brain === c.name;
+      const global = await crossingsOf(r);
+      const all = global.crossings.filter(involvesBrain);
+      // Disputed calls that touch this brain: those leaving it and those that have it among their possible targets.
+      const disputed = global.acrossBrains.filter((d) => d.brain === c.name || d.candidates.some((k) => k.startsWith(`${c.name}/`)));
+      const ambiguous = registryCrossings([own, ...neighbors], (a, b) => (a === c.name || b === c.name) && r.connected(a, b), r.connections, r.internal).ambiguous;
+      const summary = connectionsSummary(all, r.connections.filter(involvesBrain).filter((x) => r.connected(x.from.brain, x.toward.brain)));
+      const off = r.brains.filter((x) => x.name !== c.name && !r.connected(c.name, x.name)).map((x) => x.name);
+      // By packages: components a screen takes from a library of another brain and declared dependencies.
+      const u = (await allOf(r)).uses();
+      const pairs = new Map<string, { from: string; toward: string; packages: Set<string>; components: Set<string>; screens: Set<string>; example: string }>();
+      const pair = (from: string, toward: string, ev: string) => pairs.get(`${from}\u0000${toward}`) ?? pairs.set(`${from}\u0000${toward}`, { from: from, toward: toward, packages: new Set(), components: new Set(), screens: new Set(), example: ev }).get(`${from}\u0000${toward}`)!;
+      for (const x of u.dependencies) if (involvesBrain(x)) pair(`${x.from.brain}/${x.from.svc}`, `${x.toward.brain}/${x.toward.node}`, x.from.evidence).packages.add(x.toward.package);
+      for (const x of u.components) {
+        if (!involvesBrain(x)) continue;
+        const owner = x.toward.component.slice(0, x.toward.component.indexOf(":component:"));
+        const v = pair(`${x.from.brain}/${x.from.svc}`, `${x.toward.brain}/${owner}`, x.from.evidence);
+        v.components.add(x.toward.component);
+        x.from.screens.forEach((p) => v.screens.add(p));
       }
-      const porPaquete = [...pares.values()].sort((a, b) => cmp(a.desde + a.hacia, b.desde + b.hacia)).map((v) => ({ desde: v.desde, hacia: v.hacia, paquetes: [...v.paquetes].sort(cmp), componentes: v.componentes.size, pantallas: v.pantallas.size, ejemplo: v.ejemplo }));
+      const byPackage = [...pairs.values()].sort((a, b) => cmp(a.from + a.toward, b.from + b.toward)).map((v) => ({ from: v.from, toward: v.toward, packages: [...v.packages].sort(cmp), components: v.components.size, screens: v.screens.size, example: v.example }));
       return {
-        cerebro: c.nombre,
-        comunicadoCon: vecinos.map((v) => v.nombre),
-        conexiones: resumen,
-        ...(porPaquete.length ? { porPaquetes: porPaquete } : {}),
-        avisos: [
-          ...resumen.filter((x) => x.declarada && x.llamadas === 0).map((x) => `declared connection with no calls backing it: ${x.desde} → ${x.hacia}`),
-          ...resumen.filter((x) => !x.declarada).map((x) => `calls detected without a declared connection: ${x.desde} → ${x.hacia} (${x.llamadas})`),
-          ...(ambiguas ? [`${ambiguas} calls match several endpoints of the same brain: they are not linked to any`] : []),
-          ...(disputadas.length ? [`${disputadas.length} calls match endpoints of more than one brain and were not linked to any: declare which service each URL base goes to (flowbrain evidence lists them)`] : []),
-          ...(apagados.length ? [`communication disabled with: ${apagados.join(", ")}`] : []),
+        brain: c.name,
+        connectedTo: neighbors.map((v) => v.name),
+        connections: summary,
+        ...(byPackage.length ? { byPackages: byPackage } : {}),
+        notices: [
+          ...summary.filter((x) => x.declared && x.calls === 0).map((x) => `declared connection with no calls backing it: ${x.from} → ${x.toward}`),
+          ...summary.filter((x) => !x.declared).map((x) => `calls detected without a declared connection: ${x.from} → ${x.toward} (${x.calls})`),
+          ...(ambiguous ? [`${ambiguous} calls match several endpoints of the same brain: they are not linked to any`] : []),
+          ...(disputed.length ? [`${disputed.length} calls match endpoints of more than one brain and were not linked to any: declare which service each URL base goes to (flowbrain evidence lists them)`] : []),
+          ...(off.length ? [`communication disabled with: ${off.join(", ")}`] : []),
         ],
       };
     },

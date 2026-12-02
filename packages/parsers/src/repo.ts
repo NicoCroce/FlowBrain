@@ -2,83 +2,83 @@ import { execFileSync } from "node:child_process";
 import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, type Stats } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { cmp } from "@flowbrain/core";
-import type { ListadoRepo, RepoFuente } from "./tipos.js";
+import type { RepoListing, SourceRepo } from "./types.js";
 
-/** Carpetas que nunca son código del proyecto: dependencias, salidas de build, cachés. La usan el indexador y la detección de repos. */
-export const IGNORAR = new Set(["node_modules", ".git", "dist", "build", ".next", ".nuxt", ".svelte-kit", ".dart_tool", ".gradle", "target", "bin", "obj", "Pods", "__pycache__", ".venv", "venv", ".mypy_cache", ".pytest_cache", "out", "coverage", "vendor", ".turbo", ".cache", "var", "tmp", ".flowbrain"]);
+/** Folders that are never project code: dependencies, build outputs, caches. Used by the indexer and repo detection. */
+export const IGNORE = new Set(["node_modules", ".git", "dist", "build", ".next", ".nuxt", ".svelte-kit", ".dart_tool", ".gradle", "target", "bin", "obj", "Pods", "__pycache__", ".venv", "venv", ".mypy_cache", ".pytest_cache", "out", "coverage", "vendor", ".turbo", ".cache", "var", "tmp", ".flowbrain"]);
 /**
- * De `IGNORAR`, los nombres genéricos que también pueden ser código del proyecto (`src/build/`, `internal/out/`, un
- * `bin/` con scripts). En un repo git se saltean solo en la raíz de un paquete (la carpeta de un manifiesto, o la raíz
- * del repo), donde las deja el build; más adentro (`src/build/x.ts`) son código. Sin git, en cualquier nivel. Lo
- * salteado se cuenta y se avisa (`coverage`).
+ * From `IGNORE`, the generic names that may also be project code (`src/build/`, `internal/out/`, a `bin/` with
+ * scripts). In a git repo they are skipped only at a package root (a manifest's folder, or the repo root), where the
+ * build leaves them; deeper (`src/build/x.ts`) they are code. Without git, at any level. What is skipped is counted and
+ * reported (`coverage`).
  */
-export const IGNORAR_GENERICAS = new Set(["build", "target", "bin", "obj", "out", "coverage", "vendor", "var", "tmp"]);
+export const IGNORE_GENERIC = new Set(["build", "target", "bin", "obj", "out", "coverage", "vendor", "var", "tmp"]);
 
-/** Tope por archivo de código: uno más grande es generado o empaquetado; no se parsea y se avisa. */
-export const MAX_BYTES_CODIGO = 1_000_000;
-/** Tope por archivo de especificación o datos que lee un parser (OpenAPI, SQL, YAML de infraestructura…). */
-export const MAX_BYTES_DATOS = 8_000_000;
-/** Una línea más larga que esto es de código minificado o empaquetado. */
-export const LINEA_MINIFICADA = 2_000;
-const ES_CODIGO = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|php|py|rb|go|java|kts?|cs|scala|swift|dart|rs|exs?|erl|clj|groovy|c|h|cc|cpp|hpp|m|mm|lua|pl|css|scss|sass|less)$/i;
-const ES_DATOS = /\.(?:json|ya?ml|xml|sql|graphql|gql|proto|prisma|tf|hcl|toml)$/i;
-/** Donde se busca minificado: lo que se empaqueta (JavaScript y estilos). */
-const SE_MINIFICA = /\.(?:[cm]?[jt]sx?|css)$/i;
-/** Con nombre de empaquetado (`app.min.js`, `vendor.bundle.js`): minificado sin leerlo. */
-const NOMBRE_MINIFICADO = /\.(?:min|bundle)\.(?:[cm]?js|css)$/i;
-/** Desde este tamaño se mira si está minificado (uno chico no le cuesta nada al parser). */
-const MIRAR_MINIFICADO_DESDE = 16_000;
-/** Los lockfiles no los parsea nadie: no cuentan para el tope. */
-const ES_LOCK = /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|composer\.lock|Cargo\.lock|poetry\.lock|Gemfile\.lock|go\.sum|Podfile\.lock|pubspec\.lock|mix\.lock|packages\.lock\.json|gradle\.lockfile)$/;
-/** Nombres con espacios, `#` o `:` no se pueden citar como evidencia (`repo:ruta#Ln`): se omiten (y se avisa). */
+/** Per-code-file cap: a larger one is generated or bundled; it is not parsed and it is reported. */
+export const MAX_BYTES_CODE = 1_000_000;
+/** Per-file cap for a spec or data file a parser reads (OpenAPI, SQL, infrastructure YAML…). */
+export const MAX_BYTES_DATA = 8_000_000;
+/** A line longer than this is minified or bundled code. */
+export const MINIFIED_LINE = 2_000;
+const IS_CODE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|php|py|rb|go|java|kts?|cs|scala|swift|dart|rs|exs?|erl|clj|groovy|c|h|cc|cpp|hpp|m|mm|lua|pl|css|scss|sass|less)$/i;
+const IS_DATA = /\.(?:json|ya?ml|xml|sql|graphql|gql|proto|prisma|tf|hcl|toml)$/i;
+/** Where minified code is looked for: what gets bundled (JavaScript and styles). */
+const IS_MINIFIED = /\.(?:[cm]?[jt]sx?|css)$/i;
+/** With a bundle name (`app.min.js`, `vendor.bundle.js`): minified without reading it. */
+const NAME_MINIFIED = /\.(?:min|bundle)\.(?:[cm]?js|css)$/i;
+/** From this size on it is checked for minification (a small one costs the parser nothing). */
+const MINIFIED_CHECK_FROM = 16_000;
+/** Lockfiles are parsed by nobody: they do not count toward the cap. */
+const IS_LOCK = /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|composer\.lock|Cargo\.lock|poetry\.lock|Gemfile\.lock|go\.sum|Podfile\.lock|pubspec\.lock|mix\.lock|packages\.lock\.json|gradle\.lockfile)$/;
+/** Names with spaces, `#` or `:` cannot be cited as evidence (`repo:path#Ln`): they are omitted (and reported). */
 const NO_CITABLE = /[\s#:]/;
 
-/** Manifiestos de JavaScript y PHP: marcan una app aunque no tenga código reconocido (lo que siempre se hizo). */
-const MANIFIESTO_JS_PHP = /(^|\/)(package|composer)\.json$/;
+/** JavaScript and PHP manifests: they mark an app even without recognized code (what was always done). */
+const MANIFEST_JS_PHP = /(^|\/)(package|composer)\.json$/;
 /**
- * Manifiestos de cualquier otro ecosistema: marcan una app candidata, que queda como servicio solo si el índice le
- * encuentra algo (endpoints, llamadas, pantallas, tablas o eventos). Así un `requirements.txt` de unos scripts no
- * inventa un servicio.
+ * Manifests of any other ecosystem: they mark a candidate app, which stays as a service only if the index finds
+ * something in it (endpoints, calls, screens, tables or events). So a `requirements.txt` of some scripts does not
+ * invent a service.
  */
-export const MANIFIESTO_OTRO = /(^|\/)(go\.mod|pyproject\.toml|requirements\.txt|setup\.py|Pipfile|pom\.xml|build\.gradle(\.kts)?|Gemfile|[^/]+\.csproj|pubspec\.yaml|Package\.swift|Cargo\.toml|mix\.exs)$/;
+export const OTHER_MANIFEST = /(^|\/)(go\.mod|pyproject\.toml|requirements\.txt|setup\.py|Pipfile|pom\.xml|build\.gradle(\.kts)?|Gemfile|[^/]+\.csproj|pubspec\.yaml|Package\.swift|Cargo\.toml|mix\.exs)$/;
 
-/** Lo que omitió el listado, mientras se arma. */
-interface Omitidos {
-  carpetas: Map<string, number>;
-  nombres: string[];
+/** What the listing omitted, while it is built. */
+interface Omitted {
+  folders: Map<string, number>;
+  names: string[];
   symlinks: string[];
-  grandes: string[];
-  minificados: string[];
+  large: string[];
+  minified: string[];
 }
 
 /**
- * Archivos del repo según git: lo versionado y lo nuevo que `.gitignore` no ignora (`git ls-files -co
- * --exclude-standard`), relativos a la carpeta (que puede ser una subcarpeta de un monorepo). `null` si no es un repo
- * git o git no está.
+ * Repo files according to git: what is versioned and what is new that `.gitignore` does not ignore (`git ls-files -co
+ * --exclude-standard`), relative to the folder (which may be a subfolder of a monorepo). `null` if it is not a git repo
+ * or git is missing.
  */
-function listarConGit(abs: string): string[] | null {
+function listWithGit(abs: string): string[] | null {
   try {
-    const salida = execFileSync("git", ["ls-files", "-z", "-c", "-o", "--exclude-standard"], { cwd: abs, encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "ignore"] });
-    return [...new Set(salida.split("\0").filter(Boolean))];
+    const output = execFileSync("git", ["ls-files", "-z", "-c", "-o", "--exclude-standard"], { cwd: abs, encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "ignore"] });
+    return [...new Set(output.split("\0").filter(Boolean))];
   } catch {
     return null;
   }
 }
 
 /**
- * Cuántos archivos de la carpeta tienen cambios sin commitear (modificados, nuevos sin ignorar, borrados), según
- * `git status --porcelain`. 0 si no es un repo git o git falla: no se sabe, y no se avisa de más.
+ * How many files of the folder have uncommitted changes (modified, new not ignored, deleted), according to `git status
+ * --porcelain`. 0 if it is not a git repo or git fails: it is unknown, and it is not over-reported.
  */
-export function cambiosSinCommitear(abs: string): number {
+export function uncommittedChanges(abs: string): number {
   try {
-    const salida = execFileSync("git", ["status", "--porcelain", "-z", "--", "."], { cwd: abs, encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "ignore"] });
+    const output = execFileSync("git", ["status", "--porcelain", "-z", "--", "."], { cwd: abs, encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "ignore"] });
     let n = 0;
-    const partes = salida.split("\0");
-    for (let i = 0; i < partes.length; i++) {
-      const p = partes[i]!;
+    const parts = output.split("\0");
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i]!;
       if (!p) continue;
       n++;
-      // Un renombre o una copia (`R  nuevo\0viejo`) trae la ruta de origen en la entrada siguiente: no es otro archivo.
+      // A rename or a copy (`R  new\0old`) brings the source path in the next entry: it is not another file.
       if (p[0] === "R" || p[0] === "C") i++;
     }
     return n;
@@ -87,35 +87,35 @@ export function cambiosSinCommitear(abs: string): number {
   }
 }
 
-/** ¿`p` queda dentro de `raiz` (ya resueltas)? */
-const adentro = (raiz: string, p: string) => p === raiz || p.startsWith(raiz.endsWith(sep) ? raiz : raiz + sep);
+/** Is `p` inside `root` (already resolved)? */
+const inside = (root: string, p: string) => p === root || p.startsWith(root.endsWith(sep) ? root : root + sep);
 
-/** Clasifica una entrada que es un enlace simbólico: un archivo dentro del repo se lista; lo demás se omite y se avisa. */
-function destinoDeSymlink(absReal: string, ruta: string): Stats | null {
+/** Classifies an entry that is a symbolic link: a file inside the repo is listed; the rest is omitted and reported. */
+function symlinkTarget(absReal: string, path: string): Stats | null {
   try {
-    const real = realpathSync(ruta);
+    const real = realpathSync(path);
     const st = statSync(real);
-    return st.isFile() && adentro(absReal, real) ? st : null;
+    return st.isFile() && inside(absReal, real) ? st : null;
   } catch {
-    // Roto o en bucle (ELOOP): nunca tira el índice.
+    // Broken or looping (ELOOP): it never throws the index.
     return null;
   }
 }
 
 /**
- * Recorre el disco cuando la carpeta no es un repo git: con `lstat` (un enlace a una carpeta no se sigue, así que un
- * bucle no puede colgarlo ni salir del repo), salteando `IGNORAR` y los repos anidados.
+ * Walks the disk when the folder is not a git repo: with `lstat` (a link to a folder is not followed, so a loop cannot
+ * hang it or leave the repo), skipping `IGNORE` and nested repos.
  */
-function recorrerDisco(abs: string, absReal: string, om: Omitidos): Array<[string, Stats]> {
+function walkDisk(abs: string, absReal: string, om: Omitted): Array<[string, Stats]> {
   const out: Array<[string, Stats]> = [];
-  const recorrer = (rel: string) => {
-    let entradas: string[];
+  const walk = (rel: string) => {
+    let entries: string[];
     try {
-      entradas = readdirSync(join(abs, rel)).sort(cmp);
+      entries = readdirSync(join(abs, rel)).sort(cmp);
     } catch {
       return;
     }
-    for (const n of entradas) {
+    for (const n of entries) {
       const r = rel ? `${rel}/${n}` : n;
       let st: Stats;
       try {
@@ -123,50 +123,50 @@ function recorrerDisco(abs: string, absReal: string, om: Omitidos): Array<[strin
       } catch {
         continue;
       }
-      if (IGNORAR.has(n) && st.isDirectory()) {
-        if (IGNORAR_GENERICAS.has(n)) om.carpetas.set(r, -1);
+      if (IGNORE.has(n) && st.isDirectory()) {
+        if (IGNORE_GENERIC.has(n)) om.folders.set(r, -1);
         continue;
       }
-      if (IGNORAR.has(n)) continue;
+      if (IGNORE.has(n)) continue;
       if (NO_CITABLE.test(n)) {
-        om.nombres.push(r);
+        om.names.push(r);
         continue;
       }
       if (st.isSymbolicLink()) {
-        const destino = destinoDeSymlink(absReal, join(abs, r));
-        if (destino) out.push([r, destino]);
+        const target = symlinkTarget(absReal, join(abs, r));
+        if (target) out.push([r, target]);
         else om.symlinks.push(r);
         continue;
       }
-      // Un repo dentro del repo (un clon, un submódulo) es otro repo: se indexa aparte, no dos veces.
+      // A repo inside the repo (a clone, a submodule) is another repo: it is indexed separately, not twice.
       if (st.isDirectory()) {
-        if (!existsSync(join(abs, r, ".git"))) recorrer(r);
+        if (!existsSync(join(abs, r, ".git"))) walk(r);
       } else if (st.isFile()) out.push([r, st]);
     }
   };
-  recorrer("");
+  walk("");
   return out;
 }
 
-/** ¿El texto es de código minificado? La mitad o más de sus caracteres está en líneas de más de `LINEA_MINIFICADA`. */
-function pareceMinificado(ruta: string, bytes: number): boolean {
+/** Is the text minified code? Half or more of its characters are in lines longer than `MINIFIED_LINE`. */
+function looksMinified(path: string, bytes: number): boolean {
   let fd: number | null = null;
   try {
-    fd = openSync(ruta, "r");
+    fd = openSync(path, "r");
     const buf = Buffer.alloc(bytes);
     readSync(fd, buf, 0, bytes, 0);
-    const texto = buf.toString("utf8");
-    let largas = 0;
-    let inicio = 0;
-    while (inicio <= texto.length) {
-      let fin = texto.indexOf("\n", inicio);
-      if (fin < 0) fin = texto.length;
-      // Larga y con forma de código (`;`, llaves, paréntesis seguidos): un texto o una imagen en base64 dentro de un
-      // archivo escrito a mano no lo vuelven minificado.
-      if (fin - inicio > LINEA_MINIFICADA && (texto.slice(inicio, fin).match(/[;{}()]/g)?.length ?? 0) * 50 >= fin - inicio) largas += fin - inicio;
-      inicio = fin + 1;
+    const text = buf.toString("utf8");
+    let long = 0;
+    let start = 0;
+    while (start <= text.length) {
+      let end = text.indexOf("\n", start);
+      if (end < 0) end = text.length;
+      // Long and code-shaped (`;`, braces, consecutive parentheses): a text or a base64 image inside a hand-written
+      // file does not make it minified.
+      if (end - start > MINIFIED_LINE && (text.slice(start, end).match(/[;{}()]/g)?.length ?? 0) * 50 >= end - start) long += end - start;
+      start = end + 1;
     }
-    return largas * 2 >= texto.length;
+    return long * 2 >= text.length;
   } catch {
     return false;
   } finally {
@@ -174,136 +174,137 @@ function pareceMinificado(ruta: string, bytes: number): boolean {
   }
 }
 
-/** Avisos legibles del listado: qué no se leyó y por qué, con el total. */
-function avisosDe(fuente: ListadoRepo["fuente"], om: ListadoRepo["omitidos"], motivoDisco: string | null): string[] {
-  const ej = (xs: string[]) => xs.slice(0, 5).join(", ") + (xs.length > 5 ? `, … (${xs.length - 5} more)` : "");
+/** Readable listing notices: what was not read and why, with the total. */
+function noticesOf(source: RepoListing["source"], om: RepoListing["omitted"], reasonDisk: string | null): string[] {
+  const example = (xs: string[]) => xs.slice(0, 5).join(", ") + (xs.length > 5 ? `, … (${xs.length - 5} more)` : "");
   const out: string[] = [];
-  if (fuente === "disco") out.push(`${motivoDisco ?? "not a git repo"}: the disk was listed, including files .gitignore would ignore`);
-  if (om.grandes.length) out.push(`${om.grandes.length} files larger than the size cap (${MAX_BYTES_CODIGO / 1e6} MB code, ${MAX_BYTES_DATOS / 1e6} MB data) were not parsed: ${ej(om.grandes)}`);
-  if (om.minificados.length) out.push(`${om.minificados.length} minified or bundled files were not parsed: ${ej(om.minificados)}`);
-  if (om.carpetas.length) {
-    const archivos = om.carpetas.reduce((s, c) => s + (c.archivos ?? 0), 0);
-    out.push(`${om.carpetas.length} folders with generic build/dependency names were skipped${archivos ? ` (${archivos} files)` : ""}; if any is project code, index it with an extractor: ${ej(om.carpetas.map((c) => `${c.carpeta}/`))}`);
+  if (source === "disk") out.push(`${reasonDisk ?? "not a git repo"}: the disk was listed, including files .gitignore would ignore`);
+  if (om.large.length) out.push(`${om.large.length} files larger than the size cap (${MAX_BYTES_CODE / 1e6} MB code, ${MAX_BYTES_DATA / 1e6} MB data) were not parsed: ${example(om.large)}`);
+  if (om.minified.length) out.push(`${om.minified.length} minified or bundled files were not parsed: ${example(om.minified)}`);
+  if (om.folders.length) {
+    const files = om.folders.reduce((s, c) => s + (c.files ?? 0), 0);
+    out.push(`${om.folders.length} folders with generic build/dependency names were skipped${files ? ` (${files} files)` : ""}; if any is project code, index it with an extractor: ${example(om.folders.map((c) => `${c.folder}/`))}`);
   }
-  if (om.nombres.length) out.push(`${om.nombres.length} files or folders with spaces, # or : in the name were skipped (they cannot be cited as evidence): ${ej(om.nombres)}`);
-  if (om.symlinks.length) out.push(`${om.symlinks.length} symbolic links were not followed (to a folder, out of the repo, broken or in a loop): ${ej(om.symlinks)}`);
+  if (om.names.length) out.push(`${om.names.length} files or folders with spaces, # or : in the name were skipped (they cannot be cited as evidence): ${example(om.names)}`);
+  if (om.symlinks.length) out.push(`${om.symlinks.length} symbolic links were not followed (to a folder, out of the repo, broken or in a loop): ${example(om.symlinks)}`);
   return out;
 }
 
 /**
- * Lista el repo de forma determinística (orden por code units, sin depender del filesystem). Con git, lo que git
- * conoce y no ignora; sin git, el disco (y se avisa). Omite dependencias y salidas de build (`IGNORAR`), archivos
- * demasiado grandes o minificados y enlaces que salen del repo: todo lo omitido queda en `listado`, con el total.
+ * Lists the repo deterministically (ordered by code units, independent of the filesystem). With git, what git knows and
+ * does not ignore; without git, the disk (and it is reported). Omits dependencies and build outputs (`IGNORE`), files
+ * that are too large or minified and links that leave the repo: everything omitted stays in `listing`, with the total.
  */
-export function leerRepo(raiz: string): RepoFuente {
-  const abs = resolve(raiz);
+export function readRepo(root: string): SourceRepo {
+  const abs = resolve(root);
   let absReal = abs;
   try {
     absReal = realpathSync(abs);
   } catch {
-    // La carpeta no existe: el listado queda vacío.
+    // The folder does not exist: the listing stays empty.
   }
-  const om: Omitidos = { carpetas: new Map(), nombres: [], symlinks: [], grandes: [], minificados: [] };
-  let entradas: Array<[string, Stats]>;
-  let fuente: ListadoRepo["fuente"] = "git";
-  let motivoDisco: string | null = null;
-  const deGit = existsSync(abs) ? listarConGit(abs) : null;
-  if (deGit && deGit.length) {
-    entradas = [];
-    const repoAnidado = new Map<string, boolean>();
-    // Raíces de paquete: la del repo y cada carpeta con un manifiesto. Ahí un `build/` o un `out/` es salida del build.
-    const raicesDePaquete = new Set([""]);
-    for (const r of deGit) if (MANIFIESTO_JS_PHP.test(r) || MANIFIESTO_OTRO.test(r)) raicesDePaquete.add(r.includes("/") ? r.slice(0, r.lastIndexOf("/")) : "");
-    for (const r of deGit) {
-      // Un repo anidado sin registrar sale como carpeta (`sub/`): es otro repo.
+  const om: Omitted = { folders: new Map(), names: [], symlinks: [], large: [], minified: [] };
+  let entries: Array<[string, Stats]>;
+  let source: RepoListing["source"] = "git";
+  let reasonDisk: string | null = null;
+  const ofGit = existsSync(abs) ? listWithGit(abs) : null;
+  if (ofGit && ofGit.length) {
+    entries = [];
+    const repoNested = new Map<string, boolean>();
+    // Package roots: the repo's and each folder with a manifest. There a `build/` or `out/` is build output.
+    const packageRoots = new Set([""]);
+    for (const r of ofGit) if (MANIFEST_JS_PHP.test(r) || OTHER_MANIFEST.test(r)) packageRoots.add(r.includes("/") ? r.slice(0, r.lastIndexOf("/")) : "");
+    for (const r of ofGit) {
+      // An unregistered nested repo comes out as a folder (`sub/`): it is another repo.
       if (r.endsWith("/")) continue;
-      const partes = r.split("/");
-      const ignorada = partes.slice(0, -1).findIndex((p, i) => IGNORAR.has(p) && (!IGNORAR_GENERICAS.has(p) || raicesDePaquete.has(partes.slice(0, i).join("/"))));
-      if (ignorada >= 0) {
-        const carpeta = partes.slice(0, ignorada + 1).join("/");
-        if (IGNORAR_GENERICAS.has(partes[ignorada]!)) om.carpetas.set(carpeta, (om.carpetas.get(carpeta) ?? 0) + 1);
+      const parts = r.split("/");
+      const ignored = parts.slice(0, -1).findIndex((p, i) => IGNORE.has(p) && (!IGNORE_GENERIC.has(p) || packageRoots.has(parts.slice(0, i).join("/"))));
+      if (ignored >= 0) {
+        const folder = parts.slice(0, ignored + 1).join("/");
+        if (IGNORE_GENERIC.has(parts[ignored]!)) om.folders.set(folder, (om.folders.get(folder) ?? 0) + 1);
         continue;
       }
-      if (IGNORAR.has(partes[partes.length - 1]!)) continue;
-      const malNombre = partes.findIndex((p) => NO_CITABLE.test(p));
-      if (malNombre >= 0) {
-        const n = partes.slice(0, malNombre + 1).join("/");
-        if (!om.nombres.includes(n)) om.nombres.push(n);
+      if (IGNORE.has(parts[parts.length - 1]!)) continue;
+      const badName = parts.findIndex((p) => NO_CITABLE.test(p));
+      if (badName >= 0) {
+        const n = parts.slice(0, badName + 1).join("/");
+        if (!om.names.includes(n)) om.names.push(n);
         continue;
       }
-      // Un archivo dentro de un repo anidado registrado como submódulo no aparece; uno sin registrar con su `.git` tampoco.
-      const dentroDeAnidado = partes.slice(0, -1).some((_, i) => {
-        const c = partes.slice(0, i + 1).join("/");
-        if (!repoAnidado.has(c)) repoAnidado.set(c, existsSync(join(abs, c, ".git")));
-        return repoAnidado.get(c)!;
+      // A file inside a nested repo registered as a submodule does not appear; neither does one unregistered with its
+      // `.git`.
+      const insideNested = parts.slice(0, -1).some((_, i) => {
+        const c = parts.slice(0, i + 1).join("/");
+        if (!repoNested.has(c)) repoNested.set(c, existsSync(join(abs, c, ".git")));
+        return repoNested.get(c)!;
       });
-      if (dentroDeAnidado) continue;
+      if (insideNested) continue;
       let st: Stats;
       try {
         st = lstatSync(join(abs, r));
       } catch {
-        continue; // Versionado pero borrado del disco.
+        continue; // Versioned but deleted from disk.
       }
       if (st.isSymbolicLink()) {
-        const destino = destinoDeSymlink(absReal, join(abs, r));
-        if (destino) entradas.push([r, destino]);
+        const target = symlinkTarget(absReal, join(abs, r));
+        if (target) entries.push([r, target]);
         else om.symlinks.push(r);
-      } else if (st.isFile()) entradas.push([r, st]);
+      } else if (st.isFile()) entries.push([r, st]);
     }
   } else {
-    fuente = "disco";
-    motivoDisco = deGit ? "git lists no files in this folder (ignored by the enclosing repo, or empty)" : null;
-    entradas = recorrerDisco(abs, absReal, om);
+    source = "disk";
+    reasonDisk = ofGit ? "git lists no files in this folder (ignored by the enclosing repo, or empty)" : null;
+    entries = walkDisk(abs, absReal, om);
   }
 
-  const archivos: string[] = [];
-  for (const [r, st] of entradas) {
-    if (!ES_LOCK.test(r) && (ES_CODIGO.test(r) || ES_DATOS.test(r))) {
-      if (st.size > (ES_CODIGO.test(r) ? MAX_BYTES_CODIGO : MAX_BYTES_DATOS)) {
-        om.grandes.push(r);
+  const files: string[] = [];
+  for (const [r, st] of entries) {
+    if (!IS_LOCK.test(r) && (IS_CODE.test(r) || IS_DATA.test(r))) {
+      if (st.size > (IS_CODE.test(r) ? MAX_BYTES_CODE : MAX_BYTES_DATA)) {
+        om.large.push(r);
         continue;
       }
-      if (SE_MINIFICA.test(r) && (NOMBRE_MINIFICADO.test(r) || (st.size >= MIRAR_MINIFICADO_DESDE && pareceMinificado(join(abs, r), st.size)))) {
-        om.minificados.push(r);
+      if (IS_MINIFIED.test(r) && (NAME_MINIFIED.test(r) || (st.size >= MINIFIED_CHECK_FROM && looksMinified(join(abs, r), st.size)))) {
+        om.minified.push(r);
         continue;
       }
     }
-    archivos.push(r);
+    files.push(r);
   }
-  archivos.sort(cmp);
+  files.sort(cmp);
 
-  const omitidos: ListadoRepo["omitidos"] = {
-    carpetas: [...om.carpetas].sort(([a], [b]) => cmp(a, b)).map(([carpeta, n]) => ({ carpeta, ...(n >= 0 ? { archivos: n } : {}) })),
-    nombres: om.nombres.sort(cmp),
+  const omitted: RepoListing["omitted"] = {
+    folders: [...om.folders].sort(([a], [b]) => cmp(a, b)).map(([folder, n]) => ({ folder, ...(n >= 0 ? { files: n } : {}) })),
+    names: om.names.sort(cmp),
     symlinks: om.symlinks.sort(cmp),
-    grandes: om.grandes.sort(cmp),
-    minificados: om.minificados.sort(cmp),
+    large: om.large.sort(cmp),
+    minified: om.minified.sort(cmp),
   };
-  const listado: ListadoRepo = { fuente, omitidos, avisos: avisosDe(fuente, omitidos, motivoDisco) };
+  const listing: RepoListing = { source, omitted, notices: noticesOf(source, omitted, reasonDisk) };
 
-  const carpeta = (a: string) => (a.includes("/") ? a.slice(0, a.lastIndexOf("/")) : "");
-  const conManifiesto = archivos.filter((a) => MANIFIESTO_JS_PHP.test(a)).map(carpeta);
-  const candidatos = [...new Set(archivos.filter((a) => MANIFIESTO_OTRO.test(a)).map(carpeta))].filter((c) => !conManifiesto.includes(c)).sort(cmp);
-  const raizEsWorkspace =
-    archivos.includes("pnpm-workspace.yaml") ||
-    archivos.includes("lerna.json") ||
-    (archivos.includes("package.json") && /"workspaces"\s*:/.test(readFileSync(join(abs, "package.json"), "utf8")));
-  let paquetes = [...new Set(conManifiesto)].sort(cmp);
-  if (raizEsWorkspace && paquetes.some((p) => p !== "")) paquetes = paquetes.filter((p) => p !== "");
-  if (candidatos.length) paquetes = [...new Set([...paquetes, ...candidatos])].sort(cmp);
-  if (paquetes.length === 0) paquetes = [""];
-  return { raiz: abs, archivos, paquetes, ...(candidatos.length ? { candidatos } : {}), listado };
+  const folder = (a: string) => (a.includes("/") ? a.slice(0, a.lastIndexOf("/")) : "");
+  const withManifest = files.filter((a) => MANIFEST_JS_PHP.test(a)).map(folder);
+  const candidates = [...new Set(files.filter((a) => OTHER_MANIFEST.test(a)).map(folder))].filter((c) => !withManifest.includes(c)).sort(cmp);
+  const rootIsWorkspace =
+    files.includes("pnpm-workspace.yaml") ||
+    files.includes("lerna.json") ||
+    (files.includes("package.json") && /"workspaces"\s*:/.test(readFileSync(join(abs, "package.json"), "utf8")));
+  let packages = [...new Set(withManifest)].sort(cmp);
+  if (rootIsWorkspace && packages.some((p) => p !== "")) packages = packages.filter((p) => p !== "");
+  if (candidates.length) packages = [...new Set([...packages, ...candidates])].sort(cmp);
+  if (packages.length === 0) packages = [""];
+  return { root: abs, files, packages, ...(candidates.length ? { candidates } : {}), listing };
 }
 
 /**
- * Deja como paquetes los que importan: los de JavaScript y PHP siempre; los candidatos de otros ecosistemas y la raíz
- * del repo, solo si el índice les encontró algo. Así un back en Go en la raíz de un repo que también tiene `web/` con
- * su `package.json` no se pierde, y una carpeta de scripts no se vuelve un servicio.
+ * Keeps as packages those that matter: JavaScript and PHP ones always; candidates of other ecosystems and the repo
+ * root, only if the index found something in them. So a Go back at the root of a repo that also has `web/` with its
+ * `package.json` is not lost, and a scripts folder does not become a service.
  */
-export function podarPaquetes(repo: RepoFuente, conDatos: Set<string>): RepoFuente {
-  const candidatos = new Set(repo.candidatos ?? []);
-  let paquetes = repo.paquetes.filter((p) => !candidatos.has(p) || conDatos.has(p));
-  if (conDatos.has("") && !paquetes.includes("")) paquetes = ["", ...paquetes];
-  if (!paquetes.length) paquetes = [""];
-  return { ...repo, paquetes };
+export function prunePackages(repo: SourceRepo, withData: Set<string>): SourceRepo {
+  const candidates = new Set(repo.candidates ?? []);
+  let packages = repo.packages.filter((p) => !candidates.has(p) || withData.has(p));
+  if (withData.has("") && !packages.includes("")) packages = ["", ...packages];
+  if (!packages.length) packages = [""];
+  return { ...repo, packages };
 }

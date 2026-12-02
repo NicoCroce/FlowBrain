@@ -1,0 +1,141 @@
+stack: Rails
+description: >-
+  API de una mesa de ayuda en Ruby on Rails 7.1: namespace api/v1 con resources anidados, una ruta suelta y un scope,
+  before_action solo en parte de las acciones (con except y only), servicios con una base común (método heredado y
+  call redefinido), ActiveRecord con una tabla propia, SQL a mano por la conexión, un begin/rescue con lógica y un job
+  encolado desde un servicio.
+repos:
+  - { id: api, svc: api }
+tables: [tickets, ticket_comments, ticket_events]
+pitfalls:
+  - "namespaces anidados: namespace :api do namespace :v1 do resources :tickets ... (los controladores viven en module Api / module V1)"
+  - "resources con only: no hay new, edit ni las rutas de comments fuera de create; update sirve PATCH y PUT"
+  - "resources anidado: POST /api/v1/tickets/{ticket_id}/comments"
+  - "scope '/internal' agrega el prefijo pero no el módulo: GET /internal/stats va a ReportsController (sin namespace)"
+  - "guardias solo en parte: TicketsController con except: [:index, :show], CommentsController con only: [:create], ReportsController en todo; HealthController sin guardia"
+  - "authenticate_user! está definido en ApplicationController (no es Devise) y lo corre before_action: es envoltura, no llamada"
+  - "herencia: OpenTicketService y CloseTicketService redefinen call; log_event solo existe en BaseService; current_user_id se hereda de ApplicationController"
+  - "tabla propia: Comment usa self.table_name = 'ticket_comments'; ticket.comments.create! escribe ahí (y pone ticket_id por la asociación)"
+  - "send dinámico sin resolver: CloseTicketService.call hace send(:\"notify_#{ticket.channel}\", ticket)"
+  - "camino de error: OpenTicketService.call busca el duplicado en el rescue"
+  - "el job se encola (perform_later) pero no es una llamada: EscalateTicketJob.perform corre en la cola escalations"
+  - "código muerto: TicketEvent.purge_older_than no lo llama nadie (pero escribe ticket_events)"
+  - "find(id) filtra por la clave primaria: cuenta como lectura de la columna id"
+endpoint:
+  - GET /health
+  - GET /api/v1/tickets
+  - GET /api/v1/tickets/{id}
+  - POST /api/v1/tickets
+  - PATCH /api/v1/tickets/{id}
+  - PUT /api/v1/tickets/{id}
+  - DELETE /api/v1/tickets/{id}
+  - POST /api/v1/tickets/{ticket_id}/comments
+  - GET /internal/stats
+entry:
+  - QUEUE /escalations/EscalateTicketJob
+handler:
+  - GET /health -> api:app/controllers/health_controller.rb#HealthController.show
+  - GET /api/v1/tickets -> api:app/controllers/api/v1/tickets_controller.rb#TicketsController.index
+  - GET /api/v1/tickets/{id} -> api:app/controllers/api/v1/tickets_controller.rb#TicketsController.show
+  - POST /api/v1/tickets -> api:app/controllers/api/v1/tickets_controller.rb#TicketsController.create
+  - PATCH /api/v1/tickets/{id} -> api:app/controllers/api/v1/tickets_controller.rb#TicketsController.update
+  - PUT /api/v1/tickets/{id} -> api:app/controllers/api/v1/tickets_controller.rb#TicketsController.update
+  - DELETE /api/v1/tickets/{id} -> api:app/controllers/api/v1/tickets_controller.rb#TicketsController.destroy
+  - POST /api/v1/tickets/{ticket_id}/comments -> api:app/controllers/api/v1/comments_controller.rb#CommentsController.create
+  - GET /internal/stats -> api:app/controllers/reports_controller.rb#ReportsController.show
+  - QUEUE /escalations/EscalateTicketJob -> api:app/jobs/escalate_ticket_job.rb#EscalateTicketJob.perform
+call:
+  - api:app/controllers/api/v1/tickets_controller.rb#TicketsController.create -> api:app/controllers/application_controller.rb#ApplicationController.current_user_id
+  - api:app/controllers/api/v1/tickets_controller.rb#TicketsController.create -> api:app/controllers/api/v1/tickets_controller.rb#TicketsController.ticket_params
+  - api:app/controllers/api/v1/tickets_controller.rb#TicketsController.create -> api:app/services/open_ticket_service.rb#OpenTicketService.call
+  - api:app/controllers/api/v1/tickets_controller.rb#TicketsController.update -> api:app/services/close_ticket_service.rb#CloseTicketService.call
+  - api:app/controllers/api/v1/comments_controller.rb#CommentsController.create -> api:app/controllers/application_controller.rb#ApplicationController.current_user_id
+  - api:app/services/open_ticket_service.rb#OpenTicketService.call -> api:app/services/open_ticket_service.rb#OpenTicketService.find_duplicate
+  - api:app/services/open_ticket_service.rb#OpenTicketService.call -> api:app/services/base_service.rb#BaseService.log_event
+  - api:app/services/close_ticket_service.rb#CloseTicketService.call -> api:app/services/base_service.rb#BaseService.log_event
+on_failure:
+  - api:app/services/open_ticket_service.rb#OpenTicketService.call -> api:app/services/open_ticket_service.rb#OpenTicketService.find_duplicate
+access:
+  - api:app/controllers/api/v1/tickets_controller.rb#TicketsController.index reads tickets
+  - api:app/controllers/api/v1/tickets_controller.rb#TicketsController.show reads tickets
+  - api:app/controllers/api/v1/tickets_controller.rb#TicketsController.destroy reads tickets
+  - api:app/controllers/api/v1/tickets_controller.rb#TicketsController.destroy writes tickets
+  - api:app/controllers/api/v1/comments_controller.rb#CommentsController.create reads tickets
+  - api:app/controllers/api/v1/comments_controller.rb#CommentsController.create writes ticket_comments
+  - api:app/controllers/reports_controller.rb#ReportsController.show reads tickets
+  - api:app/services/open_ticket_service.rb#OpenTicketService.call writes tickets
+  - api:app/services/open_ticket_service.rb#OpenTicketService.find_duplicate reads tickets
+  - api:app/services/close_ticket_service.rb#CloseTicketService.call reads tickets
+  - api:app/services/close_ticket_service.rb#CloseTicketService.call writes tickets
+  - api:app/services/base_service.rb#BaseService.log_event writes ticket_events
+  - api:app/jobs/escalate_ticket_job.rb#EscalateTicketJob.perform reads tickets
+  - api:app/jobs/escalate_ticket_job.rb#EscalateTicketJob.perform writes ticket_comments
+  - api:app/models/ticket_event.rb#TicketEvent.purge_older_than writes ticket_events
+column:
+  - api:app/controllers/api/v1/tickets_controller.rb#TicketsController.index reads tickets.status
+  - api:app/controllers/api/v1/tickets_controller.rb#TicketsController.show reads tickets.id
+  - api:app/controllers/api/v1/tickets_controller.rb#TicketsController.destroy reads tickets.id
+  - api:app/controllers/api/v1/comments_controller.rb#CommentsController.create reads tickets.id
+  - api:app/controllers/api/v1/comments_controller.rb#CommentsController.create writes ticket_comments.body
+  - api:app/controllers/api/v1/comments_controller.rb#CommentsController.create writes ticket_comments.author_id
+  - api:app/controllers/api/v1/comments_controller.rb#CommentsController.create writes ticket_comments.ticket_id
+  - api:app/controllers/reports_controller.rb#ReportsController.show reads tickets.status
+  - api:app/controllers/reports_controller.rb#ReportsController.show reads tickets.created_at
+  - api:app/services/open_ticket_service.rb#OpenTicketService.call writes tickets.subject
+  - api:app/services/open_ticket_service.rb#OpenTicketService.call writes tickets.body
+  - api:app/services/open_ticket_service.rb#OpenTicketService.call writes tickets.priority
+  - api:app/services/open_ticket_service.rb#OpenTicketService.call writes tickets.requester_id
+  - api:app/services/open_ticket_service.rb#OpenTicketService.call writes tickets.status
+  - api:app/services/open_ticket_service.rb#OpenTicketService.find_duplicate reads tickets.requester_id
+  - api:app/services/open_ticket_service.rb#OpenTicketService.find_duplicate reads tickets.subject
+  - api:app/services/open_ticket_service.rb#OpenTicketService.find_duplicate reads tickets.status
+  - api:app/services/close_ticket_service.rb#CloseTicketService.call reads tickets.id
+  - api:app/services/close_ticket_service.rb#CloseTicketService.call writes tickets.status
+  - api:app/services/close_ticket_service.rb#CloseTicketService.call writes tickets.resolution
+  - api:app/services/close_ticket_service.rb#CloseTicketService.call writes tickets.closed_at
+  - api:app/services/base_service.rb#BaseService.log_event writes ticket_events.ticket_id
+  - api:app/services/base_service.rb#BaseService.log_event writes ticket_events.kind
+  - api:app/jobs/escalate_ticket_job.rb#EscalateTicketJob.perform reads tickets.id
+  - api:app/jobs/escalate_ticket_job.rb#EscalateTicketJob.perform writes ticket_comments.ticket_id
+  - api:app/jobs/escalate_ticket_job.rb#EscalateTicketJob.perform writes ticket_comments.body
+  - api:app/jobs/escalate_ticket_job.rb#EscalateTicketJob.perform writes ticket_comments.internal
+wrapper:
+  - POST /api/v1/tickets -> authenticate_user!:guard
+  - PATCH /api/v1/tickets/{id} -> authenticate_user!:guard
+  - PUT /api/v1/tickets/{id} -> authenticate_user!:guard
+  - DELETE /api/v1/tickets/{id} -> authenticate_user!:guard
+  - POST /api/v1/tickets/{ticket_id}/comments -> authenticate_user!:guard
+  - GET /internal/stats -> authenticate_user!:guard
+endpoint_table:
+  - QUEUE /escalations reads tickets
+  - QUEUE /escalations writes ticket_comments
+  - GET /api/v1/tickets reads tickets
+  - GET /api/v1/tickets/{id} reads tickets
+  - POST /api/v1/tickets writes tickets
+  - POST /api/v1/tickets reads tickets
+  - POST /api/v1/tickets writes ticket_events
+  - PATCH /api/v1/tickets/{id} reads tickets
+  - PATCH /api/v1/tickets/{id} writes tickets
+  - PATCH /api/v1/tickets/{id} writes ticket_events
+  - PUT /api/v1/tickets/{id} reads tickets
+  - PUT /api/v1/tickets/{id} writes tickets
+  - PUT /api/v1/tickets/{id} writes ticket_events
+  - DELETE /api/v1/tickets/{id} reads tickets
+  - DELETE /api/v1/tickets/{id} writes tickets
+  - POST /api/v1/tickets/{ticket_id}/comments reads tickets
+  - POST /api/v1/tickets/{ticket_id}/comments writes ticket_comments
+  - GET /internal/stats reads tickets
+no:
+  - "call: api:app/controllers/api/v1/tickets_controller.rb#TicketsController.create -> api:app/services/base_service.rb#BaseService.call"
+  - "call: api:app/controllers/api/v1/tickets_controller.rb#TicketsController.update -> api:app/services/base_service.rb#BaseService.call"
+  - "call: api:app/services/open_ticket_service.rb#OpenTicketService.call -> api:app/jobs/escalate_ticket_job.rb#EscalateTicketJob.perform"
+  - "call: api:app/controllers/api/v1/tickets_controller.rb#TicketsController.create -> api:app/controllers/application_controller.rb#ApplicationController.authenticate_user!"
+  - "access: api:app/controllers/api/v1/comments_controller.rb#CommentsController.create writes comments"
+  - "access: api:app/jobs/escalate_ticket_job.rb#EscalateTicketJob.perform writes comments"
+  - "endpoint_table: POST /api/v1/tickets writes ticket_comments"
+  - "wrapper: GET /api/v1/tickets -> authenticate_user!:guard"
+  - "wrapper: GET /api/v1/tickets/{id} -> authenticate_user!:guard"
+  - "wrapper: GET /health -> authenticate_user!:guard"
+  - "endpoint: GET /stats"
+  - "endpoint: GET /api/v1/tickets/{id}/edit"
+  - "endpoint: GET /api/v1/tickets/{ticket_id}/comments"

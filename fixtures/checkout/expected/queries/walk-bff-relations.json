@@ -1,0 +1,287 @@
+{
+  "nodes": [
+    {
+      "depth": 0,
+      "edges": [
+        {
+          "confidence": 1,
+          "direction": "out",
+          "endpoint": null,
+          "evidence": null,
+          "node": "feat-checkout",
+          "status": "active",
+          "verb": "implements"
+        },
+        {
+          "confidence": 1,
+          "direction": "out",
+          "endpoint": null,
+          "evidence": null,
+          "node": "repo-shop",
+          "status": "active",
+          "verb": "lives_in"
+        },
+        {
+          "confidence": 0.9,
+          "direction": "out",
+          "endpoint": "svc-payments:POST:/payments",
+          "evidence": "repo-shop:apps/bff/src/clients/payments.ts#L11",
+          "node": "svc-payments",
+          "status": "active",
+          "verb": "calls"
+        },
+        {
+          "confidence": 0.5,
+          "direction": "in",
+          "endpoint": "svc-bff:POST:/checkout",
+          "evidence": "repo-shop:apps/web/src/api/checkout.ts#L9",
+          "node": "svc-web",
+          "status": "active",
+          "verb": "calls"
+        }
+      ],
+      "id": "svc-bff",
+      "name": "BFF de la tienda",
+      "status": "active",
+      "summary": "Backend-for-frontend que orquesta el checkout para la web.",
+      "type": "svc",
+      "via": null
+    },
+    {
+      "depth": 1,
+      "edges": [
+        {
+          "confidence": 1,
+          "direction": "in",
+          "endpoint": null,
+          "evidence": null,
+          "node": "svc-bff",
+          "status": "active",
+          "verb": "implements"
+        },
+        {
+          "confidence": 1,
+          "direction": "in",
+          "endpoint": null,
+          "evidence": null,
+          "node": "svc-payments",
+          "status": "active",
+          "verb": "implements"
+        },
+        {
+          "confidence": 1,
+          "direction": "in",
+          "endpoint": null,
+          "evidence": null,
+          "node": "svc-web",
+          "status": "active",
+          "verb": "implements"
+        }
+      ],
+      "id": "feat-checkout",
+      "name": "Checkout",
+      "status": "active",
+      "summary": "El cliente confirma el carrito, paga con tarjeta y recibe el estado del pedido.",
+      "type": "feat",
+      "via": {
+        "confidence": 1,
+        "endpoint": null,
+        "evidence": null,
+        "from": "svc-bff",
+        "status": "active",
+        "to": "feat-checkout",
+        "verb": "implements"
+      }
+    },
+    {
+      "depth": 1,
+      "edges": [
+        {
+          "confidence": 1,
+          "direction": "in",
+          "endpoint": null,
+          "evidence": null,
+          "node": "svc-bff",
+          "status": "active",
+          "verb": "lives_in"
+        },
+        {
+          "confidence": 1,
+          "direction": "in",
+          "endpoint": null,
+          "evidence": null,
+          "node": "svc-payments",
+          "status": "active",
+          "verb": "lives_in"
+        },
+        {
+          "confidence": 1,
+          "direction": "in",
+          "endpoint": null,
+          "evidence": null,
+          "node": "svc-web",
+          "status": "active",
+          "verb": "lives_in"
+        }
+      ],
+      "id": "repo-shop",
+      "name": "Monorepo de la tienda",
+      "status": "active",
+      "summary": "Monorepo pnpm con la web, el BFF y el servicio de pagos en apps/.",
+      "type": "repo",
+      "via": {
+        "confidence": 1,
+        "endpoint": null,
+        "evidence": null,
+        "from": "svc-bff",
+        "status": "active",
+        "to": "repo-shop",
+        "verb": "lives_in"
+      }
+    },
+    {
+      "depth": 1,
+      "edges": [
+        {
+          "confidence": 1,
+          "direction": "out",
+          "endpoint": null,
+          "evidence": null,
+          "node": "feat-checkout",
+          "status": "active",
+          "verb": "implements"
+        },
+        {
+          "confidence": 1,
+          "direction": "out",
+          "endpoint": null,
+          "evidence": null,
+          "node": "repo-shop",
+          "status": "active",
+          "verb": "lives_in"
+        },
+        {
+          "confidence": 1,
+          "direction": "in",
+          "endpoint": "svc-payments:POST:/webhooks/gateway",
+          "evidence": "repo-shop:apps/payments/src/routes/webhooks.ts#L7",
+          "node": "ext-gateway",
+          "status": "active",
+          "verb": "calls"
+        },
+        {
+          "confidence": 0.9,
+          "direction": "out",
+          "endpoint": null,
+          "evidence": "repo-shop:apps/payments/src/clients/gateway.ts#L8",
+          "node": "ext-gateway",
+          "status": "active",
+          "verb": "calls"
+        },
+        {
+          "confidence": 0.9,
+          "direction": "out",
+          "endpoint": null,
+          "evidence": "repo-shop:apps/payments/src/routes/payments.ts#L21",
+          "node": "table-payments",
+          "status": "active",
+          "verb": "writes_to"
+        },
+        {
+          "confidence": 0.9,
+          "direction": "in",
+          "endpoint": "svc-payments:POST:/payments",
+          "evidence": "repo-shop:apps/bff/src/clients/payments.ts#L11",
+          "node": "svc-bff",
+          "status": "active",
+          "verb": "calls"
+        },
+        {
+          "confidence": 0.9,
+          "direction": "in",
+          "endpoint": "svc-payments:POST:/payments",
+          "evidence": "repo-shop:apps/bff/src/clients/payments.ts#L11",
+          "node": "svc-bff:POST:/checkout",
+          "status": "active",
+          "verb": "calls"
+        }
+      ],
+      "id": "svc-payments",
+      "name": "Servicio de pagos",
+      "status": "active",
+      "summary": "Cobra pedidos a través de la pasarela y registra cada pago.",
+      "type": "svc",
+      "via": {
+        "confidence": 0.9,
+        "endpoint": "svc-payments:POST:/payments",
+        "evidence": "repo-shop:apps/bff/src/clients/payments.ts#L11",
+        "from": "svc-bff",
+        "status": "active",
+        "to": "svc-payments",
+        "verb": "calls"
+      }
+    },
+    {
+      "depth": 1,
+      "edges": [
+        {
+          "confidence": 1,
+          "direction": "out",
+          "endpoint": null,
+          "evidence": null,
+          "node": "feat-checkout",
+          "status": "active",
+          "verb": "implements"
+        },
+        {
+          "confidence": 1,
+          "direction": "out",
+          "endpoint": null,
+          "evidence": null,
+          "node": "repo-shop",
+          "status": "active",
+          "verb": "lives_in"
+        },
+        {
+          "confidence": 0.5,
+          "direction": "out",
+          "endpoint": "svc-bff:POST:/checkout",
+          "evidence": "repo-shop:apps/web/src/api/checkout.ts#L9",
+          "node": "svc-bff",
+          "status": "active",
+          "verb": "calls"
+        }
+      ],
+      "id": "svc-web",
+      "name": "Web de la tienda",
+      "status": "active",
+      "summary": "SPA donde el cliente arma el carrito y paga.",
+      "type": "svc",
+      "via": {
+        "confidence": 0.5,
+        "endpoint": "svc-bff:POST:/checkout",
+        "evidence": "repo-shop:apps/web/src/api/checkout.ts#L9",
+        "from": "svc-web",
+        "status": "active",
+        "to": "svc-bff",
+        "verb": "calls"
+      }
+    }
+  ],
+  "omitted": {
+    "edges": 0,
+    "endpoints": 0,
+    "hops": 0,
+    "nodes": 0,
+    "prose": 0
+  },
+  "query": {
+    "depth": 1,
+    "direction": "both",
+    "node": "svc-bff",
+    "projection": "relations",
+    "verbs": []
+  },
+  "tool": "walk_graph",
+  "truncated": false
+}

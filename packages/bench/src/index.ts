@@ -1,94 +1,94 @@
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { comparar, fmt, lineaBaseDe, precision, recall, sumar, type LineaBase, type ResultadoStack } from "./comparar.js";
-import { medirStack, tienePerfil } from "./medir.js";
-import { respuestasMcp } from "./golden.js";
-import { leerVerdad, QUE_ES, TIPOS, type TipoRelacion } from "./verdad.js";
+import { compare, fmt, baselineOf, precision, recall, add, type Baseline, type StackResult } from "./compare.js";
+import { measureStack, hasProfile } from "./measure.js";
+import { mcpResponses } from "./golden.js";
+import { readTruth, WHAT_IS, TYPES, type RelationType } from "./truth.js";
 
-export * from "./verdad.js";
-export * from "./medir.js";
-export * from "./comparar.js";
+export * from "./truth.js";
+export * from "./measure.js";
+export * from "./compare.js";
 export * from "./golden.js";
 
-export const RAIZ_REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-export const DIR_BANCO = join(RAIZ_REPO, "fixtures/banco");
-export const ARCHIVO_LINEA_BASE = join(DIR_BANCO, "linea-base.json");
+export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+export const BENCH_DIR = join(REPO_ROOT, "fixtures/bench");
+export const BASELINE_FILE = join(BENCH_DIR, "baseline.json");
 
-/** Los stacks del banco: cada carpeta de `fixtures/banco` con un `verdad.yaml`. */
-export async function stacksDelBanco(dir = DIR_BANCO): Promise<string[]> {
+/** The bench stacks: each folder of `fixtures/bench` with a `truth.yaml`. */
+export async function benchStacks(dir = BENCH_DIR): Promise<string[]> {
   const out: string[] = [];
   for (const n of (await readdir(dir)).sort()) {
-    if ((await stat(join(dir, n, "verdad.yaml")).catch(() => null))?.isFile()) out.push(n);
+    if ((await stat(join(dir, n, "truth.yaml")).catch(() => null))?.isFile()) out.push(n);
   }
   return out;
 }
 
-/** Corre todo el banco: cada stack sin perfil y, si trae uno, también con perfil. */
-export async function correrBanco(opciones: { solo?: string[]; dir?: string } = {}): Promise<ResultadoStack[]> {
-  const dir = opciones.dir ?? DIR_BANCO;
-  const out: ResultadoStack[] = [];
-  for (const s of await stacksDelBanco(dir)) {
-    if (opciones.solo?.length && !opciones.solo.includes(s)) continue;
+/** Runs the whole bench: each stack without a profile and, if it has one, also with the profile. */
+export async function runBench(options: { only?: string[]; dir?: string } = {}): Promise<StackResult[]> {
+  const dir = options.dir ?? BENCH_DIR;
+  const out: StackResult[] = [];
+  for (const s of await benchStacks(dir)) {
+    if (options.only?.length && !options.only.includes(s)) continue;
     const d = join(dir, s);
-    const v = await leerVerdad(d);
-    for (const conPerfil of (await tienePerfil(d)) ? [false, true] : [false]) {
-      const m = await medirStack(d, v, { conPerfil });
+    const v = await readTruth(d);
+    for (const withProfile of (await hasProfile(d)) ? [false, true] : [false]) {
+      const m = await measureStack(d, v, { withProfile });
       try {
-        out.push(comparar(v, m.afirmado, conPerfil ? "perfil" : "base"));
+        out.push(compare(v, m.asserted, withProfile ? "profile" : "base"));
       } finally {
-        await m.limpiar();
+        await m.clean();
       }
     }
   }
   return out;
 }
 
-/** Las respuestas del MCP de cada stack (sin perfil), para el golden de punta a punta. */
-export async function goldenDelBanco(opciones: { solo?: string[]; dir?: string } = {}): Promise<Array<{ stack: string; dir: string; respuestas: Record<string, unknown> }>> {
-  const dir = opciones.dir ?? DIR_BANCO;
-  const out: Array<{ stack: string; dir: string; respuestas: Record<string, unknown> }> = [];
-  for (const s of await stacksDelBanco(dir)) {
-    if (opciones.solo?.length && !opciones.solo.includes(s)) continue;
+/** The MCP responses of each stack (without a profile), for the end-to-end golden. */
+export async function benchGolden(options: { only?: string[]; dir?: string } = {}): Promise<Array<{ stack: string; dir: string; responses: Record<string, unknown> }>> {
+  const dir = options.dir ?? BENCH_DIR;
+  const out: Array<{ stack: string; dir: string; responses: Record<string, unknown> }> = [];
+  for (const s of await benchStacks(dir)) {
+    if (options.only?.length && !options.only.includes(s)) continue;
     const d = join(dir, s);
-    const m = await medirStack(d, await leerVerdad(d));
+    const m = await measureStack(d, await readTruth(d));
     try {
-      out.push({ stack: s, dir: d, respuestas: await respuestasMcp(m) });
+      out.push({ stack: s, dir: d, responses: await mcpResponses(m) });
     } finally {
-      await m.limpiar();
+      await m.clean();
     }
   }
   return out;
 }
 
-export async function leerLineaBase(archivo = ARCHIVO_LINEA_BASE): Promise<LineaBase | null> {
+export async function readBaseline(file = BASELINE_FILE): Promise<Baseline | null> {
   try {
-    return JSON.parse(await readFile(archivo, "utf8")) as LineaBase;
+    return JSON.parse(await readFile(file, "utf8")) as Baseline;
   } catch {
     return null;
   }
 }
-export const escribirLineaBase = (rs: ResultadoStack[], archivo = ARCHIVO_LINEA_BASE) => writeFile(archivo, JSON.stringify(lineaBaseDe(rs), null, 2) + "\n");
+export const writeBaseline = (rs: StackResult[], file = BASELINE_FILE) => writeFile(file, JSON.stringify(baselineOf(rs), null, 2) + "\n");
 
-const celda = (c: { tp: number; fp: number; fn: number }) => {
+const cell = (c: { tp: number; fp: number; fn: number }) => {
   if (c.tp + c.fp + c.fn === 0) return "·";
   return `${fmt(precision(c))} / ${fmt(recall(c))}`;
 };
 
 /**
- * La tabla que va al README: precisión / recall por stack (filas) y tipo de relación (columnas), más el total por tipo
- * (micro: suma de aciertos, falsos y faltantes de todos los stacks). `·`: el stack no tiene esa relación y FlowBrain no
- * afirmó ninguna. `—`: no hay nada que medir de ese lado (no afirmó nada, o no hay nada que encontrar).
+ * The table that goes in the README: precision / recall per stack (rows) and relation type (columns), plus the total
+ * per type (micro: sum of hits, false positives and misses of all stacks). `·`: the stack has no such relation and
+ * FlowBrain asserted none. `—`: there is nothing to measure on that side (nothing asserted, or nothing to find).
  */
-export function tablaMarkdown(rs: ResultadoStack[], modo: "base" | "perfil"): string {
-  const filas = rs.filter((r) => r.modo === modo);
-  if (!filas.length) return "";
-  const tipos = TIPOS.filter((t) => filas.some((r) => r.tipos[t].tp + r.tipos[t].fp + r.tipos[t].fn > 0));
-  const head = `| Stack | ${tipos.join(" | ")} |\n|---|${tipos.map(() => "---").join("|")}|`;
-  const cuerpo = filas.map((r) => `| ${r.stack} | ${tipos.map((t) => celda(r.tipos[t])).join(" | ")} |`).join("\n");
-  const total = `| **All** | ${tipos.map((t) => `**${celda(sumar(filas.map((r) => r.tipos[t])))}**`).join(" | ")} |`;
-  return `${head}\n${cuerpo}\n${total}`;
+export function markdownTable(rs: StackResult[], mode: "base" | "profile"): string {
+  const rows = rs.filter((r) => r.mode === mode);
+  if (!rows.length) return "";
+  const types = TYPES.filter((t) => rows.some((r) => r.types[t].tp + r.types[t].fp + r.types[t].fn > 0));
+  const head = `| Stack | ${types.join(" | ")} |\n|---|${types.map(() => "---").join("|")}|`;
+  const body = rows.map((r) => `| ${r.stack} | ${types.map((t) => cell(r.types[t])).join(" | ")} |`).join("\n");
+  const total = `| **All** | ${types.map((t) => `**${cell(add(rows.map((r) => r.types[t])))}**`).join(" | ")} |`;
+  return `${head}\n${body}\n${total}`;
 }
 
-/** Leyenda de los tipos, en inglés (la de castellano vive en el README.es). */
-export const leyendaTipos = (tipos: readonly TipoRelacion[] = TIPOS) => tipos.map((t) => `- \`${t}\`: ${QUE_ES[t]}`).join("\n");
+/** Legend of the types, in English (the Spanish one lives in README.es). */
+export const typesLegend = (types: readonly RelationType[] = TYPES) => types.map((t) => `- \`${t}\`: ${WHAT_IS[t]}`).join("\n");

@@ -1,196 +1,196 @@
 {
-  "db-tienda": [
+  "db-shop": [
     {
-      "desde": "tabla-pagos",
       "endpoint": null,
-      "verbo": "vive_en"
+      "from": "table-payments",
+      "verb": "lives_in"
     }
   ],
-  "ext-pasarela": [
+  "ext-gateway": [
     {
-      "desde": "svc-payments",
       "endpoint": null,
-      "verbo": "llama_a"
+      "from": "svc-payments",
+      "verb": "calls"
     },
     {
-      "desde": "svc-payments:POST:/payments",
       "endpoint": null,
-      "verbo": "llama_a"
+      "from": "svc-payments:POST:/payments",
+      "verb": "calls"
     }
   ],
   "feat-checkout": [
     {
-      "desde": "svc-bff",
       "endpoint": null,
-      "verbo": "implementa"
+      "from": "svc-bff",
+      "verb": "implements"
     },
     {
-      "desde": "svc-payments",
       "endpoint": null,
-      "verbo": "implementa"
+      "from": "svc-payments",
+      "verb": "implements"
     },
     {
-      "desde": "svc-web",
       "endpoint": null,
-      "verbo": "implementa"
+      "from": "svc-web",
+      "verb": "implements"
     }
   ],
-  "repo-tienda": [
+  "repo-shop": [
     {
-      "desde": "svc-bff",
       "endpoint": null,
-      "verbo": "vive_en"
+      "from": "svc-bff",
+      "verb": "lives_in"
     },
     {
-      "desde": "svc-payments",
       "endpoint": null,
-      "verbo": "vive_en"
+      "from": "svc-payments",
+      "verb": "lives_in"
     },
     {
-      "desde": "svc-web",
       "endpoint": null,
-      "verbo": "vive_en"
+      "from": "svc-web",
+      "verb": "lives_in"
     }
   ],
-  "repo-tienda:apps/bff/src/clients/payments.ts": [
+  "repo-shop:apps/bff/src/clients/payments.ts": [
     {
-      "desde": "repo-tienda",
       "endpoint": null,
-      "verbo": "contiene"
+      "from": "repo-shop",
+      "verb": "contains"
     }
   ],
-  "repo-tienda:apps/bff/src/main.ts": [
+  "repo-shop:apps/bff/src/main.ts": [
     {
-      "desde": "repo-tienda",
       "endpoint": null,
-      "verbo": "contiene"
+      "from": "repo-shop",
+      "verb": "contains"
     }
   ],
-  "repo-tienda:apps/bff/src/routes/checkout.ts": [
+  "repo-shop:apps/bff/src/routes/checkout.ts": [
     {
-      "desde": "repo-tienda",
       "endpoint": null,
-      "verbo": "contiene"
+      "from": "repo-shop",
+      "verb": "contains"
     }
   ],
-  "repo-tienda:apps/payments/prisma/schema.prisma": [
+  "repo-shop:apps/payments/prisma/schema.prisma": [
     {
-      "desde": "repo-tienda",
       "endpoint": null,
-      "verbo": "contiene"
+      "from": "repo-shop",
+      "verb": "contains"
     }
   ],
-  "repo-tienda:apps/payments/src/clients/pasarela.ts": [
+  "repo-shop:apps/payments/src/clients/gateway.ts": [
     {
-      "desde": "repo-tienda",
       "endpoint": null,
-      "verbo": "contiene"
+      "from": "repo-shop",
+      "verb": "contains"
     }
   ],
-  "repo-tienda:apps/payments/src/main.ts": [
+  "repo-shop:apps/payments/src/main.ts": [
     {
-      "desde": "repo-tienda",
       "endpoint": null,
-      "verbo": "contiene"
+      "from": "repo-shop",
+      "verb": "contains"
     }
   ],
-  "repo-tienda:apps/payments/src/routes/payments.ts": [
+  "repo-shop:apps/payments/src/routes/payments.ts": [
     {
-      "desde": "repo-tienda",
       "endpoint": null,
-      "verbo": "contiene"
+      "from": "repo-shop",
+      "verb": "contains"
     }
   ],
-  "repo-tienda:apps/payments/src/routes/webhooks.ts": [
+  "repo-shop:apps/payments/src/routes/webhooks.ts": [
     {
-      "desde": "repo-tienda",
       "endpoint": null,
-      "verbo": "contiene"
+      "from": "repo-shop",
+      "verb": "contains"
     }
   ],
-  "repo-tienda:apps/web/src/api/checkout.ts": [
+  "repo-shop:apps/web/src/api/checkout.ts": [
     {
-      "desde": "repo-tienda",
       "endpoint": null,
-      "verbo": "contiene"
+      "from": "repo-shop",
+      "verb": "contains"
     }
   ],
-  "repo-tienda:apps/web/src/main.tsx": [
+  "repo-shop:apps/web/src/main.tsx": [
     {
-      "desde": "repo-tienda",
       "endpoint": null,
-      "verbo": "contiene"
+      "from": "repo-shop",
+      "verb": "contains"
     }
   ],
   "svc-bff": [
     {
-      "desde": "svc-web",
       "endpoint": "svc-bff:POST:/checkout",
-      "verbo": "llama_a"
+      "from": "svc-web",
+      "verb": "calls"
     }
   ],
   "svc-bff:POST:/checkout": [
     {
-      "desde": "svc-bff",
       "endpoint": null,
-      "verbo": "contiene"
+      "from": "svc-bff",
+      "verb": "contains"
     }
   ],
-  "svc-bff:contrato": [
+  "svc-bff:contract": [
     {
-      "desde": "svc-bff",
       "endpoint": null,
-      "verbo": "expone"
+      "from": "svc-bff",
+      "verb": "exposes"
     }
   ],
   "svc-payments": [
     {
-      "desde": "ext-pasarela",
-      "endpoint": "svc-payments:POST:/webhooks/pasarela",
-      "verbo": "llama_a"
+      "endpoint": "svc-payments:POST:/webhooks/gateway",
+      "from": "ext-gateway",
+      "verb": "calls"
     },
     {
-      "desde": "svc-bff",
       "endpoint": "svc-payments:POST:/payments",
-      "verbo": "llama_a"
+      "from": "svc-bff",
+      "verb": "calls"
     },
     {
-      "desde": "svc-bff:POST:/checkout",
       "endpoint": "svc-payments:POST:/payments",
-      "verbo": "llama_a"
+      "from": "svc-bff:POST:/checkout",
+      "verb": "calls"
     }
   ],
   "svc-payments:POST:/payments": [
     {
-      "desde": "svc-payments",
       "endpoint": null,
-      "verbo": "contiene"
+      "from": "svc-payments",
+      "verb": "contains"
     }
   ],
-  "svc-payments:POST:/webhooks/pasarela": [
+  "svc-payments:POST:/webhooks/gateway": [
     {
-      "desde": "svc-payments",
       "endpoint": null,
-      "verbo": "contiene"
+      "from": "svc-payments",
+      "verb": "contains"
     }
   ],
-  "svc-payments:contrato": [
+  "svc-payments:contract": [
     {
-      "desde": "svc-payments",
       "endpoint": null,
-      "verbo": "expone"
+      "from": "svc-payments",
+      "verb": "exposes"
     }
   ],
-  "tabla-pagos": [
+  "table-payments": [
     {
-      "desde": "svc-payments",
       "endpoint": null,
-      "verbo": "escribe_en"
+      "from": "svc-payments",
+      "verb": "writes_to"
     },
     {
-      "desde": "svc-payments:POST:/payments",
       "endpoint": null,
-      "verbo": "escribe_en"
+      "from": "svc-payments:POST:/payments",
+      "verb": "writes_to"
     }
   ]
 }

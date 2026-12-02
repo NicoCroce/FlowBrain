@@ -1,32 +1,32 @@
-import { compileDirConVisor } from "@flowbrain/viewer";
+import { compileDirWithViewer } from "@flowbrain/viewer";
 import { access, chmod, constants, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cmp } from "@flowbrain/core";
-import { listaDeCarpetas } from "./estado.js";
-import { L } from "./idioma.js";
+import { folderList } from "./state.js";
+import { L } from "./locale.js";
 
-/** Nombre del paquete publicado y versión (la inyecta el build; en desarrollo queda "dev"). */
-export const PAQUETE = "@nicocroce/flowbrain";
+/** Name of the published package and version (injected by the build; in development it stays "dev"). */
+export const PACKAGE = "@nicocroce/flowbrain";
 declare const __FLOWBRAIN_VERSION__: string | undefined;
 export const VERSION = typeof __FLOWBRAIN_VERSION__ === "string" ? __FLOWBRAIN_VERSION__ : "dev";
 
-/** Comando con el que Claude Code invoca a brain: versión fija vía npx, o el repo en desarrollo. */
-export function comandoBrain(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.FLOWBRAIN_COMANDO) return env.FLOWBRAIN_COMANDO;
-  if (VERSION !== "dev") return `npx -y ${PAQUETE}@${VERSION}`;
+/** Command with which Claude Code invokes brain: pinned version via npx, or the repo in development. */
+export function brainCommand(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.FLOWBRAIN_COMMAND) return env.FLOWBRAIN_COMMAND;
+  if (VERSION !== "dev") return `npx -y ${PACKAGE}@${VERSION}`;
   const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-  // Directo, sin pasar por pnpm: así el comando corre en la carpeta desde la que se lo llama.
-  return `${comillas(join(repo, "node_modules/.bin/tsx"))} ${comillas(join(repo, "packages/cli/src/main.ts"))}`;
+  // Direct, without going through pnpm: so the command runs in the folder it is called from.
+  return `${quotes(join(repo, "node_modules/.bin/tsx"))} ${quotes(join(repo, "packages/cli/src/main.ts"))}`;
 }
 
-export const comillas = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+export const quotes = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 
-/** SCHEMA.md que acompaña al paquete (dist/../SCHEMA.md) o al repo en desarrollo. */
-async function leerSchema(): Promise<string> {
-  const aqui = dirname(fileURLToPath(import.meta.url));
-  for (const c of [join(aqui, "../SCHEMA.md"), join(aqui, "../../../SCHEMA.md")]) {
+/** SCHEMA.md that ships with the package (dist/../SCHEMA.md) or with the repo in development. */
+async function readSchema(): Promise<string> {
+  const here = dirname(fileURLToPath(import.meta.url));
+  for (const c of [join(here, "../SCHEMA.md"), join(here, "../../../SCHEMA.md")]) {
     const t = await readFile(c, "utf8").catch(() => null);
     if (t !== null) return t;
   }
@@ -51,102 +51,102 @@ ${cmd} verify --repos /path/to/the/clones   # broken evidence → doubtful (for 
 Everything is versioned, including \`_build/\` and \`_drafts/\` (drafts are reviewed through PRs).
 `;
 
-export interface ResultadoInit {
-  raiz: string;
-  creados: string[];
-  hooks: { settings: string; cambio: boolean } | null;
+export interface InitResult {
+  root: string;
+  created: string[];
+  hooks: { settings: string; change: boolean } | null;
   mcp: string;
-  comando: string;
+  command: string;
 }
 
 /**
- * `flowbrain init [dir]`: crea la estructura del brain (sin pisar nada), compila, y opcionalmente registra los hooks
- * de Claude Code en su settings.json. El servidor MCP se registra con una línea de `claude mcp add` que se imprime.
+ * `flowbrain init [dir]`: creates the brain structure (without overwriting anything), compiles, and optionally registers Claude Code's
+ * hooks in its settings.json. The MCP server is registered with a `claude mcp add` line that is printed.
  */
 export async function init(
   dir: string,
-  opciones: { claudeCode?: boolean; settings?: string; env?: NodeJS.ProcessEnv } = {},
-): Promise<ResultadoInit> {
-  const raiz = resolve(dir);
-  const cmd = comandoBrain(opciones.env);
-  const archivos: Record<string, string> = {
-    "README.md": README(cmd.startsWith("npx") ? `npx ${PAQUETE}` : "flowbrain"),
-    "SCHEMA.md": await leerSchema(),
+  options: { claudeCode?: boolean; settings?: string; env?: NodeJS.ProcessEnv } = {},
+): Promise<InitResult> {
+  const root = resolve(dir);
+  const cmd = brainCommand(options.env);
+  const files: Record<string, string> = {
+    "README.md": README(cmd.startsWith("npx") ? `npx ${PACKAGE}` : "flowbrain"),
+    "SCHEMA.md": await readSchema(),
     "product/.gitkeep": "",
     "technology/.gitkeep": "",
   };
-  const creados: string[] = [];
-  for (const ruta of Object.keys(archivos).sort(cmp)) {
-    const destino = join(raiz, ruta);
-    if ((await readFile(destino, "utf8").catch(() => null)) !== null) continue;
-    await mkdir(dirname(destino), { recursive: true });
-    await writeFile(destino, archivos[ruta]!, "utf8");
-    creados.push(ruta);
+  const created: string[] = [];
+  for (const path of Object.keys(files).sort(cmp)) {
+    const target = join(root, path);
+    if ((await readFile(target, "utf8").catch(() => null)) !== null) continue;
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, files[path]!, "utf8");
+    created.push(path);
   }
-  const { escritos } = await compileDirConVisor(raiz);
-  creados.push(...escritos);
+  const { written: written } = await compileDirWithViewer(root);
+  created.push(...written);
 
-  const base = `${cmd} hook claude-code --root ${comillas(raiz)}`;
-  let hooks: ResultadoInit["hooks"] = null;
-  if (opciones.claudeCode) {
-    const settings = opciones.settings ?? join(homedir(), ".claude/settings.json");
-    hooks = { settings, cambio: await instalarHooksClaudeCode(settings, base) };
+  const base = `${cmd} hook claude-code --root ${quotes(root)}`;
+  let hooks: InitResult["hooks"] = null;
+  if (options.claudeCode) {
+    const settings = options.settings ?? join(homedir(), ".claude/settings.json");
+    hooks = { settings, change: await installHooksClaudeCode(settings, base) };
   }
-  return { raiz, creados: [...new Set(creados)].sort(cmp), hooks, comando: cmd, mcp: `claude mcp add --scope user flowbrain -- ${cmd} serve --root ${comillas(raiz)}` };
+  return { root: root, created: [...new Set(created)].sort(cmp), hooks, command: cmd, mcp: `claude mcp add --scope user flowbrain -- ${cmd} serve --root ${quotes(root)}` };
 }
 
 type Settings = { hooks?: Record<string, Array<{ matcher?: string; hooks?: Array<{ type?: string; command?: string }> }>> } & Record<string, unknown>;
 
-const esDeBrain = (command: string | undefined) => !!command && / hook claude-code( |$)/.test(command);
+const isBrain = (command: string | undefined) => !!command && / hook claude-code( |$)/.test(command);
 
 /**
- * Registra el mismo comando en UserPromptSubmit y SessionEnd. Reemplaza entradas previas de brain y conserva todo
- * lo demás. Con `comando` en `null` solo quita las de FlowBrain (`flowbrain uninstall`). Si el archivo no es JSON
- * válido, falla sin tocarlo. Antes de escribir deja un respaldo con fecha (`.flowbrain.<ISO>.bak`), sin pisar uno
- * anterior.
+ * Registers the same command in UserPromptSubmit and SessionEnd. Replaces previous brain entries and keeps everything
+ * else. With `command` set to `null` it only removes FlowBrain's (`flowbrain uninstall`). If the file is not valid
+ * JSON, it fails without touching it. Before writing it leaves a dated backup (`.flowbrain.<ISO>.bak`), without overwriting an
+ * earlier one.
  */
-export async function instalarHooksClaudeCode(settingsPath: string, comando: string | null): Promise<boolean> {
-  const previo = await readFile(settingsPath, "utf8").catch(() => null);
-  // Sin archivo no hay nada que quitar: no se crea uno vacío.
-  if (comando === null && previo === null) return false;
+export async function installHooksClaudeCode(settingsPath: string, command: string | null): Promise<boolean> {
+  const previous = await readFile(settingsPath, "utf8").catch(() => null);
+  // Without a file there is nothing to remove: an empty one is not created.
+  if (command === null && previous === null) return false;
   let s: Settings;
   try {
-    s = previo === null || previo.trim() === "" ? {} : (JSON.parse(previo) as Settings);
+    s = previous === null || previous.trim() === "" ? {} : (JSON.parse(previous) as Settings);
   } catch {
     throw new Error(L(`${settingsPath} is not valid JSON; it was not modified`, `${settingsPath} no es JSON válido; no se modificó`));
   }
   if (typeof s !== "object" || s === null || Array.isArray(s)) throw new Error(L(`${settingsPath} is not a JSON object; it was not modified`, `${settingsPath} no es un objeto JSON; no se modificó`));
-  if (comando === null) {
-    // Solo quitar: si no había ningún hook de FlowBrain, el archivo queda como estaba (ni se reformatea).
-    const hay = Object.values(s.hooks ?? {}).some((es) => Array.isArray(es) && es.some((e) => (e.hooks ?? []).some((h) => esDeBrain(h.command))));
-    if (!hay) return false;
+  if (command === null) {
+    // Only removing: if there was no FlowBrain hook, the file stays as it was (not even reformatted).
+    const has = Object.values(s.hooks ?? {}).some((es) => Array.isArray(es) && es.some((e) => (e.hooks ?? []).some((h) => isBrain(h.command))));
+    if (!has) return false;
   }
   s.hooks ??= {};
-  for (const evento of ["UserPromptSubmit", "SessionEnd"]) {
-    const entradas = (s.hooks[evento] ?? [])
-      .map((e) => ({ ...e, hooks: (e.hooks ?? []).filter((h) => !esDeBrain(h.command)) }))
+  for (const event of ["UserPromptSubmit", "SessionEnd"]) {
+    const entries = (s.hooks[event] ?? [])
+      .map((e) => ({ ...e, hooks: (e.hooks ?? []).filter((h) => !isBrain(h.command)) }))
       .filter((e) => e.hooks.length > 0);
-    if (comando !== null) entradas.push({ hooks: [{ type: "command", command: comando }] });
-    if (entradas.length) s.hooks[evento] = entradas;
-    else delete s.hooks[evento];
+    if (command !== null) entries.push({ hooks: [{ type: "command", command: command }] });
+    if (entries.length) s.hooks[event] = entries;
+    else delete s.hooks[event];
   }
   if (!Object.keys(s.hooks).length) delete s.hooks;
-  const nuevo = JSON.stringify(s, null, 2) + "\n";
-  if (nuevo === previo) return false;
+  const fresh = JSON.stringify(s, null, 2) + "\n";
+  if (fresh === previous) return false;
   await mkdir(dirname(settingsPath), { recursive: true });
-  if (previo !== null) await respaldar(settingsPath, previo);
-  await writeFile(settingsPath, nuevo, "utf8");
+  if (previous !== null) await backUp(settingsPath, previous);
+  await writeFile(settingsPath, fresh, "utf8");
   return true;
 }
 
-/** Copia `previo` a `<archivo>.flowbrain.<fecha ISO>.bak` sin pisar un respaldo anterior (sin `:`, por Windows). */
-export async function respaldar(archivo: string, previo: string, ahora = new Date()): Promise<string> {
-  const fecha = ahora.toISOString().replace(/:/g, "-");
+/** Copies `previous` to `<file>.flowbrain.<ISO date>.bak` without overwriting an earlier backup (without `:`, because of Windows). */
+export async function backUp(file: string, previous: string, now = new Date()): Promise<string> {
+  const date = now.toISOString().replace(/:/g, "-");
   for (let n = 0; ; n++) {
-    const destino = `${archivo}.flowbrain.${fecha}${n ? `-${n}` : ""}.bak`;
+    const target = `${file}.flowbrain.${date}${n ? `-${n}` : ""}.bak`;
     try {
-      await writeFile(destino, previo, { encoding: "utf8", flag: "wx" });
-      return destino;
+      await writeFile(target, previous, { encoding: "utf8", flag: "wx" });
+      return target;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
     }
@@ -154,21 +154,21 @@ export async function respaldar(archivo: string, previo: string, ahora = new Dat
 }
 
 /**
- * Deja el comando `flowbrain` disponible en cualquier carpeta: un script en un directorio del PATH que llama a este
- * mismo código. Con el paquete instalado (`npm i -g @nicocroce/flowbrain`) no hace falta. Devuelve dónde quedó y si ese directorio
- * está en el PATH.
+ * Leaves the `flowbrain` command available in any folder: a script in a PATH directory that calls this
+ * same code. With the package installed (`npm i -g @nicocroce/flowbrain`) it is not needed. Returns where it ended up and whether that directory
+ * is in the PATH.
  */
-export async function instalarComando(env: NodeJS.ProcessEnv = process.env, bin?: string): Promise<{ archivo: string; enPath: boolean }> {
-  const enPath = listaDeCarpetas(env.PATH);
-  const escribible = (d: string) => access(d, constants.W_OK).then(() => true, () => false);
+export async function installCommand(env: NodeJS.ProcessEnv = process.env, bin?: string): Promise<{ file: string; inPath: boolean }> {
+  const inPath = folderList(env.PATH);
+  const writable = (d: string) => access(d, constants.W_OK).then(() => true, () => false);
   const local = join(homedir(), ".local/bin");
-  // `--bin` acepta la carpeta o el archivo mismo (`…/bin/flowbrain`).
+  // `--bin` accepts the folder or the file itself (`…/bin/flowbrain`).
   let dir = bin && basename(bin) === "flowbrain" ? dirname(bin) : bin;
-  if (!dir) for (const d of ["/opt/homebrew/bin", "/usr/local/bin", local]) if (enPath.includes(d) && (await escribible(d))) { dir = d; break; }
+  if (!dir) for (const d of ["/opt/homebrew/bin", "/usr/local/bin", local]) if (inPath.includes(d) && (await writable(d))) { dir = d; break; }
   dir ??= local;
   await mkdir(dir, { recursive: true });
-  const archivo = join(dir, "flowbrain");
-  await writeFile(archivo, `#!/bin/sh\n# Written by \`flowbrain install\`.\nexec ${comandoBrain(env)} "$@"\n`, "utf8");
-  await chmod(archivo, 0o755);
-  return { archivo, enPath: enPath.includes(dir) };
+  const file = join(dir, "flowbrain");
+  await writeFile(file, `#!/bin/sh\n# Written by \`flowbrain install\`.\nexec ${brainCommand(env)} "$@"\n`, "utf8");
+  await chmod(file, 0o755);
+  return { file: file, inPath: inPath.includes(dir) };
 }

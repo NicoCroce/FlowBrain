@@ -1,0 +1,28 @@
+# Perfil del fixture de C# (ASP.NET Core + EF Core).
+version: 1
+study: { date: 2026-11-30, files: 9, coverage: 1 }
+layers:
+  - { layer: logic, where: { class: ExecuteUseCase } }
+  - { layer: entry, where: { path: ["Api/**", "Workers/**"] } }
+  - { layer: logic, where: { path: "Application/**" } }
+  - { layer: domain, where: { path: "Domain/**" } }
+  - { layer: data, where: { path: "Infrastructure/**" } }
+rules:
+  - id: bus-commands
+    type: dispatch
+    call: "_bus.Dispatch"
+    target: "{message|no_suffix:Command}Handler.Handle"
+  - id: queue-propia
+    type: entry
+    entry: QUEUE
+    annotation: QueueListener
+    name: "{a0}"
+    handler: "{class}.ExecuteAsync"
+  - id: ef-core
+    type: access
+    call: "_db.*.Find|_db.*.FirstOrDefault|_db.*.Where|_db.*.Add|_db.*.Remove|_db.*.Update"
+    writes: "Add|Remove|Update"
+    table: "{receiver|last|snake}"
+  - id: notifier
+    type: injection
+    map: { _notifier: EmailNotifier }

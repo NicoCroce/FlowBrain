@@ -17,25 +17,25 @@ Resumen de lo que cambió en `@nicocroce/flowbrain` desde la 0.4.0 hasta lo que 
 ### Para el agente (MCP) y el índice
 
 - **No se recorta nada de lo que FlowBrain entiende del proyecto** (dec. 260). Desde la primera versión había topes:
-  - Fichas (de ellas salen el 2D, el 3D y `trazabilidad`): 25 pasos y 6 niveles.
+  - Fichas (de ellas salen el 2D, el 3D y `traceability`): 25 pasos y 6 niveles.
   - Agente: 200 pasos y 12 niveles.
   - Pantallas: 300 pasos y 12 niveles.
   - Entre cerebros: 60 pasos y 10 niveles.
   - Respuestas del MCP: unos 2000 tokens por defecto.
-  - `trazabilidad`: 150 nodos.
-  - `quien_llama`: 3 niveles.
-  - `recorrer_grafo` y `trazar`: 5 niveles.
-  - `recorrido`: 3 endpoints.
+  - `traceability`: 150 nodos.
+  - `who_calls`: 3 niveles.
+  - `walk_graph` y `trace`: 5 niveles.
+  - `walk`: 3 endpoints.
 
-  Ahora todo va entero. Solo se recorta si el agente pide un presupuesto o una profundidad. En gestDoc, `dailyReport.generateManual` recupera 13 métodos y una tabla, y el `recorrido` del MCP pasa de 34 pasos (con 18 omitidos) a 52. Indexar no tarda más.
-- **Camino de error (`siFalla`)** (dec. 256). Una llamada hecha solo cuando algo falla ya no es un paso del flujo. Cuenta así lo que está dentro de un `catch`/`except`/`rescue`, de un `.catch(…)`, de un `onError` o de un `if err != nil`. Aparece aparte, y los adaptadores de errores, logs de error y rollbacks quedan marcados como piezas de manejo de errores.
-  - Lenguajes: TS/JS y PHP por árbol; Python, Ruby, Go, Java, Kotlin, C#, Scala, Swift y Dart por texto. Los extractores pueden marcar (`si_falla`) o corregir.
+  Ahora todo va entero. Solo se recorta si el agente pide un presupuesto o una profundidad. En gestDoc, `dailyReport.generateManual` recupera 13 métodos y una tabla, y el `walk` del MCP pasa de 34 pasos (con 18 omitidos) a 52. Indexar no tarda más.
+- **Camino de error (`onFailure`)** (dec. 256). Una llamada hecha solo cuando algo falla ya no es un paso del flujo. Cuenta así lo que está dentro de un `catch`/`except`/`rescue`, de un `.catch(…)`, de un `onError` o de un `if err != nil`. Aparece aparte, y los adaptadores de errores, logs de error y rollbacks quedan marcados como piezas de manejo de errores.
+  - Lenguajes: TS/JS y PHP por árbol; Python, Ruby, Go, Java, Kotlin, C#, Scala, Swift y Dart por texto. Los extractores pueden marcar (`on_failure`) o corregir.
   - En gestDoc, `TRPCErrorAdapter.adapt` deja de ocupar 10 pasos del recorrido.
   - Coverage cuenta el camino de error, y Fidelidad avisa cuando un lenguaje no se puede leer.
-- **Envoltura de endpoints (`envueltoPor`)** (dec. 257). Middleware, guardas, interceptores, validación y filtros forman la envoltura del endpoint, en orden y cada uno con su rol (por ejemplo `cors → cookieParser → pinoHttp → isAuthed → input → handler`).
-  - `impacto` sobre un middleware llega a todos los endpoints que envuelve. En gestDoc, la guarda de tRPC envuelve 47 de 53 endpoints.
-  - Frameworks: Express, Koa, Fastify, Hono, tRPC, NestJS, Next.js, Laravel, Django, Flask, FastAPI, Spring, ASP.NET, Go (gin, chi, echo) y Rails. Los demás se declaran con extractores (`envuelve`).
-- **Ejecutores compartidos sin caminos ajenos** (dec. 259). Subir o bajar por un `executeUseCase`, un mediador o un bus sigue solo los caminos reales. Aplica a `trazabilidad`, `quien_llama`, `impacto` y `riesgo`. En gestDoc, `quien_llama GetExpiringLicenses.execute` pasa de 51 endpoints a 1.
+- **Envoltura de endpoints (`wrappedBy`)** (dec. 257). Middleware, guardas, interceptores, validación y filtros forman la envoltura del endpoint, en orden y cada uno con su rol (por ejemplo `cors → cookieParser → pinoHttp → isAuthed → input → handler`).
+  - `impact` sobre un middleware llega a todos los endpoints que envuelve. En gestDoc, la guarda de tRPC envuelve 47 de 53 endpoints.
+  - Frameworks: Express, Koa, Fastify, Hono, tRPC, NestJS, Next.js, Laravel, Django, Flask, FastAPI, Spring, ASP.NET, Go (gin, chi, echo) y Rails. Los demás se declaran con extractores (`wraps`).
+- **Ejecutores compartidos sin caminos ajenos** (dec. 259). Subir o bajar por un `executeUseCase`, un mediador o un bus sigue solo los caminos reales. Aplica a `traceability`, `who_calls`, `impact` y `risk`. En gestDoc, `who_calls GetExpiringLicenses.execute` pasa de 51 endpoints a 1.
 - Los proyectos ya indexados se reindexan solos.
 
 ### En el visor
@@ -50,7 +50,7 @@ Resumen de lo que cambió en `@nicocroce/flowbrain` desde la 0.4.0 hasta lo que 
   - El endpoint muestra su envoltura en chips de color por rol («cors · cookieParser · pinoHttp · +2»).
   - Al pasar el mouse se ilumina quién lo usa, y el clic abre la ficha.
   - Fichas nuevas: «Envoltura», «Si falla», «La usan si falla N piezas» y «Envuelve a N endpoints». En el 3D, «⚠» y «◆» marcan esas piezas.
-- **«Ver su trazabilidad completa →»** en la ficha de una funcionalidad o pantalla (dec. 254). Abre directo el 2D, con un enlace compartible `#/traza/<id>`.
+- **«Ver su trazabilidad completa →»** en la ficha de una funcionalidad o pantalla (dec. 254). Abre directo el 2D, con un enlace compartible `#/trace/<id>`.
 - **Punto de salida de flechas** (dec. 255). Cada caja tiene un punto de su color donde sale cada flecha, así ya no se confunde con una flecha que solo pasa al lado.
 
 ---
@@ -61,8 +61,8 @@ Resumen de lo que cambió en `@nicocroce/flowbrain` desde la 0.4.0 hasta lo que 
 
 - **Efectos externos** (dec. 251). FlowBrain detecta las llamadas a SDKs y a APIs de terceros: mail, archivos, cobros, mensajes, caché e IA. Funciona en TS/JS, Python, Go, Java/Kotlin y PHP, cruzando el manifiesto con los clientes creados o inyectados.
   - Crea un nodo externo por proveedor («SMTP · nodemailer», «AWS S3»), con su categoría y sus variables de entorno.
-  - `impacto` sobre un proveedor llega a sus funcionalidades.
-  - Lo que no se reconoce queda como hueco de fidelidad para el agente, y los extractores pueden declarar o quitar efectos (`efectos`).
+  - `impact` sobre un proveedor llega a sus funcionalidades.
+  - Lo que no se reconoce queda como hueco de fidelidad para el agente, y los extractores pueden declarar o quitar efectos (`effects`).
 - **Reindexado automático de índices viejos**:
   - `flowbrain status` los marca;
   - `flowbrain sync` los reindexa aunque el código no haya cambiado;
@@ -70,7 +70,7 @@ Resumen de lo que cambió en `@nicocroce/flowbrain` desde la 0.4.0 hasta lo que 
   - el MCP avisa en cada respuesta.
 
   `flowbrain coverage` cuenta los efectos externos y los que quedaron sin clasificar.
-- **`trazabilidad` del MCP lee el camino principal** (dec. 247). Marca las piezas transversales (`shared_executor`, `utility`), el nivel de cada método y los `atajos` a través de ejecutores. Es la misma función que usa el visor.
+- **`traceability` del MCP lee el camino principal** (dec. 247). Marca las piezas transversales (`shared_executor`, `utility`), el nivel de cada método y los `atajos` a través de ejecutores. Es la misma función que usa el visor.
 
 ### En el visor
 
@@ -100,10 +100,10 @@ Resumen de lo que cambió en `@nicocroce/flowbrain` desde la 0.4.0 hasta lo que 
   - Ahora cada endpoint baja solo por el caso de uso que le pasa su servicio.
   - `bus.execute(new X())` va al manejador de `X`.
   - Lo que no se puede saber queda como un paso con aviso y sus candidatos.
-  - TS y PHP lo resuelve el parser; Java, C#, Python, Go y el resto, un extractor con `despacho`/`liga`.
+  - TS y PHP lo resuelve el parser; Java, C#, Python, Go y el resto, un extractor con `dispatch`/`binding`.
 - **Despachos sin resolver como huecos** en Cobertura y Fidelidad, con una tarea para el agente. Las guías enseñan a detectarlos y completarlos en cualquier tecnología.
 - **Accesos a tablas que se perdían.** Llamadas como `Modelo.findOne<Modelo>(` o las partidas en varias líneas ya se recuperan: el índice aprende de lo que ya reconoce qué receptor va a qué tabla.
-- **`trazabilidad` del MCP** devuelve las columnas de cada acceso.
+- **`traceability` del MCP** devuelve las columnas de cada acceso.
 
 ### En el visor
 
@@ -121,7 +121,7 @@ Resumen de lo que cambió en `@nicocroce/flowbrain` desde la 0.4.0 hasta lo que 
   - **Diagrama (2D)**: una caja por cerebro y una columna por capa.
   - **En los cerebros (3D)**.
 
-  Cada pieza tiene su ficha (evidencia, fidelidad, impacto, lo propio de su tipo) con Ver código, Trazar desde acá y Pedir al agente. Abajo van la lista con evidencia `repo:ruta#Ln`, los huecos y lo que quedó afuera. El MCP suma la herramienta `trazabilidad`.
+  Cada pieza tiene su ficha (evidencia, fidelidad, impacto, lo propio de su tipo) con Ver código, Trazar desde acá y Pedir al agente. Abajo van la lista con evidencia `repo:path#Ln`, los huecos y lo que quedó afuera. El MCP suma la herramienta `traceability`.
 - **Lotes con el agente probados con un agente real**:
   - encuentra la carpeta de cada repo;
   - en «Trabajando», lo que corre va primero;
@@ -148,20 +148,20 @@ Resumen de lo que cambió en `@nicocroce/flowbrain` desde la 0.4.0 hasta lo que 
 
 | Dónde | Qué corta | Valor |
 |---|---|---|
-| `packages/core/src/finas.ts:24` | Recorrido de cada endpoint al compilar (relaciones endpoint→tabla del grafo) | 200 pasos, 12 niveles |
-| `packages/core/src/impacto.ts:107` | Niveles de «de qué depende» en `impacto` y en el visor | 8 |
+| `packages/core/src/fine.ts:24` | Recorrido de cada endpoint al compilar (relaciones endpoint→tabla del grafo) | 200 pasos, 12 niveles |
+| `packages/core/src/impact.ts:107` | Niveles de «de qué depende» en `impact` y en el visor | 8 |
 | `packages/mcp/src/multi.ts:145` | Saltos del impacto entre cerebros | 4 |
-| `packages/core/src/engine/codigo.ts:1789` | Símbolos recorridos para decidir si una pantalla llama al back | 3.000 |
-| `packages/core/src/engine/codigo.ts:1735` | Símbolos recorridos en las llamadas de una pantalla | 5.000 |
-| `packages/core/src/pantallas.ts:69` | Profundidad para atribuir navegaciones a una pantalla | 8 |
+| `packages/core/src/engine/code.ts:1789` | Símbolos recorridos para decidir si una pantalla llama al back | 3.000 |
+| `packages/core/src/engine/code.ts:1735` | Símbolos recorridos en las llamadas de una pantalla | 5.000 |
+| `packages/core/src/screens.ts:69` | Profundidad para atribuir navegaciones a una pantalla | 8 |
 | `packages/parsers/src/ts-parser.ts:2396` | Vueltas para descubrir envolturas HTTP anidadas | 3 |
 
 El primero pierde relaciones en proyectos reales: 48 relaciones endpoint→tabla en un back NestJS y 55 en uno Symfony.
 
-Además siguen paginados los listados de reportes (`fidelidad`, `sin_asociar`, el `limite` de `buscar_nodo`, los ejemplos de coverage); esos sí avisan con un total.
+Además siguen paginados los listados de reportes (`fidelity`, `unassigned`, el `limit` de `find_node`, los ejemplos de coverage); esos sí avisan con un total.
 
-Y al sacar el presupuesto por defecto apareció el problema inverso: hay respuestas de más de 100.000 tokens (`trazabilidad` de una tabla llegó a 502.000), que un agente no puede recibir.
+Y al sacar el presupuesto por defecto apareció el problema inverso: hay respuestas de más de 100.000 tokens (`traceability` de una tabla llegó a 502.000), que un agente no puede recibir.
 
-**Actualización del 2026-11-30 (fase 0, dec. 262-269):** los siete topes de la tabla se sacaron (cada recorrido termina porque no repite piezas), y también los de `trazabilidad` (30 endpoints por envoltura, 50 vueltas y 8 intentos de la vista), las 20 notas de `impacto`/`riesgo` y los ejemplos sin total de `llamadas_por_resolver` y `deriva`; el hook dice qué rutas y nodos mencionados no trazó. Medido sobre copias reindexadas: las relaciones endpoint→tabla recuperadas son 49 en 13 endpoints del back Symfony y 60 en 6 endpoints del NestJS. Las respuestas del MCP ahora vienen por páginas de hasta 20.000 tokens, con el total y cómo pedir el resto: `trazabilidad` de un servicio pasó de 1.238.593 tokens a páginas de menos de 18.000. Un test (`packages/core/test/topes.test.ts`) falla si aparece un tope numérico nuevo en `core`, `mcp` o `parsers` sin estar en su lista con el motivo y el aviso que deja.
+**Actualización del 2026-11-30 (fase 0, dec. 262-269):** los siete topes de la tabla se sacaron (cada recorrido termina porque no repite piezas), y también los de `traceability` (30 endpoints por envoltura, 50 vueltas y 8 intentos de la vista), las 20 notas de `impact`/`risk` y los ejemplos sin total de `unresolved_calls` y `drift`; el hook dice qué rutas y nodos mencionados no trazó. Medido sobre copias reindexadas: las relaciones endpoint→tabla recuperadas son 49 en 13 endpoints del back Symfony y 60 en 6 endpoints del NestJS. Las respuestas del MCP ahora vienen por páginas de hasta 20.000 tokens, con el total y cómo pedir el resto: `traceability` de un servicio pasó de 1.238.593 tokens a páginas de menos de 18.000. Un test (`packages/core/test/caps.test.ts`) falla si aparece un tope numérico nuevo en `core`, `mcp` o `parsers` sin estar en su lista con el motivo y el aviso que deja.
 
 **Importante:** lo de «Sin publicar» todavía no está en npm. Quien usa la 0.7.0 sigue con los topes de recorrido hasta que se publique la 0.8.0.

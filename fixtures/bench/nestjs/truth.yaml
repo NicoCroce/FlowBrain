@@ -1,0 +1,146 @@
+stack: NestJS
+description: >-
+  API de una clínica en NestJS + TypeScript: prefijo global 'api', controladores con @Controller('patients') y
+  @Controller({ path: CONSTANTE }), un guardia por ruta y otro de clase, servicios inyectados por constructor, un
+  recordatorio inyectado por token con dos implementaciones (solo una registrada), un repositorio base heredado,
+  CommandBus de @nestjs/cqrs, TypeORM (find/findOne/save/insert/update/delete, createQueryBuilder y query SQL) y un @Cron.
+repos:
+  - { id: api, svc: api }
+tables: [patients, appointments, activity_log]
+pitfalls:
+  - "prefijo global: app.setGlobalPrefix('api') en main.ts se suma a cada @Controller"
+  - "path por constante en objeto: @Controller({ path: APPOINTMENTS_PATH }) con const APPOINTMENTS_PATH = 'appointments'"
+  - "orden de rutas: @Get('search') se declara antes de @Get(':id') y es un endpoint propio"
+  - "guardias: @UseGuards(AuthGuard) solo en POST/PUT/DELETE de PatientsController y a nivel de clase en AppointmentsController"
+  - "inyección por token: @Inject(REMINDER_SENDER) ReminderSender se resuelve con { provide: REMINDER_SENDER, useClass: EmailReminderSender }; SmsReminderSender no está registrado"
+  - "herencia: AppointmentsRepository.archive redefine AuditedRepository.archive (borra appointments, no toca activity_log); touch solo existe en la base"
+  - "bus: AppointmentsController.book despacha BookAppointmentCommand por CommandBus a BookAppointmentHandler.execute"
+  - "nombres físicos: fullName -> full_name, patientId -> patient_id, startsAt -> starts_at, needsCall -> needs_call (@Column({ name }))"
+  - "homónimo: PatientsService.register llama this.patients.create (Repository.create de TypeORM), no AppointmentsRepository.create"
+  - "any: PatientsController.rename recibe @Req() req: any y llama req.audit.touch(...), que no es AuditedRepository.touch"
+  - "camino de error: BookAppointmentHandler.execute marca el turno con markForCall en el catch si la confirmación falla"
+  - "código muerto: PatientsService.exportCsv no lo llama nadie (pero sí llama a list)"
+  - "entrada no HTTP: @Cron(CronExpression.EVERY_DAY_AT_8AM) en RemindersJob.sendDailyReminders (sin nombre: se usa el método)"
+  - "ValidationPipe global (useGlobalPipes en main.ts) envuelve todas las rutas"
+endpoint:
+  - GET /api/patients
+  - GET /api/patients/search
+  - GET /api/patients/{id}
+  - POST /api/patients
+  - PUT /api/patients/{id}
+  - DELETE /api/patients/{id}
+  - GET /api/appointments/patient/{patientId}
+  - POST /api/appointments
+  - DELETE /api/appointments/{id}
+entry:
+  - CRON /RemindersJob.sendDailyReminders
+handler:
+  - GET /api/patients -> api:src/patients/patients.controller.ts#PatientsController.list
+  - GET /api/patients/search -> api:src/patients/patients.controller.ts#PatientsController.search
+  - GET /api/patients/{id} -> api:src/patients/patients.controller.ts#PatientsController.findOne
+  - POST /api/patients -> api:src/patients/patients.controller.ts#PatientsController.create
+  - PUT /api/patients/{id} -> api:src/patients/patients.controller.ts#PatientsController.rename
+  - DELETE /api/patients/{id} -> api:src/patients/patients.controller.ts#PatientsController.remove
+  - GET /api/appointments/patient/{patientId} -> api:src/appointments/appointments.controller.ts#AppointmentsController.listForPatient
+  - POST /api/appointments -> api:src/appointments/appointments.controller.ts#AppointmentsController.book
+  - DELETE /api/appointments/{id} -> api:src/appointments/appointments.controller.ts#AppointmentsController.cancel
+  - CRON /RemindersJob.sendDailyReminders -> api:src/reminders/reminders.job.ts#RemindersJob.sendDailyReminders
+call:
+  - api:src/patients/patients.controller.ts#PatientsController.list -> api:src/patients/patients.service.ts#PatientsService.list
+  - api:src/patients/patients.controller.ts#PatientsController.search -> api:src/patients/patients.service.ts#PatientsService.searchByEmail
+  - api:src/patients/patients.controller.ts#PatientsController.findOne -> api:src/patients/patients.service.ts#PatientsService.get
+  - api:src/patients/patients.controller.ts#PatientsController.create -> api:src/patients/patients.service.ts#PatientsService.register
+  - api:src/patients/patients.controller.ts#PatientsController.rename -> api:src/patients/patients.service.ts#PatientsService.rename
+  - api:src/patients/patients.controller.ts#PatientsController.remove -> api:src/patients/patients.service.ts#PatientsService.remove
+  - api:src/patients/patients.service.ts#PatientsService.rename -> api:src/patients/patients.service.ts#PatientsService.get
+  - api:src/patients/patients.service.ts#PatientsService.exportCsv -> api:src/patients/patients.service.ts#PatientsService.list
+  - api:src/appointments/appointments.controller.ts#AppointmentsController.listForPatient -> api:src/appointments/appointments.repository.ts#AppointmentsRepository.findForPatient
+  - api:src/appointments/appointments.controller.ts#AppointmentsController.book -> api:src/appointments/book-appointment.ts#BookAppointmentHandler.execute
+  - api:src/appointments/appointments.controller.ts#AppointmentsController.cancel -> api:src/appointments/appointments.repository.ts#AppointmentsRepository.archive
+  - api:src/appointments/book-appointment.ts#BookAppointmentHandler.execute -> api:src/patients/patients.service.ts#PatientsService.get
+  - api:src/appointments/book-appointment.ts#BookAppointmentHandler.execute -> api:src/appointments/appointments.repository.ts#AppointmentsRepository.create
+  - api:src/appointments/book-appointment.ts#BookAppointmentHandler.execute -> api:src/common/audited.repository.ts#AuditedRepository.touch
+  - api:src/appointments/book-appointment.ts#BookAppointmentHandler.execute -> api:src/reminders/email-reminder-sender.ts#EmailReminderSender.confirm
+  - api:src/appointments/book-appointment.ts#BookAppointmentHandler.execute -> api:src/appointments/appointments.repository.ts#AppointmentsRepository.markForCall
+  - api:src/reminders/email-reminder-sender.ts#EmailReminderSender.confirm -> api:src/reminders/email-reminder-sender.ts#EmailReminderSender.format
+  - api:src/reminders/email-reminder-sender.ts#EmailReminderSender.remind -> api:src/reminders/email-reminder-sender.ts#EmailReminderSender.format
+  - api:src/reminders/reminders.job.ts#RemindersJob.sendDailyReminders -> api:src/appointments/appointments.repository.ts#AppointmentsRepository.findDueBetween
+  - api:src/reminders/reminders.job.ts#RemindersJob.sendDailyReminders -> api:src/patients/patients.service.ts#PatientsService.get
+  - api:src/reminders/reminders.job.ts#RemindersJob.sendDailyReminders -> api:src/reminders/email-reminder-sender.ts#EmailReminderSender.remind
+on_failure:
+  - api:src/appointments/book-appointment.ts#BookAppointmentHandler.execute -> api:src/appointments/appointments.repository.ts#AppointmentsRepository.markForCall
+access:
+  - api:src/patients/patients.service.ts#PatientsService.list reads patients
+  - api:src/patients/patients.service.ts#PatientsService.get reads patients
+  - api:src/patients/patients.service.ts#PatientsService.searchByEmail reads patients
+  - api:src/patients/patients.service.ts#PatientsService.register writes patients
+  - api:src/patients/patients.service.ts#PatientsService.rename writes patients
+  - api:src/patients/patients.service.ts#PatientsService.remove writes patients
+  - api:src/common/audited.repository.ts#AuditedRepository.touch writes activity_log
+  - api:src/common/audited.repository.ts#AuditedRepository.archive writes activity_log
+  - api:src/appointments/appointments.repository.ts#AppointmentsRepository.findForPatient reads appointments
+  - api:src/appointments/appointments.repository.ts#AppointmentsRepository.create writes appointments
+  - api:src/appointments/appointments.repository.ts#AppointmentsRepository.findDueBetween reads appointments
+  - api:src/appointments/appointments.repository.ts#AppointmentsRepository.markForCall writes appointments
+  - api:src/appointments/appointments.repository.ts#AppointmentsRepository.archive writes appointments
+column:
+  - api:src/patients/patients.service.ts#PatientsService.list reads patients.id
+  - api:src/patients/patients.service.ts#PatientsService.list reads patients.full_name
+  - api:src/patients/patients.service.ts#PatientsService.get reads patients.id
+  - api:src/patients/patients.service.ts#PatientsService.searchByEmail reads patients.id
+  - api:src/patients/patients.service.ts#PatientsService.searchByEmail reads patients.full_name
+  - api:src/patients/patients.service.ts#PatientsService.searchByEmail reads patients.email
+  - api:src/patients/patients.service.ts#PatientsService.rename writes patients.full_name
+  - api:src/common/audited.repository.ts#AuditedRepository.touch writes activity_log.entity_id
+  - api:src/common/audited.repository.ts#AuditedRepository.touch writes activity_log.action
+  - api:src/common/audited.repository.ts#AuditedRepository.archive writes activity_log.archived
+  - api:src/appointments/appointments.repository.ts#AppointmentsRepository.findForPatient reads appointments.patient_id
+  - api:src/appointments/appointments.repository.ts#AppointmentsRepository.create writes appointments.patient_id
+  - api:src/appointments/appointments.repository.ts#AppointmentsRepository.create writes appointments.starts_at
+  - api:src/appointments/appointments.repository.ts#AppointmentsRepository.findDueBetween reads appointments.id
+  - api:src/appointments/appointments.repository.ts#AppointmentsRepository.findDueBetween reads appointments.patient_id
+  - api:src/appointments/appointments.repository.ts#AppointmentsRepository.findDueBetween reads appointments.starts_at
+  - api:src/appointments/appointments.repository.ts#AppointmentsRepository.markForCall writes appointments.needs_call
+wrapper:
+  - GET /api/patients -> ValidationPipe:validation
+  - GET /api/patients/search -> ValidationPipe:validation
+  - GET /api/patients/{id} -> ValidationPipe:validation
+  - POST /api/patients -> ValidationPipe:validation
+  - POST /api/patients -> AuthGuard:guard
+  - PUT /api/patients/{id} -> ValidationPipe:validation
+  - PUT /api/patients/{id} -> AuthGuard:guard
+  - DELETE /api/patients/{id} -> ValidationPipe:validation
+  - DELETE /api/patients/{id} -> AuthGuard:guard
+  - GET /api/appointments/patient/{patientId} -> ValidationPipe:validation
+  - GET /api/appointments/patient/{patientId} -> AuthGuard:guard
+  - POST /api/appointments -> ValidationPipe:validation
+  - POST /api/appointments -> AuthGuard:guard
+  - DELETE /api/appointments/{id} -> ValidationPipe:validation
+  - DELETE /api/appointments/{id} -> AuthGuard:guard
+endpoint_table:
+  - CRON /RemindersJob.sendDailyReminders reads appointments
+  - CRON /RemindersJob.sendDailyReminders reads patients
+  - GET /api/patients reads patients
+  - GET /api/patients/search reads patients
+  - GET /api/patients/{id} reads patients
+  - POST /api/patients writes patients
+  - PUT /api/patients/{id} reads patients
+  - PUT /api/patients/{id} writes patients
+  - DELETE /api/patients/{id} writes patients
+  - GET /api/appointments/patient/{patientId} reads appointments
+  - POST /api/appointments reads patients
+  - POST /api/appointments writes appointments
+  - POST /api/appointments writes activity_log
+  - DELETE /api/appointments/{id} writes appointments
+no:
+  - "call: api:src/appointments/book-appointment.ts#BookAppointmentHandler.execute -> api:src/reminders/sms-reminder-sender.ts#SmsReminderSender.confirm"
+  - "call: api:src/reminders/reminders.job.ts#RemindersJob.sendDailyReminders -> api:src/reminders/sms-reminder-sender.ts#SmsReminderSender.remind"
+  - "call: api:src/appointments/appointments.controller.ts#AppointmentsController.cancel -> api:src/common/audited.repository.ts#AuditedRepository.archive"
+  - "call: api:src/patients/patients.controller.ts#PatientsController.rename -> api:src/common/audited.repository.ts#AuditedRepository.touch"
+  - "call: api:src/patients/patients.service.ts#PatientsService.register -> api:src/appointments/appointments.repository.ts#AppointmentsRepository.create"
+  - "endpoint_table: DELETE /api/appointments/{id} writes activity_log"
+  - "wrapper: GET /api/patients -> AuthGuard:guard"
+  - "wrapper: GET /api/patients/{id} -> AuthGuard:guard"
+  - "endpoint: GET /patients"
+  - "endpoint: POST /api"
+  - "column: api:src/patients/patients.service.ts#PatientsService.list reads patients.fullName"

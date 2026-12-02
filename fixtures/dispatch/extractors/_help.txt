@@ -1,0 +1,5 @@
+Extractors de project de los fixtures de dispatch dinámico (ver packages/parsers/src/extractors.ts).
+Each one es lo que escribiría un model después de estudiar el repo: finds las convenciones de ese repo en el
+text y declares symbols, endpoints, accesses e invocations; en los executors generic, `dispatch` en la call
+del executor a each candidate y `binding` en each call al executor. El test los copy a
+<brain>/extractors/repo-<variante>/ y runs el índice.

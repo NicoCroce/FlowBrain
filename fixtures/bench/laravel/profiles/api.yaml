@@ -1,0 +1,42 @@
+# Perfil del proyecto «api» (biblioteca: Laravel 11 + Eloquent + Sanctum). Reglas declarativas: no se ejecuta nada.
+version: 1
+study:
+  date: 2026-11-30
+  dependencies: [laravel/framework, laravel/sanctum]
+  files: 15
+  coverage: 1
+layers:
+  - layer: entry
+    where: { path: ["routes/**", "app/Http/**"] }
+  - layer: entry
+    where: { path: ["app/Jobs/**", "app/Console/**"] }
+    note: el job (queue reminders) y el command loans:purge son puntos de entry que no son HTTP
+  - layer: logic
+    where: { path: "app/Services/**" }
+  - layer: data
+    where: { path: ["app/Repositories/**", "app/Notifications/**"] }
+    note: Notifications son adaptadores de salida (mail, SMS)
+  - layer: domain
+    where: { path: ["app/Models/**", "app/Contracts/**"] }
+  - layer: no_layer
+    where: { path: "app/Providers/**" }
+    note: startup del contenedor, no participa de no flujo
+rules:
+  - id: notifier
+    type: injection
+    map: { notifier: MailNotifier }
+    note: >-
+      AppServiceProvider::register binding Notifier a MailNotifier ($this->app->bind); LoanService lo recibe por constructor
+      y SendDueReminder::handle por parámetro. SmsNotifier no se binding en no lado.
+  - id: sql-a-mano
+    type: access
+    call: "DB.select|DB::select"
+    sql: "{a0}"
+    note: BookRepository::findByIsbn y LoanService::overdueReport escriben el SELECT a mano
+  - id: save-book
+    type: access
+    en: { path: "app/Repositories/**" }
+    call: "*book.save"
+    writes: "save"
+    table: catalog_books
+    note: decrementCopies recibe un Book por parámetro y lo guard; la table es el protected $table de app/Models/Book.php

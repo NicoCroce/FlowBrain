@@ -1,0 +1,796 @@
+{
+  "impact table-books": {
+    "error": false,
+    "response": {
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>",
+        "repo-web": "<commit>"
+      },
+      "notices": [],
+      "piece": "table-books",
+      "summary": {
+        "byDepth": {
+          "1": 5,
+          "2": 1
+        },
+        "byType": {
+          "endpoint": 4,
+          "svc": 2
+        },
+        "pieces": 6
+      },
+      "technical": [
+        {
+          "because": "reads table-books",
+          "depth": 1,
+          "id": "svc-api",
+          "type": "svc"
+        },
+        {
+          "because": "reads table-books",
+          "depth": 1,
+          "id": "svc-api:GET:/api/books",
+          "type": "endpoint"
+        },
+        {
+          "because": "reads table-books",
+          "depth": 1,
+          "id": "svc-api:GET:/api/books/{id}",
+          "type": "endpoint"
+        },
+        {
+          "because": "writes to table-books",
+          "depth": 1,
+          "id": "svc-api:POST:/api/books",
+          "type": "endpoint"
+        },
+        {
+          "because": "reads table-books",
+          "depth": 1,
+          "id": "svc-api:POST:/api/loans",
+          "type": "endpoint"
+        },
+        {
+          "because": "calls svc-api, which reads table-books",
+          "depth": 2,
+          "id": "svc-web",
+          "type": "svc"
+        }
+      ],
+      "touchedBy": [
+        {
+          "ev": "repo-api:src/books.ts#L10",
+          "verb": "reads_from",
+          "who": "getBook @ repo-api:src/books.ts#L9"
+        },
+        {
+          "ev": "repo-api:src/books.ts#L20",
+          "verb": "writes_to",
+          "who": "createBook @ repo-api:src/books.ts#L18"
+        },
+        {
+          "ev": "repo-api:src/books.ts#L5",
+          "verb": "reads_from",
+          "who": "listBooks @ repo-api:src/books.ts#L4"
+        },
+        {
+          "ev": "repo-api:src/loans.ts#L12",
+          "verb": "writes_to",
+          "who": "borrow @ repo-api:src/loans.ts#L8"
+        },
+        {
+          "ev": "repo-api:src/loans.ts#L9",
+          "verb": "reads_from",
+          "who": "borrow @ repo-api:src/loans.ts#L8"
+        }
+      ],
+      "type": "table"
+    }
+  },
+  "impact table-loans": {
+    "error": false,
+    "response": {
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>",
+        "repo-web": "<commit>"
+      },
+      "notices": [],
+      "piece": "table-loans",
+      "summary": {
+        "byDepth": {
+          "1": 4,
+          "2": 1
+        },
+        "byType": {
+          "endpoint": 3,
+          "svc": 2
+        },
+        "pieces": 5
+      },
+      "technical": [
+        {
+          "because": "reads table-loans",
+          "depth": 1,
+          "id": "svc-api",
+          "type": "svc"
+        },
+        {
+          "because": "writes to table-loans",
+          "depth": 1,
+          "id": "svc-api:DELETE:/api/loans/{id}",
+          "type": "endpoint"
+        },
+        {
+          "because": "reads table-loans",
+          "depth": 1,
+          "id": "svc-api:GET:/api/loans",
+          "type": "endpoint"
+        },
+        {
+          "because": "writes to table-loans",
+          "depth": 1,
+          "id": "svc-api:POST:/api/loans",
+          "type": "endpoint"
+        },
+        {
+          "because": "calls svc-api, which reads table-loans",
+          "depth": 2,
+          "id": "svc-web",
+          "type": "svc"
+        }
+      ],
+      "touchedBy": [
+        {
+          "ev": "repo-api:src/loans.ts#L11",
+          "verb": "writes_to",
+          "who": "borrow @ repo-api:src/loans.ts#L8"
+        },
+        {
+          "ev": "repo-api:src/loans.ts#L16",
+          "verb": "writes_to",
+          "who": "giveBack @ repo-api:src/loans.ts#L15"
+        },
+        {
+          "ev": "repo-api:src/loans.ts#L4",
+          "verb": "reads_from",
+          "who": "loansOf @ repo-api:src/loans.ts#L3"
+        }
+      ],
+      "type": "table"
+    }
+  },
+  "traceability svc-api:DELETE:/api/loans/{id}": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:DELETE:/api/loans/{id}",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        },
+        {
+          "depth": 1,
+          "id": "table-loans",
+          "piece": "table",
+          "side": "down",
+          "type": "table"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:src/routes/loans.ts#L15",
+          "from": "svc-api",
+          "to": "svc-api:DELETE:/api/loans/{id}",
+          "verb": "contains"
+        },
+        {
+          "ev": "repo-api:src/loans.ts#L16",
+          "from": "svc-api:DELETE:/api/loans/{id}",
+          "to": "table-loans",
+          "verb": "writes_to"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:DELETE:/api/loans/{id}",
+      "summary": {
+        "byDepth": {
+          "1": 1,
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1,
+          "table": 1
+        },
+        "edges": 2,
+        "gaps": 0,
+        "pieces": 3
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "cors (cors, global) @ repo-api:src/server.ts#L8",
+            "express.json (parsing, global) @ repo-api:src/server.ts#L9",
+            "requireMember (guard, global) @ repo-api:src/server.ts#L12 · code requireMember @ repo-api:src/middleware.ts"
+          ],
+          "endpoints": [
+            "svc-api:DELETE:/api/loans/{id}"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:GET:/api/books": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/api/books",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        },
+        {
+          "depth": 1,
+          "id": "table-books",
+          "piece": "table",
+          "side": "down",
+          "type": "table"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:src/books.ts#L4",
+          "from": "svc-api",
+          "to": "svc-api:GET:/api/books",
+          "verb": "contains"
+        },
+        {
+          "ev": "repo-api:src/books.ts#L5",
+          "from": "svc-api:GET:/api/books",
+          "to": "table-books",
+          "verb": "reads_from"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/api/books",
+      "summary": {
+        "byDepth": {
+          "1": 1,
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1,
+          "table": 1
+        },
+        "edges": 2,
+        "gaps": 0,
+        "pieces": 3
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "cors (cors, global) @ repo-api:src/server.ts#L8",
+            "express.json (parsing, global) @ repo-api:src/server.ts#L9"
+          ],
+          "endpoints": [
+            "svc-api:GET:/api/books"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:GET:/api/books/{id}": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/api/books/{id}",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        },
+        {
+          "depth": 1,
+          "id": "table-books",
+          "piece": "table",
+          "side": "down",
+          "type": "table"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:src/books.ts#L9",
+          "from": "svc-api",
+          "to": "svc-api:GET:/api/books/{id}",
+          "verb": "contains"
+        },
+        {
+          "ev": "repo-api:src/books.ts#L10",
+          "from": "svc-api:GET:/api/books/{id}",
+          "to": "table-books",
+          "verb": "reads_from"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/api/books/{id}",
+      "summary": {
+        "byDepth": {
+          "1": 1,
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1,
+          "table": 1
+        },
+        "edges": 2,
+        "gaps": 0,
+        "pieces": 3
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "cors (cors, global) @ repo-api:src/server.ts#L8",
+            "express.json (parsing, global) @ repo-api:src/server.ts#L9"
+          ],
+          "endpoints": [
+            "svc-api:GET:/api/books/{id}"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:GET:/api/loans": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/api/loans",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        },
+        {
+          "depth": 1,
+          "id": "table-loans",
+          "piece": "table",
+          "side": "down",
+          "type": "table"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:src/routes/loans.ts#L6",
+          "from": "svc-api",
+          "to": "svc-api:GET:/api/loans",
+          "verb": "contains"
+        },
+        {
+          "ev": "repo-api:src/loans.ts#L4",
+          "from": "svc-api:GET:/api/loans",
+          "to": "table-loans",
+          "verb": "reads_from"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/api/loans",
+      "summary": {
+        "byDepth": {
+          "1": 1,
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1,
+          "table": 1
+        },
+        "edges": 2,
+        "gaps": 0,
+        "pieces": 3
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "cors (cors, global) @ repo-api:src/server.ts#L8",
+            "express.json (parsing, global) @ repo-api:src/server.ts#L9",
+            "requireMember (guard, global) @ repo-api:src/server.ts#L12 · code requireMember @ repo-api:src/middleware.ts"
+          ],
+          "endpoints": [
+            "svc-api:GET:/api/loans"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:POST:/api/books": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:POST:/api/books",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        },
+        {
+          "depth": 1,
+          "id": "table-books",
+          "piece": "table",
+          "side": "down",
+          "type": "table"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:src/books.ts#L18",
+          "from": "svc-api",
+          "to": "svc-api:POST:/api/books",
+          "verb": "contains"
+        },
+        {
+          "ev": "repo-api:src/books.ts#L20",
+          "from": "svc-api:POST:/api/books",
+          "to": "table-books",
+          "verb": "writes_to"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:POST:/api/books",
+      "summary": {
+        "byDepth": {
+          "1": 1,
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1,
+          "table": 1
+        },
+        "edges": 2,
+        "gaps": 0,
+        "pieces": 3
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "cors (cors, global) @ repo-api:src/server.ts#L8",
+            "express.json (parsing, global) @ repo-api:src/server.ts#L9"
+          ],
+          "endpoints": [
+            "svc-api:POST:/api/books"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:POST:/api/loans": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:POST:/api/loans",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        },
+        {
+          "depth": 1,
+          "id": "table-books",
+          "piece": "table",
+          "side": "down",
+          "type": "table"
+        },
+        {
+          "depth": 1,
+          "id": "table-loans",
+          "piece": "table",
+          "side": "down",
+          "type": "table"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:src/routes/loans.ts#L10",
+          "from": "svc-api",
+          "to": "svc-api:POST:/api/loans",
+          "verb": "contains"
+        },
+        {
+          "ev": "repo-api:src/loans.ts#L9",
+          "from": "svc-api:POST:/api/loans",
+          "to": "table-books",
+          "verb": "reads_from"
+        },
+        {
+          "ev": "repo-api:src/loans.ts#L12",
+          "from": "svc-api:POST:/api/loans",
+          "to": "table-books",
+          "verb": "writes_to"
+        },
+        {
+          "ev": "repo-api:src/loans.ts#L11",
+          "from": "svc-api:POST:/api/loans",
+          "to": "table-loans",
+          "verb": "writes_to"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:POST:/api/loans",
+      "summary": {
+        "byDepth": {
+          "1": 2,
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1,
+          "table": 2
+        },
+        "edges": 4,
+        "gaps": 0,
+        "pieces": 4
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "cors (cors, global) @ repo-api:src/server.ts#L8",
+            "express.json (parsing, global) @ repo-api:src/server.ts#L9",
+            "requireMember (guard, global) @ repo-api:src/server.ts#L12 · code requireMember @ repo-api:src/middleware.ts"
+          ],
+          "endpoints": [
+            "svc-api:POST:/api/loans"
+          ]
+        }
+      ]
+    }
+  },
+  "walk DELETE /api/loans/{id}": {
+    "error": false,
+    "response": {
+      "handler": "DELETE /:id @ repo-api:src/routes/loans.ts#L15",
+      "index": {
+        "repo-api": "<commit>",
+        "repo-web": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:DELETE:/api/loans/{id}",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:src/routes/loans.ts#L15",
+          "layer": "entry",
+          "n": 0,
+          "symbol": "DELETE /:id"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:src/loans.ts#L15",
+          "layer": "no_layer",
+          "n": 1,
+          "symbol": "giveBack",
+          "touches": [
+            "writes_to table-loans"
+          ]
+        }
+      ],
+      "wrappedBy": [
+        "cors (cors, global) @ repo-api:src/server.ts#L8",
+        "express.json (parsing, global) @ repo-api:src/server.ts#L9",
+        "requireMember (guard, global) @ repo-api:src/server.ts#L12 · code requireMember @ repo-api:src/middleware.ts"
+      ]
+    }
+  },
+  "walk GET /api/books": {
+    "error": false,
+    "response": {
+      "handler": "listBooks @ repo-api:src/books.ts#L4",
+      "index": {
+        "repo-api": "<commit>",
+        "repo-web": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:GET:/api/books",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:src/books.ts#L4",
+          "layer": "no_layer",
+          "n": 0,
+          "symbol": "listBooks",
+          "touches": [
+            "reads_from table-books"
+          ]
+        }
+      ],
+      "wrappedBy": [
+        "cors (cors, global) @ repo-api:src/server.ts#L8",
+        "express.json (parsing, global) @ repo-api:src/server.ts#L9"
+      ]
+    }
+  },
+  "walk GET /api/books/{id}": {
+    "error": false,
+    "response": {
+      "handler": "getBook @ repo-api:src/books.ts#L9",
+      "index": {
+        "repo-api": "<commit>",
+        "repo-web": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:GET:/api/books/{id}",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:src/books.ts#L9",
+          "layer": "no_layer",
+          "n": 0,
+          "symbol": "getBook",
+          "touches": [
+            "reads_from table-books"
+          ]
+        }
+      ],
+      "wrappedBy": [
+        "cors (cors, global) @ repo-api:src/server.ts#L8",
+        "express.json (parsing, global) @ repo-api:src/server.ts#L9"
+      ]
+    }
+  },
+  "walk GET /api/loans": {
+    "error": false,
+    "response": {
+      "handler": "GET / @ repo-api:src/routes/loans.ts#L6",
+      "index": {
+        "repo-api": "<commit>",
+        "repo-web": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:GET:/api/loans",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:src/routes/loans.ts#L6",
+          "layer": "entry",
+          "n": 0,
+          "symbol": "GET /"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:src/loans.ts#L3",
+          "layer": "no_layer",
+          "n": 1,
+          "symbol": "loansOf",
+          "touches": [
+            "reads_from table-loans"
+          ]
+        }
+      ],
+      "wrappedBy": [
+        "cors (cors, global) @ repo-api:src/server.ts#L8",
+        "express.json (parsing, global) @ repo-api:src/server.ts#L9",
+        "requireMember (guard, global) @ repo-api:src/server.ts#L12 · code requireMember @ repo-api:src/middleware.ts"
+      ]
+    }
+  },
+  "walk POST /api/books": {
+    "error": false,
+    "response": {
+      "handler": "createBook @ repo-api:src/books.ts#L18",
+      "index": {
+        "repo-api": "<commit>",
+        "repo-web": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:POST:/api/books",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:src/books.ts#L18",
+          "layer": "no_layer",
+          "n": 0,
+          "symbol": "createBook",
+          "touches": [
+            "writes_to table-books"
+          ]
+        }
+      ],
+      "wrappedBy": [
+        "cors (cors, global) @ repo-api:src/server.ts#L8",
+        "express.json (parsing, global) @ repo-api:src/server.ts#L9"
+      ]
+    }
+  },
+  "walk POST /api/loans": {
+    "error": false,
+    "response": {
+      "handler": "POST / @ repo-api:src/routes/loans.ts#L10",
+      "index": {
+        "repo-api": "<commit>",
+        "repo-web": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:POST:/api/loans",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:src/routes/loans.ts#L10",
+          "layer": "entry",
+          "n": 0,
+          "symbol": "POST /"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:src/loans.ts#L8",
+          "layer": "no_layer",
+          "n": 1,
+          "symbol": "borrow",
+          "touches": [
+            "reads_from table-books",
+            "writes_to table-books",
+            "writes_to table-loans"
+          ]
+        }
+      ],
+      "wrappedBy": [
+        "cors (cors, global) @ repo-api:src/server.ts#L8",
+        "express.json (parsing, global) @ repo-api:src/server.ts#L9",
+        "requireMember (guard, global) @ repo-api:src/server.ts#L12 · code requireMember @ repo-api:src/middleware.ts"
+      ]
+    }
+  }
+}

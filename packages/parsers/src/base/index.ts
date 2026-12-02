@@ -1,80 +1,83 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Node } from "web-tree-sitter";
-import { extraccionVacia, type Parser, type RepoFuente } from "../tipos.js";
-import { lenguajeDeArchivo, parserDe, type LenguajeConGramatica } from "./gramaticas.js";
-import { leerPython } from "./python.js";
-import { leerGo } from "./go.js";
-import { leerJava } from "./java.js";
-import { leerCsharp } from "./csharp.js";
-import { leerRuby } from "./ruby.js";
-import { leerKotlin } from "./kotlin.js";
-import { resolverBase, type OpcionesResolver } from "./resolver.js";
-import type { BaseArchivo } from "./tipos.js";
+import { emptyExtraction, type Parser, type SourceRepo } from "../types.js";
+import { fileLanguage, parserOf, type LanguageWithGrammar } from "./grammars.js";
+import { readPython } from "./python.js";
+import { readGo } from "./go.js";
+import { readJava } from "./java.js";
+import { readCsharp } from "./csharp.js";
+import { readRuby } from "./ruby.js";
+import { readKotlin } from "./kotlin.js";
+import { resolveBase, type ResolverOptions } from "./resolver.js";
+import type { FileBase } from "./types.js";
 
-export type { BaseArchivo } from "./tipos.js";
-export { lenguajeDeArchivo, gramaticasCargadas, GRAMATICAS } from "./gramaticas.js";
-export { resolverBase } from "./resolver.js";
+export type { FileBase } from "./types.js";
+export { fileLanguage, loadedGrammars, GRAMMARS } from "./grammars.js";
+export { resolveBase } from "./resolver.js";
 
-/** El lector de cada lenguaje con gramática: del árbol de tree-sitter a la base común. */
-export const LECTORES: Record<LenguajeConGramatica, (raiz: Node, ruta: string) => BaseArchivo> = {
-  python: leerPython,
-  go: leerGo,
-  java: leerJava,
-  csharp: leerCsharp,
-  ruby: leerRuby,
-  kotlin: leerKotlin,
+/** The reader of each language with a grammar: from the tree-sitter tree to the common base. */
+export const READERS: Record<LanguageWithGrammar, (root: Node, path: string) => FileBase> = {
+  python: readPython,
+  go: readGo,
+  java: readJava,
+  csharp: readCsharp,
+  ruby: readRuby,
+  kotlin: readKotlin,
 };
 
-/** Lee la base de los archivos de un repo que tienen gramática (o de los que pasan `filtro`). Carga solo las gramáticas que hacen falta. */
-export async function leerBase(repo: RepoFuente, filtro: (ruta: string) => boolean = () => true, avance?: (fraccion: number) => void): Promise<BaseArchivo[]> {
-  const archivos = repo.archivos.filter((a) => lenguajeDeArchivo(a) && filtro(a));
-  const out: BaseArchivo[] = [];
-  let hechos = 0;
-  for (const ruta of archivos) {
-    avance?.(hechos++ / Math.max(1, archivos.length));
-    const l = lenguajeDeArchivo(ruta)!;
+/**
+ * Reads the base of the files of a repo that have a grammar (or of those that pass `filter`). Loads only the grammars
+ * that are needed.
+ */
+export async function readBase(repo: SourceRepo, filter: (path: string) => boolean = () => true, progress?: (fraction: number) => void): Promise<FileBase[]> {
+  const files = repo.files.filter((a) => fileLanguage(a) && filter(a));
+  const out: FileBase[] = [];
+  let facts = 0;
+  for (const path of files) {
+    progress?.(facts++ / Math.max(1, files.length));
+    const l = fileLanguage(path)!;
     let src: string;
     try {
-      src = readFileSync(join(repo.raiz, ruta), "utf8");
+      src = readFileSync(join(repo.root, path), "utf8");
     } catch {
       continue;
     }
-    const arbol = (await parserDe(l)).parse(src);
-    if (!arbol) continue;
-    out.push(LECTORES[l](arbol.rootNode, ruta));
-    arbol.delete();
+    const tree = (await parserOf(l)).parse(src);
+    if (!tree) continue;
+    out.push(READERS[l](tree.rootNode, path));
+    tree.delete();
   }
   return out;
 }
 
-/** Los módulos de Go del repo (`go.mod`), para resolver sus imports. */
-export function modulosGo(repo: RepoFuente): NonNullable<OpcionesResolver["modulosGo"]> {
-  const out: NonNullable<OpcionesResolver["modulosGo"]> = [];
-  for (const ruta of repo.archivos.filter((a) => a === "go.mod" || a.endsWith("/go.mod"))) {
+/** The Go modules of the repo (`go.mod`), to resolve their imports. */
+export function goModules(repo: SourceRepo): NonNullable<ResolverOptions["goModules"]> {
+  const out: NonNullable<ResolverOptions["goModules"]> = [];
+  for (const path of repo.files.filter((a) => a === "go.mod" || a.endsWith("/go.mod"))) {
     try {
-      const m = /^module\s+(\S+)/m.exec(readFileSync(join(repo.raiz, ruta), "utf8"))?.[1];
-      if (m) out.push({ carpeta: ruta.includes("/") ? ruta.slice(0, ruta.lastIndexOf("/")) : "", modulo: m });
+      const m = /^module\s+(\S+)/m.exec(readFileSync(join(repo.root, path), "utf8"))?.[1];
+      if (m) out.push({ folder: path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "", module: m });
     } catch {
       /* go.mod ilegible: sus imports quedan sin resolver */
     }
   }
-  // El módulo más largo primero: un submódulo gana sobre el de la raíz.
-  return out.sort((a, b) => b.modulo.length - a.modulo.length);
+  // The longest module first: a submodule wins over the root one.
+  return out.sort((a, b) => b.module.length - a.module.length);
 }
 
 /**
- * La base sintáctica como parser del índice: en Python, Go, Java, C#, Ruby y Kotlin entrega símbolos, llamadas entre
- * métodos resueltas por imports y declaraciones, el camino de error y los huecos (lo que no resolvió). Guarda la base
- * entera en la extracción: sobre ella se aplican las reglas de los frameworks y el perfil del proyecto.
+ * The syntactic base as the index parser: in Python, Go, Java, C#, Ruby and Kotlin it delivers symbols, calls between
+ * methods resolved by imports and declarations, the error path and the gaps (what it did not resolve). It keeps the
+ * whole base in the extraction: the framework rules and the project profile are applied on top of it.
  */
 export const baseParser: Parser = {
-  nombre: "base-sintactica",
-  detect: (repo) => repo.archivos.some((a) => lenguajeDeArchivo(a) !== null),
-  extract: async (repo, avance) => {
-    const base = await leerBase(repo, () => true, avance && ((f) => avance(0.9 * f)));
-    const x = extraccionVacia("base-sintactica");
-    x.archivos = resolverBase(base, { modulosGo: modulosGo(repo) });
+  name: "base-sintactica",
+  detect: (repo) => repo.files.some((a) => fileLanguage(a) !== null),
+  extract: async (repo, progress) => {
+    const base = await readBase(repo, () => true, progress && ((f) => progress(0.9 * f)));
+    const x = emptyExtraction("base-sintactica");
+    x.files = resolveBase(base, { goModules: goModules(repo) });
     x.base = base;
     return x;
   },

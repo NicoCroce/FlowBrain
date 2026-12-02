@@ -1,0 +1,1 @@
+{ "name": "shop/payments", "require": { "laravel/framework": "^11.0" } }

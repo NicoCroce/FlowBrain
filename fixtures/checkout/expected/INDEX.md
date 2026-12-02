@@ -4,7 +4,7 @@
 
 ## repo
 
-- `repo-tienda` · Monorepo de la tienda — Monorepo pnpm con la web, el BFF y el servicio de pagos en apps/. → technology/repo-tienda.md
+- `repo-shop` · Monorepo de la tienda — Monorepo pnpm con la web, el BFF y el servicio de pagos en apps/. → technology/repo-shop.md
 
 ## svc
 
@@ -14,15 +14,15 @@
 
 ## db
 
-- `db-tienda` · Base de datos de la tienda — PostgreSQL principal de la tienda. → technology/db-tienda.md
+- `db-shop` · Base de datos de la tienda — PostgreSQL principal de la tienda. → technology/db-shop.md
 
 ## ext
 
-- `ext-pasarela` · Pasarela de pagos — Proveedor externo que procesa tarjetas y notifica el resultado por webhook. → technology/ext-pasarela.md
+- `ext-gateway` · Pasarela de pagos — Proveedor externo que procesa tarjetas y notifica el resultado por webhook. → technology/ext-gateway.md
 
-## tabla
+## table
 
-- `tabla-pagos` · Tabla de pagos — Un registro por intento de cobro, con su estado. → technology/tabla-pagos.md
+- `table-payments` · Tabla de pagos — Un registro por intento de cobro, con su estado. → technology/table-payments.md
 
 ## feat
 
@@ -32,4 +32,4 @@
 
 - `svc-bff:POST:/checkout` · POST /checkout
 - `svc-payments:POST:/payments` · POST /payments
-- `svc-payments:POST:/webhooks/pasarela` · POST /webhooks/pasarela
+- `svc-payments:POST:/webhooks/gateway` · POST /webhooks/gateway

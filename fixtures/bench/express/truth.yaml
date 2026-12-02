@@ -1,0 +1,120 @@
+stack: Express
+description: >-
+  API de una tienda en Express + TypeScript: routers montados con prefijo, handlers con nombre y en línea, servicios,
+  repositorios con SQL a mano (pg) y knex, una notificación por interfaz inyectada y un guardia montado solo en /api/orders.
+repos:
+  - { id: api, svc: api }
+tables: [users, orders, audit_log]
+pitfalls:
+  - "prefijos de montaje: app.use('/api/users', usersRouter) y app.use('/api/orders', requireAuth, ordersRouter)"
+  - "handlers en línea (app.get('/health', ...), usersRouter.post('/', async ...))"
+  - "herencia: UserRepository.save redefine BaseRepository.save; exists solo existe en la base"
+  - "interfaz inyectada en un campo: UserService.notifier es Notifier y se construye con EmailNotifier"
+  - "any: legacy.charge(...) no es una llamada del repo"
+  - "código muerto: legacy/report.ts#buildReport no lo llama nadie (pero sí llama a findAll)"
+  - "camino de error: register busca el existente en el catch"
+  - "el guardia requireAuth solo envuelve /api/orders, no /api/users"
+  - "Sequelize: en OrderReport.latest el order por una asociación ([{ model, as }, 'name', 'ASC']), la dirección y el alias de un cálculo no son columnas de orders (dec. 314)"
+endpoint:
+  - GET /health
+  - GET /api/users/{id}
+  - PUT /api/users/{id}
+  - POST /api/users
+  - GET /api/orders
+  - POST /api/orders
+handler:
+  - GET /health -> api:src/app.ts#(inline:L10)
+  - GET /api/users/{id} -> api:src/controllers/user-controller.ts#UserController.get
+  - PUT /api/users/{id} -> api:src/routes/users.ts#(inline:L13)
+  - POST /api/users -> api:src/routes/users.ts#(inline:L14)
+  - GET /api/orders -> api:src/routes/orders.ts#(inline:L7)
+  - POST /api/orders -> api:src/routes/orders.ts#(inline:L11)
+call:
+  - api:src/routes/users.ts#(inline:L13) -> api:src/controllers/user-controller.ts#UserController.update
+  - api:src/routes/users.ts#(inline:L14) -> api:src/services/user-service.ts#UserService.register
+  - api:src/controllers/user-controller.ts#UserController.get -> api:src/services/user-service.ts#UserService.get
+  - api:src/controllers/user-controller.ts#UserController.update -> api:src/services/user-service.ts#UserService.rename
+  - api:src/services/user-service.ts#UserService.get -> api:src/repositories/user-repository.ts#UserRepository.findById
+  - api:src/services/user-service.ts#UserService.register -> api:src/repositories/user-repository.ts#UserRepository.insert
+  - api:src/services/user-service.ts#UserService.register -> api:src/notify/email-notifier.ts#EmailNotifier.notify
+  - api:src/services/user-service.ts#UserService.register -> api:src/repositories/user-repository.ts#UserRepository.findByEmail
+  - api:src/services/user-service.ts#UserService.rename -> api:src/repositories/user-repository.ts#UserRepository.save
+  - api:src/routes/orders.ts#(inline:L7) -> api:src/services/order-service.ts#OrderService.history
+  - api:src/routes/orders.ts#(inline:L11) -> api:src/services/order-service.ts#OrderService.place
+  - api:src/services/order-service.ts#OrderService.place -> api:src/repositories/base-repository.ts#BaseRepository.exists
+  - api:src/services/order-service.ts#OrderService.place -> api:src/repositories/order-repository.ts#OrderRepository.create
+  - api:src/services/order-service.ts#OrderService.history -> api:src/repositories/order-repository.ts#OrderRepository.listByUser
+  - api:src/legacy/report.ts#buildReport -> api:src/repositories/user-repository.ts#UserRepository.findAll
+on_failure:
+  - api:src/services/user-service.ts#UserService.register -> api:src/repositories/user-repository.ts#UserRepository.findByEmail
+access:
+  - api:src/repositories/base-repository.ts#BaseRepository.exists reads audit_log
+  - api:src/repositories/base-repository.ts#BaseRepository.save writes audit_log
+  - api:src/repositories/user-repository.ts#UserRepository.findById reads users
+  - api:src/repositories/user-repository.ts#UserRepository.findByEmail reads users
+  - api:src/repositories/user-repository.ts#UserRepository.insert writes users
+  - api:src/repositories/user-repository.ts#UserRepository.save writes users
+  - api:src/repositories/user-repository.ts#UserRepository.findAll reads users
+  - api:src/repositories/order-repository.ts#OrderRepository.listByUser reads orders
+  - api:src/repositories/order-repository.ts#OrderRepository.create writes orders
+  - api:src/reports/order-report.ts#OrderReport.latest reads orders
+  - api:src/reports/order-report.ts#OrderReport.latest reads users
+column:
+  - api:src/repositories/base-repository.ts#BaseRepository.exists reads audit_log.entity_id
+  - api:src/repositories/base-repository.ts#BaseRepository.save writes audit_log.entity_id
+  - api:src/repositories/base-repository.ts#BaseRepository.save writes audit_log.payload
+  - api:src/repositories/user-repository.ts#UserRepository.findById reads users.id
+  - api:src/repositories/user-repository.ts#UserRepository.findById reads users.email
+  - api:src/repositories/user-repository.ts#UserRepository.findByEmail reads users.id
+  - api:src/repositories/user-repository.ts#UserRepository.findByEmail reads users.email
+  - api:src/repositories/user-repository.ts#UserRepository.insert writes users.email
+  - api:src/repositories/user-repository.ts#UserRepository.save writes users.email
+  - api:src/repositories/user-repository.ts#UserRepository.findAll reads users.id
+  - api:src/repositories/user-repository.ts#UserRepository.findAll reads users.email
+  - api:src/repositories/order-repository.ts#OrderRepository.listByUser reads orders.user_id
+  - api:src/repositories/order-repository.ts#OrderRepository.listByUser reads orders.id
+  - api:src/repositories/order-repository.ts#OrderRepository.listByUser reads orders.total
+  - api:src/repositories/order-repository.ts#OrderRepository.create writes orders.user_id
+  - api:src/repositories/order-repository.ts#OrderRepository.create writes orders.total
+  - api:src/reports/order-report.ts#OrderReport.latest reads orders.user_id
+  - api:src/reports/order-report.ts#OrderReport.latest reads orders.id
+  - api:src/reports/order-report.ts#OrderReport.latest reads orders.total
+  - api:src/reports/order-report.ts#OrderReport.latest reads orders.created_at
+  - api:src/reports/order-report.ts#OrderReport.latest reads users.name
+wrapper:
+  - GET /health -> express.json:parsing
+  - GET /health -> requestLog:log
+  - GET /api/users/{id} -> express.json:parsing
+  - GET /api/users/{id} -> requestLog:log
+  - PUT /api/users/{id} -> express.json:parsing
+  - PUT /api/users/{id} -> requestLog:log
+  - POST /api/users -> express.json:parsing
+  - POST /api/users -> requestLog:log
+  - GET /api/orders -> express.json:parsing
+  - GET /api/orders -> requestLog:log
+  - GET /api/orders -> requireAuth:guard
+  - POST /api/orders -> express.json:parsing
+  - POST /api/orders -> requestLog:log
+  - POST /api/orders -> requireAuth:guard
+endpoint_table:
+  - GET /api/users/{id} reads users
+  - PUT /api/users/{id} writes users
+  - POST /api/users writes users
+  - POST /api/users reads users
+  - GET /api/orders reads orders
+  - POST /api/orders reads audit_log
+  - POST /api/orders writes orders
+no:
+  - "call: api:src/services/user-service.ts#UserService.register -> api:src/notify/sms-notifier.ts#SmsNotifier.notify"
+  - "call: api:src/services/user-service.ts#UserService.rename -> api:src/repositories/base-repository.ts#BaseRepository.save"
+  - "endpoint_table: PUT /api/users/{id} writes audit_log"
+  - "wrapper: GET /api/users/{id} -> requireAuth:guard"
+  - "endpoint: GET /{id}"
+  - "endpoint: POST /"
+  - "column: api:src/reports/order-report.ts#OrderReport.latest reads orders.ASC"
+  - "column: api:src/reports/order-report.ts#OrderReport.latest reads orders.DESC"
+  - "column: api:src/reports/order-report.ts#OrderReport.latest reads orders.model"
+  - "column: api:src/reports/order-report.ts#OrderReport.latest reads orders.as"
+  - "column: api:src/reports/order-report.ts#OrderReport.latest reads orders.name"
+  - "column: api:src/reports/order-report.ts#OrderReport.latest reads orders.items"
+  - "column: api:src/reports/order-report.ts#OrderReport.latest reads orders.customer"

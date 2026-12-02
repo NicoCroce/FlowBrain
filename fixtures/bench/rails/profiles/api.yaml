@@ -1,0 +1,51 @@
+# Perfil del proyecto «api» (mesa de ayuda: Rails 7.1 + ActiveRecord + ActiveJob). Reglas declarativas: no se ejecuta nada.
+version: 1
+study:
+  date: 2026-11-30
+  dependencies: [rails, pg, puma]
+  files: 15
+  coverage: 1
+layers:
+  - layer: entry
+    where: { path: ["config/routes.rb", "app/controllers/**"] }
+  - layer: entry
+    where: { path: "app/jobs/**" }
+    note: EscalateTicketJob runs en la queue escalations
+  - layer: logic
+    where: { path: "app/services/**" }
+  - layer: domain
+    where: { path: "app/models/**" }
+rules:
+  - id: tickets
+    type: access
+    call: "Ticket.*"
+    reads: "find*|where|first|exists?"
+    writes: "create*|update*|destroy*|delete*|insert*"
+    table: tickets
+  - id: comentarios
+    type: access
+    call: "Comment.*|*.comments.create*"
+    reads: "find*|where|first"
+    writes: "create*|update*|destroy*|delete*"
+    table: ticket_comments
+    note: Comment declares self.table_name = 'ticket_comments'; ticket.comments.create! (CommentsController) writes ahí por la asociación
+  - id: events
+    type: access
+    call: "TicketEvent.*"
+    reads: "find*|where|first"
+    writes: "create*|update*|destroy*|delete*"
+    table: ticket_events
+    note: BaseService#log_event crea events; TicketEvent.purge_older_than hace where(...).delete_all
+  - id: ticket-en-memoria
+    type: access
+    call: "ticket.update!|*.destroy"
+    writes: "update!|destroy"
+    table: tickets
+    note: >-
+      update! sobre el ticket ya cargado (CloseTicketService#call) y Ticket.find(...).destroy (TicketsController#destroy);
+      no hay other model que se actualice o se borre por instance
+  - id: sql-a-mano
+    type: access
+    call: "*.connection.execute"
+    sql: "{a0}"
+    note: ReportsController#show account tickets por status con SQL a mano

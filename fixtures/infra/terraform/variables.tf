@@ -1,6 +1,6 @@
-variable "clave" {
+variable "key" {
   type      = string
-  default   = "secreto-de-terraform"
+  default   = "secret-de-terraform"
   sensitive = true
 }
 

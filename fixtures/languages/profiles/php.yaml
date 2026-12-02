@@ -1,0 +1,6 @@
+# Perfil del fixture de PHP (Laravel + Symfony): solo capas; el php-parser ya lee rutas y Eloquent.
+version: 1
+study: { date: 2026-11-30, files: 4, coverage: 1 }
+layers:
+  - { layer: entry, where: { path: ["app/Http/**", "src/Controller/**", "routes/**"] } }
+  - { layer: logic, where: { path: "app/Services/**" } }

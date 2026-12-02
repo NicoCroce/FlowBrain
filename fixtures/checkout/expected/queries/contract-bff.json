@@ -1,0 +1,52 @@
+{
+  "events": [],
+  "nodes": [
+    {
+      "endpoints": [
+        {
+          "called_by": [
+            "svc-web"
+          ],
+          "evidence": "repo-shop:apps/bff/src/routes/checkout.ts#L14",
+          "id": "svc-bff:POST:/checkout",
+          "method": "POST",
+          "path": "/checkout",
+          "request": {
+            "name": "CheckoutRequest",
+            "shape": {
+              "cartId": "string",
+              "paymentMethod": "string"
+            }
+          },
+          "response": {
+            "name": "CheckoutResponse",
+            "shape": {
+              "orderId": "string",
+              "status": "'approved' | 'rejected' | 'pending'"
+            }
+          }
+        }
+      ],
+      "id": "svc-bff",
+      "name": "BFF de la tienda",
+      "status": "active",
+      "summary": "Backend-for-frontend que orquesta el checkout para la web.",
+      "type": "svc"
+    }
+  ],
+  "omitted": {
+    "edges": 0,
+    "endpoints": 0,
+    "hops": 0,
+    "nodes": 0,
+    "prose": 0
+  },
+  "query": {
+    "endpoint": null,
+    "node": "svc-bff",
+    "projection": "summary"
+  },
+  "source": "ts-parser",
+  "tool": "contract_of",
+  "truncated": false
+}

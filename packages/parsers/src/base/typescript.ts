@@ -1,175 +1,175 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
-import type { RepoFuente } from "../tipos.js";
-import { corto, tipoUtil } from "./comun.js";
-import { baseVacia, type AnotacionBase, type BaseArchivo, type CampoBase, type ParametroBase, type SimboloBase, type ValorBase } from "./tipos.js";
+import type { SourceRepo } from "../types.js";
+import { short, utilType } from "./common.js";
+import { emptyBase, type BaseAnnotation, type FileBase, type BaseField, type BaseParameter, type BaseSymbol, type BaseValue } from "./types.js";
 
 /**
- * Base de TS/JS (dec. 284), con el árbol sintáctico de TypeScript (sin programa ni tipos): la misma representación que
- * los lectores de tree-sitter. No reemplaza al ts-parser, que sigue dando los símbolos y llamadas del índice con
- * tipos: la usan las reglas del perfil del proyecto, que necesitan los hechos crudos (decoradores con argumentos,
- * receptores como están escritos, claves de objetos, a qué nombre se asigna una llamada).
+ * TS/JS base (dec. 284), with the TypeScript syntax tree (without program or types): the same representation as the
+ * tree-sitter readers. It does not replace ts-parser, which keeps giving the index's symbols and calls with types: it
+ * is used by the project profile rules, which need the raw facts (decorators with arguments, receivers as written,
+ * object keys, which name a call is assigned to).
  */
-export const ES_TS_JS = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
+export const IS_TS_JS = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 
-const linea = (sf: ts.SourceFile, n: ts.Node) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
-const finDe = (sf: ts.SourceFile, n: ts.Node) => sf.getLineAndCharacterOfPosition(n.getEnd()).line + 1;
-const nombreDe = (n: ts.PropertyName | ts.BindingName | undefined): string | null =>
+const line = (sf: ts.SourceFile, n: ts.Node) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
+const endOf = (sf: ts.SourceFile, n: ts.Node) => sf.getLineAndCharacterOfPosition(n.getEnd()).line + 1;
+const nameOf = (n: ts.PropertyName | ts.BindingName | undefined): string | null =>
   !n ? null : ts.isIdentifier(n) || ts.isStringLiteral(n) || ts.isNumericLiteral(n) || ts.isPrivateIdentifier(n) ? n.text : null;
 
-function valorDe(sf: ts.SourceFile, e: ts.Expression): ValorBase {
-  const texto = corto(e.getText(sf));
-  if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return { texto, literal: e.text };
-  if (ts.isNewExpression(e)) return { texto, nuevo: e.expression.getText(sf).split(".").pop()! };
-  if (ts.isIdentifier(e) || ts.isPropertyAccessExpression(e) || e.kind === ts.SyntaxKind.ThisKeyword) return { texto, nombre: e.getText(sf).replace(/\s+/g, "") };
+function valueOf(sf: ts.SourceFile, e: ts.Expression): BaseValue {
+  const text = short(e.getText(sf));
+  if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return { text, literal: e.text };
+  if (ts.isNewExpression(e)) return { text, new: e.expression.getText(sf).split(".").pop()! };
+  if (ts.isIdentifier(e) || ts.isPropertyAccessExpression(e) || e.kind === ts.SyntaxKind.ThisKeyword) return { text, name: e.getText(sf).replace(/\s+/g, "") };
   if (ts.isObjectLiteralExpression(e)) {
-    const campos: Record<string, ValorBase> = {};
+    const fields: Record<string, BaseValue> = {};
     for (const p of e.properties) {
       if (ts.isPropertyAssignment(p)) {
-        const k = nombreDe(p.name);
-        if (k) campos[k] = valorDe(sf, p.initializer);
-      } else if (ts.isShorthandPropertyAssignment(p)) campos[p.name.text] = { texto: p.name.text, nombre: p.name.text };
+        const k = nameOf(p.name);
+        if (k) fields[k] = valueOf(sf, p.initializer);
+      } else if (ts.isShorthandPropertyAssignment(p)) fields[p.name.text] = { text: p.name.text, name: p.name.text };
     }
-    return { texto, campos };
+    return { text, fields };
   }
-  if (ts.isAsExpression(e) || ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e)) return valorDe(sf, e.expression);
-  return { texto };
+  if (ts.isAsExpression(e) || ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e)) return valueOf(sf, e.expression);
+  return { text };
 }
 
-function decoradores(sf: ts.SourceFile, n: ts.Node): AnotacionBase[] {
+function decorators(sf: ts.SourceFile, n: ts.Node): BaseAnnotation[] {
   const ds = ts.canHaveDecorators(n) ? (ts.getDecorators(n) ?? []) : [];
   return ds.map((d) => {
     const e = d.expression;
-    if (ts.isCallExpression(e)) return { nombre: e.expression.getText(sf), linea: linea(sf, d), args: e.arguments.map((a) => valorDe(sf, a)) };
-    return { nombre: e.getText(sf), linea: linea(sf, d), args: [] };
+    if (ts.isCallExpression(e)) return { name: e.expression.getText(sf), line: line(sf, d), args: e.arguments.map((a) => valueOf(sf, a)) };
+    return { name: e.getText(sf), line: line(sf, d), args: [] };
   });
 }
 
-const params = (sf: ts.SourceFile, ps: ts.NodeArray<ts.ParameterDeclaration>): ParametroBase[] =>
+const params = (sf: ts.SourceFile, ps: ts.NodeArray<ts.ParameterDeclaration>): BaseParameter[] =>
   ps.flatMap((p) => {
-    const n = nombreDe(p.name);
-    return n ? [{ nombre: n, ...(p.type ? { tipo: p.type.getText(sf) } : {}) }] : [];
+    const n = nameOf(p.name);
+    return n ? [{ name: n, ...(p.type ? { type: p.type.getText(sf) } : {}) }] : [];
   });
 
-/** El nombre al que se asigna el valor de `n`: clave de objeto, variable, propiedad o campo. */
-function asignado(n: ts.Node): string | null {
+/** The name the value of `n` is assigned to: object key, variable, property or field. */
+function assigned(n: ts.Node): string | null {
   let x: ts.Node = n;
   while (x.parent && (ts.isAwaitExpression(x.parent) || ts.isParenthesizedExpression(x.parent) || ts.isAsExpression(x.parent))) x = x.parent;
   const p = x.parent;
   if (!p) return null;
-  if (ts.isPropertyAssignment(p) && p.initializer === x) return nombreDe(p.name);
-  if (ts.isVariableDeclaration(p) && p.initializer === x) return nombreDe(p.name);
-  if (ts.isPropertyDeclaration(p) && p.initializer === x) return nombreDe(p.name);
+  if (ts.isPropertyAssignment(p) && p.initializer === x) return nameOf(p.name);
+  if (ts.isVariableDeclaration(p) && p.initializer === x) return nameOf(p.name);
+  if (ts.isPropertyDeclaration(p) && p.initializer === x) return nameOf(p.name);
   if (ts.isBinaryExpression(p) && p.right === x && p.operatorToken.kind === ts.SyntaxKind.EqualsToken) return p.left.getText().split(".").pop() ?? null;
   return null;
 }
 
-export function leerTypescript(src: string, ruta: string): BaseArchivo {
-  const sf = ts.createSourceFile(ruta, src, ts.ScriptTarget.Latest, true, /\.(tsx|jsx)$/.test(ruta) ? ts.ScriptKind.TSX : /\.[cm]?js$/.test(ruta) ? ts.ScriptKind.JS : ts.ScriptKind.TS);
-  const out = baseVacia(ruta, "typescript");
+export function readTypescript(src: string, path: string): FileBase {
+  const sf = ts.createSourceFile(path, src, ts.ScriptTarget.Latest, true, /\.(tsx|jsx)$/.test(path) ? ts.ScriptKind.TSX : /\.[cm]?js$/.test(path) ? ts.ScriptKind.JS : ts.ScriptKind.TS);
+  const out = emptyBase(path, "typescript");
   const diag = (sf as unknown as { parseDiagnostics?: ts.Diagnostic[] }).parseDiagnostics ?? [];
-  out.errores = [...new Set(diag.map((d) => sf.getLineAndCharacterOfPosition(d.start ?? 0).line + 1))].sort((a, b) => a - b);
+  out.errors = [...new Set(diag.map((d) => sf.getLineAndCharacterOfPosition(d.start ?? 0).line + 1))].sort((a, b) => a - b);
 
-  const visitar = (n: ts.Node, desde: string | null, clase: SimboloBase | null, enError: boolean) => {
+  const visit = (n: ts.Node, fromCommit: string | null, cls: BaseSymbol | null, inError: boolean) => {
     if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier)) {
       const c = n.importClause;
-      const nombres: Array<{ nombre: string; alias: string }> = [];
+      const names: Array<{ name: string; alias: string }> = [];
       let alias: string | undefined;
-      if (c?.name) nombres.push({ nombre: "default", alias: c.name.text });
-      if (c?.namedBindings && ts.isNamedImports(c.namedBindings)) for (const e of c.namedBindings.elements) nombres.push({ nombre: (e.propertyName ?? e.name).text, alias: e.name.text });
+      if (c?.name) names.push({ name: "default", alias: c.name.text });
+      if (c?.namedBindings && ts.isNamedImports(c.namedBindings)) for (const e of c.namedBindings.elements) names.push({ name: (e.propertyName ?? e.name).text, alias: e.name.text });
       if (c?.namedBindings && ts.isNamespaceImport(c.namedBindings)) alias = c.namedBindings.name.text;
-      out.imports.push({ modulo: n.moduleSpecifier.text, nombres, ...(alias ? { alias } : {}), linea: linea(sf, n) });
+      out.imports.push({ module: n.moduleSpecifier.text, names, ...(alias ? { alias } : {}), line: line(sf, n) });
       return;
     }
     if (ts.isClassDeclaration(n) || ts.isClassExpression(n)) {
-      const nombre = n.name?.text ?? (n.parent && ts.isVariableDeclaration(n.parent) ? nombreDe(n.parent.name) : null);
-      if (nombre) {
+      const name = n.name?.text ?? (n.parent && ts.isVariableDeclaration(n.parent) ? nameOf(n.parent.name) : null);
+      if (name) {
         const bases = (n.heritageClauses ?? []).flatMap((h) => h.types.map((t) => t.expression.getText(sf).split(".").pop()!));
-        const campos: CampoBase[] = [];
-        const s: SimboloBase = { nombre, tipo: "clase", linea: linea(sf, n), fin: finDe(sf, n), ...(bases.length ? { bases } : {}), anotaciones: decoradores(sf, n), campos };
-        out.simbolos.push(s);
+        const fields: BaseField[] = [];
+        const s: BaseSymbol = { name, type: "class", line: line(sf, n), end: endOf(sf, n), ...(bases.length ? { bases } : {}), annotations: decorators(sf, n), fields };
+        out.symbols.push(s);
         for (const m of n.members) {
           if (ts.isPropertyDeclaration(m)) {
-            const k = nombreDe(m.name);
-            const tipo = m.type?.getText(sf) ?? (m.initializer && ts.isNewExpression(m.initializer) ? m.initializer.expression.getText(sf) : null);
-            if (k && tipo) campos.push({ nombre: k, tipo: tipoUtil(tipo), linea: linea(sf, m) });
+            const k = nameOf(m.name);
+            const type = m.type?.getText(sf) ?? (m.initializer && ts.isNewExpression(m.initializer) ? m.initializer.expression.getText(sf) : null);
+            if (k && type) fields.push({ name: k, type: utilType(type), line: line(sf, m) });
           }
           if (ts.isConstructorDeclaration(m)) {
             for (const p of m.parameters) {
-              const k = nombreDe(p.name);
-              // Un parámetro con modificador es un campo; sin modificador, igual se registra: un contenedor que inyecta
-              // por nombre (Awilix CLASSIC) lo guarda en un campo con otro nombre, y la regla del perfil lo sabe.
-              if (k && p.type) campos.push({ nombre: k, tipo: tipoUtil(p.type.getText(sf)), linea: linea(sf, p) });
+              const k = nameOf(p.name);
+              // A parameter with a modifier is a field; without a modifier, it is registered anyway: a container that
+              // injects by name (Awilix CLASSIC) stores it in a field with another name, and the profile rule knows it.
+              if (k && p.type) fields.push({ name: k, type: utilType(p.type.getText(sf)), line: line(sf, p) });
             }
           }
         }
         for (const m of n.members) {
-          const k = ts.isMethodDeclaration(m) || ts.isGetAccessor(m) || (ts.isPropertyDeclaration(m) && m.initializer && (ts.isArrowFunction(m.initializer) || ts.isFunctionExpression(m.initializer))) ? nombreDe(m.name!) : ts.isConstructorDeclaration(m) ? "constructor" : null;
+          const k = ts.isMethodDeclaration(m) || ts.isGetAccessor(m) || (ts.isPropertyDeclaration(m) && m.initializer && (ts.isArrowFunction(m.initializer) || ts.isFunctionExpression(m.initializer))) ? nameOf(m.name!) : ts.isConstructorDeclaration(m) ? "constructor" : null;
           if (!k) {
-            visitar(m, nombre, s, false);
+            visit(m, name, s, false);
             continue;
           }
           const fn = ts.isPropertyDeclaration(m) ? (m.initializer as ts.FunctionLikeDeclaration) : (m as ts.FunctionLikeDeclaration);
-          if (k !== "constructor") out.simbolos.push({ nombre: `${nombre}.${k}`, tipo: "metodo", clase: nombre, linea: linea(sf, m), fin: finDe(sf, m), anotaciones: decoradores(sf, m), params: params(sf, fn.parameters) });
-          ts.forEachChild(m, (c) => visitar(c, k === "constructor" ? nombre : `${nombre}.${k}`, s, false));
+          if (k !== "constructor") out.symbols.push({ name: `${name}.${k}`, type: "method", class: name, line: line(sf, m), end: endOf(sf, m), annotations: decorators(sf, m), params: params(sf, fn.parameters) });
+          ts.forEachChild(m, (c) => visit(c, k === "constructor" ? name : `${name}.${k}`, s, false));
         }
         return;
       }
     }
     if (ts.isInterfaceDeclaration(n)) {
-      out.simbolos.push({ nombre: n.name.text, tipo: "interfaz", linea: linea(sf, n), fin: finDe(sf, n), anotaciones: [], ...(n.heritageClauses ? { bases: n.heritageClauses.flatMap((h) => h.types.map((t) => t.expression.getText(sf).split(".").pop()!)) } : {}) });
+      out.symbols.push({ name: n.name.text, type: "interface", line: line(sf, n), end: endOf(sf, n), annotations: [], ...(n.heritageClauses ? { bases: n.heritageClauses.flatMap((h) => h.types.map((t) => t.expression.getText(sf).split(".").pop()!)) } : {}) });
       return;
     }
-    if (!desde && ts.isFunctionDeclaration(n) && n.name) {
-      out.simbolos.push({ nombre: n.name.text, tipo: "funcion", linea: linea(sf, n), fin: finDe(sf, n), anotaciones: [], params: params(sf, n.parameters) });
-      ts.forEachChild(n, (c) => visitar(c, n.name!.text, null, false));
+    if (!fromCommit && ts.isFunctionDeclaration(n) && n.name) {
+      out.symbols.push({ name: n.name.text, type: "function", line: line(sf, n), end: endOf(sf, n), annotations: [], params: params(sf, n.parameters) });
+      ts.forEachChild(n, (c) => visit(c, n.name!.text, null, false));
       return;
     }
-    if (!desde && ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer))) {
-      out.simbolos.push({ nombre: n.name.text, tipo: "funcion", linea: linea(sf, n), fin: finDe(sf, n), anotaciones: [], params: params(sf, n.initializer.parameters) });
-      ts.forEachChild(n, (c) => visitar(c, (n.name as ts.Identifier).text, null, false));
+    if (!fromCommit && ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer))) {
+      out.symbols.push({ name: n.name.text, type: "function", line: line(sf, n), end: endOf(sf, n), annotations: [], params: params(sf, n.initializer.parameters) });
+      ts.forEachChild(n, (c) => visit(c, (n.name as ts.Identifier).text, null, false));
       return;
     }
     if (ts.isCatchClause(n)) {
-      ts.forEachChild(n, (c) => visitar(c, desde, clase, true));
+      ts.forEachChild(n, (c) => visit(c, fromCommit, cls, true));
       return;
     }
     if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && ts.isNewExpression(n.initializer)) {
-      out.locales.push({ desde, nombre: n.name.text, tipo: n.initializer.expression.getText(sf).split(".").pop()!, linea: linea(sf, n) });
+      out.local.push({ from: fromCommit, name: n.name.text, type: n.initializer.expression.getText(sf).split(".").pop()!, line: line(sf, n) });
     }
     if (ts.isCallExpression(n)) {
       const e = n.expression;
-      let receptor: string | null = null;
-      let nombre: string | null = null;
-      if (ts.isIdentifier(e)) nombre = e.text;
+      let receiver: string | null = null;
+      let name: string | null = null;
+      if (ts.isIdentifier(e)) name = e.text;
       else if (ts.isPropertyAccessExpression(e)) {
-        nombre = e.name.text;
-        receptor = corto(e.expression.getText(sf)).replace(/\s+/g, "");
+        name = e.name.text;
+        receiver = short(e.expression.getText(sf)).replace(/\s+/g, "");
       }
-      // El callback de `.catch(cb)` es camino de error.
-      const errorCb = nombre === "catch" && receptor !== null;
-      if (nombre) {
-        const asignadoA = asignado(n);
-        out.llamadas.push({ desde, linea: linea(sf, n), fin: finDe(sf, n), receptor, nombre, args: n.arguments.map((a) => valorDe(sf, a)), ...(enError ? { siFalla: true as const } : {}), texto: corto(n.getText(sf)), ...(asignadoA ? { asignadoA } : {}) });
+      // The callback of `.catch(cb)` is an error path.
+      const errorCb = name === "catch" && receiver !== null;
+      if (name) {
+        const assignedTo = assigned(n);
+        out.calls.push({ from: fromCommit, line: line(sf, n), end: endOf(sf, n), receiver, name, args: n.arguments.map((a) => valueOf(sf, a)), ...(inError ? { onFailure: true as const } : {}), text: short(n.getText(sf)), ...(assignedTo ? { assignedTo } : {}) });
       }
-      visitar(n.expression, desde, clase, enError);
-      for (const a of n.arguments) visitar(a, desde, clase, enError || errorCb);
+      visit(n.expression, fromCommit, cls, inError);
+      for (const a of n.arguments) visit(a, fromCommit, cls, inError || errorCb);
       return;
     }
-    ts.forEachChild(n, (c) => visitar(c, desde, clase, enError));
+    ts.forEachChild(n, (c) => visit(c, fromCommit, cls, inError));
   };
-  ts.forEachChild(sf, (c) => visitar(c, null, null, false));
+  ts.forEachChild(sf, (c) => visit(c, null, null, false));
   return out;
 }
 
-/** La base de los archivos TS/JS de un repo (o de los que pasan `filtro`). */
-export function leerBaseTypescript(repo: RepoFuente, filtro: (ruta: string) => boolean = () => true): BaseArchivo[] {
-  const out: BaseArchivo[] = [];
-  for (const ruta of repo.archivos) {
-    if (!ES_TS_JS.test(ruta) || ruta.endsWith(".d.ts") || !filtro(ruta)) continue;
+/** The base of the TS/JS files of a repo (or of those that pass `filter`). */
+export function readBaseTypescript(repo: SourceRepo, filter: (path: string) => boolean = () => true): FileBase[] {
+  const out: FileBase[] = [];
+  for (const path of repo.files) {
+    if (!IS_TS_JS.test(path) || path.endsWith(".d.ts") || !filter(path)) continue;
     try {
-      out.push(leerTypescript(readFileSync(join(repo.raiz, ruta), "utf8"), ruta));
+      out.push(readTypescript(readFileSync(join(repo.root, path), "utf8"), path));
     } catch {
       /* ilegible: el listado ya lo avisa */
     }

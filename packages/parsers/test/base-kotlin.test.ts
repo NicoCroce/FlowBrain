@@ -1,103 +1,103 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
-import { leerRepo, type Extraccion } from "../src/index.js";
-import { baseParser, type BaseArchivo } from "../src/base/index.js";
-import { parserDe } from "../src/base/gramaticas.js";
-import { leerKotlin } from "../src/base/kotlin.js";
+import { readRepo, type Extraction } from "../src/index.js";
+import { baseParser, type FileBase } from "../src/base/index.js";
+import { parserOf } from "../src/base/grammars.js";
+import { readKotlin } from "../src/base/kotlin.js";
 
-/** Base sintáctica de Kotlin sobre `fixtures/lenguajes/kotlin`: el escenario «usuarios» (Spring con Kotlin). */
-const RAIZ = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const FX = join(RAIZ, "fixtures/lenguajes/kotlin");
+/** Kotlin syntactic base over `fixtures/languages/kotlin`: the "users" scenario (Spring with Kotlin). */
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const FX = join(ROOT, "fixtures/languages/kotlin");
 const P = "src/main/kotlin/com/example/users/";
 
-let x: Extraccion;
-const base = (ruta: string): BaseArchivo => x.base!.find((b) => b.ruta === P + ruta)!;
-const archivo = (ruta: string) => x.archivos.find((a) => a.ruta === P + ruta)!;
-const sinP = (s: string) => s.split(P).join("");
-const invocaciones = () => x.archivos.flatMap((a) => (a.invoca ?? []).map((i) => sinP(`${a.ruta}#L${i.linea} ${i.desde} → ${i.archivo}#${i.simbolo}${i.siFalla ? " (si falla)" : ""}`))).sort();
-const llamada = (ruta: string, nombre: string, l?: number) => base(ruta).llamadas.find((c) => c.nombre === nombre && (l === undefined || c.linea === l))!;
-const simbolo = (ruta: string, nombre: string) => base(ruta).simbolos.find((s) => s.nombre === nombre)!;
-const leer = async (src: string) => leerKotlin((await parserDe("kotlin")).parse(src)!.rootNode, "x.kt");
+let x: Extraction;
+const base = (path: string): FileBase => x.base!.find((b) => b.path === P + path)!;
+const file = (path: string) => x.files.find((a) => a.path === P + path)!;
+const withoutP = (s: string) => s.split(P).join("");
+const invocations = () => x.files.flatMap((a) => (a.invokes ?? []).map((i) => withoutP(`${a.path}#L${i.line} ${i.from} → ${i.file}#${i.symbol}${i.onFailure ? " (si failure)" : ""}`))).sort();
+const rawCall = (path: string, name: string, l?: number) => base(path).calls.find((c) => c.name === name && (l === undefined || c.line === l))!;
+const symbol = (path: string, name: string) => base(path).symbols.find((s) => s.name === name)!;
+const read = async (src: string) => readKotlin((await parserOf("kotlin")).parse(src)!.rootNode, "x.kt");
 
 beforeAll(async () => {
-  x = await baseParser.extract(leerRepo(FX));
+  x = await baseParser.extract(readRepo(FX));
 });
 
-describe("base Kotlin: símbolos", () => {
-  it("clases, interfaces, object, data class y métodos con líneas (anotaciones incluidas)", () => {
-    const s = (ruta: string) => archivo(ruta).simbolos.map((y) => `${y.nombre}:${y.tipo}@${y.linea}-${y.fin}`);
-    expect(s("api/UserController.kt")).toEqual(["UserController:clase@8-23", "UserController.get:metodo@12-13", "UserController.create:metodo@15-19", "UserController.legacy:metodo@21-22"]);
-    expect(s("api/UserMapper.kt")).toEqual(["UserMapper:clase@5-7", "UserMapper.empty:metodo@6-6"]);
-    expect(s("domain/UserRepository.kt")).toEqual(["UserRepository:interfaz@3-9", "UserRepository.findById:metodo@4-4", "UserRepository.findByEmail:metodo@6-6", "UserRepository.save:metodo@8-8"]);
-    expect(s("application/Commands.kt")).toEqual(["CreateUserCommand:clase@3-3", "CreateUserHandler:clase@5-9", "CreateUserHandler.handle:metodo@6-8"]);
-    expect(s("application/UserService.kt")).toEqual(["UserService:clase@10-34", "UserService.get:metodo@19-19", "UserService.create:metodo@21-33"]);
+describe("Kotlin base: symbols", () => {
+  it("classes, interfaces, object, data class and methods with lines (annotations included)", () => {
+    const s = (path: string) => file(path).symbols.map((y) => `${y.name}:${y.type}@${y.line}-${y.end}`);
+    expect(s("api/UserController.kt")).toEqual(["UserController:class@8-23", "UserController.get:method@12-13", "UserController.create:method@15-19", "UserController.legacy:method@21-22"]);
+    expect(s("api/UserMapper.kt")).toEqual(["UserMapper:class@5-7", "UserMapper.empty:method@6-6"]);
+    expect(s("domain/UserRepository.kt")).toEqual(["UserRepository:interface@3-9", "UserRepository.findById:method@4-4", "UserRepository.findByEmail:method@6-6", "UserRepository.save:method@8-8"]);
+    expect(s("application/Commands.kt")).toEqual(["CreateUserCommand:class@3-3", "CreateUserHandler:class@5-9", "CreateUserHandler.handle:method@6-8"]);
+    expect(s("application/UserService.kt")).toEqual(["UserService:class@10-34", "UserService.get:method@19-19", "UserService.create:method@21-33"]);
   });
 
-  it("paquete, imports, bases, campos (val/var del constructor y propiedades) y parámetros", () => {
+  it("package, imports, bases, fields (constructor val/var and properties) and parameters", () => {
     const svc = base("application/UserService.kt");
-    expect(svc.modulo).toBe("com.example.users.application");
-    expect(svc.imports[0]).toEqual({ modulo: "com.example.users.domain.Notifier", nombres: [], linea: 3 });
-    expect(base("api/UserController.kt").imports[3]).toEqual({ modulo: "org.springframework.web.bind.annotation", nombres: [], todo: true, linea: 6 });
-    expect(simbolo("application/UserService.kt", "UserService").campos!.map((c) => `${c.nombre}:${c.tipo}@${c.linea}`)).toEqual([
+    expect(svc.module).toBe("com.example.users.application");
+    expect(svc.imports[0]).toEqual({ module: "com.example.users.domain.Notifier", names: [], line: 3 });
+    expect(base("api/UserController.kt").imports[3]).toEqual({ module: "org.springframework.web.bind.annotation", names: [], all: true, line: 6 });
+    expect(symbol("application/UserService.kt", "UserService").fields!.map((c) => `${c.name}:${c.type}@${c.line}`)).toEqual([
       "repository:UserRepository@12",
       "notifier:Notifier@13",
       "commandBus:CommandBus@14",
       "factory:NotifierFactory@16",
       "useCase:ExecuteUseCase@17",
     ]);
-    expect(simbolo("infrastructure/JdbcUserRepository.kt", "JdbcUserRepository").bases).toEqual(["UserRepository"]);
-    expect(simbolo("infrastructure/Notifiers.kt", "SmsNotifier").bases).toEqual(["Notifier"]);
-    expect(simbolo("api/UserController.kt", "UserController.get").params).toEqual([{ nombre: "id", tipo: "Long" }]);
+    expect(symbol("infrastructure/JdbcUserRepository.kt", "JdbcUserRepository").bases).toEqual(["UserRepository"]);
+    expect(symbol("infrastructure/Notifiers.kt", "SmsNotifier").bases).toEqual(["Notifier"]);
+    expect(symbol("api/UserController.kt", "UserController.get").params).toEqual([{ name: "id", type: "Long" }]);
   });
 
-  it("anotaciones con argumentos: literal, con clave y arreglos de un elemento", () => {
-    const an = (ruta: string, s: string) => simbolo(ruta, s).anotaciones.map((a) => ({ nombre: a.nombre, linea: a.linea, args: a.args.map(({ texto: _, ...r }) => r) }));
+  it("annotations with arguments: literal, keyed and one-element arrays", () => {
+    const an = (path: string, s: string) => symbol(path, s).annotations.map((a) => ({ name: a.name, line: a.line, args: a.args.map(({ text: _, ...r }) => r) }));
     expect(an("api/UserController.kt", "UserController")).toEqual([
-      { nombre: "RestController", linea: 8, args: [] },
-      { nombre: "RequestMapping", linea: 9, args: [{ literal: "/users" }] },
+      { name: "RestController", line: 8, args: [] },
+      { name: "RequestMapping", line: 9, args: [{ literal: "/users" }] },
     ]);
-    expect(an("api/UserController.kt", "UserController.get")).toEqual([{ nombre: "GetMapping", linea: 12, args: [{ literal: "/{id}" }] }]);
-    expect(an("api/UserController.kt", "UserController.create")[1]).toEqual({ nombre: "PreAuthorize", linea: 16, args: [{ literal: "hasRole('ADMIN')" }] });
+    expect(an("api/UserController.kt", "UserController.get")).toEqual([{ name: "GetMapping", line: 12, args: [{ literal: "/{id}" }] }]);
+    expect(an("api/UserController.kt", "UserController.create")[1]).toEqual({ name: "PreAuthorize", line: 16, args: [{ literal: "hasRole('ADMIN')" }] });
     expect(an("api/UserController.kt", "UserController.legacy")[0]!.args).toEqual([
-      { literal: "/legacy", clave: "value" },
-      { nombre: "RequestMethod.GET", clave: "method" },
+      { literal: "/legacy", key: "value" },
+      { name: "RequestMethod.GET", key: "method" },
     ]);
-    expect(an("workers/WelcomeEmailWorker.kt", "WelcomeEmailWorker.onMessage")).toEqual([{ nombre: "RabbitListener", linea: 10, args: [{ literal: "emails", clave: "queues" }] }]);
+    expect(an("workers/WelcomeEmailWorker.kt", "WelcomeEmailWorker.onMessage")).toEqual([{ name: "RabbitListener", line: 10, args: [{ literal: "emails", key: "queues" }] }]);
   });
 });
 
 describe("base Kotlin: llamadas", () => {
-  it("receptor, argumentos (con nombre, nuevo, literal), asignadoA, fin y locales; X(...) no es una llamada", () => {
-    expect(llamada("api/UserController.kt", "create").args).toEqual([{ texto: "email", nombre: "email", clave: "email" }]);
-    expect(llamada("application/UserService.kt", "dispatch").args).toEqual([{ texto: "CreateUserCommand(email)", nuevo: "CreateUserCommand" }]);
-    expect(llamada("application/UserService.kt", "create")).toMatchObject({ receptor: "factory", asignadoA: "other", linea: 29, fin: 29 });
-    expect(llamada("infrastructure/JdbcUserRepository.kt", "query").args[0]).toEqual({ texto: '"SELECT id, email FROM users WHERE id = ?"', literal: "SELECT id, email FROM users WHERE id = ?" });
-    expect(llamada("infrastructure/JdbcUserRepository.kt", "setParameter")).toMatchObject({ linea: 20, fin: 21 });
-    expect(base("application/UserService.kt").llamadas.some((c) => /^[A-Z]/.test(c.nombre))).toBe(false);
-    expect(base("workers/WelcomeEmailWorker.kt").locales).toEqual([{ desde: "WelcomeEmailWorker.onMessage", nombre: "notifier", tipo: "EmailNotifier", linea: 12 }]);
-    // Lo de una lambda es de la función que la contiene.
-    expect(llamada("application/UserService.kt", "findById", 19)).toMatchObject({ desde: "UserService.get", receptor: "repository" });
+  it("receiver, arguments (named, new, literal), assignedTo, end and locals; X(...) is not a call", () => {
+    expect(rawCall("api/UserController.kt", "create").args).toEqual([{ text: "email", name: "email", key: "email" }]);
+    expect(rawCall("application/UserService.kt", "dispatch").args).toEqual([{ text: "CreateUserCommand(email)", new: "CreateUserCommand" }]);
+    expect(rawCall("application/UserService.kt", "create")).toMatchObject({ receiver: "factory", assignedTo: "other", line: 29, end: 29 });
+    expect(rawCall("infrastructure/JdbcUserRepository.kt", "query").args[0]).toEqual({ text: '"SELECT id, email FROM users WHERE id = ?"', literal: "SELECT id, email FROM users WHERE id = ?" });
+    expect(rawCall("infrastructure/JdbcUserRepository.kt", "setParameter")).toMatchObject({ line: 20, end: 21 });
+    expect(base("application/UserService.kt").calls.some((c) => /^[A-Z]/.test(c.name))).toBe(false);
+    expect(base("workers/WelcomeEmailWorker.kt").local).toEqual([{ from: "WelcomeEmailWorker.onMessage", name: "notifier", type: "EmailNotifier", line: 12 }]);
+    // What is in a lambda belongs to the function that contains it.
+    expect(rawCall("application/UserService.kt", "findById", 19)).toMatchObject({ from: "UserService.get", receiver: "repository" });
   });
 
-  it("siFalla: el catch y la lambda de onFailure; el try y runCatching son del flujo", () => {
+  it("onFailure: the catch and the onFailure lambda; try and runCatching are part of the flow", () => {
     const svc = base("application/UserService.kt");
-    const err = svc.llamadas.filter((c) => c.siFalla).map((c) => `${c.linea} ${c.receptor}.${c.nombre}`);
+    const err = svc.calls.filter((c) => c.onFailure).map((c) => `${c.line} ${c.receiver}.${c.name}`);
     expect(err).toEqual(["25 this.repository.save", "31 repository.save"]);
   });
 
-  it("strings con interpolación no son literales; this.x = f() da asignadoA; getOrElse de runCatching es camino de error", async () => {
-    const b = await leer(["class A {", "    fun f(id: Long) {", '        svc.get("a$id", "b${id}", "c")', "        this.x = make()", "        val r = runCatching { svc.x() }.getOrElse { repo.y() }", "    }", "}"].join("\n"));
-    expect(b.llamadas.find((c) => c.nombre === "get")!.args.map((a) => a.literal)).toEqual([undefined, undefined, "c"]);
-    expect(b.llamadas.find((c) => c.nombre === "make")).toMatchObject({ asignadoA: "x", receptor: null });
-    expect(b.llamadas.find((c) => c.nombre === "getOrElse")).toMatchObject({ asignadoA: "r" });
-    expect(b.llamadas.filter((c) => c.siFalla).map((c) => c.nombre)).toEqual(["y"]);
+  it("interpolated strings are not literals; this.x = f() gives assignedTo; runCatching's getOrElse is an error path", async () => {
+    const b = await read(["class A {", "    fun f(id: Long) {", '        svc.get("a$id", "b${id}", "c")', "        this.x = make()", "        val r = runCatching { svc.x() }.getOrElse { repo.y() }", "    }", "}"].join("\n"));
+    expect(b.calls.find((c) => c.name === "get")!.args.map((a) => a.literal)).toEqual([undefined, undefined, "c"]);
+    expect(b.calls.find((c) => c.name === "make")).toMatchObject({ assignedTo: "x", receiver: null });
+    expect(b.calls.find((c) => c.name === "getOrElse")).toMatchObject({ assignedTo: "r" });
+    expect(b.calls.filter((c) => c.onFailure).map((c) => c.name)).toEqual(["y"]);
   });
 });
 
-describe("base Kotlin: resolución", () => {
-  it("invocaciones: campo con interfaz de una sola implementación → la implementación; object; bus; worker", () => {
-    expect(invocaciones()).toEqual([
+describe("Kotlin base: resolution", () => {
+  it("invocations: field with a single-implementation interface → the implementation; object; bus; worker", () => {
+    expect(invocations()).toEqual([
       "api/UserController.kt#L13 UserController.get → application/UserService.kt#UserService.get",
       "api/UserController.kt#L18 UserController.create → application/UserService.kt#UserService.create",
       "api/UserController.kt#L22 UserController.legacy → api/UserMapper.kt#UserMapper.empty",
@@ -105,25 +105,25 @@ describe("base Kotlin: resolución", () => {
       "application/UserService.kt#L19 UserService.get → infrastructure/JdbcUserRepository.kt#JdbcUserRepository.findById",
       "application/UserService.kt#L19 UserService.get → infrastructure/adapters/ExecuteUseCase.kt#ExecuteUseCase.run",
       "application/UserService.kt#L23 UserService.create → infrastructure/JdbcUserRepository.kt#JdbcUserRepository.findByEmail",
-      "application/UserService.kt#L25 UserService.create → infrastructure/JdbcUserRepository.kt#JdbcUserRepository.save (si falla)",
+      "application/UserService.kt#L25 UserService.create → infrastructure/JdbcUserRepository.kt#JdbcUserRepository.save (si failure)",
       "application/UserService.kt#L28 UserService.create → application/CommandBus.kt#CommandBus.dispatch",
       "application/UserService.kt#L29 UserService.create → domain/Notifier.kt#NotifierFactory.create",
       "application/UserService.kt#L31 UserService.create → infrastructure/JdbcUserRepository.kt#JdbcUserRepository.findById",
-      "application/UserService.kt#L31 UserService.create → infrastructure/JdbcUserRepository.kt#JdbcUserRepository.save (si falla)",
+      "application/UserService.kt#L31 UserService.create → infrastructure/JdbcUserRepository.kt#JdbcUserRepository.save (si failure)",
       "workers/WelcomeEmailWorker.kt#L13 WelcomeEmailWorker.onMessage → infrastructure/Notifiers.kt#EmailNotifier.notify",
     ]);
   });
 
-  it("huecos: interfaz con dos implementaciones y receptor sin tipo declarado", () => {
-    expect(archivo("application/UserService.kt").sinResolver).toEqual([
-      { desde: "UserService.create", linea: 27, llamada: "notifier.notify", candidatos: ["EmailNotifier.notify", "SmsNotifier.notify"], motivo: "Notifier has 2 implementations of notify: the code does not say which one" },
-      { desde: "UserService.create", linea: 30, llamada: "other.notify", candidatos: ["EmailNotifier.notify", "Notifier.notify", "SmsNotifier.notify"], motivo: "the receiver other has no declared type" },
+  it("gaps: interface with two implementations and receiver without a declared type", () => {
+    expect(file("application/UserService.kt").unresolved).toEqual([
+      { from: "UserService.create", line: 27, call: "notifier.notify", candidates: ["EmailNotifier.notify", "SmsNotifier.notify"], reason: "Notifier has 2 implementations of notify: the code does not say which one" },
+      { from: "UserService.create", line: 30, call: "other.notify", candidates: ["EmailNotifier.notify", "Notifier.notify", "SmsNotifier.notify"], reason: "the receiver other has no declared type" },
     ]);
-    expect(x.archivos.every((a) => !a.lectura)).toBe(true);
+    expect(x.files.every((a) => !a.readIssues)).toBe(true);
   });
 
-  it("lo que la gramática no lee: un companion object en una sola línea queda como error de sintaxis", async () => {
-    const b = await leer("class A { companion object { fun make() = A() } }\n");
-    expect(b.errores).toEqual([1]);
+  it("what the grammar does not read: a single-line companion object stays as a syntax error", async () => {
+    const b = await read("class A { companion object { fun make() = A() } }\n");
+    expect(b.errors).toEqual([1]);
   });
 });

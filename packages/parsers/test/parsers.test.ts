@@ -3,56 +3,57 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buscarNodo, cargarContexto, compileDir, deriva, impactoDe, infra, stringifyCanonical } from "@flowbrain/core";
-import { VERSION_INDICE } from "@flowbrain/core";
-import { correrExtractores, endpointsAlcanzables, esquemaParser, extraccionVacia, escribirIndex, infraParser, indexar, leerRepo, openapiParser, phpParser, tsParser, type Extraccion, type ResultadoIndex } from "../src/index.js";
+import { findNode, loadContext, compileDir, drift, impactOf, infra, stringifyCanonical } from "@flowbrain/core";
+import { INDEX_VERSION } from "@flowbrain/core";
+import { runExtractors, reachableEndpoints, schemaParser, emptyExtraction, writeIndex, infraParser, index, readRepo, openapiParser, phpParser, tsParser, type Extraction, type IndexResult } from "../src/index.js";
 
-const RAIZ = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const F = (p: string) => join(RAIZ, "fixtures", p);
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const F = (p: string) => join(ROOT, "fixtures", p);
 
-interface Etiquetas {
+interface Tags {
   repo: string;
-  aristas: Array<Record<string, unknown>>;
+  edges: Array<Record<string, unknown>>;
   endpoints: Array<Record<string, unknown> & { svc: string }>;
 }
 
-describe("ts-parser sobre fixtures/repos/tienda (Express + Prisma)", () => {
-  let r: ResultadoIndex;
-  let etiquetas: Etiquetas;
+describe("ts-parser over fixtures/repos/shop (Express + Prisma)", () => {
+  let r: IndexResult;
+  let tags: Tags;
   beforeAll(async () => {
-    r = await indexar(F("repos/tienda"), F("checkout"));
-    etiquetas = JSON.parse(await readFile(F("repos/tienda.etiquetas.json"), "utf8")) as Etiquetas;
+    r = await index(F("repos/shop"), F("checkout"));
+    tags = JSON.parse(await readFile(F("repos/shop.labels.json"), "utf8")) as Tags;
   });
 
-  it("recupera ≥ 90% de las aristas y endpoints etiquetados a mano", () => {
-    const claves = (xs: Array<Record<string, unknown>>) => new Set(xs.map((x) => stringifyCanonical(x)));
-    const extraidas = claves(r.aristas as unknown as Array<Record<string, unknown>>);
-    const endpoints = claves(r.contratos.flatMap((c) => c.endpoints.map((e) => ({ ...e, svc: c.svc }))));
-    const aciertos =
-      etiquetas.aristas.filter((a) => extraidas.has(stringifyCanonical(a))).length +
-      etiquetas.endpoints.filter((e) => endpoints.has(stringifyCanonical(e))).length;
-    const total = etiquetas.aristas.length + etiquetas.endpoints.length;
-    expect(aciertos / total).toBeGreaterThanOrEqual(0.9);
-    // Hoy es 100% y sin falsos positivos: si esto cambia, que sea a propósito.
-    expect(aciertos).toBe(total);
-    expect(r.aristas).toHaveLength(etiquetas.aristas.length);
-    expect(r.pendientes).toEqual([]);
+  it("recovers ≥ 90% of the hand-labeled edges and endpoints", () => {
+    const keys = (xs: Array<Record<string, unknown>>) => new Set(xs.map((x) => stringifyCanonical(x)));
+    const extracted = keys(r.edges as unknown as Array<Record<string, unknown>>);
+    const endpoints = keys(r.contracts.flatMap((c) => c.endpoints.map((e) => ({ ...e, svc: c.svc }))));
+    const hits =
+      tags.edges.filter((a) => extracted.has(stringifyCanonical(a))).length +
+      tags.endpoints.filter((e) => endpoints.has(stringifyCanonical(e))).length;
+    const total = tags.edges.length + tags.endpoints.length;
+    expect(hits / total).toBeGreaterThanOrEqual(0.9);
+    // Today it is 100% and without false positives: if this changes, let it be on purpose.
+    expect(hits).toBe(total);
+    expect(r.edges).toHaveLength(tags.edges.length);
+    expect(r.pending).toEqual([]);
   });
 
-  it("los contratos y el árbol de archivos coinciden byte a byte con los del fixture de checkout", async () => {
-    for (const c of r.contratos) {
-      // Lo que se escribe lleva la versión del índice (dec. 294).
-      expect(stringifyCanonical({ ...c, version: VERSION_INDICE })).toBe(await readFile(F(`checkout/_build/contracts/${c.svc}.json`), "utf8"));
+  it("the contracts and the file tree match byte for byte those of the checkout fixture", async () => {
+    for (const c of r.contracts) {
+      // What is written carries the index version (dec. 294).
+      expect(stringifyCanonical({ ...c, version: INDEX_VERSION })).toBe(await readFile(F(`checkout/_build/contracts/${c.svc}.json`), "utf8"));
     }
-    expect(r.contratos.map((c) => c.svc)).toEqual(["svc-bff", "svc-payments"]);
-    // El fixture vive dentro del repo de FlowBrain: el commit (y si hay cambios sin commitear) son los de este repo.
-    const { commit: _c, sucio: _s, ...archivos } = r.archivos as typeof r.archivos & { commit?: string; sucio?: number };
-    expect(stringifyCanonical(archivos)).toBe(await readFile(F("checkout/_build/files/repo-tienda.json"), "utf8"));
+    expect(r.contracts.map((c) => c.svc)).toEqual(["svc-bff", "svc-payments"]);
+    // The fixture lives inside the FlowBrain repo: the commit (and whether there are uncommitted changes) are this
+    // repo's.
+    const { commit: _c, dirty: _s, ...files } = r.files as typeof r.files & { commit?: string; dirty?: number };
+    expect(stringifyCanonical(files)).toBe(await readFile(F("checkout/_build/files/repo-shop.json"), "utf8"));
   });
 
-  it("es determinístico", async () => {
-    const otra = await indexar(F("repos/tienda"), F("checkout"));
-    expect(stringifyCanonical(otra)).toBe(stringifyCanonical(r));
+  it("it is deterministic", async () => {
+    const other = await index(F("repos/shop"), F("checkout"));
+    expect(stringifyCanonical(other)).toBe(stringifyCanonical(r));
   });
 });
 
@@ -66,331 +67,333 @@ describe("index → compile de punta a punta", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it("indexar el repo de muestra y compilar reproduce el graph.json escrito a mano", async () => {
-    const r = await indexar(F("repos/tienda"), dir);
-    const escritos = await escribirIndex(dir, r);
-    expect(escritos).toContain("_build/contracts/svc-bff.json");
+  it("indexing the sample repo and compiling reproduces the hand-written graph.json", async () => {
+    const r = await index(F("repos/shop"), dir);
+    const written = await writeIndex(dir, r);
+    expect(written).toContain("_build/contracts/svc-bff.json");
     await compileDir(dir);
     expect(await readFile(join(dir, "_build/graph.json"), "utf8")).toBe(await readFile(F("checkout/expected/graph.json"), "utf8"));
-    expect(await escribirIndex(dir, await indexar(F("repos/tienda"), dir))).toEqual([]);
+    expect(await writeIndex(dir, await index(F("repos/shop"), dir))).toEqual([]);
   });
 });
 
-describe("deriva compara campos (fixtures/repos/campos: axios tipado contra Express)", () => {
+describe("deriva compara campos (fixtures/repos/fields: axios tipado contra Express)", () => {
   let dir: string;
   beforeAll(async () => {
-    dir = await mkdtemp(join(tmpdir(), "brain-campos-"));
-    await cp(F("campos-brain/technology"), join(dir, "technology"), { recursive: true });
+    dir = await mkdtemp(join(tmpdir(), "brain-fields-"));
+    await cp(F("fields-brain/technology"), join(dir, "technology"), { recursive: true });
   });
   afterAll(async () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it("el ts-parser registra lo que cada llamada manda, pasa por query y espera, por evidencia", async () => {
-    const r = await indexar(F("repos/campos"), dir);
-    const L = (n: number) => `repo-campos:apps/web/src/api.ts#L${n}`;
-    expect(r.campos[L(25)]).toEqual({
-      envia: { tipo: "NuevoPedido", forma: { cantidad: "number", cupon: "string", "nota?": "string", productoId: "string" } },
-      espera: { tipo: "Pedido", forma: { entregaEstimada: "string", estado: "string", id: "string", total: "number" } },
+  it("the ts-parser records what each call sends, passes through query and expects, by evidence", async () => {
+    const r = await index(F("repos/fields"), dir);
+    const L = (n: number) => `repo-fields:apps/web/src/api.ts#L${n}`;
+    expect(r.fields[L(25)]).toEqual({
+      sends: { type: "NewOrder", shape: { count: "number", coupon: "string", "note?": "string", productId: "string" } },
+      expects: { type: "Order", shape: { estimatedDelivery: "string", status: "string", id: "string", total: "number" } },
     });
-    expect(r.campos[L(30)]!.query).toEqual({ tipo: "FiltroPedidos", forma: { "orden?": "string", pagina: "number" } });
-    expect(Object.keys(r.campos[L(30)]!.espera!.forma!)).toEqual(["items", "total"]);
-    // Un FormData no tiene campos que comparar: queda el tipo, sin forma.
-    expect(r.campos[L(35)]).toEqual({ envia: { tipo: "FormData" } });
-    // Una llamada directa sin cuerpo se sabe que no manda nada; un GET sin `params`, que no manda query.
-    expect(r.campos[L(44)]).toEqual({ envia: { tipo: "sin cuerpo", forma: {} } });
-    expect(r.campos[L(39)]!.query).toEqual({ tipo: "sin query", forma: {} });
-    // `params` en una config condicional es opcional; la query escrita en la URL también cuenta.
-    expect(r.campos[L(48)]!.query!.forma).toEqual({ "orden?": "string", q: "string", limite: "string" });
-    // Un cuerpo `x-www-form-urlencoded` armado como texto: sus claves.
-    expect(r.campos[L(53)]).toEqual({ envia: { tipo: "formulario", forma: { email: "string" } } });
-    // El `<T>` de una envoltura que lo pasa tal cual es la respuesta; el de una que desenvuelve `Envelope<T>`, no.
-    expect(r.campos[L(70)]).toBeUndefined();
-    expect(r.campos[L(71)]!.espera!.tipo).toBe("Pedido");
-    expect(Object.keys(r.campos)).toHaveLength(8);
+    expect(r.fields[L(30)]!.query).toEqual({ type: "FilterOrders", shape: { "order?": "string", page: "number" } });
+    expect(Object.keys(r.fields[L(30)]!.expects!.shape!)).toEqual(["items", "total"]);
+    // A FormData has no fields to compare: the type remains, without a shape.
+    expect(r.fields[L(35)]).toEqual({ sends: { type: "FormData" } });
+    // A direct call without a body is known to send nothing; a GET without `params`, no query.
+    expect(r.fields[L(44)]).toEqual({ sends: { type: "no body", shape: {} } });
+    expect(r.fields[L(39)]!.query).toEqual({ type: "no query", shape: {} });
+    // `params` in a conditional config is optional; a query written in the URL also counts.
+    expect(r.fields[L(48)]!.query!.shape).toEqual({ "order?": "string", q: "string", limit: "string" });
+    // An `x-www-form-urlencoded` body built as text: its keys.
+    expect(r.fields[L(53)]).toEqual({ sends: { type: "form", shape: { email: "string" } } });
+    // The `<T>` of a wrapper that passes it through as is is the response; that of one that unwraps `Envelope<T>` is
+    // not.
+    expect(r.fields[L(70)]).toBeUndefined();
+    expect(r.fields[L(71)]!.expects!.type).toBe("Order");
+    expect(Object.keys(r.fields)).toHaveLength(8);
   });
 
-  it("deriva lista lo que se manda de más, lo requerido que falta, lo esperado que no viene y lo que no se puede comparar", async () => {
-    await escribirIndex(dir, await indexar(F("repos/campos"), dir));
+  it("drift lists what is sent in excess, the required that is missing, the expected that does not arrive and what cannot be compared", async () => {
+    await writeIndex(dir, await index(F("repos/fields"), dir));
     await compileDir(dir);
-    const r = deriva(await cargarContexto(dir), { budget_tokens: null }) as unknown as {
-      campos: { llamadasUnidas: number; comparadas: number; sinDiferencias: number; conDiferencias: number; noComparables: Array<{ lado: string; motivo: string; llamadas: number; tipos?: string[] }> };
-      camposQueNoCoinciden: Array<Record<string, unknown>>;
-      avisos: string[];
+    const r = drift(await loadContext(dir), { budget_tokens: null }) as unknown as {
+      fields: { joinedCalls: number; compared: number; noDifferences: number; withDifferences: number; notComparable: Array<{ side: string; reason: string; calls: number; types?: string[] }> };
+      mismatchedFields: Array<Record<string, unknown>>;
+      notices: string[];
     };
-    // /buscar y /clave no tienen endpoint: no están unidas, no se comparan.
-    expect(r.campos).toMatchObject({ llamadasUnidas: 7, comparadas: 5, sinDiferencias: 1, conDiferencias: 4 });
-    expect(r.camposQueNoCoinciden).toEqual([
+    // /buscar and /clave have no endpoint: they are not joined, they are not compared.
+    expect(r.fields).toMatchObject({ joinedCalls: 7, compared: 5, noDifferences: 1, withDifferences: 4 });
+    expect(r.mismatchedFields).toEqual([
       {
-        llamada: "POST /pedidos",
-        ev: "repo-campos:apps/web/src/api.ts#L25",
-        endpoint: "svc-api:POST:/pedidos",
-        evEndpoint: "repo-campos:apps/api/src/rutas.ts#L29",
-        cuerpo: { front: "NuevoPedido", back: "CrearPedido", mandaYElBackNoDeclara: ["cupon"], requeridosQueNoManda: ["direccion"] },
-        respuesta: { front: "Pedido", back: "PedidoCreado", esperaYNoViene: ["entregaEstimada"] },
+        call: "POST /orders",
+        ev: "repo-fields:apps/web/src/api.ts#L25",
+        endpoint: "svc-api:POST:/orders",
+        evEndpoint: "repo-fields:apps/api/src/routes.ts#L29",
+        body: { front: "NewOrder", back: "CreateOrder", sentButUndeclared: ["coupon"], requiredButNotSent: ["address"] },
+        response: { front: "Order", back: "OrderCreated", expectedButMissing: ["estimatedDelivery"] },
       },
       {
-        llamada: "POST /pedidos/{id}/confirmar",
-        ev: "repo-campos:apps/web/src/api.ts#L44",
-        endpoint: "svc-api:POST:/pedidos/{id}/confirmar",
-        evEndpoint: "repo-campos:apps/api/src/rutas.ts#L55",
-        cuerpo: { front: "sin cuerpo", back: "Confirmacion", requeridosQueNoManda: ["motivo"] },
+        call: "POST /orders/{id}/confirm",
+        ev: "repo-fields:apps/web/src/api.ts#L44",
+        endpoint: "svc-api:POST:/orders/{id}/confirm",
+        evEndpoint: "repo-fields:apps/api/src/routes.ts#L55",
+        body: { front: "no body", back: "Confirmacion", requiredButNotSent: ["reason"] },
       },
       {
-        llamada: "GET /pedidos/{id}",
-        ev: "repo-campos:apps/web/src/api.ts#L39",
-        endpoint: "svc-api:GET:/pedidos/{id}",
-        evEndpoint: "repo-campos:apps/api/src/rutas.ts#L41",
-        respuesta: { front: "Pedido", back: "PedidoDetalle", distintoNombre: ["entregaEstimada ↔ entrega_estimada"] },
+        call: "GET /orders/{id}",
+        ev: "repo-fields:apps/web/src/api.ts#L39",
+        endpoint: "svc-api:GET:/orders/{id}",
+        evEndpoint: "repo-fields:apps/api/src/routes.ts#L41",
+        response: { front: "Order", back: "OrderDetail", differentName: ["estimatedDelivery ↔ estimated_delivery"] },
       },
       {
-        llamada: "GET /pedidos/{id}",
-        ev: "repo-campos:apps/web/src/api.ts#L71",
-        endpoint: "svc-api:GET:/pedidos/{id}",
-        evEndpoint: "repo-campos:apps/api/src/rutas.ts#L41",
-        respuesta: { front: "Pedido", back: "PedidoDetalle", distintoNombre: ["entregaEstimada ↔ entrega_estimada"] },
+        call: "GET /orders/{id}",
+        ev: "repo-fields:apps/web/src/api.ts#L71",
+        endpoint: "svc-api:GET:/orders/{id}",
+        evEndpoint: "repo-fields:apps/api/src/routes.ts#L41",
+        response: { front: "Order", back: "OrderDetail", differentName: ["estimatedDelivery ↔ estimated_delivery"] },
       },
     ]);
-    // Lo que no se compara se dice con su motivo, y no cuenta como coincidencia.
-    const motivos = r.campos.noComparables.map((n) => `${n.lado}: ${n.motivo}${n.tipos ? ` (${n.tipos.join(", ")})` : ""}`);
-    expect(motivos).toEqual([
-      "respuesta: the call does not type the response",
-      "cuerpo: the call sends a type with no fields to compare (FormData)",
+    // What is not compared is said with its reason, and does not count as a match.
+    const reasons = r.fields.notComparable.map((n) => `${n.side}: ${n.reason}${n.types ? ` (${n.types.join(", ")})` : ""}`);
+    expect(reasons).toEqual([
+      "response: the call does not type the response",
+      "body: the call sends a type with no fields to compare (FormData)",
       "query: the back end does not declare the query type",
     ]);
-    expect(r.avisos.some((a) => a.includes("top level"))).toBe(true);
+    expect(r.notices.some((a) => a.includes("top level"))).toBe(true);
   });
 });
 
 describe("openapi-parser", () => {
-  it("la spec prevalece sobre lo inferido del código; los endpoints solo del código se conservan", async () => {
-    const r = await indexar(F("repos/catalogo"), F("catalogo-brain"));
-    expect(r.contratos).toHaveLength(1);
-    const c = r.contratos[0]!;
-    expect(c.fuente).toBe("openapi-parser");
+  it("the spec prevails over what is inferred from the code; endpoints only in the code are kept", async () => {
+    const r = await index(F("repos/catalog"), F("catalog-brain"));
+    expect(r.contracts).toHaveLength(1);
+    const c = r.contracts[0]!;
+    expect(c.source).toBe("openapi-parser");
     expect(c.endpoints).toEqual([
-      { evidencia: "repo-catalogo:openapi.yaml#L15", metodo: "POST", request: "NuevoProducto", response: "Producto", ruta: "/productos" },
-      { evidencia: "repo-catalogo:src/server.ts#L13", metodo: "DELETE", request: null, response: null, ruta: "/productos/{id}" },
-      { evidencia: "repo-catalogo:openapi.yaml#L7", metodo: "GET", request: null, response: "Producto", ruta: "/productos/{id}" },
+      { evidence: "repo-catalog:openapi.yaml#L15", method: "POST", request: "NewProduct", response: "Product", path: "/products" },
+      { evidence: "repo-catalog:src/server.ts#L13", method: "DELETE", request: null, response: null, path: "/products/{id}" },
+      { evidence: "repo-catalog:openapi.yaml#L7", method: "GET", request: null, response: "Product", path: "/products/{id}" },
     ]);
-    expect(c.tipos).toEqual({
-      NuevoProducto: { nombre: "string", precio: "number" },
-      Producto: { estado: "'activo' | 'pausado' | undefined", id: "string", nombre: "string", precio: "number" },
+    expect(c.types).toEqual({
+      NewProduct: { name: "string", price: "number" },
+      Product: { status: "'active' | 'paused' | undefined", id: "string", name: "string", price: "number" },
     });
-    expect(c.tipos.ProductoInferido).toBeUndefined();
+    expect(c.types.InferredProduct).toBeUndefined();
   });
 
-  it("detect solo con archivos openapi.* / swagger.*", () => {
-    expect(openapiParser.detect(leerRepo(F("repos/catalogo")))).toBe(true);
-    expect(openapiParser.detect(leerRepo(F("repos/tienda")))).toBe(false);
+  it("detect only with openapi.* / swagger.* files", () => {
+    expect(openapiParser.detect(readRepo(F("repos/catalog")))).toBe(true);
+    expect(openapiParser.detect(readRepo(F("repos/shop")))).toBe(false);
   });
 });
 
-describe("ts-parser: variantes de frameworks y clientes HTTP", () => {
-  const x = tsParser.extract(leerRepo(F("repos/variantes"))) as Extraccion;
-  const ep = (archivo: string) => x.endpoints.filter((e) => e.archivo === archivo).map(({ metodo, ruta, request, response, linea }) => ({ metodo, ruta, request, response, linea }));
+describe("ts-parser: framework and HTTP client variants", () => {
+  const x = tsParser.extract(readRepo(F("repos/variants"))) as Extraction;
+  const ep = (file: string) => x.endpoints.filter((e) => e.file === file).map(({ method, path, request, response, line }) => ({ method, path, request, response, line }));
 
-  it("Fastify con genéricos Body/Reply", () => {
-    expect(ep("src/fastify.ts")).toEqual([{ metodo: "POST", ruta: "/login", request: "Login", response: "Sesion", linea: 11 }]);
+  it("Fastify with Body/Reply generics", () => {
+    expect(ep("src/fastify.ts")).toEqual([{ method: "POST", path: "/login", request: "Login", response: "Session", line: 11 }]);
   });
 
-  it("NestJS: @Controller + @Get/@Post, @Body y Promise<T>", () => {
-    expect(ep("src/nest/pedidos.controller.ts")).toEqual([
-      { metodo: "GET", ruta: "/pedidos/{id}", request: null, response: "Pedido", linea: 12 },
-      { metodo: "POST", ruta: "/pedidos", request: "CrearPedido", response: "Pedido", linea: 17 },
+  it("NestJS: @Controller + @Get/@Post, @Body and Promise<T>", () => {
+    expect(ep("src/nest/orders.controller.ts")).toEqual([
+      { method: "GET", path: "/orders/{id}", request: null, response: "Order", line: 12 },
+      { method: "POST", path: "/orders", request: "CreateOrder", response: "Order", line: 17 },
     ]);
   });
 
-  it("Next app router: route.ts, segmentos dinámicos y grupos", () => {
-    expect(ep("src/app/api/pedidos/[id]/route.ts").map((e) => `${e.metodo} ${e.ruta}`)).toEqual(["GET /api/pedidos/{id}", "DELETE /api/pedidos/{id}"]);
-    expect(ep("src/app/(admin)/api/salud/route.ts").map((e) => `${e.metodo} ${e.ruta}`)).toEqual(["GET /api/salud"]);
+  it("Next app router: route.ts, dynamic segments and groups", () => {
+    expect(ep("src/app/api/orders/[id]/route.ts").map((e) => `${e.method} ${e.path}`)).toEqual(["GET /api/orders/{id}", "DELETE /api/orders/{id}"]);
+    expect(ep("src/app/(admin)/api/health/route.ts").map((e) => `${e.method} ${e.path}`)).toEqual(["GET /api/health"]);
   });
 
-  it("axios.create con baseURL de env (otro archivo), axios(config), fetch relativo y host dinámico", () => {
-    const ll = x.llamadas.filter((l) => l.archivo === "src/http/usos.ts").map((l) => ({ linea: l.linea, metodo: l.metodo, base: l.url.base, host: l.url.host, ruta: l.url.ruta, dato: l.dato }));
+  it("axios.create with a baseURL from env (another file), axios(config), relative fetch and dynamic host", () => {
+    const ll = x.calls.filter((l) => l.file === "src/http/uses.ts").map((l) => ({ line: l.line, method: l.method, base: l.url.base, host: l.url.host, path: l.url.path, data: l.data }));
     expect(ll).toEqual([
-      { linea: 9, metodo: "GET", base: "dinamica", host: null, ruta: "/usuarios/{param}", dato: null },
-      { linea: 10, metodo: "POST", base: "dinamica", host: null, ruta: "/usuarios", dato: "Alta" },
-      { linea: 11, metodo: "POST", base: "literal", host: "hooks.slack.example", ruta: "/services/x", dato: "Alta" },
-      { linea: 12, metodo: "GET", base: "relativa", host: null, ruta: "/api/salud", dato: null },
-      { linea: 13, metodo: "GET", base: "dinamica", host: null, ruta: "/x", dato: null },
+      { line: 9, method: "GET", base: "dynamic", host: null, path: "/users/{param}", data: null },
+      { line: 10, method: "POST", base: "dynamic", host: null, path: "/users", data: "Signup" },
+      { line: 11, method: "POST", base: "literal", host: "hooks.slack.example", path: "/services/x", data: "Signup" },
+      { line: 12, method: "GET", base: "relative", host: null, path: "/api/health", data: null },
+      { line: 13, method: "GET", base: "dynamic", host: null, path: "/x", data: null },
     ]);
   });
 
-  it("alias de tsconfig paths, export default de una instancia y URLs en objetos const", () => {
-    const l = x.llamadas.filter((y) => y.archivo === "src/usos-alias.ts");
-    expect(l.map((y) => ({ linea: y.linea, metodo: y.metodo, base: y.url.base, host: y.url.host, ruta: y.url.ruta }))).toEqual([
-      { linea: 8, metodo: "GET", base: "literal", host: "usuarios", ruta: "/perfil" },
+  it("tsconfig paths alias, export default of an instance and URLs in const objects", () => {
+    const l = x.calls.filter((y) => y.file === "src/alias-uses.ts");
+    expect(l.map((y) => ({ line: y.line, method: y.method, base: y.url.base, host: y.url.host, path: y.url.path }))).toEqual([
+      { line: 8, method: "GET", base: "literal", host: "users", path: "/profile" },
     ]);
   });
 
-  it("Prisma con @@map y TypeORM @Entity", () => {
-    expect(x.tablas).toEqual([{ paquete: "", archivo: "src/repos.ts", linea: 2, modelo: "Cliente", verbo: "lee_de" }]);
-    expect(x.modelos.map((m) => [m.nombre, m.tabla, m.archivo])).toEqual([
-      ["Cliente", "clientes", "prisma/schema.prisma"],
-      ["Cliente", "clientes", "src/entidades.ts"],
+  it("Prisma with @@map and TypeORM @Entity", () => {
+    expect(x.tables).toEqual([{ package: "", file: "src/repos.ts", line: 2, model: "Client", verb: "reads_from" }]);
+    expect(x.models.map((m) => [m.name, m.table, m.file])).toEqual([
+      ["Client", "clients", "prisma/schema.prisma"],
+      ["Client", "clients", "src/entities.ts"],
     ]);
   });
 });
 
-describe("php-parser sobre fixtures/repos/envios (Laravel + Eloquent)", () => {
-  let r: ResultadoIndex;
-  let etiquetas: Etiquetas;
+describe("php-parser over fixtures/repos/shipments (Laravel + Eloquent)", () => {
+  let r: IndexResult;
+  let tags: Tags;
   beforeAll(async () => {
-    r = await indexar(F("repos/envios"), F("envios-brain"));
-    etiquetas = JSON.parse(await readFile(F("repos/envios.etiquetas.json"), "utf8")) as Etiquetas;
+    r = await index(F("repos/shipments"), F("shipments-brain"));
+    tags = JSON.parse(await readFile(F("repos/shipments.labels.json"), "utf8")) as Tags;
   });
 
-  it("recupera ≥ 80% de las aristas y endpoints etiquetados a mano", () => {
-    const claves = (xs: Array<Record<string, unknown>>) => new Set(xs.map((x) => stringifyCanonical(x)));
-    const extraidas = claves(r.aristas as unknown as Array<Record<string, unknown>>);
-    const endpoints = claves(r.contratos.flatMap((c) => c.endpoints.map((e) => ({ ...e, svc: c.svc }))));
-    const aciertos =
-      etiquetas.aristas.filter((a) => extraidas.has(stringifyCanonical(a))).length +
-      etiquetas.endpoints.filter((e) => endpoints.has(stringifyCanonical(e))).length;
-    const total = etiquetas.aristas.length + etiquetas.endpoints.length;
-    expect(aciertos / total).toBeGreaterThanOrEqual(0.8);
-    expect(aciertos).toBe(total);
-    expect(r.aristas).toHaveLength(etiquetas.aristas.length);
+  it("recovers ≥ 80% of the hand-labeled edges and endpoints", () => {
+    const keys = (xs: Array<Record<string, unknown>>) => new Set(xs.map((x) => stringifyCanonical(x)));
+    const extracted = keys(r.edges as unknown as Array<Record<string, unknown>>);
+    const endpoints = keys(r.contracts.flatMap((c) => c.endpoints.map((e) => ({ ...e, svc: c.svc }))));
+    const hits =
+      tags.edges.filter((a) => extracted.has(stringifyCanonical(a))).length +
+      tags.endpoints.filter((e) => endpoints.has(stringifyCanonical(e))).length;
+    const total = tags.edges.length + tags.endpoints.length;
+    expect(hits / total).toBeGreaterThanOrEqual(0.8);
+    expect(hits).toBe(total);
+    expect(r.edges).toHaveLength(tags.edges.length);
   });
 
-  it("el host dinámico sin endpoint conocido queda pendiente, no se inventa", () => {
-    expect(r.pendientes.map((p) => [p.evidencia, p.referencia])).toEqual([["repo-envios:app/Services/Correo.php#L21", "GET ${env:TRACKING_URL}/track"]]);
+  it("the dynamic host without a known endpoint stays pending, it is not invented", () => {
+    expect(r.pending.map((p) => [p.evidence, p.reference])).toEqual([["repo-shipments:app/Services/Email.php#L21", "GET ${env:TRACKING_URL}/track"]]);
   });
 
-  it("contrato con formas de FormRequest y JsonResource", () => {
-    const c = r.contratos[0]!;
-    expect(c.fuente).toBe("php-parser");
-    expect(c.tipos).toEqual({
-      CrearEnvioRequest: { destino: "string", notas: "string | null | undefined", peso: "number", zona: "string" },
-      EnvioResource: { costo: "unknown", estado: "unknown", id: "unknown" },
+  it("contract with FormRequest and JsonResource shapes", () => {
+    const c = r.contracts[0]!;
+    expect(c.source).toBe("php-parser");
+    expect(c.types).toEqual({
+      CreateShipmentRequest: { target: "string", notes: "string | null | undefined", weight: "number", zone: "string" },
+      ShipmentResource: { cost: "unknown", status: "unknown", id: "unknown" },
     });
   });
 
-  it("árbol de archivos con clases PHP", () => {
-    const a = r.archivos.archivos.find((x) => x.ruta === "app/Http/Controllers/EnvioController.php");
-    // La clase y sus métodos con rango; y de quién es cada llamada, por el tipo que el constructor inyecta.
-    expect(a?.simbolos.map((s) => `${s.tipo} ${s.nombre} ${s.linea}-${s.fin ?? ""}`)).toEqual([
-      "clase EnvioController 11-35",
-      "metodo EnvioController.__construct 13-15",
-      "metodo EnvioController.store 17-23",
-      "metodo EnvioController.show 25-28",
-      "metodo EnvioController.cancelar 30-34",
+  it("file tree with PHP classes", () => {
+    const a = r.files.files.find((x) => x.path === "app/Http/Controllers/ShipmentController.php");
+    // The class and its methods with range; and whose each call is, by the type the constructor injects.
+    expect(a?.symbols.map((s) => `${s.type} ${s.name} ${s.line}-${s.end ?? ""}`)).toEqual([
+      "class ShipmentController 11-35",
+      "method ShipmentController.__construct 13-15",
+      "method ShipmentController.store 17-23",
+      "method ShipmentController.show 25-28",
+      "method ShipmentController.cancel 30-34",
     ]);
-    expect(a?.invoca).toEqual([{ desde: "EnvioController.store", archivo: "app/Services/Correo.php", simbolo: "Correo.despachar", linea: 21 }]);
-    // Las clases que nombra cada método (firma, `new`, `X::`), y la clase base: lo que sigue `riesgo` si cambian.
-    expect(a?.referencias?.map((x) => `${x.desde} → ${x.simbolo} L${x.linea}`)).toEqual([
-      "EnvioController → Controller L11",
-      "EnvioController.__construct → Correo L13",
-      "EnvioController.store → CrearEnvioRequest L17",
-      "EnvioController.store → EnvioResource L17",
-      "EnvioController.store → Tarifa L19",
-      "EnvioController.store → Envio L20",
-      "EnvioController.show → Envio L25",
-      "EnvioController.show → EnvioResource L25",
-      "EnvioController.cancelar → Envio L30",
+    expect(a?.invokes).toEqual([{ from: "ShipmentController.store", file: "app/Services/Email.php", symbol: "Email.dispatch", line: 21 }]);
+    // The classes each method names (signature, `new`, `X::`), and the base class: what `risk` follows if they
+    // change.
+    expect(a?.references?.map((x) => `${x.from} → ${x.symbol} L${x.line}`)).toEqual([
+      "ShipmentController → Controller L11",
+      "ShipmentController.__construct → Email L13",
+      "ShipmentController.store → CreateShipmentRequest L17",
+      "ShipmentController.store → ShipmentResource L17",
+      "ShipmentController.store → Rate L19",
+      "ShipmentController.store → Shipment L20",
+      "ShipmentController.show → Shipment L25",
+      "ShipmentController.show → ShipmentResource L25",
+      "ShipmentController.cancel → Shipment L30",
     ]);
   });
 
-  it("es determinístico", async () => {
-    expect(stringifyCanonical(await indexar(F("repos/envios"), F("envios-brain")))).toBe(stringifyCanonical(r));
+  it("it is deterministic", async () => {
+    expect(stringifyCanonical(await index(F("repos/shipments"), F("shipments-brain")))).toBe(stringifyCanonical(r));
   });
 });
 
 describe("php-parser: Symfony (atributos, anotaciones, Doctrine)", () => {
-  let x: Extraccion;
+  let x: Extraction;
   beforeAll(async () => {
-    x = await phpParser.extract(leerRepo(F("repos/symfony")));
+    x = await phpParser.extract(readRepo(F("repos/symfony")));
   });
 
-  it("#[Route] y @Route con prefijo de clase; OPTIONS/HEAD se descartan; GET por defecto", () => {
-    expect(x.endpoints.map((e) => [e.metodo, e.ruta, e.archivo, e.linea])).toEqual([
-      ["GET", "/facturas", "src/Controller/FacturaController.php", 17],
-      ["POST", "/facturas/{id}/emitir", "src/Controller/FacturaController.php", 24],
-      ["GET", "/legacy/clientes/{id}", "src/Controller/LegacyController.php", 16],
+  it("#[Route] and @Route with class prefix; OPTIONS/HEAD are discarded; GET by default", () => {
+    expect(x.endpoints.map((e) => [e.method, e.path, e.file, e.line])).toEqual([
+      ["GET", "/invoices", "src/Controller/InvoiceController.php", 17],
+      ["POST", "/invoices/{id}/emit", "src/Controller/InvoiceController.php", 24],
+      ["GET", "/legacy/clients/{id}", "src/Controller/LegacyController.php", 16],
       ["GET", "/legacy/ping", "src/Controller/LegacyController.php", 25],
     ]);
   });
 
-  it("HttpClient->request() con URL literal y curl_init con getenv", () => {
-    expect(x.llamadas.map((l) => [l.archivo, l.linea, l.metodo, l.url.base, l.url.host, l.url.ruta])).toEqual([
-      ["src/Controller/FacturaController.php", 26, "POST", "literal", "fiscal.example", "/api/comprobantes"],
-      ["src/Controller/LegacyController.php", 18, "GET", "dinamica", null, "/clientes/{param}"],
+  it("HttpClient->request() with a literal URL and curl_init with getenv", () => {
+    expect(x.calls.map((l) => [l.file, l.line, l.method, l.url.base, l.url.host, l.url.path])).toEqual([
+      ["src/Controller/InvoiceController.php", 26, "POST", "literal", "fiscal.example", "/api/receipts"],
+      ["src/Controller/LegacyController.php", 18, "GET", "dynamic", null, "/clients/{param}"],
     ]);
   });
 
-  it("entidades Doctrine (atributo y anotación), getRepository y persist", () => {
-    expect(x.modelos.map((m) => [m.nombre, m.tabla])).toEqual([
-      ["Cliente", "clientes"],
-      ["Factura", "facturas_emitidas"],
+  it("Doctrine entities (attribute and annotation), getRepository and persist", () => {
+    expect(x.models.map((m) => [m.name, m.table])).toEqual([
+      ["Client", "clients"],
+      ["Invoice", "invoices_emitidas"],
     ]);
-    expect(x.tablas.map((t) => [t.archivo, t.linea, t.modelo, t.verbo])).toEqual([
-      ["src/Controller/FacturaController.php", 19, "Factura", "lee_de"],
-      ["src/Controller/FacturaController.php", 28, "Factura", "escribe_en"],
-      ["src/Controller/LegacyController.php", 19, "Cliente", "lee_de"],
+    expect(x.tables.map((t) => [t.file, t.line, t.model, t.verb])).toEqual([
+      ["src/Controller/InvoiceController.php", 19, "Invoice", "reads_from"],
+      ["src/Controller/InvoiceController.php", 28, "Invoice", "writes_to"],
+      ["src/Controller/LegacyController.php", 19, "Client", "reads_from"],
     ]);
   });
 
-  it("detect solo con archivos .php", () => {
-    expect(phpParser.detect(leerRepo(F("repos/symfony")))).toBe(true);
-    expect(phpParser.detect(leerRepo(F("repos/tienda")))).toBe(false);
+  it("detect only with .php files", () => {
+    expect(phpParser.detect(readRepo(F("repos/symfony")))).toBe(true);
+    expect(phpParser.detect(readRepo(F("repos/shop")))).toBe(false);
   });
 });
 
-describe("resolución de llamadas con base dinámica", () => {
+describe("call resolution with a dynamic base", () => {
   const eps = [
-    { metodo: "GET", ruta: "/api/user/get/me" },
-    { metodo: "GET", ruta: "/api/user/get/{id}" },
-    { metodo: "GET", ruta: "/{token}" },
-    { metodo: "PUT", ruta: "/api/user/switcher/club/{clubId}" },
-    { metodo: "GET", ruta: "/v1/club/list" },
-    { metodo: "GET", ruta: "/v2/club/list" },
+    { method: "GET", path: "/api/user/get/me" },
+    { method: "GET", path: "/api/user/get/{id}" },
+    { method: "GET", path: "/{token}" },
+    { method: "PUT", path: "/api/user/switcher/club/{clubId}" },
+    { method: "GET", path: "/v1/club/list" },
+    { method: "GET", path: "/v2/club/list" },
   ];
-  const r = (m: string, ruta: string) => endpointsAlcanzables(eps, m, ruta).map((e) => e.ruta);
+  const r = (m: string, path: string) => reachableEndpoints(eps, m, path).map((e) => e.path);
 
-  it("por sufijo cuando la base incluye un prefijo literal (/api)", () => {
+  it("by suffix when the base includes a literal prefix (/api)", () => {
     expect(r("PUT", "/user/switcher/club/{param}")).toEqual(["/api/user/switcher/club/{clubId}"]);
   });
-  it("prefiere la coincidencia más específica", () => {
+  it("prefers the most specific match", () => {
     expect(r("GET", "/user/get/me")).toEqual(["/api/user/get/me"]);
   });
-  it("una ruta solo de parámetros no se resuelve (evita rutas comodín)", () => {
+  it("a route made only of parameters is not resolved (avoids wildcard routes)", () => {
     expect(r("GET", "/{param}")).toEqual([]);
   });
-  it("prefijos distintos que empatan quedan ambiguos", () => {
+  it("different prefixes that tie stay ambiguous", () => {
     expect(r("GET", "/club/list")).toEqual(["/v1/club/list", "/v2/club/list"]);
   });
-  it("el prefijo nunca contiene parámetros", () => {
+  it("the prefix never contains parameters", () => {
     expect(r("GET", "/get/me")).toEqual(["/api/user/get/me"]);
-    expect(endpointsAlcanzables([{ metodo: "GET", ruta: "/{tenant}/club/list" }], "GET", "/club/list")).toEqual([]);
+    expect(reachableEndpoints([{ method: "GET", path: "/{tenant}/club/list" }], "GET", "/club/list")).toEqual([]);
   });
 });
 
-describe("desempate por prefijo aprendido de la base dinámica", () => {
-  it("si las llamadas sin ambigüedad de una base revelan /api, se usa para elegir entre /api/login y /api/ulite/login", async () => {
-    const r = await indexar(F("repos/prefijo"), F("prefijo-brain"));
-    expect(r.aristas.map((a) => [a.evidencia, a.endpoint, a.origen])).toEqual([
-      ["repo-cliente:src/api.ts#L3", "svc-api:GET:/api/usuarios/{id}", "inferido"],
-      ["repo-cliente:src/api.ts#L4", "svc-api:POST:/api/login", "inferido"],
+describe("tie-break by prefix learned from the dynamic base", () => {
+  it("if a base's unambiguous calls reveal /api, it is used to choose between /api/login and /api/ulite/login", async () => {
+    const r = await index(F("repos/prefix"), F("prefix-brain"));
+    expect(r.edges.map((a) => [a.evidence, a.endpoint, a.origin])).toEqual([
+      ["repo-client:src/api.ts#L3", "svc-api:GET:/api/users/{id}", "inferred"],
+      ["repo-client:src/api.ts#L4", "svc-api:POST:/api/login", "inferred"],
     ]);
-    expect(r.pendientes).toEqual([]);
+    expect(r.pending).toEqual([]);
   });
 });
 
-describe("fusionar: tests y duplicados", () => {
-  const ep = (archivo: string, linea: number) => ({ paquete: ".", metodo: "GET", ruta: "/health/live", archivo, linea, request: null, response: null });
-  const base = { parser: "ts", archivos: [], llamadas: [], tablas: [], modelos: [], formas: {}, autoritativo: [] };
-  it("descarta endpoints de archivos de test y deja uno por ruta", async () => {
-    const { fusionar, esArchivoDeTest } = await import("../src/indexar.js");
-    expect(esArchivoDeTest("src/metrics/metrics.test.ts")).toBe(true);
-    expect(esArchivoDeTest("tests/Feature/UserTest.php")).toBe(true);
-    expect(esArchivoDeTest("src/http/health.controller.ts")).toBe(false);
-    const x = fusionar([{ ...base, endpoints: [ep("src/b.ts", 3), ep("src/metrics.test.ts", 1), ep("src/a.ts", 9)] } as never]);
-    expect(x.endpoints.map((e) => `${e.archivo}#${e.linea}`)).toEqual(["src/a.ts#9"]);
+describe("merge: tests and duplicates", () => {
+  const ep = (file: string, line: number) => ({ package: ".", method: "GET", path: "/health/live", file, line, request: null, response: null });
+  const base = { parser: "ts", files: [], calls: [], tables: [], models: [], shapes: {}, authoritative: [] };
+  it("discards endpoints from test files and keeps one per route", async () => {
+    const { merge, isTestFile } = await import("../src/indexing.js");
+    expect(isTestFile("src/metrics/metrics.test.ts")).toBe(true);
+    expect(isTestFile("tests/Feature/UserTest.php")).toBe(true);
+    expect(isTestFile("src/http/health.controller.ts")).toBe(false);
+    const x = merge([{ ...base, endpoints: [ep("src/b.ts", 3), ep("src/metrics.test.ts", 1), ep("src/a.ts", 9)] } as never]);
+    expect(x.endpoints.map((e) => `${e.file}#${e.line}`)).toEqual(["src/a.ts#9"]);
   });
 });
 
-describe("ts-parser: auxiliares de ruta y Kysely", () => {
+describe("ts-parser: route helpers and Kysely", () => {
   let dir: string;
   beforeAll(async () => {
     const { mkdir, writeFile } = await import("node:fs/promises");
@@ -406,7 +409,7 @@ describe("ts-parser: auxiliares de ruta y Kysely", () => {
         'import axios from "axios";',
         'import { generatePath } from "react-router";',
         "const buildPath = generatePath;",
-        'const EP = { doc: "/archivos/descargar/:fileId", grupos: "/grupos/buscar" } as const;',
+        'const EP = { doc: "/files/descargar/:fileId", grupos: "/grupos/find" } as const;',
         "const withId = (endpoint: string, id: string) => `${endpoint}/${id}`;",
         "export const a = (fileId: string) => axios.get(`${import.meta.env.VITE_API}${buildPath(EP.doc, { fileId })}`);",
         "export const b = (id: string) => axios.get(`${import.meta.env.VITE_API}${withId(EP.grupos, id)}`);",
@@ -418,138 +421,138 @@ describe("ts-parser: auxiliares de ruta y Kysely", () => {
       [
         'import { sql } from "kysely";',
         "declare const db: any;",
-        "const DESDE = sql`FROM zona_test w JOIN category c ON c.id = w.category_id`;",
+        "const DESDE = sql`FROM zone_test w JOIN category c ON c.id = w.category_id`;",
         "export const contar = () => sql`SELECT COUNT(*) ${DESDE}`.execute(db);",
-        'export const leer = () => db.selectFrom("pedido_tiene_items as pti").innerJoin("item as i", "i.id", "pti.item_id").selectAll().execute();',
+        'export const leer = () => db.selectFrom("order_tiene_items as pti").innerJoin("item as i", "i.id", "pti.item_id").selectAll().execute();',
         'export const escribir = () => db.insertInto("user_token").values({}).execute();',
-        'export const borrar = () => db.deleteFrom("payment").execute();',
+        'export const delete = () => db.deleteFrom("payment").execute();',
         "",
       ].join("\n"),
     );
-    // CTE declarado en un fragmento y usado en otro: `vp` no es una tabla.
+    // CTE declared in one fragment and used in another: `vp` is not a table.
     await w(
       "src/cte.ts",
       [
         'import { sql } from "kysely";',
         "declare const db: any;",
         "const ctes = () => sql`WITH vp AS (SELECT * FROM votes)`;",
-        "const DESDE_VP = sql`FROM vp`;",
-        "export const q = () => sql`${ctes()} SELECT * ${DESDE_VP}`.execute(db);",
+        "const FROM_VP = sql`FROM vp`;",
+        "export const q = () => sql`${ctes()} SELECT * ${FROM_VP}`.execute(db);",
         "",
       ].join("\n"),
     );
   });
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
-  it("resuelve rutas armadas con funciones auxiliares y constructores de librería", async () => {
-    const x = await tsParser.extract(leerRepo(dir));
-    expect(x.llamadas.map((l) => `${l.metodo} ${l.url.ruta}`).sort()).toEqual(["GET /archivos/descargar/{fileId}", "GET /grupos/buscar/{param}"]);
+  it("resolves routes built with helper functions and library builders", async () => {
+    const x = await tsParser.extract(readRepo(dir));
+    expect(x.calls.map((l) => `${l.method} ${l.url.path}`).sort()).toEqual(["GET /files/descargar/{fileId}", "GET /grupos/find/{param}"]);
   });
 
   it("extrae accesos a tablas de Kysely", async () => {
-    const x = await tsParser.extract(leerRepo(dir));
-    expect(x.tablas.map((t) => `${t.verbo} ${t.modelo}`).sort()).toEqual([
-      "escribe_en payment",
-      "escribe_en user_token",
-      "lee_de category",
-      "lee_de category",
-      "lee_de item",
-      "lee_de pedido_tiene_items",
-      "lee_de votes",
-      "lee_de zona_test",
-      "lee_de zona_test",
+    const x = await tsParser.extract(readRepo(dir));
+    expect(x.tables.map((t) => `${t.verb} ${t.model}`).sort()).toEqual([
+      "reads_from category",
+      "reads_from category",
+      "reads_from item",
+      "reads_from order_tiene_items",
+      "reads_from votes",
+      "reads_from zone_test",
+      "reads_from zone_test",
+      "writes_to payment",
+      "writes_to user_token",
     ]);
-    // El fragmento cuenta donde se declara y, además, en la línea donde se interpola.
-    expect(x.tablas.filter((t) => t.modelo === "zona_test").map((t) => t.linea)).toEqual([3, 4]);
+    // The fragment counts where it is declared and also on the line where it is interpolated.
+    expect(x.tables.filter((t) => t.model === "zone_test").map((t) => t.line)).toEqual([3, 4]);
   });
 });
 
-describe("ts-parser: estructura interna (símbolos, imports e invocaciones)", () => {
+describe("ts-parser: internal structure (symbols, imports and invocations)", () => {
   let dir: string;
   beforeAll(async () => {
     const { mkdir, writeFile } = await import("node:fs/promises");
-    dir = await mkdtemp(join(tmpdir(), "brain-capas-"));
+    dir = await mkdtemp(join(tmpdir(), "brain-layers-"));
     const w = async (p: string, t: string[]) => {
       await mkdir(dirname(join(dir, p)), { recursive: true });
       await writeFile(join(dir, p), t.join("\n") + "\n");
     };
     await w("package.json", [JSON.stringify({ name: "x", dependencies: { "@nestjs/common": "10" } })]);
-    await w("src/pagos/domain/pago.ts", ["export interface Pago { id: string }", "export type Estado = 'ok' | 'error';", "export enum Medio { Tarjeta }"]);
-    await w("src/pagos/domain/limites.ts", [
-      'import { Medio, type Estado } from "./pago";',
+    await w("src/payments/domain/payment.ts", ["export interface Payment { id: string }", "export type Status = 'ok' | 'error';", "export enum Medio { Card }"]);
+    await w("src/payments/domain/limites.ts", [
+      'import { Medio, type Status } from "./payment";',
       "export const MAXIMO = 10;",
-      "export type Resultado = { estado: Estado };",
+      "export type Resultado = { status: Status };",
       "export const api = {",
-      "  medio: Medio.Tarjeta,",
-      "  tope: () => MAXIMO * 2,",
+      "  medio: Medio.Card,",
+      "  cap: () => MAXIMO * 2,",
       "};",
-      "export function crear(): Resultado { return { estado: 'ok' }; }",
+      "export function create(): Resultado { return { status: 'ok' }; }",
     ]);
-    await w("src/pagos/domain/pago.port.ts", ['import type { Pago } from "./pago";', "export abstract class PagoPort {", "  abstract guardar(p: Pago): Promise<void>;", "}"]);
-    await w("src/pagos/infrastructure/pago.repository.ts", [
-      'import { PagoPort } from "../domain/pago.port";',
-      'import type { Pago } from "../domain/pago";',
-      "export class PagoRepository extends PagoPort {",
-      "  async guardar(p: Pago) {}",
+    await w("src/payments/domain/payment.port.ts", ['import type { Payment } from "./payment";', "export abstract class PaymentPort {", "  abstract save(p: Payment): Promise<void>;", "}"]);
+    await w("src/payments/infrastructure/payment.repository.ts", [
+      'import { PaymentPort } from "../domain/payment.port";',
+      'import type { Payment } from "../domain/payment";',
+      "export class PaymentRepository extends PaymentPort {",
+      "  async save(p: Payment) {}",
       "}",
     ]);
-    await w("src/pagos/application/pago.service.ts", [
-      'import { PagoPort } from "../domain/pago.port";',
-      "export class PagoService {",
-      "  constructor(private readonly repo: PagoPort) {}",
-      "  crear() {",
-      "    return this.repo.guardar({ id: '1' });",
+    await w("src/payments/application/payment.service.ts", [
+      'import { PaymentPort } from "../domain/payment.port";',
+      "export class PaymentService {",
+      "  constructor(private readonly repo: PaymentPort) {}",
+      "  create() {",
+      "    return this.repo.save({ id: '1' });",
       "  }",
       "}",
     ]);
-    await w("src/pagos/http/pago.controller.ts", [
+    await w("src/payments/http/payment.controller.ts", [
       'import { Controller, Post } from "@nestjs/common";',
-      'import { PagoService } from "../application/pago.service";',
-      '@Controller("pagos")',
-      "export class PagoController {",
-      "  constructor(private readonly svc: PagoService) {}",
+      'import { PaymentService } from "../application/payment.service";',
+      '@Controller("payments")',
+      "export class PaymentController {",
+      "  constructor(private readonly svc: PaymentService) {}",
       "  @Post()",
-      "  crear() {",
-      "    return this.svc.crear();",
+      "  create() {",
+      "    return this.svc.create();",
       "  }",
       "}",
     ]);
   });
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
-  it("guarda métodos (línea del nombre), interfaces, tipos y enums con su rango", async () => {
-    const x = await tsParser.extract(leerRepo(dir));
-    const de = (r: string) => x.archivos.find((a) => a.ruta === r)!;
-    expect(de("src/pagos/domain/pago.ts").simbolos.map((s) => `${s.tipo} ${s.nombre} ${s.linea}-${s.fin}`)).toEqual(["interfaz Pago 1-1", "tipo Estado 2-2", "enum Medio 3-3"]);
-    expect(de("src/pagos/http/pago.controller.ts").simbolos.map((s) => `${s.tipo} ${s.nombre} ${s.linea}`)).toEqual(["clase PagoController 3", "metodo PagoController.crear 7"]);
-    expect(x.endpoints[0]).toMatchObject({ archivo: "src/pagos/http/pago.controller.ts", linea: 6 });
+  it("stores methods (name line), interfaces, types and enums with their range", async () => {
+    const x = await tsParser.extract(readRepo(dir));
+    const source = (r: string) => x.files.find((a) => a.path === r)!;
+    expect(source("src/payments/domain/payment.ts").symbols.map((s) => `${s.type} ${s.name} ${s.line}-${s.end}`)).toEqual(["interface Payment 1-1", "type Status 2-2", "enum Medio 3-3"]);
+    expect(source("src/payments/http/payment.controller.ts").symbols.map((s) => `${s.type} ${s.name} ${s.line}`)).toEqual(["class PaymentController 3", "method PaymentController.create 7"]);
+    expect(x.endpoints[0]).toMatchObject({ file: "src/payments/http/payment.controller.ts", line: 6 });
   });
 
-  it("registra quién nombra un tipo, interfaz, enum, clase o constante del repo, y las constantes como símbolos", async () => {
-    const x = await tsParser.extract(leerRepo(dir));
-    const de = (r: string) => x.archivos.find((a) => a.ruta === r)!;
-    const refs = (r: string) => (de(r).referencias ?? []).map((y) => `${y.desde} → ${y.simbolo} L${y.linea}`);
-    expect(de("src/pagos/domain/limites.ts").simbolos.map((s) => `${s.tipo} ${s.nombre}`)).toEqual(["constante MAXIMO", "tipo Resultado", "objeto api", "metodo api.tope", "funcion crear"]);
-    // Un tipo dentro de otro, un enum en un objeto, una constante en un método del objeto y un tipo en una firma.
-    expect(refs("src/pagos/domain/limites.ts")).toEqual(["Resultado → Estado L3", "api → Medio L5", "api.tope → MAXIMO L6", "crear → Resultado L8"]);
-    // En la firma de un método abstracto, en la herencia y en la inyección por constructor (que es de la clase).
-    expect(refs("src/pagos/domain/pago.port.ts")).toEqual(["PagoPort.guardar → Pago L3"]);
-    expect(refs("src/pagos/infrastructure/pago.repository.ts")).toEqual(["PagoRepository → PagoPort L3", "PagoRepository.guardar → Pago L4"]);
-    expect(refs("src/pagos/http/pago.controller.ts")).toEqual(["PagoController → PagoService L5"]);
+  it("records who names a repo type, interface, enum, class or constant, and constants as symbols", async () => {
+    const x = await tsParser.extract(readRepo(dir));
+    const source = (r: string) => x.files.find((a) => a.path === r)!;
+    const refs = (r: string) => (source(r).references ?? []).map((y) => `${y.from} → ${y.symbol} L${y.line}`);
+    expect(source("src/payments/domain/limites.ts").symbols.map((s) => `${s.type} ${s.name}`)).toEqual(["constant MAXIMO", "type Resultado", "object api", "method api.cap", "function create"]);
+    // A type inside another, an enum in an object, a constant in an object method and a type in a signature.
+    expect(refs("src/payments/domain/limites.ts")).toEqual(["Resultado → Status L3", "api → Medio L5", "api.cap → MAXIMO L6", "create → Resultado L8"]);
+    // In an abstract method's signature, in inheritance and in constructor injection (which belongs to the class).
+    expect(refs("src/payments/domain/payment.port.ts")).toEqual(["PaymentPort.save → Payment L3"]);
+    expect(refs("src/payments/infrastructure/payment.repository.ts")).toEqual(["PaymentRepository → PaymentPort L3", "PaymentRepository.save → Payment L4"]);
+    expect(refs("src/payments/http/payment.controller.ts")).toEqual(["PaymentController → PaymentService L5"]);
   });
 
-  it("registra imports del repo y llamadas entre métodos; un método abstracto va a su implementación", async () => {
-    const x = await tsParser.extract(leerRepo(dir));
-    const de = (r: string) => x.archivos.find((a) => a.ruta === r)!;
-    expect(de("src/pagos/http/pago.controller.ts").importa).toEqual(["src/pagos/application/pago.service.ts"]);
-    expect(de("src/pagos/http/pago.controller.ts").invoca).toEqual([{ desde: "PagoController.crear", archivo: "src/pagos/application/pago.service.ts", simbolo: "PagoService.crear", linea: 8 }]);
-    expect(de("src/pagos/application/pago.service.ts").invoca).toEqual([
-      { desde: "PagoService.crear", archivo: "src/pagos/infrastructure/pago.repository.ts", simbolo: "PagoRepository.guardar", linea: 5 },
+  it("records repo imports and calls between methods; an abstract method goes to its implementation", async () => {
+    const x = await tsParser.extract(readRepo(dir));
+    const source = (r: string) => x.files.find((a) => a.path === r)!;
+    expect(source("src/payments/http/payment.controller.ts").imports).toEqual(["src/payments/application/payment.service.ts"]);
+    expect(source("src/payments/http/payment.controller.ts").invokes).toEqual([{ from: "PaymentController.create", file: "src/payments/application/payment.service.ts", symbol: "PaymentService.create", line: 8 }]);
+    expect(source("src/payments/application/payment.service.ts").invokes).toEqual([
+      { from: "PaymentService.create", file: "src/payments/infrastructure/payment.repository.ts", symbol: "PaymentRepository.save", line: 5 },
     ]);
   });
 });
 
-describe("ts-parser: llamadas indirectas (eventos, colas, inyección por token) y sin resolver", () => {
+describe("ts-parser: indirect (events, queues, token injection) and unresolved calls", () => {
   let dir: string;
   beforeAll(async () => {
     const { mkdir, writeFile } = await import("node:fs/promises");
@@ -559,122 +562,123 @@ describe("ts-parser: llamadas indirectas (eventos, colas, inyección por token) 
       await writeFile(join(dir, p), t.join("\n") + "\n");
     };
     await w("package.json", [JSON.stringify({ name: "x", dependencies: { "@nestjs/common": "10" } })]);
-    await w("src/mail.port.ts", ['export const MAIL = Symbol("MAIL");', "export interface MailPort {", "  enviar(a: string): void;", "}", "export interface Huerfana {", "  nadie(): void;", "}"]);
-    await w("src/smtp.mail.ts", ["export class SmtpMail {", "  enviar(a: string) {}", "}"]);
+    await w("src/mail.port.ts", ['export const MAIL = Symbol("MAIL");', "export interface MailPort {", "  send(a: string): void;", "}", "export interface Orphan {", "  nadie(): void;", "}"]);
+    await w("src/smtp.mail.ts", ["export class SmtpMail {", "  send(a: string) {}", "}"]);
     await w("src/app.module.ts", ['import { MAIL } from "./mail.port";', 'import { SmtpMail } from "./smtp.mail";', "export const providers = [{ provide: MAIL, useExisting: SmtpMail }];"]);
-    await w("src/jobs.ts", ['export const AVISO_JOB = { name: "aviso" };', "export const nombres = new Set<string>();"]);
-    await w("src/aviso.service.ts", [
+    await w("src/jobs.ts", ['export const NOTICE_JOB = { name: "notice" };', "export const names = new Set<string>();"]);
+    await w("src/notice.service.ts", [
       'import { Inject } from "@nestjs/common";',
-      'import { MAIL, type MailPort, type Huerfana } from "./mail.port";',
-      'import { AVISO_JOB, nombres } from "./jobs";',
-      "export class AvisoService {",
-      "  constructor(@Inject(MAIL) private readonly mail: MailPort, private readonly cola: any, private readonly bus: any, private readonly h: Huerfana) {}",
-      "  onModuleInit(registro: { register(k: unknown, h: unknown): void }) {",
-      '    registro.register(AVISO_JOB, { handle: (p: { a: string }) => this.mandar(p.a), failureMessage: () => "x" });',
+      'import { MAIL, type MailPort, type Orphan } from "./mail.port";',
+      'import { NOTICE_JOB, names } from "./jobs";',
+      "export class NoticeService {",
+      "  constructor(@Inject(MAIL) private readonly mail: MailPort, private readonly queue: any, private readonly bus: any, private readonly h: Orphan) {}",
+      "  onModuleInit(registry: { register(k: unknown, h: unknown): void }) {",
+      '    registry.register(NOTICE_JOB, { handle: (p: { to: string }) => this.mandar(p.a), failureMessage: () => "x" });',
       "  }",
-      "  pedir(a: string) {",
-      "    this.cola.enqueue(AVISO_JOB, { a });",
-      '    this.bus.emit("usuario.creado", { a });',
-      "    nombres.add(a);",
+      "  request(a: string) {",
+      "    this.queue.enqueue(NOTICE_JOB, { a });",
+      '    this.bus.emit("user.created", { a });',
+      "    names.add(a);",
       "  }",
       "  mandar(a: string) {",
-      "    this.mail.enviar(a);",
+      "    this.mail.send(a);",
       "    this.h.nadie();",
       "  }",
       "}",
     ]);
-    await w("src/rutas.ts", ['import { applyDecorators, HttpCode, Put } from "@nestjs/common";', "export const MiPut = (path?: string) => applyDecorators(Put(path), HttpCode(200));", 'export function Fijo() { return Put("fijo"); }']);
-    await w("src/sesion.controller.ts", [
+    await w("src/routes.ts", ['import { applyDecorators, HttpCode, Put } from "@nestjs/common";', "export const MiPut = (path?: string) => applyDecorators(Put(path), HttpCode(200));", 'export function Fixed() { return Put("fixed"); }']);
+    await w("src/session.controller.ts", [
       'import { Controller } from "@nestjs/common";',
-      'import { MiPut, Fijo } from "./rutas";',
+      'import { MiPut, Fixed } from "./routes";',
       '@Controller("api")',
-      "export class SesionController {",
+      "export class SessionController {",
       '  @MiPut("login")',
       "  login() {}",
-      "  @Fijo()",
-      "  otro() {}",
+      "  @Fixed()",
+      "  other() {}",
       "}",
     ]);
-    await w("src/escucha.ts", ['import { OnEvent } from "@nestjs/event-emitter";', "export class Escucha {", '  @OnEvent("usuario.creado")', "  alCrear() {}", "}"]);
+    await w("src/escucha.ts", ['import { OnEvent } from "@nestjs/event-emitter";', "export class Escucha {", '  @OnEvent("user.created")', "  alCreate() {}", "}"]);
   });
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
-  it("un decorador propio que envuelve uno de ruta de Nest cuenta como endpoint", async () => {
-    const x = await tsParser.extract(leerRepo(dir));
-    expect(x.endpoints.filter((e) => e.metodo === "PUT").map((e) => `${e.metodo} ${e.ruta} L${e.linea}`).sort()).toEqual(["PUT /api/fijo L7", "PUT /api/login L5"]);
+  it("a custom decorator that wraps a Nest route one counts as an endpoint", async () => {
+    const x = await tsParser.extract(readRepo(dir));
+    expect(x.endpoints.filter((e) => e.method === "PUT").map((e) => `${e.method} ${e.path} L${e.line}`).sort()).toEqual(["PUT /api/fixed L7", "PUT /api/login L5"]);
   });
 
-  it("publicar con una clave llama en diferido a quien se suscribe con la misma; @Inject(TOKEN) va a la clase ligada", async () => {
-    const x = await tsParser.extract(leerRepo(dir));
-    const de = (r: string) => x.archivos.find((a) => a.ruta === r)!;
-    expect(de("src/aviso.service.ts").invoca).toEqual([
-      { desde: "AvisoService.mandar", archivo: "src/mail.port.ts", simbolo: "Huerfana.nadie", linea: 16 },
-      { desde: "AvisoService.mandar", archivo: "src/smtp.mail.ts", simbolo: "SmtpMail.enviar", linea: 15 },
-      { desde: "AvisoService.onModuleInit", archivo: "src/aviso.service.ts", simbolo: "AvisoService.mandar", linea: 7 },
-      { desde: "AvisoService.pedir", archivo: "src/aviso.service.ts", simbolo: "AvisoService.mandar", linea: 10, via: "AVISO_JOB" },
-      { desde: "AvisoService.pedir", archivo: "src/escucha.ts", simbolo: "Escucha.alCrear", linea: 11, via: '"usuario.creado"' },
+  it("publishing with a key calls, deferred, whoever subscribes with the same one; @Inject(TOKEN) goes to the bound class", async () => {
+    const x = await tsParser.extract(readRepo(dir));
+    const source = (r: string) => x.files.find((a) => a.path === r)!;
+    expect(source("src/notice.service.ts").invokes).toEqual([
+      { from: "NoticeService.mandar", file: "src/mail.port.ts", symbol: "Orphan.nadie", line: 16 },
+      { from: "NoticeService.mandar", file: "src/smtp.mail.ts", symbol: "SmtpMail.send", line: 15 },
+      { from: "NoticeService.onModuleInit", file: "src/notice.service.ts", symbol: "NoticeService.mandar", line: 7 },
+      { from: "NoticeService.request", file: "src/escucha.ts", symbol: "Escucha.alCreate", line: 11, via: '"user.created"' },
+      { from: "NoticeService.request", file: "src/notice.service.ts", symbol: "NoticeService.mandar", line: 10, via: "NOTICE_JOB" },
     ]);
-    // `any` e interfaz sin implementación: se registran; `Set.add` (de la librería estándar) no.
-    expect(de("src/aviso.service.ts").sinResolver).toEqual([
-      { desde: "AvisoService.pedir", linea: 10, llamada: "this.cola.enqueue" },
-      { desde: "AvisoService.pedir", linea: 11, llamada: "this.bus.emit" },
-      { desde: "AvisoService.mandar", linea: 16, llamada: "this.h.nadie" },
+    // `any` and an interface without an implementation: they are recorded; `Set.add` (from the standard library) is
+    // not.
+    expect(source("src/notice.service.ts").unresolved).toEqual([
+      { from: "NoticeService.request", line: 10, call: "this.queue.enqueue" },
+      { from: "NoticeService.request", line: 11, call: "this.bus.emit" },
+      { from: "NoticeService.mandar", line: 16, call: "this.h.nadie" },
     ]);
   });
 });
 
-describe("ts-parser: tipos de request y response en Nest", () => {
+describe("ts-parser: request and response types in Nest", () => {
   let dir: string;
   beforeAll(async () => {
     const { mkdir, writeFile } = await import("node:fs/promises");
-    dir = await mkdtemp(join(tmpdir(), "brain-tipos-"));
+    dir = await mkdtemp(join(tmpdir(), "brain-types-"));
     const w = async (p: string, t: string[]) => {
       await mkdir(dirname(join(dir, p)), { recursive: true });
       await writeFile(join(dir, p), t.join("\n") + "\n");
     };
     await w("package.json", [JSON.stringify({ name: "x", dependencies: { "@nestjs/common": "10" } })]);
-    await w("src/turno.ts", [
-      "export interface Turno { id: string; dia: string }",
-      "export class CrearTurnoDto {",
-      "  dia: string;",
-      "  nota?: string;",
-      "  private interno: number;",
+    await w("src/appointment.ts", [
+      "export interface Appointment { id: string; day: string }",
+      "export class CreateAppointmentDto {",
+      "  day: string;",
+      "  note?: string;",
+      "  private internal: number;",
       "}",
       "export declare const FormBody: () => ParameterDecorator;",
     ]);
-    await w("src/turno.service.ts", [
-      'import type { Turno } from "./turno";',
-      "export class TurnoService {",
-      "  async crear(): Promise<Turno> { return { id: '1', dia: 'lunes' }; }",
-      "  listar(): Array<Turno> { return []; }",
-      "  mapa(): Promise<Record<string, unknown>> { return Promise.resolve({}); }",
-      "  estado(activo: boolean) { return { ok: true, mensaje: 'listo', activo }; }",
-      "  mixto(x: boolean) { if (x) return 1; return this.listar(); }",
+    await w("src/appointment.service.ts", [
+      'import type { Appointment } from "./appointment";',
+      "export class AppointmentService {",
+      "  async create(): Promise<Appointment> { return { id: '1', day: 'lunes' }; }",
+      "  list(): Array<Appointment> { return []; }",
+      "  map(): Promise<Record<string, unknown>> { return Promise.resolve({}); }",
+      "  status(active: boolean) { return { ok: true, message: 'ready', active }; }",
+      "  mixto(x: boolean) { if (x) return 1; return this.list(); }",
       "}",
     ]);
-    await w("src/turno.controller.ts", [
+    await w("src/appointment.controller.ts", [
       'import { Body, Controller, Get, Post, Query } from "@nestjs/common";',
-      'import { CrearTurnoDto, FormBody } from "./turno";',
-      'import { TurnoService } from "./turno.service";',
-      '@Controller("turnos")',
-      "export class TurnoController {",
-      "  constructor(private readonly svc: TurnoService) {}",
+      'import { CreateAppointmentDto, FormBody } from "./appointment";',
+      'import { AppointmentService } from "./appointment.service";',
+      '@Controller("appointments")',
+      "export class AppointmentController {",
+      "  constructor(private readonly svc: AppointmentService) {}",
       "  @Post()",
-      "  crear(@Body() dto: CrearTurnoDto) { return this.svc.crear(); }",
+      "  create(@Body() dto: CreateAppointmentDto) { return this.svc.create(); }",
       '  @Post("form")',
-      "  porFormulario(@FormBody() dto: CrearTurnoDto) { return this.svc.crear(); }",
+      "  porFormulario(@FormBody() dto: CreateAppointmentDto) { return this.svc.create(); }",
       "  @Get()",
-      "  async listar() { return await this.svc.listar(); }",
-      '  @Get("mapa")',
-      "  mapa() { return this.svc.mapa(); }",
-      '  @Get("estado")',
-      "  estado() { return this.svc.estado(true); }",
-      '  @Get("salud")',
-      "  salud() { return { ok: true, version: 2 }; }",
+      "  async list() { return await this.svc.list(); }",
+      '  @Get("map")',
+      "  map() { return this.svc.map(); }",
+      '  @Get("status")',
+      "  status() { return this.svc.status(true); }",
+      '  @Get("health")',
+      "  health() { return { ok: true, version: 2 }; }",
       '  @Get("ramas")',
-      "  ramas(@Query(\"desde\") desde: string, @Query(\"limite\") limite?: number) { if (!desde) return { ok: false, motivo: \"falta\" }; return { ok: true, total: 3 }; }",
+      "  ramas(@Query(\"desde\") desde: string, @Query(\"limite\") limite?: number) { if (!desde) return { ok: false, reason: \"falta\" }; return { ok: true, total: 3 }; }",
       '  @Get("filtrar")',
-      "  filtrar(@Query() filtro: CrearTurnoDto) { return this.svc.listar(); }",
+      "  filtrar(@Query() filter: CreateAppointmentDto) { return this.svc.list(); }",
       '  @Get("mixto")',
       "  mixto() { return this.svc.mixto(true); }",
       "}",
@@ -682,43 +686,43 @@ describe("ts-parser: tipos de request y response en Nest", () => {
   });
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
-  it("sin tipo de retorno anotado sigue la delegación; el cuerpo también llega por un decorador propio", async () => {
-    const x = await tsParser.extract(leerRepo(dir));
-    expect(x.endpoints.map((e) => `${e.metodo} ${e.ruta}: ${e.request} → ${e.response}${e.query ? ` ?${e.query}` : ""}`).sort()).toEqual([
-      "GET /turnos/estado: null → TurnoService.estado:respuesta",
-      "GET /turnos/filtrar: null → Turno[] ?CrearTurnoDto",
-      "GET /turnos/mapa: null → Record<string, unknown>",
-      "GET /turnos/mixto: null → null",
-      "GET /turnos/ramas: null → TurnoController.ramas:respuesta ?TurnoController.ramas:query",
-      "GET /turnos/salud: null → TurnoController.salud:respuesta",
-      "GET /turnos: null → Turno[]",
-      "POST /turnos/form: CrearTurnoDto → Turno",
-      "POST /turnos: CrearTurnoDto → Turno",
+  it("without an annotated return type it follows delegation; the body also arrives through a custom decorator", async () => {
+    const x = await tsParser.extract(readRepo(dir));
+    expect(x.endpoints.map((e) => `${e.method} ${e.path}: ${e.request} → ${e.response}${e.query ? ` ?${e.query}` : ""}`).sort()).toEqual([
+      "GET /appointments/filtrar: null → Appointment[] ?CreateAppointmentDto",
+      "GET /appointments/health: null → AppointmentController.health:response",
+      "GET /appointments/map: null → Record<string, unknown>",
+      "GET /appointments/mixto: null → null",
+      "GET /appointments/ramas: null → AppointmentController.ramas:response ?AppointmentController.ramas:query",
+      "GET /appointments/status: null → AppointmentService.status:response",
+      "GET /appointments: null → Appointment[]",
+      "POST /appointments/form: CreateAppointmentDto → Appointment",
+      "POST /appointments: CreateAppointmentDto → Appointment",
     ]);
-    const formas = x.formas[""]!;
-    expect(formas["CrearTurnoDto"]).toEqual({ dia: "string", nota: "string | undefined" });
-    expect(formas["TurnoController.salud:respuesta"]).toEqual({ ok: "boolean", version: "number" });
-    // Dos `return` con objetos literales: una sola forma; lo que no está en los dos lleva `?`.
-    expect(formas["TurnoController.ramas:respuesta"]).toEqual({ ok: "boolean", "motivo?": "string", "total?": "number" });
-    expect(formas["TurnoController.ramas:query"]).toEqual({ desde: "string", "limite?": "number" });
-    expect(formas["TurnoService.estado:respuesta"]).toEqual({ activo: "boolean", mensaje: "string", ok: "boolean" });
+    const shapes = x.shapes[""]!;
+    expect(shapes["CreateAppointmentDto"]).toEqual({ day: "string", note: "string | undefined" });
+    expect(shapes["AppointmentController.health:response"]).toEqual({ ok: "boolean", version: "number" });
+    // Two `return` statements with object literals: a single shape; what is not in both carries `?`.
+    expect(shapes["AppointmentController.ramas:response"]).toEqual({ ok: "boolean", "reason?": "string", "total?": "number" });
+    expect(shapes["AppointmentController.ramas:query"]).toEqual({ desde: "string", "limite?": "number" });
+    expect(shapes["AppointmentService.status:response"]).toEqual({ active: "boolean", message: "string", ok: "boolean" });
   });
 });
 
-describe("tablasDeSql (Kysely sql`…`)", () => {
-  it("escrituras, lecturas, comillas y esquema; ignora CTE y FROM de funciones", async () => {
-    const { tablasDeSql } = await import("../src/ts-parser.js");
-    const r = (s: string) => tablasDeSql(s).map((x) => `${x.verbo} ${x.tabla} +${x.saltos}`);
-    expect(r("\n  UPDATE `user` SET api_token = NULL\n  WHERE id = ?")).toEqual(["escribe_en user +1"]);
-    expect(r("SELECT the_value FROM mockup m JOIN app.club c ON c.id = m.club_id")).toEqual(["lee_de mockup +0", "lee_de club +0"]);
-    expect(r("DELETE FROM payment WHERE id = ?")).toEqual(["escribe_en payment +0"]);
-    expect(r("INSERT INTO invoice (a) SELECT a FROM payment")).toEqual(["escribe_en invoice +0", "lee_de payment +0"]);
-    expect(r("WITH ult AS (SELECT * FROM pago) SELECT EXTRACT(YEAR FROM fecha) FROM ult")).toEqual(["lee_de pago +0"]);
-    expect(r("INSERT INTO top (a, b) VALUES (?, ?) ON DUPLICATE KEY UPDATE b = VALUES(b)")).toEqual(["escribe_en top +0"]);
+describe("sqlTables (Kysely sql`…`)", () => {
+  it("writes, reads, quotes and schema; ignores CTEs and function FROMs", async () => {
+    const { sqlTables } = await import("../src/ts-parser.js");
+    const r = (s: string) => sqlTables(s).map((x) => `${x.verb} ${x.table} +${x.hops}`);
+    expect(r("\n  UPDATE `user` SET api_token = NULL\n  WHERE id = ?")).toEqual(["writes_to user +1"]);
+    expect(r("SELECT the_value FROM mockup m JOIN app.club c ON c.id = m.club_id")).toEqual(["reads_from mockup +0", "reads_from club +0"]);
+    expect(r("DELETE FROM payment WHERE id = ?")).toEqual(["writes_to payment +0"]);
+    expect(r("INSERT INTO invoice (a) SELECT a FROM payment")).toEqual(["writes_to invoice +0", "reads_from payment +0"]);
+    expect(r("WITH ult AS (SELECT * FROM payment) SELECT EXTRACT(YEAR FROM date) FROM ult")).toEqual(["reads_from payment +0"]);
+    expect(r("INSERT INTO top (a, b) VALUES (?, ?) ON DUPLICATE KEY UPDATE b = VALUES(b)")).toEqual(["writes_to top +0"]);
   });
 });
 
-describe("ts-parser: pantallas y navegación del front", () => {
+describe("ts-parser: front-end screens and navigation", () => {
   let dir: string;
   beforeAll(async () => {
     const { mkdir, writeFile } = await import("node:fs/promises");
@@ -728,7 +732,7 @@ describe("ts-parser: pantallas y navegación del front", () => {
       await writeFile(join(dir, p), t.join("\n"));
     };
     await w("package.json", ['{ "name": "front", "dependencies": { "react-router": "7.0.0" } }']);
-    await w("src/rutas.ts", ['export const ROUTES = { login: "/login", home: "/", perfil: "/perfil/:id" } as const;']);
+    await w("src/routes.ts", ['export const ROUTES = { login: "/login", home: "/", profile: "/profile/:id" } as const;']);
     await w("src/lib.tsx", [
       "export declare function Navigate(p: any): any;",
       "export declare function Link(p: any): any;",
@@ -737,28 +741,28 @@ describe("ts-parser: pantallas y navegación del front", () => {
       "export const lazyScreen = (load: () => Promise<any>, pick: (m: any) => any) => async () => ({ Component: pick(await load()) });",
     ]);
     await w("src/api.ts", ["export const api = { login: (u: string) => fetch(`/api/login?u=${u}`) };"]);
-    await w("src/Perfil.tsx", ["export function Perfil() { return null; }"]);
+    await w("src/Profile.tsx", ["export function Profile() { return null; }"]);
     await w("src/Login.tsx", [
       'import { memo, useNavigate, Link } from "./lib";',
-      'import { ROUTES } from "./rutas";',
+      'import { ROUTES } from "./routes";',
       'import { api } from "./api";',
       "function Formulario(p: { onOk: () => void }) { api.login(\"x\"); p.onOk(); return null; }",
       "export const Login = memo(() => {",
       "  const navigate = useNavigate();",
-      "  return <div><Formulario onOk={() => navigate(ROUTES.home)} /><Link to={`/perfil/${7}`} /></div>;",
+      "  return <div><Formulario onOk={() => navigate(ROUTES.home)} /><Link to={`/profile/${7}`} /></div>;",
       "});",
     ]);
     await w("src/router.tsx", [
       'import { Navigate, lazyScreen } from "./lib";',
-      'import { ROUTES } from "./rutas";',
+      'import { ROUTES } from "./routes";',
       'import { Login } from "./Login";',
       "function RequireAuth() { return <Navigate to={ROUTES.login} replace />; }",
       "function Shell() { return null; }",
-      "const MENU = [{ path: ROUTES.perfil, titulo: \"Perfil\" }];",
-      "export const rutas = [",
+      "const MENU = [{ path: ROUTES.profile, title: \"Profile\" }];",
+      "export const routes = [",
       "  { element: <RequireAuth />, children: [",
       "    { path: ROUTES.home, element: <Shell />, children: [",
-      '      { path: "perfil/:id", lazy: lazyScreen(() => import("./Perfil"), (m) => m.Perfil) },',
+      '      { path: "profile/:id", lazy: lazyScreen(() => import("./Profile"), (m) => m.Profile) },',
       "    ] },",
       "  ] },",
       "  { path: ROUTES.login, element: <Login /> },",
@@ -767,32 +771,32 @@ describe("ts-parser: pantallas y navegación del front", () => {
   });
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
-  it("rutas con su componente (directo, memo o diferido), paths anidados y lo que las envuelve", async () => {
-    const x = await tsParser.extract(leerRepo(dir));
-    const p = x.pantallas.map((s) => `${s.ruta} ${s.componente?.simbolo} [${s.envuelta.map((e) => e.simbolo).join(">")}] L${s.linea}`).sort();
-    expect(p).toEqual(["/login Login [] L13", "/perfil/{id} Perfil [RequireAuth>Shell] L10"]);
+  it("routes with their component (direct, memo or lazy), nested paths and what wraps them", async () => {
+    const x = await tsParser.extract(readRepo(dir));
+    const p = x.screens.map((s) => `${s.path} ${s.component?.symbol} [${s.wrappedIn.map((e) => e.symbol).join(">")}] L${s.line}`).sort();
+    expect(p).toEqual(["/login Login [] L13", "/profile/{id} Profile [RequireAuth>Shell] L10"]);
   });
 
-  it("navegaciones: navigate, enlaces, redirecciones de guardas e ítems de menú", async () => {
-    const x = await tsParser.extract(leerRepo(dir));
-    const n = x.navegaciones.map((v) => `${v.tipo} ${v.ruta} ${v.desde} ${v.archivo}#L${v.linea}`).sort();
+  it("navigations: navigate, links, guard redirects and menu items", async () => {
+    const x = await tsParser.extract(readRepo(dir));
+    const n = x.navigations.map((v) => `${v.type} ${v.path} ${v.from} ${v.file}#L${v.line}`).sort();
     expect(n).toEqual([
-      "enlace /perfil/{id} null src/router.tsx#L6",
-      "enlace /perfil/{param} Login src/Login.tsx#L7",
-      "navega / Login src/Login.tsx#L7",
-      "redirige /login RequireAuth src/router.tsx#L4",
+      "link /profile/{id} null src/router.tsx#L6",
+      "link /profile/{param} Login src/Login.tsx#L7",
+      "navigate / Login src/Login.tsx#L7",
+      "redirect /login RequireAuth src/router.tsx#L4",
     ]);
   });
 
-  it("un componente envuelto en memo es un símbolo y dibujar <X /> cuenta como llamarlo", async () => {
-    const x = await tsParser.extract(leerRepo(dir));
-    const login = x.archivos.find((a) => a.ruta === "src/Login.tsx")!;
-    expect(login.simbolos.map((s) => s.nombre)).toContain("Login");
-    expect(login.invoca?.filter((i) => i.desde === "Login").map((i) => i.simbolo)).toContain("Formulario");
+  it("a component wrapped in memo is a symbol and drawing <X /> counts as calling it", async () => {
+    const x = await tsParser.extract(readRepo(dir));
+    const login = x.files.find((a) => a.path === "src/Login.tsx")!;
+    expect(login.symbols.map((s) => s.name)).toContain("Login");
+    expect(login.invokes?.filter((i) => i.from === "Login").map((i) => i.symbol)).toContain("Formulario");
   });
 });
 
-describe("ts-parser: Vue 3 con vue-router y componentes de un solo archivo", () => {
+describe("ts-parser: Vue 3 with vue-router and single-file components", () => {
   let dir: string;
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), "brain-vue-"));
@@ -802,57 +806,56 @@ describe("ts-parser: Vue 3 con vue-router y componentes de un solo archivo", () 
     };
     await w("package.json", ['{ "name": "web", "dependencies": { "vue": "3.4.0", "vue-router": "4.3.0", "axios": "1.6.0" } }']);
     await w("src/api/http.ts", ['import axios from "axios";', "export const http = axios.create({ baseURL: import.meta.env.VITE_API_URL });"]);
-    await w("src/api/reservas.ts", ['import { http } from "./http";', "export const reservasApi = {", "  listar: () => http.get(`/reservas`),", "  crear: (r: unknown) => http.post(`/reservas`, r),", "};"]);
+    await w("src/api/bookings.ts", ['import { http } from "./http";', "export const bookingsApi = {", "  list: () => http.get(`/bookings`),", "  create: (r: unknown) => http.post(`/bookings`, r),", "};"]);
     await w("src/router/index.ts", [
       'import { createRouter, createWebHistory } from "vue-router";',
-      'import Inicio from "../views/Inicio.vue";',
+      'import Home from "../views/Home.vue";',
       "export const router = createRouter({ history: createWebHistory(), routes: [",
-      '  { path: "/", name: "inicio", component: Inicio },',
-      '  { path: "/reservas", component: () => import("../views/ReservasView.vue"), children: [',
-      '    { path: ":id", name: "detalle", component: () => import("../views/reservas/index.vue") },',
+      '  { path: "/", name: "home", component: Home },',
+      '  { path: "/bookings", component: () => import("../views/BookingsView.vue"), children: [',
+      '    { path: ":id", name: "detail", component: () => import("../views/bookings/index.vue") },',
       "  ] },",
       "] });",
     ]);
-    await w("src/views/Inicio.vue", ["<template>", '  <router-link to="/reservas">Reservar</router-link>', '  <router-link :to="`/reservas/${r.id}`">Ver</router-link>', "  <router-link :to=\"{ name: 'detalle', params: { id: 1 } }\">Detalle</router-link>", "</template>", '<script setup lang="ts">', "const x = 1;", "</script>"]);
-    await w("src/views/ReservasView.vue", [
+    await w("src/views/Home.vue", ["<template>", '  <router-link to="/bookings">Book</router-link>', '  <router-link :to="`/bookings/${r.id}`">Ver</router-link>', "  <router-link :to=\"{ name: 'detail', params: { id: 1 } }\">Detail</router-link>", "</template>", '<script setup lang="ts">', "const x = 1;", "</script>"]);
+    await w("src/views/BookingsView.vue", [
       "<template>",
-      '  <button @click="$router.push(\'/reservas/1\')">Ver</button>',
+      '  <button @click="$router.push(\'/bookings/1\')">Ver</button>',
       "</template>",
       '<script setup lang="ts">',
       'import { onMounted } from "vue";',
-      'import { reservasApi } from "../api/reservas";',
+      'import { bookingsApi } from "../api/bookings";',
       'import { useRouter } from "vue-router";',
       "const router = useRouter();",
-      'const cargar = async () => { await reservasApi.listar(); router.push({ name: "inicio" }); };',
-      "onMounted(() => cargar());",
+      'const load = async () => { await bookingsApi.list(); router.push({ name: "home" }); };',
+      "onMounted(() => load());",
       "</script>",
     ]);
-    await w("src/views/reservas/index.vue", ["<script setup>", 'import { reservasApi } from "../../api/reservas";', "reservasApi.crear({});", "</script>"]);
+    await w("src/views/bookings/index.vue", ["<script setup>", 'import { bookingsApi } from "../../api/bookings";', "bookingsApi.create({});", "</script>"]);
   });
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
-  it("pantallas con su componente .vue, navegaciones del template y llamadas desde el script", () => {
-    const x = tsParser.extract(leerRepo(dir)) as Extraccion;
-    expect(x.pantallas.find((p) => p.ruta === "/reservas/{id}")!.envuelta).toEqual([{ archivo: "src/views/ReservasView.vue", simbolo: "ReservasView" }]);
-    expect(x.pantallas.map((p) => `${p.ruta} ${p.componente?.archivo}#${p.componente?.simbolo}`).sort()).toEqual([
-      "/ src/views/Inicio.vue#Inicio",
-      // `/reservas` tiene hijas: es el layout que las envuelve, no una pantalla.
-      "/reservas/{id} src/views/reservas/index.vue#reservasIndex",
+  it("screens with their .vue component, template navigations and calls from the script", () => {
+    const x = tsParser.extract(readRepo(dir)) as Extraction;
+    expect(x.screens.find((p) => p.path === "/bookings/{id}")!.wrappedIn).toEqual([{ file: "src/views/BookingsView.vue", symbol: "BookingsView" }]);
+    expect(x.screens.map((p) => `${p.path} ${p.component?.file}#${p.component?.symbol}`).sort()).toEqual([
+      "/ src/views/Home.vue#Home",
+      // `/reservas` has children: it is the layout that wraps them, not a screen.
+      "/bookings/{id} src/views/bookings/index.vue#bookingsIndex",
     ]);
-    expect(x.navegaciones.map((n) => `${n.archivo}#${n.linea} ${n.desde} ${n.ruta} ${n.tipo}`).sort()).toEqual([
-      "src/views/Inicio.vue#2 Inicio /reservas enlace",
-      // Plantilla con parámetro y ruta nombrada, en el template; ruta nombrada desde el script.
-      "src/views/Inicio.vue#3 Inicio /reservas/{id} enlace",
-      "src/views/Inicio.vue#4 Inicio /reservas/{id} enlace",
-      "src/views/ReservasView.vue#2 ReservasView /reservas/1 navega",
-      "src/views/ReservasView.vue#9 cargar / navega",
+    expect(x.navigations.map((n) => `${n.file}#${n.line} ${n.from} ${n.path} ${n.type}`).sort()).toEqual([
+      "src/views/BookingsView.vue#2 BookingsView /bookings/1 navigate",
+      "src/views/BookingsView.vue#9 load / navigate",
+      "src/views/Home.vue#2 Home /bookings link",
+      "src/views/Home.vue#3 Home /bookings/{id} link",
+      "src/views/Home.vue#4 Home /bookings/{id} link",
     ]);
-    expect(x.llamadas.map((l) => `${l.archivo}#${l.linea} ${l.metodo} ${l.url.texto}`).sort()).toEqual(["src/api/reservas.ts#3 GET ${env:VITE_API_URL}/reservas", "src/api/reservas.ts#4 POST ${env:VITE_API_URL}/reservas"]);
-    // El componente llega a la función que llama a la API.
-    const vista = x.archivos.find((a) => a.ruta === "src/views/ReservasView.vue")!;
-    expect(vista.lenguaje).toBe("vue");
-    expect(vista.invoca?.map((i) => `${i.desde} → ${i.archivo}#${i.simbolo}`).sort()).toEqual(["ReservasView → src/views/ReservasView.vue#cargar", "cargar → src/api/reservas.ts#reservasApi.listar"]);
-    expect(x.archivos.find((a) => a.ruta === "src/views/reservas/index.vue")!.invoca?.map((i) => `${i.desde} → ${i.simbolo}`)).toEqual(["reservasIndex → reservasApi.crear"]);
+    expect(x.calls.map((l) => `${l.file}#${l.line} ${l.method} ${l.url.text}`).sort()).toEqual(["src/api/bookings.ts#3 GET ${env:VITE_API_URL}/bookings", "src/api/bookings.ts#4 POST ${env:VITE_API_URL}/bookings"]);
+    // The component reaches the function that calls the API.
+    const view = x.files.find((a) => a.path === "src/views/BookingsView.vue")!;
+    expect(view.language).toBe("vue");
+    expect(view.invokes?.map((i) => `${i.from} → ${i.file}#${i.symbol}`).sort()).toEqual(["BookingsView → src/views/BookingsView.vue#load", "load → src/api/bookings.ts#bookingsApi.list"]);
+    expect(x.files.find((a) => a.path === "src/views/bookings/index.vue")!.invokes?.map((i) => `${i.from} → ${i.symbol}`)).toEqual(["bookingsIndex → bookingsApi.create"]);
   });
 });
 
@@ -874,9 +877,9 @@ describe("ts-parser: pantallas de React Router v5", () => {
     ]);
     await w("src/pages/Login.tsx", ["export default function Login() { return null; }"]);
     await w("src/pages/Club.tsx", ["export default function Club() { return null; }"]);
-    await w("src/pages/Pago.tsx", ["export default function Pago() { return null; }"]);
+    await w("src/pages/Payment.tsx", ["export default function Payment() { return null; }"]);
     await w("src/pages/Panel.tsx", ["export function Panel() { return null; }"]);
-    await w("src/pages/Usuarios.tsx", ["export function Usuarios() { return null; }"]);
+    await w("src/pages/Users.tsx", ["export function Users() { return null; }"]);
     await w("src/LayoutRoute.tsx", [
       'import { Route } from "./lib";',
       "export default function LayoutRoute(p: any) { return <Route {...p} />; }",
@@ -885,10 +888,10 @@ describe("ts-parser: pantallas de React Router v5", () => {
       'import { Route, Switch, Redirect, lazy } from "./lib";',
       'import LayoutRoute from "./LayoutRoute";',
       'import { Panel } from "./pages/Panel";',
-      'import { Usuarios } from "./pages/Usuarios";',
+      'import { Users } from "./pages/Users";',
       'const Login = lazy (() => import ("./pages/Login"));',
       'const Club = lazy(() => import("./pages/Club"));',
-      'const Pago = lazy(() => import("./pages/Pago"));',
+      'const Payment = lazy(() => import("./pages/Payment"));',
       "export function App() {",
       "  return <Switch>",
       '    <Route exact path="/" render={() => <Redirect to="/login" />} />',
@@ -896,10 +899,10 @@ describe("ts-parser: pantallas de React Router v5", () => {
       '    <Route exact path="/club/:id">',
       "      <Club />",
       "    </Route>",
-      '    <Route path="/pago" render={() => <Pago />} />',
+      '    <Route path="/payment" render={() => <Payment />} />',
       '    <Route path="/admin">',
       "      <Panel>",
-      '        <Route exact path="/admin/usuarios" component={Usuarios} />',
+      '        <Route exact path="/admin/users" component={Users} />',
       "      </Panel>",
       "    </Route>",
       "  </Switch>;",
@@ -908,14 +911,14 @@ describe("ts-parser: pantallas de React Router v5", () => {
   });
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
-  it("componente como hijo, por render o diferido con lazy; envolturas propias; sin redirecciones ni layouts como pantallas", async () => {
-    const x = await tsParser.extract(leerRepo(dir));
-    const p = x.pantallas.map((s) => `${s.ruta} ${s.componente?.simbolo} ${s.componente?.archivo} [${s.envuelta.map((e) => e.simbolo).join(">")}] L${s.linea}`).sort();
+  it("component as a child, by render or lazy-loaded; own wrappers; no redirects or layouts as screens", async () => {
+    const x = await tsParser.extract(readRepo(dir));
+    const p = x.screens.map((s) => `${s.path} ${s.component?.symbol} ${s.component?.file} [${s.wrappedIn.map((e) => e.symbol).join(">")}] L${s.line}`).sort();
     expect(p).toEqual([
-      "/admin/usuarios Usuarios src/pages/Usuarios.tsx [Panel] L18",
+      "/admin/users Users src/pages/Users.tsx [Panel] L18",
       "/club/{id} Club src/pages/Club.tsx [] L12",
       "/login Login src/pages/Login.tsx [LayoutRoute] L11",
-      "/pago Pago src/pages/Pago.tsx [] L15",
+      "/payment Payment src/pages/Payment.tsx [] L15",
     ]);
   });
 });
@@ -938,72 +941,72 @@ describe("ts-parser: pantallas de React Navigation", () => {
       'import { useNavigation } from "../../lib";',
       "export function HomeScreen() {",
       "  const navigation = useNavigation();",
-      '  navigation.navigate("perfilScreen", { id: 1 });',
-      '  navigation.navigate({ name: "ajustesScreen" });',
+      '  navigation.navigate("profileScreen", { id: 1 });',
+      '  navigation.navigate({ name: "settingsScreen" });',
       "  return null;",
       "}",
     ]);
     await w("src/features/home/index.ts", ['export { HomeScreen } from "./HomeScreen";']);
-    await w("src/features/perfil/PerfilScreen.tsx", [
+    await w("src/features/profile/ProfileScreen.tsx", [
       'import { useNavigation } from "../../lib";',
-      "export default function PerfilScreen() {",
+      "export default function ProfileScreen() {",
       "  const navigation = useNavigation();",
       '  navigation.reset({ index: 0, routes: [{ name: "homeScreen" }] });',
       "  return null;",
       "}",
     ]);
-    await w("src/features/ajustes/Ajustes.tsx", ["export function Ajustes(p: any) { return null; }"]);
+    await w("src/features/settings/Settings.tsx", ["export function Settings(p: any) { return null; }"]);
     await w("src/navigation/HomeStack.tsx", [
       'import { Stack } from "../lib";',
       'import { HomeScreen } from "../features/home";',
-      'import PerfilScreen from "../features/perfil/PerfilScreen";',
-      'import { Ajustes } from "../features/ajustes/Ajustes";',
+      'import ProfileScreen from "../features/profile/ProfileScreen";',
+      'import { Settings } from "../features/settings/Settings";',
       "export function HomeStack() {",
       "  return <Stack.Navigator>",
       '    <Stack.Screen name="homeScreen" component={HomeScreen} />',
-      '    <Stack.Screen name="perfilScreen" component={PerfilScreen as any} />',
-      '    <Stack.Screen name="ajustesScreen">{(props) => <Ajustes {...props} />}</Stack.Screen>',
+      '    <Stack.Screen name="profileScreen" component={ProfileScreen as any} />',
+      '    <Stack.Screen name="settingsScreen">{(props) => <Settings {...props} />}</Stack.Screen>',
       "  </Stack.Navigator>;",
       "}",
     ]);
   });
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
-  it("cada Screen es una pantalla /<name> con su componente real, aunque venga de un barril o de una función hija", async () => {
-    const x = await tsParser.extract(leerRepo(dir));
-    const p = x.pantallas.map((s) => `${s.ruta} ${s.componente?.simbolo} ${s.componente?.archivo} L${s.linea}`).sort();
+  it("each Screen is a /<name> screen with its real component, even if it comes from a barrel or a child function", async () => {
+    const x = await tsParser.extract(readRepo(dir));
+    const p = x.screens.map((s) => `${s.path} ${s.component?.symbol} ${s.component?.file} L${s.line}`).sort();
     expect(p).toEqual([
-      "/ajustesScreen Ajustes src/features/ajustes/Ajustes.tsx L9",
       "/homeScreen HomeScreen src/features/home/HomeScreen.tsx L7",
-      "/perfilScreen PerfilScreen src/features/perfil/PerfilScreen.tsx L8",
+      "/profileScreen ProfileScreen src/features/profile/ProfileScreen.tsx L8",
+      "/settingsScreen Settings src/features/settings/Settings.tsx L9",
     ]);
   });
 
-  it("navegaciones por nombre: navigate(nombre), navigate({ name }) y reset({ routes })", async () => {
-    const x = await tsParser.extract(leerRepo(dir));
-    const n = x.navegaciones.map((v) => `${v.tipo} ${v.ruta} ${v.desde} ${v.archivo}#L${v.linea}`).sort();
+  it("navigations by name: navigate(name), navigate({ name }) and reset({ routes })", async () => {
+    const x = await tsParser.extract(readRepo(dir));
+    const n = x.navigations.map((v) => `${v.type} ${v.path} ${v.from} ${v.file}#L${v.line}`).sort();
     expect(n).toEqual([
-      "navega /ajustesScreen HomeScreen src/features/home/HomeScreen.tsx#L5",
-      "navega /perfilScreen HomeScreen src/features/home/HomeScreen.tsx#L4",
-      "redirige /homeScreen PerfilScreen src/features/perfil/PerfilScreen.tsx#L4",
+      "navigate /profileScreen HomeScreen src/features/home/HomeScreen.tsx#L4",
+      "navigate /settingsScreen HomeScreen src/features/home/HomeScreen.tsx#L5",
+      "redirect /homeScreen ProfileScreen src/features/profile/ProfileScreen.tsx#L4",
     ]);
   });
 });
 
-describe("eventos y colas: del código al contrato y al grafo", () => {
+describe("events and queues: from the code to the contract and the graph", () => {
   let dir: string, brain: string;
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), "brain-eventos-"));
     brain = join(dir, "brain");
     const repo = join(dir, "avisos");
-    const w = async (base: string, ruta: string, lineas: string[]) => {
-      await mkdir(dirname(join(base, ruta)), { recursive: true });
-      await writeFile(join(base, ruta), lineas.join("\n") + "\n");
+    const w = async (base: string, path: string, lines: string[]) => {
+      await mkdir(dirname(join(base, path)), { recursive: true });
+      await writeFile(join(base, path), lines.join("\n") + "\n");
     };
-    const pagina = (id: string, tipo: string, extra: string[] = []) => ["---", `id: ${id}`, `tipo: ${tipo}`, `nombre: ${id}`, `resumen: ${id}.`, ...extra, "---", `# ${id}`];
-    await w(brain, "technology/repo-avisos.md", pagina("repo-avisos", "repo"));
-    await w(brain, "technology/svc-avisos.md", pagina("svc-avisos", "svc", ["vive_en: [repo-avisos]"]));
-    await w(brain, "technology/queue-turno-creado.md", pagina("queue-turno-creado", "queue", ['aliases: ["turno.creado"]']));
+    const page = (id: string, type: string, extra: string[] = []) => ["---", `id: ${id}`, `type: ${type}`, `name: ${id}`, `summary: ${id}.`, ...extra, "---", `# ${id}`];
+    await w(brain, "technology/repo-avisos.md", page("repo-avisos", "repo"));
+    await w(brain, "technology/svc-avisos.md", page("svc-avisos", "svc", ["lives_in: [repo-avisos]"]));
+    await w(brain, "technology/queue-turno-creado.md", page("queue-turno-creado", "queue", ['aliases: ["turno.creado"]']));
     await w(repo, "package.json", ['{ "name": "avisos", "dependencies": { "@nestjs/common": "10" } }']);
     await w(repo, "src/turno.controller.ts", [
       'import { Controller, Post } from "@nestjs/common";',
@@ -1025,7 +1028,7 @@ describe("eventos y colas: del código al contrato y al grafo", () => {
       '    this.bus.send("sin.suscriptor");',
       '    this.vistos.add("no.es.evento");',
       "    this.bus.emit(String(Date.now()), {});",
-      "    const local = this.vistos.size > 0 ? 'a' : 'b';",
+      "    const local = this.vistos.size > 0 ? 'to' : 'b';",
       "    this.bus.emit(local, {});",
       "    return true;",
       "  }",
@@ -1036,140 +1039,141 @@ describe("eventos y colas: del código al contrato y al grafo", () => {
   });
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
-  it("el contrato lista lo que publica y consume; con página de cola, el servicio y el endpoint quedan unidos a ella", async () => {
-    const r = await indexar(join(dir, "avisos"), brain);
-    const contrato = r.contratos.find((c) => c.svc === "svc-avisos")!;
-    // `send` sin suscriptor, `Set.add` y una clave que es una variable suelta no son eventos; la constante se resuelve a su valor.
-    expect(contrato.eventos.map((e) => `${e.direccion} ${e.nombre} → ${e.cola} @ ${e.evidencia}`)).toEqual([
-      "consume turno.creado → queue-turno-creado @ repo-avisos:src/escucha.ts#L3",
-      "publica turno.creado → queue-turno-creado @ repo-avisos:src/turno.service.ts#L5",
-      "publica turno.recordatorio → null @ repo-avisos:src/turno.service.ts#L6",
+  it("the contract lists what it publishes and consumes; with a queue page, the service and the endpoint stay joined to it", async () => {
+    const r = await index(join(dir, "avisos"), brain);
+    const contract = r.contracts.find((c) => c.svc === "svc-avisos")!;
+    // `send` without a subscriber, `Set.add` and a key that is a loose variable are not events; the constant is
+    // resolved to its value.
+    expect(contract.events.map((e) => `${e.direction} ${e.name} → ${e.queue} @ ${e.evidence}`)).toEqual([
+      "consumes turno.creado → queue-turno-creado @ repo-avisos:src/escucha.ts#L3",
+      "publishes turno.creado → queue-turno-creado @ repo-avisos:src/turno.service.ts#L5",
+      "publishes turno.recordatorio → null @ repo-avisos:src/turno.service.ts#L6",
     ]);
-    expect(r.aristas.filter((a) => a.hasta === "queue-turno-creado").map((a) => `${a.desde} ${a.verbo} ${a.evidencia}`)).toEqual([
-      "svc-avisos consume_de repo-avisos:src/escucha.ts#L3",
-      "svc-avisos publica_en repo-avisos:src/turno.service.ts#L5",
+    expect(r.edges.filter((a) => a.to === "queue-turno-creado").map((a) => `${a.from} ${a.verb} ${a.evidence}`)).toEqual([
+      "svc-avisos consumes_from repo-avisos:src/escucha.ts#L3",
+      "svc-avisos publishes_to repo-avisos:src/turno.service.ts#L5",
     ]);
-    await escribirIndex(brain, r);
+    await writeIndex(brain, r);
     await compileDir(brain);
-    const g = JSON.parse(await readFile(join(brain, "_build/graph.json"), "utf8")) as { edges: Array<{ desde: string; verbo: string; hasta: string }> };
-    expect(g.edges.filter((e) => e.hasta === "queue-turno-creado").map((e) => `${e.desde} ${e.verbo}`)).toEqual([
-      "svc-avisos consume_de",
-      "svc-avisos publica_en",
-      "svc-avisos:POST:/turnos publica_en",
+    const g = JSON.parse(await readFile(join(brain, "_build/graph.json"), "utf8")) as { edges: Array<{ from: string; verb: string; to: string }> };
+    expect(g.edges.filter((e) => e.to === "queue-turno-creado").map((e) => `${e.from} ${e.verb}`)).toEqual([
+      "svc-avisos consumes_from",
+      "svc-avisos publishes_to",
+      "svc-avisos:POST:/turnos publishes_to",
     ]);
   });
 });
 
-describe("esquema-parser: tablas, columnas y claves foráneas desde DDL en cualquier archivo", () => {
+describe("schema-parser: tables, columns and foreign keys from DDL in any file", () => {
   let dir: string, brain: string, repo: string;
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), "brain-esquema-"));
     brain = join(dir, "brain");
     repo = join(dir, "agenda");
-    const w = async (base: string, ruta: string, lineas: string[]) => {
-      await mkdir(dirname(join(base, ruta)), { recursive: true });
-      await writeFile(join(base, ruta), lineas.join("\n") + "\n");
+    const w = async (base: string, path: string, lines: string[]) => {
+      await mkdir(dirname(join(base, path)), { recursive: true });
+      await writeFile(join(base, path), lines.join("\n") + "\n");
     };
-    const pagina = (id: string, tipo: string, extra: string[] = []) => ["---", `id: ${id}`, `tipo: ${tipo}`, `nombre: ${id}`, `resumen: ${id}.`, ...extra, "---", `# ${id}`];
-    await w(brain, "technology/repo-agenda.md", pagina("repo-agenda", "repo"));
-    await w(brain, "technology/tabla-turno.md", pagina("tabla-turno", "tabla", ["aliases: [turno]"]));
-    await w(brain, "technology/tabla-paciente.md", pagina("tabla-paciente", "tabla", ["aliases: [paciente]"]));
-    // La página usa el nombre de la clase; la tabla física, snake_case.
-    await w(brain, "technology/tabla-salaespera.md", pagina("tabla-salaespera", "tabla", ["aliases: [SalaEspera]"]));
-    await w(repo, "db/002_sala.sql", ["CREATE TABLE sala_espera (id INT PRIMARY KEY, capacidad INT);"]);
+    const page = (id: string, type: string, extra: string[] = []) => ["---", `id: ${id}`, `type: ${type}`, `name: ${id}`, `summary: ${id}.`, ...extra, "---", `# ${id}`];
+    await w(brain, "technology/repo-agenda.md", page("repo-agenda", "repo"));
+    await w(brain, "technology/table-appointment.md", page("table-appointment", "table", ["aliases: [appointment]"]));
+    await w(brain, "technology/table-patient.md", page("table-patient", "table", ["aliases: [patient]"]));
+    // The page uses the class name; the physical table, snake_case.
+    await w(brain, "technology/table-salaespera.md", page("table-salaespera", "table", ["aliases: [RoomEspera]"]));
+    await w(repo, "db/002_room.sql", ["CREATE TABLE room_espera (id INT PRIMARY KEY, capacidad INT);"]);
     await w(repo, "db/001_inicial.sql", [
-      "CREATE TABLE paciente (",
+      "CREATE TABLE patient (",
       "  id INT NOT NULL AUTO_INCREMENT,",
-      "  nombre VARCHAR(120) NOT NULL,",
+      "  name VARCHAR(120) NOT NULL,",
       "  apodo VARCHAR(40),",
       "  PRIMARY KEY (id)",
       ");",
-      "CREATE TABLE IF NOT EXISTS `turno` (",
+      "CREATE TABLE IF NOT EXISTS `appointment` (",
       "  `id` BIGINT PRIMARY KEY,",
-      "  `paciente_id` INT NOT NULL,",
-      "  `inicio` TIMESTAMP WITH TIME ZONE NOT NULL,",
+      "  `patient_id` INT NOT NULL,",
+      "  `start` TIMESTAMP WITH TIME ZONE NOT NULL,",
       "  `importe` DECIMAL(10, 2),",
-      "  CONSTRAINT fk_turno_paciente FOREIGN KEY (`paciente_id`) REFERENCES `paciente` (`id`)",
+      "  CONSTRAINT fk_appointment_patient FOREIGN KEY (`patient_id`) REFERENCES `patient` (`id`)",
       ");",
       "CREATE TABLE borrador (id INT);",
-      "CREATE TABLE copia AS SELECT * FROM turno;",
+      "CREATE TABLE copy AS SELECT * FROM appointment;",
     ]);
-    // Migración en otro lenguaje: el SQL va dentro de strings.
+    // Migration in another language: the SQL goes inside strings.
     await w(repo, "migrations/Version002.php", [
       "<?php",
       "final class Version002 {",
       "  public function up($schema): void {",
-      "    $this->addSql('ALTER TABLE paciente ADD email VARCHAR(255) DEFAULT NULL, DROP apodo');",
-      "    $this->addSql('ALTER TABLE turno ADD sala_id INT NOT NULL');",
+      "    $this->addSql('ALTER TABLE patient ADD email VARCHAR(255) DEFAULT NULL, DROP apodo');",
+      "    $this->addSql('ALTER TABLE appointment ADD room_id INT NOT NULL');",
       "    $this->addSql('DROP TABLE borrador');",
       "  }",
       "  // El rollback deshace lo de up(): no es el esquema vigente.",
       "  public function down($schema): void {",
-      "    $this->addSql('ALTER TABLE paciente DROP email, ADD apodo VARCHAR(40)');",
-      "    $this->addSql('DROP TABLE turno');",
+      "    $this->addSql('ALTER TABLE patient DROP email, ADD apodo VARCHAR(40)');",
+      "    $this->addSql('DROP TABLE appointment');",
       "  }",
       "}",
     ]);
-    // Lo mismo con migraciones de JavaScript: `down` como método o como propiedad.
+    // The same with JavaScript migrations: `down` as a method or as a property.
     await w(repo, "migrations/Version003.js", [
       "module.exports = {",
-      "  up: async (q) => { await q.sequelize.query('ALTER TABLE turno ADD sala_nombre VARCHAR(80)'); },",
-      "  down: async (q) => { await q.sequelize.query('DROP TABLE paciente'); },",
+      "  up: async (q) => { await q.sequelize.query('ALTER TABLE appointment ADD room_name VARCHAR(80)'); },",
+      "  down: async (q) => { await q.sequelize.query('DROP TABLE patient'); },",
       "};",
     ]);
     await w(repo, "migrations/Version004.ts", [
-      "export class Nota {",
-      "  async up(q: Runner): Promise<void> { await q.query(`ALTER TABLE turno ADD nota TEXT`); }",
+      "export class Note {",
+      "  async up(q: Runner): Promise<void> { await q.query(`ALTER TABLE appointment ADD note TEXT`); }",
       "  async down(q: Runner): Promise<void> {",
-      "    await q.query(`ALTER TABLE turno DROP nota`);",
-      "    await q.query(`DROP TABLE turno`);",
+      "    await q.query(`ALTER TABLE appointment DROP note`);",
+      "    await q.query(`DROP TABLE appointment`);",
       "  }",
       "}",
     ]);
   });
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
-  it("aplica CREATE, ALTER y DROP en orden y deja el esquema final; los rollback (down) no cuentan", () => {
-    const x = esquemaParser.extract(leerRepo(repo)) as Extraccion;
-    const texto = (x.esquema ?? []).map((t) => `${t.tabla} @ ${t.archivo}#L${t.linea}: ${t.columnas.map((c) => `${c.nombre} ${c.tipo}${c.pk ? " pk" : ""}${c.nulo ? " null" : ""}`).join(" | ")}`);
-    expect(texto).toEqual([
-      "paciente @ db/001_inicial.sql#L1: id int pk | nombre varchar(120) | email varchar(255) null",
-      "sala_espera @ db/002_sala.sql#L1: id int pk | capacidad int null",
-      "turno @ db/001_inicial.sql#L7: id bigint pk | paciente_id int | inicio timestamp with time zone | importe decimal(10, 2) null | sala_id int | sala_nombre varchar(80) null | nota text null",
+  it("applies CREATE, ALTER and DROP in order and leaves the final schema; rollbacks (down) do not count", () => {
+    const x = schemaParser.extract(readRepo(repo)) as Extraction;
+    const text = (x.schema ?? []).map((t) => `${t.table} @ ${t.file}#L${t.line}: ${t.columns.map((c) => `${c.name} ${c.type}${c.pk ? " pk" : ""}${c.nullable ? " null" : ""}`).join(" | ")}`);
+    expect(text).toEqual([
+      "appointment @ db/001_inicial.sql#L7: id bigint pk | patient_id int | start timestamp with time zone | importe decimal(10, 2) null | room_id int | room_name varchar(80) null | note text null",
+      "patient @ db/001_inicial.sql#L1: id int pk | name varchar(120) | email varchar(255) null",
+      "room_espera @ db/002_room.sql#L1: id int pk | capacidad int null",
     ]);
-    expect(x.esquema!.find((t) => t.tabla === "turno")!.fks).toEqual([{ columnas: ["paciente_id"], tabla: "paciente", columnasRef: ["id"], archivo: "db/001_inicial.sql", linea: 12 }]);
+    expect(x.schema!.find((t) => t.table === "appointment")!.fks).toEqual([{ columns: ["patient_id"], table: "patient", refColumns: ["id"], file: "db/001_inicial.sql", line: 12 }]);
   });
 
-  it("en el grafo: columnas en la tabla, la clave foránea como dependencia, y se busca por columna", async () => {
-    await escribirIndex(brain, await indexar(repo, brain));
-    const { salidas } = await compileDir(brain);
-    const g = salidas.graph;
-    expect((g.nodes.find((n) => n.id === "tabla-turno")!.atributos["columnas"] as Array<{ nombre: string }>).map((c) => c.nombre)).toEqual(["id", "paciente_id", "inicio", "importe", "sala_id", "sala_nombre", "nota"]);
-    expect((g.nodes.find((n) => n.id === "tabla-salaespera")!.atributos["columnas"] as Array<{ nombre: string }>).map((c) => c.nombre)).toEqual(["id", "capacidad"]);
-    expect(g.edges.filter((e) => e.desde === "tabla-turno").map((e) => `${e.verbo} ${e.hasta} (${e.dato}) ${e.evidencia}`)).toEqual(["depende_de tabla-paciente (paciente_id → id) repo-agenda:db/001_inicial.sql#L12"]);
-    const ctx = await cargarContexto(brain);
-    expect(buscarNodo(ctx, { texto: "sala_id" }).nodos.map((n) => `${n.id} ${n.coincidencia}`)).toEqual(["tabla-turno columna"]);
-    // Cambiar la tabla referenciada alcanza a la que la referencia, y el impacto trae las columnas.
-    const imp = impactoDe(ctx, { pieza: "tabla-paciente" }) as { columnas: string[]; tecnicas: Array<{ id: string }> };
-    expect(imp.columnas).toEqual(["id int pk", "nombre varchar(120)", "email varchar(255) null"]);
-    expect(imp.tecnicas.map((t) => t.id)).toContain("tabla-turno");
+  it("in the graph: columns in the table, the foreign key as a dependency, and lookup by column", async () => {
+    await writeIndex(brain, await index(repo, brain));
+    const { outputs } = await compileDir(brain);
+    const g = outputs.graph;
+    expect((g.nodes.find((n) => n.id === "table-appointment")!.attributes["columns"] as Array<{ name: string }>).map((c) => c.name)).toEqual(["id", "patient_id", "start", "importe", "room_id", "room_name", "note"]);
+    expect((g.nodes.find((n) => n.id === "table-salaespera")!.attributes["columns"] as Array<{ name: string }>).map((c) => c.name)).toEqual(["id", "capacidad"]);
+    expect(g.edges.filter((e) => e.from === "table-appointment").map((e) => `${e.verb} ${e.to} (${e.data}) ${e.evidence}`)).toEqual(["depends_on table-patient (patient_id → id) repo-agenda:db/001_inicial.sql#L12"]);
+    const ctx = await loadContext(brain);
+    expect(findNode(ctx, { text: "room_id" }).nodes.map((n) => `${n.id} ${n.match}`)).toEqual(["table-appointment column"]);
+    // Changing the referenced table reaches the one that references it, and the impact brings the columns.
+    const imp = impactOf(ctx, { piece: "table-patient" }) as { columns: string[]; technical: Array<{ id: string }> };
+    expect(imp.columns).toEqual(["id int pk", "name varchar(120)", "email varchar(255) null"]);
+    expect(imp.technical.map((t) => t.id)).toContain("table-appointment");
   });
 });
 
-describe("infra-parser: imágenes, compose, pipelines, variables y proxy", () => {
+describe("infra-parser: images, compose, pipelines, variables and proxy", () => {
   let dir: string, brain: string, repo: string;
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), "brain-infra-"));
     brain = join(dir, "brain");
     repo = join(dir, "agenda");
-    const w = async (base: string, ruta: string, lineas: string[]) => {
-      await mkdir(dirname(join(base, ruta)), { recursive: true });
-      await writeFile(join(base, ruta), lineas.join("\n") + "\n");
+    const w = async (base: string, path: string, lines: string[]) => {
+      await mkdir(dirname(join(base, path)), { recursive: true });
+      await writeFile(join(base, path), lines.join("\n") + "\n");
     };
-    const pagina = (id: string, tipo: string, extra: string[] = []) => ["---", `id: ${id}`, `tipo: ${tipo}`, `nombre: ${id}`, `resumen: ${id}.`, ...extra, "---", `# ${id}`];
-    await w(brain, "technology/repo-agenda.md", pagina("repo-agenda", "repo"));
-    await w(brain, "technology/svc-agenda.md", pagina("svc-agenda", "svc", ["aliases: [api]", "vive_en: [repo-agenda]"]));
-    await w(brain, "technology/db-agenda.md", pagina("db-agenda", "db", ["aliases: [db]"]));
+    const page = (id: string, type: string, extra: string[] = []) => ["---", `id: ${id}`, `type: ${type}`, `name: ${id}`, `summary: ${id}.`, ...extra, "---", `# ${id}`];
+    await w(brain, "technology/repo-agenda.md", page("repo-agenda", "repo"));
+    await w(brain, "technology/svc-agenda.md", page("svc-agenda", "svc", ["aliases: [api]", "lives_in: [repo-agenda]"]));
+    await w(brain, "technology/db-agenda.md", page("db-agenda", "db", ["aliases: [db]"]));
     await w(repo, "package.json", ['{ "name": "agenda" }']);
     await w(repo, "Dockerfile", ["ARG BASE=node:22", "FROM ${BASE} AS build", "RUN npm ci", "FROM build AS pruebas", "FROM node:22-slim", "WORKDIR /app", "EXPOSE 3000", 'CMD ["node", "dist/main.js"]']);
     await w(repo, "docker-compose.yml", [
@@ -1186,7 +1190,7 @@ describe("infra-parser: imágenes, compose, pipelines, variables y proxy", () =>
       "  cache:",
       "    image: redis:7",
     ]);
-    await w(repo, ".env.example", ["# ejemplo", "DATABASE_URL=postgres://localhost/agenda", "export JWT_SECRET=cambiar", "", "PUERTO=3000"]);
+    await w(repo, ".env.example", ["# example", "DATABASE_URL=postgres://localhost/agenda", "export JWT_SECRET=change", "", "PORT=3000"]);
     await w(repo, ".env", ["JWT_SECRET=valor-real-que-no-debe-salir"]);
     await w(repo, "bitbucket-pipelines.yml", [
       "definitions:",
@@ -1211,262 +1215,263 @@ describe("infra-parser: imágenes, compose, pipelines, variables y proxy", () =>
   });
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
-  it("extrae cada pieza con su archivo y línea; de las variables, solo los nombres de los archivos de ejemplo", () => {
-    const x = infraParser.extract(leerRepo(repo)) as Extraccion;
-    expect((x.infra ?? []).map((i) => `${i.archivo}#L${i.linea} ${i.clase} ${i.nombre}: ${i.detalle.join(" | ")}`)).toEqual([
-      ".env.example#L1 variables .env.example: DATABASE_URL | JWT_SECRET | PUERTO",
-      ".github/workflows/ci.yml#L4 pipeline CI: test: cuando push, pull_request | usa actions/checkout@v4 | paso Tests | corre npm test",
-      ".gitlab-ci.yml#L4 pipeline desplegar: etapa deploy | despliega en staging | corre ./deploy.sh staging",
-      "Dockerfile#L5 imagen node:22-slim: etapa build: node:22 | etapa pruebas: node:22 | base node:22-slim | directorio /app | puerto 3000 | comando [\"node\", \"dist/main.js\"]",
-      "bitbucket-pipelines.yml#L9 pipeline branches main: paso Check | corre npm test | paso Publicar | despliega en production | corre ./deploy.sh",
-      "docker-compose.yml#L2 servicio api: construye . | puerto 3000:3000 | depende de cache | depende de db | variable DATABASE_URL",
-      "docker-compose.yml#L9 servicio db: imagen postgres:16",
-      "docker-compose.yml#L11 servicio cache: imagen redis:7",
-      "ops/nginx.conf#L1 proxy servidor: escucha 80 | nombre agenda.test",
+  it("extracts each piece with its file and line; of the variables, only the names from the example files", () => {
+    const x = infraParser.extract(readRepo(repo)) as Extraction;
+    expect((x.infra ?? []).map((i) => `${i.file}#L${i.line} ${i.class} ${i.name}: ${i.detail.join(" | ")}`)).toEqual([
+      ".env.example#L1 variables .env.example: DATABASE_URL | JWT_SECRET | PORT",
+      ".github/workflows/ci.yml#L4 pipeline CI: test: when push, pull_request | uses actions/checkout@v4 | step Tests | runs npm test",
+      ".gitlab-ci.yml#L4 pipeline desplegar: stage deploy | deploys to staging | runs ./deploy.sh staging",
+      "Dockerfile#L5 image node:22-slim: stage build: node:22 | stage pruebas: node:22 | base node:22-slim | directory /app | port 3000 | command [\"node\", \"dist/main.js\"]",
+      "bitbucket-pipelines.yml#L9 pipeline branches main: step Check | runs npm test | step Publicar | deploys to production | runs ./deploy.sh",
+      "docker-compose.yml#L2 service api: builds . | port 3000:3000 | depends on cache | depends on db | variable DATABASE_URL",
+      "docker-compose.yml#L9 service db: image postgres:16",
+      "docker-compose.yml#L11 service cache: image redis:7",
+      "ops/nginx.conf#L1 proxy server: listens on 80 | name agenda.test",
       "ops/nginx.conf#L4 proxy /api/: → http://api:3000/",
-      "ops/nginx.conf#L7 proxy /: archivos de /usr/share/nginx/html",
+      "ops/nginx.conf#L7 proxy /: files of /usr/share/nginx/html",
     ]);
   });
 
-  it("en el brain: la infraestructura queda en su nodo, compose aporta dependencias y la consulta infra filtra por texto", async () => {
-    const r = await indexar(repo, brain);
-    await escribirIndex(brain, r);
+  it("in the brain: the infrastructure stays in its node, compose contributes dependencies and the infra query filters by text", async () => {
+    const r = await index(repo, brain);
+    await writeIndex(brain, r);
     const json = await readFile(join(brain, "_build/files/repo-agenda.json"), "utf8");
-    // Ni el `.env` real ni los valores de compose o del ejemplo llegan al brain.
-    for (const secreto of ["valor-real-que-no-debe-salir", "clave-de-compose", "cambiar", "postgres://"]) expect(json).not.toContain(secreto);
+    // Neither the real `.env` nor the compose or example values reach the brain.
+    for (const secret of ["valor-real-que-no-debe-salir", "clave-de-compose", "change", "postgres://"]) expect(json).not.toContain(secret);
     await compileDir(brain);
-    const ctx = await cargarContexto(brain);
-    expect(ctx.graph.edges.filter((e) => e.verbo === "depende_de").map((e) => `${e.desde} → ${e.hasta} ${e.evidencia}`)).toEqual(["svc-agenda → db-agenda repo-agenda:docker-compose.yml#L2"]);
-    const de = (p: Parameters<typeof infra>[1]) => (infra(ctx, p) as { items: Array<{ de: string; clase: string; nombre: string; detalle: string[] }> }).items.map((i) => `${i.de} ${i.clase} ${i.nombre}: ${i.detalle.join(" | ")}`);
-    // Un solo servicio en el repo: lo del repo es suyo; el servicio de compose `db` va a la base.
-    expect(de({ nodo: "db-agenda" })).toEqual(["db-agenda servicio db: imagen postgres:16"]);
-    expect(de({ texto: "DATABASE_URL" })).toEqual(["svc-agenda variables .env.example: DATABASE_URL", "svc-agenda servicio api: variable DATABASE_URL"]);
-    expect(de({ nodo: "svc-agenda", texto: "despliega" })).toEqual([
-      "svc-agenda pipeline desplegar: despliega en staging",
-      "svc-agenda pipeline branches main: despliega en production",
+    const ctx = await loadContext(brain);
+    expect(ctx.graph.edges.filter((e) => e.verb === "depends_on").map((e) => `${e.from} → ${e.to} ${e.evidence}`)).toEqual(["svc-agenda → db-agenda repo-agenda:docker-compose.yml#L2"]);
+    const source = (p: Parameters<typeof infra>[1]) => (infra(ctx, p) as { items: Array<{ of: string; class: string; name: string; detail: string[] }> }).items.map((i) => `${i.of} ${i.class} ${i.name}: ${i.detail.join(" | ")}`);
+    // A single service in the repo: what is in the repo is its own; the compose service `db` goes to the database.
+    expect(source({ node: "db-agenda" })).toEqual(["db-agenda service db: image postgres:16"]);
+    expect(source({ text: "DATABASE_URL" })).toEqual(["svc-agenda variables .env.example: DATABASE_URL", "svc-agenda service api: variable DATABASE_URL"]);
+    expect(source({ node: "svc-agenda", text: "deploys" })).toEqual([
+      "svc-agenda pipeline desplegar: deploys to staging",
+      "svc-agenda pipeline branches main: deploys to production",
     ]);
-    expect((infra(ctx, { texto: "kubernetes" }) as { avisos: string[] }).avisos).toEqual(["nothing matches: no infrastructure is declared for that in the indexed repos"]);
+    expect((infra(ctx, { text: "kubernetes" }) as { notices: string[] }).notices).toEqual(["nothing matches: no infrastructure is declared for that in the indexed repos"]);
   });
 });
 
-describe("php-parser: llamadas que el código no declara", () => {
+describe("php-parser: calls the code does not declare", () => {
   let dir: string;
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), "brain-php-sin-tipo-"));
     await mkdir(join(dir, "src"), { recursive: true });
     await writeFile(join(dir, "composer.json"), '{ "require": { "symfony/framework-bundle": "6" } }\n');
     await writeFile(
-      join(dir, "src/PedidoController.php"),
-      ["<?php", "class PedidoController {", "  public function crear(Request $request) {", "    $svc = $this->container->get('facturador');", "    $svc->emitir();", "    $svc->getId();", "    $request->get('id');", "    return $this->json([]);", "  }", "}", ""].join("\n"),
+      join(dir, "src/OrderController.php"),
+      ["<?php", "class OrderController {", "  public function create(Request $request) {", "    $svc = $this->container->get('facturador');", "    $svc->emit();", "    $svc->getId();", "    $request->get('id');", "    return $this->json([]);", "  }", "}", ""].join("\n"),
     );
-    await writeFile(join(dir, "src/Facturador.php"), ["<?php", "class Facturador {", "  public function emitir() { return strtoupper('f'); }", "  public function getId() { return 1; }", "}", ""].join("\n"));
+    await writeFile(join(dir, "src/Facturador.php"), ["<?php", "class Facturador {", "  public function emit() { return strtoupper('f'); }", "  public function getId() { return 1; }", "}", ""].join("\n"));
   });
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
-  it("una llamada sin tipo a un método que existe en el repo queda anotada con sus candidatos; lo del framework no", async () => {
-    const x = await phpParser.extract(leerRepo(dir));
-    const a = x.archivos.find((f) => f.ruta === "src/PedidoController.php");
-    // `$svc` no tiene tipo: no se adivina, pero se anota a qué puede ir. `$request->get` y `$this->json` son del
-    // framework, y `getId` no llama a nada: ninguno de los tres puede cortar un recorrido.
-    expect(a?.invoca).toBeUndefined();
-    expect(a?.sinResolver).toEqual([{ desde: "PedidoController.crear", linea: 5, llamada: "$svc->emitir", candidatos: ["Facturador.emitir"] }]);
+  it("an untyped call to a method that exists in the repo is annotated with its candidates; framework ones are not", async () => {
+    const x = await phpParser.extract(readRepo(dir));
+    const a = x.files.find((f) => f.path === "src/OrderController.php");
+    // `$svc` has no type: it is not guessed, but it is noted what it may go to. `$request->get` and `$this->json` are
+    // the framework's, and `getId` calls nothing: none of the three can cut a walk.
+    expect(a?.invokes).toBeUndefined();
+    expect(a?.unresolved).toEqual([{ from: "OrderController.create", line: 5, call: "$svc->emit", candidates: ["Facturador.emit"] }]);
   });
 });
 
-describe("ts-parser: funciones que envuelven la llamada HTTP", () => {
+describe("ts-parser: functions that wrap the HTTP call", () => {
   let dir: string;
   beforeAll(async () => {
-    dir = await mkdtemp(join(tmpdir(), "brain-ts-envoltura-"));
+    dir = await mkdtemp(join(tmpdir(), "brain-ts-wrapper-"));
     await mkdir(join(dir, "src"), { recursive: true });
-    await writeFile(join(dir, "package.json"), '{ "name": "tienda-web", "dependencies": { "axios": "1" } }\n');
+    await writeFile(join(dir, "package.json"), '{ "name": "shop-web", "dependencies": { "axios": "1" } }\n');
     await writeFile(
       join(dir, "src/http.ts"),
-      ['import axios from "axios";', "export const cliente = axios.create({ baseURL: process.env.API_URL });", "export const get = async <T>(url: string) => (await cliente.get<T>(url)).data;", "export const traer = <T>(ruta: string) => get<T>(ruta);", ""].join("\n"),
+      ['import axios from "axios";', "export const client = axios.create({ baseURL: process.env.API_URL });", "export const get = async <T>(url: string) => (await client.get<T>(url)).data;", "export const fetch = <T>(route: string) => get<T>(route);", ""].join("\n"),
     );
     await writeFile(
       join(dir, "src/premios.ts"),
-      ['import { get, traer } from "./http";', 'const RUTAS = { estado: "/premios/estado", clubes: "/premios/clubes" } as const;', "export const premiosApi = {", "  estado: () => get(RUTAS.estado),", "  clubes: () => traer(RUTAS.clubes),", "};", ""].join("\n"),
+      ['import { get, fetch } from "./http";', 'const ROUTES = { status: "/premios/status", clubes: "/premios/clubes" } as const;', "export const premiosApi = {", "  status: () => get(ROUTES.status),", "  clubes: () => fetch(ROUTES.clubes),", "};", ""].join("\n"),
     );
-    // Un objeto que reúne funciones por referencia, y quien lo usa.
-    await writeFile(join(dir, "src/votos.ts"), ['import { get } from "./http";', 'const traerVotos = () => get("/votos");', 'const contar = () => get("/votos/total");', "export const votosApi = { traerVotos, total: contar };", ""].join("\n"));
-    await writeFile(join(dir, "src/usaVotos.ts"), ['import { votosApi } from "./votos";', "export function useVotos() {", "  votosApi.traerVotos();", "  return votosApi.total();", "}", ""].join("\n"));
+    // An object that gathers functions by reference, and whoever uses it.
+    await writeFile(join(dir, "src/votos.ts"), ['import { get } from "./http";', 'const fetchVotos = () => get("/votos");', 'const count = () => get("/votos/total");', "export const votosApi = { fetchVotos, total: count };", ""].join("\n"));
+    await writeFile(join(dir, "src/usesVotos.ts"), ['import { votosApi } from "./votos";', "export function useVotos() {", "  votosApi.fetchVotos();", "  return votosApi.total();", "}", ""].join("\n"));
   });
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
-  it("la llamada es la de quien invoca a la envoltura, con su ruta; la envoltura sola no cuenta", async () => {
-    const x = await tsParser.extract(leerRepo(dir));
-    expect(x.llamadas.map((l) => `${l.archivo}#L${l.linea} ${l.metodo} ${l.url.ruta}`).sort()).toEqual(["src/premios.ts#L4 GET /premios/estado", "src/premios.ts#L5 GET /premios/clubes", "src/votos.ts#L2 GET /votos", "src/votos.ts#L3 GET /votos/total"]);
+  it("the call is that of whoever invokes the wrapper, with its route; the wrapper alone does not count", async () => {
+    const x = await tsParser.extract(readRepo(dir));
+    expect(x.calls.map((l) => `${l.file}#L${l.line} ${l.method} ${l.url.path}`).sort()).toEqual(["src/premios.ts#L4 GET /premios/status", "src/premios.ts#L5 GET /premios/clubes", "src/votos.ts#L2 GET /votos", "src/votos.ts#L3 GET /votos/total"]);
   });
 
-  it("llamar a una propiedad de un objeto que apunta a una función es llamar a esa función", async () => {
-    const x = await tsParser.extract(leerRepo(dir));
-    const a = x.archivos.find((f) => f.ruta === "src/usaVotos.ts");
-    expect(a?.invoca?.map((i) => `${i.desde} → ${i.simbolo}@${i.linea}`)).toEqual(["useVotos → contar@4", "useVotos → traerVotos@3"]);
+  it("calling a property of an object that points to a function is calling that function", async () => {
+    const x = await tsParser.extract(readRepo(dir));
+    const a = x.files.find((f) => f.path === "src/usesVotos.ts");
+    expect(a?.invokes?.map((i) => `${i.from} → ${i.symbol}@${i.line}`)).toEqual(["useVotos → count@4", "useVotos → fetchVotos@3"]);
   });
 });
 
-describe("extractores del proyecto", () => {
+describe("project extractors", () => {
   let dir: string, repo: string, brain: string;
-  const extractor = (nombre: string, salida: unknown) => writeFile(join(brain, "extractors/repo-pedidos", nombre), `console.log(JSON.stringify(${JSON.stringify(salida)}));\n`);
+  const extractor = (name: string, output: unknown) => writeFile(join(brain, "extractors/repo-orders", name), `console.log(JSON.stringify(${JSON.stringify(output)}));\n`);
   beforeAll(async () => {
-    dir = await mkdtemp(join(tmpdir(), "brain-extractores-"));
-    repo = join(dir, "pedidos");
+    dir = await mkdtemp(join(tmpdir(), "brain-extractors-"));
+    repo = join(dir, "orders");
     brain = join(dir, "brain");
-    // Un back en un lenguaje que FlowBrain no conoce: los parsers no ven nada.
+    // A back end in a language FlowBrain does not know: the parsers see nothing.
     await mkdir(join(repo, "src"), { recursive: true });
-    await writeFile(join(repo, "src/rutas.go"), ["package main", "", 'r.POST("/api/pedidos", h.Crear)', ""].join("\n"));
-    await writeFile(join(repo, "src/handler.go"), ["package main", "", "func (h *PedidosHandler) Crear(c *gin.Context) {", "  h.repo.Guardar(p)", "}", ""].join("\n"));
-    await writeFile(join(repo, "src/repo.go"), ["package main", "", "func (r *PedidosRepo) Guardar(p Pedido) {", '  r.db.Exec("UPDATE pedidos SET estado = ?, total = ? WHERE id = ?")', "}", ""].join("\n"));
-    await writeFile(join(repo, "src/pedido.go"), ["package main", "", "type Pedido struct {", "  Estado string", "}", ""].join("\n"));
-    await mkdir(join(brain, "extractors/repo-pedidos"), { recursive: true });
+    await writeFile(join(repo, "src/routes.go"), ["package main", "", 'r.POST("/api/orders", h.Create)', ""].join("\n"));
+    await writeFile(join(repo, "src/handler.go"), ["package main", "", "func (h *OrdersHandler) Create(c *gin.Context) {", "  h.repo.Save(p)", "}", ""].join("\n"));
+    await writeFile(join(repo, "src/repo.go"), ["package main", "", "func (r *OrdersRepo) Save(p Order) {", '  r.db.Exec("UPDATE orders SET status = ?, total = ? WHERE id = ?")', "}", ""].join("\n"));
+    await writeFile(join(repo, "src/order.go"), ["package main", "", "type Order struct {", "  Status string", "}", ""].join("\n"));
+    await mkdir(join(brain, "extractors/repo-orders"), { recursive: true });
     await mkdir(join(brain, "technology"), { recursive: true });
     await mkdir(join(brain, "product"), { recursive: true });
-    await extractor("10-capas.mjs", {
-      simbolos: [
-        { archivo: "src/handler.go", nombre: "PedidosHandler.Crear", tipo: "metodo", linea: 3, fin: 5 },
-        { archivo: "src/repo.go", nombre: "PedidosRepo.Guardar", tipo: "metodo", linea: 3, fin: 5 },
-        { archivo: "src/pedido.go", nombre: "Pedido", tipo: "tipo", linea: 3, fin: 5 },
-        { archivo: "src/no-existe.go", nombre: "Fantasma", tipo: "metodo", linea: 1 },
+    await extractor("10-layers.mjs", {
+      symbols: [
+        { file: "src/handler.go", name: "OrdersHandler.Create", type: "method", line: 3, end: 5 },
+        { file: "src/repo.go", name: "OrdersRepo.Save", type: "method", line: 3, end: 5 },
+        { file: "src/order.go", name: "Order", type: "type", line: 3, end: 5 },
+        { file: "src/no-exists.go", name: "Fantasma", type: "method", line: 1 },
       ],
-      referencias: [
-        { desde: { archivo: "src/repo.go", simbolo: "PedidosRepo.Guardar" }, hacia: { archivo: "src/pedido.go", simbolo: "Pedido" }, linea: 3 },
-        { desde: { archivo: "src/repo.go", simbolo: "PedidosRepo.Guardar" }, hacia: { archivo: "src/pedido.go", simbolo: "Fantasma" }, linea: 3 },
+      references: [
+        { from: { file: "src/repo.go", symbol: "OrdersRepo.Save" }, toward: { file: "src/order.go", symbol: "Order" }, line: 3 },
+        { from: { file: "src/repo.go", symbol: "OrdersRepo.Save" }, toward: { file: "src/order.go", symbol: "Fantasma" }, line: 3 },
       ],
-      invocaciones: [
-        { desde: { archivo: "src/handler.go", simbolo: "PedidosHandler.Crear" }, hacia: { archivo: "src/repo.go", simbolo: "PedidosRepo.Guardar" }, linea: 4 },
-        { desde: { archivo: "src/handler.go", simbolo: "PedidosHandler.Crear" }, hacia: { archivo: "src/repo.go", simbolo: "PedidosRepo.Guardar" }, linea: 40 },
+      invocations: [
+        { from: { file: "src/handler.go", symbol: "OrdersHandler.Create" }, toward: { file: "src/repo.go", symbol: "OrdersRepo.Save" }, line: 4 },
+        { from: { file: "src/handler.go", symbol: "OrdersHandler.Create" }, toward: { file: "src/repo.go", symbol: "OrdersRepo.Save" }, line: 40 },
       ],
-      endpoints: [{ metodo: "post", ruta: "/api/pedidos", archivo: "src/handler.go", linea: 3 }],
-      accesos: [
-        { archivo: "src/repo.go", linea: 4, tabla: "pedidos", verbo: "escribe", columnas: ["total", "estado"] },
-        { archivo: "src/repo.go", linea: 400, tabla: "pedidos", verbo: "escribe" },
-        // Solo quiere completar columnas de un acceso que ya exista (una lectura en esa línea): como no existe, no la crea.
-        { archivo: "src/repo.go", linea: 4, tabla: "pedidos", verbo: "lee", columnas: ["x"], soloColumnas: true },
+      endpoints: [{ method: "post", path: "/api/orders", file: "src/handler.go", line: 3 }],
+      accesses: [
+        { file: "src/repo.go", line: 4, table: "orders", verb: "writes", columns: ["total", "status"] },
+        { file: "src/repo.go", line: 400, table: "orders", verb: "writes" },
+        // It only wants to complete columns of an access that already exists (a read on that line): since it does not
+        // exist, it does not create it.
+        { file: "src/repo.go", line: 4, table: "orders", verb: "reads", columns: ["x"], onlyColumns: true },
       ],
     });
   });
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
-  it("lo que cita archivo y línea reales entra al índice; lo demás se rechaza con el motivo", async () => {
-    const r = await indexar(repo, brain, { permitirRepoNuevo: true, repo: "repo-pedidos", extractores: { aprobar: true } });
-    expect(r.extractores).toHaveLength(1);
-    const inf = r.extractores[0]!;
+  it("what cites real file and line enters the index; the rest is rejected with the reason", async () => {
+    const r = await index(repo, brain, { allowNewRepo: true, repo: "repo-orders", extractors: { approve: true } });
+    expect(r.extractors).toHaveLength(1);
+    const inf = r.extractors[0]!;
     expect(inf.error).toBeUndefined();
-    expect(inf.aceptados).toMatchObject({ simbolos: 3, invocaciones: 1, referencias: 1, endpoints: 1, accesos: 1 });
-    expect(inf.rechazados).toBe(4);
-    expect(inf.omitidos).toBe(1);
-    expect(r.pendientes.some((p) => p.verbo === "lee_de")).toBe(false);
-    expect(inf.motivos.join("\n")).toMatch(/el archivo no existe en el repo[\s\S]*la línea no está dentro del símbolo que llama[\s\S]*la línea no existe en ese archivo/);
-    const handler = r.archivos.archivos.find((a) => a.ruta === "src/handler.go");
-    expect(handler?.simbolos).toEqual([{ linea: 3, nombre: "PedidosHandler.Crear", tipo: "metodo", fin: 5 }]);
-    expect(handler?.invoca).toEqual([{ desde: "PedidosHandler.Crear", archivo: "src/repo.go", simbolo: "PedidosRepo.Guardar", linea: 4, extractor: true }]);
-    // Una referencia une un símbolo con un tipo que nombra; la que apunta a un símbolo que no existe se rechaza.
-    expect(r.archivos.archivos.find((a) => a.ruta === "src/repo.go")?.referencias).toEqual([{ desde: "PedidosRepo.Guardar", archivo: "src/pedido.go", simbolo: "Pedido", linea: 3 }]);
-    expect(inf.motivos.join("\n")).toMatch(/referencias: no existe el símbolo `hacia`/);
-    // El acceso existe aunque todavía no haya página de la tabla: queda pendiente, a nombre de `pedidos`.
-    expect(r.pendientes.filter((p) => p.verbo === "escribe_en").map((p) => `${p.evidencia} ${p.objetivo}`)).toEqual(["repo-pedidos:src/repo.go#L4 pedidos"]);
+    expect(inf.accepted).toMatchObject({ symbols: 3, invocations: 1, references: 1, endpoints: 1, accesses: 1 });
+    expect(inf.rejected).toBe(4);
+    expect(inf.omitted).toBe(1);
+    expect(r.pending.some((p) => p.verb === "reads_from")).toBe(false);
+    expect(inf.reasons.join("\n")).toMatch(/the file does not exist in the repo[\s\S]*the line is not inside the calling symbol[\s\S]*the line does not exist in that file/);
+    const handler = r.files.files.find((a) => a.path === "src/handler.go");
+    expect(handler?.symbols).toEqual([{ line: 3, name: "OrdersHandler.Create", type: "method", end: 5 }]);
+    expect(handler?.invokes).toEqual([{ from: "OrdersHandler.Create", file: "src/repo.go", symbol: "OrdersRepo.Save", line: 4, extractor: true }]);
+    // A reference joins a symbol with a type it names; one that points to a symbol that does not exist is rejected.
+    expect(r.files.files.find((a) => a.path === "src/repo.go")?.references).toEqual([{ from: "OrdersRepo.Save", file: "src/order.go", symbol: "Order", line: 3 }]);
+    expect(inf.reasons.join("\n")).toMatch(/references: the symbol `toward` does not exist/);
+    // The access exists even if the table has no page yet: it stays pending, under the name `pedidos`.
+    expect(r.pending.filter((p) => p.verb === "writes_to").map((p) => `${p.evidence} ${p.goal}`)).toEqual(["repo-orders:src/repo.go#L4 orders"]);
   });
 
-  it("un extractor aporta el esquema de una tabla que ningún parser entiende; lo que no aparece en el archivo se rechaza", async () => {
-    await writeFile(join(repo, "src/modelo.go"), ["package main", "", "type Pedido struct {", "  ID int", "  Estado string", "}", ""].join("\n"));
-    await writeFile(join(brain, "technology/tabla-pedidos.md"), ["---", "id: tabla-pedidos", "tipo: tabla", "nombre: pedidos", "resumen: Pedidos.", "aliases: [pedidos]", "---", "# Pedidos", ""].join("\n"));
+  it("an extractor contributes the schema of a table no parser understands; what does not appear in the file is rejected", async () => {
+    await writeFile(join(repo, "src/model.go"), ["package main", "", "type Order struct {", "  ID int", "  Status string", "}", ""].join("\n"));
+    await writeFile(join(brain, "technology/table-orders.md"), ["---", "id: table-orders", "type: table", "name: orders", "summary: Orders.", "aliases: [orders]", "---", "# Orders", ""].join("\n"));
     await extractor("40-esquema.mjs", {
-      esquema: [
-        { tabla: "pedidos", archivo: "src/modelo.go", linea: 3, columnas: [{ nombre: "id", tipo: "int", pk: true }, { nombre: "estado", tipo: "text", nulo: true }] },
-        { tabla: "facturas", archivo: "src/modelo.go", linea: 3, columnas: [{ nombre: "cae", tipo: "text" }] },
-        { tabla: "vacia", archivo: "src/modelo.go", linea: 3, columnas: [] },
+      schema: [
+        { table: "orders", file: "src/model.go", line: 3, columns: [{ name: "id", type: "int", pk: true }, { name: "status", type: "text", nullable: true }] },
+        { table: "invoices", file: "src/model.go", line: 3, columns: [{ name: "cae", type: "text" }] },
+        { table: "vacia", file: "src/model.go", line: 3, columns: [] },
       ],
     });
-    const r = await indexar(repo, brain, { permitirRepoNuevo: true, repo: "repo-pedidos", extractores: { aprobar: true } });
-    const inf = r.extractores.find((e) => e.extractor === "40-esquema.mjs")!;
-    expect([inf.aceptados.esquema, inf.rechazados]).toEqual([1, 2]);
-    expect(inf.motivos.join("\n")).toMatch(/ni la tabla ni sus columnas aparecen en ese archivo[\s\S]*faltan `columnas`/);
-    expect(r.archivos.esquema).toEqual([{ tabla: "tabla-pedidos", evidencia: "repo-pedidos:src/modelo.go#L3", columnas: [{ nombre: "id", tipo: "int", nulo: false, pk: true }, { nombre: "estado", tipo: "text", nulo: true, pk: false }], fks: [] }]);
-    await rm(join(brain, "extractors/repo-pedidos/40-esquema.mjs"));
-    await rm(join(brain, "technology/tabla-pedidos.md"));
+    const r = await index(repo, brain, { allowNewRepo: true, repo: "repo-orders", extractors: { approve: true } });
+    const inf = r.extractors.find((e) => e.extractor === "40-esquema.mjs")!;
+    expect([inf.accepted.schema, inf.rejected]).toEqual([1, 2]);
+    expect(inf.reasons.join("\n")).toMatch(/neither the table nor its columns appear in that file[\s\S]*`columns` with `name` are missing/);
+    expect(r.files.schema).toEqual([{ table: "table-orders", evidence: "repo-orders:src/model.go#L3", columns: [{ name: "id", type: "int", nullable: false, pk: true }, { name: "status", type: "text", nullable: true, pk: false }], fks: [] }]);
+    await rm(join(brain, "extractors/repo-orders/40-esquema.mjs"));
+    await rm(join(brain, "technology/table-orders.md"));
   });
 
-  it("handler, host, eventos, importa, navegación desde una pantalla y quitar lo que el parser inventó", async () => {
-    await writeFile(join(repo, "src/app.dart"), ["import 'pedidos.dart';", "class PedidosPage {", "  void abrir() {", "    context.go('/pedidos/1');", "  }", "}", ""].join("\n"));
-    await writeFile(join(repo, "src/pedidos.dart"), ["// api", "Future<void> cobrar() => http.post(Uri.parse('https://api.stripe.com/v1/charges'));", ""].join("\n"));
-    await writeFile(join(repo, "src/eventos.dart"), ["const pedidoNuevo = 'pedido.creado';", "", "void avisar() => bus.publish(pedidoNuevo);", ""].join("\n"));
+  it("handler, host, events, imports, navigation from a screen and removing what the parser invented", async () => {
+    await writeFile(join(repo, "src/app.dart"), ["import 'orders.dart';", "class OrdersPage {", "  void open() {", "    context.go('/orders/1');", "  }", "}", ""].join("\n"));
+    await writeFile(join(repo, "src/orders.dart"), ["// api", "Future<void> charge() => http.post(Uri.parse('https://api.stripe.com/v1/charges'));", ""].join("\n"));
+    await writeFile(join(repo, "src/events.dart"), ["const orderNew = 'order.created';", "", "void notify() => bus.publish(orderNew);", ""].join("\n"));
     await extractor("50-mas.mjs", {
-      simbolos: [
-        { archivo: "src/handler.go", nombre: "PedidosHandler.Crear", tipo: "metodo", linea: 3, fin: 5 },
-        { archivo: "src/app.dart", nombre: "PedidosPage", tipo: "clase", linea: 2, fin: 6 },
+      symbols: [
+        { file: "src/handler.go", name: "OrdersHandler.Create", type: "method", line: 3, end: 5 },
+        { file: "src/app.dart", name: "OrdersPage", type: "class", line: 2, end: 6 },
       ],
       endpoints: [
-        { metodo: "POST", ruta: "/api/pedidos", archivo: "src/rutas.go", linea: 3, handler: { archivo: "src/handler.go", simbolo: "PedidosHandler.Crear" } },
-        { metodo: "GET", ruta: "/x", archivo: "src/rutas.go", linea: 3, handler: { archivo: "src/handler.go", simbolo: "NoExiste" } },
+        { method: "POST", path: "/api/orders", file: "src/routes.go", line: 3, handler: { file: "src/handler.go", symbol: "OrdersHandler.Create" } },
+        { method: "GET", path: "/x", file: "src/routes.go", line: 3, handler: { file: "src/handler.go", symbol: "NoExists" } },
       ],
-      llamadas: [{ archivo: "src/pedidos.dart", linea: 2, metodo: "post", ruta: "/v1/charges", host: "https://api.stripe.com/v1" }],
-      pantallas: [{ ruta: "/pedidos", archivo: "src/app.dart", linea: 2, componente: { archivo: "src/app.dart", simbolo: "PedidosPage" } }],
-      navegaciones: [{ archivo: "src/app.dart", linea: 4, desde: "/pedidos", ruta: "/pedidos/{id}" }],
-      eventos: [
-        // La línea publica por la constante que nombra al evento.
-        { archivo: "src/eventos.dart", linea: 3, nombre: "pedido.creado", constante: "pedidoNuevo", direccion: "publica" },
-        { archivo: "src/repo.go", linea: 4, nombre: "x", direccion: "manda" },
-        // La línea 4 de repo.go es un UPDATE: no publica ningún evento.
-        { archivo: "src/repo.go", linea: 4, nombre: "pedido.creado", direccion: "publica" },
+      calls: [{ file: "src/orders.dart", line: 2, method: "post", path: "/v1/charges", host: "https://api.stripe.com/v1" }],
+      screens: [{ path: "/orders", file: "src/app.dart", line: 2, component: { file: "src/app.dart", symbol: "OrdersPage" } }],
+      navigations: [{ file: "src/app.dart", line: 4, from: "/orders", path: "/orders/{id}" }],
+      events: [
+        // The line publishes through the constant that names the event.
+        { file: "src/events.dart", line: 3, name: "order.created", constant: "orderNew", direction: "publishes" },
+        { file: "src/repo.go", line: 4, name: "x", direction: "manda" },
+        // Line 4 of repo.go is an UPDATE: it publishes no event.
+        { file: "src/repo.go", line: 4, name: "order.created", direction: "publishes" },
       ],
-      importa: [{ archivo: "src/app.dart", importa: ["src/pedidos.dart"] }],
+      imports: [{ file: "src/app.dart", imports: ["src/orders.dart"] }],
     });
-    const x = extraccionVacia("prueba");
-    // Lo que "leyó un parser": un endpoint y un acceso inventados, que el extractor quita.
-    x.endpoints.push({ paquete: "", metodo: "GET", ruta: "/debug", request: null, response: null, archivo: "src/rutas.go", linea: 1 });
-    x.tablas.push({ paquete: "", archivo: "src/repo.go", linea: 4, modelo: "estado", verbo: "lee_de" });
-    await extractor("60-quitar.mjs", { quitar: [{ tipo: "endpoint", ruta: "/debug" }, { tipo: "acceso", tabla: "estado" }, { tipo: "endpoint", ruta: "/nada" }] });
-    const inf = await correrExtractores(brain, "repo-pedidos", leerRepo(repo), x, { aprobar: true });
-    const mas = inf.find((i) => i.extractor === "50-mas.mjs")!;
-    expect(mas.aceptados).toMatchObject({ endpoints: 1, llamadas: 1, eventos: 1, importa: 1, navegaciones: 1 });
-    expect(mas.motivos.join("\n")).toMatch(/símbolo del `handler`[\s\S]*`direccion`[\s\S]*eventos: en la línea 4 no aparece el evento \(«pedido.creado»\)/);
-    // El endpoint queda donde se atiende: de ahí arrancan el recorrido y la traza.
-    expect(x.endpoints.map((e) => `${e.metodo} ${e.ruta} ${e.archivo}#${e.linea}`)).toEqual(["POST /api/pedidos src/handler.go#3"]);
-    expect(x.llamadas[0]!.url).toEqual({ base: "literal", host: "api.stripe.com", ruta: "/v1/charges", texto: "https://api.stripe.com/v1/charges" });
-    expect(x.eventos).toEqual([{ paquete: "", archivo: "src/eventos.dart", linea: 3, nombre: "pedido.creado", direccion: "publica", extractor: true }]);
-    expect(x.navegaciones[0]!.desde).toBe("PedidosPage");
-    expect(x.archivos.find((a) => a.ruta === "src/app.dart")!.importa).toEqual(["src/pedidos.dart"]);
-    expect(x.tablas.map((t) => t.modelo)).toEqual(["pedidos"]);
-    expect(inf.find((i) => i.extractor === "60-quitar.mjs")).toMatchObject({ aceptados: { quitar: 2 }, rechazados: 1 });
-    for (const n of ["50-mas.mjs", "60-quitar.mjs"]) await rm(join(brain, "extractors/repo-pedidos", n));
-    for (const n of ["src/app.dart", "src/pedidos.dart", "src/eventos.dart"]) await rm(join(repo, n));
+    const x = emptyExtraction("test");
+    // What "a parser read": an invented endpoint and access, which the extractor removes.
+    x.endpoints.push({ package: "", method: "GET", path: "/debug", request: null, response: null, file: "src/routes.go", line: 1 });
+    x.tables.push({ package: "", file: "src/repo.go", line: 4, model: "status", verb: "reads_from" });
+    await extractor("60-quitar.mjs", { remove: [{ type: "endpoint", path: "/debug" }, { type: "access", table: "status" }, { type: "endpoint", path: "/nothing" }] });
+    const inf = await runExtractors(brain, "repo-orders", readRepo(repo), x, { approve: true });
+    const more = inf.find((i) => i.extractor === "50-mas.mjs")!;
+    expect(more.accepted).toMatchObject({ endpoints: 1, calls: 1, events: 1, imports: 1, navigations: 1 });
+    expect(more.reasons.join("\n")).toMatch(/the `handler` symbol does not exist[\s\S]*`direction`[\s\S]*events: line 4 does not contain the event \(«order.created»\)/);
+    // The endpoint stays where it is served: the walk and the trace start from there.
+    expect(x.endpoints.map((e) => `${e.method} ${e.path} ${e.file}#${e.line}`)).toEqual(["POST /api/orders src/handler.go#3"]);
+    expect(x.calls[0]!.url).toEqual({ base: "literal", host: "api.stripe.com", path: "/v1/charges", text: "https://api.stripe.com/v1/charges" });
+    expect(x.events).toEqual([{ package: "", file: "src/events.dart", line: 3, name: "order.created", direction: "publishes", extractor: true }]);
+    expect(x.navigations[0]!.from).toBe("OrdersPage");
+    expect(x.files.find((a) => a.path === "src/app.dart")!.imports).toEqual(["src/orders.dart"]);
+    expect(x.tables.map((t) => t.model)).toEqual(["orders"]);
+    expect(inf.find((i) => i.extractor === "60-quitar.mjs")).toMatchObject({ accepted: { remove: 2 }, rejected: 1 });
+    for (const n of ["50-mas.mjs", "60-quitar.mjs"]) await rm(join(brain, "extractors/repo-orders", n));
+    for (const n of ["src/app.dart", "src/orders.dart", "src/events.dart"]) await rm(join(repo, n));
   });
 
-  it("un extractor que corrige una llamada conserva los campos del parser y puede declarar los suyos", async () => {
-    await extractor("70-campos.mjs", {
-      llamadas: [
-        { archivo: "src/repo.go", linea: 4, metodo: "POST", ruta: "/pedidos", base: "API" },
-        { archivo: "src/repo.go", linea: 3, metodo: "GET", ruta: "/pedidos", base: "API", espera: { items: "Pedido[]", "total?": "number" }, esperaTipo: "Listado", envia: ["no", "vale"] },
+  it("an extractor that corrects a call keeps the parser's fields and may declare its own", async () => {
+    await extractor("70-fields.mjs", {
+      calls: [
+        { file: "src/repo.go", line: 4, method: "POST", path: "/orders", base: "API" },
+        { file: "src/repo.go", line: 3, method: "GET", path: "/orders", base: "API", expects: { items: "Order[]", "total?": "number" }, expectsType: "Listing", sends: ["no", "vale"] },
       ],
     });
-    const x = extraccionVacia("prueba");
-    // Lo que "leyó un parser" en la línea 4: con el cuerpo, pero sin la ruta.
-    x.llamadas.push({ paquete: "", archivo: "src/repo.go", linea: 4, metodo: "POST", url: { base: "dinamica", host: null, ruta: null, texto: "${u}" }, dato: "Pedido", campos: { envia: { tipo: "Pedido", forma: { estado: "string" } } } });
-    await correrExtractores(brain, "repo-pedidos", leerRepo(repo), x, { aprobar: true });
-    const por = (l: number) => x.llamadas.find((y) => y.linea === l)!;
-    expect(por(4)).toMatchObject({ url: { ruta: "/pedidos" }, campos: { envia: { tipo: "Pedido", forma: { estado: "string" } } } });
-    // `envia` que no es un objeto de textos se ignora; `espera` queda con el tipo declarado.
-    expect(por(3).campos).toEqual({ espera: { tipo: "Listado", forma: { items: "Pedido[]", "total?": "number" } } });
-    await rm(join(brain, "extractors/repo-pedidos/70-campos.mjs"));
+    const x = emptyExtraction("test");
+    // What "a parser read" on line 4: with the body, but without the route.
+    x.calls.push({ package: "", file: "src/repo.go", line: 4, method: "POST", url: { base: "dynamic", host: null, path: null, text: "${u}" }, data: "Order", fields: { sends: { type: "Order", shape: { status: "string" } } } });
+    await runExtractors(brain, "repo-orders", readRepo(repo), x, { approve: true });
+    const byValue = (l: number) => x.calls.find((y) => y.line === l)!;
+    expect(byValue(4)).toMatchObject({ url: { path: "/orders" }, fields: { sends: { type: "Order", shape: { status: "string" } } } });
+    // An `sends` that is not an object of strings is ignored; `expects` keeps the declared type.
+    expect(byValue(3).fields).toEqual({ expects: { type: "Listing", shape: { items: "Order[]", "total?": "number" } } });
+    await rm(join(brain, "extractors/repo-orders/70-fields.mjs"));
   });
 
-  it("un extractor que falla no rompe la indexación: queda anotado", async () => {
-    await writeFile(join(brain, "extractors/repo-pedidos/20-roto.mjs"), "process.exit(3);\n");
-    const r = await indexar(repo, brain, { permitirRepoNuevo: true, repo: "repo-pedidos", extractores: { aprobar: true } });
-    expect(r.extractores.map((e) => `${e.extractor} ${e.error ? "error" : "ok"}`)).toEqual(["10-capas.mjs ok", "20-roto.mjs error"]);
-    await rm(join(brain, "extractors/repo-pedidos/20-roto.mjs"));
+  it("an extractor that fails does not break indexing: it is noted", async () => {
+    await writeFile(join(brain, "extractors/repo-orders/20-broken.mjs"), "process.exit(3);\n");
+    const r = await index(repo, brain, { allowNewRepo: true, repo: "repo-orders", extractors: { approve: true } });
+    expect(r.extractors.map((e) => `${e.extractor} ${e.error ? "error" : "ok"}`)).toEqual(["10-layers.mjs ok", "20-broken.mjs error"]);
+    await rm(join(brain, "extractors/repo-orders/20-broken.mjs"));
   });
 
-  it("sin red y sin escribir en el disco (macOS)", async () => {
+  it("no network and no writing to disk (macOS)", async () => {
     if (process.platform !== "darwin") return;
-    await writeFile(join(brain, "extractors/repo-pedidos/30-travieso.mjs"), ['import { writeFileSync } from "node:fs";', "let escribio = true;", 'try { writeFileSync(process.argv[2] + "/pisado.txt", "x"); } catch { escribio = false; }', "console.log(JSON.stringify({ endpoints: escribio ? [{ metodo: 'GET', ruta: '/escribio', archivo: 'src/rutas.go', linea: 1 }] : [] }));", ""].join("\n"));
-    const r = await indexar(repo, brain, { permitirRepoNuevo: true, repo: "repo-pedidos", extractores: { aprobar: true } });
-    expect(r.extractores.find((e) => e.extractor === "30-travieso.mjs")).toMatchObject({ aceptados: { endpoints: 0 } });
-    await rm(join(brain, "extractors/repo-pedidos/30-travieso.mjs"));
+    await writeFile(join(brain, "extractors/repo-orders/30-travieso.mjs"), ['import { writeFileSync } from "node:fs";', "let escribio = true;", 'try { writeFileSync(process.argv[2] + "/pisado.txt", "x"); } catch { escribio = false; }', "console.log(JSON.stringify({ endpoints: escribio ? [{ method: 'GET', path: '/escribio', file: 'src/routes.go', line: 1 }] : [] }));", ""].join("\n"));
+    const r = await index(repo, brain, { allowNewRepo: true, repo: "repo-orders", extractors: { approve: true } });
+    expect(r.extractors.find((e) => e.extractor === "30-travieso.mjs")).toMatchObject({ accepted: { endpoints: 0 } });
+    await rm(join(brain, "extractors/repo-orders/30-travieso.mjs"));
   });
 });
 
-describe("lo que el parser leía mal: layouts, query string, método", () => {
+describe("what the parser misread: layouts, query string, method", () => {
   let dir: string, brain: string;
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), "brain-ts-correcciones-"));
@@ -1480,30 +1485,30 @@ describe("lo que el parser leía mal: layouts, query string, método", () => {
       [
         'import axios from "axios";',
         "const B = process.env.API_URL;",
-        "export const listar = (qs: string) => axios.get(`${B}/usuarios${qs ? `?${qs}` : \"\"}`);",
-        "export const opciones = (query: string) => axios.get(`${B}/opciones${query}`);",
-        "export const borrar = (id: string) => fetch(`${B}/usuarios/${id}`, { method: \"DELETE\" } as any);",
-        "export const editar = (id: string) => { const fd = new FormData(); fd.append(\"_method\", \"PUT\"); return axios.post(`${B}/usuarios/${id}`, fd); };",
+        "export const list = (qs: string) => axios.get(`${B}/users${qs ? `?${qs}` : \"\"}`);",
+        "export const options = (query: string) => axios.get(`${B}/options${query}`);",
+        "export const delete = (id: string) => fetch(`${B}/users/${id}`, { method: \"DELETE\" } as any);",
+        "export const editar = (id: string) => { const fd = new FormData(); fd.append(\"_method\", \"PUT\"); return axios.post(`${B}/users/${id}`, fd); };",
         "export const mal = (x: string) => axios.get(`${B}/mal/${x}`);",
         "",
       ].join("\n"),
     );
-    await writeFile(join(repo, "src/Marco.tsx"), ["export function Marco(p: { titulo: string; children: unknown }) {", "  return <section>{p.children as never}</section>;", "}", ""].join("\n"));
-    await writeFile(join(repo, "src/Usuarios.tsx"), ['import { listar } from "./api";', "export function Usuarios() {", '  listar("");', "  return <div />;", "}", ""].join("\n"));
-    await writeFile(join(repo, "src/Viejo.tsx"), ["export function Viejo() {", "  return <div />;", "}", ""].join("\n"));
+    await writeFile(join(repo, "src/Frame.tsx"), ["export function Frame(p: { title: string; children: unknown }) {", "  return <section>{p.children as never}</section>;", "}", ""].join("\n"));
+    await writeFile(join(repo, "src/Users.tsx"), ['import { list } from "./api";', "export function Users() {", '  list("");', "  return <div />;", "}", ""].join("\n"));
+    await writeFile(join(repo, "src/Old.tsx"), ["export function Old() {", "  return <div />;", "}", ""].join("\n"));
     await writeFile(
       join(repo, "src/App.tsx"),
       [
         'import { Route, Switch } from "react-router-dom";',
-        'import { Marco } from "./Marco";',
-        'import { Usuarios } from "./Usuarios";',
-        'import { Viejo } from "./Viejo";',
+        'import { Frame } from "./Frame";',
+        'import { Users } from "./Users";',
+        'import { Old } from "./Old";',
         "export function App() {",
         "  return (",
         "    <Switch>",
-        '      <Route path="/admin/usuarios"><Marco titulo="Usuarios"><Usuarios /></Marco></Route>',
-        '      <Route path="/viejo"><Viejo /></Route>',
-        '      <Route path="/{path}/config"><Viejo /></Route>',
+        '      <Route path="/admin/users"><Frame title="Users"><Users /></Frame></Route>',
+        '      <Route path="/old"><Old /></Route>',
+        '      <Route path="/{path}/config"><Old /></Route>',
         "    </Switch>",
         "  );",
         "}",
@@ -1516,42 +1521,42 @@ describe("lo que el parser leía mal: layouts, query string, método", () => {
     await writeFile(
       join(brain, "extractors/repo-web/10-correcciones.mjs"),
       `console.log(JSON.stringify(${JSON.stringify({
-        // La línea 7 llama a `/bien/{x}`: reemplaza a lo que leyó el parser, con ruta o sin ella.
-        llamadas: [{ archivo: "src/api.ts", linea: 7, metodo: "GET", ruta: "/bien/{x}", base: "API_URL" }],
+        // Line 7 calls `/bien/{x}`: it replaces what the parser read, with or without a route.
+        calls: [{ file: "src/api.ts", line: 7, method: "GET", path: "/bien/{x}", base: "API_URL" }],
         // `/viejo` en realidad dibuja `Usuarios`.
-        pantallas: [{ ruta: "/viejo", archivo: "src/App.tsx", linea: 9, componente: { archivo: "src/Usuarios.tsx", simbolo: "Usuarios" } }],
-        quitar: [
-          { tipo: "pantalla", ruta: "/{path}/config" },
-          { tipo: "llamada", archivo: "src/api.ts", linea: 1 },
+        screens: [{ path: "/old", file: "src/App.tsx", line: 9, component: { file: "src/Users.tsx", symbol: "Users" } }],
+        remove: [
+          { type: "screen", path: "/{path}/config" },
+          { type: "call", file: "src/api.ts", line: 1 },
         ],
       })}));\n`,
     );
   });
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
-  it("la página de adentro es la pantalla y el layout queda como envoltura", async () => {
-    const x = await tsParser.extract(leerRepo(join(dir, "web")));
-    const p = x.pantallas.find((y) => y.ruta === "/admin/usuarios");
-    expect(p?.componente?.simbolo).toBe("Usuarios");
-    expect(p?.envuelta.map((e) => e.simbolo)).toEqual(["Marco"]);
+  it("the inner page is the screen and the layout stays as a wrapper", async () => {
+    const x = await tsParser.extract(readRepo(join(dir, "web")));
+    const p = x.screens.find((y) => y.path === "/admin/users");
+    expect(p?.component?.symbol).toBe("Users");
+    expect(p?.wrappedIn.map((e) => e.symbol)).toEqual(["Frame"]);
   });
 
-  it("el query string no es un segmento; el método sale de las opciones o de `_method`", async () => {
-    const x = await tsParser.extract(leerRepo(join(dir, "web")));
-    expect(x.llamadas.map((l) => `L${l.linea} ${l.metodo} ${l.url.ruta}`).sort()).toEqual(["L3 GET /usuarios", "L4 GET /opciones", "L5 DELETE /usuarios/{param}", "L6 PUT /usuarios/{param}", "L7 GET /mal/{param}"]);
+  it("the query string is not a segment; the method comes from the options or from `_method`", async () => {
+    const x = await tsParser.extract(readRepo(join(dir, "web")));
+    expect(x.calls.map((l) => `L${l.line} ${l.method} ${l.url.path}`).sort()).toEqual(["L3 GET /users", "L4 GET /options", "L5 DELETE /users/{param}", "L6 PUT /users/{param}", "L7 GET /mal/{param}"]);
   });
 
-  it("un extractor corrige la llamada, el componente de una pantalla, y quita lo que el parser inventó", async () => {
-    const r = await indexar(join(dir, "web"), brain, { permitirRepoNuevo: true, repo: "repo-web", extractores: { aprobar: true } });
-    const inf = r.extractores[0]!;
-    expect(inf.aceptados).toMatchObject({ llamadas: 1, pantallas: 1, quitar: 1 });
-    // La segunda entrada de `quitar` no coincide con nada leído por un parser: se rechaza, no se borra a ciegas.
-    expect(inf.rechazados).toBe(1);
-    expect(inf.motivos[0]).toMatch(/no coincide con nada/);
-    const ix = r.archivos as unknown as { pantallas: Array<{ ruta: string; componente: { simbolo: string } | null }>; llamadas?: unknown };
-    expect(ix.pantallas.map((p) => `${p.ruta} ${p.componente?.simbolo}`).sort()).toEqual(["/admin/usuarios Usuarios", "/viejo Usuarios"]);
-    const todas = JSON.stringify(r);
-    expect(todas).not.toContain("/mal/");
-    expect(todas).toContain("/bien/{x}");
+  it("an extractor corrects the call, a screen's component, and removes what the parser invented", async () => {
+    const r = await index(join(dir, "web"), brain, { allowNewRepo: true, repo: "repo-web", extractors: { approve: true } });
+    const inf = r.extractors[0]!;
+    expect(inf.accepted).toMatchObject({ calls: 1, screens: 1, remove: 1 });
+    // The second `remove` entry matches nothing read by a parser: it is rejected, not blindly deleted.
+    expect(inf.rejected).toBe(1);
+    expect(inf.reasons[0]).toMatch(/it matches nothing/);
+    const ix = r.files as unknown as { screens: Array<{ path: string; component: { symbol: string } | null }>; calls?: unknown };
+    expect(ix.screens.map((p) => `${p.path} ${p.component?.symbol}`).sort()).toEqual(["/admin/users Users", "/old Users"]);
+    const allItems = JSON.stringify(r);
+    expect(allItems).not.toContain("/mal/");
+    expect(allItems).toContain("/bien/{x}");
   });
 });

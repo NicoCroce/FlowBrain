@@ -1,415 +1,421 @@
-// `pnpm release [patch|minor|major|x.y.z] [--dry-run]`: publica @nicocroce/flowbrain desde main y deja el tag vX.Y.Z.
-// `pnpm release x.y.z --promover [--dry-run]`: pasa a `latest` una versión publicada en `next`.
-// `pnpm release x.y.z --desde <commit> [--preparar|--dry-run]`: publica una versión cortada en un commit anterior a
-// HEAD. Arma la rama `release/vX.Y.Z` (el corte más un commit «Version X.Y.Z» con la versión y el CHANGELOG hasta esa
-// versión) en un worktree temporal, así el checkout de main no se toca, y publica, tagea y pushea desde ahí.
-// Dos canales (dec. 299): se publica en `next` y, después de probarla (`npx -y @nicocroce/flowbrain@next`), se promueve
-// a `latest` con `pnpm release x.y.z --promover`. Publicar exige la CI verde del commit que se publica (o del corte, con
-// --desde): sin `gh` o sin una corrida verde, no publica. Con --desde, `--sin-ci` publica igual un corte que no tiene
-// corrida verde (dec. 316): lo dice bien visible y lo único que lo comprueba es typecheck, tests y build en esta máquina.
-// Cada paso mira si ya está hecho (versión en npm, tag local, tag en origin), así que se puede repetir si algo falla a
-// mitad. Las versiones van en orden: no publica una menor que la última en npm ni saltea una del CHANGELOG.
+// `pnpm release [patch|minor|major|x.y.z] [--dry-run]`: publishes @nicocroce/flowbrain from main and leaves the tag
+// vX.Y.Z. `pnpm release x.y.z --promote [--dry-run]`: moves a version published on `next` to `latest`.
+// `pnpm release x.y.z --from <commit> [--prepare|--dry-run]`: publishes a version cut at a commit earlier than HEAD. It
+// builds the branch `release/vX.Y.Z` (the cut plus a "Version X.Y.Z" commit with the version and the CHANGELOG up to
+// that
+// version) in a temporary worktree, so the main checkout is not touched, and publishes, tags and pushes from there. Two
+// channels (dec. 299): it is published on `next` and, after testing it (`npx -y @nicocroce/flowbrain@next`), it is
+// promoted
+// to `latest` with `pnpm release x.y.z --promote`. Publishing requires green CI for the commit being published (or the
+// cut, with --from): without `gh` or a green run, it does not publish. With --from, `--no-ci` publishes a cut that has
+// no
+// green run anyway (dec. 316): it says so very visibly and the only thing that checks it is typecheck, tests and build
+// on this machine. Each step checks whether it is already done (version on npm, local tag, tag on origin), so it can be
+// repeated if something fails
+// halfway. Versions go in order: it does not publish one lower than the latest on npm nor skip one in the CHANGELOG.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Versión siguiente: patch, minor, major o una explícita (x.y.z); sin pedido, la actual. */
-export function siguienteVersion(actual, pedido) {
-  if (!pedido) return actual;
-  if (/^\d+\.\d+\.\d+$/.test(pedido)) return pedido;
-  const [ma, mi, pa] = actual.split(".").map(Number);
-  if (pedido === "patch") return `${ma}.${mi}.${pa + 1}`;
-  if (pedido === "minor") return `${ma}.${mi + 1}.0`;
-  if (pedido === "major") return `${ma + 1}.0.0`;
-  throw new Error(`no entiendo la versión "${pedido}": usá patch, minor, major o x.y.z`);
+/** Next version: patch, minor, major or an explicit one (x.y.z); without a request, the current one. */
+export function nextVersion(current, requested) {
+  if (!requested) return current;
+  if (/^\d+\.\d+\.\d+$/.test(requested)) return requested;
+  const [ma, mi, pa] = current.split(".").map(Number);
+  if (requested === "patch") return `${ma}.${mi}.${pa + 1}`;
+  if (requested === "minor") return `${ma}.${mi + 1}.0`;
+  if (requested === "major") return `${ma + 1}.0.0`;
+  throw new Error(`no entiendo la versión "${requested}": usá patch, minor, major o x.y.z`);
 }
 
-/** Las notas de una versión en el CHANGELOG (lo que hay bajo `## x.y.z` hasta la siguiente versión), o null. */
-export function notasDe(changelog, version) {
-  const lineas = changelog.split("\n");
-  const i = lineas.findIndex((l) => new RegExp(`^## ${version.replace(/\./g, "\\.")}(\\s|$)`).test(l));
+/** A version's notes in the CHANGELOG (what is under `## x.y.z` up to the next version), or null. */
+export function notesOf(changelog, version) {
+  const lines = changelog.split("\n");
+  const i = lines.findIndex((l) => new RegExp(`^## ${version.replace(/\./g, "\\.")}(\\s|$)`).test(l));
   if (i < 0) return null;
-  const fin = lineas.findIndex((l, j) => j > i && l.startsWith("## "));
-  return lineas.slice(i + 1, fin < 0 ? undefined : fin).join("\n").trim();
+  const end = lines.findIndex((l, j) => j > i && l.startsWith("## "));
+  return lines.slice(i + 1, end < 0 ? undefined : end).join("\n").trim();
 }
 
-const esEstable = (v) => /^\d+\.\d+\.\d+$/.test(v);
+const isStable = (v) => /^\d+\.\d+\.\d+$/.test(v);
 
-/** Compara dos versiones x.y.z: negativo si a < b, 0 si son iguales, positivo si a > b. */
-export function compararVersiones(a, b) {
+/** Compares two x.y.z versions: negative if a < b, 0 if equal, positive if a > b. */
+export function compareVersions(a, b) {
   const [x, y] = [a, b].map((v) => v.split(".").map(Number));
   for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i];
   return 0;
 }
 
-/** Las versiones (x.y.z) que tienen sección `## x.y.z` en el CHANGELOG, en el orden en que aparecen. */
-export function versionesDelChangelog(changelog) {
+/** The versions (x.y.z) that have a `## x.y.z` section in the CHANGELOG, in the order they appear. */
+export function changelogVersions(changelog) {
   return [...changelog.matchAll(/^## (\d+\.\d+\.\d+)(?=\s|$)/gm)].map((m) => m[1]);
 }
 
-/** El CHANGELOG sin las secciones de versiones posteriores a `version` (lo que había al publicarla). */
-export function changelogHasta(changelog, version) {
-  const bloques = changelog.split(/^(?=## )/m);
-  const quedan = bloques.filter((b) => {
+/** The CHANGELOG without the sections of versions later than `version` (what existed when it was published). */
+export function changelogTo(changelog, version) {
+  const blocks = changelog.split(/^(?=## )/m);
+  const kept = blocks.filter((b) => {
     const v = /^## (\d+\.\d+\.\d+)(?=\s|$)/.exec(b)?.[1];
-    return !v || compararVersiones(v, version) <= 0;
+    return !v || compareVersions(v, version) <= 0;
   });
-  return quedan.join("");
+  return kept.join("");
 }
 
 /**
- * Por qué no se puede publicar `version` ahora, o null si se puede. Una ya publicada sí (para seguir con el tag); una
- * menor que la última estable de npm no; y antes tienen que estar publicadas las del CHANGELOG que van en el medio.
+ * Why `version` cannot be published now, or null if it can. One already published can (to continue with the tag); one
+ * lower than npm's latest stable cannot; and the CHANGELOG ones in between must be published first.
  */
-export function problemaDeOrden(version, publicadas, delChangelog) {
-  if (publicadas.includes(version)) return null;
-  const estables = publicadas.filter(esEstable).sort(compararVersiones);
-  const ultima = estables.at(-1);
-  if (ultima && compararVersiones(version, ultima) < 0)
-    return `${version} es menor que la última publicada en npm (${ultima}): npm la marcaría como latest y los que actualicen bajarían de versión`;
-  const faltan = delChangelog
-    .filter((v) => (!ultima || compararVersiones(v, ultima) > 0) && compararVersiones(v, version) < 0 && !publicadas.includes(v))
-    .sort(compararVersiones);
-  if (faltan.length) return `antes hay que publicar ${faltan.join(", ")} (están en el CHANGELOG y van antes que ${version})`;
+export function orderProblem(version, publishedVersions, changelogVersionList) {
+  if (publishedVersions.includes(version)) return null;
+  const stable = publishedVersions.filter(isStable).sort(compareVersions);
+  const last = stable.at(-1);
+  if (last && compareVersions(version, last) < 0)
+    return `${version} es menor que la última publicada en npm (${last}): npm la marcaría como latest y los que actualicen bajarían de versión`;
+  const missing = changelogVersionList
+    .filter((v) => (!last || compareVersions(v, last) > 0) && compareVersions(v, version) < 0 && !publishedVersions.includes(v))
+    .sort(compareVersions);
+  if (missing.length) return `antes hay que publicar ${missing.join(", ")} (están en el CHANGELOG y van antes que ${version})`;
   return null;
 }
 
-/** El canal (dist-tag) donde se publica una versión nueva: nunca directo a `latest`. */
-export const CANAL_NUEVO = "next";
-/** El workflow de CI que tiene que estar verde para publicar. */
+/** The channel (dist-tag) a new version is published to: never straight to `latest`. */
+export const NEW_CHANNEL = "next";
+/** The CI workflow that must be green to publish. */
 export const WORKFLOW_CI = "ci.yml";
 
 /**
- * Qué dice la CI del commit `sha`, desde las corridas de `gh run list --json headSha,status,conclusion,databaseId`.
- * `verde`: la última corrida de ese commit terminó bien; `roja`: terminó mal; `corriendo`: no terminó; `sin_corrida`: no hay.
+ * What the CI says about commit `sha`, from the runs of `gh run list --json headSha,status,conclusion,databaseId`.
+ * `green`: the commit's latest run finished well; `roja`: it finished badly; `running`: it has not finished;
+ * `no_run`: there is none.
  */
-export function veredictoCi(corridas, sha) {
-  const suyas = (corridas ?? []).filter((c) => c.headSha === sha).sort((a, b) => (b.databaseId ?? 0) - (a.databaseId ?? 0));
-  const ultima = suyas[0];
-  if (!ultima) return { estado: "sin_corrida", detalle: `no hay corridas de ${WORKFLOW_CI} para ${sha.slice(0, 7)}: pusheá el commit y esperá la CI` };
-  if (ultima.status !== "completed") return { estado: "corriendo", detalle: `la CI de ${sha.slice(0, 7)} todavía corre (${ultima.status})` };
-  if (ultima.conclusion === "success") return { estado: "verde", detalle: `CI verde para ${sha.slice(0, 7)}` };
-  return { estado: "roja", detalle: `la CI de ${sha.slice(0, 7)} terminó en ${ultima.conclusion}: arreglala antes de publicar` };
+export function ciVerdict(runs, sha) {
+  const ofCommit = (runs ?? []).filter((c) => c.headSha === sha).sort((a, b) => (b.databaseId ?? 0) - (a.databaseId ?? 0));
+  const last = ofCommit[0];
+  if (!last) return { status: "no_run", detail: `no hay corridas de ${WORKFLOW_CI} para ${sha.slice(0, 7)}: pusheá el commit y esperá la CI` };
+  if (last.status !== "completed") return { status: "running", detail: `la CI de ${sha.slice(0, 7)} todavía corre (${last.status})` };
+  if (last.conclusion === "success") return { status: "green", detail: `CI verde para ${sha.slice(0, 7)}` };
+  return { status: "roja", detail: `la CI de ${sha.slice(0, 7)} terminó en ${last.conclusion}: arreglala antes de publicar` };
 }
 
 /**
- * Por qué no se puede promover `version` a `latest`, o null si se puede. Tiene que estar publicada, no puede ser menor
- * que la `latest` actual (los que actualicen bajarían) y, si ya es la `latest`, no hay nada que hacer (`ya: true`).
+ * Why `version` cannot be promoted to `latest`, or null if it can. It must be published, cannot be lower than the
+ * current `latest` (those who update would go down) and, if it already is the `latest`, there is nothing to do (`ya:
+ * true`).
  */
-export function problemaDePromocion(version, publicadas, distTags) {
-  if (!publicadas.includes(version)) return { motivo: `${version} no está publicada en npm: primero pnpm release ${version} (va a ${CANAL_NUEVO})` };
+export function promotionProblem(version, publishedVersions, distTags) {
+  if (!publishedVersions.includes(version)) return { reason: `${version} no está publicada en npm: primero pnpm release ${version} (va a ${NEW_CHANNEL})` };
   const latest = distTags?.latest;
-  if (latest === version) return { motivo: `${version} ya es latest`, ya: true };
-  if (latest && compararVersiones(version, latest) < 0) return { motivo: `${version} es menor que la latest actual (${latest}): los que actualicen bajarían de versión` };
+  if (latest === version) return { reason: `${version} ya es latest`, already: true };
+  if (latest && compareVersions(version, latest) < 0) return { reason: `${version} es menor que la latest actual (${latest}): los que actualicen bajarían de versión` };
   return null;
 }
 
-/** La rama de una versión publicada desde un corte. */
-export const ramaDeRelease = (version) => `release/v${version}`;
+/** The branch of a version published from a cut. */
+export const releaseBranch = (version) => `release/v${version}`;
 
-/** Los argumentos: versión pedida, corte (`--desde x` o `--desde=x`) y modos. */
-export function leerArgumentos(args) {
-  const desdeI = args.findIndex((a) => a === "--desde" || a.startsWith("--desde="));
-  let desde = null;
-  const resto = [...args];
-  if (desdeI >= 0) {
-    if (args[desdeI].includes("=")) desde = args[desdeI].split("=")[1];
+/** The arguments: requested version, cut (`--from x` or `--from=x`) and modes. */
+export function readArguments(args) {
+  const fromIndex = args.findIndex((a) => a === "--from" || a.startsWith("--from="));
+  let fromCommit = null;
+  const rest = [...args];
+  if (fromIndex >= 0) {
+    if (args[fromIndex].includes("=")) fromCommit = args[fromIndex].split("=")[1];
     else {
-      desde = args[desdeI + 1];
-      resto.splice(desdeI + 1, 1);
+      fromCommit = args[fromIndex + 1];
+      rest.splice(fromIndex + 1, 1);
     }
-    if (!desde || desde.startsWith("--")) throw new Error("--desde necesita un commit: pnpm release x.y.z --desde <commit>");
+    if (!fromCommit || fromCommit.startsWith("--")) throw new Error("--from necesita un commit: pnpm release x.y.z --from <commit>");
   }
-  const pedido = resto.find((a) => !a.startsWith("--"));
-  const seco = args.includes("--dry-run");
-  const preparar = args.includes("--preparar");
-  const promover = args.includes("--promover");
-  const sinCi = args.includes("--sin-ci");
-  if (sinCi && !desde) throw new Error("--sin-ci es para --desde: pnpm release x.y.z --desde <commit> --sin-ci");
-  if (promover && (desde || preparar)) throw new Error("--promover va solo: pnpm release x.y.z --promover [--dry-run]");
-  if (promover && !/^\d+\.\d+\.\d+$/.test(pedido ?? "")) throw new Error("con --promover, la versión va explícita: pnpm release x.y.z --promover");
-  if (desde && !/^\d+\.\d+\.\d+$/.test(pedido ?? "")) throw new Error("con --desde, la versión va explícita: pnpm release x.y.z --desde <commit>");
-  if (preparar && !desde) throw new Error("--preparar es para --desde: pnpm release x.y.z --desde <commit> --preparar");
-  return { pedido, desde, seco, preparar, promover, sinCi };
+  const requested = rest.find((a) => !a.startsWith("--"));
+  const dry = args.includes("--dry-run");
+  const prepare = args.includes("--prepare");
+  const promoteVersion = args.includes("--promote");
+  const noCi = args.includes("--no-ci");
+  if (noCi && !fromCommit) throw new Error("--no-ci es para --from: pnpm release x.y.z --from <commit> --no-ci");
+  if (promoteVersion && (fromCommit || prepare)) throw new Error("--promote va solo: pnpm release x.y.z --promote [--dry-run]");
+  if (promoteVersion && !/^\d+\.\d+\.\d+$/.test(requested ?? "")) throw new Error("con --promote, la versión va explícita: pnpm release x.y.z --promote");
+  if (fromCommit && !/^\d+\.\d+\.\d+$/.test(requested ?? "")) throw new Error("con --from, la versión va explícita: pnpm release x.y.z --from <commit>");
+  if (prepare && !fromCommit) throw new Error("--prepare es para --from: pnpm release x.y.z --from <commit> --prepare");
+  return { request: requested, from: fromCommit, dry, prepare, promote: promoteVersion, noCi };
 }
 
-const raiz = join(dirname(fileURLToPath(import.meta.url)), "..");
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PKG_REL = "packages/flowbrain";
-const pkgDir = join(raiz, PKG_REL);
+const pkgDir = join(root, PKG_REL);
 const pkgPath = join(pkgDir, "package.json");
 const changelogPath = join(pkgDir, "CHANGELOG.md");
 
-function correr(cmd, args, { cwd = raiz, mostrar = true, tolerar = false } = {}) {
-  const r = spawnSync(cmd, args, { cwd, stdio: mostrar ? "inherit" : "pipe", encoding: "utf8" });
-  if (r.status !== 0 && !tolerar) {
-    if (!mostrar) process.stderr.write(r.stderr ?? "");
+function run(cmd, args, { cwd = root, show: show = true, tolerate: tolerate = false } = {}) {
+  const r = spawnSync(cmd, args, { cwd, stdio: show ? "inherit" : "pipe", encoding: "utf8" });
+  if (r.status !== 0 && !tolerate) {
+    if (!show) process.stderr.write(r.stderr ?? "");
     throw new Error(`falló: ${cmd} ${args.join(" ")}`);
   }
-  return { ok: r.status === 0, salida: (r.stdout ?? "").trim() };
+  return { ok: r.status === 0, output: (r.stdout ?? "").trim() };
 }
-const git = (...args) => correr("git", args, { mostrar: false }).salida;
-const gitEn = (cwd, ...args) => correr("git", args, { cwd, mostrar: false }).salida;
-const gitOk = (...args) => correr("git", args, { mostrar: false, tolerar: true }).ok;
-const enNpm = (nombre, version) => correr("npm", ["view", `${nombre}@${version}`, "version"], { mostrar: false, tolerar: true }).salida === version;
-const publicadasEnNpm = (nombre) => {
-  const r = correr("npm", ["view", nombre, "versions", "--json"], { mostrar: false, tolerar: true });
+const git = (...args) => run("git", args, { show: false }).output;
+const gitIn = (cwd, ...args) => run("git", args, { cwd, show: false }).output;
+const gitOk = (...args) => run("git", args, { show: false, tolerate: true }).ok;
+const inNpm = (name, version) => run("npm", ["view", `${name}@${version}`, "version"], { show: false, tolerate: true }).output === version;
+const publishedInNpm = (name) => {
+  const r = run("npm", ["view", name, "versions", "--json"], { show: false, tolerate: true });
   if (!r.ok) return [];
-  const v = JSON.parse(r.salida || "[]");
+  const v = JSON.parse(r.output || "[]");
   return Array.isArray(v) ? v : [v];
 };
-const distTagsEnNpm = (nombre) => {
-  const r = correr("npm", ["view", nombre, "dist-tags", "--json"], { mostrar: false, tolerar: true });
-  return r.ok ? JSON.parse(r.salida || "{}") : {};
+const distTagsInNpm = (name) => {
+  const r = run("npm", ["view", name, "dist-tags", "--json"], { show: false, tolerate: true });
+  return r.ok ? JSON.parse(r.output || "{}") : {};
 };
-const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** La CI del commit: lo que dice `gh` (sin `gh` no se puede saber, y sin saberlo no se publica). */
-function ciDe(sha) {
-  if (!correr("gh", ["--version"], { mostrar: false, tolerar: true }).ok) return { estado: "sin_gh", detalle: "falta gh (GitHub CLI) para ver la CI del commit: instalalo y hacé gh auth login" };
-  const r = correr("gh", ["run", "list", "--workflow", WORKFLOW_CI, "--commit", sha, "--json", "headSha,status,conclusion,databaseId", "--limit", "20"], { mostrar: false, tolerar: true });
-  if (!r.ok) return { estado: "sin_gh", detalle: "gh no pudo listar las corridas de la CI (¿gh auth login?)" };
-  return veredictoCi(JSON.parse(r.salida || "[]"), sha);
+/** The commit's CI: what `gh` says (without `gh` it cannot be known, and without knowing it does not publish). */
+function ciOf(sha) {
+  if (!run("gh", ["--version"], { show: false, tolerate: true }).ok) return { status: "no_gh", detail: "falta gh (GitHub CLI) para ver la CI del commit: instalalo y hacé gh auth login" };
+  const r = run("gh", ["run", "list", "--workflow", WORKFLOW_CI, "--commit", sha, "--json", "headSha,status,conclusion,databaseId", "--limit", "20"], { show: false, tolerate: true });
+  if (!r.ok) return { status: "no_gh", detail: "gh no pudo listar las corridas de la CI (¿gh auth login?)" };
+  return ciVerdict(JSON.parse(r.output || "[]"), sha);
 }
 
-/** Espera la CI del commit (hasta 40 minutos): publicar exige que esté verde. */
-async function exigirCiVerde(sha, { seco }) {
-  paso(`CI de ${sha.slice(0, 7)}`);
-  let v = ciDe(sha);
-  if (seco) return console.log(`  ${v.detalle}${v.estado === "verde" ? "" : " (sin --dry-run, no se publicaría)"}`);
-  const limite = Date.now() + 40 * 60_000;
-  while (v.estado === "corriendo" || v.estado === "sin_corrida") {
-    if (Date.now() > limite) throw new Error(`${v.detalle} después de 40 minutos: volvé a correr cuando termine`);
+/** Waits for the commit's CI (up to 40 minutes): publishing requires it to be green. */
+async function requireGreenCi(sha, { dry }) {
+  step(`CI de ${sha.slice(0, 7)}`);
+  let v = ciOf(sha);
+  if (dry) return console.log(`  ${v.detail}${v.status === "green" ? "" : " (sin --dry-run, no se publicaría)"}`);
+  const deadline = Date.now() + 40 * 60_000;
+  while (v.status === "running" || v.status === "no_run") {
+    if (Date.now() > deadline) throw new Error(`${v.detail} después de 40 minutos: volvé a correr cuando termine`);
     process.stdout.write(".");
-    await esperar(20_000);
-    v = ciDe(sha);
+    await sleep(20_000);
+    v = ciOf(sha);
   }
-  if (v.estado !== "verde") throw new Error(v.detalle);
-  console.log(`  ${v.detalle}`);
+  if (v.status !== "green") throw new Error(v.detail);
+  console.log(`  ${v.detail}`);
 }
 /**
- * Publicar un corte sin exigirle la CI verde (`--sin-ci`, dec. 316): muestra cómo está la CI de ese commit y avisa qué
- * es lo único que lo comprueba. Para cortes que nunca tuvieron corrida (la CI corre solo para la punta de cada push).
+ * Publish a cut without requiring green CI (`--no-ci`, dec. 316): shows how that commit's CI stands and says what is
+ * the only thing that checks it. For cuts that never had a run (CI runs only for each push's tip).
  */
-function avisarSinCi(sha, { seco }) {
-  paso(`CI de ${sha.slice(0, 7)} (--sin-ci)`);
-  const v = ciDe(sha);
-  if (v.estado === "verde") return console.log(`  ${v.detalle}: --sin-ci no hacía falta`);
-  console.log(`  ⚠ ${v.detalle}`);
-  console.log(`  ⚠ ${seco ? "Se publicaría" : "Se publica"} igual, sin CI verde: lo único que comprueba este corte es typecheck, tests y build en esta máquina (no en Linux ni en las otras versiones de Node).`);
+function warnNoCi(sha, { dry }) {
+  step(`CI de ${sha.slice(0, 7)} (--no-ci)`);
+  const v = ciOf(sha);
+  if (v.status === "green") return console.log(`  ${v.detail}: --no-ci no hacía falta`);
+  console.log(`  ⚠ ${v.detail}`);
+  console.log(`  ⚠ ${dry ? "Se publicaría" : "Se publica"} igual, sin CI verde: lo único que comprueba este corte es typecheck, tests y build en esta máquina (no en Linux ni en las otras versiones de Node).`);
 }
-const paso = (t) => console.log(`\n▸ ${t}`);
+const step = (t) => console.log(`\n▸ ${t}`);
 
-/** Repo en orden: en main, sin cambios (salvo lo permitido) y sin commits de origin/main que falten. */
-function controlarMain({ permitirChangelog }) {
+/** Repo in order: on main, without changes (except what is allowed) and without origin/main commits missing. */
+function checkMain({ allowChangelog }) {
   if (git("rev-parse", "--abbrev-ref", "HEAD") !== "main") throw new Error("estás fuera de main: cambiá a main para publicar");
-  const sucios = git("status", "--porcelain").split("\n").filter(Boolean)
-    .filter((l) => !(permitirChangelog && l.endsWith(`${PKG_REL}/CHANGELOG.md`)))
-    // Un archivo sin seguimiento fuera de packages/ (una captura en la raíz) no entra al paquete: no frena.
+  const dirtyFiles = git("status", "--porcelain").split("\n").filter(Boolean)
+    .filter((l) => !(allowChangelog && l.endsWith(`${PKG_REL}/CHANGELOG.md`)))
+    // An untracked file outside packages/ (a screenshot at the root) is not part of the package: it does not block.
     .filter((l) => !(l.startsWith("?? ") && !l.slice(3).startsWith("packages/")));
-  if (sucios.length) throw new Error(`hay cambios sin commitear:\n${sucios.join("\n")}\nCommitealos (o descartalos) antes de publicar: el paquete se arma con lo que hay en disco.`);
+  if (dirtyFiles.length) throw new Error(`hay cambios sin commitear:\n${dirtyFiles.join("\n")}\nCommitealos (o descartalos) antes de publicar: el paquete se arma con lo que hay en disco.`);
   git("fetch", "-q", "origin", "main");
   if (git("rev-list", "--count", "HEAD..origin/main") !== "0") throw new Error("origin/main tiene commits que no tenés: hacé git pull --ff-only");
 }
 
-/** Espera a que npm termine de procesar la versión: reintentar `npm publish` en ese lapso da E409. */
-async function esperarNpm(nombre, version, reintento) {
-  paso("Esperando que npm termine de procesar la versión");
-  const limite = Date.now() + 15 * 60_000;
-  while (!enNpm(nombre, version)) {
-    if (Date.now() > limite) throw new Error(`npm no muestra ${version} después de 15 minutos. No vuelvas a publicar: esperá y corré de nuevo \`${reintento}\` para crear el tag.`);
+/** Waits for npm to finish processing the version: retrying `npm publish` in that window gives E409. */
+async function waitForNpm(name, version, retry) {
+  step("Esperando que npm termine de procesar la versión");
+  const deadline = Date.now() + 15 * 60_000;
+  while (!inNpm(name, version)) {
+    if (Date.now() > deadline) throw new Error(`npm no muestra ${version} después de 15 minutos. No vuelvas a publicar: esperá y corré de nuevo \`${retry}\` para crear el tag.`);
     process.stdout.write(".");
-    await esperar(15_000);
+    await sleep(15_000);
   }
-  console.log(` ${nombre}@${version} disponible.`);
+  console.log(` ${name}@${version} disponible.`);
 }
 
-/** Tag anotado con las notas en `commit`, push del tag y release en GitHub si está `gh`. */
-function tagYRelease({ nombre, version, notas, commit, tagLocal, tagRemoto }) {
+/** Annotated tag with the notes at `commit`, tag push and a GitHub release if `gh` is present. */
+function tagAndRelease({ name, version, notes, commit, tagLocal, remoteTag }) {
   const tag = `v${version}`;
   if (!tagLocal) {
-    paso(`Tag ${tag}`);
-    correr("git", ["tag", "-a", tag, commit, "-m", `${nombre} ${version}\n\n${notas}`]);
+    step(`Tag ${tag}`);
+    run("git", ["tag", "-a", tag, commit, "-m", `${name} ${version}\n\n${notes}`]);
   }
-  if (!tagRemoto) {
-    paso(`Push del tag ${tag}`);
-    correr("git", ["push", "-q", "origin", `refs/tags/${tag}`]);
+  if (!remoteTag) {
+    step(`Push del tag ${tag}`);
+    run("git", ["push", "-q", "origin", `refs/tags/${tag}`]);
   }
-  if (correr("gh", ["--version"], { mostrar: false, tolerar: true }).ok) {
-    const existe = correr("gh", ["release", "view", tag], { mostrar: false, tolerar: true }).ok;
-    if (!existe) {
-      paso(`Release ${tag} en GitHub`);
-      const r = correr("gh", ["release", "create", tag, "--verify-tag", "--title", `${nombre} ${version}`, "--notes", notas], { tolerar: true });
+  if (run("gh", ["--version"], { show: false, tolerate: true }).ok) {
+    const exists = run("gh", ["release", "view", tag], { show: false, tolerate: true }).ok;
+    if (!exists) {
+      step(`Release ${tag} en GitHub`);
+      const r = run("gh", ["release", "create", tag, "--verify-tag", "--title", `${name} ${version}`, "--notes", notes], { tolerate: true });
       if (!r.ok) console.log("  No pude crear la release (el tag sí quedó). Se puede crear a mano desde GitHub.");
     }
   }
 }
 
-async function publicarDesdeMain({ pedido, seco }) {
-  controlarMain({ permitirChangelog: true });
+async function publishFromMain({ request: requested, dry }) {
+  checkMain({ allowChangelog: true });
 
-  // Versión y CHANGELOG.
+  // Version and CHANGELOG.
   const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
-  const version = siguienteVersion(pkg.version, pedido);
+  const version = nextVersion(pkg.version, requested);
   const tag = `v${version}`;
   const changelog = readFileSync(changelogPath, "utf8");
-  const notas = notasDe(changelog, version);
-  if (notas === null) throw new Error(`${PKG_REL}/CHANGELOG.md no tiene "## ${version}": agregá qué cambia en esta versión y volvé a correr`);
-  const orden = problemaDeOrden(version, publicadasEnNpm(pkg.name), versionesDelChangelog(changelog));
-  if (orden && !seco) throw new Error(orden);
-  if (orden) console.log(`⚠ Todavía no se puede publicar: ${orden}.`);
-  const publicada = enNpm(pkg.name, version);
+  const notes = notesOf(changelog, version);
+  if (notes === null) throw new Error(`${PKG_REL}/CHANGELOG.md no tiene "## ${version}": agregá qué cambia en esta versión y volvé a correr`);
+  const order = orderProblem(version, publishedInNpm(pkg.name), changelogVersions(changelog));
+  if (order && !dry) throw new Error(order);
+  if (order) console.log(`⚠ Todavía no se puede publicar: ${order}.`);
+  const isPublished = inNpm(pkg.name, version);
   const tagLocal = git("tag", "--list", tag) === tag;
-  const tagRemoto = git("ls-remote", "--tags", "origin", `refs/tags/${tag}`) !== "";
+  const remoteTag = git("ls-remote", "--tags", "origin", `refs/tags/${tag}`) !== "";
   console.log(`${pkg.name} ${pkg.version} → ${version}`);
-  console.log(`  npm: ${publicada ? "ya publicada" : "falta publicar"} · tag ${tag}: ${tagRemoto ? "ya está en GitHub" : tagLocal ? "local, falta subirlo" : "falta crearlo"}`);
-  if (publicada && tagRemoto) return console.log("\nNada que hacer: esa versión ya está publicada y con su tag.");
-  if (seco) {
-    await exigirCiVerde(git("rev-parse", "HEAD"), { seco: true });
-    return console.log(`\n(--dry-run: no se cambió nada; se publicaría en el canal ${CANAL_NUEVO})`);
+  console.log(`  npm: ${isPublished ? "ya publicada" : "falta publicar"} · tag ${tag}: ${remoteTag ? "ya está en GitHub" : tagLocal ? "local, falta subirlo" : "falta crearlo"}`);
+  if (isPublished && remoteTag) return console.log("\nNada que hacer: esa versión ya está publicada y con su tag.");
+  if (dry) {
+    await requireGreenCi(git("rev-parse", "HEAD"), { dry: true });
+    return console.log(`\n(--dry-run: no se cambió nada; se publicaría en el canal ${NEW_CHANNEL})`);
   }
 
-  // Commit de la versión (si cambió) y push, así GitHub tiene lo que se publica (el README de npm usa sus imágenes).
+  // Version commit (if it changed) and push, so GitHub has what is published (npm's README uses its images).
   if (version !== pkg.version || git("status", "--porcelain", "--", PKG_REL)) {
-    paso(`Commit de la versión ${version}`);
+    step(`Commit de la versión ${version}`);
     pkg.version = version;
     writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
-    correr("git", ["add", pkgPath, changelogPath]);
-    correr("git", ["commit", "-q", "-m", `Version ${version}`]);
+    run("git", ["add", pkgPath, changelogPath]);
+    run("git", ["commit", "-q", "-m", `Version ${version}`]);
   }
-  paso("Push de main");
-  correr("git", ["push", "-q", "origin", "main"]);
+  step("Push de main");
+  run("git", ["push", "-q", "origin", "main"]);
 
-  if (!publicada) {
-    // La CI del commit que se publica, verde: sin eso no sale nada a npm.
-    await exigirCiVerde(git("rev-parse", "HEAD"), { seco: false });
-    paso(`npm publish --tag ${CANAL_NUEVO} (corre typecheck, tests y build; después te pide el 2FA)`);
-    correr("npm", ["publish", "--tag", CANAL_NUEVO], { cwd: pkgDir });
-    await esperarNpm(pkg.name, version, `pnpm release ${version}`);
+  if (!isPublished) {
+    // The CI of the commit being published, green: without that nothing goes out to npm.
+    await requireGreenCi(git("rev-parse", "HEAD"), { dry: false });
+    step(`npm publish --tag ${NEW_CHANNEL} (corre typecheck, tests y build; después te pide el 2FA)`);
+    run("npm", ["publish", "--tag", NEW_CHANNEL], { cwd: pkgDir });
+    await waitForNpm(pkg.name, version, `pnpm release ${version}`);
   }
-  tagYRelease({ nombre: pkg.name, version, notas, commit: "HEAD", tagLocal, tagRemoto });
-  console.log(`\nListo: ${pkg.name}@${version} en npm (canal ${CANAL_NUEVO}) y ${tag} en GitHub.\nProbala con: npx -y ${pkg.name}@${CANAL_NUEVO} --version\nY promovela a latest: pnpm release ${version} --promover`);
+  tagAndRelease({ name: pkg.name, version, notes, commit: "HEAD", tagLocal, remoteTag });
+  console.log(`\nListo: ${pkg.name}@${version} en npm (canal ${NEW_CHANNEL}) y ${tag} en GitHub.\nProbala con: npx -y ${pkg.name}@${NEW_CHANNEL} --version\nY promovela a latest: pnpm release ${version} --promote`);
   console.log(CHANGELOG_VISUAL(version));
 }
 
-async function publicarDesdeCorte({ pedido: version, desde, seco, preparar, sinCi }) {
-  controlarMain({ permitirChangelog: false });
+async function publishFromCut({ request: version, from: fromCommit, dry, prepare, noCi }) {
+  checkMain({ allowChangelog: false });
   const tag = `v${version}`;
-  const rama = ramaDeRelease(version);
-  const reintento = `pnpm release ${version} --desde ${desde}${sinCi ? " --sin-ci" : ""}`;
+  const branch = releaseBranch(version);
+  const retry = `pnpm release ${version} --from ${fromCommit}${noCi ? " --no-ci" : ""}`;
 
-  // El corte tiene que ser un commit de main; el CHANGELOG de main tiene que tener la versión.
-  if (!gitOk("rev-parse", "--verify", "-q", `${desde}^{commit}`)) throw new Error(`no encuentro el commit ${desde}`);
-  const corte = git("rev-parse", `${desde}^{commit}`);
-  if (!gitOk("merge-base", "--is-ancestor", corte, "HEAD")) throw new Error(`${desde} no es un commit de main`);
+  // The cut must be a commit on main; main's CHANGELOG must have the version.
+  if (!gitOk("rev-parse", "--verify", "-q", `${fromCommit}^{commit}`)) throw new Error(`no encuentro el commit ${fromCommit}`);
+  const cut = git("rev-parse", `${fromCommit}^{commit}`);
+  if (!gitOk("merge-base", "--is-ancestor", cut, "HEAD")) throw new Error(`${fromCommit} no es un commit de main`);
   const changelog = readFileSync(changelogPath, "utf8");
-  const notas = notasDe(changelog, version);
-  if (notas === null) throw new Error(`${PKG_REL}/CHANGELOG.md de main no tiene "## ${version}": escribila en main y commiteala antes`);
-  const nombre = JSON.parse(readFileSync(pkgPath, "utf8")).name;
-  const publicadas = publicadasEnNpm(nombre);
-  // Preparar o mirar no publica nada: el orden solo se avisa. Publicar sí lo exige.
-  const orden = problemaDeOrden(version, publicadas, versionesDelChangelog(changelog));
-  if (orden && !(seco || preparar)) throw new Error(orden);
-  if (orden) console.log(`⚠ Todavía no se puede publicar: ${orden}.`);
+  const notes = notesOf(changelog, version);
+  if (notes === null) throw new Error(`${PKG_REL}/CHANGELOG.md de main no tiene "## ${version}": escribila en main y commiteala antes`);
+  const name = JSON.parse(readFileSync(pkgPath, "utf8")).name;
+  const publishedVersions = publishedInNpm(name);
+  // Preparing or looking does not publish anything: the order is only warned about. Publishing does require it.
+  const order = orderProblem(version, publishedVersions, changelogVersions(changelog));
+  if (order && !(dry || prepare)) throw new Error(order);
+  if (order) console.log(`⚠ Todavía no se puede publicar: ${order}.`);
 
-  // Estado: rama, npm y tags.
-  const ramaExiste = gitOk("rev-parse", "--verify", "-q", `refs/heads/${rama}`);
-  if (ramaExiste) {
-    if (git("rev-parse", `${rama}^`) !== corte) throw new Error(`la rama ${rama} ya existe pero no sale de ${desde}: borrala (git branch -D ${rama}) o usá su corte`);
-    const v = JSON.parse(git("show", `${rama}:${PKG_REL}/package.json`)).version;
-    if (v !== version) throw new Error(`la rama ${rama} tiene la versión ${v}, no ${version}`);
+  // State: branch, npm and tags.
+  const branchExists = gitOk("rev-parse", "--verify", "-q", `refs/heads/${branch}`);
+  if (branchExists) {
+    if (git("rev-parse", `${branch}^`) !== cut) throw new Error(`la rama ${branch} ya existe pero no sale de ${fromCommit}: borrala (git branch -D ${branch}) o usá su corte`);
+    const v = JSON.parse(git("show", `${branch}:${PKG_REL}/package.json`)).version;
+    if (v !== version) throw new Error(`la rama ${branch} tiene la versión ${v}, no ${version}`);
   }
-  const publicada = publicadas.includes(version) || enNpm(nombre, version);
+  const isPublished = publishedVersions.includes(version) || inNpm(name, version);
   const tagLocal = git("tag", "--list", tag) === tag;
-  const tagRemoto = git("ls-remote", "--tags", "origin", `refs/tags/${tag}`) !== "";
-  if (tagLocal && ramaExiste && git("rev-parse", `${tag}^{commit}`) !== git("rev-parse", rama)) throw new Error(`el tag ${tag} no apunta a la rama ${rama}`);
-  console.log(`${nombre} ${version} desde ${git("rev-parse", "--short", corte)} (${git("log", "-1", "--format=%s", corte).slice(0, 80)})`);
-  console.log(`  rama ${rama}: ${ramaExiste ? "lista" : "falta crearla"} · npm: ${publicada ? "ya publicada" : "falta publicar"} · tag ${tag}: ${tagRemoto ? "ya está en GitHub" : tagLocal ? "local, falta subirlo" : "falta crearlo"}`);
-  if (publicada && tagRemoto) return console.log("\nNada que hacer: esa versión ya está publicada y con su tag.");
-  if (publicada && !ramaExiste) throw new Error(`${version} ya está en npm pero no hay rama ${rama} para tagear: creá el tag a mano en el commit que se publicó`);
-  // La CI corre en main: lo que se exige verde es el corte (la rama solo le suma la versión y el CHANGELOG).
-  if ((seco || preparar) && sinCi) avisarSinCi(corte, { seco: true });
-  else if (seco || preparar) await exigirCiVerde(corte, { seco: true });
-  if (seco) return console.log(`\n(--dry-run: no se cambió nada; se publicaría en el canal ${CANAL_NUEVO})`);
+  const remoteTag = git("ls-remote", "--tags", "origin", `refs/tags/${tag}`) !== "";
+  if (tagLocal && branchExists && git("rev-parse", `${tag}^{commit}`) !== git("rev-parse", branch)) throw new Error(`el tag ${tag} no apunta a la rama ${branch}`);
+  console.log(`${name} ${version} desde ${git("rev-parse", "--short", cut)} (${git("log", "-1", "--format=%s", cut).slice(0, 80)})`);
+  console.log(`  rama ${branch}: ${branchExists ? "list" : "falta crearla"} · npm: ${isPublished ? "ya publicada" : "falta publicar"} · tag ${tag}: ${remoteTag ? "ya está en GitHub" : tagLocal ? "local, falta subirlo" : "falta crearlo"}`);
+  if (isPublished && remoteTag) return console.log("\nNada que hacer: esa versión ya está publicada y con su tag.");
+  if (isPublished && !branchExists) throw new Error(`${version} ya está en npm pero no hay rama ${branch} para tagear: creá el tag a mano en el commit que se publicó`);
+  // CI runs on main: what is required green is the cut (the branch only adds the version and the CHANGELOG).
+  if ((dry || prepare) && noCi) warnNoCi(cut, { dry: true });
+  else if (dry || prepare) await requireGreenCi(cut, { dry: true });
+  if (dry) return console.log(`\n(--dry-run: no se cambió nada; se publicaría en el canal ${NEW_CHANNEL})`);
 
-  // Worktree temporal con la rama: el checkout de main no se toca.
-  // En macOS tmpdir() es /var/… pero git registra el worktree con la ruta real (/private/var/…): se compara con la real.
+  // Temporary worktree with the branch: the main checkout is not touched. On macOS tmpdir() is /var/… but git registers
+  // the worktree with the real path (/private/var/…): it is compared with the real one.
   const dir = join(realpathSync(tmpdir()), `flowbrain-release-v${version}`);
   git("worktree", "prune");
-  const registrado = git("worktree", "list", "--porcelain").split("\n").includes(`worktree ${dir}`);
-  if (!registrado) {
+  const registered = git("worktree", "list", "--porcelain").split("\n").includes(`worktree ${dir}`);
+  if (!registered) {
     if (existsSync(dir)) throw new Error(`${dir} existe y no es un worktree de este repo: borralo y volvé a correr`);
-    paso(`Worktree ${dir}`);
-    if (ramaExiste) correr("git", ["worktree", "add", "-q", dir, rama]);
-    else correr("git", ["worktree", "add", "-q", "-b", rama, dir, corte]);
-  } else if (gitEn(dir, "rev-parse", "--abbrev-ref", "HEAD") !== rama) throw new Error(`el worktree ${dir} no está en ${rama}: borralo (git worktree remove --force ${dir})`);
-  // Un worktree que ya estaba puede venir incompleto: el sistema limpia el tmp por antigüedad. Se vuelve a lo commiteado.
-  if (registrado) correr("git", ["reset", "-q", "--hard"], { cwd: dir, mostrar: false });
-  const pkgDirW = join(dir, PKG_REL);
+    step(`Worktree ${dir}`);
+    if (branchExists) run("git", ["worktree", "add", "-q", dir, branch]);
+    else run("git", ["worktree", "add", "-q", "-b", branch, dir, cut]);
+  } else if (gitIn(dir, "rev-parse", "--abbrev-ref", "HEAD") !== branch) throw new Error(`el worktree ${dir} no está en ${branch}: borralo (git worktree remove --force ${dir})`);
+  // A worktree that already existed may be incomplete: the system cleans tmp by age. It goes back to what is committed.
+  if (registered) run("git", ["reset", "-q", "--hard"], { cwd: dir, show: false });
+  const pkgDirWorktree = join(dir, PKG_REL);
 
-  // Commit «Version x.y.z»: la versión y el CHANGELOG hasta esa versión.
-  if (git("rev-parse", rama) === corte) {
-    paso(`Commit de la versión ${version} en ${rama}`);
-    const pkgW = JSON.parse(readFileSync(join(pkgDirW, "package.json"), "utf8"));
-    pkgW.version = version;
-    writeFileSync(join(pkgDirW, "package.json"), JSON.stringify(pkgW, null, 2) + "\n");
-    writeFileSync(join(pkgDirW, "CHANGELOG.md"), changelogHasta(changelog, version));
-    correr("git", ["add", `${PKG_REL}/package.json`, `${PKG_REL}/CHANGELOG.md`], { cwd: dir });
-    correr("git", ["commit", "-q", "-m", `Version ${version}`], { cwd: dir });
+  // "Version x.y.z" commit: the version and the CHANGELOG up to that version.
+  if (git("rev-parse", branch) === cut) {
+    step(`Commit de la versión ${version} en ${branch}`);
+    const pkgWorktree = JSON.parse(readFileSync(join(pkgDirWorktree, "package.json"), "utf8"));
+    pkgWorktree.version = version;
+    writeFileSync(join(pkgDirWorktree, "package.json"), JSON.stringify(pkgWorktree, null, 2) + "\n");
+    writeFileSync(join(pkgDirWorktree, "CHANGELOG.md"), changelogTo(changelog, version));
+    run("git", ["add", `${PKG_REL}/package.json`, `${PKG_REL}/CHANGELOG.md`], { cwd: dir });
+    run("git", ["commit", "-q", "-m", `Version ${version}`], { cwd: dir });
   }
-  const commit = git("rev-parse", rama);
+  const commit = git("rev-parse", branch);
 
-  paso("Dependencias del worktree");
-  // Siempre de cero: los archivos que pnpm enlaza desde su store conservan su fecha vieja, la limpieza del tmp los borra
-  // de un día para el otro y deja las carpetas, y pnpm da por completo un node_modules que ya no lo está.
+  step("Dependencias del worktree");
+  // Always from scratch: files pnpm links from its store keep their old date, the tmp cleanup deletes them from one day
+  // to the next and leaves the folders, and pnpm treats a node_modules that no longer is complete as complete.
   for (const nm of [dir, ...readdirSync(join(dir, "packages")).map((p) => join(dir, "packages", p))]) rmSync(join(nm, "node_modules"), { recursive: true, force: true });
-  correr("pnpm", ["install", "--frozen-lockfile", "--prefer-offline", "--silent"], { cwd: dir });
+  run("pnpm", ["install", "--frozen-lockfile", "--prefer-offline", "--silent"], { cwd: dir });
 
-  if (preparar) {
-    paso("Typecheck, tests y build");
-    correr("pnpm", ["-s", "typecheck"], { cwd: dir });
-    correr("pnpm", ["-s", "test"], { cwd: dir });
-    correr("node", ["scripts/build.mjs"], { cwd: dir });
-    paso("npm pack --dry-run");
-    correr("npm", ["pack", "--dry-run"], { cwd: pkgDirW });
-    return console.log(`\nPreparada: rama ${rama} (${commit.slice(0, 7)}) en ${dir}. No se publicó ni se pusheó nada.\nPara publicar: ${reintento}`);
+  if (prepare) {
+    step("Typecheck, tests y build");
+    run("pnpm", ["-s", "typecheck"], { cwd: dir });
+    run("pnpm", ["-s", "test"], { cwd: dir });
+    run("node", ["scripts/build.mjs"], { cwd: dir });
+    step("npm pack --dry-run");
+    run("npm", ["pack", "--dry-run"], { cwd: pkgDirWorktree });
+    return console.log(`\nPreparada: rama ${branch} (${commit.slice(0, 7)}) en ${dir}. No se publicó ni se pusheó nada.\nPara publicar: ${retry}`);
   }
 
-  if (!publicada) {
-    if (sinCi) avisarSinCi(corte, { seco: false });
-    else await exigirCiVerde(corte, { seco: false });
-    paso(`npm publish --tag ${CANAL_NUEVO} (corre typecheck, tests y build; después te pide el 2FA)`);
-    correr("npm", ["publish", "--tag", CANAL_NUEVO], { cwd: pkgDirW });
-    await esperarNpm(nombre, version, reintento);
+  if (!isPublished) {
+    if (noCi) warnNoCi(cut, { dry: false });
+    else await requireGreenCi(cut, { dry: false });
+    step(`npm publish --tag ${NEW_CHANNEL} (corre typecheck, tests y build; después te pide el 2FA)`);
+    run("npm", ["publish", "--tag", NEW_CHANNEL], { cwd: pkgDirWorktree });
+    await waitForNpm(name, version, retry);
   }
-  paso(`Push de la rama ${rama}`);
-  correr("git", ["push", "-q", "origin", `refs/heads/${rama}:refs/heads/${rama}`]);
-  tagYRelease({ nombre, version, notas, commit, tagLocal, tagRemoto });
-  correr("git", ["worktree", "remove", "--force", dir], { tolerar: true });
-  console.log(`\nListo: ${nombre}@${version} en npm (canal ${CANAL_NUEVO}), ${tag} en GitHub (en ${rama}).\nProbala con: npx -y ${nombre}@${CANAL_NUEVO} --version\nY promovela a latest: pnpm release ${version} --promover`);
+  step(`Push de la rama ${branch}`);
+  run("git", ["push", "-q", "origin", `refs/heads/${branch}:refs/heads/${branch}`]);
+  tagAndRelease({ name, version, notes, commit, tagLocal, remoteTag });
+  run("git", ["worktree", "remove", "--force", dir], { tolerate: true });
+  console.log(`\nListo: ${name}@${version} en npm (canal ${NEW_CHANNEL}), ${tag} en GitHub (en ${branch}).\nProbala con: npx -y ${name}@${NEW_CHANNEL} --version\nY promovela a latest: pnpm release ${version} --promote`);
   console.log(CHANGELOG_VISUAL(version));
 }
 
-/** `--promover`: pasa una versión ya publicada (en `next`) a `latest`. */
-function promover({ pedido: version, seco }) {
-  const nombre = JSON.parse(readFileSync(pkgPath, "utf8")).name;
-  const tags = distTagsEnNpm(nombre);
-  console.log(`${nombre} ${version} → latest · ahora: latest ${tags.latest ?? "—"}, ${CANAL_NUEVO} ${tags[CANAL_NUEVO] ?? "—"}`);
-  const p = problemaDePromocion(version, publicadasEnNpm(nombre), tags);
-  if (p?.ya) return console.log(`\nNada que hacer: ${p.motivo}.`);
-  if (p) throw new Error(p.motivo);
-  if (seco) return console.log("\n(--dry-run: no se cambió nada)");
-  paso(`npm dist-tag add ${nombre}@${version} latest (te pide el 2FA)`);
-  correr("npm", ["dist-tag", "add", `${nombre}@${version}`, "latest"]);
-  console.log(`\nListo: ${nombre}@${version} es latest.\nVerificá con: npx -y ${nombre}@latest --version`);
+/** `--promote`: moves an already published version (on `next`) to `latest`. */
+function promoteVersion({ request: version, dry }) {
+  const name = JSON.parse(readFileSync(pkgPath, "utf8")).name;
+  const tags = distTagsInNpm(name);
+  console.log(`${name} ${version} → latest · ahora: latest ${tags.latest ?? "—"}, ${NEW_CHANNEL} ${tags[NEW_CHANNEL] ?? "—"}`);
+  const p = promotionProblem(version, publishedInNpm(name), tags);
+  if (p?.already) return console.log(`\nNada que hacer: ${p.reason}.`);
+  if (p) throw new Error(p.reason);
+  if (dry) return console.log("\n(--dry-run: no se cambió nada)");
+  step(`npm dist-tag add ${name}@${version} latest (te pide el 2FA)`);
+  run("npm", ["dist-tag", "add", `${name}@${version}`, "latest"]);
+  console.log(`\nListo: ${name}@${version} es latest.\nVerificá con: npx -y ${name}@latest --version`);
 }
 
 async function main() {
-  const opciones = leerArgumentos(process.argv.slice(2));
-  if (opciones.promover) promover(opciones);
-  else if (opciones.desde) await publicarDesdeCorte(opciones);
-  else await publicarDesdeMain(opciones);
+  const options = readArguments(process.argv.slice(2));
+  if (options.promote) promoteVersion(options);
+  else if (options.from) await publishFromCut(options);
+  else await publishFromMain(options);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
@@ -419,8 +425,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   });
 }
 
-// Después de cada versión, el changelog visual (changelog/, en GitHub Pages) se actualiza con la skill del repo
-// .claude/skills/release-changelog (dec. 242): entradas EN/ES, capturas del proyecto de ejemplo y verificación.
+// After each version, the visual changelog (changelog/, on GitHub Pages) is updated with the repo skill
+// .claude/skills/release-changelog (dec. 242): EN/ES entries, sample-project screenshots and verification.
 function CHANGELOG_VISUAL(version) {
   return `Falta el changelog visual: en Claude Code, /release-changelog ${version} (o \`pnpm changelog\` después de editar scripts/changelog/content.mjs).`;
 }

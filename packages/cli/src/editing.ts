@@ -1,0 +1,314 @@
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecStatus, decideFinding, type RuleResult, markCaseProblem, markManualTest, CALLS_FILE, loadContext, cmp, QueryError, isWithin, type Brain, type Context, type Registry } from "@flowbrain/core";
+import { compileDirWithViewer } from "@flowbrain/viewer";
+
+/**
+ * What can be corrected from the viewer's Fidelity screen (`flowbrain viewer --serve`). Each edit writes a
+ * brain file, never the source code: a feature's page or `calls.yaml`. Everything that arrives is
+ * checked against the index before writing (the file exists, the line is an unresolved call, the target
+ * is a symbol of the same repo), and the write target must end up inside the brain's folder.
+ */
+
+export type Edit =
+  /** Add the file (or a folder that contains it) to the `code` of a feature or a library (`lib-*`). */
+  | { type: "feature"; brain: string; file: string; feature: string; entry?: string }
+  /**
+   * Mark the file (or a folder that contains it, in `entry`) as not product, with the reason, in
+   * `not-product.yaml`; with a null `reason` the mark on `entry` is removed (undo: `file` is not needed there).
+   */
+  | { type: "not_product"; brain: string; entry: string; reason: string | null; file?: string }
+  /** Declare the path of an HTTP call that the index saw but could not route. */
+  | { type: "http"; brain: string; file: string; line: number; method: string; path: string }
+  /** Declare which method a call goes to that the index could not attribute. */
+  | { type: "call"; brain: string; file: string; line: number; toward: string }
+  /** Confirm a feature's specification (or turn it back into a proposal). */
+  | { type: "spec"; brain: string; feature: string; id: string; status: string }
+  /** Mark a use case as wrong, with what is wrong (or remove the mark with an empty `problem`). */
+  | { type: "case"; brain: string; feature: string; id: string; problem: string | null }
+  /** Decide that a specification is tested by hand, with the reason (or ask for a test again with an empty `reason`). */
+  | { type: "manual"; brain: string; feature: string; id: string; reason: string | null }
+  /** Note what an agent resolved of several rules of a feature: tests that verify them or findings. */
+  | { type: "results"; brain: string; feature: string; items: RuleResult[] }
+  /** Decide what to do with a rule's finding: `rule_wrong`, `code_wrong` or `null` (remove the decision). */
+  | { type: "decision"; brain: string; feature: string; id: string; decision: string | null };
+
+export interface EditResult {
+  /** File written, relative to the registry folder. */
+  written: string;
+  /** `false` if it was already stated: nothing was written. */
+  change: boolean;
+  /** `calls.yaml` declarations enter the index when the brain is reindexed; added code, when recompiling (already done). */
+  missingReindex: boolean;
+  message: string;
+}
+
+const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
+const invalid = (m: string) => new QueryError("invalid_parameter", m);
+
+/** Absolute path of `rel` inside `base`, or an error if it escapes (through `..`, an absolute path or a symbolic link). */
+export async function pathInside(base: string, rel: string): Promise<string> {
+  const root = await realpath(base);
+  const target = resolve(root, rel);
+  if (target !== root && !target.startsWith(root + sep)) throw invalid(`the path leaves the brain folder: ${rel}`);
+  // The folder where it will write, already resolved: a symbolic link cannot take it out of the brain.
+  const folder = await realpath(dirname(target)).catch(() => dirname(target));
+  if (folder !== root && !folder.startsWith(root + sep)) throw invalid(`the path leaves the brain folder: ${rel}`);
+  return target;
+}
+
+function brainOf(registry: Registry, name: unknown): Brain {
+  const c = typeof name === "string" ? registry.brain(name) : null;
+  if (!c) throw new QueryError("unknown_node", `no such brain: ${String(name)}`);
+  return c;
+}
+
+function structureOf(ctx: Context, file: unknown) {
+  const e = typeof file === "string" ? ctx.code?.structure.get(file) : undefined;
+  if (!e || typeof file !== "string") throw new QueryError("unknown_node", `no indexed file with that id: ${String(file)}`);
+  return { e, file: file, repo: file.slice(0, file.indexOf(":")), path: file.slice(file.indexOf(":") + 1) };
+}
+
+/** Symbol that contains the line, with range: the innermost. A declaration only counts inside one. */
+function symbolIn(e: { symbols: Array<{ name: string; line: number; end?: number | undefined }> }, line: number): string | null {
+  const inside = e.symbols.filter((s) => s.end !== undefined && s.line <= line && line <= s.end);
+  return inside.length ? inside.reduce((a, b) => (b.line >= a.line ? b : a)).name : null;
+}
+
+/** What the screen needs to offer the edits of a file. */
+export async function fileDetail(registry: Registry, brainName: unknown, idFile: unknown) {
+  const c = brainOf(registry, brainName);
+  const ctx = await loadContext(c.root);
+  const { e, file: file, repo, path: path } = structureOf(ctx, idFile);
+  const ix = ctx.code!;
+  // The file and the folders that contain it, from the nearest to the most general (without the repo root).
+  const parts = path.split("/");
+  const entries = parts.map((_, i) => `${repo}:${parts.slice(0, parts.length - i).join("/")}`).slice(0, 6);
+  const http = ix.pendingCalls
+    .filter((l) => l.call && l.call.path === null && l.evidence.replace(/#L\d+$/, "") === file)
+    .map((l) => {
+      const line = Number(/#L(\d+)$/.exec(l.evidence)?.[1]);
+      return { line: line, method: l.call!.method, base: l.call!.base, from: symbolIn(e, line) };
+    });
+  const calls = (e.unresolved ?? []).map((s) => ({
+    line: s.line,
+    from: s.from,
+    call: s.call,
+    candidates: [...new Set((s.candidates ?? []).flatMap((n) => ix.byName.get(n) ?? []).filter((k) => k.startsWith(`${repo}:`)))].sort(cmp).slice(0, 30),
+  }));
+  const features = ctx.graph.nodes.filter((n) => n.type === "feat" && n.page).map((n) => ({ id: n.id, name: n.name })).sort((a, b) => cmp(a.name, b.name));
+  const owners = [...ix.cards.values()].filter((f) => f.code.some((k) => isWithin(file, k))).map((f) => f.id);
+  return { brain: c.name, file: file, inputs: entries, features: features, owners: owners, http, calls: calls };
+}
+
+/** Up to how many lines and bytes "View code" returns: what exceeds it is trimmed, and the answer says how much was left out. */
+export const CODE_LINES_CAP = 2000, CODE_BYTES_CAP = 512 * 1024;
+
+/**
+ * The source code of an indexed file, for "View code" (`/api/file?...&content=1`). It only reads files that
+ * are in the brain's index, from the clone that was indexed (`roots` of `_build/files`), and never outside it: a
+ * symbolic link does not take it out of the repo. If the clone is no longer there or the file was deleted, it says so in `error`, it does not fail.
+ */
+export async function fileCode(registry: Registry, brainName: unknown, idFile: unknown) {
+  const c = brainOf(registry, brainName);
+  const ctx = await loadContext(c.root);
+  const { file: file, repo, path: path } = structureOf(ctx, idFile);
+  const base = { brain: c.name, file: file, repo, path: path };
+  const root = ctx.code!.roots[repo];
+  if (!root) return { ...base, error: `the index does not say where the clone of ${repo} is: run flowbrain brains apply ${c.name}` };
+  let rootRepo: string, target: string;
+  try {
+    rootRepo = await realpath(resolve(c.root, root));
+    target = await realpath(resolve(rootRepo, path));
+  } catch {
+    return { ...base, error: `the file is not in the clone (${join(root, path)}): it was moved or deleted since it was indexed` };
+  }
+  if (!target.startsWith(rootRepo + sep)) throw invalid(`the path leaves the repo: ${path}`);
+  const buf = await readFile(target);
+  if (buf.subarray(0, 8000).includes(0)) return { ...base, error: "it is a binary file: there is no text to show" };
+  const all = buf.subarray(0, CODE_BYTES_CAP).toString("utf8").split(/\r?\n/);
+  if (all.length > 1 && all[all.length - 1] === "") all.pop();
+  const lines = all.slice(0, CODE_LINES_CAP);
+  const total = buf.length > CODE_BYTES_CAP ? null : all.length;
+  return { ...base, lines: lines, ...(total === null || total > lines.length ? { trimmed: { shown: lines.length, total, bytes: buf.length } } : {}) };
+}
+
+/** Validates an edit against the brain's index and writes it. When adding code, it also recompiles. */
+export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
+  const c = brainOf(registry, ed?.brain);
+  const ctx = await loadContext(c.root);
+  // `pathInside` returns already-resolved paths; the registry folder is resolved the same way to report a short path.
+  const folder = await realpath(registry.folder).catch(() => registry.folder);
+  const rel = (abs: string) => relative(folder, abs);
+
+  if (ed.type === "spec") {
+    const n = typeof ed.feature === "string" ? ctx.node.get(ed.feature) : undefined;
+    if (!n || n.type !== "feat" || !n.page || !/\.md$/.test(n.page)) throw new QueryError("unknown_node", `no such feature (or it has no page): ${String(ed.feature)}`);
+    if (typeof ed.id !== "string" || (ed.status !== "confirmed" && ed.status !== "proposed")) throw invalid("the specification id is missing, or the state is neither confirmed nor proposed");
+    const target = await pathInside(c.root, n.page);
+    let r: { content: string; change: boolean };
+    try {
+      r = changeSpecStatus(n.page, await readFile(target, "utf8"), ed.id, ed.status);
+    } catch (err) {
+      throw new QueryError("unknown_node", (err as Error).message);
+    }
+    if (r.change) {
+      await writeAtomic(target, r.content);
+      await compileDirWithViewer(c.root);
+    }
+    return { written: rel(target), change: r.change, missingReindex: false, message: r.change ? `Specification ${ed.id} of ${n.name} is now ${ed.status === "confirmed" ? "confirmed" : "proposed"}.` : `Specification ${ed.id} was already ${ed.status === "confirmed" ? "confirmed" : "proposed"}: nothing was written.` };
+  }
+
+  if (ed.type === "case") {
+    const n = typeof ed.feature === "string" ? ctx.node.get(ed.feature) : undefined;
+    if (!n || n.type !== "feat" || !n.page || !/\.md$/.test(n.page)) throw new QueryError("unknown_node", `no such feature (or it has no page): ${String(ed.feature)}`);
+    if (typeof ed.id !== "string" || (ed.problem !== null && typeof ed.problem !== "string")) throw invalid("the use case id is missing, or the comment is not text");
+    const target = await pathInside(c.root, n.page);
+    let r: { content: string; change: boolean };
+    try {
+      r = markCaseProblem(n.page, await readFile(target, "utf8"), ed.id, ed.problem);
+    } catch (err) {
+      throw new QueryError("unknown_node", (err as Error).message);
+    }
+    if (r.change) {
+      await writeAtomic(target, r.content);
+      await compileDirWithViewer(c.root);
+    }
+    const mark = !!(ed.problem ?? "").trim();
+    return {
+      written: rel(target),
+      change: r.change,
+      missingReindex: false,
+      message: !r.change ? "Nothing changed: it was already like that." : mark ? `Marked as wrong in ${c.name}: the agent sees it with /flowbrain-specs and fixes it.` : `Mark removed in ${c.name}.`,
+    };
+  }
+
+  if (ed.type === "results" || ed.type === "decision") {
+    const n = typeof ed.feature === "string" ? ctx.node.get(ed.feature) : undefined;
+    if (!n || n.type !== "feat" || !n.page || !/\.md$/.test(n.page)) throw new QueryError("unknown_node", `no such feature (or it has no page): ${String(ed.feature)}`);
+    if (ed.type === "results" && (!Array.isArray(ed.items) || !ed.items.length || ed.items.some((i) => typeof i?.id !== "string"))) throw invalid("the resolved rules are missing: each one with its id");
+    if (ed.type === "decision" && (typeof ed.id !== "string" || (ed.decision !== null && typeof ed.decision !== "string"))) throw invalid("the rule id is missing, or the decision is not text");
+    const target = await pathInside(c.root, n.page);
+    let r: { content: string; change: boolean };
+    try {
+      const previous = await readFile(target, "utf8");
+      r = ed.type === "results" ? annotateResults(n.page, previous, ed.items) : decideFinding(n.page, previous, ed.id, ed.decision);
+    } catch (err) {
+      throw new QueryError("invalid_parameter", (err as Error).message);
+    }
+    if (r.change) {
+      await writeAtomic(target, r.content);
+      await compileDirWithViewer(c.root);
+    }
+    return { written: rel(target), change: r.change, missingReindex: false, message: !r.change ? "Nothing changed: it was already like that." : ed.type === "results" ? `Results recorded in ${c.name}.` : `Decision saved in ${c.name}.` };
+  }
+
+  if (ed.type === "manual") {
+    const n = typeof ed.feature === "string" ? ctx.node.get(ed.feature) : undefined;
+    if (!n || n.type !== "feat" || !n.page || !/\.md$/.test(n.page)) throw new QueryError("unknown_node", `no such feature (or it has no page): ${String(ed.feature)}`);
+    if (typeof ed.id !== "string" || (ed.reason !== null && typeof ed.reason !== "string")) throw invalid("the specification id is missing, or the reason is not text");
+    const target = await pathInside(c.root, n.page);
+    let r: { content: string; change: boolean };
+    try {
+      r = markManualTest(n.page, await readFile(target, "utf8"), ed.id, ed.reason);
+    } catch (err) {
+      throw new QueryError("unknown_node", (err as Error).message);
+    }
+    if (r.change) {
+      await writeAtomic(target, r.content);
+      await compileDirWithViewer(c.root);
+    }
+    const manual = !!(ed.reason ?? "").trim();
+    return {
+      written: rel(target),
+      change: r.change,
+      missingReindex: false,
+      message: !r.change ? "Nothing changed: it was already like that." : manual ? `Marked as tested by hand in ${c.name}: it no longer counts as untested.` : `Counts as untested again in ${c.name}.`,
+    };
+  }
+
+  if (ed.type === "not_product") {
+    if (typeof ed.entry !== "string" || (ed.reason !== null && typeof ed.reason !== "string")) throw invalid("the entry is missing, or the reason is not text");
+    const forEndpoint = ENDPOINT_ID.test(ed.entry);
+    // An endpoint ("Unused on purpose", from drift): only one that the brain's graph knows.
+    if (ed.reason !== null && forEndpoint) {
+      if (ctx.node.get(ed.entry)?.type !== "endpoint") throw invalid(`${ed.entry} is not an endpoint of ${c.name}`);
+    } else if (ed.reason !== null) {
+      // Mark: only a file of the index or a folder that contains it, as when assigning.
+      const { file: file } = structureOf(ctx, ed.file);
+      if (!isWithin(file, ed.entry)) throw invalid(`${ed.entry} is neither ${file} nor a folder that contains it`);
+    }
+    const target = await pathInside(c.root, NOT_PRODUCT_FILE);
+    let r: { content: string; change: boolean };
+    try {
+      r = markNotProduct(await readFile(target, "utf8").catch(() => null), ed.entry, ed.reason);
+    } catch (err) {
+      throw invalid((err as Error).message);
+    }
+    if (r.change) {
+      await writeAtomic(target, r.content);
+      await compileDirWithViewer(c.root);
+    }
+    return {
+      written: rel(target),
+      change: r.change,
+      missingReindex: false,
+      message: !r.change ? "Nothing changed: it was already like that." : forEndpoint ? (ed.reason !== null ? `${ed.entry} is marked as unused on purpose: Contracts no longer lists it as drift. Brain ${c.name} was recompiled.` : `${ed.entry} is no longer marked: Contracts lists it again if nobody calls it. Brain ${c.name} was recompiled.`) : ed.reason !== null ? `${ed.entry} is marked as not product code: Unassigned no longer lists it. Brain ${c.name} was recompiled.` : `${ed.entry} is no longer marked: Unassigned lists it again. Brain ${c.name} was recompiled.`,
+    };
+  }
+
+  const { e, file: sourceFile, repo } = structureOf(ctx, ed.file);
+
+  if (ed.type === "feature") {
+    const n = typeof ed.feature === "string" ? ctx.node.get(ed.feature) : undefined;
+    // A feature, or a library for shared code: both declare their own in `code`.
+    if (!n || (n.type !== "feat" && n.type !== "lib") || !n.page) throw new QueryError("unknown_node", `no such feature or library (or it has no page): ${String(ed.feature)}`);
+    const entry = ed.entry ?? sourceFile;
+    // Only the file or a folder that contains it: nothing unrelated to what is being corrected.
+    if (typeof entry !== "string" || !isWithin(sourceFile, entry)) throw invalid(`${String(entry)} is neither ${sourceFile} nor a folder that contains it`);
+    if (!/\.md$/.test(n.page)) throw invalid(`the page of ${n.id} is not Markdown: ${n.page}`);
+    const target = await pathInside(c.root, n.page);
+    const r = addCodeToPage(n.page, await readFile(target, "utf8"), entry);
+    if (r.change) {
+      await writeAtomic(target, r.content);
+      await compileDirWithViewer(c.root);
+    }
+    return { written: rel(target), change: r.change, missingReindex: false, message: r.change ? `${entry} is now part of ${n.name}. Brain ${c.name} was recompiled.` : `${n.name} already covered ${entry}: nothing was written.` };
+  }
+
+  if (!Number.isInteger(ed.line) || ed.line < 1) throw invalid("the line must be an integer greater than zero");
+  const callsFile = await pathInside(c.root, CALLS_FILE);
+  const previous = await readFile(callsFile, "utf8").catch(() => null);
+  let r: { content: string; change: boolean };
+
+  if (ed.type === "http") {
+    const method = typeof ed.method === "string" ? ed.method.toUpperCase() : "";
+    if (!METHODS.has(method)) throw invalid(`unknown HTTP method: ${String(ed.method)}`);
+    if (typeof ed.path !== "string" || !/^\/[^\s"'`<>\\]{0,300}$/.test(ed.path)) throw invalid("the path must start with / and contain no spaces or quotes (parameters go as {id})");
+    const pending = ctx.code!.pendingCalls.some((l) => l.call?.path === null && l.evidence === `${sourceFile}#L${ed.line}`);
+    if (!pending) throw invalid(`there is no HTTP call without a path at ${sourceFile}#L${ed.line}`);
+    const symbol = symbolIn(e, ed.line);
+    if (!symbol) throw invalid(`line ${ed.line} is not inside any function or method with a range: teach that call with an extractor (flowbrain coverage --guide)`);
+    r = addDeclaration(previous, "http", { from: `${sourceFile}#${symbol}`, line: ed.line, method: method, path: ed.path, origin: "person" });
+  } else if (ed.type === "call") {
+    const s = (e.unresolved ?? []).find((x) => x.line === ed.line);
+    if (!s) throw invalid(`there is no unresolved call at ${sourceFile}#L${ed.line}`);
+    const m = typeof ed.toward === "string" ? /^([^#]+)#([^#]+)$/.exec(ed.toward) : null;
+    if (!m || !m[1]!.startsWith(`${repo}:`)) throw invalid(`the target goes as ${repo}:path#Symbol, in the same repo as the call`);
+    if (!ctx.code!.structure.get(m[1]!)?.symbols.some((x) => x.name === m[2])) throw new QueryError("unknown_node", `${ed.toward} does not exist in the index`);
+    r = addDeclaration(previous, "calls", { from: `${sourceFile}#${s.from}`, line: ed.line, toward: ed.toward, origin: "person" });
+  } else {
+    throw invalid(`unknown edit type: ${String((ed as { type?: unknown }).type)}`);
+  }
+
+  if (r.change) {
+    await mkdir(dirname(callsFile), { recursive: true });
+    await writeAtomic(callsFile, r.content);
+  }
+  return {
+    written: rel(callsFile),
+    change: r.change,
+    missingReindex: r.change,
+    message: r.change ? `Declared in ${join(c.name, CALLS_FILE)}. It enters the index when brain ${c.name} is reindexed.` : `That line was already declared in ${CALLS_FILE}: nothing was written.`,
+  };
+}

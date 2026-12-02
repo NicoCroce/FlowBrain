@@ -1,5 +1,0 @@
-{
-  "name": "despacho-ts",
-  "private": true,
-  "dependencies": { "express": "4", "@prisma/client": "5" }
-}

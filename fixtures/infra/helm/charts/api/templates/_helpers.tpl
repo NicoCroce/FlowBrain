@@ -1,1 +1,1 @@
-{{- define "catalogo.fullname" -}}{{ .Release.Name }}-{{ .Chart.Name }}{{- end }}
+{{- define "catalog.fullname" -}}{{ .Release.Name }}-{{ .Chart.Name }}{{- end }}

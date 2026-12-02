@@ -24,29 +24,29 @@ Grafo de conocimiento de un sistema de software, hecho para que un agente de có
 <p align="center"><img src="docs/images/code-to-graph.svg" alt="Código disperso de un lado y un grafo ordenado del otro: cada funcionalidad con sus pantallas, endpoints, servicios y tablas." width="100%"></p>
 
 - **Cualquier stack, diciendo cómo.** Los parsers leen TypeScript/JavaScript (React, React Native, Vue, Svelte, Astro, Next, Nest, Express…), PHP, OpenAPI, esquemas de base de datos e infraestructura. Los demás lenguajes (Go, Python, Java, C#, Ruby, Dart…) y los frameworks propios necesitan *extractores* del proyecto: un modelo estudia el repo y los escribe, vos los aprobás, y FlowBrain contrasta cada dato con la línea que cita. Lo que viene de un extractor queda marcado `extractor`, con menos confianza que lo que leyó un parser. La tabla de abajo dice qué recibe cada lenguaje.
-- **Determinístico.** Ninguna consulta llama a un LLM. Todo dato cita su evidencia (`repo:ruta#Ln`).
+- **Determinístico.** Ninguna consulta llama a un LLM. Todo dato cita su evidencia (`repo:path#Ln`).
 - **Para agentes y para personas.** Servidor MCP, hooks de Claude Code, CLI y un visor HTML con mapa 3D.
 
 ## Qué responde
 
 | Pregunta | MCP | CLI |
 |---|---|---|
-| ¿Qué hace esta funcionalidad de producto? | `funcionalidad` | `flowbrain feature <id>` |
-| Esta pantalla, de punta a punta | `pantalla` | `flowbrain screen </ruta>` |
-| Qué ejecuta un endpoint, paso a paso | `recorrido` | `flowbrain flow "POST /x"` |
-| Qué se rompe si cambio esto (y de qué depende) | `impacto` | `flowbrain impact <pieza>` |
-| Qué tan riesgoso es este diff | `riesgo` | `git diff \| flowbrain risk --diff -` |
-| Quién llama a este método | `quien_llama` | `flowbrain callers <Clase.metodo>` |
-| Por dónde viaja un dato entre servicios | `trazar` | `flowbrain trace --from <x>` |
-| Qué recibe y devuelve un endpoint | `contrato_de` | `flowbrain contract <nodo>` |
-| Llamadas sin endpoint y endpoints sin uso | `deriva` | `flowbrain drift` |
-| Qué falta migrar de un servicio a otro | `paridad` | `flowbrain parity <viejo> <nuevo>` |
+| ¿Qué hace esta funcionalidad de producto? | `feature` | `flowbrain feature <id>` |
+| Esta pantalla, de punta a punta | `screen` | `flowbrain screen </ruta>` |
+| Qué ejecuta un endpoint, paso a paso | `walk` | `flowbrain flow "POST /x"` |
+| Qué se rompe si cambio esto (y de qué depende) | `impact` | `flowbrain impact <pieza>` |
+| Qué tan riesgoso es este diff | `risk` | `git diff \| flowbrain risk --diff -` |
+| Quién llama a este método | `who_calls` | `flowbrain callers <Clase.metodo>` |
+| Por dónde viaja un dato entre servicios | `trace` | `flowbrain trace --from <x>` |
+| Qué recibe y devuelve un endpoint | `contract_of` | `flowbrain contract <nodo>` |
+| Llamadas sin endpoint y endpoints sin uso | `drift` | `flowbrain drift` |
+| Qué falta migrar de un servicio a otro | `parity` | `flowbrain parity <viejo> <nuevo>` |
 | Cómo se construye y despliega | `infra` | `flowbrain infra` |
-| Qué tiene que cumplir una funcionalidad, qué archivo lo cumple y qué test lo verifica | `especificaciones` | `flowbrain specs [feat]` |
-| Qué archivos no son de ninguna funcionalidad y a cuál conviene asociarlos | `sin_asociar` | `flowbrain unassigned [carpeta]` |
-| Qué tan entendido quedó cada archivo (0 a 100), qué le falta y un plan para llevarlo a 100 | `fidelidad` | `flowbrain fidelity [--plan]` |
-| Qué llamadas cruzan entre cerebros | `conexiones` | `flowbrain connections` |
-| Buscar un nodo / recorrer el grafo | `buscar_nodo`, `recorrer_grafo` | `flowbrain search`, `flowbrain traverse` |
+| Qué tiene que cumplir una funcionalidad, qué archivo lo cumple y qué test lo verifica | `specs` | `flowbrain specs [feat]` |
+| Qué archivos no son de ninguna funcionalidad y a cuál conviene asociarlos | `unassigned` | `flowbrain unassigned [folder]` |
+| Qué tan entendido quedó cada archivo (0 a 100), qué le falta y un plan para llevarlo a 100 | `fidelity` | `flowbrain fidelity [--plan]` |
+| Qué llamadas cruzan entre cerebros | `connections` | `flowbrain connections` |
+| Buscar un nodo / recorrer el grafo | `find_node`, `walk_graph` | `flowbrain search`, `flowbrain traverse` |
 
 El impacto sigue la dirección de las relaciones (una tabla → los métodos y endpoints que la usan → las pantallas y funcionalidades que los llaman) y cruza de cerebro en cerebro, sin tope de saltos: cambiar una tabla de un servicio en Go (leído con un extractor) llega a la pantalla del front en Vue que, pasando por una API en Python, termina escribiendo en ella. Las respuestas grandes llegan por páginas (`budget_tokens`, 20.000 tokens por página por defecto): no se pierde nada y la primera dice cuántas hay.
 
@@ -54,13 +54,13 @@ El impacto sigue la dirección de las relaciones (una tabla → los métodos y e
 
 | Lenguaje | Símbolos, llamadas, endpoints, accesos a tablas | Envoltura (middleware, guardas) y camino de error | Efectos externos |
 |---|---|---|---|
-| TypeScript / JavaScript (ESM y CommonJS) | parser: rutas de Express, Fastify, Koa, Hono y NestJS con sus prefijos de montaje, globales y de versión, handlers escritos en el lugar, rutas por archivo (Next, Nuxt, SvelteKit, Expo); Prisma, TypeORM, Sequelize, Mongoose, el driver de MongoDB, Drizzle, Knex, Kysely y SQL escrito a mano con sus columnas; entradas de colas, eventos y consola (`COLA`, `EVENTO`, `COMANDO`). tRPC, GraphQL y server actions requieren extractor | parser / texto | parser |
+| TypeScript / JavaScript (ESM y CommonJS) | parser: rutas de Express, Fastify, Koa, Hono y NestJS con sus prefijos de montaje, globales y de versión, handlers escritos en el lugar, rutas por archivo (Next, Nuxt, SvelteKit, Expo); Prisma, TypeORM, Sequelize, Mongoose, el driver de MongoDB, Drizzle, Knex, Kysely y SQL escrito a mano con sus columnas; entradas de colas, eventos y consola (`QUEUE`, `EVENT`, `COMMAND`). tRPC, GraphQL y server actions requieren extractor | parser / texto | parser |
 | PHP | parser (parcial: sin namespaces, traits, facades ni `Route::resource`); comandos de consola, handlers de Messenger, jobs en cola y listeners de eventos como entradas | parser / texto (también el middleware en el constructor de un controlador) | parser |
 | Python, Go, Java, Kotlin, C#, Ruby | **base sintáctica** (tree-sitter, sin modelo): símbolos, llamadas entre métodos resueltas por imports y tipos declarados (lo que no se puede resolver queda como hueco avisado, nunca como relación). Endpoints solos en FastAPI, Flask, Spring, ASP.NET (atributos y minimal APIs), chi, gin/echo/fiber y Rails (`routes.rb` con `resources`); entradas de Celery, `@RabbitListener`/`@KafkaListener`/`@Scheduled` de Spring y jobs de Rails. Accesos a tablas, despacho por mensaje, contenedores, otras entradas y capas: **perfil del proyecto** | camino de error por el árbol; envoltura por texto (grupos de Go con closures, permisos por defecto de DRF) | texto, en el método |
 | Scala, Swift, Dart y otros | **requiere extractor** | texto, solo sobre lo que declaró un extractor | texto, colgados del servicio |
 | Cualquier lenguaje | **perfil del proyecto** (`profiles/<repo>.yaml`): capas, endpoints, entradas, despacho, contenedor, accesos a datos y guardas como reglas declarativas, comprobadas en cada indexado; esquemas de base de datos (SQL, modelos de ORM), OpenAPI, infraestructura (Docker, compose, Kubernetes, Helm, Terraform, CI, serverless) y manifiestos | | |
 
-El **perfil del proyecto** es lo que escribe el modelo después de estudiar un repo: reglas, no programas (comodines y plantillas sobre lo que la sintaxis ya dice). FlowBrain lo aplica en cada indexado sin modelo, dice qué encontró cada regla (`flowbrain profile`), marca lo que suma con origen `perfil` y avisa en `status`, `coverage` y el MCP cuando queda viejo (una regla que deja de coincidir, dependencias nuevas, código que ninguna regla cubre). `flowbrain check --routes` compara el grafo con la lista de rutas del propio framework. Un archivo de código que ningún parser ni regla cubre se cuenta y se lista. Los extractores (el camino viejo, todavía soportado) son código del repo que corre al indexar: uno nuevo o cambiado no corre hasta que alguien lo aprueba (`flowbrain extractors approve`), nunca corre desde `serve --sync`, y fuera de macOS (donde no hay sandbox) necesita una aceptación explícita. El grafo solo ve los archivos que lista `git ls-files` (versionados, o nuevos y no ignorados).
+El **perfil del proyecto** es lo que escribe el modelo después de estudiar un repo: reglas, no programas (comodines y plantillas sobre lo que la sintaxis ya dice). FlowBrain lo aplica en cada indexado sin modelo, dice qué encontró cada regla (`flowbrain profile`), marca lo que suma con origen `profile` y avisa en `status`, `coverage` y el MCP cuando queda viejo (una regla que deja de coincidir, dependencias nuevas, código que ninguna regla cubre). `flowbrain check --routes` compara el grafo con la lista de rutas del propio framework. Un archivo de código que ningún parser ni regla cubre se cuenta y se lista. Los extractores (el camino viejo, todavía soportado) son código del repo que corre al indexar: uno nuevo o cambiado no corre hasta que alguien lo aprueba (`flowbrain extractors approve`), nunca corre desde `serve --sync`, y fuera de macOS (donde no hay sandbox) necesita una aceptación explícita. El grafo solo ve los archivos que lista `git ls-files` (versionados, o nuevos y no ignorados).
 
 ## Instalación
 
@@ -128,7 +128,7 @@ Documentación: [docs/GUIA.md](docs/GUIA.md) (qué entendió la IA y cómo verif
 
 ## Qué tan exacto es, medido
 
-`pnpm bench` indexa un proyecto chico pero realista por stack (`fixtures/banco/`), cada uno con su grafo esperado etiquetado a mano leyendo el código y con trampas a propósito (herencia, inyección por interfaz, despacho por bus, handlers en el lugar, prefijos de montaje, `any`, código muerto y relaciones que no existen), y compara. La CI falla si baja cualquier número. Son los números tal cual, precisión / recall (`·`: el stack no tiene esa relación; `—`: FlowBrain no afirmó ninguna). Lo que está bajo, y por qué, está en [docs/auditoria/pendientes.md](docs/auditoria/pendientes.md).
+`pnpm bench` indexa un proyecto chico pero realista por stack (`fixtures/bench/`), cada uno con su grafo esperado etiquetado a mano leyendo el código y con trampas a propósito (herencia, inyección por interfaz, despacho por bus, handlers en el lugar, prefijos de montaje, `any`, código muerto y relaciones que no existen), y compara. La CI falla si baja cualquier número. Son los números tal cual, precisión / recall (`·`: el stack no tiene esa relación; `—`: FlowBrain no afirmó ninguna). Lo que está bajo, y por qué, está en [docs/auditoria/pendientes.md](docs/auditoria/pendientes.md).
 
 Sin perfil del proyecto (lo que FlowBrain lee solo):
 
@@ -160,15 +160,15 @@ Con el perfil del proyecto del fixture (`flowbrain-study` escribe uno por repo; 
 
 Tipos de relación:
 - `endpoint`: endpoints HTTP (método y ruta completa)
-- `entrada`: puntos de entrada que no son HTTP (cola, evento, comando, cron)
+- `entry`: puntos de entrada que no son HTTP (cola, evento, comando, cron)
 - `handler`: endpoint → el método que lo atiende
-- `llamada`: llamadas entre métodos del repo
-- `si_falla`: llamadas que solo ocurren en el camino de error
-- `acceso`: método → tabla que lee o escribe
-- `columna`: método → columna que lee o escribe
+- `call`: llamadas entre métodos del repo
+- `on_failure`: llamadas que solo ocurren en el camino de error
+- `access`: método → tabla que lee o escribe
+- `column`: método → columna que lee o escribe
 - `http`: llamada del front → endpoint del back
-- `envoltura`: endpoint → guarda o middleware que lo envuelve (con su rol)
-- `endpoint_tabla`: endpoint → tabla a la que llega de punta a punta
+- `wrapper`: endpoint → guarda o middleware que lo envuelve (con su rol)
+- `endpoint_table`: endpoint → tabla a la que llega de punta a punta
 
 ## Versiones
 
@@ -180,7 +180,7 @@ Mientras FlowBrain sea 0.x, una versión minor (0.8 → 0.9) puede romper el con
 pnpm install
 pnpm typecheck
 pnpm test
-pnpm bench          # precisión y recall contra fixtures/banco; falla si baja un número
+pnpm bench          # precisión y recall contra fixtures/bench; falla si baja un número
 pnpm build          # packages/flowbrain/dist/flowbrain.mjs
 pnpm flowbrain help # la CLI desde el código, sin armar
 ```

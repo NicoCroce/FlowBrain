@@ -1,0 +1,66 @@
+{
+  "nodes": [
+    {
+      "depth": 0,
+      "edges": [],
+      "id": "svc-payments",
+      "name": "Servicio de pagos",
+      "status": "active",
+      "summary": "Cobra pedidos a través de la pasarela y registra cada pago.",
+      "type": "svc",
+      "via": null
+    },
+    {
+      "depth": 1,
+      "edges": [],
+      "id": "feat-checkout",
+      "name": "Checkout",
+      "status": "active",
+      "summary": "El cliente confirma el carrito, paga con tarjeta y recibe el estado del pedido.",
+      "type": "feat",
+      "via": {
+        "confidence": 1,
+        "endpoint": null,
+        "evidence": null,
+        "from": "svc-payments",
+        "status": "active",
+        "to": "feat-checkout",
+        "verb": "implements"
+      }
+    },
+    {
+      "depth": 1,
+      "edges": [],
+      "id": "repo-shop",
+      "name": "Monorepo de la tienda",
+      "status": "active",
+      "summary": "Monorepo pnpm con la web, el BFF y el servicio de pagos en apps/.",
+      "type": "repo",
+      "via": {
+        "confidence": 1,
+        "endpoint": null,
+        "evidence": null,
+        "from": "svc-payments",
+        "status": "active",
+        "to": "repo-shop",
+        "verb": "lives_in"
+      }
+    }
+  ],
+  "omitted": {
+    "edges": 19,
+    "endpoints": 2,
+    "hops": 0,
+    "nodes": 2,
+    "prose": 5
+  },
+  "query": {
+    "depth": 1,
+    "direction": "out",
+    "node": "svc-payments",
+    "projection": "full",
+    "verbs": []
+  },
+  "tool": "walk_graph",
+  "truncated": true
+}

@@ -1,0 +1,122 @@
+stack: Go
+description: >-
+  API de una biblioteca (préstamos de libros) en Go con gin y database/sql: grupos anidados con un guardia solo en el
+  grupo de préstamos, handlers como métodos de struct y uno en línea, un store de usuarios por interfaz inyectado en main,
+  un repositorio que embebe una base y redefine un método, y un chequeo de salud con net/http puro en un mux aparte.
+repos:
+  - { id: api, svc: api }
+tables: [users, loans, holds, books, audit_log]
+pitfalls:
+  - "grupos anidados: r.Group('/api') -> api.Group('/v1') -> v1.Group('/users') y v1.Group('/loans'); users.POST('') no deja barra final"
+  - "guardia solo en un grupo: loans.Use(web.AuthRequired()) envuelve las tres rutas de /api/v1/loans y no las de /api/v1/users; gin.Recovery() (r.Use) envuelve todas las de gin"
+  - "net/http puro: mux.HandleFunc('/healthz', healthz) en un http.NewServeMux() aparte; sin método HTTP declarado se etiqueta GET /healthz, y no lo envuelve gin.Recovery"
+  - "handler en línea: loans.GET('/overdue', func(c *gin.Context) {...}) en cmd/api/main.go L43"
+  - "interfaz: UserService.store es store.UserStore y main inyecta &store.PostgresUserStore{}; MemoryUserStore la implementa pero nadie la construye"
+  - "embedding: LoanRepository embebe BaseRepository; Close está redefinido (escribe loans) y Audit es el promovido de la base (escribe audit_log)"
+  - "BaseRepository.Close llama a Audit, pero nadie llama a BaseRepository.Close"
+  - "camino de error: UserService.Register busca el usuario existente en el if err != nil del Create; LoanService.Borrow deja una reserva (holds) en el if err != nil del Reserve (que corre siempre, en la condición)"
+  - "reflexión: fire llama por reflect.ValueOf(hook).MethodByName('On' + event) sobre un map[string]interface{}; no es una llamada del repo"
+  - "código muerto: legacy/report.go#OverdueReport no lo llama nadie (pero sí llama a ListOverdue)"
+  - "service.NewUserService y service.NewLoanService son funciones del repo: llamarlas es una llamada (en Go no hay constructores); web.AuthRequired() también; pasar userHandler.Get o healthz al registrar la ruta no es llamarlos"
+  - "SQL: QueryRow con INSERT ... RETURNING id escribe (no lee) y RETURNING no es columna; el WHERE de los UPDATE (Close, Reserve) no cuenta como columna ni como lectura"
+endpoint:
+  - GET /healthz
+  - GET /api/v1/users/{id}
+  - POST /api/v1/users
+  - POST /api/v1/loans
+  - POST /api/v1/loans/{id}/return
+  - GET /api/v1/loans/overdue
+handler:
+  - GET /healthz -> api:cmd/api/health.go#healthz
+  - GET /api/v1/users/{id} -> api:internal/web/user_handler.go#UserHandler.Get
+  - POST /api/v1/users -> api:internal/web/user_handler.go#UserHandler.Create
+  - POST /api/v1/loans -> api:internal/web/loan_handler.go#LoanHandler.Create
+  - POST /api/v1/loans/{id}/return -> api:internal/web/loan_handler.go#LoanHandler.Return
+  - GET /api/v1/loans/overdue -> api:cmd/api/main.go#(inline:L43)
+call:
+  - api:cmd/api/main.go#main -> api:internal/service/user_service.go#NewUserService
+  - api:cmd/api/main.go#main -> api:internal/service/loan_service.go#NewLoanService
+  - api:cmd/api/main.go#main -> api:internal/web/middleware.go#AuthRequired
+  - api:cmd/api/main.go#(inline:L43) -> api:internal/service/loan_service.go#LoanService.Overdue
+  - api:internal/web/user_handler.go#UserHandler.Get -> api:internal/service/user_service.go#UserService.Get
+  - api:internal/web/user_handler.go#UserHandler.Create -> api:internal/service/user_service.go#UserService.Register
+  - api:internal/web/loan_handler.go#LoanHandler.Create -> api:internal/service/loan_service.go#LoanService.Borrow
+  - api:internal/web/loan_handler.go#LoanHandler.Return -> api:internal/service/loan_service.go#LoanService.Return
+  - api:internal/service/user_service.go#UserService.Get -> api:internal/store/user_store.go#PostgresUserStore.FindByID
+  - api:internal/service/user_service.go#UserService.Register -> api:internal/store/user_store.go#PostgresUserStore.Create
+  - api:internal/service/user_service.go#UserService.Register -> api:internal/store/user_store.go#PostgresUserStore.FindByEmail
+  - api:internal/service/user_service.go#UserService.Register -> api:internal/service/user_service.go#UserService.fire
+  - api:internal/service/loan_service.go#LoanService.Borrow -> api:internal/store/book_repository.go#BookRepository.Reserve
+  - api:internal/service/loan_service.go#LoanService.Borrow -> api:internal/store/loan_repository.go#LoanRepository.AddHold
+  - api:internal/service/loan_service.go#LoanService.Borrow -> api:internal/store/loan_repository.go#LoanRepository.Create
+  - api:internal/service/loan_service.go#LoanService.Borrow -> api:internal/store/base_repository.go#BaseRepository.Audit
+  - api:internal/service/loan_service.go#LoanService.Return -> api:internal/store/loan_repository.go#LoanRepository.Close
+  - api:internal/service/loan_service.go#LoanService.Overdue -> api:internal/store/loan_repository.go#LoanRepository.ListOverdue
+  - api:internal/store/base_repository.go#BaseRepository.Close -> api:internal/store/base_repository.go#BaseRepository.Audit
+  - api:internal/legacy/report.go#OverdueReport -> api:internal/store/loan_repository.go#LoanRepository.ListOverdue
+on_failure:
+  - api:internal/service/user_service.go#UserService.Register -> api:internal/store/user_store.go#PostgresUserStore.FindByEmail
+  - api:internal/service/loan_service.go#LoanService.Borrow -> api:internal/store/loan_repository.go#LoanRepository.AddHold
+access:
+  - api:internal/store/user_store.go#PostgresUserStore.FindByID reads users
+  - api:internal/store/user_store.go#PostgresUserStore.FindByEmail reads users
+  - api:internal/store/user_store.go#PostgresUserStore.Create writes users
+  - api:internal/store/base_repository.go#BaseRepository.Audit writes audit_log
+  - api:internal/store/loan_repository.go#LoanRepository.Create writes loans
+  - api:internal/store/loan_repository.go#LoanRepository.Close writes loans
+  - api:internal/store/loan_repository.go#LoanRepository.ListOverdue reads loans
+  - api:internal/store/loan_repository.go#LoanRepository.AddHold writes holds
+  - api:internal/store/book_repository.go#BookRepository.Reserve writes books
+column:
+  - api:internal/store/user_store.go#PostgresUserStore.FindByID reads users.id
+  - api:internal/store/user_store.go#PostgresUserStore.FindByID reads users.name
+  - api:internal/store/user_store.go#PostgresUserStore.FindByEmail reads users.id
+  - api:internal/store/user_store.go#PostgresUserStore.FindByEmail reads users.name
+  - api:internal/store/user_store.go#PostgresUserStore.FindByEmail reads users.email
+  - api:internal/store/user_store.go#PostgresUserStore.Create writes users.name
+  - api:internal/store/user_store.go#PostgresUserStore.Create writes users.email
+  - api:internal/store/base_repository.go#BaseRepository.Audit writes audit_log.entity_id
+  - api:internal/store/base_repository.go#BaseRepository.Audit writes audit_log.action
+  - api:internal/store/loan_repository.go#LoanRepository.Create writes loans.user_id
+  - api:internal/store/loan_repository.go#LoanRepository.Create writes loans.book_id
+  - api:internal/store/loan_repository.go#LoanRepository.Close writes loans.returned_at
+  - api:internal/store/loan_repository.go#LoanRepository.ListOverdue reads loans.id
+  - api:internal/store/loan_repository.go#LoanRepository.ListOverdue reads loans.user_id
+  - api:internal/store/loan_repository.go#LoanRepository.ListOverdue reads loans.book_id
+  - api:internal/store/loan_repository.go#LoanRepository.ListOverdue reads loans.due_at
+  - api:internal/store/loan_repository.go#LoanRepository.ListOverdue reads loans.returned_at
+  - api:internal/store/loan_repository.go#LoanRepository.AddHold writes holds.user_id
+  - api:internal/store/loan_repository.go#LoanRepository.AddHold writes holds.book_id
+  - api:internal/store/book_repository.go#BookRepository.Reserve writes books.available
+wrapper:
+  - GET /api/v1/users/{id} -> gin.Recovery:error_handling
+  - POST /api/v1/users -> gin.Recovery:error_handling
+  - POST /api/v1/loans -> gin.Recovery:error_handling
+  - POST /api/v1/loans -> web.AuthRequired:guard
+  - POST /api/v1/loans/{id}/return -> gin.Recovery:error_handling
+  - POST /api/v1/loans/{id}/return -> web.AuthRequired:guard
+  - GET /api/v1/loans/overdue -> gin.Recovery:error_handling
+  - GET /api/v1/loans/overdue -> web.AuthRequired:guard
+endpoint_table:
+  - GET /api/v1/users/{id} reads users
+  - POST /api/v1/users writes users
+  - POST /api/v1/users reads users
+  - POST /api/v1/loans writes books
+  - POST /api/v1/loans writes holds
+  - POST /api/v1/loans writes loans
+  - POST /api/v1/loans writes audit_log
+  - POST /api/v1/loans/{id}/return writes loans
+  - GET /api/v1/loans/overdue reads loans
+no:
+  - "call: api:internal/service/user_service.go#UserService.Get -> api:internal/store/memory_user_store.go#MemoryUserStore.FindByID"
+  - "call: api:internal/service/user_service.go#UserService.Register -> api:internal/store/memory_user_store.go#MemoryUserStore.Create"
+  - "call: api:internal/service/loan_service.go#LoanService.Return -> api:internal/store/base_repository.go#BaseRepository.Close"
+  - "call: api:cmd/api/main.go#main -> api:cmd/api/health.go#healthz"
+  - "access: api:internal/store/loan_repository.go#LoanRepository.Create reads loans"
+  - "column: api:internal/store/loan_repository.go#LoanRepository.Create writes loans.id"
+  - "column: api:internal/store/book_repository.go#BookRepository.Reserve reads books.available"
+  - "wrapper: GET /api/v1/users/{id} -> web.AuthRequired:guard"
+  - "wrapper: GET /healthz -> gin.Recovery:error_handling"
+  - "endpoint_table: POST /api/v1/loans/{id}/return writes audit_log"
+  - "endpoint: GET /users/{id}"
+  - "endpoint: POST /loans"

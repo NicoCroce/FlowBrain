@@ -1,0 +1,203 @@
+import { readFile, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { parseLegacyYaml } from "./legacy-yaml.js";
+import { z } from "zod";
+import { cmp } from "./canonical.js";
+
+/**
+ * Brain registry: a `flowbrain.yaml` file in a folder, with up to `MAX_BRAINS` brains. Each brain is a complete brain in
+ * its own folder, with its repos. They are isolated; `communication` says between which ones hints and relations are
+ * shared, and `connections` declares which service of one calls which service of another.
+ */
+
+export const REGISTRY_FILE = "flowbrain.yaml";
+export const MAX_BRAINS = 8;
+
+const NAME = /^[a-z0-9][a-z0-9-]*$/;
+/** `brain/svc-id`. */
+const REF_SERVICE = /^([a-z0-9][a-z0-9-]*)\/([a-z]+-[a-z0-9-]+)$/;
+
+const BrainSchema = z
+  .object({
+    name: z.string().regex(NAME, "lowercase letters, numbers and hyphens only"),
+    description: z.string().optional(),
+    /** Brain folder, relative to the registry; the name by default. */
+    folder: z.string().min(1).optional(),
+    /** `false`: the pages are generated with no human review and every response says so. */
+    curated: z.boolean().optional(),
+    repos: z.array(z.object({ path: z.string().min(1), id: z.string().regex(/^repo-[a-z0-9-]+$/).optional() }).strict()),
+  })
+  .strict();
+
+export const RegistrySchema = z
+  .object({
+    version: z.literal(1),
+    /** CLI and menu language for whoever chose no other (`--lang`, `FLOWBRAIN_LANG` or the menu): `en` or `es` (dec. 214). */
+    lang: z.enum(["en", "es"]).optional(),
+    brains: z.array(BrainSchema).min(1).max(MAX_BRAINS, `at most ${MAX_BRAINS} brains`),
+    communication: z.array(z.object({ between: z.tuple([z.string(), z.string()]), active: z.boolean() }).strict()).optional(),
+    connections: z
+      .array(
+        z
+          .object({
+            from: z.string().regex(REF_SERVICE, "expected brain/svc-id"),
+            toward: z.string().regex(REF_SERVICE, "expected brain/svc-id"),
+            /** How this target is told apart in the calling code: a base-URL variable or a host. */
+            by: z.string().min(1).optional(),
+            /** Who decided it: a person (the default) or a model that analyzed the code. */
+            origin: z.enum(["person", "model"]).optional(),
+            /** What it rests on: files with their line (`repo:path#Ln`) or a sentence. */
+            evidence: z.array(z.string().min(1)).optional(),
+            note: z.string().min(1).optional(),
+          })
+          .strict(),
+      )
+      .optional(),
+    /**
+     * Calls a service makes to itself (a URL relative to its own server: translations, configuration, a static file): they go
+     * to no other brain. Without `by`, all relative-URL ones; with `by`, those that carry it in the URL base or at the start
+     * of the path.
+     */
+    internal: z
+      .array(
+        z
+          .object({
+            of: z.string().regex(REF_SERVICE, "expected brain/svc-id"),
+            by: z.string().min(1).optional(),
+            origin: z.enum(["person", "model"]).optional(),
+            evidence: z.array(z.string().min(1)).optional(),
+            note: z.string().min(1).optional(),
+          })
+          .strict(),
+      )
+      .optional(),
+    /** Open questions `brains propose` left; informational. */
+    questions: z.array(z.string()).optional(),
+    /** What `brains propose` detected; informational. */
+    detected: z.unknown().optional(),
+  })
+  .strict();
+
+export type RawRegistry = z.infer<typeof RegistrySchema>;
+
+export interface Brain {
+  name: string;
+  description: string | null;
+  /** Absolute folder of the brain. */
+  root: string;
+  curated: boolean;
+  /** Repos with an absolute path. */
+  repos: Array<{ path: string; id: string | null }>;
+}
+
+export interface Connection {
+  from: { brain: string; svc: string };
+  toward: { brain: string; svc: string };
+  by: string | null;
+  origin: "person" | "model";
+  evidence: string[];
+  note: string | null;
+}
+
+/** Calls of a service to its own server: they cross into no brain. */
+export interface Internal {
+  of: { brain: string; svc: string };
+  /** What tells them apart (in the URL base or at the start of the path); `null`: all relative-URL ones. */
+  by: string | null;
+}
+
+export interface Registry {
+  /** Folder where `flowbrain.yaml` is. */
+  folder: string;
+  /** Language declared in `flowbrain.yaml` (`lang`), if any. */
+  lang: "en" | "es" | null;
+  brains: Brain[];
+  connections: Connection[];
+  internal: Internal[];
+  /** Is communication between these two brains active? */
+  connected(a: string, b: string): boolean;
+  /** Brains that communicate with a given one, in order. */
+  neighbors(name: string): Brain[];
+  brain(name: string): Brain | null;
+  /** Brain that contains a directory: that of one of its repos or its own folder. */
+  fromDirectory(dir: string): Brain | null;
+}
+
+export class RegistryError extends Error {}
+
+const inside = (dir: string, base: string) => dir === base || dir.startsWith(base.endsWith(sep) ? base : base + sep);
+
+export function interpretRegistry(text: string, folder: string): Registry {
+  let raw: unknown;
+  try {
+    raw = parseLegacyYaml(text);
+  } catch (e) {
+    throw new RegistryError(`${REGISTRY_FILE}: invalid YAML: ${(e as Error).message}`);
+  }
+  const r = RegistrySchema.safeParse(raw);
+  if (!r.success) throw new RegistryError(`${REGISTRY_FILE}: ${r.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ")}`);
+  const base = resolve(folder);
+  const abs = (p: string) => (isAbsolute(p) ? resolve(p) : resolve(base, p));
+  const brains: Brain[] = r.data.brains.map((c) => ({
+    name: c.name,
+    description: c.description ?? null,
+    root: abs(c.folder ?? c.name),
+    curated: c.curated ?? true,
+    repos: c.repos.map((x) => ({ path: abs(x.path), id: x.id ?? null })),
+  }));
+  const names = new Set<string>();
+  for (const c of brains) {
+    if (names.has(c.name)) throw new RegistryError(`${REGISTRY_FILE}: duplicate brain: ${c.name}`);
+    names.add(c.name);
+  }
+  const pairs = new Map<string, boolean>();
+  const key = (a: string, b: string) => [a, b].sort(cmp).join("\u0000");
+  for (const c of r.data.communication ?? []) {
+    for (const n of c.between) if (!names.has(n)) throw new RegistryError(`${REGISTRY_FILE}: communication names a nonexistent brain: ${n}`);
+    if (c.between[0] === c.between[1]) throw new RegistryError(`${REGISTRY_FILE}: communication of ${c.between[0]} with itself`);
+    pairs.set(key(c.between[0], c.between[1]), c.active);
+  }
+  const ref = (s: string) => {
+    const m = REF_SERVICE.exec(s)!;
+    if (!names.has(m[1]!)) throw new RegistryError(`${REGISTRY_FILE}: connections names a nonexistent brain: ${m[1]}`);
+    return { brain: m[1]!, svc: m[2]! };
+  };
+  const connections = (r.data.connections ?? []).map((c) => ({ from: ref(c.from), toward: ref(c.toward), by: c.by ?? null, origin: c.origin ?? ("person" as const), evidence: c.evidence ?? [], note: c.note ?? null }));
+  const internal = (r.data.internal ?? []).map((i) => ({ of: ref(i.of), by: i.by ?? null }));
+  const connected = (a: string, b: string) => a !== b && pairs.get(key(a, b)) === true;
+  return {
+    folder: base,
+    lang: r.data.lang ?? null,
+    brains: brains,
+    connections: connections,
+    internal: internal,
+    connected: connected,
+    neighbors: (n) => brains.filter((c) => connected(n, c.name)),
+    brain: (n) => brains.find((c) => c.name === n) ?? null,
+    fromDirectory: (dir) => {
+      const d = resolve(dir);
+      // The most specific repo wins (a repo inside another).
+      const hits = brains.flatMap((c) => [...c.repos.map((x) => x.path), c.root].filter((p) => inside(d, p)).map((p) => ({ c, long: p.length })));
+      return hits.sort((x, y) => y.long - x.long)[0]?.c ?? null;
+    },
+  };
+}
+
+/** Is this folder a brain registry? */
+export const isRegistry = (folder: string) => stat(join(folder, REGISTRY_FILE)).then((s) => s.isFile(), () => false);
+
+export async function readRegistry(folder: string): Promise<Registry> {
+  return interpretRegistry(await readFile(join(folder, REGISTRY_FILE), "utf8"), folder);
+}
+
+/** Folder that `flowbrain init` creates inside a project: the registry and the brains live there. */
+export const PROJECT_FOLDER = ".flowbrain";
+
+/** The registry of the project you are standing in: `<folder>/.flowbrain` with its `flowbrain.yaml`, in `from` or in any folder above it. */
+export async function findRegistry(from: string): Promise<string | null> {
+  for (let d = resolve(from); ; d = dirname(d)) {
+    const c = join(d, PROJECT_FOLDER);
+    if (await isRegistry(c)) return c;
+    if (dirname(d) === d) return null;
+  }
+}

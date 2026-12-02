@@ -1,5 +1,5 @@
-// Drives a headless Chrome through the DevTools protocol, for the changelog screenshots and checks.
-// No dependencies: Node's built-in fetch and WebSocket (Node 22+). Port: CDP_PORT (default 9333).
+// Drives a headless Chrome through the DevTools protocol, for the changelog screenshots and checks. No dependencies:
+// Node's built-in fetch and WebSocket (Node 22+). Port: CDP_PORT (default 9333).
 //
 //   node scripts/changelog/cdp.mjs launch <profile dir>         start headless Chrome (1600x1000 window, 1.5x scale)
 //   node scripts/changelog/cdp.mjs stop                         close it

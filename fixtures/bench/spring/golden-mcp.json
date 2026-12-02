@@ -1,0 +1,755 @@
+{
+  "impact table-audit-entries": {
+    "error": false,
+    "response": {
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "nothing depends on this piece in the graph"
+      ],
+      "piece": "table-audit-entries",
+      "summary": {
+        "byDepth": {},
+        "byType": {},
+        "pieces": 0
+      },
+      "technical": [],
+      "type": "table"
+    }
+  },
+  "impact table-items": {
+    "error": false,
+    "response": {
+      "columns": [
+        "id Long pk",
+        "sku String",
+        "name String null",
+        "quantity int",
+        "unit_price BigDecimal null"
+      ],
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "nothing depends on this piece in the graph"
+      ],
+      "piece": "table-items",
+      "summary": {
+        "byDepth": {},
+        "byType": {},
+        "pieces": 0
+      },
+      "technical": [],
+      "type": "table"
+    }
+  },
+  "impact table-stock-movements": {
+    "error": false,
+    "response": {
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "nothing depends on this piece in the graph"
+      ],
+      "piece": "table-stock-movements",
+      "summary": {
+        "byDepth": {},
+        "byType": {},
+        "pieces": 0
+      },
+      "technical": [],
+      "type": "table"
+    }
+  },
+  "traceability svc-api:CRON:/NightlyJobs.checkLowStock": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:CRON:/NightlyJobs.checkLowStock",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:src/main/java/com/acme/warehouse/messaging/NightlyJobs.java#L19",
+          "from": "svc-api",
+          "to": "svc-api:CRON:/NightlyJobs.checkLowStock",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:CRON:/NightlyJobs.checkLowStock",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:DELETE:/api/items/{id}": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:DELETE:/api/items/{id}",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:src/main/java/com/acme/warehouse/api/ItemController.java#L47",
+          "from": "svc-api",
+          "to": "svc-api:DELETE:/api/items/{id}",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:DELETE:/api/items/{id}",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "PreAuthorize (guard, path) @ repo-api:src/main/java/com/acme/warehouse/api/ItemController.java#L48"
+          ],
+          "endpoints": [
+            "svc-api:DELETE:/api/items/{id}"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:GET:/api/items/{id}": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/api/items/{id}",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:src/main/java/com/acme/warehouse/api/ItemController.java#L30",
+          "from": "svc-api",
+          "to": "svc-api:GET:/api/items/{id}",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/api/items/{id}",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:POST:/api/items": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:POST:/api/items",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:src/main/java/com/acme/warehouse/api/ItemController.java#L35",
+          "from": "svc-api",
+          "to": "svc-api:POST:/api/items",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:POST:/api/items",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:POST:/api/items/{id}/adjustments": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:POST:/api/items/{id}/adjustments",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:src/main/java/com/acme/warehouse/api/ItemController.java#L54",
+          "from": "svc-api",
+          "to": "svc-api:POST:/api/items/{id}/adjustments",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:POST:/api/items/{id}/adjustments",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:PUT:/api/items/{id}": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:PUT:/api/items/{id}",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:src/main/java/com/acme/warehouse/api/ItemController.java#L41",
+          "from": "svc-api",
+          "to": "svc-api:PUT:/api/items/{id}",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:PUT:/api/items/{id}",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "PreAuthorize (guard, path) @ repo-api:src/main/java/com/acme/warehouse/api/ItemController.java#L42"
+          ],
+          "endpoints": [
+            "svc-api:PUT:/api/items/{id}"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:QUEUE:/stock-adjustments": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:QUEUE:/stock-adjustments",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:src/main/java/com/acme/warehouse/messaging/StockAdjustmentListener.java#L16",
+          "from": "svc-api",
+          "to": "svc-api:QUEUE:/stock-adjustments",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:QUEUE:/stock-adjustments",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "walk CRON /NightlyJobs.checkLowStock": {
+    "error": false,
+    "response": {
+      "handler": "NightlyJobs.checkLowStock @ repo-api:src/main/java/com/acme/warehouse/messaging/NightlyJobs.java#L19",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "unresolved call in NightlyJobs.checkLowStock: alert.send (repo-api:src/main/java/com/acme/warehouse/messaging/NightlyJobs.java#L22): StockAlert has 2 implementations of send: the code does not say which one"
+      ],
+      "start": "svc-api:CRON:/NightlyJobs.checkLowStock",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/messaging/NightlyJobs.java#L19",
+          "layer": "no_layer",
+          "n": 0,
+          "symbol": "NightlyJobs.checkLowStock"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/application/StockService.java#L36",
+          "layer": "logic",
+          "n": 1,
+          "symbol": "StockService.lowStock"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/infrastructure/ItemRepository.java#L14",
+          "layer": "data",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "ItemRepository.findLowStock"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/domain/Item.java#L28",
+          "layer": "domain",
+          "n": 1,
+          "symbol": "Item.getId"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/domain/Item.java#L32",
+          "layer": "domain",
+          "n": 1,
+          "symbol": "Item.getSku"
+        }
+      ]
+    }
+  },
+  "walk DELETE /api/items/{id}": {
+    "error": false,
+    "response": {
+      "handler": "ItemController.delete @ repo-api:src/main/java/com/acme/warehouse/api/ItemController.java#L47",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "unresolved call in MovementJdbcRepository.archive: jdbc.update (repo-api:src/main/java/com/acme/warehouse/infrastructure/MovementJdbcRepository.java#L25): the receiver jdbc has no declared type"
+      ],
+      "start": "svc-api:DELETE:/api/items/{id}",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/api/ItemController.java#L47",
+          "layer": "data",
+          "n": 0,
+          "symbol": "ItemController.delete"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/application/ItemService.java#L48",
+          "layer": "logic",
+          "n": 1,
+          "symbol": "ItemService.delete"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/infrastructure/MovementJdbcRepository.java#L23",
+          "layer": "data",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "MovementJdbcRepository.archive"
+        }
+      ],
+      "wrappedBy": [
+        "PreAuthorize (guard, path) @ repo-api:src/main/java/com/acme/warehouse/api/ItemController.java#L48"
+      ]
+    }
+  },
+  "walk GET /api/items/{id}": {
+    "error": false,
+    "response": {
+      "handler": "ItemController.get @ repo-api:src/main/java/com/acme/warehouse/api/ItemController.java#L30",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:GET:/api/items/{id}",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/api/ItemController.java#L30",
+          "layer": "data",
+          "n": 0,
+          "symbol": "ItemController.get"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/application/ItemService.java#L24",
+          "layer": "logic",
+          "n": 1,
+          "symbol": "ItemService.get"
+        }
+      ]
+    }
+  },
+  "walk POST /api/items": {
+    "error": false,
+    "response": {
+      "handler": "ItemController.create @ repo-api:src/main/java/com/acme/warehouse/api/ItemController.java#L35",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "unresolved call in MovementJdbcRepository.insert: jdbc.update (repo-api:src/main/java/com/acme/warehouse/infrastructure/MovementJdbcRepository.java#L13): the receiver jdbc has no declared type"
+      ],
+      "start": "svc-api:POST:/api/items",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/api/ItemController.java#L35",
+          "layer": "data",
+          "n": 0,
+          "symbol": "ItemController.create"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/application/ItemService.java#L29",
+          "layer": "logic",
+          "n": 1,
+          "onFailure": [
+            {
+              "calls": "ItemRepository.findBySku",
+              "ev": "repo-api:src/main/java/com/acme/warehouse/application/ItemService.java#L34",
+              "role": "error_handling"
+            }
+          ],
+          "symbol": "ItemService.create"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/domain/Item.java#L28",
+          "layer": "domain",
+          "n": 2,
+          "symbol": "Item.getId"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/domain/Item.java#L44",
+          "layer": "domain",
+          "n": 2,
+          "symbol": "Item.getQuantity"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/infrastructure/MovementJdbcRepository.java#L12",
+          "layer": "data",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "MovementJdbcRepository.insert"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/domain/Item.java#L32",
+          "layer": "domain",
+          "n": 2,
+          "symbol": "Item.getSku"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/infrastructure/ItemRepository.java#L11",
+          "layer": "data",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "onlyOnFailure": true,
+          "role": "error_handling",
+          "symbol": "ItemRepository.findBySku"
+        }
+      ]
+    }
+  },
+  "walk POST /api/items/{id}/adjustments": {
+    "error": false,
+    "response": {
+      "handler": "ItemController.adjust @ repo-api:src/main/java/com/acme/warehouse/api/ItemController.java#L54",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "unresolved call in StockService.adjust: alert.send (repo-api:src/main/java/com/acme/warehouse/application/StockService.java#L28): StockAlert has 2 implementations of send: the code does not say which one",
+        "unresolved call in MovementJdbcRepository.insert: jdbc.update (repo-api:src/main/java/com/acme/warehouse/infrastructure/MovementJdbcRepository.java#L13): the receiver jdbc has no declared type"
+      ],
+      "start": "svc-api:POST:/api/items/{id}/adjustments",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/api/ItemController.java#L54",
+          "layer": "data",
+          "n": 0,
+          "symbol": "ItemController.adjust"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/application/StockService.java#L24",
+          "layer": "logic",
+          "n": 1,
+          "symbol": "StockService.adjust"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/domain/Item.java#L44",
+          "layer": "domain",
+          "n": 2,
+          "symbol": "Item.getQuantity"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/domain/Item.java#L48",
+          "layer": "domain",
+          "n": 2,
+          "symbol": "Item.setQuantity"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/infrastructure/MovementJdbcRepository.java#L12",
+          "layer": "data",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "MovementJdbcRepository.insert"
+        }
+      ]
+    }
+  },
+  "walk PUT /api/items/{id}": {
+    "error": false,
+    "response": {
+      "handler": "ItemController.update @ repo-api:src/main/java/com/acme/warehouse/api/ItemController.java#L41",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:PUT:/api/items/{id}",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/api/ItemController.java#L41",
+          "layer": "data",
+          "n": 0,
+          "symbol": "ItemController.update"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/application/ItemService.java#L41",
+          "layer": "logic",
+          "n": 1,
+          "symbol": "ItemService.update"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/application/ItemService.java#L24",
+          "layer": "logic",
+          "n": 2,
+          "symbol": "ItemService.get"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/domain/Item.java#L36",
+          "layer": "domain",
+          "n": 2,
+          "symbol": "Item.getName"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/domain/Item.java#L40",
+          "layer": "domain",
+          "n": 2,
+          "symbol": "Item.setName"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/domain/Item.java#L52",
+          "layer": "domain",
+          "n": 2,
+          "symbol": "Item.getUnitPrice"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/domain/Item.java#L56",
+          "layer": "domain",
+          "n": 2,
+          "symbol": "Item.setUnitPrice"
+        }
+      ],
+      "wrappedBy": [
+        "PreAuthorize (guard, path) @ repo-api:src/main/java/com/acme/warehouse/api/ItemController.java#L42"
+      ]
+    }
+  },
+  "walk QUEUE /stock-adjustments": {
+    "error": false,
+    "response": {
+      "handler": "StockAdjustmentListener.onAdjustment @ repo-api:src/main/java/com/acme/warehouse/messaging/StockAdjustmentListener.java#L16",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "unresolved call in StockService.adjust: alert.send (repo-api:src/main/java/com/acme/warehouse/application/StockService.java#L28): StockAlert has 2 implementations of send: the code does not say which one",
+        "unresolved call in MovementJdbcRepository.insert: jdbc.update (repo-api:src/main/java/com/acme/warehouse/infrastructure/MovementJdbcRepository.java#L13): the receiver jdbc has no declared type"
+      ],
+      "start": "svc-api:QUEUE:/stock-adjustments",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/messaging/StockAdjustmentListener.java#L16",
+          "layer": "no_layer",
+          "n": 0,
+          "symbol": "StockAdjustmentListener.onAdjustment"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/application/StockService.java#L24",
+          "layer": "logic",
+          "n": 1,
+          "symbol": "StockService.adjust"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/domain/Item.java#L44",
+          "layer": "domain",
+          "n": 2,
+          "symbol": "Item.getQuantity"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/domain/Item.java#L48",
+          "layer": "domain",
+          "n": 2,
+          "symbol": "Item.setQuantity"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:src/main/java/com/acme/warehouse/infrastructure/MovementJdbcRepository.java#L12",
+          "layer": "data",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "MovementJdbcRepository.insert"
+        }
+      ]
+    }
+  }
+}

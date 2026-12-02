@@ -1,25 +1,25 @@
 {
   "endpoints": [
     {
-      "evidencia": "repo-tienda:apps/bff/src/routes/checkout.ts#L14",
-      "metodo": "POST",
+      "evidence": "repo-shop:apps/bff/src/routes/checkout.ts#L14",
+      "method": "POST",
+      "path": "/checkout",
       "request": "CheckoutRequest",
-      "response": "CheckoutResponse",
-      "ruta": "/checkout"
+      "response": "CheckoutResponse"
     }
   ],
-  "eventos": [],
-  "fuente": "ts-parser",
+  "events": [],
+  "source": "ts-parser",
   "svc": "svc-bff",
-  "tipos": {
+  "types": {
     "CheckoutRequest": {
-      "carritoId": "string",
-      "medioDePago": "string"
+      "cartId": "string",
+      "paymentMethod": "string"
     },
     "CheckoutResponse": {
-      "estado": "'aprobado' | 'rechazado' | 'pendiente'",
-      "pedidoId": "string"
+      "orderId": "string",
+      "status": "'approved' | 'rejected' | 'pending'"
     }
   },
-  "version": 10
+  "version": 11
 }

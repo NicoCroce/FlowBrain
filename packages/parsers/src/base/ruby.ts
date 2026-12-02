@@ -1,21 +1,21 @@
 import { posix } from "node:path";
 import type { Node } from "web-tree-sitter";
-import { campo, corto, fin, hijos, linea, lineasConError, valor } from "./comun.js";
-import { baseVacia, type BaseArchivo, type CampoBase, type ParametroBase, type SimboloBase, type ValorBase } from "./tipos.js";
+import { field, short, end, children, line, linesWithError, value } from "./common.js";
+import { emptyBase, type FileBase, type BaseField, type BaseParameter, type BaseSymbol, type BaseValue } from "./types.js";
 
 /**
- * Base de Ruby: clases y módulos (con superclase e `include` como bases, y las llamadas de nivel de clase tipo DSL
- * —`before_action`, `has_many`, `queue_as`— como anotaciones), métodos (`def x` → `Clase.x`, `def self.x` →
- * `Clase.x`, top-level → función), `require`/`require_relative`, campos creados con `@x = X.new`, locales `x = X.new`,
- * llamadas con receptor (`@repo`, `User`, `self`) y argumentos, las llamadas sin paréntesis ni argumentos (un
- * identificador suelto que no es una variable local) y el camino de error (`rescue` y el modificador `x rescue y`).
- * Las llamadas de nivel de archivo (`config/routes.rb`) quedan con `desde: null`, también dentro de bloques `do … end`.
+ * Ruby base: classes and modules (with superclass and `include` as bases, and class-level DSL-style calls
+ * —`before_action`, `has_many`, `queue_as`— as annotations), methods (`def x` → `Class.x`, `def self.x` → `Class.x`,
+ * top-level → function), `require`/`require_relative`, fields created with `@x = X.new`, locals `x = X.new`, calls with
+ * receiver (`@repo`, `User`, `self`) and arguments, calls without parentheses or arguments (a bare identifier that is
+ * not a local variable) and the error path (`rescue` and the modifier `x rescue y`). File-level calls
+ * (`config/routes.rb`) keep `from: null`, also inside `do … end` blocks.
  */
 
-/** Llamadas de nivel de clase que traen un módulo: también son bases. */
+/** Class-level calls that bring in a module: they are also bases. */
 const MIXINS = new Set(["include", "extend", "prepend"]);
-/** Padres de un identificador que lo declaran (no lo evalúan). */
-const DECLARAN = new Set([
+/** Parents of an identifier that declare it (do not evaluate it). */
+const DECLARE = new Set([
   "method_parameters",
   "lambda_parameters",
   "block_parameters",
@@ -33,17 +33,17 @@ const DECLARAN = new Set([
   "undef",
 ]);
 
-/** El último segmento de una constante (`ActiveRecord::Base` → `Base`). */
-const corta = (n: Node | null): string | null => (n ? (n.text.split("::").pop()?.trim() ?? null) : null);
+/** The last segment of a constant (`ActiveRecord::Base` → `Base`). */
+const shortName = (n: Node | null): string | null => (n ? (n.text.split("::").pop()?.trim() ?? null) : null);
 
-/** El texto de un string o un símbolo sin partes dinámicas; si no, null. */
-function texto(n: Node | null): string | null {
+/** The text of a string or a symbol without dynamic parts; otherwise null. */
+function text(n: Node | null): string | null {
   if (!n) return null;
   if (n.type === "simple_symbol") return n.text.slice(1);
   if (n.type === "hash_key_symbol") return n.text;
   if (n.type === "string" || n.type === "delimited_symbol") {
-    if (hijos(n).some((c) => c.type === "interpolation")) return null;
-    return hijos(n)
+    if (children(n).some((c) => c.type === "interpolation")) return null;
+    return children(n)
       .filter((c) => c.type === "string_content" || c.type === "escape_sequence")
       .map((c) => c.text)
       .join("");
@@ -51,8 +51,10 @@ function texto(n: Node | null): string | null {
   return null;
 }
 
-/** `a.b.c`, `@x`, `User`, `Admin::User`, `self` como texto, si es una cadena de nombres sin argumentos; si no, null. */
-function nombreDe(n: Node | null): string | null {
+/**
+ * `a.b.c`, `@x`, `User`, `Admin::User`, `self` as text, if it is a chain of names without arguments; otherwise null.
+ */
+function nameOf(n: Node | null): string | null {
   if (!n) return null;
   switch (n.type) {
     case "identifier":
@@ -64,219 +66,222 @@ function nombreDe(n: Node | null): string | null {
     case "scope_resolution":
       return n.text;
     case "call": {
-      if (campo(n, "arguments") || campo(n, "block")) return null;
-      const r = nombreDe(campo(n, "receiver"));
-      const m = campo(n, "method")?.text;
+      if (field(n, "arguments") || field(n, "block")) return null;
+      const r = nameOf(field(n, "receiver"));
+      const m = field(n, "method")?.text;
       return r && m ? `${r}.${m}` : null;
     }
   }
   return null;
 }
 
-/** La clase de un `X.new(...)` (nombre corto). */
-function creada(n: Node | null): string | null {
-  if (n?.type !== "call" || campo(n, "method")?.text !== "new") return null;
-  const r = campo(n, "receiver");
-  return r && (r.type === "constant" || r.type === "scope_resolution") ? corta(r) : null;
+/** The class of an `X.new(...)` (short name). */
+function created(n: Node | null): string | null {
+  if (n?.type !== "call" || field(n, "method")?.text !== "new") return null;
+  const r = field(n, "receiver");
+  return r && (r.type === "constant" || r.type === "scope_resolution") ? shortName(r) : null;
 }
 
-function valorDe(n: Node): ValorBase {
+function valueOf(n: Node): BaseValue {
   if (n.type === "pair") {
-    const k = campo(n, "key");
-    const v = campo(n, "value");
-    return { ...(v ? valorDe(v) : valor(n.text)), clave: texto(k) ?? k?.text ?? "" };
+    const k = field(n, "key");
+    const v = field(n, "value");
+    return { ...(v ? valueOf(v) : value(n.text)), key: text(k) ?? k?.text ?? "" };
   }
-  const lit = texto(n);
-  if (lit !== null) return valor(n.text, { literal: lit });
-  const nuevo = creada(n);
-  if (nuevo) return valor(n.text, { nuevo });
-  const nombre = nombreDe(n);
-  if (nombre) return valor(n.text, { nombre });
+  const lit = text(n);
+  if (lit !== null) return value(n.text, { literal: lit });
+  const fresh = created(n);
+  if (fresh) return value(n.text, { new: fresh });
+  const name = nameOf(n);
+  if (name) return value(n.text, { name });
   if (n.type === "hash") {
-    const campos: Record<string, ValorBase> = {};
-    for (const p of hijos(n).filter((c) => c.type === "pair")) {
-      const k = campo(p, "key");
-      const v = campo(p, "value");
-      const kt = texto(k) ?? k?.text;
-      if (kt && v) campos[kt] = valorDe(v);
+    const fields: Record<string, BaseValue> = {};
+    for (const p of children(n).filter((c) => c.type === "pair")) {
+      const k = field(p, "key");
+      const v = field(p, "value");
+      const kt = text(k) ?? k?.text;
+      if (kt && v) fields[kt] = valueOf(v);
     }
-    return valor(n.text, { campos });
+    return value(n.text, { fields });
   }
-  return valor(n.text);
+  return value(n.text);
 }
 
-const argsDe = (lista: Node | null): ValorBase[] => hijos(lista).filter((a) => a.type !== "comment").map(valorDe);
+const argsOf = (list: Node | null): BaseValue[] => children(list).filter((a) => a.type !== "comment").map(valueOf);
 
-function params(n: Node | null): ParametroBase[] {
-  const out: ParametroBase[] = [];
-  for (const p of hijos(n)) {
-    const nombre = p.type === "identifier" ? p.text : (campo(p, "name")?.text ?? null);
-    if (nombre) out.push({ nombre });
+function params(n: Node | null): BaseParameter[] {
+  const out: BaseParameter[] = [];
+  for (const p of children(n)) {
+    const name = p.type === "identifier" ? p.text : (field(p, "name")?.text ?? null);
+    if (name) out.push({ name });
   }
   return out;
 }
 
-/** El nombre que recibe el valor de una llamada: `x = f`, `@x = f`, `self.x = f`, `x ||= f`, `{ k: f }`. */
-function asignado(n0: Node): string | null {
-  // `x = f rescue g` y `x = (f)`: `x` recibe el valor de `f` (o, si falla, el de `g`).
+/** The name that receives the value of a call: `x = f`, `@x = f`, `self.x = f`, `x ||= f`, `{ k: f }`. */
+function assigned(n0: Node): string | null {
+  // `x = f rescue g` and `x = (f)`: `x` receives the value of `f` (or, if it fails, that of `g`).
   let n = n0;
   let p = n.parent;
   while (p && (p.type === "rescue_modifier" || p.type === "parenthesized_statements")) {
     n = p;
     p = p.parent;
   }
-  if ((p?.type === "assignment" || p?.type === "operator_assignment") && campo(p, "right")?.id === n.id) {
-    const izq = campo(p, "left");
-    if (!izq) return null;
-    if (izq.type === "call") return campo(izq, "method")?.text ?? null;
-    return izq.type === "identifier" || izq.type === "instance_variable" || izq.type === "class_variable" || izq.type === "constant" ? izq.text.replace(/^@+/, "") : null;
+  if ((p?.type === "assignment" || p?.type === "operator_assignment") && field(p, "right")?.id === n.id) {
+    const leftNode = field(p, "left");
+    if (!leftNode) return null;
+    if (leftNode.type === "call") return field(leftNode, "method")?.text ?? null;
+    return leftNode.type === "identifier" || leftNode.type === "instance_variable" || leftNode.type === "class_variable" || leftNode.type === "constant" ? leftNode.text.replace(/^@+/, "") : null;
   }
-  if (p?.type === "pair" && campo(p, "value")?.id === n.id) {
-    const k = campo(p, "key");
-    return texto(k) ?? k?.text ?? null;
+  if (p?.type === "pair" && field(p, "value")?.id === n.id) {
+    const k = field(p, "key");
+    return text(k) ?? k?.text ?? null;
   }
   return null;
 }
 
-interface Ambito {
-  clase: SimboloBase | null;
-  simbolo: string | null;
-  /** Variables locales y parámetros vistos hasta acá (en orden de lectura): un identificador suelto que no está es una llamada. */
-  locales: Set<string>;
+interface Scope {
+  class: BaseSymbol | null;
+  symbol: string | null;
+  /**
+   * Local variables and parameters seen so far (in reading order): a bare identifier that is not among them is a call.
+   */
+  local: Set<string>;
 }
 
-export function leerRuby(raiz: Node, ruta: string): BaseArchivo {
-  const out = baseVacia(ruta, "ruby");
-  out.errores = lineasConError(raiz);
+export function readRuby(root: Node, path: string): FileBase {
+  const out = emptyBase(path, "ruby");
+  out.errors = linesWithError(root);
 
-  const visitarTodos = (ns: Array<Node | null>, amb: Ambito, enError: boolean) => {
-    for (const c of ns) if (c) visitar(c, amb, enError);
+  const visitAll = (ns: Array<Node | null>, scope: Scope, inError: boolean) => {
+    for (const c of ns) if (c) visit(c, scope, inError);
   };
-  /** Los identificadores que declara un patrón de parámetros o de asignación múltiple. */
-  const declarar = (n: Node | null, amb: Ambito) => {
+  /** The identifiers declared by a parameter or multiple-assignment pattern. */
+  const declare = (n: Node | null, scope: Scope) => {
     if (!n) return;
-    if (n.type === "identifier") amb.locales.add(n.text);
-    else for (const c of hijos(n)) if (c.type !== "pair") declarar(c.type === "optional_parameter" || c.type === "keyword_parameter" ? campo(c, "name") : c, amb);
+    if (n.type === "identifier") scope.local.add(n.text);
+    else for (const c of children(n)) if (c.type !== "pair") declare(c.type === "optional_parameter" || c.type === "keyword_parameter" ? field(c, "name") : c, scope);
   };
-  const llamada = (n: Node, amb: Ambito, enError: boolean, receptor: string | null, nombre: string, args: ValorBase[]) => {
-    const asignadoA = asignado(n);
-    out.llamadas.push({ desde: amb.simbolo, linea: linea(n), fin: fin(n), receptor, nombre, args, ...(enError ? { siFalla: true as const } : {}), texto: corto(n.text), ...(asignadoA ? { asignadoA } : {}) });
+  const rawCall = (n: Node, scope: Scope, inError: boolean, receiver: string | null, name: string, args: BaseValue[]) => {
+    const assignedTo = assigned(n);
+    out.calls.push({ from: scope.symbol, line: line(n), end: end(n), receiver, name, args, ...(inError ? { onFailure: true as const } : {}), text: short(n.text), ...(assignedTo ? { assignedTo } : {}) });
   };
 
-  const visitar = (n: Node, amb: Ambito, enError: boolean): void => {
+  const visit = (n: Node, scope: Scope, inError: boolean): void => {
     switch (n.type) {
       case "class":
       case "module": {
-        const nombre = corta(campo(n, "name")) ?? "";
-        const sup = campo(n, "superclass");
+        const name = shortName(field(n, "name")) ?? "";
+        const sup = field(n, "superclass");
         const bases: string[] = [];
-        const s = sup ? corta(hijos(sup)[0] ?? null) : null;
+        const s = sup ? shortName(children(sup)[0] ?? null) : null;
         if (s) bases.push(s);
-        const clase: SimboloBase = { nombre, tipo: "clase", linea: linea(n), fin: fin(n), anotaciones: [], campos: [] };
-        const cuerpo = hijos(campo(n, "body"));
-        for (const c of cuerpo) {
-          // Llamadas de nivel de clase sin receptor (DSL): `before_action :x, only: [:create]`, `has_many :posts`, `include M`.
-          if (c.type !== "call" || campo(c, "receiver")) continue;
-          const m = campo(c, "method")?.text;
+        const cls: BaseSymbol = { name, type: "class", line: line(n), end: end(n), annotations: [], fields: [] };
+        const body = children(field(n, "body"));
+        for (const c of body) {
+          // Class-level calls without receiver (DSL): `before_action :x, only: [:create]`, `has_many :posts`, `include
+          // M`.
+          if (c.type !== "call" || field(c, "receiver")) continue;
+          const m = field(c, "method")?.text;
           if (!m) continue;
-          const args = argsDe(campo(c, "arguments"));
-          clase.anotaciones.push({ nombre: m, linea: linea(c), args });
-          if (MIXINS.has(m)) for (const a of hijos(campo(c, "arguments"))) if (a.type === "constant" || a.type === "scope_resolution") bases.push(corta(a)!);
+          const args = argsOf(field(c, "arguments"));
+          cls.annotations.push({ name: m, line: line(c), args });
+          if (MIXINS.has(m)) for (const a of children(field(c, "arguments"))) if (a.type === "constant" || a.type === "scope_resolution") bases.push(shortName(a)!);
         }
-        if (bases.length) clase.bases = bases;
-        out.simbolos.push(clase);
-        visitarTodos(cuerpo, { clase, simbolo: nombre, locales: new Set() }, enError);
+        if (bases.length) cls.bases = bases;
+        out.symbols.push(cls);
+        visitAll(body, { class: cls, symbol: name, local: new Set() }, inError);
         return;
       }
       case "method":
       case "singleton_method": {
-        const corto0 = campo(n, "name")?.text ?? "";
-        // `def x` dentro de otro método es parte de él; `def self.x` y `def x` en una clase o módulo son `Clase.x`.
-        const anidado = amb.simbolo !== null && amb.simbolo !== amb.clase?.nombre;
-        const nombre = anidado ? amb.simbolo! : amb.clase ? `${amb.clase.nombre}.${corto0}` : corto0;
-        const ps = params(campo(n, "parameters"));
-        if (!anidado) out.simbolos.push({ nombre, tipo: amb.clase ? "metodo" : "funcion", linea: linea(n), fin: fin(n), ...(amb.clase ? { clase: amb.clase.nombre } : {}), anotaciones: [], params: ps });
-        const locales = new Set([...(anidado ? amb.locales : []), ...ps.map((p) => p.nombre)]);
-        const cuerpo: Ambito = { clase: amb.clase, simbolo: nombre, locales };
-        // Los valores por defecto de los parámetros también se evalúan.
-        for (const p of hijos(campo(n, "parameters"))) visitarTodos([campo(p, "value")], cuerpo, enError);
-        visitarTodos(hijos(campo(n, "body")), cuerpo, enError);
+        const short0 = field(n, "name")?.text ?? "";
+        // `def x` inside another method is part of it; `def self.x` and `def x` in a class or module are `Class.x`.
+        const nested = scope.symbol !== null && scope.symbol !== scope.class?.name;
+        const name = nested ? scope.symbol! : scope.class ? `${scope.class.name}.${short0}` : short0;
+        const ps = params(field(n, "parameters"));
+        if (!nested) out.symbols.push({ name, type: scope.class ? "method" : "function", line: line(n), end: end(n), ...(scope.class ? { class: scope.class.name } : {}), annotations: [], params: ps });
+        const locals = new Set([...(nested ? scope.local : []), ...ps.map((p) => p.name)]);
+        const body: Scope = { class: scope.class, symbol: name, local: locals };
+        // The default values of parameters are also evaluated.
+        for (const p of children(field(n, "parameters"))) visitAll([field(p, "value")], body, inError);
+        visitAll(children(field(n, "body")), body, inError);
         return;
       }
       case "rescue":
-        visitarTodos(hijos(n), amb, true);
+        visitAll(children(n), scope, true);
         return;
       case "rescue_modifier":
-        visitarTodos([campo(n, "body")], amb, enError);
-        visitarTodos([campo(n, "handler")], amb, true);
+        visitAll([field(n, "body")], scope, inError);
+        visitAll([field(n, "handler")], scope, true);
         return;
       case "block":
       case "do_block":
       case "lambda": {
-        declarar(campo(n, "parameters"), amb);
-        visitarTodos(hijos(n).filter((c) => c.id !== campo(n, "parameters")?.id), amb, enError);
+        declare(field(n, "parameters"), scope);
+        visitAll(children(n).filter((c) => c.id !== field(n, "parameters")?.id), scope, inError);
         return;
       }
       case "exception_variable":
-        declarar(n, amb);
+        declare(n, scope);
         return;
       case "for": {
-        declarar(campo(n, "pattern"), amb);
-        visitarTodos([campo(n, "value"), campo(n, "body")], amb, enError);
+        declare(field(n, "pattern"), scope);
+        visitAll([field(n, "value"), field(n, "body")], scope, inError);
         return;
       }
       case "assignment":
       case "operator_assignment": {
-        const izq = campo(n, "left");
-        const der = campo(n, "right");
-        visitarTodos([der], amb, enError);
-        const nuevo = creada(der);
-        if (izq?.type === "instance_variable") {
-          if (nuevo && amb.clase) agregarCampo(amb.clase, { nombre: izq.text.slice(1), tipo: nuevo, linea: linea(n) });
-        } else if (izq?.type === "identifier") {
-          amb.locales.add(izq.text);
-          if (nuevo) out.locales.push({ desde: amb.simbolo, nombre: izq.text, tipo: nuevo, linea: linea(n) });
-        } else if (izq?.type === "left_assignment_list") declarar(izq, amb);
-        else if (izq?.type === "call") {
-          // `self.table_name = "x"`, `user.name = x`: un setter, no una llamada; su receptor sí se evalúa.
-          const r = campo(izq, "receiver");
-          if (r && r.type !== "self") visitarTodos([r], amb, enError);
-        } else visitarTodos([izq], amb, enError);
+        const leftNode = field(n, "left");
+        const rightNode = field(n, "right");
+        visitAll([rightNode], scope, inError);
+        const fresh = created(rightNode);
+        if (leftNode?.type === "instance_variable") {
+          if (fresh && scope.class) addField(scope.class, { name: leftNode.text.slice(1), type: fresh, line: line(n) });
+        } else if (leftNode?.type === "identifier") {
+          scope.local.add(leftNode.text);
+          if (fresh) out.local.push({ from: scope.symbol, name: leftNode.text, type: fresh, line: line(n) });
+        } else if (leftNode?.type === "left_assignment_list") declare(leftNode, scope);
+        else if (leftNode?.type === "call") {
+          // `self.table_name = "x"`, `user.name = x`: a setter, not a call; its receiver is evaluated.
+          const r = field(leftNode, "receiver");
+          if (r && r.type !== "self") visitAll([r], scope, inError);
+        } else visitAll([leftNode], scope, inError);
         return;
       }
       case "call": {
-        const r = campo(n, "receiver");
-        const m = campo(n, "method");
-        const lista = campo(n, "arguments");
-        const nombre = m?.text;
-        if (!r && (nombre === "require" || nombre === "require_relative")) {
-          const arg = texto(hijos(lista)[0] ?? null);
+        const r = field(n, "receiver");
+        const m = field(n, "method");
+        const list = field(n, "arguments");
+        const name = m?.text;
+        if (!r && (name === "require" || name === "require_relative")) {
+          const arg = text(children(list)[0] ?? null);
           if (arg !== null) {
-            const modulo = nombre === "require_relative" ? posix.normalize(posix.join(posix.dirname(ruta), arg)).replace(/\.rb$/, "") : arg;
-            out.imports.push({ modulo, nombres: [], linea: linea(n) });
+            const module = name === "require_relative" ? posix.normalize(posix.join(posix.dirname(path), arg)).replace(/\.rb$/, "") : arg;
+            out.imports.push({ module, names: [], line: line(n) });
             return;
           }
         }
-        // `X.new(...)` no es una llamada (como `new X()` en C#): queda como `nuevo` en un argumento o una local.
-        if (nombre && !creada(n)) llamada(n, amb, enError, r ? (nombreDe(r) ?? corto(r.text)) : null, nombre, argsDe(lista));
-        visitarTodos([r, lista, campo(n, "block")], amb, enError);
+        // `X.new(...)` is not a call (like `new X()` in C#): it stays as `new` in an argument or a local.
+        if (name && !created(n)) rawCall(n, scope, inError, r ? (nameOf(r) ?? short(r.text)) : null, name, argsOf(list));
+        visitAll([r, list, field(n, "block")], scope, inError);
         return;
       }
       case "identifier": {
-        // Un identificador suelto que no es una variable local es una llamada a un método propio sin paréntesis.
+        // A bare identifier that is not a local variable is a call to an own method without parentheses.
         const p = n.parent;
-        if (p && DECLARAN.has(p.type)) return;
-        if (!amb.locales.has(n.text)) llamada(n, amb, enError, null, n.text, []);
+        if (p && DECLARE.has(p.type)) return;
+        if (!scope.local.has(n.text)) rawCall(n, scope, inError, null, n.text, []);
         return;
       }
     }
-    visitarTodos(hijos(n), amb, enError);
+    visitAll(children(n), scope, inError);
   };
-  visitarTodos(hijos(raiz), { clase: null, simbolo: null, locales: new Set() }, false);
+  visitAll(children(root), { class: null, symbol: null, local: new Set() }, false);
   return out;
 }
 
-function agregarCampo(clase: SimboloBase, c: CampoBase) {
-  const campos = (clase.campos ??= []);
-  if (!campos.some((x) => x.nombre === c.nombre)) campos.push(c);
+function addField(cls: BaseSymbol, c: BaseField) {
+  const fields = (cls.fields ??= []);
+  if (!fields.some((x) => x.name === c.name)) fields.push(c);
 }

@@ -1,0 +1,26 @@
+# Perfil del fixture de kotlin (Spring + JDBC/JPA).
+version: 1
+study: { date: 2026-11-30, files: 13, coverage: 1 }
+layers:
+  - { layer: logic, where: { class: ExecuteUseCase } }
+  - { layer: entry, where: { path: ["**/api/**", "**/workers/**"] } }
+  - { layer: logic, where: { path: "**/application/**" } }
+  - { layer: domain, where: { path: "**/domain/**" } }
+  - { layer: data, where: { path: "**/infrastructure/**" } }
+rules:
+  - id: bus-commands
+    type: dispatch
+    call: "*commandBus.dispatch"
+    target: "{message|no_suffix:Command}Handler.handle"
+  - id: jdbc
+    type: access
+    call: "jdbcTemplate.query*|jdbcTemplate.update"
+    sql: "{a0}"
+  - id: jpql
+    type: access
+    call: "entityManager.createQuery"
+    sql: "{a0}"
+    table: "{sql_table|snake|plural}"
+  - id: notifier
+    type: injection
+    map: { notifier: EmailNotifier }

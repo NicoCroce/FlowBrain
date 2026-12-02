@@ -1,0 +1,4 @@
+model Client {
+  id String @id
+  @@map("clients")
+}

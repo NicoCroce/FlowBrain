@@ -1,0 +1,763 @@
+{
+  "impact table-appointments": {
+    "error": false,
+    "response": {
+      "columns": [
+        "id Integer pk",
+        "patient_id fk",
+        "starts_at DateTime",
+        "status String"
+      ],
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "nothing depends on this piece in the graph"
+      ],
+      "piece": "table-appointments",
+      "summary": {
+        "byDepth": {},
+        "byType": {},
+        "pieces": 0
+      },
+      "technical": [],
+      "type": "table"
+    }
+  },
+  "impact table-audit-log": {
+    "error": false,
+    "response": {
+      "columns": [
+        "id Integer pk",
+        "entity_id Integer",
+        "action String"
+      ],
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "nothing depends on this piece in the graph"
+      ],
+      "piece": "table-audit-log",
+      "summary": {
+        "byDepth": {},
+        "byType": {},
+        "pieces": 0
+      },
+      "technical": [],
+      "type": "table"
+    }
+  },
+  "impact table-patients": {
+    "error": false,
+    "response": {
+      "columns": [
+        "id Integer pk",
+        "name String",
+        "email String",
+        "phone String null"
+      ],
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "nothing depends on this piece in the graph"
+      ],
+      "piece": "table-patients",
+      "summary": {
+        "byDepth": {},
+        "byType": {},
+        "pieces": 0
+      },
+      "technical": [],
+      "type": "table"
+    }
+  },
+  "impact table-waitlist": {
+    "error": false,
+    "response": {
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "nothing depends on this piece in the graph"
+      ],
+      "piece": "table-waitlist",
+      "summary": {
+        "byDepth": {},
+        "byType": {},
+        "pieces": 0
+      },
+      "technical": [],
+      "type": "table"
+    }
+  },
+  "traceability svc-api:DELETE:/api/v1/appointments/{appointment_id}": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:DELETE:/api/v1/appointments/{appointment_id}",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/routers/appointments.py#L34",
+          "from": "svc-api",
+          "to": "svc-api:DELETE:/api/v1/appointments/{appointment_id}",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:DELETE:/api/v1/appointments/{appointment_id}",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "CORSMiddleware (cors, global) @ repo-api:app/main.py#L10",
+            "require_user (guard, group) @ repo-api:app/routers/appointments.py#L12 · code require_user @ repo-api:app/security.py"
+          ],
+          "endpoints": [
+            "svc-api:DELETE:/api/v1/appointments/{appointment_id}"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:GET:/api/v1/appointments": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/api/v1/appointments",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/routers/appointments.py#L24",
+          "from": "svc-api",
+          "to": "svc-api:GET:/api/v1/appointments",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/api/v1/appointments",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "CORSMiddleware (cors, global) @ repo-api:app/main.py#L10",
+            "require_user (guard, group) @ repo-api:app/routers/appointments.py#L12 · code require_user @ repo-api:app/security.py"
+          ],
+          "endpoints": [
+            "svc-api:GET:/api/v1/appointments"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:GET:/api/v1/patients/{patient_id}/contact": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/api/v1/patients/{patient_id}/contact",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/routers/patients.py#L29",
+          "from": "svc-api",
+          "to": "svc-api:GET:/api/v1/patients/{patient_id}/contact",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/api/v1/patients/{patient_id}/contact",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "CORSMiddleware (cors, global) @ repo-api:app/main.py#L10",
+            "require_user (guard, path) @ repo-api:app/routers/patients.py#L29 · code require_user @ repo-api:app/security.py"
+          ],
+          "endpoints": [
+            "svc-api:GET:/api/v1/patients/{patient_id}/contact"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:GET:/health": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/health",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/main.py#L19",
+          "from": "svc-api",
+          "to": "svc-api:GET:/health",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/health",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "CORSMiddleware (cors, global) @ repo-api:app/main.py#L10"
+          ],
+          "endpoints": [
+            "svc-api:GET:/health"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:POST:/api/v1/appointments": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:POST:/api/v1/appointments",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/routers/appointments.py#L29",
+          "from": "svc-api",
+          "to": "svc-api:POST:/api/v1/appointments",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:POST:/api/v1/appointments",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "CORSMiddleware (cors, global) @ repo-api:app/main.py#L10",
+            "require_user (guard, group) @ repo-api:app/routers/appointments.py#L12 · code require_user @ repo-api:app/security.py"
+          ],
+          "endpoints": [
+            "svc-api:POST:/api/v1/appointments"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:POST:/api/v1/patients": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:POST:/api/v1/patients",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/routers/patients.py#L23",
+          "from": "svc-api",
+          "to": "svc-api:POST:/api/v1/patients",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:POST:/api/v1/patients",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "CORSMiddleware (cors, global) @ repo-api:app/main.py#L10"
+          ],
+          "endpoints": [
+            "svc-api:POST:/api/v1/patients"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:QUEUE:/reminders": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:QUEUE:/reminders",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/tasks.py#L12",
+          "from": "svc-api",
+          "to": "svc-api:QUEUE:/reminders",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:QUEUE:/reminders",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "walk DELETE /api/v1/appointments/{appointment_id}": {
+    "error": false,
+    "response": {
+      "handler": "cancel_appointment @ repo-api:app/routers/appointments.py#L34",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:DELETE:/api/v1/appointments/{appointment_id}",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/routers/appointments.py#L34",
+          "layer": "no_layer",
+          "n": 0,
+          "symbol": "cancel_appointment"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:app/services/appointment_service.py#L33",
+          "layer": "logic",
+          "n": 1,
+          "symbol": "AppointmentService.cancel"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:app/repositories/appointment_repository.py#L32",
+          "layer": "data",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "AppointmentRepository.cancel"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:app/repositories/base.py#L10",
+          "layer": "data",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "BaseRepository.audit"
+        }
+      ],
+      "wrappedBy": [
+        "CORSMiddleware (cors, global) @ repo-api:app/main.py#L10",
+        "require_user (guard, group) @ repo-api:app/routers/appointments.py#L12 · code require_user @ repo-api:app/security.py"
+      ]
+    }
+  },
+  "walk GET /api/v1/appointments": {
+    "error": false,
+    "response": {
+      "handler": "list_appointments @ repo-api:app/routers/appointments.py#L24",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:GET:/api/v1/appointments",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/routers/appointments.py#L24",
+          "layer": "no_layer",
+          "n": 0,
+          "symbol": "list_appointments"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:app/services/appointment_service.py#L17",
+          "layer": "logic",
+          "n": 1,
+          "symbol": "AppointmentService.history"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:app/repositories/appointment_repository.py#L10",
+          "layer": "data",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "AppointmentRepository.list_for_patient"
+        }
+      ],
+      "wrappedBy": [
+        "CORSMiddleware (cors, global) @ repo-api:app/main.py#L10",
+        "require_user (guard, group) @ repo-api:app/routers/appointments.py#L12 · code require_user @ repo-api:app/security.py"
+      ]
+    }
+  },
+  "walk GET /api/v1/patients/{patient_id}/contact": {
+    "error": false,
+    "response": {
+      "handler": "get_contact @ repo-api:app/routers/patients.py#L29",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:GET:/api/v1/patients/{patient_id}/contact",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/routers/patients.py#L29",
+          "layer": "no_layer",
+          "n": 0,
+          "symbol": "get_contact"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:app/services/patient_service.py#L25",
+          "layer": "logic",
+          "n": 1,
+          "symbol": "PatientService.contact"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:app/repositories/patient_repository.py#L11",
+          "layer": "data",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "PatientRepository.find_contact"
+        }
+      ],
+      "wrappedBy": [
+        "CORSMiddleware (cors, global) @ repo-api:app/main.py#L10",
+        "require_user (guard, path) @ repo-api:app/routers/patients.py#L29 · code require_user @ repo-api:app/security.py"
+      ]
+    }
+  },
+  "walk GET /health": {
+    "error": false,
+    "response": {
+      "handler": "health @ repo-api:app/main.py#L19",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:GET:/health",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/main.py#L19",
+          "layer": "no_layer",
+          "n": 0,
+          "symbol": "health"
+        }
+      ],
+      "wrappedBy": [
+        "CORSMiddleware (cors, global) @ repo-api:app/main.py#L10"
+      ]
+    }
+  },
+  "walk POST /api/v1/appointments": {
+    "error": false,
+    "response": {
+      "handler": "book_appointment @ repo-api:app/routers/appointments.py#L29",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:POST:/api/v1/appointments",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/routers/appointments.py#L29",
+          "layer": "no_layer",
+          "n": 0,
+          "symbol": "book_appointment"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:app/services/appointment_service.py#L21",
+          "layer": "logic",
+          "n": 1,
+          "onFailure": [
+            {
+              "calls": "WaitlistRepository.add",
+              "ev": "repo-api:app/services/appointment_service.py#L28",
+              "role": "error_handling"
+            }
+          ],
+          "symbol": "AppointmentService.book"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:app/repositories/appointment_repository.py#L17",
+          "layer": "data",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "AppointmentRepository.is_taken"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:app/repositories/appointment_repository.py#L26",
+          "layer": "data",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "AppointmentRepository.save"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:app/repositories/appointment_repository.py#L41",
+          "layer": "data",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "onlyOnFailure": true,
+          "role": "error_handling",
+          "symbol": "WaitlistRepository.add"
+        }
+      ],
+      "wrappedBy": [
+        "CORSMiddleware (cors, global) @ repo-api:app/main.py#L10",
+        "require_user (guard, group) @ repo-api:app/routers/appointments.py#L12 · code require_user @ repo-api:app/security.py"
+      ]
+    }
+  },
+  "walk POST /api/v1/patients": {
+    "error": false,
+    "response": {
+      "handler": "register_patient @ repo-api:app/routers/patients.py#L23",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "unresolved call in PatientService.register: self.notifier.send (repo-api:app/services/patient_service.py#L21): Notifier has 2 implementations of send: the code does not say which one"
+      ],
+      "start": "svc-api:POST:/api/v1/patients",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/routers/patients.py#L23",
+          "layer": "no_layer",
+          "n": 0,
+          "symbol": "register_patient"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:app/services/patient_service.py#L16",
+          "layer": "logic",
+          "n": 1,
+          "symbol": "PatientService.register"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:app/repositories/patient_repository.py#L8",
+          "layer": "data",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "PatientRepository.find_by_email"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:app/repositories/patient_repository.py#L17",
+          "layer": "data",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "PatientRepository.create"
+        }
+      ],
+      "wrappedBy": [
+        "CORSMiddleware (cors, global) @ repo-api:app/main.py#L10"
+      ]
+    }
+  },
+  "walk QUEUE /reminders": {
+    "error": false,
+    "response": {
+      "handler": "send_reminder @ repo-api:app/tasks.py#L12",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:QUEUE:/reminders",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/tasks.py#L12",
+          "layer": "no_layer",
+          "n": 0,
+          "symbol": "send_reminder"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:app/repositories/base.py#L7",
+          "layer": "data",
+          "n": 1,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "BaseRepository.__init__"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:app/notifications/notifier.py#L10",
+          "layer": "no_layer",
+          "n": 1,
+          "symbol": "EmailNotifier.__init__"
+        }
+      ]
+    }
+  }
+}

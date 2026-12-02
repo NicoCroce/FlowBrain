@@ -4,7 +4,7 @@
 
 ## La fortaleza en una frase
 
-FlowBrain **nunca carga el proyecto en el contexto del modelo**. El conocimiento vive fuera, en `.flowbrain/` (grafo + páginas compiladas), y al agente le llegan respuestas por páginas de hasta 20.000 tokens (la primera con lo más cercano y los totales de todo), en las que cada dato trae la línea de código que lo respalda (`repo:ruta#Ln`). El agente lee primero el mapa y después solo los pocos archivos que importan.
+FlowBrain **nunca carga el proyecto en el contexto del modelo**. El conocimiento vive fuera, en `.flowbrain/` (grafo + páginas compiladas), y al agente le llegan respuestas por páginas de hasta 20.000 tokens (la primera con lo más cercano y los totales de todo), en las que cada dato trae la línea de código que lo respalda (`repo:path#Ln`). El agente lee primero el mapa y después solo los pocos archivos que importan.
 
 ```
 Sin FlowBrain:  pregunta ─► grep ─► abrir decenas de archivos ─► reconstruir el flujo a mano ─► respuesta
@@ -24,8 +24,8 @@ Se carga una vez y **no crece con el tamaño del proyecto**.
 
 Cuando escribís una pregunta, el hook la analiza sin usar IA, con reglas fijas:
 
-- Detecta rutas HTTP (`POST /auth/login`) y rutas de archivo, y prepara hasta **3 trazas** (`trazar`).
-- Detecta nombres exactos de nodos (servicio, tabla, funcionalidad, repo…) y prepara hasta **5 vecindarios** (`recorrer_grafo`).
+- Detecta rutas HTTP (`POST /auth/login`) y rutas de archivo, y prepara hasta **3 trazas** (`trace`).
+- Detecta nombres exactos de nodos (servicio, tabla, funcionalidad, repo…) y prepara hasta **5 vecindarios** (`walk_graph`).
 - Arma un bloque `<flowbrain-context>` sección por sección. Cada sección recibe **solo lo que queda del presupuesto**. Si quedan menos de 80 tokens, la sección se omite y se avisa ("N sections omitted due to budget").
 - Si la pregunta no nombra nada reconocible, no inyecta nada (o solo la línea del repo actual).
 
@@ -33,15 +33,15 @@ Una pregunta vaga cuesta casi cero. Una que nombra el endpoint y la tabla llega 
 
 ### 3. A pedido del agente: herramientas MCP (páginas de ≤20.000 tokens por defecto)
 
-El agente decide qué consultar (`recorrido`, `impacto`, `pantalla`, `funcionalidad`, `quien_llama`…). Cada respuesta está acotada así:
+El agente decide qué consultar (`walk`, `impact`, `screen`, `feature`, `who_calls`…). Cada respuesta está acotada así:
 
 | Mecanismo | Qué hace |
 |---|---|
-| `budget_tokens` y `pagina` | En todas las herramientas. 20.000 tokens por página por defecto, ajustable (`null` devuelve todo junto). Nada se recorta: si la respuesta no entra, se reparte en páginas y `_paginacion` (al frente) dice cuántas hay, cuántos elementos tiene cada lista y cómo pedir la siguiente. Se aplica al final, después de todo lo que se agrega con varios cerebros (dec. 262). |
-| Proyección | `resumen`, `relaciones`, `contrato` o `completo`. Se pide solo la vista necesaria. |
-| Recorridos completos | sin tope de niveles, pasos ni profundidad (dec. 260 y 264): lo que se entiende del flujo se entrega entero, por páginas. `tope` (trazabilidad) y `profundidad` (quien_llama, riesgo, recorrer_grafo) solo si el agente los pide, y lo que queda afuera se cuenta. |
+| `budget_tokens` y `page` | En todas las herramientas. 20.000 tokens por página por defecto, ajustable (`null` devuelve todo junto). Nada se recorta: si la respuesta no entra, se reparte en páginas y `_pagination` (al frente) dice cuántas hay, cuántos elementos tiene cada lista y cómo pedir la siguiente. Se aplica al final, después de todo lo que se agrega con varios cerebros (dec. 262). |
+| Proyección | `summary`, `relations`, `contract` o `full`. Se pide solo la vista necesaria. |
+| Recorridos completos | sin tope de niveles, pasos ni profundidad (dec. 260 y 264): lo que se entiende del flujo se entrega entero, por páginas. `cap` (trazabilidad) y `depth` (quien_llama, riesgo, recorrer_grafo) solo si el agente los pide, y lo que queda afuera se cuenta. |
 | JSON compacto | sin espacios ni campos vacíos. El presupuesto se mide sobre ese mismo texto. |
-| `avisos` | marcan dónde el grafo no sabe (llamadas sin resolver, índice atrasado respecto del commit). Ahí conviene leer el código, y solo ahí. |
+| `notices` | marcan dónde el grafo no sabe (llamadas sin resolver, índice atrasado respecto del commit). Ahí conviene leer el código, y solo ahí. |
 
 ## En números
 
@@ -59,7 +59,7 @@ En un proyecto de 7 cerebros, una pregunta típica suma unos 3–8k tokens de Fl
 - **Escala**: el costo depende de la pregunta, no del tamaño del repositorio.
 - **Más precisión**: menos ruido en el contexto significa menos confusión y menos alucinación. Cada dato tiene evidencia verificable.
 - **Determinístico**: ninguna consulta llama a un LLM. La misma pregunta devuelve la misma respuesta, con la misma evidencia.
-- **Honesto sobre lo que falta**: `truncado` y `avisos` dicen qué quedó afuera en lugar de callarlo.
+- **Honesto sobre lo que falta**: `truncated` y `notices` dicen qué quedó afuera en lugar de callarlo.
 - **Deja lugar para trabajar**: la ventana de contexto queda libre para el código que hay que escribir, no para reconstruir cómo funciona el sistema.
 
 ## Mientras desarrollás: cómo se mantiene al día
@@ -67,13 +67,13 @@ En un proyecto de 7 cerebros, una pregunta típica suma unos 3–8k tokens de Fl
 **¿Una funcionalidad nueva entra de punta a punta?**
 
 - **Lo técnico entra solo.** Endpoints, métodos, llamadas, tablas, pantallas e infraestructura se regeneran desde el código. Con `serve --sync`, cuando un repo tiene un commit nuevo, la siguiente consulta lo reindexa y ya ve el flujo completo, de la pantalla a la tabla. Lo que no está commiteado no se ve: el grafo sigue en el commit anterior y las respuestas avisan que el índice quedó atrás.
-- **Lo de producto se propone y lo revisás vos.** Qué funcionalidad es, sus reglas de negocio y sus tests no se agregan solos. Los archivos nuevos aparecen en `sin_asociar` con una sugerencia de a qué funcionalidad pertenecen. `/flowbrain-features` y `/flowbrain-specs` generan borradores, y `flowbrain promote` los confirma.
+- **Lo de producto se propone y lo revisás vos.** Qué funcionalidad es, sus reglas de negocio y sus tests no se agregan solos. Los archivos nuevos aparecen en `unassigned` con una sugerencia de a qué funcionalidad pertenecen. `/flowbrain-features` y `/flowbrain-specs` generan borradores, y `flowbrain promote` los confirma.
 
 ### El código nuevo entra solo, en el commit
 
 El grafo de código (endpoints, métodos, llamadas, tablas, pantallas, infraestructura) **se regenera desde el código**, no se escribe a mano. Con el servidor MCP en modo `serve --sync`, en cada consulta FlowBrain compara el commit indexado con el `HEAD` de cada clon. Si un clon avanzó, reindexa y recompila ese repo antes de responder. Los extractores propios del proyecto se vuelven a correr y se verifican en cada indexación.
 
-Cuando el agente agrega una funcionalidad nueva (pantalla → endpoint → servicio → tabla), **después del commit** la próxima consulta ya la ve de punta a punta: `recorrido`, `pantalla`, `impacto` y `quien_llama` la incluyen. Sin `--sync`, el mismo efecto se logra con `flowbrain sync`.
+Cuando el agente agrega una funcionalidad nueva (pantalla → endpoint → servicio → tabla), **después del commit** la próxima consulta ya la ve de punta a punta: `walk`, `screen`, `impact` y `who_calls` la incluyen. Sin `--sync`, el mismo efecto se logra con `flowbrain sync`.
 
 Lo que todavía no está commiteado no se ve: el grafo sigue en el commit anterior, y las respuestas lo avisan cuando el índice quedó atrás.
 
@@ -81,11 +81,11 @@ Lo que todavía no está commiteado no se ve: el grafo sigue en el commit anteri
 
 Las **funcionalidades** (qué es una feature, qué reglas de negocio cumple, qué test la verifica) son conocimiento de producto: se deducen pero no se adivinan en silencio.
 
-- Los archivos nuevos que no pertenecen a ninguna funcionalidad aparecen en `sin_asociar` (y en la pantalla *Unassigned* del visor), con una sugerencia de a cuál asignarlos.
+- Los archivos nuevos que no pertenecen a ninguna funcionalidad aparecen en `unassigned` (y en la pantalla *Unassigned* del visor), con una sugerencia de a cuál asignarlos.
 - `/flowbrain-features` y `/flowbrain-specs` hacen que el agente deduzca o complete funcionalidades y especificaciones como **borradores** en `_drafts/`.
 - Mientras desarrolla, el agente hace lo mismo por su cuenta: el borrador de una funcionalidad nueva ya trae sus casos de uso y especificaciones, y cuando cambia una existente actualiza sus especificaciones (las reglas nuevas como propuestas sin confirmar; una confirmada que el código contradice se avisa, no se cambia).
 - `flowbrain promote` los pasa a `product/` y `technology/`. Si el cerebro deja de compilar con las páginas nuevas, deshace todo.
-- `fidelidad` mide de 0 a 100 qué tan entendido quedó cada archivo o funcionalidad, y qué falta.
+- `fidelity` mide de 0 a 100 qué tan entendido quedó cada archivo o funcionalidad, y qué falta.
 
 ### Qué cuesta mantenerlo al día
 
@@ -104,19 +104,19 @@ Mientras desarrollás sin commitear, FlowBrain no gasta nada en mantenerse al d�
 
 ### Cuando el código contradice al grafo
 
-Si mientras trabaja el agente ve que el código dice otra cosa que el grafo, escribe en su respuesta una línea `flowbrain-nota <nodo>: <qué cambió>`. El hook `SessionEnd` guarda esas notas en `_drafts/notes/` para que las revises. **FlowBrain no reescribe solo su conocimiento curado**: lo de código se regenera del código, y lo de producto pasa por tu revisión. Ese control es lo que lo mantiene confiable.
+Si mientras trabaja el agente ve que el código dice otra cosa que el grafo, escribe en su respuesta una línea `flowbrain-note <nodo>: <qué cambió>`. El hook `SessionEnd` guarda esas notas en `_drafts/notes/` para que las revises. **FlowBrain no reescribe solo su conocimiento curado**: lo de código se regenera del código, y lo de producto pasa por tu revisión. Ese control es lo que lo mantiene confiable.
 
 ### Lo que las reglas le piden al agente
 
 El bloque de reglas (`flowbrain gen …`) y las instrucciones del servidor MCP le enseñan al agente a mantener el grafo al día mientras desarrolla:
 
 - **Lo no commiteado se lee del código.** Para archivos que creó o cambió y todavía no commiteó, lee el código y no el grafo.
-- **Antes de cambiar, mira quién usa.** Antes de tocar un método, un endpoint o una tabla, consulta `quien_llama` o `impacto`.
-- **Lo nuevo se propone, no se impone.** Cuando agrega una funcionalidad o archivos nuevos, ya commiteados revisa `sin_asociar` y dice a qué funcionalidad pertenece cada archivo. Para una funcionalidad nueva propone su página como borrador en `_drafts/product/feat-<id>.md`. Nunca edita `product/` ni `technology/` directamente: vos revisás y promovés con `flowbrain promote`.
+- **Antes de cambiar, mira quién usa.** Antes de tocar un método, un endpoint o una tabla, consulta `who_calls` o `impact`.
+- **Lo nuevo se propone, no se impone.** Cuando agrega una funcionalidad o archivos nuevos, ya commiteados revisa `unassigned` y dice a qué funcionalidad pertenece cada archivo. Para una funcionalidad nueva propone su página como borrador en `_drafts/product/feat-<id>.md`. Nunca edita `product/` ni `technology/` directamente: vos revisás y promovés con `flowbrain promote`.
 
 ### ¿Y las mejoras en el propio código?
 
-FlowBrain no modifica tu código: le da al agente el mapa para hacerlo con menos riesgo. Antes de tocar algo, el agente puede preguntar `quien_llama` (quién usa este método, incluso por HTTP, eventos o colas desde otros repos), `impacto` (qué funcionalidades se ven afectadas) y `riesgo` (qué alcanza un diff y a quién avisar). Las correcciones o mejoras las decide el agente, o las pedís vos. FlowBrain hace que no rompan algo en otro servicio sin que nadie lo vea.
+FlowBrain no modifica tu código: le da al agente el mapa para hacerlo con menos riesgo. Antes de tocar algo, el agente puede preguntar `who_calls` (quién usa este método, incluso por HTTP, eventos o colas desde otros repos), `impact` (qué funcionalidades se ven afectadas) y `risk` (qué alcanza un diff y a quién avisar). Las correcciones o mejoras las decide el agente, o las pedís vos. FlowBrain hace que no rompan algo en otro servicio sin que nadie lo vea.
 
 ## Para seguir
 

@@ -1,0 +1,371 @@
+{
+  "files": [
+    {
+      "language": "typescript",
+      "path": "apps/bff/src/clients/payments.ts",
+      "references": [
+        {
+          "file": "apps/bff/src/clients/payments.ts",
+          "from": "createPayment",
+          "line": 10,
+          "symbol": "PaymentCreated"
+        },
+        {
+          "file": "apps/bff/src/clients/payments.ts",
+          "from": "createPayment",
+          "line": 11,
+          "symbol": "PAYMENT_SVC_URL"
+        }
+      ],
+      "symbols": [
+        {
+          "end": 3,
+          "line": 3,
+          "name": "PAYMENT_SVC_URL",
+          "type": "constant"
+        },
+        {
+          "end": 8,
+          "line": 5,
+          "name": "PaymentCreated",
+          "type": "interface"
+        },
+        {
+          "end": 13,
+          "line": 10,
+          "name": "createPayment",
+          "type": "function"
+        }
+      ]
+    },
+    {
+      "language": "typescript",
+      "path": "apps/bff/src/main.ts",
+      "symbols": [
+        {
+          "end": 7,
+          "line": 1,
+          "name": "main",
+          "type": "function"
+        }
+      ]
+    },
+    {
+      "imports": [
+        "apps/bff/src/clients/payments.ts"
+      ],
+      "invokes": [
+        {
+          "file": "apps/bff/src/clients/payments.ts",
+          "from": "postCheckout",
+          "line": 15,
+          "symbol": "createPayment"
+        }
+      ],
+      "language": "typescript",
+      "path": "apps/bff/src/routes/checkout.ts",
+      "references": [
+        {
+          "file": "apps/bff/src/routes/checkout.ts",
+          "from": "postCheckout",
+          "line": 14,
+          "symbol": "CheckoutRequest"
+        },
+        {
+          "file": "apps/bff/src/routes/checkout.ts",
+          "from": "postCheckout",
+          "line": 14,
+          "symbol": "CheckoutResponse"
+        }
+      ],
+      "symbols": [
+        {
+          "end": 7,
+          "line": 4,
+          "name": "CheckoutRequest",
+          "type": "interface"
+        },
+        {
+          "end": 12,
+          "line": 9,
+          "name": "CheckoutResponse",
+          "type": "interface"
+        },
+        {
+          "end": 17,
+          "line": 14,
+          "name": "postCheckout",
+          "type": "function"
+        },
+        {
+          "end": 19,
+          "line": 19,
+          "name": "router",
+          "type": "constant"
+        }
+      ]
+    },
+    {
+      "language": "prisma",
+      "path": "apps/payments/prisma/schema.prisma",
+      "symbols": [
+        {
+          "line": 5,
+          "name": "Payment",
+          "type": "model"
+        }
+      ]
+    },
+    {
+      "language": "typescript",
+      "path": "apps/payments/src/clients/gateway.ts",
+      "references": [
+        {
+          "file": "apps/payments/src/clients/gateway.ts",
+          "from": "charge",
+          "line": 7,
+          "symbol": "ChargeGateway"
+        }
+      ],
+      "symbols": [
+        {
+          "end": 5,
+          "line": 1,
+          "name": "ChargeGateway",
+          "type": "interface"
+        },
+        {
+          "end": 10,
+          "line": 7,
+          "name": "charge",
+          "type": "function"
+        }
+      ]
+    },
+    {
+      "language": "typescript",
+      "path": "apps/payments/src/main.ts",
+      "symbols": [
+        {
+          "end": 8,
+          "line": 1,
+          "name": "main",
+          "type": "function"
+        }
+      ]
+    },
+    {
+      "imports": [
+        "apps/payments/src/clients/gateway.ts"
+      ],
+      "invokes": [
+        {
+          "file": "apps/payments/src/clients/gateway.ts",
+          "from": "postPayment",
+          "line": 14,
+          "symbol": "charge"
+        }
+      ],
+      "language": "typescript",
+      "path": "apps/payments/src/routes/payments.ts",
+      "references": [
+        {
+          "file": "apps/payments/src/routes/payments.ts",
+          "from": "postPayment",
+          "line": 12,
+          "symbol": "CreatePaymentRequest"
+        },
+        {
+          "file": "apps/payments/src/routes/payments.ts",
+          "from": "postPayment",
+          "line": 12,
+          "symbol": "Payment"
+        },
+        {
+          "file": "apps/payments/src/routes/payments.ts",
+          "from": "postPayment",
+          "line": 21,
+          "symbol": "prisma"
+        }
+      ],
+      "symbols": [
+        {
+          "end": 5,
+          "line": 5,
+          "name": "prisma",
+          "type": "constant"
+        },
+        {
+          "end": 23,
+          "line": 12,
+          "name": "postPayment",
+          "type": "function"
+        },
+        {
+          "end": 25,
+          "line": 25,
+          "name": "router",
+          "type": "constant"
+        },
+        {
+          "end": 33,
+          "line": 28,
+          "name": "CreatePaymentRequest",
+          "type": "interface"
+        },
+        {
+          "end": 41,
+          "line": 35,
+          "name": "Payment",
+          "type": "interface"
+        }
+      ]
+    },
+    {
+      "language": "typescript",
+      "path": "apps/payments/src/routes/webhooks.ts",
+      "references": [
+        {
+          "file": "apps/payments/src/routes/webhooks.ts",
+          "from": "postWebhookGateway",
+          "line": 7,
+          "symbol": "EventGateway"
+        }
+      ],
+      "symbols": [
+        {
+          "end": 10,
+          "line": 7,
+          "name": "postWebhookGateway",
+          "type": "function"
+        },
+        {
+          "end": 12,
+          "line": 12,
+          "name": "router",
+          "type": "constant"
+        },
+        {
+          "end": 19,
+          "line": 15,
+          "name": "EventGateway",
+          "type": "interface"
+        }
+      ]
+    },
+    {
+      "language": "typescript",
+      "path": "apps/web/src/api/checkout.ts",
+      "references": [
+        {
+          "file": "apps/web/src/api/checkout.ts",
+          "from": "confirmCheckout",
+          "line": 8,
+          "symbol": "CheckoutRequest"
+        },
+        {
+          "file": "apps/web/src/api/checkout.ts",
+          "from": "confirmCheckout",
+          "line": 9,
+          "symbol": "BFF_URL"
+        }
+      ],
+      "symbols": [
+        {
+          "end": 4,
+          "line": 1,
+          "name": "CheckoutRequest",
+          "type": "interface"
+        },
+        {
+          "end": 6,
+          "line": 6,
+          "name": "BFF_URL",
+          "type": "constant"
+        },
+        {
+          "end": 11,
+          "line": 8,
+          "name": "confirmCheckout",
+          "type": "function"
+        }
+      ]
+    },
+    {
+      "language": "typescript",
+      "path": "apps/web/src/main.tsx",
+      "symbols": [
+        {
+          "end": 3,
+          "line": 1,
+          "name": "main",
+          "type": "function"
+        }
+      ]
+    }
+  ],
+  "packages": [
+    {
+      "folder": "",
+      "manifest": "package.json",
+      "name": "shop"
+    },
+    {
+      "folder": "apps/bff",
+      "manifest": "apps/bff/package.json",
+      "name": "@shop/bff"
+    },
+    {
+      "folder": "apps/payments",
+      "manifest": "apps/payments/package.json",
+      "name": "@shop/payments"
+    },
+    {
+      "folder": "apps/web",
+      "manifest": "apps/web/package.json",
+      "name": "@shop/web"
+    }
+  ],
+  "repo": "repo-shop",
+  "root": "../repos/shop",
+  "schema": [
+    {
+      "columns": [
+        {
+          "name": "id",
+          "nullable": false,
+          "pk": true,
+          "type": "string"
+        },
+        {
+          "name": "orderId",
+          "nullable": false,
+          "pk": false,
+          "type": "string"
+        },
+        {
+          "name": "amount",
+          "nullable": false,
+          "pk": false,
+          "type": "int"
+        },
+        {
+          "name": "currency",
+          "nullable": false,
+          "pk": false,
+          "type": "string"
+        },
+        {
+          "name": "status",
+          "nullable": false,
+          "pk": false,
+          "type": "string"
+        }
+      ],
+      "evidence": "repo-shop:apps/payments/prisma/schema.prisma#L5",
+      "fks": [],
+      "table": "table-payments"
+    }
+  ],
+  "version": 11
+}

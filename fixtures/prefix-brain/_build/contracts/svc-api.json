@@ -1,0 +1,29 @@
+{
+  "endpoints": [
+    {
+      "evidence": "repo-api:src/main.ts#L1",
+      "method": "POST",
+      "path": "/api/login",
+      "request": null,
+      "response": null
+    },
+    {
+      "evidence": "repo-api:src/main.ts#L2",
+      "method": "POST",
+      "path": "/api/ulite/login",
+      "request": null,
+      "response": null
+    },
+    {
+      "evidence": "repo-api:src/main.ts#L3",
+      "method": "GET",
+      "path": "/api/users/{id}",
+      "request": null,
+      "response": null
+    }
+  ],
+  "events": [],
+  "source": "ts-parser",
+  "svc": "svc-api",
+  "types": {}
+}

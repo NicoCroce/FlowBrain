@@ -1,47 +1,47 @@
 {
   "endpoints": [
     {
-      "evidencia": "repo-tienda:apps/payments/src/routes/payments.ts#L12",
-      "metodo": "POST",
-      "request": "CrearPagoRequest",
-      "response": "Pago",
-      "ruta": "/payments"
+      "evidence": "repo-shop:apps/payments/src/routes/payments.ts#L12",
+      "method": "POST",
+      "path": "/payments",
+      "request": "CreatePaymentRequest",
+      "response": "Payment"
     },
     {
-      "evidencia": "repo-tienda:apps/payments/src/routes/webhooks.ts#L7",
-      "metodo": "POST",
-      "request": "EventoPasarela",
-      "response": null,
-      "ruta": "/webhooks/pasarela"
+      "evidence": "repo-shop:apps/payments/src/routes/webhooks.ts#L7",
+      "method": "POST",
+      "path": "/webhooks/gateway",
+      "request": "EventGateway",
+      "response": null
     }
   ],
-  "eventos": [],
-  "fuente": "ts-parser",
+  "events": [],
+  "source": "ts-parser",
   "svc": "svc-payments",
-  "tipos": {
-    "CargoPasarela": {
-      "moneda": "string",
-      "monto": "number",
+  "types": {
+    "ChargeGateway": {
+      "amount": "number",
+      "currency": "string",
       "token": "string"
     },
-    "CrearPagoRequest": {
-      "medioDePago": "string",
-      "moneda": "string",
-      "monto": "number",
-      "pedidoId": "string"
+    "CreatePaymentRequest": {
+      "amount": "number",
+      "currency": "string",
+      "orderId": "string",
+      "paymentMethod": "string"
     },
-    "EventoPasarela": {
-      "cargoId": "string",
-      "estado": "'aprobado' | 'rechazado'",
-      "tipo": "string"
+    "EventGateway": {
+      "chargeId": "string",
+      "status": "'approved' | 'rejected'",
+      "type": "string"
     },
-    "Pago": {
-      "estado": "'pendiente' | 'aprobado' | 'rechazado'",
+    "Payment": {
+      "amount": "number",
+      "currency": "string",
       "id": "string",
-      "moneda": "string",
-      "monto": "number",
-      "pedidoId": "string"
+      "orderId": "string",
+      "status": "'pending' | 'approved' | 'rejected'"
     }
   },
-  "version": 10
+  "version": 11
 }

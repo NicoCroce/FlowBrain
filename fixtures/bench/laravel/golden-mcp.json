@@ -1,0 +1,1084 @@
+{
+  "impact table-archived-records": {
+    "error": false,
+    "response": {
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "nothing depends on this piece in the graph"
+      ],
+      "piece": "table-archived-records",
+      "summary": {
+        "byDepth": {},
+        "byType": {},
+        "pieces": 0
+      },
+      "technical": [],
+      "type": "table"
+    }
+  },
+  "impact table-audit-entries": {
+    "error": false,
+    "response": {
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "nothing depends on this piece in the graph"
+      ],
+      "piece": "table-audit-entries",
+      "summary": {
+        "byDepth": {},
+        "byType": {},
+        "pieces": 0
+      },
+      "technical": [],
+      "type": "table"
+    }
+  },
+  "impact table-catalog-books": {
+    "error": false,
+    "response": {
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "piece": "table-catalog-books",
+      "summary": {
+        "byDepth": {
+          "1": 6
+        },
+        "byType": {
+          "endpoint": 5,
+          "svc": 1
+        },
+        "pieces": 6
+      },
+      "technical": [
+        {
+          "because": "reads table-catalog-books",
+          "depth": 1,
+          "id": "svc-api",
+          "type": "svc"
+        },
+        {
+          "because": "writes to table-catalog-books",
+          "depth": 1,
+          "id": "svc-api:DELETE:/api/v1/admin/books/{id}",
+          "type": "endpoint"
+        },
+        {
+          "because": "reads table-catalog-books",
+          "depth": 1,
+          "id": "svc-api:GET:/api/v1/admin/books",
+          "type": "endpoint"
+        },
+        {
+          "because": "reads table-catalog-books",
+          "depth": 1,
+          "id": "svc-api:POST:/api/v1/admin/books",
+          "type": "endpoint"
+        },
+        {
+          "because": "reads table-catalog-books",
+          "depth": 1,
+          "id": "svc-api:POST:/api/v1/loans",
+          "type": "endpoint"
+        },
+        {
+          "because": "writes to table-catalog-books",
+          "depth": 1,
+          "id": "svc-api:POST:/api/v1/loans/{id}/return",
+          "type": "endpoint"
+        }
+      ],
+      "touchedBy": [
+        {
+          "ev": "repo-api:app/Repositories/BookRepository.php#L13",
+          "verb": "reads_from",
+          "who": "BookRepository.available @ repo-api:app/Repositories/BookRepository.php#L11"
+        },
+        {
+          "ev": "repo-api:app/Repositories/BookRepository.php#L18",
+          "verb": "reads_from",
+          "who": "BookRepository.listAll @ repo-api:app/Repositories/BookRepository.php#L16"
+        },
+        {
+          "ev": "repo-api:app/Repositories/BookRepository.php#L23",
+          "verb": "reads_from",
+          "who": "BookRepository.find @ repo-api:app/Repositories/BookRepository.php#L21"
+        },
+        {
+          "ev": "repo-api:app/Repositories/BookRepository.php#L35",
+          "verb": "writes_to",
+          "who": "BookRepository.add @ repo-api:app/Repositories/BookRepository.php#L33"
+        },
+        {
+          "ev": "repo-api:app/Repositories/BookRepository.php#L51",
+          "verb": "writes_to",
+          "who": "BookRepository.restock @ repo-api:app/Repositories/BookRepository.php#L49"
+        },
+        {
+          "ev": "repo-api:app/Repositories/BookRepository.php#L57",
+          "verb": "writes_to",
+          "who": "BookRepository.archive @ repo-api:app/Repositories/BookRepository.php#L55"
+        }
+      ],
+      "type": "table"
+    }
+  },
+  "impact table-loans": {
+    "error": false,
+    "response": {
+      "dependsOn": [],
+      "features": [],
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "nothing depends on this piece in the graph"
+      ],
+      "piece": "table-loans",
+      "summary": {
+        "byDepth": {},
+        "byType": {},
+        "pieces": 0
+      },
+      "technical": [],
+      "type": "table"
+    }
+  },
+  "traceability svc-api:COMMAND:/loans-purge": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:COMMAND:/loans-purge",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/Console/Commands/PurgeExpiredLoans.php#L14",
+          "from": "svc-api",
+          "to": "svc-api:COMMAND:/loans-purge",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:COMMAND:/loans-purge",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:DELETE:/api/v1/admin/books/{id}": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:DELETE:/api/v1/admin/books/{id}",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        },
+        {
+          "depth": 1,
+          "id": "table-catalog-books",
+          "piece": "table",
+          "side": "down",
+          "type": "table"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/Http/Controllers/Admin/BookController.php#L33",
+          "from": "svc-api",
+          "to": "svc-api:DELETE:/api/v1/admin/books/{id}",
+          "verb": "contains"
+        },
+        {
+          "ev": "repo-api:app/Repositories/BookRepository.php#L57",
+          "from": "svc-api:DELETE:/api/v1/admin/books/{id}",
+          "to": "table-catalog-books",
+          "verb": "writes_to"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:DELETE:/api/v1/admin/books/{id}",
+      "summary": {
+        "byDepth": {
+          "1": 1,
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1,
+          "table": 1
+        },
+        "edges": 2,
+        "gaps": 0,
+        "pieces": 3
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "auth:sanctum (guard, group) @ repo-api:routes/api.php#L16"
+          ],
+          "endpoints": [
+            "svc-api:DELETE:/api/v1/admin/books/{id}"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:GET:/api/ping": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/api/ping",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:routes/api.php#L8",
+          "from": "svc-api",
+          "to": "svc-api:GET:/api/ping",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/api/ping",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:GET:/api/v1/admin/books": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/api/v1/admin/books",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        },
+        {
+          "depth": 1,
+          "id": "table-catalog-books",
+          "piece": "table",
+          "side": "down",
+          "type": "table"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/Http/Controllers/Admin/BookController.php#L16",
+          "from": "svc-api",
+          "to": "svc-api:GET:/api/v1/admin/books",
+          "verb": "contains"
+        },
+        {
+          "ev": "repo-api:app/Repositories/BookRepository.php#L18",
+          "from": "svc-api:GET:/api/v1/admin/books",
+          "to": "table-catalog-books",
+          "verb": "reads_from"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/api/v1/admin/books",
+      "summary": {
+        "byDepth": {
+          "1": 1,
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1,
+          "table": 1
+        },
+        "edges": 2,
+        "gaps": 0,
+        "pieces": 3
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "auth:sanctum (guard, group) @ repo-api:routes/api.php#L16"
+          ],
+          "endpoints": [
+            "svc-api:GET:/api/v1/admin/books"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:GET:/api/v1/books": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/api/v1/books",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/Http/Controllers/Api/BookController.php#L15",
+          "from": "svc-api",
+          "to": "svc-api:GET:/api/v1/books",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/api/v1/books",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:GET:/api/v1/books/{id}": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:GET:/api/v1/books/{id}",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/Http/Controllers/Api/BookController.php#L22",
+          "from": "svc-api",
+          "to": "svc-api:GET:/api/v1/books/{id}",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:GET:/api/v1/books/{id}",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "traceability svc-api:POST:/api/v1/admin/books": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:POST:/api/v1/admin/books",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        },
+        {
+          "depth": 1,
+          "id": "table-catalog-books",
+          "piece": "table",
+          "side": "down",
+          "type": "table"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/Http/Controllers/Admin/BookController.php#L21",
+          "from": "svc-api",
+          "to": "svc-api:POST:/api/v1/admin/books",
+          "verb": "contains"
+        },
+        {
+          "ev": "repo-api:app/Repositories/BookRepository.php#L23",
+          "from": "svc-api:POST:/api/v1/admin/books",
+          "to": "table-catalog-books",
+          "verb": "reads_from"
+        },
+        {
+          "ev": "repo-api:app/Repositories/BookRepository.php#L35",
+          "from": "svc-api:POST:/api/v1/admin/books",
+          "to": "table-catalog-books",
+          "verb": "writes_to"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:POST:/api/v1/admin/books",
+      "summary": {
+        "byDepth": {
+          "1": 1,
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1,
+          "table": 1
+        },
+        "edges": 3,
+        "gaps": 0,
+        "pieces": 3
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "auth:sanctum (guard, group) @ repo-api:routes/api.php#L16"
+          ],
+          "endpoints": [
+            "svc-api:POST:/api/v1/admin/books"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:POST:/api/v1/loans": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:POST:/api/v1/loans",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        },
+        {
+          "depth": 1,
+          "id": "table-catalog-books",
+          "piece": "table",
+          "side": "down",
+          "type": "table"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/Http/Controllers/Api/LoanController.php#L16",
+          "from": "svc-api",
+          "to": "svc-api:POST:/api/v1/loans",
+          "verb": "contains"
+        },
+        {
+          "ev": "repo-api:app/Repositories/BookRepository.php#L23",
+          "from": "svc-api:POST:/api/v1/loans",
+          "to": "table-catalog-books",
+          "verb": "reads_from"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:POST:/api/v1/loans",
+      "summary": {
+        "byDepth": {
+          "1": 1,
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1,
+          "table": 1
+        },
+        "edges": 2,
+        "gaps": 0,
+        "pieces": 3
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "auth:sanctum (guard, group) @ repo-api:routes/api.php#L16",
+            "throttle:10,1 (limit, path) @ repo-api:routes/api.php#L17"
+          ],
+          "endpoints": [
+            "svc-api:POST:/api/v1/loans"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:POST:/api/v1/loans/{id}/return": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:POST:/api/v1/loans/{id}/return",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        },
+        {
+          "depth": 1,
+          "id": "table-catalog-books",
+          "piece": "table",
+          "side": "down",
+          "type": "table"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/Http/Controllers/Api/LoanController.php#L23",
+          "from": "svc-api",
+          "to": "svc-api:POST:/api/v1/loans/{id}/return",
+          "verb": "contains"
+        },
+        {
+          "ev": "repo-api:app/Repositories/BookRepository.php#L51",
+          "from": "svc-api:POST:/api/v1/loans/{id}/return",
+          "to": "table-catalog-books",
+          "verb": "writes_to"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:POST:/api/v1/loans/{id}/return",
+      "summary": {
+        "byDepth": {
+          "1": 1,
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1,
+          "table": 1
+        },
+        "edges": 2,
+        "gaps": 0,
+        "pieces": 3
+      },
+      "wrappedBy": [
+        {
+          "chain": [
+            "auth:sanctum (guard, group) @ repo-api:routes/api.php#L16"
+          ],
+          "endpoints": [
+            "svc-api:POST:/api/v1/loans/{id}/return"
+          ]
+        }
+      ]
+    }
+  },
+  "traceability svc-api:QUEUE:/reminders/SendDueReminder": {
+    "error": false,
+    "response": {
+      "chain": [
+        {
+          "depth": 0,
+          "id": "svc-api:QUEUE:/reminders/SendDueReminder",
+          "piece": "endpoint",
+          "side": "origin",
+          "type": "endpoint"
+        },
+        {
+          "depth": 1,
+          "id": "svc-api",
+          "piece": "service/method",
+          "side": "up",
+          "type": "svc"
+        }
+      ],
+      "edges": [
+        {
+          "ev": "repo-api:app/Jobs/SendDueReminder.php#L21",
+          "from": "svc-api",
+          "to": "svc-api:QUEUE:/reminders/SendDueReminder",
+          "verb": "contains"
+        }
+      ],
+      "gaps": [],
+      "origin": "svc-api:QUEUE:/reminders/SendDueReminder",
+      "summary": {
+        "byDepth": {
+          "-1": 1
+        },
+        "byPiece": {
+          "endpoint": 1,
+          "service/method": 1
+        },
+        "edges": 1,
+        "gaps": 0,
+        "pieces": 2
+      }
+    }
+  },
+  "walk COMMAND /loans-purge": {
+    "error": false,
+    "response": {
+      "handler": "PurgeExpiredLoans.handle @ repo-api:app/Console/Commands/PurgeExpiredLoans.php#L14",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:COMMAND:/loans-purge",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/Console/Commands/PurgeExpiredLoans.php#L14",
+          "layer": "logic",
+          "n": 0,
+          "symbol": "PurgeExpiredLoans.handle"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:app/Services/LoanService.php#L49",
+          "layer": "logic",
+          "n": 1,
+          "symbol": "LoanService.purgeReturned"
+        }
+      ]
+    }
+  },
+  "walk DELETE /api/v1/admin/books/{id}": {
+    "error": false,
+    "response": {
+      "handler": "BookController.destroy @ repo-api:app/Http/Controllers/Admin/BookController.php#L33",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:DELETE:/api/v1/admin/books/{id}",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/Http/Controllers/Admin/BookController.php#L33",
+          "layer": "entry",
+          "n": 0,
+          "symbol": "BookController.destroy"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:app/Services/CatalogService.php#L49",
+          "layer": "logic",
+          "n": 1,
+          "symbol": "CatalogService.retire"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:app/Repositories/BookRepository.php#L55",
+          "layer": "data",
+          "n": 2,
+          "symbol": "BookRepository.archive",
+          "touches": [
+            "writes_to table-catalog-books"
+          ]
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:app/Repositories/BaseRepository.php#L9",
+          "layer": "data",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "BaseRepository.logChange"
+        }
+      ],
+      "wrappedBy": [
+        "auth:sanctum (guard, group) @ repo-api:routes/api.php#L16"
+      ]
+    }
+  },
+  "walk GET /api/ping": {
+    "error": false,
+    "response": {
+      "handler": null,
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [
+        "the method serving some endpoint was not found at its evidence line (a handler built at run time, or a language or framework the parser does not read): the flow of that endpoint is unknown, not empty"
+      ],
+      "start": "svc-api:GET:/api/ping",
+      "steps": []
+    }
+  },
+  "walk GET /api/v1/admin/books": {
+    "error": false,
+    "response": {
+      "handler": "BookController.index @ repo-api:app/Http/Controllers/Admin/BookController.php#L16",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:GET:/api/v1/admin/books",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/Http/Controllers/Admin/BookController.php#L16",
+          "layer": "entry",
+          "n": 0,
+          "symbol": "BookController.index"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:app/Services/CatalogService.php#L24",
+          "layer": "logic",
+          "n": 1,
+          "symbol": "CatalogService.listAll"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:app/Repositories/BookRepository.php#L16",
+          "layer": "data",
+          "n": 2,
+          "symbol": "BookRepository.listAll",
+          "touches": [
+            "reads_from table-catalog-books"
+          ]
+        }
+      ],
+      "wrappedBy": [
+        "auth:sanctum (guard, group) @ repo-api:routes/api.php#L16"
+      ]
+    }
+  },
+  "walk GET /api/v1/books": {
+    "error": false,
+    "response": {
+      "handler": "BookController.index @ repo-api:app/Http/Controllers/Api/BookController.php#L15",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:GET:/api/v1/books",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/Http/Controllers/Api/BookController.php#L15",
+          "layer": "entry",
+          "n": 0,
+          "symbol": "BookController.index"
+        }
+      ]
+    }
+  },
+  "walk GET /api/v1/books/{id}": {
+    "error": false,
+    "response": {
+      "handler": "BookController.show @ repo-api:app/Http/Controllers/Api/BookController.php#L22",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:GET:/api/v1/books/{id}",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/Http/Controllers/Api/BookController.php#L22",
+          "layer": "entry",
+          "n": 0,
+          "symbol": "BookController.show"
+        }
+      ]
+    }
+  },
+  "walk POST /api/v1/admin/books": {
+    "error": false,
+    "response": {
+      "handler": "BookController.store @ repo-api:app/Http/Controllers/Admin/BookController.php#L21",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:POST:/api/v1/admin/books",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/Http/Controllers/Admin/BookController.php#L21",
+          "layer": "entry",
+          "n": 0,
+          "symbol": "BookController.store"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:app/Services/CatalogService.php#L35",
+          "layer": "logic",
+          "n": 1,
+          "onFailure": [
+            {
+              "calls": "BookRepository.findByIsbn",
+              "ev": "repo-api:app/Services/CatalogService.php#L40",
+              "role": "error_handling"
+            },
+            {
+              "calls": "BookRepository.find",
+              "ev": "repo-api:app/Services/CatalogService.php#L45"
+            }
+          ],
+          "symbol": "CatalogService.addBook"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:app/Repositories/BookRepository.php#L33",
+          "layer": "data",
+          "n": 2,
+          "symbol": "BookRepository.add",
+          "touches": [
+            "writes_to table-catalog-books"
+          ]
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:app/Repositories/BookRepository.php#L26",
+          "layer": "data",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "onlyOnFailure": true,
+          "role": "error_handling",
+          "symbol": "BookRepository.findByIsbn"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:app/Repositories/BookRepository.php#L21",
+          "layer": "data",
+          "n": 2,
+          "onlyOnFailure": true,
+          "symbol": "BookRepository.find",
+          "touches": [
+            "reads_from table-catalog-books"
+          ]
+        }
+      ],
+      "wrappedBy": [
+        "auth:sanctum (guard, group) @ repo-api:routes/api.php#L16"
+      ]
+    }
+  },
+  "walk POST /api/v1/loans": {
+    "error": false,
+    "response": {
+      "handler": "LoanController.store @ repo-api:app/Http/Controllers/Api/LoanController.php#L16",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:POST:/api/v1/loans",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/Http/Controllers/Api/LoanController.php#L16",
+          "layer": "entry",
+          "n": 0,
+          "symbol": "LoanController.store"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:app/Services/LoanService.php#L18",
+          "layer": "logic",
+          "n": 1,
+          "symbol": "LoanService.lend"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:app/Repositories/BookRepository.php#L21",
+          "layer": "data",
+          "n": 2,
+          "symbol": "BookRepository.find",
+          "touches": [
+            "reads_from table-catalog-books"
+          ]
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:app/Repositories/BookRepository.php#L43",
+          "layer": "data",
+          "n": 2,
+          "notice": "could not detect which table it accesses (possibly hand-built SQL or a dynamic table)",
+          "symbol": "BookRepository.decrementCopies"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:app/Notifications/MailNotifier.php#L10",
+          "layer": "no_layer",
+          "n": 2,
+          "symbol": "MailNotifier.send"
+        }
+      ],
+      "wrappedBy": [
+        "auth:sanctum (guard, group) @ repo-api:routes/api.php#L16",
+        "throttle:10,1 (limit, path) @ repo-api:routes/api.php#L17"
+      ]
+    }
+  },
+  "walk POST /api/v1/loans/{id}/return": {
+    "error": false,
+    "response": {
+      "handler": "LoanController.giveBack @ repo-api:app/Http/Controllers/Api/LoanController.php#L23",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:POST:/api/v1/loans/{id}/return",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/Http/Controllers/Api/LoanController.php#L23",
+          "layer": "entry",
+          "n": 0,
+          "symbol": "LoanController.giveBack"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:app/Services/LoanService.php#L38",
+          "layer": "logic",
+          "n": 1,
+          "symbol": "LoanService.giveBack"
+        },
+        {
+          "depth": 3,
+          "ev": "repo-api:app/Repositories/BookRepository.php#L49",
+          "layer": "data",
+          "n": 2,
+          "symbol": "BookRepository.restock",
+          "touches": [
+            "writes_to table-catalog-books"
+          ]
+        }
+      ],
+      "wrappedBy": [
+        "auth:sanctum (guard, group) @ repo-api:routes/api.php#L16"
+      ]
+    }
+  },
+  "walk QUEUE /reminders/SendDueReminder": {
+    "error": false,
+    "response": {
+      "handler": "SendDueReminder.handle @ repo-api:app/Jobs/SendDueReminder.php#L21",
+      "index": {
+        "repo-api": "<commit>"
+      },
+      "notices": [],
+      "start": "svc-api:QUEUE:/reminders/SendDueReminder",
+      "steps": [
+        {
+          "depth": 1,
+          "ev": "repo-api:app/Jobs/SendDueReminder.php#L21",
+          "layer": "logic",
+          "n": 0,
+          "symbol": "SendDueReminder.handle"
+        },
+        {
+          "depth": 2,
+          "ev": "repo-api:app/Notifications/MailNotifier.php#L10",
+          "layer": "no_layer",
+          "n": 1,
+          "symbol": "MailNotifier.send"
+        }
+      ]
+    }
+  }
+}
