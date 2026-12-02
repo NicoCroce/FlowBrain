@@ -79,7 +79,7 @@ cd /path/to/project
 pnpm -s -C /path/to/flowbrain flowbrain install "$PWD"
 ```
 
-`install` puts the `flowbrain` command on the PATH, the Claude Code hooks and the `/flowbrain-study`, `/flowbrain-index`, `/flowbrain-features` and `/flowbrain-specs` commands; it creates `.flowbrain/` in the project, asks where the repositories are and whether there is one brain per repo or a single one, indexes everything and leaves the viewer in `.flowbrain/flowbrain.html`. At the end it prints the MCP server line:
+`install` puts the `flowbrain` command on the PATH, the Claude Code hooks and the `/flowbrain-analyze`, `/flowbrain-study`, `/flowbrain-index`, `/flowbrain-features` and `/flowbrain-specs` commands, and the analysis subagents (for Claude Code, and for Codex and OpenCode when they are installed); it creates `.flowbrain/` in the project, asks where the repositories are and whether there is one brain per repo or a single one, indexes everything and leaves the viewer in `.flowbrain/flowbrain.html`. At the end it prints the MCP server line:
 
 ```bash
 claude mcp add --scope user flowbrain -- flowbrain serve --sync
@@ -99,9 +99,9 @@ Running `flowbrain install` again updates it. Full details, manual installation 
 
 ## How a project gets completed
 
-With Claude Code open in the project folder (with another agent, the menu gives a single prompt that goes through the same steps with `flowbrain coverage --guide`, `evidence --guide`, `feature --guide` and `specs --guide`):
+The full analysis is **`/flowbrain-analyze`** (what the menu opens, with Claude Code on Opus, Codex or OpenCode): a coordinator agent plans with `flowbrain plan`, launches one `flowbrain-study` subagent per repo in parallel, reindexes each brain once per wave, decides the connections itself (asking you everything at once), then launches one `flowbrain-features` per brain and one `flowbrain-specs` per batch of features. Each subagent gets only its task and returns a short summary; an agent without subagents does the same tasks one after another. The steps on their own, with Claude Code open in the project folder:
 
-1. **`/flowbrain-study`**: the model studies how each repo is built, writes its notes (`profile.md`) and the **project profile** (`.flowbrain/<brain>/profiles/<repo-id>.yaml`): declarative rules for what the parsers do not see, plus checks (`checks.yaml`) that must keep passing. Only what no rule can express goes to an extractor. `flowbrain profile` and `flowbrain coverage` measure the progress.
+1. **`/flowbrain-study`**: the model studies how each repo is built, writes its notes (`repos/<repo-id>/notes.md`) and the **project profile** (`.flowbrain/<brain>/profiles/<repo-id>.yaml`): declarative rules for what the parsers do not see, plus checks (`repos/<repo-id>/checks.yaml`) that must keep passing. `flowbrain profile test --repo <repo-id>` measures one repo's profile without writing the index. Only what no rule can express goes to an extractor. `flowbrain profile` and `flowbrain coverage` measure the progress.
 2. **`/flowbrain-index`**: decides which service each call between repos goes to (by base URL, configuration and infrastructure), asks you to confirm each relation it detected before declaring it, and declares it with evidence.
 3. **`/flowbrain-features`**: deduces the product features, explains them and links them to their screens, endpoints and tables.
 4. **`/flowbrain-specs`**: deduces from tests and code the specifications of each feature (business and product requirements), with the file that implements them and the case that verifies them; they stay as proposals until a person confirms them.

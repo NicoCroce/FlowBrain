@@ -111,6 +111,14 @@ export function compareRoutes(ctx: Context, paths: FrameworkRoute[], options: { 
     .filter((n) => n.type === "endpoint" && http.has(String(n.attributes["method"]).toUpperCase()))
     .filter((n) => !repoServices || repoServices.has(n.id.slice(0, n.id.indexOf(":"))))
     .map((n) => ({ id: n.id, method: String(n.attributes["method"]).toUpperCase(), path: comparableRoute(String(n.attributes["path"])) }));
+  return compareRouteLists(eps, paths);
+}
+
+/**
+ * Compares the framework's routes with a list of endpoints (`path` already through `comparableRoute`): those of the graph,
+ * or those a repo gives in memory (`flowbrain profile test --routes`, dec. 321).
+ */
+export function compareRouteLists(eps: Array<{ id: string; method: string; path: string }>, paths: FrameworkRoute[]): RouteComparison {
   const framework: string[] = [];
   const own = paths.filter((r) => {
     const internal = /^\/?_(profiler|wdt|error|ignition|debugbar)|^\/?(sanctum\/csrf-cookie|telescope|horizon|up)(\/|$)/.test(r.path.replace(/^\//, "/"));

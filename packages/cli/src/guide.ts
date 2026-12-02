@@ -35,8 +35,8 @@ $ARGUMENTS
 
 ## Steps
 
-0. **Is the index complete?** \`flowbrain coverage --brain <brain>\` for each brain. If a brain has no \`profile.md\`
-   or its coverage is low (screens without calls, endpoints that never reach a table), first study it and complete it
+0. **Is the index complete?** \`flowbrain coverage --brain <brain>\` for each brain. If a repo has no project profile
+   (\`flowbrain profile --brain <brain>\`) or its coverage is low (screens without calls, endpoints that never reach a table), first study it and complete it
    with \`/flowbrain-study\`: deciding the communication on top of an index with gaps gives a map with gaps.
 
 1. **Index.** From the project folder:
@@ -386,7 +386,8 @@ $ARGUMENTS
    \`profile\` says, per repo, which code files no parser and no rule covers yet (\`coverage.uncovered\`) and which
    frameworks FlowBrain already recognized on its own. Note where each one starts.
 
-2. **Study each repo** and write down what you learn in \`.flowbrain/<brain>/profile.md\` (notes for people). Really
+2. **Study each repo** and write down what you learn in \`.flowbrain/<brain>/repos/<repo-id>/notes.md\` (notes for
+   people; one file per repo, so repos can be studied at the same time). Really
    read the code: manifests, the entry point, two or three complete modules end to end. Answer, with an example file
    and line for each answer:
 
@@ -711,8 +712,9 @@ $ARGUMENTS
    each piece. \`flowbrain coverage\` (\`wrapper\`) says how many endpoints have a wrapping, how many endpoints each
    piece wraps (a guard that wraps every endpoint of a package with public ones is a sign of a misread scope) and the
    files whose language FlowBrain cannot read for this (\`noReader\`, \`flowbrain fidelity --signal wrapper\`).
-   Then leave **checks** in \`.flowbrain/<brain>/checks.yaml\`: facts you verified by hand that must keep showing up
-   on every indexing. \`coverage\` warns when one stops holding.
+   Then leave **checks** in \`.flowbrain/<brain>/repos/<repo-id>/checks.yaml\`: facts you verified by hand that must
+   keep showing up on every indexing (FlowBrain reads them together with the brain's \`checks.yaml\`, if there is one).
+   \`coverage\` warns when one stops holding.
 
    \`\`\`yaml
    controls:
@@ -884,3 +886,77 @@ export const TESTS_NAME = "flowbrain-tests";
  * that is downloaded from "Requested tests". It is what `flowbrain specs --guide-tests` prints and what the viewer's agent follows.
  */
 export { TESTS_GUIDE } from "@flowbrain/core";
+
+export const COORDINATOR_NAME = "flowbrain-analyze";
+
+/**
+ * Guide for the coordinator of the full analysis (dec. 321): the agent the person opens plans with `flowbrain plan`,
+ * launches one subagent per task (`flowbrain-study`, `flowbrain-features`, `flowbrain-specs`, installed by
+ * `flowbrain setup`) and only reindexes, asks the connection questions and reports. It is the text of the
+ * `/flowbrain-analyze` command and what `flowbrain plan --guide` prints. FlowBrain itself launches nothing.
+ */
+export const COORDINATOR_GUIDE = `---
+description: Run the full FlowBrain analysis of this project as a coordinator that delegates each task to a subagent
+---
+
+You coordinate the full FlowBrain analysis of this project. You do not study the repos yourself: you split the work
+into tasks, launch one subagent per task with only that task, check what comes back and reindex. Each subagent carries
+its role's instructions (\`flowbrain setup\` installed them): \`flowbrain-study\` studies ONE repo, \`flowbrain-features\`
+completes the features of ONE brain, \`flowbrain-specs\` writes the specifications of a batch of features. In Codex they
+are named \`flowbrain_study\`, \`flowbrain_features\` and \`flowbrain_specs\`.
+
+$ARGUMENTS
+
+## Rules
+
+- **Delegate, in parallel.** This analysis explicitly asks you to use subagents and parallel agent work: launch every
+  subagent of a wave in the same message (one tool call each) and wait for all of them before the next step.
+- **Each subagent gets only its task**, never this conversation nor another subagent's results: the brain, the repo
+  and its path (or the features), why (the status and reasons from the plan) and "return at most 15 lines". Its role
+  has the rest.
+- **Only you reindex**: \`flowbrain brains apply\` and \`brains viewer\` run only between waves, never while a subagent
+  works on that brain.
+- **Never open real environment files** (\`.env\` and similar) and **do not modify the repositories**.
+- **Quality over speed.** A failed or thin result is sent again, never skipped. Keep each subagent's report; do not
+  re-read its files unless a check fails.
+- Reply in the user's language.
+
+## Steps
+
+1. **Plan.** \`flowbrain plan --json\` (\`--all\` if the user asked to study everything again; \`--parallel <n>\` if your
+   agent runs fewer subagents at once, for example Codex's \`agents.max_threads\`). If a brain has \`indexed: false\`,
+   run \`flowbrain brains apply <brain>\` and plan again. Tell the user in two lines what you are about to do: how many
+   repos in how many waves, and which brains.
+
+2. **Study, wave by wave.** For each wave in \`study\`, launch one \`flowbrain-study\` per task, all in the same message,
+   with a task like: "Brain: <brain>. Repo: <repo> at <path> (<files> files, <lines> lines). Status: <status>:
+   <reasons>. Study it following your instructions and return at most 15 lines." When the whole wave is back:
+   - \`flowbrain brains apply <brain> --approve-extractors\` once for each brain in the wave's \`apply\`;
+   - \`flowbrain profile --brain <brain>\` and \`flowbrain coverage --brain <brain>\`;
+   - a repo with profile errors, rules with no matches or with problems, coverage that did not go up, or checks that
+     fail goes back to \`flowbrain-study\` with its own report and the problem added to the task, in a new wave.
+
+3. **Connections, yourself** (they need the user). Follow \`flowbrain evidence --guide\` from its step 2 (the index is
+   already up to date). Ask the user **all** the connection questions together, in one message, and wait for the
+   answer before declaring anything. With a single brain and no calls between brains, skip it.
+
+4. **Features.** Launch one \`flowbrain-features\` per brain in \`features\`, all those of \`wave\` 1 in the same message
+   (brains with screens: the backs reuse their feature ids), then those of \`wave\` 2, telling each one which brains
+   already finished. Re-send a brain whose report says screens or endpoints were left without a feature for no reason.
+
+5. **Specs.** \`flowbrain plan --json\` again: the \`specs\` batches come from the features that exist now. Launch one
+   \`flowbrain-specs\` per batch, in waves of \`parallel\` (batches of the same brain can run together: compile waits
+   its turn). Re-send a batch that returns broken references or specifications without a use case. Align the use-case
+   ids the reports say another brain should reuse.
+
+6. **Close.** \`flowbrain brains apply\`, \`flowbrain brains viewer\`, and a short report: per brain, coverage before →
+   after (a table), how many features and use cases, what changed, and every doubt and open question the subagents
+   returned, grouped; then what is still undetermined.
+
+## Without subagents
+
+If your agent cannot launch subagents (no subagent, Task or Agent tool, or the roles are not installed: run
+\`flowbrain setup\`), do the same tasks yourself, one after another, in the same order. Before each kind of task, read
+its role with \`flowbrain plan --role study\` (or \`features\`, \`specs\`) and follow it for that task alone. Skip
+nothing to save time.
+`;

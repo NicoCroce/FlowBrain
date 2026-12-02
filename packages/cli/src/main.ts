@@ -9,16 +9,14 @@ import { parseArgs } from "node:util";
 import {
   findNode,
   REGISTRY_FILE,
-  CHECKS_FILE,
+  readBrainChecks,
   coverage,
   specs,
   fidelity,
   unassigned,
-  readChecks,
+  readBrainCalls,
   type BriefExtractorReport,
   type BriefListing,
-  CALLS_FILE,
-  readDeclaredCalls,
   unresolvedCalls,
   MAX_BRAINS,
   findRegistry,
@@ -54,6 +52,8 @@ import {
   samePath,
   type Context,
   type Projection,
+  type Brain,
+  lockBrain,
 } from "@flowbrain/core";
 import { createMulti } from "@flowbrain/mcp";
 import { annotate, BUDGET_HOOK, TARGETS, writeRules, generateRules, hookSessionEnd, hookUserPromptSubmit, repoName, repoOf, type Target } from "@flowbrain/hooks";
@@ -61,7 +61,9 @@ import { draftDir } from "@flowbrain/indexer";
 import { apply, type BrainResult, VIEWER_FILE, ensureGitignore, createRegistry, findRepos, writeViewer, list, propose } from "./brains.js";
 import { doctor, brainState, folderList, indexedRepos, syncFromMcp, sync, repoStateText, stateText, indexOutdated } from "./state.js";
 import { evidence } from "./evidence.js";
-import { ANALYSIS_GUIDE, SPECS_GUIDE, STUDY_GUIDE, FEATURES_GUIDE, TESTS_GUIDE, COMMAND_NAME, SPECS_NAME, STUDY_NAME, FEATURES_NAME, TESTS_NAME } from "./guide.js";
+import { ANALYSIS_GUIDE, SPECS_GUIDE, STUDY_GUIDE, FEATURES_GUIDE, TESTS_GUIDE, COORDINATOR_GUIDE, COMMAND_NAME, SPECS_NAME, STUDY_NAME, FEATURES_NAME, TESTS_NAME, COORDINATOR_NAME } from "./guide.js";
+import { plan, planText, testRepo } from "./plan.js";
+import { installSubagents, removeSubagents, role, subagentDirs } from "./subagents.js";
 import { createReport, duration, type Report } from "./progress.js";
 import { refreshMcp } from "./agents.js";
 import { brainCommand, quotes, init, installCommand, installHooksClaudeCode, mcpCommand, VERSION } from "./init.js";
@@ -107,6 +109,14 @@ Commands:
   profile [--repo <repo-id>]              the project profile of each repo (profiles/<repo>.yaml): rules, what each one
                                           matched, code coverage and whether it is out of date; exits with 1 if it is
   profile check <file>                    validates a profile without indexing
+  profile test --repo <repo-id>           indexes one repo in memory with its profile and extractors and prints what
+               [--approve-extractors]     each rule matched, the coverage and what each extractor added, without
+               [--routes <file>]          writing anything (what a study subagent measures with); --routes compares
+                                          with the framework's route list
+  plan [--json] [--all] [--parallel n]    the analysis plan for a coordinator agent: brains, repos with their size and
+       [--specs-batch n] [--guide]        whether they need studying, study waves, features and specs tasks; --all
+       [--role study|features|specs]      studies every repo; --guide prints the coordinator's instructions, --role
+                                          a subagent role's (to run it by hand without subagents)
   check --routes <file> [--repo <id>]     compares the framework's own route list (debug:router, route:list, rails
                                           routes, Nest's startup log, JSON or METHOD /path lines; - reads stdin)
                                           with the graph's endpoints: which are missing and which are extra
@@ -223,6 +233,15 @@ Comandos:
   profile [--repo <repo-id>]              el perfil del proyecto de cada repo (profiles/<repo>.yaml): reglas, qué
                                           encontró cada una, cobertura del código y si quedó viejo; sale con 1 si sí
   profile check <archivo>                 valida un perfil sin indexar
+  profile test --repo <repo-id>           indexa un repo en memoria con su perfil y sus extractores y muestra qué
+               [--approve-extractors]     encontró cada regla, la cobertura y qué sumó cada extractor, sin escribir
+               [--routes <archivo>]       nada (con eso mide un subagente de estudio); --routes compara con la
+                                          lista de rutas del framework
+  plan [--json] [--all] [--parallel n]    el plan del análisis para un agente coordinador: cerebros, repos con su
+       [--specs-batch n] [--guide]        tamaño y si hay que estudiarlos, olas de estudio, tareas de
+       [--role study|features|specs]      funcionalidades y de especificaciones; --all estudia todos los repos;
+                                          --guide imprime las instrucciones del coordinador, --role las de un rol
+                                          de subagente (para hacerlo a mano sin subagentes)
   check --routes <archivo> [--repo <id>]  compara la lista de rutas del propio framework (debug:router, route:list,
                                           rails routes, el log de arranque de Nest, JSON o líneas MÉTODO /ruta; - lee
                                           stdin) con los endpoints del grafo: cuáles faltan y cuáles sobran
@@ -314,6 +333,9 @@ function maskedNotices() {
 }
 
 const csvList = (v: string | undefined) => (v === undefined ? undefined : v.split(",").map((s) => s.trim()).filter(Boolean));
+/** How long `compile` and `promote --write` wait for another process compiling the same brain (a big brain takes minutes). */
+const LOCK_WAIT_MS = 20 * 60_000;
+
 const whole = (v: string | undefined, name: string) => {
   if (v === undefined) return undefined;
   const n = Number(v);
@@ -330,7 +352,7 @@ const lineHooks = (change: boolean, settings: string) =>
 
 /** Runs the CLI without side effects on the process: returns the exit code and outputs. Testable. */
 /** The Claude Code commands that `prepareMachine` installs (and `flowbrain uninstall` removes), in `commands/`. */
-const COMMANDS_CLAUDE_CODE = [COMMAND_NAME, FEATURES_NAME, STUDY_NAME, SPECS_NAME, TESTS_NAME];
+const COMMANDS_CLAUDE_CODE = [COMMAND_NAME, FEATURES_NAME, STUDY_NAME, SPECS_NAME, TESTS_NAME, COORDINATOR_NAME];
 
 /**
  * Gets the machine ready: the `flowbrain` command on the PATH, the hooks and the Claude Code commands. With `withoutHooks`
@@ -367,6 +389,10 @@ async function prepareMachine(env: NodeJS.ProcessEnv, cwd: string, settingsOpt?:
   await writeFile(commandSpecs, SPECS_GUIDE, "utf8");
   const commandTests = join(commands, `${TESTS_NAME}.md`);
   await writeFile(commandTests, TESTS_GUIDE, "utf8");
+  const commandCoordinator = join(commands, `${COORDINATOR_NAME}.md`);
+  await writeFile(commandCoordinator, COORDINATOR_GUIDE, "utf8");
+  // The subagents of the coordinated analysis (dec. 321), for each agent present: Claude Code next to the settings.
+  const subagents = await installSubagents(subagentDirs(dirname(settings), env, settingsOpt === undefined));
   return [
     ...lineBin,
     lineHooks(change, settings),
@@ -375,6 +401,8 @@ async function prepareMachine(env: NodeJS.ProcessEnv, cwd: string, settingsOpt?:
     L(`/${STUDY_NAME} command at ${studyCommand}: studies how each repo is built and writes the extractors that complete the index.`, `Comando /${STUDY_NAME} en ${studyCommand}: estudia cómo está hecho cada repo y escribe los extractores que completan el índice.`),
     L(`/${SPECS_NAME} command at ${commandSpecs}: deduces the business and product specifications of each feature.`, `Comando /${SPECS_NAME} en ${commandSpecs}: deduce las especificaciones de negocio y de producto de cada funcionalidad.`),
     L(`/${TESTS_NAME} command at ${commandTests}: writes the missing tests for the specifications and records them in each rule.`, `Comando /${TESTS_NAME} en ${commandTests}: escribe los tests que faltan para las especificaciones y los anota en cada regla.`),
+    L(`/${COORDINATOR_NAME} command at ${commandCoordinator}: runs the full analysis as a coordinator that delegates each repo, brain and batch of features to a subagent.`, `Comando /${COORDINATOR_NAME} en ${commandCoordinator}: hace el análisis completo como coordinador que delega cada repo, cerebro y tanda de funcionalidades en un subagente.`),
+    ...subagents.map((x) => L(`Analysis subagents (flowbrain-study, flowbrain-features, flowbrain-specs) for ${x.agent} in ${x.dir}.`, `Subagentes del análisis (flowbrain-study, flowbrain-features, flowbrain-specs) para ${x.agent} en ${x.dir}.`)),
   ];
 }
 
@@ -435,6 +463,9 @@ export async function execute(
         "approve-extractors": { type: "boolean" },
         "without-sandbox": { type: "boolean" },
         routes: { type: "string" },
+        parallel: { type: "string" },
+        "specs-batch": { type: "string" },
+        role: { type: "string" },
         all: { type: "boolean" },
         overwrite: { type: "boolean" },
         json: { type: "boolean" },
@@ -536,6 +567,7 @@ export async function execute(
         const f = join(commands, `${n}.md`);
         if (await rm(f).then(() => true, () => false)) deleted.push(f);
       }
+      deleted.push(...(await removeSubagents(subagentDirs(dirname(settings), env, o.settings === undefined))));
       const lines = [
         removed
           ? L(`FlowBrain hooks removed from ${settings} (the others stay; the previous file is backed up next to it).`, `Hooks de FlowBrain quitados de ${settings} (los demás quedan; el archivo anterior quedó respaldado al lado).`)
@@ -682,6 +714,20 @@ export async function execute(
     if (command === "feature" && o.guide) return { code: 0, stdout: FEATURES_GUIDE, stderr: "" };
     if (command === "specs" && o.guide) return { code: 0, stdout: SPECS_GUIDE, stderr: "" };
     if (command === "specs" && o["guide-tests"]) return { code: 0, stdout: TESTS_GUIDE, stderr: "" };
+    if (command === "plan") {
+      // The analysis plan for the coordinator agent (dec. 321): FlowBrain plans, the agent launches the subagents.
+      if (o.guide) return { code: 0, stdout: COORDINATOR_GUIDE, stderr: "" };
+      if (o.role !== undefined) {
+        const r = role(o.role);
+        if (!r) throw new QueryError("invalid_parameter", L(`unknown role: ${o.role} (use study, features or specs)`, `rol desconocido: ${o.role} (usá study, features o specs)`));
+        return { code: 0, stdout: r.prompt + "\n", stderr: "" };
+      }
+      if (!registryRoot) throw new QueryError("invalid_parameter", L(`plan needs a registry: no ${REGISTRY_FILE} in ${root}`, `plan necesita un registro: no hay ${REGISTRY_FILE} en ${root}`));
+      const registry = await readRegistry(registryRoot);
+      if (o.brain && !registry.brain(o.brain)) throw new QueryError("unknown_node", L(`brain does not exist: ${o.brain}`, `no existe el cerebro: ${o.brain}`));
+      const p = await plan(registry, { ...opt("parallel", whole(o.parallel, "--parallel")), ...opt("specsBatch", whole(o["specs-batch"], "--specs-batch")), ...(o.all ? { all: true } : {}), ...opt("brain", o.brain) });
+      return { code: 0, stdout: o.json ? stringifyCanonical(p) : planText(p), stderr: "" };
+    }
     if (command === "evidence") {
       // With --guide, the instructions for the model that will analyze; without it, the report.
       if (o.guide) return { code: 0, stdout: ANALYSIS_GUIDE, stderr: "" };
@@ -714,6 +760,7 @@ export async function execute(
     }
     // With several brains, queries cross like in the MCP: what another brain serves, calls or uses is annotated.
     let cross: { name: string } | null = null;
+    let selected: Brain | null = null;
     if (registryRoot && command !== "hook") {
       const registry = await readRegistry(root);
       const c = o.brain ? registry.brain(o.brain) : (registry.fromDirectory(cwd) ?? (registry.brains.length === 1 ? registry.brains[0]! : null));
@@ -725,6 +772,7 @@ export async function execute(
             : L(`there are several brains (${registry.brains.map((x) => x.name).join(", ")}); pick one with --brain`, `hay varios cerebros (${registry.brains.map((x) => x.name).join(", ")}); elegí uno con --brain`),
         );
       root = c.root;
+      selected = c;
       if (registry.brains.length > 1) cross = { name: c.name };
     } else if (o.brain) throw new QueryError("invalid_parameter", L(`--brain needs a registry: no ${REGISTRY_FILE} in ${root}`, `--brain necesita un registro: no hay ${REGISTRY_FILE} en ${root}`));
 
@@ -767,7 +815,18 @@ export async function execute(
         if (v.errors.length) return { code: 1, stdout: "", stderr: [L(`${file}: ${v.errors.length} error(s), the profile would not be applied:`, `${file}: ${v.errors.length} error(es), el perfil no se aplicaría:`), ...v.errors.map((e) => `  ${e}`)].join("\n") + "\n" };
         return { code: 0, stdout: L(`${file}: valid (${v.profile!.rules?.length ?? 0} rules, ${v.profile!.layers?.length ?? 0} layer rules); index to see what each rule matches\n`, `${file}: válido (${v.profile!.rules?.length ?? 0} reglas, ${v.profile!.layers?.length ?? 0} de capas); indexá para ver qué encuentra cada regla\n`), stderr: "" };
       }
-      if (arg !== undefined) throw new QueryError("invalid_parameter", L(`unknown subcommand: ${arg} (use: flowbrain profile [check <file>])`, `subcomando desconocido: ${arg} (usá: flowbrain profile [check <archivo>])`));
+      if (arg === "test") {
+        // Read-only: the repo indexed in memory with its profile and extractors (dec. 321). Nothing is written.
+        if (!o.repo) throw new QueryError("invalid_parameter", L("usage: flowbrain profile test --repo <repo-id> [--brain <brain>] [--approve-extractors] [--routes <file>]", "uso: flowbrain profile test --repo <repo-id> [--brain <cerebro>] [--approve-extractors] [--routes <archivo>]"));
+        const b = selected ?? { name: basename(root), description: null, root, curated: false, repos: [] };
+        if (!b.repos.length) throw new QueryError("invalid_parameter", L(`profile test needs a registry with the repo (no ${REGISTRY_FILE} found from ${root})`, `profile test necesita un registro con el repo (no se encontró ${REGISTRY_FILE} desde ${root})`));
+        const routes = o.routes === undefined ? undefined : await readFile(resolve(cwd, o.routes), "utf8");
+        const t = await testRepo(b, o.repo, { ...(o["approve-extractors"] ? { approve: true } : {}), ...opt("routes", routes) }).catch((e: Error) => {
+          throw new QueryError("invalid_parameter", e.message);
+        });
+        return { code: t.profile.errors?.length ? 1 : 0, stdout: stringifyCanonical(t), stderr: "" };
+      }
+      if (arg !== undefined) throw new QueryError("invalid_parameter", L(`unknown subcommand: ${arg} (use: flowbrain profile [check <file> | test --repo <repo-id>])`, `subcomando desconocido: ${arg} (usá: flowbrain profile [check <archivo> | test --repo <repo-id>])`));
       const reports = (await readProfileReports(root)).filter((i) => !o.repo || i.repo === o.repo);
       const notices = profileNotices(reports);
       return { code: reports.some((i) => i.errors.length || i.validity?.active === false) ? 1 : 0, stdout: stringifyCanonical({ profiles: profileSummary(reports), notices: notices }), stderr: "" };
@@ -787,7 +846,10 @@ export async function execute(
     }
 
     if (command === "compile") {
-      const { outputs: outputs, written: written } = await compileDirWithViewer(root);
+      // Under the brain's lock: specs subagents of the same brain compile at the same time (dec. 321) and each one has to
+      // read the pages after the others' writes, not overwrite a newer graph with an older one.
+      const release = await lockBrain(root, LOCK_WAIT_MS);
+      const { outputs: outputs, written: written } = await compileDirWithViewer(root).finally(release);
       const summary = L(
         `compiled: ${outputs.graph.nodes.length} nodes, ${outputs.graph.edges.length} edges; ${written.length} files written\n`,
         `compilado: ${outputs.graph.nodes.length} nodos, ${outputs.graph.edges.length} aristas; ${written.length} archivos escritos\n`,
@@ -846,7 +908,8 @@ export async function execute(
     }
 
     if (command === "promote") {
-      const r = await promote(root, { ids: positionals.slice(1), all: o.all === true, write: o.write === true, overwrite: o.overwrite === true });
+      const release = o.write ? await lockBrain(root, LOCK_WAIT_MS) : async () => {};
+      const r = await promote(root, { ids: positionals.slice(1), all: o.all === true, write: o.write === true, overwrite: o.overwrite === true }).finally(release);
       const row = (c: { origin: string; target: string; status: string }) => `  ${c.origin} → ${c.target} (${({ new: L("new", "nuevo"), equal: L("unchanged", "igual"), different: L("different", "distinto") } as Record<string, string>)[c.status] ?? c.status})`;
       const lines = o.write
         ? [
@@ -1055,7 +1118,7 @@ export async function execute(
         break;
       case "calls": {
         // Where walks are cut by untyped calls, and what is declared in calls.yaml.
-        const decl = await readFile(join(root, CALLS_FILE), "utf8").then(readDeclaredCalls, () => null);
+        const decl = await readBrainCalls(root);
         result = {
           ...unresolvedCalls(ctx, { ...opt("limit", whole(o.limit, "--limit")), ...(decl ? { declared: decl.calls } : {}) }),
           ...(decl?.http.length ? { declaredHttp: decl.http.length } : {}),
@@ -1065,7 +1128,7 @@ export async function execute(
       }
       case "coverage": {
         // What part of the code ended up connected, how each project extractor performed and whether the checks still come out.
-        const controls = await readFile(join(root, CHECKS_FILE), "utf8").then(readChecks, () => null);
+        const controls = await readBrainChecks(root);
         const dirE = join(root, "_build/extractors");
         const extractors = (
           await Promise.all((await readdir(dirE).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort().map((n) => readFile(join(dirE, n), "utf8").then((t) => JSON.parse(t) as { repo: string; extractors: Array<Omit<BriefExtractorReport, "repo">> })))
@@ -1075,7 +1138,7 @@ export async function execute(
         const listings = await Promise.all(
           (await readdir(dirL).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort().map((n) => readFile(join(dirL, n), "utf8").then((t) => JSON.parse(t) as BriefListing)),
         );
-        const decl = await readFile(join(root, CALLS_FILE), "utf8").then(readDeclaredCalls, () => null);
+        const decl = await readBrainCalls(root);
         result = {
           ...coverage(ctx, { ...(controls ? { controls: controls.controls } : {}), extractors: extractors, listings: listings, ...(decl ? { declared: decl.calls } : {}) }),
           ...(decl ? { declaredInCalls: { calls: decl.calls.length, http: decl.http.length } } : {}),

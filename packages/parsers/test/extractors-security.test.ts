@@ -344,3 +344,17 @@ describe.skipIf(!withSandbox)("the macOS sandbox is closed", () => {
     expect(JSON.parse(out)).toEqual({ "app/main.py": "ok", ".ssh/known_hosts": "EPERM" });
   });
 });
+
+describe("a dry run (flowbrain profile test, dec. 321) writes nothing in the brain", () => {
+  it("with approve, a new extractor runs without its approval being saved nor its output kept; without approve, it stays blocked", async () => {
+    const { repo, brain } = await mount();
+    const r = await index(repo, brain, { repo: REPO, extractors: { approve: true, dryRun: true, platform: "linux", env: { [ENV_NO_SANDBOX]: "1" } } });
+    expect(r.extractors[0]).toMatchObject({ rejected: 0, accepted: { endpoints: 1 } });
+    expect(r.extractors[0]!.blocked).toBeUndefined();
+    expect(existsSync(join(brain, APPROVED_PATH))).toBe(false);
+    expect(existsSync(join(brain, "_build"))).toBe(false);
+    expect((await listExtractors(brain))[0]).toMatchObject({ approved: false });
+    const blocked = await index(repo, brain, { repo: REPO, extractors: { dryRun: true } });
+    expect(blocked.extractors[0]).toMatchObject({ blocked: "unapproved", accepted: { endpoints: 0 } });
+  });
+});

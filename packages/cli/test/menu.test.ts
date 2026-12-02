@@ -83,8 +83,10 @@ describe("menu", () => {
     const f = fake();
     const c = { ...base, registry: "/p/.flowbrain", brains: ["web"], missingIndex: ["web"], missingAnalysis: ["web"] };
     expect(await action(options(c)[1]!, c, f.e)).toBe(true);
-    expect(f.runs).toEqual(["flowbrain brains apply @/p", `claude ${ANALYSIS_PROMPT.slice(0, 40)} @/p`]);
-    expect(ANALYSIS_PROMPT).toMatch(/coverage --guide[\s\S]*evidence --guide[\s\S]*feature --guide[\s\S]*specs --guide/);
+    // The coordinator runs on Opus and follows the plan's guide, delegating to the three roles (dec. 321).
+    expect(f.runs).toEqual(["flowbrain brains apply @/p", `claude ${["--model", "opus", ANALYSIS_PROMPT].join(" ").slice(0, 40)} @/p`]);
+    expect(ANALYSIS_PROMPT).toMatch(/plan --guide[\s\S]*explicitly ask you to use subagents[\s\S]*flowbrain-study[\s\S]*flowbrain-features[\s\S]*flowbrain-specs/);
+    expect(ANALYSIS_PROMPT).toMatch(/ask me all the questions together and wait/);
   });
 
   it("the analysis is done with the chosen agent, or with the instructions to paste into any", async () => {
@@ -242,7 +244,7 @@ describe("new-project wizard", () => {
     const yaml = readFileSync(join(p, ".flowbrain/flowbrain.yaml"), "utf8");
     expect(yaml).toMatch(/path: "\.\.\/api"/);
     expect(yaml).not.toMatch(/ruta: "\.\.\/web"/);
-    expect(f.runs.at(-1)).toBe(`claude ${ANALYSIS_PROMPT.slice(0, 40)} @${p}`);
+    expect(f.runs.at(-1)).toBe(`claude ${["--model", "opus", ANALYSIS_PROMPT].join(" ").slice(0, 40)} @${p}`);
   });
 
   it("without code it creates nothing: says so and waits for there to be code", async () => {

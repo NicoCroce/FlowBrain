@@ -1,7 +1,7 @@
 import { readText } from "./read-text.js";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { INDEX_VERSION, secretsNotice, type SecretFinding, maskWithReport, maskSecrets, writeAtomic, type Layer, type RepoPackage, warn, type Progress, IS_TEST, applyDeclaredCalls, CALLS_FILE, declaredHttpOf, relativePosix, normalizeEol, cmp, cmpTuple, commitOf, QueryError, FrontmatterSchema, readDeclaredCalls, parsePage, stringifyCanonical, endpointId, type Contract } from "@flowbrain/core";
+import { INDEX_VERSION, secretsNotice, type SecretFinding, maskWithReport, maskSecrets, writeAtomic, type Layer, type RepoPackage, warn, type Progress, IS_TEST, applyDeclaredCalls, CALLS_FILE, readBrainCalls, declaredHttpOf, relativePosix, normalizeEol, cmp, cmpTuple, commitOf, QueryError, FrontmatterSchema, parsePage, stringifyCanonical, endpointId, type Contract } from "@flowbrain/core";
 import { completeLearnedAccesses } from "./learned-accesses.js";
 import { runExtractors, EXTRACTORS_REPORT_PATH, type ExtractorReport, type ExtractorsOptions } from "./extractors.js";
 import { uncommittedChanges, readRepo, prunePackages } from "./repo.js";
@@ -374,6 +374,16 @@ export function reachableEndpoints<E extends { path: string; method: string }>(e
  * `flowbrain index <repo>`: runs the parsers, resolves against the brain's pages and returns contracts, file tree and
  * extracted edges (plus the pending ones, for the step 7 indexer). Pure except for reads.
  */
+/**
+ * The id of the repo at `pathRepo` in the brain, found the way `index` finds it (its folder name among the repo pages);
+ * `null` when no page or several match (the brain was not indexed yet, or the registry should give the id).
+ */
+export async function findRepoId(pathRepo: string, brainRoot: string): Promise<string | null> {
+  const q = normalize(basename(resolve(pathRepo)));
+  const hits = (await readPageNodes(brainRoot)).filter((n) => n.type === "repo" && keysOf(n).has(q));
+  return hits.length === 1 ? hits[0]!.id : null;
+}
+
 export async function index(
   pathRepo: string,
   brainRoot: string,
@@ -446,11 +456,12 @@ export async function index(
   const ev = (file: string, line: number) => `${repoId}:${file}#L${line}`;
   // What someone resolved by reading the code and left in `calls.yaml`: HTTP calls the parser did not see or could not
   // route (here, before joining them to endpoints) and calls between methods (further down). It survives reindexing.
-  const declared = await readFile(join(brainRoot, CALLS_FILE), "utf8").then((t) => readDeclaredCalls(normalizeEol(t)), () => null);
+  // `calls.yaml` and each repo's `repos/<repo>/calls.yaml` (dec. 321).
+  const declared = await readBrainCalls(brainRoot);
   const fixed = new Set<string>();
   // What `calls.yaml` declares and could not be used (malformed, a symbol that does not exist, a line outside it) is
-  // reported.
-  if (declared) for (const r of declared.rejected) notices.push(r.startsWith(`${CALLS_FILE}: `) ? r : `${CALLS_FILE}: ${r}`);
+  // reported, with the file it comes from.
+  if (declared) notices.push(...declared.rejected);
   const httpDeclared = declared ? declaredHttpOf(x.files, repoId, declared.http) : { valid: [], rejected: [] };
   for (const r of httpDeclared.rejected) notices.push(`${CALLS_FILE}: ${r}`);
   for (const h of httpDeclared.valid) {
