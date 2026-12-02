@@ -2,12 +2,12 @@ import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { readRegistry } from "@flowbrain/core";
+import { readRegistry, toPosix } from "@flowbrain/core";
 import { createAgent, whereIsRepo, assignBatchRequest, batchSize, MAX_ASSIGN_BATCH } from "../src/agent.js";
 import { execute } from "../src/main.js";
-import { claudeCode } from "../src/providers.js";
+import { absoluteRule, claudeCode } from "../src/providers.js";
 import { createViewerServer, type ViewerServer } from "../src/viewer-server.js";
 
 /**
@@ -95,7 +95,7 @@ beforeAll(async () => {
     'console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Asocié " + archivos.length + "; dejé los que dicen deja." + fin, total_cost_usd: 0.05 }));',
   ].join("\n"));
   await chmod(fake, 0o755);
-  s = createViewerServer(reg, { agent: createAgent(() => readRegistry(reg), { providers: [claudeCode(fake)] }) });
+  s = createViewerServer(reg, { agent: createAgent(() => readRegistry(reg), { providers: [claudeCode(process.execPath, [fake])] }) });
   await new Promise<void>((ok) => s.server.listen(0, "127.0.0.1", ok));
 }, 120_000);
 afterAll(async () => {
@@ -117,8 +117,9 @@ describe("assign batches", () => {
   it("says which folder the repo is in: its id is not always the folder name", () => {
     expect(whereIsRepo("repo-shop", "/p/repos/shop", "/p")).toBe("Where the repo is: repo-shop is the folder `repos/shop/` (from the working folder), so a reference repo-shop:path is the file `repos/shop/path`.");
     expect(whereIsRepo("repo-x", "/p", "/p")).toBe("Where the repo is: repo-x is the folder `./` (from the working folder), so a reference repo-x:path is the file `path`.");
-    // Outside the working folder, the absolute path.
-    expect(whereIsRepo("repo-y", "/otro/y", "/p")).toBe("Where the repo is: repo-y is the folder `/otro/y/`, so a reference repo-y:path is the file `/otro/y/path`.");
+    // Outside the working folder, the absolute path (with its drive on Windows, always with `/`).
+    const y = toPosix(resolve("/otro/y"));
+    expect(whereIsRepo("repo-y", "/otro/y", "/p")).toBe(`Where the repo is: repo-y is the folder \`${y}/\`, so a reference repo-y:path is the file \`${y}/path\`.`);
   });
 });
 
@@ -169,8 +170,8 @@ describe("assign run", () => {
     expect(ad.where).toContain("repo-admin is the folder `repos/admin/`");
     expect(log.every((x) => x.compiles)).toBe(true);
     const permissions = shop[0]!.args.join(" ");
-    expect(permissions).toContain(join(reg, "shop", "product", "feat-*.md"));
-    expect(permissions).not.toContain(join(reg, "admin"));
+    expect(permissions).toContain(absoluteRule(join(reg, "shop", "product", "feat-*.md")));
+    expect(permissions).not.toContain(absoluteRule(join(reg, "admin")));
   }, 90_000);
 
   it("rejects invalid assign runs with the same limits as the tests ones", async () => {

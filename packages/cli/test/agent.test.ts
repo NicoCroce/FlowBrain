@@ -2,11 +2,11 @@ import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readRegistry } from "@flowbrain/core";
 import { createAgent, FORBIDDEN_TOOLS, requestHints, eventSteps, requestPermissions } from "../src/agent.js";
-import { claudeCode } from "../src/providers.js";
+import { absoluteRule, claudeCode } from "../src/providers.js";
 import { execute } from "../src/main.js";
 import { createViewerServer, type ViewerServer } from "../src/viewer-server.js";
 
@@ -76,7 +76,7 @@ beforeAll(async () => {
     'ev({ type: "result", subtype: "success", is_error: false, result: "Escribí 1 test en src/main.test.ts.", total_cost_usd: 0.05 });',
   ].join("\n"));
   await chmod(fake, 0o755);
-  s = createViewerServer(reg, { agent: createAgent(() => readRegistry(reg), { command: fake }) });
+  s = createViewerServer(reg, { agent: createAgent(() => readRegistry(reg), { providers: [claudeCode(process.execPath, [fake])] }) });
   await new Promise<void>((ok) => s.server.listen(0, "127.0.0.1", ok));
 }, 60_000);
 afterAll(async () => {
@@ -109,26 +109,26 @@ describe("the viewer's agent", () => {
     const repoAbs = (await import("node:path")).resolve(join(dir, "repos/shop"));
     const base = call.args.some((x) => x.includes(repoAbs)) ? repoAbs : repo;
     expect(call.args[call.args.indexOf("--permission-mode") + 1]).toBe("default");
-    expect(call.args).toContain(`Write(/${join(base, "**/*.test.*")})`);
-    expect(call.args).toContain(`Edit(/${join(base, "**/__tests__/**")})`);
+    expect(call.args).toContain(`Write(${absoluteRule(join(base, "**/*.test.*"))})`);
+    expect(call.args).toContain(`Edit(${absoluteRule(join(base, "**/__tests__/**"))})`);
     expect(call.args).not.toContain("Edit");
     expect(call.args).not.toContain("Write");
     expect(call.args).toContain("Bash(npx vitest:*)");
     const negated = call.args.slice(call.args.indexOf("--disallowedTools"));
-    expect(negated).toContain(`Edit(/${join(base, "**/package.json")})`);
-    expect(negated).toContain(`Write(/${join(base, ".git/**")})`);
-    expect(negated).toContain(`Write(/${join(base, ".github/**")})`);
+    expect(negated).toContain(`Edit(${absoluteRule(join(base, "**/package.json"))})`);
+    expect(negated).toContain(`Write(${absoluteRule(join(base, ".git/**"))})`);
+    expect(negated).toContain(`Write(${absoluteRule(join(base, ".github/**"))})`);
   }, 30_000);
 
   it("a 'test' request limits writing, per repo, to test files; package.json, .git and CI are not edited", () => {
     const p = requestPermissions("test", ["/b"], ["/r/web", "/r/api"]);
     expect(p.write).toEqual(expect.arrayContaining([
-      join("/r/web", "**/*.test.*"), join("/r/web", "**/*.spec.*"), join("/r/web", "**/*_test.*"), join("/r/web", "**/test_*.py"),
-      join("/r/web", "**/*Test.*"), join("/r/web", "**/*Tests.*"), join("/r/web", "**/test/**"), join("/r/web", "**/tests/**"),
-      join("/r/web", "**/__tests__/**"), join("/r/web", "**/spec/**"), join("/r/api", "**/*.test.*"),
+      posix.join("/r/web", "**/*.test.*"), posix.join("/r/web", "**/*.spec.*"), posix.join("/r/web", "**/*_test.*"), posix.join("/r/web", "**/test_*.py"),
+      posix.join("/r/web", "**/*Test.*"), posix.join("/r/web", "**/*Tests.*"), posix.join("/r/web", "**/test/**"), posix.join("/r/web", "**/tests/**"),
+      posix.join("/r/web", "**/__tests__/**"), posix.join("/r/web", "**/spec/**"), posix.join("/r/api", "**/*.test.*"),
     ]));
     expect(p.write!.every((g) => g.startsWith("/r/web/") || g.startsWith("/r/api/"))).toBe(true);
-    expect(p.forbidden).toEqual(expect.arrayContaining([join("/r/web", "**/package.json"), join("/r/web", ".git/**"), join("/r/api", ".github/**"), join("/r/api", ".gitlab-ci.yml")]));
+    expect(p.forbidden).toEqual(expect.arrayContaining([posix.join("/r/web", "**/package.json"), posix.join("/r/web", ".git/**"), posix.join("/r/api", ".github/**"), posix.join("/r/api", ".gitlab-ci.yml")]));
     expect(p.commands).toContain("npx vitest");
     expect(p.commands).toContain("flowbrain");
     expect(p.commands).not.toContain("git commit");
@@ -165,9 +165,9 @@ describe("the viewer's agent", () => {
     // Without acceptEdits: whatever is not allowed is rejected by itself.
     expect(args[args.indexOf("--permission-mode") + 1]).toBe("default");
     const root = (await import("node:path")).resolve(join(reg, "shop"));
-    expect(args).toContain(`Edit(/${join(root, "_drafts", "**")})`);
-    expect(args).toContain(`Write(/${join(root, "product", "feat-*.md")})`);
-    expect(args).toContain(`Edit(/${join(root, "technology", "lib-*.md")})`);
+    expect(args).toContain(`Edit(${absoluteRule(join(root, "_drafts", "**"))})`);
+    expect(args).toContain(`Write(${absoluteRule(join(root, "product", "feat-*.md"))})`);
+    expect(args).toContain(`Edit(${absoluteRule(join(root, "technology", "lib-*.md"))})`);
     expect(args).not.toContain("Edit");
     expect(args).not.toContain("Write");
     expect(args).toContain("Bash(flowbrain compile:*)");

@@ -10,6 +10,10 @@ import { setLocale, locale } from "../src/locale.js";
 import { action, menu, menuContext, draw, choose, isNewer, options, ANALYSIS_PROMPT, next, lastPublished, type MenuContext, type Environment } from "../src/menu.js";
 import { indexOutdated } from "../src/state.js";
 import { GRAPH_FORMAT, INDEX_VERSION } from "@flowbrain/core";
+import { mcpCommand } from "../src/init.js";
+
+/** How a registration line is run: through `sh -c` on POSIX; on Windows split into words, without a shell (shellLine). */
+const viaShell = process.platform === "win32" ? "" : "sh -c ";
 
 let dir: string;
 beforeEach(async () => {
@@ -109,7 +113,7 @@ describe("menu", () => {
     await action(mcp, c, codex.e);
     // It was already connected: it removes it and registers it again.
     expect(codex.runs[0]).toBe("codex mcp remove flowbrain @/p");
-    expect(codex.runs[1]).toMatch(/^sh -c codex mcp add flowbrain -- /);
+    expect(codex.runs[1]!.startsWith(`${viaShell}codex mcp add flowbrain -- `)).toBe(true);
     const oc = fake([], ["3"]);
     await action(mcp, c, oc.e);
     expect(oc.runs).toEqual([]);
@@ -151,7 +155,7 @@ describe("menu", () => {
     const si = fake([], ["1", "s"]);
     await action(mcp, base, si.e);
     expect(si.runs).toHaveLength(1);
-    expect(si.runs[0]).toMatch(/^sh -c claude mcp add --scope user flowbrain/);
+    expect(si.runs[0]!.startsWith(`${viaShell}claude mcp add --scope user flowbrain`)).toBe(true);
   });
 
   it("the language option toggles English and Spanish, stores it, says where and the menu redraws in the new language", async () => {
@@ -330,7 +334,7 @@ describe("new version and Update FlowBrain", () => {
     const runs: string[] = [];
     const lines = await refreshMcp(cmd, { configs: { claude, codex, opencode: [opencode] }, run: (p, a) => (runs.push(`${p} ${a.join(" ")}`), 0) });
     // Claude Code was on 0.1.1: it is removed and added again; Codex was already on 0.1.2: it is left alone.
-    expect(runs).toEqual(["claude mcp remove --scope user flowbrain", `sh -c claude mcp add --scope user flowbrain -- ${cmd} serve --sync`]);
+    expect(runs).toEqual(["claude mcp remove --scope user flowbrain", `${viaShell}claude mcp add --scope user flowbrain -- ${mcpCommand(cmd)} serve --sync`]);
     expect(lines.join("\n")).toMatch(/Claude Code registered again/);
     expect(lines.join("\n")).toMatch(/OpenCode is configured by hand[\s\S]*0\.1\.2/);
   });

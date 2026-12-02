@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setLocale } from "../src/locale.js";
-import { init, installHooksClaudeCode, backUp } from "../src/init.js";
+import { init, installHooksClaudeCode, backUp, quotes } from "../src/init.js";
 import { execute } from "../src/main.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -28,7 +28,8 @@ describe("flowbrain init", () => {
     expect(r.created).toEqual(["INDEX.md", "SCHEMA.md", "_build/backlinks.json", "_build/graph.json", "_build/map.mmd", "_build/viewer.html", "product/.gitkeep", "technology/.gitkeep"]);
     expect(await readFile(join(dir, "b/README.md"), "utf8")).toBe("mío\n");
     expect(await readFile(join(dir, "b/SCHEMA.md"), "utf8")).toBe(await readFile(join(ROOT, "SCHEMA.md"), "utf8"));
-    expect(r.mcp).toBe(`claude mcp add --scope user flowbrain -- flowbrain serve --root ${join(dir, "b")}`);
+    // The root goes through `quotes`: bare on POSIX temp paths, in double quotes on Windows (backslashes are not bare-safe).
+    expect(r.mcp).toBe(`claude mcp add --scope user flowbrain -- flowbrain serve --root ${quotes(join(dir, "b"))}`);
     expect(r.hooks).toBeNull();
     expect((await init(join(dir, "b"), { env: { FLOWBRAIN_COMMAND: "flowbrain" } })).created).toEqual([]);
   });
@@ -116,7 +117,7 @@ describe("flowbrain init", () => {
   it("through the CLI it prints the MCP line and the next steps", async () => {
     const r = await execute(["init", "b", "--claude-code", "--settings", "s.json"], { FLOWBRAIN_COMMAND: "flowbrain" }, dir);
     expect(r.code).toBe(0);
-    expect(r.stdout).toContain(`claude mcp add --scope user flowbrain -- flowbrain serve --root ${join(dir, "b")}`);
+    expect(r.stdout).toContain(`claude mcp add --scope user flowbrain -- flowbrain serve --root ${quotes(join(dir, "b"))}`);
     expect(r.stdout).toContain(`Claude Code hooks registered in ${join(dir, "s.json")}`);
   });
 });
@@ -132,7 +133,8 @@ describe("flowbrain package", () => {
     const bundle = await readFile(bin, "utf8");
     for (const h of ["find_node", "walk_graph", "contract_of", "trace", "feature", "walk", "who_calls", "impact"]) expect(bundle).toContain(`"${h}"`);
     const { stdout } = await run("node", [bin, "init", join(dir, "b")], { cwd: dir });
-    expect(stdout).toContain(`npx -y @nicocroce/flowbrain@${pkg.version} serve --root ${join(dir, "b")}`);
+    // On Windows the MCP client launches the npx shim through `cmd /c` (mcpCommand), and the root comes quoted.
+    expect(stdout).toContain(`${process.platform === "win32" ? "cmd /c " : ""}npx -y @nicocroce/flowbrain@${pkg.version} serve --root ${quotes(join(dir, "b"))}`);
     expect(await readFile(join(dir, "b/_build/viewer.html"), "utf8")).toContain("<title>FlowBrain · viewer</title>");
   }, 60_000);
 });

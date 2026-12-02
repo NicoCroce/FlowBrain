@@ -27,7 +27,8 @@ describe("running on Windows", () => {
     try {
       const r = await installCommand({ PATH: dir, FLOWBRAIN_COMMAND: "flowbrain-dev" }, dir, "linux");
       expect(await readFile(r.file, "utf8")).toBe('#!/bin/sh\n# Written by `flowbrain install`.\nexec flowbrain-dev "$@"\n');
-      expect((await stat(r.file)).mode & 0o111).not.toBe(0);
+      // Windows has no execute bits (chmod is a no-op there): the mode only says something on POSIX.
+      if (process.platform !== "win32") expect((await stat(r.file)).mode & 0o111).not.toBe(0);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

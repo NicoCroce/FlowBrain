@@ -210,41 +210,43 @@ const FEATURES_COMMANDS = ["flowbrain status", "flowbrain brains", "flowbrain dr
  * only test files of its repos (`repos`), never `package.json`, `.git/**` or CI (`forbidden`). The same as each guide says, "do not modify the project's repositories" (except drift, in its repo).
  */
 export function requestPermissions(type: RequestType, roots: string[], repos: string[] = []): { write?: string[]; forbidden?: string[]; commands?: string[] } {
+  // Permission rules are globs: always with `/`, also on Windows (in a glob `\` escapes the next character).
+  const glob = (...parts: string[]) => toPosix(join(...parts));
   if (type === "assign") {
     return {
-      write: roots.flatMap((r) => [join(r, "_drafts", "**"), join(r, "product", "feat-*.md"), join(r, "technology", "lib-*.md")]),
+      write: roots.flatMap((r) => [glob(r, "_drafts", "**"), glob(r, "product", "feat-*.md"), glob(r, "technology", "lib-*.md")]),
       commands: ASSIGN_COMMANDS,
     };
   }
   if (type === "feature") {
-    return { write: roots.map((r) => join(r, "_drafts", "product", "**")), commands: FEATURES_COMMANDS };
+    return { write: roots.map((r) => glob(r, "_drafts", "product", "**")), commands: FEATURES_COMMANDS };
   }
   if (type === "draft") {
-    return { write: roots.map((r) => join(r, "_drafts", "**")), commands: DRAFT_COMMANDS };
+    return { write: roots.map((r) => glob(r, "_drafts", "**")), commands: DRAFT_COMMANDS };
   }
   if (isPageType(type)) {
     return {
-      write: roots.flatMap((r) => [join(r, "product", "feat-*.md"), join(r, "_drafts", "product", "feat-*.md")]),
+      write: roots.flatMap((r) => [glob(r, "product", "feat-*.md"), glob(r, "_drafts", "product", "feat-*.md")]),
       commands: SPECS_COMMANDS,
     };
   }
   if (type === "drift") {
     return {
-      write: [...repos.map((r) => join(r, "**")), ...roots.flatMap((r) => [join(r, "calls.yaml"), join(r, "_drafts", "**")])],
+      write: [...repos.map((r) => glob(r, "**")), ...roots.flatMap((r) => [glob(r, "calls.yaml"), glob(r, "_drafts", "**")])],
       commands: DRIFT_COMMANDS,
     };
   }
   if (type === "fidelity") {
     return {
-      write: roots.flatMap((r) => [join(r, "calls.yaml"), join(r, "extractors", "**"), join(r, "technology", "table-*.md")]),
+      write: roots.flatMap((r) => [glob(r, "calls.yaml"), glob(r, "extractors", "**"), glob(r, "technology", "table-*.md")]),
       commands: FIDELITY_COMMANDS,
     };
   }
   // test: only test files of the request's repos, never their configuration (package.json, git, CI), and the
   // usual commands. Writing a `package.json` or a git hook and running `npm test` would be executing whatever it wants.
   return {
-    write: repos.flatMap((r) => TEST_FILES.map((g) => join(r, g))),
-    forbidden: repos.flatMap((r) => NOT_EDITABLE_IN_TEST.map((g) => join(r, g))),
+    write: repos.flatMap((r) => TEST_FILES.map((g) => glob(r, g))),
+    forbidden: repos.flatMap((r) => NOT_EDITABLE_IN_TEST.map((g) => glob(r, g))),
     commands: [...POLICY.allowedCommands],
   };
 }
@@ -992,7 +994,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       const beforeRepo = before.get(r), after = gitStatus(r);
       if (!beforeRepo || !after) continue;
       const fresh = [...after].filter((x) => !beforeRepo.has(x)).sort();
-      if (fresh.length) t.changes.push({ repo: relative(cwd, r) || r, files: fresh });
+      if (fresh.length) t.changes.push({ repo: toPosix(relative(cwd, r)) || r, files: fresh });
     }
     return reg;
   }

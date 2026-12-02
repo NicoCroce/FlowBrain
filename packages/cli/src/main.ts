@@ -64,7 +64,7 @@ import { evidence } from "./evidence.js";
 import { ANALYSIS_GUIDE, SPECS_GUIDE, STUDY_GUIDE, FEATURES_GUIDE, TESTS_GUIDE, COMMAND_NAME, SPECS_NAME, STUDY_NAME, FEATURES_NAME, TESTS_NAME } from "./guide.js";
 import { createReport, duration, type Report } from "./progress.js";
 import { refreshMcp } from "./agents.js";
-import { brainCommand, quotes, init, installCommand, installHooksClaudeCode, VERSION } from "./init.js";
+import { brainCommand, quotes, init, installCommand, installHooksClaudeCode, mcpCommand, VERSION } from "./init.js";
 import { promote } from "./promote.js";
 import { locale as menuLocale, L, resolveLocale } from "./locale.js";
 import { approveExtractors, ENV_NO_SANDBOX, writeIndex, hasSandboxOnThisSystem, index, listExtractors, validateProfileText } from "@flowbrain/parsers";
@@ -601,7 +601,7 @@ export async function execute(
         "",
         L("MCP server (once per machine; if you already registered it, no need):", "Servidor MCP (una sola vez por máquina; si ya lo registraste, no hace falta):"),
         "  claude mcp remove --scope user flowbrain",
-        `  claude mcp add --scope user flowbrain -- ${cmd} serve --sync`,
+        `  claude mcp add --scope user flowbrain -- ${mcpCommand(cmd)} serve --sync`,
       );
       return { code: failure(rs) ? 1 : 0, stdout: lines.join("\n") + "\n", stderr: masked.stderr(rs) };
     }
@@ -667,7 +667,7 @@ export async function execute(
             "MCP server (one line, only once; if there was one already, remove it first with: claude mcp remove --scope user flowbrain; the one from before the rename was called brain):",
             "Servidor MCP (una línea, una sola vez; si ya había uno, quitálo antes con: claude mcp remove --scope user flowbrain; el de antes del cambio de nombre se llamaba brain):",
           ),
-          `  claude mcp add --scope user flowbrain -- ${cmd} serve --sync --root ${quotes(root)}`,
+          `  claude mcp add --scope user flowbrain -- ${mcpCommand(cmd)} serve --sync --root ${quotes(root)}`,
         ];
         return { code: 0, stdout: lines.join("\n") + "\n", stderr: "" };
       }

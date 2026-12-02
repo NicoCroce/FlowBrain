@@ -1,13 +1,13 @@
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadContext, filesFidelity, readRegistry } from "@flowbrain/core";
 import { createAgent, resolvedFidelity, requestHints, fidelityBatchRequest, requestPermissions, MAX_FIDELITY_BATCH, type FidelityFile } from "../src/agent.js";
 import { applyBrain } from "../src/brains.js";
 import { execute } from "../src/main.js";
-import { claudeCode } from "../src/providers.js";
+import { absoluteRule, claudeCode } from "../src/providers.js";
 import { createViewerServer, type ViewerServer } from "../src/viewer-server.js";
 
 /**
@@ -102,7 +102,7 @@ beforeAll(async () => {
   ].join("\n"));
   await chmod(fake, 0o755);
   s = createViewerServer(reg, {
-    agent: createAgent(() => readRegistry(reg), { providers: [claudeCode(fake)], reindex: async (n) => void (await applyBrain((await readRegistry(reg)).brain(n)!)) }),
+    agent: createAgent(() => readRegistry(reg), { providers: [claudeCode(process.execPath, [fake])], reindex: async (n) => void (await applyBrain((await readRegistry(reg)).brain(n)!)) }),
   });
   await new Promise<void>((ok) => s.server.listen(0, "127.0.0.1", ok));
 }, 120_000);
@@ -136,7 +136,7 @@ describe("fidelity batches", () => {
 
   it("with limited permissions: calls.yaml, extractors and table pages of the brain; read and reindex FlowBrain", () => {
     const p = requestPermissions("fidelity", ["/x/.flowbrain/shop"]);
-    expect(p.write).toEqual([join("/x/.flowbrain/shop", "calls.yaml"), join("/x/.flowbrain/shop", "extractors", "**"), join("/x/.flowbrain/shop", "technology", "table-*.md")]);
+    expect(p.write).toEqual([posix.join("/x/.flowbrain/shop", "calls.yaml"), posix.join("/x/.flowbrain/shop", "extractors", "**"), posix.join("/x/.flowbrain/shop", "technology", "table-*.md")]);
     expect(p.commands).toContain("flowbrain calls");
     expect(p.commands).toContain("flowbrain brains apply");
     expect(p.commands).not.toContain("npx vitest");
@@ -174,8 +174,8 @@ describe("fidelity run", () => {
     expect(log[0]!.files).toEqual([LEAVES, NOTICES]);
     expect(log[0]!.prompt).toContain("Do not modify the project's repositories.");
     const permissions = log[0]!.args.join(" ");
-    expect(permissions).toContain(join(reg, "shop", "calls.yaml"));
-    expect(permissions).toContain(join(reg, "shop", "extractors", "**"));
+    expect(permissions).toContain(absoluteRule(join(reg, "shop", "calls.yaml")));
+    expect(permissions).toContain(absoluteRule(join(reg, "shop", "extractors", "**")));
     expect(permissions).not.toContain("npx vitest");
   }, 120_000);
 

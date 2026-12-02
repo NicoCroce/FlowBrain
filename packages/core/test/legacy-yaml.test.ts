@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { addDeclaration, interpretRegistry, markNotProduct, readChecks, readDeclaredCalls, readNotProduct } from "../src/index.js";
 
@@ -97,8 +98,9 @@ detectado: { cerebros: [x], por: y }
       "/tmp/reg",
     );
     expect(reg.brains.map((b) => [b.name, b.description, b.curated])).toEqual([["web", "front", false], ["api", null, true]]);
-    expect(reg.brains[0]!.repos[0]).toEqual({ path: "/tmp/web", id: "repo-web" });
-    expect(reg.brains[0]!.root).toBe("/tmp/reg/w");
+    // Paths are resolved natively (`D:\tmp\web` on Windows).
+    expect(reg.brains[0]!.repos[0]).toEqual({ path: resolve("/tmp/web"), id: "repo-web" });
+    expect(reg.brains[0]!.root).toBe(resolve("/tmp/reg/w"));
     expect(reg.connected("web", "api")).toBe(true);
     expect(reg.connections[0]).toMatchObject({ from: { brain: "web", svc: "svc-web" }, toward: { brain: "api", svc: "svc-api" }, by: "API_URL", origin: "model", evidence: ["repo-web:a.ts#L3"], note: "n" });
     expect(reg.internal).toEqual([{ of: { brain: "web", svc: "svc-web" }, by: "/i18n" }]);

@@ -1,13 +1,13 @@
 import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadContext, drift, readRegistry } from "@flowbrain/core";
 import { driftKey, driftKeys, createAgent, requestHints, driftBatchRequest, requestPermissions, MAX_DRIFT_BATCH, type DriftProblem } from "../src/agent.js";
 import { applyBrain, brainDrift } from "../src/brains.js";
 import { execute } from "../src/main.js";
-import { claudeCode } from "../src/providers.js";
+import { absoluteRule, claudeCode } from "../src/providers.js";
 import { createViewerServer, type ViewerServer } from "../src/viewer-server.js";
 
 /**
@@ -83,7 +83,7 @@ beforeAll(async () => {
   ].join("\n"));
   await chmod(fake, 0o755);
   s = createViewerServer(reg, {
-    agent: createAgent(() => readRegistry(reg), { providers: [claudeCode(fake)], reindex: async (n) => void (await applyBrain((await readRegistry(reg)).brain(n)!)) }),
+    agent: createAgent(() => readRegistry(reg), { providers: [claudeCode(process.execPath, [fake])], reindex: async (n) => void (await applyBrain((await readRegistry(reg)).brain(n)!)) }),
   });
   await new Promise<void>((ok) => s.server.listen(0, "127.0.0.1", ok));
 }, 120_000);
@@ -129,8 +129,8 @@ describe("drift batches", () => {
 
   it("with limited permissions: the batch repo's code, and calls.yaml and notes of the brain; no tests or git that changes anything", () => {
     const p = requestPermissions("drift", ["/x/.flowbrain/shop"], ["/x/repos/web"]);
-    expect(p.write).toEqual([join("/x/repos/web", "**"), join("/x/.flowbrain/shop", "calls.yaml"), join("/x/.flowbrain/shop", "_drafts", "**")]);
-    expect(requestPermissions("drift", ["/x/.flowbrain/shop"]).write).toEqual([join("/x/.flowbrain/shop", "calls.yaml"), join("/x/.flowbrain/shop", "_drafts", "**")]);
+    expect(p.write).toEqual([posix.join("/x/repos/web", "**"), posix.join("/x/.flowbrain/shop", "calls.yaml"), posix.join("/x/.flowbrain/shop", "_drafts", "**")]);
+    expect(requestPermissions("drift", ["/x/.flowbrain/shop"]).write).toEqual([posix.join("/x/.flowbrain/shop", "calls.yaml"), posix.join("/x/.flowbrain/shop", "_drafts", "**")]);
     expect(p.commands).toContain("flowbrain drift");
     expect(p.commands).toContain("flowbrain brains apply");
     for (const no of ["npx vitest", "node", "rm", "git checkout", "git commit"]) expect(p.commands).not.toContain(no);
@@ -163,10 +163,10 @@ describe("drift run", () => {
     const deWeb = log.find((l) => l.prompt.includes("/pedido-viejo"))!;
     expect(deWeb.prompt).toContain("Never make a destructive change.");
     const permissions = deWeb.args.join(" ");
-    expect(permissions).toContain(join(dir, "repos", "shop-web", "**"));
-    expect(permissions).not.toContain(join(dir, "repos", "shop-api", "**"));
-    expect(permissions).toContain(join(reg, "shop", "calls.yaml"));
-    expect(permissions).toContain(join(reg, "shop", "_drafts", "**"));
+    expect(permissions).toContain(absoluteRule(join(dir, "repos", "shop-web", "**")));
+    expect(permissions).not.toContain(absoluteRule(join(dir, "repos", "shop-api", "**")));
+    expect(permissions).toContain(absoluteRule(join(reg, "shop", "calls.yaml")));
+    expect(permissions).toContain(absoluteRule(join(reg, "shop", "_drafts", "**")));
     expect(permissions).not.toContain("npx vitest");
     expect((await todayDrift()).callsWithoutEndpoint).toEqual([]);
   }, 120_000);

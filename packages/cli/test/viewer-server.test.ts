@@ -3,7 +3,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { loadContext, fidelity, readRegistry } from "@flowbrain/core";
+import { loadContext, fidelity, readRegistry, toPosix } from "@flowbrain/core";
 import { createAgent } from "../src/agent.js";
 import { pathInside } from "../src/editing.js";
 import { execute } from "../src/main.js";
@@ -282,6 +282,7 @@ describe("flowbrain viewer --serve", () => {
     // A brain folder that is actually a link pointing outside does not pass either.
     await symlink(dir, join(base, "afuera"));
     await expect(pathInside(base, "afuera/nota.md")).rejects.toThrow(/leaves the brain folder/);
-    expect(await pathInside(base, "calls.yaml")).toMatch(/shop\/calls\.yaml$/);
+    // A native path (with `\` on Windows): the file it writes.
+    expect(toPosix(await pathInside(base, "calls.yaml"))).toMatch(/shop\/calls\.yaml$/);
   });
 });

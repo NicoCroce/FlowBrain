@@ -2,12 +2,12 @@ import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readRegistry } from "@flowbrain/core";
 import { createAgent, pagesBatchRequest, requestPermissions, pageBatches, MAX_PAGES_BATCH, type PageItem } from "../src/agent.js";
 import { execute } from "../src/main.js";
-import { claudeCode } from "../src/providers.js";
+import { absoluteRule, claudeCode } from "../src/providers.js";
 import { createViewerServer, type ViewerServer } from "../src/viewer-server.js";
 
 /**
@@ -103,7 +103,7 @@ beforeAll(async () => {
     'console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Listo; dejé feat-deja.", total_cost_usd: 0.03 }));',
   ].join("\n"));
   await chmod(fake, 0o755);
-  s = createViewerServer(reg, { agent: createAgent(() => readRegistry(reg), { providers: [claudeCode(fake)] }) });
+  s = createViewerServer(reg, { agent: createAgent(() => readRegistry(reg), { providers: [claudeCode(process.execPath, [fake])] }) });
   await new Promise<void>((ok) => s.server.listen(0, "127.0.0.1", ok));
 }, 120_000);
 afterAll(async () => {
@@ -134,7 +134,7 @@ describe("group, write and fix batches", () => {
   it("with limited permissions: only the product pages of their brains, and read and compile FlowBrain", () => {
     for (const t of ["group", "write", "fix"] as const) {
       const p = requestPermissions(t, ["/x/.flowbrain/shop"]);
-      expect(p.write).toEqual([join("/x/.flowbrain/shop", "product", "feat-*.md"), join("/x/.flowbrain/shop", "_drafts", "product", "feat-*.md")]);
+      expect(p.write).toEqual([posix.join("/x/.flowbrain/shop", "product", "feat-*.md"), posix.join("/x/.flowbrain/shop", "_drafts", "product", "feat-*.md")]);
       expect(p.commands).toContain("flowbrain specs");
       expect(p.commands).not.toContain("npx vitest");
     }
@@ -161,8 +161,8 @@ describe("group, write and fix run", () => {
     expect(log).toHaveLength(1);
     expect(log[0]!.guide).toBe(true);
     const permissions = log[0]!.args.join(" ");
-    expect(permissions).toContain(join(reg, "shop", "product", "feat-*.md"));
-    expect(permissions).toContain(join(reg, "admin", "product", "feat-*.md"));
+    expect(permissions).toContain(absoluteRule(join(reg, "shop", "product", "feat-*.md")));
+    expect(permissions).toContain(absoluteRule(join(reg, "admin", "product", "feat-*.md")));
     expect(permissions).not.toContain("npx vitest");
   }, 60_000);
 

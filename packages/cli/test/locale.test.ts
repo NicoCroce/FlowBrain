@@ -27,7 +27,8 @@ describe("CLI language", () => {
     expect(await resolveLocale({ env: { HOME: home }, cwd })).toBe("es");
     expect(L("ready", "listo")).toBe("listo");
     const file = await saveLocale({ HOME: home }, "en");
-    expect(file).toBe(join(home, ".config/flowbrain/config.json"));
+    // Per-user config folder: ~/.config on POSIX, %APPDATA% (here derived from the home) on Windows.
+    expect(file).toBe(join(home, process.platform === "win32" ? "AppData/Roaming" : ".config", "flowbrain/config.json"));
     expect(JSON.parse(await readFile(file!, "utf8"))).toEqual({ lang: "en" });
     expect(await resolveLocale({ env: { HOME: home }, cwd })).toBe("en");
     expect(await resolveLocale({ env: { HOME: home, FLOWBRAIN_LANG: "es" }, cwd })).toBe("es");

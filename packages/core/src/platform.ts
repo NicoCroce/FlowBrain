@@ -1,7 +1,7 @@
 import { spawn, spawnSync, type ChildProcess, type SpawnOptions, type SpawnSyncOptions, type SpawnSyncReturns } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter as nativeDelimiter, join, posix, win32 } from "node:path";
+import { posix, win32 } from "node:path";
 
 /**
  * Operating-system differences (issue #1) in one place: how a program is launched, how the browser is opened, how a child
@@ -133,7 +133,7 @@ export function binDirs(platform: NodeJS.Platform, env: NodeJS.ProcessEnv = proc
     const own = win32.join(home, ".local", "bin");
     return { candidates: [npm, local].filter((x): x is string => !!x), fallback: own };
   }
-  const local = join(home, ".local/bin");
+  const local = posix.join(home, ".local/bin");
   return { candidates: ["/opt/homebrew/bin", "/usr/local/bin", local], fallback: local };
 }
 
@@ -145,7 +145,7 @@ export function wrapperScript(platform: NodeJS.Platform, command: string): { nam
 
 /** The PATH entries of an environment, with the separator of the platform. */
 export const pathEntries = (value: string | undefined, platform: NodeJS.Platform = process.platform): string[] =>
-  (value ?? "").split(platform === "win32" ? ";" : nativeDelimiter).filter(Boolean);
+  (value ?? "").split(platform === "win32" ? win32.delimiter : posix.delimiter).filter(Boolean);
 
 /** The end of line a text uses: `\r\n` when it has any, `\n` otherwise. */
 export const eolOf = (text: string): "\r\n" | "\n" => (text.includes("\r\n") ? "\r\n" : "\n");

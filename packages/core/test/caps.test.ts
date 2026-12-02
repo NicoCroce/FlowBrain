@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { toPosix } from "../src/paths.js";
 
 /**
  * Cap blocklist (dec. 264). FlowBrain shows everything it understands: a numeric cap that cuts a
@@ -71,7 +72,7 @@ export function capsInCode(): Map<string, string[]> {
         // Comments cut nothing.
         if (/^\s*(\/\/|\*|\/\*)/.test(l)) return;
         for (const p of PATTERNS) for (const m of l.matchAll(p)) {
-          const k = relative(ROOT, a);
+          const k = toPosix(relative(ROOT, a));
           (out.get(k) ?? out.set(k, []).get(k)!).push(`L${i + 1}: ${m[0]}`);
         }
       });

@@ -129,7 +129,7 @@ export function eventSteps(ev: unknown, cwd: string): string[] {
   const rel = (p: unknown) => {
     if (typeof p !== "string") return "";
     const b = bases.find((x) => isInside(p, x));
-    return b ? relative(b, p) : p;
+    return b ? toPosix(relative(b, p)) : p;
   };
   const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
   const out: string[] = [];
@@ -181,16 +181,17 @@ export const FORBIDDEN_TOOLS = [...POLICY.forbiddenCommands.map((c) => `Bash(${c
 
 /**
  * Claude Code. `command` is the executable (`claude`, or `FLOWBRAIN_AGENT` to try another one). Models go by
- * their full id in `--model`.
+ * their full id in `--model`. `leadingArgs` go before every other argument: to run a script through an interpreter
+ * (`node agent.mjs`), which Windows cannot launch by its shebang.
  */
-export function claudeCode(command = process.env["FLOWBRAIN_AGENT"] ?? "claude"): AgentAdapter {
+export function claudeCode(command = process.env["FLOWBRAIN_AGENT"] ?? "claude", leadingArgs: string[] = []): AgentAdapter {
   let seen: ReturnType<AgentAdapter["detect"]> | undefined;
   return {
     id: "claude-code",
     name: "Claude Code",
     detect() {
       if (!seen) {
-        const test = spawnSyncCommand(command, ["--version"], { encoding: "utf8", timeout: 15_000 });
+        const test = spawnSyncCommand(command, [...leadingArgs, "--version"], { encoding: "utf8", timeout: 15_000 });
         seen = test.error || test.status !== 0
           ? { installed: false, reason: `Claude Code (${command}) was not found on this machine: install it, or copy the request and paste it into your agent` }
           : { installed: true, version: String(test.stdout).trim().split(/\r?\n/)[0] ?? "" };
@@ -206,6 +207,7 @@ export function claudeCode(command = process.env["FLOWBRAIN_AGENT"] ?? "claude")
     build: (o) => ({
       command: command,
       args: [
+        ...leadingArgs,
         "-p", o.prompt,
         "--output-format", "stream-json", "--verbose",
         ...(o.model ? ["--model", o.model] : []),

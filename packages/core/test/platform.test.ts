@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { binDirs, commandFor, configHome, eolOf, homeDir, killTreeCommand, normalizeEol, openCommand, pathEntries, quoteForCmd, resolveOnWindows, shellLine, splitWords, withEol, wrapperScript } from "../src/index.js";
+import { binDirs, commandFor, configHome, eolOf, homeDir, killTreeCommand, normalizeEol, openCommand, pathEntries, quoteForCmd, renameRetrying, resolveOnWindows, shellLine, splitWords, withEol, wrapperScript } from "../src/index.js";
 
 const ENV = { PATH: "C:\\Windows\\System32;C:\\Users\\me\\AppData\\Roaming\\npm;C:\\Program Files\\Git\\cmd", PATHEXT: ".COM;.EXE;.BAT;.CMD" };
 const present = (...files: string[]) => (p: string) => files.includes(p);
@@ -110,5 +110,33 @@ describe("end of line", () => {
     expect(eolOf("a\nb\n")).toBe("\n");
     expect(withEol("a\nb\n", "\r\n")).toBe("a\r\nb\r\n");
     expect(withEol(normalizeEol("a\r\nb\r\n"), "\r\n")).toBe("a\r\nb\r\n");
+  });
+});
+
+describe("renameRetrying (atomic writes)", () => {
+  const busy = (code: string, times: number) => {
+    let calls = 0;
+    const fn = async () => {
+      calls++;
+      if (calls <= times) throw Object.assign(new Error(code), { code });
+    };
+    return { fn, calls: () => calls };
+  };
+
+  it("on Windows retries a rename over a file a reader holds open", async () => {
+    const r = busy("EPERM", 3);
+    await renameRetrying("a", "b", "win32", 2_000, r.fn);
+    expect(r.calls()).toBe(4);
+  });
+
+  it("gives up after its budget, and never retries elsewhere or for other errors", async () => {
+    const w = busy("EBUSY", 1_000);
+    await expect(renameRetrying("a", "b", "win32", 50, w.fn)).rejects.toThrow("EBUSY");
+    const l = busy("EACCES", 1);
+    await expect(renameRetrying("a", "b", "linux", 2_000, l.fn)).rejects.toThrow("EACCES");
+    expect(l.calls()).toBe(1);
+    const n = busy("ENOENT", 1);
+    await expect(renameRetrying("a", "b", "win32", 2_000, n.fn)).rejects.toThrow("ENOENT");
+    expect(n.calls()).toBe(1);
   });
 });

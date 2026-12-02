@@ -129,8 +129,11 @@ describe("atomic writes and locking (dec. 293)", () => {
     await writeAtomic(file, large(0));
     let broken = 0, reads = 0, writing = true;
     const writer = (async () => {
-      for (let i = 1; i <= 25; i++) await writeAtomic(file, large(i));
-      writing = false;
+      try {
+        for (let i = 1; i <= 25; i++) await writeAtomic(file, large(i));
+      } finally {
+        writing = false; // a failed write ends the loop and is reported below, not as a timeout
+      }
     })();
     while (writing) {
       reads++;
@@ -139,6 +142,8 @@ describe("atomic writes and locking (dec. 293)", () => {
       } catch {
         broken++;
       }
+      // On Windows a rename cannot replace a file that is open; a reader with no pause at all would keep it open forever.
+      if (process.platform === "win32") await new Promise((r) => setTimeout(r, 1));
     }
     await writer;
     expect(reads).toBeGreaterThan(0);

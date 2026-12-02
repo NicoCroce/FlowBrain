@@ -39,17 +39,20 @@ export async function readInputs(root: string): Promise<Inputs> {
 
 /**
  * `rename` over an existing file. On Windows it fails with EPERM/EBUSY/EACCES while a reader (another process, an antivirus
- * scan) has the target open; the lock is gone in milliseconds, so it is retried a few times before giving up.
+ * scan) has the target open; the handle is released in milliseconds, so it is retried with a short backoff for up to
+ * `budgetMs` before giving up (like graceful-fs). Elsewhere those codes are real permission errors and are not retried.
  */
-async function renameRetrying(from: string, to: string, attempts = 8): Promise<void> {
+export async function renameRetrying(from: string, to: string, platform: NodeJS.Platform = process.platform, budgetMs = 2_000, renameFn: (from: string, to: string) => Promise<void> = rename): Promise<void> {
+  const until = Date.now() + budgetMs;
   for (let n = 1; ; n++) {
     try {
-      await rename(from, to);
+      await renameFn(from, to);
       return;
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
-      if (n >= attempts || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) throw e;
-      await new Promise((r) => setTimeout(r, 15 * n));
+      const retryable = platform === "win32" && (code === "EPERM" || code === "EBUSY" || code === "EACCES");
+      if (!retryable || Date.now() >= until) throw e;
+      await new Promise((r) => setTimeout(r, Math.min(10 * n, 100)));
     }
   }
 }

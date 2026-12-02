@@ -52,7 +52,8 @@ describe("secrets in the index and in the viewer", () => {
     const r = await execute(["brains", "apply", "--root", reg], {}, dir);
     expect(r.code).toBe(0);
     const written = await all(join(reg, "shop"));
-    const build = written.filter((p) => p.includes("/_build/") && p.endsWith(".json"));
+    // Native paths: compare with forward slashes so it also holds on Windows.
+    const build = written.filter((p) => p.replace(/\\/g, "/").includes("/_build/") && p.endsWith(".json"));
     expect(build.length).toBeGreaterThan(0);
     const html = await readFile(join(reg, "flowbrain.html"), "utf8");
     for (const text of [...(await Promise.all(written.map((p) => readFile(p, "utf8")))), html, r.stdout, r.stderr]) {

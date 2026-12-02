@@ -100,7 +100,7 @@ beforeAll(async () => {
   ].join("\n"));
   await chmod(fake, 0o755);
   const apply = async (ed: Parameters<typeof edit>[1]) => edit(await readRegistry(reg), ed);
-  s = createViewerServer(reg, { agent: createAgent(() => readRegistry(reg), { providers: [claudeCode(fake)], apply: apply }) });
+  s = createViewerServer(reg, { agent: createAgent(() => readRegistry(reg), { providers: [claudeCode(process.execPath, [fake])], apply: apply }) });
   await new Promise<void>((ok) => s.server.listen(0, "127.0.0.1", ok));
 }, 90_000);
 afterAll(async () => {

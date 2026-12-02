@@ -45,7 +45,8 @@ describe("flowbrain draft over an almost empty brain", () => {
       "_drafts/repo-shipments/technology/table-shipments.md",
     ]);
     expect(await readdir(join(brain, "technology"))).toEqual(["svc-notifications.md"]);
-    expect(await readdir(brain)).toEqual(["_drafts", "technology"]);
+    // readdir order is not promised (NTFS sorts `_` after letters).
+    expect((await readdir(brain)).sort()).toEqual(["_drafts", "technology"]);
     expect(r.summary).toEqual({ pages: 6, relations: 4, questions: 4, tables: 2, externals: 1, queues: 0, features: 1 });
   });
 

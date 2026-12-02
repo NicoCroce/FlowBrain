@@ -17,7 +17,11 @@ const SYM = "src/Controller/OrderController.php";
 const PATHS = "routes/api.php";
 
 beforeAll(async () => {
-  const files = readdirSync(root, { recursive: true }).map(String).filter((a) => a.endsWith(".php")).sort();
+  // Repo files are git paths (always `/`); readdir gives `\` on Windows.
+  const files = readdirSync(root, { recursive: true })
+    .map((a) => String(a).replace(/\\/g, "/"))
+    .filter((a) => a.endsWith(".php"))
+    .sort();
   base = await readBasePhp({ root, files, packages: [""] });
 });
 

@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -9,6 +9,7 @@ import { createMulti, createServer } from "@flowbrain/mcp";
 import { findRepos } from "../src/brains.js";
 import type { Evidence } from "../src/evidence.js";
 import { execute } from "../src/main.js";
+import { quotes } from "../src/init.js";
 
 /**
  * Three synthetic repos: a front end that calls `${API_URL}/pedidos`, and two back ends that serve that same path (the
@@ -91,7 +92,7 @@ describe("brain registry", () => {
   it("validates the file: brain cap, repeated names and references to brains that do not exist", () => {
     const withIt = (body: string) => interpretRegistry(`version: 1\nbrains:\n${body}`, "/tmp/x");
     const one = (n: string) => `  - { name: ${n}, repos: [] }\n`;
-    expect(withIt(one("a") + one("b")).brains.map((c) => `${c.name} ${c.root} ${c.curated}`)).toEqual(["a /tmp/x/a true", "b /tmp/x/b true"]);
+    expect(withIt(one("a") + one("b")).brains.map((c) => `${c.name} ${c.root} ${c.curated}`)).toEqual([`a ${resolve("/tmp/x", "a")} true`, `b ${resolve("/tmp/x", "b")} true`]);
     expect(() => withIt(["a", "b", "c", "d", "e", "f", "g", "h", "i"].map(one).join(""))).toThrow(/at most 8 brains/);
     expect(() => withIt(one("a") + one("a"))).toThrow(/duplicate brain: a/);
     expect(() => withIt(one("a") + "communication:\n  - { between: [a, z], active: true }\n")).toThrow(RegistryError);
@@ -277,10 +278,11 @@ describe("register in Claude Code", () => {
     const settings = join(dir, "settings.json");
     await writeFile(settings, '{ "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "otro-hook" }] }] } }\n');
     const r = await execute(["brains", "register", "--root", reg, "--settings", settings], { FLOWBRAIN_COMMAND: "flowbrain" }, dir);
-    expect(r.stdout).toContain(`claude mcp add --scope user flowbrain -- flowbrain serve --sync --root ${reg}`);
+    // The root goes through `quotes`: bare on POSIX temp paths, in double quotes on Windows.
+    expect(r.stdout).toContain(`claude mcp add --scope user flowbrain -- flowbrain serve --sync --root ${quotes(reg)}`);
     const s = JSON.parse(await readFile(settings, "utf8")) as { hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>> };
-    expect(s.hooks["UserPromptSubmit"]!.flatMap((e) => e.hooks.map((h) => h.command))).toEqual(["otro-hook", `flowbrain hook claude-code --root ${reg}`]);
-    expect(s.hooks["SessionEnd"]!.flatMap((e) => e.hooks.map((h) => h.command))).toEqual([`flowbrain hook claude-code --root ${reg}`]);
+    expect(s.hooks["UserPromptSubmit"]!.flatMap((e) => e.hooks.map((h) => h.command))).toEqual(["otro-hook", `flowbrain hook claude-code --root ${quotes(reg)}`]);
+    expect(s.hooks["SessionEnd"]!.flatMap((e) => e.hooks.map((h) => h.command))).toEqual([`flowbrain hook claude-code --root ${quotes(reg)}`]);
   });
 });
 
@@ -302,7 +304,9 @@ describe("inside a project", () => {
     expect(yaml).toContain("communication:\n  - { between: [shop-api, shop-vieja], active: true }\n  - { between: [shop-api, shop-web], active: true }\n  - { between: [shop-vieja, shop-web], active: true }");
     expect(await readFile(join(project, ".flowbrain/.gitignore"), "utf8")).toBe("*/_build/\nflowbrain.html\n");
     // The machine part: command in the PATH, hooks without a fixed folder and the MCP line.
-    expect(await readFile(join(dir, "global/bin/flowbrain"), "utf8")).toContain('exec flowbrain "$@"');
+    // On Windows the command is a `.cmd` wrapper (wrapperScript); elsewhere an sh script.
+    if (process.platform === "win32") expect(await readFile(join(dir, "global/bin/flowbrain.cmd"), "utf8")).toContain("flowbrain %*");
+    else expect(await readFile(join(dir, "global/bin/flowbrain"), "utf8")).toContain('exec flowbrain "$@"');
     expect(JSON.parse(await readFile(join(dir, "global/settings.json"), "utf8")).hooks.UserPromptSubmit[0].hooks[0].command).toBe("flowbrain hook claude-code");
     expect(r.stdout).toContain("claude mcp add --scope user flowbrain -- flowbrain serve --sync\n");
     expect(r.stdout).not.toContain("is not in your PATH");

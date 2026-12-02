@@ -2,12 +2,12 @@ import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readRegistry } from "@flowbrain/core";
 import { createAgent, requestHints, pagesBatchRequest, requestPermissions, resolvedInDraft, pageBatches, MAX_PAGES_BATCH, type PageItem } from "../src/agent.js";
 import { execute } from "../src/main.js";
-import { claudeCode, PROVIDERS } from "../src/providers.js";
+import { absoluteRule, claudeCode, PROVIDERS } from "../src/providers.js";
 import { createViewerServer, type ViewerServer } from "../src/viewer-server.js";
 
 /**
@@ -88,7 +88,7 @@ beforeAll(async () => {
     'console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Listo.", total_cost_usd: 0.05 }));',
   ].join("\n"));
   await chmod(fake, 0o755);
-  s = createViewerServer(reg, { agent: createAgent(() => readRegistry(reg), { providers: [claudeCode(fake)] }) });
+  s = createViewerServer(reg, { agent: createAgent(() => readRegistry(reg), { providers: [claudeCode(process.execPath, [fake])] }) });
   await new Promise<void>((ok) => s.server.listen(0, "127.0.0.1", ok));
 }, 120_000);
 afterAll(async () => {
@@ -117,7 +117,7 @@ describe("Features requests", () => {
   });
   it("with limited permissions: only drafts in _drafts/product, and read FlowBrain and propose with flowbrain draft", () => {
     const p = requestPermissions("feature", ["/x/.flowbrain/shop"]);
-    expect(p.write).toEqual([join("/x/.flowbrain/shop", "_drafts", "product", "**")]);
+    expect(p.write).toEqual([posix.join("/x/.flowbrain/shop", "_drafts", "product", "**")]);
     expect(p.commands).toContain("flowbrain draft");
     expect(p.commands).not.toContain("flowbrain promote");
     expect(p.commands!.some((c) => /vitest|npm|pnpm/.test(c))).toBe(false);
@@ -170,8 +170,8 @@ describe("feature run", () => {
     const log = await readLog();
     expect(log.every((t) => t.guide && t.onlyDrafts)).toBe(true);
     const permissions = log[0]!.args.join(" ");
-    expect(permissions).toContain(`Write(/${join(reg, "shop", "_drafts", "product", "**")})`);
-    expect(permissions).not.toContain(join(reg, "shop", "product", "feat-"));
+    expect(permissions).toContain(`Write(${absoluteRule(join(reg, "shop", "_drafts", "product", "**"))})`);
+    expect(permissions).not.toContain(absoluteRule(join(reg, "shop", "product", "feat-")));
     expect(permissions).toContain("Bash(flowbrain draft:*)");
   });
 });
