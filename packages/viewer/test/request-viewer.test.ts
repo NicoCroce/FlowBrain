@@ -44,7 +44,7 @@ function mount(options: { local?: Map<string, string>; agent?: boolean; fetch?: 
   return {
     P,
     panel: () => el("request-panel").innerHTML,
-    open: () => el("request-panel").className === "sp-panel abierto" && classes.has("con-pedido"),
+    open: () => el("request-panel").className === "sp-panel open" && classes.has("with-request"),
     tray: () => el("request-tray").innerHTML,
     touch: (attrs: Record<string, string>) => el(attrs["data-action"] === "panel" ? "request-tray" : "request-panel").listeners["click"]!({ target: buttonLocal(attrs) }),
     change: (id: string, value: string) => el("request-panel").listeners["change"]!({ target: { id, value } }),

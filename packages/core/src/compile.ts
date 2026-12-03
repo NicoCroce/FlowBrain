@@ -5,7 +5,7 @@ import type { ZodIssue } from "zod";
 import { cmp, cmpTuple, stringifyCanonical } from "./canonical.js";
 import { normalizeEol } from "./paths.js";
 import { CompileError, parsePage, type CompilationError } from "./frontmatter.js";
-import { applyBacklinks, END_MARK, START_MARK, renderBacklinksJson, renderIndex, renderMermaid } from "./render.js";
+import { applyBacklinks, END_MARK, START_MARK, withoutLegacyBacklinks, renderBacklinksJson, renderIndex, renderMermaid } from "./render.js";
 import {
   GRAPH_FORMAT,
   FilesSchema,
@@ -100,7 +100,8 @@ export function inputsFingerprint(e: Inputs): string {
   const verification = e.verification && !/"dubious":\s*\[\s*\]/.test(e.verification.content) ? [e.verification] : [];
   const sources = [...e.pages, ...e.contracts, ...e.files.map((f) => ({ ...f, content: f.content.replace(/^[ \t]*"(?:root|commit)": "[^"\n]*",?\r?\n/gm, "").replace(/^[ \t]*"dirty": \d+,?\r?\n/gm, "") })), ...(e.extractions ?? []), ...verification].sort((a, b) => cmp(a.path, b.path));
   // Backlinks do not count among the pages: compile itself writes them, and if they counted the graph would never be up to date.
-  const withoutBacklinks = (t: string) => {
+  const withoutBacklinks = (tIn: string) => {
+    const t = withoutLegacyBacklinks(tIn);
     const i = t.indexOf(START_MARK), f = t.indexOf(END_MARK);
     return (i !== -1 && f > i ? t.slice(0, i) + t.slice(f + END_MARK.length) : t).trimEnd();
   };

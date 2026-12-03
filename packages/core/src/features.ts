@@ -1,7 +1,7 @@
 import { cmp, cmpTuple } from "./canonical.js";
 import { layerOf, type Layer } from "./layers.js";
 import { walkWithStack } from "./stack.js";
-import { END_MARK, START_MARK } from "./render.js";
+import { END_MARK, START_MARK, withoutLegacyBacklinks } from "./render.js";
 import { isWithin, TEST_REF, type UseCase, type Spec, type Graph, type Finding } from "./schema.js";
 
 /**
@@ -375,7 +375,8 @@ export function resolveSpecs(specs: Spec[], structure: Map<string, FileStructure
   });
 }
 
-const withoutBacklinks = (body: string) => {
+const withoutBacklinks = (bodyIn: string) => {
+  const body = withoutLegacyBacklinks(bodyIn);
   const i = body.indexOf(START_MARK);
   if (i < 0) return body.trim();
   const f = body.indexOf(END_MARK, i);

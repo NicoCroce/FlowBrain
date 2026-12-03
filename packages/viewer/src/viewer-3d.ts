@@ -56,10 +56,13 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
   }
   relabel();
   // Name of a relation in the current language; in Spanish, the verb as is (without the first underscore).
-  var VERB_IN = { implements: "implements", navigates_to: "navigates to", uses: "uses", calls: "calls", reads_from: "reads from", writes_to: "writes to",
-    publishes_to: "publishes to", consumes_from: "consumes from", depends_on: "depends on", contains: "contains", lives_in: "lives in", walk: "flow",
-    test: "tests", belongs_to: "belongs to", decided_by: "decided by" };
-  var verbTxt = function (v) { return L(VERB_IN[v] || v.replace(/_/g, " "), v.replace(/_/g, " ")); };
+  // The verb ids are English: each language has its own text (an unknown verb shows its id, in both).
+  var VERB_EN = { walk: "flow", test: "tests" };
+  var VERB_ES = { implements: "implementa", navigates_to: "navega a", uses: "usa", calls: "llama a", reads_from: "lee de", writes_to: "escribe en",
+    publishes_to: "publica en", consumes_from: "consume de", depends_on: "depende de", contains: "contiene", lives_in: "vive en", walk: "recorrido",
+    test: "prueba", belongs_to: "pertenece a", decided_by: "decidido por", handled_by: "se atiende con", wraps: "envuelve", has_code: "tiene el código de",
+    exposes: "expone", feeds: "alimenta a" };
+  var verbTxt = function (v) { var id = v.replace(/_/g, " "); return L(VERB_EN[v] || id, VERB_ES[v] || id); };
   var ORDER_VERBS =["implements", "navigates_to", "uses", "calls", "reads_from", "writes_to", "publishes_to", "consumes_from", "depends_on", "contains", "lives_in", "walk", "test", "belongs_to", "decided_by"];
   var colors = {};
   /** Color of a type: the theme variable; if the theme does not have it (a new type), a stable one derived from its name. */
@@ -600,7 +603,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     }
   }
   function draw(ctx) {
-    ctx.fillStyle = color("fondo"); ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = color("bg"); ctx.fillRect(0, 0, W, H);
     var light = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.62);
     light.addColorStop(0, "rgba(64,88,190,.17)"); light.addColorStop(0.55, "rgba(40,52,120,.06)"); light.addColorStop(1, "rgba(10,12,17,0)");
     ctx.fillStyle = light; ctx.fillRect(0, 0, W, H);
@@ -1019,7 +1022,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
       return '<button type="button" class="tg' + (v ? "" : " off") + '" aria-pressed="' + v + '" data-brain="' + i + '">' + pointC(i) + esc(c.name) + '<span class="ct">' + c.nodes + "</span></button>";
     }).join("") : "";
     var hasTypes = TYPES_PRESENT.some(function (t) { return !S.hiddenTypes[t[0]]; });
-    $("m3-all").innerHTML = '<button type="button" class="chip" data-types="todos">' + L("Turn all on", "Prender todo") + '</button><button type="button" class="chip' + on(!hasTypes) + '" data-types="none">' + L("Turn all off", "Apagar todo") + "</button>";
+    $("m3-all").innerHTML = '<button type="button" class="chip" data-types="all">' + L("Turn all on", "Prender todo") + '</button><button type="button" class="chip' + on(!hasTypes) + '" data-types="none">' + L("Turn all off", "Apagar todo") + "</button>";
     $("m3-types").innerHTML = TYPES_PRESENT.map(function (t) {
       var v = !S.hiddenTypes[t[0]];
       return '<button type="button" class="tg' + (v ? "" : " off") + '" aria-pressed="' + v + '" data-type="' + t[0] + '">' + sw(t[0]) + esc(t[1]) + '<span class="ct">' + counts[t[0]] + "</span></button>";
@@ -1198,27 +1201,27 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     // Focus counts if it is in the panel or if it reached the button by keyboard (a click also leaves it focus).
     var visible = function (el) { try { return el.matches(":focus-visible"); } catch (e) { return true; } };
     var withFocus = function () { var a = document.activeElement; return !!a && (left.contains(a) || (a === btn && visible(btn))); };
-    var peeking = function () { return !fixed && app.classList.contains("left-asoma"); };
+    var peeking = function () { return !fixed && app.classList.contains("left-peek"); };
     function relabel() {
       btn.setAttribute("aria-expanded", String(fixed || peeking()));
       var txt = fixed ? L("Hide the side panel (Ctrl+B)", "Ocultar el panel lateral (Ctrl+B)") : L("Pin the side panel (Ctrl+B)", "Fijar el panel lateral (Ctrl+B)");
       btn.setAttribute("aria-label", txt); btn.title = txt;
       btn.classList.toggle("on", fixed);
     }
-    function paint() { app.classList.toggle("left-plegada", !fixed); if (fixed) app.classList.remove("left-asoma"); relabel(); }
-    function peek() { clearTimeout(timer); if (fixed || silence) return; app.classList.add("left-asoma"); relabel(); }
+    function paint() { app.classList.toggle("left-folded", !fixed); if (fixed) app.classList.remove("left-peek"); relabel(); }
+    function peek() { clearTimeout(timer); if (fixed || silence) return; app.classList.add("left-peek"); relabel(); }
     function leaveThen() {
       clearTimeout(timer);
       timer = setTimeout(function () {
         if (fixed || above.btn || above.left || above.border || withFocus()) return;
-        app.classList.remove("left-asoma"); relabel();
+        app.classList.remove("left-peek"); relabel();
       }, 280);
     }
     function toggle() {
       fixed = !fixed;
       try { localStorage.setItem("flowbrain-m3-left", fixed ? "fixed" : "folded"); } catch (e) { /* sin almacenamiento */ }
       // Just folded with the mouse or focus over it: it does not peek until the pointer leaves and the focus goes away.
-      app.classList.remove("left-asoma"); silence = !fixed;
+      app.classList.remove("left-peek"); silence = !fixed;
       paint();
     }
     [["btn", btn], ["left", left], ["border", border]].forEach(function (pair) {
@@ -1232,7 +1235,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     left.addEventListener("focusin", peek);
     left.addEventListener("focusout", leaveThen);
     // Escape closes the peeking panel and returns focus to the button.
-    left.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && peeking()) { silence = true; btn.focus(); app.classList.remove("left-asoma"); relabel(); ev.stopPropagation(); } });
+    left.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && peeking()) { silence = true; btn.focus(); app.classList.remove("left-peek"); relabel(); ev.stopPropagation(); } });
     document.addEventListener("keydown", function (ev) {
       if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey || (ev.key !== "b" && ev.key !== "B") || !canvas.offsetParent) return;
       ev.preventDefault();

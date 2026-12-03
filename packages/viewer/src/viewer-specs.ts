@@ -384,7 +384,7 @@ export const SPECS_JS = String.raw`
     var missingItem = [];
     C.legs.forEach(function (p) { p.rules.forEach(function (e) { if (unverified(e)) missingItem.push([e, p.f]); }); });
     var requestAll = missingItem.length ? buttonRequest("test|" + C.k, "test", missingItem, missingItem.length === 1 ? L("Request the missing test", "Pedir el test que falta") : L("Request the " + missingItem.length + " missing tests", "Pedir los " + missingItem.length + " tests que faltan")) : "";
-    return '<li class="sp-case" id="es-caso-' + esc(C.k) + '"><div class="sp-head"><div><p class="sp-name">' + esc(C.name) + "</p>" + (C.who ? "<small>" + L("Who: ", "Quién: ") + esc(C.who) + "</small>" : "") + "</div>" +
+    return '<li class="sp-case" id="sp-case-' + esc(C.k) + '"><div class="sp-head"><div><p class="sp-name">' + esc(C.name) + "</p>" + (C.who ? "<small>" + L("Who: ", "Quién: ") + esc(C.who) + "</small>" : "") + "</div>" +
       '<div class="sp-actions"><span class="fd-state ' + est.cls + '" title="' + esc(est.what) + '">' + (C.status === "met" ? "✔ " : "✘ ") + est.txt + "</span>" + requestAll + actionName + "</div></div>" +
       mark + form + msg +
       (C.hidden ? '<p class="sp-hidden"><small>' + pl(C.hidden, "more brain", "more brains", "cerebro más", "cerebros más") + L(" outside the chosen ones: ", " fuera de los elegidos: ") + esc(C.allItem.filter(function (p) { return !chosen(p.brain); }).map(function (p) { return p.brain; }).join(", ")) + ".</small></p>" : "") +
@@ -415,7 +415,7 @@ export const SPECS_JS = String.raw`
         (noTest ? '<span class="chip sp-notice">' + L(noTest + " untested", noTest + " sin test") + "</span>" : "") +
         (wrong ? '<span class="chip sp-missing">' + L(wrong + " marked as wrong", wrong + " marcado" + (wrong === 1 ? "" : "s") + " como mal") + "</span>" : "") : "") +
       (ns ? '<span class="chip sp-notice">' + pl(ns, "rule without a use case", "rules without a use case", "regla sin caso de uso", "reglas sin caso de uso") + "</span>" : "") +
-      P.brains.map(function (c) { return '<span class="chip sp-brain' + (chosen(c) ? "" : " fuera") + '"' + (chosen(c) ? "" : ' title="' + L("Outside the chosen brains", "Fuera de los cerebros elegidos") + '"') + ">" + esc(c) + "</span>"; }).join("");
+      P.brains.map(function (c) { return '<span class="chip sp-brain' + (chosen(c) ? "" : " outside") + '"' + (chosen(c) ? "" : ' title="' + L("Outside the chosen brains", "Fuera de los cerebros elegidos") + '"') + ">" + esc(c) + "</span>"; }).join("");
     var bodyContent = "";
     if (openItem) {
       var blockLoose = loose.length
@@ -426,7 +426,7 @@ export const SPECS_JS = String.raw`
       bodyContent = '<div class="sp-body">' + (P.summary ? '<p class="sp-summary">' + esc(P.summary) + ' <a href="#/f/' + esc(P.cards[0].id) + '">' + L("See the feature", "Ver la funcionalidad") + "</a></p>" : "") +
         (cases.length ? '<ul class="list sp-cases">' + cases.map(function (C) { return useCase(P, C); }).join("") + "</ul>" : "") + blockLoose + "</div>";
     }
-    return '<section class="sp-feat' + (openItem ? " abierta" : "") + '" id="es-' + esc(P.id) + '">' +
+    return '<section class="sp-feat' + (openItem ? " open" : "") + '" id="sp-' + esc(P.id) + '">' +
       '<button type="button" class="sp-toggle" data-action="open" data-k="' + esc(P.id) + '" aria-expanded="' + openItem + '"><span class="sp-arrow">' + (openItem ? "▾" : "▸") + "</span><h3>" + esc(P.name) + "</h3></button>" +
       '<div class="chips">' + chips + "</div>" + bodyContent + "</section>";
   }
@@ -451,10 +451,10 @@ export const SPECS_JS = String.raw`
     if (WITH_CARDS.length < 2) return "";
     var button = function (c) {
       var on = SEL.indexOf(c) >= 0;
-      return '<button type="button" class="sp-brain-btn' + (on ? " on" : "") + '" data-action="cerebro" data-k="' + esc(c) + '" aria-pressed="' + on + '">' + (on ? "✔ " : "") + esc(c) + "</button>";
+      return '<button type="button" class="sp-brain-btn' + (on ? " on" : "") + '" data-action="brain" data-k="' + esc(c) + '" aria-pressed="' + on + '">' + (on ? "✔ " : "") + esc(c) + "</button>";
     };
     return '<div class="sp-brains" role="group" aria-label="' + L("Brains you follow", "Cerebros que seguís") + '"><span class="lbl">' + L("Brains you follow", "Cerebros que seguís") + "</span>" +
-      '<button type="button" class="sp-brain-btn' + (SEL.length ? "" : " on") + '" data-action="cerebro" data-k="" aria-pressed="' + !SEL.length + '">' + L("All", "Todos") + "</button>" + WITH_CARDS.map(button).join("") +
+      '<button type="button" class="sp-brain-btn' + (SEL.length ? "" : " on") + '" data-action="brain" data-k="" aria-pressed="' + !SEL.length + '">' + L("All", "Todos") + "</button>" + WITH_CARDS.map(button).join("") +
       "<small>" + (SEL.length
         ? L("You see " + esc(SEL.join(", ")) + ": use cases only count what's in " + (SEL.length === 1 ? "that brain" : "those brains") + ". It's saved for next time.", "Ves " + esc(SEL.join(", ")) + ": los casos cuentan solo lo de " + (SEL.length === 1 ? "ese cerebro" : "esos cerebros") + ". Queda guardado para la próxima vez.")
         : L("Choose the brains you care about: it's saved for next time.", "Elegí los cerebros que te importan: queda guardado para la próxima vez.")) + "</small></div>";
@@ -518,7 +518,7 @@ export const SPECS_JS = String.raw`
           [business ? plural(business, "regla de negocio", "reglas de negocio") : "", product ? plural(product, "regla de pantalla", "reglas de pantalla") : ""].filter(Boolean).join(" y ") + " sin test." + (business && product ? " Empezá por las de negocio: si se rompen, nadie se entera." : "") + " Las que se prueban a mano, marcalas con «No necesita test».")
         : "", "group", "sintest"));
     steps.push(stepData(false, L("Read the use cases and mark what's wrong", "Leer los casos de uso y marcar lo que está mal"), L("If a name, a rule, a file or a test isn't what the product does: «This is wrong».", "Si un nombre, una regla, un archivo o un test no es lo que hace el producto: «Esto está mal»."), "group", ""));
-    return '<section class="sp-all" aria-label="' + L("What you need to do", "Qué te toca hacer") + '"><h2>' + L("What you need to do", "Qué te toca hacer") + "</h2><ol>" + steps.join("") + "</ol></section>";
+    return '<section class="sp-todo" aria-label="' + L("What you need to do", "Qué te toca hacer") + '"><h2>' + L("What you need to do", "Qué te toca hacer") + "</h2><ol>" + steps.join("") + "</ol></section>";
   }
   function paintList() { var e = elem("sp-list"); if (e) e.innerHTML = list(); }
   function paintAll() {
@@ -875,7 +875,7 @@ export const SPECS_JS = String.raw`
   });
   root.addEventListener("keydown", function (ev) {
     if (ev.key !== "Enter" && ev.key !== " ") return;
-    var b = ev.target.closest ? ev.target.closest(".sp-ir[data-fl]") : null;
+    var b = ev.target.closest ? ev.target.closest(".sp-goto[data-fl]") : null;
     if (b) { if (ev.preventDefault) ev.preventDefault(); fl.handle(ev, "click"); }
   });
   root.addEventListener("input", function (ev) {

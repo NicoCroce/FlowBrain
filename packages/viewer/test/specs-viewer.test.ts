@@ -150,7 +150,7 @@ describe("Specifications screen", () => {
   it("choosing several brains: cases count only what is chosen, the rest is named and the choice is saved", () => {
     const local = new Map<string, string>();
     const v = mount(data(), { local });
-    expect(v.page()).toContain('data-action="cerebro" data-k="" aria-pressed="true">All</button>');
+    expect(v.page()).toContain('data-action="brain" data-k="" aria-pressed="true">All</button>');
     v.touch({ "data-action": "brain", "data-k": "back" });
     // Back only: "pagar" becomes met (its back rule has a test) and "Ver el recibo" (front only) is not there.
     expect([...v.page().matchAll(/<div class="fd-figure[^"]*"[^>]*><b[^>]*>(\d+)<\/b>/g)].map((m) => m[1]).slice(0, 4)).toEqual(["1", "1", "0", "1"]);
@@ -159,7 +159,7 @@ describe("Specifications screen", () => {
     expect(v.cases()).toEqual(["Pagar el carrito"]);
     expect(v.list()).toContain("1 more brain outside the chosen ones: front.");
     expect(v.list()).not.toContain('<tr><th scope="row">front</th>');
-    expect(v.list()).toContain('<span class="chip sp-brain fuera"');
+    expect(v.list()).toContain('<span class="chip sp-brain outside"');
     expect(JSON.parse(local.get("flowbrain.specs.brains")!)).toEqual(["back"]);
     // Opened again, it remembers the choice; choosing all returns to "All".
     const other = mount(data(), { local });

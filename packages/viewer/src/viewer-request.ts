@@ -402,7 +402,7 @@ export const REQUEST_JS = String.raw`
   // screen handles data-action="request" with add(type, k).
   function button(o) {
     var d = def(o.type), ks = o.keys || (d && d.keys ? d.keys(o.k, {}) : []), y = ya(o.type, o.k, ks) === true, e = y ? null : statusOf(o.type, ks);
-    return '<button type="button" class="button sp-request' + (y ? " en-list" : "") + '" data-action="request" data-type="' + esc(o.type) + '" data-k="' + esc(o.k) + '" data-et="' + esc(o.et) + '" aria-pressed="' + y + '" title="' + esc(y ? TEXTS.titleAlready : TEXTS.title) + '">' + esc(y ? TEXTS.already : e && !e.ok ? TEXTS.otherTime : o.et) + "</button>" + htmlMark(e);
+    return '<button type="button" class="button sp-request' + (y ? " in-list" : "") + '" data-action="request" data-type="' + esc(o.type) + '" data-k="' + esc(o.k) + '" data-et="' + esc(o.et) + '" aria-pressed="' + y + '" title="' + esc(y ? TEXTS.titleAlready : TEXTS.title) + '">' + esc(y ? TEXTS.already : e && !e.ok ? TEXTS.otherTime : o.et) + "</button>" + htmlMark(e);
   }
   // Changes the already painted buttons without repainting the screen (so what was being looked at does not close).
   function markItem() {
@@ -419,7 +419,7 @@ export const REQUEST_JS = String.raw`
         var e = y ? null : statusOf(type, ks);
         b.setAttribute("aria-pressed", String(y));
         b.setAttribute("title", y ? TEXTS.titleAlready : TEXTS.title);
-        if (b.classList) { if (y) b.classList.add("en-list"); else b.classList.remove("en-list"); }
+        if (b.classList) { if (y) b.classList.add("in-list"); else b.classList.remove("in-list"); }
         b.textContent = y ? TEXTS.already : e && !e.ok ? TEXTS.otherTime : (b.getAttribute("data-et") || "");
         putMark(b, htmlMark(e));
       }
@@ -663,12 +663,12 @@ export const REQUEST_JS = String.raw`
     if (el) {
       var before = typeof el.scrollTop === "number" ? el.scrollTop : 0;
       el.innerHTML = htmlPanel();
-      el.className = "sp-panel" + (E.panel ? " abierto" : "");
+      el.className = "sp-panel" + (E.panel ? " open" : "");
       if (typeof el.scrollTop === "number") el.scrollTop = before;
     }
     var b = elem("request-tray"); if (b) b.innerHTML = htmlTray();
     var body = typeof document !== "undefined" ? document.body : null;
-    if (body && body.classList) { if (E.panel) body.classList.add("con-pedido"); else body.classList.remove("con-pedido"); }
+    if (body && body.classList) { if (E.panel) body.classList.add("with-request"); else body.classList.remove("with-request"); }
     adjustHeight();
     if (E.onFinish && !RESOLVING) { RESOLVING = true; setTimeout(resolveStage, 0); }
   }

@@ -192,7 +192,7 @@ export const MAP_JS =
     xs.forEach(function (x) { (byType[x.t] = byType[x.t] || []).push(x); });
     var types = Object.keys(byType).sort(byOrder), one = types.length === 1;
     if (!types.length) return "";
-    return '<h2 class="title-section">' + L("Product and services", "Producto y servicios") + '</h2><div class="groups-impact' + (one ? " uno" : "") + '">' + types.map(function (t) {
+    return '<h2 class="title-section">' + L("Product and services", "Producto y servicios") + '</h2><div class="groups-impact' + (one ? " single" : "") + '">' + types.map(function (t) {
       var ys = byType[t], vis = one ? ys.slice(0, viewStart) : ys.slice(0, COLUMN);
       var missing = Math.min(VIEW_START, ys.length - vis.length);
       var mas = one
@@ -344,7 +344,7 @@ export const MAP_JS =
     var item = function (x) { return "<li>" + bound(x.id) + " <small>· " + (SIM[x.id] ? "<code>" + esc(where(x.id)) + "</code> · " : "") + (x.level > 1 ? L("depth ", "profundidad ") + x.level : L("direct", "directo")) + linkImp(x) + "</small><br><small>" + esc(x.because) + "</small></li>"; };
     var types = Object.keys(byType).sort(byOrder);
     return flDet.result(xs, "", DET.active === "affects" ? '<button type="button" class="button" id="copy-impact">' + L("Copy as list", "Copiar como lista") + "</button>" : "") +
-      '<div class="groups-impact' + (types.length === 1 ? " uno" : "") + '">' + types.map(function (t) {
+      '<div class="groups-impact' + (types.length === 1 ? " single" : "") + '">' + types.map(function (t) {
         return '<section class="group-impact" data-type="' + t + '"><h2>' + pointT(t) + " " + esc(upper(titleT(t, 2))) + ' <small class="count">' + byType[t].length + "</small></h2>" +
           '<ul class="list">' + byLevel(byType[t]).map(item).join("") + "</ul></section>";
       }).join("") + "</div>";

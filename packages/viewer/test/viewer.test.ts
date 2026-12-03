@@ -60,7 +60,7 @@ describe("viewer.html", () => {
     // The button goes before the panel: with Tab you reach the button (which makes it peek) and from there inside the panel.
     expect(html.indexOf('id="m3-left-btn"')).toBeLessThan(html.indexOf('<aside id="m3-left"'));
     expect(html).toContain('localStorage.getItem("flowbrain-m3-left")');
-    expect(html).toMatch(/prefers-reduced-motion: reduce\) \{ #app\.left-plegada \.m3-left/);
+    expect(html).toMatch(/prefers-reduced-motion: reduce\) \{ #app\.left-folded \.m3-left/);
   });
 
   it("the 3D Map carries the core's full traceability, and with the page data builds an endpoint's chain", async () => {
