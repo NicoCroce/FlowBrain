@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 0.15.0 · 2026-12-03
 
 - **Incompatible: el código, los contratos y los fixtures pasan a inglés (decisión 320).** Cambia lo que ve un cliente del MCP, de los JSON y de los archivos del proyecto; el comportamiento es el mismo (se midió con un banco de equivalencia antes y después). La documentación sigue en castellano.
 - **Herramientas del MCP renombradas** (contrato 2): `buscar_nodo` → `find_node`, `recorrer_grafo` → `walk_graph`, `contrato_de` → `contract_of`, `trazar` → `trace`, `trazabilidad` → `traceability`, `funcionalidad` → `feature`, `recorrido` → `walk`, `pantalla` → `screen`, `quien_llama` → `who_calls`, `impacto` → `impact`, `riesgo` → `risk`, `deriva` → `drift`, `paridad` → `parity`, `especificaciones` → `specs`, `fidelidad` → `fidelity`, `sin_asociar` → `unassigned`, `conexiones` → `connections` (`infra` queda igual). Sus parámetros y las claves de las respuestas también (`otherBrains`, `usedInOtherBrains`, `inOtherBrains`, `callsOtherBrains`, `at` en la traza, confianza `medium`).
