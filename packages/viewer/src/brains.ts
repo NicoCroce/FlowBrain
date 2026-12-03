@@ -58,6 +58,36 @@ export function brainsData(brains: ViewerBrain[], crossings: Crossing[], connect
     }
   }
   const cross = [...travel.values()].sort((x, y) => (x.to + x.b < y.to + y.b ? -1 : 1));
+  // On the map the line leaves from the file where the call is written, front or back alike: it is what the code says,
+  // whatever the project calls that file (a hook, a repository, a client). The screens that reach the call are joined
+  // to that file, so the chain reads screen → file → the other brain's endpoint. Only when the file is not a piece of
+  // the graph (a brain without a code index, a file left out of it) the line falls back to who was known to make the
+  // call: each screen, else the service; the map says so on that piece.
+  const typeOf = new Map(parts.flatMap((p) => p.nodes.map((n) => [n.id, n.t] as [string, string])));
+  const drawn = new Set(parts.flatMap((p) => p.map3d.edges.map((a) => `${a[0]}\u0000${a[1]}\u0000${a[2]}`)));
+  const lines = new Map<string, [string, string, string, number]>();
+  const line = (a: string, b: string, verb: string) => {
+    const k = `${a}\u0000${b}\u0000${verb}`;
+    if (drawn.has(k)) return;
+    const v = lines.get(k);
+    if (v) v[3]++;
+    else lines.set(k, [a, b, verb, 1]);
+  };
+  const noFile = new Set<string>();
+  for (const x of crossings) {
+    const b = `${x.toward.brain}/${x.toward.endpoint}`;
+    const file = `${x.from.brain}/${x.from.evidence.split("#")[0]}`;
+    if (typeOf.get(file) === "file") {
+      line(file, b, "calls");
+      for (const s of x.from.screens) line(`${x.from.brain}/${s}`, file, "walk");
+    } else {
+      for (const origin of x.from.screens.length ? x.from.screens : [x.from.svc]) {
+        line(`${x.from.brain}/${origin}`, b, "calls");
+        noFile.add(`${x.from.brain}/${origin}`);
+      }
+    }
+  }
+  const mapLines = [...lines.values()].sort((x, y) => (x[0] + x[1] + x[2] < y[0] + y[1] + y[2] ? -1 : 1));
   // Impact and the relations between features also cross brains: a front end's screen calls a
   // back end's endpoint, and that screen's feature uses the one that implements the endpoint. Without this, changing a
   // back-end table never reached the screens that show it.
@@ -125,9 +155,11 @@ export function brainsData(brains: ViewerBrain[], crossings: Crossing[], connect
     map3d: {
       edges: [
         ...parts.flatMap((p) => p.map3d.edges),
-        ...cross.map((x) => [x.to, x.b, "calls", x.times] as [string, string, string, number]),
+        ...mapLines,
         ...byPackage.filter((x) => !x.to.includes("/feat-")).map((x) => [x.to, x.b, x.v, 1] as [string, string, string, number]),
       ],
+      // Pieces a line to another brain leaves from only because the file where the call is written is not in the graph.
+      noFile: [...noFile].sort(),
       use: Object.assign({}, ...parts.map((p) => p.map3d.use)) as Record<string, number>,
       parents: { feat: Object.assign({}, ...parts.map((p) => p.map3d.parents.feat)) as Record<string, string>, svc: Object.assign({}, ...parts.map((p) => p.map3d.parents.svc)) as Record<string, string> },
     },

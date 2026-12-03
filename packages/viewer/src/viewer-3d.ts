@@ -141,6 +141,13 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
   var S = { hiddenTypes: hiddenInitial, hiddenVerbs: {}, sizeMode: "usage", scale: 0.6, group: "feat", labels: "none", selId: null, query: "",
     dragChildren: true, rotating: true, isolate: false, hiddenIds: {}, shownIds: {}, hiddenBrains: {}, allItem: {}, tabC: null, intensity: 0.4, lines: 0.6,
     pulses: !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) };
+  // A line to another brain leaves from the file where the call is written. Those files stay on even with their type
+  // switched off, or the lines between brains would have nowhere to leave from; "Turn all off" switches them off too.
+  var CROSS_FILE = {}, NO_FILE = {};
+  E.forEach(function (e) { if (e.to.c !== e.b.c && e.verb === "calls" && e.to.type === "file") CROSS_FILE[e.to.id] = true; });
+  (M.noFile || []).forEach(function (id) { NO_FILE[id] = true; });
+  function showCrossFiles() { Object.keys(CROSS_FILE).forEach(function (id) { if (S.hiddenTypes[by[id].type]) S.shownIds[id] = true; }); }
+  showCrossFiles();
 
   function setParents(mode) {
     var P = mode === "none" ? {} : M.parents[mode] || {};
@@ -922,7 +929,9 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
   function goTo(id) {
     var n = by[id];
     if (!n) return;
-    if (S.hiddenTypes[n.type] || S.hiddenIds[n.id]) { S.hiddenTypes[n.type] = false; delete S.hiddenIds[n.id]; updateActive(); rearrange(0.4); }
+    // A piece already on by itself (switched on by hand, or a file a line to another brain leaves from) does not switch its whole type on.
+    var typeOff = S.hiddenTypes[n.type] && !S.shownIds[n.id];
+    if (typeOff || S.hiddenIds[n.id]) { if (typeOff) S.hiddenTypes[n.type] = false; delete S.hiddenIds[n.id]; updateActive(); rearrange(0.4); }
     select(id); focus(n);
   }
   var PRESETS = [["product", ["Product", "Producto"], ["feat", "endpoint", "table"]], ["arquitectura", ["Architecture", "Arquitectura"], ["svc", "repo", "lib", "ext", "queue", "db"]],
@@ -1040,7 +1049,11 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     // relation (calls and also reads), it says how many relations there are.
     var rels = n.adj.length > n.deg ? L(" (" + num(n.adj.length) + " relations)", " (" + num(n.adj.length) + " relaciones)") : "";
     var cnx = n.adj.length ? folded(L("Connections by brain · " + num(n.deg) + rels, "Conexiones por cerebro · " + num(n.deg) + rels), connectionsOf(n)) : missing(n.type === "component" ? looseComponent(n) : L("No relation in the graph joins it to another piece.", "Ninguna relación del grafo la une a otra pieza."));
-    return line + rec + cnx;
+    // Why this piece is where a line to another brain leaves from.
+    var crossing = CROSS_FILE[n.id] ? missing(L("A call to another brain is written in this file: the line leaves from here, and the file stays on even with Files switched off.", "En este archivo está escrita una llamada a otro cerebro: la línea sale de acá, y el archivo queda prendido aunque Archivos esté apagado."))
+      : NO_FILE[n.id] ? missing(L("Its line to another brain leaves from here because the file where the call is written is not a piece of the graph (it is not indexed as a node).", "Su línea a otro cerebro sale de acá porque el archivo donde está escrita la llamada no es una pieza del grafo (no está indexado como nodo)."))
+      : "";
+    return line + rec + cnx + crossing;
   }
   function ui() {
     var actual = presetCurrent();
@@ -1301,7 +1314,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     else if (d.allItem) S.allItem[d.allItem] = !S.allItem[d.allItem];
     else if (d.focusBrain) { var fc = Number(d.focusBrain); cam.goal = { x: OX[fc], y: OY[fc], z: OZ[fc], dist: Math.max(600, (BRS[fc] || 260) * 3.1) }; }
     else if (d.types) { S.shownIds = {}; TYPES.forEach(function (t) { S.hiddenTypes[t[0]] = d.types === "none"; }); updateActive(); rearrange(0.3); }
-    else if (d.type) { N.forEach(function (x) { if (x.type === d.type) delete S.shownIds[x.id]; }); S.hiddenTypes[d.type] = !S.hiddenTypes[d.type]; updateActive(); rearrange(0.3); }
+    else if (d.type) { N.forEach(function (x) { if (x.type === d.type) delete S.shownIds[x.id]; }); S.hiddenTypes[d.type] = !S.hiddenTypes[d.type]; showCrossFiles(); updateActive(); rearrange(0.3); }
     else if (d.verb) { S.hiddenVerbs[d.verb] = !S.hiddenVerbs[d.verb]; buildSprings(); }
     else if (d.showHidden) { S.hiddenIds = {}; updateActive(); }
     else if (d.tam) S.sizeMode = d.tam;
@@ -1353,7 +1366,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     if (!b) return;
     var p = PRESETS.filter(function (x) { return x[0] === b.dataset.preset; })[0];
     TYPES.forEach(function (t) { S.hiddenTypes[t[0]] = !!p[2] && p[2].indexOf(t[0]) < 0; });
-    updateActive(); rearrange(0.3); ui();
+    showCrossFiles(); updateActive(); rearrange(0.3); ui();
   });
   $("m3-find").addEventListener("input", function (ev) { S.query = ev.target.value; S.allRes = false; results(); });
   $("m3-res").addEventListener("click", function (ev) { var b = ev.target.closest ? ev.target.closest("[data-all-res]") : null; if (b) { S.allRes = !S.allRes; results(); } });
