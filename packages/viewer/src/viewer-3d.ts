@@ -993,6 +993,13 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
    * with its figure in view, the end-to-end walk and the connections by brain. What cannot be shown
    * says why.
    */
+  /** Why a component has no relation: nobody draws it in what is indexed. It says how a use is recognized and where to look. */
+  function looseComponent(n) {
+    // Plain text: missing() escapes it.
+    var pkg = ((byId[n.id] || {}).at || {}).package, tag = "<" + n.name + " />";
+    return L("Nothing indexed draws this component. A use is recognized when a file imports it by its package name" + (pkg ? " (" + pkg + ")" : "") + " and writes it as a tag (" + tag + ", or in the template of a single-file component). So either nobody uses it yet, or the repo that uses it isn't in this project, or it's drawn in a way the index doesn't read: check Fidelity for the file that should use it.",
+      "Nada de lo indexado dibuja este componente. Un uso se reconoce cuando un archivo lo importa por el nombre de su paquete" + (pkg ? " (" + pkg + ")" : "") + " y lo escribe como etiqueta (" + tag + ", o en la plantilla de un componente de un solo archivo). Entonces: o todavía nadie lo usa, o el repo que lo usa no está en este proyecto, o se dibuja de una forma que el índice no lee: revisá Fidelidad del archivo que debería usarlo.");
+  }
   function connectionsInMap(x) {
     var n = by[x.id];
     if (!n) return missing(L("This piece has no point on the 3D map (its file isn't indexed as a node, or it's a table without a page): its uses and connections aren't counted.", "Esta pieza no tiene punto en el mapa 3D (su archivo no está indexado como nodo, o es una tabla sin página): no se cuentan sus usos ni sus conexiones."));
@@ -1009,7 +1016,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     // The same figure as the line above: connected pieces (without repeating). If two pieces are joined by more than one
     // relation (calls and also reads), it says how many relations there are.
     var rels = n.adj.length > n.deg ? L(" (" + num(n.adj.length) + " relations)", " (" + num(n.adj.length) + " relaciones)") : "";
-    var cnx = n.adj.length ? folded(L("Connections by brain · " + num(n.deg) + rels, "Conexiones por cerebro · " + num(n.deg) + rels), connectionsOf(n)) : missing(L("No relation in the graph joins it to another piece.", "Ninguna relación del grafo la une a otra pieza."));
+    var cnx = n.adj.length ? folded(L("Connections by brain · " + num(n.deg) + rels, "Conexiones por cerebro · " + num(n.deg) + rels), connectionsOf(n)) : missing(n.type === "component" ? looseComponent(n) : L("No relation in the graph joins it to another piece.", "Ninguna relación del grafo la une a otra pieza."));
     return line + rec + cnx;
   }
   function ui() {

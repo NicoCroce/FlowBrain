@@ -344,12 +344,13 @@ export function compile(entries: Inputs): Outputs {
     }
     // Front-end screens: each belongs to the service whose root contains its component (or to the repo, if it has none).
     const svcs = pages.filter((q) => q.fm.type === "svc" && (q.fm.lives_in ?? []).includes(a.repo));
+    const isFolder = (path: string) => a.files.some((x) => x.path.startsWith(`${path}/`));
+    const roots = svcs.map((q) => ({ id: q.fm.id, root: serviceRoot(q.fm.entry_points, isFolder) }));
     const ownerOf = (file: string) => {
-      const precise = svcs.filter((q) => {
-        const r = serviceRoot(q.fm.entry_points);
-        return r !== null && (r === "" || file === r || file.startsWith(`${r}/`));
-      });
-      const chosen = (precise.length ? precise : svcs).map((q) => q.fm.id).sort(cmp)[0];
+      const precise = roots.filter(({ root: r }) => r !== null && (r === "" || file === r || file.startsWith(`${r}/`)));
+      // Of the services whose root contains the file, the most specific one: `packages/server` before the whole repo.
+      const deepest = Math.max(...precise.map((x) => x.root!.length));
+      const chosen = (precise.length ? precise.filter((x) => x.root!.length === deepest) : roots).map((x) => x.id).sort(cmp)[0];
       return chosen ?? a.repo;
     };
     let repoScreens: Array<{ id: string; attributes: { components: string[] } }> = [];
@@ -447,7 +448,7 @@ export function compile(entries: Inputs): Outputs {
       const inRepo = pages.filter((q) => q.fm.type === "svc" && (q.fm.lives_in ?? []).includes(repo));
       // In a monorepo, only the services whose root (by entry_points) contains the path or is inside it.
       const precise = inRepo.filter((q) => {
-        const r = serviceRoot(q.fm.entry_points);
+        const r = serviceRoot(q.fm.entry_points, (path) => [...structure.keys()].some((k) => k.startsWith(`${repo}:${path}/`)));
         return r !== null && (r === "" || m[2] === r || m[2]!.startsWith(`${r}/`) || r.startsWith(`${m[2]}/`));
       });
       // A folder where the repo's index sees no file (misspelled, moved or deleted) implements nothing.
@@ -552,11 +553,20 @@ export function compile(entries: Inputs): Outputs {
 
 // ---------- helpers ----------
 
-/** Folder common to the entry points of a service (`""` = the whole repo; `null` = not declared). */
-export function serviceRoot(points: Record<string, string> | undefined): string | null {
-  const dirs = Object.values(points ?? {}).map((v) => {
+/** Keys of `entry_points` whose value is the service's folder, not a file in it (`raiz` is the name from before the English rename). */
+const ROOT_KEYS = new Set(["root", "raiz"]);
+
+/**
+ * Folder common to the entry points of a service (`""` = the whole repo; `null` = not declared). An entry is a file
+ * and counts by its folder, unless it is a folder itself: the `root` key (what a draft writes: the package's folder),
+ * a path that ends in `/`, or one `isFolder` knows as a folder of the repo (it has indexed files under it).
+ */
+export function serviceRoot(points: Record<string, string> | undefined, isFolder?: (path: string) => boolean): string | null {
+  const dirs = Object.entries(points ?? {}).map(([k, v]) => {
     const t = v.replace(/^\.\/?/, "");
-    return (t.endsWith("/") ? t.slice(0, -1) : t.includes("/") ? t.slice(0, t.lastIndexOf("/")) : "").split("/").filter(Boolean);
+    const clean = t.replace(/\/+$/, "");
+    const folder = t.endsWith("/") || ROOT_KEYS.has(k) || (clean !== "" && !!isFolder?.(clean));
+    return (folder ? clean : t.includes("/") ? t.slice(0, t.lastIndexOf("/")) : "").split("/").filter(Boolean);
   });
   if (dirs.length === 0) return null;
   const common: string[] = [];

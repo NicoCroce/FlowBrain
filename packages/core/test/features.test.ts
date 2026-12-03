@@ -44,6 +44,14 @@ describe("features", () => {
     expect(serviceRoot({ to: "apps/bff/src/main.ts", b: "apps/bff/src/routes/" })).toBe("apps/bff/src");
     expect(serviceRoot({ root: "." })).toBe("");
     expect(serviceRoot(undefined)).toBeNull();
+    // `root` is the service's folder (what a draft writes), not a file in it: its parent is not the root.
+    expect(serviceRoot({ root: "packages/server" })).toBe("packages/server");
+    expect(serviceRoot({ root: "./packages/server/" })).toBe("packages/server");
+    expect(serviceRoot({ raiz: "packages/server" })).toBe("packages/server");
+    expect(serviceRoot({ root: "packages/server", startup: "packages/server/src/main.ts" })).toBe("packages/server");
+    // Any other key is a file unless the repo has files under that path.
+    expect(serviceRoot({ api: "apps/bff" })).toBe("apps");
+    expect(serviceRoot({ api: "apps/bff" }, (path) => path === "apps/bff")).toBe("apps/bff");
   });
 
   it("code generates implements only from the monorepo service that contains the path", () => {

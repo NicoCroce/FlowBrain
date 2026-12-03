@@ -708,7 +708,9 @@ function extract(repo: SourceRepo, progress?: (fraction: number) => void): Extra
 
   // ---------- Components across packages (a design system and whoever uses it) ---------- A library is published for
   // another to import: its package.json says where to enter (`main`, `exports`…).
-  // An app does not say so. Only a library's components are graph pieces; an app's are already its screens.
+  // An app does not say so. Only a library's components are graph pieces; an app's are already its screens. A library
+  // is not always of interface (a server with `main` is one too): which of its exports are components is decided by
+  // `componentsExported`.
   const libraries = new Map<string, string | null>();
   /** Name of the library that the package is, or `null` if it is not. */
   const library = (pkg: string): string | null => {
@@ -731,16 +733,43 @@ function extract(repo: SourceRepo, progress?: (fraction: number) => void): Extra
   const NOT_SOURCE = /\.(stories|story|test|spec|page|demo|example|examples|docs)\.[^.]+$|(^|\/)(__tests__|__mocks__|stories|demos?|examples?)\//;
   // With an initial capital and some lowercase: `COLORS` or `API_URL` are constants, not components.
   const isComponent = (n: string) => /^[A-Z][A-Za-z0-9]*$/.test(n) && /[a-z]/.test(n);
-  /** Components a library file exports: functions, classes and constants with a component name. */
+  /** Whether the file has markup: a JSX file (by its extension, or a `.js` with JSX inside) or a single-file component. */
+  const hasMarkup = (sf: ts.SourceFile, file: string): boolean => {
+    if (/\.[jt]sx$/.test(file) || EXT_SFC.test(file)) return true;
+    const jsx = (n: ts.Node): boolean => ts.isJsxElement(n) || ts.isJsxSelfClosingElement(n) || ts.isJsxFragment(n) || !!ts.forEachChild(n, jsx);
+    return jsx(sf);
+  };
+  /** A class that declares itself a component: `@Component` (Angular, Stencil, Vue class components), `@customElement` (Lit). */
+  const declaredComponent = (st: ts.ClassDeclaration) =>
+    (ts.getDecorators(st) ?? []).some((d) => {
+      const e = ts.isCallExpression(d.expression) ? d.expression.expression : d.expression;
+      return ts.isIdentifier(e) && (e.text === "Component" || e.text === "customElement");
+    });
+  /**
+   * Components a library file exports. A component is what is drawn, so a name with a capital is not enough: a library
+   * of a back end (a server published in the monorepo for its types) exports controllers, services and repositories
+   * with the same kind of name, and nobody draws those. It counts when it is declared where there is markup (a function
+   * or a constant; a class only if it extends another, as a class component does) or it says so itself without markup:
+   * a class decorated as a component, or a constant made by an element factory (`styled.button\`…\``,
+   * `styled(Base)\`…\``: a template tagged by a member or a call, not `gql\`…\``). The rest are already pieces of the
+   * code index (classes and methods).
+   */
   const componentsExported = (sf: ts.SourceFile, file: string): RawComponent[] => {
     if (NOT_SOURCE.test(file)) return [];
     const out = new Map<string, number>();
     const exported = (st: ts.Statement) => ts.canHaveModifiers(st) && !!ts.getModifiers(st)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
+    const markup = hasMarkup(sf, file);
     const locals = new Map<string, number>();
     for (const st of sf.statements) {
       const names: string[] = [];
-      if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name) names.push(st.name.text);
-      if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && d.initializer) names.push(d.name.text);
+      if (ts.isFunctionDeclaration(st) && st.name && markup) names.push(st.name.text);
+      if (ts.isClassDeclaration(st) && st.name && (declaredComponent(st) || (markup && !!st.heritageClauses?.some((h) => h.token === ts.SyntaxKind.ExtendsKeyword)))) names.push(st.name.text);
+      if (ts.isVariableStatement(st)) {
+        for (const d of st.declarationList.declarations) {
+          if (!ts.isIdentifier(d.name) || !d.initializer) continue;
+          if (markup || (ts.isTaggedTemplateExpression(d.initializer) && !ts.isIdentifier(d.initializer.tag))) names.push(d.name.text);
+        }
+      }
       for (const n of names) {
         locals.set(n, line(st));
         if (exported(st) && isComponent(n)) out.set(n, line(st));

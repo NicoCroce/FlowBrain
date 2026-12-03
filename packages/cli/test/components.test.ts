@@ -172,6 +172,58 @@ describe("components across packages", () => {
     expect(r.stdout).toContain("svc-web:screen:/pedidos");
   });
 
+  it("a back-end package published in its monorepo gives no components, and each package's pieces belong to its own service", async () => {
+    const p = join(dir, "mono");
+    await mkdir(join(p, ".git"), { recursive: true });
+    await write(p, {
+      "package.json": '{ "name": "mono", "private": true, "workspaces": ["packages/*"] }',
+      // The server is published for the front end to import its types: it has `main`, like a library.
+      "packages/api/package.json": '{ "name": "@mono/api", "main": "index.ts", "dependencies": { "express": "4.0.0" } }',
+      "packages/api/index.ts": 'export * from "./src/orders.controller";\nexport * from "./src/orders.service";\n',
+      "packages/api/src/orders.service.ts":
+        'export class OrdersService {\n  all() {\n    return [];\n  }\n}\nexport const OrderStatus = { open: "open" };\nexport function BuildOrder() {\n  return {};\n}\nexport const OrdersQuery = sql`select 1`;\ndeclare const sql: (x: TemplateStringsArray) => string;\n',
+      "packages/api/src/orders.controller.ts":
+        'import { OrdersService } from "./orders.service";\n\nexport class BaseController {}\nexport class OrdersController extends BaseController {\n  list() {\n    return new OrdersService().all();\n  }\n}\n',
+      "packages/api/src/server.ts":
+        'import express from "express";\nimport { OrdersController } from "./orders.controller";\n\nconst app = express();\napp.get("/orders", (_req, res) => {\n  res.json(new OrdersController().list());\n});\napp.listen(3000);\n',
+      // The design system: what it draws, also without markup when it says so (a styled element, a decorated class).
+      "packages/ui/package.json": '{ "name": "@mono/ui", "main": "src/index.ts" }',
+      "packages/ui/src/Button.tsx": "export function Button(props: { text: string }) {\n  return <button>{props.text}</button>;\n}\n",
+      "packages/ui/src/Badge.tsx": "export const Badge = () => <span />;\nexport class BadgeStore {}\n",
+      "packages/ui/src/styles.ts": 'declare const styled: { h1: (x: TemplateStringsArray) => unknown };\nexport const Title = styled.h1`font-size: 2rem;`;\nexport const Theme = { dark: true };\nexport class ThemeStore {}\n',
+      "packages/ui/src/chip.ts": 'declare const customElement: (tag: string) => (c: unknown) => void;\n@customElement("x-chip")\nexport class Chip {}\n',
+      "packages/ui/src/index.ts": 'export { Button } from "./Button";\nexport { Badge } from "./Badge";\nexport { Title } from "./styles";\n',
+      "packages/web/package.json": '{\n  "name": "@mono/web",\n  "private": true,\n  "dependencies": {\n    "@mono/api": "workspace:*",\n    "@mono/ui": "workspace:*",\n    "react-router-dom": "6.0.0"\n  }\n}\n',
+      "packages/web/src/Orders.tsx":
+        'import { Button, Title } from "@mono/ui";\nimport { OrderStatus } from "@mono/api";\n\nexport function Orders() {\n  void fetch("/orders");\n  return (\n    <Title>\n      <Button text={OrderStatus.open} />\n    </Title>\n  );\n}\n',
+      "packages/web/src/App.tsx": 'import { createBrowserRouter } from "react-router-dom";\nimport { Orders } from "./Orders";\n\nexport const router = createBrowserRouter([{ path: "/orders", element: <Orders /> }]);\n',
+    });
+    const x = await tsParser.extract(readRepo(p));
+    expect(x.files.flatMap((a) => (a.components ?? []).map((c) => `${a.path}#${c.name}`))).toEqual(["packages/ui/src/Badge.tsx#Badge", "packages/ui/src/Button.tsx#Button", "packages/ui/src/chip.ts#Chip", "packages/ui/src/styles.ts#Title"]);
+    // The server's classes are still pieces of the code index.
+    const symbols = x.files.find((a) => a.path === "packages/api/src/orders.controller.ts")!.symbols.map((s) => s.name);
+    expect(symbols).toEqual(expect.arrayContaining(["OrdersController", "OrdersController.list"]));
+
+    const reg = join(p, ".flowbrain");
+    await mkdir(reg, { recursive: true });
+    await createRegistry(reg, p, [p], false);
+    const c = await execute(["brains", "apply", "--root", reg], { FLOWBRAIN_COMMAND: "flowbrain" }, p, async () => "");
+    expect(c.code, c.stderr).toBe(0);
+    const g = await graph(join(reg, "mono"));
+    // The draft of each service names its package's folder (`root: packages/api`): that folder is its root, not `packages`.
+    expect(await readFile(join(reg, "mono/technology/svc-api.md"), "utf8")).toMatch(/entry_points:\n\s+root: packages\/api\n/);
+    expect(g.nodes.filter((n) => n.type === "screen").map((n) => n.id)).toEqual(["svc-web:screen:/orders"]);
+    expect(g.nodes.filter((n) => n.type === "endpoint").map((n) => n.id)).toEqual(["svc-api:GET:/orders"]);
+    const comps = g.nodes.filter((n) => n.type === "component");
+    expect(comps.map((n) => n.name)).toEqual(["Badge", "Button", "Chip", "Title"]);
+    const uses = g.edges.filter((e) => e.verb === "uses").map((e) => `${e.from} → ${e.to.split(":").pop()}`);
+    expect(uses).toEqual(["svc-web:screen:/orders → Button", "svc-web:screen:/orders → Title"]);
+    // Every component is of the design system, none hangs from the server, and the only ones without a use are those nobody draws.
+    expect(comps.every((n) => (n.attributes as { package: string }).package === "@mono/ui")).toBe(true);
+    const joined = new Set(g.edges.filter((e) => e.verb === "uses").map((e) => e.to));
+    expect(comps.filter((n) => !joined.has(n.id)).map((n) => n.name)).toEqual(["Badge", "Chip"]);
+  });
+
   it("across brains: they are joined by package name, in the viewer, in the MCP's impact and in connections", async () => {
     const { reg } = await indexed(true);
     const brains = await Promise.all(
