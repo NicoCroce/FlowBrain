@@ -70,6 +70,23 @@ describe("the viewer's CSS and JavaScript use the same names", () => {
     expect([...dg].filter((a) => a !== "fit" && !handled("dataset\\.dg", a))).toEqual([]);
   });
 
+  it("every data attribute the JavaScript reads from a click is written under the same name", () => {
+    const camel = (s: string) => s.replace(/-([a-z0-9])/g, (_, c: string) => c.toUpperCase());
+    const written = new Set([...js.matchAll(/data-([a-z][a-z0-9-]*)\s*=/g)].map((m) => camel(m[1]!)));
+    // A segmented control writes `data-<name>` from its first argument: seg("group", …).
+    for (const m of js.matchAll(/\bseg\("([\w-]+)"/g)) written.add(camel(m[1]!));
+    for (const m of js.matchAll(/setAttribute\("data-([a-z0-9-]+)"/g)) written.add(camel(m[1]!));
+    const read = new Set([...js.matchAll(/dataset\.([A-Za-z_]\w*)/g)].map((m) => m[1]!));
+    // `var d = b.dataset;` and then `d.x`: every property read from that variable, in its file.
+    for (const text of Object.values(source)) {
+      for (const v of new Set([...text.matchAll(/(?:var|const|let)\s+(\w+)\s*=\s*[\w.()[\]"' ]*?\.dataset\s*[;,]/g)].map((m) => m[1]!))) {
+        for (const m of text.matchAll(new RegExp(`(?<![\\w.])${v}\\.([A-Za-z_]\\w*)`, "g"))) read.add(m[1]!);
+      }
+    }
+    expect(read.size).toBeGreaterThan(20);
+    expect([...read].filter((r) => !written.has(r)).sort()).toEqual([]);
+  });
+
   it("every CSS variable the JavaScript or the CSS reads is defined", () => {
     const defined = new Set([...css.matchAll(/(--[a-zA-Z][\w-]*)\s*:/g)].map((m) => m[1]!));
     // Set from JavaScript (setProperty): the detail's width and the header's height.

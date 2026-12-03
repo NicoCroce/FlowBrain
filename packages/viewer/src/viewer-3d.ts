@@ -962,7 +962,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
       (hidden.length ? '<p class="empty">' + L(hidden.join(" and ") + " are turned off in the left panel: that part of the flow isn't drawn.", "Hay " + hidden.join(" y ") + " apagados en el panel izquierdo: esa parte del recorrido no se dibuja.") + "</p>" : "") };
   }
   /** All connections of the chosen node: first those of its brain and then one group per other brain, with its color. */
-  var CAP_GROUP = 30;
+  var CAP_GROUP = 30, CAP_LOOSE = 8;
   function connectionsOf(sel) {
     var order = function (a, b) { return b.e.ev - a.e.ev || b.n.use - a.n.use || (a.n.id < b.n.id ? -1 : 1); };
     var groups = BRAINS.length ? BRAINS.map(function () { return []; }) : [[]];
@@ -985,7 +985,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
           var va = a.e.to === sel, verb = verbTxt(a.e.verb);
           return row(a.n, (va ? verb + " →" : "← " + verb) + (outside && a.e.ev > 1 ? " ×" + a.e.ev : ""), outside && !tabs ? '<span class="mc" style="color:' + colorC(i) + ";border-color:" + colorC(i) + '">' + esc(BRAINS[i].name) + "</span>" : "");
         }).join("") +
-        (xs.length > CAP_GROUP ? '<button type="button" class="btn" data-all-items="' + i + '">' + (S.allItem[i] ? L("Show less", "Ver menos") : L("Show all " + num(xs.length), "Ver las " + xs.length)) + "</button>" : "") + "</div>";
+        (xs.length > CAP_GROUP ? '<button type="button" class="btn" data-all-item="' + i + '">' + (S.allItem[i] ? L("Show less", "Ver menos") : L("Show all " + num(xs.length), "Ver las " + xs.length)) + "</button>" : "") + "</div>";
     }).join("");
   }
   /**
@@ -999,6 +999,29 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     var pkg = ((byId[n.id] || {}).at || {}).package, tag = "<" + n.name + " />";
     return L("Nothing indexed draws this component. A use is recognized when a file imports it by its package name" + (pkg ? " (" + pkg + ")" : "") + " and writes it as a tag (" + tag + ", or in the template of a single-file component). So either nobody uses it yet, or the repo that uses it isn't in this project, or it's drawn in a way the index doesn't read: check Fidelity for the file that should use it.",
       "Nada de lo indexado dibuja este componente. Un uso se reconoce cuando un archivo lo importa por el nombre de su paquete" + (pkg ? " (" + pkg + ")" : "") + " y lo escribe como etiqueta (" + tag + ", o en la plantilla de un componente de un solo archivo). Entonces: o todavía nadie lo usa, o el repo que lo usa no está en este proyecto, o se dibuja de una forma que el índice no lee: revisá Fidelidad del archivo que debería usarlo.");
+  }
+  /**
+   * Pieces of the map that no relation joins to another one, by type (the same count flowbrain status gives). In a
+   * healthy graph there are none, so they are said up front, with why and with every piece one click away.
+   */
+  function looseBox() {
+    var by = {}, order = [];
+    N.forEach(function (n) { if (n.adj.length) return; if (!by[n.type]) { by[n.type] = []; order.push(n.type); } by[n.type].push(n); });
+    if (!order.length) return "";
+    order.sort(function (a, b) { return by[b].length - by[a].length || (a < b ? -1 : 1); });
+    var total = order.reduce(function (s, t) { return s + by[t].length; }, 0);
+    var whole = order.some(function (t) { return by[t].length === counts[t]; });
+    return '<div class="m3-box m3-loose"><span class="lbl">' + L("Pieces with no relation", "Piezas sin ninguna relación") + '<span class="ct">' + num(total) + "</span></span>" +
+      '<p class="empty">' + L("Nothing in the graph joins them to another piece. A few can be real: something nobody uses yet. ", "Nada en el grafo las une a otra pieza. Algunas pueden ser reales: algo que todavía nadie usa. ") +
+      (whole ? L("A whole type alone is almost always a reading rule of the index, not your project: report it. ", "Un tipo entero suelto casi siempre es una regla de lectura del índice, no tu proyecto: reportalo. ") : "") +
+      L("Click one to see where it was read from; Fidelity says what the index could not read in that file.", "Hacé clic en una para ver de dónde se leyó; Fidelidad dice qué no pudo leer el índice en ese archivo.") + "</p>" +
+      order.map(function (t) {
+        var xs = by[t].slice().sort(function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1; }), k = "loose-" + t;
+        var view = S.allItem[k] ? xs : xs.slice(0, CAP_LOOSE);
+        return '<div class="m3-loose-type"><span class="lbl">' + sw(t) + esc(TYPE[t].label) + '<span class="ct">' + (xs.length === counts[t] ? L("all " + num(xs.length), "las " + num(xs.length)) : L(num(xs.length) + " of " + num(counts[t]), num(xs.length) + " de " + num(counts[t]))) + "</span></span>" +
+          view.map(function (n) { return row(n, MULTI ? BRAINS[n.c].name : ""); }).join("") +
+          (xs.length > CAP_LOOSE ? '<button type="button" class="btn" data-all-item="' + esc(k) + '">' + (S.allItem[k] ? L("Show less", "Ver menos") : L("Show all " + num(xs.length), "Ver las " + num(xs.length))) + "</button>" : "") + "</div>";
+      }).join("") + "</div>";
   }
   function connectionsInMap(x) {
     var n = by[x.id];
@@ -1039,7 +1062,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     $("m3-verbs").innerHTML = VERBS.map(function (v) { var x = !S.hiddenVerbs[v]; return '<button type="button" class="chip' + on(x) + '" aria-pressed="' + x + '" data-verb="' + v + '">' + esc(verbTxt(v)) + "</button>"; }).join("");
     $("m3-size").innerHTML = seg("tam", [["usage", L("Code usage", "Uso en código")], ["deg", L("Connections", "Conexiones")], ["uni", L("Equal", "Igual")]], S.sizeMode);
     $("m3-group").innerHTML = seg("group", [["feat", L("Feature", "Funcionalidad")], ["svc", L("Service", "Servicio")], ["none", L("No groups", "Sin grupos")]], S.group);
-    $("m3-label").innerHTML = seg("etq", [["large", L("Large", "Grandes")], ["all", L("All", "Todas")], ["none", L("None", "Ninguna")]], S.labels);
+    $("m3-label").innerHTML = seg("label", [["large", L("Large", "Grandes")], ["all", L("All", "Todas")], ["none", L("None", "Ninguna")]], S.labels);
     $("m3-scale-txt").textContent = S.scale.toFixed(1) + "×";
     var drag = $("m3-drag"), rot = $("m3-rot");
     drag.classList.toggle("on", S.dragChildren); drag.setAttribute("aria-pressed", S.dragChildren);
@@ -1144,13 +1167,13 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
         return '<div class="nb"><span class="short">' + esc(x.from) + " → " + esc(x.toward) + '</span><span class="vb">' + L((x.calls ? num(x.calls) + pl(x.calls, " call", " calls") : "no calls") + (x.declared ? (x.origin === "model" ? " · declared by a model" : "") : " · not declared"), (x.calls ? x.calls + " llamadas" : "sin llamadas") + (x.declared ? (x.origin === "model" ? " · lo declaró un modelo" : "") : " · sin declarar")) + "</span></div>";
       }).join("");
       root.innerHTML = '<div class="m3-empty"><h2 class="lbl">' + L("Brains", "Cerebros") + "</h2><p>" + L("Each brain is a group of repos. The golden lines are calls from one brain to another.", "Cada cerebro es un grupo de repos. Las líneas doradas son llamadas de un cerebro a otro.") + "</p>" + blocks +
-        '<div class="m3-box"><span class="lbl">' + L("What travels between brains", "Qué viaja entre cerebros") + "</span>" + (travels || '<p class="empty">' + L("Nothing: communication isn't active or no calls were detected.", "Nada: no hay comunicación activa o no se detectaron llamadas.") + "</p>") + "</div></div>";
+        '<div class="m3-box"><span class="lbl">' + L("What travels between brains", "Qué viaja entre cerebros") + "</span>" + (travels || '<p class="empty">' + L("Nothing: communication isn't active or no calls were detected.", "Nada: no hay comunicación activa o no se detectaron llamadas.") + "</p>") + "</div>" + looseBox() + "</div>";
       return;
     }
     if (!sel) {
       var top = N.filter(function (n) { return n.type === "table" || n.type === "endpoint" || n.type === "feat"; }).sort(function (a, b) { return b.use - a.use || (a.id < b.id ? -1 : 1); }).slice(0, 6);
       root.innerHTML = '<div class="m3-empty"><h2 class="lbl">' + L("Detail", "Detalle") + "</h2><p>" + L("Click a point to see what it is, how much the code uses it and what it connects to.", "Hacé clic en un punto para ver qué es, cuánto se usa en el código y con qué se conecta.") + "</p>" +
-        '<div class="m3-box"><span class="lbl">' + L("Most used", "Más usados") + "</span>" + top.map(function (n) { return row(n, L(num(n.use) + pl(n.use, " use", " uses"), n.use + " usos")); }).join("") + "</div></div>";
+        '<div class="m3-box"><span class="lbl">' + L("Most used", "Más usados") + "</span>" + top.map(function (n) { return row(n, L(num(n.use) + pl(n.use, " use", " uses"), n.use + " usos")); }).join("") + "</div>" + looseBox() + "</div>";
       return;
     }
     // Map header (the only thing that changes compared to the trace) and the single card of the piece.

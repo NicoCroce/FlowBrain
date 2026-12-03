@@ -7,6 +7,7 @@ import { compileDirWithViewer, brainsViewer, type ViewerBrain } from "@flowbrain
 import { init } from "./init.js";
 import { L } from "./locale.js";
 import { promotableDrafts, promote } from "./promote.js";
+import { unlinkedNotices } from "./state.js";
 
 /**
  * Several brains: `propose` explores a folder and leaves a draft `flowbrain.yaml` with what it could detect and
@@ -220,6 +221,8 @@ export interface BrainResult {
   extractorsNotices?: string[];
   /** Secrets masked when writing the index (how many, of what kind and in which file; never the value). */
   secretsNotices?: string[];
+  /** Pieces left with no relation after compiling, one line per type (dec. 325). */
+  unlinkedNotices?: string[];
   /** How long it took, in milliseconds. */
   ms: number;
 }
@@ -294,6 +297,8 @@ export async function applyBrain(c: Brain, progress?: Progress, extractors?: Ext
     const { outputs: outputs } = await compileDirWithViewer(c.root, progress);
     res.nodes = outputs.graph.nodes.length;
     res.relations = outputs.graph.edges.length;
+    const loose = unlinkedNotices(outputs.graph);
+    if (loose.length) res.unlinkedNotices = loose;
   } catch (e) {
     if (!(e instanceof CompileError)) throw e;
     res.errors.push(e.message);

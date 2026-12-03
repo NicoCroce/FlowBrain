@@ -51,8 +51,10 @@ describe("multi-brain viewer", () => {
     // The detail panel's edge is dragged to widen it.
     expect(html).toContain('id="m3-handle"');
     expect(html).toContain("var(--right, 300px)");
-    for (const piece of ["data-brain=", "data-focus-brain=", 'data-types="none"', "hiddenBrains", "data-all-items=", "data-tab-c=", "moveBrain", "m3-handle", "COLOR_C"]) expect(GRAPH3D_JS).toContain(piece);
+    for (const piece of ["data-brain=", "data-focus-brain=", 'data-types="none"', "hiddenBrains", "data-all-item=", "data-tab-c=", "moveBrain", "m3-handle", "COLOR_C"]) expect(GRAPH3D_JS).toContain(piece);
     expect(() => new Function(GRAPH3D_JS)).not.toThrow();
+    // The pieces with no relation are listed in the panel shown when nothing is chosen: the one of a single brain and the one of several.
+    expect(GRAPH3D_JS.match(/\+ looseBox\(\) \+/g)).toHaveLength(2);
   });
 
   it("the 3D map speaks English by default and Spanish with the switch, and redoes its panels on changing language", () => {

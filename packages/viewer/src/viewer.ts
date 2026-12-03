@@ -591,6 +591,10 @@ a.nb { text-decoration: none; }
 .m3-brain-count { cursor: default; min-height: 28px; } .m3-brain-count .vb { white-space: normal; text-align: right; }
 .m3-sub { margin-top: 8px; }
 .m3-box { display: flex; flex-direction: column; gap: 6px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+/* Pieces no relation joins to another: said up front, with the attention border of a known gap. */
+.m3-loose { border-color: var(--attention-border); } .m3-loose p { margin: 0; font-size: 13px; }
+.m3-loose .lbl { display: flex; align-items: center; gap: 8px; } .m3-loose .lbl .ct { text-transform: none; letter-spacing: 0; }
+.m3-loose-type { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 .m3-head { display: flex; flex-direction: column; gap: 8px; padding: 0 4px; }
 .m3-type { display: flex; align-items: center; gap: 8px; } .m3-type .lbl { color: var(--mid); }
 .m3-pinned { margin-left: auto; font-size: 11px; color: var(--sel-text); border: 1px solid #36457A; border-radius: 999px; padding: 2px 8px; }

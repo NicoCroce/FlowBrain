@@ -60,7 +60,7 @@ import { createMulti } from "@flowbrain/mcp";
 import { annotate, BUDGET_HOOK, TARGETS, writeRules, generateRules, hookSessionEnd, hookUserPromptSubmit, repoName, repoOf, type Target } from "@flowbrain/hooks";
 import { draftDir } from "@flowbrain/indexer";
 import { apply, type BrainResult, VIEWER_FILE, ensureGitignore, createRegistry, findRepos, writeViewer, list, propose } from "./brains.js";
-import { doctor, brainState, folderList, indexedRepos, syncFromMcp, sync, repoStateText, stateText, indexOutdated, analysisOutdated, stampAnalysis } from "./state.js";
+import { doctor, brainState, folderList, indexedRepos, syncFromMcp, sync, repoStateText, stateText, unlinkedNotices, indexOutdated, analysisOutdated, stampAnalysis } from "./state.js";
 import { evidence } from "./evidence.js";
 import { ANALYSIS_GUIDE, SPECS_GUIDE, STUDY_GUIDE, FEATURES_GUIDE, TESTS_GUIDE, COORDINATOR_GUIDE, COMMAND_NAME, SPECS_NAME, STUDY_NAME, FEATURES_NAME, TESTS_NAME, COORDINATOR_NAME } from "./guide.js";
 import { plan, planText, testRepo } from "./plan.js";
@@ -511,6 +511,7 @@ export async function execute(
     ...r.errors.slice(0, 10).map((e) => L(`  did not compile and stayed as a draft: ${e}`, `  no compiló y quedó como borrador: ${e}`)),
     ...(r.errors.length > 10 ? [L(`  … and ${r.errors.length - 10} more`, `  … y ${r.errors.length - 10} más`)] : []),
     ...[...new Set(r.extractorsNotices ?? [])].map((a) => `  ${L("warning", "aviso")}: ${a}`),
+    ...(r.unlinkedNotices ?? []).map((a) => `  ${L("warning", "aviso")}: ${a}`),
   ];
   // Project extractors: with --approve-extractors, whoever indexes by hand approves the new or changed ones (they just
   // wrote or reviewed them). Without the option, an unapproved one does not run and a notice is left.
@@ -873,7 +874,7 @@ export async function execute(
         `compiled: ${outputs.graph.nodes.length} nodes, ${outputs.graph.edges.length} edges; ${written.length} files written\n`,
         `compilado: ${outputs.graph.nodes.length} nodos, ${outputs.graph.edges.length} aristas; ${written.length} archivos escritos\n`,
       );
-      return { code: 0, stdout: summary + written.map((e) => `  ${e}\n`).join(""), stderr: "" };
+      return { code: 0, stdout: summary + written.map((e) => `  ${e}\n`).join("") + unlinkedNotices(outputs.graph).map((a) => `${L("warning", "aviso")}: ${a}\n`).join(""), stderr: "" };
     }
 
     if (command === "index") {

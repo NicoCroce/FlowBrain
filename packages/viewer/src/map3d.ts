@@ -51,7 +51,7 @@ export function graphMap3d(graph: Graph, cards: Card[] = []): Map3D {
     const svc = n.id.split(":")[0]!;
     if (kind.get(svc) === "svc") {
       svcOf[n.id] = svc;
-      if (!added.has(svc + "\u0000" + n.id + "\u0000contiene")) add(svc, n.id, "contains");
+      if (!added.has(svc + "\u0000" + n.id + "\u0000contains")) add(svc, n.id, "contains");
     }
   }
 
