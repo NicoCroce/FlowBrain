@@ -90,7 +90,7 @@ describe("Contracts: the drift in the agent request", () => {
     expect(v.buttons()).toEqual(["s|noEndpoint", K_BROKEN, "s|noCalls", "g|0|tienda/svc-api", "p|noCalls|0|tienda/svc-api:GET:/salud", "p|noCalls|0|tienda/svc-api:POST:/hook", "s|fields", "p|fields|0|repo-web:src/cliente.ts#L3|GET /pedidos"]);
     expect(v.page()).toContain("Request the 2");
     // Without a server it cannot be marked: adding does work (it comes out as .md).
-    expect(v.page()).not.toContain('data-action="no-usage"');
+    expect(v.page()).not.toContain('data-action="unused"');
   });
 
   it("\"Request\" adds the card (what is broken, where, Remove) and the button becomes \"✔ In the request\"; the .md carries the rules", async () => {
@@ -143,13 +143,13 @@ describe("Contracts: the drift in the agent request", () => {
     expect(v.buttons()).not.toContain("p|" + k);
     expect(v.page()).toContain("Unused on purpose");
     expect(v.page()).toContain("is marked as unused on purpose and left the drift");
-    expect(v.page()).toContain('data-action="undo-no-usage" data-c="0" data-e="tienda/svc-api:POST:/hook"');
+    expect(v.page()).toContain('data-action="undo-unused" data-c="0" data-e="tienda/svc-api:POST:/hook"');
     expect(agentCount(v.tray())).not.toBe("1");
-    v.touch({ "data-action": "undo-no-usage", "data-c": "0", "data-e": "tienda/svc-api:POST:/hook" });
+    v.touch({ "data-action": "undo-unused", "data-c": "0", "data-e": "tienda/svc-api:POST:/hook" });
     await new Promise((ok) => setTimeout(ok, 0));
     expect(requests.filter((p) => p.url === "/api/edit")[1]!.body).toEqual({ type: "not_product", brain: "tienda", entry: "svc-api:POST:/hook", reason: null });
     expect(v.buttons()).toContain("p|" + k);
-    expect(v.page()).not.toContain('data-action="undo-no-usage"');
+    expect(v.page()).not.toContain('data-action="undo-unused"');
   });
 
   it("what arrives already marked is listed apart and undone; if someone calls it, it does not return to the drift", async () => {
@@ -157,7 +157,7 @@ describe("Contracts: the drift in the agent request", () => {
     const marked = { ...drift, endpointsWithoutDetectedCalls: [drift.endpointsWithoutDetectedCalls[0]!], intentionallyUnused: [{ endpoint: "svc-api:POST:/hook", ev: "repo-api:src/app.ts#L4", nobodyCallsIt: false }] };
     const v = mount(data(marked), { editing: { token: "t", agent: agent }, fetch: responder(requests) });
     expect(v.page()).toContain("Unused on purpose");
-    v.touch({ "data-action": "undo-no-usage", "data-c": "0", "data-e": "tienda/svc-api:POST:/hook" });
+    v.touch({ "data-action": "undo-unused", "data-c": "0", "data-e": "tienda/svc-api:POST:/hook" });
     await new Promise((ok) => setTimeout(ok, 0));
     expect(v.buttons()).not.toContain("p|noCalls|0|tienda/svc-api:POST:/hook");
     expect(v.page()).toContain("is no longer marked.");

@@ -56,10 +56,13 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
   }
   relabel();
   // Name of a relation in the current language; in Spanish, the verb as is (without the first underscore).
-  var VERB_IN = { implements: "implements", navigates_to: "navigates to", uses: "uses", calls: "calls", reads_from: "reads from", writes_to: "writes to",
-    publishes_to: "publishes to", consumes_from: "consumes from", depends_on: "depends on", contains: "contains", lives_in: "lives in", walk: "flow",
-    test: "tests", belongs_to: "belongs to", decided_by: "decided by" };
-  var verbTxt = function (v) { return L(VERB_IN[v] || v.replace(/_/g, " "), v.replace(/_/g, " ")); };
+  // The verb ids are English: each language has its own text (an unknown verb shows its id, in both).
+  var VERB_EN = { walk: "flow", test: "tests" };
+  var VERB_ES = { implements: "implementa", navigates_to: "navega a", uses: "usa", calls: "llama a", reads_from: "lee de", writes_to: "escribe en",
+    publishes_to: "publica en", consumes_from: "consume de", depends_on: "depende de", contains: "contiene", lives_in: "vive en", walk: "recorrido",
+    test: "prueba", belongs_to: "pertenece a", decided_by: "decidido por", handled_by: "se atiende con", wraps: "envuelve", has_code: "tiene el código de",
+    exposes: "expone", feeds: "alimenta a" };
+  var verbTxt = function (v) { var id = v.replace(/_/g, " "); return L(VERB_EN[v] || id, VERB_ES[v] || id); };
   var ORDER_VERBS =["implements", "navigates_to", "uses", "calls", "reads_from", "writes_to", "publishes_to", "consumes_from", "depends_on", "contains", "lives_in", "walk", "test", "belongs_to", "decided_by"];
   var colors = {};
   /** Color of a type: the theme variable; if the theme does not have it (a new type), a stable one derived from its name. */
@@ -138,6 +141,13 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
   var S = { hiddenTypes: hiddenInitial, hiddenVerbs: {}, sizeMode: "usage", scale: 0.6, group: "feat", labels: "none", selId: null, query: "",
     dragChildren: true, rotating: true, isolate: false, hiddenIds: {}, shownIds: {}, hiddenBrains: {}, allItem: {}, tabC: null, intensity: 0.4, lines: 0.6,
     pulses: !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) };
+  // A line to another brain leaves from the file where the call is written. Those files stay on even with their type
+  // switched off, or the lines between brains would have nowhere to leave from; "Turn all off" switches them off too.
+  var CROSS_FILE = {}, NO_FILE = {};
+  E.forEach(function (e) { if (e.to.c !== e.b.c && e.verb === "calls" && e.to.type === "file") CROSS_FILE[e.to.id] = true; });
+  (M.noFile || []).forEach(function (id) { NO_FILE[id] = true; });
+  function showCrossFiles() { Object.keys(CROSS_FILE).forEach(function (id) { if (S.hiddenTypes[by[id].type]) S.shownIds[id] = true; }); }
+  showCrossFiles();
 
   function setParents(mode) {
     var P = mode === "none" ? {} : M.parents[mode] || {};
@@ -600,7 +610,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     }
   }
   function draw(ctx) {
-    ctx.fillStyle = color("fondo"); ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = color("bg"); ctx.fillRect(0, 0, W, H);
     var light = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.62);
     light.addColorStop(0, "rgba(64,88,190,.17)"); light.addColorStop(0.55, "rgba(40,52,120,.06)"); light.addColorStop(1, "rgba(10,12,17,0)");
     ctx.fillStyle = light; ctx.fillRect(0, 0, W, H);
@@ -919,7 +929,9 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
   function goTo(id) {
     var n = by[id];
     if (!n) return;
-    if (S.hiddenTypes[n.type] || S.hiddenIds[n.id]) { S.hiddenTypes[n.type] = false; delete S.hiddenIds[n.id]; updateActive(); rearrange(0.4); }
+    // A piece already on by itself (switched on by hand, or a file a line to another brain leaves from) does not switch its whole type on.
+    var typeOff = S.hiddenTypes[n.type] && !S.shownIds[n.id];
+    if (typeOff || S.hiddenIds[n.id]) { if (typeOff) S.hiddenTypes[n.type] = false; delete S.hiddenIds[n.id]; updateActive(); rearrange(0.4); }
     select(id); focus(n);
   }
   var PRESETS = [["product", ["Product", "Producto"], ["feat", "endpoint", "table"]], ["arquitectura", ["Architecture", "Arquitectura"], ["svc", "repo", "lib", "ext", "queue", "db"]],
@@ -959,7 +971,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
       (hidden.length ? '<p class="empty">' + L(hidden.join(" and ") + " are turned off in the left panel: that part of the flow isn't drawn.", "Hay " + hidden.join(" y ") + " apagados en el panel izquierdo: esa parte del recorrido no se dibuja.") + "</p>" : "") };
   }
   /** All connections of the chosen node: first those of its brain and then one group per other brain, with its color. */
-  var CAP_GROUP = 30;
+  var CAP_GROUP = 30, CAP_LOOSE = 8;
   function connectionsOf(sel) {
     var order = function (a, b) { return b.e.ev - a.e.ev || b.n.use - a.n.use || (a.n.id < b.n.id ? -1 : 1); };
     var groups = BRAINS.length ? BRAINS.map(function () { return []; }) : [[]];
@@ -982,7 +994,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
           var va = a.e.to === sel, verb = verbTxt(a.e.verb);
           return row(a.n, (va ? verb + " →" : "← " + verb) + (outside && a.e.ev > 1 ? " ×" + a.e.ev : ""), outside && !tabs ? '<span class="mc" style="color:' + colorC(i) + ";border-color:" + colorC(i) + '">' + esc(BRAINS[i].name) + "</span>" : "");
         }).join("") +
-        (xs.length > CAP_GROUP ? '<button type="button" class="btn" data-all-items="' + i + '">' + (S.allItem[i] ? L("Show less", "Ver menos") : L("Show all " + num(xs.length), "Ver las " + xs.length)) + "</button>" : "") + "</div>";
+        (xs.length > CAP_GROUP ? '<button type="button" class="btn" data-all-item="' + i + '">' + (S.allItem[i] ? L("Show less", "Ver menos") : L("Show all " + num(xs.length), "Ver las " + xs.length)) + "</button>" : "") + "</div>";
     }).join("");
   }
   /**
@@ -990,6 +1002,36 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
    * with its figure in view, the end-to-end walk and the connections by brain. What cannot be shown
    * says why.
    */
+  /** Why a component has no relation: nobody draws it in what is indexed. It says how a use is recognized and where to look. */
+  function looseComponent(n) {
+    // Plain text: missing() escapes it.
+    var pkg = ((byId[n.id] || {}).at || {}).package, tag = "<" + n.name + " />";
+    return L("Nothing indexed draws this component. A use is recognized when a file imports it by its package name" + (pkg ? " (" + pkg + ")" : "") + " and writes it as a tag (" + tag + ", or in the template of a single-file component). So either nobody uses it yet, or the repo that uses it isn't in this project, or it's drawn in a way the index doesn't read: check Fidelity for the file that should use it.",
+      "Nada de lo indexado dibuja este componente. Un uso se reconoce cuando un archivo lo importa por el nombre de su paquete" + (pkg ? " (" + pkg + ")" : "") + " y lo escribe como etiqueta (" + tag + ", o en la plantilla de un componente de un solo archivo). Entonces: o todavía nadie lo usa, o el repo que lo usa no está en este proyecto, o se dibuja de una forma que el índice no lee: revisá Fidelidad del archivo que debería usarlo.");
+  }
+  /**
+   * Pieces of the map that no relation joins to another one, by type (the same count flowbrain status gives). In a
+   * healthy graph there are none, so they are said up front, with why and with every piece one click away.
+   */
+  function looseBox() {
+    var by = {}, order = [];
+    N.forEach(function (n) { if (n.adj.length) return; if (!by[n.type]) { by[n.type] = []; order.push(n.type); } by[n.type].push(n); });
+    if (!order.length) return "";
+    order.sort(function (a, b) { return by[b].length - by[a].length || (a < b ? -1 : 1); });
+    var total = order.reduce(function (s, t) { return s + by[t].length; }, 0);
+    var whole = order.some(function (t) { return by[t].length === counts[t]; });
+    return '<div class="m3-box m3-loose"><span class="lbl">' + L("Pieces with no relation", "Piezas sin ninguna relación") + '<span class="ct">' + num(total) + "</span></span>" +
+      '<p class="empty">' + L("Nothing in the graph joins them to another piece. A few can be real: something nobody uses yet. ", "Nada en el grafo las une a otra pieza. Algunas pueden ser reales: algo que todavía nadie usa. ") +
+      (whole ? L("A whole type alone is almost always a reading rule of the index, not your project: report it. ", "Un tipo entero suelto casi siempre es una regla de lectura del índice, no tu proyecto: reportalo. ") : "") +
+      L("Click one to see where it was read from; Fidelity says what the index could not read in that file.", "Hacé clic en una para ver de dónde se leyó; Fidelidad dice qué no pudo leer el índice en ese archivo.") + "</p>" +
+      order.map(function (t) {
+        var xs = by[t].slice().sort(function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1; }), k = "loose-" + t;
+        var view = S.allItem[k] ? xs : xs.slice(0, CAP_LOOSE);
+        return '<div class="m3-loose-type"><span class="lbl">' + sw(t) + esc(TYPE[t].label) + '<span class="ct">' + (xs.length === counts[t] ? L("all " + num(xs.length), "las " + num(xs.length)) : L(num(xs.length) + " of " + num(counts[t]), num(xs.length) + " de " + num(counts[t]))) + "</span></span>" +
+          view.map(function (n) { return row(n, MULTI ? BRAINS[n.c].name : ""); }).join("") +
+          (xs.length > CAP_LOOSE ? '<button type="button" class="btn" data-all-item="' + esc(k) + '">' + (S.allItem[k] ? L("Show less", "Ver menos") : L("Show all " + num(xs.length), "Ver las " + num(xs.length))) + "</button>" : "") + "</div>";
+      }).join("") + "</div>";
+  }
   function connectionsInMap(x) {
     var n = by[x.id];
     if (!n) return missing(L("This piece has no point on the 3D map (its file isn't indexed as a node, or it's a table without a page): its uses and connections aren't counted.", "Esta pieza no tiene punto en el mapa 3D (su archivo no está indexado como nodo, o es una tabla sin página): no se cuentan sus usos ni sus conexiones."));
@@ -1006,8 +1048,12 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     // The same figure as the line above: connected pieces (without repeating). If two pieces are joined by more than one
     // relation (calls and also reads), it says how many relations there are.
     var rels = n.adj.length > n.deg ? L(" (" + num(n.adj.length) + " relations)", " (" + num(n.adj.length) + " relaciones)") : "";
-    var cnx = n.adj.length ? folded(L("Connections by brain · " + num(n.deg) + rels, "Conexiones por cerebro · " + num(n.deg) + rels), connectionsOf(n)) : missing(L("No relation in the graph joins it to another piece.", "Ninguna relación del grafo la une a otra pieza."));
-    return line + rec + cnx;
+    var cnx = n.adj.length ? folded(L("Connections by brain · " + num(n.deg) + rels, "Conexiones por cerebro · " + num(n.deg) + rels), connectionsOf(n)) : missing(n.type === "component" ? looseComponent(n) : L("No relation in the graph joins it to another piece.", "Ninguna relación del grafo la une a otra pieza."));
+    // Why this piece is where a line to another brain leaves from.
+    var crossing = CROSS_FILE[n.id] ? missing(L("A call to another brain is written in this file: the line leaves from here, and the file stays on even with Files switched off.", "En este archivo está escrita una llamada a otro cerebro: la línea sale de acá, y el archivo queda prendido aunque Archivos esté apagado."))
+      : NO_FILE[n.id] ? missing(L("Its line to another brain leaves from here because the file where the call is written is not a piece of the graph (it is not indexed as a node).", "Su línea a otro cerebro sale de acá porque el archivo donde está escrita la llamada no es una pieza del grafo (no está indexado como nodo)."))
+      : "";
+    return line + rec + cnx + crossing;
   }
   function ui() {
     var actual = presetCurrent();
@@ -1019,7 +1065,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
       return '<button type="button" class="tg' + (v ? "" : " off") + '" aria-pressed="' + v + '" data-brain="' + i + '">' + pointC(i) + esc(c.name) + '<span class="ct">' + c.nodes + "</span></button>";
     }).join("") : "";
     var hasTypes = TYPES_PRESENT.some(function (t) { return !S.hiddenTypes[t[0]]; });
-    $("m3-all").innerHTML = '<button type="button" class="chip" data-types="todos">' + L("Turn all on", "Prender todo") + '</button><button type="button" class="chip' + on(!hasTypes) + '" data-types="none">' + L("Turn all off", "Apagar todo") + "</button>";
+    $("m3-all").innerHTML = '<button type="button" class="chip" data-types="all">' + L("Turn all on", "Prender todo") + '</button><button type="button" class="chip' + on(!hasTypes) + '" data-types="none">' + L("Turn all off", "Apagar todo") + "</button>";
     $("m3-types").innerHTML = TYPES_PRESENT.map(function (t) {
       var v = !S.hiddenTypes[t[0]];
       return '<button type="button" class="tg' + (v ? "" : " off") + '" aria-pressed="' + v + '" data-type="' + t[0] + '">' + sw(t[0]) + esc(t[1]) + '<span class="ct">' + counts[t[0]] + "</span></button>";
@@ -1029,7 +1075,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     $("m3-verbs").innerHTML = VERBS.map(function (v) { var x = !S.hiddenVerbs[v]; return '<button type="button" class="chip' + on(x) + '" aria-pressed="' + x + '" data-verb="' + v + '">' + esc(verbTxt(v)) + "</button>"; }).join("");
     $("m3-size").innerHTML = seg("tam", [["usage", L("Code usage", "Uso en código")], ["deg", L("Connections", "Conexiones")], ["uni", L("Equal", "Igual")]], S.sizeMode);
     $("m3-group").innerHTML = seg("group", [["feat", L("Feature", "Funcionalidad")], ["svc", L("Service", "Servicio")], ["none", L("No groups", "Sin grupos")]], S.group);
-    $("m3-label").innerHTML = seg("etq", [["large", L("Large", "Grandes")], ["all", L("All", "Todas")], ["none", L("None", "Ninguna")]], S.labels);
+    $("m3-label").innerHTML = seg("label", [["large", L("Large", "Grandes")], ["all", L("All", "Todas")], ["none", L("None", "Ninguna")]], S.labels);
     $("m3-scale-txt").textContent = S.scale.toFixed(1) + "×";
     var drag = $("m3-drag"), rot = $("m3-rot");
     drag.classList.toggle("on", S.dragChildren); drag.setAttribute("aria-pressed", S.dragChildren);
@@ -1134,13 +1180,13 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
         return '<div class="nb"><span class="short">' + esc(x.from) + " → " + esc(x.toward) + '</span><span class="vb">' + L((x.calls ? num(x.calls) + pl(x.calls, " call", " calls") : "no calls") + (x.declared ? (x.origin === "model" ? " · declared by a model" : "") : " · not declared"), (x.calls ? x.calls + " llamadas" : "sin llamadas") + (x.declared ? (x.origin === "model" ? " · lo declaró un modelo" : "") : " · sin declarar")) + "</span></div>";
       }).join("");
       root.innerHTML = '<div class="m3-empty"><h2 class="lbl">' + L("Brains", "Cerebros") + "</h2><p>" + L("Each brain is a group of repos. The golden lines are calls from one brain to another.", "Cada cerebro es un grupo de repos. Las líneas doradas son llamadas de un cerebro a otro.") + "</p>" + blocks +
-        '<div class="m3-box"><span class="lbl">' + L("What travels between brains", "Qué viaja entre cerebros") + "</span>" + (travels || '<p class="empty">' + L("Nothing: communication isn't active or no calls were detected.", "Nada: no hay comunicación activa o no se detectaron llamadas.") + "</p>") + "</div></div>";
+        '<div class="m3-box"><span class="lbl">' + L("What travels between brains", "Qué viaja entre cerebros") + "</span>" + (travels || '<p class="empty">' + L("Nothing: communication isn't active or no calls were detected.", "Nada: no hay comunicación activa o no se detectaron llamadas.") + "</p>") + "</div>" + looseBox() + "</div>";
       return;
     }
     if (!sel) {
       var top = N.filter(function (n) { return n.type === "table" || n.type === "endpoint" || n.type === "feat"; }).sort(function (a, b) { return b.use - a.use || (a.id < b.id ? -1 : 1); }).slice(0, 6);
       root.innerHTML = '<div class="m3-empty"><h2 class="lbl">' + L("Detail", "Detalle") + "</h2><p>" + L("Click a point to see what it is, how much the code uses it and what it connects to.", "Hacé clic en un punto para ver qué es, cuánto se usa en el código y con qué se conecta.") + "</p>" +
-        '<div class="m3-box"><span class="lbl">' + L("Most used", "Más usados") + "</span>" + top.map(function (n) { return row(n, L(num(n.use) + pl(n.use, " use", " uses"), n.use + " usos")); }).join("") + "</div></div>";
+        '<div class="m3-box"><span class="lbl">' + L("Most used", "Más usados") + "</span>" + top.map(function (n) { return row(n, L(num(n.use) + pl(n.use, " use", " uses"), n.use + " usos")); }).join("") + "</div>" + looseBox() + "</div>";
       return;
     }
     // Map header (the only thing that changes compared to the trace) and the single card of the piece.
@@ -1198,27 +1244,27 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     // Focus counts if it is in the panel or if it reached the button by keyboard (a click also leaves it focus).
     var visible = function (el) { try { return el.matches(":focus-visible"); } catch (e) { return true; } };
     var withFocus = function () { var a = document.activeElement; return !!a && (left.contains(a) || (a === btn && visible(btn))); };
-    var peeking = function () { return !fixed && app.classList.contains("left-asoma"); };
+    var peeking = function () { return !fixed && app.classList.contains("left-peek"); };
     function relabel() {
       btn.setAttribute("aria-expanded", String(fixed || peeking()));
       var txt = fixed ? L("Hide the side panel (Ctrl+B)", "Ocultar el panel lateral (Ctrl+B)") : L("Pin the side panel (Ctrl+B)", "Fijar el panel lateral (Ctrl+B)");
       btn.setAttribute("aria-label", txt); btn.title = txt;
       btn.classList.toggle("on", fixed);
     }
-    function paint() { app.classList.toggle("left-plegada", !fixed); if (fixed) app.classList.remove("left-asoma"); relabel(); }
-    function peek() { clearTimeout(timer); if (fixed || silence) return; app.classList.add("left-asoma"); relabel(); }
+    function paint() { app.classList.toggle("left-folded", !fixed); if (fixed) app.classList.remove("left-peek"); relabel(); }
+    function peek() { clearTimeout(timer); if (fixed || silence) return; app.classList.add("left-peek"); relabel(); }
     function leaveThen() {
       clearTimeout(timer);
       timer = setTimeout(function () {
         if (fixed || above.btn || above.left || above.border || withFocus()) return;
-        app.classList.remove("left-asoma"); relabel();
+        app.classList.remove("left-peek"); relabel();
       }, 280);
     }
     function toggle() {
       fixed = !fixed;
       try { localStorage.setItem("flowbrain-m3-left", fixed ? "fixed" : "folded"); } catch (e) { /* sin almacenamiento */ }
       // Just folded with the mouse or focus over it: it does not peek until the pointer leaves and the focus goes away.
-      app.classList.remove("left-asoma"); silence = !fixed;
+      app.classList.remove("left-peek"); silence = !fixed;
       paint();
     }
     [["btn", btn], ["left", left], ["border", border]].forEach(function (pair) {
@@ -1232,7 +1278,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     left.addEventListener("focusin", peek);
     left.addEventListener("focusout", leaveThen);
     // Escape closes the peeking panel and returns focus to the button.
-    left.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && peeking()) { silence = true; btn.focus(); app.classList.remove("left-asoma"); relabel(); ev.stopPropagation(); } });
+    left.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && peeking()) { silence = true; btn.focus(); app.classList.remove("left-peek"); relabel(); ev.stopPropagation(); } });
     document.addEventListener("keydown", function (ev) {
       if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey || (ev.key !== "b" && ev.key !== "B") || !canvas.offsetParent) return;
       ev.preventDefault();
@@ -1268,7 +1314,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     else if (d.allItem) S.allItem[d.allItem] = !S.allItem[d.allItem];
     else if (d.focusBrain) { var fc = Number(d.focusBrain); cam.goal = { x: OX[fc], y: OY[fc], z: OZ[fc], dist: Math.max(600, (BRS[fc] || 260) * 3.1) }; }
     else if (d.types) { S.shownIds = {}; TYPES.forEach(function (t) { S.hiddenTypes[t[0]] = d.types === "none"; }); updateActive(); rearrange(0.3); }
-    else if (d.type) { N.forEach(function (x) { if (x.type === d.type) delete S.shownIds[x.id]; }); S.hiddenTypes[d.type] = !S.hiddenTypes[d.type]; updateActive(); rearrange(0.3); }
+    else if (d.type) { N.forEach(function (x) { if (x.type === d.type) delete S.shownIds[x.id]; }); S.hiddenTypes[d.type] = !S.hiddenTypes[d.type]; showCrossFiles(); updateActive(); rearrange(0.3); }
     else if (d.verb) { S.hiddenVerbs[d.verb] = !S.hiddenVerbs[d.verb]; buildSprings(); }
     else if (d.showHidden) { S.hiddenIds = {}; updateActive(); }
     else if (d.tam) S.sizeMode = d.tam;
@@ -1320,7 +1366,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     if (!b) return;
     var p = PRESETS.filter(function (x) { return x[0] === b.dataset.preset; })[0];
     TYPES.forEach(function (t) { S.hiddenTypes[t[0]] = !!p[2] && p[2].indexOf(t[0]) < 0; });
-    updateActive(); rearrange(0.3); ui();
+    showCrossFiles(); updateActive(); rearrange(0.3); ui();
   });
   $("m3-find").addEventListener("input", function (ev) { S.query = ev.target.value; S.allRes = false; results(); });
   $("m3-res").addEventListener("click", function (ev) { var b = ev.target.closest ? ev.target.closest("[data-all-res]") : null; if (b) { S.allRes = !S.allRes; results(); } });

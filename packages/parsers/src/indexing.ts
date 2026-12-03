@@ -486,7 +486,8 @@ export async function index(
   const packageSvcs = (pkg: string) =>
     repoSvcs
       .filter((s) => {
-        const paths = Object.values(s.entry_points);
+        // An entry is a file or a folder (`root: packages/server`, `./packages/server/`): either way, a path of the repo.
+        const paths = Object.values(s.entry_points).map((v) => v.replace(/^\.\/?/, "").replace(/\/+$/, ""));
         // The root does not keep a service whose entries all fall under another package of the repo: that is its
         // package.
         if (pkg === "") return !paths.length || !paths.every((r) => packagesWithService.some((p) => p !== "" && under(r, p)));

@@ -147,8 +147,8 @@ export const PRODUCT_JS = String.raw`
     fields: [
       { id: "brain", label: function () { return L("Brain", "Cerebro"); }, own: function () { return L("the chosen brain", "el cerebro elegido"); }, only: function () { return nBrains() > 1; }, of: function (x) { return x.c; },
         labelOf: function (v) { return v === NO_BRAIN ? L("No brain", "Sin cerebro") : v; }, word: function (v) { return L("brain ", "cerebro ") + v; } },
-      { id: "tests", label: "Tests", all: function () { return L("With or without tests", "Con o sin tests"); }, own: function () { return L("the tests", "los tests"); }, of: function (x) { return x.tests ? "when" : "no"; },
-        labelOf: function (v) { return v === "si" ? L("With tests", "Con tests") : L("Untested", "Sin tests"); }, word: function (v) { return v === "si" ? L("with tests", "con tests") : L("untested", "sin tests"); } }
+      { id: "tests", label: "Tests", all: function () { return L("With or without tests", "Con o sin tests"); }, own: function () { return L("the tests", "los tests"); }, of: function (x) { return x.tests ? "yes" : "no"; },
+        labelOf: function (v) { return v === "yes" ? L("With tests", "Con tests") : L("Untested", "Sin tests"); }, word: function (v) { return v === "yes" ? L("with tests", "con tests") : L("untested", "sin tests"); } }
     ],
     panels: [
       { title: function () { return L("By brain", "Por cerebro"); }, field: "brain" },
@@ -326,7 +326,7 @@ export const PRODUCT_JS = String.raw`
   // Label tables as functions: they are read when painting, in the language of the moment.
   var LAYER = function () { return { entry: L("Entry", "Entrada"), logic: L("Logic", "Lógica"), domain: L("Domain", "Dominio"), data: L("Data", "Datos"), interface: L("Interface", "Interfaz"), no_layer: L("No layer", "Sin capa"), others: L("No layer", "Sin capa") }; };
   var VERB_TOUCH = function () { return { reads_from: L("reads from", "lee de"), writes_to: L("writes to", "escribe en"), calls: L("calls", "llama a") }; };
-  var layer = function (c) { return '<span class="layer capa-' + esc(c) + '">' + esc(LAYER()[c] || c) + "</span>"; };
+  var layer = function (c) { return '<span class="layer layer-' + esc(c) + '">' + esc(LAYER()[c] || c) + "</span>"; };
   function short(f, file) {
     for (var i = 0; i < f.code.length; i++) if (file.indexOf(f.code[i] + "/") === 0) return file.slice(f.code[i].length + 1);
     return file.slice(file.indexOf(":") + 1);

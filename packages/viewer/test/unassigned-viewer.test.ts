@@ -150,7 +150,7 @@ describe("Unassigned screen", () => {
     expect(v.list()).toContain(">Request the 5 in the list</button>");
     // One file: the button changes to "In the request" and the panel opens with it.
     v.touch({ "data-action": "request", "data-k": `a|${W}src/shared/dinero.ts` });
-    expect(v.list()).toMatch(/class="button sp-request en-list" data-action="request" data-type="assign" data-k="a\|front\/repo-web:src\/shared\/dinero.ts"[^>]*>✔ In the request<\/button>/);
+    expect(v.list()).toMatch(/class="button sp-request in-list" data-action="request" data-type="assign" data-k="a\|front\/repo-web:src\/shared\/dinero.ts"[^>]*>✔ In the request<\/button>/);
     // The panel is the agent request's, single for the whole viewer.
     expect(v.panel()).toContain("<h2>Agent</h2>");
     expect(v.panel()).toContain("<b>1 file</b>");
@@ -203,7 +203,7 @@ describe("Unassigned screen", () => {
     expect(saved().items[0]).toMatchObject({ type: "assign", k: "front|repo-web:src/shared/dinero.ts", repo: "repo-web" });
     expect(saved().panel).toBe(true);
     const other = mount(data(), { local });
-    expect(other.openPanel()).toBe("sp-panel abierto");
+    expect(other.openPanel()).toBe("sp-panel open");
     expect(other.panel()).toContain("<b>4 files</b>");
     // What is no longer unassigned leaves the request on opening.
     const d = data();
@@ -250,9 +250,9 @@ describe("Unassigned screen", () => {
     const v = mount(data(), { editing: { token: "secreto", unapplied: [] }, fetch });
     const wait = () => new Promise((ok) => setTimeout(ok, 0));
     const l = v.list();
-    expect(l).toContain(`data-action="asociar" data-f="front/feat-pagos" data-a="${W}src/shared/dinero.ts">Assign to Pagos</button>`);
+    expect(l).toContain(`data-action="assign" data-f="front/feat-pagos" data-a="${W}src/shared/dinero.ts">Assign to Pagos</button>`);
     // The other candidate, as a secondary button; and the free folder can be assigned whole.
-    expect(l).toContain(`data-action="asociar" data-f="front/feat-envios" title="imports 1 file of Envíos" data-a="${W}src/shared/dinero.ts">Envíos</button>`);
+    expect(l).toContain(`data-action="assign" data-f="front/feat-envios" title="imports 1 file of Envíos" data-a="${W}src/shared/dinero.ts">Envíos</button>`);
     expect(l).toContain(`data-action="assign-folder" data-k="0|${W}src/shared" data-f="front/feat-pagos">Assign the folder to Pagos</button>`);
     // In src/pagos there are already files with an owner: it is assigned one by one, and it says so.
     expect(l).not.toContain(`data-k="0|${W}src/pagos"`);

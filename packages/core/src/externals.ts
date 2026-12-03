@@ -74,8 +74,12 @@ export function extractionExternals(contents: string[]): ExtractedExternal[] {
  * - 10: phase 5 (dec. 313-314): an import that leaves the repo (a tsconfig alias to another folder, a `../` that passes
  *   the root) is no longer a read gap; in Sequelize, `order` and `attributes` only name certain own columns and `include`
  *   reads the included model's table; in TypeORM, a key with an object is a relation.
+ * - 11: the index in English (dec. 320).
+ * - 12: a library's components are only what is drawn (declared where there is markup, or declared as a component),
+ *   not every export with a capital: a back-end package published in its monorepo no longer leaves its classes as
+ *   components (dec. 324).
  */
-export const INDEX_VERSION = 11;
+export const INDEX_VERSION = 12;
 /** The version of an already-read `_build/files/<repo>.json`. */
 export const indexVersion = (j: { version?: unknown } | null | undefined) => (typeof j?.version === "number" ? j.version : 1);
 

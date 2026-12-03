@@ -210,7 +210,7 @@ export const CONTRACTS_JS = String.raw`
           if (!allItem.length) return cab + '<p class="fd-ok">' + L("All its endpoints have at least one call.", "Todos sus endpoints tienen al menos una llamada.") + "</p>";
           return cab + (theirs.length ? listCut("noCalls:" + c + ":" + s, theirs, function (it) {
             return "<li><code>" + esc(piece(it.x.e)) + "</code>" + (it.x.ev ? " <small><code>" + esc(it.x.ev) + "</code></small>" : "") + make(it,
-              ED ? '<button type="button" class="button small" data-action="no-usage" data-k="' + esc(it.k) + '" title="' + L("Someone uses it on purpose (a webhook, a client that isn't indexed): it leaves the drift and is saved in the brain. It can be undone.", "Alguien lo usa a propósito (un webhook, un cliente que no está indexado): sale de la deriva y se guarda en el cerebro. Se puede deshacer.") + '"' + (busy ? " disabled" : "") + ">" + L("Unused on purpose", "Sin uso a propósito") + "</button>" : "") + "</li>";
+              ED ? '<button type="button" class="button small" data-action="unused" data-k="' + esc(it.k) + '" title="' + L("Someone uses it on purpose (a webhook, a client that isn't indexed): it leaves the drift and is saved in the brain. It can be undone.", "Alguien lo usa a propósito (un webhook, un cliente que no está indexado): sale de la deriva y se guarda en el cerebro. Se puede deshacer.") + '"' + (busy ? " disabled" : "") + ">" + L("Unused on purpose", "Sin uso a propósito") + "</button>" : "") + "</li>";
           }) : none());
         }).join("");
       }).join("");
@@ -379,7 +379,7 @@ export const CONTRACTS_JS = String.raw`
     return section(L("Unused on purpose", "Sin uso a propósito"), xs.length, "<p><small>" + L("Endpoints nobody calls on purpose (a webhook, a client that isn't indexed): they don't count as drift. They're saved in the brain's <code>not-product.yaml</code>.", "Endpoints que nadie llama a propósito (un webhook, un cliente que no está indexado): no cuentan como deriva. Se guardan en el <code>not-product.yaml</code> del cerebro.") + (ED ? "" : L(" To undo one from here, open it with <code>flowbrain viewer --serve</code>.", " Para deshacer uno desde acá, abrilo con <code>flowbrain viewer --serve</code>.")) + "</small></p>" +
       '<ul class="list">' + xs.map(function (y) {
         return "<li><code>" + esc(piece(y.m.e)) + "</code>" + (y.m.ev ? " <small><code>" + esc(y.m.ev) + "</code></small>" : "") + (ds.length > 1 ? ' <span class="chip">' + esc(nameBrain(y.c)) + "</span>" : "") +
-          (ED ? ' <button type="button" class="button small" data-action="undo-no-usage" data-c="' + esc(String(y.c)) + '" data-e="' + esc(y.m.e) + '"' + (busy ? " disabled" : "") + ">" + L("Undo", "Deshacer") + "</button>" : "") + "</li>";
+          (ED ? ' <button type="button" class="button small" data-action="undo-unused" data-c="' + esc(String(y.c)) + '" data-e="' + esc(y.m.e) + '"' + (busy ? " disabled" : "") + ">" + L("Undo", "Deshacer") + "</button>" : "") + "</li>";
       }).join("") + "</ul>", false);
   }
   function markNoUse(k) {
@@ -588,7 +588,7 @@ export const CONTRACTS_JS = String.raw`
     // Add to or remove from the agent request (the component changes the buttons and the panel, without repainting the list).
     if (action === "request") { if (PD) PD.add("drift", b.getAttribute("data-k")); return; }
     if (action === "unused") { markNoUse(b.getAttribute("data-k")); return; }
-    if (action === "undo-no-usage") { undoNoUse(b.getAttribute("data-c"), b.getAttribute("data-e")); return; }
+    if (action === "undo-unused") { undoNoUse(b.getAttribute("data-c"), b.getAttribute("data-e")); return; }
     if (action === "invert") { var t = S.old; S.old = S.new; S.new = t; refresh(true); return; }
     if (b.hasAttribute("data-tab")) { S.tab = b.getAttribute("data-tab"); refresh(true); }
   });

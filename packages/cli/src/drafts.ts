@@ -1,6 +1,6 @@
 import { readdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { cmp, isInside, QueryError, END_MARK, START_MARK, type Brain } from "@flowbrain/core";
+import { cmp, isInside, QueryError, END_MARK, START_MARK, withoutLegacyBacklinks, type Brain } from "@flowbrain/core";
 import { promotableDrafts, promote, type Candidate, type PromoteResult } from "./promote.js";
 
 /**
@@ -91,7 +91,7 @@ function frontmatterBlocks(text: string): Map<string, string> {
 function bodySections(text: string): Map<string, string> {
   const t = text.replace(/\r\n/g, "\n");
   const m = /^---\n[\s\S]*?\n---[ \t]*(?:\n|$)/.exec(t);
-  let body = (m ? t.slice(m[0].length) : t).replace(DRAFT_NOTICE, "");
+  let body = withoutLegacyBacklinks((m ? t.slice(m[0].length) : t).replace(DRAFT_NOTICE, ""));
   const i = body.indexOf(START_MARK), f = body.indexOf(END_MARK);
   if (i >= 0 && f > i) body = body.slice(0, i) + body.slice(f + END_MARK.length);
   const out = new Map<string, string>();

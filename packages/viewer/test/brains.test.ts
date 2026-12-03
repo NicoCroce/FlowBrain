@@ -33,10 +33,41 @@ describe("multi-brain viewer", () => {
     // Two calls to the same endpoint are one relation between brains, with their times.
     expect(d.map3d.edges.filter((a) => a[0].startsWith("front/") && a[1].startsWith("back/"))).toEqual([["front/svc-web:/orders", "back/svc-api:GET:/orders", "calls", 1], ["front/svc-web", "back/svc-api:GET:/orders", "calls", 2]]);
     expect(d.edges.filter((e) => e.s === "front/svc-web" && e.h === "back/svc-api").map((e) => e.p)).toEqual(["back/svc-api:GET:/orders"]);
+    // None of these files is a piece of the graph, so each line falls back to who makes the call.
+    expect(d.map3d.noFile).toEqual(["front/svc-web", "front/svc-web:/orders"]);
     // Impact also crosses: changing the back end's endpoint reaches the front-end screen that calls it.
     expect(d.dependencies.filter((x) => x[2] === "calls" && x[0].startsWith("front/"))).toEqual([["front/svc-web:/orders", "back/svc-api:GET:/orders", "calls", 1]]);
     // Without crossings (communication off) there are no relations between brains.
     expect(brainsData(brains, [], []).map3d.edges.filter((a) => a[0].startsWith("front/") && a[1].startsWith("back/"))).toEqual([]);
+  });
+
+  it("on the map the line to another brain leaves from the file where the call is written, front or back alike", () => {
+    // The front has the hook's file as a piece; the plain client file is not in the graph. The back calls a third brain from a file of its own.
+    const frontWithHook: Graph = { ...front, nodes: [...front.nodes, node("repo-shop:src/hooks/useOrders.ts", "file")] };
+    const backWithClient: Graph = { ...back, nodes: [...back.nodes, node("repo-shop:src/stock/stock.client.ts", "file")] };
+    const stock: Graph = { version: 1, nodes: [node("svc-stock", "svc"), node("svc-stock:GET:/stock", "endpoint", { method: "GET", path: "/stock" })], edges: [edge("svc-stock", "contains", "svc-stock:GET:/stock")] };
+    const three = [{ ...brains[0]!, graph: frontWithHook }, { ...brains[1]!, graph: backWithClient }, { name: "stock", unreviewed: false, graph: stock, features: [] }];
+    const backToBack: Crossing[] = [
+      { from: { brain: "back", svc: "svc-api", evidence: "repo-shop:src/stock/stock.client.ts#L12", screens: [] }, toward: { brain: "stock", endpoint: "svc-stock:GET:/stock" }, declared: false },
+      { from: { brain: "back", svc: "svc-api", evidence: "repo-shop:src/stock/stock.client.ts#L30", screens: [] }, toward: { brain: "stock", endpoint: "svc-stock:GET:/stock" }, declared: false },
+    ];
+    const d = brainsData(three, [...crossings, ...backToBack], []);
+    const between = d.map3d.edges.filter((a) => a[0].split("/")[0] !== a[1].split("/")[0]);
+    expect(between).toEqual([
+      // Back to back: from the file, never from the service, with how many calls it writes.
+      ["back/repo-shop:src/stock/stock.client.ts", "stock/svc-stock:GET:/stock", "calls", 2],
+      // Front: from the hook's file.
+      ["front/repo-shop:src/hooks/useOrders.ts", "back/svc-api:GET:/orders", "calls", 1],
+      // A file that is not a piece of the graph: the line falls back to the service (there is no screen), and the map says so.
+      ["front/svc-web", "back/svc-api:GET:/orders", "calls", 2],
+    ]);
+    expect(d.map3d.noFile).toEqual(["front/svc-web"]);
+    // The screen that reaches the call stays joined to the file, so the chain reads screen → file → endpoint.
+    expect(d.map3d.edges).toContainEqual(["front/svc-web:/orders", "front/repo-shop:src/hooks/useOrders.ts", "walk", 1]);
+    // Impact and the other screens keep reading who makes the call: the screen.
+    expect(d.dependencies.filter((x) => x[2] === "calls" && x[0].startsWith("front/"))).toEqual([["front/svc-web:/orders", "back/svc-api:GET:/orders", "calls", 1]]);
+    // The files a line leaves from stay on with their type switched off, and the card says why.
+    for (const piece of ["CROSS_FILE", "NO_FILE", "showCrossFiles(); updateActive()", "stays on even with Files switched off", "queda prendido aunque Archivos esté apagado", "is not a piece of the graph"]) expect(GRAPH3D_JS).toContain(piece);
   });
 
   it("the page embeds the brains and the switches, and the map's code is valid JavaScript", () => {
@@ -51,12 +82,14 @@ describe("multi-brain viewer", () => {
     // The detail panel's edge is dragged to widen it.
     expect(html).toContain('id="m3-handle"');
     expect(html).toContain("var(--right, 300px)");
-    for (const piece of ["data-brain=", "data-focus-brain=", 'data-types="none"', "hiddenBrains", "data-all-items=", "data-tab-c=", "moveBrain", "m3-handle", "COLOR_C"]) expect(GRAPH3D_JS).toContain(piece);
+    for (const piece of ["data-brain=", "data-focus-brain=", 'data-types="none"', "hiddenBrains", "data-all-item=", "data-tab-c=", "moveBrain", "m3-handle", "COLOR_C"]) expect(GRAPH3D_JS).toContain(piece);
     expect(() => new Function(GRAPH3D_JS)).not.toThrow();
+    // The pieces with no relation are listed in the panel shown when nothing is chosen: the one of a single brain and the one of several.
+    expect(GRAPH3D_JS.match(/\+ looseBox\(\) \+/g)).toHaveLength(2);
   });
 
   it("the 3D map speaks English by default and Spanish with the switch, and redoes its panels on changing language", () => {
-    for (const pair of [['"Turn all on"', '"Prender todo"'], ['"What travels between brains"', '"Qué viaja entre cerebros"'], ['["Features", "Feature", "Funcionalidades", "Funcionalidad"]'], ['calls: "calls"']]) for (const t of pair) expect(GRAPH3D_JS).toContain(t);
+    for (const pair of [['"Turn all on"', '"Prender todo"'], ['"What travels between brains"', '"Qué viaja entre cerebros"'], ['["Features", "Feature", "Funcionalidades", "Funcionalidad"]'], ['calls: "llama a"'], ['walk: "flow"', 'walk: "recorrido"']]) for (const t of pair) expect(GRAPH3D_JS).toContain(t);
     expect(GRAPH3D_JS).toContain("window.brainI18n.onChange(function () { relabel(); ui(); results(); panelLeft.relabel(); })");
   });
 

@@ -342,7 +342,7 @@ describe("traceability: Diagram (2D) and node card", () => {
     expect(rowsLocal).toEqual(["id*", "email*", "clave*", "renovar_clave*", "legajo*", "name"]);
     // Each marked row says who touches it.
     // (by the number of its chip: 1 changePassword, 2 loadUser, 3 validateUser).
-    expect(f).toMatch(/<td>clave<\/td><td class="tz-chaincell"><span class="tz-use esc">escribe<\/span><span class="tz-qn"><span class="tz-num" title="UsersRepo.changePassword">1<\/span><\/span><\/td>/);
+    expect(f).toMatch(/<td>clave<\/td><td class="tz-chaincell"><span class="tz-use writes">escribe<\/span><span class="tz-qn"><span class="tz-num" title="UsersRepo.changePassword">1<\/span><\/span><\/td>/);
     expect(f).toMatch(/<td>email<\/td><td class="tz-chaincell"><span class="tz-use reads">lee<\/span><span class="tz-qn"><span class="tz-num" title="UsersRepo.loadUser">2<\/span><\/span><\/td>/);
     expect(f).toContain("legajo <small class=\"tz-missing\">no está en el esquema</small>");
     // An access with no detected columns is not left silent: it is named and it says how to complete it.

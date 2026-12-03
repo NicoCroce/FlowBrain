@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
-import { toPosix, warn, profileNotices, lockBrain, loadContext, cmp, commitOf, CompileError, isWithin, IS_TEST, formatError, staleGraph, readGraph, GRAPH_FORMAT, INDEX_VERSION, indexVersion, ANALYSIS_VERSION, ANALYSIS_FILE, analysisVersion, REPOS_FOLDER, type Context, type Progress } from "@flowbrain/core";
+import { toPosix, warn, profileNotices, lockBrain, loadContext, cmp, commitOf, CompileError, isWithin, IS_TEST, formatError, unlinkedByType, staleGraph, readGraph, GRAPH_FORMAT, INDEX_VERSION, indexVersion, ANALYSIS_VERSION, ANALYSIS_FILE, analysisVersion, REPOS_FOLDER, type Context, type Progress } from "@flowbrain/core";
 import { writeIndex, index, type ExtractorsOptions } from "@flowbrain/parsers";
 import { L } from "./locale.js";
 
@@ -185,7 +185,9 @@ async function syncLockWithout(root: string, options: { folders?: string[]; forc
   let errorCompilation: string | undefined;
   if (changes || options.force || old) {
     try {
-      compiled = (await compileDirWithViewer(root, progress)).written;
+      const done = await compileDirWithViewer(root, progress);
+      compiled = done.written;
+      notices.push(...unlinkedNotices(done.outputs.graph));
     } catch (e) {
       errorCompilation = e instanceof CompileError ? e.errors.map(formatError).join("\n") : (e as Error).message;
     }
@@ -206,6 +208,8 @@ export interface BrainState {
   edges: Record<string, number>;
   /** Known gaps: each with how many cases there are and out of how many. */
   gaps: Array<{ what: string; howMany: number; of: number; examples: string[] }>;
+  /** Pieces no relation joins to another one, by type and with every id (dec. 325). The gaps show them with examples. */
+  unlinked: Array<{ type: string; total: number; ids: string[] }>;
   /** The profile of each repo (dec. 285-287): whether it is current, what to study again and the coverage. */
   profiles: Array<{ repo: string; profile: string | null; active: boolean | null; coverage: string; notices: string[] }>;
   /** The graph does not match the index or the pages (a `compile` that failed or was not run): why; `null` if it is up to date. */
@@ -244,6 +248,7 @@ export async function brainState(root: string, folders: string[] = [], ctx?: Con
   const livesIn = withEdge("lives_in", "from"), implementsFrom = withEdge("implements", "from"), implemented = withEdge("implements", "to");
   const touch = new Set(g.edges.filter((e) => e.verb === "reads_from" || e.verb === "writes_to").map((e) => e.to));
   const drafts = await draftsOf(root);
+  const unlinked = unlinkedByType(g);
   const gaps = [
     gap(L("endpoints without a response type", "endpoints sin tipo de respuesta"), endpoints.filter((n) => n.attributes["response"] == null).map((n) => n.id), endpoints.length),
     gap(L("endpoints without a feature", "endpoints sin funcionalidad"), endpoints.filter((n) => !implementsFrom.has(n.id)).map((n) => n.id), endpoints.length),
@@ -255,6 +260,7 @@ export async function brainState(root: string, folders: string[] = [], ctx?: Con
     gap(L("doubtful relations", "relaciones dudosas"), g.edges.filter((e) => e.status === "dubious").map((e) => `${e.from} ${e.verb} ${e.to}`), g.edges.length),
     gap(L("drafts not promoted", "borradores sin promover"), drafts, drafts.length),
     gap(L("nodes with unreviewed notes", "nodos con notas sin revisar"), [...c.notes.keys()].sort(cmp), c.notes.size),
+    ...unlinked.map((t) => gap(L(`"${t.type}" pieces with no relation to anything${t.ids.length === t.total ? " (all of them: likely a reading rule, not the project)" : ""}`, `piezas "${t.type}" sin ninguna relación${t.ids.length === t.total ? " (todas: probablemente una regla de lectura, no el proyecto)" : ""}`), t.ids, t.total)),
   ].filter((h) => h.howMany > 0);
   const profiles = (c.profiles ?? []).map((i) => ({
     repo: i.repo,
@@ -270,9 +276,28 @@ export async function brainState(root: string, folders: string[] = [], ctx?: Con
     nodes: count(g.nodes.map((n) => n.type)),
     edges: count(g.edges.map((e) => e.verb)),
     gaps: gaps,
+    unlinked: unlinked,
     profiles: profiles,
     stale: graph !== null || repos.some((r) => r.status !== "up to date" && r.status !== "no clone" && r.status !== "no commit") || profiles.some((p) => p.active === false),
   };
+}
+
+/** How many examples a line carries; the line says how many it leaves out and where the rest are. */
+const UNLINKED_EXAMPLES = 5;
+
+/**
+ * One line per type that has pieces with no relation at all (dec. 325), to print after a compile. A whole type alone is
+ * said louder: it is almost always a reading rule of the index, not the project.
+ */
+export function unlinkedNotices(graph: Parameters<typeof unlinkedByType>[0]): string[] {
+  return unlinkedByType(graph).map((t) => {
+    const n = t.ids.length, all = n === t.total, rest = n - Math.min(n, UNLINKED_EXAMPLES);
+    const examples = t.ids.slice(0, UNLINKED_EXAMPLES).join(", ");
+    return L(
+      `"${t.type}" pieces with no relation to anything: ${n} of ${t.total}${all ? " (all of them: more likely a reading rule of the index than the project)" : ""} — ${examples}${rest ? `, and ${rest} more (flowbrain status --json lists them)` : ""}. The viewer's 3D map lists them and says why.`,
+      `piezas "${t.type}" sin ninguna relación: ${n} de ${t.total}${all ? " (todas: es más probable una regla de lectura del índice que el proyecto)" : ""} — ${examples}${rest ? `, y ${rest} más (flowbrain status --json las lista)` : ""}. El Mapa 3D del visor las lista y dice por qué.`,
+    );
+  });
 }
 
 const short = (c: string | null) => (c ? c.slice(0, 12) : "—");

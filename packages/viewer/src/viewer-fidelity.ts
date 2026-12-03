@@ -171,8 +171,8 @@ export const FIDELITY_JS = String.raw`
     ],
     find: { ph: "", text: function (x) { return x.to + " " + x.t.map(function (t) { return t[2]; }).join(" "); } },
     fields: [
-      { id: "min", type: "numero", min: 0, max: 100, initial: 0, dim: "score", test: function (x, v) { return x.p >= v; }, word: function () { return L("score " + S.min + " to " + S.max, "puntaje de " + S.min + " a " + S.max); } },
-      { id: "max", type: "numero", min: 0, max: 100, initial: 100, dim: "score", test: function (x, v) { return x.p <= v; }, word: function () { return L("score " + S.min + " to " + S.max, "puntaje de " + S.min + " a " + S.max); } },
+      { id: "min", type: "number", min: 0, max: 100, initial: 0, dim: "score", test: function (x, v) { return x.p >= v; }, word: function () { return L("score " + S.min + " to " + S.max, "puntaje de " + S.min + " a " + S.max); } },
+      { id: "max", type: "number", min: 0, max: 100, initial: 100, dim: "score", test: function (x, v) { return x.p <= v; }, word: function () { return L("score " + S.min + " to " + S.max, "puntaje de " + S.min + " a " + S.max); } },
       { id: "brain", only: function () { return BRAINS.length > 1; }, of: function (x) { return x.c; },
         values: function () { return BRAINS.map(function (c, i) { return [i, c.name, rows.filter(function (x) { return x.c === i; }).length]; }); },
         word: function (v) { return L("brain ", "cerebro ") + (BRAINS[Number(v)] ? BRAINS[Number(v)].name : v); } },
@@ -354,9 +354,9 @@ export const FIDELITY_JS = String.raw`
   }
   function actionName(x, t) {
     if (t[1] !== 1) return '<span class="fd-who">' + L("The agent resolves it", "Lo resuelve el agente") + "</span>";
-    if (!ED) return '<span class="fd-who vos">' + L("You resolve it", "Lo resolvés vos") + "</span>";
+    if (!ED) return '<span class="fd-who you">' + L("You resolve it", "Lo resolvés vos") + "</span>";
     var a = ' data-a="' + esc(x.to) + '"', on = function (que) { return open && open.to === x.to && open.what === que ? " on" : ""; };
-    if (t[0] === "calls") return '<button type="button" class="button' + on("calls") + '" data-action="resolve" data-what="llamadas"' + a + ">" + L("Choose target", "Elegir destino") + "</button>";
+    if (t[0] === "calls") return '<button type="button" class="button' + on("calls") + '" data-action="resolve" data-what="calls"' + a + ">" + L("Choose target", "Elegir destino") + "</button>";
     return '<button type="button" class="button' + on("http") + '" data-action="resolve" data-what="http"' + a + ">" + L("Write the route", "Escribir la ruta") + "</button>";
   }
   function task(x, t) {
@@ -370,7 +370,7 @@ export const FIDELITY_JS = String.raw`
     return '<li class="fd-row">' +
       '<span class="fd-p" style="color:' + tone(x.p) + ";border-color:" + tone(x.p) + '">' + x.p + "</span>" +
       '<div class="fd-body"><div class="fd-path"><code>' + esc(p.path) + "</code>" + (p.repo ? " <small>" + esc(p.repo) + "</small>" : "") + "</div>" +
-      '<div class="chips">' + chipConfidence(x) + (c && BRAINS.length > 1 ? '<span class="chip">' + esc(c) + "</span>" : "") + '<span class="chip">' + esc(x.l) + '</span><span class="layer capa-' + esc(x.k) + '">' + esc(layer(x.k)) + "</span>" +
+      '<div class="chips">' + chipConfidence(x) + (c && BRAINS.length > 1 ? '<span class="chip">' + esc(c) + "</span>" : "") + '<span class="chip">' + esc(x.l) + '</span><span class="layer layer-' + esc(x.k) + '">' + esc(layer(x.k)) + "</span>" +
       (x.f.length ? x.f.map(function (id) { return '<a class="chip" href="#/f/' + encodeURIComponent(id) + '">' + esc(nameFeat(id)) + "</a>"; }).join("") : x.u ? '<a class="chip fd-nofeat" href="#/unassigned" title="' + L("It does not lower the score. Assign it in Unassigned", "No resta puntaje. Se asocia en Sin asociar") + '">' + L("no feature", "sin funcionalidad") + "</a>" : "") + "</div>" +
       chain(x) +
       (x.t.length ? x.t.map(function (t) { return task(x, t); }).join("") : '<p class="fd-ok">' + L("Complete: everything the index saw here is linked.", "Completo: todo lo que el índice vio acá quedó unido.") + "</p>") +
@@ -476,7 +476,7 @@ export const FIDELITY_JS = String.raw`
         var p = parts(x), c = brainOf(x);
         return '<li class="fd-row"><span class="fd-p fd-inc" title="' + L("Uncertain fidelity", "Fidelidad incierta") + '">?</span>' +
           '<div class="fd-body"><div class="fd-path"><code>' + esc(p.path) + "</code>" + (p.repo ? " <small>" + esc(p.repo) + "</small>" : "") + "</div>" +
-          '<div class="chips">' + chipConfidence(x) + (c && BRAINS.length > 1 ? '<span class="chip">' + esc(c) + "</span>" : "") + '<span class="chip">' + esc(x.l) + '</span><span class="layer capa-' + esc(x.k) + '">' + esc(layer(x.k)) + "</span>" +
+          '<div class="chips">' + chipConfidence(x) + (c && BRAINS.length > 1 ? '<span class="chip">' + esc(c) + "</span>" : "") + '<span class="chip">' + esc(x.l) + '</span><span class="layer layer-' + esc(x.k) + '">' + esc(layer(x.k)) + "</span>" +
           x.f.map(function (id) { return '<a class="chip" href="#/f/' + encodeURIComponent(id) + '">' + esc(nameFeat(id)) + "</a>"; }).join("") + "</div>" +
           '<p class="fd-note">' + BY_THAT(x.m) + "</p></div></li>";
       }).join("") + "</ul>" +

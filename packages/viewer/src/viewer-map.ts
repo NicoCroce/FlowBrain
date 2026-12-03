@@ -192,7 +192,7 @@ export const MAP_JS =
     xs.forEach(function (x) { (byType[x.t] = byType[x.t] || []).push(x); });
     var types = Object.keys(byType).sort(byOrder), one = types.length === 1;
     if (!types.length) return "";
-    return '<h2 class="title-section">' + L("Product and services", "Producto y servicios") + '</h2><div class="groups-impact' + (one ? " uno" : "") + '">' + types.map(function (t) {
+    return '<h2 class="title-section">' + L("Product and services", "Producto y servicios") + '</h2><div class="groups-impact' + (one ? " single" : "") + '">' + types.map(function (t) {
       var ys = byType[t], vis = one ? ys.slice(0, viewStart) : ys.slice(0, COLUMN);
       var missing = Math.min(VIEW_START, ys.length - vis.length);
       var mas = one
@@ -344,7 +344,7 @@ export const MAP_JS =
     var item = function (x) { return "<li>" + bound(x.id) + " <small>· " + (SIM[x.id] ? "<code>" + esc(where(x.id)) + "</code> · " : "") + (x.level > 1 ? L("depth ", "profundidad ") + x.level : L("direct", "directo")) + linkImp(x) + "</small><br><small>" + esc(x.because) + "</small></li>"; };
     var types = Object.keys(byType).sort(byOrder);
     return flDet.result(xs, "", DET.active === "affects" ? '<button type="button" class="button" id="copy-impact">' + L("Copy as list", "Copiar como lista") + "</button>" : "") +
-      '<div class="groups-impact' + (types.length === 1 ? " uno" : "") + '">' + types.map(function (t) {
+      '<div class="groups-impact' + (types.length === 1 ? " single" : "") + '">' + types.map(function (t) {
         return '<section class="group-impact" data-type="' + t + '"><h2>' + pointT(t) + " " + esc(upper(titleT(t, 2))) + ' <small class="count">' + byType[t].length + "</small></h2>" +
           '<ul class="list">' + byLevel(byType[t]).map(item).join("") + "</ul></section>";
       }).join("") + "</div>";
@@ -532,8 +532,14 @@ export const MAP_JS =
       '<p class="subtitle">' + esc(TYPE[t] || t) + (byCard[id] ? ' · <a href="#/f/' + encodeURIComponent(id) + '">' + L("product card", "ficha de producto") + "</a>" : "") + ' · <a href="#/impact/' + encodeURIComponent(id) + '">' + L("impact", "impacto") + '</a> · <a href="#/graph/' + encodeURIComponent(id) + '">' + L("3D map", "mapa 3D") + "</a></p>" +
       (summary ? '<p class="summary">' + esc(summary) + "</p>" : "") +
       '<div class="card-technical">' + parts.join("") + "</div>" +
-      (rel ? '<h2 class="title-rel">' + L("Relations", "Relaciones") + '</h2><div class="groups-impact">' + rel + "</div>" : '<p class="empty">' + L("No relations in the graph.", "Sin relaciones en el grafo.") + "</p>");
+      (rel ? '<h2 class="title-rel">' + L("Relations", "Relaciones") + '</h2><div class="groups-impact">' + rel + "</div>" : '<p class="empty">' + (t === "component" ? looseComponent(n.n, at.package) : L("No relations in the graph.", "Sin relaciones en el grafo.")) + "</p>");
     connectFindersOfGroup();
+  }
+  /** Why a component has no relation: nobody draws it in what is indexed. The same text as its card in the 3D map. */
+  function looseComponent(name, pkg) {
+    var tag = "<code>&lt;" + esc(name) + " /&gt;</code>";
+    return L("Nothing indexed draws this component. A use is recognized when a file imports it by its package name" + (pkg ? " (<code>" + esc(pkg) + "</code>)" : "") + " and writes it as a tag (" + tag + ", or in the template of a single-file component). So either nobody uses it yet, or the repo that uses it isn't in this project, or it's drawn in a way the index doesn't read: check Fidelity for the file that should use it.",
+      "Nada de lo indexado dibuja este componente. Un uso se reconoce cuando un archivo lo importa por el nombre de su paquete" + (pkg ? " (<code>" + esc(pkg) + "</code>)" : "") + " y lo escribe como etiqueta (" + tag + ", o en la plantilla de un componente de un solo archivo). Entonces: o todavía nadie lo usa, o el repo que lo usa no está en este proyecto, o se dibuja de una forma que el índice no lee: revisá Fidelidad del archivo que debería usarlo.");
   }
   function connectFindersOfGroup() {
     rootImpact.querySelectorAll(".find-group").forEach(function (input) {

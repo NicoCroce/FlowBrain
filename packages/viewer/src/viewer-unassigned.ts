@@ -430,8 +430,8 @@ export const UNASSIGNED_JS = String.raw`
     var buttons = buttonAdd("a|" + x.to, [x], L("Request", "Pedir"));
     if (ED) {
       var a = ' data-a="' + esc(x.to) + '"' + (busy ? " disabled" : "");
-      buttons += (x.g ? '<button type="button" class="button pri" data-action="asociar" data-f="' + esc(x.g[0]) + '"' + a + ">" + L("Assign to ", "Asociar a ") + esc(name(x.g[0])) + "</button>" : "") +
-        (x.o || []).map(function (o) { return '<button type="button" class="button" data-action="asociar" data-f="' + esc(o[0]) + '" title="' + esc(reasonOf(o[0], o[1], o[2])) + '"' + a + ">" + esc(name(o[0])) + "</button>"; }).join("") +
+      buttons += (x.g ? '<button type="button" class="button pri" data-action="assign" data-f="' + esc(x.g[0]) + '"' + a + ">" + L("Assign to ", "Asociar a ") + esc(name(x.g[0])) + "</button>" : "") +
+        (x.o || []).map(function (o) { return '<button type="button" class="button" data-action="assign" data-f="' + esc(o[0]) + '" title="' + esc(reasonOf(o[0], o[1], o[2])) + '"' + a + ">" + esc(name(o[0])) + "</button>"; }).join("") +
         '<button type="button" class="button' + (OTHER === x.to ? " on" : "") + '" data-action="other" data-k="' + esc(x.to) + '">' + (x.g ? L("Another…", "Otra…") : L("Choose feature", "Elegir funcionalidad")) + "</button>" +
         '<button type="button" class="button' + (CODE && CODE.to === x.to ? " on" : "") + '" data-action="code" data-a="' + esc(x.to) + '">' + (CODE && CODE.to === x.to ? L("Hide code", "Ocultar código") : L("View code", "Ver código")) + "</button>" +
         (x.m && libsOf(x).length ? '<button type="button" class="button' + (LIB === x.to ? " on" : "") + '" data-action="lib" data-a="' + esc(x.to) + '">' + L("Assign to a library…", "Asociar a una librería…") + "</button>" : "") +
@@ -441,7 +441,7 @@ export const UNASSIGNED_JS = String.raw`
     var cl = kind(x), nv = cl === "recommended" ? 0 : neighborsOf(x).length;
     if (cl === "shared") buttons += '<button type="button" class="button" data-action="create-lib" data-a="' + esc(x.to) + '" title="' + esc(L("With the shared files of this folder", "Con los archivos compartidos de esta carpeta")) + '">' + L("Create library", "Crear librería") + (nv > 1 ? " (" + num(nv) + ")" : "") + "</button>";
     if (cl === "nohint") buttons += '<button type="button" class="button" data-action="new-feat" data-a="' + esc(x.to) + '" title="' + esc(L("With the files of this folder that have no hint", "Con los archivos sin pista de esta carpeta")) + '">' + L("Propose new feature", "Proponer funcionalidad nueva") + (nv > 1 ? " (" + num(nv) + ")" : "") + "</button>";
-    return '<li class="un-row"><div class="un-what"><code title="' + esc(local(x.to, x)) + '">' + esc(fileOf(x.to)) + '</code> <span class="layer capa-' + esc(x.k) + '">' + esc(layer(x.k)) + "</span><div>" + que + "</div></div>" +
+    return '<li class="un-row"><div class="un-what"><code title="' + esc(local(x.to, x)) + '">' + esc(fileOf(x.to)) + '</code> <span class="layer layer-' + esc(x.k) + '">' + esc(layer(x.k)) + "</span><div>" + que + "</div></div>" +
       (buttons ? '<div class="fd-actions">' + buttons + "</div>" : "") + (OTHER === x.to ? selector(x.to, x) : "") + (LIB === x.to ? selectorLib(x) : "") + (NP === x.to ? panelNotProduct(x) : "") + (CODE && CODE.to === x.to ? panelCode(x) : "") + requestItem(x.to) + "</li>";
   }
   // ---------- See code ----------

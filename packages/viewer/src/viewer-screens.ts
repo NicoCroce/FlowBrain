@@ -143,12 +143,12 @@ export const SCREENS_JS = String.raw`
   }
   // The legend filters: each type is switched on or off; with none on, the full trace.
   document.addEventListener("click", function (ev) {
-    var b = ev.target.closest && ev.target.closest(".tz-ley[data-t]");
+    var b = ev.target.closest && ev.target.closest(".tz-legend[data-t]");
     if (!b) return;
     var block = b.closest(".tz-block"), rows = TRACES[Number(block.dataset.trace)];
     b.classList.toggle("on");
     b.setAttribute("aria-pressed", b.classList.contains("on"));
-    var types = [].map.call(block.querySelectorAll(".tz-ley.on"), function (x) { return x.dataset.t; });
+    var types = [].map.call(block.querySelectorAll(".tz-legend.on"), function (x) { return x.dataset.t; });
     block.classList.toggle("filtered", types.length > 0);
     block.querySelector(".tz-rows").innerHTML = rowsHtml(rows, types);
   });
@@ -235,8 +235,8 @@ export const SCREENS_JS = String.raw`
           values: function () { var xs = itemsNv(); return SEGMENTS().map(function (t) { return [t[0], t[1], xs.filter(function (x) { return x.segment === t[0]; }).length]; }); },
           labelOf: segmentOf,
           word: function (v) { return segmentOf(v).toLowerCase(); } },
-        { id: "guard", label: L("Guard (redirects if not met)", "Guarda (redirige si no se cumple)"), all: L("With or without guard", "Con o sin guarda"), own: L("the guard", "la guarda"), of: function (x) { return x.guard ? "when" : "no"; },
-          labelOf: function (v) { return v === "si" ? L("With a redirecting guard", "Con guarda que redirige") : L("No guard", "Sin guarda"); }, word: function (v) { return v === "si" ? L("with guard", "con guarda") : L("without guard", "sin guarda"); } },
+        { id: "guard", label: L("Guard (redirects if not met)", "Guarda (redirige si no se cumple)"), all: L("With or without guard", "Con o sin guarda"), own: L("the guard", "la guarda"), of: function (x) { return x.guard ? "yes" : "no"; },
+          labelOf: function (v) { return v === "yes" ? L("With a redirecting guard", "Con guarda que redirige") : L("No guard", "Sin guarda"); }, word: function (v) { return v === "yes" ? L("with guard", "con guarda") : L("without guard", "sin guarda"); } },
         { id: "entry", label: L("How it is reached", "Cómo se llega"), all: L("From anywhere", "De cualquier lado"), own: L("how it is reached", "cómo se llega"), of: function (x) { return x.enters ? "screen" : "outside"; },
           labelOf: function (v) { return v === "screen" ? L("From another screen", "Desde otra pantalla") : L("Only from outside (email, callback, URL)", "Solo desde afuera (mail, callback, URL)"); }, word: function (v) { return v === "screen" ? L("reached from another screen", "se llega desde otra pantalla") : L("entered only from outside", "se entra solo desde afuera"); } }
       ],

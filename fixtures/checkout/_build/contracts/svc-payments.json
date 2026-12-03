@@ -43,5 +43,5 @@
       "status": "'pending' | 'approved' | 'rejected'"
     }
   },
-  "version": 11
+  "version": 12
 }

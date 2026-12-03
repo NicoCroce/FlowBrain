@@ -47,7 +47,7 @@ describe("flowbrain sync, status and doctor", () => {
   });
 
   it("the status text comes out in English or Spanish", () => {
-    const e = { repos: [{ repo: "r", indexed: null, clone: null, current: null, status: "up to date" as const }], nodes: {}, edges: {}, gaps: [], profiles: [], graph: null, stale: false };
+    const e = { repos: [{ repo: "r", indexed: null, clone: null, current: null, status: "up to date" as const }], nodes: {}, edges: {}, gaps: [], unlinked: [], profiles: [], graph: null, stale: false };
     expect(stateText(e)).toContain("r: up to date");
     setLocale("es");
     try {

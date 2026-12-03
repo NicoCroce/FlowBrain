@@ -2,7 +2,11 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { stringifyCanonical, stringifyCompact } from "../canonical.js";
 import { FEATURES_PATH, type Card, type Step, type CardScreen, type Walk } from "../features.js";
+import { withoutLegacyBacklinks } from "../render.js";
 import { QueryError } from "./tools.js";
+
+/** A card compiled from a page that still had the old backlinks block (`inicio` / `fin`) carries it in its text: it is dropped on reading. */
+const cleanBody = <T extends { body?: unknown }>(f: T): T => (typeof f.body === "string" && f.body.includes("brain:backlinks:inicio") ? { ...f, body: withoutLegacyBacklinks(f.body).trim() } : f);
 
 /**
  * Format of `_build/features.json` (H10 of audit D). Up to format 1 each card stored the whole walk of each
@@ -100,7 +104,7 @@ export function hydrateCards(j: unknown, where = FEATURES_PATH): Card[] {
     throw new QueryError("invalid_parameter", `${where} does not have the expected shape (features: expected an array): run \`flowbrain compile\``);
   }
   // Format 1 (or no version): the walks already come whole.
-  if (typeof version !== "number" || version < 2) return o.features as Card[];
+  if (typeof version !== "number" || version < 2) return (o.features as Card[]).map(cleanBody);
   if (!Array.isArray(o.steps)) {
     throw new QueryError("invalid_parameter", `${where} does not have the expected shape (steps: expected the step table): run \`flowbrain compile\``);
   }
@@ -108,7 +112,7 @@ export function hydrateCards(j: unknown, where = FEATURES_PATH): Card[] {
   return (o.features as Array<Omit<Card, "walks" | "screens"> & { walks?: WalkInDisk[]; screens?: Array<Omit<CardScreen, "walk"> & { walk: WalkInDisk }> }>).map(
     (f) =>
       ({
-        ...f,
+        ...cleanBody(f),
         walks: (f.walks ?? []).map((r): Walk => ({ ...r, endpoint: r.endpoint!, steps: expand(r.steps, table, where) })),
         screens: (f.screens ?? []).map((p): CardScreen => ({ ...p, walk: { ...p.walk, steps: expand(p.walk.steps, table, where) } })),
       }) as Card,

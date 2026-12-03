@@ -128,13 +128,13 @@ export const FILTERS_JS = String.raw`
     }
     function control(c) {
       var id = pre + "-" + c.id;
-      if (c.type === "numero") return '<input id="' + id + '" type="number" min="' + c.min + '" max="' + c.max + '" step="1" value="' + esc(S[c.id]) + '">';
+      if (c.type === "number") return '<input id="' + id + '" type="number" min="' + c.min + '" max="' + c.max + '" step="1" value="' + esc(S[c.id]) + '">';
       return '<select id="' + id + '"><option value="">' + esc(val(c.all) || L("All", "Todos")) + "</option>" + optionsOf(c).map(function (v) {
         return '<option value="' + esc(v[0]) + '"' + (String(v[0]) === String(S[c.id]) ? " selected" : "") + ">" + esc(v[1]) + (v[2] !== undefined ? " (" + num(v[2]) + ")" : "") + "</option>";
       }).join("") + "</select>";
     }
     function filters() {
-      var exists = fields.filter(function (c) { return visible(c) && (c.type === "numero" || placed(c) || optionsOf(c).length > 1); });
+      var exists = fields.filter(function (c) { return visible(c) && (c.type === "number" || placed(c) || optionsOf(c).length > 1); });
       if (!exists.length) return "";
       return '<div class="fd-filters">' + exists.map(function (c) { return '<label class="fd-field" for="' + pre + "-" + c.id + '"><span class="lbl">' + esc(et(c)) + "</span>" + control(c) + "</label>"; }).join("") + "</div>";
     }
@@ -233,10 +233,10 @@ export const FILTERS_JS = String.raw`
         if (id.indexOf(pre + "-") !== 0) return false;
         var c = fieldOf(id.slice(pre.length + 1));
         if (!c) return false;
-        if (c.type === "numero") {
+        if (c.type === "number") {
           S[c.id] = numero(c, t.value);
           // A range (from/to of the same dimension) is not crossed.
-          fields.forEach(function (o) { if (o !== c && o.type === "numero" && dimOf(o) === dimOf(c)) { if (o.initial > c.initial && S[o.id] < S[c.id]) S[o.id] = S[c.id]; if (o.initial < c.initial && S[o.id] > S[c.id]) S[o.id] = S[c.id]; } });
+          fields.forEach(function (o) { if (o !== c && o.type === "number" && dimOf(o) === dimOf(c)) { if (o.initial > c.initial && S[o.id] < S[c.id]) S[o.id] = S[c.id]; if (o.initial < c.initial && S[o.id] > S[c.id]) S[o.id] = S[c.id]; } });
         } else S[c.id] = String(t.value || "");
         change(true);
         return true;

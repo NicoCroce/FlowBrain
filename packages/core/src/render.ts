@@ -5,6 +5,14 @@ import { GENERATED_TYPES, PAGE_TYPES, type Graph, type GraphEdge, type GraphNode
 export const START_MARK = "<!-- brain:backlinks:start -->";
 export const END_MARK = "<!-- brain:backlinks:end -->";
 
+/**
+ * The backlinks block as it was marked before the English names (`inicio` / `fin`). A page compiled back then keeps
+ * that block, and since compile no longer recognizes its markers it stays as stale text in the body, next to the new
+ * one: it is dropped wherever a page is read, and compile removes it from the file.
+ */
+const LEGACY_BACKLINKS = /\n*<!-- brain:backlinks:inicio -->[\s\S]*?<!-- brain:backlinks:fin -->[ \t]*/g;
+export const withoutLegacyBacklinks = (body: string): string => (body.includes("brain:backlinks:inicio") ? body.replace(LEGACY_BACKLINKS, "") : body);
+
 const TYPES_ORDER: readonly Type[] = [...PAGE_TYPES, ...GENERATED_TYPES];
 
 function incoming(graph: Graph): Map<string, GraphEdge[]> {
@@ -38,7 +46,8 @@ function sectionBacklinks(id: string, graph: Graph, byId: Map<string, GraphNode>
 }
 
 /** Inserts or replaces the backlinks section. Idempotent. */
-export function applyBacklinks(body: string, id: string, graph: Graph, file: string): string {
+export function applyBacklinks(bodyIn: string, id: string, graph: Graph, file: string): string {
+  const body = withoutLegacyBacklinks(bodyIn);
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
   const block = sectionBacklinks(id, graph, byId);
   const i = body.indexOf(START_MARK);

@@ -158,7 +158,7 @@ export const TRACE_VIEWS_JS = String.raw`
     if (DG && DG.host) return DG.host;
     var parentItem = canvas.parentElement, host = document.createElement("div");
     host.id = "tz-dg"; host.hidden = true;
-    host.innerHTML = '<svg class="tz-svg" role="group"></svg><div class="tz-dg-bar"><button type="button" class="ov" data-dg="menos">−</button><button type="button" class="ov" data-dg="mas">+</button><button type="button" class="ov" data-dg="ajustar"></button><button type="button" class="ov" data-dg="transv" hidden></button></div><div class="tz-dg-levels"></div><div class="tz-dg-guide"></div>';
+    host.innerHTML = '<svg class="tz-svg" role="group"></svg><div class="tz-dg-bar"><button type="button" class="ov" data-dg="less">−</button><button type="button" class="ov" data-dg="more">+</button><button type="button" class="ov" data-dg="fit"></button><button type="button" class="ov" data-dg="cross" hidden></button></div><div class="tz-dg-levels"></div><div class="tz-dg-guide"></div>';
     parentItem.appendChild(host);
     DG = { host: host, svg: host.querySelector("svg"), k: 1, x: 0, y: 0, map: null };
     var svg = DG.svg, arr = null;
@@ -170,11 +170,11 @@ export const TRACE_VIEWS_JS = String.raw`
       if (!arr) return;
       var dx = ev.clientX - arr.x, dy = ev.clientY - arr.y;
       if (!arr.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
-      arr.moved = true; host.classList.add("arrastra");
+      arr.moved = true; host.classList.add("dragging");
       DG.x = arr.ox + dx; DG.y = arr.oy + dy; transform();
     });
     svg.addEventListener("pointerup", function (ev) {
-      var a = arr; arr = null; host.classList.remove("arrastra");
+      var a = arr; arr = null; host.classList.remove("dragging");
       if (!a || a.moved || !a.id) return;
       if (TZ && (TZ.idx[a.id] || cardPiece(a.id))) chooseInTrace(a.id);
     });
@@ -470,11 +470,11 @@ export const TRACE_VIEWS_JS = String.raw`
       '<span><i class="tz-l-gold"></i>' + L("jump between brains", "salto entre cerebros") + "</span>" +
       (Object.keys(mc.badges).length ? '<span><b class="tz-l-ins">⚠</b>' + L("only if something fails (no arrow): hover it to see who else uses it", "solo si algo falla (sin flecha): pasá el mouse para ver quién más la usa") + "</span>" : "") +
       (Object.keys(M.pos).some(function (id) { return M.pos[id].n.strip; }) ? '<span><i class="tz-l-strip"></i>' + L("endpoint wrapping, in order (middleware, guards, validation…), no arrows", "envoltura del endpoint, en orden (middleware, guardas, validación…), sin flechas") + "</span>" : "") + "<span>" + L("Drag to move · scroll to zoom · click a piece for its card", "Arrastrá para mover · rueda para acercar · clic en una pieza para su ficha") + "</span>";
-    DG.host.querySelector('[data-dg="ajustar"]').textContent = L("Fit", "Ajustar");
-    DG.host.querySelector('[data-dg="menos"]').setAttribute("aria-label", L("Zoom out", "Alejar"));
-    DG.host.querySelector('[data-dg="mas"]').setAttribute("aria-label", L("Zoom in", "Acercar"));
+    DG.host.querySelector('[data-dg="fit"]').textContent = L("Fit", "Ajustar");
+    DG.host.querySelector('[data-dg="less"]').setAttribute("aria-label", L("Zoom out", "Alejar"));
+    DG.host.querySelector('[data-dg="more"]').setAttribute("aria-label", L("Zoom in", "Acercar"));
     DG.svg.setAttribute("aria-label", L("Traceability diagram: Tab goes through the pieces, Enter opens the card", "Diagrama de trazabilidad: Tab recorre las piezas, Enter abre la ficha"));
-    var bt = DG.host.querySelector('[data-dg="transv"]');
+    var bt = DG.host.querySelector('[data-dg="cross"]');
     bt.hidden = !DG.showAll && !r.nCrossCutting;
     // With no pieces to hide, the button does not appear (the CSS of .ov beats the hidden attribute).
     bt.style.display = bt.hidden ? "none" : "";
@@ -486,9 +486,9 @@ export const TRACE_VIEWS_JS = String.raw`
     nv.innerHTML = '<span class="tz-dg-lvl-t">' + L("Layers", "Capas") + "</span>" +
       ((DG.layers || []).length ? (DG.layers || []).map(function (x) {
         var on = !DG.layerOff[x.c], n = x.howMany + " " + L(x.howMany === 1 ? "method" : "methods", x.howMany === 1 ? "método" : "métodos");
-        return '<button type="button" class="tz-dg-lvl' + (on ? " on" : "") + (x.c === "no_layer" ? " sin" : "") + '" data-dg="capa" data-c="' + x.c + '" aria-pressed="' + on + '" title="' + esc(layerTxt(x.c) + " (" + layerThat(x.c) + "): " + n + ". " + (on ? L("Click to hide them: the arrows pass through.", "Clic para ocultarlos: las flechas pasan igual.") : L("Hidden: the arrows that go through them say which ones. Click to show them.", "Ocultos: las flechas que pasan por ellos dicen cuáles. Clic para mostrarlos."))) + '">' + esc(layerTxt(x.c)) + " <small>" + x.howMany + "</small></button>";
+        return '<button type="button" class="tz-dg-lvl' + (on ? " on" : "") + (x.c === "no_layer" ? " none" : "") + '" data-dg="layer" data-c="' + x.c + '" aria-pressed="' + on + '" title="' + esc(layerTxt(x.c) + " (" + layerThat(x.c) + "): " + n + ". " + (on ? L("Click to hide them: the arrows pass through.", "Clic para ocultarlos: las flechas pasan igual.") : L("Hidden: the arrows that go through them say which ones. Click to show them.", "Ocultos: las flechas que pasan por ellos dicen cuáles. Clic para mostrarlos."))) + '">' + esc(layerTxt(x.c)) + " <small>" + x.howMany + "</small></button>";
       }).join("") : '<span class="tz-dg-lvl-v">' + esc(L("no methods in this chain: nothing to filter by layer", "sin métodos en esta cadena: no hay capas para filtrar")) + "</span>") +
-      (turnedOff.length ? '<button type="button" class="tz-dg-lvl all" data-dg="capa" data-c="todas" title="' + esc(L("Show every layer again", "Volver a mostrar todas las capas")) + '">' + L("Show all", "Ver todas") + "</button>" : "");
+      (turnedOff.length ? '<button type="button" class="tz-dg-lvl all" data-dg="layer" data-c="all" title="' + esc(L("Show every layer again", "Volver a mostrar todas las capas")) + '">' + L("Show all", "Ver todas") + "</button>" : "");
     bt.textContent = DG.showAll ? L("Hide cross-cutting", "Ocultar transversales") : L("Show cross-cutting (" + r.nCrossCutting + ")", "Mostrar transversales (" + r.nCrossCutting + ")");
     bt.title = L("Pieces many others call and the index didn't classify (a shared executor, a helper): hidden so the main path reads better. Error handling and wrapping go as badges and strips.", "Piezas que llaman muchas otras y que el índice no clasificó (un ejecutor compartido, una utilidad): se ocultan para que el camino principal se lea mejor. El manejo de errores y la envoltura van como insignias y tiras.");
     markDiagram();
@@ -948,7 +948,7 @@ export const TRACE_VIEWS_JS = String.raw`
     return exists ? { use: usage, order: order.sort(), noCols: noCols, who: who } : null;
   }
   function markUse(u) {
-    return (u.writes ? '<span class="tz-use esc">' + L("writes", "escribe") + "</span>" : "") + (u.reads ? '<span class="tz-use reads">' + L("reads", "lee") + "</span>" : "");
+    return (u.writes ? '<span class="tz-use writes">' + L("writes", "escribe") + "</span>" : "") + (u.reads ? '<span class="tz-use reads">' + L("reads", "lee") + "</span>" : "");
   }
   /** A method's short name (without the class), so as not to fill the grid. */
   var shortM = function (id) { var nm = nameOfId(id); return nm.slice(nm.lastIndexOf(".") + 1); };
@@ -1249,25 +1249,25 @@ export const TRACE_VIEWS_JS = String.raw`
 /** Styles of the traceability views (injected with the rest of the map's). */
 export const TRACE_CSS =
   "#tz-dg{position:absolute;inset:0;background:var(--bg);z-index:3;overflow:hidden}#tz-dg[hidden]{display:none}" +
-  ".tz-svg{width:100%;height:100%;display:block;cursor:grab;touch-action:none;user-select:none}.tz-dg-n:focus{outline:none}.tz-dg-n:focus-visible .tz-dg-box{stroke:#C7D4FF;stroke-width:3}#tz-dg.arrastra .tz-svg{cursor:grabbing}" +
+  ".tz-svg{width:100%;height:100%;display:block;cursor:grab;touch-action:none;user-select:none}.tz-dg-n:focus{outline:none}.tz-dg-n:focus-visible .tz-dg-box{stroke:#C7D4FF;stroke-width:3}#tz-dg.dragging .tz-svg{cursor:grabbing}" +
   ".tz-dg-bar{position:absolute;top:14px;right:14px;display:flex;gap:8px}.tz-dg-bar .ov{min-width:36px;justify-content:center}" +
-  ".tz-dg-levels{flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 28px)}.tz-dg-lvl{white-space:nowrap}.tz-dg-lvl.sin{border-style:dashed}.tz-dg-lvl small{opacity:.7;font-weight:500;margin-left:3px}.tz-dg-lvl-v{color:var(--soft);font:500 11px var(--sans)}.tz-dg-depth{fill:#7D8699;font:600 10px var(--sans)}" +
+  ".tz-dg-levels{flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 28px)}.tz-dg-lvl{white-space:nowrap}.tz-dg-lvl.none{border-style:dashed}.tz-dg-lvl small{opacity:.7;font-weight:500;margin-left:3px}.tz-dg-lvl-v{color:var(--soft);font:500 11px var(--sans)}.tz-dg-depth{fill:#7D8699;font:600 10px var(--sans)}" +
   ".tz-dg-levels{position:absolute;top:58px;right:14px;display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid #262C3A;border-radius:10px;background:rgba(14,17,24,.86);backdrop-filter:blur(6px)}" +
   ".tz-dg-lvl-t{color:var(--soft);font:600 10.5px var(--sans);text-transform:uppercase;letter-spacing:.06em;margin-right:2px}" +
   ".tz-dg-lvl{min-width:26px;height:24px;padding:0 7px;border:1px solid #2E3546;border-radius:7px;background:none;color:var(--soft);font:600 11.5px var(--sans);cursor:pointer}" +
-  ".tz-dg-lvl.on{border-color:var(--primary);color:var(--sel-text);background:rgba(124,140,255,.12)}.tz-dg-lvl:hover{color:#FFFFFF}.tz-dg-lvl.todos{color:var(--light)}" +
+  ".tz-dg-lvl.on{border-color:var(--primary);color:var(--sel-text);background:rgba(124,140,255,.12)}.tz-dg-lvl:hover{color:#FFFFFF}.tz-dg-lvl.all{color:var(--light)}" +
   ".tz-dg-guide{position:absolute;left:14px;bottom:14px;display:flex;gap:14px;flex-wrap:wrap;padding:8px 12px;border:1px solid var(--border);border-radius:10px;background:rgba(14,17,24,.82);font-size:12px;color:var(--mid);pointer-events:none}" +
   ".tz-dg-guide span{display:inline-flex;align-items:center;gap:7px}.tz-dg-guide i{display:inline-block;width:22px;height:0;border-top:2px dashed #7D8699}.tz-dg-guide i.tz-l-gold{border-top:2px solid #F5B94A;box-shadow:0 0 6px #F5B94A}" +
   ".tz-dg-brain{font:700 15px var(--sans);letter-spacing:.02em}.tz-dg-layer{font:600 10px var(--sans);letter-spacing:.08em;fill:#6E788C}" +
   ".tz-dg-type{font:700 9.5px var(--sans);letter-spacing:.07em}.tz-dg-name{font:500 12.5px var(--sans);fill:#E6EAF2}" +
-  ".tz-dg-n{cursor:pointer}.tz-dg-n:hover .tz-dg-box{fill:#1A2030}.tz-dg-n.elegida .tz-dg-box{stroke:#FFE08A;stroke-width:2.4}" +
-  ".tz-dg-flow{stroke-dasharray:6 6;animation:tz-running 1.1s linear infinite}.tz-dg-flow.foco{stroke:#C7D4FF;opacity:1;stroke-width:1.8;marker-end:url(#tz-fl-light)}" +
-  ".tz-dg-hop{stroke-dasharray:10 6;animation:tz-running .9s linear infinite}.tz-dg-hop.foco{stroke-width:3}" +
+  ".tz-dg-n{cursor:pointer}.tz-dg-n:hover .tz-dg-box{fill:#1A2030}.tz-dg-n.chosen .tz-dg-box{stroke:#FFE08A;stroke-width:2.4}" +
+  ".tz-dg-flow{stroke-dasharray:6 6;animation:tz-running 1.1s linear infinite}.tz-dg-flow.focus{stroke:#C7D4FF;opacity:1;stroke-width:1.8;marker-end:url(#tz-fl-light)}" +
+  ".tz-dg-hop{stroke-dasharray:10 6;animation:tz-running .9s linear infinite}.tz-dg-hop.focus{stroke-width:3}" +
   "@keyframes tz-running{to{stroke-dashoffset:-24}}@media (prefers-reduced-motion:reduce){.tz-dg-flow,.tz-dg-hop{animation:none}}" +
   ".tz-dg-rot text{font:600 11px var(--sans);fill:#F5D08A}" +
   ".tz-dg-flow.tz-dg-via{stroke-dasharray:2 5}.tz-dg-guide i.tz-l-via{border-top:2px dotted #7D8699}.tz-dg-chip{font:700 10px var(--sans);fill:#9AA4B8}" +
-  ".tz-hov .tz-dg-flow:not(.focus),.tz-hov .tz-dg-hop:not(.focus){opacity:.12}.tz-dg-n.apagada{opacity:.3}.tz-dg-n{transition:opacity .15s}" +
-  ".tz-card{display:flex;flex-direction:column;gap:8px;border-width:1px;border-style:solid}.tz-card-cab{display:flex;align-items:center;gap:8px}" +
+  ".tz-hov .tz-dg-flow:not(.focus),.tz-hov .tz-dg-hop:not(.focus){opacity:.12}.tz-dg-n.off{opacity:.3}.tz-dg-n{transition:opacity .15s}" +
+  ".tz-card{display:flex;flex-direction:column;gap:8px;border-width:1px;border-style:solid}.tz-card-head{display:flex;align-items:center;gap:8px}" +
   ".tz-fi-type{font:700 10.5px var(--sans);letter-spacing:.08em;text-transform:uppercase}.tz-close{margin-left:auto;border:0;background:transparent;color:var(--soft);font-size:18px;cursor:pointer;line-height:1}" +
   ".tz-fi-name{margin:0;font:600 15px var(--sans);color:#FFFFFF;word-break:break-word}" +
   ".tz-fi-id{font:400 11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--soft);word-break:break-all;margin-top:-4px}.tz-fi-res{margin:0;font-size:12.5px;color:var(--mid)}" +
@@ -1275,26 +1275,26 @@ export const TRACE_CSS =
   ".tz-pl{margin-top:4px}.tz-pl>summary{cursor:pointer;color:var(--mid);font-size:12px}.tz-pl[open]>summary{margin-bottom:4px}" +
   ".tz-links{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px}.tz-cnx{font-size:12.5px;color:var(--light)}.tz-cnx b{font-weight:600}" +
   ".tz-fx{display:grid;grid-template-columns:96px 1fr;gap:8px;font-size:12.5px;align-items:baseline}.tz-fx-et{color:var(--soft);font-size:11.5px}.tz-fx-v{min-width:0;color:var(--light);word-break:break-word}" +
-  ".tz-fx-v code{font:400 11.5px ui-monospace,SFMono-Regular,Menlo,monospace}.tz-fx-v .chip{margin:0 4px 4px 0;max-width:100%;word-break:normal}.tz-fx-v button.chip{display:inline-block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:28px}.tz-ir{cursor:pointer;background:transparent;font:inherit}" +
-  ".tz-missing{color:var(--soft);font-style:italic}.tz-ok{color:#5EDBB0}.tz-mas{color:var(--soft);font-size:11.5px}" +
+  ".tz-fx-v code{font:400 11.5px ui-monospace,SFMono-Regular,Menlo,monospace}.tz-fx-v .chip{margin:0 4px 4px 0;max-width:100%;word-break:normal}.tz-fx-v button.chip{display:inline-block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:28px}.tz-goto{cursor:pointer;background:transparent;font:inherit}" +
+  ".tz-missing{color:var(--soft);font-style:italic}.tz-ok{color:#5EDBB0}.tz-more{color:var(--soft);font-size:11.5px}" +
   ".tz-ul,.tz-ol{margin:4px 0 0;padding-left:16px}.tz-ul li,.tz-ol li{margin:2px 0}" +
   ".tz-fx-width{grid-template-columns:1fr;gap:4px}.tz-table td,.tz-table th{word-break:normal;white-space:nowrap}.tz-table td:first-child{white-space:normal;overflow-wrap:anywhere}" +
   ".tz-mini{padding:1px 7px;font-size:10.5px;margin-left:4px}" +
   ".tz-table{border-collapse:collapse;font-size:11.5px;width:100%}.tz-table th{color:var(--soft);font-weight:500;text-align:left}.tz-table td,.tz-table th{padding:2px 6px 2px 0;border-bottom:1px solid var(--border)}" +
   ".tz-table tr.tz-touches td{background:rgba(245,185,74,.10);color:#FFFFFF}.tz-table tr.tz-touches td:first-child{box-shadow:inset 2px 0 0 #F5B94A;padding-left:6px}" +
-  ".tz-use{display:inline-block;margin:0 4px 0 0;padding:0 6px;border:1px solid;border-radius:9px;font:600 10px var(--sans);letter-spacing:.04em}.tz-use.esc{color:#F5B94A;border-color:#F5B94A}.tz-use.lee{color:#8FD3FF;border-color:#8FD3FF}" +
-  ".tz-table td.tz-cad{white-space:normal}.tz-qn{display:inline-flex;gap:3px;margin-left:4px;vertical-align:middle}.tz-num{display:inline-block;min-width:15px;padding:0 3px;border-radius:7px;background:#232A3A;color:#C9D1E0;font:600 10px/15px var(--sans);text-align:center}.tz-filter .tz-num{margin-right:5px}" +
+  ".tz-use{display:inline-block;margin:0 4px 0 0;padding:0 6px;border:1px solid;border-radius:9px;font:600 10px var(--sans);letter-spacing:.04em}.tz-use.writes{color:#F5B94A;border-color:#F5B94A}.tz-use.reads{color:#8FD3FF;border-color:#8FD3FF}" +
+  ".tz-table td.tz-chaincell{white-space:normal}.tz-qn{display:inline-flex;gap:3px;margin-left:4px;vertical-align:middle}.tz-num{display:inline-block;min-width:15px;padding:0 3px;border-radius:7px;background:#232A3A;color:#C9D1E0;font:600 10px/15px var(--sans);text-align:center}.tz-filter .tz-num{margin-right:5px}" +
   ".tz-filters{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 8px}.tz-filter{cursor:pointer;font-size:11px}.tz-filter.on{border-color:#FFE08A;color:#FFE08A}" +
   ".tz-tbl{border:1px solid;border-radius:10px;padding:9px 10px 6px;margin:0 0 10px;background:#121621}" +
-  ".tz-tbl-cab{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:6px}.tz-tbl-type{font:700 10px var(--sans);letter-spacing:.08em;text-transform:uppercase}" +
+  ".tz-tbl-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:6px}.tz-tbl-type{font:700 10px var(--sans);letter-spacing:.08em;text-transform:uppercase}" +
   ".tz-tbl-name{border:0;background:none;padding:0;color:#FFFFFF;font:600 14px var(--sans);cursor:pointer}button.tz-tbl-name:hover{text-decoration:underline}.tz-tbl-n{margin-left:auto;color:var(--soft);font-size:11.5px}" +
   ".tz-gap-cols{margin-top:6px;color:var(--soft)}.tz-who>div{margin:0 0 4px}.tz-who small{color:var(--soft)}" +
   ".tz-request{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.tz-request .lbl{width:100%}" +
   ".tz-pre{max-height:340px;overflow:auto;margin:0;padding:8px;border:1px solid var(--border);border-radius:8px;background:#0B0E14;font:400 11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre}" +
   ".tz-ln{display:inline-block;width:38px;color:#566074;user-select:none}.tz-ln.on{color:#FFE08A}" +
   // Badges (what it calls if it fails) and the endpoint's wrapper strip (dec. 258).
-  ".tz-dg-strip{font:600 9.5px var(--sans);pointer-events:none}.tz-dg-pz{cursor:pointer}.tz-dg-pz:hover .tz-dg-pz-fondo,.tz-dg-pz.foco .tz-dg-pz-fondo{fill:#232A3A;stroke-width:1.8}" +
-  ".tz-dg-pz.foco .tz-dg-strip{fill:#FFFFFF}.tz-dg-mas{cursor:help}" +
+  ".tz-dg-strip{font:600 9.5px var(--sans);pointer-events:none}.tz-dg-pz{cursor:pointer}.tz-dg-pz:hover .tz-dg-pz-bg,.tz-dg-pz.focus .tz-dg-pz-bg{fill:#232A3A;stroke-width:1.8}" +
+  ".tz-dg-pz.focus .tz-dg-strip{fill:#FFFFFF}.tz-dg-more{cursor:help}" +
   ".tz-dg-guide b.tz-l-ins{color:#F5B94A;font-weight:600}.tz-dg-guide i.tz-l-strip{width:26px;height:9px;border:1px solid #F2906B;border-radius:5px;box-shadow:8px 0 0 -3px #8FD3FF}" +
   ".tz-role{font-size:10.5px;padding:0 6px}.tz-env li{margin:3px 0}.tz-env .chip{margin:0 4px 2px 0}.tz-env-end{list-style:none;color:var(--soft)}" +
   ".tz-evb{border:0;background:none;padding:0;margin-left:2px;color:var(--soft);font:400 11px ui-monospace,SFMono-Regular,Menlo,monospace;cursor:pointer;text-decoration:underline dotted}.tz-evb:hover{color:var(--light)}";

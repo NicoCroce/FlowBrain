@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { cmp } from "../canonical.js";
 import { normalizeEol } from "../paths.js";
 import type { Outputs } from "../compile.js";
-import { END_MARK, START_MARK } from "../render.js";
+import { END_MARK, START_MARK, withoutLegacyBacklinks } from "../render.js";
 import type { Card } from "../features.js";
 import { loadNotProduct, type NotProductMark } from "../not-product.js";
 import type { Contract, Graph, GraphEdge, GraphNode } from "../schema.js";
@@ -51,7 +51,7 @@ export function createContext(graph: Graph, contracts: Contract[], prose: Map<st
 export function extractProse(pageContent: string): string {
   const text = normalizeEol(pageContent.replace(/^\uFEFF/, ""));
   const closing = /^---[ \t]*$/m.exec(text.slice(4));
-  let body = closing ? text.slice(4 + closing.index + closing[0].length) : text;
+  let body = withoutLegacyBacklinks(closing ? text.slice(4 + closing.index + closing[0].length) : text);
   const i = body.indexOf(START_MARK);
   const f = body.indexOf(END_MARK);
   if (i !== -1 && f > i) body = body.slice(0, i) + body.slice(f + END_MARK.length);
