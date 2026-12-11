@@ -81,7 +81,7 @@ export const ANALYSIS_PROMPT = [
   "Run the full FlowBrain analysis of this project as its coordinator. First read in full the instructions printed by `flowbrain plan --guide` and follow them, in order and without skipping steps.",
   "I explicitly ask you to use subagents and parallel agent work: plan with `flowbrain plan --json`, then launch one `flowbrain-study` subagent per repo (one wave at a time, every subagent of a wave in the same message), reindex each brain once per wave, then one `flowbrain-features` per brain and one `flowbrain-specs` per batch of features. Give each subagent only its task, never this conversation. If you cannot launch subagents, do the same tasks yourself one by one, as the guide says.",
   "Analyze the communication between services yourself: before declaring a connection, ask me all the questions together and wait for my answer.",
-  "When you finish, run `flowbrain brains viewer` and `flowbrain plan --done`, and give me a short report: what changed in each brain and what is still undetermined.",
+  "When you finish, run `flowbrain brains viewer` and `flowbrain plan --done`, and give me a short report of what changed in each brain. Then ask me, all together, the questions `flowbrain questions` lists (what you could not determine from the code): they do not block the analysis, and what I do not answer stays there for the next run.",
 ].join("\n");
 
 /**

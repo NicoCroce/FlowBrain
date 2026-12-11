@@ -1,5 +1,12 @@
 # Cambios
 
+## Sin publicar
+
+- **Las dudas del análisis tienen una lista propia (decisión 327).** Lo que un agente no puede determinar leyendo el código ya no queda solo en el mensaje que devuelve: lo escribe como una pregunta, por repo (`.flowbrain/<cerebro>/repos/<repo>/questions.md`) o en la página de la funcionalidad (sección `## Open questions`). `flowbrain questions` las junta todas, con las conexiones sin confirmar de `flowbrain.yaml`; `--json` para el agente.
+- **`flowbrain questions answer <id> "<respuesta>"`** escribe la respuesta debajo de su pregunta. El próximo análisis la aplica y borra la pregunta: `flowbrain plan` manda a estudio el repo que tiene respuestas sin aplicar, aunque su perfil esté al día, y dice por qué.
+- **El análisis completo pregunta al final, todo junto.** Después de terminar y marcar el análisis, el coordinador te hace todas las preguntas abiertas en un solo mensaje y anota lo que respondas. No frenan el análisis; lo que no respondas queda en la lista y vuelve en la próxima corrida. `flowbrain plan --done` y `flowbrain status` dicen cuántas quedan.
+- **Para actualizar:** corré `flowbrain setup` para que tus agentes reciban las guías nuevas. No hace falta reindexar ni volver a analizar.
+
 ## 0.15.0 · 2026-12-03
 
 - **Incompatible: el código, los contratos y los fixtures pasan a inglés (decisión 320).** Cambia lo que ve un cliente del MCP, de los JSON y de los archivos del proyecto; el comportamiento es el mismo (se midió con un banco de equivalencia antes y después). La documentación sigue en castellano.

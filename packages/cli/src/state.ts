@@ -7,6 +7,7 @@ import { basename, delimiter, join, resolve } from "node:path";
 import { toPosix, warn, profileNotices, lockBrain, loadContext, cmp, commitOf, CompileError, isWithin, IS_TEST, formatError, unlinkedByType, staleGraph, readGraph, GRAPH_FORMAT, INDEX_VERSION, indexVersion, ANALYSIS_VERSION, ANALYSIS_FILE, analysisVersion, REPOS_FOLDER, type Context, type Progress } from "@flowbrain/core";
 import { writeIndex, index, type ExtractorsOptions } from "@flowbrain/parsers";
 import { L } from "./locale.js";
+import { readBrainQuestions } from "./questions.js";
 
 /**
  * Whether a compiled brain was indexed or compiled by an earlier FlowBrain whose formats this one replaced: some repo's
@@ -249,6 +250,8 @@ export async function brainState(root: string, folders: string[] = [], ctx?: Con
   const touch = new Set(g.edges.filter((e) => e.verb === "reads_from" || e.verb === "writes_to").map((e) => e.to));
   const drafts = await draftsOf(root);
   const unlinked = unlinkedByType(g);
+  // What the analysis left for a person (dec. 327): the ones still waiting for an answer.
+  const asked = await readBrainQuestions(root);
   const gaps = [
     gap(L("endpoints without a response type", "endpoints sin tipo de respuesta"), endpoints.filter((n) => n.attributes["response"] == null).map((n) => n.id), endpoints.length),
     gap(L("endpoints without a feature", "endpoints sin funcionalidad"), endpoints.filter((n) => !implementsFrom.has(n.id)).map((n) => n.id), endpoints.length),
@@ -260,6 +263,8 @@ export async function brainState(root: string, folders: string[] = [], ctx?: Con
     gap(L("doubtful relations", "relaciones dudosas"), g.edges.filter((e) => e.status === "dubious").map((e) => `${e.from} ${e.verb} ${e.to}`), g.edges.length),
     gap(L("drafts not promoted", "borradores sin promover"), drafts, drafts.length),
     gap(L("nodes with unreviewed notes", "nodos con notas sin revisar"), [...c.notes.keys()].sort(cmp), c.notes.size),
+    gap(L("open questions for a person (flowbrain questions)", "preguntas abiertas para una persona (flowbrain questions)"), asked.filter((q) => !q.answer).map((q) => `${q.about}: ${q.question}`), asked.length),
+    gap(L("answered questions not applied yet (flowbrain questions)", "preguntas respondidas sin aplicar (flowbrain questions)"), asked.filter((q) => q.answer).map((q) => `${q.about}: ${q.question}`), asked.length),
     ...unlinked.map((t) => gap(L(`"${t.type}" pieces with no relation to anything${t.ids.length === t.total ? " (all of them: likely a reading rule, not the project)" : ""}`, `piezas "${t.type}" sin ninguna relación${t.ids.length === t.total ? " (todas: probablemente una regla de lectura, no el proyecto)" : ""}`), t.ids, t.total)),
   ].filter((h) => h.howMany > 0);
   const profiles = (c.profiles ?? []).map((i) => ({

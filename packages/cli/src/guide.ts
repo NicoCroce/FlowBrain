@@ -295,7 +295,9 @@ $ARGUMENTS
 - **Do not open real environment files** (\`.env\` and similar).
 - **Everything comes from the code.** The name and the description come from what the person using the screen sees
   (titles, i18n texts, menus, routes), from the endpoints it calls and from the tables it touches; never from guessing
-  based on a folder name. What you cannot deduce stays in the page's open questions section.
+  based on a folder name. What you cannot deduce stays in the page, under the heading \`## Open questions\` (one list
+  item per question; \`flowbrain questions\` gathers them, and a sub-item \`- Answer: …\` is a person's answer: apply
+  it and delete the question).
 - Do not delete pages in \`product/\` that were already there (someone wrote them): if you contradict them, say so.
 - Reply in the user's language. Names and descriptions go in the product's language (the language of its i18n texts).
 
@@ -781,7 +783,9 @@ $ARGUMENTS
   \`.flowbrain/<brain>/_drafts/product/feat-*.md\` when the feature is new and still a draft (it gets promoted with them).
 - **Do not open real environment files** (\`.env\` and similar).
 - **Everything comes from the code and the tests.** A specification you cannot point to in a file does not go in.
-  Whatever looks like a rule but you cannot find where it is fulfilled goes to the page's open questions section.
+  Whatever looks like a rule but you cannot find where it is fulfilled goes to the page, under the heading
+  \`## Open questions\` (one list item per question; \`flowbrain questions\` gathers them, and a sub-item
+  \`- Answer: …\` is a person's answer: apply it and delete the question).
 - **In plain language.** One sentence someone who does not program understands, affirmative and checkable: "You cannot
   pay with an expired card", "The list shows the newest orders first". No class, file or endpoint names in the text:
   those go in \`files\`.
@@ -927,6 +931,11 @@ $ARGUMENTS
    agent runs fewer subagents at once, for example Codex's \`agents.max_threads\`). If a brain has \`indexed: false\`,
    run \`flowbrain brains apply <brain>\` and plan again. Tell the user in two lines what you are about to do: how many
    repos in how many waves, and which brains.
+   Then \`flowbrain questions --json\`: what earlier runs left for a person to answer. Those with an \`answer\` are
+   applied in this run by the subagent that owns their \`file\`: a repo's \`questions.md\` by that repo's study task
+   (the plan already sends it to study and says why), a page's by the features task of its brain or by the specs batch
+   that holds that feature. Add to that task: "apply the answered questions of <file> first, then delete them". Do
+   not ask the open ones now: they go with the new ones, at the close.
 
 2. **Study, wave by wave.** For each wave in \`study\`, launch one \`flowbrain-study\` per task, all in the same message,
    with a task like: "Brain: <brain>. Repo: <repo> at <path> (<files> files, <lines> lines). Status: <status>:
@@ -951,8 +960,20 @@ $ARGUMENTS
 
 6. **Close.** \`flowbrain brains apply\`, \`flowbrain brains viewer\`, \`flowbrain plan --done\` (stamps the analysis as
    finished with this version: never skip it, an update uses it to know whether the project must be analyzed again), and a short report: per brain, coverage before →
-   after (a table), how many features and use cases, what changed, and every doubt and open question the subagents
-   returned, grouped; then what is still undetermined.
+   after (a table), how many features and use cases, and what changed.
+
+7. **Ask what was left open, all together.** \`flowbrain questions --json\` is the list: every question the subagents
+   wrote, of every brain, plus the ones earlier runs left. Do not rebuild it from their returns. The analysis is
+   already finished and stamped: these questions do not block it.
+   - Ask the user every one with \`status: open\` in a single message, grouped by brain and by repo or feature, each
+     with its \`id\`. Use your question tool if you have one; otherwise ask in your reply and stop there.
+   - Record each answer as the user gave it: \`flowbrain questions answer <id> "<answer>"\`. Do not edit those files
+     by hand and do not apply the answer yourself: the next analysis does it (the plan sends that repo or page to its
+     subagent).
+   - "I don't know", no answer, or nobody there to ask (a run without a person): leave it as it is. It stays in the
+     list and is asked again on the next run. Never answer one yourself and never delete one to shorten the list.
+   - A \`source: connection\` question is settled in step 3, by declaring the connection, not here.
+   - End with one line: how many were answered, how many stay open, and that \`flowbrain questions\` shows them.
 
 ## From scratch
 

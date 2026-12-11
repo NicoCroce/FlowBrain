@@ -37,6 +37,15 @@ export const guideBody = (guide: string) =>
     .replace(/^\$ARGUMENTS\n+/m, "")
     .trim();
 
+/**
+ * How a subagent leaves what only a person can say (dec. 327): written where \`flowbrain questions\` reads it, never only
+ * in its return, which nobody keeps.
+ */
+const QUESTIONS_FORMAT = `one list item per question, written for someone who knows the product and not the code: what
+  you need to know, why the code does not say it and the evidence (\`repo:path#Ln\`). No item for what you can still
+  read from the code. An item with a sub-item \`- Answer: …\` was answered by a person: apply the answer (it is a fact,
+  with \`origin: person\` where the file has an origin) and delete the item`;
+
 const RETURN_NOTE = "Your final message is all the coordinator reads: at most 15 lines, no profile, pages or evidence pasted (they are in the files).";
 
 const STUDY_ROLE = `You are a FlowBrain **study subagent**. The coordinator of the analysis launched you to study ONE repo of this project and
@@ -70,12 +79,17 @@ The guide below is written for one agent studying every repo. As a subagent:
   - notes for people, instead of the brain's \`profile.md\`: \`.flowbrain/<brain>/repos/<repo-id>/notes.md\`;
   - checks, instead of the brain's \`checks.yaml\`: \`.flowbrain/<brain>/repos/<repo-id>/checks.yaml\` (same format);
   - one-off calls, instead of the brain's \`calls.yaml\`: \`.flowbrain/<brain>/repos/<repo-id>/calls.yaml\` (same format);
+  - what only a person can say: \`.flowbrain/<brain>/repos/<repo-id>/questions.md\`;
   - pages of pieces of no known type: \`.flowbrain/<brain>/technology/<type>-<name>.md\`.
   Never edit another repo's files, nor the brain-level \`profile.md\`, \`checks.yaml\` or \`calls.yaml\`.
 - **The verification of step 6 is part of your task, in full**: ten random pieces of evidence per rule and per
   extractor, each checked by opening the file at that line, and the audits of external effects, error path and
   wrapping, on the \`profile test\` evidence. Fix every rule that fails it before you return.
-- **You cannot ask the user.** What needs a person goes in your return as a doubt.
+- **You cannot ask the user.** What needs a person goes in \`.flowbrain/<brain>/repos/<repo-id>/questions.md\`:
+  ${QUESTIONS_FORMAT}. The coordinator asks them all together at the end; your return only says how many you left.
+- **Answered questions come first.** If that file already has answered items (the task says so when that is why the
+  repo is studied), apply them before anything else. With the profile up to date and nothing else to do, that is the
+  whole task: do not study the repo again.
 - **Do not skimp.** A complete study is worth more than a fast one.
 
 ## What you return
@@ -86,7 +100,7 @@ ${RETURN_NOTE}
    extractors left and why the profile cannot express them.
 2. Files written (paths).
 3. The sampling: how many pieces you checked and what was wrong and fixed.
-4. Doubts: what is undetermined and why, what needs a person (one line each).
+4. Questions: how many you applied and deleted, and how many you left open in \`questions.md\` (the count, not the text).
 5. Patterns worth adding to FlowBrain's parsers, one line each, if any.
 
 ---
@@ -108,7 +122,9 @@ ids are the ones to reuse for the same feature, see step 3 of the guide). Nothin
 - \`flowbrain promote <ids> --write --brain <brain>\` and \`flowbrain compile --brain <brain>\` only on your brain. Never
   run \`brains apply\` nor \`brains viewer\`: the coordinator does it. If the brain has no drafts and no pages, return
   that instead of reindexing.
-- **You cannot ask the user.** Open questions stay in each page's open questions section and in your return.
+- **You cannot ask the user.** What needs a person goes in the page it is about, under the heading
+  \`## Open questions\` (exactly that heading: \`flowbrain questions\` reads it): ${QUESTIONS_FORMAT}. Your
+  return only says how many you left.
 
 ## What you return
 
@@ -117,7 +133,7 @@ ${RETURN_NOTE}
 1. \`<brain>\`: features before → after, screens and endpoints without a feature before → after.
 2. What you merged, split or discarded, and why (one line each).
 3. The ids you chose that another brain should reuse.
-4. Open questions that need a person.
+4. Questions: how many you applied and deleted, and how many you left open (the count, not the text).
 
 ---
 
@@ -140,7 +156,9 @@ reaches you.
   says, and fix every \`broken\` reference and \`specsWithoutCase\` before you return.
 - **The same use case in another brain** carries the same \`id\`: if the other brain's feature has no use cases yet
   (another subagent may be writing it), choose the id and say it in your return.
-- **You cannot ask the user.** Open questions go to the page's open questions section and to your return.
+- **You cannot ask the user.** What needs a person goes in the feature's page, under the heading
+  \`## Open questions\` (exactly that heading: \`flowbrain questions\` reads it): ${QUESTIONS_FORMAT}. Your
+  return only says how many you left.
 
 ## What you return
 
@@ -149,7 +167,7 @@ ${RETURN_NOTE}
 1. Per feature: use cases (met / untested / no_code), how many specifications, broken references left (should be none).
 2. The riskiest use cases without a test.
 3. Use-case ids another brain should reuse.
-4. Open questions that need a person.
+4. Questions: how many you applied and deleted, and how many you left open (the count, not the text).
 
 ---
 

@@ -178,7 +178,7 @@ $ARGUMENTS
 - **Do not open real environment files** (\`.env\` and similar).
 - **Everything comes from the code.** Read the code the page names (\`code\`, evidence \`repo:path#Ln\`) and the
   current page (\`product/<id>.md\` or \`technology/<id>.md\`, if there is one) before changing anything. What you
-  cannot deduce goes in the page's open questions section.
+  cannot deduce goes in the page, under the heading \`## Open questions\` (one list item per question).
 - Keep the page format (\`flowbrain specs --guide\` explains use cases and specifications): same \`id\`, same \`type\`.
 - Reply in the user's language. Page text goes in the product's language (the language of the page itself).
 
