@@ -11,6 +11,7 @@ import { brainCommand, PACKAGE, VERSION } from "./init.js";
 import { wizard } from "./wizard.js";
 import { setLocale, saveLocale, locale, L, type Locale } from "./locale.js";
 import { closeServer, realDeps, prepareViewer, type ViewerResult } from "./local-viewer.js";
+import { askQuestions, readBrainQuestions, type OpenQuestion } from "./questions.js";
 
 /**
  * `flowbrain` with no arguments (or `flowbrain menu`): a terminal menu with what can be done in the project
@@ -18,7 +19,7 @@ import { closeServer, realDeps, prepareViewer, type ViewerResult } from "./local
  * analyze, reindex, open the viewer. Each option runs the same commands that can be typed by hand.
  */
 
-export type Key = "configure" | "analyze" | "reindex" | "viewer" | "status" | "mcp" | "update" | "locale" | "exit";
+export type Key = "configure" | "analyze" | "questions" | "reindex" | "viewer" | "status" | "mcp" | "update" | "locale" | "exit";
 
 export interface Option {
   key: Key;
@@ -40,6 +41,8 @@ export interface MenuContext {
   /** Brains analyzed by an earlier FlowBrain whose analysis this version replaced (`ANALYSIS_VERSION`): analyze them again from scratch. */
   oldAnalysis?: string[];
   viewer: string | null;
+  /** Questions the analysis wrote in the brains' files and no person answered yet (dec. 327); the unconfirmed connections are added when going through them. */
+  questions?: number;
   /** Whether any agent already has FlowBrain's MCP server, and which ones. */
   mcp: boolean;
   mcpIn: Agent["id"][];
@@ -81,7 +84,7 @@ export const ANALYSIS_PROMPT = [
   "Run the full FlowBrain analysis of this project as its coordinator. First read in full the instructions printed by `flowbrain plan --guide` and follow them, in order and without skipping steps.",
   "I explicitly ask you to use subagents and parallel agent work: plan with `flowbrain plan --json`, then launch one `flowbrain-study` subagent per repo (one wave at a time, every subagent of a wave in the same message), reindex each brain once per wave, then one `flowbrain-features` per brain and one `flowbrain-specs` per batch of features. Give each subagent only its task, never this conversation. If you cannot launch subagents, do the same tasks yourself one by one, as the guide says.",
   "Analyze the communication between services yourself: before declaring a connection, ask me all the questions together and wait for my answer.",
-  "When you finish, run `flowbrain brains viewer` and `flowbrain plan --done`, and give me a short report of what changed in each brain. Then ask me, all together, the questions `flowbrain questions` lists (what you could not determine from the code): they do not block the analysis, and what I do not answer stays there for the next run.",
+  "When you finish, run `flowbrain brains viewer` and `flowbrain plan --done`, and give me a short report of what changed in each brain. Then ask me the questions `flowbrain questions` lists (what you could not determine from the code): all together if they are few, by the group I pick if they are many. They do not block the analysis, and what I do not answer stays there for the next run.",
 ].join("\n");
 
 /**
@@ -151,6 +154,7 @@ export async function menuContext(
     missingAnalysis: list.filter((c) => !hasAnalysis(c.root)).map((c) => c.name),
     oldAnalysis: list.filter((c) => analysisOutdated(c.root)).map((c) => c.name),
     viewer: viewer,
+    questions: (await Promise.all(list.map((c) => readBrainQuestions(c.root).catch(() => [])))).flat().filter((q) => !q.answer).length,
     mcp: mcpIn.length > 0,
     mcpIn: mcpIn,
     agents: AGENTS.filter((a) => environment.hasCommand(a.command)).map((a) => a.id),
@@ -185,6 +189,12 @@ export function options(c: MenuContext): Option[] {
         : L("Claude Code, Codex or OpenCode not found: I give you the instructions for the agent you use", "no encontré Claude Code, Codex ni OpenCode: te doy las instrucciones para el agente que uses"),
     },
   ];
+  if (ready && c.questions)
+    out.push({
+      key: "questions",
+      title: L(`Answer the open questions (${c.questions})`, `Responder las preguntas abiertas (${c.questions})`),
+      detail: L("what the analysis could not tell from the code and only you know, one by one; the next analysis applies your answers", "lo que el análisis no pudo saber leyendo el código y solo vos sabés, de a una; el próximo análisis aplica tus respuestas"),
+    });
   if (ready) out.push({ key: "reindex", title: L("Re-index", "Reindexar"), detail: L("runs parsers and extractors again and regenerates the viewer", "vuelve a correr parsers y extractores y regenera el visor") });
   if (c.viewer)
     out.push({
@@ -318,6 +328,9 @@ export async function action(o: Option, c: MenuContext, e: Environment): Promise
       await startAnalysis(c, e, fromScratch);
       break;
     }
+    case "questions":
+      await goThroughQuestions(c, e);
+      break;
     case "reindex":
       e.write(L("Reindexing…\n", "Reindexando…\n"));
       show(await e.flowbrain(["brains", "apply"], c.project));
@@ -347,7 +360,50 @@ async function startAnalysis(c: MenuContext, e: Environment, fromScratch: boolea
     const r = await e.flowbrain(["brains", "apply"], c.project);
     e.write(r.stdout + (r.stderr ? r.stderr : ""));
   }
-  await analyzeWith(await chooseAgent(c, e, "analyze"), analysisPrompt(fromScratch), c, e);
+  const agent = await chooseAgent(c, e, "analyze");
+  await analyzeWith(agent, analysisPrompt(fromScratch), c, e);
+  // Whatever the agent asked or did not, FlowBrain asks what is still open (dec. 328): it does not depend on the model.
+  if (agent) await offerQuestions(c, e);
+}
+
+/** The questions as the command lists them; none if it fails (a project without an index yet). */
+async function openQuestions(c: MenuContext, e: Environment): Promise<OpenQuestion[]> {
+  const r = await e.flowbrain(["questions", "--json"], c.project);
+  if (r.code !== 0) return [];
+  try {
+    const list = (JSON.parse(r.stdout) as { questions?: OpenQuestion[] }).questions;
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Goes through the open questions with the person, in the menu's terminal: each answer is written by `flowbrain questions answer`. */
+async function goThroughQuestions(c: MenuContext, e: Environment): Promise<void> {
+  await askQuestions({
+    list: () => openQuestions(c, e),
+    answer: async (id, text) => {
+      const r = await e.flowbrain(["questions", "answer", id, text], c.project);
+      if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
+      return r.stdout;
+    },
+    ask: (q) => e.ask(q),
+    write: (t) => e.write(t),
+  });
+}
+
+/** After the analysis: if questions are left for a person, offers to go through them now (yes by default). */
+async function offerQuestions(c: MenuContext, e: Environment): Promise<void> {
+  const open = (await openQuestions(c, e)).filter((q) => q.status === "open" && (q.source !== "connection" || q.connection)).length;
+  if (!open) return;
+  const now = await e.ask(
+    L(
+      `\nThe analysis left ${open} ${open === 1 ? "question" : "questions"} only a person can answer. Go through ${open === 1 ? "it" : "them"} now? You can skip any and stop whenever you want. (Y/n) `,
+      `\nEl análisis dejó ${open} ${open === 1 ? "pregunta" : "preguntas"} que solo una persona puede responder. ¿${open === 1 ? "La" : "Las"} recorremos ahora? Podés saltear las que quieras y cortar cuando quieras. (S/n) `,
+    ),
+  );
+  if (isYesByDefault(now)) await goThroughQuestions(c, e);
+  else e.write(L("They stay in the list: this menu's \"Answer the open questions\" or flowbrain questions ask.\n", "Quedan en la lista: \"Responder las preguntas abiertas\" de este menú o flowbrain questions ask.\n"));
 }
 
 /** Changes the menu language (English ↔ Spanish), stores it and says where. The menu redraws in the new language. */

@@ -64,7 +64,7 @@ import { doctor, brainState, folderList, indexedRepos, syncFromMcp, sync, repoSt
 import { evidence } from "./evidence.js";
 import { ANALYSIS_GUIDE, SPECS_GUIDE, STUDY_GUIDE, FEATURES_GUIDE, TESTS_GUIDE, COORDINATOR_GUIDE, COMMAND_NAME, SPECS_NAME, STUDY_NAME, FEATURES_NAME, TESTS_NAME, COORDINATOR_NAME } from "./guide.js";
 import { plan, planText, testRepo } from "./plan.js";
-import { answerQuestion, questionCounts, questions, questionsText } from "./questions.js";
+import { answerMessage, answerQuestion, askQuestions, questionCounts, questions, questionsText } from "./questions.js";
 import { installSubagents, removeSubagents, role, subagentDirs } from "./subagents.js";
 import { createReport, duration, type Report } from "./progress.js";
 import { refreshMcp } from "./agents.js";
@@ -123,9 +123,12 @@ Commands:
                                           this version's analysis version): the coordinator's last step
   questions [--json] [--brain <name>]     what the analysis left for a person to answer, in one list: per repo
                                           (repos/<repo>/questions.md), per feature (its page's "Open questions" section) and
-                                          the connections nobody confirmed (questions: in flowbrain.yaml)
+                                          the connections no person confirmed (computed from the code)
+  questions ask [--brain <name>]          goes through them with you in this terminal, one by one (Enter skips,
+         [--about <repo|feature|svc>]     q stops): no model involved
   questions answer <id> <answer>          writes the answer under its question; the next analysis applies it and
-                                          deletes the question
+                                          deletes the question. For a connection, "yes" or a brain/svc-id declares
+                                          it in flowbrain.yaml with origin: person
   check --routes <file> [--repo <id>]     compares the framework's own route list (debug:router, route:list, rails
                                           routes, Nest's startup log, JSON or METHOD /path lines; - reads stdin)
                                           with the graph's endpoints: which are missing and which are extra
@@ -255,9 +258,12 @@ Comandos:
                                           con la versión de análisis de esta versión): el último paso del coordinador
   questions [--json] [--brain <nombre>]   lo que el análisis dejó para que responda una persona, en una sola lista:
                                           por repo (repos/<repo>/questions.md), por funcionalidad (la sección "Open
-                                          questions" de su página) y las conexiones sin confirmar (questions:)
+                                          questions" de su página) y las conexiones sin confirmar (calculadas del código)
+  questions ask [--brain <nombre>]        las recorre con vos en esta terminal, de a una (Enter saltea, q termina):
+         [--about <repo|func.|svc>]       sin ningún modelo
   questions answer <id> <respuesta>       escribe la respuesta debajo de su pregunta; el próximo análisis la aplica
-                                          y borra la pregunta
+                                          y borra la pregunta. Para una conexión, "sí" o un cerebro/svc-id la declara
+                                          en flowbrain.yaml con origin: person
   check --routes <archivo> [--repo <id>]  compara la lista de rutas del propio framework (debug:router, route:list,
                                           rails routes, el log de arranque de Nest, JSON o líneas MÉTODO /ruta; - lee
                                           stdin) con los endpoints del grafo: cuáles faltan y cuáles sobran
@@ -440,6 +446,7 @@ export async function execute(
       options: {
         root: { type: "string" },
         brain: { type: "string" },
+        about: { type: "string" },
         projection: { type: "string" },
         budget: { type: "string" },
         types: { type: "string" },
@@ -755,8 +762,9 @@ export async function execute(
         const brains = registry.brains.filter((b) => (!o.brain || b.name === o.brain) && existsSync(b.root));
         for (const b of brains) await stampAnalysis(b.root);
         // What is left for a person does not block the stamp, but it is said here, where the analysis ends (dec. 327).
-        const left = questionCounts(await questions(registry, o.brain)).open;
-        const pending = left ? L(`${left} open ${left === 1 ? "question waits" : "questions wait"} for a person: flowbrain questions lists them; ask them all together.\n`, `${left === 1 ? "Queda 1 pregunta abierta" : `Quedan ${left} preguntas abiertas`} para una persona: flowbrain questions las lista; hacelas todas juntas.\n`) : "";
+        // The count never stops the stamp: a brain whose index cannot be read is counted without its connections.
+        const left = questionCounts(await questions(registry, o.brain).catch(() => questions(registry, o.brain, { connections: false }))).open;
+        const pending = left ? L(`${left} open ${left === 1 ? "question waits" : "questions wait"} for a person: flowbrain questions lists them and flowbrain questions ask goes through them in the terminal.\n`, `${left === 1 ? "Queda 1 pregunta abierta" : `Quedan ${left} preguntas abiertas`} para una persona: flowbrain questions las lista y flowbrain questions ask las recorre en la terminal.\n`) : "";
         return { code: 0, stdout: L(`Analysis stamped as finished (version ${ANALYSIS_VERSION}) in ${brains.map((b) => b.name).join(", ")}.\n`, `Análisis marcado como terminado (versión ${ANALYSIS_VERSION}) en ${brains.map((b) => b.name).join(", ")}.\n`) + pending, stderr: "" };
       }
       const p = await plan(registry, { ...opt("parallel", whole(o.parallel, "--parallel")), ...opt("specsBatch", whole(o["specs-batch"], "--specs-batch")), ...(o.all ? { all: true } : {}), ...opt("brain", o.brain) });
@@ -771,9 +779,24 @@ export async function execute(
         const id = positionals[2], text = positionals.slice(3).join(" ");
         if (!id || !text.trim()) throw new QueryError("invalid_parameter", L('usage: flowbrain questions answer <id> "<answer>"', 'uso: flowbrain questions answer <id> "<respuesta>"'));
         const q = await answerQuestion(registry, id, text);
-        return { code: 0, stdout: o.json ? stringifyCanonical(q) : L(`Answer written in ${q.file}: the next analysis applies it and deletes the question.\n`, `Respuesta escrita en ${q.file}: el próximo análisis la aplica y borra la pregunta.\n`), stderr: "" };
+        return { code: 0, stdout: o.json ? stringifyCanonical(q) : answerMessage(q), stderr: "" };
       }
-      if (arg) throw new QueryError("invalid_parameter", L(`questions does not understand "${arg}": use flowbrain questions [--json] or flowbrain questions answer <id> "<answer>"`, `questions no entiende "${arg}": usá flowbrain questions [--json] o flowbrain questions answer <id> "<respuesta>"`));
+      if (arg === "ask") {
+        // Goes through them with the person, here, without a model (dec. 328). What it says goes ahead of each prompt.
+        if (!ask) throw new QueryError("invalid_parameter", L('questions ask needs a terminal to ask in: here, answer one by one with flowbrain questions answer <id> "<answer>"', 'questions ask necesita una terminal donde preguntar: acá, respondé de a una con flowbrain questions answer <id> "<respuesta>"'));
+        let said = "";
+        await askQuestions(
+          {
+            list: () => readRegistry(registryRoot).then((r) => questions(r, o.brain)),
+            answer: async (id, text) => answerMessage(await answerQuestion(registry, id, text)),
+            ask: (q) => { const prompt = said + q; said = ""; return ask(prompt); },
+            write: (t) => { said += t; },
+          },
+          opt("about", o.about),
+        );
+        return { code: 0, stdout: said, stderr: "" };
+      }
+      if (arg) throw new QueryError("invalid_parameter", L(`questions does not understand "${arg}": use flowbrain questions [--json], flowbrain questions ask or flowbrain questions answer <id> "<answer>"`, `questions no entiende "${arg}": usá flowbrain questions [--json], flowbrain questions ask o flowbrain questions answer <id> "<respuesta>"`));
       const qs = await questions(registry, o.brain);
       return { code: 0, stdout: o.json ? stringifyCanonical({ ...questionCounts(qs), questions: qs }) : questionsText(qs), stderr: "" };
     }

@@ -40,3 +40,4 @@ export * from "./framework-routes.js";
 export * from "./secrets.js";
 export * from "./unlinked.js";
 export * from "./repo-files.js";
+export * from "./registry-edit.js";

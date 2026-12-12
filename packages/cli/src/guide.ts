@@ -88,12 +88,17 @@ $ARGUMENTS
    - A \`firm\` candidate (a value written in the project places the destination in a single brain, which also serves
      those calls) can be declared without asking: list it in the same message so the user can object.
    - A candidate with \`declared\` was written by a model in an earlier run and nobody confirmed it: ask about it too.
-   - **Write according to the answer.** "Yes": declare it with \`origin: person\` and add to \`evidence\` what the user
-     said ("confirmed by the user: locally CORE_BASE_URL is http://localhost:5500, the core's port"). "It goes
-     somewhere else": declare that destination the same way; if that system is not indexed, it is no connection:
-     leave it in \`questions:\` with what the user said. "I don't know", or nobody there to answer (a run without a
-     person): declare only what your own evidence proves, with \`origin: model\`, and leave the question in
-     \`questions:\`; it will be asked again on the next run.
+   - **Write according to the answer, with the command.** Each candidate that is not \`firm\` is a question of
+     \`flowbrain questions --json\` (\`source: connection\`, with its \`id\`), whether or not anybody wrote it down.
+     "Yes": \`flowbrain questions answer <id> yes\` declares it with \`origin: person\`, adds the evidence and
+     switches on the communication between the two brains. "It goes somewhere else":
+     \`flowbrain questions answer <id> <brain/svc-id>\` declares that destination the same way. A system that is not
+     indexed, or anything else the user said: \`flowbrain questions answer <id> "<their words>"\` keeps it in
+     \`questions:\` as what a person said; it is no connection and it is not asked again. Then add to that
+     connection's \`evidence\`, by hand, the detail the user gave ("locally CORE_BASE_URL is http://localhost:5500,
+     the core's port"). "I don't know", or nobody there to answer (a run without a person): declare only what your own
+     evidence proves, with \`origin: model\`; the question stays in the list by itself and is asked again on the
+     next run, by you or by FlowBrain's own menu.
    - Do not ask again about what the registry already has with \`origin: person\`: \`candidates\` leaves it out.
 
    What you write in \`.flowbrain/flowbrain.yaml\`:
@@ -965,14 +970,19 @@ $ARGUMENTS
 7. **Ask what was left open, all together.** \`flowbrain questions --json\` is the list: every question the subagents
    wrote, of every brain, plus the ones earlier runs left. Do not rebuild it from their returns. The analysis is
    already finished and stamped: these questions do not block it.
-   - Ask the user every one with \`status: open\` in a single message, grouped by brain and by repo or feature, each
-     with its \`id\`. Use your question tool if you have one; otherwise ask in your reply and stop there.
+   - Up to 20 with \`status: open\`: ask the user every one in a single message, grouped by brain and by repo or
+     feature, each with its \`id\`. Use your question tool if you have one; otherwise ask in your reply and stop there.
+   - More than 20 (a large project leaves hundreds): do not paste them. Say how many there are per brain and per
+     repo or feature, ask which group the user wants to go through now, and ask that group. For the rest, point to
+     \`flowbrain questions ask\`, which goes through them one by one in the terminal without an agent (FlowBrain's
+     menu offers it by itself when the analysis ends).
    - Record each answer as the user gave it: \`flowbrain questions answer <id> "<answer>"\`. Do not edit those files
      by hand and do not apply the answer yourself: the next analysis does it (the plan sends that repo or page to its
      subagent).
    - "I don't know", no answer, or nobody there to ask (a run without a person): leave it as it is. It stays in the
      list and is asked again on the next run. Never answer one yourself and never delete one to shorten the list.
-   - A \`source: connection\` question is settled in step 3, by declaring the connection, not here.
+   - A \`source: connection\` question still open here was not answered in step 3: ask it with the rest; "yes" or a
+     \`brain/svc-id\` as its answer declares the connection.
    - End with one line: how many were answered, how many stay open, and that \`flowbrain questions\` shows them.
 
 ## From scratch
