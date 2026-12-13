@@ -1,0 +1,114 @@
+import { execFileSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { readRegistry, type AnalysisAnswer, type ChangeAnalysis, type ChangesList } from "@flowbrain/core";
+import { readChanges } from "../../src/changes/list.js";
+import { createChangesService, type ChangesService } from "../../src/changes/service.js";
+import { createViewerServer } from "../../src/viewer-server.js";
+import { createProject, type Project } from "./project.js";
+
+/** The whole path with real git repos, only with the hosts' answer faked: list, detail, analysis in a copy, tests and map. */
+let dir: string, p: Project, s: ChangesService, list: ChangesList;
+const refs = (repo: string) => execFileSync("git", ["for-each-ref", "refs/heads", "refs/remotes", "refs/tags"], { cwd: repo, encoding: "utf8" }) + execFileSync("git", ["status", "--porcelain"], { cwd: repo, encoding: "utf8" }) + execFileSync("git", ["worktree", "list"], { cwd: repo, encoding: "utf8" });
+const until = async <T>(f: () => Promise<T | null>): Promise<T> => {
+  for (let i = 0; i < 600; i++) { const r = await f(); if (r !== null) return r; await new Promise((ok) => setTimeout(ok, 100)); }
+  throw new Error("too long");
+};
+const analyzed = (id: string) => until<ChangeAnalysis>(async () => {
+  const a: AnalysisAnswer = await s.analysis(id);
+  if (a.status === "failed") throw new Error(a.error);
+  return a.status === "done" && a.analysis.run.status !== "running" ? a.analysis : null;
+});
+const idOf = (n: number) => list.changes.find((c) => c.number === n)!.id;
+const check = (a: { checks: ChangeAnalysis["checks"] }, id: string) => a.checks.find((c) => c.id === id)!;
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), "fb-service-"));
+  p = await createProject(dir);
+  s = createChangesService(() => readRegistry(p.registry), { cacheDir: join(dir, "cache"), parts: { read: (r) => readChanges(r, { prs: p.prs }) } });
+  list = await s.list();
+}, 180_000);
+afterAll(async () => { s.close(); await rm(dir, { recursive: true, force: true }); });
+
+describe("changes service", () => {
+  it("lists pull requests of both hosts, branches without one and worktrees", () => {
+    expect(list.repos.map((r) => [r.name, r.provider, r.prsError])).toEqual([["shop-web", "bitbucket", null], ["shop-api", "github", null]]);
+    expect(list.changes.map((c) => [c.number, c.kinds.join(), c.title]).sort()).toEqual([
+      [211, "pr", "Screen to pause the subscription"], [84, "pr", "Pause and resume a subscription"],
+      [null, "branch", "feat/price-filter"], [null, "branch,worktree", "fix/retry"],
+    ].sort());
+  });
+
+  it("gives the detail and the diff without waiting for the analysis, and the related pull request of the other host", async () => {
+    const d = await s.detail(idOf(84));
+    expect(d.files.map((f) => f.path)).toEqual(["src/subscription.controller.ts", "src/subscription.repository.ts", "src/subscription.service.ts", "test/pause.test.ts"]);
+    expect(d.related).toEqual([{ id: idOf(211), title: "Screen to pause the subscription", number: 211, repoName: "shop-web", provider: "bitbucket" }]);
+    const f = await s.diff(idOf(84), "src/subscription.repository.ts", false);
+    expect(f.lines.some((l) => l.k === "-" && l.text.includes("return r.rows;"))).toBe(true);
+  });
+
+  it("finds the use cases it changes, the rules without a test and the chain across repos, leaving the clones as they were", async () => {
+    const before = [refs(p.api), refs(p.web)];
+    const a = await analyzed(idOf(84));
+    expect([refs(p.api), refs(p.web)]).toEqual(before);
+    expect(a.cases.map((c) => c.name).sort()).toEqual(["Charge the monthly renewal", "Pause a subscription", "Resume a subscription"]);
+    expect(a.cases.flatMap((c) => c.rules.filter((r) => r.missing).map((r) => r.id)).sort()).toEqual(["keeps-price", "skips-paused"]);
+    expect(check(a, "rules")).toMatchObject({ state: "unmet", data: { missing: 2, total: 5 } });
+    expect(check(a, "tests").state).toBe("unknown");
+    expect(a.run.command).toContain("test/pause.test.ts test/renew.test.ts");
+    // The endpoints only exist in the pull request: the front end that calls them joins them in the map.
+    expect(a.map.brains).toEqual(["web", "api"]);
+    const names = a.map.nodes.map((n) => `${n.brain}:${n.state}:${n.name}`);
+    expect(names).toContain("web:related:usePause");
+    expect(a.map.nodes.filter((n) => n.brain === "api" && n.state === "changed").length).toBeGreaterThan(4);
+    expect(a.map.edges.some((e) => e.crosses)).toBe(true);
+    // The screen lives in the other repo: it is part of what the change reaches.
+    expect(a.reach).toMatchObject({ level: "high", otherRepos: ["web"], screens: [{ name: "/subscription (web)" }] });
+    expect((await s.list()).changes.find((c) => c.number === 84)!.state).toBe("problems");
+  }, 120_000);
+
+  // The fake runner is a script with a shebang: Windows does not start it.
+  it.skipIf(process.platform === "win32")("runs its tests only when asked, and crosses results and coverage with rules, cases and map", async () => {
+    const started = await s.runTests(idOf(84));
+    expect(started.status).toBe("running");
+    const a = await until<ChangeAnalysis>(async () => { const x = await analyzed(idOf(84)); return x.run.status === "done" && x.coverage.changed ? x : null; });
+    expect(a.run).toMatchObject({ passed: 3, failed: 0 });
+    expect(a.cases.find((c) => c.name === "Pause a subscription")!.rules[0]!.tests).toMatchObject([{ name: "pauses a subscription", result: "passed", inChange: true }]);
+    expect(a.coverage.changed!.covered).toBeLessThan(a.coverage.changed!.total);
+    const byName = (n: string) => a.cases.find((c) => c.name === n)!.coverage!;
+    expect(byName("Pause a subscription").covered).toBe(byName("Pause a subscription").total);
+    expect(byName("Resume a subscription").covered).toBeLessThan(byName("Resume a subscription").total);
+    expect(check(a, "coverage").state).toBe("unmet");
+    expect(a.map.nodes.some((n) => n.coverage && n.coverage.covered < n.coverage.total)).toBe(true);
+  }, 60_000);
+
+  it("analyzes a worktree with its uncommitted files, and again when they change", async () => {
+    const id = list.changes.find((c) => c.title === "fix/retry")!.id;
+    const a = await analyzed(id);
+    expect(a.state).toBe("none");
+    expect(a.withoutCase.map((x) => x.path).sort()).toEqual(["src/extra.ts", "src/retry.ts"]);
+  }, 60_000);
+
+  it("does not take a path, an unknown change or a file outside the change", async () => {
+    await expect(s.detail("/etc/passwd")).rejects.toThrow(/no such change/);
+    await expect(s.diff(idOf(84), "../../../etc/passwd", true)).rejects.toThrow();
+    await expect(s.diff(idOf(84), "src/db.ts", true)).rejects.toThrow();
+  });
+
+  it("is served with the page's token only", async () => {
+    const v = createViewerServer(p.registry, { changes: s });
+    await new Promise<void>((ok) => v.server.listen(0, "127.0.0.1", () => ok()));
+    try {
+      const get = (path: string, token = v.token) => fetch(v.url() + path, { headers: { "x-flowbrain-token": token } });
+      expect((await get("api/changes", "no")).status).toBe(403);
+      expect(((await (await get("api/changes")).json()) as ChangesList).changes).toHaveLength(4);
+      expect((await get(`api/changes/detail?id=${encodeURIComponent(idOf(84))}`)).status).toBe(200);
+      expect((await get("api/changes/detail?id=nope")).status).toBe(404);
+      expect((await get("api/changes/tests")).status).toBe(404);
+    } finally {
+      await new Promise((ok) => v.server.close(ok));
+    }
+  });
+});

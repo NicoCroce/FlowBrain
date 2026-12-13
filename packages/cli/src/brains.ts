@@ -3,7 +3,7 @@ import { basename, join, relative, resolve } from "node:path";
 import { readGraph, readCards, writeAtomic, secretsNotice, maskWithReport, maskSecrets,REGISTRY_FILE, warn, loadNotProduct, type Progress, lightBrain, cmp, toPosix, sourcesContext, endpointContract, drift, crossDriftOf, filesFidelity, viewerSymbols, CompileError, registryCrossings, crossBrainUses, isRegistry, readRegistry, MAX_BRAINS, connectionsSummary, crossTraces, type Brain, type TraceSource, type LightBrain, type Contract, type Crossing, type NotProductMark, type Card, type Graph, type Registry } from "@flowbrain/core";
 import { draftDir } from "@flowbrain/indexer";
 import { writeIndex, merge, IGNORE, index, readRepo, PARSERS, slug, type ExtractorsOptions } from "@flowbrain/parsers";
-import { compileDirWithViewer, brainsViewer, type ViewerBrain } from "@flowbrain/viewer";
+import { compileDirWithViewer, brainsViewer, brainsData, type ViewerBrain } from "@flowbrain/viewer";
 import { init } from "./init.js";
 import { L } from "./locale.js";
 import { promotableDrafts, promote } from "./promote.js";
@@ -423,11 +423,25 @@ export async function viewerHtml(registry: Registry): Promise<string | null> {
   return html === null ? null : maskSecrets(html);
 }
 
+/**
+ * What the viewer page carries, as data: the same the page is made of (ids with their brain's prefix, the cards, the symbols,
+ * the drift and the traces between brains). `null` if no brain is compiled. The Changes screens compute on it in the server.
+ */
+export async function registryViewerData(registry: Registry): Promise<ReturnType<typeof brainsData> | null> {
+  const a = await analyzeRegistry(registry);
+  if (!a) return null;
+  return brainsData(...viewerArgs(registry, a));
+}
+
+function viewerArgs(registry: Registry, a: NonNullable<Awaited<ReturnType<typeof analyzeRegistry>>>): Parameters<typeof brainsData> {
+  const { visible: visible, crossings: crossings, light: light, sources: sources } = a;
+  const connections = connectionsSummary(crossings, registry.connections.filter((x) => registry.connected(x.from.brain, x.toward.brain)));
+  return [visible, crossings, connections, crossTraces(sources, crossings), crossBrainUses([...light.values()])];
+}
+
 /** The page as it comes out of the viewer, before masking secrets: it is never written or served like this. */
 async function viewerHtmlRaw(registry: Registry): Promise<string | null> {
   const a = await analyzeRegistry(registry);
   if (!a) return null;
-  const { visible: visible, crossings: crossings, light: light, sources: sources } = a;
-  const connections = connectionsSummary(crossings, registry.connections.filter((x) => registry.connected(x.from.brain, x.toward.brain)));
-  return brainsViewer(visible, crossings, connections, crossTraces(sources, crossings), crossBrainUses([...light.values()]));
+  return brainsViewer(...viewerArgs(registry, a));
 }

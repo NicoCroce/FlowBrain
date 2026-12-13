@@ -10,6 +10,7 @@ import { acceptDrafts, discardDraft, draftDiff, listDrafts, draftPath } from "./
 import { fileCode, fileDetail, edit, type Edit } from "./editing.js";
 import { L } from "./locale.js";
 import { VERSION } from "./init.js";
+import { createChangesService, type ChangesService } from "./changes/service.js";
 
 /**
  * `flowbrain viewer --serve`: the viewer served from this machine, with editing. The `flowbrain.html` file is static
@@ -115,7 +116,7 @@ const requestBrain = (registry: Registry, name: unknown) => {
 };
 
 /** The server, not yet listening. `folder` is the registry's (`.flowbrain`). */
-export function createViewerServer(folder: string, options: { token?: string; agent?: Agent } = {}): ViewerServer {
+export function createViewerServer(folder: string, options: { token?: string; agent?: Agent; changes?: ChangesService } = {}): ViewerServer {
   const token = options.token ?? randomBytes(32).toString("hex");
   const folderReal = realPath(folder);
   /** Brains with declarations in `calls.yaml` that have not yet entered the index. */
@@ -141,6 +142,8 @@ export function createViewerServer(folder: string, options: { token?: string; ag
       });
     },
   });
+  // Branches, worktrees and pull requests: it only reads git and the hosts, and runs tests when the person asks.
+  const changes = options.changes ?? createChangesService(() => readRegistry(folder));
   const port = () => (server.address() as { port: number } | null)?.port ?? 0;
   const own = () => new Set([`127.0.0.1:${port()}`, `localhost:${port()}`]);
 
@@ -159,6 +162,20 @@ export function createViewerServer(folder: string, options: { token?: string; ag
     }
     if (!url.pathname.startsWith("/api/")) throw new ErrorHttp(404, "not found");
     if (!tokenValid(req)) throw new ErrorHttp(403, "the edit token is missing or is not this session's: reload the page");
+    if (url.pathname === "/api/changes" || url.pathname.startsWith("/api/changes/")) {
+      const what = url.pathname.slice("/api/changes".length), id = url.searchParams.get("id");
+      if (req.method === "GET") {
+        if (what === "") return { json: await changes.list(url.searchParams.get("refresh") === "1") };
+        if (what === "/detail") return { json: await changes.detail(id) };
+        if (what === "/diff") return { json: await changes.diff(id, url.searchParams.get("path"), url.searchParams.get("full") === "1") };
+        if (what === "/analysis") return { json: await changes.analysis(id) };
+      }
+      if (req.method === "POST" && ["/tests", "/tests/cancel", "/reanalyze"].includes(what)) {
+        const b = await bodyJson(req);
+        return { json: await (what === "/tests" ? changes.runTests(b["id"]) : what === "/reanalyze" ? changes.reanalyze(b["id"]) : changes.cancelTests(b["id"])) };
+      }
+      throw new ErrorHttp(404, "not found");
+    }
     if (req.method === "GET" && url.pathname === "/api/file") {
       // With content=1, the file's code ("View code" of Unassigned); without it, what can be corrected (Fidelity).
       if (url.searchParams.get("content") === "1") return { json: await fileCode(registry, url.searchParams.get("brain"), url.searchParams.get("file")) };
@@ -384,6 +401,7 @@ export function createViewerServer(folder: string, options: { token?: string; ag
       }
     })();
   });
+  server.on("close", () => changes.close());
   return { server, token, url: () => `http://127.0.0.1:${port()}/` };
 }
 
