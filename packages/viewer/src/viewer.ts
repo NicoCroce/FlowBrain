@@ -1,5 +1,9 @@
 import { DRIFT_CLOSING, PLAN_CLOSING, HOW_TO_RESOLVE, HOW_TO_RESOLVE_DRIFT, TESTS_GUIDE, DRIFT_RULES, graphDependencies, PLAN_RULES, type UncertainFile, type ViewerCode, type UnassignedFile, type IgnoredUnassigned, type RecommendationSignal, type Card, type FileFidelity, type Graph } from "@flowbrain/core";
 import { DRAFTS_JS } from "./viewer-drafts.js";
+import { CHANGES_TEXTS_JS } from "./viewer-changes-texts.js";
+import { CHANGES_JS } from "./viewer-changes.js";
+import { CHANGES_MAP_JS } from "./viewer-changes-map.js";
+import { CHANGES_CSS } from "./viewer-changes-css.js";
 import { CONTRACTS_JS } from "./viewer-contracts.js";
 import { SPECS_JS } from "./viewer-specs.js";
 import { FIDELITY_JS } from "./viewer-fidelity.js";
@@ -624,6 +628,7 @@ a.nb { text-decoration: none; }
 #m3-handle::after { content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 2px; background: transparent; }
 #m3-handle:hover::after, #m3-handle.on::after { background: var(--svc); }
 
+${CHANGES_CSS}
 @media (max-width: 900px) {
   .card { grid-template-columns: 1fr; }
   #app { grid-template-columns: 1fr; grid-template-rows: auto 70vh auto; height: auto; }
@@ -639,7 +644,7 @@ a.nb { text-decoration: none; }
 <body>
 <header id="header">
   <div class="mark"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#9DB4FF" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="7" r="2.2"></circle><circle cx="18" cy="6" r="1.6"></circle><circle cx="12" cy="17" r="3"></circle><path d="M7.8 8.4l2.6 6M16.8 7.2l-3.4 7.4M8.2 7l8.2-.8"></path></svg>FlowBrain</div>
-  <nav ${attr("aria-label", "Sections", "Secciones")}><a href="#/features" data-view="product" ${bilingual("Features", "Funcionalidades")}</a><a href="#/screens" data-view="screens" ${bilingual("Screens", "Pantallas")}</a><a href="#/graph" data-view="graph" ${bilingual("3D map", "Mapa 3D")}</a><a href="#/specs" data-view="specs" ${bilingual("Specifications", "Especificaciones")}</a><a href="#/unassigned" data-view="unassigned" ${bilingual("Unassigned", "Sin asociar")}</a><a href="#/impact" data-view="impact" ${bilingual("Impact", "Impacto")}</a><a href="#/contracts" data-view="contracts" ${bilingual("Contracts", "Contratos")}</a><a href="#/fidelity" data-view="fidelity" ${bilingual("Fidelity", "Fidelidad")}</a></nav>
+  <nav ${attr("aria-label", "Sections", "Secciones")}><a href="#/changes" data-view="changes" ${bilingual("Changes", "Cambios")}</a><a href="#/features" data-view="product" ${bilingual("Features", "Funcionalidades")}</a><a href="#/screens" data-view="screens" ${bilingual("Screens", "Pantallas")}</a><a href="#/graph" data-view="graph" ${bilingual("3D map", "Mapa 3D")}</a><a href="#/specs" data-view="specs" ${bilingual("Specifications", "Especificaciones")}</a><a href="#/unassigned" data-view="unassigned" ${bilingual("Unassigned", "Sin asociar")}</a><a href="#/impact" data-view="impact" ${bilingual("Impact", "Impacto")}</a><a href="#/contracts" data-view="contracts" ${bilingual("Contracts", "Contratos")}</a><a href="#/fidelity" data-view="fidelity" ${bilingual("Fidelity", "Fidelidad")}</a></nav>
   <div class="header-tools">
     <div id="presets" class="hidden"></div>
     ${LOCALE_SWITCH}
@@ -654,6 +659,7 @@ a.nb { text-decoration: none; }
 <div id="unassigned" class="page hidden"></div>
 <div id="contracts" class="page hidden"></div>
 <div id="drafts" class="page hidden"></div>
+<div id="changes" class="page hidden"></div>
 <div id="app" class="hidden">
   <button type="button" id="m3-left-btn" class="ov" aria-controls="m3-left" aria-expanded="true" aria-keyshortcuts="Control+B Meta+B"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M9.5 4v16"></path></svg></button>
   <div id="m3-border" aria-hidden="true"></div>
@@ -732,6 +738,9 @@ ${safeInScript(SPECS_JS)}</script>
 <script>${safeInScript(UNASSIGNED_JS)}</script>
 <script>${safeInScript(CONTRACTS_JS)}</script>
 <script>${safeInScript(DRAFTS_JS)}</script>
+<script>${safeInScript(CHANGES_TEXTS_JS)}</script>
+<script>${safeInScript(CHANGES_MAP_JS)}</script>
+<script>${safeInScript(CHANGES_JS)}</script>
 <script>${safeInScript(MAP_JS)}</script>
 </body>
 </html>

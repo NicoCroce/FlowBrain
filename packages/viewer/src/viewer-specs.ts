@@ -225,7 +225,10 @@ export const SPECS_JS = String.raw`
   var ofOtherScreen = function (k) {
     var m = /^write\|(.+)$/.exec(k), P = null;
     if (m) PRODUCT.forEach(function (x) { if (x.id === m[1] && !withSpecs(x)) P = x; });
-    return P ? (REQUESTS[k] = { type: "write", xs: [P], inputs: null }) : null;
+    if (P) return (REQUESTS[k] = { type: "write", xs: [P], inputs: null });
+    // "test|<card>|<rule>" from the Changes screen: the same rule, the same item as the button of this screen.
+    var t = /^test\|(.+)$/.exec(k), ef = t ? findRule(t[1]) : null;
+    return ef ? (REQUESTS[k] = { type: "test", xs: [[ef[0], ef[1]]], inputs: null }) : null;
   };
   var ofButton = function (k) {
     var p = REQUESTS[k] || ofOtherScreen(k);
