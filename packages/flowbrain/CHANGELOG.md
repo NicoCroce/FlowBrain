@@ -2,6 +2,10 @@
 
 ## Sin publicar
 
+- **Pantalla Cambios (decisión 329).** El visor servido muestra todo lo abierto en los repos del proyecto: ramas, worktrees y PRs, de GitHub y de Bitbucket con la misma experiencia, y cuáles están listos para aprobar.
+- **El detalle de cada cambio:** el diff como en GitHub (unificado o lado a lado, con las líneas cubiertas y sin cubrir), los casos de uso y reglas que toca, qué reglas no tienen test, la cobertura de lo que cambió y el mapa 2D de punta a punta, que se filtra por caso de uso. Desde ahí se corren los tests, previa confirmación, y se le piden al agente los que faltan.
+- **No toca tu proyecto:** el código de otra rama se indexa en una copia temporal, y FlowBrain solo lee de los proveedores. Para Bitbucket hace falta una credencial de lectura (`BITBUCKET_TOKEN`, o `BITBUCKET_EMAIL` y `BITBUCKET_API_TOKEN`); para GitHub alcanza con la sesión de `gh`.
+- **`review` en `flowbrain.yaml`** (opcional): la cobertura mínima de lo cambiado y el comando de tests de un repo que FlowBrain no reconoce.
 - **Las dudas del análisis tienen una lista propia (decisión 327).** Lo que un agente no puede determinar leyendo el código ya no queda solo en el mensaje que devuelve: lo escribe como una pregunta, por repo (`.flowbrain/<cerebro>/repos/<repo>/questions.md`) o en la página de la funcionalidad (sección `## Open questions`). `flowbrain questions` las junta todas, con las conexiones sin confirmar de `flowbrain.yaml`; `--json` para el agente.
 - **`flowbrain questions answer <id> "<respuesta>"`** escribe la respuesta debajo de su pregunta. El próximo análisis la aplica y borra la pregunta: `flowbrain plan` manda a estudio el repo que tiene respuestas sin aplicar, aunque su perfil esté al día, y dice por qué.
 - **El análisis completo pregunta al final, todo junto.** Después de terminar y marcar el análisis, el coordinador te hace todas las preguntas abiertas en un solo mensaje y anota lo que respondas. No frenan el análisis; lo que no respondas queda en la lista y vuelve en la próxima corrida. `flowbrain plan --done` y `flowbrain status` dicen cuántas quedan.
