@@ -1,0 +1,295 @@
+/**
+ * The contract of the "Changes" screens (`#/changes` and `#/change/<id>/<tab>`): what the local server answers and the
+ * viewer draws. A change is a pull request, a branch with no pull request or a worktree; GitHub and Bitbucket give the
+ * same shape, so no screen asks which host a repo lives in.
+ */
+
+export type ProviderId = "github" | "bitbucket";
+export type ChangeKind = "pr" | "branch" | "worktree";
+/** `none`: no pull request. `problems`: a known condition is not met. `review`: it only waits for someone's review. `ready`: all met. */
+export type ChangeState = "none" | "review" | "problems" | "ready";
+
+export interface ChangeWorktree {
+  /** Absolute folder. */
+  path: string;
+  /** `null`: detached HEAD. */
+  branch: string | null;
+  head: string;
+  /** Uncommitted files (modified, staged or new and not ignored). `null`: its folder could not be read (`error`). */
+  dirty: number | null;
+  /** The clone's own folder, not an added worktree. */
+  main: boolean;
+  error?: string;
+}
+
+export interface ChangeRepo {
+  /** Stable id: `<brain>/<repo-id>`. A clone shared by several brains appears once, under the first. */
+  id: string;
+  /** Folder name of the clone. */
+  name: string;
+  /** Brains of the registry that index this clone. */
+  brains: string[];
+  path: string;
+  provider: ProviderId | null;
+  /** `https://…` page of the repo, or `null` without a known provider. Never carries credentials. */
+  url: string | null;
+  branch: string | null;
+  defaultBranch: string | null;
+  dirty: number;
+  /** Against its upstream, as of the last fetch. `null`: the branch has no upstream ("not published"). */
+  sync: { ahead: number; behind: number } | null;
+  worktrees: ChangeWorktree[];
+  counts: { prs: number; branches: number; worktrees: number; merged: number };
+  /** Why its pull requests could not be read (no session, no token, no network, no remote…). `null`: they were read. */
+  prsError: { code: "no_remote" | "unknown_host" | "no_cli" | "no_credentials" | "denied" | "not_found" | "network" | "other"; message: string } | null;
+  /** Why the clone itself could not be read. */
+  error?: string;
+}
+
+export interface ChangeCi {
+  state: "passed" | "failed" | "running" | "none";
+  passed: number;
+  total: number;
+  /** The checks that failed or still run. */
+  pending: Array<{ name: string; state: "failed" | "running"; url: string | null }>;
+}
+
+export interface ChangeReviewer {
+  name: string;
+  state: "approved" | "changes_requested" | "commented" | "pending";
+}
+
+/** One condition to approve. `unknown`: there is no data to say it yet; `why` says what is missing. */
+export interface ChangeCheck {
+  id: "ci" | "conflicts" | "tests" | "rules" | "coverage";
+  state: "met" | "unmet" | "unknown";
+  /** Numbers of the condition, for the viewer to say it in its language. */
+  data: Record<string, number | string | boolean | null>;
+  why?: string;
+}
+
+export interface ChangeSummary {
+  /** `<repo id>~pr~<number>`, `<repo id>~branch~<name>` or `<repo id>~worktree~<folder name>`. The server resolves it against its own list: it never reads a path from it. */
+  id: string;
+  kind: ChangeKind;
+  /** All the kinds it counts for in the filters: a pull request with its branch in an added worktree is `["pr", "worktree"]`. */
+  kinds: ChangeKind[];
+  repo: string;
+  repoName: string;
+  provider: ProviderId | null;
+  number: number | null;
+  title: string;
+  description: string | null;
+  url: string | null;
+  draft: boolean;
+  /** `null`: detached worktree. */
+  branch: string | null;
+  /** Branch it goes into. */
+  base: string | null;
+  head: string;
+  author: string | null;
+  /** ISO date of the last change (pull request update or last commit). */
+  updated: string;
+  commits: number | null;
+  ci: ChangeCi;
+  reviewers: ChangeReviewer[];
+  state: ChangeState;
+  checks: ChangeCheck[];
+  /** Whether the head commit was already analyzed (its use cases, rules and map). */
+  analysis: "none" | "queued" | "working" | "done" | "failed";
+  worktree: ChangeWorktree | null;
+  /** Commits its branch has that the base does not. */
+  ahead: number | null;
+  /** The branch exists only on this machine. */
+  unpublished: boolean;
+}
+
+export interface ChangesList {
+  /** ISO date when git and the hosts were read. */
+  read: string;
+  repos: ChangeRepo[];
+  /** Newest first. */
+  changes: ChangeSummary[];
+  /** Changes whose analysis is waiting or running. */
+  analyzing: number;
+}
+
+export interface ChangeFile {
+  path: string;
+  /** Previous path, if it was renamed. */
+  from: string | null;
+  status: "added" | "modified" | "deleted" | "renamed";
+  additions: number;
+  deletions: number;
+  binary: boolean;
+  test: boolean;
+}
+
+export interface DiffLine {
+  /** `+` added, `-` deleted, ` ` context, `@` start of a hunk (`text` is its heading). */
+  k: "+" | "-" | " " | "@";
+  /** Line number before and after; `null` where it does not exist. */
+  o: number | null;
+  n: number | null;
+  text: string;
+}
+
+export interface FileDiff {
+  path: string;
+  lines: DiffLine[];
+  /** With `full`, the whole file is in `lines`, not only the hunks. */
+  full: boolean;
+  /** Why there are no lines (binary, only a mode change…). */
+  reason?: string;
+}
+
+/** Fast part of the detail: git and the host, with no analysis. */
+export interface ChangeDetail {
+  change: ChangeSummary;
+  files: ChangeFile[];
+  additions: number;
+  deletions: number;
+  /** Pull requests of other repos with the same branch name. */
+  related: Array<{ id: string; title: string; number: number | null; repoName: string; provider: ProviderId | null }>;
+  /** The worktree's uncommitted files are part of the diff. */
+  includesUncommitted: boolean;
+}
+
+export type LineCoverage = "covered" | "uncovered";
+
+export interface CoverageRatio {
+  covered: number;
+  total: number;
+}
+
+export interface ChangeRule {
+  id: string;
+  text: string;
+  type: string;
+  /** `changed`: the change touches the code that fulfills it. `reached`: that code uses something the change touches. */
+  how: "changed" | "reached";
+  files: string[];
+  tests: Array<{
+    file: string;
+    name: string | null;
+    result: "passed" | "failed" | "skipped" | "not_run";
+    /** The change adds or modifies its file. */
+    inChange: boolean;
+    error?: string;
+  }>;
+  /** Why it is tested by hand (decided by a person): it does not count as missing. */
+  manual?: string;
+  /** Neither a test nor the mark of tested by hand. */
+  missing: boolean;
+}
+
+export interface ChangeCase {
+  /** `<feature id>|<case id>`, with the brain prefix in the feature (`web/feat-x|case`). Rules in no case go in `<feature id>|`. */
+  id: string;
+  name: string | null;
+  who: string | null;
+  feature: { id: string; name: string };
+  how: "changed" | "reached";
+  /** Only the rules this change affects. */
+  rules: ChangeRule[];
+  /** Other rules of the case that the change does not affect. */
+  unaffected: number;
+  /** Changed paths that belong to the case. */
+  files: string[];
+  /** Coverage of its changed lines. `null`: no report, or it has no changed lines of its own. */
+  coverage: CoverageRatio | null;
+}
+
+export interface ChangeMapNode {
+  id: string;
+  /** Node type of the trace: `screen`, `method`, `endpoint`, `table`, `queue`, `file`, `component`, `ext`… */
+  type: string;
+  /** Architecture layer of a method (`interface`, `entry`, `logic`, `domain`, `data`, `no_layer`). */
+  layer: string | null;
+  /** It is a front-end step (a hook or a function of a screen). */
+  front: boolean;
+  name: string;
+  brain: string;
+  /** Column, from left to right, within its brain. */
+  column: number;
+  /** `changed`: this change touches it. `related`: the related pull request touches it. `affected`: it does not change. */
+  state: "changed" | "related" | "affected";
+  cases: string[];
+  /** Coverage of its changed lines. */
+  coverage: CoverageRatio | null;
+  /** Evidence `path#Ln` and file, if known. */
+  ev: string | null;
+  /** Path in the diff, to open its code. */
+  file: string | null;
+}
+
+export interface ChangeMap {
+  /** In the direction of the calls. */
+  brains: string[];
+  nodes: ChangeMapNode[];
+  edges: Array<{ from: string; to: string; verb: string; crosses: boolean }>;
+  notices: string[];
+}
+
+export interface ChangeReach {
+  level: "low" | "medium" | "high";
+  reasons: string[];
+  features: Array<{ id: string; name: string }>;
+  screens: Array<{ id: string; name: string }>;
+  endpoints: Array<{ id: string; name: string }>;
+  tables: Array<{ id: string; name: string; writes: boolean }>;
+  otherRepos: string[];
+}
+
+export interface TestRunState {
+  status: "never" | "running" | "done" | "failed";
+  /** The exact command and folder, shown before running. `null`: no runner was recognized (`why`). */
+  command: string | null;
+  folder: string | null;
+  why?: string;
+  started?: string;
+  finished?: string;
+  passed: number;
+  failed: number;
+  skipped: number;
+  /** Tail of the output when it failed before giving results. */
+  output?: string;
+}
+
+export interface CoverageState {
+  /** Of the lines the change adds or modifies. `null`: no usable report (`why`). */
+  changed: CoverageRatio | null;
+  /** Of the whole repo; only when the report covers it all. */
+  repo: CoverageRatio | null;
+  minimum: number;
+  /** `path` → new line number → state. Only changed lines that can run. */
+  lines: Record<string, Record<number, LineCoverage>>;
+  files: Record<string, CoverageRatio>;
+  /** Where the report comes from: run from here, or a file found in the clone. */
+  source: { kind: "run" | "file"; path: string; date: string } | null;
+  why?: string;
+}
+
+/** The slow part of the detail: it needs the index of the change's code. */
+export interface ChangeAnalysis {
+  id: string;
+  head: string;
+  reach: ChangeReach;
+  cases: ChangeCase[];
+  /** Changed code in no use case: source files with touched symbols that no rule cites or reaches. */
+  withoutCase: Array<{ path: string; symbols: string[]; feature: { id: string; name: string } | null }>;
+  /** Test files the change adds, modifies or deletes. */
+  testFiles: Array<{ path: string; status: ChangeFile["status"]; cases: string[] }>;
+  coverage: CoverageState;
+  run: TestRunState;
+  checks: ChangeCheck[];
+  state: ChangeState;
+  map: ChangeMap;
+  /** What could not be measured, said as it is. */
+  notices: string[];
+}
+
+export type AnalysisAnswer =
+  | { status: "queued" | "working"; stage: "copy" | "index" | "analyze" | "wait" }
+  | { status: "failed"; error: string }
+  | { status: "done"; analysis: ChangeAnalysis };

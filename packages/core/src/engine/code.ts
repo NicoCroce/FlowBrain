@@ -1409,6 +1409,33 @@ export function diffFiles(diff: string): Array<{ path: string; ranges: Array<[nu
 }
 
 /**
+ * Upward from some symbols: who calls them and who names them, level by level, with the same rule for generic executors as
+ * every other climb (dec. 259). `seen` includes the starting symbols; `cut`: there were more callers above `depth`.
+ */
+export function ascendFrom(ix: CodeIndex, starts: Iterable<string>, depth = Infinity): { seen: Set<string>; cut: boolean } {
+  const origin = [...starts];
+  const seen = new Set(origin);
+  // Above a generic executor, only the callers that pass it the class it was reached through (dec. 259).
+  let front: Array<{ k: string; r: AscentConstraint | null }> = origin.map((k) => ({ k, r: null })), cut = false;
+  const expanded = new Set(origin.map((k) => `${k}|`));
+  for (let level = 1; front.length; level++) {
+    if (level > depth) { cut = true; break; }
+    const sig: typeof front = [];
+    for (const { k, r } of front) {
+      for (const l of [...(ix.callers.get(k) ?? []), ...(ix.use.get(k) ?? [])]) {
+        const s = ascendByCall(r, l as CallForAscent, keyClass(k));
+        if (!s.follows) continue;
+        seen.add(l.key);
+        const e = `${l.key}|${ascentSignature(s.r)}`;
+        if (!expanded.has(e)) { expanded.add(e); sig.push({ k: l.key, r: s.r }); }
+      }
+    }
+    front = sig;
+  }
+  return { seen, cut };
+}
+
+/**
  * Risk of a change: from the touched lines to the symbols, from there upward to who calls them, and from there to the
  * endpoints, screens, features, tables, other repos and teams reached. `level` measures reach (how much is
  * affected and how far), not the probability that the change is wrong; `reasons` says where it comes from.
@@ -1441,24 +1468,7 @@ export function risk(ctx: Context, p: RiskParams) {
   }
 
   // Upward: who calls what was touched and who names a touched type or constant.
-  const seen = new Set(touched);
-  // Above a generic executor, only the callers that pass it the class it was reached through (dec. 259).
-  let front: Array<{ k: string; r: AscentConstraint | null }> = [...touched].map((k) => ({ k, r: null })), cut = false;
-  const expanded = new Set([...touched].map((k) => `${k}|`));
-  for (let level = 1; front.length; level++) {
-    if (level > depth) { cut = true; break; }
-    const sig: typeof front = [];
-    for (const { k, r } of front) {
-      for (const l of [...(ix.callers.get(k) ?? []), ...(ix.use.get(k) ?? [])]) {
-        const s = ascendByCall(r, l as CallForAscent, keyClass(k));
-        if (!s.follows) continue;
-        seen.add(l.key);
-        const e = `${l.key}|${ascentSignature(s.r)}`;
-        if (!expanded.has(e)) { expanded.add(e); sig.push({ k: l.key, r: s.r }); }
-      }
-    }
-    front = sig;
-  }
+  const { seen, cut } = ascendFrom(ix, touched, depth);
   // Direct uses of each touched type or constant; those nobody names say why.
   const uses: string[] = [], withoutUses: string[] = [], withoutRegistry = new Set<string>();
   for (const k of [...named].sort(cmp)) {

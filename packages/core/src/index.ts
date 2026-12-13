@@ -41,3 +41,4 @@ export * from "./secrets.js";
 export * from "./unlinked.js";
 export * from "./repo-files.js";
 export * from "./registry-edit.js";
+export * from "./changes/index.js";
