@@ -73,8 +73,9 @@ describe("choosing the viewer on localhost", () => {
 
 describe("against real servers", () => {
   let dir: string, open: Array<() => Promise<void>>;
-  // High random ports, so as not to collide with a real viewer or another test.
-  const base = 40000 + Math.floor(Math.random() * 20000);
+  // Random ports, so as not to collide with a real viewer or another test. Below the ephemeral ranges: Windows reserves
+  // blocks of its own there and listening on one fails with EACCES.
+  const base = 20000 + Math.floor(Math.random() * 12000);
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), "brain-visor-local-"));
     open = [];
