@@ -1,5 +1,5 @@
 import { lstat, realpath, stat } from "node:fs/promises";
-import { basename } from "node:path";
+import { basename, normalize } from "node:path";
 import type { ChangeCheck, ChangeCi, ChangeKind, ChangeRepo, ChangeSummary, ChangeWorktree, Registry } from "@flowbrain/core";
 import { indexedRepos } from "../state.js";
 import { git, hideCredentials, mapLimit } from "./git.js";
@@ -110,7 +110,7 @@ async function readCheckouts(top: string, current: string | null, head: string |
     for (const block of blocks) {
       let path = "", sha = "", branch: string | null = null, bare = false, prunable: string | null = null;
       for (const line of block.split("\n")) {
-        if (line.startsWith("worktree ")) path = line.slice(9);
+        if (line.startsWith("worktree ")) path = normalize(line.slice(9)); // git writes "/" on Windows too
         else if (line.startsWith("HEAD ")) sha = line.slice(5);
         else if (line.startsWith("branch ")) branch = line.slice(7).replace(/^refs\/heads\//, "");
         else if (line === "bare") bare = true;

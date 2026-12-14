@@ -296,10 +296,11 @@ async function build(registry: Registry, brain: Brain, t: ChangeTarget, options:
   else {
     code = join(dir, "code", t.name);
     await mkdir(code, { recursive: true });
+    // Relative and with "/": the GNU tar that git brings on Windows reads `C:\…` as a remote host.
     const tar = join(dir, "code.tar");
     await git(t.clone, ["archive", "--format=tar", "-o", tar, t.head]);
-    checkTarList(await run("tar", ["-tf", tar], dir));
-    await run("tar", ["-xf", tar, "-C", code], dir);
+    checkTarList(await run("tar", ["-tf", "code.tar"], dir));
+    await run("tar", ["-xf", "code.tar", "-C", `code/${t.name}`], dir);
     await rm(tar, { force: true });
     const linked = await linkDependencies(cloneReal, code, links, notices);
     await attachGit(t.clone, code, t.head, linked).catch((e: Error) => notices.push(`The extracted code has no git metadata (${e.message}): the index lists its files from the disk.`));
