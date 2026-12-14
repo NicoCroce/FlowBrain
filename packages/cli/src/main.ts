@@ -528,7 +528,7 @@ export async function execute(
     ...r.repos.map((x) => `  ${x.repo ?? L("(not indexed)", "(sin indexar)")} ← ${x.path}${x.error ? `: ${x.error}` : ""}`),
     ...r.errors.slice(0, 10).map((e) => L(`  did not compile and stayed as a draft: ${e}`, `  no compiló y quedó como borrador: ${e}`)),
     ...(r.errors.length > 10 ? [L(`  … and ${r.errors.length - 10} more`, `  … y ${r.errors.length - 10} más`)] : []),
-    ...[...new Set(r.extractorsNotices ?? [])].map((a) => `  ${L("warning", "aviso")}: ${a}`),
+    ...[...(r.formatNotices ?? []), ...new Set(r.extractorsNotices ?? [])].map((a) => `  ${L("warning", "aviso")}: ${a}`),
     ...(r.unlinkedNotices ?? []).map((a) => `  ${L("warning", "aviso")}: ${a}`),
   ];
   // Project extractors: with --approve-extractors, whoever indexes by hand approves the new or changed ones (they just

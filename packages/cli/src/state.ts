@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
-import { extractorNotice, readExtractorReports, toPosix, warn, profileNotices, lockBrain, loadContext, cmp, commitOf, CompileError, isWithin, IS_TEST, formatError, unlinkedByType, staleGraph, readGraph, GRAPH_FORMAT, INDEX_VERSION, indexVersion, ANALYSIS_VERSION, ANALYSIS_FILE, analysisVersion, REPOS_FOLDER, type Context, type Progress } from "@flowbrain/core";
+import { bringOldFormat, oldFormatNotices, oldIndexFiles, extractorNotice, readExtractorReports, toPosix, warn, profileNotices, lockBrain, loadContext, cmp, commitOf, CompileError, isWithin, IS_TEST, formatError, unlinkedByType, staleGraph, readGraph, GRAPH_FORMAT, INDEX_VERSION, indexVersion, ANALYSIS_VERSION, ANALYSIS_FILE, analysisVersion, REPOS_FOLDER, type Context, type Progress } from "@flowbrain/core";
 import { writeIndex, index, type ExtractorsOptions, type IndexResult } from "@flowbrain/parsers";
 import { L } from "./locale.js";
 import { readBrainQuestions } from "./questions.js";
@@ -107,7 +107,7 @@ export async function indexedRepos(root: string, folders: string[] = []): Promis
   const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort(cmp);
   const out: IndexedRepo[] = [];
   for (const n of names) {
-    let j: { repo?: string; commit?: string; root?: string; version?: number };
+    let j: { repo?: string; commit?: string; root?: string; raiz?: string; version?: number };
     try {
       j = JSON.parse(await readFile(join(dir, n), "utf8")) as typeof j;
     } catch {
@@ -116,7 +116,9 @@ export async function indexedRepos(root: string, folders: string[] = []): Promis
       continue;
     }
     if (!j.repo) continue;
-    const jr = j.root ? toPosix(j.root) : null;
+    // `raiz`: its name before the English rename; with it, `sync` still finds the clone and indexes it again.
+    const folder = j.root ?? j.raiz;
+    const jr = folder ? toPosix(folder) : null;
     const candidates = [...(jr ? [resolve(root, jr)] : []), ...(jr ? folders.map((c) => join(c, basename(resolve(root, jr)))) : [])];
     let clone: string | null = null;
     for (const c of candidates) if (await exists(c)) { clone = c; break; }
@@ -158,10 +160,22 @@ export async function sync(root: string, options: { folders?: string[]; force?: 
 
 async function syncLockWithout(root: string, options: { folders?: string[]; force?: boolean; progress?: Progress; extractors?: ExtractorsOptions }): Promise<SyncResult> {
   const { progress: progress } = options;
+  // The list is read first: a manifest of an earlier format is set aside below, and it says where the clone is.
   const repos = await indexedRepos(root, options.folders);
+  // Without its clone, an index of an earlier format cannot be made again: it is left as it is, and it is said.
+  const unreadable = new Set((await oldIndexFiles(root)).filter((f) => f.startsWith("_build/files/")).map((f) => f.slice("_build/files/".length, -".json".length)));
+  const lost = repos.filter((r) => r.clone === null && unreadable.has(r.repo)).map((r) => r.repo);
+  if (lost.length) {
+    return {
+      repos: repos.map((r) => ({ ...r, reindexed: false })),
+      compiled: null,
+      compilationError: L(`${lost.join(", ")}: the index is in an earlier FlowBrain's format and the clone was not found to index it again; nothing was touched (pass --repos <clones folder>)`, `${lost.join(", ")}: el índice está en el formato de un FlowBrain anterior y no se encontró el clon para volver a indexarlo; no se tocó nada (pasá --repos <carpeta de clones>)`),
+    };
+  }
+  const brought = await bringOldFormat(root, { pages: options.extractors?.automatic !== true });
   const out: SyncResult["repos"] = [];
-  const notices: string[] = [];
-  let changes = false;
+  const notices: string[] = oldFormatNotices(brought);
+  let changes = brought.backup !== null;
   const touch = repos.filter((r) => r.clone !== null && (options.force === true || r.status === "stale" || r.status === "no commit" || r.status === "previous version"));
   if (repos.some((r) => r.status === "later version") && !options.force)
     notices.push(`${repos.filter((r) => r.status === "later version").map((r) => r.repo).join(", ")}: indexed by a newer FlowBrain; this one does not overwrite it (update FlowBrain, or run \`flowbrain sync --force\` to reindex with this version)`);

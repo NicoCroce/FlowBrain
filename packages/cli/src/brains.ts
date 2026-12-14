@@ -1,6 +1,6 @@
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
-import { type BriefExtractorReport, readExtractorReports, readGraph, readCards, writeAtomic, secretsNotice, maskWithReport, maskSecrets,REGISTRY_FILE, warn, loadNotProduct, type Progress, lightBrain, cmp, toPosix, sourcesContext, endpointContract, drift, crossDriftOf, filesFidelity, viewerSymbols, CompileError, registryCrossings, crossBrainUses, isRegistry, readRegistry, MAX_BRAINS, connectionsSummary, crossTraces, type Brain, type TraceSource, type LightBrain, type Contract, type Crossing, type NotProductMark, type Card, type Graph, type Registry } from "@flowbrain/core";
+import { type BriefExtractorReport, bringOldFormat, oldFormatNotices, readExtractorReports, readGraph, readCards, writeAtomic, secretsNotice, maskWithReport, maskSecrets,REGISTRY_FILE, warn, loadNotProduct, type Progress, lightBrain, cmp, toPosix, sourcesContext, endpointContract, drift, crossDriftOf, filesFidelity, viewerSymbols, CompileError, registryCrossings, crossBrainUses, isRegistry, readRegistry, MAX_BRAINS, connectionsSummary, crossTraces, type Brain, type TraceSource, type LightBrain, type Contract, type Crossing, type NotProductMark, type Card, type Graph, type Registry } from "@flowbrain/core";
 import { draftDir } from "@flowbrain/indexer";
 import { writeIndex, merge, IGNORE, index, readRepo, PARSERS, slug, type ExtractorsOptions } from "@flowbrain/parsers";
 import { compileDirWithViewer, brainsViewer, brainsData, type ViewerBrain } from "@flowbrain/viewer";
@@ -219,6 +219,8 @@ export interface BrainResult {
   errors: string[];
   /** Extractors that failed, did not run (not approved or without a sandbox) or returned much less than last time. */
   extractorsNotices?: string[];
+  /** What was brought from an earlier FlowBrain's format, and where the copy is. */
+  formatNotices?: string[];
   /** Secrets masked when writing the index (how many, of what kind and in which file; never the value). */
   secretsNotices?: string[];
   /** Pieces left with no relation after compiling, one line per type (dec. 325). */
@@ -259,6 +261,9 @@ export async function applyBrain(c: Brain, progress?: Progress, requested?: Extr
   const res: BrainResult = { name: c.name, root: c.root, curated: c.curated, repos: [], nodes: 0, relations: 0, promoted: 0, drafts: 0, errors: [], ms: 0 };
   // How much each extractor returned before this run: the passes below overwrite the report.
   const extractors: ExtractorsOptions = { ...requested, baseline: await readExtractorReports(c.root) };
+  // A brain of an earlier FlowBrain is brought to this format first: `init` compiles, and compile cannot read it. Nobody
+  // watches an automatic indexing, so that one does not touch the pages.
+  res.formatNotices = oldFormatNotices(await bringOldFormat(c.root, { pages: extractors.automatic !== true }));
   await init(c.root);
   const indexable: Array<{ path: string; repo: string }> = [];
   // Three rounds per repo: drafts and two index passes.

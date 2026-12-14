@@ -120,6 +120,12 @@ export function compile(entries: Inputs): Outputs {
   const nodeById = new Map<string, GraphNode>();
   const edges: GraphEdge[] = [];
 
+  const oldTableId = (id: string) => {
+    const now = `table-${id.slice("tabla-".length)}`;
+    return pagesIn.some((p) => p.path === `technology/${now}.md`)
+      ? `id "${id}" is from an earlier FlowBrain, and "${now}" already exists: keep one of the two pages`
+      : `id "${id}" is from an earlier FlowBrain: \`flowbrain brains apply\` (or \`flowbrain sync\`) renames it to "${now}", with whoever names it`;
+  };
   const addNode = (n: GraphNode, file: string, line: number | null) => {
     if (nodeById.has(n.id)) errors.push({ file: file, line: line, message: `duplicate id: ${n.id}` });
     else nodeById.set(n.id, n);
@@ -163,7 +169,7 @@ export function compile(entries: Inputs): Outputs {
       errors.push({ file: f.path, line: L(["id"]), message: `id "${fm.id}" does not match the file name` });
     }
     if (!fm.id.startsWith(`${fm.type}-`)) {
-      errors.push({ file: f.path, line: L(["type"]), message: `id "${fm.id}" must start with "${fm.type}-"` });
+      errors.push({ file: f.path, line: L(["type"]), message: fm.type === "table" && fm.id.startsWith("tabla-") ? oldTableId(fm.id) : `id "${fm.id}" must start with "${fm.type}-"` });
     }
     if (!typeFolders(fm.type).includes(folder as "product")) {
       errors.push({ file: f.path, line: L(["type"]), message: `a page of type ${fm.type} goes in ${typeFolders(fm.type).join("/ or ")}/` });
