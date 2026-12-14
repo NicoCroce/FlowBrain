@@ -451,6 +451,19 @@ export const FIDELITY_JS = String.raw`
     return '<p class="notice" id="fd-notice">' + L("There are declarations saved in <code>calls.yaml</code> that are not in the index yet: ", "Hay declaraciones guardadas en <code>calls.yaml</code> que todavía no entraron al índice: ") +
       ED.unapplied.map(function (c) { return '<button type="button" class="button" data-action="apply" data-brain="' + esc(c) + '">' + L("Reindex ", "Reindexar ") + esc(c) + "</button>"; }).join(" ") + "</p>";
   }
+  // The project extractors whose data is missing or old: the scores below are measured without them.
+  function noticeExtractors() {
+    var xs = (F && F.extractors) || [];
+    if (!xs.length) return "";
+    return '<div class="notice" id="fd-extractors"><p>' + L("What these project extractors declare is missing from the index, or comes from an earlier run:", "Lo que declaran estos extractores del proyecto falta en el índice, o viene de una corrida anterior:") + "</p><ul>" + xs.map(function (x) {
+      var last = x.v ? L(" Meanwhile, its last good result is used.", " Mientras tanto se usa su último resultado bueno.") : L(" Nothing it declares is in the index.", " Nada de lo que declara está en el índice.");
+      var what = x.k === "failed" ? L("failed: ", "falló: ") + "<code>" + esc(x.e) + "</code>." + last
+        : x.k === "unapproved" ? L("is new or changed, and nobody approved it on this machine (<code>flowbrain extractors approve</code>).", "es nuevo o cambió, y nadie lo aprobó en esta máquina (<code>flowbrain extractors approve</code>).") + last
+        : x.k === "no_sandbox" ? L("did not run: this system has no sandbox (<code>flowbrain extractors approve --without-sandbox</code> accepts running it).", "no corrió: este sistema no tiene sandbox (<code>flowbrain extractors approve --without-sandbox</code> acepta correrlo así).") + last
+        : L("returned " + num(x.now) + " items and last time it was " + num(x.before) + ": the code changed and it may be outdated.", "devolvió " + num(x.now) + " datos y la vez anterior fueron " + num(x.before) + ": el código cambió y puede estar desactualizado.");
+      return "<li>" + (BRAINS.length > 1 && BRAINS[x.c] ? esc(BRAINS[x.c].name) + " · " : "") + "<code>" + esc(x.n) + "</code> " + what + "</li>";
+    }).join("") + "</ul></div>";
+  }
   function paintNotice(text) { var e = elem("fd-notice"); if (e && e.outerHTML !== undefined) e.outerHTML = notice(text); }
   // The uncertain-fidelity section: no score, with the reason for each file. It respects brain, type, layer, feature and text.
   function uncertain() {
@@ -505,12 +518,12 @@ export const FIDELITY_JS = String.raw`
       return;
     }
     if (!rows.length && !INC.length) {
-      root.innerHTML = "<h1>" + L("Fidelity", "Fidelidad") + '</h1><p class="notice">' + L("The index found no files to measure. Run <code>flowbrain index</code> on each repo and then <code>flowbrain compile</code>.", "El índice no encontró ningún archivo para medir. Corré <code>flowbrain index</code> sobre cada repo y después <code>flowbrain compile</code>.") + "</p>";
+      root.innerHTML = "<h1>" + L("Fidelity", "Fidelidad") + "</h1>" + noticeExtractors() + '<p class="notice">' + L("The index found no files to measure. Run <code>flowbrain index</code> on each repo and then <code>flowbrain compile</code>.", "El índice no encontró ningún archivo para medir. Corré <code>flowbrain index</code> sobre cada repo y después <code>flowbrain compile</code>.") + "</p>";
       return;
     }
     if (S.group === "uncertain" && !INC.length) S.group = "";
     var sin = INC.length && S.group !== "uncertain" ? '<p class="notice">' + L(plural(INC.length, "file has uncertain fidelity", "files have uncertain fidelity") + ": there is no relationship to measure in them, so they have no score and are left out of the average.", plural(INC.length, "archivo tiene fidelidad incierta", "archivos tienen fidelidad incierta") + ": no hay en ellos ninguna relación para medir, así que no llevan puntaje ni entran al promedio.") + ' <button type="button" class="button" data-fl="fd" data-group="uncertain">' + L("See them", "Verlos") + "</button></p>" : "";
-    root.innerHTML = "<h1>" + L("Fidelity", "Fidelidad") + "</h1>" + AS() + notice(null) + tools() + '<div id="fd-list">' + list() + "</div>" + sin;
+    root.innerHTML = "<h1>" + L("Fidelity", "Fidelidad") + "</h1>" + AS() + noticeExtractors() + notice(null) + tools() + '<div id="fd-list">' + list() + "</div>" + sin;
   }
   function refresh(all) { S.view = STEP; save(); if (all) paintAll(); else { paintCharts(); paintList(); } }
 

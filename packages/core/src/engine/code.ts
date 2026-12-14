@@ -49,6 +49,8 @@ export interface CodeIndex {
   dirty: Record<string, number>;
   /** Repos indexed by an earlier FlowBrain (`version` lower than `INDEX_VERSION`): they do not see everything the current one sees. */
   previousIndex?: string[];
+  /** Project extractors that failed, did not run or returned much less than before in the last indexing. */
+  extractorNotices?: string[];
   /** repo → path of the clone relative to the brain (from `_build/files`). */
   roots: Record<string, string>;
   /** repo → current HEAD of the clone, read at query time (`updateHeads`); absent if it could not be read. */
@@ -293,7 +295,8 @@ export function indexNotices(ix: CodeIndex): string[] {
     .filter((r) => ix.current[r] && ix.current[r] !== ix.commits[r])
     .map((r) => `outdated index: ${r} was indexed at ${short(ix.commits[r]!)} and the clone is at ${short(ix.current[r]!)}; lines may not match (run \`flowbrain index\` and \`flowbrain compile\`)`)
     .concat(Object.keys(ix.dirty ?? {}).sort(cmp).map((r) => `index of ${r} includes ${ix.dirty[r]} uncommitted changes on top of ${ix.commits[r] ? short(ix.commits[r]!) : "an unknown commit"}`))
-    .concat((ix.previousIndex ?? []).map((r) => `index made by an older FlowBrain: ${r} does not show external effects (SDKs, libraries, third-party APIs), the error path (calls made only when something fails show as flow steps) nor the wrapping of endpoints (middleware, guards, validation) and may miss what newer parsers read; run \`flowbrain sync\` (or \`flowbrain brains apply\`) before analyzing`)));
+    .concat((ix.previousIndex ?? []).map((r) => `index made by an older FlowBrain: ${r} does not show external effects (SDKs, libraries, third-party APIs), the error path (calls made only when something fails show as flow steps) nor the wrapping of endpoints (middleware, guards, validation) and may miss what newer parsers read; run \`flowbrain sync\` (or \`flowbrain brains apply\`) before analyzing`))
+    .concat(ix.extractorNotices ?? []));
 }
 
 // ------------------------------------------------------------------ utilities

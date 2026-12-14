@@ -134,6 +134,7 @@ export function brainsData(brains: ViewerBrain[], crossings: Crossing[], connect
       ? {
           files: parts.flatMap((p, i) => (p.fidelity?.files ?? []).map((a) => ({ ...a, c: i }))),
           uncertain: parts.flatMap((p, i) => (p.fidelity?.uncertain ?? []).map((a) => ({ ...a, c: i }))),
+          extractors: parts.flatMap((p, i) => (p.fidelity?.extractors ?? []).map((a) => ({ ...a, c: i }))),
           plan: parts.find((p) => p.fidelity)!.fidelity!.plan,
         }
       : null,

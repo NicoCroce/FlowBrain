@@ -1,13 +1,13 @@
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
-import { readGraph, readCards, writeAtomic, secretsNotice, maskWithReport, maskSecrets,REGISTRY_FILE, warn, loadNotProduct, type Progress, lightBrain, cmp, toPosix, sourcesContext, endpointContract, drift, crossDriftOf, filesFidelity, viewerSymbols, CompileError, registryCrossings, crossBrainUses, isRegistry, readRegistry, MAX_BRAINS, connectionsSummary, crossTraces, type Brain, type TraceSource, type LightBrain, type Contract, type Crossing, type NotProductMark, type Card, type Graph, type Registry } from "@flowbrain/core";
+import { type BriefExtractorReport, readExtractorReports, readGraph, readCards, writeAtomic, secretsNotice, maskWithReport, maskSecrets,REGISTRY_FILE, warn, loadNotProduct, type Progress, lightBrain, cmp, toPosix, sourcesContext, endpointContract, drift, crossDriftOf, filesFidelity, viewerSymbols, CompileError, registryCrossings, crossBrainUses, isRegistry, readRegistry, MAX_BRAINS, connectionsSummary, crossTraces, type Brain, type TraceSource, type LightBrain, type Contract, type Crossing, type NotProductMark, type Card, type Graph, type Registry } from "@flowbrain/core";
 import { draftDir } from "@flowbrain/indexer";
 import { writeIndex, merge, IGNORE, index, readRepo, PARSERS, slug, type ExtractorsOptions } from "@flowbrain/parsers";
 import { compileDirWithViewer, brainsViewer, brainsData, type ViewerBrain } from "@flowbrain/viewer";
 import { init } from "./init.js";
 import { L } from "./locale.js";
 import { promotableDrafts, promote } from "./promote.js";
-import { unlinkedNotices } from "./state.js";
+import { extractorNotices, unlinkedNotices } from "./state.js";
 
 /**
  * Several brains: `propose` explores a folder and leaves a draft `flowbrain.yaml` with what it could detect and
@@ -217,7 +217,7 @@ export interface BrainResult {
   /** Drafts left for review (features of a curated brain, or those that did not compile). */
   drafts: number;
   errors: string[];
-  /** Extractors that did not run (not approved or without a sandbox) and how to unblock them. */
+  /** Extractors that failed, did not run (not approved or without a sandbox) or returned much less than last time. */
   extractorsNotices?: string[];
   /** Secrets masked when writing the index (how many, of what kind and in which file; never the value). */
   secretsNotices?: string[];
@@ -254,9 +254,11 @@ async function promoteOnly(root: string, curated: boolean): Promise<{ promoted: 
 }
 
 /** Creates and indexes a brain: drafts → pages → each repo's index → second pass → compile. */
-export async function applyBrain(c: Brain, progress?: Progress, extractors?: ExtractorsOptions): Promise<BrainResult> {
+export async function applyBrain(c: Brain, progress?: Progress, requested?: ExtractorsOptions): Promise<BrainResult> {
   const start = Date.now();
   const res: BrainResult = { name: c.name, root: c.root, curated: c.curated, repos: [], nodes: 0, relations: 0, promoted: 0, drafts: 0, errors: [], ms: 0 };
+  // How much each extractor returned before this run: the passes below overwrite the report.
+  const extractors: ExtractorsOptions = { ...requested, baseline: await readExtractorReports(c.root) };
   await init(c.root);
   const indexable: Array<{ path: string; repo: string }> = [];
   // Three rounds per repo: drafts and two index passes.
@@ -268,7 +270,7 @@ export async function applyBrain(c: Brain, progress?: Progress, extractors?: Ext
       continue;
     }
     try {
-      const d = await draftDir(r.path, c.root, { ...(r.id ? { repo: r.id } : {}), ...(progress ? { progress: progress } : {}), ...(extractors ? { extractors: extractors } : {}) });
+      const d = await draftDir(r.path, c.root, { ...(r.id ? { repo: r.id } : {}), ...(progress ? { progress: progress } : {}), extractors });
       warn(progress, { stage: "pages" });
       const p = await promoteOnly(c.root, c.curated);
       res.promoted += p.promoted;
@@ -285,8 +287,8 @@ export async function applyBrain(c: Brain, progress?: Progress, extractors?: Ext
     for (const [i, r] of indexable.entries()) {
       returned(r.repo, i + 1, pass + 2);
       try {
-        const ix = await index(r.path, c.root, { repo: r.repo, ...(progress ? { progress: progress } : {}), ...(extractors ? { extractors: extractors } : {}) });
-        if (pass === 1) for (const e of ix.extractors) if (e.notice) (res.extractorsNotices ??= []).push(e.notice);
+        const ix = await index(r.path, c.root, { repo: r.repo, ...(progress ? { progress: progress } : {}), extractors });
+        if (pass === 1) res.extractorsNotices = [...(res.extractorsNotices ?? []), ...extractorNotices(ix)];
         await writeIndex(c.root, ix, pass === 1 ? { onMask: (a) => (res.secretsNotices ??= []).push(a) } : {});
       } catch (e) {
         if (pass === 1) res.repos.find((x) => x.path === r.path)!.error = (e as Error).message;
@@ -371,7 +373,7 @@ async function analyzeRegistry(registry: Registry) {
   const visibleBrains: ViewerBrain[] = [];
   const sources: TraceSource[] = [];
   const light = new Map<string, LightBrain>();
-  const withIndex: Array<{ visible: ViewerBrain; features: Card[]; extractions: string[]; files: string[]; contracts: Contract[]; notProduct: NotProductMark[] }> = [];
+  const withIndex: Array<{ visible: ViewerBrain; features: Card[]; extractions: string[]; files: string[]; contracts: Contract[]; notProduct: NotProductMark[]; extractors: BriefExtractorReport[] }> = [];
   for (const c of registry.brains) {
     let graph: Graph;
     try {
@@ -390,7 +392,7 @@ async function analyzeRegistry(registry: Registry) {
     sources.push({ name: c.name, graph, extractions: extractions, files: files });
     const dirC = join(c.root, "_build/contracts");
     const contracts = await Promise.all((await readdir(dirC).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort(cmp).map(async (n) => JSON.parse(await readFile(join(dirC, n), "utf8")) as Contract));
-    if (files.length) withIndex.push({ visible, features: features, extractions: extractions, files: files, contracts: contracts, notProduct: await loadNotProduct(c.root) });
+    if (files.length) withIndex.push({ visible, features: features, extractions: extractions, files: files, contracts: contracts, notProduct: await loadNotProduct(c.root), extractors: await readExtractorReports(c.root) });
   }
   if (!visibleBrains.length) return null;
   const all = registryCrossings([...light.values()], registry.connected, registry.connections, registry.internal);
@@ -403,7 +405,7 @@ async function analyzeRegistry(registry: Registry) {
     // Joined counts the one that crosses to another brain and the one the registry declares internal to the service itself.
     const cross = new Set([...crossings.filter((k) => k.from.brain === x.visible.name).map((k) => k.from.evidence), ...all.internal.filter((k) => k.brain === x.visible.name).map((k) => k.evidence)]);
     const ctx = contexts.get(x.visible.name)!;
-    x.visible.fidelity = filesFidelity(ctx, { cross: cross, notProduct: x.notProduct });
+    x.visible.fidelity = { ...filesFidelity(ctx, { cross: cross, notProduct: x.notProduct }), extractors: x.extractors };
     x.visible.code = viewerSymbols(ctx);
     // And its drift, with the same rule: what another connected brain serves or calls is not drift.
     const neighbors = visibleBrains.map((v) => v.name).filter((n) => n !== x.visible.name && registry.connected(x.visible.name, n));

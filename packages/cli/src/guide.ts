@@ -529,8 +529,11 @@ $ARGUMENTS
    to standard output. It can be \`.mjs\`/\`.js\` (Node), \`.py\`, \`.sh\`, \`.rb\` or \`.php\`: use whatever reads that
    code best. It runs with a time limit; on macOS also without network and without being able to write to disk (other
    systems have no sandbox: there it only runs if the person accepts that). It only runs once its content is approved
-   on this machine: \`--approve-extractors\` when you index (step 4) approves the ones you just wrote. Every section is
-   optional:
+   on this machine: \`--approve-extractors\` when you index (step 4) approves the ones you just wrote. Code or data that
+   several share goes in the same folder, in a file whose name starts with \`_\` (\`_lib.mjs\`) or in a subfolder
+   (\`lib/\`): they can import it, and the approval covers it (changing it asks for approval again). Nothing else of the
+   brain can be read. If one fails, its last good output stays in the index and \`status\`, \`coverage\` and the index
+   command say why: fix it. Every section is optional:
 
    \`\`\`json
    {

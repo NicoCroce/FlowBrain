@@ -1,4 +1,4 @@
-import { DRIFT_CLOSING, PLAN_CLOSING, HOW_TO_RESOLVE, HOW_TO_RESOLVE_DRIFT, TESTS_GUIDE, DRIFT_RULES, graphDependencies, PLAN_RULES, type UncertainFile, type ViewerCode, type UnassignedFile, type IgnoredUnassigned, type RecommendationSignal, type Card, type FileFidelity, type Graph } from "@flowbrain/core";
+import { extractorNotice, type BriefExtractorReport, DRIFT_CLOSING, PLAN_CLOSING, HOW_TO_RESOLVE, HOW_TO_RESOLVE_DRIFT, TESTS_GUIDE, DRIFT_RULES, graphDependencies, PLAN_RULES, type UncertainFile, type ViewerCode, type UnassignedFile, type IgnoredUnassigned, type RecommendationSignal, type Card, type FileFidelity, type Graph } from "@flowbrain/core";
 import { DRAFTS_JS } from "./viewer-drafts.js";
 import { CHANGES_TEXTS_JS } from "./viewer-changes-texts.js";
 import { CHANGES_JS } from "./viewer-changes.js";
@@ -42,6 +42,19 @@ export interface ViewerFidelity {
   unassigned?: UnassignedFile[];
   /** The "Not product" marks with how many files each covers. */
   notProduct?: IgnoredUnassigned[];
+  /** What the last indexing left about each project extractor (`readExtractorReports`). */
+  extractors?: BriefExtractorReport[];
+}
+
+/**
+ * The extractors that need a look, in short format. n: repo/name, k: what happened, e: the cause, v: 1 if its last good output
+ * is in use, now and before: how much it returned.
+ */
+export function viewerExtractors(xs: BriefExtractorReport[] | undefined) {
+  return (xs ?? []).filter((x) => extractorNotice(x) !== null).map((x) => ({
+    n: `${x.repo}/${x.extractor}`, k: x.blocked ?? (x.error ? "failed" : "drop"), ...(x.error ? { e: x.error } : {}), ...(x.previous ? { v: 1 } : {}),
+    now: Object.values(x.accepted).reduce((a, b) => a + b, 0), before: x.before ?? 0,
+  }));
 }
 
 /** The "Not product" marks in short format: e: entry, m: reason, n: ownerless files it covers today. */
@@ -82,6 +95,7 @@ export function viewerFidelity(f: ViewerFidelity | undefined) {
     })),
     // The plan texts for the model: the same ones the CLI and the MCP use.
     plan: { rules: PLAN_RULES, as: HOW_TO_RESOLVE, closing: PLAN_CLOSING },
+    extractors: viewerExtractors(f.extractors),
     // Uncertain fidelity: a: file, m: 1 if the index saw code but no relation (0: it saw nothing), l, k, f.
     uncertain: f.uncertain.map((x) => ({ to: x.file, m: x.reason === "no_relations" ? 1 : 0, l: x.language, k: x.layer, f: x.features })),
   };

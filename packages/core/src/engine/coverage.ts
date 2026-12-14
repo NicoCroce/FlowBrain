@@ -1,5 +1,6 @@
 import { profileNotices, profileSummary } from "./profile.js";
 import { parseLegacyYaml } from "../legacy-yaml.js";
+import { extractorNotice, type BriefExtractorReport } from "../extractor-reports.js";
 import { cmp } from "../canonical.js";
 import { unresolvedDispatches, READS_ERROR_PATH, READS_WRAPPER, METHODS_WITH_WRAPPER, errorHandlingRoles } from "../features.js";
 import { screenCalls, unresolvedCalls, type UnresolvedParams } from "./code.js";
@@ -52,22 +53,6 @@ export function readChecks(text: string): { controls: Control[]; malformed: stri
     else malformed.push(`control ${i + 1}: unknown type or missing fields (${JSON.stringify(x).slice(0, 120)})`);
   });
   return { controls: controls, malformed: malformed };
-}
-
-export interface BriefExtractorReport {
-  repo: string;
-  extractor: string;
-  error?: string;
-  accepted: Record<string, number>;
-  rejected: number;
-  reasons: string[];
-  before?: number;
-  drop?: true;
-  /** Not run: new or changed without approval, or without sandbox and not accepted. `notice` says how to unblock it. */
-  blocked?: "unapproved" | "no_sandbox";
-  notice?: string;
-  /** Did not run, but the last output of an approved version was used. */
-  previous?: true;
 }
 
 /** What a repo's listing did not read (`_build/listing/<repo>.json`): no git, large or minified files, skipped folders. */
@@ -137,9 +122,7 @@ export function coverage(ctx: Context, p: CoverageParams = {}) {
   const unresolvedDispatchList = unresolvedDispatches(ix.structure);
   const notices = [
     ...(unresolvedDispatchList.length ? [`${unresolvedDispatchList.length} dynamic dispatches unresolved (a call through an interface or callable with several implementations whose target depends on the caller): teach them with an extractor (dispatch/binding) or calls.yaml; see fidelity`] : []),
-    ...extractors.filter((e) => e.blocked).map((e) => `${e.notice ?? `extractor ${e.repo}/${e.extractor} did not run (${e.blocked})`}${e.previous ? "; meanwhile its last approved output is used" : "; nothing it declares is in the index"}`),
-    ...extractors.filter((e) => e.error).map((e) => `extractor ${e.repo}/${e.extractor} did not run: ${e.error}`),
-    ...extractors.filter((e) => e.drop).map((e) => `extractor ${e.repo}/${e.extractor} returned much less than last time (${e.before} before): the code changed and it may be outdated`),
+    ...extractors.map(extractorNotice).filter((x): x is string => x !== null),
     ...extractors.filter((e) => e.rejected).map((e) => `extractor ${e.repo}/${e.extractor} had ${e.rejected} rejected items: ${e.reasons[0] ?? ""}`),
     ...(fail.length ? [`${fail.length} of ${(p.controls ?? []).length} checks no longer pass: something that was verified stopped showing up`] : []),
     ...profileNotices(ctx.profiles ?? []),

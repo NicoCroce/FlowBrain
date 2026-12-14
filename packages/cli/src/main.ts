@@ -15,7 +15,7 @@ import {
   fidelity,
   unassigned,
   readBrainCalls,
-  type BriefExtractorReport,
+  readExtractorReports,
   type BriefListing,
   unresolvedCalls,
   MAX_BRAINS,
@@ -60,7 +60,7 @@ import { createMulti } from "@flowbrain/mcp";
 import { annotate, BUDGET_HOOK, TARGETS, writeRules, generateRules, hookSessionEnd, hookUserPromptSubmit, repoName, repoOf, type Target } from "@flowbrain/hooks";
 import { draftDir } from "@flowbrain/indexer";
 import { apply, type BrainResult, VIEWER_FILE, ensureGitignore, createRegistry, findRepos, writeViewer, list, propose } from "./brains.js";
-import { doctor, brainState, folderList, indexedRepos, syncFromMcp, sync, repoStateText, stateText, unlinkedNotices, indexOutdated, analysisOutdated, stampAnalysis } from "./state.js";
+import { doctor, brainState, extractorNotices, folderList, indexedRepos, syncFromMcp, sync, repoStateText, stateText, unlinkedNotices, indexOutdated, analysisOutdated, stampAnalysis } from "./state.js";
 import { evidence } from "./evidence.js";
 import { ANALYSIS_GUIDE, SPECS_GUIDE, STUDY_GUIDE, FEATURES_GUIDE, TESTS_GUIDE, COORDINATOR_GUIDE, COMMAND_NAME, SPECS_NAME, STUDY_NAME, FEATURES_NAME, TESTS_NAME, COORDINATOR_NAME } from "./guide.js";
 import { plan, planText, testRepo } from "./plan.js";
@@ -869,11 +869,15 @@ export async function execute(
       const statusOf = (e: (typeof xs)[number]) =>
         e.approved ? L("approved", "aprobado") + (e.noSandbox ? L(", also without a sandbox", ", también sin sandbox") : "") : e.changed ? L("CHANGED since it was approved: it does not run", "CAMBIÓ desde que se aprobó: no corre") : L("NEW, not approved: it does not run", "NUEVO, sin aprobar: no corre");
       const missing = xs.filter((e) => !e.approved).length;
+      // Approved is not the same as working: how the last indexing went, if it failed, goes next to it.
+      const failed = new Map((await readExtractorReports(root)).filter((r) => r.error).map((r) => [`${r.repo}/${r.extractor}`, r.error!]));
+      const shared = new Map(xs.filter((e) => e.shared.length).map((e) => [e.repo, e.shared]));
       const lines = [
-        ...xs.map((e) => `  ${e.path} ${e.sha256.slice(0, 12)}: ${statusOf(e)}`),
+        ...xs.map((e) => `  ${e.path} ${e.sha256.slice(0, 12)}: ${statusOf(e)}${failed.has(`${e.repo}/${e.name}`) ? L(`; FAILED in the last indexing: ${failed.get(`${e.repo}/${e.name}`)}`, `; FALLÓ en la última indexación: ${failed.get(`${e.repo}/${e.name}`)}`) : ""}`),
+        ...[...shared].map(([repo, files]) => L(`  shared by those of ${repo}, covered by their approval: ${files.join(", ")}`, `  compartidos por los de ${repo}, los cubre su aprobación: ${files.join(", ")}`)),
         ...(missing ? [L(`${missing} without approval: read them and approve them with flowbrain extractors approve${withoutSandbox}`, `${missing} sin aprobar: leelos y aprobalos con flowbrain extractors approve${withoutSandbox}`)] : []),
       ];
-      return { code: missing ? 1 : 0, stdout: lines.join("\n") + "\n", stderr: "" };
+      return { code: missing || failed.size ? 1 : 0, stdout: lines.join("\n") + "\n", stderr: "" };
     }
 
     if (command === "profile") {
@@ -946,7 +950,7 @@ export async function execute(
         // What the listing did not read (without git, large or minified files, skipped folders): also in `coverage`.
         ...(r.listing?.notices ?? []).filter((a) => !masked.includes(a)).map((a) => `${L("warning", "aviso")}: ${a}`),
         ...(r.notices ?? []).map((a) => `${L("warning", "aviso")}: ${a}`),
-        ...r.extractors.flatMap((e) => (e.notice ? [`${L("warning", "aviso")}: ${e.notice}`] : [])),
+        ...extractorNotices(r).map((a) => `${L("warning", "aviso")}: ${a}`),
       ];
       return { code: 0, stdout: lines.join("\n") + "\n", stderr: masked.map((a) => `${L("warning", "aviso")}: ${a}\n`).join("") };
     }
@@ -1201,10 +1205,7 @@ export async function execute(
       case "coverage": {
         // What part of the code ended up connected, how each project extractor performed and whether the checks still come out.
         const controls = await readBrainChecks(root);
-        const dirE = join(root, "_build/extractors");
-        const extractors = (
-          await Promise.all((await readdir(dirE).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort().map((n) => readFile(join(dirE, n), "utf8").then((t) => JSON.parse(t) as { repo: string; extractors: Array<Omit<BriefExtractorReport, "repo">> })))
-        ).flatMap((j) => j.extractors.map((e) => ({ ...e, repo: j.repo })));
+        const extractors = await readExtractorReports(root);
         // What each repo's listing did not read (`_build/listing/<repo>.json`, only if there is something to report).
         const dirL = join(root, "_build/listing");
         const listings = await Promise.all(

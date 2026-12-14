@@ -1,3 +1,4 @@
+import { extractorNotice, readExtractorReports } from "../extractor-reports.js";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { cmp } from "../canonical.js";
@@ -101,6 +102,8 @@ export async function loadContext(root: string): Promise<Context> {
     await updateHeads(code, root);
     const old = await staleGraph(root, graph);
     if (old) code.oldGraph = old;
+    const extractors = (await readExtractorReports(root)).map(extractorNotice).filter((x): x is string => x !== null);
+    if (extractors.length) code.extractorNotices = extractors;
   }
   const notes = new Map<string, string[]>();
   const notesDir = join(root, "_drafts/notes");

@@ -4,8 +4,8 @@ import { writeFile } from "node:fs/promises";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
-import { toPosix, warn, profileNotices, lockBrain, loadContext, cmp, commitOf, CompileError, isWithin, IS_TEST, formatError, unlinkedByType, staleGraph, readGraph, GRAPH_FORMAT, INDEX_VERSION, indexVersion, ANALYSIS_VERSION, ANALYSIS_FILE, analysisVersion, REPOS_FOLDER, type Context, type Progress } from "@flowbrain/core";
-import { writeIndex, index, type ExtractorsOptions } from "@flowbrain/parsers";
+import { extractorNotice, readExtractorReports, toPosix, warn, profileNotices, lockBrain, loadContext, cmp, commitOf, CompileError, isWithin, IS_TEST, formatError, unlinkedByType, staleGraph, readGraph, GRAPH_FORMAT, INDEX_VERSION, indexVersion, ANALYSIS_VERSION, ANALYSIS_FILE, analysisVersion, REPOS_FOLDER, type Context, type Progress } from "@flowbrain/core";
+import { writeIndex, index, type ExtractorsOptions, type IndexResult } from "@flowbrain/parsers";
 import { L } from "./locale.js";
 import { readBrainQuestions } from "./questions.js";
 
@@ -128,6 +128,9 @@ export async function indexedRepos(root: string, folders: string[] = []): Promis
   return out;
 }
 
+/** What a person has to know about the project extractors of a repo just indexed (`extractorNotice`). */
+export const extractorNotices = (ix: Pick<IndexResult, "extractors" | "repo">): string[] => ix.extractors.map((e) => extractorNotice({ ...e, repo: ix.repo })).filter((x): x is string => x !== null);
+
 export interface SyncResult {
   /** `error`: the repo could not be reindexed; the others go on (before, an exception cut the whole sync short). */
   repos: Array<IndexedRepo & { reindexed: boolean; error?: string }>;
@@ -135,7 +138,7 @@ export interface SyncResult {
   compilationError?: string;
   /** If it was recompiled, the files that changed (possibly none); `null` if no compilation was needed. */
   compiled: string[] | null;
-  /** Extractors that did not run (not approved or without a sandbox) and how to unblock them. */
+  /** Extractors that failed, did not run or returned much less than last time, and what each repo's index has to say. */
   notices?: string[];
 }
 
@@ -170,7 +173,7 @@ async function syncLockWithout(root: string, options: { folders?: string[]; forc
       warn(progress, { stage: "repo", repo: r.repo, n: touch.indexOf(r) + 1, of: touch.length });
       try {
         const ix = await index(r.clone!, root, { repo: r.repo, ...(progress ? { progress: progress } : {}), ...(options.extractors ? { extractors: options.extractors } : {}) });
-        notices.push(...ix.extractors.flatMap((e) => (e.notice ? [e.notice] : [])), ...(ix.notices ?? []).map((a) => `${ix.repo}: ${a}`));
+        notices.push(...extractorNotices(ix), ...(ix.notices ?? []).map((a) => `${ix.repo}: ${a}`));
         // Secrets masked when writing the index: notified like the rest (they also stay in the listing and in coverage).
         const written = await writeIndex(root, ix, { onMask: (a) => notices.push(a) });
         if (written.length) changes = true;
@@ -213,6 +216,8 @@ export interface BrainState {
   unlinked: Array<{ type: string; total: number; ids: string[] }>;
   /** The profile of each repo (dec. 285-287): whether it is current, what to study again and the coverage. */
   profiles: Array<{ repo: string; profile: string | null; active: boolean | null; coverage: string; notices: string[] }>;
+  /** Project extractors that failed, did not run or returned much less in the last indexing: what they declare is missing or old. */
+  extractors: string[];
   /** The graph does not match the index or the pages (a `compile` that failed or was not run): why; `null` if it is up to date. */
   graph: string | null;
   /** A repo advanced since it was indexed, a project profile went stale or the graph does not match the index. */
@@ -283,6 +288,7 @@ export async function brainState(root: string, folders: string[] = [], ctx?: Con
     gaps: gaps,
     unlinked: unlinked,
     profiles: profiles,
+    extractors: (await readExtractorReports(root)).map(extractorNotice).filter((x): x is string => x !== null),
     stale: graph !== null || repos.some((r) => r.status !== "up to date" && r.status !== "no clone" && r.status !== "no commit") || profiles.some((p) => p.active === false),
   };
 }
@@ -331,6 +337,7 @@ export function stateText(e: BrainState): string {
           ...e.profiles.flatMap((p) => p.notices.map((a) => `  ${L("warning", "aviso")}: ${a}`)),
         ]
       : []),
+    ...(e.extractors.length ? [L("Project extractors that need attention:", "Extractores del proyecto que hay que mirar:"), ...e.extractors.map((a) => `  ${L("warning", "aviso")}: ${a}`)] : []),
     ...(e.gaps.length ? [L("Gaps:", "Huecos:"), ...e.gaps.map((h) => `  ${h.what}: ${h.howMany}${h.of !== h.howMany ? L(` of ${h.of}`, ` de ${h.of}`) : ""} — ${h.examples.join(", ")}${h.howMany > h.examples.length ? ", …" : ""}`)] : [L("Gaps: none", "Huecos: ninguno")]),
   ].join("\n") + "\n";
 }
