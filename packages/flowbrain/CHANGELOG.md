@@ -2,6 +2,9 @@
 
 ## Sin publicar
 
+- **Un extractor que falla ya no borra datos en silencio (decisión 330).** Se usa su último resultado bueno, y `brains apply`, `sync`, `index`, `status`, el MCP y la pantalla Fidelidad dicen cuál falló y por qué. También avisan cuando uno devuelve mucho menos que la vez anterior.
+- **Los extractores pueden compartir archivos** de su carpeta (`_lib.mjs`, `lib/`): antes, en macOS, el sandbox no los dejaba. La aprobación ahora cubre esos archivos. **Si los tuyos comparten alguno, hay que aprobarlos de nuevo una vez:** `flowbrain extractors approve`.
+- **Los proyectos de versiones anteriores se abren al actualizar (decisión 331).** `flowbrain brains apply` aparta el índice viejo, pasa las páginas `tabla-…` a `table-…` con sus referencias y deja una copia en `_build/backup-<fecha>/`.
 - **Pantalla Cambios (decisión 329).** El visor servido muestra todo lo abierto en los repos del proyecto: ramas, worktrees y PRs, de GitHub y de Bitbucket con la misma experiencia, y cuáles están listos para aprobar.
 - **El detalle de cada cambio:** el diff como en GitHub (unificado o lado a lado, con las líneas cubiertas y sin cubrir), los casos de uso y reglas que toca, qué reglas no tienen test, la cobertura de lo que cambió y el mapa 2D de punta a punta, que se filtra por caso de uso. Desde ahí se corren los tests, previa confirmación, y se le piden al agente los que faltan.
 - **No toca tu proyecto:** el código de otra rama se indexa en una copia temporal, y FlowBrain solo lee de los proveedores. Para Bitbucket hace falta una credencial de lectura (`BITBUCKET_TOKEN`, o `BITBUCKET_EMAIL` y `BITBUCKET_API_TOKEN`); para GitHub alcanza con la sesión de `gh`.

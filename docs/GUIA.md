@@ -79,6 +79,7 @@ Cada lista vacía o recortada dice por qué y ofrece el siguiente paso: una pant
 
 - **Evidencia, no opiniones.** Cada dato cita `repo:path#Ln`. Si la línea se mueve o desaparece, el dato queda marcado.
 - **Extractores, no respuestas sueltas.** Lo que el agente aprendió de tu proyecto es código (`.flowbrain/<cerebro>/extractors/`) que corre en cada indexación, con controles (`checks.yaml`) que tienen que seguir cumpliéndose.
+- **Un extractor que falla no vacía el mapa.** Se sigue usando su último resultado bueno, y `flowbrain status`, los comandos que indexan y la pantalla Fidelidad dicen cuál falló y por qué. Los extractores de un mismo repo pueden compartir archivos de su carpeta (`_lib.mjs`, `lib/`); aprobarlos cubre también esos archivos.
 - **Un camino falso es peor que un hueco.** Un ejecutor genérico (un `executeUseCase`, un bus de comandos, un mediator, un handler o una estrategia que recibe la implementación por parámetro) no lleva a todas sus implementaciones: cada endpoint baja solo por la que le pasa su llamador. Lo que el parser no puede resolver queda como aviso, con los candidatos, y la cobertura y la fidelidad lo cuentan como hueco para completarlo con un extractor, en cualquier lenguaje.
 - **Las correcciones son archivos.** Lo que confirmás o corregís en el visor se escribe en `.flowbrain/`, se revisa en un PR como cualquier cambio y sobrevive a la reindexación.
 - **Reglas fijadas con tests.** Una regla con test deja de ser una interpretación: si el código deja de cumplirla, el test lo dice.

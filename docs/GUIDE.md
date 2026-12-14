@@ -79,6 +79,7 @@ Each empty or cut-down list says why and offers the next step, so an empty scree
 
 - **Evidence, not opinions.** Every fact cites `repo:path#Ln`. If the line moves or disappears, the fact is flagged.
 - **Extractors, not one-off answers.** What the agent learned about your project is code (`.flowbrain/<brain>/extractors/`) that runs on every index, with checks (`checks.yaml`) that must keep passing.
+- **A failed extractor does not empty the map.** Its last good result stays in use, and `flowbrain status`, the index commands and the Fidelity screen say which one failed and why. Extractors of the same repo can share files in their folder (`_lib.mjs`, `lib/`); approving them covers those files too.
 - **A false path is worse than a gap.** A generic executor (an `executeUseCase`, a command bus, a mediator, a handler or a strategy that receives the implementation as a parameter) does not lead to all of its implementations: each endpoint goes down only through the one its caller passes. What the parser cannot resolve stays as a notice, with the candidates, and coverage and fidelity count it as a gap to complete with an extractor, in any language.
 - **Corrections are files.** What you confirm or correct in the viewer is written to `.flowbrain/`, reviewed in PRs like any other change, and survives re-indexing.
 - **Rules locked by tests.** A rule with a test stops being an interpretation: if the code stops complying, the test says so.
