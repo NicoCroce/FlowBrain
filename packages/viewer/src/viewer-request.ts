@@ -375,6 +375,7 @@ export const REQUEST_JS = String.raw`
     if (c.score) return L("score ", "puntaje ") + num(c.score.before) + " → " + (c.score.after === null || c.score.after === undefined ? "—" : num(c.score.after));
     if (c.fixed) return L("no longer in the drift", "ya no está en la deriva");
     if (c.draft) return '<a href="#/drafts">' + L("new draft to review", "borrador nuevo para revisar") + "</a>";
+    if (c.files) return L("code changed: ", "código cambiado: ") + c.files.map(code).join(", ");
     if (c.page) return L("page updated: ", "página actualizada: ") + code(c.page);
     return "";
   }

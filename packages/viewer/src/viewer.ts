@@ -445,7 +445,7 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .sp-wrong { color: var(--bad); } .sp-well { color: var(--good); } .sp-sep { color: var(--soft); }
 .sp-problem { padding: 10px 12px; border: 1px solid var(--bad-border); border-radius: 8px; background: var(--bad-bg); color: var(--light); font-size: 13px; }
 .sp-problem b { color: var(--bad); } .sp-problem p { margin: 4px 0; } .sp-problem .button { margin-top: 8px; }
-.sp-form { display: flex; flex-direction: column; gap: 6px; } .sp-form label { font-size: 13px; color: var(--light); } .sp-form textarea { width: 100%; }
+.sp-form { display: flex; flex-direction: column; gap: 6px; } .sp-form label { font-size: 13px; color: var(--light); } .sp-form textarea { width: 100%; box-sizing: border-box; padding: 8px 12px; border: 1px solid var(--field-border); border-radius: 10px; background: var(--field-bg); color: var(--text); font: 400 13px var(--sans); } .sp-form textarea:focus { border-color: var(--primary); outline: none; }
 .sp-form small { color: var(--soft); }
 .sp-rules summary { font-size: 13px; color: var(--mid); }
 .sp-rule { display: flex; flex-direction: column; gap: 6px; padding: 10px 0 !important; }

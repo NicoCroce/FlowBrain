@@ -7,6 +7,7 @@ import { compileDir, readRegistry, type AnalysisAnswer, type ChangeAnalysis, typ
 import { readChanges } from "../../src/changes/list.js";
 import { createChangesService, type ChangesService } from "../../src/changes/service.js";
 import { createViewerServer } from "../../src/viewer-server.js";
+import type { Agent } from "../../src/agent.js";
 import { createProject, type Project } from "./project.js";
 
 /** The whole path with real git repos, only with the hosts' answer faked: list, detail, analysis in a copy, tests and map. */
@@ -131,6 +132,40 @@ describe("changes service", () => {
     await analyzed(idOf(84));
     for (const path of ["../../../etc/passwd", "src/db.ts", ".env", null]) await expect(s.code(idOf(84), path, null)).rejects.toThrow(/no rule of this change names that file/);
   });
+
+  it("its code can be changed only with its branch active in the clone, and the server asks git again", async () => {
+    const g = (...a: string[]) => execFileSync("git", a, { cwd: p.api, encoding: "utf8" }).trim();
+    const asked: unknown[] = [];
+    const agent = { unavailable: () => null, providers: () => [], list: () => [], runs: () => [], enqueueRun: (x: unknown) => { asked.push(x); return { run: {}, jobs: [] }; } } as unknown as Agent;
+    const v = createViewerServer(p.registry, { changes: s, agent });
+    await new Promise<void>((ok) => v.server.listen(0, "127.0.0.1", () => ok()));
+    const was = g("symbolic-ref", "--short", "HEAD"), id = idOf(84);
+    const sel = { id: "a", change: id, brain: "api", file: "repo-shop-api:src/subscription.service.ts", path: "src/subscription.service.ts", from: 8, to: 9, text: "x", note: " Check it twice " };
+    const send = async (o: object = {}) => { const r = await fetch(v.url() + "api/agent/run", { method: "POST", headers: { "x-flowbrain-token": v.token, "content-type": "application/json" }, body: JSON.stringify({ type: "code", items: [{ ...sel, ...o }] }) }); return [r.status, ((await r.json()) as { error?: string }).error ?? ""] as const; };
+    try {
+      await analyzed(id);
+      expect((await s.detail(id)).editable).toEqual({ ok: false, branch: "feat/pause-subscription", current: was, why: "other_branch" });
+      expect(await send()).toEqual([409, `to change its code the branch feat/pause-subscription has to be the active one, and ${was} is`]);
+      g("switch", "-q", "feat/pause-subscription");
+      expect((await s.detail(id)).editable).toEqual({ ok: true, branch: "feat/pause-subscription", current: "feat/pause-subscription" });
+      expect((await send())[0]).toBe(200);
+      expect(asked).toMatchObject([{ type: "code", items: [{ id: "a", branch: "feat/pause-subscription", note: "Check it twice", from: 8 }] }]);
+      // Only a file that a rule of the change names, and the one it says it is.
+      expect((await send({ path: "src/db.ts", file: "repo-shop-api:src/db.ts" }))[0]).toBe(400);
+      expect((await send({ file: "repo-shop-api:src/db.ts" }))[0]).toBe(400);
+      expect((await send({ file: "repo-shop-api:../x.ts" }))[0]).toBe(400);
+      expect((await send({ note: " " }))[0]).toBe(400);
+      expect((await send({ from: 9, to: 8 }))[0]).toBe(400);
+      // The same branch, but a step behind what is being reviewed.
+      g("reset", "-q", "--hard", "HEAD~1");
+      expect((await s.detail(id)).editable).toMatchObject({ ok: false, why: "behind" });
+      expect(asked).toHaveLength(1);
+      g("reset", "-q", "--hard", "origin/feat/pause-subscription");
+    } finally {
+      g("switch", "-q", was);
+      await new Promise((ok) => v.server.close(ok));
+    }
+  }, 120_000);
 
   it("is served with the page's token only", async () => {
     const v = createViewerServer(p.registry, { changes: s });

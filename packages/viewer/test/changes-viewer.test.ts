@@ -46,7 +46,7 @@ const FILES = [
   { path: "test/pause.spec.ts", from: null, status: "added", additions: 10, deletions: 0, binary: false, test: true },
   { path: "logo.png", from: null, status: "modified", additions: 0, deletions: 0, binary: true, test: false },
 ];
-const DETAIL = (o: Record<string, unknown> = {}) => ({ change: change(), files: FILES, additions: 59, deletions: 4, related: [{ id: "tienda-web~pr~211", title: "Pantalla para pausar", number: 211, repoName: "tienda-web", provider: "bitbucket" }], includesUncommitted: false, ...o });
+const DETAIL = (o: Record<string, unknown> = {}) => ({ editable: { ok: true, branch: "feat/pausar", current: "feat/pausar" }, change: change(), files: FILES, additions: 59, deletions: 4, related: [{ id: "tienda-web~pr~211", title: "Pantalla para pausar", number: 211, repoName: "tienda-web", provider: "bitbucket" }], includesUncommitted: false, ...o });
 const RULE = (o: Record<string, unknown>) => ({ id: "r1", text: "El cliente elige hasta cuándo pausar", type: "business", how: "changed", files: ["src/pause.ts"], code: [{ file: "repo-api:src/pause.ts#L2", path: "src/pause.ts", line: 2, from: 1, to: 3 }], tests: [], missing: false, ...o });
 const CASE_P = "tienda/feat-sub|pause", CASE_R = "tienda/feat-sub|resume";
 const ANALYSIS = (o: Record<string, unknown> = {}) => ({
@@ -146,6 +146,8 @@ function mount(options: Options = {}) {
   Object.defineProperty(root, "innerHTML", { get: () => html, set: (v: string) => { html = v; elements.forEach((e, k) => { if (k !== "changes") { e.innerHTML = ""; e.scrolled = 0; } }); } });
   const requested = new Set<string>();
   const request = {
+    types: {} as Record<string, { items(k: string): Array<{ data: Record<string, unknown> }>; run(xs: unknown[]): { items: Array<Record<string, unknown>> }; card(x: unknown): string; md: { text(xs: unknown[]): string } }>,
+    register(type: string, d: never) { request.types[type] = d; },
     root() {}, listen() {}, this: (_t: string, k: string) => requested.has(k),
     add: (_t: string, k: string) => { requested.add(k.replace(/^test\|/, "")); }, remove: (_t: string, k: string) => { requested.delete(k); },
     button: (o: { type: string; k: string; et: string }) => `<button type="button" data-action="request" data-type="${o.type}" data-k="${o.k}">${o.et}</button>`,
@@ -166,7 +168,7 @@ function mount(options: Options = {}) {
   const button = (attrs: Record<string, string>) => ({ closest: () => ({ disabled: false, getAttribute: (k: string) => attrs[k] ?? null }) });
   const all = () => [...elements.values()].map((e) => e.innerHTML).join("\n");
   return {
-    calls, local, timers, requested, el,
+    calls, local, timers, requested, el, types: request.types,
     all, root: () => html,
     go: async (hash: string) => { window.location.hash = hash; window.changesBrain!.show(); await wait(); },
     show: async () => { window.changesBrain!.show(); await wait(); return all(); },
@@ -709,6 +711,47 @@ describe("Changes: Tests", () => {
       expect(text(box(0))).not.toContain("now(");
       expect(box(0).match(/class="ch-ln  at"/g)).toHaveLength(1);
       expect(box(0)).toContain("Does not change");
+    });
+
+    describe("asking for a change of the selected lines", () => {
+      const pick = (v: ReturnType<typeof mount>, k: string, n: number) => { v.el("changes").listeners["click"]!({ target: { closest: () => ({ disabled: false, getAttribute: (a: string) => ({ "data-a": "pick", "data-k": k, "data-n": String(n) })[a] ?? null }) } }); };
+      const note = (v: ReturnType<typeof mount>, value: string) => v.el("changes").listeners["input"]!({ target: { id: "ch-code-note", value } });
+      const T = { ref: "repo-api:test/pause.spec.ts" };
+
+      it("one line starts the selection and another extends it; what is asked goes with the code, the rule and the branch", async () => {
+        const { v, keys, box } = await open({ tests: [test(T)], code: [] });
+        const k = keys[0]!.k;
+        await v.click("block", k);
+        expect(box(0)).toContain("Select lines");
+        pick(v, k, 5);
+        expect(box(0)).toContain("<b>Line 5.</b>");
+        pick(v, k, 4);
+        expect(box(0)).toContain("<b>Lines 4 to 5.</b>");
+        expect(box(0).match(/class="ch-ln [a-z]* pk"|class="ch-ln  pk"/g)).toHaveLength(2);
+        await v.click("pick-add", k);
+        expect(box(0)).toContain("Write what should change");
+        expect(v.requested.size).toBe(0);
+        note(v, " Use <b>now</b> ");
+        await v.click("pick-add", k);
+        expect(box(0)).toContain("Added to the request.");
+        const id = [...v.requested][0]!, it = v.types["code"]!.items(id);
+        // The deleted line is not in the file: only what is there now is sent.
+        expect(v.types["code"]!.run(it).items).toEqual([{ id, change: ID, brain: "tienda", file: "repo-api:test/pause.spec.ts", path: "test/pause.spec.ts", from: 4, to: 5, text: "now(<a>)\n});", note: "Use <b>now</b>", rule: "feat-sub/z: El cliente elige hasta cuándo pausar" }]);
+        expect(v.types["code"]!.card(it[0])).toContain("Use &#60;b&#62;now&#60;/b&#62;");
+        expect(v.types["code"]!.md.text(it)).toContain("(branch feat/pausar)");
+      });
+
+      it("with another branch active it says which one, how to switch, and nothing can be asked", async () => {
+        const A = ANALYSIS();
+        const v = mount({ hash: hashOf(ID, "tests", "?case=" + encodeURIComponent(CASE_P)), detail: DETAIL({ editable: { ok: false, branch: "feat/pausar", current: "main", why: "other_branch" } }), analysis: { status: "done", analysis: { ...A, cases: [{ ...(A.cases as object[])[0]!, rules: [RULE({ id: "z", code: [], tests: [test(T)] })] }] } } });
+        await v.show();
+        const m = /data-a="block" data-k="([^"]+)"[^>]*aria-controls="([^"]+)"/.exec(v.el("ch-body").innerHTML)!;
+        await v.click("block", m[1]!);
+        pick(v, m[1]!, 4);
+        const h = v.el(m[2]!).innerHTML;
+        for (const t of ["has to be the active one", ">main<", "git switch feat/pausar", 'data-a="pick-check"']) expect(h, t).toContain(t);
+        expect(h).not.toContain('data-a="pick-add"');
+      });
     });
 
     it("stays open when the list is repainted; a lost block and an error say so", async () => {

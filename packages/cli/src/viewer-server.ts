@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { QueryError, readRegistry, SIGNALS, type Registry, type Signal } from "@flowbrain/core";
 import { applyBrain, viewerHtml } from "./brains.js";
-import { DRIFT_CLASSES, createAgent, isPageType, REQUEST_TYPES, type Agent, type FidelityFile, type DriftClass, type DriftProblem, type RequestFile, type PageItem, type RequestRule, type RequestType } from "./agent.js";
+import { DRIFT_CLASSES, createAgent, isPageType, REQUEST_TYPES, type Agent, type CodeItem, type FidelityFile, type DriftClass, type DriftProblem, type RequestFile, type PageItem, type RequestRule, type RequestType } from "./agent.js";
 import { acceptDrafts, discardDraft, draftDiff, listDrafts, draftPath } from "./drafts.js";
 import { fileCode, fileDetail, edit, type Edit } from "./editing.js";
 import { L } from "./locale.js";
@@ -202,7 +202,7 @@ export function createViewerServer(folder: string, options: { token?: string; ag
       // (Fidelity) or drift problems (Contracts). All with the same limits: up to 3000 and 2 MB.
       const b = await bodyJson(req, 2 * 1024 * 1024);
       const type = b["type"] ?? "test", provider = b["provider"], model = b["model"];
-      if (type !== "test" && type !== "assign" && type !== "fidelity" && type !== "drift" && !isPageType(type)) throw new ErrorHttp(400, `unknown batch type: ${String(type)}`);
+      if (type !== "test" && type !== "assign" && type !== "fidelity" && type !== "drift" && type !== "code" && !isPageType(type)) throw new ErrorHttp(400, `unknown batch type: ${String(type)}`);
       if ((provider !== undefined && typeof provider !== "string") || (model !== undefined && typeof model !== "string")) throw new ErrorHttp(400, "proveedor and modelo must be text");
       const chosen = { ...(provider ? { provider: provider } : {}), ...(model ? { model: model } : {}) };
       if (type === "assign") {
@@ -262,6 +262,29 @@ export function createViewerServer(folder: string, options: { token?: string; ag
         const no = agent.unavailable();
         if (no) throw new ErrorHttp(409, no);
         return { json: agent.enqueueRun({ type: "fidelity", files: valid, ...chosen }) };
+      }
+      if (type === "code") {
+        const items = b["items"];
+        if (!Array.isArray(items) || !items.length || items.length > 200) throw new ErrorHttp(400, "items must be a list of 1 to 200 selections");
+        const seen = new Set<string>(), valid: CodeItem[] = [];
+        const text = (v: unknown, max: number): v is string => typeof v === "string" && !!v.trim() && v.length <= max;
+        for (const x of items as Array<Record<string, unknown>>) {
+          const { id, change, brain, file, path, from, to, text: code, note, rule } = x ?? {};
+          if (!text(id, 400) || typeof brain !== "string" || !registry.brain(brain) || !text(file, 1000) || !/^repo-[\w.-]+:[^\n]+$/.test(file) || file.split(/[:/\\]/).includes("..") || !text(path, 1000) ||
+            !Number.isInteger(from) || !Number.isInteger(to) || (from as number) < 1 || (to as number) < (from as number) || !text(code, 40_000) || !text(note, 2000) || (rule !== undefined && !text(rule, 1000))) throw new ErrorHttp(400, `invalid selection: ${JSON.stringify(x).slice(0, 160)}`);
+          if (seen.has(id)) throw new ErrorHttp(400, `repeated selection: ${id}`);
+          seen.add(id);
+          // The branch is asked to git now, not to the page: it may have been open since before switching.
+          const e = await changes.editable(change);
+          if (!e.ok) throw new ErrorHttp(409, e.why === "behind" ? `your copy of ${e.branch} does not have the commit being reviewed: update it and ask again` : `to change its code the branch ${e.branch ?? "of the change"} has to be the active one, and ${e.current ?? "none"} is`);
+          // And the file, one that the rules of the change name.
+          await changes.code(change, path, null);
+          if (!(path === file.slice(file.indexOf(":") + 1) || path.endsWith(`/${file.slice(file.indexOf(":") + 1)}`))) throw new ErrorHttp(400, `invalid selection: ${file} is not ${path}`);
+          valid.push({ id, brain, file, from: from as number, to: to as number, text: code, note: note.trim(), ...(rule !== undefined ? { rule: rule as string } : {}), branch: e.branch!, clone: e.clone });
+        }
+        const no = agent.unavailable();
+        if (no) throw new ErrorHttp(409, no);
+        return { json: agent.enqueueRun({ type: "code", items: valid, ...chosen }) };
       }
       if (isPageType(type)) {
         const items = b["items"];

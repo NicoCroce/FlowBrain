@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
   analysisChecks, analyzeChange, blockAt, changedCoverage, changedLines, changedSymbols, changeState, joinParts, loadContext, parseCoverage, QueryError, relativeReport, scopeDiff, scopeFiles, splitByPrefix, totalCoverage, withoutPrefix, writeAtomic,
-  type AnalysisAnswer, type ChangeAnalysis, type ChangeCheck, type ChangeDetail, type ChangesList, type ChangeSummary, type Context, type CoverageState, type FileCode, type FileDiff, type Registry, type TestRunState,
+  type AnalysisAnswer, type ChangeAnalysis, type ChangeCheck, type ChangeDetail, type ChangesList, type ChangeSummary, type Context, type ChangeEditable, type CoverageState, type FileCode, type FileDiff, type Registry, type TestRunState,
 } from "@flowbrain/core";
 import { diffReader } from "./diff.js";
 import { git } from "./git.js";
@@ -23,6 +23,8 @@ export interface ChangesService {
   list(refresh?: boolean): Promise<ChangesList>;
   detail(id: unknown): Promise<ChangeDetail>;
   diff(id: unknown, path: unknown, full: boolean): Promise<FileDiff>;
+  /** Whether its branch is the active one in the clone, asked to git now. `clone`: where. */
+  editable(id: unknown): Promise<ChangeEditable & { clone: string }>;
   /** The code of a file some rule of the change cites or is verified by, and the block that starts at `line`. */
   code(id: unknown, path: unknown, line: number | null): Promise<FileCode>;
   /** Starts the analysis if there is none for what the change is now, and says how it goes. */
@@ -145,6 +147,16 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     const t = r.targets.get(c.id);
     if (!t) throw new QueryError("invalid_parameter", c.checks.find((x) => x.id === "conflicts" && x.why)?.why ?? "the code of this change is not in the clone and could not be fetched");
     return t;
+  }
+
+  /** The agent writes in the person's own folder: only if what they are reviewing is what is there. */
+  async function editableOf(t: ChangeTarget, c: ChangeSummary): Promise<ChangeEditable> {
+    const current = (await git(t.clone, ["symbolic-ref", "--short", "-q", "HEAD"]).catch(() => "")).trim() || null;
+    const base = { branch: c.branch, current };
+    if (!c.branch || current !== c.branch) return { ok: false, ...base, why: "other_branch" };
+    // The same name is not enough: the clone may be behind the pull request, or it may be another repository's branch.
+    const has = await git(t.clone, ["merge-base", "--is-ancestor", t.head, "HEAD"]).then(() => true, () => false);
+    return has ? { ok: true, ...base } : { ok: false, ...base, why: "behind" };
   }
 
   /** What identifies the code of a change now: with files on disk, the commit is not enough. */
@@ -388,12 +400,18 @@ export function createChangesService(registry: () => Promise<Registry>, options:
         files, additions: sum("additions"), deletions: sum("deletions"),
         related: related.map((x) => ({ id: x.id, title: x.title, number: x.number, repoName: x.repoName, provider: x.provider })),
         includesUncommitted: t.uncommitted,
+        editable: await editableOf(t, c),
       };
     },
     async diff(id, path, full) {
       const { r, c } = await find(id);
       if (typeof path !== "string" || !path) throw new QueryError("invalid_parameter", "path is missing");
       return parts.diff.file(targetOf(r, c), path, full);
+    },
+    async editable(id) {
+      const { r, c } = await find(id);
+      const t = targetOf(r, c);
+      return { ...(await editableOf(t, c)), clone: t.clone };
     },
     async code(id, path, line) {
       const { r, c } = await find(id);

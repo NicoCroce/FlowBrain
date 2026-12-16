@@ -258,13 +258,13 @@ export function analyzeChange(input: {
       const change = testChange(t);
       if (t.case !== undefined) {
         const at = ix.structure.get(t.file)?.cases?.find((c) => c.name === t.case && (t.line === undefined || c.line === t.line));
-        rows.push({ file: shown, line: at?.line ?? null, name: t.case, ...lookup(rel, t.case, at?.group), change });
+        rows.push({ file: shown, ref: t.file, line: at?.line ?? null, name: t.case, ...lookup(rel, t.case, at?.group), change });
       } else if (!whole.has(t.file)) {
         whole.add(t.file);
         const list = (rel !== null && results?.byFile.get(rel)) || [];
         const failed = list.find((r) => r.result === "failed");
         const result: Result = !list.length ? "not_run" : failed ? "failed" : list.every((r) => r.result === "skipped") ? "skipped" : "passed";
-        rows.push({ file: shown, line: null, name: null, result, change, ...(failed?.error ? { error: failed.error } : {}) });
+        rows.push({ file: shown, ref: t.file, line: null, name: null, result, change, ...(failed?.error ? { error: failed.error } : {}) });
       }
     }
     return rows;

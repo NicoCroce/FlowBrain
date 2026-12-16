@@ -165,6 +165,18 @@ export interface ChangeDetail {
   related: Array<{ id: string; title: string; number: number | null; repoName: string; provider: ProviderId | null }>;
   /** The worktree's uncommitted files are part of the diff. */
   includesUncommitted: boolean;
+  /** Whether the agent can be asked to change its code: only in the project's own folder, with this branch active. */
+  editable: ChangeEditable;
+}
+
+export interface ChangeEditable {
+  ok: boolean;
+  /** Branch of the change. `null`: it has none (a commit in a worktree). */
+  branch: string | null;
+  /** Branch active now in the clone. `null`: none (a detached HEAD). */
+  current: string | null;
+  /** Why not: another branch is active, or it is the same one but at a commit that does not have what is being reviewed. */
+  why?: "other_branch" | "behind";
 }
 
 export type LineCoverage = "covered" | "uncovered";
@@ -189,6 +201,8 @@ export interface ChangeRule {
   code: Array<{ file: string; path: string | null; line: number | null; from: number | null; to: number | null }>;
   tests: Array<{
     file: string;
+    /** The same file as the index names it, `repo-x:path`: what the agent reads. */
+    ref: string;
     /** Line where the test starts, if the index knows it. `null`: the whole file. */
     line: number | null;
     name: string | null;
