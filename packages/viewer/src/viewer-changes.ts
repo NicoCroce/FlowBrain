@@ -719,56 +719,78 @@ export const CHANGES_JS = String.raw`
     return '<div class="ch-bx' + (d.changed ? "" : " same") + '"><div class="ch-row ch-sp ch-bxh"><span class="ch-m ch-mid">' + esc(d.path) + (all || from === null ? "" : from === to ? L(" · line ", " · línea ") + from : L(" · lines " + from + " to " + to, " · líneas " + from + " a " + to)) + '</span><span class="ch-row ch-s">' +
       (from === null ? "" : '<button type="button" class="ch-bl" data-a="block-ctx" data-k="' + esc(k) + '" aria-pressed="' + all + '">' + (all ? L("Only the block", "Solo el bloque") : L("See around it", "Ver el contexto")) + "</button>") +
       (d.changed ? '<a href="' + link("code", { file: d.path }) + '">' + L("See its diff", "Ver su diff") + "</a>" : '<span class="ch-soft">' + L("Does not change", "No cambia") + "</span>") + "</span></div>" + lost +
-      '<div class="ch-code" role="region" tabindex="0" aria-label="' + esc(d.path) + '"><div class="ch-in">' + rowsUnified(rows, A && A.coverage.lines ? A.coverage.lines[d.path] : null, extOf(d.path), o.mark || (all ? from : null), o.ref && PD ? { k: k, from: UI.pk.k === k ? UI.pk.from : 0, to: UI.pk.k === k ? UI.pk.to : -1 } : null) + "</div></div>" + askCodeHtml(k, o, d) + "</div>";
+      '<div class="ch-code" role="region" tabindex="0" aria-label="' + esc(d.path) + '"><div class="ch-in">' + rowsUnified(rows, A && A.coverage.lines ? A.coverage.lines[d.path] : null, extOf(d.path), o.mark || (all ? from : null), o.ref && PD ? { k: k, from: UI.pk.k === k ? UI.pk.from : 0, to: UI.pk.k === k ? UI.pk.to : -1 } : null) + "</div></div>" + (o.ref && PD ? '<div class="ch-ask">' + askCodeHtml(k) + "</div>" : "") + "</div>";
   }
   // ---------- Asking the agent to change the selected lines ----------
   // It writes in the person's own folder, so only with this branch active. The server asks git again when it is sent.
   var CODEQ = {};
   var codeCount = 0;
-  function askCodeHtml(k, o, d) {
-    if (!o.ref || !PD) return "";
-    var e = detailOf() && detailOf().editable, P = UI.pk;
-    if (P.k !== k) return '<p class="ch-s ch-soft ch-bxf">' + L("Select lines (by their number or dragging over the code) to ask the agent to change them.", "Seleccioná líneas (por su número o arrastrando sobre el código) para pedirle un cambio al agente.") + (UI.pkMsg && UI.pkMsg.k === k ? ' <b class="ch-tok" role="status">' + esc(UI.pkMsg.text) + "</b>" : "") + "</p>";
+  var BYKEY = false;
+  function askCodeHtml(k) {
+    var e = detailOf() && detailOf().editable, P = UI.pk, msg = UI.pkMsg && UI.pkMsg.k === k ? UI.pkMsg : null;
+    var hint = '<p class="ch-s ch-soft ch-bxf">' + L("Select lines (by their number or dragging over the code) to ask the agent to change them.", "Seleccioná líneas (por su número o arrastrando sobre el código) para pedirle un cambio al agente.") + (msg && P.k !== k ? ' <b class="ch-tok" role="status">' + esc(msg.text) + "</b>" : "") + "</p>";
+    if (P.k !== k) return hint;
+    var b = e && e.branch, ready = e && e.ok;
     var what = P.from === P.to ? L("Line " + P.from, "Línea " + P.from) : L("Lines " + P.from + " to " + P.to, "Líneas " + P.from + " a " + P.to);
     var off = '<button type="button" class="button" data-a="pick-off" data-k="' + esc(k) + '">' + L("Cancel", "Cancelar") + "</button>";
-    if (!e || !e.ok) {
-      var b = e && e.branch;
-      return '<div class="ch-bxf ch-stack" style="gap:8px"><p class="ch-s"><b>' + what + ".</b> " + (e && e.why === "behind" ?
-        L("Your copy of " + esc(b) + " does not have the commit you are reviewing. Update it to ask for changes.", "Tu copia de " + esc(b) + " no tiene el commit que estás revisando. Actualizala para pedir cambios.") :
-        L("The agent writes in your folder, so the branch you are reviewing has to be the active one. ", "El agente escribe en tu carpeta, así que la rama que revisás tiene que ser la activa. ") +
-        (e && e.current ? L("Now it is ", "Ahora es ") + cmd(e.current) + ". " : "") + (b ? L("Switch with ", "Cambiá con ") + cmd("git switch " + b) + "." : "")) + "</p>" +
-        '<div class="fd-action"><button type="button" class="button" data-a="pick-check" data-k="' + esc(k) + '">' + L("Check again", "Volver a comprobar") + "</button>" + off + "</div></div>";
-    }
-    return '<div class="sp-form ch-bxf"><label for="ch-code-note"><b>' + what + ".</b> " + L("What should change?", "¿Qué querés que cambie?") + '</label><textarea id="ch-code-note" rows="2" maxlength="2000" placeholder="' + esc(L("Use the date of the request and not today's…", "Que use la fecha del pedido y no la de hoy…")) + '">' + esc(P.note) + "</textarea>" +
-      '<div class="fd-action"><button type="button" class="button sp-request" data-a="pick-add" data-k="' + esc(k) + '">' + L("Add to the request", "Sumar al pedido") + "</button>" + off + "</div>" +
-      (UI.pkMsg && UI.pkMsg.k === k ? '<p class="fd-msg error" role="alert">' + esc(UI.pkMsg.text) + "</p>" : "<small>" + L("It is sent from the Agent panel. It changes the code in your folder, without committing: you review it.", "Se manda desde el panel del Agente. Cambia el código en tu carpeta, sin commitear: vos lo revisás.") + "</small>") + "</div>";
+    var check = ' <button type="button" class="ch-bl" data-a="pick-check" data-k="' + esc(k) + '">' + L("Check again", "Volver a comprobar") + "</button>";
+    // With another branch active it can be written and added all the same: what it cannot do is be sent.
+    var state = ready ? L("It is sent from the Agent panel. It changes the code in your folder, without committing.", "Se manda desde el panel del Agente. Cambia el código en tu carpeta, sin commitear.") :
+      !b ? L("This change has no branch, and the agent writes in the branch of your folder: it can't be asked here.", "Este cambio no tiene rama, y el agente escribe en la rama de tu carpeta: no se puede pedir acá.") :
+      e.why === "behind" ? L("You can write it now. To send it, update your copy of ", "Podés escribirlo ahora. Para mandarlo, actualizá tu copia de ") + cmd(b) + L(": it does not have the commit you are reviewing.", ": no tiene el commit que estás revisando.") + check :
+      L("You can write it now. To send it, switch to its branch: ", "Podés escribirlo ahora. Para mandarlo, activá su rama: ") + cmd("git switch " + b) + "." + check;
+    return hint + '<div class="ch-tip sp-form" role="dialog" aria-label="' + esc(L("Ask the agent for a change", "Pedirle un cambio al agente")) + '" data-k="' + esc(k) + '">' +
+      (b ? '<label for="ch-code-note"><b>' + what + ".</b> " + L("What should change?", "¿Qué querés que cambie?") + '</label><textarea id="ch-code-note" rows="3" maxlength="2000" placeholder="' + esc(L("Tell the agent what to change in these lines…", "Contale al agente qué cambiar en estas líneas…")) + '">' + esc(P.note) + "</textarea>" : "<b>" + what + ".</b>") +
+      (msg ? '<p class="fd-msg error" role="alert">' + esc(msg.text) + "</p>" : "") + "<small" + (b && !ready ? ' class="ch-tipw"' : "") + ">" + state + "</small>" +
+      '<div class="fd-action">' + (b ? '<button type="button" class="button sp-request" data-a="pick-add" data-k="' + esc(k) + '" title="' + esc(L("Ctrl or ⌘ + Enter", "Ctrl o ⌘ + Enter")) + '">' + L("Add to the request", "Sumar al pedido") + "</button>" : "") + off + "</div></div>";
   }
   function pickLines(k, a, b) {
-    var keepNote = UI.pk.k === k ? UI.pk.note : "", old = UI.pk.k;
-    UI.pk = { k: k, from: Math.min(a, b), to: Math.max(a, b), at: a, note: keepNote };
+    var old = UI.pk.k, note = (old || UI.pk.was) === k ? UI.pk.note : "";
+    UI.pk = { k: k, from: Math.min(a, b), to: Math.max(a, b), at: a, note: note };
     UI.pkMsg = null;
-    if (old && old !== k) paintBlock(old);
-    paintInPlace(k);
+    if (old && old !== k) paintPick(old);
+    paintPick(k);
   }
-  // Repaints a block without moving its scroll: it is being read.
-  function paintInPlace(k) {
-    var e = elem(bidOf(k)), box = e && e.querySelector ? e.querySelector(".ch-code") : null, top = box ? box.scrollTop : 0, left = box ? box.scrollLeft : 0;
+  // keep: what was written comes back if lines of the same block are selected again.
+  function pickOff(keep) {
+    var P = UI.pk;
+    UI.pk = { k: "", from: 0, to: 0, at: 0, note: keep ? P.note : "", was: keep ? P.k : "" };
+    UI.pkMsg = null;
+    if (P.k) paintPick(P.k);
+  }
+  // Only the marked lines and the box: the rows stay, with their scroll and what the person has selected to copy.
+  function paintPick(k) {
+    var e = elem(bidOf(k)), ask = e && e.querySelector ? e.querySelector(".ch-ask") : null, P = UI.pk;
     if (!e) return;
-    e.innerHTML = blockHtml(k);
-    box = e.querySelector ? e.querySelector(".ch-code") : null;
-    if (box) { box.scrollTop = top; box.scrollLeft = left; }
+    if (!ask) { e.innerHTML = blockHtml(k); return; }
+    [].forEach.call(e.querySelectorAll(".ch-ln[data-n]"), function (x) { var n = Number(x.getAttribute("data-n")); x.classList.toggle("pk", P.k === k && n >= P.from && n <= P.to); });
+    ask.innerHTML = askCodeHtml(k);
+    placeTip();
   }
+  // Under the last selected line, or over the first one if it does not fit under it.
+  function placeTip() {
+    var k = UI.pk.k, e = k ? elem(bidOf(k)) : null, tip = e && e.querySelector ? e.querySelector(".ch-tip") : null;
+    if (!tip) return;
+    var rows = e.querySelectorAll(".ch-ln.pk"), box = e.querySelector(".ch-bx").getBoundingClientRect(), code = e.querySelector(".ch-code").getBoundingClientRect(), head = elem("header");
+    if (!rows.length) return;
+    var inside = function (y) { return Math.max(code.top, Math.min(code.bottom, y)); }, h = tip.offsetHeight, ceil = head && head.getBoundingClientRect ? Math.max(0, head.getBoundingClientRect().bottom) : 0;
+    var top = inside(rows[0].getBoundingClientRect().top), bottom = inside(rows[rows.length - 1].getBoundingClientRect().bottom);
+    var over = bottom + 8 + h > window.innerHeight && top - 8 - h > ceil;
+    tip.style.top = (over ? top - 8 - h : bottom + 8) - box.top + "px";
+    tip.style.left = Math.max(8, Math.min(64, box.width - tip.offsetWidth - 8)) + "px";
+  }
+  function focusNote() { var t = elem("ch-code-note"); if (t && t.focus) t.focus({ preventScroll: true }); }
   function addCode(k) {
     var P = UI.pk, o = BK[k], c = CODES[ckey(o)], note = P.note.trim();
-    if (P.k !== k || !c || !c.d) return;
-    if (!note) { UI.pkMsg = { k: k, text: L("Write what should change: it's what the agent will read.", "Escribí qué tiene que cambiar: es lo que va a leer el agente.") }; paintInPlace(k); return; }
+    if (P.k !== k || !c || !c.d || !detailOf().editable || !detailOf().editable.branch) return;
+    if (!note) { UI.pkMsg = { k: k, text: L("Write what should change: it's what the agent will read.", "Escribí qué tiene que cambiar: es lo que va a leer el agente.") }; paintPick(k); focusNote(); return; }
     var text = c.d.lines.filter(function (l) { return l.n !== null && l.n >= P.from && l.n <= P.to; }).map(function (l) { return l.text; }).join("\n");
     var id = CUR.id + "|" + o.path + "|" + P.from + "-" + P.to + "|" + Date.now().toString(36) + (++codeCount);
     CODEQ[id] = { type: "code", k: id, brain: o.brain, repo: o.ref.split(":")[0], data: { id: id, change: CUR.id, branch: detailOf().editable.branch, brain: o.brain, file: o.ref.replace(/#.*$/, ""), path: o.path, from: P.from, to: P.to, text: text, note: note, rule: o.rule || "" } };
     PD.add("code", id);
     UI.pk = { k: "", from: 0, to: 0, at: 0, note: "" };
     UI.pkMsg = { k: k, text: L("Added to the request.", "Sumado al pedido.") };
-    paintInPlace(k);
+    paintPick(k);
   }
   if (PD && PD.register) PD.register("code", {
     get name() { return L("Code changes", "Cambios de código"); },
@@ -812,6 +834,7 @@ export const CHANGES_JS = String.raw`
     // The box opens on the line that matters: the one the rule cites or, in the whole file, where the block starts.
     var box = e.querySelector ? e.querySelector(".ch-code") : null, at = box ? box.querySelector(".ch-ln.at") : null;
     if (at) box.scrollTop = Math.max(0, at.offsetTop - box.offsetTop - 63);
+    placeTip();
   }
   function wantBlock(k) {
     var o = BK[k], id = CUR.id, ck = ckey(o);
@@ -1053,6 +1076,7 @@ export const CHANGES_JS = String.raw`
     SIG = sigOf();
     if (CUR.tab !== "code" && IO && IO.disconnect) { IO.disconnect(); IO = null; }
     setPart("ch-body", bodyHtml());
+    placeTip();
     if (!detailOf()) return;
     if (CUR.tab === "code") paintCode();
     else if (CUR.tab === "tests") { paintFilter(); }
@@ -1128,13 +1152,16 @@ export const CHANGES_JS = String.raw`
     if (a === "pick") {
       var ln = Number(b.getAttribute("data-n")), P = UI.pk;
       // The first one starts the selection, the next one extends it from there; the same alone again, takes it away.
-      if (P.k === k && P.from === P.to && P.from === ln) { act("pick-off", k, b); return; }
-      if (P.k === k && P.from === P.to) pickLines(k, P.at, ln); else pickLines(k, ln, ln);
+      if (P.k === k && P.from === P.to && P.from === ln) { pickOff(true); return; }
+      var more = P.k === k && P.from === P.to;
+      pickLines(k, more ? P.at : ln, ln);
+      // With the keyboard, the first line keeps the focus: the next one is still to be chosen.
+      if (more || !BYKEY) focusNote();
       return;
     }
-    if (a === "pick-off") { UI.pk = { k: "", from: 0, to: 0, at: 0, note: "" }; UI.pkMsg = null; paintInPlace(k); return; }
+    if (a === "pick-off") { pickOff(false); return; }
     if (a === "pick-add") { addCode(k); return; }
-    if (a === "pick-check") { call("/api/changes/detail?id=" + enc(id)).then(function (j) { DET[id] = { data: j }; if (showing() && CUR.id === id) paintInPlace(k); }, function (er) { UI.pkMsg = { k: k, text: er.message }; paintInPlace(k); }); return; }
+    if (a === "pick-check") { call("/api/changes/detail?id=" + enc(id)).then(function (j) { DET[id] = { data: j }; if (showing() && CUR.id === id) paintPick(k); }, function (er) { UI.pkMsg = { k: k, text: er.message }; paintPick(k); }); return; }
     if (a === "block-ctx") { UI.ctx[k] = !UI.ctx[k]; paintBlock(k); return; }
     if (a === "block-retry") { wantBlock(k); paintBlock(k); return; }
     if (a === "run") { CONF[id] = true; UI.runErr = ""; paintBody(); return; }
@@ -1163,6 +1190,9 @@ export const CHANGES_JS = String.raw`
   }
   root.addEventListener("click", function (ev) {
     var t = ev.target, b = t && t.closest ? t.closest("[data-a],[data-action]") : null;
+    BYKEY = ev.detail === 0;
+    // A click outside takes the box away, unless something was already written in it.
+    if (UI.pk.k && !UI.pk.note.trim() && t && t.closest && !t.closest(".ch-tip") && !t.closest(".ch-code")) pickOff(false);
     if (!b || b.disabled) return;
     var a = b.getAttribute("data-a"), k = b.getAttribute("data-k");
     // A button of the agent request ("Ask for the test"): the component does the adding.
@@ -1173,13 +1203,24 @@ export const CHANGES_JS = String.raw`
   });
   // Dragging over the code selects its whole lines.
   root.addEventListener("mouseup", function (ev) {
-    var s = window.getSelection ? window.getSelection() : null;
+    var s = window.getSelection ? window.getSelection() : null, on = ev.target;
+    // What is selected stays so while the box is used: a click in it is not another selection.
+    if (on && on.closest && on.closest(".ch-tip, button")) return;
     if (!s || s.isCollapsed || !s.anchorNode || !String(s).trim()) return;
     var row = function (n) { var e = n && (n.nodeType === 1 ? n : n.parentNode); return e && e.closest ? e.closest(".ch-ln[data-n]") : null; };
     var a = row(s.anchorNode), b = row(s.focusNode), box = a && a.closest(".ch-code"), one = a && a.querySelector('[data-a="pick"]');
     if (!a || !b || !one || b.closest(".ch-code") !== box) return;
     pickLines(one.getAttribute("data-k"), Number(a.getAttribute("data-n")), Number(b.getAttribute("data-n")));
   });
+  root.addEventListener("keydown", function (ev) {
+    var k = UI.pk.k;
+    if (!k) return;
+    if (ev.key === "Escape") { pickOff(true); return; }
+    if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey) && ev.target && ev.target.id === "ch-code-note") { ev.preventDefault(); addCode(k); }
+  });
+  // The code scrolls inside its block: the box follows its lines.
+  root.addEventListener("scroll", function (ev) { if (UI.pk.k && ev.target && ev.target.id !== "ch-code-note") placeTip(); }, true);
+  if (window.addEventListener) window.addEventListener("resize", function () { if (UI.pk.k) placeTip(); });
   root.addEventListener("toggle", function (ev) {
     var t = ev.target, k = t && t.getAttribute ? t.getAttribute("data-d") : null;
     if (k) UI.det[k] = t.open;

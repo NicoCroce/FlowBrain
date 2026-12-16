@@ -741,7 +741,27 @@ describe("Changes: Tests", () => {
         expect(v.types["code"]!.md.text(it)).toContain("(branch feat/pausar)");
       });
 
-      it("with another branch active it says which one, how to switch, and nothing can be asked", async () => {
+      it("Escape closes the box and keeps what was written; a click outside closes it only if it is empty; Ctrl+Enter adds it", async () => {
+        const { v, keys, box } = await open({ tests: [test(T)], code: [] });
+        const k = keys[0]!.k, on = (t: string, e: object) => v.el("changes").listeners[t]!(e as never), outside = { target: { closest: () => null } };
+        await v.click("block", k);
+        pick(v, k, 4);
+        expect(box(0)).toContain('role="dialog"');
+        on("click", outside);
+        expect(box(0)).not.toContain('role="dialog"');
+        pick(v, k, 4);
+        note(v, "Use now");
+        on("click", outside);
+        expect(box(0)).toContain('role="dialog"');
+        on("keydown", { key: "Escape" });
+        expect(box(0)).not.toContain('role="dialog"');
+        pick(v, k, 4);
+        expect(box(0)).toContain(">Use now</textarea>");
+        on("keydown", { key: "Enter", ctrlKey: true, target: { id: "ch-code-note" }, preventDefault() {} });
+        expect(v.requested.size).toBe(1);
+      });
+
+      it("with another branch active it can be written and added, and it says which one to switch to before sending it", async () => {
         const A = ANALYSIS();
         const v = mount({ hash: hashOf(ID, "tests", "?case=" + encodeURIComponent(CASE_P)), detail: DETAIL({ editable: { ok: false, branch: "feat/pausar", current: "main", why: "other_branch" } }), analysis: { status: "done", analysis: { ...A, cases: [{ ...(A.cases as object[])[0]!, rules: [RULE({ id: "z", code: [], tests: [test(T)] })] }] } } });
         await v.show();
@@ -749,8 +769,10 @@ describe("Changes: Tests", () => {
         await v.click("block", m[1]!);
         pick(v, m[1]!, 4);
         const h = v.el(m[2]!).innerHTML;
-        for (const t of ["has to be the active one", ">main<", "git switch feat/pausar", 'data-a="pick-check"']) expect(h, t).toContain(t);
-        expect(h).not.toContain('data-a="pick-add"');
+        for (const t of ["To send it, switch to its branch", "git switch feat/pausar", 'data-a="pick-check"', 'data-a="pick-add"', "ch-code-note"]) expect(h, t).toContain(t);
+        note(v, "Use now");
+        await v.click("pick-add", m[1]!);
+        expect(v.types["code"]!.items([...v.requested][0]!)[0]!.data["branch"]).toBe("feat/pausar");
       });
     });
 

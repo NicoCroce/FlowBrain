@@ -81,12 +81,13 @@ export const CHANGES_CSS = String.raw`
 /* With nothing changed, the two line numbers are the same one. */
 .ch-bx.same .ch-ln .cv + .no { display: none; }
 .ch-dot { display: inline-block; width: 7px; height: 7px; margin: 0 6px 0 2px; border-radius: 50%; background: var(--attention); }
-.ch-bx { margin: 8px 0 6px; border: 1px solid var(--border2); border-radius: 10px; background: var(--ch-code); overflow: hidden; }
+.ch-bx { margin: 8px 0 6px; border: 1px solid var(--border2); border-radius: 10px; background: var(--ch-code); position: relative; } .ch-bxh { border-radius: 9px 9px 0 0; } .ch-bx > :last-child, .ch-ask > .ch-bxf { border-radius: 0 0 9px 9px; }
 .ch-bxh { padding: 7px 12px; background: var(--card); font-size: 12px; } .ch-bx > p:not(.ch-bxf) { padding: 0 12px 8px; background: var(--card); } .ch-bx .ch-code { max-height: 440px; overflow: auto; position: relative; }
 #changes button.ch-bl { padding: 4px 0; border: 0; background: none; color: var(--accent); font: 400 13px var(--sans); cursor: pointer; } #changes button.ch-bl:hover { color: var(--sel-text); }
 .ch-ln.at { box-shadow: inset 3px 0 var(--attention); background: #1D1810; } .ch-ln.at.add { background: var(--ch-add); }
 #changes button.no { border: 0; background: none; padding: 0 8px 0 0; font: inherit; color: var(--soft); cursor: pointer; } #changes button.no:hover { color: var(--accent); text-decoration: underline; }
 #changes .ch-ln.pk { background: var(--sel-bg); box-shadow: inset 3px 0 var(--accent); } .ch-bxf { padding: 10px 12px; border-top: 1px solid var(--border); background: var(--card); } #changes p.ch-bxf { margin: 0; }
+.ch-tip { position: absolute; z-index: 5; width: min(440px, calc(100% - 16px)); box-sizing: border-box; padding: 12px; border: 1px solid var(--border-hover); border-radius: 12px; background: var(--card); box-shadow: 0 12px 32px rgba(0, 0, 0, .55); font: 400 13px/1.45 var(--sans); } .ch-tip .ch-tipw { color: var(--attention); } .ch-tip .ch-m { overflow-wrap: anywhere; }
 .ch-res { font-weight: 600; } .ch-res.passed { color: var(--good); } .ch-res.failed { color: var(--bad); } .ch-res.skipped, .ch-res.not_run { color: var(--soft); }
 .ch-treecard { flex: 1 1 240px; padding: 14px; position: sticky; top: 76px; max-height: calc(100vh - 96px); overflow: auto; }
 .ch-codecol { flex: 999 1 620px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
