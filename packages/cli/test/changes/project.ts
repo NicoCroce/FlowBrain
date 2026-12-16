@@ -10,10 +10,10 @@ import type { PrReader, RemotePr } from "../../src/changes/providers.js";
  * the same branch, `feat/pause-subscription`: the back end's adds "pause" and "resume" and changes the monthly renewal,
  * which reuses its repository. Its tests run with a fake `vitest` that leaves the JSON and the lcov a real one would.
  */
-const git = (cwd: string, ...args: string[]) =>
+export const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GIT_AUTHOR_NAME: "Ana", GIT_AUTHOR_EMAIL: "a@a", GIT_COMMITTER_NAME: "Ana", GIT_COMMITTER_EMAIL: "a@a" } }).trim();
 
-const FAKE_VITEST = `#!/usr/bin/env node
+export const FAKE_VITEST = `#!/usr/bin/env node
 const fs = require("fs"), path = require("path"), args = process.argv.slice(2);
 const arg = (p) => (args.find((a) => a.startsWith(p)) || "").slice(p.length);
 const files = args.filter((a) => !a.startsWith("-") && a !== "run");

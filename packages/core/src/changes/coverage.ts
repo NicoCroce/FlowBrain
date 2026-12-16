@@ -172,9 +172,10 @@ const isAbsolute = (p: string) => p.startsWith("/") || /^[A-Za-z]:\//.test(p);
  * Report paths → paths relative to the repo. Absolute under a root: what is left after the root. Relative: as they are if
  * the repo has the file; otherwise by suffix. A longer report path (a Go import path, a CI folder) takes the longest repo
  * path that ends it; a shorter one (JaCoCo's `com/x/A.java`) needs exactly one repo path ending in it, because in a monorepo
- * the same tail can exist in two packages. What stays ambiguous or unknown is left out: a wrong attribution is worse than none.
+ * the same tail can exist in two packages. `base` is the folder of the repo the runner ran in: its relative paths go from
+ * there. What stays ambiguous or unknown is left out: a wrong attribution is worse than none.
  */
-export function relativeReport(report: CoverageReport, roots: string[], paths: Iterable<string>): CoverageReport {
+export function relativeReport(report: CoverageReport, roots: string[], paths: Iterable<string>, base = ""): CoverageReport {
   const known = new Set([...paths].map(posix));
   const list = [...known];
   const rs = roots.map((r) => posix(r).replace(/\/+$/, "")).filter(Boolean).sort((a, b) => b.length - a.length);
@@ -187,7 +188,8 @@ export function relativeReport(report: CoverageReport, roots: string[], paths: I
       if (root) resolved = p.slice(root.length + 1);
     } else p = p.replace(/^(\.\/)+/, "");
     if (resolved === null) {
-      if (known.has(p)) resolved = p;
+      if (base && known.has(`${base}/${p}`)) resolved = `${base}/${p}`;
+      else if (known.has(p)) resolved = p;
       else {
         const longer = list.filter((k) => p.endsWith(`/${k}`));
         const max = Math.max(0, ...longer.map((k) => k.length));

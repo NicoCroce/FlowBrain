@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { flowNetwork, traceability, traceView, traceWalks, cmp, type Card, type ChangeCase, type ChangeMap, type ChangeMapNode, type CoverageRatio, type FlowNetwork, type LineCoverage, type NetworkEntry, type Registry, type Step, type TraceView, type TraceWalk, type Traceability } from "@flowbrain/core";
+import { flowNetwork, traceability, traceView, traceWalks, cmp, withPrefix, type Card, type ChangeCase, type ChangeMap, type ChangeMapNode, type CoverageRatio, type FlowNetwork, type LineCoverage, type NetworkEntry, type Registry, type Step, type TraceView, type TraceWalk, type Traceability } from "@flowbrain/core";
 import { registryViewerData } from "../brains.js";
 
 /**
@@ -14,16 +14,19 @@ import { registryViewerData } from "../brains.js";
 
 export interface MapInput {
   registry: Registry;
-  /** Brain that indexes the change's repo. */
-  brain: string;
-  /** `repo-…` id of the change's repo in that brain. */
-  repo: string;
-  /** `repo:path#Symbol` (no brain prefix) of each changed symbol, with its file and the changed lines inside it. */
-  changed: Map<string, { path: string; lines: Set<number> }>;
-  /** Paths (relative to the repo) of every file the change touches. */
-  changedPaths: string[];
+  /** What the change touches, by the folder each brain indexes: one, or several in a monorepo. */
+  own: Array<{
+    brain: string;
+    /** `repo-…` id in that brain. */
+    repo: string;
+    /** Folder of the clone (`""`: all of it). The paths below are relative to it. */
+    prefix: string;
+    /** `repo:path#Symbol` (no brain prefix) of each changed symbol, with its file and the changed lines inside it. */
+    changed: Map<string, { path: string; lines: Set<number> }>;
+    changedPaths: string[];
+  }>;
   cases: ChangeCase[];
-  /** `path` → line → state, of the changed lines that can run. */
+  /** `path` (from the root of the clone) → line → state, of the changed lines that can run. */
   coverage: Record<string, Record<number, LineCoverage>>;
   /** What the related pull requests (other repos, same branch name) touch. */
   related: Array<{ brain: string; repo: string; paths: string[] }>;
@@ -105,7 +108,14 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
   const data: ViewerData | null = await registryViewerData(input.registry);
   if (!data) return empty("No brain of the registry is indexed: there is no map to draw.");
   const brainNames = (data.brains as Array<{ name: string }>).map((b) => b.name);
-  if (!brainNames.includes(input.brain)) return empty(`Brain ${input.brain} is not indexed in the registry: there is no map to draw.`);
+  const ownParts = input.own.filter((p) => brainNames.includes(p.brain));
+  for (const p of input.own) if (!ownParts.includes(p)) notices.push(`Brain ${p.brain} is not indexed in the registry: there is no map to draw.`);
+  if (!ownParts.length) return { brains: [], nodes: [], edges: [], notices: notices };
+  // From here on every file and symbol of the change carries its brain: two packages can have the same path.
+  const changed = new Map<string, { path: string; lines: Set<number> }>(ownParts.flatMap((p) => [...p.changed].map(([k, v]) => [`${p.brain}/${k}`, v] as const)));
+  const ownPaths = ownParts.flatMap((p) => p.changedPaths.map((path) => ({ part: p, path, file: `${p.brain}/${p.repo}:${path}` })));
+  const ownBrains = new Set(ownParts.map((p) => p.brain));
+  const partOf = (brain: string, file: string | null) => (file === null ? undefined : ownParts.find((p) => p.brain === brain && file.startsWith(`${p.repo}:`)));
   const brainOf = (c: number | undefined) => brainNames[c ?? 0] ?? brainNames[0]!;
 
   // ------------------------------------------------------------------ the network, built once, as the viewer builds it
@@ -178,7 +188,7 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
   const origins = new Set<string>();
   // Each changed symbol with the pieces that stand for it in the index: it is in a chain if one of them ends up in the map.
   const standIn = new Map<string, string[]>();
-  // The handlers of the code index: symbol (`repo:path#Symbol`, no prefix) → the endpoints it serves.
+  // The handlers of the code index: symbol (`brain/repo:path#Symbol`) → the endpoints it serves.
   const handlerOf = new Map<string, string[]>();
   {
     const symbols: Array<{ file: string; name: string }> = [];
@@ -187,32 +197,33 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
       const s = symbols[idx];
       if (!s || !byId.has(ep)) continue;
       const b = pref(ep).slice(0, -1);
-      const key = `${stripBrain(s.file, b)}#${s.name}`;
+      const key = `${b}/${stripBrain(s.file, b)}#${s.name}`;
       (handlerOf.get(key) ?? handlerOf.set(key, []).get(key)!).push(ep);
     }
   }
-  // Pieces by file, of the change's brain: the fallback when the changed symbol is not a method of any walk.
+  // Pieces by file, of the change's brains: the fallback when the changed symbol is not a method of any walk.
   const nodesOfFile = new Map<string, string[]>();
   for (const n of dataNodes) {
-    if (brainOf(n.c) !== input.brain || !["component", "screen", "file"].includes(n.t)) continue;
-    for (const f of filesOf(n.id)) (nodesOfFile.get(f) ?? nodesOfFile.set(f, []).get(f)!).push(n.id);
+    if (!ownBrains.has(brainOf(n.c)) || !["component", "screen", "file"].includes(n.t)) continue;
+    for (const f of filesOf(n.id).map((x) => `${brainOf(n.c)}/${x}`)) (nodesOfFile.get(f) ?? nodesOfFile.set(f, []).get(f)!).push(n.id);
   }
   // The endpoints by the file that defines them: one whose line of definition is among the changed lines changed itself.
   const endpointsOfFile = new Map<string, Array<{ id: string; line: number }>>();
   for (const n of dataNodes) {
-    if (n.t !== "endpoint" || brainOf(n.c) !== input.brain) continue;
+    if (n.t !== "endpoint" || !ownBrains.has(brainOf(n.c))) continue;
     const ev = n.at?.["evidence"] as string | undefined;
     const line = lineOfEvidence(ev);
-    const f = fileOfEvidence(ev);
+    const file = fileOfEvidence(ev);
+    const f = file ? `${brainOf(n.c)}/${file}` : null;
     if (f && line !== null) (endpointsOfFile.get(f) ?? endpointsOfFile.set(f, []).get(f)!).push({ id: n.id, line: line });
   }
-  const sourceKeys = [...input.changed.keys()].filter((k) => !TEST_FILE.test(input.changed.get(k)!.path)).sort(cmp);
+  const sourceKeys = [...changed.keys()].filter((k) => !TEST_FILE.test(changed.get(k)!.path)).sort(cmp);
   for (const key of sourceKeys) {
-    const mid = `m:${input.brain}/${key}`;
+    const mid = `m:${key}`;
     const own: string[] = [];
     if (network.type[mid] === "method") own.push(mid);
-    for (const ep of handlerOf.get(key) ?? []) if (pref(ep) === `${input.brain}/` && network.type[ep]) own.push(ep);
-    for (const ep of endpointsOfFile.get(key.split("#")[0]!) ?? []) if (input.changed.get(key)!.lines.has(ep.line) && network.type[ep.id] && !own.includes(ep.id)) own.push(ep.id);
+    for (const ep of handlerOf.get(key) ?? []) if (network.type[ep]) own.push(ep);
+    for (const ep of endpointsOfFile.get(key.split("#")[0]!) ?? []) if (changed.get(key)!.lines.has(ep.line) && network.type[ep.id] && !own.includes(ep.id)) own.push(ep.id);
     if (!own.length) {
       // Not a method of any walk: the components, screens or file of the graph that live in its file.
       const nodes = nodesOfFile.get(key.split("#")[0]!) ?? [];
@@ -224,12 +235,11 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
   }
   // A changed file with no symbol at all (a template, a view): it is its file's pieces that changed.
   const withSymbols = new Set(sourceKeys.map((k) => k.split("#")[0]!));
-  const changedSymbolPaths = new Set([...input.changed.values()].map((v) => v.path));
+  const changedSymbolPaths = new Set(ownParts.flatMap((p) => [...p.changed.values()].map((v) => `${p.brain}/${p.repo}:${v.path}`)));
   let withoutSymbols = 0;
-  for (const p of [...input.changedPaths].sort(cmp)) {
-    if (TEST_FILE.test(p)) continue;
-    const file = `${input.repo}:${p}`;
-    if (withSymbols.has(file) || changedSymbolPaths.has(p)) continue;
+  for (const { path, file } of [...ownPaths].sort((a, b) => cmp(a.file, b.file))) {
+    if (TEST_FILE.test(path)) continue;
+    if (withSymbols.has(file) || changedSymbolPaths.has(file)) continue;
     const nodes = (nodesOfFile.get(file) ?? []).filter((id) => byId.get(id)!.t !== "file");
     const use = nodes.length ? nodes : (nodesOfFile.get(file) ?? []);
     if (use.length) for (const id of use) origins.add(id);
@@ -283,9 +293,9 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
   // A piece with no relation left is no part of a chain: a service that only contained, an origin with nothing around it.
   const inMap = new Set([...pieces.keys()].filter((id) => keep(id) && !dropped.has(id) && linked.has(id)));
   const notInMap = sourceKeys.filter((key) => !(standIn.get(key) ?? []).some((id) => inMap.has(id)));
-  if (notInMap.length) notices.push(`${notInMap.length} changed ${notInMap.length === 1 ? "symbol is" : "symbols are"} in no chain of the index (nothing reaches them nor do they reach anything the map draws): ${notInMap.join(", ")}.`);
+  if (notInMap.length) notices.push(`${notInMap.length} changed ${notInMap.length === 1 ? "symbol is" : "symbols are"} in no chain of the index (nothing reaches them nor do they reach anything the map draws): ${notInMap.map((k) => k.slice(k.indexOf("/") + 1)).join(", ")}.`);
   if (withoutSymbols) notices.push(`${withoutSymbols} changed ${withoutSymbols === 1 ? "file has" : "files have"} no symbol the index knows and no screen or component either: nothing to draw for ${withoutSymbols === 1 ? "it" : "them"}.`);
-  if (!inMap.size && !input.changed.size && !input.changedPaths.length) notices.push("The change touches no file: there is no map to draw.");
+  if (!inMap.size && !changed.size && !ownPaths.length) notices.push("The change touches no file: there is no map to draw.");
   else if (!inMap.size) notices.push("None of the changed code is in a chain of the index: the map is empty.");
   edges = edges.filter((e) => inMap.has(e.from) && inMap.has(e.to));
 
@@ -322,9 +332,9 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
   };
 
   // ------------------------------------------------------------------ the nodes
-  const changedFiles = new Set<string>([...input.changedPaths.map((p) => `${input.repo}:${p}`), ...[...input.changed.keys()].map((k) => k.split("#")[0]!)]);
+  const changedFiles = new Set<string>([...ownPaths.map((p) => p.file), ...[...changed.keys()].map((k) => k.split("#")[0]!)]);
   const changedLines = new Map<string, Set<number>>();
-  for (const [key, info] of input.changed) {
+  for (const [key, info] of changed) {
     const f = key.split("#")[0]!;
     const s = changedLines.get(f) ?? changedLines.set(f, new Set()).get(f)!;
     for (const l of info.lines) s.add(l);
@@ -334,12 +344,11 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
     const s = relatedFiles.get(x.brain) ?? relatedFiles.set(x.brain, new Set()).get(x.brain)!;
     for (const p of x.paths) s.add(`${x.repo}:${p}`);
   }
-  const changedPathSet = new Set(input.changedPaths);
-  const handlerChanged = (id: string) => [...handlerOf].some(([key, eps]) => input.changed.has(key) && eps.includes(id));
+  const handlerChanged = (id: string) => [...handlerOf].some(([key, eps]) => changed.has(key) && eps.includes(id));
   const servedChanged = new Set<string>();
   for (const e of edges) if (e.verb === "serves" && network.type[e.to] === "method") {
     const b = brainOf(network.brain[e.to] as number);
-    if (b === input.brain && input.changed.has(methodParts(e.to).file + "#" + methodParts(e.to).symbol)) servedChanged.add(e.from);
+    if (changed.has(`${b}/${methodParts(e.to).file}#${methodParts(e.to).symbol}`)) servedChanged.add(e.from);
   }
 
   const covOf = (path: string, from: number, to: number): CoverageRatio | null => {
@@ -370,7 +379,7 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
     const p = pieces.get(id)!;
     const x = p.t;
     const brain = brainOf(x.c as number);
-    const own = brain === input.brain;
+    const own = ownBrains.has(brain);
     let file: string | null = null; // repo:path, no brain prefix
     let ev: string | null = null;
     let state: ChangeMapNode["state"] = "affected";
@@ -382,8 +391,8 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
       const mp = methodParts(id);
       file = mp.file;
       ev = x.ev ?? null;
-      const key = `${mp.file}#${mp.symbol}`;
-      if (own && input.changed.has(key)) state = "changed";
+      const key = `${brain}/${mp.file}#${mp.symbol}`;
+      if (changed.has(key)) state = "changed";
       else if (related?.has(file)) state = "related";
       const r = await rangeOf(brain, mp.file, mp.symbol);
       if (r) {
@@ -400,25 +409,27 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
       if (x.type === "endpoint") {
         ev = (n?.at?.["evidence"] as string | undefined) ?? null;
         const line = lineOfEvidence(ev);
-        const defLine = file && own && line !== null && changedLines.get(file)?.has(line);
+        const defLine = file && own && line !== null && changedLines.get(`${brain}/${file}`)?.has(line);
         if (own && (handlerChanged(id) || servedChanged.has(id) || defLine)) state = "changed";
         else if (file && related?.has(file)) state = "related";
       } else if (x.type === "table") {
         ev = (n?.at?.["schema"] as string | undefined) ?? null;
-        if (own && fs.some((f) => changedFiles.has(f))) state = "changed";
+        if (own && fs.some((f) => changedFiles.has(`${brain}/${f}`))) state = "changed";
         else if (fs.some((f) => related?.has(f))) state = "related";
       } else if (x.type === "screen") {
         ev = screens.get(id)?.evidence ?? null;
-        if (own && fs.some((f) => changedFiles.has(f))) state = "changed";
+        if (own && fs.some((f) => changedFiles.has(`${brain}/${f}`))) state = "changed";
         else if (fs.some((f) => related?.has(f))) state = "related";
       } else if (x.type === "file" || x.type === "component") {
         ev = file;
-        if (own && file && changedFiles.has(file)) state = "changed";
+        if (own && file && changedFiles.has(`${brain}/${file}`)) state = "changed";
         else if (file && related?.has(file)) state = "related";
       }
     }
     // Coverage of the lines the change touches, for what lives in the change's own repo.
-    const rel = file && own && file.startsWith(`${input.repo}:`) ? file.slice(input.repo.length + 1) : null;
+    const part = partOf(brain, file);
+    const inPart = part && file ? file.slice(part.repo.length + 1) : null;
+    const rel = part && inPart !== null ? withPrefix(inPart, part.prefix) : null;
     if (rel !== null && (x.type === "method" || x.type === "file" || x.type === "component" || x.type === "screen")) {
       coverage = x.type === "method" ? (start !== null && end !== null ? covOf(rel, start, end) : null) : covOf(rel, 0, Number.MAX_SAFE_INTEGER);
     }
@@ -440,7 +451,7 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
         cases: [],
         coverage: coverage,
         ev: ev,
-        file: rel !== null && changedPathSet.has(rel) ? rel : null,
+        file: part && inPart !== null && part.changedPaths.includes(inPart) ? rel : null,
       },
     });
   }

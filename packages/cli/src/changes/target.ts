@@ -4,6 +4,14 @@ import type { ChangeFile, ChangesList, FileDiff } from "@flowbrain/core";
  * Where the code of a change is, resolved by the server from its own list (`ChangeSummary.id` never carries a path). Every
  * module of this folder receives this, so none asks whether it came from GitHub, Bitbucket, a branch or a worktree.
  */
+export interface ChangePart {
+  brain: string;
+  /** `repo-…` id in that brain's index, or `null` if it was never indexed. */
+  repoId: string | null;
+  /** Folder of the clone the brain indexes, posix, or `""` when it is the whole clone. */
+  prefix: string;
+}
+
 export interface ChangeTarget {
   id: string;
   /** Brain that indexes it (the first, if several) and all of them. */
@@ -25,7 +33,11 @@ export interface ChangeTarget {
    */
   checkout: string | null;
   uncommitted: boolean;
+  /** What the brains index of this clone: several in a monorepo. Absent: the whole clone, in `brain`. */
+  parts?: ChangePart[];
 }
+
+export const partsOf = (t: ChangeTarget): ChangePart[] => (t.parts?.length ? t.parts : [{ brain: t.brain, repoId: t.repoId, prefix: "" }]);
 
 export interface ChangesReading {
   list: ChangesList;

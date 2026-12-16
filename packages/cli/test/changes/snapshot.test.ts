@@ -125,7 +125,7 @@ describe("changeSnapshot", () => {
   it("a half-built folder (no mark) is thrown away and built again", async () => {
     const c = join(dir, "cache3");
     const first = await changeSnapshot(registry, target(), { cacheDir: c });
-    const folder = dirname(first.brain.root);
+    const folder = dirname(dirname(first.brain.root));
     await rm(join(folder, "ready.json"), { force: true });
     await writeFile(join(folder, "junk.txt"), "half");
     const again = await changeSnapshot(registry, target(), { cacheDir: c });

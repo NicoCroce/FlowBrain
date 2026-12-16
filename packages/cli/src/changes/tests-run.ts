@@ -29,6 +29,8 @@ export interface TestPlan {
   root: string;
   /** The test files that run, relative to `root`, posix. */
   tests: string[];
+  /** Tests of the change that belong to another package or runner: `planAll` plans them apart. */
+  leftOut?: string[];
   /** Why the run measures no coverage. */
   noCoverage?: string;
   /** Go: name of each test function → the file that defines it. */
@@ -245,10 +247,79 @@ export async function planTests(folder: string, tests: string[], options: { out:
   if (!chosen || !plan || "why" in plan) return firstWhy ?? { why: "no test runner could be started" };
   for (const g of ranked) {
     if (g === chosen) continue;
-    plan.notices.push(`Left out, they belong to another ${g.kind} package or runner (${rel(root, g.dir)}): ${g.files.join(", ")}.`);
+    (plan.leftOut ??= []).push(...g.files);
+    plan.notices.push(`${LEFT_OUT} to another ${g.kind} package or runner (${rel(root, g.dir)}): ${g.files.join(", ")}.`);
   }
   if (unknown.length) plan.notices.push(`Left out, no test runner was recognized for them: ${unknown.join(", ")}.`);
   return plan;
+}
+
+const LEFT_OUT = "Left out, they belong";
+
+/** Every run the tests of a change need: one for each package and runner (a monorepo has several). */
+export async function planAll(folder: string, tests: string[], options: Parameters<typeof planTests>[2]): Promise<{ plans: TestPlan[]; notices: string[] } | { why: string }> {
+  const plans: TestPlan[] = [];
+  const notices: string[] = [];
+  for (let left = tests; left.length; ) {
+    const p = await planTests(folder, left, { ...options, out: join(options.out, String(plans.length)) });
+    if ("why" in p) {
+      if (!plans.length) return p;
+      notices.push(`These tests do not run: ${left.join(", ")} (${p.why}).`);
+      break;
+    }
+    plans.push(p);
+    // What it leaves out is planned in the next round: it is not left out of the run.
+    notices.push(...p.notices.filter((n) => !n.startsWith(LEFT_OUT)));
+    left = p.leftOut ?? [];
+  }
+  return plans.length ? { plans, notices: [...new Set(notices)] } : { why: "the change has no test files to run" };
+}
+
+/** What will run, as it is shown before: each command with its folder when there are several. */
+export function describePlans(plans: TestPlan[]): { command: string; folder: string } {
+  if (plans.length === 1) return { command: plans[0]!.command, folder: plans[0]!.folder };
+  return { command: plans.map((p) => `cd ${quote(rel(p.root, p.folder))} && ${p.command}`).join("; "), folder: plans[0]!.root };
+}
+
+export interface AllTestsResult {
+  state: TestRunState;
+  results: TestResultsMap | null;
+  /** The report of each run, with the folder of the repo it ran in: its relative paths go from there. */
+  coverage: Array<{ file: string; base: string }>;
+  coverageWhy?: string;
+}
+
+/** Runs them one after the other and joins what they say. A run that fails does not stop the next one; cancelling stops them all. */
+export function runAll(plans: TestPlan[], options: { run?: typeof runTests; onOutput?: (tail: string) => void } = {}): { done: Promise<AllTestsResult>; cancel(): void } {
+  const start = options.run ?? runTests;
+  let current: { cancel(): void } | null = null;
+  let cancelled = false;
+  const done = (async () => {
+    const all: TestRunResult[] = [];
+    const coverage: AllTestsResult["coverage"] = [];
+    for (const p of plans) {
+      if (cancelled) break;
+      const r = start(p, options.onOutput ? { onOutput: options.onOutput } : {});
+      current = r;
+      const res = await r.done;
+      all.push(res);
+      const base = rel(p.root, p.folder);
+      if (res.coverageFile) coverage.push({ file: res.coverageFile, base: base === "." ? "" : base });
+    }
+    const sum = (k: "passed" | "failed" | "skipped") => all.reduce((n, r) => n + r.state[k], 0);
+    const results: TestResultsMap = new Map();
+    for (const r of all) for (const [f, xs] of r.results ?? []) results.set(f, [...(results.get(f) ?? []), ...xs]);
+    const output = all.flatMap((r) => (r.state.output ? [r.state.output] : [])).join("\n");
+    const why = [...new Set(all.flatMap((r) => (r.coverageWhy ? [r.coverageWhy] : [])))].join("; ");
+    const first = all[0]!.state, last = all.at(-1)!.state;
+    const state: TestRunState = {
+      ...first, ...describePlans(plans), ...(last.finished ? { finished: last.finished } : {}),
+      status: all.some((r) => r.state.status === "failed") ? "failed" : first.status,
+      passed: sum("passed"), failed: sum("failed"), skipped: sum("skipped"), ...(output ? { output } : {}),
+    };
+    return { state, results: all.some((r) => r.results) ? results : null, coverage, ...(why ? { coverageWhy: why } : {}) };
+  })();
+  return { done, cancel: () => { cancelled = true; current?.cancel(); } };
 }
 
 async function planGroup(root: string, out: string, g: Group): Promise<TestPlan | { why: string }> {

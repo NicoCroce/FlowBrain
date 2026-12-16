@@ -1,10 +1,10 @@
 import { lstat, realpath, stat } from "node:fs/promises";
-import { basename, normalize } from "node:path";
-import type { ChangeCheck, ChangeCi, ChangeKind, ChangeRepo, ChangeSummary, ChangeWorktree, Registry } from "@flowbrain/core";
+import { basename, normalize, relative } from "node:path";
+import { toPosix, type ChangeCheck, type ChangeCi, type ChangeKind, type ChangeRepo, type ChangeSummary, type ChangeWorktree, type Registry } from "@flowbrain/core";
 import { indexedRepos } from "../state.js";
 import { git, hideCredentials, mapLimit } from "./git.js";
 import { createPrReader, parseRemote, PrError, type PrReader, type RemotePr, type RemoteRepo } from "./providers.js";
-import type { ChangesReading, ChangeTarget } from "./target.js";
+import type { ChangePart, ChangesReading, ChangeTarget } from "./target.js";
 
 /**
  * The list of the Changes screen: every pull request, branch and worktree of the repos of the registry, read from git and
@@ -36,6 +36,8 @@ interface CloneEntry {
   brains: string[];
   id: string;
   repoId: string | null;
+  /** The folders of the clone the brains index: one per folder (the first brain, if several index the same). */
+  parts: ChangePart[];
   error?: string;
 }
 
@@ -293,7 +295,7 @@ async function readRepo(entry: CloneEntry, reader: PrReader, doFetch: boolean): 
   const added = (c: Checkout | null) => (c && !c.main ? c : null);
 
   const mk = (init: Omit<Draft["summary"], "state" | "checks" | "analysis" | "ci" | "reviewers"> & Partial<Pick<ChangeSummary, "ci" | "reviewers">>, d: Omit<Draft, "summary">): Draft => ({ summary: { ci: NO_CI, reviewers: [], state: "none", checks: [], analysis: "none", ...init }, ...d });
-  const targetOf = (id: string, head: string, base: string | null, checkout: Checkout | null, uncommitted: boolean): ChangeTarget => ({ id, brain: entry.brains[0]!, brains: entry.brains, repoId: entry.repoId, name: basename(top), clone: top, base, head, checkout: checkout?.path ?? null, uncommitted });
+  const targetOf = (id: string, head: string, base: string | null, checkout: Checkout | null, uncommitted: boolean): ChangeTarget => ({ id, brain: entry.brains[0]!, brains: entry.brains, repoId: entry.repoId, name: basename(top), clone: top, base, head, checkout: checkout?.path ?? null, uncommitted, parts: entry.parts });
 
   // (a) Open pull requests.
   for (const pr of prs) {
@@ -432,12 +434,14 @@ export async function readChanges(registry: Registry, options: { prs?: PrReader;
       const known = byClone.get(key) ?? byClone.get(own) ?? null;
       let e = entries.get(key);
       if (!e) {
-        e = { key, top, brains: [], id: `${brain.name}/${known ?? r.id ?? `repo-${basename(key)}`}`, repoId: known, ...(top ? {} : { error: `${r.path} is not a git repository (or the folder is missing).` }) };
+        e = { key, top, brains: [], id: `${brain.name}/${known ?? r.id ?? `repo-${basename(key)}`}`, repoId: known, parts: [], ...(top ? {} : { error: `${r.path} is not a git repository (or the folder is missing).` }) };
         entries.set(key, e);
         ordered.push(e);
       }
       if (!e.brains.includes(brain.name)) e.brains.push(brain.name);
       if (e.repoId === null && known && e.brains[0] === brain.name) e.repoId = known;
+      const prefix = top ? toPosix(relative(top, own)) : "";
+      if (!e.parts.some((x) => x.prefix === prefix)) e.parts.push({ brain: brain.name, repoId: byClone.get(own) ?? null, prefix });
     }
   }
 

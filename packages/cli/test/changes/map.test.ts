@@ -121,12 +121,16 @@ const VER = useCase("ver", [`${CONTROLLER}#L3`]);
 const RESUMEN = useCase("resumen", [`${CONTROLLER}#L5`]);
 const CREAR = useCase("crear", [`${SERVICE}#L4`]);
 
-const base = (extra: Partial<MapInput> = {}): MapInput => ({
+type Own = MapInput["own"][number];
+const base = ({ brain, repo, prefix, changed, changedPaths, ...extra }: Partial<MapInput> & Partial<Own> = {}): MapInput => ({
   registry: registry,
-  brain: "back",
-  repo: API,
-  changed: new Map([sym(REPO, "PedidoRepository.todos", "src/repository/pedido.repository.ts", [7])]),
-  changedPaths: ["src/repository/pedido.repository.ts"],
+  own: [{
+    brain: brain ?? "back",
+    repo: repo ?? API,
+    prefix: prefix ?? "",
+    changed: changed ?? new Map([sym(REPO, "PedidoRepository.todos", "src/repository/pedido.repository.ts", [7])]),
+    changedPaths: changedPaths ?? ["src/repository/pedido.repository.ts"],
+  }],
   cases: [VER, RESUMEN, CREAR],
   coverage: {},
   related: [],
