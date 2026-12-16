@@ -43,7 +43,7 @@ export const CHANGES_JS = String.raw`
   var DET = {}, ANA = {}, DIFFS = {}, CONF = {}, UI = null;
   var SPLIT = store(KEY_SPLIT) === "1", LASTHASH = null, SIG = "";
   var QUEUE = [], INFLIGHT = 0, IO = null;
-  var newUi = function () { return { caseSel: "", unc: false, mapCase: null, mapAll: false, mapMore: false, mapRest: false, mapOpen: {}, mapWay: {}, det: {}, blk: {}, ctx: {}, moreCases: false, mapSel: "", opened: {}, full: {}, filter: "all", runErr: "" }; };
+  var newUi = function () { return { caseSel: "", unc: false, mapCase: null, mapAll: false, mapMore: false, mapRest: false, mapOpen: {}, mapWay: {}, det: {}, blk: {}, ctx: {}, rv: { k: "", draft: "" }, rvMsg: null, moreCases: false, mapSel: "", opened: {}, full: {}, filter: "all", runErr: "" }; };
   UI = newUi();
   var SEEN = (function () { try { var o = JSON.parse(store(KEY_SEEN) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (e) { return {}; } })();
 
@@ -772,7 +772,7 @@ export const CHANGES_JS = String.raw`
     var count = function (v) { return r.tests.filter(function (t) { return t.result === v; }).length; }, bad = count("failed"), ok = count("passed"), ran = someRan(A), of = pl(n, "test", "tests", "test", "tests"), sum;
     if (bad) sum = '<span class="sp-wrong">✘ ' + (n === 1 ? L("The test fails", "El test falla") : L(num(bad) + " of " + num(n) + " tests fail", num(bad) + " de " + num(n) + " tests " + (bad === 1 ? "falla" : "fallan"))) + "</span>";
     else if (ok === n) sum = '<span class="sp-well">✔ ' + (n === 1 ? L("1 test passes", "1 test pasa") : L(num(n) + " tests pass", num(n) + " tests pasan")) + "</span>";
-    else sum = of + (ran ? ' <span class="ch-soft">(' + [[ok, L("passed", ok === 1 ? "pasó" : "pasaron")], [count("skipped"), L("skipped", count("skipped") === 1 ? "saltado" : "saltados")], [count("not_run"), L("not run", "sin correr")]].filter(function (y) { return y[0]; }).map(function (y) { return num(y[0]) + " " + y[1]; }).join(", ") + ")</span>" : "");
+    else sum = '<span class="sp-well">✔ ' + of + "</span>" + (ran ? ' <span class="ch-soft">(' + [[ok, L("passed", ok === 1 ? "pasó" : "pasaron")], [count("skipped"), L("skipped", count("skipped") === 1 ? "saltado" : "saltados")], [count("not_run"), L("not run", "sin correr")]].filter(function (y) { return y[0]; }).map(function (y) { return num(y[0]) + " " + y[1]; }).join(", ") + ")</span>" : "");
     var k = "t|" + x.c.id + "|" + r.id;
     return '<details class="ch-vt" data-d="' + esc(k) + '"' + isOpen(k, bad > 0) + "><summary>" + sum + "</summary><ul>" + r.tests.map(function (t, i) {
       var res = RESULT[t.result] || [t.result, t.result];
@@ -784,22 +784,88 @@ export const CHANGES_JS = String.raw`
   }
   function ruleHtml(x, A) {
     var r = x.r, ty = TYPE(r.type), brain = brainOfId(x.f);
-    return '<li class="sp-rule"><p class="sp-text">' + esc(r.text) + ' <span class="chip" title="' + esc(ty[1]) + '">' + esc(ty[0]) + "</span>" + (x.c.twins && brain ? ' <span class="chip">' + esc(brain) + "</span>" : "") + (r.how === "reached" ? ' <span class="chip" title="' + esc(L("Its own code does not change", "Su propio código no cambia")) + '">' + L("Uses code that changed", "Usa código que cambió") + "</span>" : "") + "</p>" +
+    var mark = failedOf(r) || r.missing || !r.files.length ? '<span class="sp-wrong" aria-hidden="true">✘</span> ' : '<span class="sp-well" aria-hidden="true">✔</span> ';
+    return '<li class="sp-rule"><p class="sp-text">' + mark + esc(r.text) + ' <span class="chip" title="' + esc(ty[1]) + '">' + esc(ty[0]) + "</span>" + (x.c.twins && brain ? ' <span class="chip">' + esc(brain) + "</span>" : "") + (r.how === "reached" ? ' <span class="chip" title="' + esc(L("Its own code does not change", "Su propio código no cambia")) + '">' + L("Uses code that changed", "Usa código que cambió") + "</span>" : "") + "</p>" +
       '<div class="sp-ref"><span class="lbl">' + L("Fulfilled by", "Lo cumple") + "</span><div>" + fulfilledHtml(x) + "</div></div>" +
       '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifiedHtml(x, A) + "</div></div></li>";
+  }
+  // ---------- Right or wrong, as in Specifications ----------
+  // What a person says about a use case is written in the pages of the project, by the same code as that screen. A case the
+  // branch adds is in no page yet, so there is nothing to mark.
+  var RV = function () { return window.specsBrain && window.specsBrain.review || null; };
+  var reviewOf = function (c) { return RV() && c.name ? RV().find(c.feature.id, c.id.slice(c.id.indexOf("|") + 1)) : null; };
+  // The rules of the case that are in view and in the pages: what "It's right" approves.
+  var keysOf = function (c, R) { return c.rules.map(function (r) { return ruleOf(c, r).k; }).filter(function (k) { return R.status[k] !== undefined; }); };
+  function reviewHtml(c) {
+    var R = reviewOf(c), out = { chip: "", buttons: "", box: "" };
+    if (!ED || !RV() || !c.name) return out;
+    if (!R) { out.box = '<p class="ch-s ch-soft">' + L("This use case exists only in the branch: it can be marked when it reaches the project's pages.", "Este caso solo existe en la rama: se va a poder marcar cuando llegue a las páginas del proyecto.") + "</p>"; return out; }
+    var ks = keysOf(c, R), ok = !R.problems.length && ks.length > 0 && ks.every(function (k) { return R.status[k] === "confirmed"; }), dis = RV().busy() ? " disabled" : "", K = esc(c.id);
+    var b = function (a, t, cls) { return '<button type="button" class="button' + (cls || "") + '" data-a="' + a + '" data-k="' + K + '" data-f="' + a + "-" + K + '"' + dis + ">" + t + "</button>"; };
+    if (ok) out.chip = '<span class="chip sp-ok" title="' + esc(L("A person read these rules and said they are right.", "Una persona leyó estas reglas y dijo que están bien.")) + '">✔ ' + L("Reviewed", "Revisado") + "</span>";
+    if (UI.rv.k !== c.id) {
+      if (!R.problems.length && ks.length) out.buttons = b(ok ? "rv-unright" : "rv-right", ok ? L("Undo review", "Quitar la revisión") : L("This is right", "Está bien"));
+      if (!R.problems.length) out.buttons += b("rv-wrong", L("This is wrong", "Esto está mal"));
+    }
+    if (R.problems.length && UI.rv.k !== c.id) {
+      var seen = {};
+      out.box = '<div class="sp-problem"><b>' + L("Marked as wrong", "Marcado como mal") + "</b>" + R.problems.filter(function (x) { if (seen[x.text]) return false; seen[x.text] = true; return true; }).map(function (x) { return "<p>«" + esc(x.text) + "»</p>"; }).join("") +
+        '<div class="fd-action">' + (PD ? PD.button({ type: "fix", k: "fix|case|" + R.k, et: L("Request the fix", "Pedir la corrección") }) : "") + b("rv-wrong", L("Change what it says", "Cambiar lo que dice")) + b("rv-unmark", L("Remove the mark", "Quitar la marca")) + "</div></div>";
+    }
+    if (UI.rv.k === c.id) out.box = '<div class="sp-form"><label for="ch-note">' + L("What's wrong, or what should change", "Qué está mal, o qué habría que modificar") + '</label><textarea id="ch-note" rows="3" maxlength="1000" placeholder="' + esc(L("The rule no longer says this, a rule is missing, the file or the test isn't that one…", "La regla ya no dice eso, falta una regla, el archivo o el test no es ese…")) + '">' + esc(UI.rv.draft) + "</textarea>" +
+      '<div class="fd-action">' + b("rv-save", L("Save", "Guardar"), " pri") + b("rv-cancel", L("Cancel", "Cancelar")) + "</div><small>" + L("It is saved in the project's page of this feature. The agent reads it and fixes it when you ask.", "Se guarda en la página de esta funcionalidad en el proyecto. El agente lo lee y lo corrige cuando se lo pidas.") + "</small></div>";
+    if (UI.rvMsg && UI.rvMsg.k === c.id) out.box += '<p class="fd-msg' + (UI.rvMsg.error ? " error" : "") + '" role="status">' + esc(UI.rvMsg.text) + "</p>";
+    return out;
+  }
+  function actReview(a, k) {
+    var A = anaOf(), c = A && A.cases.filter(function (x) { return x.id === k; })[0], R = c && reviewOf(c), id = CUR.id;
+    if (!R || RV().busy()) return;
+    var done = function (text, error) { UI.rvMsg = { k: k, text: text, error: error }; if (!error) UI.rv = { k: "", draft: "" }; if (showing() && CUR.id === id && CUR.tab === "tests") paintBody(); };
+    UI.rvMsg = null;
+    if (a === "rv-wrong") { UI.rv = { k: k, draft: R.problems.length ? R.problems[0].text : "" }; paintBody(); var t = elem("ch-note"); if (t && t.focus) t.focus(); return; }
+    if (a === "rv-cancel") { UI.rv = { k: "", draft: "" }; paintBody(); return; }
+    var note = UI.rv.draft.trim(), saving = UI.rvMsg = { k: k, text: L("Saving…", "Guardando…") };
+    if (a === "rv-save") {
+      if (!note) { done(L("Write what's wrong: it's what the agent will read to fix it.", "Escribí qué está mal: es lo que va a leer el agente para corregirlo."), true); return; }
+      RV().mark(R.k, note, function (text, error) { done(error ? text : L("Saved. Ask for the fix whenever you want.", "Guardado. Pedí la corrección cuando quieras."), error); });
+    } else if (a === "rv-unmark") RV().mark(R.k, "", function (text, error) { done(error ? text : L("The mark was removed.", "Se quitó la marca."), error); });
+    else RV().confirm(R.k, a === "rv-right", keysOf(c, R), done);
+    if (UI.rvMsg === saving) paintBody();
+  }
+  // Who fulfills it and who verifies it in each brain, at a glance: the table of Specifications, with the rules of the change.
+  function legsHtml(c) {
+    var legs = {}, order = [];
+    c.rules.forEach(function (r) { var b = brainOfId(ruleOf(c, r).f); if (!legs[b]) { legs[b] = []; order.push(b); } legs[b].push(r); });
+    return '<table class="sp-legs"><thead><tr><th scope="col">' + L("Brain", "Cerebro") + '</th><th scope="col">' + L("Fulfilled by", "Lo cumple") + '</th><th scope="col">' + L("Verified by", "Lo verifica") + "</th></tr></thead><tbody>" + order.sort().map(function (b) {
+      var rs = legs[b], files = {}, tests = {}, bad = 0, miss = 0;
+      rs.forEach(function (r) {
+        r.code.forEach(function (x) { var p = x.path || x.file.replace(/#.*$/, ""); files[p] = lastOf(p); });
+        r.tests.forEach(function (t) { tests[t.file + "|" + t.name] = true; });
+        bad += failedOf(r); if (r.missing) miss++;
+      });
+      var fs = Object.keys(files), n = Object.keys(tests).length, SHOW = 4;
+      var code = fs.length ? fs.filter(function (_, i) { return i < SHOW; }).map(function (p) { return '<code title="' + esc(p) + '">' + esc(files[p]) + "</code>"; }).join(" ") + (fs.length > SHOW ? " <small>" + L("and " + (fs.length - SHOW) + " more", "y " + (fs.length - SHOW) + " más") + "</small>" : "") : '<span class="sp-wrong">' + L("no code", "sin código") + "</span>";
+      var v = bad ? '<span class="sp-wrong">✘ ' + pl(bad, "test fails", "tests fail", "test falla", "tests fallan") + "</span>" : miss ? '<span class="sp-wrong">✘ ' + (miss === rs.length ? L("untested", "sin test") : L(num(miss) + " of " + num(rs.length) + " rules untested", num(miss) + " de " + num(rs.length) + " reglas sin test")) + "</span>" + (n ? " <small>(" + pl(n, "test", "tests", "test", "tests") + L(" in the others", " en las otras") + ")</small>" : "") :
+        '<span class="sp-well">✔ ' + (n ? pl(n, "test", "tests", "test", "tests") : L("tested by hand", "se prueba a mano")) + "</span>";
+      return '<tr><th scope="row">' + esc(b || "—") + "</th><td>" + code + "</td><td>" + v + "</td></tr>";
+    }).join("") + "</tbody></table>";
   }
   function caseHtml(c, A, alone) {
     var rules = byNeed(c.rules.filter(function (r) { return UI.filter === "all" || r.missing; }));
     if (!rules.length) return "";
-    var cvr = c.coverage && c.coverage.total ? Math.floor(c.coverage.covered * 100 / c.coverage.total) : null, min = A.coverage.minimum;
-    var bad = c.rules.reduce(function (n, r) { return n + failedOf(r); }, 0), miss = c.rules.filter(function (r) { return r.missing; }).length;
-    var pass = c.rules.every(function (r) { return r.manual || (r.tests.length && r.tests.every(function (t) { return t.result === "passed"; })); });
-    var st = bad ? ["no", "✘ " + pl(bad, "test fails", "tests fail", "test falla", "tests fallan")] : miss ? ["missing", "✘ " + (miss === c.rules.length ? L("Untested", "Sin test") : L(num(miss) + " of " + num(c.rules.length) + " rules untested", num(miss) + " de " + num(c.rules.length) + " reglas sin test"))] : ["ok", "✔ " + (pass ? L("Its tests pass", "Sus tests pasan") : L("With tests", "Con test"))];
+    var cvr = c.coverage && c.coverage.total ? Math.floor(c.coverage.covered * 100 / c.coverage.total) : null, min = A.coverage.minimum, rv = reviewHtml(c);
+    var bad = c.rules.reduce(function (n, r) { return n + failedOf(r); }, 0);
+    // The words and colors of Specifications, over the rules this change reaches; a test that fails goes before everything.
+    var st = bad ? ["no", "✘ " + pl(bad, "test fails", "tests fail", "test falla", "tests fallan"), L("A test that verifies one of its rules does not pass.", "Un test que verifica una de sus reglas no pasa.")] :
+      c.rules.some(function (r) { return !r.files.length; }) ? ["no", "✘ " + L("No code", "Sin código"), L("Some rule doesn't say which file fulfills it.", "Alguna regla no dice qué archivo la cumple.")] :
+      c.rules.some(function (r) { return r.missing; }) ? ["missing", "✘ " + L("Untested", "Sin test"), L("Some rule has no test that verifies it: if it breaks, nothing warns you.", "Alguna regla no tiene un test que la verifique: si se rompe, nada avisa.")] :
+      ["ok", "✔ " + L("Fulfilled", "Cumplido"), L("Every rule has the code that fulfills it and a test that verifies it.", "Cada regla tiene el código que la cumple y un test que la verifica.")];
     var list = '<ul class="list">' + rules.map(function (r) { return ruleHtml(ruleOf(c, r), A); }).join("") + "</ul>", k = "c|" + c.id;
     var rest = c.unaffected > 0 ? '<p class="ch-s ch-soft">' + pl(c.unaffected, "more rule of this use case does not change", "more rules of this use case do not change", "regla más de este caso no cambia", "reglas más de este caso no cambian") + "</p>" : "";
-    return '<section class="ch-card ch-tcase"><div class="sp-head"><div><h2>' + esc(caseTitle(c)) + "</h2><small>" + (c.who ? L("Who: ", "Quién: ") + esc(c.who) + " · " : "") + esc(c.feature.name) + '</small></div><div class="sp-actions"><span class="fd-state ' + st[0] + '">' + st[1] + "</span>" +
-      (cvr !== null ? chip(cvr >= min ? "ch-ok" : "ch-att", L(num(cvr) + " % of " + num(c.coverage.total) + " lines covered", num(cvr) + " % de " + num(c.coverage.total) + " líneas cubiertas")) : "") +
-      '<a class="ch-s" href="' + link("code", { "case": c.id }) + '">' + L("See the code", "Ver código") + '</a><a class="ch-s" href="' + link("map", { "case": c.id }) + '">' + L("See on the map", "Ver en el mapa") + "</a></div></div>" +
+    return '<section class="ch-card ch-tcase"><div class="sp-head"><div><h2>' + esc(caseTitle(c)) + "</h2><small>" + (c.who ? L("Who: ", "Quién: ") + esc(c.who) + " · " : "") + esc(c.feature.name) +
+      ' · <a href="' + link("code", { "case": c.id }) + '">' + L("See the code", "Ver código") + '</a> · <a href="' + link("map", { "case": c.id }) + '">' + L("See on the map", "Ver en el mapa") + "</a></small></div>" +
+      '<div class="sp-actions">' + (cvr !== null ? chip(cvr >= min ? "ch-ok" : "ch-att", L(num(cvr) + " % of " + num(c.coverage.total) + " lines covered", num(cvr) + " % de " + num(c.coverage.total) + " líneas cubiertas")) : "") +
+      '<span class="fd-state ' + st[0] + '" title="' + esc(st[2]) + '">' + st[1] + "</span>" + rv.chip + rv.buttons + "</div></div>" + rv.box + legsHtml(c) +
       (alone ? list + rest : '<details class="tf sp-rules" data-d="' + esc(k) + '"' + isOpen(k, bad > 0 || UI.filter === "missing") + "><summary>" + pl(rules.length, "rule", "rules", "regla", "reglas") + ": " + esc(rules.filter(function (_, i) { return i < 3; }).map(function (r) { return r.text.replace(/\.$/, ""); }).join(" · ")) + (rules.length > 3 ? " …" : "") + "</summary>" + list + rest + "</details>") + "</section>";
   }
   function runBar(A) {
@@ -974,6 +1040,7 @@ export const CHANGES_JS = String.raw`
     if (a === "full") { var h = d.files[Number(k)]; UI.full[h.path] = !UI.full[h.path]; UI.opened[h.path] = true; paintFile(Number(k)); wantDiff(Number(k)); return; }
     if (a === "retry-diff") { var j = d.files[Number(k)]; delete DIFFS[dkey(j.path, !!UI.full[j.path])]; paintFile(Number(k)); wantDiff(Number(k)); return; }
     if (a === "tfilter") { UI.filter = k; UI.det = {}; paintBody(); return; }
+    if (a.indexOf("rv-") === 0) { actReview(a, k); return; }
     if (a === "block") { UI.blk[k] = !UI.blk[k]; if (b && b.setAttribute) b.setAttribute("aria-expanded", String(UI.blk[k])); if (UI.blk[k]) wantBlock(k); paintBlock(k); return; }
     if (a === "block-ctx") { UI.ctx[k] = !UI.ctx[k]; paintBlock(k); return; }
     if (a === "block-retry") { wantBlock(k); paintBlock(k); return; }
@@ -1015,6 +1082,7 @@ export const CHANGES_JS = String.raw`
   }, true);
   root.addEventListener("input", function (ev) {
     var t = ev.target;
+    if (t && t.id === "ch-note") { UI.rv.draft = t.value; return; }
     if (t && t.id === "ch-q") { FQ = t.value; paintListFilters(); }
   });
 

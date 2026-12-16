@@ -97,7 +97,7 @@ const DIFF_PAUSE = { path: "src/pause.ts", full: false, lines: [
   { k: "+", o: null, n: 3, text: "return await x;" },
 ] };
 
-interface Options { editing?: boolean; hash?: string; list?: unknown; detail?: unknown; analysis?: unknown | unknown[]; lang?: "en" | "es"; features?: unknown[]; failList?: boolean; failDetail?: boolean; bigDiff?: boolean; local?: Record<string, string>; io?: boolean }
+interface Options { editing?: boolean; hash?: string; list?: unknown; detail?: unknown; analysis?: unknown | unknown[]; lang?: "en" | "es"; features?: unknown[]; failList?: boolean; failDetail?: boolean; bigDiff?: boolean; review?: unknown; local?: Record<string, string>; io?: boolean }
 function mount(options: Options = {}) {
   const calls: Call[] = [];
   const answers = Array.isArray(options.analysis) ? [...(options.analysis as unknown[])] : [options.analysis ?? { status: "done", analysis: ANALYSIS() }];
@@ -155,7 +155,7 @@ function mount(options: Options = {}) {
     FLOWBRAIN_EDITING: options.editing === false ? undefined : { token: "tok" },
     location: { hash: options.hash ?? "#/changes" },
     brainI18n: { lang: options.lang ?? "en" },
-    requestBrain: request, changesMap: null as unknown, changesBrain: null as null | { show(): void }, scrollTo() {},
+    requestBrain: request, specsBrain: options.review ? { review: options.review } : undefined, changesMap: null as unknown, changesBrain: null as null | { show(): void }, scrollTo() {},
   };
   const doc = { getElementById: el };
   const globals: Record<string, unknown> = { IntersectionObserver: undefined };
@@ -567,13 +567,84 @@ describe("Changes: Tests", () => {
     await v.show();
     const h = v.el("ch-body").innerHTML;
     expect(h).toContain('class="sp-rule"');
-    for (const t of ["Business", "Fulfilled by", "Verified by", "<summary>2 tests</summary>", "«throws 403 &#60;x&#62;»", '<code title="test/deep/pause.spec.ts">pause.spec.ts</code>']) expect(h, t).toContain(t);
+    for (const t of ["Business", "Fulfilled by", "Verified by", '<summary><span class="sp-well">✔ 2 tests</span></summary>', "«throws 403 &#60;x&#62;»", '<code title="test/deep/pause.spec.ts">pause.spec.ts</code>']) expect(h, t).toContain(t);
     // The file of the rule opens its code here, and it is said that the change touches it.
     expect(h).toContain('title="src/pause.ts L2"><code>pause.ts</code></button>');
     expect(h).toContain('aria-label="Changes in this branch"');
     // Only the test the change writes is new, and "not run" is said once, next to the button.
     expect(h.match(/>New</g)).toHaveLength(1);
     expect(h).not.toContain("Not run");
+  });
+
+  describe("right or wrong, as in Specifications", () => {
+    /** What Specifications exposes, over one case of the project's pages. */
+    const pages = (o: { problem?: string; status?: string } = {}) => {
+      const said: unknown[][] = [], state = { problems: o.problem ? [{ brain: "tienda", text: o.problem }] : [] as Array<{ brain: string; text: string }>, status: { "tienda/feat-sub|r1": o.status ?? "proposed", "tienda/feat-sub|r2": o.status ?? "proposed", "tienda/feat-sub|r4": o.status ?? "proposed" } as Record<string, string> };
+      type Done = (text: string, error: boolean) => void;
+      return { said, state, fail: false,
+        find: (f: string, c: string) => (c === "pause" ? { k: `${f.split("/")[1]}|${c}`, ...state } : null),
+        mark(k: string, text: string, done: Done) { said.push(["mark", k, text]); if (this.fail) return done("no <disk>", true); state.problems = text ? [{ brain: "tienda", text }] : []; done("Saved it.", false); },
+        confirm(k: string, on: boolean, ks: string[], done: Done) { said.push(["confirm", k, on, ks]); for (const x of ks) state.status[x] = on ? "confirmed" : "proposed"; done("Reviewed it.", false); },
+        busy: () => false };
+    };
+    const open = async (review: ReturnType<typeof pages>, o: Options = {}) => { const v = mount({ hash: hashOf(ID, "tests", "?case=" + encodeURIComponent(CASE_P)), review, ...o }); await v.show(); return { v, h: () => v.el("ch-body").innerHTML }; };
+    const type = (v: ReturnType<typeof mount>, value: string) => v.el("changes").listeners["input"]!({ target: { id: "ch-note", value } });
+
+    it("says at a glance if it is fulfilled, and by which files and tests in each brain", async () => {
+      const { h } = await open(pages());
+      expect(h()).toMatch(/class="fd-state missing"[^>]*>✘ Untested</);
+      expect(h()).toContain('<table class="sp-legs">');
+      expect(h()).toContain('<th scope="row">tienda</th><td><code title="src/pause.ts">pause.ts</code></td><td><span class="sp-wrong">✘ 2 of 4 rules untested</span> <small>(1 test in the others)</small>');
+      const A = ANALYSIS(), one = (A.cases as object[])[0]!;
+      const done = await open(pages(), { analysis: { status: "done", analysis: { ...A, cases: [{ ...one, rules: [RULE({ tests: [{ file: "a.ts", line: 1, name: "x", result: "not_run", change: null }] })] }] } } });
+      expect(done.h()).toMatch(/class="fd-state ok"[^>]*>✔ Fulfilled</);
+      expect(done.h()).toContain("✔ 1 test</span></td>");
+    });
+
+    it("'This is right' approves the rules in view that the pages have, and can be undone", async () => {
+      const p = pages(), { v, h } = await open(p);
+      await v.click("rv-right", CASE_P);
+      // `rX` is only in the branch: there is nothing to approve in the pages.
+      expect(p.said).toEqual([["confirm", "feat-sub|pause", true, ["tienda/feat-sub|r1", "tienda/feat-sub|r2", "tienda/feat-sub|r4"]]]);
+      expect(h()).toContain("✔ Reviewed</span>");
+      expect(h()).toContain("Reviewed it.");
+      await v.click("rv-unright", CASE_P);
+      expect(h()).not.toContain("✔ Reviewed</span>");
+    });
+
+    it("'This is wrong' asks what should change, saves it, and it can be changed, removed or asked to the agent", async () => {
+      const p = pages(), { v, h } = await open(p);
+      await v.click("rv-wrong", CASE_P);
+      await v.click("rv-save", CASE_P);
+      expect(p.said).toEqual([]);
+      expect(h()).toContain("Write what&#39;s wrong");
+      type(v, " the price <b>changes</b> ");
+      await v.click("rv-save", CASE_P);
+      expect(p.said).toEqual([["mark", "feat-sub|pause", "the price <b>changes</b>"]]);
+      expect(h()).toContain("«the price &#60;b&#62;changes&#60;/b&#62;»");
+      expect(h()).toContain("Ask for the fix whenever you want.");
+      expect(h()).toContain('data-type="fix" data-k="fix|case|feat-sub|pause"');
+      expect(h()).not.toContain('data-a="rv-right"');
+      await v.click("rv-wrong", CASE_P);
+      expect(h()).toContain("the price &#60;b&#62;changes&#60;/b&#62;</textarea>");
+      await v.click("rv-cancel", CASE_P);
+      await v.click("rv-unmark", CASE_P);
+      expect(p.said.at(-1)).toEqual(["mark", "feat-sub|pause", ""]);
+      expect(h()).toContain('data-a="rv-right"');
+    });
+
+    it("a failure keeps what was written; a case that is only in the branch says why it cannot be marked", async () => {
+      const p = pages(); p.fail = true;
+      const { v, h } = await open(p);
+      await v.click("rv-wrong", CASE_P);
+      type(v, "keep me");
+      await v.click("rv-save", CASE_P);
+      expect(h()).toContain("keep me</textarea>");
+      expect(h()).toContain("no &#60;disk&#62;");
+      await v.go(hashOf(ID, "tests", "?case=" + encodeURIComponent(CASE_R)));
+      expect(h()).toContain("This use case exists only in the branch");
+      expect(h()).not.toContain('data-a="rv-');
+    });
   });
 
   describe("the code in its place", () => {
@@ -632,7 +703,7 @@ describe("Changes: Tests", () => {
     const v = mount({ hash: hashOf(ID, "tests"), analysis: { status: "done", analysis: { ...A, cases: [{ ...(A.cases as object[])[0]!, rules }] } } });
     await v.show();
     const h = () => v.el("ch-body").innerHTML;
-    expect([...h().matchAll(/class="sp-text">(\w+)/g)].map((m) => m[1])).toEqual(["Fails", "Lacks", "Passes"]);
+    expect([...h().matchAll(/class="sp-text"><span[^>]*>.<\/span> (\w+)/g)].map((m) => m[1])).toEqual(["Fails", "Lacks", "Passes"]);
     expect(h()).toContain("✘ 1 of 2 tests fail");
     expect(h()).toContain("✔ 1 test passes");
     expect(h()).toContain("1 test fails</span>");

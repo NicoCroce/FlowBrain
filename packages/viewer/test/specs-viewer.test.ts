@@ -508,5 +508,23 @@ describe("Specifications screen", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(requests.map((x) => [x.body["brain"], x.body["problem"]])).toEqual([["front", null], ["back", null]]);
     expect(v.list()).not.toContain("falta el reintento");
+    // Taken as right: the rules of each page in one write, and it can be undone.
+    requests.length = 0;
+    const wait = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)); };
+    v.touch({ "data-action": "right", "data-k": "feat-pagos|pagar" });
+    await wait();
+    expect(requests.map((x) => x.body)).toEqual([
+      { type: "spec", brain: "front", feature: "feat-pagos", ids: ["vencida", "motivo"], status: "confirmed" },
+      { type: "spec", brain: "back", feature: "feat-pagos", ids: ["cobro-unico"], status: "confirmed" },
+    ]);
+    expect(v.list()).toContain("✔ Reviewed</span>");
+    expect(v.list()).toContain('data-action="unright" data-k="feat-pagos|pagar"');
+    // Marking it as wrong takes the approval away.
+    v.touch({ "data-action": "mark", "data-k": "feat-pagos|pagar" });
+    v.write("falta un caso", "sp-note");
+    v.touch({ "data-action": "save", "data-k": "feat-pagos|pagar" });
+    await wait();
+    expect(v.list()).not.toContain("✔ Reviewed</span>");
+    expect(v.list()).not.toContain('data-action="right" data-k="feat-pagos|pagar"');
   });
 });
