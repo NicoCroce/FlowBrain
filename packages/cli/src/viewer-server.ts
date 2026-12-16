@@ -171,6 +171,10 @@ export function createViewerServer(folder: string, options: { token?: string; ag
         if (what === "/code") return { json: await changes.code(id, url.searchParams.get("path"), Number(url.searchParams.get("line")) || null) };
         if (what === "/analysis") return { json: await changes.analysis(id) };
       }
+      if (req.method === "POST" && what === "/review") {
+        const b = await bodyJson(req);
+        return { json: await inQueue(() => changes.review(b["id"], b["keys"], b["still"] !== false)) };
+      }
       if (req.method === "POST" && ["/tests", "/tests/cancel", "/reanalyze"].includes(what)) {
         const b = await bodyJson(req);
         return { json: await (what === "/tests" ? changes.runTests(b["id"]) : what === "/reanalyze" ? changes.reanalyze(b["id"]) : changes.cancelTests(b["id"])) };

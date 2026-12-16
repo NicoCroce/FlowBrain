@@ -8,8 +8,19 @@ const kase = (feature: string, ...rules: ChangeRule[]): ChangeCase => ({ id: `b/
 const check = (a: Parameters<typeof analysisChecks>[0], id: ChangeCheck["id"]) => analysisChecks(a).find((c) => c.id === id)!;
 
 describe("analysisChecks", () => {
-  it("returns tests, rules and coverage in that order", () => {
-    expect(analysisChecks({ cases: [], coverage: cov(), run: run() }).map((c) => c.id)).toEqual(["tests", "rules", "coverage"]);
+  it("existing rules: each one altered has to be looked at; the same one in two cases counts once", () => {
+    const altered = (level: string, reviewed?: string) => ({ level, why: ["line"], key: level, ...(reviewed ? { reviewed } : {}) });
+    const c = (id: string, rules: object[]) => ({ id, feature: { id: "b/f", name: "F" }, rules }) as never;
+    const e = (cases: never[], gone?: never[]) => check({ cases, gone, coverage: cov(), run: run() } as never, "existing");
+    const one = c("1", [{ id: "a", altered: altered("unguarded") }, { id: "b", altered: altered("guarded", "2026-01-01") }, { id: "n" }]);
+    expect(e([one, c("2", [{ id: "a", altered: altered("unguarded") }])])).toMatchObject({ state: "unmet", data: { total: 2, pending: 1, first: 1, broken: 0 } });
+    expect(e([c("1", [{ id: "n" }])])).toMatchObject({ state: "met", data: { total: 0 } });
+    expect(e([], [{ feature: { id: "b/f", name: "F" }, id: "x", text: "X", key: "k" } as never])).toMatchObject({ state: "unmet", data: { total: 1, first: 1 } });
+    expect(e([]).state).toBe("unknown");
+  });
+
+  it("returns existing rules, tests, rules and coverage in that order", () => {
+    expect(analysisChecks({ cases: [], coverage: cov(), run: run() }).map((c) => c.id)).toEqual(["existing", "tests", "rules", "coverage"]);
   });
 
   describe("tests", () => {

@@ -61,7 +61,7 @@ export interface ChangeReviewer {
 
 /** One condition to approve. `unknown`: there is no data to say it yet; `why` says what is missing. */
 export interface ChangeCheck {
-  id: "ci" | "conflicts" | "tests" | "rules" | "coverage";
+  id: "ci" | "conflicts" | "existing" | "tests" | "rules" | "coverage";
   state: "met" | "unmet" | "unknown";
   /** Numbers of the condition, for the viewer to say it in its language. */
   data: Record<string, number | string | boolean | null>;
@@ -186,6 +186,32 @@ export interface CoverageRatio {
   total: number;
 }
 
+/**
+ * A rule that already stood and the change alters. `broken`: a test that was already there fails. `agreed`: the change edits
+ * what was agreed: its text, what its test checks, or deletes the test or the code. `unguarded`: no test from before the
+ * change would say it broke. `guarded`: one does, and it checks the same.
+ */
+export interface ChangeAltered {
+  level: "broken" | "agreed" | "unguarded" | "guarded";
+  /** What the change does to it: to the line that fulfills it, to the rest of its block, to its text or to its tests. */
+  why: Array<"test_failed" | "text" | "test_checks" | "test_deleted" | "code_deleted" | "line" | "block" | "test_setup">;
+  /** Its text before the change, if the change edits it. */
+  before?: string;
+  /** Names what there is to review: it is another one if the change goes on editing it. */
+  key: string;
+  /** ISO date when a person said that it still holds, with the code as it is. */
+  reviewed?: string;
+}
+
+export interface ChangeGone {
+  feature: { id: string; name: string };
+  id: string;
+  text: string;
+  /** As in `ChangeAltered`. */
+  key: string;
+  reviewed?: string;
+}
+
 export interface ChangeRule {
   id: string;
   text: string;
@@ -215,6 +241,8 @@ export interface ChangeRule {
   manual?: string;
   /** Neither a test nor the mark of tested by hand. */
   missing: boolean;
+  /** It already stood, and the change alters it. Absent: it is new, or only uses something that changed. */
+  altered?: ChangeAltered;
   /** Where it is written, if its case was joined with the one of another brain: that feature, and its id there. */
   source?: { feature: string; id: string };
 }
@@ -347,6 +375,8 @@ export interface ChangeAnalysis {
   head: string;
   reach: ChangeReach;
   cases: ChangeCase[];
+  /** Rules the change takes out of the project's pages. */
+  gone?: ChangeGone[];
   /** Changed code in no use case: source files with touched symbols that no rule cites or reaches. */
   withoutCase: Array<{ path: string; symbols: string[]; feature: { id: string; name: string } | null }>;
   /** Test files the change adds, modifies or deletes. */

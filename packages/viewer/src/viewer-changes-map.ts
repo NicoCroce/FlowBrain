@@ -40,12 +40,13 @@ export const CHANGES_MAP_JS = String.raw`
     (c ? c.rules : []).forEach(function (r) { ruleOf[r.id] = r; });
 
     // ---------- The list of use cases
+    var altered = function (r) { return r.altered && !r.altered.reviewed; };
     var missing = function (x) { return x.rules.filter(function (r) { return r.missing; }).length; };
     var title = function (k) { return k === "" ? L("Changed code in no use case", "Código que cambia sin caso de uso") : h.caseTitle(caseOf[k]); };
     if (list) list.innerHTML = '<h3 class="ch-mlh">' + L("Use cases", "Casos de uso") + ' <span class="ch-soft">' + num(ids.length - (read[""] ? 1 : 0)) + "</span></h3>" + ids.map(function (k) {
       var x = caseOf[k], m = x ? missing(x) : 0, on = k === id;
       var note = !x ? ["ch-mid", pl(read[""].paths.length, "path", "paths", "camino", "caminos")] : m ? ["ch-tbad", pl(m, "rule with no test", "rules with no test", "regla sin test", "reglas sin test")] : ["ch-tok", L("With tests", "Con test")];
-      return '<button type="button" class="ch-mcase' + (on ? " on" : "") + '" aria-pressed="' + on + '" data-a="mapcase" data-k="' + esc(k) + '" data-f="mc-' + esc(k) + '"' + (x ? ' title="' + esc(x.feature.name) + '"' : "") + "><span>" + esc(title(k)) + '</span><i class="' + note[0] + '">' + note[1] + "</i></button>";
+      return '<button type="button" class="ch-mcase' + (on ? " on" : "") + '" aria-pressed="' + on + '" data-a="mapcase" data-k="' + esc(k) + '" data-f="mc-' + esc(k) + '"' + (x ? ' title="' + esc(x.feature.name) + '"' : "") + "><span>" + esc(title(k)) + '</span><i class="' + note[0] + '">' + note[1] + "</i>" + (x && x.rules.some(altered) ? '<i class="ch-twarn">' + pl(x.rules.filter(altered).length, "existing rule altered", "existing rules altered", "regla existente alterada", "reglas existentes alteradas") + "</i>" : "") + "</button>";
     }).join("");
 
     // ---------- What the case has
@@ -74,7 +75,7 @@ export const CHANGES_MAP_JS = String.raw`
       if (!rs.length) return "";
       var no = rs.filter(function (r) { return r.missing; }).length, failed = rs.some(function (r) { return r.tests.some(function (t) { return t.result === "failed"; }); });
       var t = pl(rs.length, "rule", "rules", "regla", "reglas") + " · " + (failed ? L("a test fails", "un test falla") : no ? (no === rs.length ? L("no test", "sin test") : L(num(no) + " with no test", num(no) + " sin test")) : L("with tests", "con test"));
-      return '<span class="t ' + (no || failed ? "ch-tbad" : "ch-tok") + '">' + t + "</span>";
+      return '<span class="t ' + (no || failed ? "ch-tbad" : "ch-tok") + '">' + t + "</span>" + (rs.some(altered) ? '<span class="t ch-twarn">' + pl(rs.filter(altered).length, "existing rule altered", "existing rules altered", "regla existente alterada", "reglas existentes alteradas") + "</span>" : "");
     }
     var drawn = 0;
     function stepHtml(s, second) {
@@ -134,7 +135,7 @@ export const CHANGES_MAP_JS = String.raw`
     var ruleLine = function (r) {
       var failed = r.tests.some(function (t) { return t.result === "failed"; });
       var st = failed ? ["ch-bad", L("A test fails", "Un test falla")] : r.missing ? ["ch-bad", L("No test", "Sin test")] : r.manual ? ["", L("By hand", "A mano")] : ["ch-ok", L("With a test", "Con test")];
-      return '<div class="ch-mrule"><span class="ch-chip ' + st[0] + '">' + st[1] + "</span><p>" + esc(r.text) + "</p></div>";
+      return '<div class="ch-mrule"><span class="ch-chip ' + st[0] + '">' + st[1] + "</span>" + (r.altered ? '<a class="ch-chip ' + (r.altered.reviewed ? "ch-ok" : "ch-att") + '" href="' + esc(h.href("tests", { rules: "altered" })) + '">' + (r.altered.reviewed ? "✔ " + L("Still holds", "Sigue valiendo") : L("Already stood, altered", "Ya existía, alterada")) + "</a>" : "") + "<p>" + esc(r.text) + "</p></div>";
     };
     if (main) {
       var m0 = c ? missing(c) : 0, shown = P.paths.filter(function (_, i) { return S.mapMore || i < SHOWN; });

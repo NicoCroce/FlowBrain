@@ -4,13 +4,14 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
   analysisChecks, analyzeChange, blockAt, changedCoverage, changedLines, changedSymbols, changeState, joinParts, loadContext, parseCoverage, QueryError, relativeReport, scopeDiff, scopeFiles, splitByPrefix, totalCoverage, withoutPrefix, writeAtomic,
-  type AnalysisAnswer, type ChangeAnalysis, type ChangeCheck, type ChangeDetail, type ChangesList, type ChangeSummary, type Context, type ChangeEditable, type CoverageState, type FileCode, type FileDiff, type Registry, type TestRunState,
+  type AnalysisAnswer, type ChangeAnalysis, type ChangeCheck, type ChangeDetail, type ChangesList, type ChangeSummary, type Context, type ChangeEditable, type CoverageState, type FileCode, type FileDiff, type PageRules, type Registry, type TestRunState,
 } from "@flowbrain/core";
 import { diffReader } from "./diff.js";
 import { git } from "./git.js";
 import { readChanges } from "./list.js";
 import { changeMap } from "./map.js";
 import { changeSnapshot, pruneSnapshots, type Snapshot } from "./snapshot.js";
+import { pageRules, reviewsOf, writeReviews } from "./existing.js";
 import { partsOf, type ChangePart, type ChangesReading, type ChangeTarget, type DiffReader } from "./target.js";
 import { describePlans, findCoverageFile, planAll, runAll, runTests, type AllTestsResult, type TestPlan, type TestResultsMap } from "./tests-run.js";
 
@@ -32,6 +33,8 @@ export interface ChangesService {
   reanalyze(id: unknown): Promise<AnalysisAnswer>;
   runTests(id: unknown): Promise<TestRunState>;
   cancelTests(id: unknown): Promise<TestRunState>;
+  /** A person says that rules the change alters still hold (or takes it back), by the `key` of each one. */
+  review(id: unknown, keys: unknown, still: boolean): Promise<AnalysisAnswer>;
   /** A person decided in the project's pages that a rule needs no test: the analyses already done take it. */
   marksChanged(): Promise<void>;
   /** Stops what is running (the server closes). */
@@ -267,10 +270,11 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     const stored = await runOf(e);
     const coverage = await coverageOf(t, snap.code, paths, raw, stored, reg.review.minimumCoverage);
     const contexts = new Map<string, Context>();
-    const scoped = [];
+    const scoped = [], pages = new Map<string, PageRules | null>();
     for (const { part, paths: mine } of own) {
       const ctx = contexts.get(part.brain) ?? (await loadContext(snap.registry.brain(part.brain)!.root));
       contexts.set(part.brain, ctx);
+      if (!pages.has(part.brain)) pages.set(part.brain, await pageRules(t, reg.brain(part.brain)!.root, files));
       scoped.push({ part, ctx, files: scopeFiles(files, mine, part.prefix), raw: scopeDiff(raw, mine, part.prefix) });
     }
     const strip = <T>(o: Iterable<[string, T]>, prefix: string) => [...o].filter(([p]) => !prefix || p.startsWith(`${prefix}/`)).map(([p, v]) => [withoutPrefix(p, prefix), v] as const);
@@ -279,6 +283,7 @@ export function createChangesService(registry: () => Promise<Registry>, options:
       analysis: analyzeChange({
         ctx, repo: part.repoId!, brain: part.brain, rawDiff: raw, files,
         coverage: { lines: Object.fromEntries(strip(Object.entries(coverage.lines), part.prefix)), files: Object.fromEntries(strip(Object.entries(coverage.files), part.prefix)) },
+        pages: pages.get(part.brain)!,
         results: stored?.results ? { byFile: new Map(strip(stored.results, part.prefix)) } : null,
       }),
     })));
@@ -304,7 +309,7 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     const map = await parts.map({ registry: snap.registry, own: scoped.map(({ part, ctx, files, raw }) => ({ brain: part.brain, repo: part.repoId!, prefix: part.prefix, changed: changedSymbols(ctx, part.repoId!, raw), changedPaths: files.map((f) => f.path) })), cases: a.cases, coverage: coverage.lines, related: relatedPaths });
     // The reach comes from one brain's index; the screens and repos of the others that get to what changed are in the map.
     const reach = reachAcross(a.reach, map, [...new Set(own.map((x) => x.part.brain))]);
-    const checks = [...c.checks.filter((x) => x.id === "ci" || x.id === "conflicts"), ...analysisChecks({ cases: a.cases, coverage, run })];
+    const checks = [...c.checks.filter((x) => x.id === "ci" || x.id === "conflicts"), ...analysisChecks({ cases: a.cases, gone: a.gone, coverage, run })];
     return {
       ...a, reach, id: t.id, head: t.head, coverage, run, map, checks, state: changeState(c.kind, checks, c.reviewers),
       notices: [...new Set([...snap.notices, ...notices, ...a.notices, ...("why" in plan ? [] : plan.notices)])],
@@ -323,12 +328,15 @@ export function createChangesService(registry: () => Promise<Registry>, options:
       const ctx = root ? await loadContext(root).catch(() => null) : null;
       for (const f of ctx?.code?.cards.values() ?? []) for (const s of f.specs) if (s.manual) manual.set(`${b}/${f.id}|${s.id}`, s.manual);
     }
+    const seen = new Map<string, string>();
+    for (const b of new Set([...brains, ...(a.gone ?? []).map((g) => g.feature.id.split("/")[0]!)])) for (const [k, v] of Object.entries(await reviewsOf(reg.brain(b)?.root))) seen.set(k, v);
     const said = (c: ChangeAnalysis["cases"][number], r: ChangeAnalysis["cases"][number]["rules"][number]) => manual.get(`${r.source?.feature ?? c.feature.id}|${r.source?.id ?? r.id}`);
-    if (!a.cases.some((c) => c.rules.some((r) => !r.manual && said(c, r)))) return a;
-    const cases = a.cases.map((c) => ({ ...c, rules: c.rules.map((r) => { const m = r.manual ?? said(c, r); return m ? { ...r, manual: m, missing: false } : r; }) }));
-    const own = a.checks.filter((x) => x.id === "ci" || x.id === "conflicts"), checks = [...own, ...analysisChecks({ cases, coverage: a.coverage, run: a.run })];
+    const still = <T extends { key: string }>(x: T): T => (seen.has(x.key) ? { ...x, reviewed: seen.get(x.key)! } : x);
+    const cases = a.cases.map((c) => ({ ...c, rules: c.rules.map((r) => { const m = r.manual ?? said(c, r); return { ...r, ...(m ? { manual: m, missing: false } : {}), ...(r.altered ? { altered: still(r.altered) } : {}) }; }) }));
+    const gone = a.gone?.map(still);
+    const own = a.checks.filter((x) => x.id === "ci" || x.id === "conflicts"), checks = [...own, ...analysisChecks({ cases, gone, coverage: a.coverage, run: a.run })];
     const c = reading?.value.list.changes.find((x) => x.id === a.id);
-    return { ...a, cases, checks, state: c ? changeState(c.kind, checks, c.reviewers) : a.state };
+    return { ...a, cases, ...(gone ? { gone } : {}), checks, state: c ? changeState(c.kind, checks, c.reviewers) : a.state };
   }
 
   /** The list as it came from git and the hosts, with what is known of each analysis. */
@@ -339,7 +347,7 @@ export function createChangesService(registry: () => Promise<Registry>, options:
       if (!e?.analysis && c.kind !== "pr") return { ...c, analysis: e?.status ?? ("none" as const) };
       const own = c.checks.filter((x) => x.id === "ci" || x.id === "conflicts");
       const why = e?.status === "failed" ? e.error! : r.targets.has(c.id) ? "not analyzed yet" : "its code could not be fetched";
-      const rest: ChangeCheck[] = e?.analysis ? e.analysis.checks.filter((x) => !own.some((o) => o.id === x.id)) : (["tests", "rules", "coverage"] as const).map((id) => ({ id, state: "unknown" as const, data: {}, why }));
+      const rest: ChangeCheck[] = e?.analysis ? e.analysis.checks.filter((x) => !own.some((o) => o.id === x.id)) : (["existing", "tests", "rules", "coverage"] as const).map((id) => ({ id, state: "unknown" as const, data: {}, why }));
       const checks = [...own, ...rest];
       return { ...c, checks, state: changeState(c.kind, checks, c.reviewers), analysis: e?.status ?? ("none" as const) };
     });
@@ -443,6 +451,23 @@ export function createChangesService(registry: () => Promise<Registry>, options:
       if (!e || !run?.live) throw new QueryError("invalid_parameter", "no tests of this change are running");
       run.live.cancel();
       return run.stored.state;
+    },
+    async review(id, keys, still) {
+      const { c } = await find(id);
+      const e = entries.get(c.id), a = e?.analysis;
+      if (!e?.raw || !a) throw new QueryError("invalid_parameter", "the change is still being analyzed: wait for it to finish");
+      // Only what this analysis shows: the page may have been open since before the code changed again.
+      const known = new Map([...a.cases.flatMap((x) => x.rules.flatMap((r) => (r.altered ? [[r.altered.key, r.source?.feature ?? x.feature.id] as const] : []))), ...(a.gone ?? []).map((g) => [g.key, g.feature.id] as const)]);
+      if (!Array.isArray(keys) || !keys.length || keys.some((k) => typeof k !== "string" || !known.has(k))) throw new QueryError("invalid_parameter", "that is not what the change alters now: refresh the page and look at it again");
+      const reg = await registry(), byRoot = new Map<string, string[]>();
+      for (const k of keys as string[]) {
+        const root = reg.brain(known.get(k)!.split("/")[0]!)?.root;
+        if (!root) throw new QueryError("invalid_parameter", "the brain of that rule is no longer in the registry");
+        byRoot.set(root, [...(byRoot.get(root) ?? []), k]);
+      }
+      for (const [root, ks] of byRoot) await writeReviews(root, ks, still);
+      e.analysis = await withMarks({ ...e.raw, run: a.run });
+      return answer(e);
     },
     async marksChanged() {
       for (const e of entries.values()) if (e.raw && e.analysis) e.analysis = await withMarks({ ...e.raw, run: e.analysis.run });

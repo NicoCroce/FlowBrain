@@ -70,6 +70,23 @@ describe("changes service", () => {
     expect((await s.list()).changes.find((c) => c.number === 84)!.state).toBe("problems");
   }, 120_000);
 
+  it("says which rules that already stood it alters, and a person says they still hold with the code as it is", async () => {
+    const id = idOf(84), a = await analyzed(id), keys = a.cases.flatMap((c) => c.rules.flatMap((r) => (r.altered ? [r.altered.key] : [])));
+    const n = new Set(keys).size;
+    expect(n).toBeGreaterThan(0);
+    expect(check(a, "existing")).toMatchObject({ state: "unmet", data: { total: n, pending: n } });
+    expect(check((await s.list()).changes.find((c) => c.number === 84)!, "existing").state).toBe("unmet");
+    await expect(s.review(id, ["nope"], true)).rejects.toThrow("not what the change alters now");
+    await expect(s.review(id, [], true)).rejects.toThrow();
+    const done = (await s.review(id, [...new Set(keys)], true)) as { analysis: ChangeAnalysis };
+    expect(check(done.analysis, "existing")).toMatchObject({ state: "met", data: { total: n, pending: 0 } });
+    // Analyzed again with the same code, it is still said; and it can be taken back.
+    await s.reanalyze(id);
+    expect(check(await analyzed(id), "existing").state).toBe("met");
+    await s.review(id, [keys[0]], false);
+    expect(check(await analyzed(id), "existing")).toMatchObject({ state: "unmet", data: { pending: 1 } });
+  }, 120_000);
+
   it("gives the code of a rule and the block of its test, as the change leaves them", async () => {
     const a = await analyzed(idOf(84));
     const rule = a.cases.find((c) => c.name === "Pause a subscription")!.rules[0]!;

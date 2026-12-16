@@ -31,7 +31,10 @@ export const CHANGES_CSS = String.raw`
 .ch-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); }
 .ch-tabs a { padding: 10px 14px; border-bottom: 2px solid transparent; color: var(--mid); font-weight: 500; text-decoration: none; }
 .ch-tabs a.on { color: #FFFFFF; border-color: var(--primary); }
-.ch-tabs b { margin-left: 6px; color: var(--accent); font-weight: 600; }
+.ch-tabs b { margin-left: 6px; color: var(--accent); font-weight: 600; } .ch-tabs b.warn, .ch-tiles b.warn { color: var(--attention); }
+.ch-alert { border-color: var(--attention-border); } .ch-alert.ok { border-color: var(--good-border); } .ch-alert.bad { border-color: var(--bad-border); }
+.ch-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 12px; } .ch-tiles > div { display: flex; flex-direction: column; gap: 3px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--ch-code); } .ch-tiles b { font: 600 22px/1.2 var(--display); }
+.ch-twarn { color: var(--attention); } .ch-alt { display: flex; flex-direction: column; gap: 8px; } .ch-alt .sp-text { flex: 1 1 360px; margin: 0; } .ch-alt p { margin: 0; } #changes a.ch-chip { text-decoration: none; }
 .ch-two { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
 .ch-two > * { min-width: 0; }
 .ch-big { font: 600 30px/1.1 var(--display); font-variant-numeric: tabular-nums; }

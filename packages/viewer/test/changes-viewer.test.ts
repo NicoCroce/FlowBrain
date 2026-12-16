@@ -17,7 +17,7 @@ const NOW = Date.now();
 const iso = (minutesAgo: number) => new Date(NOW - minutesAgo * 60000).toISOString();
 const ID = "tienda-api~pr~84";
 const check = (id: string, state: string, data: Record<string, unknown> = {}, why?: string) => ({ id, state, data, ...(why ? { why } : {}) });
-const CHECKS_ANALYSIS = [check("tests", "met", { passed: 6, failed: 0, skipped: 0 }), check("rules", "unmet", { missing: 3, total: 8 }), check("coverage", "unmet", { percent: 61, minimum: 80, covered: 22, total: 36 })];
+const CHECKS_ANALYSIS = [check("existing", "met", { total: 0, pending: 0, first: 0, broken: 0 }), check("tests", "met", { passed: 6, failed: 0, skipped: 0 }), check("rules", "unmet", { missing: 3, total: 8 }), check("coverage", "unmet", { percent: 61, minimum: 80, covered: 22, total: 36 })];
 const CHECKS_OWN = [check("ci", "met"), check("conflicts", "met")];
 const change = (o: Record<string, unknown> = {}) => ({
   id: ID, kind: "pr", kinds: ["pr", "worktree"], repo: "tienda-api", repoName: "tienda-api", provider: "github", number: 84, title: "Pausar y reanudar una suscripción",
@@ -116,6 +116,7 @@ function mount(options: Options = {}) {
     }
     if (url.startsWith("/api/changes/detail")) return options.failDetail ? [404, { error: "that change is gone <x>" }] : [200, options.detail ?? DETAIL()];
     if (url.startsWith("/api/changes/analysis")) return [200, answers.length > 1 ? answers.shift() : answers[0]];
+    if (url === "/api/changes/review") return [200, { status: "done", analysis: ALTERED("2026-12-16T10:00:00Z") }];
     if (url === "/api/changes/tests") return [200, { status: "running", command: "pnpm test", folder: "/home/x/tienda-api", passed: 0, failed: 0, skipped: 0 }];
     if (url === "/api/changes/tests/cancel") return [200, { status: "failed", command: "pnpm test", folder: "/home/x/tienda-api", passed: 0, failed: 0, skipped: 0 }];
     if (url === "/api/changes/reanalyze") return [200, { status: "working", stage: "copy" }];
@@ -181,6 +182,17 @@ function mount(options: Options = {}) {
   };
 }
 const hashOf = (id: string, tab = "", q = "") => `#/change/${encodeURIComponent(id)}${tab ? "/" + tab : ""}${q}`;
+
+/** Four rules that already stood, one of each kind, and one that the change takes out of the pages. */
+const ALTERED = (reviewed?: string) => {
+  const A = ANALYSIS(), T = { file: "test/pause.spec.ts", ref: "repo-api:test/pause.spec.ts", line: 4, name: "pausa", result: "not_run", change: null }, code = { file: "repo-api:src/pause.ts#L2", path: "src/pause.ts", line: 2, from: 1, to: 3 };
+  const al = (level: string, why: string[], o: object = {}) => ({ altered: { level, why, key: "k-" + level, ...o } });
+  return { ...A, checks: [...CHECKS_OWN, check("existing", "unmet", { total: 4, pending: reviewed ? 3 : 4, first: 3, broken: 0 }), ...CHECKS_ANALYSIS.slice(1)], gone: [{ feature: { id: "tienda/feat-sub", name: "Suscripciones" }, id: "old", text: "Se avisa por SMS", key: "k-gone" }],
+    cases: [{ ...(A.cases as object[])[0]!, rules: [
+      RULE({ id: "g", text: "Regla cuidada", code: [code], tests: [T], ...al("guarded", ["block"]) }), RULE({ id: "new", text: "Regla nueva" }),
+      RULE({ id: "r2", text: "Regla sin <b>red</b>", code: [code], missing: true, ...al("unguarded", ["line"], reviewed ? { reviewed } : {}) }), RULE({ id: "a", text: "El tope es 10", code: [code], tests: [T], ...al("agreed", ["text"], { before: "El tope es 5" }) }),
+    ] }] };
+};
 
 describe("Changes screens: page", () => {
   it("every embedded script parses, the nav leads with Changes and the container is there", () => {
@@ -343,7 +355,7 @@ describe("Changes: the detail", () => {
     await v.fire(1500);
     h = v.all();
     expect(h).not.toContain("Indexing…");
-    expect(h).toContain("2 of 5 conditions are missing to approve");
+    expect(h).toContain("2 of 6 conditions are missing to approve");
     expect(h).toContain("<b>3 untested</b>");
     expect(v.timers.filter((t) => t.live && t.ms === 1500)).toHaveLength(0);
     // Code does not wait: with the analysis still running it already lists the files.
@@ -390,7 +402,7 @@ describe("Changes: the detail", () => {
   it("Summary: the five conditions, the scope in words, reviews, the related change, what it touches and the description as plain text", async () => {
     const v = mount({ hash: hashOf(ID) });
     const h = await v.show();
-    for (const t of ["2 of 5 conditions are missing to approve", "It is approved on GitHub", "CI is green", "5 of 5 checks passed", "No conflicts with main", "6 of 6 pass", "3 of the 8 affected rules have no test", "61 %, the minimum is 80 %", "See which", "See the uncovered", "Met", "Missing"]) expect(h).toContain(t);
+    for (const t of ["2 of 6 conditions are missing to approve", "It is approved on GitHub", "CI is green", "5 of 5 checks passed", "No conflicts with main", "6 of 6 pass", "3 of the 8 affected rules have no test", "61 %, the minimum is 80 %", "See which", "See the uncovered", "Met", "Missing"]) expect(h).toContain(t);
     expect(h).toContain("Scope of the change");
     expect(h).toContain("It reaches 1 feature, 1 screen, 2 endpoints, 1 table.");
     expect(h).toContain("It changes code that writes to subscriptions.");
@@ -409,7 +421,7 @@ describe("Changes: the detail", () => {
   it("Summary in Castellano: the sentence is built with the numbers and the engine's reasons are not repeated in English", async () => {
     const v = mount({ hash: hashOf(ID), lang: "es" });
     const h = await v.show();
-    for (const t of ["Faltan 2 de 5 condiciones para aprobar", "Se aprueba en GitHub", "Cumple", "Falta", "Alcance del cambio", "Llega a 1 funcionalidad, 1 pantalla, 2 endpoints, 1 tabla.", "Cambia código que escribe en subscriptions.", "Lo usan otros repositorios: tienda-web.", "Lo usan otros repositorios", "Revisiones", "Cambio relacionado", "Qué toca", "Casos de uso", "Pantallas", "Tablas", "Descripción", "Ver cuáles", "Ver sin cubrir", "Ver tests", "Aprobó", "Pendiente", "hace 2 horas", "Abrir en GitHub", "PR abierto", "Resumen", "Código", "Mapa", "3 sin test"]) expect(h).toContain(t);
+    for (const t of ["Faltan 2 de 6 condiciones para aprobar", "Se aprueba en GitHub", "Cumple", "Falta", "Alcance del cambio", "Llega a 1 funcionalidad, 1 pantalla, 2 endpoints, 1 tabla.", "Cambia código que escribe en subscriptions.", "Lo usan otros repositorios: tienda-web.", "Lo usan otros repositorios", "Revisiones", "Cambio relacionado", "Qué toca", "Casos de uso", "Pantallas", "Tablas", "Descripción", "Ver cuáles", "Ver sin cubrir", "Ver tests", "Aprobó", "Pendiente", "hace 2 horas", "Abrir en GitHub", "PR abierto", "Resumen", "Código", "Mapa", "3 sin test"]) expect(h).toContain(t);
   });
 
   it("a condition with no data says so and why", async () => {
@@ -782,6 +794,73 @@ describe("Changes: Tests", () => {
       await v.click("run"); await v.click("run-no");
       const h = v.el("ch-body").innerHTML;
       for (const t of ["lines 3 to 5", "Its block was not found in this version of the file", "no &#60;b&#62;way", 'data-a="block-retry"']) expect(h, t).toContain(t);
+    });
+  });
+
+  describe("rules that already stood and the change alters", () => {
+    const open = async (q = "", o: object = {}) => { const v = mount({ hash: hashOf(ID, "tests", q), analysis: { status: "done", analysis: ALTERED() }, ...o }); await v.show(); return v; };
+    const body = (v: ReturnType<typeof mount>) => v.el("ch-body").innerHTML;
+
+    it("are what Tests opens with, the ones nothing guards first and the guarded ones folded; a new rule is not one", async () => {
+      const v = await open(), h = body(v);
+      for (const t of ["4 rules that already stood are altered by this change", "In 1 use case of 1 feature", "<b>0 of 4</b> reviewed", "Look at first", "With a test that guards them", "Before it said: «El tope es 5»", "The change edits its text.", "Rules the change removes", "Se avisa por SMS", "Regla sin &#60;b&#62;red&#60;/b&#62;", "The line that fulfills it changed."]) expect(h, t).toContain(t);
+      expect(h).not.toContain("Regla nueva");
+      expect(h).not.toContain("Regla cuidada");
+      expect(v.el("ch-filter").innerHTML).toMatch(/data-k="altered" aria-pressed="true">Alter existing rules <span class="ch-soft">4/);
+      expect(v.el("ch-tabs").innerHTML).toContain('<b class="warn">4 altered</b>');
+      await v.click("alt-more", "");
+      expect(body(v)).toContain("Regla cuidada");
+      await v.click("tfilter", "all");
+      expect(body(v)).toContain("Regla nueva");
+      expect(body(v)).toContain("Already stood, altered");
+      // The alert stays, whatever is listed under it.
+      expect(body(v)).toContain("4 rules that already stood");
+    });
+
+    it("'Still holds' is told to the server by what changed, and what it answers is shown, with its undo", async () => {
+      const v = await open(), k = "tienda/feat-sub|r2";
+      await v.click("alt-ok", k);
+      expect(v.calls.find((c) => c.url === "/api/changes/review")).toMatchObject({ method: "POST", body: { id: ID, keys: ["k-unguarded"], still: true }, token: "tok" });
+      expect(body(v)).toContain("<b>1 of 4</b> reviewed");
+      expect(body(v)).toContain("✔ Still holds");
+      expect(v.el("ch-tabs").innerHTML).toContain("3 altered");
+      await v.click("alt-undo", k);
+      expect(v.calls.filter((c) => c.url === "/api/changes/review")[1]!.body).toMatchObject({ still: false });
+    });
+
+    it("'See what changed' opens its code; 'It's wrong' asks what is, and the code option leaves the request half written", async () => {
+      const v = await open(), k = "tienda/feat-sub|r2";
+      await v.click("alt-see", k);
+      expect(v.calls.some((c) => c.url.includes("/api/changes/code") && c.url.includes("src%2Fpause.ts"))).toBe(true);
+      await v.click("alt-bad", k);
+      expect(body(v)).toContain("The code broke the rule");
+      await v.click("alt-code", k);
+      const box = /<div id="(ch-bk-\d+)">/.exec(body(v))!, html = v.el(box[1]!).innerHTML || body(v);
+      expect(html).toContain("This rule must still hold: «Regla sin &#60;b&#62;red&#60;/b&#62;».");
+    });
+
+    it("with the case of the link all its rules are in view; a change that alters none says nothing of it", async () => {
+      const v = await open("?case=" + encodeURIComponent(CASE_P));
+      expect(body(v)).toContain("Regla nueva");
+      expect(body(v)).not.toContain("ch-alt-t");
+      const none = mount({ hash: hashOf(ID, "tests") });
+      await none.show();
+      expect(none.el("ch-body").innerHTML).not.toContain("already stood");
+      expect(none.el("ch-filter").innerHTML).not.toContain('data-k="altered"');
+    });
+
+    it("the summary, the list and the map say it too", async () => {
+      const pr = mount({ hash: hashOf(ID), analysis: { status: "done", analysis: ALTERED() } });
+      const h = await pr.show();
+      expect(h).toContain("4 of the 4 altered rules are to be reviewed");
+      expect(h).toContain("/tests?rules=altered");
+      const br = mount({ hash: hashOf(ID), detail: DETAIL({ change: change({ kind: "branch" }) }), analysis: { status: "done", analysis: ALTERED() } });
+      expect(await br.show()).toContain("<b>4 rules that already stood</b> to review: this change alters them. <span class=\"ch-mid\">3 to look at first.");
+      const list = mount({ hash: "#/changes", list: LIST({ changes: [branch({ checks: [check("existing", "unmet", { total: 4, pending: 4, first: 3, broken: 0 })] })] }) });
+      expect(await list.show()).toContain("4 altered rules · 3 to look at first");
+      const es = mount({ lang: "es", hash: hashOf(ID, "tests"), analysis: { status: "done", analysis: ALTERED() } });
+      await es.show();
+      for (const t of ["4 reglas que ya existían pasan por código o tests que este cambio modificó", "Mirar primero", "Sigue valiendo", "Nada las cuidaba"]) expect(es.el("ch-body").innerHTML, t).toContain(t);
     });
   });
 
