@@ -189,6 +189,19 @@ export function analyzeChange(input: {
     });
   const relOf = (file: string) => (file.startsWith(own) ? file.slice(own.length) : null);
 
+  /**
+   * The change edits this test: the lines of its case, up to where the next one starts. Another case of the same file says
+   * nothing about the rule. The whole file, if the rule cites it whole or the index does not know where the case is.
+   */
+  const testEdited = (t: CardSpec["tests"][number]): boolean => {
+    const rel = relOf(t.file);
+    if (rel === null || !changedPaths.has(rel) || deleted.has(rel)) return false;
+    const all = ix.structure.get(t.file)?.cases ?? [];
+    const c = t.case === undefined ? undefined : all.find((x) => x.name === t.case && (t.line === undefined || x.line === t.line));
+    if (!c) return true;
+    const next = Math.min(...all.filter((x) => x.line > c.line).map((x) => x.line));
+    return [...(parsed.added.get(rel) ?? []), ...(parsed.points.get(rel) ?? [])].some((l) => l >= c.line && l < next);
+  };
   const affect = (spec: CardSpec, cites: Cite[]): "changed" | "reached" | null => {
     let how: "changed" | "reached" | null = null;
     for (const c of cites) {
@@ -201,7 +214,7 @@ export function analyzeChange(input: {
       if ((c.key && reachedAll.has(c.key)) || (c.line === null && !c.key && reachedFiles.has(c.file))) how = "reached";
     }
     // The test that verifies it is edited by the change: the rule is changing, wherever its code is.
-    if (spec.tests.some((t) => { const rel = relOf(t.file); return rel !== null && changedPaths.has(rel) && !deleted.has(rel); })) return "changed";
+    if (spec.tests.some(testEdited)) return "changed";
     return how;
   };
 
