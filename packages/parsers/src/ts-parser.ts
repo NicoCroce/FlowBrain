@@ -1067,6 +1067,24 @@ function extract(repo: SourceRepo, progress?: (fraction: number) => void): Extra
     return type?.kind === ts.SyntaxKind.AnyKeyword;
   };
   /**
+   * The components a tag can draw: its own declaration, or the ones its variable chooses between
+   * (`const List = isMobile ? Cards : Table`, `const Icon = icon ?? Default`). Each of them may be the one drawn.
+   */
+  const drawnBy = (d: ts.Declaration, seen = new Set<ts.Node>()): ts.Declaration[] => {
+    if (seen.has(d)) return [];
+    seen.add(d);
+    if (isFunction(d) || ts.isClassDeclaration(d)) return [d];
+    if (!ts.isVariableDeclaration(d) || !d.initializer) return [];
+    const of = (e: ts.Expression): ts.Declaration[] => {
+      const x = withoutWrapper(e);
+      if (ts.isConditionalExpression(x)) return [...of(x.whenTrue), ...of(x.whenFalse)];
+      if (ts.isBinaryExpression(x) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(x.operatorToken.kind)) return [...of(x.left), ...of(x.right)];
+      const t = ts.isIdentifier(x) || ts.isPropertyAccessExpression(x) ? declOf(x) : undefined;
+      return t ? drawnBy(t, seen) : [];
+    };
+    return [...new Set(of(d.initializer))];
+  };
+  /**
    * The expression is a value being handed over (argument, object property, JSX attribute or return), not something
    * that is called nor a receiver.
    */
@@ -1441,7 +1459,7 @@ function extract(repo: SourceRepo, progress?: (fraction: number) => void): Extra
         // `<Form />` draws (calls) the component.
         const t = n.tagName;
         const d = ts.isIdentifier(t) || ts.isPropertyAccessExpression(t) ? declOf(t) : undefined;
-        if (d && (isFunction(d) || ts.isClassDeclaration(d))) add(d, n);
+        for (const x of d ? drawnBy(d) : []) add(x, n);
       } else if ((ts.isPropertyAccessExpression(n) || ts.isIdentifier(n)) && asValue(n)) {
         // A function passed as a value (`mutationFn: api.remove`, `onClick={save}`, `.then(process)`) is going to be
         // called.
@@ -2490,6 +2508,42 @@ function extract(repo: SourceRepo, progress?: (fraction: number) => void): Extra
     }
     return null;
   };
+  const INSTANCE_SEQ = new Set(["save", "update", "destroy", "increment", "decrement", "restore"]);
+  const INSTANCE_MONGO = new Set(["save", "updateOne", "replaceOne", "deleteOne", "remove"]);
+  /**
+   * The model of a row or document already in hand, which writes itself (`const order = await Order.findByPk(id);
+   * await order.update({ status })`, `user.save()`): from the query or the constructor its variable comes from, the list a
+   * loop goes over, or the declared type of the parameter.
+   */
+  const instanceModel = (recv: ts.Expression, model: (e: ts.Expression) => { name: string; table: string | null } | null): { name: string; table: string | null } | null => {
+    const from = (e: ts.Expression | undefined, seen: Set<ts.Node>): { name: string; table: string | null } | null => {
+      if (!e) return null;
+      let x = withoutWrapper(e);
+      while (ts.isAwaitExpression(x)) x = withoutWrapper(x.expression);
+      if (ts.isConditionalExpression(x)) return from(x.whenTrue, seen) ?? from(x.whenFalse, seen);
+      if (ts.isBinaryExpression(x) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(x.operatorToken.kind)) return from(x.left, seen) ?? from(x.right, seen);
+      if (ts.isNewExpression(x)) return model(x.expression);
+      if (ts.isCallExpression(x) && ts.isPropertyAccessExpression(x.expression)) {
+        // A query may carry on (`Order.findById(id).populate("user")`): the model is where the chain starts.
+        if (/^(find|create|build|bulkCreate|upsert|insertMany)/.test(x.expression.name.text)) { const m = model(x.expression.expression); if (m) return m; }
+        return from(x.expression.expression, seen);
+      }
+      if (!ts.isIdentifier(x)) return null;
+      const d = declOf(x);
+      if (!d || seen.has(d)) return null;
+      seen.add(d);
+      // `const [order] = await Order.findOrCreate(…)`: the first one is the row.
+      if (ts.isBindingElement(d) && ts.isArrayBindingPattern(d.parent) && d.parent.elements[0] === d && ts.isVariableDeclaration(d.parent.parent)) return from(d.parent.parent.initializer, seen);
+      if (!ts.isVariableDeclaration(d) && !ts.isParameter(d)) return null;
+      const loop = ts.isVariableDeclaration(d) && ts.isForOfStatement(d.parent.parent) ? d.parent.parent.expression : null;
+      if (loop) return from(loop, seen);
+      if (d.initializer) return from(d.initializer, seen);
+      return d.type && ts.isTypeReferenceNode(d.type) && ts.isIdentifier(d.type.typeName) ? model(d.type.typeName) : null;
+    };
+    const x = withoutWrapper(recv);
+    // Only a variable: `Order.update(…)` and `Order.findOne(…).update(…)` are not a row in hand.
+    return ts.isIdentifier(x) ? from(x, new Set()) : null;
+  };
   /** `User.init({…}, { tableName: "users" })`: the table of a Sequelize model that does not say it in a decorator. */
   const initTable = new Map<ts.Node, string>();
   if (usesSequelize) {
@@ -2691,6 +2745,11 @@ function extract(repo: SourceRepo, progress?: (fraction: number) => void): Extra
           if (o && OPS_SEQ_READS.has(op)) included(property(o, "include"));
           return out;
         }
+      }
+      const row = (usesSequelize && INSTANCE_SEQ.has(op) ? instanceModel(recv, sequelizeModel) : null) ?? (usesMongoose && INSTANCE_MONGO.has(op) ? instanceModel(recv, mongooseModel) : null);
+      if (row) {
+        out.push({ model: row.name, table: row.table, verb: "writes_to", ...cols(/^(update|updateOne|replaceOne)$/.test(op) ? objectColumns(a[0]) : /^(increment|decrement)$/.test(op) && literal(a[0]) ? [literal(a[0])!] : []) });
+        return out;
       }
       if ((usesMongoose || usesMongo) && (OPS_MONGO_READS.has(op) || OPS_MONGO_WRITES.has(op))) {
         const col = usesMongo ? mongoCollection(recv) : null;

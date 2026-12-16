@@ -1,0 +1,1 @@
+{ "name": "instances", "version": "1.0.0", "dependencies": { "sequelize": "6", "mongoose": "8", "react": "19" } }

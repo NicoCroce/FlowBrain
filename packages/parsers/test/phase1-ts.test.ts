@@ -200,6 +200,27 @@ describe("item 7 · data accesses with table and columns: TypeORM, Sequelize, Mo
   });
 });
 
+describe("a row in hand writes itself, and a tag may choose its component (dec. 334, fixtures/phase1/instances)", () => {
+  const x = extract("instances");
+  it("`order.update()`, `save()`, `destroy()`… of a row that came from its model is a write to its table", () => {
+    const of = (file: string) => x.tables.filter((t) => t.file === file).map((t) => `${t.line} ${t.verb} ${t.model} ${(t.columns ?? []).join(",")}`.trim());
+    expect(of("src/sequelize.ts")).toEqual([
+      "7 reads_from Order",
+      "9 writes_to Order status",
+      "14 writes_to Order",
+      "17 reads_from Order status",
+      "17 writes_to Order",
+      "20 writes_to Order views",
+      "23 writes_to Order code",
+      "24 writes_to Order",
+    ]);
+    expect(of("src/mongoose.ts")).toEqual(["6 reads_from Note", "8 writes_to Note"]);
+  });
+  it("`const View = mobile ? Cards : Table` then `<View />` draws both", () => {
+    expect(invokes(x, "src/List.tsx").sort()).toEqual(["List -> src/Cards.tsx#Cards", "List -> src/Empty.tsx#Empty", "List -> src/Table.tsx#Table"]);
+  });
+});
+
 describe("item 8 · framework entries: queues, workers, events, sockets, subscribers and commands (fixtures/phase1/entrypoints)", async () => {
   it("each one is a QUEUE, EVENT or COMMAND endpoint", () => {
     expect(endpoints(extract("entrypoints"))).toEqual([
