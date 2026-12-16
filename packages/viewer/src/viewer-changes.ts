@@ -415,8 +415,9 @@ export const CHANGES_JS = String.raw`
     }
     return why;
   }
+  var CONDITIONS = ["existing", "ci", "conflicts", "tests", "rules", "coverage"];
   function conditionsCard(d) {
-    var c = d.change, A = anaOf(), checks = A ? A.checks : c.checks, order = ["existing", "ci", "conflicts", "tests", "rules", "coverage"];
+    var c = d.change, A = anaOf(), checks = A ? A.checks : c.checks, order = CONDITIONS;
     var list = order.map(function (id) { var r = null; (checks || []).forEach(function (x) { if (x.id === id) r = x; }); return r || { id: id, state: "unknown", data: {}, why: L("No data yet.", "Todavía sin dato.") }; });
     var lacking = list.filter(function (x) { return x.state !== "met"; }).length, host = c.provider ? PROV[c.provider] : "";
     var TITLE = { existing: L("Tests that were already there", "Tests que ya existían"), ci: L("CI is green", "CI en verde"), conflicts: L("No conflicts with ", "Sin conflictos con ") + esc(c.base || L("the base", "la base")), tests: L("Tests of the change", "Tests del cambio"), rules: L("Rules with a test", "Reglas con test"), coverage: L("Coverage of the changed lines", "Cobertura de las líneas cambiadas") };
@@ -435,62 +436,128 @@ export const CHANGES_JS = String.raw`
     return '<section class="ch-card" style="flex:3 1 560px"><div class="ch-row ch-sp" style="padding-bottom:12px"><h2>' + (lacking ? L(num(lacking) + " of " + num(list.length) + " conditions are missing to approve", "Faltan " + num(lacking) + " de " + num(list.length) + " condiciones para aprobar") : L("All " + num(list.length) + " conditions to approve are met", "Se cumplen las " + num(list.length) + " condiciones para aprobar")) + "</h2>" +
       (host ? '<span class="ch-s ch-soft">' + L("It is approved on " + host, "Se aprueba en " + host) + "</span>" : "") + "</div>" + rows + "</section>";
   }
-  function noPrCard(d) {
-    var c = d.change, bits = [];
-    if (c.unpublished) bits.push(L("The branch exists only on this machine: publish it with git push.", "La rama existe solo en esta máquina: publicala con git push."));
-    else if (c.ahead > 0) bits.push(pl(c.ahead, "commit has no pull request yet.", "commits have no pull request yet.", "commit todavía no tiene un PR.", "commits todavía no tienen un PR."));
-    if (c.worktree && c.worktree.dirty > 0) bits.push(pl(c.worktree.dirty, "file is not committed.", "files are not committed.", "archivo no está commiteado.", "archivos no están commiteados."));
-    return '<section class="ch-card ch-stack" style="flex:3 1 560px"><h2>' + L("This is not a pull request yet", "Esto todavía no es un PR") + '</h2><p class="ch-mid">' + L("Only a pull request is approved. When this branch has one, the six conditions (tests that were already there, CI, conflicts, tests, rules with a test and coverage) are judged here.", "Solo se aprueba un PR. Cuando esta rama tenga uno, acá se evalúan las seis condiciones (tests que ya existían, CI, conflictos, tests, reglas con test y cobertura).") + "</p>" + (bits.length ? '<p class="ch-s ch-mid">' + esc(bits.join(" ")) + "</p>" : "") + "</section>";
-  }
-  function reachSentence(r) {
-    var parts = [];
-    if (r.features.length) parts.push(pl(r.features.length, "feature", "features", "funcionalidad", "funcionalidades"));
-    if (r.screens.length) parts.push(pl(r.screens.length, "screen", "screens", "pantalla", "pantallas"));
-    if (r.endpoints.length) parts.push(pl(r.endpoints.length, "endpoint", "endpoints", "endpoint", "endpoints"));
-    if (r.tables.length) parts.push(pl(r.tables.length, "table", "tables", "tabla", "tablas"));
-    var s = parts.length ? L("It reaches ", "Llega a ") + parts.join(", ") + "." : L("It reaches no known feature, screen, endpoint or table.", "No llega a ninguna funcionalidad, pantalla, endpoint ni tabla conocida.");
-    var wr = r.tables.filter(function (t) { return t.writes; }).map(function (t) { return t.name; });
-    if (wr.length) s += " " + L("It changes code that writes to ", "Cambia código que escribe en ") + wr.join(", ") + ".";
-    if (r.otherRepos.length) s += " " + L("Other repositories use it: ", "Lo usan otros repositorios: ") + r.otherRepos.join(", ") + ".";
-    return s;
-  }
   var LEVEL = function (l) { return { low: [L("Low", "Bajo"), "ch-ok"], medium: [L("Medium", "Medio"), "ch-blu"], high: [L("High", "Alto"), "ch-att"] }[l] || [l, ""]; };
-  function sideCards(d) {
-    var A = anaOf(), c = d.change, out = "";
+  // ---------- Summary: how it is, what is left and what it can break ----------
+  var sumCheck = function (d, id) { var A = anaOf(), r = null; ((A ? A.checks : d.change.checks) || []).forEach(function (x) { if (x.id === id) r = x; }); return r || { id: id, state: "unknown", data: {} }; };
+  var intoOf = function (d) { return d.into || { behind: null, conflicts: null }; };
+  var namesBox = function (k, title, xs) { return '<details class="tf" data-d="' + esc(k) + '"' + isOpen(k, false) + "><summary>" + title + '</summary><ul class="ch-list">' + xs.map(function (x) { return "<li>" + x + "</li>"; }).join("") + "</ul></details>"; };
+  // What is left to do, in the order it is worth doing it. Each step takes to where it is done.
+  function stepsOf(d) {
+    var c = d.change, A = anaOf(), out = [], into = intoOf(d), base = esc(c.base || L("the base", "la base")), x;
+    var step = function (text, href, label, extra) { out.push("<li><div class=\"ch-row ch-sp\"><span>" + text + "</span>" + (href ? '<a class="ch-s" href="' + esc(href) + '"' + (extra || "") + ">" + label + "</a>" : "") + "</div>"); };
+    if (sumCheck(d, "conflicts").state === "unmet") {
+      var fs = into.conflicts || [];
+      step(L("Bring " + base + " in: ", "Traer " + base + ": ") + (into.behind ? L("it is " + plural(into.behind, "commit", "commits") + " behind and ", "está " + plural(into.behind, "commit", "commits") + " atrás y ") : "") + (fs.length ? L("it conflicts in " + plural(fs.length, "file", "files"), "choca en " + plural(fs.length, "archivo", "archivos")) : L("it has conflicts", "tiene conflictos")));
+      if (fs.length) out[out.length - 1] += namesBox("sum-conf", L("Which files", "Qué archivos"), fs.map(function (f) { return "<code>" + esc(f) + "</code>"; }));
+    }
+    if (sumCheck(d, "ci").state === "unmet") { var bad = null; ((c.ci && c.ci.pending) || []).forEach(function (p) { if (!bad && isHttps(p.url)) bad = p; }); step(L("Fix the CI: it is failing", "Arreglar el CI: está fallando"), bad && bad.url, L("See the CI", "Ver el CI"), ' target="_blank" rel="noopener noreferrer"'); }
     if (A) {
-      var lv = LEVEL(A.reach.level);
-      out += '<section class="ch-card ch-stack"><div class="ch-row ch-sp"><h2>' + L("Scope of the change", "Alcance del cambio") + "</h2>" + chip(lv[1], esc(lv[0])) + '</div><p class="ch-mid">' + esc(reachSentence(A.reach)) + "</p>" +
-        A.reach.reasons.filter(function (t) { return /no known caller/.test(t); }).map(function (t) { return '<p class="ch-s ch-soft">' + esc(say(t)) + "</p>"; }).join("") + "</section>";
-    } else out += '<section class="ch-card ch-stack"><h2>' + L("Scope of the change", "Alcance del cambio") + "</h2>" + stageInline() + "</section>";
+      x = sumCheck(d, "tests");
+      if (x.state === "unmet") step(Number(x.data.failed) ? pl(Number(x.data.failed), "test fails: fix it", "tests fail: fix them", "test falla: hay que arreglarlo", "tests fallan: hay que arreglarlos") : L("Run the tests again: the last run failed", "Correr los tests de nuevo: la última corrida falló"), link("tests"), L("See tests", "Ver tests"));
+      else if (x.state === "unknown" && A.run.command && A.run.status !== "running") step(L("Run the tests: there are no results yet", "Correr los tests: todavía no hay resultados"), link("tests"), L("Go to run them", "Ir a correrlos"));
+      var n = toReview(A), first = (A.altered || []).filter(function (t) { return t.level !== "setup" && !t.reviewed; }).length;
+      if (n) step(L("Review " + pl(n, "test", "tests") + " that " + (n === 1 ? "was" : "were") + " already there and this change alters", "Revisar " + pl(n, "", "", "test que ya existía y este cambio altera", "tests que ya existían y este cambio altera")) + (first && first < n ? ' <span class="ch-mid">' + L(num(first) + " to look at first", num(first) + " para mirar primero") + "</span>" : ""), link("tests", { show: "altered" }), L("Review", "Revisar"));
+      x = sumCheck(d, "rules");
+      if (x.state === "unmet") step(L("Cover " + pl(Number(x.data.missing), "rule with no test", "rules with no test"), "Cubrir " + pl(Number(x.data.missing), "", "", "regla sin test", "reglas sin test")), link("tests"), L("See which", "Ver cuáles"));
+      x = sumCheck(d, "coverage");
+      if (x.state === "unmet") step(L("Raise the coverage: " + num(x.data.percent) + " %, the minimum is " + num(x.data.minimum) + " %", "Subir la cobertura: " + num(x.data.percent) + " %, el mínimo es " + num(x.data.minimum) + " %"), link("code"), L("See the uncovered", "Ver sin cubrir"), ' data-a="unc"');
+    }
+    if (c.worktree && c.worktree.dirty > 0) step(L("Commit " + pl(c.worktree.dirty, "file", "files"), "Commitear " + pl(c.worktree.dirty, "", "", "archivo", "archivos")));
+    if (c.kind !== "pr" && c.unpublished) step(L("Publish the branch: it exists only on this machine", "Publicar la rama: existe solo en esta máquina"));
+    return out.map(function (s) { return s + "</li>"; });
+  }
+  function verdictCard(d) {
+    var c = d.change, A = anaOf(), steps = stepsOf(d), pr = c.kind === "pr", title, sub = "", tone = steps.length ? "" : " ok";
+    if (pr) {
+      var lack = CONDITIONS.filter(function (id) { return sumCheck(d, id).state !== "met"; }).length;
+      title = !lack ? L("Ready to approve", "Listo para aprobar") : !A ? L("What is known so far", "Lo que se sabe hasta ahora") : L("Not ready to approve yet", "Todavía no está listo para aprobar");
+      if (lack) tone = "";
+    } else title = !A ? L("What is known so far", "Lo que se sabe hasta ahora") : steps.length ? L("Not ready for a pull request yet", "Todavía no está lista para un PR") : L("Ready to open a pull request", "Lista para abrir un PR");
+    if (!A) tone = " wait";
+    if (A) {
+      var direct = A.cases.filter(function (x) { return x.how === "changed"; }).length, used = A.cases.length - direct;
+      sub = !A.cases.length ? L("No use case reaches the code that changes.", "Ningún caso de uso llega al código que cambia.") :
+        (direct ? L("It changes " + plural(direct, "use case", "use cases"), "Cambia " + plural(direct, "caso de uso", "casos de uso")) : L("It changes no use case", "No cambia ningún caso de uso")) + (used ? L(direct ? "; " + (used === 1 ? "1 more uses" : num(used) + " more use") + " that code" : ", but " + (used === 1 ? "1 uses" : num(used) + " use") + " that code", direct ? "; " + (used === 1 ? "otro usa" : "otros " + num(used) + " usan") + " ese código" : ", pero " + (used === 1 ? "1 usa" : num(used) + " usan") + " ese código") : "") + ".";
+    }
+    var lv = A ? LEVEL(A.reach.level) : null;
+    return '<section class="ch-card ch-stack ch-verdict' + tone + '"><div class="ch-row ch-sp" style="align-items:flex-start"><div><h2>' + title + "</h2>" + (sub ? '<p class="ch-mid">' + sub + "</p>" : "") + "</div>" +
+      (lv ? chip(lv[1], L("Scope: ", "Alcance: ") + esc(lv[0].toLowerCase())) : "") + "</div>" +
+      (steps.length ? '<ol class="ch-steps">' + steps.join("") + "</ol>" : "") + (!pr && A && !steps.length && c.ahead > 0 ? '<p class="ch-s ch-mid">' + pl(c.ahead, "commit has no pull request yet.", "commits have no pull request yet.", "commit todavía no tiene un PR.", "commits todavía no tienen un PR.") + "</p>" : "") + "</section>";
+  }
+  var segs = function (xs) { return '<div class="ch-seg" aria-hidden="true">' + xs.filter(function (x) { return x[0]; }).map(function (x) { return '<i style="flex:' + x[0] + " 1 0;background:" + x[1] + '"></i>'; }).join("") + "</div>"; };
+  function tilesHtml(d) {
+    var A = anaOf(), into = intoOf(d), cf = sumCheck(d, "conflicts"), base = esc(d.change.base || L("the base", "la base")), out = "", x;
+    var tile = function (label, big, sub, cls, bar) { out += '<div><span class="ch-s ch-mid">' + label + '</span><b class="' + (cls || "") + '">' + big + "</b>" + (bar || "") + '<span class="ch-s ch-soft">' + sub + "</span></div>"; };
+    if (A) {
+      x = sumCheck(d, "rules").data;
+      var tot = Number(x.total) || 0, miss = Number(x.missing) || 0;
+      tile(L("Rules with a test", "Reglas con test"), tot ? L(num(tot - miss) + " of " + num(tot), num(tot - miss) + " de " + num(tot)) : "—", tot ? (miss ? L(num(miss) + " with no test", num(miss) + " sin test") : L("None is missing", "No falta ninguna")) : L("No rule is affected", "Ninguna regla afectada"), tot ? (miss ? "warn" : "ch-tok") : "", tot ? segs([[tot - miss, "var(--good)"], [miss, "var(--attention)"]]) : "");
+      var all = (A.altered || []).length, left = toReview(A);
+      tile(L("Existing tests to review", "Tests existentes por revisar"), num(left), all ? L(num(all - left) + " of " + num(all) + " reviewed", num(all - left) + " de " + num(all) + " revisados") : L("The change alters none", "El cambio no altera ninguno"), left ? "warn" : "ch-tok");
+    }
+    var late = into.behind === null || into.behind === undefined ? "" : into.behind ? L(plural(into.behind, "commit", "commits") + " behind " + base, plural(into.behind, "commit", "commits") + " atrás de " + base) : L("Up to date with " + base, "Al día con " + base);
+    var nf = (into.conflicts || []).length;
+    tile(L("Conflicts with ", "Conflictos con ") + base, cf.state === "met" ? L("None", "Ninguno") : cf.state === "unmet" ? (nf ? plural(nf, L("file", "archivo"), L("files", "archivos")) : L("Yes", "Sí")) : L("No data", "Sin dato"), late || (cf.why ? esc(say(cf.why)) : ""), cf.state === "met" ? "ch-tok" : cf.state === "unmet" ? "warn" : "");
+    if (A) {
+      var ch = A.coverage.changed, pct = ch && ch.total ? Math.floor(ch.covered * 100 / ch.total) : null, run = A.run, ran = run.passed + run.failed;
+      tile(L("Coverage of what changed", "Cobertura de lo que cambió"), pct === null ? (ch ? "—" : L("No data", "Sin dato")) : num(pct) + " %", pct === null ? (ch ? L("It adds no lines to cover", "No agrega líneas para cubrir") : A.run.status === "never" ? L("The tests were not run yet", "Falta correr los tests") : esc(say(A.coverage.why || ""))) : (ran ? L(num(run.passed) + " of " + num(ran) + " tests pass", num(run.passed) + " de " + num(ran) + " tests pasan") : L("The minimum is " + num(A.coverage.minimum) + " %", "El mínimo es " + num(A.coverage.minimum) + " %")), pct === null ? "" : pct >= A.coverage.minimum ? "ch-tok" : "warn", pct === null ? "" : segs([[ch.covered, "var(--good)"], [ch.total - ch.covered, "var(--attention)"]]));
+    }
+    return '<div class="ch-tiles">' + out + "</div>";
+  }
+  // How much of the change is the product, its tests and the rest: the size alone does not say what there is to read.
+  function madeCard(d) {
+    var K = { product: [L("Product", "Producto"), "var(--primary)"], test: [L("Tests", "Tests"), "var(--good)"], other: [L("Configuration and others", "Configuración y otros"), "var(--soft)"] }, n = { product: [0, 0], test: [0, 0], other: [0, 0] };
+    d.files.forEach(function (f) { var k = f.kind || (f.test ? "test" : "product"); n[k][0] += f.additions + f.deletions; n[k][1]++; });
+    var total = n.product[0] + n.test[0] + n.other[0], ks = Object.keys(K);
+    if (!d.files.length) return "";
+    return '<section class="ch-card ch-stack"><div class="ch-row ch-sp"><h2>' + L("What it is made of", "De qué está hecho") + '</h2><span class="ch-s ch-soft">' + pl(total, "line touched", "lines touched", "línea tocada", "líneas tocadas") + "</span></div>" +
+      (total ? '<div class="ch-made">' + segs(ks.map(function (k) { return [n[k][0], K[k][1]]; })) + "</div>" : "") + '<div class="ch-row ch-s">' + ks.filter(function (k) { return n[k][1]; }).map(function (k) { return '<span class="ch-key"><i style="background:' + K[k][1] + '"></i>' + K[k][0] + ": <b>" + num(n[k][0]) + '</b> <span class="ch-soft">' + L("in " + plural(n[k][1], "file", "files"), "en " + plural(n[k][1], "archivo", "archivos")) + "</span></span>"; }).join("") + "</div></section>";
+  }
+  function casesCard(A) {
+    var of = function (c) { var f = 0, m = 0; c.rules.forEach(function (r) { if (failedOf(r)) f++; else if (r.missing) m++; }); return { bad: f, miss: m, ok: c.rules.length - f - m, n: c.rules.length }; };
+    var max = 1, sum = function (cs) { return cs.map(of).reduce(function (a, b) { return { bad: a.bad + b.bad, miss: a.miss + b.miss, ok: a.ok + b.ok, n: a.n + b.n }; }, { bad: 0, miss: 0, ok: 0, n: 0 }); };
+    var order = function (cs) { return cs.slice().sort(function (a, b) { var x = of(a), y = of(b); return y.bad - x.bad || y.miss - x.miss || y.n - x.n; }); };
+    A.cases.forEach(function (c) { max = Math.max(max, c.rules.length); });
+    var bar = function (t) { return '<div style="width:' + Math.max(4, Math.round(Math.min(1, t.n / max) * 100)) + '%">' + segs([[t.ok, "var(--good)"], [t.miss, "var(--attention)"], [t.bad, "var(--bad)"]]) + "</div>"; };
+    var said = function (t) { return t.bad ? '<span class="ch-tbad">' + pl(t.bad, "rule fails", "rules fail", "regla falla", "reglas fallan") + "</span>" : t.miss ? '<span class="ch-tatt">' + L(num(t.miss) + " of " + num(t.n) + " with no test", num(t.miss) + " de " + num(t.n) + " sin test") + "</span>" : '<span class="ch-tok">' + L("All " + num(t.n) + " with a test", t.n === 1 ? "Con test" : "Las " + num(t.n) + " con test") + "</span>"; };
+    var row = function (c) { var t = of(c); return '<a class="ch-crow" href="' + link("tests", { "case": c.id }) + '"><span>' + esc(caseTitle(c)) + (c.name ? '<br><span class="ch-s ch-soft">' + esc(c.feature.name) + "</span>" : "") + "</span>" + bar(t) + '<span class="ch-s">' + said(t) + "</span></a>"; };
+    var direct = order(A.cases.filter(function (c) { return c.how === "changed"; })), used = order(A.cases.filter(function (c) { return c.how !== "changed"; })), SHOW = 8;
+    var group = function (k, title, cs, open) { var t = sum(cs); return '<details class="tf ch-cmore" data-d="' + k + '"' + isOpen(k, open) + "><summary>" + title + ' <span class="ch-s">· ' + said(t) + "</span></summary>" + cs.map(row).join("") + "</details>"; };
+    var first = direct.filter(function (_, i) { return i < SHOW; }), more = direct.filter(function (_, i) { return i >= SHOW; });
+    return '<section class="ch-card ch-stack"><div class="ch-row ch-sp"><h2>' + L("Use cases it changes", "Casos de uso que cambia") + '</h2><span class="ch-row ch-s ch-soft"><span class="ch-key"><i style="background:var(--good)"></i>' + L("Rules with a test", "Reglas con test") + '</span><span class="ch-key"><i style="background:var(--attention)"></i>' + L("With no test", "Sin test") + "</span></span></div>" +
+      (direct.length ? "<div>" + first.map(row).join("") + "</div>" : '<p class="ch-mid">' + L("It changes no use case directly.", "No cambia ningún caso de uso en forma directa.") + "</p>") +
+      (more.length ? group("sum-more", L(num(more.length) + " more that it changes", "Otros " + num(more.length) + " que cambia"), more, false) : "") +
+      (used.length ? group("sum-used", pl(used.length, "use case only uses the code that changes", "use cases only use the code that changes", "caso de uso solo usa el código que cambia", "casos de uso solo usan el código que cambia"), used, !direct.length) : "") +
+      (A.withoutCase.length ? '<p class="ch-s ch-soft">' + pl(A.withoutCase.length, "file that changes is in no use case.", "files that change are in no use case.", "archivo que cambia no está en ningún caso de uso.", "archivos que cambian no están en ningún caso de uso.") + ' <a href="' + link("tests") + '">' + L("See which", "Ver cuáles") + "</a></p>" : "") + "</section>";
+  }
+  function reachCard(A) {
+    var r = A.reach, mono = function (x) { return '<span class="ch-m">' + esc(x.name) + "</span>"; };
+    var box = function (k, n, one, many, xs) { return "<div><b>" + num(n) + '</b><span class="ch-s ch-mid">' + (n === 1 ? one : many) + "</span>" + (n ? namesBox("sum-" + k, L("See which", "Ver cuáles"), xs) : "") + "</div>"; };
+    return '<section class="ch-card ch-stack"><div class="ch-row ch-sp"><h2>' + L("How far it reaches", "Hasta dónde llega") + '</h2><a class="ch-s" href="' + link("map") + '">' + L("See on the map", "Ver en el mapa") + '</a></div><div class="ch-tiles">' +
+      box("feat", r.features.length, L("feature", "funcionalidad"), L("features", "funcionalidades"), r.features.map(function (x) { return esc(x.name); })) +
+      box("scr", r.screens.length, L("screen", "pantalla"), L("screens", "pantallas"), r.screens.map(function (x) { return esc(x.name); })) +
+      box("end", r.endpoints.length, "endpoint", "endpoints", r.endpoints.map(mono)) +
+      box("tab", r.tables.length, L("table", "tabla"), L("tables", "tablas"), r.tables.map(function (x) { return mono(x) + (x.writes ? " (" + L("writes", "escribe") + ")" : ""); })) + "</div>" +
+      (r.otherRepos.length ? '<p class="ch-mid">' + L("Other repositories use it: ", "Lo usan otros repositorios: ") + esc(r.otherRepos.join(", ")) + ".</p>" : "") +
+      r.reasons.filter(function (t) { return /no known caller/.test(t); }).map(function (t) { return '<p class="ch-s ch-soft">' + esc(say(t)) + "</p>"; }).join("") + "</section>";
+  }
+  function reviewsCard(c) {
     var RV = { approved: [L("Approved", "Aprobó"), "ch-ok"], changes_requested: [L("Asked for changes", "Pidió cambios"), "ch-bad"], commented: [L("Commented", "Comentó"), ""], pending: [L("Pending", "Pendiente"), ""] };
-    out += '<section class="ch-card ch-stack"><h2>' + L("Reviews", "Revisiones") + "</h2>" + (c.reviewers.length ? c.reviewers.map(function (r) { var x = RV[r.state] || [r.state, ""]; return '<div class="ch-row ch-sp"><span>' + esc(r.name) + "</span>" + chip(x[1], esc(x[0])) + "</div>"; }).join("") : '<p class="ch-s ch-soft">' + (c.kind === "pr" ? L("Nobody was asked to review it yet.", "Todavía no le pidieron la revisión a nadie.") : L("Only pull requests have reviews.", "Solo los PRs tienen revisiones.")) + "</p>") + "</section>";
-    if (d.related.length) out += '<section class="ch-card ch-stack"><h2>' + L("Related change", "Cambio relacionado") + "</h2>" + d.related.map(function (r) {
+    return '<section class="ch-card ch-stack"><h2>' + L("Reviews", "Revisiones") + "</h2>" + (c.reviewers.length ? c.reviewers.map(function (r) { var x = RV[r.state] || [r.state, ""]; return '<div class="ch-row ch-sp"><span>' + esc(r.name) + "</span>" + chip(x[1], esc(x[0])) + "</div>"; }).join("") : '<p class="ch-s ch-soft">' + L("Nobody was asked to review it yet.", "Todavía no le pidieron la revisión a nadie.") + "</p>") + "</section>";
+  }
+  function relatedCard(d) {
+    return !d.related.length ? "" : '<section class="ch-card ch-stack"><h2>' + L("Related change", "Cambio relacionado") + "</h2>" + d.related.map(function (r) {
       return '<p><a href="' + link("summary", null, r.id) + '" style="color:var(--text)"><b style="font-weight:600">' + esc(r.title) + "</b></a>" + (r.number != null ? ' <span class="ch-soft">#' + esc(r.number) + "</span>" : "") + '</p><p class="ch-s ch-mid">' + esc(r.repoName) + (r.provider ? L(", on ", ", en ") + PROV[r.provider] : "") + ". " + L("It uses the same branch name.", "Usa el mismo nombre de rama.") + "</p>";
     }).join("") + "</section>";
-    return out;
-  }
-  var stageInline = function () { return '<p class="ch-s ch-soft">' + L("It appears when the analysis is done.", "Aparece cuando termine el análisis.") + "</p>"; };
-  function touchCard() {
-    var A = anaOf(), mapLink = '<a class="ch-s" href="' + link("map") + '">' + L("See on the map", "Ver en el mapa") + "</a>";
-    if (!A) return '<section class="ch-card ch-stack"><div class="ch-row ch-sp"><h2>' + L("What it touches", "Qué toca") + "</h2>" + mapLink + "</div>" + stageInline() + "</section>";
-    var col = function (title, items) { return '<div><h3>' + esc(title) + "</h3>" + (items.length ? items.join("") : '<span class="ch-s ch-soft">' + L("None", "Ninguno") + "</span>") + "</div>"; };
-    var one = function (t) { return '<span class="ch-s ch-mid">' + t + "</span>"; };
-    var inCase = {};
-    var cases = A.cases.map(function (c) { inCase[c.feature.id] = true; (c.twins || []).forEach(function (f) { inCase[f] = true; }); return one(esc(caseTitle(c)) + (c.name && c.feature.name ? ' <span class="ch-soft">· ' + esc(c.feature.name) + "</span>" : "")); });
-    A.reach.features.forEach(function (f) { if (!inCase[f.id]) cases.push(one(L("Feature: ", "Funcionalidad: ") + esc(f.name))); });
-    return '<section class="ch-card ch-stack" style="gap:16px"><div class="ch-row ch-sp"><h2>' + L("What it touches", "Qué toca") + "</h2>" + mapLink + '</div><div class="ch-cols">' +
-      col(L("Use cases", "Casos de uso"), cases) + col(L("Screens", "Pantallas"), A.reach.screens.map(function (s) { return one(esc(s.name)); })) +
-      col("Endpoints", A.reach.endpoints.map(function (s) { return one('<span class="ch-m">' + esc(s.name) + "</span>"); })) +
-      col(L("Tables", "Tablas"), A.reach.tables.map(function (t) { return one('<span class="ch-m">' + esc(t.name) + "</span>" + (t.writes ? " (" + L("writes", "escribe") + ")" : "")); })) + "</div></section>";
   }
   function summaryHtml() {
     var d = detailOf();
     if (!d) return "";
-    var A = anaOf(), c = d.change;
-    var ana = ANA[c.id], top = ana && ana.status === "failed" ? failedCard(ana) : !A ? stageCard() : "";
-    return top + (A && c.kind !== "pr" ? alteredNote(A) : "") + '<div class="ch-two">' + (c.kind === "pr" ? conditionsCard(d) : noPrCard(d)) + '<div style="flex:2 1 360px;display:flex;flex-direction:column;gap:20px">' + sideCards(d) + "</div></div>" + touchCard() +
-      '<section class="ch-card ch-stack" style="gap:8px"><h2>' + L("Description", "Descripción") + "</h2>" + (c.description ? '<p class="ch-desc">' + esc(c.description) + "</p>" : '<p class="ch-s ch-soft">' + L("It has no description.", "No tiene descripción.") + "</p>") + "</section>" +
-      (A && A.notices.length ? '<section class="ch-card ch-stack"><h2>' + L("What could not be measured", "Lo que no se pudo medir") + '</h2><ul class="ch-list">' + A.notices.map(function (t) { return "<li>" + esc(say(t)) + "</li>"; }).join("") + "</ul></section>" : "");
+    var A = anaOf(), c = d.change, pr = c.kind === "pr", ana = ANA[c.id], top = ana && ana.status === "failed" ? failedCard(ana) : !A ? stageCard() : "";
+    return top + verdictCard(d) + tilesHtml(d) + madeCard(d) + (A && A.cases.length ? casesCard(A) : "") + (A ? reachCard(A) : "") +
+      (pr ? '<div class="ch-two">' + conditionsCard(d) + '<div style="flex:2 1 360px;display:flex;flex-direction:column;gap:20px">' + reviewsCard(c) + relatedCard(d) + "</div></div>" : relatedCard(d)) +
+      (c.description ? '<section class="ch-card ch-stack" style="gap:8px"><h2>' + L("Description", "Descripción") + '</h2><p class="ch-desc">' + esc(c.description) + "</p></section>" : "") +
+      (A && A.notices.length ? '<section class="ch-card">' + namesBox("sum-not", "<b>" + L("What could not be measured", "Lo que no se pudo medir") + "</b> <span class=\"ch-soft\">" + num(A.notices.length) + "</span>", A.notices.map(function (t) { return esc(say(t)); })) + "</section>" : "");
   }
 
   // ---------- Code ----------
@@ -987,12 +1054,6 @@ export const CHANGES_JS = String.raw`
       tile(L("Fail", "Fallan"), n("broken") ? num(n("broken")) : ran ? "0" : L("No data", "Sin dato"), ran ? L("They were already there and do not pass", "Ya existían y no pasan") : L("Run the tests to know", "Corré los tests para saberlo"), n("broken") ? "ch-tbad" : ran ? "" : "ch-soft") +
       tile(L("What they check changed", "Cambió lo que comprueban"), num(n("checks")), L("Edited, replaced or deleted", "Editados, reemplazados o borrados"), n("checks") ? "warn" : "") +
       tile(L("Only how they prepare", "Solo su preparación"), num(n("setup")), L("They seem to check the same", "Parecen comprobar lo mismo"), "") + "</div></section>";
-  }
-  // In the summary of a branch, which has no conditions: the same notice, in a line.
-  function alteredNote(A) {
-    var n = toReview(A), first = (A.altered || []).filter(function (t) { return t.level !== "setup" && !t.reviewed; }).length;
-    if (!n) return "";
-    return '<section class="ch-card ch-alert ch-row ch-sp"><p><b>' + pl(n, "test that was already there", "tests that were already there", "test que ya existía", "tests que ya existían") + "</b> " + L("to review: this change alters " + (n === 1 ? "it" : "them") + ".", "por revisar: este cambio " + (n === 1 ? "lo altera" : "los altera") + ".") + (first && first < n ? ' <span class="ch-mid">' + L(num(first) + " to look at first.", num(first) + " para mirar primero.") + "</span>" : "") + '</p><a href="' + link("tests", { show: "altered" }) + '">' + L(n === 1 ? "Review it" : "Review them", n === 1 ? "Revisarlo" : "Revisarlos") + "</a></section>";
   }
   function actAltered(a, k) {
     var A = anaOf(), id = CUR.id, t = A && (A.altered || []).filter(function (z) { return z.key === k; })[0];

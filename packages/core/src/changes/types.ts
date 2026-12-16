@@ -125,6 +125,8 @@ export interface ChangeFile {
   deletions: number;
   binary: boolean;
   test: boolean;
+  /** What it is for: `product`, the code of the product; `test`; `other`, configuration, documents, dependencies and generated files. */
+  kind: "product" | "test" | "other";
 }
 
 export interface DiffLine {
@@ -165,6 +167,8 @@ export interface ChangeDetail {
   deletions: number;
   /** Pull requests of other repos with the same branch name. */
   related: Array<{ id: string; title: string; number: number | null; repoName: string; provider: ProviderId | null }>;
+  /** Against the branch it goes into, as it is now: commits it lacks and files that conflict. `null`: it is not known. */
+  into: { behind: number | null; conflicts: string[] | null };
   /** The worktree's uncommitted files are part of the diff. */
   includesUncommitted: boolean;
   /** Whether the agent can be asked to change its code: only in the project's own folder, with this branch active. */

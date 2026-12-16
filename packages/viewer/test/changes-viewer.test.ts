@@ -378,8 +378,11 @@ describe("Changes: the detail", () => {
     const none = await mount({ hash: hashOf("tienda-web~branch~feat/filtro"), detail: DETAIL({ change: branch(), related: [] }) }).show();
     expect(none).not.toContain("Open on");
     expect(none).toContain("Branch with no PR");
-    expect(none).toContain("This is not a pull request yet");
-    expect(none).toContain("The branch exists only on this machine");
+    expect(none).toContain("Not ready for a pull request yet");
+    expect(none).toContain("Publish the branch: it exists only on this machine");
+    // What only a pull request has is not shown empty.
+    expect(none).not.toContain("Reviews");
+    expect(none).not.toContain("conditions are missing");
     const bb = await mount({ hash: hashOf(ID), detail: DETAIL({ change: change({ provider: "bitbucket" }) }) }).show();
     expect(bb).toContain("Open on Bitbucket");
     expect(bb).toContain("It is approved on Bitbucket");
@@ -403,29 +406,54 @@ describe("Changes: the detail", () => {
     expect(h).toContain("Try again");
   });
 
-  it("Summary: the five conditions, the scope in words, reviews, the related change, what it touches and the description as plain text", async () => {
-    const v = mount({ hash: hashOf(ID) });
+  it("Summary: how it is, what is left in order, what it is made of, its use cases and how far it reaches", async () => {
+    const files = [...FILES.map((f) => ({ ...f, kind: f.test ? "test" : f.binary ? "other" : "product" })), { path: "pnpm-lock.yaml", from: null, status: "modified", additions: 40, deletions: 7, binary: false, test: false, kind: "other" }];
+    const checks = [check("ci", "met"), check("conflicts", "unmet", { base: "main" }), ...CHECKS_ANALYSIS];
+    const v = mount({ hash: hashOf(ID), detail: DETAIL({ files, into: { behind: 42, conflicts: ["src/a<b>.ts", "src/c.ts"] }, change: change({ checks }) }), analysis: { status: "done", analysis: ANALYSIS({ checks }) } });
     const h = await v.show();
-    for (const t of ["2 of 6 conditions are missing to approve", "It is approved on GitHub", "CI is green", "5 of 5 checks passed", "No conflicts with main", "6 of 6 pass", "3 of the 8 affected rules have no test", "61 %, the minimum is 80 %", "See which", "See the uncovered", "Met", "Missing"]) expect(h).toContain(t);
-    expect(h).toContain("Scope of the change");
-    expect(h).toContain("It reaches 1 feature, 1 screen, 2 endpoints, 1 table.");
-    expect(h).toContain("It changes code that writes to subscriptions.");
-    expect(h).toContain("Other repositories use it: tienda-web.");
+    for (const t of ["Not ready to approve yet", "It changes 2 use cases.", "Scope: high", "Bring main in: it is 42 commits behind and it conflicts in 2 files", "src/a&#60;b&#62;.ts", "Cover 3 rules with no test", "Raise the coverage: 61 %, the minimum is 80 %"]) expect(h, t).toContain(t);
+    expect(h.indexOf("Bring main in")).toBeLessThan(h.indexOf("Cover 3 rules"));
+    for (const t of ["5 of 8", "3 with no test", "The change alters none", "2 files", "42 commits behind main", "61 %", "6 of 6 tests pass"]) expect(h, t).toContain(t);
+    for (const t of ["110 lines touched", "Product: <b>53</b>", "in 2 files", "Tests: <b>10</b>", "Configuration and others: <b>47</b>"]) expect(h, t).toContain(t);
+    // The ones with more rules with no test go first, and each one opens its tests.
+    expect(h).toContain(`<a class="ch-crow" href="#/change/${encodeURIComponent(ID)}/tests?case=${encodeURIComponent(CASE_P)}"`);
+    expect(h).toContain("2 of 4 with no test");
+    expect(h).toContain("1 file that changes is in no use case.");
+    for (const t of ["How far it reaches", "<b>2</b><span class=\"ch-s ch-mid\">endpoints</span>", "POST /subscriptions/:id/resume", "Mi suscripción", "(writes)", "Other repositories use it: tienda-web."]) expect(h, t).toContain(t);
     expect(h).not.toContain("it writes to a table that other repos read");
-    expect(h).toContain("Leo Paz");
-    expect(h).toContain("Approved");
-    expect(h).toContain("Pending");
-    expect(h).toContain('href="#/change/tienda-web~pr~211"');
-    for (const t of ["What it touches", "Use cases", "Screens", "Tables", "POST /subscriptions/:id/resume", "Mi suscripción", "(writes)", "Pausar una suscripción"]) expect(h).toContain(t);
+    // Of a pull request, also its conditions and who reviews it.
+    for (const t of ["3 of 6 conditions are missing to approve", "It is approved on GitHub", "CI is green", "6 of 6 pass", "Leo Paz", "Approved", "Pending", 'href="#/change/tienda-web~pr~211"']) expect(h, t).toContain(t);
     // Plain text: the HTML in the description is not interpreted and the line breaks are kept by the style.
     expect(h).toContain('<p class="ch-desc">Primera línea\nSegunda &#60;b&#62;línea&#60;/b&#62; &#38; más</p>');
     expect(h).toContain("no coverage for tienda-web");
   });
 
-  it("Summary in Castellano: the sentence is built with the numbers and the engine's reasons are not repeated in English", async () => {
+  it("Summary: the cases that only use the code go together, what fails goes first, and nothing is left out when there are many", async () => {
+    const of = (id: string, how: string, rules: object[]) => ({ id: "tienda/feat-sub|" + id, name: "Caso " + id, who: null, feature: { id: "tienda/feat-sub", name: "Suscripciones" }, how, unaffected: 0, files: [], coverage: null, rules });
+    const many = Array.from({ length: 9 }, (_, i) => of("d" + i, "changed", [RULE({ id: "a" + i, manual: "x" })]));
+    const broken = of("roto", "changed", [RULE({ id: "z", tests: [{ file: "t.spec.ts", ref: "r:t.spec.ts", line: 1, name: "n", result: "failed", change: null }] })]);
+    const v = mount({ lang: "es", hash: hashOf(ID), analysis: { status: "done", analysis: ANALYSIS({ cases: [...many, broken, of("usa", "reached", [RULE({ id: "u", missing: true })])] }) } });
+    const h = await v.show();
+    expect(h).toContain("Cambia 10 casos de uso; otro usa ese código.");
+    expect(h.indexOf("Caso roto")).toBeLessThan(h.indexOf("Caso d0"));
+    expect(h).toContain("1 regla falla");
+    expect(h).toContain("Otros 2 que cambia");
+    for (let i = 0; i < 9; i++) expect(h).toContain("Caso d" + i);
+    expect(h).toContain('data-d="sum-used"><summary>1 caso de uso solo usa el código que cambia');
+  });
+
+  it("Summary: with everything met it says so, and a branch is ready for its pull request", async () => {
+    const met = [check("existing", "met", { total: 0 }), check("tests", "met", { passed: 6, failed: 0 }), check("rules", "met", { missing: 0, total: 4 }), check("coverage", "met", { percent: 90, minimum: 80 })];
+    const analysis = { status: "done", analysis: ANALYSIS({ checks: [...CHECKS_OWN, ...met] }) };
+    expect(await mount({ hash: hashOf(ID), analysis }).show()).toContain("Ready to approve");
+    const b = await mount({ lang: "es", hash: hashOf(ID), analysis, detail: DETAIL({ into: { behind: 0, conflicts: [] }, change: branch({ id: ID, unpublished: false }) }) }).show();
+    for (const t of ["Lista para abrir un PR", "3 commits todavía no tienen un PR.", "Al día con main"]) expect(b, t).toContain(t);
+  });
+
+  it("Summary in Castellano", async () => {
     const v = mount({ hash: hashOf(ID), lang: "es" });
     const h = await v.show();
-    for (const t of ["Faltan 2 de 6 condiciones para aprobar", "Se aprueba en GitHub", "Cumple", "Falta", "Alcance del cambio", "Llega a 1 funcionalidad, 1 pantalla, 2 endpoints, 1 tabla.", "Cambia código que escribe en subscriptions.", "Lo usan otros repositorios: tienda-web.", "Lo usan otros repositorios", "Revisiones", "Cambio relacionado", "Qué toca", "Casos de uso", "Pantallas", "Tablas", "Descripción", "Ver cuáles", "Ver sin cubrir", "Ver tests", "Aprobó", "Pendiente", "hace 2 horas", "Abrir en GitHub", "PR abierto", "Resumen", "Código", "Mapa", "3 sin test"]) expect(h).toContain(t);
+    for (const t of ["Todavía no está listo para aprobar", "Alcance: alto", "Cubrir 3 reglas sin test", "Subir la cobertura: 61 %, el mínimo es 80 %", "Reglas con test", "5 de 8", "Tests existentes por revisar", "Conflictos con main", "De qué está hecho", "Producto", "Casos de uso que cambia", "Hasta dónde llega", "Lo usan otros repositorios: tienda-web.", "Faltan 2 de 6 condiciones para aprobar", "Se aprueba en GitHub", "Cumple", "Falta", "Revisiones", "Cambio relacionado", "Descripción", "Ver cuáles", "Ver sin cubrir", "Aprobó", "Pendiente", "hace 2 horas", "Abrir en GitHub", "PR abierto", "Lo que no se pudo medir", "3 sin test"]) expect(h, t).toContain(t);
   });
 
   it("a condition with no data says so and why", async () => {
@@ -861,7 +889,7 @@ describe("Changes: Tests", () => {
       expect(h).toContain("3 of the 3 altered tests are to be reviewed: 1 of them fail");
       expect(h).toContain("/tests?show=altered");
       const br = mount({ hash: hashOf(ID), detail: DETAIL({ change: change({ kind: "branch" }) }), analysis: { status: "done", analysis: ALTERED() } });
-      expect(await br.show()).toContain("<b>3 tests that were already there</b> to review: this change alters them. <span class=\"ch-mid\">2 to look at first.");
+      expect(await br.show()).toContain("Review 3 tests that were already there and this change alters <span class=\"ch-mid\">2 to look at first");
       const list = mount({ hash: "#/changes", list: LIST({ changes: [branch({ checks: [check("existing", "unmet", { total: 4, pending: 4, first: 1, broken: 0 })] })] }) });
       expect(await list.show()).toContain("4 existing tests altered · 1 to look at first");
       const es = mount({ lang: "es", hash: hashOf(ID, "tests"), analysis: { status: "done", analysis: ALTERED() } });

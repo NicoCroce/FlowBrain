@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Registry } from "@flowbrain/core";
 import { git } from "../../src/changes/git.js";
-import { readChanges } from "../../src/changes/list.js";
+import { conflictFiles, readChanges } from "../../src/changes/list.js";
 import { PrError, type PrReader, type RemotePr } from "../../src/changes/providers.js";
 
 let dir: string, bare: string, work: string, solo: string, other: string;
@@ -146,6 +146,12 @@ describe("readChanges", () => {
     const left = r.list.changes.find((c) => c.title === "done")!;
     expect(left).toMatchObject({ kind: "worktree", ahead: 0 });
     expect(r.targets.get(left.id)).toMatchObject({ uncommitted: true, base: left.head });
+  });
+
+  it("says which files conflict with the base, and none when it can be merged", async () => {
+    expect(await conflictFiles(work, "main", "feat-conf")).toEqual(["README.md"]);
+    expect(await conflictFiles(work, "main", "feat-a")).toEqual([]);
+    expect(await conflictFiles(work, "main", "no-such-branch")).toBeNull();
   });
 
   it("branches: kinds, publication, uncommitted checkout and the checks of the list", async () => {
