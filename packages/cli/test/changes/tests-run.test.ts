@@ -33,6 +33,7 @@ const json = {
     ],
   })),
 };
+if (mode === "missing") json.testResults.forEach((t, i) => { t.assertionResults = []; t.status = "failed"; t.message = ['Failed to resolve import "@acme/design/ui" from "src/a.ts". Does the file exist?', "There was an error when mocking a module.", "Cannot find module './gone' from '" + process.cwd() + "/src/c.test.ts'"][i]; });
 fs.writeFileSync(arg("--outputFile="), JSON.stringify(json));
 const dir = arg("--coverage.reportsDirectory=");
 if (dir && mode !== "nocoverage") { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, "lcov.info"), "SF:src/a.ts\\nDA:1,1\\nend_of_record\\n"); }
@@ -197,6 +198,21 @@ describe.skipIf(!posix)("runTests", () => {
     const bad = r.results!.get("src/a.test.ts")!.find((t) => t.result === "failed")!;
     expect(bad.error).toBe("expected 1 to be 2");
     expect(r.state.output).toContain("tail-marker");
+  });
+
+  it("a file that falls on a package the project declares could not run: it is not a failure", async () => {
+    await w("package.json", JSON.stringify({ name: "p", devDependencies: { vitest: "^3.0.0", "@acme/design": "workspace:*" } }));
+    await w("src/b.test.ts", 'vi.mock("@acme/design/ui", async (o) => ({ ...(await o()) }));');
+    try {
+      const r = await withMode("missing", async () => runTests(await plan(["src/a.test.ts", "src/b.test.ts", "src/c.test.ts"])).done);
+      expect(r.state).toMatchObject({ status: "done", failed: 1, blocked: { files: 2, packages: ["@acme/design"] } });
+      expect([...r.results!].map(([f, xs]) => [f, xs[0]!.result, xs[0]!.blocked])).toEqual([["src/a.test.ts", "blocked", "@acme/design"], ["src/b.test.ts", "blocked", "@acme/design"], ["src/c.test.ts", "failed", undefined]]);
+      // The folder where it ran is not part of the error.
+      expect(r.results!.get("src/c.test.ts")![0]!.error).toBe("Cannot find module './gone' from 'src/c.test.ts'");
+    } finally {
+      await w("package.json", JSON.stringify({ name: "p", devDependencies: { vitest: "^3.0.0" } }));
+      await w("src/b.test.ts", "");
+    }
   });
 
   it("a project coverage threshold (exit code 1 with every test green) is not a failure of the tests", async () => {

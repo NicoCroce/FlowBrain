@@ -115,7 +115,7 @@ function mount(options: Options = {}) {
       return [200, { path, changed: path !== "src/same.ts", block: /line=3/.test(url) ? { from: 3, to: 5 } : null, lines: [line(1, "outside()"), line(2, "before()"), line(3, "it('x', () => {"), line(4, "old()", "-"), line(4, "now(<a>)", "+"), line(5, "});"), line(6, "after()")] }];
     }
     if (url.startsWith("/api/changes/detail")) return options.failDetail ? [404, { error: "that change is gone <x>" }] : [200, options.detail ?? DETAIL()];
-    if (url.startsWith("/api/changes/analysis")) return [200, answers.length > 1 ? answers.shift() : answers[0]];
+    if (url.startsWith("/api/changes/analysis")) { const x = answers.length > 1 ? answers.shift() : answers[0]; return x === "lost" ? [500, { error: "lost" }] : [200, x]; }
     if (url === "/api/changes/review") return [200, { status: "done", analysis: ALTERED("2026-12-16T10:00:00Z") }];
     if (url === "/api/changes/tests") return [200, { status: "running", command: "pnpm test", folder: "/home/x/tienda-api", passed: 0, failed: 0, skipped: 0 }];
     if (url === "/api/changes/tests/cancel") return [200, { status: "failed", command: "pnpm test", folder: "/home/x/tienda-api", passed: 0, failed: 0, skipped: 0 }];
@@ -866,6 +866,32 @@ describe("Changes: Tests", () => {
     });
   });
 
+  it("while the results are being read it is still running, and an answer that gets lost is asked again", async () => {
+    const run = { status: "running", command: "pnpm test", folder: "/x", started: "2026-12-16T15:30:00Z", passed: 0, failed: 0, skipped: 0 }, A = ANALYSIS({ run });
+    const v = mount({ hash: hashOf(ID, "tests"), analysis: [{ status: "done", analysis: A }, { status: "done", analysis: { ...A, run: { ...run, reading: true, passed: 3 } } }, "lost", { status: "done", analysis: ANALYSIS() }] });
+    await v.show();
+    const body = () => v.el("ch-body").innerHTML;
+    expect(body()).toContain("Running the tests…");
+    await v.fire(1500);
+    expect(body()).toContain("The tests finished. Reading the results…");
+    for (const t of ['data-a="run-cancel"', 'data-a="run"', "have not been run"]) expect(body(), t).not.toContain(t);
+    await v.fire(1500);
+    expect(body()).toContain("Reading the results…");
+    await v.fire(1500);
+    expect(body()).not.toContain("Reading the results…");
+    expect(body()).toContain('data-a="run"');
+  });
+
+  it("what could not run is told apart from what fails, with what to do; and which Node runs", async () => {
+    const T = { file: "test/pause.spec.ts", ref: "repo-api:test/pause.spec.ts", line: 4, name: "pausa", result: "not_run", blocked: "@acme/design", change: null };
+    const run = { status: "done", command: "pnpm test", folder: "/x", passed: 1, failed: 0, skipped: 0, finished: iso(1), blocked: { files: 2, packages: ["@acme/design"] }, node: { asked: "22.12.0", from: ".nvmrc", version: "22.12.0", found: true } };
+    const v = mount({ lang: "es", hash: hashOf(ID, "tests"), detail: DETAIL({ editable: { ok: false, branch: "feat/pausar", current: "main", why: "other_branch" } }), analysis: { status: "done", analysis: ANALYSIS({ run, cases: [{ ...(ANALYSIS().cases as object[])[0]!, rules: [RULE({ tests: [T] })] }] }) } });
+    await v.show();
+    for (const t of ["2 archivos de test no se pudieron correr", "<code>@acme/design</code>", "No es un error del código.", "instalá sus paquetes", "no está instalado"]) expect(v.el("ch-body").innerHTML, t).toContain(t);
+    await v.click("run");
+    expect(v.el("ch-body").innerHTML).toContain("Con Node 22.12.0, el que pide el proyecto (<code>.nvmrc</code>)");
+  });
+
   it("a failing test opens its rule and goes first; what was opened stays so when the list is repainted", async () => {
     const t = (name: string, result: string) => ({ file: "test/pause.spec.ts", name, result, change: null });
     const A = ANALYSIS();
@@ -926,7 +952,7 @@ describe("Changes: Tests", () => {
     expect(h).toContain("Running the tests…");
     expect(h).toContain("Cancel");
     await v.fire(1500);
-    expect(v.all()).toContain("2 passed, 0 failed so far");
+    expect(v.all()).toContain("Running the tests…");
     await v.fire(1500);
     expect(v.all()).toContain("6 of 7");
     expect(v.all()).not.toContain("Running the tests…");

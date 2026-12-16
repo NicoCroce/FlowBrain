@@ -2,8 +2,9 @@ import { spawnSync, type ChildProcess } from "node:child_process";
 import { createWriteStream, realpathSync, rmSync } from "node:fs";
 import { mkdir, readFile, readdir, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { killChild, maskSecrets, spawnCommand, splitWords, toPosix, type ReviewSettings, type TestRunState } from "@flowbrain/core";
+import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { FILE_DID_NOT_RUN, killChild, maskSecrets, spawnCommand, splitWords, toPosix, type ReviewSettings, type TestRunState } from "@flowbrain/core";
+import { declaredPackages, missingImport, projectNode, type ProjectNode } from "./runtime.js";
 
 /**
  * Runs the tests of a change, only when the person asks. `planTests` says what would run (to show it before), `runTests` runs it
@@ -33,11 +34,14 @@ export interface TestPlan {
   leftOut?: string[];
   /** Why the run measures no coverage. */
   noCoverage?: string;
+  /** The Node the project asks for (only for what runs with Node). */
+  node?: ProjectNode;
   /** Go: name of each test function → the file that defines it. */
   goTests?: Record<string, string>;
 }
 
-export type TestResultsMap = Map<string, Array<{ name: string; result: "passed" | "failed" | "skipped"; error?: string }>>;
+/** `blocked`: it could not run, because that package is not installed. */
+export type TestResultsMap = Map<string, Array<{ name: string; result: "passed" | "failed" | "skipped" | "blocked"; error?: string; blocked?: string }>>;
 
 export interface TestRunResult {
   state: TestRunState;
@@ -236,6 +240,10 @@ export async function planTests(folder: string, tests: string[], options: { out:
   let firstWhy: { why: string } | null = null;
   for (const g of ranked) {
     const p = await planGroup(root, out, g);
+    if (!("why" in p) && (g.kind === "vitest" || g.kind === "jest")) {
+      const node = await projectNode(g.dir, root);
+      if (node) p.node = node;
+    }
     if ("why" in p) {
       firstWhy ??= p;
       continue;
@@ -276,9 +284,10 @@ export async function planAll(folder: string, tests: string[], options: Paramete
 }
 
 /** What will run, as it is shown before: each command with its folder when there are several. */
-export function describePlans(plans: TestPlan[]): { command: string; folder: string } {
-  if (plans.length === 1) return { command: plans[0]!.command, folder: plans[0]!.folder };
-  return { command: plans.map((p) => `cd ${quote(rel(p.root, p.folder))} && ${p.command}`).join("; "), folder: plans[0]!.root };
+export function describePlans(plans: TestPlan[]): { command: string; folder: string; node?: NonNullable<TestRunState["node"]> } {
+  const n = plans.find((p) => p.node)?.node, node = n ? { node: { asked: n.asked, from: n.from, version: n.version, found: n.found } } : {};
+  if (plans.length === 1) return { command: plans[0]!.command, folder: plans[0]!.folder, ...node };
+  return { ...node, command: plans.map((p) => `cd ${quote(rel(p.root, p.folder))} && ${p.command}`).join("; "), folder: plans[0]!.root };
 }
 
 export interface AllTestsResult {
@@ -311,11 +320,13 @@ export function runAll(plans: TestPlan[], options: { run?: typeof runTests; onOu
     for (const r of all) for (const [f, xs] of r.results ?? []) results.set(f, [...(results.get(f) ?? []), ...xs]);
     const output = all.flatMap((r) => (r.state.output ? [r.state.output] : [])).join("\n");
     const why = [...new Set(all.flatMap((r) => (r.coverageWhy ? [r.coverageWhy] : [])))].join("; ");
+    const out = all.flatMap((r) => (r.state.blocked ? [r.state.blocked] : []));
+    const blocked = out.length ? { blocked: { files: out.reduce((n, b) => n + b.files, 0), packages: [...new Set(out.flatMap((b) => b.packages))].sort() } } : {};
     const first = all[0]!.state, last = all.at(-1)!.state;
     const state: TestRunState = {
       ...first, ...describePlans(plans), ...(last.finished ? { finished: last.finished } : {}),
       status: all.some((r) => r.state.status === "failed") ? "failed" : first.status,
-      passed: sum("passed"), failed: sum("failed"), skipped: sum("skipped"), ...(output ? { output } : {}),
+      passed: sum("passed"), failed: sum("failed"), skipped: sum("skipped"), ...blocked, ...(output ? { output } : {}),
     };
     return { state, results: all.some((r) => r.results) ? results : null, coverage, ...(why ? { coverageWhy: why } : {}) };
   })();
@@ -418,8 +429,15 @@ function fromRoot(plan: Pick<TestPlan, "root" | "folder">, p: string): string {
   }
 }
 
+/** Without the folder where it ran: a temporary copy means nothing to whoever reads the error. */
+function local(s: string, plan: Pick<TestPlan, "root">): string {
+  let real = plan.root;
+  try { real = realpathSync(plan.root); } catch { /* as it was given */ }
+  for (const r of [...new Set([real, plan.root, toPosix(real), toPosix(plan.root)])].sort((a, b) => b.length - a.length)) s = s.split(`file://${r}/`).join("").split(`${r}/`).join("").split(`${r}\\`).join("");
+  return s;
+}
 const clean = (s: string) => maskSecrets(stripAnsi(s)).trim().slice(0, 4000);
-type Entry = { name: string; result: "passed" | "failed" | "skipped"; error?: string };
+type Entry = { name: string; result: "passed" | "failed" | "skipped" | "blocked"; error?: string; blocked?: string };
 const add = (map: TestResultsMap, file: string, e: Entry) => {
   const list = map.get(file) ?? [];
   list.push(e);
@@ -440,11 +458,11 @@ function readJest(text: string, plan: TestPlan): TestResultsMap | null {
     const list = f.assertionResults ?? [];
     for (const a of list) {
       const result = a.status === "passed" ? "passed" : a.status === "failed" ? "failed" : "skipped";
-      const error = a.failureMessages?.length ? clean(a.failureMessages.join("\n")) : "";
+      const error = a.failureMessages?.length ? clean(local(a.failureMessages.join("\n"), plan)) : "";
       add(map, file, { name: a.fullName || a.title || "(unnamed)", result: result, ...(error ? { error } : {}) });
     }
     // A suite that could not even start (syntax error, missing import) has no assertions: it is one failure.
-    if (!list.length && f.status === "failed") add(map, file, { name: "(the file did not run)", result: "failed", error: clean(f.message ?? "the test file failed before running its tests") });
+    if (!list.length && f.status === "failed") add(map, file, { name: FILE_DID_NOT_RUN, result: "failed", error: clean(local(f.message ?? "the test file failed before running its tests", plan)) });
   }
   return map;
 }
@@ -488,7 +506,7 @@ function readJunit(xml: string, plan: TestPlan): TestResultsMap | null {
     const name = a["name"] || a["classname"] || "(unnamed)";
     if (bad) {
       const info = attrsOf(bad[2] ?? "");
-      const error = clean([info["message"], entities(bad[3] ?? "")].filter(Boolean).join("\n"));
+      const error = clean(local([info["message"], entities(bad[3] ?? "")].filter(Boolean).join("\n"), plan));
       add(map, file, { name: name, result: "failed", ...(error ? { error } : {}) });
     } else add(map, file, { name: name, result: skipped ? "skipped" : "passed" });
   }
@@ -522,7 +540,7 @@ function readGo(text: string, plan: TestPlan): TestResultsMap | null {
     const name = key.split("\0")[1]!;
     const file = plan.goTests?.[name.split("/")[0]!];
     if (!file || !t.result) continue;
-    const error = t.result === "failed" ? clean(t.out.join("")) : "";
+    const error = t.result === "failed" ? clean(local(t.out.join(""), plan)) : "";
     add(map, file, { name: name, result: t.result, ...(error ? { error } : {}) });
   }
   return map;
@@ -533,6 +551,28 @@ async function readResults(plan: TestPlan): Promise<TestResultsMap | null> {
   const text = await readText(plan.results.file);
   if (text === null) return null;
   return plan.results.format === "jest" ? readJest(text, plan) : plan.results.format === "go" ? readGo(text, plan) : readJunit(text, plan);
+}
+
+/**
+ * Tells what fails from what could not run. A file that falls on an import of a package the project declares is not wrong:
+ * the package is not installed (the branch needs another one than the active branch). With one missing, a file that falls
+ * with no reason of its own and uses it fell for the same.
+ */
+async function setBlocked(plan: TestPlan, results: TestResultsMap): Promise<{ files: number; packages: string[] } | null> {
+  if (plan.kind !== "vitest" && plan.kind !== "jest") return null;
+  const declared = await declaredPackages(plan.folder, plan.root), packages = new Set<string>(), files = new Set<string>();
+  const block = (file: string, t: Entry, p: string) => { t.result = "blocked"; t.blocked = p; packages.add(p); files.add(file); };
+  for (const [file, list] of results) for (const t of list) {
+    const p = t.result === "failed" && t.error ? missingImport(t.error) : null;
+    if (p && declared.has(p)) block(file, t, p);
+  }
+  if (packages.size) for (const [file, list] of results) {
+    const t = list[0];
+    if (list.length !== 1 || t!.result !== "failed" || t!.name !== FILE_DID_NOT_RUN) continue;
+    const body = await readText(join(plan.root, file)), p = [...packages].find((x) => body?.includes(`"${x}`) || body?.includes(`'${x}`));
+    if (p) block(file, t!, p);
+  }
+  return files.size ? { files: files.size, packages: [...packages].sort() } : null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -574,6 +614,11 @@ export function runTests(plan: TestPlan, options: { timeoutMs?: number; onOutput
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) if (!/^VITEST/i.test(k)) env[k] = v;
   Object.assign(env, { CI: "1", FORCE_COLOR: "0", NO_COLOR: "1" });
+  if (plan.node?.bin) {
+    // On Windows the variable may be written `Path`: two of them would leave the old one in charge.
+    const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+    env[key] = plan.node.bin + delimiter + (env[key] ?? "");
+  }
 
   const stop = () => {
     if (!child) return;
@@ -637,9 +682,10 @@ export function runTests(plan: TestPlan, options: { timeoutMs?: number; onOutput
           if (timedOut) return settle(failed(`the tests did not finish within ${timeoutMs >= 60_000 ? `${Math.round(timeoutMs / 60_000)} min` : `${Math.round(timeoutMs / 1000)} s`} and were stopped`));
           const results = await readResults(plan);
           if (!results) return settle(failed(`the runner ended (exit code ${code ?? "none"}) without leaving results${plan.results ? "" : ": no results file is configured for it"}`));
+          const blocked = await setBlocked(plan, results);
           let passed = 0, bad = 0, skipped = 0;
-          for (const list of results.values()) for (const t of list) t.result === "passed" ? passed++ : t.result === "failed" ? bad++ : skipped++;
-          if (passed + bad + skipped === 0) return settle(failed(`the runner ran no tests (exit code ${code ?? "none"}): none of the requested files was picked up by its configuration`));
+          for (const list of results.values()) for (const t of list) if (t.result !== "blocked") t.result === "passed" ? passed++ : t.result === "failed" ? bad++ : skipped++;
+          if (passed + bad + skipped === 0 && !blocked) return settle(failed(`the runner ran no tests (exit code ${code ?? "none"}): none of the requested files was picked up by its configuration`));
           let coverageFile: string | null = null;
           let coverageWhy: string | undefined;
           if (plan.coverage) {
@@ -649,7 +695,7 @@ export function runTests(plan: TestPlan, options: { timeoutMs?: number; onOutput
           } else coverageWhy = plan.noCoverage ?? "this run measures no coverage";
           // The exit code is not read: a coverage threshold of the project makes it non-zero with every test green.
           settle({
-            state: { status: "done", command: plan.command, folder: plan.folder, started: started.toISOString(), finished: new Date().toISOString(), passed: passed, failed: bad, skipped: skipped, ...(bad && raw ? { output: tail() } : {}) },
+            state: { status: "done", command: plan.command, folder: plan.folder, started: started.toISOString(), finished: new Date().toISOString(), passed: passed, failed: bad, skipped: skipped, ...(blocked ? { blocked } : {}), ...(bad && raw ? { output: tail() } : {}) },
             results: results,
             coverageFile: coverageFile,
             ...(coverageWhy ? { coverageWhy } : {}),

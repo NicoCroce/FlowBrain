@@ -135,6 +135,15 @@ describe("changes service", () => {
   it.skipIf(process.platform === "win32")("runs its tests only when asked, and crosses results and coverage with rules, cases and map", async () => {
     const started = await s.runTests(idOf(84));
     expect(started.status).toBe("running");
+    // From the start to the end it never says that nothing ran, not even while the results are being crossed.
+    const said = new Set<string>();
+    for (let x = await s.analysis(idOf(84)); ; x = await s.analysis(idOf(84))) {
+      if (x.status !== "done") throw new Error(x.status);
+      said.add(x.analysis.run.status);
+      if (x.analysis.run.status !== "running") break;
+      await new Promise((ok) => setTimeout(ok, 2));
+    }
+    expect([...said]).toEqual(["running", "done"]);
     const a = await until<ChangeAnalysis>(async () => { const x = await analyzed(idOf(84)); return x.run.status === "done" && x.coverage.changed ? x : null; });
     expect(a.run).toMatchObject({ passed: 3, failed: 0 });
     expect(a.cases.find((c) => c.name === "Pause a subscription")!.rules[0]!.tests).toMatchObject([{ name: "pauses a subscription", result: "passed", change: "added" }]);

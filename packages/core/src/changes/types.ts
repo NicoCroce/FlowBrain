@@ -239,6 +239,8 @@ export interface ChangeRule {
     line: number | null;
     name: string | null;
     result: "passed" | "failed" | "skipped" | "not_run";
+    /** It could not run: this package is not installed. */
+    blocked?: string;
     /** What the change does to this test, not to its file: it writes it, or it edits its lines. `null`: it was already so. */
     change: "added" | "edited" | null;
     error?: string;
@@ -357,6 +359,12 @@ export interface TestRunState {
   skipped: number;
   /** Tail of the output when it failed before giving results. */
   output?: string;
+  /** The tests finished and their results are being crossed with the rules: it is still running for whoever waits. */
+  reading?: boolean;
+  /** The Node it runs with, when the project asks for one. */
+  node?: { asked: string; from: string; version: string; found: boolean };
+  /** Test files that could not run because packages the project declares are not installed: they say nothing of the code. */
+  blocked?: { files: number; packages: string[] };
 }
 
 export interface CoverageState {

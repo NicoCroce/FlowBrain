@@ -9,6 +9,7 @@ export const CHANGES_TEXTS_JS = String.raw`
   "use strict";
   var ES = [
     [/^that is not what the change alters now: .*$/, "el código cambió desde que abriste la página: recargala y volvé a mirar el test"],
+    [/^(\d+) test files could not run: (.+) (?:is|are) not installed$/, "$1 archivos de test no se pudieron correr: falta instalar $2"],
     [/^the tests are running$/, "los tests están corriendo"],
     [/^the tests were not run for this change$/, "todavía no se corrieron los tests de este cambio"],
     [/^the run found no tests to execute$/, "la corrida no encontró tests para ejecutar"],

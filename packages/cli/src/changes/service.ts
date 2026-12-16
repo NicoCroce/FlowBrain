@@ -123,7 +123,8 @@ export function createChangesService(registry: () => Promise<Registry>, options:
   let reading: { value: ChangesReading; at: number } | null = null;
   let inFlight: Promise<ChangesReading> | null = null;
   const entries = new Map<string, Entry>();
-  const runs = new Map<string, { stored: StoredRun; live: { cancel(): void } | null }>();
+  /** `live`: until its results are in the analysis. Meanwhile `shown` is the state to tell: `stored` may already have the end. */
+  const runs = new Map<string, { stored: StoredRun; live: { cancel(): void } | null; shown?: TestRunState }>();
   const waiting: string[] = [];
   let working = false, closed = false;
 
@@ -357,7 +358,7 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     if (e.status !== "done") return { status: e.status, stage: e.stage };
     const live = runs.get(e.key);
     // While the tests run, the analysis is the one before them with the state of the run.
-    return { status: "done", analysis: live?.live ? { ...e.analysis!, run: { ...live.stored.state, command: e.analysis!.run.command, folder: e.analysis!.run.folder } } : e.analysis! };
+    return { status: "done", analysis: live?.live ? { ...e.analysis!, run: { ...(live.shown ?? live.stored.state), command: e.analysis!.run.command, folder: e.analysis!.run.folder } } : e.analysis! };
   };
 
   async function runChangeTests(id: unknown): Promise<TestRunState> {
@@ -372,7 +373,7 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     for (const i of plans.keys()) await mkdir(join(out, String(i)), { recursive: true, mode: 0o700 });
     const state: TestRunState = { status: "running", ...describePlans(plans), started: new Date().toISOString(), passed: 0, failed: 0, skipped: 0 };
     const p = runAll(plans, { run: parts.run, onOutput: (tail) => { state.output = tail; } });
-    runs.set(e.key, { stored: { state, results: null, coverage: [] }, live: p });
+    runs.set(e.key, { stored: { state, results: null, coverage: [] }, live: p, shown: state });
     void p.done.then(async (res: AllTestsResult) => {
       const coverage: StoredRun["coverage"] = [];
       for (const x of res.coverage) {
@@ -384,8 +385,11 @@ export function createChangesService(registry: () => Promise<Registry>, options:
       await writeAtomic(runFile(e), JSON.stringify({ ...stored, results: stored.results ? [...stored.results] : null }));
       // With the results, the same analysis again: the copy is already indexed, so it only crosses them.
       const t = reading?.value.targets.get(c.id);
-      runs.set(e.key, { stored, live: null });
+      // It is not over until its results are in the analysis: answering in between would say that nothing ran.
+      Object.assign(state, { reading: true, passed: res.state.passed, failed: res.state.failed, skipped: res.state.skipped });
+      runs.set(e.key, { stored, live: p, shown: state });
       if (t && entries.get(c.id) === e) e.analysis = await withMarks((e.raw = await analyze(reading!.value, t, e)));
+      runs.set(e.key, { stored, live: null });
     }).catch((x: Error) => {
       runs.set(e.key, { stored: { state: { ...state, status: "failed", output: x.message }, results: null, coverage: [] }, live: null });
       if (e.analysis) e.analysis = { ...e.analysis, run: { ...state, status: "failed", output: x.message } };
@@ -446,7 +450,7 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     async cancelTests(id) {
       const { c } = await find(id);
       const e = entries.get(c.id), run = e ? runs.get(e.key) : undefined;
-      if (!e || !run?.live) throw new QueryError("invalid_parameter", "no tests of this change are running");
+      if (!e || !run?.live || run.shown?.reading) throw new QueryError("invalid_parameter", "no tests of this change are running");
       run.live.cancel();
       return run.stored.state;
     },
