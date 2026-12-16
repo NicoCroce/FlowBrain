@@ -19,7 +19,7 @@ function testsCheck(run: TestRunState): ChangeCheck {
 function rulesCheck(cases: ChangeCase[]): ChangeCheck {
   // The same rule can be in several cases: it counts once.
   const rules = new Map<string, boolean>();
-  for (const c of cases) for (const r of c.rules) rules.set(`${c.feature.id}|${r.id}`, r.missing);
+  for (const c of cases) for (const r of c.rules) rules.set(`${r.source?.feature ?? c.feature.id}|${r.source?.id ?? r.id}`, r.missing);
   const total = rules.size, missing = [...rules.values()].filter(Boolean).length;
   const data = { missing, total };
   if (!total) return { id: "rules", state: "unknown", data, why: "no use case reaches this code: it cannot be said that its rules are covered" };

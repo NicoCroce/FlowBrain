@@ -182,6 +182,8 @@ export interface ChangeRule {
   manual?: string;
   /** Neither a test nor the mark of tested by hand. */
   missing: boolean;
+  /** Where it is written, if its case was joined with the one of another brain: that feature, and its id there. */
+  source?: { feature: string; id: string };
 }
 
 export interface ChangeCase {

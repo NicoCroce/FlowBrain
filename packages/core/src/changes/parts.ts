@@ -91,7 +91,7 @@ export function joinTwins(cases: ChangeCase[]): ChangeCase[] {
     const own = (c: ChangeCase) => c.rules.map((r) => ({ ...r, files: r.files.map((f) => (brainOf(c.id) ? `${brainOf(c.id)}/${f}` : f)) }));
     return [rest.reduce<ChangeCase>((a, b) => {
       const used = new Set(a.rules.map((r) => r.id));
-      const more = own(b).map((r) => (used.has(r.id) ? { ...r, id: `${brainOf(b.id)}/${r.id}` } : r));
+      const more = own(b).map((r) => ({ ...r, id: used.has(r.id) ? `${brainOf(b.id)}/${r.id}` : r.id, source: { feature: b.feature.id, id: r.id } }));
       return {
         ...a, who: a.who ?? b.who, rules: [...a.rules, ...more], unaffected: a.unaffected + b.unaffected,
         files: [...new Set([...a.files, ...b.files])].sort(cmp),

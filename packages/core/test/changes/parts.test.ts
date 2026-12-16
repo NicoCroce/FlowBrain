@@ -34,6 +34,8 @@ describe("the same use case in two brains", () => {
     expect(j).toHaveLength(1);
     expect(j[0]).toMatchObject({ id: "server/feat-orders|approve", how: "changed", twins: ["app/feat-orders"], unaffected: 2, files: ["a.ts", "s.ts"], coverage: { covered: 2, total: 4 } });
     expect(j[0]!.rules.map((r) => [r.id, r.files])).toEqual([["notify", ["server/repo-server:b.ts#L2"]], ["app/notify", ["app/repo-app:a.ts#L1"]]]);
+    // Its test is asked for where the rule is written.
+    expect(j[0]!.rules.map((r) => r.source)).toEqual([undefined, { feature: "app/feat-orders", id: "notify" }]);
   });
   it("another name, another id or the same brain is another case", () => {
     const xs = [one("app/feat-a|x", "X", "changed", []), one("server/feat-a|x", "Y", "changed", []), one("server/feat-b|x", "X", "changed", []), one("app/feat-c|", "", "changed", [])];

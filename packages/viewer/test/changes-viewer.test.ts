@@ -528,6 +528,32 @@ describe("Changes: Tests", () => {
     expect(h).toContain(`href="#/change/${encodeURIComponent(ID)}/map?case=${encodeURIComponent(CASE_R)}"`);
   });
 
+  it("with the case of the link, only its tests; the way to all of them is in view", async () => {
+    const v = mount({ hash: hashOf(ID, "tests", "?case=" + encodeURIComponent(CASE_R)) });
+    await v.show();
+    const h = v.el("ch-body").innerHTML;
+    expect(h).toContain("Al reanudar conserva el precio");
+    for (const t of ["El cliente elige hasta cuándo pausar", "Coverage of what changed", "Code in no use case", "Test files of the change"]) expect(h, t).not.toContain(t);
+    expect(h).toContain("Only the tests of this use case.");
+    expect(h).toContain("Run all the tests of the change");
+    // What is counted and asked for is of the case too.
+    expect(v.el("ch-filter").innerHTML).toContain('All the rules <span class="ch-soft">1</span>');
+    expect(v.el("ch-ask").innerHTML).toContain("Ask the agent for the test");
+    await v.go(hashOf(ID, "tests"));
+    expect(v.el("ch-body").innerHTML).toContain("El cliente elige hasta cuándo pausar");
+    await v.go(hashOf(ID, "tests", "?case=gone"));
+    expect(v.el("ch-body").innerHTML).toContain("El cliente elige hasta cuándo pausar");
+  });
+
+  it("a rule of a case joined with another brain's is asked for where it is written", async () => {
+    const A = ANALYSIS(), first = (A.cases as Array<{ rules: unknown[] }>)[0]!;
+    const cases = [{ ...first, rules: [RULE({ id: "web/r2", missing: true, source: { feature: "web/feat-sub", id: "r2" } })] }];
+    const v = mount({ hash: hashOf(ID, "tests"), analysis: { status: "done", analysis: { ...A, cases } }, features: [{ id: "web/feat-sub", specs: [{ id: "r2" }] }] });
+    const h = await v.show();
+    expect(h).toContain('data-k="test|web/feat-sub|r2"');
+    expect(h).not.toContain("This rule exists only in the branch");
+  });
+
   it("only a rule that exists in the brain can be requested; the one only in the branch says so", async () => {
     const v = mount({ hash: hashOf(ID, "tests") });
     const h = await v.show();

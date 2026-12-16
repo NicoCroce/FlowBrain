@@ -338,7 +338,7 @@ export const CHANGES_JS = String.raw`
     if (!a || a.status !== "done") return stageCard();
     return fn(a.analysis);
   }
-  var missingRules = function (A) { var seen = {}, n = 0; A.cases.forEach(function (c) { c.rules.forEach(function (r) { var k = c.feature.id + "|" + r.id; if (!seen[k]) { seen[k] = true; if (r.missing) n++; } }); }); return n; };
+  var missingRules = function (A) { var seen = {}, n = 0; A.cases.forEach(function (c) { c.rules.forEach(function (r) { var k = ruleOf(c, r).k; if (!seen[k]) { seen[k] = true; if (r.missing) n++; } }); }); return n; };
 
   function headHtml() {
     var e = DET[CUR.id], back = '<a class="ch-s" href="#/changes">← ' + L("Changes", "Cambios") + "</a>";
@@ -661,18 +661,23 @@ export const CHANGES_JS = String.raw`
 
   // ---------- Tests ----------
   var featureHas = function (fid, rid) { var cards = D.features || []; for (var i = 0; i < cards.length; i++) if (cards[i].id === fid) { var sp = cards[i].specs || []; for (var j = 0; j < sp.length; j++) if (sp[j].id === rid) return true; } return false; };
+  // A rule as it is written: in the feature of its case or, if the case was joined with another brain's, in that one.
+  var ruleOf = function (c, r) { var s = r.source || { feature: c.feature.id, id: r.id }; return { k: s.feature + "|" + s.id, f: s.feature, id: s.id, r: r, c: c }; };
+  // The case of the link ("See the tests of the case"): the tab shows only its tests. One that is gone shows them all.
+  var caseInView = function (A) { return A.cases.filter(function (c) { return c.id === UI.caseSel; })[0] || null; };
+  var casesInView = function (A) { var c = caseInView(A); return c ? [c] : A.cases; };
   function ruleList(A) {
     var seen = {}, out = [];
-    A.cases.forEach(function (c) { c.rules.forEach(function (r) { var k = c.feature.id + "|" + r.id; if (!seen[k]) { seen[k] = true; out.push({ k: k, f: c.feature.id, r: r, c: c }); } }); });
+    casesInView(A).forEach(function (c) { c.rules.forEach(function (r) { var x = ruleOf(c, r); if (!seen[x.k]) { seen[x.k] = true; out.push(x); } }); });
     return out;
   }
-  var askable = function (x) { return x.r.missing && !x.r.manual && PD && featureHas(x.f, x.r.id); };
+  var askable = function (x) { return x.r.missing && !x.r.manual && PD && featureHas(x.f, x.id); };
   function askHtml(A) {
     if (!PD) return "";
     var xs = ruleList(A).filter(askable);
     if (!xs.length) return "";
     var all = xs.every(function (x) { return PD.this("test", x.k); });
-    return '<button type="button" class="ch-b pri" data-a="ask-all" aria-pressed="' + all + '">' + (all ? L(num(xs.length) + " tests in the request", num(xs.length) + " tests en el pedido") : L("Ask the agent for the " + num(xs.length) + " tests", "Pedir los " + num(xs.length) + " tests al agente")) + "</button>";
+    return '<button type="button" class="ch-b pri" data-a="ask-all" aria-pressed="' + all + '">' + (all ? pl(xs.length, "test in the request", "tests in the request", "test en el pedido", "tests en el pedido") : (xs.length === 1 ? L("Ask the agent for the test", "Pedir el test al agente") : L("Ask the agent for the " + num(xs.length) + " tests", "Pedir los " + num(xs.length) + " tests al agente"))) + "</button>";
   }
   var RESULT = { passed: ["Passed", "Pasó"], failed: ["Failed", "Falló"], skipped: ["Skipped", "Saltado"], not_run: ["Not run", "Sin correr"] };
   function ruleHtml(x, A) {
@@ -683,20 +688,20 @@ export const CHANGES_JS = String.raw`
     var side = "";
     if (r.manual) side = chip("ch-ok", L("Tested by hand", "Se prueba a mano")) + '<span class="ch-s ch-mid" style="flex-basis:100%">' + esc(r.manual) + "</span>";
     else if (r.missing) {
-      var ask = featureHas(x.f, r.id) ? (PD ? PD.button({ type: "test", k: "test|" + x.k, et: L("Ask for the test", "Pedir test") }) : "") : '<span class="ch-s ch-soft">' + L("This rule exists only in the branch: it is not in the brain yet, so its test can't be requested from here.", "Esta regla solo está en la rama: todavía no está en el cerebro, así que desde acá no se puede pedir su test.") + "</span>";
+      var ask = featureHas(x.f, x.id) ? (PD ? PD.button({ type: "test", k: "test|" + x.k, et: L("Ask for the test", "Pedir test") }) : "") : '<span class="ch-s ch-soft">' + L("This rule exists only in the branch: it is not in the brain yet, so its test can't be requested from here.", "Esta regla solo está en la rama: todavía no está en el cerebro, así que desde acá no se puede pedir su test.") + "</span>";
       side = chip("ch-att", L("No test", "Sin test")) + ask;
     }
     return '<div class="ch-rule"><div><p>' + esc(r.text) + "</p>" + (r.how === "reached" ? '<span class="ch-s ch-soft">' + L("Uses code that changed", "Usa código que cambió") + "</span>" : "") + tests + '</div><div class="ch-row">' + side + "</div></div>";
   }
   function runBar(A) {
-    var run = A.run, id = CUR.id, left, btn;
+    var run = A.run, id = CUR.id, left, btn, label = caseInView(A) ? L("Run all the tests of the change", "Correr todos los tests del cambio") : L("Run tests", "Correr tests");
     if (run.status === "running") {
       left = '<span class="ch-s ch-soft" role="status"><span class="ch-spin" aria-hidden="true"></span> ' + L("Running the tests… " + num(run.passed) + " passed, " + num(run.failed) + " failed so far", "Corriendo los tests… " + num(run.passed) + " pasaron, " + num(run.failed) + " fallaron hasta ahora") + "</span>";
       btn = '<button type="button" class="ch-b" data-a="run-cancel" data-f="run-cancel">' + L("Cancel", "Cancelar") + "</button>";
     } else {
       var fin = run.finished ? Date.parse(run.finished) : NaN;
       left = '<span class="ch-s ch-soft">' + (isNaN(fin) ? L("The tests have not been run on this machine yet", "Los tests todavía no se corrieron en esta máquina") : L("Run ", "Corridos ") + esc(dayText(fin, true).replace(/^Today|^Hoy/, L("today", "hoy")).replace(/^Yesterday|^Ayer/, L("yesterday", "ayer"))) + L(" on this machine", " en esta máquina")) + "</span>";
-      btn = run.command ? '<button type="button" class="ch-b" data-a="run" data-f="run"' + (CONF[id] ? " disabled" : "") + ">" + L("Run tests", "Correr tests") + "</button>" : '<button type="button" class="ch-b" disabled title="' + esc(say(run.why || "")) + '">' + L("Run tests", "Correr tests") + "</button>";
+      btn = run.command ? '<button type="button" class="ch-b" data-a="run" data-f="run"' + (CONF[id] ? " disabled" : "") + ">" + label + "</button>" : '<button type="button" class="ch-b" disabled title="' + esc(say(run.why || "")) + '">' + label + "</button>";
     }
     return '<div class="ch-row ch-sp"><div class="ch-row" style="gap:6px" id="ch-filter" role="group"></div><div class="ch-row">' + left + btn + '<span id="ch-ask">' + askHtml(A) + "</span></div></div>";
   }
@@ -729,13 +734,14 @@ export const CHANGES_JS = String.raw`
       xs.forEach(function (x) { x.r.tests.forEach(function (t) { var k = t.file + "|" + t.name; if (!uniq[k]) { uniq[k] = 1; if (t.inChange) isNew++; else old++; } }); });
       var c3 = meter(L("Tests that pass", "Tests que pasan"), run.status === "never" || !tot ? "—" : num(run.passed) + L(" of ", " de ") + num(tot), run.status === "never" || !tot ? "var(--soft)" : run.failed ? "var(--bad)" : "var(--good)", tot ? run.passed * 100 / tot : 0,
         run.status === "never" ? L("They were not run yet.", "Todavía no se corrieron.") : isNew || old ? L(num(isNew) + " new in this change and " + num(old) + " that already existed.", num(isNew) + " nuevos en este cambio y " + num(old) + " que ya existían.") : (run.skipped ? pl(run.skipped, "skipped", "skipped", "saltado", "saltados") + "." : ""), null);
-      var cases = A.cases.map(function (c) {
+      var one = caseInView(A);
+      var cases = casesInView(A).map(function (c) {
         var rules = c.rules.filter(function (r) { return UI.filter === "all" || r.missing; });
         if (!rules.length) return "";
         var cvr = c.coverage && c.coverage.total ? Math.floor(c.coverage.covered * 100 / c.coverage.total) : null;
         return '<section class="ch-card" style="display:flex;flex-direction:column;gap:4px"><div class="ch-row ch-sp" style="padding-bottom:8px"><div class="ch-row"><h2>' + esc(caseTitle(c)) + "</h2>" +
           (cvr !== null ? chip(cvr >= cov.minimum ? "ch-ok" : "ch-att", L(num(cvr) + " % of " + num(c.coverage.total) + " lines covered", num(cvr) + " % de " + num(c.coverage.total) + " líneas cubiertas")) : chip("", L("No coverage data", "Sin dato de cobertura"))) + (c.how === "reached" ? chip("", L("Uses code that changed", "Usa código que cambió")) : "") + '<span class="ch-s ch-soft">' + esc(c.feature.name) + '</span></div><div class="ch-row ch-s"><a href="' + link("code", { "case": c.id }) + '">' + L("See the code", "Ver código") + '</a><a href="' + link("map", { "case": c.id }) + '">' + L("See on the map", "Ver en el mapa") + "</a></div></div>" +
-          rules.map(function (r) { return ruleHtml({ f: c.feature.id, k: c.feature.id + "|" + r.id, r: r }, A); }).join("") +
+          rules.map(function (r) { return ruleHtml(ruleOf(c, r), A); }).join("") +
           (c.unaffected > 0 ? '<p class="ch-s ch-soft" style="padding-top:8px;border-top:1px solid var(--border)">' + pl(c.unaffected, "more rule of this use case does not change", "more rules of this use case do not change", "regla más de este caso no cambia", "reglas más de este caso no cambian") + "</p>" : "") + "</section>";
       }).join("");
       var noCase = A.withoutCase.length ? '<section class="ch-card ch-stack"><h2>' + L("Code in no use case", "Código sin caso de uso") + '</h2><p class="ch-s ch-mid">' + L("This changed, but no rule cites it or reaches it.", "Esto cambió, pero ninguna regla lo cita ni lo alcanza.") + "</p>" + A.withoutCase.map(function (w) {
@@ -746,10 +752,12 @@ export const CHANGES_JS = String.raw`
         var cs = t.cases.map(function (id) { var c = null; A.cases.forEach(function (x) { if (x.id === id) c = x; }); return c ? '<a class="ch-s" href="' + link("tests", { "case": id }) + '">' + esc(caseTitle(c)) + "</a>" : ""; }).join(" ");
         return '<div class="ch-row ch-s" style="border-top:1px solid var(--border);padding-top:8px"><span class="ch-m">' + esc(t.path) + "</span>" + chip("", esc(STAT[t.status] || t.status)) + cs + "</div>";
       }).join("") : '<p class="ch-s ch-soft">' + L("The change does not add or modify test files.", "El cambio no agrega ni modifica archivos de test.") + "</p>") + "</section>";
-      var out = '<div class="ch-two" style="align-items:stretch">' + c1 + c2 + c3 + "</div>" + runBar(A) + confirmHtml(A) +
+      // With one case in view, the figures of the whole change, its other code and its test files are left for "all the tests".
+      var top = one ? '<div class="ch-row ch-sp"><p class="ch-mid">' + L("Only the tests of this use case.", "Solo las pruebas de este caso de uso.") + '</p><a class="ch-b" href="' + link("tests") + '">' + L("See all the tests of the change", "Ver todas las pruebas del cambio") + "</a></div>" : '<div class="ch-two" style="align-items:stretch">' + c1 + c2 + c3 + "</div>";
+      var out = top + runBar(A) + confirmHtml(A) +
         (UI.runErr ? '<div class="ch-err" role="alert">' + esc(UI.runErr) + "</div>" : "") +
         (run.status === "failed" || (run.output && run.status !== "running") ? '<section class="ch-card ch-stack"><h3>' + L("What the run said", "Lo que dijo la corrida") + "</h3>" + (run.why ? '<p class="ch-s ch-mid">' + esc(say(run.why)) + "</p>" : "") + '<pre class="ch-pre">' + esc(run.output || "") + "</pre></section>" : "");
-      return out + (cases || '<p class="ch-card ch-mid">' + (A.cases.length ? L("No rule is missing a test.", "A ninguna regla le falta test.") : L("No use case reaches this code, so there are no rules to test.", "Ningún caso de uso llega a este código, así que no hay reglas para testear.")) + "</p>") + noCase + tfs;
+      return out + (cases || '<p class="ch-card ch-mid">' + (A.cases.length ? L("No rule is missing a test.", "A ninguna regla le falta test.") : L("No use case reaches this code, so there are no rules to test.", "Ningún caso de uso llega a este código, así que no hay reglas para testear.")) + "</p>") + (one ? "" : noCase + tfs);
     });
   }
   function paintFilter() { var A = anaOf(); if (A) { setPart("ch-filter", filterHtml(A)); setPart("ch-ask", askHtml(A)); } }
@@ -826,7 +834,7 @@ export const CHANGES_JS = String.raw`
   }
   function applyParams(h) {
     UI.caseSel = ""; UI.mapCase = null; UI.mapOpen = {}; UI.mapWay = {}; UI.mapMore = false; UI.moreCases = false; UI.mapSel = ""; UI.fileParam = h.q.file || "";
-    if (h.q["case"]) { UI.caseSel = h.q["case"]; UI.mapCase = h.q["case"]; }
+    if (h.q["case"]) { UI.caseSel = h.q["case"]; UI.mapCase = h.q["case"]; UI.filter = "all"; }
   }
   function applyFileParam() {
     if (!UI.fileParam || CUR.tab !== "code" || !detailOf()) return;
