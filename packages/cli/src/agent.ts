@@ -1000,6 +1000,8 @@ export function extractResults(text: string): { results: RuleResult[]; errors: s
 export interface Agent {
   /** `null` if it can be used (at least one provider is installed); otherwise, why. */
   unavailable(): string | null;
+  /** `null` if a request can be sent now to that provider (or to the default one); otherwise, why: not installed, or nobody signed in. */
+  notReady(provider?: string): string | null;
   /** The providers installed on the machine, with their models. */
   providers(): VisibleProvider[];
   enqueue(p: { type: RequestType; request: string; label: string; brains: string[]; provider?: string; model?: string }): Job;
@@ -1059,6 +1061,12 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     if (installed().length) return null;
     return adapters.map((a) => a.detect().reason).filter(Boolean)[0] ?? "no agent is installed on this machine: install Claude Code, or copy the request and paste it into your agent";
   };
+  const notReady = (provider?: string) => {
+    const no = notAvailable();
+    if (no) return no;
+    const a = provider ? installed().find((x) => x.id === provider) : installed()[0];
+    return a?.signedOut?.() ?? null;
+  };
   const choose = (provider?: string, model?: string) => {
     const a = provider ? adapters.find((x) => x.id === provider) : installed()[0];
     if (!a) throw new QueryError("invalid_parameter", provider ? `no such provider: ${provider}` : "no agent is installed");
@@ -1101,10 +1109,29 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     return true;
   }
 
+  /** Jobs that nobody signed in to do: what they did not do stays in the person's list, it did not fail. */
+  const signedOut = new Set<string>();
+  /** Is nobody signed in any more? Job `t` (which has not run yet) is cancelled with the reason and not launched. */
+  function withoutSession(t: Job): boolean {
+    const no = adapterOf.get(t.id)?.signedOut?.() ?? jobs.find((x) => x.run && x.run === t.run && signedOut.has(x.id))?.error;
+    if (!no) return false;
+    signedOut.add(t.id);
+    t.status = "cancelled";
+    t.error = no;
+    t.finished = Date.now();
+    return true;
+  }
+  /** Notes how each item of a batch ended. One that lost its session before resolving anything has no outcomes, like one that never started. */
+  function settle(t: Job, scores?: Map<string, number>) {
+    const outcomes = batchOutcomes(t, scores);
+    if (!signedOut.has(t.id) || outcomes.some((x) => x.resolved)) t.outcomes = outcomes;
+  }
+
   function next() {
     if (running) return;
     const t = jobs.find((x) => x.status === "queued" && !x.run);
     if (!t) return;
+    if (withoutSession(t)) return next();
     running = true;
     void run(t, {}).finally(() => {
       running = false;
@@ -1180,6 +1207,12 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
           return ready();
         }
         if (code !== 0 && !t.error) t.error = errors.trim().split(/\r?\n/).slice(-3).join(" ") || `${a.name} exited with code ${code}`;
+        const no = t.error ? a.signedOutBy?.(t.error) : null;
+        if (no) {
+          signedOut.add(t.id);
+          t.status = "cancelled";
+          t.error = no;
+        }
         ready();
       });
     });
@@ -1217,7 +1250,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     } catch (e) {
       t.error = `${t.error ? `${t.error}. ` : ""}${(e as Error).message}`;
     }
-    t.outcomes = batchOutcomes(t);
+    settle(t);
     t.finished = Date.now();
     if ((t.status as Job["status"]) !== "cancelled") t.status = t.error && !t.results?.length ? "failure" : "finished";
   }
@@ -1284,7 +1317,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     } catch (e) {
       t.error = `${t.error ? `${t.error}. ` : ""}${(e as Error).message}`;
     }
-    t.outcomes = batchOutcomes(t);
+    settle(t);
     t.finished = Date.now();
     if ((t.status as Job["status"]) !== "cancelled") t.status = t.error && !t.assigned?.length ? "failure" : "finished";
   }
@@ -1322,7 +1355,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     } catch (e) {
       t.error = `${t.error ? `${t.error}. ` : ""}${(e as Error).message}`;
     }
-    t.outcomes = batchOutcomes(t, new Map(requests.map((a) => [`${a.brain}|${a.file}`, a.score])));
+    settle(t, new Map(requests.map((a) => [`${a.brain}|${a.file}`, a.score])));
     fidelityRequest.delete(t.id);
     t.finished = Date.now();
     if ((t.status as Job["status"]) !== "cancelled") t.status = t.error && !t.completed?.length ? "failure" : "finished";
@@ -1358,7 +1391,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     } catch (e) {
       t.error = `${t.error ? `${t.error}. ` : ""}${(e as Error).message}`;
     }
-    t.outcomes = batchOutcomes(t);
+    settle(t);
     t.finished = Date.now();
     if ((t.status as Job["status"]) !== "cancelled") t.status = t.error && !t.fixed?.length ? "failure" : "finished";
   }
@@ -1397,7 +1430,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     } catch (e) {
       t.error = `${t.error ? `${t.error}. ` : ""}${(e as Error).message}`;
     }
-    t.outcomes = batchOutcomes(t);
+    settle(t);
     t.finished = Date.now();
     if ((t.status as Job["status"]) !== "cancelled") t.status = t.error && !t.resolved?.length ? "failure" : "finished";
   }
@@ -1433,7 +1466,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     });
     prune();
     void (async () => {
-      for (const t of facts) if (t.status !== "cancelled" && !withoutBudget(t)) await runPagesBatch(t as Job & { type: PageType });
+      for (const t of facts) if (t.status !== "cancelled" && !withoutBudget(t) && !withoutSession(t)) await runPagesBatch(t as Job & { type: PageType });
       await finishBatch(batch);
     })();
     return { run: batch, jobs: facts };
@@ -1466,7 +1499,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     } catch (e) {
       t.error = `${t.error ? `${t.error}. ` : ""}${(e as Error).message}`;
     }
-    t.outcomes = batchOutcomes(t);
+    settle(t);
     t.finished = Date.now();
     if ((t.status as Job["status"]) !== "cancelled") t.status = t.error && !t.changed?.length ? "failure" : "finished";
   }
@@ -1499,7 +1532,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     void (async () => {
       const reg = await registry();
       const pathOf = folderOfRepo(reg);
-      for (const t of facts) if (t.status !== "cancelled" && !withoutBudget(t)) await runCodeBatch(t, await pathOf(t.repo!, t.brains[0]));
+      for (const t of facts) if (t.status !== "cancelled" && !withoutBudget(t) && !withoutSession(t)) await runCodeBatch(t, await pathOf(t.repo!, t.brains[0]));
       await finishBatch(batch);
     })();
     return { run: batch, jobs: facts };
@@ -1528,6 +1561,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
 
   return {
     unavailable: notAvailable,
+    notReady,
     providers: () => installed().map((a) => ({ id: a.id, name: a.name, version: a.detect().version ?? "", models: a.models() })),
     enqueue(p) {
       const no = notAvailable();
@@ -1619,7 +1653,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
         const pathOf = folderOfRepo(reg);
         await Promise.all([...chains.values()].map(async (ts) => {
           for (const { t, repo } of ts) {
-            if (t.status === "cancelled" || withoutBudget(t)) {
+            if (t.status === "cancelled" || withoutBudget(t) || withoutSession(t)) {
               fidelityRequest.delete(t.id);
               continue;
             }

@@ -33,6 +33,7 @@ beforeAll(async () => {
   await writeFile(fake, [
     'import { appendFileSync, readFileSync, writeFileSync } from "node:fs";',
     'if (process.argv[2] === "--version") { console.log("9.9.9 (Claude Code)"); process.exit(0); }',
+    'if (process.argv[2] === "auth") { console.log(JSON.stringify({ loggedIn: true })); process.exit(0); }',
     'const prompt = readFileSync(0, "utf8"), f = ' + JSON.stringify(join(clone, "src/pay.ts")) + ";",
     `appendFileSync(${JSON.stringify(join(dir, "log.jsonl"))}, JSON.stringify(prompt) + "\\n");`,
     'if (prompt.includes("Return 2")) writeFileSync(f, readFileSync(f, "utf8").replace("return 1", "return 2"));',

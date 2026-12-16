@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Registry } from "@flowbrain/core";
 import { createAgent, agentDeadlineMs, runCapUsd, type RequestRule, type Job } from "../src/agent.js";
-import type { AgentAdapter } from "../src/providers.js";
+import { claudeCode, type AgentAdapter } from "../src/providers.js";
 
 /**
  * Per-run deadline and per-batch spending cap (audit E-M1), with a fake adapter: it runs `node -e` and answers one
@@ -102,4 +102,55 @@ describe("agent caps", () => {
     await wait(() => batch.status === "finished");
     expect(jobs.every((t) => t.costUsd === 0.6 && t.status !== "cancelled")).toBe(true);
   }, 20_000);
+});
+
+describe("nobody signed in to the agent", () => {
+  const NO = "Falso has no active session: run falso auth login in a terminal and request it again";
+  const rules: RequestRule[] = Array.from({ length: 30 }, (_, i) => ({ brain: "b", feature: "feat-x", rule: `r${i}`, repo: "r1", line: `regla ${i}` }));
+  const ended = { build: () => ({ command: process.execPath, args: ["-e", 'console.log(JSON.stringify({ error: "Failed to authenticate. Run `claude auth login`" })); process.exitCode = 1'] }), readLine: (l: string) => ({ steps: [], error: (JSON.parse(l) as { error: string }).error }) };
+
+  it("says so before sending, and stops saying it as soon as there is a session", () => {
+    let out = true;
+    const agent = createAgent(registry, { providers: [{ ...fake, signedOut: () => (out ? NO : null) }] });
+    expect(agent.unavailable()).toBeNull();
+    expect(agent.notReady()).toBe(NO);
+    expect(agent.notReady("falso")).toBe(NO);
+    out = false;
+    expect(agent.notReady()).toBeNull();
+  });
+
+  it("a session that ends between batches cancels the following ones without launching them: they have no outcomes", async () => {
+    let asked = 0;
+    const agent = createAgent(registry, { providers: [{ ...fake, signedOut: () => (asked++ ? NO : null) }], reindex: async () => {} });
+    const { run, jobs } = agent.enqueueRun({ rules });
+    await wait(() => run.status === "finished");
+    expect(jobs[0]!.costUsd).toBe(0.6);
+    expect(jobs[0]!.outcomes).toHaveLength(15);
+    expect(jobs[1]).toMatchObject({ status: "cancelled", error: NO });
+    expect(jobs[1]!.started).toBeUndefined();
+    expect(jobs[1]!.outcomes).toBeUndefined();
+  }, 20_000);
+
+  it("a session that ends while a batch works does not count as a failure of its rules, and the rest of the run is not launched", async () => {
+    const agent = createAgent(registry, { providers: [{ ...fake, ...ended, signedOutBy: (e) => (/auth login/.test(e) ? NO : null) }], reindex: async () => {} });
+    const { run, jobs } = agent.enqueueRun({ rules });
+    await wait(() => run.status === "finished");
+    for (const t of jobs) {
+      expect(t).toMatchObject({ status: "cancelled", error: NO });
+      expect(t.outcomes).toBeUndefined();
+    }
+    expect(jobs[1]!.started).toBeUndefined();
+  }, 20_000);
+
+  it("Claude Code: only an explicit loggedIn false counts as no session", async () => {
+    const script = async (name: string, body: string) => { const f = join(dir, name); await writeFile(f, body); return claudeCode(process.execPath, [f]); };
+    const out = await script("out.mjs", 'console.log(JSON.stringify({ loggedIn: false })); process.exitCode = 1;');
+    expect(out.signedOut!()).toContain("has no active session: run ");
+    expect((await script("in.mjs", 'console.log(JSON.stringify({ loggedIn: true }));')).signedOut!()).toBeNull();
+    expect((await script("old.mjs", 'console.error("unknown command"); process.exitCode = 1;')).signedOut!()).toBeNull();
+    const c = claudeCode("claude");
+    expect(c.signedOutBy!("Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again")).toBe("Claude Code has no active session: run claude auth login in a terminal and request it again");
+    expect(c.signedOutBy!("Invalid API key · Please run /login")).toBeNull();
+    expect(c.signedOutBy!("the tests fail")).toBeNull();
+  });
 });

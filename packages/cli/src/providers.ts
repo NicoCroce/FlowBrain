@@ -98,6 +98,7 @@ export interface AgentEvent {
 /**
  * How to add a provider: an object with this shape, added to `PROVIDERS` (or to `createAgent({ providers })`).
  * - `detect`: is it installed? It is tried once (`<command> --version`) and not installed = it does not appear in the selector.
+ * - `signedOut`, `signedOutBy` (optional): is nobody signed in? Its requests are then not launched and stay in the list.
  * - `models`: those it offers, with the default one marked. For OpenCode, which gives many providers (DeepSeek and
  *   others), they are those of `opencode models` or whatever is configured.
  * - `build`: the command and arguments to run without conversation, with `POLICY` translated to its permissions.
@@ -107,6 +108,13 @@ export interface AgentAdapter {
   id: string;
   name: string;
   detect(): { installed: boolean; version?: string; reason?: string };
+  /**
+   * Why it cannot work right now although it is installed: nobody is signed in. `null` when it can, or when it cannot be
+   * told (then it is launched, and it says so itself). Asked every time: a session ends or starts while the viewer is open.
+   */
+  signedOut?(): string | null;
+  /** The same reason, if that is what an error of a run means (the session ended while it was working). */
+  signedOutBy?(error: string): string | null;
   models(): AgentModel[];
   /**
    * `stdin`, when present, is written to the process and closed: the prompt goes there instead of the command line, which
@@ -190,6 +198,7 @@ export const FORBIDDEN_TOOLS = [...POLICY.forbiddenCommands.map((c) => `Bash(${c
  */
 export function claudeCode(command = process.env["FLOWBRAIN_AGENT"] ?? "claude", leadingArgs: string[] = []): AgentAdapter {
   let seen: ReturnType<AgentAdapter["detect"]> | undefined;
+  const noSession = `Claude Code has no active session: run ${command} auth login in a terminal and request it again`;
   return {
     id: "claude-code",
     name: "Claude Code",
@@ -202,6 +211,18 @@ export function claudeCode(command = process.env["FLOWBRAIN_AGENT"] ?? "claude",
       }
       return seen;
     },
+    signedOut() {
+      // It answers JSON, and exits with an error when nobody is signed in. An API key, a token or a cloud provider count as
+      // signed in. Anything else (an old version without this command, another executable) is not proof of a missing session.
+      const r = spawnSyncCommand(command, [...leadingArgs, "auth", "status"], { encoding: "utf8", timeout: 10_000 });
+      try {
+        return (JSON.parse(String(r.stdout)) as { loggedIn?: unknown }).loggedIn === false ? noSession : null;
+      } catch {
+        return null;
+      }
+    },
+    // A wrong API key also says "run /login", but signing in does not fix it: that one is shown as it comes.
+    signedOutBy: (error) => (/claude auth login|please run \/login/i.test(error) && !/api key/i.test(error) ? noSession : null),
     models: () => [
       { id: "claude-fable-5-2", name: "Fable 5.2", costByRuleUsd: 0.9, costByFileUsd: 0.2, costByPageUsd: { group: 0.35, write: 2.7, fix: 0.55, feature: 0.5, propose: 6.0, draft: 0.55 }, costByFidelityUsd: 0.6, costByDriftUsd: 0.7 },
       { id: "claude-opus-5-5", name: "Opus 5.5", default: true, costByRuleUsd: 0.4, costByFileUsd: 0.08, costByPageUsd: { group: 0.15, write: 1.2, fix: 0.25, feature: 0.22, propose: 2.5, draft: 0.25 }, costByFidelityUsd: 0.25, costByDriftUsd: 0.3 },

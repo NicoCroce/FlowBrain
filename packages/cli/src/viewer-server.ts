@@ -221,7 +221,7 @@ export function createViewerServer(folder: string, options: { token?: string; ag
           seen.add(`${brain}|${file}`);
           return { brain: brain, file: file, line: line };
         });
-        const no = agent.unavailable();
+        const no = agent.notReady(chosen.provider);
         if (no) throw new ErrorHttp(409, no);
         return { json: agent.enqueueRun({ type: "assign", files: valid, ...chosen }) };
       }
@@ -243,7 +243,7 @@ export function createViewerServer(folder: string, options: { token?: string; ag
           seen.add(k);
           return p;
         });
-        const no = agent.unavailable();
+        const no = agent.notReady(chosen.provider);
         if (no) throw new ErrorHttp(409, no);
         return { json: agent.enqueueRun({ type: "drift", problems: valid, ...chosen }) };
       }
@@ -263,7 +263,7 @@ export function createViewerServer(folder: string, options: { token?: string; ag
           seen.add(`${brain}|${file}`);
           return { brain: brain, file: file, score: score, tasks: (tasks as Array<Record<string, unknown>>).map((t) => ({ signal: t["signal"] as Signal, what: (t["what"] as string).trim(), lines: t["lines"] as number[] })) };
         });
-        const no = agent.unavailable();
+        const no = agent.notReady(chosen.provider);
         if (no) throw new ErrorHttp(409, no);
         return { json: agent.enqueueRun({ type: "fidelity", files: valid, ...chosen }) };
       }
@@ -288,7 +288,7 @@ export function createViewerServer(folder: string, options: { token?: string; ag
           const node = a.status === "done" ? a.analysis.run.node?.version : undefined;
           valid.push({ id: key, brain: f.brain, repo: f.repo, error: f.error, where: f.where, tests: f.tests.map((t) => `${t.file}::${t.name}`), rules: f.rules.map((r) => `${r.feature.slice(r.feature.indexOf("/") + 1)}/${r.id}: ${r.text}`), ...(node ? { node } : {}), ...at });
         }
-        const no = agent.unavailable();
+        const no = agent.notReady(chosen.provider);
         if (no) throw new ErrorHttp(409, no);
         return { json: agent.enqueueRun({ type: "repair", items: valid, ...chosen }) };
       }
@@ -309,7 +309,7 @@ export function createViewerServer(folder: string, options: { token?: string; ag
           if (!(path === file.slice(file.indexOf(":") + 1) || path.endsWith(`/${file.slice(file.indexOf(":") + 1)}`))) throw new ErrorHttp(400, `invalid selection: ${file} is not ${path}`);
           valid.push({ id, brain, file, from: from as number, to: to as number, text: code, note: note.trim(), ...(rule !== undefined ? { rule: rule as string } : {}), ...at });
         }
-        const no = agent.unavailable();
+        const no = agent.notReady(chosen.provider);
         if (no) throw new ErrorHttp(409, no);
         return { json: agent.enqueueRun({ type: "code", items: valid, ...chosen }) };
       }
@@ -333,7 +333,7 @@ export function createViewerServer(folder: string, options: { token?: string; ag
           return { brain: brain, feature: proposed ? "" : (feature as string), ...(typeof useCase === "string" ? { case: useCase } : {}), ...(typeof rule === "string" ? { rule: rule } : {}), ...(typeof draft === "string" ? { draft: draft } : {}), line: line };
         });
         for (const x of valid) if (x.draft !== undefined) await draftPath(registry.brain(x.brain)!.root, x.draft);
-        const no = agent.unavailable();
+        const no = agent.notReady(chosen.provider);
         if (no) throw new ErrorHttp(409, no);
         return { json: agent.enqueueRun({ type: type, items: valid, ...chosen }) };
       }
@@ -344,7 +344,7 @@ export function createViewerServer(folder: string, options: { token?: string; ag
         if (typeof brain !== "string" || !registry.brain(brain) || typeof feature !== "string" || typeof rule !== "string" || typeof line !== "string" || !line.trim() || line.length > 4000 || (repo !== null && repo !== undefined && typeof repo !== "string")) throw new ErrorHttp(400, `invalid rule: ${JSON.stringify(x).slice(0, 160)}`);
         return { brain: brain, feature: feature, rule: rule, repo: typeof repo === "string" ? repo : null, line: line };
       });
-      const no = agent.unavailable();
+      const no = agent.notReady(chosen.provider);
       if (no) throw new ErrorHttp(409, no);
       return { json: agent.enqueueRun({ rules: validRules, ...chosen }) };
     }
@@ -360,7 +360,7 @@ export function createViewerServer(folder: string, options: { token?: string; ag
       if (!REQUEST_TYPES.includes(type as RequestType)) throw new ErrorHttp(400, `unknown request type: ${String(type)}`);
       if (typeof request !== "string" || !request.trim() || request.length > 40_000) throw new ErrorHttp(400, "the request is missing, or too long");
       if (!Array.isArray(brains) || brains.some((c) => typeof c !== "string" || !registry.brain(c))) throw new ErrorHttp(400, "cerebros must be a list of brains from the registry");
-      const no = agent.unavailable();
+      const no = agent.notReady(typeof provider === "string" ? provider : undefined);
       if (no) throw new ErrorHttp(409, no);
       return { json: agent.enqueue({ type: type as RequestType, request: request, label: typeof label === "string" && label.trim() ? label.trim().slice(0, 200) : "Viewer request", brains: brains as string[], ...(typeof provider === "string" ? { provider: provider } : {}), ...(typeof model === "string" ? { model: model } : {}) }) };
     }
