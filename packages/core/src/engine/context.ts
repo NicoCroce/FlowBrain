@@ -92,7 +92,10 @@ export async function loadContext(root: string): Promise<Context> {
   for (const n of names) contracts.push(JSON.parse(await readFile(join(root, "_build/contracts", n), "utf8")) as Contract);
   const prose = new Map<string, string>();
   for (const n of graph.nodes) {
-    if (n.page) prose.set(n.id, extractProse(await readFile(join(root, n.page), "utf8")));
+    if (!n.page) continue;
+    // A page the graph names and is not there (another branch, a deleted file): the rest is still read, and `staleGraph` says it.
+    const text = await readFile(join(root, n.page), "utf8").catch((e: NodeJS.ErrnoException) => { if (e.code === "ENOENT") return null; throw e; });
+    if (text !== null) prose.set(n.id, extractProse(text));
   }
   // Always through `readCards`: the file stores the walks as a shared DAG (format 2) and validates the version.
   const cards = await readCards(root);

@@ -1,6 +1,6 @@
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
-import { type BriefExtractorReport, bringOldFormat, oldFormatNotices, readExtractorReports, readGraph, readCards, writeAtomic, secretsNotice, maskWithReport, maskSecrets,REGISTRY_FILE, warn, loadNotProduct, type Progress, lightBrain, cmp, toPosix, sourcesContext, endpointContract, drift, crossDriftOf, filesFidelity, viewerSymbols, CompileError, registryCrossings, crossBrainUses, isRegistry, readRegistry, MAX_BRAINS, connectionsSummary, crossTraces, type Brain, type TraceSource, type LightBrain, type Contract, type Crossing, type NotProductMark, type Card, type Graph, type Registry } from "@flowbrain/core";
+import { type BriefExtractorReport, bringOldFormat, oldFormatNotices, readExtractorReports, readGraph, readCards, writeAtomic, secretsNotice, maskWithReport, maskSecrets,REGISTRY_FILE, warn, loadNotProduct, type Progress, lightBrain, cmp, toPosix, sourcesContext, endpointContract, drift, crossDriftOf, filesFidelity, viewerSymbols, CompileError, onlyInIndex, registryCrossings, crossBrainUses, isRegistry, readRegistry, MAX_BRAINS, connectionsSummary, crossTraces, type Brain, type TraceSource, type LightBrain, type Contract, type Crossing, type NotProductMark, type Card, type Graph, type Registry } from "@flowbrain/core";
 import { draftDir } from "@flowbrain/indexer";
 import { writeIndex, merge, IGNORE, index, readRepo, PARSERS, slug, type ExtractorsOptions } from "@flowbrain/parsers";
 import { compileDirWithViewer, brainsViewer, brainsData, type ViewerBrain } from "@flowbrain/viewer";
@@ -264,7 +264,12 @@ export async function applyBrain(c: Brain, progress?: Progress, requested?: Extr
   // A brain of an earlier FlowBrain is brought to this format first: `init` compiles, and compile cannot read it. Nobody
   // watches an automatic indexing, so that one does not touch the pages.
   res.formatNotices = oldFormatNotices(await bringOldFormat(c.root, { pages: extractors.automatic !== true }));
-  await init(c.root);
+  try {
+    await init(c.root);
+  } catch (e) {
+    // The index of before does not match the pages of now: it is replaced below, and compiled again at the end.
+    if (!onlyInIndex(e)) throw e;
+  }
   const indexable: Array<{ path: string; repo: string }> = [];
   // Three rounds per repo: drafts and two index passes.
   const returned = (repo: string, n: number, pass: number) => warn(progress, { stage: "repo", repo, n, of: c.repos.length, pass: pass, passes: 3 });

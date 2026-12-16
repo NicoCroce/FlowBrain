@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
-import { bringOldFormat, oldFormatNotices, oldIndexFiles, extractorNotice, readExtractorReports, toPosix, warn, profileNotices, lockBrain, loadContext, cmp, commitOf, CompileError, isWithin, IS_TEST, formatError, unlinkedByType, staleGraph, readGraph, GRAPH_FORMAT, INDEX_VERSION, indexVersion, ANALYSIS_VERSION, ANALYSIS_FILE, analysisVersion, REPOS_FOLDER, type Context, type Progress } from "@flowbrain/core";
+import { bringOldFormat, oldFormatNotices, oldIndexFiles, extractorNotice, readExtractorReports, toPosix, warn, profileNotices, lockBrain, loadContext, cmp, commitOf, CompileError, onlyInIndex, isWithin, IS_TEST, formatError, unlinkedByType, staleGraph, readGraph, GRAPH_FORMAT, INDEX_VERSION, indexVersion, ANALYSIS_VERSION, ANALYSIS_FILE, analysisVersion, REPOS_FOLDER, type Context, type Progress } from "@flowbrain/core";
 import { writeIndex, index, type ExtractorsOptions, type IndexResult } from "@flowbrain/parsers";
 import { L } from "./locale.js";
 import { readBrainQuestions } from "./questions.js";
@@ -179,22 +179,24 @@ async function syncLockWithout(root: string, options: { folders?: string[]; forc
   const touch = repos.filter((r) => r.clone !== null && (options.force === true || r.status === "stale" || r.status === "no commit" || r.status === "previous version"));
   if (repos.some((r) => r.status === "later version") && !options.force)
     notices.push(`${repos.filter((r) => r.status === "later version").map((r) => r.repo).join(", ")}: indexed by a newer FlowBrain; this one does not overwrite it (update FlowBrain, or run \`flowbrain sync --force\` to reindex with this version)`);
-  for (const r of repos) {
-    // Without a commit there is no way to know whether it changed: it is always reindexed when there is a clone.
-    const touches = touch.includes(r);
-    let error: string | undefined;
-    if (touches) {
-      warn(progress, { stage: "repo", repo: r.repo, n: touch.indexOf(r) + 1, of: touch.length });
+  /** Indexes one repo again; returns why it could not. */
+  const reindex = async (r: IndexedRepo, n: number, of: number): Promise<string | undefined> => {
+      warn(progress, { stage: "repo", repo: r.repo, n, of });
       try {
         const ix = await index(r.clone!, root, { repo: r.repo, ...(progress ? { progress: progress } : {}), ...(options.extractors ? { extractors: options.extractors } : {}) });
         notices.push(...extractorNotices(ix), ...(ix.notices ?? []).map((a) => `${ix.repo}: ${a}`));
         // Secrets masked when writing the index: notified like the rest (they also stay in the listing and in coverage).
         const written = await writeIndex(root, ix, { onMask: (a) => notices.push(a) });
         if (written.length) changes = true;
+        return undefined;
       } catch (e) {
-        error = (e as Error).message;
+        return (e as Error).message;
       }
-    }
+  };
+  for (const r of repos) {
+    // Without a commit there is no way to know whether it changed: it is always reindexed when there is a clone.
+    const touches = touch.includes(r);
+    const error = touches ? await reindex(r, touch.indexOf(r) + 1, touch.length) : undefined;
     out.push({ ...r, reindexed: touches && error === undefined, ...(error !== undefined ? { error } : {}) });
   }
   // Also if the graph does not match the index (an earlier compile that failed): without this it stayed stale forever.
@@ -203,7 +205,16 @@ async function syncLockWithout(root: string, options: { folders?: string[]; forc
   let errorCompilation: string | undefined;
   if (changes || options.force || old) {
     try {
-      const done = await compileDirWithViewer(root, progress);
+      const done = await compileDirWithViewer(root, progress).catch(async (e: unknown) => {
+        // The index is of this commit but the brain's pages are others (a branch was switched): the index is made again.
+        const left = out.filter((r) => !r.reindexed && r.error === undefined && r.clone !== null && r.status === "up to date");
+        if (!onlyInIndex(e) || !left.length) throw e;
+        for (const [i, r] of left.entries()) {
+          const error = await reindex(r, i + 1, left.length);
+          if (error !== undefined) r.error = error; else r.reindexed = true;
+        }
+        return compileDirWithViewer(root, progress);
+      });
       compiled = done.written;
       notices.push(...unlinkedNotices(done.outputs.graph));
     } catch (e) {
