@@ -189,6 +189,8 @@ export const REQUEST_JS = String.raw`
   var nameOf = function (type) { var d = def(type); return d && d.name ? d.name : type; };
 
   // ---------- The agent: provider, model and what is running ----------
+  // FOLDERS: the folders of the repos, with their active branch: what the agent writes stays there.
+  var FOLDERS = [];
   var JOBS = [], RUNS = [], WAIT = null, LISTENERS = [], ASKING = false, ERROR = "", NOTE = "";
   var live = function (t) { return t.status === "queued" || t.status === "running"; };
   var status = function (e) {
@@ -230,6 +232,9 @@ export const REQUEST_JS = String.raw`
     return '<div class="sp-agent-select"><label>' + L("Provider", "Proveedor") + '<select id="' + pre + '-prov"' + dis + ">" + PROVS.map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === pr.id ? " selected" : "") + ">" + esc(p.name) + "</option>"; }).join("") + "</select></label>" +
       "<label>" + L("Model", "Modelo") + '<select id="' + pre + '-model"' + dis + ">" + pr.models.map(function (m) { return '<option value="' + esc(m.id) + '"' + (mo && m.id === mo.id ? " selected" : "") + ">" + esc(m.name) + (m.default ? L(" (default)", " (por defecto)") : "") + "</option>"; }).join("") + "</select></label></div>";
   }
+  // What the server says when nobody is signed in to the agent: the one error a person solves with a command, in their language.
+  var NO_SESSION = /^(.+) has no active session: run (.+) in a terminal and request it again$/;
+  var said = function (text) { var m = NO_SESSION.exec(String(text)); return m ? L(m[1] + " is not signed in. Run " + m[2] + " in a terminal and request it again.", m[1] + " no tiene la sesión iniciada. Corré " + m[2] + " en una terminal y volvé a pedirlo.") : String(text); };
   function call(path, bodyContent) {
     return fetch(path, bodyContent ? { method: "POST", headers: { "content-type": "application/json", "x-flowbrain-token": ED.token }, body: JSON.stringify(bodyContent) } : { method: "GET", headers: { "x-flowbrain-token": ED.token } })
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || L("the server responded ", "el servidor respondió ") + r.status); return j; }); });
@@ -242,7 +247,7 @@ export const REQUEST_JS = String.raw`
     var p;
     try { p = call("/api/agent"); } catch (e) { return; }
     p.then(function (j) {
-      JOBS = j.jobs || []; RUNS = j.runs || [];
+      JOBS = j.jobs || []; RUNS = j.runs || []; FOLDERS = j.folders || [];
       clear();
       var reload = finish();
       warn("jobs"); paint();
@@ -382,7 +387,7 @@ export const REQUEST_JS = String.raw`
   function textReason(m) {
     if (!m) return "";
     var T = { follows: L("after the batch it is still pending", "después de la tanda sigue pendiente"), failure: L("the batch failed", "la tanda falló"), cancelled: L("the batch was canceled", "la tanda se canceló"), no_response: L("the agent didn't return a valid result", "el agente no devolvió un resultado válido") };
-    return (T[m.code] || esc(m.code)) + (m.agent ? ". " + L("The agent says: ", "El agente dice: ") + "«" + esc(m.agent) + "»" : "") + (m.detail ? ' <small>(' + esc(m.detail) + ")</small>" : "");
+    return (T[m.code] || esc(m.code)) + (m.agent ? ". " + L("The agent says: ", "El agente dice: ") + "«" + esc(m.agent) + "»" : "") + (m.detail ? ' <small>(' + esc(said(m.detail)) + ")</small>" : "");
   }
   var flat = function (h) { return String(h).replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"); };
   // A button's state: null (there is no outcome for everything it adds, or something is in the list), resolved or not.
@@ -442,7 +447,8 @@ export const REQUEST_JS = String.raw`
     return '<li class="sp-batch"><div class="sp-heading"><span>' + (t.batch.of > 1 ? L("Batch " + t.batch.n + " of " + t.batch.of, "Tanda " + t.batch.n + " de " + t.batch.of) : L("One batch", "Una tanda")) + " · " + pl(ofBatch(d, t).length, u) + '</span><span class="fd-state ' + e[1] + '">' + e[0] + "</span></div>" +
       (live(t) && steps.length ? '<ul class="sp-steps">' + steps.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" : "") +
       (t.status === "queued" ? "<small>" + L("Waits for the previous batch to finish.", "Espera a que termine la tanda anterior.") + "</small>" : "") +
-      (t.error ? '<p class="fd-msg error">' + esc(t.error) + "</p>" : "") + (live(t) ? "" : figuresBatch(t)) + "</li>";
+      (t.error ? '<p class="fd-msg error">' + esc(said(t.error)) + "</p>" : "") +
+      (t.status === "cancelled" && !Array.isArray(t.outcomes) ? "<small>" + L("It was not done: it stays in «To request».", "No se hizo: sigue en «Por pedir».") + "</small>" : "") + (live(t) ? "" : figuresBatch(t)) + "</li>";
   }
   // How a run ended: how many it resolved and how many not, and what the agent said.
   function figuresBatch(t) {
@@ -459,7 +465,7 @@ export const REQUEST_JS = String.raw`
     if (!rs.length) return "";
     var MAX = 200;
     var li = function (x) {
-      var r = x.r, bodyContent = r.it && d && d.card ? d.card(r.it, false) : "<code>" + esc(x.k) + "</code>";
+      var r = x.r, bodyContent = r.it && d && d.card ? titled(d.card(r.it, false), type, x.k) : "<code>" + esc(x.k) + "</code>";
       var status = r.ok ? '<p class="rq-status ok">✔ ' + TEXTS.resolved + (r.c ? " · " + textChange(r.c) : "") + "</p>" : '<p class="rq-status no">✕ ' + TEXTS.couldNot + ": " + textReason(r.m) + "</p>";
       return '<li class="sp-request-item rq-res' + (r.ok ? " ok" : " no") + '"><div>' + bodyContent + status + "</div>" + (!r.ok && r.it ? '<button type="button" class="button small" data-action="other-time" data-type="' + esc(type) + '" data-k="' + esc(x.k) + '">' + TEXTS.otherTime + "</button>" : "") + "</li>";
     };
@@ -502,10 +508,12 @@ export const REQUEST_JS = String.raw`
     var ms = sendable(), pr = provider(), mo = model();
     if (!ms.length || !AG || !pr || ASKING) return;
     ASKING = true; ERROR = ""; paint();
-    var errors = [], chain = Promise.resolve();
+    var errors = [], noSession = "", chain = Promise.resolve();
     // One by one: if the server rejects a type, the others still go out.
     ms.forEach(function (m) {
       chain = chain.then(function () {
+        // Nobody is signed in: the other types would get the same answer.
+        if (noSession) { errors.push(noSession); return; }
         var bodyContent = def(m.type).run(m.items);
         bodyContent.provider = pr.id; if (mo) bodyContent.model = mo.id;
         return call("/api/agent/run", bodyContent).then(function (j) {
@@ -514,14 +522,14 @@ export const REQUEST_JS = String.raw`
             RUNS = [j.run].concat(RUNS.filter(function (l) { return l.id !== j.run.id; }));
             JOBS = (j.jobs || []).concat(JOBS);
           }
-        }, function (e) { errors.push(nameOf(m.type) + ": " + e.message); });
+        }, function (e) { if (NO_SESSION.test(e.message)) noSession = said(e.message); errors.push(noSession || nameOf(m.type) + ": " + e.message); });
       });
     });
     chain.then(function () {
       ASKING = false;
       // What went out is followed in "Working"; if nothing went out, it stays in "To request" with the error.
       if (errors.length < ms.length) { E.stage = "working"; E.panel = true; save(); }
-      if (errors.length) ERROR = L("It could not be sent: ", "No se pudo mandar: ") + errors.join(" · ");
+      if (errors.length) ERROR = L("It could not be sent: ", "No se pudo mandar: ") + errors.filter(function (x, i) { return errors.indexOf(x) === i; }).join(" · ");
       paint(); update();
     });
   }
@@ -568,6 +576,36 @@ export const REQUEST_JS = String.raw`
       return '<button type="button" class="sb' + (on ? " on" : "") + '" role="tab" aria-selected="' + on + '" data-action="stage" data-k="' + e + '">' + et[e] + ' <span class="rq-num">' + num(c[e]) + "</span></button>";
     }).join("") + "</div>";
   }
+  // ---------- Where each request comes from ----------
+  // The title of a card takes to its place, with the rest of the screen dimmed (viewer-spotlight). Each screen says how to
+  // find its things with finder(fn): fn(type, item) is true if it takes care. For the others, its "Request" button is looked
+  // for in the screen of the type.
+  var FINDERS = [], HOME = { drift: "#/contracts", assign: "#/unassigned", fidelity: "#/fidelity", draft: "#/drafts", feature: "#/features" };
+  function titled(html, type, k) {
+    return html.replace(/^<p class="(sp-text[^"]*)"([^>]*)>([\s\S]*?)<\/p>/, function (_, cls, more, text) {
+      return '<p class="' + cls + '"' + more + '><button type="button" class="rq-go" data-action="locate" data-type="' + esc(type) + '" data-k="' + esc(k) + '" title="' + esc(L("See it in its place", "Verlo en su lugar")) + '">' + text + "</button></p>";
+    });
+  }
+  function rowOf(type, k) {
+    var d = def(type), bs = document.querySelectorAll('[data-action="request"][data-type="' + type + '"]'), best = null, few = Infinity;
+    for (var i = 0; i < bs.length; i++) {
+      var ks = d && d.keys && bs[i].offsetParent !== null ? d.keys(bs[i].getAttribute("data-k"), {}) : [];
+      // A button may be of many items ("Request them all"): the one of the fewest is the nearest.
+      if (ks.indexOf(k) >= 0 && ks.length < few) { best = bs[i]; few = ks.length; }
+    }
+    return best && few === 1 ? best.closest("li, tr, article, section") : null;
+  }
+  function locate(type, k) {
+    var r = E.res[type + "|" + k], it = INDEX[type + "|" + k] || (r && r.it);
+    if (!it) return;
+    // On a narrow screen the panel covers what is going to be shown.
+    if (window.innerWidth && window.innerWidth <= 880 && E.panel) { E.panel = false; save(); paint(); }
+    if (FINDERS.some(function (f) { return f(type, it); })) return;
+    if (!HOME[type] || !window.spotlightBrain) return;
+    var tries = 0, look = function () { if (!window.spotlightBrain.on(function () { return rowOf(type, k); }) && ++tries < 20) setTimeout(look, 100); };
+    if (String(location.hash).indexOf(HOME[type]) !== 0) location.hash = HOME[type];
+    setTimeout(look, 50);
+  }
   // The list's cards, grouped by type. blocked: true for what is in a run in progress, false for the rest.
   function htmlGroups(blocked) {
     var liveItem = inBatches(), ts = typesInList(), out = [];
@@ -578,7 +616,7 @@ export const REQUEST_JS = String.raw`
     });
     return out.map(function (g) {
       return '<section class="rq-group" data-type="' + esc(g.t) + '">' + (out.length > 1 || blocked ? '<h3>' + esc(nameOf(g.t)) + ' <span class="chip">' + num(g.xs.length) + "</span></h3>" : "") + '<ul class="sp-requests">' + g.xs.map(function (x) {
-        return '<li class="sp-request-item"><div>' + (g.d && g.d.card ? g.d.card(x, blocked) : "<code>" + esc(x.k) + "</code>") + (blocked ? '<p class="rq-status na">' + TEXTS.working + "</p>" : "") + "</div>" +
+        return '<li class="sp-request-item"><div>' + (g.d && g.d.card ? titled(g.d.card(x, blocked), g.t, x.k) : "<code>" + esc(x.k) + "</code>") + (blocked ? '<p class="rq-status na">' + TEXTS.working + "</p>" : "") + "</div>" +
           (blocked ? "" : '<button type="button" class="button small" data-action="remove" data-type="' + esc(g.t) + '" data-k="' + esc(x.k) + '" aria-label="' + L("Remove from the list", "Quitar de la lista") + '">' + L("Remove", "Quitar") + "</button>") + "</li>";
       }).join("") + "</ul></section>";
     }).join("");
@@ -701,7 +739,16 @@ export const REQUEST_JS = String.raw`
     var c = elem("header"), root = typeof document !== "undefined" ? document.documentElement : null;
     if (c && c.offsetHeight && root && root.style && root.style.setProperty) root.style.setProperty("--header-height", c.offsetHeight + "px");
   }
-  function openItem(open) { E.panel = open; if (open) E.notices = []; save(); paint(); }
+  function openItem(open) { E.panel = open; if (open) E.notices = []; save(); paint(); if (open) update(); }
+  // In which branch the agent is going to write what these items ask for, in words (HTML). Empty if it is not known.
+  function whereWritten(its) {
+    var by = {}, names = [];
+    FOLDERS.filter(function (f) { return its.some(function (x) { return f.brains.indexOf(x.brain) >= 0; }); }).forEach(function (f) { var b = f.branch || ""; if (!by[b]) { by[b] = []; names.push(b); } by[b].push(f.name); });
+    if (!names.length) return "";
+    return L("It writes in your folder, without committing. Active branch: ", "Escribe en tu carpeta, sin commitear. Rama activa: ") + names.sort().map(function (b) {
+      return (b ? "<b>" + esc(b) + "</b>" : L("none (a detached commit)", "ninguna (un commit suelto)")) + " (" + by[b].map(esc).join(", ") + ")";
+    }).join(" · ");
+  }
 
   // ---------- New data, by itself ----------
   // Each screen builds its indexes once, with the page's data: bringing the new ones means reloading it. It
@@ -739,6 +786,7 @@ export const REQUEST_JS = String.raw`
     if (action === "panel") { openItem(!E.panel); return; }
     if (action === "stage") { if (STAGES.indexOf(k) >= 0) { E.stage = k; E.notices = []; save(); paint(); var p = elem("request-panel"); if (p && typeof p.scrollTop === "number") p.scrollTop = 0; } return; }
     if (action === "close-panel") { openItem(false); return; }
+    if (action === "locate") { locate(b.getAttribute("data-type"), b.getAttribute("data-k")); return; }
     if (action === "remove") { remove(b.getAttribute("data-type"), k); return; }
     // A "Request" button painted inside the panel (in what a type puts at the end, like "Request the correction").
     // Its type sees it first, in case it has to read something before (a draft's note).
@@ -796,7 +844,11 @@ export const REQUEST_JS = String.raw`
     // Another screen with "Request" buttons (of any type): the component marks them there too.
     root: function (el) { if (el && ROOTS.indexOf(el) < 0) ROOTS.push(el); },
     button: button, add: add, remove: remove, this: isIn, prune: prune, items: itemsOf, paint: paint, open: openItem,
+    /** An error of the agent as it is shown: the missing session, in the viewer's language; the rest, as it came. */
+    said: said, whereWritten: whereWritten,
     listen: function (f) { LISTENERS.push(f); },
+    // first: it is asked before the others (a screen that shows the same thing with more detail).
+    finder: function (f, first) { if (first) FINDERS.unshift(f); else FINDERS.push(f); },
     // The agent, for the whole viewer.
     agent: AG, providers: PROVS, provider: provider, model: model, choose: choose, selector: selector, call: call, update: update,
     jobs: function () { return JOBS; }, runs: runsVisible, run: runOf, batches: batches, runLive: runLive,

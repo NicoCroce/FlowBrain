@@ -65,6 +65,7 @@ beforeAll(async () => {
     'import { writeFileSync, appendFileSync, readFileSync } from "node:fs";',
     "const a = process.argv.slice(2);",
     'if (a[0] === "--version") { console.log("9.9.9 (Claude Code)"); process.exit(0); }',
+    'if (a[0] === "auth") { console.log(JSON.stringify({ loggedIn: true })); process.exit(0); }',
     'const prompt = readFileSync(0, "utf8");',
     `appendFileSync(${JSON.stringify(join(dir, "llamadas.jsonl"))}, JSON.stringify({ args: a, prompt, cwd: process.cwd(), root: process.env.FLOWBRAIN_ROOT }) + "\\n");`,
     'if (prompt.includes("LENTO")) await new Promise((r) => setTimeout(r, 20000));',

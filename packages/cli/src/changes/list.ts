@@ -224,6 +224,29 @@ interface Draft {
   baseSha: string | null;
 }
 
+const NOBODY = { GIT_AUTHOR_NAME: "x", GIT_AUTHOR_EMAIL: "x", GIT_AUTHOR_DATE: "2000-01-01T00:00:00Z", GIT_COMMITTER_NAME: "x", GIT_COMMITTER_EMAIL: "x", GIT_COMMITTER_DATE: "2000-01-01T00:00:00Z" };
+const insideOf = new Map<string, Promise<boolean>>();
+/**
+ * Whether what a branch brings is already in the base although its commits are not: a squash or rebase merge writes others.
+ * Git tells it without asking the host: merging it would change nothing, or the base has a commit with all its changes
+ * together (the one a squash writes; its later edits do not matter). Writes loose objects only, always the same ones.
+ */
+export function isInside(top: string, base: string, tip: string): Promise<boolean> {
+  const key = [top, base, tip].join("|"), known = insideOf.get(key);
+  if (known) return known;
+  const asked = (async () => {
+    const tree = async (rev: string) => (await git(top, ["rev-parse", `${rev}^{tree}`])).trim();
+    const merged = await git(top, ["merge-tree", "--write-tree", "--no-messages", base, tip]).then((s) => s.trim(), () => null);
+    if (merged !== null && merged === (await tree(base))) return true;
+    const from = await mergeBase(top, base, tip);
+    if (!from) return false;
+    const whole = (await git(top, ["commit-tree", await tree(tip), "-p", from, "-m", "x"], { env: NOBODY })).trim();
+    return (await git(top, ["cherry", base, whole])).startsWith("-");
+  })().catch(() => false);
+  insideOf.set(key, asked);
+  return asked;
+}
+
 async function readRepo(entry: CloneEntry, reader: PrReader, doFetch: boolean): Promise<{ repo: ChangeRepo; drafts: Draft[] }> {
   const top = entry.top!;
   const repoBase: Pick<ChangeRepo, "id" | "name" | "brains" | "path"> = { id: entry.id, name: basename(top), brains: entry.brains, path: top };
@@ -331,7 +354,7 @@ async function readRepo(entry: CloneEntry, reader: PrReader, doFetch: boolean): 
     }
     const ahead = mergeSha ? await countAhead(top, mergeSha, tip.sha) : null;
     const isPr = prBranches.has(name);
-    if (ahead === 0 && !isPr) return void merged++;
+    if (!isPr && (ahead === 0 || (mergeSha && (await isInside(top, mergeSha, tip.sha))))) return void merged++;
     unmerged++;
     if (isPr) return;
     const place = byBranch(name);
@@ -361,8 +384,10 @@ async function readRepo(entry: CloneEntry, reader: PrReader, doFetch: boolean): 
     if (!wanted) continue;
     const id = idOf("worktree", c.slug);
     const info = await commitInfo(c.head);
-    const base = mergeSha ? await mergeBase(top, mergeSha, c.head) : null;
-    const ahead = mergeSha ? await countAhead(top, mergeSha, c.head) : null;
+    // On a branch that was merged, the only thing left is what is uncommitted.
+    const done = !!mergeSha && c.branch !== null && c.branch !== def && (await isInside(top, mergeSha, c.head));
+    const base = done ? c.head : mergeSha ? await mergeBase(top, mergeSha, c.head) : null;
+    const ahead = done ? 0 : mergeSha ? await countAhead(top, mergeSha, c.head) : null;
     drafts.push(
       mk(
         { ...baseCommon, id, kind: "worktree", kinds: ["worktree"], number: null, title: c.branch ?? c.slug, description: null, url: null, draft: false, branch: c.branch, base: def, head: c.head, author: info.author || null, updated: updatedOf(info.date, c), commits: ahead, worktree: wtOf(c), ahead, unpublished: c.branch !== null && !refs.get(c.branch)?.remote },

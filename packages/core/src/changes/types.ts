@@ -4,6 +4,8 @@
  * same shape, so no screen asks which host a repo lives in.
  */
 
+import type { FailureCause } from "./failures.js";
+
 export type ProviderId = "github" | "bitbucket";
 export type ChangeKind = "pr" | "branch" | "worktree";
 /** `none`: no pull request. `problems`: a known condition is not met. `review`: it only waits for someone's review. `ready`: all met. */
@@ -218,6 +220,14 @@ export interface ChangeAltered {
   reviewed?: string;
 }
 
+export interface ChangeFailure extends FailureCause {
+  brain: string;
+  /** Repo of its tests in the index (`repo-x`); `null` if no brain indexes it. */
+  repo: string | null;
+  /** The rules those tests verify. */
+  rules: Array<{ feature: string; id: string; text: string }>;
+}
+
 export interface ChangeRule {
   id: string;
   text: string;
@@ -239,6 +249,8 @@ export interface ChangeRule {
     line: number | null;
     name: string | null;
     result: "passed" | "failed" | "skipped" | "not_run";
+    /** It could not run: this package is not installed. */
+    blocked?: string;
     /** What the change does to this test, not to its file: it writes it, or it edits its lines. `null`: it was already so. */
     change: "added" | "edited" | null;
     error?: string;
@@ -247,6 +259,8 @@ export interface ChangeRule {
   manual?: string;
   /** Neither a test nor the mark of tested by hand. */
   missing: boolean;
+  /** It is missing here, but the project's pages name tests that verify it: they are written in the active branch and this change does not have them. */
+  elsewhere?: Array<{ file: string; name: string | null }>;
   /** Where it is written, if its case was joined with the one of another brain: that feature, and its id there. */
   source?: { feature: string; id: string };
 }
@@ -357,6 +371,12 @@ export interface TestRunState {
   skipped: number;
   /** Tail of the output when it failed before giving results. */
   output?: string;
+  /** The tests finished and their results are being crossed with the rules: it is still running for whoever waits. */
+  reading?: boolean;
+  /** The Node it runs with, when the project asks for one. */
+  node?: { asked: string; from: string; version: string; found: boolean };
+  /** Test files that could not run because packages the project declares are not installed: they say nothing of the code. */
+  blocked?: { files: number; packages: string[] };
 }
 
 export interface CoverageState {
@@ -381,6 +401,8 @@ export interface ChangeAnalysis {
   cases: ChangeCase[];
   /** The tests that were already there and the change alters, the most serious first. */
   altered: ChangeAltered[];
+  /** What fails in the last run, by its cause: the one that breaks more tests first. */
+  failures: ChangeFailure[];
   /** Changed code in no use case: source files with touched symbols that no rule cites or reaches. */
   withoutCase: Array<{ path: string; symbols: string[]; feature: { id: string; name: string } | null }>;
   /** Test files the change adds, modifies or deletes. */

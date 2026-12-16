@@ -9,7 +9,7 @@ import type { ChangeAnalysis, ChangeCase, ChangeFile, ChangeReach, ChangeRule, C
 
 /** What a test runner said, by file (path relative to the repo). */
 export interface TestResults {
-  byFile: Map<string, Array<{ name: string; result: "passed" | "failed" | "skipped"; error?: string }>>;
+  byFile: Map<string, Array<{ name: string; result: "passed" | "failed" | "skipped" | "blocked"; error?: string; blocked?: string }>>;
 }
 
 // ------------------------------------------------------------------ diff
@@ -125,6 +125,9 @@ interface Cite {
   line: number | null;
   key: string | null;
 }
+
+/** How a test file that could not even start is named in the results. */
+export const FILE_DID_NOT_RUN = "(the file did not run)";
 
 type Result = "passed" | "failed" | "skipped" | "not_run";
 
@@ -245,15 +248,19 @@ export function analyzeChange(input: {
 
   // ---- tests of a rule
   let withoutResult = 0;
-  const lookup = (rel: string | null, caseName: string, group: string | undefined): { result: Result; error?: string } => {
+  const lookup = (rel: string | null, caseName: string, group: string | undefined): { result: Result; error?: string; blocked?: string } => {
     const list = rel === null ? undefined : results?.byFile.get(rel);
     if (!list) return { result: "not_run" };
+    const out = list.find((r) => r.result === "blocked");
+    if (out) return { result: "not_run", ...(out.blocked ? { blocked: out.blocked } : {}) };
+    // The file fell before its first test: each one of them failed.
+    if (list.length === 1 && list[0]!.name === FILE_DID_NOT_RUN) return { result: "failed", ...(list[0]!.error ? { error: list[0]!.error } : {}) };
     // Runners give the full name (`describe name`) and the page may cite the bare case name or `group › name`.
     const wanted = [norm(caseName), ...(group ? [norm(`${group} ${caseName}`)] : [])];
     const exact = list.find((r) => wanted.includes(norm(r.name)));
     const found = exact ?? list.find((r) => wanted.some((w) => norm(r.name).endsWith(` ${w}`)));
     if (!found) { withoutResult++; return { result: "not_run" }; }
-    return { result: found.result, ...(found.error ? { error: found.error } : {}) };
+    return { result: found.result as Result, ...(found.error ? { error: found.error } : {}) };
   };
   const codeOf = (cites: Cite[]): ChangeRule["code"] =>
     cites.map((c) => {
@@ -277,9 +284,9 @@ export function analyzeChange(input: {
       } else if (!whole.has(t.file)) {
         whole.add(t.file);
         const list = (rel !== null && results?.byFile.get(rel)) || [];
-        const failed = list.find((r) => r.result === "failed");
-        const result: Result = !list.length ? "not_run" : failed ? "failed" : list.every((r) => r.result === "skipped") ? "skipped" : "passed";
-        rows.push({ file: shown, ref: t.file, line: null, name: null, result, change, ...(failed?.error ? { error: failed.error } : {}) });
+        const failed = list.find((r) => r.result === "failed"), out = list.find((r) => r.result === "blocked");
+        const result: Result = !list.length || out ? "not_run" : failed ? "failed" : list.every((r) => r.result === "skipped") ? "skipped" : "passed";
+        rows.push({ file: shown, ref: t.file, line: null, name: null, result, change, ...(out?.blocked ? { blocked: out.blocked } : {}), ...(failed?.error ? { error: failed.error } : {}) });
       }
     }
     return rows;

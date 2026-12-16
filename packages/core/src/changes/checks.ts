@@ -15,6 +15,8 @@ function existingCheck(altered: ChangeAltered[]): ChangeCheck {
 function testsCheck(run: TestRunState): ChangeCheck {
   const data = { passed: run.passed, failed: run.failed, skipped: run.skipped };
   if (run.status === "failed" || run.failed > 0) return { id: "tests", state: "unmet", data };
+  // What could not run says nothing: it is neither right nor wrong.
+  if (run.blocked?.files) return { id: "tests", state: "unknown", data: { ...data, blocked: run.blocked.files }, why: `${run.blocked.files} test files could not run: ${run.blocked.packages.join(", ")} ${run.blocked.packages.length === 1 ? "is" : "are"} not installed` };
   if (run.status === "never" || run.status === "running") {
     return { id: "tests", state: "unknown", data, why: run.why ?? (run.status === "running" ? "the tests are running" : "the tests were not run for this change") };
   }

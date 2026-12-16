@@ -4,14 +4,14 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
   analysisChecks, analyzeChange, blockAt, changedCoverage, changedLines, changedSymbols, changeState, joinParts, loadContext, parseCoverage, QueryError, relativeReport, scopeDiff, scopeFiles, splitByPrefix, totalCoverage, withoutPrefix, writeAtomic,
-  type AnalysisAnswer, type ChangeAnalysis, type ChangeCheck, type ChangeDetail, type ChangesList, type ChangeSummary, type Context, type ChangeEditable, type CoverageState, type FileCode, type FileDiff, type Registry, type TestRunState,
+  type AnalysisAnswer, type ChangeAnalysis, type ChangeCheck, type ChangeDetail, type ChangesList, type ChangeSummary, type Context, type ChangeEditable, type ChangeFailure, type CoverageState, type FileCode, type FileDiff, type Registry, type TestRunState,
 } from "@flowbrain/core";
 import { diffReader } from "./diff.js";
 import { git } from "./git.js";
 import { readChanges } from "./list.js";
 import { changeMap } from "./map.js";
 import { changeSnapshot, pruneSnapshots, type Snapshot } from "./snapshot.js";
-import { reviewsOf, testsAltered, writeReviews } from "./existing.js";
+import { failuresOf, reviewsOf, testsAltered, writeReviews } from "./existing.js";
 import { partsOf, type ChangePart, type ChangesReading, type ChangeTarget, type DiffReader } from "./target.js";
 import { describePlans, findCoverageFile, planAll, runAll, runTests, type AllTestsResult, type TestPlan, type TestResultsMap } from "./tests-run.js";
 
@@ -33,10 +33,14 @@ export interface ChangesService {
   reanalyze(id: unknown): Promise<AnalysisAnswer>;
   runTests(id: unknown): Promise<TestRunState>;
   cancelTests(id: unknown): Promise<TestRunState>;
+  /** A cause of failure of the last run, as the analysis has it. */
+  failure(id: unknown, key: unknown): Promise<ChangeFailure>;
   /** A person says that tests the change alters are right as it leaves them (or takes it back), by the `key` of each one. */
   review(id: unknown, keys: unknown, still: boolean): Promise<AnalysisAnswer>;
   /** A person decided in the project's pages that a rule needs no test: the analyses already done take it. */
   marksChanged(): Promise<void>;
+  /** The agent wrote in the project: what is on disk is read again, with what its pages say now. */
+  projectChanged(): Promise<void>;
   /** Stops what is running (the server closes). */
   close(): void;
 }
@@ -53,6 +57,9 @@ export interface ChangesParts {
 
 /** A reading older than this is read again by itself; "Refresh" does not wait. */
 const FRESH_MS = 5 * 60 * 1000;
+
+/** Goes up when what is kept of a run says something else. */
+const RUN_VERSION = 2;
 
 interface StoredRun {
   state: TestRunState;
@@ -123,7 +130,8 @@ export function createChangesService(registry: () => Promise<Registry>, options:
   let reading: { value: ChangesReading; at: number } | null = null;
   let inFlight: Promise<ChangesReading> | null = null;
   const entries = new Map<string, Entry>();
-  const runs = new Map<string, { stored: StoredRun; live: { cancel(): void } | null }>();
+  /** `live`: until its results are in the analysis. Meanwhile `shown` is the state to tell: `stored` may already have the end. */
+  const runs = new Map<string, { stored: StoredRun; live: { cancel(): void } | null; shown?: TestRunState }>();
   const waiting: string[] = [];
   let working = false, closed = false;
 
@@ -139,8 +147,29 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     return inFlight;
   }
 
+  /**
+   * Whether the clone of a change is no longer as it was read: another branch is active, there are new commits, or its files
+   * on disk count now and did not before (or the other way round). The list is kept for minutes; what is in view is not.
+   */
+  const moved = new Map<string, string>();
+  async function hasMoved(r: ChangesReading, id: unknown): Promise<boolean> {
+    const c = r.list.changes.find((x) => x.id === id), places = r.list.repos.find((x) => x.id === c?.repo)?.worktrees ?? [];
+    for (const w of places.filter((x) => !x.error && (x.main || x.branch === c!.branch))) {
+      const now = await Promise.all([
+        git(w.path, ["symbolic-ref", "--short", "-q", "HEAD"]).catch(() => ""), git(w.path, ["rev-parse", "HEAD"]), git(w.path, ["status", "--porcelain", "--untracked-files=all"]),
+      ]).then(([b, h, s]) => [b.trim(), h.trim(), s.trim() ? "dirty" : ""].join("|"), () => null);
+      if (now === null || now === [w.branch ?? "", w.head, (w.dirty ?? 0) > 0 ? "dirty" : ""].join("|")) continue;
+      // Once per state: if the reading does not see it the same way, it is not read over and over.
+      if (moved.get(w.path) === now) continue;
+      moved.set(w.path, now);
+      return true;
+    }
+    return false;
+  }
+
   async function find(id: unknown): Promise<{ r: ChangesReading; c: ChangeSummary }> {
-    const r = await read();
+    let r = await read();
+    if (await hasMoved(r, id)) r = await read(true);
     const c = typeof id === "string" ? r.list.changes.find((x) => x.id === id) : undefined;
     if (!c) throw missing(id);
     return { r, c };
@@ -213,9 +242,11 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     const live = runs.get(e.key);
     if (live) return live.stored;
     try {
-      const j = JSON.parse(await readFile(runFile(e), "utf8")) as Omit<StoredRun, "results"> & { results: Array<[string, TestResultsMap extends Map<string, infer V> ? V : never]> | null };
-      // A run stored by an earlier version holds one report, not a list.
-      const stored: StoredRun = { ...j, results: j.results ? new Map(j.results) : null, coverage: [j.coverage ?? []].flat() };
+      const j = JSON.parse(await readFile(runFile(e), "utf8")) as Omit<StoredRun, "results"> & { version?: number; results: Array<[string, TestResultsMap extends Map<string, infer V> ? V : never]> | null };
+      // One of an earlier version took for failures what could not run: it is run again.
+      if (j.version !== RUN_VERSION) return null;
+      const { version: _, ...rest } = j;
+      const stored: StoredRun = { ...rest, results: j.results ? new Map(j.results) : null };
       runs.set(e.key, { stored, live: null });
       return stored;
     } catch {
@@ -310,27 +341,36 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     const reach = reachAcross(a.reach, map, [...new Set(own.map((x) => x.part.brain))]);
     const checks = [...c.checks.filter((x) => x.id === "ci" || x.id === "conflicts"), ...analysisChecks({ altered, cases: a.cases, coverage, run })];
     return {
-      ...a, altered, reach, id: t.id, head: t.head, coverage, run, map, checks, state: changeState(c.kind, checks, c.reviewers),
+      ...a, altered, failures: failuresOf(t, a.cases, stored?.results ?? null), reach, id: t.id, head: t.head, coverage, run, map, checks, state: changeState(c.kind, checks, c.reviewers),
       notices: [...new Set([...snap.notices, ...notices, ...unread, ...a.notices, ...("why" in plan ? [] : plan.notices)])],
     };
   }
 
   /**
    * "Needs no test" is a decision of a person about the rule, written in the project's pages: the pages of the change's code
-   * may not have it yet, and asking for the test again there would say it was not decided.
+   * may not have it yet, and asking for the test again there would say it was not decided. Those pages also say which tests
+   * are already written in the active branch: the change still lacks them, but asking for them again would write them twice.
    */
   async function withMarks(a: ChangeAnalysis): Promise<ChangeAnalysis> {
-    const reg = await registry(), manual = new Map<string, string>();
+    const reg = await registry(), manual = new Map<string, string>(), written = new Map<string, NonNullable<ChangeAnalysis["cases"][number]["rules"][number]["elsewhere"]>>();
     const brains = new Set(a.cases.flatMap((c) => c.rules.map((r) => (r.source?.feature ?? c.feature.id).split("/")[0]!)));
     for (const b of brains) {
       const root = reg.brain(b)?.root;
       const ctx = root ? await loadContext(root).catch(() => null) : null;
-      for (const f of ctx?.code?.cards.values() ?? []) for (const s of f.specs) if (s.manual) manual.set(`${b}/${f.id}|${s.id}`, s.manual);
+      for (const f of ctx?.code?.cards.values() ?? []) for (const s of f.specs) {
+        if (s.manual) manual.set(`${b}/${f.id}|${s.id}`, s.manual);
+        else if (s.tests.length) written.set(`${b}/${f.id}|${s.id}`, s.tests.map((x) => ({ file: x.file, name: x.case ?? null })));
+      }
     }
     const seen = new Map<string, string>();
     for (const b of new Set(a.altered.map((x) => x.brain))) for (const [k, v] of Object.entries(await reviewsOf(reg.brain(b)?.root))) seen.set(k, v);
-    const said = (c: ChangeAnalysis["cases"][number], r: ChangeAnalysis["cases"][number]["rules"][number]) => manual.get(`${r.source?.feature ?? c.feature.id}|${r.source?.id ?? r.id}`);
-    const cases = a.cases.map((c) => ({ ...c, rules: c.rules.map((r) => { const m = r.manual ?? said(c, r); return m ? { ...r, manual: m, missing: false } : r; }) }));
+    const cases = a.cases.map((c) => ({
+      ...c,
+      rules: c.rules.map((r) => {
+        const k = `${r.source?.feature ?? c.feature.id}|${r.source?.id ?? r.id}`, m = r.manual ?? manual.get(k), w = written.get(k);
+        return m ? { ...r, manual: m, missing: false } : r.missing && w ? { ...r, elsewhere: w } : r;
+      }),
+    }));
     const altered = a.altered.map((x) => (seen.has(x.key) ? { ...x, reviewed: seen.get(x.key)! } : x));
     const own = a.checks.filter((x) => x.id === "ci" || x.id === "conflicts"), checks = [...own, ...analysisChecks({ altered, cases, coverage: a.coverage, run: a.run })];
     const c = reading?.value.list.changes.find((x) => x.id === a.id);
@@ -352,12 +392,16 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     return { ...r.list, changes, analyzing: [...entries.values()].filter((e) => e.status === "queued" || e.status === "working").length };
   }
 
+  async function again(): Promise<void> {
+    for (const e of entries.values()) if (e.raw && e.analysis) e.analysis = await withMarks({ ...e.raw, run: e.analysis.run });
+  }
+
   const answer = (e: Entry): AnalysisAnswer => {
     if (e.status === "failed") return { status: "failed", error: e.error! };
     if (e.status !== "done") return { status: e.status, stage: e.stage };
     const live = runs.get(e.key);
     // While the tests run, the analysis is the one before them with the state of the run.
-    return { status: "done", analysis: live?.live ? { ...e.analysis!, run: { ...live.stored.state, command: e.analysis!.run.command, folder: e.analysis!.run.folder } } : e.analysis! };
+    return { status: "done", analysis: live?.live ? { ...e.analysis!, run: { ...(live.shown ?? live.stored.state), command: e.analysis!.run.command, folder: e.analysis!.run.folder } } : e.analysis! };
   };
 
   async function runChangeTests(id: unknown): Promise<TestRunState> {
@@ -372,7 +416,7 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     for (const i of plans.keys()) await mkdir(join(out, String(i)), { recursive: true, mode: 0o700 });
     const state: TestRunState = { status: "running", ...describePlans(plans), started: new Date().toISOString(), passed: 0, failed: 0, skipped: 0 };
     const p = runAll(plans, { run: parts.run, onOutput: (tail) => { state.output = tail; } });
-    runs.set(e.key, { stored: { state, results: null, coverage: [] }, live: p });
+    runs.set(e.key, { stored: { state, results: null, coverage: [] }, live: p, shown: state });
     void p.done.then(async (res: AllTestsResult) => {
       const coverage: StoredRun["coverage"] = [];
       for (const x of res.coverage) {
@@ -381,11 +425,14 @@ export function createChangesService(registry: () => Promise<Registry>, options:
       }
       const stored: StoredRun = { state: res.state, results: res.results, coverage, ...(res.coverageWhy ? { coverageWhy: res.coverageWhy } : {}) };
       await mkdir(join(cacheDir, "runs"), { recursive: true, mode: 0o700 });
-      await writeAtomic(runFile(e), JSON.stringify({ ...stored, results: stored.results ? [...stored.results] : null }));
+      await writeAtomic(runFile(e), JSON.stringify({ version: RUN_VERSION, ...stored, results: stored.results ? [...stored.results] : null }));
       // With the results, the same analysis again: the copy is already indexed, so it only crosses them.
       const t = reading?.value.targets.get(c.id);
-      runs.set(e.key, { stored, live: null });
+      // It is not over until its results are in the analysis: answering in between would say that nothing ran.
+      Object.assign(state, { reading: true, passed: res.state.passed, failed: res.state.failed, skipped: res.state.skipped });
+      runs.set(e.key, { stored, live: p, shown: state });
       if (t && entries.get(c.id) === e) e.analysis = await withMarks((e.raw = await analyze(reading!.value, t, e)));
+      runs.set(e.key, { stored, live: null });
     }).catch((x: Error) => {
       runs.set(e.key, { stored: { state: { ...state, status: "failed", output: x.message }, results: null, coverage: [] }, live: null });
       if (e.analysis) e.analysis = { ...e.analysis, run: { ...state, status: "failed", output: x.message } };
@@ -446,7 +493,7 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     async cancelTests(id) {
       const { c } = await find(id);
       const e = entries.get(c.id), run = e ? runs.get(e.key) : undefined;
-      if (!e || !run?.live) throw new QueryError("invalid_parameter", "no tests of this change are running");
+      if (!e || !run?.live || run.shown?.reading) throw new QueryError("invalid_parameter", "no tests of this change are running");
       run.live.cancel();
       return run.stored.state;
     },
@@ -467,8 +514,18 @@ export function createChangesService(registry: () => Promise<Registry>, options:
       e.analysis = await withMarks({ ...e.raw, run: a.run });
       return answer(e);
     },
-    async marksChanged() {
-      for (const e of entries.values()) if (e.raw && e.analysis) e.analysis = await withMarks({ ...e.raw, run: e.analysis.run });
+    async failure(id, key) {
+      const { r, c } = await find(id);
+      const e = entries.get(c.id), x = e?.analysis?.failures.find((f) => f.key === key), t = targetOf(r, c);
+      if (!e || !x) throw new QueryError("invalid_parameter", "that failure is not in the last run of the change: run the tests again");
+      // Of other code than the one there is now: what it said may be fixed already.
+      if (e.key !== (await keyOf(t))) throw new QueryError("invalid_parameter", "the code changed after the last run: run the tests again");
+      return x;
+    },
+    marksChanged: again,
+    async projectChanged() {
+      if (reading) reading.at = 0;
+      await again();
     },
     close() {
       closed = true;

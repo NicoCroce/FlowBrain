@@ -131,12 +131,59 @@ describe("changes service", () => {
     expect(check(await analyzed(idOf(84)), "rules")).toMatchObject({ data: { missing: 2 } });
   }, 120_000);
 
+  it("a test the agent wrote with another branch active is said to be there: the change goes on without it", async () => {
+    const path = join(p.registry, "api/product/feat-subscriptions.md"), page = await readFile(path, "utf8");
+    const rule = async () => (await analyzed(idOf(84))).cases.flatMap((c) => c.rules).find((r) => r.id === "keeps-price")!;
+    expect((await rule()).elsewhere).toBeUndefined();
+    try {
+      await writeFile(path, page.replace('text: "On resuming it keeps its price."', 'text: "On resuming it keeps its price."\n    tests: ["repo-shop-api:test/renew.test.ts::charges the ones that renew today"]'));
+      await compileDir(join(p.registry, "api"));
+      await s.projectChanged();
+      expect(await rule()).toMatchObject({ missing: true, elsewhere: [{ file: "repo-shop-api:test/renew.test.ts", name: "charges the ones that renew today" }] });
+      expect(check(await analyzed(idOf(84)), "rules")).toMatchObject({ state: "unmet", data: { missing: 2 } });
+    } finally {
+      await writeFile(path, page);
+      await compileDir(join(p.registry, "api"));
+      await s.projectChanged();
+    }
+    expect((await rule()).elsewhere).toBeUndefined();
+  }, 120_000);
+
+  it("what is written in a branch that is active counts at once, without refreshing the list", async () => {
+    const c = list.changes.find((x) => x.title === "feat/price-filter")!, top = list.repos.find((r) => r.id === c.repo)!.path;
+    const g = (...xs: string[]) => execFileSync("git", ["-C", top, ...xs], { encoding: "utf8" }).trim(), was = g("symbolic-ref", "--short", "HEAD"), file = join(top, "test-new.test.ts");
+    expect((await s.detail(c.id)).includesUncommitted).toBe(false);
+    try {
+      g("switch", "-q", "feat/price-filter");
+      await writeFile(file, 'it("filters", () => {});\n');
+      const d = await s.detail(c.id);
+      expect(d.includesUncommitted).toBe(true);
+      expect(d.files.map((f) => f.path)).toContain("test-new.test.ts");
+      expect((await analyzed(c.id)).testFiles.map((f) => f.path)).toContain("test-new.test.ts");
+    } finally {
+      await rm(file, { force: true });
+      g("switch", "-q", was);
+    }
+    expect((await s.detail(c.id)).includesUncommitted).toBe(false);
+  }, 120_000);
+
   // The fake runner is a script with a shebang: Windows does not start it.
   it.skipIf(process.platform === "win32")("runs its tests only when asked, and crosses results and coverage with rules, cases and map", async () => {
     const started = await s.runTests(idOf(84));
     expect(started.status).toBe("running");
+    // From the start to the end it never says that nothing ran, not even while the results are being crossed.
+    const said = new Set<string>();
+    for (let x = await s.analysis(idOf(84)); ; x = await s.analysis(idOf(84))) {
+      if (x.status !== "done") throw new Error(x.status);
+      said.add(x.analysis.run.status);
+      if (x.analysis.run.status !== "running") break;
+      await new Promise((ok) => setTimeout(ok, 2));
+    }
+    expect([...said]).toEqual(["running", "done"]);
     const a = await until<ChangeAnalysis>(async () => { const x = await analyzed(idOf(84)); return x.run.status === "done" && x.coverage.changed ? x : null; });
     expect(a.run).toMatchObject({ passed: 3, failed: 0 });
+    expect(a.failures).toEqual([]);
+    await expect(s.failure(idOf(84), "nope")).rejects.toThrow("not in the last run");
     expect(a.cases.find((c) => c.name === "Pause a subscription")!.rules[0]!.tests).toMatchObject([{ name: "pauses a subscription", result: "passed", change: "added" }]);
     expect(a.coverage.changed!.covered).toBeLessThan(a.coverage.changed!.total);
     const byName = (n: string) => a.cases.find((c) => c.name === n)!.coverage!;
@@ -165,7 +212,7 @@ describe("changes service", () => {
   it("its code can be changed only with its branch active in the clone, and the server asks git again", async () => {
     const g = (...a: string[]) => execFileSync("git", a, { cwd: p.api, encoding: "utf8" }).trim();
     const asked: unknown[] = [];
-    const agent = { unavailable: () => null, providers: () => [], list: () => [], runs: () => [], enqueueRun: (x: unknown) => { asked.push(x); return { run: {}, jobs: [] }; } } as unknown as Agent;
+    const agent = { unavailable: () => null, notReady: () => null, providers: () => [], list: () => [], runs: () => [], enqueueRun: (x: unknown) => { asked.push(x); return { run: {}, jobs: [] }; } } as unknown as Agent;
     const v = createViewerServer(p.registry, { changes: s, agent });
     await new Promise<void>((ok) => v.server.listen(0, "127.0.0.1", () => ok()));
     const was = g("symbolic-ref", "--short", "HEAD"), id = idOf(84);

@@ -90,6 +90,36 @@ function registerLocal(P: RequestItem) {
 const wait = async () => { for (let i = 0; i < 6; i++) await new Promise((ok) => setTimeout(ok, 0)); };
 
 describe("the agent request (single component)", () => {
+  it("nobody signed in to the agent: says which command to run, once, and the list stays as it was", async () => {
+    const no = "Claude Code has no active session: run claude auth login in a terminal and request it again";
+    let sent = 0;
+    const status: { jobs: unknown[]; runs: unknown[] } = { jobs: [], runs: [] };
+    const fetch = (url: string) => {
+      if (url === "/api/agent/run") sent++;
+      return Promise.resolve(url === "/api/agent/run" ? { ok: false, status: 409, json: () => Promise.resolve({ error: no }) } : { ok: true, status: 200, json: () => Promise.resolve(status) });
+    };
+    const v = mount({ agent: true, lang: "es", fetch });
+    registerLocal(v.P);
+    await wait();
+    v.P.add("test", "case");
+    v.P.add("assign", "a");
+    v.touch({ "data-action": "request-all" });
+    await wait();
+    expect(sent).toBe(1);
+    expect(v.panel()).toContain('<p class="fd-msg error">No se pudo mandar: Claude Code no tiene la sesión iniciada. Corré claude auth login en una terminal y volvé a pedirlo.</p>');
+    expect(v.P.items("test")).toHaveLength(2);
+    expect(v.P.items("assign")).toHaveLength(1);
+    // The session ended with the run in progress: its batch did not fail, and its items are still to be requested.
+    status.runs = [{ id: "LT", type: "test", status: "finished" }];
+    status.jobs = [{ id: "t1", run: "LT", repo: "repo-web", batch: { n: 1, of: 1 }, status: "cancelled", steps: [], error: no, rules: ["r1", "r2"] }];
+    v.P.update();
+    await wait();
+    v.touch({ "data-action": "stage", "data-k": "working" });
+    expect(v.panel()).toContain("Corré claude auth login en una terminal");
+    expect(v.panel()).toContain("No se hizo: sigue en «Por pedir».");
+    expect(v.P.items("test")).toHaveLength(2);
+  });
+
   it("a single list for all types: the light-blue button, the \"Agent\" button with ONE number and the panel in three stages", () => {
     const v = mount();
     registerLocal(v.P);
@@ -236,6 +266,22 @@ describe("the agent request (single component)", () => {
     expect(Object.keys(g.res)).toEqual(["fix|web/feat-c|rule|r1"]);
     expect(g.res["fix|web/feat-c|rule|r1"]!.c).toEqual({ draft: "d1" });
     expect(g.res["fix|web/feat-c|rule|r1"]!.it.type).toBe("fix");
+  });
+
+  it("says in which branch it is going to write, as the folder has it now", async () => {
+    const folders = [{ name: "shop", branch: "feat/x", brains: ["web", "api"] }, { name: "other", branch: null, brains: ["other"] }];
+    let asked = 0;
+    const fetch = (url: string) => { if (url === "/api/agent") asked++; return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ jobs: [], runs: [], folders }) }); };
+    const v = mount({ agent: true, fetch });
+    await wait();
+    const P = v.P as unknown as { whereWritten(x: object[]): string; open(o: boolean): void };
+    expect(P.whereWritten([{ brain: "web" }, { brain: "api" }])).toBe("It writes in your folder, without committing. Active branch: <b>feat/x</b> (shop)");
+    expect(P.whereWritten([{ brain: "other" }])).toContain("none (a detached commit) (other)");
+    expect(P.whereWritten([{ brain: "unknown" }])).toBe("");
+    // It may have changed since: opening the panel asks again.
+    const before = asked;
+    P.open(true);
+    expect(asked).toBe(before + 1);
   });
 
   it("with an agent: it estimates the total cost, Request all sends one run per type and follows each; what is resolved leaves the list", async () => {

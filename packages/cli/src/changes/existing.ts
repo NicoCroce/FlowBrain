@@ -1,6 +1,6 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { alteredTests, brokenToo, failedTest, sameTest, withoutPrefix, writeAtomic, type ChangeAltered, type ChangeCase, type ChangeFile, type FoundTest, type TestFileDiff } from "@flowbrain/core";
+import { alteredTests, brokenToo, FILE_DID_NOT_RUN, failedTest, failureCauses, sameTest, withoutPrefix, writeAtomic, type ChangeAltered, type ChangeCase, type ChangeFailure, type ChangeFile, type FoundTest, type TestFileDiff } from "@flowbrain/core";
 import { LOOKS_TEST, testCases } from "@flowbrain/parsers";
 import { partsOf, type ChangeTarget, type DiffReader } from "./target.js";
 import type { TestResultsMap } from "./tests-run.js";
@@ -46,6 +46,21 @@ export async function testsAltered(t: ChangeTarget, files: ChangeFile[], cases: 
   });
   const order = (x: ChangeAltered) => LEVELS.indexOf(x.level);
   return { altered: altered.map((x, i) => [x, i] as const).sort(([a, i], [b, j]) => order(a) - order(b) || i - j).map(([x]) => x), notices };
+}
+
+/** What fails in the last run, with where it is and the rules it verifies. */
+export function failuresOf(t: ChangeTarget, cases: ChangeCase[], results: TestResultsMap | null): ChangeFailure[] {
+  if (!results) return [];
+  const parts = [...partsOf(t)].sort((a, b) => b.prefix.length - a.prefix.length);
+  return failureCauses(results).map((x) => {
+    const part = parts.find((p) => !p.prefix || x.tests[0]!.file.startsWith(`${p.prefix}/`)), rules = new Map<string, ChangeFailure["rules"][number]>();
+    for (const c of cases) for (const r of c.rules) {
+      if (!r.tests.some((y) => x.tests.some((z) => z.file === y.file && (y.name === null || z.name === FILE_DID_NOT_RUN || sameTest(z.name, y.name))))) continue;
+      const feature = r.source?.feature ?? c.feature.id, id = r.source?.id ?? r.id;
+      rules.set(`${feature}|${id}`, { feature, id, text: r.text });
+    }
+    return { ...x, brain: part?.brain ?? t.brain, repo: part?.repoId ?? null, rules: [...rules.values()] };
+  });
 }
 
 /** In `_build/`, which git ignores: it is what this person has looked at, on this machine. */

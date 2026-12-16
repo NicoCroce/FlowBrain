@@ -227,7 +227,7 @@ export const UNASSIGNED_JS = String.raw`
       : '<p class="fd-note">' + L("This page is static, so it can't send the request: paste it into your agent (with access to the repos, not a web chat). To send it from here, open the page with <code>flowbrain viewer --serve</code>.", "Esta página es estática, así que no puede mandar el pedido: pegalo en tu agente (con acceso a los repos, no un chat web). Para mandarlo desde acá, abrí la página con <code>flowbrain viewer --serve</code>.") + ' <button type="button" class="button small" data-action="copy">' + L("Copy again", "Copiar de nuevo") + "</button></p>";
     return '<div class="fd-plan un-request"><div class="sp-heading"><h2>' + title + '</h2><button type="button" class="button small" data-action="close-request" aria-label="' + L("Close the request", "Cerrar el pedido") + '">✕</button></div>' +
       '<p class="fd-note">' + que + trim + "</p>" + shipment +
-      (REQUEST.error ? '<p class="fd-msg error">' + L("It could not be sent: ", "No se pudo mandar: ") + esc(REQUEST.error) + "</p>" : "") +
+      (REQUEST.error ? '<p class="fd-msg error">' + L("It could not be sent: ", "No se pudo mandar: ") + esc(PD.said(REQUEST.error)) + "</p>" : "") +
       '<textarea class="fd-text" readonly rows="10" aria-label="' + title + '">' + esc(textCurrent()) + "</textarea>" + copiedHtml() + "</div>";
   }
   // Requests that cover the entire filtered list: those of shared code and those with no hint, all together.
@@ -348,7 +348,7 @@ export const UNASSIGNED_JS = String.raw`
       (t.status === "queued" ? "<small>" + L("Waits for the previous request to finish.", "Espera a que termine el pedido anterior.") + "</small>" : "") +
       (t.status === "running" ? "<small>" + L("When it finishes, the page reloads with the list up to date.", "Cuando termine, la página se recarga con la lista al día.") + "</small>" : "") +
       (t.status === "finished" ? "<small>" + L("The list below already includes what it assigned. The drafts it wrote are reviewed and promoted with <code>flowbrain promote</code>.", "La lista de abajo ya incluye lo que asoció. Los borradores que escribió se revisan y se promueven con <code>flowbrain promote</code>.") + "</small>" : "") +
-      (t.error ? '<p class="fd-msg error">' + esc(t.error) + "</p>" : "") +
+      (t.error ? '<p class="fd-msg error">' + esc(PD.said(t.error)) + "</p>" : "") +
       (!live(t) && t.result ? '<details class="tf"><summary>' + L("What the agent said", "Lo que dijo el agente") + '</summary><p class="sp-result">' + esc(t.result) + "</p></details>" : "") +
       (changes ? '<div class="sp-changes"><small>' + L("Changed in the repos, uncommitted:", "Cambió en los repos, sin commitear:") + "</small><ul>" + changes + "</ul></div>" : "") +
       '<div class="fd-action">' + (live(t) ? '<button type="button" class="button" data-action="cancel-agent" data-k="' + esc(t.id) + '">' + L("Cancel", "Cancelar") + "</button>" : '<button type="button" class="button" data-action="close-agent" data-k="' + esc(t.id) + '">' + L("Close", "Cerrar") + "</button>") +

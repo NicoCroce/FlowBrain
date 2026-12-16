@@ -14,6 +14,7 @@ export interface GitOptions {
   timeoutMs?: number;
   /** Exit codes accepted besides 0 (`merge-base --is-ancestor` answers 1 for "no"). */
   ok?: number[];
+  env?: Record<string, string>;
   /** Written to the standard input of git. */
   input?: string;
 }
@@ -24,7 +25,7 @@ export function hideCredentials(text: string): string {
 }
 
 export async function git(cwd: string, args: string[], options: GitOptions = {}): Promise<string> {
-  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", GIT_OPTIONAL_LOCKS: "0" };
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", GIT_OPTIONAL_LOCKS: "0", ...options.env };
   // The user's own ssh command wins: they may need a jump host or a key agent that this default would break.
   if (!process.env["GIT_SSH_COMMAND"]) env["GIT_SSH_COMMAND"] = "ssh -oBatchMode=yes -oConnectTimeout=10";
   const ok = options.ok ?? [];
