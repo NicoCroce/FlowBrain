@@ -99,6 +99,13 @@ describe("changedSymbols", () => {
 });
 
 describe("analyzeChange", () => {
+  it("a test added right after another does not edit it; a line taken out of it does", () => {
+    const of = (lines: string[]) => run({ diff: ["--- a/test/pay.test.ts", "+++ b/test/pay.test.ts", ...lines, ""].join("\n"), files: [file("test/pay.test.ts", { test: true })] }).cases.flatMap((c) => c.rules.flatMap((r) => r.tests.filter((t) => t.change).map((t) => [t.name, t.change])));
+    // "refunds" starts in line 8: the new lines end with it.
+    expect(of(["@@ -6,0 +7,2 @@", "+", "+  it('refunds', () => {"]).filter(([n]) => n === "charges the card")).toEqual([]);
+    expect(of(["@@ -5,1 +4,0 @@", "-    expect(x).toBe(1);"]).filter(([n]) => n !== null)).toEqual([["charges the card", "edited"]]);
+  });
+
   const out = run();
   const byId = (id: string) => out.cases.find((c) => c.id === `b/feat-pay|${id}`)!;
 
@@ -144,7 +151,7 @@ describe("analyzeChange", () => {
   });
 
   it("without results every test is not_run", () => {
-    expect(byId("a").rules[0]!.tests).toEqual([{ file: "test/pay.test.ts", name: "charges the card", result: "not_run", inChange: false }]);
+    expect(byId("a").rules[0]!.tests).toEqual([{ file: "test/pay.test.ts", ref: TEST_FILE, line: 3, name: "charges the card", result: "not_run", change: null }]);
   });
 
   it("finds a result by the bare name, by the full name with its describe and by the name with the group", () => {
@@ -157,17 +164,28 @@ describe("analyzeChange", () => {
 
   it("a test of the whole file gives one row: failed if any failed, passed if all passed", () => {
     const rows = (r: Array<{ name: string; result: "passed" | "failed" | "skipped" }>) => run({ results: { byFile: new Map([["test/pay.test.ts", r]]) } }).cases.find((c) => c.id === "b/feat-pay|")!.rules[0]!.tests;
-    expect(rows([{ name: "x", result: "passed" }, { name: "y", result: "failed" }])).toEqual([{ file: "test/pay.test.ts", name: null, result: "failed", inChange: false }]);
+    expect(rows([{ name: "x", result: "passed" }, { name: "y", result: "failed" }])).toEqual([{ file: "test/pay.test.ts", ref: TEST_FILE, line: null, name: null, result: "failed", change: null }]);
     expect(rows([{ name: "x", result: "passed" }, { name: "y", result: "skipped" }])[0]!.result).toBe("passed");
     expect(rows([{ name: "x", result: "skipped" }])[0]!.result).toBe("skipped");
     expect(run().cases.find((c) => c.id === "b/feat-pay|")!.rules[0]!.tests[0]!.result).toBe("not_run");
   });
 
   it("a rule whose test the change edits is changed even if its code is not touched, and the test file is listed with its cases", () => {
-    const o = run({ diff: hunk("test/pay.test.ts", 3, ["o"], ["n"]), files: [file("test/pay.test.ts", { test: true })] });
-    expect(o.cases.flatMap((c) => c.rules.map((r) => `${r.id}:${r.how}:${r.tests.every((t) => t.inChange)}`)).sort()).toEqual(["s1:changed:true", "s4:changed:true", "s5:changed:true"]);
+    const o = run({ diff: hunk("test/pay.test.ts", 4, ["o"], ["n"]), files: [file("test/pay.test.ts", { test: true })] });
+    expect(o.cases.flatMap((c) => c.rules.map((r) => `${r.id}:${r.how}:${r.tests.every((t) => t.change === "edited")}`)).sort()).toEqual(["s1:changed:true", "s5:changed:true"]);
+    // Only the test on line 3 is edited: the rule that cites `refunds`, on line 8 of the same file, does not change.
+    const other = run({ diff: hunk("test/pay.test.ts", 9, ["o"], ["n"]), files: [file("test/pay.test.ts", { test: true })] });
+    expect(other.cases.flatMap((c) => c.rules.map((r) => r.id)).sort()).toEqual(["s4", "s5"]);
     expect(o.testFiles).toEqual([{ path: "test/pay.test.ts", status: "modified", cases: ["charges the card", "refunds", "voids"] }]);
     expect(o.withoutCase).toEqual([]);
+  });
+
+  it("only a test the change writes is new: one that was in the same file, moved or touched up is not", () => {
+    const of = (diff: string, over: Partial<ChangeFile> = {}) => Object.fromEntries(run({ diff, files: [file("test/pay.test.ts", { test: true, ...over })] }).cases.flatMap((c) => c.rules.map((r) => [r.id, r.tests[0]!.change])));
+    expect(of(hunk("test/pay.test.ts", 8, [], ['it("refunds", () => {', "});"]))).toEqual({ s4: "added", s5: "edited" });
+    expect(of(hunk("test/pay.test.ts", 8, ['it("refunds", async () => {'], ['it("refunds", () => {']))).toEqual({ s4: "edited", s5: "edited" });
+    expect(of(hunk("test/pay.test.ts", 9, ["o"], ["n"]))).toEqual({ s4: "edited", s5: "edited" });
+    expect(of(hunk("test/pay.test.ts", 1, [], Array.from({ length: 14 }, (_, i) => `line ${i}`)), { status: "added" })).toEqual({ s1: "added", s4: "added", s5: "added" });
   });
 
   it("lists changed source that no case cites or reaches, with its owner feature", () => {

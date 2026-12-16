@@ -98,6 +98,8 @@ export interface CardSpec {
   manual?: string;
   /** What the agent found when testing it (the code does not satisfy it, or it cannot be tested without touching the code). */
   finding?: Finding;
+  /** What a person says is wrong with it; the agent fixes it and deletes it. */
+  problem?: string;
 }
 
 export interface CardScreen {
@@ -371,7 +373,7 @@ export function resolveSpecs(specs: Spec[], structure: Map<string, FileStructure
       if (c) tests.push({ file: file, case: c.name, line: c.line });
       else broken.push(t);
     }
-    return { id: e.id, text: e.text, type: e.type, status: e.status ?? "proposed", files: [...(e.files ?? [])], tests, broken: broken, ...(e.manual ? { manual: e.manual } : {}), ...(e.finding ? { finding: e.finding } : {}) };
+    return { id: e.id, text: e.text, type: e.type, status: e.status ?? "proposed", files: [...(e.files ?? [])], tests, broken: broken, ...(e.manual ? { manual: e.manual } : {}), ...(e.finding ? { finding: e.finding } : {}), ...(e.problem ? { problem: e.problem } : {}) };
   });
 }
 

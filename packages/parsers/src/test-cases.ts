@@ -35,6 +35,9 @@ export function plainName(name: string): string {
     .toLowerCase();
 }
 
+/** A test by its name (`XTest.php`, `test_x.py`), wherever it is: only if there are cases inside. */
+export const LOOKS_TEST = /[a-z0-9](Test|Tests|Spec)\.(php|java|kt|cs|scala|swift|groovy)$|(^|\/)test_[^/]+\.py$/;
+
 export function testCases(text: string): TestCase[] {
   const cases: TestCase[] = [];
   const seen = new Set<number>();

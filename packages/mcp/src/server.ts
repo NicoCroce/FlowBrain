@@ -459,7 +459,7 @@ export function createServer(get: () => Promise<Context>, multi?: Multi): McpSer
         status: z.enum(["proposed", "confirmed"]).optional().describe("only those in that state"),
         type: z.enum(["business", "product"]).optional().describe("only those of that type"),
         untested: z.boolean().optional().describe("only those no test case verifies (and not tested by hand)"),
-        with_problem: z.boolean().optional().describe("only the use cases a person marked as wrong"),
+        with_problem: z.boolean().optional().describe("only the use cases a person marked as wrong, in themselves or in one of their specifications"),
         with_finding: z.boolean().optional().describe("only rules with a finding: the code does not satisfy them or they cannot be tested without touching the code"),
         ...budget,
         ...brainParam,

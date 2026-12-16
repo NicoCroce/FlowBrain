@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { readRegistry, type AnalysisAnswer, type ChangeAnalysis, type ChangesList } from "@flowbrain/core";
+import { compileDir, readRegistry, type AnalysisAnswer, type ChangeAnalysis, type ChangesList } from "@flowbrain/core";
 import { readChanges } from "../../src/changes/list.js";
 import { createChangesService, type ChangesService } from "../../src/changes/service.js";
 import { createViewerServer } from "../../src/viewer-server.js";
+import type { Agent } from "../../src/agent.js";
 import { createProject, type Project } from "./project.js";
 
 /** The whole path with real git repos, only with the hosts' answer faked: list, detail, analysis in a copy, tests and map. */
@@ -69,13 +70,74 @@ describe("changes service", () => {
     expect((await s.list()).changes.find((c) => c.number === 84)!.state).toBe("problems");
   }, 120_000);
 
+  it("says which tests that were already there it alters, and a person says they are right as they are now", async () => {
+    const id = idOf(84), a = await analyzed(id);
+    // Its test file is new: what was there is as it was.
+    expect(a.altered).toEqual([]);
+    expect(check(a, "existing")).toMatchObject({ state: "met", data: { total: 0 } });
+    const other = list.changes.find((c) => c.title === "fix/retry")!.id, wt = list.changes.find((c) => c.title === "fix/retry")!.worktree!.path;
+    const file = join(wt, "test/renew.test.ts"), was = await readFile(file, "utf8");
+    try {
+      await writeFile(file, was.replace("subscriptions.renew()", "subscriptions.cancel()"));
+      await s.reanalyze(other);
+      const b = await analyzed(other);
+      expect(b.altered).toMatchObject([{ level: "checks", what: "edited", file: "test/renew.test.ts", brain: "api" }]);
+      const key = b.altered[0]!.key;
+      expect(check(b, "existing")).toMatchObject({ state: "unmet", data: { total: 1, pending: 1, first: 1 } });
+      // Its code can be asked for, to select a part of it.
+      expect((await s.code(other, "test/renew.test.ts", null)).changed).toBe(true);
+      await expect(s.review(other, ["nope"], true)).rejects.toThrow("not what the change alters now");
+      await expect(s.review(other, [], true)).rejects.toThrow();
+      expect(check(((await s.review(other, [key], true)) as { analysis: ChangeAnalysis }).analysis, "existing")).toMatchObject({ state: "met", data: { pending: 0 } });
+      await s.reanalyze(other);
+      expect(check(await analyzed(other), "existing").state).toBe("met");
+      await s.review(other, [key], false);
+      expect(check(await analyzed(other), "existing").state).toBe("unmet");
+    } finally {
+      await writeFile(file, was);
+      await s.reanalyze(other);
+    }
+  }, 120_000);
+
+  it("gives the code of a rule and the block of its test, as the change leaves them", async () => {
+    const a = await analyzed(idOf(84));
+    const rule = a.cases.find((c) => c.name === "Pause a subscription")!.rules[0]!;
+    expect(rule.code).toMatchObject([{ path: "src/subscription.service.ts", line: 8 }]);
+    expect(rule.code[0]!.from).toBeLessThanOrEqual(8);
+    expect(rule.code[0]!.to).toBeGreaterThanOrEqual(8);
+    expect(rule.tests[0]).toMatchObject({ file: "test/pause.test.ts", line: 2 });
+    const c = await s.code(idOf(84), "test/pause.test.ts", 2);
+    expect(c).toMatchObject({ changed: true, block: { from: 2, to: 2 } });
+    expect(c.lines.find((l) => l.n === 2)!.text).toContain("pauses a subscription");
+    // One the change does not touch is read too.
+    expect(await s.code(idOf(84), "test/renew.test.ts", 1)).toMatchObject({ changed: false });
+  }, 120_000);
+
+  it("a rule a person says needs no test stops being missing, in the analysis already done", async () => {
+    const path = join(p.registry, "api/product/feat-subscriptions.md"), page = await readFile(path, "utf8");
+    expect(check(await analyzed(idOf(84)), "rules")).toMatchObject({ data: { missing: 2 } });
+    try {
+      await writeFile(path, page.replace('text: "On resuming it keeps its price."', 'text: "On resuming it keeps its price."\n    manual: "checked by hand"'));
+      await compileDir(join(p.registry, "api"));
+      await s.marksChanged();
+      const a = await analyzed(idOf(84));
+      expect(check(a, "rules")).toMatchObject({ state: "unmet", data: { missing: 1, total: 5 } });
+      expect(a.cases.flatMap((c) => c.rules).find((r) => r.id === "keeps-price")).toMatchObject({ manual: "checked by hand", missing: false });
+    } finally {
+      await writeFile(path, page);
+      await compileDir(join(p.registry, "api"));
+      await s.marksChanged();
+    }
+    expect(check(await analyzed(idOf(84)), "rules")).toMatchObject({ data: { missing: 2 } });
+  }, 120_000);
+
   // The fake runner is a script with a shebang: Windows does not start it.
   it.skipIf(process.platform === "win32")("runs its tests only when asked, and crosses results and coverage with rules, cases and map", async () => {
     const started = await s.runTests(idOf(84));
     expect(started.status).toBe("running");
     const a = await until<ChangeAnalysis>(async () => { const x = await analyzed(idOf(84)); return x.run.status === "done" && x.coverage.changed ? x : null; });
     expect(a.run).toMatchObject({ passed: 3, failed: 0 });
-    expect(a.cases.find((c) => c.name === "Pause a subscription")!.rules[0]!.tests).toMatchObject([{ name: "pauses a subscription", result: "passed", inChange: true }]);
+    expect(a.cases.find((c) => c.name === "Pause a subscription")!.rules[0]!.tests).toMatchObject([{ name: "pauses a subscription", result: "passed", change: "added" }]);
     expect(a.coverage.changed!.covered).toBeLessThan(a.coverage.changed!.total);
     const byName = (n: string) => a.cases.find((c) => c.name === n)!.coverage!;
     expect(byName("Pause a subscription").covered).toBe(byName("Pause a subscription").total);
@@ -95,7 +157,44 @@ describe("changes service", () => {
     await expect(s.detail("/etc/passwd")).rejects.toThrow(/no such change/);
     await expect(s.diff(idOf(84), "../../../etc/passwd", true)).rejects.toThrow();
     await expect(s.diff(idOf(84), "src/db.ts", true)).rejects.toThrow();
+    // The code shown in place: only of the files its rules name.
+    await analyzed(idOf(84));
+    for (const path of ["../../../etc/passwd", "src/db.ts", ".env", null]) await expect(s.code(idOf(84), path, null)).rejects.toThrow(/no rule of this change names that file/);
   });
+
+  it("its code can be changed only with its branch active in the clone, and the server asks git again", async () => {
+    const g = (...a: string[]) => execFileSync("git", a, { cwd: p.api, encoding: "utf8" }).trim();
+    const asked: unknown[] = [];
+    const agent = { unavailable: () => null, providers: () => [], list: () => [], runs: () => [], enqueueRun: (x: unknown) => { asked.push(x); return { run: {}, jobs: [] }; } } as unknown as Agent;
+    const v = createViewerServer(p.registry, { changes: s, agent });
+    await new Promise<void>((ok) => v.server.listen(0, "127.0.0.1", () => ok()));
+    const was = g("symbolic-ref", "--short", "HEAD"), id = idOf(84);
+    const sel = { id: "a", change: id, brain: "api", file: "repo-shop-api:src/subscription.service.ts", path: "src/subscription.service.ts", from: 8, to: 9, text: "x", note: " Check it twice " };
+    const send = async (o: object = {}) => { const r = await fetch(v.url() + "api/agent/run", { method: "POST", headers: { "x-flowbrain-token": v.token, "content-type": "application/json" }, body: JSON.stringify({ type: "code", items: [{ ...sel, ...o }] }) }); return [r.status, ((await r.json()) as { error?: string }).error ?? ""] as const; };
+    try {
+      await analyzed(id);
+      expect((await s.detail(id)).editable).toEqual({ ok: false, branch: "feat/pause-subscription", current: was, why: "other_branch" });
+      expect(await send()).toEqual([409, `to change its code the branch feat/pause-subscription has to be the active one, and ${was} is`]);
+      g("switch", "-q", "feat/pause-subscription");
+      expect((await s.detail(id)).editable).toEqual({ ok: true, branch: "feat/pause-subscription", current: "feat/pause-subscription" });
+      expect((await send())[0]).toBe(200);
+      expect(asked).toMatchObject([{ type: "code", items: [{ id: "a", branch: "feat/pause-subscription", note: "Check it twice", from: 8 }] }]);
+      // Only a file that a rule of the change names, and the one it says it is.
+      expect((await send({ path: "src/db.ts", file: "repo-shop-api:src/db.ts" }))[0]).toBe(400);
+      expect((await send({ file: "repo-shop-api:src/db.ts" }))[0]).toBe(400);
+      expect((await send({ file: "repo-shop-api:../x.ts" }))[0]).toBe(400);
+      expect((await send({ note: " " }))[0]).toBe(400);
+      expect((await send({ from: 9, to: 8 }))[0]).toBe(400);
+      // The same branch, but a step behind what is being reviewed.
+      g("reset", "-q", "--hard", "HEAD~1");
+      expect((await s.detail(id)).editable).toMatchObject({ ok: false, why: "behind" });
+      expect(asked).toHaveLength(1);
+      g("reset", "-q", "--hard", "origin/feat/pause-subscription");
+    } finally {
+      g("switch", "-q", was);
+      await new Promise((ok) => v.server.close(ok));
+    }
+  }, 120_000);
 
   it("is served with the page's token only", async () => {
     const v = createViewerServer(p.registry, { changes: s });

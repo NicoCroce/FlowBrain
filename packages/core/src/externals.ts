@@ -78,8 +78,10 @@ export function extractionExternals(contents: string[]): ExtractedExternal[] {
  * - 12: a library's components are only what is drawn (declared where there is markup, or declared as a component),
  *   not every export with a capital: a back-end package published in its monorepo no longer leaves its classes as
  *   components (dec. 324).
+ * - 13: a row in hand that writes itself (`order.update(…)`, `doc.save()`) is a write to its model's table, and a tag
+ *   whose variable chooses between components draws each of them (dec. 334).
  */
-export const INDEX_VERSION = 12;
+export const INDEX_VERSION = 13;
 /** The version of an already-read `_build/files/<repo>.json`. */
 export const indexVersion = (j: { version?: unknown } | null | undefined) => (typeof j?.version === "number" ? j.version : 1);
 

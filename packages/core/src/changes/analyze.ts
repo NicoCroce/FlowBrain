@@ -4,6 +4,7 @@ import type { Context } from "../engine/context.js";
 import { QueryError } from "../engine/tools.js";
 import { IS_TEST, lineSymbol, type CardSpec } from "../features.js";
 import { isWithin } from "../schema.js";
+import { runsOfCase, type Run } from "./altered.js";
 import type { ChangeAnalysis, ChangeCase, ChangeFile, ChangeReach, ChangeRule, CoverageState } from "./types.js";
 
 /** What a test runner said, by file (path relative to the repo). */
@@ -18,6 +19,10 @@ interface ParsedDiff {
   added: Map<string, Set<number>>;
   /** Where blocks that only delete were: the line before the deletion. */
   points: Map<string, number[]>;
+  /** Text of the deleted lines: what is also there was moved or touched up, not written now. */
+  removed: Map<string, string[]>;
+  /** The same lines, joined as the diff brings them. */
+  runs: Map<string, Run[]>;
 }
 
 /**
@@ -25,22 +30,30 @@ interface ParsedDiff {
  * looks like a `+++` header, and only the counts of the `@@` header tell them apart.
  */
 function parseDiff(raw: string): ParsedDiff {
-  const added = new Map<string, Set<number>>(), points = new Map<string, number[]>();
-  let path: string | null = null, oldLeft = 0, newLeft = 0, line = 0;
+  const added = new Map<string, Set<number>>(), points = new Map<string, number[]>(), removed = new Map<string, string[]>(), runs = new Map<string, Run[]>();
+  let path: string | null = null, oldLeft = 0, newLeft = 0, line = 0, run: Run | null = null;
+  const inRun = (p: string): Run => {
+    if (!run) (runs.get(p) ?? runs.set(p, []).get(p)!).push((run = { at: line, added: [], removed: [] }));
+    return run;
+  };
   for (const l of raw.split("\n")) {
     if (oldLeft > 0 || newLeft > 0) {
       const c = l[0];
       if (c === "+") {
-        if (path) (added.get(path) ?? added.set(path, new Set()).get(path)!).add(line);
+        if (path) { (added.get(path) ?? added.set(path, new Set()).get(path)!).add(line); inRun(path).added.push(l.slice(1)); }
         line++; newLeft--;
         continue;
       }
       if (c === "-") {
-        if (path) (points.get(path) ?? points.set(path, []).get(path)!).push(Math.max(1, line - 1));
+        if (path) {
+          (points.get(path) ?? points.set(path, []).get(path)!).push(Math.max(1, line - 1));
+          (removed.get(path) ?? removed.set(path, []).get(path)!).push(l.slice(1));
+          inRun(path).removed.push(l.slice(1));
+        }
         oldLeft--;
         continue;
       }
-      if (c === " " || l === "") { line++; newLeft--; oldLeft--; continue; }
+      if (c === " " || l === "") { run = null; line++; newLeft--; oldLeft--; continue; }
       if (c === "\\") continue;
       oldLeft = newLeft = 0; // the hunk ended earlier than its header said: read the line as a header
     }
@@ -49,12 +62,15 @@ function parseDiff(raw: string): ParsedDiff {
       oldLeft = h[1] === undefined ? 1 : Number(h[1]);
       line = Number(h[2]);
       newLeft = h[3] === undefined ? 1 : Number(h[3]);
+      run = null;
+      // With nothing on the new side, the number is the line before: the hunk is after it.
+      if (newLeft === 0) line++;
       continue;
     }
     const b = /^\+\+\+ (?:b\/)?(.+?)\s*$/.exec(l);
     if (b) path = b[1] === "/dev/null" ? null : b[1]!;
   }
-  return { added, points };
+  return { added, points, removed, runs };
 }
 
 /** New or modified lines (new side) by path. A block that only deletes adds none. */
@@ -161,6 +177,7 @@ export function analyzeChange(input: {
   const parsed = parseDiff(rawDiff);
   const testPaths = new Set(files.filter(isTest).map((f) => f.path));
   const changedPaths = new Set(files.map((f) => f.path));
+  const newPaths = new Set(files.filter((f) => f.status === "added").map((f) => f.path));
   const deleted = new Set(files.filter((f) => f.status === "deleted").map((f) => f.path));
   const touched = new Map([...symbolsOf(ix, repo, parsed)].filter(([, s]) => !testPaths.has(s.path) && !IS_TEST.test(s.path)));
   const own = `${repo}:`;
@@ -189,6 +206,27 @@ export function analyzeChange(input: {
     });
   const relOf = (file: string) => (file.startsWith(own) ? file.slice(own.length) : null);
 
+  /**
+   * The change edits this test: the lines of its case, up to where the next one starts. Another case of the same file says
+   * nothing about the rule. The whole file, if the rule cites it whole or the index does not know where the case is.
+   */
+  const testChange = (t: CardSpec["tests"][number]): "added" | "edited" | null => {
+    const rel = relOf(t.file);
+    if (rel === null || !changedPaths.has(rel) || deleted.has(rel)) return null;
+    const all = ix.structure.get(t.file)?.cases ?? [];
+    const c = t.case === undefined ? undefined : all.find((x) => x.name === t.case && (t.line === undefined || x.line === t.line));
+    if (!c) return newPaths.has(rel) ? "added" : "edited";
+    // Its name is in a line the change adds and in none it deletes: it did not exist.
+    if (parsed.added.get(rel)?.has(c.line) && !parsed.removed.get(rel)?.some((l) => l.includes(c.name))) return "added";
+    const next = Math.min(...all.filter((x) => x.line > c.line).map((x) => x.line));
+    return runsOfCase(parsed.runs.get(rel) ?? [], c.line, next).length ? "edited" : null;
+  };
+  /** The change deletes this test: its file, or its name is only in lines it takes out. */
+  const testDeleted = (t: CardSpec["tests"][number]): boolean => {
+    const rel = relOf(t.file);
+    if (rel === null) return false;
+    return deleted.has(rel) || (t.case !== undefined && !ix.structure.get(t.file)?.cases?.some((x) => x.name === t.case) && !!parsed.removed.get(rel)?.some((l) => l.includes(t.case!)));
+  };
   const affect = (spec: CardSpec, cites: Cite[]): "changed" | "reached" | null => {
     let how: "changed" | "reached" | null = null;
     for (const c of cites) {
@@ -201,7 +239,7 @@ export function analyzeChange(input: {
       if ((c.key && reachedAll.has(c.key)) || (c.line === null && !c.key && reachedFiles.has(c.file))) how = "reached";
     }
     // The test that verifies it is edited by the change: the rule is changing, wherever its code is.
-    if (spec.tests.some((t) => { const rel = relOf(t.file); return rel !== null && changedPaths.has(rel) && !deleted.has(rel); })) return "changed";
+    if (spec.tests.some((t) => testChange(t) !== null || testDeleted(t))) return "changed";
     return how;
   };
 
@@ -217,22 +255,31 @@ export function analyzeChange(input: {
     if (!found) { withoutResult++; return { result: "not_run" }; }
     return { result: found.result, ...(found.error ? { error: found.error } : {}) };
   };
+  const codeOf = (cites: Cite[]): ChangeRule["code"] =>
+    cites.map((c) => {
+      const symbols = ix.structure.get(c.file)?.symbols ?? [];
+      const named = c.key ? symbols.filter((s) => `${c.file}#${s.name}` === c.key) : [];
+      // A schema or a constant is no function: the smallest thing that holds the line.
+      const holds = named.length ? named : symbols.filter((s) => c.line !== null && s.line <= c.line && c.line <= (s.end ?? s.line));
+      const s = holds.length ? holds.reduce((a, b) => (span(b) < span(a) ? b : a)) : null;
+      return { file: c.file, path: relOf(c.file), line: c.line ?? s?.line ?? null, from: s?.line ?? null, to: s?.end ?? null };
+    });
   const testRows = (spec: CardSpec): ChangeRule["tests"] => {
     const rows: ChangeRule["tests"] = [];
     const whole = new Set<string>();
     for (const t of spec.tests) {
       const rel = relOf(t.file);
       const shown = rel ?? t.file;
-      const inChange = rel !== null && changedPaths.has(rel) && !deleted.has(rel);
+      const change = testChange(t);
       if (t.case !== undefined) {
-        const group = ix.structure.get(t.file)?.cases?.find((c) => c.name === t.case && (t.line === undefined || c.line === t.line))?.group;
-        rows.push({ file: shown, name: t.case, ...lookup(rel, t.case, group), inChange });
+        const at = ix.structure.get(t.file)?.cases?.find((c) => c.name === t.case && (t.line === undefined || c.line === t.line));
+        rows.push({ file: shown, ref: t.file, line: at?.line ?? null, name: t.case, ...lookup(rel, t.case, at?.group), change });
       } else if (!whole.has(t.file)) {
         whole.add(t.file);
         const list = (rel !== null && results?.byFile.get(rel)) || [];
         const failed = list.find((r) => r.result === "failed");
         const result: Result = !list.length ? "not_run" : failed ? "failed" : list.every((r) => r.result === "skipped") ? "skipped" : "passed";
-        rows.push({ file: shown, name: null, result, inChange, ...(failed?.error ? { error: failed.error } : {}) });
+        rows.push({ file: shown, ref: t.file, line: null, name: null, result, change, ...(failed?.error ? { error: failed.error } : {}) });
       }
     }
     return rows;
@@ -289,7 +336,7 @@ export function analyzeChange(input: {
       built.set(spec.id, {
         cites,
         rule: {
-          id: spec.id, text: spec.text, type: spec.type, how, files: [...spec.files], tests: testRows(spec),
+          id: spec.id, text: spec.text, type: spec.type, how, files: [...spec.files], code: codeOf(cites), tests: testRows(spec),
           ...(spec.manual ? { manual: spec.manual } : {}),
           missing: !spec.manual && !spec.tests.length,
         },

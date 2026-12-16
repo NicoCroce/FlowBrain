@@ -508,5 +508,56 @@ describe("Specifications screen", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(requests.map((x) => [x.body["brain"], x.body["problem"]])).toEqual([["front", null], ["back", null]]);
     expect(v.list()).not.toContain("falta el reintento");
+    // Taken as right: the rules of each page in one write, and it can be undone.
+    requests.length = 0;
+    const wait = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)); };
+    v.touch({ "data-action": "right", "data-k": "feat-pagos|pagar" });
+    await wait();
+    expect(requests.map((x) => x.body)).toEqual([
+      { type: "spec", brain: "front", feature: "feat-pagos", ids: ["vencida", "motivo"], status: "confirmed" },
+      { type: "spec", brain: "back", feature: "feat-pagos", ids: ["cobro-unico"], status: "confirmed" },
+    ]);
+    expect(v.list()).toContain("✔ Reviewed</span>");
+    expect(v.list()).toContain('data-action="unright" data-k="feat-pagos|pagar"');
+    // Marking it as wrong takes the approval away.
+    v.touch({ "data-action": "mark", "data-k": "feat-pagos|pagar" });
+    v.write("falta un caso", "sp-note");
+    v.touch({ "data-action": "save", "data-k": "feat-pagos|pagar" });
+    await wait();
+    expect(v.list()).not.toContain("✔ Reviewed</span>");
+    expect(v.list()).not.toContain('data-action="right" data-k="feat-pagos|pagar"');
+  });
+
+  it("a rule is said to be right or wrong, and a whole case that it needs no test", async () => {
+    const requests: Array<Record<string, unknown>> = [];
+    const fetch = (_url: string, init: { body: string }) => { requests.push(JSON.parse(init.body) as Record<string, unknown>); return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) }); };
+    const v = mount(data(), { editing: { token: "t", unapplied: [] }, fetch: fetch as never });
+    const wait = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); };
+    const K = "front/feat-pagos|vencida";
+    v.touch({ "data-action": "open", "data-k": "feat-pagos" });
+    v.touch({ "data-action": "rule-right", "data-k": K });
+    await wait();
+    expect(requests.pop()).toEqual({ type: "spec", id: "vencida", status: "confirmed", brain: "front", feature: "feat-pagos" });
+    expect(v.list()).toContain(`data-action="rule-unright" data-k="${K}"`);
+    v.touch({ "data-action": "rule-note", "data-k": K });
+    v.touch({ "data-action": "rule-note-save", "data-k": K });
+    expect(requests).toEqual([]);
+    v.write("vale también para <b>débito</b>", "sp-rule-note");
+    v.touch({ "data-action": "rule-note-save", "data-k": K });
+    await wait();
+    expect(requests.pop()).toEqual({ type: "rule", id: "vencida", problem: "vale también para <b>débito</b>", brain: "front", feature: "feat-pagos" });
+    expect(v.list()).toContain("«vale también para &#60;b&#62;débito&#60;/b&#62;»");
+    expect(v.list()).toContain(`data-type="fix" data-k="fix|rule|${K}"`);
+    expect(v.list()).not.toContain(`data-action="rule-unright" data-k="${K}"`);
+    // A case with a rule marked as wrong says so and cannot be taken as right.
+    expect(v.list()).toContain("1 rule marked as wrong");
+    expect(v.list()).not.toContain('data-action="right" data-k="feat-pagos|pagar"');
+    // The same decision, with one reason, on each rule of the case that has no test.
+    v.touch({ "data-action": "manual", "data-k": "case|feat-pagos|pagar" });
+    v.write("se mira en el celular", "sp-reason");
+    v.touch({ "data-action": "save-manual", "data-k": "case|feat-pagos|pagar" });
+    await wait();
+    expect(requests.splice(0)).toEqual([{ type: "manual", brain: "front", feature: "feat-pagos", ids: ["motivo"], reason: "se mira en el celular" }]);
+    expect(v.list()).toContain("Tested by hand: se mira en el celular");
   });
 });

@@ -1,8 +1,15 @@
-import type { ChangeCase, ChangeCheck, ChangeKind, ChangeReviewer, ChangeState, CoverageState, TestRunState } from "./types.js";
+import type { ChangeAltered, ChangeCase, ChangeCheck, ChangeKind, ChangeReviewer, ChangeState, CoverageState, TestRunState } from "./types.js";
 
-/** The conditions that come from the analysis, in the order the screen shows them: tests, rules, coverage. */
-export function analysisChecks(a: { cases: ChangeCase[]; coverage: CoverageState; run: TestRunState }): ChangeCheck[] {
-  return [testsCheck(a.run), rulesCheck(a.cases), coverageCheck(a.coverage)];
+/** The conditions that come from the analysis, in the order the screen shows them: tests that were there, tests, rules, coverage. */
+export function analysisChecks(a: { altered: ChangeAltered[]; cases: ChangeCase[]; coverage: CoverageState; run: TestRunState }): ChangeCheck[] {
+  return [existingCheck(a.altered), testsCheck(a.run), rulesCheck(a.cases), coverageCheck(a.coverage)];
+}
+
+/** Tests that were already there and the change alters: a person has to say that each one is right as it is now. */
+function existingCheck(altered: ChangeAltered[]): ChangeCheck {
+  const pending = altered.filter((x) => !x.reviewed).length;
+  const data = { total: altered.length, pending, first: altered.filter((x) => x.level !== "setup").length, broken: altered.filter((x) => x.level === "broken").length };
+  return { id: "existing", state: pending ? "unmet" : "met", data };
 }
 
 function testsCheck(run: TestRunState): ChangeCheck {
@@ -19,7 +26,7 @@ function testsCheck(run: TestRunState): ChangeCheck {
 function rulesCheck(cases: ChangeCase[]): ChangeCheck {
   // The same rule can be in several cases: it counts once.
   const rules = new Map<string, boolean>();
-  for (const c of cases) for (const r of c.rules) rules.set(`${c.feature.id}|${r.id}`, r.missing);
+  for (const c of cases) for (const r of c.rules) rules.set(`${r.source?.feature ?? c.feature.id}|${r.source?.id ?? r.id}`, r.missing);
   const total = rules.size, missing = [...rules.values()].filter(Boolean).length;
   const data = { missing, total };
   if (!total) return { id: "rules", state: "unknown", data, why: "no use case reaches this code: it cannot be said that its rules are covered" };

@@ -47,6 +47,13 @@ export const SPECS_JS = String.raw`
   var MSG = null, EDITS = null, DRAFT = "", busy = false, FOCUS = null;
   // MANUAL: key of the rule ("<card>|<rule>") with the "Needs no test" form open; its reason, in REASON.
   var MANUAL = null, REASON = "";
+  // NOTED: key of the rule whose "what's wrong" is being written; its text, in NOTE.
+  var NOTED = null, NOTE = "";
+  // "This use case needs no test" goes to several rules at once: the key of its button ("case|…") → those rules.
+  var MANY = {};
+  // Another screen that shows these rules (the tests of a change) repaints when something is said here.
+  var TOLD = [];
+  var tell = function (what) { TOLD.forEach(function (f) { f(what); }); };
 
   var plural = function (n, one, several) { return num(n) + " " + (n === 1 ? one : several); };
   // The plural in both languages: pl(n, "rule", "rules", "regla", "reglas").
@@ -118,6 +125,8 @@ export const SPECS_JS = String.raw`
       P.cases.forEach(function (C) {
         C.legs = C.allItem.filter(function (p) { return chosen(p.brain); });
         C.hidden = C.allItem.length - C.legs.length;
+        // A person read it and said it is right: every one of its rules is confirmed, and nothing is marked as wrong.
+        C.reviewed = !C.problems.length && C.legs.some(function (p) { return p.rules.length; }) && C.legs.every(function (p) { return p.rules.every(function (e) { return e.status === "confirmed"; }); });
         C.status = C.legs.reduce(function (a, p) { return WEIGHT[p.status] < WEIGHT[a] ? p.status : a; }, "met");
         if (C.legs.every(function (p) { return !p.rules.length; })) C.status = "no_rules";
       });
@@ -128,7 +137,9 @@ export const SPECS_JS = String.raw`
 
   var inBrain = function (brains) { return brains.some(chosen); };
   var brainsOfCase = function (C) { return C.legs.map(function (p) { return p.brain; }); };
-  var inGroup = function (C, g) { return g === "sintest" ? C.status === "untested" || C.status === "no_code" : g === "problem" ? C.problems.length > 0 : g === "met" ? C.status === "met" : true; };
+  // Marked as wrong: the case itself or one of its rules.
+  var isWrong = function (C) { return C.problems.length > 0 || C.legs.some(function (p) { return p.rules.some(function (e) { return e.problem; }); }); };
+  var inGroup = function (C, g) { return g === "sintest" ? C.status === "untested" || C.status === "no_code" : g === "problem" ? isWrong(C) : g === "met" ? C.status === "met" : true; };
   var looseInGroup = function (x, g) { return g === "sintest" ? unverified(x.e) || !x.e.files.length : g === "met" ? !unverified(x.e) && x.e.files.length > 0 : g === "problem" ? false : true; };
   var textOfRule = function (x) { return x.e.text + " " + x.e.files.join(" ") + " " + x.e.tests.map(function (t) { return t.file + " " + (t.case || ""); }).join(" "); };
   var withSpecs = function (P) { return P.cards.some(function (f) { return specs(f).length; }); };
@@ -199,7 +210,7 @@ export const SPECS_JS = String.raw`
     ],
     figures: function () {
       var cs = allCases().map(function (x) { return x[1]; }), loose = allLoose().length;
-      var met = cs.filter(function (C) { return C.status === "met"; }).length, noTest = cs.filter(function (C) { return inGroup(C, "sintest"); }).length, wrong = cs.filter(function (C) { return C.problems.length; }).length;
+      var met = cs.filter(function (C) { return C.status === "met"; }).length, noTest = cs.filter(function (C) { return inGroup(C, "sintest"); }).length, wrong = cs.filter(isWrong).length;
       var emptyItem = visible().filter(function (P) { return !withSpecs(P); }).length;
       var out = [[cs.length, L("use cases", "casos de uso")], [met, L("fulfilled: code and test", "cumplidos: código y test"), met ? "var(--good)" : "", "met"], [noTest, L("without a test that verifies them", "sin test que los verifique"), noTest ? "var(--attention)" : "", "sintest"], [wrong, L("marked as wrong", "marcados como mal"), wrong ? "var(--bad)" : "", "problem"]];
       if (loose) out.push([loose, L("rules without a use case", "reglas sin caso de uso"), "var(--attention)"]);
@@ -226,6 +237,11 @@ export const SPECS_JS = String.raw`
     var m = /^write\|(.+)$/.exec(k), P = null;
     if (m) PRODUCT.forEach(function (x) { if (x.id === m[1] && !withSpecs(x)) P = x; });
     if (P) return (REQUESTS[k] = { type: "write", xs: [P], inputs: null });
+    // "fix|case|<feature>|<case>" from the Changes screen: what is marked as wrong now, so it is not kept.
+    var x = /^fix\|case\|(.+)$/.exec(k), pc = x ? findCase(x[1]) : null;
+    if (pc) return pc[1].problems.length ? { type: "fix", xs: [pc], inputs: null } : null;
+    var y = /^fix\|rule\|(.+)$/.exec(k), pr = y ? findRule(y[1]) : null;
+    if (pr) return pr[0].problem ? { type: "fix", xs: [{ p: pr[0].problem, e: pr[0], f: pr[1] }], inputs: null } : null;
     // "test|<card>|<rule>" from the Changes screen: the same rule, the same item as the button of this screen.
     var t = /^test\|(.+)$/.exec(k), ef = t ? findRule(t[1]) : null;
     return ef ? (REQUESTS[k] = { type: "test", xs: [[ef[0], ef[1]]], inputs: null }) : null;
@@ -275,6 +291,12 @@ export const SPECS_JS = String.raw`
     fix: function (xs) {
       var out = [];
       xs.forEach(function (x) {
+        if (x.p) {
+          var bn = brainOf(x.f.id), ft = local(x.f.id, x.f.id);
+          out.push(item("fix", x.f.id + "|rule|" + x.e.id, { brain: bn, feature: ft, name: name(x.f.id), rule: x.e.id, text: x.e.text, problem: x.p,
+            line: "- " + ft + " (" + name(x.f.id) + "), brain " + bn + ", rule " + x.e.id + ": «" + x.e.text + "». A person says: " + x.p + " (delete its problem field when it is fixed)" }));
+          return;
+        }
         if (x.h) {
           var c = brainOf(x.f.id), fl = local(x.f.id, x.f.id);
           out.push(item("fix", x.f.id + "|rule|" + x.e.id, { brain: c, feature: fl, name: name(x.f.id), rule: x.e.id, text: x.e.text, today: x.h.today || x.h.change || "",
@@ -315,6 +337,38 @@ export const SPECS_JS = String.raw`
     return out.join("\n");
   }
 
+  // ---------- What a person says about a rule ----------
+  // Right (it is approved), wrong (with what should change) or that it needs no test. at: the screen that paints it, for
+  // the ids of its fields.
+  var rb = function (action, k, text, cls) { return '<button type="button" class="' + (cls || "button") + '" data-action="' + action + '" data-k="' + esc(k) + '"' + (busy ? " disabled" : "") + ">" + text + "</button>"; };
+  function manualForm(k, at) {
+    return '<div class="sp-form"><label for="' + at + '-reason">' + L("Why it doesn't need an automated test", "Por qué no necesita un test automático") + '</label><input id="' + at + '-reason" type="text" maxlength="300" placeholder="' + L("Tested by hand on the phone before each release", "Se prueba a mano en el celular antes de cada versión") + '" value="' + esc(REASON) + '">' +
+      '<div class="fd-action">' + rb("save-manual", k, L("Save", "Guardar"), "button pri") + rb("cancel-manual", k, L("Cancel", "Cancelar")) + "</div>";
+  }
+  function ruleSays(e, f, at) {
+    var k = key(f, e), out = { chip: "", links: "", box: "" };
+    if (e.status === "confirmed") out.chip = ' <span class="chip sp-ok" title="' + L("A person read it and said it's right.", "Una persona la leyó y dijo que está bien.") + '">✔ ' + L("Reviewed", "Revisada") + "</span>";
+    if (!ED) return out;
+    if (NOTED === k) out.box = '<div class="sp-form"><label for="' + at + '-rule-note">' + L("What's wrong with this rule, or what should change", "Qué está mal en esta regla, o qué habría que modificar") + '</label><textarea id="' + at + '-rule-note" rows="2" maxlength="1000" placeholder="' + L("It also applies to rejected ones, the limit is 10 and not 5…", "También vale para las rechazadas, el tope es 10 y no 5…") + '">' + esc(NOTE) + "</textarea>" +
+      '<div class="fd-action">' + rb("rule-note-save", k, L("Save", "Guardar"), "button pri") + rb("rule-note-cancel", k, L("Cancel", "Cancelar")) + "</div></div>";
+    else if (e.problem) out.box = '<div class="sp-problem"><b>' + L("Marked as wrong", "Marcada como mal") + "</b><p>«" + esc(e.problem) + '»</p><div class="fd-action">' + (PD ? PD.button({ type: "fix", k: "fix|rule|" + k, et: L("Request the fix", "Pedir la corrección") }) : "") + rb("rule-note", k, L("Change what it says", "Cambiar lo que dice")) + rb("rule-note-remove", k, L("Remove the mark", "Quitar la marca")) + "</div></div>";
+    else out.links = '<span class="sp-says">' + (e.status === "confirmed" ? rb("rule-unright", k, L("Undo review", "Quitar la revisión"), "sp-q") : rb("rule-right", k, L("It's right", "Está bien"), "sp-q")) + rb("rule-note", k, L("It's wrong", "Está mal"), "sp-q") + "</span>";
+    return out;
+  }
+  function ruleMsg(k) { return MSG && MSG.k === k ? '<p class="fd-msg' + (MSG.error ? " error" : "") + '" role="status">' + esc(MSG.text) + "</p>" : ""; }
+  // Writes something about one rule and, if it went well, changes it here too.
+  function sayRule(k, body, change, text) {
+    var ef = findRule(k);
+    if (!ef || busy || !ED) return;
+    busy = true; MSG = { k: k, text: L("Saving…", "Guardando…") }; paintList(); tell("rule");
+    body.brain = brainOf(ef[1].id); body.feature = local(ef[1].id, ef[1].id);
+    request(body).then(function () { change(ef[0]); NOTED = null; NOTE = ""; return [text, false]; }, function (err) { return [err.message, true]; }).then(function (m) {
+      busy = false; ITEMS = null; PRODUCT = choose(build());
+      MSG = { k: k, text: m[0], error: m[1] };
+      paintAll(); tell("rule");
+    });
+  }
+
   // ---------- A rule (inside a case or loose) ----------
   function oneRule(e, f, withBrain) {
     var k = key(f, e);
@@ -328,19 +382,26 @@ export const SPECS_JS = String.raw`
     var actions = !e.tests.length && !e.manual && MANUAL !== k
       ? '<div class="fd-action">' + buttonRequest("test|" + k, "test", [[e, f]], L("Request the test", "Pedir el test")) + (ED ? '<button type="button" class="button" data-action="manual" data-k="' + esc(k) + '"' + (busy ? " disabled" : "") + ">" + L("Doesn't need a test", "No necesita test") + "</button>" : "") + "</div>"
       : "";
-    var form = MANUAL === k
-      ? '<div class="sp-form"><label for="sp-reason">' + L("Why it doesn't need an automated test", "Por qué no necesita un test automático") + '</label><input id="sp-reason" type="text" maxlength="300" placeholder="' + L("Tested by hand on the phone before each release", "Se prueba a mano en el celular antes de cada versión") + '" value="' + esc(REASON) + '">' +
-        '<div class="fd-action"><button type="button" class="button pri" data-action="save-manual" data-k="' + esc(k) + '"' + (busy ? " disabled" : "") + ">" + L("Save", "Guardar") + '</button><button type="button" class="button" data-action="cancel-manual">' + L("Cancel", "Cancelar") + "</button></div>" +
-        "<small>" + L("It stops counting as untested. It's saved in the feature page of ", "Deja de contar como sin test. Se guarda en la página de la funcionalidad de ") + esc(brainOf(f.id)) + ".</small></div>"
-      : "";
-    var msg = MSG && MSG.k === k ? '<p class="fd-msg' + (MSG.error ? " error" : "") + '">' + esc(MSG.text) + "</p>" : "";
+    var form = MANUAL === k ? manualForm(k, "sp") + "<small>" + L("It stops counting as untested. It's saved in the feature page of ", "Deja de contar como sin test. Se guarda en la página de la funcionalidad de ") + esc(brainOf(f.id)) + ".</small></div>" : "";
+    var says = ruleSays(e, f, "sp");
+    var msg = ruleMsg(k);
     var broken = e.broken.length ? '<p class="fd-msg error sp-broken">' + L("The index no longer finds ", "El índice ya no encuentra ") + e.broken.map(function (r) { return "<code>" + esc(local(r, f.id)) + "</code>"; }).join(", ") + L(": a file moved or a test was renamed. Ask the agent to fix it.", ": se movió un archivo o cambió el nombre de un test. Pedile al agente que lo corrija.") + "</p>" : "";
-    return '<li class="sp-rule"><p class="sp-text">' + esc(e.text) + ' <span class="chip" title="' + esc(THAT_IS[e.type] || "") + '">' + esc(TYPE[e.type] || e.type) + "</span>" + (withBrain ? ' <span class="chip">' + esc(brainOf(f.id)) + "</span>" : "") + "</p>" +
+    return '<li class="sp-rule"><p class="sp-text">' + esc(e.text) + ' <span class="chip" title="' + esc(THAT_IS[e.type] || "") + '">' + esc(TYPE[e.type] || e.type) + "</span>" + (withBrain ? ' <span class="chip">' + esc(brainOf(f.id)) + "</span>" : "") + says.chip + says.links + "</p>" +
       '<div class="sp-ref"><span class="lbl">' + L("Fulfilled by", "Lo cumple") + "</span><div>" + satisfies + "</div></div>" +
-      '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifies + "</div></div>" + broken + actions + form + msg + "</li>";
+      '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifies + "</div></div>" + broken + says.box + actions + form + msg + "</li>";
   }
 
+  var wrongChip = function (n) { return n ? '<span class="chip sp-missing">' + pl(n, "rule marked as wrong", "rules marked as wrong", "regla marcada como mal", "reglas marcadas como mal") + "</span>" : ""; };
   // ---------- A use case ----------
+  // "Needs no test" for the whole case: the same decision, with one reason, on each of its rules that has none (ks).
+  function caseManual(ck, ks, at) {
+    var k = "case|" + ck, out = { button: "", box: "" };
+    MANY[k] = ks;
+    if (!ED || !ks.length) return out;
+    if (MANUAL === k) out.box = manualForm(k, at) + "<small>" + pl(ks.length, "rule with no test stops counting as untested. You can take it back in each one.", "rules with no test stop counting as untested. You can take it back in each one.", "regla sin test deja de contar como pendiente. Se puede deshacer en cada una.", "reglas sin test dejan de contar como pendientes. Se puede deshacer en cada una.") + "</small></div>";
+    else out.button = rb("manual", k, L("Doesn't need a test", "No necesita test"));
+    return out;
+  }
   // The same comment saved in several brains is said once, with the brains where it is.
   function byText(problems) {
     var out = [], idx = {};
@@ -383,13 +444,18 @@ export const SPECS_JS = String.raw`
           : L("It's saved in the feature page of its brain.", "Se guarda en la página de la funcionalidad de su cerebro.")) + "</small></div>"
       : "";
     var msg = MSG && MSG.k === C.k ? '<p class="fd-msg' + (MSG.error ? " error" : "") + '">' + esc(MSG.text) + "</p>" : "";
+    // With a rule marked as wrong the case cannot be right, and it is said next to its state.
+    var badRules = rules.filter(function (x) { return x[0].problem; }).length;
+    var right = !ED || isWrong(C) || EDITS === C.k || !rules.length ? "" : '<button type="button" class="button" data-action="' + (C.reviewed ? "unright" : "right") + '" data-k="' + esc(C.k) + '"' + (busy ? " disabled" : "") + ">" + (C.reviewed ? L("Undo review", "Quitar la revisión") : L("This is right", "Está bien")) + "</button>";
+    var seen = C.reviewed ? '<span class="chip sp-ok" title="' + L("A person read its rules and said they are right.", "Una persona leyó sus reglas y dijo que están bien.") + '">✔ ' + L("Reviewed", "Revisado") + "</span>" : "";
     var actionName = ED && EDITS !== C.k ? '<button type="button" class="button" data-action="mark" data-k="' + esc(C.k) + '"' + (busy ? " disabled" : "") + ">" + L("This is wrong", "Esto está mal") + "</button>" : "";
     var missingItem = [];
     C.legs.forEach(function (p) { p.rules.forEach(function (e) { if (unverified(e)) missingItem.push([e, p.f]); }); });
     var requestAll = missingItem.length ? buttonRequest("test|" + C.k, "test", missingItem, missingItem.length === 1 ? L("Request the missing test", "Pedir el test que falta") : L("Request the " + missingItem.length + " missing tests", "Pedir los " + missingItem.length + " tests que faltan")) : "";
+    var cm = caseManual(C.k, missingItem.map(function (m) { return key(m[1], m[0]); }), "sp");
     return '<li class="sp-case" id="sp-case-' + esc(C.k) + '"><div class="sp-head"><div><p class="sp-name">' + esc(C.name) + "</p>" + (C.who ? "<small>" + L("Who: ", "Quién: ") + esc(C.who) + "</small>" : "") + "</div>" +
-      '<div class="sp-actions"><span class="fd-state ' + est.cls + '" title="' + esc(est.what) + '">' + (C.status === "met" ? "✔ " : "✘ ") + est.txt + "</span>" + requestAll + actionName + "</div></div>" +
-      mark + form + msg +
+      '<div class="sp-actions"><span class="fd-state ' + est.cls + '" title="' + esc(est.what) + '">' + (C.status === "met" ? "✔ " : "✘ ") + est.txt + "</span>" + seen + wrongChip(badRules) + requestAll + cm.button + right + actionName + "</div></div>" +
+      mark + form + cm.box + msg +
       (C.hidden ? '<p class="sp-hidden"><small>' + pl(C.hidden, "more brain", "more brains", "cerebro más", "cerebros más") + L(" outside the chosen ones: ", " fuera de los elegidos: ") + esc(C.allItem.filter(function (p) { return !chosen(p.brain); }).map(function (p) { return p.brain; }).join(", ")) + ".</small></p>" : "") +
       '<table class="sp-legs"><thead><tr><th scope="col">' + L("Brain", "Cerebro") + '</th><th scope="col">' + L("Fulfilled by", "Lo cumple") + '</th><th scope="col">' + L("Verified by", "Lo verifica") + "</th></tr></thead><tbody>" + C.legs.map(function (p) { return rowOfBrain(p, C, missingItem.length); }).join("") + "</tbody></table>" +
       (rules.length ? '<details class="tf sp-rules"><summary>' + pl(rules.length, "rule", "rules", "regla", "reglas") + ": " + esc(rules.slice(0, 3).map(function (r) { return r[0].text.replace(/\.$/, ""); }).join(" · ")) + (rules.length > 3 ? " …" : "") + "</summary>" +
@@ -412,7 +478,7 @@ export const SPECS_JS = String.raw`
     var vs = liveItem(P), ns = looseLive(P).length;
     var met = vs.filter(function (C) { return C.status === "met"; }).length;
     var noTest = vs.filter(function (C) { return C.status === "untested" || C.status === "no_code"; }).length;
-    var wrong = vs.filter(function (C) { return C.problems.length; }).length;
+    var wrong = vs.filter(isWrong).length;
     var chips = (vs.length ? '<span class="chip">' + pl(vs.length, "use case", "use cases", "caso de uso", "casos de uso") + "</span>" +
         '<span class="chip sp-ok">' + L(met + " fulfilled", met + " cumplido" + (met === 1 ? "" : "s")) + "</span>" +
         (noTest ? '<span class="chip sp-notice">' + L(noTest + " untested", noTest + " sin test") + "</span>" : "") +
@@ -462,6 +528,15 @@ export const SPECS_JS = String.raw`
         ? L("You see " + esc(SEL.join(", ")) + ": use cases only count what's in " + (SEL.length === 1 ? "that brain" : "those brains") + ". It's saved for next time.", "Ves " + esc(SEL.join(", ")) + ": los casos cuentan solo lo de " + (SEL.length === 1 ? "ese cerebro" : "esos cerebros") + ". Queda guardado para la próxima vez.")
         : L("Choose the brains you care about: it's saved for next time.", "Elegí los cerebros que te importan: queda guardado para la próxima vez.")) + "</small></div>";
   }
+  // Everything marked as wrong, cases and rules, to pass it to the agent.
+  function wrongOnes() {
+    var out = [];
+    allCases().forEach(function (x) {
+      if (x[1].problems.length) out.push(x);
+      x[1].legs.forEach(function (p) { p.rules.forEach(function (e) { if (e.problem) out.push({ p: e.problem, e: e, f: p.f }); }); });
+    });
+    return out;
+  }
   function list() {
     var xs = fl.filter(), noFilter = !fl.active().length, byP = {}, rows = [];
     xs.forEach(function (it) {
@@ -480,7 +555,7 @@ export const SPECS_JS = String.raw`
     var emptyItem = noFilter ? visible().filter(function (P) { return !withSpecs(P); }) : [];
     if (!rows.length && !emptyItem.length) return fl.empty(items());
     var fix = S.group === "problem" && xs.some(function (it) { return it.C; })
-      ? '<div class="sp-loose"><div class="sp-heading"><p>' + L("Pass what you marked to the agent so it fixes it.", "Pasale al agente lo que marcaste para que lo corrija.") + "</p>" + buttonRequest("fix|", "fix", allCases().filter(function (x) { return x[1].problems.length; }), L("Request the fix", "Pedir la corrección")) + "</div></div>"
+      ? '<div class="sp-loose"><div class="sp-heading"><p>' + L("Pass what you marked to the agent so it fixes it.", "Pasale al agente lo que marcaste para que lo corrija.") + "</p>" + buttonRequest("fix|", "fix", wrongOnes(), L("Request the fix", "Pedir la corrección")) + "</div></div>"
       : "";
     var allOpen = rows.length && rows.every(function (x) { return S.open[x[0].id]; });
     return (rows.length ? fl.result(xs, L(" in ", " en ") + pl(rows.length, "feature", "features", "funcionalidad", "funcionalidades") + L(". What's missing most, first.", ". Lo que más falta, primero."), '<button type="button" class="button" data-action="all">' + (allOpen ? L("Collapse all", "Plegar todas") : L("Expand all", "Desplegar todas")) + "</button>") : "") +
@@ -504,7 +579,7 @@ export const SPECS_JS = String.raw`
   function thatDo() {
     var cs = allCases(), loose = allLoose().length, wrong = 0, business = 0, product = 0;
     cs.forEach(function (x) {
-      if (x[1].problems.length) wrong++;
+      if (isWrong(x[1])) wrong++;
       x[1].legs.forEach(function (p) { p.rules.forEach(function (e) { if (unverified(e)) { if (e.type === "business") business++; else product++; } }); });
     });
     if (!cs.length && !loose) return "";
@@ -545,7 +620,8 @@ export const SPECS_JS = String.raw`
   }
   function findCase(k) { var out = null; PRODUCT.forEach(function (P) { P.cases.forEach(function (C) { if (C.k === k) out = [P, C]; }); }); return out; }
   // Marks (or unmarks, with empty text) the case on each brain's page where it is, one after the other.
-  function markItem(k, text) {
+  // done(message, failed): another screen asked for it (Changes) and says it there.
+  function markItem(k, text, done) {
     var pc = findCase(k);
     if (!pc || busy || !ED) return;
     var C = pc[1], facts = [];
@@ -555,7 +631,9 @@ export const SPECS_JS = String.raw`
       chain = chain.then(function () {
         return request({ type: "case", brain: p.brain, feature: local(p.f.id, p.f.id), id: C.id, problem: text || null }).then(function () {
           facts.push(p.brain);
-          (p.f.cases || []).forEach(function (c) { if (c.id === C.id) { if (text) c.problem = text; else delete c.problem; } });
+          (p.f.cases || []).forEach(function (c) { if (c.id !== C.id) return; if (text) c.problem = text; else delete c.problem; });
+          // What was approved stops being so: the agent is going to change it.
+          if (text) p.rules.forEach(function (e) { if (e.status === "confirmed") e.status = "proposed"; });
         });
       });
     });
@@ -566,10 +644,32 @@ export const SPECS_JS = String.raw`
         ? L("Marked as wrong in " + facts.join(", ") + ". The agent fixes it with /flowbrain-specs: request the fix from «Marked as wrong».", "Quedó marcado como mal en " + facts.join(", ") + ". El agente lo corrige con /flowbrain-specs: pedí la corrección desde «Marcados como mal».")
         : L("The mark was removed in " + facts.join(", ") + ".", "Se le sacó la marca en " + facts.join(", ") + ".") };
       paintAll();
+      if (done) done(MSG.text, false);
     }).catch(function (e) {
       busy = false; ITEMS = null; PRODUCT = choose(build());
       MSG = { k: k, text: (facts.length ? L("Saved in " + facts.join(", ") + " but failed in the rest: ", "Se guardó en " + facts.join(", ") + " pero falló en el resto: ") : "") + e.message, error: true };
       paintAll();
+      if (done) done(MSG.text, true);
+    });
+  }
+  // "It's right": a person approves the rules they read (status: confirmed), or takes it back. ks: only those rules
+  // ("<card>|<rule>"); without it, all of the case in the chosen brains. One write per page.
+  function confirmCase(k, on, ks, done) {
+    var pc = findCase(k);
+    if (!pc || busy || !ED) return;
+    var C = pc[1], chain = Promise.resolve();
+    busy = true; MSG = { k: k, text: L("Saving…", "Guardando…") }; paintList();
+    (ks ? C.allItem : C.legs).forEach(function (p) {
+      var mine = p.rules.filter(function (e) { return (!ks || ks.indexOf(key(p.f, e)) >= 0) && (e.status === "confirmed") !== on; });
+      if (mine.length) chain = chain.then(function () {
+        return request({ type: "spec", brain: p.brain, feature: local(p.f.id, p.f.id), ids: mine.map(function (e) { return e.id; }), status: on ? "confirmed" : "proposed" }).then(function () { mine.forEach(function (e) { e.status = on ? "confirmed" : "proposed"; }); });
+      });
+    });
+    chain.then(function () { return [on ? L("Saved as reviewed: you said it's right.", "Quedó como revisado: dijiste que está bien.") : L("It's no longer marked as reviewed.", "Ya no figura como revisado."), false]; }, function (e) { return [e.message, true]; }).then(function (m) {
+      busy = false; ITEMS = null; PRODUCT = choose(build());
+      MSG = { k: k, text: m[0], error: m[1] };
+      paintAll();
+      if (done) done(m[0], m[1]);
     });
   }
 
@@ -811,7 +911,7 @@ export const SPECS_JS = String.raw`
     card: function (it) {
       var x = it.data;
       return '<p class="sp-text">' + esc(x.rule ? x.text : x.caseName) + '</p><div class="chips"><span class="chip sp-missing">' + (x.rule ? L("The rule is wrong", "La regla está mal") : L("Marked as wrong", "Marcado como mal")) + '</span><span class="chip" title="' + L("Feature", "Funcionalidad") + '">' + esc(x.name) + "</span>" + chipBrain(x) + "</div>" +
-        "<small>" + (x.rule ? L("The code today: ", "Hoy el código: ") + esc(x.today) : "«" + esc(x.problem) + "»") + "</small>";
+        "<small>" + (x.problem ? "«" + esc(x.problem) + "»" : L("The code today: ", "Hoy el código: ") + esc(x.today)) + "</small>";
     }
   });
   // What the agent is running is brought by the component: here, for the results of the test run (findings).
@@ -819,17 +919,24 @@ export const SPECS_JS = String.raw`
 
   function findRule(k) { var out = null; CARDS.forEach(function (f) { specs(f).forEach(function (e) { if (key(f, e) === k) out = [e, f]; }); }); return out; }
   function putManual(k, reason) {
-    var ef = findRule(k);
-    if (!ef || busy || !ED) return;
-    var e = ef[0], f = ef[1];
-    busy = true; MSG = { k: k, text: L("Saving…", "Guardando…") }; paintList();
-    request({ type: "manual", brain: brainOf(f.id), feature: local(f.id, f.id), id: e.id, reason: reason || null }).then(function () {
-      if (reason) e.manual = reason; else delete e.manual;
+    var all = (MANY[k] || [k]).map(findRule).filter(Boolean), byPage = {}, order = [], mk = k.indexOf("case|") === 0 ? k.slice(5) : k;
+    if (!all.length || busy || !ED) return;
+    all.forEach(function (ef) { var id = ef[1].id; if (!byPage[id]) { byPage[id] = []; order.push(id); } byPage[id].push(ef[0]); });
+    busy = true; MSG = { k: mk, text: L("Saving…", "Guardando…") }; paintList(); tell("rule");
+    var chain = Promise.resolve();
+    order.forEach(function (id) {
+      chain = chain.then(function () {
+        var es = byPage[id], body = { type: "manual", brain: brainOf(id), feature: local(id, id), reason: reason || null };
+        if (MANY[k]) body.ids = es.map(function (e) { return e.id; }); else body.id = es[0].id;
+        return request(body).then(function () { es.forEach(function (e) { if (reason) e.manual = reason; else delete e.manual; }); });
+      });
+    });
+    chain.then(function () {
       busy = false; MANUAL = null; REASON = "";
       ITEMS = null; PRODUCT = choose(build());
-      MSG = { k: k, text: reason ? L("Marked as tested by hand: it no longer counts as untested.", "Queda como probada a mano: ya no cuenta como sin test.") : L("It counts as untested again: request the test whenever you want.", "Vuelve a contar como sin test: pedí el test cuando quieras.") };
-      paintAll();
-    }).catch(function (err) { busy = false; MSG = { k: k, text: err.message, error: true }; paintList(); });
+      MSG = { k: mk, text: reason ? (all.length > 1 ? L(plural(all.length, "rule", "rules") + " marked as tested by hand: they no longer count as untested.", plural(all.length, "regla queda", "reglas quedan") + " como probadas a mano: ya no cuentan como sin test.") : L("Marked as tested by hand: it no longer counts as untested.", "Queda como probada a mano: ya no cuenta como sin test.")) : L("It counts as untested again: request the test whenever you want.", "Vuelve a contar como sin test: pedí el test cuando quieras.") };
+      paintAll(); tell("manual");
+    }).catch(function (err) { busy = false; ITEMS = null; PRODUCT = choose(build()); MSG = { k: mk, text: err.message, error: true }; paintList(); tell("rule"); });
   }
   function actionName(b) {
     var action = b.getAttribute("data-action"), k = b.getAttribute("data-k");
@@ -858,12 +965,27 @@ export const SPECS_JS = String.raw`
       markItem(k, note); return;
     }
     if (action === "unmark") { markItem(k, ""); return; }
+    if (action === "right" || action === "unright") { confirmCase(k, action === "right"); return; }
     if (action === "go-group") { var a = elem("sp-group"); if (a && a.scrollIntoView) a.scrollIntoView(); return; }
-    if (action === "manual") { MANUAL = k; REASON = ""; MSG = null; paintList(); var m = elem("sp-reason"); if (m && m.focus) m.focus(); return; }
-    if (action === "cancel-manual") { MANUAL = null; REASON = ""; paintList(); return; }
+    if (action === "manual") { MANUAL = k; REASON = ""; NOTED = null; MSG = null; paintList(); tell("rule"); focusOn("reason"); return; }
+    if (action === "cancel-manual") { MANUAL = null; REASON = ""; MSG = null; paintList(); tell("rule"); return; }
+    if (action === "rule-note") { var rn = findRule(k); NOTED = k; NOTE = rn && rn[0].problem || ""; MANUAL = null; MSG = null; paintList(); tell("rule"); focusOn("rule-note"); return; }
+    if (action === "rule-note-cancel") { NOTED = null; NOTE = ""; MSG = null; paintList(); tell("rule"); return; }
+    if (action === "rule-note-save") {
+      var what = NOTE.trim(), rid = k.slice(k.indexOf("|") + 1);
+      if (!what) { MSG = { k: k, text: L("Write what's wrong: it's what the agent will read to fix it.", "Escribí qué está mal: es lo que va a leer el agente para corregirlo."), error: true }; paintList(); tell("rule"); return; }
+      sayRule(k, { type: "rule", id: rid, problem: what }, function (e) { e.problem = what; e.status = "proposed"; }, L("Saved. Ask for the fix whenever you want.", "Guardado. Pedí la corrección cuando quieras."));
+      return;
+    }
+    if (action === "rule-note-remove") { sayRule(k, { type: "rule", id: k.slice(k.indexOf("|") + 1), problem: null }, function (e) { delete e.problem; }, L("The mark was removed.", "Se quitó la marca.")); return; }
+    if (action === "rule-right" || action === "rule-unright") {
+      var yes = action === "rule-right";
+      sayRule(k, { type: "spec", id: k.slice(k.indexOf("|") + 1), status: yes ? "confirmed" : "proposed" }, function (e) { e.status = yes ? "confirmed" : "proposed"; }, yes ? L("Saved: you said it's right.", "Guardado: dijiste que está bien.") : L("It's no longer marked as reviewed.", "Ya no figura como revisada."));
+      return;
+    }
     if (action === "save-manual") {
       var reason = (REASON || "").trim();
-      if (!reason) { MSG = { k: k, text: L("Write why it's tested by hand: it's what whoever comes next will read.", "Escribí por qué se prueba a mano: es lo que va a leer quien venga después."), error: true }; paintList(); return; }
+      if (!reason) { MSG = { k: k.replace(/^case\|/, ""), text: L("Write why it's tested by hand: it's what whoever comes next will read.", "Escribí por qué se prueba a mano: es lo que va a leer quien venga después."), error: true }; paintList(); tell("rule"); return; }
       putManual(k, reason); return;
     }
     if (action === "automatic") { putManual(k, ""); return; }
@@ -884,13 +1006,45 @@ export const SPECS_JS = String.raw`
   root.addEventListener("input", function (ev) {
     if (fl.handle(ev, "input")) return;
     if (ev.target.id === "sp-note") DRAFT = ev.target.value;
-    else if (ev.target.id === "sp-reason") REASON = ev.target.value;
+    else typed(ev.target.id, ev.target.value);
   });
   root.addEventListener("change", function (ev) {
     if (fl.handle(ev, "change")) return;
   });
 
+  // The field of a rule's form, in whichever screen it is open: the one in view.
+  function focusOn(field) { ["ch", "sp"].some(function (at) { var t = elem(at + "-" + field); if (!t || !t.focus || t.offsetParent === null) return false; t.focus(); return true; }); }
+  function typed(id, value) { if (/^(sp|ch)-reason$/.test(id)) REASON = value; else if (/^(sp|ch)-rule-note$/.test(id)) NOTE = value; else return false; return true; }
+  var FOR_OTHERS = /^(manual|save-manual|cancel-manual|automatic|rule-.+)$/;
   window.specsBrain = {
+    // For other screens that show a use case (the Tests of a change): what a person said about it and how to say it, so it is
+    // written the same way and seen in both. find(feature, case) is null if the project's pages do not have it.
+    review: {
+      find: function (feature, id) {
+        var pc = findCase(local(feature, feature) + "|" + id);
+        if (!pc) return null;
+        var status = {}, wrong = 0;
+        pc[1].allItem.forEach(function (p) { p.rules.forEach(function (e) { status[key(p.f, e)] = e.status; if (e.problem) wrong++; }); });
+        return { k: pc[1].k, problems: pc[1].problems, status: status, wrong: wrongChip(wrong) };
+      },
+      mark: markItem,
+      confirm: function (k, on, ks, done) { confirmCase(k, on, ks, done); },
+      busy: function () { return busy; },
+      // One rule: what was said of it and the buttons to say it, the same as here. null if the pages do not have it.
+      rule: function (k, at) {
+        var ef = findRule(k);
+        if (!ef) return null;
+        var s = ruleSays(ef[0], ef[1], at), free = !ef[0].tests.length;
+        return { chip: s.chip, links: s.links, box: s.box + (MANUAL === k ? manualForm(k, at) + "</div>" : "") + ruleMsg(k),
+          noTest: ED && MANUAL !== k && free && !ef[0].manual ? rb("manual", k, L("Doesn't need a test", "No necesita test")) : "",
+          askTest: ED && ef[0].manual ? rb("automatic", k, L("Ask for a test", "Pedirle un test"), "button small") : "" };
+      },
+      caseManual: caseManual,
+      said: function (k) { return MSG && MSG.k === k ? MSG : null; },
+      handle: function (b) { var a = b.getAttribute("data-action"); if (!FOR_OTHERS.test(a || "")) return false; actionName(b); return true; },
+      typed: typed,
+      listen: function (f) { TOLD.push(f); }
+    },
     show: function (feat) {
       if (feat) { var k = local(feat, feat); fl.clean(true); S.open[k] = true; FOCUS = k; save(); }
       paintAll();

@@ -48,12 +48,37 @@ export function changeSpecStatus(file: string, content: string, id: string, stat
   return keep(content, { content: `---\n${frontmatter.endsWith("\n") ? frontmatter : `${frontmatter}\n`}---\n${p.body}`, change: true });
 }
 
+/** The same for several at once, written in one go: a person reads a whole use case and approves its rules. */
+export function changeSpecsStatus(file: string, content: string, ids: string[], status: string): { content: string; change: boolean } {
+  let out = { content: content, change: false };
+  for (const id of ids) {
+    const r = changeSpecStatus(file, out.content, id, status);
+    out = { content: r.content, change: out.change || r.change };
+  }
+  return out;
+}
+
+/** What a person had approved of a use case stops being so when they mark it as wrong: the agent is going to change it. */
+export function unconfirmCase(file: string, content: string, id: string): { content: string; change: boolean } {
+  const fm = parseFrontmatterDoc(parsePage(file, content).frontmatter).toJSON() as { cases?: Array<{ id: string; specs?: string[] }>; specs?: Array<{ id: string; status?: string }> };
+  const mine = new Set(fm.cases?.find((c) => c.id === id)?.specs ?? []);
+  return changeSpecsStatus(file, content, (fm.specs ?? []).filter((s) => mine.has(s.id) && s.status === "confirmed").map((s) => s.id), "proposed");
+}
+
 /**
  * Marks a use case in a feature's page as wrong (`problem` with what a person says is wrong) or removes the mark
  * (`problem` null or empty). The agent reads the mark, fixes the case and deletes it.
  */
 export function markCaseProblem(file: string, content: string, id: string, problem: string | null): { content: string; change: boolean } {
   return putText(file, content, { list: "cases", what: "use case", id, field: "problem", value: problem, max: 1000, name: "The comment" });
+}
+
+/** Marks one specification as wrong, with what should change (or removes the mark). It stops being approved: it will change. */
+export function markSpecProblem(file: string, content: string, id: string, problem: string | null): { content: string; change: boolean } {
+  const r = putText(file, content, { list: "specs", what: "specification", id, field: "problem", value: problem, max: 1000, name: "The comment" });
+  if (!(problem ?? "").trim()) return r;
+  const s = changeSpecStatus(file, r.content, id, "proposed");
+  return { content: s.content, change: r.change || s.change };
 }
 
 /**

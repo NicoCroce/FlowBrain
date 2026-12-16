@@ -445,7 +445,7 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .sp-wrong { color: var(--bad); } .sp-well { color: var(--good); } .sp-sep { color: var(--soft); }
 .sp-problem { padding: 10px 12px; border: 1px solid var(--bad-border); border-radius: 8px; background: var(--bad-bg); color: var(--light); font-size: 13px; }
 .sp-problem b { color: var(--bad); } .sp-problem p { margin: 4px 0; } .sp-problem .button { margin-top: 8px; }
-.sp-form { display: flex; flex-direction: column; gap: 6px; } .sp-form label { font-size: 13px; color: var(--light); } .sp-form textarea { width: 100%; }
+.sp-form { display: flex; flex-direction: column; gap: 6px; } .sp-form label { font-size: 13px; color: var(--light); } .sp-form textarea { width: 100%; box-sizing: border-box; padding: 8px 12px; border: 1px solid var(--field-border); border-radius: 10px; background: var(--field-bg); color: var(--text); font: 400 13px var(--sans); } .sp-form textarea:focus { border-color: var(--primary); outline: none; }
 .sp-form small { color: var(--soft); }
 .sp-rules summary { font-size: 13px; color: var(--mid); }
 .sp-rule { display: flex; flex-direction: column; gap: 6px; padding: 10px 0 !important; }
@@ -471,6 +471,7 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .sp-todo li .button { flex: 0 0 auto; }
 .sp-manual { color: var(--soft); font-style: italic; }
 .sp-rule .fd-action { margin-top: 8px; }
+.sp-says { display: inline-flex; gap: 4px 12px; margin-left: 10px; vertical-align: baseline; } .sp-q { padding: 4px 0; border: 0; background: none; color: var(--soft); font: 500 12px var(--sans); cursor: pointer; } .sp-q:hover { color: var(--text); text-decoration: underline; } .sp-q[disabled] { opacity: .5; cursor: default; }
 .button.sp-request { background: var(--request); border-color: var(--request); color: #FFFFFF; } .button.sp-request:hover { background: var(--request-hover); border-color: var(--request-hover); }
 .sp-verifies { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; } .sp-verifies .button { margin-left: auto; }
 .sp-job { display: grid; gap: 6px; }

@@ -8,6 +8,7 @@ export const CHANGES_TEXTS_JS = String.raw`
 (function () {
   "use strict";
   var ES = [
+    [/^that is not what the change alters now: .*$/, "el código cambió desde que abriste la página: recargala y volvé a mirar el test"],
     [/^the tests are running$/, "los tests están corriendo"],
     [/^the tests were not run for this change$/, "todavía no se corrieron los tests de este cambio"],
     [/^the run found no tests to execute$/, "la corrida no encontró tests para ejecutar"],
@@ -56,8 +57,6 @@ export const CHANGES_TEXTS_JS = String.raw`
     [/^the reach of the change could not be measured: ([\s\S]+)$/, "No se pudo medir el alcance del cambio: $1"],
     [/^rules of this change with references the index no longer finds \(.+?\): ([\s\S]+)$/, "Reglas de este cambio con referencias que el índice ya no encuentra (un archivo movido o un test renombrado): $1"],
     [/^(\d+) declared test cases? ha(?:s|ve) no result in the run[\s\S]*$/, "$1 casos de test declarados no tuvieron resultado en la corrida: figuran sin correr."],
-    [/^(\d+) changed symbols? (?:is|are) in no chain of the index \(.+?\): ([\s\S]+)$/, "$1 piezas cambiadas no están en ningún recorrido del índice y no se dibujan: $2"],
-    [/^(\d+) changed files? ha(?:s|ve) no symbol the index knows[\s\S]*$/, "$1 archivos cambiados no tienen nada que el índice pueda dibujar."],
     [/^The change touches no file: .*$/, "El cambio no toca ningún archivo: no hay mapa para dibujar."],
     [/^None of the changed code is in a chain of the index: .*$/, "Nada de lo que cambió está en un recorrido del índice: el mapa queda vacío."],
     [/^Some symbols have no recorded end line[\s\S]*$/, "El índice no dice dónde terminan algunas funciones: su cobertura puede incluir algunas líneas vecinas."],

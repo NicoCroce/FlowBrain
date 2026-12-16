@@ -17,7 +17,7 @@ const NOW = Date.now();
 const iso = (minutesAgo: number) => new Date(NOW - minutesAgo * 60000).toISOString();
 const ID = "tienda-api~pr~84";
 const check = (id: string, state: string, data: Record<string, unknown> = {}, why?: string) => ({ id, state, data, ...(why ? { why } : {}) });
-const CHECKS_ANALYSIS = [check("tests", "met", { passed: 6, failed: 0, skipped: 0 }), check("rules", "unmet", { missing: 3, total: 8 }), check("coverage", "unmet", { percent: 61, minimum: 80, covered: 22, total: 36 })];
+const CHECKS_ANALYSIS = [check("existing", "met", { total: 0, pending: 0, first: 0, broken: 0 }), check("tests", "met", { passed: 6, failed: 0, skipped: 0 }), check("rules", "unmet", { missing: 3, total: 8 }), check("coverage", "unmet", { percent: 61, minimum: 80, covered: 22, total: 36 })];
 const CHECKS_OWN = [check("ci", "met"), check("conflicts", "met")];
 const change = (o: Record<string, unknown> = {}) => ({
   id: ID, kind: "pr", kinds: ["pr", "worktree"], repo: "tienda-api", repoName: "tienda-api", provider: "github", number: 84, title: "Pausar y reanudar una suscripción",
@@ -46,15 +46,15 @@ const FILES = [
   { path: "test/pause.spec.ts", from: null, status: "added", additions: 10, deletions: 0, binary: false, test: true },
   { path: "logo.png", from: null, status: "modified", additions: 0, deletions: 0, binary: true, test: false },
 ];
-const DETAIL = (o: Record<string, unknown> = {}) => ({ change: change(), files: FILES, additions: 59, deletions: 4, related: [{ id: "tienda-web~pr~211", title: "Pantalla para pausar", number: 211, repoName: "tienda-web", provider: "bitbucket" }], includesUncommitted: false, ...o });
-const RULE = (o: Record<string, unknown>) => ({ id: "r1", text: "El cliente elige hasta cuándo pausar", type: "business", how: "changed", files: ["src/pause.ts"], tests: [], missing: false, ...o });
+const DETAIL = (o: Record<string, unknown> = {}) => ({ editable: { ok: true, branch: "feat/pausar", current: "feat/pausar" }, change: change(), files: FILES, additions: 59, deletions: 4, related: [{ id: "tienda-web~pr~211", title: "Pantalla para pausar", number: 211, repoName: "tienda-web", provider: "bitbucket" }], includesUncommitted: false, ...o });
+const RULE = (o: Record<string, unknown>) => ({ id: "r1", text: "El cliente elige hasta cuándo pausar", type: "business", how: "changed", files: ["src/pause.ts"], code: [{ file: "repo-api:src/pause.ts#L2", path: "src/pause.ts", line: 2, from: 1, to: 3 }], tests: [], missing: false, ...o });
 const CASE_P = "tienda/feat-sub|pause", CASE_R = "tienda/feat-sub|resume";
 const ANALYSIS = (o: Record<string, unknown> = {}) => ({
-  id: ID, head: "abc1234def5678",
+  id: ID, head: "abc1234def5678", altered: [] as object[],
   reach: { level: "high", reasons: ["it writes to a table that other repos read"], features: [{ id: "tienda/feat-sub", name: "Suscripciones" }], screens: [{ id: "s1", name: "Mi suscripción" }], endpoints: [{ id: "e1", name: "POST /subscriptions/:id/pause" }, { id: "e2", name: "POST /subscriptions/:id/resume" }], tables: [{ id: "t1", name: "subscriptions", writes: true }], otherRepos: ["tienda-web"] },
   cases: [
     { id: CASE_P, name: "Pausar una suscripción", who: null, feature: { id: "tienda/feat-sub", name: "Suscripciones" }, how: "changed", unaffected: 2, files: ["src/pause.ts"], coverage: { covered: 18, total: 20 },
-      rules: [RULE({ tests: [{ file: "test/pause.spec.ts", name: "pausa hasta la fecha", result: "passed", inChange: true }] }), RULE({ id: "r2", text: "Con un pago pendiente no se puede pausar", how: "reached", missing: true }), RULE({ id: "rX", text: "Regla que solo existe en la rama", missing: true }), RULE({ id: "r4", text: "Se avisa por mail", manual: "Se mira a mano en staging" })] },
+      rules: [RULE({ tests: [{ file: "test/pause.spec.ts", name: "pausa hasta la fecha", result: "passed", change: "added" }] }), RULE({ id: "r2", text: "Con un pago pendiente no se puede pausar", how: "reached", missing: true }), RULE({ id: "rX", text: "Regla que solo existe en la rama", missing: true }), RULE({ id: "r4", text: "Se avisa por mail", manual: "Se mira a mano en staging" })] },
     { id: CASE_R, name: "Reanudar una suscripción", who: null, feature: { id: "tienda/feat-sub", name: "Suscripciones" }, how: "changed", unaffected: 0, files: ["src/resume.ts"], coverage: { covered: 4, total: 16 }, rules: [RULE({ id: "r5", text: "Al reanudar conserva el precio", missing: true })] },
   ],
   withoutCase: [{ path: "src/util.ts", symbols: ["daysBetween"], feature: null }],
@@ -65,13 +65,26 @@ const ANALYSIS = (o: Record<string, unknown> = {}) => ({
   map: {
     brains: ["tienda-web", "tienda-api"],
     nodes: [
-      { id: "n1", type: "screen", layer: null, front: true, name: "Mi suscripción", brain: "tienda-web", column: 0, state: "affected", cases: [CASE_P, CASE_R], coverage: null, ev: null, file: null },
-      { id: "n2", type: "method", layer: "interface", front: true, name: "usePauseSubscription", brain: "tienda-web", column: 1, state: "related", cases: [CASE_P], coverage: null, ev: null, file: null },
-      { id: "n3", type: "endpoint", layer: "entry", front: false, name: "POST /subscriptions/:id/pause con un nombre larguísimo que no entra", brain: "tienda-api", column: 2, state: "changed", cases: [CASE_P], coverage: { covered: 4, total: 4 }, ev: "src/pause.ts#L3", file: "src/pause.ts" },
-      { id: "n4", type: "method", layer: "logic", front: false, name: "ResumeSubscription.run", brain: "tienda-api", column: 3, state: "changed", cases: [CASE_R], coverage: { covered: 4, total: 16 }, ev: "src/resume.ts#L7", file: "src/resume.ts" },
-      { id: "n5", type: "table", layer: null, front: false, name: "subscriptions", brain: "tienda-api", column: 4, state: "affected", cases: [], coverage: null, ev: null, file: null },
+      { id: "n1", type: "screen", layer: null, front: true, name: "Mi suscripción", brain: "tienda-web", state: "affected", cases: [CASE_P, CASE_R], coverage: null, ev: null, file: null },
+      { id: "n2", type: "method", layer: "interface", front: true, name: "usePauseSubscription", brain: "tienda-web", state: "related", cases: [CASE_P], coverage: null, ev: null, file: null },
+      { id: "n3", type: "endpoint", layer: "entry", front: false, name: "POST /subscriptions/:id/pause con un nombre larguísimo que no entra", brain: "tienda-api", state: "changed", cases: [CASE_P], coverage: { covered: 4, total: 4 }, ev: "src/pause.ts#L3", file: "src/pause.ts" },
+      { id: "n4", type: "method", layer: "logic", front: false, name: "ResumeSubscription.run", brain: "tienda-api", state: "changed", cases: [CASE_R], coverage: { covered: 4, total: 16 }, ev: "src/resume.ts#L7", file: "src/resume.ts" },
+      { id: "n5", type: "table", layer: null, front: false, name: "subscriptions", brain: "tienda-api", state: "affected", cases: [], coverage: null, ev: null, file: null },
+      ...[["n6", "PauseCard"], ["n7", "PauseForm"], ["n10", "PauseSubscription.run"]].map(([id, name]) => ({ id, type: "method", layer: "logic", front: false, name, brain: "tienda-api", state: "affected", cases: [CASE_P], coverage: null, ev: "src/" + name + ".ts#L9", file: null })),
+      { id: "n8", type: "screen", layer: null, front: true, name: "/ayuda", brain: "tienda-web", state: "changed", cases: [], coverage: null, ev: null, file: null },
+      { id: "n9", type: "endpoint", layer: "entry", front: false, name: "GET /permissions", brain: "tienda-api", state: "affected", cases: [], coverage: null, ev: null, file: null },
+      { id: "n11", type: "ext", layer: null, front: false, name: "SMTP", brain: "tienda-api", state: "affected", cases: [], coverage: null, ev: null, file: null },
     ],
     edges: [{ from: "n1", to: "n2", verb: "calls", crosses: false }, { from: "n2", to: "n3", verb: "http", crosses: true }, { from: "n3", to: "n4", verb: "calls", crosses: false }, { from: "n4", to: "n5", verb: "writes", crosses: false }],
+    cases: [
+      { id: CASE_P, others: ["n9"], loose: ["r4"], paths: [{
+        endpoint: "n3", from: [[{ id: "n1", rules: [] }, { id: "n6", rules: [] }, { id: "n7", rules: [] }, { id: "n2", rules: [] }], [{ id: "n8", rules: [] }, { id: "n2", rules: [] }]],
+        entry: [{ id: "n3", rules: ["r1"] }], branches: [{ steps: [{ id: "n10", rules: ["r2"] }], data: [{ id: "n5", verbs: ["reads_from", "writes_to"] }] }, { steps: [{ id: "n6", rules: [] }], data: [{ id: "n11", verbs: ["calls"] }] }],
+      }] },
+      { id: CASE_R, others: [], loose: [], paths: [{ endpoint: null, from: [[{ id: "n1", rules: [] }, { id: "n4", rules: ["r5"] }]], entry: [], branches: [] }] },
+      { id: "", others: [], loose: [], paths: [{ endpoint: null, from: [[{ id: "n8", rules: [] }]], entry: [], branches: [] }] },
+    ],
+    unplaced: [{ path: "src/types<x>.ts", symbols: ["PauseInput", "PauseOutput"] }],
     notices: [],
   },
   notices: ["no coverage for tienda-web"], ...o,
@@ -84,7 +97,7 @@ const DIFF_PAUSE = { path: "src/pause.ts", full: false, lines: [
   { k: "+", o: null, n: 3, text: "return await x;" },
 ] };
 
-interface Options { editing?: boolean; hash?: string; list?: unknown; detail?: unknown; analysis?: unknown | unknown[]; lang?: "en" | "es"; features?: unknown[]; failList?: boolean; failDetail?: boolean; bigDiff?: boolean; local?: Record<string, string>; io?: boolean }
+interface Options { editing?: boolean; hash?: string; list?: unknown; detail?: unknown; analysis?: unknown | unknown[]; lang?: "en" | "es"; features?: unknown[]; failList?: boolean; failDetail?: boolean; bigDiff?: boolean; review?: unknown; local?: Record<string, string>; io?: boolean }
 function mount(options: Options = {}) {
   const calls: Call[] = [];
   const answers = Array.isArray(options.analysis) ? [...(options.analysis as unknown[])] : [options.analysis ?? { status: "done", analysis: ANALYSIS() }];
@@ -95,8 +108,15 @@ function mount(options: Options = {}) {
       if (path === "src/pause.ts") return [200, url.includes("full=1") ? { ...DIFF_PAUSE, full: true } : DIFF_PAUSE];
       return [200, { path, full: false, lines: [{ k: "+", o: null, n: 8, text: "x = 1" }, { k: "+", o: null, n: 10, text: "y = 2" }] }];
     }
+    if (url.startsWith("/api/changes/code")) {
+      const path = decodeURIComponent(/path=([^&]*)/.exec(url)![1]!);
+      if (path.includes("broken")) return [400, { error: "no <b>way</b>" }];
+      const line = (n: number, text: string, k = " ") => ({ k, o: k === "+" ? null : n, n: k === "-" ? null : n, text });
+      return [200, { path, changed: path !== "src/same.ts", block: /line=3/.test(url) ? { from: 3, to: 5 } : null, lines: [line(1, "outside()"), line(2, "before()"), line(3, "it('x', () => {"), line(4, "old()", "-"), line(4, "now(<a>)", "+"), line(5, "});"), line(6, "after()")] }];
+    }
     if (url.startsWith("/api/changes/detail")) return options.failDetail ? [404, { error: "that change is gone <x>" }] : [200, options.detail ?? DETAIL()];
     if (url.startsWith("/api/changes/analysis")) return [200, answers.length > 1 ? answers.shift() : answers[0]];
+    if (url === "/api/changes/review") return [200, { status: "done", analysis: ALTERED("2026-12-16T10:00:00Z") }];
     if (url === "/api/changes/tests") return [200, { status: "running", command: "pnpm test", folder: "/home/x/tienda-api", passed: 0, failed: 0, skipped: 0 }];
     if (url === "/api/changes/tests/cancel") return [200, { status: "failed", command: "pnpm test", folder: "/home/x/tienda-api", passed: 0, failed: 0, skipped: 0 }];
     if (url === "/api/changes/reanalyze") return [200, { status: "working", stage: "copy" }];
@@ -127,6 +147,8 @@ function mount(options: Options = {}) {
   Object.defineProperty(root, "innerHTML", { get: () => html, set: (v: string) => { html = v; elements.forEach((e, k) => { if (k !== "changes") { e.innerHTML = ""; e.scrolled = 0; } }); } });
   const requested = new Set<string>();
   const request = {
+    types: {} as Record<string, { items(k: string): Array<{ data: Record<string, unknown> }>; run(xs: unknown[]): { items: Array<Record<string, unknown>> }; card(x: unknown): string; md: { text(xs: unknown[]): string } }>,
+    register(type: string, d: never) { request.types[type] = d; },
     root() {}, listen() {}, this: (_t: string, k: string) => requested.has(k),
     add: (_t: string, k: string) => { requested.add(k.replace(/^test\|/, "")); }, remove: (_t: string, k: string) => { requested.delete(k); },
     button: (o: { type: string; k: string; et: string }) => `<button type="button" data-action="request" data-type="${o.type}" data-k="${o.k}">${o.et}</button>`,
@@ -136,7 +158,7 @@ function mount(options: Options = {}) {
     FLOWBRAIN_EDITING: options.editing === false ? undefined : { token: "tok" },
     location: { hash: options.hash ?? "#/changes" },
     brainI18n: { lang: options.lang ?? "en" },
-    requestBrain: request, changesMap: null as unknown, changesBrain: null as null | { show(): void }, scrollTo() {},
+    requestBrain: request, specsBrain: options.review ? { review: options.review } : undefined, changesMap: null as unknown, changesBrain: null as null | { show(): void }, scrollTo() {},
   };
   const doc = { getElementById: el };
   const globals: Record<string, unknown> = { IntersectionObserver: undefined };
@@ -147,7 +169,7 @@ function mount(options: Options = {}) {
   const button = (attrs: Record<string, string>) => ({ closest: () => ({ disabled: false, getAttribute: (k: string) => attrs[k] ?? null }) });
   const all = () => [...elements.values()].map((e) => e.innerHTML).join("\n");
   return {
-    calls, local, timers, requested, el,
+    calls, local, timers, requested, el, types: request.types,
     all, root: () => html,
     go: async (hash: string) => { window.location.hash = hash; window.changesBrain!.show(); await wait(); },
     show: async () => { window.changesBrain!.show(); await wait(); return all(); },
@@ -160,6 +182,17 @@ function mount(options: Options = {}) {
   };
 }
 const hashOf = (id: string, tab = "", q = "") => `#/change/${encodeURIComponent(id)}${tab ? "/" + tab : ""}${q}`;
+
+/** Three tests that were already there: one replaced, one that only fails and one that only prepares otherwise. */
+const ALTERED = (reviewed?: string) => {
+  const A = ANALYSIS(), rules = (id: string, text: string) => [{ case: CASE_P, feature: { id: "tienda/feat-sub", name: "Suscripciones" }, id, text }];
+  const t = (key: string, o: object) => ({ key, file: "test/pause.spec.ts", ref: "repo-api:test/pause.spec.ts", brain: "tienda", name: key, line: 4, what: "edited", level: "checks", lines: [], rules: [], ...o });
+  return { ...A, checks: [...CHECKS_OWN, check("existing", "unmet", { total: 3, pending: reviewed ? 2 : 3, first: 2, broken: 1 }), ...CHECKS_ANALYSIS.slice(1)], altered: [
+    t("fails", { level: "broken", what: "same", error: "expected <b>5</b>", lines: [{ k: " ", o: 9, n: 9, text: "expect(x).toBe(5);" }] }),
+    t("old one", { what: "replaced", by: "new <i>one</i>", rules: rules("r2", "Regla <b>acordada</b>"), lines: [{ k: "-", o: 4, n: null, text: "expect(result).toBe(perms);" }, { k: "+", o: null, n: 4, text: "expect(bank).toHaveBeenCalled();" }], ...(reviewed ? { reviewed } : {}) }),
+    t("prepares", { level: "setup", rules: rules("r1", "Otra regla"), lines: [{ k: "-", o: 7, n: null, text: "const u = new Use();" }, { k: "+", o: null, n: 7, text: "const u = build();" }] }),
+  ] };
+};
 
 describe("Changes screens: page", () => {
   it("every embedded script parses, the nav leads with Changes and the container is there", () => {
@@ -322,7 +355,7 @@ describe("Changes: the detail", () => {
     await v.fire(1500);
     h = v.all();
     expect(h).not.toContain("Indexing…");
-    expect(h).toContain("2 of 5 conditions are missing to approve");
+    expect(h).toContain("2 of 6 conditions are missing to approve");
     expect(h).toContain("<b>3 untested</b>");
     expect(v.timers.filter((t) => t.live && t.ms === 1500)).toHaveLength(0);
     // Code does not wait: with the analysis still running it already lists the files.
@@ -369,7 +402,7 @@ describe("Changes: the detail", () => {
   it("Summary: the five conditions, the scope in words, reviews, the related change, what it touches and the description as plain text", async () => {
     const v = mount({ hash: hashOf(ID) });
     const h = await v.show();
-    for (const t of ["2 of 5 conditions are missing to approve", "It is approved on GitHub", "CI is green", "5 of 5 checks passed", "No conflicts with main", "6 of 6 pass", "3 of the 8 affected rules have no test", "61 %, the minimum is 80 %", "See which", "See the uncovered", "Met", "Missing"]) expect(h).toContain(t);
+    for (const t of ["2 of 6 conditions are missing to approve", "It is approved on GitHub", "CI is green", "5 of 5 checks passed", "No conflicts with main", "6 of 6 pass", "3 of the 8 affected rules have no test", "61 %, the minimum is 80 %", "See which", "See the uncovered", "Met", "Missing"]) expect(h).toContain(t);
     expect(h).toContain("Scope of the change");
     expect(h).toContain("It reaches 1 feature, 1 screen, 2 endpoints, 1 table.");
     expect(h).toContain("It changes code that writes to subscriptions.");
@@ -388,7 +421,7 @@ describe("Changes: the detail", () => {
   it("Summary in Castellano: the sentence is built with the numbers and the engine's reasons are not repeated in English", async () => {
     const v = mount({ hash: hashOf(ID), lang: "es" });
     const h = await v.show();
-    for (const t of ["Faltan 2 de 5 condiciones para aprobar", "Se aprueba en GitHub", "Cumple", "Falta", "Alcance del cambio", "Llega a 1 funcionalidad, 1 pantalla, 2 endpoints, 1 tabla.", "Cambia código que escribe en subscriptions.", "Lo usan otros repositorios: tienda-web.", "Lo usan otros repositorios", "Revisiones", "Cambio relacionado", "Qué toca", "Casos de uso", "Pantallas", "Tablas", "Descripción", "Ver cuáles", "Ver sin cubrir", "Ver tests", "Aprobó", "Pendiente", "hace 2 horas", "Abrir en GitHub", "PR abierto", "Resumen", "Código", "Mapa 2D", "3 sin test"]) expect(h).toContain(t);
+    for (const t of ["Faltan 2 de 6 condiciones para aprobar", "Se aprueba en GitHub", "Cumple", "Falta", "Alcance del cambio", "Llega a 1 funcionalidad, 1 pantalla, 2 endpoints, 1 tabla.", "Cambia código que escribe en subscriptions.", "Lo usan otros repositorios: tienda-web.", "Lo usan otros repositorios", "Revisiones", "Cambio relacionado", "Qué toca", "Casos de uso", "Pantallas", "Tablas", "Descripción", "Ver cuáles", "Ver sin cubrir", "Ver tests", "Aprobó", "Pendiente", "hace 2 horas", "Abrir en GitHub", "PR abierto", "Resumen", "Código", "Mapa", "3 sin test"]) expect(h).toContain(t);
   });
 
   it("a condition with no data says so and why", async () => {
@@ -510,15 +543,351 @@ describe("Changes: Tests", () => {
   it("three cards, the rules by case, what is missing and what is not", async () => {
     const v = mount({ hash: hashOf(ID, "tests") });
     const h = await v.show();
-    for (const t of ["Coverage of what changed", "61 %", "22 of 36 lines. The minimum is 80 %.", "The whole repository: 74 %.", "Rules with a test", "2 of 5", "Tests that pass", "6 of 6", "1 new in this change and 0 that already existed.", "All the rules", "Missing a test", "Pausar una suscripción", "Passed", "pausa hasta la fecha", "No test", "Tested by hand", "Se mira a mano en staging", "Uses code that changed", "2 more rules of this use case do not change", "See the code", "See on the map 2D", "Code in no use case", "src/util.ts", "daysBetween", "Test files of the change", "test/pause.spec.ts", "Run 10 minutes ago".replace("Run 10 minutes ago", "on this machine")]) expect(h).toContain(t);
+    for (const t of ["Coverage of what changed", "61 %", "22 of 36 lines. The minimum is 80 %.", "The whole repository: 74 %.", "Rules with a test", "2 of 5", "Tests that pass", "6 of 6", "1 new in this change and 0 that already existed.", "All the rules", "Missing a test", "Pausar una suscripción", "Passed", "pausa hasta la fecha", "No test", "Tested by hand", "Se mira a mano en staging", "Uses code that changed", "2 more rules of this use case do not change", "See the code", "See on the map", "Code in no use case", "src/util.ts", "daysBetween", "Test files of the change", "test/pause.spec.ts", "Run 10 minutes ago".replace("Run 10 minutes ago", "on this machine")]) expect(h).toContain(t);
     expect(h).toContain(`href="#/change/${encodeURIComponent(ID)}/code?case=${encodeURIComponent(CASE_P)}"`);
     expect(h).toContain(`href="#/change/${encodeURIComponent(ID)}/map?case=${encodeURIComponent(CASE_R)}"`);
+  });
+
+  it("with the case of the link, only its tests; the way to all of them is in view", async () => {
+    const v = mount({ hash: hashOf(ID, "tests", "?case=" + encodeURIComponent(CASE_R)) });
+    await v.show();
+    const h = v.el("ch-body").innerHTML;
+    expect(h).toContain("Al reanudar conserva el precio");
+    for (const t of ["El cliente elige hasta cuándo pausar", "Coverage of what changed", "Code in no use case", "Test files of the change"]) expect(h, t).not.toContain(t);
+    expect(h).toContain("Only the tests of this use case.");
+    expect(h).toContain("Run all the tests of the change");
+    // What is counted and asked for is of the case too.
+    expect(v.el("ch-filter").innerHTML).toContain('All the rules <span class="ch-soft">1</span>');
+    expect(v.el("ch-ask").innerHTML).toContain("Ask the agent for the test");
+    await v.go(hashOf(ID, "tests"));
+    expect(v.el("ch-body").innerHTML).toContain("El cliente elige hasta cuándo pausar");
+    await v.go(hashOf(ID, "tests", "?case=gone"));
+    expect(v.el("ch-body").innerHTML).toContain("El cliente elige hasta cuándo pausar");
+  });
+
+  it("a rule of a case joined with another brain's is asked for where it is written", async () => {
+    const A = ANALYSIS(), first = (A.cases as Array<{ rules: unknown[] }>)[0]!;
+    const cases = [{ ...first, rules: [RULE({ id: "web/r2", missing: true, source: { feature: "web/feat-sub", id: "r2" } })] }];
+    const v = mount({ hash: hashOf(ID, "tests"), analysis: { status: "done", analysis: { ...A, cases } }, features: [{ id: "web/feat-sub", specs: [{ id: "r2" }] }] });
+    const h = await v.show();
+    expect(h).toContain('data-k="test|web/feat-sub|r2"');
+    expect(h).not.toContain("This rule exists only in the branch");
+  });
+
+  it("each rule reads as in Specifications: its type, who fulfills it and who verifies it; its tests are folded", async () => {
+    const tests = [{ file: "test/deep/pause.spec.ts", line: 3, name: "throws 403 <x>", result: "not_run", change: "added" }, { file: "test/pause.spec.ts", line: 9, name: "keeps the price", result: "not_run", change: null }];
+    const only = (rules: unknown[]) => { const A = ANALYSIS(); return { status: "done", analysis: { ...A, cases: [{ ...(A.cases as object[])[0]!, rules }] } }; };
+    const v = mount({ hash: hashOf(ID, "tests", "?case=" + encodeURIComponent(CASE_P)), analysis: only([RULE({ tests })]) });
+    await v.show();
+    const h = v.el("ch-body").innerHTML;
+    expect(h).toContain('class="sp-rule"');
+    for (const t of ["Business", "Fulfilled by", "Verified by", '<summary><span class="sp-well">✔ 2 tests</span></summary>', "«throws 403 &#60;x&#62;»", '<code title="test/deep/pause.spec.ts">pause.spec.ts</code>']) expect(h, t).toContain(t);
+    // The file of the rule opens its code here, and it is said that the change touches it.
+    expect(h).toContain('title="src/pause.ts L2"><code>pause.ts</code></button>');
+    expect(h).toContain('aria-label="Changes in this branch"');
+    // Only the test the change writes is new, and "not run" is said once, next to the button.
+    expect(h.match(/>New</g)).toHaveLength(1);
+    expect(h).not.toContain("Not run");
+  });
+
+  describe("right or wrong, as in Specifications", () => {
+    /** What Specifications exposes, over one case of the project's pages. */
+    const pages = (o: { problem?: string; status?: string } = {}) => {
+      const said: unknown[][] = [], state = { problems: o.problem ? [{ brain: "tienda", text: o.problem }] : [] as Array<{ brain: string; text: string }>, status: { "tienda/feat-sub|r1": o.status ?? "proposed", "tienda/feat-sub|r2": o.status ?? "proposed", "tienda/feat-sub|r4": o.status ?? "proposed" } as Record<string, string> };
+      type Done = (text: string, error: boolean) => void;
+      return { said, state, fail: false,
+        find: (f: string, c: string) => (c === "pause" ? { k: `${f.split("/")[1]}|${c}`, ...state } : null),
+        mark(k: string, text: string, done: Done) { said.push(["mark", k, text]); if (this.fail) return done("no <disk>", true); state.problems = text ? [{ brain: "tienda", text }] : []; done("Saved it.", false); },
+        confirm(k: string, on: boolean, ks: string[], done: Done) { said.push(["confirm", k, on, ks]); for (const x of ks) state.status[x] = on ? "confirmed" : "proposed"; done("Reviewed it.", false); },
+        busy: () => false };
+    };
+    const open = async (review: ReturnType<typeof pages>, o: Options = {}) => { const v = mount({ hash: hashOf(ID, "tests", "?case=" + encodeURIComponent(CASE_P)), review, ...o }); await v.show(); return { v, h: () => v.el("ch-body").innerHTML }; };
+    const type = (v: ReturnType<typeof mount>, value: string) => v.el("changes").listeners["input"]!({ target: { id: "ch-note", value } });
+
+    it("says at a glance if it is fulfilled, and by which files and tests in each brain", async () => {
+      const { h } = await open(pages());
+      expect(h()).toMatch(/class="fd-state missing"[^>]*>✘ Untested</);
+      expect(h()).toContain('<table class="sp-legs">');
+      expect(h()).toContain('<th scope="row">tienda</th><td><code title="src/pause.ts">pause.ts</code></td><td><span class="sp-wrong">✘ 2 of 4 rules untested</span> <small>(1 test in the others)</small>');
+      const A = ANALYSIS(), one = (A.cases as object[])[0]!;
+      const done = await open(pages(), { analysis: { status: "done", analysis: { ...A, cases: [{ ...one, rules: [RULE({ tests: [{ file: "a.ts", line: 1, name: "x", result: "not_run", change: null }] })] }] } } });
+      expect(done.h()).toMatch(/class="fd-state ok"[^>]*>✔ Fulfilled</);
+      expect(done.h()).toContain("✔ 1 test</span></td>");
+    });
+
+    it("'This is right' approves the rules in view that the pages have, and can be undone", async () => {
+      const p = pages(), { v, h } = await open(p);
+      await v.click("rv-right", CASE_P);
+      // `rX` is only in the branch: there is nothing to approve in the pages.
+      expect(p.said).toEqual([["confirm", "feat-sub|pause", true, ["tienda/feat-sub|r1", "tienda/feat-sub|r2", "tienda/feat-sub|r4"]]]);
+      expect(h()).toContain("✔ Reviewed</span>");
+      expect(h()).toContain("Reviewed it.");
+      await v.click("rv-unright", CASE_P);
+      expect(h()).not.toContain("✔ Reviewed</span>");
+    });
+
+    it("'This is wrong' asks what should change, saves it, and it can be changed, removed or asked to the agent", async () => {
+      const p = pages(), { v, h } = await open(p);
+      await v.click("rv-wrong", CASE_P);
+      await v.click("rv-save", CASE_P);
+      expect(p.said).toEqual([]);
+      expect(h()).toContain("Write what&#39;s wrong");
+      type(v, " the price <b>changes</b> ");
+      await v.click("rv-save", CASE_P);
+      expect(p.said).toEqual([["mark", "feat-sub|pause", "the price <b>changes</b>"]]);
+      expect(h()).toContain("«the price &#60;b&#62;changes&#60;/b&#62;»");
+      expect(h()).toContain("Ask for the fix whenever you want.");
+      expect(h()).toContain('data-type="fix" data-k="fix|case|feat-sub|pause"');
+      expect(h()).not.toContain('data-a="rv-right"');
+      await v.click("rv-wrong", CASE_P);
+      expect(h()).toContain("the price &#60;b&#62;changes&#60;/b&#62;</textarea>");
+      await v.click("rv-cancel", CASE_P);
+      await v.click("rv-unmark", CASE_P);
+      expect(p.said.at(-1)).toEqual(["mark", "feat-sub|pause", ""]);
+      expect(h()).toContain('data-a="rv-right"');
+    });
+
+    it("each rule carries what Specifications says of it, and its buttons are handled there", async () => {
+      const p = pages(), got: string[] = [], typed: string[][] = [];
+      let tell: ((what: string) => void) | null = null;
+      const review = { ...p, said: () => null, listen: (f: (what: string) => void) => { tell = f; }, typed: (id: string, value: string) => { typed.push([id, value]); return true; },
+        handle: (b: { getAttribute(k: string): string | null }) => { got.push(`${b.getAttribute("data-action")} ${b.getAttribute("data-k")}`); return true; },
+        caseManual: (k: string, ks: string[]) => ({ button: `<i>case ${k} ${ks.join(",")}</i>`, box: "" }),
+        rule: (k: string, at: string) => (k.endsWith("|rX") ? null : { chip: "", links: `<i>says ${k} ${at}</i>`, box: "<i>box</i>", noTest: "<i>needs none</i>", askTest: "<i>ask again</i>" }) };
+      const v = mount({ hash: hashOf(ID, "tests", "?case=" + encodeURIComponent(CASE_P)), review });
+      await v.show();
+      const h = () => v.el("ch-body").innerHTML;
+      for (const t of ["says tienda/feat-sub|r1 ch", "<i>box</i>", "needs none", "ask again"]) expect(h(), t).toContain(t);
+      // Only the rules in view with no test that the pages have: `rX` is of the branch.
+      expect(h()).toContain("<i>case feat-sub|pause tienda/feat-sub|r2</i>");
+      v.el("changes").listeners["click"]!({ target: { closest: () => ({ disabled: false, getAttribute: (k: string) => ({ "data-action": "rule-right", "data-k": "tienda/feat-sub|r1" })[k] ?? null }) } });
+      expect(got).toEqual(["rule-right tienda/feat-sub|r1"]);
+      v.el("changes").listeners["input"]!({ target: { id: "ch-reason", value: "by hand" } });
+      expect(typed).toEqual([["ch-reason", "by hand"]]);
+      // A decision about tests changes what is missing to approve: it is counted again.
+      const before = v.get("/api/changes/analysis").length;
+      tell!("manual");
+      await new Promise((r) => setTimeout(r, 5));
+      expect(v.get("/api/changes/analysis")).toHaveLength(before + 1);
+    });
+
+    it("a failure keeps what was written; a case that is only in the branch says why it cannot be marked", async () => {
+      const p = pages(); p.fail = true;
+      const { v, h } = await open(p);
+      await v.click("rv-wrong", CASE_P);
+      type(v, "keep me");
+      await v.click("rv-save", CASE_P);
+      expect(h()).toContain("keep me</textarea>");
+      expect(h()).toContain("no &#60;disk&#62;");
+      await v.go(hashOf(ID, "tests", "?case=" + encodeURIComponent(CASE_R)));
+      expect(h()).toContain("This use case exists only in the branch");
+      expect(h()).not.toContain('data-a="rv-');
+    });
+  });
+
+  describe("the code in its place", () => {
+    const open = async (over: object) => {
+      const A = ANALYSIS();
+      const v = mount({ hash: hashOf(ID, "tests", "?case=" + encodeURIComponent(CASE_P)), analysis: { status: "done", analysis: { ...A, cases: [{ ...(A.cases as object[])[0]!, rules: [RULE({ id: "z", ...over })] }] } } });
+      await v.show();
+      const keys = [...v.el("ch-body").innerHTML.matchAll(/data-a="block" data-k="([^"]+)"[^>]*aria-controls="([^"]+)"/g)].map((m) => ({ k: m[1]!, box: m[2]! }));
+      return { v, keys, box: (i: number) => v.el(keys[i]!.box).innerHTML };
+    };
+    const text = (h: string) => h.replace(/<[^>]+>/g, "");
+    const test = (o: object = {}) => ({ file: "test/pause.spec.ts", line: 3, name: "x", result: "not_run", change: null, ...o });
+
+    it("a test opens only its block, with what the change adds and deletes; nothing is asked for before, nor twice", async () => {
+      const { v, keys, box } = await open({ tests: [test()], code: [] });
+      expect(v.get("/api/changes/code")).toHaveLength(0);
+      await v.click("block", keys[0]!.k);
+      expect(v.get("/api/changes/code")[0]!.url).toContain("path=test%2Fpause.spec.ts&line=3");
+      expect(box(0)).toContain("lines 3 to 5");
+      for (const t of ["old()", "now(&#60;a&#62;)", "});"]) expect(text(box(0)), t).toContain(t);
+      for (const t of ["outside()", "before()", "after()"]) expect(text(box(0)), t).not.toContain(t);
+      expect(box(0).match(/ch-ln (add|del)/g)).toEqual(["ch-ln del", "ch-ln add"]);
+      await v.click("block-ctx", keys[0]!.k);
+      expect(text(box(0))).toContain("after()");
+      expect(box(0)).toContain("Only the block");
+      await v.click("block", keys[0]!.k);
+      expect(box(0)).toBe("");
+      await v.click("block", keys[0]!.k);
+      expect(v.get("/api/changes/code")).toHaveLength(1);
+    });
+
+    it("a file that fulfills the rule opens the function that holds the line, with the line marked", async () => {
+      const { v, keys, box } = await open({ tests: [test()], code: [{ file: "repo-api:src/same.ts#L2", path: "src/same.ts", line: 2, from: 1, to: 2 }, { file: "repo-web:src/web.ts#L1", path: null, line: 1, from: 1, to: 1 }] });
+      // One of another repo is named, with no code to open.
+      expect(v.el("ch-body").innerHTML).toContain('<code title="repo-web:src/web.ts#L1">web.ts</code>');
+      await v.click("block", keys[0]!.k);
+      expect(text(box(0))).toContain("before()");
+      expect(text(box(0))).not.toContain("now(");
+      expect(box(0).match(/class="ch-ln  at"/g)).toHaveLength(1);
+      expect(box(0)).toContain("Does not change");
+    });
+
+    describe("asking for a change of the selected lines", () => {
+      const pick = (v: ReturnType<typeof mount>, k: string, n: number) => { v.el("changes").listeners["click"]!({ target: { closest: () => ({ disabled: false, getAttribute: (a: string) => ({ "data-a": "pick", "data-k": k, "data-n": String(n) })[a] ?? null }) } }); };
+      const note = (v: ReturnType<typeof mount>, value: string) => v.el("changes").listeners["input"]!({ target: { id: "ch-code-note", value } });
+      const T = { ref: "repo-api:test/pause.spec.ts" };
+
+      it("one line starts the selection and another extends it; what is asked goes with the code, the rule and the branch", async () => {
+        const { v, keys, box } = await open({ tests: [test(T)], code: [] });
+        const k = keys[0]!.k;
+        await v.click("block", k);
+        expect(box(0)).toContain("Select lines");
+        pick(v, k, 5);
+        expect(box(0)).toContain("<b>Line 5.</b>");
+        pick(v, k, 4);
+        expect(box(0)).toContain("<b>Lines 4 to 5.</b>");
+        expect(box(0).match(/class="ch-ln [a-z]* pk"|class="ch-ln  pk"/g)).toHaveLength(2);
+        await v.click("pick-add", k);
+        expect(box(0)).toContain("Write what should change");
+        expect(v.requested.size).toBe(0);
+        note(v, " Use <b>now</b> ");
+        await v.click("pick-add", k);
+        expect(box(0)).toContain("Added to the request.");
+        const id = [...v.requested][0]!, it = v.types["code"]!.items(id);
+        // The deleted line is not in the file: only what is there now is sent.
+        expect(v.types["code"]!.run(it).items).toEqual([{ id, change: ID, brain: "tienda", file: "repo-api:test/pause.spec.ts", path: "test/pause.spec.ts", from: 4, to: 5, text: "now(<a>)\n});", note: "Use <b>now</b>", rule: "feat-sub/z: El cliente elige hasta cuándo pausar" }]);
+        expect(v.types["code"]!.card(it[0])).toContain("Use &#60;b&#62;now&#60;/b&#62;");
+        expect(v.types["code"]!.md.text(it)).toContain("(branch feat/pausar)");
+      });
+
+      it("Escape closes the box and keeps what was written; a click outside closes it only if it is empty; Ctrl+Enter adds it", async () => {
+        const { v, keys, box } = await open({ tests: [test(T)], code: [] });
+        const k = keys[0]!.k, on = (t: string, e: object) => v.el("changes").listeners[t]!(e as never), outside = { target: { closest: () => null } };
+        await v.click("block", k);
+        pick(v, k, 4);
+        expect(box(0)).toContain('role="dialog"');
+        on("click", outside);
+        expect(box(0)).not.toContain('role="dialog"');
+        pick(v, k, 4);
+        note(v, "Use now");
+        on("click", outside);
+        expect(box(0)).toContain('role="dialog"');
+        on("keydown", { key: "Escape" });
+        expect(box(0)).not.toContain('role="dialog"');
+        pick(v, k, 4);
+        expect(box(0)).toContain(">Use now</textarea>");
+        on("keydown", { key: "Enter", ctrlKey: true, target: { id: "ch-code-note" }, preventDefault() {} });
+        expect(v.requested.size).toBe(1);
+      });
+
+      it("with another branch active it can be written and added, and it says which one to switch to before sending it", async () => {
+        const A = ANALYSIS();
+        const v = mount({ hash: hashOf(ID, "tests", "?case=" + encodeURIComponent(CASE_P)), detail: DETAIL({ editable: { ok: false, branch: "feat/pausar", current: "main", why: "other_branch" } }), analysis: { status: "done", analysis: { ...A, cases: [{ ...(A.cases as object[])[0]!, rules: [RULE({ id: "z", code: [], tests: [test(T)] })] }] } } });
+        await v.show();
+        const m = /data-a="block" data-k="([^"]+)"[^>]*aria-controls="([^"]+)"/.exec(v.el("ch-body").innerHTML)!;
+        await v.click("block", m[1]!);
+        pick(v, m[1]!, 4);
+        const h = v.el(m[2]!).innerHTML;
+        for (const t of ["To send it, switch to its branch", "git switch feat/pausar", 'data-a="pick-check"', 'data-a="pick-add"', "ch-code-note"]) expect(h, t).toContain(t);
+        note(v, "Use now");
+        await v.click("pick-add", m[1]!);
+        expect(v.types["code"]!.items([...v.requested][0]!)[0]!.data["branch"]).toBe("feat/pausar");
+      });
+    });
+
+    it("stays open when the list is repainted; a lost block and an error say so", async () => {
+      const { v, keys } = await open({ tests: [test(), test({ line: 99 }), test({ file: "test/broken.ts" })], code: [] });
+      for (const x of keys) await v.click("block", x.k);
+      await v.click("run"); await v.click("run-no");
+      const h = v.el("ch-body").innerHTML;
+      for (const t of ["lines 3 to 5", "Its block was not found in this version of the file", "no &#60;b&#62;way", 'data-a="block-retry"']) expect(h, t).toContain(t);
+    });
+  });
+
+  describe("tests that were already there and the change alters", () => {
+    const open = async (q = "", o: object = {}) => { const v = mount({ hash: hashOf(ID, "tests", q), analysis: { status: "done", analysis: ALTERED() }, ...o }); await v.show(); return v; };
+    const body = (v: ReturnType<typeof mount>) => v.el("ch-body").innerHTML;
+
+    it("are what Tests opens with, each with the diff of the test and never the code of the product", async () => {
+      const v = await open(), h = body(v);
+      for (const t of ["This change alters 3 tests that were already there", "<b>0 of 3</b> reviewed", "Look at first", "Only how they prepare", "«old one»", "Now: «new &#60;i&#62;one&#60;/i&#62;»", "Replaced", "Regla &#60;b&#62;acordada&#60;/b&#62;", "toHaveBeenCalled", "expected &#60;b&#62;5&#60;/b&#62;", "No rule of the specifications names it.", "The change does not edit this test, and it fails."]) expect(h, t).toContain(t);
+      expect(h).toMatch(/class="ch-ln del[^>]*>.*perms/);
+      // Nothing is asked for: the diff came with the analysis. And the ones that only prepare are folded.
+      expect(v.calls.some((c) => c.url.includes("/api/changes/code"))).toBe(false);
+      expect(h).not.toContain("«prepares»");
+      expect(v.el("ch-filter").innerHTML).toMatch(/data-k="altered" aria-pressed="true">Existing tests altered <span class="ch-soft">3/);
+      expect(v.el("ch-tabs").innerHTML).toContain('<b class="warn">3 altered</b>');
+      await v.click("alt-more", "");
+      expect(body(v)).toContain("«prepares»");
+      expect(body(v)).not.toContain("build");
+      await v.click("alt-see", "prepares");
+      expect(body(v)).toContain("build");
+      await v.click("alt-see", "old one");
+      expect(body(v)).not.toContain("toHaveBeenCalled");
+    });
+
+    it("'Still holds' is told to the server by its key, and what it answers is shown, with its undo", async () => {
+      const v = await open();
+      await v.click("alt-ok", "old one");
+      expect(v.calls.find((c) => c.url === "/api/changes/review")).toMatchObject({ method: "POST", body: { id: ID, keys: ["old one"], still: true }, token: "tok" });
+      expect(body(v)).toContain("<b>1 of 3</b> reviewed");
+      expect(v.el("ch-tabs").innerHTML).toContain("2 altered");
+      await v.click("alt-undo", "old one");
+      expect(v.calls.filter((c) => c.url === "/api/changes/review")[1]!.body).toMatchObject({ still: false });
+    });
+
+    it("'It's wrong' leaves the request to the agent half written over the lines of the test", async () => {
+      const v = await open();
+      await v.click("alt-bad", "old one");
+      expect(body(v)).toContain("The test should not change");
+      await v.click("alt-code", "old one");
+      const boxes = [...body(v).matchAll(/<div id="(ch-bk-\d+)">/g)].map((m) => v.el(m[1]!).innerHTML).join("");
+      expect(boxes).toContain("This test was already there and has to check the same as before (as it was in main): adapt the code, not the test. </textarea>");
+      await v.click("pick-add", "al|old one");
+      expect(v.types["code"]!.items([...v.requested][0]!)[0]!.data).toMatchObject({ path: "test/pause.spec.ts", file: "repo-api:test/pause.spec.ts", from: 4, to: 4, text: "expect(bank).toHaveBeenCalled();" });
+    });
+
+    it("in the case of the link, only those of its rules; a rule says its test changes; with none, it is said in a line", async () => {
+      const v = await open("?case=" + encodeURIComponent(CASE_P));
+      expect(body(v)).not.toContain("ch-alt-t");
+      expect(body(v)).toContain("Its existing test changes");
+      expect(v.el("ch-filter").innerHTML).toMatch(/data-k="altered" aria-pressed="false">Existing tests altered <span class="ch-soft">2/);
+      const none = mount({ hash: hashOf(ID, "tests") });
+      await none.show();
+      expect(none.el("ch-body").innerHTML).toContain("This change alters no test that was already there.");
+      expect(none.el("ch-filter").innerHTML).not.toContain('data-k="altered"');
+    });
+
+    it("the summary, the list and the map say it too", async () => {
+      const pr = mount({ hash: hashOf(ID), analysis: { status: "done", analysis: ALTERED() } });
+      const h = await pr.show();
+      expect(h).toContain("3 of the 3 altered tests are to be reviewed: 1 of them fail");
+      expect(h).toContain("/tests?show=altered");
+      const br = mount({ hash: hashOf(ID), detail: DETAIL({ change: change({ kind: "branch" }) }), analysis: { status: "done", analysis: ALTERED() } });
+      expect(await br.show()).toContain("<b>3 tests that were already there</b> to review: this change alters them. <span class=\"ch-mid\">2 to look at first.");
+      const list = mount({ hash: "#/changes", list: LIST({ changes: [branch({ checks: [check("existing", "unmet", { total: 4, pending: 4, first: 1, broken: 0 })] })] }) });
+      expect(await list.show()).toContain("4 existing tests altered · 1 to look at first");
+      const es = mount({ lang: "es", hash: hashOf(ID, "tests"), analysis: { status: "done", analysis: ALTERED() } });
+      await es.show();
+      for (const t of ["Este cambio altera 3 tests que ya existían", "Mirar primero", "Sigue valiendo", "Reemplazado", "Ocultar el diff"]) expect(es.el("ch-body").innerHTML, t).toContain(t);
+    });
+  });
+
+  it("a failing test opens its rule and goes first; what was opened stays so when the list is repainted", async () => {
+    const t = (name: string, result: string) => ({ file: "test/pause.spec.ts", name, result, change: null });
+    const A = ANALYSIS();
+    const rules = [RULE({ id: "a", text: "Passes", tests: [t("one", "passed")] }), RULE({ id: "b", text: "Lacks", missing: true }), RULE({ id: "c", text: "Fails", type: "product", tests: [t("two", "passed"), t("three", "failed")] })];
+    const v = mount({ hash: hashOf(ID, "tests"), analysis: { status: "done", analysis: { ...A, cases: [{ ...(A.cases as object[])[0]!, rules }] } } });
+    await v.show();
+    const h = () => v.el("ch-body").innerHTML;
+    expect([...h().matchAll(/class="sp-text"><span[^>]*>.<\/span> (\w+)/g)].map((m) => m[1])).toEqual(["Fails", "Lacks", "Passes"]);
+    expect(h()).toContain("✘ 1 of 2 tests fail");
+    expect(h()).toContain("✔ 1 test passes");
+    expect(h()).toContain("1 test fails</span>");
+    expect(h()).toMatch(/data-d="t\|[^"]*\|c" open/);
+    expect(h()).toMatch(/data-d="t\|[^"]*\|a">/);
+    v.el("changes").listeners["toggle"]!({ target: { open: true, getAttribute: () => `t|${CASE_P}|a` } });
+    await v.click("run"); await v.click("run-no");
+    expect(h()).toMatch(/data-d="t\|[^"]*\|a" open/);
   });
 
   it("only a rule that exists in the brain can be requested; the one only in the branch says so", async () => {
     const v = mount({ hash: hashOf(ID, "tests") });
     const h = await v.show();
-    expect(h).toContain('data-action="request" data-type="test" data-k="test|tienda/feat-sub|r2">Ask for the test<');
+    expect(h).toContain('data-action="request" data-type="test" data-k="test|tienda/feat-sub|r2">Request the test<');
     expect(h).toContain('data-k="test|tienda/feat-sub|r5"');
     expect(h).not.toContain('data-k="test|tienda/feat-sub|rX"');
     expect(h).toContain("This rule exists only in the branch");
@@ -577,13 +946,13 @@ describe("Changes: Tests", () => {
     await none.click("run");
     expect(none.all()).toContain("did not recognize how to run");
     expect(none.all()).toContain("no runner was recognized");
-    expect(none.all()).toContain("The tests have not been run on this machine yet");
+    expect(none.all()).toContain("The tests of this change have not been run on this machine yet");
   });
 
   it("Tests in Castellano", async () => {
     const v = mount({ hash: hashOf(ID, "tests"), lang: "es" });
     const h = await v.show();
-    for (const t of ["Cobertura de lo que cambió", "El mínimo es 80 %.", "Todo el repositorio: 74 %.", "Reglas con test", "2 de 5", "Tests que pasan", "Todas las reglas", "Falta testear", "Corridos hoy", "en esta máquina", "Correr tests", "Pedir los 2 tests al agente", "Pedir test", "Sin test", "Se prueba a mano", "Usa código que cambió", "2 reglas más de este caso no cambian", "Ver código", "Ver en el mapa 2D", "Código sin caso de uso", "Archivos de test del cambio", "Pasó", "Esta regla solo está en la rama"]) expect(h).toContain(t);
+    for (const t of ["Cobertura de lo que cambió", "El mínimo es 80 %.", "Todo el repositorio: 74 %.", "Reglas con test", "2 de 5", "Tests que pasan", "Todas las reglas", "Falta testear", "Corridos hoy", "en esta máquina", "Correr tests", "Pedir los 2 tests al agente", "Pedir el test", "Sin test", "Se prueba a mano", "Usa código que cambió", "2 reglas más de este caso no cambian", "Ver código", "Ver en el mapa", "Código sin caso de uso", "Archivos de test del cambio", "Pasó", "Esta regla solo está en la rama"]) expect(h).toContain(t);
     await v.click("run");
     expect(v.all()).toContain("¿Correr los tests de este cambio?");
     expect(v.all()).toContain("Carpeta:");
@@ -598,84 +967,99 @@ describe("Changes: Tests", () => {
   });
 });
 
-describe("Changes: Map 2D", () => {
-  it("draws a box per brain, the nodes with their coverage, the jump between brains in gold, and the chosen piece", async () => {
-    const v = mount({ hash: hashOf(ID, "map") });
-    await v.show();
-    const cv = v.el("ch-mapcv").innerHTML;
-    expect(cv.match(/class="ch-mapbox"/g)).toHaveLength(2);
-    expect(cv.match(/class="ch-node/g)).toHaveLength(5);
-    expect(cv).toContain(">tienda-web</span>");
-    expect(cv).toContain("4 of 16 covered");
-    expect(cv).toContain("stroke:var(--lib);stroke-width:2");
-    expect(cv).toContain("stroke:var(--ch-edge);stroke-width:1.5");
-    // The name that does not fit is cut by the style and carries its full text in the title.
-    expect(cv).toContain('title="POST /subscriptions/:id/pause con un nombre larguísimo que no entra"');
-    expect(cv).toContain("border:1px solid var(--feat)");
-    expect(cv).toContain("border:1px solid var(--accent)");
-    expect(cv).toContain("Method · Interface");
-    // The size comes from the nodes: 5 columns over two boxes.
-    expect(cv).toMatch(/class="ch-mapin" style="width:\d+px;height:\d+px"/);
-    const first = v.el("ch-mapdet").innerHTML;
-    expect(first).toContain("POST /subscriptions/:id/pause con");
-    expect(first).toContain("See its code");
-    expect(first).toContain("See its tests");
-    expect(first).toContain("src/pause.ts#L3");
+describe("Changes: Map", () => {
+  const open = async (o: Options = {}) => { const v = mount({ hash: hashOf(ID, "map"), ...o }); await v.show(); return { v, main: () => v.el("ch-mapmain").innerHTML, det: () => v.el("ch-mapdet").innerHTML }; };
+  const steps = (h: string) => [...h.matchAll(/class="ch-step[^"]*"[^>]*data-k="([^"]+)"/g)].map((m) => m[1]);
+  const plain = (h: string) => h.replace(/<wbr>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+  it("shows one use case, from the screen to the data, with the whole name and the file of each step", async () => {
+    const { v, main } = await open();
+    expect(v.el("ch-maplist").innerHTML.match(/data-a="mapcase"/g)).toHaveLength(3);
+    expect(plain(v.el("ch-maplist").innerHTML)).toContain("Pausar una suscripción 2 rules with no test");
+    const t = plain(main());
+    for (const x of ["Screen", "Front", "Into the server", "Server", "Data", "POST /subscriptions/:id/pause con un nombre larguísimo que no entra", "pause.ts:3", "1 rule · with tests", "1 rule · no test", "4 of 4 lines covered", "subscriptions reads and writes", "SMTP external service"]) expect(t, x).toContain(x);
+    expect(t).toContain("1 path. 2 of its 9 pieces change. 2 rules have no test.");
+    // Each place the path goes to is a branch of its own.
+    expect(main().match(/class="ch-mbr (first|last|one)"/g)).toHaveLength(2);
+    // Nothing of the other cases is drawn.
+    expect(steps(main())).not.toContain("n4");
+  });
+
+  it("folds the steps in a row that do not change, says how many they are, and opens them", async () => {
+    const { v, main } = await open();
+    expect(main()).toContain("+ 2 steps that do not change");
+    expect(steps(main()).filter((x) => x === "n7")).toEqual([]);
+    // One alone is shown: folding it would only hide its name.
+    expect(steps(main())).toContain("n6");
+    await v.click("mapfold", "p0f-0");
+    expect(steps(main())).toContain("n7");
+    await v.click("mapfold", "p0f-0");
+    await v.click("mapall");
+    expect(steps(main())).toContain("n7");
+    expect(main()).not.toContain("that do not change</button>");
+  });
+
+  it("opens on the step whose rule has no test; another one shows its rules, its diff and its brain", async () => {
+    const { v, det } = await open();
+    expect(plain(det())).toContain("PauseSubscription.run Does not change tienda-api");
+    expect(det()).toContain("Con un pago pendiente no se puede pausar");
+    expect(det()).toContain("No test");
+    await v.click("mapsel", "n3");
+    expect(plain(det())).toContain("Changes in this PR");
+    expect(det()).toContain("See the diff");
+    expect(det()).toContain("With a test");
     await v.click("mapsel", "n5");
-    const det = v.el("ch-mapdet").innerHTML;
-    expect(det).toContain("subscriptions");
-    expect(det).not.toContain("See its code");
-    expect(det).toContain("none: it is always shown");
-    expect(v.el("ch-maplg").innerHTML).toContain("Changes in this PR");
-    expect(v.el("ch-maplg").innerHTML).toContain("Changes in the related PR");
-    expect(v.el("ch-maplg").innerHTML).toContain("Jump to another brain");
+    expect(det()).not.toContain("See the diff");
+    expect(det()).toContain("No rule of this case points at this step.");
   });
 
-  it("filtering leaves what is outside at .22 and a node with no use case is always seen", async () => {
-    const v = mount({ hash: hashOf(ID, "map") });
-    await v.show();
-    await v.click("mapcase", CASE_R);
-    await v.click("mapcase", CASE_P);
-    let cv = v.el("ch-mapcv").innerHTML;
-    const op = (name: string) => new RegExp('title="' + name + '"[^>]*opacity:([0-9.]+)').exec(cv)![1];
-    expect(op("usePauseSubscription")).toBe("0.22");
-    expect(op("subscriptions")).toBe("1");
-    await v.click("mapcase", CASE_P);
-    await v.click("mapcase", CASE_R);
-    cv = v.el("ch-mapcv").innerHTML;
-    expect(op("usePauseSubscription")).toBe("1");
-    await v.click("maponly");
-    cv = v.el("ch-mapcv").innerHTML;
-    expect(op("usePauseSubscription")).toBe("0.22");
-    expect(op("ResumeSubscription.run")).toBe("1");
-    expect(op("subscriptions")).toBe("0.22");
-    expect(v.el("ch-mapctl").innerHTML).toContain('aria-pressed="true" data-a="maponly"');
+  it("the other screens that get to the same endpoint are said and can be chosen", async () => {
+    const { v, main } = await open();
+    expect(main()).toContain("+ 1 other way here");
+    expect(steps(main())).not.toContain("n8");
+    await v.click("mapfold", "wp0");
+    await v.click("mapway", "1|n3");
+    expect(steps(main())).toContain("n8");
+    expect(steps(main())).not.toContain("n1");
   });
 
-  it("the case in the hash is the only one on", async () => {
-    const v = mount({ hash: hashOf(ID, "map", "?case=" + encodeURIComponent(CASE_R)) });
-    await v.show();
-    expect(v.el("ch-mapcv").innerHTML).toMatch(/title="usePauseSubscription"[^>]*opacity:0\.22/);
-    expect(v.el("ch-mapctl").innerHTML).toMatch(/aria-pressed="true" data-a="mapcase" data-k="tienda\/feat-sub\|resume"/);
+  it("the case of the hash is the open one; a path with no endpoint and the code of no case have their place", async () => {
+    const { v, main } = await open({ hash: hashOf(ID, "map", "?case=" + encodeURIComponent(CASE_R)) });
+    expect(main()).toContain("Reanudar una suscripción");
+    expect(main()).toContain("This path calls no endpoint.");
+    expect(steps(main())).toEqual(["n1", "n4"]);
+    await v.click("mapcase", "");
+    expect(main()).toContain("Changed code in no use case");
+    expect(steps(main())).toEqual(["n8"]);
   });
 
-  it("with hundreds of nodes the size grows and every node is placed", async () => {
-    const nodes = Array.from({ length: 300 }, (_, i) => ({ id: "m" + i, type: "method", layer: "logic", front: false, name: "fn" + i, brain: "tienda-api", column: i % 3, state: "affected", cases: [], coverage: null, ev: null, file: null }));
-    const edges = nodes.slice(1).map((n, i) => ({ from: "m" + i, to: n.id, verb: "calls", crosses: false }));
-    const v = mount({ hash: hashOf(ID, "map"), analysis: { status: "done", analysis: ANALYSIS({ map: { brains: ["tienda-api"], nodes, edges, notices: [] } }) } });
-    await v.show();
-    const cv = v.el("ch-mapcv").innerHTML;
-    expect(cv.match(/class="ch-node/g)).toHaveLength(300);
-    const height = Number(/height:(\d+)px/.exec(cv)![1]);
-    expect(height).toBeGreaterThan(300 * 100 / 3);
+  it("says the rules left with no step, what else the screens call and what changes and is no step", async () => {
+    const { v, main } = await open();
+    expect(main()).toContain("Se avisa por mail");
+    expect(main()).toContain("By hand");
+    expect(plain(main())).toContain("for something else: GET /permissions");
+    const rest = () => v.el("ch-maprest").innerHTML;
+    expect(rest()).toContain("2 pieces in 1 file");
+    expect(rest()).not.toContain("PauseInput");
+    await v.click("maprest");
+    expect(rest()).toContain("PauseInput, PauseOutput");
+    expect(rest()).toContain("types&#60;x&#62;");
   });
 
-  it("without nodes it says why, with the notices of the engine", async () => {
-    const v = mount({ hash: hashOf(ID, "map"), analysis: { status: "done", analysis: ANALYSIS({ map: { brains: [], nodes: [], edges: [], notices: ["the clone has no index of its code <x>"] } }) } });
-    await v.show();
-    const h = v.el("ch-mapcv").innerHTML;
-    expect(h).toContain("The map is empty");
-    expect(h).toContain("the clone has no index of its code &#60;x&#62;");
+  it("with many paths it shows the first ones and how many are left", async () => {
+    const A = ANALYSIS(), one = (A.map.cases as Array<{ paths: object[] }>)[1]!.paths[0]!;
+    const cases = [{ id: CASE_P, others: [], loose: [], paths: Array.from({ length: 12 }, () => one) }];
+    const { v, main } = await open({ analysis: { status: "done", analysis: { ...A, map: { ...A.map, cases } } } });
+    expect(main().match(/ch-mpath"/g)).toHaveLength(5);
+    expect(main()).toContain("Show the other 7 paths");
+    await v.click("mapmore");
+    expect(main().match(/ch-mpath"/g)).toHaveLength(12);
+  });
+
+  it("with no use case it says why, with the notices of the engine", async () => {
+    const { main } = await open({ analysis: { status: "done", analysis: ANALYSIS({ cases: [], map: { brains: [], nodes: [], edges: [], cases: [], unplaced: [], notices: ["the clone has no index of its code <x>"] } }) } });
+    expect(main()).toContain("The map is empty");
+    expect(main()).toContain("the clone has no index of its code &#60;x&#62;");
   });
 
   it("while the analysis works the map shows the stage; in Castellano the words of the design", async () => {
@@ -684,7 +1068,7 @@ describe("Changes: Map 2D", () => {
     const es = mount({ hash: hashOf(ID, "map"), lang: "es" });
     await es.show();
     const all = es.all();
-    for (const t of ["Casos de uso", "Resaltar lo que falta cubrir", "Cambia en este PR", "Cambia en el PR relacionado", "Afectada, no cambia", "Salto a otro cerebro", "El número dice cuántas de sus líneas nuevas tienen un test.", "Ver su código", "Ver sus pruebas", "Pantalla", "Tabla"]) expect(all).toContain(t);
+    for (const t of ["Casos de uso", "2 reglas sin test", "Mostrar todos los pasos", "Cambia en este PR", "Cambia en el PR relacionado", "No cambia", "Entrada al server", "+ 2 pasos sin cambios", "lee y escribe", "servicio externo", "Ver las pruebas del caso", "Cambió, pero no es un paso de ningún camino", "Pantalla", "Datos"]) expect(all, t).toContain(t);
   });
 });
 
@@ -701,33 +1085,5 @@ describe("Changes: what the server says", () => {
     expect(es("Bitbucket denied the read (403). Check that the credential is current and can read repositories and pull requests.")).toContain("(403)");
     expect(es("something new")).toBe("Something new");
     expect(en("the tests were not run for this change")).toBe("The tests were not run for this change");
-  });
-});
-
-describe("Changes: a map with hundreds of pieces", () => {
-  const els = new Map<string, { innerHTML: string; className: string; scrollLeft: number; scrollTop: number }>();
-  const elem = (id: string) => { if (!els.has(id)) els.set(id, { innerHTML: "", className: "", scrollLeft: 0, scrollTop: 0 }); return els.get(id)!; };
-  const window = { changesMap: null as null | { paint(a: unknown, s: unknown, h: unknown): void } };
-  new Function("window", CHANGES_MAP_JS)(window);
-  const node = (id: string, type: string, column: number, o: object = {}) => ({ id, type, layer: null, front: false, name: id, brain: "api", column, state: "affected", cases: ["a"], coverage: null, ev: null, file: null, ...o });
-  const extra = Array.from({ length: 80 }, (_, i) => node(`extra${i}`, "method", 3));
-  const map = {
-    brains: ["api"], notices: [],
-    nodes: [node("home", "screen", 0), node("other", "screen", 0), node("ep", "endpoint", 1), node("save", "method", 2, { state: "changed" }), node("user", "table", 4), node("lone", "method", 2, { state: "changed", cases: ["b"] }), ...extra],
-    edges: [["home", "ep"], ["other", "home"], ["ep", "save"], ["save", "user"], ...extra.map((e) => ["save", e.id])].map(([from, to]) => ({ from, to, verb: "calls", crosses: false })),
-  };
-  const cases = ["a", "b"].map((id) => ({ id, name: id, how: "changed", feature: { id: "f", name: "F" } }));
-  const helpers = { L: (en: string) => en, esc: String, elem, caseTitle: (c: { name: string }) => c.name, href: () => "#", isPr: true, split: (xs: unknown[]) => ({ shown: xs, rest: 0 }), more: () => "", num: String };
-  const drawn = (s: object) => { window.changesMap!.paint({ map, cases }, { mapSel: "", only: false, mapOn: null, mapAll: null, ...s }, helpers); return [...elem("ch-mapcv").innerHTML.matchAll(/data-k="([^"]+)"/g)].map((m) => m[1]); };
-
-  it("opens on the path from the screen to what changes and to the data, and says how many pieces there are", () => {
-    expect(drawn({})).toEqual(["home", "ep", "save", "user", "lone"]);
-    expect(elem("ch-mapctl").innerHTML).toContain("5 of 86 pieces");
-  });
-  it("shows everything on request, follows the chosen cases, and an empty choice says what to do", () => {
-    expect(drawn({ mapAll: true })).toHaveLength(86);
-    expect(drawn({ mapOn: { b: true } })).toEqual(["lone"]);
-    expect(drawn({ mapOn: {} })).toEqual([]);
-    expect(elem("ch-mapcv").innerHTML).toContain("Choose a use case");
   });
 });

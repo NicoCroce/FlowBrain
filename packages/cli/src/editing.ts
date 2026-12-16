@@ -1,6 +1,6 @@
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecStatus, decideFinding, type RuleResult, markCaseProblem, markManualTest, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, type Brain, type Context, type Registry } from "@flowbrain/core";
+import { writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecsStatus, unconfirmCase, decideFinding, type RuleResult, markCaseProblem, markManualTest, markSpecProblem, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, type Brain, type Context, type Registry } from "@flowbrain/core";
 import { compileDirWithViewer } from "@flowbrain/viewer";
 
 /**
@@ -22,12 +22,14 @@ export type Edit =
   | { type: "http"; brain: string; file: string; line: number; method: string; path: string }
   /** Declare which method a call goes to that the index could not attribute. */
   | { type: "call"; brain: string; file: string; line: number; toward: string }
-  /** Confirm a feature's specification (or turn it back into a proposal). */
-  | { type: "spec"; brain: string; feature: string; id: string; status: string }
+  /** Confirm a feature's specification (or turn it back into a proposal); with `ids`, several in one write. */
+  | { type: "spec"; brain: string; feature: string; id?: string; ids?: string[]; status: string }
   /** Mark a use case as wrong, with what is wrong (or remove the mark with an empty `problem`). */
   | { type: "case"; brain: string; feature: string; id: string; problem: string | null }
-  /** Decide that a specification is tested by hand, with the reason (or ask for a test again with an empty `reason`). */
-  | { type: "manual"; brain: string; feature: string; id: string; reason: string | null }
+  /** Mark one specification as wrong, with what should change (or remove the mark with an empty `problem`). */
+  | { type: "rule"; brain: string; feature: string; id: string; problem: string | null }
+  /** Decide that a specification is tested by hand, with the reason (or ask for a test again with an empty `reason`); with `ids`, several. */
+  | { type: "manual"; brain: string; feature: string; id?: string; ids?: string[]; reason: string | null }
   /** Note what an agent resolved of several rules of a feature: tests that verify them or findings. */
   | { type: "results"; brain: string; feature: string; items: RuleResult[] }
   /** Decide what to do with a rule's finding: `rule_wrong`, `code_wrong` or `null` (remove the decision). */
@@ -144,11 +146,12 @@ export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
   if (ed.type === "spec") {
     const n = typeof ed.feature === "string" ? ctx.node.get(ed.feature) : undefined;
     if (!n || n.type !== "feat" || !n.page || !/\.md$/.test(n.page)) throw new QueryError("unknown_node", `no such feature (or it has no page): ${String(ed.feature)}`);
-    if (typeof ed.id !== "string" || (ed.status !== "confirmed" && ed.status !== "proposed")) throw invalid("the specification id is missing, or the state is neither confirmed nor proposed");
+    const ids = Array.isArray(ed.ids) ? ed.ids : [ed.id];
+    if (!ids.length || ids.some((x) => typeof x !== "string") || (ed.status !== "confirmed" && ed.status !== "proposed")) throw invalid("the specification id is missing, or the state is neither confirmed nor proposed");
     const target = await pathInside(c.root, n.page);
     let r: { content: string; change: boolean };
     try {
-      r = changeSpecStatus(n.page, await readFile(target, "utf8"), ed.id, ed.status);
+      r = changeSpecsStatus(n.page, await readFile(target, "utf8"), ids as string[], ed.status);
     } catch (err) {
       throw new QueryError("unknown_node", (err as Error).message);
     }
@@ -156,17 +159,21 @@ export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
       await writeAtomic(target, r.content);
       await compileDirWithViewer(c.root);
     }
-    return { written: rel(target), change: r.change, missingReindex: false, message: r.change ? `Specification ${ed.id} of ${n.name} is now ${ed.status === "confirmed" ? "confirmed" : "proposed"}.` : `Specification ${ed.id} was already ${ed.status === "confirmed" ? "confirmed" : "proposed"}: nothing was written.` };
+    return { written: rel(target), change: r.change, missingReindex: false, message: r.change ? `Specification ${ids.join(", ")} of ${n.name} is now ${ed.status === "confirmed" ? "confirmed" : "proposed"}.` : `Specification ${ids.join(", ")} was already ${ed.status === "confirmed" ? "confirmed" : "proposed"}: nothing was written.` };
   }
 
-  if (ed.type === "case") {
+  if (ed.type === "case" || ed.type === "rule") {
     const n = typeof ed.feature === "string" ? ctx.node.get(ed.feature) : undefined;
     if (!n || n.type !== "feat" || !n.page || !/\.md$/.test(n.page)) throw new QueryError("unknown_node", `no such feature (or it has no page): ${String(ed.feature)}`);
-    if (typeof ed.id !== "string" || (ed.problem !== null && typeof ed.problem !== "string")) throw invalid("the use case id is missing, or the comment is not text");
+    if (typeof ed.id !== "string" || (ed.problem !== null && typeof ed.problem !== "string")) throw invalid("the id of the use case or the specification is missing, or the comment is not text");
     const target = await pathInside(c.root, n.page);
     let r: { content: string; change: boolean };
     try {
-      r = markCaseProblem(n.page, await readFile(target, "utf8"), ed.id, ed.problem);
+      r = (ed.type === "rule" ? markSpecProblem : markCaseProblem)(n.page, await readFile(target, "utf8"), ed.id, ed.problem);
+      if (ed.type === "case" && ed.problem?.trim()) {
+        const u = unconfirmCase(n.page, r.content, ed.id);
+        r = { content: u.content, change: r.change || u.change };
+      }
     } catch (err) {
       throw new QueryError("unknown_node", (err as Error).message);
     }
@@ -206,11 +213,16 @@ export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
   if (ed.type === "manual") {
     const n = typeof ed.feature === "string" ? ctx.node.get(ed.feature) : undefined;
     if (!n || n.type !== "feat" || !n.page || !/\.md$/.test(n.page)) throw new QueryError("unknown_node", `no such feature (or it has no page): ${String(ed.feature)}`);
-    if (typeof ed.id !== "string" || (ed.reason !== null && typeof ed.reason !== "string")) throw invalid("the specification id is missing, or the reason is not text");
+    const ids = Array.isArray(ed.ids) ? ed.ids : [ed.id];
+    if (!ids.length || ids.some((x) => typeof x !== "string") || (ed.reason !== null && typeof ed.reason !== "string")) throw invalid("the specification id is missing, or the reason is not text");
     const target = await pathInside(c.root, n.page);
     let r: { content: string; change: boolean };
     try {
-      r = markManualTest(n.page, await readFile(target, "utf8"), ed.id, ed.reason);
+      r = { content: await readFile(target, "utf8"), change: false };
+      for (const id of ids as string[]) {
+        const x = markManualTest(n.page, r.content, id, ed.reason);
+        r = { content: x.content, change: r.change || x.change };
+      }
     } catch (err) {
       throw new QueryError("unknown_node", (err as Error).message);
     }

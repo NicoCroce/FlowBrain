@@ -15,3 +15,4 @@ export * from "./profile/index.js";
 export { baseParser, readBase, goModules, READERS, fileLanguage, loadedGrammars, GRAMMARS, resolveBase, type FileBase } from "./base/index.js";
 export { readTypescript, readBaseTypescript } from "./base/typescript.js";
 export { readBasePhp } from "./base/php.js";
+export { IS_TEST_CODE, LOOKS_TEST, testCases } from "./test-cases.js";

@@ -175,6 +175,22 @@ export const diffReader: DiffReader = {
     return result(parsed.lines);
   },
 
+  async code(t, path) {
+    const f = (await collect(t)).files.find((x) => x.path === path);
+    if (f?.status === "deleted") return { path, lines: [], full: true, changed: true, reason: "the change deletes this file" };
+    if (f) {
+      const d = await diffReader.file(t, path, true);
+      // A rename or a new mode has no lines of its own: the file as it is.
+      if (d.lines.length || f.binary) return { ...d, lines: d.lines.filter((l) => l.k !== "@"), changed: true };
+    }
+    let text: string | null, reason: string | undefined;
+    if (t.uncommitted && t.checkout) ({ text, reason } = await readUntracked(t.checkout, path));
+    else text = await git(t.clone, ["show", `${t.head}:${path}`]).catch(() => null);
+    if (text === null) return { path, lines: [], full: true, changed: !!f, reason: reason ?? "the file could not be read" };
+    if (text.includes("\0")) return { path, lines: [], full: true, changed: !!f, reason: "binary" };
+    return { path, lines: linesOf(text).map((l, i) => ({ k: " " as const, o: i + 1, n: i + 1, text: maskSecrets(l) })), full: true, changed: !!f };
+  },
+
   async raw(t) {
     const { cwd, revs } = where(t);
     let out = await git(cwd, [...BASE_FLAGS, "-U0", ...revs]);

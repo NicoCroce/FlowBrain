@@ -112,7 +112,7 @@ const useCase = (id: string, files: string[]): ChangeCase => ({
   who: null,
   feature: { id: "back/feat-pedidos", name: "Orders" },
   how: "changed",
-  rules: [{ id: `${id}-rule`, text: id, type: "business", how: "changed", files: files, tests: [], missing: true }],
+  rules: [{ id: `${id}-rule`, text: id, type: "business", how: "changed", files: files, code: [], tests: [], missing: true }],
   unaffected: 0,
   files: [],
   coverage: null,
@@ -177,10 +177,10 @@ describe("the map of a change", () => {
   });
 
   it("an endpoint is changed when its line of definition changed or its handler did", async () => {
-    const byHandler = await changeMap(base({ changed: new Map([sym(CONTROLLER, "listarPedidos", "src/controller/pedido.controller.ts", [3])]), changedPaths: ["src/controller/pedido.controller.ts"] }));
+    const byHandler = await changeMap(base({ cases: [], changed: new Map([sym(CONTROLLER, "listarPedidos", "src/controller/pedido.controller.ts", [3])]), changedPaths: ["src/controller/pedido.controller.ts"] }));
     expect(idOf(byHandler, "GET /pedidos").state).toBe("changed");
     expect(byHandler.nodes.some((n) => n.name === "GET /pedidos/resumen")).toBe(false);
-    const byLine = await changeMap(base({ changed: new Map([sym(CONTROLLER, "router", "src/controller/pedido.controller.ts", [5])]), changedPaths: ["src/controller/pedido.controller.ts"] }));
+    const byLine = await changeMap(base({ cases: [], changed: new Map([sym(CONTROLLER, "router", "src/controller/pedido.controller.ts", [5])]), changedPaths: ["src/controller/pedido.controller.ts"] }));
     expect(idOf(byLine, "GET /pedidos/resumen").state).toBe("changed");
     expect(byLine.nodes.some((n) => n.name === "GET /pedidos")).toBe(false);
   });
@@ -197,8 +197,8 @@ describe("the map of a change", () => {
     // Climbing and then descending would bring the other screen: it does not.
     expect(of("usePedidos")).not.toContain(RESUMEN.id);
     expect(of("useResumen")).not.toContain(VER.id);
-    // A case that no piece of the map holds brings nothing: `crear` writes, and the map reads.
-    expect(m.nodes.some((n) => n.cases.includes(CREAR.id))).toBe(false);
+    // An endpoint no feature has and nobody calls has no walk: its case says which rules were left with no path.
+    expect(m.cases.find((c) => c.id === CREAR.id)).toEqual({ id: CREAR.id, paths: [], others: [], loose: ["crear-rule"] });
   });
 
   it("a piece in no use case carries an empty list, so the screen always shows it", async () => {
@@ -228,53 +228,51 @@ describe("the map of a change", () => {
     expect(idOf(none, "PedidoRepository.todos").coverage).toBeNull();
   });
 
-  it("says which changed symbols are in no chain, with how many and which", async () => {
+  it("says which changed symbols are no step of a path, by file", async () => {
     const m = await changeMap(
       base({
         changed: new Map([sym(REPO, "PedidoRepository.todos", "src/repository/pedido.repository.ts", [7]), sym(SERVICE, "LIMIT", "src/service/pedido.service.ts", [14]), sym(SERVICE, "service", "src/service/pedido.service.ts", [13])]),
         changedPaths: ["src/repository/pedido.repository.ts", "src/service/pedido.service.ts"],
       }),
     );
-    expect(m.notices).toHaveLength(1);
-    expect(m.notices[0]).toContain("2 changed symbols are in no chain");
-    expect(m.notices[0]).toContain(`${SERVICE}#LIMIT`);
-    expect(m.notices[0]).toContain(`${SERVICE}#service`);
-    expect(m.notices[0]).not.toContain("PedidoRepository.todos");
+    expect(m.unplaced).toEqual([{ path: "src/service/pedido.service.ts", symbols: ["LIMIT", "service"] }]);
+    expect(m.notices).toEqual([]);
     // The changed files without a chain of their own do not take away those that have one.
     expect(idOf(m, "PedidoRepository.todos").state).toBe("changed");
   });
 
   it("test files are not an origin", async () => {
-    const m = await changeMap(base({ changed: new Map([sym(REPO, "PedidoRepository.todos", "src/repository/pedido.repository.test.ts", [7])]), changedPaths: ["src/repository/pedido.repository.test.ts"] }));
+    const m = await changeMap(base({ cases: [], changed: new Map([sym(REPO, "PedidoRepository.todos", "src/repository/pedido.repository.test.ts", [7])]), changedPaths: ["src/repository/pedido.repository.test.ts"] }));
     expect(m.nodes).toEqual([]);
     expect(m.notices.join(" ")).toContain("empty");
   });
 
-  it("columns grow from the screen to the table within a brain, and every call goes forward", async () => {
+  it("reads each case as paths: the way there, the entry and a branch per place it goes to", async () => {
     const m = await changeMap(base());
-    const col = (name: string, brain?: string) => idOf(m, name, brain).column;
-    expect(Math.min(...m.nodes.filter((n) => n.brain === "front").map((n) => n.column))).toBe(0);
-    expect(Math.min(...m.nodes.filter((n) => n.brain === "back").map((n) => n.column))).toBe(0);
-    expect(col("/pedidos")).toBeLessThan(col("Pedidos"));
-    expect(col("Pedidos")).toBeLessThan(col("usePedidos"));
-    expect(col("usePedidos")).toBeLessThan(col("listarPedidos", "front"));
-    expect(col("GET /pedidos")).toBeLessThan(col("listarPedidos", "back"));
-    expect(col("listarPedidos", "back")).toBeLessThan(col("PedidoService.listar"));
-    expect(col("PedidoService.listar")).toBeLessThan(col("PedidoRepository.todos"));
-    expect(col("PedidoRepository.todos")).toBeLessThan(col("pedido"));
-    // No empty column: they are consecutive from 0.
-    for (const b of m.brains) {
-      const cols = [...new Set(m.nodes.filter((n) => n.brain === b).map((n) => n.column))].sort((x, y) => x - y);
-      expect(cols).toEqual(cols.map((_, i) => i));
-    }
-    const at = new Map(m.nodes.map((n) => [n.id, n]));
-    for (const e of m.edges.filter((x) => !x.crosses)) expect(at.get(e.from)!.column, `${e.from} -> ${e.to}`).toBeLessThan(at.get(e.to)!.column);
+    const name = (id: string) => m.nodes.find((n) => n.id === id)!.name;
+    const read = (id: string) => m.cases.find((c) => c.id === id)!.paths.map((p) => ({ from: p.from.map((w) => w.map((s) => name(s.id))), entry: p.entry.map((s) => name(s.id)), branches: p.branches.map((b) => [b.steps.map((s) => name(s.id)), b.data.map((d) => `${d.verbs} ${name(d.id)}`)]) }));
+    expect(m.cases.map((c) => c.id)).toEqual([VER.id, RESUMEN.id, CREAR.id]);
+    expect(read(VER.id)).toEqual([{
+      from: [["/pedidos", "Pedidos", "usePedidos", "listarPedidos"]], entry: ["GET /pedidos", "listarPedidos"],
+      branches: [[["PedidoService.listar", "PedidoRepository.todos"], ["reads_from pedido"]]],
+    }]);
+    // The step that holds the code of a rule says which one.
+    const rules = m.cases[0]!.paths[0]!.entry.filter((s) => s.rules.length).map((s) => [name(s.id), s.rules]);
+    expect(rules).toEqual([["listarPedidos", ["ver-rule"]]]);
+  });
+
+  it("what changes in no case has its own paths, last and with no id", async () => {
+    const m = await changeMap(base({ cases: [CREAR] }));
+    expect(m.cases.map((c) => c.id)).toEqual([CREAR.id, ""]);
+    expect(m.cases[1]!.paths.map((p) => p.endpoint)).toHaveLength(2);
   });
 
   it("gives the same map every time, with nodes and edges in a fixed order", async () => {
     const a = await changeMap(base({ cases: [RESUMEN, VER, CREAR] }));
     const b = await changeMap(base({ cases: [CREAR, VER, RESUMEN] }));
-    expect(JSON.stringify(a)).toBe(JSON.stringify(b));
+    const sorted = (m: ChangeMap) => JSON.stringify({ ...m, cases: [...m.cases].sort((x, y) => (x.id < y.id ? -1 : 1)) });
+    expect(sorted(a)).toBe(sorted(b));
+    expect(a.cases.map((c) => c.id)).toEqual([RESUMEN.id, VER.id, CREAR.id]);
     const keys = a.edges.map((e) => `${e.from}\u0000${e.to}\u0000${e.verb}`);
     expect(keys).toEqual([...keys].sort());
   });

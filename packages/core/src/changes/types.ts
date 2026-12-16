@@ -61,7 +61,7 @@ export interface ChangeReviewer {
 
 /** One condition to approve. `unknown`: there is no data to say it yet; `why` says what is missing. */
 export interface ChangeCheck {
-  id: "ci" | "conflicts" | "tests" | "rules" | "coverage";
+  id: "ci" | "conflicts" | "existing" | "tests" | "rules" | "coverage";
   state: "met" | "unmet" | "unknown";
   /** Numbers of the condition, for the viewer to say it in its language. */
   data: Record<string, number | string | boolean | null>;
@@ -143,6 +143,18 @@ export interface FileDiff {
   reason?: string;
 }
 
+/** The code of one file as the change leaves it, with what it adds and deletes, and the block that starts at a line. */
+export interface FileCode {
+  path: string;
+  /** The whole file: the lines that do not change, too. */
+  lines: DiffLine[];
+  /** New line numbers of the block asked for. `null`: no line was asked for, or the file no longer has it. */
+  block: { from: number; to: number } | null;
+  /** The change touches this file. */
+  changed: boolean;
+  reason?: string;
+}
+
 /** Fast part of the detail: git and the host, with no analysis. */
 export interface ChangeDetail {
   change: ChangeSummary;
@@ -153,6 +165,18 @@ export interface ChangeDetail {
   related: Array<{ id: string; title: string; number: number | null; repoName: string; provider: ProviderId | null }>;
   /** The worktree's uncommitted files are part of the diff. */
   includesUncommitted: boolean;
+  /** Whether the agent can be asked to change its code: only in the project's own folder, with this branch active. */
+  editable: ChangeEditable;
+}
+
+export interface ChangeEditable {
+  ok: boolean;
+  /** Branch of the change. `null`: it has none (a commit in a worktree). */
+  branch: string | null;
+  /** Branch active now in the clone. `null`: none (a detached HEAD). */
+  current: string | null;
+  /** Why not: another branch is active, or it is the same one but at a commit that does not have what is being reviewed. */
+  why?: "other_branch" | "behind";
 }
 
 export type LineCoverage = "covered" | "uncovered";
@@ -162,25 +186,69 @@ export interface CoverageRatio {
   total: number;
 }
 
+/**
+ * A test that was already there and the change alters. `broken`: it fails. `checks`: what it checks changes, or it is no
+ * longer there. `setup`: only how it prepares, or its name.
+ */
+export interface ChangeAltered {
+  /** Names what there is to review: it is another one if the change goes on editing it. */
+  key: string;
+  level: "broken" | "checks" | "setup";
+  /**
+   * `same`: the change does not edit it, it only fails. `replaced`: another one, `by`, is written in its place. `shared`: a
+   * check that several tests of the file use. `snapshot`, `support`: a file with no tests that others check or need.
+   */
+  what: "edited" | "replaced" | "renamed" | "deleted" | "same" | "shared" | "snapshot" | "support";
+  /** Path in the diff, and as the index names it (`repo-x:path`); `null` if no brain indexes it. */
+  file: string;
+  ref: string | null;
+  brain: string;
+  /** As it was called before the change. `null`: it is about the file. */
+  name: string | null;
+  group?: string;
+  by?: string;
+  /** Where it starts now. `null`: it is no longer there. */
+  line: number | null;
+  /** Its lines, before and after. Empty for a file with no tests: its diff is in Code. */
+  lines: DiffLine[];
+  error?: string;
+  /** The rules it verifies (or the one written in its place). */
+  rules: Array<{ case: string; feature: { id: string; name: string }; id: string; text: string }>;
+  /** ISO date when a person said it is right as the change leaves it. */
+  reviewed?: string;
+}
+
 export interface ChangeRule {
   id: string;
   text: string;
   type: string;
   /** `changed`: the change touches the code that fulfills it. `reached`: that code uses something the change touches. */
   how: "changed" | "reached";
+  /** `repo-x:path#Ln` of the code that fulfills it, with the brain (`web/repo-x:…`) if its case is in several. */
   files: string[];
+  /**
+   * Where each of those files is, to show its code: `path` in the diff (`null`: it is of another repo), the cited `line` and
+   * the function or type that holds it. With no line, the whole file.
+   */
+  code: Array<{ file: string; path: string | null; line: number | null; from: number | null; to: number | null }>;
   tests: Array<{
     file: string;
+    /** The same file as the index names it, `repo-x:path`: what the agent reads. */
+    ref: string;
+    /** Line where the test starts, if the index knows it. `null`: the whole file. */
+    line: number | null;
     name: string | null;
     result: "passed" | "failed" | "skipped" | "not_run";
-    /** The change adds or modifies its file. */
-    inChange: boolean;
+    /** What the change does to this test, not to its file: it writes it, or it edits its lines. `null`: it was already so. */
+    change: "added" | "edited" | null;
     error?: string;
   }>;
   /** Why it is tested by hand (decided by a person): it does not count as missing. */
   manual?: string;
   /** Neither a test nor the mark of tested by hand. */
   missing: boolean;
+  /** Where it is written, if its case was joined with the one of another brain: that feature, and its id there. */
+  source?: { feature: string; id: string };
 }
 
 export interface ChangeCase {
@@ -189,6 +257,8 @@ export interface ChangeCase {
   name: string | null;
   who: string | null;
   feature: { id: string; name: string };
+  /** The same case is also written in these features, of other brains: their rules are here too. */
+  twins?: string[];
   how: "changed" | "reached";
   /** Only the rules this change affects. */
   rules: ChangeRule[];
@@ -210,8 +280,6 @@ export interface ChangeMapNode {
   front: boolean;
   name: string;
   brain: string;
-  /** Column, from left to right, within its brain. */
-  column: number;
   /** `changed`: this change touches it. `related`: the related pull request touches it. `affected`: it does not change. */
   state: "changed" | "related" | "affected";
   cases: string[];
@@ -223,11 +291,46 @@ export interface ChangeMapNode {
   file: string | null;
 }
 
+export interface ChangeStep {
+  /** The node of the map. */
+  id: string;
+  /** Ids of the case's rules whose code is this step. */
+  rules: string[];
+  /** It hangs from the step before it (a component it draws, a function it runs): it does not lead to the next one. */
+  aside?: true;
+}
+
+/** One way from who uses the product to the data, through one endpoint. Nothing crosses: what two branches share is in both. */
+export interface ChangePath {
+  /** `null`: the path is of the screen alone, it calls no endpoint. */
+  endpoint: string | null;
+  /** The ways to get to the endpoint, each from its start (a screen, a job); the one with more of the change goes first. */
+  from: ChangeStep[][];
+  /** From the endpoint to where the path forks. */
+  entry: ChangeStep[];
+  /** From the fork to the data: what each one reads, writes, publishes or calls outside. */
+  branches: Array<{ steps: ChangeStep[]; data: Array<{ id: string; verbs: string[] }> }>;
+}
+
+export interface ChangeMapCase {
+  /** `ChangeCase.id`; `""` for what changes and is in no case. */
+  id: string;
+  paths: ChangePath[];
+  /** Other endpoints the same screens call for something else. */
+  others: string[];
+  /** Rules whose code is not a step of any path (a schema, a type): id of the rule. */
+  loose: string[];
+}
+
 export interface ChangeMap {
   /** In the direction of the calls. */
   brains: string[];
   nodes: ChangeMapNode[];
   edges: Array<{ from: string; to: string; verb: string; crosses: boolean }>;
+  /** The map read by use case, in the order of the cases. */
+  cases: ChangeMapCase[];
+  /** Changed code that is no step of any path (types, constants, wiring), by file (path in the diff). */
+  unplaced: Array<{ path: string; symbols: string[] }>;
   notices: string[];
 }
 
@@ -276,6 +379,8 @@ export interface ChangeAnalysis {
   head: string;
   reach: ChangeReach;
   cases: ChangeCase[];
+  /** The tests that were already there and the change alters, the most serious first. */
+  altered: ChangeAltered[];
   /** Changed code in no use case: source files with touched symbols that no rule cites or reaches. */
   withoutCase: Array<{ path: string; symbols: string[]; feature: { id: string; name: string } | null }>;
   /** Test files the change adds, modifies or deletes. */
