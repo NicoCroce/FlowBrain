@@ -4,6 +4,8 @@
  * same shape, so no screen asks which host a repo lives in.
  */
 
+import type { FailureCause } from "./failures.js";
+
 export type ProviderId = "github" | "bitbucket";
 export type ChangeKind = "pr" | "branch" | "worktree";
 /** `none`: no pull request. `problems`: a known condition is not met. `review`: it only waits for someone's review. `ready`: all met. */
@@ -218,6 +220,14 @@ export interface ChangeAltered {
   reviewed?: string;
 }
 
+export interface ChangeFailure extends FailureCause {
+  brain: string;
+  /** Repo of its tests in the index (`repo-x`); `null` if no brain indexes it. */
+  repo: string | null;
+  /** The rules those tests verify. */
+  rules: Array<{ feature: string; id: string; text: string }>;
+}
+
 export interface ChangeRule {
   id: string;
   text: string;
@@ -389,6 +399,8 @@ export interface ChangeAnalysis {
   cases: ChangeCase[];
   /** The tests that were already there and the change alters, the most serious first. */
   altered: ChangeAltered[];
+  /** What fails in the last run, by its cause: the one that breaks more tests first. */
+  failures: ChangeFailure[];
   /** Changed code in no use case: source files with touched symbols that no rule cites or reaches. */
   withoutCase: Array<{ path: string; symbols: string[]; feature: { id: string; name: string } | null }>;
   /** Test files the change adds, modifies or deletes. */

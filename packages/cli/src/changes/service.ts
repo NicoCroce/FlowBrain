@@ -4,14 +4,14 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
   analysisChecks, analyzeChange, blockAt, changedCoverage, changedLines, changedSymbols, changeState, joinParts, loadContext, parseCoverage, QueryError, relativeReport, scopeDiff, scopeFiles, splitByPrefix, totalCoverage, withoutPrefix, writeAtomic,
-  type AnalysisAnswer, type ChangeAnalysis, type ChangeCheck, type ChangeDetail, type ChangesList, type ChangeSummary, type Context, type ChangeEditable, type CoverageState, type FileCode, type FileDiff, type Registry, type TestRunState,
+  type AnalysisAnswer, type ChangeAnalysis, type ChangeCheck, type ChangeDetail, type ChangesList, type ChangeSummary, type Context, type ChangeEditable, type ChangeFailure, type CoverageState, type FileCode, type FileDiff, type Registry, type TestRunState,
 } from "@flowbrain/core";
 import { diffReader } from "./diff.js";
 import { git } from "./git.js";
 import { readChanges } from "./list.js";
 import { changeMap } from "./map.js";
 import { changeSnapshot, pruneSnapshots, type Snapshot } from "./snapshot.js";
-import { reviewsOf, testsAltered, writeReviews } from "./existing.js";
+import { failuresOf, reviewsOf, testsAltered, writeReviews } from "./existing.js";
 import { partsOf, type ChangePart, type ChangesReading, type ChangeTarget, type DiffReader } from "./target.js";
 import { describePlans, findCoverageFile, planAll, runAll, runTests, type AllTestsResult, type TestPlan, type TestResultsMap } from "./tests-run.js";
 
@@ -33,6 +33,8 @@ export interface ChangesService {
   reanalyze(id: unknown): Promise<AnalysisAnswer>;
   runTests(id: unknown): Promise<TestRunState>;
   cancelTests(id: unknown): Promise<TestRunState>;
+  /** A cause of failure of the last run, as the analysis has it. */
+  failure(id: unknown, key: unknown): Promise<ChangeFailure>;
   /** A person says that tests the change alters are right as it leaves them (or takes it back), by the `key` of each one. */
   review(id: unknown, keys: unknown, still: boolean): Promise<AnalysisAnswer>;
   /** A person decided in the project's pages that a rule needs no test: the analyses already done take it. */
@@ -53,6 +55,9 @@ export interface ChangesParts {
 
 /** A reading older than this is read again by itself; "Refresh" does not wait. */
 const FRESH_MS = 5 * 60 * 1000;
+
+/** Goes up when what is kept of a run says something else. */
+const RUN_VERSION = 2;
 
 interface StoredRun {
   state: TestRunState;
@@ -214,9 +219,11 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     const live = runs.get(e.key);
     if (live) return live.stored;
     try {
-      const j = JSON.parse(await readFile(runFile(e), "utf8")) as Omit<StoredRun, "results"> & { results: Array<[string, TestResultsMap extends Map<string, infer V> ? V : never]> | null };
-      // A run stored by an earlier version holds one report, not a list.
-      const stored: StoredRun = { ...j, results: j.results ? new Map(j.results) : null, coverage: [j.coverage ?? []].flat() };
+      const j = JSON.parse(await readFile(runFile(e), "utf8")) as Omit<StoredRun, "results"> & { version?: number; results: Array<[string, TestResultsMap extends Map<string, infer V> ? V : never]> | null };
+      // One of an earlier version took for failures what could not run: it is run again.
+      if (j.version !== RUN_VERSION) return null;
+      const { version: _, ...rest } = j;
+      const stored: StoredRun = { ...rest, results: j.results ? new Map(j.results) : null };
       runs.set(e.key, { stored, live: null });
       return stored;
     } catch {
@@ -311,7 +318,7 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     const reach = reachAcross(a.reach, map, [...new Set(own.map((x) => x.part.brain))]);
     const checks = [...c.checks.filter((x) => x.id === "ci" || x.id === "conflicts"), ...analysisChecks({ altered, cases: a.cases, coverage, run })];
     return {
-      ...a, altered, reach, id: t.id, head: t.head, coverage, run, map, checks, state: changeState(c.kind, checks, c.reviewers),
+      ...a, altered, failures: failuresOf(t, a.cases, stored?.results ?? null), reach, id: t.id, head: t.head, coverage, run, map, checks, state: changeState(c.kind, checks, c.reviewers),
       notices: [...new Set([...snap.notices, ...notices, ...unread, ...a.notices, ...("why" in plan ? [] : plan.notices)])],
     };
   }
@@ -382,7 +389,7 @@ export function createChangesService(registry: () => Promise<Registry>, options:
       }
       const stored: StoredRun = { state: res.state, results: res.results, coverage, ...(res.coverageWhy ? { coverageWhy: res.coverageWhy } : {}) };
       await mkdir(join(cacheDir, "runs"), { recursive: true, mode: 0o700 });
-      await writeAtomic(runFile(e), JSON.stringify({ ...stored, results: stored.results ? [...stored.results] : null }));
+      await writeAtomic(runFile(e), JSON.stringify({ version: RUN_VERSION, ...stored, results: stored.results ? [...stored.results] : null }));
       // With the results, the same analysis again: the copy is already indexed, so it only crosses them.
       const t = reading?.value.targets.get(c.id);
       // It is not over until its results are in the analysis: answering in between would say that nothing ran.
@@ -470,6 +477,14 @@ export function createChangesService(registry: () => Promise<Registry>, options:
       for (const [root, ks] of byRoot) await writeReviews(root, ks, still);
       e.analysis = await withMarks({ ...e.raw, run: a.run });
       return answer(e);
+    },
+    async failure(id, key) {
+      const { r, c } = await find(id);
+      const e = entries.get(c.id), x = e?.analysis?.failures.find((f) => f.key === key), t = targetOf(r, c);
+      if (!e || !x) throw new QueryError("invalid_parameter", "that failure is not in the last run of the change: run the tests again");
+      // Of other code than the one there is now: what it said may be fixed already.
+      if (e.key !== (await keyOf(t))) throw new QueryError("invalid_parameter", "the code changed after the last run: run the tests again");
+      return x;
     },
     async marksChanged() {
       for (const e of entries.values()) if (e.raw && e.analysis) e.analysis = await withMarks({ ...e.raw, run: e.analysis.run });

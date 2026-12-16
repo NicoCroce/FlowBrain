@@ -50,7 +50,7 @@ const DETAIL = (o: Record<string, unknown> = {}) => ({ editable: { ok: true, bra
 const RULE = (o: Record<string, unknown>) => ({ id: "r1", text: "El cliente elige hasta cuándo pausar", type: "business", how: "changed", files: ["src/pause.ts"], code: [{ file: "repo-api:src/pause.ts#L2", path: "src/pause.ts", line: 2, from: 1, to: 3 }], tests: [], missing: false, ...o });
 const CASE_P = "tienda/feat-sub|pause", CASE_R = "tienda/feat-sub|resume";
 const ANALYSIS = (o: Record<string, unknown> = {}) => ({
-  id: ID, head: "abc1234def5678", altered: [] as object[],
+  id: ID, head: "abc1234def5678", altered: [] as object[], failures: [] as object[],
   reach: { level: "high", reasons: ["it writes to a table that other repos read"], features: [{ id: "tienda/feat-sub", name: "Suscripciones" }], screens: [{ id: "s1", name: "Mi suscripción" }], endpoints: [{ id: "e1", name: "POST /subscriptions/:id/pause" }, { id: "e2", name: "POST /subscriptions/:id/resume" }], tables: [{ id: "t1", name: "subscriptions", writes: true }], otherRepos: ["tienda-web"] },
   cases: [
     { id: CASE_P, name: "Pausar una suscripción", who: null, feature: { id: "tienda/feat-sub", name: "Suscripciones" }, how: "changed", unaffected: 2, files: ["src/pause.ts"], coverage: { covered: 18, total: 20 },
@@ -890,6 +890,28 @@ describe("Changes: Tests", () => {
     for (const t of ["2 archivos de test no se pudieron correr", "<code>@acme/design</code>", "No es un error del código.", "instalá sus paquetes", "no está instalado"]) expect(v.el("ch-body").innerHTML, t).toContain(t);
     await v.click("run");
     expect(v.el("ch-body").innerHTML).toContain("Con Node 22.12.0, el que pide el proyecto (<code>.nvmrc</code>)");
+  });
+
+  it("what fails is told by its cause, and the agent is asked to fix the code: one, from its test, or all", async () => {
+    const T = { file: "test/pause.spec.ts", ref: "repo-api:test/pause.spec.ts", line: 4, name: "pausa", result: "failed", error: "boom", change: null };
+    const f = (key: string, o: object = {}) => ({ key, error: "TypeError: no <b>clear</b>\n at src/setup.ts:7:1", where: "src/setup.ts:7", tests: [{ file: "test/pause.spec.ts", name: "sub pausa" }, ...["b", "c", "d"].map((name) => ({ file: "test/b.spec.ts", name }))], brain: "tienda", repo: "repo-api", rules: [{ feature: "tienda/feat-sub", id: "r1", text: "Una regla" }], ...o });
+    const run = { status: "done", command: "pnpm test", folder: "/x", passed: 1, failed: 5, skipped: 0, finished: iso(1) };
+    const v = mount({ hash: hashOf(ID, "tests"), analysis: { status: "done", analysis: ANALYSIS({ run, failures: [f("one"), f("two", { error: "", where: null, tests: [{ file: "test/z.spec.ts", name: "z" }], rules: [] })], cases: [{ ...(ANALYSIS().cases as object[])[0]!, rules: [RULE({ tests: [T] })] }] }) } });
+    await v.show();
+    const body = () => v.el("ch-body").innerHTML;
+    for (const t of ["5 tests fail for 2 causes", "TypeError: no &#60;b&#62;clear&#60;/b&#62;", "<code>src/setup.ts:7</code>", "Una regla", "and the other test", "It gives no reason.", "never the tests"]) expect(body(), t).toContain(t);
+    expect(body()).not.toContain("«d»");
+    await v.click("fail-see", "one");
+    expect(body()).toContain("«d»");
+    await v.click("repair-all", "");
+    expect([...v.requested]).toEqual([ID + "|one", ID + "|two"]);
+    const its = [...v.requested].flatMap((k) => v.types["repair"]!.items(k));
+    // The error and the tests are the server's: from here only which failure.
+    expect(v.types["repair"]!.run(its)).toEqual({ type: "repair", items: [{ change: ID, key: "one" }, { change: ID, key: "two" }] });
+    expect(v.types["repair"]!.card(its[0])).toContain("feat/pausar");
+    expect(v.types["repair"]!.md.text(its)).toContain("- test/b.spec.ts::d");
+    await v.click("repair-all", "");
+    expect(v.requested.size).toBe(0);
   });
 
   it("a failing test opens its rule and goes first; what was opened stays so when the list is repainted", async () => {

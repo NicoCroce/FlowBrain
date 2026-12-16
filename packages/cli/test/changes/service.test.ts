@@ -146,6 +146,8 @@ describe("changes service", () => {
     expect([...said]).toEqual(["running", "done"]);
     const a = await until<ChangeAnalysis>(async () => { const x = await analyzed(idOf(84)); return x.run.status === "done" && x.coverage.changed ? x : null; });
     expect(a.run).toMatchObject({ passed: 3, failed: 0 });
+    expect(a.failures).toEqual([]);
+    await expect(s.failure(idOf(84), "nope")).rejects.toThrow("not in the last run");
     expect(a.cases.find((c) => c.name === "Pause a subscription")!.rules[0]!.tests).toMatchObject([{ name: "pauses a subscription", result: "passed", change: "added" }]);
     expect(a.coverage.changed!.covered).toBeLessThan(a.coverage.changed!.total);
     const byName = (n: string) => a.cases.find((c) => c.name === n)!.coverage!;

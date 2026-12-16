@@ -10,6 +10,7 @@ export const CHANGES_TEXTS_JS = String.raw`
   var ES = [
     [/^that is not what the change alters now: .*$/, "el código cambió desde que abriste la página: recargala y volvé a mirar el test"],
     [/^(\d+) test files could not run: (.+) (?:is|are) not installed$/, "$1 archivos de test no se pudieron correr: falta instalar $2"],
+    [/^(?:that failure is not in the last run of the change|the code changed after the last run): run the tests again$/, "el código cambió desde la última corrida: volvé a correr los tests"],
     [/^the tests are running$/, "los tests están corriendo"],
     [/^the tests were not run for this change$/, "todavía no se corrieron los tests de este cambio"],
     [/^the run found no tests to execute$/, "la corrida no encontró tests para ejecutar"],
