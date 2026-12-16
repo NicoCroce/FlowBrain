@@ -900,7 +900,7 @@ export const CHANGES_JS = String.raw`
   function ruleHtml(x, A) {
     var r = x.r, ty = TYPE(r.type), brain = brainOfId(x.f), says = RV() && RV().rule && RV().rule(x.k, "ch") || { chip: "", links: "", box: "", noTest: "", askTest: "" };
     var mark = failedOf(r) || r.missing || !r.files.length ? '<span class="sp-wrong" aria-hidden="true">✘</span> ' : '<span class="sp-well" aria-hidden="true">✔</span> ';
-    return '<li class="sp-rule"><p class="sp-text">' + mark + esc(r.text) + ' <span class="chip" title="' + esc(ty[1]) + '">' + esc(ty[0]) + "</span>" + (x.c.twins && brain ? ' <span class="chip">' + esc(brain) + "</span>" : "") + (r.how === "reached" ? ' <span class="chip" title="' + esc(L("Its own code does not change", "Su propio código no cambia")) + '">' + L("Uses code that changed", "Usa código que cambió") + "</span>" : "") + (alteredFor(A, x.f, x.id).length ? ' <span class="chip ch-att" title="' + esc(L("A test that verified it and was already there is altered by this change", "Este cambio altera un test que ya existía y que la verificaba")) + '">' + L("Its existing test changes", "Cambia un test que ya tenía") + "</span>" : "") + says.chip + says.links + "</p>" +
+    return '<li class="sp-rule" data-spot="r|' + esc(x.k) + '"><p class="sp-text">' + mark + esc(r.text) + ' <span class="chip" title="' + esc(ty[1]) + '">' + esc(ty[0]) + "</span>" + (x.c.twins && brain ? ' <span class="chip">' + esc(brain) + "</span>" : "") + (r.how === "reached" ? ' <span class="chip" title="' + esc(L("Its own code does not change", "Su propio código no cambia")) + '">' + L("Uses code that changed", "Usa código que cambió") + "</span>" : "") + (alteredFor(A, x.f, x.id).length ? ' <span class="chip ch-att" title="' + esc(L("A test that verified it and was already there is altered by this change", "Este cambio altera un test que ya existía y que la verificaba")) + '">' + L("Its existing test changes", "Cambia un test que ya tenía") + "</span>" : "") + says.chip + says.links + "</p>" +
       '<div class="sp-ref"><span class="lbl">' + L("Fulfilled by", "Lo cumple") + "</span><div>" + fulfilledHtml(x) + "</div></div>" +
       '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifiedHtml(x, A, says) + "</div></div>" + says.box + "</li>";
   }
@@ -937,7 +937,7 @@ export const CHANGES_JS = String.raw`
     var canCode = !!o && !!o.ref && !!PD && t.what !== "same", fail = t.level === "broken" && A ? failureAt(A, { file: t.file, name: t.by || t.name }) : null;
     if (o) UI.blk[o.k] = open;
     var msg = UI.altMsg && UI.altMsg.k === t.key ? '<p class="fd-msg error" role="alert">' + esc(UI.altMsg.text) + "</p>" : "";
-    return '<li class="sp-rule ch-alt"><div class="ch-row ch-sp" style="align-items:flex-start"><p class="sp-text">' + (t.name ? "«" + esc(t.name) + "»" : "<code>" + esc(lastOf(t.file)) + "</code>") + '</p><span class="ch-row" style="gap:6px">' + kind.chips + (t.reviewed ? chip("ch-ok", "✔ " + L("Still holds", "Sigue valiendo"), L("Said ", "Dicho ") + whenShort(t.reviewed)) : "") + "</span></div>" +
+    return '<li class="sp-rule ch-alt" data-spot="a|' + esc(t.key) + '"><div class="ch-row ch-sp" style="align-items:flex-start"><p class="sp-text">' + (t.name ? "«" + esc(t.name) + "»" : "<code>" + esc(lastOf(t.file)) + "</code>") + '</p><span class="ch-row" style="gap:6px">' + kind.chips + (t.reviewed ? chip("ch-ok", "✔ " + L("Still holds", "Sigue valiendo"), L("Said ", "Dicho ") + whenShort(t.reviewed)) : "") + "</span></div>" +
       (t.by ? '<p class="ch-s">' + L("Now: ", "Ahora: ") + "«" + esc(t.by) + "»</p>" : "") +
       '<p class="ch-s ch-mid">' + kind.text + ' <code title="' + esc(t.file) + '">' + esc(lastOf(t.file)) + "</code></p>" +
       (t.rules.length ? '<div class="sp-ref"><span class="lbl">' + L("Verifies", "Verifica") + "</span><div>" + t.rules.map(function (r) { return "<p>" + esc(r.text) + "</p>"; }).join("") + says.chip + "</div></div>" : '<p class="ch-s ch-soft">' + L("No rule of the specifications names it.", "Ninguna regla de las especificaciones lo nombra.") + "</p>") +
@@ -1095,7 +1095,7 @@ export const CHANGES_JS = String.raw`
       ["ok", "✔ " + L("Fulfilled", "Cumplido"), L("Every rule has the code that fulfills it and a test that verifies it.", "Cada regla tiene el código que la cumple y un test que la verifica.")];
     var list = '<ul class="list">' + rules.map(function (r) { return ruleHtml(ruleOf(c, r), A); }).join("") + "</ul>", k = "c|" + c.id;
     var rest = c.unaffected > 0 ? '<p class="ch-s ch-soft">' + pl(c.unaffected, "more rule of this use case does not change", "more rules of this use case do not change", "regla más de este caso no cambia", "reglas más de este caso no cambian") + "</p>" : "";
-    return '<section class="ch-card ch-tcase"><div class="sp-head"><div><h2>' + esc(caseTitle(c)) + "</h2><small>" + (c.who ? L("Who: ", "Quién: ") + esc(c.who) + " · " : "") + esc(c.feature.name) +
+    return '<section class="ch-card ch-tcase" data-spot="c|' + esc(c.id) + '"><div class="sp-head"><div><h2>' + esc(caseTitle(c)) + "</h2><small>" + (c.who ? L("Who: ", "Quién: ") + esc(c.who) + " · " : "") + esc(c.feature.name) +
       ' · <a href="' + link("code", { "case": c.id }) + '">' + L("See the code", "Ver código") + '</a> · <a href="' + link("map", { "case": c.id }) + '">' + L("See on the map", "Ver en el mapa") + "</a></small></div>" +
       '<div class="sp-actions">' + (cvr !== null ? chip(cvr >= min ? "ch-ok" : "ch-att", L(num(cvr) + " % of " + num(c.coverage.total) + " lines covered", num(cvr) + " % de " + num(c.coverage.total) + " líneas cubiertas")) : "") +
       '<span class="fd-state ' + st[0] + '" title="' + esc(st[2]) + '">' + st[1] + "</span>" + rv.chip + rv.buttons + "</div></div>" + rv.box + legsHtml(c) +
@@ -1148,7 +1148,7 @@ export const CHANGES_JS = String.raw`
     var n = fs.reduce(function (t, f) { return t + f.tests.length; }, 0), able = fs.filter(function (f) { return f.repo; }), all = able.length > 0 && able.every(function (f) { return PD && PD.this("repair", repairKey(f)); }), SHOW = 3;
     var rows = fs.map(function (f) {
       var lines = f.error.split("\n"), first = lines.filter(function (l) { return l.trim(); })[0] || L("It gives no reason.", "No dice por qué."), open = !!UI.alt["f|" + f.key], shown = open ? f.tests : f.tests.filter(function (_, i) { return i < SHOW; });
-      return '<li class="sp-rule ch-alt"><div class="ch-row ch-sp" style="align-items:flex-start"><p class="sp-text ch-m" style="font-size:13px">' + esc(first) + "</p>" + chip("ch-bad", pl(f.tests.length, "test", "tests", "test", "tests")) + "</div>" +
+      return '<li class="sp-rule ch-alt" data-spot="f|' + esc(f.key) + '"><div class="ch-row ch-sp" style="align-items:flex-start"><p class="sp-text ch-m" style="font-size:13px">' + esc(first) + "</p>" + chip("ch-bad", pl(f.tests.length, "test", "tests", "test", "tests")) + "</div>" +
         (f.where ? '<p class="ch-s ch-mid">' + L("It falls in ", "Cae en ") + "<code>" + esc(f.where) + "</code></p>" : "") +
         (f.rules.length ? '<div class="sp-ref"><span class="lbl">' + L("Rules", "Reglas") + "</span><div>" + f.rules.map(function (r) { return "<p>" + esc(r.text) + "</p>"; }).join("") + "</div></div>" : "") +
         '<ul class="ch-list ch-s">' + shown.map(function (t) { return "<li>«" + esc(t.name) + "» <code title=\"" + esc(t.file) + '">' + esc(lastOf(t.file)) + "</code></li>"; }).join("") + "</ul>" + (open && lines.length > 1 ? '<pre class="ch-pre">' + esc(f.error) + "</pre>" : "") +
@@ -1276,7 +1276,7 @@ export const CHANGES_JS = String.raw`
     placeTip();
     if (!detailOf()) return;
     if (CUR.tab === "code") paintCode();
-    else if (CUR.tab === "tests") { paintFilter(); }
+    else if (CUR.tab === "tests") { paintFilter(); tryWant(); }
     else if (CUR.tab === "map") paintMap();
   }
   function paintDetail() { setPart("ch-head", headHtml()); setPart("ch-tabs", tabsHtml()); paintBody(); }
@@ -1481,6 +1481,59 @@ export const CHANGES_JS = String.raw`
     var id = CUR.id;
     if (what === "manual") call("/api/changes/analysis?id=" + enc(id)).then(function (a) { ANA[id] = a; if (showing() && CUR.id === id) { setPart("ch-tabs", tabsHtml()); paintBody(); } }, function () {});
   });
+  // ---------- Showing what was requested in its place ----------
+  // A rule is shown here while its change is in view; otherwise, Specifications does it. What is only of a change (a piece of
+  // code, a failure) always takes to it.
+  var WANT = null;
+  function spotIn(box, id) { var xs = box && box.querySelectorAll ? box.querySelectorAll("[data-spot]") : []; for (var i = 0; i < xs.length; i++) if (xs[i].getAttribute("data-spot") === id) return xs[i]; return null; }
+  // What to show of an item in this analysis: { filter, open (its case), find }. null if it has none of it.
+  function placeOf(A, type, it) {
+    var d = it.data, k = type === "test" ? it.k : "", hit = null;
+    if (type === "repair") return failuresOf(A).some(function (f) { return f.key === d.id; }) ? { filter: UI.filter, find: function () { return spotIn(root, "f|" + d.id); } } : null;
+    if (type === "code") {
+      var t = (A.altered || []).filter(function (x) { return x.file === d.path && x.lines.some(function (l) { return l.n === d.from; }); })[0];
+      if (t) return { filter: "altered", more: true, find: function () { return spotIn(root, "a|" + t.key); } };
+    }
+    var same = function (x) {
+      if (k) return x.k === k;
+      if (type === "code") return brainOfId(x.f) === d.brain && d.rule.indexOf(x.f.slice(x.f.indexOf("/") + 1) + "/" + x.id + ": ") === 0;
+      return x.id === d.rule && (x.f === d.brain + "/" + d.feature || x.f === d.feature);
+    };
+    var rule = type !== "fix" || d.rule;
+    A.cases.forEach(function (c) {
+      if (rule) { c.rules.forEach(function (r) { var x = ruleOf(c, r), own = c.id.slice(c.id.indexOf("|") + 1) === (d["case"] || ""); if (same(x) && (!hit || (own && !hit.own))) hit = { c: c, id: "r|" + x.k, own: own }; }); return; }
+      // The same case may be written in several brains, and only one of them be here: it is the same one for whoever reads it.
+      if (c.id.slice(c.id.indexOf("|") + 1) !== d["case"] || c.feature.id.slice(c.feature.id.indexOf("/") + 1) !== d.feature) return;
+      var mine = [c.feature.id].concat(c.twins || []).indexOf(d.brain + "/" + d.feature) >= 0;
+      if (!hit || (mine && !hit.own)) hit = { c: c, id: "", own: mine };
+    });
+    return hit && { filter: "all", open: hit.c.id, find: function () { var box = spotIn(root, "c|" + hit.c.id); return hit.id ? spotIn(box, hit.id) : box; } };
+  }
+  function showPlace(p) {
+    UI.filter = p.filter; UI.caseSel = "";
+    if (p.more) UI.altMore = true;
+    if (p.open) UI.det["c|" + p.open] = true;
+    paintBody();
+    window.spotlightBrain.on(p.find);
+  }
+  // It waits for the analysis, which may still be on its way when arriving from another screen.
+  function tryWant() {
+    var A = anaOf();
+    if (!WANT || !showing() || CUR.id !== WANT.id || CUR.tab !== "tests" || !A || !detailOf()) return;
+    var w = WANT, p = placeOf(A, w.type, w.it);
+    WANT = null;
+    if (p) setTimeout(function () { if (showing()) showPlace(p); }, 0);
+  }
+  if (PD && PD.finder) PD.finder(function (type, it) {
+    if (!ED || !window.spotlightBrain) return false;
+    var own = type === "code" || type === "repair", A = showing() ? anaOf() : null;
+    if (!own && (["test", "fix"].indexOf(type) < 0 || !A || !placeOf(A, type, it))) return false;
+    var id = own ? it.data.change : CUR.id;
+    WANT = { id: id, type: type, it: it };
+    if (showing() && CUR.id === id && CUR.tab === "tests") tryWant();
+    else if (window.location) window.location.hash = href("tests", null, id);
+    return true;
+  }, true);
   window.changesBrain = { show: show, reload: function () { loadList(true); } };
 })();
 `;

@@ -1709,3 +1709,9 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Primero decide de quién es el problema.** Si cree que el test está viejo, que es el entorno o que hace falta una decisión, lo deja pendiente y dice por qué. Así un fallo que no es del código no termina en un código torcido para complacer a un test.
    - **Del navegador solo viene qué fallo es;** el error, los tests y las reglas salen de la última corrida, y si el código cambió después, pide correrlos de nuevo. Que el agente haya cambiado algo no prueba que el test pase: hay que volver a correrlos.
    - **Sin probar con un agente real:** la corrida completa se verificó con uno simulado.
+
+338. **2026-12-16 · El título de un pedido lleva a su lugar, con el resto de la pantalla al 50 %.** Lo pidió el usuario: con muchos pedidos en la lista, no se sabía de qué parte de la pantalla salía cada uno.
+   - **Vale para todos los tipos de pedido**, también los que están corriendo y los terminados. Cada pantalla dice cómo encontrar lo suyo (`requestBrain.finder`); para las demás se busca la fila de su botón «Pedir».
+   - **Una regla se muestra donde se está trabajando:** en las Pruebas del cambio abierto, si la tiene; si no, en Especificaciones. Se despliega su caso y se sacan los filtros que la tapen. Un fallo o un pedido de código llevan a su cambio.
+   - **Lo atenuado son los hermanos** de la pieza y de cada contenedor (`viewer-spotlight.ts`), porque la opacidad de un padre no se puede deshacer en un hijo. Si la pantalla se repinta, la luz sigue a la pieza. Un clic en cualquier lado, Escape o cambiar de pantalla la sacan, y ese clic hace además lo suyo.
+   - **El panel del agente no se atenúa:** desde ahí se elige el pedido siguiente. En una pantalla angosta se cierra, porque taparía lo que se quiere ver.

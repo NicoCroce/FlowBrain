@@ -149,11 +149,15 @@ function mount(options: Options = {}) {
   const request = {
     types: {} as Record<string, { items(k: string): Array<{ data: Record<string, unknown> }>; run(xs: unknown[]): { items: Array<Record<string, unknown>> }; card(x: unknown): string; md: { text(xs: unknown[]): string } }>,
     register(type: string, d: never) { request.types[type] = d; },
+    finders: [] as Array<(type: string, it: unknown) => boolean>,
+    finder(f: never) { request.finders.push(f); },
     root() {}, listen() {}, this: (_t: string, k: string) => requested.has(k),
     add: (_t: string, k: string) => { requested.add(k.replace(/^test\|/, "")); }, remove: (_t: string, k: string) => { requested.delete(k); },
     button: (o: { type: string; k: string; et: string }) => `<button type="button" data-action="request" data-type="${o.type}" data-k="${o.k}">${o.et}</button>`,
   };
+  const spots: unknown[] = [];
   const window = {
+    spotlightBrain: { on: (find: unknown) => { spots.push(find); return true; } },
     viewerBrain: { D: { features: options.features ?? [{ id: "tienda/feat-sub", specs: [{ id: "r1" }, { id: "r2" }, { id: "r4" }, { id: "r5" }] }] }, esc },
     FLOWBRAIN_EDITING: options.editing === false ? undefined : { token: "tok" },
     location: { hash: options.hash ?? "#/changes" },
@@ -169,7 +173,7 @@ function mount(options: Options = {}) {
   const button = (attrs: Record<string, string>) => ({ closest: () => ({ disabled: false, getAttribute: (k: string) => attrs[k] ?? null }) });
   const all = () => [...elements.values()].map((e) => e.innerHTML).join("\n");
   return {
-    calls, local, timers, requested, el, types: request.types,
+    calls, local, timers, requested, el, types: request.types, finders: request.finders, spots, window,
     all, root: () => html,
     go: async (hash: string) => { window.location.hash = hash; window.changesBrain!.show(); await wait(); },
     show: async () => { window.changesBrain!.show(); await wait(); return all(); },
@@ -912,6 +916,47 @@ describe("Changes: Tests", () => {
     expect(v.types["repair"]!.md.text(its)).toContain("- test/b.spec.ts::d");
     await v.click("repair-all", "");
     expect(v.requested.size).toBe(0);
+  });
+
+  describe("a request takes to its place", () => {
+    const locate = async (v: ReturnType<typeof mount>, type: string, o: object) => { const r = v.finders[0]!(type, o); await v.fire(0); return r; };
+    const K = "tienda/feat-sub|r5";
+
+    it("a rule of the change in view: its case unfolded, with no filter hiding it, and the light on it", async () => {
+      const v = mount({ hash: hashOf(ID, "tests") });
+      await v.show();
+      await v.click("tfilter", "missing");
+      expect(await locate(v, "test", { k: K, data: { case: "resume" } })).toBe(true);
+      expect(v.el("ch-filter").innerHTML).toMatch(/data-k="all" aria-pressed="true"/);
+      const h = v.el("ch-body").innerHTML;
+      expect(h).toContain('data-spot="r|' + K + '"');
+      expect(h).toMatch(/data-d="c\|tienda\/feat-sub\|resume" open/);
+      expect(v.spots).toHaveLength(1);
+    });
+
+    it("one that this change does not have is left to Specifications; also with no change in view", async () => {
+      const v = mount({ hash: hashOf(ID, "tests") });
+      await v.show();
+      expect(await locate(v, "test", { k: "tienda/feat-x|no", data: {} })).toBe(false);
+      expect(await locate(v, "write", { k: "x", data: {} })).toBe(false);
+      expect(await locate(v, "fix", { k: "x", data: { brain: "other", feature: "feat-sub", case: "resume" } })).toBe(true);
+      const list = mount({ hash: "#/changes" });
+      await list.show();
+      expect(await locate(list, "test", { k: K, data: {} })).toBe(false);
+      expect(v.spots).toHaveLength(1);
+    });
+
+    it("from another tab or screen it goes to the tests of its change and waits for the analysis", async () => {
+      const v = mount({ hash: "#/changes", analysis: { status: "done", analysis: ANALYSIS({ failures: [{ key: "f1", error: "boom", where: null, tests: [{ file: "a", name: "b" }], brain: "tienda", repo: "repo-api", rules: [] }] }) } });
+      await v.show();
+      expect(await locate(v, "repair", { k: "x", data: { id: "f1", change: ID } })).toBe(true);
+      expect(v.window.location.hash).toBe(hashOf(ID, "tests"));
+      expect(v.spots).toHaveLength(0);
+      await v.show();
+      await v.fire(0);
+      expect(v.spots).toHaveLength(1);
+      expect(v.el("ch-body").innerHTML).toContain('data-spot="f|f1"');
+    });
   });
 
   it("a failing test opens its rule and goes first; what was opened stays so when the list is repainted", async () => {

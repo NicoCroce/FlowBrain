@@ -386,7 +386,7 @@ export const SPECS_JS = String.raw`
     var says = ruleSays(e, f, "sp");
     var msg = ruleMsg(k);
     var broken = e.broken.length ? '<p class="fd-msg error sp-broken">' + L("The index no longer finds ", "El índice ya no encuentra ") + e.broken.map(function (r) { return "<code>" + esc(local(r, f.id)) + "</code>"; }).join(", ") + L(": a file moved or a test was renamed. Ask the agent to fix it.", ": se movió un archivo o cambió el nombre de un test. Pedile al agente que lo corrija.") + "</p>" : "";
-    return '<li class="sp-rule"><p class="sp-text">' + esc(e.text) + ' <span class="chip" title="' + esc(THAT_IS[e.type] || "") + '">' + esc(TYPE[e.type] || e.type) + "</span>" + (withBrain ? ' <span class="chip">' + esc(brainOf(f.id)) + "</span>" : "") + says.chip + says.links + "</p>" +
+    return '<li class="sp-rule" data-spot="r|' + esc(key(f, e)) + '"><p class="sp-text">' + esc(e.text) + ' <span class="chip" title="' + esc(THAT_IS[e.type] || "") + '">' + esc(TYPE[e.type] || e.type) + "</span>" + (withBrain ? ' <span class="chip">' + esc(brainOf(f.id)) + "</span>" : "") + says.chip + says.links + "</p>" +
       '<div class="sp-ref"><span class="lbl">' + L("Fulfilled by", "Lo cumple") + "</span><div>" + satisfies + "</div></div>" +
       '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifies + "</div></div>" + broken + says.box + actions + form + msg + "</li>";
   }
@@ -509,7 +509,7 @@ export const SPECS_JS = String.raw`
       "<p><small>" + L("Nobody has written yet what can be done with these features. The agent deduces it from the code and the tests; the ones with more tests go first.", "Nadie escribió todavía qué se puede hacer con estas funcionalidades. Las deduce el agente del código y de los tests; las que más tests tienen van primero.") + "</small></p>" +
       '<ul class="list">' + order.map(function (P) {
         var n = tc(P);
-        return '<li class="sp-row"><span><a href="#/f/' + esc(P.cards[0].id) + '">' + esc(P.name) + "</a> <small>" + (n ? pl(n, "test case", "test cases", "caso de test", "casos de test") : L("no tests", "sin tests")) + " · " + esc(P.brains.join(", ")) + "</small></span>" +
+        return '<li class="sp-row" data-spot="p|' + esc(P.id) + '"><span><a href="#/f/' + esc(P.cards[0].id) + '">' + esc(P.name) + "</a> <small>" + (n ? pl(n, "test case", "test cases", "caso de test", "casos de test") : L("no tests", "sin tests")) + " · " + esc(P.brains.join(", ")) + "</small></span>" +
           buttonRequest("write|" + P.id, "write", [P], L("Request", "Pedir")) + "</li>";
       }).join("") + "</ul></section>";
   }
@@ -1015,6 +1015,45 @@ export const SPECS_JS = String.raw`
   // The field of a rule's form, in whichever screen it is open: the one in view.
   function focusOn(field) { ["ch", "sp"].some(function (at) { var t = elem(at + "-" + field); if (!t || !t.focus || t.offsetParent === null) return false; t.focus(); return true; }); }
   function typed(id, value) { if (/^(sp|ch)-reason$/.test(id)) REASON = value; else if (/^(sp|ch)-rule-note$/.test(id)) NOTE = value; else return false; return true; }
+  // ---------- Showing what was requested in its place ----------
+  var WANT = null;
+  function spotIn(box, id) { var xs = box && box.querySelectorAll ? box.querySelectorAll("[data-spot]") : []; for (var i = 0; i < xs.length; i++) if (xs[i].getAttribute("data-spot") === id) return xs[i]; return null; }
+  function productWith(f) { return PRODUCT.filter(function (P) { return P.cards.indexOf(f) >= 0; })[0] || null; }
+  // Nothing hides it: neither the filters, nor the chosen brains, nor being folded.
+  function reveal(P, brain, C, find) {
+    if (fl.clean) fl.clean(true);
+    if (brain && !chosen(brain)) { SEL = []; ITEMS = null; PRODUCT = choose(build()); }
+    S.open[P.id] = true; save(); paintAll();
+    var box = C ? elem("sp-case-" + C.k) : null, det = box && box.querySelector ? box.querySelector("details.sp-rules") : null;
+    if (det) det.open = true;
+    window.spotlightBrain.on(find);
+  }
+  function showRequested(type, it) {
+    var x = it.data, rule = x.rule, pair = null;
+    CARDS.forEach(function (f) { if (brainOf(f.id) === x.brain && local(f.id, f.id) === x.feature) pair = pair || f; });
+    var P = pair && productWith(pair);
+    if (!P) return false;
+    if (!rule && !x.case) { reveal(P, x.brain, null, function () { return elem("sp-" + P.id) || spotIn(root, "p|" + P.id); }); return true; }
+    var k = rule ? pair.id + "|" + rule : "", holds = function (C) { return C.legs.some(function (p) { return p.f === pair && p.rules.some(function (e) { return e.id === rule; }); }); };
+    var C = P.cases.filter(function (c) { return rule ? holds(c) && (!x.case || c.id === x.case) : c.id === x.case; })[0] || (rule ? P.cases.filter(holds)[0] : null);
+    if (!rule && !C) return false;
+    reveal(P, x.brain, C, function () {
+      var box = C ? elem("sp-case-" + C.k) : root, det = box && box.querySelector ? box.querySelector("details.sp-rules") : null;
+      if (!rule) return box;
+      if (det) det.open = true;
+      return spotIn(box, "r|" + k);
+    });
+    return true;
+  }
+  PD.finder(function (type, it) {
+    if (!window.spotlightBrain || ["test", "fix", "group", "write"].indexOf(type) < 0) return false;
+    if (/^#\/specs/.test(String(location.hash))) return showRequested(type, it);
+    // The screen is painted when the address changes: from there it goes on.
+    WANT = function () { showRequested(type, it); };
+    location.hash = "#/specs";
+    return true;
+  });
+
   var FOR_OTHERS = /^(manual|save-manual|cancel-manual|automatic|rule-.+)$/;
   window.specsBrain = {
     // For other screens that show a use case (the Tests of a change): what a person said about it and how to say it, so it is
@@ -1048,6 +1087,7 @@ export const SPECS_JS = String.raw`
     show: function (feat) {
       if (feat) { var k = local(feat, feat); fl.clean(true); S.open[k] = true; FOCUS = k; save(); }
       paintAll();
+      if (WANT) { var go = WANT; WANT = null; setTimeout(go, 0); }
     }
   };
 })();

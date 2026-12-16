@@ -459,7 +459,7 @@ export const REQUEST_JS = String.raw`
     if (!rs.length) return "";
     var MAX = 200;
     var li = function (x) {
-      var r = x.r, bodyContent = r.it && d && d.card ? d.card(r.it, false) : "<code>" + esc(x.k) + "</code>";
+      var r = x.r, bodyContent = r.it && d && d.card ? titled(d.card(r.it, false), type, x.k) : "<code>" + esc(x.k) + "</code>";
       var status = r.ok ? '<p class="rq-status ok">✔ ' + TEXTS.resolved + (r.c ? " · " + textChange(r.c) : "") + "</p>" : '<p class="rq-status no">✕ ' + TEXTS.couldNot + ": " + textReason(r.m) + "</p>";
       return '<li class="sp-request-item rq-res' + (r.ok ? " ok" : " no") + '"><div>' + bodyContent + status + "</div>" + (!r.ok && r.it ? '<button type="button" class="button small" data-action="other-time" data-type="' + esc(type) + '" data-k="' + esc(x.k) + '">' + TEXTS.otherTime + "</button>" : "") + "</li>";
     };
@@ -568,6 +568,36 @@ export const REQUEST_JS = String.raw`
       return '<button type="button" class="sb' + (on ? " on" : "") + '" role="tab" aria-selected="' + on + '" data-action="stage" data-k="' + e + '">' + et[e] + ' <span class="rq-num">' + num(c[e]) + "</span></button>";
     }).join("") + "</div>";
   }
+  // ---------- Where each request comes from ----------
+  // The title of a card takes to its place, with the rest of the screen dimmed (viewer-spotlight). Each screen says how to
+  // find its things with finder(fn): fn(type, item) is true if it takes care. For the others, its "Request" button is looked
+  // for in the screen of the type.
+  var FINDERS = [], HOME = { drift: "#/contracts", assign: "#/unassigned", fidelity: "#/fidelity", draft: "#/drafts", feature: "#/features" };
+  function titled(html, type, k) {
+    return html.replace(/^<p class="(sp-text[^"]*)"([^>]*)>([\s\S]*?)<\/p>/, function (_, cls, more, text) {
+      return '<p class="' + cls + '"' + more + '><button type="button" class="rq-go" data-action="locate" data-type="' + esc(type) + '" data-k="' + esc(k) + '" title="' + esc(L("See it in its place", "Verlo en su lugar")) + '">' + text + "</button></p>";
+    });
+  }
+  function rowOf(type, k) {
+    var d = def(type), bs = document.querySelectorAll('[data-action="request"][data-type="' + type + '"]'), best = null, few = Infinity;
+    for (var i = 0; i < bs.length; i++) {
+      var ks = d && d.keys && bs[i].offsetParent !== null ? d.keys(bs[i].getAttribute("data-k"), {}) : [];
+      // A button may be of many items ("Request them all"): the one of the fewest is the nearest.
+      if (ks.indexOf(k) >= 0 && ks.length < few) { best = bs[i]; few = ks.length; }
+    }
+    return best && few === 1 ? best.closest("li, tr, article, section") : null;
+  }
+  function locate(type, k) {
+    var r = E.res[type + "|" + k], it = INDEX[type + "|" + k] || (r && r.it);
+    if (!it) return;
+    // On a narrow screen the panel covers what is going to be shown.
+    if (window.innerWidth && window.innerWidth <= 880 && E.panel) { E.panel = false; save(); paint(); }
+    if (FINDERS.some(function (f) { return f(type, it); })) return;
+    if (!HOME[type] || !window.spotlightBrain) return;
+    var tries = 0, look = function () { if (!window.spotlightBrain.on(function () { return rowOf(type, k); }) && ++tries < 20) setTimeout(look, 100); };
+    if (String(location.hash).indexOf(HOME[type]) !== 0) location.hash = HOME[type];
+    setTimeout(look, 50);
+  }
   // The list's cards, grouped by type. blocked: true for what is in a run in progress, false for the rest.
   function htmlGroups(blocked) {
     var liveItem = inBatches(), ts = typesInList(), out = [];
@@ -578,7 +608,7 @@ export const REQUEST_JS = String.raw`
     });
     return out.map(function (g) {
       return '<section class="rq-group" data-type="' + esc(g.t) + '">' + (out.length > 1 || blocked ? '<h3>' + esc(nameOf(g.t)) + ' <span class="chip">' + num(g.xs.length) + "</span></h3>" : "") + '<ul class="sp-requests">' + g.xs.map(function (x) {
-        return '<li class="sp-request-item"><div>' + (g.d && g.d.card ? g.d.card(x, blocked) : "<code>" + esc(x.k) + "</code>") + (blocked ? '<p class="rq-status na">' + TEXTS.working + "</p>" : "") + "</div>" +
+        return '<li class="sp-request-item"><div>' + (g.d && g.d.card ? titled(g.d.card(x, blocked), g.t, x.k) : "<code>" + esc(x.k) + "</code>") + (blocked ? '<p class="rq-status na">' + TEXTS.working + "</p>" : "") + "</div>" +
           (blocked ? "" : '<button type="button" class="button small" data-action="remove" data-type="' + esc(g.t) + '" data-k="' + esc(x.k) + '" aria-label="' + L("Remove from the list", "Quitar de la lista") + '">' + L("Remove", "Quitar") + "</button>") + "</li>";
       }).join("") + "</ul></section>";
     }).join("");
@@ -739,6 +769,7 @@ export const REQUEST_JS = String.raw`
     if (action === "panel") { openItem(!E.panel); return; }
     if (action === "stage") { if (STAGES.indexOf(k) >= 0) { E.stage = k; E.notices = []; save(); paint(); var p = elem("request-panel"); if (p && typeof p.scrollTop === "number") p.scrollTop = 0; } return; }
     if (action === "close-panel") { openItem(false); return; }
+    if (action === "locate") { locate(b.getAttribute("data-type"), b.getAttribute("data-k")); return; }
     if (action === "remove") { remove(b.getAttribute("data-type"), k); return; }
     // A "Request" button painted inside the panel (in what a type puts at the end, like "Request the correction").
     // Its type sees it first, in case it has to read something before (a draft's note).
@@ -797,6 +828,8 @@ export const REQUEST_JS = String.raw`
     root: function (el) { if (el && ROOTS.indexOf(el) < 0) ROOTS.push(el); },
     button: button, add: add, remove: remove, this: isIn, prune: prune, items: itemsOf, paint: paint, open: openItem,
     listen: function (f) { LISTENERS.push(f); },
+    // first: it is asked before the others (a screen that shows the same thing with more detail).
+    finder: function (f, first) { if (first) FINDERS.unshift(f); else FINDERS.push(f); },
     // The agent, for the whole viewer.
     agent: AG, providers: PROVS, provider: provider, model: model, choose: choose, selector: selector, call: call, update: update,
     jobs: function () { return JOBS; }, runs: runsVisible, run: runOf, batches: batches, runLive: runLive,

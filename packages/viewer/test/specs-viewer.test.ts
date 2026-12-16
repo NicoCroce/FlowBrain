@@ -175,7 +175,7 @@ describe("Specifications screen", () => {
     v.touch({ "data-action": "request", "data-k": "group|" });
     let p = v.panel();
     expect(p).toContain("<b>1 feature</b>");
-    expect(p).toContain('<p class="sp-text">Pagos</p>');
+    expect(p).toMatch(/<p class="sp-text"><button type="button" class="rq-go" data-action="locate" data-type="\w+" data-k="[^"]+"[^>]*>Pagos<\/button><\/p>/);
     expect(p).toContain('data-action="remove" data-type="group" data-k="front/feat-pagos"');
     v.touch({ "data-action": "request", "data-k": "write|" });
     expect(v.list()).toContain('data-k="write|" data-et="Request them all" aria-pressed="true"');

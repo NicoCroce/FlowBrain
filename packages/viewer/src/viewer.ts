@@ -9,6 +9,7 @@ import { SPECS_JS } from "./viewer-specs.js";
 import { FIDELITY_JS } from "./viewer-fidelity.js";
 import { FILTERS_JS } from "./viewer-filters.js";
 import { REQUEST_JS } from "./viewer-request.js";
+import { SPOTLIGHT_CSS, SPOTLIGHT_JS } from "./viewer-spotlight.js";
 import { graphMap3d } from "./map3d.js";
 import { GRAPH3D_JS } from "./viewer-3d.js";
 import { MAP_JS } from "./viewer-map.js";
@@ -514,7 +515,7 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .sp-agent-select { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .sp-agent-select label { display: grid; gap: 4px; font-size: 12px; color: var(--soft); } .sp-agent-select select { width: 100%; }
 .sp-totals { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); font-size: 13px; } .sp-totals b { font-size: 15px; } .sp-totals span { color: var(--soft); } .sp-totals small { color: var(--soft); }
 .sp-requests { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.sp-request-item { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); } .sp-request-item > div { min-width: 0; } .sp-request-item .sp-text { margin: 0 0 6px; font-size: 13px; }
+.sp-request-item { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); } .sp-request-item > div { min-width: 0; } .sp-request-item .sp-text { margin: 0 0 6px; font-size: 13px; } .rq-go { display: inline; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; } .rq-go:hover { color: var(--accent); text-decoration: underline; } .rq-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .sp-file { display: block; margin-top: 6px; color: var(--soft); overflow-wrap: anywhere; } .chip.sp-business { color: #7DD3FC; border-color: var(--request-in-list); }
 .sp-run { padding: 12px; border: 1px solid var(--primary); border-radius: 12px; background: var(--card); display: grid; gap: 8px; } .sp-run .sp-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; } .sp-run h3 { margin: 0; font-size: 14px; }
 .sp-run progress { width: 100%; height: 8px; accent-color: var(--primary); } .sp-repo h4 { margin: 4px 0; font-size: 13px; } .sp-repo ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
@@ -644,6 +645,7 @@ a.nb { text-decoration: none; }
 #m3-handle:hover::after, #m3-handle.on::after { background: var(--svc); }
 
 ${CHANGES_CSS}
+${SPOTLIGHT_CSS}
 @media (max-width: 900px) {
   .card { grid-template-columns: 1fr; }
   #app { grid-template-columns: 1fr; grid-template-rows: auto 70vh auto; height: auto; }
@@ -744,6 +746,7 @@ ${CHANGES_CSS}
 <script>${safeInScript(LOCALE_JS)}</script>
 <script>${safeInScript(GRAPH3D_JS)}</script>
 <script>${safeInScript(FILTERS_JS)}</script>
+<script>${safeInScript(SPOTLIGHT_JS)}</script>
 <script>${safeInScript(REQUEST_JS)}</script>
 <script>${safeInScript(PRODUCT_JS)}</script>
 <script>${safeInScript(SCREENS_JS)}</script>
