@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { QueryError, readRegistry, SIGNALS, type Registry, type Signal } from "@flowbrain/core";
 import { applyBrain, viewerHtml } from "./brains.js";
@@ -10,6 +10,7 @@ import { acceptDrafts, discardDraft, draftDiff, listDrafts, draftPath } from "./
 import { fileCode, fileDetail, edit, type Edit } from "./editing.js";
 import { L } from "./locale.js";
 import { VERSION } from "./init.js";
+import { git } from "./changes/git.js";
 import { createChangesService, type ChangesService } from "./changes/service.js";
 
 /**
@@ -146,6 +147,19 @@ export function createViewerServer(folder: string, options: { token?: string; ag
   });
   // Branches, worktrees and pull requests: it only reads git and the hosts, and runs tests when the person asks.
   const changes = options.changes ?? createChangesService(() => readRegistry(folder));
+  // Where the agent writes: the folder of each repo, with the branch it has active now.
+  const folders = async (registry: Registry) => {
+    const out = new Map<string, { name: string; branch: string | null; brains: string[] }>();
+    await Promise.all(registry.brains.flatMap((b) => b.repos.map(async (x) => {
+      const top = (await git(x.path, ["rev-parse", "--show-toplevel"]).catch(() => "")).trim();
+      if (!top) return;
+      const branch = (await git(top, ["symbolic-ref", "--short", "-q", "HEAD"], { ok: [1] }).catch(() => "")).trim() || null;
+      const e = out.get(top) ?? { name: basename(top), branch, brains: [] };
+      if (!e.brains.includes(b.name)) e.brains.push(b.name);
+      out.set(top, e);
+    })));
+    return [...out.values()].map((x) => ({ ...x, brains: x.brains.sort() })).sort((a, b) => (a.name < b.name ? -1 : 1));
+  };
   const port = () => (server.address() as { port: number } | null)?.port ?? 0;
   const own = () => new Set([`127.0.0.1:${port()}`, `localhost:${port()}`]);
 
@@ -200,7 +214,7 @@ export function createViewerServer(folder: string, options: { token?: string; ag
         }),
       };
     }
-    if (req.method === "GET" && url.pathname === "/api/agent") return { json: { unavailable: agent.unavailable(), providers: agent.providers(), jobs: agent.list(), runs: agent.runs() } };
+    if (req.method === "GET" && url.pathname === "/api/agent") return { json: { unavailable: agent.unavailable(), providers: agent.providers(), jobs: agent.list(), runs: agent.runs(), folders: await folders(registry) } };
     if (req.method === "POST" && url.pathname === "/api/agent/run") {
       // A batch: rules to test (Specifications, `type` test or no type), files to assign (Unassigned),
       // features, cases and rules to group, write or fix (Specifications), features to describe or

@@ -189,6 +189,8 @@ export const REQUEST_JS = String.raw`
   var nameOf = function (type) { var d = def(type); return d && d.name ? d.name : type; };
 
   // ---------- The agent: provider, model and what is running ----------
+  // FOLDERS: the folders of the repos, with their active branch: what the agent writes stays there.
+  var FOLDERS = [];
   var JOBS = [], RUNS = [], WAIT = null, LISTENERS = [], ASKING = false, ERROR = "", NOTE = "";
   var live = function (t) { return t.status === "queued" || t.status === "running"; };
   var status = function (e) {
@@ -245,7 +247,7 @@ export const REQUEST_JS = String.raw`
     var p;
     try { p = call("/api/agent"); } catch (e) { return; }
     p.then(function (j) {
-      JOBS = j.jobs || []; RUNS = j.runs || [];
+      JOBS = j.jobs || []; RUNS = j.runs || []; FOLDERS = j.folders || [];
       clear();
       var reload = finish();
       warn("jobs"); paint();
@@ -737,7 +739,16 @@ export const REQUEST_JS = String.raw`
     var c = elem("header"), root = typeof document !== "undefined" ? document.documentElement : null;
     if (c && c.offsetHeight && root && root.style && root.style.setProperty) root.style.setProperty("--header-height", c.offsetHeight + "px");
   }
-  function openItem(open) { E.panel = open; if (open) E.notices = []; save(); paint(); }
+  function openItem(open) { E.panel = open; if (open) E.notices = []; save(); paint(); if (open) update(); }
+  // In which branch the agent is going to write what these items ask for, in words (HTML). Empty if it is not known.
+  function whereWritten(its) {
+    var by = {}, names = [];
+    FOLDERS.filter(function (f) { return its.some(function (x) { return f.brains.indexOf(x.brain) >= 0; }); }).forEach(function (f) { var b = f.branch || ""; if (!by[b]) { by[b] = []; names.push(b); } by[b].push(f.name); });
+    if (!names.length) return "";
+    return L("It writes in your folder, without committing. Active branch: ", "Escribe en tu carpeta, sin commitear. Rama activa: ") + names.sort().map(function (b) {
+      return (b ? "<b>" + esc(b) + "</b>" : L("none (a detached commit)", "ninguna (un commit suelto)")) + " (" + by[b].map(esc).join(", ") + ")";
+    }).join(" · ");
+  }
 
   // ---------- New data, by itself ----------
   // Each screen builds its indexes once, with the page's data: bringing the new ones means reloading it. It
@@ -834,7 +845,7 @@ export const REQUEST_JS = String.raw`
     root: function (el) { if (el && ROOTS.indexOf(el) < 0) ROOTS.push(el); },
     button: button, add: add, remove: remove, this: isIn, prune: prune, items: itemsOf, paint: paint, open: openItem,
     /** An error of the agent as it is shown: the missing session, in the viewer's language; the rest, as it came. */
-    said: said,
+    said: said, whereWritten: whereWritten,
     listen: function (f) { LISTENERS.push(f); },
     // first: it is asked before the others (a screen that shows the same thing with more detail).
     finder: function (f, first) { if (first) FINDERS.unshift(f); else FINDERS.push(f); },

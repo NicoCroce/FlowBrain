@@ -818,7 +818,7 @@ export const SPECS_JS = String.raw`
     items: ofButton,
     repaint: function () { paintList(); },
     order: function (a, b) { return businessFirst(a.data, b.data); },
-    summary: function (its) { var neg = its.filter(function (it) { return it.data.type === "business"; }).length; return [L(neg + " business (they go first) · " + (its.length - neg) + " screen", neg + " de negocio (van primero) · " + (its.length - neg) + " de pantalla")]; },
+    summary: function (its) { var neg = its.filter(function (it) { return it.data.type === "business"; }).length; return [L(neg + " business (they go first) · " + (its.length - neg) + " screen", neg + " de negocio (van primero) · " + (its.length - neg) + " de pantalla"), PD.whereWritten ? PD.whereWritten(its) : ""]; },
     cost: function (mo) { return typeof mo.costByRuleUsd === "number" ? mo.costByRuleUsd : null; },
     run: function (its) { return { type: "test", rules: its.map(function (it) { var x = it.data; return { brain: x.brain, feature: x.feature, rule: x.rule, repo: x.repo, line: lineOfRule(x) }; }) }; },
     md: { file: "requested-tests.md", text: function (its) { return mdOfList(its.map(function (it) { return it.data; })); } },

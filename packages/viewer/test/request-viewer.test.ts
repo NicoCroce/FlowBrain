@@ -268,6 +268,22 @@ describe("the agent request (single component)", () => {
     expect(g.res["fix|web/feat-c|rule|r1"]!.it.type).toBe("fix");
   });
 
+  it("says in which branch it is going to write, as the folder has it now", async () => {
+    const folders = [{ name: "shop", branch: "feat/x", brains: ["web", "api"] }, { name: "other", branch: null, brains: ["other"] }];
+    let asked = 0;
+    const fetch = (url: string) => { if (url === "/api/agent") asked++; return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ jobs: [], runs: [], folders }) }); };
+    const v = mount({ agent: true, fetch });
+    await wait();
+    const P = v.P as unknown as { whereWritten(x: object[]): string; open(o: boolean): void };
+    expect(P.whereWritten([{ brain: "web" }, { brain: "api" }])).toBe("It writes in your folder, without committing. Active branch: <b>feat/x</b> (shop)");
+    expect(P.whereWritten([{ brain: "other" }])).toContain("none (a detached commit) (other)");
+    expect(P.whereWritten([{ brain: "unknown" }])).toBe("");
+    // It may have changed since: opening the panel asks again.
+    const before = asked;
+    P.open(true);
+    expect(asked).toBe(before + 1);
+  });
+
   it("with an agent: it estimates the total cost, Request all sends one run per type and follows each; what is resolved leaves the list", async () => {
     const calls: Array<{ url: string; body: Record<string, any> | null }> = [];
     const status: { jobs: Array<Record<string, unknown>>; runs: Array<Record<string, unknown>> } = { jobs: [], runs: [] };

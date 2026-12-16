@@ -121,6 +121,33 @@ describe("readChanges", () => {
     expect(r.list.analyzing).toBe(0);
   });
 
+  it("a branch merged with a squash is merged, even if the base went on; what is uncommitted in it is still shown, alone", async () => {
+    const top = join(dir, "squash");
+    await mkdir(top);
+    await g(top, "init", "-q", "-b", "main");
+    await commit(top, "a.txt", "one\ntwo\nthree\n", "c0");
+    await g(top, "checkout", "-q", "-b", "done");
+    await commit(top, "a.txt", "ONE\ntwo\nthree\n", "d1");
+    await commit(top, "b.txt", "b\n", "d2");
+    await g(top, "checkout", "-q", "-b", "half");
+    await commit(top, "c.txt", "c\n", "not merged");
+    await g(top, "checkout", "-q", "main");
+    await g(top, "merge", "-q", "--squash", "done");
+    await g(top, "commit", "-q", "-m", "done (#1)");
+    // The same lines change again: merging it now would conflict, and it is merged all the same.
+    await commit(top, "a.txt", "ONE again\ntwo\nthree\n", "c1");
+    const read = async () => (await readChanges(registry({ brain: "web", paths: [top] }), { prs: reader([]) }));
+    let r = await read();
+    expect(r.list.changes.map((c) => c.title)).toEqual(["half"]);
+    expect(r.list.repos[0]!.counts).toMatchObject({ branches: 2, merged: 1 });
+    await g(top, "checkout", "-q", "done");
+    await writeFile(join(top, "new.txt"), "new\n");
+    r = await read();
+    const left = r.list.changes.find((c) => c.title === "done")!;
+    expect(left).toMatchObject({ kind: "worktree", ahead: 0 });
+    expect(r.targets.get(left.id)).toMatchObject({ uncommitted: true, base: left.head });
+  });
+
   it("branches: kinds, publication, uncommitted checkout and the checks of the list", async () => {
     const r = await readChanges(registry({ brain: "web", paths: [work] }), { prs: reader(prs()) });
     const by = (id: string) => r.list.changes.find((c) => c.id === `web/repo-shop~${id}`)!;
