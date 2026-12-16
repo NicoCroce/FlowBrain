@@ -43,7 +43,7 @@ export const CHANGES_JS = String.raw`
   var DET = {}, ANA = {}, DIFFS = {}, CONF = {}, UI = null;
   var SPLIT = store(KEY_SPLIT) === "1", LASTHASH = null, SIG = "";
   var QUEUE = [], INFLIGHT = 0, IO = null;
-  var newUi = function () { return { caseSel: "", unc: false, mapCase: null, mapAll: false, mapMore: false, mapRest: false, mapOpen: {}, mapWay: {}, det: {}, moreCases: false, mapSel: "", opened: {}, full: {}, filter: "all", runErr: "" }; };
+  var newUi = function () { return { caseSel: "", unc: false, mapCase: null, mapAll: false, mapMore: false, mapRest: false, mapOpen: {}, mapWay: {}, det: {}, blk: {}, ctx: {}, moreCases: false, mapSel: "", opened: {}, full: {}, filter: "all", runErr: "" }; };
   UI = newUi();
   var SEEN = (function () { try { var o = JSON.parse(store(KEY_SEEN) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (e) { return {}; } })();
 
@@ -558,11 +558,11 @@ export const CHANGES_JS = String.raw`
   }
 
   // The rows of a diff. Coverage is by the number of the new line.
-  function rowsUnified(lines, cov, ext) {
+  function rowsUnified(lines, cov, ext, at) {
     return lines.map(function (l) {
       if (l.k === "@") return '<div class="ch-ln hunk"><span class="cv"></span><span class="hk">⋯ ' + esc(l.text) + "</span></div>";
       var c = l.k !== "-" && l.n != null && cov ? cov[l.n] : null;
-      return '<div class="ch-ln ' + (l.k === "+" ? "add" : l.k === "-" ? "del" : "") + '"><span class="cv ' + (c === "covered" ? "c" : c === "uncovered" ? "u" : "") + '"></span><span class="no">' + (l.o == null ? "" : l.o) + '</span><span class="no">' + (l.n == null ? "" : l.n) + '</span><span class="sg">' + (l.k === "+" ? "+" : l.k === "-" ? "−" : "") + '</span><span class="tx">' + tok(l.text, ext) + "</span></div>";
+      return '<div class="ch-ln ' + (l.k === "+" ? "add" : l.k === "-" ? "del" : "") + (at && l.n === at ? " at" : "") + '"><span class="cv ' + (c === "covered" ? "c" : c === "uncovered" ? "u" : "") + '"></span><span class="no">' + (l.o == null ? "" : l.o) + '</span><span class="no">' + (l.n == null ? "" : l.n) + '</span><span class="sg">' + (l.k === "+" ? "+" : l.k === "-" ? "−" : "") + '</span><span class="tx">' + tok(l.text, ext) + "</span></div>";
     }).join("");
   }
   function rowsSplit(lines, cov, ext) {
@@ -694,11 +694,72 @@ export const CHANGES_JS = String.raw`
   };
   // What the person opened or closed stays so when the results of a run repaint the list.
   var isOpen = function (k, byDefault) { return (UI.det[k] === undefined ? byDefault : UI.det[k]) ? " open" : ""; };
-  function fileHtml(ref) {
-    var m = /^(?:[^:]*:)?([^#]+)(?:#L?(\d+))?/.exec(ref), path = m ? m[1] : ref, d = detailOf();
-    var hits = d ? d.files.filter(function (f) { return f.path === path || f.path.slice(-path.length - 1) === "/" + path; }) : [];
-    var code = '<code title="' + esc(path + (m && m[2] ? " L" + m[2] : "")) + '">' + esc(lastOf(path)) + "</code>";
-    return hits.length === 1 ? '<a href="' + link("code", { file: hits[0].path }) + '">' + code + "</a>" : code;
+  // ---------- The code of a rule or a test, in its place ----------
+  // The name opens the block under it: only its lines, with what the change adds and deletes. "See around it" brings the
+  // whole file to the same box. Several can be open, and a repaint leaves them as they were.
+  var BK = {}, CODES = {}, BIDS = {}, NBID = 0;
+  var bidOf = function (k) { return (BIDS[k] = BIDS[k] || "ch-bk-" + (++NBID)); };
+  var ckey = function (o) { return CUR.id + "|" + o.path + "|" + (o.line || ""); };
+  function blockButton(o) {
+    BK[o.k] = o;
+    return '<button type="button" class="ch-bb' + (o.name ? " name" : "") + '" data-a="block" data-k="' + esc(o.k) + '" data-f="' + esc(o.k) + '" aria-expanded="' + !!UI.blk[o.k] + '" aria-controls="' + bidOf(o.k) + '" title="' + esc(o.path + (o.line ? " L" + o.line : "")) + '">' + o.label + "</button>";
+  }
+  var blockBox = function (o) { return '<div id="' + bidOf(o.k) + '">' + blockHtml(o.k) + "</div>"; };
+  function blockHtml(k) {
+    var o = BK[k], c = o && UI.blk[k] ? CODES[ckey(o)] : null;
+    if (!o || !UI.blk[k]) return "";
+    if (!c || c.loading) return '<p class="ch-s ch-soft" role="status">' + L("Loading the code…", "Cargando el código…") + "</p>";
+    if (c.error) return '<p class="ch-s ch-soft">' + L("The code could not be read: ", "No se pudo leer el código: ") + esc(c.error) + ' <button type="button" class="ch-b" data-a="block-retry" data-k="' + esc(k) + '">' + L("Try again", "Reintentar") + "</button></p>";
+    var d = c.d, from = o.from && o.to ? o.from : d.block ? d.block.from : null, to = o.from && o.to ? o.to : d.block ? d.block.to : null, all = from === null || !!UI.ctx[k];
+    if (!d.lines.length) return '<p class="ch-s ch-soft">' + L("There is no code to show: ", "No hay código para mostrar: ") + esc(d.reason || "") + "</p>";
+    var rows = all ? d.lines : linesIn(d.lines, from, to), A = anaOf();
+    // A line the page cites and the file no longer has: the whole file, and it is said.
+    var lost = o.line && from === null ? '<p class="ch-s ch-soft">' + L("Its block was not found in this version of the file: here it is whole.", "No se encontró su bloque en esta versión del archivo: acá está entero.") + "</p>" : "";
+    return '<div class="ch-bx' + (d.changed ? "" : " same") + '"><div class="ch-row ch-sp ch-bxh"><span class="ch-m ch-mid">' + esc(d.path) + (all || from === null ? "" : from === to ? L(" · line ", " · línea ") + from : L(" · lines " + from + " to " + to, " · líneas " + from + " a " + to)) + '</span><span class="ch-row ch-s">' +
+      (from === null ? "" : '<button type="button" class="ch-bl" data-a="block-ctx" data-k="' + esc(k) + '" aria-pressed="' + all + '">' + (all ? L("Only the block", "Solo el bloque") : L("See around it", "Ver el contexto")) + "</button>") +
+      (d.changed ? '<a href="' + link("code", { file: d.path }) + '">' + L("See its diff", "Ver su diff") + "</a>" : '<span class="ch-soft">' + L("Does not change", "No cambia") + "</span>") + "</span></div>" + lost +
+      '<div class="ch-code" role="region" tabindex="0" aria-label="' + esc(d.path) + '"><div class="ch-in">' + rowsUnified(rows, A && A.coverage.lines ? A.coverage.lines[d.path] : null, extOf(d.path), o.mark || (all ? from : null)) + "</div></div></div>";
+  }
+  // The lines from one number to another, with the deleted ones that were among them.
+  function linesIn(lines, from, to) {
+    var out = [], last = 0, gone = [];
+    lines.forEach(function (l) {
+      if (l.n === null) { gone.push(l); return; }
+      // What was deleted just before the first line is of the block only if that line takes its place.
+      if (l.n >= from && l.n <= to) out = out.concat(l.n > from || l.k === "+" ? gone : [], [l]);
+      gone = []; last = l.n;
+    });
+    return out;
+  }
+  function paintBlock(k) {
+    var e = elem(bidOf(k));
+    if (!e) return;
+    e.innerHTML = blockHtml(k);
+    // The box opens on the line that matters: the one the rule cites or, in the whole file, where the block starts.
+    var box = e.querySelector ? e.querySelector(".ch-code") : null, at = box ? box.querySelector(".ch-ln.at") : null;
+    if (at) box.scrollTop = Math.max(0, at.offsetTop - box.offsetTop - 63);
+  }
+  function wantBlock(k) {
+    var o = BK[k], id = CUR.id, ck = ckey(o);
+    if (CODES[ck] && !CODES[ck].error) return;
+    CODES[ck] = { loading: true };
+    var end = function (v) { CODES[ck] = v; if (CUR && CUR.id === id && CUR.tab === "tests") Object.keys(UI.blk).forEach(function (x) { if (UI.blk[x] && BK[x] && ckey(BK[x]) === ck) paintBlock(x); }); };
+    call("/api/changes/code?id=" + enc(id) + "&path=" + enc(o.path) + (o.line ? "&line=" + o.line : "")).then(function (d) { end({ d: d }); }, function (e) { end({ error: e.message }); });
+  }
+  // The files that fulfill a rule. One of another repository is only named: its code is not in this change.
+  function fulfilledHtml(x) {
+    var r = x.r, d = detailOf(), boxes = "", seen = {};
+    var names = r.code.map(function (c, i) {
+      var m = /^(?:[^:]*:)?([^#]+)/.exec(c.file), path = c.path || (m ? m[1] : c.file), same = c.file + "|" + c.from + "|" + c.line;
+      if (seen[same]) return "";
+      seen[same] = true;
+      if (c.path === null) return '<code title="' + esc(c.file) + '">' + esc(lastOf(path)) + "</code>";
+      var changes = !!d && d.files.some(function (f) { return f.path === c.path; });
+      var o = { k: "f|" + x.c.id + "|" + r.id + "|" + i, path: c.path, line: c.line, from: c.from, to: c.to, mark: c.line, label: "<code>" + esc(lastOf(path)) + "</code>" };
+      boxes += blockBox(o);
+      return blockButton(o) + (changes ? '<span class="ch-dot" role="img" aria-label="' + esc(L("Changes in this branch", "Cambia en esta rama")) + '" title="' + esc(L("Changes in this branch", "Cambia en esta rama")) + '"></span>' : "");
+    }).filter(Boolean).join(" ");
+    return (names || '<span class="sp-wrong">' + L("doesn't say which file fulfills it", "no dice qué archivo la cumple") + "</span>") + boxes;
   }
   function verifiedHtml(x, A) {
     var r = x.r, n = r.tests.length;
@@ -713,15 +774,18 @@ export const CHANGES_JS = String.raw`
     else if (ok === n) sum = '<span class="sp-well">✔ ' + (n === 1 ? L("1 test passes", "1 test pasa") : L(num(n) + " tests pass", num(n) + " tests pasan")) + "</span>";
     else sum = of + (ran ? ' <span class="ch-soft">(' + [[ok, L("passed", ok === 1 ? "pasó" : "pasaron")], [count("skipped"), L("skipped", count("skipped") === 1 ? "saltado" : "saltados")], [count("not_run"), L("not run", "sin correr")]].filter(function (y) { return y[0]; }).map(function (y) { return num(y[0]) + " " + y[1]; }).join(", ") + ")</span>" : "");
     var k = "t|" + x.c.id + "|" + r.id;
-    return '<details class="ch-vt" data-d="' + esc(k) + '"' + isOpen(k, bad > 0) + "><summary>" + sum + "</summary><ul>" + r.tests.map(function (t) {
+    return '<details class="ch-vt" data-d="' + esc(k) + '"' + isOpen(k, bad > 0) + "><summary>" + sum + "</summary><ul>" + r.tests.map(function (t, i) {
       var res = RESULT[t.result] || [t.result, t.result];
-      return "<li><span>" + (t.name ? "«" + esc(t.name) + "»" : L("The whole file", "Todo el archivo")) + (t.change ? " " + chip("", t.change === "added" ? L("New", "Nuevo") : L("Edited", "Editado"), t.change === "added" ? L("This change writes it", "Lo escribe este cambio") : L("It existed and this change edits it", "Ya existía y este cambio lo edita")) : "") + '</span><small><code title="' + esc(t.file) + '">' + esc(lastOf(t.file)) + "</code>" + (ran ? ' · <span class="ch-res ' + esc(t.result) + '">' + esc(L(res[0], res[1])) + "</span>" : "") + "</small>" + (t.error ? '<pre class="ch-pre">' + esc(t.error) + "</pre>" : "") + "</li>";
+      var label = t.name ? "«" + esc(t.name) + "»" : L("The whole file", "Todo el archivo");
+      // One of another repository (it keeps its "repo:") has no code here.
+      var o = t.file.indexOf(":") < 0 ? { k: "b|" + x.c.id + "|" + r.id + "|" + i, path: t.file, line: t.line, name: true, label: label } : null;
+      return "<li><span>" + (o ? blockButton(o) : label) + (t.change ? " " + chip("", t.change === "added" ? L("New", "Nuevo") : L("Edited", "Editado"), t.change === "added" ? L("This change writes it", "Lo escribe este cambio") : L("It existed and this change edits it", "Ya existía y este cambio lo edita")) : "") + '</span><small><code title="' + esc(t.file) + '">' + esc(lastOf(t.file)) + "</code>" + (ran ? ' · <span class="ch-res ' + esc(t.result) + '">' + esc(L(res[0], res[1])) + "</span>" : "") + "</small>" + (t.error ? '<pre class="ch-pre">' + esc(t.error) + "</pre>" : "") + (o ? blockBox(o) : "") + "</li>";
     }).join("") + "</ul></details>";
   }
   function ruleHtml(x, A) {
     var r = x.r, ty = TYPE(r.type), brain = brainOfId(x.f);
     return '<li class="sp-rule"><p class="sp-text">' + esc(r.text) + ' <span class="chip" title="' + esc(ty[1]) + '">' + esc(ty[0]) + "</span>" + (x.c.twins && brain ? ' <span class="chip">' + esc(brain) + "</span>" : "") + (r.how === "reached" ? ' <span class="chip" title="' + esc(L("Its own code does not change", "Su propio código no cambia")) + '">' + L("Uses code that changed", "Usa código que cambió") + "</span>" : "") + "</p>" +
-      '<div class="sp-ref"><span class="lbl">' + L("Fulfilled by", "Lo cumple") + "</span><div>" + (r.files.length ? r.files.map(fileHtml).filter(function (h, i, hs) { return hs.indexOf(h) === i; }).join(" ") : '<span class="sp-wrong">' + L("doesn't say which file fulfills it", "no dice qué archivo la cumple") + "</span>") + "</div></div>" +
+      '<div class="sp-ref"><span class="lbl">' + L("Fulfilled by", "Lo cumple") + "</span><div>" + fulfilledHtml(x) + "</div></div>" +
       '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifiedHtml(x, A) + "</div></div></li>";
   }
   function caseHtml(c, A, alone) {
@@ -910,6 +974,9 @@ export const CHANGES_JS = String.raw`
     if (a === "full") { var h = d.files[Number(k)]; UI.full[h.path] = !UI.full[h.path]; UI.opened[h.path] = true; paintFile(Number(k)); wantDiff(Number(k)); return; }
     if (a === "retry-diff") { var j = d.files[Number(k)]; delete DIFFS[dkey(j.path, !!UI.full[j.path])]; paintFile(Number(k)); wantDiff(Number(k)); return; }
     if (a === "tfilter") { UI.filter = k; UI.det = {}; paintBody(); return; }
+    if (a === "block") { UI.blk[k] = !UI.blk[k]; if (b && b.setAttribute) b.setAttribute("aria-expanded", String(UI.blk[k])); if (UI.blk[k]) wantBlock(k); paintBlock(k); return; }
+    if (a === "block-ctx") { UI.ctx[k] = !UI.ctx[k]; paintBlock(k); return; }
+    if (a === "block-retry") { wantBlock(k); paintBlock(k); return; }
     if (a === "run") { CONF[id] = true; UI.runErr = ""; paintBody(); return; }
     if (a === "run-no") { delete CONF[id]; paintBody(); return; }
     if (a === "run-go") {

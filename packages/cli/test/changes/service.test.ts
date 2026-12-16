@@ -69,6 +69,20 @@ describe("changes service", () => {
     expect((await s.list()).changes.find((c) => c.number === 84)!.state).toBe("problems");
   }, 120_000);
 
+  it("gives the code of a rule and the block of its test, as the change leaves them", async () => {
+    const a = await analyzed(idOf(84));
+    const rule = a.cases.find((c) => c.name === "Pause a subscription")!.rules[0]!;
+    expect(rule.code).toMatchObject([{ path: "src/subscription.service.ts", line: 8 }]);
+    expect(rule.code[0]!.from).toBeLessThanOrEqual(8);
+    expect(rule.code[0]!.to).toBeGreaterThanOrEqual(8);
+    expect(rule.tests[0]).toMatchObject({ file: "test/pause.test.ts", line: 2 });
+    const c = await s.code(idOf(84), "test/pause.test.ts", 2);
+    expect(c).toMatchObject({ changed: true, block: { from: 2, to: 2 } });
+    expect(c.lines.find((l) => l.n === 2)!.text).toContain("pauses a subscription");
+    // One the change does not touch is read too.
+    expect(await s.code(idOf(84), "test/renew.test.ts", 1)).toMatchObject({ changed: false });
+  }, 120_000);
+
   // The fake runner is a script with a shebang: Windows does not start it.
   it.skipIf(process.platform === "win32")("runs its tests only when asked, and crosses results and coverage with rules, cases and map", async () => {
     const started = await s.runTests(idOf(84));
@@ -95,6 +109,9 @@ describe("changes service", () => {
     await expect(s.detail("/etc/passwd")).rejects.toThrow(/no such change/);
     await expect(s.diff(idOf(84), "../../../etc/passwd", true)).rejects.toThrow();
     await expect(s.diff(idOf(84), "src/db.ts", true)).rejects.toThrow();
+    // The code shown in place: only of the files its rules name.
+    await analyzed(idOf(84));
+    for (const path of ["../../../etc/passwd", "src/db.ts", ".env", null]) await expect(s.code(idOf(84), path, null)).rejects.toThrow(/no rule of this change names that file/);
   });
 
   it("is served with the page's token only", async () => {

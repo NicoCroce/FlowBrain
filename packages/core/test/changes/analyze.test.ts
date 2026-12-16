@@ -144,7 +144,7 @@ describe("analyzeChange", () => {
   });
 
   it("without results every test is not_run", () => {
-    expect(byId("a").rules[0]!.tests).toEqual([{ file: "test/pay.test.ts", name: "charges the card", result: "not_run", change: null }]);
+    expect(byId("a").rules[0]!.tests).toEqual([{ file: "test/pay.test.ts", line: 3, name: "charges the card", result: "not_run", change: null }]);
   });
 
   it("finds a result by the bare name, by the full name with its describe and by the name with the group", () => {
@@ -157,7 +157,7 @@ describe("analyzeChange", () => {
 
   it("a test of the whole file gives one row: failed if any failed, passed if all passed", () => {
     const rows = (r: Array<{ name: string; result: "passed" | "failed" | "skipped" }>) => run({ results: { byFile: new Map([["test/pay.test.ts", r]]) } }).cases.find((c) => c.id === "b/feat-pay|")!.rules[0]!.tests;
-    expect(rows([{ name: "x", result: "passed" }, { name: "y", result: "failed" }])).toEqual([{ file: "test/pay.test.ts", name: null, result: "failed", change: null }]);
+    expect(rows([{ name: "x", result: "passed" }, { name: "y", result: "failed" }])).toEqual([{ file: "test/pay.test.ts", line: null, name: null, result: "failed", change: null }]);
     expect(rows([{ name: "x", result: "passed" }, { name: "y", result: "skipped" }])[0]!.result).toBe("passed");
     expect(rows([{ name: "x", result: "skipped" }])[0]!.result).toBe("skipped");
     expect(run().cases.find((c) => c.id === "b/feat-pay|")!.rules[0]!.tests[0]!.result).toBe("not_run");

@@ -24,7 +24,7 @@ describe("a change split by folder", () => {
 });
 
 describe("the same use case in two brains", () => {
-  const rule = (id: string, text: string, file: string) => ({ id, text, type: "business", how: "changed" as const, files: [file], tests: [], missing: true });
+  const rule = (id: string, text: string, file: string) => ({ id, text, type: "business", how: "changed" as const, files: [file], code: [], tests: [], missing: true });
   const one = (id: string, name: string, how: "changed" | "reached", rules: ReturnType<typeof rule>[]): ChangeCase => ({ id, name, who: null, feature: { id: id.split("|")[0]!, name: "Orders" }, how, rules, unaffected: 1, files: [`${id[0]}.ts`], coverage: { covered: 1, total: 2 } });
   it("is one case, with the rules of both and each file saying its brain", () => {
     const j = joinTwins([

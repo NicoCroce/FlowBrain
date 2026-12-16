@@ -3,8 +3,8 @@ import { mkdir, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
-  analysisChecks, analyzeChange, changedCoverage, changedLines, changedSymbols, changeState, joinParts, loadContext, parseCoverage, QueryError, relativeReport, scopeDiff, scopeFiles, splitByPrefix, totalCoverage, withoutPrefix, writeAtomic,
-  type AnalysisAnswer, type ChangeAnalysis, type ChangeCheck, type ChangeDetail, type ChangesList, type ChangeSummary, type Context, type CoverageState, type FileDiff, type Registry, type TestRunState,
+  analysisChecks, analyzeChange, blockAt, changedCoverage, changedLines, changedSymbols, changeState, joinParts, loadContext, parseCoverage, QueryError, relativeReport, scopeDiff, scopeFiles, splitByPrefix, totalCoverage, withoutPrefix, writeAtomic,
+  type AnalysisAnswer, type ChangeAnalysis, type ChangeCheck, type ChangeDetail, type ChangesList, type ChangeSummary, type Context, type CoverageState, type FileCode, type FileDiff, type Registry, type TestRunState,
 } from "@flowbrain/core";
 import { diffReader } from "./diff.js";
 import { git } from "./git.js";
@@ -23,6 +23,8 @@ export interface ChangesService {
   list(refresh?: boolean): Promise<ChangesList>;
   detail(id: unknown): Promise<ChangeDetail>;
   diff(id: unknown, path: unknown, full: boolean): Promise<FileDiff>;
+  /** The code of a file some rule of the change cites or is verified by, and the block that starts at `line`. */
+  code(id: unknown, path: unknown, line: number | null): Promise<FileCode>;
   /** Starts the analysis if there is none for what the change is now, and says how it goes. */
   analysis(id: unknown): Promise<AnalysisAnswer>;
   reanalyze(id: unknown): Promise<AnalysisAnswer>;
@@ -368,6 +370,17 @@ export function createChangesService(registry: () => Promise<Registry>, options:
       const { r, c } = await find(id);
       if (typeof path !== "string" || !path) throw new QueryError("invalid_parameter", "path is missing");
       return parts.diff.file(targetOf(r, c), path, full);
+    },
+    async code(id, path, line) {
+      const { r, c } = await find(id);
+      const t = targetOf(r, c);
+      const a = entries.get(c.id)?.analysis;
+      // Only what the analysis names: with files on disk, any other path could be one that git ignores.
+      const cited = a?.cases.some((x) => x.rules.some((y) => y.code.some((z) => z.path === path) || y.tests.some((z) => z.file === path)));
+      if (typeof path !== "string" || !cited) throw new QueryError("invalid_parameter", "no rule of this change names that file");
+      const { lines, changed, reason } = await parts.diff.code(t, path);
+      const now = lines.filter((l) => l.n !== null).map((l) => l.text);
+      return { path, lines, changed, block: line === null ? null : blockAt(now, line), ...(reason ? { reason } : {}) };
     },
     async analysis(id) {
       const { r, c } = await find(id);

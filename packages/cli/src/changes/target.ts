@@ -51,6 +51,8 @@ export interface DiffReader {
   files(t: ChangeTarget): Promise<ChangeFile[]>;
   /** One file, with 3 lines of context, or whole with `full`. `path` must be one of `files(t)`. */
   file(t: ChangeTarget, path: string, full: boolean): Promise<FileDiff>;
+  /** One file whole, as the change leaves it, whether the change touches it or not. */
+  code(t: ChangeTarget, path: string): Promise<FileDiff & { changed: boolean }>;
   /** Unified diff with no context (`-U0`, `a/` and `b/` prefixes) of every text file, new ones included: the input of `risk`. */
   raw(t: ChangeTarget): Promise<string>;
 }

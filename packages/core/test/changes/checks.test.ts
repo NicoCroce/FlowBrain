@@ -3,7 +3,7 @@ import { analysisChecks, changeState, type ChangeCase, type ChangeCheck, type Ch
 
 const run = (o: Partial<TestRunState> = {}): TestRunState => ({ status: "done", command: "npm test", folder: "/r", passed: 3, failed: 0, skipped: 1, ...o });
 const cov = (o: Partial<CoverageState> = {}): CoverageState => ({ changed: { covered: 8, total: 10 }, repo: null, minimum: 80, lines: {}, files: {}, source: null, ...o });
-const rule = (id: string, missing: boolean): ChangeRule => ({ id, text: id, type: "business", how: "changed", files: [], tests: [], missing });
+const rule = (id: string, missing: boolean): ChangeRule => ({ id, text: id, type: "business", how: "changed", files: [], code: [], tests: [], missing });
 const kase = (feature: string, ...rules: ChangeRule[]): ChangeCase => ({ id: `b/${feature}|c`, name: "c", who: null, feature: { id: `b/${feature}`, name: feature }, how: "changed", rules, unaffected: 0, files: [], coverage: null });
 const check = (a: Parameters<typeof analysisChecks>[0], id: ChangeCheck["id"]) => analysisChecks(a).find((c) => c.id === id)!;
 

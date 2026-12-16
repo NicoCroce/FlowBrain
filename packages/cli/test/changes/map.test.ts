@@ -112,7 +112,7 @@ const useCase = (id: string, files: string[]): ChangeCase => ({
   who: null,
   feature: { id: "back/feat-pedidos", name: "Orders" },
   how: "changed",
-  rules: [{ id: `${id}-rule`, text: id, type: "business", how: "changed", files: files, tests: [], missing: true }],
+  rules: [{ id: `${id}-rule`, text: id, type: "business", how: "changed", files: files, code: [], tests: [], missing: true }],
   unaffected: 0,
   files: [],
   coverage: null,

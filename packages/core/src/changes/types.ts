@@ -143,6 +143,18 @@ export interface FileDiff {
   reason?: string;
 }
 
+/** The code of one file as the change leaves it, with what it adds and deletes, and the block that starts at a line. */
+export interface FileCode {
+  path: string;
+  /** The whole file: the lines that do not change, too. */
+  lines: DiffLine[];
+  /** New line numbers of the block asked for. `null`: no line was asked for, or the file no longer has it. */
+  block: { from: number; to: number } | null;
+  /** The change touches this file. */
+  changed: boolean;
+  reason?: string;
+}
+
 /** Fast part of the detail: git and the host, with no analysis. */
 export interface ChangeDetail {
   change: ChangeSummary;
@@ -170,8 +182,15 @@ export interface ChangeRule {
   how: "changed" | "reached";
   /** `repo-x:path#Ln` of the code that fulfills it, with the brain (`web/repo-x:…`) if its case is in several. */
   files: string[];
+  /**
+   * Where each of those files is, to show its code: `path` in the diff (`null`: it is of another repo), the cited `line` and
+   * the function or type that holds it. With no line, the whole file.
+   */
+  code: Array<{ file: string; path: string | null; line: number | null; from: number | null; to: number | null }>;
   tests: Array<{
     file: string;
+    /** Line where the test starts, if the index knows it. `null`: the whole file. */
+    line: number | null;
     name: string | null;
     result: "passed" | "failed" | "skipped" | "not_run";
     /** What the change does to this test, not to its file: it writes it, or it edits its lines. `null`: it was already so. */

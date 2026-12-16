@@ -72,9 +72,19 @@ export const CHANGES_CSS = String.raw`
 .ch-tcase { display: flex; flex-direction: column; gap: 10px; }
 .ch-tcase small { color: var(--soft); font-size: 12px; } .ch-tcase .list { margin: 0; padding: 0; list-style: none; } .ch-tcase > .list > .sp-rule:first-child { border-top: 1px solid var(--border); }
 #changes .ch-tcase details.sp-rules > p { padding-top: 8px; }
-.ch-vt > summary { cursor: pointer; } .ch-vt ul { margin: 8px 0 2px; padding: 0; list-style: none; display: grid; gap: 8px; }
+.ch-vt > summary { cursor: pointer; } .ch-vt ul { margin: 8px 0 2px; padding: 0; list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.sp-ref > div, .ch-vt li, .ch-bx { min-width: 0; }
 #changes .ch-vt li { display: flex; flex-direction: column; gap: 1px; padding: 0 0 0 14px; border: 0; overflow-wrap: anywhere; }
-#changes .sp-ref a code { color: var(--accent); }
+#changes button.ch-bb { padding: 2px 0; border: 0; background: none; color: var(--accent); font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; } #changes button.ch-bb:hover { text-decoration: underline; }
+#changes button.ch-bb.name { color: var(--text); } #changes button.ch-bb.name:hover { color: var(--accent); } .ch-bb code { color: inherit; }
+.ch-bb:before { content: ""; display: inline-block; margin: 0 7px 1px 1px; border: solid transparent; border-width: 4px 0 4px 6px; border-left-color: var(--soft); } .ch-bb[aria-expanded="true"]:before { transform: rotate(90deg); }
+/* With nothing changed, the two line numbers are the same one. */
+.ch-bx.same .ch-ln .cv + .no { display: none; }
+.ch-dot { display: inline-block; width: 7px; height: 7px; margin: 0 6px 0 2px; border-radius: 50%; background: var(--attention); }
+.ch-bx { margin: 8px 0 6px; border: 1px solid var(--border2); border-radius: 10px; background: var(--ch-code); overflow: hidden; }
+.ch-bxh { padding: 7px 12px; background: var(--card); font-size: 12px; } .ch-bx > p { padding: 0 12px 8px; background: var(--card); } .ch-bx .ch-code { max-height: 440px; overflow: auto; position: relative; }
+#changes button.ch-bl { padding: 4px 0; border: 0; background: none; color: var(--accent); font: 400 13px var(--sans); cursor: pointer; } #changes button.ch-bl:hover { color: var(--sel-text); }
+.ch-ln.at { box-shadow: inset 3px 0 var(--attention); background: #1D1810; } .ch-ln.at.add { background: var(--ch-add); }
 .ch-res { font-weight: 600; } .ch-res.passed { color: var(--good); } .ch-res.failed { color: var(--bad); } .ch-res.skipped, .ch-res.not_run { color: var(--soft); }
 .ch-treecard { flex: 1 1 240px; padding: 14px; position: sticky; top: 76px; max-height: calc(100vh - 96px); overflow: auto; }
 .ch-codecol { flex: 999 1 620px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }

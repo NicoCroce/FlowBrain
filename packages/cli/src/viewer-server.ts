@@ -168,6 +168,7 @@ export function createViewerServer(folder: string, options: { token?: string; ag
         if (what === "") return { json: await changes.list(url.searchParams.get("refresh") === "1") };
         if (what === "/detail") return { json: await changes.detail(id) };
         if (what === "/diff") return { json: await changes.diff(id, url.searchParams.get("path"), url.searchParams.get("full") === "1") };
+        if (what === "/code") return { json: await changes.code(id, url.searchParams.get("path"), Number(url.searchParams.get("line")) || null) };
         if (what === "/analysis") return { json: await changes.analysis(id) };
       }
       if (req.method === "POST" && ["/tests", "/tests/cancel", "/reanalyze"].includes(what)) {

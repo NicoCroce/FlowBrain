@@ -103,6 +103,21 @@ describe("diffReader on commits", () => {
     await expect(diffReader.file(target({ base, head }), "../outside.txt", false)).rejects.toThrow();
   });
 
+  it("code(): a file whole, whether the change touches it or not, with secrets masked", async () => {
+    const t = target({ base, head });
+    const a = await diffReader.code(t, "src/app.ts");
+    expect(a).toMatchObject({ changed: true });
+    expect(a.lines.some((l) => l.k === "@")).toBe(false);
+    expect(a.lines.filter((l) => l.n !== null)).toHaveLength(21);
+    expect(a.lines.filter((l) => l.k === "-").map((l) => l.text)).toEqual(["line 10"]);
+    expect(JSON.stringify(a)).not.toContain("AKIAABCDEFGHIJKLMNOP");
+    const same = await diffReader.code(target({ base: head, head }), "src/app.ts");
+    expect(same.changed).toBe(false);
+    expect(same.lines.every((l) => l.k === " " && l.o === l.n)).toBe(true);
+    expect(await diffReader.code(t, "src/gone.ts")).toMatchObject({ lines: [], reason: "the change deletes this file" });
+    expect(await diffReader.code(t, "nope.ts")).toMatchObject({ lines: [], reason: "the file could not be read" });
+  });
+
   it("raw(): -U0 with a/ b/ prefixes", async () => {
     const raw = await diffReader.raw(target({ base, head }));
     expect(raw).toContain("diff --git a/src/app.ts b/src/app.ts");

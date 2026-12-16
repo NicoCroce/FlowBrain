@@ -64,7 +64,7 @@ function joinCase(a: ChangeCase, b: ChangeCase): ChangeCase {
   for (const r of b.rules) {
     const old = rules.get(r.id);
     // Each part only knows the results of its own tests: the one that has them wins.
-    rules.set(r.id, !old ? r : { ...old, how: old.how === "changed" ? "changed" : r.how, tests: old.tests.map((t, i) => (t.result === "not_run" && r.tests[i] && (r.tests[i]!.result !== "not_run" || !OF_REPO.test(r.tests[i]!.file)) ? r.tests[i]! : t)) });
+    rules.set(r.id, !old ? r : { ...old, code: old.code.map((x, i) => (x.path === null && r.code[i] ? r.code[i]! : x)), how: old.how === "changed" ? "changed" : r.how, tests: old.tests.map((t, i) => (t.result === "not_run" && r.tests[i] && (r.tests[i]!.result !== "not_run" || !OF_REPO.test(r.tests[i]!.file)) ? r.tests[i]! : t)) });
   }
   return {
     ...a, how: a.how === "changed" ? "changed" : b.how, rules: [...rules.values()], unaffected: all - rules.size,
@@ -106,7 +106,7 @@ export function joinTwins(cases: ChangeCase[]): ChangeCase[] {
 export function joinParts(parts: Array<{ prefix: string; analysis: Part }>): Part {
   const own = parts.map(({ prefix, analysis: a }) => ({
     ...a,
-    cases: a.cases.map((c) => ({ ...c, files: c.files.map((f) => withPrefix(f, prefix)), rules: c.rules.map((r) => ({ ...r, tests: r.tests.map((t) => (OF_REPO.test(t.file) ? t : { ...t, file: withPrefix(t.file, prefix) })) })) })),
+    cases: a.cases.map((c) => ({ ...c, files: c.files.map((f) => withPrefix(f, prefix)), rules: c.rules.map((r) => ({ ...r, code: r.code.map((x) => (x.path === null ? x : { ...x, path: withPrefix(x.path, prefix) })), tests: r.tests.map((t) => (OF_REPO.test(t.file) ? t : { ...t, file: withPrefix(t.file, prefix) })) })) })),
     withoutCase: a.withoutCase.map((x) => ({ ...x, path: withPrefix(x.path, prefix) })),
     testFiles: a.testFiles.map((x) => ({ ...x, path: withPrefix(x.path, prefix) })),
     notices: a.notices.map((n) => (prefix ? `${prefix}: ${n}` : n)),

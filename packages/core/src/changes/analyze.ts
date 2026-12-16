@@ -240,6 +240,15 @@ export function analyzeChange(input: {
     if (!found) { withoutResult++; return { result: "not_run" }; }
     return { result: found.result, ...(found.error ? { error: found.error } : {}) };
   };
+  const codeOf = (cites: Cite[]): ChangeRule["code"] =>
+    cites.map((c) => {
+      const symbols = ix.structure.get(c.file)?.symbols ?? [];
+      const named = c.key ? symbols.filter((s) => `${c.file}#${s.name}` === c.key) : [];
+      // A schema or a constant is no function: the smallest thing that holds the line.
+      const holds = named.length ? named : symbols.filter((s) => c.line !== null && s.line <= c.line && c.line <= (s.end ?? s.line));
+      const s = holds.length ? holds.reduce((a, b) => (span(b) < span(a) ? b : a)) : null;
+      return { file: c.file, path: relOf(c.file), line: c.line ?? s?.line ?? null, from: s?.line ?? null, to: s?.end ?? null };
+    });
   const testRows = (spec: CardSpec): ChangeRule["tests"] => {
     const rows: ChangeRule["tests"] = [];
     const whole = new Set<string>();
@@ -248,14 +257,14 @@ export function analyzeChange(input: {
       const shown = rel ?? t.file;
       const change = testChange(t);
       if (t.case !== undefined) {
-        const group = ix.structure.get(t.file)?.cases?.find((c) => c.name === t.case && (t.line === undefined || c.line === t.line))?.group;
-        rows.push({ file: shown, name: t.case, ...lookup(rel, t.case, group), change });
+        const at = ix.structure.get(t.file)?.cases?.find((c) => c.name === t.case && (t.line === undefined || c.line === t.line));
+        rows.push({ file: shown, line: at?.line ?? null, name: t.case, ...lookup(rel, t.case, at?.group), change });
       } else if (!whole.has(t.file)) {
         whole.add(t.file);
         const list = (rel !== null && results?.byFile.get(rel)) || [];
         const failed = list.find((r) => r.result === "failed");
         const result: Result = !list.length ? "not_run" : failed ? "failed" : list.every((r) => r.result === "skipped") ? "skipped" : "passed";
-        rows.push({ file: shown, name: null, result, change, ...(failed?.error ? { error: failed.error } : {}) });
+        rows.push({ file: shown, line: null, name: null, result, change, ...(failed?.error ? { error: failed.error } : {}) });
       }
     }
     return rows;
@@ -312,7 +321,7 @@ export function analyzeChange(input: {
       built.set(spec.id, {
         cites,
         rule: {
-          id: spec.id, text: spec.text, type: spec.type, how, files: [...spec.files], tests: testRows(spec),
+          id: spec.id, text: spec.text, type: spec.type, how, files: [...spec.files], code: codeOf(cites), tests: testRows(spec),
           ...(spec.manual ? { manual: spec.manual } : {}),
           missing: !spec.manual && !spec.tests.length,
         },

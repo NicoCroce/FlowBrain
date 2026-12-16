@@ -55,7 +55,7 @@ afterAll(() => rm(dir, { recursive: true, force: true }));
 
 const useCase = (id: string, files: string[]): ChangeCase => ({
   id: `api/feat-x|${id}`, name: id, who: null, feature: { id: "api/feat-x", name: "X" }, how: "changed", unaffected: 0, files: [], coverage: null,
-  rules: [{ id: `${id}-rule`, text: id, type: "business", how: "changed", files, tests: [], missing: true }],
+  rules: [{ id: `${id}-rule`, text: id, type: "business", how: "changed", files, code: [], tests: [], missing: true }],
 });
 const map = (brain: "web" | "api", changed: Array<[path: string, symbol: string, lines: number[]]>, cases: ChangeCase[] = []) => {
   const repo = brain === "web" ? WEB : API;

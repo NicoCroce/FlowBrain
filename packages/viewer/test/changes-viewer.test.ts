@@ -47,7 +47,7 @@ const FILES = [
   { path: "logo.png", from: null, status: "modified", additions: 0, deletions: 0, binary: true, test: false },
 ];
 const DETAIL = (o: Record<string, unknown> = {}) => ({ change: change(), files: FILES, additions: 59, deletions: 4, related: [{ id: "tienda-web~pr~211", title: "Pantalla para pausar", number: 211, repoName: "tienda-web", provider: "bitbucket" }], includesUncommitted: false, ...o });
-const RULE = (o: Record<string, unknown>) => ({ id: "r1", text: "El cliente elige hasta cuándo pausar", type: "business", how: "changed", files: ["src/pause.ts"], tests: [], missing: false, ...o });
+const RULE = (o: Record<string, unknown>) => ({ id: "r1", text: "El cliente elige hasta cuándo pausar", type: "business", how: "changed", files: ["src/pause.ts"], code: [{ file: "repo-api:src/pause.ts#L2", path: "src/pause.ts", line: 2, from: 1, to: 3 }], tests: [], missing: false, ...o });
 const CASE_P = "tienda/feat-sub|pause", CASE_R = "tienda/feat-sub|resume";
 const ANALYSIS = (o: Record<string, unknown> = {}) => ({
   id: ID, head: "abc1234def5678",
@@ -107,6 +107,12 @@ function mount(options: Options = {}) {
       if (options.bigDiff && path === "src/resume.ts") return [200, { path, full: false, lines: Array.from({ length: 1501 }, (_, i) => ({ k: "+", o: null, n: i + 1, text: "line " + i })) }];
       if (path === "src/pause.ts") return [200, url.includes("full=1") ? { ...DIFF_PAUSE, full: true } : DIFF_PAUSE];
       return [200, { path, full: false, lines: [{ k: "+", o: null, n: 8, text: "x = 1" }, { k: "+", o: null, n: 10, text: "y = 2" }] }];
+    }
+    if (url.startsWith("/api/changes/code")) {
+      const path = decodeURIComponent(/path=([^&]*)/.exec(url)![1]!);
+      if (path.includes("broken")) return [400, { error: "no <b>way</b>" }];
+      const line = (n: number, text: string, k = " ") => ({ k, o: k === "+" ? null : n, n: k === "-" ? null : n, text });
+      return [200, { path, changed: path !== "src/same.ts", block: /line=3/.test(url) ? { from: 3, to: 5 } : null, lines: [line(1, "outside()"), line(2, "before()"), line(3, "it('x', () => {"), line(4, "old()", "-"), line(4, "now(<a>)", "+"), line(5, "});"), line(6, "after()")] }];
     }
     if (url.startsWith("/api/changes/detail")) return options.failDetail ? [404, { error: "that change is gone <x>" }] : [200, options.detail ?? DETAIL()];
     if (url.startsWith("/api/changes/analysis")) return [200, answers.length > 1 ? answers.shift() : answers[0]];
@@ -555,18 +561,68 @@ describe("Changes: Tests", () => {
   });
 
   it("each rule reads as in Specifications: its type, who fulfills it and who verifies it; its tests are folded", async () => {
-    const tests = [{ file: "test/deep/pause.spec.ts", name: "throws 403 <x>", result: "not_run", change: "added" }, { file: "test/pause.spec.ts", name: "keeps the price", result: "not_run", change: null }];
+    const tests = [{ file: "test/deep/pause.spec.ts", line: 3, name: "throws 403 <x>", result: "not_run", change: "added" }, { file: "test/pause.spec.ts", line: 9, name: "keeps the price", result: "not_run", change: null }];
     const only = (rules: unknown[]) => { const A = ANALYSIS(); return { status: "done", analysis: { ...A, cases: [{ ...(A.cases as object[])[0]!, rules }] } }; };
-    const v = mount({ hash: hashOf(ID, "tests", "?case=" + encodeURIComponent(CASE_P)), analysis: only([RULE({ tests, files: ["repo-api:src/pause.ts#L3"] })]) });
+    const v = mount({ hash: hashOf(ID, "tests", "?case=" + encodeURIComponent(CASE_P)), analysis: only([RULE({ tests })]) });
     await v.show();
     const h = v.el("ch-body").innerHTML;
     expect(h).toContain('class="sp-rule"');
     for (const t of ["Business", "Fulfilled by", "Verified by", "<summary>2 tests</summary>", "«throws 403 &#60;x&#62;»", '<code title="test/deep/pause.spec.ts">pause.spec.ts</code>']) expect(h, t).toContain(t);
-    // The file of the rule opens its diff.
-    expect(h).toContain(`/code?file=${encodeURIComponent("src/pause.ts")}"><code title="src/pause.ts L3">pause.ts</code>`);
+    // The file of the rule opens its code here, and it is said that the change touches it.
+    expect(h).toContain('title="src/pause.ts L2"><code>pause.ts</code></button>');
+    expect(h).toContain('aria-label="Changes in this branch"');
     // Only the test the change writes is new, and "not run" is said once, next to the button.
     expect(h.match(/>New</g)).toHaveLength(1);
     expect(h).not.toContain("Not run");
+  });
+
+  describe("the code in its place", () => {
+    const open = async (over: object) => {
+      const A = ANALYSIS();
+      const v = mount({ hash: hashOf(ID, "tests", "?case=" + encodeURIComponent(CASE_P)), analysis: { status: "done", analysis: { ...A, cases: [{ ...(A.cases as object[])[0]!, rules: [RULE({ id: "z", ...over })] }] } } });
+      await v.show();
+      const keys = [...v.el("ch-body").innerHTML.matchAll(/data-a="block" data-k="([^"]+)"[^>]*aria-controls="([^"]+)"/g)].map((m) => ({ k: m[1]!, box: m[2]! }));
+      return { v, keys, box: (i: number) => v.el(keys[i]!.box).innerHTML };
+    };
+    const text = (h: string) => h.replace(/<[^>]+>/g, "");
+    const test = (o: object = {}) => ({ file: "test/pause.spec.ts", line: 3, name: "x", result: "not_run", change: null, ...o });
+
+    it("a test opens only its block, with what the change adds and deletes; nothing is asked for before, nor twice", async () => {
+      const { v, keys, box } = await open({ tests: [test()], code: [] });
+      expect(v.get("/api/changes/code")).toHaveLength(0);
+      await v.click("block", keys[0]!.k);
+      expect(v.get("/api/changes/code")[0]!.url).toContain("path=test%2Fpause.spec.ts&line=3");
+      expect(box(0)).toContain("lines 3 to 5");
+      for (const t of ["old()", "now(&#60;a&#62;)", "});"]) expect(text(box(0)), t).toContain(t);
+      for (const t of ["outside()", "before()", "after()"]) expect(text(box(0)), t).not.toContain(t);
+      expect(box(0).match(/ch-ln (add|del)/g)).toEqual(["ch-ln del", "ch-ln add"]);
+      await v.click("block-ctx", keys[0]!.k);
+      expect(text(box(0))).toContain("after()");
+      expect(box(0)).toContain("Only the block");
+      await v.click("block", keys[0]!.k);
+      expect(box(0)).toBe("");
+      await v.click("block", keys[0]!.k);
+      expect(v.get("/api/changes/code")).toHaveLength(1);
+    });
+
+    it("a file that fulfills the rule opens the function that holds the line, with the line marked", async () => {
+      const { v, keys, box } = await open({ tests: [test()], code: [{ file: "repo-api:src/same.ts#L2", path: "src/same.ts", line: 2, from: 1, to: 2 }, { file: "repo-web:src/web.ts#L1", path: null, line: 1, from: 1, to: 1 }] });
+      // One of another repo is named, with no code to open.
+      expect(v.el("ch-body").innerHTML).toContain('<code title="repo-web:src/web.ts#L1">web.ts</code>');
+      await v.click("block", keys[0]!.k);
+      expect(text(box(0))).toContain("before()");
+      expect(text(box(0))).not.toContain("now(");
+      expect(box(0).match(/class="ch-ln  at"/g)).toHaveLength(1);
+      expect(box(0)).toContain("Does not change");
+    });
+
+    it("stays open when the list is repainted; a lost block and an error say so", async () => {
+      const { v, keys } = await open({ tests: [test(), test({ line: 99 }), test({ file: "test/broken.ts" })], code: [] });
+      for (const x of keys) await v.click("block", x.k);
+      await v.click("run"); await v.click("run-no");
+      const h = v.el("ch-body").innerHTML;
+      for (const t of ["lines 3 to 5", "Its block was not found in this version of the file", "no &#60;b&#62;way", 'data-a="block-retry"']) expect(h, t).toContain(t);
+    });
   });
 
   it("a failing test opens its rule and goes first; what was opened stays so when the list is repainted", async () => {
