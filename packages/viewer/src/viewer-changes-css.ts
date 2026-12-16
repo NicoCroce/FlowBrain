@@ -69,8 +69,12 @@ export const CHANGES_CSS = String.raw`
 .ch-note { padding: 10px 14px; border: 1px dashed var(--border2); border-radius: 12px; color: var(--mid); background: var(--card); overflow-wrap: anywhere; }
 .ch-err { padding: 10px 14px; border: 1px solid var(--bad-border); border-radius: 12px; background: var(--bad-bg); color: var(--text); overflow-wrap: anywhere; }
 .ch-pre { margin: 6px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--ch-code); border: 1px solid var(--border); color: var(--light); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; }
-.ch-rule { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 8px 14px; padding: 12px 0; border-top: 1px solid var(--border); }
-.ch-rule > div:first-child { flex: 1 1 380px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ch-tcase { display: flex; flex-direction: column; gap: 10px; }
+.ch-tcase small { color: var(--soft); font-size: 12px; } .ch-tcase .list { margin: 0; padding: 0; list-style: none; } .ch-tcase > .list > .sp-rule:first-child { border-top: 1px solid var(--border); }
+#changes .ch-tcase details.sp-rules > p { padding-top: 8px; }
+.ch-vt > summary { cursor: pointer; } .ch-vt ul { margin: 8px 0 2px; padding: 0; list-style: none; display: grid; gap: 8px; }
+#changes .ch-vt li { display: flex; flex-direction: column; gap: 1px; padding: 0 0 0 14px; border: 0; overflow-wrap: anywhere; }
+#changes .sp-ref a code { color: var(--accent); }
 .ch-res { font-weight: 600; } .ch-res.passed { color: var(--good); } .ch-res.failed { color: var(--bad); } .ch-res.skipped, .ch-res.not_run { color: var(--soft); }
 .ch-treecard { flex: 1 1 240px; padding: 14px; position: sticky; top: 76px; max-height: calc(100vh - 96px); overflow: auto; }
 .ch-codecol { flex: 999 1 620px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }

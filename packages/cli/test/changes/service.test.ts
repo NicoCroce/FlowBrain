@@ -75,7 +75,7 @@ describe("changes service", () => {
     expect(started.status).toBe("running");
     const a = await until<ChangeAnalysis>(async () => { const x = await analyzed(idOf(84)); return x.run.status === "done" && x.coverage.changed ? x : null; });
     expect(a.run).toMatchObject({ passed: 3, failed: 0 });
-    expect(a.cases.find((c) => c.name === "Pause a subscription")!.rules[0]!.tests).toMatchObject([{ name: "pauses a subscription", result: "passed", inChange: true }]);
+    expect(a.cases.find((c) => c.name === "Pause a subscription")!.rules[0]!.tests).toMatchObject([{ name: "pauses a subscription", result: "passed", change: "added" }]);
     expect(a.coverage.changed!.covered).toBeLessThan(a.coverage.changed!.total);
     const byName = (n: string) => a.cases.find((c) => c.name === n)!.coverage!;
     expect(byName("Pause a subscription").covered).toBe(byName("Pause a subscription").total);

@@ -174,8 +174,8 @@ export interface ChangeRule {
     file: string;
     name: string | null;
     result: "passed" | "failed" | "skipped" | "not_run";
-    /** The change adds or modifies its file. */
-    inChange: boolean;
+    /** What the change does to this test, not to its file: it writes it, or it edits its lines. `null`: it was already so. */
+    change: "added" | "edited" | null;
     error?: string;
   }>;
   /** Why it is tested by hand (decided by a person): it does not count as missing. */

@@ -54,7 +54,7 @@ const ANALYSIS = (o: Record<string, unknown> = {}) => ({
   reach: { level: "high", reasons: ["it writes to a table that other repos read"], features: [{ id: "tienda/feat-sub", name: "Suscripciones" }], screens: [{ id: "s1", name: "Mi suscripción" }], endpoints: [{ id: "e1", name: "POST /subscriptions/:id/pause" }, { id: "e2", name: "POST /subscriptions/:id/resume" }], tables: [{ id: "t1", name: "subscriptions", writes: true }], otherRepos: ["tienda-web"] },
   cases: [
     { id: CASE_P, name: "Pausar una suscripción", who: null, feature: { id: "tienda/feat-sub", name: "Suscripciones" }, how: "changed", unaffected: 2, files: ["src/pause.ts"], coverage: { covered: 18, total: 20 },
-      rules: [RULE({ tests: [{ file: "test/pause.spec.ts", name: "pausa hasta la fecha", result: "passed", inChange: true }] }), RULE({ id: "r2", text: "Con un pago pendiente no se puede pausar", how: "reached", missing: true }), RULE({ id: "rX", text: "Regla que solo existe en la rama", missing: true }), RULE({ id: "r4", text: "Se avisa por mail", manual: "Se mira a mano en staging" })] },
+      rules: [RULE({ tests: [{ file: "test/pause.spec.ts", name: "pausa hasta la fecha", result: "passed", change: "added" }] }), RULE({ id: "r2", text: "Con un pago pendiente no se puede pausar", how: "reached", missing: true }), RULE({ id: "rX", text: "Regla que solo existe en la rama", missing: true }), RULE({ id: "r4", text: "Se avisa por mail", manual: "Se mira a mano en staging" })] },
     { id: CASE_R, name: "Reanudar una suscripción", who: null, feature: { id: "tienda/feat-sub", name: "Suscripciones" }, how: "changed", unaffected: 0, files: ["src/resume.ts"], coverage: { covered: 4, total: 16 }, rules: [RULE({ id: "r5", text: "Al reanudar conserva el precio", missing: true })] },
   ],
   withoutCase: [{ path: "src/util.ts", symbols: ["daysBetween"], feature: null }],
@@ -554,10 +554,43 @@ describe("Changes: Tests", () => {
     expect(h).not.toContain("This rule exists only in the branch");
   });
 
+  it("each rule reads as in Specifications: its type, who fulfills it and who verifies it; its tests are folded", async () => {
+    const tests = [{ file: "test/deep/pause.spec.ts", name: "throws 403 <x>", result: "not_run", change: "added" }, { file: "test/pause.spec.ts", name: "keeps the price", result: "not_run", change: null }];
+    const only = (rules: unknown[]) => { const A = ANALYSIS(); return { status: "done", analysis: { ...A, cases: [{ ...(A.cases as object[])[0]!, rules }] } }; };
+    const v = mount({ hash: hashOf(ID, "tests", "?case=" + encodeURIComponent(CASE_P)), analysis: only([RULE({ tests, files: ["repo-api:src/pause.ts#L3"] })]) });
+    await v.show();
+    const h = v.el("ch-body").innerHTML;
+    expect(h).toContain('class="sp-rule"');
+    for (const t of ["Business", "Fulfilled by", "Verified by", "<summary>2 tests</summary>", "«throws 403 &#60;x&#62;»", '<code title="test/deep/pause.spec.ts">pause.spec.ts</code>']) expect(h, t).toContain(t);
+    // The file of the rule opens its diff.
+    expect(h).toContain(`/code?file=${encodeURIComponent("src/pause.ts")}"><code title="src/pause.ts L3">pause.ts</code>`);
+    // Only the test the change writes is new, and "not run" is said once, next to the button.
+    expect(h.match(/>New</g)).toHaveLength(1);
+    expect(h).not.toContain("Not run");
+  });
+
+  it("a failing test opens its rule and goes first; what was opened stays so when the list is repainted", async () => {
+    const t = (name: string, result: string) => ({ file: "test/pause.spec.ts", name, result, change: null });
+    const A = ANALYSIS();
+    const rules = [RULE({ id: "a", text: "Passes", tests: [t("one", "passed")] }), RULE({ id: "b", text: "Lacks", missing: true }), RULE({ id: "c", text: "Fails", type: "product", tests: [t("two", "passed"), t("three", "failed")] })];
+    const v = mount({ hash: hashOf(ID, "tests"), analysis: { status: "done", analysis: { ...A, cases: [{ ...(A.cases as object[])[0]!, rules }] } } });
+    await v.show();
+    const h = () => v.el("ch-body").innerHTML;
+    expect([...h().matchAll(/class="sp-text">(\w+)/g)].map((m) => m[1])).toEqual(["Fails", "Lacks", "Passes"]);
+    expect(h()).toContain("✘ 1 of 2 tests fail");
+    expect(h()).toContain("✔ 1 test passes");
+    expect(h()).toContain("1 test fails</span>");
+    expect(h()).toMatch(/data-d="t\|[^"]*\|c" open/);
+    expect(h()).toMatch(/data-d="t\|[^"]*\|a">/);
+    v.el("changes").listeners["toggle"]!({ target: { open: true, getAttribute: () => `t|${CASE_P}|a` } });
+    await v.click("run"); await v.click("run-no");
+    expect(h()).toMatch(/data-d="t\|[^"]*\|a" open/);
+  });
+
   it("only a rule that exists in the brain can be requested; the one only in the branch says so", async () => {
     const v = mount({ hash: hashOf(ID, "tests") });
     const h = await v.show();
-    expect(h).toContain('data-action="request" data-type="test" data-k="test|tienda/feat-sub|r2">Ask for the test<');
+    expect(h).toContain('data-action="request" data-type="test" data-k="test|tienda/feat-sub|r2">Request the test<');
     expect(h).toContain('data-k="test|tienda/feat-sub|r5"');
     expect(h).not.toContain('data-k="test|tienda/feat-sub|rX"');
     expect(h).toContain("This rule exists only in the branch");
@@ -616,13 +649,13 @@ describe("Changes: Tests", () => {
     await none.click("run");
     expect(none.all()).toContain("did not recognize how to run");
     expect(none.all()).toContain("no runner was recognized");
-    expect(none.all()).toContain("The tests have not been run on this machine yet");
+    expect(none.all()).toContain("The tests of this change have not been run on this machine yet");
   });
 
   it("Tests in Castellano", async () => {
     const v = mount({ hash: hashOf(ID, "tests"), lang: "es" });
     const h = await v.show();
-    for (const t of ["Cobertura de lo que cambió", "El mínimo es 80 %.", "Todo el repositorio: 74 %.", "Reglas con test", "2 de 5", "Tests que pasan", "Todas las reglas", "Falta testear", "Corridos hoy", "en esta máquina", "Correr tests", "Pedir los 2 tests al agente", "Pedir test", "Sin test", "Se prueba a mano", "Usa código que cambió", "2 reglas más de este caso no cambian", "Ver código", "Ver en el mapa", "Código sin caso de uso", "Archivos de test del cambio", "Pasó", "Esta regla solo está en la rama"]) expect(h).toContain(t);
+    for (const t of ["Cobertura de lo que cambió", "El mínimo es 80 %.", "Todo el repositorio: 74 %.", "Reglas con test", "2 de 5", "Tests que pasan", "Todas las reglas", "Falta testear", "Corridos hoy", "en esta máquina", "Correr tests", "Pedir los 2 tests al agente", "Pedir el test", "Sin test", "Se prueba a mano", "Usa código que cambió", "2 reglas más de este caso no cambian", "Ver código", "Ver en el mapa", "Código sin caso de uso", "Archivos de test del cambio", "Pasó", "Esta regla solo está en la rama"]) expect(h).toContain(t);
     await v.click("run");
     expect(v.all()).toContain("¿Correr los tests de este cambio?");
     expect(v.all()).toContain("Carpeta:");
