@@ -1,18 +1,14 @@
-import type { ChangeAltered, ChangeCase, ChangeCheck, ChangeGone, ChangeKind, ChangeReviewer, ChangeState, CoverageState, TestRunState } from "./types.js";
+import type { ChangeAltered, ChangeCase, ChangeCheck, ChangeKind, ChangeReviewer, ChangeState, CoverageState, TestRunState } from "./types.js";
 
-/** The conditions that come from the analysis, in the order the screen shows them: existing rules, tests, rules, coverage. */
-export function analysisChecks(a: { cases: ChangeCase[]; gone?: ChangeGone[] | undefined; coverage: CoverageState; run: TestRunState }): ChangeCheck[] {
-  return [existingCheck(a.cases, a.gone ?? []), testsCheck(a.run), rulesCheck(a.cases), coverageCheck(a.coverage)];
+/** The conditions that come from the analysis, in the order the screen shows them: tests that were there, tests, rules, coverage. */
+export function analysisChecks(a: { altered: ChangeAltered[]; cases: ChangeCase[]; coverage: CoverageState; run: TestRunState }): ChangeCheck[] {
+  return [existingCheck(a.altered), testsCheck(a.run), rulesCheck(a.cases), coverageCheck(a.coverage)];
 }
 
-/** Rules that already stood and the change alters: a person has to say that each one still holds. */
-function existingCheck(cases: ChangeCase[], gone: ChangeGone[]): ChangeCheck {
-  const altered = new Map<string, { level: ChangeAltered["level"]; done: boolean }>();
-  for (const c of cases) for (const r of c.rules) if (r.altered) altered.set(`${r.source?.feature ?? c.feature.id}|${r.source?.id ?? r.id}`, { level: r.altered.level, done: !!r.altered.reviewed });
-  for (const g of gone) altered.set(`${g.feature.id}|${g.id}`, { level: "agreed", done: !!g.reviewed });
-  const all = [...altered.values()], pending = all.filter((x) => !x.done).length;
-  const data = { total: all.length, pending, first: all.filter((x) => x.level !== "guarded").length, broken: all.filter((x) => x.level === "broken").length };
-  if (!all.length && !cases.some((c) => c.rules.length)) return { id: "existing", state: "unknown", data, why: "no use case reaches this code: it cannot be said which rules it alters" };
+/** Tests that were already there and the change alters: a person has to say that each one is right as it is now. */
+function existingCheck(altered: ChangeAltered[]): ChangeCheck {
+  const pending = altered.filter((x) => !x.reviewed).length;
+  const data = { total: altered.length, pending, first: altered.filter((x) => x.level !== "setup").length, broken: altered.filter((x) => x.level === "broken").length };
   return { id: "existing", state: pending ? "unmet" : "met", data };
 }
 

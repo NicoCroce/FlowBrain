@@ -50,7 +50,7 @@ const DETAIL = (o: Record<string, unknown> = {}) => ({ editable: { ok: true, bra
 const RULE = (o: Record<string, unknown>) => ({ id: "r1", text: "El cliente elige hasta cuándo pausar", type: "business", how: "changed", files: ["src/pause.ts"], code: [{ file: "repo-api:src/pause.ts#L2", path: "src/pause.ts", line: 2, from: 1, to: 3 }], tests: [], missing: false, ...o });
 const CASE_P = "tienda/feat-sub|pause", CASE_R = "tienda/feat-sub|resume";
 const ANALYSIS = (o: Record<string, unknown> = {}) => ({
-  id: ID, head: "abc1234def5678",
+  id: ID, head: "abc1234def5678", altered: [] as object[],
   reach: { level: "high", reasons: ["it writes to a table that other repos read"], features: [{ id: "tienda/feat-sub", name: "Suscripciones" }], screens: [{ id: "s1", name: "Mi suscripción" }], endpoints: [{ id: "e1", name: "POST /subscriptions/:id/pause" }, { id: "e2", name: "POST /subscriptions/:id/resume" }], tables: [{ id: "t1", name: "subscriptions", writes: true }], otherRepos: ["tienda-web"] },
   cases: [
     { id: CASE_P, name: "Pausar una suscripción", who: null, feature: { id: "tienda/feat-sub", name: "Suscripciones" }, how: "changed", unaffected: 2, files: ["src/pause.ts"], coverage: { covered: 18, total: 20 },
@@ -183,15 +183,15 @@ function mount(options: Options = {}) {
 }
 const hashOf = (id: string, tab = "", q = "") => `#/change/${encodeURIComponent(id)}${tab ? "/" + tab : ""}${q}`;
 
-/** Four rules that already stood, one of each kind, and one that the change takes out of the pages. */
+/** Three tests that were already there: one replaced, one that only fails and one that only prepares otherwise. */
 const ALTERED = (reviewed?: string) => {
-  const A = ANALYSIS(), T = { file: "test/pause.spec.ts", ref: "repo-api:test/pause.spec.ts", line: 4, name: "pausa", result: "not_run", change: null }, code = { file: "repo-api:src/pause.ts#L2", path: "src/pause.ts", line: 2, from: 1, to: 3 };
-  const al = (level: string, why: string[], o: object = {}) => ({ altered: { level, why, key: "k-" + level, ...o } });
-  return { ...A, checks: [...CHECKS_OWN, check("existing", "unmet", { total: 4, pending: reviewed ? 3 : 4, first: 3, broken: 0 }), ...CHECKS_ANALYSIS.slice(1)], gone: [{ feature: { id: "tienda/feat-sub", name: "Suscripciones" }, id: "old", text: "Se avisa por SMS", key: "k-gone" }],
-    cases: [{ ...(A.cases as object[])[0]!, rules: [
-      RULE({ id: "g", text: "Regla cuidada", code: [code], tests: [T], ...al("guarded", ["block"]) }), RULE({ id: "new", text: "Regla nueva" }),
-      RULE({ id: "r2", text: "Regla sin <b>red</b>", code: [code], missing: true, ...al("unguarded", ["line"], reviewed ? { reviewed } : {}) }), RULE({ id: "a", text: "El tope es 10", code: [code], tests: [T], ...al("agreed", ["text"], { before: "El tope es 5" }) }),
-    ] }] };
+  const A = ANALYSIS(), rules = (id: string, text: string) => [{ case: CASE_P, feature: { id: "tienda/feat-sub", name: "Suscripciones" }, id, text }];
+  const t = (key: string, o: object) => ({ key, file: "test/pause.spec.ts", ref: "repo-api:test/pause.spec.ts", brain: "tienda", name: key, line: 4, what: "edited", level: "checks", lines: [], rules: [], ...o });
+  return { ...A, checks: [...CHECKS_OWN, check("existing", "unmet", { total: 3, pending: reviewed ? 2 : 3, first: 2, broken: 1 }), ...CHECKS_ANALYSIS.slice(1)], altered: [
+    t("fails", { level: "broken", what: "same", error: "expected <b>5</b>", lines: [{ k: " ", o: 9, n: 9, text: "expect(x).toBe(5);" }] }),
+    t("old one", { what: "replaced", by: "new <i>one</i>", rules: rules("r2", "Regla <b>acordada</b>"), lines: [{ k: "-", o: 4, n: null, text: "expect(result).toBe(perms);" }, { k: "+", o: null, n: 4, text: "expect(bank).toHaveBeenCalled();" }], ...(reviewed ? { reviewed } : {}) }),
+    t("prepares", { level: "setup", rules: rules("r1", "Otra regla"), lines: [{ k: "-", o: 7, n: null, text: "const u = new Use();" }, { k: "+", o: null, n: 7, text: "const u = build();" }] }),
+  ] };
 };
 
 describe("Changes screens: page", () => {
@@ -797,70 +797,72 @@ describe("Changes: Tests", () => {
     });
   });
 
-  describe("rules that already stood and the change alters", () => {
+  describe("tests that were already there and the change alters", () => {
     const open = async (q = "", o: object = {}) => { const v = mount({ hash: hashOf(ID, "tests", q), analysis: { status: "done", analysis: ALTERED() }, ...o }); await v.show(); return v; };
     const body = (v: ReturnType<typeof mount>) => v.el("ch-body").innerHTML;
 
-    it("are what Tests opens with, the ones nothing guards first and the guarded ones folded; a new rule is not one", async () => {
+    it("are what Tests opens with, each with the diff of the test and never the code of the product", async () => {
       const v = await open(), h = body(v);
-      for (const t of ["4 rules that already stood are altered by this change", "In 1 use case of 1 feature", "<b>0 of 4</b> reviewed", "Look at first", "With a test that guards them", "Before it said: «El tope es 5»", "The change edits its text.", "Rules the change removes", "Se avisa por SMS", "Regla sin &#60;b&#62;red&#60;/b&#62;", "The line that fulfills it changed."]) expect(h, t).toContain(t);
-      expect(h).not.toContain("Regla nueva");
-      expect(h).not.toContain("Regla cuidada");
-      expect(v.el("ch-filter").innerHTML).toMatch(/data-k="altered" aria-pressed="true">Alter existing rules <span class="ch-soft">4/);
-      expect(v.el("ch-tabs").innerHTML).toContain('<b class="warn">4 altered</b>');
+      for (const t of ["This change alters 3 tests that were already there", "<b>0 of 3</b> reviewed", "Look at first", "Only how they prepare", "«old one»", "Now: «new &#60;i&#62;one&#60;/i&#62;»", "Replaced", "Regla &#60;b&#62;acordada&#60;/b&#62;", "toHaveBeenCalled", "expected &#60;b&#62;5&#60;/b&#62;", "No rule of the specifications names it.", "The change does not edit this test, and it fails."]) expect(h, t).toContain(t);
+      expect(h).toMatch(/class="ch-ln del[^>]*>.*perms/);
+      // Nothing is asked for: the diff came with the analysis. And the ones that only prepare are folded.
+      expect(v.calls.some((c) => c.url.includes("/api/changes/code"))).toBe(false);
+      expect(h).not.toContain("«prepares»");
+      expect(v.el("ch-filter").innerHTML).toMatch(/data-k="altered" aria-pressed="true">Existing tests altered <span class="ch-soft">3/);
+      expect(v.el("ch-tabs").innerHTML).toContain('<b class="warn">3 altered</b>');
       await v.click("alt-more", "");
-      expect(body(v)).toContain("Regla cuidada");
-      await v.click("tfilter", "all");
-      expect(body(v)).toContain("Regla nueva");
-      expect(body(v)).toContain("Already stood, altered");
-      // The alert stays, whatever is listed under it.
-      expect(body(v)).toContain("4 rules that already stood");
+      expect(body(v)).toContain("«prepares»");
+      expect(body(v)).not.toContain("build");
+      await v.click("alt-see", "prepares");
+      expect(body(v)).toContain("build");
+      await v.click("alt-see", "old one");
+      expect(body(v)).not.toContain("toHaveBeenCalled");
     });
 
-    it("'Still holds' is told to the server by what changed, and what it answers is shown, with its undo", async () => {
-      const v = await open(), k = "tienda/feat-sub|r2";
-      await v.click("alt-ok", k);
-      expect(v.calls.find((c) => c.url === "/api/changes/review")).toMatchObject({ method: "POST", body: { id: ID, keys: ["k-unguarded"], still: true }, token: "tok" });
-      expect(body(v)).toContain("<b>1 of 4</b> reviewed");
-      expect(body(v)).toContain("✔ Still holds");
-      expect(v.el("ch-tabs").innerHTML).toContain("3 altered");
-      await v.click("alt-undo", k);
+    it("'Still holds' is told to the server by its key, and what it answers is shown, with its undo", async () => {
+      const v = await open();
+      await v.click("alt-ok", "old one");
+      expect(v.calls.find((c) => c.url === "/api/changes/review")).toMatchObject({ method: "POST", body: { id: ID, keys: ["old one"], still: true }, token: "tok" });
+      expect(body(v)).toContain("<b>1 of 3</b> reviewed");
+      expect(v.el("ch-tabs").innerHTML).toContain("2 altered");
+      await v.click("alt-undo", "old one");
       expect(v.calls.filter((c) => c.url === "/api/changes/review")[1]!.body).toMatchObject({ still: false });
     });
 
-    it("'See what changed' opens its code; 'It's wrong' asks what is, and the code option leaves the request half written", async () => {
-      const v = await open(), k = "tienda/feat-sub|r2";
-      await v.click("alt-see", k);
-      expect(v.calls.some((c) => c.url.includes("/api/changes/code") && c.url.includes("src%2Fpause.ts"))).toBe(true);
-      await v.click("alt-bad", k);
-      expect(body(v)).toContain("The code broke the rule");
-      await v.click("alt-code", k);
-      const box = /<div id="(ch-bk-\d+)">/.exec(body(v))!, html = v.el(box[1]!).innerHTML || body(v);
-      expect(html).toContain("This rule must still hold: «Regla sin &#60;b&#62;red&#60;/b&#62;».");
+    it("'It's wrong' leaves the request to the agent half written over the lines of the test", async () => {
+      const v = await open();
+      await v.click("alt-bad", "old one");
+      expect(body(v)).toContain("The test should not change");
+      await v.click("alt-code", "old one");
+      const boxes = [...body(v).matchAll(/<div id="(ch-bk-\d+)">/g)].map((m) => v.el(m[1]!).innerHTML).join("");
+      expect(boxes).toContain("This test was already there and has to check the same as before (as it was in main): adapt the code, not the test. </textarea>");
+      await v.click("pick-add", "al|old one");
+      expect(v.types["code"]!.items([...v.requested][0]!)[0]!.data).toMatchObject({ path: "test/pause.spec.ts", file: "repo-api:test/pause.spec.ts", from: 4, to: 4, text: "expect(bank).toHaveBeenCalled();" });
     });
 
-    it("with the case of the link all its rules are in view; a change that alters none says nothing of it", async () => {
+    it("in the case of the link, only those of its rules; a rule says its test changes; with none, it is said in a line", async () => {
       const v = await open("?case=" + encodeURIComponent(CASE_P));
-      expect(body(v)).toContain("Regla nueva");
       expect(body(v)).not.toContain("ch-alt-t");
+      expect(body(v)).toContain("Its existing test changes");
+      expect(v.el("ch-filter").innerHTML).toMatch(/data-k="altered" aria-pressed="false">Existing tests altered <span class="ch-soft">2/);
       const none = mount({ hash: hashOf(ID, "tests") });
       await none.show();
-      expect(none.el("ch-body").innerHTML).not.toContain("already stood");
+      expect(none.el("ch-body").innerHTML).toContain("This change alters no test that was already there.");
       expect(none.el("ch-filter").innerHTML).not.toContain('data-k="altered"');
     });
 
     it("the summary, the list and the map say it too", async () => {
       const pr = mount({ hash: hashOf(ID), analysis: { status: "done", analysis: ALTERED() } });
       const h = await pr.show();
-      expect(h).toContain("4 of the 4 altered rules are to be reviewed");
-      expect(h).toContain("/tests?rules=altered");
+      expect(h).toContain("3 of the 3 altered tests are to be reviewed: 1 of them fail");
+      expect(h).toContain("/tests?show=altered");
       const br = mount({ hash: hashOf(ID), detail: DETAIL({ change: change({ kind: "branch" }) }), analysis: { status: "done", analysis: ALTERED() } });
-      expect(await br.show()).toContain("<b>4 rules that already stood</b> to review: this change alters them. <span class=\"ch-mid\">3 to look at first.");
-      const list = mount({ hash: "#/changes", list: LIST({ changes: [branch({ checks: [check("existing", "unmet", { total: 4, pending: 4, first: 3, broken: 0 })] })] }) });
-      expect(await list.show()).toContain("4 altered rules · 3 to look at first");
+      expect(await br.show()).toContain("<b>3 tests that were already there</b> to review: this change alters them. <span class=\"ch-mid\">2 to look at first.");
+      const list = mount({ hash: "#/changes", list: LIST({ changes: [branch({ checks: [check("existing", "unmet", { total: 4, pending: 4, first: 1, broken: 0 })] })] }) });
+      expect(await list.show()).toContain("4 existing tests altered · 1 to look at first");
       const es = mount({ lang: "es", hash: hashOf(ID, "tests"), analysis: { status: "done", analysis: ALTERED() } });
       await es.show();
-      for (const t of ["4 reglas que ya existían pasan por código o tests que este cambio modificó", "Mirar primero", "Sigue valiendo", "Nada las cuidaba"]) expect(es.el("ch-body").innerHTML, t).toContain(t);
+      for (const t of ["Este cambio altera 3 tests que ya existían", "Mirar primero", "Sigue valiendo", "Reemplazado", "Ocultar el diff"]) expect(es.el("ch-body").innerHTML, t).toContain(t);
     });
   });
 

@@ -99,6 +99,13 @@ describe("changedSymbols", () => {
 });
 
 describe("analyzeChange", () => {
+  it("a test added right after another does not edit it; a line taken out of it does", () => {
+    const of = (lines: string[]) => run({ diff: ["--- a/test/pay.test.ts", "+++ b/test/pay.test.ts", ...lines, ""].join("\n"), files: [file("test/pay.test.ts", { test: true })] }).cases.flatMap((c) => c.rules.flatMap((r) => r.tests.filter((t) => t.change).map((t) => [t.name, t.change])));
+    // "refunds" starts in line 8: the new lines end with it.
+    expect(of(["@@ -6,0 +7,2 @@", "+", "+  it('refunds', () => {"]).filter(([n]) => n === "charges the card")).toEqual([]);
+    expect(of(["@@ -5,1 +4,0 @@", "-    expect(x).toBe(1);"]).filter(([n]) => n !== null)).toEqual([["charges the card", "edited"]]);
+  });
+
   const out = run();
   const byId = (id: string) => out.cases.find((c) => c.id === `b/feat-pay|${id}`)!;
 

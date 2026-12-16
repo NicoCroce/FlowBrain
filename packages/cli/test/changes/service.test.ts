@@ -70,21 +70,33 @@ describe("changes service", () => {
     expect((await s.list()).changes.find((c) => c.number === 84)!.state).toBe("problems");
   }, 120_000);
 
-  it("says which rules that already stood it alters, and a person says they still hold with the code as it is", async () => {
-    const id = idOf(84), a = await analyzed(id), keys = a.cases.flatMap((c) => c.rules.flatMap((r) => (r.altered ? [r.altered.key] : [])));
-    const n = new Set(keys).size;
-    expect(n).toBeGreaterThan(0);
-    expect(check(a, "existing")).toMatchObject({ state: "unmet", data: { total: n, pending: n } });
-    expect(check((await s.list()).changes.find((c) => c.number === 84)!, "existing").state).toBe("unmet");
-    await expect(s.review(id, ["nope"], true)).rejects.toThrow("not what the change alters now");
-    await expect(s.review(id, [], true)).rejects.toThrow();
-    const done = (await s.review(id, [...new Set(keys)], true)) as { analysis: ChangeAnalysis };
-    expect(check(done.analysis, "existing")).toMatchObject({ state: "met", data: { total: n, pending: 0 } });
-    // Analyzed again with the same code, it is still said; and it can be taken back.
-    await s.reanalyze(id);
-    expect(check(await analyzed(id), "existing").state).toBe("met");
-    await s.review(id, [keys[0]], false);
-    expect(check(await analyzed(id), "existing")).toMatchObject({ state: "unmet", data: { pending: 1 } });
+  it("says which tests that were already there it alters, and a person says they are right as they are now", async () => {
+    const id = idOf(84), a = await analyzed(id);
+    // Its test file is new: what was there is as it was.
+    expect(a.altered).toEqual([]);
+    expect(check(a, "existing")).toMatchObject({ state: "met", data: { total: 0 } });
+    const other = list.changes.find((c) => c.title === "fix/retry")!.id, wt = list.changes.find((c) => c.title === "fix/retry")!.worktree!.path;
+    const file = join(wt, "test/renew.test.ts"), was = await readFile(file, "utf8");
+    try {
+      await writeFile(file, was.replace("subscriptions.renew()", "subscriptions.cancel()"));
+      await s.reanalyze(other);
+      const b = await analyzed(other);
+      expect(b.altered).toMatchObject([{ level: "checks", what: "edited", file: "test/renew.test.ts", brain: "api" }]);
+      const key = b.altered[0]!.key;
+      expect(check(b, "existing")).toMatchObject({ state: "unmet", data: { total: 1, pending: 1, first: 1 } });
+      // Its code can be asked for, to select a part of it.
+      expect((await s.code(other, "test/renew.test.ts", null)).changed).toBe(true);
+      await expect(s.review(other, ["nope"], true)).rejects.toThrow("not what the change alters now");
+      await expect(s.review(other, [], true)).rejects.toThrow();
+      expect(check(((await s.review(other, [key], true)) as { analysis: ChangeAnalysis }).analysis, "existing")).toMatchObject({ state: "met", data: { pending: 0 } });
+      await s.reanalyze(other);
+      expect(check(await analyzed(other), "existing").state).toBe("met");
+      await s.review(other, [key], false);
+      expect(check(await analyzed(other), "existing").state).toBe("unmet");
+    } finally {
+      await writeFile(file, was);
+      await s.reanalyze(other);
+    }
   }, 120_000);
 
   it("gives the code of a rule and the block of its test, as the change leaves them", async () => {

@@ -15,7 +15,7 @@ import { infraParser } from "./infra-parser.js";
 import type { CallFields, Extraction, Shape, RawInfra, RepoListing, RawCall, Parser, SourceRepo } from "./types.js";
 import { packageOf } from "./types.js";
 import { librariesByAlias } from "./alias.js";
-import { testCases, IS_TEST_CODE } from "./test-cases.js";
+import { IS_TEST_CODE, LOOKS_TEST, testCases } from "./test-cases.js";
 import { variableCategory, repoEffects, isExternalHost, environmentVariables } from "./effects.js";
 import { markOnFailureByText } from "./on-failure.js";
 import { applyExtractorWrappers, repoWrappers } from "./wrappers.js";
@@ -241,8 +241,6 @@ export const isTestFile = (path: string) =>
  * Reads the cases of each test file of the repo, in any language (by text, without its parser). A test in a language no
  * parser reads still enters the index, without symbols: what matters about it is its cases.
  */
-const LOOKS_TEST = /[a-z0-9](Test|Tests|Spec)\.(php|java|kt|cs|scala|swift|groovy)$|(^|\/)test_[^/]+\.py$/;
-
 export function addTestCases(repo: SourceRepo, x: Extraction): void {
   const byPath = new Map(x.files.map((a) => [a.path, a]));
   let fresh = false;

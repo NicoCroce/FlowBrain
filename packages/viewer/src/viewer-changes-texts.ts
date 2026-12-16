@@ -8,7 +8,7 @@ export const CHANGES_TEXTS_JS = String.raw`
 (function () {
   "use strict";
   var ES = [
-    [/^that is not what the change alters now: .*$/, "el código cambió desde que abriste la página: recargala y volvé a mirar la regla"],
+    [/^that is not what the change alters now: .*$/, "el código cambió desde que abriste la página: recargala y volvé a mirar el test"],
     [/^the tests are running$/, "los tests están corriendo"],
     [/^the tests were not run for this change$/, "todavía no se corrieron los tests de este cambio"],
     [/^the run found no tests to execute$/, "la corrida no encontró tests para ejecutar"],

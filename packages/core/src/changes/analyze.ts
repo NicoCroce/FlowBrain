@@ -4,7 +4,7 @@ import type { Context } from "../engine/context.js";
 import { QueryError } from "../engine/tools.js";
 import { IS_TEST, lineSymbol, type CardSpec } from "../features.js";
 import { isWithin } from "../schema.js";
-import { alteredRule, goneRules, runsOfCase, type PageRules, type Run } from "./altered.js";
+import { runsOfCase, type Run } from "./altered.js";
 import type { ChangeAnalysis, ChangeCase, ChangeFile, ChangeReach, ChangeRule, CoverageState } from "./types.js";
 
 /** What a test runner said, by file (path relative to the repo). */
@@ -136,10 +136,8 @@ export function analyzeChange(input: {
   files: ChangeFile[];
   coverage: Pick<CoverageState, "lines" | "files"> | null;
   results: TestResults | null;
-  /** The rules of this brain's pages before the change and with it. `null`: its pages are not in the repository. */
-  pages?: PageRules | null;
-}): Pick<ChangeAnalysis, "reach" | "cases" | "gone" | "withoutCase" | "testFiles" | "notices"> {
-  const { ctx, repo, brain, rawDiff, files, coverage, results } = input, pages = input.pages ?? null;
+}): Pick<ChangeAnalysis, "reach" | "cases" | "withoutCase" | "testFiles" | "notices"> {
+  const { ctx, repo, brain, rawDiff, files, coverage, results } = input;
   const pre = (id: string) => `${brain}/${id}`;
   const name = (id: string) => ctx.node.get(id)?.name ?? id;
   const notices: string[] = [];
@@ -208,14 +206,6 @@ export function analyzeChange(input: {
     });
   const relOf = (file: string) => (file.startsWith(own) ? file.slice(own.length) : null);
 
-  const caseOf = (t: CardSpec["tests"][number]) => (t.case === undefined ? undefined : ix.structure.get(t.file)?.cases?.find((x) => x.name === t.case && (t.line === undefined || x.line === t.line)));
-  /** What the change does inside a test; in its whole file, if the rule cites it whole or the index does not know where it is. */
-  const testRuns = (t: CardSpec["tests"][number]): Run[] => {
-    const runs = parsed.runs.get(relOf(t.file) ?? "") ?? [], c = caseOf(t);
-    if (!c) return runs;
-    return runsOfCase(runs, c.line, Math.min(...(ix.structure.get(t.file)?.cases ?? []).filter((x) => x.line > c.line).map((x) => x.line)));
-  };
-
   /**
    * The change edits this test: the lines of its case, up to where the next one starts. Another case of the same file says
    * nothing about the rule. The whole file, if the rule cites it whole or the index does not know where the case is.
@@ -223,24 +213,22 @@ export function analyzeChange(input: {
   const testChange = (t: CardSpec["tests"][number]): "added" | "edited" | null => {
     const rel = relOf(t.file);
     if (rel === null || !changedPaths.has(rel) || deleted.has(rel)) return null;
-    const c = caseOf(t);
+    const all = ix.structure.get(t.file)?.cases ?? [];
+    const c = t.case === undefined ? undefined : all.find((x) => x.name === t.case && (t.line === undefined || x.line === t.line));
     if (!c) return newPaths.has(rel) ? "added" : "edited";
     // Its name is in a line the change adds and in none it deletes: it did not exist.
     if (parsed.added.get(rel)?.has(c.line) && !parsed.removed.get(rel)?.some((l) => l.includes(c.name))) return "added";
-    return testRuns(t).length ? "edited" : null;
+    const next = Math.min(...all.filter((x) => x.line > c.line).map((x) => x.line));
+    return runsOfCase(parsed.runs.get(rel) ?? [], c.line, next).length ? "edited" : null;
   };
   /** The change deletes this test: its file, or its name is only in lines it takes out. */
   const testDeleted = (t: CardSpec["tests"][number]): boolean => {
     const rel = relOf(t.file);
     if (rel === null) return false;
-    return deleted.has(rel) || (t.case !== undefined && !caseOf(t) && !!parsed.removed.get(rel)?.some((l) => l.includes(t.case!)));
+    return deleted.has(rel) || (t.case !== undefined && !ix.structure.get(t.file)?.cases?.some((x) => x.name === t.case) && !!parsed.removed.get(rel)?.some((l) => l.includes(t.case!)));
   };
-  const affect = (card: string, spec: CardSpec, cites: Cite[]): "changed" | "reached" | null => {
+  const affect = (spec: CardSpec, cites: Cite[]): "changed" | "reached" | null => {
     let how: "changed" | "reached" | null = null;
-    // Its words change, or what holds it goes away.
-    const was = pages?.before.get(`${card}|${spec.id}`), is = pages?.after.get(`${card}|${spec.id}`);
-    if (was !== undefined && is !== undefined && was.replace(/\s+/g, " ").trim() !== is.replace(/\s+/g, " ").trim()) return "changed";
-    if (cites.some((c) => deleted.has(relOf(c.file) ?? "")) || spec.tests.some(testDeleted)) return "changed";
     for (const c of cites) {
       const rel = relOf(c.file);
       if (
@@ -251,7 +239,7 @@ export function analyzeChange(input: {
       if ((c.key && reachedAll.has(c.key)) || (c.line === null && !c.key && reachedFiles.has(c.file))) how = "reached";
     }
     // The test that verifies it is edited by the change: the rule is changing, wherever its code is.
-    if (spec.tests.some((t) => testChange(t) !== null)) return "changed";
+    if (spec.tests.some((t) => testChange(t) !== null || testDeleted(t))) return "changed";
     return how;
   };
 
@@ -342,27 +330,15 @@ export function analyzeChange(input: {
     const built = new Map<string, Built>();
     for (const spec of card.specs) {
       const cites = citesOf(spec);
-      const how = affect(card.id, spec, cites);
+      const how = affect(spec, cites);
       if (!how) continue;
       if (spec.broken.length) broken.push(`${card.id}/${spec.id}`);
-      const code = codeOf(cites), tests = testRows(spec);
-      const altered = alteredRule({ key: `${card.id}|${spec.id}`, text: spec.text },
-        code.map((c) => {
-          const state = c.path === null ? "elsewhere" : !changedPaths.has(c.path) ? "same" : newPaths.has(c.path) ? "added" : deleted.has(c.path) ? "deleted" : "modified";
-          return { state, line: c.line, from: c.from, to: c.to, runs: (c.path !== null && parsed.runs.get(c.path)) || [] };
-        }),
-        spec.tests.map((t) => {
-          const gone = testDeleted(t), change = testChange(t);
-          const row = tests.find((x) => x.ref === t.file && (t.case === undefined ? x.name === null : x.name === t.case));
-          return { change, result: row?.result ?? "not_run", deleted: gone, elsewhere: relOf(t.file) === null, runs: change === "edited" || gone ? testRuns(t) : [] };
-        }), pages);
       built.set(spec.id, {
         cites,
         rule: {
-          id: spec.id, text: spec.text, type: spec.type, how, files: [...spec.files], code, tests,
+          id: spec.id, text: spec.text, type: spec.type, how, files: [...spec.files], code: codeOf(cites), tests: testRows(spec),
           ...(spec.manual ? { manual: spec.manual } : {}),
           missing: !spec.manual && !spec.tests.length,
-          ...(altered ? { altered } : {}),
         },
       });
     }
@@ -398,11 +374,9 @@ export function analyzeChange(input: {
   const outside = files.filter((f) => !isTest(f) && !f.binary && f.status !== "deleted" && !ix.structure.has(`${repo}:${f.path}`)).map((f) => f.path);
   if (outside.length && !notices.some((n) => n.startsWith("files outside the index"))) note(`files outside the index (their use cases and reach could not be measured): ${outside.sort(cmp).join(", ")}`);
 
-  const gone = pages ? goneRules(pages).map((g) => ({ ...g, feature: { id: pre(g.feature), name: name(g.feature) } })) : [];
   return {
     reach,
     cases: cases.map(({ _symbols, _paths, ...c }) => c),
-    ...(gone.length ? { gone } : {}),
     withoutCase,
     testFiles,
     notices,

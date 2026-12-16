@@ -187,28 +187,34 @@ export interface CoverageRatio {
 }
 
 /**
- * A rule that already stood and the change alters. `broken`: a test that was already there fails. `agreed`: the change edits
- * what was agreed: its text, what its test checks, or deletes the test or the code. `unguarded`: no test from before the
- * change would say it broke. `guarded`: one does, and it checks the same.
+ * A test that was already there and the change alters. `broken`: it fails. `checks`: what it checks changes, or it is no
+ * longer there. `setup`: only how it prepares, or its name.
  */
 export interface ChangeAltered {
-  level: "broken" | "agreed" | "unguarded" | "guarded";
-  /** What the change does to it: to the line that fulfills it, to the rest of its block, to its text or to its tests. */
-  why: Array<"test_failed" | "text" | "test_checks" | "test_deleted" | "code_deleted" | "line" | "block" | "test_setup">;
-  /** Its text before the change, if the change edits it. */
-  before?: string;
   /** Names what there is to review: it is another one if the change goes on editing it. */
   key: string;
-  /** ISO date when a person said that it still holds, with the code as it is. */
-  reviewed?: string;
-}
-
-export interface ChangeGone {
-  feature: { id: string; name: string };
-  id: string;
-  text: string;
-  /** As in `ChangeAltered`. */
-  key: string;
+  level: "broken" | "checks" | "setup";
+  /**
+   * `same`: the change does not edit it, it only fails. `replaced`: another one, `by`, is written in its place. `shared`: a
+   * check that several tests of the file use. `snapshot`, `support`: a file with no tests that others check or need.
+   */
+  what: "edited" | "replaced" | "renamed" | "deleted" | "same" | "shared" | "snapshot" | "support";
+  /** Path in the diff, and as the index names it (`repo-x:path`); `null` if no brain indexes it. */
+  file: string;
+  ref: string | null;
+  brain: string;
+  /** As it was called before the change. `null`: it is about the file. */
+  name: string | null;
+  group?: string;
+  by?: string;
+  /** Where it starts now. `null`: it is no longer there. */
+  line: number | null;
+  /** Its lines, before and after. Empty for a file with no tests: its diff is in Code. */
+  lines: DiffLine[];
+  error?: string;
+  /** The rules it verifies (or the one written in its place). */
+  rules: Array<{ case: string; feature: { id: string; name: string }; id: string; text: string }>;
+  /** ISO date when a person said it is right as the change leaves it. */
   reviewed?: string;
 }
 
@@ -241,8 +247,6 @@ export interface ChangeRule {
   manual?: string;
   /** Neither a test nor the mark of tested by hand. */
   missing: boolean;
-  /** It already stood, and the change alters it. Absent: it is new, or only uses something that changed. */
-  altered?: ChangeAltered;
   /** Where it is written, if its case was joined with the one of another brain: that feature, and its id there. */
   source?: { feature: string; id: string };
 }
@@ -375,8 +379,8 @@ export interface ChangeAnalysis {
   head: string;
   reach: ChangeReach;
   cases: ChangeCase[];
-  /** Rules the change takes out of the project's pages. */
-  gone?: ChangeGone[];
+  /** The tests that were already there and the change alters, the most serious first. */
+  altered: ChangeAltered[];
   /** Changed code in no use case: source files with touched symbols that no rule cites or reaches. */
   withoutCase: Array<{ path: string; symbols: string[]; feature: { id: string; name: string } | null }>;
   /** Test files the change adds, modifies or deletes. */

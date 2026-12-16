@@ -1,5 +1,4 @@
 import { cmp } from "../canonical.js";
-import { joinAltered } from "./altered.js";
 import type { ChangeAnalysis, ChangeCase, ChangeFile, ChangeReach } from "./types.js";
 
 /**
@@ -53,7 +52,7 @@ export function scopeDiff(raw: string, paths: Set<string>, prefix: string): stri
   return text && !text.endsWith("\n") ? `${text}\n` : text;
 }
 
-type Part = Pick<ChangeAnalysis, "reach" | "cases" | "gone" | "withoutCase" | "testFiles" | "notices">;
+type Part = Pick<ChangeAnalysis, "reach" | "cases" | "withoutCase" | "testFiles" | "notices">;
 const LEVELS: ChangeReach["level"][] = ["low", "medium", "high"];
 /** A test of another repo keeps its `repo-y:path`: it is not a path of this clone. */
 const OF_REPO = /^(?:[\w.-]+\/)?repo-[\w.-]+:/;
@@ -65,8 +64,7 @@ function joinCase(a: ChangeCase, b: ChangeCase): ChangeCase {
   for (const r of b.rules) {
     const old = rules.get(r.id);
     // Each part only knows the results of its own tests: the one that has them wins.
-    const altered = joinAltered(old?.altered, r.altered);
-    rules.set(r.id, !old ? r : { ...old, ...(altered ? { altered } : {}), code: old.code.map((x, i) => (x.path === null && r.code[i] ? r.code[i]! : x)), how: old.how === "changed" ? "changed" : r.how, tests: old.tests.map((t, i) => (t.result === "not_run" && r.tests[i] && (r.tests[i]!.result !== "not_run" || !OF_REPO.test(r.tests[i]!.file)) ? r.tests[i]! : t)) });
+    rules.set(r.id, !old ? r : { ...old, code: old.code.map((x, i) => (x.path === null && r.code[i] ? r.code[i]! : x)), how: old.how === "changed" ? "changed" : r.how, tests: old.tests.map((t, i) => (t.result === "not_run" && r.tests[i] && (r.tests[i]!.result !== "not_run" || !OF_REPO.test(r.tests[i]!.file)) ? r.tests[i]! : t)) });
   }
   return {
     ...a, how: a.how === "changed" ? "changed" : b.how, rules: [...rules.values()], unaffected: all - rules.size,
@@ -121,9 +119,7 @@ export function joinParts(parts: Array<{ prefix: string; analysis: Part }>): Par
   const list = <K extends "features" | "screens" | "endpoints">(k: K) => uniqueBy(reaches.flatMap((r) => r[k]), (x) => x.id);
   const tables = new Map<string, ChangeReach["tables"][number]>();
   for (const t of reaches.flatMap((r) => r.tables)) tables.set(t.id, { ...t, writes: t.writes || !!tables.get(t.id)?.writes });
-  const gone = uniqueBy(own.flatMap((x) => x.gone ?? []), (x) => x.key);
   return {
-    ...(gone.length ? { gone } : {}),
     reach: {
       level: LEVELS[Math.max(0, ...reaches.map((r) => LEVELS.indexOf(r.level)))]!,
       reasons: [...new Set(reaches.flatMap((r) => r.reasons))],

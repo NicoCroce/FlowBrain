@@ -4,4 +4,4 @@ export * from "./coverage.js";
 export * from "./checks.js";
 export * from "./parts.js";
 export * from "./block.js";
-export { rulesOfPage, type PageRules } from "./altered.js";
+export { alteredTests, brokenToo, failedTest, sameTest, type FoundTest, type TestCaseAt, type TestFileDiff } from "./altered.js";
