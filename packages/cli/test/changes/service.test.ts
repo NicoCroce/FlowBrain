@@ -131,6 +131,42 @@ describe("changes service", () => {
     expect(check(await analyzed(idOf(84)), "rules")).toMatchObject({ data: { missing: 2 } });
   }, 120_000);
 
+  it("a test the agent wrote with another branch active is said to be there: the change goes on without it", async () => {
+    const path = join(p.registry, "api/product/feat-subscriptions.md"), page = await readFile(path, "utf8");
+    const rule = async () => (await analyzed(idOf(84))).cases.flatMap((c) => c.rules).find((r) => r.id === "keeps-price")!;
+    expect((await rule()).elsewhere).toBeUndefined();
+    try {
+      await writeFile(path, page.replace('text: "On resuming it keeps its price."', 'text: "On resuming it keeps its price."\n    tests: ["repo-shop-api:test/renew.test.ts::charges the ones that renew today"]'));
+      await compileDir(join(p.registry, "api"));
+      await s.projectChanged();
+      expect(await rule()).toMatchObject({ missing: true, elsewhere: [{ file: "repo-shop-api:test/renew.test.ts", name: "charges the ones that renew today" }] });
+      expect(check(await analyzed(idOf(84)), "rules")).toMatchObject({ state: "unmet", data: { missing: 2 } });
+    } finally {
+      await writeFile(path, page);
+      await compileDir(join(p.registry, "api"));
+      await s.projectChanged();
+    }
+    expect((await rule()).elsewhere).toBeUndefined();
+  }, 120_000);
+
+  it("what is written in a branch that is active counts at once, without refreshing the list", async () => {
+    const c = list.changes.find((x) => x.title === "feat/price-filter")!, top = list.repos.find((r) => r.id === c.repo)!.path;
+    const g = (...xs: string[]) => execFileSync("git", ["-C", top, ...xs], { encoding: "utf8" }).trim(), was = g("symbolic-ref", "--short", "HEAD"), file = join(top, "test-new.test.ts");
+    expect((await s.detail(c.id)).includesUncommitted).toBe(false);
+    try {
+      g("switch", "-q", "feat/price-filter");
+      await writeFile(file, 'it("filters", () => {});\n');
+      const d = await s.detail(c.id);
+      expect(d.includesUncommitted).toBe(true);
+      expect(d.files.map((f) => f.path)).toContain("test-new.test.ts");
+      expect((await analyzed(c.id)).testFiles.map((f) => f.path)).toContain("test-new.test.ts");
+    } finally {
+      await rm(file, { force: true });
+      g("switch", "-q", was);
+    }
+    expect((await s.detail(c.id)).includesUncommitted).toBe(false);
+  }, 120_000);
+
   // The fake runner is a script with a shebang: Windows does not start it.
   it.skipIf(process.platform === "win32")("runs its tests only when asked, and crosses results and coverage with rules, cases and map", async () => {
     const started = await s.runTests(idOf(84));

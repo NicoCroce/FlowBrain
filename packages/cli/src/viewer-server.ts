@@ -140,6 +140,8 @@ export function createViewerServer(folder: string, options: { token?: string; ag
           withoutApply.delete(name);
         }
       });
+      // The tests it wrote count in the changes in view from now on, without waiting for the next reading.
+      await changes.projectChanged();
     },
   });
   // Branches, worktrees and pull requests: it only reads git and the hosts, and runs tests when the person asks.

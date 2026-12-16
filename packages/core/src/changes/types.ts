@@ -259,6 +259,8 @@ export interface ChangeRule {
   manual?: string;
   /** Neither a test nor the mark of tested by hand. */
   missing: boolean;
+  /** It is missing here, but the project's pages name tests that verify it: they are written in the active branch and this change does not have them. */
+  elsewhere?: Array<{ file: string; name: string | null }>;
   /** Where it is written, if its case was joined with the one of another brain: that feature, and its id there. */
   source?: { feature: string; id: string };
 }

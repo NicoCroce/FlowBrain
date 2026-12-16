@@ -39,6 +39,8 @@ export interface ChangesService {
   review(id: unknown, keys: unknown, still: boolean): Promise<AnalysisAnswer>;
   /** A person decided in the project's pages that a rule needs no test: the analyses already done take it. */
   marksChanged(): Promise<void>;
+  /** The agent wrote in the project: what is on disk is read again, with what its pages say now. */
+  projectChanged(): Promise<void>;
   /** Stops what is running (the server closes). */
   close(): void;
 }
@@ -145,8 +147,29 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     return inFlight;
   }
 
+  /**
+   * Whether the clone of a change is no longer as it was read: another branch is active, there are new commits, or its files
+   * on disk count now and did not before (or the other way round). The list is kept for minutes; what is in view is not.
+   */
+  const moved = new Map<string, string>();
+  async function hasMoved(r: ChangesReading, id: unknown): Promise<boolean> {
+    const c = r.list.changes.find((x) => x.id === id), places = r.list.repos.find((x) => x.id === c?.repo)?.worktrees ?? [];
+    for (const w of places.filter((x) => !x.error && (x.main || x.branch === c!.branch))) {
+      const now = await Promise.all([
+        git(w.path, ["symbolic-ref", "--short", "-q", "HEAD"]).catch(() => ""), git(w.path, ["rev-parse", "HEAD"]), git(w.path, ["status", "--porcelain", "--untracked-files=all"]),
+      ]).then(([b, h, s]) => [b.trim(), h.trim(), s.trim() ? "dirty" : ""].join("|"), () => null);
+      if (now === null || now === [w.branch ?? "", w.head, (w.dirty ?? 0) > 0 ? "dirty" : ""].join("|")) continue;
+      // Once per state: if the reading does not see it the same way, it is not read over and over.
+      if (moved.get(w.path) === now) continue;
+      moved.set(w.path, now);
+      return true;
+    }
+    return false;
+  }
+
   async function find(id: unknown): Promise<{ r: ChangesReading; c: ChangeSummary }> {
-    const r = await read();
+    let r = await read();
+    if (await hasMoved(r, id)) r = await read(true);
     const c = typeof id === "string" ? r.list.changes.find((x) => x.id === id) : undefined;
     if (!c) throw missing(id);
     return { r, c };
@@ -325,20 +348,29 @@ export function createChangesService(registry: () => Promise<Registry>, options:
 
   /**
    * "Needs no test" is a decision of a person about the rule, written in the project's pages: the pages of the change's code
-   * may not have it yet, and asking for the test again there would say it was not decided.
+   * may not have it yet, and asking for the test again there would say it was not decided. Those pages also say which tests
+   * are already written in the active branch: the change still lacks them, but asking for them again would write them twice.
    */
   async function withMarks(a: ChangeAnalysis): Promise<ChangeAnalysis> {
-    const reg = await registry(), manual = new Map<string, string>();
+    const reg = await registry(), manual = new Map<string, string>(), written = new Map<string, NonNullable<ChangeAnalysis["cases"][number]["rules"][number]["elsewhere"]>>();
     const brains = new Set(a.cases.flatMap((c) => c.rules.map((r) => (r.source?.feature ?? c.feature.id).split("/")[0]!)));
     for (const b of brains) {
       const root = reg.brain(b)?.root;
       const ctx = root ? await loadContext(root).catch(() => null) : null;
-      for (const f of ctx?.code?.cards.values() ?? []) for (const s of f.specs) if (s.manual) manual.set(`${b}/${f.id}|${s.id}`, s.manual);
+      for (const f of ctx?.code?.cards.values() ?? []) for (const s of f.specs) {
+        if (s.manual) manual.set(`${b}/${f.id}|${s.id}`, s.manual);
+        else if (s.tests.length) written.set(`${b}/${f.id}|${s.id}`, s.tests.map((x) => ({ file: x.file, name: x.case ?? null })));
+      }
     }
     const seen = new Map<string, string>();
     for (const b of new Set(a.altered.map((x) => x.brain))) for (const [k, v] of Object.entries(await reviewsOf(reg.brain(b)?.root))) seen.set(k, v);
-    const said = (c: ChangeAnalysis["cases"][number], r: ChangeAnalysis["cases"][number]["rules"][number]) => manual.get(`${r.source?.feature ?? c.feature.id}|${r.source?.id ?? r.id}`);
-    const cases = a.cases.map((c) => ({ ...c, rules: c.rules.map((r) => { const m = r.manual ?? said(c, r); return m ? { ...r, manual: m, missing: false } : r; }) }));
+    const cases = a.cases.map((c) => ({
+      ...c,
+      rules: c.rules.map((r) => {
+        const k = `${r.source?.feature ?? c.feature.id}|${r.source?.id ?? r.id}`, m = r.manual ?? manual.get(k), w = written.get(k);
+        return m ? { ...r, manual: m, missing: false } : r.missing && w ? { ...r, elsewhere: w } : r;
+      }),
+    }));
     const altered = a.altered.map((x) => (seen.has(x.key) ? { ...x, reviewed: seen.get(x.key)! } : x));
     const own = a.checks.filter((x) => x.id === "ci" || x.id === "conflicts"), checks = [...own, ...analysisChecks({ altered, cases, coverage: a.coverage, run: a.run })];
     const c = reading?.value.list.changes.find((x) => x.id === a.id);
@@ -358,6 +390,10 @@ export function createChangesService(registry: () => Promise<Registry>, options:
       return { ...c, checks, state: changeState(c.kind, checks, c.reviewers), analysis: e?.status ?? ("none" as const) };
     });
     return { ...r.list, changes, analyzing: [...entries.values()].filter((e) => e.status === "queued" || e.status === "working").length };
+  }
+
+  async function again(): Promise<void> {
+    for (const e of entries.values()) if (e.raw && e.analysis) e.analysis = await withMarks({ ...e.raw, run: e.analysis.run });
   }
 
   const answer = (e: Entry): AnalysisAnswer => {
@@ -486,8 +522,10 @@ export function createChangesService(registry: () => Promise<Registry>, options:
       if (e.key !== (await keyOf(t))) throw new QueryError("invalid_parameter", "the code changed after the last run: run the tests again");
       return x;
     },
-    async marksChanged() {
-      for (const e of entries.values()) if (e.raw && e.analysis) e.analysis = await withMarks({ ...e.raw, run: e.analysis.run });
+    marksChanged: again,
+    async projectChanged() {
+      if (reading) reading.at = 0;
+      await again();
     },
     close() {
       closed = true;

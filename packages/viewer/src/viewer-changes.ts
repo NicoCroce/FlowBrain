@@ -687,13 +687,16 @@ export const CHANGES_JS = String.raw`
     casesInView(A).forEach(function (c) { c.rules.forEach(function (r) { var x = ruleOf(c, r); if (!seen[x.k]) { seen[x.k] = true; out.push(x); } }); });
     return out;
   }
-  var askable = function (x) { return x.r.missing && !x.r.manual && PD && featureHas(x.f, x.id); };
+  var written = function (r) { return !!(r.missing && r.elsewhere && r.elsewhere.length); };
+  var askable = function (x) { return x.r.missing && !x.r.manual && !written(x.r) && PD && featureHas(x.f, x.id); };
+  // The agent writes the tests in the branch active in the person's folder: with another one active, this change would go on without them.
+  var otherBranch = function () { var e = detailOf() && detailOf().editable; return e && e.why === "other_branch" && e.branch ? e : null; };
   function askHtml(A) {
     if (!PD) return "";
     var xs = ruleList(A).filter(askable);
     if (!xs.length) return "";
     var all = xs.every(function (x) { return PD.this("test", x.k); });
-    return '<button type="button" class="ch-b pri" data-a="ask-all" aria-pressed="' + all + '">' + (all ? pl(xs.length, "test in the request", "tests in the request", "test en el pedido", "tests en el pedido") : (xs.length === 1 ? L("Ask the agent for the test", "Pedir el test al agente") : L("Ask the agent for the " + num(xs.length) + " tests", "Pedir los " + num(xs.length) + " tests al agente"))) + "</button>";
+    return '<button type="button" class="ch-b pri" data-a="ask-all" aria-pressed="' + all + '"' + (otherBranch() && !all ? ' disabled aria-describedby="ch-where"' : "") + ">" + (all ? pl(xs.length, "test in the request", "tests in the request", "test en el pedido", "tests en el pedido") : (xs.length === 1 ? L("Ask the agent for the test", "Pedir el test al agente") : L("Ask the agent for the " + num(xs.length) + " tests", "Pedir los " + num(xs.length) + " tests al agente"))) + "</button>";
   }
   var RESULT = { passed: ["Passed", "Pasó"], failed: ["Failed", "Falló"], skipped: ["Skipped", "Saltado"], not_run: ["Not run", "Sin correr"] };
   // The rules are written as in Specifications: what it says, who fulfills it and who verifies it, with its same classes.
@@ -878,8 +881,13 @@ export const CHANGES_JS = String.raw`
   function verifiedHtml(x, A, says) {
     var r = x.r, n = r.tests.length;
     if (r.manual) return '<span class="sp-manual">' + L("Tested by hand: ", "Se prueba a mano: ") + esc(r.manual) + "</span> " + says.askTest;
+    if (written(r)) {
+      var cur = detailOf() && detailOf().editable && detailOf().editable.current;
+      return '<span class="ch-tatt">' + (otherBranch() && cur ? L("Its test is already written in ", "Su test ya está escrito en ") + cmd(cur) + L(", not in this change.", ", no en este cambio.") : L("Its test is already written in your folder, not in this change.", "Su test ya está escrito en tu carpeta, no en este cambio.")) + "</span><ul class=\"ch-list ch-s\">" +
+        r.elsewhere.map(function (t) { return "<li>" + (t.name ? "«" + esc(t.name) + "»" : L("The whole file", "Todo el archivo")) + ' <code title="' + esc(t.file) + '">' + esc(lastOf(t.file)) + "</code></li>"; }).join("") + "</ul>";
+    }
     if (r.missing) {
-      var ask = featureHas(x.f, x.id) ? (PD ? PD.button({ type: "test", k: "test|" + x.k, et: L("Request the test", "Pedir el test") }) : "") : "";
+      var ask = featureHas(x.f, x.id) ? (PD && otherBranch() && !PD.this("test", x.k) ? '<small>' + L("It is requested with ", "Se pide con ") + cmd(otherBranch().branch) + L(" active.", " activa.") + "</small>" : PD ? PD.button({ type: "test", k: "test|" + x.k, et: L("Request the test", "Pedir el test") }) : "") : "";
       return '<div class="sp-verifies"><span class="sp-wrong">' + L("No test verifies it: if someone breaks it, nothing warns you.", "Ningún test la verifica: si alguien la rompe, nada avisa.") + "</span><span class=\"ch-row\" style=\"gap:8px\">" + ask + says.noTest + "</span></div>" +
         (featureHas(x.f, x.id) ? "" : '<small>' + L("This rule exists only in the branch: it is not in the brain yet, so its test can't be requested from here.", "Esta regla solo está en la rama: todavía no está en el cerebro, así que desde acá no se puede pedir su test.") + "</small>");
     }
@@ -1114,6 +1122,22 @@ export const CHANGES_JS = String.raw`
     }
     return '<div class="ch-row ch-sp"><div class="ch-row" style="gap:6px" id="ch-filter" role="group"></div><div class="ch-row">' + left + btn + '<span id="ch-ask">' + askHtml(A) + "</span></div></div>";
   }
+  // Where the tests are written, when it is not in this change: so nobody asks twice for the same ones.
+  function whereHtml(A) {
+    var e = detailOf().editable || {}, o = otherBranch(), xs = ruleList(A), there = xs.filter(function (x) { return written(x.r); }), n = there.length, asks = !!o && xs.some(askable);
+    if (!n && !asks) return "";
+    var check = ' <button type="button" class="ch-bl" data-a="where-check" data-f="where-check">' + L("Check again", "Volver a comprobar") + "</button>";
+    var go = o ? L("The agent writes in the active branch", "El agente escribe en la rama activa") + (o.current ? ", " + cmd(o.current) : "") + L(". To ask for the missing tests of this change, switch first: ", ". Para pedir los tests que le faltan a este cambio, cambiá antes de rama: ") + cmd("git switch " + o.branch) + "." : "";
+    if (!n) return '<p class="ch-s ch-mid" id="ch-where">' + go + check + "</p>";
+    var files = [];
+    there.forEach(function (x) { x.r.elsewhere.forEach(function (t) { if (files.indexOf(t.file) < 0) files.push(t.file); }); });
+    files.sort();
+    return '<section class="ch-card ch-stack ch-alert" role="status" style="gap:8px"><h3>' + pl(n, "rule already has its test written, but not in this change", "rules already have their test written, but not in this change", "regla ya tiene su test escrito, pero no en este cambio", "reglas ya tienen su test escrito, pero no en este cambio") + "</h3><p>" +
+      (o ? L("The tests are in your folder, with ", "Los tests están en tu carpeta, con ") + (o.current ? cmd(o.current) : L("no branch", "ninguna rama")) + L(" active. This change is of ", " activa. Este cambio es de ") + cmd(o.branch) + L(", which does not have them: that is why it goes on counting them as missing.", ", que no los tiene: por eso los sigue contando como faltantes.") :
+        L("The tests are in your folder, but not in the commits of this change: that is why it goes on counting them as missing.", "Los tests están en tu carpeta, pero no en los commits de este cambio: por eso los sigue contando como faltantes.")) + "</p><p class=\"ch-s ch-mid\">" +
+      (o ? L("Bring these files, and the FlowBrain pages that name them, to ", "Llevá estos archivos, y las páginas de FlowBrain que los nombran, a ") + cmd(o.branch) + L(" and run the tests there: they were written looking at the code of the other branch.", " y corré los tests ahí: se escribieron mirando el código de la otra rama.") : e.branch ? L("Commit them, with the FlowBrain pages that name them, in ", "Commitealos, con las páginas de FlowBrain que los nombran, en ") + cmd(e.branch) + L(" and, if it is a pull request, push them.", " y, si es un pull request, subilos.") : L("Commit them in this change, with the FlowBrain pages that name them.", "Commitealos en este cambio, con las páginas de FlowBrain que los nombran.")) + check + "</p>" +
+      '<details class="tf" data-d="where"' + isOpen("where", false) + "><summary>" + pl(files.length, "file", "files", "archivo", "archivos") + '</summary><ul class="ch-list ch-s">' + files.map(function (f) { return "<li><code>" + esc(f) + "</code></li>"; }).join("") + "</ul></details>" + (asks ? '<p class="ch-s ch-mid" id="ch-where">' + go + "</p>" : "") + "</section>";
+  }
   // The Node of the project and not the one of the terminal: with another one, a test may fail for that alone.
   function nodeText(run) {
     var n = run.node;
@@ -1224,7 +1248,7 @@ export const CHANGES_JS = String.raw`
       }).join("") : '<p class="ch-s ch-soft">' + L("The change does not add or modify test files.", "El cambio no agrega ni modifica archivos de test.") + "</p>") + "</section>";
       // With one case in view, the figures of the whole change, its other code and its test files are left for "all the tests".
       var top = one ? '<div class="ch-row ch-sp"><p class="ch-mid">' + L("Only the tests of this use case.", "Solo las pruebas de este caso de uso.") + '</p><a class="ch-b" href="' + link("tests") + '">' + L("See all the tests of the change", "Ver todas las pruebas del cambio") + "</a></div>" : '<div class="ch-two" style="align-items:stretch">' + c1 + c2 + c3 + "</div>";
-      var out = (one ? "" : alteredCard(A)) + (altered && !one ? "" : top) + runBar(A) + confirmHtml(A) + blockedHtml(A) + (one ? "" : failuresHtml(A)) +
+      var out = (one ? "" : alteredCard(A)) + (altered && !one ? "" : top) + runBar(A) + confirmHtml(A) + whereHtml(A) + blockedHtml(A) + (one ? "" : failuresHtml(A)) +
         (UI.runErr ? '<div class="ch-err" role="alert">' + esc(UI.runErr) + "</div>" : "") +
         (run.status === "failed" || (run.output && run.status !== "running") ? '<section class="ch-card ch-stack"><h3>' + L("What the run said", "Lo que dijo la corrida") + "</h3>" + (run.why ? '<p class="ch-s ch-mid">' + esc(say(run.why)) + "</p>" : "") + '<pre class="ch-pre">' + esc(run.output || "") + "</pre></section>" : "");
       return out + (cases || '<p class="ch-card ch-mid">' + (A.cases.length ? L("No rule is missing a test.", "A ninguna regla le falta test.") : L("No use case reaches this code, so there are no rules to test.", "Ningún caso de uso llega a este código, así que no hay reglas para testear.")) + "</p>") + (one || altered ? "" : noCase + tfs);
@@ -1384,9 +1408,12 @@ export const CHANGES_JS = String.raw`
       return;
     }
     if (a === "run-cancel") { post("/api/changes/tests/cancel", { id: id }, id).then(function (st) { var A = ANA[id]; if (A && A.status === "done") A.analysis.run = st; if (showing() && CUR.id === id) paintBody(); }, function () {}); return; }
+    // Another branch may be active now: which one, and what this change has with it.
+    if (a === "where-check") { call("/api/changes/detail?id=" + enc(id)).then(function (j) { DET[id] = { data: j }; UI.runErr = ""; if (!showing() || CUR.id !== id) return; paintDetail(); SIG = ""; loadAnalysis(); }, function (er) { UI.runErr = er.message; if (showing() && CUR.id === id) paintBody(); }); return; }
     if (a === "ask-all") {
       var A2 = anaOf(); if (!A2 || !PD) return;
       var xs = ruleList(A2).filter(askable), all = xs.every(function (x) { return PD.this("test", x.k); });
+      if (!all && otherBranch()) return;
       xs.forEach(function (x) { if (all) PD.remove("test", x.k); else if (!PD.this("test", x.k)) PD.add("test", "test|" + x.k); });
       paintFilter();
       return;

@@ -994,6 +994,30 @@ describe("Changes: Tests", () => {
     expect(v.requested.size).toBe(0);
   });
 
+  it("a test already written in the active branch is not asked for again: it says where it is; the others, to switch first", async () => {
+    const other = { ok: false, branch: "feat/pausar", current: "main", why: "other_branch" };
+    const of = (rules: object[]) => ({ status: "done", analysis: ANALYSIS({ cases: [{ ...(ANALYSIS().cases as object[])[0]!, rules }] }) });
+    const there = RULE({ id: "r2", missing: true, elsewhere: [{ file: "repo-api:test/pause.spec.ts", name: "pausa" }] });
+    const v = mount({ lang: "es", hash: hashOf(ID, "tests"), detail: DETAIL({ editable: other }), analysis: of([there]) });
+    const h = await v.show();
+    for (const t of ["1 regla ya tiene su test escrito, pero no en este cambio", "Su test ya está escrito en", "«pausa»", "repo-api:test/pause.spec.ts", "Volver a comprobar"]) expect(h, t).toContain(t);
+    expect(v.el("ch-ask").innerHTML).toBe("");
+    expect(h).not.toContain('data-k="test|tienda/feat-sub|r2"');
+    // One more with no test anywhere: it would be written in the other branch too.
+    const w = mount({ lang: "es", hash: hashOf(ID, "tests"), detail: DETAIL({ editable: other }), analysis: of([there, RULE({ id: "r5", missing: true })]) });
+    const b = await w.show();
+    expect(b).toContain("git switch feat/pausar");
+    expect(b).toContain("Se pide con");
+    expect(w.el("ch-ask").innerHTML).toContain("disabled");
+    await w.click("ask-all");
+    expect(w.requested.size).toBe(0);
+    // With its branch active, what is left is to commit them, and the rest is asked for as always.
+    const x = mount({ lang: "es", hash: hashOf(ID, "tests"), analysis: of([there, RULE({ id: "r5", missing: true })]) });
+    expect(await x.show()).toContain("Commitealos, con las páginas de FlowBrain que los nombran, en");
+    await x.click("ask-all");
+    expect([...x.requested]).toEqual(["tienda/feat-sub|r5"]);
+  });
+
   it("'Missing a test' leaves only the rules with no test", async () => {
     const v = mount({ hash: hashOf(ID, "tests") });
     await v.show();
