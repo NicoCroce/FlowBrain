@@ -542,7 +542,7 @@ export interface SpecsParams {
   type?: string;
   /** Only those that have no test case that verifies them. */
   untested?: boolean;
-  /** Only the use cases a person marked as wrong (`problem`). */
+  /** Only the use cases a person marked as wrong (`problem`), in themselves or in one of their specifications. */
   with_problem?: boolean;
   /** Only the rules with a finding: the code does not meet them or they cannot be tested without touching it. */
   with_finding?: boolean;
@@ -608,6 +608,7 @@ function specsSummary(f: Card) {
     useCases: cases.length,
     metCases: cases.filter((c) => c.status === "met").length,
     ...(cases.some((c) => c.problem) ? { casesWithProblem: cases.filter((c) => c.problem).length } : {}),
+    ...(cardSpecs.some((e) => e.problem) ? { specsWithProblem: cardSpecs.filter((e) => e.problem).length } : {}),
     ...(withoutCase.length ? { specsWithoutCase: withoutCase.length } : {}),
     total: cardSpecs.length,
     confirmed: cardSpecs.filter((e) => e.status === "confirmed").length,
@@ -619,7 +620,7 @@ function specsSummary(f: Card) {
 const HOW_TO_COMPLETE = "Specifications are written in `specs` of the feature page (product/feat-*.md). The guide to deduce them from the code and the tests: `flowbrain specs --guide`.";
 const HOW_TO_GROUP = "Some specifications are in no use case: group them in `cases` of the page (name of what someone does, who, and the ids of its specifications). The guide: `flowbrain specs --guide`.";
 const HOW_TO_FINDINGS = "Some rules have a `finding` (finding): the agent that tried to test them found that the code does not satisfy them (`code_does_not_comply`) or that they cannot be tested without touching the code (`not_testable`). Without `decision`, a person decides; with `rule_wrong`, fix the rule text (or delete it) with /flowbrain-specs and delete the finding; with `code_wrong`, it is development work: don't fix it here. The product code is never changed from a test request.";
-const HOW_TO_FIX = "A person marked use cases as wrong (`problem`): fix the case or its specifications according to what it says and delete `problem` from the page.";
+const HOW_TO_FIX = "A person marked use cases or specifications as wrong (`problem`): fix the case or the specification according to what it says and delete `problem` from the page.";
 
 /**
  * Business and product requirements of each feature: what must be met, which files meet it and which
@@ -638,9 +639,9 @@ export function specs(ctx: Context, p: SpecsParams = {}) {
         const passing = (f.specs ?? []).filter(passes);
         const cases = (f.tests ?? []).reduce((n, t) => n + t.cases.length, 0);
         const caseInfo = cardCases(f);
-        return { id: f.id, name: name(ctx, f.id), useCases: caseInfo.cases.length, metCases: caseInfo.cases.filter((c) => c.status === "met").length, ...(caseInfo.cases.some((c) => c.problem) ? { casesWithProblem: caseInfo.cases.filter((c) => c.problem).length } : {}), specsWithoutCase: caseInfo.noCase.length, specs: passing.length, confirmed: passing.filter((e) => e.status === "confirmed").length, noTest: passing.filter((e) => withoutVerify(e)).length, testCases: cases, casesWithoutSpec: specWithoutCases(f).length };
+        return { id: f.id, name: name(ctx, f.id), useCases: caseInfo.cases.length, metCases: caseInfo.cases.filter((c) => c.status === "met").length, ...(caseInfo.cases.some((c) => c.problem) ? { casesWithProblem: caseInfo.cases.filter((c) => c.problem).length } : {}), ...((f.specs ?? []).some((e) => e.problem) ? { specsWithProblem: (f.specs ?? []).filter((e) => e.problem).length } : {}), specsWithoutCase: caseInfo.noCase.length, specs: passing.length, confirmed: passing.filter((e) => e.status === "confirmed").length, noTest: passing.filter((e) => withoutVerify(e)).length, testCases: cases, casesWithoutSpec: specWithoutCases(f).length };
       })
-      .filter((x) => !p.with_problem || x.casesWithProblem)
+      .filter((x) => !p.with_problem || x.casesWithProblem || x.specsWithProblem)
       .sort((a, b) => b.specs - a.specs || b.testCases - a.testCases || cmp(a.id, b.id));
     const all = cards.flatMap((f) => (f.specs ?? []).filter(passes));
     const allCases = cards.flatMap((f) => cardCases(f).cases);
@@ -664,7 +665,7 @@ export function specs(ctx: Context, p: SpecsParams = {}) {
         ...(cards.length === 0 ? ["there are no features: first run `flowbrain feature --guide`"] : []),
         ...(all.length === 0 && cards.length ? [HOW_TO_COMPLETE] : []),
         ...(withoutCase ? [HOW_TO_GROUP] : []),
-        ...(allCases.some((c) => c.problem) ? [HOW_TO_FIX] : []),
+        ...(allCases.some((c) => c.problem) || cards.some((f) => (f.specs ?? []).some((e) => e.problem)) ? [HOW_TO_FIX] : []),
         ...(cards.some((f) => (f.specs ?? []).some((e) => e.finding)) ? [HOW_TO_FINDINGS] : []),
         ...indexNotices(ix),
       ],
@@ -688,6 +689,7 @@ export function specs(ctx: Context, p: SpecsParams = {}) {
     ...(withoutVerify(e) ? { noTest: true as const } : {}),
     ...(e.manual ? { manual: e.manual } : {}),
     ...(e.finding ? { finding: e.finding } : {}),
+    ...(e.problem ? { problem: e.problem } : {}),
     ...(e.broken.length ? { broken: e.broken } : {}),
   }));
   const res = {
@@ -698,7 +700,7 @@ export function specs(ctx: Context, p: SpecsParams = {}) {
     ...findingsOf(f.specs ?? []),
     // What someone can do with the feature. The same `id` in another brain is the same case, from the other side.
     cases: caseInfo.cases
-      .filter((c) => !p.with_problem || c.problem)
+      .filter((c) => !p.with_problem || c.problem || c.theirs.some((e) => e.problem))
       .map((c) => ({ id: c.id, name: c.name, ...(c.who ? { who: c.who } : {}), status: c.status, specs: c.theirs.map((e) => e.id), ...(c.problem ? { problem: c.problem } : {}) })),
     ...(caseInfo.noCase.length ? { specsWithoutCase: caseInfo.noCase.map((e) => e.id) } : {}),
     specs: list,
@@ -707,7 +709,7 @@ export function specs(ctx: Context, p: SpecsParams = {}) {
     notices: [
       ...((f.specs ?? []).length === 0 ? [HOW_TO_COMPLETE] : []),
       ...(caseInfo.noCase.length ? [HOW_TO_GROUP] : []),
-      ...(caseInfo.cases.some((c) => c.problem) ? [HOW_TO_FIX] : []),
+      ...(caseInfo.cases.some((c) => c.problem) || (f.specs ?? []).some((e) => e.problem) ? [HOW_TO_FIX] : []),
       ...((f.specs ?? []).some((e) => e.finding) ? [HOW_TO_FINDINGS] : []),
       ...((f.specs ?? []).some((e) => e.broken.length) ? ["there are references the index no longer finds (`broken`): a moved file or a renamed test case; fix them in the page"] : []),
       ...indexNotices(ix),

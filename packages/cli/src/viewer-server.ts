@@ -187,6 +187,8 @@ export function createViewerServer(folder: string, options: { token?: string; ag
       return {
         json: await inQueue(async () => {
           const r = await edit(registry, ed);
+          // "Needs no test" also counts in the changes that reach the rule.
+          if (ed.type === "manual" && r.change) await changes.marksChanged();
           if (r.missingReindex) withoutApply.add(ed.brain);
           return { ...r, unapplied: [...withoutApply].sort() };
         }),

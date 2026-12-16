@@ -230,6 +230,27 @@ describe("flowbrain viewer --serve", () => {
     expect(await readFile(path, "utf8")).not.toContain("problema");
   }, 60_000);
 
+  it("marks one rule as wrong: the agent sees it with its case, and it stops being approved", async () => {
+    const path = join(reg, "shop/product/feat-pedidos.md"), page = () => readFile(path, "utf8");
+    const say = (body: Record<string, unknown>) => httpRequest("POST", "/api/edit", { body: { brain: "shop", feature: "feat-pedidos", id: "alta", ...body } });
+    await say({ type: "spec", status: "confirmed" });
+    expect((await say({ type: "rule", problem: "también vale para los borradores" })).json).toMatchObject({ change: true });
+    expect(await page()).toContain('    problem: "también vale para los borradores"\n');
+    expect(await page()).not.toContain("status: confirmed");
+    const specs = (await execute(["specs", "pedidos", "--problems", "--root", join(reg, "shop")], {}, dir)).stdout;
+    expect(specs).toContain('"specsWithProblem": 1');
+    expect(specs).toContain("dar-de-alta");
+    expect((await say({ type: "rule", id: "no-existe", problem: "x" })).status).toBe(404);
+    expect((await say({ type: "rule", problem: 3 })).status).toBe(400);
+    expect((await say({ type: "rule", problem: null })).json).toMatchObject({ change: true });
+    expect(await page()).not.toContain("problem:");
+    // Several rules with one reason, in one write.
+    expect((await say({ type: "manual", id: undefined, ids: ["alta"], reason: "se mira a mano" })).json).toMatchObject({ change: true });
+    expect((await say({ type: "manual", id: undefined, ids: ["alta", "no-existe"], reason: "otra" })).status).toBe(404);
+    expect(await page()).toContain('manual: "se mira a mano"');
+    expect((await say({ type: "manual", id: undefined, ids: ["alta"], reason: null })).json).toMatchObject({ change: true });
+  }, 60_000);
+
   it("'Needs no test' stores the reason in the specification and it stops counting as untested", async () => {
     const path = join(reg, "shop/product/feat-pedidos.md");
     const put = (reason: unknown) => httpRequest("POST", "/api/edit", { body: { brain: "shop", type: "manual", feature: "feat-pedidos", id: "alta", reason: reason } });

@@ -739,12 +739,12 @@ export function resolvedInPage(ctx: Context, type: PageType, x: Omit<PageItem, "
   } catch {
     return false;
   }
-  const f = r as unknown as { total?: number; specsWithoutCase?: string[]; cases?: Array<{ id: string; problem?: string }>; specs?: Array<{ id: string; finding?: unknown }> };
+  const f = r as unknown as { total?: number; specsWithoutCase?: string[]; cases?: Array<{ id: string; problem?: string }>; specs?: Array<{ id: string; finding?: unknown; problem?: string }> };
   if (type === "group") return !f.specsWithoutCase?.length;
   if (type === "write") return (f.total ?? 0) > 0;
   if (x.case) return !(f.cases ?? []).some((c) => c.id === x.case && c.problem);
-  // The rule was fixed (or deleted, if it no longer held) and its finding is gone.
-  return !(f.specs ?? []).some((e) => e.id === x.rule && e.finding);
+  // The rule was fixed (or deleted, if it no longer held) and its finding and what the person said are gone.
+  return !(f.specs ?? []).some((e) => e.id === x.rule && (e.finding || e.problem));
 }
 
 /** Whether a page's summary is real: it is not empty nor that of an uncompleted draft ("Draft: …"). */

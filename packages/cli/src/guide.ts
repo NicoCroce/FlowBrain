@@ -804,7 +804,7 @@ $ARGUMENTS
   stores the vote in \`newapi\`, both pages have \`cases: - id: vote-mvp\` with their own specifications. Before
   creating a use case, check whether the same feature in another brain already has it
   (\`flowbrain specs <feat> --brain <other>\`) and use its \`id\` and its \`name\`.
-- **A use case with \`problem\`** was flagged as wrong by a person: fix what it says (the use case, its
+- **A use case or a specification with \`problem\`** was flagged as wrong by a person: fix what it says (the use case, its
   specifications, its files or tests) and delete \`problem\`. If you disagree, leave it and explain why in the report.
 - **A rule with \`finding\`** was left by an agent that tried to test it (\`flowbrain specs --findings\`). If its
   \`decision\` is \`rule_wrong\`, a person said the code is right and the rule is not: fix the rule's \`text\` (or delete

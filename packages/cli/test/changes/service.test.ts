@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { readRegistry, type AnalysisAnswer, type ChangeAnalysis, type ChangesList } from "@flowbrain/core";
+import { compileDir, readRegistry, type AnalysisAnswer, type ChangeAnalysis, type ChangesList } from "@flowbrain/core";
 import { readChanges } from "../../src/changes/list.js";
 import { createChangesService, type ChangesService } from "../../src/changes/service.js";
 import { createViewerServer } from "../../src/viewer-server.js";
@@ -81,6 +81,24 @@ describe("changes service", () => {
     expect(c.lines.find((l) => l.n === 2)!.text).toContain("pauses a subscription");
     // One the change does not touch is read too.
     expect(await s.code(idOf(84), "test/renew.test.ts", 1)).toMatchObject({ changed: false });
+  }, 120_000);
+
+  it("a rule a person says needs no test stops being missing, in the analysis already done", async () => {
+    const path = join(p.registry, "api/product/feat-subscriptions.md"), page = await readFile(path, "utf8");
+    expect(check(await analyzed(idOf(84)), "rules")).toMatchObject({ data: { missing: 2 } });
+    try {
+      await writeFile(path, page.replace('text: "On resuming it keeps its price."', 'text: "On resuming it keeps its price."\n    manual: "checked by hand"'));
+      await compileDir(join(p.registry, "api"));
+      await s.marksChanged();
+      const a = await analyzed(idOf(84));
+      expect(check(a, "rules")).toMatchObject({ state: "unmet", data: { missing: 1, total: 5 } });
+      expect(a.cases.flatMap((c) => c.rules).find((r) => r.id === "keeps-price")).toMatchObject({ manual: "checked by hand", missing: false });
+    } finally {
+      await writeFile(path, page);
+      await compileDir(join(p.registry, "api"));
+      await s.marksChanged();
+    }
+    expect(check(await analyzed(idOf(84)), "rules")).toMatchObject({ data: { missing: 2 } });
   }, 120_000);
 
   // The fake runner is a script with a shebang: Windows does not start it.

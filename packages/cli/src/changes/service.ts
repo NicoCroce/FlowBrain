@@ -30,6 +30,8 @@ export interface ChangesService {
   reanalyze(id: unknown): Promise<AnalysisAnswer>;
   runTests(id: unknown): Promise<TestRunState>;
   cancelTests(id: unknown): Promise<TestRunState>;
+  /** A person decided in the project's pages that a rule needs no test: the analyses already done take it. */
+  marksChanged(): Promise<void>;
   /** Stops what is running (the server closes). */
   close(): void;
 }
@@ -62,6 +64,8 @@ interface Entry {
   stage: "copy" | "index" | "analyze" | "wait";
   error?: string;
   analysis?: ChangeAnalysis;
+  /** The analysis as it came out of the change's code, before what a person says in the project's pages. */
+  raw?: ChangeAnalysis;
   snapshot?: Snapshot;
   plans?: TestPlan[];
 }
@@ -176,7 +180,7 @@ export function createChangesService(registry: () => Promise<Registry>, options:
         try {
           const r = reading!.value, t = r.targets.get(id);
           if (!t) throw new Error("the change is no longer in the list");
-          e.analysis = await analyze(r, t, e);
+          e.analysis = await withMarks((e.raw = await analyze(r, t, e)));
           e.status = "done";
         } catch (x) {
           e.status = "failed";
@@ -295,6 +299,26 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     };
   }
 
+  /**
+   * "Needs no test" is a decision of a person about the rule, written in the project's pages: the pages of the change's code
+   * may not have it yet, and asking for the test again there would say it was not decided.
+   */
+  async function withMarks(a: ChangeAnalysis): Promise<ChangeAnalysis> {
+    const reg = await registry(), manual = new Map<string, string>();
+    const brains = new Set(a.cases.flatMap((c) => c.rules.map((r) => (r.source?.feature ?? c.feature.id).split("/")[0]!)));
+    for (const b of brains) {
+      const root = reg.brain(b)?.root;
+      const ctx = root ? await loadContext(root).catch(() => null) : null;
+      for (const f of ctx?.code?.cards.values() ?? []) for (const s of f.specs) if (s.manual) manual.set(`${b}/${f.id}|${s.id}`, s.manual);
+    }
+    const said = (c: ChangeAnalysis["cases"][number], r: ChangeAnalysis["cases"][number]["rules"][number]) => manual.get(`${r.source?.feature ?? c.feature.id}|${r.source?.id ?? r.id}`);
+    if (!a.cases.some((c) => c.rules.some((r) => !r.manual && said(c, r)))) return a;
+    const cases = a.cases.map((c) => ({ ...c, rules: c.rules.map((r) => { const m = r.manual ?? said(c, r); return m ? { ...r, manual: m, missing: false } : r; }) }));
+    const own = a.checks.filter((x) => x.id === "ci" || x.id === "conflicts"), checks = [...own, ...analysisChecks({ cases, coverage: a.coverage, run: a.run })];
+    const c = reading?.value.list.changes.find((x) => x.id === a.id);
+    return { ...a, cases, checks, state: c ? changeState(c.kind, checks, c.reviewers) : a.state };
+  }
+
   /** The list as it came from git and the hosts, with what is known of each analysis. */
   function decorated(r: ChangesReading): ChangesList {
     const changes = r.list.changes.map((c) => {
@@ -343,7 +367,7 @@ export function createChangesService(registry: () => Promise<Registry>, options:
       // With the results, the same analysis again: the copy is already indexed, so it only crosses them.
       const t = reading?.value.targets.get(c.id);
       runs.set(e.key, { stored, live: null });
-      if (t && entries.get(c.id) === e) e.analysis = await analyze(reading!.value, t, e);
+      if (t && entries.get(c.id) === e) e.analysis = await withMarks((e.raw = await analyze(reading!.value, t, e)));
     }).catch((x: Error) => {
       runs.set(e.key, { stored: { state: { ...state, status: "failed", output: x.message }, results: null, coverage: [] }, live: null });
       if (e.analysis) e.analysis = { ...e.analysis, run: { ...state, status: "failed", output: x.message } };
@@ -401,6 +425,9 @@ export function createChangesService(registry: () => Promise<Registry>, options:
       if (!e || !run?.live) throw new QueryError("invalid_parameter", "no tests of this change are running");
       run.live.cancel();
       return run.stored.state;
+    },
+    async marksChanged() {
+      for (const e of entries.values()) if (e.raw && e.analysis) e.analysis = await withMarks({ ...e.raw, run: e.analysis.run });
     },
     close() {
       closed = true;

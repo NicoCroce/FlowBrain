@@ -241,6 +241,8 @@ export const SpecSchema = z
      * the person writes it from the viewer and the agent does not touch it.
      */
     manual: z.string().min(1).max(300, "manual: 300 characters max").optional(),
+    /** What a person says is wrong with the rule, or what should change in it. The agent fixes the rule and deletes it. */
+    problem: z.string().min(1).max(1000).optional(),
     /**
      * What the agent found when trying to test it and that a test cannot solve: the code does not satisfy it or it cannot be
      * tested without touching it. The agent never changes the product's code: it leaves the report here.

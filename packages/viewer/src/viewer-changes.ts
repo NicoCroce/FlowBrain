@@ -761,12 +761,12 @@ export const CHANGES_JS = String.raw`
     }).filter(Boolean).join(" ");
     return (names || '<span class="sp-wrong">' + L("doesn't say which file fulfills it", "no dice qué archivo la cumple") + "</span>") + boxes;
   }
-  function verifiedHtml(x, A) {
+  function verifiedHtml(x, A, says) {
     var r = x.r, n = r.tests.length;
-    if (r.manual) return '<span class="sp-manual">' + L("Tested by hand: ", "Se prueba a mano: ") + esc(r.manual) + "</span>";
+    if (r.manual) return '<span class="sp-manual">' + L("Tested by hand: ", "Se prueba a mano: ") + esc(r.manual) + "</span> " + says.askTest;
     if (r.missing) {
       var ask = featureHas(x.f, x.id) ? (PD ? PD.button({ type: "test", k: "test|" + x.k, et: L("Request the test", "Pedir el test") }) : "") : "";
-      return '<div class="sp-verifies"><span class="sp-wrong">' + L("No test verifies it: if someone breaks it, nothing warns you.", "Ningún test la verifica: si alguien la rompe, nada avisa.") + "</span>" + ask + "</div>" +
+      return '<div class="sp-verifies"><span class="sp-wrong">' + L("No test verifies it: if someone breaks it, nothing warns you.", "Ningún test la verifica: si alguien la rompe, nada avisa.") + "</span><span class=\"ch-row\" style=\"gap:8px\">" + ask + says.noTest + "</span></div>" +
         (featureHas(x.f, x.id) ? "" : '<small>' + L("This rule exists only in the branch: it is not in the brain yet, so its test can't be requested from here.", "Esta regla solo está en la rama: todavía no está en el cerebro, así que desde acá no se puede pedir su test.") + "</small>");
     }
     var count = function (v) { return r.tests.filter(function (t) { return t.result === v; }).length; }, bad = count("failed"), ok = count("passed"), ran = someRan(A), of = pl(n, "test", "tests", "test", "tests"), sum;
@@ -783,11 +783,11 @@ export const CHANGES_JS = String.raw`
     }).join("") + "</ul></details>";
   }
   function ruleHtml(x, A) {
-    var r = x.r, ty = TYPE(r.type), brain = brainOfId(x.f);
+    var r = x.r, ty = TYPE(r.type), brain = brainOfId(x.f), says = RV() && RV().rule && RV().rule(x.k, "ch") || { chip: "", links: "", box: "", noTest: "", askTest: "" };
     var mark = failedOf(r) || r.missing || !r.files.length ? '<span class="sp-wrong" aria-hidden="true">✘</span> ' : '<span class="sp-well" aria-hidden="true">✔</span> ';
-    return '<li class="sp-rule"><p class="sp-text">' + mark + esc(r.text) + ' <span class="chip" title="' + esc(ty[1]) + '">' + esc(ty[0]) + "</span>" + (x.c.twins && brain ? ' <span class="chip">' + esc(brain) + "</span>" : "") + (r.how === "reached" ? ' <span class="chip" title="' + esc(L("Its own code does not change", "Su propio código no cambia")) + '">' + L("Uses code that changed", "Usa código que cambió") + "</span>" : "") + "</p>" +
+    return '<li class="sp-rule"><p class="sp-text">' + mark + esc(r.text) + ' <span class="chip" title="' + esc(ty[1]) + '">' + esc(ty[0]) + "</span>" + (x.c.twins && brain ? ' <span class="chip">' + esc(brain) + "</span>" : "") + (r.how === "reached" ? ' <span class="chip" title="' + esc(L("Its own code does not change", "Su propio código no cambia")) + '">' + L("Uses code that changed", "Usa código que cambió") + "</span>" : "") + says.chip + says.links + "</p>" +
       '<div class="sp-ref"><span class="lbl">' + L("Fulfilled by", "Lo cumple") + "</span><div>" + fulfilledHtml(x) + "</div></div>" +
-      '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifiedHtml(x, A) + "</div></div></li>";
+      '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifiedHtml(x, A, says) + "</div></div>" + says.box + "</li>";
   }
   // ---------- Right or wrong, as in Specifications ----------
   // What a person says about a use case is written in the pages of the project, by the same code as that screen. A case the
@@ -803,8 +803,9 @@ export const CHANGES_JS = String.raw`
     var ks = keysOf(c, R), ok = !R.problems.length && ks.length > 0 && ks.every(function (k) { return R.status[k] === "confirmed"; }), dis = RV().busy() ? " disabled" : "", K = esc(c.id);
     var b = function (a, t, cls) { return '<button type="button" class="button' + (cls || "") + '" data-a="' + a + '" data-k="' + K + '" data-f="' + a + "-" + K + '"' + dis + ">" + t + "</button>"; };
     if (ok) out.chip = '<span class="chip sp-ok" title="' + esc(L("A person read these rules and said they are right.", "Una persona leyó estas reglas y dijo que están bien.")) + '">✔ ' + L("Reviewed", "Revisado") + "</span>";
+    if (R.wrong) out.chip += R.wrong;
     if (UI.rv.k !== c.id) {
-      if (!R.problems.length && ks.length) out.buttons = b(ok ? "rv-unright" : "rv-right", ok ? L("Undo review", "Quitar la revisión") : L("This is right", "Está bien"));
+      if (!R.problems.length && !R.wrong && ks.length) out.buttons = b(ok ? "rv-unright" : "rv-right", ok ? L("Undo review", "Quitar la revisión") : L("This is right", "Está bien"));
       if (!R.problems.length) out.buttons += b("rv-wrong", L("This is wrong", "Esto está mal"));
     }
     if (R.problems.length && UI.rv.k !== c.id) {
@@ -814,6 +815,12 @@ export const CHANGES_JS = String.raw`
     }
     if (UI.rv.k === c.id) out.box = '<div class="sp-form"><label for="ch-note">' + L("What's wrong, or what should change", "Qué está mal, o qué habría que modificar") + '</label><textarea id="ch-note" rows="3" maxlength="1000" placeholder="' + esc(L("The rule no longer says this, a rule is missing, the file or the test isn't that one…", "La regla ya no dice eso, falta una regla, el archivo o el test no es ese…")) + '">' + esc(UI.rv.draft) + "</textarea>" +
       '<div class="fd-action">' + b("rv-save", L("Save", "Guardar"), " pri") + b("rv-cancel", L("Cancel", "Cancelar")) + "</div><small>" + L("It is saved in the project's page of this feature. The agent reads it and fixes it when you ask.", "Se guarda en la página de esta funcionalidad en el proyecto. El agente lo lee y lo corrige cuando se lo pidas.") + "</small></div>";
+    if (UI.rv.k !== c.id && RV().caseManual) {
+      // Only the rules in view with no test: the others of the case were not read here.
+      var cm = RV().caseManual(R.k, c.rules.filter(function (r) { return r.missing; }).map(function (r) { return ruleOf(c, r).k; }).filter(function (k) { return R.status[k] !== undefined; }), "ch"), said = UI.rvMsg ? null : RV().said(R.k);
+      out.buttons = cm.button + out.buttons; out.box += cm.box;
+      if (said) out.box += '<p class="fd-msg' + (said.error ? " error" : "") + '" role="status">' + esc(said.text) + "</p>";
+    }
     if (UI.rvMsg && UI.rvMsg.k === c.id) out.box += '<p class="fd-msg' + (UI.rvMsg.error ? " error" : "") + '" role="status">' + esc(UI.rvMsg.text) + "</p>";
     return out;
   }
@@ -1074,6 +1081,8 @@ export const CHANGES_JS = String.raw`
     var a = b.getAttribute("data-a"), k = b.getAttribute("data-k");
     // A button of the agent request ("Ask for the test"): the component does the adding.
     if (!a && b.getAttribute("data-action") === "request") { if (PD && PD.add) { PD.add(b.getAttribute("data-type"), b.getAttribute("data-k")); paintFilter(); } return; }
+    // What is said of a rule is written by Specifications, from here too.
+    if (!a) { UI.rvMsg = null; if (RV() && RV().handle) RV().handle(b); return; }
     act(a, k === null ? "" : k, b);
   });
   root.addEventListener("toggle", function (ev) {
@@ -1083,6 +1092,7 @@ export const CHANGES_JS = String.raw`
   root.addEventListener("input", function (ev) {
     var t = ev.target;
     if (t && t.id === "ch-note") { UI.rv.draft = t.value; return; }
+    if (t && RV() && RV().typed && RV().typed(t.id, t.value)) return;
     if (t && t.id === "ch-q") { FQ = t.value; paintListFilters(); }
   });
 
@@ -1115,6 +1125,13 @@ export const CHANGES_JS = String.raw`
     if (PD.root) PD.root(root);
     if (PD.listen) PD.listen(function (ev) { if (ev === "list" && showing() && CUR.tab === "tests") paintFilter(); });
   }
+  if (RV() && RV().listen) RV().listen(function (what) {
+    if (!showing() || CUR.tab !== "tests") return;
+    paintBody();
+    // "Needs no test" also changes what is missing to approve: the server counts it again.
+    var id = CUR.id;
+    if (what === "manual") call("/api/changes/analysis?id=" + enc(id)).then(function (a) { ANA[id] = a; if (showing() && CUR.id === id) { setPart("ch-tabs", tabsHtml()); paintBody(); } }, function () {});
+  });
   window.changesBrain = { show: show, reload: function () { loadList(true); } };
 })();
 `;

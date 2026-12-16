@@ -73,6 +73,14 @@ export function markCaseProblem(file: string, content: string, id: string, probl
   return putText(file, content, { list: "cases", what: "use case", id, field: "problem", value: problem, max: 1000, name: "The comment" });
 }
 
+/** Marks one specification as wrong, with what should change (or removes the mark). It stops being approved: it will change. */
+export function markSpecProblem(file: string, content: string, id: string, problem: string | null): { content: string; change: boolean } {
+  const r = putText(file, content, { list: "specs", what: "specification", id, field: "problem", value: problem, max: 1000, name: "The comment" });
+  if (!(problem ?? "").trim()) return r;
+  const s = changeSpecStatus(file, r.content, id, "proposed");
+  return { content: s.content, change: r.change || s.change };
+}
+
 /**
  * Decides that a specification is tested by hand (`manual` with the reason) or undoes it (`null` or empty). A
  * specification with `manual` counts as verified even without a test.

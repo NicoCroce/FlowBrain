@@ -633,6 +633,30 @@ describe("Changes: Tests", () => {
       expect(h()).toContain('data-a="rv-right"');
     });
 
+    it("each rule carries what Specifications says of it, and its buttons are handled there", async () => {
+      const p = pages(), got: string[] = [], typed: string[][] = [];
+      let tell: ((what: string) => void) | null = null;
+      const review = { ...p, said: () => null, listen: (f: (what: string) => void) => { tell = f; }, typed: (id: string, value: string) => { typed.push([id, value]); return true; },
+        handle: (b: { getAttribute(k: string): string | null }) => { got.push(`${b.getAttribute("data-action")} ${b.getAttribute("data-k")}`); return true; },
+        caseManual: (k: string, ks: string[]) => ({ button: `<i>case ${k} ${ks.join(",")}</i>`, box: "" }),
+        rule: (k: string, at: string) => (k.endsWith("|rX") ? null : { chip: "", links: `<i>says ${k} ${at}</i>`, box: "<i>box</i>", noTest: "<i>needs none</i>", askTest: "<i>ask again</i>" }) };
+      const v = mount({ hash: hashOf(ID, "tests", "?case=" + encodeURIComponent(CASE_P)), review });
+      await v.show();
+      const h = () => v.el("ch-body").innerHTML;
+      for (const t of ["says tienda/feat-sub|r1 ch", "<i>box</i>", "needs none", "ask again"]) expect(h(), t).toContain(t);
+      // Only the rules in view with no test that the pages have: `rX` is of the branch.
+      expect(h()).toContain("<i>case feat-sub|pause tienda/feat-sub|r2</i>");
+      v.el("changes").listeners["click"]!({ target: { closest: () => ({ disabled: false, getAttribute: (k: string) => ({ "data-action": "rule-right", "data-k": "tienda/feat-sub|r1" })[k] ?? null }) } });
+      expect(got).toEqual(["rule-right tienda/feat-sub|r1"]);
+      v.el("changes").listeners["input"]!({ target: { id: "ch-reason", value: "by hand" } });
+      expect(typed).toEqual([["ch-reason", "by hand"]]);
+      // A decision about tests changes what is missing to approve: it is counted again.
+      const before = v.get("/api/changes/analysis").length;
+      tell!("manual");
+      await new Promise((r) => setTimeout(r, 5));
+      expect(v.get("/api/changes/analysis")).toHaveLength(before + 1);
+    });
+
     it("a failure keeps what was written; a case that is only in the branch says why it cannot be marked", async () => {
       const p = pages(); p.fail = true;
       const { v, h } = await open(p);

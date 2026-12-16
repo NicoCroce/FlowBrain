@@ -471,6 +471,7 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .sp-todo li .button { flex: 0 0 auto; }
 .sp-manual { color: var(--soft); font-style: italic; }
 .sp-rule .fd-action { margin-top: 8px; }
+.sp-says { display: inline-flex; gap: 4px 12px; margin-left: 10px; vertical-align: baseline; } .sp-q { padding: 4px 0; border: 0; background: none; color: var(--soft); font: 500 12px var(--sans); cursor: pointer; } .sp-q:hover { color: var(--text); text-decoration: underline; } .sp-q[disabled] { opacity: .5; cursor: default; }
 .button.sp-request { background: var(--request); border-color: var(--request); color: #FFFFFF; } .button.sp-request:hover { background: var(--request-hover); border-color: var(--request-hover); }
 .sp-verifies { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; } .sp-verifies .button { margin-left: auto; }
 .sp-job { display: grid; gap: 6px; }
