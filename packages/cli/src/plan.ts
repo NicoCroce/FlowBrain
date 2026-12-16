@@ -3,6 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { cmp, commitOf, METHODS, readGraph, comparableRoute, compareRouteLists, profileNotices, profileSummary, PROFILE_REPORTS_DIR, readFrameworkRoutes, repoFolder, type BriefProfileReport, type Brain, type Registry, type RouteComparison } from "@flowbrain/core";
 import { findRepoId, index, isTestFile, IS_CODE, readProfile, readRepo, slug } from "@flowbrain/parsers";
+import { QUESTIONS_FILE, questionCounts, readBrainQuestions } from "./questions.js";
 
 /**
  * The analysis plan (dec. 321): what a coordinator agent needs to split the full analysis into tasks for subagents. FlowBrain
@@ -30,6 +31,8 @@ export interface PlanRepo {
   commit?: { studied: string | null; head: string | null; moved: boolean };
   /** Coverage of the last index (fraction of code files a parser or a rule covers), if it was indexed. */
   coverage?: number;
+  /** What studying it left for a person (dec. 327): how many wait for an answer and how many have one to apply. Absent with none. */
+  questions?: { open: number; answered: number };
   /** Whether this plan sends it to a study subagent. */
   study: boolean;
 }
@@ -46,6 +49,8 @@ export interface Plan {
   features: Array<{ brain: string; root: string; wave: 1 | 2; screens: number }>;
   /** Specs tasks: a batch of features of one brain each. Run `flowbrain plan` again after the features step: this list is from the features that exist now. */
   specs: Array<{ brain: string; features: string[] }>;
+  /** The open questions of the project (dec. 327), counted: `flowbrain questions --json` lists them. */
+  questions: { open: number; answered: number };
   notices: string[];
 }
 
@@ -105,9 +110,13 @@ export async function brainFeatures(root: string): Promise<string[]> {
 export async function plan(registry: Registry, options: { parallel?: number; specsBatch?: number; all?: boolean; brain?: string } = {}): Promise<Plan> {
   const parallel = Math.max(1, options.parallel ?? DEFAULT_PARALLEL);
   const batch = Math.max(1, options.specsBatch ?? DEFAULT_SPECS_BATCH);
-  const out: Plan = { parallel, brains: [], study: [], features: [], specs: [], notices: [] };
+  const out: Plan = { parallel, brains: [], study: [], features: [], specs: [], questions: { open: 0, answered: 0 }, notices: [] };
   for (const b of registry.brains.filter((x) => !options.brain || x.name === options.brain)) {
     const indexed = existsSync(join(b.root, "_build/graph.json"));
+    const asked = await readBrainQuestions(b.root);
+    const all = questionCounts(asked);
+    out.questions.open += all.open;
+    out.questions.answered += all.answered;
     const repos: PlanRepo[] = [];
     for (const r of await brainRepos(b)) {
       if (!r.exists) {
@@ -115,10 +124,15 @@ export async function plan(registry: Registry, options: { parallel?: number; spe
         continue;
       }
       const report = await readReport(b.root, r.id);
-      const st = repoStatus(report, indexed);
+      const status = repoStatus(report, indexed);
+      const st = { status: status.status, reasons: [...status.reasons] };
       const size = await repoSize(r.path);
       const studied = st.status === "not_indexed" || st.status === "never_studied" ? null : ((await readProfile(b.root, r.id))?.profile?.study?.commit ?? null);
       const head = await commitOf(r.path);
+      const own = questionCounts(asked.filter((q) => q.source === "repo" && q.about === r.id));
+      // An answer nobody applied is work for the study of that repo, even with its profile up to date.
+      const apply = own.answered > 0 && st.status !== "not_indexed";
+      if (apply) st.reasons.push(`${own.answered} answered ${own.answered === 1 ? "question" : "questions"} to apply and delete (${repoFolder(r.id)}/${QUESTIONS_FILE})`);
       repos.push({
         brain: b.name,
         repo: r.id,
@@ -127,7 +141,8 @@ export async function plan(registry: Registry, options: { parallel?: number; spe
         ...st,
         ...(st.status !== "not_indexed" && st.status !== "never_studied" ? { commit: { studied, head, moved: !!studied && !!head && !head.startsWith(studied) && !studied.startsWith(head) } } : {}),
         ...(report ? { coverage: report.coverage.fraction } : {}),
-        study: options.all === true || st.status !== "up_to_date",
+        ...(own.open + own.answered > 0 ? { questions: own } : {}),
+        study: options.all === true || st.status !== "up_to_date" || apply,
       });
     }
     const features = await brainFeatures(b.root);
@@ -142,6 +157,8 @@ export async function plan(registry: Registry, options: { parallel?: number; spe
   const tasks = out.brains.flatMap((b) => b.repos.filter((r) => r.study)).map((r) => ({ brain: r.brain, repo: r.repo, path: r.path, files: r.files, lines: r.lines, status: r.status, reasons: r.reasons }));
   out.study = waves(tasks, parallel).map((ts, i) => ({ wave: i + 1, tasks: ts, apply: [...new Set(ts.map((t) => t.brain))].sort(cmp) }));
   if (!tasks.length) out.notices.push("every repo's profile is up to date: no study task (use --all for a full re-analysis)");
+  if (out.questions.answered) out.notices.push(`${out.questions.answered} answered ${out.questions.answered === 1 ? "question" : "questions"} to apply in this run: \`flowbrain questions --json\` says where each one is; give it to the subagent that owns that file`);
+  if (out.questions.open) out.notices.push(`${out.questions.open} open ${out.questions.open === 1 ? "question waits" : "questions wait"} for a person: ask them together at the close (\`flowbrain questions\`)`);
   if (!out.specs.length) out.notices.push("no feature pages yet: run `flowbrain plan --json` again after the features step to get the specs batches");
   return out;
 }
@@ -157,6 +174,7 @@ export function planText(p: Plan): string {
   for (const w of p.study) lines.push(`wave ${w.wave}: ${w.tasks.map((t) => `${t.brain}/${t.repo}`).join(", ")}; then brains apply ${w.apply.join(", ")}`);
   lines.push(`features: ${p.features.map((f) => `${f.brain} (wave ${f.wave})`).join(", ")}`);
   lines.push(`specs: ${p.specs.length} batches of up to ${Math.max(0, ...p.specs.map((s) => s.features.length))} features`);
+  lines.push(`questions: ${p.questions.open} waiting for an answer, ${p.questions.answered} answered and not applied yet`);
   lines.push(...p.notices.map((n) => `notice: ${n}`));
   return lines.join("\n") + "\n";
 }

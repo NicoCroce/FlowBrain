@@ -88,7 +88,9 @@ describe("mixed FlowBrain versions (dec. 294)", () => {
     expect(() => validateGraph({ version: GRAPH_FORMAT + 1, nodes: [], edges: [] })).toThrow(/compiled by a newer FlowBrain \(graph format \d+; this one reads up to \d+\)/);
   });
   it("a broken graph or one with another shape says it must be recompiled, without a raw SyntaxError", async () => {
-    expect(() => validateGraph({ version: 2, nodes: [{ id: "x" }], edges: [] })).toThrow(/does not have the expected shape \(nodes\.0\.type/);
+    expect(() => validateGraph({ version: GRAPH_FORMAT, nodes: [{ id: "x" }], edges: [] })).toThrow(/does not have the expected shape \(nodes\.0\.type/);
+    // An old one is not broken: compiling alone would not read its index either.
+    expect(() => validateGraph({ version: GRAPH_FORMAT - 1, nodes: [{ id: "x" }], edges: [] })).toThrow(/made by an earlier FlowBrain[\s\S]*flowbrain brains apply/);
     const g = join(root, "_build/graph.json");
     const well = await readFile(g, "utf8");
     await writeFile(g, well.slice(0, 100));

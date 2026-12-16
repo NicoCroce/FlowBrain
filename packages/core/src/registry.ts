@@ -72,6 +72,17 @@ export const RegistrySchema = z
           .strict(),
       )
       .optional(),
+    /**
+     * The Changes screens: the minimum coverage of the changed lines (80 by default) and, per repo (its folder name), the
+     * command that runs its tests when the runner is not one FlowBrain recognizes. `{files}` is replaced by the test files.
+     */
+    review: z
+      .object({
+        minimum_coverage: z.number().min(0).max(100).optional(),
+        commands: z.record(z.string(), z.object({ run: z.string().min(1), coverage: z.string().min(1).optional(), results: z.string().min(1).optional() }).strict()).optional(),
+      })
+      .strict()
+      .optional(),
     /** Open questions `brains propose` left; informational. */
     questions: z.array(z.string()).optional(),
     /** What `brains propose` detected; informational. */
@@ -107,6 +118,13 @@ export interface Internal {
   by: string | null;
 }
 
+export interface ReviewSettings {
+  /** Minimum coverage of the changed lines, in percent. */
+  minimumCoverage: number;
+  /** Per repo folder name: how its tests run, and where they leave the coverage report and the results (JUnit XML). */
+  commands: Record<string, { run: string; coverage?: string | undefined; results?: string | undefined }>;
+}
+
 export interface Registry {
   /** Folder where `flowbrain.yaml` is. */
   folder: string;
@@ -115,6 +133,8 @@ export interface Registry {
   brains: Brain[];
   connections: Connection[];
   internal: Internal[];
+  /** The Changes screens (`review` in the registry). */
+  review: ReviewSettings;
   /** Is communication between these two brains active? */
   connected(a: string, b: string): boolean;
   /** Brains that communicate with a given one, in order. */
@@ -172,6 +192,7 @@ export function interpretRegistry(text: string, folder: string): Registry {
     brains: brains,
     connections: connections,
     internal: internal,
+    review: { minimumCoverage: r.data.review?.minimum_coverage ?? 80, commands: r.data.review?.commands ?? {} },
     connected: connected,
     neighbors: (n) => brains.filter((c) => connected(n, c.name)),
     brain: (n) => brains.find((c) => c.name === n) ?? null,

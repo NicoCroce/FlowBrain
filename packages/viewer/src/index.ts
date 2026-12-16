@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { warn, loadNotProduct, compileDir, maskSecrets, sourcesContext, type Progress, drift, filesFidelity, viewerSymbols, type ViewerCode, type Contract, type Crossing, type ConnectionSummary, type CrossTraces, type Outputs } from "@flowbrain/core";
+import { readExtractorReports, warn, loadNotProduct, compileDir, maskSecrets, sourcesContext, type Progress, drift, filesFidelity, viewerSymbols, type ViewerCode, type Contract, type Crossing, type ConnectionSummary, type CrossTraces, type Outputs } from "@flowbrain/core";
 import { renderBrainsViewer, type ViewerBrain, type ByPackage } from "./brains.js";
 import { renderViewer, type ViewerDrift, type ViewerFidelity } from "./viewer.js";
 
@@ -36,7 +36,7 @@ export const compileDirWithViewer = (root: string, progress?: Progress) =>
     warn(progress, { stage: "fidelity" });
     const ctx = sourcesContext(s.graph, s.features, files, extractions, contracts.map((c) => JSON.parse(c) as Contract));
     const notProduct = await loadNotProduct(root);
-    const fidelity = filesFidelity(ctx, { notProduct: notProduct });
+    const fidelity = { ...filesFidelity(ctx, { notProduct: notProduct }), extractors: await readExtractorReports(root) };
     const driftViewer = drift(ctx, { budget_tokens: null, notProduct: notProduct }) as unknown as ViewerDrift;
     warn(progress, { stage: "viewer" });
     return viewer(s, fidelity, driftViewer, viewerSymbols(ctx));

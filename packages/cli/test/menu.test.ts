@@ -44,7 +44,76 @@ function fake(keys: string[] = [], responses: string[] = []) {
   return { e, runs: runs, output: output };
 }
 
+/** After an analysis the menu reads what is left for a person (dec. 328): the fake answers with no list, so it offers nothing. */
+const ASKS = "flowbrain questions --json @/p";
+
 const base: MenuContext = { project: "/p", registry: null, brains: [], missingIndex: [], missingAnalysis: [], viewer: null, mcp: false, mcpIn: [], agents: ["claude"], git: true, version: "dev", new: null };
+
+describe("the menu asks what the analysis left open, without a model (dec. 328)", () => {
+  const ready = { ...base, registry: "/p/.flowbrain", brains: ["web", "api"], mcp: true };
+  const q = (id: string, about: string, question: string, extra: object = {}) => ({ id, brain: "web", source: "page", about, file: `web/product/${about}.md`, line: 9, question, answer: null, status: "open", ...extra });
+  /** A fake whose `flowbrain questions --json` answers with `list`, and that keeps what is answered. */
+  function withQuestions(list: object[], responses: string[]) {
+    const f = fake([], responses);
+    const flowbrain = f.e.flowbrain;
+    f.e.flowbrain = async (args, cwd) => {
+      const r = await flowbrain(args, cwd);
+      if (args[0] === "questions" && args[1] === "--json") return { code: 0, stdout: JSON.stringify({ questions: list }), stderr: "" };
+      if (args[0] === "questions" && args[1] === "answer") return args[3] === "bad" ? { code: 1, stdout: "", stderr: "error: that answer is refused\n" } : { code: 0, stdout: `Answer written for ${args[2]}.\n`, stderr: "" };
+      return r;
+    };
+    return f;
+  }
+
+  it("the option appears only with questions waiting, with how many", () => {
+    expect(options(ready).map((o) => o.key)).not.toContain("questions");
+    expect(options({ ...ready, questions: 0 }).map((o) => o.key)).not.toContain("questions");
+    const ops = options({ ...ready, questions: 12 });
+    expect(ops.map((o) => o.key)).toEqual(["configure", "analyze", "questions", "reindex", "status", "mcp", "update", "locale", "exit"]);
+    expect(ops[2]!.title).toBe("Answer the open questions (12)");
+  });
+
+  it("goes through them one by one: each answer is written with the command, a refused one is asked again, Enter skips", async () => {
+    const f = withQuestions([q("q-1", "feat-cart", "Is the cart kept between sessions?"), q("q-2", "feat-cart", "Who can empty it?"), q("q-3", "feat-cart", "Answered already?", { answer: "yes", status: "answered" })], ["bad", "Yes, 30 days.", ""]);
+    const c = { ...ready, questions: 2 };
+    expect(await action(options(c)[2]!, c, f.e)).toBe(true);
+    expect(f.runs).toEqual(["flowbrain questions --json @/p", "flowbrain questions answer q-1 bad @/p", "flowbrain questions answer q-1 Yes, 30 days. @/p"]);
+    const out = f.output.join("");
+    expect(out).toMatch(/\[1\/2\] web · feat-cart {2}\(web\/product\/feat-cart\.md:9\)\nIs the cart kept between sessions\?/);
+    expect(out).toMatch(/error: that answer is refused\nAnswer written for q-1\.\n[\s\S]*\[2\/2\][\s\S]*Who can empty it\?/);
+    expect(out).toMatch(/1 answered, 1 still open/);
+    // The one already answered is not asked again.
+    expect(out).not.toContain("Answered already?");
+  });
+
+  it("after the analysis it offers to go through what is left; a no leaves them in the list and says where", async () => {
+    const list = [q("q-1", "feat-cart", "Is the cart kept between sessions?"), { ...q("q-9", "connections", "A note of the registry"), brain: null, source: "connection" }];
+    const c = { ...ready, missingAnalysis: ["web", "api"] };
+    // The answers, in order: which agent (Enter: the first), go through them now (Enter: yes), the answer.
+    const yes = withQuestions(list, ["", "", "Yes."]);
+    await action(options(c)[1]!, c, yes.e);
+    expect(yes.runs.slice(1)).toEqual(["flowbrain questions --json @/p", "flowbrain questions --json @/p", "flowbrain questions answer q-1 Yes. @/p"]);
+    expect(yes.runs[0]).toMatch(/^claude /);
+    // The note of the registry is not FlowBrain's to answer: it is not counted in the offer, and the walk says so.
+    expect(yes.output.join("")).toMatch(/1 answered, 1 still open[\s\S]*1 note in flowbrain\.yaml/);
+    const no = withQuestions(list, ["", "n"]);
+    await action(options(c)[1]!, c, no.e);
+    expect(no.runs.slice(1)).toEqual(["flowbrain questions --json @/p"]);
+    expect(no.output.join("")).toMatch(/They stay in the list: this menu's "Answer the open questions" or flowbrain questions ask/);
+    // The request to the agent also asks for it, but the menu does not depend on the agent doing it.
+    expect(ANALYSIS_PROMPT).toContain("Then ask me the questions `flowbrain questions` lists");
+  });
+
+  it("menuContext counts what the brains' files hold and nobody answered", async () => {
+    const reg = join(dir, ".flowbrain");
+    await mkdir(join(reg, "web/product"), { recursive: true });
+    await mkdir(join(reg, "web/repos/repo-web"), { recursive: true });
+    await writeFile(join(reg, "flowbrain.yaml"), ["version: 1", "brains:", "  - name: web", "    repos: [{ path: ../web }]", ""].join("\n"));
+    await writeFile(join(reg, "web/product/feat-cart.md"), ["---", "id: feat-cart", "---", "## Open questions", "", "- Is the cart kept between sessions?", "- Who can empty it?", "  - Answer: anyone.", ""].join("\n"));
+    await writeFile(join(reg, "web/repos/repo-web/questions.md"), "- Which queue does it publish to?\n");
+    expect((await menuContext(dir, { hasCommand: () => false, mcpConfig: [], last: async () => null })).questions).toBe(2);
+  });
+});
 
 describe("menu", () => {
   it("unconfigured: set up first; reindex, viewer and status do not appear", () => {
@@ -84,7 +153,7 @@ describe("menu", () => {
     const c = { ...base, registry: "/p/.flowbrain", brains: ["web"], missingIndex: ["web"], missingAnalysis: ["web"] };
     expect(await action(options(c)[1]!, c, f.e)).toBe(true);
     // The coordinator runs on Opus and follows the plan's guide, delegating to the three roles (dec. 321).
-    expect(f.runs).toEqual(["flowbrain brains apply @/p", `claude ${["--model", "opus", ANALYSIS_PROMPT].join(" ").slice(0, 40)} @/p`]);
+    expect(f.runs).toEqual(["flowbrain brains apply @/p", `claude ${["--model", "opus", ANALYSIS_PROMPT].join(" ").slice(0, 40)} @/p`, ASKS]);
     expect(ANALYSIS_PROMPT).toMatch(/plan --guide[\s\S]*explicitly ask you to use subagents[\s\S]*flowbrain-study[\s\S]*flowbrain-features[\s\S]*flowbrain-specs/);
     expect(ANALYSIS_PROMPT).toMatch(/ask me all the questions together and wait/);
   });
@@ -94,10 +163,10 @@ describe("menu", () => {
     const analyze = options(c)[1]!;
     const codex = fake([], ["2"]);
     await action(analyze, c, codex.e);
-    expect(codex.runs).toEqual([`codex ${ANALYSIS_PROMPT.slice(0, 40)} @/p`]);
+    expect(codex.runs).toEqual([`codex ${ANALYSIS_PROMPT.slice(0, 40)} @/p`, ASKS]);
     const oc = fake([], ["3"]);
     await action(analyze, c, oc.e);
-    expect(oc.runs).toEqual([`opencode --prompt ${ANALYSIS_PROMPT.slice(0, 31)} @/p`]);
+    expect(oc.runs).toEqual([`opencode --prompt ${ANALYSIS_PROMPT.slice(0, 31)} @/p`, ASKS]);
     // "Other" (and without any agent installed): runs nothing, prints the full request.
     for (const [ctx, resp] of [[c, "4"], [{ ...c, agents: [] }, ""]] as Array<[MenuContext, string]>) {
       const other = fake([], [resp]);
@@ -404,7 +473,7 @@ describe("from-scratch analysis and analysis version (dec. 322)", () => {
     const f = fake([], ["", "1"]);
     await action(options(analyzed)[1]!, analyzed, f.e);
     expect(f.output.join("")).toMatch(/as if FlowBrain had never been installed[\s\S]*rewrites the profiles, the extractors, the notes and the checks[\s\S]*connections, the features and the specifications[\s\S]*takes long/);
-    expect(f.runs).toEqual([claude(ANALYSIS_PROMPT)]);
+    expect(f.runs).toEqual([claude(ANALYSIS_PROMPT), ASKS]);
   });
 
   it("on yes the coordinator plans with --all and rewrites, keeping what a person confirmed", async () => {
@@ -423,7 +492,7 @@ describe("from-scratch analysis and analysis version (dec. 322)", () => {
     const c = { ...analyzed, missingAnalysis: ["web"] };
     await action(options(c)[1]!, c, f.e);
     expect(f.output.join("")).not.toMatch(/Start from scratch/);
-    expect(f.runs).toEqual([claude(ANALYSIS_PROMPT)]);
+    expect(f.runs).toEqual([claude(ANALYSIS_PROMPT), ASKS]);
   });
 
   it("an older analysis version is the next step, before the index", () => {
@@ -442,7 +511,7 @@ describe("from-scratch analysis and analysis version (dec. 322)", () => {
     // One message, even though the index format changed too: the analysis indexes first.
     expect(out).toMatch(/requires reindexing and analyzing the whole project again from scratch[\s\S]*as if FlowBrain had never been installed/);
     expect(out).not.toMatch(/indexed by an earlier FlowBrain/);
-    expect(f.runs).toEqual(["flowbrain brains apply @/p"]);
+    expect(f.runs).toEqual(["flowbrain brains apply @/p", ASKS]);
     expect(seen).toEqual([`claude ${analysisPrompt(true)}`]);
   });
 

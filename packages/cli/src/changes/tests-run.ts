@@ -1,0 +1,706 @@
+import { spawnSync, type ChildProcess } from "node:child_process";
+import { createWriteStream, realpathSync, rmSync } from "node:fs";
+import { mkdir, readFile, readdir, stat } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { killChild, maskSecrets, spawnCommand, splitWords, toPosix, type ReviewSettings, type TestRunState } from "@flowbrain/core";
+
+/**
+ * Runs the tests of a change, only when the person asks. `planTests` says what would run (to show it before), `runTests` runs it
+ * without a shell and reads what the runner left: the results of each test and, if there is one, a coverage report.
+ */
+
+type Kind = "vitest" | "jest" | "phpunit" | "pest" | "pytest" | "go" | "custom";
+
+export interface TestPlan {
+  /** Readable, to show before running. */
+  command: string;
+  /** Where it runs: the repo, or the package of a monorepo that owns the tests. */
+  folder: string;
+  program: string;
+  args: string[];
+  /** Where the runner leaves its results (absolute). */
+  results: { file: string; format: "jest" | "junit" | "go" } | null;
+  /** Report file the runner leaves (absolute). */
+  coverage: string | null;
+  kind: Kind;
+  notices: string[];
+  /** Root of the repo: the paths of the results are relative to it. */
+  root: string;
+  /** The test files that run, relative to `root`, posix. */
+  tests: string[];
+  /** Tests of the change that belong to another package or runner: `planAll` plans them apart. */
+  leftOut?: string[];
+  /** Why the run measures no coverage. */
+  noCoverage?: string;
+  /** Go: name of each test function → the file that defines it. */
+  goTests?: Record<string, string>;
+}
+
+export type TestResultsMap = Map<string, Array<{ name: string; result: "passed" | "failed" | "skipped"; error?: string }>>;
+
+export interface TestRunResult {
+  state: TestRunState;
+  results: TestResultsMap | null;
+  coverageFile: string | null;
+  coverageWhy?: string;
+}
+
+const exists = (p: string) => stat(p).then(() => true, () => false);
+const isFile = (p: string) => stat(p).then((s) => s.isFile(), () => false);
+const readText = (p: string) => readFile(p, "utf8").catch(() => null);
+const WIN = process.platform === "win32";
+const JS_FILE = /\.(?:[cm]?[jt]sx?)$/;
+const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*\u0007/g;
+const stripAnsi = (s: string) => s.replace(ANSI, "");
+const quote = (s: string) => (/^[\w@%+=:,./\\-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+const rel = (from: string, to: string) => toPosix(relative(from, to)) || ".";
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Plan
+
+interface Package {
+  json: { dependencies?: Record<string, string>; devDependencies?: Record<string, string>; scripts?: Record<string, string>; jest?: unknown } | null;
+  files: Set<string>;
+}
+
+async function readDir(dir: string): Promise<Package> {
+  const names = new Set((await readdir(dir).catch(() => [] as string[])));
+  const text = names.has("package.json") ? await readText(join(dir, "package.json")) : null;
+  let json: Package["json"] = null;
+  try {
+    json = text ? (JSON.parse(text) as Package["json"]) : null;
+  } catch {
+    json = null;
+  }
+  return { json: json, files: names };
+}
+
+const hasFile = (p: Package, re: RegExp) => [...p.files].some((f) => re.test(f));
+
+/**
+ * What runner a folder declares for a test file, or `null` when it declares none. `strong`: the folder holds the runner's
+ * configuration (which files it runs, how), not only a dependency on it: a monorepo package that merely lists `vitest` in its
+ * scripts is run from the folder whose configuration includes it.
+ */
+async function runnerAt(dir: string, p: Package, file: string): Promise<{ kind: Kind; strong: boolean } | null> {
+  const weak = (kind: Kind) => ({ kind: kind, strong: false });
+  const strong = (kind: Kind) => ({ kind: kind, strong: true });
+  if (JS_FILE.test(file)) {
+    const deps = { ...p.json?.dependencies, ...p.json?.devDependencies };
+    const scripts = Object.values(p.json?.scripts ?? {}).join("\n");
+    if (hasFile(p, /^vitest\.(config|workspace)\./)) return strong("vitest");
+    for (const f of p.files) if (/^vite\.config\./.test(f) && /\btest\s*:/.test((await readText(join(dir, f))) ?? "")) return strong("vitest");
+    if (hasFile(p, /^jest\.config\./) || p.json?.jest !== undefined) return strong("jest");
+    if ("vitest" in deps || /\bvitest\b/.test(scripts)) return weak("vitest");
+    if ("jest" in deps || /\bjest\b/.test(scripts)) return weak("jest");
+    return null;
+  }
+  if (file.endsWith(".php")) {
+    const composer = p.files.has("composer.json") ? (await readText(join(dir, "composer.json"))) ?? "" : "";
+    if (/pestphp\/pest/.test(composer) || (await exists(join(dir, "tests/Pest.php")))) return weak("pest");
+    if (/phpunit\/phpunit/.test(composer) || hasFile(p, /^phpunit\.xml(\.dist)?$/)) return weak("phpunit");
+    return null;
+  }
+  if (file.endsWith(".py")) {
+    if (hasFile(p, /^(pytest\.ini|conftest\.py)$/)) return weak("pytest");
+    for (const f of ["pyproject.toml", "tox.ini", "setup.cfg", "requirements.txt", "requirements-dev.txt", "Pipfile"]) {
+      if (p.files.has(f) && /pytest/.test((await readText(join(dir, f))) ?? "")) return weak("pytest");
+    }
+    return null;
+  }
+  if (file.endsWith(".go")) return p.files.has("go.mod") ? weak("go") : null;
+  return null;
+}
+
+/** Binary of a runner, looked up from the folder to the repo root (a monorepo hoists them). Never downloaded. */
+async function localBin(dir: string, root: string, folder: "node_modules/.bin" | "vendor/bin", name: string): Promise<string | null> {
+  const names = WIN ? [`${name}.cmd`, `${name}.bat`, `${name}.exe`, name] : [name];
+  for (let d = resolve(dir); ; d = dirname(d)) {
+    for (const n of names) if (await isFile(join(d, folder, n))) return join(d, folder, n);
+    if (d === resolve(root) || dirname(d) === d) return null;
+  }
+}
+
+function resolvesFrom(dir: string, id: string): string | null {
+  try {
+    return createRequire(join(dir, "package.json")).resolve(id);
+  } catch {
+    return null;
+  }
+}
+
+const versionOf = async (dir: string, pkg: string): Promise<string | null> => {
+  const file = resolvesFrom(dir, `${pkg}/package.json`);
+  if (!file) return null;
+  try {
+    return (JSON.parse((await readText(file)) ?? "{}") as { version?: string }).version ?? null;
+  } catch {
+    return null;
+  }
+};
+
+const probe = (program: string, args: string[], cwd: string): { ok: boolean; out: string } => {
+  try {
+    const r = spawnSync(program, args, { cwd, encoding: "utf8", timeout: 20_000 });
+    return { ok: r.status === 0, out: String(r.stdout ?? "") };
+  } catch {
+    return { ok: false, out: "" };
+  }
+};
+
+async function pythonFor(dir: string, root: string): Promise<{ program: string; cov: boolean } | null> {
+  const venv = WIN ? ["Scripts/python.exe"] : ["bin/python"];
+  const candidates: string[] = [];
+  for (const base of [dir, root]) for (const v of [".venv", "venv"]) for (const b of venv) candidates.push(join(base, v, b));
+  candidates.push(...(WIN ? ["python", "py"] : ["python3", "python"]));
+  for (const c of candidates) {
+    if (isAbsolute(c) && !(await exists(c))) continue;
+    if (!probe(c, ["-c", "import pytest"], dir).ok) continue;
+    return { program: c, cov: probe(c, ["-c", "import pytest_cov"], dir).ok };
+  }
+  return null;
+}
+
+interface Group {
+  dir: string;
+  kind: Kind;
+  files: string[];
+}
+
+/** One test file's runner: the nearest folder upward (up to the root) that holds its configuration, else the nearest that declares it. */
+async function groupOf(root: string, file: string): Promise<{ dir: string; kind: Kind } | null> {
+  let nearest: { dir: string; kind: Kind } | null = null;
+  for (let d = dirname(join(root, file)); ; d = dirname(d)) {
+    const found = await runnerAt(d, await readDir(d), file);
+    if (found?.strong) return { dir: d, kind: found.kind };
+    if (found && !nearest) nearest = { dir: d, kind: found.kind };
+    if (resolve(d) === resolve(root) || dirname(d) === d) break;
+  }
+  if (nearest) return nearest;
+  // No folder declares it: the file's own language still says which runner could run it.
+  if (file.endsWith(".py")) return { dir: root, kind: "pytest" };
+  if (file.endsWith(".php") && (await localBin(root, root, "vendor/bin", "phpunit"))) return { dir: root, kind: "phpunit" };
+  return null;
+}
+
+/** The Go test functions of a file. */
+const goFuncs = async (file: string): Promise<string[]> => [...((await readText(file)) ?? "").matchAll(/^func\s+(Test\w*)\s*\(/gm)].map((m) => m[1]!);
+
+export async function planTests(folder: string, tests: string[], options: { out: string; custom?: ReviewSettings["commands"][string] }): Promise<TestPlan | { why: string }> {
+  const root = resolve(folder);
+  const files = [...new Set(tests.map(toPosix))].sort();
+  if (!files.length) return { why: "the change has no test files to run" };
+  const out = resolve(options.out);
+  await mkdir(out, { recursive: true, mode: 0o700 }).catch(() => undefined);
+
+  if (options.custom) {
+    const words = splitWords(options.custom.run);
+    if (!words.length) return { why: "the command configured for this repo is empty" };
+    const args = words.slice(1).flatMap((w) => (w === "{files}" ? files : [w]));
+    const program = words[0]!;
+    return {
+      command: [program, ...args].map(quote).join(" "),
+      folder: root,
+      program,
+      args,
+      results: options.custom.results ? { file: resolve(root, options.custom.results), format: "junit" } : null,
+      coverage: options.custom.coverage ? resolve(root, options.custom.coverage) : null,
+      kind: "custom",
+      notices: ["Runs the command configured for this repo in the registry (`review.commands`)."],
+      root,
+      tests: files,
+      ...(options.custom.coverage ? {} : { noCoverage: "the configured command names no coverage report" }),
+    };
+  }
+
+  const groups = new Map<string, Group>();
+  const unknown: string[] = [];
+  for (const f of files) {
+    const g = await groupOf(root, f);
+    if (!g) {
+      unknown.push(f);
+      continue;
+    }
+    const key = `${g.dir}\0${g.kind}`;
+    const cur = groups.get(key) ?? { dir: g.dir, kind: g.kind, files: [] };
+    cur.files.push(f);
+    groups.set(key, cur);
+  }
+  if (!groups.size) return { why: `no test runner was recognized for ${unknown.join(", ")}` };
+
+  // The runner with the most files runs; the rest are said by name. Prefer one that can actually start.
+  const ranked = [...groups.values()].sort((a, b) => b.files.length - a.files.length || (a.dir < b.dir ? -1 : 1));
+  let chosen: Group | null = null;
+  let plan: TestPlan | { why: string } | null = null;
+  let firstWhy: { why: string } | null = null;
+  for (const g of ranked) {
+    const p = await planGroup(root, out, g);
+    if ("why" in p) {
+      firstWhy ??= p;
+      continue;
+    }
+    chosen = g;
+    plan = p;
+    break;
+  }
+  if (!chosen || !plan || "why" in plan) return firstWhy ?? { why: "no test runner could be started" };
+  for (const g of ranked) {
+    if (g === chosen) continue;
+    (plan.leftOut ??= []).push(...g.files);
+    plan.notices.push(`${LEFT_OUT} to another ${g.kind} package or runner (${rel(root, g.dir)}): ${g.files.join(", ")}.`);
+  }
+  if (unknown.length) plan.notices.push(`Left out, no test runner was recognized for them: ${unknown.join(", ")}.`);
+  return plan;
+}
+
+const LEFT_OUT = "Left out, they belong";
+
+/** Every run the tests of a change need: one for each package and runner (a monorepo has several). */
+export async function planAll(folder: string, tests: string[], options: Parameters<typeof planTests>[2]): Promise<{ plans: TestPlan[]; notices: string[] } | { why: string }> {
+  const plans: TestPlan[] = [];
+  const notices: string[] = [];
+  for (let left = tests; left.length; ) {
+    const p = await planTests(folder, left, { ...options, out: join(options.out, String(plans.length)) });
+    if ("why" in p) {
+      if (!plans.length) return p;
+      notices.push(`These tests do not run: ${left.join(", ")} (${p.why}).`);
+      break;
+    }
+    plans.push(p);
+    // What it leaves out is planned in the next round: it is not left out of the run.
+    notices.push(...p.notices.filter((n) => !n.startsWith(LEFT_OUT)));
+    left = p.leftOut ?? [];
+  }
+  return plans.length ? { plans, notices: [...new Set(notices)] } : { why: "the change has no test files to run" };
+}
+
+/** What will run, as it is shown before: each command with its folder when there are several. */
+export function describePlans(plans: TestPlan[]): { command: string; folder: string } {
+  if (plans.length === 1) return { command: plans[0]!.command, folder: plans[0]!.folder };
+  return { command: plans.map((p) => `cd ${quote(rel(p.root, p.folder))} && ${p.command}`).join("; "), folder: plans[0]!.root };
+}
+
+export interface AllTestsResult {
+  state: TestRunState;
+  results: TestResultsMap | null;
+  /** The report of each run, with the folder of the repo it ran in: its relative paths go from there. */
+  coverage: Array<{ file: string; base: string }>;
+  coverageWhy?: string;
+}
+
+/** Runs them one after the other and joins what they say. A run that fails does not stop the next one; cancelling stops them all. */
+export function runAll(plans: TestPlan[], options: { run?: typeof runTests; onOutput?: (tail: string) => void } = {}): { done: Promise<AllTestsResult>; cancel(): void } {
+  const start = options.run ?? runTests;
+  let current: { cancel(): void } | null = null;
+  let cancelled = false;
+  const done = (async () => {
+    const all: TestRunResult[] = [];
+    const coverage: AllTestsResult["coverage"] = [];
+    for (const p of plans) {
+      if (cancelled) break;
+      const r = start(p, options.onOutput ? { onOutput: options.onOutput } : {});
+      current = r;
+      const res = await r.done;
+      all.push(res);
+      const base = rel(p.root, p.folder);
+      if (res.coverageFile) coverage.push({ file: res.coverageFile, base: base === "." ? "" : base });
+    }
+    const sum = (k: "passed" | "failed" | "skipped") => all.reduce((n, r) => n + r.state[k], 0);
+    const results: TestResultsMap = new Map();
+    for (const r of all) for (const [f, xs] of r.results ?? []) results.set(f, [...(results.get(f) ?? []), ...xs]);
+    const output = all.flatMap((r) => (r.state.output ? [r.state.output] : [])).join("\n");
+    const why = [...new Set(all.flatMap((r) => (r.coverageWhy ? [r.coverageWhy] : [])))].join("; ");
+    const first = all[0]!.state, last = all.at(-1)!.state;
+    const state: TestRunState = {
+      ...first, ...describePlans(plans), ...(last.finished ? { finished: last.finished } : {}),
+      status: all.some((r) => r.state.status === "failed") ? "failed" : first.status,
+      passed: sum("passed"), failed: sum("failed"), skipped: sum("skipped"), ...(output ? { output } : {}),
+    };
+    return { state, results: all.some((r) => r.results) ? results : null, coverage, ...(why ? { coverageWhy: why } : {}) };
+  })();
+  return { done, cancel: () => { cancelled = true; current?.cancel(); } };
+}
+
+async function planGroup(root: string, out: string, g: Group): Promise<TestPlan | { why: string }> {
+  const dir = g.dir;
+  const own = g.files.map((f) => rel(dir, join(root, f)));
+  const notices: string[] = [];
+  const at = rel(root, dir);
+  const base = { folder: dir, root, tests: g.files, kind: g.kind, notices };
+  const show = (program: string, args: string[]) => [WIN ? program : (isAbsolute(program) && program.startsWith(root) ? rel(dir, program) : program), ...args].map(quote).join(" ");
+
+  if (g.kind === "vitest" || g.kind === "jest") {
+    const bin = await localBin(dir, root, "node_modules/.bin", g.kind);
+    if (!bin) return { why: `${g.kind} is declared by ${at === "." ? "the repo" : at} but its binary is not in node_modules/.bin: install the dependencies (FlowBrain never downloads a runner)` };
+    const resultsFile = join(out, "results.json");
+    const coverageDir = join(out, "coverage");
+    let args: string[];
+    let noCoverage: string | undefined;
+    if (g.kind === "vitest") {
+      args = ["run", ...own, "--reporter=json", `--outputFile=${resultsFile}`];
+      const provider = ["@vitest/coverage-v8", "@vitest/coverage-istanbul"].find((p) => resolvesFrom(dir, `${p}/package.json`));
+      if (provider) args.push("--coverage.enabled", "--coverage.reporter=lcov", `--coverage.reportsDirectory=${coverageDir}`, "--coverage.reportOnFailure");
+      else {
+        const major = ((await versionOf(dir, "vitest")) ?? "").split(".")[0];
+        const need = `@vitest/coverage-v8${major ? `@${major}` : ""}`;
+        noCoverage = `vitest has no coverage provider installed: add ${need} as a dev dependency to measure coverage`;
+        notices.push(`No coverage: ${noCoverage}.`);
+      }
+    } else {
+      args = ["--json", `--outputFile=${resultsFile}`, "--coverage", "--coverageReporters=lcov", `--coverageDirectory=${coverageDir}`, "--runTestsByPath", ...own];
+    }
+    return { ...base, command: show(bin, args), program: bin, args, results: { file: resultsFile, format: "jest" }, coverage: noCoverage ? null : join(coverageDir, "lcov.info"), ...(noCoverage ? { noCoverage } : {}) };
+  }
+
+  if (g.kind === "phpunit" || g.kind === "pest") {
+    const bin = await localBin(dir, root, "vendor/bin", g.kind);
+    if (!bin) return { why: `${g.kind} is declared by ${at === "." ? "the repo" : at} but vendor/bin/${g.kind} is missing: run composer install` };
+    if (!probe("php", ["-v"], dir).ok) return { why: "php was not found in the PATH" };
+    const junit = join(out, "junit.xml");
+    const clover = join(out, "clover.xml");
+    const args = ["--log-junit", junit];
+    let noCoverage: string | undefined;
+    if (/xdebug|pcov/i.test(probe("php", ["-m"], dir).out)) args.push("--coverage-clover", clover);
+    else {
+      noCoverage = "php has neither xdebug nor pcov: no code coverage driver";
+      notices.push(`No coverage: ${noCoverage}.`);
+    }
+    if (own.length === 1) args.push(own[0]!);
+    else {
+      const names = own.map((f) => (f.split("/").pop() ?? f).replace(/\.php$/, "").replace(/[^\w]/g, "\\$&"));
+      args.push("--filter", `/\\\\(${names.join("|")})::|^(${names.join("|")})::/`);
+      notices.push(`${g.kind} takes one file at a time, so the run is filtered by class name (${names.join(", ")}): a class with the same name in another file would run too.`);
+    }
+    return { ...base, command: show(bin, args), program: bin, args, results: { file: junit, format: "junit" }, coverage: noCoverage ? null : clover, ...(noCoverage ? { noCoverage } : {}) };
+  }
+
+  if (g.kind === "pytest") {
+    const py = await pythonFor(dir, root);
+    if (!py) return { why: "pytest is not installed for the python of this project (looked for .venv, venv and the python in the PATH)" };
+    const junit = join(out, "junit.xml");
+    const cov = join(out, "coverage.xml");
+    const args = ["-m", "pytest", ...own, `--junitxml=${junit}`];
+    let noCoverage: string | undefined;
+    if (py.cov) args.push("--cov", `--cov-report=xml:${cov}`);
+    else {
+      noCoverage = "pytest-cov is not installed: add it to measure coverage";
+      notices.push(`No coverage: ${noCoverage}.`);
+    }
+    return { ...base, command: show(py.program, args), program: py.program, args, results: { file: junit, format: "junit" }, coverage: noCoverage ? null : cov, ...(noCoverage ? { noCoverage } : {}) };
+  }
+
+  // go
+  if (!probe("go", ["version"], dir).ok) return { why: "go was not found in the PATH" };
+  const profile = join(out, "coverage.out");
+  const pkgs = [...new Set(own.map((f) => (dirname(f) === "." ? "." : `./${dirname(f)}`)))].sort();
+  const goTests: Record<string, string> = {};
+  for (const f of g.files) for (const fn of await goFuncs(join(root, f))) goTests[fn] = f;
+  const names = Object.keys(goTests);
+  const args = ["test", "-json", "-count=1", `-coverprofile=${profile}`, ...(names.length ? ["-run", `^(${names.join("|")})$`] : []), ...pkgs];
+  return { ...base, command: show("go", args), program: "go", args, results: { file: join(out, "go-test.json"), format: "go" }, coverage: profile, goTests };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Results
+
+/** A path from a runner, relative to the repo root (posix). */
+function fromRoot(plan: Pick<TestPlan, "root" | "folder">, p: string): string {
+  const abs = isAbsolute(p) ? p : resolve(plan.folder, p);
+  const direct = toPosix(relative(plan.root, abs));
+  if (!direct.startsWith("..")) return direct;
+  // The runner reports real paths: a root reached through a link (a temporary folder on macOS) still has to match.
+  try {
+    const inReal = toPosix(relative(realpathSync(plan.root), abs));
+    return inReal.startsWith("..") ? direct : inReal;
+  } catch {
+    return direct;
+  }
+}
+
+const clean = (s: string) => maskSecrets(stripAnsi(s)).trim().slice(0, 4000);
+type Entry = { name: string; result: "passed" | "failed" | "skipped"; error?: string };
+const add = (map: TestResultsMap, file: string, e: Entry) => {
+  const list = map.get(file) ?? [];
+  list.push(e);
+  map.set(file, list);
+};
+
+function readJest(text: string, plan: TestPlan): TestResultsMap | null {
+  let j: { testResults?: Array<{ name?: string; status?: string; message?: string; assertionResults?: Array<{ fullName?: string; title?: string; status?: string; failureMessages?: string[] }> }> };
+  try {
+    j = JSON.parse(text) as typeof j;
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(j.testResults)) return null;
+  const map: TestResultsMap = new Map();
+  for (const f of j.testResults) {
+    const file = fromRoot(plan, f.name ?? "");
+    const list = f.assertionResults ?? [];
+    for (const a of list) {
+      const result = a.status === "passed" ? "passed" : a.status === "failed" ? "failed" : "skipped";
+      const error = a.failureMessages?.length ? clean(a.failureMessages.join("\n")) : "";
+      add(map, file, { name: a.fullName || a.title || "(unnamed)", result: result, ...(error ? { error } : {}) });
+    }
+    // A suite that could not even start (syntax error, missing import) has no assertions: it is one failure.
+    if (!list.length && f.status === "failed") add(map, file, { name: "(the file did not run)", result: "failed", error: clean(f.message ?? "the test file failed before running its tests") });
+  }
+  return map;
+}
+
+const entities = (s: string) =>
+  s
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+const attrsOf = (s: string) => Object.fromEntries([...s.matchAll(/([\w:.-]+)\s*=\s*"([^"]*)"|([\w:.-]+)\s*=\s*'([^']*)'/g)].map((m) => [m[1] ?? m[3]!, entities(m[2] ?? m[4] ?? "")]));
+
+/** The pytest `classname` (`tests.test_x.TestY`) as one of the test files that run. */
+function fileOfClass(cls: string, tests: string[]): string | null {
+  const parts = cls.split(".");
+  for (let k = parts.length; k >= 1; k--) {
+    const p = `${parts.slice(0, k).join("/")}.py`;
+    const hit = tests.find((t) => t === p || t.endsWith(`/${p}`));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** A minimal JUnit XML reader: the `testcase` elements, their outcome and the file they say they come from. */
+function readJunit(xml: string, plan: TestPlan): TestResultsMap | null {
+  if (!/<testsuites?\b/.test(xml)) return null;
+  const suites = [...xml.matchAll(/<testsuite\b([^>]*)>/g)].map((m) => ({ at: m.index ?? 0, file: attrsOf(m[1]!)["file"] }));
+  const map: TestResultsMap = new Map();
+  for (const m of xml.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)) {
+    const a = attrsOf(m[1]!);
+    const body = m[2] ?? "";
+    const suiteFile = [...suites].reverse().find((s) => s.at < (m.index ?? 0))?.file;
+    const raw = a["file"] ?? suiteFile;
+    const file = raw ? fromRoot(plan, raw) : ((a["classname"] ? fileOfClass(a["classname"], plan.tests) : null) ?? a["classname"] ?? "(unknown)");
+    const bad = /<(failure|error)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/.exec(body);
+    const skipped = /<skipped\b/.test(body);
+    const name = a["name"] || a["classname"] || "(unnamed)";
+    if (bad) {
+      const info = attrsOf(bad[2] ?? "");
+      const error = clean([info["message"], entities(bad[3] ?? "")].filter(Boolean).join("\n"));
+      add(map, file, { name: name, result: "failed", ...(error ? { error } : {}) });
+    } else add(map, file, { name: name, result: skipped ? "skipped" : "passed" });
+  }
+  return map;
+}
+
+function readGo(text: string, plan: TestPlan): TestResultsMap | null {
+  const tests = new Map<string, { result: Entry["result"] | null; out: string[] }>();
+  let seen = false;
+  for (const line of text.split("\n")) {
+    if (!line.trim().startsWith("{")) continue;
+    let e: { Action?: string; Package?: string; Test?: string; Output?: string };
+    try {
+      e = JSON.parse(line) as typeof e;
+    } catch {
+      continue;
+    }
+    seen = true;
+    if (!e.Test) continue;
+    const key = `${e.Package ?? ""}\0${e.Test}`;
+    const cur = tests.get(key) ?? { result: null, out: [] };
+    if (e.Action === "output" && e.Output) cur.out.push(e.Output);
+    else if (e.Action === "pass") cur.result = "passed";
+    else if (e.Action === "fail") cur.result = "failed";
+    else if (e.Action === "skip") cur.result = "skipped";
+    tests.set(key, cur);
+  }
+  if (!seen) return null;
+  const map: TestResultsMap = new Map();
+  for (const [key, t] of tests) {
+    const name = key.split("\0")[1]!;
+    const file = plan.goTests?.[name.split("/")[0]!];
+    if (!file || !t.result) continue;
+    const error = t.result === "failed" ? clean(t.out.join("")) : "";
+    add(map, file, { name: name, result: t.result, ...(error ? { error } : {}) });
+  }
+  return map;
+}
+
+async function readResults(plan: TestPlan): Promise<TestResultsMap | null> {
+  if (!plan.results) return null;
+  const text = await readText(plan.results.file);
+  if (text === null) return null;
+  return plan.results.format === "jest" ? readJest(text, plan) : plan.results.format === "go" ? readGo(text, plan) : readJunit(text, plan);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Run
+
+const TAIL = 8 * 1024;
+const DEFAULT_TIMEOUT = 20 * 60_000;
+
+export function runTests(plan: TestPlan, options: { timeoutMs?: number; onOutput?: (tail: string) => void } = {}): { done: Promise<TestRunResult>; cancel(): void } {
+  const started = new Date();
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT;
+  let raw = "";
+  let cancelled = false;
+  let timedOut = false;
+  let child: ChildProcess | null = null;
+  let timer: NodeJS.Timeout | null = null;
+  let settle!: (r: TestRunResult) => void;
+  const done = new Promise<TestRunResult>((ok) => (settle = ok));
+
+  const tail = () => maskSecrets(stripAnsi(raw)).slice(-TAIL);
+  const feed = (text: string) => {
+    raw = (raw + text).slice(-TAIL * 4);
+    try {
+      options.onOutput?.(tail());
+    } catch {
+      /* a listener never stops the run */
+    }
+  };
+  const failed = (why: string): TestRunResult => ({
+    state: { status: "failed", command: plan.command, folder: plan.folder, why, started: started.toISOString(), finished: new Date().toISOString(), passed: 0, failed: 0, skipped: 0, ...(raw ? { output: tail() } : {}) },
+    results: null,
+    coverageFile: null,
+    coverageWhy: why,
+  });
+
+  // A report or a result left by an earlier run must never pass for this one.
+  for (const f of [plan.results?.file, plan.coverage]) if (f) try { rmSync(f, { force: true }); } catch { /* not there */ }
+
+  const env: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(process.env)) if (!/^VITEST/i.test(k)) env[k] = v;
+  Object.assign(env, { CI: "1", FORCE_COLOR: "0", NO_COLOR: "1" });
+
+  const stop = () => {
+    if (!child) return;
+    const pid = child.pid;
+    if (!WIN && pid) {
+      try {
+        process.kill(-pid, "SIGTERM");
+        setTimeout(() => {
+          try {
+            process.kill(-pid, "SIGKILL");
+          } catch {
+            /* already gone */
+          }
+        }, 3000).unref();
+        return;
+      } catch {
+        /* no group: the child alone */
+      }
+    }
+    killChild(child);
+  };
+
+  let stdout: ReturnType<typeof createWriteStream> | null = null;
+  let lines = "";
+  try {
+    child = spawnCommand(plan.program, plan.args, { cwd: plan.folder, env, stdio: ["ignore", "pipe", "pipe"], detached: !WIN });
+    if (plan.results?.format === "go") stdout = createWriteStream(plan.results.file);
+    child.stdout?.on("data", (b: Buffer) => {
+      if (stdout) {
+        stdout.write(b);
+        // `go test -json` is one event per line: the tail shows what the tests printed, not the JSON.
+        lines += b.toString();
+        const parts = lines.split("\n");
+        lines = parts.pop() ?? "";
+        for (const l of parts) {
+          try {
+            const e = JSON.parse(l) as { Action?: string; Output?: string };
+            if (e.Action === "output" && e.Output) feed(e.Output);
+          } catch {
+            feed(l + "\n");
+          }
+        }
+      } else feed(b.toString());
+    });
+    child.stderr?.on("data", (b: Buffer) => feed(b.toString()));
+    timer = setTimeout(() => {
+      timedOut = true;
+      stop();
+    }, timeoutMs);
+    timer.unref();
+    child.on("error", (e) => {
+      if (timer) clearTimeout(timer);
+      settle(failed(`could not start ${plan.program}: ${e.message}`));
+    });
+    child.on("close", (code) => {
+      if (timer) clearTimeout(timer);
+      void (async () => {
+        try {
+          if (stdout) await new Promise<void>((ok) => stdout!.end(ok));
+          if (cancelled) return settle(failed("the run was cancelled"));
+          if (timedOut) return settle(failed(`the tests did not finish within ${timeoutMs >= 60_000 ? `${Math.round(timeoutMs / 60_000)} min` : `${Math.round(timeoutMs / 1000)} s`} and were stopped`));
+          const results = await readResults(plan);
+          if (!results) return settle(failed(`the runner ended (exit code ${code ?? "none"}) without leaving results${plan.results ? "" : ": no results file is configured for it"}`));
+          let passed = 0, bad = 0, skipped = 0;
+          for (const list of results.values()) for (const t of list) t.result === "passed" ? passed++ : t.result === "failed" ? bad++ : skipped++;
+          if (passed + bad + skipped === 0) return settle(failed(`the runner ran no tests (exit code ${code ?? "none"}): none of the requested files was picked up by its configuration`));
+          let coverageFile: string | null = null;
+          let coverageWhy: string | undefined;
+          if (plan.coverage) {
+            const s = await stat(plan.coverage).catch(() => null);
+            if (s && s.mtimeMs >= started.getTime() - 2000) coverageFile = plan.coverage;
+            else coverageWhy = "the runner left no coverage report (it may have stopped before writing it)";
+          } else coverageWhy = plan.noCoverage ?? "this run measures no coverage";
+          // The exit code is not read: a coverage threshold of the project makes it non-zero with every test green.
+          settle({
+            state: { status: "done", command: plan.command, folder: plan.folder, started: started.toISOString(), finished: new Date().toISOString(), passed: passed, failed: bad, skipped: skipped, ...(bad && raw ? { output: tail() } : {}) },
+            results: results,
+            coverageFile: coverageFile,
+            ...(coverageWhy ? { coverageWhy } : {}),
+          });
+        } catch (e) {
+          settle(failed((e as Error).message));
+        }
+      })();
+    });
+  } catch (e) {
+    settle(failed(`could not start ${plan.program}: ${(e as Error).message}`));
+  }
+
+  return {
+    done: done,
+    cancel: () => {
+      if (cancelled) return;
+      cancelled = true;
+      stop();
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Coverage reports left in the clone
+
+const REPORTS = ["coverage/lcov.info", "coverage/coverage-final.json", "clover.xml", "cobertura.xml", "coverage.xml", "build/logs/clover.xml", "target/site/jacoco/jacoco.xml", "coverage.out"];
+const NOT_PACKAGES = new Set(["node_modules", "vendor", ".git", "coverage", "build", "dist", "target", "out", ".venv", "venv", "__pycache__"]);
+
+/**
+ * The newest coverage report a clone has, in the root or in a package of the first or second level (a monorepo), and whether it
+ * is older than `notBefore` (made before the change's last commit, so it may not describe it).
+ */
+export async function findCoverageFile(folder: string, notBefore: Date): Promise<{ path: string; date: Date; stale: boolean } | null> {
+  const root = resolve(folder);
+  const dirs = [root];
+  const level = async (dir: string, depth: number) => {
+    for (const e of (await readdir(dir, { withFileTypes: true }).catch(() => [])).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      if (!e.isDirectory() || e.name.startsWith(".") || NOT_PACKAGES.has(e.name)) continue;
+      dirs.push(join(dir, e.name));
+      if (depth < 2) await level(join(dir, e.name), depth + 1);
+    }
+  };
+  await level(root, 1);
+  let best: { path: string; date: Date } | null = null;
+  for (const d of dirs) {
+    for (const r of REPORTS) {
+      const p = join(d, r);
+      const s = await stat(p).catch(() => null);
+      if (s?.isFile() && (!best || s.mtime > best.date)) best = { path: p, date: s.mtime };
+    }
+  }
+  return best ? { ...best, stale: best.date < notBefore } : null;
+}

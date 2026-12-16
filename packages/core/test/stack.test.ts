@@ -46,7 +46,7 @@ describe("walks without recursion", () => {
     const r = createWalker(graph, structure, edges as never).fromSymbol("repo-x:src/cadena.ts", "f0");
     expect(r.truncated).toBe(false);
     expect(r.steps.at(-1)).toMatchObject({ symbol: `f${N - 1}`, depth: N - 1, touches: [{ verb: "reads_from", to: "table-final" }] });
-  });
+  }, 20_000); // It checks the stack, not the speed: Node 20 on the CI takes 3 to 5 s, at the edge of the default limit.
 
   it(`a chain of ${N} methods: traceability and its view are built`, () => {
     const ev = (i: number) => `repo-api:src/m${i}.ts#L1`;

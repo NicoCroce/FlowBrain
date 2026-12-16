@@ -14,6 +14,12 @@ export class CompileError extends Error {
   }
 }
 
+/**
+ * Every error is in what FlowBrain generated (`_build/`), not in a page: the index names pages that are not there, as after
+ * switching to a branch with fewer of them. Nobody has to fix a file; indexing again does.
+ */
+export const onlyInIndex = (e: unknown): e is CompileError => e instanceof CompileError && e.errors.length > 0 && e.errors.every((x) => x.file.startsWith("_build/"));
+
 export function formatError(e: CompilationError): string {
   return `${e.file}${e.line !== null ? `:${e.line}` : ""}: ${e.message}`;
 }

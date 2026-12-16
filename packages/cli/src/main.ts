@@ -15,7 +15,7 @@ import {
   fidelity,
   unassigned,
   readBrainCalls,
-  type BriefExtractorReport,
+  readExtractorReports,
   type BriefListing,
   unresolvedCalls,
   MAX_BRAINS,
@@ -60,10 +60,11 @@ import { createMulti } from "@flowbrain/mcp";
 import { annotate, BUDGET_HOOK, TARGETS, writeRules, generateRules, hookSessionEnd, hookUserPromptSubmit, repoName, repoOf, type Target } from "@flowbrain/hooks";
 import { draftDir } from "@flowbrain/indexer";
 import { apply, type BrainResult, VIEWER_FILE, ensureGitignore, createRegistry, findRepos, writeViewer, list, propose } from "./brains.js";
-import { doctor, brainState, folderList, indexedRepos, syncFromMcp, sync, repoStateText, stateText, unlinkedNotices, indexOutdated, analysisOutdated, stampAnalysis } from "./state.js";
+import { doctor, brainState, extractorNotices, folderList, indexedRepos, syncFromMcp, sync, repoStateText, stateText, unlinkedNotices, indexOutdated, analysisOutdated, stampAnalysis } from "./state.js";
 import { evidence } from "./evidence.js";
 import { ANALYSIS_GUIDE, SPECS_GUIDE, STUDY_GUIDE, FEATURES_GUIDE, TESTS_GUIDE, COORDINATOR_GUIDE, COMMAND_NAME, SPECS_NAME, STUDY_NAME, FEATURES_NAME, TESTS_NAME, COORDINATOR_NAME } from "./guide.js";
 import { plan, planText, testRepo } from "./plan.js";
+import { answerMessage, answerQuestion, askQuestions, questionCounts, questions, questionsText } from "./questions.js";
 import { installSubagents, removeSubagents, role, subagentDirs } from "./subagents.js";
 import { createReport, duration, type Report } from "./progress.js";
 import { refreshMcp } from "./agents.js";
@@ -120,6 +121,14 @@ Commands:
                                           a subagent role's (to run it by hand without subagents)
   plan --done [--brain <name>]            stamps the full analysis as finished in each brain (analysis.json, with
                                           this version's analysis version): the coordinator's last step
+  questions [--json] [--brain <name>]     what the analysis left for a person to answer, in one list: per repo
+                                          (repos/<repo>/questions.md), per feature (its page's "Open questions" section) and
+                                          the connections no person confirmed (computed from the code)
+  questions ask [--brain <name>]          goes through them with you in this terminal, one by one (Enter skips,
+         [--about <repo|feature|svc>]     q stops): no model involved
+  questions answer <id> <answer>          writes the answer under its question; the next analysis applies it and
+                                          deletes the question. For a connection, "yes" or a brain/svc-id declares
+                                          it in flowbrain.yaml with origin: person
   check --routes <file> [--repo <id>]     compares the framework's own route list (debug:router, route:list, rails
                                           routes, Nest's startup log, JSON or METHOD /path lines; - reads stdin)
                                           with the graph's endpoints: which are missing and which are extra
@@ -247,6 +256,14 @@ Comandos:
                                           de subagente (para hacerlo a mano sin subagentes)
   plan --done [--brain <nombre>]          marca el análisis completo como terminado en cada cerebro (analysis.json,
                                           con la versión de análisis de esta versión): el último paso del coordinador
+  questions [--json] [--brain <nombre>]   lo que el análisis dejó para que responda una persona, en una sola lista:
+                                          por repo (repos/<repo>/questions.md), por funcionalidad (la sección "Open
+                                          questions" de su página) y las conexiones sin confirmar (calculadas del código)
+  questions ask [--brain <nombre>]        las recorre con vos en esta terminal, de a una (Enter saltea, q termina):
+         [--about <repo|func.|svc>]       sin ningún modelo
+  questions answer <id> <respuesta>       escribe la respuesta debajo de su pregunta; el próximo análisis la aplica
+                                          y borra la pregunta. Para una conexión, "sí" o un cerebro/svc-id la declara
+                                          en flowbrain.yaml con origin: person
   check --routes <archivo> [--repo <id>]  compara la lista de rutas del propio framework (debug:router, route:list,
                                           rails routes, el log de arranque de Nest, JSON o líneas MÉTODO /ruta; - lee
                                           stdin) con los endpoints del grafo: cuáles faltan y cuáles sobran
@@ -429,6 +446,7 @@ export async function execute(
       options: {
         root: { type: "string" },
         brain: { type: "string" },
+        about: { type: "string" },
         projection: { type: "string" },
         budget: { type: "string" },
         types: { type: "string" },
@@ -510,7 +528,7 @@ export async function execute(
     ...r.repos.map((x) => `  ${x.repo ?? L("(not indexed)", "(sin indexar)")} ← ${x.path}${x.error ? `: ${x.error}` : ""}`),
     ...r.errors.slice(0, 10).map((e) => L(`  did not compile and stayed as a draft: ${e}`, `  no compiló y quedó como borrador: ${e}`)),
     ...(r.errors.length > 10 ? [L(`  … and ${r.errors.length - 10} more`, `  … y ${r.errors.length - 10} más`)] : []),
-    ...[...new Set(r.extractorsNotices ?? [])].map((a) => `  ${L("warning", "aviso")}: ${a}`),
+    ...[...(r.formatNotices ?? []), ...new Set(r.extractorsNotices ?? [])].map((a) => `  ${L("warning", "aviso")}: ${a}`),
     ...(r.unlinkedNotices ?? []).map((a) => `  ${L("warning", "aviso")}: ${a}`),
   ];
   // Project extractors: with --approve-extractors, whoever indexes by hand approves the new or changed ones (they just
@@ -743,10 +761,44 @@ export async function execute(
         // A brain never created (no folder) was not analyzed either: it is left without a stamp.
         const brains = registry.brains.filter((b) => (!o.brain || b.name === o.brain) && existsSync(b.root));
         for (const b of brains) await stampAnalysis(b.root);
-        return { code: 0, stdout: L(`Analysis stamped as finished (version ${ANALYSIS_VERSION}) in ${brains.map((b) => b.name).join(", ")}.\n`, `Análisis marcado como terminado (versión ${ANALYSIS_VERSION}) en ${brains.map((b) => b.name).join(", ")}.\n`), stderr: "" };
+        // What is left for a person does not block the stamp, but it is said here, where the analysis ends (dec. 327).
+        // The count never stops the stamp: a brain whose index cannot be read is counted without its connections.
+        const left = questionCounts(await questions(registry, o.brain).catch(() => questions(registry, o.brain, { connections: false }))).open;
+        const pending = left ? L(`${left} open ${left === 1 ? "question waits" : "questions wait"} for a person: flowbrain questions lists them and flowbrain questions ask goes through them in the terminal.\n`, `${left === 1 ? "Queda 1 pregunta abierta" : `Quedan ${left} preguntas abiertas`} para una persona: flowbrain questions las lista y flowbrain questions ask las recorre en la terminal.\n`) : "";
+        return { code: 0, stdout: L(`Analysis stamped as finished (version ${ANALYSIS_VERSION}) in ${brains.map((b) => b.name).join(", ")}.\n`, `Análisis marcado como terminado (versión ${ANALYSIS_VERSION}) en ${brains.map((b) => b.name).join(", ")}.\n`) + pending, stderr: "" };
       }
       const p = await plan(registry, { ...opt("parallel", whole(o.parallel, "--parallel")), ...opt("specsBatch", whole(o["specs-batch"], "--specs-batch")), ...(o.all ? { all: true } : {}), ...opt("brain", o.brain) });
       return { code: 0, stdout: o.json ? stringifyCanonical(p) : planText(p), stderr: "" };
+    }
+    if (command === "questions") {
+      // The open questions of the analysis, wherever each agent left them (dec. 327).
+      if (!registryRoot) throw new QueryError("invalid_parameter", L(`questions needs a registry: no ${REGISTRY_FILE} in ${root}`, `questions necesita un registro: no hay ${REGISTRY_FILE} en ${root}`));
+      const registry = await readRegistry(registryRoot);
+      if (o.brain && !registry.brain(o.brain)) throw new QueryError("unknown_node", L(`brain does not exist: ${o.brain}`, `no existe el cerebro: ${o.brain}`));
+      if (arg === "answer") {
+        const id = positionals[2], text = positionals.slice(3).join(" ");
+        if (!id || !text.trim()) throw new QueryError("invalid_parameter", L('usage: flowbrain questions answer <id> "<answer>"', 'uso: flowbrain questions answer <id> "<respuesta>"'));
+        const q = await answerQuestion(registry, id, text);
+        return { code: 0, stdout: o.json ? stringifyCanonical(q) : answerMessage(q), stderr: "" };
+      }
+      if (arg === "ask") {
+        // Goes through them with the person, here, without a model (dec. 328). What it says goes ahead of each prompt.
+        if (!ask) throw new QueryError("invalid_parameter", L('questions ask needs a terminal to ask in: here, answer one by one with flowbrain questions answer <id> "<answer>"', 'questions ask necesita una terminal donde preguntar: acá, respondé de a una con flowbrain questions answer <id> "<respuesta>"'));
+        let said = "";
+        await askQuestions(
+          {
+            list: () => readRegistry(registryRoot).then((r) => questions(r, o.brain)),
+            answer: async (id, text) => answerMessage(await answerQuestion(registry, id, text)),
+            ask: (q) => { const prompt = said + q; said = ""; return ask(prompt); },
+            write: (t) => { said += t; },
+          },
+          opt("about", o.about),
+        );
+        return { code: 0, stdout: said, stderr: "" };
+      }
+      if (arg) throw new QueryError("invalid_parameter", L(`questions does not understand "${arg}": use flowbrain questions [--json], flowbrain questions ask or flowbrain questions answer <id> "<answer>"`, `questions no entiende "${arg}": usá flowbrain questions [--json], flowbrain questions ask o flowbrain questions answer <id> "<respuesta>"`));
+      const qs = await questions(registry, o.brain);
+      return { code: 0, stdout: o.json ? stringifyCanonical({ ...questionCounts(qs), questions: qs }) : questionsText(qs), stderr: "" };
     }
     if (command === "evidence") {
       // With --guide, the instructions for the model that will analyze; without it, the report.
@@ -817,11 +869,15 @@ export async function execute(
       const statusOf = (e: (typeof xs)[number]) =>
         e.approved ? L("approved", "aprobado") + (e.noSandbox ? L(", also without a sandbox", ", también sin sandbox") : "") : e.changed ? L("CHANGED since it was approved: it does not run", "CAMBIÓ desde que se aprobó: no corre") : L("NEW, not approved: it does not run", "NUEVO, sin aprobar: no corre");
       const missing = xs.filter((e) => !e.approved).length;
+      // Approved is not the same as working: how the last indexing went, if it failed, goes next to it.
+      const failed = new Map((await readExtractorReports(root)).filter((r) => r.error).map((r) => [`${r.repo}/${r.extractor}`, r.error!]));
+      const shared = new Map(xs.filter((e) => e.shared.length).map((e) => [e.repo, e.shared]));
       const lines = [
-        ...xs.map((e) => `  ${e.path} ${e.sha256.slice(0, 12)}: ${statusOf(e)}`),
+        ...xs.map((e) => `  ${e.path} ${e.sha256.slice(0, 12)}: ${statusOf(e)}${failed.has(`${e.repo}/${e.name}`) ? L(`; FAILED in the last indexing: ${failed.get(`${e.repo}/${e.name}`)}`, `; FALLÓ en la última indexación: ${failed.get(`${e.repo}/${e.name}`)}`) : ""}`),
+        ...[...shared].map(([repo, files]) => L(`  shared by those of ${repo}, covered by their approval: ${files.join(", ")}`, `  compartidos por los de ${repo}, los cubre su aprobación: ${files.join(", ")}`)),
         ...(missing ? [L(`${missing} without approval: read them and approve them with flowbrain extractors approve${withoutSandbox}`, `${missing} sin aprobar: leelos y aprobalos con flowbrain extractors approve${withoutSandbox}`)] : []),
       ];
-      return { code: missing ? 1 : 0, stdout: lines.join("\n") + "\n", stderr: "" };
+      return { code: missing || failed.size ? 1 : 0, stdout: lines.join("\n") + "\n", stderr: "" };
     }
 
     if (command === "profile") {
@@ -894,7 +950,7 @@ export async function execute(
         // What the listing did not read (without git, large or minified files, skipped folders): also in `coverage`.
         ...(r.listing?.notices ?? []).filter((a) => !masked.includes(a)).map((a) => `${L("warning", "aviso")}: ${a}`),
         ...(r.notices ?? []).map((a) => `${L("warning", "aviso")}: ${a}`),
-        ...r.extractors.flatMap((e) => (e.notice ? [`${L("warning", "aviso")}: ${e.notice}`] : [])),
+        ...extractorNotices(r).map((a) => `${L("warning", "aviso")}: ${a}`),
       ];
       return { code: 0, stdout: lines.join("\n") + "\n", stderr: masked.map((a) => `${L("warning", "aviso")}: ${a}\n`).join("") };
     }
@@ -1149,10 +1205,7 @@ export async function execute(
       case "coverage": {
         // What part of the code ended up connected, how each project extractor performed and whether the checks still come out.
         const controls = await readBrainChecks(root);
-        const dirE = join(root, "_build/extractors");
-        const extractors = (
-          await Promise.all((await readdir(dirE).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort().map((n) => readFile(join(dirE, n), "utf8").then((t) => JSON.parse(t) as { repo: string; extractors: Array<Omit<BriefExtractorReport, "repo">> })))
-        ).flatMap((j) => j.extractors.map((e) => ({ ...e, repo: j.repo })));
+        const extractors = await readExtractorReports(root);
         // What each repo's listing did not read (`_build/listing/<repo>.json`, only if there is something to report).
         const dirL = join(root, "_build/listing");
         const listings = await Promise.all(

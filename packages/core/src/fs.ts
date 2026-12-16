@@ -122,7 +122,7 @@ export async function lockBrain(root: string, waitMs = 120_000): Promise<() => P
 export async function staleGraph(root: string, graph: { inputs?: string }): Promise<string | null> {
   if (!graph.inputs) return "the graph was compiled by an older FlowBrain and cannot tell whether it matches the index: run `flowbrain compile`";
   const now = inputsFingerprint(await readInputs(root));
-  return now === graph.inputs ? null : "the graph does not match the index or the pages: the last `flowbrain compile` failed or was not run after indexing, so answers come from an older graph (run `flowbrain compile` and fix what it reports)";
+  return now === graph.inputs ? null : "the graph does not match the index or the pages: the last `flowbrain compile` failed or was not run after indexing, so answers come from an older graph (run `flowbrain sync`, and fix what it reports if it fails)";
 }
 
 /** Writes outputs and pages; only touches files whose content changed. Returns the paths written. */

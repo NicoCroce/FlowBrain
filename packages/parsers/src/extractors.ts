@@ -2,11 +2,11 @@ import { readText } from "./read-text.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, realpathSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, readlink, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { WRAPPER_SCOPES, cmp, writeAtomic, normalizePath, WRAPPER_ROLES } from "@flowbrain/core";
+import { WRAPPER_SCOPES, cmp, writeAtomic, normalizePath, readExtractorReports, WRAPPER_ROLES, type BriefExtractorReport } from "@flowbrain/core";
 import { LEGACY_APPROVED_PATH, LEGACY_ENV_NO_SANDBOX, LEGACY_PREVIOUS_OUTPUT_SUFFIX, legacyOutput } from "./legacy-extractor-keys.js";
 import { EFFECT_CATEGORIES, packageOf, type WrapperScope, type EffectCategory, type CallFields, type Dispatch, type Extraction, type Shape, type Binding, type SourceRepo, type WrapperRole } from "./types.js";
 
@@ -29,7 +29,7 @@ import { EFFECT_CATEGORIES, packageOf, type WrapperScope, type EffectCategory, t
  * (lower confidence than a parser's): it was written by a project program, FlowBrain did not read it.
  *
  * Security: an extractor is repo code that gets executed. It only runs if its content is approved on this machine
- * (sha256 in `_build/approved-extractors.json`, which is not versioned; `flowbrain extractors approve`, or
+ * (sha256 of it and of the files its folder shares, in `_build/approved-extractors.json`, which is not versioned; `flowbrain extractors approve`, or
  * `--approve-extractors` when indexing by hand). A new or changed one (a `git pull`) does not run until someone
  * approves it,
  * and from an automatic indexing (`sync`, `serve --sync`) it is never approved. Outside macOS there is no sandbox: it
@@ -179,6 +179,11 @@ export interface ExtractorsOptions {
   approve?: boolean;
   automatic?: boolean;
   dryRun?: boolean;
+  /**
+   * The reports of the previous indexing, to compare how much each extractor returned. `brains apply` indexes each repo
+   * several times in one go: without it, its second pass compared against its own first one and a drop was never seen.
+   */
+  baseline?: BriefExtractorReport[];
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
 }
@@ -233,7 +238,51 @@ export interface ExtractorStatus {
   /** It was already approved, but with other content: it changed since the approval. */
   changed: boolean;
   noSandbox: boolean;
+  /** Files of its folder it can read and that its approval covers (`sharedFiles`), relative to that folder. */
+  shared: string[];
 }
+
+/** What lies in an extractor's folder that is not an extractor: the code and data they share. */
+export interface SharedFiles {
+  /** Relative paths, with `/`, in order. */
+  files: string[];
+  /** What the sandbox lets read: the files at the top and the subfolders (a symbolic link is never followed). */
+  readable: { files: string[]; folders: string[] };
+  /** Hash of all of it; null if there is nothing shared. */
+  sha256: string | null;
+}
+
+/**
+ * The files the extractors of a folder share: those whose name starts with `_` (`_lib.mjs`), data, and subfolders
+ * (`lib/`). An extractor imports them, so they are part of what it executes: the approval covers them too, and changing one
+ * asks for approval again. Python's `__pycache__` is left out because it is never read (see `PYTHONPYCACHEPREFIX` in `run`).
+ */
+export async function sharedFiles(dir: string): Promise<SharedFiles> {
+  const out: SharedFiles = { files: [], readable: { files: [], folders: [] }, sha256: null };
+  const h = createHash("sha256");
+  const walk = async (rel: string): Promise<void> => {
+    for (const e of (await readdir(join(dir, rel), { withFileTypes: true }).catch(() => [])).sort((a, b) => cmp(a.name, b.name))) {
+      const path = rel ? `${rel}/${e.name}` : e.name;
+      if (e.name === "__pycache__" || e.name === ".DS_Store" || (!rel && isProgram(e.name))) continue;
+      if (e.isDirectory()) {
+        if (!rel) out.readable.folders.push(path);
+        await walk(path);
+        continue;
+      }
+      // A link counts by where it points and what is there: without a sandbox the interpreter does follow it.
+      const content = await readFile(join(dir, path)).catch(() => Buffer.alloc(0));
+      const link = e.isSymbolicLink() ? await readlink(join(dir, path)).catch(() => "") : "";
+      h.update(`${path}\0${link}\0${hashExtractor(content)}\0`);
+      out.files.push(path);
+      if (!rel && e.isFile()) out.readable.files.push(path);
+    }
+  };
+  await walk("");
+  if (out.files.length) out.sha256 = h.digest("hex");
+  return out;
+}
+/** What gets approved: the extractor's content and, if its folder shares anything, that too. Without it, the plain hash of always. */
+const hashApproved = (content: Buffer, shared: SharedFiles) => (shared.sha256 ? hashExtractor(`${hashExtractor(content)}\0${shared.sha256}`) : hashExtractor(content));
 
 /** The extractors of a brain (of all its repos, or of `repo`), with their approval status. */
 export async function listExtractors(brainRoot: string, repo?: string): Promise<ExtractorStatus[]> {
@@ -242,10 +291,11 @@ export async function listExtractors(brainRoot: string, repo?: string): Promise<
   const repos = repo ? [repo] : (await readdir(base, { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory()).map((d) => d.name).sort(cmp);
   const out: ExtractorStatus[] = [];
   for (const r of repos) {
+    const shared = await sharedFiles(join(base, r));
     for (const name of (await readdir(join(base, r)).catch(() => [] as string[])).filter(isProgram).sort(cmp)) {
-      const sha256 = hashExtractor(await readFile(join(base, r, name)));
+      const sha256 = hashApproved(await readFile(join(base, r, name)), shared);
       const a = approved[keyApproval(r, name)];
-      out.push({ repo: r, name, path: `${EXTRACTORS_FOLDER}/${r}/${name}`, sha256, approved: a?.sha256 === sha256, changed: !!a && a.sha256 !== sha256, noSandbox: a?.sha256 === sha256 && a.noSandbox === true });
+      out.push({ repo: r, name, path: `${EXTRACTORS_FOLDER}/${r}/${name}`, sha256, approved: a?.sha256 === sha256, changed: !!a && a.sha256 !== sha256, noSandbox: a?.sha256 === sha256 && a.noSandbox === true, shared: shared.files });
     }
   }
   return out;
@@ -295,7 +345,7 @@ export interface ExtractorReport {
    */
   blocked?: "unapproved" | "no_sandbox";
   notice?: string;
-  /** It did not run, but the last output of an approved version was used (validated against today's code). */
+  /** It did not run or it failed, but the last good output of an approved version was used (validated against today's code). */
   previous?: true;
 }
 
@@ -368,7 +418,7 @@ const sb = (p: string) => JSON.stringify(p);
  * The macOS sandbox profile an extractor runs with. Closed by default (`deny default`; in SBPL the last matching rule
  * wins, which is why denials go at the end):
  *
- * - reads: the repo being indexed, the extractor itself, the system folders (`SYSTEM_READ`), the interpreter's folder
+ * - reads: the repo being indexed, the extractor itself and what its folder shares (`sharedFiles`), the system folders (`SYSTEM_READ`), the interpreter's folder
  *   and that of `process.execPath` if they are not the system's (`~/.nvm/versions/node/vX`, the Python framework), its
  *   temporary directory and the devices in `DEVICES`; of the rest only the metadata (to resolve paths);
  * - writes: only `/dev/null` (and the output descriptors) and its temporary directory;
@@ -377,7 +427,7 @@ const sb = (p: string) => JSON.stringify(p);
  * - denies even if something above allows it: the network, the home secrets (`HOME_SECRETS`, also their metadata) and
  *   the real environment files (`.env`, `.env.local`, `.env.production`, `env.prod`…; `.env.example` is read).
  */
-export function sandboxProfile(o: { interpreter: string; extractor: string; repo: string; tmp: string; home?: string; name?: string; execPath?: string }): string {
+export function sandboxProfile(o: { interpreter: string; extractor: string; shared?: { files: string[]; folders: string[] }; repo: string; tmp: string; home?: string; name?: string; execPath?: string }): string {
   const interp = [o.interpreter, real(o.interpreter)];
   const prefixes = [...new Set([...interp, ...(o.execPath ? [real(o.execPath)] : [])].map(ownPrefix).filter((p): p is string => !!p))];
   const reads = [...READ_SYSTEM, ...prefixes, real(o.repo), real(o.tmp)];
@@ -386,6 +436,11 @@ export function sandboxProfile(o: { interpreter: string; extractor: string; repo
   for (const p of prefixes.filter((p) => interp.some((i) => i.startsWith(p + "/")))) exec.push(`(subpath ${sb(p)})`);
   if (o.name === "sh") for (const h of TOOLS_SH) for (const d of ["/bin", "/usr/bin", "/opt/homebrew/bin", "/usr/local/bin"]) exec.push(`(literal ${sb(`${d}/${h}`)})`);
   const home = o.home ? real(o.home) : null;
+  // What its folder shares (`sharedFiles`), by its place in the real folder and without resolving links: one that points
+  // outside stays closed. The folder itself is only listed (Python looks in it for the modules).
+  const ownFolder = real(dirname(o.extractor));
+  const inOwn = (p: string) => join(ownFolder, basename(p));
+  const shared = o.shared?.files.length || o.shared?.folders.length ? [`(literal ${sb(ownFolder)})`, ...o.shared.files.map((p) => `(literal ${sb(inOwn(p))})`), ...o.shared.folders.map((p) => `(subpath ${sb(inOwn(p))})`)].join(" ") : "";
   return [
     "(version 1)",
     "(deny default)",
@@ -395,7 +450,7 @@ export function sandboxProfile(o: { interpreter: string; extractor: string; repo
     "(allow process-info* (target self))",
     '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.system.notification_center") (global-name "com.apple.system.logger"))',
     "(allow file-read-metadata)",
-    `(allow file-read* (literal "/") (literal "/private/var/select/sh") ${reads.map((p) => `(subpath ${sb(p)})`).join(" ")} (literal ${sb(real(o.extractor))}) ${DEVICES.map((p) => `(subpath ${sb(p)})`).join(" ")})`,
+    `(allow file-read* (literal "/") (literal "/private/var/select/sh") ${reads.map((p) => `(subpath ${sb(p)})`).join(" ")} (literal ${sb(real(o.extractor))}) ${shared} ${DEVICES.map((p) => `(subpath ${sb(p)})`).join(" ")})`,
     `(allow file-write* ${DEVICES.map((p) => `(subpath ${sb(p)})`).join(" ")} (subpath ${sb(real(o.tmp))}))`,
     `(allow file-ioctl ${DEVICES.map((p) => `(subpath ${sb(p)})`).join(" ")})`,
     `(allow process-exec ${exec.join(" ")})`,
@@ -405,12 +460,13 @@ export function sandboxProfile(o: { interpreter: string; extractor: string; repo
   ].join("\n");
 }
 
-async function run(file: string, repo: SourceRepo, sandbox: boolean): Promise<string> {
+async function run(file: string, repo: SourceRepo, sandbox: boolean, shared: SharedFiles): Promise<string> {
   const ext = file.slice(file.lastIndexOf("."));
   const path = process.env["PATH"] ?? "/usr/bin:/bin";
   const name = INTERPRETERS[ext]!;
   if (!sandbox) {
-    const env = { PATH: path, LANG: "C.UTF-8", FLOWBRAIN_REPO: repo.root };
+    // Python never reads nor writes a `__pycache__` next to the extractor: nobody approved what is inside.
+    const env = { PATH: path, LANG: "C.UTF-8", FLOWBRAIN_REPO: repo.root, PYTHONDONTWRITEBYTECODE: "1", PYTHONPYCACHEPREFIX: join(tmpdir(), "flowbrain-no-pycache") };
     const { stdout } = await execute(name, [file, repo.root], { cwd: repo.root, env, timeout: TIME_MS, maxBuffer: 256 * 1024 * 1024 });
     return stdout;
   }
@@ -420,8 +476,9 @@ async function run(file: string, repo: SourceRepo, sandbox: boolean): Promise<st
   if (!interpreter) throw new Error(`interpreter not found in PATH: ${name} (needed to run ${file.slice(file.lastIndexOf("/") + 1)})`);
   const tmp = await mkdtemp(join(tmpdir(), "flowbrain-extractor-"));
   try {
-    const profile = sandboxProfile({ interpreter, extractor: file, repo: repo.root, tmp, home: homedir(), name, execPath: process.execPath });
-    const env = { PATH: path, LANG: "C.UTF-8", FLOWBRAIN_REPO: repo.root, TMPDIR: tmp + "/", HOME: tmp, PYTHONDONTWRITEBYTECODE: "1" };
+    const own = dirname(file);
+    const profile = sandboxProfile({ interpreter, extractor: file, shared: { files: shared.readable.files.map((f) => join(own, f)), folders: shared.readable.folders.map((f) => join(own, f)) }, repo: repo.root, tmp, home: homedir(), name, execPath: process.execPath });
+    const env = { PATH: path, LANG: "C.UTF-8", FLOWBRAIN_REPO: repo.root, TMPDIR: tmp + "/", HOME: tmp, PYTHONDONTWRITEBYTECODE: "1", PYTHONPYCACHEPREFIX: join(tmp, "pycache") };
     const { stdout } = await execute("/usr/bin/sandbox-exec", ["-p", profile, interpreter, ...(ARGS_SANDBOX[name] ?? []), file, repo.root], { cwd: repo.root, env, timeout: TIME_MS, maxBuffer: 256 * 1024 * 1024 });
     return stdout;
   } finally {
@@ -505,17 +562,38 @@ function linkOf(v: unknown): Binding[] | undefined | false {
   return out.length ? out : undefined;
 }
 
+const isOutput = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
+/** Lines of an interpreter's error output that only say where, never what: the call stack, the version, the marks. */
+const STACK_LINE = /^\s*(at |\^+\s*$|Node\.js v|node:|file:\/\/|[{}]\s*$|(errno|code|syscall|path|requireStack):|from )/;
+/**
+ * Why an extractor failed, in one line. The last lines of the error output were kept as they came, which in Python is the
+ * message and in Node is the internal stack: `Error: boom` was lost.
+ */
+export function failureCause(e: unknown): string {
+  const x = e as { stderr?: string; killed?: boolean; message?: string };
+  if (x.killed) return `it took more than ${TIME_MS / 1000} seconds`;
+  const lines = (x.stderr ?? "").split(/\r?\n/).filter((l) => l.trim());
+  // Python ends with the message (of the last exception, if they are chained); the others say it before the stack.
+  const named = lines.filter((l) => /^\s*(Uncaught )?[\w$.]*(Error|Exception|Interrupt)\b.*:|^(PHP )?Fatal error:/.test(l));
+  const said = lines.some((l) => l.startsWith("Traceback (most recent call last)")) ? lines.at(-1) : (named[0] ?? lines.find((l) => !STACK_LINE.test(l)));
+  // If it said nothing, the process message without the command (which with a sandbox carries the whole profile).
+  const message = (x.message ?? String(e)).replace(/^Command failed: [^\n]*\n?/, "").split("\n").slice(0, 3).join(" ").trim();
+  return (said?.trim() || (/^\(version 1\)|^\(deny|^\(allow/.test(message) ? "" : message) || "it ended with an error and said nothing").slice(0, 300);
+}
+
 /** Runs the extractors of `repoId` and adds to `x` what could be verified. Returns each one's report. */
 export async function runExtractors(brainRoot: string, repoId: string, repo: SourceRepo, x: Extraction, options: ExtractorsOptions = {}): Promise<ExtractorReport[]> {
   const dir = join(brainRoot, EXTRACTORS_FOLDER, repoId);
   const programs = (await readdir(dir).catch(() => [] as string[])).filter(isProgram).sort(cmp);
   if (!programs.length) return [];
+  const shared = await sharedFiles(dir);
   const env = options.env ?? process.env;
   const sandbox = hasSandbox(options.platform ?? process.platform);
   const acceptsWithoutSandbox = [ENV_NO_SANDBOX, LEGACY_ENV_NO_SANDBOX].some((k) => env[k] === "1" || env[k] === "true");
   const approved = await readApproved(brainRoot);
   let approvedChanged = false;
-  const previousList = await readFile(join(brainRoot, EXTRACTORS_REPORT_PATH(repoId)), "utf8").then((t) => (JSON.parse(t) as { extractors?: ExtractorReport[] }).extractors ?? [], () => [] as ExtractorReport[]);
+  const previousList = (options.baseline ?? (await readExtractorReports(brainRoot))).filter((r) => r.repo === repoId);
   const inRepo = new Set(repo.files);
   const texts = new Map<string, string[]>();
   const textOf = (a: string) => texts.get(a) ?? texts.set(a, readText(join(repo.root, a)).split("\n")).get(a)!;
@@ -532,7 +610,7 @@ export async function runExtractors(brainRoot: string, repoId: string, repo: Sou
     const inf: ExtractorReport = { extractor: name, ms: 0, accepted: Object.fromEntries(TYPES.map((t) => [t, 0])) as Record<Type, number>, rejected: 0, reasons: [] };
     reports.push(inf);
     const path = `${EXTRACTORS_FOLDER}/${repoId}/${name}`;
-    const sha256 = hashExtractor(await readFile(join(dir, name)));
+    const sha256 = hashApproved(await readFile(join(dir, name)), shared);
     const key = keyApproval(repoId, name);
     // Approval by content: a new or changed one only runs if whoever indexes by hand approves it; never automatically.
     if (approved[key]?.sha256 !== sha256 && options.approve && !options.automatic) {
@@ -543,39 +621,42 @@ export async function runExtractors(brainRoot: string, repoId: string, repo: Sou
     if (!approval) {
       inf.blocked = "unapproved";
       inf.notice = options.automatic
-        ? `extractor new or changed without approval: ${path}; an automatic reindex (sync, serve --sync) never runs it: approve it with \`flowbrain extractors approve\``
-        : `extractor new or changed without approval: ${path}; approve it with \`flowbrain extractors approve\` (or index with --approve-extractors)`;
+        ? `extractor new or changed${shared.files.length ? " (it, or a file it shares)" : ""} without approval: ${path}; an automatic reindex (sync, serve --sync) never runs it: approve it with \`flowbrain extractors approve\``
+        : `extractor new or changed${shared.files.length ? " (it, or a file it shares)" : ""} without approval: ${path}; approve it with \`flowbrain extractors approve\` (or index with --approve-extractors)`;
     } else if (!sandbox && !acceptsWithoutSandbox && !approval.noSandbox) {
       inf.blocked = "no_sandbox";
       inf.notice = `extractor ${path} did not run: there is no sandbox on this system (only macOS has one) and it would run with network and disk access; accept that with ${ENV_NO_SANDBOX}=1 or \`flowbrain extractors approve --without-sandbox\``;
     }
     const t0 = Date.now();
-    let output: Record<string, unknown>;
-    if (inf.blocked) {
-      // What was already there: the last output of an approved version, which is validated just the same against
-      // today's code.
+    // What was already there: the last good output of an approved version, which is validated just the same against
+    // today's code. It stands in for an extractor that does not run and for one that fails: neither empties the graph.
+    const lastGood = async (): Promise<Record<string, unknown> | null> => {
       const previousFile = (path: string) => readFile(join(brainRoot, path), "utf8").then((t) => (JSON.parse(t) as { output?: Record<string, unknown> }).output, () => undefined);
       const previous = (await previousFile(PREVIOUS_OUTPUT_PATH(repoId, name))) ?? (await previousFile(PREVIOUS_OUTPUT_PATH(repoId, name).replace(/\.output\.json$/, LEGACY_PREVIOUS_OUTPUT_SUFFIX)));
-      if (!previous || typeof previous !== "object") continue;
-      output = previous;
-      inf.previous = true;
-    } else {
+      return isOutput(previous) ? previous : null;
+    };
+    let output: Record<string, unknown> | null;
+    if (inf.blocked) output = await lastGood();
+    else {
       try {
-        output = JSON.parse(await run(join(dir, name), repo, sandbox)) as Record<string, unknown>;
+        const printed = JSON.parse(await run(join(dir, name), repo, sandbox, shared)) as unknown;
+        if (!isOutput(printed)) throw new Error("it did not print a JSON object");
+        output = printed;
+        if (!options.dryRun) {
+          const target = join(brainRoot, PREVIOUS_OUTPUT_PATH(repoId, name));
+          await writeAtomic(target, JSON.stringify({ sha256, output })).catch(() => undefined);
+        }
       } catch (e) {
-        inf.ms = Date.now() - t0;
-        // What the program said (the last lines: that is where the error of a Python or Ruby traceback is); if it said
-        // nothing, the process message without the command (which with a sandbox carries the whole profile).
-        const err = ((e as { stderr?: string }).stderr ?? "").trim().split("\n").filter((l) => l.trim());
-        const msj = (e as Error).message.replace(/^Command failed: [^\n]*\n?/, "").split("\n").slice(0, 3).join(" ") || (e as Error).message;
-        inf.error = (err.length ? err.slice(-3).join(" ") : msj).slice(0, 300);
-        continue;
-      }
-      if (output && typeof output === "object" && !options.dryRun) {
-        const target = join(brainRoot, PREVIOUS_OUTPUT_PATH(repoId, name));
-        await writeAtomic(target, JSON.stringify({ sha256, output })).catch(() => undefined);
+        inf.error = failureCause(e);
+        // A dry run is for whoever is writing the extractor: it shows what this one does, not what another version did.
+        output = options.dryRun ? null : await lastGood();
       }
     }
+    if (!output) {
+      inf.ms = Date.now() - t0;
+      continue;
+    }
+    if (inf.blocked || inf.error) inf.previous = true;
     inf.ms = Date.now() - t0;
     // Extractors written with the old Spanish protocol keep working: their keys and values are translated here.
     output = legacyOutput(output);
@@ -1081,10 +1162,11 @@ export async function runExtractors(brainRoot: string, repoId: string, repo: Sou
 
     const total = TYPES.reduce((n, t) => n + inf.accepted[t], 0);
     const previousEntry = previousList.find((p) => p.extractor === name);
-    if (previousEntry && !previousEntry.error) {
+    // A run that failed with nothing to stand in for it left no number to compare with.
+    if (previousEntry && (!previousEntry.error || previousEntry.previous)) {
       inf.before = TYPES.reduce((n, t) => n + (previousEntry.accepted?.[t] ?? 0), 0);
       // It returned considerably less than last time: the code changed and the extractor went stale.
-      if (inf.before >= 10 && total < inf.before * 0.7) inf.drop = true;
+      if (total === 0 ? inf.before > 0 : inf.before >= 10 && total < inf.before * 0.7) inf.drop = true;
     }
   }
   if (approvedChanged && !options.dryRun) await writeApproved(brainRoot, approved);

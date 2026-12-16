@@ -25,7 +25,9 @@ export async function readProfileReports(root: string): Promise<BriefProfileRepo
   const out: BriefProfileReport[] = [];
   for (const n of names) {
     try {
-      out.push(JSON.parse(await readFile(join(dir, n), "utf8")) as BriefProfileReport);
+      const j = JSON.parse(await readFile(join(dir, n), "utf8")) as BriefProfileReport;
+      // One of an earlier FlowBrain (`errores`, `reglas`) stays here when its repo cannot be indexed again: it says nothing today.
+      if (Array.isArray(j?.errors) && Array.isArray(j.rules) && Array.isArray(j.coverage?.uncovered)) out.push(j);
     } catch {
       /* unreadable: it is rewritten on reindex */
     }

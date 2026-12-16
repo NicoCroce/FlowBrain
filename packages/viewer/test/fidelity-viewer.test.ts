@@ -427,3 +427,15 @@ describe("Fidelity screen", () => {
     expect(v.reloads()).toBe(1);
   });
 });
+
+describe("project extractors that need a look", () => {
+  const data = (extractors: unknown[]) => ({ ...dataLocal, fidelity: { ...dataLocal.fidelity, extractors: extractors.map((x) => ({ ...(x as object), c: 0 })) } });
+  it("says above what failed and whether its last good result is in use, in both languages", () => {
+    const x = { n: "repo-a/10-x.mjs", k: "failed", e: "Error: <boom>", v: 1, now: 5, before: 5 };
+    const en = mount(data([x])).page();
+    expect(en).toContain("failed: <code>Error: &#60;boom&#62;</code>. Meanwhile, its last good result is used.");
+    expect(mount(data([{ ...x, v: 0 }]), { lang: "es" }).page()).toContain("Nada de lo que declara está en el índice.");
+    expect(mount(data([{ n: "repo-a/x", k: "drop", now: 2, before: 20 }]), { lang: "es" }).page()).toContain("devolvió 2 datos y la vez anterior fueron 20");
+    expect(mount(data([])).page()).not.toContain("fd-extractors");
+  });
+});

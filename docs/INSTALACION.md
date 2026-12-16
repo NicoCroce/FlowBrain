@@ -262,3 +262,10 @@ Antes, el CHANGELOG de `main` (commiteado) tiene que tener la sección `## x.y.z
 La CI corre solo para el commit de punta de cada push a `main`, así que un corte que se pusheó junto con commits posteriores no tiene corrida propia. `--no-ci` (solo con `--from`) publica igual ese corte: muestra cómo está la CI de ese commit y un aviso, y lo único que lo comprueba es el typecheck, los tests y el build que `npm publish` corre en tu máquina. Para no necesitarlo, pusheá cada corte por separado.
 
 Después de cada versión se actualiza el changelog visual (`changelog/`, servido por GitHub Pages en https://nicocroce.github.io/FlowBrain/changelog/index.es.html). En Claude Code, `/release-changelog x.y.z` lo hace de punta a punta: escribe las entradas en inglés y castellano de la versión en `scripts/changelog/content.mjs` a partir del CHANGELOG y de DECISIONS, saca las capturas de lo nuevo en el proyecto de ejemplo (`scripts/changelog/sample.mjs`, nunca un proyecto real), regenera las dos páginas con `pnpm changelog`, las verifica en un navegador y commitea sin pushear. `pnpm changelog --check` dice si las páginas están al día con `content.mjs`.
+
+## PRs en la pantalla Cambios
+
+- **GitHub:** FlowBrain usa la sesión del CLI de GitHub. Corré `gh auth login` una vez.
+- **Bitbucket Cloud:** definí `BITBUCKET_TOKEN` (un access token del repositorio, proyecto o workspace), o `BITBUCKET_EMAIL` y `BITBUCKET_API_TOKEN`. Alcanza con permiso de lectura de repositorios y pull requests. Abrí el visor desde una terminal que las tenga.
+
+Sin eso, las ramas y los worktrees se ven igual, y la pantalla dice de qué repositorios no se pudieron leer los PRs y por qué.

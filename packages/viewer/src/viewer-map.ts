@@ -96,7 +96,7 @@ export const MAP_JS =
   var point = function (id) { return pointT(type(id)); };
   var enter = {}, leave = {};
   deps.forEach(function (d) { (enter[d[1]] = enter[d[1]] || []).push(d); (leave[d[0]] = leave[d[0]] || []).push(d); });
-  var views = { drafts: document.getElementById("drafts"), product: document.getElementById("product"), impact: document.getElementById("impact"), fidelity: document.getElementById("fidelity"), specs: document.getElementById("specs"), unassigned: document.getElementById("unassigned"), contracts: document.getElementById("contracts"), graph: document.getElementById("app") };
+  var views = { drafts: document.getElementById("drafts"), changes: document.getElementById("changes"), product: document.getElementById("product"), impact: document.getElementById("impact"), fidelity: document.getElementById("fidelity"), specs: document.getElementById("specs"), unassigned: document.getElementById("unassigned"), contracts: document.getElementById("contracts"), graph: document.getElementById("app") };
 
   // ---------- Impacto ----------
   var rootImpact = views.impact, copy = "";
@@ -554,6 +554,9 @@ export const MAP_JS =
 
   // ---------- Navigation ----------
   function go() {
+    // The old Spanish address of Changes: kept as it is written (the id is encoded), only the word changes.
+    var rawHash = location.hash.replace(/^#/, "");
+    if (/^\/cambios?(?=\/|\?|$)/.test(rawHash)) { location.replace("#" + rawHash.replace(/^\/cambios(?=\/|\?|$)/, "/changes").replace(/^\/cambio(?=\/|\?|$)/, "/change")); return; }
     var h = decodeURIComponent(location.hash.replace(/^#/, "")), m, view;
     // Old Spanish links (bookmarks from before the English names) go to their new address.
     var old = legacyHash(h);
@@ -570,6 +573,7 @@ export const MAP_JS =
     else if (/^\/unassigned/.test(h)) view = "unassigned";
     else if (/^\/contracts/.test(h)) view = "contracts";
     else if (/^\/drafts/.test(h)) view = "drafts";
+    else if (/^\/(changes|change\/)/.test(h)) view = "changes";
     else if (h === "" && !cards.length) view = "graph";
     else view = "product";
     // Navigation between screens is drawn in the same container as the features.
@@ -587,6 +591,8 @@ export const MAP_JS =
     if (view === "fidelity") { window.fidelityBrain.show(); window.scrollTo(0, 0); return; }
     if (view === "contracts") { window.contractsBrain.show(); window.scrollTo(0, 0); return; }
     if (view === "drafts") { window.draftsBrain.show(); window.scrollTo(0, 0); return; }
+    // The screen reads the raw hash (the id carries what the router would decode) and scrolls by itself.
+    if (view === "changes") { window.changesBrain.show(); return; }
     if (view === "unassigned") { window.brainUnassigned.show(); window.scrollTo(0, 0); return; }
     if (view === "specs") { m = /^\/specs\/(.+)$/.exec(h); window.scrollTo(0, 0); window.specsBrain.show(m ? m[1] : null); return; }
     if (view === "impact" && (m = /^\/n\/(.+)$/.exec(h))) { showCard(m[1]); window.scrollTo(0, 0); return; }

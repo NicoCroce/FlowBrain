@@ -1,0 +1,398 @@
+import { createHash } from "node:crypto";
+import { mkdir, readFile, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import {
+  analysisChecks, analyzeChange, changedCoverage, changedLines, changedSymbols, changeState, joinParts, loadContext, parseCoverage, QueryError, relativeReport, scopeDiff, scopeFiles, splitByPrefix, totalCoverage, withoutPrefix, writeAtomic,
+  type AnalysisAnswer, type ChangeAnalysis, type ChangeCheck, type ChangeDetail, type ChangesList, type ChangeSummary, type Context, type CoverageState, type FileDiff, type Registry, type TestRunState,
+} from "@flowbrain/core";
+import { diffReader } from "./diff.js";
+import { git } from "./git.js";
+import { readChanges } from "./list.js";
+import { changeMap } from "./map.js";
+import { changeSnapshot, pruneSnapshots, type Snapshot } from "./snapshot.js";
+import { partsOf, type ChangePart, type ChangesReading, type ChangeTarget, type DiffReader } from "./target.js";
+import { describePlans, findCoverageFile, planAll, runAll, runTests, type AllTestsResult, type TestPlan, type TestResultsMap } from "./tests-run.js";
+
+/**
+ * What the Changes screens ask the local server. It joins the pieces of this folder and keeps what is expensive: the last
+ * reading of git and the hosts, the analysis of each change (one at a time: each indexes a copy of the code) and its last
+ * test run. A change is always named by its id from the list: a request never brings a path, a commit or a command.
+ */
+export interface ChangesService {
+  list(refresh?: boolean): Promise<ChangesList>;
+  detail(id: unknown): Promise<ChangeDetail>;
+  diff(id: unknown, path: unknown, full: boolean): Promise<FileDiff>;
+  /** Starts the analysis if there is none for what the change is now, and says how it goes. */
+  analysis(id: unknown): Promise<AnalysisAnswer>;
+  reanalyze(id: unknown): Promise<AnalysisAnswer>;
+  runTests(id: unknown): Promise<TestRunState>;
+  cancelTests(id: unknown): Promise<TestRunState>;
+  /** Stops what is running (the server closes). */
+  close(): void;
+}
+
+/** The pieces, replaceable in tests. */
+export interface ChangesParts {
+  read: typeof readChanges;
+  diff: DiffReader;
+  snapshot: typeof changeSnapshot;
+  map: typeof changeMap;
+  plan: typeof planAll;
+  run: typeof runTests;
+}
+
+/** A reading older than this is read again by itself; "Refresh" does not wait. */
+const FRESH_MS = 5 * 60 * 1000;
+
+interface StoredRun {
+  state: TestRunState;
+  results: TestResultsMap | null;
+  /** The text of each report (the folder where the runner left it is temporary) and the folder of the repo it ran in. */
+  coverage: Array<{ text: string; file: string; date: string; base?: string }>;
+  coverageWhy?: string;
+}
+
+interface Entry {
+  id: string;
+  key: string;
+  status: "queued" | "working" | "done" | "failed";
+  stage: "copy" | "index" | "analyze" | "wait";
+  error?: string;
+  analysis?: ChangeAnalysis;
+  snapshot?: Snapshot;
+  plans?: TestPlan[];
+}
+
+const sha = (...xs: string[]) => createHash("sha256").update(xs.join("\u0000")).digest("hex").slice(0, 24);
+const missing = (id: unknown) => new QueryError("unknown_node", `no such change: ${String(id)}. Refresh the list: it may have been merged, closed or deleted`);
+
+/**
+ * Adds to the reach what gets to the change from other brains: going up the map from what changed, their screens and the
+ * brains that call this one. A change another repo consumes is always of high reach, as in `risk`. `brains`: the ones the
+ * change touches (several in a monorepo): the screens of one that get to what changed in another count too.
+ */
+export function reachAcross(reach: ChangeAnalysis["reach"], map: ChangeAnalysis["map"], brains: string[]): ChangeAnalysis["reach"] {
+  const up = new Map<string, string[]>();
+  for (const e of map.edges) (up.get(e.to) ?? up.set(e.to, []).get(e.to)!).push(e.from);
+  const others = new Map<string, ChangeAnalysis["map"]["nodes"][number]>();
+  for (const brain of brains) {
+    const seen = new Set(map.nodes.filter((n) => n.state === "changed" && n.brain === brain).map((n) => n.id)), front = [...seen];
+    for (let id = front.pop(); id !== undefined; id = front.pop()) for (const x of up.get(id) ?? []) if (!seen.has(x)) { seen.add(x); front.push(x); }
+    for (const n of map.nodes) if (n.brain !== brain && seen.has(n.id)) others.set(n.id, n);
+  }
+  if (!others.size) return reach;
+  const known = new Set(reach.screens.map((x) => x.id));
+  const outside = [...others.values()].map((n) => n.brain).filter((b) => !brains.includes(b));
+  const otherRepos = [...new Set([...reach.otherRepos, ...outside])].sort();
+  return { ...reach, level: outside.length ? "high" : reach.level, screens: [...reach.screens, ...[...others.values()].filter((n) => n.type === "screen" && !known.has(n.id)).map((n) => ({ id: n.id, name: `${n.name} (${n.brain})` }))], otherRepos };
+}
+
+/** The folders of the clone this change touches, each with its files, and what is said about the files no brain indexes. */
+export function partsOfChange(t: ChangeTarget, paths: string[]): { own: Array<{ part: ChangePart; paths: Set<string> }>; notices: string[] } {
+  const all = partsOf(t), indexed = all.filter((p) => p.repoId !== null);
+  if (!indexed.length) throw new Error(`${t.name} is not indexed yet: run flowbrain brains apply ${t.brain}`);
+  const split = splitByPrefix(paths, all.map((p) => p.prefix));
+  const notices: string[] = [];
+  for (const p of all) if (p.repoId === null && split.has(p.prefix)) notices.push(`${p.prefix || t.name} is not indexed yet (run flowbrain brains apply ${p.brain}): what this change touches there could not be measured`);
+  const inside = new Set([...split.values()].flat());
+  const outside = paths.filter((p) => !inside.has(p));
+  if (outside.length) notices.push(`files outside every folder the brains index (their use cases and reach could not be measured): ${outside.join(", ")}`);
+  const own = indexed.filter((p) => split.has(p.prefix)).map((part) => ({ part, paths: new Set(split.get(part.prefix)) }));
+  // A change that only touches what no brain indexes still has an answer: an empty one, with the reason above.
+  return { own: own.length ? own : [{ part: indexed[0]!, paths: new Set() }], notices };
+}
+
+export function createChangesService(registry: () => Promise<Registry>, options: { parts?: Partial<ChangesParts>; cacheDir?: string; auto?: boolean } = {}): ChangesService {
+  const parts: ChangesParts = { read: readChanges, diff: diffReader, snapshot: changeSnapshot, map: changeMap, plan: planAll, run: runTests, ...options.parts };
+  const cacheDir = options.cacheDir ?? join(tmpdir(), "flowbrain-changes");
+  /** Pull requests are analyzed by themselves after each reading, so the list can say which are ready. */
+  const auto = options.auto ?? true;
+
+  let reading: { value: ChangesReading; at: number } | null = null;
+  let inFlight: Promise<ChangesReading> | null = null;
+  const entries = new Map<string, Entry>();
+  const runs = new Map<string, { stored: StoredRun; live: { cancel(): void } | null }>();
+  const waiting: string[] = [];
+  let working = false, closed = false;
+
+  async function read(refresh = false): Promise<ChangesReading> {
+    if (!refresh && reading && Date.now() - reading.at < FRESH_MS) return reading.value;
+    inFlight ??= (async () => {
+      const value = await parts.read(await registry());
+      reading = { value, at: Date.now() };
+      if (auto) for (const c of value.list.changes) if (c.kind === "pr" && value.targets.has(c.id)) await enqueue(value, c.id, false);
+      void pruneSnapshots({ cacheDir }).catch(() => undefined);
+      return value;
+    })().finally(() => { inFlight = null; });
+    return inFlight;
+  }
+
+  async function find(id: unknown): Promise<{ r: ChangesReading; c: ChangeSummary }> {
+    const r = await read();
+    const c = typeof id === "string" ? r.list.changes.find((x) => x.id === id) : undefined;
+    if (!c) throw missing(id);
+    return { r, c };
+  }
+
+  function targetOf(r: ChangesReading, c: ChangeSummary): ChangeTarget {
+    const t = r.targets.get(c.id);
+    if (!t) throw new QueryError("invalid_parameter", c.checks.find((x) => x.id === "conflicts" && x.why)?.why ?? "the code of this change is not in the clone and could not be fetched");
+    return t;
+  }
+
+  /** What identifies the code of a change now: with files on disk, the commit is not enough. */
+  async function keyOf(t: ChangeTarget): Promise<string> {
+    return sha(t.id, t.base ?? "", t.head, t.uncommitted ? await parts.diff.raw(t) : "");
+  }
+
+  async function enqueue(r: ChangesReading, id: string, first: boolean): Promise<Entry> {
+    const t = r.targets.get(id)!;
+    const key = await keyOf(t);
+    const old = entries.get(id);
+    if (old && old.key === key) {
+      // Someone opened it: it goes before the ones waiting in the background.
+      if (first && old.status === "queued") { waiting.splice(waiting.indexOf(id), 1); waiting.unshift(id); }
+      return old;
+    }
+    const e: Entry = { id, key, status: "queued", stage: "wait" };
+    entries.set(id, e);
+    if (waiting.includes(id)) waiting.splice(waiting.indexOf(id), 1);
+    if (first) waiting.unshift(id); else waiting.push(id);
+    void work();
+    return e;
+  }
+
+  async function work(): Promise<void> {
+    if (working || closed) return;
+    working = true;
+    try {
+      for (let id = waiting.shift(); id !== undefined && !closed; id = waiting.shift()) {
+        const e = entries.get(id);
+        if (!e || e.status !== "queued") continue;
+        e.status = "working";
+        try {
+          const r = reading!.value, t = r.targets.get(id);
+          if (!t) throw new Error("the change is no longer in the list");
+          e.analysis = await analyze(r, t, e);
+          e.status = "done";
+        } catch (x) {
+          e.status = "failed";
+          e.error = (x as Error).message;
+        }
+      }
+    } finally {
+      working = false;
+    }
+  }
+
+  /** Where the last test run of a change is kept: in the cache, named by its code. */
+  const runFile = (e: Entry) => join(cacheDir, "runs", `${e.key}.json`);
+  async function runOf(e: Entry): Promise<StoredRun | null> {
+    const live = runs.get(e.key);
+    if (live) return live.stored;
+    try {
+      const j = JSON.parse(await readFile(runFile(e), "utf8")) as Omit<StoredRun, "results"> & { results: Array<[string, TestResultsMap extends Map<string, infer V> ? V : never]> | null };
+      // A run stored by an earlier version holds one report, not a list.
+      const stored: StoredRun = { ...j, results: j.results ? new Map(j.results) : null, coverage: [j.coverage ?? []].flat() };
+      runs.set(e.key, { stored, live: null });
+      return stored;
+    } catch {
+      return null;
+    }
+  }
+
+  async function coverageOf(t: ChangeTarget, code: string, changedPaths: string[], raw: string, run: StoredRun | null, minimum: number): Promise<CoverageState> {
+    const none = (why: string): CoverageState => ({ changed: null, repo: null, minimum, lines: {}, files: {}, source: null, why });
+    let source: { kind: "run" | "file"; path: string; date: string; reports: Array<{ text: string; file: string; base?: string }> } | null = null;
+    let why = "the tests have not been run with coverage yet, and no coverage report was found in the clone";
+    if (run?.coverage.length) source = { kind: "run", path: [...new Set(run.coverage.map((x) => x.file))].join(", "), date: run.coverage.at(-1)!.date, reports: run.coverage };
+    else {
+      if (run?.coverageWhy) why = run.coverageWhy;
+      // A report left by the user's own run only counts for exactly this code: that of a checkout with this commit.
+      if (t.checkout) {
+        const since = new Date((await git(t.clone, ["show", "-s", "--format=%cI", t.head])).trim());
+        const f = await findCoverageFile(t.checkout, since);
+        if (f && !f.stale) source = { kind: "file", path: f.path, date: f.date.toISOString(), reports: [{ text: await readFile(f.path, "utf8"), file: basename(f.path) }] };
+        else if (f) why = `the report ${basename(f.path)} is older than the last commit: run the tests again`;
+      }
+    }
+    if (!source) return none(why);
+    try {
+      const roots = [...new Set([code, await realpath(code).catch(() => code), ...(t.checkout ? [t.checkout] : []), t.clone])];
+      const read = source.reports.map((x) => ({ report: parseCoverage(x.text, x.file), base: x.base ?? "" }));
+      const joined: ReturnType<typeof parseCoverage> = new Map();
+      for (const x of read) for (const [path, lines] of relativeReport(x.report, roots, changedPaths, x.base)) {
+        const into = joined.get(path) ?? joined.set(path, new Map()).get(path)!;
+        for (const [l, hits] of lines) into.set(l, (into.get(l) ?? 0) + hits);
+      }
+      const c = changedCoverage(changedLines(raw), joined);
+      return {
+        ...c, minimum,
+        // A run from here covers only the tests of the change: its total would say nothing about the repo.
+        repo: source.kind === "file" ? totalCoverage(read[0]!.report) : null,
+        source: { kind: source.kind, path: source.path, date: source.date },
+      };
+    } catch (e) {
+      return none(`the coverage report could not be read: ${(e as Error).message}`);
+    }
+  }
+
+  async function analyze(r: ChangesReading, t: ChangeTarget, e: Entry): Promise<ChangeAnalysis> {
+    const c = r.list.changes.find((x) => x.id === t.id)!;
+    const reg = await registry();
+    const [files, raw] = [await parts.diff.files(t), await parts.diff.raw(t)];
+    const { own, notices } = partsOfChange(t, files.map((f) => f.path));
+    const snap = (e.snapshot = await parts.snapshot(reg, t, { cacheDir, parts: own.map((x) => x.part), onStage: (s) => { e.stage = s; } }));
+    e.stage = "analyze";
+    const paths = files.map((f) => f.path);
+    const stored = await runOf(e);
+    const coverage = await coverageOf(t, snap.code, paths, raw, stored, reg.review.minimumCoverage);
+    const contexts = new Map<string, Context>();
+    const scoped = [];
+    for (const { part, paths: mine } of own) {
+      const ctx = contexts.get(part.brain) ?? (await loadContext(snap.registry.brain(part.brain)!.root));
+      contexts.set(part.brain, ctx);
+      scoped.push({ part, ctx, files: scopeFiles(files, mine, part.prefix), raw: scopeDiff(raw, mine, part.prefix) });
+    }
+    const strip = <T>(o: Iterable<[string, T]>, prefix: string) => [...o].filter(([p]) => !prefix || p.startsWith(`${prefix}/`)).map(([p, v]) => [withoutPrefix(p, prefix), v] as const);
+    const a = joinParts(scoped.filter((x) => x.files.length).map(({ part, ctx, files, raw }) => ({
+      prefix: part.prefix,
+      analysis: analyzeChange({
+        ctx, repo: part.repoId!, brain: part.brain, rawDiff: raw, files,
+        coverage: { lines: Object.fromEntries(strip(Object.entries(coverage.lines), part.prefix)), files: Object.fromEntries(strip(Object.entries(coverage.files), part.prefix)) },
+        results: stored?.results ? { byFile: new Map(strip(stored.results, part.prefix)) } : null,
+      }),
+    })));
+
+    // The tests to run: those that verify the affected rules, and those the change itself brings.
+    const tests = [...new Set([...a.cases.flatMap((x) => x.rules.flatMap((y) => y.tests.filter((z) => !z.file.includes(":")).map((z) => z.file))), ...files.filter((f) => f.test && f.status !== "deleted").map((f) => f.path)])].sort();
+    const custom = reg.review.commands[t.name];
+    const plan = tests.length ? await parts.plan(snap.code, tests, { out: join(cacheDir, "out", e.key), ...(custom ? { custom } : {}) }) : { why: "no test verifies what this change touches, and the change brings none" };
+    if ("why" in plan) delete e.plans; else e.plans = plan.plans;
+    const run: TestRunState = {
+      ...(stored?.state ?? { status: "never", passed: 0, failed: 0, skipped: 0 }),
+      ...("why" in plan ? { command: null, folder: null } : describePlans(plan.plans)), ...("why" in plan ? { why: plan.why } : {}),
+    };
+
+    const related = r.list.changes.filter((x) => x.kind === "pr" && x.id !== c.id && x.repo !== c.repo && x.branch !== null && x.branch === c.branch);
+    const relatedPaths: Array<{ brain: string; repo: string; paths: string[] }> = [];
+    for (const x of related) {
+      const rt = r.targets.get(x.id);
+      if (!rt) continue;
+      const split = splitByPrefix((await parts.diff.files(rt)).map((f) => f.path), partsOf(rt).map((p) => p.prefix));
+      for (const p of partsOf(rt)) if (p.repoId && split.has(p.prefix)) relatedPaths.push({ brain: p.brain, repo: p.repoId, paths: split.get(p.prefix)!.map((x) => withoutPrefix(x, p.prefix)) });
+    }
+    const map = await parts.map({ registry: snap.registry, own: scoped.map(({ part, ctx, files, raw }) => ({ brain: part.brain, repo: part.repoId!, prefix: part.prefix, changed: changedSymbols(ctx, part.repoId!, raw), changedPaths: files.map((f) => f.path) })), cases: a.cases, coverage: coverage.lines, related: relatedPaths });
+    // The reach comes from one brain's index; the screens and repos of the others that get to what changed are in the map.
+    const reach = reachAcross(a.reach, map, [...new Set(own.map((x) => x.part.brain))]);
+    const checks = [...c.checks.filter((x) => x.id === "ci" || x.id === "conflicts"), ...analysisChecks({ cases: a.cases, coverage, run })];
+    return {
+      ...a, reach, id: t.id, head: t.head, coverage, run, map, checks, state: changeState(c.kind, checks, c.reviewers),
+      notices: [...new Set([...snap.notices, ...notices, ...a.notices, ...("why" in plan ? [] : plan.notices)])],
+    };
+  }
+
+  /** The list as it came from git and the hosts, with what is known of each analysis. */
+  function decorated(r: ChangesReading): ChangesList {
+    const changes = r.list.changes.map((c) => {
+      const e = entries.get(c.id);
+      // Only a pull request is approved: a branch has no conditions pending.
+      if (!e?.analysis && c.kind !== "pr") return { ...c, analysis: e?.status ?? ("none" as const) };
+      const own = c.checks.filter((x) => x.id === "ci" || x.id === "conflicts");
+      const why = e?.status === "failed" ? e.error! : r.targets.has(c.id) ? "not analyzed yet" : "its code could not be fetched";
+      const rest: ChangeCheck[] = e?.analysis ? e.analysis.checks.filter((x) => !own.some((o) => o.id === x.id)) : (["tests", "rules", "coverage"] as const).map((id) => ({ id, state: "unknown" as const, data: {}, why }));
+      const checks = [...own, ...rest];
+      return { ...c, checks, state: changeState(c.kind, checks, c.reviewers), analysis: e?.status ?? ("none" as const) };
+    });
+    return { ...r.list, changes, analyzing: [...entries.values()].filter((e) => e.status === "queued" || e.status === "working").length };
+  }
+
+  const answer = (e: Entry): AnalysisAnswer => {
+    if (e.status === "failed") return { status: "failed", error: e.error! };
+    if (e.status !== "done") return { status: e.status, stage: e.stage };
+    const live = runs.get(e.key);
+    // While the tests run, the analysis is the one before them with the state of the run.
+    return { status: "done", analysis: live?.live ? { ...e.analysis!, run: { ...live.stored.state, command: e.analysis!.run.command, folder: e.analysis!.run.folder } } : e.analysis! };
+  };
+
+  async function runChangeTests(id: unknown): Promise<TestRunState> {
+    const { r, c } = await find(id);
+    targetOf(r, c);
+    const e = await enqueue(r, c.id, true);
+    if (e.status !== "done" || !e.analysis) throw new QueryError("invalid_parameter", "the change is still being analyzed: wait for it to finish");
+    if (runs.get(e.key)?.live) return (answer(e) as { analysis: ChangeAnalysis }).analysis.run;
+    if (!e.plans) throw new QueryError("invalid_parameter", e.analysis.run.why ?? "there is no way to run the tests of this change");
+    const plans = e.plans, out = join(cacheDir, "out", e.key);
+    await rm(out, { recursive: true, force: true });
+    for (const i of plans.keys()) await mkdir(join(out, String(i)), { recursive: true, mode: 0o700 });
+    const state: TestRunState = { status: "running", ...describePlans(plans), started: new Date().toISOString(), passed: 0, failed: 0, skipped: 0 };
+    const p = runAll(plans, { run: parts.run, onOutput: (tail) => { state.output = tail; } });
+    runs.set(e.key, { stored: { state, results: null, coverage: [] }, live: p });
+    void p.done.then(async (res: AllTestsResult) => {
+      const coverage: StoredRun["coverage"] = [];
+      for (const x of res.coverage) {
+        const text = await readFile(x.file, "utf8").catch(() => null);
+        if (text !== null) coverage.push({ text, file: basename(x.file), date: new Date().toISOString(), base: x.base });
+      }
+      const stored: StoredRun = { state: res.state, results: res.results, coverage, ...(res.coverageWhy ? { coverageWhy: res.coverageWhy } : {}) };
+      await mkdir(join(cacheDir, "runs"), { recursive: true, mode: 0o700 });
+      await writeAtomic(runFile(e), JSON.stringify({ ...stored, results: stored.results ? [...stored.results] : null }));
+      // With the results, the same analysis again: the copy is already indexed, so it only crosses them.
+      const t = reading?.value.targets.get(c.id);
+      runs.set(e.key, { stored, live: null });
+      if (t && entries.get(c.id) === e) e.analysis = await analyze(reading!.value, t, e);
+    }).catch((x: Error) => {
+      runs.set(e.key, { stored: { state: { ...state, status: "failed", output: x.message }, results: null, coverage: [] }, live: null });
+      if (e.analysis) e.analysis = { ...e.analysis, run: { ...state, status: "failed", output: x.message } };
+    });
+    return state;
+  }
+
+  return {
+    list: async (refresh = false) => decorated(await read(refresh)),
+    async detail(id) {
+      const { r, c } = await find(id);
+      const t = targetOf(r, c);
+      const files = await parts.diff.files(t);
+      const sum = (k: "additions" | "deletions") => files.reduce((n, f) => n + f[k], 0);
+      const related = c.branch === null ? [] : r.list.changes.filter((x) => x.kind === "pr" && x.repo !== c.repo && x.branch === c.branch);
+      return {
+        change: decorated(r).changes.find((x) => x.id === c.id)!,
+        files, additions: sum("additions"), deletions: sum("deletions"),
+        related: related.map((x) => ({ id: x.id, title: x.title, number: x.number, repoName: x.repoName, provider: x.provider })),
+        includesUncommitted: t.uncommitted,
+      };
+    },
+    async diff(id, path, full) {
+      const { r, c } = await find(id);
+      if (typeof path !== "string" || !path) throw new QueryError("invalid_parameter", "path is missing");
+      return parts.diff.file(targetOf(r, c), path, full);
+    },
+    async analysis(id) {
+      const { r, c } = await find(id);
+      targetOf(r, c);
+      return answer(await enqueue(r, c.id, true));
+    },
+    async reanalyze(id) {
+      const { r, c } = await find(id);
+      targetOf(r, c);
+      const e = entries.get(c.id);
+      if (e && (e.status === "done" || e.status === "failed") && !runs.get(e.key)?.live) entries.delete(c.id);
+      return answer(await enqueue(r, c.id, true));
+    },
+    runTests: runChangeTests,
+    async cancelTests(id) {
+      const { c } = await find(id);
+      const e = entries.get(c.id), run = e ? runs.get(e.key) : undefined;
+      if (!e || !run?.live) throw new QueryError("invalid_parameter", "no tests of this change are running");
+      run.live.cancel();
+      return run.stored.state;
+    },
+    close() {
+      closed = true;
+      waiting.length = 0;
+      for (const x of runs.values()) x.live?.cancel();
+    },
+  };
+}

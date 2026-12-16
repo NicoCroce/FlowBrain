@@ -82,7 +82,7 @@ describe("viewer.html", () => {
     const g = await graph();
     const bad = { ...g, nodes: g.nodes.map((n, i) => (i === 0 ? { ...n, name: "</script><script>alert(1)</script><!--" } : n)) };
     const html = renderViewer(bad);
-    expect(html.match(/<\/script>/g)).toHaveLength(13);
+    expect(html.match(/<\/script>/g)).toHaveLength(16);
     expect(data(html).nodes[0]!.n).toBe("</script><script>alert(1)</script><!--");
   });
 });

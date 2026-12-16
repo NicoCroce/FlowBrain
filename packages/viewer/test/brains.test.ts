@@ -100,6 +100,7 @@ describe("multi-brain viewer", () => {
     expect(d.fidelity).toEqual({
       files: [{ to: "front/repo-shop:src/api.ts", c: 0, p: 50, cf: 85, o: { parser: 1, extractor: 1 }, l: "ts", k: "otros", f: ["front/feat-pedidos"], s: { http: [1, 2] }, t: [["http", 1, "1 llamada HTTP cuya ruta no se pudo leer", "Escribir la ruta.", [9]]] }],
       uncertain: [{ to: "repo-shop:datos.json", m: 0, l: "json", k: "otros", f: [], c: 0 }],
+      extractors: [],
       plan: { rules: expect.any(Array), as: expect.objectContaining({ http: expect.stringContaining("calls.yaml") }), closing: expect.any(Array) },
     });
     // Without a code index in any brain, the screen explains it instead of showing an empty list.

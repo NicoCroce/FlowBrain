@@ -29,6 +29,10 @@ export function validateGraph(j: unknown, where = "_build/graph.json"): Graph {
   const r = GraphSchema.safeParse(j);
   if (!r.success) {
     const i = r.error.issues[0]!;
+    // An old graph is not a broken one: compiling alone cannot read its index either (DECISIONS 330).
+    if (typeof version !== "number" || version < GRAPH_FORMAT) {
+      throw new QueryError("invalid_parameter", `${where} was made by an earlier FlowBrain, in a format this one does not read: run \`flowbrain brains apply\` (or \`flowbrain sync\`, without a registry) to index again; your pages are kept`);
+    }
     throw new QueryError("invalid_parameter", `${where} does not have the expected shape (${i.path.join(".") || "(root)"}: ${i.message}): run \`flowbrain compile\``);
   }
   return r.data as unknown as Graph;

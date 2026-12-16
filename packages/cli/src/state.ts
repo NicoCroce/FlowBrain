@@ -4,9 +4,10 @@ import { writeFile } from "node:fs/promises";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
-import { toPosix, warn, profileNotices, lockBrain, loadContext, cmp, commitOf, CompileError, isWithin, IS_TEST, formatError, unlinkedByType, staleGraph, readGraph, GRAPH_FORMAT, INDEX_VERSION, indexVersion, ANALYSIS_VERSION, ANALYSIS_FILE, analysisVersion, REPOS_FOLDER, type Context, type Progress } from "@flowbrain/core";
-import { writeIndex, index, type ExtractorsOptions } from "@flowbrain/parsers";
+import { bringOldFormat, oldFormatNotices, oldIndexFiles, extractorNotice, readExtractorReports, toPosix, warn, profileNotices, lockBrain, loadContext, cmp, commitOf, CompileError, onlyInIndex, isWithin, IS_TEST, formatError, unlinkedByType, staleGraph, readGraph, GRAPH_FORMAT, INDEX_VERSION, indexVersion, ANALYSIS_VERSION, ANALYSIS_FILE, analysisVersion, REPOS_FOLDER, type Context, type Progress } from "@flowbrain/core";
+import { writeIndex, index, type ExtractorsOptions, type IndexResult } from "@flowbrain/parsers";
 import { L } from "./locale.js";
+import { readBrainQuestions } from "./questions.js";
 
 /**
  * Whether a compiled brain was indexed or compiled by an earlier FlowBrain whose formats this one replaced: some repo's
@@ -106,7 +107,7 @@ export async function indexedRepos(root: string, folders: string[] = []): Promis
   const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort(cmp);
   const out: IndexedRepo[] = [];
   for (const n of names) {
-    let j: { repo?: string; commit?: string; root?: string; version?: number };
+    let j: { repo?: string; commit?: string; root?: string; raiz?: string; version?: number };
     try {
       j = JSON.parse(await readFile(join(dir, n), "utf8")) as typeof j;
     } catch {
@@ -115,7 +116,9 @@ export async function indexedRepos(root: string, folders: string[] = []): Promis
       continue;
     }
     if (!j.repo) continue;
-    const jr = j.root ? toPosix(j.root) : null;
+    // `raiz`: its name before the English rename; with it, `sync` still finds the clone and indexes it again.
+    const folder = j.root ?? j.raiz;
+    const jr = folder ? toPosix(folder) : null;
     const candidates = [...(jr ? [resolve(root, jr)] : []), ...(jr ? folders.map((c) => join(c, basename(resolve(root, jr)))) : [])];
     let clone: string | null = null;
     for (const c of candidates) if (await exists(c)) { clone = c; break; }
@@ -127,6 +130,9 @@ export async function indexedRepos(root: string, folders: string[] = []): Promis
   return out;
 }
 
+/** What a person has to know about the project extractors of a repo just indexed (`extractorNotice`). */
+export const extractorNotices = (ix: Pick<IndexResult, "extractors" | "repo">): string[] => ix.extractors.map((e) => extractorNotice({ ...e, repo: ix.repo })).filter((x): x is string => x !== null);
+
 export interface SyncResult {
   /** `error`: the repo could not be reindexed; the others go on (before, an exception cut the whole sync short). */
   repos: Array<IndexedRepo & { reindexed: boolean; error?: string }>;
@@ -134,7 +140,7 @@ export interface SyncResult {
   compilationError?: string;
   /** If it was recompiled, the files that changed (possibly none); `null` if no compilation was needed. */
   compiled: string[] | null;
-  /** Extractors that did not run (not approved or without a sandbox) and how to unblock them. */
+  /** Extractors that failed, did not run or returned much less than last time, and what each repo's index has to say. */
   notices?: string[];
 }
 
@@ -154,29 +160,43 @@ export async function sync(root: string, options: { folders?: string[]; force?: 
 
 async function syncLockWithout(root: string, options: { folders?: string[]; force?: boolean; progress?: Progress; extractors?: ExtractorsOptions }): Promise<SyncResult> {
   const { progress: progress } = options;
+  // The list is read first: a manifest of an earlier format is set aside below, and it says where the clone is.
   const repos = await indexedRepos(root, options.folders);
+  // Without its clone, an index of an earlier format cannot be made again: it is left as it is, and it is said.
+  const unreadable = new Set((await oldIndexFiles(root)).filter((f) => f.startsWith("_build/files/")).map((f) => f.slice("_build/files/".length, -".json".length)));
+  const lost = repos.filter((r) => r.clone === null && unreadable.has(r.repo)).map((r) => r.repo);
+  if (lost.length) {
+    return {
+      repos: repos.map((r) => ({ ...r, reindexed: false })),
+      compiled: null,
+      compilationError: L(`${lost.join(", ")}: the index is in an earlier FlowBrain's format and the clone was not found to index it again; nothing was touched (pass --repos <clones folder>)`, `${lost.join(", ")}: el índice está en el formato de un FlowBrain anterior y no se encontró el clon para volver a indexarlo; no se tocó nada (pasá --repos <carpeta de clones>)`),
+    };
+  }
+  const brought = await bringOldFormat(root, { pages: options.extractors?.automatic !== true });
   const out: SyncResult["repos"] = [];
-  const notices: string[] = [];
-  let changes = false;
+  const notices: string[] = oldFormatNotices(brought);
+  let changes = brought.backup !== null;
   const touch = repos.filter((r) => r.clone !== null && (options.force === true || r.status === "stale" || r.status === "no commit" || r.status === "previous version"));
   if (repos.some((r) => r.status === "later version") && !options.force)
     notices.push(`${repos.filter((r) => r.status === "later version").map((r) => r.repo).join(", ")}: indexed by a newer FlowBrain; this one does not overwrite it (update FlowBrain, or run \`flowbrain sync --force\` to reindex with this version)`);
-  for (const r of repos) {
-    // Without a commit there is no way to know whether it changed: it is always reindexed when there is a clone.
-    const touches = touch.includes(r);
-    let error: string | undefined;
-    if (touches) {
-      warn(progress, { stage: "repo", repo: r.repo, n: touch.indexOf(r) + 1, of: touch.length });
+  /** Indexes one repo again; returns why it could not. */
+  const reindex = async (r: IndexedRepo, n: number, of: number): Promise<string | undefined> => {
+      warn(progress, { stage: "repo", repo: r.repo, n, of });
       try {
         const ix = await index(r.clone!, root, { repo: r.repo, ...(progress ? { progress: progress } : {}), ...(options.extractors ? { extractors: options.extractors } : {}) });
-        notices.push(...ix.extractors.flatMap((e) => (e.notice ? [e.notice] : [])), ...(ix.notices ?? []).map((a) => `${ix.repo}: ${a}`));
+        notices.push(...extractorNotices(ix), ...(ix.notices ?? []).map((a) => `${ix.repo}: ${a}`));
         // Secrets masked when writing the index: notified like the rest (they also stay in the listing and in coverage).
         const written = await writeIndex(root, ix, { onMask: (a) => notices.push(a) });
         if (written.length) changes = true;
+        return undefined;
       } catch (e) {
-        error = (e as Error).message;
+        return (e as Error).message;
       }
-    }
+  };
+  for (const r of repos) {
+    // Without a commit there is no way to know whether it changed: it is always reindexed when there is a clone.
+    const touches = touch.includes(r);
+    const error = touches ? await reindex(r, touch.indexOf(r) + 1, touch.length) : undefined;
     out.push({ ...r, reindexed: touches && error === undefined, ...(error !== undefined ? { error } : {}) });
   }
   // Also if the graph does not match the index (an earlier compile that failed): without this it stayed stale forever.
@@ -185,7 +205,16 @@ async function syncLockWithout(root: string, options: { folders?: string[]; forc
   let errorCompilation: string | undefined;
   if (changes || options.force || old) {
     try {
-      const done = await compileDirWithViewer(root, progress);
+      const done = await compileDirWithViewer(root, progress).catch(async (e: unknown) => {
+        // The index is of this commit but the brain's pages are others (a branch was switched): the index is made again.
+        const left = out.filter((r) => !r.reindexed && r.error === undefined && r.clone !== null && r.status === "up to date");
+        if (!onlyInIndex(e) || !left.length) throw e;
+        for (const [i, r] of left.entries()) {
+          const error = await reindex(r, i + 1, left.length);
+          if (error !== undefined) r.error = error; else r.reindexed = true;
+        }
+        return compileDirWithViewer(root, progress);
+      });
       compiled = done.written;
       notices.push(...unlinkedNotices(done.outputs.graph));
     } catch (e) {
@@ -212,6 +241,8 @@ export interface BrainState {
   unlinked: Array<{ type: string; total: number; ids: string[] }>;
   /** The profile of each repo (dec. 285-287): whether it is current, what to study again and the coverage. */
   profiles: Array<{ repo: string; profile: string | null; active: boolean | null; coverage: string; notices: string[] }>;
+  /** Project extractors that failed, did not run or returned much less in the last indexing: what they declare is missing or old. */
+  extractors: string[];
   /** The graph does not match the index or the pages (a `compile` that failed or was not run): why; `null` if it is up to date. */
   graph: string | null;
   /** A repo advanced since it was indexed, a project profile went stale or the graph does not match the index. */
@@ -249,6 +280,8 @@ export async function brainState(root: string, folders: string[] = [], ctx?: Con
   const touch = new Set(g.edges.filter((e) => e.verb === "reads_from" || e.verb === "writes_to").map((e) => e.to));
   const drafts = await draftsOf(root);
   const unlinked = unlinkedByType(g);
+  // What the analysis left for a person (dec. 327): the ones still waiting for an answer.
+  const asked = await readBrainQuestions(root);
   const gaps = [
     gap(L("endpoints without a response type", "endpoints sin tipo de respuesta"), endpoints.filter((n) => n.attributes["response"] == null).map((n) => n.id), endpoints.length),
     gap(L("endpoints without a feature", "endpoints sin funcionalidad"), endpoints.filter((n) => !implementsFrom.has(n.id)).map((n) => n.id), endpoints.length),
@@ -260,6 +293,8 @@ export async function brainState(root: string, folders: string[] = [], ctx?: Con
     gap(L("doubtful relations", "relaciones dudosas"), g.edges.filter((e) => e.status === "dubious").map((e) => `${e.from} ${e.verb} ${e.to}`), g.edges.length),
     gap(L("drafts not promoted", "borradores sin promover"), drafts, drafts.length),
     gap(L("nodes with unreviewed notes", "nodos con notas sin revisar"), [...c.notes.keys()].sort(cmp), c.notes.size),
+    gap(L("open questions for a person (flowbrain questions)", "preguntas abiertas para una persona (flowbrain questions)"), asked.filter((q) => !q.answer).map((q) => `${q.about}: ${q.question}`), asked.length),
+    gap(L("answered questions not applied yet (flowbrain questions)", "preguntas respondidas sin aplicar (flowbrain questions)"), asked.filter((q) => q.answer).map((q) => `${q.about}: ${q.question}`), asked.length),
     ...unlinked.map((t) => gap(L(`"${t.type}" pieces with no relation to anything${t.ids.length === t.total ? " (all of them: likely a reading rule, not the project)" : ""}`, `piezas "${t.type}" sin ninguna relación${t.ids.length === t.total ? " (todas: probablemente una regla de lectura, no el proyecto)" : ""}`), t.ids, t.total)),
   ].filter((h) => h.howMany > 0);
   const profiles = (c.profiles ?? []).map((i) => ({
@@ -278,6 +313,7 @@ export async function brainState(root: string, folders: string[] = [], ctx?: Con
     gaps: gaps,
     unlinked: unlinked,
     profiles: profiles,
+    extractors: (await readExtractorReports(root)).map(extractorNotice).filter((x): x is string => x !== null),
     stale: graph !== null || repos.some((r) => r.status !== "up to date" && r.status !== "no clone" && r.status !== "no commit") || profiles.some((p) => p.active === false),
   };
 }
@@ -326,6 +362,7 @@ export function stateText(e: BrainState): string {
           ...e.profiles.flatMap((p) => p.notices.map((a) => `  ${L("warning", "aviso")}: ${a}`)),
         ]
       : []),
+    ...(e.extractors.length ? [L("Project extractors that need attention:", "Extractores del proyecto que hay que mirar:"), ...e.extractors.map((a) => `  ${L("warning", "aviso")}: ${a}`)] : []),
     ...(e.gaps.length ? [L("Gaps:", "Huecos:"), ...e.gaps.map((h) => `  ${h.what}: ${h.howMany}${h.of !== h.howMany ? L(` of ${h.of}`, ` de ${h.of}`) : ""} — ${h.examples.join(", ")}${h.howMany > h.examples.length ? ", …" : ""}`)] : [L("Gaps: none", "Huecos: ninguno")]),
   ].join("\n") + "\n";
 }

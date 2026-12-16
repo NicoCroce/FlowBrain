@@ -1,0 +1,935 @@
+/**
+ * "Changes" (`#/changes`) and "Change detail" (`#/change/<id>[/code|/tests|/map][?case=<id>&file=<path>]`): what is open in
+ * the project's repositories (pull requests, branches with no pull request, worktrees), what each one lacks to be approved
+ * and what it touches. It lives on the local server (`flowbrain viewer --serve`): everything comes from `/api/changes…`
+ * with the session token; without it, the screen says so, like Drafts.
+ *
+ * - The list reads once and, while there are analyses running (`analyzing > 0`), asks again every 4 s repainting only the
+ *   parts that change, so the search, the focus and the scroll stay where they are.
+ * - The detail's head and "Code" come from `detail` (git and the host) and do not wait for the analysis; "Summary", "Tests"
+ *   and "Map 2D" show the stage ("Copying the code…", "Indexing…") and ask every 1.5 s until it is done or failed.
+ * - Diffs are asked per file when its block gets near the screen (IntersectionObserver; without it, all, four at a time).
+ *   A diff is never cut: one of more than 1500 lines starts folded, saying how many it has, with "Open".
+ * - Everything that comes from outside (titles, branches, paths, code, errors) goes through `esc`.
+ *
+ * The map tab is `viewer-changes-map` (`window.changesMap`). Plain JavaScript inside `String.raw`: no backticks or `${`.
+ */
+export const CHANGES_JS = String.raw`
+(function () {
+  "use strict";
+  var V = window.viewerBrain, D = V.D || {}, esc = V.esc;
+  var root = document.getElementById("changes");
+  if (!root) return;
+  var ED = window.FLOWBRAIN_EDITING || null, PD = window.requestBrain || null;
+  var say = window.changesSay || function (t) { return String(t); };
+  var L = function (en, es) { return window.brainI18n && window.brainI18n.lang === "es" ? es : en; };
+  var num = function (n) { return Number(n).toLocaleString(window.brainI18n && window.brainI18n.lang === "es" ? "es" : "en"); };
+  var plural = function (n, one, several) { return num(n) + " " + (n === 1 ? one : several); };
+  var pl = function (n, a, b, c, d) { return L(plural(n, a, b), plural(n, c, d)); };
+  var elem = function (id) { return document.getElementById(id); };
+  var enc = encodeURIComponent;
+  var visible = function () { return !root.classList || !root.classList.contains("hidden"); };
+  var BIG = 1500, WORKERS = 4, KEY_SEEN = "flowbrain.changes.seen", KEY_SPLIT = "flowbrain.changes.split";
+  var PROV = { github: "GitHub", bitbucket: "Bitbucket" };
+
+  function store(k) { try { return typeof localStorage !== "undefined" ? localStorage.getItem(k) : null; } catch (e) { return null; } }
+  function put(k, v) { try { if (typeof localStorage !== "undefined") localStorage.setItem(k, v); } catch (e) { /* no storage */ } }
+  function dec(s) { try { return decodeURIComponent(s); } catch (e) { return s; } }
+
+  // ---------- State ----------
+  var MODE = "list", CUR = null, LIST = null, LERR = "", LBUSY = false, REFRESHING = false;
+  var TL = 0, TD = 0, TC = 0;
+  var FQ = "", FS = "", FK = "", OPENREPO = {};
+  var DET = {}, ANA = {}, DIFFS = {}, CONF = {}, UI = null;
+  var SPLIT = store(KEY_SPLIT) === "1", LASTHASH = null, SIG = "";
+  var QUEUE = [], INFLIGHT = 0, IO = null;
+  var newUi = function () { return { caseSel: "", unc: false, only: false, mapOn: null, mapAll: null, moreCases: false, mapSel: "", opened: {}, full: {}, filter: "all", runErr: "" }; };
+  UI = newUi();
+  var SEEN = (function () { try { var o = JSON.parse(store(KEY_SEEN) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (e) { return {}; } })();
+
+  // ---------- Time ----------
+  var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+  var hhmm = function (d) { return pad(d.getHours()) + ":" + pad(d.getMinutes()); };
+  function dayStart(d) { var x = new Date(d.getTime()); x.setHours(0, 0, 0, 0); return x.getTime(); }
+  function ago(iso) {
+    var t = Date.parse(iso);
+    if (isNaN(t)) return "";
+    var s = Math.max(0, Math.round((Date.now() - t) / 1000));
+    if (s < 45) return L("just now", "hace un momento");
+    var m = Math.round(s / 60);
+    if (m < 60) return L(plural(m, "minute", "minutes") + " ago", "hace " + plural(m, "minuto", "minutos"));
+    var h = Math.round(s / 3600);
+    if (h < 24) return L(plural(h, "hour", "hours") + " ago", "hace " + plural(h, "hora", "horas"));
+    var d = Math.round(s / 86400);
+    if (d < 30) return L(plural(d, "day", "days") + " ago", "hace " + plural(d, "día", "días"));
+    var mo = Math.round(d / 30);
+    if (mo < 12) return L(plural(mo, "month", "months") + " ago", "hace " + plural(mo, "mes", "meses"));
+    var y = Math.round(mo / 12);
+    return L(plural(y, "year", "years") + " ago", "hace " + plural(y, "año", "años"));
+  }
+  function dayText(t, withTime) {
+    var d = new Date(t), today = dayStart(new Date()), day = dayStart(d), time = withTime ? " " + hhmm(d) : "";
+    if (day === today) return L("Today", "Hoy") + time;
+    if (day === today - 86400000 || dayStart(new Date(today - 43200000)) === day) return L("Yesterday", "Ayer") + time;
+    return pad(d.getDate()) + "/" + pad(d.getMonth() + 1) + "/" + pad(d.getFullYear() % 100) + time;
+  }
+  // "Today 17:05", "Yesterday 18:02" or the date: the column "Last change".
+  function whenShort(iso) { var t = Date.parse(iso); return isNaN(t) ? "" : dayText(t, true); }
+
+  // ---------- Server ----------
+  function call(path, body) {
+    var init = body ? { method: "POST", headers: { "content-type": "application/json", "x-flowbrain-token": ED.token }, body: JSON.stringify(body) } : { headers: { "x-flowbrain-token": ED.token } };
+    return fetch(path, init).then(function (r) {
+      return r.json().then(function (j) {
+        if (!r.ok) throw new Error(j && j.error ? j.error : L("the server responded ", "el servidor respondió ") + r.status);
+        return j;
+      }, function () { throw new Error(L("the server responded ", "el servidor respondió ") + r.status); });
+    });
+  }
+  function stopTimers() { clearTimeout(TL); clearTimeout(TD); clearTimeout(TC); TL = 0; TD = 0; TC = 0; }
+
+  // ---------- Hash ----------
+  // Read raw: the router decodes the whole hash, so the id (which can carry a slash) is read here from the encoded text.
+  function parseHash() {
+    var raw = String((window.location && window.location.hash) || "").replace(/^#/, ""), q = raw.indexOf("?");
+    var path = q < 0 ? raw : raw.slice(0, q), query = q < 0 ? "" : raw.slice(q + 1), out = { id: null, tab: "summary", q: {} };
+    var m = /^\/change\/(.+?)(?:\/(code|tests|map))?\/?$/.exec(path);
+    if (m) { out.id = dec(m[1]); out.tab = m[2] || "summary"; }
+    query.split("&").forEach(function (p) { var i = p.indexOf("="); if (i > 0) out.q[p.slice(0, i)] = dec(p.slice(i + 1)); });
+    return out;
+  }
+  function href(tab, params, id) {
+    var s = "#/change/" + enc(id || CUR.id) + (tab && tab !== "summary" ? "/" + tab : ""), p = [];
+    if (params) Object.keys(params).forEach(function (k) { p.push(k + "=" + enc(params[k])); });
+    return s + (p.length ? "?" + p.join("&") : "");
+  }
+  var link = function (tab, params, id) { return esc(href(tab, params, id)); };
+
+  var chip = function (cls, text, title) { return '<span class="ch-chip' + (cls ? " " + cls : "") + '"' + (title ? ' title="' + esc(title) + '"' : "") + ">" + text + "</span>"; };
+  var isHttps = function (u) { return typeof u === "string" && u.indexOf("https:" + "//") === 0; };
+  var cmd = function (t) { return '<span class="ch-m">' + esc(t) + "</span>"; };
+
+  // ---------- Without a server ----------
+  function paintNoServer(detail) {
+    root.innerHTML = '<div><h1>' + L("Changes", "Cambios") + '</h1><p class="ch-mid">' + L("Everything that is open in the project's repositories.", "Todo lo que está abierto en los repositorios del proyecto.") + "</p></div>" +
+      '<p class="ch-note">' + L("This page is read-only (it was opened as a file), and the changes are read from git and from GitHub or Bitbucket on this machine, so it can't show them. Open the served viewer: ", "Esta página es de solo lectura (se abrió como archivo), y los cambios se leen de git y de GitHub o Bitbucket en esta máquina, así que no puede mostrarlos. Abrí el visor servido: ") +
+      '<code>flowbrain viewer --serve</code>' + (detail ? ' <a href="#/changes">← ' + L("Changes", "Cambios") + "</a>" : "") + "</p>";
+  }
+
+  // =====================================================================
+  // THE LIST
+  // =====================================================================
+  var STATES = ["none", "review", "problems", "ready"];
+  function stateInfo(s) {
+    return {
+      none: { n: L("No PR", "Sin PR"), h: L("Branches and worktrees", "Ramas y worktrees"), cls: "", col: "var(--mid)" },
+      review: { n: L("In review", "En revisión"), h: L("Someone else's turn", "Le toca a otra persona"), cls: "ch-blu", col: "var(--accent)" },
+      problems: { n: L("With problems", "Con problemas"), h: L("Something is missing to approve", "Falta algo para aprobar"), cls: "ch-att", col: "var(--attention)" },
+      ready: { n: L("Ready to approve", "Listo para aprobar"), h: L("Everything is met", "Cumple todo"), cls: "ch-ok", col: "var(--good)" }
+    }[s];
+  }
+  var textOf = function (c) { return [c.title || "", c.branch || "", c.repoName || "", c.author || "", c.number != null ? "#" + c.number : "", c.base || ""].join(" ").toLowerCase(); };
+  var byQ = function (c) { return !FQ || textOf(c).indexOf(FQ.toLowerCase()) >= 0; };
+  var byK = function (c) { return !FK || (c.kinds || [c.kind]).indexOf(FK) >= 0; };
+  var byS = function (c) { return !FS || c.state === FS; };
+  var checkOf = function (c, id) { var r = null; (c.checks || []).forEach(function (x) { if (x.id === id) r = x; }); return r; };
+
+  function prsUnread(c) { return !!LIST && LIST.repos.some(function (r) { return r.id === c.repo && r.prsError && r.prsError.code !== "no_remote"; }); }
+  // What a change still lacks, said short: the unmet and unknown conditions, or what is left to publish.
+  function why(c) {
+    var bits = [], n, k = c.kind;
+    if (k !== "pr") {
+      if (c.unpublished) bits.push(L("Branch not published", "Rama sin publicar"));
+      // If the host could not be read, nobody knows whether the branch has one.
+      else if (c.ahead > 0 && prsUnread(c)) bits.push(pl(c.ahead, "commit", "commits", "commit", "commits") + " · " + L("its PRs could not be read", "no se pudieron leer sus PRs"));
+      else if (c.ahead > 0) bits.push(pl(c.ahead, "commit with no PR", "commits with no PR", "commit sin PR", "commits sin PR"));
+      var dirty = c.worktree && c.worktree.dirty;
+      if (dirty > 0) bits.push(pl(dirty, "uncommitted file", "uncommitted files", "archivo sin commitear", "archivos sin commitear"));
+      return bits.length ? bits.join(" · ") : L("Nothing to publish", "Nada para publicar");
+    }
+    var analyzing = c.analysis === "queued" || c.analysis === "working";
+    if (analyzing) bits.push(L("Analyzing…", "Analizando…"));
+    else if (c.analysis === "failed") bits.push(L("Could not be analyzed", "No se pudo analizar"));
+    var conflicts = checkOf(c, "conflicts"), tests = checkOf(c, "tests"), rules = checkOf(c, "rules"), cov = checkOf(c, "coverage"), ci = checkOf(c, "ci");
+    if (conflicts && conflicts.state === "unmet") bits.push(L("Conflicts with the base", "Tiene conflictos con la base"));
+    if (!analyzing) {
+      if (tests && tests.state === "unmet") { n = Number(tests.data.failed) || 0; bits.push(n ? pl(n, "test fails", "tests fail", "test falla", "tests fallan") : L("The tests failed", "Los tests fallaron")); }
+      else if (tests && tests.state === "unknown" && c.analysis !== "failed") bits.push(L("The tests need to run", "Faltan correr los tests"));
+      if (rules && rules.state === "unmet") { n = Number(rules.data.missing) || 0; bits.push(pl(n, "rule with no test", "rules with no test", "regla sin test", "reglas sin test")); }
+      if (cov && cov.state === "unmet" && cov.data.percent != null) bits.push(num(cov.data.percent) + L("% coverage", " % de cobertura"));
+    }
+    if (!bits.length && ci && ci.state === "unmet") bits.push(L("CI is failing", "El CI no pasa"));
+    if (bits.length) return bits.join(" · ");
+    var wait = (c.reviewers || []).filter(function (r) { return r.state === "pending"; }).length;
+    if (c.state === "review" || wait) return wait === 1 ? L("Waiting for 1 review", "Espera 1 revisión") : L("Waiting for " + num(wait || 1) + " reviews", "Espera " + num(wait || 1) + " revisiones");
+    if ((c.reviewers || []).some(function (r) { return r.state === "changes_requested"; })) return L("Changes were requested", "Pidieron cambios");
+    if (c.state === "ready") return L("Everything met", "Todo cumplido");
+    return L("Not analyzed yet", "Todavía sin analizar");
+  }
+  function ciLine(c) {
+    var s = c.ci && c.ci.state;
+    return s === "passed" ? L("CI green", "CI en verde") : s === "failed" ? L("CI red", "CI en rojo") : s === "running" ? L("CI running", "CI corriendo") : L("No CI", "Sin CI");
+  }
+
+  // Why the pull requests of a repo could not be read, and how it is fixed.
+  function prsHelp(code) {
+    return {
+      no_remote: L("The clone has no remote. Add one with git remote add origin <url> and press Refresh.", "El clon no tiene remoto. Agregá uno con git remote add origin <url> y tocá Actualizar."),
+      unknown_host: L("The remote is not GitHub or Bitbucket, so its pull requests are not read. Branches and worktrees still show.", "El remoto no es de GitHub ni de Bitbucket, así que no se leen sus PRs. Las ramas y los worktrees se ven igual."),
+      no_cli: L("The host's command line tool is missing (gh for GitHub). Install it, sign in and press Refresh.", "Falta la herramienta de línea de comandos del proveedor (gh para GitHub). Instalala, iniciá sesión y tocá Actualizar."),
+      no_credentials: L("There is no session or token. Sign in (gh auth login for GitHub) or set the host's token and press Refresh.", "No hay sesión ni token. Iniciá sesión (gh auth login en GitHub) o configurá el token del proveedor y tocá Actualizar."),
+      denied: L("The host denied access. Check that your session or token can read this repository, then press Refresh.", "El proveedor negó el acceso. Revisá que tu sesión o token pueda leer este repositorio y tocá Actualizar."),
+      not_found: L("The host does not know this repository. Check the remote's address with git remote -v.", "El proveedor no conoce este repositorio. Revisá la dirección del remoto con git remote -v."),
+      network: L("There is no connection to the host. Check your network and press Refresh.", "No hay conexión con el proveedor. Revisá tu red y tocá Actualizar."),
+      other: L("It could not be read. See the message and press Refresh to try again.", "No se pudo leer. Mirá el mensaje y tocá Actualizar para probar de nuevo.")
+    }[code] || "";
+  }
+
+  // The same reason in several repos (a missing session, an expired token) is said once, above the list: each row only says
+  // that its pull requests were not read.
+  var errorKey = function (r) { return r.prsError ? (r.provider || "") + "|" + r.prsError.code + "|" + r.prsError.message : ""; };
+  function sameError(r) { return LIST.repos.filter(function (x) { return x.prsError && errorKey(x) === errorKey(r); }).length > 1; }
+  function prsWarn(e, title) {
+    return '<div class="ch-warn" role="note"><span>' + chip("ch-att", esc(title)) + ' <span class="ch-m">' + esc(say(e.message)) + '</span></span><span class="ch-mid">' + esc(prsHelp(e.code)) + "</span></div>";
+  }
+  function sharedErrors() {
+    var seen = {};
+    return LIST.repos.filter(function (r) { var k = errorKey(r); if (!k || seen[k] || !sameError(r)) return false; seen[k] = true; return true; }).map(function (r) {
+      var n = LIST.repos.filter(function (x) { return errorKey(x) === errorKey(r); }).length, where = r.provider ? " " + L("on ", "de ") + PROV[r.provider] : "";
+      return prsWarn(r.prsError, L("The pull requests of " + num(n) + " repositories" + where + " could not be read", "No se pudieron leer los PRs de " + num(n) + " repositorios" + where));
+    }).join("").replace(/class="ch-warn"/g, 'class="ch-warn ch-shared"');
+  }
+
+  function repoRow(r, i) {
+    var open = !!OPENREPO[r.id], counts;
+    var prs = r.prsError ? L("PRs not read", "PRs sin leer") : pl(r.counts.prs, "PR", "PRs", "PR", "PRs");
+    counts = prs + " · " + pl(r.counts.branches, "branch", "branches", "rama", "ramas") + " · " + pl(r.counts.worktrees, "worktree", "worktrees", "worktree", "worktrees");
+    var br = r.branch ? esc(r.branch) + (r.dirty > 0 ? '<span title="' + esc(pl(r.dirty, "uncommitted file", "uncommitted files", "archivo sin commitear", "archivos sin commitear")) + '">*</span>' : "") : '<span class="ch-soft">' + L("detached commit", "commit suelto") + "</span>";
+    var sync = !r.branch ? "" : r.sync ? num(r.sync.behind) + "↓ " + num(r.sync.ahead) + "↑" : L("Not published", "Sin publicar");
+    var syncTitle = r.sync ? L(plural(r.sync.behind, "commit behind", "commits behind") + ", " + plural(r.sync.ahead, "commit ahead", "commits ahead"), plural(r.sync.behind, "commit atrás", "commits atrás") + ", " + plural(r.sync.ahead, "commit adelante", "commits adelante")) : "";
+    var out = '<div class="ch-repo"><div class="ch-row ch-sp"><div class="ch-row"><button type="button" class="ch-rt" data-a="repo" data-k="' + i + '" data-f="repo-' + i + '" aria-expanded="' + open + '"><span class="ch-soft" aria-hidden="true">' + (open ? "▾" : "▸") + "</span>" + esc(r.name) + "</button>" +
+      '<span class="ch-s ch-soft">' + (r.provider ? PROV[r.provider] || esc(r.provider) : L("No known host", "Sin proveedor conocido")) + '</span><span class="ch-s ch-soft">' + counts + "</span>" +
+      (r.counts.merged > 0 ? '<span class="ch-s ch-soft">' + (r.counts.merged === 1 ? L("1 already merged is not listed", "1 ya mergeada no se lista") : L(num(r.counts.merged) + " already merged are not listed", num(r.counts.merged) + " ya mergeadas no se listan")) + "</span>" : "") +
+      '</div><div class="ch-row"><span class="ch-branch"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="4" cy="3.5" r="1.8"></circle><circle cx="4" cy="12.5" r="1.8"></circle><circle cx="12" cy="5" r="1.8"></circle><path d="M4 5.3v5.4M12 6.8c0 3-8 1.5-8 4"></path></svg>' + br + '</span><span class="ch-s ch-soft" style="min-width:84px"' + (syncTitle ? ' title="' + esc(syncTitle) + '"' : "") + ">" + esc(sync) + "</span></div></div>";
+    if (r.prsError && !sameError(r)) out += prsWarn(r.prsError, L("Its pull requests could not be read", "No se pudieron leer sus PRs"));
+    if (r.error) out += '<div class="ch-warn" role="note"><span>' + chip("ch-bad", L("The clone could not be read", "No se pudo leer el clon")) + ' <span class="ch-m">' + esc(r.error) + "</span></span></div>";
+    if (open) {
+      out += '<div class="ch-wts">' + (r.worktrees.length ? r.worktrees.map(function (w) {
+        var st = w.error ? '<span class="ch-bad">' + esc(w.error) + "</span>" : w.dirty > 0 ? pl(w.dirty, "uncommitted file", "uncommitted files", "archivo sin commitear", "archivos sin commitear") : L("No changes", "Sin cambios");
+        return '<div class="ch-row ch-s">' + chip("", w.main ? L("Clone", "Clon") : "Worktree") + '<span class="ch-m ch-mid">' + esc(w.path) + "</span><span>" + (w.branch ? esc(w.branch) : esc(L("detached commit ", "commit suelto ") + String(w.head || "").slice(0, 7))) + '</span><span class="ch-soft">' + st + "</span></div>";
+      }).join("") : '<span class="ch-s ch-soft">' + L("No worktrees.", "Sin worktrees.") + "</span>") + "</div>";
+    }
+    return out + "</div>";
+  }
+  function reposHtml() {
+    if (!LIST) return "";
+    return '<div class="ch-row" style="padding:10px 0"><h2>' + L("Repositories", "Repositorios") + '</h2><span class="ch-soft">' + num(LIST.repos.length) + "</span></div>" + sharedErrors() +
+      (LIST.repos.length ? LIST.repos.map(repoRow).join("") : '<p class="ch-s ch-soft" style="padding:0 0 12px">' + L("No repository of the project has its folder on this machine, so there is nothing to read. Clone them (or open the brain from the folder where they are) and press Refresh.", "Ningún repositorio del proyecto tiene su carpeta en esta máquina, así que no hay nada para leer. Clonalos (o abrí el cerebro desde la carpeta donde están) y tocá Actualizar.") + "</p>");
+  }
+  function statesHtml() {
+    var all = LIST ? LIST.changes : [];
+    return STATES.map(function (s) {
+      var info = stateInfo(s), n = all.filter(function (c) { return byQ(c) && byK(c) && c.state === s; }).length, on = FS === s;
+      return '<button type="button" class="ch-state' + (on ? " on" : "") + '" data-a="state" data-k="' + s + '" data-f="state-' + s + '" aria-pressed="' + on + '"><span class="ch-big" style="color:' + info.col + '">' + num(n) + '</span><span class="ch-nm"><b>' + esc(info.n) + "</b><span>" + esc(info.h) + "</span></span></button>";
+    }).join("");
+  }
+  function kindsHtml() {
+    var all = LIST ? LIST.changes : [];
+    return [["", L("All", "Todo")], ["pr", L("PRs", "PRs")], ["branch", L("Branches with no PR", "Ramas sin PR")], ["worktree", "Worktrees"]].map(function (k) {
+      var n = all.filter(function (c) { return byQ(c) && byS(c) && (!k[0] || (c.kinds || [c.kind]).indexOf(k[0]) >= 0); }).length, on = FK === k[0];
+      return '<button type="button" class="ch-b' + (on ? " on" : "") + '" data-a="kind" data-k="' + k[0] + '" data-f="kind-' + (k[0] || "all") + '" aria-pressed="' + on + '">' + esc(k[1]) + ' <span class="ch-soft">' + num(n) + "</span></button>";
+    }).join("");
+  }
+  function emptyWhy() {
+    var repos = LIST.repos;
+    if (!repos.length) return L("There are no repositories to read: none of the project's repos has its folder on this machine.", "No hay repositorios para leer: ninguno de los del proyecto tiene su carpeta en esta máquina.");
+    var failed = repos.filter(function (r) { return r.prsError || r.error; });
+    var s = L("Nothing is open: no pull requests, no branches with no PR and no worktrees with changes in " + plural(repos.length, "repository", "repositories") + ".", "No hay nada abierto: ni PRs, ni ramas sin PR, ni worktrees con cambios en " + plural(repos.length, "repositorio", "repositorios") + ".");
+    if (failed.length) s += " " + L(plural(failed.length, "repository's", "repositories'") + " pull requests could not be read (see the reasons above): that may be why.", (failed.length === 1 ? "No se pudieron leer los PRs de 1 repositorio" : "No se pudieron leer los PRs de " + num(failed.length) + " repositorios") + " (mirá los motivos arriba): puede ser la razón.");
+    return s;
+  }
+  function tableHtml() {
+    if (!LIST) return '<p class="ch-mid" style="padding:20px" role="status">' + (LERR ? "" : L("Reading the repositories…", "Leyendo los repositorios…")) + "</p>";
+    var rows = LIST.changes.filter(function (c) { return byQ(c) && byK(c) && byS(c); }).sort(function (a, b) { return Date.parse(b.updated) - Date.parse(a.updated); });
+    if (!LIST.changes.length) return '<p class="ch-mid" style="padding:20px">' + esc(emptyWhy()) + "</p>";
+    var th = function (t, w) { return '<th scope="col" style="width:' + w + '%">' + esc(t) + "</th>"; };
+    var body = rows.map(function (c) {
+      var info = stateInfo(c.state), title = c.title || c.branch || c.repoName;
+      return '<tr data-a="open" data-k="' + esc(c.id) + '"><td><a class="ch-title" href="' + link("summary", null, c.id) + '">' + esc(title) + (c.number != null ? ' <span class="ch-soft">#' + esc(c.number) + "</span>" : "") + '</a><br><span class="ch-m ch-soft">' + esc(c.branch || L("detached commit ", "commit suelto ") + String(c.head || "").slice(0, 7)) + "</span></td>" +
+        "<td>" + esc(c.repoName) + '<br><span class="ch-s ch-soft">' + esc(c.author || "") + '</span></td><td><span class="ch-chip ' + info.cls + '">' + esc(info.n) + "</span></td>" +
+        "<td>" + esc(why(c)) + '<br><span class="ch-s ch-soft">' + esc(ciLine(c)) + '</span></td><td class="ch-mid ch-s">' + esc(whenShort(c.updated)) + "</td></tr>";
+    }).join("");
+    return '<table class="ch-t"><thead><tr>' + th(L("Change", "Cambio"), 32) + th(L("Repository and author", "Repositorio y autor"), 18) + th(L("State", "Estado"), 17) + th(L("To approve", "Para aprobar"), 22) + th(L("Last change", "Último cambio"), 11) + "</tr></thead><tbody>" + body + "</tbody></table>" +
+      (rows.length ? "" : '<div class="ch-row" style="padding:20px"><span class="ch-mid">' + L("No change matches the filters.", "Ningún cambio coincide con los filtros.") + '</span><button type="button" class="ch-b" data-a="clear" data-f="clear">' + L("Clear filters", "Quitar filtros") + "</button></div>");
+  }
+  function topHtml() {
+    return (LIST ? '<span class="ch-s ch-soft" id="ch-read">' + L("Read ", "Leído ") + esc(ago(LIST.read)) + "</span>" : "") +
+      '<button type="button" class="ch-b" data-a="refresh" data-f="refresh"' + (REFRESHING ? ' disabled aria-busy="true"' : "") + ">" + (REFRESHING ? L("Refreshing…", "Actualizando…") : L("Refresh", "Actualizar")) + "</button>";
+  }
+  function msgHtml() {
+    if (!LERR) return "";
+    return '<div class="ch-err" role="alert">' + L("The changes could not be read: ", "No se pudieron leer los cambios: ") + esc(LERR) + ' <button type="button" class="ch-b" data-a="retry-list" data-f="retry">' + L("Try again", "Reintentar") + "</button></div>";
+  }
+  // Repaints the parts without losing which button had the focus.
+  function keep(fn) {
+    var a = typeof document !== "undefined" ? document.activeElement : null, key = a && a.getAttribute ? a.getAttribute("data-f") : null;
+    fn();
+    if (key && root.querySelector) { var n = root.querySelector('[data-f="' + key + '"]'); if (n && n.focus) n.focus(); }
+  }
+  var setPart = function (id, h) { var e = elem(id); if (e) e.innerHTML = h; };
+  function paintListParts() {
+    keep(function () {
+      setPart("ch-top", topHtml()); setPart("ch-msg", msgHtml()); setPart("ch-repos", reposHtml());
+      setPart("ch-states", statesHtml()); setPart("ch-kinds", kindsHtml()); setPart("ch-table", tableHtml());
+    });
+  }
+  function paintListFilters() { keep(function () { setPart("ch-states", statesHtml()); setPart("ch-kinds", kindsHtml()); setPart("ch-table", tableHtml()); }); }
+  function paintListShell() {
+    root.innerHTML = '<div class="ch-row ch-sp"><div><h1>' + L("Changes", "Cambios") + '</h1><p class="ch-mid">' + L("Everything that is open in the project's repositories, whether they are on GitHub or on Bitbucket.", "Todo lo que está abierto en los repositorios del proyecto, estén en GitHub o en Bitbucket.") + '</p></div><div class="ch-row" id="ch-top"></div></div>' +
+      '<div id="ch-msg"></div><section class="ch-card" style="padding:8px 18px" aria-label="' + esc(L("Repositories", "Repositorios")) + '" id="ch-repos"></section>' +
+      '<div class="ch-states" id="ch-states" role="group" aria-label="' + esc(L("Filter by state", "Filtrar por estado")) + '"></div>' +
+      '<section class="ch-col" style="gap:12px"><div class="ch-row"><div class="ch-row" style="gap:6px" id="ch-kinds" role="group" aria-label="' + esc(L("Filter by kind", "Filtrar por tipo")) + '"></div>' +
+      '<label for="ch-q" style="flex:1 1 240px"><input id="ch-q" class="ch-q" type="search" aria-label="' + esc(L("Search a change", "Buscar un cambio")) + '" placeholder="' + esc(L("Search by title, branch, repository or author", "Buscar por título, rama, repositorio o autor")) + '" value="' + esc(FQ) + '"></label></div>' +
+      '<div class="ch-card ch-tablecard" id="ch-table"></div></section>';
+    paintListParts();
+  }
+  function loadList(refresh) {
+    if (!ED || LBUSY) return;
+    LBUSY = true;
+    if (refresh) { REFRESHING = true; setPart("ch-top", topHtml()); }
+    call("/api/changes" + (refresh ? "?refresh=1" : "")).then(function (j) {
+      LBUSY = false; REFRESHING = false; LERR = ""; LIST = j; afterList();
+    }, function (e) { LBUSY = false; REFRESHING = false; LERR = e.message; afterList(); });
+  }
+  function afterList() {
+    if (MODE !== "list" || !visible()) return;
+    paintListParts();
+    clearTimeout(TL);
+    // While analyses run, the list is asked again (only its parts are repainted: search, focus and scroll stay).
+    if (LIST && LIST.analyzing > 0) TL = setTimeout(function () { loadList(false); }, 4000);
+    clearTimeout(TC);
+    TC = setTimeout(function () { if (MODE === "list" && visible()) setPart("ch-top", topHtml()); }, 30000);
+  }
+
+  // =====================================================================
+  // THE DETAIL
+  // =====================================================================
+  var detailOf = function () { var e = CUR && DET[CUR.id]; return e && e.data ? e.data : null; };
+  var anaOf = function () { var a = CUR && ANA[CUR.id]; return a && a.status === "done" ? a.analysis : null; };
+  var isPr = function () { var d = detailOf(); return !!d && d.change.kind === "pr"; };
+  var caseTitle = function (c) { return c.name || (/\|$/.test(c.id) ? L("Rules in no use case", "Reglas sin caso de uso") + " · " + c.feature.name : c.feature.name); };
+  var STAGE = { copy: ["Copying the code…", "Copiando el código…"], index: ["Indexing…", "Indexando…"], analyze: ["Analyzing the use cases…", "Analizando los casos de uso…"], wait: ["Waiting its turn…", "Esperando su turno…"] };
+  function stageText(a) {
+    if (!a) return L("Asking for the analysis…", "Pidiendo el análisis…");
+    var s = a.stage && STAGE[a.stage] ? STAGE[a.stage] : a.status === "queued" ? STAGE.wait : STAGE.analyze;
+    return L(s[0], s[1]);
+  }
+  function stageCard() {
+    var a = CUR ? ANA[CUR.id] : null;
+    return '<div class="ch-card ch-row" role="status"><span class="ch-spin" aria-hidden="true"></span><span>' + esc(stageText(a)) + '</span><span class="ch-s ch-soft">' + L("It updates by itself.", "Se actualiza solo.") + "</span></div>";
+  }
+  function failedCard(a) {
+    return '<div class="ch-err" role="alert"><b>' + L("This change could not be analyzed.", "No se pudo analizar este cambio.") + "</b><br>" + esc(a.error || "") + '<br><button type="button" class="ch-b" style="margin-top:8px" data-a="reanalyze" data-f="reanalyze">' + L("Try again", "Reintentar") + "</button></div>";
+  }
+  // The analysis tabs: the stage while it works, the error with "Try again" if it failed, the content if it is done.
+  function withAnalysis(fn) {
+    var a = ANA[CUR.id];
+    if (a && a.status === "failed") return failedCard(a);
+    if (!a || a.status !== "done") return stageCard();
+    return fn(a.analysis);
+  }
+  var missingRules = function (A) { var seen = {}, n = 0; A.cases.forEach(function (c) { c.rules.forEach(function (r) { var k = c.feature.id + "|" + r.id; if (!seen[k]) { seen[k] = true; if (r.missing) n++; } }); }); return n; };
+
+  function headHtml() {
+    var e = DET[CUR.id], back = '<a class="ch-s" href="#/changes">← ' + L("Changes", "Cambios") + "</a>";
+    if (!e || !e.data) {
+      if (e && e.error) return '<div class="ch-col" style="gap:10px">' + back + '<div class="ch-err" role="alert">' + L("This change could not be read: ", "No se pudo leer este cambio: ") + esc(e.error) + " " + L("It may no longer exist (a closed pull request or a deleted branch).", "Puede que ya no exista (un PR cerrado o una rama borrada).") + ' <button type="button" class="ch-b" data-a="retry-detail" data-f="retry">' + L("Try again", "Reintentar") + "</button></div></div>";
+      return '<div class="ch-col" style="gap:10px">' + back + '<p class="ch-mid" role="status">' + L("Reading the change…", "Leyendo el cambio…") + "</p></div>";
+    }
+    var d = e.data, c = d.change;
+    var kind = c.kind === "pr" ? chip("ch-blu", c.draft ? L("Draft PR", "PR borrador") : L("Open PR", "PR abierto")) : c.kind === "branch" ? chip("", L("Branch with no PR", "Rama sin PR")) : chip("", "Worktree");
+    var btn = c.kind === "pr" && isHttps(c.url) ? '<a class="ch-b" href="' + esc(c.url) + '" target="_blank" rel="noopener noreferrer">' + (c.provider ? L("Open on " + PROV[c.provider], "Abrir en " + PROV[c.provider]) : L("Open the PR", "Abrir el PR")) + "</a>" : "";
+    var branch = c.branch || L("detached commit ", "commit suelto ") + String(c.head || "").slice(0, 7);
+    return '<div class="ch-col" style="gap:10px">' + back + '<div class="ch-row ch-sp"><h1>' + esc(c.title || branch) + (c.number != null ? ' <span class="ch-soft" style="font-weight:600">#' + esc(c.number) + "</span>" : "") + '</h1><div class="ch-row">' + btn + "</div></div>" +
+      '<div class="ch-row ch-s ch-mid">' + kind + "<span>" + esc(c.repoName) + '</span><span class="ch-m" style="display:inline-flex;gap:6px;align-items:center"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="4" cy="3.5" r="1.8"></circle><circle cx="4" cy="12.5" r="1.8"></circle><circle cx="12" cy="5" r="1.8"></circle><path d="M4 5.3v5.4M12 6.8c0 3-8 1.5-8 4"></path></svg>' + esc(branch) + (c.base ? " → " + esc(c.base) : "") + "</span>" +
+      "<span>" + esc(c.author || L("Unknown author", "Autor desconocido")) + (c.commits != null ? " · " + pl(c.commits, "commit", "commits", "commit", "commits") : "") + " · " + esc(ago(c.updated)) + "</span>" +
+      '<span><b style="color:var(--good)">+' + num(d.additions) + '</b> <b style="color:var(--bad)">−' + num(d.deletions) + "</b> " + L("in ", "en ") + pl(d.files.length, "file", "files", "archivo", "archivos") + "</span>" +
+      (d.includesUncommitted ? chip("ch-att", L("Includes uncommitted files", "Incluye archivos sin commitear")) : "") + "</div></div>";
+  }
+  function tabsHtml() {
+    var d = detailOf(), A = anaOf(), miss = A ? missingRules(A) : 0;
+    var tabs = [["summary", L("Summary", "Resumen"), ""], ["code", L("Code", "Código"), d ? num(d.files.length) : ""], ["tests", L("Tests", "Pruebas"), miss ? L(num(miss) + " untested", num(miss) + " sin test") : ""], ["map", L("Map 2D", "Mapa 2D"), ""]];
+    return tabs.map(function (t) {
+      var on = CUR.tab === t[0];
+      return '<a href="' + link(t[0]) + '"' + (on ? ' class="on" aria-current="page"' : "") + ">" + esc(t[1]) + (t[2] ? "<b>" + esc(t[2]) + "</b>" : "") + "</a>";
+    }).join("");
+  }
+
+  // ---------- Summary ----------
+  function condText(c, d, chk) {
+    var x = chk.data || {}, ch = d.change, st = chk.state, id = chk.id, why = chk.why ? esc(say(chk.why)) : "";
+    var base = esc(ch.base || L("the base", "la base"));
+    if (id === "ci") {
+      var ci = ch.ci || {};
+      if (st === "met") return L(num(ci.passed) + " of " + num(ci.total) + " checks passed", num(ci.passed) + " de " + num(ci.total) + " verificaciones pasaron");
+      var names = (ci.pending || []).map(function (p) { return esc(p.name); }).join(", ");
+      if (st === "unmet") return L(num(ci.passed) + " of " + num(ci.total) + " checks passed", num(ci.passed) + " de " + num(ci.total) + " verificaciones pasaron") + (names ? ". " + L("Failing: ", "Fallan: ") + names : "");
+      if (ci.state === "none") return L("This change has no CI checks.", "Este cambio no tiene verificaciones de CI.");
+      if (ci.state === "running") return L("Still running: ", "Todavía corren: ") + names;
+      return why || L("No data.", "Sin dato.");
+    }
+    if (id === "conflicts") {
+      if (st === "met") return L("The branch is up to date with " + base, "La rama está al día con " + base);
+      if (st === "unmet") return L("The branch has conflicts with " + base + ": solve them to approve.", "La rama tiene conflictos con " + base + ": resolvelos para aprobar.");
+      return why || L("No data.", "Sin dato.");
+    }
+    if (id === "tests") {
+      var tot = (Number(x.passed) || 0) + (Number(x.failed) || 0);
+      if (st === "met") return L(num(x.passed) + " of " + num(tot) + " pass", num(x.passed) + " de " + num(tot) + " pasan");
+      if (st === "unmet") return x.failed ? L(num(x.failed) + " of " + num(tot) + " fail", num(x.failed) + " de " + num(tot) + " fallan") : L("The run failed before giving results.", "La corrida falló antes de dar resultados.");
+      return why || L("The tests were not run.", "Los tests no se corrieron.");
+    }
+    if (id === "rules") {
+      if (st === "met") return L("The " + num(x.total) + " affected rules have a test or are tested by hand", "Las " + num(x.total) + " reglas afectadas tienen test o se prueban a mano");
+      if (st === "unmet") return L(num(x.missing) + " of the " + num(x.total) + " affected rules have no test", num(x.missing) + " de las " + num(x.total) + " reglas afectadas no tienen test");
+      return why || L("No data.", "Sin dato.");
+    }
+    if (id === "coverage") {
+      if (x.none) return L("The change adds no lines that can be covered.", "El cambio no agrega líneas que se puedan cubrir.");
+      if (st === "unknown") return why || L("No data.", "Sin dato.");
+      return num(x.percent) + " %, " + L("the minimum is ", "el mínimo es ") + num(x.minimum) + " %";
+    }
+    return why;
+  }
+  function conditionsCard(d) {
+    var c = d.change, A = anaOf(), checks = A ? A.checks : c.checks, order = ["ci", "conflicts", "tests", "rules", "coverage"];
+    var list = order.map(function (id) { var r = null; (checks || []).forEach(function (x) { if (x.id === id) r = x; }); return r || { id: id, state: "unknown", data: {}, why: L("No data yet.", "Todavía sin dato.") }; });
+    var lacking = list.filter(function (x) { return x.state !== "met"; }).length, host = c.provider ? PROV[c.provider] : "";
+    var TITLE = { ci: L("CI is green", "CI en verde"), conflicts: L("No conflicts with ", "Sin conflictos con ") + esc(c.base || L("the base", "la base")), tests: L("Tests of the change", "Tests del cambio"), rules: L("Rules with a test", "Reglas con test"), coverage: L("Coverage of the changed lines", "Cobertura de las líneas cambiadas") };
+    var waiting = !A && (!ANA[c.id] || ANA[c.id].status !== "failed");
+    var rows = list.map(function (x) {
+      var lk = "";
+      if (x.id === "tests") lk = '<a class="ch-s" href="' + link("tests") + '">' + L("See tests", "Ver tests") + "</a>";
+      else if (x.id === "rules") lk = '<a class="ch-s" href="' + link("tests") + '">' + L("See which", "Ver cuáles") + "</a>";
+      else if (x.id === "coverage") lk = '<a class="ch-s" href="' + link("code") + '" data-a="unc">' + L("See the uncovered", "Ver sin cubrir") + "</a>";
+      else if (x.id === "ci") { var first = null; ((c.ci && c.ci.pending) || []).forEach(function (p) { if (!first && isHttps(p.url)) first = p; }); if (first) lk = '<a class="ch-s" href="' + esc(first.url) + '" target="_blank" rel="noopener noreferrer">' + L("See the CI", "Ver el CI") + "</a>"; }
+      var text = waiting && x.state === "unknown" && (x.id === "tests" || x.id === "rules" || x.id === "coverage") ? esc(stageText(ANA[c.id])) : condText(c, d, x);
+      var ch = x.state === "met" ? chip("ch-ok", L("Met", "Cumple")) : x.state === "unmet" ? chip("ch-att", L("Missing", "Falta")) : chip("", L("No data", "Sin dato"));
+      return '<div class="ch-cond"><div><span style="font-weight:600">' + TITLE[x.id] + '</span><br><span class="ch-s ch-mid">' + text + '</span></div><div class="ch-row">' + lk + ch + "</div></div>";
+    }).join("");
+    return '<section class="ch-card" style="flex:3 1 560px"><div class="ch-row ch-sp" style="padding-bottom:12px"><h2>' + (lacking ? L(num(lacking) + " of " + num(list.length) + " conditions are missing to approve", "Faltan " + num(lacking) + " de " + num(list.length) + " condiciones para aprobar") : L("All " + num(list.length) + " conditions to approve are met", "Se cumplen las " + num(list.length) + " condiciones para aprobar")) + "</h2>" +
+      (host ? '<span class="ch-s ch-soft">' + L("It is approved on " + host, "Se aprueba en " + host) + "</span>" : "") + "</div>" + rows + "</section>";
+  }
+  function noPrCard(d) {
+    var c = d.change, bits = [];
+    if (c.unpublished) bits.push(L("The branch exists only on this machine: publish it with git push.", "La rama existe solo en esta máquina: publicala con git push."));
+    else if (c.ahead > 0) bits.push(pl(c.ahead, "commit has no pull request yet.", "commits have no pull request yet.", "commit todavía no tiene un PR.", "commits todavía no tienen un PR."));
+    if (c.worktree && c.worktree.dirty > 0) bits.push(pl(c.worktree.dirty, "file is not committed.", "files are not committed.", "archivo no está commiteado.", "archivos no están commiteados."));
+    return '<section class="ch-card ch-stack" style="flex:3 1 560px"><h2>' + L("This is not a pull request yet", "Esto todavía no es un PR") + '</h2><p class="ch-mid">' + L("Only a pull request is approved. When this branch has one, the five conditions (CI, conflicts, tests, rules with a test and coverage) are judged here.", "Solo se aprueba un PR. Cuando esta rama tenga uno, acá se evalúan las cinco condiciones (CI, conflictos, tests, reglas con test y cobertura).") + "</p>" + (bits.length ? '<p class="ch-s ch-mid">' + esc(bits.join(" ")) + "</p>" : "") + "</section>";
+  }
+  function reachSentence(r) {
+    var parts = [];
+    if (r.features.length) parts.push(pl(r.features.length, "feature", "features", "funcionalidad", "funcionalidades"));
+    if (r.screens.length) parts.push(pl(r.screens.length, "screen", "screens", "pantalla", "pantallas"));
+    if (r.endpoints.length) parts.push(pl(r.endpoints.length, "endpoint", "endpoints", "endpoint", "endpoints"));
+    if (r.tables.length) parts.push(pl(r.tables.length, "table", "tables", "tabla", "tablas"));
+    var s = parts.length ? L("It reaches ", "Llega a ") + parts.join(", ") + "." : L("It reaches no known feature, screen, endpoint or table.", "No llega a ninguna funcionalidad, pantalla, endpoint ni tabla conocida.");
+    var wr = r.tables.filter(function (t) { return t.writes; }).map(function (t) { return t.name; });
+    if (wr.length) s += " " + L("It changes code that writes to ", "Cambia código que escribe en ") + wr.join(", ") + ".";
+    if (r.otherRepos.length) s += " " + L("Other repositories use it: ", "Lo usan otros repositorios: ") + r.otherRepos.join(", ") + ".";
+    return s;
+  }
+  var LEVEL = function (l) { return { low: [L("Low", "Bajo"), "ch-ok"], medium: [L("Medium", "Medio"), "ch-blu"], high: [L("High", "Alto"), "ch-att"] }[l] || [l, ""]; };
+  function sideCards(d) {
+    var A = anaOf(), c = d.change, out = "";
+    if (A) {
+      var lv = LEVEL(A.reach.level);
+      out += '<section class="ch-card ch-stack"><div class="ch-row ch-sp"><h2>' + L("Scope of the change", "Alcance del cambio") + "</h2>" + chip(lv[1], esc(lv[0])) + '</div><p class="ch-mid">' + esc(reachSentence(A.reach)) + "</p>" +
+        A.reach.reasons.filter(function (t) { return /no known caller/.test(t); }).map(function (t) { return '<p class="ch-s ch-soft">' + esc(say(t)) + "</p>"; }).join("") + "</section>";
+    } else out += '<section class="ch-card ch-stack"><h2>' + L("Scope of the change", "Alcance del cambio") + "</h2>" + stageInline() + "</section>";
+    var RV = { approved: [L("Approved", "Aprobó"), "ch-ok"], changes_requested: [L("Asked for changes", "Pidió cambios"), "ch-bad"], commented: [L("Commented", "Comentó"), ""], pending: [L("Pending", "Pendiente"), ""] };
+    out += '<section class="ch-card ch-stack"><h2>' + L("Reviews", "Revisiones") + "</h2>" + (c.reviewers.length ? c.reviewers.map(function (r) { var x = RV[r.state] || [r.state, ""]; return '<div class="ch-row ch-sp"><span>' + esc(r.name) + "</span>" + chip(x[1], esc(x[0])) + "</div>"; }).join("") : '<p class="ch-s ch-soft">' + (c.kind === "pr" ? L("Nobody was asked to review it yet.", "Todavía no le pidieron la revisión a nadie.") : L("Only pull requests have reviews.", "Solo los PRs tienen revisiones.")) + "</p>") + "</section>";
+    if (d.related.length) out += '<section class="ch-card ch-stack"><h2>' + L("Related change", "Cambio relacionado") + "</h2>" + d.related.map(function (r) {
+      return '<p><a href="' + link("summary", null, r.id) + '" style="color:var(--text)"><b style="font-weight:600">' + esc(r.title) + "</b></a>" + (r.number != null ? ' <span class="ch-soft">#' + esc(r.number) + "</span>" : "") + '</p><p class="ch-s ch-mid">' + esc(r.repoName) + (r.provider ? L(", on ", ", en ") + PROV[r.provider] : "") + ". " + L("It uses the same branch name.", "Usa el mismo nombre de rama.") + "</p>";
+    }).join("") + "</section>";
+    return out;
+  }
+  var stageInline = function () { return '<p class="ch-s ch-soft">' + L("It appears when the analysis is done.", "Aparece cuando termine el análisis.") + "</p>"; };
+  function touchCard() {
+    var A = anaOf(), mapLink = '<a class="ch-s" href="' + link("map") + '">' + L("See on the map 2D", "Ver en el mapa 2D") + "</a>";
+    if (!A) return '<section class="ch-card ch-stack"><div class="ch-row ch-sp"><h2>' + L("What it touches", "Qué toca") + "</h2>" + mapLink + "</div>" + stageInline() + "</section>";
+    var col = function (title, items) { return '<div><h3>' + esc(title) + "</h3>" + (items.length ? items.join("") : '<span class="ch-s ch-soft">' + L("None", "Ninguno") + "</span>") + "</div>"; };
+    var one = function (t) { return '<span class="ch-s ch-mid">' + t + "</span>"; };
+    var inCase = {};
+    var cases = A.cases.map(function (c) { inCase[c.feature.id] = true; return one(esc(caseTitle(c)) + (c.name && c.feature.name ? ' <span class="ch-soft">· ' + esc(c.feature.name) + "</span>" : "")); });
+    A.reach.features.forEach(function (f) { if (!inCase[f.id]) cases.push(one(L("Feature: ", "Funcionalidad: ") + esc(f.name))); });
+    return '<section class="ch-card ch-stack" style="gap:16px"><div class="ch-row ch-sp"><h2>' + L("What it touches", "Qué toca") + "</h2>" + mapLink + '</div><div class="ch-cols">' +
+      col(L("Use cases", "Casos de uso"), cases) + col(L("Screens", "Pantallas"), A.reach.screens.map(function (s) { return one(esc(s.name)); })) +
+      col("Endpoints", A.reach.endpoints.map(function (s) { return one('<span class="ch-m">' + esc(s.name) + "</span>"); })) +
+      col(L("Tables", "Tablas"), A.reach.tables.map(function (t) { return one('<span class="ch-m">' + esc(t.name) + "</span>" + (t.writes ? " (" + L("writes", "escribe") + ")" : "")); })) + "</div></section>";
+  }
+  function summaryHtml() {
+    var d = detailOf();
+    if (!d) return "";
+    var A = anaOf(), c = d.change;
+    var ana = ANA[c.id], top = ana && ana.status === "failed" ? failedCard(ana) : !A ? stageCard() : "";
+    return top + '<div class="ch-two">' + (c.kind === "pr" ? conditionsCard(d) : noPrCard(d)) + '<div style="flex:2 1 360px;display:flex;flex-direction:column;gap:20px">' + sideCards(d) + "</div></div>" + touchCard() +
+      '<section class="ch-card ch-stack" style="gap:8px"><h2>' + L("Description", "Descripción") + "</h2>" + (c.description ? '<p class="ch-desc">' + esc(c.description) + "</p>" : '<p class="ch-s ch-soft">' + L("It has no description.", "No tiene descripción.") + "</p>") + "</section>" +
+      (A && A.notices.length ? '<section class="ch-card ch-stack"><h2>' + L("What could not be measured", "Lo que no se pudo medir") + '</h2><ul class="ch-list">' + A.notices.map(function (t) { return "<li>" + esc(say(t)) + "</li>"; }).join("") + "</ul></section>" : "");
+  }
+
+  // ---------- Code ----------
+  var KW = {};
+  ("abstract as async await break case catch class const continue debugger def default defer del delete do elif else enum except export extends extern false final finally fn for foreach from func function go if implements import in instanceof interface is lambda let match module namespace new nil null of or override package pass private protected pub public raise readonly ref return select self static struct super switch this throw throws trait true try type typeof undefined unless until use using var virtual void volatile when where while with yield and echo elseif endif begin rescue then None True False")
+    .split(" ").forEach(function (k) { KW[k] = true; });
+  var TAIL = '|("(?:[^"\\\\]|\\\\.)*"?|\'(?:[^\'\\\\]|\\\\.)*\'?|\\x60(?:[^\\x60\\\\]|\\\\.)*\\x60?)|(\\b\\d[\\d_]*(?:\\.\\d+)?\\b)|([A-Za-z_$][\\w$]*)';
+  var RES = {};
+  function reOf(ext) {
+    var hash = /^(py|rb|sh|bash|zsh|yml|yaml|php|pl|r|toml|ini|conf)$/.test(ext), slash = !/^(py|rb|sh|bash|zsh|yml|yaml|toml|ini|conf|r|pl)$/.test(ext), k = (slash ? "s" : "") + (hash ? "h" : "");
+    if (!RES[k]) {
+      var com = [];
+      if (slash) com.push("\\/\\/.*$", "\\/\\*.*?\\*\\/", "\\/\\*.*$");
+      if (hash) com.push("#.*$");
+      RES[k] = new RegExp("(" + (com.length ? com.join("|") : "(?!)") + ")" + TAIL, "g");
+    }
+    return RES[k];
+  }
+  // A small tokenizer, line by line: comments, strings, numbers and the keywords common to TS/JS/PHP/Python/Go/Java/C#/Ruby. The text is escaped piece by piece.
+  function tok(text, ext) {
+    if (text.length > 2000) return esc(text);
+    if (/^(ts|tsx|js|jsx|mjs|cjs|java|cs|php|go|kt|swift|c|h|cpp|scala|rs)$/.test(ext) && /^\s*\*/.test(text)) return '<span class="ch-c">' + esc(text) + "</span>";
+    var re = reOf(ext), out = "", last = 0, m;
+    re.lastIndex = 0;
+    while ((m = re.exec(text))) {
+      if (m.index > last) out += esc(text.slice(last, m.index));
+      var cls = m[1] ? "ch-c" : m[2] !== undefined ? "ch-s2" : m[3] !== undefined ? "ch-n" : m[4] !== undefined && KW[m[4]] ? "ch-k" : "";
+      out += cls ? '<span class="' + cls + '">' + esc(m[0]) + "</span>" : esc(m[0]);
+      last = re.lastIndex;
+      if (m[0] === "") re.lastIndex++;
+    }
+    return out + esc(text.slice(last));
+  }
+  var extOf = function (p) { var i = p.lastIndexOf("."); return i < 0 ? "" : p.slice(i + 1).toLowerCase(); };
+
+  function seenKey() { var d = detailOf(); return CUR.id + "@" + (d ? d.change.head : ""); }
+  var isSeen = function (path) { var m = SEEN[seenKey()]; return !!(m && m[path]); };
+  function setSeen(path, on) {
+    var k = seenKey(), cur = SEEN[k] || {};
+    delete SEEN[k];
+    if (on) cur[path] = 1; else delete cur[path];
+    SEEN[k] = cur;
+    var keys = Object.keys(SEEN);
+    while (keys.length > 60) delete SEEN[keys.shift()];
+    put(KEY_SEEN, JSON.stringify(SEEN));
+  }
+  var covOf = function (A, path) { return A && A.coverage.files ? A.coverage.files[path] || null : null; };
+  function shownFiles() {
+    var d = detailOf(), A = anaOf(), cs = null, out = [];
+    if (UI.caseSel && A) A.cases.forEach(function (c) { if (c.id === UI.caseSel) cs = c; });
+    d.files.forEach(function (f, i) {
+      if (cs && cs.files.indexOf(f.path) < 0) return;
+      if (UI.unc) { var cv = covOf(A, f.path); if (!cv || cv.covered >= cv.total) return; }
+      out.push(i);
+    });
+    return out;
+  }
+  function ctrlHtml() {
+    var A = anaOf(), btns = "";
+    if (A) {
+      var sp = splitCases(A.cases, function (c) { return UI.caseSel === c.id; });
+      btns = '<button type="button" class="ch-b' + (!UI.caseSel ? " on" : "") + '" data-a="casesel" data-k="" aria-pressed="' + !UI.caseSel + '">' + L("All the use cases", "Todos los casos") + "</button>" +
+        sp.shown.map(function (c) { var on = UI.caseSel === c.id; return '<button type="button" class="ch-b' + (on ? " on" : "") + '" data-a="casesel" data-k="' + esc(c.id) + '" aria-pressed="' + on + '" title="' + esc(c.feature.name) + '">' + esc(caseTitle(c)) + "</button>"; }).join("") + moreCasesButton(sp) +
+        '<button type="button" class="ch-b' + (UI.unc ? " on" : "") + '" data-a="unc" aria-pressed="' + !!UI.unc + '">' + L("Only with uncovered lines", "Solo con líneas sin cubrir") + "</button>";
+    } else btns = '<span class="ch-s ch-soft" role="status">' + esc(stageText(ANA[CUR.id])) + " " + L("The use case filters and the coverage appear when the analysis is done.", "Los filtros por caso y la cobertura aparecen cuando termine el análisis.") + "</span>";
+    return '<div class="ch-row ch-sp" style="align-items:flex-start"><div class="ch-row" style="gap:6px;flex:1 1 420px;min-width:0">' + btns + '</div><div class="ch-row" style="gap:6px"><button type="button" class="ch-b' + (SPLIT ? "" : " on") + '" data-a="split" data-k="0" aria-pressed="' + !SPLIT + '">' + L("Unified", "Unificado") + '</button><button type="button" class="ch-b' + (SPLIT ? " on" : "") + '" data-a="split" data-k="1" aria-pressed="' + SPLIT + '">' + L("Side by side", "Lado a lado") + "</button></div></div>";
+  }
+  function legendHtml() {
+    var A = anaOf(), t = "";
+    if (A) t = A.coverage.changed ? '<span>' + L(num(A.coverage.changed.covered) + " of " + num(A.coverage.changed.total) + " lines covered", num(A.coverage.changed.covered) + " de " + num(A.coverage.changed.total) + " líneas cubiertas") + "</span>" : "<span>" + L("No coverage report: ", "Sin informe de cobertura: ") + esc(say(A.coverage.why || "")) + "</span>";
+    return '<div class="ch-row ch-s ch-mid"><span class="ch-leg"><i></i>' + L("Covered by a test", "Cubierta por un test") + '</span><span class="ch-leg"><i class="u"></i>' + L("Not covered", "Sin cubrir") + "</span>" + t + "</div>";
+  }
+  function treeHtml() {
+    var d = detailOf(), A = anaOf(), seen = d.files.filter(function (f) { return isSeen(f.path); }).length;
+    return '<div class="ch-row ch-sp" style="padding-bottom:8px"><h3>' + L("Files", "Archivos") + '</h3><span class="ch-s ch-soft">' + L(num(seen) + " of " + num(d.files.length) + " seen", num(seen) + " de " + num(d.files.length) + " vistos") + "</span></div>" +
+      shownFiles().map(function (i) {
+        var f = d.files[i], k = f.path.lastIndexOf("/"), cv = covOf(A, f.path), s = isSeen(f.path);
+        return '<button type="button" class="ch-tf" data-a="goto" data-k="' + i + '"><span class="ch-m" style="color:var(--text)">' + (s ? '<span aria-label="' + esc(L("seen", "visto")) + '">✓ </span>' : "") + esc(f.path.slice(k + 1)) + '</span><div class="ch-row ch-s" style="gap:4px 8px"><span class="ch-soft">' + esc(k < 0 ? "" : f.path.slice(0, k)) + '</span><span style="color:var(--good)">+' + num(f.additions) + '</span><span style="color:var(--bad)">−' + num(f.deletions) + '</span><span class="ch-soft">' + esc(cv ? L(num(cv.covered) + " of " + num(cv.total) + " covered", num(cv.covered) + " de " + num(cv.total) + " cubiertas") : f.test ? "Test" : "") + "</span></div></button>";
+      }).join("");
+  }
+
+  // The rows of a diff. Coverage is by the number of the new line.
+  function rowsUnified(lines, cov, ext) {
+    return lines.map(function (l) {
+      if (l.k === "@") return '<div class="ch-ln hunk"><span class="cv"></span><span class="hk">⋯ ' + esc(l.text) + "</span></div>";
+      var c = l.k !== "-" && l.n != null && cov ? cov[l.n] : null;
+      return '<div class="ch-ln ' + (l.k === "+" ? "add" : l.k === "-" ? "del" : "") + '"><span class="cv ' + (c === "covered" ? "c" : c === "uncovered" ? "u" : "") + '"></span><span class="no">' + (l.o == null ? "" : l.o) + '</span><span class="no">' + (l.n == null ? "" : l.n) + '</span><span class="sg">' + (l.k === "+" ? "+" : l.k === "-" ? "−" : "") + '</span><span class="tx">' + tok(l.text, ext) + "</span></div>";
+    }).join("");
+  }
+  function rowsSplit(lines, cov, ext) {
+    var left = [], right = [], dels = [], adds = [];
+    var flush = function () { for (var i = 0; i < Math.max(dels.length, adds.length); i++) { left.push(dels[i] || null); right.push(adds[i] || null); } dels = []; adds = []; };
+    lines.forEach(function (l) {
+      if (l.k === "-") dels.push(l); else if (l.k === "+") adds.push(l);
+      else { flush(); left.push(l); right.push(l); }
+    });
+    flush();
+    var hunk = function (l) { return '<div class="ch-ln hunk"><span class="hk">⋯ ' + esc(l.text) + "</span></div>"; };
+    var empty = '<div class="ch-ln empty"><span class="no"></span><span class="tx"> </span></div>';
+    var L1 = left.map(function (l) { return !l ? empty : l.k === "@" ? hunk(l) : '<div class="ch-ln ' + (l.k === "-" ? "del" : "") + '"><span class="no">' + (l.o == null ? "" : l.o) + '</span><span class="tx">' + tok(l.text, ext) + "</span></div>"; }).join("");
+    var R1 = right.map(function (l) {
+      if (!l) return empty;
+      if (l.k === "@") return hunk(l);
+      var c = l.n != null && cov ? cov[l.n] : null;
+      return '<div class="ch-ln ' + (l.k === "+" ? "add" : "") + '"><span class="cv ' + (c === "covered" ? "c" : c === "uncovered" ? "u" : "") + '"></span><span class="no">' + (l.n == null ? "" : l.n) + '</span><span class="tx">' + tok(l.text, ext) + "</span></div>";
+    }).join("");
+    return '<div class="ch-split"><div role="region" tabindex="0" aria-label="' + esc(L("Before", "Antes")) + '"><div class="ch-in">' + L1 + '</div></div><div role="region" tabindex="0" aria-label="' + esc(L("After", "Después")) + '"><div class="ch-in">' + R1 + "</div></div></div>";
+  }
+  var dkey = function (path, full) { return CUR.id + "|" + path + (full ? "|full" : ""); };
+
+  function fileInner(i) {
+    var d = detailOf(), f = d.files[i], A = anaOf(), cv = covOf(A, f.path), seen = isSeen(f.path), forced = !!UI.opened[f.path], ext = extOf(f.path);
+    var min = A ? A.coverage.minimum : 80, chips = "";
+    if (f.status === "added") chips += chip("", L("New", "Nuevo"));
+    if (f.status === "deleted") chips += chip("", L("Deleted", "Eliminado"));
+    if (f.status === "renamed") chips += chip("", L("Renamed from ", "Renombrado desde ") + esc(f.from || ""));
+    if (f.binary) chips += chip("", L("Binary", "Binario"));
+    var cases = A ? A.cases.filter(function (c) { return c.files.indexOf(f.path) >= 0; }) : [];
+    var caseLinks = (cases.length > 4 ? cases.slice(0, 3) : cases).map(function (c) { return '<a class="ch-s" href="' + link("tests", { "case": c.id }) + '">' + esc(caseTitle(c)) + "</a>"; }).join(" ");
+    // The rest of a shared file's cases are named in the title and are in the Tests tab.
+    if (cases.length > 4) caseLinks += ' <a class="ch-s" href="' + link("tests") + '" title="' + esc(cases.slice(3).map(caseTitle).join("\n")) + '">' + L("and " + num(cases.length - 3) + " more use cases", "y " + num(cases.length - 3) + " casos de uso más") + "</a>";
+    var covChip = cv ? chip(cv.total && cv.covered * 100 >= min * cv.total ? "ch-ok" : "ch-att", esc(L(num(cv.covered) + " of " + num(cv.total) + " covered", num(cv.covered) + " de " + num(cv.total) + " cubiertas"))) : f.test ? chip("", "Test") : "";
+    var full = !!UI.full[f.path], ds = DIFFS[dkey(f.path, full)], base = DIFFS[dkey(f.path, false)];
+    var shown = ds && ds.d ? ds : base && base.d ? base : null;
+    var fullBtn = !f.binary && !seen ? '<button type="button" class="ch-b" data-a="full" data-k="' + i + '" aria-pressed="' + full + '">' + (full ? L("See only what changed", "Ver solo lo que cambió") : L("See the whole file", "Ver archivo entero")) + "</button>" : "";
+    var head = '<div class="ch-fh"><div class="ch-row"><span class="ch-m" style="color:var(--text);font-weight:600">' + esc(f.path) + "</span>" + chips + caseLinks + '</div><div class="ch-row">' + covChip + fullBtn + '<button type="button" class="ch-b' + (seen ? " on" : "") + '" data-a="seen" data-k="' + i + '" aria-pressed="' + seen + '">' + (seen ? L("Seen", "Visto") : L("Mark as seen", "Marcar visto")) + "</button></div></div>";
+    var note = function (t, btn) { return '<p class="ch-s ch-soft" style="padding:0 14px 12px">' + t + (btn ? ' <button type="button" class="ch-b" data-a="open-file" data-k="' + i + '">' + L("Open", "Abrir") + "</button>" : "") + "</p>"; };
+    if (f.binary) return head + note(L("A binary file: there are no lines to show.", "Es un archivo binario: no hay líneas para mostrar."));
+    if (seen && !forced) return head + note(L("Folded because you already saw it.", "Plegado porque ya lo viste."), true);
+    if (ds && ds.error && !shown) return head + note(L("The diff could not be read: ", "No se pudo leer el diff: ") + esc(ds.error) + ' <button type="button" class="ch-b" data-a="retry-diff" data-k="' + i + '">' + L("Try again", "Reintentar") + "</button>");
+    if (!shown) return head + note(L("Loading the diff…", "Cargando el diff…"));
+    var lines = shown.d.lines;
+    if (!lines.length) return head + note(shown.d.reason ? esc(shown.d.reason) : L("There are no lines to show.", "No hay líneas para mostrar."));
+    if (lines.length > BIG && !forced) return head + note(L("This diff has " + num(lines.length) + " lines. It is folded so the page stays light; nothing is cut.", "Este diff tiene " + num(lines.length) + " líneas. Está plegado para que la página siga liviana; no se recorta nada."), true);
+    var cov = A && A.coverage.lines ? A.coverage.lines[f.path] : null;
+    return head + (full && !(ds && ds.d) ? note(L("Loading the whole file…", "Cargando el archivo entero…")) : "") + (SPLIT ? rowsSplit(lines, cov, ext) : '<div class="ch-code" role="region" tabindex="0" aria-label="' + esc(f.path) + '"><div class="ch-in">' + rowsUnified(lines, cov, ext) + "</div></div>") + (shown.d.reason ? note(esc(shown.d.reason)) : "");
+  }
+  function paintFile(i) { var e = elem("ch-f-" + i); if (e) e.innerHTML = fileInner(i); }
+  function filesHtml() {
+    var idx = shownFiles();
+    if (!idx.length) return '<p class="ch-card ch-mid">' + L("No file matches the filters.", "Ningún archivo coincide con los filtros.") + "</p>";
+    return idx.map(function (i) { return '<article class="ch-file" id="ch-f-' + i + '">' + fileInner(i) + "</article>"; }).join("");
+  }
+  function wantDiff(i) {
+    var d = detailOf(); if (!d) return;
+    var f = d.files[i], full = !!UI.full[f.path];
+    if (!f || f.binary || (isSeen(f.path) && !UI.opened[f.path])) return;
+    var k = dkey(f.path, full);
+    if (DIFFS[k] && (DIFFS[k].d || DIFFS[k].loading)) return;
+    DIFFS[k] = { loading: true };
+    QUEUE.push({ id: CUR.id, i: i, path: f.path, full: full, k: k });
+    pump();
+  }
+  function pump() {
+    while (INFLIGHT < WORKERS && QUEUE.length) {
+      var job = QUEUE.shift();
+      INFLIGHT++;
+      (function (job) {
+        call("/api/changes/diff?id=" + enc(job.id) + "&path=" + enc(job.path) + (job.full ? "&full=1" : "")).then(function (r) { DIFFS[job.k] = { d: r }; done(job); }, function (e) { DIFFS[job.k] = { error: e.message }; done(job); });
+      })(job);
+    }
+  }
+  function done(job) { INFLIGHT--; if (CUR && CUR.id === job.id && MODE === "detail" && CUR.tab === "code") paintFile(job.i); pump(); }
+  // Each file asks for its diff when its block gets near the screen; without IntersectionObserver, all of them, four at a time.
+  function watchFiles() {
+    if (IO && IO.disconnect) IO.disconnect();
+    IO = null;
+    var idx = shownFiles();
+    if (typeof IntersectionObserver !== "undefined") {
+      IO = new IntersectionObserver(function (es) {
+        es.forEach(function (en) { if (en.isIntersecting) { var n = Number(String(en.target.id).replace("ch-f-", "")); IO.unobserve(en.target); wantDiff(n); } });
+      }, { rootMargin: "800px 0px" });
+      idx.forEach(function (i) { var e = elem("ch-f-" + i); if (e) IO.observe(e); });
+    } else idx.forEach(wantDiff);
+  }
+  function codeShell() {
+    return '<div id="ch-ctrl"></div><div class="ch-two"><aside class="ch-card ch-treecard" id="ch-tree" aria-label="' + esc(L("Files of the change", "Archivos del cambio")) + '"></aside><div class="ch-codecol"><div id="ch-legend"></div><div class="ch-col" style="gap:16px" id="ch-files"></div></div></div>';
+  }
+  function paintCode() {
+    setPart("ch-ctrl", ctrlHtml()); setPart("ch-tree", treeHtml()); setPart("ch-legend", legendHtml()); setPart("ch-files", filesHtml());
+    watchFiles();
+  }
+
+  // ---------- Tests ----------
+  var featureHas = function (fid, rid) { var cards = D.features || []; for (var i = 0; i < cards.length; i++) if (cards[i].id === fid) { var sp = cards[i].specs || []; for (var j = 0; j < sp.length; j++) if (sp[j].id === rid) return true; } return false; };
+  function ruleList(A) {
+    var seen = {}, out = [];
+    A.cases.forEach(function (c) { c.rules.forEach(function (r) { var k = c.feature.id + "|" + r.id; if (!seen[k]) { seen[k] = true; out.push({ k: k, f: c.feature.id, r: r, c: c }); } }); });
+    return out;
+  }
+  var askable = function (x) { return x.r.missing && !x.r.manual && PD && featureHas(x.f, x.r.id); };
+  function askHtml(A) {
+    if (!PD) return "";
+    var xs = ruleList(A).filter(askable);
+    if (!xs.length) return "";
+    var all = xs.every(function (x) { return PD.this("test", x.k); });
+    return '<button type="button" class="ch-b pri" data-a="ask-all" aria-pressed="' + all + '">' + (all ? L(num(xs.length) + " tests in the request", num(xs.length) + " tests en el pedido") : L("Ask the agent for the " + num(xs.length) + " tests", "Pedir los " + num(xs.length) + " tests al agente")) + "</button>";
+  }
+  var RESULT = { passed: ["Passed", "Pasó"], failed: ["Failed", "Falló"], skipped: ["Skipped", "Saltado"], not_run: ["Not run", "Sin correr"] };
+  function ruleHtml(x, A) {
+    var r = x.r, tests = r.tests.map(function (t) {
+      var res = RESULT[t.result] || [t.result, t.result];
+      return '<span class="ch-s ch-mid"><span class="ch-res ' + esc(t.result) + '">' + esc(L(res[0], res[1])) + "</span> &nbsp;" + esc(t.name || t.file) + (t.name ? ' <span class="ch-soft ch-m">' + esc(t.file) + "</span>" : "") + (t.inChange ? " " + chip("", L("New in this change", "Nuevo en este cambio")) : "") + (t.error ? '<pre class="ch-pre">' + esc(t.error) + "</pre>" : "") + "</span>";
+    }).join("");
+    var side = "";
+    if (r.manual) side = chip("ch-ok", L("Tested by hand", "Se prueba a mano")) + '<span class="ch-s ch-mid" style="flex-basis:100%">' + esc(r.manual) + "</span>";
+    else if (r.missing) {
+      var ask = featureHas(x.f, r.id) ? (PD ? PD.button({ type: "test", k: "test|" + x.k, et: L("Ask for the test", "Pedir test") }) : "") : '<span class="ch-s ch-soft">' + L("This rule exists only in the branch: it is not in the brain yet, so its test can't be requested from here.", "Esta regla solo está en la rama: todavía no está en el cerebro, así que desde acá no se puede pedir su test.") + "</span>";
+      side = chip("ch-att", L("No test", "Sin test")) + ask;
+    }
+    return '<div class="ch-rule"><div><p>' + esc(r.text) + "</p>" + (r.how === "reached" ? '<span class="ch-s ch-soft">' + L("Uses code that changed", "Usa código que cambió") + "</span>" : "") + tests + '</div><div class="ch-row">' + side + "</div></div>";
+  }
+  function runBar(A) {
+    var run = A.run, id = CUR.id, left, btn;
+    if (run.status === "running") {
+      left = '<span class="ch-s ch-soft" role="status"><span class="ch-spin" aria-hidden="true"></span> ' + L("Running the tests… " + num(run.passed) + " passed, " + num(run.failed) + " failed so far", "Corriendo los tests… " + num(run.passed) + " pasaron, " + num(run.failed) + " fallaron hasta ahora") + "</span>";
+      btn = '<button type="button" class="ch-b" data-a="run-cancel" data-f="run-cancel">' + L("Cancel", "Cancelar") + "</button>";
+    } else {
+      var fin = run.finished ? Date.parse(run.finished) : NaN;
+      left = '<span class="ch-s ch-soft">' + (isNaN(fin) ? L("The tests have not been run on this machine yet", "Los tests todavía no se corrieron en esta máquina") : L("Run ", "Corridos ") + esc(dayText(fin, true).replace(/^Today|^Hoy/, L("today", "hoy")).replace(/^Yesterday|^Ayer/, L("yesterday", "ayer"))) + L(" on this machine", " en esta máquina")) + "</span>";
+      btn = run.command ? '<button type="button" class="ch-b" data-a="run" data-f="run"' + (CONF[id] ? " disabled" : "") + ">" + L("Run tests", "Correr tests") + "</button>" : '<button type="button" class="ch-b" disabled title="' + esc(say(run.why || "")) + '">' + L("Run tests", "Correr tests") + "</button>";
+    }
+    return '<div class="ch-row ch-sp"><div class="ch-row" style="gap:6px" id="ch-filter" role="group"></div><div class="ch-row">' + left + btn + '<span id="ch-ask">' + askHtml(A) + "</span></div></div>";
+  }
+  function confirmHtml(A) {
+    var run = A.run, c = detailOf().change;
+    if (!CONF[CUR.id] || run.status === "running") return "";
+    if (!run.command) return '<div class="ch-note" role="alert">' + L("FlowBrain did not recognize how to run this repository's tests: ", "FlowBrain no reconoció cómo correr los tests de este repositorio: ") + esc(say(run.why || "")) + "</div>";
+    return '<section class="ch-card ch-stack" style="border-color:var(--attention-border)" role="alertdialog" aria-label="' + esc(L("Confirm running the tests", "Confirmar correr los tests")) + '"><h3>' + L("Run the tests of this change?", "¿Correr los tests de este cambio?") + "</h3>" +
+      "<p>" + L("This runs code of the branch " , "Esto corre código de la rama ") + "<b>" + esc(c.branch || c.head) + "</b>" + L(" on this machine, with your permissions: the tests, and whatever scripts they call, can do anything your user can.", " en esta máquina, con tus permisos: los tests, y los scripts que llamen, pueden hacer todo lo que puede tu usuario.") + "</p>" +
+      '<p class="ch-s ch-mid">' + L("Command: ", "Comando: ") + cmd(run.command) + "</p><p class=\"ch-s ch-mid\">" + L("Folder: ", "Carpeta: ") + cmd(run.folder || "") + '</p><div class="ch-row"><button type="button" class="ch-b pri" data-a="run-go" data-f="run-go">' + L("Run", "Correr") + '</button><button type="button" class="ch-b" data-a="run-no" data-f="run-no">' + L("Cancel", "Cancelar") + "</button></div></section>";
+  }
+  function filterHtml(A) {
+    var xs = ruleList(A), miss = xs.filter(function (x) { return x.r.missing; }).length;
+    return '<button type="button" class="ch-b' + (UI.filter === "all" ? " on" : "") + '" data-a="tfilter" data-k="all" aria-pressed="' + (UI.filter === "all") + '">' + L("All the rules", "Todas las reglas") + ' <span class="ch-soft">' + num(xs.length) + '</span></button><button type="button" class="ch-b' + (UI.filter === "missing" ? " on" : "") + '" data-a="tfilter" data-k="missing" aria-pressed="' + (UI.filter === "missing") + '">' + L("Missing a test", "Falta testear") + ' <span class="ch-soft">' + num(miss) + "</span></button>";
+  }
+  function meter(title, big, color, pct, tail, mark) {
+    return '<div class="ch-card ch-stack" style="flex:1 1 260px;gap:8px"><div class="ch-row ch-sp"><span style="font-weight:600">' + title + '</span><span class="ch-big" style="color:' + color + '">' + big + '</span></div><div class="ch-bar" aria-hidden="true"><i style="width:' + Math.max(0, Math.min(100, pct)) + "%;background:" + color + '"></i>' + (mark != null ? '<span style="left:' + mark + '%"></span>' : "") + '</div><span class="ch-s ch-mid">' + tail + "</span></div>";
+  }
+  function testsHtml() {
+    return withAnalysis(function (A) {
+      var cov = A.coverage, ch = cov.changed, xs = ruleList(A), miss = xs.filter(function (x) { return x.r.missing; }).length, run = A.run;
+      var pct = ch && ch.total ? Math.floor(ch.covered * 100 / ch.total) : null, okCov = pct !== null && pct >= cov.minimum;
+      var repo = cov.repo && cov.repo.total ? L(" The whole repository: ", " Todo el repositorio: ") + num(Math.floor(cov.repo.covered * 100 / cov.repo.total)) + " %." : "";
+      var src = cov.source ? ' <span class="ch-soft">' + L("Report: ", "Informe: ") + (cov.source.kind === "run" ? L("from a run here", "de una corrida acá") : esc(cov.source.path)) + ".</span>" : "";
+      var c1 = meter(L("Coverage of what changed", "Cobertura de lo que cambió"), pct === null ? "—" : num(pct) + " %", pct === null ? "var(--soft)" : okCov ? "var(--good)" : "var(--attention)", pct || 0,
+        ch ? (ch.total ? L(num(ch.covered) + " of " + num(ch.total) + " lines. The minimum is " + num(cov.minimum) + " %.", num(ch.covered) + " de " + num(ch.total) + " líneas. El mínimo es " + num(cov.minimum) + " %.") : L("The change adds no lines that can be covered.", "El cambio no agrega líneas que se puedan cubrir.")) + repo + src : esc(L("No data: ", "Sin dato: ") + say(cov.why || "")) + repo, pct === null ? null : cov.minimum);
+      var withTest = xs.length - miss;
+      var c2 = meter(L("Rules with a test", "Reglas con test"), xs.length ? num(withTest) + L(" of ", " de ") + num(xs.length) : "—", !xs.length ? "var(--soft)" : miss ? "var(--attention)" : "var(--good)", xs.length ? withTest * 100 / xs.length : 0, xs.length ? (miss ? L("Missing " + num(miss) + " to be able to approve.", "Faltan " + num(miss) + " para poder aprobar.") : L("Every rule has a test or is tested by hand.", "Todas las reglas tienen test o se prueban a mano.")) : L("No use case reaches this code.", "Ningún caso de uso llega a este código."), null);
+      var tot = run.passed + run.failed, uniq = {}, isNew = 0, old = 0;
+      xs.forEach(function (x) { x.r.tests.forEach(function (t) { var k = t.file + "|" + t.name; if (!uniq[k]) { uniq[k] = 1; if (t.inChange) isNew++; else old++; } }); });
+      var c3 = meter(L("Tests that pass", "Tests que pasan"), run.status === "never" || !tot ? "—" : num(run.passed) + L(" of ", " de ") + num(tot), run.status === "never" || !tot ? "var(--soft)" : run.failed ? "var(--bad)" : "var(--good)", tot ? run.passed * 100 / tot : 0,
+        run.status === "never" ? L("They were not run yet.", "Todavía no se corrieron.") : isNew || old ? L(num(isNew) + " new in this change and " + num(old) + " that already existed.", num(isNew) + " nuevos en este cambio y " + num(old) + " que ya existían.") : (run.skipped ? pl(run.skipped, "skipped", "skipped", "saltado", "saltados") + "." : ""), null);
+      var cases = A.cases.map(function (c) {
+        var rules = c.rules.filter(function (r) { return UI.filter === "all" || r.missing; });
+        if (!rules.length) return "";
+        var cvr = c.coverage && c.coverage.total ? Math.floor(c.coverage.covered * 100 / c.coverage.total) : null;
+        return '<section class="ch-card" style="display:flex;flex-direction:column;gap:4px"><div class="ch-row ch-sp" style="padding-bottom:8px"><div class="ch-row"><h2>' + esc(caseTitle(c)) + "</h2>" +
+          (cvr !== null ? chip(cvr >= cov.minimum ? "ch-ok" : "ch-att", L(num(cvr) + " % of " + num(c.coverage.total) + " lines covered", num(cvr) + " % de " + num(c.coverage.total) + " líneas cubiertas")) : chip("", L("No coverage data", "Sin dato de cobertura"))) + (c.how === "reached" ? chip("", L("Uses code that changed", "Usa código que cambió")) : "") + '<span class="ch-s ch-soft">' + esc(c.feature.name) + '</span></div><div class="ch-row ch-s"><a href="' + link("code", { "case": c.id }) + '">' + L("See the code", "Ver código") + '</a><a href="' + link("map", { "case": c.id }) + '">' + L("See on the map 2D", "Ver en el mapa 2D") + "</a></div></div>" +
+          rules.map(function (r) { return ruleHtml({ f: c.feature.id, k: c.feature.id + "|" + r.id, r: r }, A); }).join("") +
+          (c.unaffected > 0 ? '<p class="ch-s ch-soft" style="padding-top:8px;border-top:1px solid var(--border)">' + pl(c.unaffected, "more rule of this use case does not change", "more rules of this use case do not change", "regla más de este caso no cambia", "reglas más de este caso no cambian") + "</p>" : "") + "</section>";
+      }).join("");
+      var noCase = A.withoutCase.length ? '<section class="ch-card ch-stack"><h2>' + L("Code in no use case", "Código sin caso de uso") + '</h2><p class="ch-s ch-mid">' + L("This changed, but no rule cites it or reaches it.", "Esto cambió, pero ninguna regla lo cita ni lo alcanza.") + "</p>" + A.withoutCase.map(function (w) {
+        return '<div class="ch-row ch-s" style="border-top:1px solid var(--border);padding-top:8px"><a class="ch-m" href="' + link("code", { file: w.path }) + '">' + esc(w.path) + "</a>" + (w.feature ? '<span class="ch-soft">' + esc(w.feature.name) + "</span>" : "") + (w.symbols.length ? '<span class="ch-m ch-mid">' + esc(w.symbols.join(", ")) + "</span>" : "") + "</div>";
+      }).join("") + "</section>" : '<p class="ch-s ch-soft">' + L("All the code that changed belongs to a use case.", "Todo el código que cambió pertenece a algún caso de uso.") + "</p>";
+      var STAT = { added: L("New", "Nuevo"), modified: L("Modified", "Modificado"), deleted: L("Deleted", "Eliminado"), renamed: L("Renamed", "Renombrado") };
+      var tfs = '<section class="ch-card ch-stack"><h2>' + L("Test files of the change", "Archivos de test del cambio") + "</h2>" + (A.testFiles.length ? A.testFiles.map(function (t) {
+        var cs = t.cases.map(function (id) { var c = null; A.cases.forEach(function (x) { if (x.id === id) c = x; }); return c ? '<a class="ch-s" href="' + link("tests", { "case": id }) + '">' + esc(caseTitle(c)) + "</a>" : ""; }).join(" ");
+        return '<div class="ch-row ch-s" style="border-top:1px solid var(--border);padding-top:8px"><span class="ch-m">' + esc(t.path) + "</span>" + chip("", esc(STAT[t.status] || t.status)) + cs + "</div>";
+      }).join("") : '<p class="ch-s ch-soft">' + L("The change does not add or modify test files.", "El cambio no agrega ni modifica archivos de test.") + "</p>") + "</section>";
+      var out = '<div class="ch-two" style="align-items:stretch">' + c1 + c2 + c3 + "</div>" + runBar(A) + confirmHtml(A) +
+        (UI.runErr ? '<div class="ch-err" role="alert">' + esc(UI.runErr) + "</div>" : "") +
+        (run.status === "failed" || (run.output && run.status !== "running") ? '<section class="ch-card ch-stack"><h3>' + L("What the run said", "Lo que dijo la corrida") + "</h3>" + (run.why ? '<p class="ch-s ch-mid">' + esc(say(run.why)) + "</p>" : "") + '<pre class="ch-pre">' + esc(run.output || "") + "</pre></section>" : "");
+      return out + (cases || '<p class="ch-card ch-mid">' + (A.cases.length ? L("No rule is missing a test.", "A ninguna regla le falta test.") : L("No use case reaches this code, so there are no rules to test.", "Ningún caso de uso llega a este código, así que no hay reglas para testear.")) + "</p>") + noCase + tfs;
+    });
+  }
+  function paintFilter() { var A = anaOf(); if (A) { setPart("ch-filter", filterHtml(A)); setPart("ch-ask", askHtml(A)); } }
+
+  // ---------- Map ----------
+  function mapHtml() {
+    return withAnalysis(function (A) {
+      return '<div id="ch-mapctl"></div><section class="ch-card ch-mapsc" id="ch-mapsc"><div id="ch-mapcv"></div></section><div id="ch-maplg"></div><section class="ch-card ch-stack" id="ch-mapdet"></section>';
+    });
+  }
+  // With many use cases, the ones whose code the change touches go first and the ones that only use that code are one click
+  // away, with their number. A chosen one is always in view.
+  function splitCases(cases, chosen) {
+    var direct = cases.filter(function (c) { return c.how === "changed"; });
+    if (cases.length <= 8 || !direct.length || direct.length === cases.length) return { shown: cases, rest: 0 };
+    var shown = UI.moreCases ? cases : cases.filter(function (c) { return c.how === "changed" || chosen(c); });
+    return { shown: shown, rest: cases.length - shown.length, folds: true };
+  }
+  function moreCasesButton(x) {
+    if (!x.folds) return "";
+    return '<button type="button" class="ch-b" data-a="morecases" data-f="morecases" aria-expanded="' + UI.moreCases + '">' + (UI.moreCases ? L("Show fewer", "Mostrar menos") : L("+ " + num(x.rest) + " that use changed code", "+ " + num(x.rest) + " que usan código que cambió")) + "</button>";
+  }
+  function paintMap() {
+    var A = anaOf();
+    if (!A || !window.changesMap || !elem("ch-mapcv")) return;
+    if (!UI.mapOn && A.cases.length > 8 && A.cases.some(function (c) { return c.how === "changed"; })) { UI.mapOn = {}; A.cases.forEach(function (c) { UI.mapOn[c.id] = c.how === "changed"; }); }
+    window.changesMap.paint(A, UI, { split: splitCases, more: moreCasesButton, num: num, L: L, esc: esc, elem: elem, caseTitle: caseTitle, href: href, isPr: isPr() });
+  }
+
+  // ---------- Painting the detail ----------
+  var sigOf = function () {
+    var a = ANA[CUR.id], r = a && a.status === "done" ? a.analysis.run : null;
+    return [CUR.id, CUR.tab, DET[CUR.id] && DET[CUR.id].data ? "d" : DET[CUR.id] && DET[CUR.id].error ? "e" : "", a ? a.status + (a.stage || "") + (a.error || "") : "", r && (CUR.tab === "tests" || CUR.tab === "summary") ? r.status + r.passed + r.failed + r.skipped : r ? r.status : "", CONF[CUR.id] ? "c" : ""].join("|");
+  };
+  function bodyHtml() {
+    var d = detailOf();
+    if (!d) return "";
+    if (CUR.tab === "code") return codeShell();
+    if (CUR.tab === "tests") return testsHtml();
+    if (CUR.tab === "map") return mapHtml();
+    return summaryHtml();
+  }
+  function paintBody() {
+    SIG = sigOf();
+    if (CUR.tab !== "code" && IO && IO.disconnect) { IO.disconnect(); IO = null; }
+    setPart("ch-body", bodyHtml());
+    if (!detailOf()) return;
+    if (CUR.tab === "code") paintCode();
+    else if (CUR.tab === "tests") { paintFilter(); }
+    else if (CUR.tab === "map") paintMap();
+  }
+  function paintDetail() { setPart("ch-head", headHtml()); setPart("ch-tabs", tabsHtml()); paintBody(); }
+  function paintDetailShell() {
+    root.innerHTML = '<div id="ch-head"></div><nav class="ch-tabs" id="ch-tabs" aria-label="' + esc(L("Change detail", "Detalle del cambio")) + '"></nav><div class="ch-col" id="ch-body"></div>';
+    paintDetail();
+  }
+  var showing = function () { return MODE === "detail" && CUR && visible(); };
+  function loadDetail() {
+    var id = CUR.id, e = DET[id];
+    if (e && e.data) return;
+    if (e && e.loading) return;
+    DET[id] = { loading: true };
+    call("/api/changes/detail?id=" + enc(id)).then(function (j) { DET[id] = { data: j }; if (showing() && CUR.id === id) { paintDetail(); applyFileParam(); } }, function (er) { DET[id] = { error: er.message }; if (showing() && CUR.id === id) paintDetail(); });
+  }
+  var live = function (a) { return !!a && (a.status === "queued" || a.status === "working" || (a.status === "done" && a.analysis.run.status === "running")); };
+  function loadAnalysis() {
+    var id = CUR.id;
+    call("/api/changes/analysis?id=" + enc(id)).then(function (a) { ANA[id] = a; onAnalysis(id); }, function (er) { ANA[id] = { status: "failed", error: er.message }; onAnalysis(id); });
+  }
+  function onAnalysis(id) {
+    if (!showing() || CUR.id !== id) return;
+    if (sigOf() !== SIG) { setPart("ch-tabs", tabsHtml()); paintBody(); }
+    clearTimeout(TD);
+    if (live(ANA[id])) TD = setTimeout(function () { if (showing() && CUR.id === id) loadAnalysis(); }, 1500);
+  }
+  function applyParams(h) {
+    UI.caseSel = ""; UI.mapOn = null; UI.mapAll = null; UI.moreCases = false; UI.mapSel = ""; UI.fileParam = h.q.file || "";
+    if (h.q["case"]) { UI.caseSel = h.q["case"]; UI.mapOn = {}; UI.mapOn[h.q["case"]] = true; }
+  }
+  function applyFileParam() {
+    if (!UI.fileParam || CUR.tab !== "code" || !detailOf()) return;
+    var d = detailOf(), i = -1;
+    d.files.forEach(function (f, k) { if (f.path === UI.fileParam) i = k; });
+    if (i < 0) return;
+    UI.opened[UI.fileParam] = true;
+    UI.fileParam = "";
+    paintFile(i); wantDiff(i);
+    var e = elem("ch-f-" + i);
+    if (e && e.scrollIntoView) e.scrollIntoView();
+  }
+
+  // ---------- Actions ----------
+  function post(path, body, id) {
+    return call(path, body).then(function (r) { return r; }, function (e) { UI.runErr = e.message; if (showing() && CUR.id === id) paintBody(); throw e; });
+  }
+  function act(a, k, b) {
+    if (a === "repo") { var r = LIST && LIST.repos[Number(k)]; if (r) { OPENREPO[r.id] = !OPENREPO[r.id]; paintListParts(); } return; }
+    if (a === "state") { FS = FS === k ? "" : k; paintListFilters(); return; }
+    if (a === "kind") { FK = k; paintListFilters(); return; }
+    if (a === "clear") { FS = ""; FK = ""; FQ = ""; var q = elem("ch-q"); if (q) q.value = ""; paintListFilters(); return; }
+    if (a === "refresh") { loadList(true); return; }
+    if (a === "retry-list") { loadList(false); return; }
+    if (a === "open") { if (window.location) window.location.hash = href("summary", null, k); return; }
+    if (MODE !== "detail" || !CUR) return;
+    var id = CUR.id, d = detailOf();
+    if (a === "retry-detail") { delete DET[id]; paintDetail(); loadDetail(); return; }
+    if (a === "reanalyze") { ANA[id] = { status: "queued", stage: "wait" }; paintBody(); setPart("ch-tabs", tabsHtml()); post("/api/changes/reanalyze", { id: id }, id).then(function (r) { ANA[id] = r; onAnalysis(id); }, function (er) { ANA[id] = { status: "failed", error: er.message }; onAnalysis(id); }); return; }
+    if (a === "unc") { UI.unc = CUR.tab === "code" ? !UI.unc : true; if (CUR.tab === "code") paintCode(); return; }
+    if (a === "casesel") { UI.caseSel = k; paintCode(); return; }
+    if (a === "split") { SPLIT = k === "1"; put(KEY_SPLIT, k); paintCode(); return; }
+    if (a === "goto") { var e = elem("ch-f-" + k); if (e && e.scrollIntoView) e.scrollIntoView(); return; }
+    if (a === "seen") { var f = d.files[Number(k)]; setSeen(f.path, !isSeen(f.path)); delete UI.opened[f.path]; paintFile(Number(k)); setPart("ch-tree", treeHtml()); if (!isSeen(f.path)) wantDiff(Number(k)); return; }
+    if (a === "open-file") { var g = d.files[Number(k)]; UI.opened[g.path] = true; paintFile(Number(k)); wantDiff(Number(k)); return; }
+    if (a === "full") { var h = d.files[Number(k)]; UI.full[h.path] = !UI.full[h.path]; UI.opened[h.path] = true; paintFile(Number(k)); wantDiff(Number(k)); return; }
+    if (a === "retry-diff") { var j = d.files[Number(k)]; delete DIFFS[dkey(j.path, !!UI.full[j.path])]; paintFile(Number(k)); wantDiff(Number(k)); return; }
+    if (a === "tfilter") { UI.filter = k; paintBody(); return; }
+    if (a === "run") { CONF[id] = true; UI.runErr = ""; paintBody(); return; }
+    if (a === "run-no") { delete CONF[id]; paintBody(); return; }
+    if (a === "run-go") {
+      delete CONF[id]; UI.runErr = "";
+      post("/api/changes/tests", { id: id }, id).then(function (st) { var A = ANA[id]; if (A && A.status === "done") A.analysis.run = st; if (showing() && CUR.id === id) { paintBody(); } clearTimeout(TD); TD = setTimeout(function () { if (showing() && CUR.id === id) loadAnalysis(); }, 1500); }, function () {});
+      return;
+    }
+    if (a === "run-cancel") { post("/api/changes/tests/cancel", { id: id }, id).then(function (st) { var A = ANA[id]; if (A && A.status === "done") A.analysis.run = st; if (showing() && CUR.id === id) paintBody(); }, function () {}); return; }
+    if (a === "ask-all") {
+      var A2 = anaOf(); if (!A2 || !PD) return;
+      var xs = ruleList(A2).filter(askable), all = xs.every(function (x) { return PD.this("test", x.k); });
+      xs.forEach(function (x) { if (all) PD.remove("test", x.k); else if (!PD.this("test", x.k)) PD.add("test", "test|" + x.k); });
+      paintFilter();
+      return;
+    }
+    if (a === "mapcase") { var A3 = anaOf(); if (!A3) return; if (!UI.mapOn) { UI.mapOn = {}; A3.cases.forEach(function (c) { UI.mapOn[c.id] = true; }); } UI.mapOn[k] = !UI.mapOn[k]; paintMap(); return; }
+    if (a === "mapcases") { var A4 = anaOf(); if (!A4) return; UI.mapOn = {}; A4.cases.forEach(function (c) { UI.mapOn[c.id] = k === "all"; }); paintMap(); return; }
+    if (a === "mapwhole") { UI.mapAll = k === "1"; paintMap(); return; }
+    if (a === "morecases") { UI.moreCases = !UI.moreCases; if (CUR.tab === "map") paintMap(); else setPart("ch-ctrl", ctrlHtml()); return; }
+    if (a === "maponly") { UI.only = !UI.only; paintMap(); return; }
+    if (a === "mapsel") { UI.mapSel = k; paintMap(); return; }
+  }
+  root.addEventListener("click", function (ev) {
+    var t = ev.target, b = t && t.closest ? t.closest("[data-a],[data-action]") : null;
+    if (!b || b.disabled) return;
+    var a = b.getAttribute("data-a"), k = b.getAttribute("data-k");
+    // A button of the agent request ("Ask for the test"): the component does the adding.
+    if (!a && b.getAttribute("data-action") === "request") { if (PD && PD.add) { PD.add(b.getAttribute("data-type"), b.getAttribute("data-k")); paintFilter(); } return; }
+    act(a, k === null ? "" : k, b);
+  });
+  root.addEventListener("input", function (ev) {
+    var t = ev.target;
+    if (t && t.id === "ch-q") { FQ = t.value; paintListFilters(); }
+  });
+
+  // ---------- Entry ----------
+  function show() {
+    stopTimers();
+    var h = parseHash();
+    if (!ED) { paintNoServer(h.id !== null); return; }
+    var raw = String((window.location && window.location.hash) || ""), fresh = raw !== LASTHASH;
+    LASTHASH = raw;
+    if (h.id === null) {
+      MODE = "list"; CUR = null;
+      paintListShell();
+      loadList(false);
+      if (fresh && window.scrollTo) window.scrollTo(0, 0);
+      return;
+    }
+    var changed = !CUR || CUR.id !== h.id;
+    if (changed) UI = newUi();
+    MODE = "detail"; CUR = { id: h.id, tab: h.tab };
+    if (changed || fresh) applyParams(h);
+    if (IO && IO.disconnect) { IO.disconnect(); IO = null; }
+    paintDetailShell();
+    loadDetail();
+    loadAnalysis();
+    if (fresh && window.scrollTo) window.scrollTo(0, 0);
+    applyFileParam();
+  }
+  if (PD) {
+    if (PD.root) PD.root(root);
+    if (PD.listen) PD.listen(function (ev) { if (ev === "list" && showing() && CUR.tab === "tests") paintFilter(); });
+  }
+  window.changesBrain = { show: show, reload: function () { loadList(true); } };
+})();
+`;

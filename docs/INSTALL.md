@@ -262,3 +262,10 @@ First, the committed CHANGELOG on `main` must have the `## x.y.z` section for ea
 CI runs only for the tip commit of each push to `main`, so a cut that was pushed together with later commits has no run of its own. `--no-ci` (only with `--from`) publishes such a cut anyway: it prints the state of that commit's CI and a warning, and the only check left is the typecheck, tests and build that `npm publish` runs on your machine. Push each cut on its own to avoid needing it.
 
 After each release, update the visual changelog (`changelog/`, served by GitHub Pages at https://nicocroce.github.io/FlowBrain/changelog/). In Claude Code, `/release-changelog x.y.z` does it end to end: it writes the version's English and Spanish entries in `scripts/changelog/content.mjs` from the CHANGELOG and DECISIONS, shoots the new features in the sample project (`scripts/changelog/sample.mjs`, never a real project), rebuilds both pages with `pnpm changelog`, checks them in a browser and commits without pushing. `pnpm changelog --check` tells whether the pages are up to date with `content.mjs`.
+
+## Pull requests in the Changes screen
+
+- **GitHub:** FlowBrain uses the session of the GitHub CLI. Run `gh auth login` once.
+- **Bitbucket Cloud:** set `BITBUCKET_TOKEN` (an access token of the repository, project or workspace), or `BITBUCKET_EMAIL` and `BITBUCKET_API_TOKEN`. Permission to read repositories and pull requests is enough. Start the viewer from a terminal that has them.
+
+Without them, branches and worktrees still show, and the screen says which repositories' pull requests could not be read and why.

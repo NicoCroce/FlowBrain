@@ -88,12 +88,17 @@ $ARGUMENTS
    - A \`firm\` candidate (a value written in the project places the destination in a single brain, which also serves
      those calls) can be declared without asking: list it in the same message so the user can object.
    - A candidate with \`declared\` was written by a model in an earlier run and nobody confirmed it: ask about it too.
-   - **Write according to the answer.** "Yes": declare it with \`origin: person\` and add to \`evidence\` what the user
-     said ("confirmed by the user: locally CORE_BASE_URL is http://localhost:5500, the core's port"). "It goes
-     somewhere else": declare that destination the same way; if that system is not indexed, it is no connection:
-     leave it in \`questions:\` with what the user said. "I don't know", or nobody there to answer (a run without a
-     person): declare only what your own evidence proves, with \`origin: model\`, and leave the question in
-     \`questions:\`; it will be asked again on the next run.
+   - **Write according to the answer, with the command.** Each candidate that is not \`firm\` is a question of
+     \`flowbrain questions --json\` (\`source: connection\`, with its \`id\`), whether or not anybody wrote it down.
+     "Yes": \`flowbrain questions answer <id> yes\` declares it with \`origin: person\`, adds the evidence and
+     switches on the communication between the two brains. "It goes somewhere else":
+     \`flowbrain questions answer <id> <brain/svc-id>\` declares that destination the same way. A system that is not
+     indexed, or anything else the user said: \`flowbrain questions answer <id> "<their words>"\` keeps it in
+     \`questions:\` as what a person said; it is no connection and it is not asked again. Then add to that
+     connection's \`evidence\`, by hand, the detail the user gave ("locally CORE_BASE_URL is http://localhost:5500,
+     the core's port"). "I don't know", or nobody there to answer (a run without a person): declare only what your own
+     evidence proves, with \`origin: model\`; the question stays in the list by itself and is asked again on the
+     next run, by you or by FlowBrain's own menu.
    - Do not ask again about what the registry already has with \`origin: person\`: \`candidates\` leaves it out.
 
    What you write in \`.flowbrain/flowbrain.yaml\`:
@@ -295,7 +300,9 @@ $ARGUMENTS
 - **Do not open real environment files** (\`.env\` and similar).
 - **Everything comes from the code.** The name and the description come from what the person using the screen sees
   (titles, i18n texts, menus, routes), from the endpoints it calls and from the tables it touches; never from guessing
-  based on a folder name. What you cannot deduce stays in the page's open questions section.
+  based on a folder name. What you cannot deduce stays in the page, under the heading \`## Open questions\` (one list
+  item per question; \`flowbrain questions\` gathers them, and a sub-item \`- Answer: …\` is a person's answer: apply
+  it and delete the question).
 - Do not delete pages in \`product/\` that were already there (someone wrote them): if you contradict them, say so.
 - Reply in the user's language. Names and descriptions go in the product's language (the language of its i18n texts).
 
@@ -522,8 +529,11 @@ $ARGUMENTS
    to standard output. It can be \`.mjs\`/\`.js\` (Node), \`.py\`, \`.sh\`, \`.rb\` or \`.php\`: use whatever reads that
    code best. It runs with a time limit; on macOS also without network and without being able to write to disk (other
    systems have no sandbox: there it only runs if the person accepts that). It only runs once its content is approved
-   on this machine: \`--approve-extractors\` when you index (step 4) approves the ones you just wrote. Every section is
-   optional:
+   on this machine: \`--approve-extractors\` when you index (step 4) approves the ones you just wrote. Code or data that
+   several share goes in the same folder, in a file whose name starts with \`_\` (\`_lib.mjs\`) or in a subfolder
+   (\`lib/\`): they can import it, and the approval covers it (changing it asks for approval again). Nothing else of the
+   brain can be read. If one fails, its last good output stays in the index and \`status\`, \`coverage\` and the index
+   command say why: fix it. Every section is optional:
 
    \`\`\`json
    {
@@ -781,7 +791,9 @@ $ARGUMENTS
   \`.flowbrain/<brain>/_drafts/product/feat-*.md\` when the feature is new and still a draft (it gets promoted with them).
 - **Do not open real environment files** (\`.env\` and similar).
 - **Everything comes from the code and the tests.** A specification you cannot point to in a file does not go in.
-  Whatever looks like a rule but you cannot find where it is fulfilled goes to the page's open questions section.
+  Whatever looks like a rule but you cannot find where it is fulfilled goes to the page, under the heading
+  \`## Open questions\` (one list item per question; \`flowbrain questions\` gathers them, and a sub-item
+  \`- Answer: …\` is a person's answer: apply it and delete the question).
 - **In plain language.** One sentence someone who does not program understands, affirmative and checkable: "You cannot
   pay with an expired card", "The list shows the newest orders first". No class, file or endpoint names in the text:
   those go in \`files\`.
@@ -927,6 +939,11 @@ $ARGUMENTS
    agent runs fewer subagents at once, for example Codex's \`agents.max_threads\`). If a brain has \`indexed: false\`,
    run \`flowbrain brains apply <brain>\` and plan again. Tell the user in two lines what you are about to do: how many
    repos in how many waves, and which brains.
+   Then \`flowbrain questions --json\`: what earlier runs left for a person to answer. Those with an \`answer\` are
+   applied in this run by the subagent that owns their \`file\`: a repo's \`questions.md\` by that repo's study task
+   (the plan already sends it to study and says why), a page's by the features task of its brain or by the specs batch
+   that holds that feature. Add to that task: "apply the answered questions of <file> first, then delete them". Do
+   not ask the open ones now: they go with the new ones, at the close.
 
 2. **Study, wave by wave.** For each wave in \`study\`, launch one \`flowbrain-study\` per task, all in the same message,
    with a task like: "Brain: <brain>. Repo: <repo> at <path> (<files> files, <lines> lines). Status: <status>:
@@ -951,8 +968,25 @@ $ARGUMENTS
 
 6. **Close.** \`flowbrain brains apply\`, \`flowbrain brains viewer\`, \`flowbrain plan --done\` (stamps the analysis as
    finished with this version: never skip it, an update uses it to know whether the project must be analyzed again), and a short report: per brain, coverage before →
-   after (a table), how many features and use cases, what changed, and every doubt and open question the subagents
-   returned, grouped; then what is still undetermined.
+   after (a table), how many features and use cases, and what changed.
+
+7. **Ask what was left open, all together.** \`flowbrain questions --json\` is the list: every question the subagents
+   wrote, of every brain, plus the ones earlier runs left. Do not rebuild it from their returns. The analysis is
+   already finished and stamped: these questions do not block it.
+   - Up to 20 with \`status: open\`: ask the user every one in a single message, grouped by brain and by repo or
+     feature, each with its \`id\`. Use your question tool if you have one; otherwise ask in your reply and stop there.
+   - More than 20 (a large project leaves hundreds): do not paste them. Say how many there are per brain and per
+     repo or feature, ask which group the user wants to go through now, and ask that group. For the rest, point to
+     \`flowbrain questions ask\`, which goes through them one by one in the terminal without an agent (FlowBrain's
+     menu offers it by itself when the analysis ends).
+   - Record each answer as the user gave it: \`flowbrain questions answer <id> "<answer>"\`. Do not edit those files
+     by hand and do not apply the answer yourself: the next analysis does it (the plan sends that repo or page to its
+     subagent).
+   - "I don't know", no answer, or nobody there to ask (a run without a person): leave it as it is. It stays in the
+     list and is asked again on the next run. Never answer one yourself and never delete one to shorten the list.
+   - A \`source: connection\` question still open here was not answered in step 3: ask it with the rest; "yes" or a
+     \`brain/svc-id\` as its answer declares the connection.
+   - End with one line: how many were answered, how many stay open, and that \`flowbrain questions\` shows them.
 
 ## From scratch
 
