@@ -95,16 +95,47 @@ export const CHANGES_CSS = String.raw`
 .ch-leg { display: inline-flex; align-items: center; gap: 7px; }
 .ch-leg i { width: 5px; height: 16px; display: inline-block; background: var(--good); }
 .ch-leg i.u { background: repeating-linear-gradient(var(--attention) 0 4px, transparent 4px 7px); }
-.ch-mapsc { padding: 0; overflow: auto; max-height: 76vh; }
-.ch-mapin { position: relative; }
-.ch-mapbox { position: absolute; border: 1px solid; border-radius: 14px; pointer-events: none; }
-.ch-mapbl { position: absolute; font-weight: 600; font-size: 13px; }
-.ch-mapin svg { position: absolute; left: 0; top: 0; pointer-events: none; }
-#changes button.ch-node { position: absolute; width: 176px; height: 70px; padding: 5px 10px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; text-align: left; border-radius: 10px; background: var(--card); color: var(--text); font: 500 13px var(--sans); cursor: pointer; overflow: hidden; }
-#changes button.ch-node.sel { background: var(--sel-bg); }
-.ch-node span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ch-node .t { font-size: 12px; color: var(--mid); font-weight: 400; } .ch-node .n { font-size: 12.5px; line-height: 1.25; } .ch-node .v { font-size: 12px; font-weight: 500; }
-.ch-edge-leg { display: inline-flex; align-items: center; gap: 7px; } .ch-edge-leg i { width: 22px; height: 0; border-top: 2px solid var(--lib); }
+.ch-mlay { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 20px; align-items: start; }
+.ch-mlist { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#changes h3.ch-mlh { padding: 4px 10px 8px; }
+#changes button.ch-mcase { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: #C9CFDB; font: 500 13px/1.35 var(--sans); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+#changes button.ch-mcase:hover { background: #141925; }
+#changes button.ch-mcase.on { background: var(--sel-bg); border-color: var(--primary); color: #FFFFFF; }
+.ch-mcase i { font-style: normal; font-size: 12px; font-weight: 400; }
+.ch-tok { color: var(--good); } .ch-tbad { color: var(--bad); } .ch-tatt { color: var(--attention); }
+.ch-mpath { padding: 16px; }
+.ch-mgrid { display: grid; grid-template-columns: 130px 22px minmax(0, 196fr) 22px minmax(0, 200fr) minmax(0, 540fr); }
+.ch-mgrid.only { grid-template-columns: 200px 22px minmax(0, 420px); }
+.ch-mcols { display: contents; font-size: 12px; color: var(--soft); font-weight: 500; }
+.ch-mcols > * { padding-bottom: 10px; }
+.ch-mst { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ch-mlbl { display: none; font-size: 12px; color: var(--soft); }
+.ch-mbrs { min-width: 0; }
+.ch-mbr { display: grid; grid-template-columns: 44px minmax(0, 268fr) 22px minmax(0, 200fr); position: relative; }
+.ch-mbrs .ch-mbr { padding-bottom: 18px; } .ch-mbrs .ch-mbr.last, .ch-mbrs .ch-mbr.one { padding-bottom: 0; }
+.ch-mbrs .ch-mbr:before { content: ""; position: absolute; left: 21px; top: 0; bottom: 0; width: 1px; background: #4A5675; }
+.ch-mbrs .ch-mbr.first:before { top: 22px; } .ch-mbrs .ch-mbr.last:before { bottom: auto; height: 22px; } .ch-mbrs .ch-mbr.one:before { display: none; }
+.ch-mbrs .ch-mbr:not(.first):not(.one) > .ch-ar:first-child { margin-left: 21px; }
+.ch-ar { height: 1px; background: #4A5675; margin-top: 22px; position: relative; }
+.ch-ar:after { content: ""; position: absolute; right: 1px; top: -3px; width: 6px; height: 6px; border: solid #4A5675; border-width: 1px 1px 0 0; transform: rotate(45deg); }
+#changes button.ch-step { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; min-height: 44px; padding: 7px 9px; border: 1px solid #384158; border-radius: 9px; background: var(--card); color: var(--mid); font: 500 12.5px/1.35 var(--sans); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+#changes button.ch-step:hover { border-color: #6B7690; }
+#changes button.ch-step.changed { border-color: #A87420; background: #1D1810; color: #FFFFFF; } #changes button.ch-step.changed:hover { border-color: var(--attention); }
+#changes button.ch-step.related { border-color: #4F62A8; background: #12182A; color: #FFFFFF; }
+#changes button.ch-step.sel { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ch-step .f { font: 400 12px/1.4 var(--mono); color: var(--soft); } .ch-step.changed .f { color: #C9B48A; } .ch-step .t { font-size: 12px; margin-top: 2px; }
+#changes button.ch-fold { width: 100%; min-height: 32px; padding: 4px 9px; border: 1px dashed #4A5675; border-radius: 9px; background: transparent; color: var(--soft); font: 500 12px/1.35 var(--sans); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+#changes button.ch-fold:hover { color: var(--text); } #changes button.ch-fold.beside { border-color: #A87420; color: #C9B48A; }
+#changes p.ch-mfoot { margin-top: 12px; }
+.ch-mstick { position: sticky; bottom: 12px; z-index: 2; }
+.ch-mdet { background: #151A25; border-color: #384158; box-shadow: 0 -8px 24px rgba(0, 0, 0, .45); max-height: 40vh; overflow: auto; }
+.ch-mrule { display: flex; gap: 12px; align-items: flex-start; } .ch-mrule p { max-width: 78ch; }
+.ch-mleg { display: inline-flex; align-items: center; gap: 7px; } .ch-mleg i { width: 16px; height: 12px; border: 1px solid #384158; border-radius: 4px; background: var(--card); }
+.ch-mleg i.changed { border-color: #A87420; background: #1D1810; } .ch-mleg i.related { border-color: #4F62A8; background: #12182A; }
+.ch-mrest { border-top: 1px solid var(--border); padding-top: 16px; }
+.ch-mfiles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 10px 20px; }
+.ch-mfiles li { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 1180px) { .ch-mlay { grid-template-columns: minmax(0, 1fr); } .ch-mgrid, .ch-mgrid.only, .ch-mbr { grid-template-columns: minmax(0, 1fr); gap: 10px; } .ch-mcols, .ch-ar, .ch-mbrs .ch-mbr:before { display: none; } .ch-mlbl { display: block; } }
 .ch-spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--border2); border-top-color: var(--accent); border-radius: 50%; animation: ch-spin 1s linear infinite; }
 @keyframes ch-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ch-spin { animation: none; } }

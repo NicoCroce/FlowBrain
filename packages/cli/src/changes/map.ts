@@ -2,14 +2,15 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { flowNetwork, traceability, traceView, traceWalks, cmp, withPrefix, type Card, type ChangeCase, type ChangeMap, type ChangeMapNode, type CoverageRatio, type FlowNetwork, type LineCoverage, type NetworkEntry, type Registry, type Step, type TraceView, type TraceWalk, type Traceability } from "@flowbrain/core";
 import { registryViewerData } from "../brains.js";
+import { casePaths } from "./paths.js";
 
 /**
- * The map of a change ("Map 2D" of the change's detail): the end-to-end chain (screen → hook → endpoint → service →
- * repository → table, across brains) of the pieces the change touches, with the use cases each piece belongs to.
+ * The map of a change: the end-to-end chain (screen → hook → endpoint → service → repository → table, across brains) of the
+ * pieces the change touches, and the same read by use case, path by path (`paths.ts`), which is what the screen shows.
  *
- * It is the same reading the viewer does in the browser (`flowNetwork` over the same entry, `traceability` and `traceView`
- * of each piece), computed here over a registry whose brain may be a copy indexed from the change's code. Nothing is cut:
- * whatever could not be placed or measured goes to `notices`.
+ * The chain is the same reading the viewer does in the browser (`flowNetwork` over the same entry, `traceability` and
+ * `traceView` of each piece), computed here over a registry whose brain may be a copy indexed from the change's code.
+ * Nothing is cut: what changes and is no step goes to `unplaced`, and what could not be measured, to `notices`.
  */
 
 export interface MapInput {
@@ -104,13 +105,13 @@ function linesOf(ref: string): { file: string; from: number; to: number } | { fi
 
 export async function changeMap(input: MapInput): Promise<ChangeMap> {
   const notices: string[] = [];
-  const empty = (why: string): ChangeMap => ({ brains: [], nodes: [], edges: [], notices: [...notices, why] });
+  const empty = (why: string): ChangeMap => ({ brains: [], nodes: [], edges: [], cases: [], unplaced: [], notices: [...notices, why] });
   const data: ViewerData | null = await registryViewerData(input.registry);
   if (!data) return empty("No brain of the registry is indexed: there is no map to draw.");
   const brainNames = (data.brains as Array<{ name: string }>).map((b) => b.name);
   const ownParts = input.own.filter((p) => brainNames.includes(p.brain));
   for (const p of input.own) if (!ownParts.includes(p)) notices.push(`Brain ${p.brain} is not indexed in the registry: there is no map to draw.`);
-  if (!ownParts.length) return { brains: [], nodes: [], edges: [], notices: notices };
+  if (!ownParts.length) return { brains: [], nodes: [], edges: [], cases: [], unplaced: [], notices: notices };
   // From here on every file and symbol of the change carries its brain: two packages can have the same path.
   const changed = new Map<string, { path: string; lines: Set<number> }>(ownParts.flatMap((p) => [...p.changed].map(([k, v]) => [`${p.brain}/${k}`, v] as const)));
   const ownPaths = ownParts.flatMap((p) => p.changedPaths.map((path) => ({ part: p, path, file: `${p.brain}/${p.repo}:${path}` })));
@@ -151,6 +152,23 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
     }
   }
 
+  // ------------------------------------------------------------------ the code index: who calls whom, symbol by symbol
+  const symbolIds: string[] = [];
+  const symbolLine = new Map<string, number>();
+  for (const [file, list] of (data.code?.files ?? []) as Array<[string, Array<[string, string, number]>]>) for (const x of list) { symbolIds.push(`m:${file}#${x[0]}`); symbolLine.set(`m:${file}#${x[0]}`, x[2]); }
+  /** Classes: they are built, not called, and what their body touches is already in each of their methods. */
+  const classes = new Set<string>();
+  for (const [file, list] of (data.code?.files ?? []) as Array<[string, Array<[string, string, number]>]>) for (const x of list) if (x[1] === "class") classes.add(`m:${file}#${x[0]}`);
+  const codeCallers = new Map<string, string[]>();
+  /** Generic executors: what they run is what each caller passes to them, so a call of theirs is never of everyone. */
+  const executors = new Set<string>();
+  for (const [to, from, , extra] of data.code?.call ?? []) {
+    const a = symbolIds[from], b = symbolIds[to];
+    if (!a || !b) continue;
+    (codeCallers.get(b) ?? codeCallers.set(b, []).get(b)!).push(a);
+    if (extra?.dispatch) executors.add(a);
+  }
+
   // ------------------------------------------------------------------ where each node lives (repo:path, no brain prefix)
   const screens = new Map(((data.screens ?? []) as unknown as Array<{ id: string; components?: string[]; evidence?: string }>).map((s) => [s.id, s]));
   /** Files (`repo:path`, with no brain prefix) that define a piece, for what is not a method. */
@@ -182,6 +200,43 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
     const sharp = rest.indexOf("#");
     const brain = rest.slice(0, rest.indexOf("/"));
     return { brain: brain, file: m ? fileOfEvidence(m.ev)! : stripBrain(rest.slice(0, sharp), brain), symbol: m ? m.symbol : rest.slice(sharp + 1) };
+  };
+
+  /**
+   * The lines of each screen's route: several share one file of routes, and a new one does not change its neighbours. A route
+   * ends where the next one starts; the last one is taken to be as long as the shortest of its file.
+   */
+  const routeLines = new Map<string, { file: string; from: number; to: number }>();
+  {
+    const inFile = new Map<string, Array<{ id: string; line: number }>>();
+    for (const n of dataNodes) {
+      if (n.t !== "screen") continue;
+      const ev = screens.get(n.id)?.evidence, line = lineOfEvidence(ev), file = fileOfEvidence(ev);
+      if (file && line !== null) (inFile.get(`${brainOf(n.c)}/${file}`) ?? inFile.set(`${brainOf(n.c)}/${file}`, []).get(`${brainOf(n.c)}/${file}`)!).push({ id: n.id, line: line });
+    }
+    for (const [file, list] of inFile) {
+      const lines = [...new Set(list.map((x) => x.line))].sort((a, b) => a - b);
+      const shortest = Math.min(...lines.slice(1).map((l, i) => l - lines[i]!), Number.MAX_SAFE_INTEGER);
+      for (const x of list) {
+        const next = lines.find((l) => l > x.line);
+        routeLines.set(x.id, { file: file, from: x.line, to: next !== undefined ? next - 1 : lines.length > 1 ? x.line + shortest - 1 : Number.MAX_SAFE_INTEGER });
+      }
+    }
+  }
+  const linesOfFile = new Map<string, Set<number>>();
+  for (const [key, info] of changed) {
+    const f = key.slice(0, key.lastIndexOf("#"));
+    const all = linesOfFile.get(f) ?? linesOfFile.set(f, new Set()).get(f)!;
+    for (const l of info.lines) all.add(l);
+  }
+  const ownFiles = new Set(ownPaths.map((p) => p.file));
+  /** A screen changes with the component it draws or with the lines of its own route. */
+  const screenChanged = (id: string): boolean => {
+    const n = byId.get(id), s = screens.get(id);
+    if (!n) return false;
+    const b = brainOf(n.c), route = routeLines.get(id);
+    if ((s?.components ?? []).some((c) => { const f = `${b}/${stripBrain(fileOfEvidence(c)!, b)}`; return ownFiles.has(f) && f !== route?.file; })) return true;
+    return !!route && [...(linesOfFile.get(route.file) ?? [])].some((l) => l >= route.from && l <= route.to);
   };
 
   // ------------------------------------------------------------------ origins
@@ -226,7 +281,7 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
     for (const ep of endpointsOfFile.get(key.split("#")[0]!) ?? []) if (changed.get(key)!.lines.has(ep.line) && network.type[ep.id] && !own.includes(ep.id)) own.push(ep.id);
     if (!own.length) {
       // Not a method of any walk: the components, screens or file of the graph that live in its file.
-      const nodes = nodesOfFile.get(key.split("#")[0]!) ?? [];
+      const nodes = (nodesOfFile.get(key.split("#")[0]!) ?? []).filter((id) => byId.get(id)!.t !== "screen" || screenChanged(id));
       const first = nodes.filter((id) => byId.get(id)!.t !== "file");
       own.push(...(first.length ? first : nodes));
     }
@@ -236,24 +291,18 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
   // A changed file with no symbol at all (a template, a view): it is its file's pieces that changed.
   const withSymbols = new Set(sourceKeys.map((k) => k.split("#")[0]!));
   const changedSymbolPaths = new Set(ownParts.flatMap((p) => [...p.changed.values()].map((v) => `${p.brain}/${p.repo}:${v.path}`)));
-  let withoutSymbols = 0;
+  const withoutSymbols: string[] = [];
   for (const { path, file } of [...ownPaths].sort((a, b) => cmp(a.file, b.file))) {
     if (TEST_FILE.test(path)) continue;
     if (withSymbols.has(file) || changedSymbolPaths.has(file)) continue;
     const nodes = (nodesOfFile.get(file) ?? []).filter((id) => byId.get(id)!.t !== "file");
     const use = nodes.length ? nodes : (nodesOfFile.get(file) ?? []);
     if (use.length) for (const id of use) origins.add(id);
-    else withoutSymbols++;
+    else withoutSymbols.push(file);
   }
 
   // ------------------------------------------------------------------ the chain of each origin, joined
-  interface Piece {
-    id: string;
-    t: Traceability["nodes"][number];
-    key: number | null;
-    dist: number;
-  }
-  const pieces = new Map<string, Piece>();
+  const pieces = new Map<string, { id: string; t: Traceability["nodes"][number] }>();
   const edgeMap = new Map<string, { from: string; to: string; verb: string; crosses: boolean }>();
   const originList = [...origins].sort(cmp);
   for (const origin of originList) {
@@ -264,12 +313,7 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
     }
     if (r.truncated) notices.push(`The chain of ${origin} was cut: ${r.truncated.shown} of ${r.truncated.total} pieces kept.`);
     const v: TraceView = traceView(r, walks, false);
-    for (const x of v.nodes) {
-      const k = v.column[x.id];
-      const old = pieces.get(x.id);
-      if (!old) pieces.set(x.id, { id: x.id, t: x, key: k ? k.key : null, dist: x.dist });
-      else if (k && (old.key === null || k.key < old.key)) old.key = k.key;
-    }
+    for (const x of v.nodes) if (!pieces.has(x.id)) pieces.set(x.id, { id: x.id, t: x });
     for (const e of v.edges) {
       if (e.verb === "contains" || e.from === e.to) continue;
       edgeMap.set(`${e.from}\u0000${e.to}\u0000${e.verb}`, { from: e.from, to: e.to, verb: e.verb, crosses: e.crosses });
@@ -287,16 +331,16 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
   for (const p of pieces.values()) if (p.t.type === "method" && p.t.file) filesWithMethod.add(p.t.file);
   const dropped = new Set<string>();
   for (const p of pieces.values()) if (p.t.type === "file" && filesWithMethod.has(p.id)) dropped.add(p.id);
+  // What an executor runs is joined to whoever asked for it: left on the executor too, everyone would reach everything.
+  const into = new Map<string, Set<string>>();
+  for (const e of edges) (into.get(e.to) ?? into.set(e.to, new Set()).get(e.to)!).add(e.from);
+  edges = edges.filter((e) => !executors.has(e.from) || ![...(into.get(e.from) ?? [])].some((caller) => into.get(e.to)!.has(caller)));
   // The edges of a file that is not drawn go to its methods, so nobody is left hanging.
   edges = edges.filter((e) => !dropped.has(e.from) && !dropped.has(e.to));
   const linked = new Set(edges.flatMap((e) => [e.from, e.to]));
   // A piece with no relation left is no part of a chain: a service that only contained, an origin with nothing around it.
   const inMap = new Set([...pieces.keys()].filter((id) => keep(id) && !dropped.has(id) && linked.has(id)));
-  const notInMap = sourceKeys.filter((key) => !(standIn.get(key) ?? []).some((id) => inMap.has(id)));
-  if (notInMap.length) notices.push(`${notInMap.length} changed ${notInMap.length === 1 ? "symbol is" : "symbols are"} in no chain of the index (nothing reaches them nor do they reach anything the map draws): ${notInMap.map((k) => k.slice(k.indexOf("/") + 1)).join(", ")}.`);
-  if (withoutSymbols) notices.push(`${withoutSymbols} changed ${withoutSymbols === 1 ? "file has" : "files have"} no symbol the index knows and no screen or component either: nothing to draw for ${withoutSymbols === 1 ? "it" : "them"}.`);
   if (!inMap.size && !changed.size && !ownPaths.length) notices.push("The change touches no file: there is no map to draw.");
-  else if (!inMap.size) notices.push("None of the changed code is in a chain of the index: the map is empty.");
   edges = edges.filter((e) => inMap.has(e.from) && inMap.has(e.to));
 
   // ------------------------------------------------------------------ symbol ranges (coverage and use cases)
@@ -368,16 +412,20 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
   interface Draft {
     id: string;
     node: ChangeMapNode;
-    base: number;
     file: string | null;
     start: number | null;
     end: number | null;
   }
   const drafts = new Map<string, Draft>();
-  const codeLayer = (x: Traceability["nodes"][number]) => (x.type === "method" ? (x.codeLayer && x.codeLayer !== "otros" ? x.codeLayer : "no_layer") : null);
-  for (const id of [...inMap].sort(cmp)) {
-    const p = pieces.get(id)!;
-    const x = p.t;
+  const codeLayer = (x: { type: string; codeLayer?: string | undefined }) => (x.type === "method" ? (x.codeLayer && x.codeLayer !== "otros" ? x.codeLayer : "no_layer") : null);
+  /** A piece as the map shows it: one of the chains, one only the paths go through, or one only the code index knows. */
+  const draft = async (id: string): Promise<void> => {
+    if (drafts.has(id)) return;
+    const method = network.method[id], side = !network.type[id];
+    const x = pieces.get(id)?.t ?? {
+      id: id, type: side ? "method" : network.type[id]!, name: side ? id.slice(id.lastIndexOf("#") + 1) : network.name[id]!,
+      c: side ? brainNames.indexOf(id.slice(2, id.indexOf("/"))) : network.brain[id]!, codeLayer: method?.layer ?? (side ? "interface" : undefined), ev: method?.ev ?? (side ? `${stripBrain(id.slice(2, id.lastIndexOf("#")), id.slice(2, id.indexOf("/")))}#L${symbolLine.get(id) ?? 1}` : undefined),
+    };
     const brain = brainOf(x.c as number);
     const own = ownBrains.has(brain);
     let file: string | null = null; // repo:path, no brain prefix
@@ -418,7 +466,7 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
         else if (fs.some((f) => related?.has(f))) state = "related";
       } else if (x.type === "screen") {
         ev = screens.get(id)?.evidence ?? null;
-        if (own && fs.some((f) => changedFiles.has(`${brain}/${f}`))) state = "changed";
+        if (own && screenChanged(id)) state = "changed";
         else if (fs.some((f) => related?.has(f))) state = "related";
       } else if (x.type === "file" || x.type === "component") {
         ev = file;
@@ -435,7 +483,6 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
     }
     drafts.set(id, {
       id: id,
-      base: x.layer + (p.key !== null && x.type === "method" ? p.key / 10 : 0),
       file: file,
       start: start,
       end: end,
@@ -443,10 +490,9 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
         id: id,
         type: x.type,
         layer: codeLayer(x),
-        front: x.type === "method" ? !!network.method[id]?.front : false,
+        front: x.type === "method" ? (side ? true : !!method?.front) : false,
         name: x.name,
         brain: brain,
-        column: 0,
         state: state,
         cases: [],
         coverage: coverage,
@@ -454,64 +500,112 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
         file: part && inPart !== null && part.changedPaths.includes(inPart) ? rel : null,
       },
     });
+  };
+  for (const id of [...inMap].sort(cmp)) await draft(id);
+
+  // ------------------------------------------------------------------ what the walks leave out
+  // A component that only draws reaches no data, so no walk keeps it. If it changes, it hangs from whoever draws it.
+  const aside = new Map<string, string[]>();
+  const sideIds = new Set<string>();
+  for (const key of sourceKeys) {
+    const mid = `m:${key}`;
+    if (network.type[mid]) continue;
+    const seen = new Set([mid]), queue = [mid];
+    const links: Array<[string, string]> = [];
+    let found = false;
+    for (let i = 0; i < queue.length; i++) for (const c of codeCallers.get(queue[i]!) ?? []) {
+      if (TEST_FILE.test(c.slice(0, c.lastIndexOf("#")))) continue;
+      links.push([c, queue[i]!]);
+      if (network.type[c]) found = true;
+      else if (!seen.has(c)) { seen.add(c); queue.push(c); }
+    }
+    if (!found || (classes.has(mid) && Object.keys(network.method).some((m) => m.startsWith(`${mid}.`)))) continue;
+    for (const [from, to] of links) { const l = aside.get(from) ?? aside.set(from, []).get(from)!; if (!l.includes(to)) l.push(to); }
+    for (const x of seen) sideIds.add(x);
   }
-  if (approximated) notices.push("Some symbols have no recorded end line in the index: each one was taken to end where the next starts, so its coverage and its use cases may include a few lines beside it.");
 
   // ------------------------------------------------------------------ use cases
-  const down = new Map<string, string[]>();
-  const up = new Map<string, string[]>();
-  for (const e of edges) {
-    (down.get(e.from) ?? down.set(e.from, []).get(e.from)!).push(e.to);
-    (up.get(e.to) ?? up.set(e.to, []).get(e.to)!).push(e.from);
-  }
-  const reach = (seeds: string[], next: Map<string, string[]>) => {
-    const seen = new Set(seeds);
-    const queue = [...seeds];
-    for (let i = 0; i < queue.length; i++) for (const y of next.get(queue[i]!) ?? []) if (!seen.has(y)) { seen.add(y); queue.push(y); }
-    return seen;
-  };
-  // The map's pieces by file (with the brain), for the rule's `repo:path#Ln`.
-  const byFile = new Map<string, Draft[]>();
-  for (const d of drafts.values()) {
-    if (!d.file) continue;
-    const k = `${d.node.brain}\u0000${d.file}`;
-    (byFile.get(k) ?? byFile.set(k, []).get(k)!).push(d);
-  }
-  for (const d of drafts.values()) if (d.node.type === "screen") for (const f of filesOf(d.id)) {
-    const k = `${d.node.brain}\u0000${f}`;
-    if (!(byFile.get(k) ?? []).includes(d)) (byFile.get(k) ?? byFile.set(k, []).get(k)!).push(d);
-  }
-  for (const c of [...input.cases].sort((a, b) => cmp(a.id, b.id))) {
-    const featureBrain = c.feature.id.includes("/") ? c.feature.id.slice(0, c.feature.id.indexOf("/")) : null;
-    const seeds = new Set<string>();
-    for (const rule of c.rules) {
-      for (const raw of rule.files) {
-        let ref = raw;
-        let brain = featureBrain;
-        const i = ref.indexOf("/");
-        if (i > 0 && brainNames.includes(ref.slice(0, i)) && ref.indexOf(":") > i) {
-          brain = ref.slice(0, i);
-          ref = ref.slice(i + 1);
-        }
-        const { file, from, to } = linesOf(ref);
-        const pools = brain ? [byFile.get(`${brain}\u0000${file}`) ?? []] : brainNames.map((b) => byFile.get(`${b}\u0000${file}`) ?? []);
-        let pool = pools.flat();
-        if (!pool.length && brain) pool = brainNames.flatMap((b) => byFile.get(`${b}\u0000${file}`) ?? []);
-        if (!pool.length) continue;
-        const methods = pool.filter((d) => d.node.type === "method");
-        const hit = from === null ? methods : methods.filter((d) => d.start !== null && d.end !== null && d.start <= to! && from <= d.end);
-        // No method holds the line (a screen, a component, a file): the piece of that file stands for it.
-        const use = hit.length ? hit : from === null && methods.length ? methods : pool.filter((d) => d.node.type !== "method");
-        for (const d of use) seeds.add(d.id);
-      }
+  /** The pieces by file (with the brain), for a rule's `repo:path#Ln`. */
+  const byFile = new Map<string, string[]>();
+  const inFile = (file: string, id: string) => { const l = byFile.get(file) ?? byFile.set(file, []).get(file)!; if (!l.includes(id)) l.push(id); };
+  for (const id of [...Object.keys(network.method), ...sideIds]) inFile(id.slice(2, id.lastIndexOf("#")), id);
+  for (const n of dataNodes) if (["screen", "component", "endpoint"].includes(n.t)) for (const f of filesOf(n.id)) inFile(`${brainOf(n.c)}/${f}`, n.id);
+  const spanOf = async (id: string) => {
+    if (!id.startsWith("m:")) {
+      const route = routeLines.get(id);
+      return route && byId.get(id)?.t === "screen" ? { line: route.from, end: route.to } : null;
     }
-    if (!seeds.size) continue;
-    const list = [...seeds].sort(cmp);
-    const members = new Set([...reach(list, down), ...reach(list, up)]);
-    for (const id of members) drafts.get(id)?.node.cases.push(c.id);
+    const brain = id.slice(2, id.indexOf("/"));
+    return rangeOf(brain, stripBrain(id.slice(2, id.lastIndexOf("#")), brain), id.slice(id.lastIndexOf("#") + 1));
+  };
+  const piecesOf = async (raw: string, featureBrain: string | null): Promise<string[]> => {
+    let ref = raw, brain = featureBrain;
+    const i = ref.indexOf("/");
+    if (i > 0 && brainNames.includes(ref.slice(0, i)) && ref.indexOf(":") > i) {
+      brain = ref.slice(0, i);
+      ref = ref.slice(i + 1);
+    }
+    const { file, from, to } = linesOf(ref);
+    let pool = brain ? (byFile.get(`${brain}/${file}`) ?? []) : [];
+    if (!pool.length) pool = brainNames.flatMap((b) => byFile.get(`${b}/${file}`) ?? []);
+    const methods = pool.filter((id) => id.startsWith("m:"));
+    if (from === null) return methods.length ? methods : pool;
+    const hits: Array<{ id: string; size: number }> = [];
+    for (const id of pool) {
+      // A screen is also in the file of its page, where the lines of its route say nothing.
+      if (byId.get(id)?.t === "screen" && routeLines.get(id)?.file !== `${brain}/${file}`) continue;
+      const s = await spanOf(id);
+      if (s && s.line <= to! && from <= s.end) hits.push({ id: id, size: s.end - s.line });
+    }
+    // The innermost one: a function inside a hook, not the hook.
+    const least = Math.min(...hits.map((h) => h.size));
+    const inner = hits.filter((h) => h.size === least).map((h) => h.id);
+    // No piece holds the line (a component's page, a file): the one of that file that is not a method stands for it.
+    return inner.length ? inner : pool.filter((id) => byId.get(id)?.t === "component");
+  };
+  const slug = (id: string) => id.slice(id.indexOf("/") + 1);
+  const featuresOf = new Map<string, Set<string>>();
+  for (const f of (data.features ?? []) as unknown as Card[]) for (const w of f.walks ?? []) (featuresOf.get(w.endpoint) ?? featuresOf.set(w.endpoint, new Set()).get(w.endpoint)!).add(slug(f.id));
+  const cases = [];
+  for (const c of input.cases) {
+    const featureBrain = c.feature.id.includes("/") ? c.feature.id.slice(0, c.feature.id.indexOf("/")) : null;
+    const rules = [];
+    for (const rule of c.rules) rules.push({ id: rule.id, pieces: [...new Set((await Promise.all(rule.files.map((f) => piecesOf(f, featureBrain)))).flat())] });
+    cases.push({ id: c.id, rules: rules, features: new Set([c.feature.id, ...(c.twins ?? [])].map(slug)) });
   }
+  for (const id of sideIds) await draft(id);
+  const changedIds = new Set([...drafts.values()].filter((d) => d.node.state === "changed").map((d) => d.id));
+  for (const key of sourceKeys) for (const id of standIn.get(key) ?? []) if (id.startsWith("m:")) changedIds.add(id);
+  const read = casePaths({ network: network, walks: walks, executors: executors, classes: classes, aside: aside, changed: changedIds, cases: cases, featuresOf: featuresOf });
+  const ofCase = new Map<string, Set<string>>();
+  for (const c of read.cases) {
+    const ids = [...c.paths.flatMap((p) => [...p.from.flat(), ...p.entry, ...p.branches.flatMap((b) => [...b.steps, ...b.data])].map((x) => x.id)), ...c.others];
+    for (const id of ids) await draft(id);
+    if (c.id) for (const id of ids) if (!c.others.includes(id)) (ofCase.get(id) ?? ofCase.set(id, new Set()).get(id)!).add(c.id);
+  }
+  if (!read.cases.some((c) => c.paths.length) && (changed.size || ownPaths.length)) notices.push("None of the changed code is in a chain of the index: the map is empty.");
+  for (const [id, xs] of ofCase) drafts.get(id)!.node.cases = [...xs].sort(cmp);
 
-  // ------------------------------------------------------------------ columns, brains
+  // ------------------------------------------------------------------ what changes and is no step
+  const unplaced = new Map<string, string[]>();
+  const toDiff = (file: string) => {
+    const brain = file.slice(0, file.indexOf("/")), f = stripBrain(file, brain), part = partOf(brain, f);
+    return part ? withPrefix(f.slice(part.repo.length + 1), part.prefix) : f;
+  };
+  const drawnMethods = [...read.placed].filter((id) => id.startsWith("m:"));
+  for (const key of sourceKeys) {
+    const mid = `m:${key}`;
+    // Its own step, the endpoint or table it stands for, or, for a class, any of its methods.
+    if ((standIn.get(key) ?? []).concat(mid).some((id) => read.placed.has(id)) || drawnMethods.some((m) => m.startsWith(`${mid}.`))) continue;
+    const file = key.slice(0, key.lastIndexOf("#"));
+    if ([...read.placed].some((id) => byId.get(id)?.t === "table" && filesOf(id).some((f) => `${brainOf(byId.get(id)!.c)}/${f}` === file))) continue;
+    (unplaced.get(toDiff(file)) ?? unplaced.set(toDiff(file), []).get(toDiff(file))!).push(key.slice(key.lastIndexOf("#") + 1));
+  }
+  for (const f of withoutSymbols) if (!unplaced.has(toDiff(f))) unplaced.set(toDiff(f), []);
+
+  if (approximated) notices.push("Some symbols have no recorded end line in the index: each one was taken to end where the next starts, so its coverage and its use cases may include a few lines beside it.");
+
+  // ------------------------------------------------------------------ brains
   // The brains in the direction of the calls: the one that calls others the most and receives the least goes first.
   const brainIndex = new Map<string, number>();
   const present: string[] = [];
@@ -529,52 +623,8 @@ export async function changeMap(input: MapInput): Promise<ChangeMap> {
   const brains = present.sort((a, b) => (balance.get(a) ?? 0) - (balance.get(b) ?? 0) || brainNames.indexOf(a) - brainNames.indexOf(b));
   brains.forEach((b, i) => brainIndex.set(b, i));
 
-  for (const brain of brains) {
-    const own = [...drafts.values()].filter((d) => d.node.brain === brain).sort((a, b) => a.base - b.base || cmp(a.id, b.id));
-    // The diagram's order: one column for each distinct place (kind, then layer and order of calls for the methods).
-    const rank = new Map<number, number>();
-    for (const d of own) if (!rank.has(d.base)) rank.set(d.base, rank.size);
-    const inside = edges.filter((e) => drafts.get(e.from)!.node.brain === brain && drafts.get(e.to)!.node.brain === brain).sort((a, b) => cmp(a.from, b.from) || cmp(a.to, b.to) || cmp(a.verb, b.verb));
-    const out = new Map<string, string[]>();
-    for (const e of inside) (out.get(e.from) ?? out.set(e.from, []).get(e.from)!).push(e.to);
-    // Depth-first, without recursion: the edges that go back (a cycle) are left out of the order; the rest keeps going to the right.
-    const state = new Map<string, 1 | 2>();
-    const finish: string[] = [];
-    const forward = new Map<string, string[]>();
-    const hasIn = new Set(inside.map((e) => e.to));
-    for (const root of [...own.filter((d) => !hasIn.has(d.id)), ...own]) {
-      if (state.has(root.id)) continue;
-      const stack: Array<[string, number]> = [[root.id, 0]];
-      state.set(root.id, 1);
-      forward.set(root.id, []);
-      while (stack.length) {
-        const top = stack[stack.length - 1]!;
-        const list = out.get(top[0]) ?? [];
-        if (top[1] < list.length) {
-          const h = list[top[1]++]!;
-          if (state.get(h) === 1) continue;
-          forward.get(top[0])!.push(h);
-          if (!state.has(h)) {
-            state.set(h, 1);
-            forward.set(h, []);
-            stack.push([h, 0]);
-          }
-        } else {
-          state.set(top[0], 2);
-          finish.push(top[0]);
-          stack.pop();
-        }
-      }
-    }
-    const level = new Map(own.map((d) => [d.id, rank.get(d.base)!]));
-    for (const id of finish.reverse()) for (const h of forward.get(id) ?? []) if (level.get(h)! < level.get(id)! + 1) level.set(h, level.get(id)! + 1);
-    const used = [...new Set(level.values())].sort((a, b) => a - b);
-    const dense = new Map(used.map((v, i) => [v, i]));
-    for (const d of own) d.node.column = dense.get(level.get(d.id)!)!;
-  }
-
-  const nodes = [...drafts.values()].map((d) => ({ ...d.node, cases: [...new Set(d.node.cases)].sort(cmp) }));
-  nodes.sort((a, b) => brainIndex.get(a.brain)! - brainIndex.get(b.brain)! || a.column - b.column || cmp(a.type, b.type) || cmp(a.id, b.id));
+  const nodes = [...drafts.values()].map((d) => ({ ...d.node }));
+  nodes.sort((a, b) => brainIndex.get(a.brain)! - brainIndex.get(b.brain)! || cmp(a.type, b.type) || cmp(a.id, b.id));
   const outEdges = edges.map((e) => ({ from: e.from, to: e.to, verb: e.verb, crosses: drafts.get(e.from)!.node.brain !== drafts.get(e.to)!.node.brain })).sort((a, b) => cmp(a.from, b.from) || cmp(a.to, b.to) || cmp(a.verb, b.verb));
-  return { brains: brains, nodes: nodes, edges: outEdges, notices: notices };
+  return { brains: brains, nodes: nodes, edges: outEdges, cases: read.cases, unplaced: [...unplaced].sort((a, b) => cmp(a[0], b[0])).map(([path, symbols]) => ({ path: path, symbols: symbols.sort(cmp) })), notices: notices };
 }

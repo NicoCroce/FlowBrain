@@ -7,7 +7,7 @@
  * - The list reads once and, while there are analyses running (`analyzing > 0`), asks again every 4 s repainting only the
  *   parts that change, so the search, the focus and the scroll stay where they are.
  * - The detail's head and "Code" come from `detail` (git and the host) and do not wait for the analysis; "Summary", "Tests"
- *   and "Map 2D" show the stage ("Copying the code…", "Indexing…") and ask every 1.5 s until it is done or failed.
+ *   and "Map" show the stage ("Copying the code…", "Indexing…") and ask every 1.5 s until it is done or failed.
  * - Diffs are asked per file when its block gets near the screen (IntersectionObserver; without it, all, four at a time).
  *   A diff is never cut: one of more than 1500 lines starts folded, saying how many it has, with "Open".
  * - Everything that comes from outside (titles, branches, paths, code, errors) goes through `esc`.
@@ -43,7 +43,7 @@ export const CHANGES_JS = String.raw`
   var DET = {}, ANA = {}, DIFFS = {}, CONF = {}, UI = null;
   var SPLIT = store(KEY_SPLIT) === "1", LASTHASH = null, SIG = "";
   var QUEUE = [], INFLIGHT = 0, IO = null;
-  var newUi = function () { return { caseSel: "", unc: false, only: false, mapOn: null, mapAll: null, moreCases: false, mapSel: "", opened: {}, full: {}, filter: "all", runErr: "" }; };
+  var newUi = function () { return { caseSel: "", unc: false, mapCase: null, mapAll: false, mapMore: false, mapRest: false, mapOpen: {}, mapWay: {}, moreCases: false, mapSel: "", opened: {}, full: {}, filter: "all", runErr: "" }; };
   UI = newUi();
   var SEEN = (function () { try { var o = JSON.parse(store(KEY_SEEN) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (e) { return {}; } })();
 
@@ -358,7 +358,7 @@ export const CHANGES_JS = String.raw`
   }
   function tabsHtml() {
     var d = detailOf(), A = anaOf(), miss = A ? missingRules(A) : 0;
-    var tabs = [["summary", L("Summary", "Resumen"), ""], ["code", L("Code", "Código"), d ? num(d.files.length) : ""], ["tests", L("Tests", "Pruebas"), miss ? L(num(miss) + " untested", num(miss) + " sin test") : ""], ["map", L("Map 2D", "Mapa 2D"), ""]];
+    var tabs = [["summary", L("Summary", "Resumen"), ""], ["code", L("Code", "Código"), d ? num(d.files.length) : ""], ["tests", L("Tests", "Pruebas"), miss ? L(num(miss) + " untested", num(miss) + " sin test") : ""], ["map", L("Map", "Mapa"), ""]];
     return tabs.map(function (t) {
       var on = CUR.tab === t[0];
       return '<a href="' + link(t[0]) + '"' + (on ? ' class="on" aria-current="page"' : "") + ">" + esc(t[1]) + (t[2] ? "<b>" + esc(t[2]) + "</b>" : "") + "</a>";
@@ -456,12 +456,12 @@ export const CHANGES_JS = String.raw`
   }
   var stageInline = function () { return '<p class="ch-s ch-soft">' + L("It appears when the analysis is done.", "Aparece cuando termine el análisis.") + "</p>"; };
   function touchCard() {
-    var A = anaOf(), mapLink = '<a class="ch-s" href="' + link("map") + '">' + L("See on the map 2D", "Ver en el mapa 2D") + "</a>";
+    var A = anaOf(), mapLink = '<a class="ch-s" href="' + link("map") + '">' + L("See on the map", "Ver en el mapa") + "</a>";
     if (!A) return '<section class="ch-card ch-stack"><div class="ch-row ch-sp"><h2>' + L("What it touches", "Qué toca") + "</h2>" + mapLink + "</div>" + stageInline() + "</section>";
     var col = function (title, items) { return '<div><h3>' + esc(title) + "</h3>" + (items.length ? items.join("") : '<span class="ch-s ch-soft">' + L("None", "Ninguno") + "</span>") + "</div>"; };
     var one = function (t) { return '<span class="ch-s ch-mid">' + t + "</span>"; };
     var inCase = {};
-    var cases = A.cases.map(function (c) { inCase[c.feature.id] = true; return one(esc(caseTitle(c)) + (c.name && c.feature.name ? ' <span class="ch-soft">· ' + esc(c.feature.name) + "</span>" : "")); });
+    var cases = A.cases.map(function (c) { inCase[c.feature.id] = true; (c.twins || []).forEach(function (f) { inCase[f] = true; }); return one(esc(caseTitle(c)) + (c.name && c.feature.name ? ' <span class="ch-soft">· ' + esc(c.feature.name) + "</span>" : "")); });
     A.reach.features.forEach(function (f) { if (!inCase[f.id]) cases.push(one(L("Feature: ", "Funcionalidad: ") + esc(f.name))); });
     return '<section class="ch-card ch-stack" style="gap:16px"><div class="ch-row ch-sp"><h2>' + L("What it touches", "Qué toca") + "</h2>" + mapLink + '</div><div class="ch-cols">' +
       col(L("Use cases", "Casos de uso"), cases) + col(L("Screens", "Pantallas"), A.reach.screens.map(function (s) { return one(esc(s.name)); })) +
@@ -734,7 +734,7 @@ export const CHANGES_JS = String.raw`
         if (!rules.length) return "";
         var cvr = c.coverage && c.coverage.total ? Math.floor(c.coverage.covered * 100 / c.coverage.total) : null;
         return '<section class="ch-card" style="display:flex;flex-direction:column;gap:4px"><div class="ch-row ch-sp" style="padding-bottom:8px"><div class="ch-row"><h2>' + esc(caseTitle(c)) + "</h2>" +
-          (cvr !== null ? chip(cvr >= cov.minimum ? "ch-ok" : "ch-att", L(num(cvr) + " % of " + num(c.coverage.total) + " lines covered", num(cvr) + " % de " + num(c.coverage.total) + " líneas cubiertas")) : chip("", L("No coverage data", "Sin dato de cobertura"))) + (c.how === "reached" ? chip("", L("Uses code that changed", "Usa código que cambió")) : "") + '<span class="ch-s ch-soft">' + esc(c.feature.name) + '</span></div><div class="ch-row ch-s"><a href="' + link("code", { "case": c.id }) + '">' + L("See the code", "Ver código") + '</a><a href="' + link("map", { "case": c.id }) + '">' + L("See on the map 2D", "Ver en el mapa 2D") + "</a></div></div>" +
+          (cvr !== null ? chip(cvr >= cov.minimum ? "ch-ok" : "ch-att", L(num(cvr) + " % of " + num(c.coverage.total) + " lines covered", num(cvr) + " % de " + num(c.coverage.total) + " líneas cubiertas")) : chip("", L("No coverage data", "Sin dato de cobertura"))) + (c.how === "reached" ? chip("", L("Uses code that changed", "Usa código que cambió")) : "") + '<span class="ch-s ch-soft">' + esc(c.feature.name) + '</span></div><div class="ch-row ch-s"><a href="' + link("code", { "case": c.id }) + '">' + L("See the code", "Ver código") + '</a><a href="' + link("map", { "case": c.id }) + '">' + L("See on the map", "Ver en el mapa") + "</a></div></div>" +
           rules.map(function (r) { return ruleHtml({ f: c.feature.id, k: c.feature.id + "|" + r.id, r: r }, A); }).join("") +
           (c.unaffected > 0 ? '<p class="ch-s ch-soft" style="padding-top:8px;border-top:1px solid var(--border)">' + pl(c.unaffected, "more rule of this use case does not change", "more rules of this use case do not change", "regla más de este caso no cambia", "reglas más de este caso no cambian") + "</p>" : "") + "</section>";
       }).join("");
@@ -757,7 +757,7 @@ export const CHANGES_JS = String.raw`
   // ---------- Map ----------
   function mapHtml() {
     return withAnalysis(function (A) {
-      return '<div id="ch-mapctl"></div><section class="ch-card ch-mapsc" id="ch-mapsc"><div id="ch-mapcv"></div></section><div id="ch-maplg"></div><section class="ch-card ch-stack" id="ch-mapdet"></section>';
+      return '<div class="ch-mlay"><nav class="ch-mlist" id="ch-maplist" aria-label="' + esc(L("Use cases", "Casos de uso")) + '"></nav><div class="ch-col" style="gap:16px"><div class="ch-col" style="gap:16px" id="ch-mapmain"></div><div id="ch-mapdet" class="ch-mstick"></div><div id="ch-maprest"></div></div></div>';
     });
   }
   // With many use cases, the ones whose code the change touches go first and the ones that only use that code are one click
@@ -774,9 +774,8 @@ export const CHANGES_JS = String.raw`
   }
   function paintMap() {
     var A = anaOf();
-    if (!A || !window.changesMap || !elem("ch-mapcv")) return;
-    if (!UI.mapOn && A.cases.length > 8 && A.cases.some(function (c) { return c.how === "changed"; })) { UI.mapOn = {}; A.cases.forEach(function (c) { UI.mapOn[c.id] = c.how === "changed"; }); }
-    window.changesMap.paint(A, UI, { split: splitCases, more: moreCasesButton, num: num, L: L, esc: esc, elem: elem, caseTitle: caseTitle, href: href, isPr: isPr() });
+    if (!A || !window.changesMap || !elem("ch-mapmain")) return;
+    keep(function () { window.changesMap.paint(A, UI, { num: num, L: L, esc: esc, elem: elem, caseTitle: caseTitle, href: href, isPr: isPr() }); });
   }
 
   // ---------- Painting the detail ----------
@@ -826,8 +825,8 @@ export const CHANGES_JS = String.raw`
     if (live(ANA[id])) TD = setTimeout(function () { if (showing() && CUR.id === id) loadAnalysis(); }, 1500);
   }
   function applyParams(h) {
-    UI.caseSel = ""; UI.mapOn = null; UI.mapAll = null; UI.moreCases = false; UI.mapSel = ""; UI.fileParam = h.q.file || "";
-    if (h.q["case"]) { UI.caseSel = h.q["case"]; UI.mapOn = {}; UI.mapOn[h.q["case"]] = true; }
+    UI.caseSel = ""; UI.mapCase = null; UI.mapOpen = {}; UI.mapWay = {}; UI.mapMore = false; UI.moreCases = false; UI.mapSel = ""; UI.fileParam = h.q.file || "";
+    if (h.q["case"]) { UI.caseSel = h.q["case"]; UI.mapCase = h.q["case"]; }
   }
   function applyFileParam() {
     if (!UI.fileParam || CUR.tab !== "code" || !detailOf()) return;
@@ -881,11 +880,13 @@ export const CHANGES_JS = String.raw`
       paintFilter();
       return;
     }
-    if (a === "mapcase") { var A3 = anaOf(); if (!A3) return; if (!UI.mapOn) { UI.mapOn = {}; A3.cases.forEach(function (c) { UI.mapOn[c.id] = true; }); } UI.mapOn[k] = !UI.mapOn[k]; paintMap(); return; }
-    if (a === "mapcases") { var A4 = anaOf(); if (!A4) return; UI.mapOn = {}; A4.cases.forEach(function (c) { UI.mapOn[c.id] = k === "all"; }); paintMap(); return; }
-    if (a === "mapwhole") { UI.mapAll = k === "1"; paintMap(); return; }
-    if (a === "morecases") { UI.moreCases = !UI.moreCases; if (CUR.tab === "map") paintMap(); else setPart("ch-ctrl", ctrlHtml()); return; }
-    if (a === "maponly") { UI.only = !UI.only; paintMap(); return; }
+    if (a === "mapcase") { UI.mapCase = k; UI.mapOpen = {}; UI.mapWay = {}; UI.mapMore = false; UI.mapSel = ""; paintMap(); return; }
+    if (a === "mapall") { UI.mapAll = !UI.mapAll; UI.mapOpen = {}; paintMap(); return; }
+    if (a === "mapmore") { UI.mapMore = !UI.mapMore; paintMap(); return; }
+    if (a === "maprest") { UI.mapRest = !UI.mapRest; paintMap(); return; }
+    if (a === "mapfold") { UI.mapOpen[k] = !UI.mapOpen[k]; paintMap(); return; }
+    if (a === "mapway") { var bar = k.indexOf("|"); UI.mapWay[k.slice(bar + 1)] = Number(k.slice(0, bar)); paintMap(); return; }
+    if (a === "morecases") { UI.moreCases = !UI.moreCases; setPart("ch-ctrl", ctrlHtml()); return; }
     if (a === "mapsel") { UI.mapSel = k; paintMap(); return; }
   }
   root.addEventListener("click", function (ev) {

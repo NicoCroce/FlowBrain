@@ -73,6 +73,35 @@ function joinCase(a: ChangeCase, b: ChangeCase): ChangeCase {
   };
 }
 
+const brainOf = (id: string) => (id.includes("/") ? id.slice(0, id.indexOf("/")) : "");
+/**
+ * The same use case written in several brains (the front's and the back's page of one feature): one case, with the rules of
+ * all. It is the same one if its feature, its id and its name are. Two different rules with one id are both kept.
+ */
+export function joinTwins(cases: ChangeCase[]): ChangeCase[] {
+  const groups = new Map<string, ChangeCase[]>();
+  for (const c of cases) {
+    const k = `${c.id.slice(c.id.indexOf("/") + 1)}\u0000${c.name ?? ""}`;
+    (groups.get(k) ?? groups.set(k, []).get(k)!).push(c);
+  }
+  return [...groups.values()].flatMap((g) => {
+    if (g.length === 1 || new Set(g.map((c) => brainOf(c.id))).size !== g.length) return g;
+    const [first, ...rest] = [...g].sort((a, b) => (a.how === b.how ? 0 : a.how === "changed" ? -1 : 1) || cmp(a.id, b.id)) as [ChangeCase, ...ChangeCase[]];
+    // The files of a rule say the repo, not the brain: once joined, each one has to say it.
+    const own = (c: ChangeCase) => c.rules.map((r) => ({ ...r, files: r.files.map((f) => (brainOf(c.id) ? `${brainOf(c.id)}/${f}` : f)) }));
+    return [rest.reduce<ChangeCase>((a, b) => {
+      const used = new Set(a.rules.map((r) => r.id));
+      const more = own(b).map((r) => (used.has(r.id) ? { ...r, id: `${brainOf(b.id)}/${r.id}` } : r));
+      return {
+        ...a, who: a.who ?? b.who, rules: [...a.rules, ...more], unaffected: a.unaffected + b.unaffected,
+        files: [...new Set([...a.files, ...b.files])].sort(cmp),
+        coverage: a.coverage && b.coverage ? { covered: a.coverage.covered + b.coverage.covered, total: a.coverage.total + b.coverage.total } : (a.coverage ?? b.coverage),
+        twins: [...(a.twins ?? []), b.feature.id],
+      };
+    }, { ...first, rules: own(first) })];
+  });
+}
+
 /** What each part of a change said, as one answer with the paths of the clone. */
 export function joinParts(parts: Array<{ prefix: string; analysis: Part }>): Part {
   const own = parts.map(({ prefix, analysis: a }) => ({
@@ -98,7 +127,7 @@ export function joinParts(parts: Array<{ prefix: string; analysis: Part }>): Par
       otherRepos: [...new Set(reaches.flatMap((r) => r.otherRepos))].sort(cmp),
     },
     // The same order as each part: what the change touches first, then what has more rules without a test.
-    cases: [...cases.values()].sort((a, b) => (a.how === b.how ? 0 : a.how === "changed" ? -1 : 1) || missing(b) - missing(a) || cmp(a.name ?? "", b.name ?? "") || cmp(a.feature.name, b.feature.name) || cmp(a.id, b.id)),
+    cases: joinTwins([...cases.values()]).sort((a, b) => (a.how === b.how ? 0 : a.how === "changed" ? -1 : 1) || missing(b) - missing(a) || cmp(a.name ?? "", b.name ?? "") || cmp(a.feature.name, b.feature.name) || cmp(a.id, b.id)),
     withoutCase: own.flatMap((x) => x.withoutCase).sort((a, b) => cmp(a.path, b.path)),
     testFiles: own.flatMap((x) => x.testFiles).sort((a, b) => cmp(a.path, b.path)),
     notices: [...new Set(own.flatMap((x) => x.notices))],

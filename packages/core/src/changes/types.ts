@@ -168,6 +168,7 @@ export interface ChangeRule {
   type: string;
   /** `changed`: the change touches the code that fulfills it. `reached`: that code uses something the change touches. */
   how: "changed" | "reached";
+  /** `repo-x:path#Ln` of the code that fulfills it, with the brain (`web/repo-x:…`) if its case is in several. */
   files: string[];
   tests: Array<{
     file: string;
@@ -189,6 +190,8 @@ export interface ChangeCase {
   name: string | null;
   who: string | null;
   feature: { id: string; name: string };
+  /** The same case is also written in these features, of other brains: their rules are here too. */
+  twins?: string[];
   how: "changed" | "reached";
   /** Only the rules this change affects. */
   rules: ChangeRule[];
@@ -210,8 +213,6 @@ export interface ChangeMapNode {
   front: boolean;
   name: string;
   brain: string;
-  /** Column, from left to right, within its brain. */
-  column: number;
   /** `changed`: this change touches it. `related`: the related pull request touches it. `affected`: it does not change. */
   state: "changed" | "related" | "affected";
   cases: string[];
@@ -223,11 +224,46 @@ export interface ChangeMapNode {
   file: string | null;
 }
 
+export interface ChangeStep {
+  /** The node of the map. */
+  id: string;
+  /** Ids of the case's rules whose code is this step. */
+  rules: string[];
+  /** It hangs from the step before it (a component it draws, a function it runs): it does not lead to the next one. */
+  aside?: true;
+}
+
+/** One way from who uses the product to the data, through one endpoint. Nothing crosses: what two branches share is in both. */
+export interface ChangePath {
+  /** `null`: the path is of the screen alone, it calls no endpoint. */
+  endpoint: string | null;
+  /** The ways to get to the endpoint, each from its start (a screen, a job); the one with more of the change goes first. */
+  from: ChangeStep[][];
+  /** From the endpoint to where the path forks. */
+  entry: ChangeStep[];
+  /** From the fork to the data: what each one reads, writes, publishes or calls outside. */
+  branches: Array<{ steps: ChangeStep[]; data: Array<{ id: string; verbs: string[] }> }>;
+}
+
+export interface ChangeMapCase {
+  /** `ChangeCase.id`; `""` for what changes and is in no case. */
+  id: string;
+  paths: ChangePath[];
+  /** Other endpoints the same screens call for something else. */
+  others: string[];
+  /** Rules whose code is not a step of any path (a schema, a type): id of the rule. */
+  loose: string[];
+}
+
 export interface ChangeMap {
   /** In the direction of the calls. */
   brains: string[];
   nodes: ChangeMapNode[];
   edges: Array<{ from: string; to: string; verb: string; crosses: boolean }>;
+  /** The map read by use case, in the order of the cases. */
+  cases: ChangeMapCase[];
+  /** Changed code that is no step of any path (types, constants, wiring), by file (path in the diff). */
+  unplaced: Array<{ path: string; symbols: string[] }>;
   notices: string[];
 }
 
