@@ -18,6 +18,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { VERSIONS } from "./changelog/content.mjs";
 
 /** Next version: patch, minor, major or an explicit one (x.y.z); without a request, the current one. */
 export function nextVersion(current, requested) {
@@ -37,6 +38,45 @@ export function notesOf(changelog, version) {
   if (i < 0) return null;
   const end = lines.findIndex((l, j) => j > i && l.startsWith("## "));
   return lines.slice(i + 1, end < 0 ? undefined : end).join("\n").trim();
+}
+
+/** The HTML the visual changelog uses, as the Markdown of a GitHub release. */
+const toMarkdown = (html) =>
+  html
+    .replace(/<\/p>\s*<p>/g, "\n\n")
+    .replace(/<\/?(?:strong|b)>/g, "**")
+    .replace(/<\/?(?:em|i)>/g, "_")
+    .replace(/<\/?code>/g, "`")
+    .replace(/<li>/g, "\n- ")
+    .replace(/<a [^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g, "[$2]($1)")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .trim();
+
+/**
+ * What GitHub says of a version (its tag and its release), in English: its entry in the visual changelog, which has both
+ * languages (the package's CHANGELOG is in Spanish). `null` without an entry.
+ */
+export function englishNotes(version, versions = VERSIONS) {
+  const v = versions.find((x) => x.v === version);
+  if (!v) return null;
+  return [
+    toMarkdown(v.summary.en),
+    ...(v.note ? [`> ${toMarkdown(v.note.en)}`] : []),
+    ...v.features.map((f) => `## ${toMarkdown(f.title.en)}\n\n${toMarkdown(f.body.en)}`),
+    `With screenshots: https://nicocroce.github.io/FlowBrain/changelog/#v${version.replaceAll(".", "-")}`,
+  ].join("\n\n");
+}
+
+/** The notes for GitHub. Without them nothing is published: it is checked before starting. */
+function githubNotes(version) {
+  const notes = englishNotes(version);
+  if (notes === null) throw new Error(`scripts/changelog/content.mjs no tiene la ${version}: escribí su entrada (/release-changelog ${version}) antes de publicar; la release de GitHub sale de ahí, en inglés`);
+  return notes;
 }
 
 const isStable = (v) => /^\d+\.\d+\.\d+$/.test(v);
@@ -262,6 +302,7 @@ async function publishFromMain({ request: requested, dry }) {
   const changelog = readFileSync(changelogPath, "utf8");
   const notes = notesOf(changelog, version);
   if (notes === null) throw new Error(`${PKG_REL}/CHANGELOG.md no tiene "## ${version}": agregá qué cambia en esta versión y volvé a correr`);
+  const github = githubNotes(version);
   const order = orderProblem(version, publishedInNpm(pkg.name), changelogVersions(changelog));
   if (order && !dry) throw new Error(order);
   if (order) console.log(`⚠ Todavía no se puede publicar: ${order}.`);
@@ -294,7 +335,7 @@ async function publishFromMain({ request: requested, dry }) {
     run("npm", ["publish", "--tag", NEW_CHANNEL], { cwd: pkgDir });
     await waitForNpm(pkg.name, version, `pnpm release ${version}`);
   }
-  tagAndRelease({ name: pkg.name, version, notes, commit: "HEAD", tagLocal, remoteTag });
+  tagAndRelease({ name: pkg.name, version, notes: github, commit: "HEAD", tagLocal, remoteTag });
   console.log(`\nListo: ${pkg.name}@${version} en npm (canal ${NEW_CHANNEL}) y ${tag} en GitHub.\nProbala con: npx -y ${pkg.name}@${NEW_CHANNEL} --version\nY promovela a latest: pnpm release ${version} --promote`);
   console.log(CHANGELOG_VISUAL(version));
 }
@@ -312,6 +353,7 @@ async function publishFromCut({ request: version, from: fromCommit, dry, prepare
   const changelog = readFileSync(changelogPath, "utf8");
   const notes = notesOf(changelog, version);
   if (notes === null) throw new Error(`${PKG_REL}/CHANGELOG.md de main no tiene "## ${version}": escribila en main y commiteala antes`);
+  const github = githubNotes(version);
   const name = JSON.parse(readFileSync(pkgPath, "utf8")).name;
   const publishedVersions = publishedInNpm(name);
   // Preparing or looking does not publish anything: the order is only warned about. Publishing does require it.
@@ -391,7 +433,7 @@ async function publishFromCut({ request: version, from: fromCommit, dry, prepare
   }
   step(`Push de la rama ${branch}`);
   run("git", ["push", "-q", "origin", `refs/heads/${branch}:refs/heads/${branch}`]);
-  tagAndRelease({ name, version, notes, commit, tagLocal, remoteTag });
+  tagAndRelease({ name, version, notes: github, commit, tagLocal, remoteTag });
   run("git", ["worktree", "remove", "--force", dir], { tolerate: true });
   console.log(`\nListo: ${name}@${version} en npm (canal ${NEW_CHANNEL}), ${tag} en GitHub (en ${branch}).\nProbala con: npx -y ${name}@${NEW_CHANNEL} --version\nY promovela a latest: pnpm release ${version} --promote`);
   console.log(CHANGELOG_VISUAL(version));

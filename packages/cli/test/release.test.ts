@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error: Node script without types
-import { NEW_CHANNEL, changelogTo, compareVersions, readArguments, notesOf, orderProblem, promotionProblem, releaseBranch, nextVersion, ciVerdict, changelogVersions } from "../../../scripts/release.mjs";
+import { NEW_CHANNEL, englishNotes, changelogTo, compareVersions, readArguments, notesOf, orderProblem, promotionProblem, releaseBranch, nextVersion, ciVerdict, changelogVersions } from "../../../scripts/release.mjs";
 
 const md = [
   "# Cambios",
@@ -24,6 +24,13 @@ const md = [
 ].join("\n");
 
 describe("pnpm release", () => {
+  it("what goes to GitHub is in English, as Markdown, and a version with no entry has none", () => {
+    const entry = { v: "9.9.9", summary: { en: "Two <code>a &lt;b&gt;</code>.", es: "Dos." }, note: { en: "<b>To update:</b> install it.", es: "x" }, features: [{ title: { en: "A thing", es: "Una cosa" }, body: { en: "<p><strong>What it does.</strong> One.</p>\n<p>Two.</p>", es: "x" } }] };
+    expect(englishNotes("9.9.9", [entry])).toBe("Two `a <b>`.\n\n> **To update:** install it.\n\n## A thing\n\n**What it does.** One.\n\nTwo.\n\nWith screenshots: https://nicocroce.github.io/FlowBrain/changelog/#v9-9-9");
+    expect(englishNotes("9.9.8", [entry])).toBeNull();
+    for (const v of ["0.16.0", "0.15.0", "0.1.1"]) expect(englishNotes(v), v).not.toMatch(/<\/?(?:p|code|strong|b)>|&\w+;|Qué hace|Para qué sirve|decisión/);
+  });
+
   it("computes the next version", () => {
     expect(nextVersion("0.1.1", undefined)).toBe("0.1.1");
     expect(nextVersion("0.1.1", "patch")).toBe("0.1.2");
