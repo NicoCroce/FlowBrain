@@ -126,8 +126,12 @@ export async function plan(registry: Registry, options: { parallel?: number; spe
       const report = await readReport(b.root, r.id);
       const status = repoStatus(report, indexed);
       const st = { status: status.status, reasons: [...status.reasons] };
+      const profile = (await readProfile(b.root, r.id))?.profile;
+      // A profile of before the tests were studied: only that part is missing.
+      const tests = st.status === "up_to_date" && !!profile && profile.tests === undefined && (report?.tests?.files ?? 0) > 0;
+      if (tests) st.reasons.push(`the profile does not say how its ${report!.tests!.files} test files run: study only that (\`tests\` of the profile)`);
       const size = await repoSize(r.path);
-      const studied = st.status === "not_indexed" || st.status === "never_studied" ? null : ((await readProfile(b.root, r.id))?.profile?.study?.commit ?? null);
+      const studied = st.status === "not_indexed" || st.status === "never_studied" ? null : (profile?.study?.commit ?? null);
       const head = await commitOf(r.path);
       const own = questionCounts(asked.filter((q) => q.source === "repo" && q.about === r.id));
       // An answer nobody applied is work for the study of that repo, even with its profile up to date.
@@ -142,7 +146,7 @@ export async function plan(registry: Registry, options: { parallel?: number; spe
         ...(st.status !== "not_indexed" && st.status !== "never_studied" ? { commit: { studied, head, moved: !!studied && !!head && !head.startsWith(studied) && !studied.startsWith(head) } } : {}),
         ...(report ? { coverage: report.coverage.fraction } : {}),
         ...(own.open + own.answered > 0 ? { questions: own } : {}),
-        study: options.all === true || st.status !== "up_to_date" || apply,
+        study: options.all === true || st.status !== "up_to_date" || apply || tests,
       });
     }
     const features = await brainFeatures(b.root);

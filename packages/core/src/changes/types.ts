@@ -362,6 +362,23 @@ export interface ChangeReach {
   otherRepos: string[];
 }
 
+/** How a repo runs its tests, as its profile declares it (dec. 343), and what this machine knows of it. */
+export interface TestEngineRef {
+  brain: string;
+  repo: string;
+  id: string;
+  /** Its name for people. */
+  name: string;
+  /** What is approved: the command and where its results are read from. */
+  hash: string;
+  /** A person approved it on this machine, as it is now. Without it, it does not run. */
+  approved: boolean;
+  /** The last time it ran here and its results could be read. */
+  tried: { date: string; passed: number; failed: number } | null;
+  /** What has to be there before. */
+  needs: string[];
+}
+
 export interface TestRunState {
   status: "never" | "running" | "done" | "failed";
   /** The exact command and folder, shown before running. `null`: no runner was recognized (`why`). */
@@ -381,6 +398,10 @@ export interface TestRunState {
   node?: { asked: string; from: string; version: string; found: boolean };
   /** Test files that could not run because packages the project declares are not installed: they say nothing of the code. */
   blocked?: { files: number; packages: string[] };
+  /** The engines of the profile that run them. Absent: FlowBrain recognized the runner, or the registry gives the command. */
+  engines?: TestEngineRef[];
+  /** There are tests to run and nothing says how: an agent can find it out from the repo (`engine` request). */
+  unknown?: boolean;
 }
 
 export interface CoverageState {

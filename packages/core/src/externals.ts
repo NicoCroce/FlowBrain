@@ -80,8 +80,10 @@ export function extractionExternals(contents: string[]): ExtractedExternal[] {
  *   components (dec. 324).
  * - 13: a row in hand that writes itself (`order.update(…)`, `doc.save()`) is a write to its model's table, and a tag
  *   whose variable chooses between components draws each of them (dec. 334).
+ * - 14: the test folders of .NET and Swift (`Shop.Tests/`, `Tests/`) and RSpec's `spec/` are tests, not product, and the
+ *   report of each repo says how its tests run (dec. 343).
  */
-export const INDEX_VERSION = 13;
+export const INDEX_VERSION = 14;
 /** The version of an already-read `_build/files/<repo>.json`. */
 export const indexVersion = (j: { version?: unknown } | null | undefined) => (typeof j?.version === "number" ? j.version : 1);
 

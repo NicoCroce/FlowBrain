@@ -81,6 +81,35 @@ describe("flowbrain plan", () => {
     for (const f of ["feat-a", "feat-b", "feat-c"]) await rm(join(reg, "back/product", `${f}.md`));
   });
 
+  it("a profile that does not say how the tests run sends the repo to study only that; tests: [] says there are none", async () => {
+    const id = (await json<Plan>(["plan", "--json"])).brains[1]!.repos[0]!.repo, page = `registry/back/profiles/${id}.yaml`, study = ["version: 1", "study: { dependencies: [express] }"];
+    const planned = async () => { await flowbrain(["brains", "apply", "back"]); return (await json<Plan>(["plan", "--json"])).brains[1]!.repos[0]!; };
+    try {
+      await w("repos/shop-api/tests/orders.test.ts", ['it("lists orders", () => {});']);
+      await w(page, study);
+      expect(await planned()).toMatchObject({ status: "up_to_date", study: true, reasons: [expect.stringContaining("does not say how its 1 test files run")] });
+      const engine = (contains: string) => [...study, "tests:", "  - { id: unit, engine: Vitest, files: 'tests/**', all: 'pnpm vitest run', results: { format: none }, evidence: [{ file: package.json, contains: '" + contains + "' }] }"];
+      await w(page, engine("express"));
+      expect(await planned()).toMatchObject({ status: "up_to_date", study: false });
+      // What it was read from is gone: the profile is out of date, and it says which part.
+      await w(page, engine("jasmine"));
+      expect(await planned()).toMatchObject({ status: "stale", study: true, reasons: expect.arrayContaining([expect.stringContaining("study again tests unit")]) });
+      await w(page, [...study, "tests: []"]);
+      expect(await planned()).toMatchObject({ status: "up_to_date", study: false });
+    } finally {
+      await rm(join(dir, "repos/shop-api/tests"), { recursive: true, force: true });
+      await rm(join(dir, page), { force: true });
+      await flowbrain(["brains", "apply", "back"]);
+    }
+  }, 60_000);
+
+  it("profile tests: an agent launched by FlowBrain cannot approve a command", async () => {
+    const r = await flowbrain(["profile", "tests", "approve", "--brain", "back"], { FLOWBRAIN_AGENT: "1" });
+    expect(r.code).not.toBe(0);
+    expect(r.stdout + r.stderr).toContain("cannot approve a command");
+    expect((await json<{ repos: unknown[] }>(["profile", "tests", "--brain", "back"])).repos).toHaveLength(1);
+  });
+
   it("waves put the longest tasks first and split by the parallel limit", () => {
     expect(waves([{ lines: 1 }, { lines: 30 }, { lines: 20 }], 2)).toEqual([[{ lines: 30 }, { lines: 20 }], [{ lines: 1 }]]);
   });

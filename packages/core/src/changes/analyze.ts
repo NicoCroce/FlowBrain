@@ -4,7 +4,7 @@ import type { Context } from "../engine/context.js";
 import { QueryError } from "../engine/tools.js";
 import { IS_TEST, lineSymbol, type CardSpec } from "../features.js";
 import { isWithin } from "../schema.js";
-import { runsOfCase, type Run } from "./altered.js";
+import { runsOfCase, sameTest, type Run } from "./altered.js";
 import type { ChangeAnalysis, ChangeCase, ChangeFile, ChangeReach, ChangeRule, CoverageState } from "./types.js";
 
 /** What a test runner said, by file (path relative to the repo). */
@@ -258,7 +258,8 @@ export function analyzeChange(input: {
     // Runners give the full name (`describe name`) and the page may cite the bare case name or `group › name`.
     const wanted = [norm(caseName), ...(group ? [norm(`${group} ${caseName}`)] : [])];
     const exact = list.find((r) => wanted.includes(norm(r.name)));
-    const found = exact ?? list.find((r) => wanted.some((w) => norm(r.name).endsWith(` ${w}`)));
+    // One with parameters gives several results: if one fails, it fails.
+    const same = exact ? [exact] : list.filter((r) => wanted.some((w) => sameTest(r.name, w))), found = same.find((r) => r.result === "failed") ?? same[0];
     if (!found) { withoutResult++; return { result: "not_run" }; }
     return { result: found.result as Result, ...(found.error ? { error: found.error } : {}) };
   };

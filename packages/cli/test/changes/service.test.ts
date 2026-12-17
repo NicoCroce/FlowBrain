@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compileDir, readRegistry, type AnalysisAnswer, type ChangeAnalysis, type ChangesList } from "@flowbrain/core";
 import { readChanges } from "../../src/changes/list.js";
+import { planAll } from "../../src/changes/tests-run.js";
 import { createChangesService, type ChangesService } from "../../src/changes/service.js";
 import { createViewerServer } from "../../src/viewer-server.js";
 import type { Agent } from "../../src/agent.js";
@@ -195,6 +196,47 @@ describe("changes service", () => {
     expect(check(a, "coverage").state).toBe("unmet");
     expect(a.map.nodes.some((n) => n.coverage && n.coverage.covered < n.coverage.total)).toBe(true);
   }, 60_000);
+
+  it("a command the profile gives runs only once a person approves it as they saw it, and then it says it worked", async () => {
+    const path = join(p.registry, "api/profiles/repo-shop-api.yaml"), id = idOf(84), old = await readFile(path, "utf8").catch(() => null);
+    const write = (word: string) => writeFile(path, JSON.stringify({ version: 1, tests: [{
+      id: "unit", engine: "Spec", files: "test/**", needs: ["Ruby"], results: { format: "rspec" }, evidence: [{ file: "package.json", contains: '"name"' }],
+      all: `node -e 'process.stdout.write(JSON.stringify({version:"1",examples:[{file_path:"test/pause.test.ts",full_description:"pauses a subscription",status:"${word}"}]}))'`,
+    }] }));
+    // As if FlowBrain did not recognize the runner: the profile's is the only one.
+    const parts = { read: (r: Parameters<typeof readChanges>[0]) => readChanges(r, { prs: p.prs }), plan: ((f, ts, o) => planAll(f, ts, { ...o, engines: (o.engines ?? []).map((x) => ({ ...x, ref: { ...x.ref, approved: true } })) })) as typeof planAll };
+    const own = createChangesService(() => readRegistry(p.registry), { cacheDir: join(dir, "cache-engines"), auto: false, parts });
+    const done = () => until<ChangeAnalysis>(async () => { const a = await own.analysis(id); if (a.status === "failed") throw new Error(a.error); return a.status === "done" && a.analysis.run.status !== "running" ? a.analysis : null; });
+    try {
+      await mkdir(dirname(path), { recursive: true });
+      await write("passed");
+      const before = (await done()).run, hash = before.engines![0]!.hash;
+      expect(before).toMatchObject({ status: "never", engines: [{ repo: "repo-shop-api", name: "Spec", needs: ["Ruby"], tried: null }] });
+      await expect(own.runTests(id)).rejects.toThrow("nobody approved");
+      await expect(own.runTests(id, ["nope"])).rejects.toThrow("nobody approved");
+      // It changed after it was shown: what they saw is not what would run.
+      await write("failed");
+      await expect(own.runTests(id, [hash])).rejects.toThrow("changed in the profile");
+      await write("passed");
+      await done();
+      await own.runTests(id, [hash]);
+      const after = await done();
+      expect(after.run).toMatchObject({ status: "done", passed: 1 });
+      expect(after.cases.flatMap((c) => c.rules.flatMap((r) => r.tests)).find((t) => t.name === "pauses a subscription")).toMatchObject({ result: "passed" });
+      expect((await own.analysis(id) as { analysis: ChangeAnalysis }).analysis.run.engines).toMatchObject([{ tried: { passed: 1, failed: 0 } }]);
+      // Approved here, it does not ask again.
+      expect((await own.runTests(id)).status).toBe("running");
+      await done();
+      const ask = await own.engineRequest(id);
+      expect(ask.brains).toEqual(["api"]);
+      expect(ask.request).toContain("Profile: `.flowbrain/api/profiles/repo-shop-api.yaml`");
+      expect(ask.request).toContain("- test/pause.test.ts");
+    } finally {
+      own.close();
+      if (old === null) await rm(path, { force: true }); else await writeFile(path, old);
+      await rm(join(p.registry, "api/_build/test-engines.json"), { force: true });
+    }
+  }, 120_000);
 
   it("analyzes a worktree with its uncommitted files, and again when they change", async () => {
     const id = list.changes.find((c) => c.title === "fix/retry")!.id;

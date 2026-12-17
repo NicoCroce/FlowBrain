@@ -455,6 +455,7 @@ export const CHANGES_JS = String.raw`
       x = sumCheck(d, "tests");
       if (x.state === "unmet") step(Number(x.data.failed) ? pl(Number(x.data.failed), "test fails: fix it", "tests fail: fix them", "test falla: hay que arreglarlo", "tests fallan: hay que arreglarlos") : L("Run the tests again: the last run failed", "Correr los tests de nuevo: la última corrida falló"), link("tests"), L("See tests", "Ver tests"));
       else if (x.state === "unknown" && A.run.command && A.run.status !== "running") step(L("Run the tests: there are no results yet", "Correr los tests: todavía no hay resultados"), link("tests"), L("Go to run them", "Ir a correrlos"));
+      else if (x.state === "unknown" && A.run.unknown) step(L("Say how the tests run: FlowBrain did not recognize it", "Decir cómo se corren los tests: FlowBrain no lo reconoció"), link("tests"), L("Go to see it", "Ir a verlo"));
       var n = toReview(A), first = (A.altered || []).filter(function (t) { return t.level !== "setup" && !t.reviewed; }).length;
       if (n) step(L("Review " + pl(n, "test", "tests") + " that " + (n === 1 ? "was" : "were") + " already there and this change alters", "Revisar " + pl(n, "", "", "test que ya existía y este cambio altera", "tests que ya existían y este cambio altera")) + (first && first < n ? ' <span class="ch-mid">' + L(num(first) + " to look at first", num(first) + " para mirar primero") + "</span>" : ""), link("tests", { show: "altered" }), L("Review", "Revisar"));
       x = sumCheck(d, "rules");
@@ -1179,7 +1180,7 @@ export const CHANGES_JS = String.raw`
     } else {
       var fin = run.finished ? Date.parse(run.finished) : NaN;
       left = '<span class="ch-s ch-soft">' + (isNaN(fin) ? L("The tests of this change have not been run on this machine yet", "Los tests de este cambio todavía no se corrieron en esta máquina") : L("Run ", "Corridos ") + esc(dayText(fin, true).replace(/^Today|^Hoy/, L("today", "hoy")).replace(/^Yesterday|^Ayer/, L("yesterday", "ayer"))) + L(" on this machine", " en esta máquina")) + "</span>";
-      btn = run.command ? '<button type="button" class="ch-b" data-a="run" data-f="run"' + (CONF[id] ? " disabled" : "") + ">" + label + "</button>" : '<button type="button" class="ch-b" disabled title="' + esc(say(run.why || "")) + '">' + label + "</button>";
+      btn = run.command || run.unknown ? '<button type="button" class="ch-b" data-a="run" data-f="run"' + (CONF[id] ? " disabled" : "") + ">" + label + "</button>" : '<button type="button" class="ch-b" disabled title="' + esc(say(run.why || "")) + '">' + label + "</button>";
     }
     return '<div class="ch-row ch-sp"><div class="ch-row" style="gap:6px" id="ch-filter" role="group"></div><div class="ch-row">' + left + btn + '<span id="ch-ask">' + askHtml(A) + "</span></div></div>";
   }
@@ -1268,13 +1269,34 @@ export const CHANGES_JS = String.raw`
       return '<p class="sp-text ch-m">' + esc(d.error.split("\n")[0]) + "</p><small>" + pl(d.tests.length, "test", "tests", "test", "tests") + (d.where ? " · <code>" + esc(d.where) + "</code>" : "") + '</small><div class="chips"><span class="chip" title="' + esc(L("Branch", "Rama")) + '">' + esc(d.branch) + '</span><span class="chip sp-brain">' + esc(d.brain) + "</span></div>";
     }
   });
+  // How the tests run, when the project's profile says it: a command a model wrote runs only if a person approved it here.
+  var enginesOf = function (run) { return run.engines || []; };
+  var toApprove = function (run) { return enginesOf(run).filter(function (e) { return !e.approved; }); };
+  function enginesHtml(run) {
+    return enginesOf(run).map(function (e) {
+      return '<p class="ch-s ch-mid">' + L("With ", "Con ") + "<b>" + esc(e.name) + "</b> (" + esc(e.repo) + "). " + (e.tried ? '<span class="ch-tok">' + L("It worked here ", "Funcionó acá ") + esc(whenShort(e.tried.date)) + ".</span>" : '<span class="ch-tatt">' + L("Not verified yet: it was never run on this machine.", "Sin verificar: todavía no se corrió en esta máquina.") + "</span>") +
+        (e.needs.length ? " " + L("It needs: ", "Necesita: ") + esc(e.needs.join(", ")) + "." : "") + "</p>";
+    }).join("");
+  }
+  // Nobody knows how they run: the agent finds it out from the repo and writes it in the profile. It never runs anything.
+  var ENGINE = {};
+  var engineJob = function () { var id = ENGINE[CUR.id], js = PD && PD.jobs ? PD.jobs() : [], out = null; js.forEach(function (t) { if (t.type === "engine" && (t.id === id || PD.live(t))) out = t; }); return out; };
+  function unknownHtml(run) {
+    var t = engineJob(), on = t && PD.live(t), agent = ED && PD && PD.agent;
+    return '<section class="ch-card ch-stack ch-alert" role="alert" style="gap:8px"><h3>' + L("FlowBrain does not know how to run these tests", "FlowBrain no sabe cómo correr estos tests") + '</h3><p class="ch-mid">' + esc(say(run.why || "")) + "</p>" +
+      (!run.unknown ? "" : '<p class="ch-s ch-mid">' + L("An agent can read the repository (its manifests, its CI, its README) and write in the project's profile with what they run, in any language. It does not run them: you approve the command first.", "Un agente puede leer el repositorio (sus manifiestos, su CI, su README) y escribir en el perfil del proyecto con qué se corren, en cualquier lenguaje. No los corre: antes aprobás vos el comando.") + "</p>") +
+      (t && !on ? '<p class="ch-s ' + (t.status === "finished" ? "ch-mid" : "ch-tbad") + '">' + (t.status === "finished" ? L("The agent finished and there is still no command that works for these files. It said: ", "El agente terminó y todavía no hay un comando que sirva para estos archivos. Dijo: ") + esc(t.result || "") : L("The agent could not finish: ", "El agente no pudo terminar: ") + esc(PD.said ? PD.said(t.error || "") : t.error || "")) + "</p>" : "") +
+      '<div class="ch-row">' + (on ? '<span role="status"><span class="ch-spin" aria-hidden="true"></span> ' + L("The agent is finding it out…", "El agente lo está averiguando…") + "</span>" : run.unknown && agent ? '<button type="button" class="ch-b pri" data-a="engine" data-f="engine">' + L("Ask the agent to find it out", "Pedirle al agente que lo averigüe") + "</button>" : "") +
+      '<button type="button" class="ch-b" data-a="run-no" data-f="run-no">' + L("Close", "Cerrar") + "</button></div>" + (run.unknown ? '<p class="ch-s ch-soft">' + L("Or write it by hand, in ", "O escribilo a mano, en ") + cmd("review.commands") + L(" of flowbrain.yaml.", " de flowbrain.yaml.") + "</p>" : "") + "</section>";
+  }
   function confirmHtml(A) {
-    var run = A.run, c = detailOf().change;
+    var run = A.run, c = detailOf().change, fresh = toApprove(run);
     if (!CONF[CUR.id] || run.status === "running") return "";
-    if (!run.command) return '<div class="ch-note" role="alert">' + L("FlowBrain did not recognize how to run this repository's tests: ", "FlowBrain no reconoció cómo correr los tests de este repositorio: ") + esc(say(run.why || "")) + "</div>";
+    if (!run.command) return unknownHtml(run);
     return '<section class="ch-card ch-stack" style="border-color:var(--attention-border)" role="alertdialog" aria-label="' + esc(L("Confirm running the tests", "Confirmar correr los tests")) + '"><h3>' + L("Run the tests of this change?", "¿Correr los tests de este cambio?") + "</h3>" +
       "<p>" + L("This runs code of the branch " , "Esto corre código de la rama ") + "<b>" + esc(c.branch || c.head) + "</b>" + L(" on this machine, with your permissions: the tests, and whatever scripts they call, can do anything your user can.", " en esta máquina, con tus permisos: los tests, y los scripts que llamen, pueden hacer todo lo que puede tu usuario.") + "</p>" +
-      '<p class="ch-s ch-mid">' + L("Command: ", "Comando: ") + cmd(run.command) + "</p><p class=\"ch-s ch-mid\">" + L("Folder: ", "Carpeta: ") + cmd(run.folder || "") + "</p>" + nodeText(run) + '<div class="ch-row"><button type="button" class="ch-b pri" data-a="run-go" data-f="run-go">' + L("Run", "Correr") + '</button><button type="button" class="ch-b" data-a="run-no" data-f="run-no">' + L("Cancel", "Cancelar") + "</button></div></section>";
+      (fresh.length ? '<p class="ch-tatt">' + L("An agent wrote this command when it analyzed the project, and nobody approved it on this machine yet. Read it: if you run it, it stays approved until it changes.", "Este comando lo escribió un agente al analizar el proyecto, y todavía nadie lo aprobó en esta máquina. Leelo: si lo corrés, queda aprobado hasta que cambie.") + "</p>" : "") +
+      '<p class="ch-s ch-mid">' + L("Command: ", "Comando: ") + cmd(run.command) + "</p><p class=\"ch-s ch-mid\">" + L("Folder: ", "Carpeta: ") + cmd(run.folder || "") + "</p>" + enginesHtml(run) + nodeText(run) + '<div class="ch-row"><button type="button" class="ch-b pri" data-a="run-go" data-f="run-go">' + (fresh.length ? L("Approve and run", "Aprobar y correr") : L("Run", "Correr")) + '</button><button type="button" class="ch-b" data-a="run-no" data-f="run-no">' + L("Cancel", "Cancelar") + "</button></div></section>";
   }
   function filterHtml(A) {
     var xs = ruleList(A), miss = xs.filter(function (x) { return x.r.missing; }).length, alt = alteredOf(A).length, f = filterOf(A);
@@ -1344,7 +1366,7 @@ export const CHANGES_JS = String.raw`
   // ---------- Painting the detail ----------
   var sigOf = function () {
     var a = ANA[CUR.id], r = a && a.status === "done" ? a.analysis.run : null;
-    return [CUR.id, CUR.tab, DET[CUR.id] && DET[CUR.id].data ? "d" : DET[CUR.id] && DET[CUR.id].error ? "e" : "", a ? a.status + (a.stage || "") + (a.error || "") : "", r && (CUR.tab === "tests" || CUR.tab === "summary") ? r.status + r.passed + r.failed + r.skipped + (r.reading ? "r" : "") : r ? r.status : "", CONF[CUR.id] ? "c" : ""].join("|");
+    return [CUR.id, CUR.tab, DET[CUR.id] && DET[CUR.id].data ? "d" : DET[CUR.id] && DET[CUR.id].error ? "e" : "", a ? a.status + (a.stage || "") + (a.error || "") : "", r && (CUR.tab === "tests" || CUR.tab === "summary") ? r.status + r.passed + r.failed + r.skipped + (r.reading ? "r" : "") : r ? r.status : "", r ? (r.command || "") + enginesOf(r).map(function (e) { return e.hash + e.approved + (e.tried ? e.tried.date : ""); }).join() : "", CONF[CUR.id] ? "c" : ""].join("|");
   };
   function bodyHtml() {
     var d = detailOf();
@@ -1465,7 +1487,13 @@ export const CHANGES_JS = String.raw`
     if (a === "run-no") { delete CONF[id]; paintBody(); return; }
     if (a === "run-go") {
       delete CONF[id]; UI.runErr = "";
-      post("/api/changes/tests", { id: id }, id).then(function (st) { var A = ANA[id]; if (A && A.status === "done") A.analysis.run = st; if (showing() && CUR.id === id) { paintBody(); } clearTimeout(TD); TD = setTimeout(function () { if (showing() && CUR.id === id) loadAnalysis(); }, 1500); }, function () {});
+      post("/api/changes/tests", { id: id, approve: toApprove(anaOf() ? anaOf().run : {}).map(function (e) { return e.hash; }) }, id).then(function (st) { var A = ANA[id]; if (A && A.status === "done") A.analysis.run = st; if (showing() && CUR.id === id) { paintBody(); } clearTimeout(TD); TD = setTimeout(function () { if (showing() && CUR.id === id) loadAnalysis(); }, 1500); }, function () {});
+      return;
+    }
+    if (a === "engine") {
+      var pv = PD.provider && PD.provider(), md = PD.model && PD.model();
+      UI.runErr = "";
+      post("/api/changes/engine", { id: id, provider: pv ? pv.id : undefined, model: md ? md.id : undefined }, id).then(function (t) { ENGINE[id] = t.id; PD.update(); if (showing() && CUR.id === id) paintBody(); }, function () {});
       return;
     }
     if (a === "run-cancel") { post("/api/changes/tests/cancel", { id: id }, id).then(function (st) { var A = ANA[id]; if (A && A.status === "done") A.analysis.run = st; if (showing() && CUR.id === id) paintBody(); }, function () {}); return; }
@@ -1561,6 +1589,13 @@ export const CHANGES_JS = String.raw`
   if (PD) {
     if (PD.root) PD.root(root);
     if (PD.listen) PD.listen(function (ev) { if (ev === "list" && showing() && CUR.tab === "tests") paintFilter(); });
+    // The agent that was finding out how the tests run ended: what it wrote is read again.
+    var ENGINE_ON = false;
+    if (PD.listen) PD.listen(function (ev) {
+      if (ev !== "jobs" || !showing()) return;
+      var t = engineJob(), on = !!t && PD.live(t);
+      if (on !== ENGINE_ON) { ENGINE_ON = on; if (!on) loadAnalysis(); if (CUR.tab === "tests") paintBody(); }
+    });
   }
   if (RV() && RV().listen) RV().listen(function (what) {
     if (!showing() || CUR.tab !== "tests") return;

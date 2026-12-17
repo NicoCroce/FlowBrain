@@ -3,7 +3,9 @@ import { createWriteStream, realpathSync, rmSync } from "node:fs";
 import { mkdir, readFile, readdir, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { FILE_DID_NOT_RUN, killChild, maskSecrets, spawnCommand, splitWords, toPosix, type ReviewSettings, type TestRunState } from "@flowbrain/core";
+import { FILE_DID_NOT_RUN, killChild, maskSecrets, spawnCommand, splitWords, toPosix, type ReviewSettings, type TestEngineRef, type TestRunState } from "@flowbrain/core";
+import { engineWords, matches, targetOf } from "@flowbrain/parsers";
+import { outdatedIn, runsFile, type LoadedEngine } from "./engines.js";
 import { declaredPackages, missingImport, projectNode, type ProjectNode } from "./runtime.js";
 
 /**
@@ -21,7 +23,14 @@ export interface TestPlan {
   program: string;
   args: string[];
   /** Where the runner leaves its results (absolute). */
-  results: { file: string; format: "jest" | "junit" | "go" } | null;
+  results: {
+    file: string;
+    format: "jest" | "junit" | "go" | "trx" | "rspec" | "none";
+    /** The runner writes them to its standard output: they are kept in `file`. */
+    stdout?: boolean;
+    /** Several files (one per class): those that match it under `file`, a folder, written by this run. */
+    pattern?: string;
+  } | null;
   /** Report file the runner leaves (absolute). */
   coverage: string | null;
   kind: Kind;
@@ -34,6 +43,8 @@ export interface TestPlan {
   leftOut?: string[];
   /** Why the run measures no coverage. */
   noCoverage?: string;
+  /** The engine of the project profile it comes from: it runs only if it is approved. */
+  engine?: TestEngineRef;
   /** The Node the project asks for (only for what runs with Node). */
   node?: ProjectNode;
   /** Go: name of each test function → the file that defines it. */
@@ -170,6 +181,7 @@ interface Group {
   dir: string;
   kind: Kind;
   files: string[];
+  engine?: LoadedEngine;
 }
 
 /** One test file's runner: the nearest folder upward (up to the root) that holds its configuration, else the nearest that declares it. */
@@ -191,7 +203,7 @@ async function groupOf(root: string, file: string): Promise<{ dir: string; kind:
 /** The Go test functions of a file. */
 const goFuncs = async (file: string): Promise<string[]> => [...((await readText(file)) ?? "").matchAll(/^func\s+(Test\w*)\s*\(/gm)].map((m) => m[1]!);
 
-export async function planTests(folder: string, tests: string[], options: { out: string; custom?: ReviewSettings["commands"][string] }): Promise<TestPlan | { why: string }> {
+export async function planTests(folder: string, tests: string[], options: { out: string; custom?: ReviewSettings["commands"][string]; engines?: LoadedEngine[] }): Promise<TestPlan | { why: string }> {
   const root = resolve(folder);
   const files = [...new Set(tests.map(toPosix))].sort();
   if (!files.length) return { why: "the change has no test files to run" };
@@ -220,18 +232,30 @@ export async function planTests(folder: string, tests: string[], options: { out:
 
   const groups = new Map<string, Group>();
   const unknown: string[] = [];
+  // The engines of the profile that still describe this code: another branch may run its tests with something else.
+  const engines: LoadedEngine[] = [], gone: string[] = [];
+  for (const x of options.engines ?? []) {
+    if (!files.some((f) => runsFile(x, f))) continue;
+    const why = await outdatedIn(x, root);
+    if (why) gone.push(`The profile of ${x.ref.repo} says how these tests run (${x.ref.name}), but it does not describe this code: ${why}. It was not used: study its tests again.`);
+    else engines.push(x);
+  }
+  const engineFor = (f: string) => engines.find((x) => x.ref.approved && runsFile(x, f)) ?? engines.find((x) => runsFile(x, f));
   for (const f of files) {
-    const g = await groupOf(root, f);
+    const x = engineFor(f);
+    // An approved one goes first; what FlowBrain recognizes by itself needs no approval; and then the one to approve.
+    const own = x && { dir: resolve(root, x.prefix, x.engine.folder ?? "."), kind: "custom" as const, engine: x };
+    const g: Omit<Group, "files"> | null = own && x.ref.approved ? own : ((await groupOf(root, f)) ?? own ?? null);
     if (!g) {
       unknown.push(f);
       continue;
     }
-    const key = `${g.dir}\0${g.kind}`;
-    const cur = groups.get(key) ?? { dir: g.dir, kind: g.kind, files: [] };
+    const key = `${g.dir}\0${g.kind}\0${g.engine ? `${g.engine.ref.repo}/${g.engine.ref.id}` : ""}`;
+    const cur = groups.get(key) ?? { ...g, files: [] };
     cur.files.push(f);
     groups.set(key, cur);
   }
-  if (!groups.size) return { why: `no test runner was recognized for ${unknown.join(", ")}` };
+  if (!groups.size) return { why: gone[0] ?? `no test runner was recognized for ${unknown.join(", ")}` };
 
   // The runner with the most files runs; the rest are said by name. Prefer one that can actually start.
   const ranked = [...groups.values()].sort((a, b) => b.files.length - a.files.length || (a.dir < b.dir ? -1 : 1));
@@ -239,7 +263,12 @@ export async function planTests(folder: string, tests: string[], options: { out:
   let plan: TestPlan | { why: string } | null = null;
   let firstWhy: { why: string } | null = null;
   for (const g of ranked) {
-    const p = await planGroup(root, out, g);
+    let p = await planGroup(root, out, g);
+    // Recognized, but it cannot start here: the one the profile declares may.
+    if ("why" in p && !g.engine) {
+      const x = engineFor(g.files[0]!);
+      if (x && g.files.every((f) => runsFile(x, f))) p = await planEngine(root, out, x, g.files);
+    }
     if (!("why" in p) && (g.kind === "vitest" || g.kind === "jest")) {
       const node = await projectNode(g.dir, root);
       if (node) p.node = node;
@@ -258,6 +287,7 @@ export async function planTests(folder: string, tests: string[], options: { out:
     (plan.leftOut ??= []).push(...g.files);
     plan.notices.push(`${LEFT_OUT} to another ${g.kind} package or runner (${rel(root, g.dir)}): ${g.files.join(", ")}.`);
   }
+  plan.notices.push(...gone);
   if (unknown.length) plan.notices.push(`Left out, no test runner was recognized for them: ${unknown.join(", ")}.`);
   return plan;
 }
@@ -284,8 +314,9 @@ export async function planAll(folder: string, tests: string[], options: Paramete
 }
 
 /** What will run, as it is shown before: each command with its folder when there are several. */
-export function describePlans(plans: TestPlan[]): { command: string; folder: string; node?: NonNullable<TestRunState["node"]> } {
-  const n = plans.find((p) => p.node)?.node, node = n ? { node: { asked: n.asked, from: n.from, version: n.version, found: n.found } } : {};
+export function describePlans(plans: TestPlan[]): { command: string; folder: string; node?: NonNullable<TestRunState["node"]>; engines?: TestEngineRef[] } {
+  const engines = plans.flatMap((p) => (p.engine ? [p.engine] : []));
+  const n = plans.find((p) => p.node)?.node, node = { ...(n ? { node: { asked: n.asked, from: n.from, version: n.version, found: n.found } } : {}), ...(engines.length ? { engines } : {}) };
   if (plans.length === 1) return { command: plans[0]!.command, folder: plans[0]!.folder, ...node };
   return { ...node, command: plans.map((p) => `cd ${quote(rel(p.root, p.folder))} && ${p.command}`).join("; "), folder: plans[0]!.root };
 }
@@ -333,7 +364,39 @@ export function runAll(plans: TestPlan[], options: { run?: typeof runTests; onOu
   return { done, cancel: () => { cancelled = true; current?.cancel(); } };
 }
 
+/** The run an engine of the project profile declares, for these files. */
+async function planEngine(root: string, out: string, x: LoadedEngine, files: string[]): Promise<TestPlan> {
+  const e = x.engine, folder = resolve(root, x.prefix, e.folder ?? ".");
+  const targets = await Promise.all(files.map(async (f) => targetOf(e, rel(folder, join(root, f)), (await readText(join(root, f))) ?? "")));
+  const words = engineWords(e, targets, out), at = (p: string) => (p.startsWith("{out}/") ? join(out, p.slice(6)) : join(folder, p));
+  let program = words[0]!;
+  // A script of the repo (`./mvnw`), by its whole path: what it means does not depend on where the process starts.
+  if (/[\\/]/.test(program) && !isAbsolute(program)) {
+    program = join(folder, program);
+    if (WIN) for (const end of [".cmd", ".bat", ".exe"]) if (await isFile(program + end)) { program += end; break; }
+  }
+  const notices: string[] = [];
+  if (!e.some) notices.push(`${e.engine} cannot run only some tests, as its profile says: it runs them all.`);
+  const { format, path } = e.results;
+  let results: TestPlan["results"];
+  if (format === "none") results = { file: "", format };
+  else if (!path) results = { file: join(out, "stdout.txt"), format, stdout: true };
+  else if (/[*?|]/.test(path)) {
+    // The folder before the first wildcard is where they are looked for.
+    const parts = path.split("/"), first = parts.findIndex((p) => /[*?|]/.test(p));
+    results = { file: at(parts.slice(0, first).join("/") || "."), format, pattern: parts.slice(first).join("/") };
+    if (path.startsWith("{out}/") && first === 1) results.file = out;
+  } else results = { file: at(path), format };
+  const goTests: Record<string, string> = {};
+  if (format === "go") for (const f of files) for (const fn of await goFuncs(join(root, f))) goTests[fn] = f;
+  return {
+    command: words.map(quote).join(" "), folder, program, args: words.slice(1), results, coverage: e.coverage ? at(e.coverage) : null, kind: "custom", notices, root, tests: files, engine: x.ref,
+    ...(e.coverage ? {} : { noCoverage: "its profile names no coverage report" }), ...(format === "go" ? { goTests } : {}),
+  };
+}
+
 async function planGroup(root: string, out: string, g: Group): Promise<TestPlan | { why: string }> {
+  if (g.engine) return planEngine(root, out, g.engine, g.files);
   const dir = g.dir;
   const own = g.files.map((f) => rel(dir, join(root, f)));
   const notices: string[] = [];
@@ -409,7 +472,7 @@ async function planGroup(root: string, out: string, g: Group): Promise<TestPlan 
   for (const f of g.files) for (const fn of await goFuncs(join(root, f))) goTests[fn] = f;
   const names = Object.keys(goTests);
   const args = ["test", "-json", "-count=1", `-coverprofile=${profile}`, ...(names.length ? ["-run", `^(${names.join("|")})$`] : []), ...pkgs];
-  return { ...base, command: show("go", args), program: "go", args, results: { file: join(out, "go-test.json"), format: "go" }, coverage: profile, goTests };
+  return { ...base, command: show("go", args), program: "go", args, results: { file: join(out, "go-test.json"), format: "go", stdout: true }, coverage: profile, goTests };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -481,7 +544,12 @@ const attrsOf = (s: string) => Object.fromEntries([...s.matchAll(/([\w:.-]+)\s*=
 
 /** The pytest `classname` (`tests.test_x.TestY`) as one of the test files that run. */
 function fileOfClass(cls: string, tests: string[]): string | null {
-  const parts = cls.split(".");
+  // `shop.PayTest$Nested` and `Shop.Tests.PayTests+Nested` are in the file of their outer class.
+  const parts = cls.replace(/[$+].*$/, "").split(".");
+  for (const end of [parts.join("/"), parts.at(-1)!]) {
+    const hits = tests.filter((t) => !t.endsWith(".py") && (`/${t}`).replace(/\.[^./]+$/, "").endsWith(`/${end}`));
+    if (hits.length === 1) return hits[0]!;
+  }
   for (let k = parts.length; k >= 1; k--) {
     const p = `${parts.slice(0, k).join("/")}.py`;
     const hit = tests.find((t) => t === p || t.endsWith(`/${p}`));
@@ -503,12 +571,49 @@ function readJunit(xml: string, plan: TestPlan): TestResultsMap | null {
     const file = raw ? fromRoot(plan, raw) : ((a["classname"] ? fileOfClass(a["classname"], plan.tests) : null) ?? a["classname"] ?? "(unknown)");
     const bad = /<(failure|error)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/.exec(body);
     const skipped = /<skipped\b/.test(body);
-    const name = a["name"] || a["classname"] || "(unnamed)";
+    // Gradle writes `pays()`.
+    const name = (a["name"] || a["classname"] || "(unnamed)").replace(/\(\)$/, "");
     if (bad) {
       const info = attrsOf(bad[2] ?? "");
       const error = clean(local([info["message"], entities(bad[3] ?? "")].filter(Boolean).join("\n"), plan));
       add(map, file, { name: name, result: "failed", ...(error ? { error } : {}) });
     } else add(map, file, { name: name, result: skipped ? "skipped" : "passed" });
+  }
+  return map;
+}
+
+/** The results `dotnet test --logger trx` leaves: each test with its class, which says its file. */
+function readTrx(xml: string, plan: TestPlan): TestResultsMap | null {
+  if (!/<TestRun\b/.test(xml)) return null;
+  const classes = new Map<string, string>();
+  for (const m of xml.matchAll(/<UnitTest\b([^>]*)>([\s\S]*?)<\/UnitTest>/g)) {
+    const at = /<TestMethod\b([^>]*)>/.exec(m[2]!);
+    if (at) classes.set(attrsOf(m[1]!)["id"] ?? "", attrsOf(at[1]!)["className"]?.split(",")[0] ?? "");
+  }
+  const map: TestResultsMap = new Map();
+  for (const m of xml.matchAll(/<UnitTestResult\b([^>]*?)(?:\/>|>([\s\S]*?)<\/UnitTestResult>)/g)) {
+    const a = attrsOf(m[1]!), cls = classes.get(a["testId"] ?? "") ?? "", full = a["testName"] ?? "(unnamed)";
+    const name = cls && full.startsWith(`${cls}.`) ? full.slice(cls.length + 1) : full;
+    const file = (cls ? fileOfClass(cls, plan.tests) : null) ?? (cls || "(unknown)");
+    const error = a["outcome"] === "Failed" ? clean(local(entities(/<Message>([\s\S]*?)<\/Message>/.exec(m[2] ?? "")?.[1] ?? ""), plan)) : "";
+    add(map, file, { name, result: a["outcome"] === "Passed" ? "passed" : a["outcome"] === "Failed" ? "failed" : "skipped", ...(error ? { error } : {}) });
+  }
+  return map;
+}
+
+/** The JSON of RSpec (`--format json`), also with something printed before it. */
+function readRspec(text: string, plan: TestPlan): TestResultsMap | null {
+  let j: { examples?: Array<{ file_path?: string; description?: string; full_description?: string; status?: string; exception?: { message?: string } }> };
+  try {
+    j = JSON.parse(text.slice(Math.max(0, text.indexOf('{"version"')), text.lastIndexOf("}") + 1)) as typeof j;
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(j.examples)) return null;
+  const map: TestResultsMap = new Map();
+  for (const x of j.examples) {
+    const error = x.exception?.message ? clean(local(x.exception.message, plan)) : "";
+    add(map, fromRoot(plan, x.file_path ?? ""), { name: x.full_description || x.description || "(unnamed)", result: x.status === "passed" ? "passed" : x.status === "failed" ? "failed" : "skipped", ...(error ? { error } : {}) });
   }
   return map;
 }
@@ -546,11 +651,26 @@ function readGo(text: string, plan: TestPlan): TestResultsMap | null {
   return map;
 }
 
-async function readResults(plan: TestPlan): Promise<TestResultsMap | null> {
+async function readResults(plan: TestPlan, since: number): Promise<TestResultsMap | null> {
   if (!plan.results) return null;
-  const text = await readText(plan.results.file);
-  if (text === null) return null;
-  return plan.results.format === "jest" ? readJest(text, plan) : plan.results.format === "go" ? readGo(text, plan) : readJunit(text, plan);
+  const { file, format, pattern } = plan.results;
+  const read = { jest: readJest, go: readGo, trx: readTrx, rspec: readRspec, junit: readJunit, none: () => null }[format];
+  // A file of an earlier run must not pass for one of this: those of the repo are not deleted, they are told by their date.
+  const fresh = async (p: string) => (await stat(p).then((s) => s.mtimeMs >= since - 2000, () => false)) ? readText(p) : null;
+  if (pattern === undefined) {
+    const text = await fresh(file);
+    return text === null ? null : read(text, plan);
+  }
+  const all: TestResultsMap = new Map();
+  let some = false;
+  const names = (await readdir(file, { recursive: true }).catch(() => [] as string[])).map(toPosix).filter((n) => matches(pattern, n, true)).sort();
+  for (const n of names) {
+    const text = await fresh(join(file, n)), one = text === null ? null : read(text, plan);
+    if (!one) continue;
+    some = true;
+    for (const [f, xs] of one) all.set(f, [...(all.get(f) ?? []), ...xs]);
+  }
+  return some ? all : null;
 }
 
 /**
@@ -609,7 +729,7 @@ export function runTests(plan: TestPlan, options: { timeoutMs?: number; onOutput
   });
 
   // A report or a result left by an earlier run must never pass for this one.
-  for (const f of [plan.results?.file, plan.coverage]) if (f) try { rmSync(f, { force: true }); } catch { /* not there */ }
+  if (!plan.engine) for (const f of [plan.results?.file, plan.coverage]) if (f) try { rmSync(f, { force: true }); } catch { /* not there */ }
 
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) if (!/^VITEST/i.test(k)) env[k] = v;
@@ -645,10 +765,12 @@ export function runTests(plan: TestPlan, options: { timeoutMs?: number; onOutput
   let lines = "";
   try {
     child = spawnCommand(plan.program, plan.args, { cwd: plan.folder, env, stdio: ["ignore", "pipe", "pipe"], detached: !WIN });
-    if (plan.results?.format === "go") stdout = createWriteStream(plan.results.file);
+    const events = plan.results?.format === "go";
+    if (plan.results && (plan.results.stdout || (events && plan.results.pattern === undefined && !plan.engine))) stdout = createWriteStream(plan.results.file);
     child.stdout?.on("data", (b: Buffer) => {
       if (stdout) {
         stdout.write(b);
+        if (!events) return feed(b.toString());
         // `go test -json` is one event per line: the tail shows what the tests printed, not the JSON.
         lines += b.toString();
         const parts = lines.split("\n");
@@ -680,7 +802,13 @@ export function runTests(plan: TestPlan, options: { timeoutMs?: number; onOutput
           if (stdout) await new Promise<void>((ok) => stdout!.end(ok));
           if (cancelled) return settle(failed("the run was cancelled"));
           if (timedOut) return settle(failed(`the tests did not finish within ${timeoutMs >= 60_000 ? `${Math.round(timeoutMs / 60_000)} min` : `${Math.round(timeoutMs / 1000)} s`} and were stopped`));
-          const results = await readResults(plan);
+          if (plan.results?.format === "none") {
+            // It leaves nothing to read: whether it passed is all there is, and it is said like that.
+            if (code !== 0) return settle(failed(`the tests did not pass (exit code ${code ?? "none"}), and this engine does not say which ones`));
+            const why = "the tests passed, but this engine leaves no result of each one";
+            return settle({ state: { status: "done", command: plan.command, folder: plan.folder, why, started: started.toISOString(), finished: new Date().toISOString(), passed: 0, failed: 0, skipped: 0 }, results: null, coverageFile: null, coverageWhy: why });
+          }
+          const results = await readResults(plan, started.getTime());
           if (!results) return settle(failed(`the runner ended (exit code ${code ?? "none"}) without leaving results${plan.results ? "" : ": no results file is configured for it"}`));
           const blocked = await setBlocked(plan, results);
           let passed = 0, bad = 0, skipped = 0;

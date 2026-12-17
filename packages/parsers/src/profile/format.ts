@@ -4,6 +4,7 @@ import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { WRAPPER_ROLES, WRAPPER_SCOPES, normalizeEol } from "@flowbrain/core";
 import { FILTER_NAMES, templateParts } from "./template.js";
+import { TestEngineSchema } from "./tests.js";
 
 /**
  * The project profile (dec. 285): declarative rules over the syntactic base that say what the syntax does not say and
@@ -188,6 +189,8 @@ export const ProfileSchema = z
     // Each rule is validated with the schema of its `type` (see `validateProfile`): so the error says what is missing
     // in that rule.
     rules: z.array(z.unknown()).optional(),
+    /** How its tests run, one per engine (dec. 343): see `tests.ts`. `[]`: it was studied and the repo has no tests. */
+    tests: z.array(TestEngineSchema).optional(),
   })
   .strict();
 export type Profile = Omit<z.infer<typeof ProfileSchema>, "rules"> & { rules?: Rule[] };
@@ -199,6 +202,7 @@ const ROOTS = /^(a-?\d+|a\d+\.[\w.$-]+|a\.[\w$-]+|name|annotation|receiver|recei
 function templatesErrors(p: Profile): string[] {
   const out: string[] = [];
   const ids = new Set<string>();
+  for (const [i, e] of (p.tests ?? []).entries()) if (p.tests!.findIndex((x) => x.id === e.id) !== i) out.push(`tests.${e.id}: duplicated id`);
   for (const r of p.rules ?? []) {
     if (ids.has(r.id)) out.push(`rules.${r.id}: duplicated id`);
     ids.add(r.id);

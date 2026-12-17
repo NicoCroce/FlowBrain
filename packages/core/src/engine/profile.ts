@@ -13,6 +13,8 @@ export interface BriefProfileReport {
   frameworks: string[];
   rules: Array<{ id: string; type: string; origin: "profile" | "parser"; source: string; matches: number; contributions: number; confirms: number; evidence: string[]; problems: string[]; status: "ok" | "no_matches" | "with_problems" }>;
   coverage: { files: number; covered: number; fraction: number; uncovered: string[] };
+  /** How its tests run (dec. 343). Absent in a report of an earlier version. */
+  tests?: { files: number; engines: Array<{ id: string; engine: string; files: number; outdated?: string }>; unassigned: string[] };
   validity: { active: boolean; reasons: string[]; restudy: Array<{ part: string; because: string }>; rulesWithoutMatches: string[]; rulesThatDropped: Array<{ id: string; before: number; now: number }>; newDependencies: string[] } | null;
 }
 
@@ -64,6 +66,7 @@ export function profileSummary(reports: BriefProfileReport[]) {
     ...(i.errors.length ? { errors: i.errors } : {}),
     ...(i.frameworks.length ? { frameworks: i.frameworks } : {}),
     ...(i.validity ? { active: i.validity.active, ...(i.validity.restudy.length ? { restudy: i.validity.restudy } : {}) } : {}),
+    ...(i.tests && (i.tests.files || i.tests.engines.length) ? { tests: i.tests } : {}),
     coverage: { files: i.coverage.files, covered: i.coverage.covered, pct: pct(i.coverage.fraction), uncovered: i.coverage.uncovered },
     rules: i.rules.map((r) => ({ id: r.id, type: r.type, origin: r.origin, status: r.status, matches: r.matches, contributions: r.contributions, confirms: r.confirms, ...(r.problems.length ? { problems: r.problems } : {}) })),
   }));

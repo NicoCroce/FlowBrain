@@ -1,3 +1,4 @@
+import { ENGINE_GUIDE } from "./engine-guide.js";
 import { spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
@@ -60,8 +61,11 @@ export { ALLOWED_TOOLS, FORBIDDEN_TOOLS, eventSteps };
  *   or not, with the reason (what the server measured and what the agent said in its `flowbrain-pending` block).
  */
 
-export type RequestType = "test" | "group" | "write" | "fix" | "feature" | "draft" | "assign" | "fidelity" | "drift" | "code" | "repair";
-/** Those of a single request (`enqueue`). `code` and `repair` are not: they always go as a run, which checks the branch. */
+export type RequestType = "test" | "group" | "write" | "fix" | "feature" | "draft" | "assign" | "fidelity" | "drift" | "code" | "repair" | "engine";
+/**
+ * Those the page can send as a single request with its own text (`enqueue`). `code` and `repair` are not: they always go as a run,
+ * which checks the branch; nor is `engine` (how the tests run): the server writes its request.
+ */
 export const REQUEST_TYPES: readonly RequestType[] = ["test", "group", "write", "fix", "feature", "draft", "assign", "fidelity", "drift"];
 
 /**
@@ -224,6 +228,7 @@ const DRIFT_COMMANDS = ["flowbrain drift", "flowbrain calls", "flowbrain contrac
 const FIDELITY_COMMANDS = ["flowbrain calls", "flowbrain fidelity", "flowbrain flow", "flowbrain screen", "flowbrain drift", "flowbrain coverage", "flowbrain search", "flowbrain feature", "flowbrain status", "flowbrain compile", "flowbrain brains apply", "cd", "ls", "git status", "git diff"];
 
 /** Commands an `assign` request may run: read FlowBrain and compile; no tests or promoting. */
+const ENGINE_COMMANDS = ["flowbrain profile check", "flowbrain status", "cd", "ls", "git status", "git diff"];
 const ASSIGN_COMMANDS = ["flowbrain compile", "flowbrain unassigned", "flowbrain feature", "flowbrain status", "flowbrain brains", "flowbrain screen", "flowbrain connections", "flowbrain specs --guide", "cd", "ls", "git status", "git diff"];
 
 /**
@@ -288,6 +293,9 @@ export function requestPermissions(type: RequestType, roots: string[], repos: st
       write: roots.flatMap((r) => [glob(r, "_drafts", "**"), glob(r, "product", "feat-*.md"), glob(r, "technology", "lib-*.md")]),
       commands: ASSIGN_COMMANDS,
     };
+  }
+  if (type === "engine") {
+    return { write: roots.flatMap((r) => [glob(r, "profiles", "*.yaml"), glob(r, "profiles", "*.yml")]), commands: ENGINE_COMMANDS };
   }
   if (type === "feature") {
     return { write: roots.map((r) => glob(r, "_drafts", "product", "**")), commands: FEATURES_COMMANDS };
@@ -711,7 +719,7 @@ export function batchSize(n: number, max = BATCH_MAX): number {
 
 /** The text the agent receives: the request type's guide, with the request in place of `$ARGUMENTS`. */
 export function requestHints(type: RequestType, request: string): string {
-  const guide = (type === "test" ? TESTS_GUIDE : type === "feature" ? FEATURES_GUIDE : type === "draft" ? DRAFT_GUIDE : type === "assign" ? ASSIGN_GUIDE : type === "fidelity" ? FIDELITY_GUIDE : type === "drift" ? DRIFT_GUIDE : type === "code" ? CODE_GUIDE : type === "repair" ? REPAIR_GUIDE : SPECS_GUIDE).replace(/^---\n[\s\S]*?\n---\n/, "");
+  const guide = (type === "test" ? TESTS_GUIDE : type === "feature" ? FEATURES_GUIDE : type === "draft" ? DRAFT_GUIDE : type === "assign" ? ASSIGN_GUIDE : type === "fidelity" ? FIDELITY_GUIDE : type === "drift" ? DRIFT_GUIDE : type === "code" ? CODE_GUIDE : type === "repair" ? REPAIR_GUIDE : type === "engine" ? ENGINE_GUIDE : SPECS_GUIDE).replace(/^---\n[\s\S]*?\n---\n/, "");
   return guide.replace("$ARGUMENTS", `What the person asks for, from the FlowBrain viewer:\n\n${request.trim()}\n`);
 }
 
@@ -1154,7 +1162,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     const request = onlyRepo && t.repo ? `${t.request.trim()}\n\n${whereIsRepo(t.repo, onlyRepo, cwd)}` : t.request;
     const { command: command, args, stdin } = a.build({ prompt: requestHints(t.type, request), ...(t.model ? { model: t.model } : {}), cwd, extraFolders: outside, ...requestPermissions(t.type, roots, t.type === "test" ? repos.map((r) => resolve(r)) : onlyRepo ? [resolve(onlyRepo)] : []) });
     await new Promise<void>((ready) => {
-      const p = spawnCommand(command, args, { cwd, stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, FLOWBRAIN_ROOT: reg.folder } });
+      const p = spawnCommand(command, args, { cwd, stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, FLOWBRAIN_ROOT: reg.folder, FLOWBRAIN_AGENT: "1" } });
       processes.set(t.id, p);
       if (stdin !== undefined) {
         // An agent that exits before reading it all closes the pipe: that is reported by its exit, not as an EPIPE crash.

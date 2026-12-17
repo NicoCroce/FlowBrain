@@ -1,4 +1,7 @@
+import { plainName } from "@flowbrain/core";
 import type { TestCase } from "./types.js";
+
+export { plainName };
 
 /**
  * Test cases of a test file, read from the text: it works for any language, without its parser. It recognizes the three
@@ -21,19 +24,6 @@ const IS_GROUP = new Set(["describe", "context", "suite", "group", "feature"]);
 const MARK = /(?:^|\s|\*)@(?:Test|ParameterizedTest|RepeatedTest|test)\b|#\[(?:Test|test|tokio::test|DataProvider)\b|#\[[\w:]*::test\b|\[(?:Fact|Theory|Test|TestMethod|TestCase)\b/;
 const FUNCTION = /\b(?:function|fun|fn|def|func)\s+(`[^`]+`|[A-Za-z_$][\w$]*)\s*[(<]|\b(?:void|Task|Unit)\s+([A-Za-z_$][\w$]*)\s*\(/;
 const BY_NAME = /\b(?:function|def|func|fun)\s+(?:\([^)]*\)\s*)?(test[A-Z_0-9]\w*|Test[A-Z_0-9]\w*)\s*[(<]/;
-
-/** `testUserCanLogin`, `test_user_can_login` → "user can login". A name that is already a phrase stays as is. */
-export function plainName(name: string): string {
-  const n = name.replace(/^`|`$/g, "");
-  if (/\s/.test(n)) return n.trim();
-  const withoutPrefix = n.replace(/^(?:test|Test)_*/, "") || n;
-  return withoutPrefix
-    .replace(/_+/g, " ")
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
-    .trim()
-    .toLowerCase();
-}
 
 /** A test by its name (`XTest.php`, `test_x.py`), wherever it is: only if there are cases inside. */
 export const LOOKS_TEST = /[a-z0-9](Test|Tests|Spec)\.(php|java|kt|cs|scala|swift|groovy)$|(^|\/)test_[^/]+\.py$/;
