@@ -36,7 +36,18 @@ for (const repo of ["shop", "catalog", "shipments"]) {
   fs.cpSync(path.join(ROOT, "fixtures/repos", repo), to, { recursive: true });
   const extra = path.join(HERE, "sample/repos", repo);
   if (fs.existsSync(extra)) fs.cpSync(extra, to, { recursive: true });
-  git(to, "init", "-q"); git(to, "add", "-A"); git(to, "commit", "-q", "-m", "init");
+  fs.writeFileSync(path.join(to, ".gitignore"), "node_modules\ncoverage\n");
+  git(to, "init", "-q", "-b", "main"); git(to, "add", "-A"); git(to, "commit", "-q", "-m", "init");
+}
+// Branches to review in «Changes»: sample/branches/<repo>/<type>-<name> is what each one changes over main.
+for (const repo of fs.readdirSync(path.join(HERE, "sample/branches"))) {
+  const to = path.join(dir, "repos", repo);
+  for (const name of fs.readdirSync(path.join(HERE, "sample/branches", repo))) {
+    git(to, "switch", "-q", "-c", name.replace("-", "/"), "main");
+    fs.cpSync(path.join(HERE, "sample/branches", repo, name), to, { recursive: true });
+    git(to, "add", "-A"); git(to, "commit", "-q", "-m", "Pay in installments");
+    git(to, "switch", "-q", "main");
+  }
 }
 console.log(run(["install", "--bin", path.join(home, "bin"), "--repos", "repos", "--split"]).trim().split("\n").slice(-3).join("\n"));
 // install proposes feature drafts from the screens (e.g. Checkout); the sample brings its own pages and drafts instead.

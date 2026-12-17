@@ -11,3 +11,15 @@ rules:
     type: injection
     map: { notices: EmailNotices }
     note: RefundPayment recibe EmailNotices por constructor
+# How its tests run (0.16.0): a person approves the command before the first run.
+tests:
+  - id: unit
+    engine: The shop's test runner
+    files: "apps/*/test/**/*.test.ts"
+    all: "node tools/test.mjs apps/bff/test/checkout.test.ts"
+    some: "node tools/test.mjs {targets}"
+    results: { format: junit }
+    coverage: coverage/lcov.info
+    needs: ["Node 20 or later"]
+    evidence:
+      - { file: tools/test.mjs, contains: "JUnit" }

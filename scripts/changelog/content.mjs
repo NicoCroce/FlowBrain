@@ -15,7 +15,7 @@ export const UI = {
     desc: 'What changed in each FlowBrain version, explained with screenshots.',
     h1: 'What’s new in FlowBrain',
     intro: 'Every published version, newest first: what each feature does, what it is for and how to use it.',
-    sample: 'Screenshots come from a small sample project (an online shop split into three services: <code>tienda</code>, <code>catalogo</code> and <code>envios</code>), taken with the code of each version. Your project will show its own names.',
+    sample: 'Screenshots come from a small sample project (an online shop split into three services: <code>shop</code>, <code>catalog</code> and <code>shipments</code>; <code>tienda</code>, <code>catalogo</code> and <code>envios</code> before 0.15), taken with the code of each version. Your project will show its own names.',
     versions: 'Versions', latest: 'latest', release: 'GitHub release', npm: 'npm', repo: 'GitHub',
     noTag: 'No GitHub release for this version',
     install: 'Install or update',
@@ -217,9 +217,205 @@ const CANDIDATE_ES = [
 
 const fig = (src, en, es, wide) => ({ src, alt: { en: en[0], es: es[0] }, cap: { en: en[1], es: es[1] }, wide });
 
+// Real output in the sample project.
+const PLAN = [
+  ['p', '$ ', '', '', 'flowbrain plan'],
+  ['', 'catalog: 1 repos, 1 features'],
+  ['', '  repo-catalog: 4 files, 30 lines, never_studied → study (the repo has no project profile)'],
+  ['', 'shipments: 1 repos, 1 features'],
+  ['', '  repo-shipments: 9 files, 135 lines, never_studied → study (the repo has no project profile)'],
+  ['', 'shop: 1 repos, 4 features'],
+  ['', '  repo-shop: 27 files, 358 lines, up_to_date'],
+  ['', 'wave 1: shipments/repo-shipments, catalog/repo-catalog; then brains apply catalog, shipments'],
+  ['', 'features: catalog (wave 2), shipments (wave 2), shop (wave 1)'],
+  ['', 'specs: 3 batches of up to 4 features'],
+];
+
 export const VERSIONS = [
   {
-    v: '0.14.0', date: '2026-12-01', latest: true, tag: true,
+    v: '0.16.0', date: '2026-12-17', latest: true, tag: true,
+    summary: {
+      en: 'FlowBrain now reviews changes: it opens any branch or pull request with its use cases, says which agreed tests it alters, runs its tests in any language and tells you what is left before approving.',
+      es: 'FlowBrain ahora revisa cambios: abre cualquier rama o PR con sus casos de uso, dice qué tests acordados altera, corre sus tests en cualquier lenguaje y te dice qué falta antes de aprobar.',
+    },
+    note: {
+      en: '<b>To update:</b> install it, run <code>flowbrain setup</code> so your agents get the new guides, and <code>flowbrain brains apply</code> in each project, because the index format changed.',
+      es: '<b>Para actualizar:</b> instalala, corré <code>flowbrain setup</code> para que tus agentes reciban las guías nuevas y <code>flowbrain brains apply</code> en cada proyecto, porque cambió el formato del índice.',
+    },
+    features: [
+      {
+        id: 'review-changes',
+        title: { en: 'Changes: review a branch or a pull request with its use cases', es: 'Cambios: revisar una rama o un PR con sus casos de uso' },
+        body: {
+          en: `<p><strong>What it does.</strong> The new «Changes» screen of the served viewer lists what is open in the project’s repositories: branches, worktrees and pull requests, from GitHub and Bitbucket alike. Opening one shows its diff (unified or side by side, with covered and uncovered lines), the use cases and rules it touches, and what is missing to approve it. It works in monorepos too. Branches already merged, also with a squash, are not listed.</p>
+<p><strong>What it is for.</strong> A diff says which lines changed; this says which agreed behavior changed, whether a test protects it and who else uses that code.</p>
+<p><strong>How to use it.</strong> Run <code>flowbrain viewer --serve</code> and open «Changes». For GitHub, a <code>gh</code> session is enough; for Bitbucket, set <code>BITBUCKET_TOKEN</code> (or <code>BITBUCKET_EMAIL</code> and <code>BITBUCKET_API_TOKEN</code>) with read permission. The code of other branches is indexed in a temporary copy: your checkout is not touched.</p>`,
+          es: `<p><strong>Qué hace.</strong> La pantalla nueva «Cambios» del visor servido lista lo que está abierto en los repositorios del proyecto: ramas, worktrees y PRs, de GitHub y de Bitbucket por igual. Al abrir uno se ve su diff (unificado o lado a lado, con las líneas cubiertas y sin cubrir), los casos de uso y las reglas que toca, y qué falta para aprobarlo. También en monorepos. Las ramas ya mergeadas, incluso con squash, no se listan.</p>
+<p><strong>Para qué sirve.</strong> Un diff dice qué líneas cambiaron; esto dice qué comportamiento acordado cambió, si un test lo protege y quién más usa ese código.</p>
+<p><strong>Cómo se usa.</strong> Corré <code>flowbrain viewer --serve</code> y abrí «Cambios». Para GitHub alcanza con la sesión de <code>gh</code>; para Bitbucket, definí <code>BITBUCKET_TOKEN</code> (o <code>BITBUCKET_EMAIL</code> y <code>BITBUCKET_API_TOKEN</code>) con permiso de lectura. El código de otra rama se indexa en una copia temporal: tu carpeta no se toca.</p>`,
+        },
+        figs: [
+          fig('160-change-code.webp', ['Code tab of the change feat/installments in the sample shop: files on the left with their covered lines, and the unified diff of payments.ts and checkout.ts with green and dotted marks for covered and uncovered lines', '«Code»: the diff with the lines a test covers, filtered by use case or by «Only with uncovered lines».'], ['Pestaña Código del cambio feat/installments en la tienda de ejemplo: los archivos a la izquierda con sus líneas cubiertas, y el diff unificado de payments.ts y checkout.ts con marcas de líneas cubiertas y sin cubrir', '«Código»: el diff con las líneas que cubre un test, filtrado por caso de uso o por «Solo con líneas sin cubrir».'], true),
+        ],
+      },
+      {
+        id: 'change-summary',
+        title: { en: 'The summary says what is left, in order', es: 'El Resumen dice qué falta, en orden' },
+        body: {
+          en: `<p><strong>What it does.</strong> The first tab of a change says whether it is ready and lists what is left in the order worth doing it: bring the base in, run the tests, review the ones it alters, cover rules, raise the coverage. Below, four figures, how much of the change is product and how much is tests, its use cases with their rules with and without a test, and how far it reaches.</p>
+<p><strong>What it is for.</strong> You know in seconds whether to start reviewing and where the risk is, without reading the whole diff.</p>
+<p><strong>How to use it.</strong> Open a change: it is the first tab. Each step and each use case takes you to its place.</p>`,
+          es: `<p><strong>Qué hace.</strong> La primera pestaña de un cambio dice si está listo y enumera lo que falta en el orden en que conviene hacerlo: traer la base, correr los tests, revisar los que altera, cubrir reglas, subir la cobertura. Debajo, cuatro indicadores, cuánto del cambio es producto y cuánto tests, sus casos de uso con las reglas con y sin test, y hasta dónde llega.</p>
+<p><strong>Para qué sirve.</strong> En segundos sabés si vale la pena empezar a revisar y dónde está el riesgo, sin leer todo el diff.</p>
+<p><strong>Cómo se usa.</strong> Abrí un cambio: es la primera pestaña. Cada paso y cada caso de uso te lleva a su lugar.</p>`,
+        },
+        figs: [
+          fig('160-change-summary.webp', ['Summary of feat/installments: «Not ready for a pull request yet», four steps, rules with a test 2 of 5, one existing test to review, no conflicts, coverage 75 %, and the bar of product, tests and configuration', '«Summary»: the steps that are left, the four figures and what the change is made of.'], ['Resumen de feat/installments: todavía no está lista para un PR, cuatro pasos, 2 de 5 reglas con test, un test existente por revisar, sin conflictos, cobertura 75 % y la barra de producto, tests y configuración', '«Resumen»: los pasos que faltan, los cuatro indicadores y de qué está hecho el cambio.'], true),
+        ],
+      },
+      {
+        id: 'existing-tests-alert',
+        title: { en: 'A warning when a change alters tests that were already there', es: 'Aviso cuando un cambio altera tests que ya existían' },
+        body: {
+          en: `<p><strong>What it does.</strong> The change says which existing tests it edits, replaces or deletes, and which ones now fail. Each shows its own diff and the rule it verifies; the ones whose checks change go first, and the ones that only prepare differently are folded. New tests and simple moves are left out.</p>
+<p><strong>What it is for.</strong> An existing test is something that was agreed. Editing it so that it passes can break the product with everything green.</p>
+<p><strong>How to use it.</strong> In «Tests», open «Existing tests altered». «Still holds» marks it as reviewed until that test changes again; «It’s wrong» prepares the request to fix the code or the rule.</p>`,
+          es: `<p><strong>Qué hace.</strong> El cambio dice qué tests que ya existían edita, reemplaza o borra, y cuáles ahora fallan. Cada uno muestra su propio diff y la regla que verifica; van primero los que cambian lo que comprueban, y quedan plegados los que solo cambian su preparación. Los tests nuevos y los que solo se mueven quedan afuera.</p>
+<p><strong>Para qué sirve.</strong> Un test que ya existía es algo acordado. Editarlo para que pase puede romper el producto con todo en verde.</p>
+<p><strong>Cómo se usa.</strong> En «Pruebas», abrí «Tests existentes alterados». «Sigue valiendo» lo da por revisado hasta que ese test vuelva a cambiar; «Está mal» prepara el pedido para corregir el código o la regla.</p>`,
+        },
+        figs: [
+          fig('160-change-tests-altered.webp', ['Tests tab: «This change alters 1 test that was already there», with the test cobra en pesos, the rule «Orders are charged in Argentine pesos» and its diff', 'The test of «Orders are charged in Argentine pesos» no longer checks the currency: the diff shows it.'], ['Pestaña Pruebas: el cambio altera 1 test que ya existía, cobra en pesos, con la regla que verifica y su diff', 'El test de «Orders are charged in Argentine pesos» ya no comprueba la moneda: el diff lo muestra.'], true),
+        ],
+      },
+      {
+        id: 'tests-any-language',
+        title: { en: 'Run the tests of a change, in any language', es: 'Correr los tests de un cambio, en cualquier lenguaje' },
+        body: {
+          en: `<p><strong>What it does.</strong> From a change you can run the tests that verify its rules and the ones it brings. FlowBrain recognizes Vitest, Jest, PHPUnit, Pest, pytest and Go by itself. For the rest (Java, C#, Ruby or whatever the repo uses), the analysis finds out the engine and the command and writes them in the project profile. If it is not known yet, you can ask the agent to find it out. The results are matched with each rule, and what could not run because a package is missing is told apart from what fails.</p>
+<p><strong>What it is for.</strong> You see whether each rule holds in that branch, without remembering how every repo runs its tests.</p>
+<p><strong>How to use it.</strong> In «Tests», press «Run tests». You always see the exact command and folder first. One written by an agent runs only after you approve it on that machine, and it asks again if it changes. In the terminal: <code>flowbrain profile tests</code> lists them and <code>flowbrain profile tests try</code> runs one file to check that it works.</p>`,
+          es: `<p><strong>Qué hace.</strong> Desde un cambio se corren los tests que verifican sus reglas y los que trae. FlowBrain reconoce solo Vitest, Jest, PHPUnit, Pest, pytest y Go. Para el resto (Java, C#, Ruby o lo que use el repo), el análisis averigua el motor y el comando, y los escribe en el perfil del proyecto. Si todavía no se sabe, se lo podés pedir al agente. Los resultados se cruzan con cada regla, y lo que no pudo correr porque falta un paquete se separa de lo que falla.</p>
+<p><strong>Para qué sirve.</strong> Ves si cada regla se cumple en esa rama, sin acordarte de cómo corre sus tests cada repo.</p>
+<p><strong>Cómo se usa.</strong> En «Pruebas», tocá «Correr tests». Antes siempre ves el comando y la carpeta exactos. Uno que escribió un agente corre recién cuando lo aprobás en esa máquina, y se vuelve a pedir si cambia. En la terminal, <code>flowbrain profile tests</code> los lista y <code>flowbrain profile tests try</code> corre un archivo para comprobar que funciona.</p>`,
+        },
+        figs: [
+          fig('160-tests-approve-command.webp', ['Tests tab asking «Run the tests of this change?»: the command node tools/test.mjs, its folder, a notice that an agent wrote it and nobody approved it yet, and the button Approve and run', 'The first time, the command the analysis wrote has to be approved.'], ['Pestaña Pruebas que pregunta si correr los tests: el comando node tools/test.mjs, su carpeta, el aviso de que lo escribió un agente y nadie lo aprobó, y el botón Aprobar y correr', 'La primera vez hay que aprobar el comando que escribió el análisis.'], true),
+        ],
+      },
+      {
+        id: 'change-map',
+        title: { en: 'The map of a change, one use case at a time', es: 'El mapa de un cambio, un caso de uso por vez' },
+        body: {
+          en: `<p><strong>What it does.</strong> For each use case, one path per endpoint from the screen to the data, with no crossed lines. What changes stands out, what does not is folded, and each step shows its rules, whether they have a test and its covered lines.</p>
+<p><strong>What it is for.</strong> You see where in the path the change is, and which part of it nobody tests.</p>
+<p><strong>How to use it.</strong> Open the «Map» tab and choose a use case. A step takes you to its diff or to the tests of the case.</p>`,
+          es: `<p><strong>Qué hace.</strong> Para cada caso de uso, un camino por endpoint, de la pantalla a los datos, sin líneas cruzadas. Se destaca lo que cambia, se pliega lo que no, y cada paso muestra sus reglas, si tienen test y sus líneas cubiertas.</p>
+<p><strong>Para qué sirve.</strong> Ves en qué parte del camino está el cambio y cuál no prueba nadie.</p>
+<p><strong>Cómo se usa.</strong> Abrí la pestaña «Mapa» y elegí un caso de uso. Cada paso lleva a su diff o a las pruebas del caso.</p>`,
+        },
+        figs: [
+          fig('160-change-map.webp', ['Map of the use case Record the payment: columns Screen, Front, Into the server, Server and Data, with the changed steps highlighted and the detail of postPayment with two rules with no test', '«Record the payment»: <code>postPayment</code> changes and its two rules have no test.'], ['Mapa del caso Record the payment: columnas de la pantalla a los datos, con los pasos que cambian destacados y el detalle de postPayment con dos reglas sin test', '«Record the payment»: <code>postPayment</code> cambia y sus dos reglas no tienen test.'], true),
+        ],
+      },
+      {
+        id: 'ask-from-a-change',
+        title: { en: 'Ask the agent from a change', es: 'Pedirle al agente desde un cambio' },
+        body: {
+          en: `<p><strong>What it does.</strong> You can ask for the missing tests, for the code to be fixed when a test fails (failures come grouped by cause, and the agent may not touch the tests), or for a change in the lines you select. Each use case and each rule can be marked as right or wrong, and the title of a request takes you to its place.</p>
+<p><strong>What it is for.</strong> Review and correction happen in the same screen, and the agent works with the rule, the code and the error in front of it.</p>
+<p><strong>How to use it.</strong> Use «Request the test», «Request the fix of the code», or select lines in the code of a rule. The agent writes in your folder, without committing; the panel says in which branch, and if another one is active it tells you which to switch to. If the Claude Code session expired, it says which command to run and keeps the requests.</p>`,
+          es: `<p><strong>Qué hace.</strong> Se le pueden pedir los tests que faltan, que arregle el código cuando un test falla (los fallos vienen juntos por causa, y el agente no puede tocar los tests) o un cambio en las líneas que selecciones. Cada caso de uso y cada regla se pueden marcar como bien o mal, y el título de un pedido te lleva a su lugar.</p>
+<p><strong>Para qué sirve.</strong> Se revisa y se corrige en la misma pantalla, y el agente trabaja con la regla, el código y el error a la vista.</p>
+<p><strong>Cómo se usa.</strong> Usá «Pedir el test», «Pedir que arregle el código» o seleccioná líneas en el código de una regla. El agente escribe en tu carpeta, sin commitear; el panel dice en qué rama y, si hay otra activa, a cuál cambiar. Si venció la sesión de Claude Code, te dice qué comando correr y conserva los pedidos.</p>`,
+        },
+        figs: [],
+      },
+      {
+        id: 'open-questions',
+        title: { en: 'The questions of the analysis, in one list', es: 'Las dudas del análisis, en una lista' },
+        body: {
+          en: `<p><strong>What it does.</strong> What an agent cannot determine from the code is now written as a question, together with the connections between services that nobody confirmed. The full analysis asks them all together at the end, and <code>flowbrain questions</code> lists them.</p>
+<p><strong>What it is for.</strong> A doubt no longer gets lost in a message: your answer is kept and the next analysis applies it.</p>
+<p><strong>How to use it.</strong> <code>flowbrain questions ask</code> goes through them with you in the terminal, without an agent. <code>flowbrain questions answer &lt;id&gt; "&lt;answer&gt;"</code> records one.</p>`,
+          es: `<p><strong>Qué hace.</strong> Lo que un agente no puede determinar leyendo el código ahora queda escrito como una pregunta, junto con las conexiones entre servicios que nadie confirmó. El análisis completo las hace todas juntas al final, y <code>flowbrain questions</code> las lista.</p>
+<p><strong>Para qué sirve.</strong> Una duda ya no se pierde en un mensaje: tu respuesta queda guardada y el próximo análisis la aplica.</p>
+<p><strong>Cómo se usa.</strong> <code>flowbrain questions ask</code> las recorre con vos en la terminal, sin agente. <code>flowbrain questions answer &lt;id&gt; "&lt;respuesta&gt;"</code> anota una.</p>`,
+        },
+        figs: [],
+      },
+      {
+        id: 'sturdier-index',
+        title: { en: 'An index that does not lose data in silence', es: 'Un índice que no pierde datos en silencio' },
+        body: {
+          en: `<p><strong>What it does.</strong> An extractor that fails keeps its last good result and says why. Extractors can share files in their folder. Projects from earlier versions open when updating, with a backup of what changes. Switching branches no longer blocks the index. Rows that save themselves (<code>order.update(…)</code>, <code>doc.save()</code>) count as writes, and the test folders of .NET, Swift and RSpec count as tests.</p>
+<p><strong>What it is for.</strong> What you see is complete, or it says what is missing and why.</p>
+<p><strong>How to use it.</strong> Nothing to turn on. If your extractors share files, approve them once more with <code>flowbrain extractors approve</code>.</p>`,
+          es: `<p><strong>Qué hace.</strong> Un extractor que falla conserva su último resultado bueno y dice por qué falló. Los extractores pueden compartir archivos de su carpeta. Los proyectos de versiones anteriores se abren al actualizar, con una copia de lo que cambia. Cambiar de rama ya no traba el índice. Las filas que se guardan solas (<code>order.update(…)</code>, <code>doc.save()</code>) cuentan como escritura, y las carpetas de tests de .NET, Swift y RSpec cuentan como tests.</p>
+<p><strong>Para qué sirve.</strong> Lo que ves está completo, o dice qué falta y por qué.</p>
+<p><strong>Cómo se usa.</strong> No hay nada que activar. Si tus extractores comparten archivos, aprobalos una vez más con <code>flowbrain extractors approve</code>.</p>`,
+        },
+        figs: [],
+      },
+    ],
+  },
+  {
+    v: '0.15.0', date: '2026-12-03', tag: true,
+    summary: {
+      en: 'Everything a program or an agent reads is now in English, and the full analysis of a project runs in parallel, with one subagent per repo.',
+      es: 'Todo lo que lee un programa o un agente pasa a inglés, y el análisis completo de un proyecto corre en paralelo, con un subagente por repo.',
+    },
+    note: {
+      en: '<b>Incompatible with 0.14 indexes and with the old MCP tool names.</b> The menu reindexes by itself after updating.',
+      es: '<b>Incompatible con los índices de la 0.14 y con los nombres viejos de las herramientas del MCP.</b> El menú reindexa solo después de actualizar.',
+    },
+    features: [
+      {
+        id: 'english-contracts',
+        title: { en: 'The code, the contracts and the files are in English', es: 'El código, los contratos y los archivos pasan a inglés' },
+        body: {
+          en: `<p><strong>What it does.</strong> The MCP tools (<code>buscar_nodo</code> is now <code>find_node</code>, <code>impacto</code> is <code>impact</code>…), the JSON keys, the graph, the pages’ frontmatter, the YAML files and the viewer’s routes are in English. The behavior is the same. Earlier pages and YAML files are still read and are converted the first time they are written; the index of 0.14 is not read.</p>
+<p><strong>What it is for.</strong> One vocabulary for any team and any agent.</p>
+<p><strong>How to use it.</strong> Install the new version and run <code>flowbrain reindex</code> in each project (the menu does it by itself). If one of your prompts names an MCP tool by its old name, change it; <code>flowbrain setup</code> regenerates the rules block.</p>`,
+          es: `<p><strong>Qué hace.</strong> Las herramientas del MCP (<code>buscar_nodo</code> ahora es <code>find_node</code>, <code>impacto</code> es <code>impact</code>…), las claves de los JSON, el grafo, el frontmatter de las páginas, los YAML y las rutas del visor están en inglés. El comportamiento es el mismo. Las páginas y los YAML anteriores se siguen leyendo y se convierten la primera vez que se escriben; el índice de la 0.14 no se lee.</p>
+<p><strong>Para qué sirve.</strong> Un solo vocabulario para cualquier equipo y cualquier agente.</p>
+<p><strong>Cómo se usa.</strong> Instalá la versión nueva y corré <code>flowbrain reindex</code> en cada proyecto (el menú lo hace solo). Si algún prompt tuyo nombra una herramienta del MCP con el nombre viejo, cambialo; <code>flowbrain setup</code> regenera el bloque de reglas.</p>`,
+        },
+        figs: [],
+      },
+      {
+        id: 'parallel-analysis',
+        title: { en: 'The full analysis runs in parallel, with subagents', es: 'El análisis completo corre en paralelo, con subagentes' },
+        body: {
+          en: `<p><strong>What it does.</strong> The agent works as a coordinator: it launches one subagent per repo to study it, reindexes once per wave, asks all the connection questions together, and then launches the ones for features and specifications. If the project was already analyzed, the menu asks whether to start from scratch; what a person confirmed is kept.</p>
+<p><strong>What it is for.</strong> Projects with many repos are analyzed faster, and each subagent works with only its task in view.</p>
+<p><strong>How to use it.</strong> Choose «Analyze the whole project» in the menu. <code>flowbrain plan</code> shows what has to be studied, and <code>flowbrain profile test --repo &lt;repo-id&gt;</code> tries a repo’s profile without writing anything.</p>`,
+          es: `<p><strong>Qué hace.</strong> El agente trabaja como coordinador: lanza un subagente por repo para estudiarlo, reindexa una vez por tanda, hace todas las preguntas de conexiones juntas y después lanza los de funcionalidades y especificaciones. Si el proyecto ya estaba analizado, el menú pregunta si empezar desde cero; lo que confirmó una persona se conserva.</p>
+<p><strong>Para qué sirve.</strong> Los proyectos con muchos repos se analizan más rápido, y cada subagente trabaja solo con su tarea a la vista.</p>
+<p><strong>Cómo se usa.</strong> Elegí «Analizar el proyecto completo» en el menú. <code>flowbrain plan</code> muestra qué hay que estudiar, y <code>flowbrain profile test --repo &lt;repo-id&gt;</code> prueba el perfil de un repo sin escribir nada.</p>`,
+        },
+        terms: [
+          { title: { en: 'flowbrain plan', es: 'flowbrain plan' }, lines: { en: PLAN, es: PLAN } },
+        ],
+        figs: [],
+      },
+      {
+        id: 'loose-pieces-3d',
+        title: { en: '3D map: calls leave from their file, and loose pieces are listed', es: 'Mapa 3D: las llamadas salen de su archivo y las piezas sueltas se listan' },
+        body: {
+          en: `<p><strong>What it does.</strong> The line to another brain now leaves from the file where the call is written, not from the whole service, and the screens that reach it are joined to that file. After compiling, FlowBrain says how many pieces were left with no relation, by type, and the 3D map lists them. The classes of a back end published as a package no longer show as loose components.</p>
+<p><strong>What it is for.</strong> You see exactly where a service calls another one, and a piece with no relation is a gap to look at, not a mystery.</p>
+<p><strong>How to use it.</strong> Open «3D map». <code>flowbrain status</code> shows the loose pieces in the terminal.</p>`,
+          es: `<p><strong>Qué hace.</strong> La línea a otro cerebro ahora sale del archivo donde está escrita la llamada, no de todo el servicio, y las pantallas que llegan a ella quedan unidas a ese archivo. Después de compilar, FlowBrain dice cuántas piezas quedaron sin ninguna relación, por tipo, y el Mapa 3D las lista. Las clases de un back publicado como paquete ya no aparecen como componentes sueltos.</p>
+<p><strong>Para qué sirve.</strong> Ves exactamente dónde un servicio llama a otro, y una pieza sin relaciones es un hueco para mirar, no un misterio.</p>
+<p><strong>Cómo se usa.</strong> Abrí «Mapa 3D». <code>flowbrain status</code> muestra las piezas sueltas en la terminal.</p>`,
+        },
+        figs: [],
+      },
+    ],
+  },
+  {
+    v: '0.14.0', date: '2026-12-01', tag: true,
     summary: {
       en: 'Between services, two things change: the walk no longer stops where a back end calls another brain, it goes on there down to its tables; and before declaring which service a call goes to, the agent asks you instead of guessing.',
       es: 'Entre servicios cambian dos cosas: el recorrido ya no se corta donde un back llama a otro cerebro, sigue ahí hasta sus tablas; y antes de declarar a qué servicio va una llamada, el agente te pregunta en vez de suponerlo.',

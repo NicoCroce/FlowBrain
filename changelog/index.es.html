@@ -20,7 +20,9 @@
   <aside class="indice">
     <p class="lbl">Versiones</p>
     <ol>
-<li><a href="#v0-14-0"><span class="nv">0.14.0</span><span class="chip on">última</span><span class="nd">2026-12-01</span></a></li>
+<li><a href="#v0-16-0"><span class="nv">0.16.0</span><span class="chip on">última</span><span class="nd">2026-12-17</span></a></li>
+<li><a href="#v0-15-0"><span class="nv">0.15.0</span><span class="nd">2026-12-03</span></a></li>
+<li><a href="#v0-14-0"><span class="nv">0.14.0</span><span class="nd">2026-12-01</span></a></li>
 <li><a href="#v0-13-1"><span class="nv">0.13.1</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-13-0"><span class="nv">0.13.0</span><span class="nd">2026-11-30</span></a></li>
 <li><a href="#v0-12-0"><span class="nv">0.12.0</span><span class="nd">2026-11-30</span></a></li>
@@ -45,9 +47,135 @@
     <p class="intro">Cada versión publicada, de la más nueva a la más vieja: qué hace cada funcionalidad, para qué sirve y cómo se usa.</p>
     <p class="note">Las capturas son de un proyecto de ejemplo chico (una tienda online dividida en tres servicios: <code>tienda</code>, <code>catalogo</code> y <code>envios</code>), sacadas con el código de cada versión. En tu proyecto vas a ver tus propios nombres.</p>
 
+<section class="version" id="v0-16-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.16.0</h2><span class="chip on">última</span><time datetime="2026-12-17">2026-12-17</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.16.0">Release en GitHub</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.16.0">npm 0.16.0</a></div>
+  </header>
+  <p class="summary">FlowBrain ahora revisa cambios: abre cualquier rama o PR con sus casos de uso, dice qué tests acordados altera, corre sus tests en cualquier lenguaje y te dice qué falta antes de aprobar.</p>
+  <p class="note"><b>Para actualizar:</b> instalala, corré <code>flowbrain setup</code> para que tus agentes reciban las guías nuevas y <code>flowbrain brains apply</code> en cada proyecto, porque cambió el formato del índice.</p>
+  
+<article class="feat" id="v0-16-0-review-changes">
+  <h3>Cambios: revisar una rama o un PR con sus casos de uso</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> La pantalla nueva «Cambios» del visor servido lista lo que está abierto en los repositorios del proyecto: ramas, worktrees y PRs, de GitHub y de Bitbucket por igual. Al abrir uno se ve su diff (unificado o lado a lado, con las líneas cubiertas y sin cubrir), los casos de uso y las reglas que toca, y qué falta para aprobarlo. También en monorepos. Las ramas ya mergeadas, incluso con squash, no se listan.</p>
+<p><strong>Para qué sirve.</strong> Un diff dice qué líneas cambiaron; esto dice qué comportamiento acordado cambió, si un test lo protege y quién más usa ese código.</p>
+<p><strong>Cómo se usa.</strong> Corré <code>flowbrain viewer --serve</code> y abrí «Cambios». Para GitHub alcanza con la sesión de <code>gh</code>; para Bitbucket, definí <code>BITBUCKET_TOKEN</code> (o <code>BITBUCKET_EMAIL</code> y <code>BITBUCKET_API_TOKEN</code>) con permiso de lectura. El código de otra rama se indexa en una copia temporal: tu carpeta no se toca.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/160-change-code.webp" title="Abrir la imagen en tamaño completo"><img src="img/160-change-code.webp" width="2400" height="1370" alt="Pestaña Código del cambio feat/installments en la tienda de ejemplo: los archivos a la izquierda con sus líneas cubiertas, y el diff unificado de payments.ts y checkout.ts con marcas de líneas cubiertas y sin cubrir" loading="lazy" decoding="async"></a><figcaption>«Código»: el diff con las líneas que cubre un test, filtrado por caso de uso o por «Solo con líneas sin cubrir».</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-16-0-change-summary">
+  <h3>El Resumen dice qué falta, en orden</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> La primera pestaña de un cambio dice si está listo y enumera lo que falta en el orden en que conviene hacerlo: traer la base, correr los tests, revisar los que altera, cubrir reglas, subir la cobertura. Debajo, cuatro indicadores, cuánto del cambio es producto y cuánto tests, sus casos de uso con las reglas con y sin test, y hasta dónde llega.</p>
+<p><strong>Para qué sirve.</strong> En segundos sabés si vale la pena empezar a revisar y dónde está el riesgo, sin leer todo el diff.</p>
+<p><strong>Cómo se usa.</strong> Abrí un cambio: es la primera pestaña. Cada paso y cada caso de uso te lleva a su lugar.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/160-change-summary.webp" title="Abrir la imagen en tamaño completo"><img src="img/160-change-summary.webp" width="2400" height="1370" alt="Resumen de feat/installments: todavía no está lista para un PR, cuatro pasos, 2 de 5 reglas con test, un test existente por revisar, sin conflictos, cobertura 75 % y la barra de producto, tests y configuración" loading="lazy" decoding="async"></a><figcaption>«Resumen»: los pasos que faltan, los cuatro indicadores y de qué está hecho el cambio.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-16-0-existing-tests-alert">
+  <h3>Aviso cuando un cambio altera tests que ya existían</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> El cambio dice qué tests que ya existían edita, reemplaza o borra, y cuáles ahora fallan. Cada uno muestra su propio diff y la regla que verifica; van primero los que cambian lo que comprueban, y quedan plegados los que solo cambian su preparación. Los tests nuevos y los que solo se mueven quedan afuera.</p>
+<p><strong>Para qué sirve.</strong> Un test que ya existía es algo acordado. Editarlo para que pase puede romper el producto con todo en verde.</p>
+<p><strong>Cómo se usa.</strong> En «Pruebas», abrí «Tests existentes alterados». «Sigue valiendo» lo da por revisado hasta que ese test vuelva a cambiar; «Está mal» prepara el pedido para corregir el código o la regla.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/160-change-tests-altered.webp" title="Abrir la imagen en tamaño completo"><img src="img/160-change-tests-altered.webp" width="2400" height="1370" alt="Pestaña Pruebas: el cambio altera 1 test que ya existía, cobra en pesos, con la regla que verifica y su diff" loading="lazy" decoding="async"></a><figcaption>El test de «Orders are charged in Argentine pesos» ya no comprueba la moneda: el diff lo muestra.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-16-0-tests-any-language">
+  <h3>Correr los tests de un cambio, en cualquier lenguaje</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> Desde un cambio se corren los tests que verifican sus reglas y los que trae. FlowBrain reconoce solo Vitest, Jest, PHPUnit, Pest, pytest y Go. Para el resto (Java, C#, Ruby o lo que use el repo), el análisis averigua el motor y el comando, y los escribe en el perfil del proyecto. Si todavía no se sabe, se lo podés pedir al agente. Los resultados se cruzan con cada regla, y lo que no pudo correr porque falta un paquete se separa de lo que falla.</p>
+<p><strong>Para qué sirve.</strong> Ves si cada regla se cumple en esa rama, sin acordarte de cómo corre sus tests cada repo.</p>
+<p><strong>Cómo se usa.</strong> En «Pruebas», tocá «Correr tests». Antes siempre ves el comando y la carpeta exactos. Uno que escribió un agente corre recién cuando lo aprobás en esa máquina, y se vuelve a pedir si cambia. En la terminal, <code>flowbrain profile tests</code> los lista y <code>flowbrain profile tests try</code> corre un archivo para comprobar que funciona.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/160-tests-approve-command.webp" title="Abrir la imagen en tamaño completo"><img src="img/160-tests-approve-command.webp" width="2400" height="1370" alt="Pestaña Pruebas que pregunta si correr los tests: el comando node tools/test.mjs, su carpeta, el aviso de que lo escribió un agente y nadie lo aprobó, y el botón Aprobar y correr" loading="lazy" decoding="async"></a><figcaption>La primera vez hay que aprobar el comando que escribió el análisis.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-16-0-change-map">
+  <h3>El mapa de un cambio, un caso de uso por vez</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> Para cada caso de uso, un camino por endpoint, de la pantalla a los datos, sin líneas cruzadas. Se destaca lo que cambia, se pliega lo que no, y cada paso muestra sus reglas, si tienen test y sus líneas cubiertas.</p>
+<p><strong>Para qué sirve.</strong> Ves en qué parte del camino está el cambio y cuál no prueba nadie.</p>
+<p><strong>Cómo se usa.</strong> Abrí la pestaña «Mapa» y elegí un caso de uso. Cada paso lleva a su diff o a las pruebas del caso.</p></div>
+  
+  <div class="shots"><figure class="shot wide"><a href="img/160-change-map.webp" title="Abrir la imagen en tamaño completo"><img src="img/160-change-map.webp" width="2400" height="1370" alt="Mapa del caso Record the payment: columnas de la pantalla a los datos, con los pasos que cambian destacados y el detalle de postPayment con dos reglas sin test" loading="lazy" decoding="async"></a><figcaption>«Record the payment»: <code>postPayment</code> cambia y sus dos reglas no tienen test.</figcaption></figure></div>
+</article>
+
+<article class="feat" id="v0-16-0-ask-from-a-change">
+  <h3>Pedirle al agente desde un cambio</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> Se le pueden pedir los tests que faltan, que arregle el código cuando un test falla (los fallos vienen juntos por causa, y el agente no puede tocar los tests) o un cambio en las líneas que selecciones. Cada caso de uso y cada regla se pueden marcar como bien o mal, y el título de un pedido te lleva a su lugar.</p>
+<p><strong>Para qué sirve.</strong> Se revisa y se corrige en la misma pantalla, y el agente trabaja con la regla, el código y el error a la vista.</p>
+<p><strong>Cómo se usa.</strong> Usá «Pedir el test», «Pedir que arregle el código» o seleccioná líneas en el código de una regla. El agente escribe en tu carpeta, sin commitear; el panel dice en qué rama y, si hay otra activa, a cuál cambiar. Si venció la sesión de Claude Code, te dice qué comando correr y conserva los pedidos.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-16-0-open-questions">
+  <h3>Las dudas del análisis, en una lista</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> Lo que un agente no puede determinar leyendo el código ahora queda escrito como una pregunta, junto con las conexiones entre servicios que nadie confirmó. El análisis completo las hace todas juntas al final, y <code>flowbrain questions</code> las lista.</p>
+<p><strong>Para qué sirve.</strong> Una duda ya no se pierde en un mensaje: tu respuesta queda guardada y el próximo análisis la aplica.</p>
+<p><strong>Cómo se usa.</strong> <code>flowbrain questions ask</code> las recorre con vos en la terminal, sin agente. <code>flowbrain questions answer &lt;id&gt; "&lt;respuesta&gt;"</code> anota una.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-16-0-sturdier-index">
+  <h3>Un índice que no pierde datos en silencio</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> Un extractor que falla conserva su último resultado bueno y dice por qué falló. Los extractores pueden compartir archivos de su carpeta. Los proyectos de versiones anteriores se abren al actualizar, con una copia de lo que cambia. Cambiar de rama ya no traba el índice. Las filas que se guardan solas (<code>order.update(…)</code>, <code>doc.save()</code>) cuentan como escritura, y las carpetas de tests de .NET, Swift y RSpec cuentan como tests.</p>
+<p><strong>Para qué sirve.</strong> Lo que ves está completo, o dice qué falta y por qué.</p>
+<p><strong>Cómo se usa.</strong> No hay nada que activar. Si tus extractores comparten archivos, aprobalos una vez más con <code>flowbrain extractors approve</code>.</p></div>
+  
+  
+</article>
+</section>
+
+<section class="version" id="v0-15-0">
+  <header class="vhead">
+    <div class="vtitle"><h2>0.15.0</h2><time datetime="2026-12-03">2026-12-03</time></div>
+    <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.15.0">Release en GitHub</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.15.0">npm 0.15.0</a></div>
+  </header>
+  <p class="summary">Todo lo que lee un programa o un agente pasa a inglés, y el análisis completo de un proyecto corre en paralelo, con un subagente por repo.</p>
+  <p class="note"><b>Incompatible con los índices de la 0.14 y con los nombres viejos de las herramientas del MCP.</b> El menú reindexa solo después de actualizar.</p>
+  
+<article class="feat" id="v0-15-0-english-contracts">
+  <h3>El código, los contratos y los archivos pasan a inglés</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> Las herramientas del MCP (<code>buscar_nodo</code> ahora es <code>find_node</code>, <code>impacto</code> es <code>impact</code>…), las claves de los JSON, el grafo, el frontmatter de las páginas, los YAML y las rutas del visor están en inglés. El comportamiento es el mismo. Las páginas y los YAML anteriores se siguen leyendo y se convierten la primera vez que se escriben; el índice de la 0.14 no se lee.</p>
+<p><strong>Para qué sirve.</strong> Un solo vocabulario para cualquier equipo y cualquier agente.</p>
+<p><strong>Cómo se usa.</strong> Instalá la versión nueva y corré <code>flowbrain reindex</code> en cada proyecto (el menú lo hace solo). Si algún prompt tuyo nombra una herramienta del MCP con el nombre viejo, cambialo; <code>flowbrain setup</code> regenera el bloque de reglas.</p></div>
+  
+  
+</article>
+
+<article class="feat" id="v0-15-0-parallel-analysis">
+  <h3>El análisis completo corre en paralelo, con subagentes</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> El agente trabaja como coordinador: lanza un subagente por repo para estudiarlo, reindexa una vez por tanda, hace todas las preguntas de conexiones juntas y después lanza los de funcionalidades y especificaciones. Si el proyecto ya estaba analizado, el menú pregunta si empezar desde cero; lo que confirmó una persona se conserva.</p>
+<p><strong>Para qué sirve.</strong> Los proyectos con muchos repos se analizan más rápido, y cada subagente trabaja solo con su tarea a la vista.</p>
+<p><strong>Cómo se usa.</strong> Elegí «Analizar el proyecto completo» en el menú. <code>flowbrain plan</code> muestra qué hay que estudiar, y <code>flowbrain profile test --repo &lt;repo-id&gt;</code> prueba el perfil de un repo sin escribir nada.</p></div>
+  <figure class="term"><div class="term-bar"><span></span><span></span><span></span><em>flowbrain plan</em></div><pre><span class="t-p">$ </span>flowbrain plan
+catalog: 1 repos, 1 features
+  repo-catalog: 4 files, 30 lines, never_studied → study (the repo has no project profile)
+shipments: 1 repos, 1 features
+  repo-shipments: 9 files, 135 lines, never_studied → study (the repo has no project profile)
+shop: 1 repos, 4 features
+  repo-shop: 27 files, 358 lines, up_to_date
+wave 1: shipments/repo-shipments, catalog/repo-catalog; then brains apply catalog, shipments
+features: catalog (wave 2), shipments (wave 2), shop (wave 1)
+specs: 3 batches of up to 4 features</pre></figure>
+  
+</article>
+
+<article class="feat" id="v0-15-0-loose-pieces-3d">
+  <h3>Mapa 3D: las llamadas salen de su archivo y las piezas sueltas se listan</h3>
+  <div class="txt"><p><strong>Qué hace.</strong> La línea a otro cerebro ahora sale del archivo donde está escrita la llamada, no de todo el servicio, y las pantallas que llegan a ella quedan unidas a ese archivo. Después de compilar, FlowBrain dice cuántas piezas quedaron sin ninguna relación, por tipo, y el Mapa 3D las lista. Las clases de un back publicado como paquete ya no aparecen como componentes sueltos.</p>
+<p><strong>Para qué sirve.</strong> Ves exactamente dónde un servicio llama a otro, y una pieza sin relaciones es un hueco para mirar, no un misterio.</p>
+<p><strong>Cómo se usa.</strong> Abrí «Mapa 3D». <code>flowbrain status</code> muestra las piezas sueltas en la terminal.</p></div>
+  
+  
+</article>
+</section>
+
 <section class="version" id="v0-14-0">
   <header class="vhead">
-    <div class="vtitle"><h2>0.14.0</h2><span class="chip on">última</span><time datetime="2026-12-01">2026-12-01</time></div>
+    <div class="vtitle"><h2>0.14.0</h2><time datetime="2026-12-01">2026-12-01</time></div>
     <div class="vlinks"><a class="btn" href="https://github.com/NicoCroce/FlowBrain/releases/tag/v0.14.0">Release en GitHub</a><a class="btn" href="https://www.npmjs.com/package/@nicocroce/flowbrain/v/0.14.0">npm 0.14.0</a></div>
   </header>
   <p class="summary">Entre servicios cambian dos cosas: el recorrido ya no se corta donde un back llama a otro cerebro, sigue ahí hasta sus tablas; y antes de declarar a qué servicio va una llamada, el agente te pregunta en vez de suponerlo.</p>

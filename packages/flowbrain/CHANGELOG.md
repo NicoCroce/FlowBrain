@@ -1,6 +1,8 @@
 # Cambios
 
-## Sin publicar
+## 0.16.0 · 2026-12-17
+
+La versión de los cambios: FlowBrain ahora revisa ramas y PRs, corre sus tests en cualquier lenguaje y te dice qué falta antes de aprobar.
 
 - **Un extractor que falla ya no borra datos en silencio (decisión 330).** Se usa su último resultado bueno, y `brains apply`, `sync`, `index`, `status`, el MCP y la pantalla Fidelidad dicen cuál falló y por qué. También avisan cuando uno devuelve mucho menos que la vez anterior.
 - **Los extractores pueden compartir archivos** de su carpeta (`_lib.mjs`, `lib/`): antes, en macOS, el sandbox no los dejaba. La aprobación ahora cubre esos archivos. **Si los tuyos comparten alguno, hay que aprobarlos de nuevo una vez:** `flowbrain extractors approve`.
