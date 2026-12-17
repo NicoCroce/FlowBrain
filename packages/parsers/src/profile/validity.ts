@@ -3,6 +3,7 @@ import { dependenciesByFolder } from "../effects.js";
 import type { Extraction, SourceRepo } from "../types.js";
 import type { ProfileLayers, RuleReport } from "./apply.js";
 import type { Profile } from "./format.js";
+import type { TestsReport } from "./tests.js";
 
 /**
  * Did the profile go stale? (dec. 287). It is checked on every run, without a model, with what the profile says about
@@ -60,7 +61,7 @@ function folders(files: string[]): Array<[string, number]> {
   return [...m.entries()].sort((a, b) => b[1] - a[1] || cmp(a[0], b[0]));
 }
 
-export function profileValidity(profile: Profile, rules: RuleReport[], coverage: ProfileCoverage, deps: string[], prior: Array<{ id: string; matches: number }> | null): Validity {
+export function profileValidity(profile: Profile, rules: RuleReport[], coverage: ProfileCoverage, deps: string[], prior: Array<{ id: string; matches: number }> | null, tests?: TestsReport): Validity {
   const own = rules.filter((r) => r.origin === "profile");
   const reasons: string[] = [];
   const restudy: Validity["restudy"] = [];
@@ -82,6 +83,10 @@ export function profileValidity(profile: Profile, rules: RuleReport[], coverage:
     restudy.push({ part: `dependencies ${fresh.join(", ")}`, because: "they are new since the profile was written: they may bring endpoints, queues, data access or guards the rules don't know" });
   }
   if (!known) reasons.push("the profile does not say which dependencies it considers (`study.dependencies`): new ones can't be detected");
+  for (const e of tests?.engines ?? []) if (e.outdated) {
+    reasons.push(`how its tests run (${e.id}) no longer matches the repo: ${e.outdated}`);
+    restudy.push({ part: `tests ${e.id}`, because: e.outdated });
+  }
   const before = profile.study?.coverage;
   if (before !== undefined && coverage.fraction < before - 0.05) {
     reasons.push(`coverage fell from ${Math.round(before * 100)}% to ${Math.round(coverage.fraction * 100)}% of the code files`);

@@ -117,6 +117,7 @@ function mount(options: Options = {}) {
     if (url.startsWith("/api/changes/detail")) return options.failDetail ? [404, { error: "that change is gone <x>" }] : [200, options.detail ?? DETAIL()];
     if (url.startsWith("/api/changes/analysis")) { const x = answers.length > 1 ? answers.shift() : answers[0]; return x === "lost" ? [500, { error: "lost" }] : [200, x]; }
     if (url === "/api/changes/review") return [200, { status: "done", analysis: ALTERED("2026-12-16T10:00:00Z") }];
+    if (url === "/api/changes/engine") return [200, { id: "j1", type: "engine", status: "queued" }];
     if (url === "/api/changes/tests") return [200, { status: "running", command: "pnpm test", folder: "/home/x/tienda-api", passed: 0, failed: 0, skipped: 0 }];
     if (url === "/api/changes/tests/cancel") return [200, { status: "failed", command: "pnpm test", folder: "/home/x/tienda-api", passed: 0, failed: 0, skipped: 0 }];
     if (url === "/api/changes/reanalyze") return [200, { status: "working", stage: "copy" }];
@@ -1081,6 +1082,39 @@ describe("Changes: Tests", () => {
     expect(v.calls.find((c) => c.url === "/api/changes/tests/cancel")?.body).toEqual({ id: ID });
   });
 
+  it("a command the profile gives is shown as written by an agent, and running it sends what was approved", async () => {
+    const engine = (o: object = {}) => ({ brain: "tienda", repo: "repo-api", id: "unit", name: "JUnit 5 with <Maven>", hash: "h1", approved: false, tried: null, needs: ["Java 21"], ...o });
+    const run = (o: object) => ({ status: "never", command: "./mvnw -B test", folder: "/x", passed: 0, failed: 0, skipped: 0, engines: [engine(o)] });
+    const v = mount({ lang: "es", hash: hashOf(ID, "tests"), analysis: { status: "done", analysis: ANALYSIS({ run: run({}) }) } });
+    await v.show();
+    await v.click("run");
+    for (const t of ["Este comando lo escribió un agente", "./mvnw -B test", "JUnit 5 with &#60;Maven&#62;", "Sin verificar", "Necesita: Java 21.", "Aprobar y correr"]) expect(v.all(), t).toContain(t);
+    await v.click("run-go");
+    expect(v.calls.find((c) => c.url === "/api/changes/tests")!.body).toEqual({ id: ID, approve: ["h1"] });
+    const ok = mount({ hash: hashOf(ID, "tests"), analysis: { status: "done", analysis: ANALYSIS({ run: run({ approved: true, tried: { date: iso(5), passed: 3, failed: 0 } }) }) } });
+    await ok.show();
+    await ok.click("run");
+    expect(ok.all()).toContain("It worked here");
+    expect(ok.all()).not.toContain("Approve and run");
+  });
+
+  it("when nothing says how the tests run, the agent can find it out, and what it did is followed", async () => {
+    const run = { status: "never", command: null, folder: null, why: "no test runner was recognized for PayTest.java", unknown: true, passed: 0, failed: 0, skipped: 0 };
+    const v = mount({ lang: "es", hash: hashOf(ID, "tests"), analysis: { status: "done", analysis: ANALYSIS({ run, checks: [...CHECKS_OWN, check("tests", "unknown")] }) } });
+    const P = v.window.requestBrain as unknown as Record<string, unknown>, jobs: object[] = [];
+    Object.assign(P, { agent: {}, jobs: () => jobs, live: (t: { status: string }) => t.status === "running", update() {} });
+    await v.show();
+    await v.click("run");
+    expect(v.all()).toContain("PayTest.java");
+    expect(v.all()).toContain("Pedirle al agente que lo averigüe");
+    jobs.push({ id: "j1", type: "engine", status: "running" });
+    await v.click("engine");
+    expect(v.calls.find((c) => c.url === "/api/changes/engine")!.body).toMatchObject({ id: ID });
+    expect(v.all()).toContain("El agente lo está averiguando…");
+    await v.go(hashOf(ID));
+    expect(v.all()).toContain("Decir cómo se corren los tests");
+  });
+
   it("when the run failed before giving results it shows the output, escaped; without a runner it says why", async () => {
     const failed = mount({ hash: hashOf(ID, "tests"), analysis: { status: "done", analysis: ANALYSIS({ run: { status: "failed", command: "pnpm test", folder: "/x", passed: 0, failed: 0, skipped: 0, output: "Error: <boom>" } }) } });
     const h = await failed.show();
@@ -1089,7 +1123,8 @@ describe("Changes: Tests", () => {
     const none = mount({ hash: hashOf(ID, "tests"), analysis: { status: "done", analysis: ANALYSIS({ run: { status: "never", command: null, folder: null, why: "no runner was recognized", passed: 0, failed: 0, skipped: 0 } }) } });
     await none.show();
     await none.click("run");
-    expect(none.all()).toContain("did not recognize how to run");
+    expect(none.all()).toContain("FlowBrain does not know how to run these tests");
+    expect(none.all()).not.toContain("Ask the agent to find it out");
     expect(none.all()).toContain("no runner was recognized");
     expect(none.all()).toContain("The tests of this change have not been run on this machine yet");
   });

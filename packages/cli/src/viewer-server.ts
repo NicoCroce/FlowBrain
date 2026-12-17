@@ -191,9 +191,15 @@ export function createViewerServer(folder: string, options: { token?: string; ag
         const b = await bodyJson(req);
         return { json: await inQueue(() => changes.review(b["id"], b["keys"], b["still"] !== false)) };
       }
+      if (req.method === "POST" && what === "/engine") {
+        const b = await bodyJson(req), provider = typeof b["provider"] === "string" ? b["provider"] : undefined;
+        const no = agent.notReady(provider);
+        if (no) throw new ErrorHttp(409, no);
+        return { json: agent.enqueue({ type: "engine", ...(await changes.engineRequest(b["id"])), ...(provider ? { provider } : {}), ...(typeof b["model"] === "string" ? { model: b["model"] } : {}) }) };
+      }
       if (req.method === "POST" && ["/tests", "/tests/cancel", "/reanalyze"].includes(what)) {
         const b = await bodyJson(req);
-        return { json: await (what === "/tests" ? changes.runTests(b["id"]) : what === "/reanalyze" ? changes.reanalyze(b["id"]) : changes.cancelTests(b["id"])) };
+        return { json: await (what === "/tests" ? changes.runTests(b["id"], b["approve"]) : what === "/reanalyze" ? changes.reanalyze(b["id"]) : changes.cancelTests(b["id"])) };
       }
       throw new ErrorHttp(404, "not found");
     }

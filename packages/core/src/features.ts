@@ -401,7 +401,12 @@ export function extractionEdges(contents: string[]): ExtractionEdge[] {
 }
 
 const DOMAIN_TYPES = new Set(["class", "interface", "type", "enum"]);
-export const IS_TEST = /[._-](test|spec)\.[^./]+$|(^|\/)(__tests__|__mocks__|tests?|e2e|cypress|fixtures)\//;
+/**
+ * A test by its path alone, where there is no doubt: `x.test.ts`, `x_test.go`, `x_spec.rb`, and the folders of tests (`tests/`,
+ * `Shop.Tests/`, RSpec's `spec/`). `XTest.java` is not enough: an entity may be called that (`LOOKS_TEST` asks for cases inside,
+ * and the project profile says which files its engine runs).
+ */
+export const IS_TEST = /[._-](test|spec)\.[^./]+$|(^|\/)(__tests__|__mocks__|tests?|e2e|cypress|fixtures)\/|(^|\/)(?:[\w.-]+\.)?(?:Unit|Integration)?Tests\/|(^|\/)spec\/.*\.rb$/;
 
 /**
  * Keeps the steps that matter: methods of classes and what touches data or services. Loose functions that touch nothing

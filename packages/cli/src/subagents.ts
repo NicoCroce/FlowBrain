@@ -85,6 +85,8 @@ The guide below is written for one agent studying every repo. As a subagent:
 - **The verification of step 6 is part of your task, in full**: ten random pieces of evidence per rule and per
   extractor, each checked by opening the file at that line, and the audits of external effects, error path and
   wrapping, on the \`profile test\` evidence. Fix every rule that fails it before you return.
+- **How the tests run** goes in the profile's \`tests\` (step 3). If the task says that is the only thing missing, do only that.
+  Never run or approve those commands: the coordinator asks the person at the end.
 - **You cannot ask the user.** What needs a person goes in \`.flowbrain/<brain>/repos/<repo-id>/questions.md\`:
   ${QUESTIONS_FORMAT}. The coordinator asks them all together at the end; your return only says how many you left.
 - **Answered questions come first.** If that file already has answered items (the task says so when that is why the
@@ -100,8 +102,9 @@ ${RETURN_NOTE}
    extractors left and why the profile cannot express them.
 2. Files written (paths).
 3. The sampling: how many pieces you checked and what was wrong and fixed.
-4. Questions: how many you applied and deleted, and how many you left open in \`questions.md\` (the count, not the text).
-5. Patterns worth adding to FlowBrain's parsers, one line each, if any.
+4. Tests: the engine and the command of each one, what it needs, and where you read it; or that the repo has none.
+5. Questions: how many you applied and deleted, and how many you left open in \`questions.md\` (the count, not the text).
+6. Patterns worth adding to FlowBrain's parsers, one line each, if any.
 
 ---
 

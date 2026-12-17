@@ -1737,3 +1737,14 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Casos de uso con sus reglas con y sin test,** los más descubiertos primero. Los que solo usan el código que cambia van plegados en un grupo con su total. Nada se recorta sin decir cuántos quedan.
    - **`into` en el detalle:** cuántos commits le faltan de la rama destino y qué archivos chocan, según git.
    - **Lo propio de un PR** (seis condiciones y revisiones) solo aparece en un PR.
+
+343. **2026-12-17 · El análisis descubre cómo corre sus tests cada repo, y FlowBrain lo usa con aprobación.** FlowBrain solo reconocía seis motores (Vitest, Jest, PHPUnit, Pest, pytest y Go). El usuario propuso que el análisis averigüe el motor, lo documente y se lo informe, para que sirva en cualquier lenguaje.
+   - **Vive en el perfil del repo** (`tests` en `profiles/<repo>.yaml`): motor, qué archivos corre, comando para todos y para algunos, cómo nombra cada test, dónde deja resultados y cobertura, y qué necesita. `tests: []` dice que se miró y no hay.
+   - **El comando es un dato que escribió un modelo, y no se confía en él.** Es un solo programa, sin shell, y no sale del repo. Corre solo si una persona lo aprobó en esa máquina; la aprobación va por lo que hace (`engineHash`), vive en `_build/` y se pide de nuevo si cambia. El comando sale del perfil del proyecto, nunca del de la rama que se revisa. Un agente que lanzó FlowBrain no puede aprobar.
+   - **Orden:** lo escrito a mano en `flowbrain.yaml`, el perfil aprobado, lo que FlowBrain reconoce solo y, por último, el perfil sin aprobar, que se muestra para aprobarlo. Así nadie tiene que aprobar lo que ya andaba.
+   - **Se sabe si quedó viejo** porque cada motor nombra el texto del repo del que salió (`evidence`). Si ese texto ya no está, el perfil se da por viejo; si falta en la rama que se revisa, ahí no se usa y se dice por qué.
+   - **Probado no es lo mismo que escrito:** `flowbrain profile tests try` corre un archivo y comprueba que los resultados se lean. Sin eso figura «sin verificar».
+   - **Los proyectos ya analizados** mandan a estudio solo esa parte. Desde las pruebas de un cambio también se le puede pedir al agente que lo averigüe.
+   - **Formatos:** JUnit (también un archivo por clase, como Maven y Gradle), Jest, Go, TRX y RSpec. Con `none` solo se sabe si pasó. Lo que quedó de otra corrida se distingue por su fecha: en el repo no se borra nada.
+   - **De paso:** el resultado de un test que es una función (`addsTwoPrices`, `test_adds`, `TestAdds`) no se cruzaba con su regla, porque el índice guarda el nombre en palabras. Les pasaba también a PHPUnit, pytest y Go.
+   - **Índice 14:** las carpetas de tests de .NET y Swift (`Shop.Tests/`) y `spec/` de RSpec son tests. Un nombre como `XTest.java` solo no alcanza: puede ser una entidad.

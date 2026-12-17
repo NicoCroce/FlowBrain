@@ -129,6 +129,10 @@ describe("drift batches", () => {
   });
 
   it("with limited permissions: the batch repo's code, and calls.yaml and notes of the brain; no tests or git that changes anything", () => {
+    // Finding out how the tests run writes only the profiles, and never runs nor approves a command.
+    const e = requestPermissions("engine", ["/x/.flowbrain/shop"]);
+    expect(e.write).toEqual(["/x/.flowbrain/shop/profiles/*.yaml", "/x/.flowbrain/shop/profiles/*.yml"]);
+    expect(e.commands!.some((c) => "flowbrain profile tests try --approve".startsWith(c) || c === "flowbrain")).toBe(false);
     const p = requestPermissions("drift", ["/x/.flowbrain/shop"], ["/x/repos/web"]);
     expect(p.write).toEqual([posix.join("/x/repos/web", "**"), posix.join("/x/.flowbrain/shop", "calls.yaml"), posix.join("/x/.flowbrain/shop", "_drafts", "**")]);
     expect(requestPermissions("drift", ["/x/.flowbrain/shop"]).write).toEqual([posix.join("/x/.flowbrain/shop", "calls.yaml"), posix.join("/x/.flowbrain/shop", "_drafts", "**")]);

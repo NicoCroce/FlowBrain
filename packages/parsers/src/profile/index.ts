@@ -7,9 +7,11 @@ import type { Extraction, SourceRepo } from "../types.js";
 import { applyProfiles, type ProfileLayers, type ProfileSource, type RuleReport } from "./apply.js";
 import { readProfile, PROFILE_REPORT_PATH } from "./format.js";
 import { repoFrameworks, pythonMounts, djangoRoutes, railsRoutes } from "./included.js";
+import { testsReport, type TestsReport } from "./tests.js";
 import { repoCoverage, repoDependencies, profileValidity, type ProfileCoverage, type Validity } from "./validity.js";
 
 export * from "./format.js";
+export * from "./tests.js";
 export { applyProfiles, satisfies, type RuleReport, type ProfileSource, type ProfileLayers } from "./apply.js";
 export { FRAMEWORKS, repoFrameworks, pythonMounts, djangoRoutes, railsRoutes } from "./included.js";
 export { matches, evaluate } from "./template.js";
@@ -29,6 +31,8 @@ export interface ProfileReport {
   frameworks: string[];
   rules: RuleReport[];
   coverage: ProfileCoverage;
+  /** How its tests run, as the profile says. */
+  tests: TestsReport;
   /** `null` without a project profile. */
   validity: Validity | null;
 }
@@ -75,6 +79,8 @@ export async function applyRepoProfile(brainRoot: string, repoId: string, repo: 
       } catch {
         previous = null;
       }
+      const testFiles = xf.files.filter((a) => a.cases?.length).map((a) => a.path);
+      const tests = await testsReport(read?.profile?.tests, testFiles, (p) => readFile(join(repo.root, p), "utf8").catch(() => null));
       return {
         repo: repoId,
         file: read?.path ?? null,
@@ -82,7 +88,8 @@ export async function applyRepoProfile(brainRoot: string, repoId: string, repo: 
         frameworks: frameworks.map((f) => f.name),
         rules: r.rules,
         coverage,
-        validity: read?.profile ? profileValidity(read.profile, r.rules, coverage, repoDependencies(repo), previous?.rules ?? null) : null,
+        tests,
+        validity: read?.profile ? profileValidity(read.profile, r.rules, coverage, repoDependencies(repo), previous?.rules ?? null, tests) : null,
       };
     },
   };

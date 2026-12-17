@@ -1,3 +1,5 @@
+import { ENGINES_HOW } from "./engine-guide.js";
+
 /**
  * Guide for a model to index a project and decide the real communication between services. It is the text of the
  * Claude Code command `/flowbrain-index` (written by `flowbrain install`) and what `flowbrain evidence --guide` prints.
@@ -501,6 +503,11 @@ $ARGUMENTS
      replaces an open dispatch or the method of an interface on the same line, and removes the gap), the access, the
      wrapping, the layer. A rule never overrides a concrete fact the parser read: it reports the contradiction.
 
+   **How its tests run** (\`tests\` in the same profile). FlowBrain runs the tests of a change from the viewer; this tells it
+   with what, in any language:
+
+${ENGINES_HOW.split("\n").map((l) => (l ? `   ${l}` : l)).join("\n")}
+
 4. **Index and measure.** \`flowbrain brains apply <brain>\`, then \`flowbrain profile --brain <brain>\`: per rule,
    \`matches\` (places it matched), \`contributions\` (what it added), \`confirms\` (what the parser already had)
    and \`problems\` (a target that is not a symbol, a handler with several candidates, a contradiction). The complete
@@ -965,6 +972,14 @@ $ARGUMENTS
    \`flowbrain-specs\` per batch, in waves of \`parallel\` (batches of the same brain can run together: compile waits
    its turn). Re-send a batch that returns broken references or specifications without a use case. Align the use-case
    ids the reports say another brain should reuse.
+
+   **Try how the tests run.** \`flowbrain profile tests --brain <brain>\` lists, per repo, the engine and the command the study
+   wrote. Show the user the ones not yet approved, all together in one message (repo, engine, command, folder and what it
+   needs), say that they run on this machine with their permissions, and ask whether to try them. Only with their explicit
+   yes, and only those: \`flowbrain profile tests try --brain <brain> --repo <repo-id> --engine <id> --approve\` runs ONE test file
+   and says whether its results can be read. One that fails because of the command goes back to \`flowbrain-study\` with its
+   output; one that fails because something is missing (a database, a version) stays as it is, with it in \`needs\`. Without a
+   yes, or without a person there, leave them: the viewer shows them as not approved and asks before the first run.
 
 6. **Close.** \`flowbrain brains apply\`, \`flowbrain brains viewer\`, \`flowbrain plan --done\` (stamps the analysis as
    finished with this version: never skip it, an update uses it to know whether the project must be analyzed again), and a short report: per brain, coverage before →

@@ -64,6 +64,7 @@ import { doctor, brainState, extractorNotices, folderList, indexedRepos, syncFro
 import { evidence } from "./evidence.js";
 import { ANALYSIS_GUIDE, SPECS_GUIDE, STUDY_GUIDE, FEATURES_GUIDE, TESTS_GUIDE, COORDINATOR_GUIDE, COMMAND_NAME, SPECS_NAME, STUDY_NAME, FEATURES_NAME, TESTS_NAME, COORDINATOR_NAME } from "./guide.js";
 import { plan, planText, testRepo } from "./plan.js";
+import { approveEngines, listEngines, tryEngines } from "./test-engines.js";
 import { answerMessage, answerQuestion, askQuestions, questionCounts, questions, questionsText } from "./questions.js";
 import { installSubagents, removeSubagents, role, subagentDirs } from "./subagents.js";
 import { createReport, duration, type Report } from "./progress.js";
@@ -111,6 +112,12 @@ Commands:
   profile [--repo <repo-id>]              the project profile of each repo (profiles/<repo>.yaml): rules, what each one
                                           matched, code coverage and whether it is out of date; exits with 1 if it is
   profile check <file>                    validates a profile without indexing
+  profile tests [--repo <repo-id>]        how each repo runs its tests, as its profile says: engine, command, and whether
+                                          this machine approved it and tried it
+  profile tests try [--repo <repo-id>]    runs one test file with each engine and says whether its results can be read;
+                [--engine <id>]           only what was approved here (--approve: you read the command and approve it)
+                [--approve]
+  profile tests approve [--repo <id>]     approves those commands on this machine, without running them
   profile test --repo <repo-id>           indexes one repo in memory with its profile and extractors and prints what
                [--approve-extractors]     each rule matched, the coverage and what each extractor added, without
                [--routes <file>]          writing anything (what a study subagent measures with); --routes compares
@@ -245,6 +252,12 @@ Comandos:
   profile [--repo <repo-id>]              el perfil del proyecto de cada repo (profiles/<repo>.yaml): reglas, qué
                                           encontró cada una, cobertura del código y si quedó viejo; sale con 1 si sí
   profile check <archivo>                 valida un perfil sin indexar
+  profile tests [--repo <repo-id>]        cómo corre sus tests cada repo, según su perfil: motor, comando, y si esta
+                                          máquina lo aprobó y lo probó
+  profile tests try [--repo <repo-id>]    corre un archivo de test con cada motor y dice si se pueden leer sus resultados;
+                [--engine <id>]           solo lo aprobado acá (--approve: leíste el comando y lo aprobás)
+                [--approve]
+  profile tests approve [--repo <id>]     aprueba esos comandos en esta máquina, sin correrlos
   profile test --repo <repo-id>           indexa un repo en memoria con su perfil y sus extractores y muestra qué
                [--approve-extractors]     encontró cada regla, la cobertura y qué sumó cada extractor, sin escribir
                [--routes <archivo>]       nada (con eso mide un subagente de estudio); --routes compara con la
@@ -484,6 +497,8 @@ export async function execute(
         "if-outdated": { type: "boolean" },
         force: { type: "boolean" },
         "approve-extractors": { type: "boolean" },
+        approve: { type: "boolean" },
+        engine: { type: "string" },
         "without-sandbox": { type: "boolean" },
         routes: { type: "string" },
         parallel: { type: "string" },
@@ -902,7 +917,21 @@ export async function execute(
         });
         return { code: t.profile.errors?.length ? 1 : 0, stdout: stringifyCanonical(t), stderr: "" };
       }
-      if (arg !== undefined) throw new QueryError("invalid_parameter", L(`unknown subcommand: ${arg} (use: flowbrain profile [check <file> | test --repo <repo-id>])`, `subcomando desconocido: ${arg} (usá: flowbrain profile [check <archivo> | test --repo <repo-id>])`));
+      if (arg === "tests") {
+        // How the tests run (dec. 343). `try` executes a command a model wrote: only approved, here, by a person.
+        const b = selected ?? { name: basename(root), description: null, root, curated: false, repos: [] }, what = positionals[2];
+        if (what !== undefined && what !== "try" && what !== "approve") throw new QueryError("invalid_parameter", L(`unknown subcommand: ${what} (use: flowbrain profile tests [try | approve])`, `subcomando desconocido: ${what} (usá: flowbrain profile tests [try | approve])`));
+        // An agent the viewer launched runs with nobody watching: approving is for a person.
+        if ((what === "approve" || o.approve) && env["FLOWBRAIN_AGENT"]) throw new QueryError("invalid_parameter", L("an agent launched by FlowBrain cannot approve a command: a person does, in the viewer or in a terminal", "un agente que lanzó FlowBrain no puede aprobar un comando: lo hace una persona, en el visor o en una terminal"));
+        const fail = (e: Error): never => { throw new QueryError("invalid_parameter", e.message); };
+        if (what === "approve") return { code: 0, stdout: stringifyCanonical({ approved: await approveEngines(b, o.repo, o.engine).catch(fail) }), stderr: "" };
+        if (what === "try") {
+          const tried = await tryEngines(b, { ...opt("repo", o.repo), ...opt("id", o.engine), approve: o.approve === true }).catch(fail);
+          return { code: tried.every((x) => x.ok) ? 0 : 1, stdout: stringifyCanonical({ tried }), stderr: "" };
+        }
+        return { code: 0, stdout: stringifyCanonical({ repos: await listEngines(b, o.repo).catch(fail) }), stderr: "" };
+      }
+      if (arg !== undefined) throw new QueryError("invalid_parameter", L(`unknown subcommand: ${arg} (use: flowbrain profile [check <file> | test --repo <repo-id> | tests])`, `subcomando desconocido: ${arg} (usá: flowbrain profile [check <archivo> | test --repo <repo-id> | tests])`));
       const reports = (await readProfileReports(root)).filter((i) => !o.repo || i.repo === o.repo);
       const notices = profileNotices(reports);
       return { code: reports.some((i) => i.errors.length || i.validity?.active === false) ? 1 : 0, stdout: stringifyCanonical({ profiles: profileSummary(reports), notices: notices }), stderr: "" };

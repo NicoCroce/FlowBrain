@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
   analysisChecks, analyzeChange, blockAt, changedCoverage, changedLines, changedSymbols, changeState, joinParts, loadContext, parseCoverage, QueryError, relativeReport, scopeDiff, scopeFiles, splitByPrefix, totalCoverage, withoutPrefix, writeAtomic,
-  type AnalysisAnswer, type ChangeAnalysis, type ChangeCheck, type ChangeDetail, type ChangesList, type ChangeSummary, type Context, type ChangeEditable, type ChangeFailure, type CoverageState, type FileCode, type FileDiff, type Registry, type TestRunState,
-} from "@flowbrain/core";
+  type AnalysisAnswer, type ChangeAnalysis, type ChangeCheck, type ChangeDetail, type ChangesList, type ChangeSummary, type Context, type ChangeEditable, type ChangeFailure, type CoverageState, type FileCode, type FileDiff, type Registry, type TestRunState, toPosix } from "@flowbrain/core";
 import { diffReader } from "./diff.js";
 import { git } from "./git.js";
+import { approveEngine, enginesOfChange, noteTried, runsFile, type LoadedEngine } from "./engines.js";
 import { conflictFiles, readChanges } from "./list.js";
 import { changeMap } from "./map.js";
 import { changeSnapshot, pruneSnapshots, type Snapshot } from "./snapshot.js";
@@ -31,7 +31,10 @@ export interface ChangesService {
   /** Starts the analysis if there is none for what the change is now, and says how it goes. */
   analysis(id: unknown): Promise<AnalysisAnswer>;
   reanalyze(id: unknown): Promise<AnalysisAnswer>;
-  runTests(id: unknown): Promise<TestRunState>;
+  /** `approve`: the commands of a profile the person has just approved, by their hash. */
+  runTests(id: unknown, approve?: unknown): Promise<TestRunState>;
+  /** What to ask an agent so it finds out how the tests of a change run: the request and the brains it writes in. */
+  engineRequest(id: unknown): Promise<{ request: string; brains: string[]; label: string }>;
   cancelTests(id: unknown): Promise<TestRunState>;
   /** A cause of failure of the last run, as the analysis has it. */
   failure(id: unknown, key: unknown): Promise<ChangeFailure>;
@@ -80,6 +83,8 @@ interface Entry {
   raw?: ChangeAnalysis;
   snapshot?: Snapshot;
   plans?: TestPlan[];
+  /** The engines of the profiles its run was planned with: if they change, it is planned again. */
+  engines?: string;
 }
 
 const sha = (...xs: string[]) => createHash("sha256").update(xs.join("\u0000")).digest("hex").slice(0, 24);
@@ -290,10 +295,18 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     }
   }
 
+  const stampOf = (xs: LoadedEngine[]) => JSON.stringify(xs.map((x) => [x.ref, x.engine]));
+  /** The files of a change. Which ones are tests is also for the project to say: an engine of its profile names them. */
+  async function filesOf(t: ChangeTarget, engines: LoadedEngine[]) {
+    return (await parts.diff.files(t)).map((f) => (!f.test && engines.some((x) => runsFile(x, f.path)) ? { ...f, test: true, kind: "test" as const } : f));
+  }
+
   async function analyze(r: ChangesReading, t: ChangeTarget, e: Entry): Promise<ChangeAnalysis> {
     const c = r.list.changes.find((x) => x.id === t.id)!;
     const reg = await registry();
-    const [files, raw] = [await parts.diff.files(t), await parts.diff.raw(t)];
+    const engines = await enginesOfChange(reg, t);
+    e.engines = stampOf(engines);
+    const [files, raw] = [await filesOf(t, engines), await parts.diff.raw(t)];
     const { own, notices } = partsOfChange(t, files.map((f) => f.path));
     const snap = (e.snapshot = await parts.snapshot(reg, t, { cacheDir, parts: own.map((x) => x.part), onStage: (s) => { e.stage = s; } }));
     e.stage = "analyze";
@@ -321,11 +334,11 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     // The tests to run: those that verify the affected rules, and those the change itself brings.
     const tests = [...new Set([...a.cases.flatMap((x) => x.rules.flatMap((y) => y.tests.filter((z) => !z.file.includes(":")).map((z) => z.file))), ...files.filter((f) => f.test && f.status !== "deleted").map((f) => f.path)])].sort();
     const custom = reg.review.commands[t.name];
-    const plan = tests.length ? await parts.plan(snap.code, tests, { out: join(cacheDir, "out", e.key), ...(custom ? { custom } : {}) }) : { why: "no test verifies what this change touches, and the change brings none" };
+    const plan = tests.length ? await parts.plan(snap.code, tests, { out: join(cacheDir, "out", e.key), ...(custom ? { custom } : {}), engines }) : { why: "no test verifies what this change touches, and the change brings none" };
     if ("why" in plan) delete e.plans; else e.plans = plan.plans;
     const run: TestRunState = {
       ...(stored?.state ?? { status: "never", passed: 0, failed: 0, skipped: 0 }),
-      ...("why" in plan ? { command: null, folder: null } : describePlans(plan.plans)), ...("why" in plan ? { why: plan.why } : {}),
+      ...("why" in plan ? { command: null, folder: null } : describePlans(plan.plans)), ...("why" in plan ? { why: plan.why, ...(tests.length ? { unknown: true } : {}) } : {}),
     };
 
     const related = r.list.changes.filter((x) => x.kind === "pr" && x.id !== c.id && x.repo !== c.repo && x.branch !== null && x.branch === c.branch);
@@ -404,14 +417,24 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     return { status: "done", analysis: live?.live ? { ...e.analysis!, run: { ...(live.shown ?? live.stored.state), command: e.analysis!.run.command, folder: e.analysis!.run.folder } } : e.analysis! };
   };
 
-  async function runChangeTests(id: unknown): Promise<TestRunState> {
+  async function runChangeTests(id: unknown, approve: unknown = []): Promise<TestRunState> {
     const { r, c } = await find(id);
     targetOf(r, c);
     const e = await enqueue(r, c.id, true);
     if (e.status !== "done" || !e.analysis) throw new QueryError("invalid_parameter", "the change is still being analyzed: wait for it to finish");
     if (runs.get(e.key)?.live) return (answer(e) as { analysis: ChangeAnalysis }).analysis.run;
     if (!e.plans) throw new QueryError("invalid_parameter", e.analysis.run.why ?? "there is no way to run the tests of this change");
-    const plans = e.plans, out = join(cacheDir, "out", e.key);
+    const plans = e.plans, out = join(cacheDir, "out", e.key), t = targetOf(r, c);
+    // The command of a profile runs only approved, and only as the person saw it: by what it does, not by its name.
+    const engines = await enginesOfChange(await registry(), t), seen = new Set(Array.isArray(approve) ? approve : []);
+    const engineOf = (p: TestPlan) => engines.find((x) => p.engine && x.ref.brain === p.engine.brain && x.ref.repo === p.engine.repo && x.ref.id === p.engine.id);
+    for (const p of plans) {
+      if (!p.engine) continue;
+      const x = engineOf(p);
+      if (!x || x.ref.hash !== p.engine.hash) throw new QueryError("invalid_parameter", "how the tests run changed in the profile since it was shown: look at the command again");
+      if (!x.ref.approved && !seen.has(x.ref.hash)) throw new QueryError("invalid_parameter", `nobody approved on this machine the command the profile gives for ${p.engine.name}`);
+    }
+    for (const p of plans) { const x = engineOf(p); if (x && !x.ref.approved) await approveEngine(x); }
     await rm(out, { recursive: true, force: true });
     for (const i of plans.keys()) await mkdir(join(out, String(i)), { recursive: true, mode: 0o700 });
     const state: TestRunState = { status: "running", ...describePlans(plans), started: new Date().toISOString(), passed: 0, failed: 0, skipped: 0 };
@@ -422,6 +445,10 @@ export function createChangesService(registry: () => Promise<Registry>, options:
       for (const x of res.coverage) {
         const text = await readFile(x.file, "utf8").catch(() => null);
         if (text !== null) coverage.push({ text, file: basename(x.file), date: new Date().toISOString(), base: x.base });
+      }
+      if (res.results) for (const p of plans) {
+        const x = engineOf(p), mine = p.tests.flatMap((f) => res.results!.get(f) ?? []);
+        if (x && mine.length) await noteTried(x, { passed: mine.filter((y) => y.result === "passed").length, failed: mine.filter((y) => y.result === "failed").length });
       }
       const stored: StoredRun = { state: res.state, results: res.results, coverage, ...(res.coverageWhy ? { coverageWhy: res.coverageWhy } : {}) };
       await mkdir(join(cacheDir, "runs"), { recursive: true, mode: 0o700 });
@@ -445,7 +472,7 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     async detail(id) {
       const { r, c } = await find(id);
       const t = targetOf(r, c);
-      const files = await parts.diff.files(t);
+      const files = await filesOf(t, await enginesOfChange(await registry(), t));
       const sum = (k: "additions" | "deletions") => files.reduce((n, f) => n + f[k], 0);
       const related = c.branch === null ? [] : r.list.changes.filter((x) => x.kind === "pr" && x.repo !== c.repo && x.branch === c.branch);
       return {
@@ -484,7 +511,10 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     async analysis(id) {
       const { r, c } = await find(id);
       targetOf(r, c);
-      return answer(await enqueue(r, c.id, true));
+      const e = await enqueue(r, c.id, true);
+      // The profile says something else about how its tests run, or it was approved meanwhile.
+      if (e.status === "done" && e.analysis && !runs.get(e.key)?.live && e.engines !== undefined && e.engines !== stampOf(await enginesOfChange(await registry(), targetOf(r, c)))) e.analysis = await withMarks((e.raw = await analyze(r, targetOf(r, c), e)));
+      return answer(e);
     },
     async reanalyze(id) {
       const { r, c } = await find(id);
@@ -494,6 +524,24 @@ export function createChangesService(registry: () => Promise<Registry>, options:
       return answer(await enqueue(r, c.id, true));
     },
     runTests: runChangeTests,
+    async engineRequest(id) {
+      const { r, c } = await find(id);
+      const t = targetOf(r, c), a = entries.get(c.id)?.analysis;
+      if (!a) throw new QueryError("invalid_parameter", "the change is still being analyzed: wait for it to finish");
+      const own = partsOf(t).filter((p) => p.repoId), engines = await enginesOfChange(await registry(), t);
+      if (!own.length) throw new QueryError("invalid_parameter", `${t.name} is not indexed yet: run flowbrain brains apply ${t.brain}`);
+      const files = [...new Set([...a.cases.flatMap((x) => x.rules.flatMap((y) => y.tests.filter((z) => !z.file.includes(":")).map((z) => z.file))), ...a.testFiles.map((f) => f.path)])].sort();
+      // Only the repos with tests nobody knows how to run; if that cannot be told, all of the change.
+      const lost = own.filter((p) => files.some((f) => (!p.prefix || f.startsWith(`${p.prefix}/`)) && !engines.some((x) => x.ref.repo === p.repoId && runsFile(x, f)))), asked = lost.length ? lost : own;
+      return {
+        brains: [...new Set(asked.map((p) => p.brain))], label: `How the tests of ${asked.map((p) => p.repoId).join(", ")} run`,
+        request: [
+          "Find out how these repos run their tests and write it in their profile:", "",
+          ...asked.map((p) => `- ${p.repoId}, brain ${p.brain}: the folder \`${toPosix(join(t.clone, p.prefix))}\`. Profile: \`.flowbrain/${p.brain}/profiles/${p.repoId}.yaml\`.`),
+          "", `FlowBrain could not run them by itself: ${a.run.why ?? "no reason"}.`, "Test files of the change:", ...files.map((f) => `- ${f}`),
+        ].join("\n"),
+      };
+    },
     async cancelTests(id) {
       const { c } = await find(id);
       const e = entries.get(c.id), run = e ? runs.get(e.key) : undefined;

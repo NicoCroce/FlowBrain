@@ -147,8 +147,29 @@ export function alteredTests(files: TestFileDiff[], casesOf: (text: string) => T
 }
 
 const norm = (s: string) => s.replace(/›/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
-/** Whether the name a runner gives (`describe name`) is that of a test. */
-export const sameTest = (given: string, name: string) => { const g = norm(given), n = norm(name); return g === n || g.endsWith(` ${n}`); };
+/** `testUserCanLogin`, `test_user_can_login` → "user can login". A name that is already a phrase stays as is. */
+export function plainName(name: string): string {
+  const n = name.replace(/^`|`$/g, "");
+  if (/\s/.test(n)) return n.trim();
+  const withoutPrefix = n.replace(/^(?:test|Test)_*/, "") || n;
+  return withoutPrefix
+    .replace(/_+/g, " ")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Whether the name a runner gives is that of a test: `describe name`, or, where a test is a function, its name as the code
+ * writes it (`addsTwoPrices`, `test_adds_two_prices[1]`, `TestAdds/with_discount`), which the index keeps in words.
+ */
+export const sameTest = (given: string, name: string) => {
+  const g = norm(given), n = norm(name);
+  if (g === n || g.endsWith(` ${n}`)) return true;
+  const bare = given.replace(/[([/].*$/s, "");
+  return /^\w+$/.test(bare) && norm(plainName(bare)) === n;
+};
 
 /** A test that was already there fails: the most serious, whether the change edits it or not. `now`: its file as it is. */
 export function failedTest(path: string, given: string, error: string | undefined, now: string[], casesOf: (text: string) => TestCaseAt[]): FoundTest {
