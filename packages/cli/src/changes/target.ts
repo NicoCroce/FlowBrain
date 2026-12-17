@@ -25,6 +25,8 @@ export interface ChangeTarget {
   clone: string;
   /** Merge base of the target branch and the head: the diff goes from here. `null`: no common ancestor was found. */
   base: string | null;
+  /** Commit the target branch is at now. `null` or absent: it is not in the clone. */
+  into?: string | null;
   /** Full commit of the head, already in the clone's objects. */
   head: string;
   /**

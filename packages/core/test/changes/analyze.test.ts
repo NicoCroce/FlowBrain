@@ -51,7 +51,7 @@ function build(over: { cards?: Card[]; extraFiles?: Record<string, { symbols: Re
   return createContext(graph, [], new Map(), over.code === false ? null : ix);
 }
 
-const file = (path: string, over: Partial<ChangeFile> = {}): ChangeFile => ({ path, from: null, status: "modified", additions: 1, deletions: 1, binary: false, test: false, ...over });
+const file = (path: string, over: Partial<ChangeFile> = {}): ChangeFile => ({ path, from: null, status: "modified", additions: 1, deletions: 1, binary: false, test: false, kind: "product", ...over });
 
 // repo.ts#save lines 2-3, api.ts#postPay line 2, api.ts#postRefund lines 8-9, misc.ts#helper line 2
 const DIFF = [

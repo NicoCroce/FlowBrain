@@ -1730,3 +1730,10 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Lo dice git, sin preguntarle al proveedor** (`isInside`): mergearla no cambiaría nada, o la principal tiene un commit con todos sus cambios juntos. Sirve aunque después se hayan editado las mismas líneas. Si la principal cambió parte de lo que traía en el mismo merge, no se reconoce y la rama se sigue listando: ante la duda, se muestra.
    - **Si en una rama mergeada queda algo sin commitear, se muestra eso solo,** contra su último commit.
    - **El pedido de tests nombra la rama activa** de cada carpeta donde va a escribir. Se vuelve a preguntar al abrir el panel.
+
+342. **2026-12-16 · El Resumen de un cambio dice cómo está, qué falta y qué puede romper.** El usuario lo veía sin información de valor: listaba nombres de casos, pantallas y endpoints, y en una rama media pantalla decía que no era un PR.
+   - **Primero, el estado y los pasos que faltan,** en el orden en que conviene hacerlos (traer la base, CI, tests que fallan o sin correr, tests existentes por revisar, reglas sin test, cobertura, commitear, publicar). Cada uno lleva a su lugar. Después, cuatro indicadores.
+   - **De qué está hecho:** líneas de producto, de tests y del resto (`fileKind`, por la ruta del archivo). El tamaño del diff solo no dice cuánto hay para leer.
+   - **Casos de uso con sus reglas con y sin test,** los más descubiertos primero. Los que solo usan el código que cambia van plegados en un grupo con su total. Nada se recorta sin decir cuántos quedan.
+   - **`into` en el detalle:** cuántos commits le faltan de la rama destino y qué archivos chocan, según git.
+   - **Lo propio de un PR** (seis condiciones y revisiones) solo aparece en un PR.

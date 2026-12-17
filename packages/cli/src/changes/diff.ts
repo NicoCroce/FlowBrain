@@ -1,6 +1,6 @@
 import { lstat, open, readFile, readlink, realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { IS_TEST, maskSecrets, type ChangeFile, type DiffLine, type FileDiff } from "@flowbrain/core";
+import { fileKind, IS_TEST, maskSecrets, type ChangeFile, type DiffLine, type FileDiff } from "@flowbrain/core";
 import { git } from "./git.js";
 import type { ChangeTarget, DiffReader } from "./target.js";
 
@@ -100,7 +100,7 @@ async function collect(t: ChangeTarget): Promise<Change> {
   const stats = parseNumstat(num);
   const files: ChangeFile[] = parseRaw(raw).map((f) => {
     const s = stats.get(f.path);
-    return { path: f.path, from: f.from, status: f.status, additions: s?.add ?? 0, deletions: s?.del ?? 0, binary: s?.binary ?? false, test: IS_TEST.test(f.path) };
+    return { path: f.path, from: f.from, status: f.status, additions: s?.add ?? 0, deletions: s?.del ?? 0, binary: s?.binary ?? false, test: IS_TEST.test(f.path), kind: fileKind(f.path) };
   });
   const untracked = new Set<string>();
   if (t.uncommitted && t.checkout) {
@@ -109,7 +109,7 @@ async function collect(t: ChangeTarget): Promise<Change> {
       if (files.some((f) => f.path === p)) continue;
       const r = await readUntracked(t.checkout, p);
       untracked.add(p);
-      files.push({ path: p, from: null, status: "added", additions: r.text === null ? 0 : linesOf(r.text).length, deletions: 0, binary: r.binary, test: IS_TEST.test(p) });
+      files.push({ path: p, from: null, status: "added", additions: r.text === null ? 0 : linesOf(r.text).length, deletions: 0, binary: r.binary, test: IS_TEST.test(p), kind: fileKind(p) });
     }
   }
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));

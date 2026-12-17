@@ -37,6 +37,13 @@ export const CHANGES_CSS = String.raw`
 .ch-twarn { color: var(--attention); } .ch-alt { display: flex; flex-direction: column; gap: 8px; } .ch-alt .sp-text { flex: 1 1 360px; margin: 0; } .ch-alt p { margin: 0; } #changes a.ch-chip { text-decoration: none; }
 .ch-two { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
 .ch-two > * { min-width: 0; }
+.ch-verdict { border-color: var(--attention-border); } .ch-verdict.ok { border-color: var(--good-border); } .ch-verdict.wait { border-color: var(--border); } #changes .ch-verdict h2 { font-size: 20px; }
+.ch-steps { margin: 0; padding: 0; list-style: none; counter-reset: st; } .ch-steps > li { counter-increment: st; position: relative; padding: 9px 0 9px 30px; border-top: 1px solid var(--border); } .ch-steps > li:before { content: counter(st); position: absolute; left: 0; top: 10px; width: 20px; height: 20px; border-radius: 50%; background: var(--border); color: var(--text); font: 600 12px/20px var(--sans); text-align: center; }
+.ch-seg { display: flex; gap: 2px; height: 8px; margin: 4px 0; } .ch-seg i { display: block; min-width: 3px; border-radius: 3px; } .ch-made .ch-seg { height: 16px; }
+.ch-key { display: inline-flex; align-items: center; gap: 6px; } .ch-key i { width: 10px; height: 10px; border-radius: 3px; flex: none; } .ch-key b { font-weight: 600; }
+#changes a.ch-crow { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(120px, 2fr); gap: 16px; align-items: center; padding: 10px 6px; border-top: 1px solid var(--border); color: var(--text); overflow-wrap: anywhere; } #changes a.ch-crow:hover { background: #141925; color: var(--text); } .ch-crow > :last-child { text-align: right; }
+#changes .ch-steps details.tf, #changes .ch-tiles details.tf, #changes .ch-card > details.tf:only-child { border: 0; padding: 4px 0 0; margin: 0; } .ch-cmore > summary { padding: 6px 0; cursor: pointer; } .ch-tiles .ch-list { overflow-wrap: anywhere; }
+@media (max-width: 640px) { #changes a.ch-crow { grid-template-columns: minmax(0, 1fr); gap: 6px; } .ch-crow > :last-child { text-align: left; } }
 .ch-big { font: 600 30px/1.1 var(--display); font-variant-numeric: tabular-nums; }
 .ch-bar { height: 8px; border-radius: 9px; background: var(--border); position: relative; overflow: hidden; }
 .ch-bar i { display: block; height: 100%; border-radius: 9px; }
@@ -65,8 +72,6 @@ export const CHANGES_CSS = String.raw`
 #changes input.ch-q { width: 100%; height: 38px; padding: 0 12px; border: 1px solid var(--field-border); border-radius: 10px; background: var(--field-bg); color: var(--text); font: 400 14px var(--sans); }
 .ch-cond { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 11px 0; border-top: 1px solid var(--border); }
 .ch-cond > div:first-child { flex: 1 1 300px; min-width: 0; }
-.ch-cols { display: flex; flex-wrap: wrap; gap: 20px 28px; align-items: flex-start; }
-.ch-cols > div { flex: 1 1 200px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .ch-desc { max-width: 820px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--mid); }
 .ch-list { margin: 0; padding-left: 18px; color: var(--mid); font-size: 13px; }
 .ch-note { padding: 10px 14px; border: 1px dashed var(--border2); border-radius: 12px; color: var(--mid); background: var(--card); overflow-wrap: anywhere; }

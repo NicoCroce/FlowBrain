@@ -8,7 +8,7 @@ import {
 } from "@flowbrain/core";
 import { diffReader } from "./diff.js";
 import { git } from "./git.js";
-import { readChanges } from "./list.js";
+import { conflictFiles, readChanges } from "./list.js";
 import { changeMap } from "./map.js";
 import { changeSnapshot, pruneSnapshots, type Snapshot } from "./snapshot.js";
 import { failuresOf, reviewsOf, testsAltered, writeReviews } from "./existing.js";
@@ -452,6 +452,10 @@ export function createChangesService(registry: () => Promise<Registry>, options:
         change: decorated(r).changes.find((x) => x.id === c.id)!,
         files, additions: sum("additions"), deletions: sum("deletions"),
         related: related.map((x) => ({ id: x.id, title: x.title, number: x.number, repoName: x.repoName, provider: x.provider })),
+        into: {
+          behind: t.into ? await git(t.clone, ["rev-list", "--count", `${t.head}..${t.into}`]).then(Number, () => null) : null,
+          conflicts: t.into ? await conflictFiles(t.clone, t.into, t.head) : null,
+        },
         includesUncommitted: t.uncommitted,
         editable: await editableOf(t, c),
       };

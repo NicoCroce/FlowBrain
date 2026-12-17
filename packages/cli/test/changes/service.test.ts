@@ -46,6 +46,9 @@ describe("changes service", () => {
     const d = await s.detail(idOf(84));
     expect(d.files.map((f) => f.path)).toEqual(["src/subscription.controller.ts", "src/subscription.repository.ts", "src/subscription.service.ts", "test/pause.test.ts"]);
     expect(d.related).toEqual([{ id: idOf(211), title: "Screen to pause the subscription", number: 211, repoName: "shop-web", provider: "bitbucket" }]);
+    // Against the branch it goes into: nothing to solve, and how much each part of it is.
+    expect(d.into).toEqual({ behind: 0, conflicts: [] });
+    expect(d.files.map((f) => f.kind)).toEqual(["product", "product", "product", "test"]);
     const f = await s.diff(idOf(84), "src/subscription.repository.ts", false);
     expect(f.lines.some((l) => l.k === "-" && l.text.includes("return r.rows;"))).toBe(true);
   });

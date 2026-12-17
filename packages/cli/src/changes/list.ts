@@ -396,6 +396,8 @@ async function readRepo(entry: CloneEntry, reader: PrReader, doFetch: boolean): 
     );
   }
 
+  for (const d of drafts) if (d.target) d.target.into = d.baseSha;
+
   const repo: ChangeRepo = {
     ...repoBase,
     provider: parsed?.provider ?? null,
@@ -419,6 +421,14 @@ async function conflictsOf(clone: string, base: string, head: string): Promise<b
   } catch (e) {
     return (e as { exitCode?: number }).exitCode === 1 ? true : null;
   }
+}
+
+/** Files that conflict when merging the head into the base, or `null` if git cannot tell. Writes loose objects only. */
+export async function conflictFiles(clone: string, base: string, head: string): Promise<string[] | null> {
+  const out = await git(clone, ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", base, head], { ok: [1] }).catch(() => "");
+  // The tree goes first, and then each file. With no tree there was no merge: it also exits with 1.
+  const [tree = "", ...files] = out.split("\0");
+  return /^[0-9a-f]{40,}$/.test(tree.trim()) ? [...new Set(files.filter(Boolean))].sort() : null;
 }
 
 async function finish(d: Draft): Promise<void> {
