@@ -145,7 +145,8 @@ describe("components across packages", () => {
     expect(e.reasons.join("\n")).toMatch(/components: the name does not appear on that line[\s\S]*uses: the symbol does not appear on that line/);
     const files = JSON.parse(await readFile(join(reg, "shop/_build/files/repo-web.json"), "utf8")) as { files: Array<{ path: string; usesPackages?: unknown[] }> };
     expect(files.files.find((a) => a.path === "lib/pedidos_page.dart")?.usesPackages).toEqual([{ from: "PedidosPage.build", line: 3, package: "@shop/ui", symbol: "BotonPrimario" }]);
-  });
+    // Indexing with an extractor takes over 5 s on a busy runner.
+  }, 60_000);
 
   it("manifests of other languages say what each repo publishes and what it depends on", async () => {
     const p = join(dir, "multi");

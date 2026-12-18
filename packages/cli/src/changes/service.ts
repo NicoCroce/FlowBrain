@@ -12,6 +12,8 @@ import { approveEngine, enginesOfChange, noteTried, runsFile, type LoadedEngine 
 import { conflictFiles, readChanges } from "./list.js";
 import { changeMap } from "./map.js";
 import { changeSnapshot, pruneSnapshots, type Snapshot } from "./snapshot.js";
+import { writtenRules } from "./written.js";
+import { pairedPages, type PairedPages } from "./paired.js";
 import { failuresOf, reviewsOf, testsAltered, writeReviews } from "./existing.js";
 import { partsOf, type ChangePart, type ChangesReading, type ChangeTarget, type DiffReader } from "./target.js";
 import { describePlans, findCoverageFile, planAll, runAll, runTests, type AllTestsResult, type TestPlan, type TestResultsMap } from "./tests-run.js";
@@ -201,7 +203,9 @@ export function createChangesService(registry: () => Promise<Registry>, options:
 
   /** What identifies the code of a change now: with files on disk, the commit is not enough. */
   async function keyOf(t: ChangeTarget): Promise<string> {
-    return sha(t.id, t.base ?? "", t.head, t.uncommitted ? await parts.diff.raw(t) : "");
+    const pages = [...(await pairingsOf(t)).pages.values()];
+    const stamps = await Promise.all(pages.map(async (x) => (x.onDisk ? `${x.head}:${await git(x.repo, ["status", "--porcelain", "--", x.prefix || "."])}:${await git(x.repo, ["diff", x.head, "--", x.prefix || "."])}` : x.head)));
+    return sha(t.id, t.base ?? "", t.head, t.uncommitted ? await parts.diff.raw(t) : "", ...stamps);
   }
 
   async function enqueue(r: ChangesReading, id: string, first: boolean): Promise<Entry> {
@@ -304,6 +308,20 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     return (await parts.diff.files(t)).map((f) => (!f.test && engines.some((x) => runsFile(x, f.path)) ? { ...f, test: true, kind: "test" as const } : f));
   }
 
+  /** For each brain of the change kept in another repo, the branch that carries its rules. */
+  async function pairingsOf(t: ChangeTarget): Promise<{ pages: Map<string, PairedPages>; notices: string[] }> {
+    const reg = await registry(), branch = reading?.value.list.changes.find((x) => x.id === t.id)?.branch ?? null;
+    const pages = new Map<string, PairedPages>(), notices: string[] = [];
+    for (const name of new Set(partsOf(t).map((p) => p.brain))) {
+      const brain = reg.brain(name);
+      if (!brain) continue;
+      const x = await pairedPages(t.clone, brain.root, branch);
+      if (x.pages) pages.set(name, x.pages);
+      if (x.notice) notices.push(x.notice);
+    }
+    return { pages, notices: [...new Set(notices)] };
+  }
+
   async function analyze(r: ChangesReading, t: ChangeTarget, e: Entry): Promise<ChangeAnalysis> {
     const c = r.list.changes.find((x) => x.id === t.id)!;
     const reg = await registry();
@@ -311,7 +329,8 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     e.engines = stampOf(engines);
     const [files, raw] = [await filesOf(t, engines), await parts.diff.raw(t)];
     const { own, notices } = partsOfChange(t, files.map((f) => f.path));
-    const snap = (e.snapshot = await parts.snapshot(reg, t, { cacheDir, parts: own.map((x) => x.part), onStage: (s) => { e.stage = s; } }));
+    const paired = await pairingsOf(t);
+    const snap = (e.snapshot = await parts.snapshot(reg, t, { cacheDir, pages: paired.pages, parts: own.map((x) => x.part), onStage: (s) => { e.stage = s; } }));
     e.stage = "analyze";
     const paths = files.map((f) => f.path);
     const stored = await runOf(e);
@@ -321,13 +340,14 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     for (const { part, paths: mine } of own) {
       const ctx = contexts.get(part.brain) ?? (await loadContext(snap.registry.brain(part.brain)!.root));
       contexts.set(part.brain, ctx);
-      scoped.push({ part, ctx, files: scopeFiles(files, mine, part.prefix), raw: scopeDiff(raw, mine, part.prefix) });
+      const written = await writtenRules(t, reg.brain(part.brain)!.root, files, snap.code, paired.pages.get(part.brain) ?? null);
+      scoped.push({ part, ctx, written, files: scopeFiles(files, mine, part.prefix), raw: scopeDiff(raw, mine, part.prefix) });
     }
     const strip = <T>(o: Iterable<[string, T]>, prefix: string) => [...o].filter(([p]) => !prefix || p.startsWith(`${prefix}/`)).map(([p, v]) => [withoutPrefix(p, prefix), v] as const);
-    const a = joinParts(scoped.filter((x) => x.files.length).map(({ part, ctx, files, raw }) => ({
+    const a = joinParts(scoped.filter((x) => x.files.length || x.written.size).map(({ part, ctx, files, raw, written }) => ({
       prefix: part.prefix,
       analysis: analyzeChange({
-        ctx, repo: part.repoId!, brain: part.brain, rawDiff: raw, files,
+        ctx, repo: part.repoId!, brain: part.brain, rawDiff: raw, files, written,
         coverage: { lines: Object.fromEntries(strip(Object.entries(coverage.lines), part.prefix)), files: Object.fromEntries(strip(Object.entries(coverage.files), part.prefix)) },
         results: stored?.results ? { byFile: new Map(strip(stored.results, part.prefix)) } : null,
       }),
@@ -358,10 +378,10 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     const map = await parts.map({ registry: snap.registry, own: scoped.map(({ part, ctx, files, raw }) => ({ brain: part.brain, repo: part.repoId!, prefix: part.prefix, changed: changedSymbols(ctx, part.repoId!, raw), changedPaths: files.map((f) => f.path) })), cases: a.cases, coverage: coverage.lines, related: relatedPaths });
     // The reach comes from one brain's index; the screens and repos of the others that get to what changed are in the map.
     const reach = reachAcross(a.reach, map, [...new Set(own.map((x) => x.part.brain))]);
-    const checks = [...c.checks.filter((x) => x.id === "ci" || x.id === "conflicts"), ...analysisChecks({ altered, cases: a.cases, coverage, run })];
+    const checks = [...c.checks.filter((x) => x.id === "ci" || x.id === "conflicts"), ...analysisChecks({ altered, cases: a.cases, coverage, run, withoutCase: a.withoutCase })];
     return {
       ...a, altered, failures: failuresOf(t, a.cases, stored?.results ?? null), reach, id: t.id, head: t.head, coverage, run, map, checks, state: changeState(c.kind, checks, c.reviewers),
-      notices: [...new Set([...snap.notices, ...notices, ...unread, ...a.notices, ...("why" in plan ? [] : plan.notices)])],
+      notices: [...new Set([...snap.notices, ...paired.notices, ...notices, ...unread, ...a.notices, ...("why" in plan ? [] : plan.notices)])],
     };
   }
 
@@ -391,7 +411,7 @@ export function createChangesService(registry: () => Promise<Registry>, options:
       }),
     }));
     const altered = a.altered.map((x) => (seen.has(x.key) ? { ...x, reviewed: seen.get(x.key)! } : x));
-    const own = a.checks.filter((x) => x.id === "ci" || x.id === "conflicts"), checks = [...own, ...analysisChecks({ altered, cases, coverage: a.coverage, run: a.run })];
+    const own = a.checks.filter((x) => x.id === "ci" || x.id === "conflicts"), checks = [...own, ...analysisChecks({ altered, cases, coverage: a.coverage, run: a.run, withoutCase: a.withoutCase })];
     const c = reading?.value.list.changes.find((x) => x.id === a.id);
     return { ...a, altered, cases, checks, state: c ? changeState(c.kind, checks, c.reviewers) : a.state };
   }

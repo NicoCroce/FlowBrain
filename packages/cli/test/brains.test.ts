@@ -317,6 +317,11 @@ describe("inside a project", () => {
     const hook = (cwd: string) => execute(["hook", "claude-code"], {}, dir, async () => JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "qué hace GET /pedidos en svc-shop-api", cwd }));
     expect((await hook(join(project, "shop-api"))).stdout).toContain("<flowbrain-context>");
     expect(await hook(dir)).toEqual({ code: 0, stdout: "", stderr: "" });
+    // Every place an agent can be opened in has the rule of work: the project and each repo.
+    for (const d of [project, join(project, "shop-api"), join(project, "shop-web")]) {
+      expect(await readFile(join(d, "CLAUDE.md"), "utf8")).toContain(".flowbrain/_work/");
+      expect(await readFile(join(d, "AGENTS.md"), "utf8")).toContain("has no rule stays pending");
+    }
     // Running it again updates, without asking or overwriting the registry.
     expect((await execute(["install", ...global()], env, project, undefined, responder)).stdout).toContain("existing registry");
     expect(questions.length).toBe(2);

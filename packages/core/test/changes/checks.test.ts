@@ -37,15 +37,15 @@ describe("analysisChecks", () => {
 
   describe("rules", () => {
     const r = (cases: ChangeCase[]) => check({ altered: [], cases, coverage: cov(), run: run() }, "rules");
-    it("met when none is missing", () => expect(r([kase("f", rule("a", false))])).toMatchObject({ state: "met", data: { missing: 0, total: 1 } }));
+    it("met when none is missing", () => expect(r([kase("f", rule("a", false))])).toMatchObject({ state: "met", data: { missing: 0, total: 1, undescribed: 0 } }));
     it("unmet counting a rule shared by two cases once", () => {
       const shared = rule("a", true);
-      expect(r([kase("f", shared, rule("b", false)), kase("f", shared)])).toMatchObject({ state: "unmet", data: { missing: 1, total: 2 } });
+      expect(r([kase("f", shared, rule("b", false)), kase("f", shared)])).toMatchObject({ state: "unmet", data: { missing: 1, total: 2, undescribed: 0 } });
     });
     it("the same rule id in two features is two rules", () => {
-      expect(r([kase("f", rule("a", true)), kase("g", rule("a", false))]).data).toEqual({ missing: 1, total: 2 });
+      expect(r([kase("f", rule("a", true)), kase("g", rule("a", false))]).data).toEqual({ missing: 1, total: 2, undescribed: 0 });
     });
-    it("unknown when no use case touches the code", () => expect(r([])).toMatchObject({ state: "unknown", data: { missing: 0, total: 0 }, why: expect.any(String) }));
+    it("unknown when no use case touches the code", () => expect(r([])).toMatchObject({ state: "unknown", data: { missing: 0, total: 0, undescribed: 0 }, why: expect.any(String) }));
   });
 
   describe("coverage", () => {
