@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -17,6 +17,11 @@ const refs = (repo: string) => execFileSync("git", ["for-each-ref", "refs/heads"
 const until = async <T>(f: () => Promise<T | null>): Promise<T> => {
   for (let i = 0; i < 600; i++) { const r = await f(); if (r !== null) return r; await new Promise((ok) => setTimeout(ok, 100)); }
   throw new Error("too long");
+};
+/** Swaps the file in one step: the service may be reading the page in the background, and a half-written one fails the analysis. */
+const replace = async (path: string, text: string) => {
+  await writeFile(`${path}.tmp`, text);
+  await rename(`${path}.tmp`, path);
 };
 const analyzed = (id: string) => until<ChangeAnalysis>(async () => {
   const a: AnalysisAnswer = await s.analysis(id);
@@ -121,14 +126,14 @@ describe("changes service", () => {
     const path = join(p.registry, "api/product/feat-subscriptions.md"), page = await readFile(path, "utf8");
     expect(check(await analyzed(idOf(84)), "rules")).toMatchObject({ data: { missing: 2 } });
     try {
-      await writeFile(path, page.replace('text: "On resuming it keeps its price."', 'text: "On resuming it keeps its price."\n    manual: "checked by hand"'));
+      await replace(path, page.replace('text: "On resuming it keeps its price."', 'text: "On resuming it keeps its price."\n    manual: "checked by hand"'));
       await compileDir(join(p.registry, "api"));
       await s.marksChanged();
       const a = await analyzed(idOf(84));
       expect(check(a, "rules")).toMatchObject({ state: "unmet", data: { missing: 1, total: 5 } });
       expect(a.cases.flatMap((c) => c.rules).find((r) => r.id === "keeps-price")).toMatchObject({ manual: "checked by hand", missing: false });
     } finally {
-      await writeFile(path, page);
+      await replace(path, page);
       await compileDir(join(p.registry, "api"));
       await s.marksChanged();
     }
@@ -140,13 +145,13 @@ describe("changes service", () => {
     const rule = async () => (await analyzed(idOf(84))).cases.flatMap((c) => c.rules).find((r) => r.id === "keeps-price")!;
     expect((await rule()).elsewhere).toBeUndefined();
     try {
-      await writeFile(path, page.replace('text: "On resuming it keeps its price."', 'text: "On resuming it keeps its price."\n    tests: ["repo-shop-api:test/renew.test.ts::charges the ones that renew today"]'));
+      await replace(path, page.replace('text: "On resuming it keeps its price."', 'text: "On resuming it keeps its price."\n    tests: ["repo-shop-api:test/renew.test.ts::charges the ones that renew today"]'));
       await compileDir(join(p.registry, "api"));
       await s.projectChanged();
       expect(await rule()).toMatchObject({ missing: true, elsewhere: [{ file: "repo-shop-api:test/renew.test.ts", name: "charges the ones that renew today" }] });
       expect(check(await analyzed(idOf(84)), "rules")).toMatchObject({ state: "unmet", data: { missing: 2 } });
     } finally {
-      await writeFile(path, page);
+      await replace(path, page);
       await compileDir(join(p.registry, "api"));
       await s.projectChanged();
     }
