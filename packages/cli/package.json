@@ -14,7 +14,8 @@
     "@flowbrain/mcp": "workspace:*",
     "@flowbrain/parsers": "workspace:*",
     "@flowbrain/viewer": "workspace:*",
-    "@modelcontextprotocol/sdk": "^1.32.2"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "yaml": "^2.9.1"
   },
   "bin": {
     "flowbrain": "src/main.ts"

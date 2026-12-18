@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readRegistry, type Registry } from "@flowbrain/core";
 import { applyBrain } from "../../src/brains.js";
+import { pairedPages } from "../../src/changes/paired.js";
 import { changeSnapshot, pruneSnapshots } from "../../src/changes/snapshot.js";
 import type { ChangeTarget } from "../../src/changes/target.js";
 import { indexedRepos } from "../../src/state.js";
@@ -149,6 +150,26 @@ describe("changeSnapshot", () => {
       git("checkout", "--", "src/main.ts");
     }
     expect((await changeSnapshot(registry, target({ head: main, checkout: repo }), { cacheDir: cache })).live).toBe(true);
+  }, 120_000);
+
+  it("indexes the pages of the paired branch of a brain kept in another repo, without switching it", async () => {
+    const hub = (...args: string[]) => execFileSync("git", args, { cwd: reg, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } }).trim();
+    hub("init", "-q", "-b", "main");
+    await writeFile(join(reg, ".gitignore"), "*/_build/\n");
+    hub("add", "-A");
+    hub("commit", "-q", "-m", "brain");
+    hub("checkout", "-q", "-b", "feat");
+    await writeFile(join(reg, "back/product/feat-shipping.md"), "---\nid: feat-shipping\ntype: feat\nname: Shipping by drone\nsummary: Parcels.\n---\n");
+    hub("add", "-A");
+    hub("commit", "-q", "-m", "feat");
+    hub("checkout", "-q", "main");
+    const { pages } = await pairedPages(repo, join(reg, "back"), "feat");
+    const s = await changeSnapshot(registry, target(), { cacheDir: cache, pages: new Map([["back", pages!]]) });
+    expect(await mentions(s.brain.root, "Shipping by drone")).toBe(true);
+    expect(existsSync(join(reg, "back/product/feat-shipping.md"))).toBe(false);
+    expect(hub("branch", "--show-current")).toBe("main");
+    await rm(join(reg, ".git"), { recursive: true, force: true });
+    await rm(join(reg, ".gitignore"));
   }, 120_000);
 
   it("fails with a clear error when the brain is not in the registry", async () => {

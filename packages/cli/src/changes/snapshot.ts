@@ -8,6 +8,7 @@ import { applyBrain } from "../brains.js";
 import { VERSION } from "../init.js";
 import { indexedRepos } from "../state.js";
 import { partsOf, type ChangePart, type ChangeTarget } from "./target.js";
+import type { PairedPages } from "./paired.js";
 
 /**
  * The index of the code of a change, built apart: the project's index describes its current checkout, so to analyze another
@@ -147,8 +148,9 @@ async function checkoutInPlace(t: ChangeTarget): Promise<string | null> {
   }
 }
 
-async function cacheKey(own: OwnBrain[], t: ChangeTarget, inPlace: string | null): Promise<string> {
+async function cacheKey(own: OwnBrain[], t: ChangeTarget, inPlace: string | null, pages?: Map<string, PairedPages>): Promise<string> {
   const parts = [await real(t.clone), t.head, String(INDEX_VERSION), VERSION];
+  for (const [name, x] of pages ?? []) parts.push(`${name}:${x.onDisk ? "disk" : x.head}`);
   for (const { brain, parts: mine } of own) parts.push(await real(brain.root), await brainStamp(brain.root), ...mine.map((p) => `${p.repoId ?? t.name}:${p.prefix}`));
   if (t.uncommitted && inPlace) {
     const status = await porcelain(inPlace);
@@ -289,7 +291,7 @@ async function removeSnapshot(dir: string): Promise<void> {
   await rm(dir, { recursive: true, force: true });
 }
 
-async function build(registry: Registry, own: OwnBrain[], t: ChangeTarget, options: { onStage?: (s: "copy" | "index") => void }, dir: string, inPlace: string | null, cloneReal: string): Promise<Snapshot> {
+async function build(registry: Registry, own: OwnBrain[], t: ChangeTarget, options: { onStage?: (s: "copy" | "index") => void; pages?: Map<string, PairedPages> }, dir: string, inPlace: string | null, cloneReal: string): Promise<Snapshot> {
   const notices: string[] = [];
   const links: string[] = [];
   options.onStage?.("copy");
@@ -326,7 +328,7 @@ async function build(registry: Registry, own: OwnBrain[], t: ChangeTarget, optio
 }
 
 /** The copy of one brain, with its folders of the clone read from the code of the change. */
-async function buildBrain(brain: Brain, parts: ChangePart[], t: ChangeTarget, options: { onStage?: (s: "copy" | "index") => void }, dir: string, code: string, cloneReal: string, notices: string[]): Promise<{ copy: Brain; mark: Ready["brains"][number] }> {
+async function buildBrain(brain: Brain, parts: ChangePart[], t: ChangeTarget, options: { onStage?: (s: "copy" | "index") => void; pages?: Map<string, PairedPages> }, dir: string, code: string, cloneReal: string, notices: string[]): Promise<{ copy: Brain; mark: Ready["brains"][number] }> {
   // 2. The brain.
   const folder = `brains/${brain.name}`;
   const copyRoot = join(dir, folder);
@@ -344,6 +346,10 @@ async function buildBrain(brain: Brain, parts: ChangePart[], t: ChangeTarget, op
       }
     }
   }
+
+  // A brain in another repo: its pages of the paired branch. With that branch checked out, the copy already has them.
+  const paired = options.pages?.get(brain.name);
+  if (paired && !paired.onDisk) await pagesOfBranch(paired, copyRoot);
 
   // 3. The index of the copy. A draft of a product page is never promoted without review: the copy is curated.
   const changed: Ready["brains"][number]["repos"] = [];
@@ -378,6 +384,21 @@ async function buildBrain(brain: Brain, parts: ChangePart[], t: ChangeTarget, op
   return { copy, mark: { name: brain.name, folder, repos: changed } };
 }
 
+async function pagesOfBranch(x: PairedPages, copyRoot: string): Promise<void> {
+  for (const d of ["product", "technology"]) {
+    const folder = x.prefix ? `${x.prefix}/${d}` : d;
+    const files = (await git(x.repo, ["ls-tree", "-r", "--name-only", x.head, "--", folder])).split("\n").filter(Boolean);
+    if (!files.length) continue;
+    await rm(join(copyRoot, d), { recursive: true, force: true });
+    for (const f of files) {
+      const to = join(copyRoot, d, f.slice(folder.length + 1));
+      if (!isInside(to, copyRoot)) throw new Error(`${f} is not in the pages of the brain.`);
+      await mkdir(dirname(to), { recursive: true });
+      await writeFile(to, await git(x.repo, ["show", `${x.head}:${f}`]));
+    }
+  }
+}
+
 /** The repos of a brain with the ones of the change pointing at its code. */
 const reposOf = (brain: Brain, changed: Ready["brains"][number]["repos"], code: string): Brain["repos"] =>
   brain.repos.map((r) => {
@@ -407,7 +428,7 @@ async function reuse(registry: Registry, own: OwnBrain[], dir: string): Promise<
  * the code and the brains are copied into the cache and indexed there. Two requests for the same change share one build.
  * `parts`: the folders of a monorepo the change touches (every one it has, if absent).
  */
-export async function changeSnapshot(registry: Registry, t: ChangeTarget, options: { onStage?: (s: "copy" | "index") => void; cacheDir?: string; parts?: ChangePart[] } = {}): Promise<Snapshot> {
+export async function changeSnapshot(registry: Registry, t: ChangeTarget, options: { onStage?: (s: "copy" | "index") => void; cacheDir?: string; parts?: ChangePart[]; pages?: Map<string, PairedPages> } = {}): Promise<Snapshot> {
   const own: OwnBrain[] = [];
   for (const p of options.parts ?? partsOf(t)) {
     const brain = registry.brain(p.brain);
@@ -417,13 +438,14 @@ export async function changeSnapshot(registry: Registry, t: ChangeTarget, option
     else own.push({ brain, parts: [p] });
   }
   const cloneReal = await real(t.clone);
-  let live = true;
+  // Pages that are in a branch nobody has checked out are not the ones of the project's index.
+  let live = ![...(options.pages?.values() ?? [])].some((x) => !x.onDisk);
   for (const x of own) for (const p of x.parts) live = live && (await isLive(x.brain, t, p, cloneReal));
   if (live) return { registry, brain: own[0]!.brain, code: t.clone, live: true, notices: [] };
   const inPlace = await checkoutInPlace(t);
   const cacheDir = options.cacheDir ?? join(tmpdir(), "flowbrain-changes");
   await mkdir(cacheDir, { recursive: true, mode: 0o700 });
-  const dir = join(cacheDir, await cacheKey(own, t, inPlace));
+  const dir = join(cacheDir, await cacheKey(own, t, inPlace, options.pages));
   const running = building.get(dir);
   if (running) return running;
   const job = (async () => (await reuse(registry, own, dir)) ?? build(registry, own, t, options, dir, inPlace, cloneReal).catch(async (e) => {

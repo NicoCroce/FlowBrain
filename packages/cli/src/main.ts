@@ -53,6 +53,7 @@ import {
   type Context,
   type Projection,
   type Brain,
+  type Registry,
   lockBrain,
   ANALYSIS_VERSION,
 } from "@flowbrain/core";
@@ -98,7 +99,8 @@ Commands:
   install [folder] [--repos <dir>]          from a project: sets up the command and the Claude Code hooks, creates
           [--split | --single]              .flowbrain/, asks where the repos are and whether to use one brain per repo
           [--no-hooks]                      or all in one, and indexes everything; running it again updates it;
-                                            --no-hooks leaves ~/.claude untouched
+                                            --no-hooks leaves ~/.claude untouched;
+                                            --no-rules does not write CLAUDE.md / AGENTS.md
   brains                                  lists the brains in the registry (flowbrain.yaml in --root) and their state
   brains propose <folder...>              explores folders and writes a draft flowbrain.yaml with open questions
   brains apply [name]                     creates and indexes the brains in the registry (or just one);
@@ -239,6 +241,7 @@ Comandos:
           [--split | --single]              .flowbrain/, pregunta dónde están los repos y si va un cerebro por repo o
           [--no-hooks]                      todos en uno, e indexa todo; volver a correrlo actualiza; --no-hooks no
                                             toca ~/.claude
+                                            --no-rules no escribe CLAUDE.md ni AGENTS.md
   brains                                  lista los cerebros del registro (flowbrain.yaml en --root) y su estado
   brains propose <carpeta...>             explora carpetas y escribe un borrador de flowbrain.yaml con preguntas abiertas
   brains apply [nombre]                   crea e indexa los cerebros del registro (o uno solo);
@@ -393,6 +396,28 @@ const COMMANDS_CLAUDE_CODE = [COMMAND_NAME, FEATURES_NAME, STUDY_NAME, SPECS_NAM
  * Gets the machine ready: the `flowbrain` command on the PATH, the hooks and the Claude Code commands. With `withoutHooks`
  * (`--no-hooks`) it touches nothing of `~/.claude`: neither hooks nor commands.
  */
+/**
+ * The rules every agent reads before working, in the project and in each repo (an agent opened inside one finds them there):
+ * CLAUDE.md and AGENTS.md, and those of Cursor and Windsurf where the folder already uses them. Only the block of FlowBrain is written.
+ */
+async function installRules(project: string, registry: Registry): Promise<string[]> {
+  const repos = new Map<string, Brain>();
+  for (const b of registry.brains) for (const r of b.repos) repos.set(resolve(r.path), b);
+  const out: string[] = [];
+  for (const dir of new Set([resolve(project), ...repos.keys()])) {
+    if (!(await stat(dir).then((x) => x.isDirectory(), () => false))) continue;
+    const brain = repos.get(dir);
+    const ctx = brain ? await loadContext(brain.root).catch(() => null) : null;
+    const node = ctx ? repoOf(ctx, await repoName(dir)) : null;
+    for (const target of TARGETS) {
+      if ((target === "cursor" || target === "windsurf") && !(await stat(join(dir, `.${target}`)).then((x) => x.isDirectory(), () => false))) continue;
+      const r = generateRules(target, ctx, node);
+      if (await writeRules(dir, r)) out.push(join(dir, r.path));
+    }
+  }
+  return out;
+}
+
 async function prepareMachine(env: NodeJS.ProcessEnv, cwd: string, settingsOpt?: string, binOpt?: string, withoutHooks = false): Promise<string[]> {
   const cmd = brainCommand(env);
   const settings = settingsOpt !== undefined ? resolve(cwd, settingsOpt) : join(homedir(), ".claude/settings.json");
@@ -516,6 +541,7 @@ export async function execute(
         version: { type: "boolean", short: "v" },
         mcp: { type: "boolean" },
         "no-hooks": { type: "boolean" },
+        "no-rules": { type: "boolean" },
         help: { type: "boolean", short: "h" },
         lang: { type: "string" },
       },
@@ -663,8 +689,12 @@ export async function execute(
       const masked = maskedNotices();
       const viewer = await writeViewer(registry, report?.progress, masked.onMask);
       report?.finish();
+      const ruled = o["no-rules"] === true ? [] : await installRules(project, registry);
       lines.push(
         ...applySummary(rs, viewer, start),
+        ...(ruled.length
+          ? ["", L("Working rules for the agents (commit them so the whole team gets them):", "Reglas de trabajo para los agentes (commitealas para que le lleguen a todo el equipo):"), ...ruled.map((x) => `  ${x}`)]
+          : []),
         "",
         L(
           `To regroup the repos or turn off the communication between brains, edit ${join(reg, REGISTRY_FILE)} and run again: flowbrain install`,
