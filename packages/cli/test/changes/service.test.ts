@@ -313,4 +313,27 @@ describe("changes service", () => {
       await new Promise((ok) => v.server.close(ok));
     }
   });
+
+  // Last: it turns the registry into a repo of its own, as a brain shared by several repos is.
+  it("with the brain in another repo, a person can choose the branch its rules come from", async () => {
+    const id = idOf(84);
+    // The server of the test above closed the shared service.
+    s = createChangesService(() => readRegistry(p.registry), { cacheDir: join(dir, "cache"), parts: { read: (r) => readChanges(r, { prs: p.prs }) } });
+    list = await s.list();
+    await analyzed(id); // Done before the repo exists: what follows analyzes it again.
+    await expect(s.chooseRulesBranch(id, "api", "x")).rejects.toThrow(/do not come from another repository/);
+    const hub = (...args: string[]) => execFileSync("git", ["-C", p.registry, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
+    hub("init", "-q", "-b", "main");
+    await writeFile(join(p.registry, ".gitignore"), "*/_build/\n");
+    hub("add", "-A");
+    hub("commit", "-q", "-m", "brain");
+    hub("branch", "docs/rules");
+    await s.reanalyze(id);
+    expect((await analyzed(id)).rulesFrom).toEqual([{ brain: "api", branch: null, by: null, branches: ["docs/rules"] }]);
+    await expect(s.chooseRulesBranch(id, "api", "nope")).rejects.toThrow(/no such branch/);
+    await s.chooseRulesBranch(id, "api", "docs/rules");
+    expect((await analyzed(id)).rulesFrom).toMatchObject([{ branch: "docs/rules", by: "chosen" }]);
+    await s.chooseRulesBranch(id, "api", null);
+    expect((await analyzed(id)).rulesFrom).toMatchObject([{ branch: null }]);
+  }, 120_000);
 });

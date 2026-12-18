@@ -201,6 +201,10 @@ export function createViewerServer(folder: string, options: { token?: string; ag
         if (no) throw new ErrorHttp(409, no);
         return { json: agent.enqueue({ type: "engine", ...(await changes.engineRequest(b["id"])), ...(provider ? { provider } : {}), ...(typeof b["model"] === "string" ? { model: b["model"] } : {}) }) };
       }
+      if (req.method === "POST" && what === "/rules-branch") {
+        const b = await bodyJson(req);
+        return { json: await changes.chooseRulesBranch(b["id"], b["brain"], b["branch"]) };
+      }
       if (req.method === "POST" && what === "/describe") {
         const b = await bodyJson(req), provider = typeof b["provider"] === "string" ? b["provider"] : undefined;
         const no = agent.notReady(provider);
