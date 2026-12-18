@@ -151,19 +151,31 @@ export function analyzeChange(input: {
   files: ChangeFile[];
   coverage: Pick<CoverageState, "lines" | "files"> | null;
   results: TestResults | null;
-}): Pick<ChangeAnalysis, "reach" | "cases" | "withoutCase" | "testFiles" | "notices"> {
+}): Pick<ChangeAnalysis, "reach" | "cases" | "sustained" | "withoutCase" | "testFiles" | "notices"> {
   const { ctx, repo, brain, rawDiff, files, coverage, results } = input;
   const pre = (id: string) => `${brain}/${id}`;
   const name = (id: string) => ctx.node.get(id)?.name ?? id;
   const notices: string[] = [];
   const note = (m: string) => { if (!notices.includes(m)) notices.push(m); };
   const isTest = (f: ChangeFile) => f.test || IS_TEST.test(f.path);
-  const testFiles = files.filter(isTest).map((f) => ({ path: f.path, status: f.status, cases: [...(ctx.code?.structure.get(`${repo}:${f.path}`)?.cases ?? []).map((c) => c.name)] }));
   const ix = ctx.code;
+  // Each test file with its tests and the code the rules it verifies name.
+  const testFiles = files.filter(isTest).map((f) => {
+    const found = ix?.structure.get(`${repo}:${f.path}`)?.cases ?? [];
+    const covers = new Map<string, { path: string; line: number | null; by: "rule" }>();
+    for (const card of ix?.cards.values() ?? []) for (const s of card.specs) {
+      if (!s.tests.some((t) => t.file === `${repo}:${f.path}`)) continue;
+      for (const ref of s.files) {
+        const m = /^([^:]+):([^#]+)(?:#L(\d+))?$/.exec(ref);
+        if (m && m[1] === repo && !covers.has(m[2]!)) covers.set(m[2]!, { path: m[2]!, line: m[3] ? Number(m[3]) : null, by: "rule" });
+      }
+    }
+    return { path: f.path, status: f.status, cases: found.map((c) => c.name), tests: found.map((c) => ({ name: c.name, line: c.line })), covers: [...covers.values()] };
+  });
   let reach: ChangeReach = { level: "low", reasons: [], features: [], screens: [], endpoints: [], tables: [], otherRepos: [] };
   if (!ix) {
     note("there is no code index (run `flowbrain index` and `flowbrain compile`): the use cases, rules and reach of this change could not be measured");
-    return { reach, cases: [], withoutCase: [], testFiles, notices };
+    return { reach, cases: [], sustained: [], withoutCase: [], testFiles, notices };
   }
 
   // ---- reach (the same answer as `risk`)
@@ -303,7 +315,7 @@ export function analyzeChange(input: {
   interface Built { rule: ChangeRule; cites: Cite[] }
   const cases: Array<ChangeCase & { _symbols: Set<string>; _paths: Set<string> }> = [];
   const broken: string[] = [];
-  const toCase = (id: string, caseName: string | null, who: string | null, card: { id: string }, built: Built[], unaffected: number) => {
+  const toCase = (into: typeof cases, id: string, caseName: string | null, who: string | null, card: { id: string }, built: Built[], unaffected: number) => {
     // Which touched symbols belong to the case: the ones its rules cite and the ones that reach what they cite.
     const keys = new Set(built.flatMap((b) => b.cites.flatMap((c) => (c.key ? [c.key] : []))));
     const wholeFiles = new Set(built.flatMap((b) => b.cites.filter((c) => c.line === null && !c.key).map((c) => c.file)));
@@ -331,7 +343,7 @@ export function analyzeChange(input: {
       if (sum.total) cov = sum;
     }
     const rules = built.map((b) => b.rule);
-    cases.push({
+    into.push({
       id: pre(id), name: caseName, who, feature: { id: pre(card.id), name: name(card.id) },
       how: rules.some((r) => r.how === "changed") ? "changed" : "reached",
       rules, unaffected, files: [...paths].sort(cmp), coverage: cov, _symbols: symbols, _paths: paths,
@@ -362,12 +374,33 @@ export function analyzeChange(input: {
       const ids = [...new Set(c.specs.filter((s) => card.specs.some((x) => x.id === s)))];
       for (const s of ids) inCase.add(s);
       const mine = ids.filter((s) => built.has(s)).map((s) => built.get(s)!);
-      if (mine.length) toCase(`${card.id}|${c.id}`, c.name, c.who ?? null, card, mine, ids.length - mine.length);
+      if (mine.length) toCase(cases, `${card.id}|${c.id}`, c.name, c.who ?? null, card, mine, ids.length - mine.length);
     }
     const rest = card.specs.filter((s) => !inCase.has(s.id));
     const mine = rest.filter((s) => built.has(s.id)).map((s) => built.get(s.id)!);
-    if (mine.length) toCase(`${card.id}|`, null, null, card, mine, rest.length - mine.length);
+    if (mine.length) toCase(cases, `${card.id}|`, null, null, card, mine, rest.length - mine.length);
   }
+  // ---- rules the change does not affect, that a test file it touches verifies
+  const held: typeof cases = [];
+  const touchedTests = new Set(files.filter((f) => isTest(f) && f.status !== "deleted").map((f) => `${repo}:${f.path}`));
+  for (const card of ix.cards.values()) {
+    const built = new Map<string, Built>();
+    for (const spec of card.specs) {
+      const cites = citesOf(spec);
+      if (!spec.tests.some((t) => touchedTests.has(t.file)) || affect(spec, cites)) continue;
+      built.set(spec.id, { cites, rule: { id: spec.id, text: spec.text, type: spec.type, how: "reached", files: [...spec.files], code: codeOf(cites), tests: testRows(spec), missing: false } });
+    }
+    if (!built.size) continue;
+    const inCase = new Set<string>();
+    for (const c of card.cases ?? []) {
+      const mine = c.specs.filter((s) => built.has(s)).map((s) => built.get(s)!);
+      for (const s of c.specs) inCase.add(s);
+      if (mine.length) toCase(held, `${card.id}|${c.id}`, c.name, c.who ?? null, card, mine, 0);
+    }
+    const mine = [...built.keys()].filter((s) => !inCase.has(s)).map((s) => built.get(s)!);
+    if (mine.length) toCase(held, `${card.id}|`, null, null, card, mine, 0);
+  }
+
   const missingOf = (c: ChangeCase) => c.rules.filter((r) => r.missing).length;
   cases.sort((a, b) => (a.how === b.how ? 0 : a.how === "changed" ? -1 : 1) || missingOf(b) - missingOf(a) || cmp(a.name ?? "", b.name ?? "") || cmp(a.feature.name, b.feature.name) || cmp(a.id, b.id));
 
@@ -391,6 +424,7 @@ export function analyzeChange(input: {
   return {
     reach,
     cases: cases.map(({ _symbols, _paths, ...c }) => c),
+    sustained: held.map(({ _symbols, _paths, ...c }) => c),
     withoutCase,
     testFiles,
     notices,

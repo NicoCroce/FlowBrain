@@ -576,7 +576,7 @@ export const CHANGES_JS = String.raw`
     var d = detailOf();
     if (!d) return "";
     var A = anaOf(), c = d.change, pr = c.kind === "pr", ana = ANA[c.id], top = ana && ana.status === "failed" ? failedCard(ana) : !A ? stageCard() : "";
-    return top + verdictCard(d) + tilesHtml(d) + madeCard(d) + (A && A.cases.length ? casesCard(A) : "") + (A ? reachCard(A) : "") +
+    return top + (A ? meaningHtml(A) : "") + verdictCard(d) + tilesHtml(d) + madeCard(d) + (A && A.cases.length ? casesCard(A) : "") + (A ? reachCard(A) : "") +
       (pr ? '<div class="ch-two">' + conditionsCard(d) + '<div style="flex:2 1 360px;display:flex;flex-direction:column;gap:20px">' + reviewsCard(c) + relatedCard(d) + "</div></div>" : relatedCard(d)) +
       (c.description ? '<section class="ch-card ch-stack" style="gap:8px"><h2>' + L("Description", "Descripción") + '</h2><p class="ch-desc">' + esc(c.description) + "</p></section>" : "") +
       (A && A.notices.length ? '<section class="ch-card">' + namesBox("sum-not", "<b>" + L("What could not be measured", "Lo que no se pudo medir") + "</b> <span class=\"ch-soft\">" + num(A.notices.length) + "</span>", A.notices.map(function (t) { return esc(say(t)); })) + "</section>" : "");
@@ -794,7 +794,7 @@ export const CHANGES_JS = String.raw`
   var brainOfId = function (id) { var i = id.indexOf("/"); return i > 0 ? id.slice(0, i) : ""; };
   var failedOf = function (r) { return r.tests.filter(function (t) { return t.result === "failed"; }).length; };
   // A test with a result: until one has it, "not run" is said once, next to the button that runs them.
-  var someRan = function (A) { return A.cases.some(function (c) { return c.rules.some(function (r) { return r.tests.some(function (t) { return t.result !== "not_run"; }); }); }); };
+  var someRan = function (A) { return A.cases.concat(A.sustained || []).some(function (c) { return c.rules.some(function (r) { return r.tests.some(function (t) { return t.result !== "not_run"; }); }); }); };
   // What lacks the most, first: a test that fails, no test, the rest; and the business rules before the others.
   var byNeed = function (rules) {
     var w = function (r) { return (failedOf(r) ? 0 : r.missing ? 2 : 4) + (r.type === "business" ? 0 : 1); };
@@ -1203,7 +1203,7 @@ export const CHANGES_JS = String.raw`
       left = '<span class="ch-s ch-soft">' + (isNaN(fin) ? L("The tests of this change have not been run on this machine yet", "Los tests de este cambio todavía no se corrieron en esta máquina") : L("Run ", "Corridos ") + esc(dayText(fin, true).replace(/^Today|^Hoy/, L("today", "hoy")).replace(/^Yesterday|^Ayer/, L("yesterday", "ayer"))) + L(" on this machine", " en esta máquina")) + "</span>";
       btn = run.command || run.unknown ? '<button type="button" class="ch-b" data-a="run" data-f="run"' + (CONF[id] ? " disabled" : "") + ">" + label + "</button>" : '<button type="button" class="ch-b" disabled title="' + esc(say(run.why || "")) + '">' + label + "</button>";
     }
-    return '<div class="ch-row ch-sp"><div class="ch-row" style="gap:6px" id="ch-filter" role="group"></div><div class="ch-row">' + left + btn + '<span id="ch-ask">' + askHtml(A) + "</span></div></div>";
+    return '<div class="ch-row ch-sp"><div class="ch-row" style="gap:6px" id="ch-filter" role="group"' + (A.cases.length ? "" : " hidden") + '></div><div class="ch-row">' + left + btn + '<span id="ch-ask">' + askHtml(A) + "</span></div></div>";
   }
   // Where the tests are written, when it is not in this change: so nobody asks twice for the same ones.
   function whereHtml(A) {
@@ -1326,6 +1326,58 @@ export const CHANGES_JS = String.raw`
   function meter(title, big, color, pct, tail, mark) {
     return '<div class="ch-card ch-stack" style="flex:1 1 260px;gap:8px"><div class="ch-row ch-sp"><span style="font-weight:600">' + title + '</span><span class="ch-big" style="color:' + color + '">' + big + '</span></div><div class="ch-bar" aria-hidden="true"><i style="width:' + Math.max(0, Math.min(100, pct)) + "%;background:" + color + '"></i>' + (mark != null ? '<span style="left:' + mark + '%"></span>' : "") + '</div><span class="ch-s ch-mid">' + tail + "</span></div>";
   }
+  // ---------- What the change means for the product ----------
+  function meaningHtml(A) {
+    var d = detailOf(), code = d.files.filter(function (f) { return f.kind === "product"; }), tests = d.files.filter(function (f) { return f.kind === "test"; }).length, other = d.files.length - code.length - tests;
+    var changed = A.cases.filter(function (c) { return c.how === "changed"; }), title, body = "", tone = "";
+    if (!code.length) {
+      title = L("It does not change what the product does", "No cambia lo que hace el producto");
+      body = L("No product code changes: ", "No cambia código del producto: ") + [tests ? pl(tests, "test file", "test files", "archivo de test", "archivos de test") : "", other ? pl(other, "file of configuration, documents or dependencies", "files of configuration, documents or dependencies", "archivo de configuración, documentos o dependencias", "archivos de configuración, documentos o dependencias") : ""].filter(Boolean).join(L(" and ", " y ")) + ".";
+      tone = " ok";
+    } else if (changed.length) {
+      title = L("It changes: ", "Cambia: ") + changed.map(caseTitle).join(" · ");
+      body = L("Its rules and tests are under Tests.", "Sus reglas y tests están en Pruebas.");
+    } else {
+      title = L("It touches product code that no use case describes", "Toca código del producto que ningún caso de uso describe");
+      body = pl(code.length, "product file", "product files", "archivo del producto", "archivos del producto") + ".";
+    }
+    var ask = "";
+    var undescribed = code.length && (A.withoutCase.length || !changed.length);
+    if (undescribed) {
+      if (A.withoutCase.length && changed.length) body += " " + pl(A.withoutCase.length, "file that changes is not described yet.", "files that change are not described yet.", "archivo que cambia todavía no está descripto.", "archivos que cambian todavía no están descriptos.");
+      var e = d.editable || {};
+      if (PD && ED) ask = e.ok ? '<div class="fd-action"><button type="button" class="ch-b pri" data-a="describe" data-f="describe">' + L("Describe what it adds", "Describir lo que agrega") + "</button><small>" + L("The agent writes the use cases and rules in the project's pages, for you to review.", "El agente escribe los casos de uso y las reglas en las páginas del proyecto, para que las revises.") + "</small></div>"
+        : '<p class="ch-s ch-soft">' + (e.branch ? L("To describe what it adds, switch your folder to ", "Para describir lo que agrega, pasá tu carpeta a ") + cmd(e.branch) + "." : L("It has no branch: it can't be described from here.", "No tiene rama: desde acá no se puede describir.")) + "</p>";
+      if (UI.descMsg) ask += '<p class="fd-msg' + (UI.descMsg.error ? " error" : "") + '" role="status">' + esc(UI.descMsg.text) + "</p>";
+    }
+    return '<section class="ch-card ch-stack ch-mean' + tone + '" style="gap:8px"><h2>' + esc(title) + '</h2><p class="ch-mid">' + body + "</p>" + ask + "</section>";
+  }
+  function sustainedHtml(A) {
+    var cs = A.sustained || [];
+    if (!cs.length) return "";
+    var n = cs.reduce(function (t, c) { return t + c.rules.length; }, 0);
+    return '<section class="ch-card ch-stack"><h2>' + pl(n, "rule held by the tests this change touches", "rules held by the tests this change touches", "regla que sostienen los tests tocados", "reglas que sostienen los tests tocados") + '</h2><p class="ch-s ch-mid">' + L("The rule does not change: its test file does. Run the tests to see that it still holds.", "La regla no cambia: cambia el archivo de su test. Corré los tests para ver que sigue valiendo.") + "</p>" +
+      cs.map(function (c) { return '<div class="ch-stack" style="gap:4px"><h3>' + esc(caseTitle(c)) + "</h3><small>" + esc(c.feature.name) + '</small><ul class="list">' + c.rules.map(function (r) { return ruleHtml(ruleOf(c, r), A); }).join("") + "</ul></div>"; }).join("") + "</section>";
+  }
+  // A test file opens into its tests, each with its code, and the code it validates.
+  function testFileHtml(t, A, i) {
+    var STAT = { added: L("New", "Nuevo"), modified: L("Modified", "Modificado"), deleted: L("Deleted", "Eliminado"), renamed: L("Renamed", "Renombrado") };
+    var cs = t.cases.map(function (id) { var c = null; A.cases.forEach(function (x) { if (x.id === id) c = x; }); return c ? '<a class="ch-s" href="' + link("tests", { "case": id }) + '">' + esc(caseTitle(c)) + "</a>" : ""; }).join(" ");
+    var head = '<span class="ch-m">' + esc(t.path) + "</span> " + chip("", esc(STAT[t.status] || t.status)) + " " + cs;
+    if (t.status === "deleted") return '<div class="ch-row ch-s" style="border-top:1px solid var(--border);padding-top:8px">' + head + "</div>";
+    var boxes = "", button = function (o) { boxes += blockBox(o); return blockButton(o); };
+    var tests = (t.tests || []).map(function (x, j) { return "<li>" + button({ k: "tf|" + i + "|" + j, path: t.path, line: x.line, name: true, label: "«" + esc(x.name) + "»" }) + "</li>"; }).join("");
+    var whole = button({ k: "tf|" + i + "|all", path: t.path, line: null, label: L("See the whole file", "Ver el archivo entero") });
+    var testBoxes = boxes; boxes = "";
+    var covers = (t.covers || []).map(function (c, j) {
+      return "<li>" + button({ k: "cv|" + i + "|" + j, path: c.path, line: c.line, mark: c.line, label: "<code>" + esc(lastOf(c.path)) + "</code>" }) + ' <small class="ch-soft" title="' + esc(c.path) + '">' + (c.by === "rule" ? L("a rule names it", "lo nombra una regla") : L("the test imports it", "lo importa el test")) + "</small></li>";
+    }).join("");
+    var k = "tf|" + i;
+    return '<details class="tf ch-s" data-d="' + esc(k) + '"' + isOpen(k, false) + ' style="border-top:1px solid var(--border);padding-top:8px"><summary>' + head + "</summary>" +
+      '<div class="sp-ref"><span class="lbl">' + L("Tests", "Tests") + "</span><div>" + (tests ? '<ul class="ch-list">' + tests + "</ul>" : "") + whole + testBoxes + "</div></div>" +
+      '<div class="sp-ref"><span class="lbl">' + L("Validates", "Valida") + "</span><div>" + (covers ? '<ul class="ch-list">' + covers + "</ul>" + boxes : '<span class="ch-soft">' + L("No code file could be told: no rule names one and it imports none of the repo without mocking it.", "No se pudo saber qué archivo: ninguna regla nombra uno y no importa ninguno del repo sin simularlo.") + "</span>") + "</div></div></details>";
+  }
+
   function testsHtml() {
     return withAnalysis(function (A) {
       var cov = A.coverage, ch = cov.changed, xs = ruleList(A), miss = xs.filter(function (x) { return x.r.missing; }).length, run = A.run;
@@ -1335,7 +1387,7 @@ export const CHANGES_JS = String.raw`
       var c1 = meter(L("Coverage of what changed", "Cobertura de lo que cambió"), pct === null ? "—" : num(pct) + " %", pct === null ? "var(--soft)" : okCov ? "var(--good)" : "var(--attention)", pct || 0,
         ch ? (ch.total ? L(num(ch.covered) + " of " + num(ch.total) + " lines. The minimum is " + num(cov.minimum) + " %.", num(ch.covered) + " de " + num(ch.total) + " líneas. El mínimo es " + num(cov.minimum) + " %.") : L("The change adds no lines that can be covered.", "El cambio no agrega líneas que se puedan cubrir.")) + repo + src : esc(L("No data: ", "Sin dato: ") + say(cov.why || "")) + repo, pct === null ? null : cov.minimum);
       var withTest = xs.length - miss;
-      var c2 = meter(L("Rules with a test", "Reglas con test"), xs.length ? num(withTest) + L(" of ", " de ") + num(xs.length) : "—", !xs.length ? "var(--soft)" : miss ? "var(--attention)" : "var(--good)", xs.length ? withTest * 100 / xs.length : 0, xs.length ? (miss ? L("Missing " + num(miss) + " to be able to approve.", "Faltan " + num(miss) + " para poder aprobar.") : L("Every rule has a test or is tested by hand.", "Todas las reglas tienen test o se prueban a mano.")) : L("No use case reaches this code.", "Ningún caso de uso llega a este código."), null);
+      var c2 = meter(L("Rules with a test", "Reglas con test"), xs.length ? num(withTest) + L(" of ", " de ") + num(xs.length) : "—", !xs.length ? "var(--soft)" : miss ? "var(--attention)" : "var(--good)", xs.length ? withTest * 100 / xs.length : 0, xs.length ? (miss ? L("Missing " + num(miss) + " to be able to approve.", "Faltan " + num(miss) + " para poder aprobar.") : L("Every rule has a test or is tested by hand.", "Todas las reglas tienen test o se prueban a mano.")) : (A.sustained || []).length ? L("The change does not touch any rule: below, the ones its tests hold.", "El cambio no toca ninguna regla: abajo, las que sostienen sus tests.") : L("No use case reaches this code.", "Ningún caso de uso llega a este código."), null);
       var tot = run.passed + run.failed, uniq = {}, isNew = 0, old = 0;
       xs.forEach(function (x) { x.r.tests.forEach(function (t) { var k = t.file + "|" + t.name; if (!uniq[k]) { uniq[k] = 1; if (t.change === "added") isNew++; else old++; } }); });
       var c3 = meter(L("Tests that pass", "Tests que pasan"), run.status === "never" || !tot ? "—" : num(run.passed) + L(" of ", " de ") + num(tot), run.status === "never" || !tot ? "var(--soft)" : run.failed ? "var(--bad)" : "var(--good)", tot ? run.passed * 100 / tot : 0,
@@ -1344,21 +1396,17 @@ export const CHANGES_JS = String.raw`
       var cases = altered ? alteredView(A) : casesInView(A).map(function (c) { return caseHtml(c, A, !!one); }).join("");
       var noCase = A.withoutCase.length ? '<section class="ch-card ch-stack"><h2>' + L("Code in no use case", "Código sin caso de uso") + '</h2><p class="ch-s ch-mid">' + L("This changed, but no rule cites it or reaches it.", "Esto cambió, pero ninguna regla lo cita ni lo alcanza.") + "</p>" + A.withoutCase.map(function (w) {
         return '<div class="ch-row ch-s" style="border-top:1px solid var(--border);padding-top:8px"><a class="ch-m" href="' + link("code", { file: w.path }) + '">' + esc(w.path) + "</a>" + (w.feature ? '<span class="ch-soft">' + esc(w.feature.name) + "</span>" : "") + (w.symbols.length ? '<span class="ch-m ch-mid">' + esc(w.symbols.join(", ")) + "</span>" : "") + "</div>";
-      }).join("") + "</section>" : '<p class="ch-s ch-soft">' + L("All the code that changed belongs to a use case.", "Todo el código que cambió pertenece a algún caso de uso.") + "</p>";
-      var STAT = { added: L("New", "Nuevo"), modified: L("Modified", "Modificado"), deleted: L("Deleted", "Eliminado"), renamed: L("Renamed", "Renombrado") };
-      var tfs = '<section class="ch-card ch-stack"><h2>' + L("Test files of the change", "Archivos de test del cambio") + "</h2>" + (A.testFiles.length ? A.testFiles.map(function (t) {
-        var cs = t.cases.map(function (id) { var c = null; A.cases.forEach(function (x) { if (x.id === id) c = x; }); return c ? '<a class="ch-s" href="' + link("tests", { "case": id }) + '">' + esc(caseTitle(c)) + "</a>" : ""; }).join(" ");
-        return '<div class="ch-row ch-s" style="border-top:1px solid var(--border);padding-top:8px"><span class="ch-m">' + esc(t.path) + "</span>" + chip("", esc(STAT[t.status] || t.status)) + cs + "</div>";
-      }).join("") : '<p class="ch-s ch-soft">' + L("The change does not add or modify test files.", "El cambio no agrega ni modifica archivos de test.") + "</p>") + "</section>";
+      }).join("") + "</section>" : detailOf().files.some(function (f) { return f.kind === "product"; }) ? '<p class="ch-s ch-soft">' + L("All the code that changed belongs to a use case.", "Todo el código que cambió pertenece a algún caso de uso.") + "</p>" : "";
+      var tfs = '<section class="ch-card ch-stack"><h2>' + L("Test files of the change", "Archivos de test del cambio") + "</h2>" + (A.testFiles.length ? A.testFiles.map(function (t, i) { return testFileHtml(t, A, i); }).join("") : '<p class="ch-s ch-soft">' + L("The change does not add or modify test files.", "El cambio no agrega ni modifica archivos de test.") + "</p>") + "</section>";
       // With one case in view, the figures of the whole change, its other code and its test files are left for "all the tests".
       var top = one ? '<div class="ch-row ch-sp"><p class="ch-mid">' + L("Only the tests of this use case.", "Solo las pruebas de este caso de uso.") + '</p><a class="ch-b" href="' + link("tests") + '">' + L("See all the tests of the change", "Ver todas las pruebas del cambio") + "</a></div>" : '<div class="ch-two" style="align-items:stretch">' + c1 + c2 + c3 + "</div>";
-      var out = (one ? "" : alteredCard(A)) + (altered && !one ? "" : top) + runBar(A) + confirmHtml(A) + whereHtml(A) + blockedHtml(A) + (one ? "" : failuresHtml(A)) +
+      var out = (one ? "" : meaningHtml(A) + alteredCard(A)) + (altered && !one ? "" : top) + runBar(A) + confirmHtml(A) + whereHtml(A) + blockedHtml(A) + (one ? "" : failuresHtml(A)) +
         (UI.runErr ? '<div class="ch-err" role="alert">' + esc(UI.runErr) + "</div>" : "") +
         (run.status === "failed" || (run.output && run.status !== "running") ? '<section class="ch-card ch-stack"><h3>' + L("What the run said", "Lo que dijo la corrida") + "</h3>" + (run.why ? '<p class="ch-s ch-mid">' + esc(say(run.why)) + "</p>" : "") + '<pre class="ch-pre">' + esc(run.output || "") + "</pre></section>" : "");
-      return out + (cases || '<p class="ch-card ch-mid">' + (A.cases.length ? L("No rule is missing a test.", "A ninguna regla le falta test.") : L("No use case reaches this code, so there are no rules to test.", "Ningún caso de uso llega a este código, así que no hay reglas para testear.")) + "</p>") + (one || altered ? "" : noCase + tfs);
+      return out + (cases || (!one && (A.sustained || []).length ? "" : '<p class="ch-card ch-mid">' + (A.cases.length ? L("No rule is missing a test.", "A ninguna regla le falta test.") : L("No use case reaches this code, so there are no rules to test.", "Ningún caso de uso llega a este código, así que no hay reglas para testear.")) + "</p>")) + (one ? "" : (altered ? "" : sustainedHtml(A) + noCase) + tfs);
     });
   }
-  function paintFilter() { var A = anaOf(); if (A) { setPart("ch-filter", filterHtml(A)); setPart("ch-ask", askHtml(A)); } }
+  function paintFilter() { var A = anaOf(); if (A && ruleList(A).length) { setPart("ch-filter", filterHtml(A)); setPart("ch-ask", askHtml(A)); } }
 
   // ---------- Map ----------
   function mapHtml() {
@@ -1504,6 +1552,12 @@ export const CHANGES_JS = String.raw`
     if (a === "pick-check") { call("/api/changes/detail?id=" + enc(id)).then(function (j) { DET[id] = { data: j }; if (showing() && CUR.id === id) paintPick(k); }, function (er) { UI.pkMsg = { k: k, text: er.message }; paintPick(k); }); return; }
     if (a === "block-ctx") { UI.ctx[k] = !UI.ctx[k]; paintBlock(k); return; }
     if (a === "block-retry") { wantBlock(k); paintBlock(k); return; }
+    if (a === "describe") {
+      var pr = PD.provider && PD.provider(), mo = PD.model && PD.model();
+      UI.descMsg = { text: L("Sending…", "Enviando…") }; paintBody();
+      post("/api/changes/describe", { id: id, provider: pr ? pr.id : undefined, model: mo ? mo.id : undefined }, id).then(function () { UI.descMsg = { text: L("Sent to the agent. Follow it in the Agent panel.", "Enviado al agente. Seguilo en el panel del Agente.") }; PD.update(); if (showing() && CUR.id === id) paintBody(); }, function (er) { UI.descMsg = { text: er.message, error: true }; if (showing() && CUR.id === id) paintBody(); });
+      return;
+    }
     if (a === "run") { CONF[id] = true; UI.runErr = ""; paintBody(); return; }
     if (a === "run-no") { delete CONF[id]; paintBody(); return; }
     if (a === "run-go") {

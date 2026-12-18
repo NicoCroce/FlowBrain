@@ -245,6 +245,12 @@ describe("changes service", () => {
     expect(a.withoutCase.map((x) => x.path).sort()).toEqual(["src/extra.ts", "src/retry.ts"]);
   }, 60_000);
 
+  it("asks an agent to describe what a change adds only with its branch active in the folder", async () => {
+    await expect(s.describeRequest(idOf(84))).rejects.toThrow(/switch your folder to the branch/);
+    const worktree = list.changes.find((c) => c.title === "fix/retry")!.id;
+    await expect(s.describeRequest(worktree)).rejects.toThrow(/switch your folder|no product code/);
+  });
+
   it("does not take a path, an unknown change or a file outside the change", async () => {
     await expect(s.detail("/etc/passwd")).rejects.toThrow(/no such change/);
     await expect(s.diff(idOf(84), "../../../etc/passwd", true)).rejects.toThrow();

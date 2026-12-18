@@ -52,7 +52,7 @@ export function scopeDiff(raw: string, paths: Set<string>, prefix: string): stri
   return text && !text.endsWith("\n") ? `${text}\n` : text;
 }
 
-type Part = Pick<ChangeAnalysis, "reach" | "cases" | "withoutCase" | "testFiles" | "notices">;
+type Part = Pick<ChangeAnalysis, "reach" | "cases" | "sustained" | "withoutCase" | "testFiles" | "notices">;
 const LEVELS: ChangeReach["level"][] = ["low", "medium", "high"];
 /** A test of another repo keeps its `repo-y:path`: it is not a path of this clone. */
 const OF_REPO = /^(?:[\w.-]+\/)?repo-[\w.-]+:/;
@@ -107,8 +107,9 @@ export function joinParts(parts: Array<{ prefix: string; analysis: Part }>): Par
   const own = parts.map(({ prefix, analysis: a }) => ({
     ...a,
     cases: a.cases.map((c) => ({ ...c, files: c.files.map((f) => withPrefix(f, prefix)), rules: c.rules.map((r) => ({ ...r, code: r.code.map((x) => (x.path === null ? x : { ...x, path: withPrefix(x.path, prefix) })), tests: r.tests.map((t) => (OF_REPO.test(t.file) ? t : { ...t, file: withPrefix(t.file, prefix) })) })) })),
+    sustained: (a.sustained ?? []).map((c) => ({ ...c, files: c.files.map((f) => withPrefix(f, prefix)), rules: c.rules.map((r) => ({ ...r, code: r.code.map((x) => (x.path === null ? x : { ...x, path: withPrefix(x.path, prefix) })), tests: r.tests.map((t) => (OF_REPO.test(t.file) ? t : { ...t, file: withPrefix(t.file, prefix) })) })) })),
     withoutCase: a.withoutCase.map((x) => ({ ...x, path: withPrefix(x.path, prefix) })),
-    testFiles: a.testFiles.map((x) => ({ ...x, path: withPrefix(x.path, prefix) })),
+    testFiles: a.testFiles.map((x) => ({ ...x, path: withPrefix(x.path, prefix), covers: x.covers.map((c) => ({ ...c, path: withPrefix(c.path, prefix) })) })),
     notices: a.notices.map((n) => (prefix ? `${prefix}: ${n}` : n)),
   }));
   if (own.length === 1) return own[0]!;
@@ -128,6 +129,7 @@ export function joinParts(parts: Array<{ prefix: string; analysis: Part }>): Par
     },
     // The same order as each part: what the change touches first, then what has more rules without a test.
     cases: joinTwins([...cases.values()]).sort((a, b) => (a.how === b.how ? 0 : a.how === "changed" ? -1 : 1) || missing(b) - missing(a) || cmp(a.name ?? "", b.name ?? "") || cmp(a.feature.name, b.feature.name) || cmp(a.id, b.id)),
+    sustained: own.flatMap((x) => x.sustained ?? []),
     withoutCase: own.flatMap((x) => x.withoutCase).sort((a, b) => cmp(a.path, b.path)),
     testFiles: own.flatMap((x) => x.testFiles).sort((a, b) => cmp(a.path, b.path)),
     notices: [...new Set(own.flatMap((x) => x.notices))],

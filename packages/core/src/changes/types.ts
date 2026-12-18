@@ -419,11 +419,20 @@ export interface CoverageState {
 }
 
 /** The slow part of the detail: it needs the index of the change's code. */
+/** A code file a test file validates: a rule it verifies names it, or the test imports it. */
+export interface ChangeCovered {
+  path: string;
+  line: number | null;
+  by: "rule" | "import";
+}
+
 export interface ChangeAnalysis {
   id: string;
   head: string;
   reach: ChangeReach;
   cases: ChangeCase[];
+  /** Rules the change does not affect, verified by a test file it touches. */
+  sustained: ChangeCase[];
   /** The tests that were already there and the change alters, the most serious first. */
   altered: ChangeAltered[];
   /** What fails in the last run, by its cause: the one that breaks more tests first. */
@@ -431,7 +440,7 @@ export interface ChangeAnalysis {
   /** Changed code in no use case: source files with touched symbols that no rule cites or reaches. */
   withoutCase: Array<{ path: string; symbols: string[]; feature: { id: string; name: string } | null }>;
   /** Test files the change adds, modifies or deletes. */
-  testFiles: Array<{ path: string; status: ChangeFile["status"]; cases: string[] }>;
+  testFiles: Array<{ path: string; status: ChangeFile["status"]; cases: string[]; tests: Array<{ name: string; line: number }>; covers: ChangeCovered[] }>;
   coverage: CoverageState;
   run: TestRunState;
   checks: ChangeCheck[];

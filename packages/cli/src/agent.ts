@@ -61,7 +61,7 @@ export { ALLOWED_TOOLS, FORBIDDEN_TOOLS, eventSteps };
  *   or not, with the reason (what the server measured and what the agent said in its `flowbrain-pending` block).
  */
 
-export type RequestType = "test" | "group" | "write" | "fix" | "feature" | "draft" | "assign" | "fidelity" | "drift" | "code" | "repair" | "engine";
+export type RequestType = "test" | "group" | "write" | "fix" | "feature" | "draft" | "assign" | "fidelity" | "drift" | "code" | "repair" | "engine" | "describe";
 /**
  * Those the page can send as a single request with its own text (`enqueue`). `code` and `repair` are not: they always go as a run,
  * which checks the branch; nor is `engine` (how the tests run): the server writes its request.
@@ -303,7 +303,7 @@ export function requestPermissions(type: RequestType, roots: string[], repos: st
   if (type === "draft") {
     return { write: roots.map((r) => glob(r, "_drafts", "**")), commands: DRAFT_COMMANDS };
   }
-  if (isPageType(type)) {
+  if (isPageType(type) || type === "describe") {
     return {
       write: roots.flatMap((r) => [glob(r, "product", "feat-*.md"), glob(r, "_drafts", "product", "feat-*.md")]),
       commands: SPECS_COMMANDS,

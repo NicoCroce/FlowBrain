@@ -1156,11 +1156,31 @@ describe("Changes: Tests", () => {
   });
 
   it("with everything covered it says so, and when no use case reaches the code it says why", async () => {
-    const empty = mount({ hash: hashOf(ID, "tests"), analysis: { status: "done", analysis: ANALYSIS({ cases: [], withoutCase: [], testFiles: [] }) } });
+    const files = FILES.map((f) => ({ ...f, kind: "product" }));
+    const empty = mount({ hash: hashOf(ID, "tests"), detail: DETAIL({ files }), analysis: { status: "done", analysis: ANALYSIS({ cases: [], withoutCase: [], testFiles: [] }) } });
     const h = await empty.show();
     expect(h).toContain("No use case reaches this code, so there are no rules to test.");
     expect(h).toContain("All the code that changed belongs to a use case.");
     expect(h).toContain("The change does not add or modify test files.");
+  });
+
+  it("with only tests touched it says the product does not change, and shows the rules they hold and what each test file validates", async () => {
+    const files = [{ path: "test/pause.spec.ts", from: null, status: "modified", additions: 1, deletions: 1, binary: false, test: true, kind: "test" }];
+    const held = { id: "tienda/feat-sub|held", name: "Caso sostenido", who: null, feature: { id: "tienda/feat-sub", name: "Suscripciones" }, how: "reached", unaffected: 0, files: [], coverage: null, rules: [RULE({ id: "h1", text: "La regla sigue valiendo", how: "reached" })] };
+    const testFiles = [{ path: "test/pause.spec.ts", status: "modified", cases: [], tests: [{ name: "pauses", line: 3 }], covers: [{ path: "src/pause.ts", line: null, by: "import" }] }];
+    const v = mount({ hash: hashOf(ID, "tests"), detail: DETAIL({ files }), analysis: { status: "done", analysis: ANALYSIS({ cases: [], sustained: [held], withoutCase: [], testFiles }) } });
+    const h = await v.show();
+    expect(h).toContain("It does not change what the product does");
+    expect(h).toContain("La regla sigue valiendo");
+    expect(h).toContain("«pauses»");
+    expect(h).toContain("the test imports it");
+    expect(h).not.toContain("belongs to a use case");
+  });
+
+  it("with tests to review first, the test files of the change are still listed, each with its tests", async () => {
+    const testFiles = [{ path: "test/banner.spec.ts", status: "added", cases: [], tests: [{ name: "desktop: all in a row, no dots", line: 3 }], covers: [] }];
+    const v = mount({ hash: hashOf(ID, "tests"), analysis: { status: "done", analysis: { ...ALTERED(), testFiles } } });
+    expect(await v.show()).toContain("«desktop: all in a row, no dots»");
   });
 });
 
