@@ -69,6 +69,7 @@ export const CHANGES_CSS = String.raw`
 .ch-state .ch-nm { display: flex; flex-direction: column; gap: 2px; text-align: left; }
 .ch-state .ch-nm b { font-weight: 600; font-size: 14px; }
 .ch-state .ch-nm span { font-weight: 400; font-size: 13px; color: var(--soft); }
+#changes select.ch-sel { height: 38px; max-width: 260px; padding: 0 10px; border: 1px solid var(--field-border); border-radius: 10px; background: var(--field-bg); color: var(--text); font: 400 14px var(--sans); }
 #changes input.ch-q { width: 100%; height: 38px; padding: 0 12px; border: 1px solid var(--field-border); border-radius: 10px; background: var(--field-bg); color: var(--text); font: 400 14px var(--sans); }
 .ch-cond { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 11px 0; border-top: 1px solid var(--border); }
 .ch-cond > div:first-child { flex: 1 1 300px; min-width: 0; }

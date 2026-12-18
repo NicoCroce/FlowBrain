@@ -225,6 +225,23 @@ describe("Changes screens: page", () => {
 });
 
 describe("Changes: the list", () => {
+  it("filters by repository and never says there are no PRs when they could not be read", async () => {
+    const repos = [repo({ id: "tienda-api" }), repo({ id: "tienda-web", name: "tienda-web", prsError: { code: "denied", message: "401" } })];
+    const v = mount({ list: LIST({ repos, changes: [change(), branch({ unpublished: false })] }) });
+    await v.show();
+    expect(v.el("ch-repo-box").innerHTML).toContain('<option value="tienda-web">tienda-web</option>');
+    expect(v.el("ch-table").innerHTML).toContain("those of tienda-web could not be read");
+    expect(v.el("ch-table").innerHTML).toContain("PRs not read");
+    const pick = async (value: string) => { v.el("changes").listeners["change"]!({ target: { id: "ch-repo", value } }); };
+    await pick("tienda-web");
+    expect(v.el("ch-table").innerHTML).toContain("feat/filtro");
+    expect(v.el("ch-table").innerHTML).not.toContain("Pausar y reanudar");
+    expect(v.el("ch-kinds").innerHTML).toMatch(/PRs <span class="ch-soft"><span title="[^"]*">\?<\/span>/);
+    await pick("tienda-api");
+    expect(v.el("ch-table").innerHTML).toContain("Pausar y reanudar");
+    expect(v.el("ch-table").innerHTML).not.toContain("could not be read");
+  });
+
   it("lists the repositories and the changes, newest first, with what each lacks to be approved", async () => {
     const v = mount();
     const h = await v.show();
