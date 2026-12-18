@@ -25,7 +25,8 @@ describe("the tests of the rules, from Specifications", () => {
     expect((await s.last()).state.status).toBe("never");
   });
 
-  it("runs them, gives each rule its result and keeps it for the next time", async () => {
+  // The project's fake vitest is a POSIX script, as in the tests of the changes.
+  it.skipIf(process.platform === "win32")("runs them, gives each rule its result and keeps it for the next time", async () => {
     const s = service();
     await s.run(undefined);
     let run: SpecsRun = await s.last();
@@ -40,7 +41,7 @@ describe("the tests of the rules, from Specifications", () => {
     expect((await service().last()).state.status).toBe("done");
   }, 60_000);
 
-  it("says the branch it ran on, and that the clone is on another one now", async () => {
+  it.skipIf(process.platform === "win32")("says the branch it ran on, and that the clone is on another one now", async () => {
     const before = await service().last();
     const api = before.where!.find((x) => x.repo === "shop-api")!;
     expect(api.commit).toMatch(/^[0-9a-f]{7,}$/);
