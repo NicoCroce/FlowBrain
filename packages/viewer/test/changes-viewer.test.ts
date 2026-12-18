@@ -1176,6 +1176,12 @@ describe("Changes: Tests", () => {
     expect(h).toContain("the test imports it");
     expect(h).not.toContain("belongs to a use case");
   });
+
+  it("with tests to review first, the test files of the change are still listed, each with its tests", async () => {
+    const testFiles = [{ path: "test/banner.spec.ts", status: "added", cases: [], tests: [{ name: "desktop: all in a row, no dots", line: 3 }], covers: [] }];
+    const v = mount({ hash: hashOf(ID, "tests"), analysis: { status: "done", analysis: { ...ALTERED(), testFiles } } });
+    expect(await v.show()).toContain("«desktop: all in a row, no dots»");
+  });
 });
 
 describe("Changes: Map", () => {

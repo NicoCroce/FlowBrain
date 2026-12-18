@@ -1403,7 +1403,7 @@ export const CHANGES_JS = String.raw`
       var out = (one ? "" : meaningHtml(A) + alteredCard(A)) + (altered && !one ? "" : top) + runBar(A) + confirmHtml(A) + whereHtml(A) + blockedHtml(A) + (one ? "" : failuresHtml(A)) +
         (UI.runErr ? '<div class="ch-err" role="alert">' + esc(UI.runErr) + "</div>" : "") +
         (run.status === "failed" || (run.output && run.status !== "running") ? '<section class="ch-card ch-stack"><h3>' + L("What the run said", "Lo que dijo la corrida") + "</h3>" + (run.why ? '<p class="ch-s ch-mid">' + esc(say(run.why)) + "</p>" : "") + '<pre class="ch-pre">' + esc(run.output || "") + "</pre></section>" : "");
-      return out + (cases || (!one && (A.sustained || []).length ? "" : '<p class="ch-card ch-mid">' + (A.cases.length ? L("No rule is missing a test.", "A ninguna regla le falta test.") : L("No use case reaches this code, so there are no rules to test.", "Ningún caso de uso llega a este código, así que no hay reglas para testear.")) + "</p>")) + (one || altered ? "" : sustainedHtml(A) + noCase + tfs);
+      return out + (cases || (!one && (A.sustained || []).length ? "" : '<p class="ch-card ch-mid">' + (A.cases.length ? L("No rule is missing a test.", "A ninguna regla le falta test.") : L("No use case reaches this code, so there are no rules to test.", "Ningún caso de uso llega a este código, así que no hay reglas para testear.")) + "</p>")) + (one ? "" : (altered ? "" : sustainedHtml(A) + noCase) + tfs);
     });
   }
   function paintFilter() { var A = anaOf(); if (A && ruleList(A).length) { setPart("ch-filter", filterHtml(A)); setPart("ch-ask", askHtml(A)); } }
