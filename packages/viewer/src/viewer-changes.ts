@@ -39,7 +39,7 @@ export const CHANGES_JS = String.raw`
   // ---------- State ----------
   var MODE = "list", CUR = null, LIST = null, LERR = "", LBUSY = false, REFRESHING = false;
   var TL = 0, TD = 0, TC = 0;
-  var FQ = "", FS = "", FK = "", OPENREPO = {};
+  var FQ = "", FS = "", FK = "", FR = "", OPENREPO = {};
   var DET = {}, ANA = {}, DIFFS = {}, CONF = {}, UI = null;
   var SPLIT = store(KEY_SPLIT) === "1", LASTHASH = null, SIG = "";
   var QUEUE = [], INFLIGHT = 0, IO = null;
@@ -132,6 +132,7 @@ export const CHANGES_JS = String.raw`
   var byQ = function (c) { return !FQ || textOf(c).indexOf(FQ.toLowerCase()) >= 0; };
   var byK = function (c) { return !FK || (c.kinds || [c.kind]).indexOf(FK) >= 0; };
   var byS = function (c) { return !FS || c.state === FS; };
+  var byR = function (c) { return !FR || c.repo === FR; };
   var checkOf = function (c, id) { var r = null; (c.checks || []).forEach(function (x) { if (x.id === id) r = x; }); return r; };
 
   function prsUnread(c) { return !!LIST && LIST.repos.some(function (r) { return r.id === c.repo && r.prsError && r.prsError.code !== "no_remote"; }); }
@@ -179,7 +180,7 @@ export const CHANGES_JS = String.raw`
       unknown_host: L("The remote is not GitHub or Bitbucket, so its pull requests are not read. Branches and worktrees still show.", "El remoto no es de GitHub ni de Bitbucket, así que no se leen sus PRs. Las ramas y los worktrees se ven igual."),
       no_cli: L("The host's command line tool is missing (gh for GitHub). Install it, sign in and press Refresh.", "Falta la herramienta de línea de comandos del proveedor (gh para GitHub). Instalala, iniciá sesión y tocá Actualizar."),
       no_credentials: L("There is no session or token. Sign in (gh auth login for GitHub) or set the host's token and press Refresh.", "No hay sesión ni token. Iniciá sesión (gh auth login en GitHub) o configurá el token del proveedor y tocá Actualizar."),
-      denied: L("The host denied access. Check that your session or token can read this repository, then press Refresh.", "El proveedor negó el acceso. Revisá que tu sesión o token pueda leer este repositorio y tocá Actualizar."),
+      denied: L("The host denied access. Check that your session or token can read this repository, then press Refresh. If you changed an environment variable, restart the viewer: it reads them when it starts.", "El proveedor negó el acceso. Revisá que tu sesión o token pueda leer este repositorio y tocá Actualizar. Si cambiaste una variable de entorno, reiniciá el visor: las lee al arrancar."),
       not_found: L("The host does not know this repository. Check the remote's address with git remote -v.", "El proveedor no conoce este repositorio. Revisá la dirección del remoto con git remote -v."),
       network: L("There is no connection to the host. Check your network and press Refresh.", "No hay conexión con el proveedor. Revisá tu red y tocá Actualizar."),
       other: L("It could not be read. See the message and press Refresh to try again.", "No se pudo leer. Mirá el mensaje y tocá Actualizar para probar de nuevo.")
@@ -230,16 +231,32 @@ export const CHANGES_JS = String.raw`
   function statesHtml() {
     var all = LIST ? LIST.changes : [];
     return STATES.map(function (s) {
-      var info = stateInfo(s), n = all.filter(function (c) { return byQ(c) && byK(c) && c.state === s; }).length, on = FS === s;
+      var info = stateInfo(s), n = all.filter(function (c) { return byR(c) && byQ(c) && byK(c) && c.state === s; }).length, on = FS === s;
       return '<button type="button" class="ch-state' + (on ? " on" : "") + '" data-a="state" data-k="' + s + '" data-f="state-' + s + '" aria-pressed="' + on + '"><span class="ch-big" style="color:' + info.col + '">' + num(n) + '</span><span class="ch-nm"><b>' + esc(info.n) + "</b><span>" + esc(info.h) + "</span></span></button>";
     }).join("");
   }
   function kindsHtml() {
     var all = LIST ? LIST.changes : [];
     return [["", L("All", "Todo")], ["pr", L("PRs", "PRs")], ["branch", L("Branches with no PR", "Ramas sin PR")], ["worktree", "Worktrees"]].map(function (k) {
-      var n = all.filter(function (c) { return byQ(c) && byS(c) && (!k[0] || (c.kinds || [c.kind]).indexOf(k[0]) >= 0); }).length, on = FK === k[0];
-      return '<button type="button" class="ch-b' + (on ? " on" : "") + '" data-a="kind" data-k="' + k[0] + '" data-f="kind-' + (k[0] || "all") + '" aria-pressed="' + on + '">' + esc(k[1]) + ' <span class="ch-soft">' + num(n) + "</span></button>";
+      var n = all.filter(function (c) { return byR(c) && byQ(c) && byS(c) && (!k[0] || (c.kinds || [c.kind]).indexOf(k[0]) >= 0); }).length, on = FK === k[0];
+      return '<button type="button" class="ch-b' + (on ? " on" : "") + '" data-a="kind" data-k="' + k[0] + '" data-f="kind-' + (k[0] || "all") + '" aria-pressed="' + on + '">' + esc(k[1]) + ' <span class="ch-soft">' + (k[0] === "pr" && !n && unread().length ? '<span title="' + esc(L("Not read, so it isn't known", "Sin leer: no se sabe cuántos hay")) + '">?</span>' : num(n)) + "</span></button>";
     }).join("");
+  }
+  // The repos in view whose pull requests are unknown: a zero there would say there are none.
+  function unread() { return LIST ? LIST.repos.filter(function (r) { return (!FR || r.id === FR) && r.prsError && r.prsError.code !== "no_remote"; }) : []; }
+  function unreadNote() {
+    var rs = unread();
+    if (!rs.length) return "";
+    var seen = {};
+    return rs.filter(function (r) { var k = errorKey(r); if (seen[k]) return false; seen[k] = true; return true; }).map(function (r) {
+      var names = rs.filter(function (x) { return errorKey(x) === errorKey(r); }).map(function (x) { return x.name; }).join(", ");
+      return prsWarn(r.prsError, L("Pull requests are missing from this list: those of " + names + " could not be read", "En esta lista faltan PRs: no se pudieron leer los de " + names));
+    }).join("");
+  }
+  function repoSelectHtml() {
+    if (!LIST || LIST.repos.length < 2) return "";
+    return '<select class="ch-sel" id="ch-repo" data-f="repo-filter" aria-label="' + esc(L("Filter by repository", "Filtrar por repositorio")) + '"><option value="">' + L("All repositories", "Todos los repositorios") + "</option>" +
+      LIST.repos.map(function (r) { return '<option value="' + esc(r.id) + '"' + (FR === r.id ? " selected" : "") + ">" + esc(r.name) + "</option>"; }).join("") + "</select>";
   }
   function emptyWhy() {
     var repos = LIST.repos;
@@ -259,16 +276,17 @@ export const CHANGES_JS = String.raw`
   }
   function tableHtml() {
     if (!LIST) return '<p class="ch-mid" style="padding:20px" role="status">' + (LERR ? "" : L("Reading the repositories…", "Leyendo los repositorios…")) + "</p>";
-    var rows = LIST.changes.filter(function (c) { return byQ(c) && byK(c) && byS(c); }).sort(function (a, b) { return Date.parse(b.updated) - Date.parse(a.updated); });
+    var rows = LIST.changes.filter(function (c) { return byR(c) && byQ(c) && byK(c) && byS(c); }).sort(function (a, b) { return Date.parse(b.updated) - Date.parse(a.updated); });
     if (!LIST.changes.length) return '<p class="ch-mid" style="padding:20px">' + esc(emptyWhy()) + "</p>";
     var th = function (t, w) { return '<th scope="col" style="width:' + w + '%">' + esc(t) + "</th>"; };
     var body = rows.map(function (c) {
       var info = stateInfo(c.state), title = c.title || c.branch || c.repoName;
+      var stateName = c.kind !== "pr" && c.state === "none" && !c.unpublished && prsUnread(c) ? L("PRs not read", "PRs sin leer") : info.n;
       return '<tr data-a="open" data-k="' + esc(c.id) + '"><td><a class="ch-title" href="' + link("summary", null, c.id) + '">' + esc(title) + (c.number != null ? ' <span class="ch-soft">#' + esc(c.number) + "</span>" : "") + '</a><br><span class="ch-m ch-soft">' + esc(c.branch || L("detached commit ", "commit suelto ") + String(c.head || "").slice(0, 7)) + "</span></td>" +
-        "<td>" + esc(c.repoName) + '<br><span class="ch-s ch-soft">' + esc(c.author || "") + '</span></td><td><span class="ch-chip ' + info.cls + '">' + esc(info.n) + "</span>" + alteredMark(c) + "</td>" +
+        "<td>" + esc(c.repoName) + '<br><span class="ch-s ch-soft">' + esc(c.author || "") + '</span></td><td><span class="ch-chip ' + info.cls + '">' + esc(stateName) + "</span>" + alteredMark(c) + "</td>" +
         "<td>" + esc(why(c)) + '<br><span class="ch-s ch-soft">' + esc(ciLine(c)) + '</span></td><td class="ch-mid ch-s">' + esc(whenShort(c.updated)) + "</td></tr>";
     }).join("");
-    return '<table class="ch-t"><thead><tr>' + th(L("Change", "Cambio"), 32) + th(L("Repository and author", "Repositorio y autor"), 18) + th(L("State", "Estado"), 17) + th(L("To approve", "Para aprobar"), 22) + th(L("Last change", "Último cambio"), 11) + "</tr></thead><tbody>" + body + "</tbody></table>" +
+    return unreadNote() + '<table class="ch-t"><thead><tr>' + th(L("Change", "Cambio"), 32) + th(L("Repository and author", "Repositorio y autor"), 18) + th(L("State", "Estado"), 17) + th(L("To approve", "Para aprobar"), 22) + th(L("Last change", "Último cambio"), 11) + "</tr></thead><tbody>" + body + "</tbody></table>" +
       (rows.length ? "" : '<div class="ch-row" style="padding:20px"><span class="ch-mid">' + L("No change matches the filters.", "Ningún cambio coincide con los filtros.") + '</span><button type="button" class="ch-b" data-a="clear" data-f="clear">' + L("Clear filters", "Quitar filtros") + "</button></div>");
   }
   function topHtml() {
@@ -289,7 +307,7 @@ export const CHANGES_JS = String.raw`
   function paintListParts() {
     keep(function () {
       setPart("ch-top", topHtml()); setPart("ch-msg", msgHtml()); setPart("ch-repos", reposHtml());
-      setPart("ch-states", statesHtml()); setPart("ch-kinds", kindsHtml()); setPart("ch-table", tableHtml());
+      setPart("ch-states", statesHtml()); setPart("ch-kinds", kindsHtml()); setPart("ch-repo-box", repoSelectHtml()); setPart("ch-table", tableHtml());
     });
   }
   function paintListFilters() { keep(function () { setPart("ch-states", statesHtml()); setPart("ch-kinds", kindsHtml()); setPart("ch-table", tableHtml()); }); }
@@ -298,6 +316,7 @@ export const CHANGES_JS = String.raw`
       '<div id="ch-msg"></div><section class="ch-card" style="padding:8px 18px" aria-label="' + esc(L("Repositories", "Repositorios")) + '" id="ch-repos"></section>' +
       '<div class="ch-states" id="ch-states" role="group" aria-label="' + esc(L("Filter by state", "Filtrar por estado")) + '"></div>' +
       '<section class="ch-col" style="gap:12px"><div class="ch-row"><div class="ch-row" style="gap:6px" id="ch-kinds" role="group" aria-label="' + esc(L("Filter by kind", "Filtrar por tipo")) + '"></div>' +
+      '<div id="ch-repo-box"></div>' +
       '<label for="ch-q" style="flex:1 1 240px"><input id="ch-q" class="ch-q" type="search" aria-label="' + esc(L("Search a change", "Buscar un cambio")) + '" placeholder="' + esc(L("Search by title, branch, repository or author", "Buscar por título, rama, repositorio o autor")) + '" value="' + esc(FQ) + '"></label></div>' +
       '<div class="ch-card ch-tablecard" id="ch-table"></div></section>';
     paintListParts();
@@ -307,7 +326,9 @@ export const CHANGES_JS = String.raw`
     LBUSY = true;
     if (refresh) { REFRESHING = true; setPart("ch-top", topHtml()); }
     call("/api/changes" + (refresh ? "?refresh=1" : "")).then(function (j) {
-      LBUSY = false; REFRESHING = false; LERR = ""; LIST = j; afterList();
+      LBUSY = false; REFRESHING = false; LERR = ""; LIST = j;
+      if (FR && !j.repos.some(function (r) { return r.id === FR; })) FR = "";
+      afterList();
     }, function (e) { LBUSY = false; REFRESHING = false; LERR = e.message; afterList(); });
   }
   function afterList() {
@@ -1440,7 +1461,7 @@ export const CHANGES_JS = String.raw`
     if (a === "repo") { var r = LIST && LIST.repos[Number(k)]; if (r) { OPENREPO[r.id] = !OPENREPO[r.id]; paintListParts(); } return; }
     if (a === "state") { FS = FS === k ? "" : k; paintListFilters(); return; }
     if (a === "kind") { FK = k; paintListFilters(); return; }
-    if (a === "clear") { FS = ""; FK = ""; FQ = ""; var q = elem("ch-q"); if (q) q.value = ""; paintListFilters(); return; }
+    if (a === "clear") { FS = ""; FK = ""; FQ = ""; FR = ""; var q = elem("ch-q"); if (q) q.value = ""; var sel = elem("ch-repo"); if (sel) sel.value = ""; paintListFilters(); return; }
     if (a === "refresh") { loadList(true); return; }
     if (a === "retry-list") { loadList(false); return; }
     if (a === "open") { if (window.location) window.location.hash = href("summary", null, k); return; }
@@ -1559,6 +1580,11 @@ export const CHANGES_JS = String.raw`
     if (t && t.id === "ch-note") { UI.rv.draft = t.value; return; }
     if (t && RV() && RV().typed && RV().typed(t.id, t.value)) return;
     if (t && t.id === "ch-q") { FQ = t.value; paintListFilters(); }
+  });
+
+  root.addEventListener("change", function (ev) {
+    var t = ev.target;
+    if (t && t.id === "ch-repo") { FR = t.value; paintListFilters(); }
   });
 
   // ---------- Entry ----------
