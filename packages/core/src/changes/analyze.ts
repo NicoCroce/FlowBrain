@@ -131,6 +131,18 @@ export const FILE_DID_NOT_RUN = "(the file did not run)";
 
 type Result = "passed" | "failed" | "skipped" | "not_run";
 
+/** What the results of a test file say about one of its cases, or nothing if none of them is it. */
+export function caseResult(list: NonNullable<ReturnType<TestResults["byFile"]["get"]>>, caseName: string, group?: string): { result: Result; error?: string } | null {
+  // The file fell before its first test: each one of them failed.
+  if (list.length === 1 && list[0]!.name === FILE_DID_NOT_RUN) return { result: "failed", ...(list[0]!.error ? { error: list[0]!.error } : {}) };
+  // Runners give the full name (`describe name`) and the page may cite the bare case name or `group › name`.
+  const wanted = [norm(caseName), ...(group ? [norm(`${group} ${caseName}`)] : [])];
+  const exact = list.find((r) => wanted.includes(norm(r.name)));
+  // One with parameters gives several results: if one fails, it fails.
+  const same = exact ? [exact] : list.filter((r) => wanted.some((w) => sameTest(r.name, w))), found = same.find((r) => r.result === "failed") ?? same[0];
+  return found ? { result: found.result as Result, ...(found.error ? { error: found.error } : {}) } : null;
+}
+
 export function analyzeChange(input: {
   ctx: Context;
   repo: string;
@@ -253,15 +265,9 @@ export function analyzeChange(input: {
     if (!list) return { result: "not_run" };
     const out = list.find((r) => r.result === "blocked");
     if (out) return { result: "not_run", ...(out.blocked ? { blocked: out.blocked } : {}) };
-    // The file fell before its first test: each one of them failed.
-    if (list.length === 1 && list[0]!.name === FILE_DID_NOT_RUN) return { result: "failed", ...(list[0]!.error ? { error: list[0]!.error } : {}) };
-    // Runners give the full name (`describe name`) and the page may cite the bare case name or `group › name`.
-    const wanted = [norm(caseName), ...(group ? [norm(`${group} ${caseName}`)] : [])];
-    const exact = list.find((r) => wanted.includes(norm(r.name)));
-    // One with parameters gives several results: if one fails, it fails.
-    const same = exact ? [exact] : list.filter((r) => wanted.some((w) => sameTest(r.name, w))), found = same.find((r) => r.result === "failed") ?? same[0];
+    const found = caseResult(list, caseName, group);
     if (!found) { withoutResult++; return { result: "not_run" }; }
-    return { result: found.result as Result, ...(found.error ? { error: found.error } : {}) };
+    return found;
   };
   const codeOf = (cites: Cite[]): ChangeRule["code"] =>
     cites.map((c) => {

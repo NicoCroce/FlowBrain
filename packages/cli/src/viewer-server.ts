@@ -12,6 +12,7 @@ import { L } from "./locale.js";
 import { VERSION } from "./init.js";
 import { git } from "./changes/git.js";
 import { createChangesService, type ChangesService } from "./changes/service.js";
+import { createSpecsTests, type SpecsTests } from "./specs-tests.js";
 
 /**
  * `flowbrain viewer --serve`: the viewer served from this machine, with editing. The `flowbrain.html` file is static
@@ -117,7 +118,7 @@ const requestBrain = (registry: Registry, name: unknown) => {
 };
 
 /** The server, not yet listening. `folder` is the registry's (`.flowbrain`). */
-export function createViewerServer(folder: string, options: { token?: string; agent?: Agent; changes?: ChangesService } = {}): ViewerServer {
+export function createViewerServer(folder: string, options: { token?: string; agent?: Agent; changes?: ChangesService; specs?: SpecsTests } = {}): ViewerServer {
   const token = options.token ?? randomBytes(32).toString("hex");
   const folderReal = realPath(folder);
   /** Brains with declarations in `calls.yaml` that have not yet entered the index. */
@@ -169,6 +170,9 @@ export function createViewerServer(folder: string, options: { token?: string; ag
     return timingSafeEqual(Buffer.from(t), Buffer.from(token));
   };
 
+  // The tests of the rules (Specifications): only when the person asks.
+  const specs = options.specs ?? createSpecsTests(() => readRegistry(folder));
+
   async function handle(req: IncomingMessage, url: URL, registry: Registry): Promise<{ status?: number; html?: string; json?: unknown }> {
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
       const html = await viewerHtml(registry);
@@ -200,6 +204,15 @@ export function createViewerServer(folder: string, options: { token?: string; ag
       if (req.method === "POST" && ["/tests", "/tests/cancel", "/reanalyze"].includes(what)) {
         const b = await bodyJson(req);
         return { json: await (what === "/tests" ? changes.runTests(b["id"], b["approve"]) : what === "/reanalyze" ? changes.reanalyze(b["id"]) : changes.cancelTests(b["id"])) };
+      }
+      throw new ErrorHttp(404, "not found");
+    }
+    if (url.pathname === "/api/specs/tests" || url.pathname.startsWith("/api/specs/tests/")) {
+      const what = url.pathname.slice("/api/specs/tests".length);
+      if (req.method === "GET" && what === "") return { json: await specs.last() };
+      if (req.method === "POST" && ["", "/plan", "/cancel"].includes(what)) {
+        const b = await bodyJson(req);
+        return { json: await (what === "/plan" ? specs.plan(b["brains"]) : what === "/cancel" ? specs.cancel() : specs.run(b["brains"], b["approve"])) };
       }
       throw new ErrorHttp(404, "not found");
     }
@@ -476,7 +489,7 @@ export function createViewerServer(folder: string, options: { token?: string; ag
       }
     })();
   });
-  server.on("close", () => changes.close());
+  server.on("close", () => { changes.close(); specs.close(); });
   return { server, token, url: () => `http://127.0.0.1:${port()}/` };
 }
 

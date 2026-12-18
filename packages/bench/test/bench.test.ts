@@ -21,6 +21,9 @@ import {
 import { join } from "node:path";
 
 /** The known-truth bench (dec. 291) and the end-to-end golden (dec. 297). */
+// Indexing every stack takes more than the default 5 s on the Windows runners of CI.
+const SLOW = 60_000;
+
 describe("banco de verdad conocida", () => {
   it("covers the stacks that phase 4 asks for and each truth is valid", async () => {
     const stacks = await benchStacks();
@@ -40,7 +43,7 @@ describe("banco de verdad conocida", () => {
     // The baseline is exactly this run: if something improved, it must be saved (so it cannot go back without being
     // noticed).
     expect(baselineOf(rs)).toEqual(base);
-  });
+  }, SLOW);
 
   it("end-to-end golden: what the MCP answers for each stack is what is saved", async () => {
     for (const g of await benchGolden()) {
@@ -48,7 +51,7 @@ describe("banco de verdad conocida", () => {
       expect(saved, `${g.stack}: missing golden-mcp.json (pnpm bench --golden)`).not.toBeNull();
       expect(JSON.parse(JSON.stringify(g.responses)), `${g.stack}: cambió una respuesta del MCP; si es a propósito, pnpm bench --golden`).toEqual(saved);
     }
-  });
+  }, SLOW);
 });
 
 describe("how it is measured", () => {

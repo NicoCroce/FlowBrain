@@ -55,6 +55,15 @@ export const SPECS_JS = String.raw`
   var TOLD = [];
   var tell = function (what) { TOLD.forEach(function (f) { f(what); }); };
 
+  // The tests of the rules run from here. RUN: the last run (or the one going on); ASK: what would run, waiting for a yes.
+  var RUN = null, ASK = null, RUNERR = "", POLL = null, ASKING = false;
+  var runKey = function (f, e) { return brainOf(f.id) + "/" + local(f.id, f.id) + "|" + e.id; };
+  var resultsOf = function (f, e) { return (RUN && RUN.rules && RUN.rules[runKey(f, e)]) || []; };
+  var resultOf = function (f, e, t) { var ref = local(t.file, f.id), c = t.case || null; return resultsOf(f, e).filter(function (r) { return r.file === ref && r.case === c; })[0] || null; };
+  var fails = function (f, e) { return e.tests.some(function (t) { var r = resultOf(f, e, t); return !!r && r.result === "failed"; }); };
+  var failsItem = function (it) { return it.C ? it.C.legs.some(function (p) { return p.rules.some(function (e) { return fails(p.f, e); }); }) : fails(it.x.f, it.x.e); };
+  var running = function () { return !!RUN && RUN.state.status === "running"; };
+
   var plural = function (n, one, several) { return num(n) + " " + (n === 1 ? one : several); };
   // The plural in both languages: pl(n, "rule", "rules", "regla", "reglas").
   var pl = function (n, inOne, inSeveral, isOne, isSeveral) { return L(plural(n, inOne, inSeveral), plural(n, isOne, isSeveral)); };
@@ -183,6 +192,7 @@ export const SPECS_JS = String.raw`
     groups: [
       { id: "", get label() { return L("All", "Todos"); } },
       { id: "sintest", get label() { return L("Untested", "Sin test"); }, get word() { return L("untested", "sin test"); }, es: function (it) { return it.C ? inGroup(it.C, "sintest") : looseInGroup(it.x, "sintest"); } },
+      { id: "failing", get label() { return L("Failing", "Fallan"); }, get word() { return L("with a failing test", "con un test que falla"); }, es: failsItem },
       { id: "problem", get label() { return L("Marked as wrong", "Marcados como mal"); }, get word() { return L("marked as wrong", "marcados como mal"); }, es: function (it) { return !!it.C && it.C.problems.length > 0; } },
       { id: "met", get label() { return L("Fulfilled", "Cumplidos"); }, get word() { return L("fulfilled", "cumplidos"); }, es: function (it) { return statusOf(it) === "met"; } }
     ],
@@ -213,6 +223,8 @@ export const SPECS_JS = String.raw`
       var met = cs.filter(function (C) { return C.status === "met"; }).length, noTest = cs.filter(function (C) { return inGroup(C, "sintest"); }).length, wrong = cs.filter(isWrong).length;
       var emptyItem = visible().filter(function (P) { return !withSpecs(P); }).length;
       var out = [[cs.length, L("use cases", "casos de uso")], [met, L("fulfilled: code and test", "cumplidos: código y test"), met ? "var(--good)" : "", "met"], [noTest, L("without a test that verifies them", "sin test que los verifique"), noTest ? "var(--attention)" : "", "sintest"], [wrong, L("marked as wrong", "marcados como mal"), wrong ? "var(--bad)" : "", "problem"]];
+      var failing = items().filter(failsItem).length;
+      if (failing) out.push([failing, L("with a failing test", "con un test que falla"), "var(--bad)", "failing"]);
       if (loose) out.push([loose, L("rules without a use case", "reglas sin caso de uso"), "var(--attention)"]);
       if (emptyItem) out.push([emptyItem, L("features with nothing written", "funcionalidades sin nada escrito"), "var(--attention)"]);
       return out;
@@ -369,6 +381,114 @@ export const SPECS_JS = String.raw`
     });
   }
 
+  // ---------- The tests of the rules ----------
+  var RESULT = {
+    passed: ["sp-well", "✔", "Passed", "Pasó"], failed: ["sp-wrong", "✘", "Failed", "Falló"],
+    skipped: ["sp-skip", "–", "Skipped", "Saltado"], not_run: ["sp-skip", "?", "No result in the last run", "Sin resultado en la última corrida"]
+  };
+  function runMark(r) {
+    if (!r) return "";
+    var x = RESULT[r.result];
+    return '<span class="' + x[0] + '" title="' + esc(L(x[2], x[3])) + '" aria-label="' + esc(L(x[2], x[3])) + '">' + x[1] + "</span> ";
+  }
+  function errorsOf(f, e) {
+    var bad = resultsOf(f, e).filter(function (r) { return r.result === "failed" && r.error; });
+    return bad.map(function (r) { return '<details class="tf"><summary class="sp-wrong">' + L("Why it fails", "Por qué falla") + (r.case ? ": " + esc(r.case) : "") + '</summary><pre class="sp-out">' + esc(r.error) + "</pre></details>"; }).join("");
+  }
+  function failChip(rules) {
+    var n = rules.filter(function (r) { return fails(r[1], r[0]); }).length;
+    return n ? '<span class="fd-state no">✘ ' + pl(n, "rule with a failing test", "rules with a failing test", "regla con un test que falla", "reglas con un test que falla") + "</span>" : "";
+  }
+  var chosenBrains = function () { return WITH_CARDS.filter(chosen); };
+  var branchOf = function (w) { return w.branch ? "<code>" + esc(w.branch) + "</code>" : L("no branch", "sin rama"); };
+  // One line per clone: its branch and commit.
+  function whereHtml(where) {
+    if (!where || !where.length) return "";
+    return '<ul class="sp-where">' + where.map(function (w) {
+      return "<li><b>" + esc(w.repo) + "</b>: " + branchOf(w) + " · <code>" + esc(w.commit) + "</code>" + (w.dirty ? " · " + L("with uncommitted changes", "con cambios sin commitear") : "") + "</li>";
+    }).join("") + "</ul>";
+  }
+  // The clones that are no longer on what the last run ran on.
+  function movedHtml() {
+    var now = {};
+    ((RUN && RUN.now) || []).forEach(function (w) { now[w.folder] = w; });
+    var moved = ((RUN && RUN.where) || []).filter(function (w) { var n = now[w.folder]; return n && (n.branch !== w.branch || n.commit !== w.commit); });
+    return moved.map(function (w) {
+      var n = now[w.folder];
+      return '<p class="sp-wrong" role="alert">⚠ ' + esc(w.repo) + L(" is now on ", " ahora está en ") + branchOf(n) + " · <code>" + esc(n.commit) + "</code>" +
+        L(": these results are of ", ": estos resultados son de ") + branchOf(w) + " · <code>" + esc(w.commit) + "</code>" + L(". Run them again.", ". Volvé a correrlos.") + "</p>";
+    }).join("");
+  }
+  function runBar() {
+    if (!ED) return "";
+    var s = RUN && RUN.state, left, buttons = "";
+    var b = function (action, text, cls) { return '<button type="button" class="' + (cls || "button") + '" data-action="' + action + '">' + text + "</button>"; };
+    if (running()) {
+      left = L("Running the tests…", "Corriendo los tests…");
+      buttons = b("run-cancel", L("Cancel", "Cancelar"));
+    } else {
+      if (!s || s.status === "never") left = L("The tests of these rules have not been run on this machine yet", "Los tests de estas reglas todavía no se corrieron en esta máquina");
+      else {
+        var when = s.finished ? new Date(s.finished).toLocaleString(window.brainI18n && window.brainI18n.lang === "es" ? "es" : "en") : "";
+        left = L("Run ", "Corridos ") + esc(when) + L(" on the code on disk (", " sobre el código en disco (") + esc(RUN.brains.join(", ")) + "): " +
+          '<span class="sp-well">✔ ' + pl(s.passed, "passed", "passed", "pasó", "pasaron") + "</span> · " +
+          '<span class="' + (s.failed ? "sp-wrong" : "") + '">✘ ' + pl(s.failed, "failed", "failed", "falló", "fallaron") + "</span>" +
+          (s.skipped ? " · " + pl(s.skipped, "skipped", "skipped", "saltado", "saltados") : "");
+      }
+      buttons = b("run", ASKING ? L("Looking…", "Mirando…") : L("Run tests", "Correr tests"), "button pri");
+    }
+    var out = '<div class="sp-run"><div class="sp-heading"><p role="status">' + left + "</p><div class=\"fd-action\">" + buttons + "</div></div>";
+    if (s && s.status !== "never" && !ASK) out += whereHtml(RUN.where) + (running() ? "" : movedHtml());
+    if (RUNERR) out += '<p class="fd-msg error" role="status">' + esc(RUNERR) + "</p>";
+    if (ASK) {
+      var st = ASK.state, engines = st.engines || [], pending = engines.filter(function (x) { return !x.approved; });
+      out += st.command
+        ? "<p>" + L("This runs in your folder, with what is on disk now:", "Esto corre en tu carpeta, con lo que hay ahora en disco:") + "</p>" + whereHtml(ASK.where) + '<pre class="sp-out">' + esc(st.command) + "</pre><small>" + esc(st.folder) + "</small>" +
+          (pending.length ? '<p class="sp-wrong">' + L("The command comes from the project profile and nobody approved it on this machine: read it before running it.", "El comando sale del perfil del proyecto y nadie lo aprobó en esta máquina: leelo antes de correrlo.") + "</p>" : "") +
+          '<div class="fd-action">' + b("run-yes", pending.length ? L("Approve and run", "Aprobar y correr") : L("Run", "Correr"), "button pri") + b("run-no", L("Cancel", "Cancelar")) + "</div>"
+        : '<p class="sp-wrong">' + L("They can't run: ", "No se pueden correr: ") + esc(st.why || "") + "</p><div class=\"fd-action\">" + b("run-no", L("Close", "Cerrar")) + "</div>";
+    }
+    var seen = ASK || RUN;
+    if (s && !running() && !ASK && (s.why || s.output)) out += (s.why ? '<p class="sp-wrong">' + esc(s.why) + "</p>" : "") + (s.output && s.status === "failed" ? '<details class="tf"><summary>' + L("Output of the run", "Salida de la corrida") + '</summary><pre class="sp-out">' + esc(s.output) + "</pre></details>" : "");
+    if (seen && seen.notices && seen.notices.length) out += '<details class="tf"><summary>' + pl(seen.notices.length, "notice about the run", "notices about the run", "aviso sobre la corrida", "avisos sobre la corrida") + "</summary><ul>" + seen.notices.map(function (n) { return "<li>" + esc(n) + "</li>"; }).join("") + "</ul></details>";
+    return out + "</div>";
+  }
+  function paintRun() { var e = elem("sp-run"); if (e) e.innerHTML = runBar(); }
+  function api(sub, bodyContent) {
+    var init = { headers: { "x-flowbrain-token": ED.token } };
+    if (bodyContent) { init.method = "POST"; init.headers["content-type"] = "application/json"; init.body = JSON.stringify(bodyContent); }
+    return fetch("/api/specs/tests" + sub, init).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || L("the server responded ", "el servidor respondió ") + r.status); return j; }); });
+  }
+  // What came back: the filters and every rule change with it.
+  function took(run) {
+    if (!run || !run.state) return;
+    var was = running();
+    RUN = run; ITEMS = null; PRODUCT = choose(build());
+    if (running()) { if (!was) paintAll(); else paintRun(); poll(); }
+    else paintAll();
+  }
+  function poll() {
+    if (POLL || !running()) return;
+    POLL = setTimeout(function () {
+      api("").then(function (r) { POLL = null; took(r); }, function (e) { POLL = null; RUNERR = e.message; paintRun(); poll(); });
+    }, 1500);
+    if (POLL && POLL.unref) POLL.unref();
+  }
+  function runAction(action) {
+    var failed = function (e) { ASKING = false; RUNERR = e.message; paintRun(); };
+    RUNERR = "";
+    if (action === "run") {
+      if (ASKING) return;
+      ASKING = true; paintRun();
+      api("/plan", { brains: chosenBrains() }).then(function (r) { ASKING = false; ASK = r; paintRun(); }, failed);
+    } else if (action === "run-no") { ASK = null; paintRun(); }
+    else if (action === "run-yes" && ASK) {
+      var approve = (ASK.state.engines || []).map(function (x) { return x.hash; });
+      ASK = null;
+      api("", { brains: chosenBrains(), approve: approve }).then(took, failed);
+    } else if (action === "run-cancel") api("/cancel", {}).then(took, failed);
+  }
+
   // ---------- A rule (inside a case or loose) ----------
   function oneRule(e, f, withBrain) {
     var k = key(f, e);
@@ -376,7 +496,7 @@ export const SPECS_JS = String.raw`
       ? e.files.map(function (a) { return '<code title="' + esc(local(a, f.id)) + '">' + esc(short(a, f.id)) + "</code>"; }).join(" ")
       : '<span class="sp-wrong">' + L("doesn't say which file fulfills it", "no dice qué archivo la cumple") + "</span>";
     var verifies = e.tests.length
-      ? e.tests.map(function (t) { return '<span title="' + esc(path(t.file, f.id) + (t.line ? " L" + t.line : "")) + '">' + esc(t.case || L("all of ", "todo ") + short(t.file, f.id) + (t.cases !== undefined ? " (" + pl(t.cases, "case", "cases", "caso", "casos") + ")" : "")) + "</span>"; }).join('<span class="sp-sep"> · </span>')
+      ? e.tests.map(function (t) { return runMark(resultOf(f, e, t)) + '<span title="' + esc(path(t.file, f.id) + (t.line ? " L" + t.line : "")) + '">' + esc(t.case || L("all of ", "todo ") + short(t.file, f.id) + (t.cases !== undefined ? " (" + pl(t.cases, "case", "cases", "caso", "casos") + ")" : "")) + "</span>"; }).join('<span class="sp-sep"> · </span>')
       : e.manual ? '<span class="sp-manual">' + L("Tested by hand: ", "Se prueba a mano: ") + esc(e.manual) + "</span>" + (ED ? ' <button type="button" class="button small" data-action="automatic" data-k="' + esc(k) + '"' + (busy ? " disabled" : "") + ">" + L("Ask for a test", "Pedirle un test") + "</button>" : "")
       : '<span class="sp-wrong">' + L("No test verifies it: if someone breaks it, nothing warns you.", "Ningún test la verifica: si alguien la rompe, nada avisa.") + "</span>";
     var actions = !e.tests.length && !e.manual && MANUAL !== k
@@ -388,7 +508,7 @@ export const SPECS_JS = String.raw`
     var broken = e.broken.length ? '<p class="fd-msg error sp-broken">' + L("The index no longer finds ", "El índice ya no encuentra ") + e.broken.map(function (r) { return "<code>" + esc(local(r, f.id)) + "</code>"; }).join(", ") + L(": a file moved or a test was renamed. Ask the agent to fix it.", ": se movió un archivo o cambió el nombre de un test. Pedile al agente que lo corrija.") + "</p>" : "";
     return '<li class="sp-rule" data-spot="r|' + esc(key(f, e)) + '"><p class="sp-text">' + esc(e.text) + ' <span class="chip" title="' + esc(THAT_IS[e.type] || "") + '">' + esc(TYPE[e.type] || e.type) + "</span>" + (withBrain ? ' <span class="chip">' + esc(brainOf(f.id)) + "</span>" : "") + says.chip + says.links + "</p>" +
       '<div class="sp-ref"><span class="lbl">' + L("Fulfilled by", "Lo cumple") + "</span><div>" + satisfies + "</div></div>" +
-      '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifies + "</div></div>" + broken + says.box + actions + form + msg + "</li>";
+      '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifies + errorsOf(f, e) + "</div></div>" + broken + says.box + actions + form + msg + "</li>";
   }
 
   var wrongChip = function (n) { return n ? '<span class="chip sp-missing">' + pl(n, "rule marked as wrong", "rules marked as wrong", "regla marcada como mal", "reglas marcadas como mal") + "</span>" : ""; };
@@ -454,11 +574,11 @@ export const SPECS_JS = String.raw`
     var requestAll = missingItem.length ? buttonRequest("test|" + C.k, "test", missingItem, missingItem.length === 1 ? L("Request the missing test", "Pedir el test que falta") : L("Request the " + missingItem.length + " missing tests", "Pedir los " + missingItem.length + " tests que faltan")) : "";
     var cm = caseManual(C.k, missingItem.map(function (m) { return key(m[1], m[0]); }), "sp");
     return '<li class="sp-case" id="sp-case-' + esc(C.k) + '"><div class="sp-head"><div><p class="sp-name">' + esc(C.name) + "</p>" + (C.who ? "<small>" + L("Who: ", "Quién: ") + esc(C.who) + "</small>" : "") + "</div>" +
-      '<div class="sp-actions"><span class="fd-state ' + est.cls + '" title="' + esc(est.what) + '">' + (C.status === "met" ? "✔ " : "✘ ") + est.txt + "</span>" + seen + wrongChip(badRules) + requestAll + cm.button + right + actionName + "</div></div>" +
+      '<div class="sp-actions">' + failChip(rules) + '<span class="fd-state ' + est.cls + '" title="' + esc(est.what) + '">' + (C.status === "met" ? "✔ " : "✘ ") + est.txt + "</span>" + seen + wrongChip(badRules) + requestAll + cm.button + right + actionName + "</div></div>" +
       mark + form + cm.box + msg +
       (C.hidden ? '<p class="sp-hidden"><small>' + pl(C.hidden, "more brain", "more brains", "cerebro más", "cerebros más") + L(" outside the chosen ones: ", " fuera de los elegidos: ") + esc(C.allItem.filter(function (p) { return !chosen(p.brain); }).map(function (p) { return p.brain; }).join(", ")) + ".</small></p>" : "") +
       '<table class="sp-legs"><thead><tr><th scope="col">' + L("Brain", "Cerebro") + '</th><th scope="col">' + L("Fulfilled by", "Lo cumple") + '</th><th scope="col">' + L("Verified by", "Lo verifica") + "</th></tr></thead><tbody>" + C.legs.map(function (p) { return rowOfBrain(p, C, missingItem.length); }).join("") + "</tbody></table>" +
-      (rules.length ? '<details class="tf sp-rules"><summary>' + pl(rules.length, "rule", "rules", "regla", "reglas") + ": " + esc(rules.slice(0, 3).map(function (r) { return r[0].text.replace(/\.$/, ""); }).join(" · ")) + (rules.length > 3 ? " …" : "") + "</summary>" +
+      (rules.length ? '<details class="tf sp-rules"' + (rules.some(function (r) { return fails(r[1], r[0]); }) ? " open" : "") + '><summary>' + pl(rules.length, "rule", "rules", "regla", "reglas") + ": " + esc(rules.slice(0, 3).map(function (r) { return r[0].text.replace(/\.$/, ""); }).join(" · ")) + (rules.length > 3 ? " …" : "") + "</summary>" +
         '<ul class="list">' + rules.map(function (r) { return oneRule(r[0], r[1], several); }).join("") + "</ul></details>" : "") + "</li>";
   }
 
@@ -608,7 +728,7 @@ export const SPECS_JS = String.raw`
     var nothing = !exists
       ? '<p class="notice">' + L("There are no use cases or written rules yet", "Todavía no hay casos de uso ni reglas escritas") + (SEL.length ? L(" in ", " en ") + esc(SEL.join(", ")) : "") + L(". They're saved in each feature's page and the agent deduces them: request them below («Request») and send them from the request panel, or run <code>/flowbrain-specs</code>.", ". Se guardan en la página de cada funcionalidad y las deduce el agente: pedilas abajo («Pedir») y mandalas desde el panel del pedido, o corré <code>/flowbrain-specs</code>.") + "</p>"
       : "";
-    var head = '<div class="sp-title"><h1>' + L("Specifications", "Especificaciones") + "</h1></div>" + AS() + notice() + (WITH_CARDS.length > 1 ? selectorOfBrains() : "") + thatDo() +
+    var head = '<div class="sp-title"><h1>' + L("Specifications", "Especificaciones") + "</h1></div>" + AS() + notice() + (WITH_CARDS.length > 1 ? selectorOfBrains() : "") + '<div id="sp-run">' + runBar() + "</div>" + thatDo() +
       (exists ? fl.html() + (allCases().length ? "" : '<p class="fd-note">' + L("There are no use cases yet: the numbers count rules.", "Todavía no hay casos de uso: los números cuentan reglas.") + "</p>") : "") + nothing;
     root.innerHTML = head + '<div id="sp-list">' + list() + "</div>";
     if (FOCUS) { var s = elem("sp-" + FOCUS); FOCUS = null; if (s && s.scrollIntoView) s.scrollIntoView(); }
@@ -940,6 +1060,7 @@ export const SPECS_JS = String.raw`
   }
   function actionName(b) {
     var action = b.getAttribute("data-action"), k = b.getAttribute("data-k");
+    if (/^run(-|$)/.test(action)) { runAction(action); return; }
     if (action === "brain") {
       if (!k) SEL = [];
       else if (SEL.indexOf(k) >= 0) SEL = SEL.filter(function (c) { return c !== k; });
@@ -1087,6 +1208,7 @@ export const SPECS_JS = String.raw`
     show: function (feat) {
       if (feat) { var k = local(feat, feat); fl.clean(true); S.open[k] = true; FOCUS = k; save(); }
       paintAll();
+      if (ED && typeof fetch === "function") api("").then(took, function () { /* a server without it, or gone: the screen is the same without results */ });
       if (WANT) { var go = WANT; WANT = null; setTimeout(go, 0); }
     }
   };

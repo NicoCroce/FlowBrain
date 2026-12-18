@@ -434,6 +434,11 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .sp-heading h3, .sp-heading h4, .sp-heading p { margin: 0; }
 .ft-request { margin: 0 0 16px; } .ft-request > p { flex: 1 1 320px; } .ft-propose { margin: 0 0 16px; } .ft-propose .sp-heading { margin: 0 0 8px; }
 .sp-case { display: flex; flex-direction: column; gap: 8px; padding: 14px 0 !important; scroll-margin-top: 84px; }
+.sp-run { margin: 0 0 16px; padding: 12px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+.sp-run .sp-heading { margin: 0; }
+.sp-where { margin: 6px 0; padding: 0; list-style: none; color: var(--soft); font-size: 13px; }
+.sp-out { max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
+.sp-skip { color: var(--soft); }
 .sp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .sp-head small { color: var(--soft); }
 .sp-name { margin: 0; font-size: 15px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
