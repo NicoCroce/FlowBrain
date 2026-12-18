@@ -416,6 +416,12 @@ export function analyzeChange(input: {
     return { path, symbols: symbols.sort(cmp), feature: owner ? { id: pre(owner.id), name: name(owner.id) } : null };
   });
 
+  // What the last run says of each test of the change, whether a rule names it or not.
+  for (const f of testFiles) {
+    const list = results?.byFile.get(f.path);
+    if (list && !list.some((r) => r.result === "blocked")) f.tests = f.tests.map((t) => ({ ...t, ...(caseResult(list, t.name) ?? { result: "not_run" as const }) }));
+  }
+
   if (broken.length) note(`rules of this change with references the index no longer finds (a moved file or a renamed test): ${broken.sort(cmp).join(", ")}`);
   if (results && withoutResult) note(`${withoutResult} declared test case${withoutResult > 1 ? "s have" : " has"} no result in the run (renamed, skipped by the runner or outside it): shown as not run`);
   const outside = files.filter((f) => !isTest(f) && !f.binary && f.status !== "deleted" && !ix.structure.has(`${repo}:${f.path}`)).map((f) => f.path);
