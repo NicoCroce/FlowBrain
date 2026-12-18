@@ -1,3 +1,4 @@
+export * from "./test-imports.js";
 export * from "./types.js";
 export * from "./repo.js";
 export * from "./ts-parser.js";

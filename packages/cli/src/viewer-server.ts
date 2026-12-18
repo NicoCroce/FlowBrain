@@ -201,6 +201,12 @@ export function createViewerServer(folder: string, options: { token?: string; ag
         if (no) throw new ErrorHttp(409, no);
         return { json: agent.enqueue({ type: "engine", ...(await changes.engineRequest(b["id"])), ...(provider ? { provider } : {}), ...(typeof b["model"] === "string" ? { model: b["model"] } : {}) }) };
       }
+      if (req.method === "POST" && what === "/describe") {
+        const b = await bodyJson(req), provider = typeof b["provider"] === "string" ? b["provider"] : undefined;
+        const no = agent.notReady(provider);
+        if (no) throw new ErrorHttp(409, no);
+        return { json: agent.enqueue({ type: "describe", ...(await changes.describeRequest(b["id"])), ...(provider ? { provider } : {}), ...(typeof b["model"] === "string" ? { model: b["model"] } : {}) }) };
+      }
       if (req.method === "POST" && ["/tests", "/tests/cancel", "/reanalyze"].includes(what)) {
         const b = await bodyJson(req);
         return { json: await (what === "/tests" ? changes.runTests(b["id"], b["approve"]) : what === "/reanalyze" ? changes.reanalyze(b["id"]) : changes.cancelTests(b["id"])) };

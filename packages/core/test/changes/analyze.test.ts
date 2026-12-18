@@ -176,7 +176,9 @@ describe("analyzeChange", () => {
     // Only the test on line 3 is edited: the rule that cites `refunds`, on line 8 of the same file, does not change.
     const other = run({ diff: hunk("test/pay.test.ts", 9, ["o"], ["n"]), files: [file("test/pay.test.ts", { test: true })] });
     expect(other.cases.flatMap((c) => c.rules.map((r) => r.id)).sort()).toEqual(["s4", "s5"]);
-    expect(o.testFiles).toEqual([{ path: "test/pay.test.ts", status: "modified", cases: ["charges the card", "refunds", "voids"] }]);
+    expect(o.testFiles).toMatchObject([{ path: "test/pay.test.ts", status: "modified", cases: ["charges the card", "refunds", "voids"] }]);
+    expect(o.testFiles[0]!.tests.map((t) => t.name)).toEqual(["charges the card", "refunds", "voids"]);
+    expect(o.testFiles[0]!.covers.every((c) => c.by === "rule")).toBe(true);
     expect(o.withoutCase).toEqual([]);
   });
 

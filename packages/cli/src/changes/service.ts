@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import {
   analysisChecks, analyzeChange, blockAt, changedCoverage, changedLines, changedSymbols, changeState, joinParts, loadContext, parseCoverage, QueryError, relativeReport, scopeDiff, scopeFiles, splitByPrefix, totalCoverage, withoutPrefix, writeAtomic,
   type AnalysisAnswer, type ChangeAnalysis, type ChangeCheck, type ChangeDetail, type ChangesList, type ChangeSummary, type Context, type ChangeEditable, type ChangeFailure, type CoverageState, type FileCode, type FileDiff, type Registry, type TestRunState, toPosix } from "@flowbrain/core";
+import { testImports } from "@flowbrain/parsers";
 import { diffReader } from "./diff.js";
 import { git } from "./git.js";
 import { approveEngine, enginesOfChange, noteTried, runsFile, type LoadedEngine } from "./engines.js";
@@ -35,6 +36,8 @@ export interface ChangesService {
   runTests(id: unknown, approve?: unknown): Promise<TestRunState>;
   /** What to ask an agent so it finds out how the tests of a change run: the request and the brains it writes in. */
   engineRequest(id: unknown): Promise<{ request: string; brains: string[]; label: string }>;
+  /** What to ask an agent so it writes the use cases and rules of what a change adds. */
+  describeRequest(id: unknown): Promise<{ request: string; brains: string[]; label: string }>;
   cancelTests(id: unknown): Promise<TestRunState>;
   /** A cause of failure of the last run, as the analysis has it. */
   failure(id: unknown, key: unknown): Promise<ChangeFailure>;
@@ -330,9 +333,12 @@ export function createChangesService(registry: () => Promise<Registry>, options:
       }),
     })));
 
+    // And the code each test file imports: what it validates even with no rule naming it.
+    for (const f of a.testFiles) for (const path of f.status === "deleted" ? [] : testImports(snap.code, f.path)) if (!f.covers.some((x) => x.path === path)) f.covers.push({ path, line: null, by: "import" });
+
     const { altered, notices: unread } = await testsAltered(t, files, a.cases, stored?.results ?? null, parts.diff);
     // The tests to run: those that verify the affected rules, and those the change itself brings.
-    const tests = [...new Set([...a.cases.flatMap((x) => x.rules.flatMap((y) => y.tests.filter((z) => !z.file.includes(":")).map((z) => z.file))), ...files.filter((f) => f.test && f.status !== "deleted").map((f) => f.path)])].sort();
+    const tests = [...new Set([...[...a.cases, ...a.sustained].flatMap((x) => x.rules.flatMap((y) => y.tests.filter((z) => !z.file.includes(":")).map((z) => z.file))), ...files.filter((f) => f.test && f.status !== "deleted").map((f) => f.path)])].sort();
     const custom = reg.review.commands[t.name];
     const plan = tests.length ? await parts.plan(snap.code, tests, { out: join(cacheDir, "out", e.key), ...(custom ? { custom } : {}), engines }) : { why: "no test verifies what this change touches, and the change brings none" };
     if ("why" in plan) delete e.plans; else e.plans = plan.plans;
@@ -502,7 +508,7 @@ export function createChangesService(registry: () => Promise<Registry>, options:
       const t = targetOf(r, c);
       const a = entries.get(c.id)?.analysis;
       // Only what the analysis names: with files on disk, any other path could be one that git ignores.
-      const cited = a?.cases.some((x) => x.rules.some((y) => y.code.some((z) => z.path === path) || y.tests.some((z) => z.file === path))) || a?.altered.some((x) => x.file === path);
+      const cited = a?.testFiles.some((x) => x.path === path || x.covers.some((z) => z.path === path)) || [...(a?.cases ?? []), ...(a?.sustained ?? [])].some((x) => x.rules.some((y) => y.code.some((z) => z.path === path) || y.tests.some((z) => z.file === path))) || a?.altered.some((x) => x.file === path);
       if (typeof path !== "string" || !cited) throw new QueryError("invalid_parameter", "no rule of this change names that file");
       const { lines, changed, reason } = await parts.diff.code(t, path);
       const now = lines.filter((l) => l.n !== null).map((l) => l.text);
@@ -524,6 +530,25 @@ export function createChangesService(registry: () => Promise<Registry>, options:
       return answer(await enqueue(r, c.id, true));
     },
     runTests: runChangeTests,
+    async describeRequest(id) {
+      const { r, c } = await find(id);
+      const t = targetOf(r, c);
+      // It writes about the code of the folder: only with this change checked out there.
+      const can = await editableOf(t, c);
+      if (!can.ok) throw new QueryError("invalid_parameter", `switch your folder to the branch of this change (${c.branch ?? "it has none"}) to describe it: it is on ${can.current ?? "no branch"}`);
+      const files = (await parts.diff.files(t)).filter((f) => f.kind === "product" && f.status !== "deleted").map((f) => f.path);
+      if (!files.length) throw new QueryError("invalid_parameter", "this change touches no product code: there is nothing to describe");
+      const own = partsOf(t).filter((p) => p.repoId && files.some((f) => !p.prefix || f.startsWith(`${p.prefix}/`)));
+      if (!own.length) throw new QueryError("invalid_parameter", `${t.name} is not indexed yet: run flowbrain brains apply ${t.brain}`);
+      return {
+        brains: [...new Set(own.map((p) => p.brain))], label: `What ${c.number ? `#${c.number}` : c.title} adds`,
+        request: [
+          "Write in the feature pages the use cases and rules of what this change adds or modifies, so that the review of the change says it in product terms. Each rule names the code that fulfills it (`files`) and the existing test that verifies it (`tests`); leave `tests` empty when there is none. Do not remove or rewrite what other code still fulfills. Do not edit the product's code.", "",
+          `Change: ${c.title}${c.branch ? ` (branch ${c.branch})` : ""}`, ...own.map((p) => `- ${p.repoId}, brain ${p.brain}: the folder \`${toPosix(join(t.clone, p.prefix))}\``),
+          "", "Product files it touches:", ...files.map((f) => `- ${f}`),
+        ].join("\n"),
+      };
+    },
     async engineRequest(id) {
       const { r, c } = await find(id);
       const t = targetOf(r, c), a = entries.get(c.id)?.analysis;
