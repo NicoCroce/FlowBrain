@@ -1371,17 +1371,31 @@ export const CHANGES_JS = String.raw`
     var cs = t.cases.map(function (id) { var c = null; A.cases.forEach(function (x) { if (x.id === id) c = x; }); return c ? '<a class="ch-s" href="' + link("tests", { "case": id }) + '">' + esc(caseTitle(c)) + "</a>" : ""; }).join(" ");
     var head = '<span class="ch-m">' + esc(t.path) + "</span> " + chip("", esc(STAT[t.status] || t.status)) + " " + cs;
     if (t.status === "deleted") return '<div class="ch-row ch-s" style="border-top:1px solid var(--border);padding-top:8px">' + head + "</div>";
-    var boxes = "", button = function (o) { boxes += blockBox(o); return blockButton(o); };
-    var tests = (t.tests || []).map(function (x, j) { return "<li>" + button({ k: "tf|" + i + "|" + j, path: t.path, line: x.line, name: true, label: "«" + esc(x.name) + "»" }) + "</li>"; }).join("");
-    var whole = button({ k: "tf|" + i + "|all", path: t.path, line: null, label: L("See the whole file", "Ver el archivo entero") });
-    var testBoxes = boxes; boxes = "";
-    var covers = (t.covers || []).map(function (c, j) {
-      return "<li>" + button({ k: "cv|" + i + "|" + j, path: c.path, line: c.line, mark: c.line, label: "<code>" + esc(lastOf(c.path)) + "</code>" }) + ' <small class="ch-soft" title="' + esc(c.path) + '">' + (c.by === "rule" ? L("a rule names it", "lo nombra una regla") : L("the test imports it", "lo importa el test")) + "</small></li>";
+    var block = function (o) { var h = blockButton(o); return [h, blockBox(o)]; };
+    // Each test reads as a rule: what it says, the code that fulfills it and the test that verifies it, each opening in its place.
+    var covers = function (j) {
+      var buttons = "", boxes = "";
+      (t.covers || []).forEach(function (c, n) {
+        var x = block({ k: "cv|" + i + "|" + j + "|" + n, path: c.path, line: c.line, mark: c.line, label: "<code>" + esc(lastOf(c.path)) + "</code>" });
+        buttons += '<span title="' + esc(c.path + " · " + (c.by === "rule" ? L("a rule names it", "lo nombra una regla") : L("the test file imports it", "lo importa el archivo de test"))) + '">' + x[0] + "</span> ";
+        boxes += x[1];
+      });
+      return buttons ? buttons + boxes : '<span class="ch-soft">' + L("No code file could be told: no rule names one and the test imports none of the repo without mocking it.", "No se pudo saber qué archivo: ninguna regla nombra uno y el test no importa ninguno del repo sin simularlo.") + "</span>";
+    };
+    var tests = (t.tests || []).map(function (x, j) {
+      var res = x.result && x.result !== "not_run" ? RESULT[x.result] : null;
+      var mark = x.result === "failed" ? '<span class="sp-wrong" aria-hidden="true">✘</span> ' : x.result === "passed" ? '<span class="sp-well" aria-hidden="true">✔</span> ' : "";
+      var v = block({ k: "tf|" + i + "|" + j, path: t.path, line: x.line, name: true, label: "<code>" + esc(lastOf(t.path)) + "</code>" });
+      return '<li class="sp-rule"><p class="sp-text">' + mark + esc(x.name) + (res ? ' <span class="ch-res ' + esc(x.result) + '">' + esc(L(res[0], res[1])) + "</span>" : "") + "</p>" +
+        '<div class="sp-ref"><span class="lbl">' + L("Fulfilled by", "Lo cumple") + "</span><div>" + covers(j) + "</div></div>" +
+        '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + v[0] + (x.error ? '<pre class="ch-pre">' + esc(x.error) + "</pre>" : "") + v[1] + "</div></div></li>";
     }).join("");
+    var whole = block({ k: "tf|" + i + "|all", path: t.path, line: null, label: L("See the whole file", "Ver el archivo entero") });
     var k = "tf|" + i;
-    return '<details class="tf ch-s" data-d="' + esc(k) + '"' + isOpen(k, false) + ' style="border-top:1px solid var(--border);padding-top:8px"><summary>' + head + "</summary>" +
-      '<div class="sp-ref"><span class="lbl">' + L("Tests", "Tests") + "</span><div>" + (tests ? '<ul class="ch-list">' + tests + "</ul>" : "") + whole + testBoxes + "</div></div>" +
-      '<div class="sp-ref"><span class="lbl">' + L("Validates", "Valida") + "</span><div>" + (covers ? '<ul class="ch-list">' + covers + "</ul>" + boxes : '<span class="ch-soft">' + L("No code file could be told: no rule names one and it imports none of the repo without mocking it.", "No se pudo saber qué archivo: ninguna regla nombra uno y no importa ninguno del repo sin simularlo.") + "</span>") + "</div></div></details>";
+    // A file with no test the index can tell still says what it validates.
+    var none = tests ? "" : '<div class="sp-ref"><span class="lbl">' + L("Fulfilled by", "Lo cumple") + "</span><div>" + covers("all") + "</div></div>";
+    return '<details class="tf ch-s" data-d="' + esc(k) + '"' + isOpen(k, false) + ' style="border-top:1px solid var(--border);padding-top:8px"><summary>' + head + (t.tests && t.tests.length ? ' <span class="ch-soft">' + pl(t.tests.length, "test", "tests", "test", "tests") + "</span>" : "") + "</summary>" +
+      (tests ? '<ul class="list">' + tests + "</ul>" : "") + none + "<div>" + whole[0] + whole[1] + "</div></details>";
   }
 
   function testsHtml() {

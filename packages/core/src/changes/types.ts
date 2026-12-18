@@ -440,7 +440,7 @@ export interface ChangeAnalysis {
   /** Changed code in no use case: source files with touched symbols that no rule cites or reaches. */
   withoutCase: Array<{ path: string; symbols: string[]; feature: { id: string; name: string } | null }>;
   /** Test files the change adds, modifies or deletes. */
-  testFiles: Array<{ path: string; status: ChangeFile["status"]; cases: string[]; tests: Array<{ name: string; line: number }>; covers: ChangeCovered[] }>;
+  testFiles: Array<{ path: string; status: ChangeFile["status"]; cases: string[]; tests: Array<{ name: string; line: number; result?: "passed" | "failed" | "skipped" | "not_run"; error?: string }>; covers: ChangeCovered[] }>;
   coverage: CoverageState;
   run: TestRunState;
   checks: ChangeCheck[];

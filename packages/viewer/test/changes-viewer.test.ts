@@ -1177,15 +1177,17 @@ describe("Changes: Tests", () => {
     const h = await v.show();
     expect(h).toContain("It does not change what the product does");
     expect(h).toContain("La regla sigue valiendo");
-    expect(h).toContain("«pauses»");
-    expect(h).toContain("the test imports it");
+    expect(h).toContain(">pauses</p>");
+    expect(h).toContain("the test file imports it");
+    expect(h).toContain("Fulfilled by");
+    expect(h).toContain("Verified by");
     expect(h).not.toContain("belongs to a use case");
   });
 
   it("with tests to review first, the test files of the change are still listed, each with its tests", async () => {
     const testFiles = [{ path: "test/banner.spec.ts", status: "added", cases: [], tests: [{ name: "desktop: all in a row, no dots", line: 3 }], covers: [] }];
     const v = mount({ hash: hashOf(ID, "tests"), analysis: { status: "done", analysis: { ...ALTERED(), testFiles } } });
-    expect(await v.show()).toContain("«desktop: all in a row, no dots»");
+    expect(await v.show()).toContain(">desktop: all in a row, no dots</p>");
   });
 });
 
