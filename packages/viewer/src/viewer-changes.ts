@@ -43,7 +43,7 @@ export const CHANGES_JS = String.raw`
   var DET = {}, ANA = {}, DIFFS = {}, CONF = {}, UI = null;
   var SPLIT = store(KEY_SPLIT) === "1", LASTHASH = null, SIG = "";
   var QUEUE = [], INFLIGHT = 0, IO = null;
-  var newUi = function () { return { caseSel: "", unc: false, mapCase: null, mapAll: false, mapMore: false, mapRest: false, mapOpen: {}, mapWay: {}, det: {}, blk: {}, ctx: {}, rv: { k: "", draft: "" }, rvMsg: null, pk: { k: "", from: 0, to: 0, at: 0, note: "" }, pkMsg: null, moreCases: false, mapSel: "", opened: {}, full: {}, filter: "", alt: {}, altMore: false, altBad: "", altMsg: null, altBusy: false, runErr: "" }; };
+  var newUi = function () { return { caseSel: "", unc: false, onlyTests: false, mapCase: null, mapAll: false, mapMore: false, mapRest: false, mapOpen: {}, mapWay: {}, det: {}, blk: {}, ctx: {}, rv: { k: "", draft: "" }, rvMsg: null, pk: { k: "", from: 0, to: 0, at: 0, note: "" }, pkMsg: null, moreCases: false, mapSel: "", opened: {}, full: {}, filter: "", alt: {}, altMore: false, altBad: "", altMsg: null, altBusy: false, runErr: "" }; };
   UI = newUi();
   var SEEN = (function () { try { var o = JSON.parse(store(KEY_SEEN) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (e) { return {}; } })();
 
@@ -632,10 +632,16 @@ export const CHANGES_JS = String.raw`
     if (UI.caseSel && A) A.cases.forEach(function (c) { if (c.id === UI.caseSel) cs = c; });
     d.files.forEach(function (f, i) {
       if (cs && cs.files.indexOf(f.path) < 0) return;
+      if (UI.onlyTests && !f.test) return;
       if (UI.unc) { var cv = covOf(A, f.path); if (!cv || cv.covered >= cv.total) return; }
       out.push(i);
     });
     return out;
+  }
+  // Which files are tests is known from the diff: it does not wait for the analysis.
+  function onlyTestsButton() {
+    var n = detailOf().files.filter(function (f) { return f.test; }).length;
+    return '<button type="button" class="ch-b' + (UI.onlyTests ? " on" : "") + '" data-a="only-tests" aria-pressed="' + !!UI.onlyTests + '">' + L("Only test files", "Solo archivos de test") + " " + num(n) + "</button>";
   }
   function ctrlHtml() {
     var A = anaOf(), btns = "";
@@ -643,8 +649,8 @@ export const CHANGES_JS = String.raw`
       var sp = splitCases(A.cases, function (c) { return UI.caseSel === c.id; });
       btns = '<button type="button" class="ch-b' + (!UI.caseSel ? " on" : "") + '" data-a="casesel" data-k="" aria-pressed="' + !UI.caseSel + '">' + L("All the use cases", "Todos los casos") + "</button>" +
         sp.shown.map(function (c) { var on = UI.caseSel === c.id; return '<button type="button" class="ch-b' + (on ? " on" : "") + '" data-a="casesel" data-k="' + esc(c.id) + '" aria-pressed="' + on + '" title="' + esc(c.feature.name) + '">' + esc(caseTitle(c)) + "</button>"; }).join("") + moreCasesButton(sp) +
-        '<button type="button" class="ch-b' + (UI.unc ? " on" : "") + '" data-a="unc" aria-pressed="' + !!UI.unc + '">' + L("Only with uncovered lines", "Solo con líneas sin cubrir") + "</button>";
-    } else btns = '<span class="ch-s ch-soft" role="status">' + esc(stageText(ANA[CUR.id])) + " " + L("The use case filters and the coverage appear when the analysis is done.", "Los filtros por caso y la cobertura aparecen cuando termine el análisis.") + "</span>";
+        '<button type="button" class="ch-b' + (UI.unc ? " on" : "") + '" data-a="unc" aria-pressed="' + !!UI.unc + '">' + L("Only with uncovered lines", "Solo con líneas sin cubrir") + "</button>" + onlyTestsButton();
+    } else btns = '<span class="ch-s ch-soft" role="status">' + esc(stageText(ANA[CUR.id])) + " " + L("The use case filters and the coverage appear when the analysis is done.", "Los filtros por caso y la cobertura aparecen cuando termine el análisis.") + "</span>" + onlyTestsButton();
     return '<div class="ch-row ch-sp" style="align-items:flex-start"><div class="ch-row" style="gap:6px;flex:1 1 420px;min-width:0">' + btns + '</div><div class="ch-row" style="gap:6px"><button type="button" class="ch-b' + (SPLIT ? "" : " on") + '" data-a="split" data-k="0" aria-pressed="' + !SPLIT + '">' + L("Unified", "Unificado") + '</button><button type="button" class="ch-b' + (SPLIT ? " on" : "") + '" data-a="split" data-k="1" aria-pressed="' + SPLIT + '">' + L("Side by side", "Lado a lado") + "</button></div></div>";
   }
   function legendHtml() {
@@ -1517,6 +1523,7 @@ export const CHANGES_JS = String.raw`
     var id = CUR.id, d = detailOf();
     if (a === "retry-detail") { delete DET[id]; paintDetail(); loadDetail(); return; }
     if (a === "reanalyze") { ANA[id] = { status: "queued", stage: "wait" }; paintBody(); setPart("ch-tabs", tabsHtml()); post("/api/changes/reanalyze", { id: id }, id).then(function (r) { ANA[id] = r; onAnalysis(id); }, function (er) { ANA[id] = { status: "failed", error: er.message }; onAnalysis(id); }); return; }
+    if (a === "only-tests") { UI.onlyTests = !UI.onlyTests; paintCode(); return; }
     if (a === "unc") { UI.unc = CUR.tab === "code" ? !UI.unc : true; if (CUR.tab === "code") paintCode(); return; }
     if (a === "casesel") { UI.caseSel = k; paintCode(); return; }
     if (a === "split") { SPLIT = k === "1"; put(KEY_SPLIT, k); paintCode(); return; }

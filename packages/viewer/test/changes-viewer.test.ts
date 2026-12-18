@@ -555,6 +555,11 @@ describe("Changes: Code", () => {
     expect(v.el("ch-files").innerHTML).toContain("src/pause.ts");
     expect(v.el("ch-files").innerHTML).toContain("src/resume.ts");
     expect(v.el("ch-files").innerHTML).not.toContain("pause.spec.ts");
+    await v.click("unc");
+    await v.click("only-tests");
+    expect(v.el("ch-files").innerHTML).toContain("pause.spec.ts");
+    expect(v.el("ch-files").innerHTML).not.toContain("src/pause.ts");
+    expect(v.el("ch-tree").innerHTML).not.toContain("resume.ts");
     const pre = mount({ hash: hashOf(ID, "code", "?case=" + encodeURIComponent(CASE_R)) });
     await pre.show();
     expect(pre.el("ch-files").innerHTML).toContain("src/resume.ts");
