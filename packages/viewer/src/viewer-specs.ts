@@ -400,6 +400,25 @@ export const SPECS_JS = String.raw`
     return n ? '<span class="fd-state no">✘ ' + pl(n, "rule with a failing test", "rules with a failing test", "regla con un test que falla", "reglas con un test que falla") + "</span>" : "";
   }
   var chosenBrains = function () { return WITH_CARDS.filter(chosen); };
+  var branchOf = function (w) { return w.branch ? "<code>" + esc(w.branch) + "</code>" : L("no branch", "sin rama"); };
+  // One line per clone: its branch and commit.
+  function whereHtml(where) {
+    if (!where || !where.length) return "";
+    return '<ul class="sp-where">' + where.map(function (w) {
+      return "<li><b>" + esc(w.repo) + "</b>: " + branchOf(w) + " · <code>" + esc(w.commit) + "</code>" + (w.dirty ? " · " + L("with uncommitted changes", "con cambios sin commitear") : "") + "</li>";
+    }).join("") + "</ul>";
+  }
+  // The clones that are no longer on what the last run ran on.
+  function movedHtml() {
+    var now = {};
+    ((RUN && RUN.now) || []).forEach(function (w) { now[w.folder] = w; });
+    var moved = ((RUN && RUN.where) || []).filter(function (w) { var n = now[w.folder]; return n && (n.branch !== w.branch || n.commit !== w.commit); });
+    return moved.map(function (w) {
+      var n = now[w.folder];
+      return '<p class="sp-wrong" role="alert">⚠ ' + esc(w.repo) + L(" is now on ", " ahora está en ") + branchOf(n) + " · <code>" + esc(n.commit) + "</code>" +
+        L(": these results are of ", ": estos resultados son de ") + branchOf(w) + " · <code>" + esc(w.commit) + "</code>" + L(". Run them again.", ". Volvé a correrlos.") + "</p>";
+    }).join("");
+  }
   function runBar() {
     if (!ED) return "";
     var s = RUN && RUN.state, left, buttons = "";
@@ -419,11 +438,12 @@ export const SPECS_JS = String.raw`
       buttons = b("run", ASKING ? L("Looking…", "Mirando…") : L("Run tests", "Correr tests"), "button pri");
     }
     var out = '<div class="sp-run"><div class="sp-heading"><p role="status">' + left + "</p><div class=\"fd-action\">" + buttons + "</div></div>";
+    if (s && s.status !== "never" && !ASK) out += whereHtml(RUN.where) + (running() ? "" : movedHtml());
     if (RUNERR) out += '<p class="fd-msg error" role="status">' + esc(RUNERR) + "</p>";
     if (ASK) {
       var st = ASK.state, engines = st.engines || [], pending = engines.filter(function (x) { return !x.approved; });
       out += st.command
-        ? "<p>" + L("This runs in your folder, with what is on disk now:", "Esto corre en tu carpeta, con lo que hay ahora en disco:") + '</p><pre class="sp-out">' + esc(st.command) + "</pre><small>" + esc(st.folder) + "</small>" +
+        ? "<p>" + L("This runs in your folder, with what is on disk now:", "Esto corre en tu carpeta, con lo que hay ahora en disco:") + "</p>" + whereHtml(ASK.where) + '<pre class="sp-out">' + esc(st.command) + "</pre><small>" + esc(st.folder) + "</small>" +
           (pending.length ? '<p class="sp-wrong">' + L("The command comes from the project profile and nobody approved it on this machine: read it before running it.", "El comando sale del perfil del proyecto y nadie lo aprobó en esta máquina: leelo antes de correrlo.") + "</p>" : "") +
           '<div class="fd-action">' + b("run-yes", pending.length ? L("Approve and run", "Aprobar y correr") : L("Run", "Correr"), "button pri") + b("run-no", L("Cancel", "Cancelar")) + "</div>"
         : '<p class="sp-wrong">' + L("They can't run: ", "No se pueden correr: ") + esc(st.why || "") + "</p><div class=\"fd-action\">" + b("run-no", L("Close", "Cerrar")) + "</div>";

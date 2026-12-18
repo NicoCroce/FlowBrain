@@ -3,6 +3,7 @@ import { mkdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { caseResult, loadContext, QueryError, writeAtomic, type Registry, type TestRunState } from "@flowbrain/core";
+import { git } from "./changes/git.js";
 import { approveEngine, enginesOf, noteTried, type LoadedEngine } from "./changes/engines.js";
 import { describePlans, planAll, runAll, type AllTestsResult, type TestPlan, type TestResultsMap } from "./changes/tests-run.js";
 import { brainRepos } from "./plan.js";
@@ -19,6 +20,17 @@ export interface RuleTestResult {
   error?: string;
 }
 
+/** A clone the tests run in, and what was checked out there. */
+export interface CheckedOut {
+  repo: string;
+  folder: string;
+  /** `null`: detached. */
+  branch: string | null;
+  commit: string;
+  /** It had changes nobody committed (the brain's own folder does not count). */
+  dirty: boolean;
+}
+
 export interface SpecsRun {
   state: TestRunState;
   /** By `brain/feature|rule`. */
@@ -26,6 +38,10 @@ export interface SpecsRun {
   /** The brains it ran, and what could not be run, said as it is. */
   brains: string[];
   notices: string[];
+  /** Where it ran (or would run). */
+  where?: CheckedOut[];
+  /** The same clones as they are now, to say when the results are of something else. Never kept. */
+  now?: CheckedOut[];
 }
 
 export interface SpecsTests {
@@ -40,6 +56,24 @@ export interface SpecsTests {
 
 interface Cited { key: string; brain: string; repo: string; path: string; case: string | null; line?: number }
 interface Planned { brain: string; repo: string; plan: TestPlan; engine?: LoadedEngine }
+
+/** What is checked out in the clones of these folders: one line per clone, whatever brains share it. */
+async function checkedOut(folders: string[]): Promise<CheckedOut[]> {
+  const tops = new Set<string>();
+  for (const f of folders) {
+    const top = await git(f, ["rev-parse", "--show-toplevel"]).then((x) => x.trim(), () => null);
+    if (top) tops.add(top);
+  }
+  const out: CheckedOut[] = [];
+  for (const folder of [...tops].sort()) {
+    const commit = await git(folder, ["rev-parse", "--short", "HEAD"]).then((x) => x.trim(), () => null);
+    if (!commit) continue;
+    const branch = (await git(folder, ["symbolic-ref", "--short", "-q", "HEAD"]).catch(() => "")).trim() || null;
+    const dirty = !!(await git(folder, ["status", "--porcelain", "--", ".", ":(exclude,glob)**/.flowbrain/**"]).catch(() => "")).trim();
+    out.push({ repo: basename(folder), folder, branch, commit, dirty });
+  }
+  return out;
+}
 
 const never = (): TestRunState => ({ status: "never", command: null, folder: null, passed: 0, failed: 0, skipped: 0 });
 
@@ -102,7 +136,9 @@ export function createSpecsTests(registry: () => Promise<Registry>, options: { c
 
   const shown = (planned: Planned[]) => (planned.length ? describePlans(planned.map((x) => x.plan)) : { command: null, folder: null });
 
-  async function last(): Promise<SpecsRun> {
+  const withNow = async (run: SpecsRun): Promise<SpecsRun> => (run.where ? { ...run, now: await checkedOut(run.where.map((x) => x.folder)) } : run);
+
+  async function kept(): Promise<SpecsRun> {
     if (!current) {
       try {
         current = JSON.parse(await readFile(await lastFile(), "utf8")) as SpecsRun;
@@ -113,11 +149,14 @@ export function createSpecsTests(registry: () => Promise<Registry>, options: { c
     return current;
   }
 
+  const last = async () => withNow(await kept());
+  const whereOf = (planned: Planned[]) => checkedOut(planned.map((x) => x.plan.root));
+
   return {
     last,
     async plan(names) {
       const p = await prepare(names);
-      return { state: { ...never(), ...shown(p.planned), ...(p.why ? { why: p.why } : {}) }, rules: {}, brains: p.brains, notices: p.notices };
+      return { state: { ...never(), ...shown(p.planned), ...(p.why ? { why: p.why } : {}) }, rules: {}, brains: p.brains, notices: p.notices, where: await whereOf(p.planned) };
     },
     async run(names, approve = []) {
       if (live || starting) return last();
@@ -134,7 +173,7 @@ export function createSpecsTests(registry: () => Promise<Registry>, options: { c
         for (const x of p.planned) await mkdir(join(cacheDir, "out", `${x.brain}-${x.repo}`, String(p.planned.filter((y) => y.brain === x.brain && y.repo === x.repo).indexOf(x))), { recursive: true, mode: 0o700 });
 
         const state: TestRunState = { status: "running", ...shown(p.planned), started: new Date().toISOString(), passed: 0, failed: 0, skipped: 0 };
-        const run: SpecsRun = (current = { state, rules: {}, brains: p.brains, notices: p.notices });
+        const run: SpecsRun = (current = { state, rules: {}, brains: p.brains, notices: p.notices, where: await whereOf(p.planned) });
         let stop: (() => void) | null = null;
         live = { cancel: () => { cancelled = true; stop?.(); } };
 

@@ -566,7 +566,8 @@ describe("Specifications screen", () => {
 
   it("runs the tests of the rules: the command is shown first, and each rule gets its result", async () => {
     const asked: string[] = [];
-    const run = { state: { status: "done", command: "vitest run", folder: "/x", passed: 0, failed: 1, skipped: 0, finished: "2026-01-01T00:00:00Z" }, brains: ["front"], notices: [], rules: {} as Record<string, unknown[]> };
+    const run = { state: { status: "done", command: "vitest run", folder: "/x", passed: 0, failed: 1, skipped: 0, finished: "2026-01-01T00:00:00Z" }, brains: ["front"], notices: [], rules: {} as Record<string, unknown[]>,
+      where: [{ repo: "shop", folder: "/x", branch: "feat/a", commit: "aaaaaaa", dirty: true }], now: [{ repo: "shop", folder: "/x", branch: "main", commit: "bbbbbbb", dirty: false }] };
     const d = data() as { features: Array<{ id: string; specs?: Array<{ id: string; tests: Array<{ file: string; case: string }> }> }> };
     const f = d.features.find((x) => x.specs?.some((e) => e.tests.length))!, e = f.specs!.find((x) => x.tests.length)!, t = e.tests[0]!, brain = f.id.split("/")[0]!;
     run.rules[`${f.id}|${e.id}`] = [{ file: t.file.replace(`${brain}/`, ""), case: t.case, result: "failed", error: "expected 1 to be 2" }];
@@ -589,5 +590,7 @@ describe("Specifications screen", () => {
     await tick();
     expect(v.page()).toContain("1 failed");
     expect(v.page()).toContain("with a failing test");
+    expect(v.page()).toContain("<code>feat/a</code> · <code>aaaaaaa</code> · with uncommitted changes");
+    expect(v.page()).toContain("is now on <code>main</code>");
   });
 });

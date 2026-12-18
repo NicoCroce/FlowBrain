@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import { readRegistry } from "@flowbrain/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createSpecsTests, type SpecsRun } from "../src/specs-tests.js";
@@ -38,6 +39,16 @@ describe("the tests of the rules, from Specifications", () => {
     await new Promise((ok) => setTimeout(ok, 200));
     expect((await service().last()).state.status).toBe("done");
   }, 60_000);
+
+  it("says the branch it ran on, and that the clone is on another one now", async () => {
+    const before = await service().last();
+    const api = before.where!.find((x) => x.repo === "shop-api")!;
+    expect(api.commit).toMatch(/^[0-9a-f]{7,}$/);
+    execFileSync("git", ["switch", "-q", "-c", "other"], { cwd: project.api });
+    const after = await service().last();
+    expect(after.where).toEqual(before.where);
+    expect(after.now!.find((x) => x.repo === "shop-api")!.branch).toBe("other");
+  });
 
   it("takes only names of brains, never a path", async () => {
     await expect(service().plan(["../x"])).rejects.toThrow(/brains/);
