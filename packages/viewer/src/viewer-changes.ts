@@ -157,7 +157,8 @@ export const CHANGES_JS = String.raw`
       if (alt && alt.state === "unmet") bits.push(pl(Number(alt.data.pending) || 0, "existing test to review", "existing tests to review", "test existente por revisar", "tests existentes por revisar"));
       if (tests && tests.state === "unmet") { n = Number(tests.data.failed) || 0; bits.push(n ? pl(n, "test fails", "tests fail", "test falla", "tests fallan") : L("The tests failed", "Los tests fallaron")); }
       else if (tests && tests.state === "unknown" && c.analysis !== "failed") bits.push(L("The tests need to run", "Faltan correr los tests"));
-      if (rules && rules.state === "unmet") { n = Number(rules.data.missing) || 0; bits.push(pl(n, "rule with no test", "rules with no test", "regla sin test", "reglas sin test")); }
+      if (rules && Number(rules.data.undescribed)) bits.push(pl(Number(rules.data.undescribed), "file with no rule", "files with no rule", "archivo sin regla", "archivos sin regla"));
+      if (rules && rules.state === "unmet" && Number(rules.data.missing)) { n = Number(rules.data.missing) || 0; bits.push(pl(n, "rule with no test", "rules with no test", "regla sin test", "reglas sin test")); }
       if (cov && cov.state === "unmet" && cov.data.percent != null) bits.push(num(cov.data.percent) + L("% coverage", " % de cobertura"));
     }
     if (!bits.length && ci && ci.state === "unmet") bits.push(L("CI is failing", "El CI no pasa"));
@@ -425,6 +426,8 @@ export const CHANGES_JS = String.raw`
       return why || L("No data.", "Sin dato.");
     }
     if (id === "rules") {
+      var und = Number(x.undescribed) || 0;
+      if (und) return L(pl(und, "file that changes has", "files that change have") + " no rule that says what it fulfills", pl(und, "", "", "archivo que cambia no tiene", "archivos que cambian no tienen") + " ninguna regla que diga qué cumple") + (x.missing ? L("; " + num(x.missing) + " rules have no test", "; " + num(x.missing) + " reglas no tienen test") : "");
       if (st === "met") return L("The " + num(x.total) + " affected rules have a test or are tested by hand", "Las " + num(x.total) + " reglas afectadas tienen test o se prueban a mano");
       if (st === "unmet") return L(num(x.missing) + " of the " + num(x.total) + " affected rules have no test", num(x.missing) + " de las " + num(x.total) + " reglas afectadas no tienen test");
       return why || L("No data.", "Sin dato.");
@@ -480,7 +483,8 @@ export const CHANGES_JS = String.raw`
       var n = toReview(A), first = (A.altered || []).filter(function (t) { return t.level !== "setup" && !t.reviewed; }).length;
       if (n) step(L("Review " + pl(n, "test", "tests") + " that " + (n === 1 ? "was" : "were") + " already there and this change alters", "Revisar " + pl(n, "", "", "test que ya existía y este cambio altera", "tests que ya existían y este cambio altera")) + (first && first < n ? ' <span class="ch-mid">' + L(num(first) + " to look at first", num(first) + " para mirar primero") + "</span>" : ""), link("tests", { show: "altered" }), L("Review", "Revisar"));
       x = sumCheck(d, "rules");
-      if (x.state === "unmet") step(L("Cover " + pl(Number(x.data.missing), "rule with no test", "rules with no test"), "Cubrir " + pl(Number(x.data.missing), "", "", "regla sin test", "reglas sin test")), link("tests"), L("See which", "Ver cuáles"));
+      if (x.state === "unmet" && Number(x.data.undescribed)) step(L("Write the rule of " + pl(Number(x.data.undescribed), "file that changes", "files that change") + ", with its test", "Escribir la regla de " + pl(Number(x.data.undescribed), "", "", "archivo que cambia", "archivos que cambian") + ", con su test"), link("tests"), L("See which", "Ver cuáles"));
+      if (x.state === "unmet" && Number(x.data.missing)) step(L("Cover " + pl(Number(x.data.missing), "rule with no test", "rules with no test"), "Cubrir " + pl(Number(x.data.missing), "", "", "regla sin test", "reglas sin test")), link("tests"), L("See which", "Ver cuáles"));
       x = sumCheck(d, "coverage");
       if (x.state === "unmet") step(L("Raise the coverage: " + num(x.data.percent) + " %, the minimum is " + num(x.data.minimum) + " %", "Subir la cobertura: " + num(x.data.percent) + " %, el mínimo es " + num(x.data.minimum) + " %"), link("code"), L("See the uncovered", "Ver sin cubrir"), ' data-a="unc"');
     }
@@ -513,7 +517,7 @@ export const CHANGES_JS = String.raw`
     if (A) {
       x = sumCheck(d, "rules").data;
       var tot = Number(x.total) || 0, miss = Number(x.missing) || 0;
-      tile(L("Rules with a test", "Reglas con test"), tot ? L(num(tot - miss) + " of " + num(tot), num(tot - miss) + " de " + num(tot)) : "—", tot ? (miss ? L(num(miss) + " with no test", num(miss) + " sin test") : L("None is missing", "No falta ninguna")) : L("No rule is affected", "Ninguna regla afectada"), tot ? (miss ? "warn" : "ch-tok") : "", tot ? segs([[tot - miss, "var(--good)"], [miss, "var(--attention)"]]) : "");
+      tile(L("Rules with a test", "Reglas con test"), tot ? L(num(tot - miss) + " of " + num(tot), num(tot - miss) + " de " + num(tot)) : "—", tot ? (miss ? L(num(miss) + " with no test", num(miss) + " sin test") : L("None is missing", "No falta ninguna")) : (Number(x.undescribed) ? pl(Number(x.undescribed), "file with no rule", "files with no rule", "archivo sin regla", "archivos sin regla") : L("No rule is affected", "Ninguna regla afectada")), tot ? (miss ? "warn" : "ch-tok") : Number(x.undescribed) ? "warn" : "", tot ? segs([[tot - miss, "var(--good)"], [miss, "var(--attention)"]]) : "");
       var all = (A.altered || []).length, left = toReview(A);
       tile(L("Existing tests to review", "Tests existentes por revisar"), num(left), all ? L(num(all - left) + " of " + num(all) + " reviewed", num(all - left) + " de " + num(all) + " revisados") : L("The change alters none", "El cambio no altera ninguno"), left ? "warn" : "ch-tok");
     }
@@ -1003,7 +1007,7 @@ export const CHANGES_JS = String.raw`
   function ruleHtml(x, A) {
     var r = x.r, ty = TYPE(r.type), brain = brainOfId(x.f), says = RV() && RV().rule && RV().rule(x.k, "ch") || { chip: "", links: "", box: "", noTest: "", askTest: "" };
     var mark = failedOf(r) || r.missing || !r.files.length ? '<span class="sp-wrong" aria-hidden="true">✘</span> ' : '<span class="sp-well" aria-hidden="true">✔</span> ';
-    return '<li class="sp-rule" data-spot="r|' + esc(x.k) + '"><p class="sp-text">' + mark + esc(r.text) + ' <span class="chip" title="' + esc(ty[1]) + '">' + esc(ty[0]) + "</span>" + (x.c.twins && brain ? ' <span class="chip">' + esc(brain) + "</span>" : "") + (r.how === "reached" ? ' <span class="chip" title="' + esc(L("Its own code does not change", "Su propio código no cambia")) + '">' + L("Uses code that changed", "Usa código que cambió") + "</span>" : "") + (alteredFor(A, x.f, x.id).length ? ' <span class="chip ch-att" title="' + esc(L("A test that verified it and was already there is altered by this change", "Este cambio altera un test que ya existía y que la verificaba")) + '">' + L("Its existing test changes", "Cambia un test que ya tenía") + "</span>" : "") + says.chip + says.links + "</p>" +
+    return '<li class="sp-rule" data-spot="r|' + esc(x.k) + '"><p class="sp-text">' + mark + esc(r.text) + ' <span class="chip" title="' + esc(ty[1]) + '">' + esc(ty[0]) + "</span>" + (x.c.twins && brain ? ' <span class="chip">' + esc(brain) + "</span>" : "") + (r.page ? " " + chip("ch-att", r.page === "added" ? L("New rule", "Regla nueva") : L("Rewritten rule", "Regla reescrita"), L("This change writes it in the project's pages: read that it says what the code does.", "La escribe este cambio en las páginas del proyecto: leé que diga lo que hace el código.")) : "") + (r.how === "reached" ? ' <span class="chip" title="' + esc(L("Its own code does not change", "Su propio código no cambia")) + '">' + L("Uses code that changed", "Usa código que cambió") + "</span>" : "") + (alteredFor(A, x.f, x.id).length ? ' <span class="chip ch-att" title="' + esc(L("A test that verified it and was already there is altered by this change", "Este cambio altera un test que ya existía y que la verificaba")) + '">' + L("Its existing test changes", "Cambia un test que ya tenía") + "</span>" : "") + says.chip + says.links + "</p>" +
       '<div class="sp-ref"><span class="lbl">' + L("Fulfilled by", "Lo cumple") + "</span><div>" + fulfilledHtml(x) + "</div></div>" +
       '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifiedHtml(x, A, says) + "</div></div>" + says.box + "</li>";
   }

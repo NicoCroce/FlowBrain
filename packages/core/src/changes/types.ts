@@ -238,6 +238,8 @@ export interface ChangeRule {
   type: string;
   /** `changed`: the change touches the code that fulfills it. `reached`: that code uses something the change touches. */
   how: "changed" | "reached";
+  /** The change writes this rule in the project's pages, or rewrites what it says. */
+  page?: "added" | "modified";
   /** `repo-x:path#Ln` of the code that fulfills it, with the brain (`web/repo-x:…`) if its case is in several. */
   files: string[];
   /**

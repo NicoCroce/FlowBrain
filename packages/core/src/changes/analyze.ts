@@ -151,8 +151,10 @@ export function analyzeChange(input: {
   files: ChangeFile[];
   coverage: Pick<CoverageState, "lines" | "files"> | null;
   results: TestResults | null;
+  /** The rules the change writes in its pages, by `feature|rule`. */
+  written?: Map<string, "added" | "modified">;
 }): Pick<ChangeAnalysis, "reach" | "cases" | "sustained" | "withoutCase" | "testFiles" | "notices"> {
-  const { ctx, repo, brain, rawDiff, files, coverage, results } = input;
+  const { ctx, repo, brain, rawDiff, files, coverage, results, written } = input;
   const pre = (id: string) => `${brain}/${id}`;
   const name = (id: string) => ctx.node.get(id)?.name ?? id;
   const notices: string[] = [];
@@ -356,13 +358,14 @@ export function analyzeChange(input: {
     const built = new Map<string, Built>();
     for (const spec of card.specs) {
       const cites = citesOf(spec);
-      const how = affect(spec, cites);
+      const page = written?.get(`${card.id}|${spec.id}`);
+      const how = page ? "changed" : affect(spec, cites);
       if (!how) continue;
       if (spec.broken.length) broken.push(`${card.id}/${spec.id}`);
       built.set(spec.id, {
         cites,
         rule: {
-          id: spec.id, text: spec.text, type: spec.type, how, files: [...spec.files], code: codeOf(cites), tests: testRows(spec),
+          id: spec.id, text: spec.text, type: spec.type, how, ...(page ? { page } : {}), files: [...spec.files], code: codeOf(cites), tests: testRows(spec),
           ...(spec.manual ? { manual: spec.manual } : {}),
           missing: !spec.manual && !spec.tests.length,
         },
@@ -387,7 +390,7 @@ export function analyzeChange(input: {
     const built = new Map<string, Built>();
     for (const spec of card.specs) {
       const cites = citesOf(spec);
-      if (!spec.tests.some((t) => touchedTests.has(t.file)) || affect(spec, cites)) continue;
+      if (!spec.tests.some((t) => touchedTests.has(t.file)) || written?.has(`${card.id}|${spec.id}`) || affect(spec, cites)) continue;
       built.set(spec.id, { cites, rule: { id: spec.id, text: spec.text, type: spec.type, how: "reached", files: [...spec.files], code: codeOf(cites), tests: testRows(spec), missing: false } });
     }
     if (!built.size) continue;

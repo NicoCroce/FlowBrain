@@ -230,3 +230,12 @@ describe("analyzeChange", () => {
     expect(Date.now() - t).toBeLessThan(5000);
   });
 });
+
+describe("the rules a change writes in its pages", () => {
+  it("are of the change even if the code they name does not move, and are said to be new", () => {
+    const nothing = analyzeChange({ ctx: build(), repo: REPO, brain: "b", rawDiff: "", files: [], coverage: null, results: null });
+    expect(nothing.cases).toEqual([]);
+    const o = analyzeChange({ ctx: build(), repo: REPO, brain: "b", rawDiff: "", files: [], coverage: null, results: null, written: new Map([["feat-pay|s1", "added"]]) });
+    expect(o.cases.flatMap((c) => c.rules.map((r) => [r.id, r.how, r.page]))).toEqual([["s1", "changed", "added"]]);
+  });
+});
