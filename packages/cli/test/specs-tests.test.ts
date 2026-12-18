@@ -1,0 +1,45 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readRegistry } from "@flowbrain/core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createSpecsTests, type SpecsRun } from "../src/specs-tests.js";
+import { createProject, type Project } from "./changes/project.js";
+
+let dir: string, project: Project;
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), "flowbrain-specs-tests-"));
+  project = await createProject(dir);
+}, 120_000);
+afterAll(() => rm(dir, { recursive: true, force: true }));
+
+const service = () => createSpecsTests(() => readRegistry(project.registry), { cacheDir: join(dir, "cache") });
+
+describe("the tests of the rules, from Specifications", () => {
+  it("shows what would run before running anything", async () => {
+    const s = service();
+    const plan = await s.plan(undefined);
+    expect(plan.state.status).toBe("never");
+    expect(plan.state.command).toContain("vitest");
+    expect((await s.last()).state.status).toBe("never");
+  });
+
+  it("runs them, gives each rule its result and keeps it for the next time", async () => {
+    const s = service();
+    await s.run(undefined);
+    let run: SpecsRun = await s.last();
+    for (let i = 0; run.state.status === "running" && i < 200; i++) {
+      await new Promise((ok) => setTimeout(ok, 100));
+      run = await s.last();
+    }
+    expect(run.state.status).toBe("done");
+    // Only the tests that are on disk: the pause ones are of a branch that is not checked out.
+    expect(run.rules).toEqual({ "api/feat-subscriptions|charges-today": [{ file: "repo-shop-api:test/renew.test.ts", case: "charges the ones that renew today", result: "passed" }] });
+    await new Promise((ok) => setTimeout(ok, 200));
+    expect((await service().last()).state.status).toBe("done");
+  }, 60_000);
+
+  it("takes only names of brains, never a path", async () => {
+    await expect(service().plan(["../x"])).rejects.toThrow(/brains/);
+  });
+});

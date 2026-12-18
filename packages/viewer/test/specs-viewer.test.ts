@@ -10,7 +10,7 @@ const OF_REQUEST = new Set(["panel", "stage", "close-panel", "remove", "empty", 
 
 /** The Specifications screen, run with a minimal DOM: use cases joined across brains, filters, what is missing and "This is wrong". */
 type Listener = (ev: { target: Record<string, unknown> }) => void;
-function mount(data: Record<string, unknown>, options: { editing?: unknown; fetch?: (url: string, init: { method: string; body: string; headers: Record<string, string> }) => Promise<unknown>; local?: Map<string, string>; lang?: "es" } = {}) {
+function mount(data: Record<string, unknown>, options: { editing?: unknown; fetch?: (url: string, init: { method: string; body: string; headers: Record<string, string> }) => Promise<unknown>; local?: Map<string, string>; lang?: "es"; specs?: (url: string, body?: string) => unknown } = {}) {
   const saved = new Map<string, string>();
   const sessionStorage = { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v) };
   const local = options.local ?? new Map<string, string>();
@@ -36,7 +36,10 @@ function mount(data: Record<string, unknown>, options: { editing?: unknown; fetc
   };
   new Function("window", "document", "sessionStorage", FILTERS_JS)(window, doc, sessionStorage);
   new Function("window", "document", "localStorage", "fetch", REQUEST_JS)(window, doc, localStorage, options.fetch);
-  new Function("window", "document", "sessionStorage", "localStorage", "fetch", SPECS_JS)(window, doc, sessionStorage, localStorage, options.fetch);
+  // The last run of the tests is asked for on showing: answered apart, so each test sees only its own requests.
+  const specsFetch = options.fetch && ((url: string, init: Parameters<NonNullable<typeof options.fetch>>[1]) =>
+    url.startsWith("/api/specs/tests") ? Promise.resolve({ ok: true, json: () => Promise.resolve(options.specs?.(url, init.body) ?? {}) }) : options.fetch!(url, init));
+  new Function("window", "document", "sessionStorage", "localStorage", "fetch", SPECS_JS)(window, doc, sessionStorage, localStorage, specsFetch);
   const root = el("specs");
   let html = "";
   Object.defineProperty(root, "innerHTML", {
@@ -559,5 +562,32 @@ describe("Specifications screen", () => {
     await wait();
     expect(requests.splice(0)).toEqual([{ type: "manual", brain: "front", feature: "feat-pagos", ids: ["motivo"], reason: "se mira en el celular" }]);
     expect(v.list()).toContain("Tested by hand: se mira en el celular");
+  });
+
+  it("runs the tests of the rules: the command is shown first, and each rule gets its result", async () => {
+    const asked: string[] = [];
+    const run = { state: { status: "done", command: "vitest run", folder: "/x", passed: 0, failed: 1, skipped: 0, finished: "2026-01-01T00:00:00Z" }, brains: ["front"], notices: [], rules: {} as Record<string, unknown[]> };
+    const d = data() as { features: Array<{ id: string; specs?: Array<{ id: string; tests: Array<{ file: string; case: string }> }> }> };
+    const f = d.features.find((x) => x.specs?.some((e) => e.tests.length))!, e = f.specs!.find((x) => x.tests.length)!, t = e.tests[0]!, brain = f.id.split("/")[0]!;
+    run.rules[`${f.id}|${e.id}`] = [{ file: t.file.replace(`${brain}/`, ""), case: t.case, result: "failed", error: "expected 1 to be 2" }];
+    const v = mount(d as never, {
+      editing: { token: "t", unapplied: [] },
+      fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }),
+      specs: (url, body) => {
+        asked.push(url);
+        if (url.endsWith("/plan")) return { ...run, state: { ...run.state, status: "never" }, rules: {} };
+        return body ? run : { ...run, state: { ...run.state, status: "never" }, rules: {} };
+      },
+    });
+    const tick = () => new Promise((ok) => setTimeout(ok, 0));
+    await tick();
+    expect(v.page()).toContain("have not been run");
+    v.touch({ "data-action": "run" });
+    await tick();
+    expect(asked).toContain("/api/specs/tests/plan");
+    v.touch({ "data-action": "run-yes" });
+    await tick();
+    expect(v.page()).toContain("1 failed");
+    expect(v.page()).toContain("with a failing test");
   });
 });

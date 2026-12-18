@@ -1,0 +1,203 @@
+import { createHash } from "node:crypto";
+import { mkdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { caseResult, loadContext, QueryError, writeAtomic, type Registry, type TestRunState } from "@flowbrain/core";
+import { approveEngine, enginesOf, noteTried, type LoadedEngine } from "./changes/engines.js";
+import { describePlans, planAll, runAll, type AllTestsResult, type TestPlan, type TestResultsMap } from "./changes/tests-run.js";
+import { brainRepos } from "./plan.js";
+
+/**
+ * The tests of the rules, run from Specifications: those the pages of the chosen brains name, over the code that is on disk.
+ * As with a change, nothing runs until a person asks for it, and the page never sends a path or a command: only brain names.
+ */
+export interface RuleTestResult {
+  /** `repo:path`, as the rule cites it. */
+  file: string;
+  case: string | null;
+  result: "passed" | "failed" | "skipped" | "not_run";
+  error?: string;
+}
+
+export interface SpecsRun {
+  state: TestRunState;
+  /** By `brain/feature|rule`. */
+  rules: Record<string, RuleTestResult[]>;
+  /** The brains it ran, and what could not be run, said as it is. */
+  brains: string[];
+  notices: string[];
+}
+
+export interface SpecsTests {
+  /** The run going on, or the last one of this project on this machine. */
+  last(): Promise<SpecsRun>;
+  /** What would run for these brains (all, without names), to show it before. */
+  plan(brains: unknown): Promise<SpecsRun>;
+  run(brains: unknown, approve?: unknown): Promise<SpecsRun>;
+  cancel(): Promise<SpecsRun>;
+  close(): void;
+}
+
+interface Cited { key: string; brain: string; repo: string; path: string; case: string | null; line?: number }
+interface Planned { brain: string; repo: string; plan: TestPlan; engine?: LoadedEngine }
+
+const never = (): TestRunState => ({ status: "never", command: null, folder: null, passed: 0, failed: 0, skipped: 0 });
+
+export function createSpecsTests(registry: () => Promise<Registry>, options: { cacheDir?: string; plan?: typeof planAll; run?: typeof runAll } = {}): SpecsTests {
+  const cacheDir = options.cacheDir ?? join(tmpdir(), "flowbrain-changes", "specs");
+  const planner = options.plan ?? planAll, runner = options.run ?? runAll;
+  let current: SpecsRun | null = null;
+  let live: { cancel(): void } | null = null;
+  let starting = false, cancelled = false;
+
+  /** One per project: two registries never read each other's last run. */
+  async function lastFile(): Promise<string> {
+    const reg = await registry(), id = createHash("sha256").update(reg.brains.map((b) => b.root).sort().join("\u0000")).digest("hex").slice(0, 24);
+    return join(cacheDir, `${id}.json`);
+  }
+
+  async function prepare(names: unknown): Promise<{ brains: string[]; cited: Cited[]; planned: Planned[]; notices: string[]; why?: string }> {
+    const reg = await registry();
+    if (names !== undefined && (!Array.isArray(names) || names.some((n) => !reg.brain(String(n))))) throw new QueryError("invalid_parameter", "brains must be names of brains of this project");
+    const asked = Array.isArray(names) && names.length ? (names as string[]) : reg.brains.map((b) => b.name);
+    const cited: Cited[] = [], planned: Planned[] = [], notices: string[] = [];
+    let why: string | undefined;
+    for (const name of asked) {
+      const b = reg.brain(name)!;
+      const ctx = await loadContext(b.root).catch(() => null);
+      const mine: Cited[] = [];
+      for (const f of ctx?.code?.cards.values() ?? []) for (const s of f.specs) for (const t of s.tests) {
+        const i = t.file.indexOf(":");
+        if (i > 0) mine.push({ key: `${name}/${f.id}|${s.id}`, brain: name, repo: t.file.slice(0, i), path: t.file.slice(i + 1), case: t.case ?? null });
+      }
+      if (!mine.length) continue;
+      cited.push(...mine);
+      const repos = await brainRepos(b);
+      for (const id of new Set(mine.map((x) => x.repo))) {
+        const repo = repos.find((r) => r.id === id && r.exists);
+        const files = [...new Set(mine.filter((x) => x.repo === id).map((x) => x.path))].sort();
+        if (!repo) {
+          notices.push(`${name}: ${id} is not a repo of this brain on this machine, so its tests do not run: ${files.join(", ")}`);
+          continue;
+        }
+        const engines = (await enginesOf(b, id)).engines;
+        const custom = reg.review.commands[basename(repo.path)];
+        const out = join(cacheDir, "out", `${name}-${id}`);
+        const p = await planner(repo.path, files, { out, ...(custom ? { custom } : {}), engines });
+        if ("why" in p) {
+          why ??= p.why;
+          notices.push(`${name}, ${id}: ${p.why}`);
+          continue;
+        }
+        notices.push(...p.notices.map((n) => `${name}, ${id}: ${n}`));
+        for (const plan of p.plans) {
+          const engine = engines.find((x) => plan.engine && x.ref.id === plan.engine.id && x.ref.repo === plan.engine.repo);
+          planned.push({ brain: name, repo: id, plan, ...(engine ? { engine } : {}) });
+        }
+      }
+    }
+    if (!planned.length) why ??= cited.length ? "none of the tests the rules name can run" : "no rule of these brains has a test yet: ask for them and they run from here";
+    return { brains: asked, cited, planned, notices, ...(planned.length || !why ? {} : { why }) };
+  }
+
+  const shown = (planned: Planned[]) => (planned.length ? describePlans(planned.map((x) => x.plan)) : { command: null, folder: null });
+
+  async function last(): Promise<SpecsRun> {
+    if (!current) {
+      try {
+        current = JSON.parse(await readFile(await lastFile(), "utf8")) as SpecsRun;
+      } catch {
+        return { state: never(), rules: {}, brains: [], notices: [] };
+      }
+    }
+    return current;
+  }
+
+  return {
+    last,
+    async plan(names) {
+      const p = await prepare(names);
+      return { state: { ...never(), ...shown(p.planned), ...(p.why ? { why: p.why } : {}) }, rules: {}, brains: p.brains, notices: p.notices };
+    },
+    async run(names, approve = []) {
+      if (live || starting) return last();
+      starting = true;
+      cancelled = false;
+      try {
+        const p = await prepare(names);
+        if (!p.planned.length) throw new QueryError("invalid_parameter", p.why!);
+        // The command of a profile runs only approved, and only as the person saw it.
+        const seen = new Set(Array.isArray(approve) ? approve : []);
+        for (const x of p.planned) if (x.plan.engine && !x.engine?.ref.approved && !seen.has(x.plan.engine.hash)) throw new QueryError("invalid_parameter", `nobody approved on this machine the command the profile gives for ${x.plan.engine.name}`);
+        for (const x of p.planned) if (x.engine && !x.engine.ref.approved) await approveEngine(x.engine);
+        await rm(join(cacheDir, "out"), { recursive: true, force: true });
+        for (const x of p.planned) await mkdir(join(cacheDir, "out", `${x.brain}-${x.repo}`, String(p.planned.filter((y) => y.brain === x.brain && y.repo === x.repo).indexOf(x))), { recursive: true, mode: 0o700 });
+
+        const state: TestRunState = { status: "running", ...shown(p.planned), started: new Date().toISOString(), passed: 0, failed: 0, skipped: 0 };
+        const run: SpecsRun = (current = { state, rules: {}, brains: p.brains, notices: p.notices });
+        let stop: (() => void) | null = null;
+        live = { cancel: () => { cancelled = true; stop?.(); } };
+
+        void (async () => {
+          // One repo after the other, each on its own: two repos may have a test with the same path.
+          const byRepo = new Map<string, Planned[]>();
+          for (const x of p.planned) (byRepo.get(`${x.brain}|${x.repo}`) ?? byRepo.set(`${x.brain}|${x.repo}`, []).get(`${x.brain}|${x.repo}`)!).push(x);
+          const results = new Map<string, TestResultsMap>(), all: AllTestsResult[] = [];
+          for (const [k, group] of byRepo) {
+            if (cancelled) break;
+            const r = runner(group.map((x) => x.plan), { onOutput: (tail) => { state.output = tail; } });
+            stop = r.cancel;
+            const res = await r.done;
+            all.push(res);
+            if (res.results) results.set(k, res.results);
+            for (const x of group) {
+              const tests = x.plan.tests.flatMap((f) => res.results?.get(f) ?? []);
+              if (x.engine && tests.length) await noteTried(x.engine, { passed: tests.filter((y) => y.result === "passed").length, failed: tests.filter((y) => y.result === "failed").length });
+            }
+          }
+          for (const t of p.cited) {
+            const list = results.get(`${t.brain}|${t.repo}`)?.get(t.path);
+            let one: Omit<RuleTestResult, "file" | "case"> = { result: "not_run" };
+            if (list && !list.some((x) => x.result === "blocked")) {
+              if (t.case !== null) one = caseResult(list, t.case) ?? one;
+              else {
+                const failed = list.find((x) => x.result === "failed");
+                one = failed ? { result: "failed", ...(failed.error ? { error: failed.error } : {}) } : { result: list.every((x) => x.result === "skipped") ? "skipped" : "passed" };
+              }
+            }
+            (run.rules[t.key] ??= []).push({ file: `${t.repo}:${t.path}`, case: t.case, ...one });
+          }
+          const sum = (k: "passed" | "failed" | "skipped") => all.reduce((n, r) => n + r.state[k], 0);
+          const why = all.find((r) => r.state.why)?.state.why;
+          const output = all.filter((r) => r.state.status === "failed").flatMap((r) => (r.state.output ? [r.state.output] : [])).join("\n");
+          const blocked = all.flatMap((r) => (r.state.blocked ? [r.state.blocked] : []));
+          const { output: _, ...rest } = state;
+          run.state = {
+            ...rest,
+            status: cancelled || all.some((r) => r.state.status === "failed") ? "failed" : "done",
+            finished: new Date().toISOString(),
+            passed: sum("passed"), failed: sum("failed"), skipped: sum("skipped"),
+            ...(cancelled ? { why: "cancelled" } : why ? { why } : {}),
+            ...(output ? { output } : {}),
+            ...(blocked.length ? { blocked: { files: blocked.reduce((n, b) => n + b.files, 0), packages: [...new Set(blocked.flatMap((b) => b.packages))].sort() } } : {}),
+          };
+          await mkdir(cacheDir, { recursive: true, mode: 0o700 });
+          await writeAtomic(await lastFile(), JSON.stringify(run));
+        })()
+          .catch((e: Error) => { run.state = { ...run.state, status: "failed", output: e.message, finished: new Date().toISOString() }; })
+          .finally(() => { live = null; });
+        return run;
+      } finally {
+        starting = false;
+      }
+    },
+    async cancel() {
+      if (!live) throw new QueryError("invalid_parameter", "no tests are running");
+      live.cancel();
+      return last();
+    },
+    close() {
+      live?.cancel();
+    },
+  };
+}
