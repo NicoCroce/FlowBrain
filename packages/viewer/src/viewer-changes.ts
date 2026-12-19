@@ -197,7 +197,8 @@ export const CHANGES_JS = String.raw`
   }
   function sharedErrors() {
     var seen = {};
-    return LIST.repos.filter(function (r) { var k = errorKey(r); if (!k || seen[k] || !sameError(r)) return false; seen[k] = true; return true; }).map(function (r) {
+    return LIST.repos.filter(function (r) { var k = errorKey(r); if (!k || seen[k] || !sameError(r) || r.provider) return false; // A known host says it in Connections, once.
+      seen[k] = true; return true; }).map(function (r) {
       var n = LIST.repos.filter(function (x) { return errorKey(x) === errorKey(r); }).length, where = r.provider ? " " + L("on ", "de ") + PROV[r.provider] : "";
       return prsWarn(r.prsError, L("The pull requests of " + num(n) + " repositories" + where + " could not be read", "No se pudieron leer los PRs de " + num(n) + " repositorios" + where));
     }).join("").replace(/class="ch-warn"/g, 'class="ch-warn ch-shared"');
@@ -212,7 +213,7 @@ export const CHANGES_JS = String.raw`
     var syncTitle = r.sync ? L(plural(r.sync.behind, "commit behind", "commits behind") + ", " + plural(r.sync.ahead, "commit ahead", "commits ahead"), plural(r.sync.behind, "commit atrás", "commits atrás") + ", " + plural(r.sync.ahead, "commit adelante", "commits adelante")) : "";
     var out = '<div class="ch-repo"><div class="ch-row ch-sp"><div class="ch-row"><button type="button" class="ch-rt" data-a="repo" data-k="' + i + '" data-f="repo-' + i + '" aria-expanded="' + open + '"><span class="ch-soft" aria-hidden="true">' + (open ? "▾" : "▸") + "</span>" + esc(r.name) + "</button>" +
       '<span class="ch-s ch-soft">' + (r.provider ? PROV[r.provider] || esc(r.provider) : L("No known host", "Sin proveedor conocido")) + '</span><span class="ch-s ch-soft">' + counts + "</span>" +
-      (r.counts.merged > 0 ? '<span class="ch-s ch-soft">' + (r.counts.merged === 1 ? L("1 already merged is not listed", "1 ya mergeada no se lista") : L(num(r.counts.merged) + " already merged are not listed", num(r.counts.merged) + " ya mergeadas no se listan")) + "</span>" : "") +
+      (r.counts.merged > 0 ? '<span class="ch-s ch-soft">' + (r.counts.merged === 1 ? L("1 already merged", "1 ya mergeada") : L(num(r.counts.merged) + " already merged", num(r.counts.merged) + " ya mergeadas")) + "</span>" : "") +
       '</div><div class="ch-row"><span class="ch-branch"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="4" cy="3.5" r="1.8"></circle><circle cx="4" cy="12.5" r="1.8"></circle><circle cx="12" cy="5" r="1.8"></circle><path d="M4 5.3v5.4M12 6.8c0 3-8 1.5-8 4"></path></svg>' + br + '</span><span class="ch-s ch-soft" style="min-width:84px"' + (syncTitle ? ' title="' + esc(syncTitle) + '"' : "") + ">" + esc(sync) + "</span></div></div>";
     if (r.prsError && !sameError(r)) out += prsWarn(r.prsError, L("Its pull requests could not be read", "No se pudieron leer sus PRs"));
     if (r.error) out += '<div class="ch-warn" role="note"><span>' + chip("ch-bad", L("The clone could not be read", "No se pudo leer el clon")) + ' <span class="ch-m">' + esc(r.error) + "</span></span></div>";
@@ -280,15 +281,60 @@ export const CHANGES_JS = String.raw`
     var rows = LIST.changes.filter(function (c) { return byR(c) && byQ(c) && byK(c) && byS(c); }).sort(function (a, b) { return Date.parse(b.updated) - Date.parse(a.updated); });
     if (!LIST.changes.length) return '<p class="ch-mid" style="padding:20px">' + esc(emptyWhy()) + "</p>";
     var th = function (t, w) { return '<th scope="col" style="width:' + w + '%">' + esc(t) + "</th>"; };
-    var body = rows.map(function (c) {
+    var rowOf = function (c) {
       var info = stateInfo(c.state), title = c.title || c.branch || c.repoName;
       var stateName = c.kind !== "pr" && c.state === "none" && !c.unpublished && prsUnread(c) ? L("PRs not read", "PRs sin leer") : info.n;
-      return '<tr data-a="open" data-k="' + esc(c.id) + '"><td><a class="ch-title" href="' + link("summary", null, c.id) + '">' + esc(title) + (c.number != null ? ' <span class="ch-soft">#' + esc(c.number) + "</span>" : "") + '</a><br><span class="ch-m ch-soft">' + esc(c.branch || L("detached commit ", "commit suelto ") + String(c.head || "").slice(0, 7)) + "</span></td>" +
+      var past = c.past ? " " + chip("ch-att", c.past.state === "merged" ? L("#" + c.past.number + " merged: has new commits", "#" + c.past.number + " mergeado: tiene commits nuevos") : L("#" + c.past.number + " declined", "#" + c.past.number + " descartado")) : "";
+      return '<tr data-a="open" data-k="' + esc(c.id) + '"><td><a class="ch-title" href="' + link("summary", null, c.id) + '">' + esc(title) + (c.number != null ? ' <span class="ch-soft">#' + esc(c.number) + "</span>" : "") + "</a>" + past + '<br><span class="ch-m ch-soft">' + esc(c.branch || L("detached commit ", "commit suelto ") + String(c.head || "").slice(0, 7)) + "</span></td>" +
         "<td>" + esc(c.repoName) + '<br><span class="ch-s ch-soft">' + esc(c.author || "") + '</span></td><td><span class="ch-chip ' + info.cls + '">' + esc(stateName) + "</span>" + alteredMark(c) + "</td>" +
         "<td>" + esc(why(c)) + '<br><span class="ch-s ch-soft">' + esc(ciLine(c)) + '</span></td><td class="ch-mid ch-s">' + esc(whenShort(c.updated)) + "</td></tr>";
+    };
+    // By what there is to do with each: review it, publish it, or commit it.
+    var body = [["pr", L("Open pull requests", "PRs abiertos")], ["branch", L("Branches with no pull request", "Ramas sin PR")], ["worktree", L("Uncommitted work and worktrees", "Sin commitear y worktrees")]].map(function (g) {
+      var mine = rows.filter(function (c) { return c.kind === g[0]; });
+      return mine.length ? '<tr class="ch-group"><th scope="colgroup" colspan="5">' + esc(g[1]) + ' <span class="ch-soft">' + num(mine.length) + "</span></th></tr>" + mine.map(rowOf).join("") : "";
     }).join("");
     return unreadNote() + '<table class="ch-t"><thead><tr>' + th(L("Change", "Cambio"), 32) + th(L("Repository and author", "Repositorio y autor"), 18) + th(L("State", "Estado"), 17) + th(L("To approve", "Para aprobar"), 22) + th(L("Last change", "Último cambio"), 11) + "</tr></thead><tbody>" + body + "</tbody></table>" +
-      (rows.length ? "" : '<div class="ch-row" style="padding:20px"><span class="ch-mid">' + L("No change matches the filters.", "Ningún cambio coincide con los filtros.") + '</span><button type="button" class="ch-b" data-a="clear" data-f="clear">' + L("Clear filters", "Quitar filtros") + "</button></div>");
+      (rows.length ? "" : '<div class="ch-row" style="padding:20px"><span class="ch-mid">' + L("No change matches the filters.", "Ningún cambio coincide con los filtros.") + '</span><button type="button" class="ch-b" data-a="clear" data-f="clear">' + L("Clear filters", "Quitar filtros") + "</button></div>") + doneHtml();
+  }
+  // What is over is out of the way, and there for whoever looks for it.
+  function doneHtml() {
+    if (FS || FK) return "";
+    var all = [];
+    LIST.repos.forEach(function (r) { if (!FR || r.id === FR) (r.done || []).forEach(function (d) { if (!FQ || (d.branch + " " + (d.title || "") + " " + r.name).toLowerCase().indexOf(FQ.toLowerCase()) >= 0) all.push({ r: r, d: d }); }); });
+    if (!all.length) return "";
+    return '<details class="tf" data-d="done"' + isOpen("done", false) + "><summary>" + L("Merged or declined", "Mergeadas o descartadas") + ' <span class="ch-soft">' + num(all.length) + '</span></summary><ul class="ch-list">' + all.map(function (x) {
+      var d = x.d, pr = d.number != null ? ' <a href="' + esc(d.url) + '" target="_blank" rel="noopener">#' + esc(d.number) + "</a> " + esc(d.title || "") : "";
+      return "<li>" + chip(d.state === "merged" ? "ch-ok" : "", d.state === "merged" ? L("Merged", "Mergeada") : L("Declined", "Descartada")) + ' <span class="ch-m">' + esc(d.branch) + '</span> <span class="ch-soft">' + esc(x.r.name) + "</span>" + pr + "</li>";
+    }).join("") + "</ul></details>";
+  }
+  // One line per host the project uses, and how to fix the one that does not answer. A token typed here stays on this machine.
+  function connHtml() {
+    if (!LIST) return "";
+    return ["github", "bitbucket"].map(function (p) {
+      var repos = LIST.repos.filter(function (r) { return r.provider === p; });
+      if (!repos.length) return "";
+      var bad = repos.filter(function (r) { return r.prsError; });
+      var head = "<b>" + PROV[p] + "</b> " + chip(bad.length ? "ch-att" : "ch-ok", bad.length ? L("Not connected", "Sin conexión") : L("Connected", "Conectado")) + ' <span class="ch-s ch-soft">' + pl(repos.length, "repository", "repositories", "repositorio", "repositorios") + "</span>";
+      var how = p === "github"
+        ? "<p>" + L("Your own session of the GitHub CLI is used. To sign in, run <code>gh auth login</code> in a terminal and press Refresh.", "Se usa tu sesión de la CLI de GitHub. Para iniciarla, corré <code>gh auth login</code> en una terminal y tocá Actualizar.") + "</p>"
+        : "<p>" + L("Create a token in Bitbucket that can read repositories and pull requests. With an API token, write your account email too; an access token of a repository or workspace goes alone. It is kept on this machine only.", "Creá un token en Bitbucket que pueda leer repositorios y pull requests. Con un API token, escribí también el email de tu cuenta; un access token de repositorio o workspace va solo. Queda guardado solo en esta máquina.") + '</p><p class="ch-row"><input class="ch-sel" id="ch-bb-email" type="email" autocomplete="off" placeholder="' + esc(L("Account email", "Email de la cuenta")) + '" aria-label="' + esc(L("Account email", "Email de la cuenta")) + '"><input class="ch-sel" id="ch-bb-token" type="password" autocomplete="off" placeholder="Token" aria-label="Token"><button type="button" class="ch-b" data-a="bb-save" data-f="bb-save">' + L("Save and try", "Guardar y probar") + '</button><button type="button" class="ch-b" data-a="bb-forget" data-f="bb-forget">' + L("Forget the saved one", "Olvidar el guardado") + '</button></p><p class="ch-s" id="ch-bb-msg" role="status"></p>';
+      return '<details class="tf"' + (bad.length ? " open" : "") + "><summary>" + head + "</summary>" + (bad.length ? '<p class="ch-s ch-mid">' + esc(say(bad[0].prsError.message)) + "</p>" : "") + how + "</details>";
+    }).join("");
+  }
+  var CONN = "";
+  // Repainted only when it says something else: what is being typed is not lost to a refresh.
+  function paintConn() {
+    var h = connHtml(), e = elem("ch-conn");
+    if (!e || (h === CONN && e.innerHTML)) return;
+    CONN = h; e.innerHTML = h; e.hidden = !h;
+  }
+  function saveToken(forget) {
+    var email = elem("ch-bb-email"), token = elem("ch-bb-token"), msg = elem("ch-bb-msg");
+    var say2 = function (t) { if (msg) msg.textContent = t; };
+    if (!forget && !(token && token.value.trim())) return say2(L("Write the token.", "Escribí el token."));
+    say2(L("Trying…", "Probando…"));
+    call("/api/connections/bitbucket", forget ? { token: null } : { email: email.value.trim(), token: token.value.trim() }).then(function (r) { LIST = r; CONN = ""; paintListParts(); }, function (er) { say2(er.message); });
   }
   function topHtml() {
     return (LIST ? '<span class="ch-s ch-soft" id="ch-read">' + L("Read ", "Leído ") + esc(ago(LIST.read)) + "</span>" : "") +
@@ -307,14 +353,14 @@ export const CHANGES_JS = String.raw`
   var setPart = function (id, h) { var e = elem(id); if (e) e.innerHTML = h; };
   function paintListParts() {
     keep(function () {
-      setPart("ch-top", topHtml()); setPart("ch-msg", msgHtml()); setPart("ch-repos", reposHtml());
+      setPart("ch-top", topHtml()); setPart("ch-msg", msgHtml()); paintConn(); setPart("ch-repos", reposHtml());
       setPart("ch-states", statesHtml()); setPart("ch-kinds", kindsHtml()); setPart("ch-repo-box", repoSelectHtml()); setPart("ch-table", tableHtml());
     });
   }
   function paintListFilters() { keep(function () { setPart("ch-states", statesHtml()); setPart("ch-kinds", kindsHtml()); setPart("ch-table", tableHtml()); }); }
   function paintListShell() {
     root.innerHTML = '<div class="ch-row ch-sp"><div><h1>' + L("Changes", "Cambios") + '</h1><p class="ch-mid">' + L("Everything that is open in the project's repositories, whether they are on GitHub or on Bitbucket.", "Todo lo que está abierto en los repositorios del proyecto, estén en GitHub o en Bitbucket.") + '</p></div><div class="ch-row" id="ch-top"></div></div>' +
-      '<div id="ch-msg"></div><section class="ch-card" style="padding:8px 18px" aria-label="' + esc(L("Repositories", "Repositorios")) + '" id="ch-repos"></section>' +
+      '<div id="ch-msg"></div><section class="ch-card" style="padding:8px 18px" aria-label="' + esc(L("Connections", "Conexiones")) + '" id="ch-conn" hidden></section><section class="ch-card" style="padding:8px 18px" aria-label="' + esc(L("Repositories", "Repositorios")) + '" id="ch-repos"></section>' +
       '<div class="ch-states" id="ch-states" role="group" aria-label="' + esc(L("Filter by state", "Filtrar por estado")) + '"></div>' +
       '<section class="ch-col" style="gap:12px"><div class="ch-row"><div class="ch-row" style="gap:6px" id="ch-kinds" role="group" aria-label="' + esc(L("Filter by kind", "Filtrar por tipo")) + '"></div>' +
       '<div id="ch-repo-box"></div>' +
@@ -1539,6 +1585,7 @@ export const CHANGES_JS = String.raw`
   }
   function act(a, k, b) {
     if (a === "repo") { var r = LIST && LIST.repos[Number(k)]; if (r) { OPENREPO[r.id] = !OPENREPO[r.id]; paintListParts(); } return; }
+    if (a === "bb-save" || a === "bb-forget") return saveToken(a === "bb-forget");
     if (a === "state") { FS = FS === k ? "" : k; paintListFilters(); return; }
     if (a === "kind") { FK = k; paintListFilters(); return; }
     if (a === "clear") { FS = ""; FK = ""; FQ = ""; FR = ""; var q = elem("ch-q"); if (q) q.value = ""; var sel = elem("ch-repo"); if (sel) sel.value = ""; paintListFilters(); return; }

@@ -1,8 +1,9 @@
+import { stat } from "node:fs/promises";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createPrReader, parseRemote, PrError, type RemoteRepo } from "../../src/changes/providers.js";
+import { createPrReader, saveBitbucket, parseRemote, PrError, type RemoteRepo } from "../../src/changes/providers.js";
 
 const SECRET = "tok_SECRET_value_123456";
 const gh: RemoteRepo = { provider: "github", host: "github.com", owner: "acme", repo: "shop", url: "https://github.com/acme/shop" };
@@ -197,3 +198,21 @@ describe("Bitbucket Cloud over REST", () => {
     for (const e of [await as(401), await as(403), await as(404), await as(500)]) expect(e.message).not.toContain(SECRET);
   });
 });
+
+describe("the Bitbucket credential saved from the viewer", () => {
+  it("is for its owner only, wins over the environment and can be forgotten", async () => {
+    const home = await mkdtemp(join(tmpdir(), "fb-bb-"));
+    const env = { XDG_CONFIG_HOME: home, APPDATA: home, BITBUCKET_TOKEN: "from-env" };
+    const sent: string[] = [];
+    const fetchFn = (async (_: unknown, init?: RequestInit) => (sent.push(String((init?.headers as Record<string, string>)["Authorization"])), new Response(JSON.stringify({ values: [] })))) as typeof fetch;
+    const read = () => createPrReader({ fetch: fetchFn, env }).closed!({ provider: "bitbucket", host: "bitbucket.org", owner: "a", repo: "b", url: "https://bitbucket.org/a/b" });
+    await saveBitbucket({ email: "", token: "typed" }, env);
+    if (process.platform !== "win32") expect((await stat(join(home, "flowbrain/bitbucket.json"))).mode & 0o777).toBe(0o600);
+    await read();
+    await saveBitbucket(null, env);
+    await read();
+    expect(sent).toEqual(["Bearer typed", "Bearer from-env"]);
+    await rm(home, { recursive: true, force: true });
+  });
+});
+
