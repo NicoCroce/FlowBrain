@@ -576,11 +576,19 @@ export const CHANGES_JS = String.raw`
       return '<p><a href="' + link("summary", null, r.id) + '" style="color:var(--text)"><b style="font-weight:600">' + esc(r.title) + "</b></a>" + (r.number != null ? ' <span class="ch-soft">#' + esc(r.number) + "</span>" : "") + '</p><p class="ch-s ch-mid">' + esc(r.repoName) + (r.provider ? L(", on ", ", en ") + PROV[r.provider] : "") + ". " + L("It uses the same branch name.", "Usa el mismo nombre de rama.") + "</p>";
     }).join("") + "</section>";
   }
+  /** With the brain in another repo, the branch its rules come from: found by itself, or the one a person picks here. */
+  function rulesFromCard(A) {
+    var HOW = { chosen: L("you chose it", "la elegiste vos"), work: L("a work file names it", "la nombra un archivo de trabajo"), name: L("it has the same name", "tiene el mismo nombre"), code: L("its rules name files of this change", "sus reglas nombran archivos de este cambio") };
+    return (A.rulesFrom || []).map(function (x) {
+      return '<section class="ch-card ch-stack" style="gap:8px"><h2>' + L("Rules from the branch", "Reglas desde la rama") + (A.rulesFrom.length > 1 ? " · " + esc(x.brain) : "") + '</h2><p><select data-rules="' + esc(x.brain) + '" aria-label="' + L("Branch of the brain's repository", "Rama del repositorio del cerebro") + '"><option value="">' + L("Find it by itself", "Buscarla solo") + "</option>" +
+        x.branches.map(function (b) { return '<option value="' + esc(b) + '"' + (b === x.branch ? " selected" : "") + ">" + esc(b) + "</option>"; }).join("") + '</select> <span class="ch-soft">' + (x.branch ? HOW[x.by] : L("none found: choose one", "no se encontró ninguna: elegí una")) + "</span></p></section>";
+    }).join("");
+  }
   function summaryHtml() {
     var d = detailOf();
     if (!d) return "";
     var A = anaOf(), c = d.change, pr = c.kind === "pr", ana = ANA[c.id], top = ana && ana.status === "failed" ? failedCard(ana) : !A ? stageCard() : "";
-    return top + (A ? meaningHtml(A) : "") + verdictCard(d) + tilesHtml(d) + madeCard(d) + (A && A.cases.length ? casesCard(A) : "") + (A ? reachCard(A) : "") +
+    return top + (A ? meaningHtml(A) : "") + verdictCard(d) + tilesHtml(d) + (A ? rulesFromCard(A) : "") + madeCard(d) + (A && A.cases.length ? casesCard(A) : "") + (A ? reachCard(A) : "") +
       (pr ? '<div class="ch-two">' + conditionsCard(d) + '<div style="flex:2 1 360px;display:flex;flex-direction:column;gap:20px">' + reviewsCard(c) + relatedCard(d) + "</div></div>" : relatedCard(d)) +
       (c.description ? '<section class="ch-card ch-stack" style="gap:8px"><h2>' + L("Description", "Descripción") + '</h2><p class="ch-desc">' + esc(c.description) + "</p></section>" : "") +
       (A && A.notices.length ? '<section class="ch-card">' + namesBox("sum-not", "<b>" + L("What could not be measured", "Lo que no se pudo medir") + "</b> <span class=\"ch-soft\">" + num(A.notices.length) + "</span>", A.notices.map(function (t) { return esc(say(t)); })) + "</section>" : "");
@@ -1664,6 +1672,12 @@ export const CHANGES_JS = String.raw`
   root.addEventListener("change", function (ev) {
     var t = ev.target;
     if (t && t.id === "ch-repo") { FR = t.value; paintListFilters(); }
+    var brain = t && t.getAttribute && t.getAttribute("data-rules");
+    if (brain && CUR) {
+      var id = CUR.id;
+      ANA[id] = { status: "queued", stage: "wait" }; paintBody(); setPart("ch-tabs", tabsHtml());
+      post("/api/changes/rules-branch", { id: id, brain: brain, branch: t.value || null }, id).then(function (r) { ANA[id] = r; onAnalysis(id); }, function (er) { ANA[id] = { status: "failed", error: er.message }; onAnalysis(id); });
+    }
   });
 
   // ---------- Entry ----------

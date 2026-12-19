@@ -428,7 +428,18 @@ export interface ChangeCovered {
   by: "rule" | "import";
 }
 
+/** Where the rules of a change are read from, for a brain kept in another repository than the code. */
+export interface ChangeRulesFrom {
+  brain: string;
+  branch: string | null;
+  by: "chosen" | "work" | "name" | "code" | null;
+  /** The branches of that repository a person can choose. */
+  branches: string[];
+}
+
 export interface ChangeAnalysis {
+  /** Absent when every brain travels with the code. */
+  rulesFrom?: ChangeRulesFrom[];
   id: string;
   head: string;
   reach: ChangeReach;

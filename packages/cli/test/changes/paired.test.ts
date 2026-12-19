@@ -62,4 +62,20 @@ describe("the rules of a change when the brain is in another repo", () => {
     git("checkout", "-q", "--", ".");
     git("checkout", "-q", "main");
   });
+  it("are those of the branch whose rules name files the change touches, when nothing else says which", async () => {
+    const rule = (id: string, file: string) => PAGE(["list", id]).replace(`text: "Rule ${id}."`, `text: "Rule ${id}."\n    files: ["repo-web:${file}"]`);
+    await commit("docs/age", [[PATH, rule("by-age", "src/age.ts")]]);
+    const find = (files: string[], chosen: string | null = null) => pairedPages(code, join(hub, ".flowbrain/web"), "feat/unnamed", { changed: async () => files.map((f) => `repo-web:${f}`), chosen });
+
+    expect(await find(["src/age.ts"])).toMatchObject({ by: "code", pages: { branch: "docs/age" } });
+    expect((await find(["src/other.ts"])).pages).toBeNull();
+
+    // Two branches with rules about the same file: nothing is guessed, a person chooses.
+    await commit("docs/age-2", [[PATH, rule("by-age-too", "src/age.ts")]]);
+    const two = await find(["src/age.ts"]);
+    expect(two.pages).toBeNull();
+    expect(two.notice).toContain("choose one");
+    expect(two.branches).toEqual(expect.arrayContaining(["docs/age", "docs/age-2", "feat/height"]));
+    expect(await find(["src/age.ts"], "docs/age-2")).toMatchObject({ by: "chosen", pages: { branch: "docs/age-2" } });
+  });
 });

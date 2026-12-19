@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, realpath, rm } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   analysisChecks, analyzeChange, blockAt, changedCoverage, changedLines, changedSymbols, changeState, joinParts, loadContext, parseCoverage, QueryError, relativeReport, scopeDiff, scopeFiles, splitByPrefix, totalCoverage, withoutPrefix, writeAtomic,
-  type AnalysisAnswer, type ChangeAnalysis, type ChangeCheck, type ChangeDetail, type ChangesList, type ChangeSummary, type Context, type ChangeEditable, type ChangeFailure, type CoverageState, type FileCode, type FileDiff, type Registry, type TestRunState, toPosix } from "@flowbrain/core";
+  type AnalysisAnswer, type ChangeAnalysis, type ChangeCheck, type ChangeDetail, type ChangesList, type ChangeSummary, type Context, type ChangeEditable, type ChangeFailure, type ChangeRulesFrom, type CoverageState, type FileCode, type FileDiff, type Registry, type TestRunState, toPosix } from "@flowbrain/core";
 import { testImports } from "@flowbrain/parsers";
 import { diffReader } from "./diff.js";
 import { git } from "./git.js";
@@ -39,6 +39,8 @@ export interface ChangesService {
   /** What to ask an agent so it finds out how the tests of a change run: the request and the brains it writes in. */
   engineRequest(id: unknown): Promise<{ request: string; brains: string[]; label: string }>;
   /** What to ask an agent so it writes the use cases and rules of what a change adds. */
+  /** A person says which branch of the brain's repo carries the rules of a change (`null`: found by itself again). */
+  chooseRulesBranch(id: unknown, brain: unknown, branch: unknown): Promise<AnalysisAnswer>;
   describeRequest(id: unknown): Promise<{ request: string; brains: string[]; label: string }>;
   cancelTests(id: unknown): Promise<TestRunState>;
   /** A cause of failure of the last run, as the analysis has it. */
@@ -308,18 +310,34 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     return (await parts.diff.files(t)).map((f) => (!f.test && engines.some((x) => runsFile(x, f.path)) ? { ...f, test: true, kind: "test" as const } : f));
   }
 
+  /** The branch a person chose for the rules of a change, kept in the brain's own `_build/` (never committed). */
+  const chosenFile = (brainRoot: string) => join(brainRoot, "_build/rules-branch.json");
+  const chosenIn = async (brainRoot: string): Promise<Record<string, string>> => {
+    try {
+      return JSON.parse(await readFile(chosenFile(brainRoot), "utf8")) as Record<string, string>;
+    } catch {
+      return {};
+    }
+  };
+
   /** For each brain of the change kept in another repo, the branch that carries its rules. */
-  async function pairingsOf(t: ChangeTarget): Promise<{ pages: Map<string, PairedPages>; notices: string[] }> {
+  async function pairingsOf(t: ChangeTarget): Promise<{ pages: Map<string, PairedPages>; notices: string[]; from: ChangeRulesFrom[] }> {
     const reg = await registry(), branch = reading?.value.list.changes.find((x) => x.id === t.id)?.branch ?? null;
-    const pages = new Map<string, PairedPages>(), notices: string[] = [];
+    const pages = new Map<string, PairedPages>(), notices: string[] = [], from: ChangeRulesFrom[] = [];
+    let files: string[] | null = null;
     for (const name of new Set(partsOf(t).map((p) => p.brain))) {
       const brain = reg.brain(name);
       if (!brain) continue;
-      const x = await pairedPages(t.clone, brain.root, branch);
+      const changed = async () => {
+        files ??= (await parts.diff.files(t)).map((f) => f.path);
+        return partsOf(t).filter((p) => p.brain === name && p.repoId).flatMap((p) => files!.filter((f) => !p.prefix || f.startsWith(`${p.prefix}/`)).map((f) => `${p.repoId}:${withoutPrefix(f, p.prefix)}`));
+      };
+      const x = await pairedPages(t.clone, brain.root, branch, { changed, chosen: (await chosenIn(brain.root))[t.id] ?? null });
       if (x.pages) pages.set(name, x.pages);
       if (x.notice) notices.push(x.notice);
+      if (x.branches.length) from.push({ brain: name, branch: x.pages?.branch ?? null, by: x.by, branches: x.branches });
     }
-    return { pages, notices: [...new Set(notices)] };
+    return { pages, notices: [...new Set(notices)], from };
   }
 
   async function analyze(r: ChangesReading, t: ChangeTarget, e: Entry): Promise<ChangeAnalysis> {
@@ -380,7 +398,7 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     const reach = reachAcross(a.reach, map, [...new Set(own.map((x) => x.part.brain))]);
     const checks = [...c.checks.filter((x) => x.id === "ci" || x.id === "conflicts"), ...analysisChecks({ altered, cases: a.cases, coverage, run, withoutCase: a.withoutCase })];
     return {
-      ...a, altered, failures: failuresOf(t, a.cases, stored?.results ?? null), reach, id: t.id, head: t.head, coverage, run, map, checks, state: changeState(c.kind, checks, c.reviewers),
+      ...a, altered, failures: failuresOf(t, a.cases, stored?.results ?? null), reach, ...(paired.from.length ? { rulesFrom: paired.from } : {}), id: t.id, head: t.head, coverage, run, map, checks, state: changeState(c.kind, checks, c.reviewers),
       notices: [...new Set([...snap.notices, ...paired.notices, ...notices, ...unread, ...a.notices, ...("why" in plan ? [] : plan.notices)])],
     };
   }
@@ -550,6 +568,22 @@ export function createChangesService(registry: () => Promise<Registry>, options:
       return answer(await enqueue(r, c.id, true));
     },
     runTests: runChangeTests,
+    async chooseRulesBranch(id, brain, branch) {
+      const { r, c } = await find(id);
+      const t = targetOf(r, c);
+      const b = (await registry()).brain(String(brain));
+      const known = (await pairingsOf(t)).from.find((x) => x.brain === brain);
+      if (!b || !known) throw new QueryError("invalid_parameter", "the rules of this change do not come from another repository");
+      if (branch !== null && !(typeof branch === "string" && known.branches.includes(branch))) throw new QueryError("invalid_parameter", "that repository has no such branch");
+      const chosen = await chosenIn(b.root);
+      if (branch === null) delete chosen[c.id];
+      else chosen[c.id] = branch;
+      await mkdir(dirname(chosenFile(b.root)), { recursive: true });
+      await writeFile(chosenFile(b.root), JSON.stringify(chosen, null, 2) + "\n");
+      const e = entries.get(c.id);
+      if (e && (e.status === "done" || e.status === "failed") && !runs.get(e.key)?.live) entries.delete(c.id);
+      return answer(await enqueue(r, c.id, true));
+    },
     async describeRequest(id) {
       const { r, c } = await find(id);
       const t = targetOf(r, c);
