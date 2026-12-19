@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { configHome, type ChangeCi, type ChangeRepo, type ChangeReviewer, type ProviderId } from "@flowbrain/core";
 import { hideCredentials, mapLimit } from "./git.js";
 
@@ -66,8 +66,21 @@ export interface RemotePr {
   conflicts: boolean | null;
 }
 
+/** A pull request that is over: what tells whether a branch of the clone is finished. */
+export interface ClosedPr {
+  number: number;
+  title: string;
+  url: string;
+  branch: string;
+  headSha: string;
+  headRepo: string | null;
+  state: "merged" | "declined";
+}
+
 export interface PrReader {
   open(r: RemoteRepo): Promise<RemotePr[]>;
+  /** The merged and declined ones, all of them. Absent: the reader does not know them. */
+  closed?(r: RemoteRepo): Promise<ClosedPr[]>;
 }
 
 export class PrError extends Error {
@@ -249,6 +262,31 @@ async function githubOpen(r: RemoteRepo, run: (cmd: string, args: string[]) => P
   return out;
 }
 
+const CLOSED_QUERY = `query($owner: String!, $name: String!, $cursor: String) { repository(owner: $owner, name: $name) { pullRequests(states: [MERGED, CLOSED], first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { number title url state headRefName headRefOid headRepository { nameWithOwner } } } } }`;
+
+async function githubClosed(r: RemoteRepo, run: (cmd: string, args: string[]) => Promise<string>): Promise<ClosedPr[]> {
+  const out: ClosedPr[] = [];
+  const own = `${r.owner}/${r.repo}`.toLowerCase();
+  let cursor: string | null = null;
+  for (;;) {
+    let json: Record<string, any>;
+    try {
+      json = JSON.parse(await run("gh", ["api", "graphql", "--hostname", r.host, "-f", `query=${CLOSED_QUERY}`, "-f", `owner=${r.owner}`, "-f", `name=${r.repo}`, ...(cursor ? ["-f", `cursor=${cursor}`] : [])])) as Record<string, any>;
+    } catch (e) {
+      throw classifyGh(e);
+    }
+    const page = json["data"]?.repository?.pullRequests;
+    if (!page) throw new PrError("not_found", "GitHub does not know this repository, or your session cannot see it.");
+    for (const pr of page.nodes ?? []) {
+      if (!pr) continue;
+      const head = text(pr.headRepository?.nameWithOwner);
+      out.push({ number: Number(pr.number), title: String(pr.title ?? ""), url: String(pr.url ?? `${r.url}/pull/${pr.number}`), branch: String(pr.headRefName ?? ""), headSha: String(pr.headRefOid ?? ""), headRepo: head && head.toLowerCase() !== own ? head : null, state: pr.state === "MERGED" ? "merged" : "declined" });
+    }
+    if (!page.pageInfo?.hasNextPage || !page.pageInfo.endCursor) return out;
+    cursor = page.pageInfo.endCursor as string;
+  }
+}
+
 // ─── Bitbucket Cloud ─────────────────────────────────────────────────────────
 
 const BITBUCKET_API = "https://api.bitbucket.org";
@@ -256,19 +294,23 @@ const BITBUCKET_API = "https://api.bitbucket.org";
 /** Where the credentials may come from. Nowhere else is looked at: no git credential helper, no keychain, no `.env`. */
 async function bitbucketAuth(env: NodeJS.ProcessEnv): Promise<string> {
   const basic = (email: string, token: string) => `Basic ${Buffer.from(`${email}:${token}`).toString("base64")}`;
-  if (env["BITBUCKET_TOKEN"]) return `Bearer ${env["BITBUCKET_TOKEN"]}`;
-  if (env["BITBUCKET_EMAIL"] && env["BITBUCKET_API_TOKEN"]) return basic(env["BITBUCKET_EMAIL"], env["BITBUCKET_API_TOKEN"]);
   const home = configHome(env);
   const file = home ? join(home, "flowbrain", "bitbucket.json") : null;
+  let saved: string | null = null;
   if (file) {
     try {
-      const j = JSON.parse(await readFile(file, "utf8")) as { token?: unknown; email?: unknown; api_token?: unknown };
-      if (typeof j.token === "string" && j.token) return `Bearer ${j.token}`;
-      if (typeof j.email === "string" && typeof j.api_token === "string" && j.email && j.api_token) return basic(j.email, j.api_token);
+      const j = JSON.parse(await readFile(file, "utf8")) as { from?: unknown; token?: unknown; email?: unknown; api_token?: unknown };
+      if (typeof j.token === "string" && j.token) saved = `Bearer ${j.token}`;
+      else if (typeof j.email === "string" && typeof j.api_token === "string" && j.email && j.api_token) saved = basic(j.email, j.api_token);
+      // What a person just typed in the viewer is what they mean to use, whatever the terminal had.
+      if (saved && j.from === "viewer") return saved;
     } catch {
       // Missing or unreadable: the same message below says what to create.
     }
   }
+  if (env["BITBUCKET_TOKEN"]) return `Bearer ${env["BITBUCKET_TOKEN"]}`;
+  if (env["BITBUCKET_EMAIL"] && env["BITBUCKET_API_TOKEN"]) return basic(env["BITBUCKET_EMAIL"], env["BITBUCKET_API_TOKEN"]);
+  if (saved) return saved;
   throw new PrError(
     "no_credentials",
     `No Bitbucket credentials. Set BITBUCKET_TOKEN (an access token of the repository, project or workspace), or BITBUCKET_EMAIL and BITBUCKET_API_TOKEN, or create ${file ?? "flowbrain/bitbucket.json in your config folder"} with { "token": "…" } or { "email": "…", "api_token": "…" }. Permission to read repositories and pull requests is enough.`,
@@ -280,7 +322,7 @@ function bitbucketCheck(s: Record<string, any>): Check {
   return { name: text(s["name"]) ?? text(s["key"]) ?? "build", state, url: text(s["url"]) };
 }
 
-async function bitbucketOpen(r: RemoteRepo, fetchFn: typeof fetch, env: NodeJS.ProcessEnv): Promise<RemotePr[]> {
+async function bitbucket(r: RemoteRepo, fetchFn: typeof fetch, env: NodeJS.ProcessEnv) {
   const auth = await bitbucketAuth(env);
   const get = async (url: string): Promise<Record<string, any>> => {
     let res: Response;
@@ -328,6 +370,28 @@ async function bitbucketOpen(r: RemoteRepo, fetchFn: typeof fetch, env: NodeJS.P
   };
 
   const base = `${BITBUCKET_API}/2.0/repositories/${encodeURIComponent(r.owner)}/${encodeURIComponent(r.repo)}/pullrequests`;
+  return { get, all, base };
+}
+
+async function bitbucketClosed(r: RemoteRepo, fetchFn: typeof fetch, env: NodeJS.ProcessEnv): Promise<ClosedPr[]> {
+  const { all, base } = await bitbucket(r, fetchFn, env);
+  const list = await all(`${base}?state=MERGED&state=DECLINED&state=SUPERSEDED&pagelen=50`);
+  return list.map((x) => {
+    const from = text(x["source"]?.repository?.full_name), to = text(x["destination"]?.repository?.full_name);
+    return {
+      number: Number(x["id"]),
+      title: String(x["title"] ?? ""),
+      url: String(x["links"]?.html?.href ?? `${r.url}/pull-requests/${x["id"]}`),
+      branch: String(x["source"]?.branch?.name ?? ""),
+      headSha: String(x["source"]?.commit?.hash ?? ""),
+      headRepo: from && to && from.toLowerCase() !== to.toLowerCase() ? from : null,
+      state: x["state"] === "MERGED" ? "merged" : "declined",
+    } satisfies ClosedPr;
+  });
+}
+
+async function bitbucketOpen(r: RemoteRepo, fetchFn: typeof fetch, env: NodeJS.ProcessEnv): Promise<RemotePr[]> {
+  const { get, all, base } = await bitbucket(r, fetchFn, env);
   const list = await all(`${base}?state=OPEN&pagelen=50`);
   return mapLimit(list, 6, async (item) => {
     const id = Number(item["id"]);
@@ -370,5 +434,20 @@ export function createPrReader(options: { fetch?: typeof fetch; run?: (cmd: stri
     async open(r) {
       return r.provider === "github" ? githubOpen(r, run) : bitbucketOpen(r, fetchFn, env);
     },
+    async closed(r) {
+      return r.provider === "github" ? githubClosed(r, run) : bitbucketClosed(r, fetchFn, env);
+    },
   };
+}
+
+/** Keeps the Bitbucket credential a person typed in the viewer, readable only by them; `null` removes it. */
+export async function saveBitbucket(credential: { email: string; token: string } | null, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  const home = configHome(env);
+  if (!home) throw new Error("There is no config folder to keep the credential in.");
+  const file = join(home, "flowbrain", "bitbucket.json");
+  if (!credential) return void (await rm(file, { force: true }));
+  const { email, token } = credential;
+  await mkdir(dirname(file), { recursive: true });
+  await rm(file, { force: true });
+  await writeFile(file, JSON.stringify({ from: "viewer", ...(email ? { email, api_token: token } : { token }) }) + "\n", { mode: 0o600 });
 }

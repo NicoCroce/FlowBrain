@@ -42,6 +42,8 @@ export interface ChangeRepo {
   sync: { ahead: number; behind: number } | null;
   worktrees: ChangeWorktree[];
   counts: { prs: number; branches: number; worktrees: number; merged: number };
+  /** Branches of the clone that are over: merged, or with their pull request declined. */
+  done?: Array<{ branch: string; state: "merged" | "declined"; number: number | null; url: string | null; title: string | null }>;
   /** Why its pull requests could not be read (no session, no token, no network, no remote…). `null`: they were read. */
   prsError: { code: "no_remote" | "unknown_host" | "no_cli" | "no_credentials" | "denied" | "not_found" | "network" | "other"; message: string } | null;
   /** Why the clone itself could not be read. */
@@ -71,6 +73,8 @@ export interface ChangeCheck {
 }
 
 export interface ChangeSummary {
+  /** A branch with no open pull request that had one: declined, or merged and with commits after it. */
+  past?: { number: number; state: "merged" | "declined"; url: string };
   /** `<repo id>~pr~<number>`, `<repo id>~branch~<name>` or `<repo id>~worktree~<folder name>`. The server resolves it against its own list: it never reads a path from it. */
   id: string;
   kind: ChangeKind;

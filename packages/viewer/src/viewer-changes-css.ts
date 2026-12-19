@@ -61,6 +61,7 @@ export const CHANGES_CSS = String.raw`
 .ch-branch { display: inline-flex; gap: 7px; align-items: center; }
 .ch-warn { margin: 4px 0 6px 26px; padding: 8px 12px; border: 1px solid var(--attention-border); border-radius: 10px; background: #1A1608; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
 .ch-warn.ch-shared { margin: 0 0 12px; }
+.ch-t tr.ch-group th { padding-top: 18px; text-align: left; font-size: 13px; }
 .ch-wts { display: flex; flex-direction: column; gap: 6px; padding: 6px 0 10px 26px; }
 .ch-states { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
 #changes button.ch-state { display: flex; align-items: center; justify-content: flex-start; gap: 16px; min-height: 80px; padding: 14px 18px; border: 1px solid var(--border2); border-radius: 10px; background: var(--card); color: var(--text); font: 500 13px var(--sans); cursor: pointer; text-align: left; }

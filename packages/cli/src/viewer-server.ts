@@ -1,3 +1,4 @@
+import { saveBitbucket } from "./changes/providers.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -182,6 +183,14 @@ export function createViewerServer(folder: string, options: { token?: string; ag
     }
     if (!url.pathname.startsWith("/api/")) throw new ErrorHttp(404, "not found");
     if (!tokenValid(req)) throw new ErrorHttp(403, "the edit token is missing or is not this session's: reload the page");
+    // The token goes to a file only its owner reads; it is never answered back nor written in a log.
+    if (req.method === "POST" && url.pathname === "/api/connections/bitbucket") {
+      const b = await bodyJson(req);
+      const token = typeof b["token"] === "string" ? b["token"].trim() : "", email = typeof b["email"] === "string" ? b["email"].trim() : "";
+      if (b["token"] !== null && (!token || token.length > 2000 || email.length > 320 || /\s/.test(token + email))) throw new ErrorHttp(400, "write the token (and the account email, for an API token), without spaces");
+      await saveBitbucket(b["token"] === null ? null : { email, token });
+      return { json: await changes.list(true) };
+    }
     if (url.pathname === "/api/changes" || url.pathname.startsWith("/api/changes/")) {
       const what = url.pathname.slice("/api/changes".length), id = url.searchParams.get("id");
       if (req.method === "GET") {

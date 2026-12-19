@@ -3,7 +3,7 @@ import { basename, normalize, relative } from "node:path";
 import { toPosix, type ChangeCheck, type ChangeCi, type ChangeKind, type ChangeRepo, type ChangeSummary, type ChangeWorktree, type Registry } from "@flowbrain/core";
 import { indexedRepos } from "../state.js";
 import { git, hideCredentials, mapLimit } from "./git.js";
-import { createPrReader, parseRemote, PrError, type PrReader, type RemotePr, type RemoteRepo } from "./providers.js";
+import { createPrReader, parseRemote, PrError, type ClosedPr, type PrReader, type RemotePr, type RemoteRepo } from "./providers.js";
 import type { ChangePart, ChangesReading, ChangeTarget } from "./target.js";
 
 /**
@@ -282,6 +282,15 @@ async function readRepo(entry: CloneEntry, reader: PrReader, doFetch: boolean): 
 
   const fetched = await fetchPrs(top, remote, parsed, prs, doFetch);
 
+  // The pull requests that are over, by branch: the last one of each says how the branch ended. Without them git alone says it.
+  const over = new Map<string, ClosedPr>();
+  if (parsed && !prsError && reader.closed && [...refs.keys()].some((n) => n !== def)) {
+    for (const p of await reader.closed(parsed).catch(() => [] as ClosedPr[])) {
+      if (p.headRepo === null && (over.get(p.branch)?.number ?? 0) < p.number) over.set(p.branch, p);
+    }
+  }
+  const done: NonNullable<ChangeRepo["done"]> = [];
+
   // The checkout of the clone itself, by real path.
   const topReal = await real(top);
   const own = (await Promise.all(checkouts.map(async (c) => ((await real(c.path)) === topReal ? c : null)))).find((c) => c) ?? null;
@@ -354,7 +363,16 @@ async function readRepo(entry: CloneEntry, reader: PrReader, doFetch: boolean): 
     }
     const ahead = mergeSha ? await countAhead(top, mergeSha, tip.sha) : null;
     const isPr = prBranches.has(name);
-    if (!isPr && (ahead === 0 || (mergeSha && (await isInside(top, mergeSha, tip.sha))))) return void merged++;
+    const last = isPr ? undefined : over.get(name);
+    // Its pull request is over and nothing was added to the branch since.
+    const ended = !!last && !!last.headSha && (tip.sha.startsWith(last.headSha) || (await isInside(top, last.headSha, tip.sha)));
+    const inBase = !isPr && (ahead === 0 || (!!mergeSha && (await isInside(top, mergeSha, tip.sha))));
+    if (inBase || ended) {
+      const state = inBase ? "merged" : last!.state;
+      done.push({ branch: name, state, number: last?.number ?? null, url: last?.url ?? null, title: last?.title ?? null });
+      if (state === "merged") merged++;
+      return;
+    }
     unmerged++;
     if (isPr) return;
     const place = byBranch(name);
@@ -364,7 +382,7 @@ async function readRepo(entry: CloneEntry, reader: PrReader, doFetch: boolean): 
     const uncommitted = !!place && (place.dirty ?? 0) > 0;
     drafts.push(
       mk(
-        { ...baseCommon, id, kind: "branch", kinds: added(place) ? ["branch", "worktree"] : ["branch"], number: null, title: name, description: null, url: b.remote ? branchUrl(parsed, name) : null, draft: false, branch: name, base: def, head: tip.sha, author: tip.author || null, updated: updatedOf(tip.date, uncommitted ? place : null), commits: ahead, worktree: place ? wtOf(place) : null, ahead, unpublished: !b.remote },
+        { ...baseCommon, id, kind: "branch", kinds: added(place) ? ["branch", "worktree"] : ["branch"], number: null, title: name, description: null, url: b.remote ? branchUrl(parsed, name) : null, draft: false, branch: name, base: def, head: tip.sha, author: tip.author || null, updated: updatedOf(tip.date, uncommitted ? place : null), commits: ahead, worktree: place ? wtOf(place) : null, ahead, unpublished: !b.remote, ...(last ? { past: { number: last.number, state: last.state, url: last.url } } : {}) },
         { target: targetOf(id, tip.sha, base, place, uncommitted), hostConflicts: null, why: null, baseSha: mergeSha },
       ),
     );
@@ -408,6 +426,7 @@ async function readRepo(entry: CloneEntry, reader: PrReader, doFetch: boolean): 
     sync,
     worktrees,
     counts: { prs: prs.length, branches: unmerged + (def && defInfo ? 1 : 0), worktrees: checkouts.length, merged },
+    ...(done.length ? { done: done.sort((a, b) => (b.number ?? 0) - (a.number ?? 0) || a.branch.localeCompare(b.branch)) } : {}),
     prsError,
   };
   return { repo, drafts };
