@@ -925,7 +925,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
   var $ = function (id) { return document.getElementById(id); };
   var sw = function (t) { return '<span class="sw" style="background:' + col(t) + '"></span>'; };
   var on = function (b) { return b ? " on" : ""; };
-  function select(id) { if (S.selId !== id) { S.allItem = {}; S.tabC = null; S.allTables = false; } S.selId = id; computePath(id); computeIso(id); ui(); }
+  function select(id) { if (HERO && id) { HERO(id); return; } if (S.selId !== id) { S.allItem = {}; S.tabC = null; S.allTables = false; } S.selId = id; computePath(id); computeIso(id); ui(); }
   function goTo(id) {
     var n = by[id];
     if (!n) return;
@@ -1218,17 +1218,17 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     if (!asa) return;
     var put = function (w) { app.style.setProperty("--right", Math.round(Math.max(260, Math.min(window.innerWidth * 0.6, w))) + "px"); };
     try { var previous = Number(localStorage.getItem("flowbrain-m3-right")); if (previous) put(previous); } catch (e) { /* sin almacenamiento */ }
-    var move = function (ev) { put(window.innerWidth - ev.clientX); ev.preventDefault(); };
+    var move = function (ev) { put(app.getBoundingClientRect().right - ev.clientX); ev.preventDefault(); };
     var drop = function () {
       window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", drop); asa.classList.remove("on");
-      try { localStorage.setItem("flowbrain-m3-right", String(parseInt(app.style.getPropertyValue("--right"), 10) || 300)); } catch (e) { /* sin almacenamiento */ }
+      try { localStorage.setItem("flowbrain-m3-right", String(parseInt(app.style.getPropertyValue("--right"), 10) || 0)); } catch (e) { /* sin almacenamiento */ }
     };
     asa.addEventListener("pointerdown", function (ev) { asa.classList.add("on"); window.addEventListener("pointermove", move); window.addEventListener("pointerup", drop); ev.preventDefault(); });
-    asa.addEventListener("dblclick", function () { put(300); drop(); });
+    asa.addEventListener("dblclick", function () { app.style.removeProperty("--right"); drop(); });
     // With the keyboard: arrows left and right (←: wider, the edge goes left), Home returns to the original width.
     asa.addEventListener("keydown", function (ev) {
-      var w = parseInt(app.style.getPropertyValue("--right"), 10) || 300;
-      if (ev.key === "ArrowLeft") put(w + 30); else if (ev.key === "ArrowRight") put(w - 30); else if (ev.key === "Home") put(300); else return;
+      var w = parseInt(app.style.getPropertyValue("--right"), 10) || app.querySelector(".m3-right").offsetWidth;
+      if (ev.key === "ArrowLeft") put(w + 30); else if (ev.key === "ArrowRight") put(w - 30); else if (ev.key === "Home") app.style.removeProperty("--right"); else return;
       ev.preventDefault(); drop();
     });
   })();
@@ -1379,10 +1379,37 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
   // On changing language: the type names and all the panels (the canvas repaints itself on every frame).
   if (window.brainI18n) window.brainI18n.onChange(function () { relabel(); ui(); results(); panelLeft.relabel(); });
 
+  // ---------- The map inside another screen ----------
+  // The same map and the same trace, drawn inside a page: there is one, and it moves to where it is seen. "hero" is only the
+  // brains (Home); "solo" is a piece's trace with its card. Whoever embeds it calls release() before repainting its page.
+  var appEl = document.getElementById("app"), SLOT = null, HERO = null;
+  var refit = function () { if (TZ && MODE_TZ === "diagram" && DG && DG.svg && DG.svg.clientWidth) { buildDiagram(); adjustDiagram(); } };
+  if (typeof ResizeObserver !== "undefined" && canvas.parentElement) { var WAS = 0; new ResizeObserver(function () { var w = canvas.parentElement.clientWidth; if (Math.abs(w - WAS) > 4) { WAS = w; requestAnimationFrame(refit); } }).observe(canvas.parentElement); }
+  function embed(host, o) {
+    release();
+    if (!host || !appEl || !appEl.parentNode) return false;
+    if (!SLOT) { SLOT = document.createComment("map"); appEl.parentNode.insertBefore(SLOT, appEl); }
+    host.appendChild(appEl);
+    appEl.classList.remove("hidden"); appEl.classList.add(o.mode);
+    HERO = o.pick || null; MARKED = o.marks || null;
+    showMap();
+    if (o.id) { MODE_TZ = "diagram"; enterTrace(o.id); if (!TZ || TZ.id !== o.id) { release(); return false; } }
+    else if (TZ) exitTrace();
+    if (o.mode === "hero") { S.selId = null; computePath(null); S.rotating = true; recenter(); }
+    return true;
+  }
+  function release() {
+    HERO = null;
+    if (!SLOT || appEl.parentNode === SLOT.parentNode) return;
+    SLOT.parentNode.insertBefore(appEl, SLOT.nextSibling);
+    appEl.classList.add("hidden"); appEl.classList.remove("hero"); appEl.classList.remove("solo");
+    MARKED = null;
+    if (TZ) exitTrace();
+  }
   function showMap() { if (!running) { running = true; loop(); } }
   // A brain's color, by its number or name: the same as the 3D map on every screen.
   var brainColor = function (v) { var i = typeof v === "number" || /^\d+$/.test(String(v)) ? Number(v) : BRAINS.map(function (c) { return c.name; }).indexOf(String(v)); return i >= 0 && MULTI ? colorC(i) : ""; };
-  window.viewerBrain = { D: D, byId: byId, esc: esc, color: color, brainColor: brainColor, focus: function (id) { showMap(); goTo(id); }, showMap: showMap,
+  window.viewerBrain = { D: D, byId: byId, esc: esc, color: color, brainColor: brainColor, focus: function (id) { showMap(); goTo(id); }, showMap: showMap, embed: embed, release: release, labelOf: function (t) { return TYPE[t] || null; },
     // With "mode" ("diagram" or "brains") it opens the trace in that view; if the piece has no chain, it stays chosen on the map.
     openTrace: function (id, mode) {
       showMap();

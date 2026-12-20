@@ -551,12 +551,12 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 a.nb { text-decoration: none; }
 
 /* Mapa 3D */
-#app { position: relative; display: grid; grid-template-columns: 280px minmax(0, 1fr) var(--right, 300px); height: calc(100vh - 56px); min-height: 640px; }
+#app { position: relative; display: grid; grid-template-columns: 280px minmax(0, 1fr) var(--right, clamp(360px, 36%, 540px)); height: calc(100vh - 56px); min-height: 640px; }
 /* Collapsible left panel: fixed (as always), folded (the canvas takes everything) or peeking over the canvas on hovering or focus. */
 #m3-left-btn { position: absolute; top: 14px; left: 294px; z-index: 22; width: 36px; padding: 0; justify-content: center; }
 #m3-left-btn svg { display: block; }
 #m3-border { display: none; position: absolute; top: 0; left: 0; bottom: 0; width: 12px; z-index: 19; }
-#app.left-folded { grid-template-columns: minmax(0, 1fr) var(--right, 300px); }
+#app.left-folded { grid-template-columns: minmax(0, 1fr) var(--right, clamp(360px, 36%, 540px)); }
 #app.left-folded #m3-border { display: block; }
 #app.left-folded #m3-left-btn { left: 14px; }
 #app.left-folded .m3-left { position: absolute; top: 0; left: 0; bottom: 0; width: 280px; z-index: 20; visibility: hidden; transform: translateX(-100%); padding-top: 62px; border-right: 1px solid var(--border); box-shadow: 12px 0 32px rgba(0,0,0,.45); transition: transform .18s ease, visibility 0s linear .18s; }

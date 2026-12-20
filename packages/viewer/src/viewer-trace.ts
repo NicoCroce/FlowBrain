@@ -16,7 +16,9 @@
 export const TRACE_VIEWS_JS = String.raw`
   // ---------- Diagrama (2D) ----------
   var DG = null;
-  var DG_NW = 206, DG_NH = 46, DG_GY = 12, DG_GX = 58, DG_PAD = 26, DG_TIT = 46, DG_GB = 150, DG_ROWS = 14;
+  // Set by whoever embeds the diagram (an open change): which pieces it touches.
+  var MARKED = null;
+  var DG_NW = 206, DG_NH = 46, DG_GY = 12, DG_GX = 58, DG_PAD = 48, DG_TIT = 46, DG_GB = 150, DG_ROWS = 14;
   /** The brains of the chain in the direction of the jumps: first the one that calls others the most and receives the least. */
   function brainsInOrder(r) {
     var cs = [], balance = {}, idx = {};
@@ -152,7 +154,87 @@ export const TRACE_VIEWS_JS = String.raw`
         col.nodes.forEach(function (x, i) { pos[x.id] = { x: col.x + Math.floor(i / DG_ROWS) * (DG_NW + 16), y: y0 + (i % DG_ROWS) * (col.rh + DG_GY), w: DG_NW, h: x.strip ? col.rh : DG_NH, n: x }; });
       });
     });
-    return { idx: idx, pos: pos, boxes: boxes, width: Math.max(1, x0 - DG_GB), height: heightMax };
+    var placed = { idx: idx, pos: pos, boxes: boxes, width: Math.max(1, x0 - DG_GB), height: heightMax };
+    return DG && DG.svg && boxes.length ? reflow(placed, r.edges) : placed;
+  }
+  // ---------- The diagram adapts to its space ----------
+  // It tries the ways to place the brains (side by side or one under the other) and to split a long brain into bands,
+  // and keeps the one that leaves the largest boxes in the canvas there is.
+  var DG_BG = 66, DG_RG = 92;
+  function roomDg() { var m = measureSvg(), g = DG.host.querySelector(".tz-dg-guide"), small = m.w < 560; return { w: m.w, h: m.h, side: small ? 12 : 24, top: 112, bottom: (g && g.offsetHeight && !small ? g.offsetHeight : 0) + 28 }; }
+  function widthCols(cols) { return cols.reduce(function (s, c) { return s + c.width + DG_GX; }, -DG_GX); }
+  function bodyCols(cols) { return cols.reduce(function (h, c) { return Math.max(h, c.rows * (c.rh + DG_GY) - DG_GY); }, 0); }
+  function cutsOf(list, parts, cost) {
+    var best = null;
+    var go = function (from, left, acc) {
+      if (left === 1) { var all = acc.concat([list.slice(from)]), c = cost(all); if (!best || c < best.c) best = { c: c, parts: all }; return; }
+      for (var i = from + 1; i <= list.length - left + 1; i++) go(i, left - 1, acc.concat([list.slice(from, i)]));
+    };
+    go(0, parts, []);
+    return best.parts;
+  }
+  function reflow(M, edges) {
+    var R = roomDg(), aw = Math.max(260, R.w - R.side * 2), ah = Math.max(220, R.h - R.top - R.bottom), best = null;
+    var forms = M.boxes.map(function (box) {
+      var out = [];
+      for (var n = 1; n <= Math.min(3, box.cols.length); n++) {
+        var bands = cutsOf(box.cols, n, function (ps) {
+          var at = {}; ps.forEach(function (cols, i) { cols.forEach(function (c) { c.nodes.forEach(function (x) { at[x.id] = i; }); }); });
+          return Math.max.apply(null, ps.map(widthCols)) + 60 * edges.filter(function (e) { return at[e.from] !== undefined && at[e.to] !== undefined && at[e.from] !== at[e.to]; }).length;
+        });
+        out.push({ bands: bands, w: Math.max.apply(null, bands.map(widthCols)) + DG_PAD * 2, h: DG_TIT + DG_PAD + bands.reduce(function (s, b) { return s + 22 + bodyCols(b); }, 0) + (n - 1) * DG_BG, n: n });
+      }
+      return out;
+    });
+    var consider = function (pick) {
+      for (var r = 1; r <= pick.length; r++) {
+        var wide = function (row) { return row.reduce(function (s, f) { return s + f.w + DG_GB; }, -DG_GB); };
+        var rows = cutsOf(pick, r, function (ps) { return Math.max.apply(null, ps.map(wide)); });
+        var W = Math.max.apply(null, rows.map(wide)), H = rows.reduce(function (s, row) { return s + Math.max.apply(null, row.map(function (f) { return f.h; })) + DG_RG; }, -DG_RG);
+        var score = Math.min(1.2, aw / W, ah / H) * Math.pow(0.96, pick.reduce(function (s, f) { return s + f.n - 1; }, 0));
+        // Split into bands, brains side by side would make the jump cross over the boxes: they go one under the other.
+        if (r < pick.length && pick.some(function (f) { return f.n > 1; })) score *= 0.7;
+        if (!best || score > best.score * 1.02) best = { score: score, rows: rows, pick: pick, W: W, H: H, wide: wide };
+      }
+    };
+    if (forms.length <= 4) (function go(i, acc) { if (i === forms.length) { consider(acc); return; } forms[i].forEach(function (f) { go(i + 1, acc.concat([f])); }); })(0, []);
+    else [0, 1, 2].forEach(function (n) { consider(forms.map(function (fs) { return fs[Math.min(n, fs.length - 1)]; })); });
+    var y = 0;
+    best.rows.forEach(function (row, ri) {
+      var x = (best.W - best.wide(row)) / 2, hr = Math.max.apply(null, row.map(function (f) { return f.h; }));
+      row.forEach(function (f) {
+        var box = M.boxes[best.pick.indexOf(f)], top = y + (hr - f.h) / 2, by0 = top + DG_TIT;
+        box.x = x; box.y = top; box.width = f.w; box.height = f.h;
+        f.bands.forEach(function (cols, bi) {
+          var h = bodyCols(cols), band = { row: ri, box: box, y: by0, above: bi ? by0 - DG_BG / 2 : y - DG_RG / 2, below: bi < f.bands.length - 1 ? by0 + 22 + h + DG_BG / 2 : y + hr + DG_RG / 2 }, cx = x + DG_PAD;
+          cols.forEach(function (c) {
+            c.x = cx; c.y = by0 + 6;
+            var y0 = by0 + 22 + (h - (c.rows * (c.rh + DG_GY) - DG_GY)) / 2;
+            c.nodes.forEach(function (n, i) { var p = M.pos[n.id]; p.x = c.x + Math.floor(i / DG_ROWS) * (DG_NW + 16); p.y = y0 + (i % DG_ROWS) * (c.rh + DG_GY); p.band = band; });
+            cx += c.width + DG_GX;
+          });
+          by0 += 22 + h + DG_BG;
+        });
+        x += f.w + DG_GB;
+      });
+      y += hr + DG_RG;
+    });
+    M.width = best.W; M.height = best.H; M.lanes = {};
+    return M;
+  }
+  /** An arrow that changes band or brain goes down the aisle left between the two, without passing over the boxes. */
+  function routeDg(p, q, from) {
+    var a = p.band, b = q.band;
+    if (a === b || (a.row === b.row && a.box !== b.box && q.x > p.x + p.w)) return curveDg(p, q);
+    var gy = b.y > a.y ? b.above : b.below, g = DG.map.lanes[gy] = DG.map.lanes[gy] || { n: 0, of: {} };
+    if (g.of[from] === undefined) g.of[from] = g.n++;
+    var l = g.of[from] % 7, y = gy + (l % 2 ? 1 : -1) * Math.ceil(l / 2) * 7, sx = p.x + p.w, sy = p.y + p.h / 2, tx = q.x, ty = q.y + q.h / 2, ex = sx + 11 + l * 4.5, ix = tx - 16 - l * 3.6;
+    var pts = [[sx, sy], [ex, sy], [ex, y], [ix, y], [ix, ty], [tx, ty]], d = "M" + sx + "," + sy;
+    for (var i = 1; i < pts.length - 1; i++) {
+      var A = pts[i - 1], B = pts[i], C = pts[i + 1], la = Math.abs(B[0] - A[0]) + Math.abs(B[1] - A[1]), lc = Math.abs(C[0] - B[0]) + Math.abs(C[1] - B[1]), r = Math.min(12, la / 2, lc / 2), sg = Math.sign;
+      d += " L" + (B[0] - sg(B[0] - A[0]) * r) + "," + (B[1] - sg(B[1] - A[1]) * r) + " Q" + B[0] + "," + B[1] + " " + (B[0] + sg(C[0] - B[0]) * r) + "," + (B[1] + sg(C[1] - B[1]) * r);
+    }
+    return { d: d + " L" + tx + "," + ty, mx: (ex + ix) / 2, my: y, sx: sx, sy: sy };
   }
   function hostDiagram() {
     if (DG && DG.host) return DG.host;
@@ -231,15 +313,15 @@ export const TRACE_VIEWS_JS = String.raw`
   function measureSvg() { var r = DG.svg.getBoundingClientRect(); return { w: r.width || 800, h: r.height || 600 }; }
   function adjustDiagram() {
     if (!DG || !DG.map) return;
-    var m = measureSvg(), M = DG.map, k = Math.min(1.2, Math.min((m.w - 80) / M.width, (m.h - 120) / M.height));
-    DG.k = Math.max(0.12, k); DG.x = (m.w - M.width * DG.k) / 2; DG.y = (m.h - M.height * DG.k) / 2 + 18;
+    var m = roomDg(), M = DG.map, ah = m.h - m.top - m.bottom, k = Math.min(1.2, Math.min((m.w - m.side * 2) / M.width, ah / M.height));
+    DG.k = Math.max(0.12, k); DG.x = (m.w - M.width * DG.k) / 2; DG.y = m.top + (ah - M.height * DG.k) / 2;
     transform();
   }
   /** Centers a piece; if the whole diagram fits at a readable size, it shows it whole. */
   function centerIn(id, ifEntersAll) {
     if (!DG || !DG.map) return;
     var m = measureSvg(), M = DG.map, p = M.pos[id], kAll = Math.min((m.w - 80) / M.width, (m.h - 120) / M.height);
-    if (ifEntersAll && kAll >= 0.62) { adjustDiagram(); return; }
+    if (ifEntersAll && kAll >= 0.3) { adjustDiagram(); return; }
     // A piece without a box (a badge, a strip chip): it goes to the first box that uses it, or the diagram stays as it is.
     if (!p && DG.uses && DG.uses[id]) p = M.pos[DG.uses[id][0]];
     if (!p) { if (ifEntersAll) adjustDiagram(); return; }
@@ -385,7 +467,7 @@ export const TRACE_VIEWS_JS = String.raw`
     r.edges.forEach(function (a) {
       var p = M.pos[a.from], q = M.pos[a.to];
       if (!p || !q) return;
-      var cv = curveDg(p, q), k = a.from + "\u0000" + a.to;
+      var cv = routeDg(p, q, a.from), k = a.from + "\u0000" + a.to;
       if (ya[k]) return; ya[k] = true;
       var sl = outputs[a.from] = outputs[a.from] || {};
       sl[(cv.sx - p.x) + "," + (cv.sy - p.y)] = true;
@@ -460,6 +542,13 @@ export const TRACE_VIEWS_JS = String.raw`
         el("title", {}, em).textContent = rest.map(titleInsignia).join("\n") + L("\nIts card lists them all.", "\nSu ficha las lista todas.");
         el("rect", { x: xr - wm, y: -8, width: wm, height: 15, rx: 7.5, fill: "#121621", stroke: "#F5B94A", "stroke-width": 1.1 }, em);
         el("text", { x: xr - wm / 2, y: 3.2, "text-anchor": "middle", fill: "#F5B94A", "class": "tz-dg-strip" }, em).textContent = tm;
+      }
+      // What an open change touches carries its mark.
+      if (MARKED && MARKED(n)) {
+        var bx = g.querySelector ? g.querySelector(".tz-dg-box") : null, mw = L("Changes", "Cambia");
+        if (bx) { bx.setAttribute("stroke", "#F5A524"); bx.setAttribute("stroke-width", "2.4"); }
+        el("rect", { x: 8, y: -9, width: 54, height: 16, rx: 8, fill: "#F5A524" }, g);
+        el("text", { x: 35, y: 2.6, "text-anchor": "middle", fill: "#0A0C11", "class": "tz-dg-strip" }, g).textContent = mw;
       }
       DG.boxesN[id] = g;
     });
@@ -1210,7 +1299,7 @@ export const TRACE_VIEWS_JS = String.raw`
     else if (x.type === "wrapper") bodyContent = sectionWrapper(x);
     if (!bodyContent) bodyContent = '<p class="tz-missing">' + L("This kind of piece has no data of its own in the graph: what is known is under Where it lives and Connections.", "Este tipo de pieza no tiene datos propios en el grafo: lo que se sabe está en Dónde vive y en Conexiones.") + "</p>";
     var sec = function (t) { return '<h4 class="tz-sec">' + esc(t) + "</h4>"; };
-    var summary = n && n.r && !/^Borrador:/.test(n.r) ? '<p class="tz-fi-res">' + esc(n.r) + "</p>" : "";
+    var summary = n && n.r && !/^(Borrador|Draft):/.test(n.r) ? '<p class="tz-fi-res">' + esc(n.r) + "</p>" : "";
     var links = [];
     if (x.type === "feat" && IX.feat[x.id]) links.push('<a href="#/f/' + encodeURIComponent(x.id) + '">' + L("Open the feature card", "Abrir la ficha de la funcionalidad") + "</a>");
     if (n && n.p) links.push('<a href="../' + esc(n.p) + '">' + L("Page in the brain", "Página en el brain") + "</a>");
