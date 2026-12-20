@@ -17,6 +17,7 @@ import { SCREENS_JS } from "./viewer-screens.js";
 import { PRODUCT_JS } from "./viewer-product.js";
 import { UNASSIGNED_JS } from "./viewer-unassigned.js";
 import { attr, bilingual, LOCALE_JS, LOCALE_SWITCH } from "./locale.js";
+import { MENU_HTML, SHELL_CSS, SHELL_JS } from "./viewer-shell.js";
 
 /**
  * Static viewer (`_build/viewer.html`): a single HTML with the graph embedded, no server or network. Views:
@@ -215,13 +216,13 @@ export function viewerPage(data: unknown): string {
   color-scheme: dark;
   --sans: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; --display: "Space Grotesk", Inter, system-ui, -apple-system, sans-serif;
   --bg: #0A0C11; --panel: #0D1016; --card: #10141C; --hover: #171B25; --text: #E6E8EE; --light: #D5DAE4; --mid: #A3ABBD; --soft: #8A93A6;
-  --border: #1F2433; --border2: #2A3142; --line: #3A4256; --accent: #9DB4FF; --primary: #4F6BFF;
+  --border: #1F2433; --border2: #2A3142; --line: #3A4256; --accent: #9DB4FF; --primary: #4060F5;
   --feat: #F5A524; --screen: #E879F9; --component: #A3E635; --endpoint: #7DD3FC; --table: #4ADE80; --svc: #5B7CFF; --repo: #B794F6; --lib: #FDE68A; --ext: #F472B6; --queue: #FB7185;
   --db: #14B8A6; --team: #FCA5A5; --decision: #C4B5FD; --contract: #64748B; --file: #94A3B8; --test: #2DD4BF; --doubtful: #F87171;
   /* States: the same thing is painted the same on all screens. Good: it is done. Attention: it needs completing. Bad: something is broken. */
   --good: #4ADE80; --good-bg: #10201A; --good-border: #1F4A3A; --attention: #F5A524; --attention-border: #5A4316; --bad: #F87171; --bad-bg: #2A1416; --bad-border: #5B2A2A;
   /* Controls: the selected one, the hover and the fields, the same on all screens. */
-  --sel-bg: #1D2740; --sel-text: #C7D4FF; --border-hover: #3B4560; --field-bg: #0E1118; --field-border: #262C3A; --primary-hover: #3F5BEF;
+  --sel-bg: #1C2547; --sel-text: #C7D4FF; --border-hover: #5A6580; --field-bg: #0D1016; --field-border: #3A4358; --primary-hover: #5270FF;
   --request: #0EA5E9; --request-hover: #38BDF8; --request-in-list: #0B6FA0;
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --class: #F59E0B; --method: var(--request-hover); --function: #818CF8; --hook: #22D3EE; --interface: #C084FC; --type: #A78BFA; --enum: #FB923C; --constant: #CBD5E1; --model: #34D399; --object: #FCD34D;
@@ -234,19 +235,15 @@ code { font: 12px var(--mono); color: var(--soft); overflow-wrap: anywhere; }
 .hidden { display: none !important; }
 ::-webkit-scrollbar { width: 8px; height: 8px; } ::-webkit-scrollbar-thumb { background: #262C3A; border-radius: 8px; }
 
-#header { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; min-height: 56px; padding: 10px 20px; background: var(--bg); border-bottom: 1px solid #1A1F2B; position: sticky; top: 0; z-index: 5; }
+#header { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; min-height: 56px; padding: 10px 24px; background: var(--panel); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 5; }
 .mark { display: flex; align-items: center; gap: 10px; font-family: var(--display); font-weight: 600; font-size: 18px; }
-#header nav { display: flex; gap: 4px; flex-wrap: wrap; }
-#header nav a { padding: 8px 12px; border-radius: 8px; color: var(--mid); text-decoration: none; font-size: 13px; font-weight: 500; }
-#header nav a:hover { color: var(--text); }
-#header nav a.active { background: var(--hover); color: #FFFFFF; }
 /* Right side of the header: view presets, language and Agent wrap together and share one height. */
-.header-tools { margin-left: auto; display: flex; align-items: center; justify-content: flex-end; gap: 8px 12px; flex-wrap: wrap; }
+.header-tools { display: flex; align-items: center; justify-content: flex-end; gap: 8px 12px; flex-wrap: wrap; }
 #presets { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 #presets .lbl { margin-right: 4px; }
 .locale { display: flex; gap: 4px; } .locale .chip { min-height: 30px; padding: 0 10px; font-size: 11px; letter-spacing: .04em; }
 
-.lbl { font: 600 11px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--soft); margin: 0; }
+.lbl { font: 500 13px var(--sans); color: var(--mid); margin: 0; }
 .sw, .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; flex: none; box-shadow: inset 0 -2px 3px rgba(0,0,0,.35); }
 .dot { width: 10px; height: 10px; vertical-align: -1px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -256,9 +253,9 @@ a.chip { color: var(--accent); } a.chip:hover { border-color: var(--border-hover
 button.chip { min-height: 30px; padding: 0 11px; cursor: pointer; }
 button.chip:hover { border-color: var(--border-hover); color: #FFFFFF; }
 .chip.on { background: var(--sel-bg); border-color: var(--primary); color: #FFFFFF; }
-.btn, .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 14px; border: 1px solid var(--border2); border-radius: 10px; background: #151A25; color: var(--text); font: 500 13px var(--sans); cursor: pointer; }
-.button { min-height: 32px; padding: 0 12px; font-size: 12px; }
+.btn, .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; padding: 6px 14px; border: 1px solid var(--border2); border-radius: 10px; background: #151A25; color: var(--text); font: 500 14px/1.35 var(--sans); text-decoration: none; cursor: pointer; }
 .btn:hover, .button:hover { background: #1B2130; border-color: var(--border-hover); }
+a.btn, a.button { color: var(--text); } a.btn:hover, a.button:hover { color: #FFFFFF; }
 .btn.pri, .button.pri { background: var(--primary); border-color: var(--primary); color: #FFFFFF; } .btn.pri:hover, .button.pri:hover { background: var(--primary-hover); }
 /* A switched-on button (opens a panel, activates a mode) looks the same on all screens. */
 .btn.on, .button.on { border-color: var(--primary); color: var(--sel-text); }
@@ -273,9 +270,9 @@ label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .notice { padding: 12px 14px; border: 1px dashed var(--border2); border-radius: 12px; color: var(--mid); background: var(--card); margin: 0 0 16px; }
 
 /* Pages: features, card, impact */
-.page { max-width: none; margin: 0 auto; padding: 32px 32px 72px; }
+.page { max-width: none; margin: 0; padding: 24px 24px 64px; }
 .page h1 { font-size: 28px; font-weight: 600; margin: 0 0 6px; }
-.page h2 { font: 600 11px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--soft); margin: 0 0 10px; }
+.page h2 { font: 600 18px/1.3 var(--display); color: var(--text); margin: 0 0 10px; }
 .page h3 { font-size: 17px; font-weight: 600; margin: 24px 0 8px; }
 .page h4 { font-size: 14px; margin: 16px 0 6px; }
 .subtitle { color: var(--mid); margin: 0 0 20px; }
@@ -302,7 +299,7 @@ label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .title-section { display: flex; align-items: center; gap: 8px; margin: 28px 0 10px !important; }
 .im-code > li { padding: 6px 0; } .im-code summary { cursor: pointer; } .im-symbols { margin: 6px 0 2px 22px; } .im-symbols li { padding: 5px 0; }
 .tabs { display: flex; gap: 4px; margin: 6px 0 16px; border-bottom: 1px solid var(--border); }
-.tab { padding: 8px 14px; border-bottom: 2px solid transparent; color: var(--mid); text-decoration: none; font: 500 13px var(--sans); }
+.tab { padding: 11px 14px; border-bottom: 2px solid transparent; color: var(--mid); text-decoration: none; font: 500 14px/1.35 var(--sans); }
 .tab b { color: var(--soft); font-weight: 600; margin-left: 4px; }
 button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; cursor: pointer; }
 .tab:hover { color: #FFFFFF; } .tab.on { color: #FFFFFF; border-bottom-color: var(--primary); } .tab.on b { color: var(--accent); }
@@ -362,11 +359,12 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 
 /* Fidelidad */
 .fd-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 0 0 20px; }
-.fd-figure { padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
-.fd-figure b { display: block; font: 600 28px var(--display); font-variant-numeric: tabular-nums; }
-.fd-figure span { font-size: 12px; color: var(--soft); }
+.fd-figure { padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); } .fd-figure[data-group]:hover { border-color: var(--border-hover); } .fd-figure[aria-pressed=true] { background: var(--sel-bg); border-color: var(--primary); }
+.fd-figure b { display: block; font: 600 26px/1.2 var(--display); font-variant-numeric: tabular-nums; }
+.fd-figure span { font-size: 13px; color: var(--mid); }
 .fd-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; margin: 0 0 20px; }
 .fd-charts section { padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); min-width: 0; }
+.page .fd-charts h2 { margin: 0 0 2px; font: 600 14px/1.4 var(--sans); letter-spacing: 0; }
 .fd-bars { display: flex; flex-direction: column; gap: 2px; }
 .fd-bar { display: grid; grid-template-columns: minmax(64px, 34%) minmax(0, 1fr) minmax(120px, auto); align-items: center; gap: 10px; width: 100%; min-height: 32px; padding: 4px 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--light); font: 500 13px var(--sans); text-align: left; cursor: pointer; }
 .fd-bar:hover { background: var(--hover); color: #FFFFFF; } .fd-bar.on { background: var(--sel-bg); border-color: var(--primary); color: #FFFFFF; }
@@ -375,9 +373,9 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .fd-fill { display: block; height: 100%; border-radius: 999px; }
 .fd-val { font-size: 12px; color: var(--soft); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .fd-none { margin: 4px 8px; font-size: 12px; color: var(--soft); }
-.fd-over { margin: -4px 0 10px; font-size: 12px; color: var(--soft); }
-.fd-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 0 0 20px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
-.fd-field { flex-direction: column; align-items: stretch; gap: 6px; cursor: default; }
+.fd-over { margin: 0 0 8px; font-size: 13px; color: var(--mid); }
+.fd-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 12px; margin: 0 0 20px; }
+.fd-field { flex-direction: column; align-items: stretch; gap: 4px; cursor: default; }
 .fd-field input[type=number] { width: 100%; height: 38px; padding: 0 12px; border: 1px solid var(--field-border); border-radius: 10px; background: var(--field-bg); color: var(--text); font: 400 13px var(--sans); outline: none; }
 .fd-field input[type=number]:focus { border-color: var(--primary); }
 .fd-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
@@ -551,7 +549,7 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 a.nb { text-decoration: none; }
 
 /* Mapa 3D */
-#app { position: relative; display: grid; grid-template-columns: 280px minmax(0, 1fr) var(--right, clamp(360px, 36%, 540px)); height: calc(100vh - 56px); min-height: 640px; }
+#app { position: relative; display: grid; grid-template-columns: 280px minmax(0, 1fr) var(--right, clamp(360px, 36%, 540px)); height: calc(100vh - var(--header-height, 59px) - 57px); min-height: 640px; }
 /* Collapsible left panel: fixed (as always), folded (the canvas takes everything) or peeking over the canvas on hovering or focus. */
 #m3-left-btn { position: absolute; top: 14px; left: 294px; z-index: 22; width: 36px; padding: 0; justify-content: center; }
 #m3-left-btn svg { display: block; }
@@ -661,20 +659,24 @@ ${SPOTLIGHT_CSS}
   .m3-left, .m3-right, .right { border: 0; border-bottom: 1px solid #1A1F2B; }
   .header-tools { margin-left: 0; justify-content: flex-start; }
 }
+${SHELL_CSS}
 </style>
 </head>
 <body>
 <header id="header">
   <div class="mark"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#9DB4FF" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="7" r="2.2"></circle><circle cx="18" cy="6" r="1.6"></circle><circle cx="12" cy="17" r="3"></circle><path d="M7.8 8.4l2.6 6M16.8 7.2l-3.4 7.4M8.2 7l8.2-.8"></path></svg>FlowBrain</div>
-  <nav ${attr("aria-label", "Sections", "Secciones")}><a href="#/changes" data-view="changes" ${bilingual("Changes", "Cambios")}</a><a href="#/features" data-view="product" ${bilingual("Features", "Funcionalidades")}</a><a href="#/screens" data-view="screens" ${bilingual("Screens", "Pantallas")}</a><a href="#/graph" data-view="graph" ${bilingual("3D map", "Mapa 3D")}</a><a href="#/specs" data-view="specs" ${bilingual("Specifications", "Especificaciones")}</a><a href="#/unassigned" data-view="unassigned" ${bilingual("Unassigned", "Sin asociar")}</a><a href="#/impact" data-view="impact" ${bilingual("Impact", "Impacto")}</a><a href="#/contracts" data-view="contracts" ${bilingual("Contracts", "Contratos")}</a><a href="#/fidelity" data-view="fidelity" ${bilingual("Fidelity", "Fidelidad")}</a></nav>
+  <button type="button" id="menu-btn" class="btn" aria-controls="menu" aria-expanded="true" ${bilingual("Menu", "Menú")}</button>
+  <button type="button" id="find-btn" class="btn"><span ${bilingual("Search a piece, rule, file or change", "Buscar una pieza, regla, archivo o cambio")}</span><kbd>Ctrl K</kbd></button>
+  <select id="shell-brain" class="hidden" ${attr("aria-label", "Brain", "Cerebro")}></select>
   <div class="header-tools">
-    <div id="presets" class="hidden"></div>
     ${LOCALE_SWITCH}
     <span id="request-tray" class="request-tray"></span>
   </div>
 </header>
 <aside id="request-panel" class="sp-panel" ${attr("aria-label", "Agent", "Agente")}></aside>
-<div id="product" class="page"></div>
+${MENU_HTML}
+<div id="home" class="page hidden"></div>
+<div id="product" class="page hidden"></div>
 <div id="impact" class="page hidden"></div>
 <div id="fidelity" class="page hidden"></div>
 <div id="specs" class="page hidden"></div>
@@ -682,6 +684,7 @@ ${SPOTLIGHT_CSS}
 <div id="contracts" class="page hidden"></div>
 <div id="drafts" class="page hidden"></div>
 <div id="changes" class="page hidden"></div>
+<div id="map-bar" class="hidden"><div id="map-from"></div><div id="presets" class="hidden"></div></div>
 <div id="app" class="hidden">
   <button type="button" id="m3-left-btn" class="ov" aria-controls="m3-left" aria-expanded="true" aria-keyshortcuts="Control+B Meta+B"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M9.5 4v16"></path></svg></button>
   <div id="m3-border" aria-hidden="true"></div>
@@ -764,6 +767,7 @@ ${safeInScript(SPECS_JS)}</script>
 <script>${safeInScript(CHANGES_TEXTS_JS)}</script>
 <script>${safeInScript(CHANGES_MAP_JS)}</script>
 <script>${safeInScript(CHANGES_JS)}</script>
+<script>${safeInScript(SHELL_JS)}</script>
 <script>${safeInScript(MAP_JS)}</script>
 </body>
 </html>

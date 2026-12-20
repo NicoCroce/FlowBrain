@@ -194,7 +194,7 @@ export function createViewerServer(folder: string, options: { token?: string; ag
     if (url.pathname === "/api/changes" || url.pathname.startsWith("/api/changes/")) {
       const what = url.pathname.slice("/api/changes".length), id = url.searchParams.get("id");
       if (req.method === "GET") {
-        if (what === "") return { json: await changes.list(url.searchParams.get("refresh") === "1") };
+        if (what === "") return { json: await changes.list(url.searchParams.get("refresh") === "1", url.searchParams.get("quiet") === "1") };
         if (what === "/detail") return { json: await changes.detail(id) };
         if (what === "/diff") return { json: await changes.diff(id, url.searchParams.get("path"), url.searchParams.get("full") === "1") };
         if (what === "/code") return { json: await changes.code(id, url.searchParams.get("path"), Number(url.searchParams.get("line")) || null) };

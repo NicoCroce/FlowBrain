@@ -96,14 +96,14 @@ export const MAP_JS =
   var point = function (id) { return pointT(type(id)); };
   var enter = {}, leave = {};
   deps.forEach(function (d) { (enter[d[1]] = enter[d[1]] || []).push(d); (leave[d[0]] = leave[d[0]] || []).push(d); });
-  var views = { drafts: document.getElementById("drafts"), changes: document.getElementById("changes"), product: document.getElementById("product"), impact: document.getElementById("impact"), fidelity: document.getElementById("fidelity"), specs: document.getElementById("specs"), unassigned: document.getElementById("unassigned"), contracts: document.getElementById("contracts"), graph: document.getElementById("app") };
+  var views = { home: document.getElementById("home"), drafts: document.getElementById("drafts"), changes: document.getElementById("changes"), product: document.getElementById("product"), impact: document.getElementById("impact"), fidelity: document.getElementById("fidelity"), specs: document.getElementById("specs"), unassigned: document.getElementById("unassigned"), contracts: document.getElementById("contracts"), graph: document.getElementById("app") };
 
   // ---------- Impacto ----------
   var rootImpact = views.impact, copy = "";
   // All the pieces: every graph node and every symbol of the code index.
   var candidates = D.nodes.concat(SIMS);
   var linkImpact = function (id) { return '<a href="#/impact/' + encodeURIComponent(id) + '">' + point(id) + " " + esc(name(id)) + "</a>"; };
-  var ORDER_T = ["feat", "screen", "component", "svc", "endpoint", "table", "ext", "queue", "db", "lib", "repo", "contract", "file", "test", "hook", "class", "method", "function", "interface", "type", "enum", "constant", "model", "object"];
+  var ORDER_T = ["feat", "screen", "component", "hook", "endpoint", "svc", "class", "method", "function", "model", "table", "db", "queue", "ext", "lib", "interface", "type", "enum", "constant", "object", "repo", "contract", "file", "test"];
   var byOrder = function (a, b) { return (ORDER_T.indexOf(a) + 1 || 99) - (ORDER_T.indexOf(b) + 1 || 99); };
   var upper = function (x) { return x.charAt(0).toUpperCase() + x.slice(1); };
   var titleT = function (t, n) { return (n === 1 ? TYPE[t] : TYPES[t]) || t; };
@@ -553,6 +553,10 @@ export const MAP_JS =
   }
 
   // ---------- Navigation ----------
+  var SH = window.shellBrain || null;
+  // For the search of the whole project: the symbols and the name of each type, as this screen calls them.
+  V.symbols = SIMS.map(function (x) { return { id: x.id, n: x.n, t: x.t, file: where(x.id) }; });
+  V.typeName = function (t) { return upper(TYPES[t] || t); };
   function go() {
     // The old Spanish address of Changes: kept as it is written (the id is encoded), only the word changes.
     var rawHash = location.hash.replace(/^#/, "");
@@ -574,13 +578,15 @@ export const MAP_JS =
     else if (/^\/contracts/.test(h)) view = "contracts";
     else if (/^\/drafts/.test(h)) view = "drafts";
     else if (/^\/(changes|change\/)/.test(h)) view = "changes";
+    else if (SH && /^\/?(home)?$/.test(h)) view = "home";
     else if (h === "" && !cards.length) view = "graph";
     else view = "product";
     // Navigation between screens is drawn in the same container as the features.
     var tabName = view === "product" && /^\/(screens|p\/)/.test(h) ? "screens" : view;
-    document.querySelectorAll("#header nav a").forEach(function (a) { a.classList.toggle("active", a.getAttribute("data-view") === tabName); });
-    Object.keys(views).forEach(function (k) { views[k].classList.toggle("hidden", k !== view); });
+    if (SH) SH.route(view, h);
+    Object.keys(views).forEach(function (k) { if (views[k]) views[k].classList.toggle("hidden", k !== view); });
     document.getElementById("presets").classList.toggle("hidden", view !== "graph");
+    if (view === "home") { SH.home(); window.scrollTo(0, 0); return; }
     if (view === "graph") {
       V.showMap();
       // "#/trace/<id>": the piece's full traceability, opened in the Diagram (2D).

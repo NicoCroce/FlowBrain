@@ -919,7 +919,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
   canvas.addEventListener("pointerleave", function () { if (!ptr) { hover = null; overName = -1; } });
   if (!MULTI) { var onlyMulti = document.querySelector(".solo-multi"); if (onlyMulti) onlyMulti.remove(); }
   canvas.addEventListener("dblclick", function (ev) { var p = pos(ev), h = pick(p.x, p.y); if (h) focus(h); });
-  canvas.addEventListener("wheel", function (ev) { ev.preventDefault(); cam.dist = Math.max(220, Math.min(6000, cam.dist * Math.exp(ev.deltaY * 0.0012))); }, { passive: false });
+  canvas.addEventListener("wheel", function (ev) { if (HERO) return; ev.preventDefault(); cam.dist = Math.max(220, Math.min(6000, cam.dist * Math.exp(ev.deltaY * 0.0012))); }, { passive: false });
 
   // ---------- Paneles ----------
   var $ = function (id) { return document.getElementById(id); };
@@ -1395,7 +1395,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     showMap();
     if (o.id) { MODE_TZ = "diagram"; enterTrace(o.id); if (!TZ || TZ.id !== o.id) { release(); return false; } }
     else if (TZ) exitTrace();
-    if (o.mode === "hero") { S.selId = null; computePath(null); S.rotating = true; recenter(); }
+    if (o.mode === "hero") { S.selId = null; computePath(null); S.rotating = !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); recenter(); }
     return true;
   }
   function release() {
@@ -1409,7 +1409,10 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
   function showMap() { if (!running) { running = true; loop(); } }
   // A brain's color, by its number or name: the same as the 3D map on every screen.
   var brainColor = function (v) { var i = typeof v === "number" || /^\d+$/.test(String(v)) ? Number(v) : BRAINS.map(function (c) { return c.name; }).indexOf(String(v)); return i >= 0 && MULTI ? colorC(i) : ""; };
-  window.viewerBrain = { D: D, byId: byId, esc: esc, color: color, brainColor: brainColor, focus: function (id) { showMap(); goTo(id); }, showMap: showMap, embed: embed, release: release, labelOf: function (t) { return TYPE[t] || null; },
+  window.viewerBrain = { D: D, byId: byId, esc: esc, color: color, brainColor: brainColor, focus: function (id) { showMap(); goTo(id); }, showMap: showMap, embed: embed, release: release, refit: refit,
+    // Only one brain in view (-1: all of them).
+    onlyBrain: function (i) { var was = JSON.stringify(S.hiddenBrains); S.hiddenBrains = {}; if (i >= 0) BRAINS.forEach(function (c, j) { if (j !== i) S.hiddenBrains[j] = true; }); if (JSON.stringify(S.hiddenBrains) !== was) { updateActive(); rearrange(0.3); ui(); } },
+    labelOf: function (t) { return TYPE[t] || null; },
     // With "mode" ("diagram" or "brains") it opens the trace in that view; if the piece has no chain, it stays chosen on the map.
     openTrace: function (id, mode) {
       showMap();

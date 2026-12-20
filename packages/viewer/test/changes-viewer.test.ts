@@ -202,7 +202,7 @@ const ALTERED = (reviewed?: string) => {
 describe("Changes screens: page", () => {
   it("every embedded script parses, the nav leads with Changes and the container is there", () => {
     const page = viewerPage({ nodes: [], edges: [], brains: [], initialTypes: [] });
-    expect(page).toContain('<a href="#/changes" data-view="changes" data-en="Changes" data-es="Cambios">Changes</a>');
+    expect(page).toContain('<a class="sb" href="#/changes" data-view="changes">');
     expect(page.indexOf('data-view="changes"')).toBeLessThan(page.indexOf('data-view="product"'));
     expect(page).toContain('<div id="changes" class="page hidden"></div>');
     expect(() => new Function(CHANGES_JS)).not.toThrow();
@@ -225,6 +225,16 @@ describe("Changes screens: page", () => {
 });
 
 describe("Changes: the list", () => {
+  it("pull requests that could not be read are never counted as zero", async () => {
+    const repos = [repo({ prsError: { code: "denied", message: "401" } })];
+    const v = mount({ list: LIST({ repos, changes: [branch()] }) });
+    await v.show();
+    for (const s of ["review", "problems", "ready"]) expect(v.el("ch-states").innerHTML).toMatch(new RegExp(`data-k="${s}"[^>]*><span class="ch-big"[^>]*><span title="[^"]+">\\?</span>`));
+    // The menu says it too, and what is open is counted without starting any analysis.
+    const open = (v as unknown as { window: { changesBrain: { open(): Record<string, unknown> } } }).window.changesBrain.open();
+    expect(open).toMatchObject({ prs: 0, unread: true, loading: false });
+  });
+
   it("groups by what there is to do, keeps what is over folded and says which host is not connected", async () => {
     const repos = [repo({ done: [{ branch: "feat/vieja", state: "merged", number: 7, url: "https://x/7", title: "Old" }] }), repo({ id: "w", name: "tienda-web", provider: "bitbucket", prsError: { code: "denied", message: "401" } })];
     const v = mount({ list: LIST({ repos, changes: [branch({ past: { number: 3, state: "declined", url: "u" } }), change()] }) });

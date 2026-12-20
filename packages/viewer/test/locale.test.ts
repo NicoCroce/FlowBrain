@@ -90,7 +90,7 @@ describe("viewer language", () => {
     const html = renderViewer({ nodes: [], edges: [] } as never);
     expect(html).toContain('<html lang="en">');
     expect(html).toMatch(/<header id="header">[\s\S]*id="locale"[\s\S]*data-locale="en"[\s\S]*data-locale="es"[\s\S]*<\/header>/);
-    expect(html).toContain('data-en="Features" data-es="Funcionalidades">Features</a>');
+    expect(html).toContain('data-en="Features" data-es="Funcionalidades">Features</span>');
     expect(html).toContain('placeholder="Search table, endpoint, feature…"');
     // The language runs before any screen.
     expect(html.indexOf("window.brainI18n = I")).toBeLessThan(html.indexOf("window.viewerBrain ="));

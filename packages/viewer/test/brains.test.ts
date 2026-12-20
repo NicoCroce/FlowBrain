@@ -81,7 +81,7 @@ describe("multi-brain viewer", () => {
     expect(html).toContain("function rowsTrace");
     // The detail panel's edge is dragged to widen it.
     expect(html).toContain('id="m3-handle"');
-    expect(html).toContain("var(--right, 300px)");
+    expect(html).toContain("var(--right, clamp(360px, 36%, 540px))");
     for (const piece of ["data-brain=", "data-focus-brain=", 'data-types="none"', "hiddenBrains", "data-all-item=", "data-tab-c=", "moveBrain", "m3-handle", "COLOR_C"]) expect(GRAPH3D_JS).toContain(piece);
     expect(() => new Function(GRAPH3D_JS)).not.toThrow();
     // The pieces with no relation are listed in the panel shown when nothing is chosen: the one of a single brain and the one of several.

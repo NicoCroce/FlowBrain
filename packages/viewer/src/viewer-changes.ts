@@ -379,6 +379,7 @@ export const CHANGES_JS = String.raw`
     }, function (e) { LBUSY = false; REFRESHING = false; LERR = e.message; afterList(); });
   }
   function afterList() {
+    tell();
     if (MODE !== "list" || !visible()) return;
     paintListParts();
     clearTimeout(TL);
@@ -1823,6 +1824,33 @@ export const CHANGES_JS = String.raw`
     else if (window.location) window.location.hash = href("tests", null, id);
     return true;
   }, true);
-  window.changesBrain = { show: show, reload: function () { loadList(true); } };
+  // For the menu and Home: what is open, without starting any analysis (that is done when entering Changes).
+  var WATCH = [], PEEKED = false;
+  function tell() { WATCH.forEach(function (f) { f(); }); }
+  function peek() {
+    if (!ED || LIST || LBUSY || PEEKED) return;
+    PEEKED = true; tell();
+    call("/api/changes?quiet=1").then(function (j) { PEEKED = false; if (!LIST) LIST = j; tell(); }, function (e) { PEEKED = false; LERR = LERR || e.message; tell(); });
+  }
+  function openOnes() {
+    if (!ED) return null;
+    if (!LIST) return { prs: 0, unread: false, loading: PEEKED || LBUSY, error: LERR };
+    var prs = LIST.changes.filter(function (c) { return c.kind === "pr"; }), by = {};
+    prs.forEach(function (c) { by[c.state] = (by[c.state] || 0) + 1; });
+    var active = {};
+    LIST.repos.forEach(function (r) { (r.worktrees || []).forEach(function (w) { if (w.main && w.branch) active[r.id + "|" + w.branch] = true; }); });
+    // The branch someone is working on: the one open in its folder, the latest if there are several.
+    var mine = LIST.changes.filter(function (c) { return active[c.repo + "|" + c.branch] && (c.kind === "pr" || c.ahead > 0 || (c.worktree && c.worktree.dirty > 0)); }).sort(function (a, b) { return Date.parse(b.updated) - Date.parse(a.updated); })[0];
+    return {
+      prs: prs.length, loading: false, error: "",
+      unread: LIST.repos.some(function (r) { return r.prsError && r.prsError.code !== "no_remote"; }),
+      says: ["ready", "review", "problems"].filter(function (s) { return by[s]; }).map(function (s) { return num(by[s]) + " " + stateInfo(s).n.toLowerCase(); }).join(", ") + ".",
+      current: mine ? { title: mine.kind === "pr" ? mine.title || mine.branch : L("Your changes in ", "Tus cambios en ") + mine.branch, why: why(mine), href: href("", null, mine.id) } : null
+    };
+  }
+  window.changesBrain = {
+    show: show, reload: function () { loadList(true); }, peek: peek, open: openOnes, watch: function (f) { WATCH.push(f); },
+    all: function () { return (LIST ? LIST.changes : []).map(function (c) { return { title: c.title || c.branch || "", sub: [c.number != null ? "#" + c.number : "", c.repoName, c.branch].filter(Boolean).join(" · "), href: href("", null, c.id) }; }); }
+  };
 })();
 `;
