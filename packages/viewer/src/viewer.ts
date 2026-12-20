@@ -17,6 +17,7 @@ import { SCREENS_JS } from "./viewer-screens.js";
 import { PRODUCT_JS } from "./viewer-product.js";
 import { UNASSIGNED_JS } from "./viewer-unassigned.js";
 import { attr, bilingual, LOCALE_JS, LOCALE_SWITCH } from "./locale.js";
+import { CASE_CSS, CASE_JS } from "./viewer-case.js";
 import { PIECES_CSS, PIECES_JS } from "./viewer-pieces.js";
 import { MENU_HTML, MENU_OPENER, SHELL_CSS, SHELL_JS } from "./viewer-shell.js";
 
@@ -429,7 +430,7 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .sp-feat.open { padding-bottom: 16px; }
 .sp-toggle { display: flex; align-items: center; gap: 10px; width: 100%; padding: 4px 0; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; font: inherit; }
 .sp-toggle h3 { margin: 0; font-size: 20px; line-height: 1.3; } .sp-toggle:hover h3 { color: var(--accent); } .sp-arrow { width: 14px; color: var(--soft); }
-.sp-eyebrow { display: block; color: var(--feat); font-size: 13px; } .sp-kind { color: var(--mid) !important; font-size: 13px; } .sp-line { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px 12px; } .sp-line .sp-text { flex: 1 1 320px; }
+.sp-case.here { border-color: var(--primary) !important; } .sp-name a { color: inherit; text-decoration: none; } .sp-name a:hover { color: var(--accent); } .sp-eyebrow { display: block; color: var(--feat); font-size: 13px; } .sp-kind { color: var(--mid) !important; font-size: 13px; } .sp-line { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px 12px; } .sp-line .sp-text { flex: 1 1 320px; }
 .sp-feat > .chips { margin: 6px 0 0 24px; }
 .sp-body { margin: 12px 0 0; } .sp-summary { margin: 0 0 8px; color: var(--mid); font-size: 13px; }
 .sp-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 8px; }
@@ -664,7 +665,7 @@ ${SPOTLIGHT_CSS}
   .m3-left, .m3-right, .right { border: 0; border-bottom: 1px solid #1A1F2B; }
   .header-tools { margin-left: 0; justify-content: flex-start; }
 }
-${PIECES_CSS}${SHELL_CSS}
+${PIECES_CSS}${CASE_CSS}${SHELL_CSS}
 </style>
 </head>
 <body>
@@ -773,6 +774,7 @@ ${safeInScript(SPECS_JS)}</script>
 <script>${safeInScript(CHANGES_MAP_JS)}</script>
 <script>${safeInScript(CHANGES_JS)}</script>
 <script>${safeInScript(PIECES_JS)}</script>
+<script>${safeInScript(CASE_JS)}</script>
 <script>${safeInScript(SHELL_JS)}</script>
 <script>${safeInScript(MAP_JS)}</script>
 </body>

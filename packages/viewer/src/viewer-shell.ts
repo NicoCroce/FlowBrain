@@ -188,6 +188,7 @@ export const SHELL_JS = String.raw`
   function nameOfPlace(view, h) {
     var m = /^\/(?:f|p|n|impact)\/([^?]+?)(?:\/(?:affects|depends))?$/.exec(h), id = m ? m[1] : "";
     if (id && byId[id]) return byId[id].n;
+    if (/^\/c\//.test(h) && window.caseBrain) return window.caseBrain.name(h.slice(3)) || L("the use case", "el caso de uso");
     var s = menu.querySelector('[data-view="' + view + '"] .sb-name');
     return s ? s.textContent : L("the previous screen", "la pantalla anterior");
   }
@@ -273,12 +274,18 @@ export const SHELL_JS = String.raw`
       add(n.t, n.n, b, (n.t === "feat" ? "#/f/" : n.t === "screen" ? "#/p/" : "#/n/") + encodeURIComponent(n.id), p + " " + n.id);
     });
     (V.symbols || []).forEach(function (x) { add(x.t, x.n, String(x.file || ""), "#/impact/" + encodeURIComponent(x.id), ""); });
+    var once = {};
+    (D.features || []).forEach(function (f) {
+      var P = window.specsBrain && window.specsBrain.product ? window.specsBrain.product(f.id) : null;
+      (P ? P.cases : []).forEach(function (c) { if (!once[c.k]) { once[c.k] = true; add("case", c.name, byId[f.id] ? byId[f.id].n : "", "#/c/" + encodeURIComponent(c.k), c.who); } });
+    });
     (D.features || []).forEach(function (f) { (f.specs || []).forEach(function (e) { add("rule", e.text, byId[f.id] ? byId[f.id].n : "", "#/specs/" + encodeURIComponent(f.id), e.files.join(" ")); }); });
     return INDEX;
   }
-  var ORDER = ["change", "feat", "rule", "screen", "hook", "endpoint", "svc", "class", "method", "function", "table", "queue", "ext", "file", "test"];
+  var ORDER = ["change", "feat", "case", "rule", "screen", "hook", "endpoint", "svc", "class", "method", "function", "table", "queue", "ext", "file", "test"];
   function groupName(g) {
     if (g === "change") return L("Changes", "Cambios");
+    if (g === "case") return L("Use cases", "Casos de uso");
     if (g === "rule") return L("Rules", "Reglas");
     return V.typeName ? V.typeName(g) : g;
   }

@@ -552,11 +552,14 @@ export const SPECS_JS = String.raw`
     var request = noTest && noTest < missingOfCase ? " " + buttonRequest(pataK, "test", p.rules.filter(unverified).map(function (e) { return [e, p.f]; }), noTest === 1 ? L("Request the test", "Pedir el test") : L("Request the " + noTest, "Pedir los " + noTest)) : "";
     return '<tr><th scope="row">' + esc(p.brain) + "</th><td>" + code + (noCode && a.length ? ' <span class="sp-wrong">(' + L(noCode + " without a file", noCode + " sin archivo") + ")</span>" : "") + '</td><td><div class="sp-verifies"><span>' + test + "</span>" + request + "</div></td></tr>";
   }
+  // The order, and so the number, of a case's rules: the same here and in its card.
+  var weightOfRule = function (e) { return (unverified(e) ? 0 : 2) + (e.type === "business" ? 0 : 1); };
+  // The case someone came to see from another screen: marked and with its rules open.
+  var HERE = "";
   function useCase(P, C) {
     var est = STATUS[C.status], rules = [];
     C.legs.forEach(function (p) { p.rules.forEach(function (e) { rules.push([e, p.f]); }); });
-    var weight = function (e) { return (unverified(e) ? 0 : 2) + (e.type === "business" ? 0 : 1); };
-    rules.sort(function (a, b) { return weight(a[0]) - weight(b[0]); });
+    rules.sort(function (a, b) { return weightOfRule(a[0]) - weightOfRule(b[0]); });
     var several = C.legs.length > 1;
     var mark = C.problems.length
       ? '<div class="sp-problem"><b>' + L("Marked as wrong", "Marcado como mal") + "</b>" + byText(C.problems).map(function (pr) { return "<p>«" + esc(pr[0]) + "»" + (C.allItem.length > 1 && pr[1].length < C.allItem.length ? " <small>(" + esc(pr[1].join(", ")) + ")</small>" : "") + "</p>"; }).join("") +
@@ -580,12 +583,12 @@ export const SPECS_JS = String.raw`
     C.legs.forEach(function (p) { p.rules.forEach(function (e) { if (unverified(e)) missingItem.push([e, p.f]); }); });
     var requestAll = missingItem.length ? buttonRequest("test|" + C.k, "test", missingItem, missingItem.length === 1 ? L("Request the missing test", "Pedir el test que falta") : L("Request the " + missingItem.length + " missing tests", "Pedir los " + missingItem.length + " tests que faltan")) : "";
     var cm = caseManual(C.k, missingItem.map(function (m) { return key(m[1], m[0]); }), "sp");
-    return '<li class="sp-case" id="sp-case-' + esc(C.k) + '"><div class="sp-head"><div><small class="sp-kind">' + L("Use case", "Caso de uso") + '</small><p class="sp-name">' + esc(C.name) + "</p>" + (C.who ? "<small>" + L("Who: ", "Quién: ") + esc(C.who) + "</small>" : "") + "</div>" +
+    return '<li class="sp-case' + (HERE === C.k ? " here" : "") + '" id="sp-case-' + esc(C.k) + '"><div class="sp-head"><div><small class="sp-kind">' + L("Use case", "Caso de uso") + '</small><p class="sp-name"><a href="#/c/' + encodeURIComponent(C.k) + '">' + esc(C.name) + "</a></p>" + (C.who ? "<small>" + L("Who: ", "Quién: ") + esc(C.who) + "</small>" : "") + "</div>" +
       '<div class="sp-actions">' + failChip(rules) + '<span class="fd-state ' + est.cls + '" title="' + esc(est.what) + '">' + (C.status === "met" ? "✔ " : "✘ ") + est.txt + "</span>" + seen + wrongChip(badRules) + requestAll + cm.button + right + actionName + "</div></div>" +
       mark + form + cm.box + msg +
       (C.hidden ? '<p class="sp-hidden"><small>' + pl(C.hidden, "more brain", "more brains", "cerebro más", "cerebros más") + L(" outside the chosen ones: ", " fuera de los elegidos: ") + esc(C.allItem.filter(function (p) { return !chosen(p.brain); }).map(function (p) { return p.brain; }).join(", ")) + ".</small></p>" : "") +
       '<table class="sp-legs"><thead><tr><th scope="col">' + L("Brain", "Cerebro") + '</th><th scope="col">' + L("Fulfilled by", "Lo cumple") + '</th><th scope="col">' + L("Verified by", "Lo verifica") + "</th></tr></thead><tbody>" + C.legs.map(function (p) { return rowOfBrain(p, C, missingItem.length); }).join("") + "</tbody></table>" +
-      (rules.length ? '<details class="tf sp-rules"' + (rules.some(function (r) { return fails(r[1], r[0]); }) ? " open" : "") + '><summary>' + pl(rules.length, "rule", "rules", "regla", "reglas") + ": " + esc(rules.slice(0, 3).map(function (r) { return r[0].text.replace(/\.$/, ""); }).join(" · ")) + (rules.length > 3 ? " …" : "") + "</summary>" +
+      (rules.length ? '<details class="tf sp-rules"' + (HERE === C.k || rules.some(function (r) { return fails(r[1], r[0]); }) ? " open" : "") + '><summary>' + pl(rules.length, "rule", "rules", "regla", "reglas") + ": " + esc(rules.slice(0, 3).map(function (r) { return r[0].text.replace(/\.$/, ""); }).join(" · ")) + (rules.length > 3 ? " …" : "") + "</summary>" +
         '<ul class="list">' + rules.map(function (r, i) { return oneRule(r[0], r[1], several, i + 1); }).join("") + "</ul></details>" : "") + "</li>";
   }
 
@@ -744,7 +747,7 @@ export const SPECS_JS = String.raw`
     var head = '<div class="sp-title"><h1>' + L("Specifications", "Especificaciones") + "</h1></div>" + AS() + notice() + (WITH_CARDS.length > 1 ? selectorOfBrains() : "") + '<div id="sp-run">' + runBar() + "</div>" + thatDo() +
       (exists ? fl.html() + (allCases().length ? "" : '<p class="fd-note">' + L("There are no use cases yet: the numbers count rules.", "Todavía no hay casos de uso: los números cuentan reglas.") + "</p>") : "") + nothing;
     root.innerHTML = head + '<div id="sp-list">' + list() + "</div>";
-    if (FOCUS) { var s = elem("sp-" + FOCUS); FOCUS = null; if (s && s.scrollIntoView) s.scrollIntoView(); }
+    if (FOCUS) { var s = elem("sp-" + FOCUS); FOCUS = null; if (s && s.scrollIntoView) { s.scrollIntoView(); } }
   }
   function refresh(all) { save(); if (all) paintAll(); else paintList(); }
   function request(bodyContent) {
@@ -1194,7 +1197,16 @@ export const SPECS_JS = String.raw`
     // A feature with its use cases and how each one is, for the list of features.
     product: function (id) {
       var P = PRODUCT.filter(function (x) { return x.cards.some(function (f) { return f.id === id; }); })[0];
-      return P ? { cases: P.cases.filter(function (C) { return C.allItem.length; }).map(function (C) { var st = STATUS[C.status] || STATUS.untested; return { name: C.name, who: C.who, rules: C.allItem.reduce(function (a, p) { return a + p.rules.length; }, 0), cls: st.cls, txt: st.txt }; }) } : null;
+      return P ? { cases: P.cases.filter(function (C) { return C.allItem.length; }).map(function (C) { var st = STATUS[C.status] || STATUS.untested; return { k: C.k, name: C.name, who: C.who, rules: C.allItem.reduce(function (a, p) { return a + p.rules.length; }, 0), cls: st.cls, txt: st.txt }; }) } : null;
+    },
+    // A use case with everything it has in every brain, for its card. key: "<feature with no brain>|<case>".
+    useCase: function (key) {
+      var pc = findCase(key);
+      if (!pc) return null;
+      var P = pc[0], C = pc[1], st = STATUS[C.status] || STATUS.untested, rules = [];
+      C.allItem.forEach(function (p) { p.rules.forEach(function (e) { rules.push({ e: e, f: p.f, state: ruleState(e, p.f) }); }); });
+      rules.sort(function (a, b) { return weightOfRule(a.e) - weightOfRule(b.e); });
+      return { k: C.k, name: C.name, who: C.who, cls: st.cls, txt: st.txt, problems: C.problems, rules: rules, feature: P.cards[0].id, featureName: P.name, brains: C.allItem.map(function (p) { return p.brain; }) };
     },
     // For other screens that show a use case (the Tests of a change): what a person said about it and how to say it, so it is
     // written the same way and seen in both. find(feature, case) is null if the project's pages do not have it.
@@ -1224,8 +1236,9 @@ export const SPECS_JS = String.raw`
       typed: typed,
       listen: function (f) { TOLD.push(f); }
     },
-    show: function (feat) {
-      if (feat) { var k = local(feat, feat); fl.clean(true); S.open[k] = true; FOCUS = k; save(); }
+    show: function (feat, useCase) {
+      HERE = useCase || "";
+      if (feat) { var k = local(feat, feat); fl.clean(true); S.open[k] = true; FOCUS = useCase ? "case-" + useCase : k; save(); }
       paintAll();
       if (ED && typeof fetch === "function") api("").then(took, function () { /* a server without it, or gone: the screen is the same without results */ });
       if (WANT) { var go = WANT; WANT = null; setTimeout(go, 0); }

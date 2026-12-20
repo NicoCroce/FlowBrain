@@ -220,7 +220,7 @@ export const MAP_JS =
     var b = ev.target && ev.target.closest ? ev.target.closest("[data-im]") : null, k = b && b.getAttribute("data-k");
     if (!b) return;
     var act = b.getAttribute("data-im");
-    if (act === "big") { if (window.shellBrain) window.shellBrain.big(k); return; }
+    if (act === "big") { if (window.shellBrain) window.shellBrain.big(k, b.getAttribute("data-name")); return; }
     if (act === "copy" || act === "plan") { copyImpact(b, act); return; }
     if (act === "open") OPEN[k] = b.getAttribute("aria-expanded") !== "true";
     if (act === "more") SHOWN[k] = (SHOWN[k] || VIEW_START) + VIEW_START * 4;
@@ -335,8 +335,8 @@ export const MAP_JS =
     var flat = function (x) { return "- " + name(x.id) + " (" + (plan ? x.t + ", " + x.id : TYPE[x.t] || x.t) + (SIM[x.id] && !plan ? ", " + where(x.id) : "") + ", " + (x.level > 1 ? T("depth ", "profundidad ") + x.level : T("direct", "directo")) + ")" + (plan ? "" : ": " + x.because); };
     var lists = (feats.length ? T("Features:\n", "Funcionalidades:\n") + feats.map(flat).join("\n") + "\n\n" : "") + (technical.length ? T("Technical pieces:\n", "Piezas técnicas:\n") + technical.map(flat).join("\n") + "\n" : "");
     copy = plan
-      ? "Plan a change to " + name(DET.id) + " (" + DET.id + ") without breaking what depends on it. Do not edit any code yet: write the plan, in order, with what to change in each piece, how to verify it and which tests to run or write. Use FlowBrain's impact, walk and specs tools to check each piece before naming it.\n\n" + (xs.length ? "What depends on it, according to FlowBrain:\n\n" + lists : "FlowBrain knows nothing that depends on it: say how you would confirm it.\n")
-      : L("Impact of changing ", "Impacto de cambiar ") + name(DET.id) + " (" + DET.id + ")" + (flDet.active().length ? " — " + flDet.active().join(", ") : "") + "\n\n" + lists;
+      ? "Plan a change to " + (DET.name ? "the use case " + DET.name : name(DET.id)) + " (" + DET.id + ") without breaking what depends on it. Do not edit any code yet: write the plan, in order, with what to change in each piece, how to verify it and which tests to run or write. Use FlowBrain's impact, walk and specs tools to check each piece before naming it.\n\n" + (xs.length ? "What depends on it, according to FlowBrain:\n\n" + lists : "FlowBrain knows nothing that depends on it: say how you would confirm it.\n")
+      : L("Impact of changing ", "Impacto de cambiar ") + (DET.name || name(DET.id)) + " (" + DET.id + ")" + (flDet.active().length ? " — " + flDet.active().join(", ") : "") + "\n\n" + lists;
     var was = b.textContent, say = function (t) { b.textContent = t; setTimeout(function () { b.textContent = was; }, 1800); };
     if (navigator.clipboard) navigator.clipboard.writeText(copy).then(function () { say(plan ? L("Copied: paste it to your agent", "Copiado: pegáselo a tu agente") : L("Copied", "Copiado")); }, function () { say(L("Could not copy", "No se pudo copiar")); });
     else say(L("Could not copy", "No se pudo copiar"));
@@ -352,7 +352,24 @@ export const MAP_JS =
     return true;
   }
   /** What can break and what it needs, in sections by type. whole: with the title and the buttons (in Impact; a card has its own). */
-  function detailHtml(id, whole) {
+  // group: several pieces seen as one (a use case): { name, ids }. What is reached from more than one keeps the shortest path.
+  function reachOf(ids) {
+    var own = {}, out = { affects: {}, depends: {} };
+    ids.forEach(function (id) { own[id] = true; });
+    ids.forEach(function (id) {
+      if (!SIM[id] && !byId[id]) return;
+      DET = { id: "", items: [] };
+      detailHtml(id, false);
+      DET.items.forEach(function (x) { if (own[x.id]) return; var at = out[x.dir]; if (!at[x.id] || at[x.id].level > x.level) at[x.id] = x; });
+    });
+    return ["affects", "depends"].reduce(function (a, d) { return a.concat(Object.keys(out[d]).map(function (k) { return out[d][k]; })); }, []);
+  }
+  function detailHtml(id, whole, group) {
+    if (group) {
+      if (DET.id !== id) { var reached = reachOf(group.ids); DET = { id: id, name: group.name, items: reached }; }
+      DET.none = { affects: L("Nothing known depends on the code of this use case.", "Nada conocido depende del código de este caso de uso."), depends: L("Its code does not call or use other indexed code.", "Su código no llama ni usa otro código indexado.") };
+      return reachedHtml(DET.items.filter(function (x) { return x.dir === "affects"; }), "", "");
+    }
     brainCurrent = brainOf(id);
     var code = SIM[id] || simsOfFile[id];
     var imp = withLevel(code ? impactOfCode(id) : impact(deps, id)), dep = withLevel(code ? dependsOfCode(id) : dependsOn(deps, id, type));
@@ -384,16 +401,20 @@ export const MAP_JS =
       affects: byThatNothing,
       depends: nn + (code ? L(" does not call or use other indexed code.", " no llama ni usa otro código indexado.") : L(" does not depend on other pieces in the graph.", " no depende de otras piezas en el grafo."))
     };
+    var head = !whole ? "" : "<h2>" + L("If you change ", "Si cambiás ") + nn + '</h2><p class="im-what">' + pointT(n.t) + " " + esc(upper(TYPE[n.t] || n.t)) + " · <code>" + esc(SIM[id] ? where(id) : id) + "</code></p>";
+    var traced = byId[id] ? id : "";
+    var links = whole ? (traced ? '<a class="button" href="#/trace/' + encodeURIComponent(id) + '">' + L("See the trace", "Ver el recorrido") + '</a><a class="button" href="#/graph/' + encodeURIComponent(id) + '">' + L("3D map", "Mapa 3D") + "</a>" : "") +
+      ('<a class="button" href="' + (SIM[id] ? "#/n/" + encodeURIComponent(SIM[id].to) : linkCard(id)) + '">' + (SIM[id] ? L("Open its file", "Abrir su archivo") : L("Open its card", "Abrir su ficha")) + "</a>" + (SIM[id] ? '<a class="button" href="#/impact/' + encodeURIComponent(SIM[id].to) + '">' + L("File impact", "Impacto del archivo") + "</a>" : "")) : "";
+    return reachedHtml(allItem, head, links);
+  }
+  function reachedHtml(allItem, head, links) {
     var count = function (t) { return allItem.filter(function (x) { return type(x.id) === t; }).length; };
     var named = ["feat", "screen", "endpoint"].filter(count).map(function (t) { return num(count(t)) + " " + titleT(t, count(t)); });
-    var head = !whole ? "" : "<h2>" + L("If you change ", "Si cambiás ") + nn + '</h2><p class="im-what">' + pointT(n.t) + " " + esc(upper(TYPE[n.t] || n.t)) + " · <code>" + esc(SIM[id] ? where(id) : id) + "</code></p>";
     var sum = allItem.length
       ? "<p>" + L(plural(allItem.length, "piece", "pieces") + " can break", (allItem.length === 1 ? "Se puede romper " : "Se pueden romper ") + num(allItem.length) + (allItem.length === 1 ? " pieza" : " piezas")) + (named.length ? L(", among them ", ": entre ellas ") + named.join(", ") : "") + ".</p>"
       : "<p>" + L("Nothing known depends on it.", "Nadie conocido depende de ella.") + "</p>";
-    var traced = byId[id] ? id : "";
     var buttons = '<div class="im-btns"><button type="button" class="button on" data-im="plan">' + L("Copy the request for a plan", "Copiar el pedido de un plan") + "</button>" +
-      (whole && traced ? '<a class="button" href="#/trace/' + encodeURIComponent(id) + '">' + L("See the trace", "Ver el recorrido") + '</a><a class="button" href="#/graph/' + encodeURIComponent(id) + '">' + L("3D map", "Mapa 3D") + "</a>" : "") +
-      (whole ? '<a class="button" href="' + (SIM[id] ? "#/n/" + encodeURIComponent(SIM[id].to) : linkCard(id)) + '">' + (SIM[id] ? L("Open its file", "Abrir su archivo") : L("Open its card", "Abrir su ficha")) + "</a>" + (SIM[id] ? '<a class="button" href="#/impact/' + encodeURIComponent(SIM[id].to) + '">' + L("File impact", "Impacto del archivo") + "</a>" : "") : "") +
+      links +
       (allItem.length ? '<button type="button" class="button" data-im="copy">' + L("Copy as list", "Copiar como lista") + "</button>" : "") + "</div>";
     return head + sum + buttons + (DET.items.length > 8 ? '<details class="im-filter"' + (flDet.active().length ? " open" : "") + "><summary>" + L("Filter these results", "Filtrar estos resultados") + '</summary><div id="imd-filter">' + flDet.html() + "</div></details>" : "") + '<div id="imd-list">' + listDetail() + "</div>";
   }
@@ -462,15 +483,15 @@ export const MAP_JS =
   function pieceTabs(base, on, list) {
     return '<nav class="tabs pc-tabs">' + list.filter(Boolean).map(function (t) { return '<a class="tab' + (on === t[0] ? " on" : "") + '"' + (on === t[0] ? ' aria-current="page"' : "") + ' href="' + base + (t[0] === "summary" ? "" : "?tab=" + t[0]) + '">' + t[1] + (t[2] === undefined ? "" : " <b>" + t[2] + "</b>") + "</a>"; }).join("") + "</nav>";
   }
-  var traceBox = function (id) {
-    return '<div class="im-btns pc-bar"><p>' + L("Everything the piece goes through, from the screen to the data. Hover one to see where it comes in and how far it goes.", "Todo lo que recorre la pieza, de la pantalla a los datos. Pasá el mouse por una para ver por dónde entra y hasta dónde llega.") + '</p><button type="button" class="button" data-im="big" data-k="' + esc(id) + '">' + L("Full size", "Ver en grande") + '</button><a class="button" href="#/graph/' + encodeURIComponent(id) + '">' + L("3D map", "Mapa 3D") + '</a></div><div class="solo-box" id="pc-trace"></div>';
+  var traceBox = function (id, title) {
+    return '<div class="im-btns pc-bar"><p>' + L("Everything the piece goes through, from the screen to the data. Hover one to see where it comes in and how far it goes.", "Todo lo que recorre la pieza, de la pantalla a los datos. Pasá el mouse por una para ver por dónde entra y hasta dónde llega.") + '</p><button type="button" class="button" data-im="big" data-k="' + esc(id) + '" data-name="' + esc(title || "") + '">' + L("Full size", "Ver en grande") + '</button>' + (byId[id] ? '<a class="button" href="#/graph/' + encodeURIComponent(id) + '">' + L("3D map", "Mapa 3D") + "</a>" : "") + '</div><div class="solo-box" id="pc-trace"></div>';
   };
   // Once the card is on the page: the map moves into its box.
-  function drawTrace(id) {
+  function drawTrace(id, marks, markText) {
     var box = document.getElementById("pc-trace");
-    if (box && !V.embed(box, { mode: "solo", id: id })) { box.className = "notice"; box.textContent = L("This piece has no trace to draw: nothing in the graph connects with it.", "Esta pieza no tiene un recorrido para dibujar: nada del grafo se conecta con ella."); }
+    if (box && !V.embed(box, { mode: "solo", id: id, marks: marks, markText: markText })) { box.className = "notice"; box.textContent = L("This piece has no trace to draw: nothing in the graph connects with it.", "Esta pieza no tiene un recorrido para dibujar: nada del grafo se conecta con ella."); }
   }
-  window.pieceBrain = { tabs: pieceTabs, trace: traceBox, draw: drawTrace, impact: function (id) { brainCurrent = brainOf(id); return '<div class="im-card">' + detailHtml(id, false) + "</div>"; } };
+  window.pieceBrain = { tabs: pieceTabs, trace: traceBox, draw: drawTrace, impactOf: function (id, title, ids) { return '<div class="im-card">' + detailHtml(id, false, { name: title, ids: ids }) + "</div>"; }, impact: function (id) { brainCurrent = brainOf(id); return '<div class="im-card">' + detailHtml(id, false) + "</div>"; } };
   function showCard(id, tab) {
     var n = byId[id];
     brainCurrent = brainOf(id);
@@ -573,6 +594,7 @@ export const MAP_JS =
   var SH = window.shellBrain || null;
   // For the search of the whole project: the symbols and the name of each type, as this screen calls them.
   V.symbols = SIMS.map(function (x) { return { id: x.id, n: x.n, t: x.t, file: where(x.id) }; });
+  window.pieceBrain.index = IXV;
   V.typeName = function (t) { return upper(TYPES[t] || t); };
   function go() {
     // The old Spanish address of Changes: kept as it is written (the id is encoded), only the word changes.
@@ -581,7 +603,7 @@ export const MAP_JS =
     var h = decodeURIComponent(location.hash.replace(/^#/, "")), m, view;
     // Old Spanish links (bookmarks from before the English names) go to their new address.
     // The open tab of a card ("?tab=") is not part of the piece's id.
-    var tab = (m = /^(\/(?:f|n|p)\/.+)\?tab=(\w+)$/.exec(h)) ? m[2] : "";
+    var tab = (m = /^(\/(?:f|n|p|c)\/.+)\?tab=(\w+)$/.exec(h)) ? m[2] : "";
     if (m) h = m[1];
     var old = legacyHash(h);
     if (old !== null) { location.replace("#" + old); return; }
@@ -620,13 +642,14 @@ export const MAP_JS =
     // The screen reads the raw hash (the id carries what the router would decode) and scrolls by itself.
     if (view === "changes") { window.changesBrain.show(); return; }
     if (view === "unassigned") { window.brainUnassigned.show(); window.scrollTo(0, 0); return; }
-    if (view === "specs") { m = /^\/specs\/(.+)$/.exec(h); window.scrollTo(0, 0); window.specsBrain.show(m ? m[1] : null); return; }
+    if (view === "specs") { m = /^\/specs\/(.+?)(?:\?case=(.+))?$/.exec(h); window.scrollTo(0, 0); window.specsBrain.show(m ? m[1] : null, m ? m[2] : null); return; }
     if (view === "impact" && (m = /^\/n\/(.+)$/.exec(h))) { showCard(m[1], tab); window.scrollTo(0, 0); return; }
     if (view === "impact") { m = /^\/impact\/(.+?)(?:\/(affects|depends))?$/.exec(h); 
       var stay = showImpact(m ? m[1] : null), to = document.getElementById(m && m[2] === "depends" ? "im-depends" : "im-detail");
       // Coming from another screen with a piece, or on a narrow screen, the result is what has to be seen.
       if (!m) window.scrollTo(0, 0); else if (to && to.scrollIntoView && (!stay || m[2] || window.innerWidth < 900)) to.scrollIntoView(); return; }
-    if (tabName === "screens") window.screensBrain.show(h, tab); else P.show(h, tab);
+    if (/^\/c\//.test(h) && window.caseBrain) window.caseBrain.show(h.slice(3), tab);
+    else if (tabName === "screens") window.screensBrain.show(h, tab); else P.show(h, tab);
     window.scrollTo(0, 0);
   }
   window.addEventListener("hashchange", go);

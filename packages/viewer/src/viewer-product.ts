@@ -99,7 +99,7 @@ export const PRODUCT_JS = String.raw`
     var P = casesOf(group);
     if (!P || !P.cases.length) return "";
     return '<details class="ft-cases"' + (open ? " open" : "") + "><summary>" + plural(P.cases.length, L("use case", "caso de uso"), L("use cases", "casos de uso")) + '</summary><ul class="ty-list">' + P.cases.map(function (c) {
-      return '<li><div><a class="nm" href="#/specs/' + encodeURIComponent(group[0].id) + '">' + esc(c.name) + "</a>" + (c.who ? "<p>" + L("Who: ", "Quién: ") + esc(c.who) + "</p>" : "") + '</div><span class="ft-n">' + plural(c.rules, L("rule", "regla"), L("rules", "reglas")) + '</span><span class="fd-state ' + c.cls + '">' + esc(c.txt) + "</span></li>";
+      return '<li><div><a class="nm" href="#/c/' + encodeURIComponent(c.k) + '">' + esc(c.name) + "</a>" + (c.who ? "<p>" + L("Who: ", "Quién: ") + esc(c.who) + "</p>" : "") + '</div><span class="ft-n">' + plural(c.rules, L("rule", "regla"), L("rules", "reglas")) + '</span><span class="fd-state ' + c.cls + '">' + esc(c.txt) + "</span></li>";
     }).join("") + "</ul></details>";
   }
   function cardItem(group, open) {
@@ -495,6 +495,7 @@ export const PRODUCT_JS = String.raw`
     show: function (h, tab) { var m = /^\/f\/(.+)$/.exec(h); if (!m) { paintCatalog(); return; } root.innerHTML = card(m[1], tab); if (tab === "trace" && window.pieceBrain && byCard[m[1]]) window.pieceBrain.draw(m[1]); },
     dataOf: dataOf,
     stepsHtml: stepsHtml,
+    walks: walks,
     summaryWalk: summaryWalk,
     section: section,
     pending: pending

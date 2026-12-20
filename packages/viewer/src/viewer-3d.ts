@@ -541,8 +541,18 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     r.nodes.forEach(function (x) { var n = by[x.id]; if (n && x.type === "endpoint" && NET.wraps && NET.wraps[x.id]) m.set(n, (m.get(n) ? m.get(n) + " " : "") + "◆"); });
     return m;
   }
+  // A use case ("case:<key>") is an origin made of several methods: the code that meets its rules (viewer-case.ts).
+  function traceFrom(id) {
+    var net = networkFlow(), many = /^case:/.test(id);
+    if (many) net = window.caseBrain ? window.caseBrain.network(id, net) : null;
+    if (!net) return null;
+    var r = traceability(net, id, CAP_TZ);
+    // The case is not a piece of the system: only its code is drawn.
+    if (r && many) r.nodes = r.nodes.filter(function (x) { return x.id !== id; });
+    return r;
+  }
   function enterTrace(id) {
-    var r = traceability(networkFlow(), id, CAP_TZ);
+    var r = traceFrom(id);
     if (!r) return;
     var pz = pieces3D(r, DG && DG.showAll), ns = pz.ns, es = pz.es;
     var rotated = TZ ? TZ.rotated : S.rotating, idx = {};
@@ -557,7 +567,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     cand.forEach(function (k) { put(k.n, k.p); });
     var label = new Map();
     Array.from(priority.keys()).sort(function (a, b) { return priority.get(a) - priority.get(b); }).slice(0, CAP_LABEL).forEach(function (n) { label.set(n, priority.get(n)); });
-    TZ = { id: id, r: r, ns: ns, es: es, idx: idx, label: label, hov: null, allItem: {}, rotated: rotated, re: 0, card: id, code: null, mark: marks3D(r) };
+    TZ = { id: id, r: r, ns: ns, es: es, idx: idx, label: label, hov: null, allItem: {}, rotated: rotated, re: 0, card: idx[id] ? id : null, code: null, mark: marks3D(r) };
     S.rotating = false; S.selId = by[id] ? id : S.selId; S.isolate = false; pathN = pathE = null; pathL = [];
     pulses.length = 0;
     updateActive(); rearrange(0.35);
@@ -566,10 +576,11 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     viewDiagram(MODE_TZ === "diagram");
     ui();
   }
-  function exitTrace() {
+  // moving: the map goes back to its place to show something else, so the address is already the new one.
+  function exitTrace(moving) {
     if (!TZ) return;
     // Arrived through a "#/trace/<id>" link: on leaving, the address becomes that of the piece on the map.
-    if (/^#\/trace\//.test(location.hash) && history.replaceState) history.replaceState(null, "", "#/graph/" + encodeURIComponent(TZ.id));
+    if (moving !== true && /^#\/trace\//.test(location.hash) && history.replaceState) history.replaceState(null, "", "#/graph" + (/^case:/.test(TZ.id) ? "" : "/" + encodeURIComponent(TZ.id)));
     S.rotating = TZ.rotated; TZ = null; pulses.length = 0;
     viewDiagram(false);
     updateActive(); computePath(S.selId); rearrange(0.2);
@@ -1150,7 +1161,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     brainsIn = brainsInOrder(r);
     var path = MULTI && brainsIn.length ? '<div class="tz-path">' + brainsIn.map(function (c) { return '<span class="tz-brain" style="color:' + colorC(c) + ";border-color:" + colorC(c) + '">' + pointC(c) + esc(BRAINS[c].name) + "</span>"; }).join('<span class="tz-sig">→</span>') + "</div>" : "";
     return '<div class="m3-head"><div class="m3-type"><span class="sw" style="background:#F5B94A"></span><span class="lbl">' + L("Full traceability", "Trazabilidad completa") + "</span></div>" +
-      '<h2 class="m3-name">' + (o && by[o.id] ? sw(o.type) + " " : "") + esc(o ? o.name : TZ.id) + "</h2><code>" + esc(TZ.id) + "</code>" +
+      '<h2 class="m3-name">' + (o && by[o.id] ? sw(o.type) + " " : "") + esc(o ? o.name : (window.caseBrain && window.caseBrain.name(TZ.id)) || TZ.id) + "</h2>" + (o ? "<code>" + esc(TZ.id) + "</code>" : '<p class="m3-summary">' + L("Use case: it starts in the code that meets its rules.", "Caso de uso: empieza en el código que cumple sus reglas.") + "</p>") +
       '<p class="m3-summary">' + L(num(r.nodes.length) + pl(r.nodes.length, " piece", " pieces") + (MULTI ? " in " + brainsIn.length + pl(brainsIn.length, " brain", " brains") + " · " + hops + pl(hops, " jump", " jumps") + " between brains" : "") + ". ↑ reaches it · ↓ it reaches.",
         num(r.nodes.length) + (r.nodes.length === 1 ? " pieza" : " piezas") + (MULTI ? " en " + brainsIn.length + (brainsIn.length === 1 ? " cerebro" : " cerebros") + " · " + num(hops) + (hops === 1 ? " salto" : " saltos") + " entre cerebros" : "") + ". ↑ llega a ella · ↓ llega desde ella.") + "</p>" + path + "</div>" +
       // The layers switched off in the diagram are not switched on here either: it says which and how to see them again (dec. 282).
@@ -1391,7 +1402,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     if (!SLOT) { SLOT = document.createComment("map"); appEl.parentNode.insertBefore(SLOT, appEl); }
     host.appendChild(appEl);
     appEl.classList.remove("hidden"); appEl.classList.add(o.mode);
-    HERO = o.pick || null; MARKED = o.marks || null;
+    HERO = o.pick || null; MARKED = o.marks || null; MARKTEXT = o.markText || "";
     showMap();
     if (o.id) { MODE_TZ = "diagram"; enterTrace(o.id); if (!TZ || TZ.id !== o.id) { release(); return false; } }
     else if (TZ) exitTrace();
@@ -1404,7 +1415,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
     SLOT.parentNode.insertBefore(appEl, SLOT.nextSibling);
     appEl.classList.add("hidden"); appEl.classList.remove("hero"); appEl.classList.remove("solo");
     MARKED = null;
-    if (TZ) exitTrace();
+    if (TZ) exitTrace(true);
   }
   function showMap() { if (!running) { running = true; loop(); } }
   // A brain's color, by its number or name: the same as the 3D map on every screen.
@@ -1418,8 +1429,8 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
       showMap();
       if (mode === "diagram" || mode === "brains") MODE_TZ = mode;
       enterTrace(id);
-      if (!TZ || TZ.id !== id) goTo(id);
-    }, exitTraceability: exitTrace,
+      if ((!TZ || TZ.id !== id) && by[id]) goTo(id);
+    }, traceOf: traceFrom, exitTraceability: exitTrace,
     // What the traceability set switches on in the 3D map (node ids and number of lines), to inspect it.
     traceActive: function () { return TZ ? { origin: TZ.id, pieces: Array.from(TZ.ns).map(function (n) { return n.id; }).sort(), lines: TZ.es.length } : null; } };
 })();

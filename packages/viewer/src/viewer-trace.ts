@@ -17,7 +17,7 @@ export const TRACE_VIEWS_JS = String.raw`
   // ---------- Diagrama (2D) ----------
   var DG = null;
   // Set by whoever embeds the diagram (an open change): which pieces it touches.
-  var MARKED = null;
+  var MARKED = null, MARKTEXT = "";
   var DG_NW = 206, DG_NH = 46, DG_GY = 12, DG_GX = 58, DG_PAD = 48, DG_TIT = 46, DG_GB = 150, DG_ROWS = 14;
   /** The brains of the chain in the direction of the jumps: first the one that calls others the most and receives the least. */
   function brainsInOrder(r) {
@@ -543,12 +543,12 @@ export const TRACE_VIEWS_JS = String.raw`
         el("rect", { x: xr - wm, y: -8, width: wm, height: 15, rx: 7.5, fill: "#121621", stroke: "#F5B94A", "stroke-width": 1.1 }, em);
         el("text", { x: xr - wm / 2, y: 3.2, "text-anchor": "middle", fill: "#F5B94A", "class": "tz-dg-strip" }, em).textContent = tm;
       }
-      // What an open change touches carries its mark.
+      // What an open change touches, or the code that meets a use case's rules, carries its mark.
       if (MARKED && MARKED(x)) {
-        var bx = g.querySelector ? g.querySelector(".tz-dg-box") : null, mw = L("Changes", "Cambia");
+        var bx = g.querySelector ? g.querySelector(".tz-dg-box") : null, mw = MARKTEXT || L("Changes", "Cambia"), mwide = Math.max(54, widthChip(mw));
         if (bx) { bx.setAttribute("stroke", "#F5A524"); bx.setAttribute("stroke-width", "2.4"); }
-        el("rect", { x: 8, y: -9, width: 54, height: 16, rx: 8, fill: "#F5A524" }, g);
-        el("text", { x: 35, y: 2.6, "text-anchor": "middle", fill: "#0A0C11", "class": "tz-dg-strip" }, g).textContent = mw;
+        el("rect", { x: 8, y: -9, width: mwide, height: 16, rx: 8, fill: "#F5A524" }, g);
+        el("text", { x: 8 + mwide / 2, y: 2.6, "text-anchor": "middle", fill: "#0A0C11", "class": "tz-dg-strip" }, g).textContent = mw;
       }
       DG.boxesN[id] = g;
     });
