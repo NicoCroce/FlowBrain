@@ -712,6 +712,43 @@ export const REQUEST_JS = String.raw`
     if (E.onFinish && !RESOLVING) { RESOLVING = true; setTimeout(resolveStage, 0); }
   }
   var DEFERRED = false;
+  // ---------- Width of the panel: its left edge is dragged (or moved with the arrows) and the width is kept ----------
+  var WIDTH_KEY = "flowbrain.agentWidth", MIN_W = 360;
+  function setWidth(w, keep) {
+    if (typeof document === "undefined" || !document.documentElement || !document.documentElement.style) return;
+    var max = Math.max(MIN_W, Math.round((typeof innerWidth === "number" ? innerWidth : 1440) * 0.8));
+    w = Math.round(Math.min(max, Math.max(MIN_W, w)));
+    document.documentElement.style.setProperty("--agent-width", w + "px");
+    var h = elem("agent-resize");
+    if (h && h.setAttribute) { h.setAttribute("aria-valuenow", String(w)); h.setAttribute("aria-valuemin", String(MIN_W)); h.setAttribute("aria-valuemax", String(max)); }
+    if (keep) try { localStorage.setItem(WIDTH_KEY, String(w)); } catch (e) { /* sin almacenamiento */ }
+    adjustHeight();
+  }
+  function startResize() {
+    var h = elem("agent-resize");
+    if (!h || !h.addEventListener) return;
+    var saved = Number(read(WIDTH_KEY));
+    if (saved) setWidth(saved, false);
+    var current = function () { var p = elem("request-panel"); return p && p.getBoundingClientRect ? p.getBoundingClientRect().width : 440; };
+    h.addEventListener("pointerdown", function (ev) {
+      ev.preventDefault();
+      if (h.setPointerCapture) h.setPointerCapture(ev.pointerId);
+      h.classList.add("dragging"); document.body.classList.add("resizing-agent");
+      var move = function (e) { setWidth(innerWidth - e.clientX, false); };
+      var up = function () {
+        h.removeEventListener("pointermove", move); h.removeEventListener("pointerup", up); h.removeEventListener("pointercancel", up);
+        h.classList.remove("dragging"); document.body.classList.remove("resizing-agent");
+        setWidth(current(), true);
+      };
+      h.addEventListener("pointermove", move); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up);
+    });
+    // Arrows widen or narrow it; a double click goes back to the usual width.
+    h.addEventListener("keydown", function (e) {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault(); setWidth(current() + (e.key === "ArrowLeft" ? 40 : -40), true);
+    });
+    h.addEventListener("dblclick", function () { setWidth(440, true); });
+  }
   function writingIn(el) {
     var a = typeof document !== "undefined" ? document.activeElement : null;
     if (!a || !el.contains || !el.contains(a)) return false;
@@ -862,6 +899,7 @@ export const REQUEST_JS = String.raw`
   };
   restoreView();
   paint();
+  startResize();
   update();
 })();
 `;

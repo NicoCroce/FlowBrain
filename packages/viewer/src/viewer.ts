@@ -490,10 +490,16 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .sp-missing { color: var(--bad); border-color: var(--bad-border); } .sp-ok { color: var(--good); border-color: var(--good-border); } .sp-notice { color: var(--attention); border-color: var(--attention-border); } .sp-brain { color: var(--mid); }
 .sp-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; } .sp-title h1 { margin: 0; }
 .button.sp-request.in-list { background: var(--request-in-list); border-color: var(--request-in-list); }
-.sp-panel { display: none; position: fixed; top: var(--header-height, 56px); right: 0; bottom: 0; width: min(440px, 100vw); overflow-y: auto; padding: 16px; background: var(--panel); border-left: 1px solid var(--border2, var(--border)); box-shadow: -8px 0 24px rgba(0, 0, 0, .35); z-index: 30; }
+.sp-panel { display: none; position: fixed; top: var(--header-height, 56px); right: 0; bottom: 0; width: min(var(--agent-width, 440px), 100vw); overflow-y: auto; padding: 16px; background: var(--panel); border-left: 1px solid var(--border2, var(--border)); box-shadow: -8px 0 24px rgba(0, 0, 0, .35); z-index: 30; }
 .sp-panel.open { display: block; } .sp-panel > * + * { margin-top: 12px; }
 .sp-panel-heading { display: flex; align-items: center; justify-content: space-between; } .sp-panel-heading h2 { margin: 0; font-size: 16px; }
-@media (min-width: 1100px) { body.with-request .page { padding-right: 460px; } }
+@media (min-width: 1100px) { body.with-request .page { padding-right: calc(var(--agent-width, 440px) + 20px); } }
+/* The left edge of the agent's panel is dragged to make it wider or narrower; the width is kept in this browser. */
+.sp-resize { display: none; position: fixed; top: var(--header-height, 56px); bottom: 0; right: calc(min(var(--agent-width, 440px), 100vw) - 4px); width: 8px; cursor: col-resize; z-index: 31; touch-action: none; }
+.sp-resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background .15s; }
+.sp-resize:hover::after, .sp-resize:focus-visible::after, .sp-resize.dragging::after { background: var(--primary); } .sp-resize:focus-visible { outline: none; }
+body.with-request .sp-resize { display: block; } body.resizing-agent { cursor: col-resize; user-select: none; }
+@media (max-width: 640px) { body.with-request .sp-resize { display: none; } }
 .dr-item { display: grid; gap: 8px; } .dr-item .fd-action { flex-wrap: wrap; } .dr-detail { display: grid; gap: 8px; }
 .dr-diff { margin: 0; padding: 8px 0; border: 1px solid var(--border); border-radius: 8px; background: #0D1016; font: 12px/1.5 var(--mono); overflow-x: auto; white-space: pre; }
 .dr-l { display: block; padding: 0 10px; } .dr-more { background: var(--good-bg); color: var(--good); } .dr-minus { background: var(--bad-bg); color: var(--bad); } .dr-equal { color: var(--mid); } .dr-cut { color: var(--soft); font-style: italic; }
@@ -680,6 +686,7 @@ ${PIECES_CSS}${CASE_CSS}${SHELL_CSS}
   </div>
 </header>
 <aside id="request-panel" class="sp-panel" ${attr("aria-label", "Agent", "Agente")}></aside>
+<div id="agent-resize" class="sp-resize" role="separator" aria-orientation="vertical" tabindex="0" ${attr("aria-label", "Width of the agent panel: drag it or use the arrows", "Ancho del panel del agente: arrastralo o usá las flechas")}></div>
 ${MENU_HTML}
 <div id="home" class="page hidden"></div>
 <div id="product" class="page hidden"></div>

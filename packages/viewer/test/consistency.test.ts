@@ -91,7 +91,7 @@ describe("the viewer's CSS and JavaScript use the same names", () => {
   it("every CSS variable the JavaScript or the CSS reads is defined", () => {
     const defined = new Set([...css.matchAll(/(--[a-zA-Z][\w-]*)\s*:/g)].map((m) => m[1]!));
     // Set from JavaScript (setProperty): the detail's width and the header's height.
-    const SET_BY_JS = new Set(["--right", "--header-height"]);
+    const SET_BY_JS = new Set(["--right", "--header-height", "--agent-width"]);
     for (const v of SET_BY_JS) expect(js).toContain(`setProperty("${v}"`);
     const read = new Set([...(css + js).matchAll(/var\((--[a-zA-Z][\w-]*)/g)].map((m) => m[1]!));
     for (const m of js.matchAll(/\bcolor\("([\w-]+)"\)/g)) read.add("--" + m[1]);
