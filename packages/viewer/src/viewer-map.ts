@@ -392,7 +392,7 @@ export const MAP_JS =
       : (n.t === "file" || n.t === "test") && !code ? L("Nothing depends on " + nn + " in the graph. ", "Nada depende de " + nn + " en el grafo. ") + (COD ? L("The code index found no classes, functions or other symbols in it.", "El índice de código no le encontró clases, funciones ni otros símbolos.") : L("Without a code index there is no way to know who uses its code: run <code>flowbrain index</code> and <code>flowbrain compile</code>.", "Sin índice de código no se sabe quién usa su código: corré <code>flowbrain index</code> y <code>flowbrain compile</code>."))
       : code ? L("Nothing calls or uses the code of " + nn + " from another file, no endpoint is served by it and no feature holds it.", "Nada llama ni usa el código de " + nn + " desde otro archivo, ni lo atiende un endpoint o lo tiene una funcionalidad.")
       : L("Nothing depends on " + nn + " in the graph: changing it breaks no other known features or services.", "Nada depende de " + nn + " en el grafo: cambiarla no rompe otras funcionalidades ni servicios conocidos.");
-    var hrefDepends = "#/impact/" + encodeURIComponent(id) + "/depende";
+    var hrefDepends = "#/impact/" + encodeURIComponent(id) + "/depends";
     var panelAffects = allItem.length
       ? '<p class="explain">' + L("What breaks or needs a review if " + nn + " changes.", "Lo que se rompe o hay que revisar si cambia " + nn + ".") + "</p>" + flDet.html() + '<div id="imd-list">' + listDetail() + "</div>"
       : '<p class="notice">' + byThatNothing + (dep.all.length ? L(' See <a href="' + hrefDepends + '">what it depends on</a>: if any of those pieces changes, it does affect it.', ' Mirá <a href="' + hrefDepends + '">de qué depende</a>: si cambia alguna de esas piezas, sí la afecta.') : "") + "</p>";
@@ -475,13 +475,13 @@ export const MAP_JS =
     if (!n) { rootImpact.innerHTML = '<a class="back" href="#/impact">← ' + L("Impact", "Impacto") + "</a><h1>" + L("That piece does not exist", "No existe esa pieza") + '</h1><p class="empty"><code>' + esc(id) + "</code></p>"; return; }
     var at = n.at || {}, t = n.t, parts = [];
     var brain = BRAINS.length > 1 && n.c !== undefined ? BRAINS[n.c].name : null;
-    var summary = n.r && !/^Borrador:/.test(n.r) ? n.r : null;
+    var draft = /^(Borrador|Draft):/.test(n.r || ""), summary = n.r && !draft ? n.r : null;
     parts.push(tableKv([
       row(L("Type", "Tipo"), esc(TYPE[t] || t)),
       row("Id", ev(id)),
       brain ? row(L("Brain", "Cerebro"), esc(brain)) : "",
       n.to && n.to.length ? row(L("Also called", "También se llama"), esc(n.to.join(", "))) : "",
-      row(L("Source", "Origen"), esc(ORIGIN_TXT[n.o] ? L(ORIGIN_TXT[n.o][0], ORIGIN_TXT[n.o][1]) : n.o || "")),
+      row(L("Source", "Origen"), draft && n.o === "curated" ? L("draft page, not reviewed yet", "página en borrador, todavía sin revisar") : esc(ORIGIN_TXT[n.o] ? L(ORIGIN_TXT[n.o][0], ORIGIN_TXT[n.o][1]) : n.o || "")),
       n.e && n.e !== "active" ? row(L("Status", "Estado"), esc(n.e)) : "",
       n.p ? row(L("Page", "Página"), ev(n.p)) : "",
     ]));

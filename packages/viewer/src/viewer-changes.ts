@@ -234,7 +234,7 @@ export const CHANGES_JS = String.raw`
     var all = LIST ? LIST.changes : [];
     return STATES.map(function (s) {
       var info = stateInfo(s), n = all.filter(function (c) { return byR(c) && byQ(c) && byK(c) && c.state === s; }).length, on = FS === s;
-      return '<button type="button" class="ch-state' + (on ? " on" : "") + '" data-a="state" data-k="' + s + '" data-f="state-' + s + '" aria-pressed="' + on + '"><span class="ch-big" style="color:' + info.col + '">' + num(n) + '</span><span class="ch-nm"><b>' + esc(info.n) + "</b><span>" + esc(info.h) + "</span></span></button>";
+      return '<button type="button" class="ch-state' + (on ? " on" : "") + '" data-a="state" data-k="' + s + '" data-f="state-' + s + '" aria-pressed="' + on + '"><span class="ch-big" style="color:' + info.col + '">' + (s !== "none" && !n && unread().length ? '<span title="' + esc(L("Not read, so it isn't known", "Sin leer: no se sabe cuántos hay")) + '">?</span>' : num(n)) + '</span><span class="ch-nm"><b>' + esc(info.n) + "</b><span>" + esc(info.h) + "</span></span></button>";
     }).join("");
   }
   function kindsHtml() {
