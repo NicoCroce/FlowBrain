@@ -486,7 +486,7 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .sp-job { display: grid; gap: 6px; }
 .sp-job .sp-heading { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
 .sp-steps { margin: 0; padding-left: 18px; font-size: 12px; color: var(--soft); } .sp-steps li { overflow-wrap: anywhere; }
-.sp-result { white-space: pre-wrap; font-size: 13px; } .sp-changes ul { margin: 4px 0 0; padding-left: 18px; font-size: 12px; } .button.small { height: 26px; padding: 0 10px; font-size: 12px; }
+.sp-result { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; } .sp-run .fd-msg { overflow-wrap: anywhere; } .sp-changes ul { margin: 4px 0 0; padding-left: 18px; font-size: 12px; } .button.small { height: 26px; padding: 0 10px; font-size: 12px; }
 .sp-missing { color: var(--bad); border-color: var(--bad-border); } .sp-ok { color: var(--good); border-color: var(--good-border); } .sp-notice { color: var(--attention); border-color: var(--attention-border); } .sp-brain { color: var(--mid); }
 .sp-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; } .sp-title h1 { margin: 0; }
 .button.sp-request.in-list { background: var(--request-in-list); border-color: var(--request-in-list); }
@@ -518,8 +518,8 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .rq-num { min-width: 18px; padding: 0 5px; border-radius: 999px; background: #1A2030; color: var(--mid); font-size: 11px; line-height: 18px; } .rq-stages .sb.on .rq-num { background: var(--request); color: #FFFFFF; }
 .rq-stage > * + * { margin-top: 12px; } .rq-review { display: grid; gap: 10px; } .rq-review h3 { margin: 0; font-size: 14px; display: flex; align-items: center; gap: 6px; }
 .bp-action { align-items: center; flex-wrap: wrap; } .bp-action a.button { text-decoration: none; display: inline-flex; align-items: center; } .bp-action span { color: var(--soft); font-size: 13px; margin-right: auto; } .bp-list { gap: 8px; } .bp-list .dr-item { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); } .bp-list .sp-row strong { overflow-wrap: anywhere; } .bp-list .dr-diff { max-height: 320px; overflow: auto; }
-/* In the panel (440px) the diff does not stretch the column: the grids use minmax(0, 1fr) and the <pre> scrolls inside (dec. 241). */
-.rq-review, .dr-item, .dr-detail { grid-template-columns: minmax(0, 1fr); } .rq-review > *, .dr-item > *, .dr-detail > * { min-width: 0; } .bp-list .sp-row { flex-wrap: wrap; } .bp-list .sp-row code { overflow-wrap: anywhere; }
+/* In the panel (440px) neither the diff nor what the agent said stretches the column: the grids use minmax(0, 1fr), the <pre> scrolls inside and a long path is cut (dec. 241). */
+.rq-review, .dr-item, .dr-detail, .rq-after, .rq-results, .sp-requests, .sp-run, .sp-repo ul, .sp-batch, .sp-end, .sp-res, .sp-finding, .sp-check { grid-template-columns: minmax(0, 1fr); } .rq-review > *, .dr-item > *, .dr-detail > * { min-width: 0; } .bp-list .sp-row { flex-wrap: wrap; } .bp-list .sp-row code { overflow-wrap: anywhere; }
 .sp-agent-select { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .sp-agent-select label { display: grid; gap: 4px; font-size: 12px; color: var(--soft); } .sp-agent-select select { width: 100%; }
 .sp-totals { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); font-size: 13px; } .sp-totals b { font-size: 15px; } .sp-totals span { color: var(--soft); } .sp-totals small { color: var(--soft); }
 .sp-requests { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
