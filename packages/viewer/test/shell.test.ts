@@ -11,10 +11,12 @@ describe("the viewer's shell", () => {
     const menu = page.slice(page.indexOf('<nav id="menu"'), page.indexOf("</nav>"));
     const views = [...menu.matchAll(/data-view="(\w+)"/g)].map((m) => m[1]);
     expect(views).toEqual(["home", "changes", "graph", "product", "impact", "specs", "contracts", "fidelity", "unassigned", "drafts"]);
-    const icons = [...menu.matchAll(/<path d="([^"]+)"/g)].map((m) => m[1]);
+    const icons = [...menu.matchAll(/data-view="\w+"><svg[^>]*><path d="([^"]+)"/g)].map((m) => m[1]);
     expect(new Set(icons).size).toBe(views.length);
+    // The menu is folded from inside it, not from the header.
+    expect(menu).toContain('id="menu-btn"');
     for (const v of views) expect(menu).toContain(`data-count="${v}"`);
-    for (const id of ["home", "map-bar", "presets", "find-btn", "menu-btn", "shell-brain"]) expect(page.match(new RegExp(`id="${id}"`, "g"))).toHaveLength(1);
+    for (const id of ["home", "map-bar", "presets", "find-btn", "menu-btn", "menu-open", "shell-brain"]) expect(page.match(new RegExp(`id="${id}"`, "g"))).toHaveLength(1);
   });
 
   it("is plain JavaScript that asks nothing from the network", () => {

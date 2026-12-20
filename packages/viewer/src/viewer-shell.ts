@@ -25,20 +25,24 @@ const ICON = {
 const item = (view: keyof typeof ICON, href: string, en: string, es: string) =>
   `<a class="sb" href="${href}" data-view="${view}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[view]}"></path></svg><span class="sb-name" ${bilingual(en, es)}</span><span class="sb-n" data-count="${view}"></span></a>`;
 
+// The same drawing folds the menu from inside it and, on a narrow screen, opens it from the header.
+const PANEL_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v12a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 18V6A1.5 1.5 0 0 1 5 4.5zM9.5 4.5v15"></path></svg>';
+export const MENU_OPENER = `<button type="button" id="menu-open" class="menu-icon" aria-controls="menu" ${attr("aria-label", "Open the menu", "Abrir el menú")}>${PANEL_ICON}</button>`;
+
 /** The side menu: each option with its own icon, always the same one. */
 export const MENU_HTML = `<nav id="menu" ${attr("aria-label", "Sections", "Secciones")}>
-  <div>${item("home", "#/", "Home", "Inicio")}${item("changes", "#/changes", "Changes", "Cambios")}</div>
+  <div class="sb-first"><button type="button" id="menu-btn" class="menu-icon" aria-controls="menu" aria-expanded="true">${PANEL_ICON}</button>${item("home", "#/", "Home", "Inicio")}${item("changes", "#/changes", "Changes", "Cambios")}</div>
   <div><p ${bilingual("Explore the system", "Explorar el sistema")}</p>${item("graph", "#/graph", "3D map", "Mapa 3D")}${item("product", "#/features", "Features", "Funcionalidades")}${item("impact", "#/impact", "Impact", "Impacto")}</div>
   <div><p ${bilingual("What the AI understood", "Lo que entendió la IA")}</p>${item("specs", "#/specs", "Specifications", "Especificaciones")}${item("contracts", "#/contracts", "Contracts", "Contratos")}${item("fidelity", "#/fidelity", "Fidelity", "Fidelidad")}${item("unassigned", "#/unassigned", "Unassigned", "Sin asociar")}${item("drafts", "#/drafts", "Drafts", "Borradores")}</div>
 </nav>`;
 
 export const SHELL_CSS = `
-#menu-btn { min-height: 38px; }
+.menu-icon { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 8px; background: none; color: #B4BBCB; cursor: pointer; } .menu-icon:hover { background: var(--hover); color: #FFFFFF; } #menu-open { display: none; }
 #find-btn { flex: 1 1 220px; max-width: 520px; min-height: 38px; margin: 0 auto; justify-content: space-between; color: var(--mid); font-size: 14px; font-weight: 500; }
 #find-btn kbd { font: 500 12px var(--sans); color: var(--soft); border: 1px solid var(--border2); border-radius: 6px; padding: 0 6px; line-height: 20px; }
 #shell-brain { width: auto; max-width: 220px; min-height: 38px; }
-#menu { position: fixed; z-index: 4; top: var(--header-height, 59px); left: 0; bottom: 0; width: 236px; overflow-y: auto; padding: 16px 12px; background: var(--panel); border-right: 1px solid var(--border); display: none; }
-body.with-menu #menu { display: block; }
+#menu { position: fixed; z-index: 4; top: var(--header-height, 59px); left: 0; bottom: 0; width: 236px; overflow-y: auto; padding: 16px 12px; background: var(--panel); border-right: 1px solid var(--border); }
+.sb-first { position: relative; } .sb-first .sb:first-of-type { margin-right: 44px; } #menu-btn { position: absolute; top: 0; right: 0; }
 #menu > div { padding-bottom: 18px; } #menu p { margin: 0; padding: 0 12px 6px; font-size: 13px; color: var(--mid); }
 .sb { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 8px 12px; border-radius: 8px; color: #B4BBCB; text-decoration: none; font: 500 14px/1.35 var(--sans); }
 .sb svg { flex: none; } .sb-name { flex: 1 1 auto; min-width: 0; }
@@ -46,10 +50,15 @@ body.with-menu #menu { display: block; }
 .sb-n { font: 600 12px var(--sans); color: var(--attention); font-variant-numeric: tabular-nums; white-space: nowrap; } .sb-n:empty { display: none; }
 .sb-n.unread { color: var(--soft); font-weight: 500; }
 .sb-n.pill { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 7px; border-radius: 999px; background: var(--attention); color: #0A0C11; }
-@media (min-width: 901px) { body.with-menu > .page, body.with-menu > #app, body.with-menu > #map-bar { margin-left: 236px; } }
-@media (max-width: 900px) { body.with-menu #menu { width: min(300px, 100vw); box-shadow: 12px 0 32px rgba(0,0,0,.5); } #find-btn { order: 5; flex-basis: 100%; max-width: none; } #find-btn kbd { display: none; } }
+@media (min-width: 901px) { body > .page, body > #app, body > #map-bar { margin-left: 61px; } body.with-menu > .page, body.with-menu > #app, body.with-menu > #map-bar { margin-left: 236px; }
+  /* Folded, the menu is a strip of icons: what is pending becomes a dot and the name is the tooltip. */
+  body:not(.with-menu) #menu { width: 61px; padding: 16px 11px; } body:not(.with-menu) #menu p { height: 1px; margin: 0 6px 12px; padding: 0; overflow: hidden; background: var(--border); color: transparent; }
+  body:not(.with-menu) #menu-btn { position: static; } body:not(.with-menu) .sb-first .sb:first-of-type { margin: 6px 0 0; }
+  body:not(.with-menu) .sb { position: relative; justify-content: center; padding: 8px 0; } body:not(.with-menu) .sb-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  body:not(.with-menu) .sb-n:not(:empty) { position: absolute; top: 6px; right: 5px; min-width: 0; width: 8px; height: 8px; padding: 0; border-radius: 50%; background: var(--attention); overflow: hidden; color: transparent; } }
+@media (max-width: 900px) { #menu { display: none; } #menu-open { display: inline-flex; } body.with-menu #menu { display: block; width: min(300px, 100vw); box-shadow: 12px 0 32px rgba(0,0,0,.5); } #find-btn { order: 5; flex-basis: 100%; max-width: none; } #find-btn kbd { display: none; } }
 @media (max-width: 640px) { #header { position: static; padding: 10px 14px; gap: 8px 10px; } .tabs .tab { flex: none; white-space: nowrap; } .page { padding: 20px 14px 56px; } .page h1 { font-size: 24px; } }
-@media (pointer: coarse) { .sb, .btn, .button, .tab, #menu-btn, #find-btn { min-height: 44px; } }
+@media (pointer: coarse) { .sb, .btn, .button, .tab, #find-btn { min-height: 44px; } .menu-icon { width: 44px; height: 44px; } }
 
 #map-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 56px; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--bg); }
 #map-bar h1 { margin: 0; font-size: 18px; font-weight: 600; } #map-bar .from { color: var(--mid); font-size: 13px; } #map-bar #presets { margin-left: auto; }
@@ -136,22 +145,33 @@ export const SHELL_JS = String.raw`
     // With pull requests that could not be read, nobody knows how many there are: it is said, not shown as none.
     if (o && o.prs) put("changes", num(o.prs) + (o.unread ? "+" : ""), pl(o.prs, "open pull request", "open pull requests", "PR abierto", "PRs abiertos") + (o.unread ? L("; some repositories could not be read", "; hay repositorios que no se pudieron leer") : ""), "pill");
     else put("changes", o && o.unread ? L("not read", "sin leer") : "", o && o.unread ? L("The pull requests could not be read: open Changes to see why", "No se pudieron leer los PRs: abrí Cambios para ver por qué") : "", "unread");
+    labelMenu();
     if (!home.classList.contains("hidden")) paintTodo();
   }
   if (CH.watch) CH.watch(refresh);
   if (window.requestBrain && window.requestBrain.listen) window.requestBrain.listen(function () { refresh(); });
 
   // ---------- The menu ----------
+  // What the button does now, and each option's name as its tooltip: folded, it is the only text.
+  function labelMenu() {
+    var on = body.classList.contains("with-menu"), b = el("menu-btn"), o = el("menu-open");
+    if (b) { b.setAttribute("aria-expanded", String(on)); b.title = on ? L("Fold the menu", "Plegar el menú") : L("Unfold the menu", "Desplegar el menú"); b.setAttribute("aria-label", b.title); }
+    if (o) o.setAttribute("aria-expanded", String(on));
+    menu.querySelectorAll("a").forEach(function (a) {
+      var n = a.querySelector(".sb-name"), c = a.querySelector(".sb-n");
+      a.title = on || !n ? "" : n.textContent + (c && c.textContent ? ": " + (c.title || c.textContent) : "");
+    });
+  }
   function openMenu(on, keep) {
     body.classList.toggle("with-menu", on);
-    var b = el("menu-btn"); if (b) b.setAttribute("aria-expanded", String(on));
+    labelMenu();
     if (!keep) { try { localStorage.setItem(KEY, on ? "open" : "closed"); } catch (e) { /* no storage */ } }
     if (V.refit) setTimeout(V.refit, 0);
   }
   var saved = null;
   try { saved = typeof localStorage !== "undefined" ? localStorage.getItem(KEY) : null; } catch (e) { /* no storage */ }
   openMenu(!narrow() && saved !== "closed", true);
-  if (el("menu-btn")) el("menu-btn").addEventListener("click", function () { openMenu(!body.classList.contains("with-menu"), narrow()); });
+  ["menu-btn", "menu-open"].forEach(function (id) { if (el(id)) el(id).addEventListener("click", function () { openMenu(!body.classList.contains("with-menu"), narrow()); }); });
   // Entering by the menu starts over: there is nowhere to go back to.
   var FROMMENU = false;
   menu.addEventListener("click", function (ev) {

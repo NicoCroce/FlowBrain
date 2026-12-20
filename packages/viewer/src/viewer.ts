@@ -18,7 +18,7 @@ import { PRODUCT_JS } from "./viewer-product.js";
 import { UNASSIGNED_JS } from "./viewer-unassigned.js";
 import { attr, bilingual, LOCALE_JS, LOCALE_SWITCH } from "./locale.js";
 import { PIECES_CSS, PIECES_JS } from "./viewer-pieces.js";
-import { MENU_HTML, SHELL_CSS, SHELL_JS } from "./viewer-shell.js";
+import { MENU_HTML, MENU_OPENER, SHELL_CSS, SHELL_JS } from "./viewer-shell.js";
 
 /**
  * Static viewer (`_build/viewer.html`): a single HTML with the graph embedded, no server or network. Views:
@@ -668,8 +668,8 @@ ${PIECES_CSS}${SHELL_CSS}
 </head>
 <body>
 <header id="header">
+  ${MENU_OPENER}
   <div class="mark"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#9DB4FF" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="7" r="2.2"></circle><circle cx="18" cy="6" r="1.6"></circle><circle cx="12" cy="17" r="3"></circle><path d="M7.8 8.4l2.6 6M16.8 7.2l-3.4 7.4M8.2 7l8.2-.8"></path></svg>FlowBrain</div>
-  <button type="button" id="menu-btn" class="btn" aria-controls="menu" aria-expanded="true" ${bilingual("Menu", "Menú")}</button>
   <button type="button" id="find-btn" class="btn"><span ${bilingual("Search a piece, rule, file or change", "Buscar una pieza, regla, archivo o cambio")}</span><kbd>Ctrl K</kbd></button>
   <select id="shell-brain" class="hidden" ${attr("aria-label", "Brain", "Cerebro")}></select>
   <div class="header-tools">
