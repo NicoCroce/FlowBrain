@@ -22,6 +22,14 @@ describe("the viewer's shell", () => {
     for (const s of [SHELL_JS, SHELL_CSS]) { expect(s).not.toContain("`"); expect(s).not.toContain("${"); expect(s).not.toMatch(/https?:\/\//); }
   });
 
+  it("a brain that a screen had saved does not outlive the choice of all of them", () => {
+    const sessionStorage = { getItem: () => JSON.stringify({ brain: "app" }), setItem: () => {} };
+    const window: Record<string, unknown> = { viewerBrain: { esc: String, D: { brains: [{ name: "app" }, { name: "server" }] } } };
+    new Function("window", "document", "sessionStorage", FILTERS_JS)(window, { getElementById: () => null }, sessionStorage);
+    const FB = window["filtersBrain"] as { create(c: object): { filter(): unknown[] } };
+    expect(FB.create({ pre: "a", key: "k", items: () => [{ c: "app" }, { c: "server" }], fields: [{ id: "brain", label: "Brain", of: (x: { c: string }) => x.c }] }).filter()).toHaveLength(2);
+  });
+
   it("the chosen brain is one for every screen, whether it keeps it by name or by number", () => {
     const window: Record<string, unknown> = { viewerBrain: { esc: String, D: { brains: [{ name: "app" }, { name: "server" }] } } };
     new Function("window", "document", FILTERS_JS)(window, { getElementById: () => null });

@@ -92,9 +92,9 @@ export const FILTERS_JS = String.raw`
     var seen = -1;
     function take() {
       if (seen === TURN) return;
-      var first = seen < 0, c = fieldOf("brain");
+      var c = fieldOf("brain");
       seen = TURN;
-      if (!c || (first && !BRAIN)) return;
+      if (!c) return;
       var v = "";
       if (BRAIN) optionsOf(c).forEach(function (o) { if (String(o[0]) === BRAIN || String(o[1]) === BRAIN) v = String(o[0]); });
       if (S.brain !== v) { S.brain = v; save(); }
