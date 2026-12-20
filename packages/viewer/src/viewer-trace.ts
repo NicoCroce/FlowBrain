@@ -637,7 +637,7 @@ export const TRACE_VIEWS_JS = String.raw`
   function viewDiagram(on) {
     var host = hostDiagram();
     host.hidden = !on;
-    if (on) { buildDiagram(); requestAnimationFrame(function () { centerIn(TZ.id, true); }); }
+    if (on) { buildDiagram(); requestAnimationFrame(function () { if (TZ) centerIn(TZ.id, true); }); }
   }
   /** A chosen piece (in the diagram, the map or the list): its card in the panel. */
   function chooseInTrace(id) {

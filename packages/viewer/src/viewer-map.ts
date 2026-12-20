@@ -26,7 +26,7 @@ function legacyHash(h) {
 
 /**
  * "Impact" (if this piece changes, what is affected, by depth and with the why) and the router of the whole viewer:
- * `#/features`, `#/f/<id>`, `#/impact[/<id>]`, `#/fidelity`, `#/specs[/<feat>]`, `#/unassigned`, `#/contracts`, `#/n/<id>` (technical card of any piece), `#/graph[/<id>]`, `#/trace/<id>` (its full traceability in the 2D Diagram). The old links `#/map[/<id>]` (the dependencies view
+ * `#/features`, `#/f/<id>`, `#/impact[/<id>]`, `#/fidelity`, `#/specs[/<feat>]`, `#/unassigned`, `#/contracts`, `#/n/<id>[?tab=<tab>]` (technical card of any piece), `#/graph[/<id>]`, `#/trace/<id>` (its full traceability in the 2D Diagram). The old links `#/map[/<id>]` (the dependencies view
  * that was removed) open the 3D map. Plain JavaScript inside `String.raw`: no backticks or `${`.
  */
 export const MAP_JS =

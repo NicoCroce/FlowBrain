@@ -48,7 +48,7 @@ body.with-menu #menu { display: block; }
 .sb-n.pill { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 7px; border-radius: 999px; background: var(--attention); color: #0A0C11; }
 @media (min-width: 901px) { body.with-menu > .page, body.with-menu > #app, body.with-menu > #map-bar { margin-left: 236px; } }
 @media (max-width: 900px) { body.with-menu #menu { width: min(300px, 100vw); box-shadow: 12px 0 32px rgba(0,0,0,.5); } #find-btn { order: 5; flex-basis: 100%; max-width: none; } #find-btn kbd { display: none; } }
-@media (max-width: 640px) { #header { padding: 10px 14px; gap: 8px 10px; } .page { padding: 20px 14px 56px; } .page h1 { font-size: 24px; } }
+@media (max-width: 640px) { #header { position: static; padding: 10px 14px; gap: 8px 10px; } .tabs .tab { flex: none; white-space: nowrap; } .page { padding: 20px 14px 56px; } .page h1 { font-size: 24px; } }
 @media (pointer: coarse) { .sb, .btn, .button, .tab, #menu-btn, #find-btn { min-height: 44px; } }
 
 #map-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 56px; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--bg); }
@@ -187,7 +187,7 @@ export const SHELL_JS = String.raw`
     if (el("map-bar")) el("map-bar").classList.toggle("hidden", view !== "graph");
     FROMMENU = false; BIG = null;
     LAST = { view: view, hash: location.hash, name: nameOfPlace(view, h) };
-    menu.querySelectorAll("a").forEach(function (a) { var on = a.getAttribute("data-view") === view; a.classList.toggle("active", on); if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+    menu.querySelectorAll("a").forEach(function (a) { var on = a.getAttribute("data-view") === (/^\/n\//.test(h) ? "product" : view); a.classList.toggle("active", on); if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
     refresh();
   }
   function big(id, name) {

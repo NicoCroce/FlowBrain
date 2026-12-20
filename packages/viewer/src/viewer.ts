@@ -301,7 +301,7 @@ label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .im-card { min-width: 0; margin: 0 0 14px; padding: 18px 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); scroll-margin-top: 84px; } .page .im-card h2 { margin: 0 0 8px; overflow-wrap: anywhere; } .im-card .ty-list li.on { margin: 0 -10px; padding-left: 10px; padding-right: 10px; border-radius: 8px; background: var(--sel-bg); }
 .im-what { color: var(--mid); font-size: 13px; overflow-wrap: anywhere; } .im-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0; } .pc-bar p { flex: 1 1 320px; margin: 0; color: var(--mid); } .im-side { margin-top: 22px; scroll-margin-top: 84px; } .im-side h3 { margin: 0 0 8px; font-size: 16px; } .im-side h3 small { color: var(--mid); font-weight: 400; }
 .im-filter > summary { cursor: pointer; color: var(--mid); } .im-kind[hidden] { display: none; } .im-kind h3 { margin: 14px 0 4px; font-size: 14px; } .im-kind h3 small { color: var(--soft); font-weight: 400; } .ty-list p.pc-rule { color: var(--text); font-size: 15px; } .pc-tabs { margin: 18px 0; }
-.tabs { display: flex; gap: 4px; margin: 6px 0 16px; border-bottom: 1px solid var(--border); }
+.tabs { display: flex; gap: 4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; margin: 6px 0 16px; border-bottom: 1px solid var(--border); }
 .tab { padding: 11px 14px; border-bottom: 2px solid transparent; color: var(--mid); text-decoration: none; font: 500 14px/1.35 var(--sans); }
 .tab b { color: var(--soft); font-weight: 600; margin-left: 4px; }
 button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; cursor: pointer; }

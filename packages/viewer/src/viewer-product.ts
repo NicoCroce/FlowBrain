@@ -474,7 +474,7 @@ export const PRODUCT_JS = String.raw`
     if (on === "tests") return head + '<div class="card"><div class="text">' + testsPart + "</div><div>" + section(L("Use cases", "Casos de uso"), cs || noCases(f)) + "</div></div>";
     return head + '<div class="card"><div class="text">' +
       (bodyContent || '<p class="notice">' + L("The page has no text. Write what it is and how it's used in ", "La página no tiene texto. Escribí qué es y cómo se usa en ") + "<code>" + esc(n.p || "") + "</code>.</p>") +
-      "<section><h2>" + L("Use cases (", "Casos de uso (") + num((f.cases || []).length) + ")</h2>" + ((f.specs || []).length
+      "<section><h2>" + L("Use cases (", "Casos de uso (") + num(cs ? casesOf([f]).cases.length : (f.cases || []).length) + ")</h2>" + ((f.specs || []).length
         ? ((f.cases || []).length ? cs || "<p>" + f.cases.map(function (c) { return esc(c.name); }).join(" · ") + "</p>" : "<p>" + (function (nr, ns) { return L("Not grouped into use cases yet: there are " + num(nr) + " written rules, " + num(ns) + " untested. ", "Todavía no están agrupadas en casos de uso: hay " + nr + " reglas escritas, " + ns + " sin test. "); })((f.specs || []).length, (f.specs || []).filter(function (e) { return !e.tests.length; }).length) + "</p>") + '<p><a href="#/specs/' + esc(f.id) + '">' + L("See whether they're met", "Ver si están cumplidos") + "</a></p>"
         : noCases(f)) + "</section>" +
       (window.screensBrain ? window.screensBrain.sectionCard(f) : "") +
