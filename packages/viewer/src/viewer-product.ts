@@ -92,7 +92,17 @@ export const PRODUCT_JS = String.raw`
     });
     return order.map(function (k) { return g[k]; });
   }
-  function cardItem(group) {
+  // Its use cases as Specifications reads them: joined across brains, with whether each is met.
+  var CASES_ALL = false;
+  function casesOf(group) { var sp = window.specsBrain; return sp && sp.product ? sp.product(group[0].id) : null; }
+  function casesHtml(group, open) {
+    var P = casesOf(group);
+    if (!P || !P.cases.length) return "";
+    return '<details class="ft-cases"' + (open ? " open" : "") + "><summary>" + plural(P.cases.length, L("use case", "caso de uso"), L("use cases", "casos de uso")) + '</summary><ul class="ty-list">' + P.cases.map(function (c) {
+      return '<li><div><a class="nm" href="#/specs/' + encodeURIComponent(group[0].id) + '">' + esc(c.name) + "</a>" + (c.who ? "<p>" + L("Who: ", "Quién: ") + esc(c.who) + "</p>" : "") + '</div><span class="ft-n">' + plural(c.rules, L("rule", "regla"), L("rules", "reglas")) + '</span><span class="fd-state ' + c.cls + '">' + esc(c.txt) + "</span></li>";
+    }).join("") + "</ul></details>";
+  }
+  function cardItem(group, open) {
     var f = group[0];
     var desc = group.map(function (x) { return (byId[x.id] || {}).r; }).filter(function (r) { return !pending(r); })[0];
     var files = 0, api = 0, tables = {}, rel = {};
@@ -113,13 +123,14 @@ export const PRODUCT_JS = String.raw`
     var bodyContent = "<h3>" + esc(name(f.id)) + "</h3>" +
       (desc ? "<p>" + esc(desc) + "</p>" : '<p class="pending">' + L("No description yet", "Sin descripción todavía") + "</p>") +
       '<div class="chips">' + chips.map(function (c) { return '<span class="chip">' + esc(c) + "</span>"; }).join("") + "</div>";
-    if (!brainOf(f.id)) return '<a class="tile" href="' + hrefCard(f.id) + '">' + bodyContent + "</a>";
-    // Several links: the card cannot be an <a> (they do not nest); the title goes to the first card.
-    return '<div class="tile">' + bodyContent.replace("<h3>" + esc(name(f.id)) + "</h3>", '<h3><a href="' + hrefCard(f.id) + '">' + esc(name(f.id)) + "</a></h3>") +
+    var go = '<a class="btn" href="' + hrefCard(f.id) + '">' + L("Open", "Abrir") + "</a>", cs = casesHtml(group, open);
+    bodyContent = bodyContent.replace("<h3>" + esc(name(f.id)) + "</h3>", '<div class="ft-top"><h3><a href="' + hrefCard(f.id) + '">' + esc(name(f.id)) + "</a></h3>" + go + "</div>");
+    if (!brainOf(f.id)) return '<section class="tile ft-feat">' + bodyContent + cs + "</section>";
+    return '<section class="tile ft-feat">' + bodyContent +
       '<div class="chips brains">' + group.map(function (x) {
         var cc = V.brainColor ? V.brainColor(brainOf(x.id)) : "";
         return '<a class="chip" href="' + hrefCard(x.id) + '" title="' + esc(name(x.id)) + '">' + (cc ? '<span class="pc" style="background:' + cc + '"></span>' : "") + esc(brainOf(x.id)) + "</a>";
-      }).join("") + "</div></div>";
+      }).join("") + "</div>" + cs + "</section>";
   }
   // The catalog uses the same filter and statistics as the other list screens (viewer-filters.ts): figures,
   // groups, search box, brain and panels. An item is a card: the same feature in all its brains.
@@ -167,7 +178,11 @@ export const PRODUCT_JS = String.raw`
   function cardsItem() {
     var list = fl.filter().map(function (x) { return x.g; }).sort(function (a, b) { return name(a[0].id).localeCompare(name(b[0].id), L("en", "es")); });
     if (!list.length) return fl.empty(itemsFu().length);
-    return fl.result(list.length) + barNoDescription() + '<div class="tiles">' + list.map(cardItem).join("") + "</div>";
+    var n = 0, many;
+    list.forEach(function (g) { var P = casesOf(g); n += P ? P.cases.length : 0; });
+    // With many, each feature says how many use cases it has and they open one by one or all together.
+    many = n > 60;
+    return fl.result(list.length, "", n && many ? '<button type="button" class="button" data-action="cases-all">' + (CASES_ALL ? L("Fold the use cases", "Plegar los casos de uso") : L("Unfold the use cases", "Desplegar los casos de uso")) + "</button>" : "") + barNoDescription() + list.map(function (g) { return cardItem(g, !many || CASES_ALL); }).join("");
   }
   function paintCatalog() {
     if (!cards.length) {
@@ -177,7 +192,7 @@ export const PRODUCT_JS = String.raw`
     root.innerHTML = "<h1>" + L("Features", "Funcionalidades") + "</h1>" +
       '<p class="subtitle">' + L("What the product lets its users do, one card per feature: which brains it belongs to, how much code it has, which tables and endpoints it touches and whether it has tests. Click one to see its card.",
         "Lo que el producto le permite hacer a quien lo usa, una tarjeta por funcionalidad: de qué cerebros es, cuánto código tiene, qué tablas y endpoints toca y si tiene tests. Tocá una para ver su ficha.") + "</p>" +
-      brainsNoFeatures() + fl.html() + '<div id="cards">' + cardsItem() + "</div>";
+      (window.screensBrain && window.screensBrain.tabs ? window.screensBrain.tabs("features") : "") + brainsNoFeatures() + fl.html() + '<div id="cards">' + cardsItem() + '</div><div id="ft-pieces">' + (window.piecesBrain ? window.piecesBrain.html() : "") + "</div>";
   }
   // How it is done without the agent: from the terminal (or by hand). It is the usual explanation.
   function byTerminal() {
@@ -186,6 +201,9 @@ export const PRODUCT_JS = String.raw`
   }
   if (root) root.addEventListener("click", function (ev) {
     if (fl.handle(ev, "click")) return;
+    if (window.piecesBrain && window.piecesBrain.handle(ev)) { var pz = document.getElementById("ft-pieces"); if (pz) pz.innerHTML = window.piecesBrain.html(); return; }
+    var ca = ev.target && ev.target.closest ? ev.target.closest("[data-action]") : null, action = ca && ca.getAttribute("data-action");
+    if (action === "cases-all") { CASES_ALL = !CASES_ALL; var l = document.getElementById("cards"); if (l) l.innerHTML = cardsItem(); return; }
     // "Request": adds to the single request or removes what was already there; the component changes the buttons without repainting.
     var b = ev.target && ev.target.closest ? ev.target.closest('[data-action="request"]') : null;
     if (b && !b.disabled && PD) PD.add(b.getAttribute("data-type"), b.getAttribute("data-k"));
@@ -397,7 +415,7 @@ export const PRODUCT_JS = String.raw`
   }
   function section(title, bodyContent) { return bodyContent ? "<section><h2>" + title + "</h2>" + bodyContent + "</section>" : ""; }
   function list(items) { return items.length ? '<ul class="list">' + items.join("") + "</ul>" : ""; }
-  function card(id) {
+  function card(id, tab) {
     var f = byCard[id], n = byId[id];
     if (!f || !n) return "<p>" + L("There's no feature ", "No existe la funcionalidad ") + "<code>" + esc(id) + '</code>. <a href="#/features">' + L("Back to the catalog", "Volver al catálogo") + "</a></p>";
     var sinceValue = function (v) { return D.edges.filter(function (e) { return e.s === id && e.v === v; }).map(function (e) { return e.h; }); };
@@ -438,36 +456,43 @@ export const PRODUCT_JS = String.raw`
         }).join("")
       : '<p class="notice">' + L("No tests found for this feature: no test file lives in its code or imports one of its files. If there are some and the index predates this version, they show up after you reindex.", "No se encontraron tests de esta funcionalidad: ningún archivo de test vive en su código ni importa un archivo suyo. Si los hay y el índice es anterior a esta versión, se ven al reindexar.") + "</p>";
 
-    return '<div class="card"><div class="text">' +
-      '<a class="back" href="#/features">← ' + L("Features", "Funcionalidades") + "</a>" +
-      "<h1>" + esc(n.n) + "</h1>" +
-      inBrains(f) +
+    var PB = window.pieceBrain, on = /^(code|tests|trace|impact)$/.test(tab || "") && PB ? tab : "summary", cs = casesHtml([f], true);
+    var head = '<a class="back" href="#/features">← ' + L("Features", "Funcionalidades") + "</a>" +
+      "<h1>" + esc(n.n) + "</h1>" + inBrains(f) +
       (pending(n.r) ? '<div class="sp-heading ft-request"><p class="subtitle pending">' + L("No description yet", "Sin descripción todavía") + "</p>" + button("f|" + id, L("Request description", "Pedir descripción")) + "</div>" : '<p class="subtitle">' + esc(n.r) + "</p>") +
-      (bodyContent || '<p class="notice">' + L("The page has no text. Write what it is and how it's used in ", "La página no tiene texto. Escribí qué es y cómo se usa en ") + "<code>" + esc(n.p || "") + "</code>.</p>") +
-      (window.screensBrain ? window.screensBrain.sectionCard(f) : "") +
-      section(L("What it consumes (", "Qué consume (") + num(consumes.length) + ")", list(consumes)) +
+      (PB ? PB.tabs("#/f/" + encodeURIComponent(id), on, [["summary", L("Summary", "Resumen")], ["code", L("Code", "Código"), num(f.files)], ["tests", L("Tests", "Pruebas"), num(totalCases)], ["trace", L("Trace", "Recorrido")], ["impact", L("Impact", "Impacto")]]) : "");
+    var all = !PB, codeHtml = section(L("What it consumes (", "Qué consume (") + num(consumes.length) + ")", list(consumes)) +
       section(L("What it exposes (", "Qué expone (") + num(exposes.length) + ")", list(exposes)) +
-      built(f) +
+      built(f);
+    var codeSide = section(L("Code", "Código"), list(code) + "<p><small>" + plural(f.files, L("file", "archivo"), L("files", "archivos")) +
+        (f.implement.length ? " · " + f.implement.map(function (s) { return esc(name(s)); }).join(", ") : "") + "</small></p>" +
+        (n.p ? "<p><small>" + L("This card's text is edited in ", "El texto de esta ficha se edita en ") + "<code>" + esc(n.p) + "</code></small></p>" : ""));
+    var testsPart = "<section><h2>Tests (" + (tests.length ? plural(totalCases, L("case", "caso"), L("cases", "casos")) + L(" in ", " en ") + plural(tests.length, L("file", "archivo"), L("files", "archivos")) : L("none", "ninguno")) + ")</h2>" + testsItem + "</section>";
+    if (on === "trace") return head + PB.trace(id);
+    if (on === "impact") return head + PB.impact(id);
+    if (on === "code") return head + '<div class="card"><div class="text">' + (codeHtml || '<p class="notice">' + L("It neither consumes nor exposes endpoints, and no walk of its code is known.", "No consume ni expone endpoints, y no se conoce ningún recorrido de su código.") + "</p>") + "</div><div>" + codeSide + "</div></div>";
+    if (on === "tests") return head + '<div class="card"><div class="text">' + testsPart + "</div><div>" + section(L("Use cases", "Casos de uso"), cs || noCases(f)) + "</div></div>";
+    return head + '<div class="card"><div class="text">' +
+      (bodyContent || '<p class="notice">' + L("The page has no text. Write what it is and how it's used in ", "La página no tiene texto. Escribí qué es y cómo se usa en ") + "<code>" + esc(n.p || "") + "</code>.</p>") +
       "<section><h2>" + L("Use cases (", "Casos de uso (") + num((f.cases || []).length) + ")</h2>" + ((f.specs || []).length
-        ? "<p>" + ((f.cases || []).length ? (f.cases || []).map(function (c) { return esc(c.name); }).join(" · ") + ". " : (function (nr, ns) { return L("Not grouped into use cases yet: there are " + num(nr) + " written rules, " + num(ns) + " untested. ", "Todavía no están agrupadas en casos de uso: hay " + nr + " reglas escritas, " + ns + " sin test. "); })((f.specs || []).length, (f.specs || []).filter(function (e) { return !e.tests.length; }).length)) + '<a href="#/specs/' + esc(f.id) + '">' + L("See whether they're met", "Ver si están cumplidos") + "</a></p>"
+        ? ((f.cases || []).length ? cs || "<p>" + f.cases.map(function (c) { return esc(c.name); }).join(" · ") + "</p>" : "<p>" + (function (nr, ns) { return L("Not grouped into use cases yet: there are " + num(nr) + " written rules, " + num(ns) + " untested. ", "Todavía no están agrupadas en casos de uso: hay " + nr + " reglas escritas, " + ns + " sin test. "); })((f.specs || []).length, (f.specs || []).filter(function (e) { return !e.tests.length; }).length) + "</p>") + '<p><a href="#/specs/' + esc(f.id) + '">' + L("See whether they're met", "Ver si están cumplidos") + "</a></p>"
         : noCases(f)) + "</section>" +
-      "<section><h2>Tests (" + (tests.length ? plural(totalCases, L("case", "caso"), L("cases", "casos")) + L(" in ", " en ") + plural(tests.length, L("file", "archivo"), L("files", "archivos")) : L("none", "ninguno")) + ")</h2>" + testsItem + "</section>" +
+      (window.screensBrain ? window.screensBrain.sectionCard(f) : "") +
+      (all ? codeHtml + testsPart : "") +
       "</div><div>" +
       section(L("Related to", "Se relaciona con"), relation) +
       section(L("Data (", "Datos (") + num(data.length) + ")", list(data)) +
       section(L("External services", "Servicios externos"), list(externals)) +
       section(L("Team", "Equipo"), list(team)) +
       section(L("Decisions", "Decisiones"), list(decisions)) +
-      section(L("Code", "Código"), list(code) + "<p><small>" + plural(f.files, L("file", "archivo"), L("files", "archivos")) +
-        (f.implement.length ? " · " + f.implement.map(function (s) { return esc(name(s)); }).join(", ") : "") + "</small></p>" +
-        (n.p ? "<p><small>" + L("This card's text is edited in ", "El texto de esta ficha se edita en ") + "<code>" + esc(n.p) + "</code></small></p>" : "")) +
-      '<p><a href="#/trace/' + encodeURIComponent(id) + '">' + L("See its full traceability →", "Ver su trazabilidad completa →") + '</a><br><a href="#/graph/' + encodeURIComponent(id) + '">' + L("See it on the 3D map →", "Verla en el mapa 3D →") + '</a><br><a href="#/impact/' + encodeURIComponent(id) + '">' + L("What is affected if it changes? →", "¿Qué se ve afectado si cambia? →") + "</a></p>" +
+      (all ? codeSide : "") +
+      '<p><a href="#/graph/' + encodeURIComponent(id) + '">' + L("See it on the 3D map →", "Verla en el mapa 3D →") + "</a></p>" +
       "</div></div>";
   }
 
   // Navigation between views is done by the viewer-map router.
   window.productBrain = {
-    show: function (h) { var m = /^\/f\/(.+)$/.exec(h); if (m) root.innerHTML = card(m[1]); else paintCatalog(); },
+    show: function (h, tab) { var m = /^\/f\/(.+)$/.exec(h); if (!m) { paintCatalog(); return; } root.innerHTML = card(m[1], tab); if (tab === "trace" && window.pieceBrain && byCard[m[1]]) window.pieceBrain.draw(m[1]); },
     dataOf: dataOf,
     stepsHtml: stepsHtml,
     summaryWalk: summaryWalk,

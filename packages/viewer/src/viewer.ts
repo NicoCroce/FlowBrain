@@ -17,6 +17,7 @@ import { SCREENS_JS } from "./viewer-screens.js";
 import { PRODUCT_JS } from "./viewer-product.js";
 import { UNASSIGNED_JS } from "./viewer-unassigned.js";
 import { attr, bilingual, LOCALE_JS, LOCALE_SWITCH } from "./locale.js";
+import { PIECES_CSS, PIECES_JS } from "./viewer-pieces.js";
 import { MENU_HTML, SHELL_CSS, SHELL_JS } from "./viewer-shell.js";
 
 /**
@@ -282,7 +283,6 @@ label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .group-screen { margin-bottom: 14px; padding: 6px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
 .group-screen h3 { margin: 10px 0 4px; font-size: 15px; } .group-screen h3 a { color: var(--text); text-decoration: none; } .group-screen h3 small { color: var(--soft); font-weight: 500; }
 .walk h4 { margin: 14px 0 4px; font-size: 13px; color: var(--light); }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
 .tile { display: block; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--text); text-decoration: none; transition: border-color .15s; }
 .tile:hover { border-color: var(--primary); color: var(--text); }
 .tile h3 { margin: 0 0 6px; font-size: 16px; }
@@ -290,14 +290,17 @@ label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .tile h3 a:hover { color: var(--primary); }
 .tile .brains { margin-top: 8px; }
 .tile p { margin: 0 0 12px; color: var(--mid); font-size: 13px; }
+.ft-feat { margin: 0 0 14px; padding: 18px 20px; } .ft-feat:hover { border-color: var(--border); } .ft-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; } .ft-feat .ft-top h3 { flex: 1 1 auto; margin: 0 0 2px; font: 600 20px/1.3 var(--display); } .ft-cases { margin-top: 12px; } .ft-cases summary { padding: 4px 0 8px; cursor: pointer; color: var(--mid); font-size: 13px; } .ft-cases .ty-list > li { align-items: center; } .ft-cases .ty-list p { margin: 0; } .ft-n { color: var(--mid); font-size: 13px; white-space: nowrap; }
 .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 28px; margin-top: 16px; }
 .columns section { padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
 .summary-impact { margin: 4px 0 14px; }
 .summary-impact .chip { font-size: 13px; color: var(--text); }
 .groups-impact { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; margin-top: 16px; }
 .groups-impact.single { grid-template-columns: 1fr; }
-.title-section { display: flex; align-items: center; gap: 8px; margin: 28px 0 10px !important; }
-.im-code > li { padding: 6px 0; } .im-code summary { cursor: pointer; } .im-symbols { margin: 6px 0 2px 22px; } .im-symbols li { padding: 5px 0; }
+.im-two { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 14px; align-items: start; } @media (max-width: 900px) { .im-two { grid-template-columns: 1fr; } }
+.im-card { min-width: 0; margin: 0 0 14px; padding: 18px 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); scroll-margin-top: 84px; } .page .im-card h2 { margin: 0 0 8px; overflow-wrap: anywhere; } .im-card .ty-list li.on { margin: 0 -10px; padding-left: 10px; padding-right: 10px; border-radius: 8px; background: var(--sel-bg); }
+.im-what { color: var(--mid); font-size: 13px; overflow-wrap: anywhere; } .im-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0; } .pc-bar p { flex: 1 1 320px; margin: 0; color: var(--mid); } .im-side { margin-top: 22px; scroll-margin-top: 84px; } .im-side h3 { margin: 0 0 8px; font-size: 16px; } .im-side h3 small { color: var(--mid); font-weight: 400; }
+.im-filter > summary { cursor: pointer; color: var(--mid); } .im-kind[hidden] { display: none; } .im-kind h3 { margin: 14px 0 4px; font-size: 14px; } .im-kind h3 small { color: var(--soft); font-weight: 400; } .ty-list p.pc-rule { color: var(--text); font-size: 15px; } .pc-tabs { margin: 18px 0; }
 .tabs { display: flex; gap: 4px; margin: 6px 0 16px; border-bottom: 1px solid var(--border); }
 .tab { padding: 11px 14px; border-bottom: 2px solid transparent; color: var(--mid); text-decoration: none; font: 500 14px/1.35 var(--sans); }
 .tab b { color: var(--soft); font-weight: 600; margin-left: 4px; }
@@ -422,16 +425,17 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .fd-more { display: flex; align-items: center; gap: 12px; margin-top: 16px; color: var(--soft); }
 
 /* Especificaciones */
-.sp-feat { scroll-margin-top: 84px; margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+.sp-feat { scroll-margin-top: 84px; margin: 0 0 14px; padding: 18px 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
 .sp-feat.open { padding-bottom: 16px; }
 .sp-toggle { display: flex; align-items: center; gap: 10px; width: 100%; padding: 4px 0; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; font: inherit; }
-.sp-toggle h3 { margin: 0; font-size: 16px; } .sp-toggle:hover h3 { color: var(--accent); } .sp-arrow { width: 14px; color: var(--soft); }
+.sp-toggle h3 { margin: 0; font-size: 20px; line-height: 1.3; } .sp-toggle:hover h3 { color: var(--accent); } .sp-arrow { width: 14px; color: var(--soft); }
+.sp-eyebrow { display: block; color: var(--feat); font-size: 13px; } .sp-kind { color: var(--mid) !important; font-size: 13px; } .sp-line { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px 12px; } .sp-line .sp-text { flex: 1 1 320px; }
 .sp-feat > .chips { margin: 6px 0 0 24px; }
-.sp-body { margin: 12px 0 0 24px; } .sp-summary { margin: 0 0 8px; color: var(--mid); font-size: 13px; }
+.sp-body { margin: 12px 0 0; } .sp-summary { margin: 0 0 8px; color: var(--mid); font-size: 13px; }
 .sp-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 8px; }
 .sp-heading h3, .sp-heading h4, .sp-heading p { margin: 0; }
 .ft-request { margin: 0 0 16px; } .ft-request > p { flex: 1 1 320px; } .ft-propose { margin: 0 0 16px; } .ft-propose .sp-heading { margin: 0 0 8px; }
-.sp-case { display: flex; flex-direction: column; gap: 8px; padding: 14px 0 !important; scroll-margin-top: 84px; }
+.sp-case { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; padding: 16px !important; border: 1px solid var(--border2) !important; border-radius: 10px; background: var(--panel); scroll-margin-top: 84px; } .sp-case .sp-rules .list { padding-left: 16px; border-left: 2px solid var(--border2); }
 .sp-run { margin: 0 0 16px; padding: 12px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
 .sp-run .sp-heading { margin: 0; }
 .sp-where { margin: 6px 0; padding: 0; list-style: none; color: var(--soft); font-size: 13px; }
@@ -467,7 +471,7 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .chip.sp-brain.outside { opacity: .45; text-decoration: line-through; }
 .sp-hidden { margin: 0 0 4px; color: var(--soft); }
 .sp-todo { margin: 0 0 16px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
-.sp-todo h2 { margin: 0 0 10px; }
+.sp-todo summary { cursor: pointer; } .sp-todo summary h2 { display: inline; } .sp-todo summary small { margin-left: 6px; color: var(--mid); } .sp-todo[open] summary { margin-bottom: 12px; }
 .sp-todo ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
 .sp-todo li { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .sp-todo li > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -659,7 +663,7 @@ ${SPOTLIGHT_CSS}
   .m3-left, .m3-right, .right { border: 0; border-bottom: 1px solid #1A1F2B; }
   .header-tools { margin-left: 0; justify-content: flex-start; }
 }
-${SHELL_CSS}
+${PIECES_CSS}${SHELL_CSS}
 </style>
 </head>
 <body>
@@ -767,6 +771,7 @@ ${safeInScript(SPECS_JS)}</script>
 <script>${safeInScript(CHANGES_TEXTS_JS)}</script>
 <script>${safeInScript(CHANGES_MAP_JS)}</script>
 <script>${safeInScript(CHANGES_JS)}</script>
+<script>${safeInScript(PIECES_JS)}</script>
 <script>${safeInScript(SHELL_JS)}</script>
 <script>${safeInScript(MAP_JS)}</script>
 </body>

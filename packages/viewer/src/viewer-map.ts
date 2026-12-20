@@ -102,7 +102,6 @@ export const MAP_JS =
   var rootImpact = views.impact, copy = "";
   // All the pieces: every graph node and every symbol of the code index.
   var candidates = D.nodes.concat(SIMS);
-  var linkImpact = function (id) { return '<a href="#/impact/' + encodeURIComponent(id) + '">' + point(id) + " " + esc(name(id)) + "</a>"; };
   var ORDER_T = ["feat", "screen", "component", "hook", "endpoint", "svc", "class", "method", "function", "model", "table", "db", "queue", "ext", "lib", "interface", "type", "enum", "constant", "object", "repo", "contract", "file", "test"];
   var byOrder = function (a, b) { return (ORDER_T.indexOf(a) + 1 || 99) - (ORDER_T.indexOf(b) + 1 || 99); };
   var upper = function (x) { return x.charAt(0).toUpperCase() + x.slice(1); };
@@ -124,11 +123,8 @@ export const MAP_JS =
     Object.keys(s).forEach(function (k) { t[k] = s[k]; });
     return fresh;
   };
-  var FLI = null;
-  // The root's events go to the filter in view (cover or detail); the rest belong to the technical card.
-  rootImpact.addEventListener("click", function (ev) { if (FLI) FLI.handle(ev, "click"); });
-  rootImpact.addEventListener("change", function (ev) { if (FLI) FLI.handle(ev, "change"); });
-  rootImpact.addEventListener("input", function (ev) { if (FLI) FLI.handle(ev, "input"); });
+  // Each filter only takes what is its own.
+  ["click", "change", "input"].forEach(function (e) { rootImpact.addEventListener(e, function (ev) { flStart.handle(ev, e); }); });
 
   // ---------- Cover: choosing a piece ----------
   // Each piece with how many depend on it directly: the most used on top.
@@ -143,7 +139,7 @@ export const MAP_JS =
   }).sort(function (a, b) { return b.dep - a.dep || byOrder(a.t, b.t) || (name(a.id) < name(b.id) ? -1 : 1); });
   var PIECE = {};
   PIECES.forEach(function (x) { PIECE[x.id] = x; });
-  var VIEW_START = 50, viewStart = VIEW_START;
+  var VIEW_START = 50;
   var segmentOf = function (v) { for (var i = 0; i < DEPENDENTS.length; i++) if (DEPENDENTS[i][0] === v) return DEPENDENTS[i][1]; return v; };
   var cfgStart = function () {
     return {
@@ -170,88 +166,72 @@ export const MAP_JS =
         var n = function (t) { return PIECES.filter(function (x) { return x.t === t; }).length; };
         return [[PIECES.length, L("pieces", "piezas")], [n("feat"), L("features", "funcionalidades")], [n("endpoint"), "endpoints"], [n("table"), L("tables", "tablas")], [SIMS.length, L("code symbols", "símbolos de código")], [PIECES.filter(function (x) { return x.dep >= 10; }).length, L("with 10 or more dependents", "con 10 o más dependientes"), "var(--attention)"]];
       },
-      onChange: function (all) { viewStart = VIEW_START; if (all) startImpact(); else { var l = document.getElementById("im-list"); if (l) l.innerHTML = listStart(); } }
+      onChange: function (all) { SHOWN = {}; if (all) paintImpact(); else repaint("im-list", listStart()); }
     };
   };
   var flStart = window.filtersBrain.create(cfgStart());
-  // The cover, segmented: on top the product and services in one column per type (the 10 with the most dependents,
-  // "See all" filters by that type); below the code grouped by file, with its classes and methods folded inside.
-  // This way a file, its class and its methods do not come out as loose rows that repeat.
-  var COLUMN = 10;
-  var isCode = function (x) { return !!SIM[x.id] || x.t === "file" || x.t === "test"; };
-  var rowPiece = function (x, withWhere) {
-    // In the column the type is already in the title; inside a file it says (class, method…) and on which line.
-    return "<li>" + linkImpact(x.id) + " <small>· " + (withWhere ? esc(TYPE[x.t] || x.t) + (SIM[x.id] ? " · L" + SIM[x.id].l : "") + " · " : "") + dependText(x.dep) + "</small></li>";
-  };
+  // The pieces to choose from, in folded sections by type: types are never mixed in a list. A code symbol says its file and line.
   // "3 piezas dependen directo" / "3 pieces depend on it directly".
   var dependText = function (k) {
     return k ? L(plural(k, "piece depends", "pieces depend") + " on it directly", plural(k, "pieza depende", "piezas dependen") + " directo") : L("nothing depends on it", "nadie depende");
   };
-  function columns(xs, S) {
+  // What is open and how far each section is shown, by its key ("il|table", "affects|feat"). undefined: the default one.
+  var OPEN = {}, SHOWN = {};
+  function sections(pre, xs, row, openAll, first) {
     var byType = {};
     xs.forEach(function (x) { (byType[x.t] = byType[x.t] || []).push(x); });
-    var types = Object.keys(byType).sort(byOrder), one = types.length === 1;
-    if (!types.length) return "";
-    return '<h2 class="title-section">' + L("Product and services", "Producto y servicios") + '</h2><div class="groups-impact' + (one ? " single" : "") + '">' + types.map(function (t) {
-      var ys = byType[t], vis = one ? ys.slice(0, viewStart) : ys.slice(0, COLUMN);
-      var missing = Math.min(VIEW_START, ys.length - vis.length);
-      var mas = one
-        ? (ys.length > vis.length ? '<p class="fd-more"><button type="button" class="button" id="im-more">' + L("Show " + missing + " more", "Mostrar " + missing + " más") + "</button> <small>" + L(vis.length + " of " + ys.length, vis.length + " de " + ys.length) + "</small></p>" : "")
-        : (ys.length > vis.length ? '<p class="fd-more"><button type="button" class="button" data-fl="im" data-fl-set="' + esc(JSON.stringify({ type: t })) + '">' + L(ys.length === 1 ? "See it" : "See all " + ys.length, "Ver " + (ys.length === 1 ? "la" : "las " + ys.length)) + "</button></p>" : "");
-      return '<section class="group-impact" data-type="' + t + '"><h2>' + pointT(t) + " " + esc(upper(titleT(t, 2))) + ' <small class="count">' + num(ys.length) + "</small></h2>" +
-        '<ul class="list">' + vis.map(function (x) { return rowPiece(x, false); }).join("") + "</ul>" + mas + "</section>";
-    }).join("") + "</div>";
-  }
-  function byFile(xs, S) {
-    if (!xs.length) return "";
-    var groups = {}, order = [];
-    xs.forEach(function (x) {
-      var a = SIM[x.id] ? SIM[x.id].to : x.id;
-      var g = groups[a];
-      if (!g) { g = groups[a] = { file: null, sims: [], cap: 0 }; order.push(a); }
-      if (SIM[x.id]) g.sims.push(x); else g.file = x;
-      if (x.dep > g.cap) g.cap = x.dep;
-    });
-    order.sort(function (a, b) { return groups[b].cap - groups[a].cap || (a < b ? -1 : 1); });
-    var vis = order.slice(0, viewStart), searching = !!(S.q && S.q.trim());
-    var html = vis.map(function (a) {
-      var g = groups[a], file = g.file || PIECE[a], path = a.slice(a.indexOf(":") + 1);
-      // A file that did not pass the filter (one of its methods was searched) is named all the same, to know where it is.
-      var cab = (byId[a] ? linkImpact(a) : point(a) + " <code>" + esc(path) + "</code>") +
-        " <small>· " + esc(TYPE[(file && file.t) || "file"]) + (file ? " · " + dependText(file.dep) : "") +
-        (g.sims.length ? " · " + L(plural(g.sims.length, "symbol", "symbols"), plural(g.sims.length, "símbolo", "símbolos")) : "") + "</small>";
-      if (!g.sims.length) return '<li class="im-file">' + cab + "</li>";
-      var sims = g.sims.slice().sort(function (x, y) { return y.dep - x.dep || (name(x.id) < name(y.id) ? -1 : 1); });
-      return '<li class="im-file"><details' + (searching || !g.file ? " open" : "") + "><summary>" + cab + '</summary><ul class="list im-symbols">' + sims.map(function (x) { return rowPiece(x, true); }).join("") + "</ul></details></li>";
+    return Object.keys(byType).sort(byOrder).map(function (t, i) {
+      var k = pre + "|" + t, ys = byType[t], open = OPEN[k] === undefined ? openAll || (first ? first === t : i === 0) : OPEN[k];
+      var vis = open ? ys.slice(0, SHOWN[k] || VIEW_START) : [], missing = Math.min(VIEW_START * 4, ys.length - vis.length);
+      return '<section class="ty-group flat" data-type="' + t + '"><button type="button" class="ty-btn" data-im="open" data-k="' + esc(k) + '" aria-expanded="' + open + '"><span style="color:' + color(t) + '">' + (open ? "▾ " : "▸ ") + esc(upper(titleT(t, 2))) + "</span><small>" + num(ys.length) + "</small></button>" +
+        (open ? '<ul class="ty-list">' + vis.map(row).join("") + "</ul>" + (missing > 0 ? '<p class="fd-more"><button type="button" class="button" data-im="more" data-k="' + esc(k) + '">' + L("Show " + num(missing) + " more", "Mostrar " + num(missing) + " más") + "</button> <small>" + L(num(vis.length) + " of " + num(ys.length), num(vis.length) + " de " + num(ys.length)) + "</small></p>" : "") : "") + "</section>";
     }).join("");
-    var missing = Math.min(VIEW_START, order.length - vis.length);
-    return '<h2 class="title-section">' + L("Code, by file", "Código, por archivo") + ' <small class="count">' + L(plural(order.length, "file", "files"), plural(order.length, "archivo", "archivos")) + "</small></h2>" +
-      '<p class="explain">' + L("Each file with its classes, methods and functions inside, sorted by how many pieces depend on them. Open a file to see them.", "Cada archivo con sus clases, métodos y funciones adentro, ordenados por cuántas piezas dependen de ellos. Abrí un archivo para verlos.") + "</p>" +
-      '<ul class="list im-code">' + html + "</ul>" +
-      (order.length > vis.length ? '<p class="fd-more"><button type="button" class="button" id="im-more">' + L("Show " + missing + " more files", "Mostrar " + missing + " archivos más") + "</button> <small>" + L(vis.length + " of " + order.length, vis.length + " de " + order.length) + "</small></p>" : "");
   }
+  var CHOSEN = null;
   function listStart() {
     var xs = flStart.filter(), S = flStart.S();
     if (!xs.length) return flStart.empty(PIECES.length);
-    var product = xs.filter(function (x) { return !isCode(x); }), code = xs.filter(isCode);
-    return flStart.result(xs, L(" · product pieces by type and code by file; most dependents first", " · lo de producto por tipo y el código por archivo; las que más dependientes tienen, primero")) +
-      columns(product, S) + byFile(code, S);
+    var row = function (x) {
+      var on = x.id === CHOSEN;
+      return '<li' + (on ? ' class="on"' : "") + '><div><a class="nm" href="#/impact/' + encodeURIComponent(x.id) + '"' + (on ? ' aria-current="true"' : "") + ">" + esc(name(x.id)) + "</a>" + (SIM[x.id] ? "<p>" + esc(where(x.id)) + "</p>" : "") + '</div><span class="end">' + dependText(x.dep) + "</span></li>";
+    };
+    return flStart.result(xs, L(" · most dependents first", " · las que más dependientes tienen, primero")) +
+      sections("il", xs, row, !!(S.q && S.q.trim()) || !!S.type, CHOSEN ? type(CHOSEN) : "");
   }
   function startImpact() {
-    FLI = flStart;
+    // It opens with the product piece that most depend on: a table or an endpoint says more than an interface of the code.
+    var xs = flStart.filter(), first = xs.filter(function (x) { return !SIM[x.id] && x.t !== "file" && x.t !== "test"; })[0] || xs[0] || PIECES[0];
+    CHOSEN = first ? first.id : null;
+    paintImpact();
+  }
+  function paintImpact() {
     rootImpact.innerHTML = "<h1>" + L("Impact of a change", "Impacto de un cambio") + "</h1>" +
       '<p class="subtitle">' + L("Pick a piece and see everything that depends on it, directly or indirectly: to plan a change, review a PR or estimate the risk.", "Elegí una pieza y mirá todo lo que depende de ella, directa o indirectamente: para planificar un cambio, revisar un PR o estimar el riesgo.") + "</p>" +
-      flStart.html() + '<div id="im-list">' + listStart() + "</div>";
+      flStart.html() + '<div class="im-two"><section class="im-card"><h2>' + L("What are you thinking of changing", "Qué pensás cambiar") + '</h2><div id="im-list">' + listStart() + '</div></section><section class="im-card" id="im-detail">' + (CHOSEN ? detailHtml(CHOSEN, true) : "") + "</section></div>";
   }
+  var repaint = function (id, html) { var l = document.getElementById(id); if (l) l.innerHTML = html; };
   rootImpact.addEventListener("keydown", function (ev) {
-    if (FLI !== flStart || ev.key !== "Enter" || !ev.target || ev.target.id !== "im-q") return;
+    if (ev.key !== "Enter" || !ev.target || ev.target.id !== "im-q") return;
     var c = flStart.filter()[0];
     if (c) location.hash = "#/impact/" + encodeURIComponent(c.id);
   });
-  rootImpact.addEventListener("click", function (ev) {
-    if (!ev.target || ev.target.id !== "im-more") return;
-    viewStart += VIEW_START;
-    var l = document.getElementById("im-list"); if (l) l.innerHTML = listStart();
+  // The sections are the same in Impact and in a piece's card, which can be drawn in either container.
+  function sectionClick(ev) {
+    var b = ev.target && ev.target.closest ? ev.target.closest("[data-im]") : null, k = b && b.getAttribute("data-k");
+    if (!b) return;
+    var act = b.getAttribute("data-im");
+    if (act === "big") { if (window.shellBrain) window.shellBrain.big(k); return; }
+    if (act === "copy" || act === "plan") { copyImpact(b, act); return; }
+    if (act === "open") OPEN[k] = b.getAttribute("aria-expanded") !== "true";
+    if (act === "more") SHOWN[k] = (SHOWN[k] || VIEW_START) + VIEW_START * 4;
+    if (/^il\|/.test(k)) repaint("im-list", listStart()); else repaint("imd-list", listDetail());
+    // The focus goes back to the same section.
+    document.querySelectorAll('[data-im="open"]').forEach(function (x) { if (x.getAttribute("data-k") === k) x.focus({ preventScroll: true }); });
+  }
+  [rootImpact, views.product].forEach(function (r) {
+    if (!r) return;
+    r.addEventListener("click", sectionClick);
+    ["click", "change", "input"].forEach(function (e) { r.addEventListener(e, function (ev) { flDet.handle(ev, e); }); });
   });
 
   /**
@@ -296,8 +276,8 @@ export const MAP_JS =
   }
 
   // ---------- Detail: what a piece affects or depends on, with its filter ----------
-  // DET: { id, items: [{ id, t, c, level, why }] } of the tab in view.
-  var DET = { id: "", active: "affects", items: [] };
+  // DET: { id, items: [{ id, t, c, level, because, dir }] }: the two directions, "affects" (what can break) and "depends" (what it needs).
+  var DET = { id: "", items: [] };
   var levelOf = function (v) { return v === "1" ? L("Direct", "Directo") : L("Depth ", "Profundidad ") + v; };
   var cfgDet = function () {
     return {
@@ -320,7 +300,7 @@ export const MAP_JS =
         { title: L("By depth", "Por profundidad"), field: "level", order: "fixed" },
         { title: L("By brain", "Por cerebro"), field: "brain" }
       ],
-      onChange: function (all) { var l = document.getElementById("imd-list"); if (!all && l) l.innerHTML = listDetail(); else showImpact(DET.id, DET.active); }
+      onChange: function (all) { SHOWN = {}; repaint("imd-list", listDetail()); if (all) repaint("imd-filter", flDet.html()); }
     };
   };
   var flDet = window.filtersBrain.create(cfgDet());
@@ -328,43 +308,51 @@ export const MAP_JS =
   // DET is emptied so each piece's why is written again in the new language.
   if (window.brainI18n) window.brainI18n.onChange(function () {
     tables();
-    var eraStart = FLI === flStart, eraDet = FLI === flDet;
     flStart = redoFilter(flStart, cfgStart());
     flDet = redoFilter(flDet, cfgDet());
-    FLI = eraStart ? flStart : eraDet ? flDet : FLI;
-    DET = { id: "", active: "", items: [] };
+    DET = { id: "", items: [] };
   });
-  var linkImp = function (x) { return ' · <a href="#/impact/' + encodeURIComponent(x.id) + '">' + L("its impact", "su impacto") + "</a>"; };
+  var byLevel = function (a, b) { return a.level - b.level || (name(a.id) < name(b.id) ? -1 : 1); };
+  var hops = function (n) { return n > 1 ? L(n + " steps away", "a " + n + " pasos") : L("direct", "directo"); };
   function listDetail() {
-    var xs = flDet.filter();
-    if (!xs.length) return flDet.empty(DET.items.length);
-    var byType = {};
-    xs.forEach(function (x) { (byType[x.t] = byType[x.t] || []).push(x); });
-    var byLevel = function (ys) { return ys.slice().sort(function (a, b) { return a.level - b.level || (name(a.id) < name(b.id) ? -1 : 1); }); };
-    var item = function (x) { return "<li>" + bound(x.id) + " <small>· " + (SIM[x.id] ? "<code>" + esc(where(x.id)) + "</code> · " : "") + (x.level > 1 ? L("depth ", "profundidad ") + x.level : L("direct", "directo")) + linkImp(x) + "</small><br><small>" + esc(x.because) + "</small></li>"; };
-    var types = Object.keys(byType).sort(byOrder);
-    return flDet.result(xs, "", DET.active === "affects" ? '<button type="button" class="button" id="copy-impact">' + L("Copy as list", "Copiar como lista") + "</button>" : "") +
-      '<div class="groups-impact' + (types.length === 1 ? " single" : "") + '">' + types.map(function (t) {
-        return '<section class="group-impact" data-type="' + t + '"><h2>' + pointT(t) + " " + esc(upper(titleT(t, 2))) + ' <small class="count">' + byType[t].length + "</small></h2>" +
-          '<ul class="list">' + byLevel(byType[t]).map(item).join("") + "</ul></section>";
-      }).join("") + "</div>";
+    var xs = flDet.filter(), none = DET.none, filtering = flDet.active().length > 0;
+    var row = function (x) {
+      return '<li><div><a class="nm" href="#/impact/' + encodeURIComponent(x.id) + '">' + esc(nameIn(x.id)) + "</a><p>" + esc(x.because) + (SIM[x.id] ? " · <code>" + esc(where(x.id)) + "</code>" : "") + '</p></div><span class="end">' + hops(x.level) + '<br><a href="' + linkCard(x.id) + '">' + L("Card", "Ficha") + "</a></span></li>";
+    };
+    var side = function (dir, title) {
+      var of = DET.items.filter(function (x) { return x.dir === dir; }), ys = xs.filter(function (x) { return x.dir === dir; }).sort(byLevel);
+      return '<div class="im-side" id="im-' + dir + '"><h3>' + title + " <small>" + (ys.length !== of.length ? L(num(ys.length) + " of " + num(of.length), num(ys.length) + " de " + num(of.length)) : num(of.length)) + "</small></h3>" +
+        (!of.length ? "<p>" + none[dir] + "</p>" : !ys.length ? flDet.empty(of.length) : sections(dir, ys, row, filtering, "")) + "</div>";
+    };
+    return side("affects", L("Can break", "Se puede romper")) + side("depends", L("Needs in order to work", "Necesita para funcionar"));
   }
-  // Copy as a list: what is seen, with each piece's why.
-  rootImpact.addEventListener("click", function (ev) {
-    var b = ev.target && ev.target.id === "copy-impact" ? ev.target : null;
-    if (!b) return;
-    var xs = flDet.filter(), n = byId[DET.id];
+  // To the clipboard: the list of what is seen, with each piece's why, or that same list as a request for the agent to plan the
+  // change. What goes to the model is in English.
+  function copyImpact(b, act) {
+    var plan = act === "plan", T = function (en, es) { return plan ? en : L(en, es); };
+    var xs = (plan ? DET.items : flDet.filter()).filter(function (x) { return x.dir === "affects"; }).sort(byLevel);
     var feats = xs.filter(function (x) { return byCard[x.id]; }), technical = xs.filter(function (x) { return !byCard[x.id]; });
-    var byLevel = function (ys) { return ys.slice().sort(function (a, b) { return a.level - b.level || (name(a.id) < name(b.id) ? -1 : 1); }); };
-    var flat = function (x) { return "- " + name(x.id) + " (" + (TYPE[x.t] || x.t) + (SIM[x.id] ? ", " + where(x.id) : "") + ", " + (x.level > 1 ? L("depth ", "profundidad ") + x.level : L("direct", "directo")) + "): " + x.because; };
-    copy = L("Impact of changing ", "Impacto de cambiar ") + (n ? n.n : DET.id) + " (" + DET.id + ")" + (flDet.active().length ? " — " + flDet.active().join(", ") : "") + "\n\n" +
-      (feats.length ? L("Features:\n", "Funcionalidades:\n") + byLevel(feats).map(flat).join("\n") + "\n\n" : "") +
-      (technical.length ? L("Technical pieces:\n", "Piezas técnicas:\n") + byLevel(technical).map(flat).join("\n") + "\n" : "");
-    var ready = function () { b.textContent = L("Copied", "Copiado"); setTimeout(function () { b.textContent = L("Copy as list", "Copiar como lista"); }, 1500); };
-    if (navigator.clipboard) navigator.clipboard.writeText(copy).then(ready, function () { b.textContent = L("Could not copy", "No se pudo copiar"); });
-  });
-  function showImpact(id, tabName) {
-    if (!id || (!byId[id] && !SIM[id])) return startImpact();
+    var flat = function (x) { return "- " + name(x.id) + " (" + (plan ? x.t + ", " + x.id : TYPE[x.t] || x.t) + (SIM[x.id] && !plan ? ", " + where(x.id) : "") + ", " + (x.level > 1 ? T("depth ", "profundidad ") + x.level : T("direct", "directo")) + ")" + (plan ? "" : ": " + x.because); };
+    var lists = (feats.length ? T("Features:\n", "Funcionalidades:\n") + feats.map(flat).join("\n") + "\n\n" : "") + (technical.length ? T("Technical pieces:\n", "Piezas técnicas:\n") + technical.map(flat).join("\n") + "\n" : "");
+    copy = plan
+      ? "Plan a change to " + name(DET.id) + " (" + DET.id + ") without breaking what depends on it. Do not edit any code yet: write the plan, in order, with what to change in each piece, how to verify it and which tests to run or write. Use FlowBrain's impact, walk and specs tools to check each piece before naming it.\n\n" + (xs.length ? "What depends on it, according to FlowBrain:\n\n" + lists : "FlowBrain knows nothing that depends on it: say how you would confirm it.\n")
+      : L("Impact of changing ", "Impacto de cambiar ") + name(DET.id) + " (" + DET.id + ")" + (flDet.active().length ? " — " + flDet.active().join(", ") : "") + "\n\n" + lists;
+    var was = b.textContent, say = function (t) { b.textContent = t; setTimeout(function () { b.textContent = was; }, 1800); };
+    if (navigator.clipboard) navigator.clipboard.writeText(copy).then(function () { say(plan ? L("Copied: paste it to your agent", "Copiado: pegáselo a tu agente") : L("Copied", "Copiado")); }, function () { say(L("Could not copy", "No se pudo copiar")); });
+    else say(L("Could not copy", "No se pudo copiar"));
+  }
+  // True if Impact was already in view: only the list and the result change, and the page stays where it was.
+  function showImpact(id) {
+    var there = !!document.getElementById("im-detail");
+    if (!id || (!byId[id] && !SIM[id])) { startImpact(); return false; }
+    CHOSEN = id;
+    if (OPEN["il|" + type(id)] === false) delete OPEN["il|" + type(id)];
+    if (!there) { paintImpact(); return false; }
+    repaint("im-list", listStart()); repaint("im-detail", detailHtml(id, true));
+    return true;
+  }
+  /** What can break and what it needs, in sections by type. whole: with the title and the buttons (in Impact; a card has its own). */
+  function detailHtml(id, whole) {
     brainCurrent = brainOf(id);
     var code = SIM[id] || simsOfFile[id];
     var imp = withLevel(code ? impactOfCode(id) : impact(deps, id)), dep = withLevel(code ? dependsOfCode(id) : dependsOn(deps, id, type));
@@ -380,11 +368,11 @@ export const MAP_JS =
       return steps.map(function (c, i) { return (i === 0 ? name(id) + " " : L("which ", "que ")) + (VERB_OUTBOUND[c.verb] || c.verb) + " " + nameIn(c.id); }).join(", ");
     };
     var allItem = imp.all;
-    // With nothing that depends on the piece, it opens on what it needs.
-    var activeItem = tabName === "depends" || (tabName !== "affects" && !allItem.length && dep.all.length) ? "depends" : "affects";
-    var source = activeItem === "affects" ? allItem : dep.all, explain = activeItem === "affects" ? because : pathItem;
-    if (DET.id !== id || DET.active !== activeItem) DET = { id: id, active: activeItem, items: source.map(function (x) { return { id: x.id, t: type(x.id), c: brainIdx(x.id), level: x.level, because: explain(x) }; }) };
-    FLI = flDet;
+    if (DET.id !== id) {
+      var items = function (xs, dir, explain) { return xs.map(function (x) { return { id: x.id, t: type(x.id), c: brainIdx(x.id), level: x.level, because: explain(x), dir: dir }; }); };
+      DET = { id: id, items: items(allItem, "affects", because).concat(items(dep.all, "depends", pathItem)) };
+      Object.keys(OPEN).concat(Object.keys(SHOWN)).forEach(function (k) { if (!/^il\|/.test(k)) { delete OPEN[k]; delete SHOWN[k]; } });
+    }
     var n = byId[id] || { n: SIM[id].n, t: SIM[id].t };
     // Why there is nothing: in the graph, in the indexed code, or because there is no code index.
     var nn = esc(n.n);
@@ -392,24 +380,26 @@ export const MAP_JS =
       : (n.t === "file" || n.t === "test") && !code ? L("Nothing depends on " + nn + " in the graph. ", "Nada depende de " + nn + " en el grafo. ") + (COD ? L("The code index found no classes, functions or other symbols in it.", "El índice de código no le encontró clases, funciones ni otros símbolos.") : L("Without a code index there is no way to know who uses its code: run <code>flowbrain index</code> and <code>flowbrain compile</code>.", "Sin índice de código no se sabe quién usa su código: corré <code>flowbrain index</code> y <code>flowbrain compile</code>."))
       : code ? L("Nothing calls or uses the code of " + nn + " from another file, no endpoint is served by it and no feature holds it.", "Nada llama ni usa el código de " + nn + " desde otro archivo, ni lo atiende un endpoint o lo tiene una funcionalidad.")
       : L("Nothing depends on " + nn + " in the graph: changing it breaks no other known features or services.", "Nada depende de " + nn + " en el grafo: cambiarla no rompe otras funcionalidades ni servicios conocidos.");
-    var hrefDepends = "#/impact/" + encodeURIComponent(id) + "/depends";
-    var panelAffects = allItem.length
-      ? '<p class="explain">' + L("What breaks or needs a review if " + nn + " changes.", "Lo que se rompe o hay que revisar si cambia " + nn + ".") + "</p>" + flDet.html() + '<div id="imd-list">' + listDetail() + "</div>"
-      : '<p class="notice">' + byThatNothing + (dep.all.length ? L(' See <a href="' + hrefDepends + '">what it depends on</a>: if any of those pieces changes, it does affect it.', ' Mirá <a href="' + hrefDepends + '">de qué depende</a>: si cambia alguna de esas piezas, sí la afecta.') : "") + "</p>";
-    var panelDepends = dep.all.length
-      ? '<p class="explain">' + L("What " + nn + " needs: if any of these pieces changes, " + nn + " may be affected.", "Lo que " + nn + " necesita: si cambia alguna de estas piezas, " + nn + " puede verse afectada.") + "</p>" + flDet.html() + '<div id="imd-list">' + listDetail() + "</div>"
-      : '<p class="notice">' + nn + (code ? L(" does not call or use other indexed code.", " no llama ni usa otro código indexado.") : L(" does not depend on other pieces in the graph.", " no depende de otras piezas en el grafo.")) + "</p>";
-    var tab = function (k, text, count) { return '<a class="tab' + (activeItem === k ? " on" : "") + '" href="#/impact/' + encodeURIComponent(id) + "/" + k + '">' + text + " <b>" + count + "</b></a>"; };
-    rootImpact.innerHTML = '<a class="back" href="#/impact">← ' + L("Impact", "Impacto") + "</a>" +
-      "<h1>" + esc(n.n) + "</h1>" +
-      (SIM[id] ? '<p class="subtitle">' + esc(TYPE[n.t] || n.t) + " · <code>" + esc(where(id)) + '</code> · <a href="#/n/' + encodeURIComponent(SIM[id].to) + '">' + L("its file", "su archivo") + '</a> · <a href="#/impact/' + encodeURIComponent(SIM[id].to) + '">' + L("file impact", "impacto del archivo") + "</a></p>" :
-      '<p class="subtitle">' + esc(TYPE[n.t] || n.t) + " · <code>" + esc(id) + "</code>" + (byCard[id] ? ' · <a href="#/f/' + encodeURIComponent(id) + '">' + L("product card", "ficha de producto") + "</a>" : "") + ' · <a href="#/n/' + encodeURIComponent(id) + '">' + L("technical sheet", "ficha técnica") + '</a> · <a href="#/graph/' + encodeURIComponent(id) + '">' + L("3D map", "mapa 3D") + "</a></p>") +
-      '<nav class="tabs">' + tab("affects", L("If it changes, it affects", "Si cambia, afecta a"), allItem.length) + tab("depends", L("Depends on", "Depende de"), dep.all.length) + "</nav>" +
-      '<div class="panel-impact">' + (activeItem === "affects" ? panelAffects : panelDepends) + "</div>";
+    DET.none = {
+      affects: byThatNothing,
+      depends: nn + (code ? L(" does not call or use other indexed code.", " no llama ni usa otro código indexado.") : L(" does not depend on other pieces in the graph.", " no depende de otras piezas en el grafo."))
+    };
+    var count = function (t) { return allItem.filter(function (x) { return type(x.id) === t; }).length; };
+    var named = ["feat", "screen", "endpoint"].filter(count).map(function (t) { return num(count(t)) + " " + titleT(t, count(t)); });
+    var head = !whole ? "" : "<h2>" + L("If you change ", "Si cambiás ") + nn + '</h2><p class="im-what">' + pointT(n.t) + " " + esc(upper(TYPE[n.t] || n.t)) + " · <code>" + esc(SIM[id] ? where(id) : id) + "</code></p>";
+    var sum = allItem.length
+      ? "<p>" + L(plural(allItem.length, "piece", "pieces") + " can break", (allItem.length === 1 ? "Se puede romper " : "Se pueden romper ") + num(allItem.length) + (allItem.length === 1 ? " pieza" : " piezas")) + (named.length ? L(", among them ", ": entre ellas ") + named.join(", ") : "") + ".</p>"
+      : "<p>" + L("Nothing known depends on it.", "Nadie conocido depende de ella.") + "</p>";
+    var traced = byId[id] ? id : "";
+    var buttons = '<div class="im-btns"><button type="button" class="button on" data-im="plan">' + L("Copy the request for a plan", "Copiar el pedido de un plan") + "</button>" +
+      (whole && traced ? '<a class="button" href="#/trace/' + encodeURIComponent(id) + '">' + L("See the trace", "Ver el recorrido") + '</a><a class="button" href="#/graph/' + encodeURIComponent(id) + '">' + L("3D map", "Mapa 3D") + "</a>" : "") +
+      (whole ? '<a class="button" href="' + (SIM[id] ? "#/n/" + encodeURIComponent(SIM[id].to) : linkCard(id)) + '">' + (SIM[id] ? L("Open its file", "Abrir su archivo") : L("Open its card", "Abrir su ficha")) + "</a>" + (SIM[id] ? '<a class="button" href="#/impact/' + encodeURIComponent(SIM[id].to) + '">' + L("File impact", "Impacto del archivo") + "</a>" : "") : "") +
+      (allItem.length ? '<button type="button" class="button" data-im="copy">' + L("Copy as list", "Copiar como lista") + "</button>" : "") + "</div>";
+    return head + sum + buttons + (DET.items.length > 8 ? '<details class="im-filter"' + (flDet.active().length ? " open" : "") + "><summary>" + L("Filter these results", "Filtrar estos resultados") + '</summary><div id="imd-filter">' + flDet.html() + "</div></details>" : "") + '<div id="imd-list">' + listDetail() + "</div>";
   }
 
   // ---------- Technical card: what a piece is, its data and what it connects to ----------
-  var linkCard = function (id) { return SIM[id] ? "#/impact/" + encodeURIComponent(id) : byCard[id] ? "#/f/" + encodeURIComponent(id) : "#/n/" + encodeURIComponent(id); };
+  var linkCard = function (id) { return SIM[id] ? "#/n/" + encodeURIComponent(SIM[id].to) : byId[id] && byId[id].t === "screen" ? "#/p/" + encodeURIComponent(id) : byCard[id] ? "#/f/" + encodeURIComponent(id) : "#/n/" + encodeURIComponent(id); };
   // With several brains, a piece of another brain carries its name: two features can have the same name.
   var brainCurrent = null;
   var brainOf = function (id) { return BRAINS.length > 1 && id.indexOf("/") > 0 ? id.slice(0, id.indexOf("/")) : null; };
@@ -453,10 +443,10 @@ export const MAP_JS =
         var others = Object.keys(byVerb[v]).sort(function (a, b) { return name(a) < name(b) ? -1 : 1; });
         return '<section class="group-impact"><h2>' + title(v) + ' <small class="count">' + others.length + "</small></h2>" +
           (others.length > 8 ? '<input type="search" class="find-group" placeholder="' + L("Search", "Buscar") + '" autocomplete="off">' : "") +
-          '<ul class="list">' + others.map(function (o) {
+          others.map(type).filter(function (t, i, a) { return a.indexOf(t) === i; }).sort(byOrder).map(function (t, i, ts) { return '<div class="im-kind">' + (ts.length > 1 ? "<h3>" + pointT(t) + " " + esc(upper(titleT(t, 2))) + " <small>" + others.filter(function (o) { return type(o) === t; }).length + "</small></h3>" : "") + '<ul class="list">' + others.filter(function (o) { return type(o) === t; }).map(function (o) {
             var evs = byVerb[v][o].filter(Boolean);
             return '<li data-text="' + esc((name(o) + " " + o).toLowerCase()) + '">' + bound(o) + " <small>· " + esc(TYPE[type(o)] || type(o)) + (evs.length > 1 ? " · " + L(evs.length + " places", evs.length + " lugares") : "") + "</small>" + (evs[0] ? "<br><small>" + ev(evs[0]) + "</small>" : "") + "</li>";
-          }).join("") + '</ul><p class="empty" hidden>' + L("Nothing matches.", "Nada coincide.") + "</p></section>";
+          }).join("") + "</ul></div>"; }).join("") + '<p class="empty" hidden>' + L("Nothing matches.", "Nada coincide.") + "</p></section>";
       }).join("");
     };
     var VERB_OUT = L(
@@ -468,10 +458,22 @@ export const MAP_JS =
     var upper = function (x) { return x.charAt(0).toUpperCase() + x.slice(1); };
     return list(leave, function (v) { return VERB_OUT[v] || upper(v.replace(/_/g, " ")); }) + list(enter, function (v) { return VERB_IN[v] || upper(v.replace(/_/g, " ")) + L(" (incoming)", " (entrantes)"); });
   }
-  function showCard(id) {
+  /** The tabs of a piece's card: the same in a feature, a screen and a technical piece. Each goes in the address (?tab=). */
+  function pieceTabs(base, on, list) {
+    return '<nav class="tabs pc-tabs">' + list.filter(Boolean).map(function (t) { return '<a class="tab' + (on === t[0] ? " on" : "") + '"' + (on === t[0] ? ' aria-current="page"' : "") + ' href="' + base + (t[0] === "summary" ? "" : "?tab=" + t[0]) + '">' + t[1] + (t[2] === undefined ? "" : " <b>" + t[2] + "</b>") + "</a>"; }).join("") + "</nav>";
+  }
+  var traceBox = function (id) {
+    return '<div class="im-btns pc-bar"><p>' + L("Everything the piece goes through, from the screen to the data. Hover one to see where it comes in and how far it goes.", "Todo lo que recorre la pieza, de la pantalla a los datos. Pasá el mouse por una para ver por dónde entra y hasta dónde llega.") + '</p><button type="button" class="button" data-im="big" data-k="' + esc(id) + '">' + L("Full size", "Ver en grande") + '</button><a class="button" href="#/graph/' + encodeURIComponent(id) + '">' + L("3D map", "Mapa 3D") + '</a></div><div class="solo-box" id="pc-trace"></div>';
+  };
+  // Once the card is on the page: the map moves into its box.
+  function drawTrace(id) {
+    var box = document.getElementById("pc-trace");
+    if (box && !V.embed(box, { mode: "solo", id: id })) { box.className = "notice"; box.textContent = L("This piece has no trace to draw: nothing in the graph connects with it.", "Esta pieza no tiene un recorrido para dibujar: nada del grafo se conecta con ella."); }
+  }
+  window.pieceBrain = { tabs: pieceTabs, trace: traceBox, draw: drawTrace, impact: function (id) { brainCurrent = brainOf(id); return '<div class="im-card">' + detailHtml(id, false) + "</div>"; } };
+  function showCard(id, tab) {
     var n = byId[id];
     brainCurrent = brainOf(id);
-    FLI = null;
     if (!n) { rootImpact.innerHTML = '<a class="back" href="#/impact">← ' + L("Impact", "Impacto") + "</a><h1>" + L("That piece does not exist", "No existe esa pieza") + '</h1><p class="empty"><code>' + esc(id) + "</code></p>"; return; }
     var at = n.at || {}, t = n.t, parts = [];
     var brain = BRAINS.length > 1 && n.c !== undefined ? BRAINS[n.c].name : null;
@@ -526,14 +528,28 @@ export const MAP_JS =
       var x = SIMS[i], k = (call[i] || []).length;
       return '<li><a href="#/impact/' + encodeURIComponent(x.id) + '">' + pointT(x.t) + " " + esc(x.n) + "</a> <small>· " + esc(TYPE[x.t] || x.t) + L(" · line ", " · línea ") + x.l + " · " + (k ? L(plural(k, "place calls or uses it", "places call or use it"), plural(k, "lugar lo llama o lo usa", "lugares lo llaman o lo usan")) : L("nobody calls or uses it", "nadie lo llama ni lo usa")) + "</small></li>";
     }).join("") + "</ul>"));
-    var rel = relations(id);
+    var rel = relations(id), rules = window.piecesBrain ? window.piecesBrain.rules(id) : [];
+    var code = simsOfFile[id] ? parts.pop() : "", on = /^(code|tests|trace|impact)$/.test(tab || "") && !(tab === "code" && !code) && !(tab === "tests" && !rules.length) ? tab : "summary";
+    var body = on === "code" ? '<div class="card-technical">' + code + "</div>" : on === "tests" ? rulesHtml(rules) : on === "trace" ? traceBox(id) : on === "impact" ? window.pieceBrain.impact(id) : null;
     rootImpact.innerHTML = '<a class="back" href="javascript:history.back()">← ' + L("Back", "Volver") + "</a>" +
       '<h1>' + pointT(t) + " " + esc(n.n) + "</h1>" +
       '<p class="subtitle">' + esc(TYPE[t] || t) + (byCard[id] ? ' · <a href="#/f/' + encodeURIComponent(id) + '">' + L("product card", "ficha de producto") + "</a>" : "") + ' · <a href="#/impact/' + encodeURIComponent(id) + '">' + L("impact", "impacto") + '</a> · <a href="#/graph/' + encodeURIComponent(id) + '">' + L("3D map", "mapa 3D") + "</a></p>" +
       (summary ? '<p class="summary">' + esc(summary) + "</p>" : "") +
-      '<div class="card-technical">' + parts.join("") + "</div>" +
-      (rel ? '<h2 class="title-rel">' + L("Relations", "Relaciones") + '</h2><div class="groups-impact">' + rel + "</div>" : '<p class="empty">' + (t === "component" ? looseComponent(n.n, at.package) : L("No relations in the graph.", "Sin relaciones en el grafo.")) + "</p>");
+      pieceTabs("#/n/" + encodeURIComponent(id), on, [["summary", L("Summary", "Resumen")], code ? ["code", L("Code", "Código"), num(simsOfFile[id].length)] : null, rules.length ? ["tests", L("Tests", "Pruebas"), num(rules.length)] : null, ["trace", L("Trace", "Recorrido")], ["impact", L("Impact", "Impacto")]]) +
+      (body !== null ? body : '<div class="card-technical">' + parts.join("") + "</div>" +
+      (rel ? '<h2 class="title-rel">' + L("Connects with", "Se conecta con") + '</h2><div class="groups-impact">' + rel + "</div>" : '<p class="empty">' + (t === "component" ? looseComponent(n.n, at.package) : L("No relations in the graph.", "Sin relaciones en el grafo.")) + "</p>"));
+    if (on === "trace") drawTrace(id);
     connectFindersOfGroup();
+  }
+  // The rules this file meets, by feature, with the test that verifies each one.
+  function rulesHtml(rules) {
+    var g = {}, order = [];
+    rules.forEach(function (r) { if (!g[r.f]) { g[r.f] = []; order.push(r.f); } g[r.f].push(r); });
+    return order.map(function (f) {
+      return '<section class="im-card"><h2>' + bound(f) + '</h2><ul class="ty-list">' + g[f].map(function (r) {
+        return "<li><div><p class=\"pc-rule\">" + esc(r.e.text) + "</p>" + (r.e.tests.length ? "<p>" + r.e.tests.map(function (t) { return "<code>" + esc(typeof t === "string" ? t : t.file || "") + "</code>"; }).join("<br>") + "</p>" : "") + '</div><span class="fd-state ' + (r.e.tests.length ? "ok" : r.e.manual ? "na" : "missing") + '">' + (r.e.tests.length ? L("With a test", "Con test") : r.e.manual ? L("By hand", "A mano") : L("Untested", "Sin test")) + "</span></li>";
+      }).join("") + '</ul><p><a href="#/specs/' + encodeURIComponent(f) + '">' + L("See them in Specifications", "Verlas en Especificaciones") + "</a></p></section>";
+    }).join("");
   }
   /** Why a component has no relation: nobody draws it in what is indexed. The same text as its card in the 3D map. */
   function looseComponent(name, pkg) {
@@ -546,6 +562,7 @@ export const MAP_JS =
       input.addEventListener("input", function () {
         var q = input.value.trim().toLowerCase(), g = input.parentNode, visible = 0;
         g.querySelectorAll("li").forEach(function (li) { var ok = !q || li.dataset.text.indexOf(q) >= 0; li.hidden = !ok; if (ok) visible++; });
+        g.querySelectorAll(".im-kind").forEach(function (d) { d.hidden = !d.querySelector("li:not([hidden])"); });
         g.querySelector(".empty").hidden = visible > 0;
         g.querySelector(".count").textContent = q ? L(visible + " of " + g.querySelectorAll("li").length, visible + " de " + g.querySelectorAll("li").length) : String(g.querySelectorAll("li").length);
       });
@@ -563,6 +580,9 @@ export const MAP_JS =
     if (/^\/cambios?(?=\/|\?|$)/.test(rawHash)) { location.replace("#" + rawHash.replace(/^\/cambios(?=\/|\?|$)/, "/changes").replace(/^\/cambio(?=\/|\?|$)/, "/change")); return; }
     var h = decodeURIComponent(location.hash.replace(/^#/, "")), m, view;
     // Old Spanish links (bookmarks from before the English names) go to their new address.
+    // The open tab of a card ("?tab=") is not part of the piece's id.
+    var tab = (m = /^(\/(?:f|n|p)\/.+)\?tab=(\w+)$/.exec(h)) ? m[2] : "";
+    if (m) h = m[1];
     var old = legacyHash(h);
     if (old !== null) { location.replace("#" + old); return; }
     // Old links to the dependencies view: the 3D map, with the same piece.
@@ -601,9 +621,12 @@ export const MAP_JS =
     if (view === "changes") { window.changesBrain.show(); return; }
     if (view === "unassigned") { window.brainUnassigned.show(); window.scrollTo(0, 0); return; }
     if (view === "specs") { m = /^\/specs\/(.+)$/.exec(h); window.scrollTo(0, 0); window.specsBrain.show(m ? m[1] : null); return; }
-    if (view === "impact" && (m = /^\/n\/(.+)$/.exec(h))) { showCard(m[1]); window.scrollTo(0, 0); return; }
-    if (view === "impact") { m = /^\/impact\/(.+?)(?:\/(affects|depends))?$/.exec(h); showImpact(m ? m[1] : null, m ? m[2] : null); window.scrollTo(0, 0); return; }
-    if (tabName === "screens") window.screensBrain.show(h); else P.show(h);
+    if (view === "impact" && (m = /^\/n\/(.+)$/.exec(h))) { showCard(m[1], tab); window.scrollTo(0, 0); return; }
+    if (view === "impact") { m = /^\/impact\/(.+?)(?:\/(affects|depends))?$/.exec(h); 
+      var stay = showImpact(m ? m[1] : null), to = document.getElementById(m && m[2] === "depends" ? "im-depends" : "im-detail");
+      // Coming from another screen with a piece, or on a narrow screen, the result is what has to be seen.
+      if (!m) window.scrollTo(0, 0); else if (to && to.scrollIntoView && (!stay || m[2] || window.innerWidth < 900)) to.scrollIntoView(); return; }
+    if (tabName === "screens") window.screensBrain.show(h, tab); else P.show(h, tab);
     window.scrollTo(0, 0);
   }
   window.addEventListener("hashchange", go);

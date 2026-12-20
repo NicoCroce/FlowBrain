@@ -52,6 +52,10 @@ export const FILTERS_JS = String.raw`
  *   status?: { the screen's own state that is saved and cleared with the filter, like the order }
    * }
    */
+  // The charts are in view unless someone hides them: the same choice in every screen.
+  var CHARTS = true, KEY_CHARTS = "flowbrain.charts";
+  try { CHARTS = !(typeof localStorage !== "undefined" && localStorage.getItem(KEY_CHARTS) === "hidden"); } catch (e) { /* no storage */ }
+
   // ---------- The brain that is followed ----------
   // One choice for the whole viewer (the header's): each screen's "brain" field takes it, and choosing one in a screen changes
   // it everywhere. BRAIN is the name; a screen can keep it as a number, so it is looked up by its label.
@@ -155,6 +159,7 @@ export const FILTERS_JS = String.raw`
     }
     function tools() {
       var action = cfg.actions ? cfg.actions() : "";
+      if (panels.length) action += '<button type="button" class="btn" data-fl="' + pre + '" data-fl-charts="1" aria-expanded="' + CHARTS + '">' + (CHARTS ? L("Hide charts", "Ocultar gráficos") : L("Show charts", "Ver gráficos")) + "</button>";
       if (!cfg.find && !action) return "";
       return '<div class="fd-tools">' + (cfg.find ? '<input id="' + pre + '-q" type="search" placeholder="' + esc(val(cfg.find.ph)) + '" aria-label="' + L("Search", "Buscar") + '" autocomplete="off" value="' + esc(S.q) + '">' : "") + action + "</div>";
     }
@@ -207,6 +212,7 @@ export const FILTERS_JS = String.raw`
         (noValue && p.noValue ? '<p class="fd-none">' + plural(noValue, u[0], u[1]) + ": " + esc(val(p.noValue)) + "</p>" : "");
     }
     function charts() {
+      if (!CHARTS) return "";
       var facts = panels.map(function (p) {
         if (p.only && !p.only()) return "";
         var except = p.except || (p.field ? dimOf(fieldOf(p.field)) : ""), xs = filter(except);
@@ -275,6 +281,7 @@ export const FILTERS_JS = String.raw`
       }
       var b = t.closest ? t.closest("[data-fl]") : null;
       if (!b || b.getAttribute("data-fl") !== pre) return false;
+      if (b.getAttribute("data-fl-charts")) { CHARTS = !CHARTS; try { if (typeof localStorage !== "undefined") localStorage.setItem(KEY_CHARTS, CHARTS ? "shown" : "hidden"); } catch (e) { /* no storage */ } change(true); refocus(b, "data-fl-charts", "1"); return true; }
       if (b.getAttribute("data-fl-clean")) { clear(false); return true; }
       var g = b.getAttribute("data-group");
       if (g !== null && g !== undefined) { S.group = S.group === g && g ? "" : g; change(true); refocus(b, "data-group", g); return true; }

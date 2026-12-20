@@ -490,7 +490,14 @@ export const SPECS_JS = String.raw`
   }
 
   // ---------- A rule (inside a case or loose) ----------
-  function oneRule(e, f, withBrain) {
+  // How a rule is, in a word and a color.
+  function ruleState(e, f) {
+    if (fails(f, e)) return ["no", L("Fails", "Falla")];
+    if (!e.files.length) return ["no", L("No code", "Sin código")];
+    if (e.manual) return ["na", L("By hand", "A mano")];
+    return e.tests.length ? ["ok", L("With a test", "Con test")] : ["missing", L("Untested", "Sin test")];
+  }
+  function oneRule(e, f, withBrain, n) {
     var k = key(f, e);
     var satisfies = e.files.length
       ? e.files.map(function (a) { return '<code title="' + esc(local(a, f.id)) + '">' + esc(short(a, f.id)) + "</code>"; }).join(" ")
@@ -506,7 +513,7 @@ export const SPECS_JS = String.raw`
     var says = ruleSays(e, f, "sp");
     var msg = ruleMsg(k);
     var broken = e.broken.length ? '<p class="fd-msg error sp-broken">' + L("The index no longer finds ", "El índice ya no encuentra ") + e.broken.map(function (r) { return "<code>" + esc(local(r, f.id)) + "</code>"; }).join(", ") + L(": a file moved or a test was renamed. Ask the agent to fix it.", ": se movió un archivo o cambió el nombre de un test. Pedile al agente que lo corrija.") + "</p>" : "";
-    return '<li class="sp-rule" data-spot="r|' + esc(key(f, e)) + '"><p class="sp-text">' + esc(e.text) + ' <span class="chip" title="' + esc(THAT_IS[e.type] || "") + '">' + esc(TYPE[e.type] || e.type) + "</span>" + (withBrain ? ' <span class="chip">' + esc(brainOf(f.id)) + "</span>" : "") + says.chip + says.links + "</p>" +
+    return '<li class="sp-rule" data-spot="r|' + esc(key(f, e)) + '"><div class="sp-line"><p class="sp-text">' + (n ? n + ". " : "") + esc(e.text) + ' <span class="chip" title="' + esc(THAT_IS[e.type] || "") + '">' + esc(TYPE[e.type] || e.type) + "</span>" + (withBrain ? ' <span class="chip">' + esc(brainOf(f.id)) + "</span>" : "") + says.chip + says.links + "</p>" + (function (st) { return '<span class="fd-state ' + st[0] + '">' + st[1] + "</span>"; })(ruleState(e, f)) + "</div>" +
       '<div class="sp-ref"><span class="lbl">' + L("Fulfilled by", "Lo cumple") + "</span><div>" + satisfies + "</div></div>" +
       '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifies + errorsOf(f, e) + "</div></div>" + broken + says.box + actions + form + msg + "</li>";
   }
@@ -573,13 +580,13 @@ export const SPECS_JS = String.raw`
     C.legs.forEach(function (p) { p.rules.forEach(function (e) { if (unverified(e)) missingItem.push([e, p.f]); }); });
     var requestAll = missingItem.length ? buttonRequest("test|" + C.k, "test", missingItem, missingItem.length === 1 ? L("Request the missing test", "Pedir el test que falta") : L("Request the " + missingItem.length + " missing tests", "Pedir los " + missingItem.length + " tests que faltan")) : "";
     var cm = caseManual(C.k, missingItem.map(function (m) { return key(m[1], m[0]); }), "sp");
-    return '<li class="sp-case" id="sp-case-' + esc(C.k) + '"><div class="sp-head"><div><p class="sp-name">' + esc(C.name) + "</p>" + (C.who ? "<small>" + L("Who: ", "Quién: ") + esc(C.who) + "</small>" : "") + "</div>" +
+    return '<li class="sp-case" id="sp-case-' + esc(C.k) + '"><div class="sp-head"><div><small class="sp-kind">' + L("Use case", "Caso de uso") + '</small><p class="sp-name">' + esc(C.name) + "</p>" + (C.who ? "<small>" + L("Who: ", "Quién: ") + esc(C.who) + "</small>" : "") + "</div>" +
       '<div class="sp-actions">' + failChip(rules) + '<span class="fd-state ' + est.cls + '" title="' + esc(est.what) + '">' + (C.status === "met" ? "✔ " : "✘ ") + est.txt + "</span>" + seen + wrongChip(badRules) + requestAll + cm.button + right + actionName + "</div></div>" +
       mark + form + cm.box + msg +
       (C.hidden ? '<p class="sp-hidden"><small>' + pl(C.hidden, "more brain", "more brains", "cerebro más", "cerebros más") + L(" outside the chosen ones: ", " fuera de los elegidos: ") + esc(C.allItem.filter(function (p) { return !chosen(p.brain); }).map(function (p) { return p.brain; }).join(", ")) + ".</small></p>" : "") +
       '<table class="sp-legs"><thead><tr><th scope="col">' + L("Brain", "Cerebro") + '</th><th scope="col">' + L("Fulfilled by", "Lo cumple") + '</th><th scope="col">' + L("Verified by", "Lo verifica") + "</th></tr></thead><tbody>" + C.legs.map(function (p) { return rowOfBrain(p, C, missingItem.length); }).join("") + "</tbody></table>" +
       (rules.length ? '<details class="tf sp-rules"' + (rules.some(function (r) { return fails(r[1], r[0]); }) ? " open" : "") + '><summary>' + pl(rules.length, "rule", "rules", "regla", "reglas") + ": " + esc(rules.slice(0, 3).map(function (r) { return r[0].text.replace(/\.$/, ""); }).join(" · ")) + (rules.length > 3 ? " …" : "") + "</summary>" +
-        '<ul class="list">' + rules.map(function (r) { return oneRule(r[0], r[1], several); }).join("") + "</ul></details>" : "") + "</li>";
+        '<ul class="list">' + rules.map(function (r, i) { return oneRule(r[0], r[1], several, i + 1); }).join("") + "</ul></details>" : "") + "</li>";
   }
 
   // ---------- A product feature ----------
@@ -593,8 +600,11 @@ export const SPECS_JS = String.raw`
     looseLive(P).forEach(function (x) { if (unverified(x.e)) looseNoTest++; });
     return [wrong, missing, looseNoTest];
   }
+  // The first one (what is missing most) starts open, until someone folds it.
+  var FIRST = "";
+  var openOf = function (id) { return S.open[id] === undefined ? id === FIRST : !!S.open[id]; };
   function oneFeature(P, cases, loose) {
-    var openItem = !!S.open[P.id] || !!S.q.trim();
+    var openItem = openOf(P.id) || !!S.q.trim();
     var vs = liveItem(P), ns = looseLive(P).length;
     var met = vs.filter(function (C) { return C.status === "met"; }).length;
     var noTest = vs.filter(function (C) { return C.status === "untested" || C.status === "no_code"; }).length;
@@ -616,7 +626,7 @@ export const SPECS_JS = String.raw`
         (cases.length ? '<ul class="list sp-cases">' + cases.map(function (C) { return useCase(P, C); }).join("") + "</ul>" : "") + blockLoose + "</div>";
     }
     return '<section class="sp-feat' + (openItem ? " open" : "") + '" id="sp-' + esc(P.id) + '">' +
-      '<button type="button" class="sp-toggle" data-action="open" data-k="' + esc(P.id) + '" aria-expanded="' + openItem + '"><span class="sp-arrow">' + (openItem ? "▾" : "▸") + "</span><h3>" + esc(P.name) + "</h3></button>" +
+      '<button type="button" class="sp-toggle" data-action="open" data-k="' + esc(P.id) + '" aria-expanded="' + openItem + '"><span class="sp-arrow">' + (openItem ? "▾" : "▸") + '</span><span><small class="sp-eyebrow">' + L("Feature", "Funcionalidad") + "</small><h3>" + esc(P.name) + "</h3></span></button>" +
       '<div class="chips">' + chips + "</div>" + bodyContent + "</section>";
   }
 
@@ -677,7 +687,8 @@ export const SPECS_JS = String.raw`
     var fix = S.group === "problem" && xs.some(function (it) { return it.C; })
       ? '<div class="sp-loose"><div class="sp-heading"><p>' + L("Pass what you marked to the agent so it fixes it.", "Pasale al agente lo que marcaste para que lo corrija.") + "</p>" + buttonRequest("fix|", "fix", wrongOnes(), L("Request the fix", "Pedir la corrección")) + "</div></div>"
       : "";
-    var allOpen = rows.length && rows.every(function (x) { return S.open[x[0].id]; });
+    FIRST = rows.length ? rows[0][0].id : "";
+    var allOpen = rows.length && rows.every(function (x) { return openOf(x[0].id); });
     return (rows.length ? fl.result(xs, L(" in ", " en ") + pl(rows.length, "feature", "features", "funcionalidad", "funcionalidades") + L(". What's missing most, first.", ". Lo que más falta, primero."), '<button type="button" class="button" data-action="all">' + (allOpen ? L("Collapse all", "Plegar todas") : L("Expand all", "Desplegar todas")) + "</button>") : "") +
       fix + rows.map(function (x) { return oneFeature(x[0], x[1], x[2]); }).join("") + noNone(emptyItem);
   }
@@ -696,6 +707,7 @@ export const SPECS_JS = String.raw`
     return out;
   }
   // ---------- What you have to do: each pending item with its count and the button that shows it ----------
+  var TODO = false;
   function thatDo() {
     var cs = allCases(), loose = allLoose().length, wrong = 0, business = 0, product = 0;
     cs.forEach(function (x) {
@@ -716,7 +728,8 @@ export const SPECS_JS = String.raw`
           [business ? plural(business, "regla de negocio", "reglas de negocio") : "", product ? plural(product, "regla de pantalla", "reglas de pantalla") : ""].filter(Boolean).join(" y ") + " sin test." + (business && product ? " Empezá por las de negocio: si se rompen, nadie se entera." : "") + " Las que se prueban a mano, marcalas con «No necesita test».")
         : "", "group", "sintest"));
     steps.push(stepData(false, L("Read the use cases and mark what's wrong", "Leer los casos de uso y marcar lo que está mal"), L("If a name, a rule, a file or a test isn't what the product does: «This is wrong».", "Si un nombre, una regla, un archivo o un test no es lo que hace el producto: «Esto está mal»."), "group", ""));
-    return '<section class="sp-todo" aria-label="' + L("What you need to do", "Qué te toca hacer") + '"><h2>' + L("What you need to do", "Qué te toca hacer") + "</h2><ol>" + steps.join("") + "</ol></section>";
+    var left = steps.filter(function (x) { return x.indexOf('<li class="done"') < 0; }).length;
+    return '<details class="sp-todo"' + (TODO ? " open" : "") + '><summary data-action="todo"><h2>' + L("What you need to do", "Qué te toca hacer") + "</h2> <small>" + pl(left, "step", "steps", "paso", "pasos") + "</small></summary><ol>" + steps.join("") + "</ol></details>";
   }
   function paintList() { var e = elem("sp-list"); if (e) e.innerHTML = list(); }
   function paintAll() {
@@ -1069,13 +1082,14 @@ export const SPECS_JS = String.raw`
       SEL.sort(function (a, b) { return WITH_CARDS.indexOf(a) - WITH_CARDS.indexOf(b); });
       ITEMS = null; PRODUCT = choose(PRODUCT); refresh(true); return;
     }
+    if (action === "todo") { TODO = !TODO; return; }
     if (action === "group") { fl.put({ group: S.group === k && k ? "" : k || "" }); return; }
-    if (action === "open") { if (S.open[k]) delete S.open[k]; else S.open[k] = true; refresh(false); return; }
+    if (action === "open") { S.open[k] = !openOf(k); refresh(false); return; }
     if (action === "all") {
       var ids = [];
       fl.filter().forEach(function (it) { if (ids.indexOf(it.P.id) < 0) ids.push(it.P.id); });
-      var allOpen = ids.every(function (id) { return S.open[id]; });
-      ids.forEach(function (id) { if (allOpen) delete S.open[id]; else S.open[id] = true; });
+      var allOpen = ids.every(openOf);
+      ids.forEach(function (id) { S.open[id] = !allOpen; });
       refresh(false); return;
     }
     if (action === "mark") { EDITS = k; DRAFT = ""; MSG = null; paintList(); var t = elem("sp-note"); if (t && t.focus) t.focus(); return; }
@@ -1177,6 +1191,11 @@ export const SPECS_JS = String.raw`
 
   var FOR_OTHERS = /^(manual|save-manual|cancel-manual|automatic|rule-.+)$/;
   window.specsBrain = {
+    // A feature with its use cases and how each one is, for the list of features.
+    product: function (id) {
+      var P = PRODUCT.filter(function (x) { return x.cards.some(function (f) { return f.id === id; }); })[0];
+      return P ? { cases: P.cases.filter(function (C) { return C.allItem.length; }).map(function (C) { var st = STATUS[C.status] || STATUS.untested; return { name: C.name, who: C.who, rules: C.allItem.reduce(function (a, p) { return a + p.rules.length; }, 0), cls: st.cls, txt: st.txt }; }) } : null;
+    },
     // For other screens that show a use case (the Tests of a change): what a person said about it and how to say it, so it is
     // written the same way and seen in both. find(feature, case) is null if the project's pages do not have it.
     review: {
