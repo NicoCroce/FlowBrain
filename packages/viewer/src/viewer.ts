@@ -553,7 +553,8 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 a.nb { text-decoration: none; }
 
 /* Mapa 3D */
-#app { position: relative; display: grid; grid-template-columns: 280px minmax(0, 1fr) var(--right, clamp(360px, 36%, 540px)); height: calc(100vh - var(--header-height, 59px) - 57px); min-height: 640px; }
+/* Clipped at the sides: the folded panel slides out to the left, and it must not pass over the side menu. */
+#app { position: relative; overflow-x: clip; display: grid; grid-template-columns: 280px minmax(0, 1fr) var(--right, clamp(360px, 36%, 540px)); height: calc(100vh - var(--header-height, 59px) - 57px); min-height: 640px; }
 /* Collapsible left panel: fixed (as always), folded (the canvas takes everything) or peeking over the canvas on hovering or focus. */
 #m3-left-btn { position: absolute; top: 14px; left: 294px; z-index: 22; width: 36px; padding: 0; justify-content: center; }
 #m3-left-btn svg { display: block; }
