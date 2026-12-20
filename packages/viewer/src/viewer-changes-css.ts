@@ -22,7 +22,7 @@ export const CHANGES_CSS = String.raw`
 .ch-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border: 1px solid var(--border2); border-radius: 999px; background: #121620; color: #C9CFDB; font: 500 12px var(--sans); white-space: nowrap; }
 .ch-ok { color: var(--good); border-color: var(--good-border); } .ch-bad { color: var(--bad); border-color: var(--bad-border); }
 .ch-att { color: var(--attention); border-color: var(--attention-border); } .ch-blu { color: var(--accent); border-color: var(--ch-blu-border); }
-#changes button.ch-b, #changes a.ch-b { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 0 13px; border: 1px solid var(--border2); border-radius: 10px; background: #151A25; color: var(--text); font: 500 13px var(--sans); cursor: pointer; text-decoration: none; }
+#changes button.ch-b, #changes a.ch-b { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; padding: 6px 14px; border: 1px solid var(--border2); border-radius: 10px; background: #151A25; color: var(--text); font: 500 14px/1.35 var(--sans); cursor: pointer; text-decoration: none; }
 #changes button.ch-b:hover, #changes a.ch-b:hover { border-color: var(--border-hover); background: #1B2130; color: var(--text); }
 #changes button.ch-b.on { background: var(--sel-bg); border-color: var(--primary); color: #FFFFFF; }
 #changes button.ch-b.pri { background: var(--primary); border-color: var(--primary); color: #FFFFFF; }
@@ -41,9 +41,10 @@ export const CHANGES_CSS = String.raw`
 .ch-steps { margin: 0; padding: 0; list-style: none; counter-reset: st; } .ch-steps > li { counter-increment: st; position: relative; padding: 9px 0 9px 30px; border-top: 1px solid var(--border); } .ch-steps > li:before { content: counter(st); position: absolute; left: 0; top: 10px; width: 20px; height: 20px; border-radius: 50%; background: var(--border); color: var(--text); font: 600 12px/20px var(--sans); text-align: center; }
 .ch-seg { display: flex; gap: 2px; height: 8px; margin: 4px 0; } .ch-seg i { display: block; min-width: 3px; border-radius: 3px; } .ch-made .ch-seg { height: 16px; }
 .ch-key { display: inline-flex; align-items: center; gap: 6px; } .ch-key i { width: 10px; height: 10px; border-radius: 3px; flex: none; } .ch-key b { font-weight: 600; }
-#changes a.ch-crow { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(120px, 2fr); gap: 16px; align-items: center; padding: 10px 6px; border-top: 1px solid var(--border); color: var(--text); overflow-wrap: anywhere; } #changes a.ch-crow:hover { background: #141925; color: var(--text); } .ch-crow > :last-child { text-align: right; }
+#ch-casebar:empty { display: none; } #ch-casebar .ch-sel { flex: 0 1 440px; max-width: 100%; min-width: 0; } #ch-tracebar .ch-sel { flex: 0 1 420px; max-width: 100%; min-width: 0; } .ch-pair { gap: 14px; } .ch-pair > * { flex: 1 1 400px; } #changes a.ch-cname { color: var(--text); font-weight: 600; text-decoration: none; } #changes a.ch-cname:hover { color: var(--accent); }
+#changes .ch-crow { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 3fr) auto; gap: 8px 16px; align-items: center; padding: 10px 6px; border-top: 1px solid var(--border); color: var(--text); overflow-wrap: anywhere; }
 #changes .ch-steps details.tf, #changes .ch-tiles details.tf, #changes .ch-card > details.tf:only-child { border: 0; padding: 4px 0 0; margin: 0; } .ch-cmore > summary { padding: 6px 0; cursor: pointer; } .ch-tiles .ch-list { overflow-wrap: anywhere; }
-@media (max-width: 640px) { #changes a.ch-crow { grid-template-columns: minmax(0, 1fr); gap: 6px; } .ch-crow > :last-child { text-align: left; } }
+@media (max-width: 640px) { #changes .ch-crow { grid-template-columns: minmax(0, 1fr); gap: 6px; } }
 .ch-big { font: 600 30px/1.1 var(--display); font-variant-numeric: tabular-nums; }
 .ch-bar { height: 8px; border-radius: 9px; background: var(--border); position: relative; overflow: hidden; }
 .ch-bar i { display: block; height: 100%; border-radius: 9px; }

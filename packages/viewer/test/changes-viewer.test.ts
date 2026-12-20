@@ -458,7 +458,7 @@ describe("Changes: the detail", () => {
     for (const t of ["5 of 8", "3 with no test", "The change alters none", "2 files", "42 commits behind main", "61 %", "6 of 6 tests pass"]) expect(h, t).toContain(t);
     for (const t of ["110 lines touched", "Product: <b>53</b>", "in 2 files", "Tests: <b>10</b>", "Configuration and others: <b>47</b>"]) expect(h, t).toContain(t);
     // The ones with more rules with no test go first, and each one opens its tests.
-    expect(h).toContain(`<a class="ch-crow" href="#/change/${encodeURIComponent(ID)}/tests?case=${encodeURIComponent(CASE_P)}"`);
+    expect(h).toContain(`<a class="ch-cname" href="#/change/${encodeURIComponent(ID)}/tests?case=${encodeURIComponent(CASE_P)}"`);
     expect(h).toContain("2 of 4 with no test");
     expect(h).toContain("1 file that changes is in no use case.");
     for (const t of ["How far it reaches", "<b>2</b><span class=\"ch-s ch-mid\">endpoints</span>", "POST /subscriptions/:id/resume", "Mi suscripción", "(writes)", "Other repositories use it: tienda-web."]) expect(h, t).toContain(t);
@@ -495,7 +495,7 @@ describe("Changes: the detail", () => {
   it("Summary in Castellano", async () => {
     const v = mount({ hash: hashOf(ID), lang: "es" });
     const h = await v.show();
-    for (const t of ["Todavía no está listo para aprobar", "Alcance: alto", "Cubrir 3 reglas sin test", "Subir la cobertura: 61 %, el mínimo es 80 %", "Reglas con test", "5 de 8", "Tests existentes por revisar", "Conflictos con main", "De qué está hecho", "Producto", "Casos de uso que cambia", "Hasta dónde llega", "Lo usan otros repositorios: tienda-web.", "Faltan 2 de 6 condiciones para aprobar", "Se aprueba en GitHub", "Cumple", "Falta", "Revisiones", "Cambio relacionado", "Descripción", "Ver cuáles", "Ver sin cubrir", "Aprobó", "Pendiente", "hace 2 horas", "Abrir en GitHub", "PR abierto", "Lo que no se pudo medir", "3 sin test"]) expect(h, t).toContain(t);
+    for (const t of ["Todavía no está listo para aprobar", "Alcance: alto", "Cubrir 3 reglas sin test", "Subir la cobertura: 61 %, el mínimo es 80 %", "Reglas con test", "5 de 8", "Tests existentes por revisar", "Conflictos con main", "De qué está hecho", "Producto", "Qué cambia en el producto", "Hasta dónde llega", "Lo usan otros repositorios: tienda-web.", "Faltan 2 de 6 condiciones para aprobar", "Se aprueba en GitHub", "Cumple", "Falta", "Revisiones", "Cambio relacionado", "Descripción", "Ver cuáles", "Ver sin cubrir", "Aprobó", "Pendiente", "hace 2 horas", "Abrir en GitHub", "PR abierto", "Lo que no se pudo medir", "3 sin test"]) expect(h, t).toContain(t);
   });
 
   it("a condition with no data says so and why", async () => {
@@ -514,7 +514,7 @@ describe("Changes: Code", () => {
     const h = await v.show();
     expect(v.get("/api/changes/diff")).toHaveLength(3);
     expect(v.get("/api/changes/diff").some((c) => c.url.includes("logo.png"))).toBe(false);
-    for (const t of ["Files", "0 of 4 seen", "All the use cases", "Pausar una suscripción", "Only with uncovered lines", "Unified", "Side by side", "Covered by a test", "Not covered", "22 of 36 lines covered", "18 of 20 covered", "4 of 16 covered", "A binary file", "Mark as seen", "New"]) expect(h).toContain(t);
+    for (const t of ["Files", "0 of 4 seen", "The whole change", "Pausar una suscripción", "Only with uncovered lines", "Unified", "Side by side", "Covered by a test", "Not covered", "22 of 36 lines covered", "18 of 20 covered", "4 of 16 covered", "A binary file", "Mark as seen", "New"]) expect(h).toContain(t);
     const pause = v.el("ch-f-0").innerHTML;
     expect(pause).toContain('<div class="ch-ln hunk"><span class="cv"></span><span class="hk">⋯ function pause() &#60;i&#62;</span></div>');
     expect(pause).not.toContain("<script>");
@@ -588,7 +588,10 @@ describe("Changes: Code", () => {
     await pre.show();
     expect(pre.el("ch-files").innerHTML).toContain("src/resume.ts");
     expect(pre.el("ch-files").innerHTML).not.toContain("src/pause.ts");
-    expect(pre.el("ch-ctrl").innerHTML).toMatch(/aria-pressed="true" title="Suscripciones">Reanudar una suscripción/);
+    // One selector for the code, the tests and the trace, and going from one to another keeps the case.
+    expect(pre.el("ch-casebar").innerHTML).toContain(`<option value="${CASE_R}" selected>Reanudar una suscripción`);
+    for (const t of ["tests", "map"]) expect(pre.el("ch-tabs").innerHTML).toContain(`/${t}?case=${encodeURIComponent(CASE_R)}"`);
+    expect(pre.el("ch-tabs").innerHTML).not.toMatch(/branch[^"]*\?case=|~84\?case=/);
   });
 
   it("opens the file the hash points to and brings the whole file with full=1", async () => {
@@ -614,7 +617,7 @@ describe("Changes: Code", () => {
   it("Code in Castellano", async () => {
     const v = mount({ hash: hashOf(ID, "code"), lang: "es" });
     const h = await v.show();
-    for (const t of ["Archivos", "0 de 4 vistos", "Todos los casos", "Solo con líneas sin cubrir", "Unificado", "Lado a lado", "Cubierta por un test", "Sin cubrir", "22 de 36 líneas cubiertas", "Marcar visto", "Nuevo", "4 de 16 cubiertas"]) expect(h).toContain(t);
+    for (const t of ["Archivos", "0 de 4 vistos", "Todo el cambio", "Solo con líneas sin cubrir", "Unificado", "Lado a lado", "Cubierta por un test", "Sin cubrir", "22 de 36 líneas cubiertas", "Marcar visto", "Nuevo", "4 de 16 cubiertas"]) expect(h).toContain(t);
   });
 });
 
@@ -622,7 +625,7 @@ describe("Changes: Tests", () => {
   it("three cards, the rules by case, what is missing and what is not", async () => {
     const v = mount({ hash: hashOf(ID, "tests") });
     const h = await v.show();
-    for (const t of ["Coverage of what changed", "61 %", "22 of 36 lines. The minimum is 80 %.", "The whole repository: 74 %.", "Rules with a test", "2 of 5", "Tests that pass", "6 of 6", "1 new in this change and 0 that already existed.", "All the rules", "Missing a test", "Pausar una suscripción", "Passed", "pausa hasta la fecha", "No test", "Tested by hand", "Se mira a mano en staging", "Uses code that changed", "2 more rules of this use case do not change", "See the code", "See on the map", "Code in no use case", "src/util.ts", "daysBetween", "Test files of the change", "test/pause.spec.ts", "Run 10 minutes ago".replace("Run 10 minutes ago", "on this machine")]) expect(h).toContain(t);
+    for (const t of ["Coverage of what changed", "61 %", "22 of 36 lines. The minimum is 80 %.", "The whole repository: 74 %.", "Rules with a test", "2 of 5", "Tests that pass", "6 of 6", "1 new in this change and 0 that already existed.", "All the rules", "Missing a test", "Pausar una suscripción", "Passed", "pausa hasta la fecha", "No test", "Tested by hand", "Se mira a mano en staging", "Uses code that changed", "2 more rules of this use case do not change", "See the code", "See the trace", "Code in no use case", "src/util.ts", "daysBetween", "Test files of the change", "test/pause.spec.ts", "Run 10 minutes ago".replace("Run 10 minutes ago", "on this machine")]) expect(h).toContain(t);
     expect(h).toContain(`href="#/change/${encodeURIComponent(ID)}/code?case=${encodeURIComponent(CASE_P)}"`);
     expect(h).toContain(`href="#/change/${encodeURIComponent(ID)}/map?case=${encodeURIComponent(CASE_R)}"`);
   });
@@ -1178,7 +1181,7 @@ describe("Changes: Tests", () => {
   it("Tests in Castellano", async () => {
     const v = mount({ hash: hashOf(ID, "tests"), lang: "es" });
     const h = await v.show();
-    for (const t of ["Cobertura de lo que cambió", "El mínimo es 80 %.", "Todo el repositorio: 74 %.", "Reglas con test", "2 de 5", "Tests que pasan", "Todas las reglas", "Falta testear", "Corridos hoy", "en esta máquina", "Correr tests", "Pedir los 2 tests al agente", "Pedir el test", "Sin test", "Se prueba a mano", "Usa código que cambió", "2 reglas más de este caso no cambian", "Ver código", "Ver en el mapa", "Código sin caso de uso", "Archivos de test del cambio", "Pasó", "Esta regla solo está en la rama"]) expect(h).toContain(t);
+    for (const t of ["Cobertura de lo que cambió", "El mínimo es 80 %.", "Todo el repositorio: 74 %.", "Reglas con test", "2 de 5", "Tests que pasan", "Todas las reglas", "Falta testear", "Corridos hoy", "en esta máquina", "Correr tests", "Pedir los 2 tests al agente", "Pedir el test", "Sin test", "Se prueba a mano", "Usa código que cambió", "2 reglas más de este caso no cambian", "Ver código", "Ver el recorrido", "Código sin caso de uso", "Archivos de test del cambio", "Pasó", "Esta regla solo está en la rama"]) expect(h).toContain(t);
     await v.click("run");
     expect(v.all()).toContain("¿Correr los tests de este cambio?");
     expect(v.all()).toContain("Carpeta:");
@@ -1216,6 +1219,22 @@ describe("Changes: Tests", () => {
 });
 
 describe("Changes: Map", () => {
+  it("draws the real 2D diagram of the endpoint it changes, marked, and leaves the step by step one click away", async () => {
+    const v = mount({ hash: hashOf(ID, "map") }), A = ANALYSIS() as unknown as { map: { nodes: Array<{ id: string; type: string; state: string }>; cases: Array<{ paths: Array<{ endpoint: string | null }> }> } };
+    const ep = A.map.cases.flatMap((c) => c.paths.map((p) => p.endpoint)).find(Boolean)!;
+    const asked: Array<{ mode: string; id: string; marks(n: { id: string }): boolean }> = [];
+    const V = v.window.viewerBrain as unknown as Record<string, unknown>;
+    V["byId"] = { [ep]: { id: ep, t: "endpoint", n: "POST /pause" } };
+    V["embed"] = (_: unknown, o: (typeof asked)[number]) => { asked.push(o); return true; };
+    V["release"] = () => {};
+    await v.show();
+    expect(asked.at(-1)).toMatchObject({ mode: "solo", id: ep });
+    for (const n of A.map.nodes) expect(asked.at(-1)!.marks(n), n.id).toBe(n.state !== "affected");
+    expect(v.el("ch-tracebar").innerHTML).toContain("Full size");
+    await v.click("mapview", "paths");
+    expect(v.el("ch-mapmain").innerHTML).toContain("ch-step");
+  });
+
   const open = async (o: Options = {}) => { const v = mount({ hash: hashOf(ID, "map"), ...o }); await v.show(); return { v, main: () => v.el("ch-mapmain").innerHTML, det: () => v.el("ch-mapdet").innerHTML }; };
   const steps = (h: string) => [...h.matchAll(/class="ch-step[^"]*"[^>]*data-k="([^"]+)"/g)].map((m) => m[1]);
   const plain = (h: string) => h.replace(/<wbr>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");

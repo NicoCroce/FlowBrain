@@ -43,7 +43,7 @@ export const CHANGES_JS = String.raw`
   var DET = {}, ANA = {}, DIFFS = {}, CONF = {}, UI = null;
   var SPLIT = store(KEY_SPLIT) === "1", LASTHASH = null, SIG = "";
   var QUEUE = [], INFLIGHT = 0, IO = null;
-  var newUi = function () { return { caseSel: "", unc: false, onlyTests: false, mapCase: null, mapAll: false, mapMore: false, mapRest: false, mapOpen: {}, mapWay: {}, det: {}, blk: {}, ctx: {}, rv: { k: "", draft: "" }, rvMsg: null, pk: { k: "", from: 0, to: 0, at: 0, note: "" }, pkMsg: null, moreCases: false, mapSel: "", opened: {}, full: {}, filter: "", alt: {}, altMore: false, altBad: "", altMsg: null, altBusy: false, runErr: "" }; };
+  var newUi = function () { return { caseSel: "", unc: false, onlyTests: false, trace: "", mapView: "", mapCase: null, mapAll: false, mapMore: false, mapRest: false, mapOpen: {}, mapWay: {}, det: {}, blk: {}, ctx: {}, rv: { k: "", draft: "" }, rvMsg: null, pk: { k: "", from: 0, to: 0, at: 0, note: "" }, pkMsg: null, mapSel: "", opened: {}, full: {}, filter: "", alt: {}, altMore: false, altBad: "", altMsg: null, altBusy: false, runErr: "" }; };
   UI = newUi();
   var SEEN = (function () { try { var o = JSON.parse(store(KEY_SEEN) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (e) { return {}; } })();
 
@@ -436,11 +436,22 @@ export const CHANGES_JS = String.raw`
   }
   function tabsHtml() {
     var d = detailOf(), A = anaOf(), miss = A ? missingRules(A) : 0, alt = A ? toReview(A) : 0;
-    var tabs = [["summary", L("Summary", "Resumen"), ""], ["code", L("Code", "Código"), d ? num(d.files.length) : ""], ["tests", L("Tests", "Pruebas"), alt ? L(num(alt) + " altered", num(alt) + (alt === 1 ? " alterado" : " alterados")) : miss ? L(num(miss) + " untested", num(miss) + " sin test") : "", alt ? "warn" : ""], ["map", L("Map", "Mapa"), ""]];
+    var tabs = [["summary", L("Summary", "Resumen"), ""], ["code", L("Code", "Código"), d ? num(d.files.length) : ""], ["tests", L("Tests", "Pruebas"), alt ? L(num(alt) + " altered", num(alt) + (alt === 1 ? " alterado" : " alterados")) : miss ? L(num(miss) + " untested", num(miss) + " sin test") : "", alt ? "warn" : ""], ["map", L("Trace", "Recorrido"), ""]], keepCase = CUR.tab !== "summary" && UI.caseSel ? { "case": UI.caseSel } : null;
     return tabs.map(function (t) {
       var on = CUR.tab === t[0];
-      return '<a href="' + link(t[0]) + '"' + (on ? ' class="on" aria-current="page"' : "") + ">" + esc(t[1]) + (t[2] ? "<b" + (t[3] ? ' class="' + t[3] + '"' : "") + ">" + esc(t[2]) + "</b>" : "") + "</a>";
+      return '<a href="' + link(t[0], t[0] === "summary" ? null : keepCase) + '"' + (on ? ' class="on" aria-current="page"' : "") + ">" + esc(t[1]) + (t[2] ? "<b" + (t[3] ? ' class="' + t[3] + '"' : "") + ">" + esc(t[2]) + "</b>" : "") + "</a>";
     }).join("");
+  }
+
+  // One choice of use case for the code, the tests and the trace: it goes in the address, so it is shared and it can be gone back to.
+  function caseBarHtml() {
+    var A = anaOf();
+    if (CUR.tab === "summary" || !A || !A.cases.length) return "";
+    var opts = function (cs) { return cs.map(function (c) { return '<option value="' + esc(c.id) + '"' + (UI.caseSel === c.id ? " selected" : "") + ">" + esc(caseTitle(c)) + (c.name ? " (" + esc(c.feature.name) + ")" : "") + "</option>"; }).join(""); };
+    var group = function (label, cs) { return cs.length ? '<optgroup label="' + esc(label) + '">' + opts(cs) + "</optgroup>" : ""; };
+    return '<label for="ch-case">' + L("Use case", "Caso de uso") + '</label><select id="ch-case" class="ch-sel" data-f="case-filter"><option value="">' + L("The whole change", "Todo el cambio") + "</option>" +
+      group(L("The ones it changes", "Los que cambia"), A.cases.filter(function (c) { return c.how === "changed"; })) + group(L("They use code that changes", "Usan código que cambia"), A.cases.filter(function (c) { return c.how !== "changed"; })) + "</select>" +
+      (UI.caseSel ? '<a class="ch-b" href="' + link(CUR.tab) + '">' + L("See the whole change", "Ver todo el cambio") + "</a>" : "");
   }
 
   // ---------- Summary ----------
@@ -560,20 +571,20 @@ export const CHANGES_JS = String.raw`
   var segs = function (xs) { return '<div class="ch-seg" aria-hidden="true">' + xs.filter(function (x) { return x[0]; }).map(function (x) { return '<i style="flex:' + x[0] + " 1 0;background:" + x[1] + '"></i>'; }).join("") + "</div>"; };
   function tilesHtml(d) {
     var A = anaOf(), into = intoOf(d), cf = sumCheck(d, "conflicts"), base = esc(d.change.base || L("the base", "la base")), out = "", x;
-    var tile = function (label, big, sub, cls, bar) { out += '<div><span class="ch-s ch-mid">' + label + '</span><b class="' + (cls || "") + '">' + big + "</b>" + (bar || "") + '<span class="ch-s ch-soft">' + sub + "</span></div>"; };
+    var tile = function (label, big, sub, cls, bar, href, act) { out += '<div><span class="ch-s ch-mid">' + label + '</span><b class="' + (cls || "") + '">' + big + "</b>" + (bar || "") + '<span class="ch-s ch-soft">' + sub + "</span>" + (href ? '<a class="ch-s" href="' + href + '">' + act + "</a>" : "") + "</div>"; };
     if (A) {
       x = sumCheck(d, "rules").data;
       var tot = Number(x.total) || 0, miss = Number(x.missing) || 0;
-      tile(L("Rules with a test", "Reglas con test"), tot ? L(num(tot - miss) + " of " + num(tot), num(tot - miss) + " de " + num(tot)) : "—", tot ? (miss ? L(num(miss) + " with no test", num(miss) + " sin test") : L("None is missing", "No falta ninguna")) : (Number(x.undescribed) ? pl(Number(x.undescribed), "file with no rule", "files with no rule", "archivo sin regla", "archivos sin regla") : L("No rule is affected", "Ninguna regla afectada")), tot ? (miss ? "warn" : "ch-tok") : Number(x.undescribed) ? "warn" : "", tot ? segs([[tot - miss, "var(--good)"], [miss, "var(--attention)"]]) : "");
+      tile(L("Rules with a test", "Reglas con test"), tot ? L(num(tot - miss) + " of " + num(tot), num(tot - miss) + " de " + num(tot)) : "—", tot ? (miss ? L(num(miss) + " with no test", num(miss) + " sin test") : L("None is missing", "No falta ninguna")) : (Number(x.undescribed) ? pl(Number(x.undescribed), "file with no rule", "files with no rule", "archivo sin regla", "archivos sin regla") : L("No rule is affected", "Ninguna regla afectada")), tot ? (miss ? "warn" : "ch-tok") : Number(x.undescribed) ? "warn" : "", tot ? segs([[tot - miss, "var(--good)"], [miss, "var(--attention)"]]) : "", link("tests"), L("See the rules", "Ver las reglas"));
       var all = (A.altered || []).length, left = toReview(A);
-      tile(L("Existing tests to review", "Tests existentes por revisar"), num(left), all ? L(num(all - left) + " of " + num(all) + " reviewed", num(all - left) + " de " + num(all) + " revisados") : L("The change alters none", "El cambio no altera ninguno"), left ? "warn" : "ch-tok");
+      tile(L("Existing tests to review", "Tests existentes por revisar"), num(left), all ? L(num(all - left) + " of " + num(all) + " reviewed", num(all - left) + " de " + num(all) + " revisados") : L("The change alters none", "El cambio no altera ninguno"), left ? "warn" : "ch-tok", "", all ? link("tests", { show: "altered" }) : "", L("Review them", "Revisarlos"));
     }
     var late = into.behind === null || into.behind === undefined ? "" : into.behind ? L(plural(into.behind, "commit", "commits") + " behind " + base, plural(into.behind, "commit", "commits") + " atrás de " + base) : L("Up to date with " + base, "Al día con " + base);
     var nf = (into.conflicts || []).length;
     tile(L("Conflicts with ", "Conflictos con ") + base, cf.state === "met" ? L("None", "Ninguno") : cf.state === "unmet" ? (nf ? plural(nf, L("file", "archivo"), L("files", "archivos")) : L("Yes", "Sí")) : L("No data", "Sin dato"), late || (cf.why ? esc(say(cf.why)) : ""), cf.state === "met" ? "ch-tok" : cf.state === "unmet" ? "warn" : "");
     if (A) {
       var ch = A.coverage.changed, pct = ch && ch.total ? Math.floor(ch.covered * 100 / ch.total) : null, run = A.run, ran = run.passed + run.failed;
-      tile(L("Coverage of what changed", "Cobertura de lo que cambió"), pct === null ? (ch ? "—" : L("No data", "Sin dato")) : num(pct) + " %", pct === null ? (ch ? L("It adds no lines to cover", "No agrega líneas para cubrir") : A.run.status === "never" ? L("The tests were not run yet", "Falta correr los tests") : esc(say(A.coverage.why || ""))) : (ran ? L(num(run.passed) + " of " + num(ran) + " tests pass", num(run.passed) + " de " + num(ran) + " tests pasan") : L("The minimum is " + num(A.coverage.minimum) + " %", "El mínimo es " + num(A.coverage.minimum) + " %")), pct === null ? "" : pct >= A.coverage.minimum ? "ch-tok" : "warn", pct === null ? "" : segs([[ch.covered, "var(--good)"], [ch.total - ch.covered, "var(--attention)"]]));
+      tile(L("Coverage of what changed", "Cobertura de lo que cambió"), pct === null ? (ch ? "—" : L("No data", "Sin dato")) : num(pct) + " %", pct === null ? (ch ? L("It adds no lines to cover", "No agrega líneas para cubrir") : A.run.status === "never" ? L("The tests were not run yet", "Falta correr los tests") : esc(say(A.coverage.why || ""))) : (ran ? L(num(run.passed) + " of " + num(ran) + " tests pass", num(run.passed) + " de " + num(ran) + " tests pasan") : L("The minimum is " + num(A.coverage.minimum) + " %", "El mínimo es " + num(A.coverage.minimum) + " %")), pct === null ? "" : pct >= A.coverage.minimum ? "ch-tok" : "warn", pct === null ? "" : segs([[ch.covered, "var(--good)"], [ch.total - ch.covered, "var(--attention)"]]), link(pct === null ? "tests" : "code"), pct === null ? L("See the tests", "Ver las pruebas") : L("See the code", "Ver el código"));
     }
     return '<div class="ch-tiles">' + out + "</div>";
   }
@@ -593,11 +604,11 @@ export const CHANGES_JS = String.raw`
     A.cases.forEach(function (c) { max = Math.max(max, c.rules.length); });
     var bar = function (t) { return '<div style="width:' + Math.max(4, Math.round(Math.min(1, t.n / max) * 100)) + '%">' + segs([[t.ok, "var(--good)"], [t.miss, "var(--attention)"], [t.bad, "var(--bad)"]]) + "</div>"; };
     var said = function (t) { return t.bad ? '<span class="ch-tbad">' + pl(t.bad, "rule fails", "rules fail", "regla falla", "reglas fallan") + "</span>" : t.miss ? '<span class="ch-tatt">' + L(num(t.miss) + " of " + num(t.n) + " with no test", num(t.miss) + " de " + num(t.n) + " sin test") + "</span>" : '<span class="ch-tok">' + L("All " + num(t.n) + " with a test", t.n === 1 ? "Con test" : "Las " + num(t.n) + " con test") + "</span>"; };
-    var row = function (c) { var t = of(c); return '<a class="ch-crow" href="' + link("tests", { "case": c.id }) + '"><span>' + esc(caseTitle(c)) + (c.name ? '<br><span class="ch-s ch-soft">' + esc(c.feature.name) + "</span>" : "") + "</span>" + bar(t) + '<span class="ch-s">' + said(t) + "</span></a>"; };
+    var row = function (c) { var t = of(c); var q = { "case": c.id }; return '<div class="ch-crow"><span><a class="ch-cname" href="' + link("tests", q) + '">' + esc(caseTitle(c)) + "</a>" + (c.name ? '<br><a class="ch-s" href="#/f/' + enc(c.feature.id) + '">' + esc(c.feature.name) + "</a>" : "") + "</span><div>" + bar(t) + '<span class="ch-s">' + said(t) + '</span></div><span class="ch-row" style="gap:8px"><a class="ch-b" href="' + link("tests", q) + '">' + L("Rules", "Reglas") + '</a><a class="ch-b" href="' + link("code", q) + '">' + L("Code", "Código") + '</a><a class="ch-b" href="' + link("map", q) + '">' + L("Trace", "Recorrido") + "</a></span></div>"; };
     var direct = order(A.cases.filter(function (c) { return c.how === "changed"; })), used = order(A.cases.filter(function (c) { return c.how !== "changed"; })), SHOW = 8;
     var group = function (k, title, cs, open) { var t = sum(cs); return '<details class="tf ch-cmore" data-d="' + k + '"' + isOpen(k, open) + "><summary>" + title + ' <span class="ch-s">· ' + said(t) + "</span></summary>" + cs.map(row).join("") + "</details>"; };
     var first = direct.filter(function (_, i) { return i < SHOW; }), more = direct.filter(function (_, i) { return i >= SHOW; });
-    return '<section class="ch-card ch-stack"><div class="ch-row ch-sp"><h2>' + L("Use cases it changes", "Casos de uso que cambia") + '</h2><span class="ch-row ch-s ch-soft"><span class="ch-key"><i style="background:var(--good)"></i>' + L("Rules with a test", "Reglas con test") + '</span><span class="ch-key"><i style="background:var(--attention)"></i>' + L("With no test", "Sin test") + "</span></span></div>" +
+    return '<section class="ch-card ch-stack"><div class="ch-row ch-sp"><div><h2>' + L("What changes in the product", "Qué cambia en el producto") + '</h2><p class="ch-s ch-mid">' + L("The use cases this change touches, first the ones with more rules with no test.", "Los casos de uso que toca este cambio, primero los que tienen más reglas sin test.") + '</p></div><span class="ch-row ch-s ch-soft"><span class="ch-key"><i style="background:var(--good)"></i>' + L("Rules with a test", "Reglas con test") + '</span><span class="ch-key"><i style="background:var(--attention)"></i>' + L("With no test", "Sin test") + "</span></span></div>" +
       (direct.length ? "<div>" + first.map(row).join("") + "</div>" : '<p class="ch-mid">' + L("It changes no use case directly.", "No cambia ningún caso de uso en forma directa.") + "</p>") +
       (more.length ? group("sum-more", L(num(more.length) + " more that it changes", "Otros " + num(more.length) + " que cambia"), more, false) : "") +
       (used.length ? group("sum-used", pl(used.length, "use case only uses the code that changes", "use cases only use the code that changes", "caso de uso solo usa el código que cambia", "casos de uso solo usan el código que cambia"), used, !direct.length) : "") +
@@ -606,7 +617,7 @@ export const CHANGES_JS = String.raw`
   function reachCard(A) {
     var r = A.reach, mono = function (x) { return '<span class="ch-m">' + esc(x.name) + "</span>"; };
     var box = function (k, n, one, many, xs) { return "<div><b>" + num(n) + '</b><span class="ch-s ch-mid">' + (n === 1 ? one : many) + "</span>" + (n ? namesBox("sum-" + k, L("See which", "Ver cuáles"), xs) : "") + "</div>"; };
-    return '<section class="ch-card ch-stack"><div class="ch-row ch-sp"><h2>' + L("How far it reaches", "Hasta dónde llega") + '</h2><a class="ch-s" href="' + link("map") + '">' + L("See on the map", "Ver en el mapa") + '</a></div><div class="ch-tiles">' +
+    return '<section class="ch-card ch-stack"><div class="ch-row ch-sp"><h2>' + L("How far it reaches", "Hasta dónde llega") + '</h2><a class="ch-b" href="' + link("map") + '">' + L("See the trace", "Ver el recorrido") + '</a></div><div class="ch-tiles">' +
       box("feat", r.features.length, L("feature", "funcionalidad"), L("features", "funcionalidades"), r.features.map(function (x) { return esc(x.name); })) +
       box("scr", r.screens.length, L("screen", "pantalla"), L("screens", "pantallas"), r.screens.map(function (x) { return esc(x.name); })) +
       box("end", r.endpoints.length, "endpoint", "endpoints", r.endpoints.map(mono)) +
@@ -635,7 +646,8 @@ export const CHANGES_JS = String.raw`
     var d = detailOf();
     if (!d) return "";
     var A = anaOf(), c = d.change, pr = c.kind === "pr", ana = ANA[c.id], top = ana && ana.status === "failed" ? failedCard(ana) : !A ? stageCard() : "";
-    return top + (A ? meaningHtml(A) : "") + verdictCard(d) + tilesHtml(d) + (A ? rulesFromCard(A) : "") + madeCard(d) + (A && A.cases.length ? casesCard(A) : "") + (A ? reachCard(A) : "") +
+    return top + verdictCard(d) + tilesHtml(d) + (A ? meaningHtml(A) : "") + (A && A.cases.length ? casesCard(A) : "") +
+      (A ? '<div class="ch-two ch-pair">' + reachCard(A) + '<div class="ch-col" style="gap:14px">' + madeCard(d) + rulesFromCard(A) + "</div></div>" : madeCard(d)) +
       (pr ? '<div class="ch-two">' + conditionsCard(d) + '<div style="flex:2 1 360px;display:flex;flex-direction:column;gap:20px">' + reviewsCard(c) + relatedCard(d) + "</div></div>" : relatedCard(d)) +
       (c.description ? '<section class="ch-card ch-stack" style="gap:8px"><h2>' + L("Description", "Descripción") + '</h2><p class="ch-desc">' + esc(c.description) + "</p></section>" : "") +
       (A && A.notices.length ? '<section class="ch-card">' + namesBox("sum-not", "<b>" + L("What could not be measured", "Lo que no se pudo medir") + "</b> <span class=\"ch-soft\">" + num(A.notices.length) + "</span>", A.notices.map(function (t) { return esc(say(t)); })) + "</section>" : "");
@@ -705,10 +717,7 @@ export const CHANGES_JS = String.raw`
   function ctrlHtml() {
     var A = anaOf(), btns = "";
     if (A) {
-      var sp = splitCases(A.cases, function (c) { return UI.caseSel === c.id; });
-      btns = '<button type="button" class="ch-b' + (!UI.caseSel ? " on" : "") + '" data-a="casesel" data-k="" aria-pressed="' + !UI.caseSel + '">' + L("All the use cases", "Todos los casos") + "</button>" +
-        sp.shown.map(function (c) { var on = UI.caseSel === c.id; return '<button type="button" class="ch-b' + (on ? " on" : "") + '" data-a="casesel" data-k="' + esc(c.id) + '" aria-pressed="' + on + '" title="' + esc(c.feature.name) + '">' + esc(caseTitle(c)) + "</button>"; }).join("") + moreCasesButton(sp) +
-        '<button type="button" class="ch-b' + (UI.unc ? " on" : "") + '" data-a="unc" aria-pressed="' + !!UI.unc + '">' + L("Only with uncovered lines", "Solo con líneas sin cubrir") + "</button>" + onlyTestsButton();
+      btns = '<button type="button" class="ch-b' + (UI.unc ? " on" : "") + '" data-a="unc" aria-pressed="' + !!UI.unc + '">' + L("Only with uncovered lines", "Solo con líneas sin cubrir") + "</button>" + onlyTestsButton();
     } else btns = '<span class="ch-s ch-soft" role="status">' + esc(stageText(ANA[CUR.id])) + " " + L("The use case filters and the coverage appear when the analysis is done.", "Los filtros por caso y la cobertura aparecen cuando termine el análisis.") + "</span>" + onlyTestsButton();
     return '<div class="ch-row ch-sp" style="align-items:flex-start"><div class="ch-row" style="gap:6px;flex:1 1 420px;min-width:0">' + btns + '</div><div class="ch-row" style="gap:6px"><button type="button" class="ch-b' + (SPLIT ? "" : " on") + '" data-a="split" data-k="0" aria-pressed="' + !SPLIT + '">' + L("Unified", "Unificado") + '</button><button type="button" class="ch-b' + (SPLIT ? " on" : "") + '" data-a="split" data-k="1" aria-pressed="' + SPLIT + '">' + L("Side by side", "Lado a lado") + "</button></div></div>";
   }
@@ -1252,7 +1261,7 @@ export const CHANGES_JS = String.raw`
     var list = '<ul class="list">' + rules.map(function (r) { return ruleHtml(ruleOf(c, r), A); }).join("") + "</ul>", k = "c|" + c.id;
     var rest = c.unaffected > 0 ? '<p class="ch-s ch-soft">' + pl(c.unaffected, "more rule of this use case does not change", "more rules of this use case do not change", "regla más de este caso no cambia", "reglas más de este caso no cambian") + "</p>" : "";
     return '<section class="ch-card ch-tcase" data-spot="c|' + esc(c.id) + '"><div class="sp-head"><div><h2>' + esc(caseTitle(c)) + "</h2><small>" + (c.who ? L("Who: ", "Quién: ") + esc(c.who) + " · " : "") + esc(c.feature.name) +
-      ' · <a href="' + link("code", { "case": c.id }) + '">' + L("See the code", "Ver código") + '</a> · <a href="' + link("map", { "case": c.id }) + '">' + L("See on the map", "Ver en el mapa") + "</a></small></div>" +
+      ' · <a href="' + link("code", { "case": c.id }) + '">' + L("See the code", "Ver código") + '</a> · <a href="' + link("map", { "case": c.id }) + '">' + L("See the trace", "Ver el recorrido") + "</a></small></div>" +
       '<div class="sp-actions">' + (cvr !== null ? chip(cvr >= min ? "ch-ok" : "ch-att", L(num(cvr) + " % of " + num(c.coverage.total) + " lines covered", num(cvr) + " % de " + num(c.coverage.total) + " líneas cubiertas")) : "") +
       '<span class="fd-state ' + st[0] + '" title="' + esc(st[2]) + '">' + st[1] + "</span>" + rv.chip + rv.buttons + "</div></div>" + rv.box + legsHtml(c) +
       (alone ? list + rest : '<details class="tf sp-rules" data-d="' + esc(k) + '"' + isOpen(k, bad > 0 || filterOf(A) === "missing") + "><summary>" + pl(rules.length, "rule", "rules", "regla", "reglas") + ": " + esc(rules.filter(function (_, i) { return i < 3; }).map(function (r) { return r.text.replace(/\.$/, ""); }).join(" · ")) + (rules.length > 3 ? " …" : "") + "</summary>" + list + rest + "</details>") + "</section>";
@@ -1400,7 +1409,7 @@ export const CHANGES_JS = String.raw`
       body = L("No product code changes: ", "No cambia código del producto: ") + [tests ? pl(tests, "test file", "test files", "archivo de test", "archivos de test") : "", other ? pl(other, "file of configuration, documents or dependencies", "files of configuration, documents or dependencies", "archivo de configuración, documentos o dependencias", "archivos de configuración, documentos o dependencias") : ""].filter(Boolean).join(L(" and ", " y ")) + ".";
       tone = " ok";
     } else if (changed.length) {
-      title = L("It changes: ", "Cambia: ") + changed.map(caseTitle).join(" · ");
+      title = changed.length > 3 ? L("It changes " + num(changed.length) + " use cases", "Cambia " + num(changed.length) + " casos de uso") : L("It changes: ", "Cambia: ") + changed.map(caseTitle).join(" · ");
       body = L("Its rules and tests are under Tests.", "Sus reglas y tests están en Pruebas.");
     } else {
       title = L("It touches product code that no use case describes", "Toca código del producto que ningún caso de uso describe");
@@ -1487,27 +1496,52 @@ export const CHANGES_JS = String.raw`
   }
   function paintFilter() { var A = anaOf(); if (A && ruleList(A).length) { setPart("ch-filter", filterHtml(A)); setPart("ch-ask", askHtml(A)); } }
 
-  // ---------- Map ----------
+  // ---------- Trace ----------
+  // The pieces whose trace can be drawn: the endpoints and screens of the case in view, or of the whole change, the ones it changes first.
+  function traces(A) {
+    var known = window.viewerBrain.byId || {}, by = {}, out = [], changed = {};
+    A.map.nodes.forEach(function (n) { by[n.id] = n; if (n.state !== "affected") changed[n.id] = true; });
+    var add = function (id) { if (!id || !known[id] || out.some(function (x) { return x.id === id; })) return; var t = known[id].t; if (t === "endpoint" || t === "screen") out.push({ id: id, t: t, n: known[id].n, on: !!changed[id], steps: 0 }); };
+    A.map.cases.forEach(function (c) { if (UI.caseSel && c.id !== UI.caseSel) return; c.paths.forEach(function (p) {
+      add(p.endpoint); (p.from || []).forEach(function (f) { f.forEach(function (s) { add(s.id); }); });
+      var n = 0; (p.entry || []).concat.apply(p.entry || [], (p.branches || []).map(function (b) { return b.steps; })).forEach(function (s) { if (changed[s.id]) n++; });
+      out.forEach(function (x) { if (x.id === p.endpoint) x.steps = Math.max(x.steps, n); });
+    }); });
+    if (!UI.caseSel) A.map.nodes.forEach(function (n) { add(n.id); });
+    return out.sort(function (a, b) { return (b.on ? 1 : 0) - (a.on ? 1 : 0) || b.steps - a.steps || (a.t === b.t ? 0 : a.t === "endpoint" ? -1 : 1); });
+  }
+  function traceNow() { var A = anaOf(), xs = A ? traces(A) : []; return xs.some(function (x) { return x.id === UI.trace; }) ? UI.trace : xs.length ? xs[0].id : ""; }
+  var diagramOn = function (A) { return !!window.viewerBrain.embed && UI.mapView !== "paths" && traces(A).length > 0; };
+  function traceBarHtml(A) {
+    var can = !!window.viewerBrain.embed && traces(A).length > 0, on = diagramOn(A), xs = traces(A), now = traceNow();
+    var opts = function (t, label) { var ys = xs.filter(function (x) { return x.t === t; }); return ys.length ? '<optgroup label="' + esc(label) + '">' + ys.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === now ? " selected" : "") + ">" + esc(x.n) + (x.on ? " · " + L("changes", "cambia") : "") + "</option>"; }).join("") + "</optgroup>" : ""; };
+    return '<div class="ch-row ch-sp"><div class="ch-row" style="flex:1 1 420px;min-width:0">' + (on ? '<label for="ch-trace-of">' + L("Trace of", "Recorrido de") + '</label><select id="ch-trace-of" class="ch-sel" data-f="trace-of">' + opts("endpoint", "Endpoints") + opts("screen", L("Screens", "Pantallas")) + "</select>" : "") + '</div><div class="ch-row" style="gap:8px">' +
+      (can ? '<button type="button" class="ch-b' + (on ? " on" : "") + '" data-a="mapview" data-k="diagram" data-f="view-d" aria-pressed="' + on + '">' + L("2D diagram", "Diagrama 2D") + '</button><button type="button" class="ch-b' + (on ? "" : " on") + '" data-a="mapview" data-k="paths" data-f="view-p" aria-pressed="' + !on + '">' + L("Step by step", "Paso por paso") + "</button>" : "") +
+      (on ? '<button type="button" class="ch-b" data-a="bigtrace">' + L("Full size", "Ver en grande") + "</button>" : "") + "</div></div>" +
+      (on ? '<p class="ch-s ch-mid">' + (UI.caseSel ? L("Only what this use case goes through. ", "Solo lo que recorre este caso de uso. ") : "") + L("Hover a piece to see where the information comes in and how far it goes. What this change touches carries the “Changes” mark. It is drawn with the last index: what is new in this branch is in “Step by step”.", "Pasá el mouse por una pieza para ver por dónde entra y hasta dónde llega la información. Lo que toca este cambio lleva la marca «Cambia». Se dibuja con el último índice: lo nuevo de esta rama está en «Paso por paso».") + "</p>" : "");
+  }
   function mapHtml() {
     return withAnalysis(function (A) {
-      return '<div class="ch-mlay"><nav class="ch-mlist" id="ch-maplist" aria-label="' + esc(L("Use cases", "Casos de uso")) + '"></nav><div class="ch-col" style="gap:16px"><div class="ch-col" style="gap:16px" id="ch-mapmain"></div><div id="ch-mapdet" class="ch-mstick"></div><div id="ch-maprest"></div></div></div>';
+      if (diagramOn(A)) return '<div class="ch-col" style="gap:12px" id="ch-tracebar"></div><div id="ch-trace" class="solo-box"></div>';
+      return '<div class="ch-col" style="gap:12px" id="ch-tracebar"></div>' + pathsHtml();
     });
   }
-  // With many use cases, the ones whose code the change touches go first and the ones that only use that code are one click
-  // away, with their number. A chosen one is always in view.
-  function splitCases(cases, chosen) {
-    var direct = cases.filter(function (c) { return c.how === "changed"; });
-    if (cases.length <= 8 || !direct.length || direct.length === cases.length) return { shown: cases, rest: 0 };
-    var shown = UI.moreCases ? cases : cases.filter(function (c) { return c.how === "changed" || chosen(c); });
-    return { shown: shown, rest: cases.length - shown.length, folds: true };
-  }
-  function moreCasesButton(x) {
-    if (!x.folds) return "";
-    return '<button type="button" class="ch-b" data-a="morecases" data-f="morecases" aria-expanded="' + UI.moreCases + '">' + (UI.moreCases ? L("Show fewer", "Mostrar menos") : L("+ " + num(x.rest) + " that use changed code", "+ " + num(x.rest) + " que usan código que cambió")) + "</button>";
+  function pathsHtml() {
+      return '<div class="ch-mlay"><nav class="ch-mlist" id="ch-maplist" aria-label="' + esc(L("Use cases", "Casos de uso")) + '"></nav><div class="ch-col" style="gap:16px"><div class="ch-col" style="gap:16px" id="ch-mapmain"></div><div id="ch-mapdet" class="ch-mstick"></div><div id="ch-maprest"></div></div></div>';
   }
   function paintMap() {
     var A = anaOf();
-    if (!A || !window.changesMap || !elem("ch-mapmain")) return;
+    if (!A) return;
+    var box = elem("ch-trace"), bar = window.viewerBrain.embed ? traceBarHtml(A) : "";
+    if (bar) keep(function () { setPart("ch-tracebar", bar); });
+    if (bar && box && diagramOn(A)) {
+      var touched = {}, now = traceNow();
+      A.map.nodes.forEach(function (n) { if (n.state !== "affected") touched[n.id] = true; });
+      if (!window.viewerBrain.embed(box, { mode: "solo", id: now, marks: function (n) { return !!touched[n.id]; } }))
+        box.innerHTML = '<p class="ch-mid" style="padding:18px">' + L("This piece is not in the index, so its diagram can't be drawn. “Step by step” shows it.", "Esta pieza no está en el índice, así que no se puede dibujar su diagrama. «Paso por paso» la muestra.") + "</p>";
+      return;
+    }
+    if (!window.changesMap || !elem("ch-mapmain")) return;
     keep(function () { window.changesMap.paint(A, UI, { num: num, L: L, esc: esc, elem: elem, caseTitle: caseTitle, href: href, isPr: isPr() }); });
   }
 
@@ -1527,6 +1561,9 @@ export const CHANGES_JS = String.raw`
   function paintBody() {
     SIG = sigOf();
     if (CUR.tab !== "code" && IO && IO.disconnect) { IO.disconnect(); IO = null; }
+    // The 2D diagram is the map itself, moved here: it goes back to its place before this is painted again.
+    if (window.viewerBrain.release && elem("ch-trace")) window.viewerBrain.release();
+    setPart("ch-casebar", caseBarHtml());
     setPart("ch-body", bodyHtml());
     placeTip();
     if (!detailOf()) return;
@@ -1536,7 +1573,7 @@ export const CHANGES_JS = String.raw`
   }
   function paintDetail() { setPart("ch-head", headHtml()); setPart("ch-tabs", tabsHtml()); paintBody(); }
   function paintDetailShell() {
-    root.innerHTML = '<div id="ch-head"></div><nav class="ch-tabs" id="ch-tabs" aria-label="' + esc(L("Change detail", "Detalle del cambio")) + '"></nav><div class="ch-col" id="ch-body"></div>';
+    root.innerHTML = '<div id="ch-head"></div><nav class="ch-tabs" id="ch-tabs" aria-label="' + esc(L("Change detail", "Detalle del cambio")) + '"></nav><div class="ch-row" id="ch-casebar"></div><div class="ch-col" id="ch-body"></div>';
     paintDetail();
   }
   var showing = function () { return MODE === "detail" && CUR && visible(); };
@@ -1564,7 +1601,7 @@ export const CHANGES_JS = String.raw`
     if (live(ANA[id])) TD = setTimeout(function () { if (showing() && CUR.id === id) loadAnalysis(); }, 1500);
   }
   function applyParams(h) {
-    UI.caseSel = ""; UI.mapCase = null; UI.mapOpen = {}; UI.mapWay = {}; UI.mapMore = false; UI.moreCases = false; UI.mapSel = ""; UI.fileParam = h.q.file || "";
+    UI.caseSel = ""; UI.mapCase = null; UI.mapOpen = {}; UI.mapWay = {}; UI.mapMore = false; UI.mapSel = ""; UI.fileParam = h.q.file || "";
     if (h.q["case"]) { UI.caseSel = h.q["case"]; UI.mapCase = h.q["case"]; UI.filter = "all"; }
     if (h.q.show === "altered") UI.filter = "altered";
   }
@@ -1599,7 +1636,9 @@ export const CHANGES_JS = String.raw`
     if (a === "reanalyze") { ANA[id] = { status: "queued", stage: "wait" }; paintBody(); setPart("ch-tabs", tabsHtml()); post("/api/changes/reanalyze", { id: id }, id).then(function (r) { ANA[id] = r; onAnalysis(id); }, function (er) { ANA[id] = { status: "failed", error: er.message }; onAnalysis(id); }); return; }
     if (a === "only-tests") { UI.onlyTests = !UI.onlyTests; paintCode(); return; }
     if (a === "unc") { UI.unc = CUR.tab === "code" ? !UI.unc : true; if (CUR.tab === "code") paintCode(); return; }
-    if (a === "casesel") { UI.caseSel = k; paintCode(); return; }
+    if (a === "casesel") { UI.caseSel = k; setPart("ch-casebar", caseBarHtml()); paintCode(); return; }
+    if (a === "mapview") { UI.mapView = k; paintBody(); return; }
+    if (a === "bigtrace") { var tg = traceNow(); if (tg && window.shellBrain) window.shellBrain.big(tg, detailOf().change.title || detailOf().change.branch); return; }
     if (a === "split") { SPLIT = k === "1"; put(KEY_SPLIT, k); paintCode(); return; }
     if (a === "goto") { var e = elem("ch-f-" + k); if (e && e.scrollIntoView) e.scrollIntoView(); return; }
     if (a === "seen") { var f = d.files[Number(k)]; setSeen(f.path, !isSeen(f.path)); delete UI.opened[f.path]; paintFile(Number(k)); setPart("ch-tree", treeHtml()); if (!isSeen(f.path)) wantDiff(Number(k)); return; }
@@ -1663,13 +1702,12 @@ export const CHANGES_JS = String.raw`
       paintFilter();
       return;
     }
-    if (a === "mapcase") { UI.mapCase = k; UI.mapOpen = {}; UI.mapWay = {}; UI.mapMore = false; UI.mapSel = ""; paintMap(); return; }
+    if (a === "mapcase") { UI.mapCase = k; UI.caseSel = k; setPart("ch-casebar", caseBarHtml()); UI.mapOpen = {}; UI.mapWay = {}; UI.mapMore = false; UI.mapSel = ""; paintMap(); return; }
     if (a === "mapall") { UI.mapAll = !UI.mapAll; UI.mapOpen = {}; paintMap(); return; }
     if (a === "mapmore") { UI.mapMore = !UI.mapMore; paintMap(); return; }
     if (a === "maprest") { UI.mapRest = !UI.mapRest; paintMap(); return; }
     if (a === "mapfold") { UI.mapOpen[k] = !UI.mapOpen[k]; paintMap(); return; }
     if (a === "mapway") { var bar = k.indexOf("|"); UI.mapWay[k.slice(bar + 1)] = Number(k.slice(0, bar)); paintMap(); return; }
-    if (a === "morecases") { UI.moreCases = !UI.moreCases; setPart("ch-ctrl", ctrlHtml()); return; }
     if (a === "mapsel") { UI.mapSel = k; paintMap(); return; }
   }
   root.addEventListener("click", function (ev) {
@@ -1719,6 +1757,8 @@ export const CHANGES_JS = String.raw`
 
   root.addEventListener("change", function (ev) {
     var t = ev.target;
+    if (t && t.id === "ch-case" && CUR) { window.location.hash = href(CUR.tab, t.value ? { "case": t.value } : null); return; }
+    if (t && t.id === "ch-trace-of" && CUR) { UI.trace = t.value; paintMap(); return; }
     if (t && t.id === "ch-repo") { FR = t.value; paintListFilters(); }
     var brain = t && t.getAttribute && t.getAttribute("data-rules");
     if (brain && CUR) {

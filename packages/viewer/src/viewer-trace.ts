@@ -544,7 +544,7 @@ export const TRACE_VIEWS_JS = String.raw`
         el("text", { x: xr - wm / 2, y: 3.2, "text-anchor": "middle", fill: "#F5B94A", "class": "tz-dg-strip" }, em).textContent = tm;
       }
       // What an open change touches carries its mark.
-      if (MARKED && MARKED(n)) {
+      if (MARKED && MARKED(x)) {
         var bx = g.querySelector ? g.querySelector(".tz-dg-box") : null, mw = L("Changes", "Cambia");
         if (bx) { bx.setAttribute("stroke", "#F5A524"); bx.setAttribute("stroke-width", "2.4"); }
         el("rect", { x: 8, y: -9, width: 54, height: 16, rx: 8, fill: "#F5A524" }, g);

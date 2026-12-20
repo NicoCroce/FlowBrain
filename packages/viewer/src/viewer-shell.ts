@@ -77,7 +77,7 @@ body.with-menu #menu { display: block; }
 #app.hero, #app.solo { height: 100%; min-height: 0; margin: 0; }
 #app.hero { display: block; } #app.hero .m3-center { height: 100%; }
 #app.hero #m3-left, #app.hero #m3-left-btn, #app.hero #m3-border, #app.hero .m3-right, #app.hero .m3-bar, #app.hero .m3-guide, #app.hero #m3-handle,
-#app.solo #m3-left, #app.solo #m3-left-btn, #app.solo #m3-border { display: none !important; }
+#app.solo #m3-left, #app.solo #m3-left-btn, #app.solo #m3-border, #app.solo [data-action=tz-exit] { display: none !important; }
 #app.solo, #app.solo.left-folded { grid-template-columns: minmax(0, 1fr) var(--right, clamp(340px, 34%, 480px)); }
 .solo-box { height: 680px; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
 @media (max-width: 900px) { .solo-box { height: auto; } #app.solo, #app.solo.left-folded { grid-template-columns: 1fr; grid-template-rows: 60vh auto; height: auto; } #app.hero .m3-center { height: 400px; } }
