@@ -58,7 +58,7 @@ function mount(data: Record<string, unknown>, options: { editing?: unknown; fetc
     panel: () => el("request-panel").innerHTML,
     tray: () => el("request-tray").innerHTML,
     descargas,
-    cases: () => [...el("sp-list").innerHTML.matchAll(/<p class="sp-name"><a[^>]*>([^<]+)<\/a><\/p>/g)].map((m) => m[1]),
+    cases: () => [...el("sp-list").innerHTML.matchAll(/<p class="sp-name"><a[^>]*>([^<]+)<\/a>/g)].map((m) => m[1]),
     rules: () => [...el("sp-list").innerHTML.matchAll(/<p class="sp-text">([^<]+?) <span/g)].map((m) => m[1]),
     change: (id: string, value: string) => (id.startsWith("request-") ? el("request-panel") : root).listeners["change"]!({ target: { id, value } }),
     write: (value: string, id = "sp-q") => { draft = value; root.listeners["input"]!({ target: { id, value } }); },

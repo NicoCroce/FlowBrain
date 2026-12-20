@@ -255,7 +255,7 @@ a.chip { color: var(--accent); } a.chip:hover { border-color: var(--border-hover
 button.chip { min-height: 30px; padding: 0 11px; cursor: pointer; }
 button.chip:hover { border-color: var(--border-hover); color: #FFFFFF; }
 .chip.on { background: var(--sel-bg); border-color: var(--primary); color: #FFFFFF; }
-.btn, .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; padding: 6px 14px; border: 1px solid var(--border2); border-radius: 10px; background: #151A25; color: var(--text); font: 500 14px/1.35 var(--sans); text-decoration: none; cursor: pointer; }
+.btn, .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 32px; padding: 4px 12px; border: 1px solid var(--border2); border-radius: 8px; background: #151A25; color: var(--text); font: 450 13px/1.35 var(--sans); text-decoration: none; cursor: pointer; }
 .btn:hover, .button:hover { background: #1B2130; border-color: var(--border-hover); }
 a.btn, a.button { color: var(--text); } a.btn:hover, a.button:hover { color: #FFFFFF; }
 .btn.pri, .button.pri { background: var(--primary); border-color: var(--primary); color: #FFFFFF; } .btn.pri:hover, .button.pri:hover { background: var(--primary-hover); }
@@ -444,7 +444,7 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .sp-skip { color: var(--soft); }
 .sp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .sp-head small { color: var(--soft); }
-.sp-name { margin: 0; font-size: 15px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.sp-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0; font-size: 15px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; } .sp-name > :not(a) { font-weight: 400; } .sp-case-do { margin: 10px 0 4px; gap: 8px; }
 .sp-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .sp-legs { width: 100%; border-collapse: collapse; font-size: 13px; }
 .sp-legs th, .sp-legs td { padding: 6px 10px 6px 0; border-top: 1px solid var(--border); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
