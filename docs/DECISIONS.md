@@ -1783,3 +1783,4 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
 359. **2026-12-21 · «Siguiente paso» es solo lo que hace falta.** Con un commit nuevo, la app volvía a proponer reindexar apenas terminaba, y también mientras reindexaba; parecía que no había hecho nada.
    - Reindexar es el siguiente paso solo si falta el índice o es de una versión anterior. Con commits nuevos queda en Acciones, y el estado pasa a «Commits nuevos», con cuántos, en qué repo y cuándo se indexó.
    - Mientras algo corre, ese es el estado del proyecto y no se propone nada más.
+360. **2026-12-21 · Los PRs de Bitbucket se abren.** Bitbucket manda el commit abreviado, de 12 caracteres, y se exigía el completo: todos sus PRs daban «The host gave no head commit». Ahora se completa con el commit del clon, después de traerlo si falta, y se comprueba que empiece igual. Probado con tres PRs abiertos de dos repos; el test que había usaba commits completos, que Bitbucket no manda.

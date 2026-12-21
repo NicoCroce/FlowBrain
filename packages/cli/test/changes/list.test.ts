@@ -121,6 +121,17 @@ describe("readChanges", () => {
     expect(r.list.analyzing).toBe(0);
   });
 
+  it("reads a pull request whose commit comes shortened, as Bitbucket gives it", async () => {
+    const read = async (list: RemotePr[]) => (await readChanges(registry({ brain: "web", paths: [work] }), { prs: reader(list) }));
+    const whole = await read(prs()), short = await read(prs().map((p) => ({ ...p, headSha: p.headSha.slice(0, 12) })));
+    for (const n of [10, 11]) {
+      const id = `web/repo-shop~pr~${n}`;
+      expect(short.targets.get(id)).toBeTruthy();
+      expect(short.targets.get(id)).toEqual(whole.targets.get(id));
+    }
+    expect(short.targets.get("web/repo-shop~pr~13") ?? null).toBeNull();
+  });
+
   it("says how a branch with a closed pull request ended, unless it went on after it", async () => {
     const top = join(dir, "closed");
     await mkdir(top);

@@ -187,8 +187,15 @@ async function fetchPrs(top: string, remote: string | null, remoteRepo: RemoteRe
   const bases = new Map<string, string>();
   const fetchRef = (spec: string) => git(top, ["fetch", "--no-tags", "--no-write-fetch-head", "--quiet", "--", remote!, spec], { timeoutMs: 90_000 });
   await mapLimit(prs, 3, async (pr) => {
-    if (!/^[0-9a-f]{40,64}$/i.test(pr.headSha)) return void why.set(pr.number, "The host gave no head commit.");
-    if (await resolve(top, pr.headSha)) return;
+    if (!/^[0-9a-f]{7,64}$/i.test(pr.headSha)) return void why.set(pr.number, "The host gave no head commit.");
+    // Bitbucket shortens it to 12 characters: the clone has the whole one, which is what everything after this compares.
+    const inClone = async () => {
+      const sha = await resolve(top, pr.headSha);
+      if (!sha?.toLowerCase().startsWith(pr.headSha.toLowerCase())) return false;
+      pr.headSha = sha;
+      return true;
+    };
+    if (await inClone()) return;
     if (!doFetch) return void why.set(pr.number, "The commits of this pull request are not in the clone (not fetched).");
     if (!remote) return void why.set(pr.number, "The clone has no remote to fetch from.");
     let spec: string;
@@ -204,7 +211,7 @@ async function fetchPrs(top: string, remote: string | null, remoteRepo: RemoteRe
     } catch (e) {
       return void why.set(pr.number, `Fetching its commits failed: ${hideCredentials((e as Error).message).slice(0, 300)}`);
     }
-    if (!(await resolve(top, pr.headSha))) why.set(pr.number, "The fetched branch does not reach the commit the host reports.");
+    if (!(await inClone())) why.set(pr.number, "The fetched branch does not reach the commit the host reports.");
   });
   const names = [...new Set(prs.map((p) => p.base).filter(Boolean))];
   await mapLimit(names, 3, async (b) => {
