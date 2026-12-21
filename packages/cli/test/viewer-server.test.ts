@@ -97,7 +97,7 @@ describe("flowbrain viewer --serve", () => {
     const old = await httpRequest("GET", "/api/agente");
     expect(agent.status).toBe(200);
     expect(old.status).toBe(200);
-    expect(Object.keys(agent.json).sort()).toEqual(["folders", "jobs", "providers", "runs", "unavailable"]);
+    expect(Object.keys(agent.json).sort()).toEqual(["folders", "jobs", "notes", "providers", "runs", "unavailable"]);
     expect(old.json).toEqual(agent.json);
     expect((await httpRequest("GET", "/api/drafts")).status).toBe(200);
     const oldDrafts = await httpRequest("GET", "/api/borradores");

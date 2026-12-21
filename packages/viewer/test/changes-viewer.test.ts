@@ -14,6 +14,8 @@ type Listener = (ev: { target: Record<string, unknown> }) => void;
 interface Call { url: string; method: string; body: Record<string, unknown> | null; token: string | null }
 
 const NOW = Date.now();
+// What is dated some minutes ago is from yesterday when the suite runs just after midnight.
+const DAY = new Date(NOW - 10 * 60_000).toDateString() === new Date(NOW).toDateString() ? "hoy" : "ayer";
 const iso = (minutesAgo: number) => new Date(NOW - minutesAgo * 60000).toISOString();
 const ID = "tienda-api~pr~84";
 const check = (id: string, state: string, data: Record<string, unknown> = {}, why?: string) => ({ id, state, data, ...(why ? { why } : {}) });
@@ -382,7 +384,7 @@ describe("Changes: the list", () => {
   it("in Castellano it uses the words of the design and relative dates", async () => {
     const v = mount({ lang: "es" });
     const h = await v.show();
-    for (const t of ["Cambios", "Repositorios", "Leído hace 1 minuto", "Actualizar", "Sin PR", "En revisión", "Con problemas", "Listo para aprobar", "Ramas sin PR", "Todo", "Para aprobar", "Último cambio", "Repositorio y autor", "3 reglas sin test · 61 % de cobertura", "2 tests fallan", "Espera 1 revisión", "Todo cumplido", "Rama sin publicar", "CI en verde", "CI en rojo", "Sin CI", "4 ya mergeadas", "Hoy", "Sin publicar", "Buscar por título"]) expect(h).toContain(t);
+    for (const t of ["Cambios", "Repositorios", "Leído hace 1 minuto", "Actualizar", "Sin PR", "En revisión", "Con problemas", "Listo para aprobar", "Ramas sin PR", "Todo", "Para aprobar", "Último cambio", "Repositorio y autor", "3 reglas sin test · 61 % de cobertura", "2 tests fallan", "Espera 1 revisión", "Todo cumplido", "Rama sin publicar", "CI en verde", "CI en rojo", "Sin CI", "4 ya mergeadas", DAY === "hoy" ? "Hoy" : "Ayer", "Sin publicar", "Buscar por título"]) expect(h).toContain(t);
     expect(h).toMatch(/\d\d\/\d\d\/\d\d/);
   });
 });
@@ -1181,7 +1183,7 @@ describe("Changes: Tests", () => {
   it("Tests in Castellano", async () => {
     const v = mount({ hash: hashOf(ID, "tests"), lang: "es" });
     const h = await v.show();
-    for (const t of ["Cobertura de lo que cambió", "El mínimo es 80 %.", "Todo el repositorio: 74 %.", "Reglas con test", "2 de 5", "Tests que pasan", "Todas las reglas", "Falta testear", "Corridos hoy", "en esta máquina", "Correr tests", "Pedir los 2 tests al agente", "Pedir el test", "Sin test", "Se prueba a mano", "Usa código que cambió", "2 reglas más de este caso no cambian", "Ver código", "Ver el recorrido", "Código sin caso de uso", "Archivos de test del cambio", "Pasó", "Esta regla solo está en la rama"]) expect(h).toContain(t);
+    for (const t of ["Cobertura de lo que cambió", "El mínimo es 80 %.", "Todo el repositorio: 74 %.", "Reglas con test", "2 de 5", "Tests que pasan", "Todas las reglas", "Falta testear", `Corridos ${DAY}`, "en esta máquina", "Correr tests", "Pedir los 2 tests al agente", "Pedir el test", "Sin test", "Se prueba a mano", "Usa código que cambió", "2 reglas más de este caso no cambian", "Ver código", "Ver el recorrido", "Código sin caso de uso", "Archivos de test del cambio", "Pasó", "Esta regla solo está en la rama"]) expect(h).toContain(t);
     await v.click("run");
     expect(v.all()).toContain("¿Correr los tests de este cambio?");
     expect(v.all()).toContain("Carpeta:");

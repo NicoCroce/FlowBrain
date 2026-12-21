@@ -125,8 +125,8 @@ describe("Features requests", () => {
   });
   it("each model estimates describing a feature and proposing those of a brain", () => {
     for (const m of PROVIDERS.flatMap((f) => f().models())) {
-      expect(m.costByPageUsd.feature).toBeGreaterThan(0);
-      expect(m.costByPageUsd.propose).toBeGreaterThan(m.costByPageUsd.feature);
+      expect(m.costByPageUsd!.feature).toBeGreaterThan(0);
+      expect(m.costByPageUsd!.propose).toBeGreaterThan(m.costByPageUsd!.feature);
     }
   });
   it("resolved: the feature's draft with a real name and summary; a proposal, a new one since it started", async () => {

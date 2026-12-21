@@ -68,6 +68,8 @@ export const REQUEST_JS = String.raw`
   // With the viewer served and an agent installed, the run is sent directly; otherwise, the .md is the way.
   var AG = !!(ED && ED.agent && !ED.agent.unavailable);
   var PROVS = AG && ED.agent.providers ? ED.agent.providers : [];
+  // Agents that are on the machine and cannot be offered, with the reason.
+  var NOTES = ED && ED.agent && ED.agent.notes ? ED.agent.notes : [];
   // The server accepts up to 3000 items per run.
   var CAP = 3000;
 
@@ -226,11 +228,28 @@ export const REQUEST_JS = String.raw`
   }
   // The selects carry id pre + "-prov" and pre + "-model": the panel's is handled by the component; the screens'
   // (pedidos sueltos) llaman a elegir.
+  function modelOptions(models, mo) {
+    var one = function (m) { return '<option value="' + esc(m.id) + '"' + (mo && m.id === mo.id ? " selected" : "") + ">" + esc(m.name) + (m.default ? L(" (default)", " (por defecto)") : "") + "</option>"; };
+    var groups = [], by = {};
+    models.forEach(function (m) { var g = m.group || ""; if (!by["g" + g]) { by["g" + g] = []; groups.push(g); } by["g" + g].push(m); });
+    return groups.map(function (g) { var os = by["g" + g].map(one).join(""); return g ? '<optgroup label="' + esc(g) + '">' + os + "</optgroup>" : os; }).join("");
+  }
+  // What was found and is not in the list: said, with what is missing for it to be.
+  function notesHtml() {
+    return NOTES.map(function (n) {
+      var name = "<b>" + esc(n.name) + "</b>", d = "<code>" + esc(n.detail) + "</code>";
+      return '<p class="fd-note">' + (n.why === "bridge" ? name + L(" is installed, but needs one more piece to receive requests: ", " está instalado, pero le falta una pieza para recibir pedidos: ") + d
+        : n.why === "missing" ? name + L(" is in your agents.json, but its command isn't on this machine: ", " está en tu agents.json, pero su comando no está en esta máquina: ") + d
+        : n.why === "silent" ? name + L(" is installed, but can't be used: ", " está instalado, pero no se puede usar: ") + esc(n.detail)
+        : L("Your agents.json can't be read: ", "No se puede leer tu agents.json: ") + esc(n.detail)) + "</p>";
+    }).join("");
+  }
   function selector(pre, disabled) {
     var pr = provider(), mo = model(), dis = disabled ? " disabled" : "";
     if (!pr) return "";
     return '<div class="sp-agent-select"><label>' + L("Provider", "Proveedor") + '<select id="' + pre + '-prov"' + dis + ">" + PROVS.map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === pr.id ? " selected" : "") + ">" + esc(p.name) + "</option>"; }).join("") + "</select></label>" +
-      "<label>" + L("Model", "Modelo") + '<select id="' + pre + '-model"' + dis + ">" + pr.models.map(function (m) { return '<option value="' + esc(m.id) + '"' + (mo && m.id === mo.id ? " selected" : "") + ">" + esc(m.name) + (m.default ? L(" (default)", " (por defecto)") : "") + "</option>"; }).join("") + "</select></label></div>";
+      (pr.models.length ? "<label>" + L("Model", "Modelo") + '<select id="' + pre + '-model"' + dis + ">" + modelOptions(pr.models, mo) + "</select></label>" : "") + "</div>" +
+      (pr.limits === "asked" ? '<p class="fd-note">' + L(esc(pr.name) + " has no limits of its own that FlowBrain can set: FlowBrain answers each permission it asks for and stops it if it goes beyond, but it can't prevent what it does without asking. Check its changes.", esc(pr.name) + " no tiene límites propios que FlowBrain pueda fijar: FlowBrain responde cada permiso que pide y lo corta si se pasa, pero no puede impedir lo que haga sin preguntar. Revisá sus cambios.") + "</p>" : "") + notesHtml();
   }
   // What the server says when nobody is signed in to the agent: the one error a person solves with a command, in their language.
   var NO_SESSION = /^(.+) has no active session: run (.+) in a terminal and request it again$/;
@@ -248,6 +267,9 @@ export const REQUEST_JS = String.raw`
     try { p = call("/api/agent"); } catch (e) { return; }
     p.then(function (j) {
       JOBS = j.jobs || []; RUNS = j.runs || []; FOLDERS = j.folders || [];
+      // An agent that took long to answer, or was installed since, appears without reloading.
+      if (j.providers && j.providers.length) PROVS.splice.apply(PROVS, [0, PROVS.length].concat(j.providers));
+      if (j.notes) NOTES = j.notes;
       clear();
       var reload = finish();
       warn("jobs"); paint();

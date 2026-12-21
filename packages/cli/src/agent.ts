@@ -10,7 +10,7 @@ import { reviewedDraft } from "./drafts.js";
 import { applyBrain, brainDrift } from "./brains.js";
 import type { Edit } from "./editing.js";
 import { SPECS_GUIDE, FEATURES_GUIDE, TESTS_GUIDE } from "./guide.js";
-import { claudeCode, ALLOWED_TOOLS, FORBIDDEN_TOOLS, eventSteps, POLICY, PROVIDERS, type AgentAdapter, type AgentModel } from "./providers.js";
+import { claudeCode, ALLOWED_TOOLS, FORBIDDEN_TOOLS, eventSteps, POLICY, PROVIDERS, type AgentAdapter, type AgentModel, type AgentNote } from "./providers.js";
 
 export { ALLOWED_TOOLS, FORBIDDEN_TOOLS, eventSteps };
 
@@ -691,6 +691,8 @@ export interface VisibleProvider {
   name: string;
   version: string;
   models: AgentModel[];
+  /** `asked`: it has no limits of its own, FlowBrain answers what it asks for (see `AgentAdapter.limits`). */
+  limits: "own" | "asked";
 }
 
 const MAX_STEPS = 60;
@@ -1012,6 +1014,10 @@ export interface Agent {
   notReady(provider?: string): string | null;
   /** The providers installed on the machine, with their models. */
   providers(): VisibleProvider[];
+  /** Looks for the agents again: those installed or signed in since the last time. */
+  look(): Promise<void>;
+  /** Agents that are on the machine and cannot be offered, with the reason of each one. */
+  notes(): AgentNote[];
   enqueue(p: { type: RequestType; request: string; label: string; brains: string[]; provider?: string; model?: string }): Job;
   /**
    * `test`: splits the rules by repo (in parallel) and each repo into batches. `assign` and `fidelity`: the files by
@@ -1041,6 +1047,8 @@ export interface AgentOptions {
   /** Claude Code executable (shortcut to try another): builds the only provider. */
   command?: string;
   providers?: AgentAdapter[];
+  /** More agents, found on the machine (`acpAgents`). */
+  found?: { adapters: AgentAdapter[]; notes(): AgentNote[] };
   /** Writes in a brain's pages (the same edit queue as the server). */
   apply?: (ed: Edit) => Promise<unknown>;
   /** Updates a brain's index: so the new tests get in and count as verified. */
@@ -1063,7 +1071,7 @@ export function runCapUsd(env: NodeJS.ProcessEnv = process.env): number | null {
 
 /** `registry()` is read every time: if the registry changes, what is on disk counts. */
 export function createAgent(registry: () => Promise<Registry>, options: AgentOptions = {}): Agent {
-  const adapters = options.providers ?? (options.command ? [claudeCode(options.command)] : PROVIDERS.map((f) => f()));
+  const adapters = (options.providers ?? (options.command ? [claudeCode(options.command)] : PROVIDERS.map((f) => f()))).concat(options.found?.adapters ?? []);
   const installed = () => adapters.filter((a) => a.detect().installed);
   const notAvailable = () => {
     if (installed().length) return null;
@@ -1081,7 +1089,8 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     const det = a.detect();
     if (!det.installed) throw new QueryError("invalid_parameter", det.reason ?? `${a.name} is not installed`);
     const models = a.models();
-    if (model && !models.some((m) => m.id === model)) throw new QueryError("invalid_parameter", `${a.name} does not offer the model ${model}`);
+    // Without a session an agent does not say its models: that is told by `signedOut`, not as a wrong model.
+    if (model && models.length && !models.some((m) => m.id === model)) throw new QueryError("invalid_parameter", `${a.name} does not offer the model ${model}`);
     return { to: a, model: model ?? models.find((m) => m.default)?.id };
   };
 
@@ -1160,15 +1169,21 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     const outside = all.filter((r) => !isInside(resolve(r), cwd));
     const roots = t.brains.map((n) => reg.brain(n)?.root).filter((r): r is string => !!r).map((r) => resolve(r));
     const request = onlyRepo && t.repo ? `${t.request.trim()}\n\n${whereIsRepo(t.repo, onlyRepo, cwd)}` : t.request;
-    const { command: command, args, stdin } = a.build({ prompt: requestHints(t.type, request), ...(t.model ? { model: t.model } : {}), cwd, extraFolders: outside, ...requestPermissions(t.type, roots, t.type === "test" ? repos.map((r) => resolve(r)) : onlyRepo ? [resolve(onlyRepo)] : []) });
+    const { command: command, args, stdin, env, chat } = a.build({ prompt: requestHints(t.type, request), ...(t.model ? { model: t.model } : {}), cwd, extraFolders: outside, ...requestPermissions(t.type, roots, t.type === "test" ? repos.map((r) => resolve(r)) : onlyRepo ? [resolve(onlyRepo)] : []) });
     await new Promise<void>((ready) => {
-      const p = spawnCommand(command, args, { cwd, stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, FLOWBRAIN_ROOT: reg.folder, FLOWBRAIN_AGENT: "1" } });
+      const p = spawnCommand(command, args, { cwd, stdio: [stdin === undefined && !chat ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, ...env, FLOWBRAIN_ROOT: reg.folder, FLOWBRAIN_AGENT: "1" } });
       processes.set(t.id, p);
       if (stdin !== undefined) {
         // An agent that exits before reading it all closes the pipe: that is reported by its exit, not as an EPIPE crash.
         p.stdin!.on("error", () => {});
         p.stdin!.end(stdin);
       }
+      if (chat) {
+        p.stdin!.on("error", () => {});
+        p.stdin!.write(`${chat.open}\n`);
+      }
+      // An agent that is talked to does not exit by itself: once it is done it is ended, and how it exits says nothing.
+      let done = false;
       // A hung agent does not run forever: past the deadline it is terminated and the batch ends with a "timeout" error.
       let expired = false;
       const clock = setTimeout(() => {
@@ -1189,12 +1204,19 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
         rest = lines.pop() ?? "";
         for (const l of lines) {
           if (!l.trim()) continue;
-          const ev = a.readLine(l, cwd);
+          if (done) break;
+          const said = chat?.read(l), ev = chat ? said : a.readLine(l, cwd);
           if (!ev) continue;
+          for (const x of said?.send ?? []) p.stdin!.write(`${x}\n`);
           ev.steps.forEach(step);
           if (ev.result !== undefined) t.result = ev.result;
           if (ev.costUsd !== undefined) t.costUsd = ev.costUsd;
           if (ev.error !== undefined) t.error = ev.error;
+          if (said?.done) {
+            done = true;
+            // It is given a moment to read the last thing it was told.
+            setTimeout(() => killChild(p), said.send?.length ? 500 : 0);
+          }
         }
       });
       p.stderr!.setEncoding("utf8");
@@ -1214,7 +1236,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
           t.error = "timeout";
           return ready();
         }
-        if (code !== 0 && !t.error) t.error = errors.trim().split(/\r?\n/).slice(-3).join(" ") || `${a.name} exited with code ${code}`;
+        if (!done && (code !== 0 || chat) && !t.error) t.error = errors.trim().split(/\r?\n/).slice(-3).join(" ") || `${a.name} exited with code ${code}`;
         const no = t.error ? a.signedOutBy?.(t.error) : null;
         if (no) {
           signedOut.add(t.id);
@@ -1570,7 +1592,9 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
   return {
     unavailable: notAvailable,
     notReady,
-    providers: () => installed().map((a) => ({ id: a.id, name: a.name, version: a.detect().version ?? "", models: a.models() })),
+    providers: () => installed().map((a) => ({ id: a.id, name: a.name, version: a.detect().version ?? "", models: a.models(), limits: a.limits ?? "own" })),
+    look: async () => void (await Promise.all(adapters.map((a) => a.look?.()))),
+    notes: () => options.found?.notes() ?? [],
     enqueue(p) {
       const no = notAvailable();
       if (no) throw new Error(no);

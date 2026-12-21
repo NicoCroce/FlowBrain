@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { QueryError, readRegistry, SIGNALS, type Registry, type Signal } from "@flowbrain/core";
 import { applyBrain, viewerHtml } from "./brains.js";
+import { acpAgents } from "./acp.js";
 import { DRIFT_CLASSES, createAgent, isPageType, REQUEST_TYPES, type Agent, type CodeItem, type RepairItem, type FidelityFile, type DriftClass, type DriftProblem, type RequestFile, type PageItem, type RequestRule, type RequestType } from "./agent.js";
 import { acceptDrafts, discardDraft, draftDiff, listDrafts, draftPath } from "./drafts.js";
 import { fileCode, fileDetail, edit, type Edit } from "./editing.js";
@@ -119,7 +120,7 @@ const requestBrain = (registry: Registry, name: unknown) => {
 };
 
 /** The server, not yet listening. `folder` is the registry's (`.flowbrain`). */
-export function createViewerServer(folder: string, options: { token?: string; agent?: Agent; changes?: ChangesService; specs?: SpecsTests } = {}): ViewerServer {
+export function createViewerServer(folder: string, options: { token?: string; agent?: Agent; changes?: ChangesService; specs?: SpecsTests; findAgents?: boolean } = {}): ViewerServer {
   const token = options.token ?? randomBytes(32).toString("hex");
   const folderReal = realPath(folder);
   /** Brains with declarations in `calls.yaml` that have not yet entered the index. */
@@ -134,6 +135,7 @@ export function createViewerServer(folder: string, options: { token?: string; ag
   // The requests the page sends to the agent (Specifications and Unassigned screens). What the agent resolves is noted through
   // the same edit queue, and when a batch finishes the brain's index is updated.
   const agent = options.agent ?? createAgent(() => readRegistry(folder), {
+    ...(options.findAgents ? { found: acpAgents(() => dirname(folderReal)) } : {}),
     apply: async (ed) => inQueue(async () => edit(await readRegistry(folder), ed)),
     reindex: async (name) => {
       await inQueue(async () => {
@@ -147,6 +149,13 @@ export function createViewerServer(folder: string, options: { token?: string; ag
       await changes.projectChanged();
     },
   });
+  // The agents are looked for from the start, so the first page already has them. It never waits long for a slow one.
+  const lookAgents = async () => {
+    let clock: NodeJS.Timeout | undefined;
+    await Promise.race([agent.look(), new Promise((r) => { clock = setTimeout(r, 6_000); })]).catch(() => {});
+    clearTimeout(clock);
+  };
+  void lookAgents();
   // Branches, worktrees and pull requests: it only reads git and the hosts, and runs tests when the person asks.
   const changes = options.changes ?? createChangesService(() => readRegistry(folder));
   // Where the agent writes: the folder of each repo, with the branch it has active now.
@@ -178,11 +187,14 @@ export function createViewerServer(folder: string, options: { token?: string; ag
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
       const html = await viewerHtml(registry);
       if (html === null) throw new ErrorHttp(409, "no brain is compiled: run flowbrain brains apply");
-      const editing = JSON.stringify({ token, unapplied: [...withoutApply].sort(), agent: { unavailable: agent.unavailable(), providers: agent.providers() } }).replace(/</g, "\\u003c");
+      await lookAgents();
+      const editing = JSON.stringify({ token, unapplied: [...withoutApply].sort(), agent: { unavailable: agent.unavailable(), providers: agent.providers(), notes: agent.notes() } }).replace(/</g, "\\u003c");
       return { html: html.replace(DATA_MARK, `<script>window.FLOWBRAIN_EDITING=${editing};</script>\n${DATA_MARK}`) };
     }
     if (!url.pathname.startsWith("/api/")) throw new ErrorHttp(404, "not found");
     if (!tokenValid(req)) throw new ErrorHttp(403, "the edit token is missing or is not this session's: reload the page");
+    // Whoever has just signed in to an agent and asks again is not told the same.
+    if (req.method === "POST" && url.pathname.startsWith("/api/agent") && !url.pathname.endsWith("/cancel")) await lookAgents();
     // The token goes to a file only its owner reads; it is never answered back nor written in a log.
     if (req.method === "POST" && url.pathname === "/api/connections/bitbucket") {
       const b = await bodyJson(req);
@@ -252,7 +264,7 @@ export function createViewerServer(folder: string, options: { token?: string; ag
         }),
       };
     }
-    if (req.method === "GET" && url.pathname === "/api/agent") return { json: { unavailable: agent.unavailable(), providers: agent.providers(), jobs: agent.list(), runs: agent.runs(), folders: await folders(registry) } };
+    if (req.method === "GET" && url.pathname === "/api/agent") return { json: { unavailable: agent.unavailable(), providers: agent.providers(), notes: agent.notes(), jobs: agent.list(), runs: agent.runs(), folders: await folders(registry) } };
     if (req.method === "POST" && url.pathname === "/api/agent/run") {
       // A batch: rules to test (Specifications, `type` test or no type), files to assign (Unassigned),
       // features, cases and rules to group, write or fix (Specifications), features to describe or
@@ -514,7 +526,7 @@ export function createViewerServer(folder: string, options: { token?: string; ag
 
 /** Starts the server on `127.0.0.1` and waits for it to listen. With `port` 0, the system picks a free one. */
 export function serveViewer(folder: string, port = VIEWER_PORT): Promise<ViewerServer> {
-  const s = createViewerServer(folder);
+  const s = createViewerServer(folder, { findAgents: true });
   return new Promise((ok, wrong) => {
     s.server.once("error", (e: NodeJS.ErrnoException) => wrong(e.code === "EADDRINUSE" ? Object.assign(new Error(L(`port ${port} is in use: try --port <another>`, `el puerto ${port} está en uso: probá con --port <otro>`)), { code: e.code }) : e));
     s.server.listen(port, "127.0.0.1", () => ok(s));
