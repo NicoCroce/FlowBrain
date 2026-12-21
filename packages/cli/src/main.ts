@@ -60,6 +60,7 @@ import {
 import { createMulti } from "@flowbrain/mcp";
 import { annotate, BUDGET_HOOK, TARGETS, writeRules, generateRules, hookSessionEnd, hookUserPromptSubmit, repoName, repoOf, type Target } from "@flowbrain/hooks";
 import { draftDir } from "@flowbrain/indexer";
+import { INDEX_COPY, indexCopyCommand, startedAs } from "./changes/apart.js";
 import { repoLine } from "./wizard.js";
 import { apply, type BrainResult, VIEWER_FILE, ensureGitignore, createRegistry, detectRepo, findRepos, folderLanguages, writeViewer, list, propose } from "./brains.js";
 import { doctor, brainState, extractorNotices, folderList, indexedRepos, syncFromMcp, sync, repoStateText, stateText, unlinkedNotices, indexOutdated, analysisOutdated, stampAnalysis } from "./state.js";
@@ -1378,6 +1379,7 @@ const real = (p: string) => {
   }
 };
 const isMain = process.argv[1] !== undefined && samePath(real(fileURLToPath(import.meta.url)), real(process.argv[1]));
+if (isMain) startedAs([process.execPath, ...process.execArgv, process.argv[1]!]);
 if (isMain && process.argv[2] === "serve") {
   const { serve } = await import("@flowbrain/mcp");
   // Automatic indexing (on MCP queries): a new or changed extractor (a `git pull`) never runs from here.
@@ -1404,6 +1406,13 @@ if (isMain && process.argv[2] === "serve") {
     process.stderr.write(`${(e as Error).message}\n`);
     process.exit(1);
   }
+} else if (isMain && process.argv[2] === INDEX_COPY) {
+  // What the viewer's server starts for each change it analyzes: nobody types it.
+  await resolveLocale({ env: process.env, cwd: process.cwd() });
+  await indexCopyCommand().catch((e: Error) => {
+    process.stderr.write(`${e.message}\n`);
+    process.exitCode = 1;
+  });
 } else if (isMain && process.argv[2] === "app") {
   // The app with all the projects: a server on 127.0.0.1 that keeps running until Ctrl+C or its own Settings.
   try {

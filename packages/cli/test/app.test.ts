@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApp, type AppJob, type AppOptions } from "../src/app.js";
+import { indexCopy, startedAs } from "../src/changes/apart.js";
 import { autostartPlan } from "../src/autostart.js";
 import { commandLine, consolePlan, scriptText } from "../src/console.js";
 import { addProjects, projectId, savedProjects, searchProjects, type ProjectView } from "../src/projects.js";
@@ -163,6 +164,26 @@ describe("the app's server", () => {
     const id = projectId(p), job = (await s.call("/api/app/action", { id, action: "reindex" })).json as AppJob;
     expect((await s.call("/api/app/remove", { id })).status).toBe(409);
     expect((await s.call("/api/app/cancel", { job: job.id })).json.status).toBe("cancelled");
+  });
+});
+
+describe("indexing a change apart from the server", () => {
+  it("gives the same as doing it here, and says why it failed", async () => {
+    const shop = join(dir, "shop"), root = join(dir, "copy");
+    await repo(shop);
+    const brain = { name: "shop", root, curated: true, repos: [{ path: shop, id: null }] } as unknown as Parameters<typeof indexCopy>[0];
+    const here = await indexCopy(brain);
+    startedAs(SELF);
+    try {
+      await rm(root, { recursive: true });
+      const apart = await indexCopy(brain);
+      expect({ ...apart, ms: 0, repos: apart.repos.length }).toEqual({ ...JSON.parse(JSON.stringify(here)), ms: 0, repos: here.repos.length });
+      expect(apart.nodes).toBeGreaterThan(0);
+      startedAs([process.execPath, "-e", "console.error('no space left'); process.exit(3)"]);
+      await expect(indexCopy(brain)).rejects.toThrow("no space left");
+    } finally {
+      startedAs([]);
+    }
   });
 });
 
