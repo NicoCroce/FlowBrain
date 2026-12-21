@@ -5,6 +5,7 @@
 // install even if only their .wasm is used. Each grammar is loaded only when a repo has files of that language.
 import { build } from "esbuild";
 import { chmod, copyFile, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,7 +16,17 @@ const pkg = JSON.parse(await readFile(join(pkgDir, "package.json"), "utf8"));
 const output = join(pkgDir, "dist/flowbrain.mjs");
 
 await rm(join(pkgDir, "dist"), { recursive: true, force: true });
+// A `.js` compiled next to its source (git ignores them) would win over the `.ts` and the package would carry old code.
+const fromSource = {
+  name: "from-source",
+  setup: (b) =>
+    b.onResolve({ filter: /^\.\.?\/.*\.js$/ }, (a) => {
+      const ts = join(a.resolveDir, a.path.replace(/\.js$/, ".ts"));
+      return !a.resolveDir.includes("node_modules") && existsSync(ts) ? { path: ts } : undefined;
+    }),
+};
 await build({
+  plugins: [fromSource],
   entryPoints: [join(root, "packages/cli/src/main.ts")],
   outfile: output,
   bundle: true,
