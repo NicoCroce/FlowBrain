@@ -624,6 +624,7 @@ export const MAP_JS =
     else if (h === "" && !cards.length) view = "graph";
     else view = "product";
     // Navigation between screens is drawn in the same container as the features.
+    if (window.specsBrain && window.specsBrain.leave) window.specsBrain.leave();
     var tabName = view === "product" && /^\/(screens|p\/)/.test(h) ? "screens" : view;
     if (SH) SH.route(view, h);
     Object.keys(views).forEach(function (k) { if (views[k]) views[k].classList.toggle("hidden", k !== view); });

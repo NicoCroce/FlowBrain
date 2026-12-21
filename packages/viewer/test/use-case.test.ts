@@ -13,9 +13,9 @@ function mount() {
   const SIMS = [["charge", 10], ["fee", 20], ["list", 30], ["session", 40]].map(([n, l], i) => ({ id: `repo:a.ts#${n}`, n, t: "function", to: "repo:a.ts", l, i }));
   const rule = (text: string, line: number, tests: object[]) => ({ e: { text, files: [`repo:a.ts#L${line}`], tests }, f: card, state: tests.length ? ["ok", "With a test"] : ["missing", "Untested"] });
   const useCase = { k: "feat-a|pay", name: "Pay the cart", who: "Client", cls: "missing", txt: "Untested", problems: [], feature: "feat-a", featureName: "Pay", brains: [""], rules: [rule("It charges once.", 12, [{ file: "repo:a.test.ts", case: "charges", line: 3 }]), rule("The fee is 2 %.", 21, []), rule("It asks for a session.", 41, [])] };
-  const root = { innerHTML: "" }, drawn: string[] = [], reached: string[][] = [];
+  const root = { innerHTML: "" }, drawn: string[] = [], reached: string[][] = [], shown: string[][] = [];
   const window: Record<string, unknown> = {
-    specsBrain: { useCase: (k: string) => (k === useCase.k ? useCase : null) },
+    specsBrain: { useCase: (k: string) => (k === useCase.k ? useCase : null), mount: (_: object, f: string, k: string) => shown.push([f, k]) },
     productBrain: { walks: (f: { walks: { endpoint: string }[] }) => `<details>${f.walks[0]!.endpoint}</details>` },
     // `fee` is in no walk: only `charge` calls it.
     pieceBrain: { index: { SIMS, simsOfFile: { "repo:a.ts": [0, 1, 2, 3] }, call: { 1: [{ o: 0 }] } }, tabs: (_: string, on: string) => `<nav>${on}</nav>`, trace: () => "<div></div>", draw: (id: string) => drawn.push(id), impactOf: (_id: string, _n: string, ids: string[]) => { reached.push(ids); return ""; } },
@@ -23,7 +23,7 @@ function mount() {
   const traceOf = (id: string) => { const own = (window["caseBrain"] as { network(i: string, n: object): object | null }).network(id, net); return own ? traceability(own, id) : null; };
   window["viewerBrain"] = { D: { nodes, features: [card], brains: [] }, byId, esc: String, typeName: (t: string) => t, traceOf };
   new Function("window", "document", CASE_JS)(window, { getElementById: () => root });
-  return { drawn, reached, show: (tab?: string, k = useCase.k) => { (window["caseBrain"] as { show(k: string, t?: string): void }).show(k, tab); return root.innerHTML; } };
+  return { drawn, reached, shown, show: (tab?: string, k = useCase.k) => { (window["caseBrain"] as { show(k: string, t?: string): void }).show(k, tab); return root.innerHTML; } };
 }
 
 describe("the card of a use case", () => {
@@ -44,11 +44,11 @@ describe("the card of a use case", () => {
     expect(p).not.toContain("svc:GET:/list");
   });
 
-  it("the tests lead to Specifications, at that case", () => {
-    const p = mount().show("tests");
-    expect(p).toContain('href="#/specs/feat-a?case=feat-a%7Cpay"');
+  it("the tests show the case as Specifications does, there, and each test with what it verifies", () => {
+    const v = mount(), p = v.show("tests");
+    expect(v.shown).toEqual([["feat-a", "feat-a|pay"]]);
+    expect(p).not.toContain("#/specs");
     expect(p).toContain("Verifies rule 1: It charges once.");
-    expect(p).toContain("Rules with no test (2)");
   });
 
   it("the trace and the impact start from all of its code; an unknown case says so", () => {

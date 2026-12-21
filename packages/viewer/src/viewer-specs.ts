@@ -96,7 +96,9 @@ export const SPECS_JS = String.raw`
     if (Array.isArray(saved)) SEL = saved.filter(function (c) { return WITH_CARDS.indexOf(c) >= 0; });
   } catch (e) { /* sin almacenamiento */ }
   if (SEL.length >= WITH_CARDS.length) SEL = [];
-  var chosen = function (c) { return !SEL.length || SEL.indexOf(c) >= 0; };
+  // HOST: where another screen shows this same view, of one feature or one use case (AT: { id, k }). There every brain counts.
+  var HOST = null, AT = null;
+  var chosen = function (c) { return !!HOST || !SEL.length || SEL.indexOf(c) >= 0; };
 
   // ---------- Model: the product's features (joined across brains) and their use cases ----------
   // P = { id, nombre, resumen, fichas, cerebros, cases: [C], sueltas: [{ f, e }] }
@@ -399,7 +401,7 @@ export const SPECS_JS = String.raw`
     var n = rules.filter(function (r) { return fails(r[1], r[0]); }).length;
     return n ? '<span class="fd-state no">✘ ' + pl(n, "rule with a failing test", "rules with a failing test", "regla con un test que falla", "reglas con un test que falla") + "</span>" : "";
   }
-  var chosenBrains = function () { return WITH_CARDS.filter(chosen); };
+  var chosenBrains = function () { var P = HOST && here(); return P ? P.brains.slice() : WITH_CARDS.filter(chosen); };
   var branchOf = function (w) { return w.branch ? "<code>" + esc(w.branch) + "</code>" : L("no branch", "sin rama"); };
   // One line per clone: its branch and commit.
   function whereHtml(where) {
@@ -583,7 +585,7 @@ export const SPECS_JS = String.raw`
     C.legs.forEach(function (p) { p.rules.forEach(function (e) { if (unverified(e)) missingItem.push([e, p.f]); }); });
     var requestAll = missingItem.length ? buttonRequest("test|" + C.k, "test", missingItem, missingItem.length === 1 ? L("Request the test", "Pedir el test") : L("Request " + missingItem.length + " tests", "Pedir " + missingItem.length + " tests")) : "";
     var cm = caseManual(C.k, missingItem.map(function (m) { return key(m[1], m[0]); }), "sp");
-    return '<li class="sp-case' + (HERE === C.k ? " here" : "") + '" id="sp-case-' + esc(C.k) + '"><div class="sp-head"><div><small class="sp-kind">' + L("Use case", "Caso de uso") + '</small><p class="sp-name"><a href="#/c/' + encodeURIComponent(C.k) + '">' + esc(C.name) + "</a>" + '<span class="fd-state ' + est.cls + '" title="' + esc(est.what) + '">' + est.txt + "</span>" + failChip(rules) + seen + wrongChip(badRules) + "</p>" + (C.who ? "<small>" + L("Who: ", "Quién: ") + esc(C.who) + "</small>" : "") + "</div></div>" +
+    return '<li class="sp-case' + (HERE === C.k && !HOST ? " here" : "") + '" id="sp-case-' + esc(C.k) + '"><div class="sp-head"><div><small class="sp-kind">' + L("Use case", "Caso de uso") + '</small><p class="sp-name"><a href="#/c/' + encodeURIComponent(C.k) + '">' + esc(C.name) + "</a>" + '<span class="fd-state ' + est.cls + '" title="' + esc(est.what) + '">' + est.txt + "</span>" + failChip(rules) + seen + wrongChip(badRules) + "</p>" + (C.who ? "<small>" + L("Who: ", "Quién: ") + esc(C.who) + "</small>" : "") + "</div></div>" +
       mark + form + cm.box + msg +
       (C.hidden ? '<p class="sp-hidden"><small>' + pl(C.hidden, "more brain", "more brains", "cerebro más", "cerebros más") + L(" outside the chosen ones: ", " fuera de los elegidos: ") + esc(C.allItem.filter(function (p) { return !chosen(p.brain); }).map(function (p) { return p.brain; }).join(", ")) + ".</small></p>" : "") +
       '<table class="sp-legs"><thead><tr><th scope="col">' + L("Brain", "Cerebro") + '</th><th scope="col">' + L("Fulfilled by", "Lo cumple") + '</th><th scope="col">' + L("Verified by", "Lo verifica") + "</th></tr></thead><tbody>" + C.legs.map(function (p) { return rowOfBrain(p, C, missingItem.length); }).join("") + "</tbody></table>" +
@@ -606,6 +608,15 @@ export const SPECS_JS = String.raw`
   // The first one (what is missing most) starts open, until someone folds it.
   var FIRST = "";
   var openOf = function (id) { return S.open[id] === undefined ? id === FIRST : !!S.open[id]; };
+  // The use cases of a feature and the rules that are in none: the same block wherever it is shown.
+  function casesAndLoose(P, cases, loose) {
+    var blockLoose = loose.length
+      ? '<div class="sp-loose"><div class="sp-heading"><h4>' + pl(loose.length, "rule without a use case", "rules without a use case", "regla sin caso de uso", "reglas sin caso de uso") + "</h4>" + buttonRequest("group|" + P.id, "group", [P], L("Request grouping them", "Pedir que las agrupe")) + "</div>" +
+        "<p><small>" + L("The agent hasn't grouped them yet into what someone does with the product. Ask it and they show up above as use cases.", "El agente todavía no las agrupó en lo que alguien hace con el producto. Pedíselo y aparecen arriba como casos de uso.") + "</small></p>" +
+        '<ul class="list">' + loose.map(function (x) { return oneRule(x.e, x.f, P.brains.length > 1); }).join("") + "</ul></div>"
+      : "";
+    return (cases.length ? '<ul class="list sp-cases">' + cases.map(function (C) { return useCase(P, C); }).join("") + "</ul>" : "") + blockLoose;
+  }
   function oneFeature(P, cases, loose) {
     var openItem = openOf(P.id) || !!S.q.trim();
     var vs = liveItem(P), ns = looseLive(P).length;
@@ -620,13 +631,7 @@ export const SPECS_JS = String.raw`
       P.brains.map(function (c) { return '<span class="chip sp-brain' + (chosen(c) ? "" : " outside") + '"' + (chosen(c) ? "" : ' title="' + L("Outside the chosen brains", "Fuera de los cerebros elegidos") + '"') + ">" + esc(c) + "</span>"; }).join("");
     var bodyContent = "";
     if (openItem) {
-      var blockLoose = loose.length
-        ? '<div class="sp-loose"><div class="sp-heading"><h4>' + pl(loose.length, "rule without a use case", "rules without a use case", "regla sin caso de uso", "reglas sin caso de uso") + "</h4>" + buttonRequest("group|" + P.id, "group", [P], L("Request grouping them", "Pedir que las agrupe")) + "</div>" +
-          "<p><small>" + L("The agent hasn't grouped them yet into what someone does with the product. Ask it and they show up above as use cases.", "El agente todavía no las agrupó en lo que alguien hace con el producto. Pedíselo y aparecen arriba como casos de uso.") + "</small></p>" +
-          '<ul class="list">' + loose.map(function (x) { return oneRule(x.e, x.f, P.brains.length > 1); }).join("") + "</ul></div>"
-        : "";
-      bodyContent = '<div class="sp-body">' + (P.summary ? '<p class="sp-summary">' + esc(P.summary) + ' <a href="#/f/' + esc(P.cards[0].id) + '">' + L("See the feature", "Ver la funcionalidad") + "</a></p>" : "") +
-        (cases.length ? '<ul class="list sp-cases">' + cases.map(function (C) { return useCase(P, C); }).join("") + "</ul>" : "") + blockLoose + "</div>";
+      bodyContent = '<div class="sp-body">' + (P.summary ? '<p class="sp-summary">' + esc(P.summary) + ' <a href="#/f/' + esc(P.cards[0].id) + '">' + L("See the feature", "Ver la funcionalidad") + "</a></p>" : "") + casesAndLoose(P, cases, loose) + "</div>";
     }
     return '<section class="sp-feat' + (openItem ? " open" : "") + '" id="sp-' + esc(P.id) + '">' +
       '<button type="button" class="sp-toggle" data-action="open" data-k="' + esc(P.id) + '" aria-expanded="' + openItem + '"><span class="sp-arrow">' + (openItem ? "▾" : "▸") + '</span><span><small class="sp-eyebrow">' + L("Feature", "Funcionalidad") + "</small><h3>" + esc(P.name) + "</h3></span></button>" +
@@ -670,17 +675,21 @@ export const SPECS_JS = String.raw`
     });
     return out;
   }
+  var worstFirst = function (a, b) { return (b.problems.length ? 1 : 0) - (a.problems.length ? 1 : 0) || WEIGHT[a.status] - WEIGHT[b.status] || missingOfBusiness(b) - missingOfBusiness(a); };
+  var untestedFirst = function (a, b) { return (a.e.tests.length ? 1 : 0) - (b.e.tests.length ? 1 : 0); };
+  function here() { return AT ? PRODUCT.filter(function (P) { return P.id === AT.id; })[0] || null : null; }
   function list() {
+    if (HOST) {
+      var P = here();
+      return P ? casesAndLoose(P, P.cases.filter(function (C) { return C.legs.length && (!AT.k || C.k === AT.k); }).sort(worstFirst), AT.k ? [] : P.loose.slice().sort(untestedFirst)) : "";
+    }
     var xs = fl.filter(), noFilter = !fl.active().length, byP = {}, rows = [];
     xs.forEach(function (it) {
       var k = it.P.id;
       if (!byP[k]) { byP[k] = [it.P, [], []]; rows.push(byP[k]); }
       if (it.C) byP[k][1].push(it.C); else byP[k][2].push(it.x);
     });
-    rows.forEach(function (x) {
-      x[1].sort(function (a, b) { return (b.problems.length ? 1 : 0) - (a.problems.length ? 1 : 0) || WEIGHT[a.status] - WEIGHT[b.status] || missingOfBusiness(b) - missingOfBusiness(a); });
-      x[2].sort(function (a, b) { return (a.e.tests.length ? 1 : 0) - (b.e.tests.length ? 1 : 0); });
-    });
+    rows.forEach(function (x) { x[1].sort(worstFirst); x[2].sort(untestedFirst); });
     rows.sort(function (a, b) {
       var pa = pending(a[0]), pb = pending(b[0]);
       return pb[0] - pa[0] || pb[1] - pa[1] || pb[2] - pa[2] || (a[0].name.toLowerCase() < b[0].name.toLowerCase() ? -1 : 1);
@@ -734,8 +743,18 @@ export const SPECS_JS = String.raw`
     var left = steps.filter(function (x) { return x.indexOf('<li class="done"') < 0; }).length;
     return '<details class="sp-todo"' + (TODO ? " open" : "") + '><summary data-action="todo"><h2>' + L("What you need to do", "Qué te toca hacer") + "</h2> <small>" + pl(left, "step", "steps", "paso", "pasos") + "</small></summary><ol>" + steps.join("") + "</ol></details>";
   }
-  function paintList() { var e = elem("sp-list"); if (e) e.innerHTML = list(); }
-  function paintAll() {
+  // What someone had unfolded stays so when it is painted again.
+  function keeping(paint) {
+    var box = HOST || root, ids = [];
+    if (!box.querySelectorAll) { paint(); return; }
+    box.querySelectorAll("details.sp-rules[open]").forEach(function (d) { var c = d.closest(".sp-case"); if (c) ids.push(c.id); });
+    paint();
+    ids.forEach(function (id) { var c = elem(id), d = c && c.querySelector("details.sp-rules"); if (d) d.open = true; });
+  }
+  function paintList() { var e = elem("sp-list"); if (e) keeping(function () { e.innerHTML = list(); }); }
+  function paintAll() { keeping(paintPage); }
+  function paintPage() {
+    if (HOST) { HOST.innerHTML = '<div id="sp-run">' + runBar() + '</div><div id="sp-list">' + list() + "</div>"; return; }
     if (!CARDS.length) {
       root.innerHTML = "<h1>" + L("Specifications", "Especificaciones") + "</h1>" + '<p class="notice">' + L("There are no features, so there are no use cases. First the product features are deduced: <code>/flowbrain-features</code> in the agent (or <code>flowbrain feature --guide</code>).", "No hay funcionalidades, así que no hay casos de uso. Primero se deducen las funcionalidades del producto: <code>/flowbrain-features</code> en el agente (o <code>flowbrain feature --guide</code>).") + "</p>";
       return;
@@ -1143,9 +1162,30 @@ export const SPECS_JS = String.raw`
   });
   root.addEventListener("input", function (ev) {
     if (fl.handle(ev, "input")) return;
-    if (ev.target.id === "sp-note") DRAFT = ev.target.value;
-    else typed(ev.target.id, ev.target.value);
+    written(ev);
   });
+  function written(ev) { if (ev.target.id === "sp-note") DRAFT = ev.target.value; else typed(ev.target.id, ev.target.value); }
+  // Shown in another screen: its buttons are answered here, and only here.
+  function mountIn(el, feature, useCase) {
+    var id = local(feature, feature), P = PRODUCT.filter(function (x) { return x.id === id; })[0];
+    if (!el || !P || (useCase ? !findCase(useCase) : !P.cases.length && !P.loose.length)) return false;
+    HOST = el; AT = { id: id, k: useCase || "" }; HERE = useCase || "";
+    // One at a time: the ids of its parts are the same in both screens.
+    root.innerHTML = "";
+    ITEMS = null; PRODUCT = choose(build());
+    el.addEventListener("click", function (ev) {
+      var b = ev.target.closest ? ev.target.closest("[data-action]") : null;
+      if (!b) return;
+      ev.stopPropagation();
+      if (!b.disabled) actionName(b);
+    });
+    el.addEventListener("input", written);
+    if (PD.root) PD.root(document.getElementById("product"));
+    paintAll(); askRun();
+    return true;
+  }
+  function leave() { if (!HOST) return; HOST = AT = null; HERE = ""; ITEMS = null; PRODUCT = choose(build()); }
+  function askRun() { if (ED && typeof fetch === "function") api("").then(took, function () { /* a server without it, or gone: the screen is the same without results */ }); }
   root.addEventListener("change", function (ev) {
     if (fl.handle(ev, "change")) return;
   });
@@ -1236,11 +1276,15 @@ export const SPECS_JS = String.raw`
       typed: typed,
       listen: function (f) { TOLD.push(f); }
     },
+    // The same view inside another screen: one feature, or only one of its use cases (key). false if there is nothing to show.
+    mount: mountIn,
+    leave: leave,
     show: function (feat, useCase) {
+      leave();
       HERE = useCase || "";
       if (feat) { var k = local(feat, feat); fl.clean(true); S.open[k] = true; FOCUS = useCase ? "case-" + useCase : k; save(); }
       paintAll();
-      if (ED && typeof fetch === "function") api("").then(took, function () { /* a server without it, or gone: the screen is the same without results */ });
+      askRun();
       if (WANT) { var go = WANT; WANT = null; setTimeout(go, 0); }
     }
   };

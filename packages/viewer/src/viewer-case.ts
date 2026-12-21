@@ -139,7 +139,6 @@ export const CASE_JS = String.raw`
   }
   var section = function (title, body) { return body ? '<section class="cu-sec"><h2>' + title + "</h2>" + body + "</section>" : ""; };
   var ruleState = function (r) { return '<span class="fd-state ' + r.state[0] + '">' + esc(r.state[1]) + "</span>"; };
-  var specsHref = function (c) { return "#/specs/" + encodeURIComponent(c.feature) + "?case=" + encodeURIComponent(c.k); };
   var several = function (c) { return c.brains.length > 1; };
   function rulesHtml(c) {
     return '<ul class="ty-list">' + c.rules.map(function (r, i) {
@@ -165,7 +164,7 @@ export const CASE_JS = String.raw`
   function summary(c, tr) {
     return '<div class="card"><div class="text">' + section(L("What it must meet (", "Qué tiene que cumplir (") + num(c.rules.length) + ")", rulesHtml(c)) +
       (c.problems.length ? section(L("Marked as wrong", "Marcado como mal"), c.problems.map(function (p) { return "<p>«" + esc(p.text) + "»</p>"; }).join("")) : "") +
-      '<p><a href="' + specsHref(c) + '">' + L("Review it in Specifications →", "Revisarlo en Especificaciones →") + "</a></p></div><div>" +
+      '<p><a href="' + href2(c.k) + '?tab=tests">' + L("Review its rules and tests →", "Revisar sus reglas y sus tests →") + "</a></p></div><div>" +
       section(L("Feature", "Funcionalidad"), '<p><a href="#/f/' + encodeURIComponent(c.feature) + '">' + esc(c.featureName) + "</a></p>") +
       (tr ? through(tr) : section(L("What it goes through", "Por dónde pasa"), '<p class="empty">' + noTrace() + "</p>")) + "</div></div>";
   }
@@ -188,13 +187,12 @@ export const CASE_JS = String.raw`
       section(L("What each endpoint runs (", "Qué ejecuta cada endpoint (") + num(walks.length) + ")", walks.join("") || '<p class="empty">' + (tr ? L("Its trace reaches no endpoint.", "Su recorrido no llega a ningún endpoint.") : noTrace()) + "</p>");
   }
   function tests(c) {
-    var by = {}, order = [], missing = [];
+    var by = {}, order = [];
     c.rules.forEach(function (r, i) {
-      if (!r.e.tests.length) missing.push(i);
       r.e.tests.forEach(function (t) { if (!by[t.file]) { by[t.file] = []; order.push(t.file); } var x = by[t.file].filter(function (y) { return y.line === t.line && y.name === t.case; })[0]; if (!x) by[t.file].push(x = { name: t.case, line: t.line, rules: [] }); if (x.rules.indexOf(i + 1) < 0) x.rules.push(i + 1); });
     });
-    var go = '<div class="im-btns pc-bar"><p>' + L("Asking for a missing test, running them or saying that a rule is wrong is done in Specifications.", "Pedir un test que falta, correrlos o decir que una regla está mal se hace en Especificaciones.") + '</p><a class="button on" href="' + specsHref(c) + '">' + L("Open it in Specifications", "Abrirlo en Especificaciones") + "</a></div>";
-    return go + (missing.length ? section(L("Rules with no test (", "Reglas sin test (") + num(missing.length) + ")", '<ul class="ty-list">' + missing.map(function (i) { var r = c.rules[i]; return '<li><div><a class="nm" href="' + specsHref(c) + '">' + (i + 1) + ". " + esc(r.e.text) + "</a>" + (several(c) ? "<p>" + esc(brainOf(r.f.id)) + "</p>" : "") + "</div>" + ruleState(r) + "</li>"; }).join("") + "</ul>") : "") +
+    // The case as Specifications shows it, with its buttons: specsBrain paints it and answers it.
+    return '<div id="cu-specs"></div>' +
       section(L("Tests that verify it (", "Tests que lo verifican (") + num(order.reduce(function (a, f) { return a + by[f].length; }, 0)) + ")", order.length ? order.map(function (f) {
         return '<details class="tf" open><summary><code>' + esc(f.slice(f.indexOf(":") + 1)) + "</code> <small>· " + pl(by[f].length, "case", "cases", "caso", "casos") + (several(c) ? " · " + esc(brainOf(f)) : "") + '</small></summary><ul class="ty-list">' + by[f].sort(function (a, b) { return a.line - b.line; }).map(function (x) {
           return "<li><div><b>" + esc(x.name || L("The whole file", "El archivo entero")) + "</b>" + (x.line ? " <small>L" + x.line + "</small>" : "") + x.rules.map(function (n) { return "<p>" + L("Verifies rule ", "Verifica la regla ") + n + ": " + esc(c.rules[n - 1].e.text) + "</p>"; }).join("") + "</div></li>";
@@ -214,6 +212,7 @@ export const CASE_JS = String.raw`
       PB.tabs(href2(c.k), on, [["summary", L("Summary", "Resumen")], ["code", L("Code", "Código"), num(pieces(c).length)], ["tests", L("Tests", "Pruebas"), num(nt)], ["trace", L("Trace", "Recorrido")], ["impact", L("Impact", "Impacto")]]);
     root.innerHTML = head + (tr && on !== "tests" && on !== "impact" ? sharedHtml(id) : "") + (on === "code" ? '<div class="cu-body">' + code(c, tr) + "</div>" : on === "tests" ? '<div class="cu-body">' + tests(c) + "</div>" : on === "impact" ? PB.impactOf(id, c.name, pieces(c).map(function (p) { return p.id; }))
       : on === "trace" ? (tr ? PB.trace(id, c.name) : '<p class="notice">' + noTrace() + "</p>") : summary(c, tr));
+    if (on === "tests" && window.specsBrain.mount) window.specsBrain.mount(document.getElementById("cu-specs"), c.feature, c.k);
     if (on === "trace" && tr) PB.draw(id, function (n) { return n.side === "origin"; }, L("Meets a rule", "Cumple una regla"));
   }
   var href2 = function (key) { return "#/c/" + encodeURIComponent(key); };

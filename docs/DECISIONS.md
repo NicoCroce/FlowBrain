@@ -1791,3 +1791,6 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **«Recargar la página»**: quedó abierta de antes de un reinicio.
 363. **2026-12-21 · La descripción de un PR se lee con su formato.** Se mostraba el Markdown crudo. Hay un solo lector (`viewer-markdown.ts`) para los PRs y para el texto de las funcionalidades: títulos, listas anidadas y de tareas, tablas, código, citas y enlaces. En un PR cada renglón termina donde lo cortó quien lo escribió.
    - El texto viene de afuera: se escapa entero antes de darle formato, y solo se enlaza a `http(s)`. Una imagen queda como enlace, porque la página no carga nada de la red.
+364. **2026-12-21 · La pestaña Pruebas muestra los casos igual que Especificaciones.** En una funcionalidad y en un caso de uso había que salir a Especificaciones para ver las reglas, pedir un test, correrlos o decir que algo está mal. Ahora es la misma vista, montada ahí (`specsBrain.mount`), no una copia: mismos bloques y mismos botones.
+   - Adentro de una funcionalidad cuentan todos sus cerebros, aunque en Especificaciones se sigan solo algunos, y «Correr tests» corre los de esos cerebros.
+   - Se muestra en un solo lugar por vez, y al volver a dibujarse no se cierra lo que estaba abierto.

@@ -445,7 +445,7 @@ export const PRODUCT_JS = MARKDOWN_JS + String.raw`
     if (on === "trace") return head + PB.trace(id);
     if (on === "impact") return head + PB.impact(id);
     if (on === "code") return head + '<div class="card"><div class="text">' + (codeHtml || '<p class="notice">' + L("It neither consumes nor exposes endpoints, and no walk of its code is known.", "No consume ni expone endpoints, y no se conoce ningún recorrido de su código.") + "</p>") + "</div><div>" + codeSide + "</div></div>";
-    if (on === "tests") return head + '<div class="card"><div class="text">' + testsPart + "</div><div>" + section(L("Use cases", "Casos de uso"), cs || noCases(f)) + "</div></div>";
+    if (on === "tests") return head + '<div class="cu-body"><section class="cu-sec"><h2>' + L("Use cases", "Casos de uso") + '</h2><div id="ft-specs">' + noCases(f) + "</div></section>" + testsPart.replace("<section>", '<section class="cu-sec">') + "</div>";
     return head + '<div class="card"><div class="text">' +
       (bodyContent || '<p class="notice">' + L("The page has no text. Write what it is and how it's used in ", "La página no tiene texto. Escribí qué es y cómo se usa en ") + "<code>" + esc(n.p || "") + "</code>.</p>") +
       "<section><h2>" + L("Use cases (", "Casos de uso (") + num(cs ? casesOf([f]).cases.length : (f.cases || []).length) + ")</h2>" + ((f.specs || []).length
@@ -466,7 +466,7 @@ export const PRODUCT_JS = MARKDOWN_JS + String.raw`
 
   // Navigation between views is done by the viewer-map router.
   window.productBrain = {
-    show: function (h, tab) { var m = /^\/f\/(.+)$/.exec(h); if (!m) { paintCatalog(); return; } root.innerHTML = card(m[1], tab); if (tab === "trace" && window.pieceBrain && byCard[m[1]]) window.pieceBrain.draw(m[1]); },
+    show: function (h, tab) { var m = /^\/f\/(.+)$/.exec(h); if (!m) { paintCatalog(); return; } root.innerHTML = card(m[1], tab); if (tab === "trace" && window.pieceBrain && byCard[m[1]]) window.pieceBrain.draw(m[1]); if (tab === "tests" && window.specsBrain && window.specsBrain.mount) window.specsBrain.mount(document.getElementById("ft-specs"), m[1]); },
     dataOf: dataOf,
     stepsHtml: stepsHtml,
     walks: walks,

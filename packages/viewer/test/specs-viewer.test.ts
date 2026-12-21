@@ -53,6 +53,7 @@ function mount(data: Record<string, unknown>, options: { editing?: unknown; fetc
   window.specsBrain!.show();
   const button = (attrs: Record<string, string>) => ({ closest: () => ({ getAttribute: (k: string) => attrs[k] ?? null, hasAttribute: (k: string) => k in attrs }) });
   return {
+    brain: window.specsBrain!,
     page: () => root.innerHTML,
     list: () => el("sp-list").innerHTML,
     panel: () => el("request-panel").innerHTML,
@@ -583,5 +584,43 @@ describe("Specifications screen", () => {
     expect(v.page()).toContain("with a failing test");
     expect(v.page()).toContain("<code>feat/a</code> · <code>aaaaaaa</code> · with uncommitted changes");
     expect(v.page()).toContain("is now on <code>main</code>");
+  });
+});
+
+describe("The same view inside a feature or a use case", () => {
+  type Brain = { mount(el: object, f: string, k?: string): boolean; leave(): void; show(): void };
+  const host = () => ({ innerHTML: "", on: {} as Record<string, (ev: object) => void>, addEventListener(t: string, f: (ev: object) => void) { this.on[t] = f; } });
+  const names = (h: string) => [...h.matchAll(/<p class="sp-name"><a[^>]*>([^<]+)<\/a>/g)].map((m) => m[1]);
+
+  it("shows the feature's cases and loose rules, in every brain whatever is chosen, and gives the screen back", () => {
+    const local = new Map([["flowbrain.specs.brains", '["back"]']]);
+    const v = mount(data(), { local }), B = v.brain as unknown as Brain, before = v.page(), h = host();
+    expect(B.mount(h, "front/feat-pagos")).toBe(true);
+    expect(names(h.innerHTML)).toEqual(["Pagar el carrito", "Ver el recibo"]);
+    for (const t of ['<th scope="row">front</th>', '<th scope="row">back</th>', "1 rule without a use case", "falta el reintento"]) expect(h.innerHTML).toContain(t);
+    // One at a time: the parts have the same ids.
+    expect(v.page()).toBe("");
+    B.leave(); B.show();
+    expect(v.page()).toBe(before);
+  });
+
+  it("shows only one use case, with its rules open, and says when there is nothing", () => {
+    const v = mount(data()), B = v.brain as unknown as Brain, h = host();
+    expect(B.mount(h, "back/feat-pagos", "feat-pagos|pagar")).toBe(true);
+    expect(names(h.innerHTML)).toEqual(["Pagar el carrito"]);
+    expect(h.innerHTML).toContain('<details class="tf sp-rules" open>');
+    expect(h.innerHTML).not.toContain("without a use case");
+    expect(B.mount(host(), "front/feat-envios")).toBe(false);
+    expect(B.mount(host(), "front/feat-pagos", "feat-pagos|nope")).toBe(false);
+  });
+
+  it("its buttons work there and nobody else answers them", () => {
+    const v = mount(data(), { editing: { token: "t" }, fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }) }), B = v.brain as unknown as Brain, h = host();
+    B.mount(h, "front/feat-pagos", "feat-pagos|ver-recibo");
+    let stopped = 0;
+    const b = { disabled: false, getAttribute: (k: string) => (k === "data-action" ? "mark" : "feat-pagos|ver-recibo") };
+    h.on["click"]!({ target: { closest: () => b }, stopPropagation: () => stopped++ });
+    expect(stopped).toBe(1);
+    expect(v.list()).toContain('id="sp-note"');
   });
 });
