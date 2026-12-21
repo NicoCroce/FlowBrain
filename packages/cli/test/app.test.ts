@@ -115,6 +115,14 @@ describe("the app's server", () => {
     }
     expect(now.status, now.lines.join("\n")).toBe("finished");
 
+    // A new commit is told, with how many, and does not become the next step.
+    await writeFile(join(shop, "api/src/new.ts"), "export const x = 1;\n");
+    const git = (...a: string[]) => execFileSync("git", ["-C", join(shop, "api"), "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { stdio: "ignore" });
+    git("add", ".");
+    git("commit", "-m", "more");
+    expect((await view()).stale).toMatchObject([{ commits: 1, indexed: expect.any(Number) }]);
+    expect((await view()).next).not.toBe("reindex");
+
     const page = (await s.call(`/p/${id}/`)).text;
     expect(page).toContain("window.FLOWBRAIN_APP=A");
     expect(page).toContain(s.token);

@@ -1780,3 +1780,6 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Los agentes se consultan aparte:** el panel los completa cuando contestan. Solo se los espera si todavía no se conoce ninguno.
    - **Se adelanta:** la página empieza a armarse cuando el puntero se detiene en «Abrir».
    - **«Abriendo …» aparece al instante**, desde la lista y desde el selector del encabezado.
+359. **2026-12-21 · «Siguiente paso» es solo lo que hace falta.** Con un commit nuevo, la app volvía a proponer reindexar apenas terminaba, y también mientras reindexaba; parecía que no había hecho nada.
+   - Reindexar es el siguiente paso solo si falta el índice o es de una versión anterior. Con commits nuevos queda en Acciones, y el estado pasa a «Commits nuevos», con cuántos, en qué repo y cuándo se indexó.
+   - Mientras algo corre, ese es el estado del proyecto y no se propone nada más.

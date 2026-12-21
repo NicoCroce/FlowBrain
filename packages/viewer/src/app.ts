@@ -127,6 +127,12 @@ export const APP_JS = String.raw`
   var button = function (action, text, more) { return '<button type="button" class="button' + (more && more.pri ? " pri" : "") + '" data-action="' + action + '"' + (more && more.k !== undefined ? ' data-k="' + esc(more.k) + '"' : "") + (more && more.off ? " disabled" : "") + ">" + text + "</button>"; };
   var spin = function (text) { return '<span class="ap-row"><span class="ap-spin" aria-hidden="true"></span>' + text + "</span>"; };
 
+  // "today at 10:57", or the day.
+  function when(ms) {
+    var d = new Date(ms), lang = I.lang === "es" ? "es" : "en", hour = d.toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" });
+    return d.toDateString() === new Date().toDateString() ? L("today at ", "hoy a las ") + hour : d.toLocaleDateString(lang, { day: "numeric", month: "long" }) + L(" at ", " a las ") + hour;
+  }
+
   // ---------- What is said of a project: the same words in the list and in its page ----------
   function stateOf(p) {
     var S2 = {
@@ -136,7 +142,9 @@ export const APP_JS = String.raw`
       unindexed: ["missing", L("Not indexed", "Sin indexar"), L("Its code has not been read yet.", "Todavía no se leyó su código.")],
       outdated: ["missing", L("Older version", "Versión anterior"), L("It was prepared by an earlier FlowBrain: it needs updating to answer well.", "Lo preparó un FlowBrain anterior: hay que actualizarlo para que responda bien.")],
       unanalyzed: ["missing", L("Not analyzed", "Sin analizar"), L("The index is ready; the AI has not described its features and rules yet.", "El índice está listo; falta que la IA describa sus funcionalidades y reglas.")],
-      stale: ["missing", L("Index behind", "Índice atrasado"), L("New commits not indexed in ", "Hay commits sin indexar en ") + (p.stale || []).map(esc).join(", ") + "."],
+      stale: ["missing", L("New commits", "Commits nuevos"), (p.stale || []).map(function (x) {
+        return (x.commits ? plural(x.commits, "new commit in ", "new commits in ", "commit nuevo en ", "commits nuevos en ") : L("Changes in ", "Cambios en ")) + esc(x.repo) + (x.indexed ? L(" since it was indexed, ", " desde que se indexó, ") + when(x.indexed) : "") + ".";
+      }).join(" ")],
       questions: ["ok", L("Up to date", "Al día"), plural(p.questions, "question waits for your answer.", "questions wait for your answer.", "pregunta espera tu respuesta.", "preguntas esperan tu respuesta.")],
       ready: ["ok", L("Up to date", "Al día"), L("Index and analysis up to date.", "Índice y análisis al día.")],
     }[p.state];
@@ -214,19 +222,21 @@ export const APP_JS = String.raw`
     }).join("") + "</ul>") + "</details>";
   }
   function paintProject() {
-    var p = PROJECT, s = stateOf(p), busy = !!active();
-    var head = '<a class="back" href="#/">← ' + L("Projects", "Proyectos") + '</a><div class="ap-top"><div><div class="ap-row"><h1>' + esc(p.name) + "</h1>" + s.chip + "</div><code>" + esc(p.path) + "</code></div>" + (p.viewer ? '<a class="button' + (p.next ? "" : " pri") + '" href="/p/' + enc(p.id) + '/">' + L("Open the project", "Abrir el proyecto") + "</a>" : "") + '</div><div id="ap-slot"></div>';
+    var p = PROJECT, s = stateOf(p), now = active(), busy = !!now;
+    // While something runs, that is its state: what was missing before is being solved.
+    var chip = now ? '<span class="fd-state">' + spin(NAMES()[now.kind]) + "</span>" : s.chip;
+    var head = '<a class="back" href="#/">← ' + L("Projects", "Proyectos") + '</a><div class="ap-top"><div><div class="ap-row"><h1>' + esc(p.name) + "</h1>" + chip + "</div><code>" + esc(p.path) + "</code></div>" + (p.viewer ? '<a class="button' + (p.next ? "" : " pri") + '" href="/p/' + enc(p.id) + '/">' + L("Open the project", "Abrir el proyecto") + "</a>" : "") + '</div><div id="ap-slot"></div>';
     var away = '<section class="ap-block"><h2>' + L("Take it off the list", "Quitarlo de la lista") + "</h2><p>" + L("Nothing in its folder is deleted: you can import it again whenever you want.", "No se borra nada de su carpeta: podés volver a importarlo cuando quieras.") + "</p>" + button("remove", L("Take off the list", "Quitar de la lista"), { off: busy }) + "</section>";
     if (p.state === "missing" || p.state === "broken") return paint(head + '<p class="notice">' + s.text + "</p>" + away);
     if (p.state === "unset") return paint(head + (busy ? "" : setupHtml(p) + away));
-    var next = p.next === "reindex" ? '<section class="ap-block next"><h2>' + L("Next step: reindex", "Siguiente paso: reindexar") + "</h2><p>" + s.text + " " + L("FlowBrain reads the code again. It uses no AI.", "FlowBrain vuelve a leer el código. No usa IA.") + "</p>" + button("reindex", L("Reindex", "Reindexar"), { pri: true, off: busy }) + "</section>"
+    var next = busy ? "" : p.next === "reindex" ? '<section class="ap-block next"><h2>' + L("Next step: reindex", "Siguiente paso: reindexar") + "</h2><p>" + s.text + " " + L("FlowBrain reads the code again. It uses no AI.", "FlowBrain vuelve a leer el código. No usa IA.") + "</p>" + button("reindex", L("Reindex", "Reindexar"), { pri: true, off: busy }) + "</section>"
       : p.next === "analyze" ? '<section class="ap-block next"><h2>' + L("Next step: analyze the whole project", "Siguiente paso: analizar el proyecto completo") + "</h2>" + analyzeHtml(p, true) + "</section>" : '<p class="notice">' + s.text + "</p>";
     var row = function (title, text, b) { return "<li><div><b>" + title + "</b><small>" + text + "</small></div>" + b + "</li>"; };
     paint(head + next + questionsHtml(p) + '<section class="ap-block"><h2>' + L("Actions", "Acciones") + '</h2><ul class="ap-list">' +
-      (p.next === "reindex" ? "" : row(L("Reindex", "Reindexar"), L("Reads the code again and redoes the viewer. It uses no AI.", "Vuelve a leer el código y rehace el visor. No usa IA."), button("reindex", L("Reindex", "Reindexar"), { off: busy }))) +
+      (p.next === "reindex" && !busy ? "" : row(L("Reindex", "Reindexar"), L("Reads the code again and redoes the viewer. It uses no AI.", "Vuelve a leer el código y rehace el visor. No usa IA."), button("reindex", L("Reindex", "Reindexar"), { off: busy }))) +
       row(L("See the status", "Ver el estado"), L("Each repository, what was counted and the known gaps.", "Cada repositorio, lo que se contó y los huecos conocidos."), button("status", L("See the status", "Ver el estado"))) +
       row(L("Update the setup", "Actualizar la configuración"), L("Command, hooks and working rules up to date, and reindexes the brains of flowbrain.yaml.", "Comando, hooks y reglas de trabajo al día, y reindexa los cerebros de flowbrain.yaml."), button("configure", L("Update", "Actualizar"), { off: busy })) + "</ul></section>" +
-      (p.next === "analyze" ? "" : '<details class="ap-block" data-fold="analyze"' + (FOLD.analyze ? " open" : "") + "><summary><b>" + L("Analyze the whole project", "Analizar el proyecto completo") + '</b></summary><div style="margin-top:12px">' + analyzeHtml(p, false) + "</div></details>") + away);
+      (p.next === "analyze" && !busy ? "" : '<details class="ap-block" data-fold="analyze"' + (FOLD.analyze ? " open" : "") + "><summary><b>" + L("Analyze the whole project", "Analizar el proyecto completo") + '</b></summary><div style="margin-top:12px">' + analyzeHtml(p, false) + "</div></details>") + away);
   }
 
   // ---------- The work in progress, or the last one, with everything it wrote ----------

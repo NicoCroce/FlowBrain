@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { configHome, isRegistry, PROJECT_FOLDER, readRegistry, samePath, writeAtomic } from "@flowbrain/core";
+import { git } from "./changes/git.js";
 import { indexedRepos } from "./state.js";
 import { menuContext, next, type Key, type MenuContext } from "./menu.js";
 import { realPath } from "./viewer-server.js";
@@ -83,10 +84,10 @@ export interface ProjectView {
   opened: number;
   state: ProjectState;
   brains: string[];
-  /** Repos with commits the index has not read. */
-  stale: string[];
+  /** Repos that moved since they were indexed: how many commits (`null`: it cannot be told) and when they were indexed. */
+  stale: Array<{ repo: string; commits: number | null; indexed: number | null }>;
   questions: number;
-  /** What the menu of the terminal would recommend next. */
+  /** What it needs to work: the same the terminal menu recommends. New commits are not that, they come all day long. */
   next: Key | null;
   /** Whether there is a viewer to open. */
   viewer: boolean;
@@ -107,11 +108,14 @@ export async function projectView(p: SavedProject): Promise<ProjectView> {
   if (!(await isRegistry(folder))) return { ...base, state: "unset", next: "configure" };
   try {
     const [registry, c] = await Promise.all([readRegistry(folder), projectContext(p.path)]);
-    const repos = (await Promise.all(registry.brains.map((b) => indexedRepos(b.root)))).flat();
-    const stale = repos.filter((r) => r.status === "stale").map((r) => r.repo);
+    const stale = (await Promise.all(registry.brains.map(async (b) => Promise.all((await indexedRepos(b.root)).filter((r) => r.status === "stale").map(async (r) => ({
+      repo: r.repo,
+      commits: await git(r.clone!, ["rev-list", "--count", `${r.indexed}..HEAD`]).then((n) => Number(n.trim()) || null, () => null),
+      indexed: await stat(join(b.root, "_build/files", `${r.repo}.json`)).then((s) => s.mtimeMs, () => null),
+    })))))).flat();
     const state: ProjectState = c.missingIndex.length ? "unindexed" : c.oldIndex?.length || c.oldAnalysis?.length ? "outdated" : c.missingAnalysis.length ? "unanalyzed" : stale.length ? "stale" : c.questions ? "questions" : "ready";
     const step = next(c)?.key ?? null;
-    return { ...base, state, brains: c.brains, stale, questions: c.questions ?? 0, next: step === "mcp" || !step ? (stale.length ? "reindex" : c.questions ? "questions" : null) : step, viewer: c.brains.length > c.missingIndex.length };
+    return { ...base, state, brains: c.brains, stale, questions: c.questions ?? 0, next: step === "mcp" ? null : step, viewer: c.brains.length > c.missingIndex.length };
   } catch (e) {
     return { ...base, state: "broken", error: (e as Error).message };
   }
