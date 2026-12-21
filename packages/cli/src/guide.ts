@@ -831,6 +831,34 @@ $ARGUMENTS
 - \`product\` (product): how the product behaves for the person using it. What they see, what they can do, what
   happens when something fails ("If the payment fails, the cart stays as it was and the reason is shown").
 
+## Link what already exists
+
+\`flowbrain specs <feat> --brain <brain>\` lists what the product already does and no use case names:
+\`casesWithoutSpec\` (tests that verify no rule) and \`entriesWithoutSpec\` (endpoints and screens no rule reaches;
+\`testFiles: []\` means no test imports their code). Open each one and leave it in one of these four ways, in this order:
+
+1. **A rule already says it**: add the test to its \`tests\`, or the file and line to its \`files\`. Most tests end here:
+   several test cases that check the same rule with other data belong to that rule.
+2. **No rule says it, but it is part of a use case that exists**: write the rule and add its id to that use case. Only
+   what the code does today, seen in the file or in the test. If the use case exists in another brain and not in this
+   one, repeat it here with the same \`id\` and \`name\`: that is not a new use case.
+3. **It is not a requirement**: how the code is built (a constructor, a getter, a log, a call that is delegated, a
+   health check). Add it to \`technical\` of the page, with why in plain words, so it is not asked again:
+
+   \`\`\`yaml
+   technical:
+     - ref: repo-shop:tests/orders/order.entity.test.ts::exposes the id   # or the whole file, or the id of the entry
+       why: It checks how the object is built; no one using the product notices it.
+   \`\`\`
+
+   A permission, a limit, a message the person sees or what happens when something fails is never technical.
+4. **It is a requirement and fits in no use case**: do **not** create one. When this section is what you were asked
+   for, leave it as it is and report it with what it does and where, for a person to decide. The product's scope is
+   theirs to set.
+
+Never add a use case, or widen the name of one, to make something fit. Do not write a rule for what the code does not do.
+\`technicalNotFound\` are entries of \`technical\` that no longer match anything: fix the reference or delete it.
+
 ## Steps
 
 1. **Check the status.** First what was flagged as wrong: \`flowbrain specs --problems --brain <brain>\` in each brain.
@@ -888,9 +916,8 @@ $ARGUMENTS
 4. **Compile and review.** \`flowbrain compile --brain <brain>\` (if it does not compile, the error says
    which line to fix). Then \`flowbrain specs <feat> --brain <brain>\`: each use case comes with its \`estado\`
    (\`met\`, \`untested\`, \`no_code\`) and no \`specsWithoutCase\` must be left. \`broken\` are references the
-   index did not find (misspelled path, test case with another name): fix them. Review the \`casesWithoutSpec\`
-   that are left: is a specification missing, or does the test case check a technical detail that is not a
-   requirement?
+   index did not find (misspelled path, test case with another name): fix them. Then do "Link what already exists"
+   with what is left in \`casesWithoutSpec\` and \`entriesWithoutSpec\`.
 
 5. **Report to the user**, briefly: per feature, how many use cases ended up fulfilled and which ones have no test
    (and which are the riskiest to leave that way), what you fixed of what was flagged as wrong, and the open

@@ -388,6 +388,58 @@ ${CRUMBS_JS}  // Language (dec. 214): every visible text is built when painting 
     return '<div class="sp-heading ft-request"><p class="notice">' + L("Nobody has written yet what can be done with this feature. The agent deduces it from the code and the tests; ", "Nadie escribió todavía qué se puede hacer con esta funcionalidad. Lo deduce el agente a partir del código y de los tests; ") +
       '<a href="#/specs">' + L("Specifications", "Especificaciones") + "</a>" + L(" has the same request for every feature.", " tiene el mismo pedido para todas.") + "</p>" + request + "</div>";
   }
+  // What the feature already does and no use case names: tests that verify no rule, endpoints and screens no rule
+  // reaches (core works it out, "loose"). Only when there are use cases to join it to: without any, noCases says it all.
+  function outsideCases(f, listed, total) {
+    var x = f.loose, SP = window.specsBrain, can = x && SP && SP.canLink && SP.canLink(f.id), out = "";
+    var ask = can && PD ? PD.button({ type: "link", k: "link|" + f.id, et: L("Request linking them", "Pedir que los vincule") }) : "";
+    var part = function (title, help, body) {
+      var h = '<section class="cu-sec"><div class="sp-heading"><h2>' + title + "</h2>" + ask + "</div><p><small>" + help + "</small></p>" + body + "</section>";
+      ask = "";
+      return h;
+    };
+    var asks = ask ? L(" The agent joins each one to a rule, or says it is technical. It never creates use cases: what fits in none, it tells you.", " El agente vincula cada uno a una regla, o dice que es técnico. Nunca crea casos de uso: lo que no entra en ninguno, te lo informa.") : "";
+    if (can && x.tests.length) {
+      var by = {}, order = [];
+      x.tests.forEach(function (t) { if (!by[t.file]) { by[t.file] = []; order.push(t.file); } by[t.file].push({ name: t.case, line: t.line, group: t.group }); });
+      out += part(L("Tested, but in no use case (", "Se prueba, pero no está en ningún caso de uso (") + num(x.tests.length) + ")",
+        L("These tests exist, but no rule names them: if one fails, nobody knows what stops being fulfilled.", "Estos tests existen, pero ninguna regla los nombra: si uno falla, no se sabe qué deja de cumplirse.") + asks,
+        order.map(function (file, i) { return testFile({ file: file, cases: by[file] }, x.tests.length <= 12 || i === 0); }).join(""));
+      asks = "";
+    }
+    if (can && x.entries.length) out += part(L("It exists in the code, but no use case names it (", "Existe en el código, pero ningún caso de uso lo nombra (") + num(x.entries.length) + ")",
+      L("Endpoints and screens of this feature that no rule reaches.", "Endpoints y pantallas de esta funcionalidad a los que no llega ninguna regla.") + asks,
+      '<ul class="list">' + x.entries.map(function (e) {
+        return "<li>" + (e.kind === "screen" ? '<a href="#/p/' + encodeURIComponent(e.id) + '">' + esc(name(e.id)) + "</a>" : '<a href="#/n/' + encodeURIComponent(e.id) + '"><code>' + esc(name(e.id)) + "</code></a>") +
+          (e.tests && !e.tests.length ? ' <span class="chip sp-notice" title="' + esc(L("No test of this feature imports its code.", "Ningún test de esta funcionalidad importa su código.")) + '">' + L("untested", "sin test") + "</span>" : "") +
+          (e.evidence ? "<br><small><code>" + esc(short(f, e.evidence)) + "</code></small>" : "") + "</li>";
+      }).join("") + "</ul>");
+    var lines = [];
+    if (can && total && !x.tests.length) {
+      var other = x.elsewhere.length;
+      lines.push(!other && !x.technical.length ? L(total === 1 ? "The only test of this feature already verifies a rule." : "The " + num(total) + " tests of this feature already verify a rule.", total === 1 ? "El único test de esta funcionalidad ya verifica una regla." : "Los " + num(total) + " tests de esta funcionalidad ya verifican una regla.")
+        : L("No test of this feature is left to link.", "No queda ningún test de esta funcionalidad sin vincular."));
+    }
+    if (x && x.elsewhere.length) {
+      var of = {};
+      x.elsewhere.forEach(function (t) { of[t.feature] = (of[t.feature] || 0) + 1; });
+      lines.push(L(plural(x.elsewhere.length, "test verifies", "tests verify") + " rules of another feature: ", plural(x.elsewhere.length, "test verifica", "tests verifican") + " reglas de otra funcionalidad: ") +
+        Object.keys(of).sort().map(function (id) { return '<a href="#/f/' + encodeURIComponent(id) + '?tab=tests">' + esc(name(id)) + "</a> (" + num(of[id]) + ")"; }).join(", ") + ".");
+    }
+    if (can && x.unread.length) lines.push(L("What these endpoints run could not be read whole, so it isn't known whether a rule reaches them: ", "No se pudo leer entero qué ejecutan estos endpoints, así que no se sabe si una regla les llega: ") + x.unread.map(function (e) { return "<code>" + esc(name(e)) + "</code>"; }).join(", ") + ".");
+    if (can && x.recompile) lines.push(L("Reindex to also see the screens no use case names.", "Reindexá para ver también las pantallas que ningún caso de uso nombra."));
+    var folded = "";
+    if (x && x.technical.length) folded += '<details class="tf"><summary>' + L("Technical, not a requirement (", "Técnico, no es un requisito (") + num(x.technical.length) + ')</summary><ul class="list">' +
+      x.technical.map(function (t) { return "<li>" + esc(t.why) + "<br><small><code>" + esc(byId[t.ref] ? name(t.ref) : t.ref) + "</code></small></li>"; }).join("") + "</ul><p><small>" + L("The agent said so when it linked the rest. If one does matter, delete it from ", "Lo dijo el agente al vincular el resto. Si alguno sí importa, borralo de ") + "<code>technical</code>" + (byId[f.id].p ? L(" in ", " en ") + "<code>" + esc(byId[f.id].p) + "</code>" : "") + ".</small></p></details>";
+    folded += listed;
+    return out + '<section class="cu-sec">' + lines.map(function (l) { return '<p class="empty">' + l + "</p>"; }).join("") + folded + "</section>";
+  }
+  // A test file with its cases.
+  function testFile(t, open) {
+    var path = t.file.slice(t.file.indexOf(":") + 1);
+    return '<details class="tf"' + (open ? " open" : "") + "><summary><code>" + esc(path) + "</code> <small>· " + plural(t.cases.length, L("case", "caso"), L("cases", "casos")) + (t.by === "imports" ? L(" · outside its code: it belongs here because this is the feature it imports the most", " · fuera de su código: es de esta porque es de la que más importa") : "") + "</small></summary>" +
+      (t.cases.length ? '<ul class="list">' + t.cases.map(function (c) { return "<li>" + (c.group ? "<small>" + esc(c.group) + " ›</small> " : "") + esc(c.name) + " <small>L" + c.line + "</small></li>"; }).join("") + "</ul>" : "<p><small>" + L("It's a test, but its cases couldn't be read: it builds them at runtime or doesn't use a known framework.", "Es un test, pero no se le pudieron leer los casos: los arma al correr o no usa un framework conocido.") + "</small></p>") + "</details>";
+  }
   function section(title, bodyContent) { return bodyContent ? "<section><h2>" + title + "</h2>" + bodyContent + "</section>" : ""; }
   function list(items) { return items.length ? '<ul class="list">' + items.join("") + "</ul>" : ""; }
   function card(id, tab) {
@@ -421,14 +473,9 @@ ${CRUMBS_JS}  // Language (dec. 214): every visible text is built when painting 
     // Tests: each file with its cases (the first ones in view, the rest folded). With no tests, it says so.
     var tests = f.tests || [], totalCases = 0;
     tests.forEach(function (t) { totalCases += t.cases.length; });
-    var useCase = function (c) { return "<li>" + (c.group ? "<small>" + esc(c.group) + " ›</small> " : "") + esc(c.name) + " <small>L" + c.line + "</small></li>"; };
     var testsItem = tests.length
       ? "<p><small>" + L("What is tested of this feature today, as its tests name it. Click a file to see its cases.", "Lo que hoy se prueba de esta funcionalidad, tal como lo nombran sus tests. Tocá un archivo para ver sus casos.") + "</small></p>" +
-        tests.slice().sort(function (a, b) { return b.cases.length - a.cases.length || (a.file < b.file ? -1 : 1); }).map(function (t, i) {
-          var path = t.file.slice(t.file.indexOf(":") + 1);
-          return '<details class="tf"' + (i === 0 ? " open" : "") + "><summary><code>" + esc(path) + "</code> <small>· " + plural(t.cases.length, L("case", "caso"), L("cases", "casos")) + (t.by === "imports" ? L(" · outside its code: it belongs here because this is the feature it imports the most", " · fuera de su código: es de esta porque es de la que más importa") : "") + "</small></summary>" +
-            (t.cases.length ? '<ul class="list">' + t.cases.map(useCase).join("") + "</ul>" : "<p><small>" + L("It's a test, but its cases couldn't be read: it builds them at runtime or doesn't use a known framework.", "Es un test, pero no se le pudieron leer los casos: los arma al correr o no usa un framework conocido.") + "</small></p>") + "</details>";
-        }).join("")
+        tests.slice().sort(function (a, b) { return b.cases.length - a.cases.length || (a.file < b.file ? -1 : 1); }).map(function (t) { return testFile(t); }).join("")
       : '<p class="notice">' + L("No tests found for this feature: no test file lives in its code or imports one of its files. If there are some and the index predates this version, they show up after you reindex.", "No se encontraron tests de esta funcionalidad: ningún archivo de test vive en su código ni importa un archivo suyo. Si los hay y el índice es anterior a esta versión, se ven al reindexar.") + "</p>";
 
     var PB = window.pieceBrain, on = /^(code|tests|trace|impact)$/.test(tab || "") && PB ? tab : "summary", cs = casesHtml([f], true);
@@ -446,7 +493,10 @@ ${CRUMBS_JS}  // Language (dec. 214): every visible text is built when painting 
     if (on === "trace") return head + PB.trace(id);
     if (on === "impact") return head + PB.impact(id);
     if (on === "code") return head + '<div class="card"><div class="text">' + (codeHtml || '<p class="notice">' + L("It neither consumes nor exposes endpoints, and no walk of its code is known.", "No consume ni expone endpoints, y no se conoce ningún recorrido de su código.") + "</p>") + "</div><div>" + codeSide + "</div></div>";
-    if (on === "tests") return head + '<div class="cu-body"><section class="cu-sec"><h2>' + L("Use cases", "Casos de uso") + '</h2><div id="ft-specs">' + noCases(f) + "</div></section>" + testsPart.replace("<section>", '<section class="cu-sec">') + "</div>";
+    if (on === "tests") {
+      var every = tests.length ? '<details class="tf"><summary>' + L("All its tests (", "Todos sus tests (") + plural(totalCases, L("case", "caso"), L("cases", "casos")) + L(" in ", " en ") + plural(tests.length, L("file", "archivo"), L("files", "archivos")) + ")</summary>" + testsItem + "</details>" : testsItem;
+      return head + '<div class="cu-body"><section class="cu-sec"><h2>' + L("Use cases", "Casos de uso") + '</h2><div id="ft-specs">' + noCases(f) + "</div></section>" + outsideCases(f, every, totalCases) + "</div>";
+    }
     return head + '<div class="card"><div class="text">' +
       (bodyContent || '<p class="notice">' + L("The page has no text. Write what it is and how it's used in ", "La página no tiene texto. Escribí qué es y cómo se usa en ") + "<code>" + esc(n.p || "") + "</code>.</p>") +
       "<section><h2>" + L("Use cases (", "Casos de uso (") + num(cs ? casesOf([f]).cases.length : (f.cases || []).length) + ")</h2>" + ((f.specs || []).length

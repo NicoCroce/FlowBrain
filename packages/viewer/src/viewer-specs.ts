@@ -251,6 +251,9 @@ export const SPECS_JS = String.raw`
     var m = /^write\|(.+)$/.exec(k), P = null;
     if (m) PRODUCT.forEach(function (x) { if (x.id === m[1] && !withSpecs(x)) P = x; });
     if (P) return (REQUESTS[k] = { type: "write", xs: [P], inputs: null });
+    // "link|<card>" from the Tests tab of a feature.
+    var u = /^link\|(.+)$/.exec(k), lf = u ? linkable(true).filter(function (f) { return f.id === u[1]; })[0] : null;
+    if (lf) return (REQUESTS[k] = { type: "link", xs: [lf], inputs: null });
     // "fix|case|<feature>|<case>" from the Changes screen: what is marked as wrong now, so it is not kept.
     var x = /^fix\|case\|(.+)$/.exec(k), pc = x ? findCase(x[1]) : null;
     if (pc) return pc[1].problems.length ? { type: "fix", xs: [pc], inputs: null } : null;
@@ -260,6 +263,12 @@ export const SPECS_JS = String.raw`
     var t = /^test\|(.+)$/.exec(k), ef = t ? findRule(t[1]) : null;
     return ef ? (REQUESTS[k] = { type: "test", xs: [[ef[0], ef[1]]], inputs: null }) : null;
   };
+  // The cards with something outside the use cases, of the features that already have some to join it to.
+  function linkable(all) {
+    var out = [];
+    PRODUCT.forEach(function (P) { if (P.cases.length) P.cards.forEach(function (f) { if (f.loose && f.loose.tests.length + f.loose.entries.length && (all || chosen(brainOf(f.id)))) out.push(f); }); });
+    return out;
+  }
   var ofButton = function (k) {
     var p = REQUESTS[k] || ofOtherScreen(k);
     if (!p) return [];
@@ -289,6 +298,14 @@ export const SPECS_JS = String.raw`
         });
       });
       return out;
+    },
+    // [card]: what the feature does and no use case names, to join it to one that exists. Never to write new ones.
+    link: function (fs) {
+      return fs.map(function (f) {
+        var c = brainOf(f.id), n = f.loose.tests.length, m = f.loose.entries.length, fid = local(f.id, f.id);
+        return item("link", f.id, { brain: c, feature: fid, name: name(f.id), n: n, m: m,
+          line: "- " + fid + " (" + name(f.id) + "), brain " + c + ": " + [n ? plIn(n, "test that verifies no rule", "tests that verify no rule") : "", m ? plIn(m, "endpoint or screen no rule reaches", "endpoints and screens no rule reaches") : ""].filter(Boolean).join(", ") + "." });
+      });
     },
     // [P]: for each feature with nothing written, one item per chosen brain, with how many test cases it has.
     write: function (Ps) {
@@ -333,6 +350,7 @@ export const SPECS_JS = String.raw`
   // The .md to group, write or fix: what is handed to any agent with access to the repos (in English).
   var HEAD = {
     group: function () { return "Group into use cases the specifications that are not in any use case yet, " + GUIDE + ". The same use case in another brain keeps the same id. Don't change the text of the specifications."; },
+    link: function (n) { return "Link what " + (n === 1 ? "this FlowBrain feature already does" : "these " + n + " FlowBrain features already do") + " and no use case names (casesWithoutSpec and entriesWithoutSpec of flowbrain specs <feature> --brain <brain>), " + GUIDE + ", section \"Link what already exists\". Never create a use case: tell me what fits in none of the existing ones, and I decide."; },
     write: function (n) { return "Write the use cases and specifications of " + (n === 1 ? "this FlowBrain feature" : "these " + n + " FlowBrain features") + " " + GUIDE + "."; },
     fix: function () { return "Fix these FlowBrain use cases that I marked as wrong, " + GUIDE + ". After fixing each one, delete its problema field from the page."; },
     rules: function () { return "Fix the text of these FlowBrain rules: the agent that tried to test them found that the code does something else, and a person decided the rule is wrong, not the code. Do it " + GUIDE + ". Fix the text of each rule (or delete it, if it no longer holds) according to what the code does today and delete its finding (hallazgo). Don't change the product code."; }
@@ -719,6 +737,11 @@ export const SPECS_JS = String.raw`
         (cs ? "Hay " : "Todavía no hay casos de uso: hay ") + plural(n, "regla escrita", "reglas escritas") + " que el agente no agrupó en casos de uso" + (cs ? "" : " (lo que alguien hace: «Votar al mejor jugador del partido»)") + ". Pedile que las agrupe; no cambia lo escrito, solo lo ordena.") + "</p>" +
         buttonRequest("group|", "group", withLoose, L("Request grouping them all", "Pedir que agrupe todas")) + "</div>";
     }
+    var fs = linkable(), nt = 0, ne = 0;
+    fs.forEach(function (f) { nt += f.loose.tests.length; ne += f.loose.entries.length; });
+    if (fs.length) out += '<div class="notice sp-group"><p>' + L(outside(nt, ne) + " of " + plural(fs.length, "feature", "features") + " already exist and are in no use case. The agent joins them to the ones there are, or says they are technical; it never creates new ones. Each feature lists them in its Tests tab.",
+      outside(nt, ne) + " de " + plural(fs.length, "funcionalidad", "funcionalidades") + " ya existen y no están en ningún caso de uso. El agente los vincula a los que hay, o dice que son técnicos; nunca crea casos nuevos. Cada funcionalidad los lista en su pestaña Pruebas.") + "</p>" +
+      buttonRequest("link|", "link", fs, L("Request linking them all", "Pedir que los vincule todos")) + "</div>";
     return out;
   }
   // ---------- What you have to do: each pending item with its count and the button that shows it ----------
@@ -1050,6 +1073,18 @@ export const SPECS_JS = String.raw`
       return '<p class="sp-text">' + esc(x.name) + '</p><div class="chips"><span class="chip sp-notice">' + pl(x.n, "rule without a use case", "rules without a use case", "regla sin caso de uso", "reglas sin caso de uso") + "</span>" + chipBrain(x) + "</div>";
     }
   });
+  var outside = function (n, m) { return [n ? pl(n, "test", "tests", "test", "tests") : "", m ? pl(m, "endpoint or screen", "endpoints and screens", "endpoint o pantalla", "endpoints y pantallas") : ""].filter(Boolean).join(L(" and ", " y ")); };
+  registerPages("link", {
+    name: function () { return L("Link to use cases", "Vincular a casos de uso"); },
+    unit: FEAT, file: "link-to-use-cases.md",
+    order: function (a, b) { return b.data.m - a.data.m || b.data.n - a.data.n; },
+    summary: function (its) { var n = 0, m = 0; its.forEach(function (it) { n += it.data.n; m += it.data.m; }); return [outside(n, m) + L(" outside the use cases", " fuera de los casos de uso"), L("It never creates use cases", "Nunca crea casos de uso")]; },
+    asking: function (n) { return L("Linking what " + plural(n, "feature", "features") + " already " + (n === 1 ? "does" : "do"), "Vinculando lo que ya " + (n === 1 ? "hace " : "hacen ") + plural(n, "funcionalidad", "funcionalidades")); },
+    card: function (it) {
+      var x = it.data;
+      return '<p class="sp-text">' + esc(x.name) + '</p><div class="chips"><span class="chip sp-notice">' + outside(x.n, x.m) + "</span>" + chipBrain(x) + "</div>";
+    }
+  });
   registerPages("write", {
     name: function () { return L("Write use cases", "Escribir casos de uso"); },
     unit: FEAT, file: "write-use-cases.md",
@@ -1151,7 +1186,7 @@ export const SPECS_JS = String.raw`
     if (action === "automatic") { putManual(k, ""); return; }
     // Add to or remove from the request: the component changes the buttons without repainting (what was being looked at does not close).
     // The button's key starts with its type: "test|…", "group|…", "write|…", "fix|…".
-    if (action === "request") { var prefix = k.slice(0, k.indexOf("|")); PD.add({ group: "group", write: "write", fix: "fix" }[prefix] || prefix, k); return; }
+    if (action === "request") { var prefix = k.slice(0, k.indexOf("|")); PD.add({ group: "group", link: "link", write: "write", fix: "fix" }[prefix] || prefix, k); return; }
   }
   root.addEventListener("click", function (ev) {
     folded(ev);
@@ -1229,6 +1264,8 @@ export const SPECS_JS = String.raw`
     return true;
   }
   PD.finder(function (type, it) {
+    // What was asked to be linked is seen in the Tests tab of its feature.
+    if (type === "link") { location.hash = "#/f/" + encodeURIComponent(it.k) + "?tab=tests"; return true; }
     if (!window.spotlightBrain || ["test", "fix", "group", "write"].indexOf(type) < 0) return false;
     if (/^#\/specs/.test(String(location.hash))) return showRequested(type, it);
     // The screen is painted when the address changes: from there it goes on.
@@ -1281,6 +1318,8 @@ export const SPECS_JS = String.raw`
       typed: typed,
       listen: function (f) { TOLD.push(f); }
     },
+    // Whether there are use cases to join a card's loose pieces to: its feature has some, in any brain.
+    canLink: function (id) { return PRODUCT.some(function (P) { return P.cases.length > 0 && P.cards.some(function (f) { return f.id === id; }); }); },
     // The same view inside another screen: one feature, or only one of its use cases (key). false if there is nothing to show.
     mount: mountIn,
     leave: leave,

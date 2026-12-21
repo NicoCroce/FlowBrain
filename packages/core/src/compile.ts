@@ -186,6 +186,9 @@ export function compile(entries: Inputs): Outputs {
     if (fm.cases && fm.type !== "feat") {
       errors.push({ file: f.path, line: L(["cases"]), message: "cases only applies to feat" });
     }
+    if (fm.technical && fm.type !== "feat") {
+      errors.push({ file: f.path, line: L(["technical"]), message: "technical only applies to feat" });
+    }
     if (fm.entry_points && (fm.lives_in?.length ?? 0) !== 1) {
       errors.push({
         file: f.path,
@@ -523,7 +526,7 @@ export function compile(entries: Inputs): Outputs {
   if (errors.length > 0) throw new CompileError(sortErrors(errors));
 
   // ---------- 5. Fine relations, dedupe and order ----------
-  const pageFeats = pages.filter((p) => p.fm.type === "feat").map((p) => ({ id: p.fm.id, code: p.fm.code ?? [], body: p.body, specs: p.fm.specs ?? [], cases: p.fm.cases ?? [] }));
+  const pageFeats = pages.filter((p) => p.fm.type === "feat").map((p) => ({ id: p.fm.id, code: p.fm.code ?? [], body: p.body, specs: p.fm.specs ?? [], cases: p.fm.cases ?? [], technical: p.fm.technical ?? [] }));
   const extractions = [...(entries.extractions ?? [])].sort(byPath).map((f) => f.content);
   const accesses = extractionEdges(extractions);
   const withoutPage = tablesWithoutPage(extractions);

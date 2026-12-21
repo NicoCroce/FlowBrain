@@ -30,6 +30,7 @@ export { ALLOWED_TOOLS, FORBIDDEN_TOOLS, eventSteps };
  *     edit the brain's `feat-*`/`lib-*` pages, so a brain's batches go one after another and the brains
  *     in parallel. When each batch finishes the server compiles the brain and measures which of its files are no longer
  *     unassigned: that is what the summary counts, not what the agent says.
+ *   - `link` (Tests tab of a feature, dec. 366): what a feature does and no use case names, to join it to one that exists.
  *   - `group`, `write` and `fix` (Specifications screen, dec. 230): features whose loose rules are to be grouped
  *     into use cases, to which cases and rules are to be written, or cases marked as wrong and rules to
  *     fix. They edit the product pages of several brains at once (the same case carries the same id in each
@@ -61,12 +62,12 @@ export { ALLOWED_TOOLS, FORBIDDEN_TOOLS, eventSteps };
  *   or not, with the reason (what the server measured and what the agent said in its `flowbrain-pending` block).
  */
 
-export type RequestType = "test" | "group" | "write" | "fix" | "feature" | "draft" | "assign" | "fidelity" | "drift" | "code" | "repair" | "engine" | "describe";
+export type RequestType = "test" | "group" | "link" | "write" | "fix" | "feature" | "draft" | "assign" | "fidelity" | "drift" | "code" | "repair" | "engine" | "describe";
 /**
  * Those the page can send as a single request with its own text (`enqueue`). `code` and `repair` are not: they always go as a run,
  * which checks the branch; nor is `engine` (how the tests run): the server writes its request.
  */
-export const REQUEST_TYPES: readonly RequestType[] = ["test", "group", "write", "fix", "feature", "draft", "assign", "fidelity", "drift"];
+export const REQUEST_TYPES: readonly RequestType[] = ["test", "group", "link", "write", "fix", "feature", "draft", "assign", "fidelity", "drift"];
 
 /**
  * Guide of an `assign` request (Unassigned screen): assign files to their feature or library, or propose a new
@@ -436,8 +437,8 @@ export interface RepairItem {
   clone: string;
 }
 
-export type PageType = "group" | "write" | "fix" | "feature" | "draft";
-export const PAGE_TYPES: readonly PageType[] = ["group", "write", "fix", "feature", "draft"];
+export type PageType = "group" | "link" | "write" | "fix" | "feature" | "draft";
+export const PAGE_TYPES: readonly PageType[] = ["group", "link", "write", "fix", "feature", "draft"];
 export const isPageType = (t: unknown): t is PageType => PAGE_TYPES.includes(t as PageType);
 
 /**
@@ -712,7 +713,7 @@ export const MAX_CODE_BATCH = 6;
  * few per batch. Grouping only tidies what is written; fixing, a case or a rule. Describing a feature
  * reads its screens and endpoints (not its tests); proposing those of a whole brain goes alone in its batch.
  */
-export const MAX_PAGES_BATCH: Readonly<Record<PageType, number>> = { group: 8, write: 3, fix: 10, feature: 5, draft: 8 };
+export const MAX_PAGES_BATCH: Readonly<Record<PageType, number>> = { group: 8, link: 4, write: 3, fix: 10, feature: 5, draft: 8 };
 
 /** How many each batch carries: as even as possible and never more than `max` (15 rules, or 30 files). */
 export function batchSize(n: number, max = BATCH_MAX): number {
@@ -879,6 +880,7 @@ export function pageBatches<T extends Pick<PageItem, "feature"> & { brain?: stri
 /** What heads the request of a specifications batch, in English: what to do with the items below. */
 const PAGE_REQUEST: Record<PageType | "rules" | "propose", (n: number) => string> = {
   group: (n) => `Group into use cases the specifications that are not in any use case yet, in ${n === 1 ? "this FlowBrain feature" : `these ${n} FlowBrain features`}, following the guide. The same use case in another brain keeps the same id. Don't change the text of the specifications.`,
+  link: (n) => `Link what ${n === 1 ? "this FlowBrain feature already does" : `these ${n} FlowBrain features already do`} and no use case names (the tests in casesWithoutSpec and the endpoints and screens in entriesWithoutSpec of flowbrain specs <feature>), following the section "Link what already exists" of the guide. NEVER create a use case: whatever fits in none of the existing ones stays as it is, and in the closing block you name each test, endpoint or screen you left and why.`,
   write: (n) => `Write the use cases and specifications of ${n === 1 ? "this FlowBrain feature" : `these ${n} FlowBrain features`}, following the guide.`,
   fix: (n) => `Fix ${n === 1 ? "this FlowBrain use case" : `these ${n} FlowBrain use cases`} that a person marked as wrong, following the guide. After fixing each one, delete its problem field from the page.`,
   feature: (n) => `Complete ${n === 1 ? "this FlowBrain feature" : `these ${n} FlowBrain features`} with a business name, a one-line summary and the "what it is" section, following the guide. Write each one as a draft: copy its page to .flowbrain/<brain>/_drafts/product/<id>.md (same id, same code) and complete it there. Don't merge, rename or delete features.`,
@@ -931,8 +933,9 @@ export function resolvedInPage(ctx: Context, type: PageType, x: Omit<PageItem, "
   } catch {
     return false;
   }
-  const f = r as unknown as { total?: number; specsWithoutCase?: string[]; cases?: Array<{ id: string; problem?: string }>; specs?: Array<{ id: string; finding?: unknown; problem?: string }> };
+  const f = r as unknown as { total?: number; specsWithoutCase?: string[]; casesWithoutSpec?: { total: number }; entriesWithoutSpec?: unknown[]; cases?: Array<{ id: string; problem?: string }>; specs?: Array<{ id: string; finding?: unknown; problem?: string }> };
   if (type === "group") return !f.specsWithoutCase?.length;
+  if (type === "link") return !f.casesWithoutSpec?.total && !f.entriesWithoutSpec?.length;
   if (type === "write") return (f.total ?? 0) > 0;
   if (x.case) return !(f.cases ?? []).some((c) => c.id === x.case && c.problem);
   // The rule was fixed (or deleted, if it no longer held) and its finding and what the person said are gone.
@@ -1426,9 +1429,32 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     if ((t.status as Job["status"]) !== "cancelled") t.status = t.error && !t.fixed?.length ? "failure" : "finished";
   }
 
+  /** The use cases written in a batch's features, without the brain: the same case in another brain is not a new one. */
+  async function useCasesOf(t: Job): Promise<Set<string>> {
+    const out = new Set<string>(), asked = new Set((t.items ?? []).map((x) => x.feature));
+    for (const c of (await registry()).brains) {
+      try {
+        const ctx = await loadContext(c.root);
+        for (const feature of asked) {
+          try {
+            const r = specs(ctx, { feature, budget_tokens: null }) as unknown as { feature: string; cases?: Array<{ id: string }> };
+            for (const x of r.cases ?? []) out.add(`${feature}/${x.id}`);
+          } catch {
+            /* that brain does not have the feature */
+          }
+        }
+      } catch {
+        /* a brain that is not compiled has no use cases to compare */
+      }
+    }
+    return out;
+  }
+
   /** A group, write or fix batch: runs the agent, compiles its brains and looks in the pages at what ended up resolved. */
   async function runPagesBatch(t: Job & { type: PageType }) {
     try {
+      // Linking never adds use cases: what there was before is compared with what is left.
+      const before = t.type === "link" ? await useCasesOf(t) : null;
       const reg = await launch(t);
       // Even if cancelled it may have written something: it is compiled and measured anyway.
       for (const name of t.brains) {
@@ -1457,6 +1483,8 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
           t.error = `${t.error ? `${t.error}. ` : ""}${name} does not compile: ${(e as Error).message.split("\n")[0]}`;
         }
       }
+      const added = before ? [...(await useCasesOf(t))].filter((x) => !before.has(x)) : [];
+      if (added.length) t.error = `${t.error ? `${t.error}. ` : ""}the agent wrote use cases that did not exist, and it was only asked to link: ${added.join(", ")}. Review them in the page`;
     } catch (e) {
       t.error = `${t.error ? `${t.error}. ` : ""}${(e as Error).message}`;
     }

@@ -6,7 +6,7 @@ import { CRUMBS_JS } from "./viewer-back.js";
  * flow network with the case as an origin made of several methods and only the walks that are its own. Plain JavaScript inside `String.raw`: no backticks or `${`.
  */
 export const CASE_CSS = `
-.cu-kind { margin: 14px 0 0; color: var(--mid); font-size: 13px; } .page .cu-kind + h1 { margin-top: 0; } .cu-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; color: var(--mid); } .cu-body > .cu-sec { min-width: 0; margin: 0 0 14px; padding: 18px 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); } .page .cu-sec > h2 { margin: 0 0 8px; } .cu-type h3 { margin: 16px 0 6px; font-size: 15px; } .cu-type h3 small { color: var(--mid); font-weight: 400; }
+.cu-kind { margin: 14px 0 0; color: var(--mid); font-size: 13px; } .page .cu-kind + h1 { margin-top: 0; } .cu-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; color: var(--mid); } .cu-body > .cu-sec { min-width: 0; margin: 0 0 14px; padding: 18px 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); } .page .cu-sec > h2 { margin: 0 0 8px; } .cu-sec > .tf:first-child { padding-top: 0; border-top: 0; } .cu-type h3 { margin: 16px 0 6px; font-size: 15px; } .cu-type h3 small { color: var(--mid); font-weight: 400; }
 `;
 
 export const CASE_JS = String.raw`
@@ -187,19 +187,8 @@ ${CRUMBS_JS}  var L = function (en, es) { return window.brainI18n && window.brai
     return section(L("Code that meets it (", "Código que lo cumple (") + num(pieces(c).length) + ")", list || "<p>" + L("No rule says which file meets it.", "Ninguna regla dice qué archivo la cumple.") + "</p>") +
       section(L("What each endpoint runs (", "Qué ejecuta cada endpoint (") + num(walks.length) + ")", walks.join("") || '<p class="empty">' + (tr ? L("Its trace reaches no endpoint.", "Su recorrido no llega a ningún endpoint.") : noTrace()) + "</p>");
   }
-  function tests(c) {
-    var by = {}, order = [];
-    c.rules.forEach(function (r, i) {
-      r.e.tests.forEach(function (t) { if (!by[t.file]) { by[t.file] = []; order.push(t.file); } var x = by[t.file].filter(function (y) { return y.line === t.line && y.name === t.case; })[0]; if (!x) by[t.file].push(x = { name: t.case, line: t.line, rules: [] }); if (x.rules.indexOf(i + 1) < 0) x.rules.push(i + 1); });
-    });
-    // The case as Specifications shows it, with its buttons: specsBrain paints it and answers it.
-    return '<div id="cu-specs"></div>' +
-      section(L("Tests that verify it (", "Tests que lo verifican (") + num(order.reduce(function (a, f) { return a + by[f].length; }, 0)) + ")", order.length ? order.map(function (f) {
-        return '<details class="tf" open><summary><code>' + esc(f.slice(f.indexOf(":") + 1)) + "</code> <small>· " + pl(by[f].length, "case", "cases", "caso", "casos") + (several(c) ? " · " + esc(brainOf(f)) : "") + '</small></summary><ul class="ty-list">' + by[f].sort(function (a, b) { return a.line - b.line; }).map(function (x) {
-          return "<li><div><b>" + esc(x.name || L("The whole file", "El archivo entero")) + "</b>" + (x.line ? " <small>L" + x.line + "</small>" : "") + x.rules.map(function (n) { return "<p>" + L("Verifies rule ", "Verifica la regla ") + n + ": " + esc(c.rules[n - 1].e.text) + "</p>"; }).join("") + "</div></li>";
-        }).join("") + "</ul></details>";
-      }).join("") : '<p class="empty">' + L("No test verifies it yet.", "Todavía ningún test lo verifica.") + "</p>");
-  }
+  // The case as Specifications shows it, with its buttons: specsBrain paints it and answers it. Each rule lists its tests.
+  function tests() { return '<div id="cu-specs"></div>'; }
   var noTrace = function () { return L("The code its rules name is in no known walk: nothing in the index joins it with a screen or an endpoint. Fidelity says what is missing in its files.", "El código que nombran sus reglas no está en ningún recorrido conocido: nada del índice lo une con una pantalla o un endpoint. Fidelidad dice qué falta en sus archivos."); };
 
   function show(key, tab) {

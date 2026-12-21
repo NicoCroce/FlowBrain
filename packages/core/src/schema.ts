@@ -269,6 +269,16 @@ export const UseCaseSchema = z
   })
   .strict();
 
+/**
+ * Something the code does that is in no use case because it is not a requirement: `ref` is a test (`repo:path::case
+ * name`, or `repo:path` for the whole file) or the id of an endpoint or a screen; `why`, in plain words. The agent writes
+ * it when it reviews what no use case names, so it is not asked again; a person deletes it if it does matter.
+ */
+export const TechnicalSchema = z
+  .object({ ref: z.string().min(1).max(600), why: z.string().min(1).max(300, "why: 300 characters max") })
+  .strict();
+export type Technical = z.infer<typeof TechnicalSchema>;
+
 export const FrontmatterSchema = z
   .object({
     id: z.string(),
@@ -292,6 +302,7 @@ export const FrontmatterSchema = z
     relations: z.array(RelationSchema).optional(),
     specs: z.array(SpecSchema).optional(),
     cases: z.array(UseCaseSchema).optional(),
+    technical: z.array(TechnicalSchema).optional(),
   })
   .strict();
 

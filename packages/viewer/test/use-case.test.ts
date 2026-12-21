@@ -44,11 +44,11 @@ describe("the card of a use case", () => {
     expect(p).not.toContain("svc:GET:/list");
   });
 
-  it("the tests show the case as Specifications does, there, and each test with what it verifies", () => {
+  it("the tests show the case as Specifications does, there, and does not repeat its tests below", () => {
     const v = mount(), p = v.show("tests");
     expect(v.shown).toEqual([["feat-a", "feat-a|pay"]]);
     expect(p).not.toContain("#/specs");
-    expect(p).toContain("Verifies rule 1: It charges once.");
+    expect(p).not.toContain("Tests that verify it");
   });
 
   it("the trace and the impact start from all of its code; an unknown case says so", () => {

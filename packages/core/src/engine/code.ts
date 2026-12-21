@@ -21,6 +21,7 @@ import {
 import { graphDependencies, dependsOn as walkDependencies, impact as walkImpact, codeImpact, type Dependency, type CodeImpactEntry } from "../impact.js";
 import { isWithin, ENDPOINT_REF, normalizePath, NO_CALLER, type EndpointWrapper, type Graph, type GraphNode } from "../schema.js";
 import { compactWrapper } from "../traceability.js";
+import { unspecified } from "../unspecified.js";
 import { layerOf, countByLayer, registerProfileLayers, type Layer } from "../layers.js";
 import { keyClass, ascentSignature, ascendByCall, type CallForAscent, type AscentConstraint } from "../ascend.js";
 import { notesOf, type Context } from "./context.js";
@@ -577,13 +578,12 @@ function cardCases(f: Card) {
   return { cases: cases, noCase: cardSpecs.filter((e) => !used.has(e.id)) };
 }
 
-/** Test cases of the feature that no spec names (neither by case nor by whole file). */
-function specWithoutCases(f: Card) {
-  const integers = new Set<string>();
-  const named = new Set<string>();
-  for (const e of f.specs ?? []) for (const t of e.tests) t.line === undefined ? integers.add(t.file) : named.add(`${t.file}#${t.line}`);
-  return (f.tests ?? []).flatMap((t) => (integers.has(t.file) ? [] : t.cases.filter((c) => !named.has(`${t.file}#${c.line}`)).map((c) => ({ file: t.file, case: c.name, line: c.line }))));
-}
+/** What each feature does and no rule names: its loose tests, and the endpoints and screens no rule reaches. */
+const unspecifiedOf = (ctx: Context, ix: CodeIndex) =>
+  unspecified([...ix.cards.values()], (id) => {
+    const ev = ctx.node.get(id)?.attributes["evidence"];
+    return typeof ev === "string" ? ev : null;
+  });
 
 /**
  * Rules an agent could not close with a test, separated as the screen sees them: `toDecide` (the code does not
@@ -619,6 +619,7 @@ function specsSummary(f: Card) {
 
 const HOW_TO_COMPLETE = "Specifications are written in `specs` of the feature page (product/feat-*.md). The guide to deduce them from the code and the tests: `flowbrain specs --guide`.";
 const HOW_TO_GROUP = "Some specifications are in no use case: group them in `cases` of the page (name of what someone does, who, and the ids of its specifications). The guide: `flowbrain specs --guide`.";
+const HOW_TO_LINK = "Some tests (`casesWithoutSpec`) or ways into the code (`entriesWithoutSpec`) are in no use case: link each one to a rule of a use case that already exists, or say in `technical` why it is not a requirement. Never create a use case for this. The guide: `flowbrain specs --guide`.";
 const HOW_TO_FINDINGS = "Some rules have a `finding` (finding): the agent that tried to test them found that the code does not satisfy them (`code_does_not_comply`) or that they cannot be tested without touching the code (`not_testable`). Without `decision`, a person decides; with `rule_wrong`, fix the rule text (or delete it) with /flowbrain-specs and delete the finding; with `code_wrong`, it is development work: don't fix it here. The product code is never changed from a test request.";
 const HOW_TO_FIX = "A person marked use cases or specifications as wrong (`problem`): fix the case or the specification according to what it says and delete `problem` from the page.";
 
@@ -634,12 +635,13 @@ export function specs(ctx: Context, p: SpecsParams = {}) {
 
   if (!p.feature) {
     const cards = [...ix.cards.values()];
+    const un = unspecifiedOf(ctx, ix);
     const rows = cards
       .map((f) => {
         const passing = (f.specs ?? []).filter(passes);
         const cases = (f.tests ?? []).reduce((n, t) => n + t.cases.length, 0);
         const caseInfo = cardCases(f);
-        return { id: f.id, name: name(ctx, f.id), useCases: caseInfo.cases.length, metCases: caseInfo.cases.filter((c) => c.status === "met").length, ...(caseInfo.cases.some((c) => c.problem) ? { casesWithProblem: caseInfo.cases.filter((c) => c.problem).length } : {}), ...((f.specs ?? []).some((e) => e.problem) ? { specsWithProblem: (f.specs ?? []).filter((e) => e.problem).length } : {}), specsWithoutCase: caseInfo.noCase.length, specs: passing.length, confirmed: passing.filter((e) => e.status === "confirmed").length, noTest: passing.filter((e) => withoutVerify(e)).length, testCases: cases, casesWithoutSpec: specWithoutCases(f).length };
+        return { id: f.id, name: name(ctx, f.id), useCases: caseInfo.cases.length, metCases: caseInfo.cases.filter((c) => c.status === "met").length, ...(caseInfo.cases.some((c) => c.problem) ? { casesWithProblem: caseInfo.cases.filter((c) => c.problem).length } : {}), ...((f.specs ?? []).some((e) => e.problem) ? { specsWithProblem: (f.specs ?? []).filter((e) => e.problem).length } : {}), specsWithoutCase: caseInfo.noCase.length, specs: passing.length, confirmed: passing.filter((e) => e.status === "confirmed").length, noTest: passing.filter((e) => withoutVerify(e)).length, testCases: cases, casesWithoutSpec: un.get(f.id)!.tests.length, ...(un.get(f.id)!.entries.length ? { entriesWithoutSpec: un.get(f.id)!.entries.length } : {}) };
       })
       .filter((x) => !p.with_problem || x.casesWithProblem || x.specsWithProblem)
       .sort((a, b) => b.specs - a.specs || b.testCases - a.testCases || cmp(a.id, b.id));
@@ -674,7 +676,7 @@ export function specs(ctx: Context, p: SpecsParams = {}) {
   }
 
   const f = resolveFeat(ctx, ix, p.feature);
-  const loose = specWithoutCases(f);
+  const un = unspecifiedOf(ctx, ix).get(f.id)!;
   const caseInfo = cardCases(f);
   const useCaseOf = new Map<string, string>();
   caseInfo.cases.forEach((c) => c.theirs.forEach((e) => useCaseOf.set(e.id, c.id)));
@@ -705,12 +707,21 @@ export function specs(ctx: Context, p: SpecsParams = {}) {
     ...(caseInfo.noCase.length ? { specsWithoutCase: caseInfo.noCase.map((e) => e.id) } : {}),
     specs: list,
     // Test cases that verify no declared spec: either it is missing to write it, or it is missing to join them.
-    casesWithoutSpec: { total: loose.length, list: loose.slice(0, 40).map((c) => `${c.file}::${c.case} (L${c.line})`) },
+    casesWithoutSpec: { total: un.tests.length, list: un.tests.map((c) => `${c.file}::${c.case} (L${c.line})`) },
+    ...(un.elsewhere.length ? { casesOfAnotherFeature: un.elsewhere.map((c) => `${c.file}::${c.case} (L${c.line}) → ${c.feature}/${c.rule}`) } : {}),
+    // Ways into its code that no rule reaches: what the product already does and no use case says.
+    ...(un.entries.length ? { entriesWithoutSpec: un.entries.map((e) => ({ id: e.id, kind: e.kind, ...(e.evidence ? { evidence: e.evidence } : {}), ...(e.tests ? { testFiles: e.tests } : {}) })) } : {}),
+    ...(un.unread.length ? { entriesUnread: un.unread } : {}),
+    ...(un.technical.length ? { technical: un.technical } : {}),
+    ...(un.technicalLost.length ? { technicalNotFound: un.technicalLost } : {}),
     notices: [
       ...((f.specs ?? []).length === 0 ? [HOW_TO_COMPLETE] : []),
       ...(caseInfo.noCase.length ? [HOW_TO_GROUP] : []),
       ...(caseInfo.cases.some((c) => c.problem) || (f.specs ?? []).some((e) => e.problem) ? [HOW_TO_FIX] : []),
       ...((f.specs ?? []).some((e) => e.finding) ? [HOW_TO_FINDINGS] : []),
+      ...((f.specs ?? []).length && (un.tests.length || un.entries.length) ? [HOW_TO_LINK] : []),
+      ...(un.unread.length ? ["`entriesUnread`: what these endpoints execute is unknown or was cut, so it cannot be said whether a rule reaches them"] : []),
+      ...(un.recompile ? ["compiled by an older version: run `flowbrain compile` to know which screens no rule reaches"] : []),
       ...((f.specs ?? []).some((e) => e.broken.length) ? ["there are references the index no longer finds (`broken`): a moved file or a renamed test case; fix them in the page"] : []),
       ...indexNotices(ix),
     ],

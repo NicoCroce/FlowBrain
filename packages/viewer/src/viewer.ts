@@ -1,5 +1,5 @@
 import { BASE_CSS } from "./base-css.js";
-import { extractorNotice, type BriefExtractorReport, DRIFT_CLOSING, PLAN_CLOSING, HOW_TO_RESOLVE, HOW_TO_RESOLVE_DRIFT, TESTS_GUIDE, DRIFT_RULES, graphDependencies, PLAN_RULES, type UncertainFile, type ViewerCode, type UnassignedFile, type IgnoredUnassigned, type RecommendationSignal, type Card, type FileFidelity, type Graph } from "@flowbrain/core";
+import { unspecified, extractorNotice, type BriefExtractorReport, DRIFT_CLOSING, PLAN_CLOSING, HOW_TO_RESOLVE, HOW_TO_RESOLVE_DRIFT, TESTS_GUIDE, DRIFT_RULES, graphDependencies, PLAN_RULES, type UncertainFile, type ViewerCode, type UnassignedFile, type IgnoredUnassigned, type RecommendationSignal, type Card, type FileFidelity, type Graph } from "@flowbrain/core";
 import { DRAFTS_JS } from "./viewer-drafts.js";
 import { CHANGES_TEXTS_JS } from "./viewer-changes-texts.js";
 import { CHANGES_JS } from "./viewer-changes.js";
@@ -154,6 +154,9 @@ export const DRIFT_PLAN = { rules: DRIFT_RULES, as: HOW_TO_RESOLVE_DRIFT, closin
 export function viewerData(graph: Graph, features: Card[] = [], fidelity?: ViewerFidelity, drift?: ViewerDrift, code?: ViewerCode | null) {
   // The test files of some feature are drawn as their own type (`test`), to switch them on and off separately.
   const tests = new Set(features.flatMap((f) => (f.tests ?? []).map((t) => t.file)));
+  // What no use case names, per feature: worked out here, with the same rule as `flowbrain specs`.
+  const evidence = new Map(graph.nodes.map((n) => [n.id, n.attributes["evidence"]]));
+  const loose = unspecified(features, (id) => { const ev = evidence.get(id); return typeof ev === "string" ? ev : null; });
   return {
     fidelity: viewerFidelity(fidelity),
     unassigned: viewerUnassigned(fidelity),
@@ -166,7 +169,7 @@ export function viewerData(graph: Graph, features: Card[] = [], fidelity?: Viewe
     // Symbols of the code index (classes, methods, functions, hooks…) with who calls and uses them, for Impact;
     // `null` without a code index.
     code: code ?? null,
-    features: features,
+    features: features.map(({ technical: _, ...f }) => ({ ...f, tests: f.tests?.map(({ covers: __, ...t }) => t), screens: f.screens?.map(({ reaches: ___, ...x }) => x), loose: loose.get(f.id)! })),
     // Front-end screens with their wrapper and where they lead; each one's walk comes in its feature.
     screens: graph.nodes.filter((n) => n.type === "screen").map((n) => ({ id: n.id, ...n.attributes })),
     map3d: graphMap3d(graph, features),

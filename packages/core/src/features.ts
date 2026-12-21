@@ -2,7 +2,7 @@ import { cmp, cmpTuple } from "./canonical.js";
 import { layerOf, type Layer } from "./layers.js";
 import { walkWithStack } from "./stack.js";
 import { END_MARK, START_MARK, withoutLegacyBacklinks } from "./render.js";
-import { isWithin, TEST_REF, type UseCase, type Spec, type Graph, type Finding } from "./schema.js";
+import { isWithin, TEST_REF, type UseCase, type Spec, type Graph, type Finding, type Technical } from "./schema.js";
 
 /**
  * Product view of each feature (`feat`), derived from the paths of its `code` field: what it exposes, what it uses,
@@ -71,6 +71,8 @@ export interface Card {
   specs: CardSpec[];
   /** Use cases declared in its page: what someone can do with it, with the specifications that make it up. */
   cases?: CardCase[];
+  /** What its page says is not a requirement (see `unspecified`). */
+  technical?: Technical[];
 }
 
 export interface CardCase {
@@ -115,6 +117,8 @@ export interface CardScreen {
   /** Endpoints it calls, in walk order. */
   endpoints: string[];
   walk: { steps: Step[]; truncated?: true };
+  /** Files of the feature its component is made of: its own and the ones it imports, directly or not. Absent in older cards. */
+  reaches?: string[];
 }
 
 /**
@@ -213,6 +217,8 @@ export interface TestCase {
 export interface CardTest {
   file: string;
   cases: TestCase[];
+  /** Files of the product it imports. Absent in cards of an older version. */
+  covers?: string[];
   /**
    * Why it belongs to this feature: `location`, it is inside its `code`; `imports`, it is elsewhere and no other feature
    * imports more files from it than this one.
@@ -327,6 +333,7 @@ export interface FeatPage {
   body: string;
   specs?: Spec[];
   cases?: UseCase[];
+  technical?: Technical[];
 }
 
 const plain = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
@@ -809,6 +816,18 @@ export function featureCards(
   const screenWalker = createWalker(graph, structure, edges, withoutPage, SCREEN_LIMITS);
   const incoming = new Map<string, Array<{ from: string; evidence: string }>>();
   for (const e of graph.edges) if (e.verb === "navigates_to") incoming.set(e.to, [...(incoming.get(e.to) ?? []), { from: e.from, evidence: e.evidence ?? "" }]);
+  // What a screen is made of inside its feature: following imports, without leaving the feature's code.
+  const madeOf = (component: string, code: string[]): string[] => {
+    const file = component.slice(0, component.lastIndexOf("#")), seen = new Set([file]), todo = [file];
+    for (let k = todo.pop(); k !== undefined; k = todo.pop())
+      for (const i of structure.get(k)?.imports ?? []) {
+        const to = `${k.slice(0, k.indexOf(":"))}:${i}`;
+        if (seen.has(to) || IS_TEST.test(i) || !inCode(to, code)) continue;
+        seen.add(to);
+        todo.push(to);
+      }
+    return [...seen].sort(cmp);
+  };
   const screensOf = (code: string[]): CardScreen[] =>
     graph.nodes
       .filter((n) => n.type === "screen")
@@ -833,6 +852,7 @@ export function featureCards(
             arrivesFrom: [...(incoming.get(n.id) ?? []), ...(a.fromWrappers ?? []).map((d) => ({ from: d.component, evidence: d.evidence, type: d.type }))],
             goesTo: a.leaves,
             endpoints,
+            reaches: madeOf(own, code),
             walk: { steps: r.steps, ...(r.truncated ? { truncated: true as const } : {}) },
           },
         ];
@@ -847,7 +867,8 @@ export function featureCards(
   for (const [k, e] of structure) {
     // It is a test if the index read cases from it (`cases` comes, even empty, in every test file).
     if (!e.cases) continue;
-    const add = (id: string, by: CardTest["by"]) => (testsOf.get(id) ?? testsOf.set(id, []).get(id)!).push({ file: k, cases: e.cases!, by: by });
+    const covers = [...new Set(e.imports.filter((i) => !IS_TEST.test(i)).map((i) => `${k.slice(0, k.indexOf(":"))}:${i}`))].sort(cmp);
+    const add = (id: string, by: CardTest["by"]) => (testsOf.get(id) ?? testsOf.set(id, []).get(id)!).push({ file: k, cases: e.cases!, by: by, covers });
     const testOwners = feats.filter((f) => inCode(k, f.code));
     if (testOwners.length) {
       for (const f of testOwners) add(f.id, "location");
@@ -914,6 +935,7 @@ export function featureCards(
       tests,
       specs: resolveSpecs(f.specs ?? [], structure),
       cases: (f.cases ?? []).map((c) => ({ id: c.id, name: c.name, ...(c.who ? { who: c.who } : {}), specs: [...(c.specs ?? [])], ...(c.problem ? { problem: c.problem } : {}) })),
+      ...(f.technical?.length ? { technical: f.technical } : {}),
       walks: walks,
       domain: [],
       id: f.id,
