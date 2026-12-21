@@ -15,6 +15,7 @@ const source = Object.fromEntries(files.map((f) => [f, readFileSync(join(SRC, f)
 /** Where each file keeps CSS: the page's <style>, the trace's styles and the ones the 3D map injects. */
 function cssRegions(file: string, text: string): Array<[number, number]> {
   if (file === "viewer.ts") return [[text.indexOf("<style>"), text.indexOf("</style>")]];
+  if (file === "base-css.ts" || file === "app-css.ts") return [[text.indexOf("export const"), text.length]];
   if (file === "viewer-changes-css.ts") return [[text.indexOf("export const CHANGES_CSS"), text.length]];
   if (file === "viewer-trace.ts") return [[text.indexOf("export const TRACE_CSS"), text.length]];
   if (file === "viewer-3d.ts") {

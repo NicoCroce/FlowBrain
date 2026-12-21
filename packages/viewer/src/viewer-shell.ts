@@ -38,9 +38,9 @@ export const MENU_HTML = `<nav id="menu" ${attr("aria-label", "Sections", "Secci
 
 export const SHELL_CSS = `
 .menu-icon { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 8px; background: none; color: #B4BBCB; cursor: pointer; } .menu-icon:hover { background: var(--hover); color: #FFFFFF; } #menu-open { display: none; }
-#find-btn { flex: 1 1 220px; max-width: 520px; min-height: 38px; margin: 0 auto; justify-content: space-between; color: var(--mid); font-size: 14px; font-weight: 500; }
+#find-btn { flex: 1 1 200px; max-width: 520px; min-height: 38px; margin: 0 auto; justify-content: space-between; color: var(--mid); font-size: 14px; font-weight: 500; }
 #find-btn kbd { font: 500 12px var(--sans); color: var(--soft); border: 1px solid var(--border2); border-radius: 6px; padding: 0 6px; line-height: 20px; }
-#shell-brain { width: auto; max-width: 220px; min-height: 38px; }
+#shell-brain, #shell-project { width: auto; max-width: 220px; min-height: 38px; } #shell-project { field-sizing: content; max-width: 180px; font-weight: 500; }
 #menu { position: fixed; z-index: 4; top: var(--header-height, 59px); left: 0; bottom: 0; width: 236px; overflow-y: auto; padding: 16px 12px; background: var(--panel); border-right: 1px solid var(--border); }
 .sb-first { position: relative; } .sb-first .sb:first-of-type { margin-right: 44px; } #menu-btn { position: absolute; top: 0; right: 0; }
 #menu > div { padding-bottom: 18px; } #menu p { margin: 0; padding: 0 12px 6px; font-size: 13px; color: var(--mid); }
@@ -105,6 +105,21 @@ export const SHELL_JS = String.raw`
   var ED = window.FLOWBRAIN_EDITING || null, CH = window.changesBrain || {};
   var BRAINS = D.brains || [], KEY = "flowbrain.menu";
   var narrow = function () { return !!(window.matchMedia && window.matchMedia("(max-width: 900px)").matches); };
+
+  // ---------- The app that holds it, when this project is one of several ----------
+  var APP = window.FLOWBRAIN_APP || null, pick = el("shell-project"), mark = el("mark");
+  function paintProjects() {
+    if (!APP || !pick) return;
+    pick.classList.remove("hidden");
+    pick.innerHTML = '<option value="/">' + L("All the projects", "Todos los proyectos") + "</option>" + APP.projects.map(function (p) { return '<option value="/p/' + esc(p.id) + '/" title="' + esc(p.path) + '"' + (p.id === APP.id ? " selected" : "") + ">" + esc(p.name) + "</option>"; }).join("") +
+      '<option value="/#/project/' + esc(APP.id) + '">' + L("Manage this project…", "Administrar este proyecto…") + "</option>";
+  }
+  if (APP && pick) {
+    pick.addEventListener("change", function () { var to = pick.value; paintProjects(); window.location.href = to; });
+    if (mark) { mark.setAttribute("href", "/"); mark.setAttribute("title", L("All the projects", "Todos los proyectos")); }
+    paintProjects();
+    if (window.brainI18n && window.brainI18n.onChange) window.brainI18n.onChange(paintProjects);
+  }
 
   // ---------- The brain that is followed, in the whole viewer ----------
   var FB = window.filtersBrain, sel = el("shell-brain");

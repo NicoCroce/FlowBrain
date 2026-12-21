@@ -8,6 +8,8 @@ export * from "./viewer.js";
 export * from "./map3d.js";
 export * from "./brains.js";
 export * from "./locale.js";
+export * from "./app.js";
+export * from "./app-icon.js";
 
 /**
  * The viewer is for a person to control what the brain knows; the engine and the queries do not depend on it.
