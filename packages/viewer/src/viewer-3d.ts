@@ -580,7 +580,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + FLOW_NETWORK_JS + "\n" + TRACEABILIT
   function exitTrace(moving) {
     if (!TZ) return;
     // Arrived through a "#/trace/<id>" link: on leaving, the address becomes that of the piece on the map.
-    if (moving !== true && /^#\/trace\//.test(location.hash) && history.replaceState) history.replaceState(null, "", "#/graph" + (/^case:/.test(TZ.id) ? "" : "/" + encodeURIComponent(TZ.id)));
+    if (moving !== true && /^#\/trace\//.test(location.hash) && history.replaceState) { history.replaceState(history.state, "", "#/graph" + (/^case:/.test(TZ.id) ? "" : "/" + encodeURIComponent(TZ.id))); if (window.backBrain) window.backBrain.moved(); }
     S.rotating = TZ.rotated; TZ = null; pulses.length = 0;
     viewDiagram(false);
     updateActive(); computePath(S.selId); rearrange(0.2);

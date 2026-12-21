@@ -1,3 +1,4 @@
+import { CRUMBS_JS } from "./viewer-back.js";
 import { DESCEND_JS, DEPENDS_JS, CODE_IMPACT_JS, IMPACT_JS, ASCEND_JS } from "@flowbrain/core";
 import { VIEWER_IMPACT_JS } from "./viewer-impact.js";
 
@@ -47,7 +48,7 @@ export const MAP_JS =
 (function () {
   "use strict";
   var V = window.viewerBrain, P = window.productBrain, D = V.D, byId = V.byId, esc = V.esc, color = V.color;
-  var cards = D.features || [], deps = D.dependencies || [], BRAINS = D.brains || [];
+${CRUMBS_JS}  var cards = D.features || [], deps = D.dependencies || [], BRAINS = D.brains || [];
   var byCard = {};
   cards.forEach(function (f) { byCard[f.id] = f; });
   // Symbols of the code index (classes, methods, functions, hooks…): they are not graph nodes, but they also have
@@ -495,7 +496,7 @@ export const MAP_JS =
   function showCard(id, tab) {
     var n = byId[id];
     brainCurrent = brainOf(id);
-    if (!n) { rootImpact.innerHTML = '<a class="back" href="#/impact">← ' + L("Impact", "Impacto") + "</a><h1>" + L("That piece does not exist", "No existe esa pieza") + '</h1><p class="empty"><code>' + esc(id) + "</code></p>"; return; }
+    if (!n) { rootImpact.innerHTML = crumbs([[L("Impact", "Impacto"), "#/impact"], [id]]) + "<h1>" + L("That piece does not exist", "No existe esa pieza") + '</h1><p class="empty"><code>' + esc(id) + "</code></p>"; return; }
     var at = n.at || {}, t = n.t, parts = [];
     var brain = BRAINS.length > 1 && n.c !== undefined ? BRAINS[n.c].name : null;
     var draft = /^(Borrador|Draft):/.test(n.r || ""), summary = n.r && !draft ? n.r : null;
@@ -552,7 +553,7 @@ export const MAP_JS =
     var rel = relations(id), rules = window.piecesBrain ? window.piecesBrain.rules(id) : [];
     var code = simsOfFile[id] ? parts.pop() : "", on = /^(code|tests|trace|impact)$/.test(tab || "") && !(tab === "code" && !code) && !(tab === "tests" && !rules.length) ? tab : "summary";
     var body = on === "code" ? '<div class="card-technical">' + code + "</div>" : on === "tests" ? rulesHtml(rules) : on === "trace" ? traceBox(id) : on === "impact" ? window.pieceBrain.impact(id) : null;
-    rootImpact.innerHTML = '<a class="back" href="javascript:history.back()">← ' + L("Back", "Volver") + "</a>" +
+    rootImpact.innerHTML = crumbs([[L("Features", "Funcionalidades"), "#/features"], [n.n]]) +
       '<h1>' + pointT(t) + " " + esc(n.n) + "</h1>" +
       '<p class="subtitle">' + esc(TYPE[t] || t) + (byCard[id] ? ' · <a href="#/f/' + encodeURIComponent(id) + '">' + L("product card", "ficha de producto") + "</a>" : "") + ' · <a href="#/impact/' + encodeURIComponent(id) + '">' + L("impact", "impacto") + '</a> · <a href="#/graph/' + encodeURIComponent(id) + '">' + L("3D map", "mapa 3D") + "</a></p>" +
       (summary ? '<p class="summary">' + esc(summary) + "</p>" : "") +
@@ -626,6 +627,7 @@ export const MAP_JS =
     // Navigation between screens is drawn in the same container as the features.
     if (window.specsBrain && window.specsBrain.leave) window.specsBrain.leave();
     var tabName = view === "product" && /^\/(screens|p\/)/.test(h) ? "screens" : view;
+    if (window.backBrain) window.backBrain.enter(view);
     if (SH) SH.route(view, h);
     Object.keys(views).forEach(function (k) { if (views[k]) views[k].classList.toggle("hidden", k !== view); });
     document.getElementById("presets").classList.toggle("hidden", view !== "graph");

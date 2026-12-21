@@ -1,3 +1,4 @@
+import { CRUMBS_JS } from "./viewer-back.js";
 /**
  * "Changes" (`#/changes`) and "Change detail" (`#/change/<id>[/code|/tests|/map][?case=<id>&file=<path>]`): what is open in
  * the project's repositories (pull requests, branches with no pull request, worktrees), what each one lacks to be approved
@@ -18,7 +19,7 @@ export const CHANGES_JS = String.raw`
 (function () {
   "use strict";
   var V = window.viewerBrain, D = V.D || {}, esc = V.esc;
-  var root = document.getElementById("changes");
+${CRUMBS_JS}  var root = document.getElementById("changes");
   if (!root) return;
   var ED = window.FLOWBRAIN_EDITING || null, PD = window.requestBrain || null;
   var say = window.changesSay || function (t) { return String(t); };
@@ -418,8 +419,9 @@ export const CHANGES_JS = String.raw`
   }
   var missingRules = function (A) { var seen = {}, n = 0; A.cases.forEach(function (c) { c.rules.forEach(function (r) { var k = ruleOf(c, r).k; if (!seen[k]) { seen[k] = true; if (r.missing) n++; } }); }); return n; };
 
+  var titleOf = function (c) { return c.title || c.branch || L("detached commit ", "commit suelto ") + String(c.head || "").slice(0, 7); };
   function headHtml() {
-    var e = DET[CUR.id], back = '<a class="ch-s" href="#/changes">← ' + L("Changes", "Cambios") + "</a>";
+    var e = DET[CUR.id], back = crumbs([[L("Changes", "Cambios"), "#/changes"], [e && e.data ? titleOf(e.data.change) : CUR.id]]);
     if (!e || !e.data) {
       if (e && e.error) return '<div class="ch-col" style="gap:10px">' + back + '<div class="ch-err" role="alert">' + L("This change could not be read: ", "No se pudo leer este cambio: ") + esc(e.error) + " " + L("It may no longer exist (a closed pull request or a deleted branch).", "Puede que ya no exista (un PR cerrado o una rama borrada).") + ' <button type="button" class="ch-b" data-a="retry-detail" data-f="retry">' + L("Try again", "Reintentar") + "</button></div></div>";
       return '<div class="ch-col" style="gap:10px">' + back + '<p class="ch-mid" role="status">' + L("Reading the change…", "Leyendo el cambio…") + "</p></div>";
@@ -1888,6 +1890,8 @@ export const CHANGES_JS = String.raw`
     };
   }
   window.changesBrain = {
+    // The title of a change by its address, if it was read.
+    title: function (hash) { var m = /^#\/change\/(.+?)(?:\/(?:code|tests|map))?(?:\?.*)?$/.exec(hash), e = m && DET[dec(m[1])]; return e && e.data ? titleOf(e.data.change) : ""; },
     show: show, reload: function () { loadList(true); }, peek: peek, open: openOnes, watch: function (f) { WATCH.push(f); },
     all: function () { return (LIST ? LIST.changes : []).map(function (c) { return { title: c.title || c.branch || "", sub: [c.number != null ? "#" + c.number : "", c.repoName, c.branch].filter(Boolean).join(" · "), href: href("", null, c.id) }; }); }
   };

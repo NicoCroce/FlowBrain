@@ -2,7 +2,7 @@ import { attr, bilingual } from "./locale.js";
 
 /**
  * What surrounds every screen: the side menu with what is pending in each one, the search of the whole project, the brain
- * that is followed, Home and the bar to go back from the map. It sets `window.shellBrain`:
+ * that is followed, Home and the bar of the map. It sets `window.shellBrain`:
  * - `route(view, hash)`: the router tells it which screen is about to be drawn;
  * - `home()`: draws Home;
  * - `big(id, name)`: opens a trace that was embedded in a screen at full size, with the way back;
@@ -189,7 +189,7 @@ export const SHELL_JS = String.raw`
   try { saved = typeof localStorage !== "undefined" ? localStorage.getItem(KEY) : null; } catch (e) { /* no storage */ }
   openMenu(!narrow() && saved !== "closed", true);
   ["menu-btn", "menu-open"].forEach(function (id) { if (el(id)) el(id).addEventListener("click", function () { openMenu(!body.classList.contains("with-menu"), narrow()); }); });
-  // Entering by the menu starts over: there is nowhere to go back to.
+  // Entering the map by the menu is not seeing a trace at full size.
   var FROMMENU = false;
   menu.addEventListener("click", function (ev) {
     var a = ev.target && ev.target.closest ? ev.target.closest("a") : null;
@@ -200,31 +200,24 @@ export const SHELL_JS = String.raw`
     if (a.getAttribute("href") === location.hash && window.brainI18n && window.brainI18n.repaint) window.brainI18n.repaint();
   });
 
-  // ---------- The bar of the map, with the way back ----------
+  // ---------- The bar of the map: a trace seen at full size goes back to its screen ----------
   var LAST = null, BACK = null, BIG = null;
-  function nameOfPlace(view, h) {
-    var m = /^\/(?:f|p|n|impact)\/([^?]+?)(?:\/(?:affects|depends))?$/.exec(h), id = m ? m[1] : "";
-    if (id && byId[id]) return byId[id].n;
-    if (/^\/c\//.test(h) && window.caseBrain) return window.caseBrain.name(h.slice(3)) || L("the use case", "el caso de uso");
-    var s = menu.querySelector('[data-view="' + view + '"] .sb-name');
-    return s ? s.textContent : L("the previous screen", "la pantalla anterior");
-  }
   function mapBar() {
     var e = el("map-from");
     if (!e) return;
-    e.innerHTML = BACK ? '<button type="button" class="btn" data-shell="back">← ' + (BACK.big ? L("Back to normal size", "Volver al tamaño normal") : L("Back to ", "Volver a ") + esc(BACK.name)) + "</button>" + (BACK.big ? '<span class="from">' + L("Trace of “" + esc(BACK.big) + "”, full size", "Recorrido de «" + esc(BACK.big) + "», en grande") + "</span>" : "") : "<h1>" + L("3D map", "Mapa 3D") + "</h1>";
+    e.innerHTML = BACK ? '<button type="button" class="btn" data-shell="back">← ' + L("Back to normal size", "Volver al tamaño normal") + '</button><span class="from">' + L("Trace of “" + esc(BACK.big) + "”, full size", "Recorrido de «" + esc(BACK.big) + "», en grande") + "</span>" : "<h1>" + L("3D map", "Mapa 3D") + "</h1>";
   }
   function route(view, h) {
     V.release();
     if (view === "graph") {
       if (FROMMENU) BACK = null;
-      else if (LAST && LAST.view !== "graph") BACK = { hash: LAST.hash, name: LAST.name, big: BIG };
+      else if (LAST && LAST.view !== "graph") BACK = BIG ? { hash: LAST.hash, big: BIG } : null;
       mapBar();
       mapBrain();
     }
     if (el("map-bar")) el("map-bar").classList.toggle("hidden", view !== "graph");
     FROMMENU = false; BIG = null;
-    LAST = { view: view, hash: location.hash, name: nameOfPlace(view, h) };
+    LAST = { view: view, hash: location.hash };
     menu.querySelectorAll("a").forEach(function (a) { var on = a.getAttribute("data-view") === (/^\/n\//.test(h) ? "product" : view); a.classList.toggle("active", on); if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
     refresh();
   }
@@ -358,7 +351,7 @@ export const SHELL_JS = String.raw`
 
   document.addEventListener("click", function (ev) {
     var b = ev.target && ev.target.closest ? ev.target.closest("[data-shell]") : null, k = b ? b.getAttribute("data-shell") : "";
-    if (k === "back" && BACK) location.hash = BACK.hash || "#/";
+    if (k === "back" && BACK) { if (window.backBrain && window.backBrain.from() === BACK.hash) window.history.back(); else location.hash = BACK.hash || "#/"; }
     if (k === "map") FROMMENU = true;
     if (k === "all") { ALL = !ALL; showHome(); }
   });

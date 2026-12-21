@@ -1,3 +1,4 @@
+import { CRUMBS_JS } from "./viewer-back.js";
 import { MARKDOWN_JS } from "./viewer-markdown.js";
 /**
  * The viewer's product view: feature catalog and the card of each. It runs in the browser over the
@@ -14,7 +15,7 @@ export const PRODUCT_JS = MARKDOWN_JS + String.raw`
 (function () {
   "use strict";
   var V = window.viewerBrain, D = V.D, byId = V.byId, esc = V.esc;
-  // Language (dec. 214): every visible text is built when painting with L(English, Spanish).
+${CRUMBS_JS}  // Language (dec. 214): every visible text is built when painting with L(English, Spanish).
   var L = function (en, es) { return window.brainI18n && window.brainI18n.lang === "es" ? es : en; };
   var num = function (n) { return Number(n).toLocaleString(window.brainI18n && window.brainI18n.lang === "es" ? "es" : "en"); };
   var cards = D.features || [];
@@ -431,7 +432,7 @@ export const PRODUCT_JS = MARKDOWN_JS + String.raw`
       : '<p class="notice">' + L("No tests found for this feature: no test file lives in its code or imports one of its files. If there are some and the index predates this version, they show up after you reindex.", "No se encontraron tests de esta funcionalidad: ningún archivo de test vive en su código ni importa un archivo suyo. Si los hay y el índice es anterior a esta versión, se ven al reindexar.") + "</p>";
 
     var PB = window.pieceBrain, on = /^(code|tests|trace|impact)$/.test(tab || "") && PB ? tab : "summary", cs = casesHtml([f], true);
-    var head = '<a class="back" href="#/features">← ' + L("Features", "Funcionalidades") + "</a>" +
+    var head = crumbs([[L("Features", "Funcionalidades"), "#/features"], [n.n]]) +
       "<h1>" + esc(n.n) + "</h1>" + inBrains(f) +
       (pending(n.r) ? '<div class="sp-heading ft-request"><p class="subtitle pending">' + L("No description yet", "Sin descripción todavía") + "</p>" + button("f|" + id, L("Request description", "Pedir descripción")) + "</div>" : '<p class="subtitle">' + esc(n.r) + "</p>") +
       (PB ? PB.tabs("#/f/" + encodeURIComponent(id), on, [["summary", L("Summary", "Resumen")], ["code", L("Code", "Código"), num(f.files)], ["tests", L("Tests", "Pruebas"), num(totalCases)], ["trace", L("Trace", "Recorrido")], ["impact", L("Impact", "Impacto")]]) : "");

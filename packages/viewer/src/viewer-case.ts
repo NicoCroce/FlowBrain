@@ -1,3 +1,4 @@
+import { CRUMBS_JS } from "./viewer-back.js";
 /**
  * The card of a use case (`#/c/<feature>|<case>`): the same tabs as a feature, only with what belongs to the case. Where it
  * starts is the code its rules name, in every brain; from there the trace gives its screens, endpoints and tables, and the
@@ -12,7 +13,7 @@ export const CASE_JS = String.raw`
 (function () {
   "use strict";
   var V = window.viewerBrain, D = V.D, byId = V.byId || {}, esc = V.esc, root = document.getElementById("product");
-  var L = function (en, es) { return window.brainI18n && window.brainI18n.lang === "es" ? es : en; };
+${CRUMBS_JS}  var L = function (en, es) { return window.brainI18n && window.brainI18n.lang === "es" ? es : en; };
   var num = function (n) { return Number(n).toLocaleString(window.brainI18n && window.brainI18n.lang === "es" ? "es" : "en"); };
   var pl = function (n, en1, en2, es1, es2) { return num(n) + " " + (n === 1 ? L(en1, es1) : L(en2, es2)); };
   var name = function (id) { return byId[id] ? byId[id].n : id; };
@@ -206,7 +207,7 @@ export const CASE_JS = String.raw`
     if (!c) { root.innerHTML = "<p>" + L("There's no use case ", "No existe el caso de uso ") + "<code>" + esc(key) + '</code>. <a href="#/features">' + L("Back to Features", "Volver a Funcionalidades") + "</a></p>"; return; }
     var on = /^(code|tests|trace|impact)$/.test(tab || "") ? tab : "summary", id = ID + c.k, tr = V.traceOf ? V.traceOf(id) : null, seen = {}, nt = 0;
     c.rules.forEach(function (r) { r.e.tests.forEach(function (t) { var k = t.file + "|" + t.line + "|" + t.case; if (!seen[k]) { seen[k] = true; nt++; } }); });
-    var head = '<a class="back" href="#/f/' + encodeURIComponent(c.feature) + '">← ' + esc(c.featureName) + '</a><p class="cu-kind">' + L("Use case", "Caso de uso") + "</p><h1>" + esc(c.name) + '</h1><div class="cu-meta">' +
+    var head = crumbs([[L("Features", "Funcionalidades"), "#/features"], [c.featureName, "#/f/" + encodeURIComponent(c.feature)], [c.name]]) + '<p class="cu-kind">' + L("Use case", "Caso de uso") + "</p><h1>" + esc(c.name) + '</h1><div class="cu-meta">' +
       (c.who ? "<span>" + L("Who: ", "Quién: ") + esc(c.who) + "</span>" : "") + '<span class="fd-state ' + c.cls + '">' + esc(c.txt) + "</span>" +
       c.brains.filter(Boolean).map(function (b) { var cc = V.brainColor ? V.brainColor(b) : ""; return '<span class="chip">' + (cc ? '<span class="pc" style="background:' + cc + '"></span>' : "") + esc(b) + "</span>"; }).join("") + "</div>" +
       PB.tabs(href2(c.k), on, [["summary", L("Summary", "Resumen")], ["code", L("Code", "Código"), num(pieces(c).length)], ["tests", L("Tests", "Pruebas"), num(nt)], ["trace", L("Trace", "Recorrido")], ["impact", L("Impact", "Impacto")]]);

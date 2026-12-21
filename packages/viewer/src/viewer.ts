@@ -20,6 +20,7 @@ import { UNASSIGNED_JS } from "./viewer-unassigned.js";
 import { attr, bilingual, LOCALE_JS, LOCALE_SWITCH } from "./locale.js";
 import { CASE_CSS, CASE_JS } from "./viewer-case.js";
 import { PIECES_CSS, PIECES_JS } from "./viewer-pieces.js";
+import { BACK_CSS, BACK_HTML, BACK_JS } from "./viewer-back.js";
 import { MENU_HTML, MENU_OPENER, SHELL_CSS, SHELL_JS } from "./viewer-shell.js";
 
 /**
@@ -606,7 +607,7 @@ ${SPOTLIGHT_CSS}
   .m3-left, .m3-right, .right { border: 0; border-bottom: 1px solid #1A1F2B; }
   .header-tools { margin-left: 0; justify-content: flex-start; }
 }
-${PIECES_CSS}${CASE_CSS}${SHELL_CSS}
+${PIECES_CSS}${CASE_CSS}${SHELL_CSS}${BACK_CSS}
 </style>
 </head>
 <body>
@@ -614,6 +615,7 @@ ${PIECES_CSS}${CASE_CSS}${SHELL_CSS}
   ${MENU_OPENER}
   <a class="mark" id="mark" href="#/"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#9DB4FF" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="7" r="2.2"></circle><circle cx="18" cy="6" r="1.6"></circle><circle cx="12" cy="17" r="3"></circle><path d="M7.8 8.4l2.6 6M16.8 7.2l-3.4 7.4M8.2 7l8.2-.8"></path></svg>FlowBrain</a>
   <select id="shell-project" class="hidden" ${attr("aria-label", "Project", "Proyecto")}></select>
+  ${BACK_HTML}
   <button type="button" id="find-btn" class="btn"><span ${bilingual("Search a piece, rule, file or change", "Buscar una pieza, regla, archivo o cambio")}</span><kbd>Ctrl K</kbd></button>
   <select id="shell-brain" class="hidden" ${attr("aria-label", "Brain", "Cerebro")}></select>
   <div class="header-tools">
@@ -719,6 +721,7 @@ ${safeInScript(SPECS_JS)}</script>
 <script>${safeInScript(PIECES_JS)}</script>
 <script>${safeInScript(CASE_JS)}</script>
 <script>${safeInScript(SHELL_JS)}</script>
+<script>${safeInScript(BACK_JS)}</script>
 <script>${safeInScript(MAP_JS)}</script>
 </body>
 </html>

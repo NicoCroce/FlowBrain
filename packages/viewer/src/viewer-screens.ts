@@ -1,3 +1,4 @@
+import { CRUMBS_JS } from "./viewer-back.js";
 /**
  * Front-end screens in the viewer: the "Screens" section of each feature and the "Navigation" view
  * (`#/screens`, `#/p/<id>`). It shows what wraps each screen (layouts, guards and where they redirect), where it
@@ -8,7 +9,7 @@ export const SCREENS_JS = String.raw`
 (function () {
   "use strict";
   var V = window.viewerBrain, D = V.D, byId = V.byId, esc = V.esc;
-  var P = function () { return window.productBrain; };
+${CRUMBS_JS}  var P = function () { return window.productBrain; };
   var root = document.getElementById("product");
   var screens = D.screens || [], cards = D.features || [];
   var byScreen = {}, cardOf = {}, featsOf = {}, backOf = {}, enter = {};
@@ -304,9 +305,9 @@ export const SCREENS_JS = String.raw`
     var others = x.p.components.filter(function (c) { return c !== x.component; });
     var PB = window.pieceBrain, on = PB && (tab === "trace" || tab === "impact") ? tab : "summary", base = "#/p/" + encodeURIComponent(id);
     var nav = PB ? PB.tabs(base, on, [["summary", L("Summary", "Resumen")], ["trace", L("Trace", "Recorrido")], ["impact", L("Impact", "Impacto")]]) : "";
-    if (on !== "summary") return '<a class="back" href="#/screens">← ' + L("Screens", "Pantallas") + '</a><h1 class="path">' + esc(x.p.path) + "</h1>" + nav + (on === "trace" ? PB.trace(id) : PB.impact(id));
-    return '<div class="card"><div class="text">' +
-      '<a class="back" href="#/screens">← ' + L("Screens", "Pantallas") + "</a>" +
+    var route = crumbs([[L("Screens", "Pantallas"), "#/screens"], [x.p.path]]);
+    if (on !== "summary") return route + '<h1 class="path">' + esc(x.p.path) + "</h1>" + nav + (on === "trace" ? PB.trace(id) : PB.impact(id));
+    return '<div class="card"><div class="text">' + route +
       '<h1 class="path">' + esc(x.p.path) + "</h1>" +
       '<p class="subtitle">' + (x.component ? L("Draws ", "Dibuja ") + "<strong>" + esc(symbolItem(x.component)) + "</strong> · <code>" + esc(file(x.component)) + "</code>" : L("No component detected", "Sin componente detectado")) + "</p>" + nav +
       "<section><h2>" + L("End to end", "De punta a punta") + "</h2>" + tipTip(x) + "</section>" +

@@ -1794,3 +1794,7 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
 364. **2026-12-21 · La pestaña Pruebas muestra los casos igual que Especificaciones.** En una funcionalidad y en un caso de uso había que salir a Especificaciones para ver las reglas, pedir un test, correrlos o decir que algo está mal. Ahora es la misma vista, montada ahí (`specsBrain.mount`), no una copia: mismos bloques y mismos botones.
    - Adentro de una funcionalidad cuentan todos sus cerebros, aunque en Especificaciones se sigan solo algunos, y «Correr tests» corre los de esos cerebros.
    - Se muestra en un solo lugar por vez, y al volver a dibujarse no se cierra lo que estaba abierto.
+365. **2026-12-21 · «Volver» en el encabezado de todas las pantallas.** El «←» llevaba a la pantalla superior, no a donde uno estaba, y la aplicación instalada no tiene la flecha del navegador.
+   - **«← Volver a Checkout · Pruebas»** es un paso atrás del historial del navegador, dice a dónde lleva y deja la pantalla a la altura en que estaba, aunque sus datos lleguen después. Cada entrada del historial guarda de dónde se vino, así que sobrevive a una recarga. Sin a dónde volver, no aparece.
+   - **El «←» de cada pantalla pasa a ser la ruta** («Funcionalidades › Checkout › Registrar el pago»): subir de nivel es otra cosa que volver.
+   - La barra del mapa conserva solo «Volver al tamaño normal», para un recorrido visto en grande.

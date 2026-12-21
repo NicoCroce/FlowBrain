@@ -558,6 +558,9 @@ export const SPECS_JS = String.raw`
   var weightOfRule = function (e) { return (unverified(e) ? 0 : 2) + (e.type === "business" ? 0 : 1); };
   // The case someone came to see from another screen: marked and with its rules open.
   var HERE = "";
+  // The rules a person unfolded or folded stay so on coming back. By case.
+  var OPENED = {};
+  function folded(ev) { var s = ev.target.closest ? ev.target.closest(".sp-rules > summary") : null, d = s && s.parentNode, c = d && d.closest(".sp-case"); if (c) OPENED[c.id.replace("sp-case-", "")] = !d.open; }
   function useCase(P, C) {
     var est = STATUS[C.status], rules = [];
     C.legs.forEach(function (p) { p.rules.forEach(function (e) { rules.push([e, p.f]); }); });
@@ -590,7 +593,7 @@ export const SPECS_JS = String.raw`
       (C.hidden ? '<p class="sp-hidden"><small>' + pl(C.hidden, "more brain", "more brains", "cerebro más", "cerebros más") + L(" outside the chosen ones: ", " fuera de los elegidos: ") + esc(C.allItem.filter(function (p) { return !chosen(p.brain); }).map(function (p) { return p.brain; }).join(", ")) + ".</small></p>" : "") +
       '<table class="sp-legs"><thead><tr><th scope="col">' + L("Brain", "Cerebro") + '</th><th scope="col">' + L("Fulfilled by", "Lo cumple") + '</th><th scope="col">' + L("Verified by", "Lo verifica") + "</th></tr></thead><tbody>" + C.legs.map(function (p) { return rowOfBrain(p, C, missingItem.length); }).join("") + "</tbody></table>" +
       (requestAll + cm.button + right + actionName ? '<div class="sp-actions sp-case-do">' + requestAll + cm.button + right + actionName + "</div>" : "") +
-      (rules.length ? '<details class="tf sp-rules"' + (HERE === C.k || rules.some(function (r) { return fails(r[1], r[0]); }) ? " open" : "") + '><summary>' + pl(rules.length, "rule", "rules", "regla", "reglas") + ": " + esc(rules.slice(0, 3).map(function (r) { return r[0].text.replace(/\.$/, ""); }).join(" · ")) + (rules.length > 3 ? " …" : "") + "</summary>" +
+      (rules.length ? '<details class="tf sp-rules"' + ((OPENED[C.k] === undefined ? HERE === C.k || rules.some(function (r) { return fails(r[1], r[0]); }) : OPENED[C.k]) ? " open" : "") + '><summary>' + pl(rules.length, "rule", "rules", "regla", "reglas") + ": " + esc(rules.slice(0, 3).map(function (r) { return r[0].text.replace(/\.$/, ""); }).join(" · ")) + (rules.length > 3 ? " …" : "") + "</summary>" +
         '<ul class="list">' + rules.map(function (r, i) { return oneRule(r[0], r[1], several, i + 1); }).join("") + "</ul></details>" : "") + "</li>";
   }
 
@@ -1151,6 +1154,7 @@ export const SPECS_JS = String.raw`
     if (action === "request") { var prefix = k.slice(0, k.indexOf("|")); PD.add({ group: "group", write: "write", fix: "fix" }[prefix] || prefix, k); return; }
   }
   root.addEventListener("click", function (ev) {
+    folded(ev);
     if (fl.handle(ev, "click")) return;
     var b = ev.target.closest ? ev.target.closest("[data-action]") : null;
     if (b && !b.disabled) actionName(b);
@@ -1174,6 +1178,7 @@ export const SPECS_JS = String.raw`
     root.innerHTML = "";
     ITEMS = null; PRODUCT = choose(build());
     el.addEventListener("click", function (ev) {
+      folded(ev);
       var b = ev.target.closest ? ev.target.closest("[data-action]") : null;
       if (!b) return;
       ev.stopPropagation();

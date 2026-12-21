@@ -56,6 +56,8 @@ It opens `http://localhost:4770` with every project that has FlowBrain on your m
 
 When FlowBrain changes or there is a new version, a button appears in the header to restart or update.
 
+In the header of each project, *Back to…* goes back step by step the way you came, at the same height of each screen.
+
 It installs as an app from the browser (Settings says how) and, if you want, starts with the computer. Only your machine can open it. Taking a project off the list deletes nothing from its folder. The terminal menu stays the same: use whichever you prefer.
 
 ## The questions you can ask
