@@ -260,7 +260,8 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .kv pre { margin: 0; white-space: pre-wrap; font-size: 12px; }
 .summary { max-width: 820px; color: var(--light); }
 .steps li { border-left: 2px solid var(--border2); margin-bottom: 6px; }
-.card { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 32px; }
+/* The side goes below when there is no room for both, as with the agent's panel open. */
+.card { display: flex; flex-wrap: wrap; gap: 20px 32px; } .card > .text { flex: 999 1 380px; min-width: 0; } .card > :not(.text) { flex: 1 1 320px; min-width: 0; }
 .card .text { line-height: 1.6; }
 .card .text blockquote { margin: 0; padding: 8px 14px; border-radius: 10px; background: var(--card); color: var(--mid); }
 .card section { margin-bottom: 18px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
@@ -598,7 +599,7 @@ a.nb { text-decoration: none; }
 ${CHANGES_CSS}
 ${SPOTLIGHT_CSS}
 @media (max-width: 900px) {
-  .card { grid-template-columns: 1fr; }
+  .card > .text { flex-basis: 100%; }
   #app { grid-template-columns: 1fr; grid-template-rows: auto 70vh auto; height: auto; }
   #m3-handle, #m3-left-btn, #m3-border, #app.left-folded #m3-border { display: none; }
   #app.left-folded { grid-template-columns: 1fr; }
