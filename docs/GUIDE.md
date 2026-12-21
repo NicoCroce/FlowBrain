@@ -45,6 +45,17 @@ flowbrain
 
 Every option runs the same commands you can type by hand (`flowbrain --help` lists them all). The menu, the help and the files FlowBrain creates are in English; Spanish is available as a second language.
 
+### Or the app, with all your projects: `flowbrain app`
+
+It opens `http://localhost:4770` with every project that has FlowBrain on your machine. From there you can:
+
+- **Open** the viewer of any of them and switch with the selector in the header, without starting anything.
+- **Import** a folder. If it already has `.flowbrain/` it is added as it is; if not, it shows the repositories it found, you choose which ones go in and it indexes them. It can also look for every project inside a folder you point to.
+- **Do what the menu does:** reindex, see the status, answer questions, connect an agent and update.
+- **Analyze the whole project:** the app opens a console with the agent you choose, where it asks you and requests permissions.
+
+It installs as an app from the browser (Settings says how) and, if you want, starts with the computer. Only your machine can open it. Taking a project off the list deletes nothing from its folder. The terminal menu stays the same: use whichever you prefer.
+
 ## The questions you can ask
 
 Each question has an answer in the viewer (for you), in the MCP server (for your agent) and in the CLI.

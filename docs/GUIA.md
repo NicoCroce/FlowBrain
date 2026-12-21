@@ -45,6 +45,17 @@ flowbrain
 
 Cada opción corre los mismos comandos que se pueden escribir a mano (`flowbrain --help` los lista todos). El menú, la ayuda y los archivos que crea FlowBrain están en inglés; el castellano está disponible como segundo idioma.
 
+### O la aplicación, con todos tus proyectos: `flowbrain app`
+
+Abre `http://localhost:4770` con todos los proyectos que tienen FlowBrain en tu máquina. Desde ahí:
+
+- **Abrís** el visor de cualquiera y pasás de uno a otro con el selector del encabezado, sin levantar nada.
+- **Importás** una carpeta. Si ya tiene `.flowbrain/` se suma como está; si no, te muestra los repositorios que encontró, elegís cuáles entran y los indexa. También busca todos los proyectos que haya dentro de una carpeta que indiques.
+- **Hacés lo mismo que en el menú:** reindexar, ver el estado, responder preguntas, conectar un agente y actualizar.
+- **Analizás el proyecto completo:** la app abre una consola con el agente que elijas, donde te pregunta y te pide permisos.
+
+Se instala como aplicación desde el navegador (en Ajustes dice cómo) y, si querés, arranca con la computadora. Solo la puede abrir tu máquina. Quitar un proyecto de la lista no borra nada de su carpeta. El menú de la terminal sigue igual: usá el que prefieras.
+
 ## Las preguntas que podés hacer
 
 Cada pregunta tiene respuesta en el visor (para vos), en el servidor MCP (para tu agente) y en la CLI.

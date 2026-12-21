@@ -95,6 +95,8 @@ flowbrain
 
 In a project that is not set up yet, an assistant does everything in order: it prepares the machine, shows you the sub-repositories it found (with their technology) so you choose which ones go in and how they are grouped, indexes, connects the MCP server and offers the full analysis with the agent you choose (Claude Code, Codex, OpenCode or another: it gives you the prompt to paste). If you stop it, next time it resumes from the first pending step. Once set up, it opens a terminal menu (arrow keys and Enter, or the number) with what you can do there: set up the project (it detects the sub-repositories and builds the brains), analyze it fully with the agent you choose, re-index, open the viewer, see the status, connect the MCP server to an agent and update FlowBrain. The options depend on the state: without `.flowbrain/`, the first thing is to set it up. Each option runs the same commands you can type by hand. See the [guide](https://github.com/NicoCroce/FlowBrain/blob/main/docs/GUIDE.md) for what each one is for.
 
+If you prefer a window, **`flowbrain app`** opens `http://localhost:4770` with all your projects: import, switch between them and do the same as in the menu. The full analysis opens in a console.
+
 Running `flowbrain install` again updates it. Full details, manual installation and CI in [docs/INSTALL.md](https://github.com/NicoCroce/FlowBrain/blob/main/docs/INSTALL.md).
 
 ## How a project gets completed
