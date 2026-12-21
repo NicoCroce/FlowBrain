@@ -11,6 +11,7 @@ import { brainCommand, PACKAGE, VERSION } from "./init.js";
 import { wizard } from "./wizard.js";
 import { setLocale, saveLocale, locale, L, type Locale } from "./locale.js";
 import { closeServer, realDeps, prepareViewer, type ViewerResult } from "./local-viewer.js";
+import { noteProject } from "./projects.js";
 import { askQuestions, readBrainQuestions, type OpenQuestion } from "./questions.js";
 
 /**
@@ -19,7 +20,7 @@ import { askQuestions, readBrainQuestions, type OpenQuestion } from "./questions
  * analyze, reindex, open the viewer. Each option runs the same commands that can be typed by hand.
  */
 
-export type Key = "configure" | "analyze" | "questions" | "reindex" | "viewer" | "status" | "mcp" | "update" | "locale" | "exit";
+export type Key = "configure" | "analyze" | "questions" | "reindex" | "app" | "viewer" | "status" | "mcp" | "update" | "locale" | "exit";
 
 export interface Option {
   key: Key;
@@ -69,6 +70,8 @@ export interface Environment {
   context?: (cwd: string) => Promise<MenuContext>;
   /** Reuses, starts or discards the viewer on localhost (by default, the real `prepareViewer`). */
   localViewer?: (registryPath: string) => Promise<ViewerResult>;
+  /** Opens the app with all the projects (by default, the real one). */
+  openApp?: (registry: string | null) => Promise<void>;
   /** Waits for the Ctrl+C that stops the viewer (by default, the process's SIGINT). */
   waitForCut?: () => Promise<void>;
   /** Stores the language chosen in the menu and returns where (by default, `saveLocale` in the person's preferences). */
@@ -223,6 +226,8 @@ export function options(c: MenuContext): Option[] {
             : L(`version ${c.version}: installs the latest published one`, `versión ${c.version}: instala la última publicada`),
     },
     { key: "locale", title: L("Language: English · switch to Español", "Idioma: castellano · cambiar a English"), detail: L("saved for the next times", "queda guardado para las próximas veces") },
+    // At the end: the numbers of the others do not move.
+    { key: "app", title: L("Open the app", "Abrir la aplicación"), detail: L("all your projects in one window, with these same actions", "todos tus proyectos en una ventana, con estas mismas acciones") },
     { key: "exit", title: L("Quit", "Salir"), detail: "" },
   );
   return out;
@@ -338,6 +343,9 @@ export async function action(o: Option, c: MenuContext, e: Environment): Promise
     case "viewer":
       await openViewer(c, e);
       break;
+    case "app":
+      await openApp(c, e);
+      break;
     case "status":
       show(await e.flowbrain(["status"], c.project));
       break;
@@ -354,16 +362,26 @@ export async function action(o: Option, c: MenuContext, e: Environment): Promise
 }
 
 /** Indexes what is missing or outdated and opens the agent the person picks with the full analysis. */
-async function startAnalysis(c: MenuContext, e: Environment, fromScratch: boolean): Promise<void> {
+async function startAnalysis(c: MenuContext, e: Environment, fromScratch: boolean, picked?: Agent): Promise<void> {
   if (c.missingIndex.length || c.oldIndex?.length) {
     e.write(L("First indexing what is missing…\n", "Primero indexo lo que falta…\n"));
     const r = await e.flowbrain(["brains", "apply"], c.project);
     e.write(r.stdout + (r.stderr ? r.stderr : ""));
   }
-  const agent = await chooseAgent(c, e, "analyze");
+  const agent = picked ?? (await chooseAgent(c, e, "analyze"));
   await analyzeWith(agent, analysisPrompt(fromScratch), c, e);
   // Whatever the agent asked or did not, FlowBrain asks what is still open (dec. 328): it does not depend on the model.
   if (agent) await offerQuestions(c, e);
+}
+
+/** `flowbrain menu --analyze <agent>`: what the app opens in a console. The person already chose everything there. */
+export async function analyzeNow(cwd: string, e: Environment, agent: string, fromScratch: boolean): Promise<void> {
+  const c = await (e.context ?? menuContext)(cwd), a = AGENTS.find((x) => x.id === agent);
+  if (!c.registry || !a) {
+    e.write(c.registry ? L(`No such agent: ${agent}\n`, `No existe el agente: ${agent}\n`) : L("The project has to be set up before analyzing it.\n", "Antes de analizar hay que configurar el proyecto.\n"));
+    return;
+  }
+  await startAnalysis(c, e, fromScratch || !!c.oldAnalysis?.length, a);
 }
 
 /** The questions as the command lists them; none if it fails (a project without an index yet). */
@@ -491,8 +509,31 @@ export async function openViewer(c: MenuContext, e: Environment): Promise<void> 
   );
 }
 
+/**
+ * The app with all the projects. It starts on its own and stays running after the menu closes: it is stopped from its own
+ * Settings. This project is added to its list.
+ */
+async function openApp(c: MenuContext, e: Environment): Promise<void> {
+  if (e.openApp) return e.openApp(c.registry);
+  const { APP_PORT, openInBrowser, selfCommand, whoIsThere } = await import("./app.js");
+  if (c.registry) await noteProject(c.registry);
+  const url = `http://localhost:${APP_PORT}/`;
+  if (!(await whoIsThere(APP_PORT))) {
+    const [program, ...args] = [...selfCommand(), "app", "--no-open", "--lang", locale()];
+    spawnCommand(program!, args, { stdio: "ignore", detached: true, windowsHide: true }).on("error", () => {}).unref();
+    for (let i = 0; i < 60 && !(await whoIsThere(APP_PORT)); i++) await new Promise((r) => setTimeout(r, 250));
+  }
+  const there = await whoIsThere(APP_PORT);
+  if (there !== "app" && there !== "old") {
+    e.write(L(`The app could not start on port ${APP_PORT}: run flowbrain app to see why.\n`, `La aplicación no pudo arrancar en el puerto ${APP_PORT}: corré flowbrain app para ver por qué.\n`));
+    return;
+  }
+  openInBrowser(url);
+  e.write(L(`FlowBrain is open at ${url}\nIt keeps running when you close this menu; it is stopped from its Settings.\n`, `FlowBrain está abierto en ${url}\nSigue corriendo cuando cerrás este menú; se detiene desde sus Ajustes.\n`));
+}
+
 /** FlowBrain repo when running from the code (version "dev"). */
-const repoFlowbrain = () => resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+export const repoFlowbrain = () => resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 /** Updates FlowBrain. Returns false when the new version's menu took over (this one, with the old code, closes). */
 async function update(c: MenuContext, e: Environment): Promise<boolean> {

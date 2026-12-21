@@ -89,13 +89,13 @@ export interface ViewerServer {
   url(): string;
 }
 
-class ErrorHttp extends Error {
+export class ErrorHttp extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
   }
 }
 
-async function bodyJson(req: IncomingMessage, max = MAX_BODY): Promise<Record<string, unknown>> {
+export async function bodyJson(req: IncomingMessage, max = MAX_BODY): Promise<Record<string, unknown>> {
   if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) throw new ErrorHttp(415, "the body must be application/json");
   const parts: Buffer[] = [];
   let total = 0;
@@ -120,7 +120,21 @@ const requestBrain = (registry: Registry, name: unknown) => {
 };
 
 /** The server, not yet listening. `folder` is the registry's (`.flowbrain`). */
-export function createViewerServer(folder: string, options: { token?: string; agent?: Agent; changes?: ChangesService; specs?: SpecsTests; findAgents?: boolean } = {}): ViewerServer {
+/** One project's viewer without its own server: the page and its `/api/…`. The app (`app.ts`) serves several at once. */
+export interface ProjectViewer {
+  folder: string;
+  token: string;
+  answer(req: IncomingMessage, url: URL): Promise<Answer>;
+  close(): void;
+}
+
+export interface Answer {
+  status?: number;
+  html?: string;
+  json?: unknown;
+}
+
+export function createProjectViewer(folder: string, options: { token?: string; agent?: Agent; changes?: ChangesService; specs?: SpecsTests; findAgents?: boolean } = {}): ProjectViewer {
   const token = options.token ?? randomBytes(32).toString("hex");
   const folderReal = realPath(folder);
   /** Brains with declarations in `calls.yaml` that have not yet entered the index. */
@@ -171,19 +185,11 @@ export function createViewerServer(folder: string, options: { token?: string; ag
     })));
     return [...out.values()].map((x) => ({ ...x, brains: x.brains.sort() })).sort((a, b) => (a.name < b.name ? -1 : 1));
   };
-  const port = () => (server.address() as { port: number } | null)?.port ?? 0;
-  const own = () => new Set([`127.0.0.1:${port()}`, `localhost:${port()}`]);
-
-  const tokenValid = (req: IncomingMessage) => {
-    const t = req.headers["x-flowbrain-token"];
-    if (typeof t !== "string" || t.length !== token.length) return false;
-    return timingSafeEqual(Buffer.from(t), Buffer.from(token));
-  };
 
   // The tests of the rules (Specifications): only when the person asks.
   const specs = options.specs ?? createSpecsTests(() => readRegistry(folder));
 
-  async function handle(req: IncomingMessage, url: URL, registry: Registry): Promise<{ status?: number; html?: string; json?: unknown }> {
+  async function handle(req: IncomingMessage, url: URL, registry: Registry): Promise<Answer> {
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
       const html = await viewerHtml(registry);
       if (html === null) throw new ErrorHttp(409, "no brain is compiled: run flowbrain brains apply");
@@ -192,7 +198,7 @@ export function createViewerServer(folder: string, options: { token?: string; ag
       return { html: html.replace(DATA_MARK, `<script>window.FLOWBRAIN_EDITING=${editing};</script>\n${DATA_MARK}`) };
     }
     if (!url.pathname.startsWith("/api/")) throw new ErrorHttp(404, "not found");
-    if (!tokenValid(req)) throw new ErrorHttp(403, "the edit token is missing or is not this session's: reload the page");
+    if (!tokenValid(req, token)) throw new ErrorHttp(403, "the edit token is missing or is not this session's: reload the page");
     // Whoever has just signed in to an agent and asks again is not told the same.
     if (req.method === "POST" && url.pathname.startsWith("/api/agent") && !url.pathname.endsWith("/cancel")) await lookAgents();
     // The token goes to a file only its owner reads; it is never answered back nor written in a log.
@@ -488,40 +494,70 @@ export function createViewerServer(folder: string, options: { token?: string; ag
     throw new ErrorHttp(404, "not found");
   }
 
+  return {
+    folder: folderReal,
+    token,
+    answer: async (req, url) => {
+      if (ROUTE_ALIASES[url.pathname]) url.pathname = ROUTE_ALIASES[url.pathname]!;
+      // Without a token or registry: the menu asks whether a FlowBrain viewer for its registry is already on a port, and reuses it.
+      if (req.method === "GET" && url.pathname === "/api/who") return { json: { flowbrain: true, registry: folderReal, fingerprint: FINGERPRINT } };
+      // The registry is read on every request: if someone edits it by hand, what is on disk counts.
+      return handle(req, url, await readRegistry(folder));
+    },
+    close: () => {
+      changes.close();
+      specs.close();
+    },
+  };
+}
+
+export const tokenValid = (req: IncomingMessage, token: string) => {
+  const t = req.headers["x-flowbrain-token"];
+  if (typeof t !== "string" || t.length !== token.length) return false;
+  return timingSafeEqual(Buffer.from(t), Buffer.from(token));
+};
+
+/** The page is self-contained: nothing from outside, and it only connects to this same server. */
+export const PAGE_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/** A server that only this machine and its own page can use (see the top of the file), whatever it answers. */
+export function localServer(answer: (req: IncomingMessage, url: URL) => Promise<Answer & { type?: string; body?: string | Buffer }>, policy = PAGE_POLICY): Server {
   const server = createServer((req, res: ServerResponse) => {
-    const respond = (status: number, type: string, body: string) => {
+    const respond = (status: number, type: string, body: string | Buffer) => {
       res.writeHead(status, {
-        "content-type": `${type}; charset=utf-8`,
+        "content-type": /^(?:text|application)\//.test(type) ? `${type}; charset=utf-8` : type,
         "cache-control": "no-store",
         "x-content-type-options": "nosniff",
         "referrer-policy": "no-referrer",
-        // The page is self-contained: nothing from outside, and it only connects to this same server.
-        "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "content-security-policy": policy,
       });
       res.end(body);
     };
     void (async () => {
       try {
+        const port = (server.address() as { port: number } | null)?.port ?? 0;
         const host = req.headers.host ?? "";
-        if (!own().has(host)) throw new ErrorHttp(403, "this server only serves 127.0.0.1");
+        if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) throw new ErrorHttp(403, "this server only serves 127.0.0.1");
         const origin = req.headers.origin;
         if (origin !== undefined && origin !== `http://${host}`) throw new ErrorHttp(403, "request from another origin");
-        const url = new URL(req.url ?? "/", `http://${host}`);
-        if (ROUTE_ALIASES[url.pathname]) url.pathname = ROUTE_ALIASES[url.pathname]!;
-        // Without a token or registry: the menu asks whether a FlowBrain viewer for its registry is already on a port, and reuses it.
-        if (req.method === "GET" && url.pathname === "/api/who") return respond(200, "application/json", JSON.stringify({ flowbrain: true, registry: folderReal, fingerprint: FINGERPRINT }));
-        // The registry is read on every request: if someone edits it by hand, what is on disk counts.
-        const r = await handle(req, url, await readRegistry(folder));
-        if (r.html !== undefined) respond(200, "text/html", r.html);
-        else respond(200, "application/json", JSON.stringify(r.json));
+        const r = await answer(req, new URL(req.url ?? "/", `http://${host}`));
+        if (r.type !== undefined) respond(r.status ?? 200, r.type, r.body ?? "");
+        else if (r.html !== undefined) respond(r.status ?? 200, "text/html", r.html);
+        else respond(r.status ?? 200, "application/json", JSON.stringify(r.json));
       } catch (e) {
         const status = e instanceof ErrorHttp ? e.status : e instanceof QueryError ? (e.code === "unknown_node" ? 404 : 400) : 500;
         respond(status, "application/json", JSON.stringify({ error: (e as Error).message }));
       }
     })();
   });
-  server.on("close", () => { changes.close(); specs.close(); });
-  return { server, token, url: () => `http://127.0.0.1:${port()}/` };
+  return server;
+}
+
+export function createViewerServer(folder: string, options: Parameters<typeof createProjectViewer>[1] = {}): ViewerServer {
+  const v = createProjectViewer(folder, options);
+  const server = localServer((req, url) => v.answer(req, url));
+  server.on("close", () => v.close());
+  return { server, token: v.token, url: () => `http://127.0.0.1:${(server.address() as { port: number } | null)?.port ?? 0}/` };
 }
 
 /** Starts the server on `127.0.0.1` and waits for it to listen. With `port` 0, the system picks a free one. */

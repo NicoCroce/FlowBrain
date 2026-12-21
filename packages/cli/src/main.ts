@@ -60,7 +60,8 @@ import {
 import { createMulti } from "@flowbrain/mcp";
 import { annotate, BUDGET_HOOK, TARGETS, writeRules, generateRules, hookSessionEnd, hookUserPromptSubmit, repoName, repoOf, type Target } from "@flowbrain/hooks";
 import { draftDir } from "@flowbrain/indexer";
-import { apply, type BrainResult, VIEWER_FILE, ensureGitignore, createRegistry, findRepos, writeViewer, list, propose } from "./brains.js";
+import { repoLine } from "./wizard.js";
+import { apply, type BrainResult, VIEWER_FILE, ensureGitignore, createRegistry, detectRepo, findRepos, folderLanguages, writeViewer, list, propose } from "./brains.js";
 import { doctor, brainState, extractorNotices, folderList, indexedRepos, syncFromMcp, sync, repoStateText, stateText, unlinkedNotices, indexOutdated, analysisOutdated, stampAnalysis } from "./state.js";
 import { evidence } from "./evidence.js";
 import { ANALYSIS_GUIDE, SPECS_GUIDE, STUDY_GUIDE, FEATURES_GUIDE, TESTS_GUIDE, COORDINATOR_GUIDE, COMMAND_NAME, SPECS_NAME, STUDY_NAME, FEATURES_NAME, TESTS_NAME, COORDINATOR_NAME } from "./guide.js";
@@ -82,6 +83,8 @@ Knowledge graph of the system for coding agents. Start with "flowbrain install" 
 Commands:
   (no command) | menu                       terminal menu: set up the project, run the full analysis with Claude
                                             Code, reindex, open the viewer, connect the MCP and update FlowBrain
+  app [--port <n>] [--no-open]              the app: all your projects in one window at http://localhost:4770, with the
+                                            menu's actions; if it already runs, it only opens it
   setup [--mcp] [--no-hooks]                gets the machine ready (command, hooks and Claude Code commands) without
                                             touching any project; with --mcp registers the MCP server again with
                                             this version in the agents that already had it; --no-hooks leaves
@@ -102,6 +105,7 @@ Commands:
                                             --no-hooks leaves ~/.claude untouched;
                                             --no-rules does not write CLAUDE.md / AGENTS.md
   brains                                  lists the brains in the registry (flowbrain.yaml in --root) and their state
+  brains detect <folder> [--json]         lists the repositories in a folder and their technology; writes nothing
   brains propose <folder...>              explores folders and writes a draft flowbrain.yaml with open questions
   brains apply [name]                     creates and indexes the brains in the registry (or just one);
                [--approve-extractors]     --approve-extractors approves the new or changed extractors and runs them
@@ -223,6 +227,8 @@ Grafo de conocimiento del sistema para agentes de código. Empezá con "flowbrai
 Comandos:
   (sin comando) | menu                      menú en la terminal: configurar el proyecto, analizarlo completo con Claude
                                             Code, reindexar, abrir el visor, conectar el MCP y actualizar FlowBrain
+  app [--port <n>] [--no-open]              la aplicación: todos tus proyectos en una ventana, en http://localhost:4770,
+                                            con las acciones del menú; si ya corre, solo la abre
   setup [--mcp] [--no-hooks]                deja lista la máquina (comando, hooks y comandos de Claude Code) sin
                                             tocar ningún proyecto; con --mcp vuelve a registrar el servidor MCP con
                                             esta versión en los agentes que ya lo tenían; --no-hooks no toca
@@ -243,6 +249,7 @@ Comandos:
                                             toca ~/.claude
                                             --no-rules no escribe CLAUDE.md ni AGENTS.md
   brains                                  lista los cerebros del registro (flowbrain.yaml en --root) y su estado
+  brains detect <carpeta> [--json]        lista los repositorios de una carpeta y su tecnologia; no escribe nada
   brains propose <carpeta...>             explora carpetas y escribe un borrador de flowbrain.yaml con preguntas abiertas
   brains apply [nombre]                   crea e indexa los cerebros del registro (o uno solo);
                [--approve-extractors]     --approve-extractors aprueba los extractores nuevos o cambiados y los corre
@@ -537,6 +544,7 @@ export async function execute(
         settings: { type: "string" },
         bin: { type: "string" },
         split: { type: "boolean" },
+        include: { type: "string", multiple: true },
         single: { type: "boolean" },
         version: { type: "boolean", short: "v" },
         mcp: { type: "boolean" },
@@ -663,7 +671,11 @@ export async function execute(
         if (!(await stat(folder).then((x) => x.isDirectory(), () => false))) throw new QueryError("invalid_parameter", L(`folder does not exist: ${folder}`, `no existe la carpeta: ${folder}`));
         // A folder with code but no repos inside: it is the repo itself.
         const found = await findRepos(folder);
-        const paths = found.length ? found : [folder];
+        // `--include` (what the app sends): only the repos the person left in.
+        const chosen = o.include?.map((x) => resolve(folder, x));
+        const unknown = chosen?.find((x) => !(found.length ? found : [folder]).some((f) => samePath(f, x)));
+        if (unknown) throw new QueryError("invalid_parameter", L(`not one of the repositories found in ${folder}: ${unknown}`, `no es uno de los repositorios de ${folder}: ${unknown}`));
+        const paths = chosen?.length ? chosen : found.length ? found : [folder];
         let split = false;
         if (paths.length > 1) {
           if (paths.length > MAX_BRAINS) lines.push(L(`There are ${paths.length} repos and the maximum is ${MAX_BRAINS} brains: they all go in one; group them in ${join(reg, REGISTRY_FILE)}.`, `Hay ${paths.length} repos y el máximo es ${MAX_BRAINS} cerebros: quedan todos en uno; agrupalos en ${join(reg, REGISTRY_FILE)}.`));
@@ -732,6 +744,13 @@ export async function execute(
           L("review the file (group the repos into brains and answer the questions) and run: flowbrain brains apply", "revisá el archivo (agrupá los repos en cerebros y respondé las preguntas) y corré: flowbrain brains apply"),
         ];
         return { code: 0, stdout: lines.join("\n") + "\n", stderr: "" };
+      }
+      if (arg === "detect") {
+        // What there is in a folder before setting it up: nothing is written.
+        const folder = resolve(cwd, positionals[2] ?? ".");
+        const found = await findRepos(folder), repos = [];
+        for (const p of found.length ? found : folderLanguages(folder).length ? [folder] : []) repos.push({ ...(await detectRepo(p)), extensions: folderLanguages(p) });
+        return { code: 0, stdout: o.json ? JSON.stringify({ folder, max: MAX_BRAINS, repos }) + "\n" : repos.map((x) => `${repoLine(x, x.extensions, folder)}\n`).join("") || L("no code found\n", "no encontré código\n"), stderr: "" };
       }
       if (!(await isRegistry(root))) throw new QueryError("invalid_parameter", L(`no ${REGISTRY_FILE} in ${root}; create it with: flowbrain brains propose <folder> --root ${root}`, `no hay ${REGISTRY_FILE} en ${root}; creálo con: flowbrain brains propose <carpeta> --root ${root}`));
       if (arg === "apply") {
@@ -1373,6 +1392,7 @@ if (isMain && process.argv[2] === "serve") {
     const port = values.port === undefined ? undefined : Number(values.port);
     if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535)) throw new Error(L("--port must be a port (0 to 65535)", "--port debe ser un puerto (0 a 65535)"));
     const { serveViewer } = await import("./viewer-server.js");
+    await (await import("./projects.js")).noteProject(folder);
     const s = await serveViewer(folder, port);
     process.stdout.write(
       L(
@@ -1380,6 +1400,23 @@ if (isMain && process.argv[2] === "serve") {
         `Visor con edición en ${s.url()}\nSolo esta máquina puede abrirlo. Lo que se corrige ahí se escribe en ${folder}.\nCtrl+C para cerrarlo.\n`,
       ),
     );
+  } catch (e) {
+    process.stderr.write(`${(e as Error).message}\n`);
+    process.exit(1);
+  }
+} else if (isMain && process.argv[2] === "app") {
+  // The app with all the projects: a server on 127.0.0.1 that keeps running until Ctrl+C or its own Settings.
+  try {
+    const { values } = parseArgs({ args: process.argv.slice(3), options: { port: { type: "string" }, "no-open": { type: "boolean" }, replace: { type: "boolean" }, lang: { type: "string" } } });
+    await resolveLocale({ ...opt("flag", values.lang), env: process.env, cwd: process.cwd() });
+    const port = values.port === undefined ? undefined : Number(values.port);
+    if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) throw new Error(L("--port must be a port (1 to 65535)", "--port debe ser un puerto (1 a 65535)"));
+    const [{ app }, { noteProject }] = await Promise.all([import("./app.js"), import("./projects.js")]);
+    // Opened from inside a project, it is in the list from the start.
+    const here = await findRegistry(process.cwd());
+    if (here) await noteProject(here);
+    const code = await app({ ...opt("port", port), open: values["no-open"] !== true, replace: values.replace === true });
+    if (code >= 0) process.exit(code);
   } catch (e) {
     process.stderr.write(`${(e as Error).message}\n`);
     process.exit(1);
@@ -1396,11 +1433,12 @@ if (isMain && process.argv[2] === "serve") {
   const withoutLang = args.filter((a, i) => !(a === "--lang" || a.startsWith("--lang=") || (i > 0 && args[i - 1] === "--lang")));
   // `menu --after-update`: what the previous version's menu opens right after updating (dec. 322).
   const afterUpdate = withoutLang.length === 2 && withoutLang[0] === "menu" && withoutLang[1] === "--after-update";
-  if (interactive && (withoutLang.length === 0 || (withoutLang.length === 1 && withoutLang[0] === "menu") || afterUpdate)) {
+  const analyze = withoutLang[0] === "menu" && withoutLang[1] === "--analyze" ? withoutLang[2] : undefined;
+  if (interactive && (analyze !== undefined || withoutLang.length === 0 || (withoutLang.length === 1 && withoutLang[0] === "menu") || afterUpdate)) {
     // Without arguments and with a person on the other side: the menu.
     const lang = args.find((a) => a.startsWith("--lang="))?.slice(7) ?? (args.includes("--lang") ? args[args.indexOf("--lang") + 1] : undefined);
     await resolveLocale({ ...opt("flag", lang), env: process.env, cwd: process.cwd() });
-    const { menu, terminal } = await import("./menu.js");
+    const { analyzeNow, menu, terminal } = await import("./menu.js");
     // Each command the menu runs uses the menu's language (which can be changed from there).
     // Reindex progress goes to stderr, in the same terminal: a live line and each brain's summary when it finishes.
     const withProgress = async (a: string[], cwd: string) => {
@@ -1411,6 +1449,12 @@ if (isMain && process.argv[2] === "serve") {
         report.finish();
       }
     };
+    if (analyze !== undefined) {
+      await analyzeNow(process.cwd(), terminal(withProgress), analyze, withoutLang.includes("--from-scratch"));
+      process.exit(0);
+    }
+    const registry = await findRegistry(process.cwd());
+    if (registry) await (await import("./projects.js")).noteProject(registry);
     await menu(process.cwd(), terminal(withProgress), { forceMenu: withoutLang[0] === "menu", afterUpdate });
     process.exit(0);
   }

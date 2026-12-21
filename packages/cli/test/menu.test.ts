@@ -69,7 +69,7 @@ describe("the menu asks what the analysis left open, without a model (dec. 328)"
     expect(options(ready).map((o) => o.key)).not.toContain("questions");
     expect(options({ ...ready, questions: 0 }).map((o) => o.key)).not.toContain("questions");
     const ops = options({ ...ready, questions: 12 });
-    expect(ops.map((o) => o.key)).toEqual(["configure", "analyze", "questions", "reindex", "status", "mcp", "update", "locale", "exit"]);
+    expect(ops.map((o) => o.key)).toEqual(["configure", "analyze", "questions", "reindex", "status", "mcp", "update", "locale", "app", "exit"]);
     expect(ops[2]!.title).toBe("Answer the open questions (12)");
   });
 
@@ -118,13 +118,13 @@ describe("the menu asks what the analysis left open, without a model (dec. 328)"
 describe("menu", () => {
   it("unconfigured: set up first; reindex, viewer and status do not appear", () => {
     const ops = options(base).map((o) => o.key);
-    expect(ops).toEqual(["configure", "analyze", "mcp", "update", "locale", "exit"]);
+    expect(ops).toEqual(["configure", "analyze", "mcp", "update", "locale", "app", "exit"]);
     expect(options(base)[1]!.detail).toContain("sets it up first");
   });
 
   it("configured and with a viewer: all the options, and the status in the header", () => {
     const c = { ...base, registry: "/p/.flowbrain", brains: ["web", "api"], viewer: "/p/.flowbrain/flowbrain.html", mcp: true };
-    expect(options(c).map((o) => o.key)).toEqual(["configure", "analyze", "reindex", "viewer", "status", "mcp", "update", "locale", "exit"]);
+    expect(options(c).map((o) => o.key)).toEqual(["configure", "analyze", "reindex", "viewer", "status", "mcp", "update", "locale", "app", "exit"]);
     const t = draw(c, options(c), 0);
     expect(t).toContain("2 brains: web, api");
     expect(t).toContain("MCP connected");
