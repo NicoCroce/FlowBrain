@@ -54,6 +54,8 @@ It opens `http://localhost:4770` with every project that has FlowBrain on your m
 - **Do what the menu does:** reindex, see the status, answer questions, connect an agent and update.
 - **Analyze the whole project:** the app opens a console with the agent you choose, where it asks you and requests permissions.
 
+When FlowBrain changes or there is a new version, a button appears in the header to restart or update.
+
 It installs as an app from the browser (Settings says how) and, if you want, starts with the computer. Only your machine can open it. Taking a project off the list deletes nothing from its folder. The terminal menu stays the same: use whichever you prefer.
 
 ## The questions you can ask

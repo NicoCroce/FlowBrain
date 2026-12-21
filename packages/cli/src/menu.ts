@@ -123,8 +123,10 @@ let lastCache: Promise<string | null> | undefined;
  * The latest version published on npm, once per menu session; without network or if it takes long, null (the menu does not wait). With
  * `FLOWBRAIN_NO_UPDATE_CHECK` defined it does not query: null without going out to the network.
  */
-export function lastPublished(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+export function lastPublished(env: NodeJS.ProcessEnv = process.env, again = false): Promise<string | null> {
   if (env["FLOWBRAIN_NO_UPDATE_CHECK"] !== undefined) return Promise.resolve(null);
+  // The app runs for days: it asks again.
+  if (again) lastCache = undefined;
   lastCache ??= fetch(`https://registry.npmjs.org/${PACKAGE.replace("/", "%2f")}/latest`, { signal: AbortSignal.timeout(2000) })
     .then((r) => (r.ok ? (r.json() as Promise<{ version?: string }>) : null))
     .then((j) => j?.version ?? null)

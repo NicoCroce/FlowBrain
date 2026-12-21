@@ -38,8 +38,9 @@ export const MENU_HTML = `<nav id="menu" ${attr("aria-label", "Sections", "Secci
 
 export const SHELL_CSS = `
 .menu-icon { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 8px; background: none; color: #B4BBCB; cursor: pointer; } .menu-icon:hover { background: var(--hover); color: #FFFFFF; } #menu-open { display: none; }
-#find-btn { flex: 1 1 200px; max-width: 520px; min-height: 38px; margin: 0 auto; justify-content: space-between; color: var(--mid); font-size: 14px; font-weight: 500; }
-#find-btn kbd { font: 500 12px var(--sans); color: var(--soft); border: 1px solid var(--border2); border-radius: 6px; padding: 0 6px; line-height: 20px; }
+#find-btn { flex: 1 1 200px; min-width: 0; max-width: 520px; min-height: 38px; margin: 0 auto; justify-content: space-between; color: var(--mid); font-size: 14px; font-weight: 500; }
+#find-btn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#find-btn kbd { flex: none; white-space: nowrap; font: 500 12px var(--sans); color: var(--soft); border: 1px solid var(--border2); border-radius: 6px; padding: 0 6px; line-height: 20px; }
 #shell-brain, #shell-project { width: auto; max-width: 220px; min-height: 38px; } #shell-project { field-sizing: content; max-width: 180px; font-weight: 500; }
 #menu { position: fixed; z-index: 4; top: var(--header-height, 59px); left: 0; bottom: 0; width: 236px; overflow-y: auto; padding: 16px 12px; background: var(--panel); border-right: 1px solid var(--border); }
 .sb-first { position: relative; } .sb-first .sb:first-of-type { margin-right: 44px; } #menu-btn { position: absolute; top: 0; right: 0; }

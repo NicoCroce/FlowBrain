@@ -13,6 +13,7 @@ import { commandLine, openConsole } from "./console.js";
 import { brainCommand, PACKAGE, VERSION } from "./init.js";
 import { isLocale, L, locale, saveLocale, setLocale } from "./locale.js";
 import { ANALYSIS_PROMPT, analysisPrompt, menuContext, next, repoFlowbrain } from "./menu.js";
+import { news } from "./news.js";
 import { addProjects, listFolder, projectContext, projectId, projectView, removeProject, savedProjects, searchProjects, type SavedProject } from "./projects.js";
 import { bodyJson, createProjectViewer, ErrorHttp, FINGERPRINT, localServer, PAGE_POLICY, realPath, tokenValid, type Answer, type ProjectViewer, type ViewerServer } from "./viewer-server.js";
 
@@ -224,6 +225,7 @@ export function createApp(options: AppOptions = {}): ViewerServer {
       if (what === "project") return detail(q.get("id"));
       if (what === "folder") return listFolder(text(q.get("path")) ?? homedir()).catch((e: Error) => { throw new ErrorHttp(400, e.message); });
       if (what === "machine") return machine();
+      if (what === "news") return news(env);
       if (what === "questions") {
         const p = await project(q.get("id"));
         return JSON.parse(await ask(["questions", "--json", "--root", join(p.path, PROJECT_FOLDER)], p.path)) as unknown;
@@ -288,6 +290,7 @@ export function createApp(options: AppOptions = {}): ViewerServer {
     if (what === "leave") {
       const how = b["how"] === "restart" ? "restart" : "stop";
       if (jobs.some((j) => j.status === "running")) throw new ErrorHttp(409, L("wait for what is running to finish", "esperá a que termine lo que está corriendo"));
+      if ([...viewers.values()].some((v) => v.busy())) throw new ErrorHttp(409, L("an agent is working on a project: wait for it to finish or cancel it", "hay un agente trabajando en un proyecto: esperá a que termine o cancelalo"));
       setTimeout(() => options.leave?.(how), 200);
       return { ok: true };
     }
@@ -329,7 +332,7 @@ export function createApp(options: AppOptions = {}): ViewerServer {
   const server = localServer(async (req, url) => {
     if (url.pathname.startsWith("/p/")) return viewer(req, url);
     if (req.method === "GET") {
-      if (url.pathname === "/api/who") return { json: { flowbrain: true, app: true, fingerprint: FINGERPRINT } };
+      if (url.pathname === "/api/who") return { json: { flowbrain: true, app: true, fingerprint: FINGERPRINT, process: process.pid } };
       if (files[url.pathname]) return files[url.pathname]!;
       if (url.pathname === "/") return { html: appHtml({ token, locale: locale() }) };
     }

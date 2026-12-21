@@ -54,6 +54,8 @@ Abre `http://localhost:4770` con todos los proyectos que tienen FlowBrain en tu 
 - **Hacés lo mismo que en el menú:** reindexar, ver el estado, responder preguntas, conectar un agente y actualizar.
 - **Analizás el proyecto completo:** la app abre una consola con el agente que elijas, donde te pregunta y te pide permisos.
 
+Cuando FlowBrain cambia o hay una versión nueva, aparece un botón en el encabezado para reiniciar o actualizar.
+
 Se instala como aplicación desde el navegador (en Ajustes dice cómo) y, si querés, arranca con la computadora. Solo la puede abrir tu máquina. Quitar un proyecto de la lista no borra nada de su carpeta. El menú de la terminal sigue igual: usá el que prefieras.
 
 ## Las preguntas que podés hacer

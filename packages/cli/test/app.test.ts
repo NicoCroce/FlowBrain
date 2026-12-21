@@ -10,6 +10,7 @@ import { createApp, type AppJob, type AppOptions } from "../src/app.js";
 import { indexCopy, startedAs } from "../src/changes/apart.js";
 import { autostartPlan } from "../src/autostart.js";
 import { commandLine, consolePlan, scriptText } from "../src/console.js";
+import { commitsWaiting } from "../src/news.js";
 import { addProjects, projectId, savedProjects, searchProjects, type ProjectView } from "../src/projects.js";
 
 const MAIN = join(dirname(fileURLToPath(import.meta.url)), "../src/main.ts");
@@ -164,6 +165,26 @@ describe("the app's server", () => {
     const id = projectId(p), job = (await s.call("/api/app/action", { id, action: "reindex" })).json as AppJob;
     expect((await s.call("/api/app/remove", { id })).status).toBe(409);
     expect((await s.call("/api/app/cancel", { job: job.id })).json.status).toBe("cancelled");
+  });
+});
+
+describe("the notice of a new version", () => {
+  it("sees commits that the branch does not have, without bringing them", async () => {
+    const origin = join(dir, "origin"), clone = join(dir, "clone");
+    await repo(origin);
+    execFileSync("git", ["clone", "-q", origin, clone]);
+    expect(await commitsWaiting(clone)).toBe(false);
+    const git = (...a: string[]) => execFileSync("git", ["-C", origin, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { stdio: "ignore" });
+    git("commit", "--allow-empty", "-m", "new");
+    expect(await commitsWaiting(clone)).toBe(true);
+    execFileSync("git", ["-C", clone, "checkout", "-q", "-b", "mine"]);
+    expect(await commitsWaiting(clone)).toBe(false);
+  });
+
+  it("is answered to the page, with nothing new while the code is the one that runs", async () => {
+    const s = await start({ env: { ...env, FLOWBRAIN_NO_UPDATE_CHECK: "1" } });
+    expect((await s.call("/api/app/news")).json).toEqual({ restart: false, update: null });
+    expect((await s.call("/api/app/news", undefined, { "x-flowbrain-token": "old" })).status).toBe(403);
   });
 });
 

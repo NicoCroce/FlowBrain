@@ -32,7 +32,7 @@ export function appHtml(o: { token: string; locale: Locale }): string {
 <noscript ${bilingual("FlowBrain needs JavaScript.", "FlowBrain necesita JavaScript.")}</noscript>
 <script>window.FLOWBRAIN_SERVER=${json(o)};try{if(!localStorage.getItem("flowbrain.locale"))localStorage.setItem("flowbrain.locale",window.FLOWBRAIN_SERVER.locale)}catch(e){}</script>
 <script>${LOCALE_JS}</script>
-<script>${OPENING_JS}</script>
+<script>${OPENING_JS}${NEWS_JS}</script>
 <script>${APP_JS}</script>
 </body>
 </html>
@@ -45,9 +45,9 @@ export function appHtml(o: { token: string; locale: Locale }): string {
  */
 export function inAppHtml(html: string, app: { id: string; projects: Array<{ id: string; name: string; path: string }> }): string {
   const script = String.raw`(function(A){window.FLOWBRAIN_APP=A;var base="/p/"+A.id,f=window.fetch,SHARED=/^flowbrain(\.(locale|menu|agentWidth)$|-m3-)/;
-window.fetch=function(u,o){return f.call(window,typeof u==="string"&&u.indexOf("/api/")===0?base+u:u,o)};
+window.fetch=function(u,o){return f.call(window,typeof u==="string"&&u.indexOf("/api/")===0&&u.indexOf("/api/app/")!==0&&u!=="/api/who"?base+u:u,o)};
 ["localStorage","sessionStorage"].forEach(function(n){try{var s=window[n],k=function(x){return SHARED.test(x)?x:A.id+":"+x};Object.defineProperty(window,n,{configurable:true,value:{getItem:function(x){return s.getItem(k(x))},setItem:function(x,v){s.setItem(k(x),v)},removeItem:function(x){s.removeItem(k(x))}}})}catch(e){}});
-${OPENING_JS}
+${OPENING_JS}${NEWS_JS}
 A.projects.forEach(function(p){if(p.id===A.id)document.title=p.name+" · FlowBrain"});})`;
   return html.replace(/<title>[^<]*<\/title>/, () => `<title>FlowBrain</title><link rel="manifest" href="/manifest.webmanifest"><script>${script}(${json(app)});</script>`);
 }
@@ -80,6 +80,60 @@ window.flowbrainOpening = function (text) {
   box.innerHTML = '<span class="ap-spin" aria-hidden="true"></span><b></b>';
   box.lastChild.textContent = text;
 };
+`;
+
+/**
+ * In the header of every page of the app: FlowBrain changed and has to start again, or there is something newer to bring. It
+ * asks every minute while the page is in view, and when the person comes back to it.
+ */
+const NEWS_JS = String.raw`
+(function () {
+  var NEWS = null, BUSY = false, WHY = "", box = null;
+  var L = function (en, es) { return window.brainI18n && window.brainI18n.lang === "es" ? es : en; };
+  var headers = function () { return { "content-type": "application/json", "x-flowbrain-token": (window.FLOWBRAIN_SERVER || window.FLOWBRAIN_EDITING || {}).token || "" }; };
+  function draw() {
+    var tools = document.querySelector(".header-tools");
+    if (!tools) return;
+    if (!box) { box = document.createElement("span"); box.className = "news"; box.setAttribute("role", "status"); box.addEventListener("click", click); tools.insertBefore(box, tools.firstChild); }
+    var t = !NEWS ? null
+      : NEWS.reload ? [L("Reload the page", "Recargar la página"), L("FlowBrain restarted: this page is from before.", "FlowBrain se reinició: esta página es de antes.")]
+      : NEWS.restart ? [L("Restart to update", "Reiniciar para actualizar"), L("FlowBrain changed since it started. It takes a few seconds and this page comes back by itself.", "FlowBrain cambió desde que arrancó. Tarda unos segundos y esta página vuelve sola.")]
+      : NEWS.update ? [NEWS.update === true ? L("Update available", "Hay una actualización") : L("Version ", "Versión ") + NEWS.update + L(" available", " disponible"), L("See it in Settings", "Verla en Ajustes")] : null;
+    box.textContent = "";
+    if (WHY) { var w = document.createElement("span"); w.className = "news-why"; w.textContent = WHY; box.appendChild(w); }
+    if (!t) return;
+    var b = document.createElement("button");
+    b.type = "button"; b.className = "button news-button"; b.textContent = t[0]; b.title = t[1]; b.disabled = BUSY;
+    box.appendChild(b);
+  }
+  function ask() {
+    if (document.hidden || BUSY) return;
+    fetch("/api/app/news", { headers: headers() }).then(function (r) { return r.status === 403 ? { reload: true } : r.ok ? r.json() : null; }).then(function (n) { if (n && !BUSY) { NEWS = n; draw(); } }, function () {});
+  }
+  function click(ev) {
+    if (!ev.target.closest("button") || BUSY || !NEWS) return;
+    if (NEWS.reload) return location.reload();
+    if (!NEWS.restart) { location.href = "/#/settings"; return; }
+    BUSY = true; WHY = ""; draw();
+    var who = function () { return fetch("/api/who", { cache: "no-store" }).then(function (r) { return r.json(); }); }, since = Date.now();
+    who().then(function (before) {
+      return fetch("/api/app/leave", { method: "POST", headers: headers(), body: JSON.stringify({ how: "restart" }) }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); }); }).then(function () {
+        window.flowbrainOpening(L("Restarting FlowBrain…", "Reiniciando FlowBrain…"));
+        // Until it is another process: the one leaving still answers for a moment.
+        (function back() {
+          if (Date.now() - since > 30000) window.flowbrainOpening(L("It is taking too long. Run flowbrain app in a terminal.", "Está tardando demasiado. Corré flowbrain app en una terminal."));
+          setTimeout(function () { who().then(function (now) { if (now.process !== before.process) location.reload(); else back(); }, back); }, 500);
+        })();
+      });
+    }).catch(function (e) { BUSY = false; WHY = e.message; draw(); setTimeout(function () { WHY = ""; draw(); }, 8000); });
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    if (window.brainI18n && window.brainI18n.onChange) window.brainI18n.onChange(draw);
+    ask(); setInterval(ask, 60000);
+    document.addEventListener("visibilitychange", ask);
+    window.addEventListener("focus", ask);
+  });
+})();
 `;
 
 /** Plain JavaScript inside `String.raw`: no backticks or `${`. */

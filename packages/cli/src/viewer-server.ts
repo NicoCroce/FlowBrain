@@ -38,7 +38,7 @@ export const VIEWER_PORT = 4780;
  */
 export const FINGERPRINT: string = VERSION !== "dev" ? VERSION : fingerprintDev();
 
-function fingerprintDev(): string {
+export function fingerprintDev(): string {
   const h = createHash("sha1");
   const packages = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
   const walk = (d: string): void => {
@@ -128,6 +128,8 @@ export interface ProjectViewer {
   answer(req: IncomingMessage, url: URL): Promise<Answer>;
   /** Builds the page ahead of time, so opening it does not wait. */
   prepare(): Promise<void>;
+  /** Whether an agent is working on it: closing now would cut it. */
+  busy(): boolean;
   close(): void;
 }
 
@@ -522,6 +524,7 @@ export function createProjectViewer(folder: string, options: { token?: string; a
       // The registry is read on every request: if someone edits it by hand, what is on disk counts.
       return handle(req, url, await readRegistry(folder));
     },
+    busy: () => agent.list().some((j) => j.status === "queued" || j.status === "running"),
     prepare: async () => void (await page(await readRegistry(folder))),
     close: () => {
       changes.close();
