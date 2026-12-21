@@ -102,7 +102,7 @@ describe("the app's server", () => {
     expect(existsSync(join(shop, ".flowbrain"))).toBe(false);
 
     // The same command the app runs, without what it writes for the whole machine (its command and its hooks).
-    execFileSync(SELF[0]!, [...SELF.slice(1), "install", "--repos", shop, "--include", join(shop, "api"), "--single", "--no-hooks", "--bin", join(dir, "bin")], { cwd: shop, env, stdio: "ignore" });
+    execFileSync(SELF[0]!, [...SELF.slice(1), "install", "--repos", shop, "--include", join(shop, "api"), "--single", "--no-hooks", "--bin", join(dir, "bin")], { cwd: shop, env, stdio: "pipe" });
     expect(await view()).toMatchObject({ state: "unanalyzed", next: "analyze", viewer: true });
     expect(await readFile(join(shop, ".flowbrain/flowbrain.yaml"), "utf8")).not.toContain("../old");
 
@@ -120,6 +120,12 @@ describe("the app's server", () => {
     expect(page).toContain(s.token);
     expect((await s.call(`/p/${id}/api/who`)).json).toMatchObject({ flowbrain: true });
     expect((await s.call("/p/another-000000/api/who")).status).toBe(404);
+    // Kept while nothing changes, and built again as soon as a page of the brain does.
+    await s.call("/api/app/prepare", { id });
+    await writeFile(join(shop, ".flowbrain/shop/product/feat-refunds.md"), "---\nid: feat-refunds\ntype: feat\nname: Refunds desk\nsummary: Gives money back\nstatus: active\n---\nx\n");
+    execFileSync(SELF[0]!, [...SELF.slice(1), "brains", "apply", "--root", join(shop, ".flowbrain")], { cwd: shop, env, stdio: "pipe" });
+    expect(page).not.toContain("Refunds desk");
+    expect((await s.call(`/p/${id}/`)).text).toContain("Refunds desk");
 
     expect((await s.call("/api/app/action", { id, action: "analyze", agent: "claude" })).json).toMatchObject({ opened: true });
     expect(opened[0]).toEqual(expect.arrayContaining(["menu", "--analyze", "claude"]));

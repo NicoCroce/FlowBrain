@@ -71,4 +71,6 @@ label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .fd-state.no { color: var(--bad); border-color: var(--bad-border); background: var(--bad-bg); }
 .fd-state.na { color: var(--soft); border-style: dashed; }
 .fd-state.missing { color: var(--attention); border-color: var(--attention-border); }
+.ap-spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: ap-turn .9s linear infinite; } @keyframes ap-turn { to { transform: rotate(360deg); } } @media (prefers-reduced-motion: reduce) { .ap-spin { animation: none; } }
+#opening { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 24px; background: rgba(10,12,17,.86); color: var(--text); font: 500 17px/1.4 var(--sans); } #opening b { font-weight: 500; overflow-wrap: anywhere; } #opening .ap-spin { flex: none; width: 18px; height: 18px; }
 `;

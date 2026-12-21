@@ -1775,3 +1775,8 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Lo que el navegador recuerda se guarda por proyecto**, porque todos comparten la dirección; idioma y anchos son de la persona. Los pedidos pendientes guardados en `127.0.0.1:4780` quedan allá: el navegador separa por dirección.
    - **Arrancar con la computadora** es opcional y es un solo archivo del usuario (LaunchAgent, `.desktop` o Inicio de Windows), que se borra al apagarlo.
    - **Verificado** en macOS: importar, configurar, reindexar, conectar Claude Code, abrir la consola, reiniciar, detener y volver, y que Chrome la acepta como instalable. Windows y Linux solo con tests; el botón Actualizar no se corrió de verdad.
+358. **2026-12-21 · Abrir un proyecto grande avisa y no espera.** Al tocar «Abrir» en uno de 28 MB no pasaba nada durante varios segundos: la página se rearmaba en cada apertura y la primera además esperaba a que contestaran los agentes instalados.
+   - **La página armada se guarda en memoria** mientras no cambie ningún archivo de `.flowbrain/` (se comparan tamaño y fecha de todos). Medido con cinco cerebros: volver a abrir pasa de 1,5 s a 0,1 s.
+   - **Los agentes se consultan aparte:** el panel los completa cuando contestan. Solo se los espera si todavía no se conoce ninguno.
+   - **Se adelanta:** la página empieza a armarse cuando el puntero se detiene en «Abrir».
+   - **«Abriendo …» aparece al instante**, desde la lista y desde el selector del encabezado.

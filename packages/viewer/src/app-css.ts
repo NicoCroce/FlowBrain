@@ -16,6 +16,5 @@ export const APP_CSS = `
 .ap-check { align-items: flex-start; gap: 10px; } .ap-check input { flex: none; margin-top: 4px; accent-color: var(--primary); } .ap-check select { width: auto; }
 .ap-log { max-height: 300px; margin: 0 0 12px; padding: 12px 14px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--field-bg); color: var(--light); font: 12px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ap-error { margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--bad-border); border-radius: 12px; background: var(--bad-bg); color: var(--text); overflow-wrap: anywhere; } .ap-error:empty { display: none; }
-.ap-spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: ap-turn .9s linear infinite; } @keyframes ap-turn { to { transform: rotate(360deg); } } @media (prefers-reduced-motion: reduce) { .ap-spin { animation: none; } }
 @media (max-width: 640px) { #header { padding: 10px 14px; } .page { padding: 20px 14px 56px; } } @media (pointer: coarse) { .button, .ap-input { min-height: 44px; } }
 `;

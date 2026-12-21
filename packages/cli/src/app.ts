@@ -258,6 +258,11 @@ export function createApp(options: AppOptions = {}): ViewerServer {
       await removeProject(id, env);
       return { ok: true };
     }
+    // The person is about to open it (the pointer is on it): its page starts to be built.
+    if (what === "prepare") {
+      await viewerOf(await project(b["id"])).prepare().catch(() => undefined);
+      return { ok: true };
+    }
     if (what === "action") return action(b);
     if (what === "cancel") {
       const j = jobs.find((x) => x.id === b["job"]), p = j && processes.get(j.id);
@@ -289,14 +294,20 @@ export function createApp(options: AppOptions = {}): ViewerServer {
     throw new ErrorHttp(404, "not found");
   }
 
+  function viewerOf(p: SavedProject): ProjectViewer {
+    const id = projectId(p.path);
+    let v = viewers.get(id);
+    if (!v) viewers.set(id, (v = createProjectViewer(join(p.path, PROJECT_FOLDER), { token, findAgents: options.findAgents ?? true })));
+    return v;
+  }
+
   /** `/p/<id>/…`: the project's viewer, created the first time and kept, with the requests it has running. */
   async function viewer(req: IncomingMessage, url: URL): Promise<Answer> {
     const [, , id = "", ...rest] = url.pathname.split("/");
     const page = req.method === "GET" && !rest.join("");
     try {
       const p = await project(id);
-      let v = viewers.get(id);
-      if (!v) viewers.set(id, (v = createProjectViewer(join(p.path, PROJECT_FOLDER), { token, findAgents: options.findAgents ?? true })));
+      const v = viewerOf(p);
       const r = await v.answer(req, new URL(`/${rest.join("/")}${url.search}`, url));
       if (!page || r.html === undefined) return r;
       await addProjects([p.path], env, true);

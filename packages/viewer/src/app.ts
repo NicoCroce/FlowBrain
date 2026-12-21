@@ -32,6 +32,7 @@ export function appHtml(o: { token: string; locale: Locale }): string {
 <noscript ${bilingual("FlowBrain needs JavaScript.", "FlowBrain necesita JavaScript.")}</noscript>
 <script>window.FLOWBRAIN_SERVER=${json(o)};try{if(!localStorage.getItem("flowbrain.locale"))localStorage.setItem("flowbrain.locale",window.FLOWBRAIN_SERVER.locale)}catch(e){}</script>
 <script>${LOCALE_JS}</script>
+<script>${OPENING_JS}</script>
 <script>${APP_JS}</script>
 </body>
 </html>
@@ -46,6 +47,7 @@ export function inAppHtml(html: string, app: { id: string; projects: Array<{ id:
   const script = String.raw`(function(A){window.FLOWBRAIN_APP=A;var base="/p/"+A.id,f=window.fetch,SHARED=/^flowbrain(\.(locale|menu|agentWidth)$|-m3-)/;
 window.fetch=function(u,o){return f.call(window,typeof u==="string"&&u.indexOf("/api/")===0?base+u:u,o)};
 ["localStorage","sessionStorage"].forEach(function(n){try{var s=window[n],k=function(x){return SHARED.test(x)?x:A.id+":"+x};Object.defineProperty(window,n,{configurable:true,value:{getItem:function(x){return s.getItem(k(x))},setItem:function(x,v){s.setItem(k(x),v)},removeItem:function(x){s.removeItem(k(x))}}})}catch(e){}});
+${OPENING_JS}
 A.projects.forEach(function(p){if(p.id===A.id)document.title=p.name+" · FlowBrain"});})`;
   return html.replace(/<title>[^<]*<\/title>/, () => `<title>FlowBrain</title><link rel="manifest" href="/manifest.webmanifest"><script>${script}(${json(app)});</script>`);
 }
@@ -69,6 +71,17 @@ self.addEventListener("fetch", function (e) {
 });
 `;
 
+/** The notice over the page while another project opens: the browser keeps the old page until the new one arrives. */
+export const OPENING_JS = String.raw`
+window.flowbrainOpening = function (text) {
+  var box = document.getElementById("opening");
+  if (!text) { if (box) box.remove(); return; }
+  if (!box) { box = document.createElement("div"); box.id = "opening"; box.setAttribute("role", "status"); document.body.appendChild(box); }
+  box.innerHTML = '<span class="ap-spin" aria-hidden="true"></span><b></b>';
+  box.lastChild.textContent = text;
+};
+`;
+
 /** Plain JavaScript inside `String.raw`: no backticks or `${`. */
 export const APP_JS = String.raw`
 (function () {
@@ -87,6 +100,8 @@ export const APP_JS = String.raw`
     return fetch("/api/app/" + path, { method: body ? "POST" : "GET", headers: body ? { "content-type": "application/json", "x-flowbrain-token": S.token } : { "x-flowbrain-token": S.token }, body: body ? JSON.stringify(body) : undefined })
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); }, function () { throw new Error(L("FlowBrain is not answering. Is it still running?", "FlowBrain no responde. ¿Sigue corriendo?")); });
   }
+  function showOpening(name) { window.flowbrainOpening(L("Opening ", "Abriendo ") + (name || L("the project", "el proyecto")) + "…"); }
+  function hideOpening() { window.flowbrainOpening(null); }
   var fail = function (e) { errorBox.textContent = e ? e.message : ""; };
   // One thing at a time: a second click while the first is on its way does nothing.
   function send(path, body, then) {
@@ -263,6 +278,26 @@ export const APP_JS = String.raw`
   }
   var act = function (body) { body.id = projectOf(); send("action", body, function () { load(); }); };
 
+  // Opening a big project takes a moment: it starts when the pointer stops on it, and the click says so at once.
+  var READY = {}, HOVER = null;
+  function openLink(ev) { var a = ev.target.closest ? ev.target.closest('a[href^="/p/"]') : null; return a; }
+  function prepare(ev) {
+    var a = openLink(ev), id = a && a.getAttribute("href").split("/")[2];
+    clearTimeout(HOVER);
+    if (!id || READY[id] > Date.now() - 60000) return;
+    HOVER = setTimeout(function () { READY[id] = Date.now(); call("prepare", { id: id }).then(function () {}, function () {}); }, 120);
+  }
+  document.addEventListener("pointerover", prepare);
+  document.addEventListener("focusin", prepare);
+  document.addEventListener("click", function (ev) {
+    var a = openLink(ev);
+    if (!a || ev.defaultPrevented || ev.button || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    clearTimeout(HOVER); clearTimeout(TIMER);
+    var p = (LIST ? LIST.projects : []).concat(PROJECT || []).filter(function (x) { return a.getAttribute("href") === "/p/" + enc(x.id) + "/"; })[0];
+    showOpening(p ? p.name : "");
+  });
+  // Coming back with the browser's button shows this same page as it was left: without the notice.
+  window.addEventListener("pageshow", function (ev) { if (ev.persisted) { hideOpening(); load(); } });
   document.addEventListener("click", function (ev) {
     var t = ev.target.closest ? ev.target.closest("[data-action]") : null;
     if (!t || t.disabled) return;

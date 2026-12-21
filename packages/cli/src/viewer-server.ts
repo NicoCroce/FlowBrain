@@ -1,16 +1,17 @@
 import { saveBitbucket } from "./changes/providers.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readdirSync, realpathSync, statSync } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { QueryError, readRegistry, SIGNALS, type Registry, type Signal } from "@flowbrain/core";
-import { applyBrain, viewerHtml } from "./brains.js";
+import { applyBrain, VIEWER_FILE, viewerHtml } from "./brains.js";
 import { acpAgents } from "./acp.js";
 import { DRIFT_CLASSES, createAgent, isPageType, REQUEST_TYPES, type Agent, type CodeItem, type RepairItem, type FidelityFile, type DriftClass, type DriftProblem, type RequestFile, type PageItem, type RequestRule, type RequestType } from "./agent.js";
 import { acceptDrafts, discardDraft, draftDiff, listDrafts, draftPath } from "./drafts.js";
 import { fileCode, fileDetail, edit, type Edit } from "./editing.js";
-import { L } from "./locale.js";
+import { L, locale } from "./locale.js";
 import { VERSION } from "./init.js";
 import { git } from "./changes/git.js";
 import { createChangesService, type ChangesService } from "./changes/service.js";
@@ -125,6 +126,8 @@ export interface ProjectViewer {
   folder: string;
   token: string;
   answer(req: IncomingMessage, url: URL): Promise<Answer>;
+  /** Builds the page ahead of time, so opening it does not wait. */
+  prepare(): Promise<void>;
   close(): void;
 }
 
@@ -189,11 +192,24 @@ export function createProjectViewer(folder: string, options: { token?: string; a
   // The tests of the rules (Specifications): only when the person asks.
   const specs = options.specs ?? createSpecsTests(() => readRegistry(folder));
 
+  // Building the page of a big project takes seconds: it is kept while no file it comes from changes.
+  let built: { key: string; html: Promise<string | null> } | null = null;
+  async function page(registry: Registry): Promise<string | null> {
+    const key = `${locale()} ${await filesKey(folder)}`;
+    if (built?.key !== key) {
+      const mine = (built = { key, html: viewerHtml(registry) });
+      mine.html.catch(() => { if (built === mine) built = null; });
+    }
+    return built.html;
+  }
+
   async function handle(req: IncomingMessage, url: URL, registry: Registry): Promise<Answer> {
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
-      const html = await viewerHtml(registry);
+      const html = await page(registry);
       if (html === null) throw new ErrorHttp(409, "no brain is compiled: run flowbrain brains apply");
-      await lookAgents();
+      // The page does not wait for the agents to answer (seconds, the first time): its panel asks for them on its own. Only
+      // when none is known yet, because without one the page is drawn without its panel.
+      if (agent.unavailable()) await lookAgents();
       const editing = JSON.stringify({ token, unapplied: [...withoutApply].sort(), agent: { unavailable: agent.unavailable(), providers: agent.providers(), notes: agent.notes() } }).replace(/</g, "\\u003c");
       return { html: html.replace(DATA_MARK, `<script>window.FLOWBRAIN_EDITING=${editing};</script>\n${DATA_MARK}`) };
     }
@@ -270,6 +286,8 @@ export function createProjectViewer(folder: string, options: { token?: string; a
         }),
       };
     }
+    // The first answer brings the agents that were still being asked when the page was drawn.
+    if (req.method === "GET" && url.pathname === "/api/agent") await lookAgents();
     if (req.method === "GET" && url.pathname === "/api/agent") return { json: { unavailable: agent.unavailable(), providers: agent.providers(), notes: agent.notes(), jobs: agent.list(), runs: agent.runs(), folders: await folders(registry) } };
     if (req.method === "POST" && url.pathname === "/api/agent/run") {
       // A batch: rules to test (Specifications, `type` test or no type), files to assign (Unassigned),
@@ -504,11 +522,21 @@ export function createProjectViewer(folder: string, options: { token?: string; a
       // The registry is read on every request: if someone edits it by hand, what is on disk counts.
       return handle(req, url, await readRegistry(folder));
     },
+    prepare: async () => void (await page(await readRegistry(folder))),
     close: () => {
       changes.close();
       specs.close();
     },
   };
+}
+
+/** What a brain folder holds now: every file with its size and its time. The page written by `brains apply` is an output. */
+async function filesKey(folder: string): Promise<string> {
+  const hash = createHash("sha1");
+  const files = (await readdir(folder, { withFileTypes: true, recursive: true })).filter((e) => e.isFile() && e.name !== VIEWER_FILE).map((e) => join(e.parentPath ?? e.path, e.name)).sort();
+  const stats = await Promise.all(files.map((f) => stat(f).catch(() => null)));
+  files.forEach((f, i) => hash.update(`${f} ${stats[i]?.size} ${stats[i]?.mtimeMs}\n`));
+  return hash.digest("hex");
 }
 
 export const tokenValid = (req: IncomingMessage, token: string) => {

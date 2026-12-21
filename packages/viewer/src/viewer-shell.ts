@@ -115,7 +115,8 @@ export const SHELL_JS = String.raw`
       '<option value="/#/project/' + esc(APP.id) + '">' + L("Manage this project…", "Administrar este proyecto…") + "</option>";
   }
   if (APP && pick) {
-    pick.addEventListener("change", function () { var to = pick.value; paintProjects(); window.location.href = to; });
+    pick.addEventListener("change", function () { var to = pick.value, name = pick.options[pick.selectedIndex].text; paintProjects(); if (to.indexOf("/p/") === 0) window.flowbrainOpening(L("Opening ", "Abriendo ") + name + "…"); window.location.href = to; });
+    window.addEventListener("pageshow", function (ev) { if (ev.persisted) window.flowbrainOpening(null); });
     if (mark) { mark.setAttribute("href", "/"); mark.setAttribute("title", L("All the projects", "Todos los proyectos")); }
     paintProjects();
     if (window.brainI18n && window.brainI18n.onChange) window.brainI18n.onChange(paintProjects);
