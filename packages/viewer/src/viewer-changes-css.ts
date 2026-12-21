@@ -75,7 +75,12 @@ export const CHANGES_CSS = String.raw`
 #changes input.ch-q { width: 100%; height: 38px; padding: 0 12px; border: 1px solid var(--field-border); border-radius: 10px; background: var(--field-bg); color: var(--text); font: 400 14px var(--sans); }
 .ch-cond { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 11px 0; border-top: 1px solid var(--border); }
 .ch-cond > div:first-child { flex: 1 1 300px; min-width: 0; }
-.ch-desc { max-width: 820px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--mid); }
+.md { max-width: 820px; overflow-wrap: anywhere; color: var(--light); line-height: 1.6; } .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; } .md p { margin: 0 0 12px; } .md strong { color: var(--text); font-weight: 600; }
+.md h3 { margin: 22px 0 8px; font-size: 16px; } .md h4, .md h5 { margin: 18px 0 6px; font-size: 14px; }
+.md ul, .md ol { margin: 0 0 12px; padding-left: 24px; } .md li { margin: 4px 0; } .md li > ul, .md li > ol { margin: 4px 0; } .md .md-task { display: flex; gap: 8px; margin-left: -22px; } .md-task input { flex: none; margin: 5px 0 0; accent-color: var(--primary); }
+.md code { padding: 1px 5px; border-radius: 5px; background: var(--hover); color: var(--text); } .md-code { margin: 0 0 12px; padding: 12px 14px; overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--field-bg); } .md .md-code code { padding: 0; background: none; white-space: pre; overflow-wrap: normal; }
+.md blockquote { margin: 0 0 12px; padding: 2px 14px; border-left: 3px solid var(--border2); color: var(--mid); } .md blockquote > :last-child { margin-bottom: 0; } .md hr { margin: 18px 0; border: 0; border-top: 1px solid var(--border); }
+.md-table { margin: 0 0 12px; overflow-x: auto; } .md-table table { border-collapse: collapse; font: inherit; color: inherit; } .md-table th, .md-table td { padding: 6px 12px; border: 1px solid var(--border); text-align: left; vertical-align: top; overflow-wrap: normal; } .md-table th { color: var(--text); font-weight: 600; background: var(--hover); }
 .ch-list { margin: 0; padding-left: 18px; color: var(--mid); font-size: 13px; }
 .ch-note { padding: 10px 14px; border: 1px dashed var(--border2); border-radius: 12px; color: var(--mid); background: var(--card); overflow-wrap: anywhere; }
 .ch-err { padding: 10px 14px; border: 1px solid var(--bad-border); border-radius: 12px; background: var(--bad-bg); color: var(--text); overflow-wrap: anywhere; }

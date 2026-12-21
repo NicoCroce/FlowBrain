@@ -1789,3 +1789,5 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **«Reiniciar para actualizar»**: el código en disco ya no es el que corre. Reinicia y la página vuelve sola. No corta un agente ni una acción en curso: dice qué está esperando.
    - **«Versión X disponible»** (npm) o **«Hay una actualización»** (el repo tiene commits que faltan): lleva a Ajustes, porque instala. Se consulta cada seis horas y no trae nada por su cuenta; `FLOWBRAIN_NO_UPDATE_CHECK` lo apaga.
    - **«Recargar la página»**: quedó abierta de antes de un reinicio.
+363. **2026-12-21 · La descripción de un PR se lee con su formato.** Se mostraba el Markdown crudo. Hay un solo lector (`viewer-markdown.ts`) para los PRs y para el texto de las funcionalidades: títulos, listas anidadas y de tareas, tablas, código, citas y enlaces. En un PR cada renglón termina donde lo cortó quien lo escribió.
+   - El texto viene de afuera: se escapa entero antes de darle formato, y solo se enlaza a `http(s)`. Una imagen queda como enlace, porque la página no carga nada de la red.

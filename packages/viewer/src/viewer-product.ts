@@ -1,3 +1,4 @@
+import { MARKDOWN_JS } from "./viewer-markdown.js";
 /**
  * The viewer's product view: feature catalog and the card of each. It runs in the browser over the
  * embedded data (`window.viewerBrain.D`); navigation by `location.hash` is in `viewer-map.ts`. No dependencies or network.
@@ -7,9 +8,9 @@
  * always as drafts in `_drafts/product/`) and, in the card, puts the button of Specifications' `write` type
  * with its same key (`write|<id>`), so it shows "✔ In the request" on both screens.
  *
- * It is plain JavaScript inside `String.raw`: no backticks or `${` (Markdown backticks go as \x60).
+ * It is plain JavaScript inside `String.raw`: no backticks or `${`.
  */
-export const PRODUCT_JS = String.raw`
+export const PRODUCT_JS = MARKDOWN_JS + String.raw`
 (function () {
   "use strict";
   var V = window.viewerBrain, D = V.D, byId = V.byId, esc = V.esc;
@@ -32,36 +33,9 @@ export const PRODUCT_JS = String.raw`
   var hrefCard = function (id) { return "#/f/" + encodeURIComponent(id); };
   var chipFeat = function (id) { return '<a class="chip" href="' + hrefCard(id) + '">' + esc(name(id)) + "</a>"; };
 
-  // ---------- Minimal Markdown: headings, paragraphs, lists, quotes, code, bold, italic and links ----------
-  function inline(t) {
-    return t
-      .replace(/\x60([^\x60]+)\x60/g, "<code>$1</code>")
-      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/(^|[\s(])_([^_]+)_(?=[\s).,;:]|$)/g, "$1<em>$2</em>")
-      .replace(/\[([^\]]+)\]\(((?:https?:\/\/|#)[^)\s]+)\)/g, '<a href="$2">$1</a>');
-  }
+  // The page's own title and the notice of a draft are not part of its text.
   function markdown(md) {
-    var out = [], paragraph = [], list = "";
-    function closeParagraph() { if (paragraph.length) { out.push("<p>" + inline(esc(paragraph.join(" "))) + "</p>"); paragraph = []; } }
-    function close() { closeParagraph(); if (list) { out.push("</" + list + ">"); list = ""; } }
-    function item(type, text) {
-      closeParagraph();
-      if (list !== type) { if (list) out.push("</" + list + ">"); out.push("<" + type + ">"); list = type; }
-      out.push("<li>" + inline(esc(text)) + "</li>");
-    }
-    md.split("\n").forEach(function (l) {
-      var m;
-      if (/^#\s/.test(l) || /^>\s*(Borrador generado|Draft generated)/.test(l)) return close();
-      if ((m = /^(#{2,4})\s+(.*)$/.exec(l))) { close(); var h = "h" + (m[1].length + 1); out.push("<" + h + ">" + inline(esc(m[2])) + "</" + h + ">"); return; }
-      if ((m = /^\s*[-*]\s+(.*)$/.exec(l))) return item("ul", m[1]);
-      if ((m = /^\s*\d+[.)]\s+(.*)$/.exec(l))) return item("ol", m[1]);
-      if ((m = /^>\s?(.*)$/.exec(l))) { close(); out.push("<blockquote>" + inline(esc(m[1])) + "</blockquote>"); return; }
-      if (l.trim() === "") return close();
-      if (list) { out.push("</" + list + ">"); list = ""; }
-      paragraph.push(l.trim());
-    });
-    close();
-    return out.join("");
+    return window.viewerMarkdown(md.split("\n").filter(function (l) { return !/^#\s/.test(l) && !/^>\s*(Borrador generado|Draft generated)/.test(l); }).join("\n"));
   }
 
   // ---------- Data it touches: its own and that of the features it uses ----------

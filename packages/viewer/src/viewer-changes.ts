@@ -649,7 +649,7 @@ export const CHANGES_JS = String.raw`
     return top + verdictCard(d) + tilesHtml(d) + (A ? meaningHtml(A) : "") + (A && A.cases.length ? casesCard(A) : "") +
       (A ? '<div class="ch-two ch-pair">' + reachCard(A) + '<div class="ch-col" style="gap:14px">' + madeCard(d) + rulesFromCard(A) + "</div></div>" : madeCard(d)) +
       (pr ? '<div class="ch-two">' + conditionsCard(d) + '<div style="flex:2 1 360px;display:flex;flex-direction:column;gap:20px">' + reviewsCard(c) + relatedCard(d) + "</div></div>" : relatedCard(d)) +
-      (c.description ? '<section class="ch-card ch-stack" style="gap:8px"><h2>' + L("Description", "Descripción") + '</h2><p class="ch-desc">' + esc(c.description) + "</p></section>" : "") +
+      (c.description ? '<section class="ch-card ch-stack" style="gap:8px"><h2>' + L("Description", "Descripción") + '</h2><div class="md">' + window.viewerMarkdown(c.description, true) + "</div></section>" : "") +
       (A && A.notices.length ? '<section class="ch-card">' + namesBox("sum-not", "<b>" + L("What could not be measured", "Lo que no se pudo medir") + "</b> <span class=\"ch-soft\">" + num(A.notices.length) + "</span>", A.notices.map(function (t) { return esc(say(t)); })) + "</section>" : "");
   }
 

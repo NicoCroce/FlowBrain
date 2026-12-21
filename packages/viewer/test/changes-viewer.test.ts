@@ -3,6 +3,7 @@ import { CHANGES_CSS } from "../src/viewer-changes-css.js";
 import { CHANGES_MAP_JS } from "../src/viewer-changes-map.js";
 import { CHANGES_JS } from "../src/viewer-changes.js";
 import { CHANGES_TEXTS_JS } from "../src/viewer-changes-texts.js";
+import { MARKDOWN_JS } from "../src/viewer-markdown.js";
 import { viewerPage } from "../src/viewer.js";
 
 /**
@@ -169,6 +170,7 @@ function mount(options: Options = {}) {
   };
   const doc = { getElementById: el };
   const globals: Record<string, unknown> = { IntersectionObserver: undefined };
+  new Function("window", MARKDOWN_JS)(window);
   new Function("window", "document", "localStorage", "fetch", "setTimeout", "clearTimeout", CHANGES_MAP_JS)(window, doc, localStorage, fetch, setTimeout_, clearTimeout_);
   new Function("window", "document", "localStorage", "fetch", "setTimeout", "clearTimeout", CHANGES_JS)(window, doc, localStorage, fetch, setTimeout_, clearTimeout_);
   void globals;
@@ -467,8 +469,8 @@ describe("Changes: the detail", () => {
     expect(h).not.toContain("it writes to a table that other repos read");
     // Of a pull request, also its conditions and who reviews it.
     for (const t of ["3 of 6 conditions are missing to approve", "It is approved on GitHub", "CI is green", "6 of 6 pass", "Leo Paz", "Approved", "Pending", 'href="#/change/tienda-web~pr~211"']) expect(h, t).toContain(t);
-    // Plain text: the HTML in the description is not interpreted and the line breaks are kept by the style.
-    expect(h).toContain('<p class="ch-desc">Primera línea\nSegunda &#60;b&#62;línea&#60;/b&#62; &#38; más</p>');
+    // Markdown, with its line breaks: the HTML in the description is not interpreted.
+    expect(h).toContain('<div class="md"><p>Primera línea<br>Segunda &#60;b&#62;línea&#60;/b&#62; &#38; más</p></div>');
     expect(h).toContain("no coverage for tienda-web");
   });
 
