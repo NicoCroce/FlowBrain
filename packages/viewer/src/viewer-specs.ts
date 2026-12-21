@@ -505,9 +505,9 @@ export const SPECS_JS = String.raw`
     var verifies = e.tests.length
       ? e.tests.map(function (t) { return runMark(resultOf(f, e, t)) + '<span title="' + esc(path(t.file, f.id) + (t.line ? " L" + t.line : "")) + '">' + esc(t.case || L("all of ", "todo ") + short(t.file, f.id) + (t.cases !== undefined ? " (" + pl(t.cases, "case", "cases", "caso", "casos") + ")" : "")) + "</span>"; }).join('<span class="sp-sep"> · </span>')
       : e.manual ? '<span class="sp-manual">' + L("Tested by hand: ", "Se prueba a mano: ") + esc(e.manual) + "</span>" + (ED ? ' <button type="button" class="button small" data-action="automatic" data-k="' + esc(k) + '"' + (busy ? " disabled" : "") + ">" + L("Ask for a test", "Pedirle un test") + "</button>" : "")
-      : '<span class="sp-wrong">' + L("No test verifies it: if someone breaks it, nothing warns you.", "Ningún test la verifica: si alguien la rompe, nada avisa.") + "</span>";
+      : '<span class="sp-untested">' + L("No test verifies it: if someone breaks it, nothing warns you.", "Ningún test la verifica: si alguien la rompe, nada avisa.") + "</span>";
     var actions = !e.tests.length && !e.manual && MANUAL !== k
-      ? '<div class="fd-action">' + buttonRequest("test|" + k, "test", [[e, f]], L("Request the test", "Pedir el test")) + (ED ? '<button type="button" class="button" data-action="manual" data-k="' + esc(k) + '"' + (busy ? " disabled" : "") + ">" + L("Doesn't need a test", "No necesita test") + "</button>" : "") + "</div>"
+      ? '<div class="fd-action">' + buttonRequest("test|" + k, "test", [[e, f]], L("Request the test", "Pedir el test")) + (ED ? '<button type="button" class="button quiet" data-action="manual" data-k="' + esc(k) + '"' + (busy ? " disabled" : "") + ">" + L("Doesn't need a test", "No necesita test") + "</button>" : "") + "</div>"
       : "";
     var form = MANUAL === k ? manualForm(k, "sp") + "<small>" + L("It stops counting as untested. It's saved in the feature page of ", "Deja de contar como sin test. Se guarda en la página de la funcionalidad de ") + esc(brainOf(f.id)) + ".</small></div>" : "";
     var says = ruleSays(e, f, "sp");
@@ -526,7 +526,7 @@ export const SPECS_JS = String.raw`
     MANY[k] = ks;
     if (!ED || !ks.length) return out;
     if (MANUAL === k) out.box = manualForm(k, at) + "<small>" + pl(ks.length, "rule with no test stops counting as untested. You can take it back in each one.", "rules with no test stop counting as untested. You can take it back in each one.", "regla sin test deja de contar como pendiente. Se puede deshacer en cada una.", "reglas sin test dejan de contar como pendientes. Se puede deshacer en cada una.") + "</small></div>";
-    else out.button = rb("manual", k, L("Doesn't need a test", "No necesita test"));
+    else out.button = rb("manual", k, L("Doesn't need a test", "No necesita test"), "button quiet");
     return out;
   }
   // The same comment saved in several brains is said once, with the brains where it is.
@@ -546,10 +546,10 @@ export const SPECS_JS = String.raw`
     });
     var a = Object.keys(files), nt = Object.keys(tests).length;
     var code = a.length ? a.slice(0, 4).map(function (x) { return '<code title="' + esc(local(x, p.f.id)) + '">' + esc(short(x, p.f.id)) + "</code>"; }).join(" ") + (a.length > 4 ? " <small>" + L("and " + (a.length - 4) + " more", "y " + (a.length - 4) + " más") + "</small>" : "") : '<span class="sp-wrong">' + L("no code", "sin código") + "</span>";
-    var test = !p.rules.length ? '<span class="sp-wrong">' + L("no rules in this brain", "sin reglas en este cerebro") + "</span>"
-      : noTest ? '<span class="sp-wrong">✘ ' + (noTest === p.rules.length ? L("untested", "sin test") : L(noTest + " of " + p.rules.length + " rules untested", noTest + " de " + p.rules.length + " reglas sin test")) + "</span>" + (nt ? " <small>(" + pl(nt, "test", "tests", "test", "tests") + L(" in the others", " en las otras") + ")</small>" : "")
-      : '<span class="sp-well">✔ ' + (nt ? pl(nt, "test", "tests", "test", "tests") : L("tested by hand", "se prueba a mano")) + "</span>" + (nt && p.rules.some(function (e) { return e.manual; }) ? " <small>" + L("(and by hand)", "(y a mano)") + "</small>" : "");
-    var request = noTest && noTest < missingOfCase ? " " + buttonRequest(pataK, "test", p.rules.filter(unverified).map(function (e) { return [e, p.f]; }), noTest === 1 ? L("Request the test", "Pedir el test") : L("Request the " + noTest, "Pedir los " + noTest)) : "";
+    var test = !p.rules.length ? '<span class="fd-state na">' + L("No rules in this brain", "Sin reglas en este cerebro") + "</span>"
+      : noTest ? '<span class="fd-state missing">' + (noTest === p.rules.length ? L("Untested", "Sin test") : L(noTest + " of " + p.rules.length + " rules untested", noTest + " de " + p.rules.length + " reglas sin test")) + "</span>" + (nt ? " <small>(" + pl(nt, "test", "tests", "test", "tests") + L(" in the others", " en las otras") + ")</small>" : "")
+      : '<span class="fd-state ok">' + (nt ? pl(nt, "test", "tests", "test", "tests") : L("Tested by hand", "Se prueba a mano")) + "</span>" + (nt && p.rules.some(function (e) { return e.manual; }) ? " <small>" + L("(and by hand)", "(y a mano)") + "</small>" : "");
+    var request = noTest && noTest < missingOfCase ? " " + buttonRequest(pataK, "test", p.rules.filter(unverified).map(function (e) { return [e, p.f]; }), noTest === 1 ? L("Request the test", "Pedir el test") : L("Request " + noTest + " tests", "Pedir " + noTest + " tests")) : "";
     return '<tr><th scope="row">' + esc(p.brain) + "</th><td>" + code + (noCode && a.length ? ' <span class="sp-wrong">(' + L(noCode + " without a file", noCode + " sin archivo") + ")</span>" : "") + '</td><td><div class="sp-verifies"><span>' + test + "</span>" + request + "</div></td></tr>";
   }
   // The order, and so the number, of a case's rules: the same here and in its card.
@@ -576,14 +576,14 @@ export const SPECS_JS = String.raw`
     var msg = MSG && MSG.k === C.k ? '<p class="fd-msg' + (MSG.error ? " error" : "") + '">' + esc(MSG.text) + "</p>" : "";
     // With a rule marked as wrong the case cannot be right, and it is said next to its state.
     var badRules = rules.filter(function (x) { return x[0].problem; }).length;
-    var right = !ED || isWrong(C) || EDITS === C.k || !rules.length ? "" : '<button type="button" class="button" data-action="' + (C.reviewed ? "unright" : "right") + '" data-k="' + esc(C.k) + '"' + (busy ? " disabled" : "") + ">" + (C.reviewed ? L("Undo review", "Quitar la revisión") : L("This is right", "Está bien")) + "</button>";
+    var right = !ED || isWrong(C) || EDITS === C.k || !rules.length ? "" : '<button type="button" class="button quiet" data-action="' + (C.reviewed ? "unright" : "right") + '" data-k="' + esc(C.k) + '"' + (busy ? " disabled" : "") + ">" + (C.reviewed ? L("Undo review", "Quitar la revisión") : L("This is right", "Está bien")) + "</button>";
     var seen = C.reviewed ? '<span class="chip sp-ok" title="' + L("A person read its rules and said they are right.", "Una persona leyó sus reglas y dijo que están bien.") + '">✔ ' + L("Reviewed", "Revisado") + "</span>" : "";
-    var actionName = ED && EDITS !== C.k ? '<button type="button" class="button" data-action="mark" data-k="' + esc(C.k) + '"' + (busy ? " disabled" : "") + ">" + L("This is wrong", "Esto está mal") + "</button>" : "";
+    var actionName = ED && EDITS !== C.k ? '<button type="button" class="button quiet" data-action="mark" data-k="' + esc(C.k) + '"' + (busy ? " disabled" : "") + ">" + L("This is wrong", "Esto está mal") + "</button>" : "";
     var missingItem = [];
     C.legs.forEach(function (p) { p.rules.forEach(function (e) { if (unverified(e)) missingItem.push([e, p.f]); }); });
-    var requestAll = missingItem.length ? buttonRequest("test|" + C.k, "test", missingItem, missingItem.length === 1 ? L("Request the missing test", "Pedir el test que falta") : L("Request the " + missingItem.length + " missing tests", "Pedir los " + missingItem.length + " tests que faltan")) : "";
+    var requestAll = missingItem.length ? buttonRequest("test|" + C.k, "test", missingItem, missingItem.length === 1 ? L("Request the test", "Pedir el test") : L("Request " + missingItem.length + " tests", "Pedir " + missingItem.length + " tests")) : "";
     var cm = caseManual(C.k, missingItem.map(function (m) { return key(m[1], m[0]); }), "sp");
-    return '<li class="sp-case' + (HERE === C.k ? " here" : "") + '" id="sp-case-' + esc(C.k) + '"><div class="sp-head"><div><small class="sp-kind">' + L("Use case", "Caso de uso") + '</small><p class="sp-name"><a href="#/c/' + encodeURIComponent(C.k) + '">' + esc(C.name) + "</a>" + '<span class="fd-state ' + est.cls + '" title="' + esc(est.what) + '">' + (C.status === "met" ? "✔ " : "✘ ") + est.txt + "</span>" + failChip(rules) + seen + wrongChip(badRules) + "</p>" + (C.who ? "<small>" + L("Who: ", "Quién: ") + esc(C.who) + "</small>" : "") + "</div></div>" +
+    return '<li class="sp-case' + (HERE === C.k ? " here" : "") + '" id="sp-case-' + esc(C.k) + '"><div class="sp-head"><div><small class="sp-kind">' + L("Use case", "Caso de uso") + '</small><p class="sp-name"><a href="#/c/' + encodeURIComponent(C.k) + '">' + esc(C.name) + "</a>" + '<span class="fd-state ' + est.cls + '" title="' + esc(est.what) + '">' + est.txt + "</span>" + failChip(rules) + seen + wrongChip(badRules) + "</p>" + (C.who ? "<small>" + L("Who: ", "Quién: ") + esc(C.who) + "</small>" : "") + "</div></div>" +
       mark + form + cm.box + msg +
       (C.hidden ? '<p class="sp-hidden"><small>' + pl(C.hidden, "more brain", "more brains", "cerebro más", "cerebros más") + L(" outside the chosen ones: ", " fuera de los elegidos: ") + esc(C.allItem.filter(function (p) { return !chosen(p.brain); }).map(function (p) { return p.brain; }).join(", ")) + ".</small></p>" : "") +
       '<table class="sp-legs"><thead><tr><th scope="col">' + L("Brain", "Cerebro") + '</th><th scope="col">' + L("Fulfilled by", "Lo cumple") + '</th><th scope="col">' + L("Verified by", "Lo verifica") + "</th></tr></thead><tbody>" + C.legs.map(function (p) { return rowOfBrain(p, C, missingItem.length); }).join("") + "</tbody></table>" +
@@ -1227,7 +1227,7 @@ export const SPECS_JS = String.raw`
         if (!ef) return null;
         var s = ruleSays(ef[0], ef[1], at), free = !ef[0].tests.length;
         return { chip: s.chip, links: s.links, box: s.box + (MANUAL === k ? manualForm(k, at) + "</div>" : "") + ruleMsg(k),
-          noTest: ED && MANUAL !== k && free && !ef[0].manual ? rb("manual", k, L("Doesn't need a test", "No necesita test")) : "",
+          noTest: ED && MANUAL !== k && free && !ef[0].manual ? rb("manual", k, L("Doesn't need a test", "No necesita test"), "button quiet") : "",
           askTest: ED && ef[0].manual ? rb("automatic", k, L("Ask for a test", "Pedirle un test"), "button small") : "" };
       },
       caseManual: caseManual,

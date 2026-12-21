@@ -406,9 +406,15 @@ export const REQUEST_JS = String.raw`
   }
   // o: { type, k, et: what it says without adding, keys?: the item keys it adds (otherwise def.keys(k)) }. The
   // screen handles data-action="request" with add(type, k).
+  // What pressing it asks for, with how many: its tooltip, the same on every screen.
+  function tipOf(type, ks) {
+    var d = def(type), n = ks ? ks.length : 0;
+    return (!n || !d || !d.unit ? "" : type === "test" ? L("Asks the agent for " + plural(n, "test", "tests") + (n > 1 ? ", one per rule" : " for this rule") + ". ", "Le pide al agente " + plural(n, "test", "tests") + (n > 1 ? ", uno por regla" : " para esta regla") + ". ")
+      : L("Asks the agent to take care of ", "Le pide al agente que se ocupe de ") + pl(n, d.unit) + ". ") + TEXTS.title + ".";
+  }
   function button(o) {
     var d = def(o.type), ks = o.keys || (d && d.keys ? d.keys(o.k, {}) : []), y = ya(o.type, o.k, ks) === true, e = y ? null : statusOf(o.type, ks);
-    return '<button type="button" class="button sp-request' + (y ? " in-list" : "") + '" data-action="request" data-type="' + esc(o.type) + '" data-k="' + esc(o.k) + '" data-et="' + esc(o.et) + '" aria-pressed="' + y + '" title="' + esc(y ? TEXTS.titleAlready : TEXTS.title) + '">' + esc(y ? TEXTS.already : e && !e.ok ? TEXTS.otherTime : o.et) + "</button>" + htmlMark(e);
+    return '<button type="button" class="button sp-request' + (y ? " in-list" : "") + '" data-action="request" data-type="' + esc(o.type) + '" data-k="' + esc(o.k) + '" data-et="' + esc(o.et) + '" aria-pressed="' + y + '" title="' + esc(y ? TEXTS.titleAlready : tipOf(o.type, ks)) + '">' + esc(y ? TEXTS.already : e && !e.ok ? TEXTS.otherTime : o.et) + "</button>" + htmlMark(e);
   }
   // Changes the already painted buttons without repainting the screen (so what was being looked at does not close).
   function markItem() {
@@ -424,7 +430,7 @@ export const REQUEST_JS = String.raw`
         if (y === null) continue;
         var e = y ? null : statusOf(type, ks);
         b.setAttribute("aria-pressed", String(y));
-        b.setAttribute("title", y ? TEXTS.titleAlready : TEXTS.title);
+        b.setAttribute("title", y ? TEXTS.titleAlready : tipOf(type, ks));
         if (b.classList) { if (y) b.classList.add("in-list"); else b.classList.remove("in-list"); }
         b.textContent = y ? TEXTS.already : e && !e.ok ? TEXTS.otherTime : (b.getAttribute("data-et") || "");
         putMark(b, htmlMark(e));
@@ -724,6 +730,34 @@ export const REQUEST_JS = String.raw`
     if (keep) try { localStorage.setItem(WIDTH_KEY, String(w)); } catch (e) { /* sin almacenamiento */ }
     adjustHeight();
   }
+  // ---------- Tooltip of the request links ----------
+  // The title of the link, shown at once and also with the keyboard. While it is shown the title is put aside, so the
+  // browser does not draw its own on top.
+  function startTips() {
+    if (typeof document === "undefined" || !document.addEventListener || !document.body || !document.body.appendChild || !document.createElement) return;
+    var box = null, on = null;
+    var hide = function () {
+      if (!on) return;
+      if (!on.getAttribute("title") && on.getAttribute("data-tip")) on.setAttribute("title", on.getAttribute("data-tip"));
+      on.removeAttribute("data-tip"); on.removeAttribute("aria-describedby"); on = null; box.hidden = true;
+    };
+    var show = function (ev) {
+      var b = ev.target && ev.target.closest ? ev.target.closest('.sp-request[data-action="request"]') : null;
+      if (b === on) return;
+      hide();
+      var t = b && b.getAttribute("title");
+      if (!t) return;
+      if (!box) { box = document.createElement("div"); box.id = "ask-tip"; box.className = "ask-tip"; box.setAttribute("role", "tooltip"); document.body.appendChild(box); }
+      on = b; b.setAttribute("data-tip", t); b.removeAttribute("title"); b.setAttribute("aria-describedby", "ask-tip");
+      box.textContent = t; box.hidden = false;
+      var r = b.getBoundingClientRect(), h = box.offsetHeight, w = box.offsetWidth;
+      box.style.left = Math.max(8, Math.min(r.left, document.documentElement.clientWidth - w - 8)) + "px";
+      box.style.top = (r.bottom + 6 + h > innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6) + "px";
+    };
+    document.addEventListener("mouseover", show); document.addEventListener("focusin", show);
+    document.addEventListener("focusout", hide); document.addEventListener("click", hide, true); document.addEventListener("scroll", hide, true);
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") hide(); });
+  }
   function startResize() {
     var h = elem("agent-resize");
     if (!h || !h.addEventListener) return;
@@ -900,6 +934,7 @@ export const REQUEST_JS = String.raw`
   restoreView();
   paint();
   startResize();
+  startTips();
   update();
 })();
 `;

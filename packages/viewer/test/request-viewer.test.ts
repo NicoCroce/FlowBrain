@@ -133,6 +133,8 @@ describe("the agent request (single component)", () => {
     // Already requested: the same button says "✔ In the request"; the whole case's does not, because r2 is missing.
     expect(v.P.button({ type: "test", k: "r1", et: "Request" })).toContain('aria-pressed="true" title="Click to remove it from the request">✔ In the request</button>');
     expect(v.P.button({ type: "test", k: "case", et: "Request" })).toContain('aria-pressed="false"');
+    // Its tooltip says how many it asks for, and that nothing is sent yet.
+    expect(v.P.button({ type: "test", k: "case", et: "Request" })).toMatch(/title="Asks the agent for \d+ tests?[^"]*\. Adds it to the request/);
     v.P.add("assign", "folder");
     v.P.add("test", "case");
     expect(v.open()).toBe(true);

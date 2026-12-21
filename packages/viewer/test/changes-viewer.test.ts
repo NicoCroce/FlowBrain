@@ -688,13 +688,13 @@ describe("Changes: Tests", () => {
 
     it("says at a glance if it is fulfilled, and by which files and tests in each brain", async () => {
       const { h } = await open(pages());
-      expect(h()).toMatch(/class="fd-state missing"[^>]*>✘ Untested</);
+      expect(h()).toMatch(/class="fd-state missing"[^>]*>Untested</);
       expect(h()).toContain('<table class="sp-legs">');
-      expect(h()).toContain('<th scope="row">tienda</th><td><code title="src/pause.ts">pause.ts</code></td><td><span class="sp-wrong">✘ 2 of 4 rules untested</span> <small>(1 test in the others)</small>');
+      expect(h()).toContain('<th scope="row">tienda</th><td><code title="src/pause.ts">pause.ts</code></td><td><span class="fd-state missing">2 of 4 rules untested</span> <small>(1 test in the others)</small>');
       const A = ANALYSIS(), one = (A.cases as object[])[0]!;
       const done = await open(pages(), { analysis: { status: "done", analysis: { ...A, cases: [{ ...one, rules: [RULE({ tests: [{ file: "a.ts", line: 1, name: "x", result: "not_run", change: null }] })] }] } } });
-      expect(done.h()).toMatch(/class="fd-state ok"[^>]*>✔ Fulfilled</);
-      expect(done.h()).toContain("✔ 1 test</span></td>");
+      expect(done.h()).toMatch(/class="fd-state ok"[^>]*>Fulfilled</);
+      expect(done.h()).toContain("1 test</span></td>");
     });
 
     it("'This is right' approves the rules in view that the pages have, and can be undone", async () => {
@@ -1044,7 +1044,7 @@ describe("Changes: Tests", () => {
     const v = mount({ hash: hashOf(ID, "tests"), analysis: { status: "done", analysis: { ...A, cases: [{ ...(A.cases as object[])[0]!, rules }] } } });
     await v.show();
     const h = () => v.el("ch-body").innerHTML;
-    expect([...h().matchAll(/class="sp-text"><span[^>]*>.<\/span> (\w+)/g)].map((m) => m[1])).toEqual(["Fails", "Lacks", "Passes"]);
+    expect([...h().matchAll(/class="sp-text">(\w+)/g)].map((m) => m[1])).toEqual(["Fails", "Lacks", "Passes"]);
     expect(h()).toContain("✘ 1 of 2 tests fail");
     expect(h()).toContain("✔ 1 test passes");
     expect(h()).toContain("1 test fails</span>");
@@ -1270,7 +1270,7 @@ describe("Changes: Map", () => {
     const { v, det } = await open();
     expect(plain(det())).toContain("PauseSubscription.run Does not change tienda-api");
     expect(det()).toContain("Con un pago pendiente no se puede pausar");
-    expect(det()).toContain("No test");
+    expect(det()).toContain("Untested");
     await v.click("mapsel", "n3");
     expect(plain(det())).toContain("Changes in this PR");
     expect(det()).toContain("See the diff");

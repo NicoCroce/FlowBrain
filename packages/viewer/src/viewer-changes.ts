@@ -1051,7 +1051,7 @@ export const CHANGES_JS = String.raw`
     }
     if (r.missing) {
       var ask = featureHas(x.f, x.id) ? (PD && otherBranch() && !PD.this("test", x.k) ? '<small>' + L("It is requested with ", "Se pide con ") + cmd(otherBranch().branch) + L(" active.", " activa.") + "</small>" : PD ? PD.button({ type: "test", k: "test|" + x.k, et: L("Request the test", "Pedir el test") }) : "") : "";
-      return '<div class="sp-verifies"><span class="sp-wrong">' + L("No test verifies it: if someone breaks it, nothing warns you.", "Ningún test la verifica: si alguien la rompe, nada avisa.") + "</span><span class=\"ch-row\" style=\"gap:8px\">" + ask + says.noTest + "</span></div>" +
+      return '<div class="sp-verifies"><span class="sp-untested">' + L("No test verifies it: if someone breaks it, nothing warns you.", "Ningún test la verifica: si alguien la rompe, nada avisa.") + "</span><span class=\"ch-row\" style=\"gap:8px\">" + ask + says.noTest + "</span></div>" +
         (featureHas(x.f, x.id) ? "" : '<small>' + L("This rule exists only in the branch: it is not in the brain yet, so its test can't be requested from here.", "Esta regla solo está en la rama: todavía no está en el cerebro, así que desde acá no se puede pedir su test.") + "</small>");
     }
     var out = r.tests.filter(function (t) { return t.blocked; }), count = function (v) { return r.tests.filter(function (t) { return t.result === v; }).length; }, bad = count("failed"), ok = count("passed"), ran = someRan(A), of = pl(n, "test", "tests", "test", "tests"), sum;
@@ -1070,8 +1070,9 @@ export const CHANGES_JS = String.raw`
   }
   function ruleHtml(x, A) {
     var r = x.r, ty = TYPE(r.type), brain = brainOfId(x.f), says = RV() && RV().rule && RV().rule(x.k, "ch") || { chip: "", links: "", box: "", noTest: "", askTest: "" };
-    var mark = failedOf(r) || r.missing || !r.files.length ? '<span class="sp-wrong" aria-hidden="true">✘</span> ' : '<span class="sp-well" aria-hidden="true">✔</span> ';
-    return '<li class="sp-rule" data-spot="r|' + esc(x.k) + '"><p class="sp-text">' + mark + esc(r.text) + ' <span class="chip" title="' + esc(ty[1]) + '">' + esc(ty[0]) + "</span>" + (x.c.twins && brain ? ' <span class="chip">' + esc(brain) + "</span>" : "") + (r.page ? " " + chip("ch-att", r.page === "added" ? L("New rule", "Regla nueva") : L("Rewritten rule", "Regla reescrita"), L("This change writes it in the project's pages: read that it says what the code does.", "La escribe este cambio en las páginas del proyecto: leé que diga lo que hace el código.")) : "") + (r.how === "reached" ? ' <span class="chip" title="' + esc(L("Its own code does not change", "Su propio código no cambia")) + '">' + L("Uses code that changed", "Usa código que cambió") + "</span>" : "") + (alteredFor(A, x.f, x.id).length ? ' <span class="chip ch-att" title="' + esc(L("A test that verified it and was already there is altered by this change", "Este cambio altera un test que ya existía y que la verificaba")) + '">' + L("Its existing test changes", "Cambia un test que ya tenía") + "</span>" : "") + says.chip + says.links + "</p>" +
+    // The same words, colors and place as in Specifications.
+    var st = failedOf(r) ? ["no", L("Fails", "Falla")] : !r.files.length ? ["no", L("No code", "Sin código")] : r.missing ? ["missing", L("Untested", "Sin test")] : r.manual ? ["na", L("By hand", "A mano")] : ["ok", L("With a test", "Con test")];
+    return '<li class="sp-rule" data-spot="r|' + esc(x.k) + '"><p class="sp-text">' + esc(r.text) + ' <span class="chip" title="' + esc(ty[1]) + '">' + esc(ty[0]) + "</span>" + (x.c.twins && brain ? ' <span class="chip">' + esc(brain) + "</span>" : "") + ' <span class="fd-state ' + st[0] + '">' + st[1] + "</span>" + (r.page ? " " + chip("ch-att", r.page === "added" ? L("New rule", "Regla nueva") : L("Rewritten rule", "Regla reescrita"), L("This change writes it in the project's pages: read that it says what the code does.", "La escribe este cambio en las páginas del proyecto: leé que diga lo que hace el código.")) : "") + (r.how === "reached" ? ' <span class="chip" title="' + esc(L("Its own code does not change", "Su propio código no cambia")) + '">' + L("Uses code that changed", "Usa código que cambió") + "</span>" : "") + (alteredFor(A, x.f, x.id).length ? ' <span class="chip ch-att" title="' + esc(L("A test that verified it and was already there is altered by this change", "Este cambio altera un test que ya existía y que la verificaba")) + '">' + L("Its existing test changes", "Cambia un test que ya tenía") + "</span>" : "") + says.chip + says.links + "</p>" +
       '<div class="sp-ref"><span class="lbl">' + L("Fulfilled by", "Lo cumple") + "</span><div>" + fulfilledHtml(x) + "</div></div>" +
       '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifiedHtml(x, A, says) + "</div></div>" + says.box + "</li>";
   }
@@ -1196,8 +1197,8 @@ export const CHANGES_JS = String.raw`
     if (ok) out.chip = '<span class="chip sp-ok" title="' + esc(L("A person read these rules and said they are right.", "Una persona leyó estas reglas y dijo que están bien.")) + '">✔ ' + L("Reviewed", "Revisado") + "</span>";
     if (R.wrong) out.chip += R.wrong;
     if (UI.rv.k !== c.id) {
-      if (!R.problems.length && !R.wrong && ks.length) out.buttons = b(ok ? "rv-unright" : "rv-right", ok ? L("Undo review", "Quitar la revisión") : L("This is right", "Está bien"));
-      if (!R.problems.length) out.buttons += b("rv-wrong", L("This is wrong", "Esto está mal"));
+      if (!R.problems.length && !R.wrong && ks.length) out.buttons = b(ok ? "rv-unright" : "rv-right", ok ? L("Undo review", "Quitar la revisión") : L("This is right", "Está bien"), " quiet");
+      if (!R.problems.length) out.buttons += b("rv-wrong", L("This is wrong", "Esto está mal"), " quiet");
     }
     if (R.problems.length && UI.rv.k !== c.id) {
       var seen = {};
@@ -1243,8 +1244,8 @@ export const CHANGES_JS = String.raw`
       });
       var fs = Object.keys(files), n = Object.keys(tests).length, SHOW = 4;
       var code = fs.length ? fs.filter(function (_, i) { return i < SHOW; }).map(function (p) { return '<code title="' + esc(p) + '">' + esc(files[p]) + "</code>"; }).join(" ") + (fs.length > SHOW ? " <small>" + L("and " + (fs.length - SHOW) + " more", "y " + (fs.length - SHOW) + " más") + "</small>" : "") : '<span class="sp-wrong">' + L("no code", "sin código") + "</span>";
-      var v = bad ? '<span class="sp-wrong">✘ ' + pl(bad, "test fails", "tests fail", "test falla", "tests fallan") + "</span>" : miss ? '<span class="sp-wrong">✘ ' + (miss === rs.length ? L("untested", "sin test") : L(num(miss) + " of " + num(rs.length) + " rules untested", num(miss) + " de " + num(rs.length) + " reglas sin test")) + "</span>" + (n ? " <small>(" + pl(n, "test", "tests", "test", "tests") + L(" in the others", " en las otras") + ")</small>" : "") :
-        '<span class="sp-well">✔ ' + (n ? pl(n, "test", "tests", "test", "tests") : L("tested by hand", "se prueba a mano")) + "</span>";
+      var v = bad ? '<span class="fd-state no">' + pl(bad, "test fails", "tests fail", "test falla", "tests fallan") + "</span>" : miss ? '<span class="fd-state missing">' + (miss === rs.length ? L("Untested", "Sin test") : L(num(miss) + " of " + num(rs.length) + " rules untested", num(miss) + " de " + num(rs.length) + " reglas sin test")) + "</span>" + (n ? " <small>(" + pl(n, "test", "tests", "test", "tests") + L(" in the others", " en las otras") + ")</small>" : "") :
+        '<span class="fd-state ok">' + (n ? pl(n, "test", "tests", "test", "tests") : L("Tested by hand", "Se prueba a mano")) + "</span>";
       return '<tr><th scope="row">' + esc(b || "—") + "</th><td>" + code + "</td><td>" + v + "</td></tr>";
     }).join("") + "</tbody></table>";
   }
@@ -1254,16 +1255,14 @@ export const CHANGES_JS = String.raw`
     var cvr = c.coverage && c.coverage.total ? Math.floor(c.coverage.covered * 100 / c.coverage.total) : null, min = A.coverage.minimum, rv = reviewHtml(c);
     var bad = c.rules.reduce(function (n, r) { return n + failedOf(r); }, 0);
     // The words and colors of Specifications, over the rules this change reaches; a test that fails goes before everything.
-    var st = bad ? ["no", "✘ " + pl(bad, "test fails", "tests fail", "test falla", "tests fallan"), L("A test that verifies one of its rules does not pass.", "Un test que verifica una de sus reglas no pasa.")] :
-      c.rules.some(function (r) { return !r.files.length; }) ? ["no", "✘ " + L("No code", "Sin código"), L("Some rule doesn't say which file fulfills it.", "Alguna regla no dice qué archivo la cumple.")] :
-      c.rules.some(function (r) { return r.missing; }) ? ["missing", "✘ " + L("Untested", "Sin test"), L("Some rule has no test that verifies it: if it breaks, nothing warns you.", "Alguna regla no tiene un test que la verifique: si se rompe, nada avisa.")] :
-      ["ok", "✔ " + L("Fulfilled", "Cumplido"), L("Every rule has the code that fulfills it and a test that verifies it.", "Cada regla tiene el código que la cumple y un test que la verifica.")];
+    var st = bad ? ["no", pl(bad, "test fails", "tests fail", "test falla", "tests fallan"), L("A test that verifies one of its rules does not pass.", "Un test que verifica una de sus reglas no pasa.")] :
+      c.rules.some(function (r) { return !r.files.length; }) ? ["no", L("No code", "Sin código"), L("Some rule doesn't say which file fulfills it.", "Alguna regla no dice qué archivo la cumple.")] :
+      c.rules.some(function (r) { return r.missing; }) ? ["missing", L("Untested", "Sin test"), L("Some rule has no test that verifies it: if it breaks, nothing warns you.", "Alguna regla no tiene un test que la verifique: si se rompe, nada avisa.")] :
+      ["ok", L("Fulfilled", "Cumplido"), L("Every rule has the code that fulfills it and a test that verifies it.", "Cada regla tiene el código que la cumple y un test que la verifica.")];
     var list = '<ul class="list">' + rules.map(function (r) { return ruleHtml(ruleOf(c, r), A); }).join("") + "</ul>", k = "c|" + c.id;
     var rest = c.unaffected > 0 ? '<p class="ch-s ch-soft">' + pl(c.unaffected, "more rule of this use case does not change", "more rules of this use case do not change", "regla más de este caso no cambia", "reglas más de este caso no cambian") + "</p>" : "";
-    return '<section class="ch-card ch-tcase" data-spot="c|' + esc(c.id) + '"><div class="sp-head"><div><h2>' + esc(caseTitle(c)) + "</h2><small>" + (c.who ? L("Who: ", "Quién: ") + esc(c.who) + " · " : "") + esc(c.feature.name) +
-      ' · <a href="' + link("code", { "case": c.id }) + '">' + L("See the code", "Ver código") + '</a> · <a href="' + link("map", { "case": c.id }) + '">' + L("See the trace", "Ver el recorrido") + "</a></small></div>" +
-      '<div class="sp-actions">' + (cvr !== null ? chip(cvr >= min ? "ch-ok" : "ch-att", L(num(cvr) + " % of " + num(c.coverage.total) + " lines covered", num(cvr) + " % de " + num(c.coverage.total) + " líneas cubiertas")) : "") +
-      '<span class="fd-state ' + st[0] + '" title="' + esc(st[2]) + '">' + st[1] + "</span>" + rv.chip + rv.buttons + "</div></div>" + rv.box + legsHtml(c) +
+    return '<section class="ch-card ch-tcase" data-spot="c|' + esc(c.id) + '"><div class="sp-head"><div><div class="sp-name"><h2>' + esc(caseTitle(c)) + '</h2><span class="fd-state ' + st[0] + '" title="' + esc(st[2]) + '">' + st[1] + "</span>" + (cvr !== null ? chip(cvr >= min ? "ch-ok" : "ch-att", L(num(cvr) + " % of " + num(c.coverage.total) + " lines covered", num(cvr) + " % de " + num(c.coverage.total) + " líneas cubiertas")) : "") + rv.chip + "</div><small>" + (c.who ? L("Who: ", "Quién: ") + esc(c.who) + " · " : "") + esc(c.feature.name) +
+      ' · <a href="' + link("code", { "case": c.id }) + '">' + L("See the code", "Ver código") + '</a> · <a href="' + link("map", { "case": c.id }) + '">' + L("See the trace", "Ver el recorrido") + "</a></small></div></div>" + rv.box + legsHtml(c) + (rv.buttons ? '<div class="sp-actions sp-case-do">' + rv.buttons + "</div>" : "") +
       (alone ? list + rest : '<details class="tf sp-rules" data-d="' + esc(k) + '"' + isOpen(k, bad > 0 || filterOf(A) === "missing") + "><summary>" + pl(rules.length, "rule", "rules", "regla", "reglas") + ": " + esc(rules.filter(function (_, i) { return i < 3; }).map(function (r) { return r.text.replace(/\.$/, ""); }).join(" · ")) + (rules.length > 3 ? " …" : "") + "</summary>" + list + rest + "</details>") + "</section>";
   }
   function runBar(A) {

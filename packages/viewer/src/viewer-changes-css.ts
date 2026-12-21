@@ -22,7 +22,7 @@ export const CHANGES_CSS = String.raw`
 .ch-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border: 1px solid var(--border2); border-radius: 999px; background: #121620; color: #C9CFDB; font: 500 12px var(--sans); white-space: nowrap; }
 .ch-ok { color: var(--good); border-color: var(--good-border); } .ch-bad { color: var(--bad); border-color: var(--bad-border); }
 .ch-att { color: var(--attention); border-color: var(--attention-border); } .ch-blu { color: var(--accent); border-color: var(--ch-blu-border); }
-#changes button.ch-b, #changes a.ch-b { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; padding: 6px 14px; border: 1px solid var(--border2); border-radius: 10px; background: #151A25; color: var(--text); font: 500 14px/1.35 var(--sans); cursor: pointer; text-decoration: none; }
+#changes button.ch-b, #changes a.ch-b { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 32px; padding: 4px 12px; border: 1px solid var(--border2); border-radius: 8px; background: #151A25; color: var(--text); font: 450 13px/1.35 var(--sans); cursor: pointer; text-decoration: none; }
 #changes button.ch-b:hover, #changes a.ch-b:hover { border-color: var(--border-hover); background: #1B2130; color: var(--text); }
 #changes button.ch-b.on { background: var(--sel-bg); border-color: var(--primary); color: #FFFFFF; }
 #changes button.ch-b.pri { background: var(--primary); border-color: var(--primary); color: #FFFFFF; }

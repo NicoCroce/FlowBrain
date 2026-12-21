@@ -116,9 +116,9 @@ describe("Specifications screen", () => {
     expect(l).toContain("Who: Cliente");
     expect(l).toContain('<tr><th scope="row">front</th>');
     expect(l).toContain("1 of 2 rules untested");
-    expect(l).toContain('<tr><th scope="row">back</th><td><code title="repo-api:src/Cobro.php">Cobro.php</code></td><td><div class="sp-verifies"><span><span class="sp-well">✔ 1 test</span></span></div></td></tr>');
+    expect(l).toContain('<tr><th scope="row">back</th><td><code title="repo-api:src/Cobro.php">Cobro.php</code></td><td><div class="sp-verifies"><span><span class="fd-state ok">1 test</span></span></div></td></tr>');
     expect(l).toContain("«falta el reintento» <small>(back)</small>");
-    expect(l).toContain("✘ No rules");
+    expect(l).toContain(">No rules</span>");
     // The rule that no case groups is said, with the request for the agent.
     expect(l).toContain("1 rule without a use case");
     expect(v.rules()).toContain("El botón de pagar se ve abajo.");
@@ -212,7 +212,7 @@ describe("Specifications screen", () => {
     // It counts the rules of the cases (the loose one goes in "group"): "motivo", a business one, has no test.
     expect(p).toContain("Request the missing tests</b><small>1 business rule untested.");
     expect(v.list()).toContain('class="button sp-request" data-action="request" data-type="test" data-k="test|feat-pagos|pagar"');
-    expect(v.list()).toContain("Request the missing test</button>");
+    expect(v.list()).toContain("Request the test</button>");
     expect(v.list()).toContain("No test verifies it: if someone breaks it, nothing warns you.");
     // Requesting the test sends nothing: it adds the rule to the list and opens the panel.
     expect(v.panel()).toContain("Nothing to request");
@@ -256,7 +256,7 @@ describe("Specifications screen", () => {
     expect(l).toContain("Marked as tested by hand");
     // "pagar" no longer has unverified rules: it stays met.
     expect(v.page()).toContain("✔ Every rule has its test or is tested by hand");
-    expect(l).toContain("✔ Fulfilled");
+    expect(l).toContain(">Fulfilled</span>");
     v.touch({ "data-action": "automatic", "data-k": "front/feat-pagos|motivo" });
     await new Promise((r) => setTimeout(r, 0));
     expect(requests[1]).toEqual({ type: "manual", brain: "front", feature: "feat-pagos", id: "motivo", reason: null });
@@ -449,7 +449,7 @@ describe("Specifications screen", () => {
     expect(p).toContain("Pedir los tests que faltan</b><small>1 regla de negocio sin test.");
     expect(v.list()).toContain('<span class="chip">2 casos de uso</span>');
     expect(v.list()).toContain("1 de 2 reglas sin test");
-    expect(v.list()).toContain("Pedir el test que falta</button>");
+    expect(v.list()).toContain("Pedir el test</button>");
     v.touch({ "data-action": "request", "data-k": "test|feat-pagos|pagar" });
     expect(v.panel()).toContain("<b>1 regla</b>");
     expect(v.panel()).toContain("<h2>Agente</h2>");
