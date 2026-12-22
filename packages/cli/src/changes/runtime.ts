@@ -27,8 +27,17 @@ const VERSION = /^v?(\d+(?:\.\d+){0,2})$/;
 const parts = (v: string) => v.split(".").map(Number);
 const newest = (a: string, b: string) => { const [x, y] = [parts(a), parts(b)]; for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (y[i] ?? 0) - (x[i] ?? 0); return 0; };
 
+/** The folder of the git repository that holds `root`, which may be a subfolder of it (a package of a monorepo). Without git, `root`. */
+async function repositoryTop(root: string): Promise<string> {
+  for (let d = resolve(root); ; d = dirname(d)) {
+    if (await stat(join(d, ".git")).then(() => true, () => false)) return d;
+    if (dirname(d) === d) return resolve(root);
+  }
+}
+
 /** The version a project asks for, in the nearest folder that says one. An alias (`lts/*`) or a range says none exactly. */
 async function askedIn(folder: string, root: string): Promise<{ asked: string; from: string } | null> {
+  const top = await repositoryTop(root);
   for (let d = resolve(folder); ; d = dirname(d)) {
     for (const name of [".nvmrc", ".node-version"]) {
       const v = (await text(join(d, name)))?.split("\n").map((l) => l.replace(/#.*$/, "").trim()).find(Boolean);
@@ -40,7 +49,7 @@ async function askedIn(folder: string, root: string): Promise<{ asked: string; f
       const v = (JSON.parse((await text(join(d, "package.json"))) ?? "{}") as { volta?: { node?: unknown } }).volta?.node;
       if (typeof v === "string" && VERSION.test(v)) return { asked: VERSION.exec(v)![1]!, from: "package.json (volta)" };
     } catch { /* not a readable manifest */ }
-    if (d === resolve(root) || dirname(d) === d) return null;
+    if (d === top || dirname(d) === d) return null;
   }
 }
 
