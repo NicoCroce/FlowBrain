@@ -225,6 +225,20 @@ describe("Changes screens: page", () => {
 });
 
 describe("Changes: the list", () => {
+  it("groups by what there is to do, keeps what is over folded and says which host is not connected", async () => {
+    const repos = [repo({ done: [{ branch: "feat/vieja", state: "merged", number: 7, url: "https://x/7", title: "Old" }] }), repo({ id: "w", name: "tienda-web", provider: "bitbucket", prsError: { code: "denied", message: "401" } })];
+    const v = mount({ list: LIST({ repos, changes: [branch({ past: { number: 3, state: "declined", url: "u" } }), change()] }) });
+    await v.show();
+    const t = v.el("ch-table").innerHTML;
+    expect(t.indexOf("Open pull requests")).toBeGreaterThan(-1);
+    expect(t.indexOf("Open pull requests")).toBeLessThan(t.indexOf("Branches with no pull request"));
+    expect(t).toContain("#3 declined");
+    expect(t).toMatch(/Merged or declined <span class="ch-soft">1<\/span>[\s\S]*feat\/vieja/);
+    const c = v.el("ch-conn").innerHTML;
+    expect(c).toMatch(/GitHub<\/b>[^]*Connected/);
+    expect(c).toMatch(/<details class="tf" open><summary><b>Bitbucket<\/b>[^]*Not connected[^]*type="password"/);
+  });
+
   it("filters by repository and never says there are no PRs when they could not be read", async () => {
     const repos = [repo({ id: "tienda-api" }), repo({ id: "tienda-web", name: "tienda-web", prsError: { code: "denied", message: "401" } })];
     const v = mount({ list: LIST({ repos, changes: [change(), branch({ unpublished: false })] }) });
@@ -246,7 +260,7 @@ describe("Changes: the list", () => {
     const v = mount();
     const h = await v.show();
     expect(v.get("/api/changes")[0]).toMatchObject({ url: "/api/changes", token: "tok" });
-    for (const t of ["Changes", "Repositories", "tienda-api", "GitHub", "Bitbucket", "1 PR · 3 branches · 2 worktrees", "4 already merged are not listed", "fix/reintento", "0↓ 2↑", "Not published", "Read 1 minute ago"]) expect(h).toContain(t);
+    for (const t of ["Changes", "Repositories", "tienda-api", "GitHub", "Bitbucket", "1 PR · 3 branches · 2 worktrees", "4 already merged", "fix/reintento", "0↓ 2↑", "Not published", "Read 1 minute ago"]) expect(h).toContain(t);
     // Failed repo: the reason and how to solve it are visible without opening anything.
     expect(h).toContain("Its pull requests could not be read");
     expect(h).toContain("bb: not logged in");
@@ -358,7 +372,7 @@ describe("Changes: the list", () => {
   it("in Castellano it uses the words of the design and relative dates", async () => {
     const v = mount({ lang: "es" });
     const h = await v.show();
-    for (const t of ["Cambios", "Repositorios", "Leído hace 1 minuto", "Actualizar", "Sin PR", "En revisión", "Con problemas", "Listo para aprobar", "Ramas sin PR", "Todo", "Para aprobar", "Último cambio", "Repositorio y autor", "3 reglas sin test · 61 % de cobertura", "2 tests fallan", "Espera 1 revisión", "Todo cumplido", "Rama sin publicar", "CI en verde", "CI en rojo", "Sin CI", "4 ya mergeadas no se listan", "Hoy", "Sin publicar", "Buscar por título"]) expect(h).toContain(t);
+    for (const t of ["Cambios", "Repositorios", "Leído hace 1 minuto", "Actualizar", "Sin PR", "En revisión", "Con problemas", "Listo para aprobar", "Ramas sin PR", "Todo", "Para aprobar", "Último cambio", "Repositorio y autor", "3 reglas sin test · 61 % de cobertura", "2 tests fallan", "Espera 1 revisión", "Todo cumplido", "Rama sin publicar", "CI en verde", "CI en rojo", "Sin CI", "4 ya mergeadas", "Hoy", "Sin publicar", "Buscar por título"]) expect(h).toContain(t);
     expect(h).toMatch(/\d\d\/\d\d\/\d\d/);
   });
 });

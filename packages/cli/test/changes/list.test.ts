@@ -121,6 +121,30 @@ describe("readChanges", () => {
     expect(r.list.analyzing).toBe(0);
   });
 
+  it("says how a branch with a closed pull request ended, unless it went on after it", async () => {
+    const top = join(dir, "closed");
+    await mkdir(top);
+    await g(top, "init", "-q", "-b", "main");
+    await g(top, "remote", "add", "origin", "https://github.com/acme/closed.git");
+    await commit(top, "a.txt", "one\n", "c0");
+    const branch = async (name: string) => {
+      await g(top, "checkout", "-q", "-b", name, "main");
+      const sha = await commit(top, `${name}.txt`, "x\n", name);
+      await g(top, "checkout", "-q", "main");
+      return sha;
+    };
+    const merged = await branch("merged"), declined = await branch("declined"), went = await branch("went-on");
+    await g(top, "checkout", "-q", "went-on");
+    await commit(top, "more.txt", "y\n", "after");
+    await g(top, "checkout", "-q", "main");
+    const closed = (number: number, name: string, headSha: string, state: "merged" | "declined") => ({ number, title: `PR ${number}`, url: `u/${number}`, branch: name, headSha, headRepo: null, state });
+    const prs: PrReader = { open: async () => [], closed: async () => [closed(1, "merged", merged.slice(0, 12), "merged"), closed(2, "declined", declined, "declined"), closed(3, "went-on", went, "merged")] };
+    const r = await readChanges(registry({ brain: "web", paths: [top] }), { prs, fetch: false });
+    expect(r.list.changes.map((c) => [c.title, c.past?.number])).toEqual([["went-on", 3]]);
+    expect(r.list.repos[0]!.done).toMatchObject([{ branch: "declined", state: "declined", number: 2 }, { branch: "merged", state: "merged", number: 1 }]);
+    expect(r.list.repos[0]!.counts.merged).toBe(1);
+  });
+
   it("a branch merged with a squash is merged, even if the base went on; what is uncommitted in it is still shown, alone", async () => {
     const top = join(dir, "squash");
     await mkdir(top);
