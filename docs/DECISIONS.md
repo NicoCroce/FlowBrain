@@ -1809,3 +1809,4 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Las líneas son las del último índice.** Si el archivo cambió desde entonces, la función o el test se busca por su nombre; si no aparece, se avisa que las líneas pueden ser otras.
    - **El pedido al agente** guarda la rama que se estaba mirando y solo se manda si sigue siendo la activa, como en Cambios.
    - Sin servidor (el HTML suelto) quedan los nombres: no hay de dónde leer el código.
+368. **2026-12-22 · En Especificaciones las funcionalidades empiezan cerradas.** Antes la primera, la que más le faltaba, venía desplegada y tapaba la lista. Ahora se entra a la lista completa, con el nombre y los números de cada una, y se abre la que interesa. Buscar un texto o llegar por un enlace a un caso de uso la sigue abriendo.

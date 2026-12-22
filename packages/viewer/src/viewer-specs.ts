@@ -665,9 +665,8 @@ export const SPECS_JS = String.raw`
     looseLive(P).forEach(function (x) { if (unverified(x.e)) looseNoTest++; });
     return [wrong, missing, looseNoTest];
   }
-  // The first one (what is missing most) starts open, until someone folds it.
-  var FIRST = "";
-  var openOf = function (id) { return S.open[id] === undefined ? id === FIRST : !!S.open[id]; };
+  // All start folded: the screen opens on the list, and each person unfolds what they came for.
+  var openOf = function (id) { return !!S.open[id]; };
   // The use cases of a feature and the rules that are in none: the same block wherever it is shown.
   function casesAndLoose(P, cases, loose) {
     var blockLoose = loose.length
@@ -759,7 +758,6 @@ export const SPECS_JS = String.raw`
     var fix = S.group === "problem" && xs.some(function (it) { return it.C; })
       ? '<div class="sp-loose"><div class="sp-heading"><p>' + L("Pass what you marked to the agent so it fixes it.", "Pasale al agente lo que marcaste para que lo corrija.") + "</p>" + buttonRequest("fix|", "fix", wrongOnes(), L("Request the fix", "Pedir la corrección")) + "</div></div>"
       : "";
-    FIRST = rows.length ? rows[0][0].id : "";
     var allOpen = rows.length && rows.every(function (x) { return openOf(x[0].id); });
     return (rows.length ? fl.result(xs, L(" in ", " en ") + pl(rows.length, "feature", "features", "funcionalidad", "funcionalidades") + L(". What's missing most, first.", ". Lo que más falta, primero."), '<button type="button" class="button" data-action="all">' + (allOpen ? L("Collapse all", "Plegar todas") : L("Expand all", "Desplegar todas")) + "</button>") : "") +
       fix + rows.map(function (x) { return oneFeature(x[0], x[1], x[2]); }).join("") + noNone(emptyItem);

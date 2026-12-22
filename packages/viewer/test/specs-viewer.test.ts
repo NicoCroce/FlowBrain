@@ -11,7 +11,7 @@ const OF_REQUEST = new Set(["panel", "stage", "close-panel", "remove", "empty", 
 
 /** The Specifications screen, run with a minimal DOM: use cases joined across brains, filters, what is missing and "This is wrong". */
 type Listener = (ev: { target: Record<string, unknown> }) => void;
-function mount(data: Record<string, unknown>, options: { editing?: unknown; fetch?: (url: string, init: { method: string; body: string; headers: Record<string, string> }) => Promise<unknown>; local?: Map<string, string>; lang?: "es"; specs?: (url: string, body?: string) => unknown } = {}) {
+function mount(data: Record<string, unknown>, options: { editing?: unknown; fetch?: (url: string, init: { method: string; body: string; headers: Record<string, string> }) => Promise<unknown>; local?: Map<string, string>; lang?: "es"; specs?: (url: string, body?: string) => unknown; folded?: true } = {}) {
   const saved = new Map<string, string>();
   const sessionStorage = { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v) };
   const local = options.local ?? new Map<string, string>();
@@ -54,6 +54,9 @@ function mount(data: Record<string, unknown>, options: { editing?: unknown; fetc
   });
   window.specsBrain!.show();
   const button = (attrs: Record<string, string>) => ({ closest: () => ({ getAttribute: (k: string) => attrs[k] ?? null, hasAttribute: (k: string) => k in attrs }) });
+  // All start folded: the first feature is unfolded, as a person would, to look inside.
+  const first = options.folded ? null : /data-action="open" data-k="([^"]+)"/.exec(el("sp-list").innerHTML);
+  if (first) root.listeners["click"]!({ target: button({ "data-action": "open", "data-k": first[1]! }) });
   return {
     brain: window.specsBrain!,
     page: () => root.innerHTML,
@@ -101,12 +104,21 @@ const data = () => ({
 });
 
 describe("Specifications screen", () => {
+  it("every feature starts folded, with its name and its numbers", () => {
+    const v = mount(data(), { folded: true });
+    expect(v.cases()).toEqual([]);
+    expect(v.list()).not.toContain('aria-expanded="true"');
+    expect(v.list()).toContain('<span class="chip">2 use cases</span>');
+    v.touch({ "data-action": "open", "data-k": "feat-pagos" });
+    expect(v.cases()).toEqual(["Pagar el carrito", "Ver el recibo"]);
+  });
+
   it("it joins the feature and the case across brains, with one row per brain and its state", () => {
     const v = mount(data());
     const p = v.page();
     // Figures: 2 cases, 0 met, 1 without a test (pagar: reason has no test), 1 marked, 1 rule without a case, 1 feature with nothing.
     expect([...p.matchAll(/<div class="fd-figure[^"]*"[^>]*><b[^>]*>(\d+)<\/b>/g)].map((m) => m[1])).toEqual(["2", "0", "1", "1", "1", "1"]);
-    // The first one starts open, with its use cases; folded, only the name and the numbers. A single "Pagos" with the two brains.
+    // Unfolded, with its use cases; folded, only the name and the numbers. A single "Pagos" with the two brains.
     expect(v.cases()).toEqual(["Pagar el carrito", "Ver el recibo"]);
     v.touch({ "data-action": "open", "data-k": "feat-pagos" });
     expect(v.cases()).toEqual([]);
@@ -145,6 +157,9 @@ describe("Specifications screen", () => {
     expect(v.list()).toContain("fulfilled");
     expect(v.list()).toContain("2 use cases and 1 rule without a use case");
     v.touch({ "data-fl": "sp", "data-fl-clean": "1" });
+    // Clearing also folds them again, as they start.
+    expect(v.cases()).toEqual([]);
+    v.touch({ "data-action": "open", "data-k": "feat-pagos" });
     v.touch({ "data-action": "brain", "data-k": "back" });
     expect(v.cases()).toEqual(["Pagar el carrito"]);
     expect(v.page()).not.toContain("No use cases or rules (");
@@ -596,7 +611,7 @@ describe("The same view inside a feature or a use case", () => {
 
   it("shows the feature's cases and loose rules, in every brain whatever is chosen, and gives the screen back", () => {
     const local = new Map([["flowbrain.specs.brains", '["back"]']]);
-    const v = mount(data(), { local }), B = v.brain as unknown as Brain, before = v.page(), h = host();
+    const v = mount(data(), { local, folded: true }), B = v.brain as unknown as Brain, before = v.page(), h = host();
     expect(B.mount(h, "front/feat-pagos")).toBe(true);
     expect(names(h.innerHTML)).toEqual(["Pagar el carrito", "Ver el recibo"]);
     for (const t of ['<th scope="row">front</th>', '<th scope="row">back</th>', "1 rule without a use case", "falta el reintento"]) expect(h.innerHTML).toContain(t);
