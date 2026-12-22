@@ -35,6 +35,13 @@ describe("the Node the tests of a project run with", () => {
     expect(await of("tools", "22.1.0")).toMatchObject({ version: "22.1.0", bin: null, found: true });
     expect(await of("absent", "26.1.0")).toMatchObject({ asked: "16.1.0", version: "26.1.0", bin: null, found: false });
   });
+  it("is found above the folder of the repo, up to the root of its git repository and no further", async () => {
+    await w(".nvmrc", "20.1.0"); await w("mono2/.git/HEAD", ""); await w("mono2/.nvmrc", "22.12.0"); await w("mono2/packages/app/package.json", "{}");
+    await w("bare/.git/HEAD", ""); await w("bare/packages/app/package.json", "{}");
+    const at = (folder: string) => projectNode(join(dir, folder), join(dir, folder), { home, env: {}, current: "26.1.0" });
+    expect(await at("mono2/packages/app")).toMatchObject({ asked: "22.12.0", version: "22.12.0" });
+    expect(await at("bare/packages/app")).toBeNull();
+  });
   it("an alias or no file asks for none", async () => {
     expect(await of("alias", "26.1.0")).toBeNull();
     expect(await of("none", "26.1.0")).toBeNull();
