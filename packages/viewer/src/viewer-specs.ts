@@ -402,19 +402,6 @@ export const SPECS_JS = String.raw`
   }
 
   // ---------- The tests of the rules ----------
-  var RESULT = {
-    passed: ["sp-well", "✔", "Passed", "Pasó"], failed: ["sp-wrong", "✘", "Failed", "Falló"],
-    skipped: ["sp-skip", "–", "Skipped", "Saltado"], not_run: ["sp-skip", "?", "No result in the last run", "Sin resultado en la última corrida"]
-  };
-  function runMark(r) {
-    if (!r) return "";
-    var x = RESULT[r.result];
-    return '<span class="' + x[0] + '" title="' + esc(L(x[2], x[3])) + '" aria-label="' + esc(L(x[2], x[3])) + '">' + x[1] + "</span> ";
-  }
-  function errorsOf(f, e) {
-    var bad = resultsOf(f, e).filter(function (r) { return r.result === "failed" && r.error; });
-    return bad.map(function (r) { return '<details class="tf"><summary class="sp-wrong">' + L("Why it fails", "Por qué falla") + (r.case ? ": " + esc(r.case) : "") + '</summary><pre class="sp-out">' + esc(r.error) + "</pre></details>"; }).join("");
-  }
   function failChip(rules) {
     var n = rules.filter(function (r) { return fails(r[1], r[0]); }).length;
     return n ? '<span class="fd-state no">✘ ' + pl(n, "rule with a failing test", "rules with a failing test", "regla con un test que falla", "reglas con un test que falla") + "</span>" : "";
@@ -517,25 +504,69 @@ export const SPECS_JS = String.raw`
     if (e.manual) return ["na", L("By hand", "A mano")];
     return e.tests.length ? ["ok", L("With a test", "Con test")] : ["missing", L("Untested", "Sin test")];
   }
+  // ---------- The code of a rule and of its tests ----------
+  // The same boxes as the Tests of a change (viewer-blocks), with the code of the person's folder. Without a server there is
+  // no code to read: only the names are left.
+  var BU = { blk: {}, ctx: {}, pk: { k: "", from: 0, to: 0, at: 0, note: "" }, pkMsg: null }, SEEN = {};
+  var blocks = ED && window.codeBlocks ? window.codeBlocks.create({
+    ui: function () { return BU; },
+    id: function (o) { return "specs|" + o.brain; },
+    load: function (o) { return readCode("/api/specs/code?brain=" + encodeURIComponent(o.brain) + "&file=" + encodeURIComponent(o.file) + (o.line ? "&line=" + o.line : "") + (o.test ? "&test=" + encodeURIComponent(o.test) : "")); },
+    live: function () { return function () { return true; }; },
+    editable: function (o, c) { return c && c.d && c.d.editable || null; },
+    about: function (d) { return d.editable && d.editable.branch ? '<span class="ch-soft">' + L("Your folder, branch ", "Tu carpeta, rama ") + "<code>" + esc(d.editable.branch) + "</code></span>" : ""; },
+    noBranch: function () { return L("The folder of this code is on no branch, and the agent writes in the active one: switch to a branch to ask for it.", "La carpeta de este código no está en ninguna rama, y el agente escribe en la que esté activa: activá una para pedirlo."); },
+    recheck: function (o, end) { end(null); }
+  }) : null;
+  function readCode(url) {
+    return fetch(url, { headers: { "x-flowbrain-token": ED.token } }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || L("the server responded ", "el servidor respondió ") + r.status); return j; }); });
+  }
+  if (blocks) blocks.listen(root);
+  // What the agent reads of the rule a selection comes from.
+  var ruleLine = function (e, f) { return (local(f.id, f.id) + "/" + e.id + ": " + e.text).slice(0, 1000); };
+  function blockOf(e, f, k, ref, line, test, label) {
+    var file = local(ref, f.id).replace(/#.*$/, "");
+    return { k: k, path: path(file, f.id), file: file, line: line, mark: test === null ? line : null, own: (line || "") + "|" + (test || ""), test: test, ref: file, brain: brainOf(f.id), rule: ruleLine(e, f), name: !!test || test === "", label: label };
+  }
+  function fulfilledHtml(e, f) {
+    if (!e.files.length) return '<span class="sp-wrong">' + L("doesn't say which file fulfills it", "no dice qué archivo la cumple") + "</span>";
+    var boxes = "";
+    return e.files.map(function (a, i) {
+      var name = "<code" + (blocks ? "" : ' title="' + esc(local(a, f.id)) + '"') + ">" + esc(short(a, f.id)) + "</code>";
+      if (!blocks) return name;
+      var m = /#L(\d+)$/.exec(a), o = blockOf(e, f, "f|" + key(f, e) + "|" + i, a, m ? Number(m[1]) : null, null, name);
+      boxes += blocks.box(o);
+      return blocks.button(o);
+    }).join(" ") + boxes;
+  }
+  var TEST_SAYS = { passed: ["Passed", "Pasó"], failed: ["Failed", "Falló"], skipped: ["Skipped", "Saltado"], not_run: ["Not run", "Sin correr"] };
+  function verifiedHtml(e, f, k) {
+    var n = e.tests.length;
+    if (e.manual && !n) return '<span class="sp-manual">' + L("Tested by hand: ", "Se prueba a mano: ") + esc(e.manual) + "</span>" + (ED ? ' <button type="button" class="button small" data-action="automatic" data-k="' + esc(k) + '"' + (busy ? " disabled" : "") + ">" + L("Ask for a test", "Pedirle un test") + "</button>" : "");
+    if (!n) return '<div class="sp-verifies"><span class="sp-untested">' + L("No test verifies it: if someone breaks it, nothing warns you.", "Ningún test la verifica: si alguien la rompe, nada avisa.") + "</span>" +
+      (MANUAL === k ? "" : '<span class="fd-action">' + buttonRequest("test|" + k, "test", [[e, f]], L("Request the test", "Pedir el test")) + (ED ? '<button type="button" class="button quiet" data-action="manual" data-k="' + esc(k) + '"' + (busy ? " disabled" : "") + ">" + L("Doesn't need a test", "No necesita test") + "</button>" : "") + "</span>") + "</div>";
+    var res = e.tests.map(function (t) { return resultOf(f, e, t); }), count = function (v) { return res.filter(function (r) { return (r ? r.result : "not_run") === v; }).length; };
+    var bad = count("failed"), ok = count("passed"), ran = res.some(function (r) { return !!r && r.result !== "not_run"; }), of = pl(n, "test", "tests", "test", "tests"), sum;
+    if (bad) sum = '<span class="sp-wrong">✘ ' + (n === 1 ? L("The test fails", "El test falla") : L(num(bad) + " of " + num(n) + " tests fail", num(bad) + " de " + num(n) + " tests " + (bad === 1 ? "falla" : "fallan"))) + "</span>";
+    else if (ok === n) sum = '<span class="sp-well">✔ ' + (n === 1 ? L("1 test passes", "1 test pasa") : L(num(n) + " tests pass", num(n) + " tests pasan")) + "</span>";
+    else sum = '<span class="sp-well">✔ ' + of + "</span>" + (ran ? ' <span class="ch-soft">(' + [[ok, L("passed", ok === 1 ? "pasó" : "pasaron")], [count("skipped"), L("skipped", count("skipped") === 1 ? "saltado" : "saltados")], [count("not_run"), L("not run", "sin correr")]].filter(function (y) { return y[0]; }).map(function (y) { return num(y[0]) + " " + y[1]; }).join(", ") + ")</span>" : "");
+    return '<details class="ch-vt" data-d="' + esc(k) + '"' + ((SEEN[k] === undefined ? bad > 0 : SEEN[k]) ? " open" : "") + "><summary>" + sum + "</summary><ul>" + e.tests.map(function (t, i) {
+      var r = res[i], says = TEST_SAYS[r ? r.result : "not_run"] || [r.result, r.result];
+      var label = t.case ? "«" + esc(t.case) + "»" : L("The whole file", "Todo el archivo") + (t.cases !== undefined ? " (" + pl(t.cases, "case", "cases", "caso", "casos") + ")" : "");
+      var o = blocks ? blockOf(e, f, "b|" + k + "|" + i, t.file, t.line || null, t.case || "", label) : null;
+      return "<li><span>" + (o ? blocks.button(o) : label) + '</span><small><code title="' + esc(path(t.file, f.id) + (t.line ? " L" + t.line : "")) + '">' + esc(short(t.file, f.id)) + "</code>" + (ran ? ' · <span class="ch-res ' + esc(r ? r.result : "not_run") + '">' + esc(L(says[0], says[1])) + "</span>" : "") + "</small>" +
+        (r && r.result === "failed" && r.error ? '<pre class="ch-pre">' + esc(r.error) + "</pre>" : "") + (o ? blocks.box(o) : "") + "</li>";
+    }).join("") + "</ul></details>";
+  }
   function oneRule(e, f, withBrain, n) {
     var k = key(f, e);
-    var satisfies = e.files.length
-      ? e.files.map(function (a) { return '<code title="' + esc(local(a, f.id)) + '">' + esc(short(a, f.id)) + "</code>"; }).join(" ")
-      : '<span class="sp-wrong">' + L("doesn't say which file fulfills it", "no dice qué archivo la cumple") + "</span>";
-    var verifies = e.tests.length
-      ? e.tests.map(function (t) { return runMark(resultOf(f, e, t)) + '<span title="' + esc(path(t.file, f.id) + (t.line ? " L" + t.line : "")) + '">' + esc(t.case || L("all of ", "todo ") + short(t.file, f.id) + (t.cases !== undefined ? " (" + pl(t.cases, "case", "cases", "caso", "casos") + ")" : "")) + "</span>"; }).join('<span class="sp-sep"> · </span>')
-      : e.manual ? '<span class="sp-manual">' + L("Tested by hand: ", "Se prueba a mano: ") + esc(e.manual) + "</span>" + (ED ? ' <button type="button" class="button small" data-action="automatic" data-k="' + esc(k) + '"' + (busy ? " disabled" : "") + ">" + L("Ask for a test", "Pedirle un test") + "</button>" : "")
-      : '<span class="sp-untested">' + L("No test verifies it: if someone breaks it, nothing warns you.", "Ningún test la verifica: si alguien la rompe, nada avisa.") + "</span>";
-    var actions = !e.tests.length && !e.manual && MANUAL !== k
-      ? '<div class="fd-action">' + buttonRequest("test|" + k, "test", [[e, f]], L("Request the test", "Pedir el test")) + (ED ? '<button type="button" class="button quiet" data-action="manual" data-k="' + esc(k) + '"' + (busy ? " disabled" : "") + ">" + L("Doesn't need a test", "No necesita test") + "</button>" : "") + "</div>"
-      : "";
     var form = MANUAL === k ? manualForm(k, "sp") + "<small>" + L("It stops counting as untested. It's saved in the feature page of ", "Deja de contar como sin test. Se guarda en la página de la funcionalidad de ") + esc(brainOf(f.id)) + ".</small></div>" : "";
     var says = ruleSays(e, f, "sp");
     var msg = ruleMsg(k);
     var broken = e.broken.length ? '<p class="fd-msg error sp-broken">' + L("The index no longer finds ", "El índice ya no encuentra ") + e.broken.map(function (r) { return "<code>" + esc(local(r, f.id)) + "</code>"; }).join(", ") + L(": a file moved or a test was renamed. Ask the agent to fix it.", ": se movió un archivo o cambió el nombre de un test. Pedile al agente que lo corrija.") + "</p>" : "";
     return '<li class="sp-rule" data-spot="r|' + esc(key(f, e)) + '"><div class="sp-line"><p class="sp-text">' + (n ? n + ". " : "") + esc(e.text) + ' <span class="chip" title="' + esc(THAT_IS[e.type] || "") + '">' + esc(TYPE[e.type] || e.type) + "</span>" + (withBrain ? ' <span class="chip">' + esc(brainOf(f.id)) + "</span>" : "") + (function (st) { return ' <span class="fd-state ' + st[0] + '">' + st[1] + "</span>"; })(ruleState(e, f)) + says.chip + says.links + "</p></div>" +
-      '<div class="sp-ref"><span class="lbl">' + L("Fulfilled by", "Lo cumple") + "</span><div>" + satisfies + "</div></div>" +
-      '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifies + errorsOf(f, e) + "</div></div>" + broken + says.box + actions + form + msg + "</li>";
+      '<div class="sp-ref"><span class="lbl">' + L("Fulfilled by", "Lo cumple") + "</span><div>" + fulfilledHtml(e, f) + "</div></div>" +
+      '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifiedHtml(e, f, k) + "</div></div>" + broken + says.box + form + msg + "</li>";
   }
 
   var wrongChip = function (n) { return n ? '<span class="chip sp-missing">' + pl(n, "rule marked as wrong", "rules marked as wrong", "regla marcada como mal", "reglas marcadas como mal") + "</span>" : ""; };
@@ -578,6 +609,14 @@ export const SPECS_JS = String.raw`
   var HERE = "";
   // The rules a person unfolded or folded stay so on coming back. By case.
   var OPENED = {};
+  // What of the code boxes this click does; the tests of a rule stay as the person left them.
+  function onCode(ev) {
+    if (!blocks) return false;
+    blocks.clicked(ev);
+    var b = ev.target.closest ? ev.target.closest("[data-a],[data-action]") : null, a = b && b.getAttribute("data-a");
+    return !!a && blocks.act(a, b.getAttribute("data-k") || "", b);
+  }
+  function unfolded(ev) { var t = ev.target, k = t && t.getAttribute ? t.getAttribute("data-d") : null; if (k) SEEN[k] = t.open; }
   function folded(ev) { var s = ev.target.closest ? ev.target.closest(".sp-rules > summary") : null, d = s && s.parentNode, c = d && d.closest(".sp-case"); if (c) OPENED[c.id.replace("sp-case-", "")] = !d.open; }
   function useCase(P, C) {
     var est = STATUS[C.status], rules = [];
@@ -776,6 +815,7 @@ export const SPECS_JS = String.raw`
     box.querySelectorAll("details.sp-rules[open]").forEach(function (d) { var c = d.closest(".sp-case"); if (c) ids.push(c.id); });
     paint();
     ids.forEach(function (id) { var c = elem(id), d = c && c.querySelector("details.sp-rules"); if (d) d.open = true; });
+    if (blocks) blocks.place();
   }
   function paintList() { var e = elem("sp-list"); if (e) keeping(function () { e.innerHTML = list(); }); }
   function paintAll() { keeping(paintPage); }
@@ -1190,10 +1230,12 @@ export const SPECS_JS = String.raw`
   }
   root.addEventListener("click", function (ev) {
     folded(ev);
+    if (onCode(ev)) return;
     if (fl.handle(ev, "click")) return;
     var b = ev.target.closest ? ev.target.closest("[data-action]") : null;
     if (b && !b.disabled) actionName(b);
   });
+  root.addEventListener("toggle", unfolded, true);
   root.addEventListener("keydown", function (ev) {
     if (ev.key !== "Enter" && ev.key !== " ") return;
     var b = ev.target.closest ? ev.target.closest(".sp-goto[data-fl]") : null;
@@ -1203,7 +1245,7 @@ export const SPECS_JS = String.raw`
     if (fl.handle(ev, "input")) return;
     written(ev);
   });
-  function written(ev) { if (ev.target.id === "sp-note") DRAFT = ev.target.value; else typed(ev.target.id, ev.target.value); }
+  function written(ev) { if (blocks && blocks.typed(ev.target)) return; if (ev.target.id === "sp-note") DRAFT = ev.target.value; else typed(ev.target.id, ev.target.value); }
   // Shown in another screen: its buttons are answered here, and only here.
   function mountIn(el, feature, useCase) {
     var id = local(feature, feature), P = PRODUCT.filter(function (x) { return x.id === id; })[0];
@@ -1214,12 +1256,15 @@ export const SPECS_JS = String.raw`
     ITEMS = null; PRODUCT = choose(build());
     el.addEventListener("click", function (ev) {
       folded(ev);
+      if (onCode(ev)) { ev.stopPropagation(); return; }
       var b = ev.target.closest ? ev.target.closest("[data-action]") : null;
       if (!b) return;
       ev.stopPropagation();
       if (!b.disabled) actionName(b);
     });
     el.addEventListener("input", written);
+    el.addEventListener("toggle", unfolded, true);
+    if (blocks) { blocks.listen(el); blocks.fresh(); }
     if (PD.root) PD.root(document.getElementById("product"));
     paintAll(); askRun();
     return true;
@@ -1267,7 +1312,13 @@ export const SPECS_JS = String.raw`
   PD.finder(function (type, it) {
     // What was asked to be linked is seen in the Tests tab of its feature.
     if (type === "link") { location.hash = "#/f/" + encodeURIComponent(it.k) + "?tab=tests"; return true; }
-    if (!window.spotlightBrain || ["test", "fix", "group", "write"].indexOf(type) < 0) return false;
+    // A piece of code asked for from here: it is seen in its rule.
+    if (type === "code") {
+      var d = it.data, m = /^([^/]+)\/([^:]+): /.exec(d.rule || "");
+      if (d.change || !m) return false;
+      it = { data: { brain: d.brain, feature: m[1], rule: m[2] } };
+    }
+    if (!window.spotlightBrain || ["test", "fix", "group", "write", "code"].indexOf(type) < 0) return false;
     if (/^#\/specs/.test(String(location.hash))) return showRequested(type, it);
     // The screen is painted when the address changes: from there it goes on.
     WANT = function () { showRequested(type, it); };
@@ -1328,6 +1379,7 @@ export const SPECS_JS = String.raw`
       leave();
       HERE = useCase || "";
       if (feat) { var k = local(feat, feat); fl.clean(true); S.open[k] = true; FOCUS = useCase ? "case-" + useCase : k; save(); }
+      if (blocks) blocks.fresh();
       paintAll();
       askRun();
       if (WANT) { var go = WANT; WANT = null; setTimeout(go, 0); }

@@ -5,7 +5,9 @@
  */
 export const CHANGES_CSS = String.raw`
 /* Changes */
-#changes { display: flex; flex-direction: column; gap: 20px; --ch-code: #0B0E14; --ch-str: #A5D6A7; --ch-edge: #5B6580; --ch-add: var(--good-bg); --ch-blu-border: #33406B; }
+/* The code boxes are also in Specifications and in the Tests of a feature. */
+:is(#changes, #specs, #product) { --ch-code: #0B0E14; --ch-str: #A5D6A7; --ch-add: var(--good-bg); }
+#changes { display: flex; flex-direction: column; gap: 20px; --ch-edge: #5B6580; --ch-blu-border: #33406B; }
 #changes * { box-sizing: border-box; }
 #changes h1 { font: 600 28px/1.2 var(--display); letter-spacing: -.01em; margin: 0; overflow-wrap: anywhere; }
 #changes h2 { font: 600 17px var(--display); letter-spacing: -.01em; text-transform: none; color: var(--text); margin: 0; }
@@ -27,7 +29,7 @@ export const CHANGES_CSS = String.raw`
 #changes button.ch-b.on { background: var(--sel-bg); border-color: var(--primary); color: #FFFFFF; }
 #changes button.ch-b.pri { background: var(--primary); border-color: var(--primary); color: #FFFFFF; }
 #changes button.ch-b[disabled] { opacity: .5; cursor: default; }
-#changes button:focus-visible, #changes a:focus-visible, #changes input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:is(#changes, #specs, #product) button:focus-visible, #changes a:focus-visible, #changes input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ch-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); }
 .ch-tabs a { padding: 10px 14px; border-bottom: 2px solid transparent; color: var(--mid); font-weight: 500; text-decoration: none; }
 .ch-tabs a.on { color: #FFFFFF; border-color: var(--primary); }
@@ -90,19 +92,19 @@ export const CHANGES_CSS = String.raw`
 #changes .ch-tcase details.sp-rules > p { padding-top: 8px; }
 .ch-vt > summary { cursor: pointer; } .ch-vt ul { margin: 8px 0 2px; padding: 0; list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .sp-ref > div, .ch-vt li, .ch-bx { min-width: 0; }
-#changes .ch-vt li { display: flex; flex-direction: column; gap: 1px; padding: 0 0 0 14px; border: 0; overflow-wrap: anywhere; }
-#changes button.ch-bb { padding: 2px 0; border: 0; background: none; color: var(--accent); font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; } #changes button.ch-bb:hover { text-decoration: underline; }
-#changes button.ch-bb.name { color: var(--text); } #changes button.ch-bb.name:hover { color: var(--accent); } .ch-bb code { color: inherit; }
+:is(#changes, #specs, #product) .ch-vt li { display: flex; flex-direction: column; gap: 1px; padding: 0 0 0 14px; border: 0; overflow-wrap: anywhere; }
+:is(#changes, #specs, #product) button.ch-bb { padding: 2px 0; border: 0; background: none; color: var(--accent); font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; } :is(#changes, #specs, #product) button.ch-bb:hover { text-decoration: underline; }
+:is(#changes, #specs, #product) button.ch-bb.name { color: var(--text); } :is(#changes, #specs, #product) button.ch-bb.name:hover { color: var(--accent); } .ch-bb code { color: inherit; } .ch-bb + .ch-bb { margin-left: 8px; }
 .ch-bb:before { content: ""; display: inline-block; margin: 0 7px 1px 1px; border: solid transparent; border-width: 4px 0 4px 6px; border-left-color: var(--soft); } .ch-bb[aria-expanded="true"]:before { transform: rotate(90deg); }
 /* With nothing changed, the two line numbers are the same one. */
 .ch-bx.same .ch-ln .cv + .no { display: none; }
 .ch-dot { display: inline-block; width: 7px; height: 7px; margin: 0 6px 0 2px; border-radius: 50%; background: var(--attention); }
 .ch-bx { margin: 8px 0 6px; border: 1px solid var(--border2); border-radius: 10px; background: var(--ch-code); position: relative; } .ch-bxh { border-radius: 9px 9px 0 0; } .ch-bx > :last-child, .ch-ask > .ch-bxf { border-radius: 0 0 9px 9px; }
 .ch-bxh { padding: 7px 12px; background: var(--card); font-size: 12px; } .ch-bx > p:not(.ch-bxf) { padding: 0 12px 8px; background: var(--card); } .ch-bx .ch-code { max-height: 440px; overflow: auto; position: relative; }
-#changes button.ch-bl { padding: 4px 0; border: 0; background: none; color: var(--accent); font: 400 13px var(--sans); cursor: pointer; } #changes button.ch-bl:hover { color: var(--sel-text); }
+:is(#changes, #specs, #product) button.ch-bl { padding: 4px 0; border: 0; background: none; color: var(--accent); font: 400 13px var(--sans); cursor: pointer; } :is(#changes, #specs, #product) button.ch-bl:hover { color: var(--sel-text); }
 .ch-ln.at { box-shadow: inset 3px 0 var(--attention); background: #1D1810; } .ch-ln.at.add { background: var(--ch-add); }
-#changes button.no { border: 0; background: none; padding: 0 8px 0 0; font: inherit; color: var(--soft); cursor: pointer; } #changes button.no:hover { color: var(--accent); text-decoration: underline; }
-#changes .ch-ln.pk { background: var(--sel-bg); box-shadow: inset 3px 0 var(--accent); } .ch-bxf { padding: 10px 12px; border-top: 1px solid var(--border); background: var(--card); } #changes p.ch-bxf { margin: 0; }
+:is(#changes, #specs, #product) button.no { border: 0; background: none; padding: 0 8px 0 0; font: inherit; color: var(--soft); cursor: pointer; } :is(#changes, #specs, #product) button.no:hover { color: var(--accent); text-decoration: underline; }
+:is(#changes, #specs, #product) .ch-ln.pk { background: var(--sel-bg); box-shadow: inset 3px 0 var(--accent); } .ch-bxf { padding: 10px 12px; border-top: 1px solid var(--border); background: var(--card); } :is(#changes, #specs, #product) p.ch-bxf { margin: 0; }
 .ch-tip { position: absolute; z-index: 5; width: min(440px, calc(100% - 16px)); box-sizing: border-box; padding: 12px; border: 1px solid var(--border-hover); border-radius: 12px; background: var(--card); box-shadow: 0 12px 32px rgba(0, 0, 0, .55); font: 400 13px/1.45 var(--sans); } .ch-tip .ch-tipw { color: var(--attention); } .ch-tip .ch-m { overflow-wrap: anywhere; }
 .ch-res { font-weight: 600; } .ch-res.passed { color: var(--good); } .ch-res.failed { color: var(--bad); } .ch-res.skipped, .ch-res.not_run { color: var(--soft); }
 .ch-treecard { flex: 1 1 240px; padding: 14px; position: sticky; top: 76px; max-height: calc(100vh - 96px); overflow: auto; }

@@ -1,6 +1,7 @@
 import { BASE_CSS } from "./base-css.js";
 import { unspecified, extractorNotice, type BriefExtractorReport, DRIFT_CLOSING, PLAN_CLOSING, HOW_TO_RESOLVE, HOW_TO_RESOLVE_DRIFT, TESTS_GUIDE, DRIFT_RULES, graphDependencies, PLAN_RULES, type UncertainFile, type ViewerCode, type UnassignedFile, type IgnoredUnassigned, type RecommendationSignal, type Card, type FileFidelity, type Graph } from "@flowbrain/core";
 import { DRAFTS_JS } from "./viewer-drafts.js";
+import { BLOCKS_JS } from "./viewer-blocks.js";
 import { CHANGES_TEXTS_JS } from "./viewer-changes-texts.js";
 import { CHANGES_JS } from "./viewer-changes.js";
 import { CHANGES_MAP_JS } from "./viewer-changes-map.js";
@@ -375,7 +376,7 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .sp-run .sp-heading { margin: 0; }
 .sp-where { margin: 6px 0; padding: 0; list-style: none; color: var(--soft); font-size: 13px; }
 .sp-out { max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
-.sp-skip { color: var(--soft); }
+
 .sp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .sp-head small { color: var(--soft); }
 .sp-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0; font-size: 15px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; } .sp-name > :not(a, h2) { font-weight: 400; } .sp-name > h2 { margin: 0; } .sp-case-do { margin: 10px 0 4px; gap: 8px; }
@@ -385,7 +386,7 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .sp-legs thead th { border-top: 0; font: 600 11px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--soft); }
 .sp-legs tbody th { width: 120px; font-weight: 500; color: var(--light); white-space: nowrap; overflow-wrap: normal; }
 .sp-legs td:last-child { width: 34%; }
-.sp-wrong { color: var(--bad); } .sp-untested { color: var(--attention); } .sp-well { color: var(--good); } .sp-sep { color: var(--soft); }
+.sp-wrong { color: var(--bad); } .sp-untested { color: var(--attention); } .sp-well { color: var(--good); }
 .sp-problem { padding: 10px 12px; border: 1px solid var(--bad-border); border-radius: 8px; background: var(--bad-bg); color: var(--light); font-size: 13px; }
 .sp-problem b { color: var(--bad); } .sp-problem p { margin: 4px 0; } .sp-problem .button { margin-top: 8px; }
 .sp-form { display: flex; flex-direction: column; gap: 6px; } .sp-form label { font-size: 13px; color: var(--light); } .sp-form textarea { width: 100%; box-sizing: border-box; padding: 8px 12px; border: 1px solid var(--field-border); border-radius: 10px; background: var(--field-bg); color: var(--text); font: 400 13px var(--sans); } .sp-form textarea:focus { border-color: var(--primary); outline: none; }
@@ -711,6 +712,7 @@ ${MENU_HTML}
 <script>${safeInScript(FILTERS_JS)}</script>
 <script>${safeInScript(SPOTLIGHT_JS)}</script>
 <script>${safeInScript(REQUEST_JS)}</script>
+<script>${safeInScript(BLOCKS_JS)}</script>
 <script>${safeInScript(PRODUCT_JS)}</script>
 <script>${safeInScript(SCREENS_JS)}</script>
 <script>${safeInScript(FIDELITY_JS)}</script>

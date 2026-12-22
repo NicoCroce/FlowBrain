@@ -8,13 +8,14 @@ import { fileURLToPath } from "node:url";
 import { QueryError, readRegistry, SIGNALS, type Registry, type Signal } from "@flowbrain/core";
 import { applyBrain, VIEWER_FILE, viewerHtml } from "./brains.js";
 import { acpAgents } from "./acp.js";
-import { DRIFT_CLASSES, createAgent, isPageType, REQUEST_TYPES, type Agent, type CodeItem, type RepairItem, type FidelityFile, type DriftClass, type DriftProblem, type RequestFile, type PageItem, type RequestRule, type RequestType } from "./agent.js";
+import { DRIFT_CLASSES, activeBranch, createAgent, isPageType, REQUEST_TYPES, type Agent, type CodeItem, type RepairItem, type FidelityFile, type DriftClass, type DriftProblem, type RequestFile, type PageItem, type RequestRule, type RequestType } from "./agent.js";
 import { acceptDrafts, discardDraft, draftDiff, listDrafts, draftPath } from "./drafts.js";
 import { fileCode, fileDetail, edit, type Edit } from "./editing.js";
 import { L, locale } from "./locale.js";
 import { VERSION } from "./init.js";
 import { git } from "./changes/git.js";
 import { createChangesService, type ChangesService } from "./changes/service.js";
+import { indexedFile, specCode } from "./specs-code.js";
 import { createSpecsTests, type SpecsTests } from "./specs-tests.js";
 
 /**
@@ -271,6 +272,11 @@ export function createProjectViewer(folder: string, options: { token?: string; a
       }
       throw new ErrorHttp(404, "not found");
     }
+    // The code a rule or a test names, outside a change.
+    if (req.method === "GET" && url.pathname === "/api/specs/code") {
+      const q = url.searchParams;
+      return { json: await specCode(registry, q.get("brain"), q.get("file"), Number(q.get("line")) || null, q.get("test")) };
+    }
     if (req.method === "GET" && url.pathname === "/api/file") {
       // With content=1, the file's code ("View code" of Unassigned); without it, what can be corrected (Fidelity).
       if (url.searchParams.get("content") === "1") return { json: await fileCode(registry, url.searchParams.get("brain"), url.searchParams.get("file")) };
@@ -390,14 +396,22 @@ export function createProjectViewer(folder: string, options: { token?: string; a
         const seen = new Set<string>(), valid: CodeItem[] = [];
         const text = (v: unknown, max: number): v is string => typeof v === "string" && !!v.trim() && v.length <= max;
         for (const x of items as Array<Record<string, unknown>>) {
-          const { id, change, brain, file, path, from, to, text: code, note, rule } = x ?? {};
+          const { id, change, branch, brain, file, path, from, to, text: code, note, rule } = x ?? {};
           if (!text(id, 400) || typeof brain !== "string" || !registry.brain(brain) || !text(file, 1000) || !/^repo-[\w.-]+:[^\n]+$/.test(file) || file.split(/[:/\\]/).includes("..") || !text(path, 1000) ||
             !Number.isInteger(from) || !Number.isInteger(to) || (from as number) < 1 || (to as number) < (from as number) || !text(code, 40_000) || !text(note, 2000) || (rule !== undefined && !text(rule, 1000))) throw new ErrorHttp(400, `invalid selection: ${JSON.stringify(x).slice(0, 160)}`);
           if (seen.has(id)) throw new ErrorHttp(400, `repeated selection: ${id}`);
           seen.add(id);
-          const at = await onBranch(change);
-          // And the file, one that the rules of the change name.
-          await changes.code(change, path, null);
+          let at: { branch: string; clone: string };
+          if (change === undefined) {
+            // From Specifications there is no change: it is the branch the person was seeing, if it is still the active one.
+            const f = await indexedFile(registry, brain, file), current = activeBranch(f.clone);
+            if (!text(branch, 400) || current !== branch) throw new ErrorHttp(409, `to change its code the branch ${String(branch ?? "you were reading")} has to be the active one, and ${current ?? "none"} is`);
+            at = { branch, clone: f.clone };
+          } else {
+            at = await onBranch(change);
+            // And the file, one that the rules of the change name.
+            await changes.code(change, path, null);
+          }
           if (!(path === file.slice(file.indexOf(":") + 1) || path.endsWith(`/${file.slice(file.indexOf(":") + 1)}`))) throw new ErrorHttp(400, `invalid selection: ${file} is not ${path}`);
           valid.push({ id, brain, file, from: from as number, to: to as number, text: code, note: note.trim(), ...(rule !== undefined ? { rule: rule as string } : {}), ...at });
         }

@@ -1804,3 +1804,8 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **El pedido `link` nunca crea casos de uso:** el alcance del producto lo decide una persona. El agente vincula cada pieza a una regla, escribe la regla que falta dentro de un caso que ya existe, o la anota en `technical` con el motivo, para que no vuelva a aparecer. Lo que no entra en ningún caso lo informa y queda en la lista. El servidor compara los casos antes y después y avisa si apareció uno nuevo.
    - **Sin casos de uso escritos no se lista nada suelto:** ahí el pedido es escribirlos.
    - Medido en un proyecto real con 641 tests: 429 verifican una regla propia, 62 la de otra funcionalidad y 150 ninguna; de 57 endpoints, 5 no los nombra ningún caso.
+367. **2026-12-22 · El código de una regla y de su test, igual en las tres pantallas.** En Cambios, cada regla abría el código que la cumple y el test que la verifica; en Especificaciones y en la pestaña Pruebas de Funcionalidades solo se leían los nombres. Ahora las tres usan la misma pieza (`viewer-blocks.ts`): bloque en su lugar, «Ver el contexto» y pedido de cambio sobre las líneas elegidas.
+   - **Sin un cambio de por medio se lee la carpeta de la persona** (`/api/specs/code`), solo archivos del índice y con los secretos tapados. No hay diff: se muestra cómo está el código ahora, y en qué rama.
+   - **Las líneas son las del último índice.** Si el archivo cambió desde entonces, la función o el test se busca por su nombre; si no aparece, se avisa que las líneas pueden ser otras.
+   - **El pedido al agente** guarda la rama que se estaba mirando y solo se manda si sigue siendo la activa, como en Cambios.
+   - Sin servidor (el HTML suelto) quedan los nombres: no hay de dónde leer el código.

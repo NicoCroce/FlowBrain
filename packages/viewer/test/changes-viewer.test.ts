@@ -3,6 +3,7 @@ import { CHANGES_CSS } from "../src/viewer-changes-css.js";
 import { CHANGES_MAP_JS } from "../src/viewer-changes-map.js";
 import { CHANGES_JS } from "../src/viewer-changes.js";
 import { CHANGES_TEXTS_JS } from "../src/viewer-changes-texts.js";
+import { BLOCKS_JS } from "../src/viewer-blocks.js";
 import { MARKDOWN_JS } from "../src/viewer-markdown.js";
 import { viewerPage } from "../src/viewer.js";
 
@@ -171,6 +172,7 @@ function mount(options: Options = {}) {
   const doc = { getElementById: el };
   const globals: Record<string, unknown> = { IntersectionObserver: undefined };
   new Function("window", MARKDOWN_JS)(window);
+  new Function("window", "document", BLOCKS_JS)(window, doc);
   new Function("window", "document", "localStorage", "fetch", "setTimeout", "clearTimeout", CHANGES_MAP_JS)(window, doc, localStorage, fetch, setTimeout_, clearTimeout_);
   new Function("window", "document", "localStorage", "fetch", "setTimeout", "clearTimeout", CHANGES_JS)(window, doc, localStorage, fetch, setTimeout_, clearTimeout_);
   void globals;

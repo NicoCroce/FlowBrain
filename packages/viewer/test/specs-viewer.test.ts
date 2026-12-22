@@ -4,6 +4,7 @@ import { agentCount } from "./agent-helper.js";
 import { TESTS_GUIDE } from "@flowbrain/core";
 import { SPECS_JS } from "../src/viewer-specs.js";
 import { FILTERS_JS } from "../src/viewer-filters.js";
+import { BLOCKS_JS } from "../src/viewer-blocks.js";
 import { REQUEST_JS } from "../src/viewer-request.js";
 
 const OF_REQUEST = new Set(["panel", "stage", "close-panel", "remove", "empty", "request-all", "download-list", "cancel-run", "close-run", "rule-wrong", "code-wrong", "undo", "corregir-reglas", "download-development"]);
@@ -36,6 +37,7 @@ function mount(data: Record<string, unknown>, options: { editing?: unknown; fetc
   };
   new Function("window", "document", "sessionStorage", FILTERS_JS)(window, doc, sessionStorage);
   new Function("window", "document", "localStorage", "fetch", REQUEST_JS)(window, doc, localStorage, options.fetch);
+  new Function("window", "document", BLOCKS_JS)(window, doc);
   // The last run of the tests is asked for on showing: answered apart, so each test sees only its own requests.
   const specsFetch = options.fetch && ((url: string, init: Parameters<NonNullable<typeof options.fetch>>[1]) =>
     url.startsWith("/api/specs/tests") ? Promise.resolve({ ok: true, json: () => Promise.resolve(options.specs?.(url, init.body) ?? {}) }) : options.fetch!(url, init));
@@ -624,5 +626,65 @@ describe("The same view inside a feature or a use case", () => {
     h.on["click"]!({ target: { closest: () => b }, stopPropagation: () => stopped++ });
     expect(stopped).toBe(1);
     expect(v.list()).toContain('id="sp-note"');
+  });
+});
+
+describe("The code of a rule and of its tests, as in the Tests of a change", () => {
+  const code = { path: "src/pagos/cobrar.test.ts", changed: false, line: 3, block: { from: 3, to: 5 }, editable: { ok: true, branch: "feat/pagos", current: "feat/pagos" },
+    lines: ["import x", "", 'it("rechaza una tarjeta vencida", () => {', "  expect(<b>1</b>);", "});", "// after"].map((text, i) => ({ k: " ", o: i + 1, n: i + 1, text })) };
+  const K = "front/feat-pagos|vencida";
+  const open = (answer: unknown = code, ok = true) => {
+    const urls: string[] = [];
+    const v = mount(data(), { editing: { token: "t" }, fetch: ((url: string) => { urls.push(url); return Promise.resolve({ ok, json: () => Promise.resolve(answer) }); }) as never });
+    return { v, urls: () => urls.filter((u) => u.startsWith("/api/specs/code")), wait: () => new Promise((r) => setTimeout(r, 5)) };
+  };
+  const act = (v: ReturnType<typeof mount>, a: string, k: string, more: Record<string, string> = {}) => v.touch({ "data-a": a, "data-k": k, ...more });
+
+  it("each file and each test opens its code in its place, asked once and only on opening", async () => {
+    const { v, urls, wait } = open();
+    expect(v.list()).toContain('<details class="ch-vt" data-d="' + K + '"><summary><span class="sp-well">✔ 1 test</span></summary>');
+    expect(v.list()).toMatch(/data-a="block" data-k="f\|front\/feat-pagos\|vencida\|0"[^>]*><code>cobrar\.ts<\/code>/);
+    expect(v.list()).toContain("«rechaza una tarjeta vencida»</button>");
+    expect(urls()).toEqual([]);
+    act(v, "block", "b|" + K + "|0"); await wait();
+    act(v, "block", "f|" + K + "|0"); await wait();
+    expect(urls()).toEqual([
+      "/api/specs/code?brain=front&file=repo-web%3Asrc%2Fpagos%2Fcobrar.test.ts&line=3&test=rechaza%20una%20tarjeta%20vencida",
+      "/api/specs/code?brain=front&file=repo-web%3Asrc%2Fpagos%2Fcobrar.ts&line=4",
+    ]);
+    // Only its lines, escaped, with the branch of the folder; "See around it" brings the whole file.
+    v.write("vencida");
+    const box = () => v.list().slice(v.list().indexOf('data-k="b|' + K));
+    for (const t of ["lines 3 to 5", "&#60;b&#62;", "Your folder, branch <code>feat/pagos</code>", "Select lines"]) expect(box()).toContain(t);
+    expect(box()).not.toContain("after");
+    act(v, "block-ctx", "b|" + K + "|0"); v.write("vencid");
+    expect(box()).toContain("after");
+    expect(urls()).toHaveLength(2);
+  });
+
+  it("the selected lines are asked to the agent with the branch of the folder, and with no change", async () => {
+    const { v, wait } = open(), k = "b|" + K + "|0";
+    act(v, "block", k); await wait();
+    act(v, "pick", k, { "data-n": "4" });
+    v.write("Usá el importe real", "ch-code-note");
+    act(v, "pick-add", k);
+    expect(v.panel() + v.tray()).toContain("Usá el importe real");
+    expect(v.panel()).toContain("feat/pagos");
+  });
+
+  it("an error and a place that was not found are said", async () => {
+    const bad = open({ error: "no such brain" }, false), k = "f|" + K + "|0";
+    act(bad.v, "block", k); await bad.wait(); bad.v.write("vencida");
+    expect(bad.v.list()).toContain("The code could not be read: no such brain");
+    const lost = open({ ...code, moved: true });
+    act(lost.v, "block", k); await lost.wait(); lost.v.write("vencida");
+    expect(lost.v.list()).toContain("these lines may be others");
+  });
+
+  it("without a server the names are left, with no button that does nothing", () => {
+    const l = mount(data()).list();
+    expect(l).not.toContain('data-a="block"');
+    expect(l).toContain('<code title="repo-web:src/pagos/cobrar.ts#L4">cobrar.ts</code>');
+    expect(l).toContain("«rechaza una tarjeta vencida»");
   });
 });
