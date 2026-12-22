@@ -1224,7 +1224,8 @@ export const SPECS_JS = String.raw`
     paintAll(); askRun();
     return true;
   }
-  function leave() { if (!HOST) return; HOST = AT = null; HERE = ""; ITEMS = null; PRODUCT = choose(build()); }
+  // The other screen is left hidden, not removed: what stayed drawn there would take this one's clicks.
+  function leave() { if (!HOST) return; HOST.innerHTML = ""; HOST = AT = null; HERE = ""; ITEMS = null; PRODUCT = choose(build()); }
   function askRun() { if (ED && typeof fetch === "function") api("").then(took, function () { /* a server without it, or gone: the screen is the same without results */ }); }
   root.addEventListener("change", function (ev) {
     if (fl.handle(ev, "change")) return;

@@ -601,6 +601,8 @@ describe("The same view inside a feature or a use case", () => {
     // One at a time: the parts have the same ids.
     expect(v.page()).toBe("");
     B.leave(); B.show();
+    // Left drawn there, unfolding a feature in Specifications painted the hidden copy.
+    expect(h.innerHTML).toBe("");
     expect(v.page()).toBe(before);
   });
 
