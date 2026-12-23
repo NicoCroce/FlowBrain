@@ -314,4 +314,20 @@ describe("flowbrain viewer --serve", () => {
     // A native path (with `\` on Windows): the file it writes.
     expect(toPosix(await pathInside(base, "calls.yaml"))).toMatch(/shop\/calls\.yaml$/);
   });
+
+  it("an HTTP call is said to go outside the project, and taken back (dec. 374)", async () => {
+    await w("repos/shop-api/src/pay.ts", ['export async function pay() {', '  await fetch(`${process.env.PAY_URL}/pay`, { method: "POST" });', "}"]);
+    expect((await execute(["brains", "apply", "--root", reg], {}, dir)).code).toBe(0);
+    const file = `${R}:src/pay.ts`, yaml = () => readFile(join(reg, "flowbrain.yaml"), "utf8"), before = await yaml();
+    const r = await edit({ type: "external", file, line: 2, what: "the payment provider" });
+    expect([r.status, r.json["error"], r.json["calls"]]).toEqual([200, undefined, 1]);
+    expect(await yaml()).toContain("the payment provider");
+    expect((await readRegistry(reg)).external).toMatchObject([{ of: { brain: "shop" }, note: "the payment provider", origin: "person" }]);
+    const m = JSON.parse((await execute(["fidelity", "src/pay.ts", "--root", reg, "--json"], {}, dir)).stdout) as { external: unknown[]; tasks: unknown[] };
+    expect(m.external).toMatchObject([{ line: 2, what: "the payment provider" }]);
+    expect(m.tasks).toEqual([]);
+    expect((await edit({ type: "external", file, line: 1, what: null })).status).toBe(400);
+    expect((await edit({ type: "external", file, line: 2, what: null, undo: true })).status).toBe(200);
+    expect(await yaml()).toBe(before);
+  });
 });

@@ -218,6 +218,8 @@ async function candidatesOf(bases: BaseEvidence[], originOf: Map<BaseEvidence, {
   const open = bases.filter((b) => {
     const o = originOf.get(b)!;
     if (!b.base || b.declared.some((d) => d.origin === "person")) return false;
+    // Already declared as a service outside the project: there is nothing to ask (what was answered in words is listed as answered).
+    if (registry.external.some((x) => x.origin === "person" && x.of.brain === o.brain && x.of.svc === o.svc && b.base.includes(x.by))) return false;
     return !registry.internal.some((i) => i.of.brain === o.brain && i.of.svc === o.svc && i.by !== null && b.base.includes(i.by));
   });
   const values = new Map(open.map((b) => [b, valuesOf(b.base, b.definitions)]));
@@ -353,7 +355,7 @@ export async function evidence(registry: Registry, only?: string): Promise<Evide
   const candidates = await candidatesOf(bases, originOf, registry);
   bases.sort((a, b) => cmp(a.from, b.from) || b.calls - a.calls || cmp(a.base, b.base));
   const disp = new Map<string, { from: string; base: string; calls: number; between: Set<string> }>();
-  for (const d of registryCrossings(light, registry.connected, registry.connections, registry.internal).acrossBrains) {
+  for (const d of registryCrossings(light, registry.connected, registry.connections, registry.internal, registry.external).acrossBrains) {
     if (only && d.brain !== only) continue;
     const k = `${d.brain}/${d.svc}\u0000${d.base}`;
     const x = disp.get(k) ?? { from: `${d.brain}/${d.svc}`, base: d.base, calls: 0, between: new Set<string>() };

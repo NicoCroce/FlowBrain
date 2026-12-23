@@ -1,6 +1,6 @@
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
-import { type BriefExtractorReport, bringOldFormat, oldFormatNotices, readExtractorReports, readGraph, readCards, writeAtomic, secretsNotice, maskWithReport, maskSecrets,REGISTRY_FILE, warn, loadNotProduct, type Progress, lightBrain, cmp, toPosix, sourcesContext, endpointContract, drift, crossDriftOf, filesFidelity, viewerCalls, viewerSymbols, CompileError, onlyInIndex, registryCrossings, crossBrainUses, isRegistry, readRegistry, MAX_BRAINS, connectionsSummary, crossTraces, type Brain, type TraceSource, type LightBrain, type Contract, type Crossing, type NotProductMark, type Card, type Graph, type Registry } from "@flowbrain/core";
+import { type BriefExtractorReport, bringOldFormat, oldFormatNotices, readExtractorReports, readGraph, readCards, writeAtomic, secretsNotice, maskWithReport, maskSecrets,REGISTRY_FILE, warn, loadNotProduct, type Progress, lightBrain, cmp, toPosix, sourcesContext, endpointContract, drift, crossDriftOf, filesFidelity, viewerCalls, viewerSymbols, CompileError, onlyInIndex, registryCrossings, answeredCalls, crossBrainUses, isRegistry, readRegistry, MAX_BRAINS, connectionsSummary, crossTraces, type Brain, type TraceSource, type LightBrain, type Contract, type Crossing, type NotProductMark, type Card, type Graph, type Registry } from "@flowbrain/core";
 import { draftDir } from "@flowbrain/indexer";
 import { writeIndex, merge, IGNORE, index, readRepo, PARSERS, slug, type ExtractorsOptions } from "@flowbrain/parsers";
 import { compileDirWithViewer, brainsViewer, brainsData, type ViewerBrain } from "@flowbrain/viewer";
@@ -406,7 +406,7 @@ async function analyzeRegistry(registry: Registry) {
     if (files.length) withIndex.push({ visible, features: features, extractions: extractions, files: files, contracts: contracts, notProduct: await loadNotProduct(c.root), extractors: await readExtractorReports(c.root) });
   }
   if (!visibleBrains.length) return null;
-  const all = registryCrossings([...light.values()], registry.connected, registry.connections, registry.internal);
+  const all = registryCrossings([...light.values()], registry.connected, registry.connections, registry.internal, registry.external);
   const crossings: Crossing[] = all.crossings;
   // Fidelity of each brain: a call that crosses to another brain counts as joined; one that reaches none, as missing.
   const contexts = new Map(withIndex.map((x) => [x.visible.name, sourcesContext(x.visible.graph, x.features, x.files, x.extractions, x.contracts)]));
@@ -416,12 +416,13 @@ async function analyzeRegistry(registry: Registry) {
     // Joined counts the one that crosses to another brain and the one the registry declares internal to the service itself.
     const cross = new Set([...crossings.filter((k) => k.from.brain === x.visible.name).map((k) => k.from.evidence), ...all.internal.filter((k) => k.brain === x.visible.name).map((k) => k.evidence)]);
     const ctx = contexts.get(x.visible.name)!;
-    x.visible.fidelity = { ...filesFidelity(ctx, { cross: cross, notProduct: x.notProduct }), extractors: x.extractors };
+    const answered = answeredCalls(ctx, x.visible.name, registry);
+    x.visible.fidelity = { ...filesFidelity(ctx, { cross: cross, answered, notProduct: x.notProduct }), extractors: x.extractors };
     x.visible.code = viewerSymbols(ctx);
     x.visible.calls = viewerCalls(ctx);
     // And its drift, with the same rule: what another connected brain serves or calls is not drift.
     const neighbors = visibleBrains.map((v) => v.name).filter((n) => n !== x.visible.name && registry.connected(x.visible.name, n));
-    x.visible.drift = drift(ctx, { budget_tokens: null, notProduct: x.notProduct, ...(visibleBrains.length > 1 ? { cross: { ...crossDriftOf(x.visible.name, all, neighbors), contractOf: contractOf } } : {}) }) as unknown as NonNullable<ViewerBrain["drift"]>;
+    x.visible.drift = drift(ctx, { budget_tokens: null, notProduct: x.notProduct, external: answered.external, ...(visibleBrains.length > 1 ? { cross: { ...crossDriftOf(x.visible.name, all, neighbors), contractOf: contractOf } } : {}) }) as unknown as NonNullable<ViewerBrain["drift"]>;
   }
   return { visible: visibleBrains, crossings: crossings, light: light, sources: sources };
 }
@@ -429,6 +430,11 @@ async function analyzeRegistry(registry: Registry) {
 /** A brain's drift as the viewer sees it, crossed with the others (`null` if it is not compiled or has no index). */
 export async function brainDrift(registry: Registry, name: string): Promise<NonNullable<ViewerBrain["drift"]> | null> {
   return (await analyzeRegistry(registry))?.visible.find((v) => v.name === name)?.drift ?? null;
+}
+
+/** A brain's fidelity as the viewer sees it: with what other brains serve and what a person answered (`null` like `brainDrift`). */
+export async function brainFidelity(registry: Registry, name: string): Promise<NonNullable<ViewerBrain["fidelity"]> | null> {
+  return (await analyzeRegistry(registry))?.visible.find((v) => v.name === name)?.fidelity ?? null;
 }
 
 /** The page of the whole-registry viewer, without writing it (`null` if no brain is compiled). */

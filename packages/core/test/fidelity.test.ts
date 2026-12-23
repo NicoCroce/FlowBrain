@@ -204,8 +204,20 @@ describe("fidelity report", () => {
 
   it("the report gives the agent where each gap is (dec. 372)", () => {
     const r = fidelity(ctx) as unknown as { list: Array<{ file: string; where?: unknown[] }> };
-    expect(r.list.find((a) => a.file.endsWith("api/service.ts"))!.where![0]).toEqual({ signal: "calls", kind: "unresolved", places: [{ line: 6, symbol: "buscar", call: "repo.traer" }] });
+    expect(r.list.find((a) => a.file.endsWith("api/service.ts"))!.where![0]).toEqual({ signal: "calls", kind: "unresolved", places: [{ line: 6, symbol: "buscar", call: "repo.traer", usedBy: { callers: [`${R}:api/orders.ts#listar`], tests: [], endpoints: expect.any(Array), screens: expect.any(Array) } }] });
     expect(r.list.find((a) => a.file.endsWith("web/Orders.tsx"))!.where).toBeUndefined();
+  });
+
+  it("a call to a service outside the project is not a gap, and is listed with who uses it (dec. 374)", () => {
+    const ev = `${R}:web/api.ts#L14`, out = { of: { brain: "x", svc: "svc-web" }, by: "url", note: "the image server", origin: "person" as const };
+    const answered = { external: new Map([[ev, out]]), said: new Map<string, string>() };
+    const file = filesFidelity(ctx, { answered }).files.find((a) => a.file.endsWith("web/api.ts"))!;
+    expect(file.tasks.filter((t) => t.signal === "http")).toEqual([]);
+    expect(file.external).toMatchObject([{ line: 14, symbol: "otra", what: "the image server" }]);
+    expect((fidelity(ctx, { answered }) as unknown as { externalServices: unknown[] }).externalServices).toHaveLength(1);
+    // What they answered without saying it is external stays a gap, with their words.
+    const said = filesFidelity(ctx, { answered: { external: new Map(), said: new Map([[ev, "ask Ana"]]) } }).files.find((a) => a.file.endsWith("web/api.ts"))!;
+    expect(said.tasks.find((t) => t.signal === "http")!.places[0]!.said).toBe("ask Ana");
   });
 
   it("filters by range, feature, type and signal", () => {

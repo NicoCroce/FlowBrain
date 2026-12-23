@@ -94,12 +94,13 @@ export function viewerFidelity(f: ViewerFidelity | undefined) {
   return {
     // a: archivo, p: puntaje, l: lenguaje, k: capa, f: funcionalidades, s: signal → [ok, total],
     // t: tasks [signal, 1 if a person resolves it, what happens, what to do, lines, which gap it is, its places (l: line, s: method,
-    // c: what is called, n: the piece it is about)], u: 1 if it belongs to no feature or library,
+    // c: what is called, n: the piece it is about, w: what a person had answered)], x: its calls to services outside the project (b: base, w: what it is), u: 1 if it belongs to no feature or library,
     // cf: confidence 0–100 (null with no relations), o: relations by origin (dec. 298: coverage and confidence, side by side).
     files: f.files.map((x) => ({
       to: x.file, p: x.score, cf: x.confidence, o: x.byOrigin, l: x.language, k: x.layer, f: x.features,
       s: Object.fromEntries(Object.entries(x.signals).map(([k, v]) => [k, [v.ok, v.total]])),
-      t: x.tasks.map((t) => [t.signal, t.resolves === "person" ? 1 : 0, t.what, t.do, t.lines, t.kind, t.places.map((p) => ({ ...(p.line !== undefined ? { l: p.line } : {}), ...(p.symbol ? { s: p.symbol } : {}), ...(p.call ? { c: p.call } : {}), ...(p.node ? { n: p.node } : {}) }))]),
+      t: x.tasks.map((t) => [t.signal, t.resolves === "person" ? 1 : 0, t.what, t.do, t.lines, t.kind, t.places.map((p) => ({ ...(p.line !== undefined ? { l: p.line } : {}), ...(p.symbol ? { s: p.symbol } : {}), ...(p.call ? { c: p.call } : {}), ...(p.said ? { w: p.said } : {}), ...(p.node ? { n: p.node } : {}) }))]),
+      ...(x.external ? { x: x.external.map((p) => ({ l: p.line, b: p.base, ...(p.symbol ? { s: p.symbol } : {}), ...(p.call ? { c: p.call } : {}), ...(p.what ? { w: p.what } : {}) })) } : {}),
       ...(x.unassigned ? { u: 1 } : {}),
     })),
     // The plan texts for the model: the same ones the CLI and the MCP use.

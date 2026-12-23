@@ -723,6 +723,8 @@ export function graphNetwork(graph: Graph, cards: Card[] = [], gaps: NonNullable
 export interface TraceCrossings {
   outgoing: Map<string, { brain: string; endpoint: string }>;
   internal?: Set<string> | undefined;
+  /** Calls to a service outside the project (dec. 374): the chain ends there because it leaves, not because something is missing. */
+  external?: ReadonlyMap<string, { by: string; note: string | null }> | undefined;
 }
 
 /**
@@ -737,6 +739,8 @@ export function indexGaps(ctx: Context, crossings?: TraceCrossings): NonNullable
   const out: NonNullable<NetworkEntry["gaps"]> = [];
   for (const l of ix.pendingCalls) {
     if (crossings?.internal?.has(l.evidence)) continue;
+    const outside = crossings?.external?.get(l.evidence);
+    if (outside) { out.push({ pref: "", ev: l.evidence, type: "external_service", text: `${l.reference} (a service outside the project${outside.note ? `: ${outside.note}` : ""})` }); continue; }
     const other = crossings?.outgoing.get(l.evidence);
     if (other) out.push({ pref: "", ev: l.evidence, type: "other_brain", text: `${other.brain}/${other.endpoint} (${l.reference}; query it with brain: ${other.brain})` });
     else out.push({ pref: "", ev: l.evidence, text: `${l.reference} (${l.reason}${l.candidates.length ? `: ${l.candidates.join(", ")}` : ""})` });
@@ -811,7 +815,7 @@ export function traceabilityOf(ctx: Context, p: TraceabilityParams, crossings?: 
   const cap = p.cap ?? Infinity;
   if (cap !== Infinity && (!Number.isInteger(cap) || cap < 1)) throw new QueryError("invalid_parameter", "cap must be a positive integer");
   const byCrossings = networks.get(ctx) ?? networks.set(ctx, new Map()).get(ctx)!;
-  const key = crossings ? `${crossings.outgoing.size}:${[...crossings.outgoing.keys()].join("|")}:${[...(crossings.internal ?? [])].join("|")}` : "";
+  const key = crossings ? `${crossings.outgoing.size}:${[...crossings.outgoing.keys()].join("|")}:${[...(crossings.internal ?? [])].join("|")}:${[...(crossings.external ?? [])].map(([k, v]) => `${k}=${v.note ?? ""}`).join("|")}` : "";
   let network = byCrossings.get(key);
   if (!network) byCrossings.set(key, (network = graphNetwork(ctx.graph, ctx.code ? [...ctx.code.cards.values()] : [], indexGaps(ctx, crossings))));
   let id = ctx.node.has(p.node) || network.wrappedVia[p.node] ? p.node : null;

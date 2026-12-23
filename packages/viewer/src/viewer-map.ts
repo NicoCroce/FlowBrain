@@ -1,5 +1,5 @@
 import { CRUMBS_JS } from "./viewer-back.js";
-import { DESCEND_JS, DEPENDS_JS, CODE_IMPACT_JS, IMPACT_JS, ASCEND_JS } from "@flowbrain/core";
+import { DESCEND_JS, DEPENDS_JS, CODE_IMPACT_JS, IMPACT_JS, ASCEND_JS, USED_BY_JS } from "@flowbrain/core";
 import { VIEWER_IMPACT_JS } from "./viewer-impact.js";
 
 /**
@@ -44,6 +44,8 @@ export const MAP_JS =
   ASCEND_JS +
   "\n" +
   DESCEND_JS +
+  "\n" +
+  USED_BY_JS +
   String.raw`
 (function () {
   "use strict";
@@ -596,6 +598,28 @@ ${CRUMBS_JS}  var cards = D.features || [], deps = D.dependencies || [], BRAINS 
   // For the search of the whole project: the symbols and the name of each type, as this screen calls them.
   V.symbols = SIMS.map(function (x) { return { id: x.id, n: x.n, t: x.t, file: where(x.id) }; });
   window.pieceBrain.index = IXV;
+  // Who uses a method and which endpoints and screens get to it: the same function as the MCP's fidelity (dec. 374).
+  // null: that symbol is not in the index.
+  var SCREENS_OF = null;
+  V.usedBy = function (id) {
+    if (!SIM[id]) return null;
+    if (!SCREENS_OF) {
+      SCREENS_OF = {};
+      var put = function (k, s) { var xs = SCREENS_OF[k] = SCREENS_OF[k] || []; if (xs.indexOf(s) < 0) xs.push(s); };
+      (D.screens || []).forEach(function (n) {
+        // With several brains the symbols carry "brain/" in front, like the screen's id; its components do not.
+        var pre = (BRAINS.filter(function (b) { return BRAINS.length > 1 && n.id.indexOf(b.name + "/") === 0; }).map(function (b) { return b.name + "/"; })[0]) || "";
+        (n.components || []).concat((n.wrappedIn || []).map(function (e) { return e.component; })).forEach(function (c) { put(SIM[pre + c] ? pre + c : c, n.id); });
+      });
+      (D.edges || []).forEach(function (e) { if (e.p && byId[e.s] && byId[e.s].t === "screen") put(e.p, e.s); });
+    }
+    return usedBy(id, {
+      ascends: function (k) { var s = SIM[k]; return s ? (call[s.i] || []).map(function (r) { return { o: SIMS[r.o].id, x: r.x }; }) : []; },
+      class: function (k) { var h = k.indexOf("#"), p = k.lastIndexOf("."); return p > h && h > 0 ? k.slice(k.indexOf(":") + 1, p) : null; },
+      handles: function (k) { return SIM[k] ? handlerOf[SIM[k].i] || [] : []; },
+      screensOf: function (k) { return SCREENS_OF[k] || []; }
+    });
+  };
   V.typeName = function (t) { return upper(TYPES[t] || t); };
   function go() {
     // The old Spanish address of Changes: kept as it is written (the id is encoded), only the word changes.

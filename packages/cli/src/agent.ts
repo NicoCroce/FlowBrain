@@ -3,11 +3,11 @@ import { spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { isInside, killChild, toPosix, spawnCommand, loadContext, DRIFT_CLOSING, parsePage, HOW_TO_RESOLVE_DRIFT, QueryError, specs, DRIFT_RULES, filesFidelity, fidelityPlan, TEST_REF, type Context, type FileFidelity, type Registry, type Signal } from "@flowbrain/core";
+import { isInside, killChild, toPosix, spawnCommand, loadContext, DRIFT_CLOSING, parsePage, HOW_TO_RESOLVE_DRIFT, QueryError, specs, DRIFT_RULES, filesFidelity, fidelityPlan, TEST_REF, type Context, type FileFidelity, type GapKind, type Registry, type Signal } from "@flowbrain/core";
 import type { ViewerDrift } from "@flowbrain/viewer";
 import { compileDirWithViewer } from "@flowbrain/viewer";
 import { reviewedDraft } from "./drafts.js";
-import { applyBrain, brainDrift } from "./brains.js";
+import { applyBrain, brainDrift, brainFidelity } from "./brains.js";
 import type { Edit } from "./editing.js";
 import { SPECS_GUIDE, FEATURES_GUIDE, TESTS_GUIDE } from "./guide.js";
 import { claudeCode, ALLOWED_TOOLS, FORBIDDEN_TOOLS, eventSteps, POLICY, PROVIDERS, type AgentAdapter, type AgentModel, type AgentNote } from "./providers.js";
@@ -125,7 +125,14 @@ $ARGUMENTS
   (\`technology/table-*.md\`). Any other write will be refused.
 - **Do not open real environment files** (\`.env\` and similar). No network.
 - Only declare what you read in the code. What you cannot determine stays pending: say so in your answer.
-- Reply in the user's language, briefly: what reached 100, what didn't and why.
+- A call to a service outside the project (a provider, another team's system) is not declared as a path: say which service
+  it is and what in the code tells you so. A person confirms it with one click.
+
+## Explain each file
+
+The person reading this does not know what that code is for: tell them, whether or not you could resolve it. For each
+file, find out who uses it (\`flowbrain callers\`, or the MCP's \`who_calls\` and \`fidelity\` with that file) and say if nobody
+does. Reply in the user's language, briefly: what reached 100, what didn't and why.
 `;
 
 /**
@@ -449,7 +456,8 @@ export interface FidelityFile {
   brain: string;
   file: string;
   score: number;
-  tasks: Array<{ signal: Signal; what: string; lines: number[] }>;
+  /** `kind`: which gap it was, to tell it from another one the same line may have afterwards. */
+  tasks: Array<{ signal: Signal; what: string; lines: number[]; kind?: GapKind }>;
 }
 
 /** The four classes of drift problem, with the key the viewer gives them. */
@@ -582,6 +590,8 @@ export interface Outcome {
   resolved: boolean;
   change?: OutcomeChange;
   reason?: { code: ReasonCode; agent?: string; detail?: string };
+  /** What the agent explained of it, resolved or not (fidelity). */
+  explained?: Explained;
 }
 
 /** The list of items of a batch, according to its type. */
@@ -618,6 +628,34 @@ export function agentPending(text: string | undefined): Map<string, string> {
   }
   return out;
 }
+/** What the agent explains of an item, whether or not it was resolved (dec. 374). */
+export interface Explained {
+  /** What that code is for, for someone who does not know it. */
+  what: string;
+  /** What it did (or what it checked, if it changed nothing). */
+  did?: string;
+  /** What only a person can tell it, as a question. */
+  needs?: string;
+  /** The service outside the project its calls go to, if that is what it found. */
+  external?: string;
+}
+/** The closing that asks for the explanations (for the model, in English). */
+export function explainedClosing(ref: string): string {
+  return `End your answer with a \`\`\`flowbrain-explained block: a JSON list with one entry per file of this batch, resolved or not: {"ref": "...", "what": "...", "did": "...", "needs": "...", "external": "..."}. ref is ${ref}; what says in one or two plain sentences what that code is for in the product and who uses it (or that nobody does); did, what you declared or checked; needs, the question only a person can answer (leave it out if there is none); external, the name of the service outside the project its call goes to (only if you found that). The texts, in the user's language.`;
+}
+/** The explanations of an answer: the last \`\`\`flowbrain-explained block (ref → explanation). */
+export function agentExplained(text: string | undefined): Map<string, Explained> {
+  const out = new Map<string, Explained>();
+  const last = [...(text ?? "").matchAll(/```flowbrain-explained[ \t]*\r?\n([\s\S]*?)```/g)].pop();
+  let list: unknown = null;
+  try { list = last ? JSON.parse(last[1]!) : null; } catch { /* not JSON: there are no explanations */ }
+  for (const x of Array.isArray(list) ? (list as Array<Record<string, unknown> | null>) : []) {
+    const t = (k: string) => (typeof x?.[k] === "string" ? (x[k] as string).trim() : "");
+    const ref = normalRef(t("ref")), what = t("what");
+    if (ref && what && !out.has(ref)) out.set(ref, { what, ...(t("did") ? { did: t("did") } : {}), ...(t("needs") ? { needs: t("needs") } : {}), ...(t("external") ? { external: t("external") } : {}) });
+  }
+  return out;
+}
 const normalRef = (s: string) => s.trim().replace(/^`+|`+$/g, "").replace(/#L\d+(-\d+)?$/, "").trim();
 
 /** What identifies an item in the `flowbrain-pending` block: from most specific to most general. */
@@ -633,7 +671,7 @@ function refsOf(x: Record<string, unknown>): string[] {
  * score of each file when it was requested.
  */
 export function batchOutcomes(t: Job, scores: Map<string, number> = new Map()): Outcome[] {
-  const reported = agentPending(t.result);
+  const reported = agentPending(t.result), explained = agentExplained(t.result);
   const assignKey = (a: { brain: string; file: string }) => `${a.brain}|${a.file}`;
   const pageKey = (x: { brain: string; feature: string; case?: string; rule?: string; draft?: string }) => `${x.brain}|${x.feature}|${x.case ?? ""}|${x.rule ?? ""}|${x.draft ?? ""}`;
   const facts = new Map<string, OutcomeChange>(), measured = new Set<string>(), withoutResponse = new Map<string, string>();
@@ -669,11 +707,12 @@ export function batchOutcomes(t: Job, scores: Map<string, number> = new Map()): 
   return batchItems(t).map((item) => {
     const k = key(item as never);
     const change = facts.get(k);
-    if (change) return { item, resolved: true, change: change };
+    const why = explained.size ? refsOf(item as Record<string, unknown>).map((r) => explained.get(r)).find(Boolean) : undefined;
+    if (change) return { item, resolved: true, change: change, ...(why ? { explained: why } : {}) };
     const agent = (t.type === "code" ? [codeRef(t.code!, item as CodeItem)] : t.type === "repair" ? [repairRef(t.repairs!, item as RepairItem)] : refsOf(item as Record<string, unknown>)).map((r) => reported.get(r)).find(Boolean);
     const detail = withoutResponse.get(k) ?? t.error;
     const code: ReasonCode = withoutResponse.has(k) ? "no_response" : t.status === "cancelled" ? "cancelled" : !t.error && measured.has(k) ? "follows" : "failure";
-    return { item, resolved: false, reason: { code: code, ...(agent ? { agent: agent } : {}), ...(detail ? { detail: detail.slice(0, 600) } : {}) } };
+    return { item, resolved: false, reason: { code: code, ...(agent ? { agent: agent } : {}), ...(detail ? { detail: detail.slice(0, 600) } : {}) }, ...(why ? { explained: why } : {}) };
   });
 }
 
@@ -772,6 +811,7 @@ export function fidelityBatchRequest(files: FidelityFile[], repo: string, brain:
       `These files are in ${repo}, brain ${brain}: what you declare goes in that brain's folder (\`.flowbrain/${brain}/\`), and each brain is reindexed with \`flowbrain brains apply ${brain}\`.${totalBatches > 1 ? ` This is batch ${n} of ${totalBatches} of the request: other batches cover the rest, only handle these.` : ""}`,
       "This is a request from the viewer: when you finish, the server reindexes the brain again and measures which of these gaps are gone.",
       pendingClosing("the file as repo-x:path"),
+      explainedClosing("the file as repo-x:path"),
     ],
   });
 }
@@ -843,12 +883,13 @@ export function repairBatchRequest(items: RepairItem[], repo: string, n: number,
 /**
  * Whether a file no longer has any of the requested gaps: none of its gaps of those relations cites a requested
  * line (gaps without a line are looked at by relation). What another brain serves was not requested, so it does not count.
+ * A route that could not be read and now is counts as resolved, even if nobody known serves it: that is another gap.
  * A file that is no longer measured cannot be checked: it remains.
  */
 export function resolvedFidelity(measured: Pick<FileFidelity, "tasks"> | undefined, request: Pick<FidelityFile, "tasks">): boolean {
   if (!measured) return false;
   return request.tasks.every((p) => {
-    const remain = measured.tasks.filter((t) => t.signal === p.signal);
+    const remain = measured.tasks.filter((t) => t.signal === p.signal && !(p.kind === "no_path" && t.kind === "no_target"));
     if (!p.lines.length) return !remain.length;
     return !remain.some((t) => t.lines.some((l) => p.lines.includes(l)));
   });
@@ -1375,7 +1416,8 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
         try {
           if (options.reindex) await options.reindex(name);
           else await applyBrain(c);
-          const measured = new Map(filesFidelity(await loadContext(c.root)).files.map((a) => [a.file, a]));
+          // Like the viewer measured it: with the other brains and what a person answered. Alone, a call nobody serves counted as resolved.
+          const measured = new Map(((await brainFidelity(reg, name)) ?? filesFidelity(await loadContext(c.root))).files.map((a) => [a.file, a]));
           for (const a of theirs) {
             const m = measured.get(a.file);
             (resolvedFidelity(m, a) ? (t.completed ??= []) : (t.pending ??= [])).push({ brain: a.brain, file: a.file, score: m ? m.score : null });

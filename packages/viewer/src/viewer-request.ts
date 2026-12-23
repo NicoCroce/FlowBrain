@@ -292,7 +292,7 @@ export const REQUEST_JS = String.raw`
       E.items.forEach(function (x) { if (x.type === type) byKey[keyOf(x)] = x; });
       t.outcomes.forEach(function (ds) {
         var c = cl(ds.item), x = byKey[c];
-        E.res[type + "|" + (x ? x.k : c)] = { l: LT.id, ok: !!ds.resolved, c: ds.change || null, m: ds.reason || null, it: x || null };
+        E.res[type + "|" + (x ? x.k : c)] = { l: LT.id, ok: !!ds.resolved, c: ds.change || null, m: ds.reason || null, e: ds.explained || null, it: x || null };
         if (x) outside[x.k] = true;
       });
       E.items = E.items.filter(function (x) { return x.type !== type || !outside[x.k]; });
@@ -412,6 +412,12 @@ export const REQUEST_JS = String.raw`
     return (T[m.code] || esc(m.code)) + (m.agent ? ". " + L("The agent says: ", "El agente dice: ") + "«" + esc(m.agent) + "»" : "") + (m.detail ? ' <small>(' + esc(said(m.detail)) + ")</small>" : "");
   }
   var flat = function (h) { return String(h).replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"); };
+  // What the agent explained of an item (fidelity, dec. 374): what the code is for, what it did and what it needs to know.
+  function htmlExplained(e) {
+    if (!e || !e.what) return "";
+    return '<dl class="rq-why"><dt>' + L("What it is for", "Para qué sirve") + "</dt><dd>" + esc(e.what) + "</dd>" + (e.did ? "<dt>" + L("What the agent did", "Qué hizo el agente") + "</dt><dd>" + esc(e.did) + "</dd>" : "") +
+      (e.needs ? "<dt>" + L("What it needs you to say", "Qué necesita que le digas") + "</dt><dd><b>" + esc(e.needs) + "</b></dd>" : "") + "</dl>";
+  }
   // A button's state: null (there is no outcome for everything it adds, or something is in the list), resolved or not.
   function statusOf(type, ks) {
     if (!ks || !ks.length || ks.some(function (c) { return isIn(type, c); })) return null;
@@ -495,6 +501,7 @@ export const REQUEST_JS = String.raw`
     var li = function (x) {
       var r = x.r, bodyContent = r.it && d && d.card ? titled(d.card(r.it, false), type, x.k) : "<code>" + esc(x.k) + "</code>";
       var status = r.ok ? '<p class="rq-status ok">✔ ' + TEXTS.resolved + (r.c ? " · " + textChange(r.c) : "") + "</p>" : '<p class="rq-status no">✕ ' + TEXTS.couldNot + ": " + textReason(r.m) + "</p>";
+      status += htmlExplained(r.e);
       return '<li class="sp-request-item rq-res' + (r.ok ? " ok" : " no") + '"><div>' + bodyContent + status + "</div>" + (!r.ok && r.it ? '<button type="button" class="button small" data-action="other-time" data-type="' + esc(type) + '" data-k="' + esc(x.k) + '">' + TEXTS.otherTime + "</button>" : "") + "</li>";
     };
     var no = rs.filter(function (x) { return !x.r.ok; }), ok = rs.filter(function (x) { return x.r.ok; });
@@ -528,12 +535,19 @@ export const REQUEST_JS = String.raw`
 
   // ---------- Request all: one run per type ----------
   // What can be sent now: the types without a run in progress, up to CAP each.
-  function sendable() {
-    return typesInList().filter(function (t) { var d = def(t); return d && d.run && !runLive(runOf(t)); })
+  function sendable(only) {
+    return typesInList().filter(function (t) { return !only || t === only; }).filter(function (t) { var d = def(t); return d && d.run && !runLive(runOf(t)); })
       .map(function (t) { return { type: t, items: itemsOf(t).slice(0, CAP) }; });
   }
-  function requestAll() {
-    var ms = sendable(), pr = provider(), mo = model();
+  // Sends these items now, already confirmed on their screen with how many they are and what they cost: they go into the list (that is
+  // how their outcome is followed) and only their type is sent.
+  function sendNow(type, items) {
+    items.filter(valid).forEach(function (x) { E.items = E.items.filter(function (y) { return y.type !== type || y.k !== x.k; }); E.items.push(x); delete E.res[type + "|" + x.k]; });
+    change();
+    requestAll(type);
+  }
+  function requestAll(only) {
+    var ms = sendable(only), pr = provider(), mo = model();
     if (!ms.length || !AG || !pr || ASKING) return;
     ASKING = true; ERROR = ""; paint();
     var errors = [], noSession = "", chain = Promise.resolve();
@@ -556,6 +570,7 @@ export const REQUEST_JS = String.raw`
     chain.then(function () {
       ASKING = false;
       // What went out is followed in "Working"; if nothing went out, it stays in "To request" with the error.
+      if (only && errors.length === ms.length) { E.panel = true; E.stage = "request"; save(); }
       if (errors.length < ms.length) { E.stage = "working"; E.panel = true; save(); }
       if (errors.length) ERROR = L("It could not be sent: ", "No se pudo mandar: ") + errors.filter(function (x, i) { return errors.indexOf(x) === i; }).join(" · ");
       paint(); update();
@@ -936,7 +951,7 @@ export const REQUEST_JS = String.raw`
     register: function (type, d) { if (!TYPES[type]) ORDER.push(type); TYPES[type] = d; paint(); },
     // Another screen with "Request" buttons (of any type): the component marks them there too.
     root: function (el) { if (el && ROOTS.indexOf(el) < 0) ROOTS.push(el); },
-    button: button, add: add, remove: remove, this: isIn, prune: prune, items: itemsOf, paint: paint, open: openItem,
+    button: button, add: add, remove: remove, this: isIn, prune: prune, items: itemsOf, paint: paint, open: openItem, sendNow: sendNow, cap: CAP, explained: htmlExplained,
     /** An error of the agent as it is shown: the missing session, in the viewer's language; the rest, as it came. */
     said: said, whereWritten: whereWritten,
     listen: function (f) { LISTENERS.push(f); },

@@ -910,7 +910,7 @@ export async function execute(
         );
       root = c.root;
       selected = c;
-      if (registry.brains.length > 1) cross = { name: c.name };
+      if (registry.brains.length > 1 || registry.external.length || registry.said.length) cross = { name: c.name };
     } else if (o.brain) throw new QueryError("invalid_parameter", L(`--brain needs a registry: no ${REGISTRY_FILE} in ${root}`, `--brain necesita un registro: no hay ${REGISTRY_FILE} en ${root}`));
 
     if (command === "extractors") {

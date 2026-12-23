@@ -6,6 +6,9 @@ import { readGraph,
   cmp,
   QueryError,
   registryCrossings,
+  answeredCalls,
+  externalCalls,
+  type External,
   drift,
   crossDriftOf,
   fidelity,
@@ -108,7 +111,7 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
       const l = await loadLight(x.name, x.root);
       if (l) ls.push(l);
     }
-    if (!all || all.r !== r || all.ls.length !== ls.length || all.ls.some((l, i) => l !== ls[i])) all = { r, ls, crossings: registryCrossings(ls, r.connected, r.connections, r.internal) };
+    if (!all || all.r !== r || all.ls.length !== ls.length || all.ls.some((l, i) => l !== ls[i])) all = { r, ls, crossings: registryCrossings(ls, r.connected, r.connections, r.internal, r.external) };
     const t = all;
     return { crossings: t.crossings, light: t.ls, uses: () => (t.uses ??= crossBrainUses(t.ls)) };
   };
@@ -222,7 +225,8 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
       const reg = r.brain(v);
       if (reg) contexts.set(v, await loader(reg.root)());
     }
-    return { ...crossDriftOf(name, await crossingsOf(r), neighbors), contractOf: (brain: string, endpoint: string) => (contexts.has(brain) ? endpointContract(contexts.get(brain)!, endpoint) : null) };
+    const own = r.brain(name);
+    return { ...crossDriftOf(name, await crossingsOf(r), neighbors), external: own ? externalCalls(await loader(own.root)(), name, r.external) : new Map<string, External>(), contractOf: (brain: string, endpoint: string) => (contexts.has(brain) ? endpointContract(contexts.get(brain)!, endpoint) : null) };
   };
 
   /**
@@ -339,12 +343,14 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
               : inBrain;
           const packages = r.brains.length > 1 ? await byPackages(r, c.name, inResponse) : {};
           // Drift is redone with what crosses: without that, everything a front end calls shows up as "no endpoint".
-          if (tool === "drift" && r.brains.length > 1) return { ...drift(ctx, { ...(args as { node?: string; budget_tokens?: number | null }), cross: await crossOf(r, c.name) }), ...packages };
+          // What a person answered about its calls counts with a single brain too: a service outside the project is not a gap.
+          const answered = tool === "drift" || tool === "fidelity" ? answeredCalls(ctx, c.name, r) : null;
+          if (tool === "drift" && (r.brains.length > 1 || answered!.external.size)) return { ...drift(ctx, { ...(args as { node?: string; budget_tokens?: number | null }), external: answered!.external, ...(r.brains.length > 1 ? { cross: await crossOf(r, c.name) } : {}) }), ...packages };
           // Fidelity too, with the viewer's rule: a call that another brain serves or that is internal counts as joined, and one
           // with a path nobody serves, as missing. Without that, the console and the viewer give different scores.
-          if (tool === "fidelity" && r.brains.length > 1) {
-            const x = await crossOf(r, c.name);
-            return { ...(fidelity(ctx, { ...(args as FidelityParams), cross: new Set([...x.outgoing.keys(), ...(x.internal ?? [])]) }) as object), ...packages };
+          if (tool === "fidelity" && (r.brains.length > 1 || answered!.external.size || answered!.said.size)) {
+            const x = r.brains.length > 1 ? await crossOf(r, c.name) : null;
+            return { ...(fidelity(ctx, { ...(args as FidelityParams), answered: answered!, ...(x ? { cross: new Set([...x.outgoing.keys(), ...(x.internal ?? [])]) } : {}) }) as object), ...packages };
           }
           // The walk continues in the brain that serves each crossing call (dec. 319): it is redone with the crossings.
           let cross: Record<string, unknown> = {};
@@ -403,7 +409,7 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
       const all = global.crossings.filter(involvesBrain);
       // Disputed calls that touch this brain: those leaving it and those that have it among their possible targets.
       const disputed = global.acrossBrains.filter((d) => d.brain === c.name || d.candidates.some((k) => k.startsWith(`${c.name}/`)));
-      const ambiguous = registryCrossings([own, ...neighbors], (a, b) => (a === c.name || b === c.name) && r.connected(a, b), r.connections, r.internal).ambiguous;
+      const ambiguous = registryCrossings([own, ...neighbors], (a, b) => (a === c.name || b === c.name) && r.connected(a, b), r.connections, r.internal, r.external).ambiguous;
       const summary = connectionsSummary(all, r.connections.filter(involvesBrain).filter((x) => r.connected(x.from.brain, x.toward.brain)));
       const off = r.brains.filter((x) => x.name !== c.name && !r.connected(c.name, x.name)).map((x) => x.name);
       // By packages: components a screen takes from a library of another brain and declared dependencies.

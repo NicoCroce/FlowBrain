@@ -18,11 +18,12 @@ import {
   type Walker,
   type ExtraTouches,
 } from "../features.js";
-import { graphDependencies, dependsOn as walkDependencies, impact as walkImpact, codeImpact, type Dependency, type CodeImpactEntry } from "../impact.js";
+import { graphDependencies, dependsOn as walkDependencies, impact as walkImpact, codeImpact, type Dependency, type CodeImpactEntry, usedBy, type UsedByEntry } from "../impact.js";
 import { isWithin, ENDPOINT_REF, normalizePath, NO_CALLER, type EndpointWrapper, type Graph, type GraphNode } from "../schema.js";
 import { compactWrapper } from "../traceability.js";
 import { unspecified } from "../unspecified.js";
 import { layerOf, countByLayer, registerProfileLayers, type Layer } from "../layers.js";
+import { externalOf, type External, type SaidOfBase } from "../registry.js";
 import { keyClass, ascentSignature, ascendByCall, type CallForAscent, type AscentConstraint } from "../ascend.js";
 import { notesOf, type Context } from "./context.js";
 import { QueryError, normalize, pathMatches } from "./tools.js";
@@ -1653,7 +1654,53 @@ export interface DriftParams {
    * appear among those nobody calls; it goes apart, in `intentionallyUnused`. Without this, the context's.
    */
   notProduct?: readonly NotProductMark[];
+  /** Calls to services outside the project (`externalCalls`), by their evidence: they are not drift. */
+  external?: ExternalCalls | undefined;
   budget_tokens?: number | null;
+}
+
+/** The calls that go outside the project, by their evidence: which service each one goes to (dec. 374). */
+export type ExternalCalls = ReadonlyMap<string, External>;
+export function externalCalls(ctx: Context, brain: string, externals: readonly External[]): ExternalCalls {
+  const out = new Map<string, External>();
+  if (externals.some((x) => x.of.brain === brain)) for (const l of ctx.code?.pendingCalls ?? []) {
+    const x = l.call ? externalOf(externals, brain, l.from, l.call) : null;
+    if (x) out.set(l.evidence, x);
+  }
+  return out;
+}
+
+/** What a person answered about the calls of a brain: the ones to an external service, and any other answer, by evidence. */
+export function answeredCalls(ctx: Context, brain: string, registry: { external: readonly External[]; said: readonly SaidOfBase[] }): { external: ExternalCalls; said: ReadonlyMap<string, string> } {
+  const external = externalCalls(ctx, brain, registry.external), said = new Map<string, string>();
+  for (const l of registry.said.some((x) => x.of.brain === brain) ? ctx.code?.pendingCalls ?? [] : []) {
+    const x = l.call && !external.has(l.evidence) ? registry.said.find((y) => y.of.brain === brain && y.of.svc === l.from && y.base === l.call!.base) : undefined;
+    if (x) said.set(l.evidence, x.answer);
+  }
+  return { external, said };
+}
+
+/** Who uses a symbol, according to the index: who calls or names it, and which endpoints and screens end up there. */
+export interface UsedBy {
+  /** Who calls or names it directly, as symbol keys (`repo:path#Name`); the tests apart. */
+  callers: string[];
+  tests: string[];
+  endpoints: string[];
+  screens: string[];
+}
+const usedByEntries = new WeakMap<Context, UsedByEntry>();
+export function usedBySymbol(ctx: Context, symbol: string): UsedBy {
+  const ix = index(ctx);
+  let e = usedByEntries.get(ctx);
+  if (!e) {
+    const screensOf = new Map<string, string[]>(), add = (k: string, id: string) => void (screensOf.get(k) ?? screensOf.set(k, []).get(k)!).push(id);
+    for (const n of ctx.graph.nodes) if (n.type === "screen") for (const c of screenRoots(n.attributes as { components?: string[] })) add(c, n.id);
+    for (const x of ctx.graph.edges) if (x.verb === "calls" && x.endpoint && ctx.node.get(x.from)?.type === "screen") add(x.endpoint, x.from);
+    const code = codeImpactEntry(ctx, ix);
+    e = { ascends: code.ascends, class: code.class, handles: (k) => ix.handler.get(k) ?? [], screensOf: (k) => screensOf.get(k) ?? [] };
+    usedByEntries.set(ctx, e);
+  }
+  return usedBy(symbol, e);
 }
 
 /** What crosses brains, seen from one: it comes from the registry's crossings (the same rule as `impact` and `connections`). */
@@ -1869,14 +1916,22 @@ export function drift(ctx: Context, p: DriftParams) {
   }
   const disputed = pending.filter((l) => x?.disputed.has(l.evidence)).map((l) => ({ from: l.from, call: l.reference, ev: l.evidence, candidates: x!.disputed.get(l.evidence)! }));
   const withoutEndpoint = pending
-    .filter((l) => (l.reason.startsWith("dynamic base and no known endpoint") || l.reason.startsWith("no known endpoint matches") || l.reason.endsWith("matches only ignoring case") || l.reason.startsWith("endpoint no longer in the contract")) && !x?.outgoing.has(l.evidence) && !x?.disputed.has(l.evidence) && !x?.internal?.has(l.evidence))
+    .filter((l) => (l.reason.startsWith("dynamic base and no known endpoint") || l.reason.startsWith("no known endpoint matches") || l.reason.endsWith("matches only ignoring case") || l.reason.startsWith("endpoint no longer in the contract")) && !x?.outgoing.has(l.evidence) && !x?.disputed.has(l.evidence) && !x?.internal?.has(l.evidence) && !p.external?.has(l.evidence))
     .map((l) => {
       const m = pathOf(l.reference);
       const others = m ? endpoints.filter((n) => pathMatches(String(n.attributes["path"]), normalizePath(m[2]!)) && n.attributes["method"] !== m[1]).map((n) => n.id).sort(cmp) : [];
       return { from: l.from, call: l.reference, ev: l.evidence, ...(others.length ? { existsWithOtherMethod: others } : {}) };
     });
   const ambiguous = pending.filter((l) => l.reason === "several endpoints match").map((l) => ({ from: l.from, call: l.reference, ev: l.evidence, candidates: l.candidates }));
-  const withoutAnalyze = pending.filter((l) => l.reason === "URL without a recognizable path").length;
+  const withoutAnalyze = pending.filter((l) => l.reason === "URL without a recognizable path" && !p.external?.has(l.evidence)).length;
+  const outsideProject = new Map<External, { calls: number; evs: string[] }>();
+  for (const l of pending) {
+    const e = p.external?.get(l.evidence);
+    if (!e) continue;
+    const v = outsideProject.get(e) ?? outsideProject.set(e, { calls: 0, evs: [] }).get(e)!;
+    v.calls++;
+    v.evs.push(l.evidence);
+  }
   const fields = compareFields(ctx, ix, p.node, pending, x);
   const res = {
     ...(p.node ? { node: p.node } : {}),
@@ -1889,6 +1944,7 @@ export function drift(ctx: Context, p: DriftParams) {
           ...(x.internal?.size ? { serviceInternal: pending.filter((l) => x.internal!.has(l.evidence)).length } : {}),
         }
       : {}),
+    ...(outsideProject.size ? { externalServices: [...outsideProject].map(([e, v]) => ({ from: e.of.svc, base: e.by, ...(e.note ? { what: e.note } : {}), calls: v.calls, ev: v.evs })) } : {}),
     ambiguousCalls: ambiguous,
     endpointsWithoutDetectedCalls: withoutCalls,
     ...(withoutUse.length ? { intentionallyUnused: withoutUse } : {}),

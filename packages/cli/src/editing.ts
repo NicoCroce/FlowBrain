@@ -1,7 +1,8 @@
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecsStatus, unconfirmCase, decideFinding, type RuleResult, markCaseProblem, markManualTest, markSpecProblem, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, type Brain, type Context, type Registry } from "@flowbrain/core";
+import { writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecsStatus, unconfirmCase, decideFinding, type RuleResult, markCaseProblem, markManualTest, markSpecProblem, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, REGISTRY_FILE, interpretRegistry, externalOf, externalCalls, markExternal, type Brain, type Context, type Registry } from "@flowbrain/core";
 import { compileDirWithViewer } from "@flowbrain/viewer";
+import { saidKey } from "./questions.js";
 
 /**
  * What can be corrected from the viewer's Fidelity screen (`flowbrain viewer --serve`). Each edit writes a
@@ -22,6 +23,8 @@ export type Edit =
   | { type: "http"; brain: string; file: string; line: number; method: string; path: string }
   /** Declare which method a call goes to that the index could not attribute. */
   | { type: "call"; brain: string; file: string; line: number; toward: string }
+  /** Say that an HTTP call goes to a service outside the project, with what it is (`null`: not said), or take it back (`undo`). */
+  | { type: "external"; brain: string; file: string; line: number; what: string | null; undo?: boolean }
   /** Confirm a feature's specification (or turn it back into a proposal); with `ids`, several in one write. */
   | { type: "spec"; brain: string; feature: string; id?: string; ids?: string[]; status: string }
   /** Mark a use case as wrong, with what is wrong (or remove the mark with an empty `problem`). */
@@ -42,6 +45,8 @@ export interface EditResult {
   change: boolean;
   /** `calls.yaml` declarations enter the index when the brain is reindexed; added code, when recompiling (already done). */
   missingReindex: boolean;
+  /** `external`: how many calls of that service share the base, and so changed with this one. */
+  calls?: number;
   message: string;
 }
 
@@ -289,6 +294,32 @@ export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
   }
 
   if (!Number.isInteger(ed.line) || ed.line < 1) throw invalid("the line must be an integer greater than zero");
+
+  if (ed.type === "external") {
+    if (ed.what !== null && (typeof ed.what !== "string" || ed.what.length > 600)) throw invalid("what the service is must be a text of up to 600 characters");
+    const calls = ctx.code!.pendingCalls.filter((l) => l.call && l.evidence === `${sourceFile}#L${ed.line}`);
+    if (!calls.length) throw invalid(`there is no unlinked HTTP call at ${sourceFile}#L${ed.line}`);
+    const file = join(registry.folder, REGISTRY_FILE), before = await readFile(file, "utf8");
+    let after = before;
+    for (const l of calls) {
+      const declared = externalOf(registry.external, c.name, l.from, l.call!);
+      // A URL without a base (relative) is told apart by its path.
+      const by = ed.undo && declared ? declared.by : l.call!.base || l.call!.path;
+      if (!by) throw invalid(`the call at ${sourceFile}#L${ed.line} has neither a base nor a path to tell it apart: declare it by hand in ${REGISTRY_FILE} (external:)`);
+      const of = `${c.name}/${l.from}`;
+      after = markExternal(after, { of, by, note: ed.undo ? undefined : ed.what?.replace(/\s+/g, " ").trim() || null, saidKey: saidKey(of, by) });
+    }
+    const change = after !== before;
+    let same = calls.length;
+    if (change) {
+      let next: Registry;
+      try { next = interpretRegistry(after, registry.folder); } catch (err) { throw invalid(`that would leave ${REGISTRY_FILE} invalid, nothing was written: ${(err as Error).message}`); }
+      same = [...externalCalls(ctx, c.name, (ed.undo ? registry : next).external).values()].filter((x) => calls.some((l) => externalOf([x], c.name, l.from, l.call!))).length;
+      await writeAtomic(file, after);
+    }
+    const n = `${same} ${same === 1 ? "call" : "calls"}`;
+    return { written: REGISTRY_FILE, change, missingReindex: false, calls: same, message: !change ? "Nothing changed: it was already like that." : ed.undo ? `No longer external: ${n} to that service count again as not linked.` : `External service: ${n} to it no longer count as a gap.` };
+  }
   const callsFile = await pathInside(c.root, CALLS_FILE);
   const previous = await readFile(callsFile, "utf8").catch(() => null);
   let r: { content: string; change: boolean };

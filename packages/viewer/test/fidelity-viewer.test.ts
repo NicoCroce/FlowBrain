@@ -53,6 +53,7 @@ function mount(dataLocal: Record<string, unknown>, options: { editing?: unknown;
   return {
     page: () => root.innerHTML,
     list: () => el("fd-list").innerHTML,
+    top: () => el("fd-top").innerHTML,
     // A chart by its title, and a click on one of its bars.
     chart: (title: string) => { const p = root.innerHTML, i = p.indexOf("<h2>" + title + "</h2>"); return i < 0 ? "" : p.slice(i, p.indexOf("</section>", i)); },
     bar: (set: Record<string, string>) => root.listeners["click"]!({ target: button({ "data-fl": "fd", "data-fl-set": JSON.stringify(set) }) }),
@@ -401,5 +402,76 @@ describe("project extractors that need a look", () => {
     const wait = mount(data([{ n: "repo-a/1", k: "unapproved", v: 1 }, { n: "repo-a/2", k: "unapproved", v: 1 }])).page();
     expect(wait).toContain("<summary>2 project extractors wait for your approval");
     expect(mount(data([])).page()).not.toContain("fd-extractors");
+  });
+
+  // A call nobody serves and another one that somebody already said is external (dec. 374).
+  const image = { ...dataLocal, fidelity: { ...dataLocal.fidelity, files: [
+    { ...row(0, "front/repo-web:src/Image.ts", 50, ["front/feat-pedidos"], { http: [2, 3] }, [["http", 1, "1 HTTP call that reaches no known endpoint", "x", [14], "no_target", [{ l: 14, s: "Image.upload", c: "POST ${IMG}/images", w: "ask Ana" }]] as unknown as T]), x: [{ l: 30, s: "Image.pay", c: "POST ${PAY}/pay", b: "${PAY}", w: "the payment provider" }] },
+  ] } };
+
+  it("a call nobody serves is marked as external on the spot; one already external is listed and can be taken back", async () => {
+    const edits: Array<Record<string, unknown>> = [];
+    const fetch = (url: string, init: { method: string; body?: string }) => {
+      if (url === "/api/edit") edits.push(JSON.parse(init.body!));
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ written: "flowbrain.yaml", change: true, missingReindex: false, calls: 2, message: "m" }) });
+    };
+    const v = mount(image, { editing: { token: "t", unapplied: [] }, fetch });
+    v.open("pedidos");
+    expect(v.list()).toContain("External services");
+    expect(v.list()).toContain("the payment provider");
+    expect(v.list()).toContain("«ask Ana»");
+    const at = { "data-a": "front/repo-web:src/Image.ts" };
+    v.touch({ ...at, "data-action": "resolve", "data-what": "outside:no_target", "data-in": "pedidos" });
+    expect(v.list()).toContain('id="fd-x-14"');
+    v.put("fd-x-14", "the image server");
+    v.touch({ ...at, "data-action": "outside", "data-line": "14" });
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(v.list()).toContain("External service: 2 calls are no longer a gap.");
+    v.touch({ ...at, "data-action": "inside", "data-line": "30" });
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(edits).toMatchObject([{ type: "external", line: 14, what: "the image server" }, { type: "external", line: 30, what: null, undo: true }]);
+    // Without a server there is nothing to write it with.
+    const fixed = mount(image); fixed.open("pedidos");
+    expect(fixed.list()).not.toContain('data-action="outside"');
+    expect(fixed.list()).not.toContain('data-action="inside"');
+  });
+
+  it("\"Explain what it does\": the prompt for the person's LLM, next to \"Request this file\"", () => {
+    const v = mount(image, { lang: "es" });
+    v.open("pedidos");
+    expect(v.list()).toMatch(/Pedir este archivo[\s\S]{0,200}data-action="explain"/);
+    v.touch({ "data-action": "explain", "data-k": "pedidos|front/repo-web:src/Image.ts|0", "data-in": "pedidos", "data-a": "front/repo-web:src/Image.ts", "data-i": "0", "data-of": "gap" });
+    // Without clipboard it leaves the text in view.
+    const text = v.list();
+    expect(text).toContain("copialo de acá");
+    expect(text).toContain("Answer in Spanish");
+    expect(text).toContain("line 14, in Image.upload, calls POST ${IMG}/images, a person said: ask Ana");
+    expect(text).toContain("The source is not included");
+  });
+
+  it("\"Resolve everything\" is on top, says how many and how much, and runs only when confirmed", async () => {
+    const runs: Array<Record<string, unknown>> = [];
+    const fetch = (url: string, init: { method: string; body?: string }) => {
+      if (url === "/api/agent/run") runs.push(JSON.parse(init.body!));
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url === "/api/agent/run" ? { run: { id: "l1", type: "fidelity", status: "running" }, jobs: [] } : { jobs: [], runs: [] }) });
+    };
+    const agent = { providers: [{ id: "claude-code", name: "Claude Code", models: [{ id: "claude-opus-5-5", name: "Opus 5.5", default: true, costByFidelityUsd: 0.25 }] }] };
+    const v = mount(dataLocal, { editing: { token: "t", unapplied: [], agent }, fetch });
+    const p = v.page();
+    expect(p.indexOf('data-action="all-ask"')).toBeGreaterThan(0);
+    expect(p.indexOf('data-action="all-ask"')).toBeLessThan(p.indexOf('id="fd-list"'));
+    expect(p).toContain("≈ US$ 0.50");
+    v.group("you");
+    v.touch({ "data-action": "all-ask" });
+    expect(runs).toHaveLength(0);
+    expect(v.top()).toContain("Start with 2 files");
+    v.touch({ "data-action": "all-go" });
+    await new Promise((ok) => setTimeout(ok, 0));
+    // Everything, whatever the filter shows.
+    expect((runs[0]!["files"] as Array<{ tasks: unknown[] }>).map((f) => f.tasks.length)).toEqual([1, 2]);
+    // Without an agent it prepares the request to download.
+    const fixed = mount(dataLocal);
+    fixed.touch({ "data-action": "all-list" });
+    expect(agentCount(fixed.tray())).toBe("2");
   });
 });

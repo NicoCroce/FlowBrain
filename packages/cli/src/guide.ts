@@ -136,6 +136,19 @@ $ARGUMENTS
        note: "fetch('/assets/version.json'): served by the front itself, not the API"
    \`\`\`
 
+   - \`external\`: when the service calls one **outside the project** (a payment provider, another team's system), it
+     goes to no brain either: with this those calls are no gap in \`fidelity\` nor drift. \`by\` is the URL base as the code
+     writes it, or what tells it apart; \`note\`, what the service is. An answer in \`questions:\` that says it is external
+     already counts: do not ask it again.
+
+   \`\`\`yaml
+   external:
+     - of: web/svc-shop-web
+       by: PAYMENTS_URL
+       origin: model
+       note: "the payment provider"
+   \`\`\`
+
    What you could not confirm goes to \`questions:\` (one sentence per question, with the base and what is missing).
    Do not delete connections that have \`origin: person\` or no \`origin\`: someone wrote them; if you contradict them,
    say so.

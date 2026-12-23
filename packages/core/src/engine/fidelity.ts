@@ -4,7 +4,7 @@ import { layerOf, NO_LAYER } from "../layers.js";
 import { lineSymbol, unresolvedDispatches, IS_TEST, READS_ERROR_PATH, READS_WRAPPER, METHODS_WITH_WRAPPER, type UnresolvedDispatch, type Card } from "../features.js";
 import { isEndpointMark, type NotProductMark } from "../not-product.js";
 import { isWithin, NO_CALLER, type Contract, type Graph } from "../schema.js";
-import { adjustList, createCodeIndex, screensWithoutCalls } from "./code.js";
+import { adjustList, answeredCalls, createCodeIndex, screensWithoutCalls, usedBySymbol, type UsedBy } from "./code.js";
 import { createContext, type Context } from "./context.js";
 import { QueryError, normalize } from "./tools.js";
 
@@ -88,8 +88,16 @@ export interface FileFidelity {
   gaps: string[];
   /** The same, one per thing to resolve: what happens, what to do and who can do it. */
   tasks: Task[];
+  /** Its calls to services outside the project (dec. 374): they are not a gap. `what`: what a person said it is. */
+  external?: ExternalUse[];
   /** Belongs to no feature or library. It does not subtract score: it shows in `unassigned`. */
   unassigned?: true;
+}
+
+/** A call that leaves the project: where it is, to which base and what the service is. */
+export interface ExternalUse extends GapPlace {
+  base: string;
+  what?: string;
 }
 
 /**
@@ -159,6 +167,8 @@ export interface GapPlace {
   symbol?: string;
   call?: string;
   node?: string;
+  /** What a person had already answered about that call, when it does not settle it. */
+  said?: string;
 }
 
 /** Something a file lacks to reach 100. */
@@ -202,6 +212,8 @@ export interface FidelityParams {
    * neither here nor there counts as a gap.
    */
   cross?: ReadonlySet<string>;
+  /** What a person answered about this brain's calls (`answeredCalls`): the external ones are not gaps. */
+  answered?: AnsweredCalls;
   budget_tokens?: number | null;
 }
 
@@ -214,7 +226,11 @@ const lines = (xs: number[]) => {
 const howMany = (c: number, one: string, several: string) => `${c} ${c === 1 ? one : several}`;
 const round = (n: number) => Math.round(n * 10) / 10;
 
+/** What a person answered about the calls of a brain, by evidence: the ones to an external service and any other answer. */
+export type AnsweredCalls = ReturnType<typeof answeredCalls>;
+
 export interface FidelityOptions {
+  answered?: AnsweredCalls | undefined;
   /**
    * With several brains: evidence (`repo:path#Ln`) of this brain's HTTP calls that were joined to an endpoint
    * of another. If given, a call with a path that was joined neither here nor there counts as a gap; if not given, it is taken as
@@ -263,12 +279,17 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
   /** What each call says (`GET /path`), by its evidence. */
   const callText = new Map<string, string>();
   const pending = new Map<string, { withPath: number; noTarget: number[]; noPath: number[] }>();
+  const external = new Map<string, ExternalUse[]>();
   for (const l of ix.pendingCalls) {
     const m = l.call ? /^(.*)#L(\d+)$/.exec(l.evidence) : null;
     if (!m) continue;
     callText.set(l.evidence, l.reference);
     const p = pending.get(m[1]!) ?? pending.set(m[1]!, { withPath: 0, noTarget: [], noPath: [] }).get(m[1]!)!;
-    if (l.call!.path === null) p.noPath.push(Number(m[2]));
+    const outside = options.answered?.external.get(l.evidence);
+    if (outside) {
+      p.withPath++;
+      (external.get(m[1]!) ?? external.set(m[1]!, []).get(m[1]!)!).push({ line: Number(m[2]), call: l.reference, base: outside.by, ...(outside.note ? { what: outside.note } : {}) });
+    } else if (l.call!.path === null) p.noPath.push(Number(m[2]));
     else if (options.cross && !options.cross.has(l.evidence)) p.noTarget.push(Number(m[2]));
     else p.withPath++;
   }
@@ -329,7 +350,10 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
       }).sort((a, b) => (a.line ?? 0) - (b.line ?? 0) || cmp(a.node ?? "", b.node ?? ""));
       tasks.push({ signal, kind, what: what, do: doIt, resolves: resolves, lines: [...new Set(at.flatMap((x) => (x.line === undefined ? [] : [x.line])))], places: at });
     };
-    const httpAt = (ls: number[]): GapPlace[] => ls.map((line) => ({ line, ...(callText.get(`${file}#L${line}`) ? { call: callText.get(`${file}#L${line}`)! } : {}) }));
+    const httpAt = (ls: number[]): GapPlace[] => ls.map((line) => {
+      const ev = `${file}#L${line}`, call = callText.get(ev), said = options.answered?.said.get(ev);
+      return { line, ...(call ? { call } : {}), ...(said ? { said } : {}) };
+    });
 
     const withoutResolve = e.unresolved ?? [];
     // A dynamic dispatch is a call, even if it has one invocation per candidate.
@@ -464,7 +488,7 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
       }
     }
     const coverage = Math.round((100 * sum) / weight);
-    files.push({ file: file, score: coverage, coverage: coverage, confidence: originConfidence(byOrigin), byOrigin: byOrigin, language: language, layer: layerOf(file), features: featsOf.get(file) ?? [], signals, gaps: gaps, tasks: tasks, ...(!theirs.length && hasFeatures && !mark ? { unassigned: true as const } : {}) });
+    files.push({ file: file, score: coverage, coverage: coverage, confidence: originConfidence(byOrigin), byOrigin: byOrigin, language: language, layer: layerOf(file), features: featsOf.get(file) ?? [], signals, gaps: gaps, tasks: tasks, ...(external.has(file) ? { external: external.get(file)!.map((x) => { const s = lineSymbol(e, x.line!)?.name; return s ? { ...x, symbol: s } : x; }) } : {}), ...(!theirs.length && hasFeatures && !mark ? { unassigned: true as const } : {}) });
   }
 
   const notProduct = marks.map((m) => ({ ...m, files: masked.get(m.entry) ?? 0 })).sort((a, b) => cmp(a.entry, b.entry));
@@ -595,7 +619,7 @@ export const HOW_TO_RESOLVE_DISPATCH =
 /** How the agent resolves each type of gap. Used by the CLI and MCP plan, and the one the viewer builds. */
 export const HOW_TO_RESOLVE: Record<Signal, string> = {
   calls: "Open the file at the given line, identify which concrete method the call goes to and declare it in the brain's `calls.yaml`, section `calls`: `{ from: \"repo:path#Symbol\", line: N, toward: \"repo:path#Class.method\", origin: \"model\" }`. `flowbrain calls` lists the calls with their candidates.",
-  http: "Open the file at the given line and rebuild the path by reading where the URL comes from. Declare it in `calls.yaml`, section `http`: `{ from: \"repo:path#Symbol\", line: N, method: \"GET\", path: \"/path/{id}\", origin: \"model\" }`. If the path was already read and nobody serves it, check with `flowbrain drift` whether the endpoint exists in another form or belongs to an unindexed service.",
+  http: "Open the file at the given line and rebuild the path by reading where the URL comes from. Declare it in `calls.yaml`, section `http`: `{ from: \"repo:path#Symbol\", line: N, method: \"GET\", path: \"/path/{id}\", origin: \"model\" }`. If the path was already read and nobody serves it, check with `flowbrain drift` whether the endpoint exists in another form or belongs to an unindexed service. If it goes to a service outside the project (a provider, another team's system), do not declare a path for it: say which service it is and what tells you so in your answer, and a person confirms it (`external:` in `flowbrain.yaml`, or «It is an external service» in the viewer).",
   data: "For a table without a page, create its page in the brain (use an existing table page as a model). For accesses without columns, the index cannot read how this code names the columns: follow `flowbrain coverage --guide` and write or adjust an extractor.",
   inputs: "Run `flowbrain flow \"METHOD /path\"` to see where the flow stops. It is almost always an unresolved call along the way: declare it in `calls.yaml` (section `calls`). If the endpoint really touches no data or other services, note it and move on.",
   contract: "The index could not read what the endpoint returns. Follow `flowbrain coverage --guide` to teach it to read this framework's response type with an extractor.",
@@ -705,12 +729,23 @@ function callsOrigin(ctx: Context): Record<string, number> {
 
 export function fidelity(ctx: Context, params: FidelityParams = {}) {
   const p: FidelityParams = params.signal && LEGACY_SIGNALS[params.signal] ? { ...params, signal: LEGACY_SIGNALS[params.signal]! } : params;
-  const { files: files, uncertain: uncertain, unassigned: loose } = filesFidelity(ctx, p.cross ? { cross: p.cross } : {});
+  const { files: files, uncertain: uncertain, unassigned: loose } = filesFidelity(ctx, { ...(p.cross ? { cross: p.cross } : {}), ...(p.answered ? { answered: p.answered } : {}) });
 
+  // What each gap's method is used for, for the files shown: who calls it and which endpoints and screens get there.
+  const uses = new Map<string, UsedBy>();
+  const use = (file: string, x: GapPlace) => {
+    if (!x.symbol) return {};
+    const k = `${file}#${x.symbol}`;
+    return { usedBy: uses.get(k) ?? uses.set(k, usedBySymbol(ctx, k)).get(k)! };
+  };
   if (p.file) {
     const q = p.file.replace(/#.*$/, "");
     const hits = files.filter((a) => a.file === q || a.file.endsWith(`:${q}`) || a.file.endsWith(`/${q}`));
-    if (hits.length === 1) return { tool: "fidelity", ...hits[0]!, whatItMeasures: Object.fromEntries(Object.keys(hits[0]!.signals).map((s) => [s, WHAT_IT_MEASURES[s as Signal]])) };
+    if (hits.length === 1) return {
+      tool: "fidelity", ...hits[0]!,
+      tasks: hits[0]!.tasks.map((t) => ({ ...t, places: t.places.map((x) => ({ ...x, ...use(hits[0]!.file, x) })) })),
+      ...(hits[0]!.external ? { external: hits[0]!.external.map((x) => ({ ...x, ...use(hits[0]!.file, x) })) } : {}),
+      whatItMeasures: Object.fromEntries(Object.keys(hits[0]!.signals).map((s) => [s, WHAT_IT_MEASURES[s as Signal]])) };
     const inc = uncertain.filter((a) => a.file === q || a.file.endsWith(`:${q}`) || a.file.endsWith(`/${q}`));
     if (inc.length === 1) return { tool: "fidelity", file: inc[0]!.file, score: null, uncertain: true, reason: `uncertain fidelity: ${WHY_UNCERTAIN[inc[0]!.reason]}`, ...(inc[0]!.features.length ? { features: inc[0]!.features } : {}) };
     throw new QueryError(hits.length ? "invalid_parameter" : "unknown_node", hits.length ? `several files match ${p.file}: ${hits.slice(0, 6).map((a) => a.file).join(", ")}` : `no indexed file matches ${p.file}`);
@@ -785,6 +820,8 @@ export function fidelity(ctx: Context, params: FidelityParams = {}) {
     files: { measured: files.length, uncertain: uncertain.length, full: files.filter((a) => a.score === 100).length, unassigned: loose.length, noLayer: withoutLayer },
     distribution: Object.fromEntries(SEGMENTS.map(([k, a, b]) => [k, files.filter((x) => x.score >= a && x.score <= b).length])),
     bySignal: bySignal,
+    // Calls that leave the project: a person said where to, so they are not gaps (dec. 374).
+    ...(files.some((a) => a.external) ? { externalServices: files.flatMap((a) => (a.external ?? []).map(({ line, ...x }) => ({ ev: `${a.file}#L${line}`, ...x }))) } : {}),
     byFeature: group(files, (a) => (a.features.length ? a.features : ["none"])),
     byLayer: group(files, (a) => [a.layer]),
     byLanguage: group(files, (a) => [a.language]),
@@ -792,7 +829,7 @@ export function fidelity(ctx: Context, params: FidelityParams = {}) {
     list: filtered.slice(0, limit).map((a) => ({
       file: a.file, score: a.score, confidence: a.confidence, ...(a.features.length ? { features: a.features } : {}), gaps: a.gaps,
       // Where each gap is: the line and its method, what is called there, and the table, endpoint or screen it is about (dec. 372).
-      ...(a.tasks.some((t) => t.places.length) ? { where: a.tasks.filter((t) => t.places.length).map((t) => ({ signal: t.signal, kind: t.kind, places: t.places })) } : {}),
+      ...(a.tasks.some((t) => t.places.length) ? { where: a.tasks.filter((t) => t.places.length).map((t) => ({ signal: t.signal, kind: t.kind, places: t.places.map((x) => ({ ...x, ...use(a.file, x) })) })) } : {}),
     })),
     ...(filtered.length > limit ? { omittedList: filtered.length - limit } : {}),
     notices: [

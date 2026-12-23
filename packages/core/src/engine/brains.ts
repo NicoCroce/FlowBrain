@@ -1,5 +1,5 @@
 import { cmp } from "../canonical.js";
-import type { Connection, Internal } from "../registry.js";
+import { externalOf, type Connection, type External, type Internal } from "../registry.js";
 import { extractionEdges, withDepth, createWalker, SCREEN_LIMITS, tablesWithoutPage, type ExtractionEdge, type FileStructure, type Step, type Touch } from "../features.js";
 import type { Graph } from "../schema.js";
 import { scopeByScreen, screenRoots } from "../screens.js";
@@ -326,7 +326,7 @@ const candidates = (target: LightBrain, method: string, path: string, svcs: Set<
 /** Endpoints of a brain that serve `method path`, for whoever needs the match without the communication rules. */
 export const handlingEndpoints = candidates;
 
-export function crossingsFrom(origin: LightBrain, targets: LightBrain[], connections: Connection[], internal: Internal[] = []): Crossings {
+export function crossingsFrom(origin: LightBrain, targets: LightBrain[], connections: Connection[], internal: Internal[] = [], external: External[] = []): Crossings {
   const out: Crossing[] = [];
   const brainsBetween: Disputed[] = [];
   const internalCrossings: Crossings["internal"] = [];
@@ -340,6 +340,8 @@ export function crossingsFrom(origin: LightBrain, targets: LightBrain[], connect
       internalCrossings.push({ brain: origin.name, svc: p.from, evidence: p.evidence });
       continue;
     }
+    // External: a person said it goes outside the project. Even if a brain serves that same path, it is not for it.
+    if (externalOf(external, origin.name, p.from, p)) continue;
     const own = declared.filter((c) => c.from.svc === p.from);
     const applicable = own.filter((c) => c.by === null || p.base.includes(c.by));
     let unique: Array<{ target: string; endpoint: string; score: number }> = [];
@@ -410,10 +412,10 @@ export function crossImpact(brain: string, endpoints: Iterable<string>, crossing
 export const crossingsBetween = (origin: LightBrain, target: LightBrain, connections: Connection[], internal: Internal[] = []): Crossings => crossingsFrom(origin, [target], connections, internal);
 
 /** All the crossings of a registry: each brain against those it has communicating. */
-export function registryCrossings(brains: LightBrain[], connected: (a: string, b: string) => boolean, connections: Connection[], internal: Internal[] = []): Crossings {
+export function registryCrossings(brains: LightBrain[], connected: (a: string, b: string) => boolean, connections: Connection[], internal: Internal[] = [], external: External[] = []): Crossings {
   const total: Crossings = { crossings: [], ambiguous: 0, acrossBrains: [], internal: [] };
   for (const o of brains) {
-    const r = crossingsFrom(o, brains.filter((d) => connected(o.name, d.name)), connections, internal);
+    const r = crossingsFrom(o, brains.filter((d) => connected(o.name, d.name)), connections, internal, external);
     total.internal.push(...r.internal);
     total.crossings.push(...r.crossings);
     total.ambiguous += r.ambiguous;

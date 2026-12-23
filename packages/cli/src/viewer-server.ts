@@ -5,7 +5,7 @@ import { readdir, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { QueryError, readRegistry, SIGNALS, type Registry, type Signal } from "@flowbrain/core";
+import { maskSecrets, QueryError, readRegistry, SIGNALS, type GapKind, type Registry, type Signal } from "@flowbrain/core";
 import { applyBrain, VIEWER_FILE, viewerHtml } from "./brains.js";
 import { acpAgents } from "./acp.js";
 import { DRIFT_CLASSES, activeBranch, createAgent, isPageType, REQUEST_TYPES, type Agent, type CodeItem, type RepairItem, type FidelityFile, type DriftClass, type DriftProblem, type RequestFile, type PageItem, type RequestRule, type RequestType } from "./agent.js";
@@ -279,7 +279,11 @@ export function createProjectViewer(folder: string, options: { token?: string; a
     }
     if (req.method === "GET" && url.pathname === "/api/file") {
       // With content=1, the file's code ("View code" of Unassigned); without it, what can be corrected (Fidelity).
-      if (url.searchParams.get("content") === "1") return { json: await fileCode(registry, url.searchParams.get("brain"), url.searchParams.get("file")) };
+      if (url.searchParams.get("content") === "1") {
+        const code = await fileCode(registry, url.searchParams.get("brain"), url.searchParams.get("file"));
+        // With mask=1, for a prompt that leaves this machine: a secret written in the code does not go with it.
+        return { json: url.searchParams.get("mask") === "1" && "lines" in code ? { ...code, lines: maskSecrets(code.lines.join("\n")).split("\n") } : code };
+      }
       return { json: await fileDetail(registry, url.searchParams.get("brain"), url.searchParams.get("file")) };
     }
     if (req.method === "POST" && url.pathname === "/api/edit") {
@@ -359,7 +363,7 @@ export function createProjectViewer(folder: string, options: { token?: string; a
             typeof score !== "number" || !(score >= 0 && score <= 100) || !Array.isArray(tasks) || !tasks.length || tasks.length > 50 || !tasks.every(task)) throw new ErrorHttp(400, `invalid file: ${JSON.stringify(x).slice(0, 160)}`);
           if (seen.has(`${brain}|${file}`)) throw new ErrorHttp(400, `repeated file: ${brain} ${file}`);
           seen.add(`${brain}|${file}`);
-          return { brain: brain, file: file, score: score, tasks: (tasks as Array<Record<string, unknown>>).map((t) => ({ signal: t["signal"] as Signal, what: (t["what"] as string).trim(), lines: t["lines"] as number[] })) };
+          return { brain: brain, file: file, score: score, tasks: (tasks as Array<Record<string, unknown>>).map((t) => ({ signal: t["signal"] as Signal, what: (t["what"] as string).trim(), lines: t["lines"] as number[], ...(typeof t["kind"] === "string" ? { kind: t["kind"] as GapKind } : {}) })) };
         });
         const no = agent.notReady(chosen.provider);
         if (no) throw new ErrorHttp(409, no);

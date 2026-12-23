@@ -54,7 +54,7 @@ async function waitBatch(id: string): Promise<{ run: Tr; jobs: Tr[] }> {
 // What the viewer measures for each file, as the screen sends it.
 async function requestOf(file: string): Promise<FidelityFile> {
   const a = filesFidelity(await loadContext(join(reg, "shop"))).files.find((x) => x.file === file)!;
-  return { brain: "shop", file: file, score: a.score, tasks: a.tasks.map((t) => ({ signal: t.signal, what: t.what, lines: t.lines })) };
+  return { brain: "shop", file: file, score: a.score, tasks: a.tasks.map((t) => ({ signal: t.signal, what: t.what, lines: t.lines, kind: t.kind })) };
 }
 const fileItem = (name: string) => [
   "const destinos: Record<string, string> = {};",
@@ -132,6 +132,9 @@ describe("fidelity batches", () => {
     const g = requestHints("fidelity", p);
     expect(g).toContain("Do not modify the project's repositories.");
     expect(g).toContain("# Fidelity plan");
+    // And it asks for the explanation of each file (dec. 374).
+    expect(p).toContain("```flowbrain-explained block");
+    expect(g).toContain("## Explain each file");
     expect(MAX_FIDELITY_BATCH).toBe(10);
   });
 
@@ -151,6 +154,10 @@ describe("fidelity batches", () => {
     expect(resolvedFidelity({ tasks: [{ signal: "http", kind: "no_path" as const, places: [], what: "x", do: "", resolves: "person", lines: [9] }] }, requestText)).toBe(true);
     expect(resolvedFidelity({ tasks: [{ signal: "http", kind: "no_path" as const, places: [], what: "x", do: "", resolves: "person", lines: [5, 9] }] }, requestText)).toBe(false);
     expect(resolvedFidelity({ tasks: [{ signal: "data", kind: "no_columns" as const, places: [], what: "x", do: "", resolves: "agent", lines: [] }] }, { tasks: [{ signal: "data", what: "x", lines: [] }] })).toBe(false);
+    // The route is known now and nobody indexed serves it: another gap, not the one that was asked for.
+    const unserved = { tasks: [{ signal: "http" as const, kind: "no_target" as const, places: [], what: "x", do: "", resolves: "agent" as const, lines: [5] }] };
+    expect(resolvedFidelity(unserved, requestText)).toBe(true);
+    expect(resolvedFidelity(unserved, { tasks: [{ ...requestText.tasks[0]!, kind: "no_target" }] })).toBe(false);
   });
 });
 
@@ -167,7 +174,8 @@ describe("fidelity run", () => {
     const t = jobs[0]!;
     expect(t).toMatchObject({ type: "fidelity", status: "finished", model: "claude-sonnet-5-5", repo: R, batch: { n: 1, of: 1 }, label: `${R} · 2 files` });
     expect(t["files"]).toEqual([{ brain: "shop", file: NOTICES }, { brain: "shop", file: LEAVES }]);
-    expect(t["completed"]).toEqual([{ brain: "shop", file: NOTICES, score: 100 }]);
+    // The score is the screen's: the route is written now, but nobody indexed serves it, so that call is still not joined.
+    expect(t["completed"]).toEqual([{ brain: "shop", file: NOTICES, score: 50 }]);
     expect(t["pending"]).toEqual([{ brain: "shop", file: LEAVES, score: 0 }]);
     // With the fidelity guide and permissions limited to the brain's folder.
     const log = await readLog();

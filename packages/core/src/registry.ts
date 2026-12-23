@@ -73,6 +73,24 @@ export const RegistrySchema = z
       )
       .optional(),
     /**
+     * Services outside the project a service calls (a provider, another team's system): their calls go to no brain, and
+     * they are not a gap. `by`: the call's URL base, or what tells it apart (in the base or at the start of the path);
+     * `note`: what it is.
+     */
+    external: z
+      .array(
+        z
+          .object({
+            of: z.string().regex(REF_SERVICE, "expected brain/svc-id"),
+            by: z.string().min(1),
+            origin: z.enum(["person", "model"]).optional(),
+            evidence: z.array(z.string().min(1)).optional(),
+            note: z.string().min(1).optional(),
+          })
+          .strict(),
+      )
+      .optional(),
+    /**
      * The Changes screens: the minimum coverage of the changed lines (80 by default) and, per repo (its folder name), the
      * command that runs its tests when the runner is not one FlowBrain recognizes. `{files}` is replaced by the test files.
      */
@@ -118,6 +136,46 @@ export interface Internal {
   by: string | null;
 }
 
+/** A service outside the project: its calls cross into no brain and are not a gap (dec. 374). */
+export interface External {
+  of: { brain: string; svc: string };
+  /** What tells its calls apart: in the URL base, or at the start of the path. */
+  by: string;
+  /** What it is, in the words of whoever declared it. */
+  note: string | null;
+  /** `answer`: it comes from what a person answered to a connection question (`questions:`), not from `external:`. */
+  origin: "person" | "model" | "answer";
+}
+
+/** How `questions:` keeps what a person said about a base that is no connection: `brain/svc · base`, this, then their words. */
+export const SAID = " — a person said: ";
+/** What a person said about a base: the service that calls it, the base and their words. */
+export interface SaidOfBase {
+  of: { brain: string; svc: string };
+  base: string;
+  answer: string;
+}
+export function saidOfBases(notes: readonly string[]): SaidOfBase[] {
+  return notes.flatMap((n) => {
+    const i = n.indexOf(SAID), head = i < 0 ? "" : n.slice(0, i), j = head.indexOf(" · ");
+    const m = j < 0 ? null : REF_SERVICE.exec(head.slice(0, j).trim()), answer = n.slice(i + SAID.length).trim();
+    return m && answer ? [{ of: { brain: m[1]!, svc: m[2]! }, base: head.slice(j + 3), answer }] : [];
+  });
+}
+/**
+ * Do those words say the service is outside the project? Only when they say so in as many words: any other answer is
+ * shown next to the call, and a person decides. A sentence that denies or doubts it does not count.
+ */
+export function saysExternal(answer: string): boolean {
+  const t = answer.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (/\b(?:no|not|isn't|nunca|never|quizas?|tal vez|maybe|perhaps|creo|i think|not sure)\b[^.;,]{0,24}\b(?:extern|third|tercero|fuera|outside)/.test(t) || /\?/.test(t)) return false;
+  return /\bextern(?:o|a|os|as|al|ally)?\b|\bthird[- ]part(?:y|ies)\b|\bde (?:un )?terceros?\b|\b(?:fuera|afuera) de(?:l| este| nuestro)? ?(?:proyecto|sistema)|\boutside (?:of )?(?:the|this|our) (?:project|system)/.test(t);
+}
+/** The external service a call goes to, or `null`. `from`: the calling service of `brain`. */
+export function externalOf(externals: readonly External[], brain: string, from: string, call: { base: string; path: string | null }): External | null {
+  return externals.find((x) => x.of.brain === brain && x.of.svc === from && (x.origin === "answer" ? call.base === x.by : call.base.includes(x.by) || (!call.base && (call.path ?? "").startsWith(x.by)))) ?? null;
+}
+
 export interface ReviewSettings {
   /** Minimum coverage of the changed lines, in percent. */
   minimumCoverage: number;
@@ -133,6 +191,10 @@ export interface Registry {
   brains: Brain[];
   connections: Connection[];
   internal: Internal[];
+  /** Services outside the project, declared (`external:`) or answered by a person (`questions:`). */
+  external: External[];
+  /** Everything a person said about a base that is no connection, external or not. */
+  said: SaidOfBase[];
   /** The Changes screens (`review` in the registry). */
   review: ReviewSettings;
   /** Is communication between these two brains active? */
@@ -185,6 +247,11 @@ export function interpretRegistry(text: string, folder: string): Registry {
   };
   const connections = (r.data.connections ?? []).map((c) => ({ from: ref(c.from), toward: ref(c.toward), by: c.by ?? null, origin: c.origin ?? ("person" as const), evidence: c.evidence ?? [], note: c.note ?? null }));
   const internal = (r.data.internal ?? []).map((i) => ({ of: ref(i.of), by: i.by ?? null }));
+  const said = saidOfBases(r.data.questions ?? []).filter((x) => names.has(x.of.brain));
+  const external: External[] = [
+    ...(r.data.external ?? []).map((x) => ({ of: ref(x.of), by: x.by, note: x.note ?? null, origin: x.origin ?? ("person" as const) })),
+    ...said.filter((x) => saysExternal(x.answer)).map((x) => ({ of: x.of, by: x.base, note: x.answer, origin: "answer" as const })),
+  ];
   const connected = (a: string, b: string) => a !== b && pairs.get(key(a, b)) === true;
   return {
     folder: base,
@@ -192,6 +259,8 @@ export function interpretRegistry(text: string, folder: string): Registry {
     brains: brains,
     connections: connections,
     internal: internal,
+    external: external,
+    said: said,
     review: { minimumCoverage: r.data.review?.minimum_coverage ?? 80, commands: r.data.review?.commands ?? {} },
     connected: connected,
     neighbors: (n) => brains.filter((c) => connected(n, c.name)),
