@@ -53,6 +53,9 @@ function mount(dataLocal: Record<string, unknown>, options: { editing?: unknown;
   return {
     page: () => root.innerHTML,
     list: () => el("fd-list").innerHTML,
+    // A chart by its title, and a click on one of its bars.
+    chart: (title: string) => { const p = root.innerHTML, i = p.indexOf("<h2>" + title + "</h2>"); return i < 0 ? "" : p.slice(i, p.indexOf("</section>", i)); },
+    bar: (set: Record<string, string>) => root.listeners["click"]!({ target: button({ "data-fl": "fd", "data-fl-set": JSON.stringify(set) }) }),
     feats: () => [...el("fd-list").innerHTML.matchAll(/class="fd-name">[▸▾] <b>([^<]+)<\/b>/g)].map((m) => m[1]),
     // Opens or closes a feature by its name.
     open: (name: string) => root.listeners["click"]!({ target: button({ "data-action": "open", "data-k": name }) }),
@@ -106,7 +109,7 @@ const joined = {
   fidelity: {
     files: [
       { ...row(0, "front/repo-web:src/List.tsx", 100, ["front/feat-pedidos"], { screens: [1, 1], http: [2, 2] }, []), o: { parser: 3 } },
-      { ...row(1, "back/repo-api:src/Repo.ts", 50, ["back/feat-orders"], { data: [1, 3] }, [["data", 0, "engine text", "engine advice", [7, 9], "no_columns", [{ l: 7, s: "Repo.create", n: "back/tbl" }, { l: 9, s: "Repo.other", n: "back/tbl" }]] as unknown as T]), o: { parser: 1, extractor: 1 } },
+      { ...row(1, "back/repo-api:src/Repo.ts", 50, ["back/feat-orders"], { data: [1, 3] }, [["data", 0, "engine text", "engine advice", [7, 9], "no_columns", [{ l: 7, s: "Repo.create", n: "back/tbl" }, { l: 9, s: "Repo.other", n: "back/tbl" }]] as unknown as T], "ts", "data"), o: { parser: 1, extractor: 1 } },
     ],
     uncertain: [{ to: "back/repo-api:src/types.ts", m: 1, l: "ts", k: "domain", f: ["back/feat-orders"], c: 1 }],
     plan: dataLocal.fidelity.plan,
@@ -187,6 +190,32 @@ describe("Fidelity screen", () => {
     expect(v.list()).toContain("No feature matches");
     expect(v.list()).toContain('data-fl-clean="1"');
     expect(mount({ brains: [], nodes: [], fidelity: null }).page()).toContain("There is no code index");
+  });
+
+  it("the charts say how much was followed by brain, file type, layer and link, and how many files are in each range (dec. 373)", () => {
+    const v = mount(joined);
+    expect(v.chart("By brain")).toMatch(/front <small>1 file<.*100% · no gaps.*back <small>1 file<.*33.3% · 2 gaps/);
+    expect(v.chart("By file type")).toMatch(/\.ts <small>.*33.3%.*/);
+    expect(v.chart("By file type")).toMatch(/\.tsx <small>.*100%/);
+    expect(v.chart("By layer")).toMatch(/Data <small>.*33.3%/);
+    expect(v.chart("By link")).toContain("Table accesses");
+    expect(v.chart("Files by how much was followed")).toMatch(/20–39%<.*1 file.*100%<.*1 file/);
+  });
+
+  it("a bar filters the list and the other charts; its own chart keeps every bar to choose another", () => {
+    const v = mount(joined);
+    v.bar({ language: ".ts" });
+    // Each feature is left with its files of that type, and the ones without any leave.
+    expect(v.feats()).toEqual(["pedidos"]);
+    expect(v.list()).toContain("33.3%</b> <small>1 of 3</small>");
+    expect(v.chart("By file type")).toContain(".tsx");
+    expect(v.chart("By file type")).toContain("ignoring the chosen type");
+    expect(v.chart("By link")).not.toContain("HTTP calls");
+    expect(v.chart("By brain")).toContain("no file matches the other filters");
+    v.bar({ language: ".ts" });
+    v.bar({ range: "100" });
+    expect(v.list()).toContain("100%</b> <small>3 of 3</small>");
+    expect(v.chart("Files by how much was followed")).toContain("20–39%");
   });
 
   it("it remembers the filter and what was open on reload", () => {

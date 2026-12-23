@@ -1834,3 +1834,7 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Lo que no tiene nada que seguir** (tipos, constantes, configuración) no suma ni resta, y se lista en su funcionalidad con el motivo.
    - **Para el agente:** cada archivo de la lista de `fidelity` suma `where`: por hueco, su tipo (`kind`) y sus lugares (`places`: línea, método, qué se llama, y la tabla, endpoint o pantalla). Antes los accesos sin columnas no decían ni la línea. El puntaje por archivo sigue en el MCP, la consola y el orden del pedido.
    - Los extractores que solo esperan aprobación van juntos en una línea; los que fallaron siguen a la vista.
+373. **2026-12-22 · Los gráficos de Fidelidad vuelven, sobre el criterio nuevo.** La 372 los había sacado porque contaban puntajes de archivos, sin decirlo; el usuario los usaba para ver los porcentajes por cerebro y por tipo.
+   - **Por cerebro, tipo de archivo, capa y eslabón:** qué parte de lo visto se siguió, cuántos huecos y cuántos archivos. **Archivos según cuánto se siguió:** el reparto por tramos. Tipo es la extensión (`.tsx` y `.ts` por separado), no el lenguaje.
+   - **Cada barra filtra** la lista, las cifras y los demás gráficos; su propio gráfico conserva todas las barras. Cerebro, tipo, capa y tramo eligen archivos: cada funcionalidad queda con su parte.
+   - Vuelven también los filtros de tipo, capa y tramo.

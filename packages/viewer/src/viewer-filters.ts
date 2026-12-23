@@ -42,7 +42,7 @@ export const FILTERS_JS = String.raw`
    * can be a text or a function that returns it: the function is evaluated when painting, so it follows the language change
    * without redoing the filter (e.g. unit: function () { return L(["case", "cases"], ["caso", "casos"]); }).
    * cfg = {
-   *   pre, key (sessionStorage; without a key it is not saved), items: () => [...], unit: ["caso", "casos"] (with "f" as a third element if feminine: "Ninguna pieza"; only counts in Spanish), all: "todos los casos",
+   *   pre, key (sessionStorage; without a key it is not saved), items: (except?) => [...] (except: the dimension a panel leaves out, for a screen that applies some filters while building its items), unit: ["caso", "casos"] (with "f" as a third element if feminine: "Ninguna pieza"; only counts in Spanish), all: "todos los casos",
    *   groups: [{ id, label, es(x), n?() , word?, noPanels?, hideEmpty? }]  (the first, id "", is "All"),
    *   buscar: { ph, texto(x) },
    *   fields: [{ id, label, of(x) → value or list, values?() → [[v, label, n]], labelOf?(v), all?, word?(v),
@@ -126,7 +126,7 @@ export const FILTERS_JS = String.raw`
       if (q && cfg.find && cfg.find.text(x).toLowerCase().indexOf(q) < 0) return false;
       return true;
     }
-    var filter = function (except) { take(); return cfg.items().filter(function (x) { return matches(x, except); }); };
+    var filter = function (except) { take(); return cfg.items(except).filter(function (x) { return matches(x, except); }); };
     // What is set, in words: for the result line and to say why something ended up empty.
     function active(except) {
       take();

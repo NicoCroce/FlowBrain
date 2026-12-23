@@ -104,17 +104,34 @@ export const FIDELITY_JS = String.raw`
   };
   var unique = function (xs) { return xs.filter(function (x, i) { return xs.indexOf(x) === i; }); };
   // One per feature. The same feature in the front end's brain and in the back end's is one: its chain crosses both.
-  var MADE = { b: null, xs: [] };
-  function build(brain) {
-    var by = {}, order = [], inside = function (c) { return brain === "" || String(c === undefined ? 0 : c) === brain; };
+  var MADE = {};
+  // Which files count: brain, type, layer and how much was followed choose files, and each feature is left with its part.
+  var LAYER_IN = { entry: "Entry", logic: "Logic", domain: "Domain", data: "Data", "interface": "Interface", no_layer: "No layer", others: "No layer" };
+  var LAYER_IS = { entry: "Entrada", logic: "Lógica", domain: "Dominio", data: "Datos", "interface": "Interfaz", no_layer: "Sin capa", others: "Sin capa" };
+  var layer = function (k) { return L(LAYER_IN[k], LAYER_IS[k]) || k; };
+  var SEGMENTS = [[0, 19], [20, 39], [40, 59], [60, 79], [80, 99], [100, 100]];
+  var segId = function (t) { return t[0] === t[1] ? String(t[0]) : t[0] + "–" + t[1]; };
+  // How much of a file was followed, as its stretch; null when it has nothing to follow.
+  function stretch(x) {
+    var p = x.s ? pct(sumOf([x], ORDER_SIGNAL)) : null, t = p === null ? null : SEGMENTS.filter(function (y) { return Math.floor(p) >= y[0] && Math.floor(p) <= y[1]; })[0];
+    return t ? segId(t) : null;
+  }
+  // The extension, not the language: it tells the components (.tsx) from the rest of the TypeScript.
+  var typeOf = function (x) { var n = x.to.slice(x.to.lastIndexOf("/") + 1), i = n.lastIndexOf("."); return i > 0 ? n.slice(i) : x.l; };
+  var SCOPE = { brain: function (x) { return String(x.c === undefined ? 0 : x.c); }, language: typeOf, layer: function (x) { return x.k; }, range: stretch };
+  var scopeOf = function (except) { var o = {}; Object.keys(SCOPE).forEach(function (k) { o[k] = S && k !== except ? S[k] || "" : ""; }); return o; };
+  var fits = function (x, o) { return Object.keys(SCOPE).every(function (k) { return !o[k] || SCOPE[k](x) === o[k]; }); };
+  function build(scope) {
+    var by = {}, order = [], inside = function (c) { return !scope.brain || String(c === undefined ? 0 : c) === scope.brain; };
     var at = function (k, n) { if (!by[k]) { by[k] = { k: k, n: n, ids: [], cs: [], files: [], inc: [] }; order.push(k); } return by[k]; };
-    (D.features || []).forEach(function (f) {
+    // Choosing files, a feature with none of them is not in the list.
+    if (!scope.language && !scope.layer && !scope.range) (D.features || []).forEach(function (f) {
       var c = byId[f.id] && byId[f.id].c !== undefined ? byId[f.id].c : brainOfId(f.id);
       if (!inside(c)) return;
       var g = at(norm(nameFeat(f.id)), nameFeat(f.id)); g.ids.push(f.id); g.cs.push(c);
     });
     var put = function (list, x) {
-      if (!inside(x.c)) return;
+      if (!fits(x, scope)) return;
       var to = x.f.length ? unique(x.f.map(function (id) { var g = at(norm(nameFeat(id)), nameFeat(id)); if (g.ids.indexOf(id) < 0) g.ids.push(id); return g; })) : [at(NONE, "")];
       to.forEach(function (g) { g[list].push(x); if (x.c !== undefined) g.cs.push(x.c); });
     };
@@ -129,13 +146,13 @@ export const FIDELITY_JS = String.raw`
       return g;
     }).sort(function (a, b) { return !a.bad.length - !b.bad.length || (a.p === null) - (b.p === null) || (a.p - b.p) || (titleOf(a).toLowerCase() < titleOf(b).toLowerCase() ? -1 : 1); });
   }
-  function feats() {
-    var b = (S ? S.brain : "") + "|" + L("en", "es");
-    if (MADE.b !== b) MADE = { b: b, xs: build(S ? S.brain : "") };
-    return MADE.xs;
+  // except: the filter a chart leaves out.
+  function feats(except) {
+    var scope = scopeOf(except), k = L("en", "es") + "|" + JSON.stringify(scope);
+    return MADE[k] || (MADE[k] = build(scope));
   }
   var titleOf = function (g) { return g.k === NONE ? L("In no feature", "Sin funcionalidad") : g.n; };
-  var inScope = function () { return rows.filter(function (x) { return S.brain === "" || String(x.c) === S.brain; }); };
+  var inScope = function () { var o = scopeOf(); return rows.filter(function (x) { return fits(x, o); }); };
 
   // ---------- What each gap means ----------
   var placesOf = function (t) { return t[6] || (t[4] || []).map(function (l) { return { l: l }; }); };
@@ -200,6 +217,44 @@ export const FIDELITY_JS = String.raw`
   // The gaps in view: with "you", "agent" or a link chosen, only those are shown and requested.
   var shown = function (t) { return (!S.signal || t[0] === S.signal) && (S.group !== "you" || t[1] === 1) && (S.group !== "agent" || t[1] === 0); };
   var some = function (f) { return function (g) { return g.bad.some(f); }; };
+  // ---------- Charts ----------
+  // Over the files of the features in the list, each file once. Each one leaves out its own filter, to choose another bar.
+  var filesOf = function (gs) { return unique([].concat.apply([], gs.map(function (g) { return g.files; }))); };
+  var gapsIn = function (v) { return v[1] > v[0] ? plural(v[1] - v[0], L("gap", "hueco"), L("gaps", "huecos")) : L("no gaps", "sin huecos"); };
+  // One bar per value: how much of what was seen in its files was followed.
+  function panelBy(field, keys, label) {
+    return function (gs, api) {
+      var xs = filesOf(gs), by = {};
+      xs.forEach(function (x) { var k = SCOPE[field](x); (by[k] = by[k] || []).push(x); });
+      return keys(by).map(function (k) {
+        var theirs = by[k] || [], v = sumOf(theirs, ORDER_SIGNAL), p = pct(v), set = {};
+        if (p === null) return '<p class="fd-none"><strong>' + esc(label(k)) + "</strong> · " + (theirs.length ? files(theirs.length) + L(" with nothing to follow", " sin nada que seguir") : L("no file matches the other filters", "ningún archivo coincide con los demás filtros")) + "</p>";
+        set[field] = k;
+        return api.bar(esc(label(k)) + " <small>" + files(theirs.length) + "</small>", p, num(p) + "% · " + gapsIn(v), set, S[field] === k, tone(p), label(k) + ": " + files(theirs.length) + ", " + num(v[0]) + L(" of ", " de ") + num(v[1]) + L(" followed", " seguidas"));
+      }).join("") || api.empty();
+    };
+  }
+  var byFiles = function (by) { return Object.keys(by).sort(function (a, b) { return by[b].length - by[a].length || (a < b ? -1 : 1); }); };
+  function panelSignals(gs, api) {
+    var xs = filesOf(gs);
+    if (!xs.length) return api.empty();
+    var out = ORDER_SIGNAL.map(function (s) {
+      var v = sumOf(xs, [s]), p = pct(v);
+      return p === null ? "" : api.bar(SIGNAL(s), p, num(p) + "% · " + gapsIn(v), { signal: s }, S.signal === s, tone(p), SIGNAL(s) + ": " + MEASURES(s));
+    }).join("");
+    return out || '<p class="fd-none">' + L("These files have nothing to follow.", "Estos archivos no tienen nada que seguir.") + "</p>";
+  }
+  function panelRange(gs, api) {
+    var xs = filesOf(gs), of = xs.map(stretch), max = 1;
+    if (!xs.length) return api.empty();
+    var counts = SEGMENTS.map(function (t) { var n = of.filter(function (k) { return k === segId(t); }).length; if (n > max) max = n; return n; });
+    return SEGMENTS.map(function (t, i) { return api.bar(segId(t) + "%", (100 * counts[i]) / max, files(counts[i]), { range: segId(t) }, S.range === segId(t), tone(t[0])); }).join("");
+  }
+  var brainName = function (v) { return BRAINS[Number(v)] ? BRAINS[Number(v)].name : v; };
+  // The options of a filter that chooses files, with how many each has.
+  var optionsBy = function (field, label) { return function () { var by = {}; rows.forEach(function (x) { var k = SCOPE[field](x); (by[k] = by[k] || []).push(x); }); return byFiles(by).map(function (k) { return [k, label(k), by[k].length]; }); }; };
+  var same = function (k) { return k; }, yes = function () { return true; };
+
   var CFG = {
     pre: "fd", key: "flowbrain.fidelity.features", unit: function () { return L(["feature", "features"], ["funcionalidad", "funcionalidades", "f"]); }, all: function () { return L("all the features", "todas las funcionalidades"); },
     items: feats,
@@ -219,12 +274,23 @@ export const FIDELITY_JS = String.raw`
     find: { ph: function () { return L("Search a feature, a file, a method, a table or an endpoint…", "Buscar una funcionalidad, un archivo, un método, una tabla o un endpoint…"); }, text: function (g) { return g.text; } },
     fields: [
       // Choosing a brain leaves each feature with its part in it.
-      { id: "brain", label: function () { return L("Brain", "Cerebro"); }, only: function () { return BRAINS.length > 1; }, of: function (g) { return g.cs; }, test: function () { return true; },
+      { id: "brain", label: function () { return L("Brain", "Cerebro"); }, only: function () { return BRAINS.length > 1; }, of: function (g) { return g.cs; }, test: yes, own: function () { return L("the chosen brain", "el cerebro elegido"); },
         values: function () { return BRAINS.map(function (c, i) { return [i, c.name]; }); },
-        labelOf: function (v) { return BRAINS[Number(v)] ? BRAINS[Number(v)].name : v; }, word: function (v) { return L("brain ", "cerebro ") + (BRAINS[Number(v)] ? BRAINS[Number(v)].name : v); } },
-      { id: "signal", label: function () { return L("Link with gaps", "Eslabón con huecos"); }, all: function () { return L("Any", "Cualquiera"); }, of: function () { return ""; },
+        labelOf: brainName, word: function (v) { return L("brain ", "cerebro ") + brainName(v); } },
+      { id: "language", label: function () { return L("File type", "Tipo de archivo"); }, of: function () { return ""; }, test: yes, own: function () { return L("the chosen type", "el tipo elegido"); }, values: optionsBy("language", same), word: function (v) { return L("type ", "tipo ") + v; } },
+      { id: "layer", label: function () { return L("Layer", "Capa"); }, all: function () { return L("All", "Todas"); }, of: function () { return ""; }, test: yes, own: function () { return L("the chosen layer", "la capa elegida"); }, values: optionsBy("layer", layer), word: function (v) { return L("layer ", "capa ") + layer(v); } },
+      { id: "range", label: function () { return L("Followed", "Seguido"); }, of: function () { return ""; }, test: yes, own: function () { return L("the chosen range", "el rango elegido"); }, word: function (v) { return L("files followed " + v + "%", "archivos seguidos " + v + " %"); },
+        values: function () { return SEGMENTS.map(function (t) { return [segId(t), segId(t) + "%", rows.filter(function (x) { return stretch(x) === segId(t); }).length]; }).filter(function (o) { return o[2]; }); } },
+      { id: "signal", label: function () { return L("Link with gaps", "Eslabón con huecos"); }, all: function () { return L("Any", "Cualquiera"); }, own: function () { return L("the chosen link", "el eslabón elegido"); }, of: function () { return ""; },
         test: function (g, v) { return g.bad.some(function (x) { return x.t.some(function (t) { return t[0] === v; }); }); }, word: function (v) { return L("gaps in “" + SIGNAL(v) + "”", "huecos en «" + SIGNAL(v) + "»"); },
-        values: function () { return ORDER_SIGNAL.filter(function (s) { return rows.some(function (x) { return x.t.some(function (t) { return t[0] === s; }); }); }).map(function (s) { return [s, SIGNAL(s)]; }); } }
+        values: function () { return ORDER_SIGNAL.filter(function (s) { return rows.some(function (x) { return x.s[s] && x.s[s][1]; }); }).map(function (s) { return [s, SIGNAL(s)]; }); } }
+    ],
+    panels: [
+      { title: function () { return L("By brain", "Por cerebro"); }, except: "brain", only: function () { return BRAINS.length > 1; }, html: panelBy("brain", function () { return BRAINS.map(function (c, i) { return String(i); }); }, brainName) },
+      { title: function () { return L("By file type", "Por tipo de archivo"); }, except: "language", html: panelBy("language", byFiles, same) },
+      { title: function () { return L("By layer", "Por capa"); }, except: "layer", html: panelBy("layer", byFiles, layer) },
+      { title: function () { return L("By link", "Por eslabón"); }, except: "signal", html: panelSignals },
+      { title: function () { return L("Files by how much was followed", "Archivos según cuánto se siguió"); }, except: "range", html: panelRange }
     ],
     figures: function () {
       var xs = inScope(), v = sumOf(xs, ORDER_SIGNAL), p = pct(v), gs = feats().filter(function (g) { return g.k !== NONE; }), bad = gs.filter(function (g) { return g.bad.length; }).length, full = gs.filter(function (g) { return g.p !== null && !g.bad.length; }).length;
@@ -538,7 +604,7 @@ export const FIDELITY_JS = String.raw`
   // ---------- Page ----------
   // The criterion, with this project's own numbers.
   function howHtml() {
-    var xs = inScope(), v = sumOf(xs, ORDER_SIGNAL), inc = INC.filter(function (x) { return S.brain === "" || String(x.c) === S.brain; }).length;
+    var xs = inScope(), v = sumOf(xs, ORDER_SIGNAL), inc = INC.filter(function (x) { return fits(x, scopeOf()); }).length;
     if (!v[1]) return "";
     var gap = { calls: "unresolved", http: "no_target", data: "no_columns", inputs: "no_reach", contract: "no_response", screens: "silent_screen", effects: "unclassified", errors: "error_path", wrapper: "wrapping", readIssues: "import" };
     return '<div class="fd-how"><p>' + L("In the code, the index saw <b>" + num(v[1]) + "</b> relations (a call, a table it reads, an endpoint it calls) and followed <b>" + num(v[0]) + "</b> to the other end: that is the <b>" + num(pct(v)) + "%</b>. Each one it could not follow is a gap.", "En el código, el índice vio <b>" + num(v[1]) + "</b> relaciones (una llamada, una tabla que lee, un endpoint que usa) y siguió <b>" + num(v[0]) + "</b> hasta la otra punta: eso es el <b>" + num(pct(v)) + "%</b>. Cada una que no pudo seguir es un hueco.") + "</p>" +
@@ -560,7 +626,7 @@ export const FIDELITY_JS = String.raw`
     }
     root.innerHTML = "<h1>" + L("Fidelity", "Fidelidad") + '</h1><p class="subtitle">' + L("How far you can trust what FlowBrain says of each feature, and what it is missing.", "Cuánto podés confiar en lo que FlowBrain dice de cada funcionalidad, y qué le falta.") + "</p>" + notice(null) + fl.html() + howHtml() + '<div id="fd-list">' + list() + "</div>" + noticeExtractors();
   }
-  function refresh(all) { save(); if (all) paintAll(); else paintList(); }
+  function refresh(all) { save(); if (all) paintAll(); else { fl.paintCharts(); paintList(); } }
   // "#/fidelity/<feature>": that one, open and in view, whatever was filtered.
   function show(id) {
     if (blocks) blocks.fresh();
@@ -611,6 +677,8 @@ export const FIDELITY_JS = String.raw`
 })();
 `;
 export const FIDELITY_CSS = `
+#fidelity .fd-charts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); } #fidelity .fd-bar { grid-template-columns: minmax(0, 40%) minmax(40px, 1fr) 132px; } #fidelity .fd-et small { color: var(--mid); }
+@media (max-width: 600px) { #fidelity .fd-bar { grid-template-columns: minmax(0, 1fr) auto; } #fidelity .fd-hint { grid-column: 1 / -1; grid-row: 2; } }
 .fd-how { margin: 0 0 20px; padding: 14px 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); } .fd-how p { margin: 0; } .fd-how details { margin-top: 10px; } .fd-how summary, .fd-through > summary, #fd-extractors summary { cursor: pointer; } .fd-how ul { margin: 12px 0 0; padding-left: 18px; color: var(--mid); font-size: 13px; } .fd-how .io-tw { margin-top: 12px; }
 .fd-feats { list-style: none; margin: 0 0 20px; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--card); overflow: clip; } .fd-feat + .fd-feat { border-top: 1px solid var(--border); }
 .fd-featrow { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 6fr) minmax(190px, auto); align-items: center; gap: 6px 16px; width: 100%; min-height: 52px; padding: 10px 18px; border: 0; background: none; color: var(--text); font: 13px/1.4 var(--sans); text-align: left; cursor: pointer; scroll-margin-top: 84px; } .fd-featrow:hover, .fd-featrow[aria-expanded="true"] { background: var(--hover); }
