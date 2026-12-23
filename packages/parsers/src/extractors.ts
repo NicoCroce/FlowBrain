@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readdir, readFile, readlink, rm, writeFile } from "node
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { WRAPPER_SCOPES, cmp, writeAtomic, normalizePath, readExtractorReports, WRAPPER_ROLES, type BriefExtractorReport } from "@flowbrain/core";
+import { WRAPPER_SCOPES, brainFlag, cmp, writeAtomic, normalizePath, readExtractorReports, WRAPPER_ROLES, type BriefExtractorReport } from "@flowbrain/core";
 import { LEGACY_APPROVED_PATH, LEGACY_ENV_NO_SANDBOX, LEGACY_PREVIOUS_OUTPUT_SUFFIX, legacyOutput } from "./legacy-extractor-keys.js";
 import { EFFECT_CATEGORIES, packageOf, type WrapperScope, type EffectCategory, type CallFields, type Dispatch, type Extraction, type Shape, type Binding, type SourceRepo, type WrapperRole } from "./types.js";
 
@@ -593,6 +593,7 @@ export async function runExtractors(brainRoot: string, repoId: string, repo: Sou
   const sandbox = hasSandbox(options.platform ?? process.platform);
   const acceptsWithoutSandbox = [ENV_NO_SANDBOX, LEGACY_ENV_NO_SANDBOX].some((k) => env[k] === "1" || env[k] === "true");
   const approved = await readApproved(brainRoot);
+  const approveCommand = `flowbrain extractors approve${await brainFlag(brainRoot)}`;
   let approvedChanged = false;
   const previousList = (options.baseline ?? (await readExtractorReports(brainRoot))).filter((r) => r.repo === repoId);
   const inRepo = new Set(repo.files);
@@ -622,11 +623,11 @@ export async function runExtractors(brainRoot: string, repoId: string, repo: Sou
     if (!approval) {
       inf.blocked = "unapproved";
       inf.notice = options.automatic
-        ? `extractor new or changed${shared.files.length ? " (it, or a file it shares)" : ""} without approval: ${path}; an automatic reindex (sync, serve --sync) never runs it: approve it with \`flowbrain extractors approve\``
-        : `extractor new or changed${shared.files.length ? " (it, or a file it shares)" : ""} without approval: ${path}; approve it with \`flowbrain extractors approve\` (or index with --approve-extractors)`;
+        ? `extractor new or changed${shared.files.length ? " (it, or a file it shares)" : ""} without approval: ${path}; an automatic reindex (sync, serve --sync) never runs it: approve it with \`${approveCommand}\``
+        : `extractor new or changed${shared.files.length ? " (it, or a file it shares)" : ""} without approval: ${path}; approve it with \`${approveCommand}\` (or index with --approve-extractors)`;
     } else if (!sandbox && !acceptsWithoutSandbox && !approval.noSandbox) {
       inf.blocked = "no_sandbox";
-      inf.notice = `extractor ${path} did not run: there is no sandbox on this system (only macOS has one) and it would run with network and disk access; accept that with ${ENV_NO_SANDBOX}=1 or \`flowbrain extractors approve --without-sandbox\``;
+      inf.notice = `extractor ${path} did not run: there is no sandbox on this system (only macOS has one) and it would run with network and disk access; accept that with ${ENV_NO_SANDBOX}=1 or \`${approveCommand} --without-sandbox\``;
     }
     const t0 = Date.now();
     // What was already there: the last good output of an approved version, which is validated just the same against

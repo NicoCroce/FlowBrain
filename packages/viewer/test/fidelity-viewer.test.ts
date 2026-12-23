@@ -423,6 +423,8 @@ describe("project extractors that need a look", () => {
     // The ones only waiting for approval go together in one line: what they declared is in use.
     const wait = mount(data([{ n: "repo-a/1", k: "unapproved", v: 1 }, { n: "repo-a/2", k: "unapproved", v: 1 }])).page();
     expect(wait).toContain("<summary>2 project extractors wait for your approval");
+    // With several brains the command asks which one: it is said.
+    expect(wait).toContain("<code>flowbrain extractors approve --brain front</code>");
     expect(mount(data([])).page()).not.toContain("fd-extractors");
   });
 

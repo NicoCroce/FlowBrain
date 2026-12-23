@@ -292,3 +292,20 @@ export async function findRegistry(from: string): Promise<string | null> {
     if (dirname(d) === d) return null;
   }
 }
+
+/**
+ * What a suggested command needs so it works as written: ` --brain <name>` if the brain in `brainRoot` shares its registry with
+ * others (without it the command asks which one), or nothing.
+ */
+export async function brainFlag(brainRoot: string): Promise<string> {
+  const root = resolve(brainRoot);
+  for (let d = root; ; d = dirname(d)) {
+    if (await isRegistry(d)) {
+      // A registry that cannot be read is reported by whoever needs it, not by a suggestion.
+      const brains = await readRegistry(d).then((r) => r.brains, () => []);
+      const own = brains.find((b) => resolve(b.root) === root);
+      return own && brains.length > 1 ? ` --brain ${own.name}` : "";
+    }
+    if (dirname(d) === d) return "";
+  }
+}

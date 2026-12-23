@@ -859,17 +859,19 @@ export const FIDELITY_JS = String.raw`
   function noticeExtractors() {
     var xs = (F && F.extractors) || [];
     if (!xs.length) return "";
+    // With several brains, the command asks which one: it goes with its name, ready to copy.
+    var approve = function (c, more) { return "<code>flowbrain extractors approve" + (BRAINS.length > 1 && BRAINS[c] ? " --brain " + esc(BRAINS[c].name) : "") + (more || "") + "</code>"; };
     var line = function (x) {
       var last = x.v ? L(" Meanwhile, its last good result is used.", " Mientras tanto se usa su último resultado bueno.") : L(" Nothing it declares is in the index.", " Nada de lo que declara está en el índice.");
       var what = x.k === "failed" ? L("failed: ", "falló: ") + "<code>" + esc(x.e) + "</code>." + last
-        : x.k === "unapproved" ? L("is new or changed, and nobody approved it on this machine (<code>flowbrain extractors approve</code>).", "es nuevo o cambió, y nadie lo aprobó en esta máquina (<code>flowbrain extractors approve</code>).") + last
-        : x.k === "no_sandbox" ? L("did not run: this system has no sandbox (<code>flowbrain extractors approve --without-sandbox</code> accepts running it).", "no corrió: este sistema no tiene sandbox (<code>flowbrain extractors approve --without-sandbox</code> acepta correrlo así).") + last
+        : x.k === "unapproved" ? L("is new or changed, and nobody approved it on this machine (" + approve(x.c) + ").", "es nuevo o cambió, y nadie lo aprobó en esta máquina (" + approve(x.c) + ").") + last
+        : x.k === "no_sandbox" ? L("did not run: this system has no sandbox (" + approve(x.c, " --without-sandbox") + " accepts running it).", "no corrió: este sistema no tiene sandbox (" + approve(x.c, " --without-sandbox") + " acepta correrlo así).") + last
         : L("returned " + num(x.now) + " items and last time it was " + num(x.before) + ": the code changed and it may be outdated.", "devolvió " + num(x.now) + " datos y la vez anterior fueron " + num(x.before) + ": el código cambió y puede estar desactualizado.");
       return "<li>" + (BRAINS.length > 1 && BRAINS[x.c] ? esc(BRAINS[x.c].name) + " · " : "") + "<code>" + esc(x.n) + "</code> " + what + "</li>";
     };
     var waiting = xs.filter(function (x) { return x.k === "unapproved" && x.v; }), rest = xs.filter(function (x) { return waiting.indexOf(x) < 0; });
     return '<div class="notice" id="fd-extractors">' + (rest.length ? "<p>" + L("What these project extractors declare is missing from the index, or comes from an earlier run:", "Lo que declaran estos extractores del proyecto falta en el índice, o viene de una corrida anterior:") + "</p><ul>" + rest.map(line).join("") + "</ul>" : "") +
-      (waiting.length ? "<details><summary>" + L(plural(waiting.length, "project extractor waits", "project extractors wait") + " for your approval; meanwhile its last good result is used", plural(waiting.length, "extractor del proyecto espera", "extractores del proyecto esperan") + " tu aprobación; mientras tanto se usa su último resultado bueno") + "</summary><p>" + L("They are programs that run on your machine, so nobody approves them for you. Run ", "Son programas que corren en tu máquina, por eso nadie los aprueba por vos. Corré ") + "<code>flowbrain extractors approve</code>.</p><ul>" + waiting.map(function (x) { return "<li>" + (BRAINS.length > 1 && BRAINS[x.c] ? esc(BRAINS[x.c].name) + " · " : "") + "<code>" + esc(x.n) + "</code></li>"; }).join("") + "</ul></details>" : "") + "</div>";
+      (waiting.length ? "<details><summary>" + L(plural(waiting.length, "project extractor waits", "project extractors wait") + " for your approval; meanwhile its last good result is used", plural(waiting.length, "extractor del proyecto espera", "extractores del proyecto esperan") + " tu aprobación; mientras tanto se usa su último resultado bueno") + "</summary><p>" + L("They are programs that run on your machine, so nobody approves them for you. Run ", "Son programas que corren en tu máquina, por eso nadie los aprueba por vos. Corré ") + unique(waiting.map(function (x) { return x.c; })).map(function (c) { return approve(c); }).join(L(" and ", " y ")) + ".</p><ul>" + waiting.map(function (x) { return "<li>" + (BRAINS.length > 1 && BRAINS[x.c] ? esc(BRAINS[x.c].name) + " · " : "") + "<code>" + esc(x.n) + "</code></li>"; }).join("") + "</ul></details>" : "") + "</div>";
   }
   function paintNotice(text) { var e = elem("fd-notice"); if (e && e.outerHTML !== undefined) e.outerHTML = notice(text); }
   function list() {

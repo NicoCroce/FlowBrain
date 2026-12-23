@@ -56,6 +56,7 @@ import {
   type Registry,
   lockBrain,
   ANALYSIS_VERSION,
+  brainFlag,
 } from "@flowbrain/core";
 import { createMulti } from "@flowbrain/mcp";
 import { annotate, BUDGET_HOOK, TARGETS, writeRules, generateRules, hookSessionEnd, hookUserPromptSubmit, repoName, repoOf, type Target } from "@flowbrain/hooks";
@@ -933,14 +934,14 @@ export async function execute(
       if (!xs.length) return { code: 0, stdout: L(`no extractors in ${root}/extractors\n`, `no hay extractores en ${root}/extractors\n`), stderr: "" };
       const statusOf = (e: (typeof xs)[number]) =>
         e.approved ? L("approved", "aprobado") + (e.noSandbox ? L(", also without a sandbox", ", también sin sandbox") : "") : e.changed ? L("CHANGED since it was approved: it does not run", "CAMBIÓ desde que se aprobó: no corre") : L("NEW, not approved: it does not run", "NUEVO, sin aprobar: no corre");
-      const missing = xs.filter((e) => !e.approved).length;
+      const missing = xs.filter((e) => !e.approved).length, flag = await brainFlag(root);
       // Approved is not the same as working: how the last indexing went, if it failed, goes next to it.
       const failed = new Map((await readExtractorReports(root)).filter((r) => r.error).map((r) => [`${r.repo}/${r.extractor}`, r.error!]));
       const shared = new Map(xs.filter((e) => e.shared.length).map((e) => [e.repo, e.shared]));
       const lines = [
         ...xs.map((e) => `  ${e.path} ${e.sha256.slice(0, 12)}: ${statusOf(e)}${failed.has(`${e.repo}/${e.name}`) ? L(`; FAILED in the last indexing: ${failed.get(`${e.repo}/${e.name}`)}`, `; FALLÓ en la última indexación: ${failed.get(`${e.repo}/${e.name}`)}`) : ""}`),
         ...[...shared].map(([repo, files]) => L(`  shared by those of ${repo}, covered by their approval: ${files.join(", ")}`, `  compartidos por los de ${repo}, los cubre su aprobación: ${files.join(", ")}`)),
-        ...(missing ? [L(`${missing} without approval: read them and approve them with flowbrain extractors approve${withoutSandbox}`, `${missing} sin aprobar: leelos y aprobalos con flowbrain extractors approve${withoutSandbox}`)] : []),
+        ...(missing ? [L(`${missing} without approval: read them and approve them with flowbrain extractors approve${flag}${withoutSandbox}`, `${missing} sin aprobar: leelos y aprobalos con flowbrain extractors approve${flag}${withoutSandbox}`)] : []),
       ];
       return { code: missing || failed.size ? 1 : 0, stdout: lines.join("\n") + "\n", stderr: "" };
     }

@@ -74,4 +74,16 @@ describe("flowbrain extractors", () => {
     expect(m.stdout).not.toContain("without approval");
     expect((await approved()).approved["repo-inventario/10-inventario.mjs"]!.sha256).not.toBe(before);
   });
+
+  it("with several brains, the suggested command says which one, and works as written (dec. 378)", async () => {
+    await mkdir(join(dir, "other"), { recursive: true });
+    await writeFile(join(dir, "flowbrain.yaml"), ["version: 1", "brains:", "  - name: brain", "    repos: [{ path: ./inventario, id: repo-inventario }]", "  - name: other", "    repos: [{ path: ./other }]"].join("\n") + "\n");
+    await appendFile(join(root, EXTRACTOR), "\n// changed again\n");
+    const run = (...args: string[]) => execute([...args, "--root", dir], {}, dir);
+    expect((await brain("index", repo, "--repo", "repo-inventario")).stdout).toContain("approve it with `flowbrain extractors approve --brain brain`");
+    expect((await run("extractors", "--brain", "brain")).stdout).toContain("approve them with flowbrain extractors approve --brain brain");
+    expect((await run("extractors", "approve")).code).not.toBe(0);
+    expect((await run("extractors", "approve", "--brain", "brain")).code).toBe(0);
+    await rm(join(dir, "flowbrain.yaml"));
+  });
 });
