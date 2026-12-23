@@ -436,10 +436,10 @@ describe("project extractors that need a look", () => {
     expect(fixed.list()).not.toContain('data-action="inside"');
   });
 
-  it("\"Explain what it does\": the prompt for the person's LLM, next to \"Request this file\"", () => {
+  it("\"Explain what it does\": the prompt for the person's LLM, before \"Request this file\"", () => {
     const v = mount(image, { lang: "es" });
     v.open("pedidos");
-    expect(v.list()).toMatch(/Pedir este archivo[\s\S]{0,200}data-action="explain"/);
+    expect(v.list()).toMatch(/data-action="explain"[^>]*><svg[\s\S]*?<\/svg>Explicar funcionalidad<\/button><button[^>]*>Pedir este archivo/);
     v.touch({ "data-action": "explain", "data-k": "pedidos|front/repo-web:src/Image.ts|0", "data-in": "pedidos", "data-a": "front/repo-web:src/Image.ts", "data-i": "0", "data-of": "gap" });
     // Without clipboard it leaves the text in view.
     const text = v.list();
