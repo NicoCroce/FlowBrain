@@ -1846,3 +1846,9 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **El agente explica cada archivo**, lo resuelva o no: para qué sirve, qué hizo y qué necesita que le digan (bloque `flowbrain-explained`).
    - **«Explicar funcionalidad»** copia un prompt para el LLM de la persona: el hueco, quién lo usa, sus funcionalidades y el código, con las claves tapadas. Si el navegador no deja copiar, lo muestra.
    - **La corrida mide igual que la pantalla:** antes medía cada cerebro solo, y una llamada que nadie atiende figuraba resuelta siempre.
+375. **2026-12-23 · Cada hueco de Fidelidad muestra su recorrido.** Decía «el recorrido se corta ahí», sin decir dónde empezó, hasta dónde se siguió bien ni en qué funcionalidad estaba.
+   - **De arriba hacia abajo:** pantalla, endpoint, cada método con su archivo y, en rojo, «Acá se corta» con la línea, qué se llama y qué no se sabe. Con las columnas no se corta: llega a la tabla, y se marca en amarillo lo que falta.
+   - **Uno por endpoint o pantalla, el más corto.** Se ve el primero y los demás se despliegan, todos. Si ninguna pantalla ni endpoint llega, dice en qué método empieza.
+   - **Un endpoint que no llega a los datos** muestra los métodos por los que sí pasó.
+   - **Funcionalidad:** la del archivo y las de los endpoints cuyos recorridos pasan por el método. No se toman todos los que lo llaman: un ejecutor genérico traería las de todo lo que ejecuta.
+   - El prompt de «Explicar funcionalidad» lleva los mismos recorridos.

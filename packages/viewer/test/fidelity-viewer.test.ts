@@ -12,7 +12,7 @@ const OF_REQUEST = new Set(["panel", "close-panel", "remove", "empty", "request-
  * `innerHTML` and listeners) to pin down what matters: which list, how it filters and what it says when it ends up empty.
  */
 type Listener = (ev: { target: Record<string, unknown> }) => void;
-function mount(dataLocal: Record<string, unknown>, options: { editing?: unknown; lang?: "es"; saved?: Map<string, string>; local?: Map<string, string>; fetch?: (url: string, init: { method: string; body?: string; headers: Record<string, string> }) => Promise<unknown> } = {}) {
+function mount(dataLocal: Record<string, unknown>, options: { usedBy?: (id: string) => unknown; editing?: unknown; lang?: "es"; saved?: Map<string, string>; local?: Map<string, string>; fetch?: (url: string, init: { method: string; body?: string; headers: Record<string, string> }) => Promise<unknown> } = {}) {
   const savedLocal = options.saved ?? new Map<string, string>();
   const sessionStorage = { getItem: (k: string) => savedLocal.get(k) ?? null, setItem: (k: string, v: string) => void savedLocal.set(k, v) };
   const local = options.local ?? new Map<string, string>();
@@ -28,7 +28,7 @@ function mount(dataLocal: Record<string, unknown>, options: { editing?: unknown;
   const byId: Record<string, { n: string }> = {};
   for (const n of (dataLocal["nodes"] as Array<{ id: string; n: string }> | undefined) ?? []) byId[n.id] = n;
   const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const window = { viewerBrain: { D: dataLocal, byId: byId, esc }, filtersBrain: null as unknown, fidelityBrain: null as null | { show(id?: string): void }, FLOWBRAIN_EDITING: options.editing, ...(options.lang ? { brainI18n: { lang: options.lang } } : {}) };
+  const window = { viewerBrain: { D: dataLocal, byId: byId, esc, usedBy: options.usedBy }, filtersBrain: null as unknown, fidelityBrain: null as null | { show(id?: string): void }, FLOWBRAIN_EDITING: options.editing, ...(options.lang ? { brainI18n: { lang: options.lang } } : {}) };
   let reloads = 0;
   new Function("window", "document", "sessionStorage", FILTERS_JS)(window, { getElementById: el }, sessionStorage);
   // "Download .md": the document keeps what is downloaded.
@@ -144,7 +144,9 @@ describe("Fidelity screen", () => {
     expect(v.list()).toContain("What you can't take for granted");
     expect(v.list()).toContain("2 table accesses do not say which columns they use");
     expect(v.list()).toContain("If a column of these tables changes");
-    expect(v.list()).toContain('<code>Repo.create</code> <small>Repo.ts:7</small> <small>→</small> <a href="#/n/back%2Ftbl">orders_t</a>');
+    expect(v.list()).toContain('<code>Repo.create</code> <small>Repo.ts:7</small>');
+    expect(v.list()).toContain('Line 7: gets to <a href="#/n/back%2Ftbl">orders_t</a>, but which columns it uses is unknown.');
+    expect(v.list()).toContain('<b>Feature: </b><a href="#/f/back%2Ffeat-orders">pedidos</a>');
     expect(v.list()).toContain("It shows in 1 endpoint and 1 screen");
     expect(v.list()).toContain('<a href="#/contracts/back%2Fep">POST /api/orders</a>');
     expect(v.list()).toContain('<a href="#/p/front%2Fscr">/orders</a>');
@@ -154,6 +156,26 @@ describe("Fidelity screen", () => {
     expect(v.list()).toContain('href="#/f/back%2Ffeat-orders">Its card (back)</a>');
     v.open("pedidos");
     expect(v.list()).not.toContain("What you can't take for granted");
+  });
+
+  it("the way to a gap: where it starts, what was followed and the line where it stops (dec. 375)", () => {
+    const symbol = "back/repo-api:src/Repo.ts#Repo.create", data = JSON.parse(JSON.stringify(joined)) as typeof joined;
+    data.fidelity.files[1]!.t = [["calls", 1, "x", "y", [7], "unresolved", [{ l: 7, s: "Repo.create", c: "res.cookie" }]]] as unknown as T[];
+    const usedBy = () => ({ callers: [], tests: [], endpoints: ["back/ep"], screens: ["front/scr"], routes: [
+      { to: "back/ep", steps: ["back/repo-api:src/Ctl.ts#Ctl.create", symbol] }, { to: null, steps: ["back/repo-api:src/Job.ts#run", symbol] }, { to: "back/ep2", steps: [symbol] }] });
+    const v = mount({ ...data, nodes: [...data.nodes, { id: "back/ep2", n: "y", t: "endpoint", at: { method: "GET", path: "/api/other" } }] }, { usedBy });
+    v.open("pedidos");
+    const route = v.list().slice(v.list().indexOf('<ol class="fd-route">'), v.list().indexOf("</ol>"));
+    const text = route.replace(/<\/li>/g, "|").replace(/<[^>]+>/g, "");
+    expect(text).toBe("✓Screen /orders|✓Endpoint POST /api/orders|✓Ctl.create Ctl.ts|✓Repo.create Repo.ts:7|✕It stops here. Line 7: calls res.cookie, and which code runs was not found. It may be code of the project the index did not reach, or a method of a library.|");
+    // The other endpoint, apart; what nobody calls is no start when an endpoint gets there.
+    expect(v.list()).toContain("See 1 more way that gets here");
+    expect(v.list()).toContain("GET /api/other");
+    expect(v.list()).not.toContain("starts here");
+    // No screen or endpoint: it says where it starts.
+    const alone = mount({ ...data, cross: { backs: {} } }, { usedBy: () => ({ ...usedBy(), endpoints: [], screens: [], routes: [usedBy().routes[1]!] }) });
+    alone.open("pedidos");
+    expect(alone.list()).toContain("run</code></a> <small>Job.ts · starts here: no screen or endpoint gets to it");
   });
 
   it("the address of a feature opens it, even with a filter that left it out", () => {

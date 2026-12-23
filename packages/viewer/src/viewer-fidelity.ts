@@ -163,9 +163,9 @@ export const FIDELITY_JS = String.raw`
   function words(k, n) {
     var W = {
       unresolved: [plural(n, L("call goes to an unknown method", "llamada va a un método que no se sabe cuál es"), L("calls go to an unknown method", "llamadas van a métodos que no se sabe cuáles son")),
-        L("The walk stops there: what happens next shows neither in the traceability nor in the impact.", "El recorrido se corta ahí: lo que pasa después no aparece en la trazabilidad ni en el impacto."), L("Say which method it goes to.", "Decir a qué método va.")],
+        L("What that call does afterwards shows neither in the traceability nor in the impact.", "Lo que haga esa llamada de ahí en más no aparece en la trazabilidad ni en el impacto."), L("Say which method it goes to.", "Decir a qué método va.")],
       dispatch: [plural(n, L("call can go to several implementations", "llamada puede ir a varias implementaciones"), L("calls can go to several implementations", "llamadas pueden ir a varias implementaciones")),
-        L("Which one runs depends on who calls, and the index could not tell: the walk stops there.", "Cuál se ejecuta depende de quién llama, y el índice no lo pudo saber: el recorrido se corta ahí."), L("Declare which one each caller uses.", "Declarar cuál usa cada uno que llama.")],
+        L("Which one runs depends on who calls, and the index could not tell: what it does shows neither in the traceability nor in the impact.", "Cuál se ejecuta depende de quién llama, y el índice no lo pudo saber: lo que haga no aparece en la trazabilidad ni en el impacto."), L("Declare which one each caller uses.", "Declarar cuál usa cada uno que llama.")],
       no_target: [plural(n, L("HTTP call reaches no known endpoint", "llamada HTTP no llega a ningún endpoint conocido"), L("HTTP calls reach no known endpoint", "llamadas HTTP no llegan a ningún endpoint conocido")),
         L("It is unknown who handles it: if that service changes, the impact will not say it.", "No se sabe quién la atiende: si ese servicio cambia, el impacto no lo va a decir."), L("Check whether the route was read well, or whether it goes to a third party or to a service that is not indexed.", "Revisar si la ruta se leyó bien, o si va a un tercero o a un servicio que no está indexado.")],
       no_path: [plural(n, L("HTTP call has a route that could not be read", "llamada HTTP tiene una ruta que no se pudo leer"), L("HTTP calls have a route that could not be read", "llamadas HTTP tienen una ruta que no se pudo leer")),
@@ -193,17 +193,19 @@ export const FIDELITY_JS = String.raw`
   var say = function (t) { var w = wordsOf(t); return w ? w[0] : t[2]; };
 
   // ---------- Which endpoints and screens go through a method ----------
-  var THROUGH = null, ENTERS = null;
+  // STEPS: what the walk of each endpoint goes through, in order. FEAT_OF: the features of each endpoint.
+  var THROUGH = null, ENTERS = null, STEPS = null, FEAT_OF = null;
   function indexWalks() {
-    THROUGH = {}; ENTERS = {};
+    THROUGH = {}; ENTERS = {}; STEPS = {}; FEAT_OF = {};
     var add = function (ep, w) {
       var c = BRAINS.length > 1 ? BRAINS[brainOfId(ep)].name + "/" : "";
+      if (!STEPS[ep]) STEPS[ep] = (w.steps || []).map(function (p) { return c + String(p.evidence).split("#")[0] + "#" + p.symbol; });
       (w.steps || []).forEach(function (p) {
         var k = c + String(p.evidence).split("#")[0] + "|" + p.symbol, xs = THROUGH[k] = THROUGH[k] || [];
         if (xs.indexOf(ep) < 0) xs.push(ep);
       });
     };
-    (D.features || []).forEach(function (f) { (f.walks || []).forEach(function (w) { add(w.endpoint, w); }); });
+    (D.features || []).forEach(function (f) { (f.walks || []).forEach(function (w) { add(w.endpoint, w); (FEAT_OF[w.endpoint] = FEAT_OF[w.endpoint] || []).push(f.id); }); });
     Object.keys(D.cross && D.cross.backs || {}).forEach(function (id) { add(id, D.cross.backs[id]); });
     (D.edges || []).forEach(function (e) { if (e.p) (ENTERS[e.p] = ENTERS[e.p] || []).push(e.s); });
   }
@@ -231,6 +233,64 @@ export const FIDELITY_JS = String.raw`
     var who = !u.callers.length ? (ends ? "" : L("Nobody calls it in the indexed code", "Nadie lo llama en el código indexado") + tested + L(": it may be unused, or the framework may call it.", ": puede ser código sin uso, o que lo llame el framework."))
       : L("Called by ", u.callers.length === 1 ? "Lo usa " : "Lo usan ") + (few ? u.callers.map(link).join(", ") : plural(u.callers.length, L("method", "método"), L("methods", "métodos"))) + (ends ? "." : L(", but no screen or endpoint gets here", ", pero ninguna pantalla ni endpoint llega hasta acá") + tested + ".");
     return who ? '<p class="fd-use"><b>' + L("Its use: ", "Uso: ") + "</b>" + who + "</p>" + (few ? "" : '<details class="fd-through"><summary>' + L("See the methods", "Ver los métodos") + "</summary><p>" + u.callers.map(link).join(", ") + "</p></details>") : "";
+  }
+
+  // ---------- The way to a gap: where it starts, what was followed and where it stops ----------
+  var KIND_OF = function (id) { return isA("screen")(id) ? L("Screen", "Pantalla") : isA("endpoint")(id) ? "Endpoint" : ""; };
+  // Every way that gets to a method, one per endpoint or screen (the shortest), the ones a screen starts first.
+  // { screens, ep, steps }: steps are the methods from the top to that one; null in between is a stretch the walk knows and the calls do not.
+  function routesTo(x, symbol) {
+    if (!THROUGH) indexWalks();
+    var id = x.to + "#" + symbol, u = V.usedBy ? V.usedBy(id) : null, seen = {}, out = [];
+    (u && u.routes || []).forEach(function (r) {
+      if (r.to) seen[r.to] = true;
+      var ep = r.to && isA("endpoint")(r.to) ? r.to : null;
+      out.push({ ep: ep, screens: ep ? unique(ENTERS[ep] || []).filter(isA("screen")) : r.to ? [r.to] : [], steps: r.steps });
+    });
+    (THROUGH[x.to + "|" + symbol] || []).forEach(function (ep) { if (!seen[ep]) out.push({ ep: ep, screens: unique(ENTERS[ep] || []).filter(isA("screen")), steps: [null, id] }); });
+    // A method nobody calls is a start only when nothing else gets there.
+    var ends = out.filter(function (r) { return r.ep || r.screens.length; });
+    return (ends.length ? ends : out.length ? out : [{ ep: null, screens: [], steps: [id] }]).sort(function (a, b) { return !a.screens.length - !b.screens.length || a.steps.length - b.steps.length; });
+  }
+  var fileOf = function (id) { return lastOf(id.slice(id.indexOf(":") + 1, id.lastIndexOf("#"))); };
+  // What happens where it stops, for one place. about: what is called or touched, already as HTML.
+  function stopText(kind, line, about) {
+    var at = line === undefined ? "" : L("Line " + line + ": ", "Línea " + line + ": "), it = about || L("something", "algo");
+    var T = {
+      unresolved: L("calls " + it + ", and which code runs was not found. It may be code of the project the index did not reach, or a method of a library.", "llama a " + it + " y no se encontró qué código se ejecuta. Puede ser código del proyecto que el índice no alcanzó, o un método de una librería."),
+      dispatch: L("calls " + it + ", which has several implementations: which one runs is unknown.", "llama a " + it + ", que tiene varias implementaciones: no se sabe cuál se ejecuta."),
+      no_target: L("requests " + it + ", and no known endpoint handles it.", "pide " + it + " y ningún endpoint conocido lo atiende."),
+      no_path: L("requests " + it + ", and the route could not be read.", "pide " + it + " y no se pudo leer la ruta."),
+      no_page: L("uses " + it + ", a table the brain does not know.", "usa " + it + ", una tabla que el cerebro no conoce."),
+      no_columns: L("gets to " + it + ", but which columns it uses is unknown.", "llega a " + it + ", pero no se sabe qué columnas usa."),
+      unclassified: L("calls " + it + ", a library whose effect is unknown.", "llama a " + it + ", una librería que no se sabe qué hace.")
+    };
+    return at + (T[kind] || it);
+  }
+  var row1 = function (cls, mark, what) { return '<li class="' + cls + '"><span class="fd-mark" aria-hidden="true">' + mark + "</span><span>" + what + "</span></li>"; };
+  var okRow = function (what) { return row1("ok", "✓", what); };
+  // One way, from its start to the method of the gap. last: how that method is drawn (with its code). stops: the rows where it stops.
+  function routeHtml(r, last, stops) {
+    var kind = function (id) { return "<small>" + KIND_OF(id) + "</small> "; }, n = r.steps.length;
+    var top = (r.screens.length ? okRow((r.screens.length > 1 ? "<small>" + L("Screens", "Pantallas") + "</small> " : kind(r.screens[0])) + r.screens.map(cardOf).join(", ")) : "") + (r.ep ? okRow(kind(r.ep) + cardOf(r.ep)) : "");
+    return '<ol class="fd-route">' + top + r.steps.map(function (id, i) {
+      if (i === n - 1) return okRow(last + (top || n > 1 ? "" : " <small>" + L("starts here: no screen or endpoint gets to it", "empieza acá: ninguna pantalla ni endpoint llega hasta él") + "</small>"));
+      if (id === null) return row1("mid", "⋯", "<small>" + L("the walk gets there through steps an extractor or a rule declared", "el recorrido llega por pasos que declaró un extractor o una regla") + "</small>");
+      return okRow('<a href="#/impact/' + encodeURIComponent(id) + '" title="' + esc(id) + '"><code>' + esc(symName(id)) + "</code></a> <small>" + esc(fileOf(id)) + (i || top ? "" : L(" · starts here: no screen or endpoint gets to it", " · empieza acá: ninguna pantalla ni endpoint llega hasta él")) + "</small>");
+    }).join("") + stops + "</ol>";
+  }
+  // The gap of an endpoint has no line: its way goes down, through what its walk did reach.
+  function walkedHtml(ep, stop) {
+    if (!STEPS) indexWalks();
+    var xs = unique(STEPS[ep] || []), step = function (id) { return okRow("<code>" + esc(symName(id)) + "</code> <small>" + esc(fileOf(id)) + "</small>"); };
+    return routeHtml({ ep: ep, screens: unique(ENTERS[ep] || []).filter(isA("screen")), steps: [] }, "", (xs.length > 8 ? row1("ok", "✓", '<details class="fd-through"><summary>' + L("It went through " + num(xs.length) + " methods", "Pasó por " + num(xs.length) + " métodos") + '</summary><ol class="fd-route">' + xs.map(step).join("") + "</ol></details>") : xs.map(step).join("")) + row1("stop", "✕", stop));
+  }
+  // The features a gap touches: the file's, and those of the endpoints that get to it.
+  function featuresOf(x, eps) {
+    if (!FEAT_OF) indexWalks();
+    var by = {};
+    x.f.concat([].concat.apply([], eps.map(function (e) { return FEAT_OF[e] || []; }))).forEach(function (id) { var k = norm(nameFeat(id)); if (!by[k]) by[k] = id; });
+    return Object.keys(by).map(function (k) { return by[k]; });
   }
 
   // ---------- Filter: the shared component (viewer-filters) ----------
@@ -481,6 +541,9 @@ export const FIDELITY_JS = String.raw`
     out.push("- Product feature: " + (feats.length ? feats.join("; ") : "none assigned"));
     out.push("", "## What the code index (FlowBrain) knows", "", "- " + title);
     qs.forEach(function (q) { if (q.l !== undefined || q.n) out.push("  - " + [q.l !== undefined ? "line " + q.l : "", q.s ? "in " + q.s : "", q.c ? "calls " + q.c : "", q.n ? nameOf(q.n) : "", q.b ? "to " + q.b : "", q.w ? "a person said: " + q.w : ""].filter(Boolean).join(", ")); });
+    unique(qs.map(function (q) { return q.s; }).filter(Boolean)).forEach(function (s) {
+      routesTo(x, s).forEach(function (r) { out.push("- Way to " + s + ": " + r.screens.slice(0, 1).map(function (e) { return "screen " + nameOf(e); }).concat(r.ep ? ["endpoint " + nameOf(r.ep)] : [], r.steps.map(function (e) { return e === null ? "(steps not listed)" : symName(e); })).join(" -> ")); });
+    });
     if (u) {
       out.push("- Called by: " + (u.callers.length ? list(u.callers, full) : "nobody in the indexed code"));
       if (u.tests.length) out.push("- Tests that call it: " + list(u.tests, full));
@@ -524,18 +587,31 @@ export const FIDELITY_JS = String.raw`
     // Each place once: several accesses on the same line say all their tables together.
     var by = {}, order = [];
     qs.forEach(function (q) { var k = q.l === undefined ? "n" + q.n : "l" + q.l; if (!by[k]) { by[k] = { q: q, about: [] }; order.push(k); } if (q.n) by[k].about.push(cardOf(q.n)); else if (q.c) by[k].about.push("<code>" + esc(q.c) + "</code>"); });
-    var where = order.map(function (k, j) {
+    // By method: one way to get there, with each line where it stops.
+    var groups = {}, gs = [], loose = "";
+    order.forEach(function (k, j) {
       var y = by[k], about = unique(y.about).join(", ");
-      if (y.q.l === undefined) return "<li>" + about + "</li>";
+      if (y.q.l === undefined && y.q.n && t[5] === "no_reach") { loose += '<div class="fd-way">' + walkedHtml(y.q.n, L("From here on it reaches no table, service or queue.", "De acá no llega a ninguna tabla, servicio ni cola.")) + "</div>"; return; }
+      if (y.q.l === undefined) { loose += "<p>" + about + "</p>"; return; }
       var p = place("g|" + id + "|" + j, x, y.q.l, y.q.s || "", rule);
-      return "<li>" + p.name + (about ? " <small>→</small> " + about : "") + p.box + "</li>";
-    }).join("");
+      if (!y.q.s) { loose += "<p>" + p.name + (about ? " <small>→</small> " + about : "") + "</p>" + p.box; return; }
+      if (!groups[y.q.s]) { groups[y.q.s] = { s: y.q.s, name: p.name, box: p.box, stops: "" }; gs.push(groups[y.q.s]); }
+      else if (p.box) groups[y.q.s].box += p.box;
+      groups[y.q.s].stops += row1(t[5] === "no_columns" ? "part" : "stop", t[5] === "no_columns" ? "!" : "✕", (t[5] === "no_columns" ? "" : "<b>" + L("It stops here. ", "Acá se corta. ") + "</b>") + stopText(t[5], y.q.l, about));
+    });
+    var where = gs.map(function (y) {
+      var rs = routesTo(x, y.s), more = rs.slice(1);
+      return '<div class="fd-way">' + routeHtml(rs[0], y.name, y.stops) + y.box + (more.length ? '<details class="fd-through"><summary>' + L("See " + plural(more.length, "more way that gets here", "more ways that get here"), "Ver " + plural(more.length, "recorrido más que llega acá", "recorridos más que llegan acá")) + "</summary>" + more.map(function (r) { return routeHtml(r, "<code>" + esc(y.s) + "</code>", ""); }).join("") + "</details>" : "") + "</div>";
+    }).join("") + loose;
+    // By what the walks really go through: a generic executor would bring the features of everything it runs.
+    var touched = featuresOf(x, reachedBy(x, qs).eps);
     var ends = [r.eps.filter(function (e) { return !qs.some(function (q) { return q.n === e; }); }).map(cardOf), r.screens.filter(function (e) { return !qs.some(function (q) { return q.n === e; }); }).map(cardOf)];
     var lead = [ends[0].length ? plural(ends[0].length, "endpoint", "endpoints") : "", ends[1].length ? plural(ends[1].length, L("screen", "pantalla"), L("screens", "pantallas")) : ""].filter(Boolean).join(L(" and ", " y "));
     var links = (ends[0].length ? "<p>" + "Endpoints: " + ends[0].join(", ") + "</p>" : "") + (ends[1].length ? "<p>" + L("Screens: ", "Pantallas: ") + ends[1].join(", ") + "</p>" : "");
     var file = place("f|" + id, x, null, "", rule);
     return '<div class="fd-gap"><p class="fd-says"><b>' + (w ? esc(w[0]) : withCode(t[2])) + "</b> <small>" + L("in ", "en ") + "</small>" + file.name + "</p>" + file.box +
-      (w ? '<p class="fd-note">' + esc(w[1]) + "</p>" : "") + (where ? '<ul class="fd-places">' + where + "</ul>" : "") + usesHtml(use) +
+      (touched.length ? '<p class="fd-use"><b>' + L(touched.length === 1 ? "Feature: " : "Features: ", touched.length === 1 ? "Funcionalidad: " : "Funcionalidades: ") + "</b>" + touched.map(cardOf).join(", ") + "</p>" : '<p class="fd-use"><b>' + L("Feature: ", "Funcionalidad: ") + "</b>" + L('none. The file is <a href="#/unassigned">not assigned</a> to any.', 'ninguna. El archivo está <a href="#/unassigned">sin asociar</a>.') + "</p>") +
+      where + (w ? '<p class="fd-use"><b>' + L("What you miss: ", "Qué te perdés: ") + "</b>" + esc(w[1]) + "</p>" : "") + usesHtml(use) +
       unique(qs.map(function (q) { return q.w; }).filter(Boolean)).map(function (s) { return '<p class="fd-use"><b>' + L("You already answered: ", "Ya respondiste: ") + "</b>«" + esc(s) + "». " + L("If that means it is outside the project, say it with the button below.", "Si eso quiere decir que es de afuera del proyecto, decilo con el botón de abajo.") + "</p>"; }).join("") +
       (lead ? '<details class="fd-through"><summary>' + L("It shows in ", "Se nota en ") + lead + "</summary>" + links + "</details>" : "") +
       '<div class="fd-task"><p class="fd-note">' + (w ? esc(w[2]) : withCode(t[3])) + '</p><div class="fd-actions">' + actionName(g, x, t) + (canBeOutside(x, t) ? opener(g, x, "outside:" + t[5], L("It is an external service", "Es un servicio externo")) : "") + buttonExplain(id, g, x, i, "gap") + (gapsRequested(x).length ? buttonAdd("a|" + x.to, [x], L("Request this file", "Pedir este archivo")) : "") + "</div></div>" + askHtml(id) + (isOpen(g, x, "outside:" + t[5]) ? outsidePanel(x, t) : "") +
@@ -844,5 +920,8 @@ export const FIDELITY_CSS = `
 .fd-prompt { width: 100%; font: 12px/1.5 var(--mono); } .fd-use { line-height: 1.6; }
 .rq-why { margin: 6px 0 0; font-size: 13px; } .rq-why dt { color: var(--mid); } .rq-why dd { margin: 0 0 6px; }
 .fd-gap { margin: 0 0 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; } .fd-says small { color: var(--mid); } .fd-gap .fd-task { margin-top: 10px; } .fd-gap .fd-task p { margin: 0; } .fd-all { margin-top: 14px; }
+.fd-way { margin: 10px 0; } .fd-way p { margin: 4px 0; } .fd-route { list-style: none; margin: 0; padding: 0; font-size: 13px; line-height: 1.5; } .fd-route li { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; padding: 3px 0; overflow-wrap: anywhere; } .fd-route small { color: var(--mid); }
+.fd-route li:not(:last-child)::before { content: ""; position: absolute; left: 9px; top: 24px; bottom: -4px; width: 2px; background: var(--border2); } .fd-mark { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 700 11px/1 var(--sans); color: var(--mid); background: var(--border); }
+.fd-route .ok > .fd-mark { color: var(--good); background: var(--good-bg); } .fd-route .stop > .fd-mark { color: var(--bad); background: var(--bad-bg); } .fd-route .stop b { color: var(--bad); } .fd-route .part > .fd-mark { color: var(--attention); background: var(--border); }
 .fd-places { list-style: none; margin: 6px 0; padding: 0; font-size: 13px; } .fd-places li { padding: 3px 0; overflow-wrap: anywhere; } .fd-places small { color: var(--soft); } .fd-through { margin: 6px 0; font-size: 13px; } .fd-through p { margin: 6px 0 0; line-height: 1.7; }
 `;

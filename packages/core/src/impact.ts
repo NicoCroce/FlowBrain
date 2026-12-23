@@ -221,26 +221,31 @@ export const codeImpact = new Function(`${ASCEND_JS}; ${CODE_IMPACT_JS}; return 
  */
 export const USED_BY_JS = `var TEST_FILE = new RegExp(${JSON.stringify(IS_TEST.source)});
 ` + String.raw`function usedBy(origin, e) {
-  var direct = {}, tests = {}, endpoints = {}, screens = {}, expanded = {}, front = [{ id: origin, r: null }];
+  var direct = {}, tests = {}, endpoints = {}, screens = {}, expanded = {}, routes = [], front = [{ id: origin, r: null, way: [origin] }];
   expanded[origin + "|"] = true;
   var into = function (set, ids) { ids.forEach(function (id) { set[id] = true; }); };
   while (front.length) {
     var next = [];
     front.forEach(function (f) {
-      into(screens, e.screensOf(f.id));
-      e.handles(f.id).forEach(function (ep) { endpoints[ep] = true; into(screens, e.screensOf(ep)); });
+      // The way down from each end, the shortest: by levels, the first one to get there.
+      var start = false, end = function (id, seen) { start = true; if (!seen[id]) routes.push({ to: id, steps: f.way }); seen[id] = true; };
+      e.screensOf(f.id).forEach(function (s) { end(s, screens); });
+      e.handles(f.id).forEach(function (ep) { end(ep, endpoints); into(screens, e.screensOf(ep)); });
       e.ascends(f.id).forEach(function (r) {
         var s = ascendByCall(f.r, r.x || {}, e.class(f.id));
         if (!s.follows || r.o === origin) return;
         var isTest = TEST_FILE.test(r.o.slice(r.o.indexOf(":") + 1, r.o.lastIndexOf("#")));
         if (f.id === origin) (isTest ? tests : direct)[r.o] = true;
+        if (!isTest) start = true;
         var k = r.o + "|" + (s.r ? s.r.by + "=" + s.r.class : "");
-        if (!isTest && !expanded[k]) { expanded[k] = true; next.push({ id: r.o, r: s.r }); }
+        if (!isTest && !expanded[k]) { expanded[k] = true; next.push({ id: r.o, r: s.r, way: [r.o].concat(f.way) }); }
       });
+      // Nobody calls it, and it is no end: the way starts there.
+      if (!start) routes.push({ to: null, steps: f.way });
     });
     front = next;
   }
-  return { callers: Object.keys(direct).sort(), tests: Object.keys(tests).sort(), endpoints: Object.keys(endpoints).sort(), screens: Object.keys(screens).sort() };
+  return { callers: Object.keys(direct).sort(), tests: Object.keys(tests).sort(), endpoints: Object.keys(endpoints).sort(), screens: Object.keys(screens).sort(), routes: routes };
 }`;
 export interface UsedByEntry {
   ascends(id: string): Array<{ o: string; x?: CallForAscent | null }>;
@@ -248,4 +253,4 @@ export interface UsedByEntry {
   handles(id: string): readonly string[];
   screensOf(id: string): readonly string[];
 }
-export const usedBy = new Function(`${ASCEND_JS}; ${USED_BY_JS}; return usedBy;`)() as (origin: string, e: UsedByEntry) => { callers: string[]; tests: string[]; endpoints: string[]; screens: string[] };
+export const usedBy = new Function(`${ASCEND_JS}; ${USED_BY_JS}; return usedBy;`)() as (origin: string, e: UsedByEntry) => { callers: string[]; tests: string[]; endpoints: string[]; screens: string[]; routes: Array<{ to: string | null; steps: string[] }> };

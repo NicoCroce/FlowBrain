@@ -1700,7 +1700,9 @@ export function usedBySymbol(ctx: Context, symbol: string): UsedBy {
     e = { ascends: code.ascends, class: code.class, handles: (k) => ix.handler.get(k) ?? [], screensOf: (k) => screensOf.get(k) ?? [] };
     usedByEntries.set(ctx, e);
   }
-  return usedBy(symbol, e);
+  // The ways down are for the viewer: here, `walk` and `traceability` give them whole.
+  const { routes: _, ...used } = usedBy(symbol, e);
+  return used;
 }
 
 /** What crosses brains, seen from one: it comes from the registry's crossings (the same rule as `impact` and `connections`). */
