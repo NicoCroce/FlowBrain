@@ -153,14 +153,14 @@ describe("group, write and fix batches", () => {
 describe("group, write and fix run", () => {
   it("group: one batch with those of both brains, compiles and measures what is left without loose rules", async () => {
     const items = [item("shop", "feat-pedidos"), item("admin", "feat-pedidos"), item("shop", "feat-deja")];
-    const r = await httpRequest("POST", "/api/agent/run", { type: "group", items, provider: "claude-code", model: "claude-sonnet-5-5" });
+    const r = await httpRequest("POST", "/api/agent/run", { type: "group", items, provider: "claude-code", model: "sonnet" });
     expect(r.status).toBe(200);
     expect((r.json["run"] as Tr)["type"]).toBe("group");
     const { run: batch, jobs: jobs } = await waitBatch((r.json["run"] as Tr)["id"]);
     expect(batch["error"]).toBeUndefined();
     expect(jobs).toHaveLength(1);
     const t = jobs[0]!;
-    expect(t).toMatchObject({ type: "group", status: "finished", model: "claude-sonnet-5-5", batch: { n: 1, of: 1 }, label: "2 features" });
+    expect(t).toMatchObject({ type: "group", status: "finished", model: "sonnet", batch: { n: 1, of: 1 }, label: "2 features" });
     expect(t["brains"].sort()).toEqual(["admin", "shop"]);
     expect(t["resolved"]).toEqual([{ brain: "shop", feature: "feat-pedidos" }, { brain: "admin", feature: "feat-pedidos" }]);
     expect(t["remain"]).toEqual([{ brain: "shop", feature: "feat-deja" }]);
@@ -176,7 +176,7 @@ describe("group, write and fix run", () => {
   }, 60_000);
 
   it("link: measures what is still in no use case, and says so if the agent wrote a new one", async () => {
-    const r = await httpRequest("POST", "/api/agent/run", { type: "link", items: [item("shop", "feat-vincula"), item("shop", "feat-inventa")], provider: "claude-code", model: "claude-sonnet-5-5" });
+    const r = await httpRequest("POST", "/api/agent/run", { type: "link", items: [item("shop", "feat-vincula"), item("shop", "feat-inventa")], provider: "claude-code", model: "sonnet" });
     expect(r.status).toBe(200);
     const { jobs } = await waitBatch((r.json["run"] as Tr)["id"]);
     expect(jobs[0]!["resolved"]).toEqual([{ brain: "shop", feature: "feat-vincula" }]);

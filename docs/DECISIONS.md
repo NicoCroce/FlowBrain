@@ -1861,6 +1861,11 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Resuelto es lo que dice la medida, no el LLM.** Al copiar el prompt, la página empieza a mirar `/api/version` cada 3 segundos (la huella de la carpeta de cerebros). Si cambió, se recarga y compara: «Resuelto», o «el hueco sigue» con el botón «Reindexar».
    - **El hueco se reconoce por el método y la llamada, no por la línea.** Si hay algo a medio escribir o se está en otra pantalla, no se recarga: se ofrece «Ver la medida nueva».
 378. **2026-12-23 · El comando que se sugiere funciona tal como está escrito.** Con varios cerebros, `flowbrain extractors approve` pide cuál y falla, y los avisos lo sugerían así. Ahora agregan `--brain <nombre>` cuando el registro tiene más de uno: al indexar, en `flowbrain extractors` y en Fidelidad.
+379. **2026-12-23 · Los modelos de Claude Code van por alias, no por versión.** La lista estaba escrita con ids completos (`claude-opus-5-5`) y quedó atrás cuando salió Opus 5.6.
+   - **Se manda `fable`, `opus`, `sonnet` o `haiku`,** y Claude Code lo resuelve al último modelo de esa familia. El selector dice «Opus · última versión». Una versión elegida antes pasa a su familia.
+   - **Qué versión es «la última» lo decide el Claude Code instalado:** el mismo `opus` dio 5.5 con la 2.1.345 y 5.6 con la 2.1.354. Para tener un modelo nuevo se actualiza Claude Code, no FlowBrain.
+   - **Se ve cuál respondió:** el agente informa el modelo exacto al empezar (`usedModel` en el trabajo) y el panel lo muestra como «Modelo usado: Opus 5.6».
+   - **Los costos estimados siguen a mano,** por familia: son aproximados. El costo real sale de cada tanda.
 380. **2026-12-23 · «Sin asociar» dice para qué sirve, qué es cada archivo y quién lo usa.** Era una lista con recomendaciones, y varias estaban mal: en gestDoc, `IUseCase.ts` (86 archivos lo usan) figuraba como «Acceso a la cuenta, confianza alta».
    - **El uso se cuenta de verdad.** Importar un `index.ts` no dice qué se usa de lo que junta: cuenta quién nombra o llama lo que declara cada archivo (`usersOf`). Lo que solo usa código compartido también es compartido. Vale para cualquier lenguaje, y sale igual en `flowbrain unassigned` y el MCP.
    - **Confianza alta pide que la funcionalidad lo use.** Si solo se sabe que el archivo usa a la funcionalidad, es media.

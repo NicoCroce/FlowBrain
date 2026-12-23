@@ -165,14 +165,14 @@ describe("fidelity run", () => {
   it("one batch per repo: reindexes the brain and measures which files no longer have the requested gaps", async () => {
     const files = [await requestOf(NOTICES), await requestOf(LEAVES)];
     expect(files.map((a) => a.tasks.map((t) => t.signal).sort())).toEqual([["calls", "http"], ["calls", "http"]]);
-    const r = await httpRequest("POST", "/api/agent/run", { type: "fidelity", files: files, provider: "claude-code", model: "claude-sonnet-5-5" });
+    const r = await httpRequest("POST", "/api/agent/run", { type: "fidelity", files: files, provider: "claude-code", model: "sonnet" });
     expect(r.status).toBe(200);
     expect((r.json["run"] as Tr)["type"]).toBe("fidelity");
     const { run: batch, jobs: jobs } = await waitBatch((r.json["run"] as Tr)["id"]);
     expect(batch["error"]).toBeUndefined();
     expect(jobs).toHaveLength(1);
     const t = jobs[0]!;
-    expect(t).toMatchObject({ type: "fidelity", status: "finished", model: "claude-sonnet-5-5", repo: R, batch: { n: 1, of: 1 }, label: `${R} · 2 files` });
+    expect(t).toMatchObject({ type: "fidelity", status: "finished", model: "sonnet", repo: R, batch: { n: 1, of: 1 }, label: `${R} · 2 files` });
     expect(t["files"]).toEqual([{ brain: "shop", file: NOTICES }, { brain: "shop", file: LEAVES }]);
     // The score is the screen's: the route is written now, but nobody indexed serves it, so that call is still not joined.
     expect(t["completed"]).toEqual([{ brain: "shop", file: NOTICES, score: 50 }]);

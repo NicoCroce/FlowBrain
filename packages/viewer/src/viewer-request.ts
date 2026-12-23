@@ -217,6 +217,9 @@ export const REQUEST_JS = String.raw`
   function model() {
     var p = provider(); if (!p) return null;
     for (var i = 0; i < p.models.length; i++) if (p.models[i].id === E.chosen.model) return p.models[i];
+    // A version chosen before the aliases (dec. 379): it stays in its family, now in the latest one.
+    var fam = /^claude-([a-z]+)-\d/.exec(E.chosen.model);
+    if (fam) for (var k = 0; k < p.models.length; k++) if (p.models[k].latest && p.models[k].id === fam[1]) return p.models[k];
     for (var j = 0; j < p.models.length; j++) if (p.models[j].default) return p.models[j];
     return p.models[0] || null;
   }
@@ -229,7 +232,7 @@ export const REQUEST_JS = String.raw`
   // The selects carry id pre + "-prov" and pre + "-model": the panel's is handled by the component; the screens'
   // (pedidos sueltos) llaman a elegir.
   function modelOptions(models, mo) {
-    var one = function (m) { return '<option value="' + esc(m.id) + '"' + (mo && m.id === mo.id ? " selected" : "") + ">" + esc(m.name) + (m.default ? L(" (default)", " (por defecto)") : "") + "</option>"; };
+    var one = function (m) { return '<option value="' + esc(m.id) + '"' + (mo && m.id === mo.id ? " selected" : "") + ">" + esc(m.name) + (m.latest ? L(" · latest version", " · última versión") : "") + (m.default ? L(" (default)", " (por defecto)") : "") + "</option>"; };
     var groups = [], by = {};
     models.forEach(function (m) { var g = m.group || ""; if (!by["g" + g]) { by["g" + g] = []; groups.push(g); } by["g" + g].push(m); });
     return groups.map(function (g) { var os = by["g" + g].map(one).join(""); return g ? '<optgroup label="' + esc(g) + '">' + os + "</optgroup>" : os; }).join("");
@@ -510,6 +513,17 @@ export const REQUEST_JS = String.raw`
       (no.length ? "<h4>" + TEXTS.couldNot + ' <span class="chip">' + num(no.length) + '</span></h4><ul class="sp-requests">' + no.slice(0, MAX).map(li).join("") + "</ul>" + mas(no.length) : "") +
       (ok.length ? '<details class="tf"' + (no.length ? "" : " open") + "><summary>" + TEXTS.resolved + ' <span class="chip">' + num(ok.length) + '</span></summary><ul class="sp-requests">' + ok.slice(0, MAX).map(li).join("") + "</ul>" + mas(ok.length) + "</details>" : "") + "</div>";
   }
+  // "claude-opus-5-6" → "Opus 5.6"; any other id is shown as the agent says it.
+  function modelName(id) {
+    var m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id);
+    return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1) + " " + m[2] + (m[3] ? "." + m[3] : "") : id;
+  }
+  // The version that really answered, which an alias does not say.
+  function htmlUsedModel(ts) {
+    var names = [];
+    ts.forEach(function (t) { var n = t.usedModel ? modelName(String(t.usedModel)) : ""; if (n && names.indexOf(n) < 0) names.push(n); });
+    return names.length ? '<span class="rq-model">' + L("Model used: ", "Modelo usado: ") + esc(names.join(", ")) + "</span>" : "";
+  }
   function htmlRun(LT) {
     var d = def(typeOfRun(LT)); if (!d || !d.tracking) return "";
     var o = d.tracking, u = unitOf(typeOfRun(LT)), ts = batches(LT);
@@ -525,9 +539,9 @@ export const REQUEST_JS = String.raw`
     var end = !v
       ? '<div class="sp-end"><b>' + L("Actual cost: ", "Costo real: ") + dollars(cost) + "</b>" +
         (noCost ? '<small class="rq-none-cost">' + L(" (without the canceled batches: the agent reports no cost for them)", " (sin las tandas canceladas: el agente no informa su costo)") + "</small>" : "") + "<span>" + figuresRun(ts) + (o.summary ? " · " + o.summary(ts) : "") +
-        (failed ? " · " + pl(failed, ["batch failed", "batches failed", "tanda falló", "tandas fallaron"]) : "") + (cancelled ? " · " + pl(cancelled, ["batch canceled", "batches canceled", "tanda cancelada", "tandas canceladas"]) : "") + ".</span>" +
+        (failed ? " · " + pl(failed, ["batch failed", "batches failed", "tanda falló", "tandas fallaron"]) : "") + (cancelled ? " · " + pl(cancelled, ["batch canceled", "batches canceled", "tanda cancelada", "tandas canceladas"]) : "") + ".</span>" + htmlUsedModel(ts) +
         (LT.error ? '<p class="fd-msg error">' + esc(LT.error) + "</p>" : "") + "</div>" + htmlResults(LT)
-      : '<div class="sp-end"><span>' + L("Cost so far: ", "Costo hasta ahora: ") + dollars(cost) + "</span></div>";
+      : '<div class="sp-end"><span>' + L("Cost so far: ", "Costo hasta ahora: ") + dollars(cost) + "</span>" + htmlUsedModel(ts) + "</div>";
     return '<section class="sp-run" data-type="' + esc(typeOfRun(LT)) + '"><div class="sp-heading"><h3>' + cab + '</h3><span class="fd-state ' + (v ? "na" : failed ? "no" : "ok") + '">' + L(done + " of " + ts.length + " batches", done + " de " + ts.length + " tandas") + "</span></div>" +
       '<progress max="' + Math.max(1, ts.length) + '" value="' + done + '"></progress>' + bodyContent + end +
       '<div class="fd-action">' + (v ? '<button type="button" class="button" data-action="cancel-run" data-k="' + esc(LT.id) + '">' + L("Cancel all", "Cancelar todo") + "</button>" : '<button type="button" class="button" data-action="close-run" data-k="' + esc(LT.id) + '">' + L("Close the summary", "Cerrar el resumen") + "</button>") + "</div></section>";

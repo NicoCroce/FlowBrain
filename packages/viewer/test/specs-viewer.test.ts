@@ -286,6 +286,28 @@ describe("Specifications screen", () => {
     { id: "claude-sonnet-5-5", name: "Sonnet 5.5", costByRuleUsd: 0.15 }, { id: "claude-haiku-5-5", name: "Haiku 5.5", costByRuleUsd: 0.04, costByPageUsd: { group: 0.015, write: 0.12, fix: 0.025 } }] }];
   const tick = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)); };
 
+  it("offers the latest of each family, keeps the family of a version chosen before, and says which version answered", async () => {
+    const providers = [{ id: "claude-code", name: "Claude Code", version: "9.9.9", models: [
+      { id: "opus", name: "Opus", latest: true, default: true, costByRuleUsd: 0.4 }, { id: "sonnet", name: "Sonnet", latest: true, costByRuleUsd: 0.15 }] }];
+    const local = new Map<string, string>([["flowbrain.request", JSON.stringify({ v: 1, items: [], chosen: { provider: "claude-code", model: "claude-sonnet-5-5" } })]]);
+    const calls: Array<{ url: string; body: Record<string, any> | null }> = [];
+    const status: { runs: unknown[]; jobs: unknown[] } = { runs: [], jobs: [] };
+    const fetch = (url: string, init: { body?: string }) => {
+      calls.push({ url, body: init.body ? JSON.parse(init.body) : null });
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url === "/api/agent/run" ? { run: { id: "L1" }, jobs: [] } : { ...status, providers }) });
+    };
+    const v = mount(data(), { editing: { token: "t", unapplied: [], agent: { unavailable: null, providers } }, fetch, local });
+    v.touch({ "data-action": "request", "data-k": "test|front/feat-pagos|motivo" });
+    expect(v.panel()).toContain('<option value="sonnet" selected>Sonnet · latest version</option>');
+    expect(v.panel()).toContain('<option value="opus">Opus · latest version (default)</option>');
+    status.runs = [{ id: "L1", status: "running", brains: ["front"] }];
+    status.jobs = [{ id: "t1", run: "L1", repo: "repo-web", batch: { n: 1, of: 1 }, status: "running", steps: [], usedModel: "claude-sonnet-5-6", rules: [{ brain: "front", feature: "feat-pagos", rule: "motivo" }] }];
+    v.touch({ "data-action": "request-all" });
+    await tick();
+    expect(calls.find((x) => x.url === "/api/agent/run")!.body).toMatchObject({ provider: "claude-code", model: "sonnet" });
+    expect(v.panel()).toContain("Model used: Sonnet 5.6");
+  });
+
   it("without Claude Code on the machine, the list stays and says why it is not sent: the .md is downloaded", () => {
     const v = mount(data(), { editing: { token: "t", unapplied: [], agent: { unavailable: "no se encontró Claude Code (claude) en esta máquina" } }, fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }) });
     v.touch({ "data-action": "request", "data-k": "test|feat-pagos|pagar" });

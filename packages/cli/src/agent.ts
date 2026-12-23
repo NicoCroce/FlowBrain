@@ -520,6 +520,8 @@ export interface Job {
   changes: Array<{ repo: string; files: string[] }>;
   provider?: string;
   model?: string;
+  /** The exact model that answered, said by the agent: `model` may be an alias (`opus`). */
+  usedModel?: string;
   /** If it is a batch of a run: which one, of which repo, which is of how many. */
   run?: string;
   repo?: string;
@@ -1254,6 +1256,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
           for (const x of said?.send ?? []) p.stdin!.write(`${x}\n`);
           ev.steps.forEach(step);
           if (ev.result !== undefined) t.result = ev.result;
+          if (ev.model !== undefined) t.usedModel = ev.model;
           if (ev.costUsd !== undefined) t.costUsd = ev.costUsd;
           if (ev.error !== undefined) t.error = ev.error;
           if (said?.done) {

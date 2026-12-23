@@ -19,6 +19,8 @@ export interface AgentModel {
   name: string;
   /** The one marked when choosing a provider. At most one per provider. */
   default?: boolean;
+  /** `id` is an alias, not a version: the tool resolves it to the latest model of that family it knows. */
+  latest?: boolean;
   /** Who serves it, when the agent offers models of several (OpenCode): the selector groups by it. */
   group?: string;
   /** The estimates below are only known for some models: without them the screen says there is no estimate. */
@@ -93,6 +95,8 @@ export interface AgentEvent {
   steps: string[];
   /** The final answer. */
   result?: string;
+  /** The exact model that is answering, when the agent says it: an alias (`opus`) does not tell which version it was. */
+  model?: string;
   costUsd?: number;
   /** If it ended with an error, what it said. */
   error?: string;
@@ -218,7 +222,7 @@ export const FORBIDDEN_TOOLS = [...POLICY.forbiddenCommands.map((c) => `Bash(${c
 
 /**
  * Claude Code. `command` is the executable (`claude`, or `FLOWBRAIN_AGENT` to try another one). Models go by
- * their full id in `--model`. `leadingArgs` go before every other argument: to run a script through an interpreter
+ * their alias in `--model` (dec. 379): the installed Claude Code resolves it to the latest it knows, and says which one it was. `leadingArgs` go before every other argument: to run a script through an interpreter
  * (`node agent.mjs`), which Windows cannot launch by its shebang.
  */
 export function claudeCode(command = process.env["FLOWBRAIN_AGENT"] ?? "claude", leadingArgs: string[] = []): AgentAdapter {
@@ -249,10 +253,10 @@ export function claudeCode(command = process.env["FLOWBRAIN_AGENT"] ?? "claude",
     // A wrong API key also says "run /login", but signing in does not fix it: that one is shown as it comes.
     signedOutBy: (error) => (/claude auth login|please run \/login/i.test(error) && !/api key/i.test(error) ? noSession : null),
     models: () => [
-      { id: "claude-fable-5-2", name: "Fable 5.2", costByRuleUsd: 0.9, costByFileUsd: 0.2, costByPageUsd: { group: 0.35, write: 2.7, fix: 0.55, feature: 0.5, propose: 6.0, draft: 0.55 }, costByFidelityUsd: 0.6, costByDriftUsd: 0.7 },
-      { id: "claude-opus-5-5", name: "Opus 5.5", default: true, costByRuleUsd: 0.4, costByFileUsd: 0.08, costByPageUsd: { group: 0.15, write: 1.2, fix: 0.25, feature: 0.22, propose: 2.5, draft: 0.25 }, costByFidelityUsd: 0.25, costByDriftUsd: 0.3 },
-      { id: "claude-sonnet-5-5", name: "Sonnet 5.5", costByRuleUsd: 0.15, costByFileUsd: 0.03, costByPageUsd: { group: 0.06, write: 0.45, fix: 0.09, feature: 0.08, propose: 0.95, draft: 0.09 }, costByFidelityUsd: 0.1, costByDriftUsd: 0.12 },
-      { id: "claude-haiku-5-5", name: "Haiku 5.5", costByRuleUsd: 0.04, costByFileUsd: 0.01, costByPageUsd: { group: 0.015, write: 0.12, fix: 0.025, feature: 0.02, propose: 0.25, draft: 0.025 }, costByFidelityUsd: 0.03, costByDriftUsd: 0.035 },
+      { id: "fable", name: "Fable", latest: true, costByRuleUsd: 0.9, costByFileUsd: 0.2, costByPageUsd: { group: 0.35, write: 2.7, fix: 0.55, feature: 0.5, propose: 6.0, draft: 0.55 }, costByFidelityUsd: 0.6, costByDriftUsd: 0.7 },
+      { id: "opus", name: "Opus", latest: true, default: true, costByRuleUsd: 0.4, costByFileUsd: 0.08, costByPageUsd: { group: 0.15, write: 1.2, fix: 0.25, feature: 0.22, propose: 2.5, draft: 0.25 }, costByFidelityUsd: 0.25, costByDriftUsd: 0.3 },
+      { id: "sonnet", name: "Sonnet", latest: true, costByRuleUsd: 0.15, costByFileUsd: 0.03, costByPageUsd: { group: 0.06, write: 0.45, fix: 0.09, feature: 0.08, propose: 0.95, draft: 0.09 }, costByFidelityUsd: 0.1, costByDriftUsd: 0.12 },
+      { id: "haiku", name: "Haiku", latest: true, costByRuleUsd: 0.04, costByFileUsd: 0.01, costByPageUsd: { group: 0.015, write: 0.12, fix: 0.025, feature: 0.02, propose: 0.25, draft: 0.025 }, costByFidelityUsd: 0.03, costByDriftUsd: 0.035 },
     ],
     build: (o) => ({
       command: command,
@@ -270,13 +274,14 @@ export function claudeCode(command = process.env["FLOWBRAIN_AGENT"] ?? "claude",
       stdin: o.prompt,
     }),
     readLine(line, cwd) {
-      let ev: { type?: string; result?: string; is_error?: boolean; total_cost_usd?: number };
+      let ev: { type?: string; subtype?: string; model?: string; result?: string; is_error?: boolean; total_cost_usd?: number };
       try {
         ev = JSON.parse(line) as typeof ev;
       } catch {
         return null;
       }
       const out: AgentEvent = { steps: eventSteps(ev, cwd) };
+      if (ev.type === "system" && ev.subtype === "init" && typeof ev.model === "string") out.model = ev.model;
       if (ev.type === "result") {
         if (typeof ev.result === "string") out.result = ev.result;
         if (typeof ev.total_cost_usd === "number") out.costUsd = ev.total_cost_usd;

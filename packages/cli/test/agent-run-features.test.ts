@@ -155,7 +155,7 @@ describe("feature run", () => {
 
   it("describes and proposes, writes only drafts and measures in them what got done", async () => {
     const items = [describeItem("shop", "feat-envios"), describeItem("shop", "feat-deja"), propose("admin"), propose("vacio")].map(({ feature: feature, ...x }) => (feature ? { ...x, feature: feature } : x));
-    const r = await httpRequest("POST", "/api/agent/run", { type: "feature", items, provider: "claude-code", model: "claude-sonnet-5-5" });
+    const r = await httpRequest("POST", "/api/agent/run", { type: "feature", items, provider: "claude-code", model: "sonnet" });
     expect(r.status).toBe(200);
     expect((r.json["run"] as Tr)["type"]).toBe("feature");
     const { jobs: jobs } = await waitBatch((r.json["run"] as Tr)["id"]);
