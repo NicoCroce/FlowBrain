@@ -1,5 +1,6 @@
 import { cmpTuple, stringifyCompact } from "../canonical.js";
 import { CONFIDENCE, type Status, type GraphEdge, type GraphNode, type Verb } from "../schema.js";
+import { reachedTypes } from "../contract-types.js";
 import type { Context } from "./context.js";
 
 export const PROJECTIONS = ["summary", "relations", "contract", "full"] as const;
@@ -19,8 +20,17 @@ export interface ProjectedEdge {
 }
 
 export interface ExpandedType {
+  /** Its fields; `null` when it is not an object by itself (a list, a union, a scalar): the shapes it names are in `types`. */
   shape: Record<string, string> | null;
   name: string;
+  /** The other shapes it reaches (the item of a list, a nested object), all the way down. */
+  types?: Record<string, Record<string, string>>;
+  /** Validations by shape and field, as the code says them (`min 1`, `email`, `default 10`). */
+  rules?: Record<string, Record<string, string[]>>;
+  /** Validations of the whole value (a body that is just an email). */
+  validates?: string[];
+  /** Where it is declared (`repo:path#Ln`): its schema. */
+  declaredIn?: string;
 }
 
 export interface ProjectedEndpoint {
@@ -32,6 +42,10 @@ export interface ProjectedEndpoint {
   response: ExpandedType | null;
   /** Query parameters, if the contract brings them. */
   query?: ExpandedType;
+  /** Path parameters, if a schema declares them. */
+  params?: ExpandedType;
+  /** It is known to receive nothing. Without it, a `null` request is one that could not be read. */
+  noInput?: true;
   path: string;
   /** `CRON`: when it runs. */
   schedule?: string;
@@ -87,9 +101,22 @@ function edgesOf(ctx: Context, id: string): ProjectedEdge[] {
   );
 }
 
-function expand(ctx: Context, svc: string, name: string | null): ExpandedType | null {
-  if (name === null) return null;
-  return { shape: ctx.contracts.get(svc)?.types[name] ?? null, name: name };
+type Side = "request" | "query" | "params" | "response";
+type SideData = { declared_in?: Partial<Record<Side, string>>; validates?: Partial<Record<Side, string[]>> };
+
+function expand(ctx: Context, svc: string, name: string | null | undefined, side: Side, a: SideData): ExpandedType | null {
+  if (!name) return null;
+  const c = ctx.contracts.get(svc);
+  const { types, rules } = c ? reachedTypes(name, c) : { types: {}, rules: {} };
+  const { [name]: shape, ...others } = types;
+  return {
+    shape: shape ?? null,
+    name: name,
+    ...(Object.keys(others).length ? { types: others } : {}),
+    ...(Object.keys(rules).length ? { rules } : {}),
+    ...(a.validates?.[side] ? { validates: a.validates[side] } : {}),
+    ...(a.declared_in?.[side] ? { declaredIn: a.declared_in[side] } : {}),
+  };
 }
 
 /** Endpoints of a svc (from its contract), with expanded types and who calls them. */
@@ -99,17 +126,19 @@ export function endpointsOf(ctx: Context, svc: string): ProjectedEndpoint[] {
     if (e.verb !== "contains") continue;
     const n = ctx.node.get(e.to);
     if (n?.type !== "endpoint") continue;
-    const a = n.attributes as { evidence: string; method: string; request: string | null; response: string | null; path: string; query?: string; schedule?: string; proto?: string };
-    const query = a.query ? expand(ctx, svc, a.query) : null;
+    const a = n.attributes as { evidence: string; method: string; request: string | null; response: string | null; path: string; query?: string; params?: string; no_input?: true; schedule?: string; proto?: string } & SideData;
+    const query = expand(ctx, svc, a.query, "query", a), params = expand(ctx, svc, a.params, "params", a);
     const calledBy = [...new Set((ctx.incoming.get(svc) ?? []).filter((x) => x.endpoint === n.id).map((x) => x.from))].sort();
     out.push({
       evidence: a.evidence,
       id: n.id,
       called_by: calledBy,
       method: a.method,
-      request: expand(ctx, svc, a.request),
-      response: expand(ctx, svc, a.response),
+      request: expand(ctx, svc, a.request, "request", a),
+      response: expand(ctx, svc, a.response, "response", a),
       ...(query ? { query } : {}),
+      ...(params ? { params } : {}),
+      ...(a.no_input ? { noInput: true as const } : {}),
       path: a.path,
       ...(a.schedule ? { schedule: a.schedule } : {}),
       ...(a.proto ? { proto: a.proto } : {}),

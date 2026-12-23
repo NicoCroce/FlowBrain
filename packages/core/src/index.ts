@@ -9,6 +9,7 @@ export * from "./platform.js";
 export * from "./engine/context.js";
 export * from "./engine/graph-io.js";
 export * from "./engine/cards-io.js";
+export * from "./contract-types.js";
 export * from "./engine/projection.js";
 export * from "./engine/paginate.js";
 export * from "./engine/tools.js";

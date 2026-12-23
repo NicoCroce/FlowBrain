@@ -1,12 +1,13 @@
 import { readText } from "./read-text.js";
 import { dirname, join, resolve } from "node:path";
 import ts from "typescript";
-import { cmp, cleanUrl, normalizePath, toPosix, normalizeEol } from "@flowbrain/core";
+import { IS_TEST, cmp, cleanUrl, normalizePath, toPosix, normalizeEol } from "@flowbrain/core";
 import { tsRoot } from "./ts-paths.js";
 import { analyzeUrl, type Part } from "./url.js";
 import { everyMs, isCron, readProtos, rpcOf, cronPath, grpcPath, protoService, type ProtoService } from "./entrypoints.js";
 import { libraryByAliasOf, librariesByAlias } from "./alias.js";
 import { MINIMAL_LIB, MINIMAL_LIB_PATH } from "./minimal-lib.js";
+import { readContracts } from "./ts-contracts.js";
 import { routesFolders, endpointNuxt, layoutsOf, fileRoute, type RoutesFolder, type FileRoute } from "./file-routes.js";
 import {
   type SymbolRef,
@@ -4541,6 +4542,9 @@ function extract(repo: SourceRepo, progress?: (fraction: number) => void): Extra
       if (n && protos.messages[n]) (out.shapes[pkg] ??= {})[n] ??= protos.messages[n]!;
     }
   }
+  // What each route receives and returns (dec. 370), once the shapes of every file are in.
+  out.rules = {};
+  out.routeContracts = readContracts({ checker, sources: sources.filter((sf) => !IS_TEST.test(rel(sf))), rel, line, packageOf: (f) => packageOf(repo, f), ofRepo, shapes: out.shapes, rules: out.rules });
   // Contract events: those of unambiguous form, and doubtful ones only if the same key is published and consumed in the
   // repo.
   const publishedVersions = new Set(seenMessages.filter((m) => m.direction === "publishes").map((m) => m.key));

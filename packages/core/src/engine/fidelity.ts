@@ -386,7 +386,7 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
           task("wrapper", "agent", `${howMany(fileEntry.http, "HTTP endpoint", "HTTP endpoints")} in a language whose wrapping (middleware, guards, interceptors) the index cannot read`, HOW_TO_RESOLVE.wrapper);
         }
       }
-      if (fileEntry.noResponse.length) task("contract", "agent", `${howMany(fileEntry.noResponse.length, "endpoint", "endpoints")} with an unknown return type (${refs([...fileEntry.noResponse].sort(cmp))})`, "Teach the index to read the response type, with an extractor.");
+      if (fileEntry.noResponse.length) task("contract", "agent", `${howMany(fileEntry.noResponse.length, "endpoint", "endpoints")} with an unknown return type (${refs([...fileEntry.noResponse].sort(cmp))})`, "Teach the index what they return, with an extractor (`endpoints` with `response`, and `request` if it is missing too).");
     }
 
     // Reading (dec. 278): only applies if the parser left gaps in the file; counts the repo's imports that did resolve.

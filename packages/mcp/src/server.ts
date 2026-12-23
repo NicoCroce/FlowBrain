@@ -283,7 +283,7 @@ export function createServer(get: () => Promise<Context>, multi?: Multi): McpSer
   server.registerTool(
     "contract_of",
     {
-      description: "Endpoints and events of a service, with request/response types expanded and who calls each endpoint.",
+      description: "Endpoints and events of a service: what each one receives (body, query, path parameters) and returns, with every field, nested type and validation, where its schema is declared (`declaredIn`) and who calls it. `noInput`: it is known to receive nothing; a `null` request without it could not be read.",
       inputSchema: {
         node: z.string().min(1).describe("id of a svc or an endpoint"),
         endpoint: z.string().optional().describe("filter one endpoint: \"METHOD /path\""),

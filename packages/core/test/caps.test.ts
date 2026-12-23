@@ -41,6 +41,7 @@ const ALLOWED: Record<string, { howMany: number; reason: string }> = {
   "packages/parsers/src/php-parser.ts": { howMany: 3, reason: "text of the receiver of an unresolved call (60 characters); 6 candidates named in that unresolved call (the gap stays the same); `depth < 4` when following the classes that extend an implementation of an interface (it existed before the English rename as `prof < 4`, but the pattern did not see that name)" },
   "packages/parsers/src/repo.ts": { howMany: 3, reason: "MAX_BYTES_CODE/MAX_BYTES_DATA: files that are not parsed; the full list goes to `_build/listing` and `coverage.unreadFiles`; 5 examples per notice with \"… (N more)\" (dec. 268)" },
   "packages/parsers/src/types.ts": { howMany: 1, reason: "the package name of a `@scope/x` module" },
+  "packages/parsers/src/ts-contracts.ts": { howMany: 2, reason: "recursion guards when following the constants a request is read from (`depth < 3`) and the chain a procedure is built with (`depth < 5`): past them the side stays unread and says so" },
   "packages/parsers/src/ts-parser.ts": { howMany: 12, reason: "texts of calls, receivers and evidence (60 to 80 characters); 5 recursion guards when resolving a re-exported declaration, an alias, a wrapped call and a schedule object (`depth < 2|3|4`; they were `prof` before the rename and the pattern did not see them: not new caps)" },
 };
 

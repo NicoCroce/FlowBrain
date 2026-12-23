@@ -200,6 +200,13 @@ export interface RawEndpoint {
   response: string | null;
   /** Type of the query parameters, if the parser determines it. */
   query?: string | null;
+  /** Type of the path parameters, if a schema declares it. */
+  params?: string | null;
+  /** It is known to receive nothing. */
+  noInput?: true;
+  /** Where each side's schema is declared. */
+  at?: RouteContract["at"];
+  validates?: RouteContract["validates"];
   file: string;
   line: number;
   /**
@@ -406,6 +413,29 @@ export interface RawInfra {
 }
 
 export type Shape = Record<string, string>;
+/** Validations of each field of a shape, as the code says them (`min 1`, `email`, `default 10`). */
+export type Rules = Record<string, string[]>;
+
+/** What a place of the code (a procedure, a route registration, a handler) says its route receives and returns. */
+export interface RouteContract {
+  package: string;
+  file: string;
+  /** Lines it covers: it belongs to the endpoint whose evidence or registration falls there. */
+  line: number;
+  end: number;
+  /** Only for that method; without it, for any. */
+  method?: string;
+  request?: string;
+  query?: string;
+  params?: string;
+  response?: string;
+  /** It is known to receive nothing (a tRPC procedure without `.input`). */
+  noInput?: true;
+  /** Where each side is declared (its schema); with a place and no type, it was seen and could not be read. */
+  at?: Partial<Record<"request" | "query" | "params" | "response", { file: string; line: number }>>;
+  /** Validations of a whole side (`z.string().email()` as the only input): those of its fields go with the shape. */
+  validates?: Partial<Record<"request" | "query" | "params" | "response", string[]>>;
+}
 
 /** What an external effect does, by the provider that runs it. `library`: an unclassified third-party dependency. */
 export const EFFECT_CATEGORIES = ["mail", "storage", "payments", "messaging", "cache", "ai", "external_http", "library"] as const;
@@ -455,6 +485,10 @@ export interface Extraction {
   infra?: RawInfra[];
   /** Declared type shapes, by package and name. */
   shapes: Record<string, Record<string, Shape>>;
+  /** Validations of the shapes' fields, by package and shape. */
+  rules?: Record<string, Record<string, Rules>>;
+  /** What the code says each route receives and returns: joined to the endpoints once all of them are known. */
+  routeContracts?: RouteContract[];
   /** Packages whose endpoints this parser declares with authority (OpenAPI). */
   authoritative: string[];
   /** External effects: SDKs, libraries that run something and third-party APIs. */

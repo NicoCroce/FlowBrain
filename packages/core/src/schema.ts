@@ -342,6 +342,14 @@ export const ContractSchema = z
           response: z.string().nullable(),
           /** Type of the query parameters; absent if not determined. */
           query: z.string().optional(),
+          /** Type of the path parameters, if a schema declares it. */
+          params: z.string().optional(),
+          /** It is known to receive nothing: not the same as a `request` that could not be read. */
+          no_input: z.literal(true).optional(),
+          /** Where each side is declared (`repo:path#Ln`): its schema. With a place and no type, it was seen and could not be read. */
+          declared_in: z.record(z.enum(["request", "query", "params", "response"]), z.string()).optional(),
+          /** Validations of a whole side (a body that is just an email); those of its fields go in `rules`. */
+          validates: z.record(z.enum(["request", "query", "params", "response"]), z.array(z.string())).optional(),
           /** CRON: when it runs, as the code says it (`0 3 * * *`, `every 5000 ms`, `daily`). */
           schedule: z.string().optional(),
           /** GRPC: where the rpc is declared in the `.proto` (`repo:path#Ln`). */
@@ -383,6 +391,8 @@ export const ContractSchema = z
         .strict(),
     ),
     types: z.record(z.string(), z.record(z.string(), z.string())),
+    /** Validations of each field of `types`, as the code says them (`min 1`, `email`, `default 10`). */
+    rules: z.record(z.string(), z.record(z.string(), z.array(z.string()))).optional(),
   })
   .strict();
 

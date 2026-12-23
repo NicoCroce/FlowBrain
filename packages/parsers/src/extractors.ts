@@ -52,7 +52,8 @@ import { EFFECT_CATEGORIES, packageOf, type WrapperScope, type EffectCategory, t
  *   "references":   [{ "from": { "file": "src/Orders.go", "symbol": "OrdersHandler.Create" }, "toward": { "file":
  * "src/types.go", "symbol": "OrderStatus" }, "line": 30 }],
  *   "endpoints":    [{ "method": "POST", "path": "/orders", "file": "src/routes.go", "line": 12, "handler": { "file":
- * "src/Orders.go", "symbol": "OrdersHandler.Create" } }],
+ * "src/Orders.go", "symbol": "OrdersHandler.Create" }, "request": { "amount": "number", "note?": "string" }, "response":
+ * "Order" }],
  *   "calls":        [{ "file": "src/api.ts", "line": 30, "method": "GET", "path": "/orders/{id}", "base": "API_URL" },
  * { "file": "…", "line": 9, "method": "POST", "path": "/v1/charges", "host": "api.stripe.com", "request": { "amount":
  * "number", "note?": "string" }, "response": { "id": "string" } }],
@@ -826,12 +827,25 @@ export async function runExtractors(brainRoot: string, repoId: string, repo: Sou
       // With `handler`, the endpoint's evidence moves to the method that serves it (as the parsers do): the walk and
       // the trace start from there. The package remains that of the route declaration.
       const where = sh ? { file: h!["file"] as string, line: sh.line, declared: { file: d["file"] as string, line: d["line"] as number } } : { file: d["file"] as string, line: d["line"] as number };
-      const e = { package: packageOf(repo, d["file"] as string), method: (d["method"] as string).toUpperCase(), path: normalPath(d["path"] as string), request: isText(d["request"]) ? d["request"] : null, response: isText(d["response"]) ? d["response"] : null, ...where, origin: "extractor" as const };
+      const pkgE = packageOf(repo, d["file"] as string);
+      // What it receives and returns: the name of a type, or its fields (`{ "amount": "number", "note?": "string" }`).
+      const side = (k: "request" | "response" | "query"): string | null => {
+        const v = d[k];
+        if (isText(v)) return v;
+        if (!v || typeof v !== "object" || Array.isArray(v) || !Object.values(v).every(isText)) return null;
+        const name = `${(d["method"] as string).toUpperCase()} ${normalPath(d["path"] as string)}:${k}`;
+        (x.shapes[pkgE] ??= {})[name] = v as Shape;
+        return name;
+      };
+      const query = side("query");
+      const e = { package: pkgE, method: (d["method"] as string).toUpperCase(), path: normalPath(d["path"] as string), request: side("request"), response: side("response"), ...(query ? { query } : {}), ...where, origin: "extractor" as const };
       const already = x.endpoints.find((y) => y.package === e.package && y.method === e.method && y.path === e.path);
       // If the parser already had it, the extractor corrects where it is served. The evidence becomes the one the
       // extractor says: the endpoint keeps its origin.
       if (already && sh && ofParser.endpoints.has(already)) x.endpoints[x.endpoints.indexOf(already)] = { ...already, ...where, origin: "extractor" };
       else if (!already) x.endpoints.push(e);
+      const kept = already && x.endpoints.find((y) => y.package === e.package && y.method === e.method && y.path === e.path);
+      if (kept) for (const k of ["request", "response", "query"] as const) if (e[k]) kept[k] = e[k]!;
       inf.accepted.endpoints++;
     }
     for (const d of list(output["calls"])) {

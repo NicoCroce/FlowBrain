@@ -1,7 +1,7 @@
 import { readText } from "./read-text.js";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { INDEX_VERSION, secretsNotice, type SecretFinding, maskWithReport, maskSecrets, writeAtomic, type Layer, type RepoPackage, warn, type Progress, IS_TEST, applyDeclaredCalls, CALLS_FILE, readBrainCalls, declaredHttpOf, relativePosix, normalizeEol, cmp, cmpTuple, commitOf, QueryError, FrontmatterSchema, parsePage, stringifyCanonical, endpointId, type Contract } from "@flowbrain/core";
+import { INDEX_VERSION, shapesIn, secretsNotice, type SecretFinding, maskWithReport, maskSecrets, writeAtomic, type Layer, type RepoPackage, warn, type Progress, IS_TEST, applyDeclaredCalls, CALLS_FILE, readBrainCalls, declaredHttpOf, relativePosix, normalizeEol, cmp, cmpTuple, commitOf, QueryError, FrontmatterSchema, parsePage, stringifyCanonical, endpointId, type Contract } from "@flowbrain/core";
 import { completeLearnedAccesses } from "./learned-accesses.js";
 import { runExtractors, EXTRACTORS_REPORT_PATH, type ExtractorReport, type ExtractorsOptions } from "./extractors.js";
 import { uncommittedChanges, readRepo, prunePackages } from "./repo.js";
@@ -12,7 +12,7 @@ import { baseParser } from "./base/index.js";
 import { applyRepoProfile, PROFILE_REPORT_PATH, type ProfileReport } from "./profile/index.js";
 import { schemaParser } from "./schema-parser.js";
 import { infraParser } from "./infra-parser.js";
-import type { CallFields, Extraction, Shape, RawInfra, RepoListing, RawCall, Parser, SourceRepo } from "./types.js";
+import type { RouteContract, Rules, CallFields, Extraction, Shape, RawInfra, RepoListing, RawCall, Parser, SourceRepo } from "./types.js";
 import { packageOf } from "./types.js";
 import { librariesByAlias } from "./alias.js";
 import { IS_TEST_CODE, LOOKS_TEST, testCases } from "./test-cases.js";
@@ -304,6 +304,8 @@ export function merge(xs: Extraction[]): Extraction {
     sum(out.navigations, (x.navigations ?? []).filter((n) => !isTestFile(n.file)));
     if (x.base) sum((out.base ??= []), x.base);
     for (const [p, fs] of Object.entries(x.shapes)) Object.assign((shapes[p] ??= {}), fs);
+    for (const [p, fs] of Object.entries(x.rules ?? {})) Object.assign(((out.rules ??= {})[p] ??= {}), fs);
+    if (x.routeContracts) sum((out.routeContracts ??= []), x.routeContracts);
   }
   out.files = [...files.values()].sort((a, b) => cmp(a.path, b.path));
   const unique = new Map<string, Extraction["endpoints"][number]>();
@@ -312,6 +314,31 @@ export function merge(xs: Extraction[]): Extraction {
   }
   out.endpoints = out.endpoints.filter((e) => unique.get(key(e)) === e);
   return out;
+}
+
+/**
+ * Joins what the code says each route receives and returns (`routeContracts`) to its endpoint, by where it is served and
+ * where it is registered. It only fills what is missing: what the parser, a spec or an extractor already said wins, and
+ * the innermost place wins over the one that contains it.
+ */
+export function joinRouteContracts(x: Extraction): void {
+  const byFile = new Map<string, RouteContract[]>();
+  for (const r of x.routeContracts ?? []) byFile.set(r.file, [...(byFile.get(r.file) ?? []), r]);
+  for (const e of x.endpoints) {
+    const places = [{ file: e.file, line: e.line }, ...(e.declared ? [e.declared] : [])];
+    for (const p of places) {
+      const rs = (byFile.get(p.file) ?? []).filter((r) => r.line <= p.line && p.line <= r.end && (!r.method || r.method === e.method)).sort((a, b) => a.end - a.line - (b.end - b.line) || b.line - a.line);
+      for (const r of rs) {
+        for (const k of ["request", "query", "params", "response"] as const) {
+          if (e[k]) continue;
+          if (r[k]) e[k] = r[k];
+          if (r.validates?.[k]) e.validates = { ...e.validates, [k]: r.validates[k] };
+          if (r.at?.[k] && !e.at?.[k]) e.at = { ...e.at, [k]: r.at[k] };
+        }
+        if (r.noInput && !e.request && !e.query) e.noInput = true;
+      }
+    }
+  }
 }
 
 const isParam = (s: string) => s.startsWith("{") && s.endsWith("}");
@@ -445,6 +472,7 @@ export async function index(
   markOnFailureByText(repo, x);
   // Wrapper of each endpoint (middleware, guards, validation…), in any language, and what the extractors correct.
   repoWrappers(repo, x);
+  joinRouteContracts(x);
   profile.wrappers();
   applyExtractorWrappers(repo, x);
   // Calls equal to already recognized accesses that the parser or the extractor did not see (dec. 245).
@@ -548,7 +576,7 @@ export async function index(
               ? "base-sintactica"
               : "ts-parser";
     const packageEndpoints = eps
-        .map((e) => ({ evidence: ev(e.file, e.line), method: e.method as Contract["endpoints"][number]["method"], request: e.request, response: e.response, path: e.path, ...(e.origin === "extractor" || e.origin === "profile" ? { origin: e.origin } : {}), ...(e.query ? { query: e.query } : {}), ...(e.schedule ? { schedule: e.schedule } : {}), ...(e.proto ? { proto: ev(e.proto.file, e.proto.line) } : {}), ...(e.wraps?.length ? { wraps: e.wraps.map((w) => ({ name: w.name, role: w.role, scope: w.scope, evidence: ev(w.file, w.line), ...(w.symbol ? { symbol: `${repoId}:${w.symbol}` } : {}), ...(w.origin ? { origin: w.origin } : {}) })) } : {}) }))
+        .map((e) => ({ evidence: ev(e.file, e.line), method: e.method as Contract["endpoints"][number]["method"], request: e.request, response: e.response, path: e.path, ...(e.origin === "extractor" || e.origin === "profile" ? { origin: e.origin } : {}), ...(e.query ? { query: e.query } : {}), ...(e.params ? { params: e.params } : {}), ...(e.noInput ? { no_input: true as const } : {}), ...(e.validates ? { validates: e.validates } : {}), ...(e.at ? { declared_in: Object.fromEntries(Object.entries(e.at).map(([k, p]) => [k, ev(p.file, p.line)])) } : {}), ...(e.schedule ? { schedule: e.schedule } : {}), ...(e.proto ? { proto: ev(e.proto.file, e.proto.line) } : {}), ...(e.wraps?.length ? { wraps: e.wraps.map((w) => ({ name: w.name, role: w.role, scope: w.scope, evidence: ev(w.file, w.line), ...(w.symbol ? { symbol: `${repoId}:${w.symbol}` } : {}), ...(w.origin ? { origin: w.origin } : {}) })) } : {}) }))
         .sort((a, b) => cmpTuple([a.path, a.method], [b.path, b.method]));
     // A service with two packages (its entries in two folders) has a single contract: the endpoints are added, without
     // repeating method and path (the first package's wins).
@@ -791,9 +819,17 @@ export async function index(
     const shapes: Record<string, Shape> = {};
     for (const s of [...services].reverse()) if (s.svc === c.svc) Object.assign(shapes, x.shapes[s.package] ?? {});
     const names = new Set<string>();
-    for (const e of c.endpoints) for (const n of [e.request, e.response, e.query]) for (const part of (n ?? "").split(" | ")) if (part) names.add(part.replace(/\[\]$/, ""));
+    for (const e of c.endpoints) for (const n of [e.request, e.response, e.query, e.params]) for (const part of shapesIn(n ?? "", shapes)) names.add(part);
     for (const a of finalEdges) if (a.from === c.svc && a.data) names.add(a.data);
-    for (const n of [...names].sort(cmp)) if (shapes[n]) c.types[n] = shapes[n]!;
+    // And those the fields of each one name, all the way down: a nested object is also part of the contract.
+    for (const n of names) for (const t of Object.values(shapes[n] ?? {})) for (const m of shapesIn(t, shapes)) names.add(m);
+    const rules: Record<string, Rules> = {};
+    for (const s of [...services].reverse()) if (s.svc === c.svc) Object.assign(rules, x.rules?.[s.package] ?? {});
+    for (const n of [...names].sort(cmp)) {
+      if (!shapes[n]) continue;
+      c.types[n] = shapes[n]!;
+      if (rules[n]) (c.rules ??= {})[n] = rules[n]!;
+    }
   }
 
   // ---------- Schema: only tables with a page; a foreign key stays if its target also has one ---------- The physical

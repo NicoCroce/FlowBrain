@@ -550,7 +550,8 @@ ${ENGINES_HOW.split("\n").map((l) => (l ? `   ${l}` : l)).join("\n")}
      "references":  [{ "from": { "file": "src/orders/handler.go", "symbol": "OrdersHandler.Create" },
                         "toward": { "file": "src/orders/types.go", "symbol": "OrderStatus" }, "line": 30 }],
      "endpoints":    [{ "method": "POST", "path": "/api/orders", "file": "src/routes.go", "line": 12,
-                        "handler": { "file": "src/orders/handler.go", "symbol": "OrdersHandler.Create" } }],
+                        "handler": { "file": "src/orders/handler.go", "symbol": "OrdersHandler.Create" },
+                        "request": { "amount": "number", "note?": "string" }, "response": { "id": "string", "status": "string" } }],
      "calls":     [{ "file": "src/api/orders.ts", "line": 30, "method": "GET", "path": "/orders/{id}", "base": "API_URL" },
                       { "file": "src/payments/stripe.go", "line": 18, "method": "POST", "path": "/v1/charges", "host": "api.stripe.com",
                         "sends": { "amount": "number", "currency": "string", "note?": "string" }, "expects": { "id": "string" } }],
@@ -612,6 +613,11 @@ ${ENGINES_HOW.split("\n").map((l) => (l ? `   ${l}` : l)).join("\n")}
      by a method somewhere else (\`r.POST("/x", h.Create)\`, \`path("x/", views.create)\`, \`get "/x", to: "x#create"\`),
      say which one with \`handler\` (a symbol that exists): the flow and the trace start from there. Without
      \`handler\`, the method is the one that contains the line or the one that starts up to 40 lines after it.
+     Say also what it receives and returns: \`request\` (the body), \`query\` and \`response\`, each one the name of a
+     type the index knows or its fields (field → type, \`?\` at the end of the field if it is optional). It is what
+     Contracts and \`contract_of\` show of the endpoint. In an endpoint the parser already has, yours completes or
+     corrects that side only: check first which ones lack \`request\` or \`response\` in
+     \`_build/contracts/<svc>.json\` (with \`no_input\` it is known to receive nothing) and declare those.
    - A **call** with \`host\` goes to that system (a third party, like a payment gateway, or one of your own services by
      its host name); without \`host\`, it is resolved by its path against the known endpoints.
      With \`sends\`, \`query\` and \`expects\` (field → type, \`?\` at the end of the field if it is optional) it says what
