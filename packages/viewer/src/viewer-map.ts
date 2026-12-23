@@ -639,7 +639,7 @@ ${CRUMBS_JS}  var cards = D.features || [], deps = D.dependencies || [], BRAINS 
       else if ((m = /^\/graph\/(.+)$/.exec(h))) V.focus(m[1]);
       return;
     }
-    if (view === "fidelity") { window.fidelityBrain.show(); window.scrollTo(0, 0); return; }
+    if (view === "fidelity") { if (!window.fidelityBrain.show((m = /^\/fidelity\/(.+)$/.exec(h)) ? m[1] : "")) window.scrollTo(0, 0); return; }
     if (view === "contracts") { if (!window.contractsBrain.show((m = /^\/contracts\/(.+)$/.exec(h)) ? m[1] : "")) window.scrollTo(0, 0); return; }
     if (view === "drafts") { window.draftsBrain.show(); window.scrollTo(0, 0); return; }
     // The screen reads the raw hash (the id carries what the router would decode) and scrolls by itself.

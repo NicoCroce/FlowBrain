@@ -145,12 +145,12 @@ describe("fidelity batches", () => {
   });
 
   it("a requested gap is resolved when no gap of that relation cites its lines", () => {
-    const requestText = { tasks: [{ signal: "http" as const, what: "x", lines: [5] }] };
+    const requestText = { tasks: [{ signal: "http" as const, kind: "no_path" as const, places: [], what: "x", lines: [5] }] };
     expect(resolvedFidelity(undefined, requestText)).toBe(false);
     expect(resolvedFidelity({ tasks: [] }, requestText)).toBe(true);
-    expect(resolvedFidelity({ tasks: [{ signal: "http", what: "x", do: "", resolves: "person", lines: [9] }] }, requestText)).toBe(true);
-    expect(resolvedFidelity({ tasks: [{ signal: "http", what: "x", do: "", resolves: "person", lines: [5, 9] }] }, requestText)).toBe(false);
-    expect(resolvedFidelity({ tasks: [{ signal: "data", what: "x", do: "", resolves: "agent", lines: [] }] }, { tasks: [{ signal: "data", what: "x", lines: [] }] })).toBe(false);
+    expect(resolvedFidelity({ tasks: [{ signal: "http", kind: "no_path" as const, places: [], what: "x", do: "", resolves: "person", lines: [9] }] }, requestText)).toBe(true);
+    expect(resolvedFidelity({ tasks: [{ signal: "http", kind: "no_path" as const, places: [], what: "x", do: "", resolves: "person", lines: [5, 9] }] }, requestText)).toBe(false);
+    expect(resolvedFidelity({ tasks: [{ signal: "data", kind: "no_columns" as const, places: [], what: "x", do: "", resolves: "agent", lines: [] }] }, { tasks: [{ signal: "data", what: "x", lines: [] }] })).toBe(false);
   });
 });
 
@@ -202,8 +202,8 @@ describe("fidelity run", () => {
     expect(await wrong({ ...one, score: 101 })).toBe(400);
     expect(await wrong({ ...one, tasks: [] })).toBe(400);
     expect(await wrong({ ...one, tasks: [{ signal: "otra", what: "x", lines: [] }] })).toBe(400);
-    expect(await wrong({ ...one, tasks: [{ signal: "http", what: "dos\nlíneas", lines: [] }] })).toBe(400);
-    expect(await wrong({ ...one, tasks: [{ signal: "http", what: "x", lines: [0] }] })).toBe(400);
+    expect(await wrong({ ...one, tasks: [{ signal: "http", kind: "no_path" as const, places: [], what: "dos\nlíneas", lines: [] }] })).toBe(400);
+    expect(await wrong({ ...one, tasks: [{ signal: "http", kind: "no_path" as const, places: [], what: "x", lines: [0] }] })).toBe(400);
     expect((await httpRequest("POST", "/api/agent/run", { type: "fidelity", files: [one, one] })).status).toBe(400);
     const many = Array.from({ length: 3001 }, (_, i) => ({ ...one, file: `${R}:src/a${i}.ts` }));
     const r = await httpRequest("POST", "/api/agent/run", { type: "fidelity", files: many });

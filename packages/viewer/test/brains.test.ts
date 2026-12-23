@@ -95,10 +95,10 @@ describe("multi-brain viewer", () => {
 
   it("fidelity: each row says which brain it is from, with prefixed ids; a brain without an index contributes no rows", () => {
     const frontWithFile: Graph = { ...front, nodes: [...front.nodes, node("repo-shop:src/api.ts", "file"), node("feat-pedidos", "feat")] };
-    const row = { file: "repo-shop:src/api.ts", score: 50, coverage: 50, confidence: 85, byOrigin: { parser: 1, extractor: 1 }, language: "ts", layer: "otros", features: ["feat-pedidos"], signals: { http: { ok: 1, total: 2 } }, gaps: ["1 llamada HTTP sin ruta (L9)"], tasks: [{ signal: "http" as const, what: "1 llamada HTTP cuya ruta no se pudo leer", do: "Escribir la ruta.", resolves: "person" as const, lines: [9] }] };
+    const row = { file: "repo-shop:src/api.ts", score: 50, coverage: 50, confidence: 85, byOrigin: { parser: 1, extractor: 1 }, language: "ts", layer: "otros", features: ["feat-pedidos"], signals: { http: { ok: 1, total: 2 } }, gaps: ["1 llamada HTTP sin ruta (L9)"], tasks: [{ signal: "http" as const, kind: "no_path" as const, places: [{ line: 9, symbol: "crear", node: "feat-pedidos" }], what: "1 llamada HTTP cuya ruta no se pudo leer", do: "Escribir la ruta.", resolves: "person" as const, lines: [9] }] };
     const d = brainsData([{ ...brains[0]!, graph: frontWithFile, fidelity: { files: [row], uncertain: [{ file: "repo-shop:datos.json", reason: "none" as const, language: "json", layer: "otros", features: [] }] } }, brains[1]!], crossings, []);
     expect(d.fidelity).toEqual({
-      files: [{ to: "front/repo-shop:src/api.ts", c: 0, p: 50, cf: 85, o: { parser: 1, extractor: 1 }, l: "ts", k: "otros", f: ["front/feat-pedidos"], s: { http: [1, 2] }, t: [["http", 1, "1 llamada HTTP cuya ruta no se pudo leer", "Escribir la ruta.", [9]]] }],
+      files: [{ to: "front/repo-shop:src/api.ts", c: 0, p: 50, cf: 85, o: { parser: 1, extractor: 1 }, l: "ts", k: "otros", f: ["front/feat-pedidos"], s: { http: [1, 2] }, t: [["http", 1, "1 llamada HTTP cuya ruta no se pudo leer", "Escribir la ruta.", [9], "no_path", [{ l: 9, s: "crear", n: "front/feat-pedidos" }]]] }],
       uncertain: [{ to: "repo-shop:datos.json", m: 0, l: "json", k: "otros", f: [], c: 0 }],
       extractors: [],
       plan: { rules: expect.any(Array), as: expect.objectContaining({ http: expect.stringContaining("calls.yaml") }), closing: expect.any(Array) },

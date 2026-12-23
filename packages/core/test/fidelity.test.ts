@@ -101,12 +101,15 @@ describe("tasks: what to do to reach 100", () => {
   it("each gap says what happens, what to do, who resolves it and on which lines", () => {
     expect(de("web/Orders.tsx").tasks).toEqual([]);
     expect(de("api/service.ts").tasks).toEqual([
-      { signal: "calls", resolves: "person", lines: [6], what: "1 call whose target method is unknown: the code does not say it with types", do: expect.stringContaining("calls.yaml") },
-      { signal: "data", resolves: "agent", lines: [8], what: "Touches 1 table the brain does not know (auditoria)", do: expect.any(String) },
+      { signal: "calls", resolves: "person", kind: "unresolved", lines: [6], places: [{ line: 6, symbol: "buscar", call: "repo.traer" }], what: "1 call whose target method is unknown: the code does not say it with types", do: expect.stringContaining("calls.yaml") },
+      { signal: "data", resolves: "agent", kind: "no_page", lines: [8], places: [{ line: 8, symbol: "buscar", call: "auditoria" }], what: "Touches 1 table the brain does not know (auditoria)", do: expect.any(String) },
     ]);
     expect(de("web/api.ts").tasks.map((t) => [t.signal, t.resolves, t.lines])).toEqual([["http", "person", [14]]]);
     expect(de("api/orders.ts").tasks.map((t) => [t.signal, t.resolves])).toEqual([["inputs", "agent"], ["contract", "agent"]]);
     expect(de("web/Ayuda.tsx").tasks.map((t) => t.signal)).toEqual(["screens"]);
+    // What has no line of its own says which endpoint or screen it is about (dec. 372).
+    expect(de("api/orders.ts").tasks.map((t) => [t.kind, t.places.length, t.places.every((q) => q.node?.includes(":"))])).toEqual([["no_reach", 1, true], ["no_response", 1, true]]);
+    expect(de("web/Ayuda.tsx").tasks[0]!.places).toHaveLength(1);
   });
 
   it("plan for the model: tasks per file, how each type is resolved and what to run at the end", () => {

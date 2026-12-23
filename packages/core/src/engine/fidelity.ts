@@ -1,7 +1,7 @@
 import { profileNotices } from "./profile.js";
 import { cmp } from "../canonical.js";
 import { layerOf, NO_LAYER } from "../layers.js";
-import { unresolvedDispatches, IS_TEST, READS_ERROR_PATH, READS_WRAPPER, METHODS_WITH_WRAPPER, type UnresolvedDispatch, type Card } from "../features.js";
+import { lineSymbol, unresolvedDispatches, IS_TEST, READS_ERROR_PATH, READS_WRAPPER, METHODS_WITH_WRAPPER, type UnresolvedDispatch, type Card } from "../features.js";
 import { isEndpointMark, type NotProductMark } from "../not-product.js";
 import { isWithin, NO_CALLER, type Contract, type Graph } from "../schema.js";
 import { adjustList, createCodeIndex, screensWithoutCalls } from "./code.js";
@@ -151,9 +151,21 @@ export interface RecommendationSignal {
 /** How sure a recommendation is: see `confidenceOf`. */
 export type Confidence = "high" | "medium" | "low";
 
+/** Which gap it is, within its signal: with it each screen says it in its own words. */
+export type GapKind = "unresolved" | "dispatch" | "no_target" | "no_path" | "no_page" | "no_columns" | "unclassified" | "error_path" | "no_reach" | "wrapping" | "no_response" | "syntax" | "import" | "route_path" | "silent_screen";
+/** Where a gap is: the line and the method that holds it, what is called there, and the piece it is about (a table, an endpoint, a screen). */
+export interface GapPlace {
+  line?: number;
+  symbol?: string;
+  call?: string;
+  node?: string;
+}
+
 /** Something a file lacks to reach 100. */
 export interface Task {
   signal: Signal;
+  kind: GapKind;
+  places: GapPlace[];
   /** What happens, in plain words. */
   what: string;
   /** What has to be done. */
@@ -248,10 +260,13 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
   const markOf = (file: string) => marks.find((m) => isWithin(file, m.entry));
 
   // HTTP calls that were not joined to anything, by file.
+  /** What each call says (`GET /path`), by its evidence. */
+  const callText = new Map<string, string>();
   const pending = new Map<string, { withPath: number; noTarget: number[]; noPath: number[] }>();
   for (const l of ix.pendingCalls) {
     const m = l.call ? /^(.*)#L(\d+)$/.exec(l.evidence) : null;
     if (!m) continue;
+    callText.set(l.evidence, l.reference);
     const p = pending.get(m[1]!) ?? pending.set(m[1]!, { withPath: 0, noTarget: [], noPath: [] }).get(m[1]!)!;
     if (l.call!.path === null) p.noPath.push(Number(m[2]));
     else if (options.cross && !options.cross.has(l.evidence)) p.noTarget.push(Number(m[2]));
@@ -259,9 +274,9 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
   }
 
   // Endpoints served in each file.
-  const entries = new Map<string, { total: number; noTarget: string[]; noResponse: string[]; scheduled: number; http: number; withWrapper: number }>();
+  const entries = new Map<string, { total: number; noTarget: string[]; noResponse: string[]; noTargetIds: string[]; noResponseIds: string[]; scheduled: number; http: number; withWrapper: number }>();
   for (const [k, eps] of ix.handler) {
-    const e = entries.get(fileOf(k)) ?? entries.set(fileOf(k), { total: 0, noTarget: [], noResponse: [], scheduled: 0, http: 0, withWrapper: 0 }).get(fileOf(k))!;
+    const e = entries.get(fileOf(k)) ?? entries.set(fileOf(k), { total: 0, noTarget: [], noResponse: [], noTargetIds: [], noResponseIds: [], scheduled: 0, http: 0, withWrapper: 0 }).get(fileOf(k))!;
     for (const ep of eps) {
       const n = ctx.node.get(ep);
       const ref = n ? `${String(n.attributes["method"])} ${String(n.attributes["path"])}` : ep;
@@ -270,23 +285,23 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
         e.http++;
         if (ix.wrappers.has(ep)) e.withWrapper++;
       }
-      if (!ix.walker.fromEndpoint(ep).steps.some((x) => x.touches.length)) e.noTarget.push(ref);
+      if (!ix.walker.fromEndpoint(ep).steps.some((x) => x.touches.length)) e.noTarget.push(ref), e.noTargetIds.push(ep);
       // A scheduled task returns nothing to anyone: it does not count for the contract.
       if (NO_CALLER.has(String(n?.attributes["method"] ?? ""))) e.scheduled++;
-      else if (n?.attributes["response"] == null) e.noResponse.push(ref);
+      else if (n?.attributes["response"] == null) e.noResponse.push(ref), e.noResponseIds.push(ep);
     }
   }
 
   // Screens drawn by a component of each file.
   const silent = new Set(ctx.graph.nodes.some((n) => n.type === "screen") ? screensWithoutCalls(ctx) : []);
-  const screens = new Map<string, { total: number; silent: string[] }>();
+  const screens = new Map<string, { total: number; silent: string[]; ids: string[] }>();
   for (const n of ctx.graph.nodes) {
     if (n.type !== "screen") continue;
     const comp = ((n.attributes as { components?: string[] }).components ?? [])[0];
     if (!comp) continue;
-    const p = screens.get(fileOf(comp)) ?? screens.set(fileOf(comp), { total: 0, silent: [] }).get(fileOf(comp))!;
+    const p = screens.get(fileOf(comp)) ?? screens.set(fileOf(comp), { total: 0, silent: [], ids: [] }).get(fileOf(comp))!;
     p.total++;
-    if (silent.has(n.id)) p.silent.push(String(n.attributes["path"] ?? n.id));
+    if (silent.has(n.id)) p.silent.push(String(n.attributes["path"] ?? n.id)), p.ids.push(n.id);
   }
 
   const dispatches = new Map<string, UnresolvedDispatch[]>();
@@ -307,7 +322,14 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
     const signals: FileFidelity["signals"] = {};
     const gaps: string[] = [];
     const tasks: Task[] = [];
-    const task = (signal: Signal, resolves: Task["resolves"], what: string, doIt: string, ls: number[] = []) => tasks.push({ signal, what: what, do: doIt, resolves: resolves, lines: [...new Set(ls)].sort((a, b) => a - b) });
+    const task = (signal: Signal, kind: GapKind, resolves: Task["resolves"], what: string, doIt: string, places: GapPlace[] = []) => {
+      const at = places.map((x) => {
+        const s = x.line !== undefined && !x.symbol ? lineSymbol(e, x.line)?.name : undefined;
+        return s ? { ...x, symbol: s } : x;
+      }).sort((a, b) => (a.line ?? 0) - (b.line ?? 0) || cmp(a.node ?? "", b.node ?? ""));
+      tasks.push({ signal, kind, what: what, do: doIt, resolves: resolves, lines: [...new Set(at.flatMap((x) => (x.line === undefined ? [] : [x.line])))], places: at });
+    };
+    const httpAt = (ls: number[]): GapPlace[] => ls.map((line) => ({ line, ...(callText.get(`${file}#L${line}`) ? { call: callText.get(`${file}#L${line}`)! } : {}) }));
 
     const withoutResolve = e.unresolved ?? [];
     // A dynamic dispatch is a call, even if it has one invocation per candidate.
@@ -317,15 +339,16 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
     if (calls + withoutResolve.length) {
       signals.calls = { ok: Math.max(0, calls - dispatchList.length), total: calls + withoutResolve.length };
       if (withoutResolve.length) gaps.push(`${howMany(withoutResolve.length, "unresolved call", "unresolved calls")} (${lines(withoutResolve.map((s) => s.line))}): declare them in calls.yaml or with an extractor`);
-      if (withoutResolve.length) task("calls", "person", `${howMany(withoutResolve.length, "call", "calls")} whose target method is unknown: the code does not say it with types`, "Say which method each one goes to. It is saved in calls.yaml and enters the index on reindex.", withoutResolve.map((s) => s.line));
+      if (withoutResolve.length) task("calls", "unresolved", "person", `${howMany(withoutResolve.length, "call", "calls")} whose target method is unknown: the code does not say it with types`, "Say which method each one goes to. It is saved in calls.yaml and enters the index on reindex.", withoutResolve.map((s) => ({ line: s.line, call: s.call })));
       if (dispatchList.length) {
         gaps.push(`${howMany(dispatchList.length, "unresolved dynamic dispatch", "unresolved dynamic dispatches")} (${lines(dispatchList.map((s) => s.line))}): ${dispatchList.slice(0, 3).map((x) => `\`${x.call}\` (${x.candidates} implementations)`).join(", ")}; the flow stops there with a notice instead of opening every implementation`);
         task(
           "calls",
+          "dispatch",
           "agent",
           `${howMany(dispatchList.length, "call", "calls")} through an interface, abstract class or callable with several implementations (a generic executor, handler, strategy, bus or mediator) whose concrete target depends on the caller and the index could not tell`,
           HOW_TO_RESOLVE_DISPATCH,
-          dispatchList.map((s) => s.line),
+          dispatchList.map((s) => ({ line: s.line, call: s.call })),
         );
       }
     }
@@ -335,18 +358,18 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
     if (http) {
       signals.http = { ok: (d?.calls ?? 0) + (pendingEntry?.withPath ?? 0), total: http };
       if (pendingEntry?.noTarget.length) gaps.push(`${howMany(pendingEntry.noTarget.length, "HTTP call not linked", "HTTP calls not linked")} to any endpoint, in this brain or the connected ones (${lines(pendingEntry.noTarget)}): check the path or declare it in the http section of calls.yaml`);
-      if (pendingEntry?.noTarget.length) task("http", "agent", `${howMany(pendingEntry.noTarget.length, "HTTP call with a path no endpoint serves", "HTTP calls with a path no endpoint serves")}, in this brain or the connected ones`, "Check whether the path was read correctly or whether the service that serves it is not indexed.", pendingEntry.noTarget);
+      if (pendingEntry?.noTarget.length) task("http", "no_target", "agent", `${howMany(pendingEntry.noTarget.length, "HTTP call with a path no endpoint serves", "HTTP calls with a path no endpoint serves")}, in this brain or the connected ones`, "Check whether the path was read correctly or whether the service that serves it is not indexed.", httpAt(pendingEntry.noTarget));
       if (pendingEntry?.noPath.length) gaps.push(`${howMany(pendingEntry.noPath.length, "HTTP call", "HTTP calls")} without a path (${lines(pendingEntry.noPath)}): the http section of calls.yaml or an extractor`);
-      if (pendingEntry?.noPath.length) task("http", "person", `${howMany(pendingEntry.noPath.length, "HTTP call whose path could not be read", "HTTP calls whose path could not be read")}: it is built while the program runs`, "Write the path each one calls, for example /orders/{id}. It is saved in calls.yaml.", pendingEntry.noPath);
+      if (pendingEntry?.noPath.length) task("http", "no_path", "person", `${howMany(pendingEntry.noPath.length, "HTTP call whose path could not be read", "HTTP calls whose path could not be read")}: it is built while the program runs`, "Write the path each one calls, for example /orders/{id}. It is saved in calls.yaml.", httpAt(pendingEntry.noPath));
     }
 
     const accesses = (d?.accesses ?? 0) + (d?.noPage.length ?? 0);
     if (accesses) {
       signals.data = { ok: d!.withColumns, total: accesses };
       if (d!.noPage.length) gaps.push(`${howMany(d!.noPage.length, "access", "accesses")} to tables without a page (${[...new Set(d!.noPage.map((s) => s.table))].sort(cmp).slice(0, 5).join(", ")}; ${lines(d!.noPage.map((s) => s.line))})`);
-      if (d!.accesses - d!.withColumns > 0) gaps.push(`${howMany(d!.accesses - d!.withColumns, "access", "accesses")} to tables without columns`);
-      if (d!.noPage.length) task("data", "agent", `Touches ${howMany(new Set(d!.noPage.map((s) => s.table)).size, "table the brain does not know", "tables the brain does not know")} (${[...new Set(d!.noPage.map((s) => s.table))].sort(cmp).slice(0, 5).join(", ")})`, "Create the page of each table in the brain.", d!.noPage.map((s) => s.line));
-      if (d!.accesses - d!.withColumns > 0) task("data", "agent", `${howMany(d!.accesses - d!.withColumns, "table access", "table accesses")} without knowing which columns ${d!.accesses - d!.withColumns === 1 ? "it touches" : "they touch"}`, "Teach the index to read the columns, with an extractor.");
+      if (d!.accesses - d!.withColumns > 0) gaps.push(`${howMany(d!.accesses - d!.withColumns, "access", "accesses")} to tables without columns (${lines(d!.noColumns.map((s) => s.line))})`);
+      if (d!.noPage.length) task("data", "no_page", "agent", `Touches ${howMany(new Set(d!.noPage.map((s) => s.table)).size, "table the brain does not know", "tables the brain does not know")} (${[...new Set(d!.noPage.map((s) => s.table))].sort(cmp).slice(0, 5).join(", ")})`, "Create the page of each table in the brain.", d!.noPage.map((s) => ({ line: s.line, call: s.table })));
+      if (d!.accesses - d!.withColumns > 0) task("data", "no_columns", "agent", `${howMany(d!.accesses - d!.withColumns, "table access", "table accesses")} without knowing which columns ${d!.accesses - d!.withColumns === 1 ? "it touches" : "they touch"}`, "Teach the index to read the columns, with an extractor.", d!.noColumns.map((s) => ({ line: s.line, node: s.table })));
     }
 
     if (d?.effects) {
@@ -354,7 +377,7 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
       if (d.unclassified.length) {
         const deps = [...new Set(d.unclassified.map((s) => s.dependency))].sort(cmp).slice(0, 4).join(", ");
         gaps.push(`${howMany(d.unclassified.length, "call", "calls")} to an unclassified third-party dependency (${deps}; ${lines(d.unclassified.map((s) => s.line))})`);
-        task("effects", "agent", `${howMany(d.unclassified.length, "call", "calls")} to a third-party dependency the index doesn't classify (${deps})`, "Read what it does: if it sends something out of the process (mail, files, payments, messages, cache, AI, an API), classify it with an extractor (effects); if it doesn't, remove it (remove, type effect).", d.unclassified.map((s) => s.line));
+        task("effects", "unclassified", "agent", `${howMany(d.unclassified.length, "call", "calls")} to a third-party dependency the index doesn't classify (${deps})`, "Read what it does: if it sends something out of the process (mail, files, payments, messages, cache, AI, an API), classify it with an extractor (effects); if it doesn't, remove it (remove, type effect).", d.unclassified.map((s) => ({ line: s.line, call: s.dependency })));
       }
     }
 
@@ -365,7 +388,7 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
       signals.errors = { ok: marked ? e.invokes.length : 0, total: e.invokes.length };
       if (!marked) {
         gaps.push(`FlowBrain cannot read the error path (catch/except/rescue) of this language: what is called only when something fails shows as a flow step`);
-        task("errors", "agent", `${howMany(e.invokes.length, "call", "calls")} in a language whose error path the index cannot read`, HOW_TO_RESOLVE.errors);
+        task("errors", "error_path", "agent", `${howMany(e.invokes.length, "call", "calls")} in a language whose error path the index cannot read`, HOW_TO_RESOLVE.errors);
       }
     }
 
@@ -376,17 +399,17 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
       if (fileEntry.noTarget.length) gaps.push(`${howMany(fileEntry.noTarget.length, "endpoint", "endpoints")} whose flow reaches nothing (${fileEntry.noTarget.sort(cmp).slice(0, 4).join(", ")}${fileEntry.noTarget.length > 4 ? "…" : ""})`);
       if (fileEntry.noResponse.length) gaps.push(`${howMany(fileEntry.noResponse.length, "endpoint", "endpoints")} without a response type`);
       const refs = (xs: string[]) => `${xs.slice(0, 4).join(", ")}${xs.length > 4 ? "…" : ""}`;
-      if (fileEntry.noTarget.length) task("inputs", "agent", `${howMany(fileEntry.noTarget.length, "endpoint whose flow stops", "endpoints whose flow stops")} before reaching a table, a service or a queue (${refs(fileEntry.noTarget)})`, "Follow the flow in the code and declare the call where it stops.");
+      if (fileEntry.noTarget.length) task("inputs", "no_reach", "agent", `${howMany(fileEntry.noTarget.length, "endpoint whose flow stops", "endpoints whose flow stops")} before reaching a table, a service or a queue (${refs(fileEntry.noTarget)})`, "Follow the flow in the code and declare the call where it stops.", fileEntry.noTargetIds.map((node) => ({ node })));
       // Wrapping: in a language FlowBrain does not read, the middleware and guards of these endpoints are not seen until
       // an extractor declares them (`wraps`). If it declared any, the file counts as read.
       if (fileEntry.http && !READS_WRAPPER.test(path)) {
         signals.wrapper = { ok: fileEntry.withWrapper ? fileEntry.http : 0, total: fileEntry.http };
         if (!fileEntry.withWrapper) {
           gaps.push(`FlowBrain cannot read the middleware, guards and interceptors of this language: what wraps these endpoints (auth, validation, logging) is not known`);
-          task("wrapper", "agent", `${howMany(fileEntry.http, "HTTP endpoint", "HTTP endpoints")} in a language whose wrapping (middleware, guards, interceptors) the index cannot read`, HOW_TO_RESOLVE.wrapper);
+          task("wrapper", "wrapping", "agent", `${howMany(fileEntry.http, "HTTP endpoint", "HTTP endpoints")} in a language whose wrapping (middleware, guards, interceptors) the index cannot read`, HOW_TO_RESOLVE.wrapper);
         }
       }
-      if (fileEntry.noResponse.length) task("contract", "agent", `${howMany(fileEntry.noResponse.length, "endpoint", "endpoints")} with an unknown return type (${refs([...fileEntry.noResponse].sort(cmp))})`, "Teach the index what they return, with an extractor (`endpoints` with `response`, and `request` if it is missing too).");
+      if (fileEntry.noResponse.length) task("contract", "no_response", "agent", `${howMany(fileEntry.noResponse.length, "endpoint", "endpoints")} with an unknown return type (${refs([...fileEntry.noResponse].sort(cmp))})`, "Teach the index what they return, with an extractor (`endpoints` with `response`, and `request` if it is missing too).", fileEntry.noResponseIds.map((node) => ({ node })));
     }
 
     // Reading (dec. 278): only applies if the parser left gaps in the file; counts the repo's imports that did resolve.
@@ -397,15 +420,15 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
       const syntaxIssues = ofType("syntax"), imp = ofType("import"), paths = [...ofType("path"), ...ofType("prefix")];
       if (syntaxIssues.length) {
         gaps.push(`${howMany(syntaxIssues.length, "syntax error", "syntax errors")} (${lines(syntaxIssues.map((h) => h.line))}): the file was read only in part, what comes after may be missing`);
-        task("readIssues", "person", `${howMany(syntaxIssues.length, "syntax error", "syntax errors")}: the parser read the file only in part`, "Fix the code (or check it is not a template or another dialect): until then what the file does is only partly in the graph.", syntaxIssues.map((h) => h.line));
+        task("readIssues", "syntax", "person", `${howMany(syntaxIssues.length, "syntax error", "syntax errors")}: the parser read the file only in part`, "Fix the code (or check it is not a template or another dialect): until then what the file does is only partly in the graph.", syntaxIssues.map((h) => ({ line: h.line })));
       }
       if (imp.length) {
         gaps.push(`${howMany(imp.length, "import of the repo", "imports of the repo")} that ${imp.length === 1 ? "does" : "do"} not resolve (${lines(imp.map((h) => h.line))}): ${imp.map((h) => h.detail.replace(/^.*: /, "")).join(", ")}`);
-        task("readIssues", "agent", `${howMany(imp.length, "import", "imports")} that should go to a file of the repo and do not resolve: what they bring is not linked`, HOW_TO_RESOLVE.readIssues, imp.map((h) => h.line));
+        task("readIssues", "import", "agent", `${howMany(imp.length, "import", "imports")} that should go to a file of the repo and do not resolve: what they bring is not linked`, HOW_TO_RESOLVE.readIssues, imp.map((h) => ({ line: h.line, call: h.detail })));
       }
       if (paths.length) {
         gaps.push(`${howMany(paths.length, "route path or prefix", "route paths or prefixes")} that could not be read (${lines(paths.map((h) => h.line))})`);
-        task("readIssues", "agent", `${howMany(paths.length, "route path or mount prefix", "route paths or mount prefixes")} the parser could not evaluate: ${paths.map((h) => h.detail).join("; ")}`, "Read how the path is built and declare the endpoint with an extractor (`flowbrain coverage --guide`), with the full path.", paths.map((h) => h.line));
+        task("readIssues", "route_path", "agent", `${howMany(paths.length, "route path or mount prefix", "route paths or mount prefixes")} the parser could not evaluate: ${paths.map((h) => h.detail).join("; ")}`, "Read how the path is built and declare the endpoint with an extractor (`flowbrain coverage --guide`), with the full path.", paths.map((h) => ({ line: h.line, call: h.detail })));
       }
     }
 
@@ -413,7 +436,7 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
     if (pa) {
       signals.screens = { ok: pa.total - pa.silent.length, total: pa.total };
       if (pa.silent.length) gaps.push(`${howMany(pa.silent.length, "screen", "screens")} without detected HTTP calls (${pa.silent.sort(cmp).slice(0, 4).join(", ")}${pa.silent.length > 4 ? "…" : ""})`);
-      if (pa.silent.length) task("screens", "agent", `${howMany(pa.silent.length, "screen", "screens")} with no visible call to the back end (${pa.silent.slice(0, 4).join(", ")}${pa.silent.length > 4 ? "…" : ""})`, "Find how it requests its data (a store, a hook, its own client) and teach it to the index.");
+      if (pa.silent.length) task("screens", "silent_screen", "agent", `${howMany(pa.silent.length, "screen", "screens")} with no visible call to the back end (${pa.silent.slice(0, 4).join(", ")}${pa.silent.length > 4 ? "…" : ""})`, "Find how it requests its data (a store, a hook, its own client) and teach it to the index.", pa.ids.map((node) => ({ node })));
     }
 
     // Without any relation to measure, fidelity is uncertain: there is nothing to say how much was understood.

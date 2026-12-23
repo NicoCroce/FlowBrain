@@ -1826,3 +1826,11 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Un índice de una versión anterior se avisa arriba, con «Reindexar ahora».** Antes cada endpoint decía que su código no tenía esquema, y no era cierto.
    - Medido en un proyecto real: el parser reconoce las 55 llamadas tRPC; en 51 dice qué envían y en 50 qué entrega el hook.
    - Dos llamadas en la misma línea guardan cada una sus campos: antes una pisaba a la otra.
+372. **2026-12-22 · Fidelidad se lee por funcionalidad, y cada hueco dice qué no se puede dar por cierto.** La pantalla listaba archivos sueltos con un puntaje de 0 a 100. No decía a qué parte del producto afectaba cada falta ni qué consecuencia tenía, y más de la mitad de los archivos caía en «fidelidad incierta».
+   - **Criterio en pantalla:** relaciones seguidas hasta la otra punta sobre relaciones que el índice vio, sumadas. Es una cuenta que se puede comprobar («1434 de 1478»). El promedio de puntajes pesaba igual un archivo con una llamada que uno con cuarenta. Se explica arriba con los números del proyecto, eslabón por eslabón. Se redondea para abajo: con un hueco nunca dice 100 %.
+   - **La misma funcionalidad en varios cerebros es una fila** (se unen por nombre), para que la cadena vaya de la pantalla a los datos. El código sin funcionalidad es una fila más, con el enlace para asociarlo.
+   - **Cada hueco** dice qué pasa, la consecuencia, el método y su código, la tabla o el endpoint que toca, los endpoints y pantallas donde se nota, y quién lo resuelve.
+   - **La confianza** deja de ser un número: dice qué parte se leyó del código, cuál declaró un extractor y cuál se dedujo.
+   - **Lo que no tiene nada que seguir** (tipos, constantes, configuración) no suma ni resta, y se lista en su funcionalidad con el motivo.
+   - **Para el agente:** cada tarea de `fidelity` suma `kind` y `places` (línea, método, qué se llama, y la tabla, endpoint o pantalla). Antes los accesos sin columnas no decían ni la línea. El puntaje por archivo sigue en el MCP, la consola y el orden del pedido.
+   - Los extractores que solo esperan aprobación van juntos en una línea; los que fallaron siguen a la vista.

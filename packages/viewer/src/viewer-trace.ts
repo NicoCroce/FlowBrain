@@ -786,8 +786,10 @@ export const TRACE_VIEWS_JS = String.raw`
     if (x.type === "feat") {
       var fs = ((D.fidelity && D.fidelity.files) || []).filter(function (y) { return y.f.indexOf(x.id) >= 0; });
       if (!fs.length) return missing(L("None of its files has a fidelity measurement.", "Ninguno de sus archivos tiene medición de fidelidad."));
-      var prom = Math.floor(fs.reduce(function (s0, y) { return s0 + y.p; }, 0) / fs.length), con = fs.filter(function (y) { return y.t.length; }).length;
-      return L("average ", "promedio ") + "<b>" + prom + "/100</b> " + L("in " + fs.length + pl(fs.length, " file", " files") + " · " + con + " with gaps", "en " + fs.length + (fs.length === 1 ? " archivo" : " archivos") + " · " + con + " con faltas");
+      // The same measure as the Fidelity screen: what was followed, of what was seen.
+      var seen = 0, done = 0, con = fs.filter(function (y) { return y.t.length; }).length;
+      fs.forEach(function (y) { Object.keys(y.s || {}).forEach(function (k) { done += y.s[k][0]; seen += y.s[k][1]; }); });
+      return '<a href="#/fidelity/' + encodeURIComponent(x.id) + '"><b>' + (seen ? Math.floor((1000 * done) / seen) / 10 + "%" : "—") + "</b></a> " + L("followed, in " + fs.length + pl(fs.length, " file", " files") + " · " + con + " with gaps", "seguido, en " + fs.length + (fs.length === 1 ? " archivo" : " archivos") + " · " + con + " con faltas");
     }
     if (NO_FILE[x.type]) return missing(L("Fidelity is measured per file, and this piece has no file of its own.", "La fidelidad se mide por archivo, y esta pieza no tiene uno propio."));
     var f = file && IX.fid[file];

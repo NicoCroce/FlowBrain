@@ -128,6 +128,8 @@ export interface FileData {
   withColumns: number;
   /** Table accesses that have no page in the brain, with their line. */
   noPage: Array<{ table: string; line: number }>;
+  /** Accesses to a table with a page that do not say which columns they touch: the table's id and the line. */
+  noColumns: Array<{ table: string; line: number }>;
   /** Calls to external systems (SDKs, libraries, third-party APIs), and those of an unclassified dependency. */
   effects: number;
   unclassified: Array<{ dependency: string; line: number }>;
@@ -211,7 +213,7 @@ export function createCodeIndex(graph: Graph, cards: Card[], files: string[], ex
   const fileOfEvidence = (evidence: string) => {
     const m = /^([^#]+)#L(\d+)/.exec(evidence);
     if (!m) return null;
-    const d = byFile.get(m[1]!) ?? byFile.set(m[1]!, { calls: 0, accesses: 0, withColumns: 0, noPage: [], effects: 0, unclassified: [], origins: {} }).get(m[1]!)!;
+    const d = byFile.get(m[1]!) ?? byFile.set(m[1]!, { calls: 0, accesses: 0, withColumns: 0, noPage: [], noColumns: [], effects: 0, unclassified: [], origins: {} }).get(m[1]!)!;
     return { d, line: Number(m[2]) };
   };
   for (const s of withoutPage) fileOfEvidence(s.evidence)?.d.noPage.push({ table: s.table, line: fileOfEvidence(s.evidence)!.line });
@@ -224,6 +226,7 @@ export function createCodeIndex(graph: Graph, cards: Card[], files: string[], ex
       if (da) {
         da.accesses++;
         if (a.columns?.length) da.withColumns++;
+        else da.noColumns.push({ table: a.to, line: fileOfEvidence(a.evidence)!.line });
       }
     } else if (a.verb === "calls" && da) da.calls++;
     if (a.call && da) {

@@ -1,12 +1,12 @@
 /**
- * "Fidelity" (`#/fidelity`): how well the index understood each file, from 0 to 100, and what to do to
- * bring it to 100. Each row explains itself: the traceability chain (which link ended up joined, which is cut and which
- * does not apply), and for each missing thing, what happens, what to do and who resolves it. What is resolved with a fact
- * a person knows is done right there (if the page is served by `flowbrain viewer --serve`); the rest is added to the request
- * to the agent, the viewer's single component (`window.requestBrain`, dec. 231): "Request" on each file or "Request all N of
- * the list", with the relations marked, and from there it goes out in a batch (or as .md). The statistics and the filters are
- * always in view. An empty state always says why.
- * Plain JavaScript inside `String.raw`: no backticks or `${`.
+ * "Fidelity" (`#/fidelity`): how far what FlowBrain says of each feature can be trusted (dec. 372). The unit is the
+ * feature, with the parts it has in every brain together, and not the loose file: of the relations the index saw in its
+ * code, how many it followed to the other end, link by link from the screen to the data. Open, each gap says what cannot be
+ * taken for granted, in which line of code it is, which endpoints and screens go through it and who resolves it; then
+ * where the rest comes from (read from the code, declared by an extractor) and its files, the ones with nothing to follow too.
+ * What is resolved with a fact a person knows is done right there (if the page is served by `flowbrain viewer --serve`); the
+ * rest is added to the request to the agent (`window.requestBrain`, dec. 231): per gap file, per feature or the whole list.
+ * An empty state always says why. Plain JavaScript inside `String.raw`: no backticks or `${`.
  */
 export const FIDELITY_JS = String.raw`
 (function () {
@@ -20,11 +20,6 @@ export const FIDELITY_JS = String.raw`
   // Uncertain fidelity: files with no relation to measure. They have no score and do not enter the average.
   var INC = F ? F.uncertain || [] : [];
   // The texts are chosen when painting (L): that is why they are functions and not tables built on load.
-  var BY_THAT = function (m) {
-    return m === 0
-      ? L("The index found nothing here: no symbols, no calls, no accesses. It is usually configuration, data or a language no parser reads.", "El índice no encontró nada acá: ni símbolos, ni llamadas, ni accesos. Suele ser configuración, datos o un lenguaje que ningún parser lee.")
-      : L("The index saw code, but no relationship to measure: no calls, HTTP, tables, endpoints or screens. It is usually a types or constants file; if not, there is something the parser could not read.", "El índice vio código, pero ninguna relación para medir: ni llamadas, ni HTTP, ni tablas, ni endpoints, ni pantallas. Suele ser un archivo de tipos o constantes; si no lo es, hay algo que el parser no supo leer.");
-  };
   var SIGNAL_IN = { calls: "Calls between methods", http: "HTTP calls", data: "Table accesses", inputs: "Endpoint flow", contract: "Response type", screens: "Screens with calls", effects: "External effects", errors: "Error path", wrapper: "Middleware and guards", readIssues: "File read" };
   var SIGNAL_IS = { calls: "Llamadas entre métodos", http: "Llamadas HTTP", data: "Accesos a tablas", inputs: "Recorrido de endpoints", contract: "Tipo de respuesta", screens: "Pantallas con llamadas", effects: "Efectos externos", errors: "Camino de error", wrapper: "Middleware y guardas", readIssues: "Lectura del archivo" };
   var SIGNAL = function (s) { return L(SIGNAL_IN[s], SIGNAL_IS[s]); };
@@ -59,12 +54,7 @@ export const FIDELITY_JS = String.raw`
   // first (what the parser could not read stops everything else); the wrapper belongs to the endpoint and the error path, to
   // the calls.
   var CHAIN = [[["Read", "Lectura"], ["readIssues"]], [["Screen", "Pantalla"], ["screens"]], [["HTTP", "HTTP"], ["http"]], [["Endpoint", "Endpoint"], ["inputs", "contract", "wrapper"]], [["Calls", "Llamadas"], ["calls", "errors"]], [["Data", "Datos"], ["data"]], [["External", "Externos"], ["effects"]]];
-  var LAYER_IN = { entry: "Entry", logic: "Logic", domain: "Domain", data: "Data", interface: "Interface", no_layer: "No layer", others: "No layer" };
-  var LAYER_IS = { entry: "Entrada", logic: "Lógica", domain: "Dominio", data: "Datos", interface: "Interfaz", no_layer: "Sin capa", others: "Sin capa" };
-  var layer = function (k) { return L(LAYER_IN[k], LAYER_IS[k]) || k; };
-  var SEGMENTS = [[0, 19], [20, 39], [40, 59], [60, 79], [80, 99], [100, 100]];
-  var NONE = "__ninguna";
-  var STEP = 100;
+  var NONE = "__none";
   var S = null, fl = null;
   // Editing: only when the page is served by flowbrain viewer --serve.
   var ED = window.FLOWBRAIN_EDITING || null;
@@ -75,20 +65,9 @@ export const FIDELITY_JS = String.raw`
 
   var plural = function (n, one, several) { return num(n) + " " + (n === 1 ? one : several); };
   var files = function (n) { return plural(n, L("file", "archivo"), L("files", "archivos")); };
-  // Confidence (dec. 298): how sure what is linked is, by the origin of each relation. It goes next to coverage, never replacing it.
+  // Where each relation comes from (dec. 298): how sure what is linked is.
   var ORIGIN = { curated: ["reviewed by a person", "revisado por una persona"], parser: ["read by the parser", "leído por el parser"], profile: ["joined by a profile rule", "unido por una regla del perfil"], extractor: ["declared by an extractor", "declarado por un extractor"], text: ["read with text patterns", "leído con patrones de texto"], inferred: ["inferred", "inferido"] };
-  var confidenceOf = function (rows) {
-    var counts = {};
-    rows.forEach(function (x) { Object.keys(x.o || {}).forEach(function (k) { counts[k] = (counts[k] || 0) + x.o[k]; }); });
-    var WEIGHT = { curated: 1, parser: 0.9, profile: 0.8, extractor: 0.7, text: 0.6, inferred: 0.5 }, sum = 0, n = 0;
-    Object.keys(counts).forEach(function (k) { sum += (WEIGHT[k] == null ? 0.5 : WEIGHT[k]) * counts[k]; n += counts[k]; });
-    return n ? Math.round((100 * sum) / n) : null;
-  };
   var origins = function (o) { return Object.keys(o || {}).sort(function (a, b) { return o[b] - o[a]; }).map(function (k) { return o[k] + " " + L((ORIGIN[k] || [k])[0], (ORIGIN[k] || [k, k])[1]); }).join(" · "); };
-  var chipConfidence = function (x) {
-    if (x.cf == null) return "";
-    return '<span class="chip fd-conf" style="color:' + tone(x.cf) + ";border-color:" + tone(x.cf) + '" title="' + esc(L("Confidence: how sure what is linked is, by origin — ", "Confianza: qué tan seguro es lo unido, por origen — ") + origins(x.o)) + '">' + L("confidence ", "confianza ") + x.cf + "</span>";
-  };
   var tone = function (p) { return p < 40 ? "var(--bad)" : p < 80 ? "var(--attention)" : "var(--good)"; };
   var average = function (xs) { if (!xs.length) return null; var s = 0; xs.forEach(function (x) { s += x.p; }); return Math.round((10 * s) / xs.length) / 10; };
   var brainOf = function (x) { return x.c !== undefined && BRAINS[x.c] ? BRAINS[x.c].name : ""; };
@@ -114,145 +93,163 @@ export const FIDELITY_JS = String.raw`
   var forAgent = function (x) { return x.t.some(function (t) { return t[1] === 0; }); };
   var inGroup = function (x, g) { return g === "you" ? forYou(x) : g === "agent" ? forAgent(x) : g === "complete" ? !x.t.length : g === "uncertain" ? false : true; };
 
-  // ---------- Filter and statistics: the shared component (viewer-filters) ----------
-  // The uncertain-fidelity group has no score: the panels ignore it and measure the files with the other filters.
-  // Each panel counts the files that pass all the filters except its own (the range in the distribution, the brain in
-  // "By brain", the signal in "by signal"): this way it reflects the list and still works to choose another bar.
-  var byCount = function (m) { return Object.keys(m).sort(function (a, b) { return m[b] - m[a] || (a < b ? -1 : 1); }); };
-  function countItem(key) {
-    var m = {};
-    rows.forEach(function (x) { key(x).forEach(function (k) { m[k] = (m[k] || 0) + 1; }); });
-    return m;
+  // ---------- The features ----------
+  var norm = function (t) { return String(t).trim().toLowerCase(); };
+  var brainOfId = function (id) { for (var i = 0; i < BRAINS.length; i++) if (id.indexOf(BRAINS[i].name + "/") === 0) return i; return 0; };
+  var pct = function (v) { return v[1] ? Math.floor((1000 * v[0]) / v[1]) / 10 : null; };
+  var sumOf = function (xs, signals) {
+    var v = [0, 0];
+    xs.forEach(function (x) { signals.forEach(function (s) { if (x.s[s]) { v[0] += x.s[s][0]; v[1] += x.s[s][1]; } }); });
+    return v;
+  };
+  var unique = function (xs) { return xs.filter(function (x, i) { return xs.indexOf(x) === i; }); };
+  // One per feature. The same feature in the front end's brain and in the back end's is one: its chain crosses both.
+  var MADE = { b: null, xs: [] };
+  function build(brain) {
+    var by = {}, order = [], inside = function (c) { return brain === "" || String(c === undefined ? 0 : c) === brain; };
+    var at = function (k, n) { if (!by[k]) { by[k] = { k: k, n: n, ids: [], cs: [], files: [], inc: [] }; order.push(k); } return by[k]; };
+    (D.features || []).forEach(function (f) {
+      var c = byId[f.id] && byId[f.id].c !== undefined ? byId[f.id].c : brainOfId(f.id);
+      if (!inside(c)) return;
+      var g = at(norm(nameFeat(f.id)), nameFeat(f.id)); g.ids.push(f.id); g.cs.push(c);
+    });
+    var put = function (list, x) {
+      if (!inside(x.c)) return;
+      var to = x.f.length ? unique(x.f.map(function (id) { var g = at(norm(nameFeat(id)), nameFeat(id)); if (g.ids.indexOf(id) < 0) g.ids.push(id); return g; })) : [at(NONE, "")];
+      to.forEach(function (g) { g[list].push(x); if (x.c !== undefined) g.cs.push(x.c); });
+    };
+    rows.forEach(function (x) { put("files", x); });
+    INC.forEach(function (x) { put("inc", x); });
+    return order.map(function (k) {
+      var g = by[k];
+      g.cs = unique(g.cs).sort(); g.v = sumOf(g.files, ORDER_SIGNAL); g.p = pct(g.v);
+      g.bad = g.files.filter(function (x) { return x.t.length; }).sort(function (a, b) { return a.p - b.p || (a.to < b.to ? -1 : 1); });
+      g.miss = g.v[1] - g.v[0];
+      g.text = [titleOf(g)].concat(g.files.concat(g.inc).map(function (x) { return x.to; }), g.bad.map(function (x) { return x.t.map(function (t) { return say(t) + " " + placesOf(t).map(function (q) { return [q.s, q.c, q.n && nameOf(q.n)].filter(Boolean).join(" "); }).join(" "); }).join(" "); })).join(" ");
+      return g;
+    }).sort(function (a, b) { return !a.bad.length - !b.bad.length || (a.p === null) - (b.p === null) || (a.p - b.p) || (titleOf(a).toLowerCase() < titleOf(b).toLowerCase() ? -1 : 1); });
   }
-  function panelDistribution(xs, api) {
-    if (!xs.length) return api.empty();
-    var max = 1, counts = SEGMENTS.map(function (t) { var n = xs.filter(function (x) { return x.p >= t[0] && x.p <= t[1]; }).length; if (n > max) max = n; return n; });
-    return SEGMENTS.map(function (t, i) {
-      return api.bar(t[0] === t[1] ? "100" : t[0] + "–" + t[1], (100 * counts[i]) / max, files(counts[i]), { min: t[0], max: t[1] }, S.min === t[0] && S.max === t[1], tone(t[0]));
-    }).join("");
+  function feats() {
+    var b = (S ? S.brain : "") + "|" + L("en", "es");
+    if (MADE.b !== b) MADE = { b: b, xs: build(S ? S.brain : "") };
+    return MADE.xs;
   }
-  // By brain is also the selector: they are always all there, with the chosen one marked and its average score.
-  function panelBrains(xs, api) {
-    return BRAINS.map(function (c, i) {
-      var theirs = xs.filter(function (x) { return x.c === i; }), p = average(theirs);
-      if (p === null) {
-        var noIndex = !rows.some(function (x) { return x.c === i; });
-        return '<p class="fd-none"><strong>' + esc(c.name) + "</strong> · " + (noIndex ? L("no code index: no files to measure", "sin índice de código: no hay archivos para medir") : L("no file matches the other filters", "ningún archivo coincide con los demás filtros")) + "</p>";
-      }
-      return api.bar(esc(c.name), p, p + " · " + files(theirs.length), { brain: String(i) }, S.brain === String(i), tone(p));
-    }).join("");
+  var titleOf = function (g) { return g.k === NONE ? L("In no feature", "Sin funcionalidad") : g.n; };
+  var inScope = function () { return rows.filter(function (x) { return S.brain === "" || String(x.c) === S.brain; }); };
+
+  // ---------- What each gap means ----------
+  var placesOf = function (t) { return t[6] || (t[4] || []).map(function (l) { return { l: l }; }); };
+  var nameOf = function (id) { var n = byId[id], a = n && n.at; return a && a.path !== undefined ? (a.method ? a.method + " " : "") + a.path : n ? n.n : id; };
+  // kind: [what happens (one, several), what cannot be taken for granted, what has to be done]. n: how many.
+  function words(k, n) {
+    var W = {
+      unresolved: [plural(n, L("call goes to an unknown method", "llamada va a un método que no se sabe cuál es"), L("calls go to an unknown method", "llamadas van a métodos que no se sabe cuáles son")),
+        L("The walk stops there: what happens next shows neither in the traceability nor in the impact.", "El recorrido se corta ahí: lo que pasa después no aparece en la trazabilidad ni en el impacto."), L("Say which method it goes to.", "Decir a qué método va.")],
+      dispatch: [plural(n, L("call can go to several implementations", "llamada puede ir a varias implementaciones"), L("calls can go to several implementations", "llamadas pueden ir a varias implementaciones")),
+        L("Which one runs depends on who calls, and the index could not tell: the walk stops there.", "Cuál se ejecuta depende de quién llama, y el índice no lo pudo saber: el recorrido se corta ahí."), L("Declare which one each caller uses.", "Declarar cuál usa cada uno que llama.")],
+      no_target: [plural(n, L("HTTP call reaches no known endpoint", "llamada HTTP no llega a ningún endpoint conocido"), L("HTTP calls reach no known endpoint", "llamadas HTTP no llegan a ningún endpoint conocido")),
+        L("It is unknown who handles it: if that service changes, the impact will not say it.", "No se sabe quién la atiende: si ese servicio cambia, el impacto no lo va a decir."), L("Check whether the route was read well, or whether it goes to a third party or to a service that is not indexed.", "Revisar si la ruta se leyó bien, o si va a un tercero o a un servicio que no está indexado.")],
+      no_path: [plural(n, L("HTTP call has a route that could not be read", "llamada HTTP tiene una ruta que no se pudo leer"), L("HTTP calls have a route that could not be read", "llamadas HTTP tienen una ruta que no se pudo leer")),
+        L("The route is built while the program runs: it is unknown which endpoint it uses.", "La ruta se arma mientras el programa corre: no se sabe qué endpoint usa."), L("Write the route it calls.", "Escribir la ruta a la que llama.")],
+      no_page: [plural(n, L("access to a table the brain does not know", "acceso a una tabla que el cerebro no conoce"), L("accesses to tables the brain does not know", "accesos a tablas que el cerebro no conoce")),
+        L("That table shows nowhere: neither its columns nor who else uses it.", "Esa tabla no aparece en ningún lado: ni sus columnas ni quién más la usa."), L("Create the table's page.", "Crear la página de la tabla.")],
+      no_columns: [plural(n, L("table access does not say which columns it uses", "acceso a una tabla no dice qué columnas usa"), L("table accesses do not say which columns they use", "accesos a tablas no dicen qué columnas usan")),
+        L("If a column of these tables changes, the impact will name the table but may leave out this code.", "Si cambia una columna de estas tablas, el impacto nombra la tabla pero puede dejar afuera este código."), L("Teach the index to read the columns here.", "Enseñarle al índice a leer las columnas acá.")],
+      unclassified: [plural(n, L("call to a library whose effect is unknown", "llamada a una librería que no se sabe qué hace"), L("calls to libraries whose effect is unknown", "llamadas a librerías que no se sabe qué hacen")),
+        L("It may send mail, store files or charge, and it is not said.", "Puede mandar correos, guardar archivos o cobrar, y no se dice."), L("Say what the library does.", "Decir qué hace la librería.")],
+      error_path: [L("What only happens when something fails is not told apart", "No se distingue lo que solo pasa cuando algo falla"), L("In this language those calls show as normal steps.", "En este lenguaje esas llamadas figuran como pasos normales."), L("Mark which calls are of the error path.", "Marcar qué llamadas son del camino de error.")],
+      no_reach: [plural(n, L("endpoint reaches no table, service or queue", "endpoint no llega a ninguna tabla, servicio ni cola"), L("endpoints reach no table, service or queue", "endpoints no llegan a ninguna tabla, servicio ni cola")),
+        L("Either the walk was cut before the data, or the endpoint really uses none (a logout, a health check).", "O el recorrido se cortó antes de los datos, o el endpoint de verdad no usa ninguno (un logout, un chequeo de vida)."), L("Follow it in the code and, if something is missing, declare it.", "Seguirlo en el código y, si falta algo, declararlo.")],
+      wrapping: [plural(n, L("endpoint with unknown middleware and guards", "endpoint sin saber su middleware ni sus guardas"), L("endpoints with unknown middleware and guards", "endpoints sin saber su middleware ni sus guardas")), L("It is unknown what validates or authorizes before it.", "No se sabe qué valida o autoriza antes."), L("Declare what wraps them.", "Declarar qué los envuelve.")],
+      no_response: [plural(n, L("endpoint does not say what it returns", "endpoint no dice qué devuelve"), L("endpoints do not say what they return", "endpoints no dicen qué devuelven")), L("Contracts shows it without output, and nothing checks what its callers expect.", "Contratos lo muestra sin salida, y nada revisa lo que esperan los que lo llaman."), L("Give it a type in the code, or declare it.", "Darle un tipo en el código, o declararlo.")],
+      syntax: [plural(n, L("syntax error", "error de sintaxis"), L("syntax errors", "errores de sintaxis")), L("The file was read only in part: anything after it may be missing.", "El archivo se leyó solo en parte: puede faltar todo lo que sigue."), L("Fix the code.", "Corregir el código.")],
+      "import": [plural(n, L("import leads to no file", "import no lleva a ningún archivo"), L("imports lead to no file", "imports no llevan a ningún archivo")), L("What it brings is not linked.", "Lo que trae no quedó unido."), L("Check the path or the alias.", "Revisar la ruta o el alias.")],
+      route_path: [plural(n, L("route could not be read", "ruta no se pudo leer"), L("routes could not be read", "rutas no se pudieron leer")), L("Its endpoints may be missing or have another path.", "Sus endpoints pueden faltar o tener otra ruta."), L("Declare the endpoint with its whole path.", "Declarar el endpoint con su ruta completa.")],
+      silent_screen: [plural(n, L("screen calls no visible endpoint", "pantalla no llama a ningún endpoint a la vista"), L("screens call no visible endpoint", "pantallas no llaman a ningún endpoint a la vista")), L("It is unknown where its data comes from, or it asks for none.", "No se sabe de dónde salen sus datos, o no pide ninguno."), L("Find how it asks for its data and declare it.", "Buscar cómo pide sus datos y declararlo.")]
+    };
+    return W[k] || null;
   }
-  function panelSignals(xs, api) {
-    if (!xs.length) return api.empty();
-    var out = ORDER_SIGNAL.map(function (s) {
-      var ok = 0, total = 0, withMissing = 0;
-      xs.forEach(function (x) { var v = x.s[s]; if (!v) return; ok += v[0]; total += v[1]; if (v[0] < v[1]) withMissing++; });
-      if (!total) return "";
-      var pct = Math.round((1000 * ok) / total) / 10;
-      return api.bar(SIGNAL(s), pct, pct + "% · " + (withMissing ? plural(withMissing, L("file with gaps", "archivo con falta"), L("files with gaps", "archivos con falta")) : L("no gaps", "sin faltas")), { signal: s }, S.signal === s, tone(pct), SIGNAL(s) + ": " + MEASURES(s));
-    }).join("");
-    if (!out) return '<p class="fd-none">' + L("These files have no relationships to measure by link.", "Estos archivos no tienen relaciones que medir por eslabón.") + "</p>";
-    // "Error path" and "Middleware and guards" only exist in languages FlowBrain does not read: if they do not apply, they are not
-    // named (it would always be).
-    var notApply = ORDER_SIGNAL.filter(function (s) { return s !== "errors" && s !== "wrapper" && s !== "readIssues" && !xs.some(function (x) { return x.s[s] && x.s[s][1]; }); });
-    return out + (notApply.length ? '<p class="fd-none">' + L("Not applicable to these files: ", "No aplican a estos archivos: ") + notApply.map(SIGNAL).join(", ") + ".</p>" : "");
+  // Without its kind (data from before), the engine's own text.
+  var wordsOf = function (t) { return words(t[5], placesOf(t).length || 1); };
+  var say = function (t) { var w = wordsOf(t); return w ? w[0] : t[2]; };
+
+  // ---------- Which endpoints and screens go through a method ----------
+  var THROUGH = null, ENTERS = null;
+  function indexWalks() {
+    THROUGH = {}; ENTERS = {};
+    var add = function (ep, w) {
+      var c = BRAINS.length > 1 ? BRAINS[brainOfId(ep)].name + "/" : "";
+      (w.steps || []).forEach(function (p) {
+        var k = c + String(p.evidence).split("#")[0] + "|" + p.symbol, xs = THROUGH[k] = THROUGH[k] || [];
+        if (xs.indexOf(ep) < 0) xs.push(ep);
+      });
+    };
+    (D.features || []).forEach(function (f) { (f.walks || []).forEach(function (w) { add(w.endpoint, w); }); });
+    Object.keys(D.cross && D.cross.backs || {}).forEach(function (id) { add(id, D.cross.backs[id]); });
+    (D.edges || []).forEach(function (e) { if (e.p) (ENTERS[e.p] = ENTERS[e.p] || []).push(e.s); });
   }
-  // The filter configuration is built once; its fixed texts are set in filterTexts() and redone on changing language.
+  var isA = function (t) { return function (id) { return byId[id] && byId[id].t === t; }; };
+  function reachedBy(x, qs) {
+    if (!THROUGH) indexWalks();
+    var eps = unique([].concat.apply([], qs.map(function (q) { return q.n && isA("endpoint")(q.n) ? [q.n] : q.s ? THROUGH[x.to + "|" + q.s] || [] : []; })));
+    var screens = unique([].concat.apply(qs.map(function (q) { return q.n; }).filter(Boolean), eps.map(function (e) { return ENTERS[e] || []; }))).filter(isA("screen"));
+    return { eps: eps, screens: screens };
+  }
+
+  // ---------- Filter: the shared component (viewer-filters) ----------
+  // The gaps in view: with "you", "agent" or a link chosen, only those are shown and requested.
+  var shown = function (t) { return (!S.signal || t[0] === S.signal) && (S.group !== "you" || t[1] === 1) && (S.group !== "agent" || t[1] === 0); };
+  var some = function (f) { return function (g) { return g.bad.some(f); }; };
   var CFG = {
-    pre: "fd", key: "flowbrain.fidelity", unit: ["file", "files"], all: "",
-    items: function () { return rows; },
-    status: { order: "asc", view: STEP },
+    pre: "fd", key: "flowbrain.fidelity.features", unit: function () { return L(["feature", "features"], ["funcionalidad", "funcionalidades", "f"]); }, all: function () { return L("all the features", "todas las funcionalidades"); },
+    items: feats,
+    // The code of no feature is one more row, not a feature.
+    countItem: function (gs) {
+      var n = gs.filter(function (g) { return g.k !== NONE; }).length, code = L("the code of no feature", "el código sin funcionalidad");
+      return (n || n === gs.length ? plural(n, L("feature", "funcionalidad"), L("features", "funcionalidades")) : "") + (n < gs.length ? (n ? L(" and ", " y ") : "") + code : "");
+    },
     groups: [
-      { id: "" },
-      { id: "you", es: forYou },
-      { id: "agent", es: forAgent },
-      { id: "complete", es: function (x) { return !x.t.length; } },
-      { id: "uncertain", es: function () { return false; }, n: function () { return INC.length; }, hideEmpty: true, noPanels: true }
+      { id: "", label: function () { return L("All", "Todas"); } },
+      { id: "gaps", label: function () { return L("With gaps", "Con huecos"); }, es: function (g) { return g.bad.length > 0; } },
+      { id: "you", label: function () { return L("You resolve it", "Lo resolvés vos"); }, word: function () { return L("what you resolve", "lo que resolvés vos"); }, es: some(forYou), hideEmpty: true },
+      { id: "agent", label: function () { return L("The agent resolves it", "Lo resuelve el agente"); }, word: function () { return L("what the agent resolves", "lo que resuelve el agente"); }, es: some(forAgent), hideEmpty: true },
+      { id: "complete", label: function () { return L("Complete", "Completas"); }, es: function (g) { return g.p !== null && !g.bad.length; } },
+      { id: "unmeasured", label: function () { return L("Nothing to follow", "Sin nada que seguir"); }, es: function (g) { return g.p === null; }, hideEmpty: true }
     ],
-    find: { ph: "", text: function (x) { return x.to + " " + x.t.map(function (t) { return t[2]; }).join(" "); } },
+    find: { ph: function () { return L("Search a feature, a file, a method, a table or an endpoint…", "Buscar una funcionalidad, un archivo, un método, una tabla o un endpoint…"); }, text: function (g) { return g.text; } },
     fields: [
-      { id: "min", type: "number", min: 0, max: 100, initial: 0, dim: "score", test: function (x, v) { return x.p >= v; }, word: function () { return L("score " + S.min + " to " + S.max, "puntaje de " + S.min + " a " + S.max); } },
-      { id: "max", type: "number", min: 0, max: 100, initial: 100, dim: "score", test: function (x, v) { return x.p <= v; }, word: function () { return L("score " + S.min + " to " + S.max, "puntaje de " + S.min + " a " + S.max); } },
-      { id: "brain", only: function () { return BRAINS.length > 1; }, of: function (x) { return x.c; },
-        values: function () { return BRAINS.map(function (c, i) { return [i, c.name, rows.filter(function (x) { return x.c === i; }).length]; }); },
-        word: function (v) { return L("brain ", "cerebro ") + (BRAINS[Number(v)] ? BRAINS[Number(v)].name : v); } },
-      { id: "language", of: function (x) { return x.l; }, word: function (v) { return L("type ", "tipo ") + v; },
-        values: function () { var m = countItem(function (x) { return [x.l]; }); return byCount(m).map(function (k) { return [k, k, m[k]]; }); } },
-      { id: "layer", of: function (x) { return x.k; }, word: function (v) { return L("layer ", "capa ") + layer(v); },
-        values: function () { var m = countItem(function (x) { return [x.k]; }); return byCount(m).map(function (k) { return [k, layer(k), m[k]]; }); } },
-      { id: "feat", of: function (x) { return x.f; },
-        test: function (x, v) { return v === NONE ? (x.p === undefined ? !x.f.length : !!x.u) : x.f.indexOf(v) >= 0; },
-        word: function (v) { return v === NONE ? L("no feature", "sin funcionalidad") : L("feature ", "funcionalidad ") + nameFeat(v); },
-        values: function () {
-          var feats = countItem(function (x) { return x.f; }), noFeat = rows.filter(function (x) { return x.u; }).length;
-          var ops = Object.keys(feats).sort(function (a, b) { return nameFeat(a).toLowerCase() < nameFeat(b).toLowerCase() ? -1 : 1; }).map(function (id) {
-            var c = BRAINS.length > 1 && id.indexOf("/") > 0 ? " · " + id.slice(0, id.indexOf("/")) : "";
-            return [id, nameFeat(id) + c, feats[id]];
-          });
-          if (noFeat) ops.unshift([NONE, L("No feature", "Sin funcionalidad"), noFeat]);
-          return ops;
-        } },
-      { id: "signal", of: function () { return ""; },
-        test: function (x, v) { var s = x.s[v]; return !!s && s[0] < s[1]; }, word: function (v) { return L("missing: ", "le falta: ") + SIGNAL(v); },
-        values: function () { return ORDER_SIGNAL.map(function (s) { return [s, SIGNAL(s)]; }); } }
-    ],
-    panels: [
-      { except: "score", html: panelDistribution },
-      { except: "brain", html: panelBrains, only: function () { return BRAINS.length > 1; } },
-      { except: "signal", html: panelSignals }
+      // Choosing a brain leaves each feature with its part in it.
+      { id: "brain", label: function () { return L("Brain", "Cerebro"); }, only: function () { return BRAINS.length > 1; }, of: function (g) { return g.cs; }, test: function () { return true; },
+        values: function () { return BRAINS.map(function (c, i) { return [i, c.name]; }); },
+        labelOf: function (v) { return BRAINS[Number(v)] ? BRAINS[Number(v)].name : v; }, word: function (v) { return L("brain ", "cerebro ") + (BRAINS[Number(v)] ? BRAINS[Number(v)].name : v); } },
+      { id: "signal", label: function () { return L("Link with gaps", "Eslabón con huecos"); }, all: function () { return L("Any", "Cualquiera"); }, of: function () { return ""; },
+        test: function (g, v) { return g.bad.some(function (x) { return x.t.some(function (t) { return t[0] === v; }); }); }, word: function (v) { return L("gaps in “" + SIGNAL(v) + "”", "huecos en «" + SIGNAL(v) + "»"); },
+        values: function () { return ORDER_SIGNAL.filter(function (s) { return rows.some(function (x) { return x.t.some(function (t) { return t[0] === s; }); }); }).map(function (s) { return [s, SIGNAL(s)]; }); } }
     ],
     figures: function () {
-      var p = average(rows), full = rows.filter(function (x) { return x.p === 100; }).length;
-      var cf = confidenceOf(rows);
-      return [[p === null ? "—" : String(p), L("average score (coverage) of what was measured", "puntaje promedio (cobertura) de lo medido"), p === null ? "" : tone(p)], [cf === null ? "—" : String(cf), L("confidence of what is linked, by origin", "confianza de lo unido, por origen"), cf === null ? "" : tone(cf)], [rows.length, L("files measured", "archivos medidos")], [full, L("at 100", "en 100")], [rows.length - full, L("with something to complete", "con algo por completar")], [INC.length, L("of uncertain fidelity", "de fidelidad incierta")]];
+      var xs = inScope(), v = sumOf(xs, ORDER_SIGNAL), p = pct(v), gs = feats().filter(function (g) { return g.k !== NONE; }), bad = gs.filter(function (g) { return g.bad.length; }).length, full = gs.filter(function (g) { return g.p !== null && !g.bad.length; }).length;
+      return [
+        [p === null ? "—" : num(p) + "%", L("of what it saw, followed to the end", "de lo que vio, seguido hasta el final"), p === null ? "" : tone(p)],
+        [v[1] - v[0], L("gaps, in " + files(xs.filter(function (x) { return x.t.length; }).length), "huecos, en " + files(xs.filter(function (x) { return x.t.length; }).length)), v[1] > v[0] ? "var(--attention)" : "var(--good)"],
+        [bad, L("features with gaps", "funcionalidades con huecos"), bad ? "var(--attention)" : "", "gaps"],
+        [full, L("features complete", "funcionalidades completas"), full ? "var(--good)" : "", "complete"]
+      ];
     },
     onChange: function (all) { refresh(all); }
   };
-  // The filter's fixed texts, in the current language. They are changed on the same object (and the same unit list) that the
-  // shared component kept when it was created.
-  function textsFilter() {
-    var g = CFG.groups, c = CFG.fields, p = CFG.panels;
-    CFG.unit[0] = L("file", "archivo"); CFG.unit[1] = L("files", "archivos");
-    CFG.all = L("all measured files", "todos los archivos medidos");
-    CFG.find.ph = L("Search by path or by what is missing…", "Buscar por ruta o por lo que falta…");
-    g[0].label = L("All", "Todos");
-    g[1].label = L("You resolve it", "Lo resolvés vos"); g[1].word = L("what you resolve", "lo que resolvés vos");
-    g[2].label = L("The agent resolves it", "Lo resuelve el agente"); g[2].word = L("what the agent resolves", "lo que resuelve el agente");
-    g[3].label = L("Complete", "Completos");
-    g[4].label = L("Uncertain fidelity", "Fidelidad incierta"); g[4].notePanels = L("uncertain-fidelity files have no score", "los de fidelidad incierta no tienen puntaje");
-    c[0].label = L("Score from", "Puntaje desde"); c[0].own = L("the score range", "el rango de puntaje");
-    c[1].label = L("to", "hasta"); c[1].own = c[0].own;
-    c[2].label = L("Brain", "Cerebro"); c[2].own = L("the chosen brain", "el cerebro elegido");
-    c[3].label = L("File type", "Tipo de archivo");
-    c[4].label = L("Layer", "Capa"); c[4].all = L("All", "Todas");
-    c[5].label = L("Feature", "Funcionalidad"); c[5].all = L("All", "Todas");
-    c[6].label = L("Missing link", "Eslabón que falta"); c[6].all = L("Any", "Cualquiera"); c[6].own = L("the chosen link", "el eslabón elegido");
-    p[0].title = L("Score distribution", "Reparto por puntaje");
-    p[1].title = L("By brain", "Por cerebro");
-    p[2].title = L("What was understood, by link", "Qué se entendió, por eslabón");
-  }
-  textsFilter();
-  if (window.brainI18n && window.brainI18n.onChange) window.brainI18n.onChange(textsFilter);
   fl = window.filtersBrain.create(CFG);
   S = fl.S();
   if (S.brain !== "" && !BRAINS[Number(S.brain)]) S.brain = "";
-  var matches = fl.matches, filtersActive = fl.active, save = fl.save;
-  function filtered() {
-    var out = fl.filter();
-    out.sort(function (a, b) { return (S.order === "asc" ? a.p - b.p : b.p - a.p) || b.t.length - a.t.length || (a.to < b.to ? -1 : 1); });
-    return out;
-  }
-
-  function tools() { return fl.html(); }
+  // The open features, kept while the tab lives.
+  var OPEN = {}, KEY_OPEN = "flowbrain.fidelity.open";
+  try { OPEN = JSON.parse(typeof sessionStorage !== "undefined" && sessionStorage.getItem(KEY_OPEN) || "{}") || {}; } catch (e) { /* no storage */ }
+  function save() { fl.save(); try { if (typeof sessionStorage !== "undefined") sessionStorage.setItem(KEY_OPEN, JSON.stringify(OPEN)); } catch (e) { /* no storage */ } }
 
   // ---------- The "fidelity" type of the agent request (viewer-request, dec. 231) ----------
-  // One item per file, with the relations' gaps marked in the checkboxes:
+  // One item per file, with its gaps:
   // { type: "fidelity", k: the file as the viewer sees it, brain, repo, data: { a, brain, file, p, t: [[relation, what happens, lines]] } }.
-  // The checkboxes: which relations are requested (all, except the ones unchecked).
-  var PL = { signals: {} };
-  var requests = function (s) { return PL.signals[s] !== false; };
-  // The gaps of a file that are requested: those of the marked relations (sigs: those of an already requested item, when bringing it up to date).
-  var gapsRequested = function (x, sigs) { return x.t.filter(function (t) { return sigs ? sigs.indexOf(t[0]) >= 0 : requests(t[0]); }).map(function (t) { return [t[0], t[2], t[4]]; }); };
+  // The gaps of a file that are requested: the ones in view with the filters (sigs: those of an already requested item, when bringing it up to date).
+  var gapsRequested = function (x, sigs) { return x.t.filter(function (t) { return sigs ? sigs.indexOf(t[0]) >= 0 : shown(t); }).map(function (t) { return [t[0], t[2], t[4]]; }); };
   function entryOf(x, sigs) {
     var p = parts(x);
     return { type: "fidelity", k: x.to, brain: brainOf(x), repo: p.repo, data: { to: x.to, brain: brainOf(x), file: idServer(x), p: x.p, t: gapsRequested(x, sigs) } };
@@ -281,11 +278,11 @@ export const FIDELITY_JS = String.raw`
     F.plan.closing.forEach(function (c, i) { out.push((i + 1) + ". " + c); });
     return out.join("\n") + "\n";
   }
-  // What each light-blue button adds, according to its data-k: "a|<file>" or "l|" (the filtered list). Only those that have
-  // some gap in the marked relations.
+  // What each light-blue button adds, according to its data-k: "a|<file>", "f|<feature>" or "l|" (the filtered list).
   function xsOfButton(k, memo) {
     if (!k) return [];
-    var xs = k.indexOf("a|") === 0 ? [byFile(k.slice(2))].filter(Boolean) : k === "l|" ? (memo ? memo.l || (memo.l = filtered()) : filtered()) : [];
+    var ofList = function () { return unique([].concat.apply([], fl.filter().map(function (g) { return g.bad; }))); };
+    var xs = k.indexOf("a|") === 0 ? [byFile(k.slice(2))].filter(Boolean) : k.indexOf("f|") === 0 ? (feats().filter(function (g) { return g.k === k.slice(2); })[0] || { bad: [] }).bad : k === "l|" ? (memo ? memo.l || (memo.l = ofList()) : ofList()) : [];
     return xs.filter(function (x) { return gapsRequested(x).length; });
   }
   var buttonAdd = function (k, xs, et) { return PD.button({ type: "fidelity", k: k, et: et, keys: xs.map(function (x) { return x.to; }) }); };
@@ -328,55 +325,116 @@ export const FIDELITY_JS = String.raw`
         (BRAINS.length > 1 ? '<span class="chip sp-brain" title="' + L("Brain", "Cerebro") + '">' + esc(d.brain) + "</span>" : "") + "</div>";
     }
   });
-  // Above the list: which relations to request and "Request all N of the list".
-  function barOfRequest(xs) {
-    var present = ORDER_SIGNAL.filter(function (s) { return xs.some(function (x) { return x.t.some(function (t) { return t[0] === s; }); }); });
-    if (!present.length) return "";
-    var checkboxes = present.map(function (s) {
-      var n = xs.filter(function (x) { return x.t.some(function (t) { return t[0] === s; }); }).length;
-      return '<label class="fd-checkbox" title="' + esc(MEASURES(s)) + '"><input type="checkbox" id="fd-pl-s-' + s + '"' + (requests(s) ? " checked" : "") + "> " + SIGNAL(s) + " <small>" + num(n) + "</small></label>";
-    }).join("");
-    var con = xs.filter(function (x) { return gapsRequested(x).length; });
-    return '<div class="fd-plan"><div class="fd-checkboxes"><span class="lbl">' + L("Which relationships to request", "Qué relaciones pedir") + "</span>" + checkboxes + "</div>" +
-      '<div class="fd-actions">' + (con.length ? buttonAdd("l|", con, con.length === 1 ? L("Request it", "Pedirlo") : L("Request the " + num(con.length) + " in the list", "Pedir los " + num(con.length) + " de la lista")) : "") +
-      "<small>" + (con.length ? L("With the files in the list below, filters applied: the agent declares what is missing in the brain's folder, and the score is measured again.", "Con los archivos de la lista de abajo, con los filtros aplicados: el agente declara lo que falta en la carpeta del cerebro y se vuelve a medir el puntaje.") : L("Check at least one relationship to request the files.", "Marcá al menos una relación para pedir los archivos.")) + "</small></div></div>";
+  // ---------- The code of a gap ----------
+  // It is in the person's folder: without a server only its place is said.
+  var BU = { blk: {}, ctx: {}, pk: { k: "", from: 0, to: 0, at: 0, note: "" }, pkMsg: null };
+  var blocks = ED && window.codeBlocks ? window.codeBlocks.create({
+    ui: function () { return BU; },
+    id: function (o) { return "fidelity|" + o.brain; },
+    load: function (o) { return request("GET", "/api/specs/code?brain=" + encodeURIComponent(o.brain) + "&file=" + encodeURIComponent(o.file) + (o.line ? "&line=" + o.line : "")); },
+    live: function () { return function () { return true; }; },
+    editable: function (o, c) { return c && c.d && c.d.editable || null; },
+    about: function (d) { return d.editable && d.editable.branch ? '<span class="ch-soft">' + L("Your folder, branch ", "Tu carpeta, rama ") + "<code>" + esc(d.editable.branch) + "</code></span>" : ""; },
+    noBranch: function () { return L("The folder of this code is on no branch, and the agent writes in the active one: switch to a branch to ask for it.", "La carpeta de este código no está en ninguna rama, y el agente escribe en la que esté activa: activá una para pedirlo."); },
+    recheck: function (o, end) { end(null); }
+  }) : null;
+  var lastOf = function (path) { return path.slice(path.lastIndexOf("/") + 1); };
+  // A place with its name: the name opens the box with its code.
+  function place(k, x, line, label, rule) {
+    var p = parts(x), brain = brainOf(x), short = lastOf(p.path) + (line ? ":" + line : ""), name = label ? "<code>" + esc(label) + "</code>" : "<code>" + esc(short) + "</code>";
+    if (!blocks || !brain) return { name: name + (label ? " <small>" + esc(short) + "</small>" : ""), box: "" };
+    var file = p.repo + ":" + p.path, o = { k: k, path: p.path, file: file, line: line || null, mark: line || null, ref: file, brain: brain, rule: rule, name: true, label: name };
+    return { name: blocks.button(o) + (label ? " <small>" + esc(short) + "</small>" : ""), box: blocks.box(o) };
   }
+  var cardOf = function (id) { return byId[id] ? '<a href="' + (isA("feat")(id) ? "#/f/" : isA("screen")(id) ? "#/p/" : isA("endpoint")(id) ? "#/contracts/" : "#/n/") + encodeURIComponent(id) + '">' + esc(nameOf(id)) + "</a>" : esc(id); };
 
-  // ---------- Lista ----------
-  function chain(x) {
-    return '<div class="fd-chain" aria-label="' + L("Traceability", "Trazabilidad") + '">' + CHAIN.map(function (e, i) {
-      var ok = 0, total = 0;
-      e[1].forEach(function (s) { var v = x.s[s]; if (v) { ok += v[0]; total += v[1]; } });
-      var cls = !total ? "na" : ok >= total ? "ok" : "no";
-      var title = !total ? L("Does not apply to this file", "No aplica a este archivo") : e[1].filter(function (s) { return x.s[s]; }).map(function (s) { return SIGNAL(s) + ": " + x.s[s][0] + L(" of ", " de ") + x.s[s][1] + " (" + MEASURES(s) + ")"; }).join(" · ");
-      return (i ? '<span class="fd-sep" aria-hidden="true">›</span>' : "") + '<span class="fd-state ' + cls + '" title="' + esc(title) + '">' + L(e[0][0], e[0][1]) + (cls === "no" && total > 1 ? " " + ok + "/" + total : "") + "</span>";
-    }).join("") + "</div>";
+  // ---------- The list ----------
+  // From the screen to the data: how much of each link was followed. Only the ones the feature has.
+  function chain(xs) {
+    return '<span class="fd-chain">' + CHAIN.map(function (e) {
+      var v = sumOf(xs, e[1]), cls = v[0] >= v[1] ? "ok" : pct(v) < 40 ? "no" : "missing";
+      if (!v[1]) return "";
+      var title = e[1].filter(function (s) { return sumOf(xs, [s])[1]; }).map(function (s) { var w = sumOf(xs, [s]); return SIGNAL(s) + ": " + num(w[0]) + L(" of ", " de ") + num(w[1]) + " (" + MEASURES(s) + ")"; }).join(" · ");
+      return '<span class="fd-state ' + cls + '" title="' + esc(title) + '">' + L(e[0][0], e[0][1]) + (cls !== "ok" ? " " + num(pct(v)) + "%" : "") + "</span>";
+    }).filter(Boolean).join('<span class="fd-sep" aria-hidden="true">›</span>') + "</span>";
   }
-  function actionName(x, t) {
+  function actionName(g, x, t) {
     if (t[1] !== 1) return '<span class="fd-who">' + L("The agent resolves it", "Lo resuelve el agente") + "</span>";
-    if (!ED) return '<span class="fd-who you">' + L("You resolve it", "Lo resolvés vos") + "</span>";
-    var a = ' data-a="' + esc(x.to) + '"', on = function (que) { return open && open.to === x.to && open.what === que ? " on" : ""; };
+    if (!ED || (t[0] !== "calls" && t[0] !== "http")) return '<span class="fd-who you">' + L("You resolve it", "Lo resolvés vos") + "</span>";
+    // In which feature it was opened: a file of two of them shows its questions once.
+    var a = ' data-a="' + esc(x.to) + '" data-in="' + esc(g.k) + '"', on = function (que) { return open && open.g === g.k && open.to === x.to && open.what === que ? " on" : ""; };
     if (t[0] === "calls") return '<button type="button" class="button' + on("calls") + '" data-action="resolve" data-what="calls"' + a + ">" + L("Choose target", "Elegir destino") + "</button>";
     return '<button type="button" class="button' + on("http") + '" data-action="resolve" data-what="http"' + a + ">" + L("Write the route", "Escribir la ruta") + "</button>";
   }
-  function task(x, t) {
-    return '<div class="fd-task"><div class="fd-what"><p>' + withCode(t[2]) + (t[4].length ? ' <span class="fd-ln">' + lines(t[4]) + "</span>" : "") + ".</p>" +
-      '<p class="fd-note">' + withCode(t[3]) + '</p></div><div class="fd-actions">' + actionName(x, t) + "</div></div>" +
-      (open && open.to === x.to && open.what === (t[0] === "calls" ? t[0] : t[1] === 1 ? "http" : "") ? panel(x) : "");
+  function gapHtml(g, x, t, i) {
+    var w = wordsOf(t), qs = placesOf(t), id = g.k + "|" + x.to + "|" + i, r = reachedBy(x, qs), rule = say(t);
+    // Each place once: several accesses on the same line say all their tables together.
+    var by = {}, order = [];
+    qs.forEach(function (q) { var k = q.l === undefined ? "n" + q.n : "l" + q.l; if (!by[k]) { by[k] = { q: q, about: [] }; order.push(k); } if (q.n) by[k].about.push(cardOf(q.n)); else if (q.c) by[k].about.push("<code>" + esc(q.c) + "</code>"); });
+    var where = order.map(function (k, j) {
+      var y = by[k], about = unique(y.about).join(", ");
+      if (y.q.l === undefined) return "<li>" + about + "</li>";
+      var p = place("g|" + id + "|" + j, x, y.q.l, y.q.s || "", rule);
+      return "<li>" + p.name + (about ? " <small>→</small> " + about : "") + p.box + "</li>";
+    }).join("");
+    var ends = [r.eps.filter(function (e) { return !qs.some(function (q) { return q.n === e; }); }).map(cardOf), r.screens.filter(function (e) { return !qs.some(function (q) { return q.n === e; }); }).map(cardOf)];
+    var lead = [ends[0].length ? plural(ends[0].length, "endpoint", "endpoints") : "", ends[1].length ? plural(ends[1].length, L("screen", "pantalla"), L("screens", "pantallas")) : ""].filter(Boolean).join(L(" and ", " y "));
+    var links = (ends[0].length ? "<p>" + "Endpoints: " + ends[0].join(", ") + "</p>" : "") + (ends[1].length ? "<p>" + L("Screens: ", "Pantallas: ") + ends[1].join(", ") + "</p>" : "");
+    var file = place("f|" + id, x, null, "", rule);
+    return '<div class="fd-gap"><p class="fd-says"><b>' + (w ? esc(w[0]) : withCode(t[2])) + "</b> <small>" + L("in ", "en ") + "</small>" + file.name + "</p>" + file.box +
+      (w ? '<p class="fd-note">' + esc(w[1]) + "</p>" : "") + (where ? '<ul class="fd-places">' + where + "</ul>" : "") +
+      (lead ? '<details class="fd-through"><summary>' + L("It shows in ", "Se nota en ") + lead + "</summary>" + links + "</details>" : "") +
+      '<div class="fd-task"><p class="fd-note">' + (w ? esc(w[2]) : withCode(t[3])) + '</p><div class="fd-actions">' + actionName(g, x, t) + (gapsRequested(x).length ? buttonAdd("a|" + x.to, [x], L("Request this file", "Pedir este archivo")) : "") + "</div></div>" +
+      (open && open.g === g.k && open.to === x.to && open.what === t[0] && t[1] === 1 ? panel(x) : "") + "</div>";
   }
-  function row(x) {
-    var p = parts(x), c = brainOf(x);
-    var msg = MSG && MSG.to === x.to ? '<p class="fd-msg' + (MSG.error ? " error" : "") + '">' + esc(MSG.text) + (MSG.apply ? ' <button type="button" class="button" data-action="apply" data-brain="' + esc(MSG.apply) + '">' + L("Reindex " + esc(MSG.apply) + " now", "Reindexar " + esc(MSG.apply) + " ahora") + "</button>" : "") + (MSG.reload ? ' <button type="button" class="button" data-action="reload">' + L("See the new score", "Ver el puntaje nuevo") + "</button>" : "") + "</p>" : "";
-    return '<li class="fd-row">' +
-      '<span class="fd-p" style="color:' + tone(x.p) + ";border-color:" + tone(x.p) + '">' + x.p + "</span>" +
-      '<div class="fd-body"><div class="fd-path"><code>' + esc(p.path) + "</code>" + (p.repo ? " <small>" + esc(p.repo) + "</small>" : "") + "</div>" +
-      '<div class="chips">' + chipConfidence(x) + (c && BRAINS.length > 1 ? '<span class="chip">' + esc(c) + "</span>" : "") + '<span class="chip">' + esc(x.l) + '</span><span class="layer layer-' + esc(x.k) + '">' + esc(layer(x.k)) + "</span>" +
-      (x.f.length ? x.f.map(function (id) { return '<a class="chip" href="#/f/' + encodeURIComponent(id) + '">' + esc(nameFeat(id)) + "</a>"; }).join("") : x.u ? '<a class="chip fd-nofeat" href="#/unassigned" title="' + L("It does not lower the score. Assign it in Unassigned", "No resta puntaje. Se asocia en Sin asociar") + '">' + L("no feature", "sin funcionalidad") + "</a>" : "") + "</div>" +
-      chain(x) +
-      (x.t.length ? x.t.map(function (t) { return task(x, t); }).join("") : '<p class="fd-ok">' + L("Complete: everything the index saw here is linked.", "Completo: todo lo que el índice vio acá quedó unido.") + "</p>") +
-      msg +
-      (gapsRequested(x).length ? '<div class="fd-actions">' + buttonAdd("a|" + x.to, [x], L("Request", "Pedir")) + "<small>" + L("Adds what it is missing to the request to the agent", "Suma lo que le falta al pedido al agente") + "</small></div>" : "") +
-      "</div></li>";
+  function messageOf(x) {
+    if (!MSG || MSG.to !== x.to) return "";
+    return '<p class="fd-msg' + (MSG.error ? " error" : "") + '">' + esc(MSG.text) + (MSG.apply ? ' <button type="button" class="button" data-action="apply" data-brain="' + esc(MSG.apply) + '">' + L("Reindex " + esc(MSG.apply) + " now", "Reindexar " + esc(MSG.apply) + " ahora") + "</button>" : "") + (MSG.reload ? ' <button type="button" class="button" data-action="reload">' + L("See the new measure", "Ver la medida nueva") + "</button>" : "") + "</p>";
+  }
+  function gapsHtml(g) {
+    if (!g.bad.length) return g.p === null ? "" : '<p class="fd-ok">' + L("Complete: everything the index saw in this code was followed to the end.", "Completa: todo lo que el índice vio en este código lo siguió hasta el final.") + "</p>";
+    // From the screen to the data, like the chain above.
+    var out = CHAIN.map(function (e) {
+      var xs = g.bad.filter(function (x) { return x.t.some(function (t) { return e[1].indexOf(t[0]) >= 0 && shown(t); }); });
+      if (!xs.length) return "";
+      var v = sumOf(g.files, e[1]);
+      return "<h4>" + L(e[0][0], e[0][1]) + " <small>" + L(num(v[0]) + " of " + num(v[1]) + " followed", num(v[0]) + " de " + num(v[1]) + " seguidas") + "</small></h4>" + xs.map(function (x) {
+        return x.t.map(function (t, i) { return e[1].indexOf(t[0]) >= 0 && shown(t) ? gapHtml(g, x, t, i) : ""; }).join("") + messageOf(x);
+      }).join("");
+    }).join("");
+    return "<h3>" + L("What you can't take for granted", "Qué no podés dar por cierto") + "</h3>" + (out || '<p class="fd-note">' + L("Its gaps do not match the filters.", "Sus huecos no coinciden con los filtros.") + "</p>");
+  }
+  function originHtml(xs) {
+    var o = {}, n = 0;
+    xs.forEach(function (x) { Object.keys(x.o || {}).forEach(function (k) { o[k] = (o[k] || 0) + x.o[k]; n += x.o[k]; }); });
+    if (!n) return "";
+    var share = function (ks) { return Math.round((100 * ks.reduce(function (s, k) { return s + (o[k] || 0); }, 0)) / n); }, sure = share(["parser", "curated", "profile"]), said = share(["extractor"]);
+    return "<h3>" + L("How it knows the rest", "Cómo sabe el resto") + "</h3><p>" + L("<b>" + sure + "%</b> was read from the code", "El <b>" + sure + "%</b> lo leyó del código") + (said ? L(", <b>" + said + "%</b> was declared by a project extractor", ", el <b>" + said + "%</b> lo declaró un extractor del proyecto") : "") + (100 - sure - said > 0 ? L(" and <b>" + (100 - sure - said) + "%</b> was deduced from the text or by name", " y el <b>" + (100 - sure - said) + "%</b> lo dedujo del texto o por el nombre") : "") + ".</p>" +
+      '<p class="fd-note">' + (said ? L("An extractor is a program a model wrote for this project: FlowBrain checks that the line it quotes exists, not its reasoning. ", "Un extractor es un programa que escribió un modelo para este proyecto: FlowBrain comprueba que la línea que cita exista, no su razonamiento. ") : "") + L("In detail: ", "En detalle: ") + esc(origins(o)) + ".</p>";
+  }
+  function filesHtml(g) {
+    var none = g.inc.filter(function (x) { return x.m !== 1; }), types = g.inc.filter(function (x) { return x.m === 1; });
+    var li = function (x, says) { var q = place("l|" + g.k + "|" + x.to, x, null, parts(x).path, titleOf(g)); return "<li>" + q.name.replace(/ <small>[^<]*<\/small>$/, "") + " <small>" + says + "</small>" + q.box + "</li>"; };
+    var block = function (title, note, xs, says) { return xs.length ? '<details class="fd-through"><summary>' + title + "</summary>" + (note ? '<p class="fd-note">' + note + "</p>" : "") + '<ul class="fd-places">' + xs.slice().sort(function (a, b) { return a.to < b.to ? -1 : 1; }).map(function (x) { return li(x, says(x)); }).join("") + "</ul></details>" : ""; };
+    var brainSays = function (x) { return BRAINS.length > 1 ? esc(brainOf(x)) : ""; };
+    return "<h3>" + L("Its files", "Sus archivos") + " <small>" + num(g.files.length + g.inc.length) + "</small></h3>" +
+      block(files(g.files.length) + L(" with relations to follow", " con relaciones para seguir"), "", g.files, function (x) { var v = sumOf([x], ORDER_SIGNAL); return (BRAINS.length > 1 ? esc(brainOf(x)) + " · " : "") + num(v[0]) + L(" of ", " de ") + num(v[1]) + L(" followed", " seguidas"); }) +
+      block(files(types.length) + L(" with code but nothing to follow", " con código pero nada que seguir"), L("No calls, tables, endpoints or screens: usually types, constants or markup. They neither add nor subtract. If one of them does something, the index is missing it.", "Sin llamadas, tablas, endpoints ni pantallas: suelen ser tipos, constantes o maquetado. No suman ni restan. Si alguno hace algo, el índice se lo está perdiendo."), types, brainSays) +
+      block(files(none.length) + L(" where the index saw nothing", " donde el índice no vio nada"), L("No functions, classes or types of their own: usually files that only re-export, configuration or data. They neither add nor subtract.", "Sin funciones, clases ni tipos propios: suelen ser archivos que solo reexportan, configuración o datos. No suman ni restan."), none, brainSays);
+  }
+  function bodyHtml(g) {
+    var to = g.k === NONE ? '<a href="#/unassigned">' + L("Assign them to a feature", "Asociarlos a una funcionalidad") + "</a>"
+      : g.ids.map(function (id) { var c = BRAINS.length > 1 && g.ids.length > 1 && BRAINS[brainOfId(id)] ? " (" + esc(BRAINS[brainOfId(id)].name) + ")" : ""; return '<a href="#/f/' + encodeURIComponent(id) + '">' + L("Its card", "Su ficha") + c + '</a><a href="#/specs/' + encodeURIComponent(id) + '">' + L("Its specifications", "Sus especificaciones") + c + "</a>"; }).join("");
+    var con = xsOfButton("f|" + g.k);
+    return '<div class="fd-open">' + (g.k === NONE ? '<p class="fd-note">' + L("Code that belongs to no feature: shared pieces, configuration, or something still to assign.", "Código que no es de ninguna funcionalidad: piezas compartidas, configuración, o algo que falta asociar.") + "</p>" : "") +
+      "<section>" + gapsHtml(g) + (con.length > 1 ? '<div class="fd-actions fd-all">' + buttonAdd("f|" + g.k, con, L("Request the " + num(con.length) + " files", "Pedir los " + num(con.length) + " archivos")) + "<small>" + L("Everything this feature is missing", "Todo lo que le falta a esta funcionalidad") + "</small></div>" : "") + "</section>" +
+      (originHtml(g.files) ? "<section>" + originHtml(g.files) + "</section>" : "") + "<section>" + filesHtml(g) + "</section>" + '<p class="ct-more">' + to + "</p></div>";
+  }
+  function rowHtml(g, i) {
+    var on = !!OPEN[g.k], chips = BRAINS.length > 1 ? g.cs.map(function (c) { return BRAINS[c] ? '<span class="chip">' + esc(BRAINS[c].name) + "</span>" : ""; }).join("") : "";
+    return '<li class="fd-feat"><button type="button" class="fd-featrow" id="fd-f-' + i + '" data-action="open" data-k="' + esc(g.k) + '" aria-expanded="' + on + '"><span class="fd-name">' + (on ? "▾ " : "▸ ") + "<b>" + esc(titleOf(g)) + "</b>" + chips + "</span>" +
+      (g.files.length ? chain(g.files) : '<span class="fd-note">' + (g.inc.length ? L("Its files have no relations to follow", "Sus archivos no tienen relaciones para seguir") : L("None of its files is in the index", "Ninguno de sus archivos está en el índice")) + "</span>") +
+      '<span class="fd-sum">' + (g.p === null ? "" : '<b style="color:' + tone(g.p) + '">' + num(g.p) + "%</b> <small>" + L(num(g.v[0]) + " of " + num(g.v[1]), num(g.v[0]) + " de " + num(g.v[1])) + "</small>") + (g.miss ? '<span class="ct-tag">' + plural(g.miss, L("gap", "hueco"), L("gaps", "huecos")) + "</span>" : "") + "</span></button>" + (on ? bodyHtml(g) : "") + "</li>";
   }
 
   // ---------- Editing ----------
@@ -412,9 +470,9 @@ export const FIDELITY_JS = String.raw`
     }
     return '<div class="fd-edit">' + html + "</div>";
   }
-  function resolveIt(a, que) {
-    if (open && open.to === a && open.what === que) { open = null; DET = null; paintList(); return; }
-    open = { to: a, what: que }; DET = null; if (MSG && MSG.to !== a) MSG = null; paintList();
+  function resolveIt(a, que, g) {
+    if (open && open.g === g && open.to === a && open.what === que) { open = null; DET = null; paintList(); return; }
+    open = { to: a, what: que, g: g }; DET = null; if (MSG && MSG.to !== a) MSG = null; paintList();
     var x = byFile(a);
     request("GET", "/api/file?brain=" + encodeURIComponent(brainOf(x)) + "&file=" + encodeURIComponent(idServer(x)))
       .then(function (d) { if (open && open.to === a) { DET = d; paintList(); } })
@@ -451,67 +509,46 @@ export const FIDELITY_JS = String.raw`
     return '<p class="notice" id="fd-notice">' + L("There are declarations saved in <code>calls.yaml</code> that are not in the index yet: ", "Hay declaraciones guardadas en <code>calls.yaml</code> que todavía no entraron al índice: ") +
       ED.unapplied.map(function (c) { return '<button type="button" class="button" data-action="apply" data-brain="' + esc(c) + '">' + L("Reindex ", "Reindexar ") + esc(c) + "</button>"; }).join(" ") + "</p>";
   }
-  // The project extractors whose data is missing or old: the scores below are measured without them.
+  // The project extractors whose data is missing or old. The ones only waiting for approval go in one line: what they
+  // declared the last time is in use.
   function noticeExtractors() {
     var xs = (F && F.extractors) || [];
     if (!xs.length) return "";
-    return '<div class="notice" id="fd-extractors"><p>' + L("What these project extractors declare is missing from the index, or comes from an earlier run:", "Lo que declaran estos extractores del proyecto falta en el índice, o viene de una corrida anterior:") + "</p><ul>" + xs.map(function (x) {
+    var line = function (x) {
       var last = x.v ? L(" Meanwhile, its last good result is used.", " Mientras tanto se usa su último resultado bueno.") : L(" Nothing it declares is in the index.", " Nada de lo que declara está en el índice.");
       var what = x.k === "failed" ? L("failed: ", "falló: ") + "<code>" + esc(x.e) + "</code>." + last
         : x.k === "unapproved" ? L("is new or changed, and nobody approved it on this machine (<code>flowbrain extractors approve</code>).", "es nuevo o cambió, y nadie lo aprobó en esta máquina (<code>flowbrain extractors approve</code>).") + last
         : x.k === "no_sandbox" ? L("did not run: this system has no sandbox (<code>flowbrain extractors approve --without-sandbox</code> accepts running it).", "no corrió: este sistema no tiene sandbox (<code>flowbrain extractors approve --without-sandbox</code> acepta correrlo así).") + last
         : L("returned " + num(x.now) + " items and last time it was " + num(x.before) + ": the code changed and it may be outdated.", "devolvió " + num(x.now) + " datos y la vez anterior fueron " + num(x.before) + ": el código cambió y puede estar desactualizado.");
       return "<li>" + (BRAINS.length > 1 && BRAINS[x.c] ? esc(BRAINS[x.c].name) + " · " : "") + "<code>" + esc(x.n) + "</code> " + what + "</li>";
-    }).join("") + "</ul></div>";
+    };
+    var waiting = xs.filter(function (x) { return x.k === "unapproved" && x.v; }), rest = xs.filter(function (x) { return waiting.indexOf(x) < 0; });
+    return '<div class="notice" id="fd-extractors">' + (rest.length ? "<p>" + L("What these project extractors declare is missing from the index, or comes from an earlier run:", "Lo que declaran estos extractores del proyecto falta en el índice, o viene de una corrida anterior:") + "</p><ul>" + rest.map(line).join("") + "</ul>" : "") +
+      (waiting.length ? "<details><summary>" + L(plural(waiting.length, "project extractor waits", "project extractors wait") + " for your approval; meanwhile its last good result is used", plural(waiting.length, "extractor del proyecto espera", "extractores del proyecto esperan") + " tu aprobación; mientras tanto se usa su último resultado bueno") + "</summary><p>" + L("They are programs that run on your machine, so nobody approves them for you. Run ", "Son programas que corren en tu máquina, por eso nadie los aprueba por vos. Corré ") + "<code>flowbrain extractors approve</code>.</p><ul>" + waiting.map(function (x) { return "<li>" + (BRAINS.length > 1 && BRAINS[x.c] ? esc(BRAINS[x.c].name) + " · " : "") + "<code>" + esc(x.n) + "</code></li>"; }).join("") + "</ul></details>" : "") + "</div>";
   }
   function paintNotice(text) { var e = elem("fd-notice"); if (e && e.outerHTML !== undefined) e.outerHTML = notice(text); }
-  // The uncertain-fidelity section: no score, with the reason for each file. It respects brain, type, layer, feature and text.
-  function uncertain() {
-    var q = S.q.trim().toLowerCase();
-    return INC.filter(function (x) {
-      if (S.brain !== "" && String(x.c) !== S.brain) return false;
-      if (S.language && x.l !== S.language) return false;
-      if (S.layer && x.k !== S.layer) return false;
-      if (S.feat === NONE ? x.f.length : S.feat && x.f.indexOf(S.feat) < 0) return false;
-      return !q || x.to.toLowerCase().indexOf(q) >= 0;
-    }).sort(function (a, b) { return b.m - a.m || (a.to < b.to ? -1 : 1); });
-  }
-  function listUncertain() {
-    var xs = uncertain(), withCode = xs.filter(function (x) { return x.m === 1; }).length;
-    var que = '<p class="notice">' + L("These files have no score: the index found no relationship to measure in them, so there is no telling how well it understood them. They count neither as 100 nor as 0 and are left out of the average. If one of them has code that should have been read, teach it with an extractor (<code>flowbrain coverage --guide</code>).",
-      "Estos archivos no tienen puntaje: el índice no encontró en ellos ninguna relación para medir, así que no se puede decir cuánto los entendió. No cuentan como 100 ni como 0 y no entran al promedio. Si en alguno hay código que debería haberse leído, se enseña con un extractor (<code>flowbrain coverage --guide</code>).") + "</p>";
-    if (!xs.length) {
-      return que + '<p class="notice">' + L("No uncertain-fidelity file matches the filters. There are " + files(INC.length) + " in total.", "Ningún archivo de fidelidad incierta coincide con los filtros. Hay " + files(INC.length) + " en total.") + ' <button type="button" class="button" data-fl="fd" data-fl-clean="1">' + L("Clear filters", "Quitar filtros") + "</button></p>";
-    }
-    var visible = xs.slice(0, S.view);
-    return que + '<div class="fd-head"><p class="subtitle">' + L(files(xs.length) + " of uncertain fidelity: " + num(withCode) + " with code but no relationships, " + num(xs.length - withCode) + " where the index saw nothing", files(xs.length) + " de fidelidad incierta: " + num(withCode) + " con código pero sin relaciones, " + num(xs.length - withCode) + " donde el índice no vio nada") + "</p></div>" +
-      '<ul class="list fd-list">' + visible.map(function (x) {
-        var p = parts(x), c = brainOf(x);
-        return '<li class="fd-row"><span class="fd-p fd-inc" title="' + L("Uncertain fidelity", "Fidelidad incierta") + '">?</span>' +
-          '<div class="fd-body"><div class="fd-path"><code>' + esc(p.path) + "</code>" + (p.repo ? " <small>" + esc(p.repo) + "</small>" : "") + "</div>" +
-          '<div class="chips">' + chipConfidence(x) + (c && BRAINS.length > 1 ? '<span class="chip">' + esc(c) + "</span>" : "") + '<span class="chip">' + esc(x.l) + '</span><span class="layer layer-' + esc(x.k) + '">' + esc(layer(x.k)) + "</span>" +
-          x.f.map(function (id) { return '<a class="chip" href="#/f/' + encodeURIComponent(id) + '">' + esc(nameFeat(id)) + "</a>"; }).join("") + "</div>" +
-          '<p class="fd-note">' + BY_THAT(x.m) + "</p></div></li>";
-      }).join("") + "</ul>" +
-      (xs.length > visible.length ? '<p class="fd-more"><button type="button" class="button" data-action="more">' + L("Show " + Math.min(STEP, xs.length - visible.length) + " more", "Mostrar " + Math.min(STEP, xs.length - visible.length) + " más") + "</button> <small>" + L(num(visible.length) + " visible of " + num(xs.length), plural(visible.length, "visible", "visibles") + " de " + num(xs.length)) + "</small></p>" : "");
-  }
   function list() {
-    if (S.group === "uncertain") return listUncertain();
-    var xs = filtered();
-    if (!xs.length) return fl.empty(rows.length, [L("measured file", "archivo medido"), L("measured files", "archivos medidos")]);
-    var visible = xs.slice(0, S.view);
-    return barOfRequest(xs) + fl.result(xs.length, L(" · average ", " · promedio ") + average(xs), '<button type="button" class="button" data-action="order">' + (S.order === "asc" ? L("Lowest first", "De menor a mayor") : L("Highest first", "De mayor a menor")) + "</button>") +
-      '<ul class="list fd-list">' + visible.map(row).join("") + "</ul>" +
-      (xs.length > visible.length ? '<p class="fd-more"><button type="button" class="button" data-action="more">' + L("Show " + Math.min(STEP, xs.length - visible.length) + " more", "Mostrar " + Math.min(STEP, xs.length - visible.length) + " más") + "</button> <small>" + L(num(visible.length) + " visible of " + num(xs.length), plural(visible.length, "visible", "visibles") + " de " + num(xs.length)) + "</small></p>" : "");
+    var xs = fl.filter();
+    if (!xs.length) return fl.empty(feats());
+    var con = xsOfButton("l|"), all = feats();
+    return fl.result(xs, "", con.length ? buttonAdd("l|", con, con.length === 1 ? L("Request what is missing", "Pedir lo que falta") : L("Request what the " + num(con.length) + " files are missing", "Pedir lo que falta en los " + num(con.length) + " archivos")) : "") +
+      '<ul class="fd-feats">' + xs.map(function (g) { return rowHtml(g, all.indexOf(g)); }).join("") + "</ul>";
   }
 
   // ---------- Page ----------
-  var AS = function () {
-    return '<p class="subtitle">' + L("How much of each file ended up linked in the graph, from 0 to 100. Only files with something to measure are measured: the rest go to Uncertain fidelity. In each row, the chain shows which link was understood, where it breaks and what does not apply; below it, what is missing and what to do.", "Cuánto de cada archivo quedó unido en el grafo, de 0 a 100. Solo se mide donde hay algo que medir: el resto queda en Fidelidad incierta. En cada fila, la cadena muestra qué eslabón se entendió, dónde se corta y qué no aplica; debajo, qué falta y qué hacer.") + "</p>" +
-      '<p class="fd-legend"><span class="fd-state ok">' + L("Understood", "Entendido") + '</span><span class="fd-state no">' + L("Breaks here", "Ahí se corta") + '</span><span class="fd-state na">' + L("Does not apply", "No aplica") + "</span></p>";
-  };
+  // The criterion, with this project's own numbers.
+  function howHtml() {
+    var xs = inScope(), v = sumOf(xs, ORDER_SIGNAL), inc = INC.filter(function (x) { return S.brain === "" || String(x.c) === S.brain; }).length;
+    if (!v[1]) return "";
+    var gap = { calls: "unresolved", http: "no_target", data: "no_columns", inputs: "no_reach", contract: "no_response", screens: "silent_screen", effects: "unclassified", errors: "error_path", wrapper: "wrapping", readIssues: "import" };
+    return '<div class="fd-how"><p>' + L("In the code, the index saw <b>" + num(v[1]) + "</b> relations (a call, a table it reads, an endpoint it calls) and followed <b>" + num(v[0]) + "</b> to the other end: that is the <b>" + num(pct(v)) + "%</b>. Each one it could not follow is a gap.", "En el código, el índice vio <b>" + num(v[1]) + "</b> relaciones (una llamada, una tabla que lee, un endpoint que usa) y siguió <b>" + num(v[0]) + "</b> hasta la otra punta: eso es el <b>" + num(pct(v)) + "%</b>. Cada una que no pudo seguir es un hueco.") + "</p>" +
+      "<details><summary>" + L("What is measured, link by link", "Qué se mide, eslabón por eslabón") + '</summary><div class="io-tw"><table class="io-t"><thead><tr><th>' + L("Link", "Eslabón") + "</th><th>" + L("Counts as followed", "Cuenta como seguido") + "</th><th>" + L("Here", "Acá") + "</th><th>" + L("If it is missing", "Si falta") + "</th></tr></thead><tbody>" +
+      ORDER_SIGNAL.map(function (s) { var w = sumOf(xs, [s]); return w[1] ? "<tr><td>" + SIGNAL(s) + "</td><td>" + MEASURES(s) + '</td><td style="white-space:nowrap;color:' + (w[0] < w[1] ? "var(--attention)" : "var(--good)") + '">' + num(w[0]) + L(" of ", " de ") + num(w[1]) + "</td><td>" + words(gap[s], 1)[1] + "</td></tr>" : ""; }).join("") + "</tbody></table></div><ul>" +
+      "<li>" + L("It measures what the index understood, not whether your code is right or well tested.", "Mide lo que entendió el índice, no si tu código está bien o tiene tests.") + "</li>" +
+      "<li>" + L("The same feature in several brains is counted together, so the chain goes from the screen to the data. A file of two features counts in both, and once in the total.", "La misma funcionalidad en varios cerebros se cuenta junta, así la cadena va de la pantalla a los datos. Un archivo de dos funcionalidades cuenta en las dos, y una sola vez en el total.") + "</li>" +
+      (inc ? "<li>" + L(files(inc) + " have nothing to follow (types, constants, re-exports, configuration): they neither add nor subtract, and each feature lists its own.", files(inc) + " no tienen nada que seguir (tipos, constantes, reexportaciones, configuración): no suman ni restan, y cada funcionalidad lista los suyos.") + "</li>" : "") + "</ul></details></div>";
+  }
   function paintList() { elem("fd-list").innerHTML = list(); }
-  var paintCharts = function () { fl.paintCharts(); };
   function paintAll() {
     if (!F) {
       root.innerHTML = "<h1>" + L("Fidelity", "Fidelidad") + '</h1><p class="notice">' + L("There is no code index, so there are no files to measure. Fidelity comes from what <code>flowbrain index</code> leaves in <code>_build/files</code> and <code>_build/extraction</code>: run <code>flowbrain index</code> on each repo and then <code>flowbrain compile</code>.", "No hay índice de código, así que no hay archivos para medir. La fidelidad sale de lo que deja <code>flowbrain index</code> en <code>_build/files</code> y <code>_build/extraction</code>: corré <code>flowbrain index</code> sobre cada repo y después <code>flowbrain compile</code>.") + "</p>";
@@ -521,33 +558,47 @@ export const FIDELITY_JS = String.raw`
       root.innerHTML = "<h1>" + L("Fidelity", "Fidelidad") + "</h1>" + noticeExtractors() + '<p class="notice">' + L("The index found no files to measure. Run <code>flowbrain index</code> on each repo and then <code>flowbrain compile</code>.", "El índice no encontró ningún archivo para medir. Corré <code>flowbrain index</code> sobre cada repo y después <code>flowbrain compile</code>.") + "</p>";
       return;
     }
-    if (S.group === "uncertain" && !INC.length) S.group = "";
-    var sin = INC.length && S.group !== "uncertain" ? '<p class="notice">' + L(plural(INC.length, "file has uncertain fidelity", "files have uncertain fidelity") + ": there is no relationship to measure in them, so they have no score and are left out of the average.", plural(INC.length, "archivo tiene fidelidad incierta", "archivos tienen fidelidad incierta") + ": no hay en ellos ninguna relación para medir, así que no llevan puntaje ni entran al promedio.") + ' <button type="button" class="button" data-fl="fd" data-group="uncertain">' + L("See them", "Verlos") + "</button></p>" : "";
-    root.innerHTML = "<h1>" + L("Fidelity", "Fidelidad") + "</h1>" + AS() + noticeExtractors() + notice(null) + tools() + '<div id="fd-list">' + list() + "</div>" + sin;
+    root.innerHTML = "<h1>" + L("Fidelity", "Fidelidad") + '</h1><p class="subtitle">' + L("How far you can trust what FlowBrain says of each feature, and what it is missing.", "Cuánto podés confiar en lo que FlowBrain dice de cada funcionalidad, y qué le falta.") + "</p>" + notice(null) + fl.html() + howHtml() + '<div id="fd-list">' + list() + "</div>" + noticeExtractors();
   }
-  function refresh(all) { S.view = STEP; save(); if (all) paintAll(); else { paintCharts(); paintList(); } }
+  function refresh(all) { save(); if (all) paintAll(); else paintList(); }
+  // "#/fidelity/<feature>": that one, open and in view, whatever was filtered.
+  function show(id) {
+    if (blocks) blocks.fresh();
+    var find = function () { return id ? feats().filter(function (g) { return g.ids.indexOf(id) >= 0; })[0] : null; }, g = F ? find() : null;
+    if (F && id && (!g || fl.filter().indexOf(g) < 0)) { fl.clean(true); g = find(); }
+    if (g) { OPEN[g.k] = true; save(); }
+    paintAll();
+    var li = g ? elem("fd-f-" + feats().indexOf(g)) : null;
+    if (li && li.scrollIntoView) { li.scrollIntoView({ block: "start" }); return true; }
+    return false;
+  }
+
+  if (blocks) { blocks.listen(root); if (PD && PD.root) PD.root(root); }
 
   root.addEventListener("click", function (ev) {
+    if (blocks) blocks.clicked(ev);
     if (fl.handle(ev, "click")) return;
     var b = ev.target.closest ? ev.target.closest("button") : null;
     if (!b) return;
     var action = b.getAttribute("data-action"), x = b.getAttribute("data-a") ? byFile(b.getAttribute("data-a")) : open ? byFile(open.to) : null;
-    if (action === "clean") { fl.clean(); return; }
+    var da = b.getAttribute("data-a");
+    if (blocks && !action && da) { blocks.act(da, b.getAttribute("data-k") || "", b); return; }
+    if (action === "open") {
+      var k = b.getAttribute("data-k"), id = b.getAttribute("id");
+      if (OPEN[k]) delete OPEN[k]; else OPEN[k] = true;
+      save(); paintList();
+      var again = id && elem(id); if (again && again.focus) again.focus({ preventScroll: true });
+      return;
+    }
     if (action === "request") { PD.add("fidelity", b.getAttribute("data-k")); return; }
-    if (action === "resolve") { resolveIt(x.to, b.getAttribute("data-what")); return; }
+    if (action === "resolve") { resolveIt(x.to, b.getAttribute("data-what"), b.getAttribute("data-in")); return; }
     if (action === "reload") { save(); location.reload(); return; }
     if (action === "apply") { apply(b.getAttribute("data-brain")); return; }
     if (action === "declare-http") { var lh = Number(b.getAttribute("data-line")); send(x, { type: "http", line: lh, method: b.getAttribute("data-method"), path: value("fd-h-r-" + lh) }); return; }
     if (action === "declare-call") { var ll = Number(b.getAttribute("data-line")); send(x, { type: "call", line: ll, toward: b.getAttribute("data-toward") || value("fd-l-" + ll) }); return; }
-    if (action === "order") { S.order = S.order === "asc" ? "desc" : "asc"; refresh(false); return; }
-    if (action === "more") { S.view += STEP; paintList(); return; }
   });
-  root.addEventListener("change", function (ev) {
-    var id = ev.target.id || "";
-    if (fl.handle(ev, "change")) return;
-    if (id.indexOf("fd-pl-s-") === 0) { PL.signals[id.slice(8)] = !!ev.target.checked; paintList(); }
-  });
-  root.addEventListener("input", function (ev) { fl.handle(ev, "input"); });
+  root.addEventListener("change", function (ev) { fl.handle(ev, "change"); });
+  root.addEventListener("input", function (ev) { if (blocks && blocks.typed(ev.target)) return; fl.handle(ev, "input"); });
 
   // On load, with everything defined: what has already reached 100 (or no longer has the requested gaps) leaves the request; what remains is brought up to date.
   if (F) PD.prune("fidelity", function (it) {
@@ -556,6 +607,16 @@ export const FIDELITY_JS = String.raw`
     var sigs = it.data.t.map(function (t) { return t[0]; }), y = entryOf(x, sigs);
     return y.data.t.length ? y : null;
   });
-  window.fidelityBrain = { show: paintAll };
+  window.fidelityBrain = { show: show };
 })();
+`;
+export const FIDELITY_CSS = `
+.fd-how { margin: 0 0 20px; padding: 14px 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); } .fd-how p { margin: 0; } .fd-how details { margin-top: 10px; } .fd-how summary, .fd-through > summary, #fd-extractors summary { cursor: pointer; } .fd-how ul { margin: 12px 0 0; padding-left: 18px; color: var(--mid); font-size: 13px; } .fd-how .io-tw { margin-top: 12px; }
+.fd-feats { list-style: none; margin: 0 0 20px; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--card); overflow: clip; } .fd-feat + .fd-feat { border-top: 1px solid var(--border); }
+.fd-featrow { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 6fr) minmax(190px, auto); align-items: center; gap: 6px 16px; width: 100%; min-height: 52px; padding: 10px 18px; border: 0; background: none; color: var(--text); font: 13px/1.4 var(--sans); text-align: left; cursor: pointer; scroll-margin-top: 84px; } .fd-featrow:hover, .fd-featrow[aria-expanded="true"] { background: var(--hover); }
+.fd-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .fd-name b { font: 600 14px/1.3 var(--display); } .fd-sum { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 6px; font-variant-numeric: tabular-nums; } .fd-sum small { color: var(--mid); }
+@media (max-width: 860px) { .fd-featrow { grid-template-columns: minmax(0, 1fr); } .fd-sum { justify-content: flex-start; } }
+.fd-open { padding: 4px 18px 20px; } .fd-open > section { padding-top: 14px; } .fd-open > section + section { margin-top: 16px; border-top: 1px solid var(--border); } .fd-open h3 { margin: 0 0 10px; font-size: 15px; } .fd-open h4 { margin: 14px 0 8px; font-size: 13px; } .fd-open h3 small, .fd-open h4 small { color: var(--mid); font-weight: 400; } .fd-open p { margin: 0 0 6px; font-size: 13px; }
+.fd-gap { margin: 0 0 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; } .fd-says small { color: var(--mid); } .fd-gap .fd-task { margin-top: 10px; } .fd-gap .fd-task p { margin: 0; } .fd-all { margin-top: 14px; }
+.fd-places { list-style: none; margin: 6px 0; padding: 0; font-size: 13px; } .fd-places li { padding: 3px 0; overflow-wrap: anywhere; } .fd-places small { color: var(--soft); } .fd-through { margin: 6px 0; font-size: 13px; } .fd-through p { margin: 6px 0 0; line-height: 1.7; }
 `;

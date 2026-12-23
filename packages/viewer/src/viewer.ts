@@ -9,7 +9,7 @@ import { CHANGES_CSS } from "./viewer-changes-css.js";
 import { CONTRACTS_CSS, CONTRACTS_JS } from "./viewer-contracts.js";
 import { SCHEMA_CSS, SCHEMA_JS } from "./viewer-schema.js";
 import { SPECS_JS } from "./viewer-specs.js";
-import { FIDELITY_JS } from "./viewer-fidelity.js";
+import { FIDELITY_CSS, FIDELITY_JS } from "./viewer-fidelity.js";
 import { FILTERS_JS } from "./viewer-filters.js";
 import { REQUEST_JS } from "./viewer-request.js";
 import { SPOTLIGHT_CSS, SPOTLIGHT_JS } from "./viewer-spotlight.js";
@@ -93,12 +93,13 @@ export function viewerFidelity(f: ViewerFidelity | undefined) {
   if (!f) return null;
   return {
     // a: archivo, p: puntaje, l: lenguaje, k: capa, f: funcionalidades, s: signal → [ok, total],
-    // t: tasks [signal, 1 if a person resolves it, what happens, what to do, lines], u: 1 if it belongs to no feature or library,
+    // t: tasks [signal, 1 if a person resolves it, what happens, what to do, lines, which gap it is, its places (l: line, s: method,
+    // c: what is called, n: the piece it is about)], u: 1 if it belongs to no feature or library,
     // cf: confidence 0–100 (null with no relations), o: relations by origin (dec. 298: coverage and confidence, side by side).
     files: f.files.map((x) => ({
       to: x.file, p: x.score, cf: x.confidence, o: x.byOrigin, l: x.language, k: x.layer, f: x.features,
       s: Object.fromEntries(Object.entries(x.signals).map(([k, v]) => [k, [v.ok, v.total]])),
-      t: x.tasks.map((t) => [t.signal, t.resolves === "person" ? 1 : 0, t.what, t.do, t.lines]),
+      t: x.tasks.map((t) => [t.signal, t.resolves === "person" ? 1 : 0, t.what, t.do, t.lines, t.kind, t.places.map((p) => ({ ...(p.line !== undefined ? { l: p.line } : {}), ...(p.symbol ? { s: p.symbol } : {}), ...(p.call ? { c: p.call } : {}), ...(p.node ? { n: p.node } : {}) }))]),
       ...(x.unassigned ? { u: 1 } : {}),
     })),
     // The plan texts for the model: the same ones the CLI and the MCP use.
@@ -334,13 +335,6 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .fd-field input[type=number]:focus { border-color: var(--primary); }
 .fd-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .fd-head .subtitle { margin: 0; } .fd-action { display: flex; gap: 8px; }
-.fd-row { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 14px; align-items: start; padding: 12px 0 !important; }
-.fd-p { display: inline-flex; align-items: center; justify-content: center; height: 40px; border: 1px solid; border-radius: 10px; font: 600 16px var(--display); font-variant-numeric: tabular-nums; }
-.fd-inc { color: var(--soft); border-color: var(--border2); border-style: dashed; }
-.fd-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.fd-path code { font-size: 13px; color: var(--text); }
-.fd-nofeat { color: var(--bad); border-color: var(--bad-border); }
-.fd-legend { display: flex; gap: 8px; margin: -8px 0 16px; }
 .fd-groups { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
 .fd-group { height: 38px; padding: 0 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--light); font: 500 13px var(--sans); cursor: pointer; }
 .fd-group small { margin-left: 6px; color: var(--soft); font-variant-numeric: tabular-nums; }
@@ -348,14 +342,10 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .fd-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; } .fd-tools input[type=search] { flex: 1 1 260px; min-width: 0; }
 .fd-plan { display: flex; flex-direction: column; gap: 12px; margin: 0 0 20px; padding: 16px; border: 1px solid var(--primary); border-radius: 12px; background: var(--card); }
 .fd-plan h2 { margin: 0; }
-.fd-checkboxes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
-.fd-checkbox { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--light); cursor: pointer; } .fd-checkbox small { color: var(--soft); }
 .fd-text { width: 100%; box-sizing: border-box; padding: 12px; border: 1px solid var(--field-border); border-radius: 10px; background: var(--field-bg); color: var(--light); font: 400 12px/1.5 var(--mono); resize: vertical; }
 .fd-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .fd-sep { color: var(--soft); font-size: 13px; }
 .fd-task { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding-top: 8px; border-top: 1px solid var(--border); }
-.fd-what { flex: 1 1 320px; min-width: 0; } .fd-what p { margin: 0; font-size: 13px; color: var(--light); overflow-wrap: anywhere; }
-.fd-ln { color: var(--soft); font-variant-numeric: tabular-nums; }
 .fd-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .fd-who { padding: 2px 9px; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; color: var(--soft); white-space: nowrap; } .fd-who.you { color: var(--feat); }
 .fd-question { display: flex; flex-direction: column; gap: 6px; } .fd-options { display: flex; flex-wrap: wrap; gap: 8px; } .fd-options small { color: var(--soft); margin-left: 4px; }
@@ -505,7 +495,7 @@ body.with-request .sp-resize { display: block; } body.resizing-agent { cursor: c
 .ct-sec > summary { cursor: pointer; list-style-position: outside; } .ct-sec > summary h3 { display: inline; margin: 0; font-size: 15px; } .ct-sec > summary small { margin-left: 6px; color: var(--soft); font-weight: 400; font-variant-numeric: tabular-nums; }
 .ct-sec[open] > summary { margin-bottom: 10px; } .ct-sec li code { overflow-wrap: anywhere; } .ct-sec h4 small { color: var(--soft); font-weight: 400; }
 #contracts h2 { margin-top: 24px; }
-${SCHEMA_CSS}${CONTRACTS_CSS}
+${SCHEMA_CSS}${CONTRACTS_CSS}${FIDELITY_CSS}
 a.nb { text-decoration: none; }
 
 /* Mapa 3D */
