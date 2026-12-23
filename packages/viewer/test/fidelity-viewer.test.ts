@@ -461,6 +461,8 @@ describe("project extractors that need a look", () => {
     expect(p.indexOf('data-action="all-ask"')).toBeGreaterThan(0);
     expect(p.indexOf('data-action="all-ask"')).toBeLessThan(p.indexOf('id="fd-list"'));
     expect(p).toContain("≈ US$ 0.50");
+    // It looks like the header's "Agent" button.
+    expect(p).toContain('class="button sp-request" data-action="all-ask"');
     v.group("you");
     v.touch({ "data-action": "all-ask" });
     expect(runs).toHaveLength(0);

@@ -1842,7 +1842,7 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Servicio externo:** una llamada que sale del proyecto deja de ser un hueco en Fidelidad, en la deriva y en el MCP, y se lista como «Externo» con lo que se dijo de ella. Se declara en `external:` de `flowbrain.yaml` (persona o modelo), con el botón «Es un servicio externo», y se deshace con «No es externo». No hace falta reindexar.
    - **Las respuestas ya dadas cuentan**, solo si lo dicen con todas las letras («externo», «de terceros», «fuera del proyecto»). Una duda, una negación u otra respuesta se muestra al lado del hueco y decide la persona.
    - **Uso:** quién llama al método y si llega a alguna pantalla o endpoint, o que solo lo usa un test. Sale del índice, sin gastar tokens. El MCP lo da en `usedBy`. En el visor se calcula al abrir, no viaja en la página.
-   - **«Resolver todo con el agente» va arriba de todo**, con cuántos archivos son y el costo estimado. Pide confirmación antes de empezar y no depende de los filtros.
+   - **«Resolver todo con el agente» va arriba de todo**, con cuántos archivos son y el costo estimado. Pide confirmación antes de empezar y no depende de los filtros. Lleva el celeste y el ícono de IA de «Agente» de la cabecera.
    - **El agente explica cada archivo**, lo resuelva o no: para qué sirve, qué hizo y qué necesita que le digan (bloque `flowbrain-explained`).
    - **«Explicar funcionalidad»** copia un prompt para el LLM de la persona: el hueco, quién lo usa, sus funcionalidades y el código, con las claves tapadas. Si el navegador no deja copiar, lo muestra.
    - **La corrida mide igual que la pantalla:** antes medía cada cerebro solo, y una llamada que nadie atiende figuraba resuelta siempre.
