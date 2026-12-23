@@ -170,6 +170,34 @@ describe("Contracts screen: the catalog", () => {
   });
 });
 
+describe("Contracts screen: the caller's side", () => {
+  const calls = { outdated: [], calls: [{ ev: "repo-web:src/useOrder.ts#L5", e: POST, router: "AppRouter", sends: { type: "x", shape: { email: "string", "note?": "unknown" } }, hook: { name: "useOrder", gives: { order: "$data", create: "$send" } } }] };
+  const withCalls = (c: typeof calls | { outdated: string[]; calls: [] }) => viewerData(shop, [], undefined, { ...drift, callsWithoutEndpoint: [], endpointsWithoutDetectedCalls: [], indexedConsumers: {}, notices: [], fields: { joinedCalls: 1, sameRouter: 1, compared: 0, noDifferences: 0, withDifferences: 0, notComparable: [] } }, null, c.outdated.length ? [] : [contract], c);
+
+  it("says what each hook sends and gives, and that tRPC shares the contract instead of \"not compared\"", () => {
+    const v = mount(withCalls(calls), { at: POST });
+    const p = v.page();
+    expect(p).toContain("Who uses it and how");
+    expect(p).toContain("typed with the server's router (<code>AppRouter</code>)");
+    expect(p).toContain("<code>useOrder</code>");
+    expect(p).toContain("<code>email</code> <small>string</small>, <code>note</code> <small>string</small> <small>optional</small>");
+    expect(p).toContain("<code>order</code> <small>what it returns</small>, <code>create</code> <small>the function that sends it</small>");
+    expect(v.figures()).toContain("1 calls with the contract shared through tRPC");
+    expect(v.figures().join()).not.toContain("Not compared");
+    v.write("useOrder");
+    expect(v.rows()).toEqual(["POST /api/orders"]);
+  });
+
+  it("an index made by an older FlowBrain says so first: nothing is \"not read\"", () => {
+    const v = mount(withCalls({ outdated: ["repo-shop"], calls: [] }), { at: "svc-shop:POST:/api/users/upload" });
+    expect(v.page()).toContain("Reindex to see the contracts");
+    expect(v.page()).toContain("<code>repo-shop</code>");
+    expect(v.page()).toContain("this index was made by an older FlowBrain");
+    expect(v.page()).not.toContain("not read</span>");
+    expect(v.figures()).toContain("Reindex to see input and output");
+  });
+});
+
 describe("Contracts screen: drift", () => {
   it("the calls nobody handles go first and the endpoints nobody calls carry their tag; what could not be measured is said", () => {
     const v = mount(viewerData(graph, [], undefined, drift));

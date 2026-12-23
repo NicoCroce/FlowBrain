@@ -28,6 +28,7 @@ import { readGraph,
   type Graph,
   type WalkStep,
   type Registry,
+  fieldsOfCall,
 } from "@flowbrain/core";
 import { cachedLoader, type ResolvedBrain, type Multi } from "./server.js";
 
@@ -381,7 +382,13 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
             extra["callsOtherBrains"] = { total: list.length, calls: list.map((v) => ({ brain: v.brain, endpoint: v.endpoint, ev: v.ev, screens: [...v.screens].sort(cmp) })) };
           }
           if (incoming.length) {
-            extra["calledFromOtherBrains"] = { total: incoming.length, calls: incoming.map((x) => ({ endpoint: x.toward.endpoint, brain: x.from.brain, from: x.from.svc, ev: x.from.evidence, ...(x.from.screens.length ? { screens: x.from.screens } : {}) })) };
+            // An endpoint's contract is also what its callers send and what their hooks give: it is in their brain.
+            const fields = new Map<string, object>();
+            if (tool === "contract_of") for (const b of new Set(incoming.map((x) => x.from.brain))) {
+              const reg = r.brain(b);
+              for (const [ev, f] of reg ? ((await loader(reg.root)()).code?.callFields ?? []) : []) fields.set(`${b} ${ev}`, f);
+            }
+            extra["calledFromOtherBrains"] = { total: incoming.length, calls: incoming.map((x) => ({ endpoint: x.toward.endpoint, brain: x.from.brain, from: x.from.svc, ev: x.from.evidence, ...(x.from.screens.length ? { screens: x.from.screens } : {}), ...fieldsOfCall(fields, x.from.evidence, x.toward.endpoint, `${x.from.brain} `) })) };
           }
           return extra;
         },

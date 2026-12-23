@@ -1,7 +1,7 @@
 import { readText } from "./read-text.js";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { INDEX_VERSION, shapesIn, secretsNotice, type SecretFinding, maskWithReport, maskSecrets, writeAtomic, type Layer, type RepoPackage, warn, type Progress, IS_TEST, applyDeclaredCalls, CALLS_FILE, readBrainCalls, declaredHttpOf, relativePosix, normalizeEol, cmp, cmpTuple, commitOf, QueryError, FrontmatterSchema, parsePage, stringifyCanonical, endpointId, type Contract } from "@flowbrain/core";
+import { callKey, INDEX_VERSION, shapesIn, secretsNotice, type SecretFinding, maskWithReport, maskSecrets, writeAtomic, type Layer, type RepoPackage, warn, type Progress, IS_TEST, applyDeclaredCalls, CALLS_FILE, readBrainCalls, declaredHttpOf, relativePosix, normalizeEol, cmp, cmpTuple, commitOf, QueryError, FrontmatterSchema, parsePage, stringifyCanonical, endpointId, type Contract } from "@flowbrain/core";
 import { completeLearnedAccesses } from "./learned-accesses.js";
 import { runExtractors, EXTRACTORS_REPORT_PATH, type ExtractorReport, type ExtractorsOptions } from "./extractors.js";
 import { uncommittedChanges, readRepo, prunePackages } from "./repo.js";
@@ -918,6 +918,10 @@ export async function index(
   const layersProfile = profile.layers as NonNullable<IndexResult["files"]["layers"]>;
   const hasLayers = Object.keys(layersProfile.files).length + Object.keys(layersProfile.symbols).length > 0;
 
+  // Several calls on one line: each keeps its own fields.
+  const onLine = new Map<string, Set<string>>();
+  for (const l of x.calls) onLine.set(ev(l.file, l.line), (onLine.get(ev(l.file, l.line)) ?? new Set()).add(`${l.method} ${l.url.path}`));
+  const fieldsKey = (l: RawCall) => (onLine.get(ev(l.file, l.line))!.size > 1 ? callKey(ev(l.file, l.line), l.method, l.url.path ?? "") : ev(l.file, l.line));
   return {
     extractors,
     profile: reportProfile,
@@ -929,7 +933,7 @@ export async function index(
     edges: finalEdges,
     accesses,
     pending,
-    fields: Object.fromEntries(x.calls.filter((l) => l.fields).map((l) => [ev(l.file, l.line), l.fields!] as const).sort(([a], [b]) => cmp(a, b))),
+    fields: Object.fromEntries(x.calls.filter((l) => l.fields).map((l) => [fieldsKey(l), l.fields!] as const).sort(([a], [b]) => cmp(a, b))),
     ...(external.size ? { externals: [...external.values()].sort((a, b) => cmp(a.id, b.id)) } : {}),
     ...(tablesWithoutPage.size ? { tablesWithoutPage: [...tablesWithoutPage.values()].sort((a, b) => cmp(a.table, b.table)) } : {}),
     contracts: contracts.sort((a, b) => cmp(a.svc, b.svc)),

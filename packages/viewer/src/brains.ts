@@ -1,4 +1,5 @@
-import type { ViewerCode, Crossing, CrossDependency, Card, Graph, ConnectionSummary, CrossTraces, CrossUse } from "@flowbrain/core";
+import { fieldsOfCall } from "@flowbrain/core";
+import type { ViewerCalls, ViewerCode, Crossing, CrossDependency, Card, Graph, ConnectionSummary, CrossTraces, CrossUse } from "@flowbrain/core";
 import { viewerData, viewerPage, type ViewerContract, type ViewerData, type ViewerDrift, type ViewerFidelity } from "./viewer.js";
 
 /**
@@ -20,6 +21,8 @@ export interface ViewerBrain {
   contracts?: ViewerContract[];
   /** Its code symbols (`viewerSymbols`); absent without a code index. */
   code?: ViewerCode | null;
+  /** Its calls, and the repos an older FlowBrain indexed (`viewerCalls`). */
+  calls?: ViewerCalls;
 }
 
 /** Replaces, at any depth, the texts that are ids of the brain's nodes with their prefixed version. */
@@ -43,10 +46,12 @@ export interface ByPackage {
 export function brainsData(brains: ViewerBrain[], crossings: Crossing[], connections: ConnectionSummary[], traces: CrossTraces = { screens: {}, backs: {} }, packages: ByPackage = { components: [], dependencies: [] }) {
   const parts = brains.map((c, i) => {
     const ids = new Set(c.graph.nodes.map((n) => n.id));
-    const d = withPrefix(viewerData(c.graph, c.features, c.fidelity, c.drift, c.code, c.contracts), ids, (id) => `${c.name}/${id}`) as ViewerData;
+    const d = withPrefix(viewerData(c.graph, c.features, c.fidelity, c.drift, c.code, c.contracts, c.calls), ids, (id) => `${c.name}/${id}`) as ViewerData;
     return { ...d, nodes: d.nodes.map((n) => ({ ...n, c: i })) };
   });
   const svcOf = (ep: string) => ep.slice(0, ep.indexOf(":"));
+  // What each call sends is in the brain that makes it.
+  const sent = new Map(brains.flatMap((b) => (b.calls?.calls ?? []).filter((x) => !x.e).map((x) => [`${b.name} ${x.ev}`, x] as const)));
   // What travels between brains: one edge per (caller, endpoint it serves), with how many calls. The caller
   // is each screen that reaches the call; if it is from no screen (a job, a back end), the service.
   const travel = new Map<string, { to: string; b: string; ev: string; times: number; noScreen: boolean }>();
@@ -150,6 +155,11 @@ export function brainsData(brains: ViewerBrain[], crossings: Crossing[], connect
     // The symbols of all the brains in one list: each one's indexes are shifted by those of the previous ones.
     code: parts.some((p) => p.code) ? joinCode(parts.map((p) => p.code)) : null,
     contracts: parts.flatMap((p) => p.contracts),
+    calls: [
+      ...parts.flatMap((p) => p.calls),
+      ...crossings.map((x) => ({ ...fieldsOfCall(sent, x.from.evidence, x.toward.endpoint, `${x.from.brain} `), ev: x.from.evidence, e: `${x.toward.brain}/${x.toward.endpoint}` })),
+    ],
+    outdated: parts.flatMap((p, i) => p.outdated.map((o) => ({ ...o, c: i, brain: brains[i]!.name }))),
     connections: connections,
     // End-to-end traces that cross from one brain to another; they already come with prefixed ids.
     cross: traces,

@@ -864,8 +864,13 @@ export async function runExtractors(brainRoot: string, repoId: string, repo: Sou
       // Replaces those the parser left on that line, with or without a path: the extractor read it better. What the
       // parser knew about its fields (body, query, response) is kept if the extractor says nothing else.
       const key = `${l.file}#${l.line}`;
-      const previous = x.calls.find((y) => ofParser.calls.has(y) && y.file === l.file && y.line === l.line)?.fields ?? fieldsPrevious.get(key);
-      if (previous) fieldsPrevious.set(key, previous);
+      // With several on the line, only the fields of the one that goes to the same place.
+      const end = (method: string, path: string | null) => `${method} ${(path ?? "").split("/").pop()}`;
+      if (!fixed.has(key)) {
+        const there = x.calls.filter((y) => ofParser.calls.has(y) && y.file === l.file && y.line === l.line);
+        for (const y of there) if (y.fields) fieldsPrevious.set(there.length > 1 ? `${key} ${end(y.method, y.url.path)}` : key, y.fields);
+      }
+      const previous = fieldsPrevious.get(key) ?? fieldsPrevious.get(`${key} ${end(l.method, l.path)}`);
       if (!fixed.has(key)) {
         fixed.add(key);
         x.calls = x.calls.filter((y) => !(ofParser.calls.has(y) && y.file === l.file && y.line === l.line));

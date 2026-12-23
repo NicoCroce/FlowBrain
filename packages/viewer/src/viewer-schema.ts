@@ -153,7 +153,10 @@ export const SCHEMA_JS = String.raw`
     if (!a.response) out.push("response");
     return out;
   }
+  // Its brain was indexed by an older FlowBrain: nothing is known of its sides, and that is not the code's fault.
+  function old(id) { var n = byId[id]; return (D.outdated || []).some(function (o) { return o.c === undefined || (n && n.c === o.c); }); }
   function why(id, side) {
+    if (old(id)) return '<p class="io-miss">' + L("Not known yet: this index was made by an older FlowBrain, which did not read it. Reindex to see it.", "Todavía no se sabe: este índice lo hizo un FlowBrain anterior, que no lo leía. Reindexá para verlo.") + "</p>";
     var a = attrs(id), at = a.declared_in && a.declared_in[side];
     var seen = at ? L("Its schema is at ", "Su esquema está en ") + "<code>" + esc(at) + "</code>" + L(", but it is built in a way the index cannot read.", ", pero está armado de una forma que el índice no puede leer.")
       : side === "request" ? L("No schema or type was found for what it receives.", "No se encontró un esquema ni un tipo de lo que recibe.")
@@ -206,6 +209,12 @@ export const SCHEMA_JS = String.raw`
     if (a.response) see(a.response);
     return out.join(" ");
   }
-  window.schemaBrain = { html: html, input: inputHtml, output: outputHtml, unread: unread, brief: brief, words: words, example: function (id, side) { var a = attrs(id); return a[side] ? example(OF[svcOf(id)], a[side], "", a.validates && a.validates[side]) : undefined; } };
+  // The type the contract gives to a field of what it receives; "" if it has none.
+  function fieldType(id, field) {
+    var c = OF[svcOf(id)], found = "";
+    if (c) inputs(id).forEach(function (x) { named(parse(x[1], c.types)).forEach(function (n) { var f = c.types[n], t = f[field] || f[field + "?"]; if (t && !found) found = write(parse(t, c.types)); }); });
+    return found;
+  }
+  window.schemaBrain = { fieldType: fieldType, html: html, input: inputHtml, output: outputHtml, unread: unread, brief: brief, words: words, old: old, example: function (id, side) { var a = attrs(id); return a[side] ? example(OF[svcOf(id)], a[side], "", a.validates && a.validates[side]) : undefined; } };
 })();
 `;

@@ -1,5 +1,5 @@
 import { BASE_CSS } from "./base-css.js";
-import { unspecified, type Contract, extractorNotice, type BriefExtractorReport, DRIFT_CLOSING, PLAN_CLOSING, HOW_TO_RESOLVE, HOW_TO_RESOLVE_DRIFT, TESTS_GUIDE, DRIFT_RULES, graphDependencies, PLAN_RULES, type UncertainFile, type ViewerCode, type UnassignedFile, type IgnoredUnassigned, type RecommendationSignal, type Card, type FileFidelity, type Graph } from "@flowbrain/core";
+import { unspecified, type Contract, extractorNotice, type BriefExtractorReport, DRIFT_CLOSING, PLAN_CLOSING, HOW_TO_RESOLVE, HOW_TO_RESOLVE_DRIFT, TESTS_GUIDE, DRIFT_RULES, graphDependencies, PLAN_RULES, type UncertainFile, type ViewerCalls, type ViewerCode, type UnassignedFile, type IgnoredUnassigned, type RecommendationSignal, type Card, type FileFidelity, type Graph } from "@flowbrain/core";
 import { DRAFTS_JS } from "./viewer-drafts.js";
 import { BLOCKS_JS } from "./viewer-blocks.js";
 import { CHANGES_TEXTS_JS } from "./viewer-changes-texts.js";
@@ -123,7 +123,7 @@ export interface ViewerDrift {
   /** Calls to the server itself that the registry declares internal (`internal` in flowbrain.yaml): they are not drift. */
   serviceInternal?: number;
   /** Field comparison (absent in a drift computed before it existed). */
-  fields?: { reposWithoutFields?: string[]; joinedCalls: number; compared: number; noDifferences: number; withDifferences: number; notComparable: Array<{ side: string; reason: string; calls: number; types?: string[] }> };
+  fields?: { reposWithoutFields?: string[]; joinedCalls: number; sameRouter?: number; compared: number; noDifferences: number; withDifferences: number; notComparable: Array<{ side: string; reason: string; calls: number; types?: string[] }> };
   mismatchedFields?: Array<{ call: string; ev: string; endpoint: string; brain?: string; evEndpoint: string } & Partial<Record<"body" | "query" | "response", Record<string, unknown>>>>;
   notices: string[];
 }
@@ -156,7 +156,7 @@ export type ViewerContract = Pick<Contract, "svc" | "types" | "rules">;
 export const DRIFT_PLAN = { rules: DRIFT_RULES, as: HOW_TO_RESOLVE_DRIFT, closing: DRIFT_CLOSING };
 
 /** What the viewer embeds of a brain. */
-export function viewerData(graph: Graph, features: Card[] = [], fidelity?: ViewerFidelity, drift?: ViewerDrift, code?: ViewerCode | null, contracts?: ViewerContract[]) {
+export function viewerData(graph: Graph, features: Card[] = [], fidelity?: ViewerFidelity, drift?: ViewerDrift, code?: ViewerCode | null, contracts?: ViewerContract[], calls?: ViewerCalls) {
   // The test files of some feature are drawn as their own type (`test`), to switch them on and off separately.
   const tests = new Set(features.flatMap((f) => (f.tests ?? []).map((t) => t.file)));
   // What no use case names, per feature: worked out here, with the same rule as `flowbrain specs`.
@@ -172,6 +172,10 @@ export function viewerData(graph: Graph, features: Card[] = [], fidelity?: Viewe
     driftPlan: drift ? DRIFT_PLAN : null,
     // The types of what each service receives and returns, for Contracts: its endpoints name them in their attributes.
     contracts: (contracts ?? []).filter((c) => Object.keys(c.types).length).map((c) => ({ svc: c.svc, types: c.types, ...(c.rules ? { rules: c.rules } : {}) })),
+    // The calls that reach an endpoint, with what each one sends and what its hook gives.
+    calls: (calls?.calls ?? []).filter((x) => x.e),
+    // Repos an older FlowBrain indexed: what this one reads is not in their index yet.
+    outdated: calls?.outdated.length ? [{ repos: calls.outdated }] : [],
     dependencies: graphDependencies(graph, features),
     // Symbols of the code index (classes, methods, functions, hooks…) with who calls and uses them, for Impact;
     // `null` without a code index.
@@ -212,8 +216,8 @@ export function viewerData(graph: Graph, features: Card[] = [], fidelity?: Viewe
 
 export type ViewerData = ReturnType<typeof viewerData>;
 
-export function renderViewer(graph: Graph, features: Card[] = [], fidelity?: ViewerFidelity, drift?: ViewerDrift, code?: ViewerCode | null, contracts?: ViewerContract[]): string {
-  return viewerPage(viewerData(graph, features, fidelity, drift, code, contracts));
+export function renderViewer(graph: Graph, features: Card[] = [], fidelity?: ViewerFidelity, drift?: ViewerDrift, code?: ViewerCode | null, contracts?: ViewerContract[], calls?: ViewerCalls): string {
+  return viewerPage(viewerData(graph, features, fidelity, drift, code, contracts, calls));
 }
 
 /** The self-contained page, from the data (of one brain, or of several already joined brains). */

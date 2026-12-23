@@ -83,7 +83,8 @@ export function extractionExternals(contents: string[]): ExtractedExternal[] {
  * - 14: the test folders of .NET and Swift (`Shop.Tests/`, `Tests/`) and RSpec's `spec/` are tests, not product, and the
  *   report of each repo says how its tests run (dec. 343).
  * - 15: what each endpoint receives and returns, read from its validation schemas and its handler, with the nested
- *   objects and the validations of each field (dec. 370).
+ *   objects and the validations of each field (dec. 370), and the calls of a tRPC client with what each hook sends and
+ *   gives (dec. 371).
  */
 export const INDEX_VERSION = 15;
 /** The version of an already-read `_build/files/<repo>.json`. */

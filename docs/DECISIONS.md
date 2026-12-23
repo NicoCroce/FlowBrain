@@ -1818,3 +1818,11 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **La deriva pasa a ser filtros y etiquetas** del catálogo. Si no se comparó ningún campo dice «Sin comparar»: antes mostraba un 0 que parecía bueno.
    - **Paridad sale del visor:** solo sirve durante una migración, y es una pregunta para el agente. Siguen `parity` en el MCP y `flowbrain parity`.
    - **No se prueba el endpoint desde acá:** haría falta su servidor, una sesión y datos, y podría escribir en una base real.
+371. **2026-12-22 · El lado del front de un contrato tRPC se lee del código.** Con tRPC nadie escribe la URL ni el tipo de la respuesta: salen del tipo del router. El parser no leía ese cliente (hacía falta un extractor por proyecto) y la pantalla decía «Sin comparar», como si faltara el contrato.
+   - **Se sigue la cadena** `cliente.orders.create.useMutation()` por alias, `useUtils()` y clientes sin React, para cualquier proyecto. De ahí sale la ruta, con la URL del link.
+   - **Qué envía:** la entrada del hook, o lo que recibe `mutate(…)` en el archivo que sea, aunque pase por otro hook o cambie de nombre. **Qué entrega el hook:** el resultado de la librería, o los campos del objeto que arma, y cuáles son la salida del endpoint.
+   - **Un cliente tipado con el router no se compara campo por campo:** es un solo contrato y lo revisa TypeScript. Se cuenta aparte (`sameRouter`). Un tipo que no se pudo leer solo se dice así, con la entrada que el router exige.
+   - Cada endpoint suma «Quién lo usa y cómo», y `contract_of` lo mismo, también con quien llama desde otro cerebro.
+   - **Un índice de una versión anterior se avisa arriba, con «Reindexar ahora».** Antes cada endpoint decía que su código no tenía esquema, y no era cierto.
+   - Medido en un proyecto real: el parser reconoce las 55 llamadas tRPC; en 51 dice qué envían y en 50 qué entrega el hook.
+   - Dos llamadas en la misma línea guardan cada una sus campos: antes una pisaba a la otra.

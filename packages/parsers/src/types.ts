@@ -291,6 +291,23 @@ export interface CallFields {
   sends?: CallSide;
   query?: CallSide;
   expects?: CallSide;
+  /**
+   * The client is typed with the server's router (tRPC, dec. 371): this type. Both sides share one contract and TypeScript
+   * checks it, so there is nothing to compare field by field.
+   */
+  router?: string;
+  /** The project's hook that makes the call and what it gives. */
+  hook?: CallHook;
+}
+
+/**
+ * What a hook that wraps a call gives to whoever uses it: `$result` if it hands over the library's whole result
+ * (`$hook`, the function that gives it, still to be called), or the
+ * fields of the object it builds. `$data` is the endpoint's output and `$send` the function that fires it.
+ */
+export interface CallHook {
+  name: string;
+  gives?: string | Record<string, string>;
 }
 
 export interface TableAccess {

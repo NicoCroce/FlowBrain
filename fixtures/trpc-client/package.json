@@ -1,0 +1,1 @@
+{ "name": "trpc-client", "dependencies": { "@trpc/client": "11.0.0", "@trpc/react-query": "11.0.0", "react": "18.0.0" } }

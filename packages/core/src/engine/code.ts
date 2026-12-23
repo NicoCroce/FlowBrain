@@ -100,6 +100,23 @@ export interface CallFields {
   sends?: CallSide;
   query?: CallSide;
   expects?: CallSide;
+  /**
+   * The client is typed with the server's router (tRPC, dec. 371): this type. Both sides share one contract and TypeScript
+   * checks it, so there is nothing to compare field by field.
+   */
+  router?: string;
+  /** The project's hook that makes the call and what it gives. */
+  hook?: CallHook;
+}
+
+/**
+ * What a hook that wraps a call gives to whoever uses it: `$result` if it hands over the library's whole result
+ * (`$hook`, the function that gives it, still to be called), or the
+ * fields of the object it builds. `$data` is the endpoint's output and `$send` the function that fires it.
+ */
+export interface CallHook {
+  name: string;
+  gives?: string | Record<string, string>;
 }
 
 /** What leaves a file according to the extraction: calls to other services and table accesses. */
@@ -1912,6 +1929,7 @@ function compareFields(ctx: Context, ix: CodeIndex, node: string | undefined, pe
   const reasons = new Map<string, { side: ComparedSide; reason: string; calls: number; types: Set<string>; examples: Array<{ call: string; ev: string }> }>();
   let compared = 0;
   let equal = 0;
+  let sameRouter = 0;
   let grpc = 0;
   const annotate = (side: ComparedSide, reason: string, type: string | undefined, u: (typeof joined)[number]) => {
     const k = `${side}\u0000${reason}`;
@@ -1931,7 +1949,13 @@ function compareFields(ctx: Context, ix: CodeIndex, node: string | undefined, pe
       grpc++;
       continue;
     }
-    const r = compareCall(ix.callFields.get(u.ev), u.contract, method);
+    const sent = fieldsOfCall(ix.callFields, u.ev, u.endpoint);
+    // tRPC: the client is typed with the server's own router. There are not two contracts to compare.
+    if (sent?.router) {
+      sameRouter++;
+      continue;
+    }
+    const r = compareCall(sent, u.contract, method);
     for (const n of r.notComparable) annotate(n.side, n.reason, n.type, u);
     if (!r.compared) continue;
     compared++;
@@ -1950,6 +1974,7 @@ function compareFields(ctx: Context, ix: CodeIndex, node: string | undefined, pe
   const summary = {
     ...(reposFieldsWithout.length ? { reposWithoutFields: reposFieldsWithout } : {}),
     joinedCalls: joined.length,
+    ...(sameRouter ? { sameRouter } : {}),
     compared: compared,
     noDifferences: equal,
     withDifferences: differ.length,
@@ -1962,6 +1987,7 @@ function compareFields(ctx: Context, ix: CodeIndex, node: string | undefined, pe
   const notices = [
     ...(withoutFields.length ? [`the index of ${withoutFields.join(", ")} does not include call fields (indexed before they were recorded): run \`flowbrain index\` so \`drift\` compares them`] : []),
     ...(joined.length ? ["fields are compared at the top level of the object (not inside `data`), by name; a side without a type or shape shows up in `fields.notComparable`, not as a match"] : []),
+    ...(sameRouter ? [`${sameRouter} linked tRPC ${sameRouter === 1 ? "call is" : "calls are"} typed with the server's router: both sides share one contract and the project's type check guarantees it (\`fields.sameRouter\`), so ${sameRouter === 1 ? "it is" : "they are"} not compared field by field`] : []),
     ...(grpc ? [`${grpc} linked gRPC ${grpc === 1 ? "call is" : "calls are"} not compared by fields: messages live in the \`.proto\` and the index does not read what the client builds`] : []),
     ...(incoming ? ["the fields of calls coming from other brains are compared in the drift of the calling brain"] : []),
   ];
@@ -2278,6 +2304,26 @@ const JS_OR_TS = /\.(?:[cm]?[jt]sx?|vue|svelte)$/;
  * `handler`: `[symbol, endpoint]`. A hook is a `useX` function or constant of JavaScript or TypeScript.
  * `null` without a code index.
  */
+/** Two calls on one line share their evidence: there, the fields of each are kept with its method and the end of its path. */
+export const callKey = (ev: string, method: string, path: string): string => `${ev} ${method} ${path.slice(path.lastIndexOf("/") + 1)}`;
+/** The fields of the call at `ev` that reaches `endpoint` (`svc:METHOD:/path`). `prefix`: what the map puts before the evidence. */
+export function fieldsOfCall<T>(fields: Map<string, T>, ev: string, endpoint: string, prefix = ""): T | undefined {
+  const [, method = "", ...path] = endpoint.split(":");
+  return fields.get(prefix + ev) ?? fields.get(prefix + callKey(ev, method, path.join(":")));
+}
+
+/** For the viewer: each call with what it sends and what its hook gives (`e`: the endpoint of this brain it reaches), and the repos an older FlowBrain indexed. */
+export interface ViewerCalls {
+  calls: Array<{ ev: string; e: string | null } & CallFields>;
+  outdated: string[];
+}
+export function viewerCalls(ctx: Context): ViewerCalls {
+  const ix = ctx.code;
+  if (!ix) return { calls: [], outdated: [] };
+  // First by their key, for the brains they cross to; then the ones that reach an endpoint of this one.
+  return { calls: [...[...ix.callFields].map(([ev, f]) => ({ ev, e: null, ...f })), ...ix.joinedCalls.map((c) => ({ ev: c.evidence, e: c.endpoint, ...fieldsOfCall(ix.callFields, c.evidence, c.endpoint) }))], outdated: ix.previousIndex ?? [] };
+}
+
 export function viewerSymbols(ctx: Context): ViewerCode | null {
   const ix = ctx.code;
   if (!ix) return null;

@@ -4,6 +4,7 @@ import ts from "typescript";
 import { IS_TEST, cmp, cleanUrl, normalizePath, toPosix, normalizeEol } from "@flowbrain/core";
 import { tsRoot } from "./ts-paths.js";
 import { analyzeUrl, type Part } from "./url.js";
+import { trpcClient } from "./ts-trpc-client.js";
 import { everyMs, isCron, readProtos, rpcOf, cronPath, grpcPath, protoService, type ProtoService } from "./entrypoints.js";
 import { libraryByAliasOf, librariesByAlias } from "./alias.js";
 import { MINIMAL_LIB, MINIMAL_LIB_PATH } from "./minimal-lib.js";
@@ -3964,6 +3965,11 @@ function extract(repo: SourceRepo, progress?: (fraction: number) => void): Extra
     return "/trpc";
   })();
 
+  const trpcCall = trpcClient({
+    checker, sources: sources.filter((sf) => !IS_TEST.test(rel(sf))), declaration, evaluate, sideOf: exprSide, textOf: (t) => cleanUp(checker.typeToString(t)),
+    mount: repo.files.some((a) => /(?:^|\/)(?:pages|app)\/api\/trpc\//.test(a)) ? "/api/trpc" : mountTrpc,
+  });
+
   let walks = 0;
   for (const sf of sources) {
     progress?.(0.65 + (0.33 * walks++) / Math.max(1, sources.length));
@@ -4177,7 +4183,7 @@ function extract(repo: SourceRepo, progress?: (fraction: number) => void): Extra
       } else if (packagesWithPaths.has(pkg) && (/\.[cm]?[jt]sx?$/.test(file) || EXT_SFC.test(file))) navigations(n, file, pkg);
       if (ts.isCallExpression(n)) {
         if (!pathRegistrations.has(n)) outgoing(n) || prisma(n) || (usesKysely && kysely(n)) || data(n);
-      }
+      } else if (ts.isPropertyAccessExpression(n)) trpcOutgoing(n);
       ts.forEachChild(n, visit);
     };
 
@@ -4264,7 +4270,14 @@ function extract(repo: SourceRepo, progress?: (fraction: number) => void): Extra
       out.calls.push(rawCall);
       return true;
     };
+    const trpcOutgoing = (n: ts.Node): boolean => {
+      const t = trpcCall(n), u = t && analyzeUrl(t.url);
+      if (!t || !u) return false;
+      out.calls.push({ package: pkg, file, line: line(n), method: t.method, url: u, data: null, fields: t.fields });
+      return true;
+    };
     const outgoing = (call: ts.CallExpression): boolean => {
+      if (trpcOutgoing(call)) return true;
       const f = outgoingShape(call);
       if (f) {
         // The URL is a parameter of the function that contains the call: the real call is the invoker's.

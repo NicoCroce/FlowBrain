@@ -1,3 +1,4 @@
+import { fieldsOfCall } from "./code.js";
 import { cmp, cmpTuple } from "../canonical.js";
 import { ENDPOINT_REF, VERBS, normalizePath, type Status, type GraphEdge, type GraphNode, type Verb } from "../schema.js";
 import type { Context } from "./context.js";
@@ -264,8 +265,11 @@ export function contractOf(ctx: Context, p: ContractParams) {
   const item = project(ctx, n, projection);
   item.endpoints = endpointsOf(ctx, n.id).filter((e) => filter === null || e.id === filter);
   const events = filter === null ? [...contract.events] : [];
+  // Who calls it from this same brain, with what the code sends and what its hook gives.
+  const callers = filter === null ? [] : (ctx.code?.joinedCalls ?? []).filter((c) => c.endpoint === filter).map((c) => ({ from: c.from, ev: c.evidence, ...fieldsOfCall(ctx.code!.callFields, c.evidence, c.endpoint) }));
   return adjust(
     {
+      ...(callers.length ? { callers } : {}),
       query: { endpoint: p.endpoint ?? null, node: p.node, projection: projection },
       events: events,
       source: contract.source,

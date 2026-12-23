@@ -1,6 +1,6 @@
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
-import { type BriefExtractorReport, bringOldFormat, oldFormatNotices, readExtractorReports, readGraph, readCards, writeAtomic, secretsNotice, maskWithReport, maskSecrets,REGISTRY_FILE, warn, loadNotProduct, type Progress, lightBrain, cmp, toPosix, sourcesContext, endpointContract, drift, crossDriftOf, filesFidelity, viewerSymbols, CompileError, onlyInIndex, registryCrossings, crossBrainUses, isRegistry, readRegistry, MAX_BRAINS, connectionsSummary, crossTraces, type Brain, type TraceSource, type LightBrain, type Contract, type Crossing, type NotProductMark, type Card, type Graph, type Registry } from "@flowbrain/core";
+import { type BriefExtractorReport, bringOldFormat, oldFormatNotices, readExtractorReports, readGraph, readCards, writeAtomic, secretsNotice, maskWithReport, maskSecrets,REGISTRY_FILE, warn, loadNotProduct, type Progress, lightBrain, cmp, toPosix, sourcesContext, endpointContract, drift, crossDriftOf, filesFidelity, viewerCalls, viewerSymbols, CompileError, onlyInIndex, registryCrossings, crossBrainUses, isRegistry, readRegistry, MAX_BRAINS, connectionsSummary, crossTraces, type Brain, type TraceSource, type LightBrain, type Contract, type Crossing, type NotProductMark, type Card, type Graph, type Registry } from "@flowbrain/core";
 import { draftDir } from "@flowbrain/indexer";
 import { writeIndex, merge, IGNORE, index, readRepo, PARSERS, slug, type ExtractorsOptions } from "@flowbrain/parsers";
 import { compileDirWithViewer, brainsViewer, brainsData, type ViewerBrain } from "@flowbrain/viewer";
@@ -418,6 +418,7 @@ async function analyzeRegistry(registry: Registry) {
     const ctx = contexts.get(x.visible.name)!;
     x.visible.fidelity = { ...filesFidelity(ctx, { cross: cross, notProduct: x.notProduct }), extractors: x.extractors };
     x.visible.code = viewerSymbols(ctx);
+    x.visible.calls = viewerCalls(ctx);
     // And its drift, with the same rule: what another connected brain serves or calls is not drift.
     const neighbors = visibleBrains.map((v) => v.name).filter((n) => n !== x.visible.name && registry.connected(x.visible.name, n));
     x.visible.drift = drift(ctx, { budget_tokens: null, notProduct: x.notProduct, ...(visibleBrains.length > 1 ? { cross: { ...crossDriftOf(x.visible.name, all, neighbors), contractOf: contractOf } } : {}) }) as unknown as NonNullable<ViewerBrain["drift"]>;
