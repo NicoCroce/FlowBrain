@@ -330,4 +330,24 @@ describe("flowbrain viewer --serve", () => {
     expect((await edit({ type: "external", file, line: 2, what: null, undo: true })).status).toBe(200);
     expect(await yaml()).toBe(before);
   });
+
+  it("a call is said to be a library's: it stops being a gap on reindex, and is taken back (dec. 376)", async () => {
+    await w("repos/shop-api/src/cookie.ts", ["export interface Res { cookie(name: string): unknown }", "export function setCookie(res: Res) {", '  res.cookie("a");', '  res.cookie("b");', "}"]);
+    const apply = async () => expect((await execute(["brains", "apply", "--root", reg], {}, dir)).code).toBe(0);
+    const measured = async () => JSON.parse((await execute(["fidelity", "src/cookie.ts", "--root", reg, "--json"], {}, dir)).stdout) as { score: number; library?: unknown[]; tasks: Array<{ signal: string; places: unknown[] }> };
+    await apply();
+    expect((await measured()).tasks).toMatchObject([{ signal: "calls", places: [{ call: "res.cookie" }, { call: "res.cookie" }] }]);
+    const file = `${R}:src/cookie.ts`, calls = join(reg, "shop", "calls.yaml"), before = await readFile(calls, "utf8").catch(() => null);
+    const body = { type: "library", file, line: 3, call: "res.cookie", library: "express" };
+    expect((await edit({ ...body, line: 1 })).status).toBe(400);
+    expect((await edit(body)).json).toMatchObject({ change: true, missingReindex: true });
+    expect((await edit(body)).json).toMatchObject({ change: false });
+    await apply();
+    // Both of the same method, with one declaration.
+    expect(await measured()).toMatchObject({ score: 100, tasks: [], library: [{ line: 3, symbol: "setCookie", call: "res.cookie", library: "express" }, { line: 4 }] });
+    expect((await edit({ ...body, library: null, undo: true })).json).toMatchObject({ change: true });
+    if (before !== null) expect(await readFile(calls, "utf8")).toBe(before);
+    await apply();
+    expect((await measured()).tasks).toHaveLength(1);
+  });
 });

@@ -316,7 +316,7 @@ export function compile(entries: Inputs): Outputs {
         return;
       }
       const id = `${a.repo}:${arc.path}`;
-      structure.set(id, { symbols: arc.symbols, imports: arc.imports ?? [], invokes: arc.invokes ?? [], unresolved: arc.unresolved, ...(arc.references ? { references: arc.references } : {}), ...(arc.cases ? { cases: arc.cases } : {}), ...(arc.readIssues ? { readIssues: arc.readIssues } : {}) });
+      structure.set(id, { symbols: arc.symbols, imports: arc.imports ?? [], invokes: arc.invokes ?? [], unresolved: arc.unresolved, ...(arc.library ? { library: arc.library } : {}), ...(arc.references ? { references: arc.references } : {}), ...(arc.cases ? { cases: arc.cases } : {}), ...(arc.readIssues ? { readIssues: arc.readIssues } : {}) });
       addNode(generatedNode(id, "file", arc.path, { language: arc.language, repo: a.repo, path: arc.path }), f.path, null);
       edges.push(edge(a.repo, "contains", id, "parser"));
     });

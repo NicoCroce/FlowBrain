@@ -1852,3 +1852,7 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Un endpoint que no llega a los datos** muestra los métodos por los que sí pasó.
    - **Funcionalidad:** la del archivo y las de los endpoints cuyos recorridos pasan por el método. No se toman todos los que lo llaman: un ejecutor genérico traería las de todo lo que ejecuta.
    - El prompt de «Explicar funcionalidad» lleva los mismos recorridos.
+376. **2026-12-23 · Una llamada puede ser de una librería.** `res.cookie` de Express, detrás de una interfaz propia que nadie implementa, quedaba como hueco para siempre: «Elegir destino» solo acepta métodos del proyecto.
+   - **Botón «Es de una librería»** en las llamadas sin destino, con cuál es (opcional). Pasa a «Llamadas a librerías» y se deshace con «No es de una librería». Hay que reindexar, como con un destino.
+   - **Se guarda en `libraries:` de `calls.yaml`** por método y llamada (`from`, `call`), no por línea: sigue valiendo si el código se mueve, y cubre todas las iguales de ese método. Si ya no coincide con ninguna, el indexado lo avisa.
+   - **El agente también lo puede declarar** (guía y plan de fidelidad), y `fidelity` lo devuelve en `library` y `libraryCalls`.

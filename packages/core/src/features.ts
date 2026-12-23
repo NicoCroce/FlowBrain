@@ -200,6 +200,8 @@ export interface FileStructure {
   references?: Array<{ from: string; file: string; symbol: string; line: number }> | undefined;
   /** Calls the parser could not attribute (`any` type, interface with no known implementation). */
   unresolved?: Array<{ from: string; line: number; call: string; candidates?: string[] | undefined; reason?: string | undefined }> | undefined;
+  /** Calls someone declared as a library's (`libraries:` in `calls.yaml`). */
+  library?: Array<{ from: string; line: number; call: string; library?: string | undefined }> | undefined;
   /** Test cases it defines, if it is a test file. Empty: it is a test, but its cases could not be read. */
   cases?: TestCase[] | undefined;
   /** What the parser could not read from the file (dec. 278). */

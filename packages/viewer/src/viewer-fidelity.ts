@@ -142,7 +142,7 @@ export const FIDELITY_JS = String.raw`
       g.cs = unique(g.cs).sort(); g.v = sumOf(g.files, ORDER_SIGNAL); g.p = pct(g.v);
       g.bad = g.files.filter(function (x) { return x.t.length; }).sort(function (a, b) { return a.p - b.p || (a.to < b.to ? -1 : 1); });
       g.miss = g.v[1] - g.v[0];
-      g.text = [titleOf(g)].concat(g.files.concat(g.inc).map(function (x) { return x.to; }), g.bad.map(function (x) { return x.t.map(function (t) { return say(t) + " " + placesOf(t).map(function (q) { return [q.s, q.c, q.w, q.n && nameOf(q.n)].filter(Boolean).join(" "); }).join(" "); }).join(" "); }), outsideOf(g).map(function (y) { return [y.q.s, y.q.c, y.q.b, y.q.w].filter(Boolean).join(" "); })).join(" ");
+      g.text = [titleOf(g)].concat(g.files.concat(g.inc).map(function (x) { return x.to; }), g.bad.map(function (x) { return x.t.map(function (t) { return say(t) + " " + placesOf(t).map(function (q) { return [q.s, q.c, q.w, q.n && nameOf(q.n)].filter(Boolean).join(" "); }).join(" "); }).join(" "); }), outsideOf(g).concat(librariesOf(g)).map(function (y) { return [y.q.s, y.q.c, y.q.b, y.q.w].filter(Boolean).join(" "); })).join(" ");
       return g;
     }).sort(function (a, b) { return !a.bad.length - !b.bad.length || (a.p === null) - (b.p === null) || (a.p - b.p) || (titleOf(a).toLowerCase() < titleOf(b).toLowerCase() ? -1 : 1); });
   }
@@ -153,6 +153,8 @@ export const FIDELITY_JS = String.raw`
   }
   // The calls of a feature that leave the project: a person said where to, so they are not gaps.
   var outsideOf = function (g) { return [].concat.apply([], g.files.map(function (x) { return (x.x || []).map(function (q) { return { x: x, q: q }; }); })); };
+  // And its calls to libraries: there is no code of the project to follow.
+  var librariesOf = function (g) { return [].concat.apply([], g.files.map(function (x) { return (x.y || []).map(function (q) { return { x: x, q: q }; }); })); };
   var titleOf = function (g) { return g.k === NONE ? L("In no feature", "Sin funcionalidad") : g.n; };
   var inScope = function () { var o = scopeOf(); return rows.filter(function (x) { return fits(x, o); }); };
 
@@ -163,7 +165,7 @@ export const FIDELITY_JS = String.raw`
   function words(k, n) {
     var W = {
       unresolved: [plural(n, L("call goes to an unknown method", "llamada va a un método que no se sabe cuál es"), L("calls go to an unknown method", "llamadas van a métodos que no se sabe cuáles son")),
-        L("What that call does afterwards shows neither in the traceability nor in the impact.", "Lo que haga esa llamada de ahí en más no aparece en la trazabilidad ni en el impacto."), L("Say which method it goes to.", "Decir a qué método va.")],
+        L("What that call does afterwards shows neither in the traceability nor in the impact.", "Lo que haga esa llamada de ahí en más no aparece en la trazabilidad ni en el impacto."), L("Say which method it goes to, or that it is a library's.", "Decir a qué método va, o que es de una librería.")],
       dispatch: [plural(n, L("call can go to several implementations", "llamada puede ir a varias implementaciones"), L("calls can go to several implementations", "llamadas pueden ir a varias implementaciones")),
         L("Which one runs depends on who calls, and the index could not tell: what it does shows neither in the traceability nor in the impact.", "Cuál se ejecuta depende de quién llama, y el índice no lo pudo saber: lo que haga no aparece en la trazabilidad ni en el impacto."), L("Declare which one each caller uses.", "Declarar cuál usa cada uno que llama.")],
       no_target: [plural(n, L("HTTP call reaches no known endpoint", "llamada HTTP no llega a ningún endpoint conocido"), L("HTTP calls reach no known endpoint", "llamadas HTTP no llegan a ningún endpoint conocido")),
@@ -518,6 +520,16 @@ export const FIDELITY_JS = String.raw`
   var opener = function (g, x, what, text) { return '<button type="button" class="button' + (isOpen(g, x, what) ? " on" : "") + '" data-action="resolve" data-what="' + esc(what) + '" data-a="' + esc(x.to) + '" data-in="' + esc(g.k) + '">' + text + "</button>"; };
   // An HTTP call nobody serves, or whose route could not be read, may go outside the project: only a person knows.
   var canBeOutside = function (x, t) { return !!ED && t[0] === "http" && !!brainOf(x) && placesOf(t).some(function (q) { return q.l !== undefined; }); };
+  // A call whose code was not found may be a library's: there is nothing of the project behind it.
+  var canBeLibrary = function (x, t) { return !!ED && t[5] === "unresolved" && !!brainOf(x) && placesOf(t).some(function (q) { return q.l !== undefined && q.c; }); };
+  function libraryPanel(x, t) {
+    var seen = {};
+    return '<div class="fd-edit"><p class="fd-note">' + L("Say it is a method of a library (Express, a client, the language itself): there is no code of yours to follow, so it stops being a gap. It counts for every equal call in that method, and enters when the brain is reindexed.", "Decí que es un método de una librería (Express, un cliente, el propio lenguaje): no hay código tuyo para seguir, así que deja de ser un hueco. Vale para todas las llamadas iguales de ese método, y entra al reindexar el cerebro.") + "</p>" +
+      placesOf(t).filter(function (q) { var k = q.s + "|" + q.c; if (q.l === undefined || !q.c || seen[k]) return false; seen[k] = true; return true; }).map(function (q, i) {
+        return '<div class="fd-question"><p class="fd-where">L' + q.l + " · <code>" + esc(q.c) + '</code></p><div class="fd-line"><input id="fd-y-' + q.l + "-" + i + '" type="text" placeholder="' + L("Which one (optional): express", "Cuál (opcional): express") + '" aria-label="' + L("Which library it is", "Qué librería es") + '" autocomplete="off">' +
+          '<button type="button" class="button pri" data-action="library" data-a="' + esc(x.to) + '" data-line="' + q.l + '" data-call="' + esc(q.c) + '" data-from="fd-y-' + q.l + "-" + i + '">' + L("It is a library's", "Es de una librería") + "</button></div></div>";
+      }).join("") + "</div>";
+  }
   function outsidePanel(x, t) {
     var r = PD.result ? PD.result("fidelity", x.to) : null, found = r && r.e && r.e.external || "", seen = {};
     return '<div class="fd-edit"><p class="fd-note">' + L("Say it is a service outside this project (a provider, another team's system): it stops being a gap here, in the drift and in what your agent reads. It counts for every call to the same address.", "Decí que es un servicio de afuera de este proyecto (un proveedor, un sistema de otro equipo): deja de ser un hueco acá, en la deriva y en lo que lee tu agente. Vale para todas las llamadas a la misma dirección.") + "</p>" +
@@ -614,7 +626,7 @@ export const FIDELITY_JS = String.raw`
       where + (w ? '<p class="fd-use"><b>' + L("What you miss: ", "Qué te perdés: ") + "</b>" + esc(w[1]) + "</p>" : "") + usesHtml(use) +
       unique(qs.map(function (q) { return q.w; }).filter(Boolean)).map(function (s) { return '<p class="fd-use"><b>' + L("You already answered: ", "Ya respondiste: ") + "</b>«" + esc(s) + "». " + L("If that means it is outside the project, say it with the button below.", "Si eso quiere decir que es de afuera del proyecto, decilo con el botón de abajo.") + "</p>"; }).join("") +
       (lead ? '<details class="fd-through"><summary>' + L("It shows in ", "Se nota en ") + lead + "</summary>" + links + "</details>" : "") +
-      '<div class="fd-task"><p class="fd-note">' + (w ? esc(w[2]) : withCode(t[3])) + '</p><div class="fd-actions">' + actionName(g, x, t) + (canBeOutside(x, t) ? opener(g, x, "outside:" + t[5], L("It is an external service", "Es un servicio externo")) : "") + buttonExplain(id, g, x, i, "gap") + (gapsRequested(x).length ? buttonAdd("a|" + x.to, [x], L("Request this file", "Pedir este archivo")) : "") + "</div></div>" + askHtml(id) + (isOpen(g, x, "outside:" + t[5]) ? outsidePanel(x, t) : "") +
+      '<div class="fd-task"><p class="fd-note">' + (w ? esc(w[2]) : withCode(t[3])) + '</p><div class="fd-actions">' + actionName(g, x, t) + (canBeOutside(x, t) ? opener(g, x, "outside:" + t[5], L("It is an external service", "Es un servicio externo")) : "") + (canBeLibrary(x, t) ? opener(g, x, "library", L("It is a library's", "Es de una librería")) : "") + buttonExplain(id, g, x, i, "gap") + (gapsRequested(x).length ? buttonAdd("a|" + x.to, [x], L("Request this file", "Pedir este archivo")) : "") + "</div></div>" + askHtml(id) + (isOpen(g, x, "outside:" + t[5]) ? outsidePanel(x, t) : "") + (t[5] === "unresolved" && isOpen(g, x, "library") ? libraryPanel(x, t) : "") +
       (open && open.g === g.k && open.to === x.to && open.what === t[0] && t[1] === 1 ? panel(x) : "") + "</div>";
   }
   function outsideHtml(g) {
@@ -625,6 +637,16 @@ export const FIDELITY_JS = String.raw`
         var id = "x|" + g.k + "|" + y.x.to + "|" + y.q.l, p = place(id, y.x, y.q.l, y.q.s || "", y.q.w || y.q.b);
         return '<div class="fd-gap"><p class="fd-says"><span class="chip">' + L("External", "Externo") + "</span> <b>" + esc(y.q.w || L("Service outside the project", "Servicio de afuera del proyecto")) + "</b></p><p>" + p.name + (y.q.c ? " <small>→</small> <code>" + esc(y.q.c) + "</code>" : "") + " <small>" + esc(y.q.b) + "</small></p>" + p.box + usesHtml(usesOf(y.x, [y.q])) +
           '<div class="fd-actions">' + buttonExplain(id, g, y.x, i, "outside") + (ED && brainOf(y.x) ? '<button type="button" class="button" data-action="inside" data-a="' + esc(y.x.to) + '" data-line="' + y.q.l + '">' + L("It is not external", "No es externo") + "</button>" : "") + "</div>" + askHtml(id) + messageOf(y.x) + "</div>";
+      }).join("") + "</section>";
+  }
+  function librariesHtml(g) {
+    var xs = librariesOf(g);
+    if (!xs.length) return "";
+    return "<section><h3>" + L("Calls to libraries", "Llamadas a librerías") + " <small>" + num(xs.length) + '</small></h3><p class="fd-note">' + L("Somebody said these go to a library: there is no code of the project to follow, and they are not gaps.", "Alguien dijo que estas van a una librería: no hay código del proyecto para seguir, y no son huecos.") + "</p>" +
+      xs.map(function (y, i) {
+        var id = "y|" + g.k + "|" + y.x.to + "|" + y.q.l + "|" + i, p = place(id, y.x, y.q.l, y.q.s || "", y.q.c);
+        return '<div class="fd-gap"><p class="fd-says"><span class="chip">' + L("Library", "Librería") + "</span> <b>" + esc(y.q.w || L("Which one was not said", "No se dijo cuál")) + "</b></p><p>" + p.name + " <small>→</small> <code>" + esc(y.q.c) + "</code></p>" + p.box + usesHtml(usesOf(y.x, [y.q])) +
+          '<div class="fd-actions">' + buttonExplain(id, g, y.x, i, "library") + (ED && brainOf(y.x) ? '<button type="button" class="button" data-action="no-library" data-a="' + esc(y.x.to) + '" data-line="' + y.q.l + '" data-call="' + esc(y.q.c) + '">' + L("It is not a library's", "No es de una librería") + "</button>" : "") + "</div>" + askHtml(id) + messageOf(y.x) + "</div>";
       }).join("") + "</section>";
   }
   // What the agent explained of the file the last time it was asked for.
@@ -673,14 +695,14 @@ export const FIDELITY_JS = String.raw`
       : g.ids.map(function (id) { var c = BRAINS.length > 1 && g.ids.length > 1 && BRAINS[brainOfId(id)] ? " (" + esc(BRAINS[brainOfId(id)].name) + ")" : ""; return '<a href="#/f/' + encodeURIComponent(id) + '">' + L("Its card", "Su ficha") + c + '</a><a href="#/specs/' + encodeURIComponent(id) + '">' + L("Its specifications", "Sus especificaciones") + c + "</a>"; }).join("");
     var con = xsOfButton("f|" + g.k);
     return '<div class="fd-open">' + (g.k === NONE ? '<p class="fd-note">' + L("Code that belongs to no feature: shared pieces, configuration, or something still to assign.", "Código que no es de ninguna funcionalidad: piezas compartidas, configuración, o algo que falta asociar.") + "</p>" : "") +
-      "<section>" + gapsHtml(g) + (con.length > 1 ? '<div class="fd-actions fd-all">' + buttonAdd("f|" + g.k, con, L("Request the " + num(con.length) + " files", "Pedir los " + num(con.length) + " archivos")) + "<small>" + L("Everything this feature is missing", "Todo lo que le falta a esta funcionalidad") + "</small></div>" : "") + "</section>" + outsideHtml(g) +
+      "<section>" + gapsHtml(g) + (con.length > 1 ? '<div class="fd-actions fd-all">' + buttonAdd("f|" + g.k, con, L("Request the " + num(con.length) + " files", "Pedir los " + num(con.length) + " archivos")) + "<small>" + L("Everything this feature is missing", "Todo lo que le falta a esta funcionalidad") + "</small></div>" : "") + "</section>" + outsideHtml(g) + librariesHtml(g) +
       (originHtml(g.files) ? "<section>" + originHtml(g.files) + "</section>" : "") + "<section>" + filesHtml(g) + "</section>" + '<p class="ct-more">' + to + "</p></div>";
   }
   function rowHtml(g, i) {
     var on = !!OPEN[g.k], chips = BRAINS.length > 1 ? g.cs.map(function (c) { return BRAINS[c] ? '<span class="chip">' + esc(BRAINS[c].name) + "</span>" : ""; }).join("") : "";
     return '<li class="fd-feat"><button type="button" class="fd-featrow" id="fd-f-' + i + '" data-action="open" data-k="' + esc(g.k) + '" aria-expanded="' + on + '"><span class="fd-name">' + (on ? "▾ " : "▸ ") + "<b>" + esc(titleOf(g)) + "</b>" + chips + "</span>" +
       (g.files.length ? chain(g.files) : '<span class="fd-note">' + (g.inc.length ? L("Its files have no relations to follow", "Sus archivos no tienen relaciones para seguir") : L("None of its files is in the index", "Ninguno de sus archivos está en el índice")) + "</span>") +
-      '<span class="fd-sum">' + (g.p === null ? "" : '<b style="color:' + tone(g.p) + '">' + num(g.p) + "%</b> <small>" + L(num(g.v[0]) + " of " + num(g.v[1]), num(g.v[0]) + " de " + num(g.v[1])) + "</small>") + (g.miss ? '<span class="ct-tag">' + plural(g.miss, L("gap", "hueco"), L("gaps", "huecos")) + "</span>" : "") + (outsideOf(g).length ? '<span class="chip">' + plural(outsideOf(g).length, L("external", "externo"), L("external", "externos")) + "</span>" : "") + "</span></button>" + (on ? bodyHtml(g) : "") + "</li>";
+      '<span class="fd-sum">' + (g.p === null ? "" : '<b style="color:' + tone(g.p) + '">' + num(g.p) + "%</b> <small>" + L(num(g.v[0]) + " of " + num(g.v[1]), num(g.v[0]) + " de " + num(g.v[1])) + "</small>") + (g.miss ? '<span class="ct-tag">' + plural(g.miss, L("gap", "hueco"), L("gaps", "huecos")) + "</span>" : "") + (outsideOf(g).length ? '<span class="chip">' + plural(outsideOf(g).length, L("external", "externo"), L("external", "externos")) + "</span>" : "") + (librariesOf(g).length ? '<span class="chip">' + plural(librariesOf(g).length, L("to a library", "a una librería"), L("to libraries", "a librerías")) + "</span>" : "") + "</span></button>" + (on ? bodyHtml(g) : "") + "</li>";
   }
 
   // ---------- Editing ----------
@@ -719,8 +741,8 @@ export const FIDELITY_JS = String.raw`
   function resolveIt(a, que, g) {
     if (open && open.g === g && open.to === a && open.what === que) { open = null; DET = null; paintList(); return; }
     open = { to: a, what: que, g: g }; DET = null; if (MSG && MSG.to !== a) MSG = null; paintList();
-    // Saying it is external needs nothing else from the file.
-    if (que.indexOf("outside:") === 0) return;
+    // Saying it is external or a library's needs nothing else from the file.
+    if (que.indexOf("outside:") === 0 || que === "library") return;
     var x = byFile(a);
     request("GET", "/api/file?brain=" + encodeURIComponent(brainOf(x)) + "&file=" + encodeURIComponent(idServer(x)))
       .then(function (d) { if (open && open.to === a) { DET = d; paintList(); } })
@@ -873,6 +895,8 @@ export const FIDELITY_JS = String.raw`
       var gx = feats().filter(function (y) { return y.k === b.getAttribute("data-in"); })[0], ix = Number(b.getAttribute("data-i"));
       if (!gx || !x) return;
       var ask = b.getAttribute("data-of") === "outside" ? outsideOf(gx)[ix] : null, tx = x.t[ix];
+      var lib = b.getAttribute("data-of") === "library" ? librariesOf(gx)[ix] : null;
+      if (lib) { explain(gx, x, b.getAttribute("data-k"), "This call goes to a library" + (lib.q.w ? " (" + lib.q.w + ")" : "") + ".", [{ l: lib.q.l, s: lib.q.s, c: lib.q.c }]); return; }
       if (ask) explain(gx, x, b.getAttribute("data-k"), "This call goes to a service outside the project.", [ask.q]);
       else if (tx) explain(gx, x, b.getAttribute("data-k"), tx[2] + ".", placesOf(tx));
       return;
@@ -882,6 +906,12 @@ export const FIDELITY_JS = String.raw`
       var bodyX = { type: "external", line: lx, what: undo ? null : value("fd-x-" + lx) || null };
       if (undo) bodyX.undo = true;
       send(x, bodyX, function (r) { return undo ? L("It counts as a gap again: ", "Vuelve a contar como hueco: ") + calls(r) + "." : L("External service: ", "Servicio externo: ") + calls(r) + L((r.calls === 1 ? " is" : " are") + " no longer a gap.", (r.calls === 1 ? " deja" : " dejan") + " de ser un hueco."); });
+      return;
+    }
+    if (action === "library" || action === "no-library") {
+      var off = action === "no-library", bodyY = { type: "library", line: Number(b.getAttribute("data-line")), call: b.getAttribute("data-call"), library: off ? null : value(b.getAttribute("data-from")) || null };
+      if (off) bodyY.undo = true;
+      send(x, bodyY, function () { return off ? L("It will count as a gap again when the brain is reindexed.", "Vuelve a contar como hueco cuando se reindexe el cerebro.") : L("Saved as a library's: it stops being a gap when the brain is reindexed.", "Guardada como de una librería: deja de ser un hueco cuando se reindexe el cerebro."); });
       return;
     }
     if (action === "declare-http") { var lh = Number(b.getAttribute("data-line")); send(x, { type: "http", line: lh, method: b.getAttribute("data-method"), path: value("fd-h-r-" + lh) }); return; }

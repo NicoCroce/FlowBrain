@@ -1,6 +1,6 @@
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecsStatus, unconfirmCase, decideFinding, type RuleResult, markCaseProblem, markManualTest, markSpecProblem, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, REGISTRY_FILE, interpretRegistry, externalOf, externalCalls, markExternal, type Brain, type Context, type Registry } from "@flowbrain/core";
+import { writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecsStatus, unconfirmCase, decideFinding, type RuleResult, markCaseProblem, markManualTest, markSpecProblem, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, REGISTRY_FILE, interpretRegistry, externalOf, externalCalls, markExternal, removeLibrary, type Brain, type Context, type Registry } from "@flowbrain/core";
 import { compileDirWithViewer } from "@flowbrain/viewer";
 import { saidKey } from "./questions.js";
 
@@ -23,6 +23,8 @@ export type Edit =
   | { type: "http"; brain: string; file: string; line: number; method: string; path: string }
   /** Declare which method a call goes to that the index could not attribute. */
   | { type: "call"; brain: string; file: string; line: number; toward: string }
+  /** Say that an unresolved call goes to a library (`library`: which one, `null` if not said), or take it back (`undo`). */
+  | { type: "library"; brain: string; file: string; line: number; call: string; library: string | null; undo?: boolean }
   /** Say that an HTTP call goes to a service outside the project, with what it is (`null`: not said), or take it back (`undo`). */
   | { type: "external"; brain: string; file: string; line: number; what: string | null; undo?: boolean }
   /** Confirm a feature's specification (or turn it back into a proposal); with `ids`, several in one write. */
@@ -340,6 +342,16 @@ export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
     if (!m || !m[1]!.startsWith(`${repo}:`)) throw invalid(`the target goes as ${repo}:path#Symbol, in the same repo as the call`);
     if (!ctx.code!.structure.get(m[1]!)?.symbols.some((x) => x.name === m[2])) throw new QueryError("unknown_node", `${ed.toward} does not exist in the index`);
     r = addDeclaration(previous, "calls", { from: `${sourceFile}#${s.from}`, line: ed.line, toward: ed.toward, origin: "person" });
+  } else if (ed.type === "library") {
+    if (ed.library !== null && (typeof ed.library !== "string" || ed.library.length > 200)) throw invalid("the library must be a text of up to 200 characters");
+    const s = ((ed.undo ? e.library : e.unresolved) ?? []).find((x) => x.line === ed.line && x.call === ed.call);
+    if (!s) throw invalid(`there is no ${ed.undo ? "library" : "unresolved"} call to ${String(ed.call)} at ${sourceFile}#L${ed.line}`);
+    const item = { from: `${sourceFile}#${s.from}`, call: s.call }, library = ed.library?.replace(/\s+/g, " ").trim();
+    if (ed.undo) {
+      // It may be in the file of its repo (`repos/<repo>/calls.yaml`), if a model wrote it there.
+      r = previous === null ? { content: "", change: false } : removeLibrary(previous, item);
+      if (!r.change) throw invalid(`${item.from} → ${item.call} is not declared in ${rel(callsFile)}: take it out by hand from the calls.yaml of its repo`);
+    } else r = addDeclaration(previous, "libraries", { ...item, ...(library ? { library } : {}), origin: "person" });
   } else {
     throw invalid(`unknown edit type: ${String((ed as { type?: unknown }).type)}`);
   }

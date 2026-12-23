@@ -1,7 +1,7 @@
 import { readText } from "./read-text.js";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { callKey, INDEX_VERSION, shapesIn, secretsNotice, type SecretFinding, maskWithReport, maskSecrets, writeAtomic, type Layer, type RepoPackage, warn, type Progress, IS_TEST, applyDeclaredCalls, CALLS_FILE, readBrainCalls, declaredHttpOf, relativePosix, normalizeEol, cmp, cmpTuple, commitOf, QueryError, FrontmatterSchema, parsePage, stringifyCanonical, endpointId, type Contract } from "@flowbrain/core";
+import { callKey, INDEX_VERSION, shapesIn, secretsNotice, type SecretFinding, maskWithReport, maskSecrets, writeAtomic, type Layer, type RepoPackage, warn, type Progress, IS_TEST, applyDeclaredCalls, applyDeclaredLibraries, CALLS_FILE, readBrainCalls, declaredHttpOf, relativePosix, normalizeEol, cmp, cmpTuple, commitOf, QueryError, FrontmatterSchema, parsePage, stringifyCanonical, endpointId, type Contract } from "@flowbrain/core";
 import { completeLearnedAccesses } from "./learned-accesses.js";
 import { runExtractors, EXTRACTORS_REPORT_PATH, type ExtractorReport, type ExtractorsOptions } from "./extractors.js";
 import { uncommittedChanges, readRepo, prunePackages } from "./repo.js";
@@ -912,7 +912,7 @@ export async function index(
   infra.sort((a, b) => cmpTuple([a.of, ...place(a.evidence), a.name], [b.of, ...place(b.evidence), b.name]));
 
   // What the code does not say with types and was resolved in `calls.yaml`: added here so it survives reindexing.
-  if (declared) for (const r of applyDeclaredCalls(x.files, repoId, declared.calls).rejected) notices.push(`${CALLS_FILE}: ${r}`);
+  if (declared) for (const r of [...applyDeclaredCalls(x.files, repoId, declared.calls).rejected, ...applyDeclaredLibraries(x.files, repoId, declared.libraries).rejected]) notices.push(`${CALLS_FILE}: ${r}`);
   const published = publishedPackages(repo);
   const reportProfile = await profile.report(x, isTestFile);
   const layersProfile = profile.layers as NonNullable<IndexResult["files"]["layers"]>;

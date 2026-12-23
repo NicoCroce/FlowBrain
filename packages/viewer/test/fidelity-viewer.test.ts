@@ -498,4 +498,28 @@ describe("project extractors that need a look", () => {
     fixed.touch({ "data-action": "all-list" });
     expect(agentCount(fixed.tray())).toBe("2");
   });
+
+  it("a call whose code was not found is said to be a library's; the ones already said are listed and can be taken back (dec. 376)", async () => {
+    const edits: Array<Record<string, unknown>> = [];
+    const fetch = (url: string, init: { method: string; body?: string }) => {
+      if (url === "/api/edit") edits.push(JSON.parse(init.body!));
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ written: "calls.yaml", change: true, missingReindex: true, message: "m" }) });
+    };
+    const file = "front/repo-web:src/cookie.ts";
+    const data = { ...dataLocal, fidelity: { ...dataLocal.fidelity, files: [{ ...row(0, file, 50, ["front/feat-pedidos"], { calls: [1, 2] }, [["calls", 1, "x", "y", [15], "unresolved", [{ l: 15, s: "set", c: "res.cookie" }]] as unknown as T]), y: [{ l: 20, s: "clear", c: "res.clearCookie", w: "express" }] }] } };
+    const v = mount(data, { editing: { token: "t", unapplied: [] }, fetch });
+    v.open("pedidos");
+    expect(v.list()).toContain("Calls to libraries");
+    expect(v.list()).toContain("<code>res.clearCookie</code>");
+    v.touch({ "data-action": "resolve", "data-what": "library", "data-a": file, "data-in": "pedidos" });
+    v.put("fd-y-15-0", "express");
+    v.touch({ "data-action": "library", "data-a": file, "data-line": "15", "data-call": "res.cookie", "data-from": "fd-y-15-0" });
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(v.list()).toContain("it stops being a gap when the brain is reindexed");
+    v.touch({ "data-action": "no-library", "data-a": file, "data-line": "20", "data-call": "res.clearCookie" });
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(edits).toMatchObject([{ type: "library", line: 15, call: "res.cookie", library: "express" }, { type: "library", line: 20, call: "res.clearCookie", library: null, undo: true }]);
+    const fixed = mount(data); fixed.open("pedidos");
+    expect(fixed.list()).not.toContain('data-what="library"');
+  });
 });

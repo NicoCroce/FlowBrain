@@ -90,6 +90,8 @@ export interface FileFidelity {
   tasks: Task[];
   /** Its calls to services outside the project (dec. 374): they are not a gap. `what`: what a person said it is. */
   external?: ExternalUse[];
+  /** Its calls declared as a library's (dec. 376): they are not a gap. `library`: which one, if it was said. */
+  library?: Array<GapPlace & { library?: string }>;
   /** Belongs to no feature or library. It does not subtract score: it shows in `unassigned`. */
   unassigned?: true;
 }
@@ -360,8 +362,9 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
     const groups = new Set(e.invokes.filter((i) => i.dispatch).map((i) => `${i.from}\u0000${i.line}\u0000${i.dispatch!.by}`));
     const calls = e.invokes.filter((i) => !i.dispatch).length + groups.size;
     const dispatchList = dispatches.get(file) ?? [];
-    if (calls + withoutResolve.length) {
-      signals.calls = { ok: Math.max(0, calls - dispatchList.length), total: calls + withoutResolve.length };
+    const ofLibrary = e.library?.length ?? 0;
+    if (calls + ofLibrary + withoutResolve.length) {
+      signals.calls = { ok: Math.max(0, calls - dispatchList.length) + ofLibrary, total: calls + ofLibrary + withoutResolve.length };
       if (withoutResolve.length) gaps.push(`${howMany(withoutResolve.length, "unresolved call", "unresolved calls")} (${lines(withoutResolve.map((s) => s.line))}): declare them in calls.yaml or with an extractor`);
       if (withoutResolve.length) task("calls", "unresolved", "person", `${howMany(withoutResolve.length, "call", "calls")} whose target method is unknown: the code does not say it with types`, "Say which method each one goes to. It is saved in calls.yaml and enters the index on reindex.", withoutResolve.map((s) => ({ line: s.line, call: s.call })));
       if (dispatchList.length) {
@@ -488,7 +491,7 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
       }
     }
     const coverage = Math.round((100 * sum) / weight);
-    files.push({ file: file, score: coverage, coverage: coverage, confidence: originConfidence(byOrigin), byOrigin: byOrigin, language: language, layer: layerOf(file), features: featsOf.get(file) ?? [], signals, gaps: gaps, tasks: tasks, ...(external.has(file) ? { external: external.get(file)!.map((x) => { const s = lineSymbol(e, x.line!)?.name; return s ? { ...x, symbol: s } : x; }) } : {}), ...(!theirs.length && hasFeatures && !mark ? { unassigned: true as const } : {}) });
+    files.push({ file: file, score: coverage, coverage: coverage, confidence: originConfidence(byOrigin), byOrigin: byOrigin, language: language, layer: layerOf(file), features: featsOf.get(file) ?? [], signals, gaps: gaps, tasks: tasks, ...(external.has(file) ? { external: external.get(file)!.map((x) => { const s = lineSymbol(e, x.line!)?.name; return s ? { ...x, symbol: s } : x; }) } : {}), ...(e.library?.length ? { library: e.library.map((x) => ({ line: x.line, symbol: x.from, call: x.call, ...(x.library ? { library: x.library } : {}) })) } : {}), ...(!theirs.length && hasFeatures && !mark ? { unassigned: true as const } : {}) });
   }
 
   const notProduct = marks.map((m) => ({ ...m, files: masked.get(m.entry) ?? 0 })).sort((a, b) => cmp(a.entry, b.entry));
@@ -618,7 +621,7 @@ export const HOW_TO_RESOLVE_DISPATCH =
 
 /** How the agent resolves each type of gap. Used by the CLI and MCP plan, and the one the viewer builds. */
 export const HOW_TO_RESOLVE: Record<Signal, string> = {
-  calls: "Open the file at the given line, identify which concrete method the call goes to and declare it in the brain's `calls.yaml`, section `calls`: `{ from: \"repo:path#Symbol\", line: N, toward: \"repo:path#Class.method\", origin: \"model\" }`. `flowbrain calls` lists the calls with their candidates.",
+  calls: "Open the file at the given line, identify which concrete method the call goes to and declare it in the brain's `calls.yaml`, section `calls`: `{ from: \"repo:path#Symbol\", line: N, toward: \"repo:path#Class.method\", origin: \"model\" }`. `flowbrain calls` lists the calls with their candidates. If it is a method of a library or of the language's runtime (there is no code of the project behind it), declare it in the section `libraries` instead: `{ from: \"repo:path#Symbol\", call: \"res.cookie\", library: \"express\", origin: \"model\" }`, with `call` exactly as the gap gives it.",
   http: "Open the file at the given line and rebuild the path by reading where the URL comes from. Declare it in `calls.yaml`, section `http`: `{ from: \"repo:path#Symbol\", line: N, method: \"GET\", path: \"/path/{id}\", origin: \"model\" }`. If the path was already read and nobody serves it, check with `flowbrain drift` whether the endpoint exists in another form or belongs to an unindexed service. If it goes to a service outside the project (a provider, another team's system), do not declare a path for it: say which service it is and what tells you so in your answer, and a person confirms it (`external:` in `flowbrain.yaml`, or «It is an external service» in the viewer).",
   data: "For a table without a page, create its page in the brain (use an existing table page as a model). For accesses without columns, the index cannot read how this code names the columns: follow `flowbrain coverage --guide` and write or adjust an extractor.",
   inputs: "Run `flowbrain flow \"METHOD /path\"` to see where the flow stops. It is almost always an unresolved call along the way: declare it in `calls.yaml` (section `calls`). If the endpoint really touches no data or other services, note it and move on.",
@@ -745,6 +748,7 @@ export function fidelity(ctx: Context, params: FidelityParams = {}) {
       tool: "fidelity", ...hits[0]!,
       tasks: hits[0]!.tasks.map((t) => ({ ...t, places: t.places.map((x) => ({ ...x, ...use(hits[0]!.file, x) })) })),
       ...(hits[0]!.external ? { external: hits[0]!.external.map((x) => ({ ...x, ...use(hits[0]!.file, x) })) } : {}),
+      ...(hits[0]!.library ? { library: hits[0]!.library.map((x) => ({ ...x, ...use(hits[0]!.file, x) })) } : {}),
       whatItMeasures: Object.fromEntries(Object.keys(hits[0]!.signals).map((s) => [s, WHAT_IT_MEASURES[s as Signal]])) };
     const inc = uncertain.filter((a) => a.file === q || a.file.endsWith(`:${q}`) || a.file.endsWith(`/${q}`));
     if (inc.length === 1) return { tool: "fidelity", file: inc[0]!.file, score: null, uncertain: true, reason: `uncertain fidelity: ${WHY_UNCERTAIN[inc[0]!.reason]}`, ...(inc[0]!.features.length ? { features: inc[0]!.features } : {}) };
@@ -822,6 +826,7 @@ export function fidelity(ctx: Context, params: FidelityParams = {}) {
     bySignal: bySignal,
     // Calls that leave the project: a person said where to, so they are not gaps (dec. 374).
     ...(files.some((a) => a.external) ? { externalServices: files.flatMap((a) => (a.external ?? []).map(({ line, ...x }) => ({ ev: `${a.file}#L${line}`, ...x }))) } : {}),
+    ...(files.some((a) => a.library) ? { libraryCalls: files.flatMap((a) => (a.library ?? []).map(({ line, ...x }) => ({ ev: `${a.file}#L${line}`, ...x }))) } : {}),
     byFeature: group(files, (a) => (a.features.length ? a.features : ["none"])),
     byLayer: group(files, (a) => [a.layer]),
     byLanguage: group(files, (a) => [a.language]),

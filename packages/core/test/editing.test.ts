@@ -37,7 +37,7 @@ describe("declaring in calls.yaml", () => {
     const a = addDeclaration(null, "calls", call);
     const b = addDeclaration(a.content, "http", http);
     expect(b.content.startsWith("# Calls the code does not declare")).toBe(true);
-    expect(readDeclaredCalls(b.content)).toEqual({ calls: [call], http: [http], rejected: [] });
+    expect(readDeclaredCalls(b.content)).toEqual({ calls: [call], http: [http], libraries: [], rejected: [] });
   });
 
   it("keeps what was there and does not repeat the same line of the same method", () => {

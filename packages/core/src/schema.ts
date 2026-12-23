@@ -442,6 +442,8 @@ export const FilesSchema = z
           /** Types, interfaces, enums, classes and constants of the repo that each symbol names. */
           references: z.array(z.object({ from: z.string(), file: z.string(), symbol: z.string(), line: z.number().int().positive() }).strict()).optional(),
           unresolved: z.array(z.object({ from: z.string(), line: z.number().int().positive(), call: z.string(), candidates: z.array(z.string()).optional(), reason: z.string().optional() }).strict()).optional(),
+          /** Calls declared as a library's in `calls.yaml` (dec. 376): no gap, there is no code of the project behind. */
+          library: z.array(z.object({ from: z.string(), line: z.number().int().positive(), call: z.string(), library: z.string().optional() }).strict()).optional(),
           /** What the parser could not read from the file: syntax, unresolved repo imports, paths or prefixes (dec. 278). */
           readIssues: z.array(z.object({ line: z.number().int().positive(), type: z.enum(["syntax", "import", "path", "prefix"]), detail: z.string() }).strict()).optional(),
           /** Test cases, if it is a test file. */

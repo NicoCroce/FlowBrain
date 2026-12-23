@@ -201,6 +201,9 @@ $ARGUMENTS
 
      \`from\` is the \`from\` value \`calls\` gave you; \`toward\` is one of its \`candidates\`, or the symbol you
      found (\`flowbrain search <Class.method> --brain <brain>\` gives its key \`repo:path#Symbol\`).
+   - If it is a method of a library or of the runtime (no code of the project behind it: \`res.cookie\` of Express behind an
+     interface of the project), declare it in \`libraries:\` of the same file: \`{ from, call: "res.cookie", library: express,
+     origin: model }\`, with \`call\` as \`calls\` gives it. It stops being a gap.
    - If you cannot determine it by reading the code, do not declare it: it goes on the list of open questions.
    - Start with \`mostRepeated\`: a single call (an authentication helper, a serializer) can be cutting off dozens
      of flows. Then go on with the most used endpoints, in batches. After each batch:

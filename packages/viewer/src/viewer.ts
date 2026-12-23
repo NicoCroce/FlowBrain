@@ -101,6 +101,8 @@ export function viewerFidelity(f: ViewerFidelity | undefined) {
       s: Object.fromEntries(Object.entries(x.signals).map(([k, v]) => [k, [v.ok, v.total]])),
       t: x.tasks.map((t) => [t.signal, t.resolves === "person" ? 1 : 0, t.what, t.do, t.lines, t.kind, t.places.map((p) => ({ ...(p.line !== undefined ? { l: p.line } : {}), ...(p.symbol ? { s: p.symbol } : {}), ...(p.call ? { c: p.call } : {}), ...(p.said ? { w: p.said } : {}), ...(p.node ? { n: p.node } : {}) }))]),
       ...(x.external ? { x: x.external.map((p) => ({ l: p.line, b: p.base, ...(p.symbol ? { s: p.symbol } : {}), ...(p.call ? { c: p.call } : {}), ...(p.what ? { w: p.what } : {}) })) } : {}),
+      // y: its calls to libraries (w: which one).
+      ...(x.library ? { y: x.library.map((p) => ({ l: p.line, s: p.symbol, c: p.call, ...(p.library ? { w: p.library } : {}) })) } : {}),
       ...(x.unassigned ? { u: 1 } : {}),
     })),
     // The plan texts for the model: the same ones the CLI and the MCP use.
