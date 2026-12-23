@@ -73,7 +73,8 @@ export function viewerNotProduct(f: ViewerFidelity | undefined) {
 
 /**
  * The unassigned files in short format: a: file, l: language, k: layer, g: recommended [id, reason in English,
- * confidence, signals], o: others [id, reason, signals], m: features that share it, cl: free folder. Each
+ * confidence, signals], o: others [id, reason, signals], m: features that share it (mt: only through
+ * other shared code), cl: free folder, w: the files that use it, wf: how many of each feature [id, files], wt: tests that use it, r: what it is (its role). Each
  * signal is [type, count] or [type, count, folder]: with them the viewer says the reason in its language.
  */
 const signalsShort = (xs: RecommendationSignal[]) => xs.map((s) => (s.folder ? [s.type, s.count, s.folder] : [s.type, s.count]));
@@ -84,7 +85,12 @@ export function viewerUnassigned(f: ViewerFidelity | undefined) {
     ...(x.recommended ? { g: [x.recommended.id, x.recommended.reason, x.recommended.confidence, signalsShort(x.recommended.signals)] } : {}),
     ...(x.others.length ? { o: x.others.map((o) => [o.id, o.reason, signalsShort(o.signals)]) } : {}),
     ...(x.shared ? { m: x.shared.features } : {}),
+    ...(x.shared?.through ? { mt: 1 } : {}),
     ...(x.freeFolder ? { cl: 1 } : {}),
+    ...(x.usedBy?.files.length ? { w: x.usedBy.files } : {}),
+    ...(x.usedBy?.features.length ? { wf: x.usedBy.features.map((u) => [u.id, u.files]) } : {}),
+    ...(x.usedBy?.tests ? { wt: x.usedBy.tests } : {}),
+    ...(x.role ? { r: x.role } : {}),
   }));
 }
 
@@ -489,7 +495,10 @@ body.with-request .sp-resize { display: block; } body.resizing-agent { cursor: c
 .un-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .un-what { flex: 1 1 320px; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; } .un-what > div { flex: 1 1 100%; color: var(--light); } .un-what small { color: var(--soft); }
 .un-rec a { color: var(--feat); text-decoration: none; font-weight: 500; } .un-rec a:hover { text-decoration: underline; }
-.un-other { flex: 1 1 100%; max-width: 520px; } .un-action { margin-bottom: 8px; }
+.un-use { display: block; margin-top: 4px; line-height: 1.6; } .un-use a { color: var(--text); } .un-use summary { cursor: pointer; }
+.un-cover { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 13px; } .un-cover li { display: grid; grid-template-columns: minmax(80px, 140px) minmax(0, 1fr) auto; align-items: center; gap: 12px; } .un-cover small { color: var(--mid); font-variant-numeric: tabular-nums; }
+.un-bar { height: 8px; border-radius: 4px; background: var(--border2); overflow: hidden; } .un-bar i { display: block; height: 100%; background: var(--good); } .fd-how p + p { margin-top: 8px; } .un-ways td:last-child { text-align: right; } .un-ways .button { white-space: nowrap; } @media (max-width: 720px) { .un-ways, .un-ways tbody, .un-ways tr, .un-ways td { display: block; } .un-ways thead { display: none; } .un-ways tr { padding: 10px 0; border-bottom: 1px solid var(--border); } .io-t.un-ways td { padding: 2px 0; border: 0; } .un-ways td:first-child { font-weight: 600; } .un-ways td:nth-child(3) { color: var(--mid); } .un-ways td:nth-child(3)::after { content: " " attr(data-u); } .io-t.un-ways td:last-child { padding-top: 6px; text-align: left; } } @media (max-width: 560px) { .un-cover li { grid-template-columns: minmax(0, 1fr) auto; } .un-cover .un-bar { grid-column: 1 / -1; grid-row: 2; } }
+.un-other { flex: 1 1 100%; max-width: 520px; } .un-action { margin-bottom: 8px; } #un-list { scroll-margin-top: 84px; } .un-ask { flex: 1 1 100%; min-width: 0; margin-top: 6px; } .un-ask .fd-msg { margin: 0 0 8px; }
 .un-conf { font-size: 11px; padding: 1px 8px; } .un-run { margin: 0 0 12px; align-items: center; } .un-run small { color: var(--soft); }
 .un-code { flex: 1 1 100%; min-width: 0; gap: 8px; } .un-code-head { font-size: 12px; color: var(--light); } .un-code-head small { color: var(--soft); }
 .un-pre { margin: 0; max-height: 460px; overflow: auto; padding: 10px 0; border: 1px solid var(--border); border-radius: 8px; background: var(--field-bg); color: var(--light); font: 400 12px/1.5 var(--mono); white-space: pre; tab-size: 2; }

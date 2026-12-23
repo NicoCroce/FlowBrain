@@ -134,10 +134,19 @@ export interface UnassignedFile {
   /** Others with similar hints (up to 2), in case the first is not it. */
   others: Recommendation[];
   /** Used by files of two or more features with none dominating: it does not belong to just one. */
-  shared?: { features: number };
+  shared?: { features: number; /** Not directly: through the shared code that uses it, or that it re-exports. */ through?: true };
   /** No file in its folder (nor in the ones inside) has an owner: the whole folder can be assigned. */
   freeFolder: boolean;
+  /** Who really uses it: files that name or call what it declares, or import it directly. Tests apart. Absent if nobody does. */
+  usedBy?: { files: string[]; tests: number; features: Array<{ id: string; files: number }> };
+  /**
+   * What it is, when the code says so: `barrel` (it only re-exports others), `config` (a tool reads it), `start` (it starts the
+   * app) or `unused` (nobody in the index uses it: the framework loads it, or it is left over).
+   */
+  role?: UnassignedRole;
 }
+
+export type UnassignedRole = "barrel" | "config" | "start" | "unused";
 
 export interface Recommendation {
   id: string;
@@ -501,6 +510,8 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
 const USED_BY_WEIGHT = 3, USES_WEIGHT = 2, ENDPOINT_WEIGHT = 4, NEIGHBOR_WEIGHT = 1, UP_NEIGHBOR_WEIGHT = 0.5, NEIGHBORS_CAP = 5;
 /** The second candidate gathers at most this part of the first's points: the first wins clearly. */
 const CLEAR_MARGIN = 0.5;
+/** A start file is at the root or right below it (`src/main.ts`): deeper, an `app.ts` is any other piece. */
+const START_DEPTH = 2;
 /** The second gathers this part or more: they are almost tied, the margin is small. */
 const SMALL_MARGIN = 0.8;
 
@@ -512,11 +523,13 @@ const SMALL_MARGIN = 0.8;
  * - `low`: it is voted only by folder neighbors (NEIGHBOR_WEIGHT or UP_NEIGHBOR_WEIGHT), who say where the
  *   file is and not what it does; or the second gathers SMALL_MARGIN of its points or more (almost a tie).
  * - `medium`: the rest, such as direct votes with a second that is not far behind, or direct ones that alone are not enough.
+ *   Also when nobody of the feature uses it and it is only known that it uses the feature (`onlyUses`): a screen that shows
+ *   the user's name uses the account, and is not the account's.
  */
-export function confidenceOf(first: { direct: number; points: number }, second: { points: number } | undefined): Confidence {
+export function confidenceOf(first: { direct: number; points: number; onlyUses?: boolean }, second: { points: number } | undefined): Confidence {
   const other = second?.points ?? 0;
   if (!first.direct || other >= SMALL_MARGIN * first.points) return "low";
-  if (first.direct > other && other <= CLEAR_MARGIN * first.points) return "high";
+  if (!first.onlyUses && first.direct > other && other <= CLEAR_MARGIN * first.points) return "high";
   return "medium";
 }
 
@@ -524,7 +537,7 @@ export function confidenceOf(first: { direct: number; points: number }, second: 
 function reasonInEnglish(s: RecommendationSignal, feat: string): string {
   switch (s.type) {
     case "endpoints": return `serves ${howMany(s.count, "endpoint", "endpoints")} called by ${feat}`;
-    case "used_by": return `imported by ${howMany(s.count, "file", "files")} of ${feat}`;
+    case "used_by": return `used by ${howMany(s.count, "file", "files")} of ${feat}`;
     case "uses": return `imports ${howMany(s.count, "file", "files")} of ${feat}`;
     case "neighbors": return `${howMany(s.count, "folder neighbor belongs", "folder neighbors belong")} to ${feat}`;
     case "up": return `${howMany(s.count, "file", "files")} in ${s.folder}/ ${s.count === 1 ? "belongs" : "belong"} to ${feat}`;
@@ -533,11 +546,41 @@ function reasonInEnglish(s: RecommendationSignal, feat: string): string {
 
 /**
  * To each file without an owner, the feature with the most hints. From strongest to weakest: it serves an endpoint that a
- * feature calls; files of a feature import it; it imports files of a feature; its folder neighbors
+ * feature calls; files of a feature use it (`usersOf`); it imports files of a feature; its folder neighbors
  * (or those of the folder above) belong to a feature. If two or more features use it and none
  * gathers 60% of the uses, none is recommended: it is shared code. Each recommended one carries its confidence
  * (`confidenceOf`) and its reason in two forms: the English text and the signals, so the viewer says it in its language.
  */
+/** A file that only gathers and re-exports others: `index.ts`, `__init__.py`, `mod.rs`, or any one with imports and nothing of its own. */
+const BARREL_NAME = /^(index|__init__|mod|lib|public[-_]api|exports?)\.[^.]+$/i;
+const CONFIG_NAME = /(\.config\.[^.]+$|^\.[\w-]+rc(\.[^.]+)?$|\.(json|ya?ml|toml|ini|cfg|properties)$)/i;
+const START_NAME = /^(main|index|app|server|bootstrap|program|startup|manage|wsgi|asgi|application|cmd|cli)\.[^.]+$/i;
+
+/**
+ * Who really uses each file. Importing a barrel says nothing about which of the files behind it is used (one that everybody
+ * imports would make all of them everybody's, and one that nobody else imports, nobody's): there, what counts is who names or
+ * calls what the file declares. A direct import counts by itself.
+ */
+function usersOf(ctx: Context): { users: Map<string, Set<string>>; barrels: Set<string> } {
+  const structure = ctx.code!.structure, users = new Map<string, Set<string>>(), barrels = new Set<string>();
+  const imported = new Set([...structure].flatMap(([k, e]) => e.imports.map((i) => `${k.slice(0, k.indexOf(":"))}:${i}`)));
+  for (const [k, e] of structure) {
+    if (e.symbols.length || e.invokes.length || e.references?.length || !e.imports.length) continue;
+    if (BARREL_NAME.test(k.slice(Math.max(k.lastIndexOf("/"), k.indexOf(":")) + 1)) || imported.has(k)) barrels.add(k);
+  }
+  const add = (target: string, from: string) => {
+    if (target !== from) (users.get(target) ?? users.set(target, new Set()).get(target)!).add(from);
+  };
+  for (const [k, e] of structure) {
+    if (barrels.has(k)) continue;
+    const repo = k.slice(0, k.indexOf(":"));
+    for (const i of e.imports) add(`${repo}:${i}`, k);
+    for (const i of e.invokes) add(`${repo}:${i.file}`, k);
+    for (const i of e.references ?? []) add(`${repo}:${i.file}`, k);
+  }
+  return { users, barrels };
+}
+
 function recommend(ctx: Context, loose: Array<{ file: string; language: string; layer: string }>, featsOf: Map<string, string[]>): UnassignedFile[] {
   const ix = ctx.code!;
   const name = (id: string) => ctx.node.get(id)?.name ?? id;
@@ -546,8 +589,8 @@ function recommend(ctx: Context, loose: Array<{ file: string; language: string; 
     for (let i = file.lastIndexOf("/"); i > file.indexOf(":"); i = file.lastIndexOf("/", i - 1)) out.push(file.slice(0, i));
     return out;
   };
-  // Who imports whom, and which folders have some owned file inside.
-  const importedBy = new Map<string, string[]>();
+  // Who uses whom, and which folders have some owned file inside.
+  const { users: usersByFile, barrels } = usersOf(ctx);
   const byFolder = new Map<string, Map<string, number>>();
   const withOwner = new Set<string>();
   for (const [k, feats] of featsOf) {
@@ -557,8 +600,6 @@ function recommend(ctx: Context, loose: Array<{ file: string; language: string; 
       const m = byFolder.get(cs[0]) ?? byFolder.set(cs[0], new Map()).get(cs[0])!;
       for (const f of feats) m.set(f, (m.get(f) ?? 0) + 1);
     }
-    const repo = k.slice(0, k.indexOf(":"));
-    for (const i of ix.structure.get(k)?.imports ?? []) (importedBy.get(`${repo}:${i}`) ?? importedBy.set(`${repo}:${i}`, []).get(`${repo}:${i}`)!).push(k);
   }
   // Endpoints served in each file and which features call them (from their screens or their code).
   const endpointsOf = new Map<string, string[]>();
@@ -571,11 +612,17 @@ function recommend(ctx: Context, loose: Array<{ file: string; language: string; 
     for (const ep of [...f.uses.flatMap((u) => (u.endpoint ? [u.endpoint] : [])), ...f.screens.flatMap((x) => x.endpoints)]) (call.get(ep) ?? call.set(ep, new Set()).get(ep)!).add(f.id);
   }
 
-  return loose.map(({ file: file, language: language, layer: layer }) => {
+  /** The features that use each shared file, and the ones whose recommendation nobody's use backs (it can turn out to be shared). */
+  const sharedBy = new Map<string, Set<string>>(), weak = new Set<string>();
+  const out = loose.map(({ file: file, language: language, layer: layer }): UnassignedFile => {
     const repo = file.slice(0, file.indexOf(":"));
     const count = new Map<string, { usedBy: number; uses: number; endpoints: number; neighbors: number; up: number; folder: string }>();
     const countOf = (id: string) => count.get(id) ?? count.set(id, { usedBy: 0, uses: 0, endpoints: 0, neighbors: 0, up: 0, folder: "" }).get(id)!;
-    for (const k of importedBy.get(file) ?? []) for (const f of featsOf.get(k) ?? []) countOf(f).usedBy++;
+    const everyone = [...(usersByFile.get(file) ?? [])].sort(cmp), isTest = (k: string) => IS_TEST.test(k.slice(k.indexOf(":") + 1));
+    const using = everyone.filter((k) => !isTest(k)), tests = everyone.length - using.length;
+    for (const k of using) for (const f of featsOf.get(k) ?? []) countOf(f).usedBy++;
+    const base = file.slice(Math.max(file.lastIndexOf("/"), file.indexOf(":")) + 1), depth = file.split("/").length;
+    const role: UnassignedRole | undefined = barrels.has(file) ? "barrel" : using.length ? undefined : CONFIG_NAME.test(base) ? "config" : START_NAME.test(base) && depth <= START_DEPTH ? "start" : "unused";
     for (const i of ix.structure.get(file)?.imports ?? []) for (const f of featsOf.get(`${repo}:${i}`) ?? []) countOf(f).uses++;
     for (const ep of new Set(endpointsOf.get(file) ?? [])) for (const f of call.get(ep) ?? []) countOf(f).endpoints++;
     const [own, up] = foldersOf(file);
@@ -592,6 +639,7 @@ function recommend(ctx: Context, loose: Array<{ file: string; language: string; 
         ].slice(0, 2);
         return {
           id,
+          onlyUses: !c.endpoints && !c.usedBy,
           direct: ENDPOINT_WEIGHT * c.endpoints + USED_BY_WEIGHT * c.usedBy + USES_WEIGHT * c.uses,
           points: ENDPOINT_WEIGHT * c.endpoints + USED_BY_WEIGHT * c.usedBy + USES_WEIGHT * c.uses + NEIGHBOR_WEIGHT * Math.min(c.neighbors, NEIGHBORS_CAP) + UP_NEIGHBOR_WEIGHT * Math.min(c.up, NEIGHBORS_CAP),
           reason: signals.map((s) => reasonInEnglish(s, name(id))).join("; "),
@@ -599,20 +647,44 @@ function recommend(ctx: Context, loose: Array<{ file: string; language: string; 
         };
       })
       .sort((a, b) => b.points - a.points || cmp(a.id, b.id));
+    // What starts or configures the app belongs to no feature, whatever it imports or has next to it.
+    const none = (role === "config" || role === "start") && !endpointsOf.has(file);
     const uses = [...count.values()].reduce((n, c) => n + c.usedBy, 0);
     const users = [...count.entries()].filter(([, c]) => c.usedBy);
     const shared = users.length >= 2 && Math.max(...users.map(([, c]) => c.usedBy)) < 0.6 * uses;
     const [first, ...rest] = candidates;
+    if (shared) sharedBy.set(file, new Set(users.map(([id]) => id)));
+    else if (!none && (!first || first.onlyUses || role === "barrel")) weak.add(file);
     return {
       file: file,
       language: language,
       layer: layer,
-      ...(first && !shared ? { recommended: { id: first.id, reason: first.reason, signals: first.signals, confidence: confidenceOf(first, rest[0]) } } : {}),
-      others: (shared ? candidates : rest).filter((c) => !first || c.points >= 0.4 * first.points).slice(0, 2).map((c) => ({ id: c.id, reason: c.reason, signals: c.signals })),
+      ...(first && !shared && !none ? { recommended: { id: first.id, reason: first.reason, signals: first.signals, confidence: confidenceOf(first, rest[0]) } } : {}),
+      others: (none ? [] : shared ? candidates : rest).filter((c) => !first || c.points >= 0.4 * first.points).slice(0, 2).map((c) => ({ id: c.id, reason: c.reason, signals: c.signals })),
       ...(shared ? { shared: { features: users.length } } : {}),
       freeFolder: !!own && !withOwner.has(own),
+      ...(everyone.length ? { usedBy: { files: using, tests, features: users.map(([id, c]) => ({ id, files: c.usedBy })).sort((a, b) => b.files - a.files || cmp(a.id, b.id)) } } : {}),
+      ...(role ? { role } : {}),
     };
   });
+  // What only shared code uses is shared too, and so is what gathers it: until nothing changes.
+  const byFile = new Map(out.map((x) => [x.file, x]));
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const file of weak) {
+      const x = byFile.get(file)!, repo = file.slice(0, file.indexOf(":"));
+      const around = x.role === "barrel" ? ix.structure.get(file)!.imports.map((i) => `${repo}:${i}`).filter((i) => sharedBy.has(i)) : (x.usedBy?.files ?? []);
+      if (!around.length || !around.every((i) => sharedBy.has(i))) continue;
+      const feats = new Set(around.flatMap((i) => [...sharedBy.get(i)!]));
+      sharedBy.set(file, feats);
+      weak.delete(file);
+      delete x.recommended;
+      x.others = [];
+      x.shared = { features: feats.size, through: true };
+      changed = true;
+    }
+  }
+  return out;
 }
 
 /** How the agent resolves an unresolved dynamic dispatch (in any language). */
@@ -865,7 +937,7 @@ export interface UnassignedParams {
 const NOT_PRODUCT_FILE_TEXT = "the brain's not-product.yaml";
 
 export const HOW_TO_ASSIGN =
-  "To assign: add `repo:path` (the file, or the folder if `freeFolder`) to the `code` list in the frontmatter of the feature page and compile. The recommendation is a hint: open the file before deciding. `shared` (shared) code does not go to a feature: it goes to the `code` of a `lib` page (common code) or stays unassigned. If no feature covers it, propose a new one with `flowbrain feature --guide`. If it is not product code (tests, configuration, scripts, generated), add it to the `not_product` list of the brain's `not-product.yaml` (`entrada: repo:path`, `motivo: test | config | script | generado | otro`) so it stops being listed.";
+  "To assign: add `repo:path` (the file, or the folder if `freeFolder`) to the `code` list in the frontmatter of the feature page and compile. The recommendation is a hint: open the file before deciding. `shared` (shared) code does not go to a feature: it goes to the `code` of a `lib` page (common code) or stays unassigned. If no feature covers it, propose a new one with `flowbrain feature --guide`. `role`: `barrel` only re-exports others (it goes where they go); `unused` means the index sees nobody using it: search for its names before saying it is left over (a call outside any function or a dynamic import may not be seen), and report it, do not delete it; `config` and `start` are not product. If it is not product code (tests, configuration, scripts, generated), add it to the `not_product` list of the brain's `not-product.yaml` (`entrada: repo:path`, `motivo: test | config | script | generado | otro`) so it stops being listed.";
 
 /**
  * Files that belong to no feature or library, grouped by folder, with the feature recommended
@@ -903,7 +975,7 @@ export function unassigned(ctx: Context, p: UnassignedParams = {}) {
         ...(id && 2 * n! > xs.length ? { recommended: { id, name: ctx.node.get(id)?.name ?? id, files: n! } } : {}),
         freeFolder: xs[0]!.freeFolder,
         ...(xs.some((x) => x.shared) ? { shared: xs.filter((x) => x.shared).length } : {}),
-        list: xs.slice(0, 8).map((x) => ({ file: x.file, ...(x.recommended ? { recommended: x.recommended.id, reason: x.recommended.reason, confidence: x.recommended.confidence } : {}), ...(x.others.length ? { others: x.others.map((o) => o.id) } : {}), ...(x.shared ? { shared: `used by ${x.shared.features} features` } : {}) })),
+        list: xs.slice(0, 8).map((x) => ({ file: x.file, ...(x.recommended ? { recommended: x.recommended.id, reason: x.recommended.reason, confidence: x.recommended.confidence } : {}), ...(x.others.length ? { others: x.others.map((o) => o.id) } : {}), ...(x.shared ? { shared: x.shared.through ? `reaches ${x.shared.features} features through other shared code` : `used by ${x.shared.features} features` } : {}), ...(x.usedBy?.files.length ? { usedByFiles: x.usedBy.files.length } : {}), ...(x.role ? { role: x.role } : {}) })),
         ...(xs.length > 8 ? { moreFiles: xs.length - 8 } : {}),
       };
     })
@@ -915,6 +987,8 @@ export function unassigned(ctx: Context, p: UnassignedParams = {}) {
     withRecommendation: all.filter((a) => a.recommended).length,
     shared: all.filter((a) => a.shared).length,
     noHint: all.filter((a) => !a.recommended && !a.shared).length,
+    // What each one is, when the code says so: `unused` may be left over; `config` and `start` are not product.
+    ...(all.some((a) => a.role) ? { byRole: Object.fromEntries((["unused", "start", "config", "barrel"] as const).map((k) => [k, all.filter((a) => a.role === k).length])) } : {}),
     ...(q || p.feature ? { filter: { match: filtered.length } } : {}),
     folders: folders.slice(0, limit),
     ...(folders.length > limit ? { omittedFolders: folders.length - limit } : {}),

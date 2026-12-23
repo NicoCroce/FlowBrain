@@ -276,8 +276,8 @@ describe("unassigned files", () => {
 
   it("recommends by who uses it, what it uses and, if there is nothing more, by the folder neighbors", () => {
     // The reason goes in English (MCP and request to the agent) and structured (the viewer says it in its language), with its confidence.
-    expect(de("src/shared/money.ts").recommended).toEqual({ id: "feat-payments", reason: "imported by 2 files of Payments", signals: [{ type: "used_by", count: 2 }], confidence: "high" });
-    expect(de("src/shared/uses-payments.ts").recommended).toEqual({ id: "feat-payments", reason: "imports 1 file of Payments", signals: [{ type: "uses", count: 1 }], confidence: "high" });
+    expect(de("src/shared/money.ts").recommended).toEqual({ id: "feat-payments", reason: "used by 2 files of Payments", signals: [{ type: "used_by", count: 2 }], confidence: "high" });
+    expect(de("src/shared/uses-payments.ts").recommended).toEqual({ id: "feat-payments", reason: "imports 1 file of Payments", signals: [{ type: "uses", count: 1 }], confidence: "medium" });
     // Only neighbors from the folder above: they say where it is, not what it does. Low confidence.
     expect(de("src/payments/extra/nota.ts").recommended).toEqual({ id: "feat-payments", reason: "2 files in src/payments/ belong to Payments", signals: [{ type: "up", count: 2, folder: "src/payments" }], confidence: "low" });
     expect(de("src/sueltos/nada.ts")).toMatchObject({ others: [], freeFolder: true });
@@ -316,13 +316,54 @@ describe("unassigned files", () => {
     expect([r.total, r.withRecommendation, r.shared, r.noHint]).toEqual([6, 3, 1, 2]);
     expect(r.folders[0]).toMatchObject({ folder: `${A}:src/shared`, files: 3, recommended: { id: "feat-payments", files: 2 }, freeFolder: true, shared: 1 });
     // The MCP output keeps the reason as text and adds the confidence.
-    expect((r.folders[0] as unknown as { list: unknown[] }).list).toContainEqual({ file: `${A}:src/shared/money.ts`, recommended: "feat-payments", reason: "imported by 2 files of Payments", confidence: "high" });
+    expect((r.folders[0] as unknown as { list: unknown[] }).list).toContainEqual({ file: `${A}:src/shared/money.ts`, recommended: "feat-payments", reason: "used by 2 files of Payments", confidence: "high", usedByFiles: 2 });
     const only = unassigned(c, { folder: "src/payments", budget_tokens: null }) as unknown as { filter: { match: number }; folders: Array<{ folder: string }> };
     expect(only.filter).toEqual({ match: 1 });
     expect((unassigned(c, { feature: "none", budget_tokens: null }) as unknown as { filter: { match: number } }).filter).toEqual({ match: 3 });
     expect((unassigned(c, { feature: "payments", budget_tokens: null }) as unknown as { filter: { match: number } }).filter).toEqual({ match: 3 });
     expect(() => unassigned(c, { feature: "no-existe" })).toThrow(QueryError);
     expect((fidelity(c) as unknown as { notices: string[] }).notices.join(" ")).toContain("6 files belong to no feature or library");
+  });
+
+  it("who really uses a file counts through a barrel, and what the code says of each one goes with it", () => {
+    const B = "repo-b";
+    const x = (path: string, imports: string[] = [], references: string[] = [], symbols = 1) => ({ path, language: "typescript", symbols: symbols ? [{ name: "f", type: "function", line: 1 }] : [], imports, invokes: [], references: references.map((file) => ({ from: "f", file, symbol: "f", line: 2 })) });
+    const ix = JSON.stringify({ repo: B, files: [
+      x("src/pay/a.ts", ["src/common/index.ts"], ["src/common/types.ts"]),
+      x("src/ship/b.ts", ["src/common/index.ts"], ["src/common/types.ts"]),
+      x("src/ship/c.ts", ["src/common/index.ts"], ["src/common/types.ts"]),
+      x("src/ship/b.test.ts", ["src/common/types.ts"]),
+      // The barrel imports everything behind it, and only Payments imports types.ts directly: it used to be Payments', high.
+      x("src/common/index.ts", ["src/common/types.ts", "src/common/base.ts", "src/common/left.ts"], [], 0),
+      x("src/common/types.ts", [], ["src/common/base.ts"]),
+      x("src/common/base.ts"),
+      x("src/common/left.ts"),
+      x("src/pay/direct.ts", ["src/common/types.ts"]),
+      x("src/shell/header.ts", ["src/pay/a.ts"]),
+      x("src/shell/page.ts", ["src/shell/header.ts"]),
+      x("src/main.ts", ["src/pay/a.ts"]),
+      x("vite.config.ts"),
+    ] });
+    const gb: Graph = { version: 1, nodes: [nd("feat-payments", "feat", "Payments"), nd("feat-shipments", "feat", "Shipments")], edges: [] };
+    const cb = createContext(gb, [], new Map(), createCodeIndex(gb, [f("feat-payments", [`${B}:src/pay`]), f("feat-shipments", [`${B}:src/ship`])], [ix], []));
+    const of = (path: string) => filesFidelity(cb).unassigned.find((y) => y.file === `${B}:${path}`)!;
+    expect(of("src/common/types.ts")).toMatchObject({ shared: { features: 2 }, usedBy: { files: [`${B}:src/pay/a.ts`, `${B}:src/pay/direct.ts`, `${B}:src/ship/b.ts`, `${B}:src/ship/c.ts`], tests: 1, features: [{ id: "feat-payments", files: 2 }, { id: "feat-shipments", files: 2 }] } });
+    expect(of("src/common/types.ts").recommended).toBeUndefined();
+    // Only shared code uses it: it is shared too. The barrel, by itself, is what it is.
+    expect(of("src/common/base.ts")).toMatchObject({ shared: { features: 2, through: true } });
+    expect(of("src/common/index.ts")).toMatchObject({ role: "barrel", shared: { features: 2 } });
+    // The barrel that re-exports it is not a use.
+    expect(of("src/common/left.ts")).toMatchObject({ role: "unused" });
+    expect(of("src/common/left.ts").usedBy).toBeUndefined();
+    // It uses the feature and nobody of the feature uses it: never high.
+    expect(of("src/shell/header.ts").recommended).toMatchObject({ id: "feat-payments", confidence: "medium" });
+    // What starts or configures the app is nobody's, whatever it imports.
+    expect(of("src/main.ts")).toMatchObject({ role: "start", others: [] });
+    expect(of("src/main.ts").recommended).toBeUndefined();
+    expect(of("vite.config.ts").role).toBe("config");
+    const q = unassigned(cb, { budget_tokens: null }) as unknown as { byRole: Record<string, number>; folders: Array<{ list: unknown[] }> };
+    expect(q.byRole).toEqual({ unused: expect.any(Number), start: 1, config: 1, barrel: 1 });
+    expect(q.folders.flatMap((y) => y.list)).toContainEqual({ file: `${B}:src/common/base.ts`, shared: "reaches 2 features through other shared code", usedByFiles: 1 });
   });
 
   it("what is marked \"Not product\" stops being listed, is counted apart and a mark without files is still seen", () => {
