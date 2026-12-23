@@ -1,5 +1,5 @@
 import { resolveObjectURL } from "node:buffer";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { agentCount } from "./agent-helper.js";
 import { FIDELITY_JS } from "../src/viewer-fidelity.js";
 import { FILTERS_JS } from "../src/viewer-filters.js";
@@ -466,7 +466,7 @@ describe("project extractors that need a look", () => {
     // Without clipboard it leaves the text in view.
     const text = v.list();
     expect(text).toContain("copialo de acá");
-    expect(text).toContain("Answer in Spanish");
+    expect(text).toContain("Talk to me in Spanish");
     expect(text).toContain("line 14, in Image.upload, calls POST ${IMG}/images, a person said: ask Ana");
     expect(text).toContain("The source is not included");
   });
@@ -521,5 +521,37 @@ describe("project extractors that need a look", () => {
     expect(edits).toMatchObject([{ type: "library", line: 15, call: "res.cookie", library: "express" }, { type: "library", line: 20, call: "res.clearCookie", library: null, undo: true }]);
     const fixed = mount(data); fixed.open("pedidos");
     expect(fixed.list()).not.toContain('data-what="library"');
+  });
+
+  it("the prompt of a gap also closes it, and the page finds out by measuring again, not by being told (dec. 377)", async () => {
+    vi.useFakeTimers();
+    try {
+      const file = "front/repo-web:src/cookie.ts", saved = new Map<string, string>();
+      let version = "aa";
+      const fetch = (url: string) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url === "/api/version" ? { version } : { lines: ["code"] }) });
+      const gap = (line: number) => ["calls", 1, "one call", "y", [line], "unresolved", [{ l: line, s: "set", c: "res.cookie" }]] as unknown as T;
+      const data = (gaps: T[]) => ({ ...dataLocal, fidelity: { ...dataLocal.fidelity, files: [row(0, file, gaps.length ? 50 : 100, ["front/feat-pedidos"], { calls: [gaps.length ? 1 : 2, 2] }, gaps)] } });
+      const page = (gaps: T[], v: string) => mount(data(gaps), { editing: { token: "t", version: v, unapplied: [] }, fetch, saved });
+      const first = page([gap(15)], "aa");
+      first.open("pedidos");
+      first.touch({ "data-action": "explain", "data-k": "pedidos|" + file + "|0", "data-in": "pedidos", "data-a": file, "data-i": "0", "data-of": "gap" });
+      await vi.advanceTimersByTimeAsync(10);
+      for (const part of ["Step 1. Explain it", "stop and wait for my answer", "repo-web:src/cookie.ts#set", "flowbrain brains apply front", "flowbrain fidelity src/cookie.ts --brain front"]) expect(first.list()).toContain(part);
+      expect(first.list()).toContain("Waiting for your LLM");
+      // Nothing changed: it keeps waiting. It changed and it is quiet: it reloads.
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(first.reloads()).toBe(0);
+      version = "bb";
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(first.reloads()).toBe(1);
+      // The same gap on another line is still the same gap.
+      const second = page([gap(22)], "bb");
+      expect(second.page()).not.toContain("Closed in");
+      expect(second.list()).toContain("this gap is still here");
+      const third = page([], "cc");
+      expect(third.page()).toContain("Closed in <code>cookie.ts</code>");
+      // Said once.
+      expect(page([], "cc").page()).not.toContain("Closed in");
+    } finally { vi.useRealTimers(); }
   });
 });

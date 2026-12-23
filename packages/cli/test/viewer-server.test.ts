@@ -86,7 +86,7 @@ describe("flowbrain viewer --serve", () => {
   it("serves the viewer with the edit token inside, and nothing from outside", async () => {
     const r = await httpRequest("GET", "/", { token: null });
     expect(r.status).toBe(200);
-    expect(r.body).toContain(`window.FLOWBRAIN_EDITING={"token":"${s.token}","unapplied":[],"agent":{"unavailable":`);
+    expect(r.body).toMatch(new RegExp(`window\\.FLOWBRAIN_EDITING=\\{"token":"${s.token}","version":"[0-9a-f]+","unapplied":\\[\\],"agent":\\{"unavailable":`));
     expect(r.body).not.toMatch(/<script[^>]+src=|<link[^>]+href="(?!data:)/);
     // The file on disk stays read-only: the token is never written.
     expect(await readFile(join(reg, "flowbrain.html"), "utf8")).not.toContain("FLOWBRAIN_EDITING=");
@@ -349,5 +349,16 @@ describe("flowbrain viewer --serve", () => {
     if (before !== null) expect(await readFile(calls, "utf8")).toBe(before);
     await apply();
     expect((await measured()).tasks).toHaveLength(1);
+  });
+
+  it("says whether the brains changed since the page was built, whoever changed them (dec. 377)", async () => {
+    const version = async () => (JSON.parse((await httpRequest("GET", "/api/version")).body) as { version: string }).version;
+    const served = /"version":"([0-9a-f]+)"/.exec((await httpRequest("GET", "/")).body)![1];
+    expect(await version()).toBe(served);
+    const file = join(reg, "shop", "written-by-an-llm.md");
+    await writeFile(file, "x\n");
+    expect(await version()).not.toBe(served);
+    await rm(file);
+    expect(await version()).toBe(served);
   });
 });

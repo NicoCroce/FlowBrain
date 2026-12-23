@@ -543,11 +543,12 @@ export const FIDELITY_JS = String.raw`
   // ASK: the last one copied. { id, note, error, text (only if the browser did not allow copying) }.
   var ASK = null, FENCE = "\x60\x60\x60";
   // In English, like everything a model reads; it asks for the answer in the viewer's language. code: what the server read, or null.
-  function promptOf(g, x, title, qs, code) {
+  // t: the gap, or null for a call that is none (external, a library): then it only explains.
+  function promptOf(g, x, title, qs, code, t) {
     var p = parts(x), u = usesOf(x, qs), syms = unique(qs.map(function (q) { return q.s; }).filter(Boolean)), out = [];
     var list = function (ids, name) { return ids.map(name).join(", "); }, full = function (id) { return symName(id) + " (" + id.slice(0, id.lastIndexOf("#")) + ")"; };
     var feats = x.f.map(function (id) { return nameFeat(id) + (byId[id] && byId[id].r ? ": " + byId[id].r : ""); });
-    out.push("Explain what a piece of this project's code is for, to someone who did not write it. Answer in " + L("English", "Spanish") + ", in plain words.", "", "## The code", "",
+    out.push(t ? "Help me understand and close a gap in what FlowBrain (the code index of this project) knows. Do it in three steps: explain it, propose how to close it and ask me what you need, and close it once I answer. Talk to me in " + L("English", "Spanish") + ", in plain words: I may not have written this code." : "Explain what a piece of this project's code is for, to someone who did not write it. Answer in " + L("English", "Spanish") + ", in plain words.", "", "## The code", "",
       "- File: " + p.path + (p.repo ? " (" + p.repo + (brainOf(x) ? ", brain " + brainOf(x) : "") + ")" : ""));
     if (syms.length) out.push("- Look at: " + syms.join(", "));
     out.push("- Product feature: " + (feats.length ? feats.join("; ") : "none assigned"));
@@ -561,13 +562,14 @@ export const FIDELITY_JS = String.raw`
       if (u.tests.length) out.push("- Tests that call it: " + list(u.tests, full));
       out.push("- Screens that get to it: " + (u.screens.length ? list(u.screens, nameOf) : "none"), "- Endpoints that get to it: " + (u.eps.length ? list(u.eps, nameOf) : "none"));
     }
-    out.push("", "## What I need", "",
+    out.push("", t ? "## Step 1. Explain it, in depth" : "## What I need", "", "Read the file and whoever calls it before answering, if you can open the project.", "",
       "1. What it is for in the product, in two or three sentences and without jargon.",
       "2. What it does step by step: what it receives, what it returns and what it changes or sends outside.",
       "3. Who uses it and from which screen. If nobody does, whether it looks unused, unfinished or called by the framework, and what tells you so.",
       "4. What a user would notice if it failed or changed.",
-      "5. About what the index could not follow: what is known from the code, and what a person would have to answer.",
-      "", "If you have access to the repository, open the callers too. Do not guess: say what the code does not tell.");
+      "5. About what the index could not follow: what really happens there, what the code proves and what it does not.",
+      "", "Do not guess: say what the code does not tell.");
+    if (t) out = out.concat(resolveSteps(x, t, qs));
     if (code && code.lines) {
       out.push("", "## Source of " + p.path, "");
       if (code.trimmed) out.push("The file is longer: these are its first " + code.trimmed.shown + " lines.", "");
@@ -575,12 +577,84 @@ export const FIDELITY_JS = String.raw`
     } else out.push("", "The source is not included: open the file.");
     return out.join("\n") + "\n";
   }
-  function explain(g, x, id, title, qs) {
+  // The second half of the prompt: propose, ask, close the gap and prove it. The same instructions the agent's plan has.
+  function resolveSteps(x, t, qs) {
+    var brain = brainOf(x), c = brain || "<brain>", how = F.plan && F.plan.as && F.plan.as[t[0]] || t[3], file = idServer(x);
+    var out = ["", "## Step 2. Propose how to close it, and ask me", "",
+      "- Give me the options there really are, with the one you recommend first and why.",
+      "- Ask me, all together, only what the code cannot answer (for example: is that service ours or a provider's?). If nothing is missing, say so and ask me for the go-ahead.",
+      "- Then stop and wait for my answer. Change nothing before it.",
+      "", "## Step 3. Close it, after I answer", "",
+      "- How this kind of gap is closed: " + how];
+    if (t[0] === "http") out.push("- If I confirm that it goes to a service outside the project, you can declare it yourself: in .flowbrain/flowbrain.yaml, section external, { of: \"" + c + "/<svc-id of the calling service>\", by: \"<the base of the URL, as given above>\", origin: \"person\", note: \"<what it is>\" }.");
+    out.push("- The brain is .flowbrain/" + c + "/ in the project's folder." + (qs.some(function (q) { return q.s; }) ? " In its files, this code is: " + unique(qs.filter(function (q) { return q.s; }).map(function (q) { return file + "#" + q.s; })).join(", ") + "." : " In its files, this code is: " + file + "."));
+    out.push("- Write only inside .flowbrain. If the best way is to change the project's code (a type, for example), show me the change and make it only if I say yes.",
+      "- Declare only what you saw in the code or what I told you.",
+      "- Reindex: flowbrain brains apply " + c,
+      "- Prove it: flowbrain fidelity " + parts(x).path + " --brain " + c + " --json. This gap (" + t[0] + (t[5] ? ", " + t[5] : "") + ") must no longer be in tasks. If it is still there, it is not closed: say so and why.",
+      "- Finish by telling me what you declared, where, and what the check gave.",
+      "", "If you cannot open the project or run commands, give me the exact text to add, in which file, and those two commands.");
+    return out;
+  }
+  // ---------- Finding out that a gap was closed from outside (the person's LLM, the console) ----------
+  // Nobody tells the page: it looks whether the brains changed while it waits for a gap whose prompt was copied, reloads, and
+  // compares. What counts is the new measure, not what the LLM says. WATCH: [{ to, kind, sig, ps, title, v }].
+  var KEY_WATCH = KEY_OPEN + "-watch", WATCH = [], CLOSED = [], TIMER = null, LAST = null;
+  try { WATCH = JSON.parse(typeof sessionStorage !== "undefined" && sessionStorage.getItem(KEY_WATCH) || "[]") || []; } catch (e) { /* no storage */ }
+  function saveWatch() { try { if (typeof sessionStorage !== "undefined") sessionStorage.setItem(KEY_WATCH, JSON.stringify(WATCH)); } catch (e) { /* no storage */ } }
+  // By what the gap is about, not by its line: the code may have moved.
+  var aboutOf = function (q) { return q.s || q.c || q.n ? [q.s || "", q.c || "", q.n || ""].join("|") : "L" + q.l; };
+  var watched = function (x, t) { return WATCH.filter(function (w) { return w.to === x.to && w.sig === t[0] && w.kind === (t[5] || ""); })[0] || null; };
+  function watch(x, t) {
+    if (!ED || !ED.version || !t) return;
+    WATCH = WATCH.filter(function (w) { return w !== watched(x, t); });
+    WATCH.push({ to: x.to, sig: t[0], kind: t[5] || "", ps: placesOf(t).map(aboutOf), title: say(t), v: ED.version });
+    saveWatch(); look();
+  }
+  function compareWatched() {
+    if (!ED || !ED.version || !F) return;
+    WATCH = WATCH.filter(function (w) {
+      if (w.v === ED.version) return true;
+      var x = byFile(w.to), left = x ? [].concat.apply([], x.t.filter(function (t) { return t[0] === w.sig && (t[5] || "") === w.kind; }).map(placesOf)).map(aboutOf) : [];
+      var remain = w.ps.filter(function (p) { return left.indexOf(p) >= 0; });
+      if (!remain.length) { CLOSED.push(w); return false; }
+      w.still = remain.length; w.of = w.ps.length; w.v = ED.version;
+      return true;
+    });
+    saveWatch();
+  }
+  function look() {
+    if (TIMER || !WATCH.length || !ED || !ED.version) return;
+    TIMER = setTimeout(function () {
+      TIMER = null;
+      request("GET", "/api/version").then(function (r) {
+        // Twice the same: whoever is writing has finished.
+        if (r.version !== ED.version && r.version === LAST) { changed(); return; }
+        LAST = r.version; look();
+      }, function () { look(); });
+    }, 3000);
+  }
+  function changed() {
+    var a = document.activeElement, writing = a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName || "");
+    var away = root.classList && root.classList.contains("hidden");
+    // Never over something being written, nor from another screen: there it waits for the person.
+    if (busy || open || writing || away) { var e = elem("fd-closed"); if (e) e.innerHTML = '<p class="fd-msg">' + L("The brain changed since this page was opened.", "El cerebro cambió desde que abriste esta página.") + ' <button type="button" class="button" data-action="reload">' + L("See the new measure", "Ver la medida nueva") + "</button></p>"; return; }
+    save(); location.reload();
+  }
+  var closedHtml = function () { return CLOSED.map(function (w) { return '<p class="fd-msg" role="status"><span>✔ ' + L("Closed in ", "Resuelto en ") + "<code>" + esc(lastOf(w.to)) + "</code>: «" + esc(w.title) + "». " + L("The new measure no longer has it.", "La medida nueva ya no lo tiene.") + "</span></p>"; }).join(""); };
+  function stillHtml(x, t) {
+    var w = watched(x, t);
+    if (!w) return "";
+    if (!w.still) return '<p class="fd-note fd-wait">' + L("Waiting for your LLM: when it closes the gap and reindexes, this page updates by itself and tells you.", "Esperando a tu LLM: cuando resuelva el hueco y reindexe, esta página se actualiza sola y te avisa.") + "</p>";
+    return '<p class="fd-msg error" role="status">' + L("The brain changed, but this gap is still here" + (w.still < w.of ? " (" + w.still + " of " + w.of + ")" : "") + ". If your LLM declared it, reindexing may be missing.", "El cerebro cambió, pero este hueco sigue" + (w.still < w.of ? " (" + w.still + " de " + w.of + ")" : "") + ". Si tu LLM ya lo declaró, puede faltar reindexar.") +
+      ' <button type="button" class="button" data-action="apply" data-brain="' + esc(brainOf(x)) + '">' + L("Reindex ", "Reindexar ") + esc(brainOf(x)) + "</button></p>";
+  }
+  function explain(g, x, id, title, qs, t) {
     var ready = function (code, why) {
-      var text = promptOf(g, x, title, qs, code);
+      var text = promptOf(g, x, title, qs, code, t);
       var note = code ? L("It carries the code of the file (" + plural(code.lines.length, "line", "lines") + (code.trimmed ? ", its beginning: the file is longer" : "") + "), with any secret masked, and who uses it.", "Lleva el código del archivo (" + plural(code.lines.length, "línea", "líneas") + (code.trimmed ? ", el principio: el archivo es más largo" : "") + "), con las claves tapadas, y quién lo usa.")
         : L("It goes without the code" + (why ? " (" + why + ")" : "") + ": paste it in an LLM that can open the project.", "Va sin el código" + (why ? " (" + why + ")" : "") + ": pegalo en un LLM que pueda abrir el proyecto.");
-      var end = function (ok) { ASK = ok ? { id: id, note: L("✔ Prompt copied: paste it in your LLM. ", "✔ Prompt copiado: pegalo en tu LLM. ") + note } : { id: id, error: true, note: L("The browser did not allow copying: copy it from here. ", "El navegador no dejó copiar: copialo de acá. ") + note, text: text }; paintList(); };
+      var end = function (ok) { ASK = ok ? { id: id, note: L("✔ Prompt copied: paste it in your LLM. ", "✔ Prompt copiado: pegalo en tu LLM. ") + note } : { id: id, error: true, note: L("The browser did not allow copying: copy it from here. ", "El navegador no dejó copiar: copialo de acá. ") + note, text: text }; watch(x, t); paintList(); };
       var nav = typeof navigator !== "undefined" ? navigator : null;
       if (!nav || !nav.clipboard || !nav.clipboard.writeText) { end(false); return; }
       nav.clipboard.writeText(text).then(function () { end(true); }, function () { end(false); });
@@ -591,7 +665,7 @@ export const FIDELITY_JS = String.raw`
       .then(function (d) { ready(d.lines ? d : null, d.error || ""); }, function (e) { ready(null, e.message); });
   }
   var COPY_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"></rect><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"></path></svg>';
-  var buttonExplain = function (id, g, x, i, kind) { return '<button type="button" class="button fd-copy" data-action="explain" data-k="' + esc(id) + '" data-in="' + esc(g.k) + '" data-a="' + esc(x.to) + '" data-i="' + i + '" data-of="' + kind + '" title="' + esc(L("Copies a prompt to paste in your own LLM: what this code is for, who uses it and what is missing", "Copia un prompt para pegar en tu propio LLM: para qué sirve este código, quién lo usa y qué falta")) + '">' + COPY_ICON + L("Explain what it does", "Explicar funcionalidad") + "</button>"; };
+  var buttonExplain = function (id, g, x, i, kind) { return '<button type="button" class="button fd-copy" data-action="explain" data-k="' + esc(id) + '" data-in="' + esc(g.k) + '" data-a="' + esc(x.to) + '" data-i="' + i + '" data-of="' + kind + '" title="' + esc((kind === "gap" ? L("Copies a prompt for your own LLM: it explains the code, proposes how to close the gap, asks you what it needs and closes it", "Copia un prompt para tu propio LLM: te explica el código, propone cómo resolver el hueco, te pregunta lo que necesita y lo resuelve") : L("Copies a prompt for your own LLM: what this code is for and who uses it", "Copia un prompt para tu propio LLM: para qué sirve este código y quién lo usa"))) + '">' + COPY_ICON + L("Explain what it does", "Explicar funcionalidad") + "</button>"; };
   var askHtml = function (id) { return !ASK || ASK.id !== id ? "" : '<p class="fd-msg' + (ASK.error ? " error" : "") + '" role="status">' + esc(ASK.note) + "</p>" + (ASK.text ? '<textarea class="fd-prompt" readonly rows="8" aria-label="Prompt">' + esc(ASK.text) + "</textarea>" : ""); };
 
   function gapHtml(g, x, t, i) {
@@ -626,7 +700,7 @@ export const FIDELITY_JS = String.raw`
       where + (w ? '<p class="fd-use"><b>' + L("What you miss: ", "Qué te perdés: ") + "</b>" + esc(w[1]) + "</p>" : "") + usesHtml(use) +
       unique(qs.map(function (q) { return q.w; }).filter(Boolean)).map(function (s) { return '<p class="fd-use"><b>' + L("You already answered: ", "Ya respondiste: ") + "</b>«" + esc(s) + "». " + L("If that means it is outside the project, say it with the button below.", "Si eso quiere decir que es de afuera del proyecto, decilo con el botón de abajo.") + "</p>"; }).join("") +
       (lead ? '<details class="fd-through"><summary>' + L("It shows in ", "Se nota en ") + lead + "</summary>" + links + "</details>" : "") +
-      '<div class="fd-task"><p class="fd-note">' + (w ? esc(w[2]) : withCode(t[3])) + '</p><div class="fd-actions">' + actionName(g, x, t) + (canBeOutside(x, t) ? opener(g, x, "outside:" + t[5], L("It is an external service", "Es un servicio externo")) : "") + (canBeLibrary(x, t) ? opener(g, x, "library", L("It is a library's", "Es de una librería")) : "") + buttonExplain(id, g, x, i, "gap") + (gapsRequested(x).length ? buttonAdd("a|" + x.to, [x], L("Request this file", "Pedir este archivo")) : "") + "</div></div>" + askHtml(id) + (isOpen(g, x, "outside:" + t[5]) ? outsidePanel(x, t) : "") + (t[5] === "unresolved" && isOpen(g, x, "library") ? libraryPanel(x, t) : "") +
+      '<div class="fd-task"><p class="fd-note">' + (w ? esc(w[2]) : withCode(t[3])) + '</p><div class="fd-actions">' + actionName(g, x, t) + (canBeOutside(x, t) ? opener(g, x, "outside:" + t[5], L("It is an external service", "Es un servicio externo")) : "") + (canBeLibrary(x, t) ? opener(g, x, "library", L("It is a library's", "Es de una librería")) : "") + buttonExplain(id, g, x, i, "gap") + (gapsRequested(x).length ? buttonAdd("a|" + x.to, [x], L("Request this file", "Pedir este archivo")) : "") + "</div></div>" + askHtml(id) + stillHtml(x, t) + (isOpen(g, x, "outside:" + t[5]) ? outsidePanel(x, t) : "") + (t[5] === "unresolved" && isOpen(g, x, "library") ? libraryPanel(x, t) : "") +
       (open && open.g === g.k && open.to === x.to && open.what === t[0] && t[1] === 1 ? panel(x) : "") + "</div>";
   }
   function outsideHtml(g) {
@@ -841,6 +915,7 @@ export const FIDELITY_JS = String.raw`
       (inc ? "<li>" + L(files(inc) + " have nothing to follow (types, constants, re-exports, configuration): they neither add nor subtract, and each feature lists its own.", files(inc) + " no tienen nada que seguir (tipos, constantes, reexportaciones, configuración): no suman ni restan, y cada funcionalidad lista los suyos.") + "</li>" : "") + "</ul></details></div>";
   }
   function paintList() { elem("fd-list").innerHTML = list(); }
+  compareWatched(); look();
   function paintAll() {
     if (!F) {
       root.innerHTML = "<h1>" + L("Fidelity", "Fidelidad") + '</h1><p class="notice">' + L("There is no code index, so there are no files to measure. Fidelity comes from what <code>flowbrain index</code> leaves in <code>_build/files</code> and <code>_build/extraction</code>: run <code>flowbrain index</code> on each repo and then <code>flowbrain compile</code>.", "No hay índice de código, así que no hay archivos para medir. La fidelidad sale de lo que deja <code>flowbrain index</code> en <code>_build/files</code> y <code>_build/extraction</code>: corré <code>flowbrain index</code> sobre cada repo y después <code>flowbrain compile</code>.") + "</p>";
@@ -850,7 +925,7 @@ export const FIDELITY_JS = String.raw`
       root.innerHTML = "<h1>" + L("Fidelity", "Fidelidad") + "</h1>" + noticeExtractors() + '<p class="notice">' + L("The index found no files to measure. Run <code>flowbrain index</code> on each repo and then <code>flowbrain compile</code>.", "El índice no encontró ningún archivo para medir. Corré <code>flowbrain index</code> sobre cada repo y después <code>flowbrain compile</code>.") + "</p>";
       return;
     }
-    root.innerHTML = "<h1>" + L("Fidelity", "Fidelidad") + '</h1><p class="subtitle">' + L("How far you can trust what FlowBrain says of each feature, and what it is missing.", "Cuánto podés confiar en lo que FlowBrain dice de cada funcionalidad, y qué le falta.") + "</p>" + notice(null) + '<div id="fd-top" class="fd-top">' + topHtml() + "</div>" + fl.html() + howHtml() + '<div id="fd-list">' + list() + "</div>" + noticeExtractors();
+    root.innerHTML = "<h1>" + L("Fidelity", "Fidelidad") + '</h1><p class="subtitle">' + L("How far you can trust what FlowBrain says of each feature, and what it is missing.", "Cuánto podés confiar en lo que FlowBrain dice de cada funcionalidad, y qué le falta.") + "</p>" + notice(null) + '<div id="fd-closed">' + closedHtml() + "</div>" + '<div id="fd-top" class="fd-top">' + topHtml() + "</div>" + fl.html() + howHtml() + '<div id="fd-list">' + list() + "</div>" + noticeExtractors();
   }
   function refresh(all) { save(); if (all) paintAll(); else { fl.paintCharts(); paintList(); } }
   // "#/fidelity/<feature>": that one, open and in view, whatever was filtered.
@@ -898,7 +973,7 @@ export const FIDELITY_JS = String.raw`
       var lib = b.getAttribute("data-of") === "library" ? librariesOf(gx)[ix] : null;
       if (lib) { explain(gx, x, b.getAttribute("data-k"), "This call goes to a library" + (lib.q.w ? " (" + lib.q.w + ")" : "") + ".", [{ l: lib.q.l, s: lib.q.s, c: lib.q.c }]); return; }
       if (ask) explain(gx, x, b.getAttribute("data-k"), "This call goes to a service outside the project.", [ask.q]);
-      else if (tx) explain(gx, x, b.getAttribute("data-k"), tx[2] + ".", placesOf(tx));
+      else if (tx) explain(gx, x, b.getAttribute("data-k"), tx[2] + ".", placesOf(tx), tx);
       return;
     }
     if (action === "outside" || action === "inside") {
@@ -947,6 +1022,7 @@ export const FIDELITY_CSS = `
 .fd-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 0 0 20px; padding: 14px 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); } .fd-top:empty { display: none; } .fd-top .button.sp-request { display: inline-flex; align-items: center; gap: 6px; } .fd-top p { margin: 0; } .fd-confirm { flex-basis: 100%; } .fd-confirm ul { margin: 10px 0 14px; padding-left: 18px; font-size: 13px; }
 .fd-line input[type=text] { width: 100%; height: 38px; padding: 0 12px; border: 1px solid var(--field-border); border-radius: 10px; background: var(--field-bg); color: var(--text); font: 400 13px var(--sans); }
 .fd-copy { display: inline-flex; align-items: center; gap: 6px; } .fd-gap > .fd-msg, .fd-gap > .fd-prompt, .fd-gap > .fd-edit { margin-top: 14px; }
+.fd-wait { margin-top: 10px; } #fd-closed .fd-msg { margin: 0 0 12px; }
 .fd-prompt { width: 100%; font: 12px/1.5 var(--mono); } .fd-use { line-height: 1.6; }
 .rq-why { margin: 6px 0 0; font-size: 13px; } .rq-why dt { color: var(--mid); } .rq-why dd { margin: 0 0 6px; }
 .fd-gap { margin: 0 0 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; } .fd-says small { color: var(--mid); } .fd-gap .fd-task { margin-top: 10px; } .fd-gap .fd-task p { margin: 0; } .fd-all { margin-top: 14px; }

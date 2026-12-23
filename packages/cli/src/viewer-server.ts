@@ -197,8 +197,8 @@ export function createProjectViewer(folder: string, options: { token?: string; a
 
   // Building the page of a big project takes seconds: it is kept while no file it comes from changes.
   let built: { key: string; html: Promise<string | null> } | null = null;
-  async function page(registry: Registry): Promise<string | null> {
-    const key = `${locale()} ${await filesKey(folder)}`;
+  async function page(registry: Registry, version?: string): Promise<string | null> {
+    const key = `${locale()} ${version ?? (await filesKey(folder))}`;
     if (built?.key !== key) {
       const mine = (built = { key, html: viewerHtml(registry) });
       mine.html.catch(() => { if (built === mine) built = null; });
@@ -208,12 +208,14 @@ export function createProjectViewer(folder: string, options: { token?: string; a
 
   async function handle(req: IncomingMessage, url: URL, registry: Registry): Promise<Answer> {
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
-      const html = await page(registry);
+      // Taken before building: a change while it builds is seen as one by the page, not lost.
+      const version = await filesKey(folder);
+      const html = await page(registry, version);
       if (html === null) throw new ErrorHttp(409, "no brain is compiled: run flowbrain brains apply");
       // The page does not wait for the agents to answer (seconds, the first time): its panel asks for them on its own. Only
       // when none is known yet, because without one the page is drawn without its panel.
       if (agent.unavailable()) await lookAgents();
-      const editing = JSON.stringify({ token, unapplied: [...withoutApply].sort(), agent: { unavailable: agent.unavailable(), providers: agent.providers(), notes: agent.notes() } }).replace(/</g, "\\u003c");
+      const editing = JSON.stringify({ token, version, unapplied: [...withoutApply].sort(), agent: { unavailable: agent.unavailable(), providers: agent.providers(), notes: agent.notes() } }).replace(/</g, "\\u003c");
       return { html: html.replace(DATA_MARK, `<script>window.FLOWBRAIN_EDITING=${editing};</script>\n${DATA_MARK}`) };
     }
     if (!url.pathname.startsWith("/api/")) throw new ErrorHttp(404, "not found");
@@ -277,6 +279,8 @@ export function createProjectViewer(folder: string, options: { token?: string; a
       const q = url.searchParams;
       return { json: await specCode(registry, q.get("brain"), q.get("file"), Number(q.get("line")) || null, q.get("test")) };
     }
+    // Whether the brains changed since the page was built, whoever changed them (another agent, the console).
+    if (req.method === "GET" && url.pathname === "/api/version") return { json: { version: await filesKey(folder) } };
     if (req.method === "GET" && url.pathname === "/api/file") {
       // With content=1, the file's code ("View code" of Unassigned); without it, what can be corrected (Fidelity).
       if (url.searchParams.get("content") === "1") {
