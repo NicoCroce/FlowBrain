@@ -1832,5 +1832,5 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Cada hueco** dice qué pasa, la consecuencia, el método y su código, la tabla o el endpoint que toca, los endpoints y pantallas donde se nota, y quién lo resuelve.
    - **La confianza** deja de ser un número: dice qué parte se leyó del código, cuál declaró un extractor y cuál se dedujo.
    - **Lo que no tiene nada que seguir** (tipos, constantes, configuración) no suma ni resta, y se lista en su funcionalidad con el motivo.
-   - **Para el agente:** cada tarea de `fidelity` suma `kind` y `places` (línea, método, qué se llama, y la tabla, endpoint o pantalla). Antes los accesos sin columnas no decían ni la línea. El puntaje por archivo sigue en el MCP, la consola y el orden del pedido.
+   - **Para el agente:** cada archivo de la lista de `fidelity` suma `where`: por hueco, su tipo (`kind`) y sus lugares (`places`: línea, método, qué se llama, y la tabla, endpoint o pantalla). Antes los accesos sin columnas no decían ni la línea. El puntaje por archivo sigue en el MCP, la consola y el orden del pedido.
    - Los extractores que solo esperan aprobación van juntos en una línea; los que fallaron siguen a la vista.

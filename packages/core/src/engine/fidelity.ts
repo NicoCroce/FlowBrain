@@ -789,7 +789,11 @@ export function fidelity(ctx: Context, params: FidelityParams = {}) {
     byLayer: group(files, (a) => [a.layer]),
     byLanguage: group(files, (a) => [a.language]),
     ...(hasFilter ? { filter: { match: filtered.length, score: average(filtered) } } : {}),
-    list: filtered.slice(0, limit).map((a) => ({ file: a.file, score: a.score, confidence: a.confidence, ...(a.features.length ? { features: a.features } : {}), gaps: a.gaps })),
+    list: filtered.slice(0, limit).map((a) => ({
+      file: a.file, score: a.score, confidence: a.confidence, ...(a.features.length ? { features: a.features } : {}), gaps: a.gaps,
+      // Where each gap is: the line and its method, what is called there, and the table, endpoint or screen it is about (dec. 372).
+      ...(a.tasks.some((t) => t.places.length) ? { where: a.tasks.filter((t) => t.places.length).map((t) => ({ signal: t.signal, kind: t.kind, places: t.places })) } : {}),
+    })),
     ...(filtered.length > limit ? { omittedList: filtered.length - limit } : {}),
     notices: [
       ...(uncertain.length ? [`${uncertain.length} files with uncertain fidelity: the index found no relation to measure in them. They have no score and do not enter the average. \`inciertos: true\` lists them`] : []),

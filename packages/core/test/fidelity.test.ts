@@ -202,6 +202,12 @@ describe("fidelity report", () => {
     expect((r as unknown as { notices: string[] }).notices.join(" ")).toContain("2 files with uncertain fidelity");
   });
 
+  it("the report gives the agent where each gap is (dec. 372)", () => {
+    const r = fidelity(ctx) as unknown as { list: Array<{ file: string; where?: unknown[] }> };
+    expect(r.list.find((a) => a.file.endsWith("api/service.ts"))!.where![0]).toEqual({ signal: "calls", kind: "unresolved", places: [{ line: 6, symbol: "buscar", call: "repo.traer" }] });
+    expect(r.list.find((a) => a.file.endsWith("web/Orders.tsx"))!.where).toBeUndefined();
+  });
+
   it("filters by range, feature, type and signal", () => {
     const list = (p: Parameters<typeof fidelity>[1]) => (fidelity(ctx, p) as unknown as { list: Array<{ file: string }> }).list.map((a) => a.file.slice(R.length + 1));
     expect(list({ min: 50, max: 75 })).toEqual(["api/service.ts", "web/api.ts", "api/orders.ts"]);
