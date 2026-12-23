@@ -512,9 +512,9 @@ ${CRUMBS_JS}  var cards = D.features || [], deps = D.dependencies || [], BRAINS 
     if (t === "endpoint") {
       parts.push(section(L("Contract", "Contrato"), tableKv([
         row(L("Method", "Método"), esc(at.method || "")), row(L("Route", "Ruta"), ev(at.path)), row(L("Defined in", "Definido en"), ev(at.evidence)),
-        at.request ? row(L("Receives", "Recibe"), "<pre>" + esc(JSON.stringify(at.request, null, 2)) + "</pre>") : "",
-        at.response ? row(L("Returns", "Devuelve"), "<pre>" + esc(JSON.stringify(at.response, null, 2)) + "</pre>") : "",
+        row(L("In the catalog", "En el catálogo"), '<a href="#/contracts/' + encodeURIComponent(id) + '">' + L("with who calls it and its code", "con quién lo llama y su código") + "</a>"),
       ])));
+      if (window.schemaBrain) parts.push(section(L("Input and output", "Entrada y salida"), window.schemaBrain.html(id)));
       var r = walkOf(id);
       if (r && r.steps.length) parts.push(section(L("What it runs", "Qué ejecuta"), '<ul class="list steps">' + r.steps.map(function (p) {
         var touches = (p.touches || []).map(function (x) { return esc(VERB[x.verb] || x.verb) + " " + (byId[x.to] ? bound(x.to) : esc(x.to)) + (x.columns && x.columns.length ? " <small>(" + esc(x.columns.join(", ")) + ")</small>" : ""); }).join(" · ");
@@ -640,7 +640,7 @@ ${CRUMBS_JS}  var cards = D.features || [], deps = D.dependencies || [], BRAINS 
       return;
     }
     if (view === "fidelity") { window.fidelityBrain.show(); window.scrollTo(0, 0); return; }
-    if (view === "contracts") { window.contractsBrain.show(); window.scrollTo(0, 0); return; }
+    if (view === "contracts") { if (!window.contractsBrain.show((m = /^\/contracts\/(.+)$/.exec(h)) ? m[1] : "")) window.scrollTo(0, 0); return; }
     if (view === "drafts") { window.draftsBrain.show(); window.scrollTo(0, 0); return; }
     // The screen reads the raw hash (the id carries what the router would decode) and scrolls by itself.
     if (view === "changes") { window.changesBrain.show(); return; }

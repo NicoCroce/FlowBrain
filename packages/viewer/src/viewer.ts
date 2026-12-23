@@ -1,12 +1,13 @@
 import { BASE_CSS } from "./base-css.js";
-import { unspecified, extractorNotice, type BriefExtractorReport, DRIFT_CLOSING, PLAN_CLOSING, HOW_TO_RESOLVE, HOW_TO_RESOLVE_DRIFT, TESTS_GUIDE, DRIFT_RULES, graphDependencies, PLAN_RULES, type UncertainFile, type ViewerCode, type UnassignedFile, type IgnoredUnassigned, type RecommendationSignal, type Card, type FileFidelity, type Graph } from "@flowbrain/core";
+import { unspecified, type Contract, extractorNotice, type BriefExtractorReport, DRIFT_CLOSING, PLAN_CLOSING, HOW_TO_RESOLVE, HOW_TO_RESOLVE_DRIFT, TESTS_GUIDE, DRIFT_RULES, graphDependencies, PLAN_RULES, type UncertainFile, type ViewerCode, type UnassignedFile, type IgnoredUnassigned, type RecommendationSignal, type Card, type FileFidelity, type Graph } from "@flowbrain/core";
 import { DRAFTS_JS } from "./viewer-drafts.js";
 import { BLOCKS_JS } from "./viewer-blocks.js";
 import { CHANGES_TEXTS_JS } from "./viewer-changes-texts.js";
 import { CHANGES_JS } from "./viewer-changes.js";
 import { CHANGES_MAP_JS } from "./viewer-changes-map.js";
 import { CHANGES_CSS } from "./viewer-changes-css.js";
-import { CONTRACTS_JS } from "./viewer-contracts.js";
+import { CONTRACTS_CSS, CONTRACTS_JS } from "./viewer-contracts.js";
+import { SCHEMA_CSS, SCHEMA_JS } from "./viewer-schema.js";
 import { SPECS_JS } from "./viewer-specs.js";
 import { FIDELITY_JS } from "./viewer-fidelity.js";
 import { FILTERS_JS } from "./viewer-filters.js";
@@ -149,10 +150,13 @@ export function viewerDrift(d: ViewerDrift | undefined) {
   };
 }
 
+/** What the viewer needs of a service's contract: its types and the validations of their fields. */
+export type ViewerContract = Pick<Contract, "svc" | "types" | "rules">;
+
 export const DRIFT_PLAN = { rules: DRIFT_RULES, as: HOW_TO_RESOLVE_DRIFT, closing: DRIFT_CLOSING };
 
 /** What the viewer embeds of a brain. */
-export function viewerData(graph: Graph, features: Card[] = [], fidelity?: ViewerFidelity, drift?: ViewerDrift, code?: ViewerCode | null) {
+export function viewerData(graph: Graph, features: Card[] = [], fidelity?: ViewerFidelity, drift?: ViewerDrift, code?: ViewerCode | null, contracts?: ViewerContract[]) {
   // The test files of some feature are drawn as their own type (`test`), to switch them on and off separately.
   const tests = new Set(features.flatMap((f) => (f.tests ?? []).map((t) => t.file)));
   // What no use case names, per feature: worked out here, with the same rule as `flowbrain specs`.
@@ -166,6 +170,8 @@ export function viewerData(graph: Graph, features: Card[] = [], fidelity?: Viewe
     drift: drift ? [viewerDrift(drift)!] : null,
     // How the drift is fixed, for the agent request's .md: the same text the server uses (dec. 232).
     driftPlan: drift ? DRIFT_PLAN : null,
+    // The types of what each service receives and returns, for Contracts: its endpoints name them in their attributes.
+    contracts: (contracts ?? []).filter((c) => Object.keys(c.types).length).map((c) => ({ svc: c.svc, types: c.types, ...(c.rules ? { rules: c.rules } : {}) })),
     dependencies: graphDependencies(graph, features),
     // Symbols of the code index (classes, methods, functions, hooks…) with who calls and uses them, for Impact;
     // `null` without a code index.
@@ -206,8 +212,8 @@ export function viewerData(graph: Graph, features: Card[] = [], fidelity?: Viewe
 
 export type ViewerData = ReturnType<typeof viewerData>;
 
-export function renderViewer(graph: Graph, features: Card[] = [], fidelity?: ViewerFidelity, drift?: ViewerDrift, code?: ViewerCode | null): string {
-  return viewerPage(viewerData(graph, features, fidelity, drift, code));
+export function renderViewer(graph: Graph, features: Card[] = [], fidelity?: ViewerFidelity, drift?: ViewerDrift, code?: ViewerCode | null, contracts?: ViewerContract[]): string {
+  return viewerPage(viewerData(graph, features, fidelity, drift, code, contracts));
 }
 
 /** The self-contained page, from the data (of one brain, or of several already joined brains). */
@@ -494,10 +500,8 @@ body.with-request .sp-resize { display: block; } body.resizing-agent { cursor: c
 #unassigned .fd-tools select { flex: 0 0 auto; width: auto; max-width: 280px; } #unassigned .sp-heading h3 code { font-size: 14px; }
 .ct-sec > summary { cursor: pointer; list-style-position: outside; } .ct-sec > summary h3 { display: inline; margin: 0; font-size: 15px; } .ct-sec > summary small { margin-left: 6px; color: var(--soft); font-weight: 400; font-variant-numeric: tabular-nums; }
 .ct-sec[open] > summary { margin-bottom: 10px; } .ct-sec li code { overflow-wrap: anywhere; } .ct-sec h4 small { color: var(--soft); font-weight: 400; }
-.ct-pair { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 12px; align-items: end; margin: 0 0 20px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
-.ct-pair select { width: 100%; } .ct-bar { margin: -8px 0 20px; } #contracts h2 { margin-top: 24px; }
-@media (max-width: 720px) { .ct-pair { grid-template-columns: 1fr; } }
-
+#contracts h2 { margin-top: 24px; }
+${SCHEMA_CSS}${CONTRACTS_CSS}
 a.nb { text-decoration: none; }
 
 /* Mapa 3D */
@@ -719,6 +723,7 @@ ${MENU_HTML}
 <script>window.FLOWBRAIN_TESTS_GUIDE=${jsonInScript(TESTS_GUIDE)};
 ${safeInScript(SPECS_JS)}</script>
 <script>${safeInScript(UNASSIGNED_JS)}</script>
+<script>${safeInScript(SCHEMA_JS)}</script>
 <script>${safeInScript(CONTRACTS_JS)}</script>
 <script>${safeInScript(DRAFTS_JS)}</script>
 <script>${safeInScript(CHANGES_TEXTS_JS)}</script>

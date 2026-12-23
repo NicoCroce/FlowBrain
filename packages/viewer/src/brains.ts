@@ -1,5 +1,5 @@
 import type { ViewerCode, Crossing, CrossDependency, Card, Graph, ConnectionSummary, CrossTraces, CrossUse } from "@flowbrain/core";
-import { viewerData, viewerPage, type ViewerData, type ViewerDrift, type ViewerFidelity } from "./viewer.js";
+import { viewerData, viewerPage, type ViewerContract, type ViewerData, type ViewerDrift, type ViewerFidelity } from "./viewer.js";
 
 /**
  * Multi-brain viewer: joins the data of each brain into a single page. Each id carries the name of its brain
@@ -16,6 +16,8 @@ export interface ViewerBrain {
   fidelity?: ViewerFidelity;
   /** Its drift, already crossed with the communicating brains. */
   drift?: ViewerDrift;
+  /** What its services receive and return. */
+  contracts?: ViewerContract[];
   /** Its code symbols (`viewerSymbols`); absent without a code index. */
   code?: ViewerCode | null;
 }
@@ -41,7 +43,7 @@ export interface ByPackage {
 export function brainsData(brains: ViewerBrain[], crossings: Crossing[], connections: ConnectionSummary[], traces: CrossTraces = { screens: {}, backs: {} }, packages: ByPackage = { components: [], dependencies: [] }) {
   const parts = brains.map((c, i) => {
     const ids = new Set(c.graph.nodes.map((n) => n.id));
-    const d = withPrefix(viewerData(c.graph, c.features, c.fidelity, c.drift, c.code), ids, (id) => `${c.name}/${id}`) as ViewerData;
+    const d = withPrefix(viewerData(c.graph, c.features, c.fidelity, c.drift, c.code, c.contracts), ids, (id) => `${c.name}/${id}`) as ViewerData;
     return { ...d, nodes: d.nodes.map((n) => ({ ...n, c: i })) };
   });
   const svcOf = (ep: string) => ep.slice(0, ep.indexOf(":"));
@@ -147,6 +149,7 @@ export function brainsData(brains: ViewerBrain[], crossings: Crossing[], connect
     notProduct: parts.some((p) => p.notProduct) ? parts.flatMap((p, i) => (p.notProduct ?? []).map((a) => ({ ...a, c: i }))) : null,
     // The symbols of all the brains in one list: each one's indexes are shifted by those of the previous ones.
     code: parts.some((p) => p.code) ? joinCode(parts.map((p) => p.code)) : null,
+    contracts: parts.flatMap((p) => p.contracts),
     connections: connections,
     // End-to-end traces that cross from one brain to another; they already come with prefixed ids.
     cross: traces,

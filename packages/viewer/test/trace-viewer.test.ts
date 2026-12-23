@@ -6,6 +6,7 @@ import type { Graph } from "@flowbrain/core";
 import { FLOW_NETWORK_JS, TRACEABILITY_JS, TRACE_VIEW_JS, flowNetwork, traceability } from "@flowbrain/core";
 import { renderViewer } from "../src/index.js";
 import { GRAPH3D_JS } from "../src/viewer-3d.js";
+import { SCHEMA_JS } from "../src/viewer-schema.js";
 import { TRACE_VIEWS_JS } from "../src/viewer-trace.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -46,7 +47,9 @@ function views(D: any, multi: boolean, origin: string, by: Record<string, unknow
     "var esc = function (s) { return String(s).replace(/[&<>\"']/g, ''); }, colorC = function () { return '#8FA6FF'; }, huecoTxt = String;" +
     "var in3 = function () { return null; }, ui = function () {}, $ = function () { return null; }, canvas = null;" +
     TRACE_VIEW_JS + "\n" + TRACE_VIEWS_JS + "; return { arrangeDiagram: arrangeDiagram, cardOf: cardOf, brainsInOrder: brainsInOrder, diagramView: diagramView, r: TZ ? TZ.r : null, diagramPath: diagramPath, curveDg: curveDg, tz: TZ, pullsFrom: pullsFrom, diagramMarks: diagramMarks, envKey: envKey };");
-  return f(ctx, () => [], {}) as Views;
+  const window = { viewerBrain: { D, byId, esc: String }, brainI18n: { lang: "es" } };
+  new Function("window", SCHEMA_JS)(window);
+  return f(ctx, () => [], window) as Views;
 }
 
 describe("traceability: Diagram (2D) and node card", () => {
@@ -282,7 +285,8 @@ describe("traceability: Diagram (2D) and node card", () => {
     const ep = views(D, false, "svc:GET:/x").cardOf("svc:GET:/x");
     expect(ep).toContain("GET /x");
     expect(ep).toContain("XReq");
-    expect(ep).toContain("sus campos no están en el grafo");
+    expect(ep).toContain("Sus campos, en Contratos");
+    expect(ep).toContain("XRes");
     expect(ep).toContain("El grafo no tiene infraestructura de su servicio.");
     expect(ep).toContain("repo:x.ts#L2");
   });

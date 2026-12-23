@@ -122,7 +122,7 @@ Everything the model writes stays in `.flowbrain/`, readable and versionable nex
 | `packages/indexer` | Page drafts from the code |
 | `packages/mcp` | MCP server |
 | `packages/hooks` | Claude Code hooks (context on every prompt, notes when the session closes) |
-| `packages/viewer` | HTML viewer: catalog, screens, traces, specifications, unassigned, impact, contracts (drift and parity), fidelity and 3D map |
+| `packages/viewer` | HTML viewer: catalog, screens, traces, specifications, unassigned, impact, contracts (each endpoint with its input, output, code and drift), fidelity and 3D map |
 | `packages/cli` | The `flowbrain` command and the command guides for the model |
 | `packages/flowbrain` | Publishable npm package (a single file bundled with esbuild) |
 

@@ -961,8 +961,7 @@ export const TRACE_VIEWS_JS = String.raw`
     var n = byId[x.id], a = (n && n.at) || {}, out = "";
     out += fx(L("Method and route", "Método y ruta"), a.method || a.path ? code((a.method || "") + " " + (a.path || "")) : missing(L("not recorded", "no registrado")));
     out += fx(L("Wrapping", "Envoltura"), wrapperHtml(x.id), true);
-    out += fx(L("Receives", "Recibe"), a.request ? code(a.request) + (a.query ? " · query " + code(a.query) : "") + ' <small class="tz-missing">' + L("its fields aren't in the graph", "sus campos no están en el grafo") + "</small>" : missing(L("no declared request type", "sin tipo de request declarado")));
-    out += fx(L("Returns", "Devuelve"), a.response ? code(a.response) + ' <small class="tz-missing">' + L("its fields aren't in the graph", "sus campos no están en el grafo") + "</small>" : missing(L("no declared response type", "sin tipo de respuesta declarado")));
+    out += fx(L("Receives and returns", "Recibe y devuelve"), window.schemaBrain ? code(window.schemaBrain.brief(x.id)) + '<br><a href="#/contracts/' + encodeURIComponent(x.id) + '">' + L("Its fields, in Contracts", "Sus campos, en Contratos") + "</a>" : missing(L("not recorded", "no registrado")));
     var callItem = entersLeaves(x.id, { calls: 1 }, "enters"), others = callItem.filter(function (id) { return NET.brain[id] !== x.c; });
     out += fx(L("Who calls it", "Quién lo llama"), callItem.length ? listIds(callItem, 10) + (others.length && MULTI ? "<br><small>" + L(others.length + " from other brains", others.length + " desde otros cerebros") + "</small>" : "") : L("nobody in the graph", "nadie en el grafo"));
     var loc = x.id.slice(prefC(x.c).length), diffs = [];

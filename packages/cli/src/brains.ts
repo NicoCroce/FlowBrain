@@ -402,6 +402,7 @@ async function analyzeRegistry(registry: Registry) {
     sources.push({ name: c.name, graph, extractions: extractions, files: files });
     const dirC = join(c.root, "_build/contracts");
     const contracts = await Promise.all((await readdir(dirC).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort(cmp).map(async (n) => JSON.parse(await readFile(join(dirC, n), "utf8")) as Contract));
+    visible.contracts = contracts;
     if (files.length) withIndex.push({ visible, features: features, extractions: extractions, files: files, contracts: contracts, notProduct: await loadNotProduct(c.root), extractors: await readExtractorReports(c.root) });
   }
   if (!visibleBrains.length) return null;
