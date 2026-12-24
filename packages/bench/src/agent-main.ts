@@ -11,7 +11,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { ARMS, prepare, readSuite, runOne, summary, type Arm, type Run } from "./agent.js";
+import { ARMS, prepare, readSuite, runOne, summary, UNFINISHED, type Arm, type Run } from "./agent.js";
 
 const { values: v, positionals } = parseArgs({
   allowPositionals: true,
@@ -50,7 +50,8 @@ try {
     }
     const r = await runOne(j.q, j.arm, j.round, p, { model: v.model, maxUsd, command: process.env["FLOWBRAIN_AGENT"] ?? "claude" });
     runs.push(r);
-    spent += r.costUsd;
+    // One cut short does not say what it cost: it counts as the most it could have.
+    spent += r.error === UNFINISHED ? maxUsd : r.costUsd;
     console.log(`${j.q.id} · ${j.arm}: ${r.error ? `BROKEN ${r.error.slice(0, 120)}` : `found ${r.found.length}/${r.found.length + r.missing.length}, wrong ${r.wrong.length}, graph ${r.graphCalls}, notices ${r.notices}, $${r.costUsd.toFixed(3)}, ${r.seconds.toFixed(0)} s`}`);
     if (v.out) {
       await mkdir(dirname(resolve(v.out)), { recursive: true });

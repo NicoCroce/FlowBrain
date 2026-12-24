@@ -90,5 +90,8 @@ describe("the agent bench (dec. 391)", () => {
     // 0.4 + 0.5 fits in 1; 0.8 + 0.5 does not.
     expect(r.stdout).toMatch(/spent \$0\.80 \(list price\); 6 runs NOT done/);
     expect((JSON.parse(await readFile(out, "utf8")) as { runs: unknown[] }).runs).toHaveLength(2);
+    // An agent cut short does not say what it spent: it counts as the most it could have, and the cap still holds.
+    await writeFile(agent, `#!/usr/bin/env node\nconsole.log(JSON.stringify({ type: "system", subtype: "init", model: "x" }));\n`);
+    expect(run(["--spend", "1", "--max-run", "0.5"]).stdout).toMatch(/spent \$1\.00 \(list price\); 6 runs NOT done/);
   });
 });

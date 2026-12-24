@@ -110,9 +110,12 @@ export interface Usage {
   error: string | null;
 }
 
+/** A run cut short never says what it cost. */
+export const UNFINISHED = "the agent did not finish";
+
 /** What a `claude -p --output-format stream-json` run did and cost. */
 export function readRun(jsonl: string): Usage {
-  const u: Usage = { costUsd: 0, seconds: 0, turns: 0, inputTokens: 0, outputTokens: 0, tools: {}, graphCalls: 0, answer: "", model: null, error: "the agent did not finish" };
+  const u: Usage = { costUsd: 0, seconds: 0, turns: 0, inputTokens: 0, outputTokens: 0, tools: {}, graphCalls: 0, answer: "", model: null, error: UNFINISHED };
   for (const line of jsonl.split("\n")) {
     let ev: Record<string, any>;
     try {
@@ -214,7 +217,7 @@ export async function runOne(q: Question, arm: Arm, round: number, p: Prepared, 
     const out = await new Promise<string>((ok, wrong) => {
       const c = spawnCommand(o.command, [...(o.leading ?? []), ...argsOf(arm, p.registry, o)], { cwd: p.folder, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, FLOWBRAIN_HINTS_DIR: state } });
       let text = "", errors = "";
-      const late = setTimeout(() => c.kill(), o.timeoutMs ?? 5 * 60_000);
+      const late = setTimeout(() => c.kill(), o.timeoutMs ?? 10 * 60_000);
       c.stdout!.setEncoding("utf8").on("data", (d: string) => (text += d));
       c.stderr!.setEncoding("utf8").on("data", (d: string) => (errors += d));
       c.on("error", wrong);
