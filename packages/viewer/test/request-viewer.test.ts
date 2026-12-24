@@ -373,7 +373,7 @@ describe("the agent request (single component)", () => {
     expect(p).toContain("<small>1 resolved · 1 could not be resolved</small>");
     expect(p).toContain('<summary>What the agent said</summary><p class="sp-result">Listo.</p>');
     expect(p).toContain('<p class="rq-status no">✕ It could not resolve it: the agent didn\'t return a valid result. The agent says: «Needs a database» <small>(the agent did not return a valid outcome for this rule)</small></p>');
-    expect(p).toContain('<button type="button" class="button small" data-action="other-time" data-type="test" data-k="web/feat|r2">Request again</button>');
+    expect(p).toContain('<button type="button" class="button small rq-again" data-action="other-time" data-type="test" data-k="web/feat|r2" title="Request again" aria-label="Request again"><svg');
     expect(p).toContain('<p class="rq-status ok">✔ Resolved by the agent · new test <code>repo-web:a.test.ts::r1</code></p>');
     expect(p).toContain('<p class="rq-status ok">✔ Resolved by the agent · file assigned</p>');
     expect(p).not.toContain("Reload to see the changes");

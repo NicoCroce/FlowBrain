@@ -446,7 +446,7 @@ describe("Unassigned screen", () => {
     expect(p).toContain("Asocié 2; dejé nota.ts: no sé de quién es.");
     expect(p).not.toContain("Reload to see the changes");
     expect(p).toContain("It could not resolve it: after the batch it is still pending. The agent says: «No feature covers notes»");
-    expect(p).toContain('data-action="other-time" data-type="assign" data-k="front|repo-web:src/pagos/nota.ts">Request again</button>');
+    expect(p).toContain('data-action="other-time" data-type="assign" data-k="front|repo-web:src/pagos/nota.ts" title="Request again" aria-label="Request again"><svg');
     // What is in a run cancelled before starting stays in the list ("To request"); the rest left with its outcome.
     expect(p).toContain('data-k="request">To request <span class="rq-num">1</span>');
     expect(JSON.parse(local.get("flowbrain.request")!).items.map((e: { k: string }) => e.k)).toEqual(["back|repo-api:src/Util/Texto.php"]);

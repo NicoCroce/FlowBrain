@@ -495,6 +495,8 @@ export const REQUEST_JS = String.raw`
   }
   var figuresRun = function (ts) { var ok = 0, allItem = 0; ts.forEach(function (t) { (t.outcomes || []).forEach(function (x) { allItem++; if (x.resolved) ok++; }); }); return figures(ok, allItem - ok); };
   var figures = function (ok, no) { return L(num(ok) + " resolved · " + num(no) + " could not be resolved", plural(ok, "resuelto", "resueltos") + " · " + num(no) + " sin resolver"); };
+  // The retry icon: the words go in its tooltip, so the card keeps its width for what the agent said.
+  var ICON_AGAIN = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"></path><path d="M21 3v5h-5"></path></svg>';
   // What a run left, item by item: first what was not resolved (with "Request again"), then what was resolved.
   function htmlResults(LT) {
     var type = typeOfRun(LT), d = def(type), rs = [];
@@ -505,7 +507,7 @@ export const REQUEST_JS = String.raw`
       var r = x.r, bodyContent = r.it && d && d.card ? titled(d.card(r.it, false), type, x.k) : "<code>" + esc(x.k) + "</code>";
       var status = r.ok ? '<p class="rq-status ok">✔ ' + TEXTS.resolved + (r.c ? " · " + textChange(r.c) : "") + "</p>" : '<p class="rq-status no">✕ ' + TEXTS.couldNot + ": " + textReason(r.m) + "</p>";
       status += htmlExplained(r.e);
-      return '<li class="sp-request-item rq-res' + (r.ok ? " ok" : " no") + '"><div>' + bodyContent + status + "</div>" + (!r.ok && r.it ? '<button type="button" class="button small" data-action="other-time" data-type="' + esc(type) + '" data-k="' + esc(x.k) + '">' + TEXTS.otherTime + "</button>" : "") + "</li>";
+      return '<li class="sp-request-item rq-res' + (r.ok ? " ok" : " no") + '"><div>' + bodyContent + status + "</div>" + (!r.ok && r.it ? '<button type="button" class="button small rq-again" data-action="other-time" data-type="' + esc(type) + '" data-k="' + esc(x.k) + '" title="' + esc(TEXTS.otherTime) + '" aria-label="' + esc(TEXTS.otherTime) + '">' + ICON_AGAIN + "</button>" : "") + "</li>";
     };
     var no = rs.filter(function (x) { return !x.r.ok; }), ok = rs.filter(function (x) { return x.r.ok; });
     var mas = function (n) { return n > MAX ? '<p class="fd-note">' + L("And " + num(n - MAX) + " more.", "Y " + num(n - MAX) + " más.") + "</p>" : ""; };
@@ -793,7 +795,7 @@ export const REQUEST_JS = String.raw`
       on.removeAttribute("data-tip"); on.removeAttribute("aria-describedby"); on = null; box.hidden = true;
     };
     var show = function (ev) {
-      var b = ev.target && ev.target.closest ? ev.target.closest('.sp-request[data-action="request"]') : null;
+      var b = ev.target && ev.target.closest ? ev.target.closest('.sp-request[data-action="request"], .rq-again') : null;
       if (b === on) return;
       hide();
       var t = b && b.getAttribute("title");
