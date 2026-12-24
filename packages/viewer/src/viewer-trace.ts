@@ -6,7 +6,7 @@
  *   a box with a neon border in its color (the same as the 3D map); inside, one column per piece type (Feature →
  *   Screen → Hook / Component → File | Endpoint → Method → Table | Queue; methods, by architecture layer). The boxes follow the direction of the
  *   jumps; within each column, the order lowers the crossings (barycenter). Jumps between brains go in gold with
- *   their label ("→ nestjs-api · HTTP"); internal edges, gray with running dashes. Dragging pans, the wheel
+ *   their label ("→ nestjs-api · HTTP"), seen on the lit path; internal edges, gray with running dashes. Dragging pans, the wheel
  *   zooms, and −, + and "Fit" do the same with buttons.
  * - The node card: what the graph knows about a piece of the chain, by type, with "See code", "Trace from here"
  *   and "Ask the agent". It shows ONLY what the graph has; what is missing is said to be missing.
@@ -459,11 +459,11 @@ export const TRACE_VIEWS_JS = String.raw`
       });
     });
     // Edges: internal ones gray with running dashes; jumps between brains, gold with glow and label.
-    var layer = el("g", {}, root), layerS = el("g", {}, root), labels = el("g", {}, root), ya = {}, placedSet = [];
+    var layer = el("g", {}, root), layerS = el("g", {}, root), ya = {};
     // Where each arrow leaves its box (on the border): a dot in the box's color, so it is not confused with those that
     // just pass by.
     var outputs = {};
-    DG.edges = [];
+    DG.edges = []; DG.jumps = [];
     r.edges.forEach(function (a) {
       var p = M.pos[a.from], q = M.pos[a.to];
       if (!p || !q) return;
@@ -472,16 +472,12 @@ export const TRACE_VIEWS_JS = String.raw`
       var sl = outputs[a.from] = outputs[a.from] || {};
       sl[(cv.sx - p.x) + "," + (cv.sy - p.y)] = true;
       if (a.crosses) {
-        el("path", { d: cv.d, fill: "none", stroke: "#F5B94A", "stroke-width": 5, opacity: 0.45, filter: "url(#tz-glow)" }, layerS);
-        var pa = el("path", { d: cv.d, fill: "none", stroke: "#F5B94A", "stroke-width": 2, "marker-end": "url(#tz-fl-gold)", "class": "tz-dg-hop" }, layerS);
-        var txt = "→ " + nameBrain(q.n.c) + " · " + classByHop(a, M.idx), w = txt.length * 6.3 + 18;
-        // Labels that would overlap move down until there is room.
-        var choca = function () { return placedSet.some(function (q) { return Math.abs(q.x - cv.mx) < (q.w + w) / 2 + 4 && Math.abs(q.y - cv.my) < 24; }); };
-        for (var turns = 0; turns < 12 && choca(); turns++) cv.my += 26;
-        placedSet.push({ x: cv.mx, y: cv.my, w: w });
-        var gr = el("g", { "class": "tz-dg-rot" }, labels);
-        el("rect", { x: cv.mx - w / 2, y: cv.my - 11, width: w, height: 22, rx: 11, fill: "rgba(18,22,32,.95)", stroke: "#F5B94A", "stroke-width": 1.2 }, gr);
-        var tr = el("text", { x: cv.mx, y: cv.my + 4, "text-anchor": "middle" }, gr); tr.textContent = txt;
+        var maybe = typeof maybeJump === "function" && maybeJump(a);
+        if (!maybe) el("path", { d: cv.d, fill: "none", stroke: "#F5B94A", "stroke-width": 5, opacity: 0.45, filter: "url(#tz-glow)" }, layerS);
+        var pa = el("path", { d: cv.d, fill: "none", stroke: "#F5B94A", "stroke-width": 2, "marker-end": "url(#tz-fl-gold)", "class": "tz-dg-hop" + (maybe ? " tz-dg-maybe" : "") }, layerS);
+        var txt = "→ " + nameBrain(q.n.c) + " · " + classByHop(a, M.idx) + (maybe ? L(" · probable", " · probable") : ""), w = txt.length * 6.3 + 18;
+        el("title", {}, pa).textContent = txt + (a.ev ? "\n" + a.ev : "");
+        DG.jumps.push({ k: k, x: cv.mx, y: cv.my, w: w, txt: txt });
         DG.edges.push({ to: a, el: pa });
       } else {
         var pi = el("path", { d: cv.d, fill: "none", stroke: "#7D8699", "stroke-width": 1.2, opacity: 0.75, "marker-end": "url(#tz-fl)", "class": "tz-dg-flow" + (a.by ? " tz-dg-via" : "") }, layer);
@@ -489,6 +485,13 @@ export const TRACE_VIEWS_JS = String.raw`
         DG.edges.push({ to: a, el: pi });
       }
     });
+    // What a jump's label must not cover: the pieces, the column headers and the brains' names.
+    DG.taken = Object.keys(M.pos).map(function (id) { var p = M.pos[id]; return { x: p.x + p.w / 2, y: p.y + p.h / 2, w: p.w, h: p.h }; });
+    M.boxes.forEach(function (box) {
+      DG.taken.push({ x: box.x + DG_PAD + 100, y: box.y + 25, w: 200, h: 22 });
+      box.cols.forEach(function (col) { DG.taken.push({ x: col.x + DG_NW / 2, y: col.y + 8, w: DG_NW, h: 14 }); });
+    });
+    DG.labels = el("g", {}, root); DG.labelsOf = null;
     // Pieces: dark background, border and type in the brain's color, light name; the origin with a thick border and glow.
     var layerN = el("g", {}, root), mc = diagramMarks(TZ.r, r);
     DG.boxesN = {}; DG.pzs = []; DG.uses = {};
@@ -556,7 +559,8 @@ export const TRACE_VIEWS_JS = String.raw`
     guide.innerHTML = '<span><i class="tz-l-int"></i>' + L("call inside a brain", "llamada dentro de un cerebro") + "</span>" +
       (r.edges.some(function (a) { return a.by && !a.byLayer; }) ? '<span><i class="tz-l-via"></i>' + L("through a shared executor (hidden)", "vía un ejecutor compartido (oculto)") + "</span>" : "") +
       (r.edges.some(function (a) { return a.byLayer; }) ? '<span><i class="tz-l-via"></i>' + L("through hidden layers (hover it to see which methods)", "pasa por capas ocultas (pasá el mouse para ver qué métodos)") + "</span>" : "") +
-      '<span><i class="tz-l-gold"></i>' + L("jump between brains", "salto entre cerebros") + "</span>" +
+      '<span><i class="tz-l-gold"></i>' + L("jump between brains (choose a piece to see where it goes)", "salto entre cerebros (elegí una pieza para ver a dónde va)") + "</span>" +
+      (typeof maybeJump === "function" && r.edges.some(maybeJump) ? '<span><i class="tz-l-maybe"></i>' + L("probable jump: no declared connection confirms it", "salto probable: ninguna conexión declarada lo confirma") + "</span>" : "") +
       (Object.keys(mc.badges).length ? '<span><b class="tz-l-ins">⚠</b>' + L("only if something fails (no arrow): hover it to see who else uses it", "solo si algo falla (sin flecha): pasá el mouse para ver quién más la usa") + "</span>" : "") +
       (Object.keys(M.pos).some(function (id) { return M.pos[id].n.strip; }) ? '<span><i class="tz-l-strip"></i>' + L("endpoint wrapping, in order (middleware, guards, validation…), no arrows", "envoltura del endpoint, en orden (middleware, guardas, validación…), sin flechas") + "</span>" : "") + "<span>" + L("Drag to move · scroll to zoom · click a piece for its card", "Arrastrá para mover · rueda para acercar · clic en una pieza para su ficha") + "</span>";
     DG.host.querySelector('[data-dg="fit"]').textContent = L("Fit", "Ajustar");
@@ -581,6 +585,40 @@ export const TRACE_VIEWS_JS = String.raw`
     bt.textContent = DG.showAll ? L("Hide cross-cutting", "Ocultar transversales") : L("Show cross-cutting (" + r.nCrossCutting + ")", "Mostrar transversales (" + r.nCrossCutting + ")");
     bt.title = L("Pieces many others call and the index didn't classify (a shared executor, a helper): hidden so the main path reads better. Error handling and wrapping go as badges and strips.", "Piezas que llaman muchas otras y que el índice no clasificó (un ejecutor compartido, una utilidad): se ocultan para que el camino principal se lea mejor. El manejo de errores y la envoltura van como insignias y tiras.");
     markDiagram();
+  }
+  /**
+   * Where the label of each visible jump goes (dec. 388). Jumps that say the same and would overlap share one label with
+   * how many they are; the rest look for the nearest free place, up or down, without covering a piece or a header.
+   */
+  function placeJumpLabels(jumps, taken) {
+    var out = [], H = 22;
+    var hits = function (a, b, y) { return Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 4 && Math.abs(y - b.y) < (H + b.h) / 2 + 2; };
+    jumps.forEach(function (j) {
+      // Room for the "×N" it may end up carrying.
+      var a = { x: j.x, y: j.y, w: j.w + 30, h: H, txt: j.txt, n: 1 };
+      var same = out.filter(function (b) { return b.txt === a.txt && (hits(a, b, a.y) || hits(a, { x: b.x, y: b.y0, w: b.w, h: H }, a.y)); })[0];
+      if (same) { same.n++; return; }
+      a.y0 = a.y;
+      for (var t = 0; t < 25; t++) {
+        var y = j.y + (t % 2 ? 1 : -1) * Math.ceil(t / 2) * 13;
+        if (!out.concat(taken).some(function (b) { return hits(a, b, y); })) { a.y = y; break; }
+      }
+      out.push(a);
+    });
+    return out;
+  }
+  /** The jumps' labels: those of the lit path; with nothing lit, only if there is a single jump. */
+  function labelJumps(arrows) {
+    var js = (DG.jumps || []).filter(function (j) { return DG.jumps.length === 1 || (arrows && arrows[j.k]); });
+    var key = js.map(function (j) { return j.k; }).join("|");
+    if (!DG.labels || DG.labelsOf === key) return;
+    DG.labelsOf = key;
+    while (DG.labels.firstChild) DG.labels.removeChild(DG.labels.firstChild);
+    placeJumpLabels(js, DG.taken || []).forEach(function (a) {
+      var w = a.n > 1 ? a.w : a.w - 30, g = el("g", { "class": "tz-dg-rot" }, DG.labels);
+      el("rect", { x: a.x - w / 2, y: a.y - 11, width: w, height: 22, rx: 11, fill: "rgba(18,22,32,.95)", stroke: "#F5B94A", "stroke-width": 1.2 }, g);
+      el("text", { x: a.x, y: a.y + 4, "text-anchor": "middle" }, g).textContent = a.txt + (a.n > 1 ? " ×" + a.n : "");
+    });
   }
   /** Marks in the diagram the card's piece and its edges. */
   /**
@@ -632,6 +670,7 @@ export const TRACE_VIEWS_JS = String.raw`
       DG.boxesN[id].classList.toggle("off", !!c && !c.nodes[id]);
     });
     (DG.edges || []).forEach(function (x) { x.el.classList.toggle("focus", !!c && !!c.arrows[x.to.from + "\u0000" + x.to.to]); });
+    labelJumps(c && c.arrows);
     DG.svg.classList.toggle("tz-hov", !!c);
   }
   function viewDiagram(on) {
@@ -1346,7 +1385,7 @@ export const TRACE_CSS =
   ".tz-dg-lvl-t{color:var(--soft);font:600 10.5px var(--sans);text-transform:uppercase;letter-spacing:.06em;margin-right:2px}" +
   ".tz-dg-lvl{min-width:26px;height:24px;padding:0 7px;border:1px solid #2E3546;border-radius:7px;background:none;color:var(--soft);font:600 11.5px var(--sans);cursor:pointer}" +
   ".tz-dg-lvl.on{border-color:var(--primary);color:var(--sel-text);background:rgba(124,140,255,.12)}.tz-dg-lvl:hover{color:#FFFFFF}.tz-dg-lvl.all{color:var(--light)}" +
-  ".tz-dg-guide{position:absolute;left:14px;bottom:14px;display:flex;gap:14px;flex-wrap:wrap;padding:8px 12px;border:1px solid var(--border);border-radius:10px;background:rgba(14,17,24,.82);font-size:12px;color:var(--mid);pointer-events:none}" +
+  ".tz-dg-guide{position:absolute;left:14px;bottom:14px;max-width:calc(100% - 28px);display:flex;gap:14px;flex-wrap:wrap;padding:8px 12px;border:1px solid var(--border);border-radius:10px;background:rgba(14,17,24,.82);font-size:12px;color:var(--mid);pointer-events:none}" +
   ".tz-dg-guide span{display:inline-flex;align-items:center;gap:7px}.tz-dg-guide i{display:inline-block;width:22px;height:0;border-top:2px dashed #7D8699}.tz-dg-guide i.tz-l-gold{border-top:2px solid #F5B94A;box-shadow:0 0 6px #F5B94A}" +
   ".tz-dg-brain{font:700 15px var(--sans);letter-spacing:.02em}.tz-dg-layer{font:600 10px var(--sans);letter-spacing:.08em;fill:#6E788C}" +
   ".tz-dg-type{font:700 9.5px var(--sans);letter-spacing:.07em}.tz-dg-name{font:500 12.5px var(--sans);fill:#E6EAF2}" +
@@ -1354,8 +1393,8 @@ export const TRACE_CSS =
   ".tz-dg-flow{stroke-dasharray:6 6;animation:tz-running 1.1s linear infinite}.tz-dg-flow.focus{stroke:#C7D4FF;opacity:1;stroke-width:1.8;marker-end:url(#tz-fl-light)}" +
   ".tz-dg-hop{stroke-dasharray:10 6;animation:tz-running .9s linear infinite}.tz-dg-hop.focus{stroke-width:3}" +
   "@keyframes tz-running{to{stroke-dashoffset:-24}}@media (prefers-reduced-motion:reduce){.tz-dg-flow,.tz-dg-hop{animation:none}}" +
-  ".tz-dg-rot text{font:600 11px var(--sans);fill:#F5D08A}" +
-  ".tz-dg-flow.tz-dg-via{stroke-dasharray:2 5}.tz-dg-guide i.tz-l-via{border-top:2px dotted #7D8699}.tz-dg-chip{font:700 10px var(--sans);fill:#9AA4B8}" +
+  ".tz-dg-rot{pointer-events:none}.tz-dg-rot text{font:600 11px var(--sans);fill:#F5D08A}" +
+  ".tz-dg-hop.tz-dg-maybe{stroke-dasharray:2 6}.tz-dg-guide i.tz-l-maybe{border-top:2px dotted #F5B94A}.tz-dg-flow.tz-dg-via{stroke-dasharray:2 5}.tz-dg-guide i.tz-l-via{border-top:2px dotted #7D8699}.tz-dg-chip{font:700 10px var(--sans);fill:#9AA4B8}" +
   ".tz-hov .tz-dg-flow:not(.focus),.tz-hov .tz-dg-hop:not(.focus){opacity:.12}.tz-dg-n.off{opacity:.3}.tz-dg-n{transition:opacity .15s}" +
   ".tz-card{display:flex;flex-direction:column;gap:8px;border-width:1px;border-style:solid}.tz-card-head{display:flex;align-items:center;gap:8px}" +
   ".tz-fi-type{font:700 10.5px var(--sans);letter-spacing:.08em;text-transform:uppercase}.tz-close{margin-left:auto;border:0;background:transparent;color:var(--soft);font-size:18px;cursor:pointer;line-height:1}" +
@@ -1364,20 +1403,22 @@ export const TRACE_CSS =
   ".tz-sec{margin:6px 0 0;padding-top:8px;border-top:1px solid var(--border);font:700 10.5px var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--soft)}" +
   ".tz-pl{margin-top:4px}.tz-pl>summary{cursor:pointer;color:var(--mid);font-size:12px}.tz-pl[open]>summary{margin-bottom:4px}" +
   ".tz-links{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px}.tz-cnx{font-size:12.5px;color:var(--light)}.tz-cnx b{font-weight:600}" +
-  ".tz-fx{display:grid;grid-template-columns:96px 1fr;gap:8px;font-size:12.5px;align-items:baseline}.tz-fx-et{color:var(--soft);font-size:11.5px}.tz-fx-v{min-width:0;color:var(--light);word-break:break-word}" +
-  ".tz-fx-v code{font:400 11.5px ui-monospace,SFMono-Regular,Menlo,monospace}.tz-fx-v .chip{margin:0 4px 4px 0;max-width:100%;word-break:normal}.tz-fx-v button.chip{display:inline-block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:28px}.tz-goto{cursor:pointer;background:transparent;font:inherit}" +
+  ".tz-fx{display:grid;grid-template-columns:96px minmax(0,1fr);gap:8px;font-size:12.5px;align-items:baseline}.tz-fx-et{color:var(--soft);font-size:11.5px}.tz-fx-v{min-width:0;color:var(--light);overflow-wrap:anywhere}" +
+  ".tz-fx-v code{font:400 11.5px ui-monospace,SFMono-Regular,Menlo,monospace}.tz-fx-v .chip{margin:0 4px 4px 0;max-width:calc(100% - 4px);overflow-wrap:anywhere}.tz-fx-v button.chip{display:inline-block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:28px}.tz-goto{cursor:pointer;background:transparent;font:inherit}" +
   ".tz-missing{color:var(--soft);font-style:italic}.tz-ok{color:#5EDBB0}.tz-more{color:var(--soft);font-size:11.5px}" +
   ".tz-ul,.tz-ol{margin:4px 0 0;padding-left:16px}.tz-ul li,.tz-ol li{margin:2px 0}" +
-  ".tz-fx-width{grid-template-columns:1fr;gap:4px}.tz-table td,.tz-table th{word-break:normal;white-space:nowrap}.tz-table td:first-child{white-space:normal;overflow-wrap:anywhere}" +
+  ".tz-fx-width{grid-template-columns:minmax(0,1fr);gap:4px}" +
+  // A long type (an enum, a union) wraps inside its cell: the table never grows wider than the card. Only the headings and the two ticks stay in one line.
+  ".tz-table td{overflow-wrap:anywhere;vertical-align:top}.tz-table th,.tz-table td:nth-last-child(-n+2){white-space:nowrap;overflow-wrap:normal}.tz-table th:first-child{width:36%}.tz-table th:nth-last-child(-n+2){width:1%}" +
   ".tz-mini{padding:1px 7px;font-size:10.5px;margin-left:4px}" +
   ".tz-table{border-collapse:collapse;font-size:11.5px;width:100%}.tz-table th{color:var(--soft);font-weight:500;text-align:left}.tz-table td,.tz-table th{padding:2px 6px 2px 0;border-bottom:1px solid var(--border)}" +
   ".tz-table tr.tz-touches td{background:rgba(245,185,74,.10);color:#FFFFFF}.tz-table tr.tz-touches td:first-child{box-shadow:inset 2px 0 0 #F5B94A;padding-left:6px}" +
   ".tz-use{display:inline-block;margin:0 4px 0 0;padding:0 6px;border:1px solid;border-radius:9px;font:600 10px var(--sans);letter-spacing:.04em}.tz-use.writes{color:#F5B94A;border-color:#F5B94A}.tz-use.reads{color:#8FD3FF;border-color:#8FD3FF}" +
-  ".tz-table td.tz-chaincell{white-space:normal}.tz-qn{display:inline-flex;gap:3px;margin-left:4px;vertical-align:middle}.tz-num{display:inline-block;min-width:15px;padding:0 3px;border-radius:7px;background:#232A3A;color:#C9D1E0;font:600 10px/15px var(--sans);text-align:center}.tz-filter .tz-num{margin-right:5px}" +
+  ".tz-qn{display:inline-flex;flex-wrap:wrap;gap:3px;margin-left:4px;vertical-align:middle}.tz-num{display:inline-block;min-width:15px;padding:0 3px;border-radius:7px;background:#232A3A;color:#C9D1E0;font:600 10px/15px var(--sans);text-align:center}.tz-filter .tz-num{margin-right:5px}" +
   ".tz-filters{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 8px}.tz-filter{cursor:pointer;font-size:11px}.tz-filter.on{border-color:#FFE08A;color:#FFE08A}" +
   ".tz-tbl{border:1px solid;border-radius:10px;padding:9px 10px 6px;margin:0 0 10px;background:#121621}" +
   ".tz-tbl-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:6px}.tz-tbl-type{font:700 10px var(--sans);letter-spacing:.08em;text-transform:uppercase}" +
-  ".tz-tbl-name{border:0;background:none;padding:0;color:#FFFFFF;font:600 14px var(--sans);cursor:pointer}button.tz-tbl-name:hover{text-decoration:underline}.tz-tbl-n{margin-left:auto;color:var(--soft);font-size:11.5px}" +
+  ".tz-tbl-name{min-width:0;text-align:left;overflow-wrap:anywhere;border:0;background:none;padding:0;color:#FFFFFF;font:600 14px var(--sans);cursor:pointer}button.tz-tbl-name:hover{text-decoration:underline}.tz-tbl-n{margin-left:auto;color:var(--soft);font-size:11.5px}" +
   ".tz-gap-cols{margin-top:6px;color:var(--soft)}.tz-who>div{margin:0 0 4px}.tz-who small{color:var(--soft)}" +
   ".tz-request{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.tz-request .lbl{width:100%}" +
   ".tz-pre{max-height:340px;overflow:auto;margin:0;padding:8px;border:1px solid var(--border);border-radius:8px;background:#0B0E14;font:400 11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre}" +

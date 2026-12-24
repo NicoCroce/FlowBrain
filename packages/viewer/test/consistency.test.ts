@@ -98,4 +98,11 @@ describe("the viewer's CSS and JavaScript use the same names", () => {
     for (const m of js.matchAll(/\bcolor\("([\w-]+)"\)/g)) read.add("--" + m[1]);
     expect([...read].filter((v) => !defined.has(v) && !SET_BY_JS.has(v))).toEqual([]);
   });
+
+  // A column's type can be a long enum or union: if its cell cannot wrap, the table comes out of the card.
+  it("the card's tables and rows wrap long text instead of growing wider than the panel", () => {
+    expect(css).toContain(".tz-table td{overflow-wrap:anywhere");
+    expect(css).not.toMatch(/\.tz-table td,\.tz-table th\{[^}]*nowrap/);
+    expect(css).not.toMatch(/\.tz-fx(-width)?\{[^}]*grid-template-columns:[^;}]*(?<!minmax\(0,)1fr/);
+  });
 });

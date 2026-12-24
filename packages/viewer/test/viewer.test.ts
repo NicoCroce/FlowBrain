@@ -22,7 +22,7 @@ describe("viewer.html", () => {
     const d = data(a);
     expect(d.nodes.map((n) => n.id)).toEqual(g.nodes.map((n) => n.id));
     expect(d.edges).toHaveLength(g.edges.length);
-    expect(d.initialTypes).not.toContain("file");
+    expect(d.initialTypes).toEqual(["feat", "screen", "endpoint", "svc", "ext"]);
   });
 
   it("text with an HTML comment or a closing script tag neither breaks the data nor closes the script", async () => {

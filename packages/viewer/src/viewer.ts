@@ -1,5 +1,5 @@
 import { BASE_CSS } from "./base-css.js";
-import { unspecified, type Contract, extractorNotice, type BriefExtractorReport, DRIFT_CLOSING, PLAN_CLOSING, HOW_TO_RESOLVE, HOW_TO_RESOLVE_DRIFT, TESTS_GUIDE, DRIFT_RULES, graphDependencies, PLAN_RULES, type UncertainFile, type ViewerCalls, type ViewerCode, type UnassignedFile, type IgnoredUnassigned, type RecommendationSignal, type Card, type FileFidelity, type Graph } from "@flowbrain/core";
+import { unspecified, type Contract, extractorNotice, type BriefExtractorReport, DRIFT_CLOSING, PLAN_CLOSING, HOW_TO_RESOLVE, HOW_TO_RESOLVE_DRIFT, TESTS_GUIDE, DRIFT_RULES, graphDependencies, PLAN_RULES, type UncertainFile, type ViewerCalls, type ViewerCode, type ArchitectureFile, type UnassignedFile, type IgnoredUnassigned, type RecommendationSignal, type Card, type FileFidelity, type Graph } from "@flowbrain/core";
 import { DRAFTS_JS } from "./viewer-drafts.js";
 import { BLOCKS_JS } from "./viewer-blocks.js";
 import { CHANGES_TEXTS_JS } from "./viewer-changes-texts.js";
@@ -31,8 +31,8 @@ import { MENU_HTML, MENU_OPENER, SHELL_CSS, SHELL_JS } from "./viewer-shell.js";
  * Deterministic: it depends only on the graph and the features.
  */
 
-/** Types visible on opening the 3D map: files number in the thousands and are switched on by hand. */
-const TYPES_INITIAL = ["feat", "screen", "component", "endpoint", "table", "svc", "repo", "lib", "ext", "queue", "db", "team", "decision"];
+/** Types visible on opening the 3D map (dec. 388): what the product does and who it talks to; the rest is switched on by hand. */
+const TYPES_INITIAL = ["feat", "screen", "endpoint", "svc", "ext"];
 
 const safeInScript = (s: string) => s.replace(/<\/(script)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");
 /**
@@ -48,6 +48,8 @@ export interface ViewerFidelity {
   uncertain: UncertainFile[];
   /** Files with no feature or library, with the recommended one. Absent in whoever builds the fidelity by hand. */
   unassigned?: UnassignedFile[];
+  /** Configuration and start-up, which no feature needs to own, with who reads each one. */
+  architecture?: ArchitectureFile[];
   /** The "Not product" marks with how many files each covers. */
   notProduct?: IgnoredUnassigned[];
   /** What the last indexing left about each project extractor (`readExtractorReports`). */
@@ -71,10 +73,16 @@ export function viewerNotProduct(f: ViewerFidelity | undefined) {
   return (f.notProduct ?? []).map((x) => ({ e: x.entry, m: x.reason, n: x.files }));
 }
 
+/** The architecture in short format: to: file, r: `config` or `start`, b: who reads it. */
+export function viewerArchitecture(f: ViewerFidelity | undefined) {
+  if (!f?.unassigned) return null;
+  return (f.architecture ?? []).map((x) => ({ to: x.file, r: x.role, b: x.by }));
+}
+
 /**
  * The unassigned files in short format: a: file, l: language, k: layer, g: recommended [id, reason in English,
  * confidence, signals], o: others [id, reason, signals], m: features that share it (mt: only through
- * other shared code), cl: free folder, w: the files that use it, wf: how many of each feature [id, files], wt: tests that use it, r: what it is (its role). Each
+ * other shared code), cl: free folder, w: the files that use it, wf: how many of each feature [id, files], wt: tests that use it, r: what it is (its role), p: 1 if a person put it back in the list. Each
  * signal is [type, count] or [type, count, folder]: with them the viewer says the reason in its language.
  */
 const signalsShort = (xs: RecommendationSignal[]) => xs.map((s) => (s.folder ? [s.type, s.count, s.folder] : [s.type, s.count]));
@@ -91,6 +99,7 @@ export function viewerUnassigned(f: ViewerFidelity | undefined) {
     ...(x.usedBy?.features.length ? { wf: x.usedBy.features.map((u) => [u.id, u.files]) } : {}),
     ...(x.usedBy?.tests ? { wt: x.usedBy.tests } : {}),
     ...(x.role ? { r: x.role } : {}),
+    ...(x.relisted ? { p: 1 } : {}),
   }));
 }
 
@@ -176,6 +185,7 @@ export function viewerData(graph: Graph, features: Card[] = [], fidelity?: Viewe
     fidelity: viewerFidelity(fidelity),
     unassigned: viewerUnassigned(fidelity),
     notProduct: viewerNotProduct(fidelity),
+    architecture: viewerArchitecture(fidelity),
     // One entry per brain; `null` if there is no code index (without it it is not known what is called).
     drift: drift ? [viewerDrift(drift)!] : null,
     // How the drift is fixed, for the agent request's .md: the same text the server uses (dec. 232).
@@ -251,11 +261,11 @@ ${BASE_CSS}.group-screen { margin-bottom: 14px; padding: 6px 16px; border: 1px s
 .tile .brains { margin-top: 8px; }
 .tile p { margin: 0 0 12px; color: var(--mid); font-size: 13px; }
 .ft-feat { margin: 0 0 14px; padding: 18px 20px; } .ft-feat:hover { border-color: var(--border); } .ft-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; } .ft-feat .ft-top h3 { flex: 1 1 auto; margin: 0 0 2px; font: 600 20px/1.3 var(--display); } .ft-cases { margin-top: 12px; } .ft-cases summary { padding: 4px 0 8px; cursor: pointer; color: var(--mid); font-size: 13px; } .ft-cases .ty-list > li { align-items: center; } .ft-cases .ty-list p { margin: 0; } .ft-n { color: var(--mid); font-size: 13px; white-space: nowrap; }
-.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 28px; margin-top: 16px; }
+.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 28px; margin-top: 16px; }
 .columns section { padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
 .summary-impact { margin: 4px 0 14px; }
 .summary-impact .chip { font-size: 13px; color: var(--text); }
-.groups-impact { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; margin-top: 16px; }
+.groups-impact { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 20px; margin-top: 16px; }
 .groups-impact.single { grid-template-columns: 1fr; }
 .im-two { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 14px; align-items: start; } @media (max-width: 900px) { .im-two { grid-template-columns: 1fr; } }
 .im-card { min-width: 0; margin: 0 0 14px; padding: 18px 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); scroll-margin-top: 84px; } .page .im-card h2 { margin: 0 0 8px; overflow-wrap: anywhere; } .im-card .ty-list li.on { margin: 0 -10px; padding-left: 10px; padding-right: 10px; border-radius: 8px; background: var(--sel-bg); }
@@ -291,7 +301,7 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .card section { margin-bottom: 18px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
 .card section h2 { margin-top: 0; }
 .list { list-style: none; margin: 0; padding: 0; }
-.list li { padding: 8px 0; border-bottom: 1px solid var(--border); }
+.list li { overflow-wrap: anywhere; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .list li:last-child { border-bottom: 0; }
 .list small { color: var(--soft); }
 .layer { display: inline-block; padding: 1px 7px; border-radius: 6px; font-size: 11px; font-weight: 600; color: #0A0C11; background: var(--file); }
@@ -300,7 +310,7 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .walk { border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; margin: 0 0 8px; background: var(--card); }
 .walk summary { cursor: pointer; }
 .trace { margin: 8px 0 4px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--bg); }
-.tz-row { display: grid; grid-template-columns: minmax(320px, 42%) minmax(0, 1fr); align-items: center; min-height: 28px; border-bottom: 1px solid #141925; }
+.tz-row { display: grid; grid-template-columns: minmax(min(320px, 50%), 42%) minmax(0, 1fr); align-items: center; min-height: 28px; border-bottom: 1px solid #141925; }
 .tz-row:last-child { border-bottom: 0; } .tz-row:hover { background: var(--hover); }
 .tz-name { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 3px 10px; font-size: 12.5px; white-space: nowrap; overflow: hidden; }
 .tz-name strong { font-weight: 600; color: var(--light); overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
@@ -326,7 +336,7 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .fd-figure { padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); } .fd-figure[data-group]:hover { border-color: var(--border-hover); } .fd-figure[aria-pressed=true] { background: var(--sel-bg); border-color: var(--primary); }
 .fd-figure b { display: block; font: 600 26px/1.2 var(--display); font-variant-numeric: tabular-nums; }
 .fd-figure span { font-size: 13px; color: var(--mid); }
-.fd-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; margin: 0 0 20px; }
+.fd-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; margin: 0 0 20px; }
 .fd-charts section { padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); min-width: 0; }
 .page .fd-charts h2 { margin: 0 0 2px; font: 600 14px/1.4 var(--sans); letter-spacing: 0; }
 .fd-bars { display: flex; flex-direction: column; gap: 2px; }
@@ -494,9 +504,11 @@ body.with-request .sp-resize { display: block; } body.resizing-agent { cursor: c
 .sp-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; } .sp-row .fd-plan { flex: 1 1 100%; margin: 4px 0 0; }
 .un-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .un-what { flex: 1 1 320px; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; } .un-what > div { flex: 1 1 100%; color: var(--light); } .un-what small { color: var(--soft); }
+.un-arch-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; } .un-arch-row code { overflow-wrap: anywhere; } .un-arch-row small { flex: 1 1 200px; color: var(--soft); }
 .un-rec a { color: var(--feat); text-decoration: none; font-weight: 500; } .un-rec a:hover { text-decoration: underline; }
 .un-use { display: block; margin-top: 4px; line-height: 1.6; } .un-use a { color: var(--text); } .un-use summary { cursor: pointer; }
 .un-cover { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 13px; } .un-cover li { display: grid; grid-template-columns: minmax(80px, 140px) minmax(0, 1fr) auto; align-items: center; gap: 12px; } .un-cover small { color: var(--mid); font-variant-numeric: tabular-nums; }
+.un-cover + .fd-note { margin: 14px 0; }
 .un-bar { height: 8px; border-radius: 4px; background: var(--border2); overflow: hidden; } .un-bar i { display: block; height: 100%; background: var(--good); } .fd-how p + p { margin-top: 8px; } .un-ways td:last-child { text-align: right; } .un-ways .button { white-space: nowrap; } @media (max-width: 720px) { .un-ways, .un-ways tbody, .un-ways tr, .un-ways td { display: block; } .un-ways thead { display: none; } .un-ways tr { padding: 10px 0; border-bottom: 1px solid var(--border); } .io-t.un-ways td { padding: 2px 0; border: 0; } .un-ways td:first-child { font-weight: 600; } .un-ways td:nth-child(3) { color: var(--mid); } .un-ways td:nth-child(3)::after { content: " " attr(data-u); } .io-t.un-ways td:last-child { padding-top: 6px; text-align: left; } } @media (max-width: 560px) { .un-cover li { grid-template-columns: minmax(0, 1fr) auto; } .un-cover .un-bar { grid-column: 1 / -1; grid-row: 2; } }
 .un-other { flex: 1 1 100%; max-width: 520px; } .un-action { margin-bottom: 8px; } #un-list { scroll-margin-top: 84px; } .un-ask { flex: 1 1 100%; min-width: 0; margin-top: 6px; } .un-ask .fd-msg { margin: 0 0 8px; }
 .un-conf { font-size: 11px; padding: 1px 8px; } .un-run { margin: 0 0 12px; align-items: center; } .un-run small { color: var(--soft); }
@@ -512,12 +524,12 @@ a.nb { text-decoration: none; }
 
 /* Mapa 3D */
 /* Clipped at the sides: the folded panel slides out to the left, and it must not pass over the side menu. */
-#app { position: relative; overflow-x: clip; display: grid; grid-template-columns: 280px minmax(0, 1fr) var(--right, clamp(360px, 36%, 540px)); height: calc(100vh - var(--header-height, 59px) - 57px); min-height: 640px; }
+#app { position: relative; overflow-x: clip; display: grid; grid-template-columns: 280px minmax(0, 1fr) max(260px, min(var(--right, clamp(360px, 36%, 540px)), 100% - 520px)); height: calc(100vh - var(--header-height, 59px) - 57px); min-height: 640px; }
 /* Collapsible left panel: fixed (as always), folded (the canvas takes everything) or peeking over the canvas on hovering or focus. */
 #m3-left-btn { position: absolute; top: 14px; left: 294px; z-index: 22; width: 36px; padding: 0; justify-content: center; }
 #m3-left-btn svg { display: block; }
 #m3-border { display: none; position: absolute; top: 0; left: 0; bottom: 0; width: 12px; z-index: 19; }
-#app.left-folded { grid-template-columns: minmax(0, 1fr) var(--right, clamp(360px, 36%, 540px)); }
+#app.left-folded { grid-template-columns: minmax(0, 1fr) max(260px, min(var(--right, clamp(360px, 36%, 540px)), 100% - 240px)); }
 #app.left-folded #m3-border { display: block; }
 #app.left-folded #m3-left-btn { left: 14px; }
 #app.left-folded .m3-left { position: absolute; top: 0; left: 0; bottom: 0; width: 280px; z-index: 20; visibility: hidden; transform: translateX(-100%); padding-top: 62px; border-right: 1px solid var(--border); box-shadow: 12px 0 32px rgba(0,0,0,.45); transition: transform .18s ease, visibility 0s linear .18s; }
@@ -558,14 +570,14 @@ a.nb { text-decoration: none; }
 .sb:hover { color: var(--text); } .sb.on { background: #232A3B; color: #FFFFFF; }
 .m3-scale { display: flex; justify-content: space-between; font-size: 12px; color: var(--mid); padding: 0 4px; }
 .m3-scale span { color: var(--text); font-variant-numeric: tabular-nums; }
-.m3-center { position: relative; min-width: 0; background: var(--bg); }
+.m3-center { position: relative; min-width: 0; overflow: hidden; background: var(--bg); }
 #m3-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
 .m3-bar { position: absolute; top: 14px; left: 14px; right: 14px; display: flex; gap: 8px; flex-wrap: wrap; pointer-events: none; }
 .m3-bar > div { display: flex; gap: 8px; flex-wrap: wrap; pointer-events: auto; }
 .m3-bar > div:last-child { margin-left: auto; }
 .ov { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 12px; border: 1px solid #262C3A; border-radius: 10px; background: rgba(14,17,24,.86); color: var(--light); font: 500 12px var(--sans); cursor: pointer; backdrop-filter: blur(6px); }
 .ov:hover { border-color: var(--border-hover); color: #FFFFFF; } .ov.on { border-color: var(--primary); color: var(--sel-text); }
-.m3-guide { position: absolute; left: 14px; bottom: 14px; display: flex; gap: 14px; flex-wrap: wrap; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: rgba(14,17,24,.82); font-size: 12px; color: var(--mid); pointer-events: none; }
+.m3-guide { position: absolute; left: 14px; bottom: 14px; max-width: calc(100% - 28px); display: flex; gap: 14px; flex-wrap: wrap; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: rgba(14,17,24,.82); font-size: 12px; color: var(--mid); pointer-events: none; }
 .m3-guide b { color: var(--text); font-weight: 500; }
 .nb { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 34px; padding: 4px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--light); font: 400 13px var(--sans); cursor: pointer; text-align: left; }
 .nb:hover { background: var(--hover); color: #FFFFFF; }
@@ -579,7 +591,7 @@ a.nb { text-decoration: none; }
 .m3-box { display: flex; flex-direction: column; gap: 6px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
 /* Pieces no relation joins to another: said up front, with the attention border of a known gap. */
 .m3-loose { border-color: var(--attention-border); } .m3-loose p { margin: 0; font-size: 13px; }
-.m3-loose .lbl { display: flex; align-items: center; gap: 8px; } .m3-loose .lbl .ct { text-transform: none; letter-spacing: 0; }
+.m3-loose .lbl, .m3-out .lbl { display: flex; align-items: center; gap: 8px; } .m3-out p { margin: 0; font-size: 13px; } .m3-out code { overflow-wrap: anywhere; } .m3-out .nb { display: flex; flex-direction: column; align-items: flex-start; gap: 0; } .m3-out .nb .short, .m3-out .nb .vb { max-width: 100%; margin: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; text-align: left; } .m3-loose .lbl .ct, .m3-out .lbl .ct { text-transform: none; letter-spacing: 0; }
 .m3-loose-type { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 .m3-head { display: flex; flex-direction: column; gap: 8px; padding: 0 4px; }
 .m3-type { display: flex; align-items: center; gap: 8px; } .m3-type .lbl { color: var(--mid); }

@@ -33,8 +33,8 @@ code { font: 12px var(--mono); color: var(--soft); overflow-wrap: anywhere; }
 .lbl { font: 500 13px var(--sans); color: var(--mid); margin: 0; }
 .sw, .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; flex: none; box-shadow: inset 0 -2px 3px rgba(0,0,0,.35); }
 .dot { width: 10px; height: 10px; vertical-align: -1px; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid var(--border2); border-radius: 999px; background: #121620; color: #C9CFDB; font: 500 12px var(--sans); text-decoration: none; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; } .chips > .chip { overflow-wrap: anywhere; }
+.chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; overflow-wrap: break-word; padding: 3px 10px; border: 1px solid var(--border2); border-radius: 999px; background: #121620; color: #C9CFDB; font: 500 12px var(--sans); text-decoration: none; }
 a.chip { color: var(--accent); } a.chip:hover { border-color: var(--border-hover); }
 .chip.chip-failure { padding: 0 8px; font-size: 11px; color: var(--attention); border-color: var(--attention-border); }
 button.chip { min-height: 30px; padding: 0 11px; cursor: pointer; }
@@ -48,8 +48,11 @@ a.btn, a.button { color: var(--text); } a.btn:hover, a.button:hover { color: #FF
 .btn.on, .button.on { border-color: var(--primary); color: var(--sel-text); }
 .btn[disabled], .button[disabled] { opacity: .5; cursor: default; }
 input[type=search], select { width: 100%; height: 38px; padding: 0 12px; border: 1px solid var(--field-border); border-radius: 10px; background: var(--field-bg); color: var(--text); font: 400 13px var(--sans); outline: none; }
+/* Our own chevron: the browser's one sticks to the right edge. Whoever restyles a select sets background-color, not background, and keeps the right padding. */
+select { appearance: none; -webkit-appearance: none; padding-right: 34px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http:%2F%2Fwww.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23A3ABBD' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 12px center; background-size: 12px; text-overflow: ellipsis; cursor: pointer; }
+select:disabled { opacity: .5; cursor: default; }
 input[type=search]:focus, select:focus { border-color: var(--primary); }
-input[type=range] { width: 100%; accent-color: var(--primary); }
+input[type=range] { width: 100%; margin: 0; accent-color: var(--primary); }
 label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .empty, .pending { color: var(--soft); }
 .pending { font-style: italic; }

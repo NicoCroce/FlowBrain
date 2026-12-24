@@ -21,6 +21,7 @@ type Views = {
   diagramView: (r: unknown, showAll?: boolean, layerOff?: Record<string, boolean>) => { nodes: Array<{ id: string; depth?: number; _cc?: { layer: string; key: number; order: number }; _col?: number }>; edges: Array<{ from: string; to: string; by?: string[]; byLayer?: true }>; chips: Record<string, string[]>; nCrossCutting: number };
   r: unknown;
   diagramPath: (id: string, edgesItem: Array<{ from: string; to: string }>) => { nodes: Record<string, boolean>; arrows: Record<string, boolean> };
+  placeJumpLabels: (jumps: Array<{ x: number; y: number; w: number; txt: string }>, taken: Array<{ x: number; y: number; w: number; h: number }>) => Array<{ x: number; y: number; w: number; h: number; txt: string; n: number }>;
   curveDg: (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) => { d: string; sx: number; sy: number };
   pullsFrom: (id: string) => { chips: Array<{ key: string; w: { name: string }; x: number; row: number; width: number }>; more: { txt: string; x: number; width: number; outside: Array<{ name: string }> } | null; total: number; rows: number } | null;
   diagramMarks: (r: unknown, v: unknown) => { badges: Record<string, Array<{ key: string; name: string; failure: boolean; inFlow?: boolean }>>; chips: Record<string, string[]> };
@@ -46,7 +47,7 @@ function views(D: any, multi: boolean, origin: string, by: Record<string, unknow
     "var L = function (en, es) { return es; }, num = String, pl = function (n, a, b) { return n === 1 ? a : b; };" +
     "var esc = function (s) { return String(s).replace(/[&<>\"']/g, ''); }, colorC = function () { return '#8FA6FF'; }, huecoTxt = String;" +
     "var in3 = function () { return null; }, ui = function () {}, $ = function () { return null; }, canvas = null;" +
-    TRACE_VIEW_JS + "\n" + TRACE_VIEWS_JS + "; return { arrangeDiagram: arrangeDiagram, cardOf: cardOf, brainsInOrder: brainsInOrder, diagramView: diagramView, r: TZ ? TZ.r : null, diagramPath: diagramPath, curveDg: curveDg, tz: TZ, pullsFrom: pullsFrom, diagramMarks: diagramMarks, envKey: envKey };");
+    TRACE_VIEW_JS + "\n" + TRACE_VIEWS_JS + "; return { arrangeDiagram: arrangeDiagram, cardOf: cardOf, brainsInOrder: brainsInOrder, diagramView: diagramView, r: TZ ? TZ.r : null, diagramPath: diagramPath, curveDg: curveDg, placeJumpLabels: placeJumpLabels, tz: TZ, pullsFrom: pullsFrom, diagramMarks: diagramMarks, envKey: envKey };");
   const window = { viewerBrain: { D, byId, esc: String }, brainI18n: { lang: "es" } };
   new Function("window", SCHEMA_JS)(window);
   return f(ctx, () => [], window) as Views;
@@ -265,6 +266,19 @@ describe("traceability: Diagram (2D) and node card", () => {
     expect(Object.keys(c.nodes).sort()).toEqual(["casoA", "ctrl", "e", "feat", "repoA", "svc", "t1"]);
     // The arrow from the sibling to the same repository is not of this path.
     expect(Object.keys(c.arrows).map((k) => k.replace("\u0000", ">")).sort()).toEqual(["casoA>repoA", "ctrl>svc", "e>ctrl", "feat>e", "repoA>t1", "svc>casoA"]);
+  });
+
+  it("the jumps' labels: the same one repeated goes once with how many, and none covers another, a piece or a header (dec. 388)", () => {
+    const v = views({ brains: [], dependencies: [], nodes: [{ id: "e", t: "endpoint", n: "e" }], edges: [] }, false, "e");
+    const jump = (x: number, y: number, txt: string) => ({ x, y, w: 160, txt });
+    const header = { x: 100, y: 130, w: 206, h: 14 };
+    const l = v.placeJumpLabels([jump(100, 100, "a"), jump(100, 107, "a"), jump(100, 93, "a"), jump(100, 100, "b"), jump(900, 100, "a")], [header]);
+    expect(l.map((x) => [x.txt, x.n])).toEqual([["a", 3], ["b", 1], ["a", 1]]);
+    expect(l[0]!.y).toBe(100);
+    const all = [...l, header];
+    all.forEach((p, i) => all.slice(i + 1).forEach((q) => {
+      expect(Math.abs(p.x - q.x) >= (p.w + q.w) / 2 || Math.abs(p.y - q.y) >= (p.h + q.h) / 2).toBe(true);
+    }));
   });
 
   it("the card shows only what the graph has and says what is missing", () => {
