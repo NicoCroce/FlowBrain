@@ -1,0 +1,25 @@
+# The agent bench on a public sample (dec. 391): small, so it shows that the bench works, not how much FlowBrain helps.
+# The answers come from fixtures/bench/front-back/truth.yaml, labelled by hand.
+name: front-back
+sample: ../bench/front-back
+questions:
+  - id: tables-of-borrow
+    kind: trace
+    ask: When the front borrows a book, which database tables does the back end up writing to?
+    items: name
+    expected: [loans, books]
+  - id: screens-of-return
+    kind: trace
+    ask: Which front component files end up calling the back endpoint that returns a loan?
+    items: path
+    expected: [web/src/components/MyLoans.tsx]
+  - id: calls-without-endpoint
+    kind: trace
+    ask: Which endpoints does the front call on our own back that the back does not serve?
+    items: endpoint
+    expected: ["POST /api/loans/{id}/renew"]
+  - id: where-guard
+    kind: control
+    ask: In which file is the function requireMember defined?
+    items: path
+    expected: [api/src/middleware.ts]

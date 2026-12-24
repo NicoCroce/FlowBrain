@@ -183,6 +183,7 @@ pnpm install
 pnpm typecheck
 pnpm test
 pnpm bench          # precisión y recall contra fixtures/bench; falla si baja un número
+pnpm bench:agent <preguntas.yaml> # el mismo agente con y sin FlowBrain; gasta plata, solo con --spend
 pnpm build          # packages/flowbrain/dist/flowbrain.mjs
 pnpm flowbrain help # la CLI desde el código, sin armar
 ```

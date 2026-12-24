@@ -29,6 +29,9 @@ importers:
       '@flowbrain/core':
         specifier: workspace:*
         version: link:../core
+      '@flowbrain/hooks':
+        specifier: workspace:*
+        version: link:../hooks
       '@flowbrain/mcp':
         specifier: workspace:*
         version: link:../mcp
