@@ -175,7 +175,7 @@ export function createCodeIndex(graph: Graph, cards: Card[], files: string[], ex
       if (indexVersion(j) < INDEX_VERSION) previousIndex.push(j.repo);
       // The clone path is written relative to the brain; one made on Windows may carry `\\`: read it with `/`, which every OS resolves.
       if (j.root) roots[j.repo] = toPosix(j.root);
-      for (const a of j.files ?? []) structure.set(`${j.repo}:${a.path}`, { symbols: a.symbols ?? [], imports: a.imports ?? [], invokes: a.invokes ?? [], unresolved: a.unresolved, ...(a.library ? { library: a.library } : {}), ...(a.references ? { references: a.references } : {}), ...(a.cases ? { cases: a.cases } : {}), ...(a.readIssues ? { readIssues: a.readIssues } : {}) });
+      for (const a of j.files ?? []) structure.set(`${j.repo}:${a.path}`, { symbols: a.symbols ?? [], imports: a.imports ?? [], invokes: a.invokes ?? [], unresolved: a.unresolved, ...(a.library ? { library: a.library } : {}), ...(a.references ? { references: a.references } : {}), ...(a.cases ? { cases: a.cases } : {}), ...(a.readIssues ? { readIssues: a.readIssues } : {}), ...(a.reasons ? { reasons: a.reasons } : {}) });
       if (!(j.files ?? []).some((a) => a.references)) withoutReferences.add(j.repo);
     } catch {
       /* ignored */
@@ -458,6 +458,43 @@ export function suggestions(ix: CodeIndex, ref: string): string[] {
 
 const BEFORE_REPEATS = "already walked: touches summarizes what it touched (itself and what it calls)";
 const touch = (t: { verb: string; to: string; endpoint: string | null; noPage?: true }) => `${t.verb} ${t.endpoint ?? t.to}${t.noPage ? " (table without a page in the brain)" : ""}`;
+/** What a comment explains about some code, with where it is written and the document of the decision it cites. */
+export interface Why {
+  of?: string;
+  why: string;
+  ev: string;
+  doc?: string;
+}
+type Reason = NonNullable<FileStructure["reasons"]>[number];
+const docOf = (file: string, r: Reason) => (r.doc ? `${file.slice(0, file.indexOf(":"))}:${r.doc}` : null);
+/** The reasons written in a file, about the whole of it or about the code `about` picks. */
+function whyIn(ix: CodeIndex, file: string, about: (of: string | undefined) => boolean = () => true): Why[] {
+  return (ix.structure.get(file)?.reasons ?? []).filter((r) => about(r.of)).map((r) => ({ ...(r.of ? { of: r.of } : {}), why: r.text, ev: `${file}#L${r.line}`, ...(r.doc ? { doc: docOf(file, r)! } : {}) }));
+}
+/** The reasons about some symbols: their own, those of their class and those of their file. */
+function whyOf(ix: CodeIndex, keys: string[]): { why?: Why[] } {
+  const byFile = new Map<string, Set<string>>();
+  for (const k of keys) {
+    const { file, symbol } = parts(k);
+    const names = byFile.get(file) ?? byFile.set(file, new Set()).get(file)!;
+    names.add(symbol).add(symbol.replace(/\.[^.]*$/, ""));
+  }
+  const why = [...byFile].flatMap(([file, names]) => whyIn(ix, file, (of) => of === undefined || names.has(of)));
+  return why.length ? { why } : {};
+}
+/** The steps of a walk, each with the reasons of its method and, the first time a class appears, those of the class. */
+const stepper = (ix: CodeIndex) => {
+  const seen = new Set<string>();
+  return (p: Step) => {
+    const file = p.evidence.replace(/#L\d+$/, ""), cls = p.symbol.includes(".") ? p.symbol.replace(/\.[^.]*$/, "") : null;
+    const why = [p.symbol, cls].flatMap((name) => {
+      if (name === null || seen.has(key(file, name))) return [];
+      seen.add(key(file, name));
+      return (ix.structure.get(file)?.reasons ?? []).filter((r) => r.of === name).map((r) => `L${r.line}${name === cls ? ` (${cls})` : ""}: ${r.text}${r.doc ? ` → ${docOf(file, r)}` : ""}`);
+    });
+    return { ...step(ix, p), ...(why.length ? { why } : {}) };
+  };
+};
 const step = (ix: CodeIndex, p: Step) => ({
   // `n`: the indentation of the tree (who expanded first); `depth`: the minimum distance from the start (dec. 281).
   n: p.level,
@@ -550,6 +587,8 @@ export function feature(ctx: Context, p: FeatureParams) {
       cases: (f.tests ?? []).reduce((n, t) => n + t.cases.length, 0),
       list: [...(f.tests ?? [])].sort((a, b) => b.cases.length - a.cases.length || cmp(a.file, b.file)).map((t) => ({ file: t.file, cases: t.cases.length, by: t.by, examples: t.cases.slice(0, 5).map((c) => `${c.name} (L${c.line})`) })),
     },
+    // Why its code is like that, in the words of its comments (dec. 396).
+    ...((why) => (why.length ? { why } : {}))([...ix.structure.keys()].filter((file) => f.code.some((c) => isWithin(file, c))).sort(cmp).flatMap((file) => whyIn(ix, file))),
     // Requirements declared in its page: `specs(feature)` gives the detail.
     specs: specsSummary(f),
     exposes: f.exposes.map((ep) => {
@@ -574,7 +613,7 @@ export function feature(ctx: Context, p: FeatureParams) {
     ],
     index: versions(ix),
   };
-  return adjustList(res, ["sharedDomain", "dataVia", "consume", "screens", "exposes", "data"], p.budget_tokens);
+  return adjustList(res, ["why", "sharedDomain", "dataVia", "consume", "screens", "exposes", "data"], p.budget_tokens);
 }
 
 // ------------------------------------------------------------------ specs
@@ -783,6 +822,8 @@ export interface WalkParams {
 }
 
 export type WalkStep = ReturnType<typeof step> & {
+  /** Why its method, or its class, is like that, in the words of its comments. */
+  why?: string[];
   /** The step runs in another brain: it is what the endpoint called over HTTP executes there. */
   brain?: string;
   /** On the first step of another brain: the wrapper of the endpoint that was reached (guards, validation). */
@@ -927,7 +968,7 @@ export function walk(ctx: Context, p: WalkParams) {
       const r = ix.walker.fromEndpoint(ep, extra);
       // The wrapper (middleware, guards, validation) runs before the handler: it goes apart from the steps.
       const env = ix.wrappers.get(ep);
-      return { start: ep, handler: h ? cites(ix, key(h.file, h.symbol)) : null, ...(env ? { wrappedBy: env.map(compactWrapper) } : {}), steps: r.steps.map((x) => step(ix, x)), ...(r.truncated ? { truncated: true as const } : {}) };
+      return { start: ep, handler: h ? cites(ix, key(h.file, h.symbol)) : null, ...(env ? { wrappedBy: env.map(compactWrapper) } : {}), steps: r.steps.map(stepper(ix)), ...(r.truncated ? { truncated: true as const } : {}) };
     });
   } else {
     const keys = resolveSymbol(ix, p.from).filter((k) => ix.structure.get(parts(k).file)?.symbols.some((s) => s.name === parts(k).symbol && s.type !== "class"));
@@ -939,7 +980,7 @@ export function walk(ctx: Context, p: WalkParams) {
       const { file: file, symbol: symbol } = parts(k);
       const r = ix.walker.fromSymbol(file, symbol, 0, extra);
       const ea = wrapperEntries(ix, [k]);
-      return { start: k, handler: cites(ix, k), ...(ea.length ? { wrapsTarget: ea } : {}), steps: r.steps.map((x) => step(ix, x)), ...(r.truncated ? { truncated: true as const } : {}) };
+      return { start: k, handler: cites(ix, k), ...(ea.length ? { wrapsTarget: ea } : {}), steps: r.steps.map(stepper(ix)), ...(r.truncated ? { truncated: true as const } : {}) };
     });
   }
   // Unresolved calls are searched in the steps of this brain; then what crosses to another enters.
@@ -1022,7 +1063,7 @@ function screenWalk(ctx: Context, ix: CodeIndex, n: GraphNode, extra?: ExtraTouc
     truncated ||= r.truncated;
   }
   // The screen is 0 and each start component (it and what wraps it), 1 (dec. 281).
-  const steps = withDepth(raw, 1).map((x) => step(ix, x));
+  const steps = withDepth(raw, 1).map(stepper(ix));
   const notices = [
     ...(a.components.length > 1 ? [`route ${a.path} is declared ${a.components.length} times: all its components are walked`] : []),
     ...(a.components.length === 0 ? ["the screen component was not found"] : []),
@@ -1161,6 +1202,7 @@ export function whoCalls(ctx: Context, p: WhoCallsParams) {
   const withoutStartCaller = !calls.length && !endpoints.length && !ea.length ? withoutKnownCaller(ix, start) : [];
   const res = {
     symbol: start.map((k) => cites(ix, k)),
+    ...whyOf(ix, start),
     endpoints,
     features: [...feats].sort(cmp),
     consumersOfThoseEndpoints: consumers.filter((f) => !feats.has(f)).sort(cmp),
@@ -1181,7 +1223,7 @@ export function whoCalls(ctx: Context, p: WhoCallsParams) {
     ],
     index: versions(ix),
   };
-  return adjustList(res, ["calls", "byHttp", "consumersOfThoseEndpoints", "endpoints"], p.budget_tokens);
+  return adjustList(res, ["why", "calls", "byHttp", "consumersOfThoseEndpoints", "endpoints"], p.budget_tokens);
 }
 
 /** Impact of a wrapper that is not a symbol of the repo (`cors`, `isAuthed` written inline, `auth:sanctum`). */
@@ -1334,6 +1376,7 @@ function symbolImpact(ctx: Context, ix: CodeIndex, keys: string[], budget: numbe
   const ea = wrapperEntries(ix, keys);
   const res = {
     symbol: keys.map((k) => cites(ix, k)),
+    ...whyOf(ix, keys),
     summary: piecesSummary(affected),
     endpoints: ids.filter((k) => ctx.node.get(k)?.type === "endpoint").sort(cmp),
     features: ids.filter((k) => ctx.node.get(k)?.type === "feat").sort(cmp),
@@ -1347,7 +1390,7 @@ function symbolImpact(ctx: Context, ix: CodeIndex, keys: string[], budget: numbe
     index: versions(ix),
     note: "it is a code symbol: impact = who calls it or names it (types, constants) and, from the endpoints, wrapped endpoints and features reached, the graph impact; `who_calls` lists only the calls, line by line",
   };
-  return adjustList(res, ["affected", "endpoints", "features"], budget);
+  return adjustList(res, ["why", "affected", "endpoints", "features"], budget);
 }
 
 /** The layer of a graph node that is code (a file, a component, a test), by its path; nothing if it is not. */
@@ -1414,6 +1457,8 @@ export function impactOf(ctx: Context, p: ImpactParams) {
     piece: id,
     type: ctx.node.get(id)?.type ?? "",
     ...nodeLayer(ctx, id),
+    // Of an endpoint, why the method that serves it is like that; of a file, everything it explains.
+    ...(ix.structure.has(id) ? ((why) => (why.length ? { why } : {}))(whyIn(ix, id)) : whyOf(ix, [ix.walker.handler(id)].flatMap((h) => (h ? [key(h.file, h.symbol)] : [])))),
     // Counts up front, even if the lists come in pages: by piece type, by layer (those of code) and by depth.
     summary: piecesSummary(affected),
     features: affected.filter((a) => a.type === "feat"),
@@ -1425,7 +1470,7 @@ export function impactOf(ctx: Context, p: ImpactParams) {
     notices: [...(affected.length ? [] : [`nothing depends on this piece in the graph${dependsOf.length ? "; `dependsOn` lists what affects it if it changes" : ""}`]), ...indexNotices(ix)],
     index: versions(ix),
   };
-  return adjustList(res, ["dependsOn", "technical", "touchedBy", "columns", "features"], p.budget_tokens);
+  return adjustList(res, ["why", "dependsOn", "technical", "touchedBy", "columns", "features"], p.budget_tokens);
 }
 
 // ------------------------------------------------------------------ risk of a change

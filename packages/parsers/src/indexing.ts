@@ -18,6 +18,7 @@ import { packageOf } from "./types.js";
 import { librariesByAlias } from "./alias.js";
 import { IS_TEST_CODE, LOOKS_TEST, testCases } from "./test-cases.js";
 import { variableCategory, repoEffects, isExternalHost, environmentVariables } from "./effects.js";
+import { addReasons } from "./reasons.js";
 import { markOnFailureByText } from "./on-failure.js";
 import { applyExtractorWrappers, repoWrappers } from "./wrappers.js";
 import type { EffectCategory, RawEffect } from "./types.js";
@@ -506,6 +507,7 @@ export async function index(
   // Calls equal to already recognized accesses that the parser or the extractor did not see (dec. 245).
   completeLearnedAccesses(repo, x, x.removedAccesses, isTest);
   addTestCases(repo, x);
+  addReasons(repo, x);
   warn(progress, { stage: "calls", repo: repoId });
   const ev = (file: string, line: number) => `${repoId}:${file}#L${line}`;
   // What someone resolved by reading the code and left in `calls.yaml`: HTTP calls the parser did not see or could not

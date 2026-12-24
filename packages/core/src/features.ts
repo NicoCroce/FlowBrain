@@ -204,6 +204,8 @@ export interface FileStructure {
   library?: Array<{ from: string; line: number; call: string; library?: string | undefined }> | undefined;
   /** Test cases it defines, if it is a test file. Empty: it is a test, but its cases could not be read. */
   cases?: TestCase[] | undefined;
+  /** Why the code is like that, in the words of its comments (dec. 396). `of`: the symbol it is about; without it, the file. */
+  reasons?: Array<{ line: number; text: string; of?: string | undefined; cites?: string[] | undefined; doc?: string | undefined }> | undefined;
   /** What the parser could not read from the file (dec. 278). */
   readIssues?: Array<{ line: number; type: "syntax" | "import" | "path" | "prefix"; detail: string }> | undefined;
 }

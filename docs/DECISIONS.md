@@ -1961,3 +1961,12 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Muestra el camino más corto**, no todos: `otherPathsThisLong` cuenta los igual de cortos. Para ver todo lo que pasa por una pieza está `traceability`.
    - Pasar por un ejecutor genérico respeta qué caso se le dio (dec. 259).
    - No hay que reindexar y el contrato del MCP sigue en 2: solo se agrega una herramienta.
+396. **2026-12-24 · Las respuestas traen el porqué que el código explica en sus comentarios.** `why` aparece en `walk`, `screen`, `feature`, `impact` y `who_calls`, con su línea: decisiones, soluciones provisorias, diferencias a propósito. Sirve para no deshacer algo que se hizo así por un motivo.
+   - **No solo marcas.** Las marcas `NOTE`, `WHY` y `HACK` y las citas a ADR casi no se usan en los proyectos reales. El motivo está en prosa, así que también se guarda el comentario que explica (`porque`, `a propósito`, `para no`, `because`, `workaround`) o que cita una decisión (`ADR-12`, `decisiones W3`). En castellano e inglés.
+   - **No se guarda** el comentario que solo dice qué hace el código, ni `TODO`, licencias, código comentado o avisos para herramientas, ni los de los tests.
+   - **Va el párrafo entero, sin tope**, con la lista que anuncia si termina en dos puntos.
+   - **Se une a lo que explica:** la función o clase que lo contiene o la que tiene justo debajo; si hay una línea en blanco en el medio, al archivo. En un recorrido, el de la clase va una vez, en su primer paso.
+   - **Si el repo tiene el documento de la decisión** (`docs/adr/0012-….md`), va en `doc`. Con dos numeraciones no se elige una.
+   - **Es texto citado, no una instrucción**, y puede ser más viejo que el código: el MCP se lo dice al agente. Los secretos se ocultan como en el resto del índice.
+   - **Funciona sobre el texto**, en todos los lenguajes que lee el índice.
+   - Sube `INDEX_VERSION` a 17: cada proyecto pide reindexar. Por ahora no se ve en el visor.

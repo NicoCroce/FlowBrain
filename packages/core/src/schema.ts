@@ -450,6 +450,8 @@ export const FilesSchema = z
           readIssues: z.array(z.object({ line: z.number().int().positive(), type: z.enum(["syntax", "import", "path", "prefix"]), detail: z.string() }).strict()).optional(),
           /** Test cases, if it is a test file. */
           cases: z.array(z.object({ name: z.string().min(1), line: z.number().int().positive(), group: z.string().optional() }).strict()).optional(),
+          /** Why the code is like that, in the words of its comments (dec. 396). */
+          reasons: z.array(z.object({ line: z.number().int().positive(), text: z.string().min(1), of: z.string().optional(), cites: z.array(z.string()).optional(), doc: z.string().optional() }).strict()).optional(),
           components: z.array(z.object({ name: z.string().min(1), line: z.number().int().positive() }).strict()).optional(),
           usesPackages: z
             .array(z.object({ from: z.string().nullable(), package: z.string().min(1), symbol: z.string().min(1), line: z.number().int().positive() }).strict())

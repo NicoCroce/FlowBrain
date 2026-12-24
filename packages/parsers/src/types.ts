@@ -157,10 +157,24 @@ export interface RawFile {
   readIssues?: ReadingGap[];
   /** If it is a test file: the cases it defines. */
   cases?: TestCase[];
+  /** Why the code is like that, in the words of its comments (dec. 396). */
+  reasons?: RawReason[];
   /** Interface components the file exports, if it is part of a library (a design system, a UI kit). */
   components?: RawComponent[];
   /** Components the file takes from another package (`import { Button } from "@acme/ui"`) and where it uses them. */
   usesPackages?: PackageUse[];
+}
+
+export interface RawReason {
+  line: number;
+  /** The whole paragraph, on one line. */
+  text: string;
+  /** The function, method or type it is about; without it, the file. */
+  of?: string;
+  /** The decisions it names (`ADR-12`, `decisión 24`). */
+  cites?: string[];
+  /** The document of the repo that holds the decision. */
+  doc?: string;
 }
 
 export interface TestCase {
