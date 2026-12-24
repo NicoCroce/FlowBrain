@@ -56,7 +56,7 @@ export function rulesBlock(ctx?: Context | null, repo?: GraphNode | null): strin
     "## FlowBrain",
     "",
     ...(ctx && repo ? [...sectionRepo(ctx, repo), ""] : []),
-    "Before exploring the code with grep, query the knowledge graph over MCP (server `brain`):",
+    "Before exploring the code with grep, query the knowledge graph over MCP (server `flowbrain`):",
     "- `find_node` to locate services, repos, tables or features by name, and classes or methods in the code (with file and line). It takes a phrase too: it is searched word by word.",
     "- `walk_graph` with `verbs: [\"depends_on\"], direction: \"in\"` to know what breaks if you change something.",
     "- `contract_of` to see what an endpoint returns.",
