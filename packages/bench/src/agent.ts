@@ -162,7 +162,8 @@ export function argsOf(arm: Arm, registry: string, o: { model: string; maxUsd: n
     "--model", o.model, "--max-budget-usd", String(o.maxUsd),
     "--tools", "Read,Grep,Glob,ToolSearch",
     "--allowedTools", ["Read", "Grep", "Glob", "ToolSearch", ...(arm === "without" ? [] : ["mcp__flowbrain"])].join(","),
-    "--disallowedTools", "Read(**/.env*),Read(**/secret/**)",
+    // A brain left inside a repo would hand its answers to the arm without FlowBrain: no arm reads one as a file.
+    "--disallowedTools", "Read(**/.env*),Read(**/secret/**),Read(**/.flowbrain/**)",
     ...(arm === "without" ? [] : ["--settings", JSON.stringify({ hooks: { UserPromptSubmit: hook(cli), PreToolUse: hook(light, "^(Read|Grep|Glob|mcp__flowbrain__.*)$") } })]),
     ...(arm === "full" ? ["--append-system-prompt", rulesBlock()] : []),
   ];

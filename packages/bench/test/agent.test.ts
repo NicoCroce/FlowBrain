@@ -46,13 +46,14 @@ describe("the agent bench (dec. 391)", () => {
   it("each arm differs only in FlowBrain", () => {
     const o = { model: "sonnet", maxUsd: 1 };
     const without = argsOf("without", "/p/.flowbrain", o), tools = argsOf("tools", "/p/.flowbrain", o), full = argsOf("full", "/p/.flowbrain", o);
-    expect(without.join(" ")).not.toMatch(/flowbrain/i);
+    expect(without.join(" ").replace("Read(**/.flowbrain/**)", "")).not.toMatch(/flowbrain/i);
     expect(tools.join(" ")).toMatch(/serve[\s\S]*hint\.mjs/);
     expect(tools).not.toContain("--append-system-prompt");
     expect(full.slice(0, tools.length)).toEqual(tools);
     for (const a of [without, tools, full]) {
       expect(a).toEqual(expect.arrayContaining(["--restricted", "--strict-mcp-config", "--max-budget-usd"]));
       expect(a.join(" ")).not.toMatch(/Bash|Edit|Write/);
+      expect(a[a.indexOf("--disallowedTools") + 1]).toContain("Read(**/.flowbrain/**)");
     }
   });
 
