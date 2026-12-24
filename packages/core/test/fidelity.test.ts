@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { QueryError, confidenceOf, originConfidence, coverage, createContext, createCodeIndex, fidelity, filesFidelity, sourcesFidelity, fidelityPlan, unassigned, type Card, type Graph, type GraphEdge, type GraphNode } from "../src/index.js";
+import { architectureOf, QueryError, confidenceOf, originConfidence, coverage, createContext, createCodeIndex, fidelity, filesFidelity, sourcesFidelity, fidelityPlan, unassigned, type Card, type Graph, type GraphEdge, type GraphNode } from "../src/index.js";
 
 /**
  * A minimal back and front, assembled by hand so each file has a distinct, known gap:
@@ -357,13 +357,54 @@ describe("unassigned files", () => {
     expect(of("src/common/left.ts").usedBy).toBeUndefined();
     // It uses the feature and nobody of the feature uses it: never high.
     expect(of("src/shell/header.ts").recommended).toMatchObject({ id: "feat-payments", confidence: "medium" });
-    // What starts or configures the app is nobody's, whatever it imports.
-    expect(of("src/main.ts")).toMatchObject({ role: "start", others: [] });
-    expect(of("src/main.ts").recommended).toBeUndefined();
-    expect(of("vite.config.ts").role).toBe("config");
-    const q = unassigned(cb, { budget_tokens: null }) as unknown as { byRole: Record<string, number>; folders: Array<{ list: unknown[] }> };
-    expect(q.byRole).toEqual({ unused: expect.any(Number), start: 1, config: 1, barrel: 1 });
+    // What starts or configures the app is nobody's, whatever it imports: it is not listed.
+    expect(of("src/main.ts")).toBeUndefined();
+    expect(filesFidelity(cb).architecture).toEqual([{ file: `${B}:src/main.ts`, role: "start", by: "App" }, { file: `${B}:vite.config.ts`, role: "config", by: "Vite" }]);
+    const q = unassigned(cb, { budget_tokens: null }) as unknown as { byRole: Record<string, number>; architecture: unknown; notices: string[]; folders: Array<{ list: unknown[] }> };
+    expect(q.byRole).toEqual({ unused: expect.any(Number), start: 0, config: 0, barrel: 1 });
+    expect(q.architecture).toEqual({ files: 2, by: { "start-up": [`${B}:src/main.ts`], Vite: [`${B}:vite.config.ts`] } });
+    expect(q.notices[0]).toContain("2 files are not listed because they are configuration or start-up");
     expect(q.folders.flatMap((y) => y.list)).toContainEqual({ file: `${B}:src/common/base.ts`, shared: "reaches 2 features through other shared code", usedByFiles: 1 });
+  });
+
+  it("architecture stays in the list when the product uses it, it serves, draws or reads something, or a person says so (dec. 386)", () => {
+    const D = "repo-d";
+    const x = (path: string, imports: string[] = []) => ({ path, language: "typescript", symbols: [{ name: "f", type: "function", line: 1 }], imports, invokes: [] });
+    const ix = JSON.stringify({ repo: D, files: [
+      x("src/pay/a.ts", ["tailwind.config.ts"]), x("tailwind.config.ts"), x("vite.config.ts"), x("vitest.config.ts", ["vite.config.ts"]), x("payment.config.ts"),
+      x("apps/api/src/main.ts"), x("apps/worker/src/main.ts"), x("apps/alive/src/main.ts"), x("src/main.tsx"), x("eslint.config.js"),
+    ] });
+    const ep = (id: string, path: string) => nd(id, "endpoint", id, { method: "GET", path, handler: "f" });
+    const served = [["svc-d:GET:/orders", "/orders", "api"], ["svc-d:GET:/health", "/health", "alive"]] as const;
+    const gd: Graph = { version: 1, nodes: [nd("feat-payments", "feat", "Payments"), ...served.map(([id, path, app]) => ({ ...ep(id, path), attributes: { method: "GET", path, evidence: `${D}:apps/${app}/src/main.ts#L1`, symbol: "f" } }))], edges: [] };
+    const code = createCodeIndex(gd, [f("feat-payments", [`${D}:src/pay`])], [ix], []);
+    // Who serves each endpoint, as the index leaves it.
+    code.handler = new Map(served.map(([id, , app]) => [`${D}:apps/${app}/src/main.ts#f`, [id]]));
+    const cd = createContext(gd, [], new Map(), code);
+    const r = filesFidelity(cd), listed = r.unassigned.map((y) => y.file.slice(D.length + 1));
+    // Used by the product, unknown to every tool, serves an endpoint. A health check does not count as serving.
+    expect(listed).toEqual(["apps/api/src/main.ts", "payment.config.ts", "tailwind.config.ts"]);
+    expect(r.architecture.map((y) => y.file.slice(D.length + 1))).toEqual(["apps/alive/src/main.ts", "apps/worker/src/main.ts", "eslint.config.js", "src/main.tsx", "vite.config.ts", "vitest.config.ts"]);
+    // A person says it is product: it goes back to the list, even inside a folder marked as not product.
+    const back = filesFidelity(cd, { notProduct: [{ entry: `${D}:apps`, reason: "script" }, { entry: `${D}:apps/worker/src/main.ts`, reason: "product" }] });
+    expect(back.unassigned.find((y) => y.file === `${D}:apps/worker/src/main.ts`)).toMatchObject({ relisted: true });
+    expect(back.architecture.map((y) => y.file)).not.toContain(`${D}:apps/worker/src/main.ts`);
+    expect(back.notProduct).toEqual([{ entry: `${D}:apps`, reason: "script", files: 2 }]);
+  });
+
+  it("architecture is recognized in every language, and what only looks like it is not", () => {
+    const of = (path: string, symbols: string[] = [], others: string[] = [], layer: "no_layer" | "domain" = "no_layer") => architectureOf(path, { symbols: symbols.map((name) => ({ name })), layer, exists: (y) => others.includes(y) });
+    const config = ["postcss.config.js", "vite.lib.config.ts", "webpack.config.prod.js", "webpack.common.js", "jest.config.e2e.js", ".eslintrc.cjs", ".storybook/main.ts", "karma.conf.js", "gulpfile.js", "jest.setup.ts", "vite-env.d.ts", "tsconfig.build.json", "app.config.ts",
+      "build.gradle.kts", "app/build.gradle.kts", "src/main/java/com/x/package-info.java", "module-info.java", "magefile.go", "build.rs", "setup.py", "conftest.py", "noxfile.py", "gunicorn.conf.py", "docs/conf.py", "src/Api/Properties/AssemblyInfo.cs", "Rakefile", "config/initializers/cors.rb", "config/app.php", "mix.exs", "Package.swift", "pkg/__init__.py", "tools.go"];
+    for (const p of config) expect([p, of(p)?.role]).toEqual([p, "config"]);
+    for (const p of ["src/main.tsx", "apps/api/src/main.ts", "src/index.ts", "cmd/api/main.go", "src/main.rs", "manage.py", "backend/shop/wsgi.py", "src/Api/Program.cs", "config.ru", "public/index.php", "lib/main.dart"]) expect([p, of(p)?.role]).toEqual([p, "start"]);
+    expect(of("src/main/java/com/x/DemoApplication.java", ["DemoApplication", "main"])).toEqual({ role: "start", by: "App" });
+    expect(of("shop/settings.py", ["DEBUG"], ["shop/wsgi.py"])).toEqual({ role: "config", by: "Django" });
+    // An application for a loan, a study program, the user's settings, the product's tools, a page, Remix's server code, a catalog.
+    for (const p of ["src/main/java/com/x/LoanApplication.java", "users/settings.py", "payment.config.ts", "pages/index.tsx", "app/index.tsx", "src/features/orders/app.ts", "app/.server/db.ts", "src/app/app.config.ts", "data/catalog.json", "src/users/setup.ts", "src/build.rs"]) expect([p, of(p, ["f"])]).toEqual([p, null]);
+    expect(of("internal/tools.go", ["Hammer"])).toBeNull();
+    expect(of("src/Domain/Program.cs", ["Program"], [], "domain")).toBeNull();
+    expect(of("pkg/__init__.py", ["load"])).toBeNull();
   });
 
   it("what is marked \"Not product\" stops being listed, is counted apart and a mark without files is still seen", () => {

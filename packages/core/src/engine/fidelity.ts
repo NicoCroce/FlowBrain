@@ -1,8 +1,9 @@
 import { profileNotices } from "./profile.js";
 import { cmp } from "../canonical.js";
-import { layerOf, NO_LAYER } from "../layers.js";
+import { architectureOf, type Architecture } from "../architecture.js";
+import { layerOf, NO_LAYER, type Layer } from "../layers.js";
 import { lineSymbol, unresolvedDispatches, IS_TEST, READS_ERROR_PATH, READS_WRAPPER, METHODS_WITH_WRAPPER, type UnresolvedDispatch, type Card } from "../features.js";
-import { isEndpointMark, type NotProductMark } from "../not-product.js";
+import { IS_PRODUCT, isEndpointMark, type NotProductMark } from "../not-product.js";
 import { isWithin, NO_CALLER, type Contract, type Graph } from "../schema.js";
 import { adjustList, answeredCalls, createCodeIndex, screensWithoutCalls, usedBySymbol, type UsedBy } from "./code.js";
 import { createContext, type Context } from "./context.js";
@@ -144,6 +145,16 @@ export interface UnassignedFile {
    * app) or `unused` (nobody in the index uses it: the framework loads it, or it is left over).
    */
   role?: UnassignedRole;
+  /** FlowBrain had taken it for architecture and a person put it back in the list (reason `product`). */
+  relisted?: true;
+}
+
+/**
+ * Configuration or start-up, recognized by itself (`architectureOf`): it is no part of the product, so it is not listed as
+ * unassigned nor counted, and it is said apart with who reads it.
+ */
+export interface ArchitectureFile extends Architecture {
+  file: string;
 }
 
 export type UnassignedRole = "barrel" | "config" | "start" | "unused";
@@ -269,7 +280,7 @@ export function sourcesFidelity(graph: Graph, cards: Card[], files: string[], ex
 }
 
 /** Score of each file of the index that can be measured, and which could not be measured. No filters or trimming. */
-export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { files: FileFidelity[]; uncertain: UncertainFile[]; unassigned: UnassignedFile[]; notProduct: IgnoredUnassigned[] } {
+export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { files: FileFidelity[]; uncertain: UncertainFile[]; unassigned: UnassignedFile[]; architecture: ArchitectureFile[]; notProduct: IgnoredUnassigned[] } {
   const ix = ctx.code;
   if (!ix) throw new QueryError("invalid_parameter", "there is no code index: run `flowbrain index <repo>` and `flowbrain compile`");
   const fileOf = (k: string) => k.slice(0, k.lastIndexOf("#"));
@@ -282,9 +293,11 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
   const hasFeatures = ix.cards.size > 0;
   // What is marked as not product is not listed as unassigned: it need not belong to a feature.
   // Only those of files and folders: those of endpoints ("Unused on purpose") belong to drift.
-  const marks = (options.notProduct ?? ctx.notProduct ?? []).filter((m) => !isEndpointMark(m));
+  const said = (options.notProduct ?? ctx.notProduct ?? []).filter((m) => !isEndpointMark(m));
+  const marks = said.filter((m) => m.reason !== IS_PRODUCT);
+  const isProduct = (file: string) => said.some((m) => m.reason === IS_PRODUCT && isWithin(file, m.entry));
   const masked = new Map(marks.map((m) => [m.entry, 0]));
-  const markOf = (file: string) => marks.find((m) => isWithin(file, m.entry));
+  const markOf = (file: string) => (isProduct(file) ? undefined : marks.find((m) => isWithin(file, m.entry)));
 
   // HTTP calls that were not joined to anything, by file.
   /** What each call says (`GET /path`), by its evidence. */
@@ -504,7 +517,53 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
   }
 
   const notProduct = marks.map((m) => ({ ...m, files: masked.get(m.entry) ?? 0 })).sort((a, b) => cmp(a.entry, b.entry));
-  return { files: files, uncertain: uncertain, unassigned: recommend(ctx, loose, featsOf), notProduct: notProduct };
+  // The configuration and the start-up are nobody's by definition: they are not asked for an owner.
+  const usage = usersOf(ctx);
+  const draws = new Set(screens.keys());
+  // The `GET /health` a server answers from its start-up says it is alive: it is not product. If it reads data, it is.
+  const serves = (file: string) => {
+    const e = entries.get(file);
+    return !!e && (e.total > e.noTarget.length || e.noTarget.some((x) => !ALIVE.test(x)));
+  };
+  const architecture = architectureFiles(ctx, loose.filter((x) => !isProduct(x.file)), usage, (file) => serves(file) || draws.has(file), (file) => pending.has(file));
+  const apart = new Set(architecture.map((x) => x.file));
+  for (const f of files) if (f.unassigned && apart.has(f.file)) delete f.unassigned;
+  const unassigned = recommend(ctx, loose.filter((x) => !apart.has(x.file)), featsOf, usage).map((x) => (isProduct(x.file) ? { ...x, relisted: true as const } : x));
+  return { files: files, uncertain: uncertain, unassigned: unassigned, architecture: architecture, notProduct: notProduct };
+}
+
+const ALIVE = /^(GET|HEAD) (\/|\/(?:[\w-]+\/)*(health|healthz|healthcheck|health-check|ping|live|livez|liveness|ready|readyz|readiness|status|version))\/?$/i;
+
+/** Does the file itself read data or call a service? */
+const reachesOut = (ctx: Context, file: string) => {
+  const d = ctx.code!.byFile.get(file);
+  return !!d && d.calls + d.accesses + d.noPage.length > 0;
+};
+
+/**
+ * Among the files without an owner, the architecture. The name proposes and the index decides: one that the product uses, that
+ * serves an endpoint or that draws a screen is product, whatever its name; and what starts the app stays listed if it also reads
+ * data or calls a service. A configuration that only other architecture uses (`vitest.config.ts` imports `vite.config.ts`) is one too.
+ */
+function architectureFiles(ctx: Context, loose: Array<{ file: string; layer: string }>, { users, barrels }: Usage, product: (file: string) => boolean, calls: (file: string) => boolean): ArchitectureFile[] {
+  const structure = ctx.code!.structure;
+  const out = new Map<string, ArchitectureFile>();
+  for (const { file, layer } of loose) {
+    const i = file.indexOf(":"), repo = file.slice(0, i);
+    const is = architectureOf(file.slice(i + 1), { symbols: structure.get(file)?.symbols ?? [], layer: layer as Layer, exists: (path) => structure.has(`${repo}:${path}`) });
+    if (!is || product(file)) continue;
+    // An `index.tsx` that only imports starts a React app; an `index.ts` that only imports is a barrel.
+    if (is.role === "start" && ((barrels.has(file) && !/\.[jt]sx$/.test(file)) || calls(file) || reachesOut(ctx, file))) continue;
+    out.set(file, { file, ...is });
+  }
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const [file, x] of out) {
+      const using = [...(users.get(file) ?? [])].filter((k) => !IS_TEST.test(k.slice(k.indexOf(":") + 1)));
+      if (x.role === "start" ? using.length : using.some((k) => !out.has(k))) changed = out.delete(file);
+    }
+  }
+  return [...out.values()].sort((a, b) => cmp(a.file, b.file));
 }
 
 const USED_BY_WEIGHT = 3, USES_WEIGHT = 2, ENDPOINT_WEIGHT = 4, NEIGHBOR_WEIGHT = 1, UP_NEIGHBOR_WEIGHT = 0.5, NEIGHBORS_CAP = 5;
@@ -556,12 +615,17 @@ const BARREL_NAME = /^(index|__init__|mod|lib|public[-_]api|exports?)\.[^.]+$/i;
 const CONFIG_NAME = /(\.config\.[^.]+$|^\.[\w-]+rc(\.[^.]+)?$|\.(json|ya?ml|toml|ini|cfg|properties)$)/i;
 const START_NAME = /^(main|index|app|server|bootstrap|program|startup|manage|wsgi|asgi|application|cmd|cli)\.[^.]+$/i;
 
+interface Usage {
+  users: Map<string, Set<string>>;
+  barrels: Set<string>;
+}
+
 /**
  * Who really uses each file. Importing a barrel says nothing about which of the files behind it is used (one that everybody
  * imports would make all of them everybody's, and one that nobody else imports, nobody's): there, what counts is who names or
  * calls what the file declares. A direct import counts by itself.
  */
-function usersOf(ctx: Context): { users: Map<string, Set<string>>; barrels: Set<string> } {
+function usersOf(ctx: Context): Usage {
   const structure = ctx.code!.structure, users = new Map<string, Set<string>>(), barrels = new Set<string>();
   const imported = new Set([...structure].flatMap(([k, e]) => e.imports.map((i) => `${k.slice(0, k.indexOf(":"))}:${i}`)));
   for (const [k, e] of structure) {
@@ -581,7 +645,7 @@ function usersOf(ctx: Context): { users: Map<string, Set<string>>; barrels: Set<
   return { users, barrels };
 }
 
-function recommend(ctx: Context, loose: Array<{ file: string; language: string; layer: string }>, featsOf: Map<string, string[]>): UnassignedFile[] {
+function recommend(ctx: Context, loose: Array<{ file: string; language: string; layer: string }>, featsOf: Map<string, string[]>, { users: usersByFile, barrels }: Usage): UnassignedFile[] {
   const ix = ctx.code!;
   const name = (id: string) => ctx.node.get(id)?.name ?? id;
   const foldersOf = (file: string) => {
@@ -590,7 +654,6 @@ function recommend(ctx: Context, loose: Array<{ file: string; language: string; 
     return out;
   };
   // Who uses whom, and which folders have some owned file inside.
-  const { users: usersByFile, barrels } = usersOf(ctx);
   const byFolder = new Map<string, Map<string, number>>();
   const withOwner = new Set<string>();
   for (const [k, feats] of featsOf) {
@@ -648,7 +711,7 @@ function recommend(ctx: Context, loose: Array<{ file: string; language: string; 
       })
       .sort((a, b) => b.points - a.points || cmp(a.id, b.id));
     // What starts or configures the app belongs to no feature, whatever it imports or has next to it.
-    const none = (role === "config" || role === "start") && !endpointsOf.has(file);
+    const none = (role === "config" || (role === "start" && !reachesOut(ctx, file))) && !endpointsOf.has(file);
     const uses = [...count.values()].reduce((n, c) => n + c.usedBy, 0);
     const users = [...count.entries()].filter(([, c]) => c.usedBy);
     const shared = users.length >= 2 && Math.max(...users.map(([, c]) => c.usedBy)) < 0.6 * uses;
@@ -937,14 +1000,20 @@ export interface UnassignedParams {
 const NOT_PRODUCT_FILE_TEXT = "the brain's not-product.yaml";
 
 export const HOW_TO_ASSIGN =
-  "To assign: add `repo:path` (the file, or the folder if `freeFolder`) to the `code` list in the frontmatter of the feature page and compile. The recommendation is a hint: open the file before deciding. `shared` (shared) code does not go to a feature: it goes to the `code` of a `lib` page (common code) or stays unassigned. If no feature covers it, propose a new one with `flowbrain feature --guide`. `role`: `barrel` only re-exports others (it goes where they go); `unused` means the index sees nobody using it: search for its names before saying it is left over (a call outside any function or a dynamic import may not be seen), and report it, do not delete it; `config` and `start` are not product. If it is not product code (tests, configuration, scripts, generated), add it to the `not_product` list of the brain's `not-product.yaml` (`entrada: repo:path`, `motivo: test | config | script | generado | otro`) so it stops being listed.";
+  "To assign: add `repo:path` (the file, or the folder if `freeFolder`) to the `code` list in the frontmatter of the feature page and compile. The recommendation is a hint: open the file before deciding. `shared` (shared) code does not go to a feature: it goes to the `code` of a `lib` page (common code) or stays unassigned. If no feature covers it, propose a new one with `flowbrain feature --guide`. `role`: `barrel` only re-exports others (it goes where they go); `unused` means the index sees nobody using it: search for its names before saying it is left over (a call outside any function or a dynamic import may not be seen), and report it, do not delete it; `config` and `start` are named like configuration or start-up but were not recognized as such (no known tool reads it, or it also reads data or calls a service): open the file to decide. What was recognized comes in `architecture`: it is no part of the product and needs no feature. If it is not product code (tests, configuration, scripts, generated), add it to the `not_product` list of the brain's `not-product.yaml` (`entry: repo:path`, `reason: test | config | script | generated | other`) so it stops being listed; if a file of `architecture` is product, assign it to its feature like any other.";
+
+const byReader = (xs: ArchitectureFile[]) => {
+  const out: Record<string, string[]> = {};
+  for (const x of xs) (out[x.role === "start" ? "start-up" : x.by] ??= []).push(x.file);
+  return out;
+};
 
 /**
  * Files that belong to no feature or library, grouped by folder, with the feature recommended
  * for each group and why. It is the work list to complete the feature catalog.
  */
 export function unassigned(ctx: Context, p: UnassignedParams = {}) {
-  const { unassigned: all, notProduct: notProduct } = filesFidelity(ctx);
+  const { unassigned: all, notProduct: notProduct, architecture } = filesFidelity(ctx);
   const ignored = notProduct.reduce((n, m) => n + m.files, 0);
   if (!ctx.code!.cards.size) return { tool: "unassigned", total: 0, folders: [], notices: ["the brain has no features: there is nothing to assign to. First run `flowbrain feature --guide`"] };
   const q = p.folder?.replace(/\/+$/, "");
@@ -995,8 +1064,11 @@ export function unassigned(ctx: Context, p: UnassignedParams = {}) {
     // What is marked as not product (`not-product.yaml`): it is not listed, but how much it is is stated and it can be undone.
     ignored: ignored,
     ...(notProduct.length ? { notProduct: notProduct.map((m) => ({ entry: m.entry, reason: m.reason, files: m.files })) } : {}),
+    // Configuration and start-up, recognized by themselves: by who reads each one.
+    ...(architecture.length ? { architecture: { files: architecture.length, by: byReader(architecture) } } : {}),
     notices: [
-      ...(all.length ? [HOW_TO_ASSIGN] : [ignored ? "every other file in the index belongs to some feature or library" : "every file in the index belongs to some feature or library"]),
+      ...(architecture.length ? [`${howMany(architecture.length, "file is", "files are")} not listed because ${architecture.length === 1 ? "it is" : "they are"} configuration or start-up, not product: see \`architecture\``] : []),
+      ...(all.length ? [HOW_TO_ASSIGN] : [ignored || architecture.length ? "every other file in the index belongs to some feature or library" : "every file in the index belongs to some feature or library"]),
       ...(notProduct.length ? [`${ignored} ${ignored === 1 ? "file is" : "files are"} not listed because ${notProduct.length === 1 ? "an entry" : `${notProduct.length} entries`} of ${NOT_PRODUCT_FILE_TEXT} ${notProduct.length === 1 ? "marks it" : "mark them"} as not product code (tests, configuration, scripts, generated); see \`notProduct\`. To list them again, remove the entry (or use «Undo» in the viewer)`] : []),
     ],
   };

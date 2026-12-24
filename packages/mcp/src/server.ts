@@ -494,7 +494,7 @@ export function createServer(get: () => Promise<Context>, multi?: Multi): McpSer
     "unassigned",
     {
       description:
-        "Index files that belong to no feature or library, grouped by folder, with the recommended feature for each one and the reason (it serves an endpoint that feature calls, it is imported by or imports files of it, or its folder neighbors belong to it). It marks shared code (used by several features) and folders that can be assigned as a whole. Files a person marked as not product code (tests, configuration, scripts, generated; the brain's not-product.yaml) are not listed: `ignored` says how many and `notProduct` which entries. Use it to complete the feature catalog.",
+        "Index files that belong to no feature or library, grouped by folder, with the recommended feature for each one and the reason (it serves an endpoint that feature calls, it is imported by or imports files of it, or its folder neighbors belong to it). It marks shared code (used by several features) and folders that can be assigned as a whole. Configuration and start-up files (Vite, Gradle, Django settings, `main.go`…) are recognized by themselves and not listed: `architecture` says which and who reads each one. Files a person marked as not product code (tests, configuration, scripts, generated; the brain's not-product.yaml) are not listed: `ignored` says how many and `notProduct` which entries. Use it to complete the feature catalog.",
       inputSchema: {
         folder: z.string().min(1).optional().describe("only those in this folder or its subfolders (repo:path or path)"),
         feature: z.string().min(1).optional().describe("only those with this feature recommended; \"ninguna\" for those without a hint"),

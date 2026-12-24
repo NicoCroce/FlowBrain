@@ -28,6 +28,9 @@
  * that opens next to the row or the list that asked for it. Shared code is assigned to
  * a library (`lib`) or a request is made to create one; what has no hint is requested as a new feature or marked "Not
  * product" (the brain's `not-product.yaml`, with its reason), which is undone from "Marked as not product".
+ *
+ * Configuration and start-up do not get to the list (dec. 386): the engine recognizes them (`architectureOf`) and here they are
+ * a folded line with who reads each one, and the way to put one back.
  */
 export const UNASSIGNED_JS = String.raw`
 (function () {
@@ -59,6 +62,8 @@ export const UNASSIGNED_JS = String.raw`
   var JOBS = [];
   // "Not product" marks of each brain ({ e: entry, m: reason, n: files it covers, c: brain }).
   var IGNORED = D.notProduct ? D.notProduct.slice() : [];
+  // Configuration and start-up, which nobody has to own ({ to: file, r: config | start, b: who reads it, c: brain }).
+  var ARCH = D.architecture ? D.architecture.slice() : [];
   // NP: file with the "Not product" panel open; LIB: file with the library selector open.
   var NP = null, LIB = null;
   // CODE: the file opened with "See code" ({ a, d: server response or null while reading, error }).
@@ -92,8 +97,8 @@ export const UNASSIGNED_JS = String.raw`
       : k === "used" ? L("Who uses it has no feature either: the menu, the layout, the routes.", "Quien lo usa tampoco tiene funcionalidad: el menú, el layout, las rutas.")
       : k === "unused" ? L("The index sees nobody using it.", "El índice no ve a nadie que lo use.")
       : k === "barrel" ? L("It gathers other files (an index) and has no code of its own.", "Junta otros archivos (un index) y no tiene código propio.")
-      : k === "start" ? L("It starts the app and nobody calls it.", "Pone en marcha la app y nadie lo llama.")
-      : L("A tool reads it, not the product.", "La lee una herramienta, no el producto.");
+      : k === "start" ? L("It is named like what starts the app, and it may also do something of the product.", "Tiene nombre de arranque de la app, y puede hacer además algo del producto.")
+      : L("It is named like a configuration, but no tool FlowBrain knows reads it.", "Tiene nombre de configuración, pero no la lee ninguna herramienta que FlowBrain conozca.");
   };
   var whatToDo = function (k) {
     return k === "feature" ? L("Assign it to that feature. With low confidence, open it first.", "Asociarlo a esa funcionalidad. Con confianza baja, abrilo antes.")
@@ -101,7 +106,7 @@ export const UNASSIGNED_JS = String.raw`
       : k === "used" ? L("Choose its feature, or propose a new one.", "Elegir su funcionalidad, o proponer una nueva.")
       : k === "unused" ? L("Check it: it may be left over, or be loaded in a way the index does not see.", "Revisarlo: puede sobrar, o cargarse de un modo que el índice no ve.")
       : k === "barrel" ? L("It goes where what it gathers goes.", "Va donde va lo que junta.")
-      : L("Mark it as not product.", "Marcarlo como no de producto.");
+      : L("Open it: if it is product, choose its feature; if not, mark it as not product.", "Abrirlo: si es de producto, elegir su funcionalidad; si no, marcarlo como no de producto.");
   };
   // Who uses it: the files, by name, and of which features they are.
   function useHtml(x) {
@@ -180,7 +185,7 @@ export const UNASSIGNED_JS = String.raw`
         : x.m ? (x.mt ? "shared code: " + x.m + " features get to it through other shared code" : "shared code, used by " + x.m + " features")
         : (x.w || []).length ? "no feature: who uses it has none either" : "no hint: nothing links it to a feature") + factsOf(x);
   }
-  var ROLE_FOR = { barrel: "it only re-exports other files", start: "it starts the app: not product", config: "configuration: not product", unused: "the index sees nobody using it: search for its names before saying it is left over, and do not delete it" };
+  var ROLE_FOR = { barrel: "it only re-exports other files", start: "named like what starts the app: open it, it may also do something of the product", config: "named like a configuration, and no known tool reads it: open it to decide whether it is product", unused: "the index sees nobody using it: search for its names before saying it is left over, and do not delete it" };
   function factsOf(x) {
     var w = x.w || [];
     return (w.length ? "; used by " + (w.length <= 6 ? w.map(function (id) { return pathOf(id, x); }).join(", ") : w.length + " files") + ((x.wf || []).length ? " (" + x.wf.map(function (u) { return local(u[0], x) + ": " + u[1]; }).join(", ") + ")" : "") : "") + (x.r ? "; " + ROLE_FOR[x.r] : "");
@@ -276,7 +281,7 @@ export const UNASSIGNED_JS = String.raw`
       (REQUEST.error ? '<p class="fd-msg error">' + L("It could not be sent: ", "No se pudo mandar: ") + esc(PD.said(REQUEST.error)) + "</p>" : "") +
       '<textarea class="fd-text" readonly rows="10" aria-label="' + title + '">' + esc(textCurrent()) + "</textarea>" + copiedHtml() + "</div>";
   }
-  var isNot = function (x) { return x.r === "config" || x.r === "start"; };
+  var isNot = function (x) { return !x.p && (x.r === "config" || x.r === "start"); };
   var canBeFeat = function (x) { return kind(x) === "nohint" && !isNot(x); };
   function runNot(xs) {
     var n = ED ? xs.filter(isNot).length : 0;
@@ -461,6 +466,39 @@ export const UNASSIGNED_JS = String.raw`
       }).join("") + "</ul></details>";
   }
 
+  // ---------- Architecture: configuration and start-up ----------
+  // Who reads it. The engine's proper names go as they are; the generic ones, in the viewer's language.
+  function whyArch(x) {
+    if (x.r === "start") return L("It starts the app.", "Pone en marcha la app.");
+    var b = x.b;
+    return b === "Tests" ? L("It prepares the tests.", "Prepara los tests.") : b === "CI" ? L("Continuous integration reads it.", "Lo lee la integración continua.")
+      : b === "AI agent" ? L("The AI agent's folder.", "Es de la carpeta del agente de IA.") : b === "Tool folder" || b === "Dotfile" || b === "Tool settings" ? L("A development tool reads it.", "Lo lee una herramienta de desarrollo.")
+      : L("Read by ", "Lo lee ") + esc(b) + ".";
+  }
+  function htmlArch() {
+    if (!ARCH.length) return "";
+    return '<details class="tf un-arch"><summary>' + L("Architecture, not counted: " + plural(ARCH.length, "file", "files"), "De arquitectura, no " + (ARCH.length === 1 ? "cuenta" : "cuentan") + ": " + plural(ARCH.length, "archivo", "archivos")) + "</summary>" +
+      '<p class="fd-note">' + L("Configuration and start-up: they hold the project up and are no part of the product, so they need no feature. One that the product uses, that serves endpoints or that reads data stays in the list.", "Configuración y arranque: sostienen el proyecto y no son parte del producto, así que no necesitan funcionalidad. El que el producto usa, atiende endpoints o lee datos se queda en la lista.") +
+      (ED ? "" : " " + L("If one is product, add it to <code>not-product.yaml</code> with <code>reason: product</code> and recompile, or open this page with <code>flowbrain viewer --serve</code>.", "Si uno es de producto, sumalo a <code>not-product.yaml</code> con <code>reason: product</code> y recompilá, o abrí esta página con <code>flowbrain viewer --serve</code>.")) + "</p>" +
+      '<ul class="list">' + ARCH.map(function (x, i) {
+        return '<li class="un-arch-row"><code>' + esc(local(x.to, x)) + '</code> <span class="chip">' + whatEt(x.r) + "</span>" + (BRAINS.length > 1 ? ' <span class="chip">' + esc(brainOf(x)) + "</span>" : "") + " <small>" + whyArch(x) + "</small>" +
+          (ED ? ' <button type="button" class="button small" data-action="arch-back" data-k="' + i + '"' + (busy ? " disabled" : "") + ">" + L("It is product", "Es de producto") + "</button>" : "") + "</li>";
+      }).join("") + "</ul></details>";
+  }
+  // "It is product" puts it back in the list; in the list, "Take it out again" undoes it. The server recompiles and the page reloads.
+  function relist(x, back) {
+    if (busy || !ED || !x) return;
+    var path = local(x.to, x);
+    busy = true; MSG = { text: L("Saving…", "Guardando…") }; repaint();
+    call("/api/edit", { type: "not_product", brain: brainOf(x), file: path, entry: path, reason: back ? "product" : null })
+      .then(function () {
+        busy = false;
+        if (reload()) return;
+        MSG = { text: back ? L(path + " goes back to the list: reload the page to see it.", path + " vuelve a la lista: recargá la página para verlo.") : L(path + " leaves the list: reload the page.", path + " sale de la lista: recargá la página.") };
+        repaint();
+      }).catch(function (e) { busy = false; MSG = { text: e.message, error: true }; repaint(); });
+  }
+
   // ---------- Filas ----------
   function selector(key, x) {
     var fs = featsOf(x);
@@ -480,7 +518,7 @@ export const UNASSIGNED_JS = String.raw`
         (ED && !libsOf(x).length ? " " + L("This brain has no library yet: «Create library» asks the agent for one.", "Este cerebro no tiene librerías todavía: «Crear librería» se la pide al agente.") : "") + "</small>"
       : x.r ? "" : (x.w || []).length ? '<span class="fd-state na">' + whatEt("used") + "</span> <small>" + whatToDo("used") + "</small>"
       : '<span class="fd-state na">' + L("No hint", "Sin pista") + "</span> <small>" + L("Nothing links it to a feature: no imports, no endpoints, no folder neighbors.", "Nada lo une a una funcionalidad: ni imports, ni endpoints, ni vecinos de carpeta.") + "</small>";
-    if (x.r) que = '<span class="fd-state na">' + whatEt(x.r) + "</span> <small>" + whatIs(x.r) + " " + whatToDo(x.r) + "</small>" + (que ? "<div>" + que + "</div>" : "");
+    if (x.r) que = '<span class="fd-state na">' + whatEt(x.r) + "</span> <small>" + (x.p ? L("You said it is product: choose its feature.", "Dijiste que es de producto: elegí su funcionalidad.") : whatIs(x.r) + " " + whatToDo(x.r)) + "</small>" + (que ? "<div>" + que + "</div>" : "");
     que += useHtml(x);
     // Its own actions first, then the explanation and the request last, as in Fidelity.
     var buttons = "";
@@ -491,7 +529,8 @@ export const UNASSIGNED_JS = String.raw`
         '<button type="button" class="button' + (OTHER === x.to ? " on" : "") + '" data-action="other" data-k="' + esc(x.to) + '">' + (x.g ? L("Another…", "Otra…") : L("Choose feature", "Elegir funcionalidad")) + "</button>" +
         '<button type="button" class="button' + (CODE && CODE.to === x.to ? " on" : "") + '" data-action="code" data-a="' + esc(x.to) + '">' + (CODE && CODE.to === x.to ? L("Hide code", "Ocultar código") : L("View code", "Ver código")) + "</button>" +
         (x.m && libsOf(x).length ? '<button type="button" class="button' + (LIB === x.to ? " on" : "") + '" data-action="lib" data-a="' + esc(x.to) + '">' + L("Assign to a library…", "Asociar a una librería…") + "</button>" : "") +
-        (kind(x) === "nohint" || x.r ? '<button type="button" class="button' + (NP === x.to ? " on" : "") + '" data-action="noprod" data-a="' + esc(x.to) + '">' + L("Not product…", "No es de producto…") + "</button>" : "");
+        (x.p ? '<button type="button" class="button" data-action="arch-out" data-a="' + esc(x.to) + '"' + (busy ? " disabled" : "") + ">" + L("Take it out again", "Volver a sacarlo") + "</button>" : "") +
+        (!x.p && (kind(x) === "nohint" || x.r) ? '<button type="button" class="button' + (NP === x.to ? " on" : "") + '" data-action="noprod" data-a="' + esc(x.to) + '">' + L("Not product…", "No es de producto…") + "</button>" : "");
     }
     // The agent requests are also built without a server: there they are copied.
     var cl = kind(x), nv = cl === "recommended" ? 0 : neighborsOf(x).filter(function (y) { return cl === "shared" || canBeFeat(y); }).length;
@@ -598,22 +637,35 @@ export const UNASSIGNED_JS = String.raw`
   var closedHtml = function () { return CLOSED.map(function (w) { return '<p class="fd-msg" role="status"><span>✔ <code>' + esc(fileOf(w.to)) + "</code> " + L("is no longer unassigned.", "ya no está sin asociar.") + "</span></p>"; }).join(""); };
 
   // ---------- What it is for: how much of the code has an owner, and what is lost with the rest ----------
-  // The code files of a brain (or of all of them) that count: the ones marked as not product do not.
+  // The brains with no feature yet: nothing in them can have an owner, so the engine lists none of their files. That is not 100%.
+  var NO_FEATS = BRAINS.length > 1 ? BRAINS.map(function (b, i) { return i; }).filter(function (i) { return !(D.features || []).some(function (f) { return f.id.indexOf(BRAINS[i].name + "/") === 0; }); }) : [];
+  var noFeats = function (i) { return NO_FEATS.indexOf(i) >= 0; };
+  var filesIn = function (i) { var F = D.fidelity, here = function (x) { return x.c === i; }; return F ? (F.files || []).filter(here).length + (F.uncertain || []).filter(here).length : 0; };
+  function noFeatsHtml() {
+    if (!NO_FEATS.length) return "";
+    var n = NO_FEATS.reduce(function (t, i) { return t + filesIn(i); }, 0), one = NO_FEATS.length === 1, names = NO_FEATS.map(function (i) { return "<b>" + esc(BRAINS[i].name) + "</b>"; }).join(", ");
+    return '<p class="fd-note">' + L(names + (one ? " has" : " have") + " no features yet, so there is nothing to assign " + (one ? "its" : "their") + " files to" + (n ? " (" + num(n) + ")" : "") + " and they do not count here. Create them with <code>/flowbrain-features</code> in the agent.",
+      names + " todavía no " + (one ? "tiene" : "tienen") + " funcionalidades: no hay a qué asociar sus archivos" + (n ? " (" + num(n) + ")" : "") + " y no cuentan acá. Se crean con <code>/flowbrain-features</code> en el agente.") + "</p>";
+  }
+  // The code files of a brain (or of all of them) that count: the ones marked as not product and the architecture do not, nor
+  // those of a brain with no features.
   function coverage(c) {
-    var F = D.fidelity, here = function (x) { return c === undefined || x.c === c; };
+    var F = D.fidelity, here = function (x) { return c === undefined ? !noFeats(x.c) : x.c === c; };
     if (!F || !U) return null;
-    var off = IGNORED.filter(here).reduce(function (n, m) { return n + (m.n || 0); }, 0), total = (F.files || []).filter(here).length + (F.uncertain || []).filter(here).length - off;
+    var off = IGNORED.filter(here).reduce(function (n, m) { return n + (m.n || 0); }, 0), total = (F.files || []).filter(here).length + (F.uncertain || []).filter(here).length - off - ARCH.filter(here).length;
     var loose = U.filter(here).length;
     return total >= loose && total > 0 ? { total: total, own: total - loose, pct: Math.floor(100 * (total - loose) / total) } : null;
   }
   function purposeHtml() {
     var t = coverage(), most = U.filter(function (x) { return x.r !== "barrel" && (x.w || []).length > 1; }).sort(function (a, b) { return b.w.length - a.w.length || (a.to < b.to ? -1 : 1); }).slice(0, 3);
     var bar = function (label, v) { return "<li><span>" + esc(label) + '</span><span class="un-bar" aria-hidden="true"><i style="width:' + v.pct + '%"></i></span><small><b>' + num(v.pct) + "%</b> · " + num(v.own) + L(" of ", " de ") + num(v.total) + "</small></li>"; };
-    var bars = t && BRAINS.length > 1 ? BRAINS.map(function (b, i) { var v = coverage(i); return v ? bar(b.name, v) : ""; }).join("") : t ? bar(L("With an owner", "Con dueño"), t) : "";
+    var bars = t && BRAINS.length > 1 ? BRAINS.map(function (b, i) {
+      if (noFeats(i)) return "<li><span>" + esc(b.name) + '</span><span></span><small>' + L("No features yet", "Sin funcionalidades todavía") + "</small></li>";
+      var v = coverage(i); return v ? bar(b.name, v) : ""; }).join("") : t ? bar(L("With an owner", "Con dueño"), t) : "";
     return '<div class="fd-how">' + (t ? "<p>" + L("Of <b>" + num(t.total) + "</b> code files, FlowBrain knows which feature or library <b>" + num(t.own) + "</b> belong to. Of the other <b>" + num(U.length) + "</b> it does not know which part of the product they are.", "De <b>" + num(t.total) + "</b> archivos de código, FlowBrain sabe de qué funcionalidad o librería son <b>" + num(t.own) + "</b>. De los otros <b>" + num(U.length) + "</b> no sabe de qué parte del producto son.") + "</p>" : "") +
       "<p>" + L("While they are here, no feature's card shows them: neither you nor your agent see them when asking about it, and if someone changes one, nothing says which part of the product it is. ", "Mientras estén acá, no salen en la ficha de ninguna funcionalidad: ni vos ni tu agente los ven al preguntar por ella, y si alguien cambia uno, nada dice de qué parte del producto es. ") +
       (most.length ? L("The most used: ", "Los más usados: ") + most.map(function (x) { return "<code>" + esc(fileOf(x.to)) + "</code> (" + plural(x.w.length, L("file uses it", "archivo lo usa"), L("files use it", "archivos lo usan")) + ")"; }).join(", ") + "." : "") + "</p>" +
-      (bars ? '<ul class="un-cover">' + bars + "</ul>" : "") +
+      (bars ? '<ul class="un-cover">' + bars + "</ul>" : "") + noFeatsHtml() +
       '<div class="io-tw"><table class="io-t un-ways"><thead><tr><th>' + L("What they are", "Qué son") + "</th><th>" + L("How it is known", "Cómo se sabe") + "</th><th>" + L("Files", "Archivos") + "</th><th>" + L("What to do", "Qué hacer") + "</th><th></th></tr></thead><tbody>" +
       WHAT.map(function (k) {
         var n = U.filter(function (x) { return what(x) === k; }).length, on = S && S.what === k;
@@ -723,7 +775,8 @@ export const UNASSIGNED_JS = String.raw`
       var n = function (k) { return U.filter(function (x) { return kind(x) === k; }).length; };
       return [[U.length, L("unassigned files", "archivos sin asociar"), U.length ? "var(--attention)" : ""], [n("recommended"), L("with a recommended feature", "con una funcionalidad recomendada"), n("recommended") ? "var(--good)" : "", "recommended"],
         [n("shared"), L("of shared code", "de código compartido"), "", "shared"], [n("nohint"), L("with no hint at all", "sin ninguna pista"), "", "nohint"], [folders(U).length, L("folders", "carpetas")]]
-        .concat(IGNORED.length ? [[totalIgnored(), L("marked as not product (not listed)", "marcados como no de producto (no se listan)")]] : []);
+        .concat(IGNORED.length ? [[totalIgnored(), L("marked as not product (not listed)", "marcados como no de producto (no se listan)")]] : [])
+        .concat(ARCH.length ? [[ARCH.length, L("of architecture (not counted)", "de arquitectura (no cuentan)")]] : []);
     },
     onChange: function (all) { refresh(all); }
   };
@@ -762,13 +815,13 @@ export const UNASSIGNED_JS = String.raw`
   function list() {
     var xs = filtered();
     var msg = MSG ? '<p class="fd-msg' + (MSG.error ? " error" : "") + '">' + esc(MSG.text) + "</p>" : "";
-    if (!xs.length) return msg + htmlAgent() + fl.empty(U.length, [L("unassigned file", "archivo sin asociar"), L("unassigned files", "archivos sin asociar")]) + htmlIgnored();
+    if (!xs.length) return msg + htmlAgent() + fl.empty(U.length, [L("unassigned file", "archivo sin asociar"), L("unassigned files", "archivos sin asociar")]) + htmlArch() + htmlIgnored();
     var cs = folders(xs), visible = cs.slice(0, S.howMany);
     // "Add all N of the list": the entire filtered list (the filters applied), to the request.
     var addList = buttonAdd("l|", xs, xs.length === 1 ? L("Request it", "Pedirlo") : L("Request the " + num(xs.length) + " in the list", "Pedir los " + num(xs.length) + " de la lista"));
     return msg + htmlAgent() + run(xs) + runNot(xs) + requestsOfList(xs) + fl.result(xs, L(" in ", " en ") + plural(cs.length, L("folder", "carpeta"), L("folders", "carpetas")), addList) +
       visible.map(group).join("") +
-      (cs.length > visible.length ? '<p class="fd-more"><button type="button" class="button" data-action="more">' + L("Show " + Math.min(STEP, cs.length - visible.length) + " more folders", "Mostrar " + Math.min(STEP, cs.length - visible.length) + " carpetas más") + "</button> <small>" + num(visible.length) + L(" of ", " de ") + num(cs.length) + "</small></p>" : "") + htmlIgnored();
+      (cs.length > visible.length ? '<p class="fd-more"><button type="button" class="button" data-action="more">' + L("Show " + Math.min(STEP, cs.length - visible.length) + " more folders", "Mostrar " + Math.min(STEP, cs.length - visible.length) + " carpetas más") + "</button> <small>" + num(visible.length) + L(" of ", " de ") + num(cs.length) + "</small></p>" : "") + htmlArch() + htmlIgnored();
   }
   var AS = function () { return '<p class="subtitle">' + L("The code FlowBrain sees and cannot say which part of the product it is. Here you give each file an owner: its feature, a library, or none if it is not product.", "El código que FlowBrain ve y no sabe de qué parte del producto es. Acá le das un dueño a cada archivo: su funcionalidad, una librería, o ninguno si no es de producto.") + "</p>"; };
   function notice() {
@@ -800,8 +853,9 @@ export const UNASSIGNED_JS = String.raw`
     }
     if (!U.length) {
       var ignored = totalIgnored();
-      root.innerHTML = title() + AS() + closedHtml() + (MSG ? '<p class="fd-msg' + (MSG.error ? " error" : "") + '">' + esc(MSG.text) + "</p>" : "") + htmlAgent() + '<p class="notice">' + (facts ? L("Done: no unassigned files left.", "Listo: ya no queda ningún archivo sin asociar.") : L("Every file in the index belongs to a feature or library. There is nothing to assign.", "Todos los archivos del índice son de alguna funcionalidad o librería. No hay nada para asociar.")) +
-        (ignored ? " " + L(plural(ignored, "file is", "files are") + " marked as not product and not listed: see them below.", plural(ignored, "archivo está marcado", "archivos están marcados") + " como no de producto y no se " + (ignored === 1 ? "list" : "listan") + ": abajo se ven.") : "") + "</p>" + htmlIgnored();
+      root.innerHTML = title() + AS() + closedHtml() + (MSG ? '<p class="fd-msg' + (MSG.error ? " error" : "") + '">' + esc(MSG.text) + "</p>" : "") + htmlAgent() + '<p class="notice">' + (facts ? L("Done: no unassigned files left.", "Listo: ya no queda ningún archivo sin asociar.") : (NO_FEATS.length ? L("In the brains with features, every file belongs to a feature or library.", "En los cerebros con funcionalidades, todos los archivos son de alguna funcionalidad o librería.") : L("Every file in the index belongs to a feature or library. There is nothing to assign.", "Todos los archivos del índice son de alguna funcionalidad o librería. No hay nada para asociar."))) +
+        (ARCH.length ? " " + L(plural(ARCH.length, "file of configuration or start-up needs", "files of configuration or start-up need") + " none: see below.", plural(ARCH.length, "archivo de configuración o arranque no la necesita", "archivos de configuración o arranque no la necesitan") + ": abajo se " + (ARCH.length === 1 ? "ve" : "ven") + ".") : "") +
+        (ignored ? " " + L(plural(ignored, "file is", "files are") + " marked as not product and not listed: see them below.", plural(ignored, "archivo está marcado", "archivos están marcados") + " como no de producto y no se " + (ignored === 1 ? "list" : "listan") + ": abajo se ven.") : "") + "</p>" + noFeatsHtml() + htmlArch() + htmlIgnored();
       return;
     }
     root.innerHTML = title() + AS() + notice() + '<div id="un-closed">' + closedHtml() + "</div>" + '<div id="un-top" class="fd-top">' + topHtml() + "</div>" + purposeHtml() + fl.html() + '<div id="un-list">' + list() + "</div>";
@@ -955,6 +1009,8 @@ export const UNASSIGNED_JS = String.raw`
       return;
     }
     if (action === "noprod-undo") { undoNotProduct(Number(k)); return; }
+    if (action === "arch-back") { relist(ARCH[Number(k)], true); return; }
+    if (action === "arch-out") { relist(byFile(b.getAttribute("data-a")), false); return; }
     if (action === "other") { OTHER = OTHER === k ? null : k; paintList(); return; }
     if (action === "code") { viewCode(b.getAttribute("data-a")); return; }
     if (action === "explain") { var xe = byFile(b.getAttribute("data-a")); if (xe) explain(xe); return; }

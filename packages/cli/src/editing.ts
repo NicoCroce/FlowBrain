@@ -1,6 +1,6 @@
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecsStatus, unconfirmCase, decideFinding, type RuleResult, markCaseProblem, markManualTest, markSpecProblem, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, REGISTRY_FILE, interpretRegistry, externalOf, externalCalls, markExternal, removeLibrary, type Brain, type Context, type Registry } from "@flowbrain/core";
+import { writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, IS_PRODUCT, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecsStatus, unconfirmCase, decideFinding, type RuleResult, markCaseProblem, markManualTest, markSpecProblem, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, REGISTRY_FILE, interpretRegistry, externalOf, externalCalls, markExternal, removeLibrary, type Brain, type Context, type Registry } from "@flowbrain/core";
 import { compileDirWithViewer } from "@flowbrain/viewer";
 import { saidKey } from "./questions.js";
 
@@ -16,7 +16,7 @@ export type Edit =
   | { type: "feature"; brain: string; file: string; feature: string; entry?: string }
   /**
    * Mark the file (or a folder that contains it, in `entry`) as not product, with the reason, in
-   * `not-product.yaml`; with a null `reason` the mark on `entry` is removed (undo: `file` is not needed there).
+   * `not-product.yaml` (reason `product`: FlowBrain took it for architecture and it is product, list it); with a null `reason` the mark on `entry` is removed (undo: `file` is not needed there).
    */
   | { type: "not_product"; brain: string; entry: string; reason: string | null; file?: string }
   /** Declare the path of an HTTP call that the index saw but could not route. */
@@ -272,7 +272,7 @@ export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
       written: rel(target),
       change: r.change,
       missingReindex: false,
-      message: !r.change ? "Nothing changed: it was already like that." : forEndpoint ? (ed.reason !== null ? `${ed.entry} is marked as unused on purpose: Contracts no longer lists it as drift. Brain ${c.name} was recompiled.` : `${ed.entry} is no longer marked: Contracts lists it again if nobody calls it. Brain ${c.name} was recompiled.`) : ed.reason !== null ? `${ed.entry} is marked as not product code: Unassigned no longer lists it. Brain ${c.name} was recompiled.` : `${ed.entry} is no longer marked: Unassigned lists it again. Brain ${c.name} was recompiled.`,
+      message: !r.change ? "Nothing changed: it was already like that." : forEndpoint ? (ed.reason !== null ? `${ed.entry} is marked as unused on purpose: Contracts no longer lists it as drift. Brain ${c.name} was recompiled.` : `${ed.entry} is no longer marked: Contracts lists it again if nobody calls it. Brain ${c.name} was recompiled.`) : ed.reason === IS_PRODUCT ? `${ed.entry} is product: Unassigned lists it again. Brain ${c.name} was recompiled.` : ed.reason !== null ? `${ed.entry} is marked as not product code: Unassigned no longer lists it. Brain ${c.name} was recompiled.` : `${ed.entry} is no longer marked: Unassigned lists it again. Brain ${c.name} was recompiled.`,
     };
   }
 

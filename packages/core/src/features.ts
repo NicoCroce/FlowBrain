@@ -258,6 +258,21 @@ export function tablesWithoutPage(contents: string[]): Array<{ verb: string; tab
   return out;
 }
 
+/** What each index left out (dec. 384): tables only a database description lists, and queries whose table could not be read. */
+export function leftOutTables(contents: string[]): { tables: Array<{ table: string; evidence: string }>; unread: string[] } {
+  const out: { tables: Array<{ table: string; evidence: string }>; unread: string[] } = { tables: [], unread: [] };
+  for (const c of contents) {
+    try {
+      const j = JSON.parse(c) as { unusedTables?: Array<{ table: string; evidence: string }>; unreadQueries?: string[] };
+      out.tables.push(...(j.unusedTables ?? []));
+      out.unread.push(...(j.unreadQueries ?? []));
+    } catch {
+      /* `compile` reports the unreadable ones */
+    }
+  }
+  return out;
+}
+
 export interface Step {
   symbol: string;
   evidence: string;

@@ -620,6 +620,54 @@ describe("Unassigned screen", () => {
     expect(reloads).toBe(1);
   });
 
+  it("a brain with no features is not at 100%: it says so, how to create them, and its files do not count (dec. 387)", () => {
+    const base = data(), files = (n: number, c: number) => Array.from({ length: n }, () => ({ to: "x", c }));
+    const loose = base.unassigned.filter((x) => x.c === 0);
+    const d = { ...base, brains: [...base.brains, { name: "api" }], features: base.features.filter((x) => !x.id.startsWith("back/")), unassigned: loose, fidelity: { files: files(8, 0), uncertain: [...files(5, 1), ...files(1200, 2)] } };
+    const p = mount(d, { lang: "es" }).page();
+    expect(p).toContain(`De <b>8</b> archivos de código, FlowBrain sabe de qué funcionalidad o librería son <b>${8 - loose.length}</b>`);
+    expect(p).not.toContain("<b>100%</b>");
+    expect(p.match(/Sin funcionalidades todavía/g)).toHaveLength(2);
+    expect(p).toContain("<b>back</b>, <b>api</b> todavía no tienen funcionalidades: no hay a qué asociar sus archivos (1205) y no cuentan acá. Se crean con <code>/flowbrain-features</code>");
+    const empty = mount({ ...d, unassigned: [] }).page();
+    expect(empty).toContain("In the brains with features, every file belongs to a feature or library.");
+    expect(empty).toContain("have no features yet");
+    expect(mount(data()).page()).not.toContain("no features yet");
+  });
+
+  it("configuration and start-up go in a folded line with who reads them, and one can be put back in the list (dec. 386)", async () => {
+    const d = { ...data(), architecture: [{ to: `${W}vite.config.ts`, r: "config", b: "Vite", c: 0 }, { to: `${W}jest.setup.ts`, r: "config", b: "Tests", c: 0 }, { to: "back/repo-api:main.go", r: "start", b: "App", c: 1 }], fidelity: { files: [], uncertain: Array.from({ length: 10 }, () => ({ to: "x", c: 0 })) } };
+    const l = mount(d, { lang: "es" }).list();
+    expect(l).toContain("De arquitectura, no cuentan: 3 archivos");
+    expect(l).toContain("Lo lee Vite.");
+    expect(l).toContain("Prepara los tests.");
+    expect(l).toContain("Pone en marcha la app.");
+    expect(l).not.toContain('data-action="arch-back"');
+    // They leave the total: 10 files, 3 of architecture, 5 without an owner.
+    expect(mount(d).page()).toContain("Of <b>7</b> code files, FlowBrain knows which feature or library <b>2</b> belong to.");
+    expect(mount(d).page()).toContain("of architecture (not counted)");
+    const empty = mount({ ...d, unassigned: [] }, { lang: "es" }).page();
+    expect(empty).toContain("3 archivos de configuración o arranque no la necesitan: abajo se ven.");
+    expect(empty).toContain("un-arch-row");
+
+    const requests: Array<Record<string, unknown>> = [];
+    let reloads = 0;
+    const fetch = (url: string, init: { method: string; body: string; headers: Record<string, string> }) => {
+      requests.push({ url, ...(JSON.parse(init.body) as Record<string, unknown>) });
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ message: "ok", written: "w", change: true }) });
+    };
+    const wait = () => new Promise((ok) => setTimeout(ok, 0));
+    const v = mount({ ...d, unassigned: [...data().unassigned, { to: `${W}src/main.ts`, l: "ts", k: "entry", r: "start", p: 1, c: 0 }] }, { editing: { token: "t", unapplied: [] }, fetch, reload: () => void reloads++ });
+    expect(v.list()).toContain("You said it is product: choose its feature.");
+    v.touch({ "data-action": "arch-back", "data-k": "0" });
+    await wait();
+    v.touch({ "data-action": "arch-out", "data-a": `${W}src/main.ts` });
+    await wait();
+    const one = { url: "/api/edit", type: "not_product", brain: "front" };
+    expect(requests).toEqual([{ ...one, file: "repo-web:vite.config.ts", entry: "repo-web:vite.config.ts", reason: "product" }, { ...one, file: "repo-web:src/main.ts", entry: "repo-web:src/main.ts", reason: null }]);
+    expect(reloads).toBe(2);
+  });
+
   it("what is marked as not product is counted and explained, also with the list empty and on the static page", () => {
     const d = { ...data(), notProduct: [{ e: "front/repo-web:scripts", m: "script", n: 2, c: 0 }, { e: "front/repo-web:tools/viejo.ts", m: "other", n: 0, c: 0 }] };
     const v = mount(d);
