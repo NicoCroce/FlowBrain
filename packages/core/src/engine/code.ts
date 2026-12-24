@@ -78,9 +78,11 @@ export interface CodeIndex {
   /** Code of a wrapper (`repo:path#Symbol`) → the pieces it registers and which endpoints they wrap. */
   wrappedVia: Map<string, Array<{ name: string; role: string; evidence: string; endpoints: string[] }>>;
   /** Endpoint → methods that call it over HTTP (from any repo), with their evidence. */
-  endpointCall: Map<string, Array<{ key: string; evidence: string }>>;
+  endpointCall: Map<string, Array<{ key: string; evidence: string; origin?: string }>>;
+  /** What the code calls outside, publishes or consumes, by method. `origin`, here and in the two around it: only if FlowBrain did not read it itself. */
+  outside: Array<{ key: string; verb: string; to: string; evidence: string; origin?: string }>;
   /** Table → methods that read or write it, with their evidence. */
-  touchTable: Map<string, Array<{ key: string; verb: string; evidence: string }>>;
+  touchTable: Map<string, Array<{ key: string; verb: string; evidence: string; origin?: string }>>;
   /** Table accesses of the index, and how many say which columns they read or write. */
   accesses: { total: number; withColumns: number };
   /** HTTP calls the index could not join to an endpoint (`pending` of the extraction). */
@@ -144,10 +146,12 @@ export interface FileData {
 }
 
 const key = (file: string, symbol: string) => `${file}#${symbol}`;
-const parts = (k: string) => {
+export const parts = (k: string) => {
   const i = k.lastIndexOf("#");
   return { file: k.slice(0, i), symbol: k.slice(i + 1) };
 };
+
+const declaredBy = (a: { origin?: string }) => (a.origin && a.origin !== "parser" ? { origin: a.origin } : {});
 
 /** Builds the index from the contents of the `_build` JSONs (those that cannot be read are ignored). */
 export function createCodeIndex(graph: Graph, cards: Card[], files: string[], extractions: string[]): CodeIndex {
@@ -214,8 +218,9 @@ export function createCodeIndex(graph: Graph, cards: Card[], files: string[], ex
       if (!x.endpoints.includes(n.id)) x.endpoints.push(n.id);
     }
   }
-  const callEndpoint = new Map<string, Array<{ key: string; evidence: string }>>();
-  const tableTouch = new Map<string, Array<{ key: string; verb: string; evidence: string }>>();
+  const callEndpoint: CodeIndex["endpointCall"] = new Map();
+  const tableTouch: CodeIndex["touchTable"] = new Map();
+  const outside: CodeIndex["outside"] = [];
   const alreadyCalls = new Set<string>(), alreadyTouches = new Set<string>();
   const accesses = { total: 0, withColumns: 0 };
   const byFile = new Map<string, FileData>();
@@ -251,19 +256,24 @@ export function createCodeIndex(graph: Graph, cards: Card[], files: string[], ex
       // Dedup with a Set (H9, dec. 303): before, a linear search per edge, quadratic on a heavily called endpoint.
       if (!alreadyCalls.has(`${a.endpoint}\u0000${k}`)) {
         alreadyCalls.add(`${a.endpoint}\u0000${k}`);
-        list.push({ key: k, evidence: a.evidence });
+        list.push({ key: k, evidence: a.evidence, ...declaredBy(a) });
       }
       callEndpoint.set(a.endpoint, list);
     }
-    if (a.verb !== "reads_from" && a.verb !== "writes_to") continue;
+    const isAccess = a.verb === "reads_from" || a.verb === "writes_to";
+    if (!isAccess && (a.endpoint || (a.verb !== "calls" && a.verb !== "publishes_to" && a.verb !== "consumes_from"))) continue;
     const m = /^([^#]+)#L(\d+)/.exec(a.evidence);
     const e = m ? structure.get(m[1]!) : undefined;
     const s = e ? lineSymbol(e, Number(m![2])) : null;
     const k = s ? key(m![1]!, s.name) : a.evidence;
+    if (!isAccess) {
+      outside.push({ key: k, verb: a.verb, to: a.to, evidence: a.evidence, ...declaredBy(a) });
+      continue;
+    }
     const touchList = tableTouch.get(a.to) ?? [];
     if (!alreadyTouches.has(`${a.to}\u0000${k}\u0000${a.verb}`)) {
       alreadyTouches.add(`${a.to}\u0000${k}\u0000${a.verb}`);
-      touchList.push({ key: k, verb: a.verb, evidence: a.evidence });
+      touchList.push({ key: k, verb: a.verb, evidence: a.evidence, ...declaredBy(a) });
     }
     tableTouch.set(a.to, touchList);
   }
@@ -305,7 +315,7 @@ export function createCodeIndex(graph: Graph, cards: Card[], files: string[], ex
   }
   const joinedCalls = [...joined.values()].sort((a, b) => cmp(a.evidence, b.evidence));
   pendingCalls.sort((a, b) => cmp(a.evidence, b.evidence) || cmp(a.reference, b.reference));
-  return { ...(previousIndex.length ? { previousIndex: previousIndex.sort(cmp) } : {}), cards: new Map(cards.map((f) => [f.id, f])), dependencies: graphDependencies(graph, cards), structure: structure, walker: walker, commits, dirty: dirty, dirtyFiles, roots: roots, current: {}, callers: callers, use: use, noReferences: withoutReferences, byName: byName, handler: handler, wrappers: wrappers, wrappedVia: wrapsBy, accesses: accesses, endpointCall: callEndpoint, touchTable: tableTouch, pendingCalls: pendingCalls, byFile: byFile, joinedCalls: joinedCalls, callFields: callFields, noFields: withoutFields };
+  return { ...(previousIndex.length ? { previousIndex: previousIndex.sort(cmp) } : {}), cards: new Map(cards.map((f) => [f.id, f])), dependencies: graphDependencies(graph, cards), structure: structure, walker: walker, commits, dirty: dirty, dirtyFiles, roots: roots, current: {}, callers: callers, use: use, noReferences: withoutReferences, byName: byName, handler: handler, wrappers: wrappers, wrappedVia: wrapsBy, accesses: accesses, endpointCall: callEndpoint, outside, touchTable: tableTouch, pendingCalls: pendingCalls, byFile: byFile, joinedCalls: joinedCalls, callFields: callFields, noFields: withoutFields };
 }
 
 /**
@@ -335,15 +345,15 @@ export function indexNotices(ix: CodeIndex): string[] {
 
 // ------------------------------------------------------------------ utilities
 
-function index(ctx: Context): CodeIndex {
+export function index(ctx: Context): CodeIndex {
   if (!ctx.code) throw new QueryError("invalid_parameter", "there is no code index: run `flowbrain index <repo>` and `flowbrain compile`");
   return ctx.code;
 }
 const short = (c: string) => c.slice(0, 12);
-const versions = (ix: CodeIndex) => Object.fromEntries(Object.entries(ix.commits).map(([r, c]) => [r, short(c)]));
+export const versions = (ix: CodeIndex) => Object.fromEntries(Object.entries(ix.commits).map(([r, c]) => [r, short(c)]));
 const name = (ctx: Context, id: string) => ctx.node.get(id)?.name ?? id;
 /** `repo:path#Class.method` + line → as an evidence cites it: `Class.method @ repo:path#Ln`. */
-const cites = (ix: CodeIndex, k: string, line?: number) => {
+export const cites = (ix: CodeIndex, k: string, line?: number) => {
   const { file: file, symbol: symbol } = parts(k);
   const l = line ?? ix.structure.get(file)?.symbols.find((s) => s.name === symbol)?.line;
   return `${symbol} @ ${file}${l ? `#L${l}` : ""}`;
@@ -371,7 +381,7 @@ export function adjustList<T extends Record<string, unknown>>(r: T, fields: (key
   return (omitted ? { ...copy, truncated: true, omitted: omitted } : copy) as T & { truncated?: true; omitted?: number };
 }
 
-function resolveEndpoints(ctx: Context, ref: string): string[] {
+export function resolveEndpoints(ctx: Context, ref: string): string[] {
   if (ctx.node.get(ref)?.type === "endpoint") return [ref];
   const m = ENDPOINT_REF.exec(ref);
   const method = m ? m[1]! : null;
@@ -389,7 +399,7 @@ function resolveEndpoints(ctx: Context, ref: string): string[] {
 }
 
 /** Symbol by `repo:path#Symbol`, `path#Symbol` or name (`Class.method`, `function`, `Class` → all its methods). */
-function resolveSymbol(ix: CodeIndex, ref: string): string[] {
+export function resolveSymbol(ix: CodeIndex, ref: string): string[] {
   const withFile = /^(.+)#([^#]+)$/.exec(ref);
   let keys: string[];
   if (withFile) {
@@ -441,7 +451,7 @@ function endpointsWrapped(ix: CodeIndex, ea: ReturnType<typeof wrapperEntries>):
   return [...ix.wrappers].filter(([, ws]) => ws.some((w) => evs.has(`${w.name}\u0000${w.evidence}`))).map(([ep]) => ep).sort(cmp);
 }
 
-function suggestions(ix: CodeIndex, ref: string): string[] {
+export function suggestions(ix: CodeIndex, ref: string): string[] {
   const q = normalize(ref.replace(/^.*#/, ""));
   return [...ix.byName.keys()].filter((n) => normalize(n).includes(q)).sort(cmp).slice(0, 8);
 }
@@ -973,7 +983,7 @@ type ScreenAttributes = {
  * Screen by id, by `screen /path`, by a front path that matches a screen (and no endpoint),
  * or by its component's name. `null` if the reference does not look like a screen.
  */
-function resolveScreen(ctx: Context, ref: string): GraphNode | null {
+export function resolveScreen(ctx: Context, ref: string): GraphNode | null {
   const n = ctx.node.get(ref);
   if (n) return n.type === "screen" ? n : null;
   const screens = ctx.graph.nodes.filter((x) => x.type === "screen");

@@ -1,4 +1,5 @@
 import { cmp } from "../canonical.js";
+import { pathBetween, type PathParams } from "./path.js";
 import { drift, feature, impactOf, infra, screen, parity, whoCalls, walk, risk } from "./code.js";
 import type { Context } from "./context.js";
 import { fidelity } from "./fidelity.js";
@@ -59,6 +60,7 @@ const TOOLS: Record<string, (ctx: Context, a: never) => unknown> = {
   risk: risk,
   drift: drift,
   parity: parity,
+  path: (ctx: Context, a: PathParams) => pathBetween([{ name: null, ctx }], [], a),
   fidelity: fidelity,
 };
 

@@ -37,6 +37,7 @@ Grafo de conocimiento de un sistema de software, hecho para que un agente de có
 | Qué se rompe si cambio esto (y de qué depende) | `impact` | `flowbrain impact <pieza>` |
 | Qué tan riesgoso es este diff | `risk` | `git diff \| flowbrain risk --diff -` |
 | Quién llama a este método | `who_calls` | `flowbrain callers <Clase.metodo>` |
+| Cómo se relacionan dos piezas, salto por salto | `path` | `flowbrain path <desde> <hasta>` |
 | Por dónde viaja un dato entre servicios | `trace` | `flowbrain trace --from <x>` |
 | Qué recibe y devuelve un endpoint | `contract_of` | `flowbrain contract <nodo>` |
 | Llamadas sin endpoint y endpoints sin uso | `drift` | `flowbrain drift` |

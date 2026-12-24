@@ -16,6 +16,9 @@ import { readGraph,
   type FidelityParams,
   endpointContract,
   crossImpact,
+  pathBetween,
+  type PathCrossing,
+  type PathParams,
   unconfirmedMark,
   impactOf,
   readRegistry,
@@ -70,7 +73,7 @@ function names(folder: string): string {
  * communication active with it) a light version is read, for hints and crossings. The registry is re-read when it changes:
  * turning communication on or off requires neither restarting the server nor reindexing.
  */
-export function createMulti(folder: string, options: { cwd?: string; sync?: (root: string) => Promise<unknown> } = {}): Multi & { connections(brain?: string): Promise<unknown>; registry(): Promise<Registry>; changedIn: NonNullable<Multi["changedIn"]>; cross(brain?: string): Promise<CrossDrift> } {
+export function createMulti(folder: string, options: { cwd?: string; sync?: (root: string) => Promise<unknown> } = {}): Multi & { connections(brain?: string): Promise<unknown>; registry(): Promise<Registry>; changedIn: NonNullable<Multi["changedIn"]>; cross(brain?: string): Promise<CrossDrift>; path: NonNullable<Multi["path"]> } {
   let reg: { m: number; r: Registry } | null = null;
   const registry = async () => {
     const m = await mtime(join(folder, REGISTRY_FILE));
@@ -343,6 +346,24 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
         return { ctx, svc: match ? match.svc : ref, brain: c.name };
       };
       return parityBetween(await side(args.old), await side(args.new), args.budget_tokens);
+    },
+    /** The path between two pieces, each in any brain: through the calls another brain serves and the components it lends. */
+    async path(args: PathParams, name?: string) {
+      const r = await registry();
+      const own = name ? (await choose(name)).c : current(r);
+      const { crossings, uses } = await allOf(r);
+      const brains: Array<{ name: string; ctx: Context }> = [], notIndexed: string[] = [];
+      for (const b of r.brains) {
+        const ctx = (await mtime(join(b.root, "_build/graph.json"))) ? await loader(b.root)() : null;
+        // One without code cannot be walked, but it does not stop the others.
+        if (ctx?.code) brains.push({ name: b.name, ctx });
+        else notIndexed.push(b.name);
+      }
+      const crosses: PathCrossing[] = [
+        ...crossings.crossings.map((x) => ({ from: x.from, toward: { brain: x.toward.brain, id: x.toward.endpoint }, verb: "calls", ...unconfirmedMark(x) })),
+        ...uses().components.map((x) => ({ from: x.from, toward: { brain: x.toward.brain, id: x.toward.component }, verb: "uses" })),
+      ];
+      return { result: { ...pathBetween(brains, crosses, args, own?.name), ...(notIndexed.length ? { notIndexed } : {}) }, contexts: brains.map((b) => b.ctx) };
     },
     async cross(name?: string) {
       const { r, c } = await choose(name);

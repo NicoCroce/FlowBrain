@@ -1952,3 +1952,12 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Un commit que no cambia el código no deja el índice viejo:** un merge vacío ya no avisa ni dispara un reindexado.
    - **Si git no puede comparar** (sin git, un commit que ya no existe), queda el aviso anterior por repo; no se dice que nada cambió.
    - **No hay que reindexar** y el contrato del MCP sigue en 2. Un índice hecho con cambios sin commitear por una versión anterior los nombra como cambiados hasta el próximo indexado.
+395. **2026-12-24 · `path` dice cómo se relacionan dos piezas cualesquiera, salto por salto.** `trace` con destino solo seguía relaciones de datos del grafo, sin pasar por los métodos ni por otro cerebro. `path <desde> <hasta>` (MCP y terminal) une pantalla, funcionalidad, endpoint, método, tabla, cola, externo, componente o archivo, y cruza cerebros. `trace` queda como estaba.
+   - **Cada salto trae su línea y su confianza**, y `weakest` nombra el menos seguro, para abrir ese primero.
+   - **Primero lo seguro.** Busca por lo que el código siempre hace. Si eso no une las piezas, suma lo que ocurre solo si algo falla, las implementaciones que no se pudieron elegir, los cruces sin conexión declarada, la navegación y los tipos; al final, lo que el grafo sabe solo de la pieza entera. Así un atajo dudoso no tapa la cadena real, y cada salto de esos va marcado.
+   - **Leer y escribir una tabla son dos respuestas:** si existen las dos, van las dos.
+   - **Si ninguna llega a la otra**, dice dónde se encuentran: algo que ambas usan (una tabla antes que una función auxiliar) o algo que usa a ambas. Compartir servicio o repo no cuenta como relación.
+   - **Si no encuentra nada, no afirma que no exista:** `unreadCalls` lista las llamadas que no se pudieron leer y por donde podría faltar un camino.
+   - **Muestra el camino más corto**, no todos: `otherPathsThisLong` cuenta los igual de cortos. Para ver todo lo que pasa por una pieza está `traceability`.
+   - Pasar por un ejecutor genérico respeta qué caso se le dio (dec. 259).
+   - No hay que reindexar y el contrato del MCP sigue en 2: solo se agrega una herramienta.

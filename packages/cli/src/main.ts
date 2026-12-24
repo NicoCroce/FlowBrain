@@ -42,6 +42,7 @@ import {
   infra,
   risk,
   whoCalls,
+  pathBetween,
   walk,
   screen,
   parity,
@@ -177,6 +178,8 @@ Commands:
   traverse <node> [--verbs a,b] [--direction out|in|both] [--depth n]
   contract <node> [--endpoint "METHOD /path"]
   trace --from <node|URL|path|file> [--to <node>]
+  path <from> <to>                         how two pieces are related (screen, feature, endpoint, method, table, queue,
+                                           file…): the shortest path, hop by hop with its line; crosses brains
   feature <id|name> [--guide]         compact card: endpoints, consumption, data, relations, shared domain;
                                             --guide prints how to deduce and complete the features (for the model)
   specs [id|name] [--state propuesta|confirmada]     business and product specifications: with no argument, how many
@@ -323,6 +326,8 @@ Comandos:
   traverse <nodo> [--verbs a,b] [--direction out|in|both] [--depth n]
   contract <nodo> [--endpoint "MÉTODO /ruta"]
   trace --from <nodo|URL|ruta|archivo> [--to <nodo>]
+  path <desde> <hasta>                     cómo se relacionan dos piezas (pantalla, funcionalidad, endpoint, método, tabla,
+                                           cola, archivo…): el camino más corto, salto por salto con su línea; cruza cerebros
   feature <id|nombre> [--guide]       ficha compacta: endpoints, consumo, datos, relaciones, dominio compartido;
                                             --guide imprime cómo deducir y completar las funcionalidades (para el modelo)
   specs [id|nombre] [--state propuesta|confirmada]   especificaciones de negocio y de producto: sin argumento, cuántas tiene
@@ -905,6 +910,12 @@ export async function execute(
       const b = o.budget === undefined ? undefined : o.budget === "none" ? null : whole(o.budget, "--budget");
       return { code: 0, stdout: stringifyCanonical(await createMulti(registryRoot, { cwd }).parity({ old: arg, new: positionals[2], ...(b !== undefined ? { budget_tokens: b } : {}) }, o.brain)), stderr: "" };
     }
+    if (command === "path" && registryRoot) {
+      // Each piece can be in its own brain: the path crosses them.
+      if (!arg || !positionals[2]) throw new QueryError("invalid_parameter", PATH_USAGE());
+      const { result, contexts } = await createMulti(registryRoot, { cwd }).path({ from: arg, to: positionals[2] }, o.brain);
+      return { code: 0, stdout: stringifyCanonical(withChanges(result, contexts.flatMap((c) => (c.code ? changedRepos(c.code) : [])), [])), stderr: "" };
+    }
     if (registryRoot && command === "status" && !o.brain) {
       // With several brains and no --brain: the status of each one, instead of asking you to choose.
       const registry = await readRegistry(root);
@@ -1273,6 +1284,10 @@ export async function execute(
         result = risk(ctx, q("risk", { ...opt("diff", diff), ...(files.length ? { files: files } : {}), ...opt("repo", o.repo), ...opt("depth", whole(o.depth, "--depth")), ...opt("budget_tokens", common.budget_tokens) }));
         break;
       }
+      case "path":
+        if (!arg || !positionals[2]) throw new QueryError("invalid_parameter", PATH_USAGE());
+        result = pathBetween([{ name: null, ctx }], [], { from: arg, to: positionals[2] });
+        break;
       case "parity":
         if (!arg || !positionals[2]) throw new QueryError("invalid_parameter", L("usage: flowbrain parity <old-svc> <new-svc>", "uso: flowbrain parity <svc-viejo> <svc-nuevo>"));
         result = parity(ctx, { old: arg, new: positionals[2], ...opt("budget_tokens", common.budget_tokens) });
@@ -1383,7 +1398,9 @@ export function errorMessage(e: unknown, env: NodeJS.ProcessEnv = process.env): 
 }
 
 /** The query commands of the final `switch` of `execute`: those that load the graph. One that is not there does not exist. */
-const QUERIES = new Set(["search", "traverse", "contract", "trace", "feature", "flow", "screen", "callers", "impact", "risk", "parity", "specs", "unassigned", "fidelity", "calls", "coverage", "drift", "infra", "eval", "context"]);
+const QUERIES = new Set(["search", "traverse", "contract", "trace", "path", "feature", "flow", "screen", "callers", "impact", "risk", "parity", "specs", "unassigned", "fidelity", "calls", "coverage", "drift", "infra", "eval", "context"]);
+
+const PATH_USAGE = () => L("usage: flowbrain path <from> <to>", "uso: flowbrain path <desde> <hasta>");
 
 /** These measure the index itself, whatever changed later. */
 const NOT_DATED = new Set(["coverage", "calls"]);

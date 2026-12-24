@@ -21,6 +21,8 @@ import {
   infra,
   paginate,
   whoCalls,
+  pathBetween,
+  type PathParams,
   walk,
   screen,
   parity,
@@ -179,6 +181,7 @@ export const INSTRUCTIONS = [
   "- Endpoints nobody calls or calls nobody serves: drift.",
   "- What is left to migrate from one service to another: parity.",
   "- Where a piece of data travels between services: trace.",
+  "- How two pieces are related (does this screen end up writing that table? what do these two methods share?): path.",
   "- The full end-to-end chain through any node (feature → screen → hook → endpoint → method → table, both directions, flow relations only): traceability.",
   "- How a service is built, deployed and configured (image, pipeline, environment variables, proxy, Kubernetes, Helm, Terraform, serverless): infra.",
   "- Neighbors of a node by relation type: walk_graph.",
@@ -223,6 +226,8 @@ export interface Multi {
   connections(brain?: string): Promise<unknown>;
   /** Parity between two services that may be in different brains (`brain/svc-x`). */
   parity(args: { old: string; new: string; budget_tokens?: number | null }, brain?: string): Promise<unknown>;
+  /** The path between two pieces, each in any brain, and the contexts it was read from. */
+  path?(args: PathParams, brain?: string): Promise<{ result: unknown; contexts: Context[] }>;
   /** What crosses between brains seen from one: which calls another brain serves. For the gaps of `traceability`. */
   cross?(brain?: string): Promise<TraceCrossings>;
 }
@@ -396,6 +401,28 @@ export function createServer(get: () => Promise<Context>, multi?: Multi): McpSer
   );
 
   const budget = paginated;
+
+  server.registerTool(
+    "path",
+    {
+      description:
+        "How two pieces are related: the shortest path between any two (screen, feature, endpoint, method, table, queue, external, component, file), method by method, each hop with its verb, `ev` and confidence, across brains. `direction`: `from_to` or `to_from` (which one reaches the other); if neither does, `both_reach` (something both use) or `reached_by` (something that uses both), with `meetsAt`. To a table, one path that reads it and one that writes it, if both exist. `weakest` is the least certain hop: open that line first. `otherPathsThisLong` counts the ones just as short. `connected: false` means the index joins them in neither direction; `unreadCalls` are the calls where a path could be missing.",
+      inputSchema: {
+        from: z.string().min(1).describe("node id, \"METHOD /path\", /screen-path, Class.method, name or file; `brain/…` to say which brain"),
+        to: z.string().min(1).describe("the other piece, same format"),
+        ...budget,
+        ...brainParam,
+      },
+    },
+    async (a) => {
+      if (!multi?.path) return run("path", a, (ctx, args) => pathBetween([{ name: null, ctx }], [], args));
+      const { brain, budget_tokens, page, ...rest } = a;
+      return responder(async () => {
+        const { result, contexts } = await multi.path!(clean(rest), brain);
+        return withChanges(result, contexts.flatMap(changed), []);
+      }, { budget_tokens, page });
+    },
+  );
 
   server.registerTool(
     "traceability",
