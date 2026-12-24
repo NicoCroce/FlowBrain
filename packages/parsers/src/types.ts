@@ -398,6 +398,12 @@ export interface SchemaTable {
   file: string;
   line: number;
   columns: RawColumn[];
+  /**
+   * Only seen in a description of a database that exists somewhere else (Kysely's types, `schema.prisma` or Drizzle without the
+   * migration that creates it, a dump, models a tool generated): it lists all of it, whoever owns it, so being there does not
+   * say that this code has anything to do with the table (dec. 383 and 384).
+   */
+  mirror?: true;
   fks: Array<{ columns: string[]; table: string; refColumns: string[]; file: string; line: number }>;
 }
 
@@ -498,6 +504,8 @@ export interface Extraction {
   events?: RawEvent[];
   /** Database schema: tables with columns and foreign keys. */
   schema?: SchemaTable[];
+  /** Queries whose table is only known when they run (`selectFrom(table)`, `` `SELECT … FROM ${table}` ``): they are said, not guessed. */
+  unreadTables?: Array<{ package: string; file: string; line: number }>;
   /** Infrastructure: images, compose, pipelines, example variables and proxy. */
   infra?: RawInfra[];
   /** Declared type shapes, by package and name. */

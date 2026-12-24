@@ -4173,6 +4173,7 @@ function extract(repo: SourceRepo, progress?: (fraction: number) => void): Extra
       configNest(n, file, pkg);
       messages(n, file);
       entries(n, file, pkg, clients);
+      if (ts.isTemplateExpression(n)) sqlUnread(n);
       if (ts.isTaggedTemplateExpression(n)) {
         if (usesKysely && ts.isIdentifier(n.tag) && n.tag.text === "sql" && moduleOf(n.tag) === "kysely") sqlRaw(n);
         else sqlTagged(n);
@@ -4363,18 +4364,120 @@ function extract(repo: SourceRepo, progress?: (fraction: number) => void): Extra
       const u = unique(xs);
       return u.length ? { columns: u } : {};
     };
-    // Kysely: db.selectFrom("table as t"), .insertInto("table"), .innerJoin("other as o", …). Literals only.
+    /** The names a parameter can take when its type lists them: `(table: "club" | "country") => db.selectFrom(table)`. */
+    const listedNames = (id: ts.Identifier): string[] => {
+      for (let f: ts.Node | undefined = id.parent; f; f = f.parent) {
+        if (!ts.isFunctionLike(f)) continue;
+        const p = f.parameters.find((x) => ts.isIdentifier(x.name) && x.name.text === id.text);
+        if (!p) continue;
+        return (p.type && literalsOf(p.type)) ?? [];
+      }
+      return [];
+    };
+    /** The literals of a type (`"club" | "country"`, or an alias of that); `null` if it has anything else, such as `string` or `keyof DB`. */
+    const literalsOf = (t: ts.TypeNode, depth = 0): string[] | null => {
+      if (ts.isParenthesizedTypeNode(t)) return literalsOf(t.type, depth);
+      if (ts.isLiteralTypeNode(t)) return ts.isStringLiteral(t.literal) ? [t.literal.text] : null;
+      if (ts.isUnionTypeNode(t)) {
+        const xs = t.types.map((x) => literalsOf(x, depth));
+        return xs.every((x) => x !== null) ? (xs as string[][]).flat() : null;
+      }
+      const d = ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && depth < 3 ? declOf(t.typeName) : undefined;
+      return d && ts.isTypeAliasDeclaration(d) ? literalsOf(d.type, depth + 1) : null;
+    };
+    /**
+     * The tables an expression names: a literal, a constant that holds one, a parameter whose type lists them or a ternary of
+     * those. `null` if it is only known when it runs; empty if it is not a name (a subquery, a callback).
+     */
+    const namesOf = (e: ts.Expression, depth = 0): string[] | null => {
+      const l = withoutWrapper(e);
+      if (ts.isStringLiteralLike(l)) return [l.text];
+      if (ts.isConditionalExpression(l)) {
+        const a = namesOf(l.whenTrue, depth), b = namesOf(l.whenFalse, depth);
+        return a && b ? [...a, ...b] : null;
+      }
+      if (ts.isTemplateExpression(l)) return null;
+      // `TABLES[kind]`: every table the constant holds.
+      if (ts.isElementAccessExpression(l)) {
+        const d = declOf(l.expression), ini = d && ts.isVariableDeclaration(d) && d.initializer ? withoutWrapper(d.initializer) : undefined;
+        const xs = ini && ts.isObjectLiteralExpression(ini) ? ini.properties.map((p) => (ts.isPropertyAssignment(p) ? namesOf(p.initializer, depth + 1) : null)) : [null];
+        return xs.every((x) => x !== null) ? (xs as string[][]).flat() : null;
+      }
+      if (!ts.isIdentifier(l) && !ts.isPropertyAccessExpression(l)) return [];
+      const d = declOf(l);
+      const ini = d && (ts.isVariableDeclaration(d) || ts.isPropertyAssignment(d) || ts.isPropertyDeclaration(d)) ? d.initializer : undefined;
+      if (ini && depth < 3) return namesOf(ini, depth + 1);
+      const listed = ts.isIdentifier(l) ? listedNames(l) : [];
+      return listed.length ? listed : null;
+    };
+    /**
+     * `private insert(table: string, …)`: who calls it says the table, so the access is that of the line that calls. True if that
+     * says it all: nobody outside the file can call it and every call names its table.
+     */
+    const fromCallers = (e: ts.Expression, verb: "reads_from" | "writes_to"): boolean => {
+      const id = withoutWrapper(e), p = ts.isIdentifier(id) ? declOf(id) : undefined;
+      if (!p || !ts.isParameter(p) || p.dotDotDotToken || !ts.isFunctionLike(p.parent)) return false;
+      const fn = p.parent, at = fn.parameters.indexOf(p);
+      const owner: ts.Node = ts.isArrowFunction(fn) || ts.isFunctionExpression(fn) ? fn.parent : fn;
+      const name = (ts.isMethodDeclaration(owner) || ts.isFunctionDeclaration(owner) || ts.isVariableDeclaration(owner) || ts.isPropertyDeclaration(owner)) && owner.name && (ts.isIdentifier(owner.name) || ts.isPrivateIdentifier(owner.name)) ? owner.name : null;
+      if (!name) return false;
+      const has = (n: ts.Node, k: ts.SyntaxKind) => ts.canHaveModifiers(n) && !!ts.getModifiers(n)?.some((m) => m.kind === k);
+      const statement = ts.isVariableDeclaration(owner) ? owner.parent.parent : owner;
+      let all = ts.isMethodDeclaration(owner) || ts.isPropertyDeclaration(owner) ? ts.isPrivateIdentifier(name) || has(owner, ts.SyntaxKind.PrivateKeyword) : !has(statement, ts.SyntaxKind.ExportKeyword);
+      let calls = 0;
+      const look = (n: ts.Node): void => {
+        if (ts.isCallExpression(n) && declOf(n.expression) === owner) {
+          calls++;
+          const names = n.arguments[at] ? namesOf(n.arguments[at]!) : null;
+          if (!names?.length) all = false;
+          for (const m of names ?? []) if (/^\w+$/.test(m)) out.tables.push({ package: pkg, file, line: line(n), model: m, verb });
+        }
+        ts.forEachChild(n, look);
+      };
+      look(sf);
+      return all && calls > 0;
+    };
+    const unread = (n: ts.Node, e: ts.Expression, verb: "reads_from" | "writes_to") => {
+      if (fromCallers(e, verb)) return;
+      const at = line(n), xs = (out.unreadTables ??= []);
+      if (!xs.some((u) => u.file === file && u.line === at)) xs.push({ package: pkg, file, line: at });
+    };
+    /** SQL whose table is a `${…}`: `` `SELECT … FROM ${table}` ``. A fragment with its own SQL is not a name. */
+    const sqlUnread = (t: ts.TemplateExpression) => {
+      let before = t.head.text;
+      for (const s of t.templateSpans) {
+        if (/^\s*\(?\s*(?:(?:select|with)\b[\s\S]*\b(?:from|join)|insert\s+into|replace\s+into|delete\s+from|(?:insert|update|delete|merge)\b[\s\S]*\b(?:from|join|into)|update)\s+[`"[]?$/i.test(before) && (!/^\s*\(?\s*update\s+[`"[]?$/i.test(before) || /^[`"\]]?\s+(?:\w+\s+)?set\b/i.test(s.literal.text))) {
+          // `sql.table(name)`, `sql.raw(name)`, `Prisma.raw(name)`: the name is the argument.
+          // In a tagged template it is the only way to write one: anything else is another piece of SQL or a value.
+          const tag = ts.isTaggedTemplateExpression(t.parent) ? t.parent.tag.getText(sf) : null;
+          const call = ts.isCallExpression(s.expression) ? s.expression : null, callee = call?.expression.getText(sf) ?? "";
+          const wrapped = call?.arguments.length === 1 && (/(?:^|\.)(?:table|ref|raw|id|identifier|unsafe)$/.test(callee) || callee === tag);
+          if (!wrapped && (tag !== null || call)) {
+            before += " ? " + s.literal.text;
+            continue;
+          }
+          const e = wrapped ? call!.arguments[0]! : s.expression;
+          const names = namesOf(e) ?? [];
+          const verb = /\b(?:into|update|delete\s+from)\s+[`"[]?$/i.test(before) ? "writes_to" : "reads_from";
+          for (const n of names.map((x) => x.split(".").pop()!)) if (/^\w+$/.test(n) && !out.tables.some((t) => t.file === file && t.model === n && t.verb === verb)) out.tables.push({ package: pkg, file, line: line(s.expression), model: n, verb });
+          const d = declOf(s.expression), ini = d && ts.isVariableDeclaration(d) ? d.initializer : undefined;
+          const fragment = ts.isTaggedTemplateExpression(s.expression) || (!!ini && (ts.isTaggedTemplateExpression(ini) || ts.isTemplateExpression(ini)));
+          if (!fragment && !names.length) unread(s.expression, e, verb);
+        }
+        before += " ? " + s.literal.text;
+      }
+    };
+    // Kysely: db.selectFrom("table as t"), .insertInto("table"), .innerJoin("other as o", …), with what `namesOf` reads.
     const kysely = (call: ts.CallExpression): boolean => {
       const c = call.expression;
       if (!ts.isPropertyAccessExpression(c) || !Object.hasOwn(OPS_KYSELY, c.name.text)) return false;
       const arg = call.arguments[0];
       const literals = arg && ts.isArrayLiteralExpression(arg) ? arg.elements : arg ? [arg] : [];
       let some = false;
-      for (const l of literals) {
-        if (!ts.isStringLiteralLike(l)) continue;
-        const table = l.text.trim().split(/\s+as\s+/i)[0]!.split(".").pop()!;
+      for (const text of literals.flatMap((l) => namesOf(l) ?? (unread(l, l, OPS_KYSELY[c.name.text]!), []))) {
+        const table = text.trim().split(/\s+as\s+/i)[0]!.split(".").pop()!;
         if (!/^\w+$/.test(table)) continue;
-        out.tables.push({ package: pkg, file, line: line(call), model: table, verb: OPS_KYSELY[c.name.text]!, ...kyselyColumns(call, l.text) });
+        out.tables.push({ package: pkg, file, line: line(call), model: table, verb: OPS_KYSELY[c.name.text]!, ...kyselyColumns(call, text) });
         some = true;
       }
       return some;

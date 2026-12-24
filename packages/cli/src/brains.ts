@@ -1,7 +1,7 @@
-import { readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
-import { type BriefExtractorReport, bringOldFormat, oldFormatNotices, readExtractorReports, readGraph, readCards, writeAtomic, secretsNotice, maskWithReport, maskSecrets,REGISTRY_FILE, warn, loadNotProduct, type Progress, lightBrain, cmp, toPosix, sourcesContext, endpointContract, drift, crossDriftOf, filesFidelity, viewerCalls, viewerSymbols, CompileError, onlyInIndex, registryCrossings, answeredCalls, crossBrainUses, isRegistry, readRegistry, MAX_BRAINS, connectionsSummary, crossTraces, type Brain, type TraceSource, type LightBrain, type Contract, type Crossing, type NotProductMark, type Card, type Graph, type Registry } from "@flowbrain/core";
-import { draftDir } from "@flowbrain/indexer";
+import { type BriefExtractorReport, bringOldFormat, oldFormatNotices, readExtractorReports, readGraph, readCards, writeAtomic, secretsNotice, maskWithReport, maskSecrets,REGISTRY_FILE, warn, loadNotProduct, type Progress, lightBrain, leftOutTables, cmp, toPosix, sourcesContext, endpointContract, drift, crossDriftOf, filesFidelity, viewerCalls, viewerSymbols, CompileError, onlyInIndex, registryCrossings, answeredCalls, crossBrainUses, isRegistry, readRegistry, MAX_BRAINS, connectionsSummary, crossTraces, type Brain, type TraceSource, type LightBrain, type Contract, type Crossing, type NotProductMark, type Card, type Graph, type Registry } from "@flowbrain/core";
+import { draftDir, PENDING_SUMMARY } from "@flowbrain/indexer";
 import { writeIndex, merge, IGNORE, index, readRepo, PARSERS, slug, type ExtractorsOptions } from "@flowbrain/parsers";
 import { compileDirWithViewer, brainsViewer, brainsData, type ViewerBrain } from "@flowbrain/viewer";
 import { init } from "./init.js";
@@ -225,6 +225,8 @@ export interface BrainResult {
   secretsNotices?: string[];
   /** Pieces left with no relation after compiling, one line per type (dec. 325). */
   unlinkedNotices?: string[];
+  /** Tables of the database types this code never queries: how many, and what happened with the pages an earlier index gave them. */
+  unusedTables?: { total: number; unread: string[]; pending: string[]; removed: string[]; kept: string[] };
   /** How long it took, in milliseconds. */
   ms: number;
 }
@@ -255,8 +257,46 @@ async function promoteOnly(root: string, curated: boolean): Promise<{ promoted: 
   return { promoted: promoted, errors: errors };
 }
 
+/** A table page as `flowbrain draft` leaves it, with nothing anybody wrote: no summary, no relations, no text of its own. */
+function untouchedTablePage(text: string): boolean {
+  const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text);
+  if (!m || !/^type: table$/m.test(m[1]!) || !m[1]!.includes(`summary: "${PENDING_SUMMARY}"`)) return false;
+  if (m[1]!.split("\n").some((l) => !/^(?:id|type|name|summary|aliases): /.test(l))) return false;
+  const body = m[2]!.replace(/<!-- brain:backlinks:start -->[\s\S]*?<!-- brain:backlinks:end -->/, "").trim();
+  return /^# [^\n]+\n+Declared in `[^`\n]+`; no access detected yet\.\n+## Open questions\n+- Which database does it live in\?[^\n]*$/.test(body);
+}
+
+/**
+ * Removes the pages of tables this code never queries (`remove`), or says which ones would go. A page somebody completed, or that
+ * another page names, stays: `kept`.
+ */
+async function pruneTables(root: string, ids: string[], remove: boolean): Promise<{ pending: string[]; removed: string[]; kept: string[] }> {
+  const out = { pending: [] as string[], removed: [] as string[], kept: [] as string[] };
+  if (!ids.length) return out;
+  const pages: Array<[string, string]> = [];
+  for (const d of await readdir(root, { withFileTypes: true })) {
+    if (!d.isDirectory() || d.name === "_build") continue;
+    for (const f of await readdir(join(root, d.name), { recursive: true })) if (/\.(?:md|ya?ml)$/.test(f)) pages.push([join(d.name, f), await readFile(join(root, d.name, f), "utf8")]);
+  }
+  const text = new Map(pages);
+  // Which ids each page names, besides its own.
+  const wanted = new Set(ids), named = new Set<string>();
+  for (const [path, t] of pages) for (const m of t.replace(/<!-- brain:backlinks:start -->[\s\S]*?<!-- brain:backlinks:end -->/, "").matchAll(/\btable-[a-z0-9]+(?:-[a-z0-9]+)*/g)) if (wanted.has(m[0]) && basename(path) !== `${m[0]}.md`) named.add(m[0]);
+  for (const id of ids) {
+    const path = join("technology", `${id}.md`), t = text.get(path);
+    if (t === undefined || named.has(id) || !untouchedTablePage(t)) out.kept.push(id);
+    else if (!remove) out.pending.push(id);
+    else {
+      // Its draft too: the next run would turn it into a page again.
+      for (const [p] of pages) if (basename(p) === `${id}.md`) await rm(join(root, p));
+      out.removed.push(id);
+    }
+  }
+  return out;
+}
+
 /** Creates and indexes a brain: drafts → pages → each repo's index → second pass → compile. */
-export async function applyBrain(c: Brain, progress?: Progress, requested?: ExtractorsOptions): Promise<BrainResult> {
+export async function applyBrain(c: Brain, progress?: Progress, requested?: ExtractorsOptions, prune = false): Promise<BrainResult> {
   const start = Date.now();
   const res: BrainResult = { name: c.name, root: c.root, curated: c.curated, repos: [], nodes: 0, relations: 0, promoted: 0, drafts: 0, errors: [], ms: 0 };
   // How much each extractor returned before this run: the passes below overwrite the report.
@@ -293,16 +333,31 @@ export async function applyBrain(c: Brain, progress?: Progress, requested?: Extr
   }
   // Two passes: in the first each repo leaves its contracts; in the second calls are joined to endpoints of
   // any repo of the brain, regardless of the order in which they were indexed.
+  const unused = new Map<string, string | null>(), used = new Set<string>(), unread: string[] = [];
   for (let pass = 0; pass < 2; pass++) {
     for (const [i, r] of indexable.entries()) {
       returned(r.repo, i + 1, pass + 2);
       try {
         const ix = await index(r.path, c.root, { repo: r.repo, ...(progress ? { progress: progress } : {}), extractors });
+        if (pass === 0) {
+          for (const t of ix.unusedTables ?? []) unused.set(t.table, t.id ?? null);
+          unread.push(...(ix.unreadQueries ?? []));
+          for (const e of [...ix.edges, ...ix.accesses]) used.add(e.to);
+          for (const t of ix.files.schema ?? []) if (!ix.unusedTables?.some((u) => u.id === t.table)) used.add(t.table);
+        }
         if (pass === 1) res.extractorsNotices = [...(res.extractorsNotices ?? []), ...extractorNotices(ix)];
         await writeIndex(c.root, ix, pass === 1 ? { onMask: (a) => (res.secretsNotices ??= []).push(a) } : {});
       } catch (e) {
+        // A repo that could not be read may be the one that uses the tables: nothing is removed.
+        if (pass === 0) prune = false;
         if (pass === 1) res.repos.find((x) => x.path === r.path)!.error = (e as Error).message;
       }
+    }
+    // Between the two passes: the second one already indexes without the pages that go.
+    if (pass === 0 && unused.size) {
+      const ids = [...unused.values()].filter((id): id is string => id !== null && !used.has(id)).sort(cmp);
+      const p = await pruneTables(c.root, ids, prune);
+      res.unusedTables = { total: unused.size, unread, ...p };
     }
   }
   try {
@@ -324,12 +379,12 @@ export async function applyBrain(c: Brain, progress?: Progress, requested?: Extr
  * `flowbrain brains apply [name]`. A repo that fails is noted in its result and the rest go on.
  * `onFinish` receives each brain as soon as it finishes (to show its summary without waiting for the rest).
  */
-export async function apply(registry: Registry, only?: string, options: { progress?: Progress; onFinish?: (r: BrainResult) => void; extractors?: ExtractorsOptions } = {}): Promise<BrainResult[]> {
+export async function apply(registry: Registry, only?: string, options: { progress?: Progress; onFinish?: (r: BrainResult) => void; extractors?: ExtractorsOptions; prune?: boolean } = {}): Promise<BrainResult[]> {
   const out: BrainResult[] = [];
   const chosen = registry.brains.filter((c) => !only || c.name === only);
   for (const [i, c] of chosen.entries()) {
     warn(options.progress, { stage: "brain", brain: c.name, n: i + 1, of: chosen.length });
-    const r = await applyBrain(c, options.progress, options.extractors);
+    const r = await applyBrain(c, options.progress, options.extractors, options.prune);
     out.push(r);
     warn(options.progress, { stage: "brain_ready", brain: c.name, n: i + 1, of: chosen.length, ms: r.ms, failed: r.repos.filter((x) => x.error).length });
     options.onFinish?.(r);
@@ -394,7 +449,7 @@ async function analyzeRegistry(registry: Registry) {
     const features = await readCards(c.root);
     const dir = join(c.root, "_build/extraction");
     const extractions = await Promise.all((await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort(cmp).map((n) => readFile(join(dir, n), "utf8")));
-    const visible: ViewerBrain = { name: c.name, unreviewed: !c.curated, graph, features: features };
+    const visible: ViewerBrain = { name: c.name, unreviewed: !c.curated, graph, features: features, leftOut: leftOutTables(extractions) };
     visibleBrains.push(visible);
     const dirA = join(c.root, "_build/files");
     const files = await Promise.all((await readdir(dirA).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort(cmp).map((n) => readFile(join(dirA, n), "utf8")));

@@ -774,7 +774,7 @@ export type WalkStep = ReturnType<typeof step> & {
  */
 export interface WalkCrossings {
   /** Calls of this brain that an endpoint of another serves, by their evidence (`repo:path#Ln`). */
-  outgoing: Map<string, { brain: string; endpoint: string }>;
+  outgoing: Map<string, { brain: string; endpoint: string; unconfirmed?: true }>;
   /** What that endpoint executes in its brain, already as steps of `walk`; or why it cannot be followed. */
   follow(brain: string, endpoint: string): { steps: WalkStep[]; wrappedBy?: string[] } | { notFollowed: UnfollowedCrossing };
   /**
@@ -788,6 +788,7 @@ export interface WalkCrossings {
  * walked further up (two services that call each other); or its walk did not come out (nobody was found to serve it).
  */
 export type UnfollowedCrossing = "uncompiled" | "in_progress" | "no_walk";
+const unconfirmedNotice = (target: string) => `${target} is probable, not confirmed: no declared connection says this call goes there`;
 const unfollowedNotice = (target: string, brain: string, reason: UnfollowedCrossing) =>
   reason === "uncompiled"
     ? `calls ${target}, but brain ${brain} could not be loaded (not compiled): what that endpoint executes there is unknown, not empty`
@@ -825,6 +826,7 @@ function withCrossings(ix: CodeIndex, steps: WalkStep[], x: WalkCrossings | unde
     const m = /^([^#]+)#L(\d+)/.exec(ev);
     if (m) byFile.set(m[1]!, [...(byFile.get(m[1]!) ?? []), { line: Number(m[2]), target: `${d.brain}/${d.endpoint}` }]);
   }
+  const confirmed = new Set([...x.outgoing.values()].filter((d) => !d.unconfirmed).map((d) => `${d.brain}/${d.endpoint}`));
   const out: WalkStep[] = [];
   // The endpoints of other brains already expanded in this walk: their first step and what their whole walk touched.
   const facts = new Map<string, { first: WalkStep; touches: string[] }>();
@@ -876,7 +878,7 @@ function withCrossings(ix: CodeIndex, steps: WalkStep[], x: WalkCrossings | unde
       r.steps.forEach((h, i) => extra.push({ ...h, n: p.n + 1 + h.n, depth: p.depth + h.depth, brain: h.brain ?? brain, ...(i === 0 ? { via, ...(r.wrappedBy?.length ? { wrappedBy: r.wrappedBy } : {}) } : {}) }));
     }
     // "No table access was detected" was already removed; what could not be followed is added to the step's notice.
-    const notices = [...own, ...notFollowed];
+    const notices = [...own, ...targets.filter((d) => !confirmed.has(d)).map(unconfirmedNotice), ...notFollowed];
     out.push({ ...rest, touches: touches, ...(notices.length ? { notice: notices.join("; ") } : {}) });
     if (extra.length) open.push({ n: p.n, extra });
   }
@@ -1710,7 +1712,7 @@ export interface CrossDrift {
   /** Brains with active communication with this one. */
   neighbors: string[];
   /** Calls of this brain that an endpoint of another serves, by their evidence. */
-  outgoing: Map<string, { brain: string; endpoint: string }>;
+  outgoing: Map<string, { brain: string; endpoint: string; unconfirmed?: true }>;
   /** Endpoints of this brain that another calls: who (`brain/service`). */
   incoming: Map<string, Set<string>>;
   /** Calls that match endpoints of more than one brain and were joined to none, by their evidence. */
@@ -1907,13 +1909,14 @@ export function drift(ctx: Context, p: DriftParams) {
   const pathOf = (ref: string) => /^(\w+) (?:\$\{[^}]*\})?(\/\S*)$/.exec(ref);
   const pending = ix.pendingCalls.filter((l) => !p.node || l.from === p.node || endpoints.some((n) => svcOf(n.id) === p.node && l.reason.includes(String(n.attributes["path"]))));
   // Those served by another brain, by brain, with an example of each.
-  const outside = new Map<string, { calls: number; endpoints: Set<string>; examples: Array<{ call: string; endpoint: string; ev: string }> }>();
+  const outside = new Map<string, { calls: number; unconfirmed: number; endpoints: Set<string>; examples: Array<{ call: string; endpoint: string; ev: string; unconfirmed?: true }> }>();
   for (const l of pending) {
     const d = x?.outgoing.get(l.evidence);
     if (!d) continue;
-    const v = outside.get(d.brain) ?? outside.set(d.brain, { calls: 0, endpoints: new Set(), examples: [] }).get(d.brain)!;
+    const v = outside.get(d.brain) ?? outside.set(d.brain, { calls: 0, unconfirmed: 0, endpoints: new Set(), examples: [] }).get(d.brain)!;
     v.calls++;
-    if (!v.endpoints.has(d.endpoint) && v.examples.length < 5) v.examples.push({ call: l.reference, endpoint: d.endpoint, ev: l.evidence });
+    if (d.unconfirmed) v.unconfirmed++;
+    if (!v.endpoints.has(d.endpoint) && v.examples.length < 5) v.examples.push({ call: l.reference, endpoint: d.endpoint, ev: l.evidence, ...(d.unconfirmed ? { unconfirmed: true as const } : {}) });
     v.endpoints.add(d.endpoint);
   }
   const disputed = pending.filter((l) => x?.disputed.has(l.evidence)).map((l) => ({ from: l.from, call: l.reference, ev: l.evidence, candidates: x!.disputed.get(l.evidence)! }));
@@ -1941,7 +1944,7 @@ export function drift(ctx: Context, p: DriftParams) {
     ...(x
       ? {
           connectedTo: x.neighbors,
-          handledInOtherBrains: [...outside.entries()].sort(([a], [b]) => cmp(a, b)).map(([brain, v]) => ({ brain: brain, calls: v.calls, endpoints: v.endpoints.size, examples: v.examples })),
+          handledInOtherBrains: [...outside.entries()].sort(([a], [b]) => cmp(a, b)).map(([brain, v]) => ({ brain: brain, calls: v.calls, ...(v.unconfirmed ? { unconfirmed: v.unconfirmed } : {}), endpoints: v.endpoints.size, examples: v.examples })),
           ...(disputed.length ? { disputedAcrossBrains: disputed } : {}),
           ...(x.internal?.size ? { serviceInternal: pending.filter((l) => x.internal!.has(l.evidence)).length } : {}),
         }

@@ -252,9 +252,15 @@ export interface Crossing {
   from: { brain: string; svc: string; evidence: string; screens: string[]; screensByBackend?: string[] };
   /** Which endpoint serves it, in the other brain. */
   toward: { brain: string; endpoint: string };
-  /** The connection between those two services is declared in the registry. */
+  /**
+   * The connection between those two services is declared in the registry. If not, the crossing is only probable: that brain
+   * is the only one indexed that serves that method and path, and nothing says the call goes there (dec. 382).
+   */
   declared: boolean;
 }
+
+/** The mark of a crossing no declared connection confirms, for whoever answers with it. */
+export const unconfirmedMark = (x: Pick<Crossing, "declared">): { unconfirmed?: true } => (x.declared ? {} : { unconfirmed: true });
 
 /** A call that could be for more than one brain: it matches an endpoint in each and nothing says which one it goes to. */
 export interface Disputed {
@@ -319,7 +325,8 @@ const candidates = (target: LightBrain, method: string, path: string, svcs: Set<
  *
  * - If the calling service has declared connections that apply to the call (without `by`, or with a `by` contained
  *   in the URL base), only the declared services are searched.
- * - If it has declared connections toward a brain but none applies to this call, it is not for that brain.
+ * - If it has declared connections toward a brain but none applies to this call, it is not for that brain; but if that
+ *   brain serves it as well as the others or better, it is not for the others either: it stays in `acrossBrains`.
  * - With nothing declared, all are searched. Method and path are not enough to know which server a call goes to: if it
  *   matches an endpoint in more than one brain, it is not joined to any and stays in `acrossBrains`.
  */
@@ -346,10 +353,18 @@ export function crossingsFrom(origin: LightBrain, targets: LightBrain[], connect
     const applicable = own.filter((c) => c.by === null || p.base.includes(c.by));
     let unique: Array<{ target: string; endpoint: string; score: number }> = [];
     let several = false;
+    // What a brain ruled out by its declared connections would serve: it does not take the call, but it does not give it away either.
+    const ruledOut: typeof unique = [];
     for (const d of targets) {
       const here = applicable.filter((c) => c.toward.brain === d.name);
       // With something declared that applies, only those targets; if this brain has declared ones and none applies, it is not for here.
-      if (applicable.length ? !here.length : own.some((c) => c.toward.brain === d.name)) continue;
+      if (applicable.length ? !here.length : own.some((c) => c.toward.brain === d.name)) {
+        if (!applicable.length) {
+          const { eps, score } = candidatesWithScore(d, p.method, p.path, null);
+          if (eps.length) ruledOut.push({ target: d.name, endpoint: eps[0]!.id, score });
+        }
+        continue;
+      }
       const { eps: cs, score: score } = candidatesWithScore(d, p.method, p.path, here.length ? new Set(here.map((c) => c.toward.svc)) : null);
       if (cs.length === 1) unique.push({ target: d.name, endpoint: cs[0]!.id, score: score });
       else if (cs.length > 1) several = true;
@@ -357,6 +372,9 @@ export function crossingsFrom(origin: LightBrain, targets: LightBrain[], connect
     // Between brains the most specific match also wins; if they tie, it stays in dispute.
     const best = Math.max(0, ...unique.map((u) => u.score));
     unique = unique.filter((u) => u.score === best);
+    // Ruling out the brain that serves it as well or better does not make the next one right: `POST /login` with an unknown
+    // base was pinned on another back's `/api/auth/login`. It stays in dispute until a connection says which one (dec. 381).
+    if (unique.length) unique.push(...ruledOut.filter((u) => u.score >= best));
     if (several) ambiguous++;
     else if (unique.length === 1) out.push({ from: { brain: origin.name, svc: p.from, evidence: p.evidence, screens: p.screens, ...(p.screensByBackend ? { screensByBackend: p.screensByBackend } : {}) }, toward: { brain: unique[0]!.target, endpoint: unique[0]!.endpoint }, declared: applicable.length > 0 });
     else if (unique.length > 1) brainsBetween.push({ brain: origin.name, svc: p.from, evidence: p.evidence, method: p.method, path: p.path, base: p.base, candidates: unique.map((u) => `${u.target}/${u.endpoint}`) });
@@ -368,9 +386,9 @@ export function crossingsFrom(origin: LightBrain, targets: LightBrain[], connect
 export interface CrossImpact {
   brain: string;
   features: Array<{ id: string; name: string; screens: number }>;
-  screens: Array<{ id: string; endpoints: string[]; ev: string }>;
+  screens: Array<{ id: string; endpoints: string[]; ev: string; unconfirmed?: true }>;
   /** Calls that leave no screen (a job, another back): affected, but their reach stays in that brain. */
-  services: Array<{ svc: string; endpoint: string; ev: string }>;
+  services: Array<{ svc: string; endpoint: string; ev: string; unconfirmed?: true }>;
 }
 
 /**
@@ -380,17 +398,19 @@ export interface CrossImpact {
  */
 export function crossImpact(brain: string, endpoints: Iterable<string>, crossings: Crossing[], brains: LightBrain[]): CrossImpact[] {
   const eps = new Set(endpoints);
-  const by = new Map<string, { screens: Map<string, { endpoints: Set<string>; ev: string }>; services: Map<string, { svc: string; endpoint: string; ev: string }> }>();
+  const by = new Map<string, { screens: Map<string, { endpoints: Set<string>; ev: string; sure: boolean }>; services: Map<string, { svc: string; endpoint: string; ev: string; unconfirmed?: true }> }>();
   for (const x of crossings) {
     if (x.toward.brain !== brain || !eps.has(x.toward.endpoint) || x.from.brain === brain) continue;
     const b = by.get(x.from.brain) ?? by.set(x.from.brain, { screens: new Map(), services: new Map() }).get(x.from.brain)!;
     if (!x.from.screens.length) {
       const k = `${x.from.svc}\u0000${x.toward.endpoint}`;
-      if (!b.services.has(k)) b.services.set(k, { svc: x.from.svc, endpoint: x.toward.endpoint, ev: x.from.evidence });
+      if (!b.services.has(k)) b.services.set(k, { svc: x.from.svc, endpoint: x.toward.endpoint, ev: x.from.evidence, ...unconfirmedMark(x) });
+      else if (x.declared) delete b.services.get(k)!.unconfirmed;
     }
     for (const p of x.from.screens) {
-      const v = b.screens.get(p) ?? b.screens.set(p, { endpoints: new Set(), ev: x.from.evidence }).get(p)!;
+      const v = b.screens.get(p) ?? b.screens.set(p, { endpoints: new Set(), ev: x.from.evidence, sure: false }).get(p)!;
       v.endpoints.add(x.toward.endpoint);
+      if (x.declared) v.sure = true;
     }
   }
   return [...by.entries()]
@@ -402,7 +422,7 @@ export function crossImpact(brain: string, endpoints: Iterable<string>, crossing
       return {
         brain: name,
         features: [...feats.values()].sort((x, y) => y.screens - x.screens || cmp(x.id, y.id)),
-        screens: [...b.screens.entries()].map(([id, v]) => ({ id, endpoints: [...v.endpoints].sort(cmp), ev: v.ev })).sort((x, y) => y.endpoints.length - x.endpoints.length || cmp(x.id, y.id)),
+        screens: [...b.screens.entries()].map(([id, v]) => ({ id, endpoints: [...v.endpoints].sort(cmp), ev: v.ev, ...unconfirmedMark({ declared: v.sure }) })).sort((x, y) => y.endpoints.length - x.endpoints.length || cmp(x.id, y.id)),
         services: [...b.services.values()].sort((x, y) => cmp(x.svc + x.endpoint, y.svc + y.endpoint)),
       };
     });
@@ -556,7 +576,8 @@ export function crossTraces(sources: TraceSource[], crossings: Crossing[]): Cros
     return r;
   };
   const queue: string[] = [];
-  for (const c of crossings) if (c.from.screens.length && source.has(c.toward.brain)) queue.push(`${c.toward.brain}/${c.toward.endpoint}`);
+  // Also those of a call no screen reaches (a script, a job): its trace starts at the file and goes on there (dec. 381).
+  for (const c of crossings) if (source.has(c.toward.brain)) queue.push(`${c.toward.brain}/${c.toward.endpoint}`);
   // A call that crosses from a back without a screen reaching it through code (a BFF: its front calls it over HTTP
   // and it asks another service for the data) is also part of the trace: the endpoints of that brain
   // that reach the calling line are walked, and through there the other's endpoint (dec. 319). Before, the chain ended at the method
@@ -600,11 +621,11 @@ export function crossTraces(sources: TraceSource[], crossings: Crossing[]): Cros
 
 /** The crossings of a registry seen from a brain: what `drift` needs to avoid confusing "another brain serves it" with "nobody serves it". */
 export function crossDriftOf(name: string, crossings: Crossings, neighbors: string[]): CrossDrift {
-  const outgoing = new Map<string, { brain: string; endpoint: string }>();
+  const outgoing: CrossDrift["outgoing"] = new Map();
   const incoming = new Map<string, Set<string>>();
   const disputed = new Map<string, string[]>();
   for (const x of crossings.crossings) {
-    if (x.from.brain === name) outgoing.set(x.from.evidence, { brain: x.toward.brain, endpoint: x.toward.endpoint });
+    if (x.from.brain === name) outgoing.set(x.from.evidence, { brain: x.toward.brain, endpoint: x.toward.endpoint, ...unconfirmedMark(x) });
     if (x.toward.brain === name) (incoming.get(x.toward.endpoint) ?? incoming.set(x.toward.endpoint, new Set()).get(x.toward.endpoint)!).add(`${x.from.brain}/${x.from.svc}`);
   }
   for (const d of crossings.acrossBrains) if (d.brain === name) disputed.set(d.evidence, d.candidates);

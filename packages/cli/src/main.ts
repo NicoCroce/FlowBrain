@@ -16,6 +16,7 @@ import {
   unassigned,
   readBrainCalls,
   readExtractorReports,
+  leftOutTables,
   type BriefListing,
   unresolvedCalls,
   MAX_BRAINS,
@@ -109,6 +110,7 @@ Commands:
   brains                                  lists the brains in the registry (flowbrain.yaml in --root) and their state
   brains detect <folder> [--json]         lists the repositories in a folder and their technology; writes nothing
   brains propose <folder...>              explores folders and writes a draft flowbrain.yaml with open questions
+  brains apply [name] [--prune]           --prune removes the pages of tables this code never queries
   brains apply [name]                     creates and indexes the brains in the registry (or just one);
                [--approve-extractors]     --approve-extractors approves the new or changed extractors and runs them
                [--if-outdated]            --if-outdated reindexes only if this version changed the index format
@@ -253,6 +255,7 @@ Comandos:
   brains                                  lista los cerebros del registro (flowbrain.yaml en --root) y su estado
   brains detect <carpeta> [--json]        lista los repositorios de una carpeta y su tecnologia; no escribe nada
   brains propose <carpeta...>             explora carpetas y escribe un borrador de flowbrain.yaml con preguntas abiertas
+  brains apply [nombre] [--prune]         --prune quita las páginas de las tablas que este código nunca consulta
   brains apply [nombre]                   crea e indexa los cerebros del registro (o uno solo);
                [--approve-extractors]     --approve-extractors aprueba los extractores nuevos o cambiados y los corre
                [--if-outdated]            --if-outdated reindexa solo si esta versión cambió el formato del índice
@@ -531,6 +534,7 @@ export async function execute(
         "if-outdated": { type: "boolean" },
         force: { type: "boolean" },
         "approve-extractors": { type: "boolean" },
+        prune: { type: "boolean" },
         approve: { type: "boolean" },
         engine: { type: "string" },
         "without-sandbox": { type: "boolean" },
@@ -571,6 +575,18 @@ export async function execute(
   const explicit = o.root ?? env.FLOWBRAIN_ROOT;
   let root = resolve(cwd, explicit ?? (await findRegistry(cwd)) ?? ".");
   // With progress, each brain says how long it took; without it (tests, other programs) the output does not change between runs.
+  /** The tables of the database types this code never queries: left out, removed or still with the page of an earlier index. */
+  const unusedTablesLines = (r: BrainResult) => {
+    const u = r.unusedTables;
+    if (!u) return [];
+    return [
+      L(`  ${u.total} tables of the database description are not queried by this code: they are not part of the brain (the viewer's 3D map lists them)`, `  ${u.total} tablas de la descripción de la base no las consulta este código: no son parte del cerebro (el Mapa 3D del visor las lista)`),
+      ...(u.removed.length ? [L(`  removed the pages of ${u.removed.length} of them, which nobody had completed`, `  se quitaron las páginas de ${u.removed.length}, que nadie había completado`)] : []),
+      ...(u.pending.length ? [L(`  ${u.pending.length} still have the page an earlier index gave them; to remove them: flowbrain brains apply ${r.name} --prune`, `  ${u.pending.length} todavía tienen la página que les dio un índice anterior; para quitarlas: flowbrain brains apply ${r.name} --prune`)] : []),
+      ...(u.unread.length ? [L(`  warning: ${u.unread.length} queries get the name of their table when they run and could not be read; one of those tables may be used there: ${u.unread.join(", ")}`, `  aviso: ${u.unread.length} consultas reciben el nombre de la tabla al ejecutarse y no se pudieron leer; alguna de esas tablas puede usarse ahí: ${u.unread.join(", ")}`)] : []),
+      ...(u.kept.length ? [L(`  ${u.kept.length} stay because somebody completed their page or another page names them: ${u.kept.join(", ")}`, `  ${u.kept.length} se quedan porque alguien completó su página u otra página las nombra: ${u.kept.join(", ")}`)] : []),
+    ];
+  };
   const brainSummary = (r: BrainResult) => [
     L(
       `${r.name}${r.curated ? "" : " (not curated)"}: ${r.nodes} nodes, ${r.relations} relations; ${r.promoted} pages created, ${r.drafts} drafts to review${report ? ` (${duration(r.ms)})` : ""}`,
@@ -580,6 +596,7 @@ export async function execute(
     ...r.errors.slice(0, 10).map((e) => L(`  did not compile and stayed as a draft: ${e}`, `  no compiló y quedó como borrador: ${e}`)),
     ...(r.errors.length > 10 ? [L(`  … and ${r.errors.length - 10} more`, `  … y ${r.errors.length - 10} más`)] : []),
     ...[...(r.formatNotices ?? []), ...new Set(r.extractorsNotices ?? [])].map((a) => `  ${L("warning", "aviso")}: ${a}`),
+    ...unusedTablesLines(r),
     ...(r.unlinkedNotices ?? []).map((a) => `  ${L("warning", "aviso")}: ${a}`),
   ];
   // Project extractors: with --approve-extractors, whoever indexes by hand approves the new or changed ones (they just
@@ -588,7 +605,7 @@ export async function execute(
   // In a terminal, each brain's summary appears as soon as it finishes; otherwise everything goes together on stdout at the end.
   const inLive = report?.liveSummary === true;
   const applyWithProgress = (registry: Awaited<ReturnType<typeof readRegistry>>, only?: string) =>
-    apply(registry, only, { ...(report ? { progress: report.progress, ...(inLive ? { onFinish: (r: BrainResult) => report.line(brainSummary(r).join("\n")) } : {}) } : {}), ...(extractorsOptions ? { extractors: extractorsOptions } : {}) });
+    apply(registry, only, { ...(report ? { progress: report.progress, ...(inLive ? { onFinish: (r: BrainResult) => report.line(brainSummary(r).join("\n")) } : {}) } : {}), ...(extractorsOptions ? { extractors: extractorsOptions } : {}), ...(o.prune === true ? { prune: true } : {}) });
   /** Total time and the repos that failed (the others went on). Only with progress. */
   const lineTotal = (start: number, failed: string[]) =>
     report
@@ -1293,7 +1310,7 @@ export async function execute(
         );
         const decl = await readBrainCalls(root);
         result = {
-          ...coverage(ctx, { ...(controls ? { controls: controls.controls } : {}), extractors: extractors, listings: listings, ...(decl ? { declared: decl.calls } : {}) }),
+          ...coverage(ctx, { ...(controls ? { controls: controls.controls } : {}), extractors: extractors, listings: listings, leftOut: leftOutTables(await Promise.all((await readdir(join(root, "_build/extraction")).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort().map((n) => readFile(join(root, "_build/extraction", n), "utf8")))), ...(decl ? { declared: decl.calls } : {}) }),
           ...(decl ? { declaredInCalls: { calls: decl.calls.length, http: decl.http.length } } : {}),
           ...(controls?.malformed.length ? { malformedControls: controls.malformed } : {}),
         };

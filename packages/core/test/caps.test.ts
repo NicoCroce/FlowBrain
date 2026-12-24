@@ -34,7 +34,7 @@ const ALLOWED: Record<string, { howMany: number; reason: string }> = {
   "packages/parsers/src/effects.ts": { howMany: 2, reason: "the package name of a module (`@scope/x`, `org.x.y`): parts of a name" },
   "packages/parsers/src/wrappers.ts": { howMany: 3, reason: "parenthesis depth when reading a call (`--depth < 0` closes; it was `--prof` before the rename and the pattern did not see it); where to look to see whether a generic middleware is a session one (4,000 characters of the file) and the name of an anonymous function (200)" },
   "packages/parsers/src/orm-schema.ts": { howMany: 1, reason: "text of an evidence (80 characters)" },
-  "packages/parsers/src/schema-parser.ts": { howMany: 2, reason: "parenthesis depth when reading a CREATE TABLE (`level < 0` closes) and text of an evidence" },
+  "packages/parsers/src/schema-parser.ts": { howMany: 4, reason: "where to look for the header of a dump and of models a tool generated (4,000 characters of the file, twice); parenthesis depth when reading a CREATE TABLE (`level < 0` closes) and text of an evidence" },
   "packages/parsers/src/extractors.ts": { howMany: 5, reason: "texts of errors and of an extractor's rejection reasons (the rejection count goes whole)" },
   "packages/parsers/src/indexing.ts": { howMany: 2, reason: "MAX_ENDPOINTS_INFRA: endpoints listed per infrastructure path, with `endpointsTotal`; text of a reason (120 characters)" },
   "packages/parsers/src/infra-common.ts": { howMany: 1, reason: "text of an infrastructure detail (117 characters + \"…\")" },
@@ -42,7 +42,7 @@ const ALLOWED: Record<string, { howMany: number; reason: string }> = {
   "packages/parsers/src/repo.ts": { howMany: 3, reason: "MAX_BYTES_CODE/MAX_BYTES_DATA: files that are not parsed; the full list goes to `_build/listing` and `coverage.unreadFiles`; 5 examples per notice with \"… (N more)\" (dec. 268)" },
   "packages/parsers/src/types.ts": { howMany: 1, reason: "the package name of a `@scope/x` module" },
   "packages/parsers/src/ts-contracts.ts": { howMany: 2, reason: "recursion guards when following the constants a request is read from (`depth < 3`) and the chain a procedure is built with (`depth < 5`): past them the side stays unread and says so" },
-  "packages/parsers/src/ts-parser.ts": { howMany: 12, reason: "texts of calls, receivers and evidence (60 to 80 characters); 5 recursion guards when resolving a re-exported declaration, an alias, a wrapped call and a schedule object (`depth < 2|3|4`; they were `prof` before the rename and the pattern did not see them: not new caps)" },
+  "packages/parsers/src/ts-parser.ts": { howMany: 14, reason: "steps to follow a constant and a type alias up to the table names (3: past that the query is listed as unread, with its line); texts of calls, receivers and evidence (60 to 80 characters); 5 recursion guards when resolving a re-exported declaration, an alias, a wrapped call and a schedule object (`depth < 2|3|4`; they were `prof` before the rename and the pattern did not see them: not new caps)" },
 };
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");

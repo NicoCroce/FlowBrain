@@ -52,7 +52,9 @@ $ARGUMENTS
    - \`definitions\`: where each variable or function of the base is defined;
    - \`declared\`: what the registry already says;
    and separately \`disputed\`: calls that today join nothing because they match in more than one brain, and
-   \`candidates\`: what you have to ask the user before declaring anything (step 4).
+   \`candidates\`: what you have to ask the user before declaring anything (step 4);
+   \`unconfirmed\`: calls that today are joined without a declared connection, only because one single indexed brain has
+   that method and path. The map draws them as "probable": the right service may simply not be indexed.
 
 3. **Decide each base, from most to fewest calls.** For each one, find which service it really points to:
    - Open the \`definitions\` and follow the variable to its value: example file, per-environment configuration,
@@ -101,6 +103,11 @@ $ARGUMENTS
      the core's port"). "I don't know", or nobody there to answer (a run without a person): declare only what your own
      evidence proves, with \`origin: model\`; the question stays in the list by itself and is asked again on the
      next run, by you or by FlowBrain's own menu.
+   - **Leave no \`unconfirmed\` without a decision.** Those with a base are already among the \`candidates\`. Those of a
+     relative URL (\`base\` empty) are not: open the examples, and look for the proxy or the server that serves that
+     front. If its own server answers, it is \`internal\`; if a proxy sends them to the other brain, declare the
+     connection without \`by\` only when the service has no other destination (without \`by\` it applies to all its calls);
+     if you cannot tell, ask the user in the same round.
    - Do not ask again about what the registry already has with \`origin: person\`: \`candidates\` leaves it out.
 
    What you write in \`.flowbrain/flowbrain.yaml\`:
@@ -156,6 +163,7 @@ $ARGUMENTS
 5. **Verify.** \`flowbrain brains viewer\` regenerates the map. Then, for each calling brain,
    \`flowbrain connections --brain <brain>\` and \`flowbrain evidence\` again:
    - the \`disputed\` must have gone down; the ones left are real open questions;
+   - \`unconfirmed\` must be empty, or each one left must be among the open questions: say which ones in your answer;
    - a declared connection with 0 calls is declared wrong or its \`by\` does not match the base: fix it.
 
 6. **Look for improvement opportunities** with what is already indexed:
@@ -429,6 +437,9 @@ $ARGUMENTS
      injected field, a name in the container, \`new X()\`, the message type). Check \`flowbrain coverage\`
      (\`dispatches.unresolved\`) and \`flowbrain flow\` on two endpoints that share the executor.
    - **Tables:** the ORM or data access, how to tell which table each access touches and whether it reads or writes.
+     \`flowbrain coverage\` lists in \`tables.unreadQueries\` the queries that get the table's name when they run: find who
+     calls each one and declare its tables with an extractor (\`tables\` section, on that same line). Do it before trusting
+     \`tables.leftOut\`, the tables left out of the brain because no query names them.
    - **Layers:** which folders, names, decorators or base classes mark each layer, and which pieces contradict the
      folder they live in (an executor of use cases inside an \`Adapters\` folder is logic, not data).
 

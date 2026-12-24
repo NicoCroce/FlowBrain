@@ -511,7 +511,7 @@ export function createServer(get: () => Promise<Context>, multi?: Multi): McpSer
       "connections",
       {
         description:
-          "What travels between brains: for each pair of services (one in this brain, another in a connected brain), how many HTTP calls there are, to how many endpoints, whether the connection is declared in the registry and examples with their line. `notices` lists declared connections without backing and undeclared calls.",
+          "What travels between brains: for each pair of services (one in this brain, another in a connected brain), how many HTTP calls there are, to how many endpoints, whether the connection is declared in the registry and examples with their line. `notices` lists declared connections without backing and undeclared calls. What is not declared is only probable: everywhere else those calls carry `unconfirmed`.",
         inputSchema: { ...budget, ...brainParam },
       },
       async (a) => {

@@ -15,6 +15,7 @@ import { readGraph,
   type FidelityParams,
   endpointContract,
   crossImpact,
+  unconfirmedMark,
   impactOf,
   readRegistry,
   parityBetween,
@@ -203,7 +204,7 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
             brain: x.brain,
             ...(f.via ? { why: `calls endpoints of ${f.brain} reached from ${f.via}` } : {}),
             features: x.features,
-            screens: { total: x.screens.length, list: x.screens.map((p) => ({ id: p.id, endpoints: p.endpoints, ev: p.ev })) },
+            screens: { total: x.screens.length, list: x.screens },
             ...(x.services.length ? { services: { total: x.services.length, list: x.services } } : {}),
             ...(scope.endpoints.size || scope.features.size
               ? { servicesScope: { endpoints: [...scope.endpoints].sort(cmp), features: [...scope.features].sort(cmp), screens: [...scope.screens].sort(cmp) } }
@@ -238,7 +239,7 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
    */
   const walkCrossings = async (r: Registry, name: string): Promise<WalkCrossings | null> => {
     const crossings = (await crossingsOf(r)).crossings;
-    const outgoingOf = (n: string) => new Map(crossings.filter((x) => x.from.brain === n).map((x) => [x.from.evidence, { brain: x.toward.brain, endpoint: x.toward.endpoint }]));
+    const outgoingOf = (n: string) => new Map(crossings.filter((x) => x.from.brain === n).map((x) => [x.from.evidence, { brain: x.toward.brain, endpoint: x.toward.endpoint, ...unconfirmedMark(x) }]));
     if (!outgoingOf(name).size) return null;
     const contexts = new Map<string, Context>();
     const withoutCompile = new Set<string>();
@@ -378,14 +379,15 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
           // And the other half: what the response's screens (a screen, those of a feature) call in another brain.
           const outgoing = all.filter((x) => x.from.brain === c.name && x.from.screens.some(inBrain));
           if (outgoing.length) {
-            const byEndpoint = new Map<string, { brain: string; endpoint: string; ev: string; screens: Set<string> }>();
+            const byEndpoint = new Map<string, { brain: string; endpoint: string; ev: string; sure: boolean; screens: Set<string> }>();
             for (const x of outgoing) {
               const k = `${x.toward.brain}/${x.toward.endpoint}`;
-              const v = byEndpoint.get(k) ?? byEndpoint.set(k, { brain: x.toward.brain, endpoint: x.toward.endpoint, ev: x.from.evidence, screens: new Set() }).get(k)!;
+              const v = byEndpoint.get(k) ?? byEndpoint.set(k, { brain: x.toward.brain, endpoint: x.toward.endpoint, ev: x.from.evidence, sure: false, screens: new Set() }).get(k)!;
+              if (x.declared) v.sure = true;
               for (const p of x.from.screens) if (inBrain(p)) v.screens.add(p);
             }
             const list = [...byEndpoint.values()].sort((a, b) => cmp(a.brain + a.endpoint, b.brain + b.endpoint));
-            extra["callsOtherBrains"] = { total: list.length, calls: list.map((v) => ({ brain: v.brain, endpoint: v.endpoint, ev: v.ev, screens: [...v.screens].sort(cmp) })) };
+            extra["callsOtherBrains"] = { total: list.length, calls: list.map((v) => ({ brain: v.brain, endpoint: v.endpoint, ev: v.ev, ...unconfirmedMark({ declared: v.sure }), screens: [...v.screens].sort(cmp) })) };
           }
           if (incoming.length) {
             // An endpoint's contract is also what its callers send and what their hooks give: it is in their brain.
@@ -394,7 +396,7 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
               const reg = r.brain(b);
               for (const [ev, f] of reg ? ((await loader(reg.root)()).code?.callFields ?? []) : []) fields.set(`${b} ${ev}`, f);
             }
-            extra["calledFromOtherBrains"] = { total: incoming.length, calls: incoming.map((x) => ({ endpoint: x.toward.endpoint, brain: x.from.brain, from: x.from.svc, ev: x.from.evidence, ...(x.from.screens.length ? { screens: x.from.screens } : {}), ...fieldsOfCall(fields, x.from.evidence, x.toward.endpoint, `${x.from.brain} `) })) };
+            extra["calledFromOtherBrains"] = { total: incoming.length, calls: incoming.map((x) => ({ endpoint: x.toward.endpoint, brain: x.from.brain, from: x.from.svc, ev: x.from.evidence, ...unconfirmedMark(x), ...(x.from.screens.length ? { screens: x.from.screens } : {}), ...fieldsOfCall(fields, x.from.evidence, x.toward.endpoint, `${x.from.brain} `) })) };
           }
           return extra;
         },
@@ -432,7 +434,7 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
         ...(byPackage.length ? { byPackages: byPackage } : {}),
         notices: [
           ...summary.filter((x) => x.declared && x.calls === 0).map((x) => `declared connection with no calls backing it: ${x.from} → ${x.toward}`),
-          ...summary.filter((x) => !x.declared).map((x) => `calls detected without a declared connection: ${x.from} → ${x.toward} (${x.calls})`),
+          ...summary.filter((x) => !x.declared).map((x) => `probable, not confirmed (calls detected without a declared connection): ${x.from} → ${x.toward} (${x.calls}); flowbrain evidence says what to check to confirm it`),
           ...(ambiguous ? [`${ambiguous} calls match several endpoints of the same brain: they are not linked to any`] : []),
           ...(disputed.length ? [`${disputed.length} calls match endpoints of more than one brain and were not linked to any: declare which service each URL base goes to (flowbrain evidence lists them)`] : []),
           ...(off.length ? [`communication disabled with: ${off.join(", ")}`] : []),

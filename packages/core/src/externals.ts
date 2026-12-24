@@ -85,8 +85,10 @@ export function extractionExternals(contents: string[]): ExtractedExternal[] {
  * - 15: what each endpoint receives and returns, read from its validation schemas and its handler, with the nested
  *   objects and the validations of each field (dec. 370), and the calls of a tRPC client with what each hook sends and
  *   gives (dec. 371).
+ * - 16: the code that only serves the tests (it imports a test runner, or a runner's configuration names it as its setup)
+ *   no longer counts as the system's calls, wherever it lives (dec. 381).
  */
-export const INDEX_VERSION = 15;
+export const INDEX_VERSION = 16;
 /** The version of an already-read `_build/files/<repo>.json`. */
 export const indexVersion = (j: { version?: unknown } | null | undefined) => (typeof j?.version === "number" ? j.version : 1);
 
