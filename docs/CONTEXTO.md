@@ -27,7 +27,8 @@ Cuando escribís una pregunta, el hook la analiza sin usar IA, con reglas fijas:
 - Detecta rutas HTTP (`POST /auth/login`) y rutas de archivo, y prepara hasta **3 trazas** (`trace`).
 - Detecta nombres exactos de nodos (servicio, tabla, funcionalidad, repo…) y prepara hasta **5 vecindarios** (`walk_graph`).
 - Arma un bloque `<flowbrain-context>` sección por sección. Cada sección recibe **solo lo que queda del presupuesto**. Si quedan menos de 80 tokens, la sección se omite y se avisa ("N sections omitted due to budget").
-- Si la pregunta no nombra nada reconocible, no inyecta nada (o solo la línea del repo actual).
+- Si nada está nombrado tal cual, busca por palabras y propone hasta **5 candidatos**, marcados como no confirmados, solo dentro de un repo conocido y cuando su nombre cubre más de la mitad de lo preguntado (dec. 389).
+- Si tampoco hay nada así, no inyecta nada (o solo la línea del repo actual).
 
 Una pregunta vaga cuesta casi cero. Una que nombra el endpoint y la tabla llega con el recorrido y los vecinos ya resueltos.
 

@@ -27,7 +27,8 @@ When you type a question, the hook analyzes it with fixed rules, no AI involved:
 - It detects HTTP routes (`POST /auth/login`) and file paths, and prepares up to **3 traces** (`trace`).
 - It detects exact node names (service, table, feature, repo…) and prepares up to **5 neighborhoods** (`walk_graph`).
 - It builds a `<flowbrain-context>` block section by section. Each section gets **only what is left of the budget**. If fewer than 80 tokens remain, the section is skipped and reported ("N sections omitted due to budget").
-- If the question names nothing it recognizes, it injects nothing (or only the current repo's line).
+- If nothing is named exactly, it searches by words and proposes up to **5 candidates**, marked as not confirmed, only inside a known repo and when their name covers more than half of what was asked (dec. 389).
+- If there is nothing like that either, it injects nothing (or only the current repo's line).
 
 A vague question costs almost nothing. One that names the endpoint and the table arrives with the flow and the neighbors already resolved.
 

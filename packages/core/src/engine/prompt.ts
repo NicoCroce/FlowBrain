@@ -1,7 +1,8 @@
 import { cmp, stringifyCompact } from "../canonical.js";
 import type { GraphNode } from "../schema.js";
 import type { Context } from "./context.js";
-import { QueryError, walkGraph, trace } from "./tools.js";
+import { QueryError, symbolAt, walkGraph, trace } from "./tools.js";
+import { searchWords } from "./words.js";
 
 /** Budget of the context the hook injects in each message (not of the queries, which go whole). */
 export const BUDGET_PROMPT = 2000;
@@ -9,11 +10,14 @@ import { tokens } from "./projection.js";
 
 /**
  * Context to inject into a prompt ("hook" door). Deterministic: detects HTTP paths, files and
- * exact mentions of nodes in the text, and answers with the engine's same tools.
+ * exact mentions of nodes in the text, and answers with the engine's same tools. If there is none, it proposes
+ * the pieces found by words, said as what they are: candidates to check (dec. 389).
  */
 
 export const MAX_TRACES = 3;
 export const MAX_NODES = 5;
+/** Without an exact mention, the pieces whose name covers most of the question: how many are proposed. */
+export const MAX_CANDIDATES = 5;
 const MIN_SECTION = 80;
 const NAMEABLE_TYPES = new Set(["repo", "svc", "lib", "db", "queue", "ext", "table", "feat", "team", "decision"]);
 
@@ -107,6 +111,16 @@ function traceCandidates(prompt: string): string[] {
   return out;
 }
 
+/**
+ * Pieces whose name covers more than half of what was asked, weighing by rarity: a long message that happens to share a
+ * common word with the code proposes nothing.
+ */
+function candidates(ctx: Context, prompt: string) {
+  const strong = searchWords(ctx, prompt).hits.filter((h) => h.named > 0.5);
+  const list = strong.slice(0, MAX_CANDIDATES).map((h) => (h.node ? { id: h.node.id, name: h.node.name, words: h.words } : { ...symbolAt(ctx, h.symbol!.name, h.symbol!.key), words: h.words }));
+  return { total: strong.length, list };
+}
+
 export function contextForPrompt(ctx: Context, p: PromptContextParams): PromptContext {
   // What is injected in each user message (the hook) does have a budget: it is not a query, it always goes.
   const budget = p.budget_tokens ?? BUDGET_PROMPT;
@@ -135,6 +149,20 @@ export function contextForPrompt(ctx: Context, p: PromptContextParams): PromptCo
       title: `walk_graph ${id}`,
       run: (b) => walkGraph(ctx, { node: id, direction: "both", budget_tokens: b }),
     });
+  }
+
+  // Only inside a known repo: outside it, a word in common is not enough (see `mentionedNodes`).
+  if (repo && pending.length === 0) {
+    const c = candidates(ctx, p.prompt);
+    if (c.total)
+      pending.push({
+        title: `possible matches by words, not confirmed (${c.total} in total; find_node lists them)`,
+        run: (b) => {
+          const list = [...c.list];
+          while (list.length > 1 && tokens(list) > b) list.pop();
+          return list;
+        },
+      });
   }
 
   if (!repo && pending.length === 0) return { repo: null, sections: [], omitted: 0, text: "" };

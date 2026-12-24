@@ -166,7 +166,7 @@ export const INSTRUCTIONS = [
   "Knowledge graph of the system: product (features, screens), code (endpoints, methods, tables) and how they connect across repos. Query it before exploring the code with grep.",
   `FlowBrain MCP contract version ${MCP_CONTRACT} (tool names, parameters and response shape; a change that breaks it raises this number).`,
   "Which tool to use:",
-  "- I don't know the id of something, or I'm looking for a class, method or word: find_node.",
+  "- I don't know the id of something, or I'm looking for a class, method, word or phrase: find_node.",
   "- What a product feature does: feature.",
   "- A front-end screen end to end: screen.",
   "- What an endpoint or a method executes, step by step: walk. What a step does only when something fails (an error adapter, an error log, a rollback, a lookup in a catch) comes listed in that step's `onFailure` and is still walked: its steps carry `onlyOnFailure: true` and what they touch counts. What runs before the handler (middleware, guards, interceptors, validation) is not a step either: it is the endpoint's wrapping, in `wrappedBy`, in order.",
@@ -251,7 +251,7 @@ export function createServer(get: () => Promise<Context>, multi?: Multi): McpSer
     "find_node",
     {
       description:
-        "Searches graph nodes (services, repos, tables, features, endpoints, screens) by id, name or alias, and also inside the name and in the text of their page. It also returns `symbols`: classes, methods and functions in the code with that name, with their `repo:path#Ln`. Exact > prefix > contains > fuzzy > text.",
+        "Searches graph nodes (services, repos, tables, features, endpoints, screens) by id, name or alias, and also inside the name and in the text of their page. It also returns `symbols`: classes, methods and functions in the code with that name, with their `repo:path#Ln`. Exact > prefix > contains > fuzzy > text. A phrase nothing is named after (\"refund order\") is searched word by word (`match: words`, with the `words` each result matched); `words.unmatched` says which ones appear nowhere, with `similar` ones that do: search again with those or with the word the code would use.",
       inputSchema: {
         text: z.string().min(1),
         types: z.array(z.string()).optional().describe("filter by node type, e.g. [\"svc\", \"endpoint\"]; \"symbol\" for code symbols only"),

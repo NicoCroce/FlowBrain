@@ -15,5 +15,19 @@
   },
   "tool": "find_node",
   "total": 0,
-  "truncated": false
+  "truncated": false,
+  "words": {
+    "hint": "names are in the graph as the code writes them: search again with one of `similar`, or with the word the code would use (its language, a synonym)",
+    "searched": [
+      "pasarla"
+    ],
+    "unmatched": [
+      {
+        "similar": [
+          "pasarela"
+        ],
+        "word": "pasarla"
+      }
+    ]
+  }
 }
