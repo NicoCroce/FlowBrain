@@ -50,6 +50,7 @@ describe("MCP: budget_tokens and page on every tool, applied at the end (dec. 26
     const huge = Array.from({ length: 20_000 }, (_, i) => ({ brain: "other", endpoint: `svc-otro:GET:/x/${i}`, ev: `repo-otro:src/a.ts#L${i + 1}` }));
     const multi: Multi = {
       description: "",
+      scope: async () => ({ current: "shop", others: [] }),
       resolve: async () => ({ ctx, name: "shop", unreviewed: false, annotate: async () => ({ calledFromOtherBrains: { total: huge.length, calls: huge } }) }),
       connections: async () => ({}),
       parity: async () => ({}),

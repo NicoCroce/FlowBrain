@@ -2,7 +2,7 @@ import { compileDirWithViewer } from "@flowbrain/viewer";
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
@@ -30,6 +30,7 @@ import {
   profileSummary,
   isRegistry,
   readRegistry,
+  isInside,
   CompileError,
   QueryError,
   contractOf,
@@ -60,7 +61,7 @@ import {
   brainFlag,
 } from "@flowbrain/core";
 import { createMulti } from "@flowbrain/mcp";
-import { annotate, BUDGET_HOOK, TARGETS, writeRules, generateRules, hookSessionEnd, hookUserPromptSubmit, repoName, repoOf, type Target } from "@flowbrain/hooks";
+import { annotate, BUDGET_HOOK, TARGETS, writeRules, generateRules, hookSessionEnd, hookUserPromptSubmit, severalBrainsContext, repoName, repoOf, type Target } from "@flowbrain/hooks";
 import { draftDir } from "@flowbrain/indexer";
 import { INDEX_COPY, indexCopyCommand, startedAs } from "./changes/apart.js";
 import { repoLine } from "./wizard.js";
@@ -1181,9 +1182,13 @@ export async function execute(
         const regHook = explicit ? registryRoot : entry.cwd ? await findRegistry(entry.cwd) : registryRoot;
         if (!explicit && !regHook && !(await stat(join(root, "_build/graph.json")).then(() => true, () => false))) return { code: 0, stdout: "", stderr: "" };
         if (regHook) {
-          // Only the brain of the repo being worked on; outside any known repo, nothing.
-          const c = entry.cwd ? (await readRegistry(regHook)).fromDirectory(entry.cwd) : null;
-          if (!c) return { code: 0, stdout: "", stderr: "" };
+          // The brain of the repo being worked on. In a folder that holds several repos, which brains there are; elsewhere, nothing.
+          const registry = await readRegistry(regHook);
+          const c = entry.cwd ? registry.fromDirectory(entry.cwd) : null;
+          if (!c) {
+            const under = entry.cwd ? registry.brains.map((b) => ({ name: b.name, repos: b.repos.filter((x) => isInside(x.path, entry.cwd!)).map((x) => relative(entry.cwd!, x.path).replaceAll("\\", "/")) })).filter((b) => b.repos.length) : [];
+            return { code: 0, stdout: under.length && entry.prompt && entry.hook_event_name !== "SessionEnd" ? severalBrainsContext(under) : "", stderr: "" };
+          }
           root = c.root;
         }
         if (entry.hook_event_name === "SessionEnd") {

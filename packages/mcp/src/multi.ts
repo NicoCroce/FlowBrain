@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { readGraph,
@@ -18,6 +19,7 @@ import { readGraph,
   unconfirmedMark,
   impactOf,
   readRegistry,
+  interpretRegistry,
   parityBetween,
   hints,
   walk,
@@ -51,6 +53,16 @@ export function textsOf(x: unknown): Set<string> {
 
 const mtime = (p: string) => stat(p).then((s) => s.mtimeMs, () => 0);
 
+/** The names of the brains, for the instructions: the agent has to know them to choose one. */
+function names(folder: string): string {
+  try {
+    return ` (${interpretRegistry(readFileSync(join(folder, REGISTRY_FILE), "utf8"), folder).brains.map((b) => b.name).join(", ")})`;
+  } catch {
+    // An unreadable registry is reported by each query, with its reason.
+    return "";
+  }
+}
+
 /**
  * Several brains behind one server. The full context is loaded only for the queried brain; for the neighbors (those with
  * communication active with it) a light version is read, for hints and crossings. The registry is re-read when it changes:
@@ -83,10 +95,15 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
     light.set(root, { m, c });
     return c;
   };
+  /** The brain of the repo you are in; with a single one, that one. `null` in a folder that holds several repos. */
+  const current = (r: Registry) => r.fromDirectory(options.cwd ?? process.cwd()) ?? (r.brains.length === 1 ? r.brains[0]! : null);
   const choose = async (name?: string) => {
     const r = await registry();
-    const c = name ? r.brain(name) : (r.fromDirectory(options.cwd ?? process.cwd()) ?? r.brains[0]!);
-    if (!c) throw new QueryError("unknown_node", `no such brain: ${name}; available: ${r.brains.map((x) => x.name).join(", ")}`);
+    const c = name ? r.brain(name) : current(r);
+    const available = r.brains.map((x) => x.name).join(", ");
+    if (!c && name) throw new QueryError("unknown_node", `no such brain: ${name}; available: ${available}`);
+    // Never one at random: an answer about another brain reads as "it does not exist" (dec. 392).
+    if (!c) throw new QueryError("invalid_parameter", `this folder is not inside the repo of one brain: say which one with \`brain\` (${available})`);
     return { r, c };
   };
   /** The brain and its neighbors in light version; neighbors that are not compiled are skipped. */
@@ -312,8 +329,14 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
       const { r, c } = await choose(name);
       return crossOf(r, c.name);
     },
+    async scope() {
+      const r = await registry();
+      const own = current(r);
+      return { current: own?.name ?? null, others: own ? r.neighbors(own.name).map((x) => x.name) : r.brains.map((x) => x.name) };
+    },
     description: [
-      "This server has several brains, each with its own repos. By default it queries the brain of the repo you are in; pass `brain` to query another one. Every response says which `brain` (brain) it came from.",
+      `This server has several brains, each with its own repos${names(folder)}. By default it queries the brain of the repo you are in; pass \`brain\` to query another one. Every response says which \`brain\` it came from.`,
+      "Without `brain`, a piece that is not in the brain of your repo, or asked from a folder that holds several repos, is looked up in the other brains: `searched` lists them, `alsoIn` the others that have a piece with that name (repeat the call with `brain` to see it), and in `find_node` each result carries its `brain`.",
       "If the response includes `otherBrains`, there is something with the same name in another brain: tell the user in one line (which brain and what you found) and query it only if the task needs it or the user asks.",
       "`calledFromOtherBrains` are real HTTP calls from another brain to an endpoint in the response: count them as affected by a change; if they include `screens`, those are the screens of the other brain that depend on that endpoint. `unreviewed: true` marks a brain indexed without human review: say so when citing its data.",
       "In `impact`, `inOtherBrains` follows the change into the brains that call the reached endpoints: their features and screens are affected too. `services` are calls that do not come from a screen (a job, another back end); `servicesScope` is what, in that brain, reaches those calls, and from there the impact continues to the next hop (`hop` 2, 3…).",

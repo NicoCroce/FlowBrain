@@ -150,9 +150,9 @@ interface Page {
  * Runs an engine tool, splits it into pages according to the budget and serializes it compactly: the budget is measured
  * over that same text, so what the agent receives is what was budgeted (the CLI indents it, for a person to read).
  */
-async function responder(fn: () => unknown, p: Page = {}): Promise<Text> {
+async function responder(fn: () => unknown | Promise<unknown>, p: Page = {}): Promise<Text> {
   try {
-    return { content: [{ type: "text", text: stringifyCompact(paginate(fn(), p.budget_tokens, p.page ?? 1)) }] };
+    return { content: [{ type: "text", text: stringifyCompact(paginate(await fn(), p.budget_tokens, p.page ?? 1)) }] };
   } catch (e) {
     if (e instanceof QueryError) {
       return { content: [{ type: "text", text: stringifyCompact({ error: { code: e.code, message: e.message } }) }], isError: true };
@@ -212,6 +212,8 @@ export interface Multi {
   /** Text for the instructions: which brains there are and how to choose. */
   description: string;
   resolve(brain?: string): Promise<ResolvedBrain>;
+  /** Where to look when no brain is named: the one of the current repo (`null` if the folder holds several) and the others within reach. */
+  scope(): Promise<{ current: string | null; others: string[] }>;
   /** Summary of the calls between the brain and its neighbors. */
   connections(brain?: string): Promise<unknown>;
   /** Parity between two services that may be in different brains (`brain/svc-x`). */
@@ -220,13 +222,47 @@ export interface Multi {
   cross?(brain?: string): Promise<TraceCrossings>;
 }
 
+/** The parameters that name a piece, by tool: with one of them the brain can be found; without any, somebody has to say it. */
+const PIECE: Record<string, string[]> = {
+  find_node: ["text"], walk_graph: ["node"], contract_of: ["node"], trace: ["from"], traceability: ["node"], feature: ["id"], walk: ["from"], screen: ["path"],
+  who_calls: ["symbol"], impact: ["piece"], infra: ["node"], risk: ["repo"], drift: ["node"], specs: ["feature"], fidelity: ["file"],
+};
+const RANK: Record<string, number> = { exact: 5, prefix: 4, contains: 3, column: 3, fuzzy: 2, text: 1 };
+
+type Found = ReturnType<typeof findNode> & { symbols?: Array<{ match?: string }>; totalSymbols?: number };
+const isEmpty = (r: Found) => !r.total && !r.totalSymbols;
+
+/** The searches of several brains as one: the best matches first and, among equals, one from each brain in turn. The limit asked for still holds, and `total` counts them all. */
+export function mergeSearches(all: Array<{ brain: string; r: Found }>): Record<string, unknown> {
+  const merged = (list: (r: Found) => ReadonlyArray<object>) =>
+    all
+      .flatMap(({ brain, r }) => list(r).map((x, i) => ({ x: { ...x, brain }, i, rank: RANK[(x as { match?: string }).match ?? ""] ?? 0 })))
+      .sort((a, b) => b.rank - a.rank || a.i - b.i)
+      .slice(0, all[0]!.r.query.limit)
+      .map((y) => y.x);
+  const { words: _w, symbols: _s, totalSymbols: _t, ...first } = all[0]!.r;
+  const symbols = merged((r) => r.symbols ?? []);
+  const empty = all.every((x) => isEmpty(x.r));
+  const words = all.map((x) => x.r.words).filter((w) => w !== undefined);
+  // A word is missing only if no brain has it; the similar ones, from all of them.
+  const unmatched = words.length === all.length ? (words[0]!.unmatched ?? []).filter((u) => words.every((w) => w.unmatched?.some((x) => x.word === u.word))).map((u) => ({ ...u, similar: [...new Set(words.flatMap((w) => w.unmatched?.find((x) => x.word === u.word)?.similar ?? []))] })) : [];
+  const hint = words.find((w) => w.hint)?.hint;
+  return {
+    ...first,
+    ...(words.length ? { words: { searched: words[0]!.searched, ...(unmatched.length ? { unmatched } : {}), ...(hint && (unmatched.length || empty) ? { hint } : {}) } } : {}),
+    nodes: merged((r) => r.nodes),
+    total: all.reduce((n, x) => n + x.r.total, 0),
+    ...(symbols.length ? { symbols, totalSymbols: all.reduce((n, x) => n + (x.r.totalSymbols ?? 0), 0) } : {}),
+  };
+}
+
 export function createServer(get: () => Promise<Context>, multi?: Multi): McpServer {
   const server = new McpServer({ name: "flowbrain", version: typeof __FLOWBRAIN_VERSION__ === "string" ? __FLOWBRAIN_VERSION__ : "dev" }, { instructions: multi ? `${INSTRUCTIONS}\n${multi.description}` : INSTRUCTIONS });
   // Always declared; with a single brain it changes nothing.
-  const brainParam = { brain: z.string().min(1).optional().describe("with several brains, which one to query; by default, the one of the current repo") };
+  const brainParam = { brain: z.string().min(1).optional().describe("with several brains, which one to query; by default, the one of the current repo and, if the piece is not there or the folder holds several repos, the others") };
 
   /** Runs a tool on the corresponding brain and, with several brains, labels the response. */
-  async function run<A extends Record<string, unknown>>(tool: string, a: A, fn: (ctx: Context, args: WithoutUndefined<A>) => unknown): Promise<Text> {
+  async function run<A extends Record<string, unknown>>(tool: string, a: A, fn: (ctx: Context, args: WithoutUndefined<A>, brain?: string) => unknown): Promise<Text> {
     // The budget does not reach the engine: the engine answers whole and the split into pages is done at the end.
     const { brain: brain, budget_tokens, page: page, ...rest } = a as A & { brain?: string } & Page;
     const pageArgs: Page = { budget_tokens, page: page };
@@ -236,10 +272,51 @@ export function createServer(get: () => Promise<Context>, multi?: Multi): McpSer
       return responder(() => fn(ctx, args), pageArgs);
     }
     try {
-      const c = await multi.resolve(brain);
-      const r = fn(c.ctx, args);
-      const extra = await c.annotate(tool, args as Record<string, unknown>, r);
-      return responder(() => (typeof r === "object" && r !== null && !Array.isArray(r) ? { ...r, brain: c.name, ...(c.unreviewed ? { unreviewed: true } : {}), ...extra } : r), pageArgs);
+      const label = async (c: ResolvedBrain, r: unknown, found: Record<string, unknown> = {}) => {
+        const extra = await c.annotate(tool, args as Record<string, unknown>, r);
+        return responder(() => (typeof r === "object" && r !== null && !Array.isArray(r) ? { ...r, brain: c.name, ...(c.unreviewed ? { unreviewed: true } : {}), ...found, ...extra } : r), pageArgs);
+      };
+      const named = (PIECE[tool] ?? []).some((k) => typeof (args as Record<string, unknown>)[k] === "string");
+      const scope = brain || !named ? null : await multi.scope();
+      // The brain that was asked for, or that of the repo: if the piece is there, nobody else is asked.
+      let first: { c: ResolvedBrain; r: unknown } | null = null;
+      let missing: QueryError | null = null;
+      if (!scope || scope.current) {
+        const c = await multi.resolve(brain);
+        try {
+          const r = await fn(c.ctx, args, c.name);
+          if (!scope?.others.length || tool !== "find_node" || !isEmpty(r as Found)) return await label(c, r);
+          first = { c, r };
+        } catch (e) {
+          if (!(e instanceof QueryError) || e.code !== "unknown_node") throw e;
+          if (!scope?.others.length) throw new QueryError(e.code, `${e.message} (in brain ${c.name})`);
+          missing = e;
+        }
+      }
+      const hits: Array<{ c: ResolvedBrain; r: unknown }> = first ? [first] : [];
+      const searched = scope!.current ? [scope!.current] : [];
+      const unread: string[] = [];
+      for (const name of scope!.others) {
+        let c: ResolvedBrain;
+        try {
+          c = await multi.resolve(name);
+        } catch {
+          unread.push(name);
+          continue;
+        }
+        searched.push(name);
+        try {
+          hits.push({ c, r: await fn(c.ctx, args, name) });
+        } catch (e) {
+          if (!(e instanceof QueryError) || e.code !== "unknown_node") throw e;
+          // The message that suggests something similar is worth more than the one that only says no.
+          if (!missing || (!missing.message.endsWith("?)") && e.message.endsWith("?)"))) missing = e;
+        }
+      }
+      const where = { searched, ...(unread.length ? { notIndexed: unread } : {}) };
+      if (!hits.length) throw missing ? new QueryError(missing.code, `${missing.message} (searched in the brains ${searched.join(", ")}${unread.length ? `; not indexed: ${unread.join(", ")}` : ""})`) : new QueryError("invalid_parameter", `no brain is indexed: ${unread.join(", ")}`);
+      if (tool === "find_node") return await responder(() => ({ ...mergeSearches(hits.map((h) => ({ brain: h.c.name, r: h.r as Found }))), ...where }), pageArgs);
+      return await label(hits[0]!.c, hits[0]!.r, { ...where, ...(hits.length > 1 ? { alsoIn: hits.slice(1).map((h) => h.c.name) } : {}) });
     } catch (e) {
       return responder(() => {
         throw e;
@@ -323,11 +400,8 @@ export function createServer(get: () => Promise<Context>, multi?: Multi): McpSer
         ...brainParam,
       },
     },
-    async (a) => {
-      // With several brains, calls that another brain serves are `other_brain:` gaps (where the chain continues).
-      const crossings = multi?.cross ? await multi.cross(a.brain).catch(() => undefined) : undefined;
-      return run("traceability", a, (ctx, args) => traceabilityOf(ctx, args, crossings));
-    },
+    // With several brains, calls that another brain serves are `other_brain:` gaps (where the chain continues).
+    async (a) => run("traceability", a, async (ctx, args, brain) => traceabilityOf(ctx, args, multi?.cross ? await multi.cross(brain).catch(() => undefined) : undefined)),
   );
 
   server.registerTool(

@@ -43,6 +43,20 @@ export async function hookUserPromptSubmit(
   return JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: text } }) + "\n";
 }
 
+/**
+ * The same hook in a folder that holds the repos of several brains: there is no "current repo" to describe, but the agent has
+ * to know the brains exist and what they are called (dec. 392).
+ */
+export function severalBrainsContext(brains: Array<{ name: string; repos: string[] }>): string {
+  const text = [
+    "<flowbrain-context>",
+    "This folder holds several repos that are in the FlowBrain knowledge graph (MCP server `flowbrain`), each in its brain:",
+    ...brains.map((b) => `- ${b.name}: ${b.repos.join(", ")}`),
+    "Tools that take a piece (find_node, who_calls, walk, screen, impact, traceability…) look in all of them; `brain` picks one.",
+    "</flowbrain-context>",
+  ].join("\n");
+  return JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: text } }) + "\n";
+}
 
 // ---------- Notes: contradictions between the code and the brain ----------
 

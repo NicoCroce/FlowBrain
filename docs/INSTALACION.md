@@ -214,7 +214,7 @@ connections:                  # opcional: qué servicio llama a cuál y por dón
     by: LEGACY_API_URL      # variable de la URL base o host
 ```
 
-El servidor MCP y los hooks apuntan a la carpeta del registro en vez de a un brain. `flowbrain brains register --root ~/brains` registra los hooks en Claude Code (reemplaza los de un brain anterior) e imprime la línea de `claude mcp add` para el servidor. Cada consulta usa el cerebro del repo donde estás; `brain` (o `--brain` en la CLI) elige otro. Volver a correr `apply` actualiza; cambiar `communication` o `connections` tiene efecto en la siguiente consulta, sin reindexar.
+El servidor MCP y los hooks apuntan a la carpeta del registro en vez de a un brain. `flowbrain brains register --root ~/brains` registra los hooks en Claude Code (reemplaza los de un brain anterior) e imprime la línea de `claude mcp add` para el servidor. Cada consulta usa el cerebro del repo donde estás; si la pieza no está ahí, o estás en una carpeta con varios repos, el servidor MCP busca en los demás y dice dónde buscó. `brain` (o `--brain` en la CLI) elige uno. Volver a correr `apply` actualiza; cambiar `communication` o `connections` tiene efecto en la siguiente consulta, sin reindexar.
 
 ## 6. Reglas para el agente
 

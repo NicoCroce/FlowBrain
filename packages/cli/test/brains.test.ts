@@ -273,8 +273,51 @@ describe("hook with several brains", () => {
   it("loads only the brain of the repo you are in; outside any known repo it injects nothing", async () => {
     expect(await hook(join(dir, "repos/shop-api"), "¿qué hace GET /pedidos?")).toContain("Current repo: repo-shop-api");
     expect(await hook(join(dir, "repos/shop-web"), "revisá el repo")).toContain("Current repo: repo-shop-web");
-    expect(await hook(dir, "¿qué hace GET /pedidos?")).toBe("");
-    expect(await hook(tmpdir(), "shop-api")).toBe("");
+    expect(await hook(join(dir, "registro"), "¿qué hace GET /pedidos?")).toBe("");
+  });
+
+  it("in the folder that holds the repos it says which brains there are (dec. 392)", async () => {
+    const text = (JSON.parse(await hook(join(dir, "repos"), "¿qué hace GET /pedidos?")) as { hookSpecificOutput: { additionalContext: string } }).hookSpecificOutput.additionalContext;
+    expect(text).toContain("- front: shop-web\n- back: shop-api\n- legado: shop-vieja");
+  });
+});
+
+describe("asking from a folder that holds several repos (dec. 392)", () => {
+  type R = Record<string, any>;
+  it("finds the piece wherever it is, and says where else there is one with that name", async () => {
+    const { call, client } = await mcp(join(dir, "repos"));
+    // Before, the first brain of the registry (front) answered that it did not exist.
+    expect(await call("walk", { from: "GET /pedidos" })).toMatchObject({ brain: "back", alsoIn: ["legado"], searched: ["front", "back", "legado"] });
+    expect(await call("traceability", { node: "GET /pedidos" })).toMatchObject({ brain: "back", alsoIn: ["legado"] });
+    expect(await call("who_calls", { symbol: "listarPedidos", brain: "legado" })).toMatchObject({ brain: "legado", unreviewed: true });
+    expect(client.getInstructions()).toContain("(front, back, legado)");
+    const found = (await call("find_node", { text: "listarPedidos" })) as R;
+    expect(found["symbols"].map((s: R) => s["brain"])).toEqual(["front", "back", "legado"]);
+    expect(found).toMatchObject({ totalSymbols: 3, searched: ["front", "back", "legado"] });
+  });
+
+  it("inside a repo its brain rules, and what it does not have is looked up only in the connected ones", async () => {
+    const before = await readFile(join(reg, "flowbrain.yaml"), "utf8");
+    try {
+      await registry(CONNECTED);
+      const { call } = await mcp(join(dir, "repos/shop-web"));
+      expect(await call("who_calls", { symbol: "listarPedidos" })).toMatchObject({ brain: "front" });
+      const r = (await call("walk", { from: "GET /pedidos" })) as R;
+      expect(r).toMatchObject({ brain: "back", searched: ["front", "back"] });
+      expect(r["alsoIn"]).toBeUndefined();
+    } finally {
+      await writeFile(join(reg, "flowbrain.yaml"), before);
+    }
+  });
+
+  it("a piece nobody has says where it was looked for; a question about no piece asks for the brain", async () => {
+    const { call } = await mcp(join(dir, "repos"));
+    expect(((await call("who_calls", { symbol: "noExiste" })) as R)["error"]).toMatchObject({ code: "unknown_node", message: expect.stringContaining("searched in the brains front, back, legado") });
+    expect(((await call("who_calls", { symbol: "noExiste", brain: "back" })) as R)["error"].message).toContain("in brain back");
+    for (const tool of ["drift", "connections", "unassigned"]) expect(((await call(tool)) as R)["error"]).toMatchObject({ code: "invalid_parameter", message: expect.stringContaining("(front, back, legado)") });
+    expect(await call("drift", { brain: "back" })).toMatchObject({ brain: "back" });
+    const nothing = (await call("find_node", { text: "zzqwx" })) as R;
+    expect(nothing).toMatchObject({ total: 0, nodes: [], words: { unmatched: [{ word: "zzqwx" }] } });
   });
 });
 
