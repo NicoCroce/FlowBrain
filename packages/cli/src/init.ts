@@ -1,5 +1,5 @@
 import { compileDirWithViewer } from "@flowbrain/viewer";
-import { access, chmod, constants, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, chmod, constants, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,6 +33,18 @@ export function mcpCommand(cmd: string, platform: NodeJS.Platform = process.plat
   const first = splitWords(cmd)[0] ?? "";
   return platform === "win32" && (/^npx(\.cmd)?$/i.test(first) || /\.(cmd|bat)$/i.test(first)) ? `cmd /c ${cmd}` : cmd;
 }
+
+/** The search-time notice (dec. 390): a script on its own, next to the bundle in the package or in the hooks' sources in development. */
+async function readHint(): Promise<string> {
+  const here = dirname(fileURLToPath(import.meta.url));
+  for (const c of [join(here, "hint.mjs"), join(here, "../../hooks/src/hint.mjs")]) {
+    const t = await readFile(c, "utf8").catch(() => null);
+    if (t !== null) return t;
+  }
+  throw new Error(L("hint.mjs not found next to the package", "no se encontró hint.mjs junto al paquete"));
+}
+/** Where that script is left for a settings.json: a fixed place, so a cleaned npx cache does not break the hook. */
+export const hintFile = (settingsPath: string) => join(dirname(settingsPath), "hooks", "flowbrain-hint.mjs");
 
 /** SCHEMA.md that ships with the package (dist/../SCHEMA.md) or with the repo in development. */
 async function readSchema(): Promise<string> {
@@ -106,13 +118,32 @@ export async function init(
   return { root: root, created: [...new Set(created)].sort(cmp), hooks, command: cmd, mcp: `claude mcp add --scope user flowbrain -- ${mcpCommand(cmd)} serve --root ${quotes(root)}` };
 }
 
-type Settings = { hooks?: Record<string, Array<{ matcher?: string; hooks?: Array<{ type?: string; command?: string }> }>> } & Record<string, unknown>;
+type Settings = { hooks?: Record<string, Array<{ matcher?: string; hooks?: Array<{ type?: string; command?: string; timeout?: number }> }>> } & Record<string, unknown>;
+
+/** The events FlowBrain listens to. `hint`: the light script answers it, not the CLI, because it runs before every search and read. */
+const HOOK_EVENTS: ReadonlyArray<{ event: string; hint?: true; matcher?: string }> = [
+  { event: "UserPromptSubmit" },
+  { event: "SessionEnd" },
+  { event: "PreToolUse", hint: true, matcher: "^(Read|Grep|Glob|Bash|mcp__(flow)?brain__.*)$" },
+  { event: "SessionStart", hint: true, matcher: "compact" },
+];
+
+/** The events without FlowBrain's hook in that settings.json: all of them if it was never installed, some if an earlier version did it. */
+export async function missingHooks(settingsPath: string): Promise<string[]> {
+  const s = await readFile(settingsPath, "utf8").then((t) => JSON.parse(t) as Settings, () => null);
+  const has = (event: string) => {
+    const entries = s?.hooks?.[event];
+    return Array.isArray(entries) && entries.some((e) => (e.hooks ?? []).some((h) => isBrain(h.command)));
+  };
+  return HOOK_EVENTS.map((x) => x.event).filter((e) => !has(e));
+}
+export const ALL_HOOKS = HOOK_EVENTS.length;
 
 const isBrain = (command: string | undefined) => !!command && / hook claude-code( |$)/.test(command);
 
 /**
- * Registers the same command in UserPromptSubmit and SessionEnd. Replaces previous brain entries and keeps everything
- * else. With `command` set to `null` it only removes FlowBrain's (`flowbrain uninstall`). If the file is not valid
+ * Registers `command` in UserPromptSubmit and SessionEnd, and the light script (copied to `hooks/`, next to the settings) in
+ * PreToolUse and SessionStart. Replaces previous brain entries and keeps everything else. With `command` set to `null` it only removes FlowBrain's (`flowbrain uninstall`). If the file is not valid
  * JSON, it fails without touching it. Before writing it leaves a dated backup (`.flowbrain.<ISO>.bak`), without overwriting an
  * earlier one.
  */
@@ -133,15 +164,23 @@ export async function installHooksClaudeCode(settingsPath: string, command: stri
     if (!has) return false;
   }
   s.hooks ??= {};
-  for (const event of ["UserPromptSubmit", "SessionEnd"]) {
+  const script = hintFile(settingsPath);
+  // The same arguments as the other one (`hook claude-code [--root …]`): that is also how it is recognized to replace or remove it.
+  const args = command === null ? "" : command.slice(command.indexOf(" hook claude-code"));
+  for (const { event, hint, matcher } of HOOK_EVENTS) {
     const entries = (s.hooks[event] ?? [])
       .map((e) => ({ ...e, hooks: (e.hooks ?? []).filter((h) => !isBrain(h.command)) }))
       .filter((e) => e.hooks.length > 0);
-    if (command !== null) entries.push({ hooks: [{ type: "command", command: command }] });
+    if (command !== null) entries.push({ ...(matcher ? { matcher } : {}), hooks: [{ type: "command", command: hint ? `node ${quotes(script)}${args}` : command, ...(hint ? { timeout: 5 } : {}) }] });
     if (entries.length) s.hooks[event] = entries;
     else delete s.hooks[event];
   }
   if (!Object.keys(s.hooks).length) delete s.hooks;
+  if (command === null) await rm(script, { force: true });
+  else {
+    await mkdir(dirname(script), { recursive: true });
+    await writeFile(script, await readHint(), "utf8");
+  }
   const fresh = JSON.stringify(s, null, 2) + "\n";
   if (fresh === previous) return false;
   await mkdir(dirname(settingsPath), { recursive: true });

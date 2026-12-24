@@ -7,7 +7,8 @@ import { findRegistry, openCommand, pathEntries, readRegistry, resolveOnWindows,
 import { analysisOutdated, hasAnalysis, indexOutdated } from "./state.js";
 import { AGENTS, agentsWithMcp, analyzeWith, CONFIGS_MCP, connectMcp, chooseAgent, type Agent } from "./agents.js";
 import { VIEWER_FILE } from "./brains.js";
-import { brainCommand, PACKAGE, VERSION } from "./init.js";
+import { brainCommand, missingHooks, PACKAGE, VERSION } from "./init.js";
+import { claudeSettings, hooksNotice } from "./agent-setup.js";
 import { wizard } from "./wizard.js";
 import { setLocale, saveLocale, locale, L, type Locale } from "./locale.js";
 import { closeServer, realDeps, prepareViewer, type ViewerResult } from "./local-viewer.js";
@@ -47,6 +48,8 @@ export interface MenuContext {
   /** Whether any agent already has FlowBrain's MCP server, and which ones. */
   mcp: boolean;
   mcpIn: Agent["id"][];
+  /** Claude Code's events without FlowBrain's hook (dec. 390); empty without Claude Code. */
+  missingHooks?: string[];
   /** Installed coding agents (see `AGENTS`). */
   agents: Agent["id"][];
   git: boolean;
@@ -136,7 +139,7 @@ export function lastPublished(env: NodeJS.ProcessEnv = process.env, again = fals
 
 export async function menuContext(
   cwd: string,
-  environment: { hasCommand(displayName: string): boolean; mcpConfig?: string[]; last?: () => Promise<string | null> } = { hasCommand: hasCommand },
+  environment: { hasCommand(displayName: string): boolean; mcpConfig?: string[]; settings?: string; last?: () => Promise<string | null> } = { hasCommand: hasCommand },
 ): Promise<MenuContext> {
   const registry = await findRegistry(cwd);
   let list: Array<{ name: string; root: string }> = [];
@@ -162,6 +165,7 @@ export async function menuContext(
     questions: (await Promise.all(list.map((c) => readBrainQuestions(c.root).catch(() => [])))).flat().filter((q) => !q.answer).length,
     mcp: mcpIn.length > 0,
     mcpIn: mcpIn,
+    missingHooks: environment.hasCommand("claude") ? await missingHooks(environment.settings ?? claudeSettings()) : [],
     agents: AGENTS.filter((a) => environment.hasCommand(a.command)).map((a) => a.id),
     git: environment.hasCommand("git"),
     version: VERSION,
@@ -265,10 +269,11 @@ export function draw(c: MenuContext, ops: Option[], chosen: number): string {
       : []),
     L(`${DIM}Project:${END} ${c.project}`, `${DIM}Proyecto:${END} ${c.project}`),
     L(`${DIM}Status:${END}  ${status} · MCP ${c.mcp ? "connected" : "not connected"}`, `${DIM}Estado:${END}   ${status} · MCP ${c.mcp ? "conectado" : "sin conectar"}`),
+    ...[hooksNotice(c.missingHooks ?? [])].flatMap((n) => (n ? [`${BOLD}${L("Notice:", "Aviso:")}${END} ${n}`] : [])),
     ...(() => {
       const s = next(c);
       const o = s && ops.find((x) => x.key === s.key);
-      return [s && o ? `${BOLD}${L("Next step:", "Siguiente paso:")}${END} ${o.title} (${s.reason})` : `${DIM}${L("All up to date.", "Todo al día.")}${END}`];
+      return s && o ? [`${BOLD}${L("Next step:", "Siguiente paso:")}${END} ${o.title} (${s.reason})`] : c.missingHooks?.length ? [] : [`${DIM}${L("All up to date.", "Todo al día.")}${END}`];
     })(),
     "",
     ...ops.map((o, i) => {

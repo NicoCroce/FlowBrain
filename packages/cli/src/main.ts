@@ -75,6 +75,7 @@ import { installSubagents, removeSubagents, role, subagentDirs } from "./subagen
 import { createReport, duration, type Report } from "./progress.js";
 import { refreshMcp } from "./agents.js";
 import { brainCommand, quotes, init, installCommand, installHooksClaudeCode, mcpCommand, VERSION } from "./init.js";
+import { agentSetup, agentSetupText } from "./agent-setup.js";
 import { promote } from "./promote.js";
 import { locale as menuLocale, L, resolveLocale } from "./locale.js";
 import { approveExtractors, ENV_NO_SANDBOX, writeIndex, hasSandboxOnThisSystem, index, listExtractors, validateProfileText } from "@flowbrain/parsers";
@@ -396,8 +397,8 @@ const whole = (v: string | undefined, name: string) => {
 /** The line that reports the Claude Code hooks. */
 const lineHooks = (change: boolean, settings: string) =>
   L(
-    `Claude Code hooks ${change ? "registered" : "were already registered"} in ${settings} (UserPromptSubmit and SessionEnd).`,
-    `Hooks de Claude Code ${change ? "registrados" : "ya estaban registrados"} en ${settings} (UserPromptSubmit y SessionEnd).`,
+    `Claude Code hooks ${change ? "registered" : "were already registered"} in ${settings} (context for each prompt, notices when the agent searches, notes when the session ends).`,
+    `Hooks de Claude Code ${change ? "registrados" : "ya estaban registrados"} en ${settings} (contexto para cada mensaje, avisos cuando el agente busca, notas al cerrar la sesión).`,
   );
 
 /** Runs the CLI without side effects on the process: returns the exit code and outputs. Testable. */
@@ -910,7 +911,7 @@ export async function execute(
         const all = await Promise.all(registry.brains.map(async (c) => ({ name: c.name, e: await brainState(c.root, folders) })));
         const code = all.some((t) => t.e.stale) ? 1 : 0;
         if (o.json) return { code: code, stdout: stringifyCanonical(Object.fromEntries(all.map((t) => [t.name, t.e]))), stderr: "" };
-        return { code: code, stdout: all.map((t) => `== ${t.name} ==\n${stateText(t.e)}`).join("\n"), stderr: "" };
+        return { code: code, stdout: [...all.map((t) => `== ${t.name} ==\n${stateText(t.e)}`), agentSetupText(await agentSetup(opt("settings", o.settings === undefined ? undefined : resolve(cwd, o.settings))))].filter(Boolean).join("\n"), stderr: "" };
       }
     }
     // With several brains, queries cross like in the MCP: what another brain serves, calls or uses is annotated.
@@ -1074,7 +1075,7 @@ export async function execute(
       }
       if (command === "status") {
         const e = await brainState(root, folders);
-        return { code: e.stale ? 1 : 0, stdout: o.json ? stringifyCanonical(e) : stateText(e), stderr: "" };
+        return { code: e.stale ? 1 : 0, stdout: o.json ? stringifyCanonical(e) : stateText(e) + agentSetupText(await agentSetup(opt("settings", o.settings === undefined ? undefined : resolve(cwd, o.settings)))), stderr: "" };
       }
       const cs = await doctor(root, { folders: folders, ...(o.settings !== undefined ? { settings: resolve(cwd, o.settings) } : {}) });
       return { code: cs.every((c) => c.ok) ? 0 : 1, stdout: cs.map((c) => `${c.ok ? "ok   " : L("miss ", "falta")} ${c.what}: ${c.detail}`).join("\n") + "\n", stderr: "" };

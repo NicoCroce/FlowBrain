@@ -81,7 +81,7 @@ Variables de entorno: `FLOWBRAIN_AGENT_TIMEOUT_MS` (cuánto puede tardar una cor
 npx @nicocroce/flowbrain init mi-brain --claude-code
 ```
 
-Crea el brain (estructura, `SCHEMA.md`, `README.md`), lo compila, registra los hooks `UserPromptSubmit` y `SessionEnd` en `~/.claude/settings.json` (conserva los demás hooks y deja un respaldo `settings.json.flowbrain.bak`) e imprime la única línea que falta, la del servidor MCP:
+Crea el brain (estructura, `SCHEMA.md`, `README.md`), lo compila, registra los hooks (`UserPromptSubmit`, `SessionEnd`, `PreToolUse` y `SessionStart`) en `~/.claude/settings.json` (conserva los demás hooks y deja un respaldo `settings.json.flowbrain.bak`) e imprime la única línea que falta, la del servidor MCP:
 
 ```bash
 claude mcp add --scope user flowbrain -- npx -y @nicocroce/flowbrain@0.1.1 serve --root /ruta/absoluta/a/mi-brain
@@ -155,6 +155,10 @@ Mismo comando, registrado también en `SessionEnd`:
 ```
 
 El hook distingue el evento por `hook_event_name`. Cuando el agente encuentra que el código contradice al brain, escribe en su respuesta una línea `flowbrain-note <id-del-nodo>: <qué cambió>` (lo pide el bloque `<flowbrain-context>` y el bloque de reglas de `CLAUDE.md`). Al cerrar la sesión, el hook lee el transcript y agrega esas líneas a `_drafts/notes/<id>.md`. No gasta tokens ni bloquea nada. A mano: `flowbrain note <id> <texto>`.
+
+### Avisos al buscar (`PreToolUse` y `SessionStart`)
+
+Los registra `flowbrain setup` (o `install`), que copia un script liviano en `~/.claude/hooks/flowbrain-hint.mjs`: corre antes de cada búsqueda y lectura, así que no abre FlowBrain entero (unos 40 ms). Nunca bloquea. Si venís de una versión anterior, `flowbrain status` dice que faltan y `flowbrain setup` los suma. Cómo funcionan: [CONTEXTO.md](CONTEXTO.md).
 
 ## 5. Verificación en CI
 

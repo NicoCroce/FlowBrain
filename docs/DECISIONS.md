@@ -1918,3 +1918,11 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Sin resultados, `words.unmatched` nombra las palabras que no aparecen** y las parecidas que sí («registra» → `register`). No traduce ni usa un modelo: «usuario» no encuentra `user`; el aviso le dice al agente que pruebe con la palabra del código.
    - **El hook propone candidatos** cuando el mensaje no nombra nada tal cual: hasta 5, dichos como no confirmados, si su nombre cubre más de la mitad de lo preguntado. «Hacé commit y push» no propone nada.
    - **No hay que reindexar** y el contrato del MCP sigue en 2: solo se agregan campos.
+390. **2026-12-24 · Cuando el agente va a buscar a mano, se le recuerda el grafo; y si no puede llegar a él, se dice.** Las reglas se leen al empezar y se olvidan: el agente termina con Grep y Read.
+   - **Antes de Grep, Glob, Read o una búsqueda en la terminal** (`PreToolUse`) recibe qué herramienta responde eso, con las mismas palabras que iba a buscar. Al compactar (`SessionStart`), un recordatorio.
+   - **Nunca bloquea ni decide sobre la herramienta.** El grafo puede estar viejo, y el aviso lo dice. Ante cualquier problema, silencio.
+   - **Son hechos, no órdenes:** la documentación de Claude Code avisa que una orden que llega por un hook puede tomarse por una inyección.
+   - **Con tope por agente:** 3 por búsquedas y 1 por lecturas, con 2 minutos entre uno y otro; cada subagente tiene su cuenta y compactar la reinicia. Calla si consultó el grafo hace menos de 15 minutos, fuera de los repos del registro, sin índice y con lo que no es código. Filtrar una salida (`pnpm test | grep`) no es buscar.
+   - **Es un script aparte, sin dependencias** (`hooks/src/hint.mjs`): corre en cada lectura, y abrir la CLI tarda entre 0,3 y 0,9 s; esto, unos 40 ms. `flowbrain setup` lo copia junto a la configuración, para que limpiar la caché de npx no lo rompa. Por eso lee `flowbrain.yaml` línea por línea.
+   - **`status`, `doctor` y el menú avisan** si faltan los hooks, si son de una versión anterior o si ningún agente tiene el MCP. No cambia el código de salida de `status`.
+   - **Corregido:** el bloque de reglas nombraba al servidor MCP `brain`; se registra como `flowbrain`.

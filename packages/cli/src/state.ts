@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
 import { bringOldFormat, oldFormatNotices, oldIndexFiles, extractorNotice, readExtractorReports, toPosix, warn, profileNotices, lockBrain, loadContext, cmp, commitOf, CompileError, onlyInIndex, isWithin, IS_TEST, formatError, unlinkedByType, staleGraph, readGraph, GRAPH_FORMAT, INDEX_VERSION, indexVersion, ANALYSIS_VERSION, ANALYSIS_FILE, analysisVersion, REPOS_FOLDER, type Context, type Progress } from "@flowbrain/core";
 import { writeIndex, index, type ExtractorsOptions, type IndexResult } from "@flowbrain/parsers";
+import { missingHooks } from "./init.js";
 import { L } from "./locale.js";
 import { readBrainQuestions } from "./questions.js";
 
@@ -387,18 +388,15 @@ export async function doctor(root: string, options: { folders?: string[]; settin
   const repos = await indexedRepos(root, options.folders);
   for (const r of repos) out.push({ what: L(`clone of ${r.repo}`, `clon de ${r.repo}`), ok: r.status === "up to date", detail: r.status === "no clone" ? L("not found; pass --repos <clones folder>", "no se encontró; pasá --repos <carpeta de clones>") : r.status === "stale" ? L("the clone moved ahead; run flowbrain sync", "el clon avanzó; corré flowbrain sync") : repoStateText(r.status) });
 
-  const readJson = async (p: string) => {
-    try {
-      return JSON.parse(await readFile(p, "utf8")) as Record<string, unknown>;
-    } catch {
-      return null;
-    }
-  };
   const settings = options.settings ?? join(homedir(), ".claude/settings.json");
-  const s = await readJson(settings);
-  const commands = Object.values((s?.["hooks"] ?? {}) as Record<string, Array<{ hooks?: Array<{ command?: string }> }>>).flatMap((es) => es.flatMap((e) => (e.hooks ?? []).map((h) => h.command ?? "")));
-  const hook = commands.find((c) => / hook claude-code( |$)/.test(c));
-  out.push({ what: L("Claude Code hooks", "hooks de Claude Code"), ok: !!hook, detail: hook ? L(`registered in ${settings}`, `registrados en ${settings}`) : L(`not in ${settings}; flowbrain init --claude-code registers them`, `no están en ${settings}; flowbrain init --claude-code los registra`) });
+  const missing = await missingHooks(settings);
+  out.push({
+    what: L("Claude Code hooks", "hooks de Claude Code"),
+    ok: !missing.length,
+    detail: !missing.length
+      ? L(`registered in ${settings}`, `registrados en ${settings}`)
+      : L(`${missing.join(", ")} not in ${settings}; flowbrain setup registers them`, `${missing.join(", ")} no están en ${settings}; flowbrain setup los registra`),
+  });
   const mcp = await registeredMcp(options.mcpConfig);
   out.push({ what: L("MCP server", "servidor MCP"), ok: !!mcp, detail: mcp ? L(`registered in ${mcp}`, `registrado en ${mcp}`) : L("not registered; flowbrain init prints the claude mcp add line", "no está registrado; flowbrain init imprime la línea de claude mcp add") });
   return out;

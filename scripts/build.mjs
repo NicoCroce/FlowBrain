@@ -51,6 +51,8 @@ for (const g of [
   "@tree-sitter-grammars/tree-sitter-kotlin/tree-sitter-kotlin.wasm",
 ])
   await copyFile(reqParsers.resolve(g), join(pkgDir, "dist", g.split("/").pop()));
+// The search-time notice runs on its own, without the bundle (dec. 390).
+await copyFile(join(root, "packages/hooks/src/hint.mjs"), join(pkgDir, "dist/hint.mjs"));
 for (const f of ["SCHEMA.md", "LICENSE"]) await copyFile(join(root, f), join(pkgDir, f));
 // The package README is the repo one: npm does not resolve relative paths, so images and links point to GitHub.
 const GITHUB = "https://github.com/NicoCroce/FlowBrain";

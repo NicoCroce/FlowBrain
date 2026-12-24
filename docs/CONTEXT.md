@@ -32,6 +32,8 @@ When you type a question, the hook analyzes it with fixed rules, no AI involved:
 
 A vague question costs almost nothing. One that names the endpoint and the table arrives with the flow and the neighbors already resolved.
 
+**When the agent is about to search by hand** (`PreToolUse`, dec. 390): if it is going to use Grep, Glob, Read or a terminal search on a repo that has a graph, it gets a notice of about 100 tokens with the tool that answers that. It never blocks nor decides on the tool. Up to 3 for searches and 1 for reads, 2 minutes apart, for the session and for each subagent. None if it queried the graph in the last 15 minutes. When the conversation is compacted, a short reminder, and the count starts over. `FLOWBRAIN_NO_HINTS=1` turns it off.
+
 ### 3. On demand: MCP tools (pages of ≤20,000 tokens by default)
 
 The agent decides what to query (`walk`, `impact`, `screen`, `feature`, `who_calls`…). Each answer is bounded this way:
