@@ -1939,3 +1939,9 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **El hook de cada mensaje**, en esa carpeta, dice qué cerebros hay; antes callaba.
    - **El contrato sigue en 2:** se agregan campos. Cambia lo que se responde donde antes se elegía mal.
    - **Mismo piloto después del cambio (USD 1,09):** los dos casos siguen acertando todo. Con FlowBrain, USD 0,085 y 15 s por pregunta contra 0,097 y 14 s sin él, con la mitad de búsquedas y lecturas (3,2 contra 6,3). Una corrida por pregunta: indica una dirección, no la prueba.
+393. **2026-12-24 · Con preguntas difíciles, FlowBrain ahorra un tercio y no pierde nada; a cambio, a veces dice de más.** Diez preguntas de un proyecto privado, de muchos pasos o de un repo al otro, con Sonnet y una corrida por caso (USD 5,34).
+   - **Resultado por pregunta, sin y con FlowBrain:** USD 0,316 y 0,218; 50 s y 33 s; 21,9 y 7,7 búsquedas y lecturas. Encontró el 100 % de lo esperado contra el 97 %, y el agente consultó el grafo en las diez.
+   - **Exactas del todo: 8 contra 9.** Sin FlowBrain faltaron 3 de 9 pantallas en una pregunta entre repos. Con FlowBrain no faltó nada, pero sobraron dos: una colección de Mongo donde se pedían tablas, y una pantalla cuyo pedido llega al método que escribe con un argumento que apaga la escritura. El grafo muestra que hay camino, no con qué valores se recorre.
+   - **Una respuesta esperada también puede estar mal.** Los dos casos omitían lo mismo; se leyó el código y tenían razón ellos. Se corrigieron dos preguntas y se recalificó lo guardado. Lo que solo beneficiaba a un caso no se tocó.
+   - **Ningún caso puede leer un cerebro que haya quedado dentro de un repo** (`.flowbrain`): le daría las respuestas al que corre sin FlowBrain. Y una corrida cortada cuenta como lo máximo que pudo costar.
+   - **Una corrida por pregunta indica una dirección, no un porcentaje para publicar.**
