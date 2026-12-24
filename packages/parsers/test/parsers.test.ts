@@ -47,7 +47,7 @@ describe("ts-parser over fixtures/repos/shop (Express + Prisma)", () => {
     expect(r.contracts.map((c) => c.svc)).toEqual(["svc-bff", "svc-payments"]);
     // The fixture lives inside the FlowBrain repo: the commit (and whether there are uncommitted changes) are this
     // repo's.
-    const { commit: _c, dirty: _s, ...files } = r.files as typeof r.files & { commit?: string; dirty?: number };
+    const { commit: _c, dirty: _s, dirtyFiles: _d, ...files } = r.files;
     expect(stringifyCanonical(files)).toBe(await readFile(F("checkout/_build/files/repo-shop.json"), "utf8"));
   });
 

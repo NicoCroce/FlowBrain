@@ -78,7 +78,7 @@ El grafo de código (endpoints, métodos, llamadas, tablas, pantallas, infraestr
 
 Cuando el agente agrega una funcionalidad nueva (pantalla → endpoint → servicio → tabla), **después del commit** la próxima consulta ya la ve de punta a punta: `walk`, `screen`, `impact` y `who_calls` la incluyen. Sin `--sync`, el mismo efecto se logra con `flowbrain sync`.
 
-Lo que todavía no está commiteado no se ve: el grafo sigue en el commit anterior, y las respuestas lo avisan cuando el índice quedó atrás.
+Lo que todavía no está commiteado no entra al grafo, que sigue en el último índice, pero las respuestas lo dicen: `changedSinceIndex` nombra los archivos de esa respuesta que se editaron o borraron después de leerlos, con o sin commit, y cuenta los demás archivos de código que cambiaron (`elsewhere`). El agente lee esos del código y confía en el resto.
 
 ### La capa de producto se propone y se revisa
 
@@ -113,7 +113,7 @@ Si mientras trabaja el agente ve que el código dice otra cosa que el grafo, esc
 
 El bloque de reglas (`flowbrain gen …`) y las instrucciones del servidor MCP le enseñan al agente a mantener el grafo al día mientras desarrolla:
 
-- **Lo no commiteado se lee del código.** Para archivos que creó o cambió y todavía no commiteó, lee el código y no el grafo.
+- **Lo no commiteado se lee del código.** Para archivos que creó o cambió y todavía no commiteó, lee el código y no el grafo. Cada respuesta los nombra en `changedSinceIndex`, también si los cambió otra persona.
 - **Antes de cambiar, mira quién usa.** Antes de tocar un método, un endpoint o una tabla, consulta `who_calls` o `impact`.
 - **Lo nuevo se propone, no se impone.** Cuando agrega una funcionalidad o archivos nuevos, ya commiteados revisa `unassigned` y dice a qué funcionalidad pertenece cada archivo. Para una funcionalidad nueva propone su página como borrador en `_drafts/product/feat-<id>.md`. Nunca edita `product/` ni `technology/` directamente: vos revisás y promovés con `flowbrain promote`.
 

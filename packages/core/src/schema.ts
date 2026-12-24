@@ -409,6 +409,8 @@ export const FilesSchema = z
     root: z.string().optional(),
     /** Files with uncommitted changes at indexing time (`git status`): the index is not exactly that of `commit`. */
     dirty: z.number().int().positive().optional(),
+    /** Content of each of those files when it was read (dec. 394): tells what changed later from what was already like that. */
+    dirtyFiles: z.record(z.string(), z.string()).optional(),
     files: z.array(
       z
         .object({

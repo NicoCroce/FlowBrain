@@ -19,6 +19,7 @@ export * from "./features.js";
 export * from "./impact.js";
 export * from "./engine/code.js";
 export * from "./git.js";
+export * from "./changed-since.js";
 export * from "./engine/evaluate.js";
 export * from "./screens.js";
 export * from "./components.js";

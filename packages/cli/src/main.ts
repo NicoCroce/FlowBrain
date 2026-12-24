@@ -23,6 +23,8 @@ import {
   findRegistry,
   PROJECT_FOLDER,
   loadContext,
+  changedRepos,
+  withChanges,
   profileNotices,
   compareRoutes,
   readProfileReports,
@@ -1210,7 +1212,8 @@ export async function execute(
       ...(o.projection !== undefined ? { projection: o.projection as Projection } : {}),
       ...(budget !== undefined ? { budget_tokens: budget } : {}),
     };
-    const resolved = cross && CROSS.has(command) ? await createMulti(registryRoot!, { cwd }).resolve(cross.name) : null;
+    const several = cross && CROSS.has(command) ? createMulti(registryRoot!, { cwd }) : null;
+    const resolved = several ? await several.resolve(cross!.name) : null;
     const ctx: Context = resolved ? resolved.ctx : await loadContext(root);
     // The query that runs, with the name and arguments it has in the MCP: with that the crossings are annotated.
     let query: { tool: string; args: Record<string, unknown> } | null = null;
@@ -1357,6 +1360,8 @@ export async function execute(
     if (resolved && requested && typeof result === "object" && result !== null && !Array.isArray(result)) {
       result = { ...result, brain: resolved.name, ...(resolved.unreviewed ? { unreviewed: true } : {}), ...(await resolved.annotate(requested.tool, requested.args, result)) };
     }
+    // The same notice as in the MCP: which files of the answer changed after they were indexed.
+    if (ctx.code && !NOT_DATED.has(command)) result = withChanges(result, changedRepos(ctx.code), several ? await several.changedIn(result, [resolved!.name]) : []);
     // The fidelity plan is text to paste to a model: it comes out as is, not as JSON.
     if (command === "fidelity" && o.plan) return { code: 0, stdout: (result as { plan: string }).plan, stderr: "" };
     return { code: 0, stdout: stringifyCanonical(result), stderr: "" };
@@ -1379,6 +1384,9 @@ export function errorMessage(e: unknown, env: NodeJS.ProcessEnv = process.env): 
 
 /** The query commands of the final `switch` of `execute`: those that load the graph. One that is not there does not exist. */
 const QUERIES = new Set(["search", "traverse", "contract", "trace", "feature", "flow", "screen", "callers", "impact", "risk", "parity", "specs", "unassigned", "fidelity", "calls", "coverage", "drift", "infra", "eval", "context"]);
+
+/** These measure the index itself, whatever changed later. */
+const NOT_DATED = new Set(["coverage", "calls"]);
 
 /** Query commands that, with several brains, annotate what crosses into others (the same ones that cross in the MCP). */
 const CROSS = new Set(["search", "traverse", "contract", "trace", "feature", "flow", "screen", "callers", "impact", "risk", "drift", "infra", "fidelity"]);

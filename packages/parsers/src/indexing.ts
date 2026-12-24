@@ -2,7 +2,7 @@ import { testHelpers, testSupport } from "./test-support.js";
 import { readText } from "./read-text.js";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { callKey, INDEX_VERSION, shapesIn, secretsNotice, type SecretFinding, maskWithReport, maskSecrets, writeAtomic, type Layer, type RepoPackage, warn, type Progress, IS_TEST, applyDeclaredCalls, applyDeclaredLibraries, CALLS_FILE, readBrainCalls, declaredHttpOf, relativePosix, normalizeEol, cmp, cmpTuple, commitOf, QueryError, FrontmatterSchema, parsePage, stringifyCanonical, endpointId, type Contract } from "@flowbrain/core";
+import { callKey, INDEX_VERSION, uncommittedContent, shapesIn, secretsNotice, type SecretFinding, maskWithReport, maskSecrets, writeAtomic, type Layer, type RepoPackage, warn, type Progress, IS_TEST, applyDeclaredCalls, applyDeclaredLibraries, CALLS_FILE, readBrainCalls, declaredHttpOf, relativePosix, normalizeEol, cmp, cmpTuple, commitOf, QueryError, FrontmatterSchema, parsePage, stringifyCanonical, endpointId, type Contract } from "@flowbrain/core";
 import { completeLearnedAccesses } from "./learned-accesses.js";
 import { runExtractors, EXTRACTORS_REPORT_PATH, type ExtractorReport, type ExtractorsOptions } from "./extractors.js";
 import { uncommittedChanges, readRepo, prunePackages } from "./repo.js";
@@ -179,6 +179,8 @@ export interface IndexResult {
      * commit and some.
      */
     dirty?: number;
+    /** Content of each of them when it was read (dec. 394). */
+    dirtyFiles?: Record<string, string>;
     /**
      * Index version (`INDEX_VERSION`): an earlier one does not see everything this one sees, and reindexing is
      * requested.
@@ -430,6 +432,8 @@ export async function index(
   const repo = readRepo(pathRepo);
   const commit = await commitOf(repo.root);
   const dirty = commit ? uncommittedChanges(repo.root) : 0;
+  // Before reading the files: one edited meanwhile counts as changed, never as read.
+  const dirtyFiles = commit && dirty ? await uncommittedContent(repo.root, commit, new Set(repo.files)) : {};
   const location = relativePosix(resolve(brainRoot), repo.root) || ".";
   const nodes = await readPageNodes(brainRoot);
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -995,7 +999,7 @@ export async function index(
       ...(schema.length ? { schema } : {}),
       ...(infra.length ? { infra } : {}),
       ...(published.length ? { packages: published } : {}),
-      root: location, repo: repoId, ...(commit ? { commit } : {}), ...(dirty > 0 ? { dirty } : {}), version: INDEX_VERSION, ...(hasLayers ? { layers: layersProfile } : {}) },
+      root: location, repo: repoId, ...(commit ? { commit } : {}), ...(dirty > 0 ? { dirty } : {}), ...(Object.keys(dirtyFiles).length ? { dirtyFiles } : {}), version: INDEX_VERSION, ...(hasLayers ? { layers: layersProfile } : {}) },
   };
 }
 

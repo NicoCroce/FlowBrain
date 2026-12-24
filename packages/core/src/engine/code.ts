@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { cmp } from "../canonical.js";
 import { commitOf } from "../git.js";
+import { changesOfRepos, type RepoChanges } from "../changed-since.js";
 import { toPosix } from "../paths.js";
 import { INDEX_VERSION, indexVersion } from "../externals.js";
 import {
@@ -49,6 +50,10 @@ export interface CodeIndex {
   commits: Record<string, string>;
   /** repo → uncommitted changes the clone had at indexing time (`dirty` in the manifest); only those that had any. */
   dirty: Record<string, number>;
+  /** repo → content those files had when they were read (`dirtyFiles` in the manifest). */
+  dirtyFiles?: Record<string, Record<string, string>>;
+  /** repo → what changed in the clone since the index, read at query time (`updateHeads`); absent if git cannot compare. */
+  changes?: Record<string, RepoChanges>;
   /** Repos indexed by an earlier FlowBrain (`version` lower than `INDEX_VERSION`): they do not see everything the current one sees. */
   previousIndex?: string[];
   /** Project extractors that failed, did not run or returned much less than before in the last indexing. */
@@ -149,6 +154,7 @@ export function createCodeIndex(graph: Graph, cards: Card[], files: string[], ex
   const structure = new Map<string, FileStructure>();
   const commits: Record<string, string> = {};
   const dirty: Record<string, number> = {};
+  const dirtyFiles: Record<string, Record<string, string>> = {};
   const previousIndex: string[] = [];
   const roots: Record<string, string> = {};
   const withoutReferences = new Set<string>();
@@ -160,6 +166,8 @@ export function createCodeIndex(graph: Graph, cards: Card[], files: string[], ex
       // Defensive read: the field is optional and old indexes do not have it.
       const dirtyCount = (j as { dirty?: unknown }).dirty;
       if (typeof dirtyCount === "number" && dirtyCount > 0) dirty[j.repo] = dirtyCount;
+      const content = (j as { dirtyFiles?: Record<string, string> }).dirtyFiles;
+      if (content) dirtyFiles[j.repo] = content;
       if (indexVersion(j) < INDEX_VERSION) previousIndex.push(j.repo);
       // The clone path is written relative to the brain; one made on Windows may carry `\\`: read it with `/`, which every OS resolves.
       if (j.root) roots[j.repo] = toPosix(j.root);
@@ -297,10 +305,13 @@ export function createCodeIndex(graph: Graph, cards: Card[], files: string[], ex
   }
   const joinedCalls = [...joined.values()].sort((a, b) => cmp(a.evidence, b.evidence));
   pendingCalls.sort((a, b) => cmp(a.evidence, b.evidence) || cmp(a.reference, b.reference));
-  return { ...(previousIndex.length ? { previousIndex: previousIndex.sort(cmp) } : {}), cards: new Map(cards.map((f) => [f.id, f])), dependencies: graphDependencies(graph, cards), structure: structure, walker: walker, commits, dirty: dirty, roots: roots, current: {}, callers: callers, use: use, noReferences: withoutReferences, byName: byName, handler: handler, wrappers: wrappers, wrappedVia: wrapsBy, accesses: accesses, endpointCall: callEndpoint, touchTable: tableTouch, pendingCalls: pendingCalls, byFile: byFile, joinedCalls: joinedCalls, callFields: callFields, noFields: withoutFields };
+  return { ...(previousIndex.length ? { previousIndex: previousIndex.sort(cmp) } : {}), cards: new Map(cards.map((f) => [f.id, f])), dependencies: graphDependencies(graph, cards), structure: structure, walker: walker, commits, dirty: dirty, dirtyFiles, roots: roots, current: {}, callers: callers, use: use, noReferences: withoutReferences, byName: byName, handler: handler, wrappers: wrappers, wrappedVia: wrapsBy, accesses: accesses, endpointCall: callEndpoint, touchTable: tableTouch, pendingCalls: pendingCalls, byFile: byFile, joinedCalls: joinedCalls, callFields: callFields, noFields: withoutFields };
 }
 
-/** Reads the current HEAD of each indexed clone, to warn if the index fell behind. Cheap: a few `.git` reads. */
+/**
+ * Reads the current HEAD of each indexed clone and what changed in it since the index, committed or not. Two git commands per
+ * repo, all at once: about 40 ms with 2,400 files.
+ */
 export async function updateHeads(ix: CodeIndex, rootBrain: string): Promise<void> {
   const current: Record<string, string> = {};
   for (const [repo, r] of Object.entries(ix.roots)) {
@@ -308,13 +319,14 @@ export async function updateHeads(ix: CodeIndex, rootBrain: string): Promise<voi
     if (c) current[repo] = c;
   }
   ix.current = current;
+  ix.changes = await changesOfRepos(rootBrain, Object.entries(ix.roots).flatMap(([repo, root]) => (ix.commits[repo] ? [{ repo, root, commit: ix.commits[repo]!, uncommitted: ix.dirtyFiles?.[repo] }] : [])));
 }
 
-/** Stale index notices: the clone advanced (or changed branch) since it was indexed. */
+/** Stale index notices: the clone advanced (or changed branch) since it was indexed. Not if the code is the same (a merge that brings nothing). */
 export function indexNotices(ix: CodeIndex): string[] {
   return (ix.oldGraph ? [ix.oldGraph] : []).concat(Object.keys(ix.commits)
     .sort(cmp)
-    .filter((r) => ix.current[r] && ix.current[r] !== ix.commits[r])
+    .filter((r) => ix.current[r] && ix.current[r] !== ix.commits[r] && ix.changes?.[r]?.size !== 0)
     .map((r) => `outdated index: ${r} was indexed at ${short(ix.commits[r]!)} and the clone is at ${short(ix.current[r]!)}; lines may not match (run \`flowbrain index\` and \`flowbrain compile\`)`)
     .concat(Object.keys(ix.dirty ?? {}).sort(cmp).map((r) => `index of ${r} includes ${ix.dirty[r]} uncommitted changes on top of ${ix.commits[r] ? short(ix.commits[r]!) : "an unknown commit"}`))
     .concat((ix.previousIndex ?? []).map((r) => `index made by an older FlowBrain: ${r} does not show external effects (SDKs, libraries, third-party APIs), the error path (calls made only when something fails show as flow steps) nor the wrapping of endpoints (middleware, guards, validation) and may miss what newer parsers read; run \`flowbrain sync\` (or \`flowbrain brains apply\`) before analyzing`))

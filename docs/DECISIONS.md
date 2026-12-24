@@ -1945,3 +1945,10 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Una respuesta esperada también puede estar mal.** Los dos casos omitían lo mismo; se leyó el código y tenían razón ellos. Se corrigieron dos preguntas y se recalificó lo guardado. Lo que solo beneficiaba a un caso no se tocó.
    - **Ningún caso puede leer un cerebro que haya quedado dentro de un repo** (`.flowbrain`): le daría las respuestas al que corre sin FlowBrain. Y una corrida cortada cuenta como lo máximo que pudo costar.
    - **Una corrida por pregunta indica una dirección, no un porcentaje para publicar.**
+394. **2026-12-24 · Cada respuesta dice cuáles de sus archivos cambiaron después de indexar, con o sin commit.** Antes solo se avisaba si el clon estaba en otro commit, para el repo entero; una edición sin commitear no se avisaba, aunque CONTEXTO.md lo prometía.
+   - **`changedSinceIndex`** nombra los archivos que la respuesta cita y se editaron o borraron (`files`), y cuenta los demás archivos de código cambiados o nuevos (`elsewhere`): una llamada agregada en ellos no está en la respuesta. Sin cambios, no aparece. Vale en el MCP, en la terminal, en el hook de cada mensaje y para archivos de otro cerebro que la respuesta cite.
+   - **Se compara con git contra el commit indexado**, en cada consulta: dos comandos por repo, unos 40 ms con 2.400 archivos. No toma el lock de git, para no hacer fallar un comando de la persona. No vigila archivos ni reindexa en cada edición: sigue la dec. 127.
+   - **El índice guarda el contenido (una huella) de lo que estaba sin commitear al leerlo** (`dirtyFiles`). Sin eso, lo ya leído parecería un cambio. No cuenta para saber si el grafo corresponde al índice.
+   - **Un commit que no cambia el código no deja el índice viejo:** un merge vacío ya no avisa ni dispara un reindexado.
+   - **Si git no puede comparar** (sin git, un commit que ya no existe), queda el aviso anterior por repo; no se dice que nada cambió.
+   - **No hay que reindexar** y el contrato del MCP sigue en 2. Un índice hecho con cambios sin commitear por una versión anterior los nombra como cambiados hasta el próximo indexado.

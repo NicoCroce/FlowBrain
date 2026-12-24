@@ -3,6 +3,9 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   updateHeads,
+  changedRepos,
+  withChanges,
+  type IndexedRepo,
   indexNotices,
   BUDGET_MCP,
   findNode,
@@ -186,7 +189,7 @@ export const INSTRUCTIONS = [
   "Every fact comes with evidence `repo:path#Ln`: open that file before claiming anything. `notices` and `truncated` mark known gaps: data is missing there, it does not mean nothing happens.",
   "Large responses come in pages (`budget_tokens`, default 20000 tokens per page): `_pagination` says how many pages there are, how many items each list has in total and how to ask for the next page (same call with `page`). Nothing is dropped: the first page has the closest and most relevant items; ask for more pages when the task needs the rest.",
   "Origin of each fact: `parser` (read from the code by FlowBrain), `extractor` (declared by a project extractor written by a model: lower confidence, check the line), `inferred` (inferred), `curated` (reviewed by a person).",
-  "While developing: the graph is as of the last index and only sees the files git lists (committed or new and not ignored), so for changes made since then read the code. After adding a feature or files, check unassigned and propose a draft page in `_drafts/product/` instead of editing `product/`, with its use cases and specifications (`flowbrain specs --guide`). When an existing feature changes, update its specifications with that guide.",
+  "While developing: the graph is as of the last index and only sees the files git lists (committed or new and not ignored), so for changes made since then read the code: `changedSinceIndex` names the files of the answer that changed after they were read, and counts the others (`elsewhere`). After adding a feature or files, check unassigned and propose a draft page in `_drafts/product/` instead of editing `product/`, with its use cases and specifications (`flowbrain specs --guide`). When an existing feature changes, update its specifications with that guide.",
 ].join("\n");
 
 /** Removes keys with an undefined value (the engine uses exactOptionalPropertyTypes). */
@@ -214,6 +217,8 @@ export interface Multi {
   resolve(brain?: string): Promise<ResolvedBrain>;
   /** Where to look when no brain is named: the one of the current repo (`null` if the folder holds several) and the others within reach. */
   scope(): Promise<{ current: string | null; others: string[] }>;
+  /** What changed since the index in the repos of the other brains that this answer cites. */
+  changedIn?(answer: unknown, except: string[]): Promise<IndexedRepo[]>;
   /** Summary of the calls between the brain and its neighbors. */
   connections(brain?: string): Promise<unknown>;
   /** Parity between two services that may be in different brains (`brain/svc-x`). */
@@ -228,6 +233,8 @@ const PIECE: Record<string, string[]> = {
   who_calls: ["symbol"], impact: ["piece"], infra: ["node"], risk: ["repo"], drift: ["node"], specs: ["feature"], fidelity: ["file"],
 };
 const RANK: Record<string, number> = { exact: 5, prefix: 4, contains: 3, column: 3, fuzzy: 2, text: 1 };
+
+const changed = (ctx: Context) => (ctx.code ? changedRepos(ctx.code) : []);
 
 type Found = ReturnType<typeof findNode> & { symbols?: Array<{ match?: string }>; totalSymbols?: number };
 const isEmpty = (r: Found) => !r.total && !r.totalSymbols;
@@ -269,12 +276,14 @@ export function createServer(get: () => Promise<Context>, multi?: Multi): McpSer
     const args = clean(rest) as unknown as WithoutUndefined<A>;
     if (!multi) {
       const ctx = await get();
-      return responder(() => fn(ctx, args), pageArgs);
+      return responder(async () => withChanges(await fn(ctx, args), changed(ctx)), pageArgs);
     }
+    // The answer already whole, with what crosses: which of the files it cites are not the ones that were read.
+    const dated = async (r: unknown, from: ResolvedBrain[]) => withChanges(r, from.flatMap((c) => changed(c.ctx)), (await multi.changedIn?.(r, from.map((c) => c.name))) ?? []);
     try {
       const label = async (c: ResolvedBrain, r: unknown, found: Record<string, unknown> = {}) => {
         const extra = await c.annotate(tool, args as Record<string, unknown>, r);
-        return responder(() => (typeof r === "object" && r !== null && !Array.isArray(r) ? { ...r, brain: c.name, ...(c.unreviewed ? { unreviewed: true } : {}), ...found, ...extra } : r), pageArgs);
+        return responder(() => dated(typeof r === "object" && r !== null && !Array.isArray(r) ? { ...r, brain: c.name, ...(c.unreviewed ? { unreviewed: true } : {}), ...found, ...extra } : r, [c]), pageArgs);
       };
       const named = (PIECE[tool] ?? []).some((k) => typeof (args as Record<string, unknown>)[k] === "string");
       const scope = brain || !named ? null : await multi.scope();
@@ -315,7 +324,7 @@ export function createServer(get: () => Promise<Context>, multi?: Multi): McpSer
       }
       const where = { searched, ...(unread.length ? { notIndexed: unread } : {}) };
       if (!hits.length) throw missing ? new QueryError(missing.code, `${missing.message} (searched in the brains ${searched.join(", ")}${unread.length ? `; not indexed: ${unread.join(", ")}` : ""})`) : new QueryError("invalid_parameter", `no brain is indexed: ${unread.join(", ")}`);
-      if (tool === "find_node") return await responder(() => ({ ...mergeSearches(hits.map((h) => ({ brain: h.c.name, r: h.r as Found }))), ...where }), pageArgs);
+      if (tool === "find_node") return await responder(() => dated({ ...mergeSearches(hits.map((h) => ({ brain: h.c.name, r: h.r as Found }))), ...where }, []), pageArgs);
       return await label(hits[0]!.c, hits[0]!.r, { ...where, ...(hits.length > 1 ? { alsoIn: hits.slice(1).map((h) => h.c.name) } : {}) });
     } catch (e) {
       return responder(() => {
@@ -514,7 +523,7 @@ export function createServer(get: () => Promise<Context>, multi?: Multi): McpSer
       const { brain: brain, budget_tokens, page: page, ...rest } = a;
       try {
         const r = await multi.parity(clean(rest), brain);
-        return responder(() => r, { budget_tokens, page: page });
+        return responder(async () => withChanges(r, [], (await multi.changedIn?.(r, [])) ?? []), { budget_tokens, page: page });
       } catch (e) {
         return responder(() => {
           throw e;

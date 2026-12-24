@@ -1,6 +1,7 @@
 import { cmp } from "../canonical.js";
 import { externalOf, type Connection, type External, type Internal } from "../registry.js";
 import { extractionEdges, withDepth, createWalker, SCREEN_LIMITS, tablesWithoutPage, type ExtractionEdge, type FileStructure, type Step, type Touch } from "../features.js";
+import { toPosix } from "../paths.js";
 import type { Graph } from "../schema.js";
 import { scopeByScreen, screenRoots } from "../screens.js";
 import { filePackage, whoUses, type RepoPackage, type LoadedRepo } from "../components.js";
@@ -43,6 +44,8 @@ export interface LightBrain {
   externalUses?: Array<{ from: string; package: string; symbol: string; evidence: string; screens: string[] }>;
   /** Packages it declares it depends on (in a manifest) and does not publish. */
   externalDependencies?: Array<{ from: string; package: string; evidence: string }>;
+  /** Its repos as they were indexed: enough to know what changed since (dec. 394). */
+  indexed?: Array<{ repo: string; root: string; commit: string; uncommitted?: Record<string, string>; files: ReadonlySet<string> }>;
 }
 
 /** A repo of the brain as it sits in `_build/files`, with what is needed to join it by packages. */
@@ -50,13 +53,16 @@ interface RepoFiles {
   repo: string;
   files?: LoadedRepo["files"];
   packages?: RepoPackage[];
+  root?: string;
+  commit?: string;
+  dirtyFiles?: Record<string, string>;
 }
 
 /**
  * What the brain publishes and what it takes from foreign packages. The owner of a use is the screen that reaches that line;
  * if none, the repo's service (if it has only one) or the repo.
  */
-function byPackages(graph: Graph, files: string[]): Pick<LightBrain, "publishes" | "components" | "externalUses" | "externalDependencies"> {
+function byPackages(graph: Graph, files: string[]): Pick<LightBrain, "publishes" | "components" | "externalUses" | "externalDependencies" | "indexed"> {
   const repos: RepoFiles[] = [];
   for (const c of files) {
     try {
@@ -97,7 +103,7 @@ function byPackages(graph: Graph, files: string[]): Pick<LightBrain, "publishes"
     }
     for (const p of r.packages ?? []) for (const d of p.dependsOn ?? []) if (!own.has(d.name) && p.manifest) externalDependencies.push({ from: repoOwner(r.repo), package: d.name, evidence: `${r.repo}:${p.manifest}#L${d.line}` });
   }
-  return { publishes: publishes, components: components, externalUses: externalsUses, externalDependencies: externalDependencies };
+  return { publishes: publishes, components: components, externalUses: externalsUses, externalDependencies: externalDependencies, indexed: repos.flatMap((r) => (r.root && r.commit ? [{ repo: r.repo, root: toPosix(r.root), commit: r.commit, ...(r.dirtyFiles ? { uncommitted: r.dirtyFiles } : {}), files: new Set((r.files ?? []).map((a) => a.path)) }] : [])) };
 }
 
 /** A component of a brain that draws another: who uses it (screens, or the service) and which it is. */

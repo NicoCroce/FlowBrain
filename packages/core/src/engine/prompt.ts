@@ -1,4 +1,5 @@
 import { cmp, stringifyCompact } from "../canonical.js";
+import { changedRepos, changedSinceIndex } from "../changed-since.js";
 import type { GraphNode } from "../schema.js";
 import type { Context } from "./context.js";
 import { QueryError, symbolAt, walkGraph, trace } from "./tools.js";
@@ -190,6 +191,8 @@ export function contextForPrompt(ctx: Context, p: PromptContextParams): PromptCo
   }
   if (omitted > 0) lines.push(`(${omitted} sections omitted due to budget)`);
   if (withoutTrace.length) lines.push(`(${withoutTrace.length} more mentioned not traced here: ${withoutTrace.join(", ")}; query them with the MCP tools)`);
+  const changed = changedSinceIndex(sections, ctx.code ? changedRepos(ctx.code) : [])?.files ?? [];
+  if (changed.length) lines.push(`(changed after they were indexed, read them instead: ${changed.slice(0, MAX_NODES).map((f) => f.file).join(", ")}${changed.length > MAX_NODES ? ` and ${changed.length - MAX_NODES} more` : ""})`);
   lines.push(closing);
   return { repo: repo?.id ?? null, sections: sections, omitted: omitted, text: lines.join("\n") + "\n" };
 }

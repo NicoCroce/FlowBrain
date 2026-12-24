@@ -78,7 +78,7 @@ The code graph (endpoints, methods, calls, tables, screens, infrastructure) is *
 
 When the agent adds a new feature (screen → endpoint → service → table), **after the commit** the next query already sees it end to end: `walk`, `screen`, `impact` and `who_calls` include it. Without `--sync`, `flowbrain sync` does the same.
 
-Uncommitted work is not visible yet: the graph stays at the previous commit, and answers say so when the index fell behind.
+Uncommitted work is not in the graph yet, which stays at the last index, but answers say so: `changedSinceIndex` names the files of that answer that were edited or deleted after they were read, committed or not, and counts the other code files that changed (`elsewhere`). The agent reads those from the code and trusts the rest.
 
 ### The product layer is proposed and reviewed
 
@@ -113,7 +113,7 @@ If, while working, the agent sees that the code says something different from th
 
 The rules block (`flowbrain gen …`) and the MCP server instructions teach the agent to keep the graph current while it develops:
 
-- **Uncommitted work is read from the code.** For files it created or changed and has not committed, it reads the code, not the graph.
+- **Uncommitted work is read from the code.** For files it created or changed and has not committed, it reads the code, not the graph. Each answer names them in `changedSinceIndex`, also when somebody else changed them.
 - **Check who uses it before changing it.** Before touching a method, an endpoint or a table, it asks `who_calls` or `impact`.
 - **New things are proposed, not imposed.** When it adds a feature or new files, once they are committed it checks `unassigned` and says which feature each file belongs to. For a new feature it proposes the page as a draft in `_drafts/product/feat-<id>.md`. It never edits `product/` or `technology/` directly: you review and promote with `flowbrain promote`.
 

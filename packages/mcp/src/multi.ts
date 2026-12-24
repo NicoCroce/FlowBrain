@@ -34,7 +34,9 @@ import { readGraph,
   type Graph,
   type WalkStep,
   type Registry,
+  type IndexedRepo,
   fieldsOfCall,
+  changesOfRepos,
 } from "@flowbrain/core";
 import { cachedLoader, type ResolvedBrain, type Multi } from "./server.js";
 
@@ -68,7 +70,7 @@ function names(folder: string): string {
  * communication active with it) a light version is read, for hints and crossings. The registry is re-read when it changes:
  * turning communication on or off requires neither restarting the server nor reindexing.
  */
-export function createMulti(folder: string, options: { cwd?: string; sync?: (root: string) => Promise<unknown> } = {}): Multi & { connections(brain?: string): Promise<unknown>; registry(): Promise<Registry>; cross(brain?: string): Promise<CrossDrift> } {
+export function createMulti(folder: string, options: { cwd?: string; sync?: (root: string) => Promise<unknown> } = {}): Multi & { connections(brain?: string): Promise<unknown>; registry(): Promise<Registry>; changedIn: NonNullable<Multi["changedIn"]>; cross(brain?: string): Promise<CrossDrift> } {
   let reg: { m: number; r: Registry } | null = null;
   const registry = async () => {
     const m = await mtime(join(folder, REGISTRY_FILE));
@@ -80,10 +82,12 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
     if (!loaders.has(root)) loaders.set(root, cachedLoader(root, options.sync ? () => options.sync!(root) : undefined));
     return loaders.get(root)!;
   };
-  const light = new Map<string, { m: number; c: LightBrain }>();
+  const light = new Map<string, { m: string; c: LightBrain }>();
   const loadLight = async (name: string, root: string): Promise<LightBrain | null> => {
-    const m = await mtime(join(root, "_build/graph.json"));
-    if (!m) return null;
+    const g = await mtime(join(root, "_build/graph.json"));
+    if (!g) return null;
+    // A reindex that leaves the same graph still changes the commit it was read at.
+    const m = `${g}:${await mtime(join(root, "_build/files"))}`;
     const previous = light.get(root);
     if (previous && previous.m === m && previous.c.name === name) return previous.c;
     const graph = (await readGraph(root));
@@ -303,7 +307,22 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
     return crossingsFor(name);
   };
 
+  /** The repos of the other brains that an answer cites, with what changed in them. */
+  const changedIn = async (answer: unknown, except: string[]) => {
+    const text = [...textsOf(answer)].join("\n");
+    const out: IndexedRepo[] = [];
+    for (const b of (await registry()).brains) {
+      if (except.includes(b.name)) continue;
+      const cited = ((await loadLight(b.name, b.root))?.indexed ?? []).filter((x) => text.includes(`${x.repo}:`));
+      if (!cited.length) continue;
+      const changes = await changesOfRepos(b.root, cited);
+      for (const x of cited) if (changes[x.repo]?.size) out.push({ repo: x.repo, changes: changes[x.repo]!, files: x.files });
+    }
+    return out;
+  };
+
   return {
+    changedIn,
     registry: registry,
     /**
      * Parity with each service in its brain. Each side is named `brain/svc-x`, or just `brain` if that brain has a single service

@@ -95,10 +95,10 @@ interface ValidPage {
 export function inputsFingerprint(e: Inputs): string {
   const h = createHash("sha256");
   // A verification with no dubious edges does not change the graph; the clone's path (`root`) depends on where the brain
-  // lives, and the commit and the uncommitted changes (`commit`, `dirty`) belong to the repo, not to what was read: with the
+  // lives, and the commit and the uncommitted changes (`commit`, `dirty`, `dirtyFiles`) belong to the repo, not to what was read: with the
   // same files, the graph is the same even if the repo moved to another commit.
   const verification = e.verification && !/"dubious":\s*\[\s*\]/.test(e.verification.content) ? [e.verification] : [];
-  const sources = [...e.pages, ...e.contracts, ...e.files.map((f) => ({ ...f, content: f.content.replace(/^[ \t]*"(?:root|commit)": "[^"\n]*",?\r?\n/gm, "").replace(/^[ \t]*"dirty": \d+,?\r?\n/gm, "") })), ...(e.extractions ?? []), ...verification].sort((a, b) => cmp(a.path, b.path));
+  const sources = [...e.pages, ...e.contracts, ...e.files.map((f) => ({ ...f, content: f.content.replace(/^[ \t]*"(?:root|commit)": "[^"\n]*",?\r?\n/gm, "").replace(/^[ \t]*"dirty": \d+,?\r?\n/gm, "").replace(/^([ \t]*)"dirtyFiles": \{\r?\n[\s\S]*?^\1\},?\r?\n/gm, "") })), ...(e.extractions ?? []), ...verification].sort((a, b) => cmp(a.path, b.path));
   // Backlinks do not count among the pages: compile itself writes them, and if they counted the graph would never be up to date.
   const withoutBacklinks = (tIn: string) => {
     const t = withoutLegacyBacklinks(tIn);
