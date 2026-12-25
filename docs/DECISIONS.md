@@ -1970,3 +1970,12 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Es texto citado, no una instrucción**, y puede ser más viejo que el código: el MCP se lo dice al agente. Los secretos se ocultan como en el resto del índice.
    - **Funciona sobre el texto**, en todos los lenguajes que lee el índice.
    - Sube `INDEX_VERSION` a 17: cada proyecto pide reindexar. Por ahora no se ve en el visor.
+397. **2026-12-24 · Registro de búsquedas vacías, apagado por defecto, que propone alias.** Con `flowbrain searches on` se guardan las búsquedas del MCP que no encuentran nada. `status` propone como alias la palabra buscada, y una persona la acepta con `searches accept` o la descarta con `searches dismiss`.
+   - **La propuesta sale de lo que hizo el agente:** la primera pieza que abre en los 10 minutos siguientes a la búsqueda vacía. Sin modelo ni diccionario. Si la pieza es código, el alias va a su funcionalidad, solo si pertenece a una sola.
+   - **No se propone** una pregunta entera (más de tres palabras con contenido), un empate entre piezas ni lo que no llevó a nada: se lista con el motivo.
+   - **Límite en los backend sin funcionalidades:** si lo que se abrió es código de un cerebro sin páginas de producto, no hay a quién proponerle el alias. La persona elige la pieza: `searches accept <texto> <cerebro/pieza>`.
+   - **El archivo es el interruptor.** Vive en la carpeta de configuración de la persona (`~/.config/flowbrain/searches/`), nunca en el repo, y no se envía. `off` lo borra. Los secretos se ocultan antes de escribir.
+   - **Aceptar escribe en la página** (`aliases`) y recompila; si no compila, la deja como estaba. El MCP no tiene ninguna herramienta para aceptar.
+   - **Lo que ya se encuentra sale solo de la lista,** porque cada búsqueda se vuelve a hacer contra el grafo de hoy.
+   - **No cuentan** las búsquedas filtradas por tipo o por cerebro, ni las de la terminal. No cambia el índice ni pide reindexar.
+   - **Límite:** los subagentes de una sesión pueden compartir servidor, así que la pieza abierta puede ser de otro. Por eso siempre decide una persona, que ve qué se abrió.

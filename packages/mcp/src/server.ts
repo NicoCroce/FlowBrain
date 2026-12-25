@@ -9,6 +9,7 @@ import {
   indexNotices,
   BUDGET_MCP,
   findNode,
+  type SearchLog,
   loadContext,
   QueryError,
   contractOf,
@@ -269,7 +270,7 @@ export function mergeSearches(all: Array<{ brain: string; r: Found }>): Record<s
   };
 }
 
-export function createServer(get: () => Promise<Context>, multi?: Multi): McpServer {
+export function createServer(get: () => Promise<Context>, multi?: Multi, log?: SearchLog): McpServer {
   const server = new McpServer({ name: "flowbrain", version: typeof __FLOWBRAIN_VERSION__ === "string" ? __FLOWBRAIN_VERSION__ : "dev" }, { instructions: multi ? `${INSTRUCTIONS}\n${multi.description}` : INSTRUCTIONS });
   // Always declared; with a single brain it changes nothing.
   const brainParam = { brain: z.string().min(1).optional().describe("with several brains, which one to query; by default, the one of the current repo and, if the piece is not there or the folder holds several repos, the others") };
@@ -280,14 +281,37 @@ export function createServer(get: () => Promise<Context>, multi?: Multi): McpSer
     const { brain: brain, budget_tokens, page: page, ...rest } = a as A & { brain?: string } & Page;
     const pageArgs: Page = { budget_tokens, page: page };
     const args = clean(rest) as unknown as WithoutUndefined<A>;
+    const piece = PIECE[tool]?.map((k) => (args as Record<string, unknown>)[k]).find((x) => typeof x === "string") as string | undefined;
+    // For the log of empty searches, if this person turned it on (dec. 397): what found nothing and what was opened next. A
+    // search by type or in one brain does not say that the name exists nowhere.
+    const everywhere = !brain && !(args as { types?: string[] }).types?.length;
+    const noted = async (r: unknown, name?: string) => {
+      if (!piece || !log) return;
+      if (tool === "risk" || tool === "drift" || tool === "fidelity") return; // They name a repo or a file to measure it.
+      if (tool !== "find_node") await log.opened(piece, name);
+      else if (everywhere && isEmpty(r as Found)) await log.empty(piece);
+    };
+    const notFound = async (e: unknown) => {
+      if (log && piece && everywhere && (tool === "feature" || tool === "specs") && !/^(?:feat|lib)-/.test(piece) && e instanceof QueryError && e.code === "unknown_node") await log.empty(piece);
+    };
     if (!multi) {
       const ctx = await get();
-      return responder(async () => withChanges(await fn(ctx, args), changed(ctx)), pageArgs);
+      return responder(async () => {
+        try {
+          const r = await fn(ctx, args);
+          await noted(r);
+          return withChanges(r, changed(ctx));
+        } catch (e) {
+          await notFound(e);
+          throw e;
+        }
+      }, pageArgs);
     }
     // The answer already whole, with what crosses: which of the files it cites are not the ones that were read.
     const dated = async (r: unknown, from: ResolvedBrain[]) => withChanges(r, from.flatMap((c) => changed(c.ctx)), (await multi.changedIn?.(r, from.map((c) => c.name))) ?? []);
     try {
       const label = async (c: ResolvedBrain, r: unknown, found: Record<string, unknown> = {}) => {
+        await noted(r, c.name);
         const extra = await c.annotate(tool, args as Record<string, unknown>, r);
         return responder(() => dated(typeof r === "object" && r !== null && !Array.isArray(r) ? { ...r, brain: c.name, ...(c.unreviewed ? { unreviewed: true } : {}), ...found, ...extra } : r, [c]), pageArgs);
       };
@@ -330,9 +354,14 @@ export function createServer(get: () => Promise<Context>, multi?: Multi): McpSer
       }
       const where = { searched, ...(unread.length ? { notIndexed: unread } : {}) };
       if (!hits.length) throw missing ? new QueryError(missing.code, `${missing.message} (searched in the brains ${searched.join(", ")}${unread.length ? `; not indexed: ${unread.join(", ")}` : ""})`) : new QueryError("invalid_parameter", `no brain is indexed: ${unread.join(", ")}`);
-      if (tool === "find_node") return await responder(() => dated({ ...mergeSearches(hits.map((h) => ({ brain: h.c.name, r: h.r as Found }))), ...where }, []), pageArgs);
+      if (tool === "find_node") {
+        const all = mergeSearches(hits.map((h) => ({ brain: h.c.name, r: h.r as Found })));
+        await noted(all);
+        return await responder(() => dated({ ...all, ...where }, []), pageArgs);
+      }
       return await label(hits[0]!.c, hits[0]!.r, { ...where, ...(hits.length > 1 ? { alsoIn: hits.slice(1).map((h) => h.c.name) } : {}) });
     } catch (e) {
+      await notFound(e);
       return responder(() => {
         throw e;
       });

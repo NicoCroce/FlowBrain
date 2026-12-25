@@ -51,6 +51,8 @@ Grafo de conocimiento de un sistema de software, hecho para que un agente de có
 
 El impacto sigue la dirección de las relaciones (una tabla → los métodos y endpoints que la usan → las pantallas y funcionalidades que los llaman) y cruza de cerebro en cerebro, sin tope de saltos: cambiar una tabla de un servicio en Go (leído con un extractor) llega a la pantalla del front en Vue que, pasando por una API en Python, termina escribiendo en ella. Las respuestas grandes llegan por páginas (`budget_tokens`, 20.000 tokens por página por defecto): no se pierde nada y la primera dice cuántas hay.
 
+Lo que el agente busca y no encuentra puede enseñarle tus palabras al grafo. `flowbrain searches on` guarda esas búsquedas de este proyecto (apagado por defecto, solo en tu máquina, nunca en el repo). Cuando el agente abre una pieza justo después de una, `flowbrain status` propone esa palabra como otro nombre de la pieza («reembolso» → Refunds), y `flowbrain searches accept <texto>` la escribe en su página. Nada se vuelve alias por su cuenta.
+
 ### Qué recibe cada lenguaje
 
 | Lenguaje | Símbolos, llamadas, endpoints, accesos a tablas | Envoltura (middleware, guardas) y camino de error | Efectos externos |

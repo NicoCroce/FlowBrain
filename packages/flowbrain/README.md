@@ -51,6 +51,8 @@ A knowledge graph of a software system, built so a coding agent understands the 
 
 Impact follows the direction of the relationships (a table → the methods and endpoints that use it → the screens and features that call them) and crosses from brain to brain, with no cap on hops: changing a table in a Go service (read through an extractor) reaches the Vue front-end screen that, through a Python API, ends up writing to it. Large answers come in pages (`budget_tokens`, 20,000 tokens per page by default): nothing is dropped, and the first page says how many pages there are.
 
+What the agent searches without finding can teach the graph your words. `flowbrain searches on` keeps those searches of this project (off by default, only on your machine, never in the repo). When the agent opens a piece right after one, `flowbrain status` proposes that word as another name of the piece ("reembolso" → Refunds), and `flowbrain searches accept <text>` writes it in its page. Nothing becomes an alias on its own.
+
 ### What each language gets
 
 | Language | Symbols, calls, endpoints, table accesses | Wrapping (middleware, guards) and error path | External effects |

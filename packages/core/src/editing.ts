@@ -31,6 +31,20 @@ export function addCodeToPage(file: string, content: string, entry: string): { c
   return keep(content, { content: `---\n${frontmatter.endsWith("\n") ? frontmatter : `${frontmatter}\n`}---\n${p.body}`, change: true });
 }
 
+/** Adds another name to a page (`aliases`), so that searching it finds the page. */
+export function addAliasToPage(file: string, content: string, alias: string): { content: string; change: boolean } {
+  const p = parsePage(file, content);
+  const doc = parseFrontmatterDoc(p.frontmatter);
+  let seq = doc.get("aliases", true);
+  if (isSeq(seq) && seq.items.some((x) => String((x as Scalar).value ?? x) === alias)) return { content, change: false };
+  if (!isSeq(seq)) {
+    seq = new YAMLSeq();
+    doc.set("aliases", seq);
+  }
+  (seq as YAMLSeq).items.push(doc.createNode(alias));
+  return keep(content, { content: newBody(p, doc), change: true });
+}
+
 /**
  * Changes the `status` of a specification in a feature's page: `confirmed` when a person has read it and approves it,
  * `proposed` to go back. It touches neither the text nor the rest of the page.

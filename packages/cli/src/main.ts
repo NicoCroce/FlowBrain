@@ -80,6 +80,7 @@ import { createReport, duration, type Report } from "./progress.js";
 import { refreshMcp } from "./agents.js";
 import { brainCommand, quotes, init, installCommand, installHooksClaudeCode, mcpCommand, VERSION } from "./init.js";
 import { agentSetup, agentSetupText } from "./agent-setup.js";
+import { searches, searchesNotice } from "./searches.js";
 import { promote } from "./promote.js";
 import { locale as menuLocale, L, resolveLocale } from "./locale.js";
 import { approveExtractors, ENV_NO_SANDBOX, writeIndex, hasSandboxOnThisSystem, index, listExtractors, validateProfileText } from "@flowbrain/parsers";
@@ -164,6 +165,10 @@ Commands:
   connections [--brain <name>]             which calls travel between a brain and the brains it communicates with
   sync [--repos <dir>] [--force]           reindexes the repos whose clone moved since the last index and recompiles
        [--approve-extractors]
+  searches [on | off] [--json]              the agent's searches that found nothing and the alias each one suggests.
+                                            Off by default; kept only on this machine, and off deletes what it had
+  searches accept <text> [piece]            writes the alias in the page of the piece and recompiles
+  searches dismiss <text>                   does not propose it again
   status [--repos <dir>] [--json]           repos up to date or not, graph counts and known gaps;
                                             exits with 1 if any repo is out of date
   doctor [--repos <dir>]                    diagnosis: graph, index, clones, registered hooks and MCP (read only)
@@ -312,6 +317,10 @@ Comandos:
   connections [--brain <nombre>]           qué llamadas viajan entre un cerebro y los que tiene comunicados
   sync [--repos <dir>] [--force]           reindexa los repos cuyo clon avanzó desde el último index y recompila
        [--approve-extractors]
+  searches [on | off] [--json]              búsquedas del agente que no encontraron nada y el alias que sugiere cada una.
+                                            Apagado por defecto; queda solo en esta máquina y off borra lo guardado
+  searches accept <texto> [pieza]           escribe el alias en la página de la pieza y recompila
+  searches dismiss <texto>                  no lo propone más
   status [--repos <dir>] [--json]           repos al día o no, conteos del grafo y huecos conocidos;
                                             sale con 1 si algún repo quedó desactualizado
   doctor [--repos <dir>]                    diagnóstico: grafo, índice, clones, hooks y MCP registrados (solo lee)
@@ -904,6 +913,7 @@ export async function execute(
       if (!registryRoot) throw new QueryError("invalid_parameter", L(`connections needs a registry: no ${REGISTRY_FILE} in ${root}`, `conexiones necesita un registro: no hay ${REGISTRY_FILE} en ${root}`));
       return { code: 0, stdout: stringifyCanonical(await createMulti(registryRoot, { cwd }).connections(o.brain)), stderr: "" };
     }
+    if (command === "searches") return { code: 0, stdout: await searches(root, positionals.slice(1), { json: o.json === true, env }), stderr: "" };
     if (command === "parity" && registryRoot) {
       // With a registry, each side can be in its own brain (`brain/svc-x`, or `brain` if it has a single service).
       if (!arg || !positionals[2]) throw new QueryError("invalid_parameter", L("usage: flowbrain parity <old> <new>, each as svc-x, brain/svc-x or brain", "uso: flowbrain parity <viejo> <nuevo>, cada uno como svc-x, cerebro/svc-x o cerebro"));
@@ -925,7 +935,7 @@ export async function execute(
         const all = await Promise.all(registry.brains.map(async (c) => ({ name: c.name, e: await brainState(c.root, folders) })));
         const code = all.some((t) => t.e.stale) ? 1 : 0;
         if (o.json) return { code: code, stdout: stringifyCanonical(Object.fromEntries(all.map((t) => [t.name, t.e]))), stderr: "" };
-        return { code: code, stdout: [...all.map((t) => `== ${t.name} ==\n${stateText(t.e)}`), agentSetupText(await agentSetup(opt("settings", o.settings === undefined ? undefined : resolve(cwd, o.settings))))].filter(Boolean).join("\n"), stderr: "" };
+        return { code: code, stdout: [...all.map((t) => `== ${t.name} ==\n${stateText(t.e)}`), agentSetupText(await agentSetup(opt("settings", o.settings === undefined ? undefined : resolve(cwd, o.settings)))), await searchesNotice(root, env)].filter(Boolean).join("\n"), stderr: "" };
       }
     }
     // With several brains, queries cross like in the MCP: what another brain serves, calls or uses is annotated.
@@ -1089,7 +1099,7 @@ export async function execute(
       }
       if (command === "status") {
         const e = await brainState(root, folders);
-        return { code: e.stale ? 1 : 0, stdout: o.json ? stringifyCanonical(e) : stateText(e) + agentSetupText(await agentSetup(opt("settings", o.settings === undefined ? undefined : resolve(cwd, o.settings)))), stderr: "" };
+        return { code: e.stale ? 1 : 0, stdout: o.json ? stringifyCanonical(e) : stateText(e) + agentSetupText(await agentSetup(opt("settings", o.settings === undefined ? undefined : resolve(cwd, o.settings)))) + (await searchesNotice(registryRoot ?? root, env)), stderr: "" };
       }
       const cs = await doctor(root, { folders: folders, ...(o.settings !== undefined ? { settings: resolve(cwd, o.settings) } : {}) });
       return { code: cs.every((c) => c.ok) ? 0 : 1, stdout: cs.map((c) => `${c.ok ? "ok   " : L("miss ", "falta")} ${c.what}: ${c.detail}`).join("\n") + "\n", stderr: "" };
