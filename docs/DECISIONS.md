@@ -2018,3 +2018,10 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **No aplica** a subagentes, a lo que no es código, a `.flowbrain` ni a carpetas fuera de los repos del registro.
    - **Límites:** solo en Claude Code; no ve una edición hecha por la terminal; comprueba que haya un mensaje, no que sea bueno.
    - **Se apaga** con `FLOWBRAIN_NO_HOLD=1`. Demora unos 40 ms por edición. `status` avisa si los hooks instalados son anteriores a esto; se renuevan con `flowbrain setup`.
+403. **2026-12-25 · El menú muestra un ✓ verde cuando a una sección no le queda nada.** En cero no aparecía nada, y no se distinguía «está bien» de «no se sabe».
+   - **Tres respuestas:** el número de lo pendiente, ✓ si se midió todo y no queda nada, y «—» si no se pudo medir (sin índice, funcionalidades sin reglas escritas, reglas marcadas como mal, borradores que no se leyeron). El globo dice qué significa cada una. Con el menú plegado son puntos: naranja, verde y gris.
+   - **Habla del cerebro que se sigue.** Con todos, un solo cerebro sin medir alcanza para que no haya ✓.
+   - **En Contratos** el globo del ✓ dice cuántas llamadas no se pudieron comparar.
+   - **Ciclos aceptados:** `cycles: allow-index` en `architecture.yaml` acepta los que solo cierra un index; `cycles: allow`, todos. Se siguen listando, con «el proyecto lo acepta», pero no cuentan como pendientes. Lo escrito para un repo le gana a lo del cerebro. Antes `allow` se leía y no hacía nada.
+   - **Columnas de una tabla unida:** un extractor puede agregarlas a un acceso que el parser ya leyó, aunque el nombre de la tabla esté muchas líneas más abajo (un `include`). Antes se rechazaban por no nombrarla cerca. Si nadie leyó ese acceso, se sigue exigiendo.
+   - **Medido** en una copia de un proyecto real, con sus extractores aprobados: los archivos con huecos bajan de 17 a 5 (sin este arreglo quedaban 10).

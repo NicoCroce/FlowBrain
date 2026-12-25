@@ -50,14 +50,15 @@ export const SHELL_CSS = `
 .sb svg { flex: none; } .sb-name { flex: 1 1 auto; min-width: 0; }
 .sb:hover { background: var(--hover); color: #FFFFFF; } .sb.active { background: var(--sel-bg); color: #FFFFFF; }
 .sb-n { font: 600 12px var(--sans); color: var(--attention); font-variant-numeric: tabular-nums; white-space: nowrap; } .sb-n:empty { display: none; }
-.sb-n.unread { color: var(--soft); font-weight: 500; }
+.sb-n.unread, .sb-n.na { color: var(--soft); font-weight: 500; } .sb-n.ok { color: var(--good); font-size: 14px; }
 .sb-n.pill { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 7px; border-radius: 999px; background: var(--attention); color: #0A0C11; }
 @media (min-width: 901px) { body > .page, body > #app, body > #map-bar { margin-left: 61px; } body.with-menu > .page, body.with-menu > #app, body.with-menu > #map-bar { margin-left: 236px; }
-  /* Folded, the menu is a strip of icons: what is pending becomes a dot and the name is the tooltip. */
+  /* Folded, the menu is a strip of icons: what is pending, or that nothing is, becomes a dot and the name is the tooltip. */
   body:not(.with-menu) #menu { width: 61px; padding: 16px 11px; } body:not(.with-menu) #menu p { height: 1px; margin: 0 6px 12px; padding: 0; overflow: hidden; background: var(--border); color: transparent; }
   body:not(.with-menu) #menu-btn { position: static; } body:not(.with-menu) .sb-first .sb:first-of-type { margin: 6px 0 0; }
   body:not(.with-menu) .sb { position: relative; justify-content: center; padding: 8px 0; } body:not(.with-menu) .sb-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  body:not(.with-menu) .sb-n:not(:empty) { position: absolute; top: 6px; right: 5px; min-width: 0; width: 8px; height: 8px; padding: 0; border-radius: 50%; background: var(--attention); overflow: hidden; color: transparent; } }
+  body:not(.with-menu) .sb-n:not(:empty) { position: absolute; top: 6px; right: 5px; min-width: 0; width: 8px; height: 8px; padding: 0; border-radius: 50%; background: var(--attention); overflow: hidden; color: transparent; }
+  body:not(.with-menu) .sb-n.ok:not(:empty) { background: var(--good); } body:not(.with-menu) .sb-n.na:not(:empty) { background: var(--soft); } }
 @media (max-width: 900px) { #menu { display: none; } #menu-open { display: inline-flex; } body.with-menu #menu { display: block; width: min(300px, 100vw); box-shadow: 12px 0 32px rgba(0,0,0,.5); } #find-btn { order: 5; flex-basis: 100%; max-width: none; } #find-btn kbd { display: none; } }
 @media (max-width: 640px) { #header { position: static; padding: 10px 14px; gap: 8px 10px; } .tabs .tab { flex: none; white-space: nowrap; } .page { padding: 20px 14px 56px; } .page h1 { font-size: 24px; } }
 @media (pointer: coarse) { .sb, .btn, .button, .tab, #find-btn { min-height: 44px; } .menu-icon { width: 44px; height: 44px; } }
@@ -154,13 +155,51 @@ export const SHELL_JS = String.raw`
   var WHAT = function () { return {
     specs: L("untested rules", "reglas sin test"), contracts: L("contracts that don't add up", "contratos sin cerrar"), fidelity: L("files with something not understood", "archivos con algo sin entender"),
     unassigned: L("files with no feature", "archivos sin asociar"), architecture: L("broken rules and import cycles", "reglas rotas y ciclos de imports"), drafts: L("drafts to review", "borradores por revisar") }; };
+  // A zero is a check only if everything it speaks of could be looked at: if not, a dash says what is missing. "" is that it is not known yet.
+  function zero(k) {
+    var fo = BRAINS.length ? BRAINS.map(function (c, i) { return i; }).filter(inBrain) : [0];
+    var has = function (xs) { var on = {}; (xs || []).forEach(function (x, i) { on[x.c === undefined ? i : x.c] = 1; }); return fo.length > 0 && fo.every(function (c) { return on[c]; }); };
+    var ok = function (text) { return { ok: true, says: text }; }, no = function (text) { return { ok: false, says: text }; };
+    if (k === "specs") {
+      var fs = (D.features || []).filter(function (f) { return !byId[f.id] || inBrain(byId[f.id].c); }), bare = fs.filter(function (f) { return !(f.specs || []).length; }).length;
+      var wrong = sum(fs, function (f) { return (f.specs || []).concat(f.cases || []).filter(function (e) { return e.problem; }).length; });
+      if (!fs.length || bare === fs.length) return no(L("No rules written yet", "Todavía no hay reglas escritas"));
+      if (bare) return no(pl(bare, "feature has no rules written", "features have no rules written", "funcionalidad no tiene reglas escritas", "funcionalidades no tienen reglas escritas"));
+      if (wrong) return no(pl(wrong, "rule or use case is marked as wrong", "rules or use cases are marked as wrong", "regla o caso está marcado como mal", "reglas o casos están marcados como mal"));
+      return ok(L("Every rule has a test, or a person checks it by hand", "Todas las reglas tienen un test, o una persona las prueba a mano"));
+    }
+    if (k === "drafts") {
+      var dr = window.draftsBrain, st = dr && dr.state ? dr.state() : "none";
+      return st === "read" ? ok(L("No drafts to review", "No hay borradores por revisar")) : st === "waiting" ? null : no(st === "failed" ? L("The drafts could not be read", "No se pudieron leer los borradores") : L("The drafts are only seen in the served viewer", "Los borradores solo se ven en el visor servido"));
+    }
+    var noIndex = L("Some brain has no code index: it can't be measured", "Hay cerebros sin índice de código: no se puede medir");
+    if (k === "contracts") {
+      if (!has(D.drift)) return no(noIndex);
+      var blind = sum(D.drift, function (d) { return inBrain(d.c === undefined ? 0 : d.c) ? (d.ambiguous || []).length + sum(d.fields ? d.fields.notComparable : [], function (x) { return x.calls; }) : 0; });
+      return ok(L("Every contract adds up", "Todos los contratos cierran") + (blind ? L("; " + pl(blind, "call", "calls", "", "") + " could not be compared", "; no se " + (blind === 1 ? "pudo" : "pudieron") + " comparar " + pl(blind, "", "", "llamada", "llamadas")) : ""));
+    }
+    if (!has(D.structure)) return no(noIndex);
+    if (k === "architecture") {
+      var part = (D.structure || []).filter(function (d) { return inBrain(d.c) && (d.old || Object.keys(d.blind || {}).length); }).length;
+      return part ? no(L("The imports of some files could not be read", "No se pudieron leer los imports de algunos archivos")) : ok(L("No broken rules and no pending cycles", "Sin reglas rotas ni ciclos pendientes"));
+    }
+    if (k === "fidelity") return D.fidelity ? ok(L("Everything the index saw was followed to the end", "Todo lo que vio el índice se siguió hasta el final")) : no(noIndex);
+    return D.unassigned ? ok(L("Every file has its feature", "Todos los archivos tienen su funcionalidad")) : no(noIndex);
+  }
   function refresh() {
     var c = counts(), w = WHAT(), o = CH.open ? CH.open() : null;
     var put = function (k, text, title, cls) {
       var e = menu.querySelector('[data-count="' + k + '"]');
-      if (e) { e.textContent = text; e.className = "sb-n" + (cls ? " " + cls : ""); e.title = title || ""; }
+      if (!e) return;
+      e.textContent = text; e.className = "sb-n" + (cls ? " " + cls : ""); e.title = title || "";
+      // Read aloud, a check or a dash alone says nothing.
+      if (cls === "ok" || cls === "na") { e.setAttribute("role", "img"); e.setAttribute("aria-label", title); } else { e.removeAttribute("role"); e.removeAttribute("aria-label"); }
     };
-    Object.keys(c).forEach(function (k) { put(k, c[k] ? num(c[k]) : "", c[k] ? num(c[k]) + " " + w[k] : ""); });
+    Object.keys(c).forEach(function (k) {
+      if (c[k]) return put(k, num(c[k]), num(c[k]) + " " + w[k]);
+      var z = zero(k);
+      put(k, z ? (z.ok ? "✓" : "—") : "", z ? z.says : "", z ? (z.ok ? "ok" : "na") : "");
+    });
     // With pull requests that could not be read, nobody knows how many there are: it is said, not shown as none.
     if (o && o.prs) put("changes", num(o.prs) + (o.unread ? "+" : ""), pl(o.prs, "open pull request", "open pull requests", "PR abierto", "PRs abiertos") + (o.unread ? L("; some repositories could not be read", "; hay repositorios que no se pudieron leer") : ""), "pill");
     else put("changes", o && o.unread ? L("not read", "sin leer") : "", o && o.unread ? L("The pull requests could not be read: open Changes to see why", "No se pudieron leer los PRs: abrí Cambios para ver por qué") : "", "unread");
