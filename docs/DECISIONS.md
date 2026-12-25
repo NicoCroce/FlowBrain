@@ -1988,3 +1988,12 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Más usado:** el 1 % de los archivos de su repo, y al menos 5, lo importan. No es un tope de la lista, es la definición.
    - **Qué no se ve, y se avisa:** archivos sin capa; imports de C#, Ruby sin `require`, Dart, Swift y Scala; y en Java, Kotlin y PHP las clases del mismo paquete, que se usan sin importar.
    - **Costo:** el índice de archivos creció entre 17 y 19 % en dos repos reales.
+399. **2026-12-24 · Cada PR dice qué alcanza y qué otro PR abierto toca lo mismo.** Comando `flowbrain pr` y una GitHub Action (`action.yml`, en la raíz) que deja un comentario y lo reemplaza en cada push. El comando lee GitHub y Bitbucket; publicar, solo en GitHub.
+   - **Un solo índice, el del PR.** Indexar cada PR abierto llevaría minutos. Las líneas de los demás se trasladan al código indexado con lo que cambió desde el commit del que salieron. Medido contra git en dos repos: 188.330 líneas que siguen existiendo, ninguna mal ubicada.
+   - **Tres motivos para avisar:** git no puede unir los dos, los dos cambian la misma función, o uno cambia una función que el otro usa. Compartir solo archivo, constante, tipo, clase, endpoint o tabla va plegado: casi todos los PRs suman una entrada a la misma configuración, y avisarlo siempre enseña a ignorar el aviso.
+   - **Un choque se atribuye al otro PR** solo si los dos cambiaron ese archivo y ninguno choca ya con la rama de destino. Sin eso, en un PR atrasado 186 commits chocaban los 40 comparados; eran 2. El choque propio con la rama principal se dice aparte.
+   - **Los PRs encadenados** comparten código a propósito: se listan sin aviso.
+   - **No hace fallar el PR,** y dice lo que no pudo saber: PRs que no se pudieron leer, extractores sin aprobar, cerebros sin indexar. Si el índice no es del commit, no contesta.
+   - **Seguridad:** los títulos los escribe cualquiera, así que se escapan (menciones, enlaces, HTML). Solo reemplaza un comentario propio. El token no llega al paso que indexa. Los extractores no corren salvo `run-extractors: true`.
+   - **Si no entra en un comentario** (GitHub corta en 65.536 caracteres), las listas largas van contadas, lo dice, y el informe entero queda en el resumen de la corrida.
+   - **Límites:** no ve la función que un PR borra y otro empieza a usar, ni los PRs de otros repos. No cambia el índice ni el contrato del MCP. La Action necesita la próxima versión publicada.

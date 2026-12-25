@@ -273,3 +273,37 @@ After each release, update the visual changelog (`changelog/`, served by GitHub 
 - **Bitbucket Cloud:** set `BITBUCKET_TOKEN` (an access token of the repository, project or workspace), or `BITBUCKET_EMAIL` and `BITBUCKET_API_TOKEN`. Permission to read repositories and pull requests is enough. Start the viewer from a terminal that has them.
 
 Without them, branches and worktrees still show, and the screen says which repositories' pull requests could not be read and why.
+
+## In every pull request (GitHub Action)
+
+It needs `.flowbrain/` committed in the repository and a published version that has `flowbrain pr` (later than 0.16.0).
+
+```yaml
+# .github/workflows/flowbrain.yml
+name: FlowBrain
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+concurrency:
+  group: flowbrain-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  impact:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: NicoCroce/FlowBrain@vX.Y.Z   # the release you use
+```
+
+- **It leaves one comment and replaces it on each push.** The whole report is also in the summary of the run. It says what the pull request reaches, and three reasons to look at another open one: git cannot merge both, both change the same function, or one changes a function the other uses. Sharing only a file, a constant, a type, an endpoint or a table goes folded, without a warning.
+- **It compares with the pull requests open when it runs.** One opened later warns in its own comment.
+- **Install the dependencies before it** (`npm ci`) if you want the types of your packages resolved, as on your machine.
+- **Your project's extractors do not run by default,** and the comment says so. With `run-extractors: true` they do, with no sandbox on Linux: they are programs a pull request can change, like its tests.
+- **Pull requests from forks** get a token from GitHub that cannot comment: the report stays in the summary of the run. Do not switch to `pull_request_target` to avoid it: it would run code from the fork with write permission.
+- **A brain kept in another repository:** check out both with `path:`, in the folders `flowbrain.yaml` names, and pass `path` (the repository of the pull request) and `root` (the folder with `flowbrain.yaml`).
+- Other inputs: `lang` (`en`, `es`), `comment: false` (only the summary), `version` and `token`.
+
+**Bitbucket, or by hand.** `flowbrain pr` prints the same report as Markdown (`--json` for data) and reads the pull requests of both hosts. In Bitbucket Pipelines it takes the number from `BITBUCKET_PR_ID`; it does not publish the comment there. It needs the whole history of the clone and the index of that commit (`flowbrain sync`). Without a pull request, it compares the branch with the main one.
+
+**What it does not see:** a function this pull request deletes and another one starts using, because it is no longer in the indexed code; and the pull requests of other repositories.

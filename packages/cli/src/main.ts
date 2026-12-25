@@ -1,6 +1,6 @@
 import { compileDirWithViewer } from "@flowbrain/viewer";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -69,6 +69,7 @@ import { createMulti } from "@flowbrain/mcp";
 import { annotate, BUDGET_HOOK, TARGETS, writeRules, generateRules, hookSessionEnd, hookUserPromptSubmit, severalBrainsContext, repoName, repoOf, type Target } from "@flowbrain/hooks";
 import { draftDir } from "@flowbrain/indexer";
 import { INDEX_COPY, indexCopyCommand, startedAs } from "./changes/apart.js";
+import { prComment, prMarkdown, prReport, publishComment } from "./changes/pr.js";
 import { repoLine } from "./wizard.js";
 import { apply, type BrainResult, VIEWER_FILE, ensureGitignore, createRegistry, detectRepo, findRepos, folderLanguages, writeViewer, list, propose } from "./brains.js";
 import { doctor, brainState, extractorNotices, folderList, indexedRepos, syncFromMcp, sync, repoStateText, stateText, unlinkedNotices, indexOutdated, analysisOutdated, stampAnalysis } from "./state.js";
@@ -206,6 +207,10 @@ Commands:
   architecture [--repo <repo-id>] [--check]  rules of architecture.yaml and who breaks them, import cycles, which layer
                                             depends on which and the most used files; --check prints only what breaks
                                             a rule and exits with 1 if anything does (for CI)
+  pr [number] [--json] [--publish]         what the pull request of this branch reaches, and which other open ones touch
+                                            the same: git cannot join them, both change a function, or one changes what
+                                            the other uses. Reads GitHub and Bitbucket; the index has to be of this
+                                            commit. --publish leaves it as one comment on GitHub (for CI: see action.yml)
   parity <old-svc> <new-svc>               what is left to migrate from one service to another: endpoints, screens and
                                             tables; with several brains each side can be brain/svc-x, or brain if it has one
   coverage                                  how much of the code got connected: screens with calls, calls with a
@@ -361,6 +366,10 @@ Comandos:
   architecture [--repo <repo-id>] [--check]  reglas de architecture.yaml y quién las rompe, ciclos de imports, qué capa
                                             depende de cuál y los archivos más usados; --check muestra solo lo que
                                             rompe una regla y sale con 1 si algo la rompe (para CI)
+  pr [número] [--json] [--publish]         qué alcanza el PR de esta rama y qué otros PRs abiertos tocan lo mismo: git no
+                                            los puede unir, los dos cambian una función, o uno cambia algo que el otro
+                                            usa. Lee GitHub y Bitbucket; el índice tiene que ser de este commit.
+                                            --publish lo deja como un comentario en GitHub (para CI: ver action.yml)
   parity <svc-viejo> <svc-nuevo>           qué falta migrar de un servicio a otro: endpoints, pantallas y tablas; con
                                             varios cerebros cada lado puede ser cerebro/svc-x, o cerebro si tiene uno solo
   coverage                                  cuánto del código quedó conectado: pantallas con llamadas, llamadas con
@@ -553,6 +562,7 @@ export async function execute(
         findings: { type: "boolean" },
         uncertain: { type: "boolean" },
         plan: { type: "boolean" },
+        publish: { type: "boolean" },
         text: { type: "string" },
         diff: { type: "string" },
         write: { type: "boolean" },
@@ -921,6 +931,23 @@ export async function execute(
     if (command === "connections") {
       if (!registryRoot) throw new QueryError("invalid_parameter", L(`connections needs a registry: no ${REGISTRY_FILE} in ${root}`, `conexiones necesita un registro: no hay ${REGISTRY_FILE} en ${root}`));
       return { code: 0, stdout: stringifyCanonical(await createMulti(registryRoot, { cwd }).connections(o.brain)), stderr: "" };
+    }
+    if (command === "pr") {
+      if (!registryRoot) throw new QueryError("invalid_parameter", L(`pr needs a registry: no ${REGISTRY_FILE} in ${root}`, `pr necesita un registro: no hay ${REGISTRY_FILE} en ${root}`));
+      const { report: r, host } = await prReport(await readRegistry(registryRoot), registryRoot, { ...opt("number", whole(arg, L("the pull request", "el PR"))), cwd, env });
+      const stdout = o.json ? stringifyCanonical(r) : prMarkdown(r);
+      if (!o.publish) return { code: 0, stdout, stderr: "" };
+      // The summary of the run takes the whole report, whatever happens with the comment.
+      if (env["GITHUB_STEP_SUMMARY"]) await appendFile(env["GITHUB_STEP_SUMMARY"], prMarkdown(r));
+      if (!r.pr) return { code: 1, stdout, stderr: L("there is no pull request to comment on\n", "no hay un PR donde comentar\n") };
+      try {
+        const how = await publishComment(host, r.pr.number, prComment(r));
+        return { code: 0, stdout, stderr: `${{ created: L("comment published", "comentario publicado"), updated: L("comment updated", "comentario actualizado"), unchanged: L("the comment already said this", "el comentario ya decía esto") }[how]}: ${r.pr.url}\n` };
+      } catch (e) {
+        // GitHub gives the pull requests of a fork a token that only reads: that is not a failure of the change.
+        if (r.fork && !(e instanceof QueryError)) return { code: 0, stdout, stderr: L("the pull request comes from a fork and its token cannot comment: the report is in the summary of the run\n", "el PR viene de un fork y su token no puede comentar: el informe está en el resumen de la corrida\n") };
+        throw e;
+      }
     }
     if (command === "searches") return { code: 0, stdout: await searches(root, positionals.slice(1), { json: o.json === true, env }), stderr: "" };
     if (command === "parity" && registryRoot) {

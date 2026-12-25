@@ -273,3 +273,37 @@ Después de cada versión se actualiza el changelog visual (`changelog/`, servid
 - **Bitbucket Cloud:** definí `BITBUCKET_TOKEN` (un access token del repositorio, proyecto o workspace), o `BITBUCKET_EMAIL` y `BITBUCKET_API_TOKEN`. Alcanza con permiso de lectura de repositorios y pull requests. Abrí el visor desde una terminal que las tenga.
 
 Sin eso, las ramas y los worktrees se ven igual, y la pantalla dice de qué repositorios no se pudieron leer los PRs y por qué.
+
+## En cada PR (GitHub Action)
+
+Necesita `.flowbrain/` commiteado en el repositorio y una versión publicada que tenga `flowbrain pr` (posterior a la 0.16.0).
+
+```yaml
+# .github/workflows/flowbrain.yml
+name: FlowBrain
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+concurrency:
+  group: flowbrain-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  impact:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: NicoCroce/FlowBrain@vX.Y.Z   # la versión que uses
+```
+
+- **Deja un solo comentario y lo reemplaza en cada push.** El informe entero queda también en el resumen de la corrida. Dice qué alcanza el PR y tres motivos para mirar otro abierto: git no puede unir los dos, los dos cambian la misma función, o uno cambia una función que el otro usa. Compartir solo un archivo, una constante, un tipo, un endpoint o una tabla va plegado, sin aviso.
+- **Compara con los PRs abiertos al correr.** Uno que se abre después avisa en su propio comentario.
+- **Instalá antes las dependencias** (`npm ci`) si querés que se resuelvan los tipos de tus paquetes, como en tu máquina.
+- **Los extractores del proyecto no corren por defecto,** y el comentario lo dice. Con `run-extractors: true` corren, sin sandbox en Linux: son programas que un PR puede cambiar, igual que sus tests.
+- **Los PRs de un fork** reciben de GitHub un token que no puede comentar: el informe queda en el resumen de la corrida. No pases a `pull_request_target` para evitarlo: correría código del fork con permiso de escritura.
+- **Un cerebro en otro repositorio:** hacé checkout de los dos con `path:`, en las carpetas que nombra `flowbrain.yaml`, y pasá `path` (el repositorio del PR) y `root` (la carpeta con `flowbrain.yaml`).
+- Otras opciones: `lang` (`en`, `es`), `comment: false` (solo el resumen), `version` y `token`.
+
+**Bitbucket, o a mano.** `flowbrain pr` escribe el mismo informe en Markdown (`--json` para los datos) y lee los PRs de los dos proveedores. En Bitbucket Pipelines toma el número de `BITBUCKET_PR_ID`; ahí no publica el comentario. Necesita la historia completa del clon y el índice de ese commit (`flowbrain sync`). Sin PR, compara la rama con la principal.
+
+**Lo que no ve:** una función que este PR borra y otro empieza a usar, porque ya no está en el código indexado; y los PRs de otros repositorios.

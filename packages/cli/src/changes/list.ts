@@ -3,7 +3,7 @@ import { basename, normalize, relative } from "node:path";
 import { toPosix, type ChangeCheck, type ChangeCi, type ChangeKind, type ChangeRepo, type ChangeSummary, type ChangeWorktree, type Registry } from "@flowbrain/core";
 import { indexedRepos } from "../state.js";
 import { git, hideCredentials, mapLimit } from "./git.js";
-import { createPrReader, parseRemote, PrError, type ClosedPr, type PrReader, type RemotePr, type RemoteRepo } from "./providers.js";
+import { createPrReader, parseRemote, PrError, type ClosedPr, type PrHead, type PrReader, type RemotePr, type RemoteRepo } from "./providers.js";
 import type { ChangePart, ChangesReading, ChangeTarget } from "./target.js";
 
 /**
@@ -182,7 +182,7 @@ interface PrFetch {
 }
 
 /** Brings the commits of the open pull requests that the clone lacks, and their bases, into `refs/flowbrain/`. */
-async function fetchPrs(top: string, remote: string | null, remoteRepo: RemoteRepo | null, prs: RemotePr[], doFetch: boolean): Promise<PrFetch> {
+async function fetchPrs(top: string, remote: string | null, remoteRepo: RemoteRepo | null, prs: PrHead[], doFetch: boolean): Promise<PrFetch> {
   const why = new Map<number, string>();
   const bases = new Map<string, string>();
   const fetchRef = (spec: string) => git(top, ["fetch", "--no-tags", "--no-write-fetch-head", "--quiet", "--", remote!, spec], { timeoutMs: 90_000 });
@@ -222,6 +222,40 @@ async function fetchPrs(top: string, remote: string | null, remoteRepo: RemoteRe
   return { why, bases };
 }
 
+/** The remote of a clone and the host behind it. */
+async function remoteOf(top: string): Promise<{ remote: string | null; url: string; parsed: RemoteRepo | null }> {
+  const remotes = (await git(top, ["remote"]).catch(() => "")).split("\n").filter(Boolean);
+  const remote = remotes.includes("origin") ? "origin" : (remotes[0] ?? null);
+  // The URL as written, not `get-url`: that one applies `insteadOf` rewrites, and the host is what the user declared.
+  const url = remote ? (await git(top, ["config", "--get", `remote.${remote}.url`], { ok: [1] }).catch(() => "")).trim() : "";
+  return { remote, url, parsed: url ? parseRemote(url) : null };
+}
+
+/** An open pull request with its commits in the clone. `base`: the commit it left its branch from; `null`, with `why`, if it is not known. */
+export interface OpenPr { pr: PrHead; base: string | null; why?: string }
+export interface OpenPrs { host: RemoteRepo | null; prs: OpenPr[]; error: string | null }
+
+/** The open pull requests of one clone, to compare them with each other: nothing about branches, worktrees, checks or reviews. */
+export async function readOpenPrs(top: string, reader: PrReader = createPrReader(), doFetch = true): Promise<OpenPrs> {
+  const { remote, url, parsed } = await remoteOf(top);
+  if (!remote) return { host: null, prs: [], error: "The clone has no remote: its pull requests cannot be read." };
+  if (!parsed) return { host: null, prs: [], error: `The remote ${hideCredentials(url)} is not GitHub or Bitbucket Cloud.` };
+  let heads: PrHead[];
+  try {
+    heads = await (reader.heads ?? reader.open)(parsed);
+  } catch (e) {
+    return { host: parsed, prs: [], error: hideCredentials(String((e as Error)?.message ?? e)).slice(0, 500) };
+  }
+  const { why, bases } = await fetchPrs(top, remote, parsed, heads, doFetch);
+  const prs = await mapLimit(heads, 6, async (pr): Promise<OpenPr> => {
+    const failed = why.get(pr.number), into = bases.get(pr.base);
+    if (failed) return { pr, base: null, why: failed };
+    const base = into ? await mergeBase(top, into, pr.headSha) : null;
+    return base ? { pr, base } : { pr, base, why: into ? `It shares no commit with ${pr.base} in this clone.` : `Its base branch, ${pr.base}, is not in the clone.` };
+  });
+  return { host: parsed, prs, error: null };
+}
+
 interface Draft {
   summary: ChangeSummary;
   target: ChangeTarget | null;
@@ -257,11 +291,7 @@ export function isInside(top: string, base: string, tip: string): Promise<boolea
 async function readRepo(entry: CloneEntry, reader: PrReader, doFetch: boolean): Promise<{ repo: ChangeRepo; drafts: Draft[] }> {
   const top = entry.top!;
   const repoBase: Pick<ChangeRepo, "id" | "name" | "brains" | "path"> = { id: entry.id, name: basename(top), brains: entry.brains, path: top };
-  const remotes = (await git(top, ["remote"]).catch(() => "")).split("\n").filter(Boolean);
-  const remote = remotes.includes("origin") ? "origin" : (remotes[0] ?? null);
-  // The URL as written, not `get-url`: that one applies `insteadOf` rewrites, and the host is what the user declared.
-  const url = remote ? (await git(top, ["config", "--get", `remote.${remote}.url`], { ok: [1] }).catch(() => "")).trim() : "";
-  const parsed = url ? parseRemote(url) : null;
+  const { remote, url, parsed } = await remoteOf(top);
 
   let prsError: ChangeRepo["prsError"] = null;
   let prs: RemotePr[] = [];

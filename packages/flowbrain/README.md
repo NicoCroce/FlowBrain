@@ -36,6 +36,7 @@ A knowledge graph of a software system, built so a coding agent understands the 
 | What an endpoint runs, step by step | `walk` | `flowbrain flow "POST /x"` |
 | What breaks if I change this (and what it depends on) | `impact` | `flowbrain impact <piece>` |
 | How risky is this diff | `risk` | `git diff \| flowbrain risk --diff -` |
+| What my pull request reaches, and which other open ones touch the same | (terminal and GitHub Action) | `flowbrain pr` |
 | Who calls this method | `who_calls` | `flowbrain callers <Class.method>` |
 | How two pieces are related, hop by hop | `path` | `flowbrain path <from> <to>` |
 | Which layer depends on which, who breaks the project's rules, import cycles and the most used files | `architecture` | `flowbrain architecture [--check]` |
@@ -102,6 +103,10 @@ In a project that is not set up yet, an assistant does everything in order: it p
 If you prefer a window, **`flowbrain app`** opens `http://localhost:4770` with all your projects: import, switch between them and do the same as in the menu. The full analysis opens in a console.
 
 Running `flowbrain install` again updates it. Full details, manual installation and CI in [docs/INSTALL.md](https://github.com/NicoCroce/FlowBrain/blob/main/docs/INSTALL.md).
+
+### In every pull request
+
+A GitHub Action leaves one comment in each pull request, updated on every push: what it reaches, and which other open pull requests touch the same code (git cannot merge both, both change a function, or one changes what the other uses). It never fails a pull request for that. How to set it up, also for Bitbucket, in [docs/INSTALL.md](https://github.com/NicoCroce/FlowBrain/blob/main/docs/INSTALL.md#in-every-pull-request-github-action).
 
 ## How a project gets completed
 

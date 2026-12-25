@@ -36,6 +36,7 @@ Grafo de conocimiento de un sistema de software, hecho para que un agente de có
 | Qué ejecuta un endpoint, paso a paso | `walk` | `flowbrain flow "POST /x"` |
 | Qué se rompe si cambio esto (y de qué depende) | `impact` | `flowbrain impact <pieza>` |
 | Qué tan riesgoso es este diff | `risk` | `git diff \| flowbrain risk --diff -` |
+| Qué alcanza mi PR y qué otros PRs abiertos tocan lo mismo | (terminal y GitHub Action) | `flowbrain pr` |
 | Quién llama a este método | `who_calls` | `flowbrain callers <Clase.metodo>` |
 | Cómo se relacionan dos piezas, salto por salto | `path` | `flowbrain path <desde> <hasta>` |
 | Qué capa depende de cuál, quién rompe las reglas del proyecto, ciclos de imports y archivos más usados | `architecture` | `flowbrain architecture [--check]` |
@@ -102,6 +103,10 @@ En un proyecto sin configurar arranca un asistente que hace todo en orden: prepa
 Si preferís una ventana, **`flowbrain app`** abre `http://localhost:4770` con todos tus proyectos: importás, cambiás de uno a otro y hacés lo mismo que en el menú. El análisis completo se abre en una consola.
 
 Volver a correr `flowbrain install` actualiza. Detalle completo, instalación a mano y CI en [docs/INSTALACION.md](docs/INSTALACION.md).
+
+### En cada PR
+
+Una GitHub Action deja un comentario en cada PR, que se actualiza con cada push: qué alcanza y qué otros PRs abiertos tocan el mismo código (git no los puede unir, los dos cambian una función, o uno cambia algo que el otro usa). Nunca hace fallar un PR por eso. Cómo configurarla, también para Bitbucket, en [docs/INSTALACION.md](docs/INSTALACION.md#en-cada-pr-github-action).
 
 ## Cómo se completa un proyecto
 
