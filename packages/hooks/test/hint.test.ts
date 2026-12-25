@@ -12,10 +12,11 @@ interface Hint {
   classify(tool: string, input: object, cwd: string): Kind;
   asQuery(text: unknown): string | null;
   shellCommands(text: string): string[][];
+  hold(entry: object, o: { root?: string | null; state: string; now?: number }): string | null;
   readBrains(folder: string): Array<{ name: string; root: string; repos: string[] }>;
 }
 const SCRIPT = fileURLToPath(new URL("../src/hint.mjs", import.meta.url));
-const { hint, classify, asQuery, shellCommands, readBrains } = (await import(/* @vite-ignore */ SCRIPT)) as Hint;
+const { hint, classify, asQuery, shellCommands, readBrains, hold } = (await import(/* @vite-ignore */ SCRIPT)) as Hint;
 
 let dir: string, api: string, state: string;
 const MIN = 60_000;
@@ -131,7 +132,7 @@ describe("the notice when the agent searches by hand (dec. 390)", () => {
     expect(await readdir(state)).toEqual([]);
   });
 
-  it("as Claude Code runs it: exits with 0, never decides on the tool, and is silent on a bad entry", async () => {
+  it("as Claude Code runs it: exits with 0, never decides on a search, and is silent on a bad entry", async () => {
     const run = (input: string, env: object = {}, args: string[] = []) => spawnSync(process.execPath, [SCRIPT, "hook", "claude-code", ...args], { input, encoding: "utf8", env: { ...process.env, FLOWBRAIN_HINTS_DIR: state, ...env } });
     const ok = run(JSON.stringify(grep()));
     expect(ok.status).toBe(0);
@@ -141,5 +142,83 @@ describe("the notice when the agent searches by hand (dec. 390)", () => {
     await writeFile(join(dir, "file"), "");
     const quiet: Array<[string, object?, string[]?]> = [["{ broken"], [""], ["null"], ["[]"], ['{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":null}'], [JSON.stringify(grep({ session_id: "n" })), { FLOWBRAIN_NO_HINTS: "1" }], [JSON.stringify(grep({ session_id: "n" })), { FLOWBRAIN_HINTS_DIR: join(dir, "file") }], [JSON.stringify(grep({ session_id: "n" })), {}, ["--root", "/no/such"]]];
     for (const [input, env, args] of quiet) expect(run(input, env, args), input).toMatchObject({ status: 0, stdout: "", stderr: "" });
+  });
+});
+
+describe("the first edit of a request waits until the agent says what it understood (dec. 402)", () => {
+  let n = 0;
+  const ask = (text: string, extra: object = {}) => ({ type: "user", uuid: `u${++n}`, message: { content: text }, ...extra });
+  const says = (text: string) => ({ type: "assistant", message: { content: [{ type: "text", text }] } });
+  const uses = (name: string) => ({ type: "assistant", message: { content: [{ type: "tool_use", name, input: {} }] } });
+  const result = { type: "user", uuid: "r", message: { content: [{ type: "tool_result", content: "ok" }] } };
+  const LONG = "I understood that the refund list has to show the total at the top; it touches one screen and nothing else changes in the product.";
+  const talk = async (...lines: object[]) => {
+    const f = join(dir, `t${++n}.jsonl`);
+    await writeFile(f, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+    return f;
+  };
+  const edit = (transcript_path: string, extra: object = {}) => pre("Edit", { file_path: join(api, "src/refund.ts") }, { transcript_path, ...extra });
+  const later = () => Date.now() + MIN;
+
+  it("holds it until there is a message, however short, and never more than three times", async () => {
+    const start = [ask("show the total"), uses("Read"), result, says("I check the tests.")];
+    const t = await talk(...start);
+    expect(hold(edit(t), { state })).toContain("holding this edit");
+    // Two edits asked for at the same time wait together and count as one.
+    expect(hold(edit(t), { state })).not.toBeNull();
+    // Repeating it without telling anything is held again; a message, even a short one, lets it go.
+    expect(hold(edit(t), { state, now: later() })).not.toBeNull();
+    expect(hold(edit(await talk(...start, says("Only the total is added."))), { state })).toBeNull();
+    expect(hold(edit(t), { state, now: later() })).not.toBeNull();
+    expect(hold(edit(t), { state, now: later() })).toBeNull();
+    expect(hold(edit(await talk(ask("another thing"))), { state })).not.toBeNull();
+  });
+
+  it("lets it go when it was told: in a message, a plan or a question, or in the question this message answers", async () => {
+    const goes = async (...lines: object[]) => expect(hold(edit(await talk(...lines)), { state }), JSON.stringify(lines)).toBeNull();
+    await goes(ask("show the total"), uses("Read"), result, says(LONG));
+    // Claude Code keeps short messages between steps as thinking with text; the reasoning itself comes empty.
+    const thinks = (thinking: string) => ({ type: "assistant", message: { content: [{ type: "thinking", thinking }] } });
+    await goes(ask("show the total"), thinks(LONG));
+    expect(hold(edit(await talk(ask("show the total"), thinks(""))), { state })).not.toBeNull();
+    await goes(ask("show the total"), uses("ExitPlanMode"), result);
+    await goes(ask("show the total"), uses("AskUserQuestion"), result);
+    await goes(ask("allow U7"), says(`${LONG} Does U8 enter too?`), ask("yes, both"));
+    // What comes after without the person asking is still the same request.
+    await goes(ask("show the total"), says(LONG), ask("<task-notification>done</task-notification>"), ask("x", { origin: { kind: "task-notification" } }), ask("y", { isCompactSummary: true }), ask("z", { isMeta: true }));
+  });
+
+  it("a new request after finished work is held again, and so is a long one after a question", async () => {
+    const waits = async (...lines: object[]) => expect(hold(edit(await talk(...lines)), { state }), JSON.stringify(lines)).not.toBeNull();
+    await waits(ask("show the total"), says(LONG), uses("Edit"), result, says(`${LONG} Anything else?`), ask("now sort it"));
+    await waits(ask("what does it show?"), says(`${LONG} Shall I go on?`), ask("other thing: ".padEnd(300, "x")));
+  });
+
+  it("does not touch what is not the person's code, subagents, or what it cannot read", async () => {
+    const t = await talk(ask("show the total"));
+    const goes = (e: object) => expect(hold(e, { state }), JSON.stringify(e)).toBeNull();
+    goes(edit(t, { agent_id: "sub" }));
+    goes(edit(join(dir, "none"), { transcript_path: undefined }));
+    goes(pre("Read", { file_path: join(api, "src/refund.ts") }, { transcript_path: t }));
+    for (const f of [join(api, "notes.md"), join(api, ".flowbrain/x/extractors/a.mjs"), join(api, "node_modules/a/i.js"), join(dir, "other/x.ts")]) goes(pre("Write", { file_path: f }, { transcript_path: t }));
+    goes(edit(await talk(says("no request here"))));
+    // A new file in a new folder of the repo is code all the same.
+    expect(hold(pre("Write", { file_path: join(api, "src/new/deep/a.ts") }, { transcript_path: t }), { state })).not.toBeNull();
+  });
+
+  it("finds the request behind a long turn", async () => {
+    const big = { type: "user", uuid: "b", message: { content: [{ type: "tool_result", content: "x".repeat(600_000) }] } };
+    expect(hold(edit(await talk(ask("show the total"), big, big, big)), { state })).not.toBeNull();
+    expect(hold(edit(await talk(ask("show the total"), says(LONG), big, big, big)), { state })).toBeNull();
+  });
+
+  it("as Claude Code runs it: denies with the reason, can be turned off, and an error lets the edit go", async () => {
+    const run = (e: object, env: object = {}) => spawnSync(process.execPath, [SCRIPT, "hook", "claude-code"], { input: JSON.stringify(e), encoding: "utf8", env: { ...process.env, FLOWBRAIN_HINTS_DIR: state, ...env } });
+    const t = await talk(ask("show the total"));
+    expect(run(edit(t), { FLOWBRAIN_NO_HOLD: "1" })).toMatchObject({ status: 0, stdout: "" });
+    expect(run(edit(join(dir, "missing.jsonl")))).toMatchObject({ status: 0, stdout: "", stderr: "" });
+    const r = run(edit(t));
+    expect(r.status).toBe(0);
+    expect((JSON.parse(r.stdout) as { hookSpecificOutput: object }).hookSpecificOutput).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" });
   });
 });

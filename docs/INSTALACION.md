@@ -158,7 +158,7 @@ El hook distingue el evento por `hook_event_name`. Cuando el agente encuentra qu
 
 ### Avisos al buscar (`PreToolUse` y `SessionStart`)
 
-Los registra `flowbrain setup` (o `install`), que copia un script liviano en `~/.claude/hooks/flowbrain-hint.mjs`: corre antes de cada búsqueda y lectura, así que no abre FlowBrain entero (unos 40 ms). Nunca bloquea. Si venís de una versión anterior, `flowbrain status` dice que faltan y `flowbrain setup` los suma. Cómo funcionan: [CONTEXTO.md](CONTEXTO.md).
+Los registra `flowbrain setup` (o `install`), que copia un script liviano en `~/.claude/hooks/flowbrain-hint.mjs`: corre antes de cada búsqueda, lectura y edición, así que no abre FlowBrain entero (unos 40 ms). Nunca bloquea una búsqueda ni una lectura; la primera edición de un pedido, solo mientras el agente no te haya dicho qué entendió. Si venís de una versión anterior, `flowbrain status` dice que faltan y `flowbrain setup` los suma. Cómo funcionan: [CONTEXTO.md](CONTEXTO.md).
 
 ## 5. Verificación en CI
 
@@ -225,7 +225,7 @@ pnpm -s -C "$FLOWBRAIN_TOOL" flowbrain gen claude --root "$FLOWBRAIN_ROOT" --rep
 
 Destinos: `claude` (bloque en `CLAUDE.md`), `agents` (bloque en `AGENTS.md`), `cursor` (`.cursor/rules/flowbrain.mdc`) y `windsurf` (`.windsurf/rules/flowbrain.md`). En `CLAUDE.md` y `AGENTS.md` el bloque va entre `<!-- flowbrain:rules:start -->` y `<!-- flowbrain:rules:end -->`, así que regenerarlo no toca el resto del archivo. Sin `--write`, lo imprime. `--repo` acepta un directorio o un id de repo.
 
-Las reglas también le piden al agente que diga qué entendió antes de la primera edición de un cambio: qué va a ser distinto, qué toca y hasta dónde llega, qué especificaciones cumple y qué no está claro. Sigue solo, salvo que una duda cambie lo que se construye, se contradiga una regla confirmada o llegue a algo que no mencionaste. Es una instrucción, no una garantía: en nuestra prueba el agente la cumplió cuando había dudas, y en los cambios claros editó primero y lo contó al final. En un proyecto que ya tiene las reglas, `flowbrain install` las actualiza.
+Las reglas también le piden al agente que diga qué entendió antes de la primera edición de un cambio: qué va a ser distinto, qué toca y hasta dónde llega, qué especificaciones cumple y qué no está claro. Sigue solo, salvo que una duda cambie lo que se construye, se contradiga una regla confirmada o llegue a algo que no mencionaste. En Claude Code, si está por editar código sin haberte dicho nada, la primera edición espera a que lo haga (tres veces como máximo por pedido, así nunca se traba; `FLOWBRAIN_NO_HOLD=1` lo apaga). En otros agentes es solo una instrucción. En un proyecto que ya tiene las reglas, `flowbrain install` las actualiza.
 
 ## 7. Visor
 

@@ -1,10 +1,12 @@
 // The notice an agent gets when it is about to look for code by hand in a project that has a graph (dec. 390).
 // Claude Code runs it before every Read, Grep, Glob and Bash (`PreToolUse`) and after a compaction (`SessionStart`), so:
 //  - it is a single file without dependencies, run by `node` directly: starting the whole CLI costs 0.3 to 0.9 s, this ~40 ms;
-//  - it never loads the graph, never decides whether the tool runs, and on any problem it says nothing and exits with 0;
+//  - it never loads the graph, and on any problem it says nothing and exits with 0;
+//  - it never decides on a search or a read. The one thing it holds is the first edit of a request, until the agent told the
+//    person what it understood (dec. 402), and at most MAX_HOLDS times: it can never leave the agent stuck;
 //  - it states facts, not orders: a model takes an order that arrives in a tool result for an injection, and ignores it.
 // `flowbrain setup` copies it next to Claude Code's settings. `--root` is a registry or a brain; without it, the project's own.
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +18,14 @@ export const MAX_READ = 1;
 export const APART_MS = 2 * 60_000;
 /** After asking the graph, the agent knows it is there. */
 export const QUERIED_MS = 15 * 60_000;
+/** What counts as having told it: a shorter text is only narration ("I check the tests"). */
+export const SAID_CHARS = 100;
+/** After this many it goes through anyway: a message this cannot see must not leave the agent stuck. */
+export const MAX_HOLDS = 3;
+/** Edits asked for at the same time are held together: repeating one takes the model longer than this. */
+export const TOGETHER_MS = 1500;
+/** How much of the end of the conversation is read to find the request. */
+const TAIL = [1 << 20, 1 << 24];
 const OLD_MS = 2 * 24 * 3600_000;
 
 const CODE = new Set("ts tsx js jsx mjs cjs mts cts vue svelte astro php py go java kt kts cs rb rs swift dart scala ex exs sql prisma graphql gql proto".split(" "));
@@ -182,9 +192,9 @@ function brainsFor(dir, root) {
 const safe = (s) => String(s).replace(/[^\w-]+/g, "_").slice(0, 80) || "_";
 
 /** Creates `file` only if it is not there: two calls at the same time cannot both take the same place. */
-function take(file) {
+function take(file, text = "") {
   try {
-    writeFileSync(file, "", { flag: "wx" });
+    writeFileSync(file, text, { flag: "wx" });
     return true;
   } catch {
     return false;
@@ -248,13 +258,119 @@ export function hint(entry, { root = null, state, now = Date.now() }) {
   return null;
 }
 
+/** The last `bytes` of a file, without the line cut in half at the start. `whole`: that was all of it. */
+function tail(file, bytes) {
+  const fd = openSync(file, "r");
+  try {
+    const size = fstatSync(fd).size, n = Math.min(size, bytes), b = Buffer.alloc(n);
+    readSync(fd, b, 0, n, size - n);
+    const t = b.toString("utf8");
+    return { lines: (n < size ? t.slice(t.indexOf("\n") + 1) : t).split("\n"), whole: n === size };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+const EDITS = /^(?:Edit|Write|MultiEdit)$/;
+const textOf = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.filter((b) => b?.type === "text" && typeof b.text === "string").map((b) => b.text).join("\n") : "");
+
+/** What the agent said: Claude Code keeps many of the short messages between two steps as `thinking` with text (the reasoning itself comes empty). */
+const saidIn = (c) => (Array.isArray(c) ? c.map((b) => (b?.type === "text" ? b.text : b?.type === "thinking" ? b.thinking : "")).filter((t) => typeof t === "string" && t.trim()).join("\n") : textOf(c));
+
+/** Is this line of the conversation something the person asked, and not a tool result, a summary or a notice of the program? */
+function isRequest(e, text) {
+  if (e.type !== "user" || e.isMeta || e.isSidechain || e.isCompactSummary || !text.trim()) return false;
+  if (e.origin?.kind) return e.origin.kind === "human" && !/^\s*<bash-/.test(text);
+  return !/^\s*(?:<(?:system-reminder|task-notification|local-command|bash-)|\[Request interrupted)/.test(text);
+}
+
+/**
+ * The last two requests of the conversation, the newest first: `id`, its `text`, what the agent `said` after it and whether it
+ * `edited`. A plan, or a question with options, is also telling the person. `null` when the request is not in what was read.
+ */
+export function lastRequests(file) {
+  for (const bytes of TAIL) {
+    const { lines, whole } = tail(file, bytes);
+    const out = [];
+    let said = [], edited = false;
+    for (let i = lines.length - 1; i >= 0 && out.length < 2; i--) {
+      if (!/"type":\s*"(?:user|assistant)"/.test(lines[i])) continue;
+      let e;
+      try {
+        e = JSON.parse(lines[i]);
+      } catch {
+        continue;
+      }
+      const c = e.message?.content;
+      if (e.type === "assistant" && !e.isSidechain) {
+        said.unshift(saidIn(c));
+        for (const b of Array.isArray(c) ? c : [])
+          if (b?.type === "tool_use") {
+            if (EDITS.test(b.name)) edited = true;
+            if (b.name === "ExitPlanMode" || b.name === "AskUserQuestion") said.unshift("?".padStart(SAID_CHARS, "."));
+          }
+      } else if (isRequest(e, textOf(c))) {
+        out.push({ id: String(e.uuid ?? e.promptId ?? e.timestamp ?? ""), text: textOf(c), said: said.filter(Boolean).join("\n").trim(), edited });
+        said = [];
+        edited = false;
+      }
+    }
+    if (out.length === 2 || (out.length && whole)) return out;
+    if (whole) return null;
+  }
+  return null;
+}
+
+const HOLD_TEXT = [
+  "FlowBrain is holding this edit: the person has not read yet what you understood of their request. Nothing is wrong with the edit, and it goes through as soon as there is a message for them; repeating it without one is held again.",
+  "Write the message now, as text in your answer and before any other tool call, in their language, in plain words and a few lines: what will be different and what stays the same; which features, screens or files it touches and what else it reaches; which rules it meets or changes; what you assumed or is not clear.",
+  "Then, in the same turn, repeat this edit. If a doubt changes what gets built, or it contradicts a confirmed rule, ask and wait instead of editing.",
+].join("\n");
+
+/**
+ * The reason to hold this edit, or `null` to let it go. Held until there is a message for the person, only for code of a repo in the graph, and never for a
+ * subagent (it does not talk to the person). When in doubt, it goes.
+ */
+export function hold(entry, { root = null, state, now = Date.now() }) {
+  if (entry.hook_event_name !== "PreToolUse" || !EDITS.test(entry.tool_name ?? "") || entry.agent_id) return null;
+  const path = entry.tool_input?.file_path;
+  if (typeof path !== "string" || typeof entry.transcript_path !== "string") return null;
+  const cwd = real(resolve(entry.cwd || process.cwd())), file = resolve(cwd, path);
+  if (!isCode(file)) return null;
+  // A new file is not there yet, nor may its folder: the closest one that exists says where it is.
+  let dir = dirname(file);
+  while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
+  const p = join(real(dir), relative(dir, file));
+  const repo = brainsFor(real(dir), root).flatMap((b) => b.repos).find((r) => within(p, r));
+  if (!repo || NOT_CODE_DIR.test(relative(repo, p))) return null;
+  const [request, before] = lastRequests(entry.transcript_path) ?? [];
+  if (!request?.id || request.said.length >= SAID_CHARS) return null;
+  // It asked, and this is the answer ("yes, from U7"): what it understood was in the question.
+  if (before && !before.edited && before.said.length >= SAID_CHARS && before.said.slice(-600).includes("?") && request.text.length <= 200) return null;
+  const session = join(state, safe(entry.session_id ?? "")), mark = join(session, `held-${safe(request.id)}`);
+  mkdirSync(session, { recursive: true, mode: 0o700 });
+  // Each hold leaves a mark with what had been said until then: anything written after it is the message that was missing.
+  const marks = readdirSync(session).filter((n) => n.startsWith(basename(mark) + "-")).sort();
+  if (marks.length) {
+    if (request.said.length > Number(readFileSync(join(session, marks[0]), "utf8"))) return null;
+    if (now - mtime(join(session, marks.at(-1))) < TOGETHER_MS) return HOLD_TEXT;
+    if (marks.length >= MAX_HOLDS) return null;
+  }
+  // Without a place to keep the count it could hold for ever: it does not hold.
+  const next = `${mark}-${marks.length + 1}`;
+  return take(next, String(request.said.length)) || existsSync(next) ? HOLD_TEXT : null;
+}
+
 function main() {
   try {
     if (process.env.FLOWBRAIN_NO_HINTS) return;
     const entry = JSON.parse(readFileSync(0, "utf8") || "{}");
     const i = process.argv.indexOf("--root");
     const state = process.env.FLOWBRAIN_HINTS_DIR || join(tmpdir(), `flowbrain-hints-${process.getuid?.() ?? "user"}`);
-    const text = hint(entry, { root: i > 0 && process.argv[i + 1] ? resolve(process.argv[i + 1]) : null, state });
+    const options = { root: i > 0 && process.argv[i + 1] ? resolve(process.argv[i + 1]) : null, state };
+    const reason = process.env.FLOWBRAIN_NO_HOLD ? null : hold(entry, options);
+    if (reason) return void process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }) + "\n");
+    const text = hint(entry, options);
     if (text) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: entry.hook_event_name, additionalContext: text } }) + "\n");
   } catch {
     // The agent's tool runs the same: a notice is never worth an error on the screen.

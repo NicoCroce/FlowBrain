@@ -45,10 +45,14 @@ describe("flowbrain init", () => {
     expect(s.hooks.SessionEnd).toEqual([{ hooks: [{ type: "command", command: "flowbrain hook claude-code --root /b" }] }]);
     // Before each search and after a compaction, the light script: copied next to the settings, not the whole CLI (dec. 390).
     const light = { type: "command", command: `node ${quotes(hintFile(settings))} hook claude-code --root /b`, timeout: 5 };
-    expect(s.hooks.PreToolUse).toEqual([{ matcher: "^(Read|Grep|Glob|Bash|mcp__(flow)?brain__.*)$", hooks: [light] }]);
+    expect(s.hooks.PreToolUse).toEqual([{ matcher: "^(Read|Grep|Glob|Bash|Edit|Write|MultiEdit|mcp__(flow)?brain__.*)$", hooks: [light] }]);
     expect(s.hooks.SessionStart).toEqual([{ matcher: "compact", hooks: [light] }]);
     expect(await readFile(hintFile(settings), "utf8")).toBe(await readFile(join(ROOT, "packages/hooks/src/hint.mjs"), "utf8"));
     expect(await missingHooks(settings)).toEqual([]);
+    // One left by a version that did not listen to the edits is missing too.
+    const older = join(dirname(settings), "older.json");
+    await writeFile(older, (await readFile(settings, "utf8")).replace("Edit|Write|MultiEdit|", ""));
+    expect(await missingHooks(older)).toEqual(["PreToolUse"]);
     expect(await installHooksClaudeCode(settings, "flowbrain hook claude-code --root /b")).toBe(false);
     const baks = (await readdir(dir)).filter((n) => /^settings\.json\.flowbrain\..+\.bak$/.test(n));
     expect(baks).toHaveLength(1);

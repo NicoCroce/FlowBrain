@@ -2009,5 +2009,12 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Va en las reglas** (CLAUDE.md, AGENTS.md, Cursor y Windsurf) **y en el hook de cada mensaje,** porque lo leído al empezar se olvida (dec. 390).
    - **Es una instrucción, no una garantía:** el agente puede saltearla. No bloquea ninguna herramienta.
    - **Medido con un agente real (Sonnet, copia de un proyecto privado, 15 corridas, USD 1,80):** con dudas funciona. En los tres pedidos que contradecían una regla confirmada, llegaban a código compartido o eran ambiguos, explicó y esperó sin tocar nada. Los dos primeros se repitieron sin la instrucción y editó directamente, eligiendo por su cuenta. En un cambio mínimo dijo una línea y siguió; en una pregunta, nada.
-   - **En los cambios claros no avisa:** en dos pedidos sin dudas editó sin decir nada antes y lo contó al final. Escribir la instrucción con más énfasis no lo cambió, así que quedó la redacción original. Una corrida por caso: indica una dirección.
+   - **En los cambios claros también avisa antes de editar:** 5 de 5 en la segunda prueba (dec. 402). Al principio se anotó lo contrario: Claude Code guarda muchos mensajes cortos entre dos pasos como `thinking` con texto, y la prueba solo miraba los de tipo `text`. Una o dos corridas por caso: indica una dirección.
    - En un proyecto ya configurado, `flowbrain install` o «Actualizar la configuración» en la app renuevan las reglas. No hay que reindexar.
+402. **2026-12-25 · Si el agente va a editar sin haber dicho qué entendió, la primera edición espera.** La dec. 401 es una instrucción y se puede saltear; esto la sostiene. Es la única excepción a «nunca bloquea» (dec. 390), que sigue valiendo para buscar y leer.
+   - **Solo frena si no hay ningún mensaje** para la persona desde su pedido. El motivo le dice al agente qué escribir; lo escribe y repite la edición. En las cinco conversaciones grabadas con cambios de código no habría frenado ninguna; quitándoles el mensaje, las cinco.
+   - **Nunca lo deja trabado:** tres veces como máximo por pedido, y ante cualquier duda o error la edición pasa.
+   - **También cuentan como aviso** un plan y una pregunta con opciones. Si la persona contesta una pregunta («sí, de U7 a U21»), no se pide de nuevo.
+   - **No aplica** a subagentes, a lo que no es código, a `.flowbrain` ni a carpetas fuera de los repos del registro.
+   - **Límites:** solo en Claude Code; no ve una edición hecha por la terminal; comprueba que haya un mensaje, no que sea bueno.
+   - **Se apaga** con `FLOWBRAIN_NO_HOLD=1`. Demora unos 40 ms por edición. `status` avisa si los hooks instalados son anteriores a esto; se renuevan con `flowbrain setup`.

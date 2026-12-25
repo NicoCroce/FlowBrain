@@ -34,6 +34,8 @@ Una pregunta vaga cuesta casi cero. Una que nombra el endpoint y la tabla llega 
 
 **Cuando el agente va a buscar a mano** (`PreToolUse`, dec. 390): si está por usar Grep, Glob, Read o una búsqueda en la terminal sobre un repo con grafo, recibe un aviso de unos 100 tokens con la herramienta que responde eso. Nunca bloquea ni decide sobre la herramienta. Son hasta 3 por búsquedas y 1 por lecturas, con 2 minutos entre uno y otro, para la sesión y para cada subagente. No aparece si consultó el grafo en los últimos 15 minutos. Al compactar la conversación, un recordatorio corto y la cuenta vuelve a cero. Con `FLOWBRAIN_NO_HINTS=1` se apaga.
 
+**Cuando el agente va a editar sin haberte dicho qué entendió** (`PreToolUse`, dec. 402): la primera edición de código de cada pedido espera a que lo escriba, tres veces como máximo. No aplica a subagentes ni a lo que no es código.
+
 ### 3. A pedido del agente: herramientas MCP (páginas de ≤20.000 tokens por defecto)
 
 El agente decide qué consultar (`walk`, `impact`, `screen`, `feature`, `who_calls`…). Cada respuesta está acotada así:

@@ -120,22 +120,23 @@ export async function init(
 
 type Settings = { hooks?: Record<string, Array<{ matcher?: string; hooks?: Array<{ type?: string; command?: string; timeout?: number }> }>> } & Record<string, unknown>;
 
-/** The events FlowBrain listens to. `hint`: the light script answers it, not the CLI, because it runs before every search and read. */
+/** The events FlowBrain listens to. `hint`: the light script answers it, not the CLI, because it runs before every search, read and edit. */
 const HOOK_EVENTS: ReadonlyArray<{ event: string; hint?: true; matcher?: string }> = [
   { event: "UserPromptSubmit" },
   { event: "SessionEnd" },
-  { event: "PreToolUse", hint: true, matcher: "^(Read|Grep|Glob|Bash|mcp__(flow)?brain__.*)$" },
+  { event: "PreToolUse", hint: true, matcher: "^(Read|Grep|Glob|Bash|Edit|Write|MultiEdit|mcp__(flow)?brain__.*)$" },
   { event: "SessionStart", hint: true, matcher: "compact" },
 ];
 
 /** The events without FlowBrain's hook in that settings.json: all of them if it was never installed, some if an earlier version did it. */
 export async function missingHooks(settingsPath: string): Promise<string[]> {
   const s = await readFile(settingsPath, "utf8").then((t) => JSON.parse(t) as Settings, () => null);
-  const has = (event: string) => {
+  // An earlier version listened to fewer tools: that is also missing.
+  const has = (event: string, matcher?: string) => {
     const entries = s?.hooks?.[event];
-    return Array.isArray(entries) && entries.some((e) => (e.hooks ?? []).some((h) => isBrain(h.command)));
+    return Array.isArray(entries) && entries.some((e) => (matcher === undefined || e.matcher === matcher) && (e.hooks ?? []).some((h) => isBrain(h.command)));
   };
-  return HOOK_EVENTS.map((x) => x.event).filter((e) => !has(e));
+  return HOOK_EVENTS.filter((x) => !has(x.event, x.matcher)).map((x) => x.event);
 }
 export const ALL_HOOKS = HOOK_EVENTS.length;
 
