@@ -27,7 +27,7 @@ function legacyHash(h) {
 
 /**
  * "Impact" (if this piece changes, what is affected, by depth and with the why) and the router of the whole viewer:
- * `#/features`, `#/f/<id>`, `#/impact[/<id>]`, `#/fidelity`, `#/specs[/<feat>]`, `#/unassigned`, `#/contracts`, `#/n/<id>[?tab=<tab>]` (technical card of any piece), `#/graph[/<id>]`, `#/trace/<id>` (its full traceability in the 2D Diagram). The old links `#/map[/<id>]` (the dependencies view
+ * `#/features`, `#/f/<id>`, `#/impact[/<id>]`, `#/fidelity`, `#/specs[/<feat>]`, `#/unassigned`, `#/architecture`, `#/contracts`, `#/n/<id>[?tab=<tab>]` (technical card of any piece), `#/graph[/<id>]`, `#/trace/<id>` (its full traceability in the 2D Diagram). The old links `#/map[/<id>]` (the dependencies view
  * that was removed) open the 3D map. Plain JavaScript inside `String.raw`: no backticks or `${`.
  */
 export const MAP_JS =
@@ -99,7 +99,7 @@ ${CRUMBS_JS}  var cards = D.features || [], deps = D.dependencies || [], BRAINS 
   var point = function (id) { return pointT(type(id)); };
   var enter = {}, leave = {};
   deps.forEach(function (d) { (enter[d[1]] = enter[d[1]] || []).push(d); (leave[d[0]] = leave[d[0]] || []).push(d); });
-  var views = { home: document.getElementById("home"), drafts: document.getElementById("drafts"), changes: document.getElementById("changes"), product: document.getElementById("product"), impact: document.getElementById("impact"), fidelity: document.getElementById("fidelity"), specs: document.getElementById("specs"), unassigned: document.getElementById("unassigned"), contracts: document.getElementById("contracts"), graph: document.getElementById("app") };
+  var views = { home: document.getElementById("home"), drafts: document.getElementById("drafts"), changes: document.getElementById("changes"), product: document.getElementById("product"), impact: document.getElementById("impact"), fidelity: document.getElementById("fidelity"), specs: document.getElementById("specs"), unassigned: document.getElementById("unassigned"), architecture: document.getElementById("architecture"), contracts: document.getElementById("contracts"), graph: document.getElementById("app") };
 
   // ---------- Impacto ----------
   var rootImpact = views.impact, copy = "";
@@ -642,6 +642,7 @@ ${CRUMBS_JS}  var cards = D.features || [], deps = D.dependencies || [], BRAINS 
     else if (/^\/fidelity/.test(h)) view = "fidelity";
     else if (/^\/specs/.test(h)) view = "specs";
     else if (/^\/unassigned/.test(h)) view = "unassigned";
+    else if (/^\/architecture/.test(h)) view = "architecture";
     else if (/^\/contracts/.test(h)) view = "contracts";
     else if (/^\/drafts/.test(h)) view = "drafts";
     else if (/^\/(changes|change\/)/.test(h)) view = "changes";
@@ -668,6 +669,7 @@ ${CRUMBS_JS}  var cards = D.features || [], deps = D.dependencies || [], BRAINS 
     if (view === "drafts") { window.draftsBrain.show(); window.scrollTo(0, 0); return; }
     // The screen reads the raw hash (the id carries what the router would decode) and scrolls by itself.
     if (view === "changes") { window.changesBrain.show(); return; }
+    if (view === "architecture") { window.architectureBrain.show(); window.scrollTo(0, 0); return; }
     if (view === "unassigned") { window.brainUnassigned.show(); window.scrollTo(0, 0); return; }
     if (view === "specs") { m = /^\/specs\/(.+?)(?:\?case=(.+))?$/.exec(h); window.scrollTo(0, 0); window.specsBrain.show(m ? m[1] : null, m ? m[2] : null); return; }
     if (view === "impact" && (m = /^\/n\/(.+)$/.exec(h))) { showCard(m[1], tab); window.scrollTo(0, 0); return; }

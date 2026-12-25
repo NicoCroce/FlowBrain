@@ -2,6 +2,7 @@ import { readText } from "./read-text.js";
 import { dirname, join, resolve } from "node:path";
 import ts from "typescript";
 import { IS_TEST, cmp, cleanUrl, normalizePath, toPosix, normalizeEol } from "@flowbrain/core";
+import { joinImported } from "./imported.js";
 import { tsRoot } from "./ts-paths.js";
 import { analyzeUrl, type Part } from "./url.js";
 import { trpcClient } from "./ts-trpc-client.js";
@@ -29,6 +30,7 @@ import {
   type Symbol,
   type Binding,
   type Dispatch,
+  type ImportedFile,
   type Invocation,
   type RawComponent,
   type PackageUse,
@@ -870,6 +872,32 @@ function extract(repo: SourceRepo, progress?: (fraction: number) => void): Extra
     .sort((a, b) => cmp(a.fileName, b.fileName));
 
   // ---------- Internal structure: symbols with range, imports and invocations ----------
+  /**
+   * What an import statement brings (dec. 398): the file it names and, for each name that one only passes on, the file that
+   * declares it. An import whose names are all types disappears when compiling, says `type` or not.
+   */
+  const importedBy = (st: ts.Statement, target: ts.SourceFile, spec: ts.Expression): ImportedFile[] => {
+    const file = rel(target), at = line(spec);
+    const clause = ts.isImportDeclaration(st) ? st.importClause : undefined;
+    const exported = ts.isExportDeclaration(st) ? st.exportClause : undefined;
+    const typesOnly = !!clause?.isTypeOnly || (ts.isExportDeclaration(st) && st.isTypeOnly);
+    const bindings = clause?.namedBindings ?? exported;
+    const specifiers = bindings && (ts.isNamedImports(bindings) || ts.isNamedExports(bindings)) ? [...bindings.elements] : [];
+    const names: Array<{ node: ts.Node; type: boolean }> = [...(clause?.name ? [{ node: clause.name as ts.Node, type: typesOnly }] : []), ...specifiers.map((e) => ({ node: e.name as ts.Node, type: typesOnly || e.isTypeOnly }))];
+    const out: ImportedFile[] = [];
+    let types = typesOnly || names.length > 0;
+    for (const n of names) {
+      const s = checker.getSymbolAtLocation(n.node);
+      const real = s && s.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(s) : s;
+      const type = n.type || (!!real?.declarations?.length && !(real.flags & ts.SymbolFlags.Value));
+      if (!type) types = false;
+      const home = real?.declarations?.[0]?.getSourceFile();
+      if (home && home !== target && ofRepo(home) && home !== st.getSourceFile()) out.push({ file: rel(home), line: at, through: file, ...(type ? { types: true as const } : {}) });
+    }
+    // `import * as x`: the names it uses are not listed.
+    if (bindings && !specifiers.length) types = typesOnly;
+    return [{ file, line: at, ...(types ? { types: true as const } : {}), ...(names.length && !(clause && bindings && !specifiers.length) ? {} : { whole: true as const }) }, ...out];
+  };
   const ofRepo = (sf: ts.SourceFile | undefined): sf is ts.SourceFile =>
     !!sf && inRepo(sf.fileName) && !sf.isDeclarationFile && !sf.fileName.includes("/node_modules/");
   const endOf = (n: ts.Node) => n.getSourceFile().getLineAndCharacterOfPosition(n.getEnd()).line + 1;
@@ -3983,6 +4011,7 @@ function extract(repo: SourceRepo, progress?: (fraction: number) => void): Extra
     const references = new Map<string, Reference>();
     const withoutResolver: UnresolvedCall[] = [];
     const imports = new Set<string>();
+    const imported: ImportedFile[] = [];
     for (const st of sf.statements) {
       if (ts.isFunctionDeclaration(st) && st.name) {
         symbols.push({ line: line(st), name: st.name.text, type: "function", end: endOf(st) });
@@ -4043,7 +4072,10 @@ function extract(repo: SourceRepo, progress?: (fraction: number) => void): Extra
       }
       for (const spec of specifiers) {
         const d = checker.getSymbolAtLocation(spec)?.declarations?.[0];
-        if (d && ts.isSourceFile(d) && ofRepo(d) && d !== sf) imports.add(rel(d));
+        if (d && ts.isSourceFile(d) && ofRepo(d) && d !== sf) {
+          imports.add(rel(d));
+          imported.push(...importedBy(st, d, spec));
+        }
         else if (!d && ts.isStringLiteralLike(spec) && isOwn(spec.text, file)) annotate(file, line(spec), "import", `import of the repo that does not resolve: \`${spec.text}\``);
       }
       const shape = shapeOf(st);
@@ -4125,6 +4157,7 @@ function extract(repo: SourceRepo, progress?: (fraction: number) => void): Extra
     if (components.length) arc.components = components;
     if (usesPackages.length) arc.usesPackages = usesPackages;
     if (imports.size) arc.imports = [...imports].sort(cmp);
+    if (imported.length) arc.imported = joinImported(imported);
     if (invokes.size) arc.invokes = [...invokes.values()];
     const called = new Set([...invokes.values()].map((i) => `${i.from}\u0000${i.file}\u0000${i.symbol}`));
     const refs = [...references.entries()].filter(([k]) => !called.has(k)).map(([, r]) => r);

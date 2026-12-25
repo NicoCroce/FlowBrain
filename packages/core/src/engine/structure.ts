@@ -1,0 +1,430 @@
+import { cmp } from "../canonical.js";
+import { IS_TEST } from "../features.js";
+import { LAYERS, layerOf, NO_LAYER, type Layer } from "../layers.js";
+import { parseLegacyYaml } from "../legacy-yaml.js";
+import { brainFileParts } from "../repo-files.js";
+import { isWithin } from "../schema.js";
+import { index } from "./code.js";
+import type { Context } from "./context.js";
+import { QueryError } from "./tools.js";
+
+/**
+ * How the code holds together (dec. 398): files that import each other in a circle, the ones most of the code leans on, and
+ * which layer depends on which, against the rules the project declares in `architecture.yaml`. It reads imports, not calls:
+ * a use case that receives a repository through an interface depends on the interface, not on the class behind it.
+ */
+
+/** The project's rules: `architecture.yaml` in the brain and `repos/<repo>/architecture.yaml`. */
+export const ARCHITECTURE_FILE = "architecture.yaml";
+
+export interface ArchitectureRule {
+  /** Layers (`domain`) or paths (`src/domain/**`, `repo-x:src/**`) that must not depend on… */
+  from?: string[];
+  not?: string[];
+  /** A path with `{name}`: two files whose `{name}` differs must not depend on each other (`src/features/{name}/**`). */
+  apart?: string;
+  /** Paths the rule leaves out, on either side. */
+  except?: string[];
+  /** `true`: what an index file passes on may be used; reaching the file behind it, not. */
+  index?: boolean;
+  /** `false`: importing only types is allowed. */
+  types?: boolean;
+  why?: string;
+  /** Only for the files of this repo: the rule is written in its folder. */
+  repo?: string;
+}
+export interface ArchitectureRules {
+  rules: ArchitectureRule[];
+  /** Repos (`*`: all) where an import cycle breaks the rules. */
+  noCycles: string[];
+  malformed: string[];
+}
+
+export async function loadArchitecture(root: string): Promise<ArchitectureRules | null> {
+  const parts = await brainFileParts(root, ARCHITECTURE_FILE);
+  return parts.length ? readArchitecture(parts) : null;
+}
+
+const isLayer = (x: string): x is Layer => (LAYERS as readonly string[]).includes(x) && x !== NO_LAYER;
+
+export function readArchitecture(parts: Array<{ path: string; text: string }>): ArchitectureRules {
+  const out: ArchitectureRules = { rules: [], noCycles: [], malformed: [] };
+  for (const { path, text } of parts) {
+    const repo = /^repos\/([^/]+)\//.exec(path)?.[1];
+    let doc: { rules?: unknown; cycles?: unknown } | null;
+    try {
+      doc = parseLegacyYaml(text) as typeof doc;
+    } catch (e) {
+      out.malformed.push(`${path}: invalid YAML (${(e as Error).message.split("\n")[0]})`);
+      continue;
+    }
+    if (doc?.cycles === "forbid") out.noCycles.push(repo ?? "*");
+    else if (doc?.cycles !== undefined && doc.cycles !== "allow") out.malformed.push(`${path}: cycles must be forbid or allow`);
+    if (doc?.rules !== undefined && !Array.isArray(doc.rules)) out.malformed.push(`${path}: rules must be a list`);
+    (Array.isArray(doc?.rules) ? (doc.rules as Array<Record<string, unknown> | null>) : []).forEach((r, i) => {
+      const list = (v: unknown) => [v].flat().filter((x): x is string => typeof x === "string" && !!x.trim()).map((x) => x.trim());
+      const from = list(r?.["from"]), not = list(r?.["not"]), apart = list(r?.["apart"])[0], except = list(r?.["except"]);
+      const unknown = Object.keys(r ?? {}).filter((k) => !["from", "not", "apart", "except", "index", "types", "why"].includes(k));
+      const word = [...from, ...not].find((x) => !isLayer(x) && !/[/*:]/.test(x));
+      const problem =
+        unknown.length ? `unknown field ${unknown.join(", ")}`
+        : apart ? (from.length || not.length ? "apart goes without from and not" : /\{\w+\}/.test(apart) ? null : "apart needs a {name} in its path")
+        : !from.length || !not.length ? "it needs from and not, or apart"
+        : word ? `${word} is neither a layer (${LAYERS.filter((l) => l !== NO_LAYER).join(", ")}) nor a path`
+        : null;
+      if (problem) out.malformed.push(`${path}: rule ${i + 1}: ${problem}`);
+      else
+        out.rules.push({
+          ...(apart ? { apart } : { from, not }),
+          ...(except.length ? { except } : {}),
+          ...(r?.["index"] === true ? { index: true } : {}),
+          ...(r?.["types"] === false ? { types: false } : {}),
+          ...(typeof r?.["why"] === "string" ? { why: r["why"].trim() } : {}),
+          ...(repo ? { repo } : {}),
+        });
+    });
+  }
+  return out;
+}
+
+/** A path with `*` and `**` over `repo:path` (or over the path of any repo, if it names none). `{name}` is one folder or file, captured. */
+function pathMatcher(glob: string): (file: string) => string[] | null {
+  const withRepo = /^[^/*{]+:/.test(glob);
+  const re = new RegExp(
+    `^${glob
+      .split(/(\*\*\/?|\*|\{\w+\})/)
+      .map((t) => (t === "**/" ? "(?:.*/)?" : t === "**" ? ".*" : t === "*" ? "[^/]*" : /^\{\w+\}$/.test(t) ? "([^/]+)" : t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
+      .join("")}$`,
+  );
+  return (file) => {
+    const m = re.exec(withRepo ? file : file.slice(file.indexOf(":") + 1));
+    return m ? m.slice(1) : null;
+  };
+}
+
+interface Dep {
+  from: string;
+  to: string;
+  /** Absent: a project extractor declared it without a line. */
+  line?: number;
+  types?: true;
+  through?: string;
+  /** It is not known which of its names are used. */
+  whole?: true;
+}
+/** The languages whose reader says which names each import brings and where they are declared. */
+const BY_NAMES = /\.([cm]?[jt]sx?|vue|svelte|astro)$/;
+const evOf = (d: Dep) => (d.line === undefined ? d.from : `${d.from}#L${d.line}`);
+
+/** The files in circles: each group where every file reaches every other (Tarjan, without recursion: a chain can be long). */
+export function circles(nodes: Iterable<string>, next: (n: string) => Iterable<string>): string[][] {
+  const order = new Map<string, number>(), low = new Map<string, number>(), stack: string[] = [], open = new Set<string>(), out: string[][] = [];
+  for (const start of nodes) {
+    if (order.has(start)) continue;
+    const work: Array<{ n: string; it: Iterator<string> }> = [];
+    const enter = (n: string) => {
+      order.set(n, order.size);
+      low.set(n, order.get(n)!);
+      stack.push(n);
+      open.add(n);
+      work.push({ n, it: next(n)[Symbol.iterator]() });
+    };
+    enter(start);
+    while (work.length) {
+      const { n, it } = work[work.length - 1]!, r = it.next();
+      if (!r.done) {
+        if (!order.has(r.value)) enter(r.value);
+        else if (open.has(r.value)) low.set(n, Math.min(low.get(n)!, order.get(r.value)!));
+        continue;
+      }
+      work.pop();
+      const up = work[work.length - 1];
+      if (up) low.set(up.n, Math.min(low.get(up.n)!, low.get(n)!));
+      if (low.get(n) !== order.get(n)) continue;
+      const group = stack.splice(stack.lastIndexOf(n));
+      for (const x of group) open.delete(x);
+      if (group.length > 1) out.push(group.sort(cmp));
+    }
+  }
+  return out;
+}
+
+/** The shortest circle inside a group, starting from its first file in alphabetical order. */
+function shortestCircle(group: string[], next: Map<string, Dep[]>): Dep[] {
+  let best: Dep[] = [];
+  for (const start of group) {
+    const came = new Map<string, Dep>();
+    let level = [start], depth = 0, closed: Dep | null = null;
+    while (level.length && !closed && (!best.length || depth + 1 < best.length)) {
+      depth++;
+      const following: string[] = [];
+      for (const n of level) {
+        for (const d of next.get(n) ?? []) {
+          if (d.to === start) { closed ??= d; continue; }
+          if (came.has(d.to)) continue;
+          came.set(d.to, d);
+          following.push(d.to);
+        }
+      }
+      level = following;
+    }
+    if (!closed) continue;
+    const path = [closed];
+    while (path[0]!.from !== start) path.unshift(came.get(path[0]!.from)!);
+    best = path;
+    if (best.length === 2) break;
+  }
+  return best;
+}
+
+/**
+ * Imports that, taken out, leave no circle in the group (Eades, Lin and Smyth: orders the files so that few imports go
+ * backwards). It is one way to break it, short but not always the shortest.
+ */
+function toCut(group: string[], next: Map<string, Dep[]>): Dep[] {
+  const left = new Set(group), out = new Map<string, number>(), into = new Map<string, number>(), before = new Map<string, string[]>();
+  for (const n of group) {
+    out.set(n, (next.get(n) ?? []).length);
+    for (const d of next.get(n) ?? []) {
+      into.set(d.to, (into.get(d.to) ?? 0) + 1);
+      (before.get(d.to) ?? before.set(d.to, []).get(d.to)!).push(n);
+    }
+  }
+  const head: string[] = [], tail: string[] = [];
+  const take = (n: string, where: string[]) => {
+    left.delete(n);
+    where.push(n);
+    for (const d of next.get(n) ?? []) into.set(d.to, into.get(d.to)! - 1);
+    for (const p of before.get(n) ?? []) out.set(p, out.get(p)! - 1);
+  };
+  while (left.size) {
+    let pick: string | null = null, where = head, most = -Infinity;
+    for (const n of left) {
+      const o = out.get(n)!, i = into.get(n) ?? 0;
+      if (!o || !i) {
+        pick = n;
+        where = o ? head : tail;
+        break;
+      }
+      if (o - i > most) [pick, most] = [n, o - i];
+    }
+    take(pick!, where);
+  }
+  const at = new Map([...head, ...tail.reverse()].map((n, i) => [n, i]));
+  return group.flatMap((n) => (next.get(n) ?? []).filter((d) => at.get(d.to)! < at.get(n)!));
+}
+
+export interface Cycle {
+  repo: string;
+  files: string[];
+  /** One short circle of the group, import by import. */
+  example: Array<{ from: string; to: string; ev: string }>;
+  /** Imports that, taken out, leave the group without circles. */
+  cut: Array<{ ev: string; to: string }>;
+  /** Only types go around: nothing breaks when it runs. */
+  onlyTypes?: true;
+  /** The index does not say whether its imports only bring types (made by an older FlowBrain, or declared by an extractor). */
+  kindUnknown?: true;
+  /** The code does not depend in a circle: these files, which only pass on others, close it. Importing the file itself, not them, undoes it. */
+  onlyThrough?: string[];
+}
+export interface CentralFile {
+  file: string;
+  layer: Layer;
+  /** Files that import it, counting those that reach it through an `index`. */
+  usedBy: number;
+  /** Files that depend on it, directly or not. */
+  reaches: number;
+  features: number;
+  /** It declares nothing: it only passes on other files. */
+  passesOn?: true;
+}
+export interface Violation {
+  /** Position of the rule in `rules`. */
+  rule: number;
+  ev: string;
+  to: string;
+  types?: true;
+  through?: string;
+}
+
+export interface ArchitectureParams {
+  repo?: string;
+  budget_tokens?: number | null;
+}
+
+const said = (r: ArchitectureRule) => `${r.apart ? `${r.apart}: apart from each other` : `${r.from!.join(", ")} must not depend on ${r.not!.join(", ")}`}${r.index ? ", except through their index" : ""}`;
+
+export function architecture(ctx: Context, p: ArchitectureParams = {}) {
+  const ix = index(ctx);
+  if (p.repo !== undefined && ctx.node.get(p.repo)?.type !== "repo") throw new QueryError("unknown_node", `no such repo: ${p.repo}`);
+  const repoOf = (f: string) => f.slice(0, f.indexOf(":"));
+  const mine = [...ix.structure].filter(([f]) => (!p.repo || repoOf(f) === p.repo) && !IS_TEST.test(f)).sort(([a], [b]) => cmp(a, b));
+  const known = new Set(mine.map(([f]) => f));
+  const passesOn = (f: string) => {
+    const e = ix.structure.get(f);
+    return !!e && !e.symbols.length && e.imports.length > 0;
+  };
+
+  // The imports as they are written, and what each file really depends on: not the `index`, but what it passes on.
+  const written = new Map<string, Dep[]>(), real = new Map<string, Dep[]>();
+  for (const [file, e] of mine) {
+    const repo = repoOf(file), at = e.imported ?? [];
+    const lines = new Set(at.map((x) => x.file));
+    const deps: Dep[] = [...at.map((x) => ({ from: file, to: `${repo}:${x.file}`, line: x.line, ...(x.types ? { types: true as const } : {}), ...(x.through ? { through: `${repo}:${x.through}` } : {}), ...(x.whole || !BY_NAMES.test(file) ? { whole: true as const } : {}) })), ...e.imports.filter((i) => !lines.has(i)).map((i) => ({ from: file, to: `${repo}:${i}`, whole: true as const }))].filter((d) => known.has(d.to) && d.to !== file);
+    written.set(file, deps.filter((d) => !d.through));
+    // Go imports a whole package: it depends on the files of it whose code it uses.
+    const used = e.symbols.length && file.endsWith(".go") ? new Set([...e.invokes, ...(e.references ?? [])].map((x) => `${repo}:${x.file}`)) : null;
+    const byFile = new Map<string, Dep>();
+    for (const d of deps) {
+      // Imported by names: what it uses is in the files behind it, or outside the repo (an index that passes on a package).
+      if ((!d.through && !d.whole && passesOn(d.to)) || (used && !used.has(d.to))) continue;
+      const had = byFile.get(d.to);
+      if (!had || (had.types && !d.types)) byFile.set(d.to, d);
+    }
+    real.set(file, [...byFile.values()]);
+  }
+
+  // ---------- circles ----------
+  const cycles: Cycle[] = [];
+  const running = new Map([...written].map(([f, ds]) => [f, ds.filter((d) => !d.types)]));
+  const groupsOf = (g: Map<string, Dep[]>) => circles(g.keys(), (n) => (g.get(n) ?? []).map((d) => d.to));
+  const describe = (files: string[], g: Map<string, Dep[]>, extra: Partial<Cycle>): Cycle => {
+    const inside = new Set(files), sub = new Map(files.map((f) => [f, (g.get(f) ?? []).filter((d) => inside.has(d.to))]));
+    return {
+      repo: repoOf(files[0]!),
+      files,
+      example: shortestCircle(files, sub).map((d) => ({ from: d.from, to: d.to, ev: evOf(d) })),
+      cut: toCut(files, sub).map((d) => ({ ev: evOf(d), to: d.to })),
+      ...(!extra.onlyTypes && [...sub.values()].flat().some((d) => d.line === undefined) ? { kindUnknown: true as const } : {}),
+      ...extra,
+    };
+  };
+  const live = groupsOf(running);
+  for (const files of live) {
+    const inside = new Set(files);
+    // Taken whole, an index counts with all it passes on.
+    const whole = new Set(files.filter((f) => !passesOn(f)).flatMap((f) => (real.get(f) ?? []).map((d) => d.to)).filter(passesOn));
+    for (const f of whole) for (const d of written.get(f) ?? []) if (passesOn(d.to)) whole.add(d.to);
+    const direct = new Map(files.map((f) => [f, passesOn(f) && !whole.has(f) ? [] : (real.get(f) ?? []).filter((d) => !d.types && inside.has(d.to))]));
+    const through = files.filter(passesOn);
+    cycles.push(describe(files, running, through.length && !groupsOf(direct).length ? { onlyThrough: through } : {}));
+  }
+  const around = new Set(live.flat());
+  for (const files of groupsOf(written)) if (!files.some((f) => around.has(f))) cycles.push(describe(files, written, { onlyTypes: true }));
+  const weight = (c: Cycle) => (c.onlyTypes ? 2 : c.onlyThrough ? 1 : 0);
+  cycles.sort((a, b) => weight(a) - weight(b) || b.files.length - a.files.length || cmp(a.files[0]!, b.files[0]!));
+
+  // ---------- what most of the code leans on ----------
+  const usedBy = new Map<string, Set<string>>();
+  const lean = (to: string, from: string) => (usedBy.get(to) ?? usedBy.set(to, new Set()).get(to)!).add(from);
+  for (const [f, ds] of real) for (const d of ds) lean(d.to, f);
+  for (const [f, ds] of written) for (const d of ds) if (passesOn(d.to)) lean(d.to, f);
+  const filesIn = new Map<string, number>();
+  for (const [f] of mine) filesIn.set(repoOf(f), (filesIn.get(repoOf(f)) ?? 0) + 1);
+  /** Used by at least 1 % of the files of its repo, and by 5: below that a file is used, not central. */
+  const enough = (repo: string) => Math.max(5, Math.ceil(filesIn.get(repo)! / 100));
+  const reach = (file: string) => {
+    const seen = new Set([file]), queue = [file];
+    for (let n = queue.pop(); n !== undefined; n = queue.pop()) for (const x of usedBy.get(n) ?? []) if (!seen.has(x)) { seen.add(x); queue.push(x); }
+    seen.delete(file);
+    return seen;
+  };
+  const owners = [...ix.cards.values()].filter((c) => c.code.length);
+  const ownersOf = new Map(mine.map(([f]) => [f, owners.filter((c) => c.code.some((x) => isWithin(f, x))).map((c) => c.id)]));
+  const featuresOf = (files: Set<string>) => new Set([...files].flatMap((f) => ownersOf.get(f) ?? [])).size;
+  const central: CentralFile[] = [...usedBy]
+    .filter(([f, by]) => by.size >= enough(repoOf(f)))
+    .map(([file, by]) => {
+      const all = reach(file);
+      return { file, layer: layerOf(file), usedBy: by.size, reaches: all.size, features: featuresOf(all), ...(passesOn(file) ? { passesOn: true as const } : {}) };
+    })
+    .sort((a, b) => (a.passesOn ? 1 : 0) - (b.passesOn ? 1 : 0) || b.usedBy - a.usedBy || b.reaches - a.reaches || cmp(a.file, b.file));
+
+  // ---------- layers and rules ----------
+  const layer = new Map(mine.map(([f]) => [f, layerOf(f)]));
+  const between = new Map<string, { from: Layer; to: Layer; imports: number; types: number }>();
+  const all = [...real.values()].flat().filter((d) => !passesOn(d.from));
+  for (const d of all) {
+    const from = layer.get(d.from)!, to = layer.get(d.to)!;
+    const b = between.get(`${from} ${to}`) ?? between.set(`${from} ${to}`, { from, to, imports: 0, types: 0 }).get(`${from} ${to}`)!;
+    b.imports++;
+    if (d.types) b.types++;
+  }
+  const rank = (l: Layer) => LAYERS.indexOf(l);
+  const layers = [...between.values()].sort((a, b) => rank(a.from) - rank(b.from) || rank(a.to) - rank(b.to));
+
+  const declared = ctx.architectureRules ?? { rules: [], noCycles: [], malformed: [] };
+  const rules = declared.rules.filter((r) => !p.repo || !r.repo || r.repo === p.repo);
+  const violations: Violation[] = [];
+  const counted = rules.map((r, rule) => {
+    const side = (xs: string[]) => {
+      const names = new Set(xs.filter(isLayer)), paths = xs.filter((x) => !isLayer(x)).map(pathMatcher);
+      return (f: string) => names.has(layer.get(f)!) || paths.some((m) => m(f));
+    };
+    const except = (r.except ?? []).map(pathMatcher), out = (f: string) => (r.repo !== undefined && repoOf(f) !== r.repo) || except.some((m) => m(f));
+    const group = r.apart ? pathMatcher(r.apart) : null, from = side(r.from ?? []), not = side(r.not ?? []);
+    let applies = 0;
+    for (const [f] of mine) if (!out(f) && (group ? group(f) : from(f))) applies++;
+    const breaks = (d: Dep) => {
+      if (!group) return from(d.from) && not(d.to);
+      const a = group(d.from), b = group(d.to);
+      return !!a && !!b && a.join("/") !== b.join("/");
+    };
+    const mineBroken = all.filter((d) => !(d.types && r.types === false) && !(r.index && (d.through || passesOn(d.to))) && !out(d.from) && !out(d.to) && breaks(d));
+    violations.push(...mineBroken.map((d) => ({ rule, ev: evOf(d), to: d.to, ...(d.types ? { types: true as const } : {}), ...(d.through ? { through: d.through } : {}) })));
+    return { ...r, says: said(r), files: applies, violations: mineBroken.length };
+  });
+  const forbidden = cycles.filter((c) => !c.onlyTypes && (declared.noCycles.includes("*") || declared.noCycles.includes(c.repo)));
+
+  // A layer that almost never depends on another that does depend on it: the few that do go against the project's own habit.
+  const suggested = layers.flatMap((b) => {
+    if (b.from === b.to || b.from === NO_LAYER || b.to === NO_LAYER || rules.some((r) => r.from?.includes(b.from) && r.not?.includes(b.to))) return [];
+    const other = between.get(`${b.to} ${b.from}`)?.imports ?? 0;
+    return other >= 10 && b.imports * 10 <= other
+      ? [{ from: b.from, not: b.to, against: b.imports, otherWay: other, ev: all.filter((d) => layer.get(d.from) === b.from && layer.get(d.to) === b.to).map((d) => ({ ev: evOf(d), to: d.to })) }]
+      : [];
+  });
+
+  const noLayer = [...layer.values()].filter((l) => l === NO_LAYER).length;
+  const blind = new Map<string, number>();
+  for (const [f] of mine) {
+    const ext = /\.(\w+)$/.exec(f)?.[1]?.toLowerCase();
+    if (ext && ["cs", "rb", "dart", "swift", "scala"].includes(ext) && !written.get(f)!.length) blind.set(ext, (blind.get(ext) ?? 0) + 1);
+  }
+  const old = new Set(mine.filter(([, e]) => e.imports.length && !e.imported).map(([f]) => repoOf(f)).filter((r) => ix.previousIndex?.includes(r)));
+  return {
+    query: { repo: p.repo ?? null },
+    summary: {
+      files: mine.length,
+      imports: [...written.values()].reduce((n, x) => n + x.length, 0),
+      cycles: cycles.filter((c) => !c.onlyTypes).length,
+      filesInCycles: around.size,
+      typeCycles: cycles.filter((c) => c.onlyTypes).length,
+      central: central.length,
+      rules: rules.length,
+      violations: violations.length,
+      forbiddenCycles: forbidden.length,
+      withoutLayer: noLayer,
+    },
+    rules: counted,
+    ...(declared.noCycles.length ? { noCycles: declared.noCycles } : {}),
+    violations,
+    cycles,
+    layers,
+    suggested,
+    central,
+    // For whoever has to know how much was seen: extension → files whose imports nobody reads.
+    ...(blind.size ? { unreadImports: Object.fromEntries(blind) } : {}),
+    centralMeans: "used by at least 1 % of the files of its repo, and by 5; tests are left out",
+    notices: [
+      ...declared.malformed.map((m) => `rule not applied: ${m}`),
+      ...counted.filter((r) => !r.files).map((r) => `a rule that applies to no file: ${r.says}`),
+      ...(old.size ? [`indexed by an older FlowBrain: ${[...old].join(", ")} has no line, kind or real target of each import, so circles of types and those an index file closes count as any other; reindex it`] : []),
+      ...(noLayer && rules.some((r) => [...(r.from ?? []), ...(r.not ?? [])].some(isLayer)) ? [`${noLayer} files have no layer: rules by layer do not see them (the project profile can say it)`] : []),
+      ...(blind.size ? [`files whose imports are not read, so nothing is known of their circles or layers: ${[...blind].map(([e, n]) => `${n} .${e}`).join(", ")}`] : []),
+      ...(mine.filter(([f]) => /\.(java|kts?|php)$/.test(f)).length * 20 > mine.length ? ["Java, Kotlin and PHP: a class of the same package or namespace is used without importing it, so that dependency is not seen"] : []),
+    ],
+  };
+}
+export type ArchitectureAnswer = ReturnType<typeof architecture>;

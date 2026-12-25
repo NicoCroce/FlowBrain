@@ -175,7 +175,7 @@ export function createCodeIndex(graph: Graph, cards: Card[], files: string[], ex
       if (indexVersion(j) < INDEX_VERSION) previousIndex.push(j.repo);
       // The clone path is written relative to the brain; one made on Windows may carry `\\`: read it with `/`, which every OS resolves.
       if (j.root) roots[j.repo] = toPosix(j.root);
-      for (const a of j.files ?? []) structure.set(`${j.repo}:${a.path}`, { symbols: a.symbols ?? [], imports: a.imports ?? [], invokes: a.invokes ?? [], unresolved: a.unresolved, ...(a.library ? { library: a.library } : {}), ...(a.references ? { references: a.references } : {}), ...(a.cases ? { cases: a.cases } : {}), ...(a.readIssues ? { readIssues: a.readIssues } : {}), ...(a.reasons ? { reasons: a.reasons } : {}) });
+      for (const a of j.files ?? []) structure.set(`${j.repo}:${a.path}`, { symbols: a.symbols ?? [], imports: a.imports ?? [], invokes: a.invokes ?? [], unresolved: a.unresolved, ...(a.library ? { library: a.library } : {}), ...(a.references ? { references: a.references } : {}), ...(a.cases ? { cases: a.cases } : {}), ...(a.readIssues ? { readIssues: a.readIssues } : {}), ...(a.reasons ? { reasons: a.reasons } : {}), ...(a.imported ? { imported: a.imported } : {}) });
       if (!(j.files ?? []).some((a) => a.references)) withoutReferences.add(j.repo);
     } catch {
       /* ignored */

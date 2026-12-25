@@ -179,6 +179,7 @@ export function brainsData(brains: ViewerBrain[], crossings: Crossing[], connect
     notProduct: parts.some((p) => p.notProduct) ? parts.flatMap((p, i) => (p.notProduct ?? []).map((a) => ({ ...a, c: i }))) : null,
     // The configuration and start-up of each brain, with its own (`c`).
     architecture: parts.some((p) => p.architecture) ? parts.flatMap((p, i) => (p.architecture ?? []).map((a) => ({ ...a, c: i }))) : null,
+    structure: parts.some((p) => p.structure) ? parts.flatMap((p, i) => (p.structure ?? []).map((a) => ({ ...a, c: i }))) : null,
     // The symbols of all the brains in one list: each one's indexes are shifted by those of the previous ones.
     code: parts.some((p) => p.code) ? joinCode(parts.map((p) => p.code)) : null,
     contracts: parts.flatMap((p) => p.contracts),

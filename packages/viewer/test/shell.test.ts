@@ -10,7 +10,7 @@ describe("the viewer's shell", () => {
   it("the menu reaches every section, each with its own fixed icon and the place for what is pending", () => {
     const menu = page.slice(page.indexOf('<nav id="menu"'), page.indexOf("</nav>"));
     const views = [...menu.matchAll(/data-view="(\w+)"/g)].map((m) => m[1]);
-    expect(views).toEqual(["home", "changes", "graph", "product", "impact", "specs", "contracts", "fidelity", "unassigned", "drafts"]);
+    expect(views).toEqual(["home", "changes", "graph", "product", "impact", "architecture", "specs", "contracts", "fidelity", "unassigned", "drafts"]);
     const icons = [...menu.matchAll(/data-view="\w+"><svg[^>]*><path d="([^"]+)"/g)].map((m) => m[1]);
     expect(new Set(icons).size).toBe(views.length);
     // The menu is folded from inside it, not from the header.

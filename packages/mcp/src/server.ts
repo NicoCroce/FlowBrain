@@ -10,6 +10,7 @@ import {
   BUDGET_MCP,
   findNode,
   type SearchLog,
+  architecture,
   loadContext,
   QueryError,
   contractOf,
@@ -187,6 +188,7 @@ export const INSTRUCTIONS = [
   "- How a service is built, deployed and configured (image, pipeline, environment variables, proxy, Kubernetes, Helm, Terraform, serverless): infra.",
   "- Neighbors of a node by relation type: walk_graph.",
   "- What a feature must satisfy (business and product requirements), which file satisfies it and which test verifies it: specs.",
+  "- Which layer may depend on which, the project's architecture rules and who breaks them, import cycles and the files most of the code leans on: architecture.",
   "- Which files belong to no feature and which one each should be assigned to: unassigned.",
   "- How reliable what the graph says about a file or a feature is, and what is missing: fidelity (coverage: how much was read and linked; confidence: how sure the linked relations are, by origin; check both).",
   "Two different axes on every piece of code: `layer` is its architecture layer (entry: controllers, routes; logic: services, use cases, handlers; domain: entities, types; data: repositories, clients, adapters; interface: UI components; no_layer: could not be determined, never forced into one) and `depth` is how many hops it is from the piece you asked about, the fewest (the same number in walk, traceability, who_calls and impact, whatever the order the calls are written in). Summaries (`summary`) count by both.",
@@ -237,7 +239,7 @@ export interface Multi {
 /** The parameters that name a piece, by tool: with one of them the brain can be found; without any, somebody has to say it. */
 const PIECE: Record<string, string[]> = {
   find_node: ["text"], walk_graph: ["node"], contract_of: ["node"], trace: ["from"], traceability: ["node"], feature: ["id"], walk: ["from"], screen: ["path"],
-  who_calls: ["symbol"], impact: ["piece"], infra: ["node"], risk: ["repo"], drift: ["node"], specs: ["feature"], fidelity: ["file"],
+  who_calls: ["symbol"], impact: ["piece"], infra: ["node"], risk: ["repo"], architecture: ["repo"], drift: ["node"], specs: ["feature"], fidelity: ["file"],
 };
 const RANK: Record<string, number> = { exact: 5, prefix: 4, contains: 3, column: 3, fuzzy: 2, text: 1 };
 
@@ -287,7 +289,7 @@ export function createServer(get: () => Promise<Context>, multi?: Multi, log?: S
     const everywhere = !brain && !(args as { types?: string[] }).types?.length;
     const noted = async (r: unknown, name?: string) => {
       if (!piece || !log) return;
-      if (tool === "risk" || tool === "drift" || tool === "fidelity") return; // They name a repo or a file to measure it.
+      if (["risk", "drift", "fidelity", "architecture"].includes(tool)) return; // They name a repo or a file to measure it.
       if (tool !== "find_node") await log.opened(piece, name);
       else if (everywhere && isEmpty(r as Found)) await log.empty(piece);
     };
@@ -452,6 +454,20 @@ export function createServer(get: () => Promise<Context>, multi?: Multi, log?: S
         return withChanges(result, contexts.flatMap(changed), []);
       }, { budget_tokens, page });
     },
+  );
+
+  server.registerTool(
+    "architecture",
+    {
+      description:
+        "How the code of a brain holds together, from its imports: `violations` of the layer rules the project declares (`architecture.yaml`), `cycles` of files that import each other (`example`: a short one, import by import; `cut`: imports that undo it; `onlyTypes`: harmless when it runs; `onlyThrough`: only those index files close it, import the file itself), `layers` (which depends on which), `suggested` (dependencies against the project's own habit: not a rule, ask a person) and `central` (the files most of the code leans on). Ask it before adding a dependency between layers or modules, and before changing a file of `central`.",
+      inputSchema: {
+        repo: z.string().min(1).optional().describe("only one repo (`repo-x`); by default, all those of the brain"),
+        ...budget,
+        ...brainParam,
+      },
+    },
+    async (a) => run("architecture", a, (ctx, args) => architecture(ctx, args)),
   );
 
   server.registerTool(

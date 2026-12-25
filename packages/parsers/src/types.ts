@@ -142,6 +142,8 @@ export interface RawFile {
   symbols: Symbol[];
   /** Files of the same repo it imports, sorted. */
   imports?: string[];
+  /** Each import with its line and what it really brings (dec. 398). Absent: the reader of its language does not say it. */
+  imported?: ImportedFile[];
   /** Calls from its methods and functions to symbols of other files or classes of the repo. */
   invokes?: Invocation[];
   /**
@@ -163,6 +165,17 @@ export interface RawFile {
   components?: RawComponent[];
   /** Components the file takes from another package (`import { Button } from "@acme/ui"`) and where it uses them. */
   usesPackages?: PackageUse[];
+}
+
+export interface ImportedFile {
+  file: string;
+  line: number;
+  /** It only brings types: nothing of it is loaded when the code runs. */
+  types?: true;
+  /** The file it names, when that one only passes on what `file` declares (an `index.ts`). */
+  through?: string;
+  /** Taken whole (`import * as x`, `export *`, `require`, or for its effect): which of its names are used is not known. */
+  whole?: true;
 }
 
 export interface RawReason {

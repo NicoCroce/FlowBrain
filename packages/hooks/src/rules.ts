@@ -61,6 +61,7 @@ export function rulesBlock(ctx?: Context | null, repo?: GraphNode | null): strin
     "- `walk_graph` with `verbs: [\"depends_on\"], direction: \"in\"` to know what breaks if you change something.",
     "- `contract_of` to see what an endpoint returns.",
     "- `trace` to follow a flow from an HTTP route or a file.",
+    "- `architecture` before adding a dependency between layers or modules: the project's rules (`architecture.yaml`), who breaks them, import cycles and the files most of the code leans on.",
     "- `path` to know how two pieces are related (a screen and a table, two methods), hop by hop.",
     "- `walk` to see what an endpoint, a method or a front hook runs (front → endpoint → controller → service → repository → table), with file and line; `via` marks hops over HTTP, events or queues.",
     "- `screen` for a front screen (`/login`, `LoginScreen`): where you reach it from, where it leads, which guards wrap it and what it calls in the back, end to end.",

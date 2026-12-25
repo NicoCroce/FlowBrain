@@ -420,6 +420,8 @@ export const FilesSchema = z
             z.object({ name: z.string(), type: z.string(), line: z.number().int().positive(), end: z.number().int().positive().optional() }).strict(),
           ),
           imports: z.array(z.string()).optional(),
+          /** Each import with its line; `types`: it only brings types; `through`: the file it names, that passes on what `file` declares; `whole`: not by names (dec. 398). */
+          imported: z.array(z.object({ file: z.string().min(1), line: z.number().int().positive(), types: z.literal(true).optional(), through: z.string().optional(), whole: z.literal(true).optional() }).strict()).optional(),
           invokes: z
             .array(
               z

@@ -87,7 +87,8 @@ export function extractionExternals(contents: string[]): ExtractedExternal[] {
  *   gives (dec. 371).
  * - 16: the code that only serves the tests (it imports a test runner, or a runner's configuration names it as its setup)
  *   no longer counts as the system's calls, wherever it lives (dec. 381).
- * - 17: why the code is like that, in the words of its comments (`reasons`, dec. 396).
+ * - 17: why the code is like that, in the words of its comments (`reasons`, dec. 396), and each import with its
+ *   line, whether it only brings types and which file it really reaches (`imported`, dec. 398).
  */
 export const INDEX_VERSION = 17;
 /** The version of an already-read `_build/files/<repo>.json`. */

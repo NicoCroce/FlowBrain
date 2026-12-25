@@ -1,9 +1,9 @@
 import { readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
-import { type BriefExtractorReport, bringOldFormat, oldFormatNotices, readExtractorReports, readGraph, readCards, writeAtomic, secretsNotice, maskWithReport, maskSecrets,REGISTRY_FILE, warn, loadNotProduct, type Progress, lightBrain, leftOutTables, cmp, toPosix, sourcesContext, endpointContract, drift, crossDriftOf, filesFidelity, viewerCalls, viewerSymbols, CompileError, onlyInIndex, registryCrossings, answeredCalls, crossBrainUses, isRegistry, readRegistry, MAX_BRAINS, connectionsSummary, crossTraces, type Brain, type TraceSource, type LightBrain, type Contract, type Crossing, type NotProductMark, type Card, type Graph, type Registry } from "@flowbrain/core";
+import { type ArchitectureRules, loadArchitecture, type BriefExtractorReport, bringOldFormat, oldFormatNotices, readExtractorReports, readGraph, readCards, writeAtomic, secretsNotice, maskWithReport, maskSecrets,REGISTRY_FILE, warn, loadNotProduct, type Progress, lightBrain, leftOutTables, cmp, toPosix, sourcesContext, endpointContract, drift, crossDriftOf, filesFidelity, viewerCalls, viewerSymbols, CompileError, onlyInIndex, registryCrossings, answeredCalls, crossBrainUses, isRegistry, readRegistry, MAX_BRAINS, connectionsSummary, crossTraces, type Brain, type TraceSource, type LightBrain, type Contract, type Crossing, type NotProductMark, type Card, type Graph, type Registry } from "@flowbrain/core";
 import { draftDir, PENDING_SUMMARY } from "@flowbrain/indexer";
 import { writeIndex, merge, IGNORE, index, readRepo, PARSERS, slug, type ExtractorsOptions } from "@flowbrain/parsers";
-import { compileDirWithViewer, brainsViewer, brainsData, type ViewerBrain } from "@flowbrain/viewer";
+import { compileDirWithViewer, viewerStructure, brainsViewer, brainsData, type ViewerBrain } from "@flowbrain/viewer";
 import { init } from "./init.js";
 import { L } from "./locale.js";
 import { promotableDrafts, promote } from "./promote.js";
@@ -438,7 +438,7 @@ async function analyzeRegistry(registry: Registry) {
   const visibleBrains: ViewerBrain[] = [];
   const sources: TraceSource[] = [];
   const light = new Map<string, LightBrain>();
-  const withIndex: Array<{ visible: ViewerBrain; features: Card[]; extractions: string[]; files: string[]; contracts: Contract[]; notProduct: NotProductMark[]; extractors: BriefExtractorReport[] }> = [];
+  const withIndex: Array<{ visible: ViewerBrain; features: Card[]; extractions: string[]; files: string[]; contracts: Contract[]; notProduct: NotProductMark[]; extractors: BriefExtractorReport[]; rules: ArchitectureRules | null }> = [];
   for (const c of registry.brains) {
     let graph: Graph;
     try {
@@ -458,13 +458,13 @@ async function analyzeRegistry(registry: Registry) {
     const dirC = join(c.root, "_build/contracts");
     const contracts = await Promise.all((await readdir(dirC).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).sort(cmp).map(async (n) => JSON.parse(await readFile(join(dirC, n), "utf8")) as Contract));
     visible.contracts = contracts;
-    if (files.length) withIndex.push({ visible, features: features, extractions: extractions, files: files, contracts: contracts, notProduct: await loadNotProduct(c.root), extractors: await readExtractorReports(c.root) });
+    if (files.length) withIndex.push({ visible, features: features, extractions: extractions, files: files, contracts: contracts, notProduct: await loadNotProduct(c.root), extractors: await readExtractorReports(c.root), rules: await loadArchitecture(c.root) });
   }
   if (!visibleBrains.length) return null;
   const all = registryCrossings([...light.values()], registry.connected, registry.connections, registry.internal, registry.external);
   const crossings: Crossing[] = all.crossings;
   // Fidelity of each brain: a call that crosses to another brain counts as joined; one that reaches none, as missing.
-  const contexts = new Map(withIndex.map((x) => [x.visible.name, sourcesContext(x.visible.graph, x.features, x.files, x.extractions, x.contracts)]));
+  const contexts = new Map(withIndex.map((x) => [x.visible.name, { ...sourcesContext(x.visible.graph, x.features, x.files, x.extractions, x.contracts), ...(x.rules ? { architectureRules: x.rules } : {}) }]));
   // The fields of a call that another brain serves are compared with the endpoint's contract in that brain.
   const contractOf = (brain: string, endpoint: string) => (contexts.has(brain) ? endpointContract(contexts.get(brain)!, endpoint) : null);
   for (const x of withIndex) {
@@ -472,7 +472,7 @@ async function analyzeRegistry(registry: Registry) {
     const cross = new Set([...crossings.filter((k) => k.from.brain === x.visible.name).map((k) => k.from.evidence), ...all.internal.filter((k) => k.brain === x.visible.name).map((k) => k.evidence)]);
     const ctx = contexts.get(x.visible.name)!;
     const answered = answeredCalls(ctx, x.visible.name, registry);
-    x.visible.fidelity = { ...filesFidelity(ctx, { cross: cross, answered, notProduct: x.notProduct }), extractors: x.extractors };
+    x.visible.fidelity = { ...filesFidelity(ctx, { cross: cross, answered, notProduct: x.notProduct }), extractors: x.extractors, structure: viewerStructure(ctx) };
     x.visible.code = viewerSymbols(ctx);
     x.visible.calls = viewerCalls(ctx);
     // And its drift, with the same rule: what another connected brain serves or calls is not drift.

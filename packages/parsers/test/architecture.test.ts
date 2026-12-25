@@ -1,0 +1,163 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { architecture, circles, compileDir, FilesSchema, loadContext, readArchitecture, type Context } from "@flowbrain/core";
+import { index, writeIndex } from "../src/index.js";
+
+/** How the code holds together: cycles, layers against the project's rules and central files (dec. 398). */
+let dir: string;
+const w = async (path: string, text: string) => {
+  await mkdir(dirname(join(dir, path)), { recursive: true });
+  await writeFile(join(dir, path), text);
+};
+const imported = async (repo: string) => {
+  const r = await index(join(dir, repo), join(dir, "brain"), { repo: "repo-api", allowNewRepo: true } as never);
+  FilesSchema.parse(JSON.parse(JSON.stringify(r.files)));
+  return { r, of: (path: string) => r.files.files.find((f) => f.path === path)?.imported };
+};
+beforeAll(async () => { dir = await mkdtemp(join(tmpdir(), "flowbrain-arch-")); });
+afterAll(() => rm(dir, { recursive: true, force: true }));
+
+describe("what each import brings", () => {
+  it("TypeScript: its line, whether only types (said or not), and the file behind an index", async () => {
+    await w("ts/package.json", '{ "name": "api" }');
+    await w("ts/src/shared/index.ts", 'export * from "./money";\nexport type { Row } from "./row";\n');
+    await w("ts/src/shared/money.ts", "export const cents = 100;\nexport interface Money { n: number }\n");
+    await w("ts/src/shared/row.ts", "export type Row = { id: number };\n");
+    await w("ts/src/a.ts", 'import { cents } from "./shared";\nimport { Money } from "./shared";\nimport type { Row } from "./shared/row";\nimport * as all from "./shared";\nimport "./b";\nexport const x: Money = { n: cents + Object.keys(all).length };\nexport type R = Row;\n');
+    await w("ts/src/b.ts", 'import { Money } from "./shared";\nexport const y: Money = { n: 1 };\n');
+    const { of } = await imported("ts");
+    expect(of("src/a.ts")).toEqual([
+      { file: "src/shared/index.ts", line: 1, whole: true },
+      { file: "src/shared/money.ts", line: 1, through: "src/shared/index.ts" },
+      { file: "src/shared/row.ts", line: 3, types: true },
+      { file: "src/b.ts", line: 5, whole: true },
+    ]);
+    // Without the word `type`, but it is erased all the same.
+    expect(of("src/b.ts")).toEqual([
+      { file: "src/shared/index.ts", line: 1, types: true },
+      { file: "src/shared/money.ts", line: 1, types: true, through: "src/shared/index.ts" },
+    ]);
+  });
+
+  it("Python, Java, Kotlin and PHP: the file that the import names, with its line", async () => {
+    await w("py/app/repo.py", "class Repo:\n    pass\n");
+    await w("py/app/service.py", "import os\nfrom app.repo import Repo\n\nclass Service:\n    pass\n");
+    expect((await imported("py")).of("app/service.py")).toEqual([{ file: "app/repo.py", line: 2 }]);
+    await w("jvm/src/main/java/com/acme/orders/Order.java", "package com.acme.orders;\npublic class Order {}\n");
+    await w("jvm/src/main/java/com/acme/api/OrderController.java", "package com.acme.api;\n\nimport java.util.List;\nimport com.acme.orders.Order;\n\npublic class OrderController { Order one() { return null; } }\n");
+    await w("jvm/src/main/kotlin/com/acme/api/Mail.kt", "package com.acme.api\n\nimport com.acme.orders.Order as O\n\nclass Mail { fun send(o: O) {} }\n");
+    const jvm = await imported("jvm");
+    expect(jvm.of("src/main/java/com/acme/api/OrderController.java")).toEqual([{ file: "src/main/java/com/acme/orders/Order.java", line: 4 }]);
+    expect(jvm.of("src/main/kotlin/com/acme/api/Mail.kt")).toEqual([{ file: "src/main/java/com/acme/orders/Order.java", line: 3 }]);
+    await w("php/composer.json", '{ "name": "a/b", "require": { "laravel/framework": "11" }, "autoload": { "psr-4": { "App\\\\": "app/" } } }');
+    await w("php/app/Http/Request.php", "<?php\nnamespace App\\Http;\nclass Request {}\n");
+    await w("php/app/Models/User.php", "<?php\nnamespace App\\Models;\nclass User { public function a() {} }\n");
+    await w("php/app/Models/Club.php", "<?php\nnamespace App\\Models;\nclass Club { public function a() {} }\n");
+    await w("php/app/Services/Users.php", "<?php\nnamespace App\\Services;\n\nuse Illuminate\\Http\\Request;\nuse App\\Models\\{User, Club as C};\n\nclass Users { use SomeTrait; public function a() {} }\n");
+    // The framework's `Http\Request` is not the project's.
+    expect((await imported("php")).of("app/Services/Users.php")).toEqual([{ file: "app/Models/Club.php", line: 5 }, { file: "app/Models/User.php", line: 5 }]);
+  });
+});
+
+describe("cycles, layers and central files", () => {
+  let ctx: Context;
+  const at = (x: string) => `repo-api:src/${x}`;
+  const page = (id: string, type: string, extra: string) => `---\nid: ${id}\ntype: ${type}\nname: ${id}\nsummary: ${id}.\n${extra}---\n# ${id}\n`;
+  const load = async (rules: string | null, own?: string) => {
+    await rm(join(dir, "brain/architecture.yaml"), { force: true });
+    await rm(join(dir, "brain/repos"), { recursive: true, force: true });
+    if (rules) await w("brain/architecture.yaml", rules);
+    if (own) await w("brain/repos/repo-api/architecture.yaml", own);
+    return architecture(await loadContext(join(dir, "brain")));
+  };
+  beforeAll(async () => {
+    await w("app/package.json", '{ "name": "api" }');
+    // A real circle of three, with a fourth file that hangs from it.
+    await w("app/src/ring/a.ts", 'import { b } from "./b";\nexport const a = () => b;\n');
+    await w("app/src/ring/b.ts", 'import { c } from "./c";\nexport const b = () => c;\n');
+    await w("app/src/ring/c.ts", 'import { a } from "./a";\nimport { d } from "./d";\nexport const c = () => [a, d];\n');
+    await w("app/src/ring/d.ts", "export const d = 1;\n");
+    // Only types go around.
+    await w("app/src/soft/one.ts", 'import type { Two } from "./two";\nexport interface One { two: Two }\nexport const one = 1;\n');
+    await w("app/src/soft/two.ts", 'import { one } from "./one";\nexport interface Two { n: number }\nexport const two = one;\n');
+    // An index closes it: `list` only needs `item`.
+    await w("app/src/kit/index.ts", 'export { item } from "./item";\nexport { list } from "./list";\n');
+    await w("app/src/kit/item.ts", "export const item = 1;\n");
+    await w("app/src/kit/list.ts", 'import { item } from "./index";\nexport const list = [item];\n');
+    // What it takes from the index comes from a package that is not even installed: it depends on nothing here.
+    await w("app/src/ui/index.ts", 'export * from "@acme/ui";\nexport { layout } from "./layout";\n');
+    await w("app/src/ui/layout.ts", 'import { Button } from "./index";\nexport const layout = () => Button;\n');
+    // Taken whole, it is not known what is used of the index: it is not said to be harmless.
+    await w("app/src/whole/index.ts", 'export * from "./x";\n');
+    await w("app/src/whole/x.ts", 'import * as all from "./index";\nexport const x = () => all;\n');
+    await w("app/src/domain/order.ts", 'import { save } from "../data/save.repository";\nexport const order = () => save;\n');
+    await w("app/src/domain/total.ts", "export const total = 1;\n");
+    await w("app/src/data/save.repository.ts", "export const save = 1;\n");
+    for (let i = 0; i < 12; i++) await w(`app/src/data/r${i}.repository.ts`, `import { total } from "../domain/total";\nexport const r${i} = total;\n`);
+    await w("app/src/domain/total.test.ts", 'import { total } from "./total";\nit("x", () => total);\n');
+    await w("app/src/features/cart/index.ts", 'export { cart } from "./cart";\n');
+    await w("app/src/features/cart/cart.ts", "export const cart = 1;\n");
+    await w("app/src/features/pay/by-index.ts", 'import { cart } from "../cart";\nexport const p = cart;\n');
+    await w("app/src/features/pay/direct.ts", 'import { cart } from "../cart/cart";\nexport const q = cart;\n');
+    await w("brain/technology/repo-api.md", page("repo-api", "repo", ""));
+    await w("brain/product/feat-totals.md", page("feat-totals", "feat", "code:\n  - repo-api:src/data/\n"));
+    const { r } = await imported("app");
+    await writeIndex(join(dir, "brain"), r);
+    await compileDir(join(dir, "brain"));
+    ctx = await loadContext(join(dir, "brain"));
+  }, 60_000);
+
+  it("tells a circle that runs from one an index closes and one of types", () => {
+    const { cycles, summary } = architecture(ctx);
+    expect(cycles.map((c) => [c.files.map((f) => f.slice("repo-api:src/".length)), c.onlyThrough?.length ?? 0, !!c.onlyTypes])).toEqual([
+      [["ring/a.ts", "ring/b.ts", "ring/c.ts"], 0, false],
+      [["whole/index.ts", "whole/x.ts"], 0, false],
+      [["kit/index.ts", "kit/list.ts"], 1, false],
+      [["ui/index.ts", "ui/layout.ts"], 1, false],
+      [["soft/one.ts", "soft/two.ts"], 0, true],
+    ]);
+    expect(cycles[0]!.example).toEqual([{ from: at("ring/a.ts"), to: at("ring/b.ts"), ev: `${at("ring/a.ts")}#L1` }, { from: at("ring/b.ts"), to: at("ring/c.ts"), ev: `${at("ring/b.ts")}#L1` }, { from: at("ring/c.ts"), to: at("ring/a.ts"), ev: `${at("ring/c.ts")}#L1` }]);
+    expect(cycles[0]!.cut).toHaveLength(1);
+    expect(summary).toMatchObject({ cycles: 4, typeCycles: 1, filesInCycles: 9, rules: 0, violations: 0 });
+  });
+
+  it("central: used by many, without the tests, with how far a change reaches", () => {
+    expect(architecture(ctx).central).toEqual([{ file: at("domain/total.ts"), layer: "domain", usedBy: 12, reaches: 12, features: 1 }]);
+  });
+
+  it("without rules nothing is wrong: what goes against the habit is only suggested", () => {
+    const r = architecture(ctx);
+    expect(r.violations).toEqual([]);
+    expect(r.suggested).toEqual([{ from: "domain", not: "data", against: 1, otherWay: 12, ev: [{ ev: `${at("domain/order.ts")}#L1`, to: at("data/save.repository.ts") }] }]);
+  });
+
+  it("the project's rules: by layer, by path, modules apart, exceptions, and forbidden cycles", async () => {
+    const r = await load("version: 1\ncycles: forbid\nrules:\n  - { from: domain, not: data, why: no database }\n  - { from: src/ring/**, not: 'src/ring/d.ts' }\n  - { apart: 'src/features/{name}/**' }\n");
+    expect(r.rules.map((x) => [x.says, x.files, x.violations])).toEqual([["domain must not depend on data", 2, 1], ["src/ring/** must not depend on src/ring/d.ts", 4, 1], ["src/features/{name}/**: apart from each other", 4, 2]]);
+    expect(r.violations[0]).toEqual({ rule: 0, ev: `${at("domain/order.ts")}#L1`, to: at("data/save.repository.ts") });
+    expect(r.summary.forbiddenCycles).toBe(4);
+    expect(r.suggested).toEqual([]);
+    // Through its index it is allowed; the exception leaves the other out.
+    expect((await load("rules:\n  - { apart: 'src/features/{name}/**', index: true }\n")).violations.map((v) => v.ev)).toEqual([`${at("features/pay/direct.ts")}#L1`]);
+    expect((await load("rules:\n  - { from: domain, not: data, except: [src/domain/order.ts] }\n")).violations).toEqual([]);
+    expect((await load(null, "rules:\n  - { from: domain, not: data }\n")).violations).toHaveLength(1);
+  });
+
+  it("a rule that cannot be read or applies to nothing says so", async () => {
+    const r = await load("cycles: never\nrules:\n  - { from: dominio, not: data }\n  - { from: domain }\n  - { apart: src/x/** }\n  - { from: domain, not: data, tipes: false }\n  - { from: 'nowhere/**', not: data }\n");
+    expect(r.rules).toHaveLength(1);
+    expect(r.notices.filter((n) => n.startsWith("rule not applied"))).toEqual([
+      expect.stringContaining("cycles must be forbid or allow"), expect.stringContaining("dominio is neither a layer"), expect.stringContaining("it needs from and not"), expect.stringContaining("apart needs a {name}"), expect.stringContaining("unknown field tipes"),
+    ]);
+    expect(r.notices).toContain("a rule that applies to no file: nowhere/** must not depend on data");
+    expect(readArchitecture([{ path: "architecture.yaml", text: "rules: [" }]).malformed[0]).toContain("invalid YAML");
+  });
+
+  it("a very long chain does not overflow, and every circle is found once", () => {
+    const n = 50_000, next = (x: string) => [String((Number(x) + 1) % n)];
+    expect(circles(Array.from({ length: n }, (_, i) => String(i)), next).map((c) => c.length)).toEqual([n]);
+    expect(circles(["a", "b", "c"], (x) => (x === "a" ? ["b", "c"] : x === "b" ? ["c"] : []))).toEqual([]);
+  });
+});

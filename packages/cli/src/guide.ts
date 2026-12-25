@@ -778,6 +778,20 @@ ${ENGINES_HOW.split("\n").map((l) => (l ? `   ${l}` : l)).join("\n")}
    Leave at least five per brain, and include complete traces: they are the ones that prove the whole path exists.
    In a back, \`trace\` (endpoint → table); in a front, \`reaches\` (screen → call).
 
+   **Architecture rules, only the ones the project already states.** If its docs, its ADRs or its linter (dependency-cruiser,
+   eslint boundaries) say which layer or module may depend on which, write them in
+   \`.flowbrain/<brain>/repos/<repo-id>/architecture.yaml\`, with where it says so in \`why\`. Never invent one: what
+   \`flowbrain architecture\` lists in \`suggested\` is a habit, and goes as a question to the person. Then run
+   \`flowbrain architecture --repo <repo-id>\`: a rule that applies to no file (\`files: 0\`) is badly written.
+
+   \`\`\`yaml
+   version: 1
+   cycles: forbid
+   rules:
+     - { from: domain, not: [data, interface], why: "docs/ARCHITECTURE.md: the domain knows no database" }
+     - { apart: "src/features/{name}/**", index: true, why: "eslint: a feature is used only through its index" }
+   \`\`\`
+
    **Pieces of no known type.** If the system has something that is not a screen, endpoint, service, table or queue
    (a scheduled job, a worker, an incoming webhook, a bucket), write its page by hand in
    \`.flowbrain/<brain>/technology/<type>-<name>.md\` with a custom lowercase \`type\` (\`job\`, \`worker\`,

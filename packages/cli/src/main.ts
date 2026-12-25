@@ -43,6 +43,8 @@ import {
   risk,
   whoCalls,
   pathBetween,
+  architecture,
+  type ArchitectureAnswer,
   walk,
   screen,
   parity,
@@ -201,6 +203,9 @@ Commands:
   impact <piece>                           what is affected if a table, endpoint, service, feature or symbol changes
   risk [file...] [--diff <file|->]        scope of a change: from a diff (git diff | flowbrain risk --diff -) or touched
          [--repo <repo-id>]                 files, which features, endpoints, screens, tables and repos it reaches
+  architecture [--repo <repo-id>] [--check]  rules of architecture.yaml and who breaks them, import cycles, which layer
+                                            depends on which and the most used files; --check prints only what breaks
+                                            a rule and exits with 1 if anything does (for CI)
   parity <old-svc> <new-svc>               what is left to migrate from one service to another: endpoints, screens and
                                             tables; with several brains each side can be brain/svc-x, or brain if it has one
   coverage                                  how much of the code got connected: screens with calls, calls with a
@@ -353,6 +358,9 @@ Comandos:
   impact <pieza>                           qué se ve afectado si cambia una tabla, endpoint, servicio, feat o símbolo
   risk [archivo...] [--diff <archivo|->]  alcance de un cambio: desde un diff (git diff | flowbrain risk --diff -) o archivos
          [--repo <repo-id>]                 tocados, qué funcionalidades, endpoints, pantallas, tablas y repos alcanza
+  architecture [--repo <repo-id>] [--check]  reglas de architecture.yaml y quién las rompe, ciclos de imports, qué capa
+                                            depende de cuál y los archivos más usados; --check muestra solo lo que
+                                            rompe una regla y sale con 1 si algo la rompe (para CI)
   parity <svc-viejo> <svc-nuevo>           qué falta migrar de un servicio a otro: endpoints, pantallas y tablas; con
                                             varios cerebros cada lado puede ser cerebro/svc-x, o cerebro si tiene uno solo
   coverage                                  cuánto del código quedó conectado: pantallas con llamadas, llamadas con
@@ -519,6 +527,7 @@ export async function execute(
         budget: { type: "string" },
         types: { type: "string" },
         limit: { type: "string" },
+        check: { type: "boolean" },
         verbs: { type: "string" },
         direction: { type: "string" },
         depth: { type: "string" },
@@ -1294,6 +1303,12 @@ export async function execute(
         result = risk(ctx, q("risk", { ...opt("diff", diff), ...(files.length ? { files: files } : {}), ...opt("repo", o.repo), ...opt("depth", whole(o.depth, "--depth")), ...opt("budget_tokens", common.budget_tokens) }));
         break;
       }
+      case "architecture": {
+        const r = architecture(ctx, q("architecture", { ...opt("repo", o.repo), ...opt("budget_tokens", common.budget_tokens) }));
+        if (o.check) return architectureCheck(r);
+        result = r;
+        break;
+      }
       case "path":
         if (!arg || !positionals[2]) throw new QueryError("invalid_parameter", PATH_USAGE());
         result = pathBetween([{ name: null, ctx }], [], { from: arg, to: positionals[2] });
@@ -1408,7 +1423,25 @@ export function errorMessage(e: unknown, env: NodeJS.ProcessEnv = process.env): 
 }
 
 /** The query commands of the final `switch` of `execute`: those that load the graph. One that is not there does not exist. */
-const QUERIES = new Set(["search", "traverse", "contract", "trace", "path", "feature", "flow", "screen", "callers", "impact", "risk", "parity", "specs", "unassigned", "fidelity", "calls", "coverage", "drift", "infra", "eval", "context"]);
+const QUERIES = new Set(["architecture", "search", "traverse", "contract", "trace", "path", "feature", "flow", "screen", "callers", "impact", "risk", "parity", "specs", "unassigned", "fidelity", "calls", "coverage", "drift", "infra", "eval", "context"]);
+
+/** `architecture --check`: what breaks a rule, one per line, for a person or a CI job to read. */
+function architectureCheck(r: ArchitectureAnswer): { code: number; stdout: string; stderr: string } {
+  const banned = r.cycles.filter((c) => !c.onlyTypes && (r.noCycles?.includes("*") || r.noCycles?.includes(c.repo)));
+  const broken = r.notices.filter((n) => n.startsWith("rule not applied"));
+  const lines = [
+    ...r.rules.flatMap((x, i) => {
+      const mine = r.violations.filter((v) => v.rule === i);
+      return mine.length ? [`${x.says}${x.why ? ` (${x.why})` : ""}`, ...mine.map((v) => `  ${v.ev} → ${v.to}${v.types ? L(" (only types)", " (solo tipos)") : ""}`)] : [];
+    }),
+    ...banned.flatMap((c) => [L(`cycle of ${c.files.length} files`, `ciclo de ${c.files.length} archivos`), ...c.example.map((e) => `  ${e.ev} → ${e.to}`)]),
+    r.rules.length || r.noCycles
+      ? L(`rules: ${r.rules.length}, violations: ${r.violations.length}, forbidden cycles: ${banned.length}`, `reglas: ${r.rules.length}, incumplimientos: ${r.violations.length}, ciclos prohibidos: ${banned.length}`)
+      : L("the project declares no rules: write them in architecture.yaml, in the brain's folder", "el proyecto no declara reglas: se escriben en architecture.yaml, en la carpeta del cerebro"),
+  ];
+  // A rule that could not be read would pass in silence.
+  return { code: r.violations.length || banned.length || broken.length ? 1 : 0, stdout: lines.join("\n") + "\n", stderr: r.notices.map((n) => `${L("warning", "aviso")}: ${n}\n`).join("") };
+}
 
 const PATH_USAGE = () => L("usage: flowbrain path <from> <to>", "uso: flowbrain path <desde> <hasta>");
 

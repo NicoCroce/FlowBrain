@@ -1,8 +1,8 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { readExtractorReports, warn, loadNotProduct, compileDir, maskSecrets, sourcesContext, type Progress, drift, filesFidelity, viewerCalls, type ViewerCalls, viewerSymbols, type ViewerCode, type Contract, type Crossing, type ConnectionSummary, type CrossTraces, type Outputs } from "@flowbrain/core";
+import { loadArchitecture, readExtractorReports, warn, loadNotProduct, compileDir, maskSecrets, sourcesContext, type Progress, drift, filesFidelity, viewerCalls, type ViewerCalls, viewerSymbols, type ViewerCode, type Contract, type Crossing, type ConnectionSummary, type CrossTraces, type Outputs } from "@flowbrain/core";
 import { renderBrainsViewer, type ViewerBrain, type ByPackage } from "./brains.js";
-import { renderViewer, type ViewerContract, type ViewerDrift, type ViewerFidelity } from "./viewer.js";
+import { renderViewer, viewerStructure, type ViewerContract, type ViewerDrift, type ViewerFidelity } from "./viewer.js";
 
 export * from "./viewer.js";
 export * from "./map3d.js";
@@ -37,9 +37,10 @@ export const compileDirWithViewer = (root: string, progress?: Progress) =>
       return viewer(s, undefined, undefined, undefined, parsed);
     }
     warn(progress, { stage: "fidelity" });
-    const ctx = sourcesContext(s.graph, s.features, files, extractions, parsed);
+    const rules = await loadArchitecture(root);
+    const ctx = { ...sourcesContext(s.graph, s.features, files, extractions, parsed), ...(rules ? { architectureRules: rules } : {}) };
     const notProduct = await loadNotProduct(root);
-    const fidelity = { ...filesFidelity(ctx, { notProduct: notProduct }), extractors: await readExtractorReports(root) };
+    const fidelity = { ...filesFidelity(ctx, { notProduct: notProduct }), extractors: await readExtractorReports(root), structure: viewerStructure(ctx) };
     const driftViewer = drift(ctx, { budget_tokens: null, notProduct: notProduct }) as unknown as ViewerDrift;
     warn(progress, { stage: "viewer" });
     return viewer(s, fidelity, driftViewer, viewerSymbols(ctx), parsed, viewerCalls(ctx));

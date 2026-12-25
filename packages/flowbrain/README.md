@@ -38,6 +38,7 @@ A knowledge graph of a software system, built so a coding agent understands the 
 | How risky is this diff | `risk` | `git diff \| flowbrain risk --diff -` |
 | Who calls this method | `who_calls` | `flowbrain callers <Class.method>` |
 | How two pieces are related, hop by hop | `path` | `flowbrain path <from> <to>` |
+| Which layer depends on which, who breaks the project's rules, import cycles and the most used files | `architecture` | `flowbrain architecture [--check]` |
 | Where a piece of data travels between services | `trace` | `flowbrain trace --from <x>` |
 | What an endpoint receives and returns | `contract_of` | `flowbrain contract <node>` |
 | Calls with no endpoint and unused endpoints | `drift` | `flowbrain drift` |

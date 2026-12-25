@@ -51,6 +51,12 @@
       ]
     },
     {
+      "imported": [
+        {
+          "file": "apps/bff/src/clients/payments.ts",
+          "line": 2
+        }
+      ],
       "imports": [
         "apps/bff/src/clients/payments.ts"
       ],
@@ -155,6 +161,12 @@
       ]
     },
     {
+      "imported": [
+        {
+          "file": "apps/payments/src/clients/gateway.ts",
+          "line": 3
+        }
+      ],
       "imports": [
         "apps/payments/src/clients/gateway.ts"
       ],

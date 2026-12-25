@@ -1,5 +1,6 @@
 import { cmp } from "@flowbrain/core";
-import type { RawFile, Invocation, UnresolvedCall } from "../types.js";
+import { joinImported } from "../imported.js";
+import type { ImportedFile, RawFile, Invocation, UnresolvedCall } from "../types.js";
 import { utilType } from "./common.js";
 import type { FileBase, BaseCall, BaseSymbol } from "./types.js";
 
@@ -120,6 +121,7 @@ export function resolveBase(bases: FileBase[], options: ResolverOptions = {}): R
     const invokes: Invocation[] = [];
     const withoutResolver: UnresolvedCall[] = [];
     const imports = new Set<string>();
+    const imported: ImportedFile[] = [];
     const symbols = new Map(b.symbols.map((s) => [s.name, s]));
 
     // What each import brings: local name → (file, name) or folder/module.
@@ -128,6 +130,7 @@ export function resolveBase(bases: FileBase[], options: ResolverOptions = {}): R
     const visible = new Set<string>([b.module ?? ""]);
     const fqn = new Map<string, string>();
     for (const i of b.imports) {
+      const had = new Set(imports);
       if (b.language === "python") {
         const a = pythonFile(b, i.module);
         if (i.names.length) {
@@ -168,6 +171,7 @@ export function resolveBase(bases: FileBase[], options: ResolverOptions = {}): R
         const hit = bases.find((x) => x.path === a || x.path === `${a}.rb` || x.path.endsWith(`/${a}.rb`));
         if (hit) imports.add(hit.path);
       }
+      for (const f of imports) if (!had.has(f) && f !== b.path) imported.push({ file: f, line: i.line });
     }
 
     /**
@@ -355,6 +359,7 @@ export function resolveBase(bases: FileBase[], options: ResolverOptions = {}): R
       symbols: b.symbols.map((s) => ({ line: s.line, name: s.name, type: s.type, end: s.end })).sort((x, y) => x.line - y.line || cmp(x.name, y.name)),
     };
     if (imports.size) a.imports = [...imports].sort(cmp);
+    if (imported.length) a.imported = joinImported(imported);
     if (invokes.length) a.invokes = invokes.sort((x, y) => x.line - y.line || cmp(x.symbol, y.symbol));
     if (withoutResolver.length) a.unresolved = withoutResolver;
     if (b.errors.length) a.readIssues = b.errors.map((n) => ({ line: n, type: "syntax" as const, detail: "syntax error: the file was read partially (tree-sitter)" }));

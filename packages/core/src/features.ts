@@ -195,6 +195,8 @@ export function errorHandlingRoles(structure: Map<string, FileStructure>): Set<s
 export interface FileStructure {
   symbols: Array<{ name: string; type: string; line: number; end?: number | undefined }>;
   imports: string[];
+  /** Each import with its line (dec. 398). `types`: it only brings types; `through`: the file it names, which passes on what `file` declares; `whole`: not by names. */
+  imported?: Array<{ file: string; line: number; types?: true | undefined; through?: string | undefined; whole?: true | undefined }> | undefined;
   invokes: StructureInvocation[];
   /** Types, interfaces, enums, classes and constants of the repo that each symbol names (from `_build/files`). */
   references?: Array<{ from: string; file: string; symbol: string; line: number }> | undefined;

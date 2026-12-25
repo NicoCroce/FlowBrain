@@ -1,5 +1,5 @@
 import { BASE_CSS } from "./base-css.js";
-import { unspecified, type Contract, extractorNotice, type BriefExtractorReport, DRIFT_CLOSING, PLAN_CLOSING, HOW_TO_RESOLVE, HOW_TO_RESOLVE_DRIFT, TESTS_GUIDE, DRIFT_RULES, graphDependencies, PLAN_RULES, type UncertainFile, type ViewerCalls, type ViewerCode, type ArchitectureFile, type UnassignedFile, type IgnoredUnassigned, type RecommendationSignal, type Card, type FileFidelity, type Graph } from "@flowbrain/core";
+import { architecture, layerOf, type Context, unspecified, type Contract, extractorNotice, type BriefExtractorReport, DRIFT_CLOSING, PLAN_CLOSING, HOW_TO_RESOLVE, HOW_TO_RESOLVE_DRIFT, TESTS_GUIDE, DRIFT_RULES, graphDependencies, PLAN_RULES, type UncertainFile, type ViewerCalls, type ViewerCode, type ArchitectureFile, type UnassignedFile, type IgnoredUnassigned, type RecommendationSignal, type Card, type FileFidelity, type Graph } from "@flowbrain/core";
 import { DRAFTS_JS } from "./viewer-drafts.js";
 import { BLOCKS_JS } from "./viewer-blocks.js";
 import { CHANGES_TEXTS_JS } from "./viewer-changes-texts.js";
@@ -19,6 +19,7 @@ import { MAP_JS } from "./viewer-map.js";
 import { SCREENS_JS } from "./viewer-screens.js";
 import { PRODUCT_JS } from "./viewer-product.js";
 import { UNASSIGNED_JS } from "./viewer-unassigned.js";
+import { ARCHITECTURE_JS } from "./viewer-architecture.js";
 import { attr, bilingual, LOCALE_JS, LOCALE_SWITCH } from "./locale.js";
 import { CASE_CSS, CASE_JS } from "./viewer-case.js";
 import { PIECES_CSS, PIECES_JS } from "./viewer-pieces.js";
@@ -52,6 +53,8 @@ export interface ViewerFidelity {
   architecture?: ArchitectureFile[];
   /** The "Not product" marks with how many files each covers. */
   notProduct?: IgnoredUnassigned[];
+  /** Cycles, layers, rules and most used files (`architecture`, dec. 398). */
+  structure?: ViewerStructure;
   /** What the last indexing left about each project extractor (`readExtractorReports`). */
   extractors?: BriefExtractorReport[];
 }
@@ -66,6 +69,37 @@ export function viewerExtractors(xs: BriefExtractorReport[] | undefined) {
     now: Object.values(x.accepted).reduce((a, b) => a + b, 0), before: x.before ?? 0,
   }));
 }
+
+/**
+ * How the code holds together, in short format, computed from the brain's context. rules: f, t: from and not, a: apart, i: allowed through an index, w: why, n: files it
+ * applies to, v: breaks; v: breaks (r: rule, t: only types, th: through which index, l: layers); an import is [file, line (0: not known), file it imports]; cy: cycles (k: cycle, index or
+ * types, ban: the project forbids it, nk: it may be of types only, the index does not say); l: [from, to, imports]; sg: against the habit; ce: most used files (u: used by, r: reaches,
+ * p: features, i: only passes on); none: files without a layer; blind: files whose imports are not read, by extension.
+ */
+export function viewerStructure(ctx: Context) {
+  const a = architecture(ctx), at = (ev: string) => ev.replace(/#L\d+$/, "");
+  const pair = (e: { ev: string; to: string }): [string, number, string] => [at(e.ev), Number(/#L(\d+)$/.exec(e.ev)?.[1] ?? 0), e.to];
+  const layersOf = (...files: string[]) => [...new Set(files.map((f) => layerOf(at(f))))];
+  const banned = (repo: string) => !!a.noCycles?.some((r) => r === "*" || r === repo);
+  return {
+    rules: a.rules.map((r) => ({ ...(r.apart ? { a: r.apart } : { f: r.from, t: r.not }), ...(r.index ? { i: 1 } : {}), n: r.files, v: r.violations, ...(r.why ? { w: r.why } : {}) })),
+    bad: ctx.architectureRules?.malformed ?? [],
+    ...(a.noCycles ? { ban: 1 } : {}),
+    v: a.violations.map((v) => ({ r: v.rule, e: pair(v), l: [layerOf(at(v.ev)), layerOf(v.to)], ...(v.types ? { t: 1 } : {}), ...(v.through ? { th: v.through } : {}) })),
+    cy: a.cycles.map((c) => ({
+      k: c.onlyTypes ? "types" : c.onlyThrough ? "index" : "cycle", f: c.files, l: layersOf(...c.files), ex: c.example.map(pair), cut: c.cut.map(pair),
+      ...(c.onlyThrough ? { th: c.onlyThrough } : {}), ...(c.kindUnknown ? { nk: 1 } : {}), ...(!c.onlyTypes && banned(c.repo) ? { ban: 1 } : {}),
+    })),
+    l: a.layers.map((x) => [x.from, x.to, x.imports] as [string, string, number]),
+    sg: a.suggested.map((x) => ({ f: x.from, n: x.not, a: x.against, o: x.otherWay, ev: x.ev.map(pair) })),
+    ce: a.central.map((x) => ({ f: x.file, l: x.layer, u: x.usedBy, r: x.reaches, p: x.features, ...(x.passesOn ? { i: 1 } : {}) })),
+    none: a.summary.withoutLayer,
+    blind: a.unreadImports ?? {},
+    ...(a.notices.some((n) => n.startsWith("Java, Kotlin")) ? { same: 1 } : {}),
+    ...(a.notices.some((n) => n.startsWith("indexed by an older")) ? { old: 1 } : {}),
+  };
+}
+export type ViewerStructure = ReturnType<typeof viewerStructure>;
 
 /** The "Not product" marks in short format: e: entry, m: reason, n: ownerless files it covers today. */
 export function viewerNotProduct(f: ViewerFidelity | undefined) {
@@ -186,6 +220,8 @@ export function viewerData(graph: Graph, features: Card[] = [], fidelity?: Viewe
     unassigned: viewerUnassigned(fidelity),
     notProduct: viewerNotProduct(fidelity),
     architecture: viewerArchitecture(fidelity),
+    // How the code holds together, one entry per brain; `null` without a code index.
+    structure: fidelity?.structure ? [{ ...fidelity.structure, c: 0 }] : null,
     // One entry per brain; `null` if there is no code index (without it it is not known what is called).
     drift: drift ? [viewerDrift(drift)!] : null,
     // How the drift is fixed, for the agent request's .md: the same text the server uses (dec. 232).
@@ -515,6 +551,10 @@ body.with-request .sp-resize { display: block; } body.resizing-agent { cursor: c
 .un-code { flex: 1 1 100%; min-width: 0; gap: 8px; } .un-code-head { font-size: 12px; color: var(--light); } .un-code-head small { color: var(--soft); }
 .un-pre { margin: 0; max-height: 460px; overflow: auto; padding: 10px 0; border: 1px solid var(--border); border-radius: 8px; background: var(--field-bg); color: var(--light); font: 400 12px/1.5 var(--mono); white-space: pre; tab-size: 2; }
 .un-ln { display: inline-block; width: 4.5em; padding-right: 12px; margin-right: 8px; text-align: right; color: var(--soft); border-right: 1px solid var(--border); user-select: none; }
+.ar-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 14px; align-items: start; margin-top: 14px; } .ar-two .im-card { margin: 0 0 14px; } .ar-scroll { overflow-x: auto; }
+.ar-layers table { min-width: 420px; } .ar-layers td, .ar-layers thead th + th { text-align: right; font-variant-numeric: tabular-nums; } .ar-layers td.own { color: var(--soft); } .ar-broken { color: var(--bad); font-weight: 600; white-space: nowrap; }
+.ar-row { padding: 12px 0; overflow-wrap: anywhere; } .ar-row p { margin: 8px 0 2px; color: var(--mid); font-size: 13px; } .ar-kind { font-weight: 600; } .ar-chain { margin: 4px 0; padding-left: 22px; } .ar-chain li { margin: 2px 0; }
+#architecture > .fd-note { margin: 0 0 16px; } .ar-yaml { margin: 8px 0 0; padding: 12px; overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; font-size: 12.5px; }
 #unassigned .fd-tools select { flex: 0 0 auto; width: auto; max-width: 280px; } #unassigned .sp-heading h3 code { font-size: 14px; }
 .ct-sec > summary { cursor: pointer; list-style-position: outside; } .ct-sec > summary h3 { display: inline; margin: 0; font-size: 15px; } .ct-sec > summary small { margin-left: 6px; color: var(--soft); font-weight: 400; font-variant-numeric: tabular-nums; }
 .ct-sec[open] > summary { margin-bottom: 10px; } .ct-sec li code { overflow-wrap: anywhere; } .ct-sec h4 small { color: var(--soft); font-weight: 400; }
@@ -659,6 +699,7 @@ ${MENU_HTML}
 <div id="fidelity" class="page hidden"></div>
 <div id="specs" class="page hidden"></div>
 <div id="unassigned" class="page hidden"></div>
+<div id="architecture" class="page hidden"></div>
 <div id="contracts" class="page hidden"></div>
 <div id="drafts" class="page hidden"></div>
 <div id="changes" class="page hidden"></div>
@@ -741,6 +782,7 @@ ${MENU_HTML}
 <script>window.FLOWBRAIN_TESTS_GUIDE=${jsonInScript(TESTS_GUIDE)};
 ${safeInScript(SPECS_JS)}</script>
 <script>${safeInScript(UNASSIGNED_JS)}</script>
+<script>${safeInScript(ARCHITECTURE_JS)}</script>
 <script>${safeInScript(SCHEMA_JS)}</script>
 <script>${safeInScript(CONTRACTS_JS)}</script>
 <script>${safeInScript(DRAFTS_JS)}</script>

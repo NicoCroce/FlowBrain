@@ -16,6 +16,7 @@ const ICON = {
   graph: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5",
   product: "M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM13.5 13.5H20V20h-6.5z",
   impact: "M12 13.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z",
+  architecture: "M9 3.5h6v5H9zM3.5 15.5h6v5h-6zM14.5 15.5h6v5h-6zM12 8.5V12M6.5 15.5V12h11v3.5",
   specs: "M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M11.5 6H20M11.5 12H20M11.5 18H20",
   contracts: "M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4",
   fidelity: "M4.5 18a9 9 0 1 1 15 0M12 14l4-5M12 15a1 1 0 1 0 0-2 1 1 0 0 0 0 2z",
@@ -32,7 +33,7 @@ export const MENU_OPENER = `<button type="button" id="menu-open" class="menu-ico
 /** The side menu: each option with its own icon, always the same one. */
 export const MENU_HTML = `<nav id="menu" ${attr("aria-label", "Sections", "Secciones")}>
   <div class="sb-first"><button type="button" id="menu-btn" class="menu-icon" aria-controls="menu" aria-expanded="true">${PANEL_ICON}</button>${item("home", "#/", "Home", "Inicio")}${item("changes", "#/changes", "Changes", "Cambios")}</div>
-  <div><p ${bilingual("Explore the system", "Explorar el sistema")}</p>${item("graph", "#/graph", "3D map", "Mapa 3D")}${item("product", "#/features", "Features", "Funcionalidades")}${item("impact", "#/impact", "Impact", "Impacto")}</div>
+  <div><p ${bilingual("Explore the system", "Explorar el sistema")}</p>${item("graph", "#/graph", "3D map", "Mapa 3D")}${item("product", "#/features", "Features", "Funcionalidades")}${item("impact", "#/impact", "Impact", "Impacto")}${item("architecture", "#/architecture", "Architecture", "Arquitectura")}</div>
   <div><p ${bilingual("What the AI understood", "Lo que entendió la IA")}</p>${item("specs", "#/specs", "Specifications", "Especificaciones")}${item("contracts", "#/contracts", "Contracts", "Contratos")}${item("fidelity", "#/fidelity", "Fidelity", "Fidelidad")}${item("unassigned", "#/unassigned", "Unassigned", "Sin asociar")}${item("drafts", "#/drafts", "Drafts", "Borradores")}</div>
 </nav>`;
 
@@ -146,12 +147,13 @@ export const SHELL_JS = String.raw`
       contracts: sum(drift, function (d) { return d.noEndpoint.length + d.noCalls.length + d.disputed.length + (d.fields ? d.fields.withDifferences : 0); }),
       fidelity: sum(D.fidelity ? D.fidelity.files : [], function (x) { return inBrain(x.c) && x.p < 100 ? 1 : 0; }),
       unassigned: sum(D.unassigned || [], function (x) { return inBrain(x.c) ? 1 : 0; }),
+      architecture: window.architectureBrain ? window.architectureBrain.pending(inBrain) : 0,
       drafts: dr ? dr.howMany() : 0
     };
   }
   var WHAT = function () { return {
     specs: L("untested rules", "reglas sin test"), contracts: L("contracts that don't add up", "contratos sin cerrar"), fidelity: L("files with something not understood", "archivos con algo sin entender"),
-    unassigned: L("files with no feature", "archivos sin asociar"), drafts: L("drafts to review", "borradores por revisar") }; };
+    unassigned: L("files with no feature", "archivos sin asociar"), architecture: L("broken rules and import cycles", "reglas rotas y ciclos de imports"), drafts: L("drafts to review", "borradores por revisar") }; };
   function refresh() {
     var c = counts(), w = WHAT(), o = CH.open ? CH.open() : null;
     var put = function (k, text, title, cls) {

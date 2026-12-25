@@ -1979,3 +1979,12 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Lo que ya se encuentra sale solo de la lista,** porque cada búsqueda se vuelve a hacer contra el grafo de hoy.
    - **No cuentan** las búsquedas filtradas por tipo o por cerebro, ni las de la terminal. No cambia el índice ni pide reindexar.
    - **Límite:** los subagentes de una sesión pueden compartir servidor, así que la pieza abierta puede ser de otro. Por eso siempre decide una persona, que ve qué se abrió.
+398. **2026-12-24 · Arquitectura: ciclos de imports, archivos más usados y reglas de capas por proyecto.** Consulta `architecture` en el MCP y la terminal, y pantalla «Arquitectura» en el visor. Se calcula con los imports, no con las llamadas: un servicio que recibe un repositorio por su interfaz depende de la interfaz.
+   - **El índice guarda de cada import** (`imported`) su línea, si solo trae tipos y a qué archivo llega de verdad cuando pasa por un `index.ts`. Sin eso los resultados engañan: en un backend real, 11 de 12 ciclos eran solo de tipos, y en un front los 159 archivos en círculo los cerraban archivos `index`. Va en la versión 17 del índice, que todavía no se había publicado.
+   - **Tres clases de ciclo:** el que existe al ejecutar, el que cierra un `index` (se deshace importando el archivo mismo) y el solo de tipos, que no afecta. Cada uno trae un círculo corto y los imports que lo cortan. Con un índice anterior no se sabe la clase, y lo dice.
+   - **Las reglas las declara el proyecto** en `architecture.yaml` del cerebro o de `repos/<repo>/`: capas o rutas que no deben depender de otras (`from`/`not`), módulos separados entre sí (`apart`, con `index: true` si se permite por su index), excepciones y `cycles: forbid`. Se aplican sin reindexar; el visor las toma al compilar.
+   - **Sin reglas, nada está mal.** Lo que va contra la costumbre del propio código (10 veces menos que al revés) se sugiere, no se acusa. La guía de estudio le pide al agente escribir solo las reglas que el proyecto ya tenga escritas.
+   - **`--check`** sale con 1 si alguien rompe una regla o si una no se pudo leer, para CI.
+   - **Más usado:** el 1 % de los archivos de su repo, y al menos 5, lo importan. No es un tope de la lista, es la definición.
+   - **Qué no se ve, y se avisa:** archivos sin capa; imports de C#, Ruby sin `require`, Dart, Swift y Scala; y en Java, Kotlin y PHP las clases del mismo paquete, que se usan sin importar.
+   - **Costo:** el índice de archivos creció entre 17 y 19 % en dos repos reales.
