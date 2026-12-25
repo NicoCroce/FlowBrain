@@ -931,20 +931,21 @@ export async function runExtractors(brainRoot: string, repoId: string, repo: Sou
     for (const d of list(output["accesses"])) {
       const verb = VERBS[String(d["verb"] ?? d["op"] ?? "")];
       const modelsOf = (t: string) => x.models.filter((mo) => mo.table === t || mo.name === t).flatMap((mo) => [mo.name, ...(mo.table ? [mo.table] : [])]);
+      const already = x.tables.find((y) => y.file === d["file"] && y.line === d["line"] && y.verb === verb && (y.model === d["table"] || x.models.some((mo) => mo.name === y.model && mo.table === d["table"])));
       const m =
         quote(d["file"], d["line"]) ??
         (!isText(d["table"])
           ? "`table` is missing"
           : !verb
             ? "`verb` must be `reads` or `writes`"
-            : says(d["file"] as string, d["line"] as number, [d["table"], ...modelsOf(d["table"])].flatMap(tableShapes), "the table or its model"));
+            // An access the parser already read needs no proof of its table: one joined by an `include` is named lines below.
+            : already ? null : says(d["file"] as string, d["line"] as number, [d["table"], ...modelsOf(d["table"])].flatMap(tableShapes), "the table or its model"));
       if (m || !verb) {
         reject("accesses", d, m ?? "invalid verb");
         continue;
       }
       const pkg = packageOf(repo, d["file"] as string), table = d["table"] as string;
       const columns = Array.isArray(d["columns"]) ? [...new Set(d["columns"].filter(isText))].sort(cmp) : [];
-      const already = x.tables.find((y) => y.file === d["file"] && y.line === d["line"] && y.verb === verb && (y.model === table || x.models.some((mo) => mo.name === y.model && mo.table === table)));
       // If the parser already saw that access, the extractor adds the columns.
       if (already) {
         if (columns.length) already.columns = [...new Set([...(already.columns ?? []), ...columns])].sort(cmp);
