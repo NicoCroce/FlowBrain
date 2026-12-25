@@ -2003,3 +2003,9 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **«Contra la costumbre» pasa a «Al revés de lo habitual»,** y dice cuándo suele estar bien: implementa una interfaz de la otra capa, solo trae tipos o la capa se dedujo mal.
    - **Al filtrar por un tipo, la lista dice qué es y qué hacer.** No se quitó ningún dato, filtro ni gráfico; la tabla y las reglas ahora van antes del filtro.
    - Solo cambia el visor: no hay que reindexar y el MCP responde lo mismo.
+401. **2026-12-25 · Antes de escribir código, el agente dice qué entendió del pedido.** FlowBrain mostraba qué entendió del sistema y qué hizo un cambio, pero no qué interpretó la IA de lo que se le pidió. Un malentendido se descubría con el código ya escrito.
+   - **Dice cuatro cosas, en pocas líneas y sin tecnicismos:** qué va a ser distinto, qué toca y hasta dónde llega, qué especificaciones cumple o cambia, y qué no está claro. Al terminar, qué salió distinto de lo que había dicho.
+   - **No espera siempre.** Pedir permiso en cada cambio cansa y se termina aceptando sin leer. Espera si una duda cambia lo que se construye, si contradice una regla `confirmed` o si llega a algo que la persona no mencionó. Para un cambio mínimo alcanza una línea; para una pregunta, nada.
+   - **Va en las reglas** (CLAUDE.md, AGENTS.md, Cursor y Windsurf) **y en el hook de cada mensaje,** porque lo leído al empezar se olvida (dec. 390).
+   - **Es una instrucción, no una garantía:** el agente puede saltearla. No bloquea ninguna herramienta. No se midió todavía con un agente real.
+   - En un proyecto ya configurado, `flowbrain install` o «Actualizar la configuración» en la app renuevan las reglas. No hay que reindexar.

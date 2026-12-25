@@ -225,6 +225,8 @@ pnpm -s -C "$FLOWBRAIN_TOOL" flowbrain gen claude --root "$FLOWBRAIN_ROOT" --rep
 
 Destinos: `claude` (bloque en `CLAUDE.md`), `agents` (bloque en `AGENTS.md`), `cursor` (`.cursor/rules/flowbrain.mdc`) y `windsurf` (`.windsurf/rules/flowbrain.md`). En `CLAUDE.md` y `AGENTS.md` el bloque va entre `<!-- flowbrain:rules:start -->` y `<!-- flowbrain:rules:end -->`, así que regenerarlo no toca el resto del archivo. Sin `--write`, lo imprime. `--repo` acepta un directorio o un id de repo.
 
+Las reglas también le piden al agente que diga qué entendió antes de la primera edición de un cambio: qué va a ser distinto, qué toca y hasta dónde llega, qué especificaciones cumple y qué no está claro. Sigue solo, salvo que una duda cambie lo que se construye, se contradiga una regla confirmada o llegue a algo que no mencionaste. Es una instrucción, no una garantía: el agente puede saltearla. En un proyecto que ya tiene las reglas, `flowbrain install` las actualiza.
+
 ## 7. Visor
 
 `flowbrain compile` escribe `_build/viewer.html`: un único archivo con el grafo y Cytoscape embebidos, sin servidor ni red. Se abre con doble clic. Tiene filtros por tipo, estado y origen, búsqueda, y al hacer clic en un nodo muestra su detalle, sus aristas con evidencia y el enlace a la página. Los endpoints y archivos arrancan ocultos.
