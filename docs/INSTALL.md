@@ -225,7 +225,7 @@ pnpm -s -C "$FLOWBRAIN_TOOL" flowbrain gen claude --root "$FLOWBRAIN_ROOT" --rep
 
 Targets: `claude` (block in `CLAUDE.md`), `agents` (block in `AGENTS.md`), `cursor` (`.cursor/rules/flowbrain.mdc`) and `windsurf` (`.windsurf/rules/flowbrain.md`). In `CLAUDE.md` and `AGENTS.md` the block sits between `<!-- flowbrain:rules:start -->` and `<!-- flowbrain:rules:end -->`, so regenerating it doesn't touch the rest of the file. Without `--write`, it prints it. `--repo` accepts a directory or a repo id.
 
-The rules also ask the agent to say what it understood before the first edit of a change: what will be different, what it touches and reaches, which specifications it meets and what is not clear. It goes on by itself unless a doubt changes what gets built, a confirmed rule is contradicted or it reaches something you did not mention. It is an instruction, not a guarantee: the agent can skip it. In a project that already has the rules, `flowbrain install` updates them.
+The rules also ask the agent to say what it understood before the first edit of a change: what will be different, what it touches and reaches, which specifications it meets and what is not clear. It goes on by itself unless a doubt changes what gets built, a confirmed rule is contradicted or it reaches something you did not mention. It is an instruction, not a guarantee: in our trial the agent followed it when there were doubts, and in clear changes it edited first and told it at the end. In a project that already has the rules, `flowbrain install` updates them.
 
 ## 7. Viewer
 
