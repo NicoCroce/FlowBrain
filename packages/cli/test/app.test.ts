@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApp, type AppJob, type AppOptions } from "../src/app.js";
 import { indexCopy, startedAs } from "../src/changes/apart.js";
@@ -14,7 +14,8 @@ import { commitsWaiting } from "../src/news.js";
 import { addProjects, projectId, savedProjects, searchProjects, type ProjectView } from "../src/projects.js";
 
 const MAIN = join(dirname(fileURLToPath(import.meta.url)), "../src/main.ts");
-const SELF = [process.execPath, "--import", createRequire(import.meta.url).resolve("tsx"), MAIN];
+// `--import` takes an address: on Windows a path (`C:\\…`) reads as an unknown protocol.
+const SELF = [process.execPath, "--import", pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href, MAIN];
 
 let dir: string, env: NodeJS.ProcessEnv, close: Array<() => void>;
 beforeEach(async () => {

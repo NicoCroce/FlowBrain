@@ -1,6 +1,6 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, posix, win32 } from "node:path";
+import { posix, win32 } from "node:path";
 import { configHome } from "@flowbrain/core";
 import { quotes } from "./init.js";
 
@@ -40,7 +40,7 @@ export function autostartPlan(platform: NodeJS.Platform, words: string[], env: N
   const base = configHome({ HOME: home, ...env }, platform);
   // In a `.desktop`, `%` starts a field: it is written twice.
   const exec = ["env", `PATH=${path}`, ...words].map((w) => quotes(w, "win32").replace(/%/g, "%%")).join(" ");
-  return base ? { file: join(base, "autostart", "flowbrain.desktop"), text: `[Desktop Entry]\nType=Application\nName=FlowBrain\nExec=${exec}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n` } : null;
+  return base ? { file: posix.join(base, "autostart", "flowbrain.desktop"), text: `[Desktop Entry]\nType=Application\nName=FlowBrain\nExec=${exec}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n` } : null;
 }
 
 export async function autostartState(words: string[]): Promise<{ on: boolean; file: string | null }> {

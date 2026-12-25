@@ -1,4 +1,4 @@
-import { dirname, join } from "node:path";
+import { join, posix } from "node:path";
 import { cmp } from "@flowbrain/core";
 import { readText } from "./read-text.js";
 import type { Extraction, ImportedFile, SourceRepo } from "./types.js";
@@ -18,6 +18,7 @@ export function joinImported(xs: ImportedFile[]): ImportedFile[] {
   return [...out.values()].sort((a, b) => a.line - b.line || cmp(a.file, b.file));
 }
 
+// The paths of a repo always go with `/`, also on Windows; only what is read from the disk uses the system's `join`.
 /** The `psr-4` folders of each `composer.json` of the repo: namespace → folder. */
 function psr4(repo: SourceRepo): Array<[string, string]> {
   const out: Array<[string, string]> = [];
@@ -25,7 +26,7 @@ function psr4(repo: SourceRepo): Array<[string, string]> {
     try {
       const j = JSON.parse(readText(join(repo.root, f))) as Record<string, { "psr-4"?: Record<string, string | string[]> } | undefined>;
       for (const part of ["autoload", "autoload-dev"]) {
-        for (const [ns, dirs] of Object.entries(j[part]?.["psr-4"] ?? {})) for (const d of [dirs].flat()) out.push([ns.replace(/\\+$/, ""), join(dirname(f), d).replace(/\/+$/, "").replace(/^\.$/, "")]);
+        for (const [ns, dirs] of Object.entries(j[part]?.["psr-4"] ?? {})) for (const d of [dirs].flat()) out.push([ns.replace(/\\+$/, ""), posix.join(posix.dirname(f), d).replace(/\/+$/, "").replace(/^\.$/, "")]);
       }
     } catch {
       // A broken manifest: its namespaces are not known.
@@ -48,13 +49,13 @@ export function addImported(repo: SourceRepo, x: Extraction): void {
   const roots = pending.some((f) => /\.php$/i.test(f.path)) ? psr4(repo) : [];
   const jvmFile = (name: string): string | undefined => {
     const parts = name.split("."), pkg = parts.slice(0, -1).join("/");
-    const hits = [...new Set(jvm.get(parts[parts.length - 1]!) ?? [])].filter((p) => `/${dirname(p)}`.endsWith(`/${pkg}`));
+    const hits = [...new Set(jvm.get(parts[parts.length - 1]!) ?? [])].filter((p) => `/${posix.dirname(p)}`.endsWith(`/${pkg}`));
     return hits.length === 1 ? hits[0] : undefined;
   };
   const phpFile = (name: string): string | undefined => {
     for (const [ns, dir] of roots) {
       if (!name.startsWith(`${ns}\\`)) continue;
-      const p = join(dir, `${name.slice(ns.length + 1).replace(/\\/g, "/")}.php`);
+      const p = posix.join(dir, `${name.slice(ns.length + 1).replace(/\\/g, "/")}.php`);
       if (known.has(p)) return p;
     }
     return undefined;

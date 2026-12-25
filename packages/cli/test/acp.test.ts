@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readRegistry } from "@flowbrain/core";
 import { acpAgent, mayDo, modelsOf, onPath, opencodeLimits, ownAgents, type AcpAgent } from "../src/acp.js";
@@ -52,7 +52,8 @@ beforeAll(async () => {
   await writeFile(join(dir, "fake.cjs"), FAKE);
   await writeFile(join(reg, "flowbrain.yaml"), "version: 1\nbrains:\n  - name: shop\n    repos: [{ path: ../app, id: repo-app }]\n");
 });
-afterAll(() => rm(dir, { recursive: true, force: true }));
+// The agent that was stopped may take a moment to let go of its folder (Windows).
+afterAll(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 async function serve(mode: string): Promise<Job> {
   const agent = createAgent(() => readRegistry(reg), { providers: [acpAgent(fake(mode), () => dir)] });
@@ -129,7 +130,9 @@ describe("serving a request", () => {
 });
 
 describe("the limits", () => {
-  const o: AgentInvocation = { prompt: "", cwd: "/w", extraFolders: ["/out"] };
+  // The folders of a request are always whole paths: on Windows, with their drive.
+  const at = (p: string) => resolve(p).replace(/\\/g, "/");
+  const o: AgentInvocation = { prompt: "", cwd: at("/w"), extraFolders: [at("/out")] };
   const run = (command: string, x: Partial<AgentInvocation> = {}) => mayDo({ kind: "execute", rawInput: { command } }, { ...o, ...x });
   const edit = (path: string, x: Partial<AgentInvocation> = {}) => mayDo({ kind: "edit", locations: [{ path }] }, { ...o, ...x });
   it("commands: only the allowed ones, every one of the line", () => {
@@ -140,7 +143,7 @@ describe("the limits", () => {
   });
   it("files: inside the project, or only where the request writes; never what it forbids nor an .env", () => {
     expect([edit("/w/a.ts"), edit("b.ts"), edit("/out/a.ts"), edit("/other/a.ts"), edit("/w/../x.ts"), edit("/w/.env")]).toEqual([true, true, true, false, false, false]);
-    const x = { write: ["/w/b/**", "/w/p/feat-*.md"], forbidden: ["/w/b/**/*.test.*"] };
+    const x = { write: [`${at("/w/b")}/**`, `${at("/w/p")}/feat-*.md`], forbidden: [`${at("/w/b")}/**/*.test.*`] };
     expect([edit("/w/b/c/d.ts", x), edit("/w/p/feat-a.md", x), edit("/w/p/q/feat-a.md", x), edit("/w/p/lib.md", x), edit("/w/b/a.test.ts", x)]).toEqual([true, true, false, false, false]);
     expect(mayDo({ kind: "edit" }, o)).toBe(false);
     expect(mayDo({ kind: "read", locations: [{ path: "/w/api/.env.local" }] }, o)).toBe(false);
@@ -148,7 +151,7 @@ describe("the limits", () => {
     expect(mayDo({ kind: "fetch", title: "https://x" }, o)).toBe(false);
   });
   it("OpenCode: its own agent, that may do nothing but what is listed", () => {
-    const cfg = JSON.parse(opencodeLimits({ ...o, write: ["/w/b/**"], forbidden: ["/w/b/**/*.test.*"], commands: ["flowbrain compile"] })["OPENCODE_CONFIG_CONTENT"]!) as { default_agent: string; agents: Record<string, { permissions: Array<{ action: string; resource: string; effect: string }> }> };
+    const cfg = JSON.parse(opencodeLimits({ ...o, cwd: "/w", extraFolders: ["/out"], write: ["/w/b/**"], forbidden: ["/w/b/**/*.test.*"], commands: ["flowbrain compile"] })["OPENCODE_CONFIG_CONTENT"]!) as { default_agent: string; agents: Record<string, { permissions: Array<{ action: string; resource: string; effect: string }> }> };
     const rules = cfg.agents[cfg.default_agent]!.permissions;
     // Its rule: the last one that matches wins.
     const can = (action: string, resource: string) => rules.filter((r) => [r.action, r.resource].every((p, i) => new RegExp(`^${p.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/ \.\*$/, "( .*)?")}$`).test([action, resource][i]!))).at(-1)!.effect;
