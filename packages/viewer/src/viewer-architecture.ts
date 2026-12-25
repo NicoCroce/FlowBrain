@@ -40,12 +40,15 @@ export const ARCHITECTURE_JS = String.raw`
   var ITEMS = [];
   (DATA || []).forEach(function (d) {
     d.v.forEach(function (x) { ITEMS.push({ k: "rule", c: d.c, e: x.e, l: x.l, t: x.t, th: x.th, r: d.rules[x.r] }); });
-    d.cy.forEach(function (x) { ITEMS.push({ k: x.k, c: d.c, f: x.f, ex: x.ex, cut: x.cut, th: x.th, l: x.l, ban: x.ban, nk: x.nk }); });
+    d.cy.forEach(function (x) { ITEMS.push({ k: x.k, c: d.c, f: x.f, ex: x.ex, cut: x.cut, th: x.th, l: x.l, ban: x.ban, ok: x.ok, nk: x.nk }); });
     d.sg.forEach(function (x) { ITEMS.push({ k: "habit", c: d.c, from: x.f, not: x.n, a: x.a, ty: x.ty || 0, o: x.o, ev: x.ev, l: [x.f] }); });
     d.ce.forEach(function (x) { ITEMS.push({ k: "central", c: d.c, to: x.f, l: [x.l], u: x.u, r: x.r, p: x.p, i: x.i }); });
   });
   var ofKind = function (k) { return function (x) { return x.k === k; }; };
   var count = function (k) { return ITEMS.filter(ofKind(k)).length; };
+  // A cycle the project accepts in its architecture.yaml is still listed, but it is not pending.
+  var pending = function (k) { return function (x) { return x.k === k && !x.ok; }; };
+  var waiting = function (k) { return ITEMS.filter(pending(k)).length; };
   var textOf = function (x) {
     return [x.to || "", (x.e || []).join(" "), (x.f || []).join(" "), x.k === "rule" ? says(x.r) + " " + (x.r.w || "") : "", (x.ev || []).map(function (e) { return e.join(" "); }).join(" ")].join(" ");
   };
@@ -73,8 +76,8 @@ export const ARCHITECTURE_JS = String.raw`
     figures: function () {
       var rules = (DATA || []).reduce(function (n, d) { return n + d.rules.length; }, 0);
       return [[rules ? count("rule") : "—", rules ? L("breaks of the project's rules", "incumplimientos de las reglas del proyecto") : L("no rules declared yet", "todavía sin reglas declaradas"), count("rule") ? "var(--bad)" : rules ? "var(--good)" : "", rules ? "rule" : null],
-        [count("cycle"), L("import cycles", "ciclos de imports"), count("cycle") ? "var(--bad)" : "var(--good)", "cycle"],
-        [count("index"), L("cycles an index closes", "ciclos que cierra un index"), count("index") ? "var(--attention)" : "", "index"],
+        [count("cycle"), L("import cycles", "ciclos de imports"), waiting("cycle") ? "var(--bad)" : "var(--good)", "cycle"],
+        [count("index"), L("cycles an index closes", "ciclos que cierra un index"), waiting("index") ? "var(--attention)" : "", "index"],
         [count("types"), L("of types only (harmless when it runs)", "solo de tipos (no afectan al ejecutar)"), "", "types"],
         [count("central"), L("files most of the code leans on", "archivos en los que más se apoya el código"), "", "central"]];
     },
@@ -143,7 +146,7 @@ export const ARCHITECTURE_JS = String.raw`
       : x.k === "index" ? L("The code does not depend in a circle: it is closed by " + x.th.map(function (f) { return "<code>" + esc(repoPath(f)) + "</code>"; }).join(", ") + ". Importing the file itself, instead of the index, undoes it.", "El código no depende en círculo: lo cierra " + x.th.map(function (f) { return "<code>" + esc(repoPath(f)) + "</code>"; }).join(", ") + ". Se deshace importando el archivo mismo en lugar del index.")
       : x.nk ? L("It may be of types only, and harmless: this index does not say. Reindex the repo to know.", "Puede ser solo de tipos, y no afectar: este índice no lo dice. Reindexá el repo para saberlo.")
       : L("These files need each other to load: changing one can break the others, and none can be taken apart.", "Estos archivos se necesitan entre sí para cargarse: cambiar uno puede romper los otros, y ninguno se puede separar.");
-    return '<li class="ar-row">' + state(x.k) + (x.ban ? ' <span class="fd-state na">' + L("the project forbids it", "el proyecto lo prohíbe") + "</span>" : "") + brainEt(x) + "<div><b>" + plural(x.f.length, L("file", "archivo"), L("files", "archivos")) + "</b>. " + why + "</div>" +
+    return '<li class="ar-row">' + state(x.k) + (x.ban ? ' <span class="fd-state na">' + L("the project forbids it", "el proyecto lo prohíbe") + "</span>" : x.ok ? ' <span class="fd-state na">' + L("the project accepts it", "el proyecto lo acepta") + "</span>" : "") + brainEt(x) + "<div><b>" + plural(x.f.length, L("file", "archivo"), L("files", "archivos")) + "</b>. " + why + "</div>" +
       "<p>" + (x.f.length > x.ex.length ? L("A short circle inside it:", "Un círculo corto adentro:") : L("The circle:", "El círculo:")) + "</p>" + chain(x.ex) +
       '<details class="tf"><summary>' + L("One way to break it: ", "Una forma de cortarlo: ") + plural(x.cut.length, L("import", "import"), L("imports", "imports")) + "</summary>" + chain(x.cut) + "</details>" +
       (x.f.length > x.ex.length ? '<details class="tf"><summary>' + L("The " + num(x.f.length) + " files", "Los " + num(x.f.length) + " archivos") + '</summary><ul class="list">' + x.f.map(function (f) { return "<li>" + file(f) + "</li>"; }).join("") + "</ul></details>" : "") + "</li>";
@@ -190,26 +193,27 @@ export const ARCHITECTURE_JS = String.raw`
   // ---------- Where to start: what can be acted on, most serious first ----------
   function start() {
     var mine = ITEMS.filter(function (x) { return S.brain === "" || String(x.c) === String(S.brain); });
-    var many = function (k) { return mine.filter(ofKind(k)).length; }, none = !here().some(function (d) { return d.rules.length || d.ban; });
+    var many = function (k) { return mine.filter(pending(k)).length; }, none = !here().some(function (d) { return d.rules.length || d.ban || d.ok; });
     var step = function (k, color, title, text, action) {
       return '<li><span class="ar-dot" style="background:' + color + '"></span><div><b>' + title + "</b><small>" + text + '</small></div><button type="button" class="button" data-action="go" data-kind="' + k + '">' + action + "</button></li>";
     };
     var see = L("See", "Ver"), out = [], n;
     if ((n = many("rule"))) out.push(step("rule", COLOR.rule, plural(n, L("import breaks a rule", "import rompe una regla"), L("imports break a rule", "imports rompen una regla")), L("Fix them first: the project decided it must not happen.", "Es lo primero: el proyecto decidió que no tiene que pasar."), see));
     if ((n = many("cycle"))) out.push(step("cycle", COLOR.cycle, plural(n, L("import cycle", "ciclo de imports"), L("import cycles", "ciclos de imports")), L("Files that need each other to load. Each one says which import to cut.", "Archivos que se necesitan entre sí para cargarse. Cada uno dice qué import cortar."), see));
-    if ((n = many("index"))) out.push(step("index", COLOR.index, plural(n, L("cycle closed by an index", "ciclo que cierra un index"), L("cycles closed by an index", "ciclos que cierra un index")), L("Undone by importing the file itself.", "Se deshace importando el archivo mismo."), see));
+    if ((n = many("index"))) out.push(step("index", COLOR.index, plural(n, L("cycle closed by an index", "ciclo que cierra un index"), L("cycles closed by an index", "ciclos que cierra un index")), L("Undone by importing the file itself. If the project prefers its indexes, accept them with <code>cycles: allow-index</code>.", "Se deshace importando el archivo mismo. Si el proyecto prefiere sus index, aceptalos con <code>cycles: allow-index</code>."), see));
     if ((n = many("habit"))) out.push(step("habit", COLOR.habit, plural(n, L("dependency against the usual direction", "dependencia al revés de lo habitual"), L("dependencies against the usual direction", "dependencias al revés de lo habitual")), L("A clue, not a mistake: look whether it is on purpose.", "Es una pista, no un error: mirá si es a propósito."), see));
     if (none) out.push(step("rules", "var(--primary)", L("No rules yet", "Todavía no hay reglas"), L("Without rules this screen only informs. With one, FlowBrain says who breaks it, and CI can stop it.", "Sin reglas, esta pantalla solo informa. Con una, FlowBrain dice quién la rompe y CI puede frenarlo."), L("How to write one", "Cómo escribir una")));
-    var rest = [], t = many("types"), c = many("central");
+    var rest = [], t = many("types"), c = many("central"), ok = mine.filter(function (x) { return x.ok; }).length;
+    if (ok) rest.push(plural(ok, L("cycle accepted", "ciclo aceptado"), L("cycles accepted", "ciclos aceptados")) + L(" by the project.", " por el proyecto."));
     if (t) rest.push(L("Nothing to do with ", "No hay que hacer nada con ") + plural(t, L("cycle of types only", "ciclo solo de tipos"), L("cycles of types only", "ciclos solo de tipos")) + ".");
     if (c) rest.push(L("Take care when changing ", "Tené cuidado al cambiar ") + plural(c, L("very used file", "archivo muy usado"), L("very used files", "archivos muy usados")) + ".");
-    return '<section class="im-card ar-start"><h2>' + L("Where to start", "Por dónde empezar") + "</h2>" + (out.length ? "<ul>" + out.join("") + "</ul>" : '<p class="subtitle">' + L("Nothing to solve: no broken rules, no cycles and nothing against the usual direction.", "Nada para resolver: sin reglas rotas, sin ciclos y sin nada al revés de lo habitual.") + "</p>") +
+    return '<section class="im-card ar-start"><h2>' + L("Where to start", "Por dónde empezar") + "</h2>" + (out.length ? "<ul>" + out.join("") + "</ul>" : '<p class="subtitle">' + L("Nothing to solve: no broken rules, no pending cycles and nothing against the usual direction.", "Nada para resolver: sin reglas rotas, sin ciclos pendientes y sin nada al revés de lo habitual.") + "</p>") +
       (rest.length ? '<p class="fd-note">' + rest.join(" ") + "</p>" : "") + "</section>";
   }
 
   // ---------- The rules ----------
   function rules() {
-    var ds = here(), any = ds.filter(function (d) { return d.rules.length || d.ban; }), bad = [];
+    var ds = here(), any = ds.filter(function (d) { return d.rules.length || d.ban || d.ok; }), bad = [];
     ds.forEach(function (d) { d.bad.forEach(function (m) { bad.push((BRAINS.length > 1 && BRAINS[d.c] ? BRAINS[d.c].name + "/" : "") + m); }); });
     var out = '<section class="im-card" id="ar-rules" tabindex="-1"><h2>' + L("The project's rules", "Las reglas del proyecto") + "</h2>";
     if (bad.length) out += '<p class="fd-msg error">' + L("Not applied because they could not be read: ", "Sin aplicar porque no se pudieron leer: ") + bad.map(esc).join("; ") + "</p>";
@@ -219,12 +223,13 @@ export const ARCHITECTURE_JS = String.raw`
           return "<li><b>" + esc(says(r)) + "</b>" + brainEt(d) + (r.w ? "<div><small>" + esc(r.w) + "</small></div>" : "") + "<div>" +
             (!r.n ? '<span class="fd-state na">' + L("applies to no file: check its paths or layers", "no se aplica a ningún archivo: revisá sus rutas o capas") + "</span>"
               : r.v ? '<span style="color:var(--bad)">' + plural(r.v, L("break", "incumplimiento"), L("breaks", "incumplimientos")) + "</span>" : '<span style="color:var(--good)">' + L("nobody breaks it", "nadie la rompe") + "</span>") + " <small>" + L("over ", "sobre ") + plural(r.n, L("file", "archivo"), L("files", "archivos")) + "</small></div></li>";
-        }).join("") + (d.ban ? "<li><code>cycles: forbid</code>" + brainEt(d) + "</li>" : "");
+        }).join("") + (d.ban ? "<li><code>cycles: forbid</code>" + brainEt(d) + "</li>" : "") +
+          (d.ok || []).map(function (x) { return "<li><code>cycles: " + x.o + "</code>" + brainEt(d) + (x.r === "*" ? "" : " <small>" + esc(x.r) + "</small>") + "<div><small>" + (x.o === "allow" ? L("import cycles are accepted", "se aceptan los ciclos de imports") : L("cycles closed by an index are accepted; any other is still pending", "se aceptan los ciclos que cierra un index; cualquier otro sigue pendiente")) + "</small></div></li>"; }).join("");
       }).join("") + "</ul>";
     }
     return out + (any.length ? '<details class="tf"><summary>' + L("How to write them", "Cómo se escriben") + "</summary>" : "<p>" + L("None yet, so nothing here is right or wrong: only the imports are counted.", "Todavía no hay, así que nada de esto está bien ni mal: solo se cuentan los imports.") + "</p>") +
       "<p>" + L("In <code>architecture.yaml</code>, in the brain's folder. A side is a layer (interface, entry, logic, domain, data) or a path. They apply without reindexing: run <code>flowbrain compile</code> to see them here. <code>flowbrain architecture --check</code> fails if someone breaks one, for CI.", "En <code>architecture.yaml</code>, en la carpeta del cerebro. Cada lado es una capa (interface, entry, logic, domain, data) o una ruta. Se aplican sin reindexar: corré <code>flowbrain compile</code> para verlas acá. <code>flowbrain architecture --check</code> falla si alguien rompe una, para CI.") + "</p>" +
-      '<pre class="ar-yaml">version: 1\ncycles: forbid\nrules:\n  - from: domain\n    not: [data, interface]\n    why: ' + L("the domain does not know where data is kept", "el dominio no sabe dónde se guardan los datos") + "\n  - apart: src/features/{name}/**\n    index: true   # " + L("allowed through its index", "permitido por su index") + "\n    except: [src/features/shared/**]</pre>" + (any.length ? "</details>" : "") + "</section>";
+      '<pre class="ar-yaml">version: 1\ncycles: forbid   # ' + L("or allow-index, or allow", "o allow-index, o allow") + '\nrules:\n  - from: domain\n    not: [data, interface]\n    why: ' + L("the domain does not know where data is kept", "el dominio no sabe dónde se guardan los datos") + "\n  - apart: src/features/{name}/**\n    index: true   # " + L("allowed through its index", "permitido por su index") + "\n    except: [src/features/shared/**]</pre>" + (any.length ? "</details>" : "") + "</section>";
   }
 
   // ---------- What could not be seen ----------
@@ -276,8 +281,8 @@ export const ARCHITECTURE_JS = String.raw`
 
   window.architectureBrain = {
     show: paint,
-    // For the menu: what breaks a rule and the circles of the brain that is followed.
-    pending: function (inBrain) { return ITEMS.filter(function (x) { return (x.k === "rule" || x.k === "cycle" || x.k === "index") && inBrain(x.c); }).length; }
+    // For the menu: what breaks a rule and the circles nobody accepted, of the brain that is followed.
+    pending: function (inBrain) { return ITEMS.filter(function (x) { return (x.k === "rule" || x.k === "cycle" || x.k === "index") && !x.ok && inBrain(x.c); }).length; }
   };
 })();
 `;

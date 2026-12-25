@@ -783,6 +783,8 @@ ${ENGINES_HOW.split("\n").map((l) => (l ? `   ${l}` : l)).join("\n")}
    \`.flowbrain/<brain>/repos/<repo-id>/architecture.yaml\`, with where it says so in \`why\`. Never invent one: what
    \`flowbrain architecture\` lists in \`suggested\` is a habit, and goes as a question to the person. Then run
    \`flowbrain architecture --repo <repo-id>\`: a rule that applies to no file (\`files: 0\`) is badly written.
+   \`cycles\` is \`forbid\`, \`allow-index\` (the project accepts the cycles only an index file closes) or \`allow\` (all of
+   them): what is accepted stops being pending in the viewer, so only write an \`allow\` that a person decided.
 
    \`\`\`yaml
    version: 1

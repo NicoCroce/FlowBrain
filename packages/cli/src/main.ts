@@ -44,6 +44,7 @@ import {
   whoCalls,
   pathBetween,
   architecture,
+  cyclesOf,
   type ArchitectureAnswer,
   walk,
   screen,
@@ -1454,7 +1455,7 @@ const QUERIES = new Set(["architecture", "search", "traverse", "contract", "trac
 
 /** `architecture --check`: what breaks a rule, one per line, for a person or a CI job to read. */
 function architectureCheck(r: ArchitectureAnswer): { code: number; stdout: string; stderr: string } {
-  const banned = r.cycles.filter((c) => !c.onlyTypes && (r.noCycles?.includes("*") || r.noCycles?.includes(c.repo)));
+  const banned = r.cycles.filter((c) => !c.onlyTypes && cyclesOf({ noCycles: r.noCycles ?? [], ...(r.okCycles ? { okCycles: r.okCycles } : {}) }, c.repo) === "forbid");
   const broken = r.notices.filter((n) => n.startsWith("rule not applied"));
   const lines = [
     ...r.rules.flatMap((x, i) => {

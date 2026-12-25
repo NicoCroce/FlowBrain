@@ -1,5 +1,5 @@
 import { BASE_CSS } from "./base-css.js";
-import { architecture, layerOf, type Context, unspecified, type Contract, extractorNotice, type BriefExtractorReport, DRIFT_CLOSING, PLAN_CLOSING, HOW_TO_RESOLVE, HOW_TO_RESOLVE_DRIFT, TESTS_GUIDE, DRIFT_RULES, graphDependencies, PLAN_RULES, type UncertainFile, type ViewerCalls, type ViewerCode, type ArchitectureFile, type UnassignedFile, type IgnoredUnassigned, type RecommendationSignal, type Card, type FileFidelity, type Graph } from "@flowbrain/core";
+import { architecture, cyclesOf, layerOf, type Context, unspecified, type Contract, extractorNotice, type BriefExtractorReport, DRIFT_CLOSING, PLAN_CLOSING, HOW_TO_RESOLVE, HOW_TO_RESOLVE_DRIFT, TESTS_GUIDE, DRIFT_RULES, graphDependencies, PLAN_RULES, type UncertainFile, type ViewerCalls, type ViewerCode, type ArchitectureFile, type UnassignedFile, type IgnoredUnassigned, type RecommendationSignal, type Card, type FileFidelity, type Graph } from "@flowbrain/core";
 import { DRAFTS_JS } from "./viewer-drafts.js";
 import { BLOCKS_JS } from "./viewer-blocks.js";
 import { CHANGES_TEXTS_JS } from "./viewer-changes-texts.js";
@@ -73,22 +73,24 @@ export function viewerExtractors(xs: BriefExtractorReport[] | undefined) {
 /**
  * How the code holds together, in short format, computed from the brain's context. rules: f, t: from and not, a: apart, i: allowed through an index, w: why, n: files it
  * applies to, v: breaks; v: breaks (r: rule, t: only types, th: through which index, l: layers); an import is [file, line (0: not known), file it imports]; cy: cycles (k: cycle, index or
- * types, ban: the project forbids it, nk: it may be of types only, the index does not say); l: [from, to, imports]; sg: against the usual direction (a: how many, ty: of types only, o: the other way round); ce: most used files (u: used by, r: reaches,
+ * types, ban: the project forbids it, ok: the project accepts it, nk: it may be of types only, the index does not say); l: [from, to, imports]; sg: against the usual direction (a: how many, ty: of types only, o: the other way round); ce: most used files (u: used by, r: reaches,
  * p: features, i: only passes on); none: files without a layer; blind: files whose imports are not read, by extension.
  */
 export function viewerStructure(ctx: Context) {
   const a = architecture(ctx), at = (ev: string) => ev.replace(/#L\d+$/, "");
   const pair = (e: { ev: string; to: string }): [string, number, string] => [at(e.ev), Number(/#L(\d+)$/.exec(e.ev)?.[1] ?? 0), e.to];
   const layersOf = (...files: string[]) => [...new Set(files.map((f) => layerOf(at(f))))];
-  const banned = (repo: string) => !!a.noCycles?.some((r) => r === "*" || r === repo);
+  const said = (repo: string) => cyclesOf({ noCycles: a.noCycles ?? [], ...(a.okCycles ? { okCycles: a.okCycles } : {}) }, repo);
+  const accepted = (c: (typeof a.cycles)[number]) => !c.onlyTypes && (said(c.repo) === "all" || (said(c.repo) === "index" && !!c.onlyThrough));
   return {
     rules: a.rules.map((r) => ({ ...(r.apart ? { a: r.apart } : { f: r.from, t: r.not }), ...(r.index ? { i: 1 } : {}), n: r.files, v: r.violations, ...(r.why ? { w: r.why } : {}) })),
     bad: ctx.architectureRules?.malformed ?? [],
     ...(a.noCycles ? { ban: 1 } : {}),
+    ...(a.okCycles ? { ok: a.okCycles.map((x) => ({ r: x.repo, o: x.only === "all" ? "allow" : "allow-index" })) } : {}),
     v: a.violations.map((v) => ({ r: v.rule, e: pair(v), l: [layerOf(at(v.ev)), layerOf(v.to)], ...(v.types ? { t: 1 } : {}), ...(v.through ? { th: v.through } : {}) })),
     cy: a.cycles.map((c) => ({
       k: c.onlyTypes ? "types" : c.onlyThrough ? "index" : "cycle", f: c.files, l: layersOf(...c.files), ex: c.example.map(pair), cut: c.cut.map(pair),
-      ...(c.onlyThrough ? { th: c.onlyThrough } : {}), ...(c.kindUnknown ? { nk: 1 } : {}), ...(!c.onlyTypes && banned(c.repo) ? { ban: 1 } : {}),
+      ...(c.onlyThrough ? { th: c.onlyThrough } : {}), ...(c.kindUnknown ? { nk: 1 } : {}), ...(!c.onlyTypes && said(c.repo) === "forbid" ? { ban: 1 } : {}), ...(accepted(c) ? { ok: 1 } : {}),
     })),
     l: a.layers.map((x) => [x.from, x.to, x.imports] as [string, string, number]),
     sg: a.suggested.map((x) => ({ f: x.from, n: x.not, a: x.against, ty: a.layers.find((l) => l.from === x.from && l.to === x.not)?.types ?? 0, o: x.otherWay, ev: x.ev.map(pair) })),

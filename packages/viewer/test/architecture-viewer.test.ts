@@ -63,6 +63,16 @@ describe("Architecture screen", () => {
     expect([v.pending(() => true), v.pending((c) => c === 0)]).toEqual([3, 0]);
   });
 
+  it("a cycle the project accepts stays in the list, but nobody is asked to solve it", () => {
+    const v = mount({ brains: [{ name: "back" }], structure: [{ ...empty, c: 0, ok: [{ r: "*", o: "allow-index" }], cy: [{ ...brain.cy[0], ban: undefined, ok: 1 }] }] });
+    expect(v.page()).toContain("Nothing to solve");
+    expect(v.page()).toContain("1 cycle accepted by the project.");
+    expect(v.page()).toContain("the project accepts it");
+    expect(v.page()).toContain("<code>cycles: allow-index</code>");
+    expect(v.page()).not.toContain("No rules yet");
+    expect(v.pending(() => true)).toBe(0);
+  });
+
   it("opens with what can be acted on, and each kind says what to do with it", () => {
     const v = mount(data);
     expect(v.page().indexOf("Where to start")).toBeLessThan(v.page().indexOf("Everything found"));

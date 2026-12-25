@@ -37,7 +37,19 @@ export interface ArchitectureRules {
   rules: ArchitectureRule[];
   /** Repos (`*`: all) where an import cycle breaks the rules. */
   noCycles: string[];
+  /** Repos (`*`: all) whose import cycles the project accepts: every one, or only those an index file closes. */
+  okCycles?: Array<{ repo: string; only: "all" | "index" }>;
   malformed: string[];
+}
+
+/** What the project decided about a repo's cycles. What is written for the repo wins over what is written for all. */
+export function cyclesOf(d: Pick<ArchitectureRules, "noCycles" | "okCycles">, repo: string): "forbid" | "all" | "index" | null {
+  for (const r of [repo, "*"]) {
+    if (d.noCycles.includes(r)) return "forbid";
+    const ok = d.okCycles?.find((x) => x.repo === r);
+    if (ok) return ok.only;
+  }
+  return null;
 }
 
 export async function loadArchitecture(root: string): Promise<ArchitectureRules | null> {
@@ -59,7 +71,8 @@ export function readArchitecture(parts: Array<{ path: string; text: string }>): 
       continue;
     }
     if (doc?.cycles === "forbid") out.noCycles.push(repo ?? "*");
-    else if (doc?.cycles !== undefined && doc.cycles !== "allow") out.malformed.push(`${path}: cycles must be forbid or allow`);
+    else if (doc?.cycles === "allow" || doc?.cycles === "allow-index") (out.okCycles ??= []).push({ repo: repo ?? "*", only: doc.cycles === "allow" ? "all" : "index" });
+    else if (doc?.cycles !== undefined) out.malformed.push(`${path}: cycles must be forbid, allow or allow-index`);
     if (doc?.rules !== undefined && !Array.isArray(doc.rules)) out.malformed.push(`${path}: rules must be a list`);
     (Array.isArray(doc?.rules) ? (doc.rules as Array<Record<string, unknown> | null>) : []).forEach((r, i) => {
       const list = (v: unknown) => [v].flat().filter((x): x is string => typeof x === "string" && !!x.trim()).map((x) => x.trim());
@@ -375,7 +388,11 @@ export function architecture(ctx: Context, p: ArchitectureParams = {}) {
     violations.push(...mineBroken.map((d) => ({ rule, ev: evOf(d), to: d.to, ...(d.types ? { types: true as const } : {}), ...(d.through ? { through: d.through } : {}) })));
     return { ...r, says: said(r), files: applies, violations: mineBroken.length };
   });
-  const forbidden = cycles.filter((c) => !c.onlyTypes && (declared.noCycles.includes("*") || declared.noCycles.includes(c.repo)));
+  const forbidden = cycles.filter((c) => !c.onlyTypes && cyclesOf(declared, c.repo) === "forbid");
+  const accepted = cycles.filter((c) => {
+    const said = c.onlyTypes ? null : cyclesOf(declared, c.repo);
+    return said === "all" || (said === "index" && !!c.onlyThrough);
+  });
 
   // A layer that almost never depends on another that does depend on it: the few that do go against the project's own habit.
   const suggested = layers.flatMap((b) => {
@@ -405,10 +422,12 @@ export function architecture(ctx: Context, p: ArchitectureParams = {}) {
       rules: rules.length,
       violations: violations.length,
       forbiddenCycles: forbidden.length,
+      ...(declared.okCycles ? { acceptedCycles: accepted.length } : {}),
       withoutLayer: noLayer,
     },
     rules: counted,
     ...(declared.noCycles.length ? { noCycles: declared.noCycles } : {}),
+    ...(declared.okCycles ? { okCycles: declared.okCycles } : {}),
     violations,
     cycles,
     layers,

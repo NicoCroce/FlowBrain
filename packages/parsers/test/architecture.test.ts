@@ -145,11 +145,23 @@ describe("cycles, layers and central files", () => {
     expect((await load(null, "rules:\n  - { from: domain, not: data }\n")).violations).toHaveLength(1);
   });
 
+  it("the project may accept its cycles: all of them or only those an index closes, and what a repo says wins", async () => {
+    const all = await load("cycles: allow\n"), index = await load("cycles: allow-index\n");
+    expect([all.summary.cycles, all.summary.acceptedCycles, all.summary.forbiddenCycles]).toEqual([4, 4, 0]);
+    expect(index.summary.acceptedCycles).toBe(index.cycles.filter((c) => c.onlyThrough).length);
+    expect(index.summary.acceptedCycles).toBeGreaterThan(0);
+    expect(index.summary.acceptedCycles).toBeLessThan(4);
+    const mixed = await load("cycles: forbid\n", "cycles: allow\n");
+    expect([mixed.summary.acceptedCycles, mixed.summary.forbiddenCycles]).toEqual([4, 0]);
+    expect((await load("cycles: allow\n", "cycles: forbid\n")).summary).toMatchObject({ acceptedCycles: 0, forbiddenCycles: 4 });
+    expect((await load(null)).summary).not.toHaveProperty("acceptedCycles");
+  });
+
   it("a rule that cannot be read or applies to nothing says so", async () => {
     const r = await load("cycles: never\nrules:\n  - { from: dominio, not: data }\n  - { from: domain }\n  - { apart: src/x/** }\n  - { from: domain, not: data, tipes: false }\n  - { from: 'nowhere/**', not: data }\n");
     expect(r.rules).toHaveLength(1);
     expect(r.notices.filter((n) => n.startsWith("rule not applied"))).toEqual([
-      expect.stringContaining("cycles must be forbid or allow"), expect.stringContaining("dominio is neither a layer"), expect.stringContaining("it needs from and not"), expect.stringContaining("apart needs a {name}"), expect.stringContaining("unknown field tipes"),
+      expect.stringContaining("cycles must be forbid, allow or allow-index"), expect.stringContaining("dominio is neither a layer"), expect.stringContaining("it needs from and not"), expect.stringContaining("apart needs a {name}"), expect.stringContaining("unknown field tipes"),
     ]);
     expect(r.notices).toContain("a rule that applies to no file: nowhere/** must not depend on data");
     expect(readArchitecture([{ path: "architecture.yaml", text: "rules: [" }]).malformed[0]).toContain("invalid YAML");
