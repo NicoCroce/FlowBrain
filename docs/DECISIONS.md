@@ -1997,3 +1997,9 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Seguridad:** los títulos los escribe cualquiera, así que se escapan (menciones, enlaces, HTML). Solo reemplaza un comentario propio. El token no llega al paso que indexa. Los extractores no corren salvo `run-extractors: true`.
    - **Si no entra en un comentario** (GitHub corta en 65.536 caracteres), las listas largas van contadas, lo dice, y el informe entero queda en el resumen de la corrida.
    - **Límites:** no ve la función que un PR borra y otro empieza a usar, ni los PRs de otros repos. No cambia el índice ni el contrato del MCP. La Action necesita la próxima versión publicada.
+400. **2026-12-25 · Arquitectura se explica sola y empieza por lo que se puede resolver.** La pantalla de la dec. 398 mostraba bien los datos, pero no se entendía cómo leer la tabla, qué era «contra la costumbre» ni qué hacer con cada cosa.
+   - **«Por dónde empezar» va primero:** reglas rotas, ciclos y dependencias al revés, de lo más a lo menos serio, con un botón que lleva a la lista ya filtrada. También dice qué no pide nada (los ciclos solo de tipos).
+   - **La tabla se lee en palabras:** cada fila dice en qué capa se apoya más y qué va al revés de lo habitual; cada capa dice qué contiene. Con varios cerebros sumados se marca solo la parte al revés, no la celda entera.
+   - **«Contra la costumbre» pasa a «Al revés de lo habitual»,** y dice cuándo suele estar bien: implementa una interfaz de la otra capa, solo trae tipos o la capa se dedujo mal.
+   - **Al filtrar por un tipo, la lista dice qué es y qué hacer.** No se quitó ningún dato, filtro ni gráfico; la tabla y las reglas ahora van antes del filtro.
+   - Solo cambia el visor: no hay que reindexar y el MCP responde lo mismo.

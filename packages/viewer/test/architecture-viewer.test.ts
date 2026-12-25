@@ -28,7 +28,7 @@ const brain = {
     { k: "cycle", nk: 1, f: [X, Y], l: ["logic"], ex: [[X, 0, Y], [Y, 0, X]], cut: [[X, 0, Y]] },
   ],
   l: [["domain", "domain", 9], ["domain", "data", 1], ["data", "domain", 40]],
-  sg: [{ f: "domain", n: "entry", a: 2, o: 30, ev: [[X, 9, Y]] }],
+  sg: [{ f: "domain", n: "entry", a: 2, ty: 2, o: 30, ev: [[X, 9, Y]] }],
   ce: Array.from({ length: 40 }, (_, i) => ({ f: `repo-a:src/c${i}.ts`, l: "logic", u: 50 - i, r: 90, p: 1 })),
 };
 const data = { brains: [{ name: "front" }, { name: "back" }], structure: [{ ...empty, c: 0 }, brain] };
@@ -55,12 +55,39 @@ describe("Architecture screen", () => {
   it("filters by what it is, shows more on demand and counts what is pending by brain", () => {
     const v = mount(data);
     v.press({ "data-fl": "ar", "data-group": "central" });
-    expect(v.page()).toContain("40 items match (most used)");
+    expect(v.page()).toContain("40 findings match (most used)");
     expect(v.page()).toContain("Show 10 more");
     v.press({ "data-action": "more" });
     expect(v.list()).toContain("c39.ts");
     expect(v.list()).not.toContain("Show ");
     expect([v.pending(() => true), v.pending((c) => c === 0)]).toEqual([3, 0]);
+  });
+
+  it("opens with what can be acted on, and each kind says what to do with it", () => {
+    const v = mount(data);
+    expect(v.page().indexOf("Where to start")).toBeLessThan(v.page().indexOf("Everything found"));
+    for (const t of ["1 import breaks a rule", "1 import cycle<", "1 cycle closed by an index", "1 dependency against the usual direction", "Nothing to do with 1 cycle of types only", "Take care when changing 40 very used files"]) expect(v.page()).toContain(t);
+    expect(v.page()).not.toContain("No rules yet"); // The brain declares some.
+    // Going to a kind drops what would hide it: the button's count and the list's are the same.
+    v.press({ "data-fl": "ar", "data-fl-set": '{"layer":"logic"}' });
+    v.press({ "data-action": "go", "data-kind": "habit" });
+    expect(v.page()).toContain("1 finding matches (against the usual direction)");
+    expect(v.page()).toContain("It is a clue, not a mistake");
+    expect(v.page()).toContain("<b>Domain</b> imports <b>Entry</b> 2 times; the usual is the other way round (30). They only bring types");
+    const calm = mount({ brains: [], structure: [{ ...empty, c: 0, rules: [{ f: ["domain"], t: ["data"], n: 5, v: 0 }] }] }, "es").page();
+    expect(calm).toContain("Nada para resolver");
+  });
+
+  it("the table reads in words, and marks only the part of a cell that goes against the usual direction", () => {
+    const rare = { ...empty, c: 0, l: [["logic", "logic", 90], ["logic", "entry", 3], ["logic", "domain", 7], ["entry", "logic", 60]], sg: [{ f: "logic", n: "entry", a: 3, o: 60, ev: [[X, 9, Y]] }] };
+    const other = { ...empty, c: 1, l: [["logic", "entry", 100], ["entry", "logic", 100]] };
+    const one = mount({ brains: [{ name: "a" }], structure: [rare] }).page(), two = mount({ brains: [{ name: "a" }, { name: "b" }], structure: [rare, other] }).page();
+    expect(one).toContain("Outside itself, it leans most on <b>Domain</b> (70 %). Against the usual direction: Entry.");
+    expect(one).toMatch(/>3 ↩<\/button>/);
+    expect(two).toMatch(/103 <button[^>]*>3 ↩<\/button>/);
+    expect(two).toContain("it leans most on <b>Entry</b> (94 %).<");
+    expect(two).toContain("all the brains added up");
+    expect(one).not.toContain("all the brains added up");
   });
 
   it("without rules it says how to write them; without an index, why it is empty; with nothing found, too", () => {

@@ -73,7 +73,7 @@ export function viewerExtractors(xs: BriefExtractorReport[] | undefined) {
 /**
  * How the code holds together, in short format, computed from the brain's context. rules: f, t: from and not, a: apart, i: allowed through an index, w: why, n: files it
  * applies to, v: breaks; v: breaks (r: rule, t: only types, th: through which index, l: layers); an import is [file, line (0: not known), file it imports]; cy: cycles (k: cycle, index or
- * types, ban: the project forbids it, nk: it may be of types only, the index does not say); l: [from, to, imports]; sg: against the habit; ce: most used files (u: used by, r: reaches,
+ * types, ban: the project forbids it, nk: it may be of types only, the index does not say); l: [from, to, imports]; sg: against the usual direction (a: how many, ty: of types only, o: the other way round); ce: most used files (u: used by, r: reaches,
  * p: features, i: only passes on); none: files without a layer; blind: files whose imports are not read, by extension.
  */
 export function viewerStructure(ctx: Context) {
@@ -91,7 +91,7 @@ export function viewerStructure(ctx: Context) {
       ...(c.onlyThrough ? { th: c.onlyThrough } : {}), ...(c.kindUnknown ? { nk: 1 } : {}), ...(!c.onlyTypes && banned(c.repo) ? { ban: 1 } : {}),
     })),
     l: a.layers.map((x) => [x.from, x.to, x.imports] as [string, string, number]),
-    sg: a.suggested.map((x) => ({ f: x.from, n: x.not, a: x.against, o: x.otherWay, ev: x.ev.map(pair) })),
+    sg: a.suggested.map((x) => ({ f: x.from, n: x.not, a: x.against, ty: a.layers.find((l) => l.from === x.from && l.to === x.not)?.types ?? 0, o: x.otherWay, ev: x.ev.map(pair) })),
     ce: a.central.map((x) => ({ f: x.file, l: x.layer, u: x.usedBy, r: x.reaches, p: x.features, ...(x.passesOn ? { i: 1 } : {}) })),
     none: a.summary.withoutLayer,
     blind: a.unreadImports ?? {},
@@ -551,10 +551,12 @@ body.with-request .sp-resize { display: block; } body.resizing-agent { cursor: c
 .un-code { flex: 1 1 100%; min-width: 0; gap: 8px; } .un-code-head { font-size: 12px; color: var(--light); } .un-code-head small { color: var(--soft); }
 .un-pre { margin: 0; max-height: 460px; overflow: auto; padding: 10px 0; border: 1px solid var(--border); border-radius: 8px; background: var(--field-bg); color: var(--light); font: 400 12px/1.5 var(--mono); white-space: pre; tab-size: 2; }
 .un-ln { display: inline-block; width: 4.5em; padding-right: 12px; margin-right: 8px; text-align: right; color: var(--soft); border-right: 1px solid var(--border); user-select: none; }
-.ar-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 14px; align-items: start; margin-top: 14px; } .ar-two .im-card { margin: 0 0 14px; } .ar-scroll { overflow-x: auto; }
+.ar-scroll { overflow-x: auto; }
 .ar-layers table { min-width: 420px; } .ar-layers td, .ar-layers thead th + th { text-align: right; font-variant-numeric: tabular-nums; } .ar-layers td.own { color: var(--soft); } .ar-broken { color: var(--bad); font-weight: 600; white-space: nowrap; }
 .ar-row { padding: 12px 0; overflow-wrap: anywhere; } .ar-row p { margin: 8px 0 2px; color: var(--mid); font-size: 13px; } .ar-kind { font-weight: 600; } .ar-chain { margin: 4px 0; padding-left: 22px; } .ar-chain li { margin: 2px 0; }
-#architecture > .fd-note { margin: 0 0 16px; } .ar-yaml { margin: 8px 0 0; padding: 12px; overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; font-size: 12.5px; }
+#architecture > .fd-note { margin: 0 0 16px; } .ar-layers th small { display: block; color: var(--soft); font-weight: 400; } .ar-layers .fd-note, .ar-start .fd-note { margin-top: 12px; } .page .ar-layers .ar-words { min-width: 220px; padding-left: 18px; text-align: left; font-size: 13px; } .ar-rare { padding: 0; border: 0; background: none; color: var(--attention); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; } .ar-rare:hover { text-decoration: underline; }
+.ar-start ul { margin: 0; padding: 0; list-style: none; } .ar-start li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); } .ar-start li:first-child { border-top: 0; } .ar-start li > div { flex: 1 1 auto; min-width: 0; } .ar-start li small { display: block; color: var(--mid); } .ar-start .button { flex: none; } .ar-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; }
+.page .ar-all { margin: 28px 0 8px; } .ar-help { margin: 0 0 8px; padding: 12px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); } .ar-help p { margin: 0 0 4px; } #ar-list, #ar-rules { scroll-margin-top: 84px; outline: none; } .ar-yaml { margin: 8px 0 0; padding: 12px; overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; font-size: 12.5px; }
 #unassigned .fd-tools select { flex: 0 0 auto; width: auto; max-width: 280px; } #unassigned .sp-heading h3 code { font-size: 14px; }
 .ct-sec > summary { cursor: pointer; list-style-position: outside; } .ct-sec > summary h3 { display: inline; margin: 0; font-size: 15px; } .ct-sec > summary small { margin-left: 6px; color: var(--soft); font-weight: 400; font-variant-numeric: tabular-nums; }
 .ct-sec[open] > summary { margin-bottom: 10px; } .ct-sec li code { overflow-wrap: anywhere; } .ct-sec h4 small { color: var(--soft); font-weight: 400; }
