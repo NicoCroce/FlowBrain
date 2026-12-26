@@ -2075,3 +2075,8 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **«Ver bloque de código»** junto a cada endpoint o pantalla: abre el archivo en el lugar donde se declara, con ese bloque marcado, y «Solo el bloque» deja lo demás afuera.
    - **`#/unassigned/<archivo>`** abre Sin asociar en ese archivo, marcado y sin filtros que lo escondan.
    - **No todo archivo sin funcionalidad está sin asociar:** si es configuración, arranque, de una librería o marcado como no de producto, Fidelidad lo dice. Antes mandaba a una lista donde no estaba.
+410. **2026-12-26 · Fidelidad: una tarjeta por archivo, con una cruz por cada problema.** Un `GET /` que no llega a los datos y no dice qué devuelve salía dos veces, como si fueran dos cosas para resolver. Pedido del usuario.
+   - **Lo del mismo endpoint o método va en un solo recorrido,** con sus problemas al final. Si el archivo tiene algo más en otro método, es otro recorrido de la misma tarjeta.
+   - **Excluir, explicar y pedir van una vez** y valen para todos; al excluir se elige cuáles. Lo que contesta una persona (a qué método va, qué ruta llama) sigue siendo de cada problema.
+   - **La tarjeta va en el primer eslabón donde al archivo le falta algo,** y los siguientes dicen que está más arriba. Los porcentajes no cambian: se une cómo se muestra, no cómo se mide.
+   - **No acorta las listas:** en cuatro repos reales se unen entre 0 y 4 tarjetas. Lo que las alarga es el mismo problema en muchos archivos, y eso no se une, porque cada uno está en otro lugar.

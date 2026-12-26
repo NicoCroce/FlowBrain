@@ -282,10 +282,10 @@ export const FIDELITY_JS = String.raw`
     }).join("") + stops + "</ol>";
   }
   // The gap of an endpoint has no line: its way goes down, through what its walk did reach.
-  function walkedHtml(ep, stop, code) {
+  function walkedHtml(ep, stops, code) {
     if (!STEPS) indexWalks();
     var xs = unique(STEPS[ep] || []), step = function (id) { return okRow("<code>" + esc(symName(id)) + "</code> <small>" + esc(fileOf(id)) + "</small>"); };
-    return routeHtml({ ep: ep, screens: unique(ENTERS[ep] || []).filter(isA("screen")), steps: [], code: code }, "", (xs.length > 8 ? row1("ok", "✓", '<details class="fd-through"><summary>' + L("It went through " + num(xs.length) + " methods", "Pasó por " + num(xs.length) + " métodos") + '</summary><ol class="fd-route">' + xs.map(step).join("") + "</ol></details>") : xs.map(step).join("")) + row1("stop", "✕", stop));
+    return routeHtml({ ep: ep, screens: unique(ENTERS[ep] || []).filter(isA("screen")), steps: [], code: code }, "", (xs.length > 8 ? row1("ok", "✓", '<details class="fd-through"><summary>' + L("It went through " + num(xs.length) + " methods", "Pasó por " + num(xs.length) + " métodos") + '</summary><ol class="fd-route">' + xs.map(step).join("") + "</ol></details>") : xs.map(step).join("")) + stops);
   }
   // The features a gap touches: the file's, and those of the endpoints that get to it.
   function featuresOf(x, eps) {
@@ -559,17 +559,17 @@ export const FIDELITY_JS = String.raw`
   // ASK: the last one copied. { id, note, error, text (only if the browser did not allow copying) }.
   var ASK = null, FENCE = "\x60\x60\x60";
   // In English, like everything a model reads; it asks for the answer in the viewer's language. code: what the server read, or null.
-  // t: the gap, or null for a call that is none (external, a library): then it only explains.
-  function promptOf(g, x, title, qs, code, t) {
-    var p = parts(x), u = usesOf(x, qs), syms = unique(qs.map(function (q) { return q.s; }).filter(Boolean)), out = [];
+  // ts: its gaps, or nothing for a call that is none (external, a library): then it only explains.
+  function promptOf(g, x, title, qs, code, ts) {
+    var t = ts && ts.length ? ts[0] : null, many = !!t && ts.length > 1, p = parts(x), u = usesOf(x, qs), syms = unique(qs.map(function (q) { return q.s; }).filter(Boolean)), out = [];
     var list = function (ids, name) { return ids.map(name).join(", "); }, full = function (id) { return symName(id) + " (" + id.slice(0, id.lastIndexOf("#")) + ")"; };
     var feats = x.f.map(function (id) { return nameFeat(id) + (byId[id] && byId[id].r ? ": " + byId[id].r : ""); });
-    out.push(t ? "Help me understand and close a gap in what FlowBrain (the code index of this project) knows. Do it in three steps: explain it, propose how to close it and ask me what you need, and close it once I answer. Talk to me in " + L("English", "Spanish") + ", in plain words: I may not have written this code." : "Explain what a piece of this project's code is for, to someone who did not write it. Answer in " + L("English", "Spanish") + ", in plain words.", "", "## The code", "",
+    out.push(t ? "Help me understand and close " + (many ? ts.length + " gaps of the same file" : "a gap") + " in what FlowBrain (the code index of this project) knows. Do it in three steps: explain it, propose how to close " + (many ? "them" : "it") + " and ask me what you need, and close " + (many ? "them" : "it") + " once I answer. Talk to me in " + L("English", "Spanish") + ", in plain words: I may not have written this code." : "Explain what a piece of this project's code is for, to someone who did not write it. Answer in " + L("English", "Spanish") + ", in plain words.", "", "## The code", "",
       "- File: " + p.path + (p.repo ? " (" + p.repo + (brainOf(x) ? ", brain " + brainOf(x) : "") + ")" : ""));
     if (syms.length) out.push("- Look at: " + syms.join(", "));
     out.push("- Product feature: " + (feats.length ? feats.join("; ") : "none assigned"));
-    out.push("", "## What the code index (FlowBrain) knows", "", "- " + title);
-    qs.forEach(function (q) { if (q.l !== undefined || q.n) out.push("  - " + [q.l !== undefined ? "line " + q.l : "", q.s ? "in " + q.s : "", q.c ? "calls " + q.c : "", q.n ? nameOf(q.n) : "", q.b ? "to " + q.b : "", q.w ? "a person said: " + q.w : ""].filter(Boolean).join(", ")); });
+    out.push("", "## What the code index (FlowBrain) knows", "");
+    (t ? ts.map(function (y) { return [y[2] + ".", placesOf(y)]; }) : [[title, qs]]).forEach(function (y) { out.push("- " + y[0]); y[1].forEach(function (q) { if (q.l !== undefined || q.n) out.push("  - " + [q.l !== undefined ? "line " + q.l : "", q.s ? "in " + q.s : "", q.c ? "calls " + q.c : "", q.n ? nameOf(q.n) : "", q.b ? "to " + q.b : "", q.w ? "a person said: " + q.w : ""].filter(Boolean).join(", ")); }); });
     unique(qs.map(function (q) { return q.s; }).filter(Boolean)).forEach(function (s) {
       routesTo(x, s).forEach(function (r) { out.push("- Way to " + s + ": " + r.screens.slice(0, 1).map(function (e) { return "screen " + nameOf(e); }).concat(r.ep ? ["endpoint " + nameOf(r.ep)] : [], r.steps.map(function (e) { return e === null ? "(steps not listed)" : symName(e); })).join(" -> ")); });
     });
@@ -585,7 +585,7 @@ export const FIDELITY_JS = String.raw`
       "4. What a user would notice if it failed or changed.",
       "5. About what the index could not follow: what really happens there, what the code proves and what it does not.",
       "", "Do not guess: say what the code does not tell.");
-    if (t) out = out.concat(resolveSteps(x, t, qs));
+    if (t) out = out.concat(resolveSteps(x, ts, qs));
     if (code && code.lines) {
       out.push("", "## Source of " + p.path, "");
       if (code.trimmed) out.push("The file is longer: these are its first " + code.trimmed.shown + " lines.", "");
@@ -594,20 +594,19 @@ export const FIDELITY_JS = String.raw`
     return out.join("\n") + "\n";
   }
   // The second half of the prompt: propose, ask, close the gap and prove it. The same instructions the agent's plan has.
-  function resolveSteps(x, t, qs) {
-    var brain = brainOf(x), c = brain || "<brain>", how = F.plan && F.plan.as && F.plan.as[t[0]] || t[3], file = idServer(x);
-    var out = ["", "## Step 2. Propose how to close it, and ask me", "",
+  function resolveSteps(x, ts, qs) {
+    var brain = brainOf(x), c = brain || "<brain>", many = ts.length > 1, file = idServer(x), how = function (t) { return F.plan && F.plan.as && F.plan.as[t[0]] || t[3]; }, nameT = function (t) { return t[0] + (t[5] ? ", " + t[5] : ""); };
+    var out = ["", "## Step 2. Propose how to close " + (many ? "each one" : "it") + ", and ask me", "",
       "- Give me the options there really are, with the one you recommend first and why.",
       "- Ask me, all together, only what the code cannot answer (for example: is that service ours or a provider's?). If nothing is missing, say so and ask me for the go-ahead.",
       "- Then stop and wait for my answer. Change nothing before it.",
-      "", "## Step 3. Close it, after I answer", "",
-      "- How this kind of gap is closed: " + how];
-    if (t[0] === "http") out.push("- If I confirm that it goes to a service outside the project, you can declare it yourself: in .flowbrain/flowbrain.yaml, section external, { of: \"" + c + "/<svc-id of the calling service>\", by: \"<the base of the URL, as given above>\", origin: \"person\", note: \"<what it is>\" }.");
+      "", "## Step 3. Close " + (many ? "them" : "it") + ", after I answer", ""].concat(ts.map(function (t) { return "- How this kind of gap" + (many ? " (" + nameT(t) + ")" : "") + " is closed: " + how(t); }));
+    if (ts.some(function (t) { return t[0] === "http"; })) out.push("- If I confirm that it goes to a service outside the project, you can declare it yourself: in .flowbrain/flowbrain.yaml, section external, { of: \"" + c + "/<svc-id of the calling service>\", by: \"<the base of the URL, as given above>\", origin: \"person\", note: \"<what it is>\" }.");
     out.push("- The brain is .flowbrain/" + c + "/ in the project's folder." + (qs.some(function (q) { return q.s; }) ? " In its files, this code is: " + unique(qs.filter(function (q) { return q.s; }).map(function (q) { return file + "#" + q.s; })).join(", ") + "." : " In its files, this code is: " + file + "."));
     out.push("- Write only inside .flowbrain. If the best way is to change the project's code (a type, for example), show me the change and make it only if I say yes.",
       "- Declare only what you saw in the code or what I told you.",
       "- Reindex: flowbrain brains apply " + c,
-      "- Prove it: flowbrain fidelity " + parts(x).path + " --brain " + c + " --json. This gap (" + t[0] + (t[5] ? ", " + t[5] : "") + ") must no longer be in tasks. If it is still there, it is not closed: say so and why.",
+      "- Prove it: flowbrain fidelity " + parts(x).path + " --brain " + c + " --json. " + (many ? "These gaps (" + ts.map(nameT).join("; ") + ")" : "This gap (" + nameT(ts[0]) + ")") + " must no longer be in tasks. If " + (many ? "one" : "it") + " is still there, it is not closed: say so and why.",
       "- Finish by telling me what you declared, where, and what the check gave.",
       "", "If you cannot open the project or run commands, give me the exact text to add, in which file, and those two commands.");
     return out;
@@ -667,12 +666,13 @@ export const FIDELITY_JS = String.raw`
     return '<p class="fd-msg error" role="status">' + L("The brain changed, but this gap is still here" + (w.still < w.of ? " (" + w.still + " of " + w.of + ")" : "") + ". If your LLM declared it, reindexing may be missing.", "El cerebro cambió, pero este hueco sigue" + (w.still < w.of ? " (" + w.still + " de " + w.of + ")" : "") + ". Si tu LLM ya lo declaró, puede faltar reindexar.") +
       ' <button type="button" class="button" data-action="apply" data-brain="' + esc(brainOf(x)) + '">' + L("Reindex ", "Reindexar ") + esc(brainOf(x)) + "</button></p>";
   }
-  function explain(g, x, id, title, qs, t) {
+  // ts: the gaps it is about, or nothing for a call that is none.
+  function explain(g, x, id, title, qs, ts) {
     var ready = function (code, why) {
-      var text = promptOf(g, x, title, qs, code, t);
+      var text = promptOf(g, x, title, qs, code, ts);
       var note = code ? L("It carries the code of the file (" + plural(code.lines.length, "line", "lines") + (code.trimmed ? ", its beginning: the file is longer" : "") + "), with any secret masked, and who uses it.", "Lleva el código del archivo (" + plural(code.lines.length, "línea", "líneas") + (code.trimmed ? ", el principio: el archivo es más largo" : "") + "), con las claves tapadas, y quién lo usa.")
         : L("It goes without the code" + (why ? " (" + why + ")" : "") + ": paste it in an LLM that can open the project.", "Va sin el código" + (why ? " (" + why + ")" : "") + ": pegalo en un LLM que pueda abrir el proyecto.");
-      var end = function (ok) { ASK = ok ? { id: id, note: L("✔ Prompt copied: paste it in your LLM. ", "✔ Prompt copiado: pegalo en tu LLM. ") + note } : { id: id, error: true, note: L("The browser did not allow copying: copy it from here. ", "El navegador no dejó copiar: copialo de acá. ") + note, text: text }; watch(x, t); paintList(); };
+      var end = function (ok) { ASK = ok ? { id: id, note: L("✔ Prompt copied: paste it in your LLM. ", "✔ Prompt copiado: pegalo en tu LLM. ") + note } : { id: id, error: true, note: L("The browser did not allow copying: copy it from here. ", "El navegador no dejó copiar: copialo de acá. ") + note, text: text }; (ts || []).forEach(function (t) { watch(x, t); }); paintList(); };
       var nav = typeof navigator !== "undefined" ? navigator : null;
       if (!nav || !nav.clipboard || !nav.clipboard.writeText) { end(false); return; }
       nav.clipboard.writeText(text).then(function () { end(true); }, function () { end(false); });
@@ -686,42 +686,65 @@ export const FIDELITY_JS = String.raw`
   var buttonExplain = function (id, g, x, i, kind) { return '<button type="button" class="button fd-copy" data-action="explain" data-k="' + esc(id) + '" data-in="' + esc(g.k) + '" data-a="' + esc(x.to) + '" data-i="' + i + '" data-of="' + kind + '" title="' + esc((kind === "gap" ? L("Copies a prompt for your own LLM: it explains the code, proposes how to close the gap, asks you what it needs and closes it", "Copia un prompt para tu propio LLM: te explica el código, propone cómo resolver el hueco, te pregunta lo que necesita y lo resuelve") : L("Copies a prompt for your own LLM: what this code is for and who uses it", "Copia un prompt para tu propio LLM: para qué sirve este código y quién lo usa"))) + '">' + COPY_ICON + L("Explain what it does", "Explicar funcionalidad") + "</button>"; };
   var askHtml = function (id) { return !ASK || ASK.id !== id ? "" : '<p class="fd-msg' + (ASK.error ? " error" : "") + '" role="status">' + esc(ASK.note) + "</p>" + (ASK.text ? '<textarea class="fd-prompt" readonly rows="8" aria-label="Prompt">' + esc(ASK.text) + "</textarea>" : ""); };
 
-  function gapHtml(g, x, t, i) {
-    var w = wordsOf(t), qs = placesOf(t), id = g.k + "|" + x.to + "|" + i, use = usesOf(x, qs), r = use || reachedBy(x, qs), rule = say(t);
-    // Each place once: several accesses on the same line say all their tables together.
-    var by = {}, order = [];
-    qs.forEach(function (q) { var k = q.l === undefined ? "n" + q.n : "l" + q.l; if (!by[k]) { by[k] = { q: q, about: [] }; order.push(k); } if (q.n) by[k].about.push(cardOf(q.n)); else if (q.c) by[k].about.push("<code>" + esc(q.c) + "</code>"); });
-    // By method: one way to get there, with each line where it stops.
-    var groups = {}, gs = [], loose = "";
-    order.forEach(function (k, j) {
-      var y = by[k], about = unique(y.about).join(", ");
-      var own = y.q.l === undefined && y.q.n ? codeOf("c|" + id + "|" + j, x, y.q.n, rule) : null;
-      if (own && t[5] === "no_reach") { loose += '<div class="fd-way">' + walkedHtml(y.q.n, L("From here on it reaches no table, service or queue.", "De acá no llega a ninguna tabla, servicio ni cola."), own.button) + own.box + "</div>"; return; }
-      if (y.q.l === undefined) { loose += "<p>" + about + (own ? own.button : "") + "</p>" + (own ? own.box : ""); return; }
-      var p = place("g|" + id + "|" + j, x, y.q.l, y.q.s || "", rule);
-      if (!y.q.s) { loose += "<p>" + p.name + (about ? " <small>→</small> " + about : "") + "</p>" + p.box; return; }
-      if (!groups[y.q.s]) { groups[y.q.s] = { s: y.q.s, name: p.name, box: p.box, stops: "" }; gs.push(groups[y.q.s]); }
-      else if (p.box) groups[y.q.s].box += p.box;
-      groups[y.q.s].stops += row1(t[5] === "no_columns" ? "part" : "stop", t[5] === "no_columns" ? "!" : "✕", (t[5] === "no_columns" ? "" : "<b>" + L("It stops here. ", "Acá se corta. ") + "</b>") + stopText(t[5], y.q.l, about));
+  // What an endpoint or a screen lacks, as the end of its way.
+  function endText(t) {
+    var T = { no_reach: L("From here on it reaches no table, service or queue.", "De acá no llega a ninguna tabla, servicio ni cola."), no_response: L("It does not say what it returns.", "No dice qué devuelve."), silent_screen: L("It calls no visible endpoint.", "No llama a ningún endpoint a la vista.") };
+    return T[t[5]] || esc(say(t));
+  }
+  // The gaps of a file, in one card (dec. 410): what goes wrong in the same endpoint or method is told together, one mark for
+  // each problem, and the buttons go once. ts: [{ t: gap, i: its position in the file }], from the screen to the data.
+  function gapHtml(g, x, ts) {
+    var one = ts.length === 1, t = ts[0].t, w = wordsOf(t), qs = [].concat.apply([], ts.map(function (y) { return placesOf(y.t); })), id = g.k + "|" + x.to + "|" + ts.map(function (y) { return y.i; }).join(","), use = usesOf(x, qs), r = use || reachedBy(x, qs), rule = ts.map(function (y) { return say(y.t); }).join(" · ");
+    // By method: one way to get there, with each line where it stops. By endpoint or screen: its way, with all it lacks at the end.
+    var groups = {}, gs = [], ends_ = {}, es = [], loose = "";
+    ts.forEach(function (z) {
+      var t = z.t, by = {}, order = [];
+      // Each place once: several accesses on the same line say all their tables together.
+      placesOf(t).forEach(function (q) { var k = q.l === undefined ? "n" + q.n : "l" + q.l; if (!by[k]) { by[k] = { q: q, about: [] }; order.push(k); } if (q.n) by[k].about.push(cardOf(q.n)); else if (q.c) by[k].about.push("<code>" + esc(q.c) + "</code>"); });
+      order.forEach(function (k, j) {
+        var y = by[k], about = unique(y.about).join(", "), at = id + "|" + z.i + "|" + j;
+        if (y.q.l === undefined && y.q.n) {
+          if (!ends_[y.q.n]) { ends_[y.q.n] = { n: y.q.n, code: codeOf("c|" + at, x, y.q.n, rule), about: about, stops: "", plain: one && t[5] !== "no_reach" }; es.push(ends_[y.q.n]); }
+          ends_[y.q.n].stops += row1("stop", "✕", endText(t));
+          return;
+        }
+        if (y.q.l === undefined) { loose += "<p>" + about + "</p>"; return; }
+        var p = place("g|" + at, x, y.q.l, y.q.s || "", rule);
+        if (!y.q.s) { loose += "<p>" + p.name + (about ? " <small>→</small> " + about : "") + (one ? "" : " <small>" + esc(say(t)) + "</small>") + "</p>" + p.box; return; }
+        if (!groups[y.q.s]) { groups[y.q.s] = { s: y.q.s, name: p.name, box: p.box, stops: "" }; gs.push(groups[y.q.s]); }
+        else if (p.box) groups[y.q.s].box += p.box;
+        groups[y.q.s].stops += row1(t[5] === "no_columns" ? "part" : "stop", t[5] === "no_columns" ? "!" : "✕", (t[5] === "no_columns" ? "" : "<b>" + L("It stops here. ", "Acá se corta. ") + "</b>") + stopText(t[5], y.q.l, about));
+      });
     });
     var where = gs.map(function (y) {
       var rs = routesTo(x, y.s), more = rs.slice(1);
       return '<div class="fd-way">' + routeHtml(rs[0], y.name, y.stops) + y.box + (more.length ? '<details class="fd-through"><summary>' + L("See " + plural(more.length, "more way that gets here", "more ways that get here"), "Ver " + plural(more.length, "recorrido más que llega acá", "recorridos más que llegan acá")) + "</summary>" + more.map(function (r) { return routeHtml(r, "<code>" + esc(y.s) + "</code>", ""); }).join("") + "</details>" : "") + "</div>";
+    }).join("") + es.map(function (y) {
+      if (y.plain) return "<p>" + y.about + y.code.button + "</p>" + y.code.box;
+      return '<div class="fd-way">' + (isA("endpoint")(y.n) ? walkedHtml(y.n, y.stops, y.code.button) : '<ol class="fd-route">' + okRow((KIND_OF(y.n) ? "<small>" + KIND_OF(y.n) + "</small> " : "") + y.about + y.code.button) + y.stops + "</ol>") + y.code.box + "</div>";
     }).join("") + loose;
     // By what the walks really go through: a generic executor would bring the features of everything it runs.
     var touched = featuresOf(x, reachedBy(x, qs).eps);
     var ends = [r.eps.filter(function (e) { return !qs.some(function (q) { return q.n === e; }); }).map(cardOf), r.screens.filter(function (e) { return !qs.some(function (q) { return q.n === e; }); }).map(cardOf)];
     var lead = [ends[0].length ? plural(ends[0].length, "endpoint", "endpoints") : "", ends[1].length ? plural(ends[1].length, L("screen", "pantalla"), L("screens", "pantallas")) : ""].filter(Boolean).join(L(" and ", " y "));
     var links = (ends[0].length ? "<p>" + "Endpoints: " + ends[0].join(", ") + "</p>" : "") + (ends[1].length ? "<p>" + L("Screens: ", "Pantallas: ") + ends[1].join(", ") + "</p>" : "");
-    var file = place("f|" + id, x, null, "", rule);
-    return '<div class="fd-gap"><p class="fd-says"><b>' + (w ? esc(w[0]) : withCode(t[2])) + "</b> <small>" + L("in ", "en ") + "</small>" + file.name + "</p>" + file.box +
+    var file = place("f|" + id, x, null, "", rule), each = function (f) { return ts.map(function (y) { return f(y.t); }).join(""); };
+    var link = function (t) { var e = CHAIN.filter(function (c) { return c[1].indexOf(t[0]) >= 0; })[0]; return e ? L(e[0][0], e[0][1]) : ""; };
+    // What each problem means: with several, one line each, with the link of the chain it is of.
+    var miss = one ? (w ? '<p class="fd-use"><b>' + L("What you miss: ", "Qué te perdés: ") + "</b>" + esc(w[1]) + "</p>" : "")
+      : '<p class="fd-use"><b>' + L("What you miss, and what to do:", "Qué te perdés y qué hacer:") + '</b></p><ul class="fd-each">' + each(function (t) { var v = wordsOf(t); return "<li><b>" + (v ? esc(v[0]) : withCode(t[2])) + "</b> <small>" + esc(link(t)) + "</small><br>" + (v ? esc(v[1] + " " + v[2]) : withCode(t[3])) + "</li>"; }) + "</ul>";
+    var acts = unique(ts.map(function (y) { return actionName(g, x, y.t); })).join("");
+    return '<div class="fd-gap"><p class="fd-says"><b>' + (!one && es.length === 1 && !gs.length && !loose ? esc(nameOf(es[0].n)) + "</b>: <b>" : "") + (!one ? plural(ts.length, L("problem", "problema"), L("problems", "problemas")) : w ? esc(w[0]) : withCode(t[2])) + "</b> <small>" + L("in ", "en ") + "</small>" + file.name + "</p>" + file.box +
       (touched.length ? '<p class="fd-use"><b>' + L(touched.length === 1 ? "Feature: " : "Features: ", touched.length === 1 ? "Funcionalidad: " : "Funcionalidades: ") + "</b>" + touched.map(cardOf).join(", ") + "</p>" : '<p class="fd-use"><b>' + L("Feature: ", "Funcionalidad: ") + "</b>" + noOwner(x) + "</p>") +
-      where + (w ? '<p class="fd-use"><b>' + L("What you miss: ", "Qué te perdés: ") + "</b>" + esc(w[1]) + "</p>" : "") + usesHtml(use) +
+      where + miss + usesHtml(use) +
       unique(qs.map(function (q) { return q.w; }).filter(Boolean)).map(function (s) { return '<p class="fd-use"><b>' + L("You already answered: ", "Ya respondiste: ") + "</b>«" + esc(s) + "». " + L("If that means it is outside the project, say it with the button below.", "Si eso quiere decir que es de afuera del proyecto, decilo con el botón de abajo.") + "</p>"; }).join("") +
       (lead ? '<details class="fd-through"><summary>' + L("It shows in ", "Se nota en ") + lead + "</summary>" + links + "</details>" : "") +
-      '<div class="fd-task"><p class="fd-note">' + (w ? esc(w[2]) : withCode(t[3])) + '</p><div class="fd-actions">' + actionName(g, x, t) + (canBeOutside(x, t) ? opener(g, x, "outside:" + t[5], L("It is an external service", "Es un servicio externo")) : "") + (canBeLibrary(x, t) ? opener(g, x, "library", L("It is a library's", "Es de una librería")) : "") + (ED && brainOf(x) ? opener(g, x, "exclude:" + t[5], L("Leave out of the analysis", "Excluir del análisis")) : "") + buttonExplain(id, g, x, i, "gap") + (gapsRequested(x).length ? buttonAdd("a|" + x.to, [x], L("Request this file", "Pedir este archivo")) : "") + "</div></div>" + askHtml(id) + stillHtml(x, t) + (isOpen(g, x, "outside:" + t[5]) ? outsidePanel(x, t) : "") + (isOpen(g, x, "exclude:" + t[5]) ? excludePanel(x, t) : "") + (t[5] === "unresolved" && isOpen(g, x, "library") ? libraryPanel(x, t) : "") +
-      (open && open.g === g.k && open.to === x.to && open.what === t[0] && t[1] === 1 ? panel(x) : "") + "</div>";
+      '<div class="fd-task"><p class="fd-note">' + (!one ? L("Leaving out, explaining and requesting are for all of them.", "Excluir, explicar y pedir valen para todos.") : w ? esc(w[2]) : withCode(t[3])) + '</p><div class="fd-actions">' + acts + each(function (t) { return (canBeOutside(x, t) ? opener(g, x, "outside:" + t[5], L("It is an external service", "Es un servicio externo")) : "") + (canBeLibrary(x, t) ? opener(g, x, "library", L("It is a library's", "Es de una librería")) : ""); }) +
+      (ED && brainOf(x) ? opener(g, x, "exclude:" + kindsOf(ts), L("Leave out of the analysis", "Excluir del análisis")) : "") + buttonExplain(id, g, x, ts.map(function (y) { return y.i; }).join(","), "gap") + (gapsRequested(x).length ? buttonAdd("a|" + x.to, [x], L("Request this file", "Pedir este archivo")) : "") + "</div></div>" + askHtml(id) + unique(ts.map(function (y) { return stillHtml(x, y.t); })).join("") + each(function (t) {
+        return (isOpen(g, x, "outside:" + t[5]) ? outsidePanel(x, t) : "") + (t[5] === "unresolved" && isOpen(g, x, "library") ? libraryPanel(x, t) : "") + (open && open.g === g.k && open.to === x.to && open.what === t[0] && t[1] === 1 ? panel(x) : "");
+      }) + (isOpen(g, x, "exclude:" + kindsOf(ts)) ? excludePanel(x, ts.map(function (y) { return y.t; })) : "") + "</div>";
   }
+  var kindsOf = function (ts) { return ts.map(function (y) { return y.t[5]; }).join(","); };
   function outsideHtml(g) {
     var xs = outsideOf(g);
     if (!xs.length) return "";
@@ -744,9 +767,9 @@ export const FIDELITY_JS = String.raw`
   }
   // ---------- Left out of the analysis: a person said it is no gap (dec. 409) ----------
   // What is left out: an endpoint, with all its gaps, or this kind of gap in a method. Each one once.
-  function leavable(x, t) {
+  function leavable(x, ts) {
     var seen = {}, out = [];
-    (placesOf(t).length ? placesOf(t) : [{}]).forEach(function (q) {
+    ts.forEach(function (t) { (placesOf(t).length ? placesOf(t) : [{}]).forEach(function (q) {
       var ep = q.n && isA("endpoint")(q.n), about = q.c || (q.n ? idLocal(x, q.n) : "");
       var it = ep ? { endpoint: idLocal(x, q.n) } : { gap: t[5] }, k;
       if (!ep && q.s) it["in"] = q.s;
@@ -754,17 +777,17 @@ export const FIDELITY_JS = String.raw`
       k = JSON.stringify(it);
       if (seen[k]) return;
       seen[k] = true;
-      out.push({ it: it, says: ep ? "<code>" + esc(nameOf(q.n)) + "</code>" : (q.s ? "<code>" + esc(q.s) + "</code>" : esc(lastOf(parts(x).path))) + (q.n || q.c ? " → <code>" + esc(q.n ? nameOf(q.n) : q.c) + "</code>" : "") });
-    });
+      out.push({ it: it, says: ep ? "<code>" + esc(nameOf(q.n)) + "</code>" : (q.s ? "<code>" + esc(q.s) + "</code>" : esc(lastOf(parts(x).path))) + (q.n || q.c ? " → <code>" + esc(q.n ? nameOf(q.n) : q.c) + "</code>" : "") + (ts.length > 1 && !ep ? " <small>" + esc((words(t[5], 1) || [say(t)])[0].replace(/^1 /, "")) + "</small>" : "") });
+    }); });
     return out;
   }
-  function excludePanel(x, t) {
-    var xs = leavable(x, t), ep = xs.some(function (y) { return y.it.endpoint; });
+  function excludePanel(x, ts) {
+    var xs = leavable(x, ts), ep = xs.some(function (y) { return y.it.endpoint; });
     return '<div class="fd-edit sp-form"><p class="fd-note">' + L("It stops being a gap and leaves the measure: it counts neither as followed nor as missing. It stays listed below, and you can bring it back.", "Deja de ser un hueco y sale de la medida: no cuenta ni como seguido ni como pendiente. Queda en la lista de abajo y se puede volver a analizar.") +
       (ep ? " " + L("An endpoint leaves with all its gaps.", "Un endpoint sale con todos sus huecos.") : "") + "</p>" +
       (xs.length > 1 ? xs.map(function (y, i) { return '<label class="fd-pick"><input type="checkbox" id="fd-z-' + i + '" checked> <span>' + y.says + "</span></label>"; }).join("") : "<p>" + xs[0].says + "</p>") +
       '<label for="fd-z-why">' + L("Why (optional)", "Por qué (opcional)") + '</label><div class="fd-line"><input id="fd-z-why" type="text" maxlength="1000" autocomplete="off" placeholder="' + esc(L("It only says the server is alive", "Solo dice que el servidor está vivo")) + '"></div>' +
-      '<div class="fd-actions"><button type="button" class="button pri" data-action="exclude" data-a="' + esc(x.to) + '" data-kind="' + esc(t[5]) + '"' + (busy ? " disabled" : "") + ">" + L("Leave out", "Excluir") + "</button></div></div>";
+      '<div class="fd-actions"><button type="button" class="button pri" data-action="exclude" data-a="' + esc(x.to) + '" data-kind="' + esc(ts.map(function (t) { return t[5]; }).join(",")) + '"' + (busy ? " disabled" : "") + ">" + L("Leave out", "Excluir") + "</button></div></div>";
   }
   var excludedOf = function (g) { return [].concat.apply([], g.files.map(function (x) { return (x.z || []).map(function (q, i) { return { x: x, q: q, i: i }; }); })); };
   function excludedHtml(g) {
@@ -798,13 +821,16 @@ export const FIDELITY_JS = String.raw`
   function gapsHtml(g) {
     if (!g.bad.length) return g.p === null ? "" : '<p class="fd-ok">' + L("Complete: everything the index saw in this code was followed to the end.", "Completa: todo lo que el índice vio en este código lo siguió hasta el final.") + "</p>";
     // From the screen to the data, like the chain above. told: what is said once per file.
-    var told = {};
+    var told = {}, place_ = function (t) { for (var i = 0; i < CHAIN.length; i++) if (CHAIN[i][1].indexOf(t[0]) >= 0) return i; return CHAIN.length; };
     var out = CHAIN.map(function (e) {
       var xs = g.bad.filter(function (x) { return x.t.some(function (t) { return e[1].indexOf(t[0]) >= 0 && shown(t); }); });
       if (!xs.length) return "";
       var v = sumOf(g.files, e[1]);
       return "<h4>" + L(e[0][0], e[0][1]) + " <small>" + L(num(v[0]) + " of " + num(v[1]) + " followed", num(v[0]) + " de " + num(v[1]) + " seguidas") + "</small></h4>" + xs.map(function (x) {
-        return x.t.map(function (t, i) { return e[1].indexOf(t[0]) >= 0 && shown(t) ? gapHtml(g, x, t, i) : ""; }).join("") + (told[x.to] ? "" : (told[x.to] = true, explainedOf(x) + messageOf(x)));
+        // A file has one card, in the first link of the chain it lacks something in; the next ones say it is above.
+        if (told[x.to]) return '<p class="fd-note">' + L("Also ", "También ") + "<code>" + esc(lastOf(parts(x).path)) + "</code>" + L(": it is in its card, above.", ": está en su tarjeta, más arriba.") + "</p>";
+        told[x.to] = true;
+        return gapHtml(g, x, x.t.map(function (t, i) { return { t: t, i: i }; }).filter(function (y) { return shown(y.t); }).sort(function (a, b) { return place_(a.t) - place_(b.t) || a.i - b.i; })) + explainedOf(x) + messageOf(x);
       }).join("");
     }).join("");
     return "<h3>" + L("What you can't take for granted", "Qué no podés dar por cierto") + "</h3>" + (out || '<p class="fd-note">' + L("Its gaps do not match the filters.", "Sus huecos no coinciden con los filtros.") + "</p>");
@@ -1032,13 +1058,13 @@ export const FIDELITY_JS = String.raw`
     if (action === "all-see") { PD.stage("working"); return; }
     if (action === "all-list") { PD.add("fidelity", "t|"); return; }
     if (action === "explain") {
-      var gx = feats().filter(function (y) { return y.k === b.getAttribute("data-in"); })[0], ix = Number(b.getAttribute("data-i"));
+      var gx = feats().filter(function (y) { return y.k === b.getAttribute("data-in"); })[0], is = String(b.getAttribute("data-i")).split(",").map(Number), ix = is[0];
       if (!gx || !x) return;
-      var ask = b.getAttribute("data-of") === "outside" ? outsideOf(gx)[ix] : null, tx = x.t[ix];
+      var ask = b.getAttribute("data-of") === "outside" ? outsideOf(gx)[ix] : null, tx = is.map(function (i) { return x.t[i]; }).filter(Boolean);
       var lib = b.getAttribute("data-of") === "library" ? librariesOf(gx)[ix] : null;
       if (lib) { explain(gx, x, b.getAttribute("data-k"), "This call goes to a library" + (lib.q.w ? " (" + lib.q.w + ")" : "") + ".", [{ l: lib.q.l, s: lib.q.s, c: lib.q.c }]); return; }
       if (ask) explain(gx, x, b.getAttribute("data-k"), "This call goes to a service outside the project.", [ask.q]);
-      else if (tx) explain(gx, x, b.getAttribute("data-k"), tx[2] + ".", placesOf(tx), tx);
+      else if (tx.length) explain(gx, x, b.getAttribute("data-k"), "", [].concat.apply([], tx.map(placesOf)), tx);
       return;
     }
     if (action === "outside" || action === "inside") {
@@ -1049,7 +1075,7 @@ export const FIDELITY_JS = String.raw`
       return;
     }
     if (action === "exclude") {
-      var kd = b.getAttribute("data-kind"), tz = x.t.filter(function (t) { return t[5] === kd; })[0], zs = tz ? leavable(x, tz) : [];
+      var kd = String(b.getAttribute("data-kind")).split(","), zs = leavable(x, x.t.filter(function (t) { return kd.indexOf(t[5]) >= 0; }));
       leaveOut(x, zs.filter(function (y, i) { var c = zs.length > 1 ? elem("fd-z-" + i) : null; return !c || c.checked; }).map(function (y) { return y.it; }), value("fd-z-why"), false);
       return;
     }

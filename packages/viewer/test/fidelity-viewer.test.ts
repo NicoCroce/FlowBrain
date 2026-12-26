@@ -168,6 +168,45 @@ describe("Fidelity screen", () => {
     expect(start.list()).not.toContain('data-what="exclude');
   });
 
+  it("the gaps of a file go in one card, those of the same endpoint or method together, and the buttons once (dec. 410)", async () => {
+    const ep = (id: string) => ({ id: `back/svc-a:GET:${id}`, n: `GET ${id}`, t: "endpoint", c: 1, at: { method: "GET", path: id } });
+    const file = (to: string, t: unknown[]) => ({ ...row(1, `back/repo-api:src/${to}`, 0, [], { inputs: [0, 1], contract: [0, 1], calls: [0, 1], data: [0, 1] }, t as T[]) });
+    const same = file("index.ts", [["inputs", 0, "stops", "follow", [], "no_reach", [{ n: "back/svc-a:GET:/" }]], ["contract", 0, "untyped", "type it", [], "no_response", [{ n: "back/svc-a:GET:/" }]]]);
+    // From the data to the endpoint: the card goes in the first link, and the other one says where it is.
+    const mixed = file("mix.ts", [["data", 0, "no columns", "teach", [9], "no_columns", [{ l: 9, s: "Repo.save", n: "back/tbl" }]], ["calls", 1, "unknown", "say", [7], "unresolved", [{ l: 7, s: "Repo.save", c: "job.run" }]], ["inputs", 0, "stops", "follow", [], "no_reach", [{ n: "back/svc-a:GET:/x" }]]]);
+    const D = { brains: dataLocal.brains, nodes: [ep("/"), ep("/x"), { id: "back/tbl", n: "orders_t", t: "table", c: 1 }], features: [], edges: [], fidelity: { files: [same, mixed], uncertain: [], plan: dataLocal.fidelity.plan } };
+    const sent: Array<{ items?: unknown }> = [];
+    const v = mount(D, { editing: { token: "t" }, fetch: (_u, init) => { if (init.body) sent.push(JSON.parse(init.body)); return Promise.resolve({ ok: true, json: () => Promise.resolve({ change: true, written: "x", lines: ["a"] }) }); } });
+    v.open("__none");
+    const cards = v.list().split('<div class="fd-gap">').slice(1), [one, two] = cards as [string, string];
+    expect(cards).toHaveLength(2);
+    expect(one).toContain("<b>GET /</b>: <b>2 problems</b>");
+    expect(one.match(/fd-mark" aria-hidden="true">✕/g)).toHaveLength(2);
+    expect(one).toContain("It does not say what it returns.");
+    for (const a of ["explain", "resolve", "request"]) expect(one.match(new RegExp(`data-action="${a}"`, "g"))).toHaveLength(1);
+    expect(one.match(/The agent resolves it/g)).toHaveLength(1);
+    expect(two).toContain("<b>3 problems</b>");
+    // The method is told once, with its two problems, and the endpoint apart.
+    expect(two.match(/<code>Repo\.save<\/code>/g)).toHaveLength(1);
+    expect(two.match(/<ol class="fd-route">/g)).toHaveLength(2);
+    expect(v.list().match(/it is in its card, above/g)).toHaveLength(2);
+    // Leaving it out is for all of them: the endpoint once, and each gap of the method.
+    const what = "exclude:no_reach,unresolved,no_columns";
+    expect(two).toContain(`data-what="${what}"`);
+    v.touch({ "data-a": mixed.to, "data-action": "resolve", "data-what": what, "data-in": "__none" });
+    for (const i of [0, 1, 2]) v.check(`fd-z-${i}`, true);
+    v.touch({ "data-a": mixed.to, "data-action": "exclude", "data-kind": what.slice(8) });
+    await vi.waitFor(() => expect(sent.at(-1)?.items).toHaveLength(3));
+    expect(sent.at(-1)!.items).toEqual(expect.arrayContaining([{ endpoint: "svc-a:GET:/x" }, { gap: "unresolved", in: "Repo.save", about: "job.run" }, { gap: "no_columns", in: "Repo.save", about: "tbl" }]));
+    // And so is the prompt.
+    v.touch({ "data-a": same.to, "data-action": "explain", "data-k": `__none|${same.to}|0,1`, "data-in": "__none", "data-i": "0,1", "data-of": "gap" });
+    await vi.waitFor(() => expect(v.list()).toContain("close 2 gaps of the same file"));
+    expect(v.list()).toContain("These gaps (inputs, no_reach; contract, no_response)");
+    // Filtered by what a person resolves, the card has only that.
+    v.group("you");
+    expect(v.list()).not.toContain("3 problems");
+  });
+
   it("open, each gap says what cannot be taken for granted, where it is, what it touches and where it shows", () => {
     const v = mount(joined);
     v.open("pedidos");
@@ -288,8 +327,8 @@ describe("Fidelity screen", () => {
     expect(v.page()).not.toContain("<textarea");
     expect(v.page()).not.toContain("Copy");
     v.open("pedidos"); v.open("__none");
-    // Each gap has its "Request"; above, everything the list lacks.
-    expect(v.list().match(/data-action="request" data-type="fidelity" data-k="a\|/g)).toHaveLength(3);
+    // Each file has its "Request", whatever it lacks; above, everything the list lacks.
+    expect(v.list().match(/data-action="request" data-type="fidelity" data-k="a\|/g)).toHaveLength(2);
     expect(v.list()).toContain('data-k="l|" data-et="Request what the 2 files are missing"');
     v.touch({ "data-action": "request", "data-type": "fidelity", "data-k": "a|front/repo-web:src/api.ts" });
     expect(v.list()).toContain("✔ In the request");
@@ -366,7 +405,7 @@ describe("Fidelity screen", () => {
     expect(fixed.list()).not.toContain('data-action="resolve"');
     expect(fixed.list()).toContain("You resolve it");
     // Adding to the request needs no server: it comes out as .md.
-    expect(fixed.list().match(/data-action="request" data-type="fidelity" data-k="a\|/g)).toHaveLength(3);
+    expect(fixed.list().match(/data-action="request" data-type="fidelity" data-k="a\|/g)).toHaveLength(2);
     const served = mount(dataLocal, { editing: { token: "t", unapplied: ["back"] } });
     served.open("pedidos"); served.open("__none");
     expect(served.page()).not.toContain("read-only");
