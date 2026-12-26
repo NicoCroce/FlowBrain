@@ -79,7 +79,7 @@ export const SHELL_CSS = `
 .ho-hero { position: relative; height: 400px; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
 .ho-map { position: absolute; inset: 0; } .ho-txt { position: absolute; left: 20px; top: 18px; max-width: 320px; pointer-events: none; } .ho-txt p { margin: 4px 0 0; color: var(--mid); font-size: 13px; }
 .ho-go { position: absolute; left: 20px; bottom: 18px; }
-.ho-cols { margin-top: 20px; display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+.ho-cols { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
 .ho-card { min-width: 0; padding: 18px 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); } .page .ho-card h2 { margin: 0 0 12px; }
 .ho-card ul { list-style: none; margin: 0; padding: 0; }
 .ho-li { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding: 13px 0; border-top: 1px solid var(--border); }
@@ -299,10 +299,11 @@ export const SHELL_JS = String.raw`
   function showHome() {
     var n = 0, links = (D.connections || []).length, svcs = (D.nodes || []).filter(function (x) { if (inBrain(x.c)) n++; return x.t === "svc" && inBrain(x.c); }).length, xs = products();
     var nb = brain() ? 1 : BRAINS.length;
-    // What to do goes first; the map, below, is to look around.
-    home.innerHTML = '<section class="ho-card pt" id="ho-path"></section><section class="ho-hero"><div class="ho-map" id="ho-map"></div><div class="ho-txt"><h1>' + L("Your system", "Tu sistema") + "</h1><p>" +
+    // The system always opens Home; what to do comes right after.
+    home.innerHTML = '<section class="ho-hero"><div class="ho-map" id="ho-map"></div><div class="ho-txt"><h1>' + L("Your system", "Tu sistema") + "</h1><p>" +
       [nb > 0 ? pl(nb, "brain", "brains", "cerebro", "cerebros") : "", svcs ? pl(svcs, "service", "services", "servicio", "servicios") : "", pl(n, "piece", "pieces", "pieza", "piezas")].filter(Boolean).join(", ") + (links && !brain() ? L(" and how they connect", " y cómo se conectan") : "") + ". " + L("Tap a neuron to see what's inside.", "Tocá una neurona para ver qué hay adentro.") +
       '</p></div><a class="btn pri ho-go" href="#/graph" data-shell="map">' + L("Explore the 3D map", "Explorar el mapa 3D") + "</a></section>" +
+      '<section class="ho-card pt" id="ho-path"></section>' +
       '<div class="ho-cols"><section class="ho-card" style="flex:3 1 min(100%,440px)"><h2>' + L("Your changes", "Tus cambios") + '</h2><div id="ho-todo">' + todo() + "</div></section>" +
       '<section class="ho-card" style="flex:2 1 min(100%,320px)"><h2>' + L("Enter through the product", "Entrar por el producto") + "</h2>" + (xs.length
         ? "<ul>" + (ALL ? xs : xs.slice(0, SHOWN)).map(function (x) { return '<li class="ho-li"><a class="open" href="#/f/' + encodeURIComponent(x.id) + '"><b>' + esc(x.name) + "</b><p>" + (x.text ? esc(x.text) : L("No description yet.", "Todavía sin descripción.")) + "</p></a></li>"; }).join("") + "</ul>" +

@@ -2055,7 +2055,7 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Los tests que se piden son los que hacen falta para corregir:** las reglas del producto cuyos archivos aparecen en un import que rompe una regla o en los que cortan un ciclo. En un proyecto real son 19 de 143, por funcionalidad. Los ciclos que cierra un index no cuentan: alcanzan a casi todo el código.
    - **«Estable» lo define el proyecto.** Cada cosa se puede sacar y pasa a «Puede esperar», donde se sigue viendo. Por defecto esperan los archivos sin asociar, el resto de los tests y lo que va al revés de lo habitual. Se guarda en `stable`, en el `architecture.yaml` de cada cerebro que se sigue, y solo lo que difiere de lo habitual.
    - **Sin puntaje:** un paso está listo, tiene algo pendiente o no se pudo medir, y lo que no se midió nunca cuenta como listo.
-   - **No se perdió nada de Inicio:** las cinco cuentas de antes están en el camino, con sus enlaces; los PRs y la rama actual quedan en «Tus cambios». El camino va arriba del mapa.
+   - **No se perdió nada de Inicio:** las cinco cuentas de antes están en el camino, con sus enlaces; los PRs y la rama actual quedan en «Tus cambios». «Tu sistema» sigue siempre arriba y el camino va justo debajo (pedido del usuario).
    - `#/architecture/<tipo>` y `#/architecture/define` abren la pantalla en esa parte.
    - El camino se calcula en el visor; para el agente y la terminal, en el motor (dec. 408).
 408. **2026-12-26 · Un punto de partida: lo que hay se resuelve al ritmo de cada uno, lo nuevo no puede empeorarlo.** Cuarta etapa de las dec. 405 a 407. Sin esto, había que llegar a cero antes de poder frenar algo en CI.

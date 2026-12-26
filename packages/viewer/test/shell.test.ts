@@ -19,6 +19,12 @@ describe("the viewer's shell", () => {
     for (const id of ["home", "map-bar", "presets", "find-btn", "menu-btn", "menu-open", "shell-brain"]) expect(page.match(new RegExp(`id="${id}"`, "g"))).toHaveLength(1);
   });
 
+  it("Home always opens with the system, and the path to a stable project comes right after", () => {
+    const at = ["ho-hero\"", 'id="ho-path"', 'class="ho-cols"'].map((x) => SHELL_JS.indexOf(x, SHELL_JS.indexOf("home.innerHTML")));
+    expect(at.every((x) => x > 0)).toBe(true);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+  });
+
   it("is plain JavaScript that asks nothing from the network", () => {
     expect(() => new Function(SHELL_JS)).not.toThrow();
     for (const s of [SHELL_JS, SHELL_CSS]) { expect(s).not.toContain("`"); expect(s).not.toContain("${"); expect(s).not.toMatch(/https?:\/\//); }

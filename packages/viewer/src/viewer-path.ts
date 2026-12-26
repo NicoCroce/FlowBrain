@@ -9,7 +9,7 @@
  * backticks or `${`.
  */
 export const PATH_CSS = String.raw`
-.pt { margin: 0 0 20px; } .pt > p { margin: 0 0 14px; color: var(--mid); } .pt-next { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin: 0 0 8px; padding: 16px 18px; border: 1px solid var(--primary); border-radius: 10px; } .pt-next > div { flex: 1 1 320px; min-width: 0; } .pt-next small { color: var(--accent); font-weight: 600; } .pt-next b { display: block; font-size: 17px; } .pt-next p { margin: 2px 0 0; color: var(--mid); font-size: 13px; }
+.pt > p { margin: 0 0 14px; color: var(--mid); } .pt-next { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin: 0 0 8px; padding: 16px 18px; border: 1px solid var(--primary); border-radius: 10px; } .pt-next > div { flex: 1 1 320px; min-width: 0; } .pt-next small { color: var(--accent); font-weight: 600; } .pt-next b { display: block; font-size: 17px; } .pt-next p { margin: 2px 0 0; color: var(--mid); font-size: 13px; }
 .pt-worse { border-color: var(--bad); } .pt-worse small { color: var(--bad); }
 .pt-steps > li { display: flex; gap: 14px; padding: 14px 0; border-top: 1px solid var(--border); } .pt-steps > li:first-child { border-top: 0; } .pt-steps > li > div { flex: 1 1 auto; min-width: 0; } .pt-steps p { margin: 0; color: var(--mid); font-size: 13px; }
 .pt-dot { flex: none; width: 26px; height: 26px; border: 1px solid var(--field-border, var(--border)); border-radius: 50%; color: var(--mid); font-size: 13px; line-height: 24px; text-align: center; } .pt-dot.ok { border-color: var(--good); color: var(--good); } .pt-dot.now { border-color: var(--primary); background: var(--primary); color: #FFFFFF; }
