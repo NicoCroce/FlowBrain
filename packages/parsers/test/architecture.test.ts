@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { architecture, circles, compileDir, decideArchitecture, defineArchitecture, FilesSchema, findNode, proposeRules, vocabulary, loadContext, readArchitecture, type Context } from "@flowbrain/core";
+import { architecture, baselineText, circles, compileDir, decideArchitecture, defineArchitecture, editLimits, readBaseline, stablePath, takeBaseline, FilesSchema, findNode, proposeRules, vocabulary, loadContext, readArchitecture, type Context } from "@flowbrain/core";
 import { index, writeIndex } from "../src/index.js";
 
 /** How the code holds together: cycles, layers against the project's rules and central files (dec. 398). */
@@ -242,6 +242,53 @@ describe("cycles, layers and central files", () => {
     expect(read(defineArchitecture(words, { concept: "Licencia", confirm: true }).content).concepts![0]).not.toHaveProperty("proposed");
     expect(read(defineArchitecture(words, { concept: "Licencia", confirm: false }).content).concepts).toBeUndefined();
     expect(defineArchitecture(words, { concept: "Other", confirm: true }).change).toBe(false);
+  });
+
+  it("with a baseline, what was there is pending and what was not is new; it only shrinks", async () => {
+    const RULES = "cycles: forbid\nrules:\n  - { apart: 'src/features/{name}/**' }\n  - { from: domain, not: data }\n", clean = () => rm(join(dir, "brain/architecture-baseline.json"), { force: true });
+    try {
+      const before = await load(RULES), taken = takeBaseline(before, null, "2026-12-01");
+      expect(before.summary).not.toHaveProperty("newViolations");
+      expect([Object.values(taken.imports).flat().length, taken.cycles.map((c) => c.kind)]).toEqual([3, ["cycle", "cycle", "index", "index"]]);
+      await w("brain/architecture-baseline.json", baselineText(taken));
+      expect((await load(RULES)).summary).toMatchObject({ violations: 3, newViolations: 0, newCycles: 0 });
+      // As if that day there had been one import less, one that is gone, and a ring of two files.
+      const day = structuredClone(taken), says = "domain must not depend on data";
+      day.imports[says] = [`${at("domain/gone.ts")} -> ${at("data/r1.repository.ts")}`];
+      day.cycles = [{ kind: "cycle", files: [at("ring/a.ts"), at("ring/b.ts")] }, { kind: "index", files: [at("kit/index.ts")] }, { kind: "cycle", files: [at("whole/index.ts"), at("whole/x.ts")] }, { kind: "index", files: [at("ui/index.ts"), at("ui/layout.ts")] }];
+      await w("brain/architecture-baseline.json", baselineText(day));
+      const now = await load(RULES);
+      expect(now.violations.filter((v) => v.new).map((v) => v.ev)).toEqual([`${at("domain/order.ts")}#L1`]);
+      // The code's ring grew, so it is new; an index's circle that grew is not.
+      expect(now.cycles.filter((c) => c.new).map((c) => c.files[0])).toEqual([at("ring/a.ts")]);
+      expect(now.baseline).toEqual({ date: "2026-12-01", solved: 1 });
+      const less = takeBaseline(now, day, "2026-12-02");
+      expect(less.imports[says]).toBeUndefined();
+      expect(less.cycles).toHaveLength(3);
+      expect(takeBaseline(now, day, "2026-12-02", true)).toEqual({ ...taken, date: "2026-12-02" });
+      // An accepted one is neither new nor of the baseline.
+      const ok = await load(decideArchitecture(RULES, { imports: [`${at("domain/order.ts")} -> ${at("data/save.repository.ts")}`], rule: says, why: "x" }).content);
+      expect(ok.summary.newViolations).toBe(0);
+      const next = stablePath(await loadContext(join(dir, "brain")));
+      expect(next.next).toMatchObject({ ask: "worse", count: 1 });
+      expect(next.then.map((x) => x.ask)).toEqual(expect.arrayContaining(["rule", "cycle", "index"]));
+      await w("brain/architecture-baseline.json", "{}");
+      const bad = await load(RULES);
+      expect(bad.notices.join()).toContain("architecture-baseline.json: it is not a baseline");
+      expect(bad).not.toHaveProperty("baseline");
+      expect(() => readBaseline("[")).toThrow();
+    } finally { await clean(); }
+    expect(stablePath(await loadContext(join(dir, "brain"))).notices.join()).toContain("no baseline");
+  });
+
+  it("each file knows its rules, by folder where they agree, for the notice before an edit", async () => {
+    await load("rules:\n  - { from: domain, not: data, why: no database }\n  - { from: 'src/ring/a.ts', not: 'src/ring/d.ts' }\n");
+    const l = editLimits(await loadContext(join(dir, "brain")))!, r = l.repos["repo-api"]!, of = (s: number | undefined) => l.sets[s!];
+    expect(l.rules[0]).toEqual({ says: "domain must not depend on data", why: "no database" });
+    expect([of(r.folders["src/domain"]), of(r.folders["src/data"]), of(r.files["src/ring/a.ts"])]).toEqual([[0], [], [1]]);
+    expect(r.files).not.toHaveProperty("src/domain/order.ts");
+    await load(null);
+    expect(editLimits(await loadContext(join(dir, "brain")))).toBeNull();
   });
 
   it("what a stable project asks: only what differs from the default is written", () => {

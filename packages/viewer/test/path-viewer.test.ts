@@ -69,6 +69,15 @@ describe("the path to a stable project", () => {
     expect(mount(calm, { editing: null, zero: (k) => (k === "drafts" ? { ok: false, says: "x" } : { ok: true, says: "" }) }).html).toContain("It is stable");
   });
 
+  it("what got worse goes before everything, and without a baseline it says so", () => {
+    const worse = { ...project(), structure: [structure(0, { v: [{ ...broken[0], w: 1 }], bl: { date: "2026-12-01", solved: 0 } }), structure(1, { bl: { date: "2026-12-01", solved: 0 } })] };
+    const { html } = mount(worse, { counts: { fidelity: 3 } });
+    expect(nextOf(html)).toBe("Undo what got worse");
+    expect(html).toContain("1 new problem since the baseline");
+    expect(html).not.toContain("take today as the baseline");
+    expect(mount(project()).html).toContain("take today as the baseline");
+  });
+
   it("speaks of the brain that is followed", () => {
     expect(mount(project(), { brain: 1 }).html).toContain("It is stable");
   });

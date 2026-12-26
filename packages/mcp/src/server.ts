@@ -15,6 +15,7 @@ import {
   QueryError,
   contractOf,
   drift,
+  stablePath,
   specs,
   fidelity,
   unassigned,
@@ -189,6 +190,7 @@ export const INSTRUCTIONS = [
   "- Neighbors of a node by relation type: walk_graph.",
   "- What a feature must satisfy (business and product requirements), which file satisfies it and which test verifies it: specs.",
   "- Which layer may depend on which, the project's architecture rules and who breaks them, import cycles and the files most of the code leans on: architecture.",
+  "- What to do next for the project to be stable, and in which order: next_step.",
   "- Which files belong to no feature and which one each should be assigned to: unassigned.",
   "- How reliable what the graph says about a file or a feature is, and what is missing: fidelity (coverage: how much was read and linked; confidence: how sure the linked relations are, by origin; check both).",
   "Two different axes on every piece of code: `layer` is its architecture layer (entry: controllers, routes; logic: services, use cases, handlers; domain: entities, types; data: repositories, clients, adapters; interface: UI components; no_layer: could not be determined, never forced into one) and `depth` is how many hops it is from the piece you asked about, the fewest (the same number in walk, traceability, who_calls and impact, whatever the order the calls are written in). Summaries (`summary`) count by both.",
@@ -463,7 +465,7 @@ export function createServer(get: () => Promise<Context>, multi?: Multi, log?: S
     "architecture",
     {
       description:
-        "How the code of a brain holds together, from its imports: `violations` of the layer rules the project declares (`architecture.yaml`), `cycles` of files that import each other (`example`: a short one, import by import; `cut`: imports that undo it; `onlyTypes`: harmless when it runs; `onlyThrough`: only those index files close it, import the file itself), `layers` (which depends on which), `suggested` (dependencies against the project's own habit: not a rule, ask a person) and `central` (the files most of the code leans on). What carries `accepted` was left as it is by a person, for that reason: do not fix it nor copy it elsewhere. `proposed` are rules nobody wrote and the code keeps today: follow them, but only a person makes one a rule. Ask it before adding a dependency between layers or modules, and before changing a file of `central`.",
+        "How the code of a brain holds together, from its imports: `violations` of the layer rules the project declares (`architecture.yaml`), `cycles` of files that import each other (`example`: a short one, import by import; `cut`: imports that undo it; `onlyTypes`: harmless when it runs; `onlyThrough`: only those index files close it, import the file itself), `layers` (which depends on which), `suggested` (dependencies against the project's own habit: not a rule, ask a person) and `central` (the files most of the code leans on). What carries `accepted` was left as it is by a person, for that reason: do not fix it nor copy it elsewhere. `proposed` are rules nobody wrote and the code keeps today: follow them, but only a person makes one a rule. With a `baseline`, `new` marks what was not there that day: if it is yours, undo it. Ask it before adding a dependency between layers or modules, and before changing a file of `central`.",
       inputSchema: {
         repo: z.string().min(1).optional().describe("only one repo (`repo-x`); by default, all those of the brain"),
         ...budget,
@@ -471,6 +473,17 @@ export function createServer(get: () => Promise<Context>, multi?: Multi, log?: S
       },
     },
     async (a) => run("architecture", a, (ctx, args) => architecture(ctx, args)),
+  );
+
+  server.registerTool(
+    "next_step",
+    {
+      description:
+        "What to do next for this project to be stable, in the order that makes each step safer: first what got worse since the baseline, then understand it, define what is right, protect with tests what fixing would move, and fix it. `next` is the one to do now (`count`, `what` it is, `how` to see and solve it), `then` the rest in order, `canWait` what this project decided does not hold it back, `rules` the product rules to test before moving that code. Ask it when the person asks what to improve, where to start or whether the project is ready for a new change. How far to go is theirs to say: show the plan and wait.",
+      inputSchema: { ...budget, ...brainParam },
+    },
+    // With a registry the path is worked out with what crosses between brains (multi).
+    async (a) => run("next_step", a, (ctx) => (multi ? {} : { path: stablePath(ctx) })),
   );
 
   server.registerTool(

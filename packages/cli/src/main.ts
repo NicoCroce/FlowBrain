@@ -37,6 +37,9 @@ import {
   QueryError,
   contractOf,
   drift,
+  stablePath,
+  type StableAnswer,
+  type StableAsk,
   feature,
   impactOf,
   infra,
@@ -67,6 +70,8 @@ import {
   brainFlag,
 } from "@flowbrain/core";
 import { createMulti } from "@flowbrain/mcp";
+import { listDrafts } from "./drafts.js";
+import { saveBaseline } from "./editing.js";
 import { annotate, BUDGET_HOOK, TARGETS, writeRules, generateRules, hookSessionEnd, hookUserPromptSubmit, severalBrainsContext, repoName, repoOf, type Target } from "@flowbrain/hooks";
 import { draftDir } from "@flowbrain/indexer";
 import { INDEX_COPY, indexCopyCommand, startedAs } from "./changes/apart.js";
@@ -205,9 +210,12 @@ Commands:
   impact <piece>                           what is affected if a table, endpoint, service, feature or symbol changes
   risk [file...] [--diff <file|->]        scope of a change: from a diff (git diff | flowbrain risk --diff -) or touched
          [--repo <repo-id>]                 files, which features, endpoints, screens, tables and repos it reaches
+  next [--json]                            what to do next for the project to be stable, and what comes after
   architecture [--repo <repo-id>] [--check]  rules of architecture.yaml and who breaks them, import cycles, which layer
                                             depends on which and the most used files; --check prints only what breaks
-                                            a rule and exits with 1 if anything does (for CI)
+                                            a rule and exits with 1 if anything does (for CI);
+                                            --baseline keeps what is pending today, and then --check fails only for
+                                            what is new (--all: for everything)
   pr [number] [--json] [--publish]         what the pull request of this branch reaches, and which other open ones touch
                                             the same: git cannot join them, both change a function, or one changes what
                                             the other uses. Reads GitHub and Bitbucket; the index has to be of this
@@ -364,6 +372,7 @@ Comandos:
   impact <pieza>                           qué se ve afectado si cambia una tabla, endpoint, servicio, feat o símbolo
   risk [archivo...] [--diff <archivo|->]  alcance de un cambio: desde un diff (git diff | flowbrain risk --diff -) o archivos
          [--repo <repo-id>]                 tocados, qué funcionalidades, endpoints, pantallas, tablas y repos alcanza
+  next [--json]                            qué hacer ahora para que el proyecto quede estable, y qué sigue
   architecture [--repo <repo-id>] [--check]  reglas de architecture.yaml y quién las rompe, ciclos de imports, qué capa
                                             depende de cuál y los archivos más usados; --check muestra solo lo que
                                             rompe una regla y sale con 1 si algo la rompe (para CI)
@@ -538,6 +547,7 @@ export async function execute(
         types: { type: "string" },
         limit: { type: "string" },
         check: { type: "boolean" },
+        baseline: { type: "boolean" },
         verbs: { type: "string" },
         direction: { type: "string" },
         depth: { type: "string" },
@@ -952,6 +962,19 @@ export async function execute(
         throw e;
       }
     }
+    if (command === "next") {
+      const { brain: only } = o, multi = registryRoot ? createMulti(registryRoot, { cwd }) : null, all: Array<{ brain: string | null; path: StableAnswer }> = [];
+      for (const b of multi ? (await readRegistry(registryRoot!)).brains.filter((x) => !only || x.name === only) : [{ name: null, root }]) {
+        const drafts = (await listDrafts({ name: b.name ?? "", root: b.root })).length;
+        if (!multi) all.push({ brain: null, path: stablePath(await loadContext(b.root), { drafts }) });
+        else {
+          const c = await multi.resolve(b.name!);
+          all.push({ brain: b.name, path: ((await c.annotate("next_step", { drafts }, {})) as { path: StableAnswer }).path });
+        }
+      }
+      if (only && !all.length) throw new QueryError("invalid_parameter", L(`brain does not exist: ${only}`, `no existe el cerebro: ${only}`));
+      return { code: 0, stdout: o.json ? stringifyCanonical(all.length === 1 ? { ...all[0]!.path, ...(all[0]!.brain ? { brain: all[0]!.brain } : {}) } : Object.fromEntries(all.map((x) => [x.brain, x.path]))) : all.map((x) => nextText(x.path, all.length > 1 ? x.brain : null)).join("\n"), stderr: "" };
+    }
     if (command === "searches") return { code: 0, stdout: await searches(root, positionals.slice(1), { json: o.json === true, env }), stderr: "" };
     if (command === "parity" && registryRoot) {
       // With a registry, each side can be in its own brain (`brain/svc-x`, or `brain` if it has a single service).
@@ -1335,7 +1358,13 @@ export async function execute(
       }
       case "architecture": {
         const r = architecture(ctx, q("architecture", { ...opt("repo", o.repo), ...opt("budget_tokens", common.budget_tokens) }));
-        if (o.check) return architectureCheck(r);
+        if (o.baseline) {
+          if (o.repo) throw new QueryError("invalid_parameter", L("the baseline is of the whole brain, not of one repo", "el punto de partida es de todo el cerebro, no de un repo"));
+          const b = await saveBaseline(root, ctx, o.all === true);
+          if (b.change) await compileDirWithViewer(root);
+          return { code: 0, stderr: "", stdout: `${b.change ? L("baseline saved", "punto de partida guardado") : L("the baseline was already like that", "el punto de partida ya estaba así")}: ${b.path} (${L(`${b.taken} pending`, `${b.taken} pendientes`)})\n${b.left ? L(`${b.left} new since then did not go in: undo them, or take everything there is today with --baseline --all\n`, `${b.left} nuevos desde entonces no entraron: deshacelos, o tomá todo lo que hay hoy con --baseline --all\n`) : ""}` };
+        }
+        if (o.check) return architectureCheck(r, o.all === true);
         result = r;
         break;
       }
@@ -1455,13 +1484,17 @@ export function errorMessage(e: unknown, env: NodeJS.ProcessEnv = process.env): 
 /** The query commands of the final `switch` of `execute`: those that load the graph. One that is not there does not exist. */
 const QUERIES = new Set(["architecture", "search", "traverse", "contract", "trace", "path", "feature", "flow", "screen", "callers", "impact", "risk", "parity", "specs", "unassigned", "fidelity", "calls", "coverage", "drift", "infra", "eval", "context"]);
 
-/** `architecture --check`: what breaks a rule, one per line, for a person or a CI job to read. */
-function architectureCheck(r: ArchitectureAnswer): { code: number; stdout: string; stderr: string } {
-  const banned = r.cycles.filter((c) => !c.onlyTypes && c.accepted === undefined && cyclesOf({ noCycles: r.noCycles ?? [], ...(r.okCycles ? { okCycles: r.okCycles } : {}) }, c.repo) === "forbid");
+/**
+ * `architecture --check`: what breaks a rule, one per line, for a person or a CI job to read. With a baseline, only what was not
+ * there that day, and a new cycle of the code too even if no rule forbids them (`whole`: as if there was none).
+ */
+function architectureCheck(r: ArchitectureAnswer, whole = false): { code: number; stdout: string; stderr: string } {
+  const since = whole ? null : r.baseline, forbids = (c: { repo: string }) => cyclesOf({ noCycles: r.noCycles ?? [], ...(r.okCycles ? { okCycles: r.okCycles } : {}) }, c.repo) === "forbid";
+  const banned = r.cycles.filter((c) => !c.onlyTypes && c.accepted === undefined && (since ? !!c.new && (!c.onlyThrough || forbids(c)) : forbids(c)));
   const broken = r.notices.filter((n) => n.startsWith("rule not applied"));
   const lines = [
     ...r.rules.flatMap((x, i) => {
-      const mine = r.violations.filter((v) => v.rule === i && v.accepted === undefined);
+      const mine = r.violations.filter((v) => v.rule === i && v.accepted === undefined && (!since || v.new));
       return mine.length ? [`${x.says}${x.why ? ` (${x.why})` : ""}`, ...mine.map((v) => `  ${v.ev} → ${v.to}${v.types ? L(" (only types)", " (solo tipos)") : ""}`)] : [];
     }),
     ...banned.flatMap((c) => [L(`cycle of ${c.files.length} files`, `ciclo de ${c.files.length} archivos`), ...c.example.map((e) => `  ${e.ev} → ${e.to}`)]),
@@ -1469,8 +1502,36 @@ function architectureCheck(r: ArchitectureAnswer): { code: number; stdout: strin
       ? L(`rules: ${r.rules.length}, violations: ${r.summary.violations}, forbidden cycles: ${banned.length}`, `reglas: ${r.rules.length}, incumplimientos: ${r.summary.violations}, ciclos prohibidos: ${banned.length}`) + (r.summary.acceptedViolations ? L(`, accepted by the project: ${r.summary.acceptedViolations}`, `, aceptados por el proyecto: ${r.summary.acceptedViolations}`) : "")
       : L("the project declares no rules: write them in architecture.yaml, in the brain's folder", "el proyecto no declara reglas: se escriben en architecture.yaml, en la carpeta del cerebro"),
   ];
+  const failing = since ? r.summary.newViolations! : r.summary.violations;
+  if (since) lines.push(L(`new since the baseline of ${since.date}: ${failing + banned.length}; what was already there does not fail (--all: count everything)`, `nuevos desde el punto de partida del ${since.date}: ${failing + banned.length}; lo que ya estaba no hace fallar (--all: contar todo)`));
   // A rule that could not be read would pass in silence.
-  return { code: r.summary.violations || banned.length || broken.length ? 1 : 0, stdout: lines.join("\n") + "\n", stderr: r.notices.map((n) => `${L("warning", "aviso")}: ${n}\n`).join("") };
+  return { code: failing || banned.length || broken.length ? 1 : 0, stdout: lines.join("\n") + "\n", stderr: r.notices.map((n) => `${L("warning", "aviso")}: ${n}\n`).join("") };
+}
+
+/** What each step of the path is called for a person; the same words as Home. */
+const ASK_WORDS = (n: number): Record<StableAsk | "worse", string> => {
+  const w = (en1: string, en2: string, es1: string, es2: string) => (n === 1 ? L(en1, es1) : L(en2, es2));
+  return {
+    worse: w("new problem since the baseline", "new problems since the baseline", "problema nuevo desde el punto de partida", "problemas nuevos desde el punto de partida"),
+    fidelity: w("file with something not understood", "files with something not understood", "archivo con algo sin entender", "archivos con algo sin entender"), drafts: w("draft to review", "drafts to review", "borrador por revisar", "borradores por revisar"),
+    define: w("rule proposed to decide", "rules proposed to decide", "regla propuesta por decidir", "reglas propuestas por decidir"), layers: w("file whose layer nobody decided", "files whose layer nobody decided", "archivo con una capa que nadie decidió", "archivos con una capa que nadie decidió"),
+    words: w("word proposed to confirm", "words proposed to confirm", "palabra propuesta por confirmar", "palabras propuestas por confirmar"), unassigned: w("file with no feature", "files with no feature", "archivo sin asociar", "archivos sin asociar"),
+    near: w("rule without a test in the code that will be fixed", "rules without a test in the code that will be fixed", "regla sin test en el código que hay que corregir", "reglas sin test en el código que hay que corregir"), specs: w("other rule without a test", "other rules without a test", "otra regla sin test", "otras reglas sin test"),
+    rule: w("import that breaks a rule", "imports that break a rule", "import que rompe una regla", "imports que rompen una regla"), cycle: w("import cycle", "import cycles", "ciclo de imports", "ciclos de imports"), contracts: w("contract that doesn't add up", "contracts that don't add up", "contrato sin cerrar", "contratos sin cerrar"),
+    index: w("cycle closed by an index", "cycles closed by an index", "ciclo que cierra un index", "ciclos que cierra un index"), habit: w("dependency against the usual direction", "dependencies against the usual direction", "dependencia al revés de lo habitual", "dependencias al revés de lo habitual"),
+  };
+};
+/** `flowbrain next`: the path to a stable project, for a person. */
+function nextText(p: StableAnswer, brain: string | null): string {
+  const say = (x: { ask: StableAsk | "worse"; count: number }) => `${x.count} ${ASK_WORDS(x.count)[x.ask]}`;
+  return [
+    ...(brain ? [`== ${brain} ==`] : []),
+    p.next ? `${L("Next", "Lo próximo")}: ${say(p.next)}` : L("It is stable, by what this project asks.", "Está estable, según lo que pide este proyecto."),
+    ...(p.then.length ? [`${L("Then", "Después")}: ${p.then.map(say).join(", ")}`] : []),
+    ...(p.canWait.length ? [`${L("It can wait", "Puede esperar")}: ${p.canWait.map(say).join(", ")}`] : []),
+    p.baseline ? L(`Baseline of ${p.baseline.date}: ${p.baseline.solved} solved since.`, `Punto de partida del ${p.baseline.date}: ${p.baseline.solved} resueltos desde entonces.`) : L("Without a baseline nothing stops it from getting worse: flowbrain architecture --baseline", "Sin un punto de partida nada frena que empeore: flowbrain architecture --baseline"),
+    "",
+  ].join("\n");
 }
 
 const PATH_USAGE = () => L("usage: flowbrain path <from> <to>", "uso: flowbrain path <desde> <hasta>");

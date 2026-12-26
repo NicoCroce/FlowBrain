@@ -1,6 +1,6 @@
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { ARCHITECTURE_FILE, architecture, brainFileParts, CYCLES_RULE, decideArchitecture, defineArchitecture, importKey, isStableAsk, type ArchitectureDecision, writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, IS_PRODUCT, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecsStatus, unconfirmCase, decideFinding, type RuleResult, markCaseProblem, markManualTest, markSpecProblem, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, REGISTRY_FILE, interpretRegistry, externalOf, externalCalls, markExternal, removeLibrary, type Brain, type Context, type Registry } from "@flowbrain/core";
+import { BASELINE_FILE, baselineText, readBaseline, takeBaseline, ARCHITECTURE_FILE, architecture, brainFileParts, CYCLES_RULE, decideArchitecture, defineArchitecture, importKey, isStableAsk, type ArchitectureDecision, writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, IS_PRODUCT, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecsStatus, unconfirmCase, decideFinding, type RuleResult, markCaseProblem, markManualTest, markSpecProblem, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, REGISTRY_FILE, interpretRegistry, externalOf, externalCalls, markExternal, removeLibrary, type Brain, type Context, type Registry } from "@flowbrain/core";
 import { compileDirWithViewer } from "@flowbrain/viewer";
 import { saidKey } from "./questions.js";
 
@@ -32,6 +32,8 @@ export type Edit =
   | { type: "define"; brain: string; rule?: string; repo?: string; concept?: string; decision: "yes" | "no" | "undo"; why?: string }
   /** Whether a stable project asks for this or it can wait (`STABLE_ASKS`), in `architecture.yaml` (dec. 407). */
   | { type: "stable"; brain: string; ask: string; asked: boolean }
+  /** Take the baseline: what is pending today is not new (dec. 408). With one already there it only drops what was solved, unless `all`. */
+  | { type: "baseline"; brain: string; all?: boolean }
   /** Declare the path of an HTTP call that the index saw but could not route. */
   | { type: "http"; brain: string; file: string; line: number; method: string; path: string }
   /** Declare which method a call goes to that the index could not attribute. */
@@ -156,6 +158,24 @@ export async function fileCode(registry: Registry, brainName: unknown, idFile: u
 }
 
 /** Validates an edit against the brain's index and writes it. When adding code, it also recompiles. */
+/** Writes `architecture-baseline.json`. `left`: how many new things it did not take in. The date is the one of the last time something changed. */
+export async function saveBaseline(root: string, ctx: Context, all: boolean): Promise<{ path: string; change: boolean; taken: number; left: number }> {
+  const path = await pathInside(root, BASELINE_FILE), text = await readFile(path, "utf8").catch(() => null);
+  if (!ctx.code) throw invalid("there is no code index: nothing to take a baseline of");
+  let previous: ReturnType<typeof readBaseline> | null = null;
+  try {
+    previous = text === null ? null : readBaseline(text);
+  } catch (e) {
+    // Broken, it says nothing of what was there: only taking it all again fixes it, and that is asked for.
+    if (!all) throw invalid(`${BASELINE_FILE}: ${(e as Error).message}; take it again whole`);
+  }
+  const now = architecture(ctx), next = takeBaseline(now, previous, new Date().toISOString().slice(0, 10), all);
+  const count = (b: typeof next) => Object.values(b.imports).reduce((n, x) => n + x.length, 0) + b.cycles.length;
+  const change = !previous || JSON.stringify([previous.imports, previous.cycles]) !== JSON.stringify([next.imports, next.cycles]);
+  if (change) await writeAtomic(path, baselineText(next));
+  return { path, change, taken: count(next), left: all ? 0 : (now.summary.newViolations ?? 0) + (now.summary.newCycles ?? 0) };
+}
+
 export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
   const c = brainOf(registry, ed?.brain);
   const ctx = await loadContext(c.root);
@@ -327,6 +347,12 @@ export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
     }
     if (change) await compileDirWithViewer(c.root);
     return { written: rel(next[0]?.[0] ?? target), change, missingReindex: false, message: !change ? "Nothing changed: it was already like that." : why === null ? `It is pending again. Brain ${c.name} was recompiled.` : `It stays as it is, and the reason is written down. Brain ${c.name} was recompiled.` };
+  }
+
+  if (ed.type === "baseline") {
+    const r = await saveBaseline(c.root, ctx, ed.all === true);
+    if (r.change) await compileDirWithViewer(c.root);
+    return { written: rel(r.path), change: r.change, missingReindex: false, message: r.change ? `Baseline of ${c.name} saved.` : "Nothing changed: it was already like that." };
   }
 
   if (ed.type === "stable") {

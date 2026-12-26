@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { loadArchitecture, readExtractorReports, warn, loadNotProduct, compileDir, maskSecrets, sourcesContext, type Progress, drift, filesFidelity, viewerCalls, type ViewerCalls, viewerSymbols, type ViewerCode, type Contract, type Crossing, type ConnectionSummary, type CrossTraces, type Outputs } from "@flowbrain/core";
+import { editLimits, LIMITS_FILE, loadArchitecture, readExtractorReports, warn, loadNotProduct, compileDir, maskSecrets, sourcesContext, type Progress, drift, filesFidelity, viewerCalls, type ViewerCalls, viewerSymbols, type ViewerCode, type Contract, type Crossing, type ConnectionSummary, type CrossTraces, type Outputs } from "@flowbrain/core";
 import { renderBrainsViewer, type ViewerBrain, type ByPackage } from "./brains.js";
 import { renderViewer, viewerStructure, type ViewerContract, type ViewerDrift, type ViewerFidelity } from "./viewer.js";
 
@@ -34,7 +34,7 @@ export const compileDirWithViewer = (root: string, progress?: Progress) =>
     const parsed = contracts.map((c) => JSON.parse(c) as Contract);
     if (!files.length) {
       warn(progress, { stage: "viewer" });
-      return viewer(s, undefined, undefined, undefined, parsed);
+      return { ...(await viewer(s, undefined, undefined, undefined, parsed)), [LIMITS_FILE]: "null\n" };
     }
     warn(progress, { stage: "fidelity" });
     const rules = await loadArchitecture(root);
@@ -43,7 +43,8 @@ export const compileDirWithViewer = (root: string, progress?: Progress) =>
     const fidelity = { ...filesFidelity(ctx, { notProduct: notProduct }), extractors: await readExtractorReports(root), structure: viewerStructure(ctx) };
     const driftViewer = drift(ctx, { budget_tokens: null, notProduct: notProduct }) as unknown as ViewerDrift;
     warn(progress, { stage: "viewer" });
-    return viewer(s, fidelity, driftViewer, viewerSymbols(ctx), parsed, viewerCalls(ctx));
+    // The rules of each file, for the notice before an edit: that hook runs in milliseconds and never loads the graph.
+    return { ...(await viewer(s, fidelity, driftViewer, viewerSymbols(ctx), parsed, viewerCalls(ctx))), [LIMITS_FILE]: `${JSON.stringify(editLimits(ctx))}\n` };
   }, progress);
 
 /** Viewer page for several brains. */

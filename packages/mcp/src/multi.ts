@@ -11,6 +11,7 @@ import { readGraph,
   externalCalls,
   type External,
   drift,
+  stablePath,
   crossDriftOf,
   fidelity,
   type FidelityParams,
@@ -408,6 +409,10 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
           const packages = r.brains.length > 1 ? await byPackages(r, c.name, inResponse) : {};
           // Drift is redone with what crosses: without that, everything a front end calls shows up as "no endpoint".
           // What a person answered about its calls counts with a single brain too: a service outside the project is not a gap.
+          if (tool === "next_step") {
+            const said = answeredCalls(ctx, c.name, r), x = r.brains.length > 1 ? await crossOf(r, c.name) : null, drafts = (args as { drafts?: number }).drafts;
+            return { path: stablePath(ctx, { ...(drafts === undefined ? {} : { drafts }), drift: { external: said.external, ...(x ? { cross: x } : {}) }, fidelity: { answered: said, ...(x ? { cross: new Set([...x.outgoing.keys(), ...(x.internal ?? [])]) } : {}) } }) };
+          }
           const answered = tool === "drift" || tool === "fidelity" ? answeredCalls(ctx, c.name, r) : null;
           if (tool === "drift" && (r.brains.length > 1 || answered!.external.size)) return { ...drift(ctx, { ...(args as { node?: string; budget_tokens?: number | null }), external: answered!.external, ...(r.brains.length > 1 ? { cross: await crossOf(r, c.name) } : {}) }), ...packages };
           // Fidelity too, with the viewer's rule: a call that another brain serves or that is internal counts as joined, and one

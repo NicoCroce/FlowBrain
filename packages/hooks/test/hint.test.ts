@@ -13,10 +13,11 @@ interface Hint {
   asQuery(text: unknown): string | null;
   shellCommands(text: string): string[][];
   hold(entry: object, o: { root?: string | null; state: string; now?: number }): string | null;
+  limitsText(entry: object, o: { root?: string | null; state: string }): string | null;
   readBrains(folder: string): Array<{ name: string; root: string; repos: string[] }>;
 }
 const SCRIPT = fileURLToPath(new URL("../src/hint.mjs", import.meta.url));
-const { hint, classify, asQuery, shellCommands, readBrains, hold } = (await import(/* @vite-ignore */ SCRIPT)) as Hint;
+const { hint, classify, asQuery, shellCommands, readBrains, hold, limitsText } = (await import(/* @vite-ignore */ SCRIPT)) as Hint;
 
 let dir: string, api: string, state: string;
 const MIN = 60_000;
@@ -220,5 +221,31 @@ describe("the first edit of a request waits until the agent says what it underst
     const r = run(edit(t));
     expect(r.status).toBe(0);
     expect((JSON.parse(r.stdout) as { hookSpecificOutput: object }).hookSpecificOutput).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" });
+  });
+
+  it("before an edit, says the architecture rules of that file, once per set of rules (dec. 408)", async () => {
+    const limits = { version: 1, rules: [{ says: "domain must not depend on data", why: "x".repeat(400) }, { says: "logic must not depend on entry" }], sets: [[], [0], [0, 1]], repos: { "repo-api": { root: "../../repos/api", folders: { "": 0, src: 0, "src/domain": 1 }, files: { "src/refund.ts": 2 } } } };
+    const write = (x: unknown) => writeFile(join(dir, ".flowbrain/api/_build/limits.json"), JSON.stringify(x));
+    const say = (file: string, extra: object = {}) => limitsText(pre("Edit", { file_path: join(api, file) }, extra), { state });
+    expect(say("src/refund.ts")).toBeNull(); // Compiled by an earlier version: there is no file.
+    await write(limits);
+    const t = say("src/refund.ts")!;
+    expect(t).toContain("domain must not depend on data");
+    expect(t).toContain("logic must not depend on entry");
+    expect(t).toContain("brain `api`");
+    expect(t).not.toContain("x".repeat(201));
+    expect(t).not.toMatch(/\b(must always|never|before you)\b/i);
+    expect(say("src/refund.ts")).toBeNull();
+    // A file that is not there yet takes its folder's, or the closest one's.
+    expect(say("src/domain/new/deep.ts")).toContain("deep.ts");
+    expect(say("src/domain/other.ts")).toBeNull(); // The same set of rules, already told.
+    expect(say("src/domain/other.ts", { agent_id: "sub" })).not.toBeNull();
+    expect([say("src/plain.ts"), say("notes.md"), say("src/domain/a.test.ts", { session_id: "s9" }), limitsText(pre("Read", { file_path: join(api, "src/refund.ts") }, { session_id: "s9" }), { state })]).toEqual([null, null, null, null]);
+    await write(null);
+    expect(say("src/refund.ts", { session_id: "s8" })).toBeNull();
+    // Through the script, as the agent gets it.
+    await write(limits);
+    const r = spawnSync(process.execPath, [SCRIPT], { input: JSON.stringify(pre("Write", { file_path: join(api, "src/refund.ts") }, { session_id: "s7" })), encoding: "utf8", env: { ...process.env, FLOWBRAIN_HINTS_DIR: state } });
+    expect(JSON.parse(r.stdout).hookSpecificOutput).toEqual({ hookEventName: "PreToolUse", additionalContext: expect.stringContaining("domain must not depend on data") });
   });
 });

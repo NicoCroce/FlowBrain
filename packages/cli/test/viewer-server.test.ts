@@ -405,6 +405,39 @@ describe("flowbrain viewer --serve", () => {
     expect(await readFile(brain, "utf8")).toContain("why: on purpose");
     expect(await proposed()).not.toContain(layered);
     expect((await check()).code).toBe(0);
+    // The baseline: from then on, only what is new fails (dec. 408).
+    const base = (body: Record<string, unknown> = {}) => httpRequest("POST", "/api/edit", { body: { type: "baseline", brain: "shop", ...body } }), cli = (...a: string[]) => execute([...a, "--root", join(reg, "shop")], {}, dir);
+    const back = (n: number) => w("repos/shop-api/src/domain/price.ts", [...["s0", "s1"].slice(0, n).map((x) => `import { ${x} } from "../services/${x}.service";`), `export const price = () => [${["s0", "s1"].slice(0, n).join(", ")}];`]);
+    const reindex = async () => expect((await execute(["brains", "apply", "--root", reg], {}, dir)).code).toBe(0);
+    await back(1);
+    await reindex();
+    expect((await check()).code).toBe(1);
+    expect((await base()).json).toMatchObject({ change: true, written: "shop/architecture-baseline.json" });
+    expect((await base()).json).toMatchObject({ change: false });
+    expect(await check()).toMatchObject({ code: 0, stdout: expect.stringContaining("new since the baseline") });
+    expect((await cli("architecture", "--check", "--all")).code).toBe(1);
+    await back(2);
+    await reindex();
+    const worse = await check();
+    expect(worse.code).toBe(1);
+    expect(worse.stdout).toContain("services/s1.service.ts");
+    expect(worse.stdout.split("cycle of")[0]).not.toMatch(/price\.ts#L1 → [^\n]*s0/);
+    expect((await cli("next")).stdout).toMatch(/^Next: \d+ new problems? since the baseline/);
+    expect((await cli("next", "--json")).stdout).toContain('"ask": "worse"');
+    expect((await cli("architecture", "--baseline")).stdout).toContain("new since then did not go in");
+    expect((await check()).code).toBe(1);
+    expect((await cli("architecture", "--baseline", "--all")).code).toBe(0);
+    expect((await check()).code).toBe(0);
+    await back(0);
+    await reindex();
+    expect((await cli("architecture")).stdout).toContain("so it cannot come back");
+    expect((await cli("architecture", "--baseline")).code).toBe(0);
+    await back(1);
+    await reindex();
+    expect((await check()).code).toBe(1); // What was solved cannot come back.
+    await back(0);
+    await reindex();
+
     // What a stable project asks (dec. 407).
     const stable = (body: Record<string, unknown>) => httpRequest("POST", "/api/edit", { body: { type: "stable", brain: "shop", ...body } });
     for (const bad of [{ ask: "nothing", asked: true }, { ask: "toString", asked: true }, { ask: "index" }]) expect((await stable(bad)).status).toBe(400);

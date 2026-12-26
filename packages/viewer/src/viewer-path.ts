@@ -10,6 +10,7 @@
  */
 export const PATH_CSS = String.raw`
 .pt { margin: 0 0 20px; } .pt > p { margin: 0 0 14px; color: var(--mid); } .pt-next { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin: 0 0 8px; padding: 16px 18px; border: 1px solid var(--primary); border-radius: 10px; } .pt-next > div { flex: 1 1 320px; min-width: 0; } .pt-next small { color: var(--accent); font-weight: 600; } .pt-next b { display: block; font-size: 17px; } .pt-next p { margin: 2px 0 0; color: var(--mid); font-size: 13px; }
+.pt-worse { border-color: var(--bad); } .pt-worse small { color: var(--bad); }
 .pt-steps > li { display: flex; gap: 14px; padding: 14px 0; border-top: 1px solid var(--border); } .pt-steps > li:first-child { border-top: 0; } .pt-steps > li > div { flex: 1 1 auto; min-width: 0; } .pt-steps p { margin: 0; color: var(--mid); font-size: 13px; }
 .pt-dot { flex: none; width: 26px; height: 26px; border: 1px solid var(--field-border, var(--border)); border-radius: 50%; color: var(--mid); font-size: 13px; line-height: 24px; text-align: center; } .pt-dot.ok { border-color: var(--good); color: var(--good); } .pt-dot.now { border-color: var(--primary); background: var(--primary); color: #FFFFFF; }
 .pt-items { margin-top: 6px !important; } .pt-items li { padding: 3px 0; font-size: 14px; overflow-wrap: anywhere; } .pt-items small { color: var(--soft); } .pt details { margin-top: 4px; } .pt .pt-ask { display: flex; gap: 8px; align-items: flex-start; padding: 5px 0; } .pt .pt-ask input { flex: none; margin-top: 4px; }
@@ -81,6 +82,8 @@ export const PATH_JS = String.raw`
       if (z && !z.ok) x.says = z.says;
       return x;
     });
+    // Not of the project's list: what got worse since the baseline goes before anything, and without one nothing would tell it.
+    items.worse = A.n.worse || 0; items.open = A.open || 0;
     return items;
   }
 
@@ -103,12 +106,15 @@ export const PATH_JS = String.raw`
     // The same reason once, however many things it leaves unmeasured.
     var blindOnce = function (xs) { var seen = {}; return xs.filter(function (x) { if (seen[x.says]) return false; seen[x.says] = 1; return true; }).map(function (x) { return "<li><small>" + L("Not measured: ", "Sin medir: ") + esc(x.says) + "</small></li>"; }).join(""); };
     var out = "<h2>" + L("The path to a stable project", "El camino a un proyecto estable") + "</h2><p>" +
-      (!open ? "<b>✓ " + L("It is stable, by what this project asks.", "Está estable, según lo que pide este proyecto.") + "</b> " + L("New changes start from something firm. To keep it that way in CI: ", "Los cambios nuevos parten de algo firme. Para mantenerlo en CI: ") + "<code>flowbrain architecture --check</code>."
+      (!open && !items.worse ? "<b>✓ " + L("It is stable, by what this project asks.", "Está estable, según lo que pide este proyecto.") + "</b> " + L("New changes start from something firm. To keep it that way in CI: ", "Los cambios nuevos parten de algo firme. Para mantenerlo en CI: ") + "<code>flowbrain architecture --check</code>."
         : L(num(done) + " of " + num(done + open) + " steps done. The order matters: each one makes the next safer. How far to go, and when, is up to you.", num(done) + " de " + num(done + open) + " pasos listos. El orden importa: cada uno hace más seguro al siguiente. Hasta dónde llegar, y cuándo, lo decidís vos.")) + "</p>";
-    if (next) {
+    if (items.worse) {
+      out += '<div class="pt-next pt-worse"><div><small>' + L("First", "Primero") + "</small><b>" + L("Undo what got worse", "Deshacer lo que empeoró") + "</b><p>" + esc(pl(items.worse, "new problem since the baseline", "new problems since the baseline", "problema nuevo desde el punto de partida", "problemas nuevos desde el punto de partida")) + ". " + L("It is cheapest now, while whoever wrote it remembers why.", "Ahora es cuando menos cuesta, mientras quien lo escribió se acuerda por qué.") + '</p></div><a class="btn pri" href="#/architecture/baseline">' + L("See it", "Verlo") + "</a></div>";
+    } else if (next) {
       var why = steps.filter(function (s) { return s.now; })[0].y;
       out += '<div class="pt-next"><div><small>' + L("Next", "Lo próximo") + "</small><b>" + esc(next.a.d) + "</b><p>" + esc(next.a.n(next.n)) + ". " + esc(why) + '</p></div><a class="btn pri" href="' + next.a.h + '">' + L("Start", "Empezar") + "</a></div>";
     } else if (blind.length) out += '<p class="fd-note">' + L("Nothing left of what could be measured. What is missing is being able to measure the rest.", "No queda nada de lo que se pudo medir. Lo que falta es poder medir el resto.") + "</p>";
+    if (items.open) out += '<p class="fd-note">' + L("Before you start: ", "Antes de empezar: ") + '<a href="#/architecture/baseline">' + L("take today as the baseline", "tomá hoy como punto de partida") + "</a>, " + L("so nothing gets worse while you move along.", "así nada empeora mientras avanzás.") + "</p>";
     out += '<ol class="pt-steps" style="list-style:none;margin:0;padding:0">' + steps.map(function (s, i) {
       var ok = !s.left.length && !s.blind.length;
       return '<li><span class="pt-dot' + (!s.asks ? "" : ok ? " ok" : s.now ? " now" : "") + '" aria-hidden="true">' + (!s.asks ? "–" : ok ? "✓" : i + 1) + "</span><div><b>" + s.t + "</b>" + (ok ? " <small>" + (s.asks ? L("done", "listo") : L("nothing asked here", "acá no se pide nada")) + "</small>" : "") + (s.now ? "" : "<p>" + s.y + "</p>") +

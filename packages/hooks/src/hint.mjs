@@ -4,6 +4,7 @@
 //  - it never loads the graph, and on any problem it says nothing and exits with 0;
 //  - it never decides on a search or a read. The one thing it holds is the first edit of a request, until the agent told the
 //    person what it understood (dec. 402), and at most MAX_HOLDS times: it can never leave the agent stuck;
+//  - before the first edit of a file with rules of architecture, it says which ones (dec. 408): `_build/limits.json`, written when compiling;
 //  - it states facts, not orders: a model takes an order that arrives in a tool result for an injection, and ignores it.
 // `flowbrain setup` copies it next to Claude Code's settings. `--root` is a registry or a brain; without it, the project's own.
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -272,6 +273,49 @@ function tail(file, bytes) {
 }
 
 const EDITS = /^(?:Edit|Write|MultiEdit)$/;
+
+/** The file being edited, as it is on disk: a new one is not there yet, nor may its folder, so the closest one that exists says where it is. */
+function editedFile(entry) {
+  const path = entry.tool_input?.file_path;
+  if (typeof path !== "string") return null;
+  const file = resolve(real(resolve(entry.cwd || process.cwd())), path);
+  let dir = dirname(file);
+  while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
+  return { file, dir: real(dir), p: join(real(dir), relative(dir, file)) };
+}
+
+/** Longer reasons are cut: this goes before an edit, not in place of the rule. */
+const WHY_CHARS = 200;
+/**
+ * The rules of architecture the file being edited has to keep, once per agent and set of rules. A file that is not in the index
+ * takes those of its folder, or of the closest one above.
+ */
+export function limitsText(entry, { root = null, state }) {
+  if (entry.hook_event_name !== "PreToolUse" || !EDITS.test(entry.tool_name ?? "")) return null;
+  const e = editedFile(entry);
+  if (!e || !isCode(e.file) || /(?:^|[\\/])(?:tests?|specs?|__tests__)[\\/]|[._-](?:test|spec)\.\w+$/i.test(e.p)) return null;
+  for (const b of brainsFor(e.dir, root)) {
+    const file = join(b.root, "_build/limits.json");
+    if (!b.repos.some((r) => within(e.p, r)) || !existsSync(file)) continue;
+    const limits = JSON.parse(readFileSync(file, "utf8"));
+    for (const r of Object.values(limits?.repos ?? {})) {
+      const base = real(resolve(b.root, r.root));
+      if (!within(e.p, base)) continue;
+      const path = relative(base, e.p).replace(/\\/g, "/");
+      if (NOT_CODE_DIR.test(path)) return null;
+      let set = r.files[path];
+      for (let d = path; set === undefined && d; ) set = r.folders[(d = d.includes("/") ? d.slice(0, d.lastIndexOf("/")) : "")];
+      const rules = (limits.sets[set] ?? []).map((i) => limits.rules[i]).filter(Boolean);
+      if (!rules.length) return null;
+      const agent = join(state, safe(entry.session_id ?? ""), safe(entry.agent_id ?? "main"));
+      mkdirSync(agent, { recursive: true, mode: 0o700 });
+      if (!take(join(agent, `limits-${safe(b.name)}-${set}`))) return null;
+      const cut = (s) => (s.length > WHY_CHARS ? `${s.slice(0, WHY_CHARS)}…` : s);
+      return `Architecture rules this project declares for ${basename(e.p)} and the files like it, from FlowBrain (brain \`${b.name}\`): ${rules.map((x) => `${x.says}${x.why ? ` (${cut(x.why)})` : ""}`).join("; ")}. Layers: interface = components and screens, entry = controllers and routes, logic = services and use cases, domain = entities and types, data = repositories and clients. After changing imports, the \`architecture\` tool lists what breaks one.`;
+    }
+  }
+  return null;
+}
 const textOf = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.filter((b) => b?.type === "text" && typeof b.text === "string").map((b) => b.text).join("\n") : "");
 
 /** What the agent said: Claude Code keeps many of the short messages between two steps as `thinking` with text (the reasoning itself comes empty). */
@@ -333,15 +377,9 @@ const HOLD_TEXT = [
  */
 export function hold(entry, { root = null, state, now = Date.now() }) {
   if (entry.hook_event_name !== "PreToolUse" || !EDITS.test(entry.tool_name ?? "") || entry.agent_id) return null;
-  const path = entry.tool_input?.file_path;
-  if (typeof path !== "string" || typeof entry.transcript_path !== "string") return null;
-  const cwd = real(resolve(entry.cwd || process.cwd())), file = resolve(cwd, path);
-  if (!isCode(file)) return null;
-  // A new file is not there yet, nor may its folder: the closest one that exists says where it is.
-  let dir = dirname(file);
-  while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
-  const p = join(real(dir), relative(dir, file));
-  const repo = brainsFor(real(dir), root).flatMap((b) => b.repos).find((r) => within(p, r));
+  const e = editedFile(entry);
+  if (!e || typeof entry.transcript_path !== "string" || !isCode(e.file)) return null;
+  const { p, dir } = e, repo = brainsFor(dir, root).flatMap((b) => b.repos).find((r) => within(p, r));
   if (!repo || NOT_CODE_DIR.test(relative(repo, p))) return null;
   const [request, before] = lastRequests(entry.transcript_path) ?? [];
   if (!request?.id || request.said.length >= SAID_CHARS) return null;
@@ -370,7 +408,7 @@ function main() {
     const options = { root: i > 0 && process.argv[i + 1] ? resolve(process.argv[i + 1]) : null, state };
     const reason = process.env.FLOWBRAIN_NO_HOLD ? null : hold(entry, options);
     if (reason) return void process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }) + "\n");
-    const text = hint(entry, options);
+    const text = limitsText(entry, options) ?? hint(entry, options);
     if (text) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: entry.hook_event_name, additionalContext: text } }) + "\n");
   } catch {
     // The agent's tool runs the same: a notice is never worth an error on the screen.

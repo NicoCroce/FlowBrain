@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { isMap, isSeq, parseDocument, YAMLSeq } from "yaml";
 import { architectureOf } from "../architecture.js";
 import { cmp } from "../canonical.js";
@@ -8,6 +10,7 @@ import { normalizeEol } from "../paths.js";
 import { eolOf, withEol } from "../platform.js";
 import { brainFileParts } from "../repo-files.js";
 import { isWithin } from "../schema.js";
+import { BASELINE_FILE, isNewCycle, isNewImport, readBaseline, solvedSince, type Baseline } from "./baseline.js";
 import { index } from "./code.js";
 import type { Context } from "./context.js";
 import { proposeRules, type ProposedRule } from "./proposals.js";
@@ -52,6 +55,8 @@ export interface ArchitectureRules {
   concepts?: Concept[];
   /** What the project asks before calling itself stable, where it differs from STABLE_ASKS (dec. 407). */
   stable?: Partial<Record<StableAsk, boolean>>;
+  /** What was pending when someone decided it would not get worse (dec. 408). */
+  baseline?: Baseline;
   malformed: string[];
 }
 
@@ -108,9 +113,24 @@ export function cyclesOf(d: Pick<ArchitectureRules, "noCycles" | "okCycles">, re
   return null;
 }
 
+/** Does the project's cycles setting accept this one? */
+export const cycleAllowed = (d: Pick<ArchitectureRules, "noCycles" | "okCycles">, c: Pick<Cycle, "repo" | "onlyTypes" | "onlyThrough">): boolean => {
+  const said = c.onlyTypes ? null : cyclesOf(d, c.repo);
+  return said === "all" || (said === "index" && !!c.onlyThrough);
+};
+
 export async function loadArchitecture(root: string): Promise<ArchitectureRules | null> {
-  const parts = await brainFileParts(root, ARCHITECTURE_FILE);
-  return parts.length ? readArchitecture(parts) : null;
+  const parts = await brainFileParts(root, ARCHITECTURE_FILE), taken = await readFile(join(root, BASELINE_FILE), "utf8").catch(() => null);
+  if (!parts.length && taken === null) return null;
+  const out = readArchitecture(parts);
+  if (taken !== null) {
+    try {
+      out.baseline = readBaseline(taken);
+    } catch (e) {
+      out.malformed.push(`${BASELINE_FILE}: ${(e as Error).message.split("\n")[0]}`);
+    }
+  }
+  return out;
 }
 
 const isLayer = (x: string): x is Layer => (LAYERS as readonly string[]).includes(x) && x !== NO_LAYER;
@@ -435,6 +455,8 @@ export interface Cycle {
   onlyThrough?: string[];
   /** A person left this one as it is: why. */
   accepted?: string;
+  /** It was not there when the baseline was taken. */
+  new?: true;
 }
 export interface CentralFile {
   file: string;
@@ -456,6 +478,8 @@ export interface Violation {
   through?: string;
   /** A person left it as it is: why. */
   accepted?: string;
+  /** It was not there when the baseline was taken. */
+  new?: true;
 }
 
 export interface ArchitectureParams {
@@ -465,6 +489,25 @@ export interface ArchitectureParams {
 
 export const CYCLES_RULE = "cycles: forbid";
 const said = (r: Pick<ArchitectureRule, "from" | "not" | "apart" | "index">) => `${r.apart ? `${r.apart}: apart from each other` : `${r.from!.join(", ")} must not depend on ${r.not!.join(", ")}`}${r.index ? ", except through their index" : ""}`;
+
+/** Each rule as two questions: does it speak of this file, and does going from one file to another break it. */
+export function ruleMatchers(rules: ArchitectureRule[], layer: (file: string) => Layer) {
+  const repoOf = (f: string) => f.slice(0, f.indexOf(":"));
+  return rules.map((r) => {
+    const side = (xs: string[]) => {
+      const names = new Set(xs.filter(isLayer)), paths = xs.filter((x) => !isLayer(x)).map(pathMatcher);
+      return (f: string) => names.has(layer(f)) || paths.some((m) => m(f));
+    };
+    const except = (r.except ?? []).map(pathMatcher), out = (f: string) => (r.repo !== undefined && repoOf(f) !== r.repo) || except.some((m) => m(f));
+    const group = r.apart ? pathMatcher(r.apart) : null, from = side(r.from ?? []), not = side(r.not ?? []);
+    const breaks = (from_: string, to: string) => {
+      if (!group) return from(from_) && not(to);
+      const a = group(from_), b = group(to);
+      return !!a && !!b && a.join("/") !== b.join("/");
+    };
+    return { speaksOf: (f: string) => !out(f) && !!(group ? group(f) : from(f)), breaks: (d: Pick<Dep, "from" | "to">) => !out(d.from) && !out(d.to) && breaks(d.from, d.to) };
+  });
+}
 
 export function architecture(ctx: Context, p: ArchitectureParams = {}) {
   const ix = index(ctx);
@@ -578,6 +621,7 @@ export function architecture(ctx: Context, p: ArchitectureParams = {}) {
     met.add(k);
     return { accepted: why };
   };
+  const baseline = declared.baseline;
   const metCycles = new Set<Accepted>();
   for (const c of cycles) {
     const x = c.onlyTypes ? undefined : decided.find((y) => y.cycle && c.files.every((f) => y.cycle!.includes(f)));
@@ -585,35 +629,20 @@ export function architecture(ctx: Context, p: ArchitectureParams = {}) {
     metCycles.add(x);
     c.accepted = x.why;
   }
-  const matched = rules.map((r) => {
-    const side = (xs: string[]) => {
-      const names = new Set(xs.filter(isLayer)), paths = xs.filter((x) => !isLayer(x)).map(pathMatcher);
-      return (f: string) => names.has(layer.get(f)!) || paths.some((m) => m(f));
-    };
-    const except = (r.except ?? []).map(pathMatcher), out = (f: string) => (r.repo !== undefined && repoOf(f) !== r.repo) || except.some((m) => m(f));
-    const group = r.apart ? pathMatcher(r.apart) : null, from = side(r.from ?? []), not = side(r.not ?? []);
-    let applies = 0;
-    for (const [f] of mine) if (!out(f) && (group ? group(f) : from(f))) applies++;
-    const breaks = (d: Pick<Dep, "from" | "to">) => {
-      if (!group) return from(d.from) && not(d.to);
-      const a = group(d.from), b = group(d.to);
-      return !!a && !!b && a.join("/") !== b.join("/");
-    };
-    return { applies, breaks: (d: Pick<Dep, "from" | "to">) => !out(d.from) && !out(d.to) && breaks(d) };
-  });
+  // What the project's cycles setting accepts is not asked of anyone, so it cannot make anything worse.
+  if (baseline) for (const c of cycles) if (!c.onlyTypes && c.accepted === undefined && !cycleAllowed(declared, c) && isNewCycle(baseline, c)) c.new = true;
+  const matched = ruleMatchers(rules, (f) => layer.get(f) ?? layerOf(f));
   const counted = rules.map((r, rule) => {
-    const { applies, breaks } = matched[rule]!;
+    const { speaksOf, breaks } = matched[rule]!, applies = mine.filter(([f]) => speaksOf(f)).length;
     const mineBroken = all.filter((d) => !(d.types && r.types === false) && !(r.index && (d.through || passesOn(d.to))) && breaks(d));
-    const found = mineBroken.map((d) => ({ rule, ev: evOf(d), to: d.to, ...(d.types ? { types: true as const } : {}), ...(d.through ? { through: d.through } : {}), ...acceptedImport(said(r), d) }));
+    const found = mineBroken.map((d) => ({ rule, ev: evOf(d), to: d.to, ...(d.types ? { types: true as const } : {}), ...(d.through ? { through: d.through } : {}), ...acceptedImport(said(r), d) })).map((v): Violation => (baseline && v.accepted === undefined && isNewImport(baseline, said(r), v) ? { ...v, new: true } : v));
     violations.push(...found);
     const left = found.filter((v) => v.accepted === undefined).length;
     return { ...r, says: said(r), files: applies, violations: left, ...(left < found.length ? { accepted: found.length - left } : {}) };
   });
   const forbidden = cycles.filter((c) => !c.onlyTypes && c.accepted === undefined && cyclesOf(declared, c.repo) === "forbid");
   const accepted = cycles.filter((c) => {
-    if (c.accepted !== undefined) return true;
-    const said = c.onlyTypes ? null : cyclesOf(declared, c.repo);
-    return said === "all" || (said === "index" && !!c.onlyThrough);
+    return c.accepted !== undefined || cycleAllowed(declared, c);
   });
 
   // A layer that almost never depends on another that does depend on it: the few that do go against the project's own habit.
@@ -644,6 +673,9 @@ export function architecture(ctx: Context, p: ArchitectureParams = {}) {
   const stale = decided.flatMap((x) => (x.cycle ? (metCycles.has(x) ? [] : [`cycle of ${x.cycle.join(", ")}`]) : x.imports!.filter((i) => !met.has(`${x.rule ?? ""}\n${i}`))));
   const left = violations.filter((v) => v.accepted === undefined).length;
 
+  const seenRepos = new Set(repos);
+  const solved = baseline ? solvedSince(baseline, { imports: new Set(violations.map((v) => `${counted[v.rule]!.says}\n${importKey(v.ev, v.to)}`)), cycles: cycles.filter((c) => !c.onlyTypes) }, (id) => seenRepos.has(repoOf(id))) : 0;
+
   const noLayer = [...layer.values()].filter((l) => l === NO_LAYER).length;
   const blind = new Map<string, number>();
   for (const [f] of mine) {
@@ -668,7 +700,9 @@ export function architecture(ctx: Context, p: ArchitectureParams = {}) {
       withoutLayer: noLayer,
       undecidedLayer: undecided.length,
       proposed: proposed.length,
+      ...(baseline ? { newViolations: violations.filter((v) => v.new).length, newCycles: cycles.filter((c) => c.new).length } : {}),
     },
+    ...(baseline ? { baseline: { date: baseline.date, solved } } : {}),
     rules: counted,
     ...(declared.noCycles.length ? { noCycles: declared.noCycles } : {}),
     ...(declared.okCycles ? { okCycles: declared.okCycles } : {}),
@@ -690,6 +724,7 @@ export function architecture(ctx: Context, p: ArchitectureParams = {}) {
       ...declared.malformed.map((m) => `rule not applied: ${m}`),
       ...counted.filter((r) => !r.files).map((r) => `a rule that applies to no file: ${r.says}`),
       ...(stale.length ? [`${stale.length} accepted in ${ARCHITECTURE_FILE} that no longer apply (solved, or their rule changed): remove them; they are in staleAccepted`] : []),
+      ...(solved ? [`${solved} of what was pending when the baseline was taken is solved: \`flowbrain architecture --baseline\` takes it out, so it cannot come back`] : []),
       ...(old.size ? [`indexed by an older FlowBrain: ${[...old].join(", ")} has no line, kind or real target of each import, so circles of types and those an index file closes count as any other; reindex it`] : []),
       ...(undecided.length && rules.some((r) => [...(r.from ?? []), ...(r.not ?? [])].some(isLayer)) ? [`${undecided.length} files whose layer nobody decided: rules by layer do not see them (the project profile can say it)`] : []),
       ...(blind.size ? [`files whose imports are not read, so nothing is known of their circles or layers: ${[...blind].map(([e, n]) => `${n} .${e}`).join(", ")}`] : []),
@@ -698,3 +733,36 @@ export function architecture(ctx: Context, p: ArchitectureParams = {}) {
   };
 }
 export type ArchitectureAnswer = ReturnType<typeof architecture>;
+
+/**
+ * The rules each file has to keep, for the notice an agent gets before editing it (dec. 408): small, and by folder where all its
+ * files agree, so a new file has its neighbours'. `sets`: positions in `rules`; `root`: the clone, relative to the brain.
+ */
+export function editLimits(ctx: Context) {
+  const ix = index(ctx), declared = ctx.architectureRules, rules = declared?.rules ?? [];
+  if (!declared || !rules.length) return null;
+  const matched = ruleMatchers(rules, layerOf), sets: number[][] = [], at = new Map<string, number>();
+  const setOf = (f: string) => {
+    const xs = matched.flatMap((m, i) => (m.speaksOf(f) ? [i] : [])), k = xs.join();
+    if (!at.has(k)) at.set(k, sets.push(xs) - 1);
+    return at.get(k)!;
+  };
+  const repos: Record<string, { root: string; folders: Record<string, number>; files: Record<string, number> }> = {};
+  const byFolder = new Map<string, Array<[string, number]>>();
+  for (const f of ix.structure.keys()) {
+    if (IS_TEST.test(f)) continue;
+    const folder = f.slice(0, Math.max(f.lastIndexOf("/"), f.indexOf(":") + 1));
+    (byFolder.get(folder) ?? byFolder.set(folder, []).get(folder)!).push([f, setOf(f)]);
+  }
+  for (const [folder, files] of [...byFolder].sort(([a], [b]) => cmp(a, b))) {
+    const i = folder.indexOf(":"), repo = folder.slice(0, i), root = ix.roots[repo];
+    if (root === undefined) continue;
+    const r = (repos[repo] ??= { root, folders: {}, files: {} }), n = new Map<number, number>();
+    for (const [, s] of files) n.set(s, (n.get(s) ?? 0) + 1);
+    const most = [...n].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]![0];
+    r.folders[folder.slice(i + 1)] = most;
+    for (const [f, s] of files) if (s !== most) r.files[f.slice(i + 1)] = s;
+  }
+  return { version: 1, rules: rules.map((r) => ({ says: said(r), ...(r.why ? { why: r.why } : {}) })), sets, repos };
+}
+export const LIMITS_FILE = "_build/limits.json";

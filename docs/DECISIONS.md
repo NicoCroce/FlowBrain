@@ -2057,4 +2057,14 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Sin puntaje:** un paso está listo, tiene algo pendiente o no se pudo medir, y lo que no se midió nunca cuenta como listo.
    - **No se perdió nada de Inicio:** las cinco cuentas de antes están en el camino, con sus enlaces; los PRs y la rama actual quedan en «Tus cambios». El camino va arriba del mapa.
    - `#/architecture/<tipo>` y `#/architecture/define` abren la pantalla en esa parte.
-   - **Límite:** el camino se calcula en el visor. El MCP y el menú de la terminal todavía no lo dicen.
+   - El camino se calcula en el visor; para el agente y la terminal, en el motor (dec. 408).
+408. **2026-12-26 · Un punto de partida: lo que hay se resuelve al ritmo de cada uno, lo nuevo no puede empeorarlo.** Cuarta etapa de las dec. 405 a 407. Sin esto, había que llegar a cero antes de poder frenar algo en CI.
+   - **`architecture-baseline.json`**, en cada cerebro y commiteado: los imports que rompen una regla y los ciclos que había ese día. No es una lista de aceptados: todo sigue pendiente. Se toma en Arquitectura («Que no empeore») o con `flowbrain architecture --baseline`.
+   - **Solo se achica.** Volver a guardarlo saca lo resuelto, así no puede volver, y deja afuera lo nuevo. Tomarlo entero otra vez se pide aparte (`--all`).
+   - **`--check` falla solo por lo nuevo** cuando hay punto de partida, y también por un ciclo nuevo del código aunque ninguna regla los prohíba. `--check --all` cuenta todo, como antes.
+   - **Un ciclo que cierra un index y crece no es nuevo:** cada archivo que el index reexporta se suma solo, y culpar a quien lo agrega sería ruido. Uno del código sí lo es si suma un archivo.
+   - **En los PRs**, el comentario de `flowbrain pr` dice qué regla rompe o qué ciclo cierra, solo por las líneas que el PR escribe. No necesita punto de partida ni hace fallar el PR.
+   - **Al agente**, antes de editar un archivo, el hook le dice las reglas de ese archivo, o las de su carpeta si es nuevo; una vez por conjunto de reglas. Sale de `_build/limits.json`, que se escribe al compilar: el aviso tarda unos 30 ms y no carga el grafo. Es un aviso, no un freno.
+   - **El camino, también fuera de la pantalla:** `flowbrain next` y la consulta `next_step` del MCP dan los mismos pasos, en el mismo orden. Lo que empeoró va antes que todo. En un proyecto real, los números coinciden con los de Inicio. El MCP no cuenta los borradores, y lo avisa.
+   - **Límites:** el punto de partida cubre la arquitectura; los contratos y los tests no. La pantalla Cambios todavía no lo muestra. El aviso al editar es solo de Claude Code, y hay que renovar los hooks (`flowbrain setup` o «Actualizar la configuración»).
+   - **Verificado** con una copia de un proyecto real: se tomó el punto de partida, se agregó un import malo y se reindexó. CI falló solo por ese y las pantallas lo marcaron.

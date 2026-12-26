@@ -25,7 +25,7 @@ describe("flowbrain init", () => {
     await mkdir(join(dir, "b"), { recursive: true });
     await writeFile(join(dir, "b/README.md"), "mío\n");
     const r = await init(join(dir, "b"), { env: { FLOWBRAIN_COMMAND: "flowbrain" } });
-    expect(r.created).toEqual(["INDEX.md", "SCHEMA.md", "_build/backlinks.json", "_build/graph.json", "_build/map.mmd", "_build/viewer.html", "product/.gitkeep", "technology/.gitkeep"]);
+    expect(r.created).toEqual(["INDEX.md", "SCHEMA.md", "_build/backlinks.json", "_build/graph.json", "_build/limits.json", "_build/map.mmd", "_build/viewer.html", "product/.gitkeep", "technology/.gitkeep"]);
     expect(await readFile(join(dir, "b/README.md"), "utf8")).toBe("mío\n");
     expect(await readFile(join(dir, "b/SCHEMA.md"), "utf8")).toBe(await readFile(join(ROOT, "SCHEMA.md"), "utf8"));
     // The root goes through `quotes`: bare on POSIX temp paths, in double quotes on Windows (backslashes are not bare-safe).

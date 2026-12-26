@@ -3,7 +3,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import {
-  IS_TEST, loadContext, parts as symbolParts, placesAfter, placesOfOther, QueryError, risk, scopeDiff, sharedOf, splitByPrefix, symbolsIn, toPosix, withoutPrefix, withPrefix,
+  architecture, cycleAllowed, IS_TEST, loadContext, parts as symbolParts, placesAfter, placesOfOther, QueryError, risk, scopeDiff, sharedOf, splitByPrefix, symbolsIn, toPosix, withoutPrefix, withPrefix,
   type ChangeReach, type Context, type Places, type Registry, type Shared,
 } from "@flowbrain/core";
 import { createMulti } from "@flowbrain/mcp";
@@ -60,6 +60,8 @@ export interface PrReport {
   others: PrOverlap[] | null;
   /** The ones that could not be compared, and why. */
   unread: Array<{ number: number; title: string; url: string; why: string }>;
+  /** Imports this change writes that break a rule of the project, or that are part of an import cycle (dec. 408). Not the ones that were there. */
+  architecture: { broken: Array<{ rule: string; why?: string; at: string; to: string }>; cycles: Array<{ files: number; at: string; to: string }> };
   /** What makes this answer incomplete as a whole: a person has to see it before trusting the rest. */
   missing: string[];
   /** What is not known of some files or functions. */
@@ -114,6 +116,12 @@ async function defaultBase(top: string): Promise<{ name: string; sha: string } |
 const change = (clone: string, base: string, head: string): ChangeTarget => ({ id: "", brain: "", brains: [], repoId: null, name: "", clone, base, head, checkout: null, uncommitted: false });
 const isAncestor = (top: string, a: string, b: string) => git(top, ["merge-base", "--is-ancestor", a, b]).then(() => true, () => false);
 
+/** The places of one part of the repo, with their paths as its brain knows them. */
+const scopedPlaces = (places: Map<string, Places>, prefix: string, all: string[]) => {
+  const inside = splitByPrefix(places.keys(), all).get(prefix) ?? [];
+  return new Map(inside.map((p) => [withoutPrefix(p, prefix), places.get(p)!]));
+};
+
 export interface PrOptions { number?: number | undefined; cwd: string; env: NodeJS.ProcessEnv; reader?: PrReader; fetch?: boolean }
 
 export async function prReport(registry: Registry, folder: string, options: PrOptions): Promise<{ report: PrReport; host: RemoteRepo | null }> {
@@ -149,7 +157,7 @@ export async function prReport(registry: Registry, folder: string, options: PrOp
 
   const report: PrReport = {
     pr: own ? { number: own.pr.number, title: own.pr.title, url: own.pr.url } : null, fork: own ? own.pr.headRepo !== null : false, head, into, files: files.length,
-    level: "low", features: [], screens: [], endpoints: [], tables: [], otherRepos: [], noKnownCaller: [], clashes: (await conflictFiles(top, tip, head)) ?? [], others: null, unread: [], missing, notices,
+    level: "low", features: [], screens: [], endpoints: [], tables: [], otherRepos: [], noKnownCaller: [], clashes: (await conflictFiles(top, tip, head)) ?? [], others: null, unread: [], architecture: { broken: [], cycles: [] }, missing, notices,
   };
 
   // ---- what it reaches
@@ -167,6 +175,20 @@ export async function prReport(registry: Registry, folder: string, options: PrOp
     if (!diff) continue;
     const edited = Object.keys(ix.dirtyFiles?.[p.repoId!] ?? {}).filter((f) => split.get(p.prefix)!.includes(withPrefix(f, p.prefix)));
     if (edited.length) missing.push(L(`these files had uncommitted changes when they were indexed, so what is said about them may be off: ${edited.join(", ")}`, `estos archivos tenían cambios sin commitear al indexar, así que lo que se dice de ellos puede no ser exacto: ${edited.join(", ")}`));
+    // ---- what it does to the architecture: only by the lines it writes, so what was already there is not put on it
+    const mineToo = scopedPlaces(placesAfter(raw), p.prefix, parts.map((x) => x.prefix)), house = architecture(ctx, { repo: p.repoId! });
+    const writes = (ev: string) => {
+      const m = /^[^:]+:(.+)#L(\d+)$/.exec(ev), at = m && mineToo.get(m[1]!), line = Number(m?.[2]);
+      return !!at && [...at.ranges, ...at.added].some(([a, b]) => line >= a && line <= b);
+    };
+    const shown = (id: string) => withPrefix(id.slice(id.indexOf(":") + 1), p.prefix);
+    for (const v of house.violations) if (v.accepted === undefined && writes(v.ev)) { const r = house.rules[v.rule]!; report.architecture.broken.push({ rule: r.says, ...(r.why ? { why: r.why } : {}), at: shown(v.ev.replace("#L", ":")), to: shown(v.to) }); }
+    for (const c of house.cycles) {
+      // One an index closes is not the change's doing: any file the index passes on joins it.
+      if (c.onlyTypes || c.onlyThrough || c.accepted !== undefined || cycleAllowed(ctx.architectureRules ?? { noCycles: [] }, c)) continue;
+      const own = [...c.cut, ...c.example].find((e) => writes(e.ev));
+      if (own) report.architecture.cycles.push({ files: c.files.length, at: shown(own.ev.replace("#L", ":")), to: shown(own.to) });
+    }
     const args = { diff, repo: p.repoId!, budget_tokens: null };
     const r = risk(ctx, args);
     const cross = (await (await multi.resolve(p.brain)).annotate("risk", args, r)) as { calledFromOtherBrains?: { calls: Array<{ brain: string; screens?: string[] }> } };
@@ -203,10 +225,7 @@ export async function prReport(registry: Registry, folder: string, options: PrOp
     missing.push(L(`the open pull requests could not be read, so it is not known whether another one touches the same: ${open.error}`, `no se pudieron leer los PRs abiertos, así que no se sabe si otro toca lo mismo: ${open.error}`));
     return { report, host: open.host };
   }
-  const scope = (places: Map<string, Places>, prefix: string, all: string[]) => {
-    const inside = splitByPrefix(places.keys(), all).get(prefix) ?? [];
-    return new Map(inside.map((p) => [withoutPrefix(p, prefix), places.get(p)!]));
-  };
+  const scope = scopedPlaces;
   const prefixes = parts.map((p) => p.prefix), after = placesAfter(raw);
   const symbolsOf = new Map(touched.map((p) => [p.prefix, symbolsIn(contexts.get(p.brain)!.code!, p.repoId!, scope(after, p.prefix, prefixes))]));
   const changed = new Set(files.flatMap((f) => (f.from ? [f.path, f.from] : [f.path])));
@@ -271,6 +290,16 @@ export function prMarkdown(r: PrReport, brief = false): string {
 
   if (r.clashes.length) out.push(`**${L(`It clashes with ${r.into}, which moved since`, `Choca con ${r.into}, que avanzó desde entonces`)}:** ${r.clashes.map(code).join(", ")}`, "");
   if (r.missing.length) out.push(`**${L("This answer is incomplete", "Esta respuesta está incompleta")}:**`, ...r.missing.map((x) => `- ${plain(x)}`), "");
+  const { broken, cycles } = r.architecture;
+  if (broken.length || cycles.length) {
+    out.push(`### ⚠️ ${L("It makes the architecture worse", "Empeora la arquitectura")}`, "");
+    for (const rule of [...new Set(broken.map((x) => x.rule))]) {
+      const xs = broken.filter((x) => x.rule === rule), why = xs[0]!.why;
+      out.push(`- **${L("Breaks a rule", "Rompe una regla")}:** ${code(rule)}${why ? ` (${plain(why)})` : ""}: ${brief && xs.length > 5 ? n(xs.length, "import", "imports") : xs.map((x) => `${code(x.at)} → ${code(x.to)}`).join(", ")}`);
+    }
+    for (const c of cycles) out.push(`- **${L("Closes an import cycle", "Cierra un ciclo de imports")}** ${L(`of ${c.files} files`, `de ${c.files} archivos`)}: ${code(c.at)} → ${code(c.to)}`);
+    out.push("", L("Only by the lines this change writes: what was already there does not count.", "Solo por las líneas que escribe este cambio: lo que ya estaba no cuenta."), "");
+  }
   const others = r.others ?? [], stacked = others.filter((x) => x.stacked), free = others.filter((x) => !x.stacked);
   const strong = free.filter((x) => x.level === "clash" || x.level === "same"), near = free.filter((x) => x.level === "near");
   const link = (x: { number: number; url: string; title: string }) => `[#${x.number}](${x.url}) ${plain(x.title)}`;

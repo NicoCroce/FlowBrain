@@ -52,8 +52,8 @@ export const ARCHITECTURE_JS = String.raw`
     ITEMS = [];
     (DATA || []).forEach(function (d) {
       var yes = function (x) { return x.ok || (x.y !== undefined ? 1 : 0); };
-      d.v.forEach(function (x) { ITEMS.push({ k: "rule", c: d.c, e: x.e, l: x.l, t: x.t, th: x.th, r: d.rules[x.r], ri: x.r, y: x.y, ok: yes(x), src: x }); });
-      d.cy.forEach(function (x) { ITEMS.push({ k: x.k, c: d.c, f: x.f, ex: x.ex, cut: x.cut, th: x.th, l: x.l, ban: x.ban, ok: yes(x), y: x.y, nk: x.nk, src: x }); });
+      d.v.forEach(function (x) { ITEMS.push({ k: "rule", c: d.c, e: x.e, l: x.l, t: x.t, th: x.th, r: d.rules[x.r], ri: x.r, y: x.y, w: x.w, ok: yes(x), src: x }); });
+      d.cy.forEach(function (x) { ITEMS.push({ k: x.k, c: d.c, f: x.f, ex: x.ex, cut: x.cut, th: x.th, l: x.l, ban: x.ban, ok: yes(x), y: x.y, w: x.w, nk: x.nk, src: x }); });
       d.sg.forEach(function (x) { ITEMS.push({ k: "habit", c: d.c, from: x.f, not: x.n, a: x.a, ty: x.ty || 0, o: x.o, ev: x.ev, l: [x.f], y: x.y, ok: yes(x), src: x }); });
       d.ce.forEach(function (x) { ITEMS.push({ k: "central", c: d.c, to: x.f, l: [x.l], u: x.u, r: x.r, p: x.p, i: x.i }); });
     });
@@ -139,6 +139,9 @@ export const ARCHITECTURE_JS = String.raw`
     return byId[f] ? '<a href="#/n/' + encodeURIComponent(f) + '">' + text + "</a>" : text;
   }
   var brainEt = function (x) { return BRAINS.length > 1 && BRAINS[x.c] ? " <small>" + esc(BRAINS[x.c].name) + "</small>" : ""; };
+  // It was not there when the baseline was taken.
+  var fresh = function (x) { return x.w && !x.ok; };
+  var newEt = function (x) { return fresh(x) ? ' <span class="fd-state ar-new">' + L("new", "nuevo") + "</span>" : ""; };
   var state = function (k) { return '<span class="ar-kind" style="color:' + COLOR[k] + '">' + kindEt(k) + "</span>"; };
   var chain = function (xs) { return '<ol class="ar-chain">' + xs.map(function (e) { return "<li>" + file(e[0], e[1]) + " → " + file(e[2]) + "</li>"; }).join("") + "</ol>"; };
   var yaml = function (from, not) { return "- { from: " + from + ", not: " + not + " }"; };
@@ -150,7 +153,7 @@ export const ARCHITECTURE_JS = String.raw`
         (x.i ? " · " + L("it only passes on other files", "solo reexporta otros archivos") : "") + "</small></div></li>";
     }
     if (x.k === "rule") {
-      return '<li class="ar-row">' + state(x.k) + brainEt(x) + "<div>" + file(x.e[0], x.e[1]) + " → " + file(x.e[2]) + "</div><small>" + esc(says(x.r)) + (x.r.w ? ": " + esc(x.r.w) : "") + (x.t ? " · " + L("it only brings types", "solo trae tipos") : "") + (x.th ? " · " + L("through ", "a través de ") + esc(repoPath(x.th)) : "") + "</small>" + decide(x) + "</li>";
+      return '<li class="ar-row">' + state(x.k) + newEt(x) + brainEt(x) + "<div>" + file(x.e[0], x.e[1]) + " → " + file(x.e[2]) + "</div><small>" + esc(says(x.r)) + (x.r.w ? ": " + esc(x.r.w) : "") + (x.t ? " · " + L("it only brings types", "solo trae tipos") : "") + (x.th ? " · " + L("through ", "a través de ") + esc(repoPath(x.th)) : "") + "</small>" + decide(x) + "</li>";
     }
     if (x.k === "habit") {
       return '<li class="ar-row">' + state(x.k) + brainEt(x) + "<div>" + L("<b>" + layer(x.from) + "</b> imports <b>" + layer(x.not) + "</b> " + plural(x.a, "time", "times") + "; the usual is the other way round (" + num(x.o) + ").", "<b>" + layer(x.from) + "</b> importa a <b>" + layer(x.not) + "</b> " + plural(x.a, "vez", "veces") + "; lo habitual es al revés (" + num(x.o) + ").") +
@@ -162,7 +165,7 @@ export const ARCHITECTURE_JS = String.raw`
       : x.k === "index" ? L("The code does not depend in a circle: it is closed by " + x.th.map(function (f) { return "<code>" + esc(repoPath(f)) + "</code>"; }).join(", ") + ". Importing the file itself, instead of the index, undoes it.", "El código no depende en círculo: lo cierra " + x.th.map(function (f) { return "<code>" + esc(repoPath(f)) + "</code>"; }).join(", ") + ". Se deshace importando el archivo mismo en lugar del index.")
       : x.nk ? L("It may be of types only, and harmless: this index does not say. Reindex the repo to know.", "Puede ser solo de tipos, y no afectar: este índice no lo dice. Reindexá el repo para saberlo.")
       : L("These files need each other to load: changing one can break the others, and none can be taken apart.", "Estos archivos se necesitan entre sí para cargarse: cambiar uno puede romper los otros, y ninguno se puede separar.");
-    return '<li class="ar-row">' + state(x.k) + (x.ban ? ' <span class="fd-state na">' + L("the project forbids it", "el proyecto lo prohíbe") + "</span>" : x.ok ? ' <span class="fd-state na">' + L("the project accepts it", "el proyecto lo acepta") + "</span>" : "") + brainEt(x) + "<div><b>" + plural(x.f.length, L("file", "archivo"), L("files", "archivos")) + "</b>. " + why + "</div>" +
+    return '<li class="ar-row">' + state(x.k) + newEt(x) + (x.ban ? ' <span class="fd-state na">' + L("the project forbids it", "el proyecto lo prohíbe") + "</span>" : x.ok ? ' <span class="fd-state na">' + L("the project accepts it", "el proyecto lo acepta") + "</span>" : "") + brainEt(x) + "<div><b>" + plural(x.f.length, L("file", "archivo"), L("files", "archivos")) + "</b>. " + why + "</div>" +
       "<p>" + (x.f.length > x.ex.length ? L("A short circle inside it:", "Un círculo corto adentro:") : L("The circle:", "El círculo:")) + "</p>" + chain(x.ex) +
       '<details class="tf"><summary>' + L("One way to break it: ", "Una forma de cortarlo: ") + plural(x.cut.length, L("import", "import"), L("imports", "imports")) + "</summary>" + chain(x.cut) + "</details>" +
       (x.f.length > x.ex.length ? '<details class="tf"><summary>' + L("The " + num(x.f.length) + " files", "Los " + num(x.f.length) + " archivos") + '</summary><ul class="list">' + x.f.map(function (f) { return "<li>" + file(f) + "</li>"; }).join("") + "</ul></details>" : "") + decide(x) + "</li>";
@@ -414,6 +417,43 @@ export const ARCHITECTURE_JS = String.raw`
       (rest.length ? '<p class="fd-note">' + rest.join(" ") + "</p>" : "") + "</section>";
   }
 
+  // ---------- The baseline: what is there today is solved at its pace, what is new is not let in (dec. 408) ----------
+  function baseline() {
+    var ds = here(), with_ = ds.filter(function (d) { return d.bl; }), without = ds.filter(function (d) { return !d.bl; });
+    var news = ITEMS.filter(function (x) { return fresh(x) && (S.brain === "" || String(x.c) === String(S.brain)); }).length, solved = with_.reduce(function (n, d) { return n + d.bl.solved; }, 0);
+    var names = function (xs) { return BRAINS.length > 1 && xs.length < ds.length ? " (" + xs.map(function (d) { return esc(nameOfBrain(d)); }).join(", ") + ")" : ""; };
+    var button = function (key, text, pri) { return ED ? '<button type="button" class="button small' + (pri ? " pri" : "") + '" data-action="baseline" data-k="' + key + '"' + (busy ? " disabled" : "") + ">" + text + "</button>" : ""; };
+    var out = "<h2>" + L("So it does not get worse", "Que no empeore") + "</h2>";
+    if (with_.length) {
+      var dates = with_.map(function (d) { return d.bl.date; }).filter(function (x, i, xs) { return xs.indexOf(x) === i; }).join(", ");
+      out += "<p>" + L("Baseline of ", "Punto de partida del ") + esc(dates) + names(with_) + ": " + (news ? '<b style="color:var(--bad)">' + plural(news, L("new problem", "problema nuevo"), L("new problems", "problemas nuevos")) + "</b>" : '<b style="color:var(--good)">' + L("nothing new", "nada nuevo") + "</b>") + ", " + plural(solved, L("solved", "resuelto"), L("solved", "resueltos")) + ". " +
+        L("What was already there is solved at your pace; what is new is marked, and it fails in CI with <code>flowbrain architecture --check</code>.", "Lo que ya estaba se resuelve a tu ritmo; lo nuevo queda marcado, y falla en CI con <code>flowbrain architecture --check</code>.") + "</p>";
+      if (solved) out += "<p>" + L("Save what was solved, so it cannot come back.", "Guardá lo resuelto, para que no pueda volver.") + '</p><div class="ar-do">' + button("bl:less", L("Save what was solved", "Guardar lo resuelto"), true) + "</div>";
+      if (news && ED) out += '<details class="tf"><summary>' + L("The new ones have to stay", "Los nuevos se tienen que quedar") + "</summary><p>" + L("Better accept each one with its reason. Taking the baseline again leaves all of them as if they had always been there.", "Mejor aceptá cada uno con su motivo. Tomar de nuevo el punto de partida los deja a todos como si siempre hubieran estado.") + '</p><div class="ar-do">' + button("bl:all", L("Take the baseline again", "Tomar de nuevo el punto de partida")) + "</div></details>";
+    }
+    if (without.length) {
+      out += "<p>" + L("Keep what is pending today as the baseline" + names(without) + ". You solve it at your pace, and from then on anything new that breaks a rule or closes a cycle is told apart here, in CI and in the pull requests. You do not have to wait for everything to be solved to add changes.", "Guardá lo que está pendiente hoy como punto de partida" + names(without) + ". Eso lo resolvés a tu ritmo, y desde ahí lo nuevo que rompa una regla o cierre un ciclo se distingue acá, en CI y en los PRs. No hace falta esperar a tener todo resuelto para sumar cambios.") + "</p>" +
+        (ED ? '<div class="ar-do">' + button("bl:take", L("Take today as the baseline", "Tomar hoy como punto de partida"), true) + "</div>" : '<p class="fd-note">' + L("Run <code>flowbrain architecture --baseline</code>.", "Corré <code>flowbrain architecture --baseline</code>.") + "</p>");
+    }
+    return '<section class="im-card" id="ar-baseline">' + out + (MSG && MSG.k === "baseline" ? said(MSG) : "") + "</section>";
+  }
+  function takeBaseline(key) {
+    var ds = here().filter(function (d) { return key === "bl:take" ? !d.bl : d.bl; }), left = ds.slice(), files = [];
+    if (!ED || busy || !ds.length) return;
+    busy = true; MSG = { k: "baseline", note: L("Saving…", "Guardando…") }; paint();
+    var one = function () {
+      var d = left.shift();
+      if (!d) return Promise.resolve();
+      return fetch("/api/edit", { method: "POST", headers: { "content-type": "application/json", "x-flowbrain-token": ED.token }, body: JSON.stringify({ type: "baseline", brain: BRAINS[d.c] ? BRAINS[d.c].name : "", all: key !== "bl:less" }) })
+        .then(function (a) { return a.json().then(function (j) { if (!a.ok) throw new Error(j.error || L("the server responded ", "el servidor respondió ") + a.status); files.push(j.written); }); }).then(one);
+    };
+    one().then(function () {
+      try { sessionStorage.setItem(KEY_SAID, JSON.stringify({ k: "baseline", note: L("Saved. Commit it, so your team and CI have it too: ", "Guardado. Commitealo, así también lo tienen tu equipo y CI: ") + files.join(", ") })); } catch (e) { /* no storage */ }
+      busy = false; if (WATCH) { WATCH = null; keep(); }
+      fl.save(); location.reload();
+    }).catch(function (e) { busy = false; MSG = { k: "baseline", error: true, note: e.message }; paint(); });
+  }
+
   // ---------- What is not defined yet: proposals, for a person to decide (dec. 406) ----------
   // Keys: "p:<brain>:<n>" a rule proposed, "d:<brain>:<n>" one discarded, "h:<item>" a habit, "w:<brain>:<n>" a concept, "layers", "words".
   var ruleButton = function (key) { return '<button type="button" class="button small" data-action="rule-yes" data-k="' + key + '"' + (busy ? " disabled" : "") + ">" + L("Make it a rule", "Hacerla regla") + "</button>"; };
@@ -548,7 +588,7 @@ export const ARCHITECTURE_JS = String.raw`
   }
 
   function list() {
-    var xs = fl.filter().sort(function (a, b) { return KINDS.indexOf(a.k) - KINDS.indexOf(b.k); });
+    var xs = fl.filter().sort(function (a, b) { return (fresh(b) ? 1 : 0) - (fresh(a) ? 1 : 0) || KINDS.indexOf(a.k) - KINDS.indexOf(b.k); });
     if (!xs.length) return ITEMS.length ? fl.empty(ITEMS) : '<p class="notice">' + L("No cycles, no broken rules and no file used by many.", "Sin ciclos, sin reglas rotas y sin archivos usados por muchos.") + "</p>";
     var shown = xs.slice(0, S.howMany), left = xs.length - shown.length;
     return fl.result(xs) + help(S.group) + '<ul class="list ar-list">' + shown.map(row).join("") + "</ul>" +
@@ -563,7 +603,7 @@ export const ARCHITECTURE_JS = String.raw`
     }
     // The filter takes the followed brain when it paints: it goes first, the rest reads it.
     var filter = fl.html();
-    root.innerHTML = head + '<div id="ar-changed"></div>' + (ED ? "" : '<p class="notice">' + L("This page is read-only: you can copy the requests. To accept something with its reason, open it with <code>flowbrain viewer --serve</code>.", "Esta página es de solo lectura: podés copiar los pedidos. Para aceptar algo con su motivo, abrila con <code>flowbrain viewer --serve</code>.") + "</p>") + start() + define() + matrix() + rules() + '<h2 class="ar-all" id="ar-all" tabindex="-1">' + L("Everything found", "Todo lo encontrado") + "</h2>" + limits() + filter + '<div id="ar-list" tabindex="-1">' + list() + "</div>";
+    root.innerHTML = head + '<div id="ar-changed"></div>' + (ED ? "" : '<p class="notice">' + L("This page is read-only: you can copy the requests. To accept something with its reason, open it with <code>flowbrain viewer --serve</code>.", "Esta página es de solo lectura: podés copiar los pedidos. Para aceptar algo con su motivo, abrila con <code>flowbrain viewer --serve</code>.") + "</p>") + start() + baseline() + define() + matrix() + rules() + '<h2 class="ar-all" id="ar-all" tabindex="-1">' + L("Everything found", "Todo lo encontrado") + "</h2>" + limits() + filter + '<div id="ar-list" tabindex="-1">' + list() + "</div>";
   }
   root.addEventListener("click", function (ev) {
     if (fl && fl.handle(ev, "click")) return;
@@ -577,6 +617,7 @@ export const ARCHITECTURE_JS = String.raw`
     if (action === "accept-cancel") { FORM = null; paint(); }
     if (action === "accept-save") save(key, FORM ? FORM.text : "");
     if (action === "undo") save(key, null);
+    if (action === "baseline") takeBaseline(key);
     if (action === "rule-yes") { FORM = { k: key, text: L("Decided in FlowBrain: the code already works like this", "Decidido en FlowBrain: el código ya funciona así"), rule: true }; ASK = null; MSG = null; paint(); openHabit(key); var f = elem("ar-why"); if (f && f.focus) f.focus(); }
     if (action === "rule-save") defineIt(key, "yes", FORM ? FORM.text : "");
     if (action === "rule-no" || action === "rule-undo") defineIt(key, action === "rule-no" ? "no" : "undo");
@@ -604,18 +645,18 @@ export const ARCHITECTURE_JS = String.raw`
     show: function (to) {
       if (to && LOOKED.indexOf(to) >= 0 && fl) fl.put({ group: to, q: "", layer: "", what: "" });
       paint();
-      if (to && to !== AT) { AT = to; var e = elem(to === "define" ? "ar-define" : "ar-list"); if (e && e.scrollIntoView) { e.scrollIntoView({ block: "start" }); return true; } }
+      if (to && to !== AT) { AT = to; var e = elem(to === "define" || to === "baseline" ? "ar-" + to : "ar-list"); if (e && e.scrollIntoView) { e.scrollIntoView({ block: "start" }); return true; } }
       AT = to || "";
       if (NEWS && !NEWS.seen) { NEWS.seen = true; setTimeout(function () { if (window.scrollTo) window.scrollTo(0, 0); }, 200); }
       return false;
     },
     // For the path to a stable project: how many of a kind are pending, and the files that solving them would move.
     kinds: function (inBrain) {
-      var n = { define: 0, layers: 0, words: 0 }, files = {};
+      var n = { define: 0, layers: 0, words: 0, worse: ITEMS.filter(function (x) { return fresh(x) && inBrain(x.c); }).length }, files = {}, open = 0;
       LOOKED.forEach(function (k) { n[k] = ITEMS.filter(function (x) { return x.k === k && !x.ok && inBrain(x.c); }).length; });
       ITEMS.forEach(function (x) { if (x.ok || !inBrain(x.c)) return; if (x.k === "rule") { files[local(x.e[0], x.c)] = 1; files[local(x.e[2], x.c)] = 1; } if (x.k === "cycle") x.cut.forEach(function (e) { files[local(e[0], x.c)] = 1; files[local(e[2], x.c)] = 1; }); });
-      (DATA || []).forEach(function (d) { if (!inBrain(d.c)) return; n.define += (d.pr || []).length; n.layers += (d.un || []).length; n.words += (d.co || []).filter(function (w) { return w.p; }).length; });
-      return { n: n, moves: files };
+      (DATA || []).forEach(function (d) { if (!inBrain(d.c)) return; if (!d.bl) open++; n.define += (d.pr || []).length; n.layers += (d.un || []).length; n.words += (d.co || []).filter(function (w) { return w.p; }).length; });
+      return { n: n, moves: files, open: open };
     },
     // For the menu: what breaks a rule and the circles nobody accepted, of the brain that is followed.
     pending: function (inBrain) { return ITEMS.filter(function (x) { return (x.k === "rule" || x.k === "cycle" || x.k === "index") && !x.ok && inBrain(x.c); }).length; }

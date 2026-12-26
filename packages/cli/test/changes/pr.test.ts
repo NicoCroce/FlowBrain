@@ -185,7 +185,7 @@ describe("flowbrain pr", () => {
   });
 });
 
-const REPORT: PrReport = { pr: { number: 1, title: "x", url: "u" }, fork: false, head: "a".repeat(40), into: "main", files: 1, level: "low", features: [], screens: [], endpoints: [], tables: [], otherRepos: [], noKnownCaller: [], clashes: [], others: [], unread: [], missing: [], notices: [] };
+const REPORT: PrReport = { pr: { number: 1, title: "x", url: "u" }, fork: false, head: "a".repeat(40), into: "main", files: 1, level: "low", features: [], screens: [], endpoints: [], tables: [], otherRepos: [], noKnownCaller: [], clashes: [], others: [], unread: [], missing: [], architecture: { broken: [], cycles: [] }, notices: [] };
 const HOST = { provider: "github" as const, host: "github.com", owner: "o", repo: "r", url: "" };
 
 describe("the comment", () => {
@@ -236,4 +236,28 @@ describe("reading the open pull requests with the token of a CI", () => {
     expect(prs.map((p) => [p.number, p.headRepo])).toEqual([[1, null], [2, "fork/r"]]);
     expect(asked.join(" ")).not.toMatch(/statusCheckRollup|latestReviews/);
   });
+
+  it("says what it does to the architecture, only by the lines it writes (dec. 408)", async () => {
+    git(repo, "checkout", "-q", "-b", "feat/house", "main");
+    try {
+      await writeFile(join(registry, "api/architecture.yaml"), "rules:\n  - { from: 'src/*.repository.ts', not: 'src/*.service.ts', why: \"data knows | no service\" }\n  - { from: 'src/*.controller.ts', not: 'src/*.service.ts' }\n");
+      await w("src/order.repository.ts", ['import { orders } from "./order.service";', ...REPOSITORY(), "export const back = () => orders;"]);
+      commit("house");
+      await index();
+      const { report: r } = await read();
+      // The controller already broke its rule: that is not this change's.
+      expect(r.architecture).toEqual({ broken: [{ rule: "src/*.repository.ts must not depend on src/*.service.ts", why: "data knows | no service", at: "src/order.repository.ts:1", to: "src/order.service.ts" }], cycles: [{ files: 2, at: "src/order.repository.ts:1", to: "src/order.service.ts" }] });
+      const text = prMarkdown(r);
+      expect(text).toContain("It makes the architecture worse");
+      expect(text).toContain("`src/order.repository.ts:1` → `src/order.service.ts`");
+      expect(text).toContain("data knows \\| no service");
+    } finally {
+      await rm(join(registry, "api/architecture.yaml"), { force: true });
+      git(repo, "checkout", "-q", "-f", "feat/total");
+      await index();
+    }
+    const calm = (await read()).report;
+    expect(calm.architecture).toEqual({ broken: [], cycles: [] });
+    expect(prMarkdown(calm)).not.toContain("architecture worse");
+  }, 60_000);
 });

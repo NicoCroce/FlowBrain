@@ -113,7 +113,7 @@ describe("Architecture screen", () => {
     const v = mount(data);
     expect(v.show("habit")).toBe(false); // There is nothing to scroll in this DOM.
     expect(v.page()).toContain("1 finding matches (against the usual direction)");
-    expect(v.kinds((c) => c === 1)).toEqual({ n: { rule: 1, cycle: 1, index: 1, habit: 1, define: 0, layers: 3, words: 0 }, moves: { "repo-a:src/x.ts": 1, "repo-a:src/db.ts": 1, "repo-a:src/index.ts": 1 } });
+    expect(v.kinds((c) => c === 1)).toEqual({ n: { rule: 1, cycle: 1, index: 1, habit: 1, define: 0, layers: 3, words: 0, worse: 0 }, open: 1, moves: { "repo-a:src/x.ts": 1, "repo-a:src/db.ts": 1, "repo-a:src/index.ts": 1 } });
     expect(v.kinds((c) => c === 0).moves).toEqual({});
   });
 
@@ -204,6 +204,30 @@ describe("Architecture screen", () => {
       const still = mount(with2()).page();
       expect(still).toContain("- { from: [domain], not: [logic] }");
       expect(still).not.toContain('data-action="rule-yes"');
+    });
+
+    it("takes the baseline, marks what is new before the rest and saves what was solved (dec. 408)", async () => {
+      const reload = vi.fn(), post = vi.fn((_: string, _o: { body: string }) => Promise.resolve({ ok: true, json: () => Promise.resolve({ written: "back/architecture-baseline.json" }) }));
+      vi.stubGlobal("fetch", post); vi.stubGlobal("location", { reload });
+      const none = mount(fresh(), "es", { token: "t" });
+      expect(none.page()).toContain("Tomar hoy como punto de partida");
+      none.press({ "data-action": "baseline", "data-k": "bl:take" });
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+      expect(post.mock.calls.map((c) => JSON.parse(c[1].body))).toEqual([{ type: "baseline", brain: "front", all: true }, { type: "baseline", brain: "back", all: true }]);
+      const d = fresh();
+      for (const x of d.structure) Object.assign(x, { bl: { date: "2026-12-01", solved: 2 } });
+      Object.assign((d.structure[1] as unknown as { cy: object[] }).cy[2]!, { w: 1 });
+      const v = mount(d, "en", { token: "t" }), p = v.page();
+      expect(p).toContain("Baseline of 2026-12-01");
+      expect(p).toContain("1 new problem</b>, 4 solved");
+      expect(v.kinds(() => true)).toMatchObject({ n: { worse: 1 }, open: 0 });
+      // The new one goes first, before the broken rule that was there.
+      expect(p.indexOf('ar-new">new')).toBeLessThan(p.indexOf("src/x.ts:7"));
+      expect(p.match(/ar-new">new/g)).toHaveLength(1);
+      v.press({ "data-action": "baseline", "data-k": "bl:less" });
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(2));
+      expect(JSON.parse(post.mock.calls.at(-1)![1].body)).toMatchObject({ all: false });
+      expect(mount(fresh()).page()).toContain("flowbrain architecture --baseline");
     });
 
     it("says what changed since the request was copied", () => {
