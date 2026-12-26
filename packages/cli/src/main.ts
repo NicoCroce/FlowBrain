@@ -1457,20 +1457,20 @@ const QUERIES = new Set(["architecture", "search", "traverse", "contract", "trac
 
 /** `architecture --check`: what breaks a rule, one per line, for a person or a CI job to read. */
 function architectureCheck(r: ArchitectureAnswer): { code: number; stdout: string; stderr: string } {
-  const banned = r.cycles.filter((c) => !c.onlyTypes && cyclesOf({ noCycles: r.noCycles ?? [], ...(r.okCycles ? { okCycles: r.okCycles } : {}) }, c.repo) === "forbid");
+  const banned = r.cycles.filter((c) => !c.onlyTypes && c.accepted === undefined && cyclesOf({ noCycles: r.noCycles ?? [], ...(r.okCycles ? { okCycles: r.okCycles } : {}) }, c.repo) === "forbid");
   const broken = r.notices.filter((n) => n.startsWith("rule not applied"));
   const lines = [
     ...r.rules.flatMap((x, i) => {
-      const mine = r.violations.filter((v) => v.rule === i);
+      const mine = r.violations.filter((v) => v.rule === i && v.accepted === undefined);
       return mine.length ? [`${x.says}${x.why ? ` (${x.why})` : ""}`, ...mine.map((v) => `  ${v.ev} → ${v.to}${v.types ? L(" (only types)", " (solo tipos)") : ""}`)] : [];
     }),
     ...banned.flatMap((c) => [L(`cycle of ${c.files.length} files`, `ciclo de ${c.files.length} archivos`), ...c.example.map((e) => `  ${e.ev} → ${e.to}`)]),
     r.rules.length || r.noCycles
-      ? L(`rules: ${r.rules.length}, violations: ${r.violations.length}, forbidden cycles: ${banned.length}`, `reglas: ${r.rules.length}, incumplimientos: ${r.violations.length}, ciclos prohibidos: ${banned.length}`)
+      ? L(`rules: ${r.rules.length}, violations: ${r.summary.violations}, forbidden cycles: ${banned.length}`, `reglas: ${r.rules.length}, incumplimientos: ${r.summary.violations}, ciclos prohibidos: ${banned.length}`) + (r.summary.acceptedViolations ? L(`, accepted by the project: ${r.summary.acceptedViolations}`, `, aceptados por el proyecto: ${r.summary.acceptedViolations}`) : "")
       : L("the project declares no rules: write them in architecture.yaml, in the brain's folder", "el proyecto no declara reglas: se escriben en architecture.yaml, en la carpeta del cerebro"),
   ];
   // A rule that could not be read would pass in silence.
-  return { code: r.violations.length || banned.length || broken.length ? 1 : 0, stdout: lines.join("\n") + "\n", stderr: r.notices.map((n) => `${L("warning", "aviso")}: ${n}\n`).join("") };
+  return { code: r.summary.violations || banned.length || broken.length ? 1 : 0, stdout: lines.join("\n") + "\n", stderr: r.notices.map((n) => `${L("warning", "aviso")}: ${n}\n`).join("") };
 }
 
 const PATH_USAGE = () => L("usage: flowbrain path <from> <to>", "uso: flowbrain path <desde> <hasta>");

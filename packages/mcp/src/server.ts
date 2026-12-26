@@ -460,7 +460,7 @@ export function createServer(get: () => Promise<Context>, multi?: Multi, log?: S
     "architecture",
     {
       description:
-        "How the code of a brain holds together, from its imports: `violations` of the layer rules the project declares (`architecture.yaml`), `cycles` of files that import each other (`example`: a short one, import by import; `cut`: imports that undo it; `onlyTypes`: harmless when it runs; `onlyThrough`: only those index files close it, import the file itself), `layers` (which depends on which), `suggested` (dependencies against the project's own habit: not a rule, ask a person) and `central` (the files most of the code leans on). Ask it before adding a dependency between layers or modules, and before changing a file of `central`.",
+        "How the code of a brain holds together, from its imports: `violations` of the layer rules the project declares (`architecture.yaml`), `cycles` of files that import each other (`example`: a short one, import by import; `cut`: imports that undo it; `onlyTypes`: harmless when it runs; `onlyThrough`: only those index files close it, import the file itself), `layers` (which depends on which), `suggested` (dependencies against the project's own habit: not a rule, ask a person) and `central` (the files most of the code leans on). What carries `accepted` was left as it is by a person, for that reason: do not fix it nor copy it elsewhere. Ask it before adding a dependency between layers or modules, and before changing a file of `central`.",
       inputSchema: {
         repo: z.string().min(1).optional().describe("only one repo (`repo-x`); by default, all those of the brain"),
         ...budget,

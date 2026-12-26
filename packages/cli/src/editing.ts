@@ -1,6 +1,6 @@
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, IS_PRODUCT, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecsStatus, unconfirmCase, decideFinding, type RuleResult, markCaseProblem, markManualTest, markSpecProblem, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, REGISTRY_FILE, interpretRegistry, externalOf, externalCalls, markExternal, removeLibrary, type Brain, type Context, type Registry } from "@flowbrain/core";
+import { ARCHITECTURE_FILE, architecture, brainFileParts, decideArchitecture, importKey, type ArchitectureDecision, writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, IS_PRODUCT, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecsStatus, unconfirmCase, decideFinding, type RuleResult, markCaseProblem, markManualTest, markSpecProblem, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, REGISTRY_FILE, interpretRegistry, externalOf, externalCalls, markExternal, removeLibrary, type Brain, type Context, type Registry } from "@flowbrain/core";
 import { compileDirWithViewer } from "@flowbrain/viewer";
 import { saidKey } from "./questions.js";
 
@@ -19,6 +19,11 @@ export type Edit =
    * `not-product.yaml` (reason `product`: FlowBrain took it for architecture and it is product, list it); with a null `reason` the mark on `entry` is removed (undo: `file` is not needed there).
    */
   | { type: "not_product"; brain: string; entry: string; reason: string | null; file?: string }
+  /**
+   * Leave as it is something the Architecture screen asks to solve, with the reason, in `architecture.yaml`: imports that break
+   * `rule` (without it, against the usual direction) or a `cycle`. A null `why` takes it back.
+   */
+  | { type: "architecture"; brain: string; imports?: string[]; rule?: string; cycle?: string[]; why: string | null }
   /** Declare the path of an HTTP call that the index saw but could not route. */
   | { type: "http"; brain: string; file: string; line: number; method: string; path: string }
   /** Declare which method a call goes to that the index could not attribute. */
@@ -274,6 +279,46 @@ export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
       missingReindex: false,
       message: !r.change ? "Nothing changed: it was already like that." : forEndpoint ? (ed.reason !== null ? `${ed.entry} is marked as unused on purpose: Contracts no longer lists it as drift. Brain ${c.name} was recompiled.` : `${ed.entry} is no longer marked: Contracts lists it again if nobody calls it. Brain ${c.name} was recompiled.`) : ed.reason === IS_PRODUCT ? `${ed.entry} is product: Unassigned lists it again. Brain ${c.name} was recompiled.` : ed.reason !== null ? `${ed.entry} is marked as not product code: Unassigned no longer lists it. Brain ${c.name} was recompiled.` : `${ed.entry} is no longer marked: Unassigned lists it again. Brain ${c.name} was recompiled.`,
     };
+  }
+
+  if (ed.type === "architecture") {
+    const texts = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string");
+    const why = ed.why === null ? null : typeof ed.why === "string" ? ed.why.replace(/\s+/g, " ").trim() : "";
+    if (why === "" || (why?.length ?? 0) > 1000) throw invalid("say why it stays as it is (up to 1000 characters)");
+    if (texts(ed.imports) === texts(ed.cycle) || (ed.rule !== undefined && typeof ed.rule !== "string")) throw invalid("either imports (with the rule they break) or a cycle is needed");
+    const d: ArchitectureDecision = texts(ed.cycle) ? { cycle: ed.cycle, why } : { imports: ed.imports!, ...(ed.rule ? { rule: ed.rule } : {}), why };
+    if (why !== null) {
+      // Only what the index sees today: a decision about something else would hide nothing, or something unseen.
+      const now = architecture(ctx);
+      if ("cycle" in d) {
+        if (!now.cycles.some((x) => !x.onlyTypes && x.files.length === d.cycle.length && x.files.every((f) => d.cycle.includes(f)))) throw invalid("that cycle is not in the index");
+      } else {
+        const seen = new Set((d.rule ? now.violations.filter((v) => now.rules[v.rule]!.says === d.rule) : now.suggested.flatMap((s) => s.ev)).map((v) => importKey(v.ev, v.to)));
+        const other = d.imports.find((i) => !seen.has(i));
+        if (other) throw invalid(`${other} is not among what the index sees ${d.rule ? "breaking that rule" : "against the usual direction"}`);
+      }
+    }
+    // A decision may also be written by hand in a repo's file: it is taken out of wherever it is. New ones go to the brain's,
+    // which no analysis rewrites.
+    let change = false;
+    const files = (await brainFileParts(c.root, ARCHITECTURE_FILE)).map((x) => x.path).filter((x) => x !== ARCHITECTURE_FILE);
+    const target = await pathInside(c.root, ARCHITECTURE_FILE), next: Array<[string, string]> = [];
+    try {
+      for (const f of files) {
+        const at = await pathInside(c.root, f), r = decideArchitecture(await readFile(at, "utf8"), { ...d, why: null });
+        if (r.change) next.push([at, r.content]);
+      }
+      const r = decideArchitecture(await readFile(target, "utf8").catch(() => null), d);
+      if (r.change) next.push([target, r.content]);
+    } catch (err) {
+      throw invalid((err as Error).message);
+    }
+    for (const [at, content] of next) {
+      await writeAtomic(at, content);
+      change = true;
+    }
+    if (change) await compileDirWithViewer(c.root);
+    return { written: rel(next[0]?.[0] ?? target), change, missingReindex: false, message: !change ? "Nothing changed: it was already like that." : why === null ? `It is pending again. Brain ${c.name} was recompiled.` : `It stays as it is, and the reason is written down. Brain ${c.name} was recompiled.` };
   }
 
   const { e, file: sourceFile, repo } = structureOf(ctx, ed.file);

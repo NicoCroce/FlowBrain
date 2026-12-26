@@ -72,8 +72,8 @@ export function viewerExtractors(xs: BriefExtractorReport[] | undefined) {
 
 /**
  * How the code holds together, in short format, computed from the brain's context. rules: f, t: from and not, a: apart, i: allowed through an index, w: why, n: files it
- * applies to, v: breaks; v: breaks (r: rule, t: only types, th: through which index, l: layers); an import is [file, line (0: not known), file it imports]; cy: cycles (k: cycle, index or
- * types, ban: the project forbids it, ok: the project accepts it, nk: it may be of types only, the index does not say); l: [from, to, imports]; sg: against the usual direction (a: how many, ty: of types only, o: the other way round); ce: most used files (u: used by, r: reaches,
+ * applies to, v: breaks, s: how the engine words it; v: breaks (r: rule, t: only types, th: through which index, l: layers); an import is [file, line (0: not known), file it imports]; cy: cycles (k: cycle, index or
+ * types, ban: the project forbids it, ok: the project accepts it, y: why, if a person accepted this one, nk: it may be of types only, the index does not say); l: [from, to, imports]; sg: against the usual direction (a: how many, ty: of types only, o: the other way round); ce: most used files (u: used by, r: reaches,
  * p: features, i: only passes on); none: files without a layer; blind: files whose imports are not read, by extension.
  */
 export function viewerStructure(ctx: Context) {
@@ -81,19 +81,19 @@ export function viewerStructure(ctx: Context) {
   const pair = (e: { ev: string; to: string }): [string, number, string] => [at(e.ev), Number(/#L(\d+)$/.exec(e.ev)?.[1] ?? 0), e.to];
   const layersOf = (...files: string[]) => [...new Set(files.map((f) => layerOf(at(f))))];
   const said = (repo: string) => cyclesOf({ noCycles: a.noCycles ?? [], ...(a.okCycles ? { okCycles: a.okCycles } : {}) }, repo);
-  const accepted = (c: (typeof a.cycles)[number]) => !c.onlyTypes && (said(c.repo) === "all" || (said(c.repo) === "index" && !!c.onlyThrough));
+  const accepted = (c: (typeof a.cycles)[number]) => c.accepted !== undefined || !c.onlyTypes && (said(c.repo) === "all" || (said(c.repo) === "index" && !!c.onlyThrough));
   return {
-    rules: a.rules.map((r) => ({ ...(r.apart ? { a: r.apart } : { f: r.from, t: r.not }), ...(r.index ? { i: 1 } : {}), n: r.files, v: r.violations, ...(r.why ? { w: r.why } : {}) })),
+    rules: a.rules.map((r) => ({ ...(r.apart ? { a: r.apart } : { f: r.from, t: r.not }), ...(r.index ? { i: 1 } : {}), n: r.files, v: r.violations, s: r.says, ...(r.why ? { w: r.why } : {}) })),
     bad: ctx.architectureRules?.malformed ?? [],
     ...(a.noCycles ? { ban: 1 } : {}),
     ...(a.okCycles ? { ok: a.okCycles.map((x) => ({ r: x.repo, o: x.only === "all" ? "allow" : "allow-index" })) } : {}),
-    v: a.violations.map((v) => ({ r: v.rule, e: pair(v), l: [layerOf(at(v.ev)), layerOf(v.to)], ...(v.types ? { t: 1 } : {}), ...(v.through ? { th: v.through } : {}) })),
+    v: a.violations.map((v) => ({ r: v.rule, e: pair(v), l: [layerOf(at(v.ev)), layerOf(v.to)], ...(v.types ? { t: 1 } : {}), ...(v.through ? { th: v.through } : {}), ...(v.accepted !== undefined ? { y: v.accepted } : {}) })),
     cy: a.cycles.map((c) => ({
       k: c.onlyTypes ? "types" : c.onlyThrough ? "index" : "cycle", f: c.files, l: layersOf(...c.files), ex: c.example.map(pair), cut: c.cut.map(pair),
-      ...(c.onlyThrough ? { th: c.onlyThrough } : {}), ...(c.kindUnknown ? { nk: 1 } : {}), ...(!c.onlyTypes && said(c.repo) === "forbid" ? { ban: 1 } : {}), ...(accepted(c) ? { ok: 1 } : {}),
+      ...(c.onlyThrough ? { th: c.onlyThrough } : {}), ...(c.kindUnknown ? { nk: 1 } : {}), ...(!c.onlyTypes && said(c.repo) === "forbid" ? { ban: 1 } : {}), ...(accepted(c) ? { ok: 1 } : {}), ...(c.accepted !== undefined ? { y: c.accepted } : {}),
     })),
     l: a.layers.map((x) => [x.from, x.to, x.imports] as [string, string, number]),
-    sg: a.suggested.map((x) => ({ f: x.from, n: x.not, a: x.against, ty: a.layers.find((l) => l.from === x.from && l.to === x.not)?.types ?? 0, o: x.otherWay, ev: x.ev.map(pair) })),
+    sg: a.suggested.map((x) => ({ f: x.from, n: x.not, a: x.against, ty: a.layers.find((l) => l.from === x.from && l.to === x.not)?.types ?? 0, o: x.otherWay, ev: x.ev.map(pair), ...(x.ev.every((e) => e.accepted !== undefined) ? { y: x.ev[0]!.accepted! } : {}) })),
     ce: a.central.map((x) => ({ f: x.file, l: x.layer, u: x.usedBy, r: x.reaches, p: x.features, ...(x.passesOn ? { i: 1 } : {}) })),
     none: a.summary.withoutLayer,
     blind: a.unreadImports ?? {},
@@ -558,6 +558,7 @@ body.with-request .sp-resize { display: block; } body.resizing-agent { cursor: c
 .ar-row { padding: 12px 0; overflow-wrap: anywhere; } .ar-row p { margin: 8px 0 2px; color: var(--mid); font-size: 13px; } .ar-kind { font-weight: 600; } .ar-chain { margin: 4px 0; padding-left: 22px; } .ar-chain li { margin: 2px 0; }
 #architecture > .fd-note { margin: 0 0 16px; } .ar-layers th small { display: block; color: var(--soft); font-weight: 400; } .ar-layers .fd-note, .ar-start .fd-note { margin-top: 12px; } .page .ar-layers .ar-words { min-width: 220px; padding-left: 18px; text-align: left; font-size: 13px; } .ar-rare { padding: 0; border: 0; background: none; color: var(--attention); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; } .ar-rare:hover { text-decoration: underline; }
 .ar-start ul { margin: 0; padding: 0; list-style: none; } .ar-start li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); } .ar-start li:first-child { border-top: 0; } .ar-start li > div { flex: 1 1 auto; min-width: 0; } .ar-start li small { display: block; color: var(--mid); } .ar-start .button { flex: none; } .ar-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; }
+.ar-do { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; } .ar-form { margin: 10px 0 0; } @media (max-width: 640px) { .ar-start li { flex-wrap: wrap; } .ar-start li > div { flex-basis: calc(100% - 24px); } } .ar-start li.ar-said { display: block; padding-top: 0; border-top: 0; } .page .ar-row .ar-why { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .page .ar-all { margin: 28px 0 8px; } .ar-help { margin: 0 0 8px; padding: 12px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); } .ar-help p { margin: 0 0 4px; } #ar-list, #ar-rules { scroll-margin-top: 84px; outline: none; } .ar-yaml { margin: 8px 0 0; padding: 12px; overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; font-size: 12.5px; }
 #unassigned .fd-tools select { flex: 0 0 auto; width: auto; max-width: 280px; } #unassigned .sp-heading h3 code { font-size: 14px; }
 .ct-sec > summary { cursor: pointer; list-style-position: outside; } .ct-sec > summary h3 { display: inline; margin: 0; font-size: 15px; } .ct-sec > summary small { margin-left: 6px; color: var(--soft); font-weight: 400; font-variant-numeric: tabular-nums; }

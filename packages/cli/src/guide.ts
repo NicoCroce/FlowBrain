@@ -785,6 +785,8 @@ ${ENGINES_HOW.split("\n").map((l) => (l ? `   ${l}` : l)).join("\n")}
    \`flowbrain architecture --repo <repo-id>\`: a rule that applies to no file (\`files: 0\`) is badly written.
    \`cycles\` is \`forbid\`, \`allow-index\` (the project accepts the cycles only an index file closes) or \`allow\` (all of
    them): what is accepted stops being pending in the viewer, so only write an \`allow\` that a person decided.
+   \`accepted\` lists what a person left as it is, with the reason (the viewer writes it): never add, change or remove one on
+   your own, not even when studying the repo from scratch.
 
    \`\`\`yaml
    version: 1

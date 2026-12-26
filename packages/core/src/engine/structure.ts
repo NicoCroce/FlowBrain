@@ -1,7 +1,10 @@
+import { isMap, isSeq, parseDocument, YAMLSeq } from "yaml";
 import { cmp } from "../canonical.js";
 import { IS_TEST } from "../features.js";
 import { LAYERS, layerOf, NO_LAYER, type Layer } from "../layers.js";
 import { parseLegacyYaml } from "../legacy-yaml.js";
+import { normalizeEol } from "../paths.js";
+import { eolOf, withEol } from "../platform.js";
 import { brainFileParts } from "../repo-files.js";
 import { isWithin } from "../schema.js";
 import { index } from "./code.js";
@@ -39,8 +42,24 @@ export interface ArchitectureRules {
   noCycles: string[];
   /** Repos (`*`: all) whose import cycles the project accepts: every one, or only those an index file closes. */
   okCycles?: Array<{ repo: string; only: "all" | "index" }>;
+  /** What a person decided to leave as it is, with the reason (dec. 405). */
+  accepted?: Accepted[];
   malformed: string[];
 }
+
+/**
+ * Something a person looked at and left as it is: it stays listed, but nobody is asked to solve it. It says exactly what, so
+ * anything new counts as pending: `imports` (`from -> to`, without the line, which moves) that break `rule` (as FlowBrain words
+ * it; without it, imports against the usual direction), or a `cycle` (its files; if another joins the circle, it is pending again).
+ */
+export interface Accepted {
+  imports?: string[];
+  rule?: string;
+  cycle?: string[];
+  why: string;
+}
+/** How an accepted import is written. */
+export const importKey = (from: string, to: string) => `${from.replace(/#L\d+$/, "")} -> ${to}`;
 
 /** What the project decided about a repo's cycles. What is written for the repo wins over what is written for all. */
 export function cyclesOf(d: Pick<ArchitectureRules, "noCycles" | "okCycles">, repo: string): "forbid" | "all" | "index" | null {
@@ -63,7 +82,7 @@ export function readArchitecture(parts: Array<{ path: string; text: string }>): 
   const out: ArchitectureRules = { rules: [], noCycles: [], malformed: [] };
   for (const { path, text } of parts) {
     const repo = /^repos\/([^/]+)\//.exec(path)?.[1];
-    let doc: { rules?: unknown; cycles?: unknown } | null;
+    let doc: { rules?: unknown; cycles?: unknown; accepted?: unknown } | null;
     try {
       doc = parseLegacyYaml(text) as typeof doc;
     } catch (e) {
@@ -96,8 +115,65 @@ export function readArchitecture(parts: Array<{ path: string; text: string }>): 
           ...(repo ? { repo } : {}),
         });
     });
+    if (doc?.accepted !== undefined && !Array.isArray(doc.accepted)) out.malformed.push(`${path}: accepted must be a list`);
+    (Array.isArray(doc?.accepted) ? (doc.accepted as Array<Record<string, unknown> | null>) : []).forEach((x, i) => {
+      const list = (v: unknown) => [v].flat().filter((s): s is string => typeof s === "string" && !!s.trim()).map((s) => s.trim());
+      const imports = list(x?.["imports"]), cycle = list(x?.["cycle"]), rule = list(x?.["rule"])[0], why = list(x?.["why"])[0];
+      const problem =
+        !why ? "it needs why: the reason it stays as it is"
+        : !imports.length === !cycle.length ? "it needs imports or cycle"
+        : imports.some((s) => !/^\S.*:.* -> \S.*:/.test(s)) ? 'each import is written "repo-x:path -> repo-x:path"'
+        : null;
+      if (problem) out.malformed.push(`${path}: accepted ${i + 1}: ${problem}`);
+      else (out.accepted ??= []).push({ ...(imports.length ? { imports, ...(rule ? { rule } : {}) } : { cycle }), why: why! });
+    });
   }
   return out;
+}
+
+const ACCEPTED_NOTE = " What a person decided to leave as it is, with the reason. Remove an entry and it is pending again.";
+export type ArchitectureDecision = { imports: string[]; rule?: string; why: string | null } | { cycle: string[]; why: string | null };
+
+/**
+ * Writes down that something stays as it is, or takes it back (`why` null). Text to text, keeping the comments. What was already
+ * accepted takes the new reason. `null` as text: there is no file yet.
+ */
+export function decideArchitecture(text: string | null, d: ArchitectureDecision): { content: string; change: boolean } {
+  const eol = eolOf(text ?? ""), previous = normalizeEol(text ?? "version: 1\n");
+  const doc = parseDocument(previous, { version: "1.2", schema: "core" });
+  if (doc.errors.length) throw new Error(`${ARCHITECTURE_FILE}: invalid YAML (${doc.errors[0]!.message.split("\n")[0]}); fix it before deciding`);
+  let seq: unknown = doc.get("accepted", true);
+  if (seq !== undefined && seq !== null && !isSeq(seq) && (seq as { value?: unknown }).value !== null) throw new Error(`${ARCHITECTURE_FILE}: accepted must be a list; fix it before deciding`);
+  const strings = (v: unknown) => (isSeq(v) ? v.items.map((x) => String((x as { value?: unknown }).value ?? x)) : typeof v === "string" ? [v] : []);
+  let change = false;
+  if (isSeq(seq)) {
+    seq.items = seq.items.filter((x) => {
+      if (!isMap(x)) return true;
+      if ("cycle" in d) {
+        const had = strings(x.get("cycle"));
+        if (!had.length || !d.cycle.every((f) => had.includes(f))) return true;
+        change = true;
+        return false;
+      }
+      const had = strings(x.get("imports"));
+      if (!had.length || (x.get("rule") ?? undefined) !== d.rule) return true;
+      const left = had.filter((i) => !d.imports.includes(i));
+      if (left.length === had.length) return true;
+      change = true;
+      if (left.length) x.set("imports", doc.createNode(left));
+      return left.length > 0;
+    });
+    if (!seq.items.length) doc.delete("accepted");
+  }
+  if (d.why === null) return change ? { content: withEol(doc.toString({ lineWidth: 0 }), eol), change } : { content: text ?? previous, change };
+  seq = doc.get("accepted", true);
+  const list = isSeq(seq) ? seq : new YAMLSeq();
+  if (list !== seq) {
+    list.commentBefore = ACCEPTED_NOTE;
+    doc.set("accepted", list);
+  }
+  list.items.push(doc.createNode("cycle" in d ? { cycle: d.cycle, why: d.why } : { imports: d.imports, ...(d.rule ? { rule: d.rule } : {}), why: d.why }));
+  return { content: withEol(doc.toString({ lineWidth: 0 }), eol), change: true };
 }
 
 /** A path with `*` and `**` over `repo:path` (or over the path of any repo, if it names none). `{name}` is one folder or file, captured. */
@@ -240,6 +316,8 @@ export interface Cycle {
   kindUnknown?: true;
   /** The code does not depend in a circle: these files, which only pass on others, close it. Importing the file itself, not them, undoes it. */
   onlyThrough?: string[];
+  /** A person left this one as it is: why. */
+  accepted?: string;
 }
 export interface CentralFile {
   file: string;
@@ -259,6 +337,8 @@ export interface Violation {
   to: string;
   types?: true;
   through?: string;
+  /** A person left it as it is: why. */
+  accepted?: string;
 }
 
 export interface ArchitectureParams {
@@ -370,6 +450,23 @@ export function architecture(ctx: Context, p: ArchitectureParams = {}) {
   const declared = ctx.architectureRules ?? { rules: [], noCycles: [], malformed: [] };
   const rules = declared.rules.filter((r) => !p.repo || !r.repo || r.repo === p.repo);
   const violations: Violation[] = [];
+  // What a person left as it is. An entry that finds nothing is said: it was solved, or its rule changed.
+  const decided = (declared.accepted ?? []).filter((x) => !p.repo || (x.imports ?? x.cycle)!.some((s) => s.startsWith(`${p.repo}:`)));
+  const reasons = new Map<string, string>(decided.flatMap((x) => (x.imports ?? []).map((i) => [`${x.rule ?? ""}\n${i}`, x.why] as const)));
+  const met = new Set<string>();
+  const acceptedImport = (rule: string, d: Dep): { accepted?: string } => {
+    const k = `${rule}\n${importKey(d.from, d.to)}`, why = reasons.get(k);
+    if (why === undefined) return {};
+    met.add(k);
+    return { accepted: why };
+  };
+  const metCycles = new Set<Accepted>();
+  for (const c of cycles) {
+    const x = c.onlyTypes ? undefined : decided.find((y) => y.cycle && c.files.every((f) => y.cycle!.includes(f)));
+    if (!x) continue;
+    metCycles.add(x);
+    c.accepted = x.why;
+  }
   const counted = rules.map((r, rule) => {
     const side = (xs: string[]) => {
       const names = new Set(xs.filter(isLayer)), paths = xs.filter((x) => !isLayer(x)).map(pathMatcher);
@@ -385,11 +482,14 @@ export function architecture(ctx: Context, p: ArchitectureParams = {}) {
       return !!a && !!b && a.join("/") !== b.join("/");
     };
     const mineBroken = all.filter((d) => !(d.types && r.types === false) && !(r.index && (d.through || passesOn(d.to))) && !out(d.from) && !out(d.to) && breaks(d));
-    violations.push(...mineBroken.map((d) => ({ rule, ev: evOf(d), to: d.to, ...(d.types ? { types: true as const } : {}), ...(d.through ? { through: d.through } : {}) })));
-    return { ...r, says: said(r), files: applies, violations: mineBroken.length };
+    const found = mineBroken.map((d) => ({ rule, ev: evOf(d), to: d.to, ...(d.types ? { types: true as const } : {}), ...(d.through ? { through: d.through } : {}), ...acceptedImport(said(r), d) }));
+    violations.push(...found);
+    const left = found.filter((v) => v.accepted === undefined).length;
+    return { ...r, says: said(r), files: applies, violations: left, ...(left < found.length ? { accepted: found.length - left } : {}) };
   });
-  const forbidden = cycles.filter((c) => !c.onlyTypes && cyclesOf(declared, c.repo) === "forbid");
+  const forbidden = cycles.filter((c) => !c.onlyTypes && c.accepted === undefined && cyclesOf(declared, c.repo) === "forbid");
   const accepted = cycles.filter((c) => {
+    if (c.accepted !== undefined) return true;
     const said = c.onlyTypes ? null : cyclesOf(declared, c.repo);
     return said === "all" || (said === "index" && !!c.onlyThrough);
   });
@@ -399,9 +499,12 @@ export function architecture(ctx: Context, p: ArchitectureParams = {}) {
     if (b.from === b.to || b.from === NO_LAYER || b.to === NO_LAYER || rules.some((r) => r.from?.includes(b.from) && r.not?.includes(b.to))) return [];
     const other = between.get(`${b.to} ${b.from}`)?.imports ?? 0;
     return other >= 10 && b.imports * 10 <= other
-      ? [{ from: b.from, not: b.to, against: b.imports, otherWay: other, ev: all.filter((d) => layer.get(d.from) === b.from && layer.get(d.to) === b.to).map((d) => ({ ev: evOf(d), to: d.to })) }]
+      ? [{ from: b.from, not: b.to, against: b.imports, otherWay: other, ev: all.filter((d) => layer.get(d.from) === b.from && layer.get(d.to) === b.to).map((d) => ({ ev: evOf(d), to: d.to, ...acceptedImport("", d) })) }]
       : [];
   });
+
+  const stale = decided.flatMap((x) => (x.cycle ? (metCycles.has(x) ? [] : [`cycle of ${x.cycle.join(", ")}`]) : x.imports!.filter((i) => !met.has(`${x.rule ?? ""}\n${i}`))));
+  const left = violations.filter((v) => v.accepted === undefined).length;
 
   const noLayer = [...layer.values()].filter((l) => l === NO_LAYER).length;
   const blind = new Map<string, number>();
@@ -420,9 +523,10 @@ export function architecture(ctx: Context, p: ArchitectureParams = {}) {
       typeCycles: cycles.filter((c) => c.onlyTypes).length,
       central: central.length,
       rules: rules.length,
-      violations: violations.length,
+      violations: left,
+      ...(left < violations.length ? { acceptedViolations: violations.length - left } : {}),
       forbiddenCycles: forbidden.length,
-      ...(declared.okCycles ? { acceptedCycles: accepted.length } : {}),
+      ...(declared.okCycles || accepted.length ? { acceptedCycles: accepted.length } : {}),
       withoutLayer: noLayer,
     },
     rules: counted,
@@ -433,12 +537,15 @@ export function architecture(ctx: Context, p: ArchitectureParams = {}) {
     layers,
     suggested,
     central,
+    // Decisions that no longer apply to anything: solved, or their rule changed.
+    ...(stale.length ? { staleAccepted: stale } : {}),
     // For whoever has to know how much was seen: extension → files whose imports nobody reads.
     ...(blind.size ? { unreadImports: Object.fromEntries(blind) } : {}),
     centralMeans: "used by at least 1 % of the files of its repo, and by 5; tests are left out",
     notices: [
       ...declared.malformed.map((m) => `rule not applied: ${m}`),
       ...counted.filter((r) => !r.files).map((r) => `a rule that applies to no file: ${r.says}`),
+      ...(stale.length ? [`${stale.length} accepted in ${ARCHITECTURE_FILE} that no longer apply (solved, or their rule changed): remove them; they are in staleAccepted`] : []),
       ...(old.size ? [`indexed by an older FlowBrain: ${[...old].join(", ")} has no line, kind or real target of each import, so circles of types and those an index file closes count as any other; reindex it`] : []),
       ...(noLayer && rules.some((r) => [...(r.from ?? []), ...(r.not ?? [])].some(isLayer)) ? [`${noLayer} files have no layer: rules by layer do not see them (the project profile can say it)`] : []),
       ...(blind.size ? [`files whose imports are not read, so nothing is known of their circles or layers: ${[...blind].map(([e, n]) => `${n} .${e}`).join(", ")}`] : []),

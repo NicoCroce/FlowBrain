@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { architecture, circles, compileDir, FilesSchema, loadContext, readArchitecture, type Context } from "@flowbrain/core";
+import { architecture, circles, compileDir, decideArchitecture, FilesSchema, loadContext, readArchitecture, type Context } from "@flowbrain/core";
 import { index, writeIndex } from "../src/index.js";
 
 /** How the code holds together: cycles, layers against the project's rules and central files (dec. 398). */
@@ -155,6 +155,49 @@ describe("cycles, layers and central files", () => {
     expect([mixed.summary.acceptedCycles, mixed.summary.forbiddenCycles]).toEqual([4, 0]);
     expect((await load("cycles: allow\n", "cycles: forbid\n")).summary).toMatchObject({ acceptedCycles: 0, forbiddenCycles: 4 });
     expect((await load(null)).summary).not.toHaveProperty("acceptedCycles");
+  });
+
+  it("what a person leaves as it is stops being pending, only that and only for that rule", async () => {
+    const rule = "rules:\n  - { apart: 'src/features/{name}/**' }\n  - { from: domain, not: data }\n", says = "src/features/{name}/**: apart from each other";
+    const pair = `${at("features/pay/direct.ts")} -> ${at("features/cart/cart.ts")}`;
+    const r = await load(decideArchitecture(rule, { imports: [pair], rule: says, why: "goes with the new cart" }).content);
+    expect(r.rules.map((x) => [x.violations, x.accepted])).toEqual([[1, 1], [1, undefined]]);
+    expect(r.summary).toMatchObject({ violations: 2, acceptedViolations: 1 });
+    expect(r.violations.find((v) => v.accepted)).toMatchObject({ ev: `${at("features/pay/direct.ts")}#L1`, accepted: "goes with the new cart" });
+    expect(r).not.toHaveProperty("staleAccepted");
+    // For another rule it is not worth, and it is said that it finds nothing.
+    const other = await load(decideArchitecture(rule, { imports: [pair], rule: "domain must not depend on data", why: "x" }).content);
+    expect(other.summary.violations).toBe(3);
+    expect(other.staleAccepted).toEqual([pair]);
+    expect(other.notices.join()).toContain("1 accepted in architecture.yaml that no longer apply");
+    // Against the usual direction, without a rule.
+    const habit = await load(decideArchitecture(null, { imports: [`${at("domain/order.ts")} -> ${at("data/save.repository.ts")}`], why: "on purpose" }).content);
+    expect(habit.suggested[0]!.ev[0]!.accepted).toBe("on purpose");
+  });
+
+  it("an accepted cycle is pending again if another file joins it, and it is allowed even where cycles are forbidden", async () => {
+    const ring = ["a", "b", "c"].map((x) => at(`ring/${x}.ts`));
+    const r = await load(decideArchitecture("cycles: forbid\n", { cycle: ring, why: "legacy" }).content);
+    expect([r.summary.forbiddenCycles, r.summary.acceptedCycles, r.cycles[0]!.accepted]).toEqual([3, 1, "legacy"]);
+    const less = await load(decideArchitecture("cycles: forbid\n", { cycle: ring.slice(1), why: "legacy" }).content);
+    expect([less.summary.forbiddenCycles, less.staleAccepted?.length]).toEqual([4, 1]);
+  });
+
+  it("deciding keeps the comments, replaces the reason and can be taken back", () => {
+    const text = "# ours\r\nversion: 1\r\nrules:\r\n  - { from: domain, not: data } # why\r\n", d = { imports: ["r:a -> r:b", "r:a -> r:c"], rule: "x" };
+    const one = decideArchitecture(text, { ...d, why: "first: \"yes\"" }).content, two = decideArchitecture(one, { ...d, why: "second" }).content;
+    expect(one).toContain("# ours\r\n");
+    expect(one).toContain("# why\r\n");
+    expect(readArchitecture([{ path: "architecture.yaml", text: one }]).accepted).toEqual([{ ...d, why: 'first: "yes"' }]);
+    expect(readArchitecture([{ path: "architecture.yaml", text: two }]).accepted).toEqual([{ ...d, why: "second" }]);
+    const part = decideArchitecture(two, { imports: ["r:a -> r:b"], rule: "x", why: null });
+    expect(readArchitecture([{ path: "architecture.yaml", text: part.content }]).accepted).toEqual([{ imports: ["r:a -> r:c"], rule: "x", why: "second" }]);
+    expect(decideArchitecture(part.content, { imports: ["r:a -> r:c"], rule: "x", why: null }).content).not.toContain("accepted");
+    expect(decideArchitecture(text, { ...d, why: null })).toEqual({ content: text, change: false });
+    expect(() => decideArchitecture("rules: [", { ...d, why: "x" })).toThrow("invalid YAML");
+    const bad = readArchitecture([{ path: "architecture.yaml", text: "accepted:\n  - { imports: ['r:a -> r:b'] }\n  - { why: x }\n  - { imports: [a], why: x }\n" }]);
+    expect(bad.accepted).toBeUndefined();
+    expect(bad.malformed).toEqual([expect.stringContaining("it needs why"), expect.stringContaining("imports or cycle"), expect.stringContaining("each import is written")]);
   });
 
   it("a rule that cannot be read or applies to nothing says so", async () => {

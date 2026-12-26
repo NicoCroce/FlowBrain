@@ -1,9 +1,14 @@
 /**
  * "Architecture" (`#/architecture`, dec. 398): how the code holds together. Who breaks the rules the project declares, the files
  * that import each other in a circle, the dependencies against the project's own habit and the files most of the code leans on,
- * with the shared filter (viewer-filters); and which layer depends on which. It only shows: the rules are written by hand in
+ * with the shared filter (viewer-filters); and which layer depends on which. The rules are written by hand in
  * `architecture.yaml`, and the screen says how. It opens with what can be acted on, and every kind of finding says what it is
  * and what to do with it (dec. 400).
+ *
+ * Each finding, and each group of them, can be decided (dec. 405): copy a request to solve it inside the project, with the agent
+ * the person uses (it studies, proposes stages and waits: how much to do is theirs to say); leave it as it is, with the reason,
+ * which is written in `architecture.yaml` (only with the viewer served); or copy a request to review the rule. FlowBrain never
+ * touches the code.
  *
  * Data, one per brain (`D.structure`, see `viewerStructure`). Plain JavaScript inside `String.raw`: no backticks or `${`.
  */
@@ -37,16 +42,23 @@ export const ARCHITECTURE_JS = String.raw`
       habit: L("Against the usual direction", "Al revés de lo habitual"), types: L("Cycle of types only", "Ciclo solo de tipos"), central: L("Most used file", "Archivo más usado") }[k];
   };
   var repoPath = function (f) { return f.slice(f.indexOf(":") + 1); };
-  var ITEMS = [];
-  (DATA || []).forEach(function (d) {
-    d.v.forEach(function (x) { ITEMS.push({ k: "rule", c: d.c, e: x.e, l: x.l, t: x.t, th: x.th, r: d.rules[x.r] }); });
-    d.cy.forEach(function (x) { ITEMS.push({ k: x.k, c: d.c, f: x.f, ex: x.ex, cut: x.cut, th: x.th, l: x.l, ban: x.ban, ok: x.ok, nk: x.nk }); });
-    d.sg.forEach(function (x) { ITEMS.push({ k: "habit", c: d.c, from: x.f, not: x.n, a: x.a, ty: x.ty || 0, o: x.o, ev: x.ev, l: [x.f] }); });
-    d.ce.forEach(function (x) { ITEMS.push({ k: "central", c: d.c, to: x.f, l: [x.l], u: x.u, r: x.r, p: x.p, i: x.i }); });
-  });
+  var ED = window.FLOWBRAIN_EDITING || null, ITEMS = [];
+  // y: why a person left it as it is; ok: it is not pending (a person or the project's cycles setting says so); src: where it comes from.
+  function build() {
+    ITEMS = [];
+    (DATA || []).forEach(function (d) {
+      var yes = function (x) { return x.ok || (x.y !== undefined ? 1 : 0); };
+      d.v.forEach(function (x) { ITEMS.push({ k: "rule", c: d.c, e: x.e, l: x.l, t: x.t, th: x.th, r: d.rules[x.r], ri: x.r, y: x.y, ok: yes(x), src: x }); });
+      d.cy.forEach(function (x) { ITEMS.push({ k: x.k, c: d.c, f: x.f, ex: x.ex, cut: x.cut, th: x.th, l: x.l, ban: x.ban, ok: yes(x), y: x.y, nk: x.nk, src: x }); });
+      d.sg.forEach(function (x) { ITEMS.push({ k: "habit", c: d.c, from: x.f, not: x.n, a: x.a, ty: x.ty || 0, o: x.o, ev: x.ev, l: [x.f], y: x.y, ok: yes(x), src: x }); });
+      d.ce.forEach(function (x) { ITEMS.push({ k: "central", c: d.c, to: x.f, l: [x.l], u: x.u, r: x.r, p: x.p, i: x.i }); });
+    });
+    ITEMS.forEach(function (x, i) { x.id = i; });
+  }
+  build();
   var ofKind = function (k) { return function (x) { return x.k === k; }; };
   var count = function (k) { return ITEMS.filter(ofKind(k)).length; };
-  // A cycle the project accepts in its architecture.yaml is still listed, but it is not pending.
+  // What the project accepts in its architecture.yaml is still listed, but it is not pending.
   var pending = function (k) { return function (x) { return x.k === k && !x.ok; }; };
   var waiting = function (k) { return ITEMS.filter(pending(k)).length; };
   var textOf = function (x) {
@@ -75,7 +87,7 @@ export const ARCHITECTURE_JS = String.raw`
     panels: [{ field: "brain" }, { field: "layer" }],
     figures: function () {
       var rules = (DATA || []).reduce(function (n, d) { return n + d.rules.length; }, 0);
-      return [[rules ? count("rule") : "—", rules ? L("breaks of the project's rules", "incumplimientos de las reglas del proyecto") : L("no rules declared yet", "todavía sin reglas declaradas"), count("rule") ? "var(--bad)" : rules ? "var(--good)" : "", rules ? "rule" : null],
+      return [[rules ? waiting("rule") : "—", rules ? L("breaks of the project's rules", "incumplimientos de las reglas del proyecto") : L("no rules declared yet", "todavía sin reglas declaradas"), waiting("rule") ? "var(--bad)" : rules ? "var(--good)" : "", rules ? "rule" : null],
         [count("cycle"), L("import cycles", "ciclos de imports"), waiting("cycle") ? "var(--bad)" : "var(--good)", "cycle"],
         [count("index"), L("cycles an index closes", "ciclos que cierra un index"), waiting("index") ? "var(--attention)" : "", "index"],
         [count("types"), L("of types only (harmless when it runs)", "solo de tipos (no afectan al ejecutar)"), "", "types"],
@@ -105,7 +117,7 @@ export const ARCHITECTURE_JS = String.raw`
   // What each kind is and what to do with it: above the list when it shows only that kind.
   function help(k) {
     var t = {
-      rule: [L("An import the project's own rules do not allow.", "Un import que las reglas del proyecto no permiten."), L("Remove that import. If it is right, add its path to <code>except</code> in the rule.", "Quitá ese import. Si está bien, agregá su ruta al <code>except</code> de la regla.")],
+      rule: [L("An import the project's own rules do not allow.", "Un import que las reglas del proyecto no permiten."), L("Copy the request and solve it in your project, all at once or in stages. If one is right as it is, accept it with the reason. If the rule is wrong, review it.", "Copiá el pedido y resolvelo en tu proyecto, todo junto o por etapas. Si uno está bien así, aceptalo con el motivo. Si la que está mal es la regla, revisala.")],
       cycle: [L("Files that need each other to load: changing one can break the others.", "Archivos que se necesitan entre sí para cargarse: cambiar uno puede romper los otros."), L("Each one proposes which imports to cut. Usually what both need moves to a third file.", "Cada uno propone qué imports cortar. Lo común es mover a un tercer archivo lo que los dos necesitan.")],
       index: [L("The circle only exists because files import each other through an <code>index</code>.", "El círculo existe solo porque los archivos se importan a través de un <code>index</code>."), L("Import the file itself instead of the <code>index</code>.", "Importá el archivo mismo en lugar del <code>index</code>.")],
       habit: [L("One layer imports another in the direction this repo almost never uses: at least 10 times less than the other way round. It is a clue, not a mistake.", "Una capa importa a otra en el sentido que este repo casi nunca usa: al menos 10 veces menos que al revés. Es una pista, no un error."),
@@ -134,13 +146,13 @@ export const ARCHITECTURE_JS = String.raw`
         (x.i ? " · " + L("it only passes on other files", "solo reexporta otros archivos") : "") + "</small></div></li>";
     }
     if (x.k === "rule") {
-      return '<li class="ar-row">' + state(x.k) + brainEt(x) + "<div>" + file(x.e[0], x.e[1]) + " → " + file(x.e[2]) + "</div><small>" + esc(says(x.r)) + (x.r.w ? ": " + esc(x.r.w) : "") + (x.t ? " · " + L("it only brings types", "solo trae tipos") : "") + (x.th ? " · " + L("through ", "a través de ") + esc(repoPath(x.th)) : "") + "</small></li>";
+      return '<li class="ar-row">' + state(x.k) + brainEt(x) + "<div>" + file(x.e[0], x.e[1]) + " → " + file(x.e[2]) + "</div><small>" + esc(says(x.r)) + (x.r.w ? ": " + esc(x.r.w) : "") + (x.t ? " · " + L("it only brings types", "solo trae tipos") : "") + (x.th ? " · " + L("through ", "a través de ") + esc(repoPath(x.th)) : "") + "</small>" + decide(x) + "</li>";
     }
     if (x.k === "habit") {
       return '<li class="ar-row">' + state(x.k) + brainEt(x) + "<div>" + L("<b>" + layer(x.from) + "</b> imports <b>" + layer(x.not) + "</b> " + plural(x.a, "time", "times") + "; the usual is the other way round (" + num(x.o) + ").", "<b>" + layer(x.from) + "</b> importa a <b>" + layer(x.not) + "</b> " + plural(x.a, "vez", "veces") + "; lo habitual es al revés (" + num(x.o) + ").") +
         (x.ty === x.a ? " " + L("They only bring types: nothing changes when it runs.", "Solo traen tipos: nada cambia al ejecutar.") : x.ty ? " " + L(num(x.ty) + " only bring types.", num(x.ty) + (x.ty === 1 ? " solo trae tipos." : " solo traen tipos.")) : "") + "</div>" +
         '<details class="tf"><summary>' + L("See ", "Ver ") + plural(x.a, L("import", "el import"), L("imports", "imports")).replace(/^1 el /, "el ") + "</summary>" + chain(x.ev) + "</details>" +
-        '<details class="tf"><summary>' + L("If it should never happen, make it a rule", "Si no tiene que pasar, hacelo regla") + "</summary><p>" + L("Add to <code>architecture.yaml</code>, under <code>rules</code>:", "Agregá en <code>architecture.yaml</code>, dentro de <code>rules</code>:") + '</p><pre class="ar-yaml">' + esc(yaml(x.from, x.not)) + "</pre></details></li>";
+        '<details class="tf"><summary>' + L("If it should never happen, make it a rule", "Si no tiene que pasar, hacelo regla") + "</summary><p>" + L("Add to <code>architecture.yaml</code>, under <code>rules</code>:", "Agregá en <code>architecture.yaml</code>, dentro de <code>rules</code>:") + '</p><pre class="ar-yaml">' + esc(yaml(x.from, x.not)) + "</pre></details>" + decide(x) + "</li>";
     }
     var why = x.k === "types" ? L("Only types go around: nothing breaks when it runs.", "Solo circulan tipos: nada se rompe al ejecutar.")
       : x.k === "index" ? L("The code does not depend in a circle: it is closed by " + x.th.map(function (f) { return "<code>" + esc(repoPath(f)) + "</code>"; }).join(", ") + ". Importing the file itself, instead of the index, undoes it.", "El código no depende en círculo: lo cierra " + x.th.map(function (f) { return "<code>" + esc(repoPath(f)) + "</code>"; }).join(", ") + ". Se deshace importando el archivo mismo en lugar del index.")
@@ -149,7 +161,182 @@ export const ARCHITECTURE_JS = String.raw`
     return '<li class="ar-row">' + state(x.k) + (x.ban ? ' <span class="fd-state na">' + L("the project forbids it", "el proyecto lo prohíbe") + "</span>" : x.ok ? ' <span class="fd-state na">' + L("the project accepts it", "el proyecto lo acepta") + "</span>" : "") + brainEt(x) + "<div><b>" + plural(x.f.length, L("file", "archivo"), L("files", "archivos")) + "</b>. " + why + "</div>" +
       "<p>" + (x.f.length > x.ex.length ? L("A short circle inside it:", "Un círculo corto adentro:") : L("The circle:", "El círculo:")) + "</p>" + chain(x.ex) +
       '<details class="tf"><summary>' + L("One way to break it: ", "Una forma de cortarlo: ") + plural(x.cut.length, L("import", "import"), L("imports", "imports")) + "</summary>" + chain(x.cut) + "</details>" +
-      (x.f.length > x.ex.length ? '<details class="tf"><summary>' + L("The " + num(x.f.length) + " files", "Los " + num(x.f.length) + " archivos") + '</summary><ul class="list">' + x.f.map(function (f) { return "<li>" + file(f) + "</li>"; }).join("") + "</ul></details>" : "") + "</li>";
+      (x.f.length > x.ex.length ? '<details class="tf"><summary>' + L("The " + num(x.f.length) + " files", "Los " + num(x.f.length) + " archivos") + '</summary><ul class="list">' + x.f.map(function (f) { return "<li>" + file(f) + "</li>"; }).join("") + "</ul></details>" : "") + decide(x) + "</li>";
+  }
+
+  // ---------- Deciding: solve it in the project, leave it as it is, or review the rule (dec. 405) ----------
+  // A group is "k:<kind>" (all pending of that kind, of the followed brain), "r:<brain>:<rule>" (pending), "a:<brain>:<rule>" (accepted) or "i:<item>".
+  // FORM: the reason being written; ASK: the last request copied; MSG: how the last decision ended. Each says its group in k.
+  var FORM = null, ASK = null, MSG = null, busy = false;
+  function groupOf(key) {
+    var p = String(key).split(":");
+    if (p[0] === "i") return ITEMS[p[1]] ? [ITEMS[p[1]]] : [];
+    if (p[0] === "a") return ITEMS.filter(function (x) { return x.k === "rule" && x.y !== undefined && String(x.c) === p[1] && String(x.ri) === p[2]; });
+    return ITEMS.filter(function (x) { return !x.ok && (p[0] === "k" ? x.k === p[1] && (S.brain === "" || String(x.c) === String(S.brain)) : x.k === "rule" && String(x.c) === p[1] && String(x.ri) === p[2]); });
+  }
+  var askButton = function (key, n) { return '<button type="button" class="button' + (key.charAt(0) === "k" ? "" : " small") + '" data-action="ask" data-k="' + key + '" title="' + esc(L("Copies a request for the agent you use in this project: it studies it, proposes stages and waits for your answer before changing anything", "Copia un pedido para el agente que usás en este proyecto: lo estudia, propone etapas y espera tu respuesta antes de cambiar nada")) + '">' + (n ? L("Copy the request for the ", "Copiar el pedido de los ") + n : L("Copy the request", "Copiar el pedido")) + "</button>"; };
+  // It is written in the project: a static page cannot.
+  var acceptButton = function (key, n) { return ED ? '<button type="button" class="button small" data-action="accept" data-k="' + key + '"' + (busy ? " disabled" : "") + ">" + (n > 1 ? L("Accept the " + num(n), "Aceptar los " + num(n)) : L("Accept it", "Aceptarlo")) + "</button>" : ""; };
+  function noteOf(key) {
+    if (FORM && FORM.k === key) {
+      var n = groupOf(key).length;
+      return '<div class="ar-form sp-form"><label for="ar-why">' + (n > 1 ? L("Why these " + num(n) + " stay as they are", "Por qué estos " + num(n) + " se dejan así") : L("Why it stays as it is", "Por qué se deja así")) + '</label><textarea id="ar-why" rows="2" maxlength="1000" placeholder="' + esc(L("It goes away when the old screen is removed", "Se va cuando se saque la pantalla vieja")) + '">' + esc(FORM.text) + "</textarea>" +
+        '<p class="fd-note">' + L("The reason is saved in <code>architecture.yaml</code>: your agent and CI respect it too. It covers only what is here today: anything new is pending.", "El motivo se guarda en <code>architecture.yaml</code>: también lo respetan tu agente y CI. Vale solo para lo que hay hoy: lo nuevo queda pendiente.") + (key.charAt(0) === "i" && ITEMS[key.slice(2)].k === "index" ? " " + L("If another file joins this circle, it is pending again. To accept every cycle an index closes, now and later, write <code>cycles: allow-index</code> there instead.", "Si otro archivo entra en este círculo, vuelve a quedar pendiente. Para aceptar todos los ciclos que cierra un index, los de hoy y los que vengan, escribí ahí <code>cycles: allow-index</code>.") : "") + '</p><div class="ar-do"><button type="button" class="button small pri" data-action="accept-save" data-k="' + key + '"' + (busy ? " disabled" : "") + ">" + L("Accept", "Aceptar") + '</button><button type="button" class="button small" data-action="accept-cancel">' + L("Cancel", "Cancelar") + "</button></div>" + (MSG && MSG.k === key ? said(MSG) : "") + "</div>";
+    }
+    return (MSG && MSG.k === key ? said(MSG) : "") + (ASK && ASK.k === key ? said(ASK) + (ASK.text ? '<textarea class="fd-prompt" readonly rows="8" aria-label="Prompt">' + esc(ASK.text) + "</textarea>" : "") : "");
+  }
+  var said = function (m) { return '<p class="fd-msg' + (m.error ? " error" : "") + '" role="status">' + esc(m.note) + "</p>"; };
+  function decide(x) {
+    var key = "i:" + x.id;
+    if (x.k === "types" || x.k === "central") return "";
+    if (x.y !== undefined) return '<p class="ar-why">' + (x.f ? "" : '<span class="fd-state na">' + L("accepted", "aceptado") + "</span> ") + L("Why: ", "Por qué: ") + esc(x.y) + (ED ? ' <button type="button" class="button small" data-action="undo" data-k="' + key + '"' + (busy ? " disabled" : "") + ">" + L("Undo", "Deshacer") + "</button>" : "") + "</p>" + noteOf(key);
+    return x.ok ? "" : '<div class="ar-do">' + askButton(key, "") + acceptButton(key, 1) + "</div>" + noteOf(key);
+  }
+
+  // ---------- The decision, in the project ----------
+  var local = function (f, c) { var p = BRAINS[c] ? BRAINS[c].name + "/" : ""; return p && f.indexOf(p) === 0 ? f.slice(p.length) : f; };
+  function save(key, why) {
+    var xs = groupOf(key), x = xs[0];
+    if (!ED || busy || !x) return;
+    if (why !== null && !why.trim()) { MSG = { k: key, error: true, note: L("Write why: whoever sees it later will need it.", "Escribí por qué: lo va a necesitar quien lo vea después.") }; paint(); return; }
+    var arrow = function (e) { return local(e[0], x.c) + " -> " + local(e[2], x.c); };
+    var body = { type: "architecture", brain: BRAINS[x.c] ? BRAINS[x.c].name : "", why: why };
+    if (x.f) body.cycle = x.f.map(function (f) { return local(f, x.c); });
+    else { body.imports = x.k === "habit" ? x.ev.map(arrow) : xs.map(function (y) { return arrow(y.e); }); if (x.k === "rule") body.rule = x.r.s; }
+    busy = true; MSG = { k: key, note: L("Saving…", "Guardando…") }; paint();
+    fetch("/api/edit", { method: "POST", headers: { "content-type": "application/json", "x-flowbrain-token": ED.token }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || L("the server responded ", "el servidor respondió ") + r.status); return j; }); })
+      .then(function (r) {
+        busy = false; FORM = null;
+        xs.forEach(function (y) {
+          if (why === null) { delete y.src.y; delete y.src.ok; } else { y.src.y = why.trim(); if (y.f) y.src.ok = 1; }
+          if (y.k === "rule") y.r.v += why === null ? 1 : -1;
+        });
+        build();
+        MSG = { k: key, note: (why === null ? L("It is pending again.", "Vuelve a estar pendiente.") : L("Accepted: it is no longer pending.", "Aceptado: ya no está pendiente.")) + " (" + r.written + ")" };
+        paint();
+        if (window.shellBrain && window.shellBrain.refresh) window.shellBrain.refresh();
+        settle();
+      }).catch(function (e) { busy = false; MSG = { k: key, error: true, note: e.message }; paint(); });
+  }
+
+  // ---------- The request, for the agent of the person ----------
+  // In English, like everything a model reads; it asks for the answer in the viewer's language.
+  function promptOf(key, review) {
+    var xs = groupOf(key), k = xs[0].k, out = [], one = xs.length === 1, names = [];
+    xs.forEach(function (x) { var n = BRAINS[x.c] ? BRAINS[x.c].name : "<brain>"; if (names.indexOf(n) < 0) names.push(n); });
+    var arrow = function (e, c) { return local(e[0], c) + (e[1] ? ":" + e[1] : "") + " -> " + local(e[2], c); };
+    var inBrain = function (c) { return " (brain " + (BRAINS[c] ? BRAINS[c].name : "<brain>") + ")"; };
+    var what = { rule: "imports that break this project's own architecture rules", cycle: "import cycles", index: "import cycles that only exist because files import each other through an index file", habit: "dependencies between layers that go against the direction this project almost always uses" }[k];
+    out.push((review ? "Help me decide whether an architecture rule of this project is still right." : "Help me sort out " + what + ".") + " FlowBrain (the code index of this project) found them. Do not change anything until I answer: I do not know yet how much work this is. Talk to me in " + L("English", "Spanish") + ", in plain words.", "", "## What FlowBrain found", "");
+    if (k === "rule") {
+      var by = {}, order = [];
+      xs.forEach(function (x) { var g = x.c + ":" + x.ri; if (!by[g]) { by[g] = []; order.push(g); } by[g].push(x); });
+      order.forEach(function (g) {
+        var ys = by[g], r = ys[0].r;
+        out.push("### Rule: " + r.s + inBrain(ys[0].c), "", "- Where the rule comes from: " + (r.w || "it does not say"), "- It applies to " + r.n + " files. " + ys.length + (ys.length === 1 ? " import breaks it:" : " imports break it:"), "");
+        ys.forEach(function (x) { out.push("  - " + arrow(x.e, x.c) + (x.t ? " (only types)" : "") + (x.th ? " (through " + local(x.th, x.c) + ")" : "")); });
+        out.push("");
+      });
+    } else if (k === "habit") {
+      xs.forEach(function (x) {
+        out.push("### " + x.from + " imports " + x.not + inBrain(x.c), "", "- " + x.a + " times, against " + x.o + " the other way round. It is a clue, not a mistake: no rule forbids it.", "");
+        x.ev.forEach(function (e) { out.push("  - " + arrow(e, x.c)); });
+        out.push("");
+      });
+    } else {
+      xs.forEach(function (x, i) {
+        out.push("### Cycle " + (i + 1) + ": " + x.f.length + " files" + inBrain(x.c), "");
+        if (x.ban) out.push("- The project forbids cycles.");
+        if (x.nk) out.push("- It may be of types only, and harmless: the index does not say. Check it first.");
+        if (x.th) out.push("- Closed by: " + x.th.map(function (f) { return local(f, x.c); }).join(", "));
+        out.push("- A short circle:"); x.ex.forEach(function (e) { out.push("  - " + arrow(e, x.c)); });
+        out.push("- One way to break it, taking out these imports:"); x.cut.forEach(function (e) { out.push("  - " + arrow(e, x.c)); });
+        if (x.f.length > x.ex.length) { out.push("- All its files:"); x.f.forEach(function (f) { out.push("  - " + local(f, x.c)); }); }
+        out.push("");
+      });
+    }
+    var brain = names.length === 1 ? names[0] : "<brain>", files = ".flowbrain/" + brain + "/architecture.yaml or .flowbrain/" + brain + "/repos/<repo>/architecture.yaml";
+    out.push("Each path is repo:path:line, inside that repo's folder. The code may have changed since it was indexed: open the files before saying anything.", "");
+    if (review) {
+      out.push("## Step 1. Study the rule, without changing anything", "",
+        "1. Read where the rule comes from, and what the code really does: who follows it and who does not.",
+        "2. Tell me which of these it is, and what shows it: the rule is right and the code has to change; the rule is right but has legitimate exceptions; the rule is written too broadly or too narrowly; or the project no longer works that way.",
+        "3. If it has to change, give me the exact text of the new rule, how many imports would still break it, and what it would stop protecting.",
+        "", "## Step 2. Ask me", "", "Give me the options, the one you recommend first, and wait for my answer.",
+        "", "## Step 3. Only after I answer", "",
+        "- The rule is in " + files + ". A rule takes: from and not (a layer: interface, entry, logic, domain, data; or a path), or apart (a path with {name}); and except (paths it leaves out), index: true (allowed through the index), types: false (types are allowed) and why.",
+        "- If the rule also lives in the project's docs or linter, tell me: both have to say the same.");
+    } else {
+      out.push("## Step 1. Study it, without changing anything", "",
+        one ? "1. Tell me why this happens and what the real problem is, if there is one." : "1. Group them by cause and by how they are solved, not by file: several may go away with one change.",
+        "2. For " + (one ? "it" : "each group") + ": how you would solve it, which files it touches, how big it is (small, medium, large), what could break, and whether tests cover it. If FlowBrain's tools are available, use impact and who_calls to see how far it reaches.",
+        "3. Say what should not be fixed and why: an exception that makes sense, a rule that is wrong, a layer FlowBrain deduced wrong.",
+        "4. " + { rule: "Look for the solution the project already uses in the files that respect the rule, before inventing another.", cycle: "The proposed cut is only one way: usually what both files need moves to a third one.", index: "Usually it is enough to import the file itself instead of the index. If this project prefers its indexes, accepting these cycles is a valid answer (cycles: allow-index).", habit: "First say of each one whether it is on purpose: it implements an interface of the other layer, only brings types, or its layer was deduced wrong." }[k],
+        "5. Propose an order. If it is little, say it can be done in one go. If not, split it in stages: each one leaves the project working and could be its own pull request. If something has no tests and is risky, the first stage is to cover it.",
+        "", "## Step 2. Ask me how far to go", "", "Show me the plan in a few lines, with the option you recommend first: everything, only some stages, only the plan written down, or nothing for now. Then stop and wait for my answer.",
+        "", "## Step 3. Do only what I choose", "",
+        "- One stage at a time, without changing what the product does. After each one, run the project's tests and its type check or linter, and tell me the result before going on.",
+        "- Never loosen a rule, add an exception or accept a finding on your own just to lower the number. If I decide to leave something as it is, write it in .flowbrain/" + brain + "/architecture.yaml, under accepted, with my reason:", "",
+        "  accepted:", k === "rule" || k === "habit" ? "    - imports: [\"<repo>:<path> -> <repo>:<path>\"]   # without the line" : "    - cycle: [\"<repo>:<path>\", \"<repo>:<path>\"]   # all its files");
+      if (k === "rule") out.push("      rule: \"<the rule, exactly as written above>\"");
+      out.push("      why: \"<my reason>\"");
+    }
+    out.push("", "- To check it: flowbrain brains apply " + brain + " and then flowbrain architecture --check --brain " + brain + (k === "rule" ? "" : " (without --check, it lists cycles and suggested)") + (names.length > 1 ? ", for each of these brains: " + names.join(", ") : "") + ". Tell me how many there were, how many are left and why.");
+    return out.join("\n") + "\n";
+  }
+  function copy(key, review) {
+    if (!groupOf(key).length) return;
+    var text = promptOf(key, review), nav = typeof navigator !== "undefined" ? navigator : null;
+    var end = function (ok) {
+      FORM = null; MSG = null;
+      ASK = ok ? { k: key, note: L("✔ Copied: paste it in the agent you use, inside your project. It changes nothing until you answer.", "✔ Copiado: pegalo en el agente que uses, dentro de tu proyecto. No cambia nada hasta que le respondas.") + (ED && ED.version ? " " + L("When it reindexes, this page updates by itself.", "Cuando reindexe, esta página se actualiza sola.") : "") }
+        : { k: key, error: true, note: L("The browser did not allow copying: copy it from here.", "El navegador no dejó copiar: copialo de acá."), text: text };
+      watch(); paint();
+    };
+    if (!nav || !nav.clipboard || !nav.clipboard.writeText) { end(false); return; }
+    nav.clipboard.writeText(text).then(function () { end(true); }, function () { end(false); });
+  }
+
+  // ---------- Finding out that it was solved from outside ----------
+  // Nobody tells the page: after copying a request it looks whether the brains changed, reloads and says what each number was.
+  // WATCH: { v: the version seen, n: { kind: how many were pending } }.
+  var KEY_WATCH = "flowbrain.architecture.watch", WATCH = null, NEWS = null, TIMER = null, LAST = null, LOOKED = ["rule", "cycle", "index", "habit"];
+  var counts = function () { var n = {}; LOOKED.forEach(function (k) { n[k] = waiting(k); }); return n; };
+  function keep() { try { if (WATCH) sessionStorage.setItem(KEY_WATCH, JSON.stringify(WATCH)); else sessionStorage.removeItem(KEY_WATCH); } catch (e) { /* no storage */ } }
+  function compare() {
+    try { WATCH = JSON.parse(sessionStorage.getItem(KEY_WATCH) || "null"); } catch (e) { /* no storage */ }
+    if (!WATCH || !WATCH.n || !ED || !ED.version || !DATA) { WATCH = null; return; }
+    if (WATCH.v !== ED.version) { NEWS = { was: WATCH.n, now: counts() }; WATCH = { v: ED.version, n: NEWS.now }; keep(); }
+    look();
+  }
+  function newsHtml() {
+    if (!NEWS) return "";
+    var moved = LOOKED.filter(function (k) { return NEWS.was[k] !== NEWS.now[k]; });
+    var better = moved.length && moved.every(function (k) { return NEWS.now[k] < NEWS.was[k]; });
+    return '<p class="fd-msg" role="status">' + (moved.length ? (better ? "✔ " : "") + L("The project changed. ", "El proyecto cambió. ") + moved.map(function (k) { return { rule: L("Broken rules", "Reglas rotas"), cycle: L("Cycles", "Ciclos"), index: L("Closed by an index", "Cerrados por un index"), habit: L("Against the usual direction", "Al revés de lo habitual") }[k] + ": " + num(NEWS.was[k]) + " → " + num(NEWS.now[k]); }).join(" · ") + "."
+      : L("The project changed, but here the numbers are the same. If something was solved, reindexing may be missing.", "El proyecto cambió, pero acá los números son los mismos. Si se resolvió algo, puede faltar reindexar.")) + "</p>";
+  }
+  function watch() { if (!ED || !ED.version) return; WATCH = { v: WATCH ? WATCH.v : ED.version, n: counts() }; keep(); look(); }
+  var version = function () { return fetch("/api/version", { method: "GET", headers: { "x-flowbrain-token": ED.token } }).then(function (r) { return r.json(); }); };
+  // What was decided on this page is already on it: it is not news.
+  function settle() { if (!WATCH) return; version().then(function (r) { WATCH = { v: r.version, n: counts() }; keep(); }, function () { /* it will be seen as a change */ }); }
+  function look() {
+    if (TIMER || !WATCH) return;
+    TIMER = setTimeout(function () {
+      TIMER = null;
+      version().then(function (r) {
+        // Twice the same: whoever is writing has finished.
+        if (busy) LAST = null;
+        else if (r.version && r.version !== WATCH.v && r.version === LAST) { changed(); return; }
+        LAST = r.version; look();
+      }, function () { look(); });
+    }, 3000);
+  }
+  function changed() {
+    // Never over a reason being written, nor from another screen: there it waits for the person.
+    if (!FORM && !(root.classList && root.classList.contains("hidden"))) { fl.save(); location.reload(); return; }
+    var e = elem("ar-changed"); if (e) e.innerHTML = '<p class="fd-msg">' + L("The project changed since this page was opened.", "El proyecto cambió desde que abriste esta página.") + ' <button type="button" class="button small" data-action="reload">' + L("See it up to date", "Verlo al día") + "</button></p>";
   }
 
   // ---------- Which layer depends on which ----------
@@ -158,7 +345,7 @@ export const ARCHITECTURE_JS = String.raw`
     var n = {}, used = {}, broken = {}, rare = {}, max = 0, ds = here();
     ds.forEach(function (d) {
       d.l.forEach(function (x) { var k = x[0] + " " + x[1]; n[k] = (n[k] || 0) + x[2]; used[x[0]] = used[x[1]] = 1; if (x[0] !== x[1]) max = Math.max(max, n[k]); });
-      d.v.forEach(function (x) { broken[x.l.join(" ")] = (broken[x.l.join(" ")] || 0) + 1; });
+      d.v.forEach(function (x) { if (x.y === undefined) broken[x.l.join(" ")] = (broken[x.l.join(" ")] || 0) + 1; });
       d.sg.forEach(function (x) { rare[x.f + " " + x.n] = (rare[x.f + " " + x.n] || 0) + x.a; });
     });
     var ls = LAYERS.filter(function (l) { return used[l]; });
@@ -194,20 +381,25 @@ export const ARCHITECTURE_JS = String.raw`
   function start() {
     var mine = ITEMS.filter(function (x) { return S.brain === "" || String(x.c) === String(S.brain); });
     var many = function (k) { return mine.filter(pending(k)).length; }, none = !here().some(function (d) { return d.rules.length || d.ban || d.ok; });
+    // The imports are many and the rules they break, few: how much work it is depends on both.
+    var broke = {}; mine.filter(pending("rule")).forEach(function (x) { broke[x.c + ":" + x.ri] = 1; }); broke = Object.keys(broke).length;
     var step = function (k, color, title, text, action) {
-      return '<li><span class="ar-dot" style="background:' + color + '"></span><div><b>' + title + "</b><small>" + text + '</small></div><button type="button" class="button" data-action="go" data-kind="' + k + '">' + action + "</button></li>";
+      return '<li><span class="ar-dot" style="background:' + color + '"></span><div><b>' + title + "</b><small>" + text + "</small></div>" + (k === "rules" ? "" : askButton("k:" + k, "")) + '<button type="button" class="button" data-action="go" data-kind="' + k + '">' + action + "</button></li>" + (k === "rules" || !noteOf("k:" + k) ? "" : '<li class="ar-said">' + noteOf("k:" + k) + "</li>");
     };
     var see = L("See", "Ver"), out = [], n;
-    if ((n = many("rule"))) out.push(step("rule", COLOR.rule, plural(n, L("import breaks a rule", "import rompe una regla"), L("imports break a rule", "imports rompen una regla")), L("Fix them first: the project decided it must not happen.", "Es lo primero: el proyecto decidió que no tiene que pasar."), see));
+    if ((n = many("rule"))) out.push(step("rule", COLOR.rule, plural(n, L("import breaks ", "import rompe "), L("imports break ", "imports rompen ")) + (broke === 1 ? L("a rule", "una regla") : num(broke) + L(" rules", " reglas")), L("Fix them first: the project decided it must not happen.", "Es lo primero: el proyecto decidió que no tiene que pasar."), see));
     if ((n = many("cycle"))) out.push(step("cycle", COLOR.cycle, plural(n, L("import cycle", "ciclo de imports"), L("import cycles", "ciclos de imports")), L("Files that need each other to load. Each one says which import to cut.", "Archivos que se necesitan entre sí para cargarse. Cada uno dice qué import cortar."), see));
     if ((n = many("index"))) out.push(step("index", COLOR.index, plural(n, L("cycle closed by an index", "ciclo que cierra un index"), L("cycles closed by an index", "ciclos que cierra un index")), L("Undone by importing the file itself. If the project prefers its indexes, accept them with <code>cycles: allow-index</code>.", "Se deshace importando el archivo mismo. Si el proyecto prefiere sus index, aceptalos con <code>cycles: allow-index</code>."), see));
     if ((n = many("habit"))) out.push(step("habit", COLOR.habit, plural(n, L("dependency against the usual direction", "dependencia al revés de lo habitual"), L("dependencies against the usual direction", "dependencias al revés de lo habitual")), L("A clue, not a mistake: look whether it is on purpose.", "Es una pista, no un error: mirá si es a propósito."), see));
     if (none) out.push(step("rules", "var(--primary)", L("No rules yet", "Todavía no hay reglas"), L("Without rules this screen only informs. With one, FlowBrain says who breaks it, and CI can stop it.", "Sin reglas, esta pantalla solo informa. Con una, FlowBrain dice quién la rompe y CI puede frenarlo."), L("How to write one", "Cómo escribir una")));
     var rest = [], t = many("types"), c = many("central"), ok = mine.filter(function (x) { return x.ok; }).length;
-    if (ok) rest.push(plural(ok, L("cycle accepted", "ciclo aceptado"), L("cycles accepted", "ciclos aceptados")) + L(" by the project.", " por el proyecto."));
+    var okCycles = mine.filter(function (x) { return x.ok && x.f; }).length;
+    if (okCycles) rest.push(plural(okCycles, L("cycle accepted", "ciclo aceptado"), L("cycles accepted", "ciclos aceptados")) + L(" by the project.", " por el proyecto."));
+    if (ok - okCycles) rest.push(plural(ok - okCycles, L("dependency accepted", "dependencia aceptada"), L("dependencies accepted", "dependencias aceptadas")) + L(", with the reason.", ", con su motivo."));
     if (t) rest.push(L("Nothing to do with ", "No hay que hacer nada con ") + plural(t, L("cycle of types only", "ciclo solo de tipos"), L("cycles of types only", "ciclos solo de tipos")) + ".");
     if (c) rest.push(L("Take care when changing ", "Tené cuidado al cambiar ") + plural(c, L("very used file", "archivo muy usado"), L("very used files", "archivos muy usados")) + ".");
-    return '<section class="im-card ar-start"><h2>' + L("Where to start", "Por dónde empezar") + "</h2>" + (out.length ? "<ul>" + out.join("") + "</ul>" : '<p class="subtitle">' + L("Nothing to solve: no broken rules, no pending cycles and nothing against the usual direction.", "Nada para resolver: sin reglas rotas, sin ciclos pendientes y sin nada al revés de lo habitual.") + "</p>") +
+    if (out.length && !none) rest.push(L("How much to solve, and when, is up to you: the request studies it, proposes stages and waits for your answer. FlowBrain does not change your code.", "Cuánto resolver, y cuándo, lo decidís vos: el pedido lo estudia, propone etapas y espera tu respuesta. FlowBrain no cambia tu código."));
+    return '<section class="im-card ar-start"><h2>' + L("Where to start", "Por dónde empezar") + "</h2>" + newsHtml() + (out.length ? "<ul>" + out.join("") + "</ul>" : '<p class="subtitle">' + L("Nothing to solve: no broken rules, no pending cycles and nothing against the usual direction.", "Nada para resolver: sin reglas rotas, sin ciclos pendientes y sin nada al revés de lo habitual.") + "</p>") +
       (rest.length ? '<p class="fd-note">' + rest.join(" ") + "</p>" : "") + "</section>";
   }
 
@@ -219,17 +411,20 @@ export const ARCHITECTURE_JS = String.raw`
     if (bad.length) out += '<p class="fd-msg error">' + L("Not applied because they could not be read: ", "Sin aplicar porque no se pudieron leer: ") + bad.map(esc).join("; ") + "</p>";
     if (any.length) {
       out += '<ul class="list">' + any.map(function (d) {
-        return d.rules.map(function (r) {
+        return d.rules.map(function (r, ri) {
+          var key = "r:" + d.c + ":" + ri, ok = d.v.filter(function (x) { return x.r === ri && x.y !== undefined; }).length;
           return "<li><b>" + esc(says(r)) + "</b>" + brainEt(d) + (r.w ? "<div><small>" + esc(r.w) + "</small></div>" : "") + "<div>" +
             (!r.n ? '<span class="fd-state na">' + L("applies to no file: check its paths or layers", "no se aplica a ningún archivo: revisá sus rutas o capas") + "</span>"
-              : r.v ? '<span style="color:var(--bad)">' + plural(r.v, L("break", "incumplimiento"), L("breaks", "incumplimientos")) + "</span>" : '<span style="color:var(--good)">' + L("nobody breaks it", "nadie la rompe") + "</span>") + " <small>" + L("over ", "sobre ") + plural(r.n, L("file", "archivo"), L("files", "archivos")) + "</small></div></li>";
+              : r.v ? '<span style="color:var(--bad)">' + plural(r.v, L("break", "incumplimiento"), L("breaks", "incumplimientos")) + "</span>" : '<span style="color:var(--good)">' + L("nobody breaks it", "nadie la rompe") + "</span>") + " <small>" + L("over ", "sobre ") + plural(r.n, L("file", "archivo"), L("files", "archivos")) + (ok ? " · " + plural(ok, L("accepted", "aceptado"), L("accepted", "aceptados")) : "") + "</small></div>" +
+            (r.v ? '<div class="ar-do">' + askButton(key, r.v > 1 ? num(r.v) : "") + acceptButton(key, r.v) + '<button type="button" class="button small" data-action="review" data-k="' + key + '" title="' + esc(L("Copies a request for your agent: is this rule still right, and how should it be written?", "Copia un pedido para tu agente: ¿esta regla sigue siendo correcta, y cómo habría que escribirla?")) + '">' + L("Review the rule", "Revisar la regla") + "</button></div>" : "") +
+            (ok && ED ? '<div class="ar-do"><button type="button" class="button small" data-action="undo" data-k="a' + key.slice(1) + '"' + (busy ? " disabled" : "") + ">" + (ok > 1 ? L("Take back the " + num(ok) + " accepted", "Dejar de aceptar los " + num(ok)) : L("Take back the accepted one", "Dejar de aceptarlo")) + "</button></div>" : "") + noteOf(key) + noteOf("a" + key.slice(1)) + "</li>";
         }).join("") + (d.ban ? "<li><code>cycles: forbid</code>" + brainEt(d) + "</li>" : "") +
           (d.ok || []).map(function (x) { return "<li><code>cycles: " + x.o + "</code>" + brainEt(d) + (x.r === "*" ? "" : " <small>" + esc(x.r) + "</small>") + "<div><small>" + (x.o === "allow" ? L("import cycles are accepted", "se aceptan los ciclos de imports") : L("cycles closed by an index are accepted; any other is still pending", "se aceptan los ciclos que cierra un index; cualquier otro sigue pendiente")) + "</small></div></li>"; }).join("");
       }).join("") + "</ul>";
     }
     return out + (any.length ? '<details class="tf"><summary>' + L("How to write them", "Cómo se escriben") + "</summary>" : "<p>" + L("None yet, so nothing here is right or wrong: only the imports are counted.", "Todavía no hay, así que nada de esto está bien ni mal: solo se cuentan los imports.") + "</p>") +
       "<p>" + L("In <code>architecture.yaml</code>, in the brain's folder. A side is a layer (interface, entry, logic, domain, data) or a path. They apply without reindexing: run <code>flowbrain compile</code> to see them here. <code>flowbrain architecture --check</code> fails if someone breaks one, for CI.", "En <code>architecture.yaml</code>, en la carpeta del cerebro. Cada lado es una capa (interface, entry, logic, domain, data) o una ruta. Se aplican sin reindexar: corré <code>flowbrain compile</code> para verlas acá. <code>flowbrain architecture --check</code> falla si alguien rompe una, para CI.") + "</p>" +
-      '<pre class="ar-yaml">version: 1\ncycles: forbid   # ' + L("or allow-index, or allow", "o allow-index, o allow") + '\nrules:\n  - from: domain\n    not: [data, interface]\n    why: ' + L("the domain does not know where data is kept", "el dominio no sabe dónde se guardan los datos") + "\n  - apart: src/features/{name}/**\n    index: true   # " + L("allowed through its index", "permitido por su index") + "\n    except: [src/features/shared/**]</pre>" + (any.length ? "</details>" : "") + "</section>";
+      '<pre class="ar-yaml">version: 1\ncycles: forbid   # ' + L("or allow-index, or allow", "o allow-index, o allow") + '\nrules:\n  - from: domain\n    not: [data, interface]\n    why: ' + L("the domain does not know where data is kept", "el dominio no sabe dónde se guardan los datos") + "\n  - apart: src/features/{name}/**\n    index: true   # " + L("allowed through its index", "permitido por su index") + "\n    except: [src/features/shared/**]\naccepted:   # " + L("stays as it is, with the reason", "se deja así, con el motivo") + '\n  - imports: ["repo-x:src/a.ts -&gt; repo-x:src/b.ts"]\n    rule: domain must not depend on data, interface\n    why: ' + L("it goes away with the new billing", "se va con la facturación nueva") + "</pre>" + (any.length ? "</details>" : "") + "</section>";
   }
 
   // ---------- What could not be seen ----------
@@ -259,7 +454,7 @@ export const ARCHITECTURE_JS = String.raw`
     }
     // The filter takes the followed brain when it paints: it goes first, the rest reads it.
     var filter = fl.html();
-    root.innerHTML = head + start() + matrix() + rules() + '<h2 class="ar-all" id="ar-all" tabindex="-1">' + L("Everything found", "Todo lo encontrado") + "</h2>" + limits() + filter + '<div id="ar-list" tabindex="-1">' + list() + "</div>";
+    root.innerHTML = head + '<div id="ar-changed"></div>' + (ED ? "" : '<p class="notice">' + L("This page is read-only: you can copy the requests. To accept something with its reason, open it with <code>flowbrain viewer --serve</code>.", "Esta página es de solo lectura: podés copiar los pedidos. Para aceptar algo con su motivo, abrila con <code>flowbrain viewer --serve</code>.") + "</p>") + start() + matrix() + rules() + '<h2 class="ar-all" id="ar-all" tabindex="-1">' + L("Everything found", "Todo lo encontrado") + "</h2>" + limits() + filter + '<div id="ar-list" tabindex="-1">' + list() + "</div>";
   }
   root.addEventListener("click", function (ev) {
     if (fl && fl.handle(ev, "click")) return;
@@ -267,6 +462,13 @@ export const ARCHITECTURE_JS = String.raw`
     if (!b) return;
     var action = b.getAttribute("data-action");
     if (action === "more") { S.howMany += STEP; paintList(); }
+    var key = b.getAttribute("data-k");
+    if (action === "ask" || action === "review") copy(key, action === "review");
+    if (action === "accept") { FORM = { k: key, text: "" }; ASK = null; MSG = null; paint(); var w = elem("ar-why"); if (w && w.focus) w.focus(); }
+    if (action === "accept-cancel") { FORM = null; paint(); }
+    if (action === "accept-save") save(key, FORM ? FORM.text : "");
+    if (action === "undo") save(key, null);
+    if (action === "reload") { fl.save(); location.reload(); }
     if (action === "go") {
       var k = b.getAttribute("data-kind");
       // Whatever else was filtered would hide what the button counts; the brain stays.
@@ -276,11 +478,13 @@ export const ARCHITECTURE_JS = String.raw`
       if (to && to.focus) to.focus({ preventScroll: true });
     }
   });
-  root.addEventListener("input", function (ev) { if (fl) fl.handle(ev, "input"); });
+  root.addEventListener("input", function (ev) { if (FORM && ev.target && ev.target.id === "ar-why") { FORM.text = ev.target.value; return; } if (fl) fl.handle(ev, "input"); });
   root.addEventListener("change", function (ev) { if (fl) fl.handle(ev, "change"); });
 
+  compare();
   window.architectureBrain = {
-    show: paint,
+    // The browser goes back to where the page was; what changed is said at the top, once.
+    show: function () { paint(); if (NEWS && !NEWS.seen) { NEWS.seen = true; setTimeout(function () { if (window.scrollTo) window.scrollTo(0, 0); }, 200); } },
     // For the menu: what breaks a rule and the circles nobody accepted, of the brain that is followed.
     pending: function (inBrain) { return ITEMS.filter(function (x) { return (x.k === "rule" || x.k === "cycle" || x.k === "index") && !x.ok && inBrain(x.c); }).length; }
   };

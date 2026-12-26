@@ -1,26 +1,27 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ARCHITECTURE_JS } from "../src/viewer-architecture.js";
 import { FILTERS_JS } from "../src/viewer-filters.js";
 
 /** The Architecture screen with a minimal DOM (dec. 398): what it says of each thing, and why when there is nothing. */
 type Listener = (ev: { target: Record<string, unknown> }) => void;
-function mount(data: Record<string, unknown>, lang: "en" | "es" = "en") {
+function mount(data: Record<string, unknown>, lang: "en" | "es" = "en", editing: Record<string, unknown> | null = null) {
   const elements = new Map<string, { innerHTML: string; listeners: Record<string, Listener>; addEventListener(t: string, f: Listener): void }>();
   const el = (id: string) => elements.get(id) ?? elements.set(id, { innerHTML: "", listeners: {}, addEventListener(t, f) { this.listeners[t] = f; } }).get(id)!;
   const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const window = { viewerBrain: { D: data, byId: { "back/repo-a:src/x.ts": {} }, esc }, brainI18n: { lang }, architectureBrain: null as null | { show(): void; pending(f: (c: number) => boolean): number } };
+  const refresh = vi.fn();
+  const window = { FLOWBRAIN_EDITING: editing, shellBrain: { refresh }, viewerBrain: { D: data, byId: { "back/repo-a:src/x.ts": {} }, esc }, brainI18n: { lang }, architectureBrain: null as null | { show(): void; pending(f: (c: number) => boolean): number } };
   const storage = { getItem: () => null, setItem: () => undefined };
   new Function("window", "document", "sessionStorage", "localStorage", FILTERS_JS)(window, { getElementById: el }, storage, storage);
   new Function("window", "document", ARCHITECTURE_JS)(window, { getElementById: el });
   window.architectureBrain!.show();
   const press = (attrs: Record<string, string>) => el("architecture").listeners["click"]!({ target: { closest: (q: string) => (Object.keys(attrs).some((k) => q === `[${k}]`) ? { getAttribute: (k: string) => attrs[k] ?? null } : null) } });
-  return { page: () => el("architecture").innerHTML, list: () => el("ar-list").innerHTML, press, pending: window.architectureBrain!.pending };
+  return { page: () => el("architecture").innerHTML, list: () => el("ar-list").innerHTML, refresh, type: (value: string) => el("architecture").listeners["input"]!({ target: { id: "ar-why", value } }), press, pending: window.architectureBrain!.pending };
 }
 const X = "back/repo-a:src/x.ts", Y = "repo-a:src/index.ts";
 const empty = { rules: [], bad: [], v: [], cy: [], l: [], sg: [], ce: [], none: 0, blind: {} };
 const brain = {
   ...empty, c: 1, none: 3, blind: { cs: 4 },
-  rules: [{ f: ["domain"], t: ["data"], n: 5, v: 1, w: "no <db>" }, { a: "src/{name}/**", i: 1, n: 0, v: 0 }], bad: ["architecture.yaml: rule 3: bad"],
+  rules: [{ f: ["domain"], t: ["data"], n: 5, v: 1, w: "no <db>", s: "domain must not depend on data" }, { a: "src/{name}/**", i: 1, n: 0, v: 0 }], bad: ["architecture.yaml: rule 3: bad"],
   v: [{ r: 0, e: [X, 7, "repo-a:src/db.ts"], l: ["domain", "data"], t: 1 }],
   cy: [
     { k: "index", f: [X, Y], l: ["logic"], ex: [[X, 1, Y], [Y, 2, X]], cut: [[X, 1, Y]], th: [Y], ban: 1 },
@@ -49,7 +50,7 @@ describe("Architecture screen", () => {
     expect(en).toContain("3 files have no layer");
     expect(en).toContain("4 .cs");
     expect(en).toContain('1 <span class="ar-broken"');
-    expect(es).not.toMatch(/must not depend|Import cycle|Only types/);
+    expect(es.replace(/<pre[\s\S]*?<\/pre>/g, "")).not.toMatch(/must not depend|Import cycle|Only types/);
   });
 
   it("filters by what it is, shows more on demand and counts what is pending by brain", () => {
@@ -106,5 +107,76 @@ describe("Architecture screen", () => {
     expect(none).toContain("cycles: forbid");
     expect(none).toContain("No cycles, no broken rules");
     expect(mount({ brains: [], structure: null }).page()).toContain("There is no code index");
+  });
+
+  describe("deciding", () => {
+    afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+    const copied = () => { const writeText = vi.fn((_: string) => Promise.resolve()); vi.stubGlobal("navigator", { clipboard: { writeText } }); return writeText; };
+    const fresh = () => structuredClone(data) as typeof data;
+
+    it("copies a request that studies, asks how far to go and only then changes the code", async () => {
+      const w = copied(), v = mount(fresh(), "es");
+      v.press({ "data-action": "ask", "data-k": "k:rule" });
+      await vi.waitFor(() => expect(v.page()).toContain("Copiado: pegalo"));
+      const text = w.mock.calls[0]![0];
+      for (const t of ["Do not change anything until I answer", "Talk to me in Spanish", "### Rule: domain must not depend on data (brain back)", "comes from: no <db>", "- repo-a:src/x.ts:7 -> repo-a:src/db.ts (only types)", "split it in stages", "Then stop and wait for my answer", "Never loosen a rule", "flowbrain architecture --check --brain back"]) expect(text).toContain(t);
+      expect(text).not.toContain("back/repo-a");
+      v.press({ "data-action": "review", "data-k": "r:1:0" });
+      await vi.waitFor(() => expect(w).toHaveBeenCalledTimes(2));
+      expect(w.mock.calls[1]![0]).toContain("Help me decide whether an architecture rule");
+    });
+
+    it("each kind asks for what suits it, and without a clipboard the text is there to copy", () => {
+      vi.stubGlobal("navigator", {});
+      const v = mount(fresh());
+      const ask = (k: string) => { v.press({ "data-action": "ask", "data-k": k }); return v.page(); };
+      expect(ask("k:index")).toContain("cycles: allow-index).");
+      expect(ask("k:cycle")).toContain("It may be of types only, and harmless");
+      expect(ask("k:habit")).toContain("domain imports entry");
+      expect(v.page()).toContain("copy it from here");
+      expect(v.page()).toContain("This page is read-only");
+      expect(v.page()).not.toContain('data-action="accept"');
+    });
+
+    it("accepts with a reason, which leaves the pending ones, and takes it back", async () => {
+      const post = vi.fn((_: string, _o: { body: string }) => Promise.resolve({ ok: true, json: () => Promise.resolve({ written: "back/architecture.yaml" }) }));
+      vi.stubGlobal("fetch", post);
+      const v = mount(fresh(), "en", { token: "t" });
+      v.press({ "data-action": "accept", "data-k": "r:1:0" });
+      expect(v.page()).toContain('id="ar-why"');
+      v.press({ "data-action": "accept-save", "data-k": "r:1:0" });
+      expect(v.page()).toContain("Write why");
+      expect(post).not.toHaveBeenCalled();
+      v.type("it goes <soon>");
+      v.press({ "data-action": "accept-save", "data-k": "r:1:0" });
+      await vi.waitFor(() => expect(v.page()).toContain("1 dependency accepted, with the reason."));
+      expect(JSON.parse(post.mock.calls[0]![1].body)).toEqual({ type: "architecture", brain: "back", why: "it goes <soon>", imports: ["repo-a:src/x.ts -> repo-a:src/db.ts"], rule: "domain must not depend on data" });
+      expect(v.page()).toContain("Why: it goes &#60;soon&#62;");
+      expect(v.page()).not.toContain('class="ar-broken"');
+      expect(v.pending(() => true)).toBe(2);
+      expect(v.page()).toContain("it is no longer pending. (back/architecture.yaml)");
+      expect(v.refresh).toHaveBeenCalled();
+      v.press({ "data-action": "undo", "data-k": "a:1:0" });
+      await vi.waitFor(() => expect(v.pending(() => true)).toBe(3));
+      expect(JSON.parse(post.mock.calls[1]![1].body).why).toBeNull();
+      // A cycle goes with its files; what the server says when it cannot is shown, and the reason is not lost.
+      post.mockImplementation(() => Promise.resolve({ ok: false, json: () => Promise.resolve({ error: "nope" }) } as never));
+      v.press({ "data-action": "accept", "data-k": "i:1" });
+      v.type("legacy");
+      v.press({ "data-action": "accept-save", "data-k": "i:1" });
+      await vi.waitFor(() => expect(v.page()).toContain("nope"));
+      expect(JSON.parse(post.mock.calls[2]![1].body).cycle).toEqual(["repo-a:src/x.ts", "repo-a:src/index.ts"]);
+      expect(v.page()).toContain(">legacy</textarea>");
+      expect(v.pending(() => true)).toBe(3);
+    });
+
+    it("says what changed since the request was copied", () => {
+      vi.useFakeTimers();
+      const store: Record<string, string> = { "flowbrain.architecture.watch": JSON.stringify({ v: "1", n: { rule: 4, cycle: 1, index: 1, habit: 1 } }) };
+      vi.stubGlobal("sessionStorage", { getItem: (k: string) => store[k] ?? null, setItem: (k: string, x: string) => { store[k] = x; }, removeItem: (k: string) => { delete store[k]; } });
+      expect(mount(fresh(), "en", { token: "t", version: "2" }).page()).toContain("✔ The project changed. Broken rules: 4 → 1.");
+      expect(mount(fresh(), "en", { token: "t", version: "2" }).page()).not.toContain("The project changed");
+      expect(mount(fresh(), "en", { token: "t", version: "3" }).page()).toContain("reindexing may be missing");
+    });
   });
 });

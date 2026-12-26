@@ -361,4 +361,32 @@ describe("flowbrain viewer --serve", () => {
     await rm(file);
     expect(await version()).toBe(served);
   });
+
+  it("leaves as it is an import that breaks a rule, with the reason, and CI respects it (dec. 405)", async () => {
+    await w("repos/shop-api/src/domain/price.ts", ['import { rate } from "../store/rate";', "export const price = () => rate;"]);
+    await w("repos/shop-api/src/store/rate.ts", ["export const rate = 1;"]);
+    const own = join(reg, "shop/repos", R, "architecture.yaml"), brain = join(reg, "shop/architecture.yaml");
+    await mkdir(dirname(own), { recursive: true });
+    await writeFile(own, "rules:\n  - { from: 'src/domain/**', not: 'src/store/**' }\n");
+    expect((await execute(["brains", "apply", "--root", reg], {}, dir)).code).toBe(0);
+    const check = () => execute(["architecture", "--check", "--root", join(reg, "shop")], {}, dir);
+    expect((await check()).code).toBe(1);
+    const rule = "src/domain/** must not depend on src/store/**", pair = `${R}:src/domain/price.ts -> ${R}:src/store/rate.ts`;
+    const decide = (body: Record<string, unknown>) => httpRequest("POST", "/api/edit", { body: { type: "architecture", brain: "shop", imports: [pair], rule, ...body } });
+    // Without a reason, of another rule, of something the index does not see, or without saying what: nothing is written.
+    for (const bad of [{ why: "  " }, { why: 3 }, { why: "x", rule: "other" }, { why: "x", rule: undefined }, { why: "x", imports: [`${R}:a.ts -> ${R}:b.ts`] }, { why: "x", imports: [] }, { why: "x", imports: undefined, rule: undefined, cycle: [`${R}:src/main.ts`] }]) expect((await decide(bad)).status).toBe(400);
+    await expect(readFile(brain, "utf8")).rejects.toThrow();
+    expect((await decide({ why: "the store\nmoves in March" })).json).toMatchObject({ change: true, written: "shop/architecture.yaml", missingReindex: false });
+    expect(await readFile(brain, "utf8")).toContain("why: the store moves in March");
+    const ok = await check();
+    expect([ok.code, ok.stdout]).toEqual([0, expect.stringMatching(/violations: 0.*accepted by the project: 1/)]);
+    // The page that is served next already has it.
+    expect((await httpRequest("GET", "/")).body).toContain('"y":"the store moves in March"');
+    // Written by hand in the repo's file, it can be taken back too.
+    await writeFile(own, (await readFile(own, "utf8")) + `accepted:\n  - { imports: ["${pair}"], rule: "${rule}", why: by hand }\n`);
+    expect((await decide({ why: null })).json).toMatchObject({ change: true });
+    expect(await readFile(own, "utf8")).not.toContain("by hand");
+    expect((await decide({ why: null })).json).toMatchObject({ change: false });
+    expect((await check()).code).toBe(1);
+  }, 60_000);
 });
