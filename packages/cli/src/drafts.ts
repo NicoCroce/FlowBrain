@@ -1,5 +1,6 @@
 import { readdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { parse } from "yaml";
 import { cmp, isInside, QueryError, END_MARK, START_MARK, withoutLegacyBacklinks, type Brain } from "@flowbrain/core";
 import { promotableDrafts, promote, type Candidate, type PromoteResult } from "./promote.js";
 
@@ -45,6 +46,8 @@ export interface DraftDiff extends ListedDraft {
   /** The current page (or null if it is new or a note). */
   current: string | null;
   changes: DraftChange[];
+  /** The draft to be read: its fields already parsed (one that is not valid YAML, as it is written) and its body by section, without what the compiler adds. */
+  page: { fields: Array<{ name: string; value: unknown }>; sections: Array<{ name: string; text: string }> };
 }
 
 const SPECS_FIELDS = new Set(["cases", "specs"]);
@@ -168,15 +171,26 @@ export async function listDrafts(c: Pick<Brain, "name" | "root">): Promise<Liste
   return out;
 }
 
+function readable(text: string): DraftDiff["page"] {
+  const value = (name: string, block: string): unknown => {
+    try {
+      return (parse(block) as Record<string, unknown>)[name] ?? null;
+    } catch {
+      return block.slice(block.indexOf(":") + 1).trim();
+    }
+  };
+  return { fields: [...frontmatterBlocks(text)].map(([name, block]) => ({ name, value: value(name, block) })), sections: [...bodySections(text)].map(([name, t]) => ({ name, text: t })) };
+}
+
 /** A draft with what changes against its page (a note: its text, all as added). */
 export async function draftDiff(c: Pick<Brain, "name" | "root">, origin: unknown): Promise<DraftDiff> {
   const path = await draftPath(c.root, origin);
   const x = (await listDrafts(c)).find((b) => b.origin === origin);
   if (!x) throw new QueryError("unknown_node", `no such draft: ${String(origin)}`);
   const draft = (await readFile(path, "utf8")).replace(/\r\n/g, "\n");
-  if (x.class === "note") return { ...x, draft: draft, current: null, changes: [{ where: "section", name: "", change: "new", lines: lineDiff("", draft.trim()) }] };
+  if (x.class === "note") return { ...x, draft: draft, current: null, changes: [{ where: "section", name: "", change: "new", lines: lineDiff("", draft.trim()) }], page: readable(draft) };
   const current = x.target && x.status !== "new" ? await read(join(c.root, x.target)) : null;
-  return { ...x, draft: draft, current: current, changes: draftChanges(current, draft) };
+  return { ...x, draft: draft, current: current, changes: draftChanges(current, draft), page: readable(draft) };
 }
 
 /**

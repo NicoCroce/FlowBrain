@@ -370,7 +370,17 @@ export interface RuleResult {
   test?: string;
 }
 
-export interface RequestRule {
+/** What the person added to an item before asking for it, if anything: one line. */
+export interface WithContext {
+  context?: string;
+}
+/** The end of a batch's request: what the person added to some of its items, each with its name. */
+export function personContext<T extends WithContext>(items: T[], ref: (x: T) => string): string {
+  const xs = items.filter((x) => x.context);
+  return xs.length ? `\n\nWhat the person added to ${items.length === 1 ? "it" : "some of them"} (take it into account; it does not change where you may write):\n${xs.map((x) => `- ${ref(x)}: ${x.context}`).join("\n")}` : "";
+}
+
+export interface RequestRule extends WithContext {
   brain: string;
   feature: string;
   rule: string;
@@ -381,7 +391,7 @@ export interface RequestRule {
 }
 
 /** A file of an `assign` batch: the local id (`repo-x:path`) and the line the agent reads, with its recommendation. */
-export interface RequestFile {
+export interface RequestFile extends WithContext {
   brain: string;
   file: string;
   line: string;
@@ -393,7 +403,7 @@ export interface RequestFile {
  * name and description for, or (with empty `feature`) a brain to propose its features to. `line` is
  * how the agent reads it, in English.
  */
-export interface PageItem {
+export interface PageItem extends WithContext {
   brain: string;
   /** Local id of the feature (`feat-mvp`); empty in a features proposal for the brain. */
   feature: string;
@@ -406,7 +416,7 @@ export interface PageItem {
   line: string;
 }
 /** Lines of code a person selected, with what they want changed (`code`). */
-export interface CodeItem {
+export interface CodeItem extends WithContext {
   /** How the viewer recognizes it. */
   id: string;
   brain: string;
@@ -426,7 +436,7 @@ export interface CodeItem {
 }
 
 /** A cause of failure of a run of tests, to fix in the code (`repair`). */
-export interface RepairItem {
+export interface RepairItem extends WithContext {
   /** Its key in the analysis of the change. */
   id: string;
   brain: string;
@@ -452,7 +462,7 @@ export const isPageType = (t: unknown): t is PageType => PAGE_TYPES.includes(t a
  * A file of a `fidelity` batch: the local id (`repo-x:path`), its score and the gaps requested (those of the
  * relations marked in the viewer), as the viewer measures them (it counts what another connected brain serves).
  */
-export interface FidelityFile {
+export interface FidelityFile extends WithContext {
   brain: string;
   file: string;
   score: number;
@@ -468,7 +478,7 @@ export type DriftClass = (typeof DRIFT_CLASSES)[number];
  * A problem of a `drift` batch: its class, where it is (`ev`, `repo:path#Ln`: the call, or the handler of an
  * endpoint without calls), the call (`GET /x`) or the endpoint (its id), and what is broken in one line, in English.
  */
-export interface DriftProblem {
+export interface DriftProblem extends WithContext {
   brain: string;
   class: DriftClass;
   ev: string;
@@ -930,7 +940,7 @@ const PAGE_REQUEST: Record<PageType | "rules" | "propose", (n: number) => string
   fix: (n) => `Fix ${n === 1 ? "this FlowBrain use case" : `these ${n} FlowBrain use cases`} that a person marked as wrong, following the guide. After fixing each one, delete its problem field from the page.`,
   feature: (n) => `Complete ${n === 1 ? "this FlowBrain feature" : `these ${n} FlowBrain features`} with a business name, a one-line summary and the "what it is" section, following the guide. Write each one as a draft: copy its page to .flowbrain/<brain>/_drafts/product/<id>.md (same id, same code) and complete it there. Don't merge, rename or delete features.`,
   propose: (n) => `${n === 1 ? "This FlowBrain brain has" : `These ${n} FlowBrain brains have`} no features yet. Propose them, following the guide: if there are no drafts, flowbrain draft <repo> proposes them from the folders; then turn them into product features (merge duplicates, group loose screens, leave out what is not product), each one with a business name, a one-line summary, the "what it is" section and all of its code.`,
-  draft: (n) => `Revise ${n === 1 ? "this FlowBrain draft" : `these ${n} FlowBrain drafts`} as the person asked, following the guide. Each line has the brain, the path of the draft (or note) inside the brain folder and the person's note.`,
+  draft: (n) => `Revise ${n === 1 ? "this FlowBrain draft" : `these ${n} FlowBrain drafts`}, as the person asked where they said how, following the guide. Each line has the brain, the path of the draft (or note) inside the brain folder and, if they wrote one, the person's note. A draft without a note: compare it with the code and with its page, correct what is wrong and complete what it leaves to complete.`,
   rules: (n) => `Fix the text of ${n === 1 ? "this FlowBrain rule" : `these ${n} FlowBrain rules`}: the agent that tried to test them found that the code does something else, and a person decided the rule is wrong, not the code. Fix the text of each rule (or delete it, if it no longer holds) according to what the code does today, following the guide, and delete its finding (hallazgo). Don't change the product code.`,
 };
 
@@ -1562,7 +1572,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       const t = fresh({
         type: type, provider: a.id, ...(model ? { model: model } : {}), run: batch.id, repo, batch: { n, of: totalBatches },
         label: `${totalBatches > 1 ? `Batch ${n} of ${totalBatches} · ` : ""}${summarize(part)}`,
-        request: pagesBatchRequest(type, part, n, totalBatches), brains: [...new Set(part.map((x) => x.brain))],
+        request: pagesBatchRequest(type, part, n, totalBatches) + personContext(part, (x) => x.draft ?? `brain ${x.brain}${x.feature ? ` · ${x.feature}` : ""}${x.case ? ` · use case ${x.case}` : ""}${x.rule ? ` · rule ${x.rule}` : ""}`), brains: [...new Set(part.map((x) => x.brain))],
         items: part.map(({ line: _, ...x }) => x),
       });
       adapterOf.set(t.id, a);
@@ -1626,7 +1636,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
           type, provider: a.id, ...(model ? { model } : {}), run: batch.id, repo, batch: { n, of: totalBatches },
           label: `${repo}${totalBatches > 1 ? ` · batch ${n} of ${totalBatches}` : ""} · ${part.length} ${type === "repair" ? (part.length === 1 ? "failure" : "failures") : part.length === 1 ? "change" : "changes"}`,
           brains: [xs[0]!.brain],
-          ...(type === "repair" ? { request: repairBatchRequest(part as RepairItem[], repo, n, totalBatches), repairs: part as RepairItem[] } : { request: codeBatchRequest(part as CodeItem[], repo, n, totalBatches), code: part as CodeItem[] }),
+          ...(type === "repair" ? { request: repairBatchRequest(part as RepairItem[], repo, n, totalBatches) + personContext(part as RepairItem[], (x) => repairRef(part as RepairItem[], x)), repairs: part as RepairItem[] } : { request: codeBatchRequest(part as CodeItem[], repo, n, totalBatches), code: part as CodeItem[] }),
         });
         adapterOf.set(t.id, a);
         jobs.push(t);
@@ -1726,24 +1736,24 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
           const t = type === "drift"
             ? fresh({
               ...base, type: "drift", label: `${g.repo}${totalBatches > 1 ? ` · batch ${n} of ${totalBatches}` : ""} · ${part.length} ${part.length === 1 ? "problem" : "problems"}`,
-              request: driftBatchRequest(part as DriftProblem[], g.repo, g.brain, n, totalBatches), brains: [g.brain],
+              request: driftBatchRequest(part as DriftProblem[], g.repo, g.brain, n, totalBatches) + personContext(part as DriftProblem[], (x) => x.ev), brains: [g.brain],
               problems: (part as Array<DriftProblem & { repo?: string }>).map(({ repo: _, ...x }) => x),
             })
             : type === "fidelity"
             ? fresh({
               ...base, type: "fidelity", label: `${g.repo}${totalBatches > 1 ? ` · batch ${n} of ${totalBatches}` : ""} · ${part.length} ${part.length === 1 ? "file" : "files"}`,
-              request: fidelityBatchRequest(part as FidelityFile[], g.repo, g.brain, n, totalBatches), brains: [g.brain],
+              request: fidelityBatchRequest(part as FidelityFile[], g.repo, g.brain, n, totalBatches) + personContext(part as FidelityFile[], (x) => x.file), brains: [g.brain],
               files: (part as FidelityFile[]).map((x) => ({ brain: x.brain, file: x.file })),
             })
             : type === "assign"
             ? fresh({
               ...base, type: "assign", label: `${g.repo}${totalBatches > 1 ? ` · batch ${n} of ${totalBatches}` : ""} · ${part.length} ${part.length === 1 ? "file" : "files"}`,
-              request: assignBatchRequest(part as RequestFile[], g.repo, g.brain, n, totalBatches), brains: [g.brain],
+              request: assignBatchRequest(part as RequestFile[], g.repo, g.brain, n, totalBatches) + personContext(part as RequestFile[], (x) => x.file), brains: [g.brain],
               files: (part as RequestFile[]).map((x) => ({ brain: x.brain, file: x.file })),
             })
             : fresh({
               ...base, type: "test", label: `${g.repo}${totalBatches > 1 ? ` · batch ${n} of ${totalBatches}` : ""} · ${part.length} ${part.length === 1 ? "rule" : "rules"}`,
-              request: batchRequest(part as RequestRule[], g.repo, n, totalBatches), brains: [...new Set(part.map((r) => r.brain))],
+              request: batchRequest(part as RequestRule[], g.repo, n, totalBatches) + personContext(part as RequestRule[], (r) => `brain ${r.brain} · ${r.feature} · rule ${r.rule}`), brains: [...new Set(part.map((r) => r.brain))],
               rules: (part as RequestRule[]).map((r) => ({ brain: r.brain, feature: r.feature, rule: r.rule })),
             });
           adapterOf.set(t.id, a);

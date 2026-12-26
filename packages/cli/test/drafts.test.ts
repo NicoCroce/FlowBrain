@@ -119,6 +119,8 @@ describe("the viewer server", () => {
     expect(d.status).toBe(200);
     expect(d.json["current"]).toBe(checkout);
     expect(d.json["changes"]).toEqual([{ where: "field", name: "summary", change: "changed", lines: [["-", "summary: El cliente confirma el carrito, paga con tarjeta y recibe el estado del pedido."], ["+", "summary: El cliente paga el carrito."]] }]);
+    // And to be read as a page (dec. 414): its fields already parsed and its body by section.
+    expect(d.json["page"]).toMatchObject({ fields: expect.arrayContaining([{ name: "summary", value: "El cliente paga el carrito." }]) as unknown, sections: expect.arrayContaining([expect.objectContaining({ name: "" })]) as unknown });
     const n = await httpRequest("GET", "/api/drafts/diff?brain=shop&origin=" + encodeURIComponent("_drafts/notes/table-payments.md"));
     expect(n.json).toMatchObject({ class: "note", current: null, changes: [{ change: "new", lines: [["+", "- la columna estado ahora admite reembolsado (manual)"]] }] });
     expect((await httpRequest("GET", "/api/drafts/diff?brain=shop&origin=" + encodeURIComponent("product/feat-checkout.md"))).status).toBe(400);

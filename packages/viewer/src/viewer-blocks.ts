@@ -85,6 +85,8 @@ export const BLOCKS_JS = String.raw`
     } },
     batch: { list: "code", key: function (x) { return x.id; } },
     tracking: { asking: function (n) { return L("Changing the code of " + plural(n, "request", "requests"), "Cambiando el código de " + plural(n, "pedido", "pedidos")); } },
+    // What to change is its own note. Without it there is nothing to ask for: an empty one is not kept.
+    context: { of: function (it) { return it.data.note; }, put: function (it, text) { if (text.trim()) it.data.note = text.trim(); }, title: function () { return L("Change what you asked", "Cambiar lo que pediste"); } },
     card: function (it) {
       var d = it.data;
       return '<p class="sp-text">' + esc(d.note) + "</p><small><code>" + esc(lastOf(d.path)) + "</code> · " + (d.from === d.to ? L("line ", "línea ") + d.from : L("lines " + d.from + " to " + d.to, "líneas " + d.from + " a " + d.to)) + '</small><div class="chips"><span class="chip" title="' + esc(L("Branch", "Rama")) + '">' + esc(d.branch) + '</span><span class="chip sp-brain">' + esc(d.brain) + "</span></div>";

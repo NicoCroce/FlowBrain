@@ -327,7 +327,7 @@ export function createProjectViewer(folder: string, options: { token?: string; a
           if (typeof brain !== "string" || !registry.brain(brain) || typeof file !== "string" || !/^[^:\s]+:[^\n]+$/.test(file) || file.length > 1000 || typeof line !== "string" || !line.trim() || line.length > 4000) throw new ErrorHttp(400, `invalid file: ${JSON.stringify(x).slice(0, 160)}`);
           if (seen.has(`${brain}|${file}`)) throw new ErrorHttp(400, `repeated file: ${brain} ${file}`);
           seen.add(`${brain}|${file}`);
-          return { brain: brain, file: file, line: line };
+          return { brain: brain, file: file, line: line, ...contextIn(x) };
         });
         const no = agent.notReady(chosen.provider);
         if (no) throw new ErrorHttp(409, no);
@@ -345,7 +345,7 @@ export function createProjectViewer(folder: string, options: { token?: string; a
           if (typeof brain !== "string" || !registry.brain(brain) || !DRIFT_CLASSES.includes(cls as DriftClass) ||
             typeof ev !== "string" || !/^[^:\s]+:[^\s#]+#L\d+(-L\d+)?$/.test(ev) || ev.length > 1000 || !line(what, 600) ||
             (isEndpoint ? !line(endpoint, 500) || call !== undefined : !line(call, 500) || endpoint !== undefined)) throw new ErrorHttp(400, `invalid problem: ${JSON.stringify(x).slice(0, 160)}`);
-          const p: DriftProblem = { brain: brain, class: cls as DriftClass, ev, ...(isEndpoint ? { endpoint: endpoint as string } : { call: (call as string).trim() }), what: (what as string).trim() };
+          const p: DriftProblem = { brain: brain, class: cls as DriftClass, ev, ...(isEndpoint ? { endpoint: endpoint as string } : { call: (call as string).trim() }), what: (what as string).trim(), ...contextIn(x) };
           const k = `${p.brain}|${p.class}|${p.ev}|${p.endpoint ?? p.call}`;
           if (seen.has(k)) throw new ErrorHttp(400, `repeated problem: ${p.brain} ${p.ev}`);
           seen.add(k);
@@ -369,7 +369,7 @@ export function createProjectViewer(folder: string, options: { token?: string; a
             typeof score !== "number" || !(score >= 0 && score <= 100) || !Array.isArray(tasks) || !tasks.length || tasks.length > 50 || !tasks.every(task)) throw new ErrorHttp(400, `invalid file: ${JSON.stringify(x).slice(0, 160)}`);
           if (seen.has(`${brain}|${file}`)) throw new ErrorHttp(400, `repeated file: ${brain} ${file}`);
           seen.add(`${brain}|${file}`);
-          return { brain: brain, file: file, score: score, tasks: (tasks as Array<Record<string, unknown>>).map((t) => ({ signal: t["signal"] as Signal, what: (t["what"] as string).trim(), lines: t["lines"] as number[], ...(typeof t["kind"] === "string" ? { kind: t["kind"] as GapKind } : {}) })) };
+          return { brain: brain, file: file, score: score, tasks: (tasks as Array<Record<string, unknown>>).map((t) => ({ signal: t["signal"] as Signal, what: (t["what"] as string).trim(), lines: t["lines"] as number[], ...(typeof t["kind"] === "string" ? { kind: t["kind"] as GapKind } : {}) })), ...contextIn(x) };
         });
         const no = agent.notReady(chosen.provider);
         if (no) throw new ErrorHttp(409, no);
@@ -394,7 +394,7 @@ export function createProjectViewer(folder: string, options: { token?: string; a
           const f = await changes.failure(change, key), a = await changes.analysis(change);
           if (!f.repo) throw new ErrorHttp(400, `no brain indexes the repository of ${f.tests[0]!.file}`);
           const node = a.status === "done" ? a.analysis.run.node?.version : undefined;
-          valid.push({ id: key, brain: f.brain, repo: f.repo, error: f.error, where: f.where, tests: f.tests.map((t) => `${t.file}::${t.name}`), rules: f.rules.map((r) => `${r.feature.slice(r.feature.indexOf("/") + 1)}/${r.id}: ${r.text}`), ...(node ? { node } : {}), ...at });
+          valid.push({ id: key, brain: f.brain, repo: f.repo, error: f.error, where: f.where, tests: f.tests.map((t) => `${t.file}::${t.name}`), rules: f.rules.map((r) => `${r.feature.slice(r.feature.indexOf("/") + 1)}/${r.id}: ${r.text}`), ...(node ? { node } : {}), ...at, ...contextIn(x) });
         }
         const no = agent.notReady(chosen.provider);
         if (no) throw new ErrorHttp(409, no);
@@ -446,7 +446,7 @@ export function createProjectViewer(folder: string, options: { token?: string; a
           const k = `${brain}|${String(feature)}|${String(useCase ?? "")}|${String(rule ?? "")}|${String(draft ?? "")}`;
           if (seen.has(k)) throw new ErrorHttp(400, `repeated item: ${k}`);
           seen.add(k);
-          return { brain: brain, feature: proposed ? "" : (feature as string), ...(typeof useCase === "string" ? { case: useCase } : {}), ...(typeof rule === "string" ? { rule: rule } : {}), ...(typeof draft === "string" ? { draft: draft } : {}), line: line };
+          return { brain: brain, feature: proposed ? "" : (feature as string), ...(typeof useCase === "string" ? { case: useCase } : {}), ...(typeof rule === "string" ? { rule: rule } : {}), ...(typeof draft === "string" ? { draft: draft } : {}), line: line, ...contextIn(x) };
         });
         for (const x of valid) if (x.draft !== undefined) await draftPath(registry.brain(x.brain)!.root, x.draft);
         const no = agent.notReady(chosen.provider);
@@ -458,7 +458,7 @@ export function createProjectViewer(folder: string, options: { token?: string; a
       const validRules: RequestRule[] = rules.map((x: Record<string, unknown>) => {
         const { brain: brain, feature: feature, rule: rule, repo, line: line } = x ?? {};
         if (typeof brain !== "string" || !registry.brain(brain) || typeof feature !== "string" || typeof rule !== "string" || typeof line !== "string" || !line.trim() || line.length > 4000 || (repo !== null && repo !== undefined && typeof repo !== "string")) throw new ErrorHttp(400, `invalid rule: ${JSON.stringify(x).slice(0, 160)}`);
-        return { brain: brain, feature: feature, rule: rule, repo: typeof repo === "string" ? repo : null, line: line };
+        return { brain: brain, feature: feature, rule: rule, repo: typeof repo === "string" ? repo : null, line: line, ...contextIn(x) };
       });
       const no = agent.notReady(chosen.provider);
       if (no) throw new ErrorHttp(409, no);
@@ -555,6 +555,15 @@ export function createProjectViewer(folder: string, options: { token?: string; a
       specs.close();
     },
   };
+}
+
+/** What the person added to an item of a request (optional), as one line. */
+function contextIn(x: Record<string, unknown>): { context?: string } {
+  const c = x["context"];
+  if (c === undefined) return {};
+  if (typeof c !== "string" || c.length > 2000) throw new ErrorHttp(400, "context must be a text of up to 2000 characters");
+  const line = c.replace(/\s+/g, " ").trim();
+  return line ? { context: line } : {};
 }
 
 /** What changed in the code of each brain since its index, and the mark of those indexes. */

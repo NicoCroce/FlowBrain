@@ -2096,3 +2096,9 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Los bloques para FlowBrain no se muestran ahí,** porque ya salen en palabras en cada ítem. Si uno no se puede leer, queda a la vista: es lo único que cuenta qué dijo.
    - **Cómo lo hizo, paso a paso:** qué leyó, buscó, editó y corrió, y lo que no se le permitió. Se guardan los últimos 300 pasos (antes 60) y, si hubo más, lo dice.
    - **Lo que abrís queda abierto** aunque el panel se actualice mientras corre otra tanda. Lo mismo en Sin asociar; en Cambios, la respuesta también sale con formato.
+414. **2026-12-26 · Los borradores se leen como páginas y con su fecha, y a cada pedido se le puede sumar contexto.** «A revisar» mostraba el archivo crudo, no decía de cuándo era cada borrador, y solo ahí se podía escribirle algo al agente. Pedido del usuario.
+   - **«Cómo queda» y «Línea por línea»:** se abre con formato, los campos en palabras y lo que cambia marcado; lo que se quita se nombra. La comparación exacta sigue a un clic; en una página nueva, ese lugar lo ocupa el archivo.
+   - **Fecha:** cada borrador dice cuándo se escribió y van agrupados por día, el más nuevo primero. Es la fecha del archivo, no la del pedido: también hay borradores que escribe la indexación. En «Trabajando», cada pedido dice cuándo se hizo.
+   - **«Agregar contexto (opcional)» en cada ítem de «Por pedir».** Llega al agente al final del pedido, con el nombre del ítem; también va en el .md y se ve en «Lo que pediste». No cambia dónde puede escribir.
+   - **Lo que ya tenía una nota propia usa esa misma:** un borrador, «Qué corregir», y un cambio de código, lo que se pidió. No hay dos lugares para lo mismo.
+   - **Un borrador se puede pedir sin escribir nada:** el agente lo compara con el código y con su página, corrige y completa.

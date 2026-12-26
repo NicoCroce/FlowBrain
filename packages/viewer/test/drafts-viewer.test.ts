@@ -2,6 +2,7 @@ import { agentCount } from "./agent-helper.js";
 import { describe, expect, it } from "vitest";
 import { DRAFTS_JS } from "../src/viewer-drafts.js";
 import { FILTERS_JS } from "../src/viewer-filters.js";
+import { MARKDOWN_JS } from "../src/viewer-markdown.js";
 import { REQUEST_JS } from "../src/viewer-request.js";
 
 /**
@@ -26,13 +27,13 @@ const DIFF = {
 };
 const AGENT = { unavailable: null, providers: [{ id: "claude", name: "Claude Code", models: [{ id: "opus", name: "Opus", default: true, costByPageUsd: { draft: 0.25 } }] }] };
 
-function mount(options: { editing?: boolean; list?: unknown[]; runs?: unknown[]; jobs?: unknown[]; accept?: unknown; confirm?: boolean } = {}) {
+function mount(options: { editing?: boolean; list?: unknown[]; runs?: unknown[]; jobs?: unknown[]; accept?: unknown; confirm?: boolean; diff?: unknown } = {}) {
   const calls: Call[] = [];
   let listLocal = [...((options.list ?? LIST) as Array<Record<string, unknown>>)];
   let runsLocal = options.runs ?? [], jobsLocal = options.jobs ?? [];
   const responder = (url: string, bodyContent: Record<string, unknown> | null): [number, unknown] => {
     if (url === "/api/drafts") return [200, { drafts: listLocal }];
-    if (url.startsWith("/api/drafts/diff")) return [200, DIFF];
+    if (url.startsWith("/api/drafts/diff")) return [200, options.diff ?? DIFF];
     if (url === "/api/drafts/accept") return [200, options.accept ?? { brains: [{ brain: "tienda", moved: (bodyContent!["drafts"] as Array<{ origin: string }>).map((b) => b.origin), skipped: [], errors: [] }] }];
     if (url === "/api/drafts/discard") { listLocal = listLocal.filter((x) => x["origin"] !== bodyContent!["origin"]); return [200, { discarded: bodyContent!["origin"] }]; }
     if (url === "/api/agent") return [200, { jobs: jobsLocal, runs: runsLocal }];
@@ -53,7 +54,7 @@ function mount(options: { editing?: boolean; list?: unknown[]; runs?: unknown[];
   const elements = new Map<string, El>();
   const el = (id: string) => {
     if (!elements.has(id)) {
-      const e: El = { innerHTML: "", textContent: "", attributes: {}, listeners: {}, addEventListener(t, f) { e.listeners[t] = f; }, setAttribute(k, v) { e.attributes[k] = v; } };
+      const e: El = { innerHTML: "", textContent: "", attributes: {}, listeners: {}, addEventListener(t, f) { const before = e.listeners[t]; e.listeners[t] = before ? (ev) => { before(ev); f(ev); } : f; }, setAttribute(k, v) { e.attributes[k] = v; } };
       elements.set(id, e);
     }
     return elements.get(id)!;
@@ -81,6 +82,7 @@ function mount(options: { editing?: boolean; list?: unknown[]; runs?: unknown[];
       el("dr-list").innerHTML = i < 0 ? "" : v.slice(i);
     },
   });
+  if (options.diff) new Function("window", MARKDOWN_JS)(window);
   new Function("window", "document", "sessionStorage", FILTERS_JS)(window, doc, sessionStorage);
   new Function("window", "document", "localStorage", "fetch", REQUEST_JS)(window, doc, localStorage, fetch);
   new Function("window", "document", "sessionStorage", "fetch", DRAFTS_JS)(window, doc, sessionStorage, fetch);
@@ -106,6 +108,7 @@ function mount(options: { editing?: boolean; list?: unknown[]; runs?: unknown[];
     },
     touchPanel: async (attrs: Record<string, string>) => { el("request-panel").listeners["click"]!({ target: button(attrs) }); await wait(); },
     writePanel: (k: string, text: string) => el("request-panel").listeners["input"]!({ type: "input", target: { tagName: "TEXTAREA", value: text, getAttribute: (a: string) => (a === "data-k" ? k : null) } }),
+    writeContext: (k: string, text: string) => el("request-panel").listeners["input"]!({ type: "input", target: { tagName: "TEXTAREA", value: text, getAttribute: (a: string) => (a === "data-ctx" ? k : a === "data-type" ? "draft" : null) } }),
     write: (k: string, text: string) => root.listeners["input"]!({ type: "input", target: { tagName: "TEXTAREA", value: text, getAttribute: (a: string) => (a === "data-k" ? k : null) } }),
   };
 }
@@ -207,7 +210,10 @@ describe("Drafts screen", () => {
     const k = K("_drafts/product/feat-checkout.md");
     await v.touch({ "data-action": "view", "data-k": k });
     expect(v.list()).toContain('data-action="request" data-type="draft"');
-    // Without a note, a draft is not added: the agent needs to know what to correct.
+    // Without a note it can be asked for too: the agent compares it with the code (dec. 414).
+    expect(v.list()).toContain("What to fix (optional)");
+    await v.touch({ "data-action": "request", "data-type": "draft", "data-k": k });
+    expect(v.panel()).toContain('data-k="request">To request <span class="rq-num">1</span>');
     await v.touch({ "data-action": "request", "data-type": "draft", "data-k": k });
     expect(v.panel()).toContain('data-k="request">To request <span class="rq-num">0</span>');
     v.write(k, "El resumen tiene que decir que se paga con tarjeta");
@@ -277,5 +283,45 @@ describe("Drafts screen", () => {
     expect(v.count()).toBe("4");
     expect(v.panel()).toContain('<div class="rq-stage" data-stage="review">');
     expect(v.panel()).toContain("From the agent");
+  });
+});
+
+describe("a draft is read as a page, with its date (dec. 414)", () => {
+  const PAGE = { fields: [{ name: "id", value: "feat-checkout" }, { name: "summary", value: "New <one>." }, { name: "code", value: ["a", "b", "c", "d", "e", "f", "g"] }, { name: "cases", value: [{ id: "pay", name: "Pay", steps: ["one"] }] }], sections: [{ name: "", text: "# Checkout" }, { name: "What it is", text: "**Pays** with [[table-payments]]." }] };
+  const CHANGED = { ...DIFF, page: PAGE, changes: [...DIFF.changes.map((c) => ({ ...c, name: "summary" })), { where: "section", name: "What it is", change: "new", lines: [["+", "x"]] }, { where: "section", name: "Old", change: "removed", lines: [["-", "y"]] }] };
+  it("its fields and its text, with what changes marked, and line by line when asked", async () => {
+    const v = mount({ diff: CHANGED });
+    await v.show();
+    const k = K("_drafts/product/feat-checkout.md");
+    await v.touch({ "data-action": "view", "data-k": k });
+    const h = v.list();
+    expect(h).toContain('<dt>Summary <span class="chip sp-notice">changes</span></dt><dd>New &#60;one&#62;.</dd>');
+    expect(h).toContain("<details><summary>7</summary><ul><li><code>a</code></li>");
+    expect(h).toContain('<strong>Pay</strong><dl class="dr-fields"><dt>Id</dt><dd><code>pay</code></dd>');
+    expect(h).toContain('<h3>What it is <span class="chip sp-ok">added</span></h3><p><strong>Pays</strong> with <a href="#/n/table-payments">payments</a>.</p>');
+    expect(h).toContain("Removed: Old.");
+    expect(h).not.toContain("dr-minus");
+    await v.touch({ "data-action": "draft-view", "data-v": "text", "data-k": k });
+    expect(v.list()).toContain('<span class="dr-l dr-minus">- summary: Viejo.</span>');
+  });
+
+  it("the newest first, under the day it was written", async () => {
+    const day = 86_400_000, now = Date.now();
+    const v = mount({ list: [{ ...LIST[0], modified: now - 40 * day }, { ...LIST[1], modified: now }, { ...LIST[2], modified: now }] });
+    const h = await v.show();
+    expect(h).toMatch(/<h3>Today <span class="chip">2<\/span><\/h3>[^]*Checkout[^]*lib-ui[^]*<li class="dr-day"><h3>[A-Z][a-z]+ \d+[^<]* <span class="chip">1<\/span>[^]*Avisos/);
+    expect(h).toMatch(/Written: Today \d\d:\d\d<\/small>/);
+    await v.touch({ "data-action": "stage", "data-k": "review" });
+    expect(v.panel()).toContain('<li class="dr-day"><h3>Today <span class="chip">2</span></h3></li>');
+  });
+
+  it("the note can also be written or changed in «To request»", async () => {
+    const v = mount();
+    await v.show();
+    const k = K("_drafts/product/feat-checkout.md");
+    await v.touch({ "data-action": "request", "data-type": "draft", "data-k": k });
+    v.writeContext(k, "Say it\nshorter");
+    await v.touch({ "data-action": "request-all" });
+    expect((v.calls.find((l) => l.url === "/api/agent/run")?.body?.["items"] as Array<{ line: string }>)[0]).toEqual({ brain: "tienda", feature: "feat-checkout", draft: "_drafts/product/feat-checkout.md", line: "- brain tienda · draft _drafts/product/feat-checkout.md (replaces product/feat-checkout.md) · the person asks: Say it shorter" });
   });
 });

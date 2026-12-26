@@ -380,7 +380,7 @@ export const REQUEST_JS = String.raw`
   // Brings up to date (or removes, if fn returns null) the items of a type: what is no longer pending on the screen.
   function prune(type, fn) {
     var before = E.items.length, out = [];
-    E.items.forEach(function (x) { if (x.type !== type) { out.push(x); return; } var y = fn(x); if (valid(y)) out.push(y); });
+    E.items.forEach(function (x) { if (x.type !== type) { out.push(x); return; } var y = fn(x); if (!valid(y)) return; if (x.context && !y.context) y.context = x.context; out.push(y); });
     E.items = out;
     if (out.length !== before) change(); else { index(); save(); }
   }
@@ -516,7 +516,7 @@ export const REQUEST_JS = String.raw`
     return ofBatch(d, t).map(function (x) {
       var k = o.key(x), it = by[k] || (E.res[type + "|" + k] || {}).it;
       if (!it) Object.keys(E.res).some(function (c) { var r = E.res[c]; if (c.indexOf(type + "|") === 0 && r.it && keyOf(r.it) === k) it = r.it; return !!it; });
-      return "<li>" + (it && d.card ? titled(d.card(it, false), type, it.k) : "<code>" + esc(k) + "</code>") + "</li>";
+      return "<li>" + (it && d.card ? titled(d.card(it, false), type, it.k) + saidContext(it) : "<code>" + esc(k) + "</code>") + "</li>";
     });
   }
   // The steps come from the server in English: what it did with each thing, in the viewer's language.
@@ -543,6 +543,12 @@ export const REQUEST_JS = String.raw`
       (steps.length ? fold(t.id + ":steps", false, L("How it did it, step by step", "Cómo lo hizo, paso a paso") + ' <span class="chip">' + num(steps.length + (t.earlierSteps || 0)) + "</span>", (t.earlierSteps ? '<p class="fd-note">' + L("The first " + num(t.earlierSteps) + " are not kept: these are the last " + num(steps.length) + ".", "Los primeros " + num(t.earlierSteps) + " no se guardan: estos son los últimos " + num(steps.length) + ".") + "</p>" : "") + '<ol class="rq-steps">' + steps.map(stepHtml).join("") + "</ol>") : "") +
       (files ? '<div class="sp-changes"><small>' + L("Changed in the repos, uncommitted:", "Cambió en los repos, sin commitear:") + "</small><ul>" + files + "</ul></div>" : "") + "</div>";
   }
+  // "Today 17:05", "Yesterday 18:02" or the date.
+  function dayOf(ms) {
+    var d = new Date(ms), t = new Date(), lang = L("en", "es"), y = new Date(t.getFullYear(), t.getMonth(), t.getDate() - 1);
+    return d.toDateString() === t.toDateString() ? L("Today", "Hoy") : d.toDateString() === y.toDateString() ? L("Yesterday", "Ayer") : d.toLocaleDateString(lang, d.getFullYear() === t.getFullYear() ? { day: "numeric", month: "long" } : { day: "numeric", month: "long", year: "numeric" });
+  }
+  var hourOf = function (ms) { var d = new Date(ms); return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); };
   var figuresRun = function (ts) { var ok = 0, allItem = 0; ts.forEach(function (t) { (t.outcomes || []).forEach(function (x) { allItem++; if (x.resolved) ok++; }); }); return figures(ok, allItem - ok); };
   var figures = function (ok, no) { return L(num(ok) + " resolved · " + num(no) + " could not be resolved", plural(ok, "resuelto", "resueltos") + " · " + num(no) + " sin resolver"); };
   // The retry icon: the words go in its tooltip, so the card keeps its width for what the agent said.
@@ -595,6 +601,7 @@ export const REQUEST_JS = String.raw`
         (LT.error ? '<p class="fd-msg error">' + esc(LT.error) + "</p>" : "") + "</div>" + htmlResults(LT)
       : '<div class="sp-end"><span>' + L("Cost so far: ", "Costo hasta ahora: ") + dollars(cost) + "</span>" + htmlUsedModel(ts) + "</div>";
     return '<section class="sp-run" data-type="' + esc(typeOfRun(LT)) + '"><div class="sp-heading"><h3>' + cab + '</h3><span class="fd-state ' + (v ? "na" : failed ? "no" : "ok") + '">' + L(done + " of " + ts.length + " batches", done + " de " + ts.length + " tandas") + "</span></div>" +
+      (LT.created ? '<small class="rq-when">' + L("Requested: ", "Pedido: ") + esc(dayOf(LT.created)) + " " + hourOf(LT.created) + "</small>" : "") +
       '<progress max="' + Math.max(1, ts.length) + '" value="' + done + '"></progress>' + bodyContent + end +
       '<div class="fd-action">' + (v ? '<button type="button" class="button" data-action="cancel-run" data-k="' + esc(LT.id) + '">' + L("Cancel all", "Cancelar todo") + "</button>" : '<button type="button" class="button" data-action="close-run" data-k="' + esc(LT.id) + '">' + L("Close the summary", "Cerrar el resumen") + "</button>") + "</div></section>";
   }
@@ -622,7 +629,7 @@ export const REQUEST_JS = String.raw`
       chain = chain.then(function () {
         // Nobody is signed in: the other types would get the same answer.
         if (noSession) { errors.push(noSession); return; }
-        var bodyContent = def(m.type).run(m.items);
+        var bodyContent = withContexts(m.type, def(m.type).run(m.items), m.items);
         bodyContent.provider = pr.id; if (mo) bodyContent.model = mo.id;
         return call("/api/agent/run", bodyContent).then(function (j) {
           if (j && j.run) {
@@ -642,12 +649,38 @@ export const REQUEST_JS = String.raw`
       paint(); update();
     });
   }
+  // ---------- What the person adds to an item (optional) ----------
+  // A type that already keeps a note of its own (a draft, a code change) edits that one: { of(it), put(it, text) }.
+  function contextOf(it) { var d = def(it.type); return String((d && d.context ? d.context.of(it) : it.context) || ""); }
+  function putContext(it, text) {
+    var d = def(it.type);
+    if (d && d.context) d.context.put(it, text); else if (text.trim()) it.context = text; else delete it.context;
+    save();
+  }
+  var ownNote = function (type) { var d = def(type); return !!(d && d.context); };
+  function withContexts(type, bodyContent, items) {
+    if (ownNote(type)) return bodyContent;
+    var xs = bodyContent.files || bodyContent.items || bodyContent.rules || bodyContent.problems || [];
+    xs.forEach(function (x, i) { if (items[i] && items[i].context) x.context = items[i].context.trim(); });
+    return bodyContent;
+  }
+  function htmlContext(x) {
+    var text = contextOf(x), d = def(x.type), id = "ctx:" + x.type + "|" + x.k;
+    return fold(id, !!text, d && d.context && d.context.title ? d.context.title() : L("Add context (optional)", "Agregar contexto (opcional)"),
+      '<textarea class="rq-ctx" rows="2" maxlength="2000" data-ctx="' + esc(x.k) + '" data-type="' + esc(x.type) + '" aria-label="' + esc(L("Context for the agent", "Contexto para el agente")) + '" placeholder="' + esc(L("E.g. this endpoint is used by another team; look at how orders does it", "P. ej.: este endpoint lo usa otro equipo; mirá cómo lo hace pedidos")) + '">' + esc(text) + "</textarea>");
+  }
+  // As it was sent. The types with their own note already show it in their card.
+  function saidContext(x) { return x && x.context && !ownNote(x.type) ? '<p class="rq-added"><b>' + L("You added: ", "Agregaste: ") + "</b>" + esc(x.context) + "</p>" : ""; }
+  function mdOf(type) {
+    var its = itemsOf(type), with_ = ownNote(type) ? [] : its.filter(function (x) { return x.context; });
+    return def(type).md.text(its) + (with_.length ? "\nWhat the person added to some of them:\n" + with_.map(function (x) { return "- " + keyOf(x) + ": " + x.context.replace(/\s+/g, " ").trim(); }).join("\n") + "\n" : "");
+  }
   // The .md: each type's part, one after the other, for any agent with access to the repos.
   function md() {
     var ts = typesInList().filter(function (t) { var d = def(t); return d && d.md; });
     if (!ts.length) return null;
-    if (ts.length === 1) return { file: def(ts[0]).md.file, text: def(ts[0]).md.text(itemsOf(ts[0])) };
-    return { file: "flowbrain-request.md", text: ts.map(function (t) { return def(t).md.text(itemsOf(t)); }).join("\n---\n\n") };
+    if (ts.length === 1) return { file: def(ts[0]).md.file, text: mdOf(ts[0]) };
+    return { file: "flowbrain-request.md", text: ts.map(function (t) { return mdOf(t); }).join("\n---\n\n") };
   }
   // Downloads a text file with the page's document: true if the browser allowed it.
   function download(file, text) {
@@ -725,7 +758,7 @@ export const REQUEST_JS = String.raw`
     });
     return out.map(function (g) {
       return '<section class="rq-group" data-type="' + esc(g.t) + '">' + (out.length > 1 || blocked ? '<h3>' + esc(nameOf(g.t)) + ' <span class="chip">' + num(g.xs.length) + "</span></h3>" : "") + '<ul class="sp-requests">' + g.xs.map(function (x) {
-        return '<li class="sp-request-item"><div>' + (g.d && g.d.card ? titled(g.d.card(x, blocked), g.t, x.k) : "<code>" + esc(x.k) + "</code>") + (blocked ? '<p class="rq-status na">' + TEXTS.working + "</p>" : "") + "</div>" +
+        return '<li class="sp-request-item"><div>' + (g.d && g.d.card ? titled(g.d.card(x, blocked), g.t, x.k) : "<code>" + esc(x.k) + "</code>") + (blocked ? saidContext(x) + '<p class="rq-status na">' + TEXTS.working + "</p>" : htmlContext(x)) + "</div>" +
           (blocked ? "" : '<button type="button" class="button small" data-action="remove" data-type="' + esc(g.t) + '" data-k="' + esc(x.k) + '" aria-label="' + L("Remove from the list", "Quitar de la lista") + '">' + L("Remove", "Quitar") + "</button>") + "</li>";
       }).join("") + "</ul></section>";
     }).join("");
@@ -987,6 +1020,11 @@ export const REQUEST_JS = String.raw`
   if (panelEl && panelEl.addEventListener) {
     panelEl.addEventListener("click", toClick);
     panelEl.addEventListener("focusout", function () { if (DEFERRED) setTimeout(function () { if (DEFERRED && !writingIn(panelEl)) { DEFERRED = false; paint(); } }, 0); });
+    // It is kept as it is written, without drawing the panel again.
+    panelEl.addEventListener("input", function (ev) {
+      var t = ev.target, k = t && t.getAttribute ? t.getAttribute("data-ctx") : null, it = k ? INDEX[t.getAttribute("data-type") + "|" + k] : null;
+      if (it) putContext(it, String(t.value || ""));
+    });
     panelEl.addEventListener("change", function (ev) {
       var id = ev.target ? ev.target.id : "";
       if (id === "request-prov") choose(String(ev.target.value || ""), null);
@@ -1034,7 +1072,7 @@ export const REQUEST_JS = String.raw`
     jobs: function () { return JOBS; }, runs: runsVisible, run: runOf, batches: batches, runLive: runLive,
     // Notices in the panel (a type's results use them when saving something).
     notice: function (o) { ERROR = o && o.error ? o.error : ""; NOTE = o && o.note ? o.note : ""; paint(); },
-    live: live, status: status, dollars: dollars, download: download,
+    live: live, status: status, day: dayOf, hour: hourOf, dollars: dollars, download: download,
     // How an item of the list ended in its last run (null if there is no outcome).
     result: function (type, k) { return E.res[type + "|" + k] || null; },
     // The panel's stage: stage() says it, stage("review") opens it (with the panel).

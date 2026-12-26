@@ -47,6 +47,7 @@ function mount(options: { local?: Map<string, string>; agent?: boolean; found?: 
     panel: () => el("request-panel").innerHTML,
     open: () => el("request-panel").className === "sp-panel open" && classes.has("with-request"),
     tray: () => el("request-tray").innerHTML,
+    write: (type: string, k: string, value: string) => el("request-panel").listeners["input"]!({ target: { value, getAttribute: (a: string) => (a === "data-ctx" ? k : a === "data-type" ? type : null) } }),
     touch: (attrs: Record<string, string>) => el(attrs["data-action"] === "panel" ? "request-tray" : "request-panel").listeners["click"]!({ target: buttonLocal(attrs) }),
     change: (id: string, value: string) => el("request-panel").listeners["change"]!({ target: { id, value } }),
     saved: () => JSON.parse(local.get("flowbrain.request")!) as { items: Item[]; panel: boolean; chosen: Record<string, string>; hidden: string[]; stage: string },
@@ -151,7 +152,7 @@ describe("the agent request (single component)", () => {
     expect(p).toContain("<b>2 rules</b><small>Tests</small><span>2 de negocio</span>");
     expect(p).toContain("<b>3 files</b><small>Files to assign</small>");
     expect(p).toContain('<section class="rq-group" data-type="test"><h3>Tests <span class="chip">2</span></h3>');
-    expect(p).toContain('<code>repo-web:src/b.ts</code></div><button type="button" class="button small" data-action="remove" data-type="assign" data-k="web|repo-web:src/b.ts"');
+    expect(p).toContain('data-ctx="web|repo-web:src/b.ts" data-type="assign"');
     // What a type has to review goes in "To review", not in "To request".
     expect(p).not.toContain("<p>Resultados de los tests</p>");
     v.touch({ "data-action": "stage", "data-k": "review" });
@@ -541,5 +542,36 @@ describe("a finished batch reads as a conversation (dec. 413)", () => {
     expect(h).toContain("<p><code>a.ts</code> went from 78 to <strong>100/100</strong>.</p>");
     expect(h).toContain("<table><thead><tr><th>Line</th>");
     expect(h).not.toContain("flowbrain-explained");
+  });
+});
+
+describe("context for what is to be requested (dec. 414)", () => {
+  it("each item can carry one, it is optional, and it goes to the server, to the .md and to what was asked", async () => {
+    const calls: Array<{ url: string; body: { rules?: unknown; files?: unknown } }> = [];
+    let answer: { jobs: unknown[]; runs: unknown[] } = { jobs: [], runs: [] };
+    const v = mount({ agent: true, fetch: (url, init) => { if (init.body) calls.push({ url, body: JSON.parse(init.body) as never }); return Promise.resolve({ ok: true, json: () => Promise.resolve(url === "/api/agent/run" ? { run: { id: "LA", type: "assign", status: "running" }, jobs: [] } : answer) }); } });
+    registerLocal(v.P);
+    v.P.add("assign", "a"); v.P.add("assign", "folder");
+    expect(v.panel()).toContain("<summary>Add context (optional)</summary>");
+    const [a] = v.P.items("assign").map((x) => x.k);
+    v.write("assign", a!, "Used by <another>\n team ");
+    expect((v.saved().items as Array<{ context?: string }>)[0]!.context).toBe("Used by <another>\n team ");
+    v.touch({ "data-action": "download-list" });
+    const md = await v.downloaded[0]!.text();
+    expect(md).toContain("What the person added to some of them:\n");
+    expect(md.trimEnd().endsWith(": Used by <another> team")).toBe(true);
+    v.touch({ "data-action": "request-all" });
+    await new Promise((r) => setTimeout(r, 5));
+    const sent = calls.find((x) => x.url === "/api/agent/run")!.body.files as Array<{ context?: string }>;
+    expect(sent.map((x) => x.context)).toEqual(["Used by <another>\n team", ...sent.slice(1).map(() => undefined)]);
+    const now = Date.now();
+    answer = { runs: [{ id: "LA", type: "assign", status: "finished", created: now }], jobs: [{ id: "t", run: "LA", repo: "repo-web", batch: { n: 1, of: 1 }, status: "finished", steps: [], result: "ok", files: [a], outcomes: [{ item: a, resolved: true }] }] };
+    v.P.update();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(v.panel()).toContain('<p class="rq-added"><b>You added: </b>Used by &#60;another&#62;\n team </p>');
+    expect(v.panel()).toMatch(/<small class="rq-when">Requested: Today \d\d:\d\d<\/small>/);
+    // Deleting it leaves the item as if it had never had one.
+    v.write("assign", v.P.items("assign")[0]!.k, "x"); v.write("assign", v.P.items("assign")[0]!.k, "  ");
+    expect(v.P.items("assign")[0]).not.toHaveProperty("context");
   });
 });

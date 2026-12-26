@@ -163,7 +163,8 @@ describe("fidelity batches", () => {
 
 describe("fidelity run", () => {
   it("one batch per repo: reindexes the brain and measures which files no longer have the requested gaps", async () => {
-    const files = [await requestOf(NOTICES), await requestOf(LEAVES)];
+    const files = [{ ...(await requestOf(NOTICES)), context: "Another team\n uses it " }, await requestOf(LEAVES)];
+    expect((await httpRequest("POST", "/api/agent/run", { type: "fidelity", files: [{ ...files[0], context: 3 }] })).status).toBe(400);
     expect(files.map((a) => a.tasks.map((t) => t.signal).sort())).toEqual([["calls", "http"], ["calls", "http"]]);
     const r = await httpRequest("POST", "/api/agent/run", { type: "fidelity", files: files, provider: "claude-code", model: "sonnet" });
     expect(r.status).toBe(200);
@@ -173,6 +174,8 @@ describe("fidelity run", () => {
     expect(jobs).toHaveLength(1);
     const t = jobs[0]!;
     expect(t).toMatchObject({ type: "fidelity", status: "finished", model: "sonnet", repo: R, batch: { n: 1, of: 1 }, label: `${R} · 2 files` });
+    // What the person added to one of them goes at the end, with its name (dec. 414).
+    expect((t as { request: string }).request.endsWith(`What the person added to some of them (take it into account; it does not change where you may write):\n- ${NOTICES}: Another team uses it`)).toBe(true);
     expect(t["files"]).toEqual([{ brain: "shop", file: NOTICES }, { brain: "shop", file: LEAVES }]);
     // The score is the screen's: the route is written now, but nobody indexed serves it, so that call is still not joined.
     expect(t["completed"]).toEqual([{ brain: "shop", file: NOTICES, score: 50 }]);
