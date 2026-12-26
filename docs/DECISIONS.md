@@ -2090,3 +2090,9 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Si reindexó otro** (un agente, la consola), también ofrece «Ver los datos nuevos», cuando ese terminó de escribir. Sin eso, el aviso se iría y la página seguiría mostrando lo viejo.
    - **Pregunta al abrir, al volver a la ventana y cada 20 segundos** mientras se ve; unos 25 ms en un proyecto real. Sin servidor no aparece, y un repo sin git no se puede comparar.
    - **La altura del encabezado se mide cada vez que cambia:** un aviso que llegaba después sumaba una línea y tapaba el comienzo del menú.
+413. **2026-12-26 · El panel del agente se lee como una conversación: lo que pediste, lo que respondió y cómo lo hizo.** La respuesta salía como texto crudo, con las marcas de Markdown y un bloque JSON al final, y no decía a qué contestaba. Pedido del usuario.
+   - **Lo que pediste:** las mismas tarjetas de la pantalla y, plegado, el pedido completo que recibió el agente (en inglés).
+   - **Lo que respondió:** con formato (tablas, listas, código). Con una sola tanda queda abierta; con varias, plegadas.
+   - **Los bloques para FlowBrain no se muestran ahí,** porque ya salen en palabras en cada ítem. Si uno no se puede leer, queda a la vista: es lo único que cuenta qué dijo.
+   - **Cómo lo hizo, paso a paso:** qué leyó, buscó, editó y corrió, y lo que no se le permitió. Se guardan los últimos 300 pasos (antes 60) y, si hubo más, lo dice.
+   - **Lo que abrís queda abierto** aunque el panel se actualice mientras corre otra tanda. Lo mismo en Sin asociar; en Cambios, la respuesta también sale con formato.

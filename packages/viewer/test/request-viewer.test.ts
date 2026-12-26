@@ -1,6 +1,7 @@
 import { resolveObjectURL } from "node:buffer";
 import { describe, expect, it } from "vitest";
 import { agentCount } from "./agent-helper.js";
+import { MARKDOWN_JS } from "../src/viewer-markdown.js";
 import { REQUEST_JS } from "../src/viewer-request.js";
 
 /** The agent request, the viewer's single component, with a minimal DOM and two test types registered. */
@@ -371,7 +372,7 @@ describe("the agent request (single component)", () => {
     expect(notices).toContain("list");
     expect(p).toContain("<span>1 resolved · 1 could not be resolved · listo.</span>");
     expect(p).toContain("<small>1 resolved · 1 could not be resolved</small>");
-    expect(p).toContain('<summary>What the agent said</summary><p class="sp-result">Listo.</p>');
+    expect(p).toContain('<h5>What the agent answered</h5><p class="sp-result">Listo.</p>');
     expect(p).toContain('<p class="rq-status no">✕ It could not resolve it: the agent didn\'t return a valid result. The agent says: «Needs a database» <small>(the agent did not return a valid outcome for this rule)</small></p>');
     expect(p).toContain('<button type="button" class="button small rq-again" data-action="other-time" data-type="test" data-k="web/feat|r2" title="Request again" aria-label="Request again"><svg');
     expect(p).toContain('<p class="rq-status ok">✔ Resolved by the agent · new test <code>repo-web:a.test.ts::r1</code></p>');
@@ -498,5 +499,47 @@ describe("the agents found on the machine", () => {
     const p = open({ notes: [{ why: "bridge", name: "Codex", detail: "npm install -g <x>" }, { why: "silent", name: "goose", detail: "did not answer" }] });
     expect(p).toContain("needs one more piece to receive requests: <code>npm install -g &#60;x&#62;</code>");
     expect(p).toContain("<b>goose</b> is installed, but can't be used: did not answer");
+  });
+});
+
+describe("a finished batch reads as a conversation (dec. 413)", () => {
+  const RESULT = "`a.ts` went from 78 to **100/100**.\n\n| Line | Action |\n| --- | --- |\n| L45 | create |\n\n```flowbrain-explained\n[{ \"ref\": \"r1\", \"what\": \"It saves <b>\" }]\n```\n";
+  const job = (o: Record<string, unknown> = {}) => ({ id: "t1", run: "LT", type: "test", status: "finished", repo: "repo-web", provider: "claude-code", batch: { n: 1, of: 1 }, rules: ["r1"], request: "Do **this**", result: RESULT, steps: ["I look first.", "Reads src/a.ts", "Runs: npx vitest <x>", "Not allowed: Runs: git push", "`a.ts` went from 78 to **100/100**. | Line…"], changes: [{ repo: "repos/web", files: ["src/a.ts"] }], outcomes: [{ item: "r1", resolved: true }], ...o });
+  const show = async (jobs: unknown[], lang?: "es") => {
+    const local = new Map([["flowbrain.request", JSON.stringify({ items: [rule("r1")], panel: true, stage: "working" })]]);
+    const v = mount({ agent: true, local, ...(lang ? { lang } : {}), fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({ jobs, runs: [{ id: "LT", type: "test", status: "finished" }] }) }) });
+    registerLocal(v.P); v.P.update();
+    await new Promise((r) => setTimeout(r, 5));
+    return v.panel();
+  };
+  const markdown = {} as { viewerMarkdown?: unknown };
+  new Function("window", MARKDOWN_JS)(markdown);
+
+  it("shows what was asked, the answer without the blocks meant for FlowBrain, each step in words and what changed", async () => {
+    const p = await show([job()], "es");
+    expect(p).toMatch(/<h5>Lo que pediste<\/h5><ul class="rq-asked"><li><p>La regla r1<\/p><\/li><\/ul><details class="tf" data-fold="t1:request"><summary>El pedido completo, como lo recibió el agente \(en inglés\)<\/summary>/);
+    expect(p).toContain("<h5>Lo que respondió Claude Code</h5>");
+    expect(p).not.toContain("flowbrain-explained");
+    expect(p).toContain('Cómo lo hizo, paso a paso <span class="chip">4</span>');
+    expect(p).toContain('<li class="rq-thought">I look first.</li><li><b>Leyó</b> <code>src/a.ts</code></li><li><b>Corrió</b> <code>npx vitest &#60;x&#62;</code></li><li><b>No se le permitió</b> <b>Corrió</b> <code>git push</code></li>');
+    expect(p).toContain("<b>repos/web</b>: <code>src/a.ts</code>");
+  });
+
+  it("a block that cannot be read, or that nobody shows, stays; with several batches the answers start closed", async () => {
+    expect(await show([job({ result: "Hi\n```flowbrain-pending\n[oops\n```" })])).toContain("flowbrain-pending");
+    expect(await show([job({ outcomes: undefined })])).toContain("flowbrain-explained");
+    const two = await show([job({ batch: { n: 1, of: 2 } }), job({ id: "t2", batch: { n: 2, of: 2 }, earlierSteps: 40 })]);
+    expect(two).toContain('<details class="tf" data-fold="t1:answer"><summary>What Claude Code answered</summary>');
+    expect(two).toContain('<span class="chip">44</span>');
+    expect(two).toContain("The first 40 are not kept: these are the last 4.");
+  });
+
+  it("the answer is drawn as Markdown", async () => {
+    const window = { viewerBrain: { esc: String }, FLOWBRAIN_EDITING: { token: "t", agent: { unavailable: null, providers: [] } }, viewerMarkdown: markdown.viewerMarkdown, requestBrain: null as unknown as { answer(t: unknown): string } };
+    new Function("window", "document", "localStorage", "fetch", REQUEST_JS)(window, { getElementById: () => null }, { getItem: () => null, setItem() {} }, () => new Promise(() => {}));
+    const h = window.requestBrain.answer(job());
+    expect(h).toContain("<p><code>a.ts</code> went from 78 to <strong>100/100</strong>.</p>");
+    expect(h).toContain("<table><thead><tr><th>Line</th>");
+    expect(h).not.toContain("flowbrain-explained");
   });
 });

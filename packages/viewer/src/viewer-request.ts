@@ -479,19 +479,69 @@ export const REQUEST_JS = String.raw`
   }
 
   // ---------- Tracking a run ----------
-  function htmlBatch(t, o, u, d) {
+  function htmlBatch(t, o, u, d, type) {
     var e = status(t.status), steps = (t.steps || []).slice(-2);
     return '<li class="sp-batch"><div class="sp-heading"><span>' + (t.batch.of > 1 ? L("Batch " + t.batch.n + " of " + t.batch.of, "Tanda " + t.batch.n + " de " + t.batch.of) : L("One batch", "Una tanda")) + " · " + pl(ofBatch(d, t).length, u) + '</span><span class="fd-state ' + e[1] + '">' + e[0] + "</span></div>" +
-      (live(t) && steps.length ? '<ul class="sp-steps">' + steps.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" : "") +
+      (live(t) && steps.length ? '<ul class="sp-steps">' + steps.map(stepHtml).join("") + "</ul>" : "") +
       (t.status === "queued" ? "<small>" + L("Waits for the previous batch to finish.", "Espera a que termine la tanda anterior.") + "</small>" : "") +
       (t.error ? '<p class="fd-msg error">' + esc(said(t.error)) + "</p>" : "") +
-      (t.status === "cancelled" && !Array.isArray(t.outcomes) ? "<small>" + L("It was not done: it stays in «To request».", "No se hizo: sigue en «Por pedir».") + "</small>" : "") + (live(t) ? "" : figuresBatch(t)) + "</li>";
+      (t.status === "cancelled" && !Array.isArray(t.outcomes) ? "<small>" + L("It was not done: it stays in «To request».", "No se hizo: sigue en «Por pedir».") + "</small>" : "") + (live(t) ? "" : figuresBatch(t, d, type)) + "</li>";
   }
-  // How a run ended: how many it resolved and how many not, and what the agent said.
-  function figuresBatch(t) {
+  // How a run ended: how many it resolved and how many not, and the conversation.
+  function figuresBatch(t, d, type) {
     var ds = Array.isArray(t.outcomes) ? t.outcomes : null, ok = ds ? ds.filter(function (x) { return x.resolved; }).length : 0;
-    return (ds ? "<small>" + figures(ok, ds.length - ok) + "</small>" : "") +
-      (t.result ? '<details class="tf"><summary>' + L("What the agent said", "Lo que dijo el agente") + '</summary><p class="sp-result">' + esc(t.result) + "</p></details>" : "");
+    return (ds ? "<small>" + figures(ok, ds.length - ok) + "</small>" : "") + (t.result || ds ? htmlTalk(t, askedCards(t, d, type), t.batch.of === 1, unitOf(type)) : "");
+  }
+  // ---------- The conversation: what was asked, what the agent answered and how it got there (dec. 413) ----------
+  // What the person opened or closed: the panel is drawn again every 2 s while something runs.
+  var FOLDS = {};
+  function fold(id, open, title, body) {
+    return '<details class="tf" data-fold="' + esc(id) + '"' + ((FOLDS[id] === undefined ? open : FOLDS[id]) ? " open" : "") + "><summary>" + title + "</summary>" + body + "</details>";
+  }
+  if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("toggle", function (ev) {
+    var id = ev.target && ev.target.getAttribute ? ev.target.getAttribute("data-fold") : null;
+    if (id) FOLDS[id] = ev.target.open;
+  }, true);
+  var asMarkdown = function (text) { return window.viewerMarkdown ? '<div class="md rq-md">' + window.viewerMarkdown(text, true) + "</div>" : '<p class="sp-result">' + esc(text) + "</p>"; };
+  // The blocks the agent writes for FlowBrain are shown with each item, in words. One that cannot be read stays: nothing else tells what it said.
+  function answerOf(t) {
+    var text = String(t.result || "");
+    if (!Array.isArray(t.outcomes)) return text.trim();
+    return text.replace(/\x60{3}flowbrain-(?:explained|pending|results|resultados)[ \t]*\r?\n([^]*?)\x60{3}/g, function (all, json) { try { return Array.isArray(JSON.parse(json)) ? "" : all; } catch (e) { return all; } }).trim();
+  }
+  // Each thing of the batch as its screen shows it. One that is no longer known goes with its key.
+  function askedCards(t, d, type) {
+    var o = batchOf(d), by = {};
+    E.items.forEach(function (x) { if (x.type === type) by[keyOf(x)] = x; });
+    return ofBatch(d, t).map(function (x) {
+      var k = o.key(x), it = by[k] || (E.res[type + "|" + k] || {}).it;
+      if (!it) Object.keys(E.res).some(function (c) { var r = E.res[c]; if (c.indexOf(type + "|") === 0 && r.it && keyOf(r.it) === k) it = r.it; return !!it; });
+      return "<li>" + (it && d.card ? titled(d.card(it, false), type, it.k) : "<code>" + esc(k) + "</code>") + "</li>";
+    });
+  }
+  // The steps come from the server in English: what it did with each thing, in the viewer's language.
+  var DID = [["Not allowed: ", "Not allowed", "No se le permitió"], ["Runs: ", "Ran", "Corrió"], ["Reads ", "Read", "Leyó"], ["Edits ", "Edited", "Editó"], ["Writes ", "Wrote", "Escribió"], ["Searches ", "Searched", "Buscó"]];
+  function stepHtml(s) {
+    for (var i = 0; i < DID.length; i++) if (s.indexOf(DID[i][0]) === 0) {
+      var rest = s.slice(DID[i][0].length);
+      return "<li><b>" + L(DID[i][1], DID[i][2]) + "</b> " + (i ? "<code>" + esc(rest) + "</code>" : stepHtml(rest).replace(/^<li>|<\/li>$/g, "")) + "</li>";
+    }
+    // What it said between one thing and the next: its marks are drawn, and it is one paragraph whatever it starts with.
+    return '<li class="rq-thought">' + (window.viewerMarkdown ? window.viewerMarkdown("\u200b" + s) : esc(s)) + "</li>";
+  }
+  // asked: the cards (<li>) of what it was about, or nothing if its title already says it. open: its answer starts in view.
+  function htmlTalk(t, asked, open, unit) {
+    var steps = t.steps || [], text = answerOf(t), last = steps.length ? steps[steps.length - 1].replace(/…$/, "") : "";
+    // The answer itself also comes as the last step, cut.
+    if (last && String(t.result || "").trim().replace(/\s+/g, " ").indexOf(last) === 0) steps = steps.slice(0, -1);
+    var pr = PROVS.filter(function (p) { return p.id === t.provider; })[0], who = pr ? esc(pr.name) : L("the agent", "el agente"), n = (asked || []).length;
+    var cards = n ? '<ul class="rq-asked">' + asked.join("") + "</ul>" : "";
+    var files = (t.changes || []).map(function (c) { return "<li><b>" + esc(c.repo) + "</b>: " + c.files.map(function (a) { return "<code>" + esc(a) + "</code>"; }).join(" ") + "</li>"; }).join("");
+    return '<div class="rq-talk"><section class="rq-you"><h5>' + L("What you asked", "Lo que pediste") + "</h5>" + (n > 3 ? fold(t.id + ":items", false, pl(n, unit || ["item", "items", "ítem", "ítems"]), cards) : cards) +
+      (t.request ? fold(t.id + ":request", false, L("The full request, as the agent received it", "El pedido completo, como lo recibió el agente") + L("", " (en inglés)"), asMarkdown(t.request)) : "") + "</section>" +
+      (text ? '<section class="rq-answer">' + (open ? "<h5>" + L("What " + who + " answered", "Lo que respondió " + who) + "</h5>" + asMarkdown(text) : fold(t.id + ":answer", false, L("What " + who + " answered", "Lo que respondió " + who), asMarkdown(text))) + "</section>" : "") +
+      (steps.length ? fold(t.id + ":steps", false, L("How it did it, step by step", "Cómo lo hizo, paso a paso") + ' <span class="chip">' + num(steps.length + (t.earlierSteps || 0)) + "</span>", (t.earlierSteps ? '<p class="fd-note">' + L("The first " + num(t.earlierSteps) + " are not kept: these are the last " + num(steps.length) + ".", "Los primeros " + num(t.earlierSteps) + " no se guardan: estos son los últimos " + num(steps.length) + ".") + "</p>" : "") + '<ol class="rq-steps">' + steps.map(stepHtml).join("") + "</ol>") : "") +
+      (files ? '<div class="sp-changes"><small>' + L("Changed in the repos, uncommitted:", "Cambió en los repos, sin commitear:") + "</small><ul>" + files + "</ul></div>" : "") + "</div>";
   }
   var figuresRun = function (ts) { var ok = 0, allItem = 0; ts.forEach(function (t) { (t.outcomes || []).forEach(function (x) { allItem++; if (x.resolved) ok++; }); }); return figures(ok, allItem - ok); };
   var figures = function (ok, no) { return L(num(ok) + " resolved · " + num(no) + " could not be resolved", plural(ok, "resuelto", "resueltos") + " · " + num(no) + " sin resolver"); };
@@ -531,7 +581,7 @@ export const REQUEST_JS = String.raw`
     var o = d.tracking, u = unitOf(typeOfRun(LT)), ts = batches(LT);
     var v = LT.status !== "finished" || ts.some(live), done = ts.filter(function (t) { return !live(t); }).length;
     var byRepo = {}, repos = []; ts.forEach(function (t) { if (!byRepo[t.repo]) { byRepo[t.repo] = []; repos.push(t.repo); } byRepo[t.repo].push(t); });
-    var bodyContent = repos.map(function (r) { return '<div class="sp-repo"><h4>' + esc(r) + "</h4><ul>" + byRepo[r].map(function (t) { return htmlBatch(t, o, u, d); }).join("") + "</ul></div>"; }).join("");
+    var bodyContent = repos.map(function (r) { return '<div class="sp-repo"><h4>' + esc(r) + "</h4><ul>" + byRepo[r].map(function (t) { return htmlBatch(t, o, u, d, typeOfRun(LT)); }).join("") + "</ul></div>"; }).join("");
     var n = ts.reduce(function (s, t) { return s + ofBatch(d, t).length; }, 0);
     var cost = ts.reduce(function (s, t) { return s + (t.costUsd || 0); }, 0);
     var failed = ts.filter(function (t) { return t.status === "failure"; }).length, cancelled = ts.filter(function (t) { return t.status === "cancelled"; }).length;
@@ -970,6 +1020,8 @@ export const REQUEST_JS = String.raw`
     // Another screen with "Request" buttons (of any type): the component marks them there too.
     root: function (el) { if (el && ROOTS.indexOf(el) < 0) ROOTS.push(el); },
     button: button, add: add, remove: remove, this: isIn, prune: prune, items: itemsOf, paint: paint, open: openItem, sendNow: sendNow, cap: CAP, explained: htmlExplained,
+    /** A request and its answer, as a conversation: htmlTalk(job, cards or null, open). */
+    talk: htmlTalk, answer: function (t) { return asMarkdown(answerOf(t)); },
     /** An error of the agent as it is shown: the missing session, in the viewer's language; the rest, as it came. */
     /** Reloads where the person is, and never over something being written. */
     reload: reloadOnly,

@@ -512,6 +512,8 @@ export interface Job {
   finished?: number;
   /** What it is doing, in plain words: "Reads src/x.ts", "Runs: npx vitest …". The latest ones. */
   steps: string[];
+  /** How many steps before those are no longer kept. */
+  earlierSteps?: number;
   /** What it answered at the end. */
   result?: string;
   error?: string;
@@ -737,7 +739,7 @@ export interface VisibleProvider {
   limits: "own" | "asked";
 }
 
-const MAX_STEPS = 60;
+const MAX_STEPS = 300;
 const MAX_JOBS = 400;
 const BATCH_MAX = 15;
 /** Files per batch of an `assign` run: reading and deciding on a file costs less than testing a rule. */
@@ -1241,7 +1243,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       let rest = "", errors = "";
       const step = (s: string) => {
         t.steps.push(s);
-        if (t.steps.length > MAX_STEPS) t.steps.splice(0, t.steps.length - MAX_STEPS);
+        if (t.steps.length > MAX_STEPS) t.earlierSteps = (t.earlierSteps ?? 0) + t.steps.splice(0, t.steps.length - MAX_STEPS).length;
       };
       p.stdout!.setEncoding("utf8");
       p.stdout!.on("data", (d: string) => {

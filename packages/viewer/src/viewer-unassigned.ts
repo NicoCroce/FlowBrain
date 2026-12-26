@@ -400,15 +400,13 @@ export const UNASSIGNED_JS = String.raw`
   var STATUSES = function (e) { return PD.status(e); };
   function job(t) {
     var e = STATUSES(t.status), steps = t.steps || [];
-    var changes = (t.changes || []).map(function (c) { return "<li><b>" + esc(c.repo) + "</b>: " + c.files.map(function (a) { return "<code>" + esc(a) + "</code>"; }).join(" ") + "</li>"; }).join("");
     return '<li class="sp-job"><div class="sp-heading"><b>' + esc(t.label) + '</b><span class="fd-state ' + e[1] + '">' + e[0] + "</span></div>" +
       (live(t) && steps.length ? '<ul class="sp-steps">' + steps.slice(-4).map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" : "") +
       (t.status === "queued" ? "<small>" + L("Waits for the previous request to finish.", "Espera a que termine el pedido anterior.") + "</small>" : "") +
       (t.status === "running" ? "<small>" + L("When it finishes, the page reloads with the list up to date.", "Cuando termine, la página se recarga con la lista al día.") + "</small>" : "") +
       (t.status === "finished" ? "<small>" + L("The list below already includes what it assigned. The drafts it wrote are reviewed and promoted with <code>flowbrain promote</code>.", "La lista de abajo ya incluye lo que asoció. Los borradores que escribió se revisan y se promueven con <code>flowbrain promote</code>.") + "</small>" : "") +
       (t.error ? '<p class="fd-msg error">' + esc(PD.said(t.error)) + "</p>" : "") +
-      (!live(t) && t.result ? '<details class="tf"><summary>' + L("What the agent said", "Lo que dijo el agente") + '</summary><p class="sp-result">' + esc(t.result) + "</p></details>" : "") +
-      (changes ? '<div class="sp-changes"><small>' + L("Changed in the repos, uncommitted:", "Cambió en los repos, sin commitear:") + "</small><ul>" + changes + "</ul></div>" : "") +
+      (!live(t) && (t.result || (t.changes || []).length) ? PD.talk(t, null, true) : "") +
       '<div class="fd-action">' + (live(t) ? '<button type="button" class="button" data-action="cancel-agent" data-k="' + esc(t.id) + '">' + L("Cancel", "Cancelar") + "</button>" : '<button type="button" class="button" data-action="close-agent" data-k="' + esc(t.id) + '">' + L("Close", "Cerrar") + "</button>") +
       (t.status === "failure" || t.status === "cancelled" ? '<button type="button" class="button" data-action="reload">' + L("Reload to see what it changed", "Recargar para ver lo que cambió") + "</button>" : "") + "</div></li>";
   }
