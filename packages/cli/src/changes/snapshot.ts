@@ -4,7 +4,7 @@ import { cp, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, symlin
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { bringOldFormat, INDEX_VERSION, isInside, toPosix, type Brain, type Registry } from "@flowbrain/core";
-import { applyBrain } from "../brains.js";
+import { indexCopy } from "./apart.js";
 import { VERSION } from "../init.js";
 import { indexedRepos } from "../state.js";
 import { partsOf, type ChangePart, type ChangeTarget } from "./target.js";
@@ -371,7 +371,7 @@ async function buildBrain(brain: Brain, parts: ChangePart[], t: ChangeTarget, op
   options.onStage?.("index");
   // The pages can come from an old commit: in a copy their old ids are brought to this format without asking anyone.
   await bringOldFormat(copyRoot, { pages: true });
-  const res = await applyBrain(copy, undefined, { automatic: true });
+  const res = await indexCopy(copy);
   for (const r of res.repos) {
     if (!r.error) continue;
     const text = `Could not index ${r.path}: ${r.error}`;

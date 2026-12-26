@@ -1,7 +1,10 @@
+import { fieldsOfCall } from "./code.js";
 import { cmp, cmpTuple } from "../canonical.js";
 import { ENDPOINT_REF, VERBS, normalizePath, type Status, type GraphEdge, type GraphNode, type Verb } from "../schema.js";
 import type { Context } from "./context.js";
 import { adjust, nodeConf, endpointsOf, PROJECTIONS, project, tokens, type WithBudget, type Item, type Projection } from "./projection.js";
+import { conceptsIn } from "./vocabulary.js";
+import { searchWords, type WordSearch } from "./words.js";
 
 export class QueryError extends Error {
   constructor(
@@ -78,7 +81,7 @@ export const normalize = (s: string) =>
     .toLowerCase()
     .trim();
 
-function levenshtein(a: string, b: string, max: number): number {
+export function levenshtein(a: string, b: string, max: number): number {
   if (Math.abs(a.length - b.length) > max) return max + 1;
   let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) {
@@ -106,7 +109,26 @@ export interface FoundSymbol {
   type: string;
   /** Where it is defined: `repo:path#Ln`. */
   ev: string;
-  match: "exact" | "prefix" | "contains";
+  match: "exact" | "prefix" | "contains" | "words";
+  /** With `match: "words"`, which words of the question it matched. */
+  words?: string[];
+}
+
+/** Answer of a search by words: what was looked up and what appears nowhere. */
+export interface SearchedWords {
+  searched: string[];
+  /** Words used nowhere in the graph, with the closest ones used in names (they may be none). */
+  unmatched?: WordSearch["unmatched"];
+  hint?: string;
+}
+
+const HINT = "names are in the graph as the code writes them: search again with one of `similar`, or with the word the code would use (its language, a synonym)";
+
+/** Line where a symbol is defined, from its index key (`repo:path#Name`). */
+export function symbolAt(ctx: Context, name: string, k: string): Pick<FoundSymbol, "symbol" | "type" | "ev"> {
+  const file = k.slice(0, k.lastIndexOf("#"));
+  const s = ctx.code?.structure.get(file)?.symbols.find((x) => x.name === name);
+  return { symbol: name, type: s?.type ?? "symbol", ev: s ? `${file}#L${s.line}` : file };
 }
 
 /** Code symbols (classes, methods, functions, types) whose name matches; a method also by its name without the class. */
@@ -118,13 +140,10 @@ function findSymbols(ctx: Context, q: string): FoundSymbol[] {
     const n = normalize(name), short = n.slice(n.lastIndexOf(".") + 1);
     const c = n === q || short === q ? "exact" : n.startsWith(q) || short.startsWith(q) ? "prefix" : q.length >= MIN_CONTAINS_LENGTH && n.includes(q) ? "contains" : null;
     if (!c) continue;
-    for (const k of keys) {
-      const file = k.slice(0, k.lastIndexOf("#"));
-      const s = ix.structure.get(file)?.symbols.find((x) => x.name === name);
-      out.push({ symbol: name, type: s?.type ?? "symbol", ev: s ? `${file}#L${s.line}` : file, match: c });
-    }
+    for (const k of keys) out.push({ ...symbolAt(ctx, name, k), match: c });
   }
-  return out.sort((a, b) => RANGE[b.match] - RANGE[a.match] || cmp(a.symbol, b.symbol) || cmp(a.ev, b.ev));
+  const range = (s: FoundSymbol) => (s.match === "words" ? 0 : RANGE[s.match]);
+  return out.sort((a, b) => range(b) - range(a) || cmp(a.symbol, b.symbol) || cmp(a.ev, b.ev));
 }
 
 export function findNode(ctx: Context, p: FindParams) {
@@ -152,11 +171,26 @@ export function findNode(ctx: Context, p: FindParams) {
   }
   const withSymbols = !p.types || p.types.length === 0 || p.types.includes("symbol");
   const found = withSymbols ? findSymbols(ctx, q) : [];
-  const symbols = found.slice(0, limit);
   hits.sort((a, b) => RANGE[b.c] - RANGE[a.c] || nodeConf(b.n) - nodeConf(a.n) || cmp(a.n.id, b.n.id));
-  const total = hits.length;
-  const nodes = hits.slice(0, limit).map(({ n, c }) => project(ctx, n, projection, { match: c }));
-  const base = { query: { limit: limit, projection: projection, text: p.text, types: p.types ?? [] }, tool: "find_node" as const, nodes: nodes, total };
+  const matches: Array<{ n: GraphNode; extra: Record<string, unknown> }> = hits.map(({ n, c }) => ({ n, extra: { match: c } }));
+  // Nothing has that text in its name: it is looked up word by word, after what matched the whole text (dec. 389).
+  let words: SearchedWords | null = null;
+  if (!found.length && !hits.some((h) => RANGE[h.c] >= RANGE.contains)) {
+    const already = new Set(hits.map((h) => h.n.id));
+    const w = searchWords(ctx, p.text, (h) => (h.node ? !p.types?.length || p.types.includes(h.node.type) : withSymbols));
+    for (const h of w.hits) {
+      if (h.symbol) found.push({ ...symbolAt(ctx, h.symbol.name, h.symbol.key), match: "words", words: h.words });
+      else if (!already.has(h.node!.id)) matches.push({ n: h.node!, extra: { match: "words", words: h.words } });
+    }
+    const empty = !matches.length && !found.length;
+    if (w.hits.length || empty) words = { searched: w.words, ...(w.unmatched.length ? { unmatched: w.unmatched } : {}), ...(w.unmatched.length || empty ? { hint: HINT } : {}) };
+  }
+  const symbols = found.slice(0, limit);
+  const total = matches.length;
+  const nodes = matches.slice(0, limit).map(({ n, extra }) => project(ctx, n, projection, extra));
+  // The project may call it otherwise in the code: the answer says how.
+  const concepts = conceptsIn(ctx, p.text);
+  const base = { query: { limit: limit, projection: projection, text: p.text, types: p.types ?? [] }, tool: "find_node" as const, ...(words ? { words } : {}), ...(concepts.length ? { concepts } : {}), nodes: nodes, total };
   if (!found.length) return adjust(base, budget);
   // Symbols enter the budget first: they are one line each; then the nodes are trimmed.
   const r = adjust({ ...base, symbols: symbols, totalSymbols: found.length }, budget);
@@ -264,8 +298,11 @@ export function contractOf(ctx: Context, p: ContractParams) {
   const item = project(ctx, n, projection);
   item.endpoints = endpointsOf(ctx, n.id).filter((e) => filter === null || e.id === filter);
   const events = filter === null ? [...contract.events] : [];
+  // Who calls it from this same brain, with what the code sends and what its hook gives.
+  const callers = filter === null ? [] : (ctx.code?.joinedCalls ?? []).filter((c) => c.endpoint === filter).map((c) => ({ from: c.from, ev: c.evidence, ...fieldsOfCall(ctx.code!.callFields, c.evidence, c.endpoint) }));
   return adjust(
     {
+      ...(callers.length ? { callers } : {}),
       query: { endpoint: p.endpoint ?? null, node: p.node, projection: projection },
       events: events,
       source: contract.source,

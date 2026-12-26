@@ -18,10 +18,13 @@ import { CODE } from "./schema.js";
  * `entry` and the reason `unused` (only an endpoint carries that reason, and an endpoint carries only that), and `drift`
  * stops listing it among the endpoints with no calls.
  *
+ * The reason `product` says the opposite: FlowBrain took the file for architecture (`architecture.ts`, dec. 386) and a person
+ * says it is product, so it is listed again. It wins over a mark on a folder that contains it.
+ *
  * ```yaml
  * not_product:
  *   - entry: "repo-x:scripts"        # a file or a folder, as in `code`
- *     reason: script                 # test | config | script | generated | other
+ *     reason: script                 # test | config | script | generated | other | product
  *     origin: person
  *   - entry: "svc-x:POST:/webhooks/payment"   # an endpoint (its id)
  *     reason: unused
@@ -30,10 +33,12 @@ import { CODE } from "./schema.js";
  */
 export const NOT_PRODUCT_FILE = "not-product.yaml";
 
-export const NOT_PRODUCT_REASONS = ["test", "config", "script", "generated", "other", "unused"] as const;
+export const NOT_PRODUCT_REASONS = ["test", "config", "script", "generated", "other", "product", "unused"] as const;
 export type NotProductReason = (typeof NOT_PRODUCT_REASONS)[number];
 /** The reason of an endpoint with no calls on purpose: the only one an endpoint carries. */
 export const UNUSED = "unused" satisfies NotProductReason;
+/** The reason that puts back in the list a file FlowBrain took for architecture. */
+export const IS_PRODUCT = "product" satisfies NotProductReason;
 /** The id of a graph endpoint: `svc-x:METHOD:/path`. */
 export const ENDPOINT_ID = /^svc-[a-z0-9-]+:[A-Z]+:\/\S*$/;
 /** Is the mark of an endpoint (and not of a file or folder)? */
@@ -56,7 +61,8 @@ export interface NotProductMark {
 
 const HEADER = `# Files that are not product code (tests, configuration, scripts, generated), and endpoints nobody calls on purpose
 # (reason: unused). FlowBrain's Unassigned screen and the unassigned tool stop listing those files; Contracts and the
-# drift tool stop listing those endpoints. Remove an entry to list it again. Format: see NOT_PRODUCT_FILE in FlowBrain.
+# drift tool stop listing those endpoints. Reason product is the opposite: FlowBrain took the file for configuration or
+# start-up, and it is product: list it. Remove an entry to list it again. Format: see NOT_PRODUCT_FILE in FlowBrain.
 `;
 
 /** Reads `not-product.yaml`. Malformed entries are discarded with the reason. */

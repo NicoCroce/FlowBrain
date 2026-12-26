@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@flowbrain/core": "workspace:*",
+    "@flowbrain/hooks": "workspace:*",
     "@flowbrain/mcp": "workspace:*",
     "@flowbrain/parsers": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.2",

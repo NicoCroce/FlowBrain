@@ -64,22 +64,48 @@ interface Status {
   tables: Map<string, SchemaTable>;
   /** Tables described by an ORM's models: they only complete those the real schema does not bring. */
   models: Map<string, SchemaTable>;
+  /** Tables this repo creates or alters (DDL, migrations) or whose model somebody wrote: they are its own. */
+  own: Set<string>;
+  /** The file being read describes a database that already exists: what it declares does not become the repo's own. */
+  copy: boolean;
+}
+
+/**
+ * A dump (`mysqldump`, `pg_dump`, phpMyAdmin, HeidiSQL, Adminer, Navicat…) or the SQL of an introspection: the picture of a whole
+ * database, not what this repo creates in it.
+ */
+const IS_DUMP = /^\s*(?:--|#|\/\*!?)[^\n]*\b(?:(?:MySQL|MariaDB|PostgreSQL|phpMyAdmin|SQLite)\b[^\n]*\bdump\b|Adminer\b|HeidiSQL\b|Navicat\b|Dumped (?:from|by)\b|Current sql file was generated after introspecting)/im;
+/** Models that a tool wrote by reading the database (Django's `inspectdb`, sqlacodegen, sequelize-auto, Hibernate Tools, jOOQ…). */
+const IS_GENERATED = /auto-?generated Django model module|\b(?:sqlacodegen|sequelize-auto|typeorm-model-generator|jOOQ|Hibernate Tools|MyBatis Generator|gorm\.io\/gen)\b/i;
+
+function put(e: Status, t: SchemaTable, described = false) {
+  e.tables.set(t.table, t);
+  if (!e.copy && !described) e.own.add(t.table);
+}
+
+function drop(e: Status, table: string) {
+  e.tables.delete(table);
+  // The `DROP TABLE IF EXISTS` of a dump says nothing about who owns it.
+  if (!e.copy) e.own.delete(table);
 }
 
 function applier(e: Status): Applier {
   return {
-    create: (t) => void e.tables.set(t.table, { package: "", ...t }),
+    create: (t, described) => put(e, { package: "", ...t }, described),
     add(table, cols, file, line) {
       const t = e.tables.get(table) ?? { package: "", table, file, line, columns: [], fks: [] };
       for (const c of cols) t.columns = [...t.columns.filter((x) => x.name !== c.name), c];
-      e.tables.set(table, t);
+      put(e, t);
     },
     remove(table, columns) {
       const t = e.tables.get(table);
       if (t) t.columns = t.columns.filter((c) => !columns.includes(c.name));
     },
-    delete: (table) => void e.tables.delete(table),
-    model: (t) => void (e.models.has(t.table) || e.models.set(t.table, { package: "", ...t })),
+    delete: (table) => drop(e, table),
+    model: (t) => {
+      if (!e.models.has(t.table)) e.models.set(t.table, { package: "", ...t });
+      if (!e.copy) e.own.add(t.table);
+    },
   };
 }
 
@@ -181,7 +207,8 @@ function renameTable(e: Status, from: string, to: string) {
   e.tables.delete(from);
   if (!t) return;
   t.table = to;
-  e.tables.set(to, t);
+  if (e.own.delete(from)) e.own.add(to);
+  put(e, t);
   for (const x of e.tables.values()) for (const f of x.fks) if (f.table === from) f.table = to;
 }
 
@@ -193,10 +220,10 @@ function applyDdl(e: Status, originalText: string, file: string) {
     const action = m[1]!.toUpperCase(), name = m[3]!;
     const end = m.index + m[0].length;
     if (action === "DROP") {
-      e.tables.delete(name);
+      drop(e, name);
       // `DROP TABLE a, b, c`
       const more = /^(?:\s*,\s*(?:IF\s+EXISTS\s+)?(?:[`"[]?[A-Za-z_][\w$]*[`"\]]?\s*\.\s*)?[`"[]?([A-Za-z_][\w$]*)[`"\]]?)+/i.exec(text.slice(end, end + 500));
-      if (more) for (const n of more[0].matchAll(/,\s*(?:IF\s+EXISTS\s+)?(?:[`"[]?[A-Za-z_][\w$]*[`"\]]?\s*\.\s*)?[`"[]?([A-Za-z_][\w$]*)[`"\]]?/gi)) e.tables.delete(n[1]!);
+      if (more) for (const n of more[0].matchAll(/,\s*(?:IF\s+EXISTS\s+)?(?:[`"[]?[A-Za-z_][\w$]*[`"\]]?\s*\.\s*)?[`"[]?([A-Za-z_][\w$]*)[`"\]]?/gi)) drop(e, n[1]!);
       continue;
     }
     if (action === "CREATE") {
@@ -207,7 +234,7 @@ function applyDdl(e: Status, originalText: string, file: string) {
       if (closes < 0) continue;
       const t: SchemaTable = { package: "", table: name, file, line: lineOf(m.index), columns: [], fks: [] };
       for (const p of parts(text.slice(opens + 1, closes))) applyDefinition(t, p.text, file, lineOf(opens + 1 + p.pos + (p.text.length - p.text.trimStart().length)));
-      e.tables.set(name, t);
+      put(e, t);
       continue;
     }
     // ALTER TABLE x <comma-separated actions> up to the `;` or the end of the string that contains it.
@@ -254,7 +281,7 @@ function applyDdl(e: Status, originalText: string, file: string) {
         touched = true;
       }
     }
-    if (touched && !renamed) e.tables.set(name, t);
+    if (touched && !renamed) put(e, t);
   }
 }
 
@@ -310,7 +337,7 @@ function applyKysely(e: Status, text: string, file: string) {
         if (/^(["'][^"']*["']\s*\|?\s*)+$/.test(type)) type = "enum(" + type.split("|").map((x) => x.trim().replace(/^["']|["']$/g, "")).join(", ") + ")";
         return { name: c.name, type: type.length > 80 ? type.slice(0, 77) + "…" : type, nullable: nullish, pk: false };
       });
-      if (columns.length) e.tables.set(table, { package: "", table, file, line: def.line, columns, fks: [] });
+      if (columns.length) put(e, { package: "", table, file, line: def.line, columns, fks: [] }, true);
     }
   }
 }
@@ -343,7 +370,7 @@ function applyPrisma(e: Status, text: string, file: string) {
       const physical = /@map\(\s*"([^"]+)"/.exec(rest!)?.[1] ?? name!;
       t.columns.push({ name: physical, type: `${type!.toLowerCase()}${isList ? "[]" : ""}`, nullable: !!optional, pk: /@id\b/.test(rest!) });
     }
-    e.tables.set(mod.table, t);
+    put(e, t, true);
   }
 }
 
@@ -352,7 +379,7 @@ export const schemaParser: Parser = {
   detect: (repo) => repo.files.some((a) => WITH_DDL.test(a) || IS_PRISMA.test(a)),
   extract(repo: SourceRepo): Extraction {
     const out = emptyExtraction("schema-parser");
-    const e: Status = { tables: new Map(), models: new Map() };
+    const e: Status = { tables: new Map(), models: new Map(), own: new Set(), copy: false };
     const ap = applier(e);
     for (const file of repo.files) {
       const prisma = IS_PRISMA.test(file);
@@ -364,6 +391,7 @@ export const schemaParser: Parser = {
       } catch {
         continue;
       }
+      e.copy = /\.sql$/i.test(file) ? IS_DUMP.test(text.slice(0, 4000)) : IS_GENERATED.test(text.slice(0, 4000));
       if (prisma) applyPrisma(e, text, file);
       else if (HAS_DDL.test(text)) applyDdl(e, text, file);
       if (IS_TS.test(file) && USES_KYSELY.test(text)) applyKysely(e, text, file);
@@ -372,7 +400,7 @@ export const schemaParser: Parser = {
     for (const [k, t] of e.models) if (!e.tables.has(k)) e.tables.set(k, t);
     out.schema = [...e.tables.values()]
       .filter((t) => t.columns.length > 0)
-      .map((t) => ({ ...t, package: packageOf(repo, t.file) }))
+      .map((t) => ({ ...t, package: packageOf(repo, t.file), ...(e.own.has(t.table) ? {} : { mirror: true as const }) }))
       .sort((a, b) => cmp(a.table, b.table));
     return out;
   },

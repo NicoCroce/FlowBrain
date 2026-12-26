@@ -16,7 +16,8 @@
     "build": "node scripts/build.mjs",
     "release": "node scripts/release.mjs",
     "changelog": "node scripts/changelog/build.mjs",
-    "bench": "tsx packages/bench/src/main.ts"
+    "bench": "tsx packages/bench/src/main.ts",
+    "bench:agent": "tsx packages/bench/src/agent-main.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

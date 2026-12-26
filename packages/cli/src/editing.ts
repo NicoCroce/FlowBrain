@@ -1,7 +1,8 @@
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecsStatus, unconfirmCase, decideFinding, type RuleResult, markCaseProblem, markManualTest, markSpecProblem, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, type Brain, type Context, type Registry } from "@flowbrain/core";
+import { EXCLUDED_FILE, markExcluded, type Exclusion, GAP_KINDS, BASELINE_FILE, baselineText, readBaseline, takeBaseline, ARCHITECTURE_FILE, architecture, brainFileParts, CYCLES_RULE, decideArchitecture, defineArchitecture, importKey, isStableAsk, type ArchitectureDecision, writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, IS_PRODUCT, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecsStatus, unconfirmCase, decideFinding, type RuleResult, markCaseProblem, markManualTest, markSpecProblem, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, REGISTRY_FILE, interpretRegistry, externalOf, externalCalls, markExternal, removeLibrary, type Brain, type Context, type Registry } from "@flowbrain/core";
 import { compileDirWithViewer } from "@flowbrain/viewer";
+import { saidKey } from "./questions.js";
 
 /**
  * What can be corrected from the viewer's Fidelity screen (`flowbrain viewer --serve`). Each edit writes a
@@ -15,13 +16,34 @@ export type Edit =
   | { type: "feature"; brain: string; file: string; feature: string; entry?: string }
   /**
    * Mark the file (or a folder that contains it, in `entry`) as not product, with the reason, in
-   * `not-product.yaml`; with a null `reason` the mark on `entry` is removed (undo: `file` is not needed there).
+   * `not-product.yaml` (reason `product`: FlowBrain took it for architecture and it is product, list it); with a null `reason` the mark on `entry` is removed (undo: `file` is not needed there).
    */
   | { type: "not_product"; brain: string; entry: string; reason: string | null; file?: string }
+  /**
+   * Leave as it is something the Architecture screen asks to solve, with the reason, in `architecture.yaml`: imports that break
+   * `rule` (without it, against the usual direction) or a `cycle`. A null `why` takes it back.
+   */
+  | { type: "architecture"; brain: string; imports?: string[]; rule?: string; cycle?: string[]; why: string | null }
+  /**
+   * What a person decides about something proposed, in `architecture.yaml` (dec. 406): `rule` (as FlowBrain words it, of what it
+   * proposes or of what goes against the usual direction) becomes one, with its `why`, or is not one (`undo`: propose it again);
+   * a `concept` the agent proposed is right, or goes.
+   */
+  | { type: "define"; brain: string; rule?: string; repo?: string; concept?: string; decision: "yes" | "no" | "undo"; why?: string }
+  /** Whether a stable project asks for this or it can wait (`STABLE_ASKS`), in `architecture.yaml` (dec. 407). */
+  | { type: "stable"; brain: string; ask: string; asked: boolean }
+  /** Leave gaps of a file out of the analysis, in `excluded.yaml` (dec. 409), or bring them back (`undo`). */
+  | { type: "exclude"; brain: string; file: string; items: Array<{ endpoint?: string; gap?: string; in?: string; about?: string }>; why?: string; undo?: boolean }
+  /** Take the baseline: what is pending today is not new (dec. 408). With one already there it only drops what was solved, unless `all`. */
+  | { type: "baseline"; brain: string; all?: boolean }
   /** Declare the path of an HTTP call that the index saw but could not route. */
   | { type: "http"; brain: string; file: string; line: number; method: string; path: string }
   /** Declare which method a call goes to that the index could not attribute. */
   | { type: "call"; brain: string; file: string; line: number; toward: string }
+  /** Say that an unresolved call goes to a library (`library`: which one, `null` if not said), or take it back (`undo`). */
+  | { type: "library"; brain: string; file: string; line: number; call: string; library: string | null; undo?: boolean }
+  /** Say that an HTTP call goes to a service outside the project, with what it is (`null`: not said), or take it back (`undo`). */
+  | { type: "external"; brain: string; file: string; line: number; what: string | null; undo?: boolean }
   /** Confirm a feature's specification (or turn it back into a proposal); with `ids`, several in one write. */
   | { type: "spec"; brain: string; feature: string; id?: string; ids?: string[]; status: string }
   /** Mark a use case as wrong, with what is wrong (or remove the mark with an empty `problem`). */
@@ -42,6 +64,8 @@ export interface EditResult {
   change: boolean;
   /** `calls.yaml` declarations enter the index when the brain is reindexed; added code, when recompiling (already done). */
   missingReindex: boolean;
+  /** `external`: how many calls of that service share the base, and so changed with this one. */
+  calls?: number;
   message: string;
 }
 
@@ -136,6 +160,24 @@ export async function fileCode(registry: Registry, brainName: unknown, idFile: u
 }
 
 /** Validates an edit against the brain's index and writes it. When adding code, it also recompiles. */
+/** Writes `architecture-baseline.json`. `left`: how many new things it did not take in. The date is the one of the last time something changed. */
+export async function saveBaseline(root: string, ctx: Context, all: boolean): Promise<{ path: string; change: boolean; taken: number; left: number }> {
+  const path = await pathInside(root, BASELINE_FILE), text = await readFile(path, "utf8").catch(() => null);
+  if (!ctx.code) throw invalid("there is no code index: nothing to take a baseline of");
+  let previous: ReturnType<typeof readBaseline> | null = null;
+  try {
+    previous = text === null ? null : readBaseline(text);
+  } catch (e) {
+    // Broken, it says nothing of what was there: only taking it all again fixes it, and that is asked for.
+    if (!all) throw invalid(`${BASELINE_FILE}: ${(e as Error).message}; take it again whole`);
+  }
+  const now = architecture(ctx), next = takeBaseline(now, previous, new Date().toISOString().slice(0, 10), all);
+  const count = (b: typeof next) => Object.values(b.imports).reduce((n, x) => n + x.length, 0) + b.cycles.length;
+  const change = !previous || JSON.stringify([previous.imports, previous.cycles]) !== JSON.stringify([next.imports, next.cycles]);
+  if (change) await writeAtomic(path, baselineText(next));
+  return { path, change, taken: count(next), left: all ? 0 : (now.summary.newViolations ?? 0) + (now.summary.newCycles ?? 0) };
+}
+
 export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
   const c = brainOf(registry, ed?.brain);
   const ctx = await loadContext(c.root);
@@ -265,11 +307,137 @@ export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
       written: rel(target),
       change: r.change,
       missingReindex: false,
-      message: !r.change ? "Nothing changed: it was already like that." : forEndpoint ? (ed.reason !== null ? `${ed.entry} is marked as unused on purpose: Contracts no longer lists it as drift. Brain ${c.name} was recompiled.` : `${ed.entry} is no longer marked: Contracts lists it again if nobody calls it. Brain ${c.name} was recompiled.`) : ed.reason !== null ? `${ed.entry} is marked as not product code: Unassigned no longer lists it. Brain ${c.name} was recompiled.` : `${ed.entry} is no longer marked: Unassigned lists it again. Brain ${c.name} was recompiled.`,
+      message: !r.change ? "Nothing changed: it was already like that." : forEndpoint ? (ed.reason !== null ? `${ed.entry} is marked as unused on purpose: Contracts no longer lists it as drift. Brain ${c.name} was recompiled.` : `${ed.entry} is no longer marked: Contracts lists it again if nobody calls it. Brain ${c.name} was recompiled.`) : ed.reason === IS_PRODUCT ? `${ed.entry} is product: Unassigned lists it again. Brain ${c.name} was recompiled.` : ed.reason !== null ? `${ed.entry} is marked as not product code: Unassigned no longer lists it. Brain ${c.name} was recompiled.` : `${ed.entry} is no longer marked: Unassigned lists it again. Brain ${c.name} was recompiled.`,
     };
   }
 
+  if (ed.type === "architecture") {
+    const texts = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string");
+    const why = ed.why === null ? null : typeof ed.why === "string" ? ed.why.replace(/\s+/g, " ").trim() : "";
+    if (why === "" || (why?.length ?? 0) > 1000) throw invalid("say why it stays as it is (up to 1000 characters)");
+    if (texts(ed.imports) === texts(ed.cycle) || (ed.rule !== undefined && typeof ed.rule !== "string")) throw invalid("either imports (with the rule they break) or a cycle is needed");
+    const d: ArchitectureDecision = texts(ed.cycle) ? { cycle: ed.cycle, why } : { imports: ed.imports!, ...(ed.rule ? { rule: ed.rule } : {}), why };
+    if (why !== null) {
+      // Only what the index sees today: a decision about something else would hide nothing, or something unseen.
+      const now = architecture(ctx);
+      if ("cycle" in d) {
+        if (!now.cycles.some((x) => !x.onlyTypes && x.files.length === d.cycle.length && x.files.every((f) => d.cycle.includes(f)))) throw invalid("that cycle is not in the index");
+      } else {
+        const seen = new Set((d.rule ? now.violations.filter((v) => now.rules[v.rule]!.says === d.rule) : now.suggested.flatMap((s) => s.ev)).map((v) => importKey(v.ev, v.to)));
+        const other = d.imports.find((i) => !seen.has(i));
+        if (other) throw invalid(`${other} is not among what the index sees ${d.rule ? "breaking that rule" : "against the usual direction"}`);
+      }
+    }
+    // A decision may also be written by hand in a repo's file: it is taken out of wherever it is. New ones go to the brain's,
+    // which no analysis rewrites.
+    let change = false;
+    const files = (await brainFileParts(c.root, ARCHITECTURE_FILE)).map((x) => x.path).filter((x) => x !== ARCHITECTURE_FILE);
+    const target = await pathInside(c.root, ARCHITECTURE_FILE), next: Array<[string, string]> = [];
+    try {
+      for (const f of files) {
+        const at = await pathInside(c.root, f), r = decideArchitecture(await readFile(at, "utf8"), { ...d, why: null });
+        if (r.change) next.push([at, r.content]);
+      }
+      const r = decideArchitecture(await readFile(target, "utf8").catch(() => null), d);
+      if (r.change) next.push([target, r.content]);
+    } catch (err) {
+      throw invalid((err as Error).message);
+    }
+    for (const [at, content] of next) {
+      await writeAtomic(at, content);
+      change = true;
+    }
+    if (change) await compileDirWithViewer(c.root);
+    return { written: rel(next[0]?.[0] ?? target), change, missingReindex: false, message: !change ? "Nothing changed: it was already like that." : why === null ? `It is pending again. Brain ${c.name} was recompiled.` : `It stays as it is, and the reason is written down. Brain ${c.name} was recompiled.` };
+  }
+
+  if (ed.type === "baseline") {
+    const r = await saveBaseline(c.root, ctx, ed.all === true);
+    if (r.change) await compileDirWithViewer(c.root);
+    return { written: rel(r.path), change: r.change, missingReindex: false, message: r.change ? `Baseline of ${c.name} saved.` : "Nothing changed: it was already like that." };
+  }
+
+  if (ed.type === "stable") {
+    if (!isStableAsk(ed.ask) || typeof ed.asked !== "boolean") throw invalid("what a stable project asks is not one of those known, or it is neither yes nor no");
+    const target = await pathInside(c.root, ARCHITECTURE_FILE);
+    let r: { content: string; change: boolean };
+    try {
+      r = defineArchitecture(await readFile(target, "utf8").catch(() => null), { stable: ed.ask, asked: ed.asked });
+    } catch (err) {
+      throw invalid((err as Error).message);
+    }
+    if (r.change) {
+      await writeAtomic(target, r.content);
+      await compileDirWithViewer(c.root);
+    }
+    return { written: rel(target), change: r.change, missingReindex: false, message: r.change ? `Saved in ${c.name}.` : "Nothing changed: it was already like that." };
+  }
+
+  if (ed.type === "define") {
+    const text = (v: unknown) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "");
+    const why = text(ed.why), rule = text(ed.rule), concept = text(ed.concept);
+    if (!rule === !concept || !["yes", "no", "undo"].includes(ed.decision) || (ed.repo !== undefined && typeof ed.repo !== "string")) throw invalid("either a rule or a concept is needed, and what was decided about it");
+    if (why.length > 1000) throw invalid("the reason goes up to 1000 characters");
+    const target = await pathInside(c.root, ARCHITECTURE_FILE), current = await readFile(target, "utf8").catch(() => null);
+    let r: { content: string; change: boolean };
+    try {
+      if (concept) {
+        // The agent may have written it in a repo's file: there it is decided.
+        const file = (await brainFileParts(c.root, ARCHITECTURE_FILE)).find((x) => defineArchitecture(x.text, { concept, confirm: false }).change)?.path;
+        if (!file) throw new Error(`no such concept: ${concept}`);
+        const at = await pathInside(c.root, file);
+        r = defineArchitecture(await readFile(at, "utf8"), { concept, confirm: ed.decision === "yes" });
+        if (r.change) {
+          await writeAtomic(at, r.content);
+          await compileDirWithViewer(c.root);
+        }
+        return { written: rel(at), change: r.change, missingReindex: false, message: r.change ? `Saved in ${c.name}.` : "Nothing changed: it was already like that." };
+      }
+      if (ed.decision !== "undo") {
+        const now = architecture(ctx), manyRepos = ctx.graph.nodes.filter((n) => n.type === "repo").length > 1;
+        const known = now.proposed.find((x) => x.says === rule && (!("repo" in x) || ed.repo === undefined || x.repo === ed.repo));
+        const habit = now.suggested.find((x) => `${x.from} must not depend on ${x.not}` === rule);
+        if (!known && !habit) throw new Error(`FlowBrain is not proposing that rule: ${rule}`);
+        const only = known && "repo" in known && manyRepos ? { repo: known.repo } : {};
+        r = ed.decision === "no" ? defineArchitecture(current, { discard: { rule, ...only } })
+          : rule === CYCLES_RULE ? defineArchitecture(current, { cycles: "forbid" })
+          : defineArchitecture(current, { rule: { ...(known && "repo" in known ? { ...(known.apart ? { apart: known.apart } : { from: known.from!, not: known.not! }), ...(known.index ? { index: true } : {}), ...(known.except ? { except: known.except } : {}) } : { from: [habit!.from], not: [habit!.not] }), ...only, ...(why ? { why } : {}) } });
+      } else r = defineArchitecture(current, { discard: { rule, ...(ed.repo ? { repo: ed.repo } : {}) }, undo: true });
+    } catch (err) {
+      throw invalid((err as Error).message);
+    }
+    if (r.change) {
+      await writeAtomic(target, r.content);
+      await compileDirWithViewer(c.root);
+    }
+    return { written: rel(target), change: r.change, missingReindex: false, message: r.change ? `Saved in ${c.name}.` : "Nothing changed: it was already like that." };
+  }
+
   const { e, file: sourceFile, repo } = structureOf(ctx, ed.file);
+
+  if (ed.type === "exclude") {
+    const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined), why = text(ed.why)?.replace(/\s+/g, " ");
+    if (!Array.isArray(ed.items) || !ed.items.length || (why?.length ?? 0) > 1000) throw invalid("say what is left out, with a reason of up to 1000 characters");
+    const items = ed.items.map((x): Exclusion => {
+      const endpoint = text(x?.endpoint), gap = text(x?.gap), inside = text(x?.in), about = text(x?.about);
+      if (!endpoint === !gap) throw invalid("each one is an endpoint or a kind of gap");
+      if (!ed.undo && endpoint && ctx.node.get(endpoint)?.type !== "endpoint") throw invalid(`${endpoint} is not an endpoint of ${c.name}`);
+      if (gap && !(GAP_KINDS as readonly string[]).includes(gap)) throw invalid(`unknown kind of gap: ${gap}`);
+      return { file: sourceFile, ...(endpoint ? { endpoint } : { gap: gap!, ...(inside ? { in: inside } : {}), ...(about ? { about } : {}) }), ...(why ? { why } : {}) };
+    });
+    const target = await pathInside(c.root, EXCLUDED_FILE);
+    let r: { content: string; change: boolean };
+    try {
+      r = markExcluded(await readFile(target, "utf8").catch(() => null), items, ed.undo === true);
+    } catch (err) {
+      throw invalid((err as Error).message);
+    }
+    if (r.change) {
+      await writeAtomic(target, r.content);
+      await compileDirWithViewer(c.root);
+    }
+    return { written: rel(target), change: r.change, missingReindex: false, message: r.change ? `Saved in ${c.name}.` : "Nothing changed: it was already like that." };
+  }
 
   if (ed.type === "feature") {
     const n = typeof ed.feature === "string" ? ctx.node.get(ed.feature) : undefined;
@@ -289,6 +457,32 @@ export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
   }
 
   if (!Number.isInteger(ed.line) || ed.line < 1) throw invalid("the line must be an integer greater than zero");
+
+  if (ed.type === "external") {
+    if (ed.what !== null && (typeof ed.what !== "string" || ed.what.length > 600)) throw invalid("what the service is must be a text of up to 600 characters");
+    const calls = ctx.code!.pendingCalls.filter((l) => l.call && l.evidence === `${sourceFile}#L${ed.line}`);
+    if (!calls.length) throw invalid(`there is no unlinked HTTP call at ${sourceFile}#L${ed.line}`);
+    const file = join(registry.folder, REGISTRY_FILE), before = await readFile(file, "utf8");
+    let after = before;
+    for (const l of calls) {
+      const declared = externalOf(registry.external, c.name, l.from, l.call!);
+      // A URL without a base (relative) is told apart by its path.
+      const by = ed.undo && declared ? declared.by : l.call!.base || l.call!.path;
+      if (!by) throw invalid(`the call at ${sourceFile}#L${ed.line} has neither a base nor a path to tell it apart: declare it by hand in ${REGISTRY_FILE} (external:)`);
+      const of = `${c.name}/${l.from}`;
+      after = markExternal(after, { of, by, note: ed.undo ? undefined : ed.what?.replace(/\s+/g, " ").trim() || null, saidKey: saidKey(of, by) });
+    }
+    const change = after !== before;
+    let same = calls.length;
+    if (change) {
+      let next: Registry;
+      try { next = interpretRegistry(after, registry.folder); } catch (err) { throw invalid(`that would leave ${REGISTRY_FILE} invalid, nothing was written: ${(err as Error).message}`); }
+      same = [...externalCalls(ctx, c.name, (ed.undo ? registry : next).external).values()].filter((x) => calls.some((l) => externalOf([x], c.name, l.from, l.call!))).length;
+      await writeAtomic(file, after);
+    }
+    const n = `${same} ${same === 1 ? "call" : "calls"}`;
+    return { written: REGISTRY_FILE, change, missingReindex: false, calls: same, message: !change ? "Nothing changed: it was already like that." : ed.undo ? `No longer external: ${n} to that service count again as not linked.` : `External service: ${n} to it no longer count as a gap.` };
+  }
   const callsFile = await pathInside(c.root, CALLS_FILE);
   const previous = await readFile(callsFile, "utf8").catch(() => null);
   let r: { content: string; change: boolean };
@@ -309,6 +503,16 @@ export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
     if (!m || !m[1]!.startsWith(`${repo}:`)) throw invalid(`the target goes as ${repo}:path#Symbol, in the same repo as the call`);
     if (!ctx.code!.structure.get(m[1]!)?.symbols.some((x) => x.name === m[2])) throw new QueryError("unknown_node", `${ed.toward} does not exist in the index`);
     r = addDeclaration(previous, "calls", { from: `${sourceFile}#${s.from}`, line: ed.line, toward: ed.toward, origin: "person" });
+  } else if (ed.type === "library") {
+    if (ed.library !== null && (typeof ed.library !== "string" || ed.library.length > 200)) throw invalid("the library must be a text of up to 200 characters");
+    const s = ((ed.undo ? e.library : e.unresolved) ?? []).find((x) => x.line === ed.line && x.call === ed.call);
+    if (!s) throw invalid(`there is no ${ed.undo ? "library" : "unresolved"} call to ${String(ed.call)} at ${sourceFile}#L${ed.line}`);
+    const item = { from: `${sourceFile}#${s.from}`, call: s.call }, library = ed.library?.replace(/\s+/g, " ").trim();
+    if (ed.undo) {
+      // It may be in the file of its repo (`repos/<repo>/calls.yaml`), if a model wrote it there.
+      r = previous === null ? { content: "", change: false } : removeLibrary(previous, item);
+      if (!r.change) throw invalid(`${item.from} → ${item.call} is not declared in ${rel(callsFile)}: take it out by hand from the calls.yaml of its repo`);
+    } else r = addDeclaration(previous, "libraries", { ...item, ...(library ? { library } : {}), origin: "person" });
   } else {
     throw invalid(`unknown edit type: ${String((ed as { type?: unknown }).type)}`);
   }

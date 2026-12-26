@@ -5,6 +5,7 @@
 // install even if only their .wasm is used. Each grammar is loaded only when a repo has files of that language.
 import { build } from "esbuild";
 import { chmod, copyFile, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,7 +16,17 @@ const pkg = JSON.parse(await readFile(join(pkgDir, "package.json"), "utf8"));
 const output = join(pkgDir, "dist/flowbrain.mjs");
 
 await rm(join(pkgDir, "dist"), { recursive: true, force: true });
+// A `.js` compiled next to its source (git ignores them) would win over the `.ts` and the package would carry old code.
+const fromSource = {
+  name: "from-source",
+  setup: (b) =>
+    b.onResolve({ filter: /^\.\.?\/.*\.js$/ }, (a) => {
+      const ts = join(a.resolveDir, a.path.replace(/\.js$/, ".ts"));
+      return !a.resolveDir.includes("node_modules") && existsSync(ts) ? { path: ts } : undefined;
+    }),
+};
 await build({
+  plugins: [fromSource],
   entryPoints: [join(root, "packages/cli/src/main.ts")],
   outfile: output,
   bundle: true,
@@ -40,6 +51,8 @@ for (const g of [
   "@tree-sitter-grammars/tree-sitter-kotlin/tree-sitter-kotlin.wasm",
 ])
   await copyFile(reqParsers.resolve(g), join(pkgDir, "dist", g.split("/").pop()));
+// The search-time notice runs on its own, without the bundle (dec. 390).
+await copyFile(join(root, "packages/hooks/src/hint.mjs"), join(pkgDir, "dist/hint.mjs"));
 for (const f of ["SCHEMA.md", "LICENSE"]) await copyFile(join(root, f), join(pkgDir, f));
 // The package README is the repo one: npm does not resolve relative paths, so images and links point to GitHub.
 const GITHUB = "https://github.com/NicoCroce/FlowBrain";

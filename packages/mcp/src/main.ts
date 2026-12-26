@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { findRegistry, isRegistry } from "@flowbrain/core";
+import { findRegistry, isRegistry, SearchLog, searchesFile } from "@flowbrain/core";
 import { createMulti } from "./multi.js";
 import { cachedLoader, createServer } from "./server.js";
 
@@ -15,10 +15,11 @@ export async function serve(argv: string[], env: NodeJS.ProcessEnv = process.env
   // INIT_CWD: the folder it was invoked from, when the command goes through pnpm or npm.
   const root = resolve(i !== -1 && argv[i + 1] ? argv[i + 1]! : (env.FLOWBRAIN_ROOT ?? (await findRegistry(env.INIT_CWD ?? process.cwd())) ?? "."));
   const sync = syncFn && argv.includes("--sync") ? syncFn : undefined;
+  const log = new SearchLog(searchesFile(root, env));
   // A folder with `flowbrain.yaml` serves all its brains; otherwise it is a single brain.
   const server = (await isRegistry(root))
-    ? createServer(() => Promise.reject(new Error("no brain")), createMulti(root, sync ? { sync: sync } : {}))
-    : createServer(cachedLoader(root, sync ? () => sync(root) : undefined));
+    ? createServer(() => Promise.reject(new Error("no brain")), createMulti(root, sync ? { sync: sync } : {}), log)
+    : createServer(cachedLoader(root, sync ? () => sync(root) : undefined), undefined, log);
   await server.connect(new StdioServerTransport());
 }
 

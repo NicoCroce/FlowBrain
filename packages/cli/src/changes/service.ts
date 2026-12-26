@@ -24,7 +24,8 @@ import { describePlans, findCoverageFile, planAll, runAll, runTests, type AllTes
  * test run. A change is always named by its id from the list: a request never brings a path, a commit or a command.
  */
 export interface ChangesService {
-  list(refresh?: boolean): Promise<ChangesList>;
+  /** `quiet`: only what is open, without analyzing the pull requests. */
+  list(refresh?: boolean, quiet?: boolean): Promise<ChangesList>;
   detail(id: unknown): Promise<ChangeDetail>;
   diff(id: unknown, path: unknown, full: boolean): Promise<FileDiff>;
   /** Whether its branch is the active one in the clone, asked to git now. `clone`: where. */
@@ -147,12 +148,21 @@ export function createChangesService(registry: () => Promise<Registry>, options:
   const waiting: string[] = [];
   let working = false, closed = false;
 
-  async function read(refresh = false): Promise<ChangesReading> {
+  /** The last reading whose pull requests were sent to analyze. */
+  let sent: ChangesReading | null = null;
+  async function analyzeAll(value: ChangesReading): Promise<ChangesReading> {
+    if (!auto || sent === value) return value;
+    sent = value;
+    for (const c of value.list.changes) if (c.kind === "pr" && value.targets.has(c.id)) await enqueue(value, c.id, false);
+    return value;
+  }
+  const read = async (refresh = false): Promise<ChangesReading> => analyzeAll(await readQuiet(refresh));
+  /** The reading alone: the viewer counts what is open on every page, and that must not start analyses. */
+  async function readQuiet(refresh = false): Promise<ChangesReading> {
     if (!refresh && reading && Date.now() - reading.at < FRESH_MS) return reading.value;
     inFlight ??= (async () => {
       const value = await parts.read(await registry());
       reading = { value, at: Date.now() };
-      if (auto) for (const c of value.list.changes) if (c.kind === "pr" && value.targets.has(c.id)) await enqueue(value, c.id, false);
       void pruneSnapshots({ cacheDir }).catch(() => undefined);
       return value;
     })().finally(() => { inFlight = null; });
@@ -512,7 +522,7 @@ export function createChangesService(registry: () => Promise<Registry>, options:
   }
 
   return {
-    list: async (refresh = false) => decorated(await read(refresh)),
+    list: async (refresh = false, quiet = false) => decorated(await (quiet ? readQuiet(refresh) : read(refresh))),
     async detail(id) {
       const { r, c } = await find(id);
       const t = targetOf(r, c);

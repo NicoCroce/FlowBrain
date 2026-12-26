@@ -36,7 +36,10 @@ A knowledge graph of a software system, built so a coding agent understands the 
 | What an endpoint runs, step by step | `walk` | `flowbrain flow "POST /x"` |
 | What breaks if I change this (and what it depends on) | `impact` | `flowbrain impact <piece>` |
 | How risky is this diff | `risk` | `git diff \| flowbrain risk --diff -` |
+| What my pull request reaches, and which other open ones touch the same | (terminal and GitHub Action) | `flowbrain pr` |
 | Who calls this method | `who_calls` | `flowbrain callers <Class.method>` |
+| How two pieces are related, hop by hop | `path` | `flowbrain path <from> <to>` |
+| Which layer depends on which, who breaks the project's rules, import cycles and the most used files | `architecture` | `flowbrain architecture [--check]` |
 | Where a piece of data travels between services | `trace` | `flowbrain trace --from <x>` |
 | What an endpoint receives and returns | `contract_of` | `flowbrain contract <node>` |
 | Calls with no endpoint and unused endpoints | `drift` | `flowbrain drift` |
@@ -49,6 +52,8 @@ A knowledge graph of a software system, built so a coding agent understands the 
 | Find a node / walk the graph | `find_node`, `walk_graph` | `flowbrain search`, `flowbrain traverse` |
 
 Impact follows the direction of the relationships (a table → the methods and endpoints that use it → the screens and features that call them) and crosses from brain to brain, with no cap on hops: changing a table in a Go service (read through an extractor) reaches the Vue front-end screen that, through a Python API, ends up writing to it. Large answers come in pages (`budget_tokens`, 20,000 tokens per page by default): nothing is dropped, and the first page says how many pages there are.
+
+What the agent searches without finding can teach the graph your words. `flowbrain searches on` keeps those searches of this project (off by default, only on your machine, never in the repo). When the agent opens a piece right after one, `flowbrain status` proposes that word as another name of the piece ("reembolso" → Refunds), and `flowbrain searches accept <text>` writes it in its page. Nothing becomes an alias on its own.
 
 ### What each language gets
 
@@ -95,7 +100,13 @@ flowbrain
 
 In a project that is not set up yet, an assistant does everything in order: it prepares the machine, shows you the sub-repositories it found (with their technology) so you choose which ones go in and how they are grouped, indexes, connects the MCP server and offers the full analysis with the agent you choose (Claude Code, Codex, OpenCode or another: it gives you the prompt to paste). If you stop it, next time it resumes from the first pending step. Once set up, it opens a terminal menu (arrow keys and Enter, or the number) with what you can do there: set up the project (it detects the sub-repositories and builds the brains), analyze it fully with the agent you choose, re-index, open the viewer, see the status, connect the MCP server to an agent and update FlowBrain. The options depend on the state: without `.flowbrain/`, the first thing is to set it up. Each option runs the same commands you can type by hand. See the [guide](docs/GUIDE.md) for what each one is for.
 
+If you prefer a window, **`flowbrain app`** opens `http://localhost:4770` with all your projects: import, switch between them and do the same as in the menu. The full analysis opens in a console.
+
 Running `flowbrain install` again updates it. Full details, manual installation and CI in [docs/INSTALL.md](docs/INSTALL.md).
+
+### In every pull request
+
+A GitHub Action leaves one comment in each pull request, updated on every push: what it reaches, and which other open pull requests touch the same code (git cannot merge both, both change a function, or one changes what the other uses). It never fails a pull request for that. How to set it up, also for Bitbucket, in [docs/INSTALL.md](docs/INSTALL.md#in-every-pull-request-github-action).
 
 ## How a project gets completed
 
@@ -120,7 +131,7 @@ Everything the model writes stays in `.flowbrain/`, readable and versionable nex
 | `packages/indexer` | Page drafts from the code |
 | `packages/mcp` | MCP server |
 | `packages/hooks` | Claude Code hooks (context on every prompt, notes when the session closes) |
-| `packages/viewer` | HTML viewer: catalog, screens, traces, specifications, unassigned, impact, contracts (drift and parity), fidelity and 3D map |
+| `packages/viewer` | HTML viewer: catalog, screens, traces, specifications, unassigned, impact, contracts (each endpoint with its input, output, code and drift), fidelity and 3D map |
 | `packages/cli` | The `flowbrain` command and the command guides for the model |
 | `packages/flowbrain` | Publishable npm package (a single file bundled with esbuild) |
 
@@ -181,6 +192,7 @@ pnpm install
 pnpm typecheck
 pnpm test
 pnpm bench          # precision and recall against fixtures/bench; fails if a number drops
+pnpm bench:agent <suite.yaml> # the same agent with and without FlowBrain; spends money, only with --spend
 pnpm build          # packages/flowbrain/dist/flowbrain.mjs
 pnpm flowbrain help # the CLI from source, without bundling
 ```

@@ -66,6 +66,9 @@ export interface RemotePr {
   conflicts: boolean | null;
 }
 
+/** What tells which code a pull request brings: enough to compare it with another, and all that a CI token may read. */
+export type PrHead = Pick<RemotePr, "number" | "title" | "url" | "draft" | "branch" | "base" | "headSha" | "headRepo" | "author">;
+
 /** A pull request that is over: what tells whether a branch of the clone is finished. */
 export interface ClosedPr {
   number: number;
@@ -81,6 +84,8 @@ export interface PrReader {
   open(r: RemoteRepo): Promise<RemotePr[]>;
   /** The merged and declined ones, all of them. Absent: the reader does not know them. */
   closed?(r: RemoteRepo): Promise<ClosedPr[]>;
+  /** The open ones without their checks or reviews. Absent: `open` is read. */
+  heads?(r: RemoteRepo): Promise<PrHead[]>;
 }
 
 export class PrError extends Error {
@@ -262,29 +267,47 @@ async function githubOpen(r: RemoteRepo, run: (cmd: string, args: string[]) => P
   return out;
 }
 
+const HEADS_QUERY = `query($owner: String!, $name: String!, $cursor: String) { repository(owner: $owner, name: $name) { pullRequests(states: OPEN, first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { number title url isDraft headRefName baseRefName headRefOid headRepository { nameWithOwner } author { login } } } } }`;
+
+async function githubHeads(r: RemoteRepo, run: (cmd: string, args: string[]) => Promise<string>): Promise<PrHead[]> {
+  const own = `${r.owner}/${r.repo}`.toLowerCase();
+  return (await githubPages(r, run, HEADS_QUERY)).map((pr) => {
+    const head = text(pr["headRepository"]?.nameWithOwner);
+    return {
+      number: Number(pr["number"]), title: String(pr["title"] ?? ""), url: String(pr["url"] ?? `${r.url}/pull/${pr["number"]}`), draft: pr["isDraft"] === true,
+      branch: String(pr["headRefName"] ?? ""), base: String(pr["baseRefName"] ?? ""), headSha: String(pr["headRefOid"] ?? ""),
+      headRepo: pr["headRepository"] === null ? "(deleted repository)" : head && head.toLowerCase() !== own ? head : null, author: text(pr["author"]?.login),
+    };
+  });
+}
+
 const CLOSED_QUERY = `query($owner: String!, $name: String!, $cursor: String) { repository(owner: $owner, name: $name) { pullRequests(states: [MERGED, CLOSED], first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { number title url state headRefName headRefOid headRepository { nameWithOwner } } } } }`;
 
-async function githubClosed(r: RemoteRepo, run: (cmd: string, args: string[]) => Promise<string>): Promise<ClosedPr[]> {
-  const out: ClosedPr[] = [];
-  const own = `${r.owner}/${r.repo}`.toLowerCase();
+/** Every pull request a query lists, to the last page. */
+async function githubPages(r: RemoteRepo, run: (cmd: string, args: string[]) => Promise<string>, query: string): Promise<Array<Record<string, any>>> {
+  const out: Array<Record<string, any>> = [];
   let cursor: string | null = null;
   for (;;) {
     let json: Record<string, any>;
     try {
-      json = JSON.parse(await run("gh", ["api", "graphql", "--hostname", r.host, "-f", `query=${CLOSED_QUERY}`, "-f", `owner=${r.owner}`, "-f", `name=${r.repo}`, ...(cursor ? ["-f", `cursor=${cursor}`] : [])])) as Record<string, any>;
+      json = JSON.parse(await run("gh", ["api", "graphql", "--hostname", r.host, "-f", `query=${query}`, "-f", `owner=${r.owner}`, "-f", `name=${r.repo}`, ...(cursor ? ["-f", `cursor=${cursor}`] : [])])) as Record<string, any>;
     } catch (e) {
       throw classifyGh(e);
     }
     const page = json["data"]?.repository?.pullRequests;
     if (!page) throw new PrError("not_found", "GitHub does not know this repository, or your session cannot see it.");
-    for (const pr of page.nodes ?? []) {
-      if (!pr) continue;
-      const head = text(pr.headRepository?.nameWithOwner);
-      out.push({ number: Number(pr.number), title: String(pr.title ?? ""), url: String(pr.url ?? `${r.url}/pull/${pr.number}`), branch: String(pr.headRefName ?? ""), headSha: String(pr.headRefOid ?? ""), headRepo: head && head.toLowerCase() !== own ? head : null, state: pr.state === "MERGED" ? "merged" : "declined" });
-    }
+    out.push(...(page.nodes ?? []).filter(Boolean));
     if (!page.pageInfo?.hasNextPage || !page.pageInfo.endCursor) return out;
     cursor = page.pageInfo.endCursor as string;
   }
+}
+
+async function githubClosed(r: RemoteRepo, run: (cmd: string, args: string[]) => Promise<string>): Promise<ClosedPr[]> {
+  const own = `${r.owner}/${r.repo}`.toLowerCase();
+  return (await githubPages(r, run, CLOSED_QUERY)).map((pr) => {
+    const head = text(pr["headRepository"]?.nameWithOwner);
+    return { number: Number(pr["number"]), title: String(pr["title"] ?? ""), url: String(pr["url"] ?? `${r.url}/pull/${pr["number"]}`), branch: String(pr["headRefName"] ?? ""), headSha: String(pr["headRefOid"] ?? ""), headRepo: head && head.toLowerCase() !== own ? head : null, state: pr["state"] === "MERGED" ? "merged" : "declined" };
+  });
 }
 
 // ─── Bitbucket Cloud ─────────────────────────────────────────────────────────
@@ -390,6 +413,18 @@ async function bitbucketClosed(r: RemoteRepo, fetchFn: typeof fetch, env: NodeJS
   });
 }
 
+async function bitbucketHeads(r: RemoteRepo, fetchFn: typeof fetch, env: NodeJS.ProcessEnv): Promise<PrHead[]> {
+  const { all, base } = await bitbucket(r, fetchFn, env);
+  return (await all(`${base}?state=OPEN&pagelen=50`)).map((x) => {
+    const from = text(x["source"]?.repository?.full_name), to = text(x["destination"]?.repository?.full_name);
+    return {
+      number: Number(x["id"]), title: String(x["title"] ?? ""), url: String(x["links"]?.html?.href ?? `${r.url}/pull-requests/${x["id"]}`), draft: x["draft"] === true,
+      branch: String(x["source"]?.branch?.name ?? ""), base: String(x["destination"]?.branch?.name ?? ""), headSha: String(x["source"]?.commit?.hash ?? ""),
+      headRepo: from && to && from.toLowerCase() !== to.toLowerCase() ? from : null, author: text(x["author"]?.display_name) ?? text(x["author"]?.nickname),
+    };
+  });
+}
+
 async function bitbucketOpen(r: RemoteRepo, fetchFn: typeof fetch, env: NodeJS.ProcessEnv): Promise<RemotePr[]> {
   const { get, all, base } = await bitbucket(r, fetchFn, env);
   const list = await all(`${base}?state=OPEN&pagelen=50`);
@@ -433,6 +468,9 @@ export function createPrReader(options: { fetch?: typeof fetch; run?: (cmd: stri
   return {
     async open(r) {
       return r.provider === "github" ? githubOpen(r, run) : bitbucketOpen(r, fetchFn, env);
+    },
+    async heads(r) {
+      return r.provider === "github" ? githubHeads(r, run) : bitbucketHeads(r, fetchFn, env);
     },
     async closed(r) {
       return r.provider === "github" ? githubClosed(r, run) : bitbucketClosed(r, fetchFn, env);

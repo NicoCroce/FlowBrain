@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { cmp, confirmConnection, interpretRegistry, normalizeEol, noteRegistryQuestion, parseLegacyYaml, QueryError, readRegistry, REGISTRY_FILE, REPOS_FOLDER, toPosix, type Registry } from "@flowbrain/core";
+import { cmp, confirmConnection, interpretRegistry, normalizeEol, noteRegistryQuestion, parseLegacyYaml, QueryError, readRegistry, REGISTRY_FILE, REPOS_FOLDER, SAID, toPosix, type Registry } from "@flowbrain/core";
 import { evidence, identifiers } from "./evidence.js";
 import { DRAFT_FEATURE_QUESTIONS } from "@flowbrain/indexer";
 import { L } from "./locale.js";
@@ -176,9 +176,7 @@ const byOf = (base: string) => {
   const ids = identifiers(base);
   return ids.find((n) => !/^[a-z]+$/.test(n)) ?? ids[0] ?? base;
 };
-/** How `questions:` keeps what a person said about a base that is no connection: this prefix, then their words. */
-const SAID = " — a person said: ";
-const saidKey = (from: string, base: string) => `${from} · ${base}${SAID}`;
+export const saidKey = (from: string, base: string) => `${from} · ${base}${SAID}`;
 
 /** The notes of `questions:` in `flowbrain.yaml`, with the line of that key. */
 async function registryNotes(folder: string): Promise<{ notes: string[]; line: number }> {

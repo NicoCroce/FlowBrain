@@ -7,10 +7,12 @@ import { findRegistry, openCommand, pathEntries, readRegistry, resolveOnWindows,
 import { analysisOutdated, hasAnalysis, indexOutdated } from "./state.js";
 import { AGENTS, agentsWithMcp, analyzeWith, CONFIGS_MCP, connectMcp, chooseAgent, type Agent } from "./agents.js";
 import { VIEWER_FILE } from "./brains.js";
-import { brainCommand, PACKAGE, VERSION } from "./init.js";
+import { brainCommand, missingHooks, PACKAGE, VERSION } from "./init.js";
+import { claudeSettings, hooksNotice } from "./agent-setup.js";
 import { wizard } from "./wizard.js";
 import { setLocale, saveLocale, locale, L, type Locale } from "./locale.js";
 import { closeServer, realDeps, prepareViewer, type ViewerResult } from "./local-viewer.js";
+import { noteProject } from "./projects.js";
 import { askQuestions, readBrainQuestions, type OpenQuestion } from "./questions.js";
 
 /**
@@ -19,7 +21,7 @@ import { askQuestions, readBrainQuestions, type OpenQuestion } from "./questions
  * analyze, reindex, open the viewer. Each option runs the same commands that can be typed by hand.
  */
 
-export type Key = "configure" | "analyze" | "questions" | "reindex" | "viewer" | "status" | "mcp" | "update" | "locale" | "exit";
+export type Key = "configure" | "analyze" | "questions" | "reindex" | "app" | "viewer" | "status" | "mcp" | "update" | "locale" | "exit";
 
 export interface Option {
   key: Key;
@@ -46,6 +48,8 @@ export interface MenuContext {
   /** Whether any agent already has FlowBrain's MCP server, and which ones. */
   mcp: boolean;
   mcpIn: Agent["id"][];
+  /** Claude Code's events without FlowBrain's hook (dec. 390); empty without Claude Code. */
+  missingHooks?: string[];
   /** Installed coding agents (see `AGENTS`). */
   agents: Agent["id"][];
   git: boolean;
@@ -59,7 +63,7 @@ export interface Environment {
   /** Runs `flowbrain <args>` in `cwd` and returns its output. */
   flowbrain(args: string[], cwd: string): Promise<{ code: number; stdout: string; stderr: string }>;
   /** Runs a program with the terminal attached (Claude Code, git, pnpm) and returns its exit code. */
-  run(program: string, args: string[], cwd: string): Promise<number>;
+  run(program: string, args: string[], cwd: string, env?: Record<string, string>): Promise<number>;
   write(text: string): void;
   /** A key: `up`, `down`, `enter`, `quit`, or a digit. */
   key(): Promise<string>;
@@ -69,6 +73,8 @@ export interface Environment {
   context?: (cwd: string) => Promise<MenuContext>;
   /** Reuses, starts or discards the viewer on localhost (by default, the real `prepareViewer`). */
   localViewer?: (registryPath: string) => Promise<ViewerResult>;
+  /** Opens the app with all the projects (by default, the real one). */
+  openApp?: (registry: string | null) => Promise<void>;
   /** Waits for the Ctrl+C that stops the viewer (by default, the process's SIGINT). */
   waitForCut?: () => Promise<void>;
   /** Stores the language chosen in the menu and returns where (by default, `saveLocale` in the person's preferences). */
@@ -120,8 +126,10 @@ let lastCache: Promise<string | null> | undefined;
  * The latest version published on npm, once per menu session; without network or if it takes long, null (the menu does not wait). With
  * `FLOWBRAIN_NO_UPDATE_CHECK` defined it does not query: null without going out to the network.
  */
-export function lastPublished(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+export function lastPublished(env: NodeJS.ProcessEnv = process.env, again = false): Promise<string | null> {
   if (env["FLOWBRAIN_NO_UPDATE_CHECK"] !== undefined) return Promise.resolve(null);
+  // The app runs for days: it asks again.
+  if (again) lastCache = undefined;
   lastCache ??= fetch(`https://registry.npmjs.org/${PACKAGE.replace("/", "%2f")}/latest`, { signal: AbortSignal.timeout(2000) })
     .then((r) => (r.ok ? (r.json() as Promise<{ version?: string }>) : null))
     .then((j) => j?.version ?? null)
@@ -131,7 +139,7 @@ export function lastPublished(env: NodeJS.ProcessEnv = process.env): Promise<str
 
 export async function menuContext(
   cwd: string,
-  environment: { hasCommand(displayName: string): boolean; mcpConfig?: string[]; last?: () => Promise<string | null> } = { hasCommand: hasCommand },
+  environment: { hasCommand(displayName: string): boolean; mcpConfig?: string[]; settings?: string; last?: () => Promise<string | null> } = { hasCommand: hasCommand },
 ): Promise<MenuContext> {
   const registry = await findRegistry(cwd);
   let list: Array<{ name: string; root: string }> = [];
@@ -157,6 +165,7 @@ export async function menuContext(
     questions: (await Promise.all(list.map((c) => readBrainQuestions(c.root).catch(() => [])))).flat().filter((q) => !q.answer).length,
     mcp: mcpIn.length > 0,
     mcpIn: mcpIn,
+    missingHooks: environment.hasCommand("claude") ? await missingHooks(environment.settings ?? claudeSettings()) : [],
     agents: AGENTS.filter((a) => environment.hasCommand(a.command)).map((a) => a.id),
     git: environment.hasCommand("git"),
     version: VERSION,
@@ -223,6 +232,8 @@ export function options(c: MenuContext): Option[] {
             : L(`version ${c.version}: installs the latest published one`, `versión ${c.version}: instala la última publicada`),
     },
     { key: "locale", title: L("Language: English · switch to Español", "Idioma: castellano · cambiar a English"), detail: L("saved for the next times", "queda guardado para las próximas veces") },
+    // At the end: the numbers of the others do not move.
+    { key: "app", title: L("Open the app", "Abrir la aplicación"), detail: L("all your projects in one window, with these same actions", "todos tus proyectos en una ventana, con estas mismas acciones") },
     { key: "exit", title: L("Quit", "Salir"), detail: "" },
   );
   return out;
@@ -258,10 +269,11 @@ export function draw(c: MenuContext, ops: Option[], chosen: number): string {
       : []),
     L(`${DIM}Project:${END} ${c.project}`, `${DIM}Proyecto:${END} ${c.project}`),
     L(`${DIM}Status:${END}  ${status} · MCP ${c.mcp ? "connected" : "not connected"}`, `${DIM}Estado:${END}   ${status} · MCP ${c.mcp ? "conectado" : "sin conectar"}`),
+    ...[hooksNotice(c.missingHooks ?? [])].flatMap((n) => (n ? [`${BOLD}${L("Notice:", "Aviso:")}${END} ${n}`] : [])),
     ...(() => {
       const s = next(c);
       const o = s && ops.find((x) => x.key === s.key);
-      return [s && o ? `${BOLD}${L("Next step:", "Siguiente paso:")}${END} ${o.title} (${s.reason})` : `${DIM}${L("All up to date.", "Todo al día.")}${END}`];
+      return s && o ? [`${BOLD}${L("Next step:", "Siguiente paso:")}${END} ${o.title} (${s.reason})`] : c.missingHooks?.length ? [] : [`${DIM}${L("All up to date.", "Todo al día.")}${END}`];
     })(),
     "",
     ...ops.map((o, i) => {
@@ -338,6 +350,9 @@ export async function action(o: Option, c: MenuContext, e: Environment): Promise
     case "viewer":
       await openViewer(c, e);
       break;
+    case "app":
+      await openApp(c, e);
+      break;
     case "status":
       show(await e.flowbrain(["status"], c.project));
       break;
@@ -354,16 +369,27 @@ export async function action(o: Option, c: MenuContext, e: Environment): Promise
 }
 
 /** Indexes what is missing or outdated and opens the agent the person picks with the full analysis. */
-async function startAnalysis(c: MenuContext, e: Environment, fromScratch: boolean): Promise<void> {
+async function startAnalysis(c: MenuContext, e: Environment, fromScratch: boolean, picked?: Agent, model?: string): Promise<void> {
   if (c.missingIndex.length || c.oldIndex?.length) {
     e.write(L("First indexing what is missing…\n", "Primero indexo lo que falta…\n"));
     const r = await e.flowbrain(["brains", "apply"], c.project);
     e.write(r.stdout + (r.stderr ? r.stderr : ""));
   }
-  const agent = await chooseAgent(c, e, "analyze");
-  await analyzeWith(agent, analysisPrompt(fromScratch), c, e);
+  const agent = picked ?? (await chooseAgent(c, e, "analyze"));
+  await analyzeWith(agent, analysisPrompt(fromScratch), c, e, model);
   // Whatever the agent asked or did not, FlowBrain asks what is still open (dec. 328): it does not depend on the model.
   if (agent) await offerQuestions(c, e);
+}
+
+/** `flowbrain menu --analyze <agent>`: what the app opens in a console. The person already chose everything there. */
+export async function analyzeNow(cwd: string, e: Environment, agent: string, fromScratch: boolean, model?: string): Promise<void> {
+  const c = await (e.context ?? menuContext)(cwd), a = AGENTS.find((x) => x.id === agent);
+  if (!c.registry || !a) {
+    e.write(c.registry ? L(`No such agent: ${agent}\n`, `No existe el agente: ${agent}\n`) : L("The project has to be set up before analyzing it.\n", "Antes de analizar hay que configurar el proyecto.\n"));
+    return;
+  }
+  if (model && !a.models.some((m) => m.id === model)) return e.write(L(`${a.name} has no model ${model}\n`, `${a.name} no tiene el modelo ${model}\n`));
+  await startAnalysis(c, e, fromScratch || !!c.oldAnalysis?.length, a, model);
 }
 
 /** The questions as the command lists them; none if it fails (a project without an index yet). */
@@ -491,8 +517,31 @@ export async function openViewer(c: MenuContext, e: Environment): Promise<void> 
   );
 }
 
+/**
+ * The app with all the projects. It starts on its own and stays running after the menu closes: it is stopped from its own
+ * Settings. This project is added to its list.
+ */
+async function openApp(c: MenuContext, e: Environment): Promise<void> {
+  if (e.openApp) return e.openApp(c.registry);
+  const { APP_PORT, openInBrowser, selfCommand, whoIsThere } = await import("./app.js");
+  if (c.registry) await noteProject(c.registry);
+  const url = `http://localhost:${APP_PORT}/`;
+  if (!(await whoIsThere(APP_PORT))) {
+    const [program, ...args] = [...selfCommand(), "app", "--no-open", "--lang", locale()];
+    spawnCommand(program!, args, { stdio: "ignore", detached: true, windowsHide: true }).on("error", () => {}).unref();
+    for (let i = 0; i < 60 && !(await whoIsThere(APP_PORT)); i++) await new Promise((r) => setTimeout(r, 250));
+  }
+  const there = await whoIsThere(APP_PORT);
+  if (there !== "app" && there !== "old") {
+    e.write(L(`The app could not start on port ${APP_PORT}: run flowbrain app to see why.\n`, `La aplicación no pudo arrancar en el puerto ${APP_PORT}: corré flowbrain app para ver por qué.\n`));
+    return;
+  }
+  openInBrowser(url);
+  e.write(L(`FlowBrain is open at ${url}\nIt keeps running when you close this menu; it is stopped from its Settings.\n`, `FlowBrain está abierto en ${url}\nSigue corriendo cuando cerrás este menú; se detiene desde sus Ajustes.\n`));
+}
+
 /** FlowBrain repo when running from the code (version "dev"). */
-const repoFlowbrain = () => resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+export const repoFlowbrain = () => resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 /** Updates FlowBrain. Returns false when the new version's menu took over (this one, with the old code, closes). */
 async function update(c: MenuContext, e: Environment): Promise<boolean> {
@@ -633,9 +682,9 @@ export function terminal(flowbrain: Environment["flowbrain"]): Environment {
   emitKeypressEvents(process.stdin);
   return {
     flowbrain,
-    run: (program, args, cwd) =>
+    run: (program, args, cwd, env) =>
       new Promise((res) => {
-        const p = spawnCommand(program, args, { cwd, stdio: "inherit" });
+        const p = spawnCommand(program, args, { cwd, stdio: "inherit", ...(env ? { env: { ...process.env, ...env } } : {}) });
         p.on("error", () => res(127));
         p.on("close", (code) => res(code ?? 1));
       }),

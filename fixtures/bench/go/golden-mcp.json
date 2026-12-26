@@ -442,7 +442,10 @@
           "ev": "repo-api:cmd/api/main.go#L17",
           "layer": "data",
           "n": 0,
-          "symbol": "main"
+          "symbol": "main",
+          "why": [
+            "L52: El chequeo de salud va en un servidor aparte, con net/http puro, para que no dependa de gin."
+          ]
         }
       ],
       "wrappedBy": [

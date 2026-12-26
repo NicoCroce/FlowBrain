@@ -15,6 +15,7 @@ const source = Object.fromEntries(files.map((f) => [f, readFileSync(join(SRC, f)
 /** Where each file keeps CSS: the page's <style>, the trace's styles and the ones the 3D map injects. */
 function cssRegions(file: string, text: string): Array<[number, number]> {
   if (file === "viewer.ts") return [[text.indexOf("<style>"), text.indexOf("</style>")]];
+  if (file === "base-css.ts" || file === "app-css.ts") return [[text.indexOf("export const"), text.length]];
   if (file === "viewer-changes-css.ts") return [[text.indexOf("export const CHANGES_CSS"), text.length]];
   if (file === "viewer-trace.ts") return [[text.indexOf("export const TRACE_CSS"), text.length]];
   if (file === "viewer-3d.ts") {
@@ -91,10 +92,17 @@ describe("the viewer's CSS and JavaScript use the same names", () => {
   it("every CSS variable the JavaScript or the CSS reads is defined", () => {
     const defined = new Set([...css.matchAll(/(--[a-zA-Z][\w-]*)\s*:/g)].map((m) => m[1]!));
     // Set from JavaScript (setProperty): the detail's width and the header's height.
-    const SET_BY_JS = new Set(["--right", "--header-height"]);
+    const SET_BY_JS = new Set(["--right", "--header-height", "--agent-width"]);
     for (const v of SET_BY_JS) expect(js).toContain(`setProperty("${v}"`);
     const read = new Set([...(css + js).matchAll(/var\((--[a-zA-Z][\w-]*)/g)].map((m) => m[1]!));
     for (const m of js.matchAll(/\bcolor\("([\w-]+)"\)/g)) read.add("--" + m[1]);
     expect([...read].filter((v) => !defined.has(v) && !SET_BY_JS.has(v))).toEqual([]);
+  });
+
+  // A column's type can be a long enum or union: if its cell cannot wrap, the table comes out of the card.
+  it("the card's tables and rows wrap long text instead of growing wider than the panel", () => {
+    expect(css).toContain(".tz-table td{overflow-wrap:anywhere");
+    expect(css).not.toMatch(/\.tz-table td,\.tz-table th\{[^}]*nowrap/);
+    expect(css).not.toMatch(/\.tz-fx(-width)?\{[^}]*grid-template-columns:[^;}]*(?<!minmax\(0,)1fr/);
   });
 });

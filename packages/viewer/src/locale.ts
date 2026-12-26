@@ -34,8 +34,8 @@ export const LOCALE_JS = String.raw`
   var KEY = "flowbrain.locale";
   // One-time move of the keys this browser stored under their old Spanish names: read the new key, fall back to the old one once, write only the new one.
   var MOVED = [["flowbrain.idioma", KEY], ["flowbrain.pedido", "flowbrain.request"], ["flowbrain.pedido.vista", "flowbrain.request.view"], ["flowbrain.especificaciones.cerebros", "flowbrain.specs.brains"],
-    ["flowbrain.especificaciones.v2", "flowbrain.specs.v2"], ["flowbrain.sinasociar", "flowbrain.unassigned"], ["flowbrain.sinasociar.agente", "flowbrain.unassigned.agent"], ["flowbrain.contratos", "flowbrain.contracts"],
-    ["flowbrain.contratos.deriva", "flowbrain.contracts.drift"], ["flowbrain.contratos.paridad", "flowbrain.contracts.parity"], ["flowbrain.borradores.aviso", "flowbrain.drafts.notice"],
+    ["flowbrain.especificaciones.v2", "flowbrain.specs.v2"], ["flowbrain.sinasociar", "flowbrain.unassigned"], ["flowbrain.sinasociar.agente", "flowbrain.unassigned.agent"],
+    ["flowbrain.borradores.aviso", "flowbrain.drafts.notice"],
     ["flowbrain.borradores.filtro", "flowbrain.drafts.filter"], ["flowbrain.fidelidad", "flowbrain.fidelity"], ["flowbrain.funcionalidades", "flowbrain.features"], ["flowbrain.impacto", "flowbrain.impact"],
     ["flowbrain.navegacion", "flowbrain.navigation"], ["flowbrain-m3-izq", "flowbrain-m3-left"], ["flowbrain-m3-der", "flowbrain-m3-right"]];
   ["localStorage", "sessionStorage"].forEach(function (where) {

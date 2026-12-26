@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { confirmConnection, interpretRegistry, noteRegistryQuestion } from "../src/index.js";
+import { confirmConnection, externalOf, interpretRegistry, markExternal, noteRegistryQuestion, SAID, saysExternal } from "../src/index.js";
 
 /**
  * `flowbrain.yaml` edited by code (dec. 328): what a person answers to a connection question is written by FlowBrain,
@@ -62,5 +62,37 @@ describe("noteRegistryQuestion", () => {
     // Nothing to remove: the text comes back as it was.
     expect(noteRegistryQuestion(base, key, null)).toBe(base);
     expect(() => interpretRegistry(two, "/x")).not.toThrow();
+  });
+});
+
+describe("services outside the project (dec. 374)", () => {
+  const key = "web/svc-web · PAY_URL" + SAID, x = { of: "web/svc-web", by: "PAY_URL", saidKey: key };
+  const of = (text: string, base: string, path: string | null = "/pay") => externalOf(interpretRegistry(text, "/x").external, "web", "svc-web", { base, path });
+
+  it("declares it, changes what it is and takes it back leaving the file as it was", () => {
+    const out = markExternal(base, { ...x, note: "the payment provider" });
+    expect(of(out, "${env:PAY_URL}")).toMatchObject({ note: "the payment provider", origin: "person" });
+    expect(of(out, "${env:API_URL}")).toBeNull();
+    expect(markExternal(out, { ...x, note: "the payment provider" })).toBe(out);
+    expect(of(markExternal(out, { ...x, note: null }), "PAY_URL")).toMatchObject({ note: null });
+    expect(markExternal(out, { ...x, note: undefined })).toBe(base);
+    expect(markExternal(base, { ...x, note: undefined })).toBe(base);
+  });
+
+  it("an answer already given counts by itself, for that exact base; taking it back asks again", () => {
+    const answered = noteRegistryQuestion(base, key, key + "Un proveedor externo de pagos");
+    expect(of(answered, "PAY_URL")).toMatchObject({ note: "Un proveedor externo de pagos", origin: "answer" });
+    expect(of(answered, "${env:PAY_URL}")).toBeNull();
+    expect(interpretRegistry(markExternal(answered, { ...x, note: undefined }), "/x").said).toEqual([]);
+  });
+
+  it("only an answer that says so in as many words is external", () => {
+    for (const s of ["Servicio de imágenes externo, fuera del proyecto, que sigue en uso", "Portal externo de Macrosistemas, fuera de este proyecto", "a third-party provider", "it is outside the project"]) expect([s, saysExternal(s)]).toEqual([s, true]);
+    for (const s of ["no es externo", "¿es externo?", "creo que es externo", "va al back", "it is not a third-party service"]) expect([s, saysExternal(s)]).toEqual([s, false]);
+  });
+
+  it("confirming that it goes to a brain removes the declaration", () => {
+    const out = markExternal(base, { of: "web/svc-web", by: "API_URL", note: "x", saidKey: "web/svc-web · API_URL" + SAID });
+    expect(interpretRegistry(confirmConnection(out, answer), "/x").external).toEqual([]);
   });
 });

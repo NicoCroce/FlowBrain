@@ -11,7 +11,7 @@ export const MINIMAL_LIB_PATH = "/__flowbrain__/lib.minima.d.ts";
 
 export const MINIMAL_LIB = `
 interface Object {}
-interface Function { apply(this: Function, thisArg: any, argArray?: any): any; call(this: Function, thisArg: any, ...argArray: any[]): any; bind(this: Function, thisArg: any, ...argArray: any[]): any; }
+interface Function { apply(this: Function, thisArg: any, argArray?: any): any; call(this: Function, thisArg: any, ...argArray: any[]): any; bind<T>(this: T, thisArg: any): T; bind(this: Function, thisArg: any, ...argArray: any[]): any; }
 interface CallableFunction extends Function {}
 interface NewableFunction extends Function {}
 interface IArguments { [index: number]: any; length: number; }

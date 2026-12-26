@@ -1,10 +1,12 @@
 import { profileNotices } from "./profile.js";
 import { cmp } from "../canonical.js";
-import { layerOf, NO_LAYER } from "../layers.js";
-import { unresolvedDispatches, IS_TEST, READS_ERROR_PATH, READS_WRAPPER, METHODS_WITH_WRAPPER, type UnresolvedDispatch, type Card } from "../features.js";
-import { isEndpointMark, type NotProductMark } from "../not-product.js";
+import { architectureOf, type Architecture } from "../architecture.js";
+import { layerOf, NO_LAYER, type Layer } from "../layers.js";
+import { lineSymbol, unresolvedDispatches, IS_TEST, READS_ERROR_PATH, READS_WRAPPER, METHODS_WITH_WRAPPER, type UnresolvedDispatch, type Card } from "../features.js";
+import type { Exclusion } from "../excluded.js";
+import { IS_PRODUCT, isEndpointMark, type NotProductMark } from "../not-product.js";
 import { isWithin, NO_CALLER, type Contract, type Graph } from "../schema.js";
-import { adjustList, createCodeIndex, screensWithoutCalls } from "./code.js";
+import { adjustList, answeredCalls, createCodeIndex, screensWithoutCalls, usedBySymbol, type UsedBy } from "./code.js";
 import { createContext, type Context } from "./context.js";
 import { QueryError, normalize } from "./tools.js";
 
@@ -88,8 +90,20 @@ export interface FileFidelity {
   gaps: string[];
   /** The same, one per thing to resolve: what happens, what to do and who can do it. */
   tasks: Task[];
+  /** Its calls to services outside the project (dec. 374): they are not a gap. `what`: what a person said it is. */
+  external?: ExternalUse[];
+  /** Its calls declared as a library's (dec. 376): they are not a gap. `library`: which one, if it was said. */
+  library?: Array<GapPlace & { library?: string }>;
+  /** What a person left out of the analysis (`excluded.yaml`, dec. 409): neither a gap nor counted as followed. */
+  excluded?: Array<GapPlace & { kind: GapKind; why?: string }>;
   /** Belongs to no feature or library. It does not subtract score: it shows in `unassigned`. */
   unassigned?: true;
+}
+
+/** A call that leaves the project: where it is, to which base and what the service is. */
+export interface ExternalUse extends GapPlace {
+  base: string;
+  what?: string;
 }
 
 /**
@@ -124,10 +138,29 @@ export interface UnassignedFile {
   /** Others with similar hints (up to 2), in case the first is not it. */
   others: Recommendation[];
   /** Used by files of two or more features with none dominating: it does not belong to just one. */
-  shared?: { features: number };
+  shared?: { features: number; /** Not directly: through the shared code that uses it, or that it re-exports. */ through?: true };
   /** No file in its folder (nor in the ones inside) has an owner: the whole folder can be assigned. */
   freeFolder: boolean;
+  /** Who really uses it: files that name or call what it declares, or import it directly. Tests apart. Absent if nobody does. */
+  usedBy?: { files: string[]; tests: number; features: Array<{ id: string; files: number }> };
+  /**
+   * What it is, when the code says so: `barrel` (it only re-exports others), `config` (a tool reads it), `start` (it starts the
+   * app) or `unused` (nobody in the index uses it: the framework loads it, or it is left over).
+   */
+  role?: UnassignedRole;
+  /** FlowBrain had taken it for architecture and a person put it back in the list (reason `product`). */
+  relisted?: true;
 }
+
+/**
+ * Configuration or start-up, recognized by itself (`architectureOf`): it is no part of the product, so it is not listed as
+ * unassigned nor counted, and it is said apart with who reads it.
+ */
+export interface ArchitectureFile extends Architecture {
+  file: string;
+}
+
+export type UnassignedRole = "barrel" | "config" | "start" | "unused";
 
 export interface Recommendation {
   id: string;
@@ -151,9 +184,24 @@ export interface RecommendationSignal {
 /** How sure a recommendation is: see `confidenceOf`. */
 export type Confidence = "high" | "medium" | "low";
 
+/** Which gap it is, within its signal: with it each screen says it in its own words. */
+export const GAP_KINDS = ["unresolved", "dispatch", "no_target", "no_path", "no_page", "no_columns", "unclassified", "error_path", "no_reach", "wrapping", "no_response", "syntax", "import", "route_path", "silent_screen"] as const;
+export type GapKind = (typeof GAP_KINDS)[number];
+/** Where a gap is: the line and the method that holds it, what is called there, and the piece it is about (a table, an endpoint, a screen). */
+export interface GapPlace {
+  line?: number;
+  symbol?: string;
+  call?: string;
+  node?: string;
+  /** What a person had already answered about that call, when it does not settle it. */
+  said?: string;
+}
+
 /** Something a file lacks to reach 100. */
 export interface Task {
   signal: Signal;
+  kind: GapKind;
+  places: GapPlace[];
   /** What happens, in plain words. */
   what: string;
   /** What has to be done. */
@@ -190,6 +238,8 @@ export interface FidelityParams {
    * neither here nor there counts as a gap.
    */
   cross?: ReadonlySet<string>;
+  /** What a person answered about this brain's calls (`answeredCalls`): the external ones are not gaps. */
+  answered?: AnsweredCalls;
   budget_tokens?: number | null;
 }
 
@@ -202,7 +252,11 @@ const lines = (xs: number[]) => {
 const howMany = (c: number, one: string, several: string) => `${c} ${c === 1 ? one : several}`;
 const round = (n: number) => Math.round(n * 10) / 10;
 
+/** What a person answered about the calls of a brain, by evidence: the ones to an external service and any other answer. */
+export type AnsweredCalls = ReturnType<typeof answeredCalls>;
+
 export interface FidelityOptions {
+  answered?: AnsweredCalls | undefined;
   /**
    * With several brains: evidence (`repo:path#Ln`) of this brain's HTTP calls that were joined to an endpoint
    * of another. If given, a call with a path that was joined neither here nor there counts as a gap; if not given, it is taken as
@@ -230,7 +284,7 @@ export function sourcesFidelity(graph: Graph, cards: Card[], files: string[], ex
 }
 
 /** Score of each file of the index that can be measured, and which could not be measured. No filters or trimming. */
-export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { files: FileFidelity[]; uncertain: UncertainFile[]; unassigned: UnassignedFile[]; notProduct: IgnoredUnassigned[] } {
+export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { files: FileFidelity[]; uncertain: UncertainFile[]; unassigned: UnassignedFile[]; architecture: ArchitectureFile[]; notProduct: IgnoredUnassigned[] } {
   const ix = ctx.code;
   if (!ix) throw new QueryError("invalid_parameter", "there is no code index: run `flowbrain index <repo>` and `flowbrain compile`");
   const fileOf = (k: string) => k.slice(0, k.lastIndexOf("#"));
@@ -243,50 +297,64 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
   const hasFeatures = ix.cards.size > 0;
   // What is marked as not product is not listed as unassigned: it need not belong to a feature.
   // Only those of files and folders: those of endpoints ("Unused on purpose") belong to drift.
-  const marks = (options.notProduct ?? ctx.notProduct ?? []).filter((m) => !isEndpointMark(m));
+  const said = (options.notProduct ?? ctx.notProduct ?? []).filter((m) => !isEndpointMark(m));
+  const marks = said.filter((m) => m.reason !== IS_PRODUCT);
+  const isProduct = (file: string) => said.some((m) => m.reason === IS_PRODUCT && isWithin(file, m.entry));
   const masked = new Map(marks.map((m) => [m.entry, 0]));
-  const markOf = (file: string) => marks.find((m) => isWithin(file, m.entry));
+  const markOf = (file: string) => (isProduct(file) ? undefined : marks.find((m) => isWithin(file, m.entry)));
+
+  const left = new Map<string, Exclusion[]>();
+  for (const x of ctx.excluded ?? []) (left.get(x.file) ?? left.set(x.file, []).get(x.file)!).push(x);
 
   // HTTP calls that were not joined to anything, by file.
+  /** What each call says (`GET /path`), by its evidence. */
+  const callText = new Map<string, string>();
   const pending = new Map<string, { withPath: number; noTarget: number[]; noPath: number[] }>();
+  const external = new Map<string, ExternalUse[]>();
   for (const l of ix.pendingCalls) {
     const m = l.call ? /^(.*)#L(\d+)$/.exec(l.evidence) : null;
     if (!m) continue;
+    callText.set(l.evidence, l.reference);
     const p = pending.get(m[1]!) ?? pending.set(m[1]!, { withPath: 0, noTarget: [], noPath: [] }).get(m[1]!)!;
-    if (l.call!.path === null) p.noPath.push(Number(m[2]));
+    const outside = options.answered?.external.get(l.evidence);
+    if (outside) {
+      p.withPath++;
+      (external.get(m[1]!) ?? external.set(m[1]!, []).get(m[1]!)!).push({ line: Number(m[2]), call: l.reference, base: outside.by, ...(outside.note ? { what: outside.note } : {}) });
+    } else if (l.call!.path === null) p.noPath.push(Number(m[2]));
     else if (options.cross && !options.cross.has(l.evidence)) p.noTarget.push(Number(m[2]));
     else p.withPath++;
   }
 
   // Endpoints served in each file.
-  const entries = new Map<string, { total: number; noTarget: string[]; noResponse: string[]; scheduled: number; http: number; withWrapper: number }>();
+  const refOf = (ep: string) => { const n = ctx.node.get(ep); return n ? `${String(n.attributes["method"])} ${String(n.attributes["path"])}` : ep; };
+  const entries = new Map<string, { total: number; noTarget: string[]; noResponse: string[]; noTargetIds: string[]; noResponseIds: string[]; scheduled: number; http: number; withWrapper: number }>();
   for (const [k, eps] of ix.handler) {
-    const e = entries.get(fileOf(k)) ?? entries.set(fileOf(k), { total: 0, noTarget: [], noResponse: [], scheduled: 0, http: 0, withWrapper: 0 }).get(fileOf(k))!;
+    const e = entries.get(fileOf(k)) ?? entries.set(fileOf(k), { total: 0, noTarget: [], noResponse: [], noTargetIds: [], noResponseIds: [], scheduled: 0, http: 0, withWrapper: 0 }).get(fileOf(k))!;
     for (const ep of eps) {
       const n = ctx.node.get(ep);
-      const ref = n ? `${String(n.attributes["method"])} ${String(n.attributes["path"])}` : ep;
+      const ref = refOf(ep);
       e.total++;
       if (METHODS_WITH_WRAPPER.has(String(n?.attributes["method"] ?? "").toUpperCase())) {
         e.http++;
         if (ix.wrappers.has(ep)) e.withWrapper++;
       }
-      if (!ix.walker.fromEndpoint(ep).steps.some((x) => x.touches.length)) e.noTarget.push(ref);
+      if (!ix.walker.fromEndpoint(ep).steps.some((x) => x.touches.length)) e.noTarget.push(ref), e.noTargetIds.push(ep);
       // A scheduled task returns nothing to anyone: it does not count for the contract.
       if (NO_CALLER.has(String(n?.attributes["method"] ?? ""))) e.scheduled++;
-      else if (n?.attributes["response"] == null) e.noResponse.push(ref);
+      else if (n?.attributes["response"] == null) e.noResponse.push(ref), e.noResponseIds.push(ep);
     }
   }
 
   // Screens drawn by a component of each file.
   const silent = new Set(ctx.graph.nodes.some((n) => n.type === "screen") ? screensWithoutCalls(ctx) : []);
-  const screens = new Map<string, { total: number; silent: string[] }>();
+  const screens = new Map<string, { total: number; silent: string[]; ids: string[] }>();
   for (const n of ctx.graph.nodes) {
     if (n.type !== "screen") continue;
     const comp = ((n.attributes as { components?: string[] }).components ?? [])[0];
     if (!comp) continue;
-    const p = screens.get(fileOf(comp)) ?? screens.set(fileOf(comp), { total: 0, silent: [] }).get(fileOf(comp))!;
+    const p = screens.get(fileOf(comp)) ?? screens.set(fileOf(comp), { total: 0, silent: [], ids: [] }).get(fileOf(comp))!;
     p.total++;
-    if (silent.has(n.id)) p.silent.push(String(n.attributes["path"] ?? n.id));
+    if (silent.has(n.id)) p.silent.push(String(n.attributes["path"] ?? n.id)), p.ids.push(n.id);
   }
 
   const dispatches = new Map<string, UnresolvedDispatch[]>();
@@ -307,117 +375,146 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
     const signals: FileFidelity["signals"] = {};
     const gaps: string[] = [];
     const tasks: Task[] = [];
-    const task = (signal: Signal, resolves: Task["resolves"], what: string, doIt: string, ls: number[] = []) => tasks.push({ signal, what: what, do: doIt, resolves: resolves, lines: [...new Set(ls)].sort((a, b) => a - b) });
+    const task = (signal: Signal, kind: GapKind, resolves: Task["resolves"], what: string, doIt: string, places: GapPlace[] = []) => {
+      const at = places.map((x) => {
+        const s = x.line !== undefined && !x.symbol ? lineSymbol(e, x.line)?.name : undefined;
+        return s ? { ...x, symbol: s } : x;
+      }).sort((a, b) => (a.line ?? 0) - (b.line ?? 0) || cmp(a.node ?? "", b.node ?? ""));
+      tasks.push({ signal, kind, what: what, do: doIt, resolves: resolves, lines: [...new Set(at.flatMap((x) => (x.line === undefined ? [] : [x.line])))], places: at });
+    };
+    const httpAt = (ls: number[]): GapPlace[] => ls.map((line) => {
+      const ev = `${file}#L${line}`, call = callText.get(ev), said = options.answered?.said.get(ev);
+      return { line, ...(call ? { call } : {}), ...(said ? { said } : {}) };
+    });
 
-    const withoutResolve = e.unresolved ?? [];
+    // What a person left out: it goes neither to the gaps nor to the total. By its method and what it is about, not by its line.
+    const mine = left.get(file) ?? [], excluded: NonNullable<FileFidelity["excluded"]> = [];
+    const keep = <T,>(kind: GapKind, xs: T[], at: (x: T) => GapPlace): T[] => !mine.length ? xs : xs.filter((x) => {
+      const p = at(x), symbol = p.symbol ?? (p.line === undefined ? undefined : lineSymbol(e, p.line)?.name), about = p.call ?? p.node;
+      const hit = mine.find((y) => (y.endpoint ? y.endpoint === p.node : y.gap === kind && (y.in ?? "") === (symbol ?? "") && (y.about ?? "") === (about ?? "")));
+      if (hit) excluded.push({ kind, ...p, ...(symbol ? { symbol } : {}), ...(hit.why ? { why: hit.why } : {}) });
+      return !hit;
+    });
+
+    const withoutResolve = keep("unresolved", e.unresolved ?? [], (s) => ({ line: s.line, call: s.call }));
     // A dynamic dispatch is a call, even if it has one invocation per candidate.
     const groups = new Set(e.invokes.filter((i) => i.dispatch).map((i) => `${i.from}\u0000${i.line}\u0000${i.dispatch!.by}`));
     const calls = e.invokes.filter((i) => !i.dispatch).length + groups.size;
-    const dispatchList = dispatches.get(file) ?? [];
-    if (calls + withoutResolve.length) {
-      signals.calls = { ok: Math.max(0, calls - dispatchList.length), total: calls + withoutResolve.length };
+    const everyDispatch = dispatches.get(file) ?? [], dispatchList = keep("dispatch", everyDispatch, (s) => ({ line: s.line, call: s.call }));
+    const ofLibrary = e.library?.length ?? 0, callsTotal = calls - (everyDispatch.length - dispatchList.length) + ofLibrary + withoutResolve.length;
+    if (callsTotal > 0) {
+      signals.calls = { ok: Math.max(0, calls - everyDispatch.length) + ofLibrary, total: callsTotal };
       if (withoutResolve.length) gaps.push(`${howMany(withoutResolve.length, "unresolved call", "unresolved calls")} (${lines(withoutResolve.map((s) => s.line))}): declare them in calls.yaml or with an extractor`);
-      if (withoutResolve.length) task("calls", "person", `${howMany(withoutResolve.length, "call", "calls")} whose target method is unknown: the code does not say it with types`, "Say which method each one goes to. It is saved in calls.yaml and enters the index on reindex.", withoutResolve.map((s) => s.line));
+      if (withoutResolve.length) task("calls", "unresolved", "person", `${howMany(withoutResolve.length, "call", "calls")} whose target method is unknown: the code does not say it with types`, "Say which method each one goes to. It is saved in calls.yaml and enters the index on reindex.", withoutResolve.map((s) => ({ line: s.line, call: s.call })));
       if (dispatchList.length) {
         gaps.push(`${howMany(dispatchList.length, "unresolved dynamic dispatch", "unresolved dynamic dispatches")} (${lines(dispatchList.map((s) => s.line))}): ${dispatchList.slice(0, 3).map((x) => `\`${x.call}\` (${x.candidates} implementations)`).join(", ")}; the flow stops there with a notice instead of opening every implementation`);
         task(
           "calls",
+          "dispatch",
           "agent",
           `${howMany(dispatchList.length, "call", "calls")} through an interface, abstract class or callable with several implementations (a generic executor, handler, strategy, bus or mediator) whose concrete target depends on the caller and the index could not tell`,
           HOW_TO_RESOLVE_DISPATCH,
-          dispatchList.map((s) => s.line),
+          dispatchList.map((s) => ({ line: s.line, call: s.call })),
         );
       }
     }
 
-    const d = ix.byFile.get(file), pendingEntry = pending.get(file);
+    const d = ix.byFile.get(file), before = pending.get(file), httpPlace = (line: number) => httpAt([line])[0]!;
+    const pendingEntry = before && { ...before, noTarget: keep("no_target", before.noTarget, httpPlace), noPath: keep("no_path", before.noPath, httpPlace) };
     const http = (d?.calls ?? 0) + (pendingEntry?.withPath ?? 0) + (pendingEntry?.noTarget.length ?? 0) + (pendingEntry?.noPath.length ?? 0);
     if (http) {
       signals.http = { ok: (d?.calls ?? 0) + (pendingEntry?.withPath ?? 0), total: http };
       if (pendingEntry?.noTarget.length) gaps.push(`${howMany(pendingEntry.noTarget.length, "HTTP call not linked", "HTTP calls not linked")} to any endpoint, in this brain or the connected ones (${lines(pendingEntry.noTarget)}): check the path or declare it in the http section of calls.yaml`);
-      if (pendingEntry?.noTarget.length) task("http", "agent", `${howMany(pendingEntry.noTarget.length, "HTTP call with a path no endpoint serves", "HTTP calls with a path no endpoint serves")}, in this brain or the connected ones`, "Check whether the path was read correctly or whether the service that serves it is not indexed.", pendingEntry.noTarget);
+      if (pendingEntry?.noTarget.length) task("http", "no_target", "agent", `${howMany(pendingEntry.noTarget.length, "HTTP call with a path no endpoint serves", "HTTP calls with a path no endpoint serves")}, in this brain or the connected ones`, "Check whether the path was read correctly or whether the service that serves it is not indexed.", httpAt(pendingEntry.noTarget));
       if (pendingEntry?.noPath.length) gaps.push(`${howMany(pendingEntry.noPath.length, "HTTP call", "HTTP calls")} without a path (${lines(pendingEntry.noPath)}): the http section of calls.yaml or an extractor`);
-      if (pendingEntry?.noPath.length) task("http", "person", `${howMany(pendingEntry.noPath.length, "HTTP call whose path could not be read", "HTTP calls whose path could not be read")}: it is built while the program runs`, "Write the path each one calls, for example /orders/{id}. It is saved in calls.yaml.", pendingEntry.noPath);
+      if (pendingEntry?.noPath.length) task("http", "no_path", "person", `${howMany(pendingEntry.noPath.length, "HTTP call whose path could not be read", "HTTP calls whose path could not be read")}: it is built while the program runs`, "Write the path each one calls, for example /orders/{id}. It is saved in calls.yaml.", httpAt(pendingEntry.noPath));
     }
 
-    const accesses = (d?.accesses ?? 0) + (d?.noPage.length ?? 0);
+    const noPage = keep("no_page", d?.noPage ?? [], (s) => ({ line: s.line, call: s.table })), noColumns = keep("no_columns", d?.noColumns ?? [], (s) => ({ line: s.line, node: s.table }));
+    const columnsOut = (d?.noColumns.length ?? 0) - noColumns.length, blindAccesses = (d?.accesses ?? 0) - (d?.withColumns ?? 0) - columnsOut;
+    const accesses = (d?.accesses ?? 0) - columnsOut + noPage.length;
     if (accesses) {
       signals.data = { ok: d!.withColumns, total: accesses };
-      if (d!.noPage.length) gaps.push(`${howMany(d!.noPage.length, "access", "accesses")} to tables without a page (${[...new Set(d!.noPage.map((s) => s.table))].sort(cmp).slice(0, 5).join(", ")}; ${lines(d!.noPage.map((s) => s.line))})`);
-      if (d!.accesses - d!.withColumns > 0) gaps.push(`${howMany(d!.accesses - d!.withColumns, "access", "accesses")} to tables without columns`);
-      if (d!.noPage.length) task("data", "agent", `Touches ${howMany(new Set(d!.noPage.map((s) => s.table)).size, "table the brain does not know", "tables the brain does not know")} (${[...new Set(d!.noPage.map((s) => s.table))].sort(cmp).slice(0, 5).join(", ")})`, "Create the page of each table in the brain.", d!.noPage.map((s) => s.line));
-      if (d!.accesses - d!.withColumns > 0) task("data", "agent", `${howMany(d!.accesses - d!.withColumns, "table access", "table accesses")} without knowing which columns ${d!.accesses - d!.withColumns === 1 ? "it touches" : "they touch"}`, "Teach the index to read the columns, with an extractor.");
+      if (noPage.length) gaps.push(`${howMany(noPage.length, "access", "accesses")} to tables without a page (${[...new Set(noPage.map((s) => s.table))].sort(cmp).slice(0, 5).join(", ")}; ${lines(noPage.map((s) => s.line))})`);
+      if (blindAccesses > 0) gaps.push(`${howMany(blindAccesses, "access", "accesses")} to tables without columns (${lines(noColumns.map((s) => s.line))})`);
+      if (noPage.length) task("data", "no_page", "agent", `Touches ${howMany(new Set(noPage.map((s) => s.table)).size, "table the brain does not know", "tables the brain does not know")} (${[...new Set(noPage.map((s) => s.table))].sort(cmp).slice(0, 5).join(", ")})`, "Create the page of each table in the brain.", noPage.map((s) => ({ line: s.line, call: s.table })));
+      if (blindAccesses > 0) task("data", "no_columns", "agent", `${howMany(blindAccesses, "table access", "table accesses")} without knowing which columns ${blindAccesses === 1 ? "it touches" : "they touch"}`, "Teach the index to read the columns, with an extractor.", noColumns.map((s) => ({ line: s.line, node: s.table })));
     }
 
-    if (d?.effects) {
-      signals.effects = { ok: d.effects - d.unclassified.length, total: d.effects };
-      if (d.unclassified.length) {
-        const deps = [...new Set(d.unclassified.map((s) => s.dependency))].sort(cmp).slice(0, 4).join(", ");
-        gaps.push(`${howMany(d.unclassified.length, "call", "calls")} to an unclassified third-party dependency (${deps}; ${lines(d.unclassified.map((s) => s.line))})`);
-        task("effects", "agent", `${howMany(d.unclassified.length, "call", "calls")} to a third-party dependency the index doesn't classify (${deps})`, "Read what it does: if it sends something out of the process (mail, files, payments, messages, cache, AI, an API), classify it with an extractor (effects); if it doesn't, remove it (remove, type effect).", d.unclassified.map((s) => s.line));
+    const unclassified = keep("unclassified", d?.unclassified ?? [], (s) => ({ line: s.line, call: s.dependency })), effectsTotal = d ? d.effects - (d.unclassified.length - unclassified.length) : 0;
+    if (d && effectsTotal > 0) {
+      signals.effects = { ok: d.effects - d.unclassified.length, total: effectsTotal };
+      if (unclassified.length) {
+        const deps = [...new Set(unclassified.map((s) => s.dependency))].sort(cmp).slice(0, 4).join(", ");
+        gaps.push(`${howMany(unclassified.length, "call", "calls")} to an unclassified third-party dependency (${deps}; ${lines(unclassified.map((s) => s.line))})`);
+        task("effects", "unclassified", "agent", `${howMany(unclassified.length, "call", "calls")} to a third-party dependency the index doesn't classify (${deps})`, "Read what it does: if it sends something out of the process (mail, files, payments, messages, cache, AI, an API), classify it with an extractor (effects); if it doesn't, remove it (remove, type effect).", unclassified.map((s) => ({ line: s.line, call: s.dependency })));
       }
     }
 
     // Error path: in a language FlowBrain does not read (neither by tree nor by text), what is called only if something
     // fails appears as a step of the flow until an extractor marks it (`on_failure`).
-    if (e.invokes.length && !READS_ERROR_PATH.test(path)) {
+    if (e.invokes.length && !READS_ERROR_PATH.test(path) && keep("error_path", [0], () => ({})).length) {
       const marked = e.invokes.some((i) => i.onFailure);
       signals.errors = { ok: marked ? e.invokes.length : 0, total: e.invokes.length };
       if (!marked) {
         gaps.push(`FlowBrain cannot read the error path (catch/except/rescue) of this language: what is called only when something fails shows as a flow step`);
-        task("errors", "agent", `${howMany(e.invokes.length, "call", "calls")} in a language whose error path the index cannot read`, HOW_TO_RESOLVE.errors);
+        task("errors", "error_path", "agent", `${howMany(e.invokes.length, "call", "calls")} in a language whose error path the index cannot read`, HOW_TO_RESOLVE.errors);
       }
     }
 
     const fileEntry = entries.get(file);
     if (fileEntry) {
-      signals.inputs = { ok: fileEntry.total - fileEntry.noTarget.length, total: fileEntry.total };
-      if (fileEntry.total > fileEntry.scheduled) signals.contract = { ok: fileEntry.total - fileEntry.scheduled - fileEntry.noResponse.length, total: fileEntry.total - fileEntry.scheduled };
-      if (fileEntry.noTarget.length) gaps.push(`${howMany(fileEntry.noTarget.length, "endpoint", "endpoints")} whose flow reaches nothing (${fileEntry.noTarget.sort(cmp).slice(0, 4).join(", ")}${fileEntry.noTarget.length > 4 ? "…" : ""})`);
-      if (fileEntry.noResponse.length) gaps.push(`${howMany(fileEntry.noResponse.length, "endpoint", "endpoints")} without a response type`);
+      const node = (x: string) => ({ node: x }), noTargetIds = keep("no_reach", fileEntry.noTargetIds, node), noResponseIds = keep("no_response", fileEntry.noResponseIds, node);
+      const noTarget = noTargetIds.map(refOf), noResponse = noResponseIds.map(refOf), answers = fileEntry.total - fileEntry.scheduled;
+      const inputsTotal = fileEntry.total - (fileEntry.noTargetIds.length - noTargetIds.length), contractTotal = answers - (fileEntry.noResponseIds.length - noResponseIds.length);
+      if (inputsTotal > 0) signals.inputs = { ok: fileEntry.total - fileEntry.noTargetIds.length, total: inputsTotal };
+      if (contractTotal > 0) signals.contract = { ok: answers - fileEntry.noResponseIds.length, total: contractTotal };
+      if (noTarget.length) gaps.push(`${howMany(noTarget.length, "endpoint", "endpoints")} whose flow reaches nothing (${noTarget.sort(cmp).slice(0, 4).join(", ")}${noTarget.length > 4 ? "…" : ""})`);
+      if (noResponse.length) gaps.push(`${howMany(noResponse.length, "endpoint", "endpoints")} without a response type`);
       const refs = (xs: string[]) => `${xs.slice(0, 4).join(", ")}${xs.length > 4 ? "…" : ""}`;
-      if (fileEntry.noTarget.length) task("inputs", "agent", `${howMany(fileEntry.noTarget.length, "endpoint whose flow stops", "endpoints whose flow stops")} before reaching a table, a service or a queue (${refs(fileEntry.noTarget)})`, "Follow the flow in the code and declare the call where it stops.");
+      if (noTarget.length) task("inputs", "no_reach", "agent", `${howMany(noTarget.length, "endpoint whose flow stops", "endpoints whose flow stops")} before reaching a table, a service or a queue (${refs(noTarget)})`, "Follow the flow in the code and declare the call where it stops.", noTargetIds.map((node) => ({ node })));
       // Wrapping: in a language FlowBrain does not read, the middleware and guards of these endpoints are not seen until
       // an extractor declares them (`wraps`). If it declared any, the file counts as read.
-      if (fileEntry.http && !READS_WRAPPER.test(path)) {
+      if (fileEntry.http && !READS_WRAPPER.test(path) && keep("wrapping", [0], () => ({})).length) {
         signals.wrapper = { ok: fileEntry.withWrapper ? fileEntry.http : 0, total: fileEntry.http };
         if (!fileEntry.withWrapper) {
           gaps.push(`FlowBrain cannot read the middleware, guards and interceptors of this language: what wraps these endpoints (auth, validation, logging) is not known`);
-          task("wrapper", "agent", `${howMany(fileEntry.http, "HTTP endpoint", "HTTP endpoints")} in a language whose wrapping (middleware, guards, interceptors) the index cannot read`, HOW_TO_RESOLVE.wrapper);
+          task("wrapper", "wrapping", "agent", `${howMany(fileEntry.http, "HTTP endpoint", "HTTP endpoints")} in a language whose wrapping (middleware, guards, interceptors) the index cannot read`, HOW_TO_RESOLVE.wrapper);
         }
       }
-      if (fileEntry.noResponse.length) task("contract", "agent", `${howMany(fileEntry.noResponse.length, "endpoint", "endpoints")} with an unknown return type (${refs([...fileEntry.noResponse].sort(cmp))})`, "Teach the index to read the response type, with an extractor.");
+      if (noResponse.length) task("contract", "no_response", "agent", `${howMany(noResponse.length, "endpoint", "endpoints")} with an unknown return type (${refs([...noResponse].sort(cmp))})`, "Teach the index what they return, with an extractor (`endpoints` with `response`, and `request` if it is missing too).", noResponseIds.map((node) => ({ node })));
     }
 
     // Reading (dec. 278): only applies if the parser left gaps in the file; counts the repo's imports that did resolve.
-    const readIssueList = e.readIssues ?? [];
+    const readIssueList = (e.readIssues ?? []).filter((h) => keep(h.type === "syntax" ? "syntax" : h.type === "import" ? "import" : "route_path", [h], () => ({ line: h.line, ...(h.type === "syntax" ? {} : { call: h.detail }) })).length > 0);
     if (readIssueList.length) {
       signals.readIssues = { ok: e.imports.length, total: e.imports.length + readIssueList.length };
       const ofType = (t: string) => readIssueList.filter((h) => h.type === t);
       const syntaxIssues = ofType("syntax"), imp = ofType("import"), paths = [...ofType("path"), ...ofType("prefix")];
       if (syntaxIssues.length) {
         gaps.push(`${howMany(syntaxIssues.length, "syntax error", "syntax errors")} (${lines(syntaxIssues.map((h) => h.line))}): the file was read only in part, what comes after may be missing`);
-        task("readIssues", "person", `${howMany(syntaxIssues.length, "syntax error", "syntax errors")}: the parser read the file only in part`, "Fix the code (or check it is not a template or another dialect): until then what the file does is only partly in the graph.", syntaxIssues.map((h) => h.line));
+        task("readIssues", "syntax", "person", `${howMany(syntaxIssues.length, "syntax error", "syntax errors")}: the parser read the file only in part`, "Fix the code (or check it is not a template or another dialect): until then what the file does is only partly in the graph.", syntaxIssues.map((h) => ({ line: h.line })));
       }
       if (imp.length) {
         gaps.push(`${howMany(imp.length, "import of the repo", "imports of the repo")} that ${imp.length === 1 ? "does" : "do"} not resolve (${lines(imp.map((h) => h.line))}): ${imp.map((h) => h.detail.replace(/^.*: /, "")).join(", ")}`);
-        task("readIssues", "agent", `${howMany(imp.length, "import", "imports")} that should go to a file of the repo and do not resolve: what they bring is not linked`, HOW_TO_RESOLVE.readIssues, imp.map((h) => h.line));
+        task("readIssues", "import", "agent", `${howMany(imp.length, "import", "imports")} that should go to a file of the repo and do not resolve: what they bring is not linked`, HOW_TO_RESOLVE.readIssues, imp.map((h) => ({ line: h.line, call: h.detail })));
       }
       if (paths.length) {
         gaps.push(`${howMany(paths.length, "route path or prefix", "route paths or prefixes")} that could not be read (${lines(paths.map((h) => h.line))})`);
-        task("readIssues", "agent", `${howMany(paths.length, "route path or mount prefix", "route paths or mount prefixes")} the parser could not evaluate: ${paths.map((h) => h.detail).join("; ")}`, "Read how the path is built and declare the endpoint with an extractor (`flowbrain coverage --guide`), with the full path.", paths.map((h) => h.line));
+        task("readIssues", "route_path", "agent", `${howMany(paths.length, "route path or mount prefix", "route paths or mount prefixes")} the parser could not evaluate: ${paths.map((h) => h.detail).join("; ")}`, "Read how the path is built and declare the endpoint with an extractor (`flowbrain coverage --guide`), with the full path.", paths.map((h) => ({ line: h.line, call: h.detail })));
       }
     }
 
     const pa = screens.get(file);
     if (pa) {
-      signals.screens = { ok: pa.total - pa.silent.length, total: pa.total };
-      if (pa.silent.length) gaps.push(`${howMany(pa.silent.length, "screen", "screens")} without detected HTTP calls (${pa.silent.sort(cmp).slice(0, 4).join(", ")}${pa.silent.length > 4 ? "…" : ""})`);
-      if (pa.silent.length) task("screens", "agent", `${howMany(pa.silent.length, "screen", "screens")} with no visible call to the back end (${pa.silent.slice(0, 4).join(", ")}${pa.silent.length > 4 ? "…" : ""})`, "Find how it requests its data (a store, a hook, its own client) and teach it to the index.");
+      const ids = keep("silent_screen", pa.ids, (x) => ({ node: x })), silent = ids.map((x) => String(ctx.node.get(x)?.attributes["path"] ?? x)), screensTotal = pa.total - (pa.ids.length - ids.length);
+      if (screensTotal > 0) signals.screens = { ok: pa.total - pa.ids.length, total: screensTotal };
+      if (silent.length) gaps.push(`${howMany(silent.length, "screen", "screens")} without detected HTTP calls (${silent.sort(cmp).slice(0, 4).join(", ")}${silent.length > 4 ? "…" : ""})`);
+      if (silent.length) task("screens", "silent_screen", "agent", `${howMany(silent.length, "screen", "screens")} with no visible call to the back end (${silent.slice(0, 4).join(", ")}${silent.length > 4 ? "…" : ""})`, "Find how it requests its data (a store, a hook, its own client) and teach it to the index.", ids.map((node) => ({ node })));
     }
 
     // Without any relation to measure, fidelity is uncertain: there is nothing to say how much was understood.
-    if (!Object.keys(signals).length) {
+    if (!Object.keys(signals).length && !excluded.length) {
       uncertain.push({ file: file, reason: e.symbols.length ? "no_relations" : "none", language: language, layer: layerOf(file), features: featsOf.get(file) ?? [] });
       continue;
     }
@@ -440,17 +537,66 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
         for (const w of ix.wrappers.get(ep) ?? []) add(w.origin === "profile" ? "profile" : "text");
       }
     }
-    const coverage = Math.round((100 * sum) / weight);
-    files.push({ file: file, score: coverage, coverage: coverage, confidence: originConfidence(byOrigin), byOrigin: byOrigin, language: language, layer: layerOf(file), features: featsOf.get(file) ?? [], signals, gaps: gaps, tasks: tasks, ...(!theirs.length && hasFeatures && !mark ? { unassigned: true as const } : {}) });
+    // With everything it had left out, nothing is missing.
+    const coverage = weight ? Math.round((100 * sum) / weight) : 100;
+    files.push({ file: file, score: coverage, coverage: coverage, confidence: originConfidence(byOrigin), byOrigin: byOrigin, language: language, layer: layerOf(file), features: featsOf.get(file) ?? [], signals, gaps: gaps, tasks: tasks, ...(external.has(file) ? { external: external.get(file)!.map((x) => { const s = lineSymbol(e, x.line!)?.name; return s ? { ...x, symbol: s } : x; }) } : {}), ...(e.library?.length ? { library: e.library.map((x) => ({ line: x.line, symbol: x.from, call: x.call, ...(x.library ? { library: x.library } : {}) })) } : {}), ...(excluded.length ? { excluded } : {}), ...(!theirs.length && hasFeatures && !mark ? { unassigned: true as const } : {}) });
   }
 
   const notProduct = marks.map((m) => ({ ...m, files: masked.get(m.entry) ?? 0 })).sort((a, b) => cmp(a.entry, b.entry));
-  return { files: files, uncertain: uncertain, unassigned: recommend(ctx, loose, featsOf), notProduct: notProduct };
+  // The configuration and the start-up are nobody's by definition: they are not asked for an owner.
+  const usage = usersOf(ctx);
+  const draws = new Set(screens.keys());
+  // The `GET /health` a server answers from its start-up says it is alive: it is not product. If it reads data, it is.
+  const serves = (file: string) => {
+    const e = entries.get(file);
+    return !!e && (e.total > e.noTarget.length || e.noTarget.some((x) => !ALIVE.test(x)));
+  };
+  const architecture = architectureFiles(ctx, loose.filter((x) => !isProduct(x.file)), usage, (file) => serves(file) || draws.has(file), (file) => pending.has(file));
+  const apart = new Set(architecture.map((x) => x.file));
+  for (const f of files) if (f.unassigned && apart.has(f.file)) delete f.unassigned;
+  const unassigned = recommend(ctx, loose.filter((x) => !apart.has(x.file)), featsOf, usage).map((x) => (isProduct(x.file) ? { ...x, relisted: true as const } : x));
+  return { files: files, uncertain: uncertain, unassigned: unassigned, architecture: architecture, notProduct: notProduct };
+}
+
+const ALIVE = /^(GET|HEAD) (\/|\/(?:[\w-]+\/)*(health|healthz|healthcheck|health-check|ping|live|livez|liveness|ready|readyz|readiness|status|version))\/?$/i;
+
+/** Does the file itself read data or call a service? */
+const reachesOut = (ctx: Context, file: string) => {
+  const d = ctx.code!.byFile.get(file);
+  return !!d && d.calls + d.accesses + d.noPage.length > 0;
+};
+
+/**
+ * Among the files without an owner, the architecture. The name proposes and the index decides: one that the product uses, that
+ * serves an endpoint or that draws a screen is product, whatever its name; and what starts the app stays listed if it also reads
+ * data or calls a service. A configuration that only other architecture uses (`vitest.config.ts` imports `vite.config.ts`) is one too.
+ */
+function architectureFiles(ctx: Context, loose: Array<{ file: string; layer: string }>, { users, barrels }: Usage, product: (file: string) => boolean, calls: (file: string) => boolean): ArchitectureFile[] {
+  const structure = ctx.code!.structure;
+  const out = new Map<string, ArchitectureFile>();
+  for (const { file, layer } of loose) {
+    const i = file.indexOf(":"), repo = file.slice(0, i);
+    const is = architectureOf(file.slice(i + 1), { symbols: structure.get(file)?.symbols ?? [], layer: layer as Layer, exists: (path) => structure.has(`${repo}:${path}`) });
+    if (!is || product(file)) continue;
+    // An `index.tsx` that only imports starts a React app; an `index.ts` that only imports is a barrel.
+    if (is.role === "start" && ((barrels.has(file) && !/\.[jt]sx$/.test(file)) || calls(file) || reachesOut(ctx, file))) continue;
+    out.set(file, { file, ...is });
+  }
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const [file, x] of out) {
+      const using = [...(users.get(file) ?? [])].filter((k) => !IS_TEST.test(k.slice(k.indexOf(":") + 1)));
+      if (x.role === "start" ? using.length : using.some((k) => !out.has(k))) changed = out.delete(file);
+    }
+  }
+  return [...out.values()].sort((a, b) => cmp(a.file, b.file));
 }
 
 const USED_BY_WEIGHT = 3, USES_WEIGHT = 2, ENDPOINT_WEIGHT = 4, NEIGHBOR_WEIGHT = 1, UP_NEIGHBOR_WEIGHT = 0.5, NEIGHBORS_CAP = 5;
 /** The second candidate gathers at most this part of the first's points: the first wins clearly. */
 const CLEAR_MARGIN = 0.5;
+/** A start file is at the root or right below it (`src/main.ts`): deeper, an `app.ts` is any other piece. */
+const START_DEPTH = 2;
 /** The second gathers this part or more: they are almost tied, the margin is small. */
 const SMALL_MARGIN = 0.8;
 
@@ -462,11 +608,13 @@ const SMALL_MARGIN = 0.8;
  * - `low`: it is voted only by folder neighbors (NEIGHBOR_WEIGHT or UP_NEIGHBOR_WEIGHT), who say where the
  *   file is and not what it does; or the second gathers SMALL_MARGIN of its points or more (almost a tie).
  * - `medium`: the rest, such as direct votes with a second that is not far behind, or direct ones that alone are not enough.
+ *   Also when nobody of the feature uses it and it is only known that it uses the feature (`onlyUses`): a screen that shows
+ *   the user's name uses the account, and is not the account's.
  */
-export function confidenceOf(first: { direct: number; points: number }, second: { points: number } | undefined): Confidence {
+export function confidenceOf(first: { direct: number; points: number; onlyUses?: boolean }, second: { points: number } | undefined): Confidence {
   const other = second?.points ?? 0;
   if (!first.direct || other >= SMALL_MARGIN * first.points) return "low";
-  if (first.direct > other && other <= CLEAR_MARGIN * first.points) return "high";
+  if (!first.onlyUses && first.direct > other && other <= CLEAR_MARGIN * first.points) return "high";
   return "medium";
 }
 
@@ -474,7 +622,7 @@ export function confidenceOf(first: { direct: number; points: number }, second: 
 function reasonInEnglish(s: RecommendationSignal, feat: string): string {
   switch (s.type) {
     case "endpoints": return `serves ${howMany(s.count, "endpoint", "endpoints")} called by ${feat}`;
-    case "used_by": return `imported by ${howMany(s.count, "file", "files")} of ${feat}`;
+    case "used_by": return `used by ${howMany(s.count, "file", "files")} of ${feat}`;
     case "uses": return `imports ${howMany(s.count, "file", "files")} of ${feat}`;
     case "neighbors": return `${howMany(s.count, "folder neighbor belongs", "folder neighbors belong")} to ${feat}`;
     case "up": return `${howMany(s.count, "file", "files")} in ${s.folder}/ ${s.count === 1 ? "belongs" : "belong"} to ${feat}`;
@@ -483,12 +631,47 @@ function reasonInEnglish(s: RecommendationSignal, feat: string): string {
 
 /**
  * To each file without an owner, the feature with the most hints. From strongest to weakest: it serves an endpoint that a
- * feature calls; files of a feature import it; it imports files of a feature; its folder neighbors
+ * feature calls; files of a feature use it (`usersOf`); it imports files of a feature; its folder neighbors
  * (or those of the folder above) belong to a feature. If two or more features use it and none
  * gathers 60% of the uses, none is recommended: it is shared code. Each recommended one carries its confidence
  * (`confidenceOf`) and its reason in two forms: the English text and the signals, so the viewer says it in its language.
  */
-function recommend(ctx: Context, loose: Array<{ file: string; language: string; layer: string }>, featsOf: Map<string, string[]>): UnassignedFile[] {
+/** A file that only gathers and re-exports others: `index.ts`, `__init__.py`, `mod.rs`, or any one with imports and nothing of its own. */
+const BARREL_NAME = /^(index|__init__|mod|lib|public[-_]api|exports?)\.[^.]+$/i;
+const CONFIG_NAME = /(\.config\.[^.]+$|^\.[\w-]+rc(\.[^.]+)?$|\.(json|ya?ml|toml|ini|cfg|properties)$)/i;
+const START_NAME = /^(main|index|app|server|bootstrap|program|startup|manage|wsgi|asgi|application|cmd|cli)\.[^.]+$/i;
+
+interface Usage {
+  users: Map<string, Set<string>>;
+  barrels: Set<string>;
+}
+
+/**
+ * Who really uses each file. Importing a barrel says nothing about which of the files behind it is used (one that everybody
+ * imports would make all of them everybody's, and one that nobody else imports, nobody's): there, what counts is who names or
+ * calls what the file declares. A direct import counts by itself.
+ */
+function usersOf(ctx: Context): Usage {
+  const structure = ctx.code!.structure, users = new Map<string, Set<string>>(), barrels = new Set<string>();
+  const imported = new Set([...structure].flatMap(([k, e]) => e.imports.map((i) => `${k.slice(0, k.indexOf(":"))}:${i}`)));
+  for (const [k, e] of structure) {
+    if (e.symbols.length || e.invokes.length || e.references?.length || !e.imports.length) continue;
+    if (BARREL_NAME.test(k.slice(Math.max(k.lastIndexOf("/"), k.indexOf(":")) + 1)) || imported.has(k)) barrels.add(k);
+  }
+  const add = (target: string, from: string) => {
+    if (target !== from) (users.get(target) ?? users.set(target, new Set()).get(target)!).add(from);
+  };
+  for (const [k, e] of structure) {
+    if (barrels.has(k)) continue;
+    const repo = k.slice(0, k.indexOf(":"));
+    for (const i of e.imports) add(`${repo}:${i}`, k);
+    for (const i of e.invokes) add(`${repo}:${i.file}`, k);
+    for (const i of e.references ?? []) add(`${repo}:${i.file}`, k);
+  }
+  return { users, barrels };
+}
+
+function recommend(ctx: Context, loose: Array<{ file: string; language: string; layer: string }>, featsOf: Map<string, string[]>, { users: usersByFile, barrels }: Usage): UnassignedFile[] {
   const ix = ctx.code!;
   const name = (id: string) => ctx.node.get(id)?.name ?? id;
   const foldersOf = (file: string) => {
@@ -496,8 +679,7 @@ function recommend(ctx: Context, loose: Array<{ file: string; language: string; 
     for (let i = file.lastIndexOf("/"); i > file.indexOf(":"); i = file.lastIndexOf("/", i - 1)) out.push(file.slice(0, i));
     return out;
   };
-  // Who imports whom, and which folders have some owned file inside.
-  const importedBy = new Map<string, string[]>();
+  // Who uses whom, and which folders have some owned file inside.
   const byFolder = new Map<string, Map<string, number>>();
   const withOwner = new Set<string>();
   for (const [k, feats] of featsOf) {
@@ -507,8 +689,6 @@ function recommend(ctx: Context, loose: Array<{ file: string; language: string; 
       const m = byFolder.get(cs[0]) ?? byFolder.set(cs[0], new Map()).get(cs[0])!;
       for (const f of feats) m.set(f, (m.get(f) ?? 0) + 1);
     }
-    const repo = k.slice(0, k.indexOf(":"));
-    for (const i of ix.structure.get(k)?.imports ?? []) (importedBy.get(`${repo}:${i}`) ?? importedBy.set(`${repo}:${i}`, []).get(`${repo}:${i}`)!).push(k);
   }
   // Endpoints served in each file and which features call them (from their screens or their code).
   const endpointsOf = new Map<string, string[]>();
@@ -521,11 +701,17 @@ function recommend(ctx: Context, loose: Array<{ file: string; language: string; 
     for (const ep of [...f.uses.flatMap((u) => (u.endpoint ? [u.endpoint] : [])), ...f.screens.flatMap((x) => x.endpoints)]) (call.get(ep) ?? call.set(ep, new Set()).get(ep)!).add(f.id);
   }
 
-  return loose.map(({ file: file, language: language, layer: layer }) => {
+  /** The features that use each shared file, and the ones whose recommendation nobody's use backs (it can turn out to be shared). */
+  const sharedBy = new Map<string, Set<string>>(), weak = new Set<string>();
+  const out = loose.map(({ file: file, language: language, layer: layer }): UnassignedFile => {
     const repo = file.slice(0, file.indexOf(":"));
     const count = new Map<string, { usedBy: number; uses: number; endpoints: number; neighbors: number; up: number; folder: string }>();
     const countOf = (id: string) => count.get(id) ?? count.set(id, { usedBy: 0, uses: 0, endpoints: 0, neighbors: 0, up: 0, folder: "" }).get(id)!;
-    for (const k of importedBy.get(file) ?? []) for (const f of featsOf.get(k) ?? []) countOf(f).usedBy++;
+    const everyone = [...(usersByFile.get(file) ?? [])].sort(cmp), isTest = (k: string) => IS_TEST.test(k.slice(k.indexOf(":") + 1));
+    const using = everyone.filter((k) => !isTest(k)), tests = everyone.length - using.length;
+    for (const k of using) for (const f of featsOf.get(k) ?? []) countOf(f).usedBy++;
+    const base = file.slice(Math.max(file.lastIndexOf("/"), file.indexOf(":")) + 1), depth = file.split("/").length;
+    const role: UnassignedRole | undefined = barrels.has(file) ? "barrel" : using.length ? undefined : CONFIG_NAME.test(base) ? "config" : START_NAME.test(base) && depth <= START_DEPTH ? "start" : "unused";
     for (const i of ix.structure.get(file)?.imports ?? []) for (const f of featsOf.get(`${repo}:${i}`) ?? []) countOf(f).uses++;
     for (const ep of new Set(endpointsOf.get(file) ?? [])) for (const f of call.get(ep) ?? []) countOf(f).endpoints++;
     const [own, up] = foldersOf(file);
@@ -542,6 +728,7 @@ function recommend(ctx: Context, loose: Array<{ file: string; language: string; 
         ].slice(0, 2);
         return {
           id,
+          onlyUses: !c.endpoints && !c.usedBy,
           direct: ENDPOINT_WEIGHT * c.endpoints + USED_BY_WEIGHT * c.usedBy + USES_WEIGHT * c.uses,
           points: ENDPOINT_WEIGHT * c.endpoints + USED_BY_WEIGHT * c.usedBy + USES_WEIGHT * c.uses + NEIGHBOR_WEIGHT * Math.min(c.neighbors, NEIGHBORS_CAP) + UP_NEIGHBOR_WEIGHT * Math.min(c.up, NEIGHBORS_CAP),
           reason: signals.map((s) => reasonInEnglish(s, name(id))).join("; "),
@@ -549,20 +736,44 @@ function recommend(ctx: Context, loose: Array<{ file: string; language: string; 
         };
       })
       .sort((a, b) => b.points - a.points || cmp(a.id, b.id));
+    // What starts or configures the app belongs to no feature, whatever it imports or has next to it.
+    const none = (role === "config" || (role === "start" && !reachesOut(ctx, file))) && !endpointsOf.has(file);
     const uses = [...count.values()].reduce((n, c) => n + c.usedBy, 0);
     const users = [...count.entries()].filter(([, c]) => c.usedBy);
     const shared = users.length >= 2 && Math.max(...users.map(([, c]) => c.usedBy)) < 0.6 * uses;
     const [first, ...rest] = candidates;
+    if (shared) sharedBy.set(file, new Set(users.map(([id]) => id)));
+    else if (!none && (!first || first.onlyUses || role === "barrel")) weak.add(file);
     return {
       file: file,
       language: language,
       layer: layer,
-      ...(first && !shared ? { recommended: { id: first.id, reason: first.reason, signals: first.signals, confidence: confidenceOf(first, rest[0]) } } : {}),
-      others: (shared ? candidates : rest).filter((c) => !first || c.points >= 0.4 * first.points).slice(0, 2).map((c) => ({ id: c.id, reason: c.reason, signals: c.signals })),
+      ...(first && !shared && !none ? { recommended: { id: first.id, reason: first.reason, signals: first.signals, confidence: confidenceOf(first, rest[0]) } } : {}),
+      others: (none ? [] : shared ? candidates : rest).filter((c) => !first || c.points >= 0.4 * first.points).slice(0, 2).map((c) => ({ id: c.id, reason: c.reason, signals: c.signals })),
       ...(shared ? { shared: { features: users.length } } : {}),
       freeFolder: !!own && !withOwner.has(own),
+      ...(everyone.length ? { usedBy: { files: using, tests, features: users.map(([id, c]) => ({ id, files: c.usedBy })).sort((a, b) => b.files - a.files || cmp(a.id, b.id)) } } : {}),
+      ...(role ? { role } : {}),
     };
   });
+  // What only shared code uses is shared too, and so is what gathers it: until nothing changes.
+  const byFile = new Map(out.map((x) => [x.file, x]));
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const file of weak) {
+      const x = byFile.get(file)!, repo = file.slice(0, file.indexOf(":"));
+      const around = x.role === "barrel" ? ix.structure.get(file)!.imports.map((i) => `${repo}:${i}`).filter((i) => sharedBy.has(i)) : (x.usedBy?.files ?? []);
+      if (!around.length || !around.every((i) => sharedBy.has(i))) continue;
+      const feats = new Set(around.flatMap((i) => [...sharedBy.get(i)!]));
+      sharedBy.set(file, feats);
+      weak.delete(file);
+      delete x.recommended;
+      x.others = [];
+      x.shared = { features: feats.size, through: true };
+      changed = true;
+    }
+  }
+  return out;
 }
 
 /** How the agent resolves an unresolved dynamic dispatch (in any language). */
@@ -571,8 +782,8 @@ export const HOW_TO_RESOLVE_DISPATCH =
 
 /** How the agent resolves each type of gap. Used by the CLI and MCP plan, and the one the viewer builds. */
 export const HOW_TO_RESOLVE: Record<Signal, string> = {
-  calls: "Open the file at the given line, identify which concrete method the call goes to and declare it in the brain's `calls.yaml`, section `calls`: `{ from: \"repo:path#Symbol\", line: N, toward: \"repo:path#Class.method\", origin: \"model\" }`. `flowbrain calls` lists the calls with their candidates.",
-  http: "Open the file at the given line and rebuild the path by reading where the URL comes from. Declare it in `calls.yaml`, section `http`: `{ from: \"repo:path#Symbol\", line: N, method: \"GET\", path: \"/path/{id}\", origin: \"model\" }`. If the path was already read and nobody serves it, check with `flowbrain drift` whether the endpoint exists in another form or belongs to an unindexed service.",
+  calls: "Open the file at the given line, identify which concrete method the call goes to and declare it in the brain's `calls.yaml`, section `calls`: `{ from: \"repo:path#Symbol\", line: N, toward: \"repo:path#Class.method\", origin: \"model\" }`. `flowbrain calls` lists the calls with their candidates. If it is a method of a library or of the language's runtime (there is no code of the project behind it), declare it in the section `libraries` instead: `{ from: \"repo:path#Symbol\", call: \"res.cookie\", library: \"express\", origin: \"model\" }`, with `call` exactly as the gap gives it.",
+  http: "Open the file at the given line and rebuild the path by reading where the URL comes from. Declare it in `calls.yaml`, section `http`: `{ from: \"repo:path#Symbol\", line: N, method: \"GET\", path: \"/path/{id}\", origin: \"model\" }`. If the path was already read and nobody serves it, check with `flowbrain drift` whether the endpoint exists in another form or belongs to an unindexed service. If it goes to a service outside the project (a provider, another team's system), do not declare a path for it: say which service it is and what tells you so in your answer, and a person confirms it (`external:` in `flowbrain.yaml`, or «It is an external service» in the viewer).",
   data: "For a table without a page, create its page in the brain (use an existing table page as a model). For accesses without columns, the index cannot read how this code names the columns: follow `flowbrain coverage --guide` and write or adjust an extractor.",
   inputs: "Run `flowbrain flow \"METHOD /path\"` to see where the flow stops. It is almost always an unresolved call along the way: declare it in `calls.yaml` (section `calls`). If the endpoint really touches no data or other services, note it and move on.",
   contract: "The index could not read what the endpoint returns. Follow `flowbrain coverage --guide` to teach it to read this framework's response type with an extractor.",
@@ -682,12 +893,24 @@ function callsOrigin(ctx: Context): Record<string, number> {
 
 export function fidelity(ctx: Context, params: FidelityParams = {}) {
   const p: FidelityParams = params.signal && LEGACY_SIGNALS[params.signal] ? { ...params, signal: LEGACY_SIGNALS[params.signal]! } : params;
-  const { files: files, uncertain: uncertain, unassigned: loose } = filesFidelity(ctx, p.cross ? { cross: p.cross } : {});
+  const { files: files, uncertain: uncertain, unassigned: loose } = filesFidelity(ctx, { ...(p.cross ? { cross: p.cross } : {}), ...(p.answered ? { answered: p.answered } : {}) });
 
+  // What each gap's method is used for, for the files shown: who calls it and which endpoints and screens get there.
+  const uses = new Map<string, UsedBy>();
+  const use = (file: string, x: GapPlace) => {
+    if (!x.symbol) return {};
+    const k = `${file}#${x.symbol}`;
+    return { usedBy: uses.get(k) ?? uses.set(k, usedBySymbol(ctx, k)).get(k)! };
+  };
   if (p.file) {
     const q = p.file.replace(/#.*$/, "");
     const hits = files.filter((a) => a.file === q || a.file.endsWith(`:${q}`) || a.file.endsWith(`/${q}`));
-    if (hits.length === 1) return { tool: "fidelity", ...hits[0]!, whatItMeasures: Object.fromEntries(Object.keys(hits[0]!.signals).map((s) => [s, WHAT_IT_MEASURES[s as Signal]])) };
+    if (hits.length === 1) return {
+      tool: "fidelity", ...hits[0]!,
+      tasks: hits[0]!.tasks.map((t) => ({ ...t, places: t.places.map((x) => ({ ...x, ...use(hits[0]!.file, x) })) })),
+      ...(hits[0]!.external ? { external: hits[0]!.external.map((x) => ({ ...x, ...use(hits[0]!.file, x) })) } : {}),
+      ...(hits[0]!.library ? { library: hits[0]!.library.map((x) => ({ ...x, ...use(hits[0]!.file, x) })) } : {}),
+      whatItMeasures: Object.fromEntries(Object.keys(hits[0]!.signals).map((s) => [s, WHAT_IT_MEASURES[s as Signal]])) };
     const inc = uncertain.filter((a) => a.file === q || a.file.endsWith(`:${q}`) || a.file.endsWith(`/${q}`));
     if (inc.length === 1) return { tool: "fidelity", file: inc[0]!.file, score: null, uncertain: true, reason: `uncertain fidelity: ${WHY_UNCERTAIN[inc[0]!.reason]}`, ...(inc[0]!.features.length ? { features: inc[0]!.features } : {}) };
     throw new QueryError(hits.length ? "invalid_parameter" : "unknown_node", hits.length ? `several files match ${p.file}: ${hits.slice(0, 6).map((a) => a.file).join(", ")}` : `no indexed file matches ${p.file}`);
@@ -762,11 +985,20 @@ export function fidelity(ctx: Context, params: FidelityParams = {}) {
     files: { measured: files.length, uncertain: uncertain.length, full: files.filter((a) => a.score === 100).length, unassigned: loose.length, noLayer: withoutLayer },
     distribution: Object.fromEntries(SEGMENTS.map(([k, a, b]) => [k, files.filter((x) => x.score >= a && x.score <= b).length])),
     bySignal: bySignal,
+    // Calls that leave the project: a person said where to, so they are not gaps (dec. 374).
+    ...(files.some((a) => a.external) ? { externalServices: files.flatMap((a) => (a.external ?? []).map(({ line, ...x }) => ({ ev: `${a.file}#L${line}`, ...x }))) } : {}),
+    ...(files.some((a) => a.library) ? { libraryCalls: files.flatMap((a) => (a.library ?? []).map(({ line, ...x }) => ({ ev: `${a.file}#L${line}`, ...x }))) } : {}),
+    // What a person left out of the analysis: it is no gap, do not try to close it (dec. 409).
+    ...(files.some((a) => a.excluded) ? { excluded: files.flatMap((a) => (a.excluded ?? []).map((x) => ({ file: a.file, ...x }))) } : {}),
     byFeature: group(files, (a) => (a.features.length ? a.features : ["none"])),
     byLayer: group(files, (a) => [a.layer]),
     byLanguage: group(files, (a) => [a.language]),
     ...(hasFilter ? { filter: { match: filtered.length, score: average(filtered) } } : {}),
-    list: filtered.slice(0, limit).map((a) => ({ file: a.file, score: a.score, confidence: a.confidence, ...(a.features.length ? { features: a.features } : {}), gaps: a.gaps })),
+    list: filtered.slice(0, limit).map((a) => ({
+      file: a.file, score: a.score, confidence: a.confidence, ...(a.features.length ? { features: a.features } : {}), gaps: a.gaps,
+      // Where each gap is: the line and its method, what is called there, and the table, endpoint or screen it is about (dec. 372).
+      ...(a.tasks.some((t) => t.places.length) ? { where: a.tasks.filter((t) => t.places.length).map((t) => ({ signal: t.signal, kind: t.kind, places: t.places.map((x) => ({ ...x, ...use(a.file, x) })) })) } : {}),
+    })),
     ...(filtered.length > limit ? { omittedList: filtered.length - limit } : {}),
     notices: [
       ...(uncertain.length ? [`${uncertain.length} files with uncertain fidelity: the index found no relation to measure in them. They have no score and do not enter the average. \`inciertos: true\` lists them`] : []),
@@ -796,14 +1028,20 @@ export interface UnassignedParams {
 const NOT_PRODUCT_FILE_TEXT = "the brain's not-product.yaml";
 
 export const HOW_TO_ASSIGN =
-  "To assign: add `repo:path` (the file, or the folder if `freeFolder`) to the `code` list in the frontmatter of the feature page and compile. The recommendation is a hint: open the file before deciding. `shared` (shared) code does not go to a feature: it goes to the `code` of a `lib` page (common code) or stays unassigned. If no feature covers it, propose a new one with `flowbrain feature --guide`. If it is not product code (tests, configuration, scripts, generated), add it to the `not_product` list of the brain's `not-product.yaml` (`entrada: repo:path`, `motivo: test | config | script | generado | otro`) so it stops being listed.";
+  "To assign: add `repo:path` (the file, or the folder if `freeFolder`) to the `code` list in the frontmatter of the feature page and compile. The recommendation is a hint: open the file before deciding. `shared` (shared) code does not go to a feature: it goes to the `code` of a `lib` page (common code) or stays unassigned. If no feature covers it, propose a new one with `flowbrain feature --guide`. `role`: `barrel` only re-exports others (it goes where they go); `unused` means the index sees nobody using it: search for its names before saying it is left over (a call outside any function or a dynamic import may not be seen), and report it, do not delete it; `config` and `start` are named like configuration or start-up but were not recognized as such (no known tool reads it, or it also reads data or calls a service): open the file to decide. What was recognized comes in `architecture`: it is no part of the product and needs no feature. If it is not product code (tests, configuration, scripts, generated), add it to the `not_product` list of the brain's `not-product.yaml` (`entry: repo:path`, `reason: test | config | script | generated | other`) so it stops being listed; if a file of `architecture` is product, assign it to its feature like any other.";
+
+const byReader = (xs: ArchitectureFile[]) => {
+  const out: Record<string, string[]> = {};
+  for (const x of xs) (out[x.role === "start" ? "start-up" : x.by] ??= []).push(x.file);
+  return out;
+};
 
 /**
  * Files that belong to no feature or library, grouped by folder, with the feature recommended
  * for each group and why. It is the work list to complete the feature catalog.
  */
 export function unassigned(ctx: Context, p: UnassignedParams = {}) {
-  const { unassigned: all, notProduct: notProduct } = filesFidelity(ctx);
+  const { unassigned: all, notProduct: notProduct, architecture } = filesFidelity(ctx);
   const ignored = notProduct.reduce((n, m) => n + m.files, 0);
   if (!ctx.code!.cards.size) return { tool: "unassigned", total: 0, folders: [], notices: ["the brain has no features: there is nothing to assign to. First run `flowbrain feature --guide`"] };
   const q = p.folder?.replace(/\/+$/, "");
@@ -834,7 +1072,7 @@ export function unassigned(ctx: Context, p: UnassignedParams = {}) {
         ...(id && 2 * n! > xs.length ? { recommended: { id, name: ctx.node.get(id)?.name ?? id, files: n! } } : {}),
         freeFolder: xs[0]!.freeFolder,
         ...(xs.some((x) => x.shared) ? { shared: xs.filter((x) => x.shared).length } : {}),
-        list: xs.slice(0, 8).map((x) => ({ file: x.file, ...(x.recommended ? { recommended: x.recommended.id, reason: x.recommended.reason, confidence: x.recommended.confidence } : {}), ...(x.others.length ? { others: x.others.map((o) => o.id) } : {}), ...(x.shared ? { shared: `used by ${x.shared.features} features` } : {}) })),
+        list: xs.slice(0, 8).map((x) => ({ file: x.file, ...(x.recommended ? { recommended: x.recommended.id, reason: x.recommended.reason, confidence: x.recommended.confidence } : {}), ...(x.others.length ? { others: x.others.map((o) => o.id) } : {}), ...(x.shared ? { shared: x.shared.through ? `reaches ${x.shared.features} features through other shared code` : `used by ${x.shared.features} features` } : {}), ...(x.usedBy?.files.length ? { usedByFiles: x.usedBy.files.length } : {}), ...(x.role ? { role: x.role } : {}) })),
         ...(xs.length > 8 ? { moreFiles: xs.length - 8 } : {}),
       };
     })
@@ -846,14 +1084,19 @@ export function unassigned(ctx: Context, p: UnassignedParams = {}) {
     withRecommendation: all.filter((a) => a.recommended).length,
     shared: all.filter((a) => a.shared).length,
     noHint: all.filter((a) => !a.recommended && !a.shared).length,
+    // What each one is, when the code says so: `unused` may be left over; `config` and `start` are not product.
+    ...(all.some((a) => a.role) ? { byRole: Object.fromEntries((["unused", "start", "config", "barrel"] as const).map((k) => [k, all.filter((a) => a.role === k).length])) } : {}),
     ...(q || p.feature ? { filter: { match: filtered.length } } : {}),
     folders: folders.slice(0, limit),
     ...(folders.length > limit ? { omittedFolders: folders.length - limit } : {}),
     // What is marked as not product (`not-product.yaml`): it is not listed, but how much it is is stated and it can be undone.
     ignored: ignored,
     ...(notProduct.length ? { notProduct: notProduct.map((m) => ({ entry: m.entry, reason: m.reason, files: m.files })) } : {}),
+    // Configuration and start-up, recognized by themselves: by who reads each one.
+    ...(architecture.length ? { architecture: { files: architecture.length, by: byReader(architecture) } } : {}),
     notices: [
-      ...(all.length ? [HOW_TO_ASSIGN] : [ignored ? "every other file in the index belongs to some feature or library" : "every file in the index belongs to some feature or library"]),
+      ...(architecture.length ? [`${howMany(architecture.length, "file is", "files are")} not listed because ${architecture.length === 1 ? "it is" : "they are"} configuration or start-up, not product: see \`architecture\``] : []),
+      ...(all.length ? [HOW_TO_ASSIGN] : [ignored || architecture.length ? "every other file in the index belongs to some feature or library" : "every file in the index belongs to some feature or library"]),
       ...(notProduct.length ? [`${ignored} ${ignored === 1 ? "file is" : "files are"} not listed because ${notProduct.length === 1 ? "an entry" : `${notProduct.length} entries`} of ${NOT_PRODUCT_FILE_TEXT} ${notProduct.length === 1 ? "marks it" : "mark them"} as not product code (tests, configuration, scripts, generated); see \`notProduct\`. To list them again, remove the entry (or use «Undo» in the viewer)`] : []),
     ],
   };

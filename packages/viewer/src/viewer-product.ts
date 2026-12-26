@@ -1,3 +1,5 @@
+import { CRUMBS_JS } from "./viewer-back.js";
+import { MARKDOWN_JS } from "./viewer-markdown.js";
 /**
  * The viewer's product view: feature catalog and the card of each. It runs in the browser over the
  * embedded data (`window.viewerBrain.D`); navigation by `location.hash` is in `viewer-map.ts`. No dependencies or network.
@@ -7,13 +9,13 @@
  * always as drafts in `_drafts/product/`) and, in the card, puts the button of Specifications' `write` type
  * with its same key (`write|<id>`), so it shows "✔ In the request" on both screens.
  *
- * It is plain JavaScript inside `String.raw`: no backticks or `${` (Markdown backticks go as \x60).
+ * It is plain JavaScript inside `String.raw`: no backticks or `${`.
  */
-export const PRODUCT_JS = String.raw`
+export const PRODUCT_JS = MARKDOWN_JS + String.raw`
 (function () {
   "use strict";
   var V = window.viewerBrain, D = V.D, byId = V.byId, esc = V.esc;
-  // Language (dec. 214): every visible text is built when painting with L(English, Spanish).
+${CRUMBS_JS}  // Language (dec. 214): every visible text is built when painting with L(English, Spanish).
   var L = function (en, es) { return window.brainI18n && window.brainI18n.lang === "es" ? es : en; };
   var num = function (n) { return Number(n).toLocaleString(window.brainI18n && window.brainI18n.lang === "es" ? "es" : "en"); };
   var cards = D.features || [];
@@ -32,36 +34,9 @@ export const PRODUCT_JS = String.raw`
   var hrefCard = function (id) { return "#/f/" + encodeURIComponent(id); };
   var chipFeat = function (id) { return '<a class="chip" href="' + hrefCard(id) + '">' + esc(name(id)) + "</a>"; };
 
-  // ---------- Minimal Markdown: headings, paragraphs, lists, quotes, code, bold, italic and links ----------
-  function inline(t) {
-    return t
-      .replace(/\x60([^\x60]+)\x60/g, "<code>$1</code>")
-      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/(^|[\s(])_([^_]+)_(?=[\s).,;:]|$)/g, "$1<em>$2</em>")
-      .replace(/\[([^\]]+)\]\(((?:https?:\/\/|#)[^)\s]+)\)/g, '<a href="$2">$1</a>');
-  }
+  // The page's own title and the notice of a draft are not part of its text.
   function markdown(md) {
-    var out = [], paragraph = [], list = "";
-    function closeParagraph() { if (paragraph.length) { out.push("<p>" + inline(esc(paragraph.join(" "))) + "</p>"); paragraph = []; } }
-    function close() { closeParagraph(); if (list) { out.push("</" + list + ">"); list = ""; } }
-    function item(type, text) {
-      closeParagraph();
-      if (list !== type) { if (list) out.push("</" + list + ">"); out.push("<" + type + ">"); list = type; }
-      out.push("<li>" + inline(esc(text)) + "</li>");
-    }
-    md.split("\n").forEach(function (l) {
-      var m;
-      if (/^#\s/.test(l) || /^>\s*(Borrador generado|Draft generated)/.test(l)) return close();
-      if ((m = /^(#{2,4})\s+(.*)$/.exec(l))) { close(); var h = "h" + (m[1].length + 1); out.push("<" + h + ">" + inline(esc(m[2])) + "</" + h + ">"); return; }
-      if ((m = /^\s*[-*]\s+(.*)$/.exec(l))) return item("ul", m[1]);
-      if ((m = /^\s*\d+[.)]\s+(.*)$/.exec(l))) return item("ol", m[1]);
-      if ((m = /^>\s?(.*)$/.exec(l))) { close(); out.push("<blockquote>" + inline(esc(m[1])) + "</blockquote>"); return; }
-      if (l.trim() === "") return close();
-      if (list) { out.push("</" + list + ">"); list = ""; }
-      paragraph.push(l.trim());
-    });
-    close();
-    return out.join("");
+    return window.viewerMarkdown(md.split("\n").filter(function (l) { return !/^#\s/.test(l) && !/^>\s*(Borrador generado|Draft generated)/.test(l); }).join("\n"));
   }
 
   // ---------- Data it touches: its own and that of the features it uses ----------
@@ -92,7 +67,17 @@ export const PRODUCT_JS = String.raw`
     });
     return order.map(function (k) { return g[k]; });
   }
-  function cardItem(group) {
+  // Its use cases as Specifications reads them: joined across brains, with whether each is met.
+  var CASES_ALL = false;
+  function casesOf(group) { var sp = window.specsBrain; return sp && sp.product ? sp.product(group[0].id) : null; }
+  function casesHtml(group, open) {
+    var P = casesOf(group);
+    if (!P || !P.cases.length) return "";
+    return '<details class="ft-cases"' + (open ? " open" : "") + "><summary>" + plural(P.cases.length, L("use case", "caso de uso"), L("use cases", "casos de uso")) + '</summary><ul class="ty-list">' + P.cases.map(function (c) {
+      return '<li><div><a class="nm" href="#/c/' + encodeURIComponent(c.k) + '">' + esc(c.name) + "</a>" + (c.who ? "<p>" + L("Who: ", "Quién: ") + esc(c.who) + "</p>" : "") + '</div><span class="ft-n">' + plural(c.rules, L("rule", "regla"), L("rules", "reglas")) + '</span><span class="fd-state ' + c.cls + '">' + esc(c.txt) + "</span></li>";
+    }).join("") + "</ul></details>";
+  }
+  function cardItem(group, open) {
     var f = group[0];
     var desc = group.map(function (x) { return (byId[x.id] || {}).r; }).filter(function (r) { return !pending(r); })[0];
     var files = 0, api = 0, tables = {}, rel = {};
@@ -113,13 +98,14 @@ export const PRODUCT_JS = String.raw`
     var bodyContent = "<h3>" + esc(name(f.id)) + "</h3>" +
       (desc ? "<p>" + esc(desc) + "</p>" : '<p class="pending">' + L("No description yet", "Sin descripción todavía") + "</p>") +
       '<div class="chips">' + chips.map(function (c) { return '<span class="chip">' + esc(c) + "</span>"; }).join("") + "</div>";
-    if (!brainOf(f.id)) return '<a class="tile" href="' + hrefCard(f.id) + '">' + bodyContent + "</a>";
-    // Several links: the card cannot be an <a> (they do not nest); the title goes to the first card.
-    return '<div class="tile">' + bodyContent.replace("<h3>" + esc(name(f.id)) + "</h3>", '<h3><a href="' + hrefCard(f.id) + '">' + esc(name(f.id)) + "</a></h3>") +
+    var go = '<a class="btn" href="' + hrefCard(f.id) + '">' + L("Open", "Abrir") + "</a>", cs = casesHtml(group, open);
+    bodyContent = bodyContent.replace("<h3>" + esc(name(f.id)) + "</h3>", '<div class="ft-top"><h3><a href="' + hrefCard(f.id) + '">' + esc(name(f.id)) + "</a></h3>" + go + "</div>");
+    if (!brainOf(f.id)) return '<section class="tile ft-feat">' + bodyContent + cs + "</section>";
+    return '<section class="tile ft-feat">' + bodyContent +
       '<div class="chips brains">' + group.map(function (x) {
         var cc = V.brainColor ? V.brainColor(brainOf(x.id)) : "";
         return '<a class="chip" href="' + hrefCard(x.id) + '" title="' + esc(name(x.id)) + '">' + (cc ? '<span class="pc" style="background:' + cc + '"></span>' : "") + esc(brainOf(x.id)) + "</a>";
-      }).join("") + "</div></div>";
+      }).join("") + "</div>" + cs + "</section>";
   }
   // The catalog uses the same filter and statistics as the other list screens (viewer-filters.ts): figures,
   // groups, search box, brain and panels. An item is a card: the same feature in all its brains.
@@ -167,7 +153,11 @@ export const PRODUCT_JS = String.raw`
   function cardsItem() {
     var list = fl.filter().map(function (x) { return x.g; }).sort(function (a, b) { return name(a[0].id).localeCompare(name(b[0].id), L("en", "es")); });
     if (!list.length) return fl.empty(itemsFu().length);
-    return fl.result(list.length) + barNoDescription() + '<div class="tiles">' + list.map(cardItem).join("") + "</div>";
+    var n = 0, many;
+    list.forEach(function (g) { var P = casesOf(g); n += P ? P.cases.length : 0; });
+    // With many, each feature says how many use cases it has and they open one by one or all together.
+    many = n > 60;
+    return fl.result(list.length, "", n && many ? '<button type="button" class="button" data-action="cases-all">' + (CASES_ALL ? L("Fold the use cases", "Plegar los casos de uso") : L("Unfold the use cases", "Desplegar los casos de uso")) + "</button>" : "") + barNoDescription() + list.map(function (g) { return cardItem(g, !many || CASES_ALL); }).join("");
   }
   function paintCatalog() {
     if (!cards.length) {
@@ -177,7 +167,7 @@ export const PRODUCT_JS = String.raw`
     root.innerHTML = "<h1>" + L("Features", "Funcionalidades") + "</h1>" +
       '<p class="subtitle">' + L("What the product lets its users do, one card per feature: which brains it belongs to, how much code it has, which tables and endpoints it touches and whether it has tests. Click one to see its card.",
         "Lo que el producto le permite hacer a quien lo usa, una tarjeta por funcionalidad: de qué cerebros es, cuánto código tiene, qué tablas y endpoints toca y si tiene tests. Tocá una para ver su ficha.") + "</p>" +
-      brainsNoFeatures() + fl.html() + '<div id="cards">' + cardsItem() + "</div>";
+      (window.screensBrain && window.screensBrain.tabs ? window.screensBrain.tabs("features") : "") + brainsNoFeatures() + fl.html() + '<div id="cards">' + cardsItem() + '</div><div id="ft-pieces">' + (window.piecesBrain ? window.piecesBrain.html() : "") + "</div>";
   }
   // How it is done without the agent: from the terminal (or by hand). It is the usual explanation.
   function byTerminal() {
@@ -186,6 +176,9 @@ export const PRODUCT_JS = String.raw`
   }
   if (root) root.addEventListener("click", function (ev) {
     if (fl.handle(ev, "click")) return;
+    if (window.piecesBrain && window.piecesBrain.handle(ev)) { var pz = document.getElementById("ft-pieces"); if (pz) pz.innerHTML = window.piecesBrain.html(); return; }
+    var ca = ev.target && ev.target.closest ? ev.target.closest("[data-action]") : null, action = ca && ca.getAttribute("data-action");
+    if (action === "cases-all") { CASES_ALL = !CASES_ALL; var l = document.getElementById("cards"); if (l) l.innerHTML = cardsItem(); return; }
     // "Request": adds to the single request or removes what was already there; the component changes the buttons without repainting.
     var b = ev.target && ev.target.closest ? ev.target.closest('[data-action="request"]') : null;
     if (b && !b.disabled && PD) PD.add(b.getAttribute("data-type"), b.getAttribute("data-k"));
@@ -395,9 +388,61 @@ export const PRODUCT_JS = String.raw`
     return '<div class="sp-heading ft-request"><p class="notice">' + L("Nobody has written yet what can be done with this feature. The agent deduces it from the code and the tests; ", "Nadie escribió todavía qué se puede hacer con esta funcionalidad. Lo deduce el agente a partir del código y de los tests; ") +
       '<a href="#/specs">' + L("Specifications", "Especificaciones") + "</a>" + L(" has the same request for every feature.", " tiene el mismo pedido para todas.") + "</p>" + request + "</div>";
   }
+  // What the feature already does and no use case names: tests that verify no rule, endpoints and screens no rule
+  // reaches (core works it out, "loose"). Only when there are use cases to join it to: without any, noCases says it all.
+  function outsideCases(f, listed, total) {
+    var x = f.loose, SP = window.specsBrain, can = x && SP && SP.canLink && SP.canLink(f.id), out = "";
+    var ask = can && PD ? PD.button({ type: "link", k: "link|" + f.id, et: L("Request linking them", "Pedir que los vincule") }) : "";
+    var part = function (title, help, body) {
+      var h = '<section class="cu-sec"><div class="sp-heading"><h2>' + title + "</h2>" + ask + "</div><p><small>" + help + "</small></p>" + body + "</section>";
+      ask = "";
+      return h;
+    };
+    var asks = ask ? L(" The agent joins each one to a rule, or says it is technical. It never creates use cases: what fits in none, it tells you.", " El agente vincula cada uno a una regla, o dice que es técnico. Nunca crea casos de uso: lo que no entra en ninguno, te lo informa.") : "";
+    if (can && x.tests.length) {
+      var by = {}, order = [];
+      x.tests.forEach(function (t) { if (!by[t.file]) { by[t.file] = []; order.push(t.file); } by[t.file].push({ name: t.case, line: t.line, group: t.group }); });
+      out += part(L("Tested, but in no use case (", "Se prueba, pero no está en ningún caso de uso (") + num(x.tests.length) + ")",
+        L("These tests exist, but no rule names them: if one fails, nobody knows what stops being fulfilled.", "Estos tests existen, pero ninguna regla los nombra: si uno falla, no se sabe qué deja de cumplirse.") + asks,
+        order.map(function (file, i) { return testFile({ file: file, cases: by[file] }, x.tests.length <= 12 || i === 0); }).join(""));
+      asks = "";
+    }
+    if (can && x.entries.length) out += part(L("It exists in the code, but no use case names it (", "Existe en el código, pero ningún caso de uso lo nombra (") + num(x.entries.length) + ")",
+      L("Endpoints and screens of this feature that no rule reaches.", "Endpoints y pantallas de esta funcionalidad a los que no llega ninguna regla.") + asks,
+      '<ul class="list">' + x.entries.map(function (e) {
+        return "<li>" + (e.kind === "screen" ? '<a href="#/p/' + encodeURIComponent(e.id) + '">' + esc(name(e.id)) + "</a>" : '<a href="#/n/' + encodeURIComponent(e.id) + '"><code>' + esc(name(e.id)) + "</code></a>") +
+          (e.tests && !e.tests.length ? ' <span class="chip sp-notice" title="' + esc(L("No test of this feature imports its code.", "Ningún test de esta funcionalidad importa su código.")) + '">' + L("untested", "sin test") + "</span>" : "") +
+          (e.evidence ? "<br><small><code>" + esc(short(f, e.evidence)) + "</code></small>" : "") + "</li>";
+      }).join("") + "</ul>");
+    var lines = [];
+    if (can && total && !x.tests.length) {
+      var other = x.elsewhere.length;
+      lines.push(!other && !x.technical.length ? L(total === 1 ? "The only test of this feature already verifies a rule." : "The " + num(total) + " tests of this feature already verify a rule.", total === 1 ? "El único test de esta funcionalidad ya verifica una regla." : "Los " + num(total) + " tests de esta funcionalidad ya verifican una regla.")
+        : L("No test of this feature is left to link.", "No queda ningún test de esta funcionalidad sin vincular."));
+    }
+    if (x && x.elsewhere.length) {
+      var of = {};
+      x.elsewhere.forEach(function (t) { of[t.feature] = (of[t.feature] || 0) + 1; });
+      lines.push(L(plural(x.elsewhere.length, "test verifies", "tests verify") + " rules of another feature: ", plural(x.elsewhere.length, "test verifica", "tests verifican") + " reglas de otra funcionalidad: ") +
+        Object.keys(of).sort().map(function (id) { return '<a href="#/f/' + encodeURIComponent(id) + '?tab=tests">' + esc(name(id)) + "</a> (" + num(of[id]) + ")"; }).join(", ") + ".");
+    }
+    if (can && x.unread.length) lines.push(L("What these endpoints run could not be read whole, so it isn't known whether a rule reaches them: ", "No se pudo leer entero qué ejecutan estos endpoints, así que no se sabe si una regla les llega: ") + x.unread.map(function (e) { return "<code>" + esc(name(e)) + "</code>"; }).join(", ") + ".");
+    if (can && x.recompile) lines.push(L("Reindex to also see the screens no use case names.", "Reindexá para ver también las pantallas que ningún caso de uso nombra."));
+    var folded = "";
+    if (x && x.technical.length) folded += '<details class="tf"><summary>' + L("Technical, not a requirement (", "Técnico, no es un requisito (") + num(x.technical.length) + ')</summary><ul class="list">' +
+      x.technical.map(function (t) { return "<li>" + esc(t.why) + "<br><small><code>" + esc(byId[t.ref] ? name(t.ref) : t.ref) + "</code></small></li>"; }).join("") + "</ul><p><small>" + L("The agent said so when it linked the rest. If one does matter, delete it from ", "Lo dijo el agente al vincular el resto. Si alguno sí importa, borralo de ") + "<code>technical</code>" + (byId[f.id].p ? L(" in ", " en ") + "<code>" + esc(byId[f.id].p) + "</code>" : "") + ".</small></p></details>";
+    folded += listed;
+    return out + '<section class="cu-sec">' + lines.map(function (l) { return '<p class="empty">' + l + "</p>"; }).join("") + folded + "</section>";
+  }
+  // A test file with its cases.
+  function testFile(t, open) {
+    var path = t.file.slice(t.file.indexOf(":") + 1);
+    return '<details class="tf"' + (open ? " open" : "") + "><summary><code>" + esc(path) + "</code> <small>· " + plural(t.cases.length, L("case", "caso"), L("cases", "casos")) + (t.by === "imports" ? L(" · outside its code: it belongs here because this is the feature it imports the most", " · fuera de su código: es de esta porque es de la que más importa") : "") + "</small></summary>" +
+      (t.cases.length ? '<ul class="list">' + t.cases.map(function (c) { return "<li>" + (c.group ? "<small>" + esc(c.group) + " ›</small> " : "") + esc(c.name) + " <small>L" + c.line + "</small></li>"; }).join("") + "</ul>" : "<p><small>" + L("It's a test, but its cases couldn't be read: it builds them at runtime or doesn't use a known framework.", "Es un test, pero no se le pudieron leer los casos: los arma al correr o no usa un framework conocido.") + "</small></p>") + "</details>";
+  }
   function section(title, bodyContent) { return bodyContent ? "<section><h2>" + title + "</h2>" + bodyContent + "</section>" : ""; }
   function list(items) { return items.length ? '<ul class="list">' + items.join("") + "</ul>" : ""; }
-  function card(id) {
+  function card(id, tab) {
     var f = byCard[id], n = byId[id];
     if (!f || !n) return "<p>" + L("There's no feature ", "No existe la funcionalidad ") + "<code>" + esc(id) + '</code>. <a href="#/features">' + L("Back to the catalog", "Volver al catálogo") + "</a></p>";
     var sinceValue = function (v) { return D.edges.filter(function (e) { return e.s === id && e.v === v; }).map(function (e) { return e.h; }); };
@@ -428,48 +473,54 @@ export const PRODUCT_JS = String.raw`
     // Tests: each file with its cases (the first ones in view, the rest folded). With no tests, it says so.
     var tests = f.tests || [], totalCases = 0;
     tests.forEach(function (t) { totalCases += t.cases.length; });
-    var useCase = function (c) { return "<li>" + (c.group ? "<small>" + esc(c.group) + " ›</small> " : "") + esc(c.name) + " <small>L" + c.line + "</small></li>"; };
     var testsItem = tests.length
       ? "<p><small>" + L("What is tested of this feature today, as its tests name it. Click a file to see its cases.", "Lo que hoy se prueba de esta funcionalidad, tal como lo nombran sus tests. Tocá un archivo para ver sus casos.") + "</small></p>" +
-        tests.slice().sort(function (a, b) { return b.cases.length - a.cases.length || (a.file < b.file ? -1 : 1); }).map(function (t, i) {
-          var path = t.file.slice(t.file.indexOf(":") + 1);
-          return '<details class="tf"' + (i === 0 ? " open" : "") + "><summary><code>" + esc(path) + "</code> <small>· " + plural(t.cases.length, L("case", "caso"), L("cases", "casos")) + (t.by === "imports" ? L(" · outside its code: it belongs here because this is the feature it imports the most", " · fuera de su código: es de esta porque es de la que más importa") : "") + "</small></summary>" +
-            (t.cases.length ? '<ul class="list">' + t.cases.map(useCase).join("") + "</ul>" : "<p><small>" + L("It's a test, but its cases couldn't be read: it builds them at runtime or doesn't use a known framework.", "Es un test, pero no se le pudieron leer los casos: los arma al correr o no usa un framework conocido.") + "</small></p>") + "</details>";
-        }).join("")
+        tests.slice().sort(function (a, b) { return b.cases.length - a.cases.length || (a.file < b.file ? -1 : 1); }).map(function (t) { return testFile(t); }).join("")
       : '<p class="notice">' + L("No tests found for this feature: no test file lives in its code or imports one of its files. If there are some and the index predates this version, they show up after you reindex.", "No se encontraron tests de esta funcionalidad: ningún archivo de test vive en su código ni importa un archivo suyo. Si los hay y el índice es anterior a esta versión, se ven al reindexar.") + "</p>";
 
-    return '<div class="card"><div class="text">' +
-      '<a class="back" href="#/features">← ' + L("Features", "Funcionalidades") + "</a>" +
-      "<h1>" + esc(n.n) + "</h1>" +
-      inBrains(f) +
+    var PB = window.pieceBrain, on = /^(code|tests|trace|impact)$/.test(tab || "") && PB ? tab : "summary", cs = casesHtml([f], true);
+    var head = crumbs([[L("Features", "Funcionalidades"), "#/features"], [n.n]]) +
+      "<h1>" + esc(n.n) + "</h1>" + inBrains(f) +
       (pending(n.r) ? '<div class="sp-heading ft-request"><p class="subtitle pending">' + L("No description yet", "Sin descripción todavía") + "</p>" + button("f|" + id, L("Request description", "Pedir descripción")) + "</div>" : '<p class="subtitle">' + esc(n.r) + "</p>") +
-      (bodyContent || '<p class="notice">' + L("The page has no text. Write what it is and how it's used in ", "La página no tiene texto. Escribí qué es y cómo se usa en ") + "<code>" + esc(n.p || "") + "</code>.</p>") +
-      (window.screensBrain ? window.screensBrain.sectionCard(f) : "") +
-      section(L("What it consumes (", "Qué consume (") + num(consumes.length) + ")", list(consumes)) +
+      (PB ? PB.tabs("#/f/" + encodeURIComponent(id), on, [["summary", L("Summary", "Resumen")], ["code", L("Code", "Código"), num(f.files)], ["tests", L("Tests", "Pruebas"), num(totalCases)], ["trace", L("Trace", "Recorrido")], ["impact", L("Impact", "Impacto")]]) : "");
+    var all = !PB, codeHtml = section(L("What it consumes (", "Qué consume (") + num(consumes.length) + ")", list(consumes)) +
       section(L("What it exposes (", "Qué expone (") + num(exposes.length) + ")", list(exposes)) +
-      built(f) +
-      "<section><h2>" + L("Use cases (", "Casos de uso (") + num((f.cases || []).length) + ")</h2>" + ((f.specs || []).length
-        ? "<p>" + ((f.cases || []).length ? (f.cases || []).map(function (c) { return esc(c.name); }).join(" · ") + ". " : (function (nr, ns) { return L("Not grouped into use cases yet: there are " + num(nr) + " written rules, " + num(ns) + " untested. ", "Todavía no están agrupadas en casos de uso: hay " + nr + " reglas escritas, " + ns + " sin test. "); })((f.specs || []).length, (f.specs || []).filter(function (e) { return !e.tests.length; }).length)) + '<a href="#/specs/' + esc(f.id) + '">' + L("See whether they're met", "Ver si están cumplidos") + "</a></p>"
+      built(f);
+    var codeSide = section(L("Code", "Código"), list(code) + "<p><small>" + plural(f.files, L("file", "archivo"), L("files", "archivos")) +
+        (f.implement.length ? " · " + f.implement.map(function (s) { return esc(name(s)); }).join(", ") : "") + "</small></p>" +
+        (n.p ? "<p><small>" + L("This card's text is edited in ", "El texto de esta ficha se edita en ") + "<code>" + esc(n.p) + "</code></small></p>" : ""));
+    var testsPart = "<section><h2>Tests (" + (tests.length ? plural(totalCases, L("case", "caso"), L("cases", "casos")) + L(" in ", " en ") + plural(tests.length, L("file", "archivo"), L("files", "archivos")) : L("none", "ninguno")) + ")</h2>" + testsItem + "</section>";
+    if (on === "trace") return head + PB.trace(id);
+    if (on === "impact") return head + PB.impact(id);
+    if (on === "code") return head + '<div class="card"><div class="text">' + (codeHtml || '<p class="notice">' + L("It neither consumes nor exposes endpoints, and no walk of its code is known.", "No consume ni expone endpoints, y no se conoce ningún recorrido de su código.") + "</p>") + "</div><div>" + codeSide + "</div></div>";
+    if (on === "tests") {
+      var every = tests.length ? '<details class="tf"><summary>' + L("All its tests (", "Todos sus tests (") + plural(totalCases, L("case", "caso"), L("cases", "casos")) + L(" in ", " en ") + plural(tests.length, L("file", "archivo"), L("files", "archivos")) + ")</summary>" + testsItem + "</details>" : testsItem;
+      return head + '<div class="cu-body"><section class="cu-sec"><h2>' + L("Use cases", "Casos de uso") + '</h2><div id="ft-specs">' + noCases(f) + "</div></section>" + outsideCases(f, every, totalCases) + "</div>";
+    }
+    return head + '<div class="card"><div class="text">' +
+      (bodyContent || '<p class="notice">' + L("The page has no text. Write what it is and how it's used in ", "La página no tiene texto. Escribí qué es y cómo se usa en ") + "<code>" + esc(n.p || "") + "</code>.</p>") +
+      "<section><h2>" + L("Use cases (", "Casos de uso (") + num(cs ? casesOf([f]).cases.length : (f.cases || []).length) + ")</h2>" + ((f.specs || []).length
+        ? ((f.cases || []).length ? cs || "<p>" + f.cases.map(function (c) { return esc(c.name); }).join(" · ") + "</p>" : "<p>" + (function (nr, ns) { return L("Not grouped into use cases yet: there are " + num(nr) + " written rules, " + num(ns) + " untested. ", "Todavía no están agrupadas en casos de uso: hay " + nr + " reglas escritas, " + ns + " sin test. "); })((f.specs || []).length, (f.specs || []).filter(function (e) { return !e.tests.length; }).length) + "</p>") + '<p><a href="#/specs/' + esc(f.id) + '">' + L("See whether they're met", "Ver si están cumplidos") + "</a></p>"
         : noCases(f)) + "</section>" +
-      "<section><h2>Tests (" + (tests.length ? plural(totalCases, L("case", "caso"), L("cases", "casos")) + L(" in ", " en ") + plural(tests.length, L("file", "archivo"), L("files", "archivos")) : L("none", "ninguno")) + ")</h2>" + testsItem + "</section>" +
+      (window.screensBrain ? window.screensBrain.sectionCard(f) : "") +
+      (all ? codeHtml + testsPart : "") +
       "</div><div>" +
       section(L("Related to", "Se relaciona con"), relation) +
       section(L("Data (", "Datos (") + num(data.length) + ")", list(data)) +
       section(L("External services", "Servicios externos"), list(externals)) +
       section(L("Team", "Equipo"), list(team)) +
       section(L("Decisions", "Decisiones"), list(decisions)) +
-      section(L("Code", "Código"), list(code) + "<p><small>" + plural(f.files, L("file", "archivo"), L("files", "archivos")) +
-        (f.implement.length ? " · " + f.implement.map(function (s) { return esc(name(s)); }).join(", ") : "") + "</small></p>" +
-        (n.p ? "<p><small>" + L("This card's text is edited in ", "El texto de esta ficha se edita en ") + "<code>" + esc(n.p) + "</code></small></p>" : "")) +
-      '<p><a href="#/trace/' + encodeURIComponent(id) + '">' + L("See its full traceability →", "Ver su trazabilidad completa →") + '</a><br><a href="#/graph/' + encodeURIComponent(id) + '">' + L("See it on the 3D map →", "Verla en el mapa 3D →") + '</a><br><a href="#/impact/' + encodeURIComponent(id) + '">' + L("What is affected if it changes? →", "¿Qué se ve afectado si cambia? →") + "</a></p>" +
+      (all ? codeSide : "") +
+      '<p><a href="#/graph/' + encodeURIComponent(id) + '">' + L("See it on the 3D map →", "Verla en el mapa 3D →") + "</a></p>" +
       "</div></div>";
   }
 
   // Navigation between views is done by the viewer-map router.
   window.productBrain = {
-    show: function (h) { var m = /^\/f\/(.+)$/.exec(h); if (m) root.innerHTML = card(m[1]); else paintCatalog(); },
+    show: function (h, tab) { var m = /^\/f\/(.+)$/.exec(h); if (!m) { paintCatalog(); return; } root.innerHTML = card(m[1], tab); if (tab === "trace" && window.pieceBrain && byCard[m[1]]) window.pieceBrain.draw(m[1]); if (tab === "tests" && window.specsBrain && window.specsBrain.mount) window.specsBrain.mount(document.getElementById("ft-specs"), m[1]); },
     dataOf: dataOf,
     stepsHtml: stepsHtml,
+    walks: walks,
     summaryWalk: summaryWalk,
     section: section,
     pending: pending

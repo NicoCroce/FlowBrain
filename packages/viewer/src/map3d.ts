@@ -1,5 +1,8 @@
 import type { Card, Graph } from "@flowbrain/core";
 
+/** An edge of the map: from, to, verb, times and, if it crosses to another brain without a declared connection, `1` (probable). */
+export type MapEdge = [string, string, string, number, 1?];
+
 /**
  * Data of the viewer's "3D Map": aggregated edges (with how many times each relation appears in the code), each
  * node's usage and who is the "parent" of whom depending on how it is grouped (by feature or by service). Dragging or detaching
@@ -11,7 +14,7 @@ export interface Map3D {
    * `[from, to, verb, times]`, sorted. `path` joins an endpoint with the files it goes through; `test`,
    * a test file with the feature it tests (times: its cases).
    */
-  edges: Array<[string, string, string, number]>;
+  edges: MapEdge[];
   /** Appearances in the code: sum of the `times` of its edges, not counting `contains` or `lives_in`. */
   use: Record<string, number>;
   /** Parent of each node when grouping by feature (`feat`) or by service (`svc`). */

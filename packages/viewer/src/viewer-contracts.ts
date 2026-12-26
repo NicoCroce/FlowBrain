@@ -1,19 +1,33 @@
 /**
- * "Contracts" (`#/contracts`): two checks on what the services promise each other.
- * - Drift: calls nobody serves and endpoints nobody calls, by brain. It comes computed by the engine (with the
- *   crossings between brains): what another communicating brain serves or calls is not drift, and is shown apart. Also
- *   the fields of each linked call that do not match what the endpoint declares, and what could not be compared.
- * - Parity: two services are chosen (the one being replaced and the one replacing it, from the same brain or two) and it shows what
- *   is already on the other side, what is missing and where the tables differ. It is computed here, with the same rule as the engine's
- *   `parity`: method and route without the parameter names, fixed prefix discounted, and across brains the tables by
- *   name without separators.
- * Each drift problem is added to the agent request, the viewer's single component (`window.requestBrain`, dec.
- * 232): "Request" on each problem and "Request all N" per section or service; from there it goes out in a batch (runs by repo) or as
- * .md. An endpoint nobody calls on purpose (a webhook, a client outside) is marked "Unused on purpose": it is
- * saved in the brain as "Not product" (`not-product.yaml`, reason `no-usage`), leaves the drift and is
- * undone from the same screen.
+ * "Contracts" (`#/contracts[/<endpoint>]`): the catalog of the endpoints of every service, by route or by feature (dec. 370).
+ * Opening one shows what it receives and returns (viewer-schema), where it goes through (features, who calls it, the methods
+ * it runs, the data it touches) and its code, in the boxes of viewer-blocks.
+ *
+ * What does not add up between services (the drift) is a filter and a tag on each endpoint: nobody calls it, or the fields of
+ * a call do not match. The calls nobody handles have no endpoint to hang from: they go first, in their own block. The
+ * drift comes computed by the engine, with the crossings between brains: what another communicating brain serves or calls is
+ * not drift. What could not be measured is said at the end, never counted as fine.
+ * Each problem is added to the agent request, the viewer's single component (`window.requestBrain`, dec. 232), alone or all
+ * the ones in view. An endpoint nobody calls on purpose (a webhook, a client outside) is marked "Unused on purpose": it is
+ * saved in the brain as "Not product" (`not-product.yaml`, reason `no-usage`), leaves the drift and is undone here too.
  * An empty state always says why. Plain JavaScript inside `String.raw`: no backticks or `${`.
  */
+export const CONTRACTS_CSS = `
+.ct-by { display: flex; align-items: center; gap: 8px; } .ct-by span { color: var(--mid); font-size: 13px; }
+.ct-dom { margin: 0 0 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); overflow: clip; }
+.ct-dom > .ty-btn { padding: 0 18px; min-height: 48px; } .ct-dom > .ty-btn b { font: 600 16px/1.3 var(--display); }
+.ct-eps { list-style: none; margin: 0; padding: 0; } .ct-eps > li { border-top: 1px solid var(--border); scroll-margin-top: 84px; }
+.ct-row { display: grid; grid-template-columns: 62px minmax(0, 5fr) minmax(0, 4fr) auto; align-items: center; gap: 6px 14px; width: 100%; min-height: 44px; padding: 8px 18px; border: 0; background: none; color: var(--text); font: 13px/1.4 var(--sans); text-align: left; cursor: pointer; } .ct-row:hover, .ct-row[aria-expanded="true"] { background: var(--hover); }
+.ct-row > code { color: var(--text); font-size: 13px; } .ct-row > .io { color: var(--mid); font: 12px var(--mono); overflow-wrap: anywhere; } .ct-row > .tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+@media (max-width: 860px) { .ct-row { grid-template-columns: 62px minmax(0, 1fr); } .ct-row > .io, .ct-row > .tags { grid-column: 2; justify-content: flex-start; } }
+.ct-m { color: var(--endpoint); font: 600 12px var(--mono); }
+.ct-tag { padding: 1px 8px; border: 1px solid var(--attention-border); border-radius: 999px; color: var(--attention); font-size: 12px; white-space: nowrap; } .ct-tag.bad { border-color: var(--bad-border); color: var(--bad); } .ct-tag.quiet { border-color: var(--border2); color: var(--mid); }
+.ct-body { padding: 6px 18px 20px; } .ct-body > section { padding-top: 14px; } .ct-body > section + section { margin-top: 16px; border-top: 1px solid var(--border); } .ct-body h3 { margin: 0 0 10px; font-size: 15px; }
+.ct-way { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 8px 16px; margin: 0; font-size: 13px; } .ct-way dt { color: var(--mid); } .ct-way dd { margin: 0; min-width: 0; overflow-wrap: anywhere; } .ct-way ul { list-style: none; margin: 0; padding: 0; } .ct-way li { padding: 2px 0; } .ct-way small { color: var(--soft); }
+@media (max-width: 620px) { .ct-way { grid-template-columns: 1fr; gap: 2px; } .ct-way dd { margin-bottom: 10px; } }
+#ct-list > .fd-actions { margin: 0 0 12px; } .ct-warn { margin: 0 0 4px; padding: 10px 14px; border: 1px solid var(--attention-border); border-radius: 10px; } .ct-warn p { margin: 0; } .ct-old { margin: 0 0 16px; } .ct-old .fd-actions { margin-top: 10px; } .ct-use { padding: 10px 0; } .ct-use + .ct-use { border-top: 1px solid var(--border); } .ct-use > p { margin: 0 0 6px; font-size: 13px; } .ct-more { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 12px 0 0; font-size: 13px; }
+`;
+
 export const CONTRACTS_JS = String.raw`
 (function () {
   "use strict";
@@ -21,11 +35,14 @@ export const CONTRACTS_JS = String.raw`
   var root = document.getElementById("contracts");
   var BRAINS = D.brains || [];
   var DRIFT = D.drift || null;
+  // The calls that reach each endpoint.
+  var USES = {};
+  (D.calls || []).forEach(function (u) { (USES[u.e] = USES[u.e] || []).push(u); });
   var STEP = 100;
-  // tab, the two parity services and how much of each list is shown. Each tab's filter is saved by its component.
-  var initial = function () { return { tab: "drift", old: "", new: "", view: {} }; };
+  // How the endpoints are split, the ones that are open, the folded groups and how much of each list is shown.
+  var initial = function () { return { by: "path", open: {}, fold: {}, view: {} }; };
   var S = initial();
-  var KEY = "flowbrain.contracts";
+  var KEY = "flowbrain.contracts.open", IO = window.schemaBrain;
   var save = function () { try { if (typeof sessionStorage !== "undefined") sessionStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* sin almacenamiento */ } };
   try {
     var previous = typeof sessionStorage !== "undefined" ? JSON.parse(sessionStorage.getItem(KEY) || "null") : null;
@@ -51,7 +68,6 @@ export const CONTRACTS_JS = String.raw`
     m = /:screen:(.*)$/.exec(id);
     return m ? m[1] : local(id);
   };
-  var figure = function (value, text, color) { return '<div class="fd-figure"><b' + (color ? ' style="color:' + color + '"' : "") + ">" + (typeof value === "number" ? num(value) : value) + "</b><span>" + text + "</span></div>"; };
   // A long list is cut and offers to continue: key identifies the list.
   function listCut(key, items, row) {
     if (!items.length) return "";
@@ -63,9 +79,9 @@ export const CONTRACTS_JS = String.raw`
     return '<details class="sp-feat ct-sec"' + (openItem ? " open" : "") + "><summary><h3>" + title + ' <small>' + num(n) + "</small></h3></summary>" + bodyContent + "</details>";
   }
 
-  // ---------- Deriva ----------
-  // A single list with the problems of all the brains: calls nobody serves, endpoints nobody calls,
-  // calls with several candidates and fields that do not match. The filter and the statistics are the shared component.
+  // ---------- Drift ----------
+  // The problems of all the brains: calls nobody serves, endpoints nobody calls, calls with several candidates and fields that do
+  // not match.
   // Read when painting: the labels follow the language.
   var TYPES_D = function () { return [["noEndpoint", L("Nobody handles them", "Nadie las atiende")], ["noCalls", L("Nobody calls them", "Nadie los llama")], ["disputed", L("Several candidates", "Varios candidatos")], ["fields", L("Mismatched fields", "Campos distintos")]]; };
   var typeD = function (id) { var t = TYPES_D().filter(function (x) { return x[0] === id; })[0]; return t ? t[1] : id; };
@@ -74,7 +90,7 @@ export const CONTRACTS_JS = String.raw`
   var brainD = function (d, i) { return d.c !== undefined ? d.c : i; };
   // The problems, one per row; k: its key in the list and in the agent request. They are rebuilt on marking an endpoint
   // "Unused on purpose" (it leaves the drift) or on undoing it (it comes back).
-  var ITEMS_D = [], ITEM_BY_K = {};
+  var ITEMS_D = [], ITEM_BY_K = {}, CATALOG = [], EP = {};
   function buildItems() {
     ITEMS_D = []; ITEM_BY_K = {};
     var add = function (it) { it.k = it.t + "|" + it.c + "|" + (it.t === "noCalls" ? it.x.e : it.x.ev + "|" + it.x.l); ITEMS_D.push(it); ITEM_BY_K[it.k] = it; };
@@ -90,51 +106,113 @@ export const CONTRACTS_JS = String.raw`
       });
       (d.differ || []).forEach(function (x) { add({ t: "fields", c: c, svc: svcOfId(x.e), m: methodOf(x.l), x: x, text: x.l + " " + x.ev + " " + x.e + " " + JSON.stringify([x.body, x.query, x.response]) }); });
     });
+    buildCatalog();
+  }
+  // ---------- The catalog ----------
+  // One item per endpoint, with its problems (ps), and one per call that reached none.
+  var enters = {}, leaves = {}, feats = {}, methods = {};
+  (D.edges || []).forEach(function (e) {
+    if (e.p) (enters[e.p] = enters[e.p] || []).push(e);
+    else if (e.v === "implements" && byId[e.h] && byId[e.h].t === "feat") (feats[e.s] = feats[e.s] || []).push(e.h);
+    else if (e.v !== "contains" && byId[e.s] && byId[e.s].t === "endpoint") (leaves[e.s] = leaves[e.s] || []).push(e);
+  });
+  (D.features || []).forEach(function (f) { (f.walks || []).forEach(function (w) { methods[w.endpoint] = methods[w.endpoint] || w; }); });
+  Object.keys(D.cross && D.cross.backs || {}).forEach(function (id) { methods[id] = methods[id] || D.cross.backs[id]; });
+  var unique = function (xs) { return xs.filter(function (x, i) { return xs.indexOf(x) === i; }); };
+  // The domain of a route: its first part once what all the routes of its service share, and "api" or "v1", is taken away.
+  // "/api/documents.getAll" and "/v1/documents/{id}" are both "documents".
+  function domainsOf(eps) {
+    var bySvc = {};
+    eps.forEach(function (x) { (bySvc[x.svc] = bySvc[x.svc] || []).push(x); });
+    Object.keys(bySvc).forEach(function (s) {
+      var parts = function (x) { return String(byId[x.id].at.path || "").split("/").filter(Boolean); }, xs = bySvc[s], pre = 0;
+      while (xs.length > 1 && xs.every(function (x) { var p = parts(x); return p.length > pre + 1 && p[pre] === parts(xs[0])[pre] && p[pre].charAt(0) !== "{"; })) pre++;
+      xs.forEach(function (x) {
+        var p = parts(x).slice(pre);
+        while (p.length > 1 && /^(api|rest|rpc|trpc|v\d+)$/i.test(p[0])) p.shift();
+        x.dom = p.length && p[0].charAt(0) !== "{" ? p[0].split(".")[0] : "/";
+      });
+    });
+  }
+  function buildCatalog() {
+    var at = {}, unused = {};
+    CATALOG = []; EP = {};
+    ITEMS_D.forEach(function (it) {
+      if (it.t === "noCalls") (at[it.x.e] = at[it.x.e] || []).push(it);
+      // The endpoint of another brain comes with its brain's name apart.
+      else if (it.t === "fields") { var id = it.x.c && !byId[it.x.e] ? it.x.c + "/" + it.x.e : it.x.e; (at[id] = at[id] || []).push(it); }
+    });
+    (DRIFT || []).forEach(function (d) { (d.unused || []).forEach(function (m) { unused[m.e] = m; }); });
+    (D.nodes || []).forEach(function (n) {
+      if (n.t !== "endpoint" || !n.at) return;
+      var ps = at[n.id] || [], x = { t: "ep", id: n.id, c: n.c === undefined ? 0 : n.c, svc: svcOfId(n.id), m: n.at.method || "", ps: ps, feats: unique(feats[n.id] || []), unread: IO ? IO.unread(n.id) : [], unused: unused[n.id] || null };
+      x.text = [piece(n.id), n.r || "", n.at.evidence || "", x.feats.map(name).join(" "), IO ? IO.words(n.id) : "", (USES[n.id] || []).map(function (u) { return u.ev + " " + (u.hook ? u.hook.name : ""); }).join(" ")].join(" ") + " " + ps.map(function (p) { return p.text; }).join(" ");
+      CATALOG.push(x); EP[n.id] = x;
+    });
+    domainsOf(CATALOG);
+    CATALOG.sort(function (a, b) { var p = byId[a.id].at.path || "", q = byId[b.id].at.path || ""; return p < q ? -1 : p > q ? 1 : a.m < b.m ? -1 : 1; });
+    ITEMS_D.forEach(function (it) { if (it.t === "noEndpoint" || it.t === "disputed") CATALOG.push({ t: it.t, c: it.c, svc: it.svc, m: it.m, ps: [it], feats: [], unread: [], text: it.text, it: it }); });
   }
   buildItems();
+  var isEp = function (x) { return x.t === "ep"; };
+  var withProblem = function (t) { return function (x) { return x.ps.some(function (p) { return p.t === t; }); }; };
   var nameBrain = function (v) { return BRAINS[Number(v)] ? BRAINS[Number(v)].name : String(v); };
   var nameSvc = function (s) { return byId[s] ? name(s) : local(s); };
-  var flD = DRIFT ? window.filtersBrain.create({
+  var GROUPS = [
+    { id: "", label: function () { return L("All", "Todo"); } },
+    { id: "unread", label: function () { return L("Input or output not read", "Entrada o salida sin leer"); }, es: function (x) { return x.unread.length > 0 && !IO.old(x.id); }, hideEmpty: true },
+    { id: "noCalls", label: function () { return typeD("noCalls"); }, es: withProblem("noCalls") },
+    { id: "fields", label: function () { return typeD("fields"); }, es: withProblem("fields"), hideEmpty: true },
+    { id: "noEndpoint", label: function () { return L("Calls nobody handles", "Llamadas que nadie atiende"); }, es: withProblem("noEndpoint") },
+    { id: "disputed", label: function () { return L("Calls with several candidates", "Llamadas con varios candidatos"); }, es: withProblem("disputed"), hideEmpty: true },
+    { id: "unused", label: function () { return L("Unused on purpose", "Sin uso a propósito"); }, es: function (x) { return !!x.unused; }, hideEmpty: true }
+  ];
+  if (!DRIFT) GROUPS = GROUPS.slice(0, 2);
+  GROUPS.forEach(function (g) { if (g.id) g.word = function () { return g.label().toLowerCase(); }; });
+  var count = function (xs) {
+    var eps = xs.filter(isEp).length, calls = xs.length - eps;
+    return [eps || !calls ? plural(eps, "endpoint", "endpoints") : "", calls ? plural(calls, L("call that reaches none", "llamada que no llega a ninguno"), L("calls that reach none", "llamadas que no llegan a ninguno")) : ""].filter(Boolean).join(L(" and ", " y "));
+  };
+  var flD = window.filtersBrain.create({
     // The labels are functions: filtersBrain evaluates them when painting, so they follow the language change.
-    pre: "ct", key: "flowbrain.contracts.drift", unit: function () { return L(["problem", "problems"], ["problema", "problemas"]); }, all: function () { return L("everything that doesn't add up", "todo lo que no cierra"); },
-    items: function () { return ITEMS_D; },
-    groups: [{ id: "", label: function () { return L("All", "Todo"); } }].concat(TYPES_D().map(function (t) { return { id: t[0], label: function () { return typeD(t[0]); }, word: function () { return typeD(t[0]).toLowerCase(); }, es: function (x) { return x.t === t[0]; }, hideEmpty: t[0] === "disputed" }; })),
-    find: { ph: function () { return L("Search a route, a service or a file…", "Buscar una ruta, un servicio o un archivo…"); }, text: function (x) { return x.text; } },
+    pre: "ct", key: "flowbrain.contracts.catalog", unit: ["endpoint", "endpoints"], all: function () { return L("all the endpoints", "todos los endpoints"); },
+    items: function () { return CATALOG; }, countItem: count,
+    groups: GROUPS,
+    find: { ph: function () { return L("Search a route, a field, a feature or a file…", "Buscar una ruta, un campo, una funcionalidad o un archivo…"); }, text: function (x) { return x.text; } },
     fields: [
-      { id: "brain", label: function () { return L("Brain", "Cerebro"); }, own: function () { return L("the chosen brain", "el cerebro elegido"); }, only: function () { return DRIFT.length > 1; }, of: function (x) { return x.c; },
-        values: function () { return DRIFT.map(function (d, i) { var c = brainD(d, i); return [c, nameBrain(c), ITEMS_D.filter(function (x) { return x.c === c; }).length]; }); },
-        labelOf: nameBrain, word: function (v) { return L("brain ", "cerebro ") + nameBrain(v); } },
+      { id: "brain", label: function () { return L("Brain", "Cerebro"); }, own: function () { return L("the chosen brain", "el cerebro elegido"); }, only: function () { return BRAINS.length > 1; }, of: function (x) { return x.c; }, labelOf: nameBrain, word: function (v) { return L("brain ", "cerebro ") + nameBrain(v); } },
       { id: "service", label: function () { return L("Service", "Servicio"); }, own: function () { return L("the chosen service", "el servicio elegido"); }, orderByCount: true, of: function (x) { return x.svc; }, labelOf: nameSvc, word: function (v) { return L("service ", "servicio ") + nameSvc(v); } },
+      { id: "feature", label: function () { return L("Feature", "Funcionalidad"); }, own: function () { return L("the chosen feature", "la funcionalidad elegida"); }, of: function (x) { return x.feats; }, labelOf: name, word: function (v) { return L("feature ", "funcionalidad ") + name(v); } },
       { id: "method", label: function () { return L("Method", "Método"); }, own: function () { return L("the chosen method", "el método elegido"); }, orderByCount: true, of: function (x) { return x.m; }, word: function (v) { return L("method ", "método ") + v; } }
     ],
-    panels: [
-      { title: function () { return L("By brain", "Por cerebro"); }, field: "brain" },
-      { title: function () { return L("By service", "Por servicio"); }, field: "service", max: 8 },
-      { title: function () { return L("By method", "Por método"); }, field: "method", noValue: function () { return L("no HTTP method (routes that couldn't be read, or queues)", "sin método HTTP (rutas que no se pudieron leer o colas)"); } }
-    ],
     figures: function () {
-      var ds = scope(), n = function (f) { var s = 0; ds.forEach(function (d) { s += f(d); }); return s; };
-      var noEp = n(function (d) { return d.noEndpoint.length; }), handled = n(function (d) { var s = 0; d.handled.forEach(function (a) { s += a.calls; }); return s; });
-      var disp = n(function (d) { return d.disputed.length; }), noLl = n(function (d) { return d.noCalls.length; }), withDiff = n(function (d) { return d.fields ? d.fields.withDifferences : 0; });
-      var out = [[noEp, L("calls nobody handles", "llamadas que nadie atiende"), noEp ? "var(--bad)" : "var(--good)", "noEndpoint"]];
-      if (ds.some(function (d) { return d.connectedTo; })) out.push([handled, L("calls handled by another brain", "llamadas que atiende otro cerebro")]);
-      if (disp) out.push([disp, L("disputed between brains", "en disputa entre cerebros"), "var(--attention)", "disputed"]);
+      var S2 = flD.S(), xs = CATALOG.filter(function (x) { return !S2.brain || String(x.c) === S2.brain; }), eps = xs.filter(isEp), n = function (f) { return xs.filter(f).length; }, ds = scope();
+      var read = eps.filter(function (x) { return !x.unread.length; }).length;
+      var out = [[eps.length, L("endpoints", "endpoints")]];
+      if (eps.length && eps.some(function (x) { return IO && IO.old(x.id); })) out.push([L("Reindex", "Reindexar"), L("to see input and output", "para ver entrada y salida"), "var(--attention)"]);
+      else if (eps.length) out.push([num(read) + L(" of ", " de ") + num(eps.length), L("with input and output read", "con entrada y salida leídas"), read === eps.length ? "var(--good)" : "var(--attention)", "unread"]);
+      if (!DRIFT || !ds.length) return out;
+      var noEp = n(withProblem("noEndpoint")), noLl = n(withProblem("noCalls")), handled = 0, joined = 0, compared = 0, differ = 0, shared = 0;
+      ds.forEach(function (d) { d.handled.forEach(function (a) { handled += a.calls; }); if (d.fields) { shared += d.fields.sameRouter || 0; joined += d.fields.joinedCalls - (d.fields.sameRouter || 0); compared += d.fields.compared; differ += d.fields.withDifferences; } });
       out.push([noLl, L("endpoints nobody calls", "endpoints que nadie llama"), noLl ? "var(--attention)" : "", "noCalls"]);
-      if (ds.some(function (d) { return d.fields && d.fields.joinedCalls; })) out.push([withDiff, L("with mismatched fields", "con campos que no coinciden"), withDiff ? "var(--bad)" : "var(--good)", "fields"]);
+      out.push([noEp, L("calls nobody handles", "llamadas que nadie atiende"), noEp ? "var(--bad)" : "var(--good)", "noEndpoint"]);
+      if (handled) out.push([handled, L("calls handled by another brain", "llamadas que atiende otro cerebro")]);
+      if (shared) out.push([shared, L("calls with the contract shared through tRPC", "llamadas con el contrato compartido por tRPC"), "var(--good)"]);
+      // With nothing compared there is no "0 mismatched": it is not known.
+      if (joined) out.push(compared ? [differ, L("with mismatched fields, of " + num(compared) + " compared", "con campos distintos, de " + num(compared) + " comparadas"), differ ? "var(--bad)" : compared === joined ? "var(--good)" : "", "fields"] : [L("Not compared", "Sin comparar"), L("the fields of " + plural(joined, "call", "calls"), "los campos de " + plural(joined, "llamada", "llamadas")), "var(--attention)"]);
       return out;
     },
     onChange: function (all) { refresh(all); }
-  }) : null;
+  });
   // The brains that come in: the one chosen in the filter, or all.
   function scope() {
     var s = flD.S().brain;
-    return DRIFT.filter(function (d, i) { return s === "" || String(brainD(d, i)) === s; });
+    return (DRIFT || []).filter(function (d, i) { return s === "" || String(brainD(d, i)) === s; });
   }
-  var withBrain = function (x) { return DRIFT.length > 1 ? ' <span class="chip">' + esc(nameBrain(x.c)) + "</span>" : ""; };
+  var withBrain = function (x) { return BRAINS.length > 1 ? ' <span class="chip">' + esc(nameBrain(x.c)) + "</span>" : ""; };
   function call(x, extra, it) {
     return "<li><code>" + esc(x.l) + "</code> <small>" + L("from ", "desde ") + esc(name(x.d)) + " · <code>" + esc(x.ev) + "</code></small>" + (it ? withBrain(it) : "") + (extra || "") + (it ? make(it) : "") + "</li>";
   }
-  var none = function () { return '<p class="notice">' + L("Nothing matches ", "Ninguno coincide con ") + esc(flD.active().join(", ")) + ".</p>"; };
   // What of each brain is not a list: who it crosses with, what another serves, what could not be measured.
   function context(ds) {
     var several = ds.length > 1, who = function (d, i) { return several ? "<strong>" + esc(nameBrain(brainD(d, i))) + "</strong>: " : ""; };
@@ -167,100 +245,238 @@ export const CONTRACTS_JS = String.raw`
     var notices = [];
     ds.forEach(function (d, i) { d.notices.forEach(function (a) { notices.push((several ? nameBrain(brainD(d, i)) + ": " : "") + a); }); });
     var avHtml = notices.length ? section(L("What couldn't be measured", "Lo que no se pudo medir"), notices.length, '<ul class="list">' + notices.map(function (a) { return "<li><small>" + esc(a) + "</small></li>"; }).join("") + "</ul>", false) : "";
-    return { crossings: crossings, handled: atHtml, notices: avHtml };
+    // A service nobody indexed calls: which of its endpoints are unused cannot be told.
+    var alone = [];
+    ds.forEach(function (d) { Object.keys(d.consumers).forEach(function (s) { if (!d.consumers[s].length) alone.push(s); }); });
+    var aloneHtml = alone.length ? '<p class="notice">' + L("Nothing indexed calls ", "Nadie indexado llama a ") + alone.map(function (s) { return "<strong>" + esc(nameSvc(s)) + "</strong>"; }).join(", ") + L(", so it's impossible to tell which of its endpoints are unused. Index whoever consumes it, or turn on communication with its brain.", ", así que no se puede decir qué endpoints suyos no se usan. Falta indexar a quien lo consume, o activar la comunicación con su cerebro.") + "</p>" : "";
+    return aloneHtml + crossings + atHtml + avHtml;
   }
-  function viewDrift() {
-    if (!DRIFT) return '<p class="notice">' + L("There's no code index, so it's unknown what each service calls or whom. Run <code>flowbrain index</code> on each repo and then <code>flowbrain compile</code> (or <code>flowbrain brains apply</code>).",
-      "No hay índice de código, así que no se sabe qué llama cada servicio ni a quién. Corré <code>flowbrain index</code> sobre cada repo y después <code>flowbrain compile</code> (o <code>flowbrain brains apply</code>).") + "</p>";
-    var ds = scope(), ctx = context(ds);
-    var msg = MSG ? '<p class="fd-msg' + (MSG.error ? " error" : "") + '" role="status">' + esc(MSG.text) + "</p>" : "";
-    return ctx.crossings + flD.html() + msg + '<div id="ct-list">' + listDrift() + "</div>" + ctx.handled + ctx.notices;
+  // ---------- One endpoint, open ----------
+  // The code of an endpoint, a method or a call is in the person's folder: without a server only its place is said.
+  var BU = { blk: {}, ctx: {}, pk: { k: "", from: 0, to: 0, at: 0, note: "" }, pkMsg: null };
+  var ED = window.FLOWBRAIN_EDITING || null;
+  var blocks = ED && window.codeBlocks ? window.codeBlocks.create({
+    ui: function () { return BU; },
+    id: function (o) { return "contracts|" + o.brain; },
+    load: function (o) { return readCode("/api/specs/code?brain=" + encodeURIComponent(o.brain) + "&file=" + encodeURIComponent(o.file) + (o.line ? "&line=" + o.line : "")); },
+    live: function () { return function () { return true; }; },
+    editable: function (o, c) { return c && c.d && c.d.editable || null; },
+    about: function (d) { return d.editable && d.editable.branch ? '<span class="ch-soft">' + L("Your folder, branch ", "Tu carpeta, rama ") + "<code>" + esc(d.editable.branch) + "</code></span>" : ""; },
+    noBranch: function () { return L("The folder of this code is on no branch, and the agent writes in the active one: switch to a branch to ask for it.", "La carpeta de este código no está en ninguna rama, y el agente escribe en la que esté activa: activá una para pedirlo."); },
+    recheck: function (o, end) { end(null); }
+  }) : null;
+  function readCode(url) {
+    return fetch(url, { headers: { "x-flowbrain-token": ED.token } }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || L("the server responded ", "el servidor respondió ") + r.status); return j; }); });
   }
-  function listDrift() {
-    var ds = scope(), S2 = flD.S(), xs = flD.filter(), ve = function (t) { return !S2.group || S2.group === t; };
-    var de = function (t) { return xs.filter(function (x) { return x.t === t; }); };
-    var total = function (f) { var s = 0; ds.forEach(function (d) { s += f(d); }); return s; };
-    var out = flD.result(xs);
-    if (ve("noEndpoint")) {
-      var noEp = de("noEndpoint"), n = total(function (d) { return d.noEndpoint.length; });
-      out += section(L("Calls nobody handles", "Llamadas que nadie atiende"), noEp.length, n
-        ? "<p><small>" + L("The route no longer exists, changed method, or the service that handles it isn't indexed", "La ruta ya no existe, cambió de método, o el servicio que la atiende no está indexado") + (ds.some(function (d) { return d.connectedTo; }) ? L(" or connected", " ni comunicado") : "") + ".</small></p>" + bar("s|noEndpoint", L("The agent fixes each call or declares its real destination.", "El agente arregla cada llamada o declara su destino real.")) +
-          (noEp.length ? listCut("noEndpoint", noEp, function (it) {
-            var x = it.x;
-            return call(x, x.o ? '<div class="fd-note">' + L("Exists with another method: ", "Existe con otro método: ") + x.o.map(function (id) { return "<code>" + esc(piece(id)) + "</code>"; }).join(", ") + "</div>" : "", it);
-          }) : none())
-        : '<p class="fd-ok">' + L("Every call with a route has something that handles it.", "Todas las llamadas con ruta tienen quién las atienda.") + "</p>", true);
-    }
-    if (ve("disputed")) {
-      var disp = de("disputed");
-      if (disp.length) out += section(L("Match several endpoints", "Coinciden con varios endpoints"), disp.length, "<p><small>" + L("They match more than one endpoint and weren't linked to any. Between brains, fix it by declaring which service each base URL goes to (<code>flowbrain evidence</code>).", "Coinciden con más de un endpoint y no se unieron a ninguno. Entre cerebros se resuelve declarando a qué servicio va cada base de URL (<code>flowbrain evidence</code>).") + "</small></p>" + bar("s|disputed", L("The agent declares which service each one goes to, or fixes the call.", "El agente declara a qué servicio va cada una, o arregla la llamada.")) +
-        listCut("disputed", disp, function (it) { return call(it.x, '<div class="fd-note">' + L("Candidates: ", "Candidatos: ") + it.x.k.map(function (k) { return "<code>" + esc(k) + "</code>"; }).join(", ") + "</div>", it); }), true);
-    }
-    if (ve("noCalls")) {
-      // Endpoints without calls, by service, with who calls it.
-      var noLl = de("noCalls"), filteredItem = flD.active().length > 0;
-      var bySvc = ds.map(function (d, i) {
-        var c = brainD(d, i);
-        return Object.keys(d.consumers).sort().map(function (s) {
-          if (S2.service && S2.service !== s) return "";
-          var allItem = d.noCalls.filter(function (x) { return x.e.indexOf(s + ":") === 0; }), theirs = noLl.filter(function (x) { return x.c === c && x.svc === s; }), cons = d.consumers[s];
-          if (filteredItem && !theirs.length && cons.length) return "";
-          var cab = "<h4>" + esc(name(s)) + " <small>" + (cons.length ? L("called by ", "lo llaman ") + cons.map(function (k) { return esc(byId[k] ? name(k) : k); }).join(", ") : L("no indexed consumers", "sin consumidores indexados")) + "</small>" + (ds.length > 1 ? ' <span class="chip">' + esc(nameBrain(c)) + "</span>" : "") + (theirs.length > 1 ? " " + buttonRequest("g|" + c + "|" + s, L("Request the " + num(theirs.length), "Pedir los " + num(theirs.length))) : "") + "</h4>";
-          if (!cons.length) return cab + '<p class="notice">' + L("Nothing indexed calls this service, so it's impossible to tell which of its endpoints are unused. Index whoever consumes it, or turn on communication with its brain.", "Nadie indexado llama a este servicio, así que no se puede decir qué endpoints suyos no se usan. Falta indexar a quien lo consume, o activar la comunicación con su cerebro.") + "</p>";
-          if (!allItem.length) return cab + '<p class="fd-ok">' + L("All its endpoints have at least one call.", "Todos sus endpoints tienen al menos una llamada.") + "</p>";
-          return cab + (theirs.length ? listCut("noCalls:" + c + ":" + s, theirs, function (it) {
-            return "<li><code>" + esc(piece(it.x.e)) + "</code>" + (it.x.ev ? " <small><code>" + esc(it.x.ev) + "</code></small>" : "") + make(it,
-              ED ? '<button type="button" class="button small" data-action="unused" data-k="' + esc(it.k) + '" title="' + L("Someone uses it on purpose (a webhook, a client that isn't indexed): it leaves the drift and is saved in the brain. It can be undone.", "Alguien lo usa a propósito (un webhook, un cliente que no está indexado): sale de la deriva y se guarda en el cerebro. Se puede deshacer.") + '"' + (busy ? " disabled" : "") + ">" + L("Unused on purpose", "Sin uso a propósito") + "</button>" : "") + "</li>";
-          }) : none());
-        }).join("");
-      }).join("");
-      var exists = ds.some(function (d) { return Object.keys(d.consumers).length; });
-      out += section(L("Endpoints nobody calls", "Endpoints que nadie llama"), noLl.length, exists ? "<p><small>" + L("Candidates for deletion, or called by something that isn't indexed. Before deleting one, check its impact.", "Candidatos a borrar, o llamados por algo que no está indexado. Antes de borrar uno, revisá su impacto.") + "</small></p>" +
-          bar("s|noCalls", L("The agent looks for who uses each one and declares it, or proposes deleting it in a note: it never deletes anything.", "El agente busca quién usa cada uno y lo declara, o propone borrarlo en una nota: nunca borra nada.")) + (bySvc || none())
-        : '<p class="notice">' + L((ds.length > 1 ? "These brains have" : "This brain has") + " no services with endpoints: there's nothing anyone could stop calling.", (ds.length > 1 ? "Estos cerebros no tienen" : "Este cerebro no tiene") + " servicios con endpoints: no hay nada que alguien pueda dejar de llamar.") + "</p>", true);
-      out += noUseHtml(ds);
-    }
-    if (ve("fields")) out += section(L("Mismatched fields", "Campos que no coinciden"), de("fields").length, fieldsHtml(ds, de("fields")), true);
-    return out;
+  var brainNameOf = function (id) { return BRAINS.length ? brainOf(id) : ""; };
+  // A place of the code (repo:path#Ln) with its name: the name opens its box. of: the piece whose brain it is.
+  function place(k, ref, label, of, rule) {
+    var m = /^([^#]+)(?:#L(\d+)(?:-L?\d+)?)?$/.exec(String(ref || "")), short = m ? m[1].slice(m[1].lastIndexOf("/") + 1) + (m[2] ? ":" + m[2] : "") : "";
+    if (!m || m[1].indexOf(":") < 0) return { name: label || esc(ref || ""), box: "" };
+    // Without a name of its own, it is its place.
+    var bare = !label;
+    if (bare) label = "<code>" + esc(short) + "</code>";
+    if (!blocks || !brainNameOf(of)) return { name: bare ? '<code title="' + esc(ref) + '">' + esc(short) + "</code>" : label + ' <small><code title="' + esc(ref) + '">' + esc(short) + "</code></small>", box: "" };
+    var o = { k: k, path: m[1].slice(m[1].indexOf(":") + 1), file: m[1], line: m[2] ? Number(m[2]) : null, mark: m[2] ? Number(m[2]) : null, ref: m[1], brain: brainNameOf(of), rule: rule, name: true, label: label };
+    return { name: blocks.button(o) + (bare ? "" : " <small>" + esc(short) + "</small>"), box: blocks.box(o) };
   }
-  // Fields: what each linked call sends and expects against what the endpoint declares.
+  var card = function (id) { return byId[id] ? '<a href="' + (byId[id].t === "feat" ? "#/f/" : byId[id].t === "screen" ? "#/p/" : "#/n/") + encodeURIComponent(id) + '">' + esc(name(id)) + "</a>" : esc(id); };
+  var VERBS = function () { return { reads_from: L("reads", "lee"), writes_to: L("writes to", "escribe en"), calls: L("calls", "llama a"), publishes_to: L("publishes to", "publica en"), consumes_from: L("consumes from", "consume de"), uses: L("uses", "usa") }; };
+  var items = function (xs) { return "<ul>" + xs.map(function (x) { return "<li>" + x + "</li>"; }).join("") + "</ul>"; };
+  // From the feature to the tables, in the order it happens.
+  function wayHtml(x) {
+    var id = x.id, rule = "Endpoint " + piece(id), way = [], put = function (dt, dd) { way.push("<dt>" + dt + "</dt><dd>" + dd + "</dd>"); };
+    put(L("Feature", "Funcionalidad"), x.feats.length ? x.feats.map(card).join(", ") : L("None claims it.", "Ninguna lo tiene como propio.") + ' <a href="#/unassigned">' + L("See what has none", "Ver lo que no tiene") + "</a>");
+    // Who calls it: each place of the code once, with the screens that go through it.
+    var by = {}, order = [];
+    (enters[id] || []).forEach(function (e) { var k = e.ev || e.s; if (!by[k]) { by[k] = { ev: e.ev, from: [] }; order.push(k); } if (by[k].from.indexOf(e.s) < 0) by[k].from.push(e.s); });
+    put(L("Called by", "Lo llaman"), order.length ? items(order.map(function (k, i) {
+      var c = by[k], p = place("c|" + id + "|" + i, c.ev, "", c.from[0], rule);
+      return p.name + " <small>" + L("from ", "desde ") + "</small>" + c.from.map(function (y) { return (byId[y] && byId[y].t === "screen" ? L("screen ", "pantalla ") : "") + card(y); }).join(", ") + p.box;
+    })) : x.unused ? L("Nobody, on purpose.", "Nadie, a propósito.") : DRIFT ? L("Nobody indexed.", "Nadie indexado.") : L("Unknown: there is no code index.", "No se sabe: no hay índice de código."));
+    var w = methods[id], seen = {}, steps = (w && w.steps || []).filter(function (p) { if (seen[p.evidence]) return false; seen[p.evidence] = true; return true; });
+    put(L("Runs", "Ejecuta"), steps.length ? items(steps.map(function (p, i) {
+      var q = place("m|" + id + "|" + i, p.evidence, "<code>" + esc(p.symbol) + "</code>", id, rule);
+      return q.name + (p.onlyOnFailure ? ' <span class="ct-tag quiet">' + L("only if it fails", "solo si falla") + "</span>" : "") + q.box;
+    })) + (w.truncated ? "<small>" + L("The walk was cut: the whole one is in the 3D map.", "El recorrido se cortó: el completo está en el mapa 3D.") + "</small>" : "") : L("No method was found behind it.", "No se encontró un método detrás."));
+    var touch = {}, V2 = VERBS();
+    (leaves[id] || []).forEach(function (e) { if (byId[e.h] && byId[e.h].t !== "feat" && V2[e.v]) { var t = touch[e.v] = touch[e.v] || []; if (t.indexOf(e.h) < 0) t.push(e.h); } });
+    var vs = Object.keys(V2).filter(function (v) { return touch[v]; });
+    put(L("Data and services", "Datos y servicios"), vs.length ? items(vs.map(function (v) { return "<small>" + V2[v] + "</small> " + touch[v].map(card).join(", "); })) : L("It touches no known table, queue or external service.", "No toca ninguna tabla, cola ni servicio externo conocido."));
+    return '<dl class="ct-way">' + way.join("") + "</dl>" + '<p class="ct-more"><a href="#/n/' + encodeURIComponent(id) + '?tab=trace">' + L("See it drawn", "Verlo dibujado") + '</a><a href="#/n/' + encodeURIComponent(id) + '?tab=impact">' + L("What breaks if it changes", "Qué se rompe si cambia") + '</a><a href="#/n/' + encodeURIComponent(id) + '">' + L("Its card", "Su ficha") + "</a></p>";
+  }
+  function codeHtml(x) {
+    var a = byId[x.id].at, at = a.declared_in || {}, rule = "Endpoint " + piece(x.id), rows = [], w = methods[x.id];
+    var put = function (dt, k, ref, label) { var p = place("d|" + x.id + "|" + k, ref, label ? "<code>" + esc(label) + "</code>" : "", x.id, rule); rows.push("<dt>" + dt + "</dt><dd>" + p.name + p.box + "</dd>"); };
+    var cut = function (ref) { var m = /^(.*)#L(\d+)/.exec(ref || ""); return m ? { f: m[1], l: Number(m[2]) } : null; }, me = cut(a.evidence);
+    if (a.evidence) put(L("Handled at", "Lo atiende"), "handler", a.evidence, w && w.steps && w.steps[0] && w.steps[0].evidence === a.evidence ? w.steps[0].symbol : "");
+    var name2 = { params: L("Path schema", "Esquema de la ruta"), query: L("Query schema", "Esquema del query"), request: L("Input schema", "Esquema de entrada"), response: L("Output schema", "Esquema de salida") };
+    ["params", "query", "request", "response"].forEach(function (k) {
+      var s = cut(at[k]);
+      if (!at[k]) return;
+      // Written inside the handler itself (no other endpoint starts between them): that code is already in view.
+      if (s && me && s.f === me.f && s.l >= me.l && !CATALOG.some(function (y) { var o = isEp(y) && y.c === x.c ? cut(byId[y.id].at.evidence) : null; return o && o.f === s.f && o.l > me.l && o.l <= s.l; })) rows.push("<dt>" + name2[k] + "</dt><dd>" + L("In that same code, at line ", "En ese mismo código, en la línea ") + num(s.l) + ".</dd>");
+      else put(name2[k], k, at[k], /^[\w$]+$/.test(a[k] || "") ? a[k] : "");
+    });
+    return rows.length ? '<dl class="ct-way">' + rows.join("") + "</dl>" : '<p class="io-none">' + L("The index does not say where it is declared.", "El índice no dice dónde está declarado.") + "</p>";
+  }
+  // Fields: what a linked call sends and expects against what the endpoint declares.
   // Label tables as functions: they are read when painting, in the language of the moment.
   var LABELS = function () { return { sentButUndeclared: L("sent but not declared by the back end", "manda y el back no declara"), requiredButNotSent: L("required but not sent", "requeridos que no manda"), optionalButRequiredByBackend: L("sent as optional but required by the back end", "manda como opcionales y el back los requiere"), expectedButMissing: L("expected but missing", "espera y no vienen"), optionalButMissing: L("optional and missing", "opcionales que no vienen"), differentName: L("different name", "distinto nombre") }; };
   var SIDES = function () { return { body: L("Body", "Cuerpo"), query: "Query", response: L("Response", "Respuesta") }; };
-  function fieldsHtml(ds, diff) {
-    if (ds.every(function (d) { return !d.fields; })) return '<p class="notice">' + L("This drift doesn't include the field comparison: recompile with a newer version of FlowBrain.", "Esta deriva no trae la comparación de campos: recompilá con una versión nueva de FlowBrain.") + "</p>";
-    var joined = 0, compared = 0, noDiff = 0, total = 0, noComp = [], old = [];
+  function differHtml(it) {
+    var x = it.x, et = LABELS();
+    return "<p><b>" + typeD("fields") + "</b> <small>" + L("in the call from ", "en la llamada de ") + "<code>" + esc(x.ev) + "</code></small></p>" + ["body", "query", "response"].filter(function (k) { return x[k]; }).map(function (k) {
+      var o = x[k], parts = Object.keys(et).filter(function (e) { return o[e]; }).map(function (e) { return et[e] + ": " + o[e].map(function (c) { return "<code>" + esc(c) + "</code>"; }).join(", "); });
+      return '<div class="fd-note">' + SIDES()[k] + " (<code>" + esc(o.front) + "</code> → <code>" + esc(o.back) + "</code>): " + parts.join(" · ") + "</div>";
+    }).join("");
+  }
+  // ---------- The caller's side ----------
+  // Each place that calls it: what it sends and what its hook gives to the screen.
+  var LIB = function () { return L("React Query's whole result: its <code>data</code> is what this endpoint returns", "el resultado entero de React Query: su <code>data</code> es lo que devuelve este endpoint"); };
+  // of: the endpoint whose router types it: what the code leaves untyped has the type of the contract.
+  function fieldsHtml(shape, of) {
+    return Object.keys(shape).map(function (k) {
+      var t = shape[k], opt = /\?$/.test(k);
+      if (t === "unknown" && of && IO) t = IO.fieldType(of, k.replace(/\?$/, "")) || t;
+      if (k === "...") return t === "$result" ? LIB() : L("whatever ", "lo que traiga ") + "<code>" + esc(t) + "</code>" + L(" carries", "");
+      return "<code>" + esc(k.replace(/\?$/, "")) + "</code>" + (t === "$data" ? " <small>" + L("what it returns", "lo que devuelve") + "</small>" : t === "$send" ? " <small>" + L("the function that sends it", "la función que lo envía") + "</small>" : t === "$result" ? " <small>" + LIB() + "</small>" : t === "unknown" || t === "undefined" ? "" : " <small>" + esc(t) + "</small>") + (opt ? " <small>" + L("optional", "opcional") + "</small>" : "");
+    }).join(", ");
+  }
+  function sideHtml(s, u) {
+    if (!s) return (u.router ? "<code>" + esc(IO ? IO.brief(u.e).split(" → ")[0] : "") + "</code> " : "") + "<small>" + (u.router ? L("this endpoint's input: its router demands it, and the type of the value it passes could not be read on its own", "la entrada de este endpoint: su router se la exige, y el tipo del valor que le pasa no se pudo leer por separado") : L("the code does not say it in a way that can be read", "el código no lo dice de una forma que se pueda leer")) + "</small>";
+    if (s.shape) return Object.keys(s.shape).length ? fieldsHtml(s.shape, u.router ? u.e : "") : L("nothing", "nada");
+    return "<code>" + esc(s.type) + "</code>";
+  }
+  function givesHtml(u) {
+    var g = u.hook && u.hook.gives, out = IO && byId[u.e] && byId[u.e].at.response ? ": <code>" + esc(IO.brief(u.e).split(" → ")[1]) + "</code>" : "";
+    if (g === "$result") return LIB() + out;
+    if (g === "$hook") return L("the tRPC hook, still to be called: the screen gives it the input, and its <code>data</code> is what this endpoint returns", "el hook de tRPC sin llamar: la pantalla le pasa la entrada, y su <code>data</code> es lo que devuelve este endpoint") + out;
+    if (g === "$data") return L("what this endpoint returns", "lo que devuelve este endpoint") + out;
+    if (typeof g === "string") return "<code>" + esc(g) + "</code>";
+    return g ? fieldsHtml(g) : "";
+  }
+  function usesHtml(x) {
+    var us = USES[x.id] || [], routers = unique(us.map(function (u) { return u.router; }).filter(Boolean));
+    if (!us.length) return "";
+    return "<section><h3>" + L("Who uses it and how", "Quién lo usa y cómo") + "</h3>" +
+      (routers.length ? '<p class="io-none">' + L("Shared contract: the client is typed with the server's router (", "Contrato compartido: el cliente está tipado con el router del servidor (") + routers.map(function (r) { return "<code>" + esc(r) + "</code>"; }).join(", ") + L("), so TypeScript checks that both sides match.", "), así que TypeScript revisa que las dos puntas coincidan.") + "</p>" : "") +
+      us.map(function (u, i) {
+        var from = (enters[x.id] || []).filter(function (e) { return e.ev === u.ev; })[0], p = place("u|" + x.id + "|" + i, u.ev, u.hook ? "<code>" + esc(u.hook.name) + "</code>" : "", from ? from.s : callerOf(u, x), "Endpoint " + piece(x.id)), gives = givesHtml(u);
+        return '<div class="ct-use"><p>' + p.name + "</p>" + p.box + '<dl class="ct-way"><dt>' + L("Sends", "Envía") + "</dt><dd>" + sideHtml(u.sends || u.query, u) + "</dd>" +
+          (gives ? "<dt>" + L("The hook gives", "El hook entrega") + "</dt><dd>" + gives + "</dd>" : u.expects ? "<dt>" + L("Expects", "Espera") + "</dt><dd>" + sideHtml(u.expects, u) + "</dd>" : "") + "</dl></div>";
+      }).join("") + "</section>";
+  }
+  // The brain of a call is that of whoever makes it: another call of the same repo says which one.
+  function callerOf(u, x) {
+    var repo = u.ev.slice(0, u.ev.indexOf(":") + 1), e = (enters[x.id] || []).filter(function (y) { return String(y.ev).indexOf(repo) === 0; })[0];
+    return e ? e.s : x.id;
+  }
+  // An index made by an older FlowBrain has none of this: it is said first, with the way out.
+  function oldHtml() {
+    var os = D.outdated || [];
+    if (!os.length) return "";
+    var repos = [].concat.apply([], os.map(function (o) { return o.repos; }));
+    return '<div class="ct-warn ct-old"><p><b>' + L("Reindex to see the contracts", "Hay que reindexar para ver los contratos") + ".</b> " + L("The index of ", "El índice de ") + repos.map(function (r) { return "<code>" + esc(r) + "</code>"; }).join(", ") + L(" was made by an older FlowBrain, which did not read what each endpoint receives and returns nor how the front end uses it. It only reads the code again: it uses no AI and does not touch your project's code.", " lo hizo un FlowBrain anterior, que no leía qué recibe y qué devuelve cada endpoint ni cómo lo usa el front. Solo vuelve a leer el código: no usa IA ni toca el código de tu proyecto.") + "</p>" +
+      (ED && PD && PD.call && os.every(function (o) { return o.brain; }) ? '<div class="fd-actions"><button type="button" class="button pri" data-action="reindex"' + (busy ? " disabled" : "") + ">" + (busy ? L("Reindexing…", "Reindexando…") : L("Reindex now", "Reindexar ahora")) + "</button></div>" : "<p>" + L("Run ", "Corré ") + "<code>flowbrain brains apply</code>.</p>") + "</div>";
+  }
+  function reindex() {
+    if (busy) return;
+    busy = true; MSG = null; paint();
+    // One brain at a time: the ones that call are joined to the contracts the others have just left.
+    var names = unique(D.outdated.map(function (o) { return o.brain; })), errors = [];
+    names.reduce(function (p, n) { return p.then(function () { return PD.call("/api/apply", { brain: n }); }).then(function (r) { errors = errors.concat(r.errors || []); }); }, Promise.resolve()).then(function () {
+      busy = false;
+      if (!errors.length) { location.reload(); return; }
+      MSG = { text: L("It was reindexed with errors: ", "Se reindexó con errores: ") + errors.join("; "), error: true }; paint();
+    }).catch(function (e) { busy = false; MSG = { text: e.message, error: true }; paint(); });
+  }
+  function warnHtml(x) {
+    var out = x.ps.map(function (it) {
+      if (it.t === "fields") return '<div class="ct-warn">' + differHtml(it) + make(it) + "</div>";
+      return '<div class="ct-warn"><p><b>' + typeD("noCalls") + ".</b> " + L("It can be deleted, or something that isn't indexed calls it.", "Se puede borrar, o lo llama algo que no está indexado.") + "</p>" + make(it,
+        ED ? '<button type="button" class="button small" data-action="unused" data-k="' + esc(it.k) + '" title="' + L("Someone uses it on purpose (a webhook, a client that isn't indexed): it leaves the drift and is saved in the brain. It can be undone.", "Alguien lo usa a propósito (un webhook, un cliente que no está indexado): sale de la deriva y se guarda en el cerebro. Se puede deshacer.") + '"' + (busy ? " disabled" : "") + ">" + L("Unused on purpose", "Sin uso a propósito") + "</button>" : "") + "</div>";
+    }).join("");
+    if (x.unused) out += '<div class="ct-warn"><p><b>' + L("Unused on purpose", "Sin uso a propósito") + ".</b> " + L("Nobody calls it and someone said that's fine: it's saved in the brain's <code>not-product.yaml</code>.", "Nadie lo llama y alguien dijo que está bien: queda en el <code>not-product.yaml</code> del cerebro.") + "</p>" + (ED ? '<div class="fd-actions"><button type="button" class="button small" data-action="undo-unused" data-c="' + esc(String(x.c)) + '" data-e="' + esc(x.id) + '"' + (busy ? " disabled" : "") + ">" + L("Undo", "Deshacer") + "</button></div>" : "") + "</div>";
+    return out;
+  }
+  function bodyHtml(x) {
+    var n = byId[x.id], says = n.r && !/^(Borrador|Draft):/.test(n.r) ? '<p class="summary">' + esc(n.r) + "</p>" : "";
+    return '<div class="ct-body">' + says + warnHtml(x) + "<section><h3>" + L("Input and output", "Entrada y salida") + "</h3>" + (IO ? IO.html(x.id) : "") + "</section>" + usesHtml(x) + "<section><h3>" + L("Traceability", "Trazabilidad") + "</h3>" + wayHtml(x) + "</section><section><h3>" + L("Code", "Código") + "</h3>" + codeHtml(x) + "</section></div>";
+  }
+  var tagsOf = function (x) {
+    var out = [];
+    if (withProblem("fields")(x)) out.push('<span class="ct-tag bad">' + typeD("fields") + "</span>");
+    if (withProblem("noCalls")(x)) out.push('<span class="ct-tag">' + L("Nobody calls it", "Nadie lo llama") + "</span>");
+    if (x.unused) out.push('<span class="ct-tag quiet">' + L("Unused on purpose", "Sin uso a propósito") + "</span>");
+    if (x.unread.length && !IO.old(x.id)) out.push('<span class="ct-tag quiet">' + (x.unread.length > 1 ? L("Input and output not read", "Entrada y salida sin leer") : x.unread[0] === "request" ? L("Input not read", "Entrada sin leer") : L("Output not read", "Salida sin leer")) + "</span>");
+    return out.join("");
+  };
+  var liOf = function (id) { return "ct-ep-" + CATALOG.indexOf(EP[id]); };
+  function rowHtml(x) {
+    var on = !!S.open[x.id], a = byId[x.id].at;
+    return '<button type="button" class="ct-row" data-action="ep" data-k="' + esc(x.id) + '" aria-expanded="' + on + '"><span class="ct-m">' + esc(x.m || "—") + "</span><code>" + esc(a.path) + '</code><span class="io">' + esc(IO ? IO.brief(x.id) : "") + '</span><span class="tags">' + tagsOf(x) + "</span></button>" + (on ? bodyHtml(x) : "");
+  }
+
+  // ---------- The list ----------
+  // The calls that reached no endpoint.
+  function callsHtml(t, xs, title, says, fix) {
+    if (!xs.length) return "";
+    return section(title, xs.length, "<p><small>" + says + "</small></p>" + bar("s|" + t, fix) + listCut(t, xs, function (y) {
+      var it = y.it, x = it.x, note = t === "disputed" ? L("Candidates: ", "Candidatos: ") + x.k.map(function (k) { return "<code>" + esc(k) + "</code>"; }).join(", ")
+        : x.o ? L("Exists with another method: ", "Existe con otro método: ") + x.o.map(function (id) { return "<code>" + esc(piece(id)) + "</code>"; }).join(", ") : "";
+      return call(x, note ? '<div class="fd-note">' + note + "</div>" : "", it);
+    }), flD.S().group === t);
+  }
+  function groupsOf(eps) {
+    var g = {}, order = [], svcs = unique(CATALOG.filter(isEp).map(function (x) { return x.svc; })).length > 1;
+    var put = function (k, title, small, x) { if (!g[k]) { g[k] = { k: k, title: title, small: small, xs: [] }; order.push(k); } g[k].xs.push(x); };
+    eps.forEach(function (x) {
+      if (S.by === "path") put(x.svc + "|" + x.dom, x.dom, svcs ? nameSvc(x.svc) : "", x);
+      else if (x.feats.length) x.feats.forEach(function (f) { put("f|" + f, name(f), "", x); });
+      else put("f|", L("In no feature", "Sin funcionalidad"), "", x);
+    });
+    return order.map(function (k) { return g[k]; }).sort(function (a, b) { return (a.k === "f|") - (b.k === "f|") || a.title.localeCompare(b.title, L("en", "es")) || (a.k < b.k ? -1 : 1); });
+  }
+  function list() {
+    var xs = flD.filter(), S2 = flD.S(), eps = xs.filter(isEp), of = function (t) { return xs.filter(function (x) { return x.t === t; }); };
+    var by = function (k, text) { return '<button type="button" class="button' + (S.by === k ? " on" : "") + '" data-action="by" data-k="' + k + '" aria-pressed="' + (S.by === k) + '">' + text + "</button>"; };
+    var out = flD.result(xs, "", eps.length ? '<div class="ct-by"><span>' + L("Split by", "Separar por") + "</span>" + by("path", L("Route", "Ruta")) + by("feat", L("Feature", "Funcionalidad")) + "</div>" : "");
+    if (!xs.length) return out + (S2.group === "noCalls" && !flD.S().q ? '<p class="fd-ok">' + L("Every endpoint has at least one call.", "Todos los endpoints tienen al menos una llamada.") + "</p>" : S2.group === "noEndpoint" ? '<p class="fd-ok">' + L("Every call with a route has something that handles it.", "Todas las llamadas con ruta tienen quién las atienda.") + "</p>" : flD.empty(CATALOG));
+    out += callsHtml("noEndpoint", of("noEndpoint"), L("Calls nobody handles", "Llamadas que nadie atiende"), L("The route no longer exists, changed method, or the service that handles it isn't indexed or connected.", "La ruta ya no existe, cambió de método, o el servicio que la atiende no está indexado ni comunicado."), L("The agent fixes each call or declares its real destination.", "El agente arregla cada llamada o declara su destino real."));
+    out += callsHtml("disputed", of("disputed"), L("Match several endpoints", "Coinciden con varios endpoints"), L("They match more than one endpoint and weren't linked to any. Between brains, fix it by declaring which service each base URL goes to (<code>flowbrain evidence</code>).", "Coinciden con más de un endpoint y no se unieron a ninguno. Entre cerebros se resuelve declarando a qué servicio va cada base de URL (<code>flowbrain evidence</code>)."), L("The agent declares which service each one goes to, or fixes the call.", "El agente declara a qué servicio va cada una, o arregla la llamada."));
+    if (S2.group === "noCalls") out += bar("s|noCalls", L("The agent looks for who uses each one and declares it, or proposes deleting it in a note: it never deletes anything.", "El agente busca quién usa cada uno y lo declara, o propone borrarlo en una nota: nunca borra nada."));
+    if (S2.group === "fields") out += bar("s|fields", L("The agent aligns the side that is wrong: usually the client; the contract only by adding, never removing.", "El agente alinea el lado que está mal: casi siempre el cliente; el contrato solo sumando, nunca sacando."));
+    // The same endpoint is in every feature it belongs to: only its first row has the id.
+    var drawn = {};
+    return out + groupsOf(eps).map(function (g) {
+      var folded = !!S.fold[g.k], no = g.xs.filter(function (x) { return x.ps.length; }).length;
+      return '<section class="ct-dom"><button type="button" class="ty-btn" data-action="fold" data-k="' + esc(g.k) + '" aria-expanded="' + !folded + '"><span>' + (folded ? "▸ " : "▾ ") + "<b>" + esc(g.title) + "</b> <small>" + num(g.xs.length) + (g.small ? " · " + esc(g.small) : "") + "</small></span>" + (no ? '<small class="warn">' + L(num(no) + " to review", num(no) + " para revisar") + "</small>" : "") + "</button>" +
+        (folded ? "" : '<ul class="ct-eps">' + g.xs.map(function (x) { var id = drawn[x.id] ? "" : ' id="' + liOf(x.id) + '"'; drawn[x.id] = true; return "<li" + id + ">" + rowHtml(x) + "</li>"; }).join("") + "</ul>") + "</section>";
+    }).join("");
+  }
+  // Why the fields of the calls were not compared: it does not count as a match.
+  function comparedHtml(ds) {
+    var joined = 0, shared = 0, compared = 0, noDiff = 0, why = {}, old = [];
     ds.forEach(function (d) {
       if (!d.fields) return;
-      joined += d.fields.joinedCalls; compared += d.fields.compared; noDiff += d.fields.noDifferences; total += d.differ.length;
-      noComp = noComp.concat(d.fields.notComparable);
+      shared += d.fields.sameRouter || 0; joined += d.fields.joinedCalls; compared += d.fields.compared; noDiff += d.fields.noDifferences;
+      d.fields.notComparable.forEach(function (n) { var k = n.side + "|" + n.reason, v = why[k] = why[k] || { side: n.side, reason: n.reason, calls: 0, types: [] }; v.calls += n.calls; v.types = unique(v.types.concat(n.types || [])); });
       // A fact from the engine (not the text of its notice): repos indexed before the fields were saved.
       old = old.concat(d.fields.reposWithoutFields || []);
     });
-    if (!joined) return '<p class="notice">' + L("No call " + (ds.length > 1 ? "from these brains" : "from this brain") + " is linked to an endpoint, so there are no fields to compare.", "Ninguna llamada " + (ds.length > 1 ? "de estos cerebros" : "de este cerebro") + " está unida a un endpoint, así que no hay campos que comparar.") + "</p>";
-    var summary = "<p><small>" + L(plural(joined, "call", "calls") + " linked to an endpoint; " + num(compared) + " compared (" + num(noDiff) + " with no differences). The object's first level is compared, by name.",
-      plural(joined, "llamada unida", "llamadas unidas") + " a un endpoint; " + plural(compared, "se comparó", "se compararon") + " (" + num(noDiff) + " sin diferencias). Se compara el primer nivel del objeto, por nombre.") + "</small></p>" +
-      bar("s|fields", L("The agent aligns the side that is wrong: usually the client; the contract only by adding, never removing.", "El agente alinea el lado que está mal: casi siempre el cliente; el contrato solo sumando, nunca sacando."));
-    var rows = diff.length ? listCut("fields", diff, function (it) {
-      var x = it.x;
-      var notes = ["body", "query", "response"].filter(function (k) { return x[k]; }).map(function (k) {
-        var o = x[k];
-        var et = LABELS(), parts = Object.keys(et).filter(function (e) { return o[e]; }).map(function (e) { return et[e] + ": " + o[e].map(function (c) { return "<code>" + esc(c) + "</code>"; }).join(", "); });
-        return '<div class="fd-note">' + SIDES()[k] + " (<code>" + esc(o.front) + "</code> → <code>" + esc(o.back) + "</code>): " + parts.join(" · ") + "</div>";
-      }).join("");
-      return "<li><code>" + esc(x.l) + "</code> <small>→ <code>" + esc(x.c ? x.c + "/" + piece(x.e) : piece(x.e)) + "</code> · " + L("call", "llama") + " <code>" + esc(x.ev) + "</code> · " + L("handler", "atiende") + " <code>" + esc(x.eb) + "</code></small>" + withBrain(it) + notes + make(it) + "</li>";
-    }) : total ? none() : compared ? '<p class="fd-ok">' + L("In what could be compared, what's sent and expected matches what the back end declares.", "En lo que se pudo comparar, lo que se manda y se espera coincide con lo que declara el back.") + "</p>" : "";
-    var nc = noComp.length
-      ? "<h4>" + L("Couldn't be compared <small>they don't count as a match</small>", "No se pudieron comparar <small>no cuentan como coincidencia</small>") + '</h4><ul class="list">' + noComp.map(function (n) { return "<li>" + SIDES()[n.side] + ": " + esc(n.reason) + " <small>" + plural(n.calls, L("call", "llamada"), L("calls", "llamadas")) + (n.types ? " · " + n.types.map(function (t) { return "<code>" + esc(t) + "</code>"; }).join(", ") : "") + "</small></li>"; }).join("") + "</ul>"
-      : "";
-    // An older index does not carry what each call sends: it should be read here, not only in the notices.
-    return (old.length ? '<p class="notice">' + esc(L("The index of " + old.join(", ") + " is from before call fields were recorded: run flowbrain index (or sync) so they are compared.", "El índice de " + old.join(", ") + " es de antes de que se guardaran los campos de las llamadas: corré flowbrain index (o sync) para que se comparen.")) + "</p>" : "") + summary + rows + nc;
+    if (!joined) return "";
+    var ws = Object.keys(why).map(function (k) { return why[k]; });
+    return section(L("Fields of the calls", "Campos de las llamadas"), joined,
+      (old.length ? '<p class="notice">' + esc(L("The index of " + old.join(", ") + " is from before call fields were recorded: run flowbrain index (or sync) so they are compared.", "El índice de " + old.join(", ") + " es de antes de que se guardaran los campos de las llamadas: corré flowbrain index (o sync) para que se comparen.")) + "</p>" : "") +
+      "<p><small>" + L(plural(joined, "call", "calls") + " linked to an endpoint; " + num(compared) + " compared (" + num(noDiff) + " with no differences). The object's first level is compared, by name.", plural(joined, "llamada unida", "llamadas unidas") + " a un endpoint; " + plural(compared, "se comparó", "se compararon") + " (" + num(noDiff) + " sin diferencias). Se compara el primer nivel del objeto, por nombre.") + (shared ? " " + L(plural(shared, "is", "are") + " typed with the tRPC router of the server: it is one contract, so there is nothing to compare.", plural(shared, "está tipada", "están tipadas") + " con el router tRPC del servidor: es un solo contrato, así que no hay nada que comparar.") : "") + "</small></p>" +
+      (ws.length ? "<h4>" + L("Couldn't be compared <small>they don't count as a match</small>", "No se pudieron comparar <small>no cuentan como coincidencia</small>") + '</h4><ul class="list">' + ws.map(function (n) { return "<li>" + SIDES()[n.side] + ": " + esc(n.reason) + " <small>" + plural(n.calls, L("call", "llamada"), L("calls", "llamadas")) + (n.types.length ? " · " + n.types.map(function (t) { return "<code>" + esc(t) + "</code>"; }).join(", ") : "") + "</small></li>"; }).join("") + "</ul>" : ""), false);
   }
 
   // ---------- The "drift" type of the agent request (viewer-request, dec. 232) ----------
   // One item per problem: { type: "drift", k: the row's key, brain, repo, data: { c, brain, class, ev,
   // call | endpoint (the brain's id, without prefix), what: what is broken, in English } }.
-  var PD = window.requestBrain || null, ED = window.FLOWBRAIN_EDITING || null, PLAN = D.driftPlan || null, BATCH = 10;
+  var PD = window.requestBrain || null, PLAN = D.driftPlan || null, BATCH = 10;
   var MSG = null, busy = false, BT = String.fromCharCode(96);
   var driftOf = function (c) { for (var i = 0; i < (DRIFT || []).length; i++) if (brainD(DRIFT[i], i) === c) return DRIFT[i]; return null; };
   var brainName = function (c) { return BRAINS[Number(c)] ? BRAINS[Number(c)].name : ""; };
@@ -293,13 +509,12 @@ export const CONTRACTS_JS = String.raw`
   // How a problem is recognized before and after a run (the same rule as the server's driftKey): the
   // endpoint, or the call by its file without the line (which shifts if the agent edits the file) and its text.
   var keySrv = function (d) { return d.brain + "|" + d.class + "|" + (d.class === "noCalls" ? d.endpoint : String(d.ev).replace(/#L\d+(-L\d+)?$/, "") + " " + d.call); };
-  // What each button adds, according to its data-k: "p|<row>", "s|<class>" (the section, with the filters) or "g|<brain>|<service>".
+  // What each button adds, according to its data-k: "p|<row>", "s|<class>" (all the ones in view, with the filters).
   function xsOfButton(k, memo) {
     k = String(k || "");
-    var xs = [], filtered = function () { return memo ? memo.f || (memo.f = flD.filter()) : flD.filter(); };
+    var xs = [], filtered = function () { var f = memo && memo.f || flD.filter(); if (memo) memo.f = f; return unique([].concat.apply([], f.map(function (x) { return x.ps; }))); };
     if (k.indexOf("p|") === 0) xs = ITEM_BY_K[k.slice(2)] ? [ITEM_BY_K[k.slice(2)]] : [];
     else if (k.indexOf("s|") === 0) xs = filtered().filter(function (it) { return it.t === k.slice(2); });
-    else if (k.indexOf("g|") === 0) { var p = k.slice(2).split("|"); xs = filtered().filter(function (it) { return it.t === "noCalls" && String(it.c) === p[0] && it.svc === p.slice(1).join("|"); }); }
     return xs.filter(requestable);
   }
   var buttonRequest = function (k, et) { var xs = PD ? xsOfButton(k) : []; return xs.length ? PD.button({ type: "drift", k: k, et: et, keys: xs.map(function (it) { return it.k; }) }) : ""; };
@@ -340,7 +555,7 @@ export const CONTRACTS_JS = String.raw`
     root: root,
     keys: function (k, memo) { return xsOfButton(k, memo).map(function (it) { return it.k; }); },
     items: function (k) { return xsOfButton(k).map(entryOf); },
-    repaint: function () { var l = elem("ct-list"); if (l && S.tab === "drift") l.innerHTML = listDrift(); },
+    repaint: function () { var l = elem("ct-list"); if (l) l.innerHTML = list(); },
     order: function (a, b) { return CLASSES.indexOf(a.data.class) - CLASSES.indexOf(b.data.class) || (a.k < b.k ? -1 : 1); },
     summary: function (es) {
       var ds = es.map(function (e) { return e.data; });
@@ -372,16 +587,6 @@ export const CONTRACTS_JS = String.raw`
 
   // ---------- "Unused on purpose": a person's mark, not the agent's ----------
   // It is saved in the brain as "Not product" (not-product.yaml, reason no-usage): the endpoint leaves the drift.
-  function noUseHtml(ds) {
-    var xs = [];
-    ds.forEach(function (d, i) { (d.unused || []).forEach(function (m) { xs.push({ c: brainD(d, i), m: m }); }); });
-    if (!xs.length) return "";
-    return section(L("Unused on purpose", "Sin uso a propósito"), xs.length, "<p><small>" + L("Endpoints nobody calls on purpose (a webhook, a client that isn't indexed): they don't count as drift. They're saved in the brain's <code>not-product.yaml</code>.", "Endpoints que nadie llama a propósito (un webhook, un cliente que no está indexado): no cuentan como deriva. Se guardan en el <code>not-product.yaml</code> del cerebro.") + (ED ? "" : L(" To undo one from here, open it with <code>flowbrain viewer --serve</code>.", " Para deshacer uno desde acá, abrilo con <code>flowbrain viewer --serve</code>.")) + "</small></p>" +
-      '<ul class="list">' + xs.map(function (y) {
-        return "<li><code>" + esc(piece(y.m.e)) + "</code>" + (y.m.ev ? " <small><code>" + esc(y.m.ev) + "</code></small>" : "") + (ds.length > 1 ? ' <span class="chip">' + esc(nameBrain(y.c)) + "</span>" : "") +
-          (ED ? ' <button type="button" class="button small" data-action="undo-unused" data-c="' + esc(String(y.c)) + '" data-e="' + esc(y.m.e) + '"' + (busy ? " disabled" : "") + ">" + L("Undo", "Deshacer") + "</button>" : "") + "</li>";
-      }).join("") + "</ul>", false);
-  }
   function markNoUse(k) {
     var it = ITEM_BY_K[k], d = it ? driftOf(it.c) : null;
     if (!it || !d || busy || !ED || !PD) return;
@@ -406,202 +611,69 @@ export const CONTRACTS_JS = String.raw`
       // It returns to the drift if nobody calls it (if someone calls it, it is no longer drift).
       if (m.n) d.noCalls.push({ e: m.e, ev: m.ev });
       buildItems();
-      MSG = { text: m.n ? L(piece(e) + " is no longer marked: it's back in «Endpoints nobody calls».", piece(e) + " ya no está marcado: volvió a «Endpoints que nadie llama».") : L(piece(e) + " is no longer marked.", piece(e) + " ya no está marcado.") };
+      MSG = { text: m.n ? L(piece(e) + " is no longer marked: it's back among the ones nobody calls.", piece(e) + " ya no está marcado: volvió a los que nadie llama.") : L(piece(e) + " is no longer marked.", piece(e) + " ya no está marcado.") };
       paint();
     }).catch(function (er) { busy = false; MSG = { text: er.message, error: true }; paint(); });
   }
 
-  // ---------- Paridad ----------
-  // What each service contains and which tables each piece touches, from the embedded graph.
-  var content = {}, tables = {};
-  D.edges.forEach(function (e) {
-    if (e.v === "contains") (content[e.s] = content[e.s] || []).push(e.h);
-    else if (e.v === "reads_from" || e.v === "writes_to") (tables[e.s] = tables[e.s] || []).push(e.v + " " + e.h);
-  });
-  var pathScreen = {};
-  (D.screens || []).forEach(function (p) { pathScreen[p.id] = p.path; });
-  var shape = function (r) { return String(r).replace(/\{[^}]*\}/g, "{}").toLowerCase(); };
-  function pieces(svc, type) {
-    return (content[svc] || []).filter(function (id) { return byId[id] && byId[id].t === type; }).map(function (id) {
-      var a = byId[id].at || {};
-      return { id: id, method: type === "endpoint" ? a.method || "" : "", path: shape(type === "endpoint" ? a.path : pathScreen[id] || "") };
-    });
-  }
-  var SERVICES = D.nodes.filter(function (n) { return n.t === "svc" && (pieces(n.id, "endpoint").length || pieces(n.id, "screen").length); })
-    .sort(function (a, b) { return (brainOf(a.id) + a.n).toLowerCase() < (brainOf(b.id) + b.n).toLowerCase() ? -1 : 1; });
-  function parity(old, fresh) {
-    var between = (byId[old] || {}).c !== (byId[fresh] || {}).c;
-    // Across brains, the same table can have its page under another id: the name without separators is compared.
-    var table = function (id) { return between ? local(id).replace(/^(tabla|db)-/, "").replace(/[^a-z0-9]/gi, "").toLowerCase() : id; };
-    var access = function (a) { var i = a.indexOf(" "); return a.slice(0, i) + " " + table(a.slice(i + 1)); };
-    var noPair = function (xs, others, key) { var o = {}; others.forEach(function (x) { o[key(x)] = true; }); return xs.filter(function (x) { return !o[key(x)]; }).sort(); };
-    var unique = function (xs) { var v = {}; return xs.filter(function (x) { if (v[x]) return false; v[x] = true; return true; }); };
-    function compare(type) {
-      var v = pieces(old, type), n = pieces(fresh, type);
-      var common = function (xs) { var p = {}, k; xs.forEach(function (x) { p[x.path.split("/")[1] || ""] = true; }); k = Object.keys(p); return k.length === 1 && k[0] && k[0].charAt(0) !== "{" ? "/" + k[0] : ""; };
-      var key = function (x, pre) { return x.method + " " + (pre && (x.path === pre || x.path.indexOf(pre + "/") === 0) ? x.path.slice(pre.length) || "/" : x.path); };
-      var match = function (a, b) { var cs = {}; n.forEach(function (x) { cs[key(x, b)] = true; }); return v.filter(function (x) { return cs[key(x, a)]; }).length; };
-      // Fixed prefix on one side (/api): discounted only if that makes more pieces match.
-      var best = ["", ""];
-      [["", common(n)], [common(v), ""]].forEach(function (c) { if (match(c[0], c[1]) > match(best[0], best[1])) best = c; });
-      var inNew = {}, inOld = {};
-      n.forEach(function (x) { inNew[key(x, best[1])] = x.id; });
-      v.forEach(function (x) { inOld[key(x, best[0])] = x.id; });
-      var equal = v.filter(function (x) { return inNew[key(x, best[0])]; }).map(function (x) { return { old: x.id, new: inNew[key(x, best[0])] }; });
-      var differ = [];
-      equal.forEach(function (pair) {
-        var a = unique(tables[pair.old] || []), b = unique(tables[pair.new] || []);
-        var sv = noPair(a, b, access), sn = noPair(b, a, access);
-        if (sv.length || sn.length) differ.push({ old: pair.old, new: pair.new, onlyOld: sv, onlyNew: sn });
-      });
-      return {
-        old: v.length, new: n.length, migrated: equal.length,
-        missing: v.filter(function (x) { return !inNew[key(x, best[0])]; }).map(function (x) { return x.id; }).sort(),
-        onlyInNew: n.filter(function (x) { return !inOld[key(x, best[1])]; }).map(function (x) { return x.id; }).sort(),
-        differ: differ
-      };
-    }
-    var tablesSvc = function (svc) {
-      var out = [];
-      [svc].concat(pieces(svc, "endpoint").map(function (x) { return x.id; })).forEach(function (id) { (tables[id] || []).forEach(function (a) { out.push(a.slice(a.indexOf(" ") + 1)); }); });
-      return unique(out);
-    };
-    return { between: between, endpoints: compare("endpoint"), screens: compare("screen"), unmigratedTables: noPair(tablesSvc(old), tablesSvc(fresh), table) };
-  }
-  // For the tests: the same computation the screen does.
-  var label = function (n) { var c = brainOf(n.id); return (c && BRAINS.length > 1 ? c + " · " : "") + n.n + " (" + plural(pieces(n.id, "endpoint").length, "endpoint", "endpoints") + (pieces(n.id, "screen").length ? ", " + plural(pieces(n.id, "screen").length, L("screen", "pantalla"), L("screens", "pantallas")) : "") + ")"; };
-  // ---------- Parity with filter and statistics ----------
-  // Each piece of the comparison is an item: what is left to migrate, what is migrated that touches other tables, what is only in the
-  // new one and the tables the new one does not touch yet.
-  var TYPES_P = function () { return [["missing", L("Not migrated yet", "Faltan migrar")], ["difiere", L("Touch different tables", "Tocan tablas distintas")], ["solo", L("Only in the new one", "Solo en el nuevo")], ["table", L("Tables not migrated", "Tablas sin migrar")]]; };
-  var typeP = function (id) { var t = TYPES_P().filter(function (x) { return x[0] === id; })[0]; return t ? t[1] : id; };
-  var CLASS = function () { return { endpoint: "Endpoint", screen: L("Screen", "Pantalla"), table: L("Table", "Tabla") }; };
-  var prefixOf = function (text) { var r = String(text).replace(/^[A-Z]+ /, ""), m = /^\/([^/]*)/.exec(r); return m ? "/" + m[1] : ""; };
-  var PAIR = { k: "", r: null, items: [] };
-  function comparison() {
-    var k = S.old + "|" + S.new;
-    if (PAIR.k === k) return PAIR;
-    PAIR = { k: k, r: null, items: [] };
-    if (!byId[S.old] || !byId[S.new] || S.old === S.new) return PAIR;
-    var r = PAIR.r = parity(S.old, S.new), out = PAIR.items;
-    var pon = function (t, kind, id, x) { var p = kind === "table" ? name(id) : piece(id); out.push({ t: t, class: kind, id: id, x: x, m: kind === "endpoint" ? methodOf(p) : "", pre: kind === "table" ? "" : prefixOf(p), text: p + (x ? " " + x.onlyOld.join(" ") + " " + x.onlyNew.join(" ") : "") }); };
-    [["endpoint", r.endpoints], ["screen", r.screens]].forEach(function (b) {
-      b[1].missing.forEach(function (id) { pon("missing", b[0], id); });
-      b[1].differ.forEach(function (x) { pon("difiere", b[0], x.old, x); });
-      b[1].onlyInNew.forEach(function (id) { pon("solo", b[0], id); });
-    });
-    r.unmigratedTables.forEach(function (id) { pon("table", "table", id); });
-    return PAIR;
-  }
-  var flP = window.filtersBrain.create({
-    pre: "ct", key: "flowbrain.contracts.parity", unit: function () { return L(["piece", "pieces"], ["pieza", "piezas", "f"]); }, all: function () { return L("everything that differs between the two", "todo lo que difiere entre los dos"); },
-    items: function () { return comparison().items; },
-    groups: [{ id: "", label: function () { return L("All", "Todo"); } }].concat(TYPES_P().map(function (t) { return { id: t[0], label: function () { return typeP(t[0]); }, word: function () { return typeP(t[0]).toLowerCase(); }, es: function (x) { return x.t === t[0]; } }; })),
-    find: { ph: function () { return L("Search a route or a table…", "Buscar una ruta o una tabla…"); }, text: function (x) { return x.text; } },
-    fields: [
-      { id: "class", label: function () { return L("Type", "Tipo"); }, own: function () { return L("the chosen type", "el tipo elegido"); }, of: function (x) { return x.class; }, labelOf: function (v) { return CLASS()[v] || v; }, word: function (v) { return L("only ", "solo ") + (CLASS()[v] || v).toLowerCase() + "s"; } },
-      { id: "method", label: function () { return L("Method", "Método"); }, own: function () { return L("the chosen method", "el método elegido"); }, orderByCount: true, of: function (x) { return x.m; }, word: function (v) { return L("method ", "método ") + v; } },
-      { id: "prefix", label: function () { return L("Route starting with", "Ruta que empieza con"); }, all: function () { return L("Any", "Cualquiera"); }, own: function () { return L("the chosen prefix", "el prefijo elegido"); }, orderByCount: true, of: function (x) { return x.pre; }, word: function (v) { return L("route ", "ruta ") + v; } }
-    ],
-    panels: [
-      { title: function () { return L("By type", "Por tipo"); }, field: "class" },
-      { title: function () { return L("By method", "Por método"); }, field: "method", noValue: function () { return L("screens and tables have no method", "pantallas y tablas no tienen método"); } },
-      { title: function () { return L("By route prefix", "Por comienzo de la ruta"); }, field: "prefix", max: 8 }
-    ],
-    onChange: function (all) { refresh(all); }
-  });
-  var accesses = function (xs) { return xs.map(function (a) { var i = a.indexOf(" "); return (a.slice(0, i) === "reads_from" ? L("reads ", "lee ") : L("writes to ", "escribe en ")) + "<code>" + esc(name(a.slice(i + 1))) + "</code>"; }).join(", "); };
-  // that, one and several arrive already in the language of the moment (they are built when painting).
-  function block(que, kind, one, several, r, xs) {
-    var k = kind === "endpoint" ? "Endpoints" : "Pantallas"; // fixed key of the lists, in any language
-    if (!r.old && !r.new) return "";
-    var pct = r.old ? Math.round((100 * r.migrated) / r.old) : 0, S2 = flP.S(), ve = function (t) { return !S2.group || S2.group === t; };
-    var de = function (t) { return xs.filter(function (x) { return x.class === kind && x.t === t; }); };
-    var missingItem = de("missing"), solo = de("solo"), diff = de("difiere");
-    var item = function (x) { return "<li><code>" + esc(piece(x.id)) + "</code></li>"; };
-    var empty = function (n, text) { return n ? '<p class="notice">' + L("Nothing matches ", "Ninguno coincide con ") + esc(flP.active().join(", ")) + ".</p>" : '<p class="fd-ok">' + text + "</p>"; };
-    return "<h2>" + que + "</h2>" +
-      '<div class="fd-figures">' + figure(num(r.migrated) + L(" of ", " de ") + num(r.old), L(several + " already on the other side (" + pct + " %)", several + " ya están del otro lado (" + pct + " %)"), pct === 100 ? "var(--good)" : "") +
-      figure(r.missing.length, L("not migrated yet", "faltan migrar"), r.missing.length ? "var(--attention)" : "var(--good)") + figure(r.onlyInNew.length, L("only in the new one", "solo en el nuevo")) +
-      (kind === "endpoint" ? figure(r.differ.length, L("migrated but touching different tables", "migrados que tocan tablas distintas"), r.differ.length ? "var(--attention)" : "") : "") + "</div>" +
-      '<div class="fd-hint ct-bar" role="img" aria-label="' + pct + L(' % migrated', ' % migrado') + '"><span class="fd-fill" style="width:' + pct + '%;background:var(--good)"></span></div>' +
-      (ve("missing") ? section(L("Not migrated yet", "Faltan migrar"), missingItem.length, missingItem.length ? listCut(k + ":faltan", missingItem, item) : empty(r.missing.length, L("Nothing missing: all the old one's " + several + " are in the new one.", "No falta ninguno: todos los " + several + " del viejo están en el nuevo.")), missingItem.length > 0 && missingItem.length <= 40) : "") +
-      (ve("difiere") && r.differ.length ? section(L("Migrated but touching different tables", "Migrados que tocan tablas distintas"), diff.length,
-        "<p><small>" + L("The same " + one + " on each side doesn't read or write the same tables: it may be an intended change or something left unmigrated.", "El mismo " + one + " de cada lado no lee o escribe las mismas tablas: puede ser un cambio buscado o algo que quedó sin migrar.") + "</small></p>" +
-        (diff.length ? listCut(k + ":difieren", diff, function (it) {
-          var x = it.x;
-          return "<li><code>" + esc(piece(x.old)) + "</code>" +
-            (x.onlyOld.length ? '<div class="fd-note">' + L("Only the old one ", "Solo el viejo ") + accesses(x.onlyOld) + "</div>" : "") +
-            (x.onlyNew.length ? '<div class="fd-note">' + L("Only the new one ", "Solo el nuevo ") + accesses(x.onlyNew) + "</div>" : "") + "</li>";
-        }) : empty(1, "")), false) : "") +
-      (ve("solo") ? section(L("Only in the new one", "Solo en el nuevo"), solo.length, solo.length ? listCut(k + ":solo", solo, item) : empty(r.onlyInNew.length, L("The new one has no " + several + " the old one lacks.", "El nuevo no tiene " + several + " que el viejo no tenga.")), false) : "");
-  }
-  function listParity() {
-    var P2 = comparison(), r = P2.r, xs = flP.filter(), S2 = flP.S();
-    var tsm = xs.filter(function (x) { return x.t === "table"; });
-    return flP.result(xs) + block("Endpoints", "endpoint", "endpoint", "endpoints", r.endpoints, xs) + block(L("Screens", "Pantallas"), "screen", L("screen", "pantalla"), L("screens", "pantallas"), r.screens, xs) +
-      (!S2.group || S2.group === "table" ? "<h2>" + L("Tables", "Tablas") + "</h2>" + section(L("Tables the new one doesn't touch yet", "Tablas que el nuevo todavía no toca"), tsm.length,
-        tsm.length ? listCut("tables", tsm, function (x) { return "<li><code>" + esc(name(x.id)) + "</code></li>"; })
-          : r.unmigratedTables.length ? '<p class="notice">' + L("Nothing matches ", "Ninguna coincide con ") + esc(flP.active().join(", ")) + ".</p>" : '<p class="fd-ok">' + L("The new one already touches every table the old one touches.", "El nuevo ya toca todas las tablas que toca el viejo.") + "</p>", tsm.length > 0 && tsm.length <= 40) : "") +
-      '<p class="notice">' + L("Matched by method and route, regardless of parameter names: something renamed shows up as missing on one side and new on the other. Behavior isn't compared.", "Se empareja por método y ruta, sin importar el nombre de los parámetros: algo renombrado figura como faltante de un lado y nuevo del otro. No compara comportamiento.") +
-      (r.between ? L(" The two services are in different brains: tables are compared by name, ignoring dashes and case.", " Los dos servicios están en cerebros distintos: las tablas se comparan por nombre, sin guiones ni mayúsculas.") : "") + "</p>";
-  }
-  function viewParity() {
-    if (SERVICES.length < 2) {
-      return '<p class="notice">' + L("Comparing needs two services with endpoints or screens, and " + (SERVICES.length ? "there's only one (" + esc(SERVICES[0].n) + ")" : "there are none") + ". Parity compares the service being replaced with the one replacing it.",
-        "Para comparar hacen falta dos servicios con endpoints o pantallas, y " + (SERVICES.length ? "solo hay uno (" + esc(SERVICES[0].n) + ")" : "no hay ninguno") + ". La paridad compara el servicio que se reemplaza con el que lo reemplaza.") + "</p>";
-    }
-    var ops = function (actual) { return '<option value="">' + L("Choose a service…", "Elegí un servicio…") + "</option>" + SERVICES.map(function (n) { return '<option value="' + esc(n.id) + '"' + (n.id === actual ? " selected" : "") + ">" + esc(label(n)) + "</option>"; }).join(""); };
-    var choose = '<div class="ct-pair"><label class="fd-field" for="ct-old"><span class="lbl">' + L("The one being replaced", "El que se reemplaza") + '</span><select id="ct-old">' + ops(S.old) + "</select></label>" +
-      '<button type="button" class="button" data-action="invert" title="' + L("Swap the comparison", "Dar vuelta la comparación") + '"' + (S.old && S.new ? "" : " disabled") + ">⇄ " + L("Swap", "Invertir") + "</button>" +
-      '<label class="fd-field" for="ct-new"><span class="lbl">' + L("The one replacing it", "El que lo reemplaza") + '</span><select id="ct-new">' + ops(S.new) + "</select></label></div>";
-    if (!byId[S.old] || !byId[S.new]) return choose + '<p class="notice">' + L("Choose both services: the one being replaced and the one replacing it. They're compared by method and route, and by the tables each endpoint touches.", "Elegí los dos servicios: el que se está reemplazando y el que lo reemplaza. Se comparan por método y ruta, y por las tablas que toca cada endpoint.") + "</p>";
-    if (S.old === S.new) return choose + '<p class="notice">' + L("You chose the same service on both sides: there's nothing to compare.", "Elegiste el mismo servicio de los dos lados: no hay nada que comparar.") + "</p>";
-    return choose + flP.html() + '<div id="ct-list">' + listParity() + "</div>";
-  }
-
   // ---------- Page ----------
-  var actual = function () { return S.tab === "drift" ? flD : flP; };
   function paint() {
-    // Same as in Impact: title, what the screen is for, and the sub-views as underlined tabs (the chips filter).
-    var tabs = '<nav class="tabs" role="tablist" aria-label="' + L("What to show", "Qué ver") + '">' +
-      [["drift", L("Drift: broken calls and unused endpoints", "Deriva: llamadas rotas y endpoints sin uso")], ["parity", L("Migration parity", "Paridad de una migración")]].map(function (t) { return '<button type="button" role="tab" class="tab' + (S.tab === t[0] ? " on" : "") + '" data-tab="' + t[0] + '" aria-selected="' + (S.tab === t[0]) + '">' + t[1] + "</button>"; }).join("") + "</nav>";
-    var que = S.tab === "drift"
-      ? '<p class="explain">' + L("What gets called and nobody handles, and what gets handled and nobody calls. Use it to find broken integrations and endpoints you can delete.", "Lo que se llama y nadie atiende, y lo que se atiende y nadie llama. Sirve para encontrar integraciones rotas y endpoints que se pueden borrar.") + "</p>"
-      : '<p class="explain">' + L("What's missing for one service to replace another: which endpoints and screens are already on the other side, which aren't, and which change tables.", "Qué falta para que un servicio reemplace a otro: qué endpoints y pantallas ya están del otro lado, cuáles no, y en cuáles cambian las tablas.") + "</p>";
-    root.innerHTML = "<h1>" + L("Contracts", "Contratos") + "</h1>" + '<p class="subtitle">' + L("How services talk to each other: what each front end or back end calls and who handles it, comparing method, route and fields.", "Cómo se hablan los servicios: qué llama cada front o back y quién lo atiende, comparando método, ruta y campos.") + "</p>" + tabs + que + (S.tab === "drift" ? viewDrift() : viewParity());
+    var ds = scope(), msg = MSG ? '<p class="fd-msg' + (MSG.error ? " error" : "") + '" role="status">' + esc(MSG.text) + "</p>" : "";
+    var noIndex = DRIFT ? "" : '<p class="notice">' + L("There's no code index, so it's unknown what each service receives, what it returns and who calls it. Run <code>flowbrain index</code> on each repo and then <code>flowbrain compile</code> (or <code>flowbrain brains apply</code>).",
+      "No hay índice de código, así que no se sabe qué recibe cada servicio, qué devuelve ni quién lo llama. Corré <code>flowbrain index</code> sobre cada repo y después <code>flowbrain compile</code> (o <code>flowbrain brains apply</code>).") + "</p>";
+    var none = !CATALOG.length && DRIFT ? '<p class="notice">' + L("No service here exposes endpoints, and none of its calls is broken. If one does, the index doesn't recognize how it registers its routes: it's in Fidelity.", "Ningún servicio de acá expone endpoints, y ninguna de sus llamadas está rota. Si alguno los tiene, el índice no reconoce cómo registra sus rutas: está en Fidelidad.") + "</p>" : "";
+    root.innerHTML = "<h1>" + L("Contracts", "Contratos") + '</h1><p class="subtitle">' + L("What each endpoint receives and returns, who calls it, what it runs and its code.", "Qué recibe y qué devuelve cada endpoint, quién lo llama, qué ejecuta y su código.") + "</p>" + noIndex + none + oldHtml() + msg +
+      (CATALOG.length ? flD.html() + '<div id="ct-list">' + list() + "</div>" : "") + (ds.length ? "<h2>" + L("How it was measured", "Cómo se midió") + "</h2>" + comparedHtml(ds) + context(ds) : "");
   }
   // When searching only the list is repainted (the search box does not lose focus); if it is not there, the whole view.
   function refresh(all) {
     S.view = {}; save();
     var l = elem("ct-list");
-    if (all || !l) paint(); else l.innerHTML = S.tab === "drift" ? listDrift() : listParity();
+    if (all || !l) paint(); else l.innerHTML = list();
+  }
+  // "#/contracts/<endpoint>": that one, open and in view, whatever was filtered.
+  function show(id) {
+    if (blocks) blocks.fresh();
+    if (id && EP[id]) {
+      S.open[id] = true; S.fold[EP[id].svc + "|" + EP[id].dom] = false; S.by = "path"; save();
+      if (flD.filter().indexOf(EP[id]) < 0) flD.clean();
+    }
+    paint();
+    var li = id && EP[id] ? elem(liOf(id)) : null;
+    if (li && li.scrollIntoView) { li.scrollIntoView({ block: "start" }); return true; }
+    return false;
   }
 
+  if (blocks) { blocks.listen(root); if (PD && PD.root) PD.root(root); }
   root.addEventListener("click", function (ev) {
-    var f = actual();
-    if (f && f.handle(ev, "click")) return;
+    if (blocks) blocks.clicked(ev);
+    if (flD.handle(ev, "click")) return;
     var b = ev.target.closest ? ev.target.closest("button") : null;
     if (!b) return;
-    var action = b.getAttribute("data-action");
-    if (action === "more") { var k = b.getAttribute("data-k"); S.view[k] = (S.view[k] || STEP) + STEP; paint(); return; }
+    var a = b.getAttribute("data-a"), action = b.getAttribute("data-action"), k = b.getAttribute("data-k") || "";
+    if (a) { if (blocks) blocks.act(a, k, b); return; }
+    if (action === "more") { S.view[k] = (S.view[k] || STEP) + STEP; paint(); return; }
+    if (action === "ep") {
+      if (S.open[k]) delete S.open[k]; else S.open[k] = true;
+      save();
+      // Only its row: the page stays where it is.
+      var li = b.closest ? b.closest("li") : null;
+      if (li) { li.innerHTML = rowHtml(EP[k]); var again = li.querySelector(".ct-row"); if (again) again.focus({ preventScroll: true }); } else refresh(false);
+      return;
+    }
+    if (action === "fold") { S.fold[k] = !S.fold[k]; refresh(false); return; }
+    if (action === "by") { S.by = k; refresh(false); return; }
     // Add to or remove from the agent request (the component changes the buttons and the panel, without repainting the list).
-    if (action === "request") { if (PD) PD.add("drift", b.getAttribute("data-k")); return; }
-    if (action === "unused") { markNoUse(b.getAttribute("data-k")); return; }
-    if (action === "undo-unused") { undoNoUse(b.getAttribute("data-c"), b.getAttribute("data-e")); return; }
-    if (action === "invert") { var t = S.old; S.old = S.new; S.new = t; refresh(true); return; }
-    if (b.hasAttribute("data-tab")) { S.tab = b.getAttribute("data-tab"); refresh(true); }
+    if (action === "request") { if (PD) PD.add("drift", k); return; }
+    if (action === "unused") { markNoUse(k); return; }
+    if (action === "reindex") { reindex(); return; }
+    if (action === "undo-unused") undoNoUse(b.getAttribute("data-c"), b.getAttribute("data-e"));
   });
-  root.addEventListener("change", function (ev) {
-    var id = ev.target.id || "";
-    if (id === "ct-old") { S.old = ev.target.value; refresh(true); }
-    else if (id === "ct-new") { S.new = ev.target.value; refresh(true); }
-    else { var f = actual(); if (f) f.handle(ev, "change"); }
-  });
-  root.addEventListener("input", function (ev) { var f = actual(); if (f) f.handle(ev, "input"); });
+  root.addEventListener("change", function (ev) { flD.handle(ev, "change"); });
+  root.addEventListener("input", function (ev) { if (blocks && blocks.typed(ev.target)) return; flD.handle(ev, "input"); });
 
   // On load, with everything defined: the saved request is brought up to date with this page's drift.
   pruneRequest();
-  window.contractsBrain = { show: paint, parity: parity };
+  window.contractsBrain = { show: show };
 })();
 `;

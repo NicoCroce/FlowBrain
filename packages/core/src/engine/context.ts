@@ -6,11 +6,13 @@ import { normalizeEol } from "../paths.js";
 import type { Outputs } from "../compile.js";
 import { END_MARK, START_MARK, withoutLegacyBacklinks } from "../render.js";
 import type { Card } from "../features.js";
+import { loadExcluded, type Exclusion } from "../excluded.js";
 import { loadNotProduct, type NotProductMark } from "../not-product.js";
 import type { Contract, Graph, GraphEdge, GraphNode } from "../schema.js";
 import { updateHeads, createCodeIndex, type CodeIndex } from "./code.js";
 import { readProfileReports, type BriefProfileReport } from "./profile.js";
 import { readGraph } from "./graph-io.js";
+import { loadArchitecture, type ArchitectureRules } from "./structure.js";
 import { readCards } from "./cards-io.js";
 import { staleGraph } from "../fs.js";
 
@@ -29,6 +31,10 @@ export interface Context {
   notes: Map<string, string[]>;
   /** What is marked as not product (`not-product.yaml`): it is not listed as unassigned. Absent: nothing marked. */
   notProduct?: NotProductMark[];
+  /** What a person left out of the fidelity analysis (`excluded.yaml`, dec. 409). Absent: nothing. */
+  excluded?: Exclusion[];
+  /** The rules the project declares about its layers and import cycles (`architecture.yaml`, dec. 398). Absent: none. */
+  architectureRules?: ArchitectureRules;
   /** What each repo's profile left at indexing time (`_build/profile`, dec. 285-287). Absent: none. */
   profiles?: BriefProfileReport[];
 }
@@ -114,7 +120,7 @@ export async function loadContext(root: string): Promise<Context> {
     const lines = (await readFile(join(notesDir, n), "utf8")).split(/\r?\n/).filter((l) => l.startsWith("- ")).map((l) => l.slice(2).trim());
     if (lines.length) notes.set(n.slice(0, -3), lines);
   }
-  const notProduct = await loadNotProduct(root);
+  const [notProduct, architectureRules, excluded] = await Promise.all([loadNotProduct(root), loadArchitecture(root), loadExcluded(root)]);
   const profiles = await readProfileReports(root);
-  return { ...createContext(graph, contracts, prose, code, notes), ...(notProduct.length ? { notProduct: notProduct } : {}), ...(profiles.length ? { profiles: profiles } : {}) };
+  return { ...createContext(graph, contracts, prose, code, notes), ...(notProduct.length ? { notProduct: notProduct } : {}), ...(architectureRules ? { architectureRules } : {}), ...(excluded.length ? { excluded } : {}), ...(profiles.length ? { profiles: profiles } : {}) };
 }

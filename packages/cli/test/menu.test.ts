@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
-import { agentsWithMcp, split, refreshMcp } from "../src/agents.js";
+import { AGENTS, agentsWithMcp, split, refreshMcp } from "../src/agents.js";
 import { wizard } from "../src/wizard.js";
 import { execute } from "../src/main.js";
 import { setLocale, locale } from "../src/locale.js";
@@ -69,7 +69,7 @@ describe("the menu asks what the analysis left open, without a model (dec. 328)"
     expect(options(ready).map((o) => o.key)).not.toContain("questions");
     expect(options({ ...ready, questions: 0 }).map((o) => o.key)).not.toContain("questions");
     const ops = options({ ...ready, questions: 12 });
-    expect(ops.map((o) => o.key)).toEqual(["configure", "analyze", "questions", "reindex", "status", "mcp", "update", "locale", "exit"]);
+    expect(ops.map((o) => o.key)).toEqual(["configure", "analyze", "questions", "reindex", "status", "mcp", "update", "locale", "app", "exit"]);
     expect(ops[2]!.title).toBe("Answer the open questions (12)");
   });
 
@@ -118,13 +118,13 @@ describe("the menu asks what the analysis left open, without a model (dec. 328)"
 describe("menu", () => {
   it("unconfigured: set up first; reindex, viewer and status do not appear", () => {
     const ops = options(base).map((o) => o.key);
-    expect(ops).toEqual(["configure", "analyze", "mcp", "update", "locale", "exit"]);
+    expect(ops).toEqual(["configure", "analyze", "mcp", "update", "locale", "app", "exit"]);
     expect(options(base)[1]!.detail).toContain("sets it up first");
   });
 
   it("configured and with a viewer: all the options, and the status in the header", () => {
     const c = { ...base, registry: "/p/.flowbrain", brains: ["web", "api"], viewer: "/p/.flowbrain/flowbrain.html", mcp: true };
-    expect(options(c).map((o) => o.key)).toEqual(["configure", "analyze", "reindex", "viewer", "status", "mcp", "update", "locale", "exit"]);
+    expect(options(c).map((o) => o.key)).toEqual(["configure", "analyze", "reindex", "viewer", "status", "mcp", "update", "locale", "app", "exit"]);
     const t = draw(c, options(c), 0);
     expect(t).toContain("2 brains: web, api");
     expect(t).toContain("MCP connected");
@@ -174,6 +174,13 @@ describe("menu", () => {
       expect(other.runs).toEqual([]);
       expect(other.output.join("")).toContain(ANALYSIS_PROMPT);
     }
+  });
+
+  it("the chosen model does all the work, its subagents too; Opus leaves each one with its own", () => {
+    const claude = AGENTS.find((a) => a.id === "claude")!;
+    expect(claude.models[0]!.id).toBe("opus");
+    expect(claude.analyze("x")).toEqual({ program: "claude", args: ["--model", "opus", "x"] });
+    expect(claude.analyze("x", "sonnet")).toEqual({ program: "claude", args: ["--model", "sonnet", "x"], env: { CLAUDE_CODE_SUBAGENT_MODEL: "sonnet", CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1" } });
   });
 
   it("MCP in Codex runs its command; in OpenCode, and in another, it shows what to paste", async () => {

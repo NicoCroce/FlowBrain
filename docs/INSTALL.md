@@ -81,7 +81,7 @@ Environment variables: `FLOWBRAIN_AGENT_TIMEOUT_MS` (how long an agent run may t
 npx @nicocroce/flowbrain init mi-brain --claude-code
 ```
 
-It creates the brain (structure, `SCHEMA.md`, `README.md`), compiles it, registers the `UserPromptSubmit` and `SessionEnd` hooks in `~/.claude/settings.json` (keeping your other hooks and leaving a `settings.json.flowbrain.bak` backup) and prints the only line left to run, the one for the MCP server:
+It creates the brain (structure, `SCHEMA.md`, `README.md`), compiles it, registers the hooks (`UserPromptSubmit`, `SessionEnd`, `PreToolUse` and `SessionStart`) in `~/.claude/settings.json` (keeping your other hooks and leaving a `settings.json.flowbrain.bak` backup) and prints the only line left to run, the one for the MCP server:
 
 ```bash
 claude mcp add --scope user flowbrain -- npx -y @nicocroce/flowbrain@0.1.1 serve --root /ruta/absoluta/a/mi-brain
@@ -156,6 +156,10 @@ Same command, also registered under `SessionEnd`:
 
 The hook tells the events apart by `hook_event_name`. When the agent finds that the code contradicts the brain, it writes a `flowbrain-note <id-del-nodo>: <qué cambió>` line in its response (as requested by the `<flowbrain-context>` block and the rules block in `CLAUDE.md`). When the session closes, the hook reads the transcript and appends those lines to `_drafts/notes/<id>.md`. It spends no tokens and blocks nothing. By hand: `flowbrain note <id> <texto>`.
 
+### Notices when searching (`PreToolUse` and `SessionStart`)
+
+`flowbrain setup` (or `install`) registers them and copies a light script to `~/.claude/hooks/flowbrain-hint.mjs`: it runs before every search, read and edit, so it does not start the whole FlowBrain (about 40 ms). It never blocks a search or a read; the first edit of a request, only while the agent has not told you what it understood. Coming from an earlier version, `flowbrain status` says they are missing and `flowbrain setup` adds them. How they work: [CONTEXT.md](CONTEXT.md).
+
 ## 5. Verification in CI
 
 ```bash
@@ -210,7 +214,7 @@ connections:                  # optional: which service calls which, and what te
     by: LEGACY_API_URL      # base URL or host variable
 ```
 
-The MCP server and the hooks point to the registry folder instead of a single brain. `flowbrain brains register --root ~/brains` registers the hooks in Claude Code (replacing those of a previous brain) and prints the `claude mcp add` line for the server. Each query uses the brain of the repo you're in; `brain` (or `--brain` on the CLI) picks another one. Running `apply` again updates; changing `communication` or `connections` takes effect on the next query, without reindexing.
+The MCP server and the hooks point to the registry folder instead of a single brain. `flowbrain brains register --root ~/brains` registers the hooks in Claude Code (replacing those of a previous brain) and prints the `claude mcp add` line for the server. Each query uses the brain of the repo you're in; if the piece isn't there, or you are in a folder that holds several repos, the MCP server looks in the others and says where it searched. `brain` (or `--brain` on the CLI) picks one. Running `apply` again updates; changing `communication` or `connections` takes effect on the next query, without reindexing.
 
 ## 6. Rules for the agent
 
@@ -220,6 +224,8 @@ pnpm -s -C "$FLOWBRAIN_TOOL" flowbrain gen claude --root "$FLOWBRAIN_ROOT" --rep
 ```
 
 Targets: `claude` (block in `CLAUDE.md`), `agents` (block in `AGENTS.md`), `cursor` (`.cursor/rules/flowbrain.mdc`) and `windsurf` (`.windsurf/rules/flowbrain.md`). In `CLAUDE.md` and `AGENTS.md` the block sits between `<!-- flowbrain:rules:start -->` and `<!-- flowbrain:rules:end -->`, so regenerating it doesn't touch the rest of the file. Without `--write`, it prints it. `--repo` accepts a directory or a repo id.
+
+The rules also ask the agent to say what it understood before the first edit of a change: what will be different, what it touches and reaches, which specifications it meets and what is not clear. It goes on by itself unless a doubt changes what gets built, a confirmed rule is contradicted or it reaches something you did not mention. In Claude Code, if it is about to edit code without having told you anything, the first edit waits until it does (three times at most per request, so it never gets stuck; `FLOWBRAIN_NO_HOLD=1` turns it off). In other agents it is only an instruction. In a project that already has the rules, `flowbrain install` updates them.
 
 ## 7. Viewer
 
@@ -269,3 +275,37 @@ After each release, update the visual changelog (`changelog/`, served by GitHub 
 - **Bitbucket Cloud:** set `BITBUCKET_TOKEN` (an access token of the repository, project or workspace), or `BITBUCKET_EMAIL` and `BITBUCKET_API_TOKEN`. Permission to read repositories and pull requests is enough. Start the viewer from a terminal that has them.
 
 Without them, branches and worktrees still show, and the screen says which repositories' pull requests could not be read and why.
+
+## In every pull request (GitHub Action)
+
+It needs `.flowbrain/` committed in the repository and a published version that has `flowbrain pr` (later than 0.16.0).
+
+```yaml
+# .github/workflows/flowbrain.yml
+name: FlowBrain
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+concurrency:
+  group: flowbrain-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  impact:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: NicoCroce/FlowBrain@vX.Y.Z   # the release you use
+```
+
+- **It leaves one comment and replaces it on each push.** The whole report is also in the summary of the run. It says what the pull request reaches, and three reasons to look at another open one: git cannot merge both, both change the same function, or one changes a function the other uses. Sharing only a file, a constant, a type, an endpoint or a table goes folded, without a warning.
+- **It compares with the pull requests open when it runs.** One opened later warns in its own comment.
+- **Install the dependencies before it** (`npm ci`) if you want the types of your packages resolved, as on your machine.
+- **Your project's extractors do not run by default,** and the comment says so. With `run-extractors: true` they do, with no sandbox on Linux: they are programs a pull request can change, like its tests.
+- **Pull requests from forks** get a token from GitHub that cannot comment: the report stays in the summary of the run. Do not switch to `pull_request_target` to avoid it: it would run code from the fork with write permission.
+- **A brain kept in another repository:** check out both with `path:`, in the folders `flowbrain.yaml` names, and pass `path` (the repository of the pull request) and `root` (the folder with `flowbrain.yaml`).
+- Other inputs: `lang` (`en`, `es`), `comment: false` (only the summary), `version` and `token`.
+
+**Bitbucket, or by hand.** `flowbrain pr` prints the same report as Markdown (`--json` for data) and reads the pull requests of both hosts. In Bitbucket Pipelines it takes the number from `BITBUCKET_PR_ID`; it does not publish the comment there. It needs the whole history of the clone and the index of that commit (`flowbrain sync`). Without a pull request, it compares the branch with the main one.
+
+**What it does not see:** a function this pull request deletes and another one starts using, because it is no longer in the indexed code; and the pull requests of other repositories.

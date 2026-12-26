@@ -57,7 +57,7 @@ beforeAll(async () => {
     ]),
     writeFile(
       join(reg, "flowbrain.yaml"),
-      ["version: 1", "brains:", "  - name: api", "    repos: [{ path: ../repos/api }]", "  - name: core", "    repos: [{ path: ../repos/core }]", "communication:", "  - { between: [api, core], active: true }", ""].join("\n"),
+      ["version: 1", "brains:", "  - name: api", "    repos: [{ path: ../repos/api }]", "  - name: core", "    repos: [{ path: ../repos/core }]", "communication:", "  - { between: [api, core], active: true }", "connections:", "  - { from: api/svc-api, toward: core/svc-core }", "  - { from: core/svc-core, toward: api/svc-api }", ""].join("\n"),
     ),
   ]);
   expect((await brain(["brains", "apply"])).code).toBe(0);

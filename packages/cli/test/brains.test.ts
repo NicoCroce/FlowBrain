@@ -158,11 +158,11 @@ describe("several brains through the MCP", () => {
     const c = (await call("connections")) as { connectedTo: string[]; connections: Array<Record<string, unknown>>; notices: string[] };
     expect(c.connectedTo).toEqual(["back"]);
     expect(c.connections.map((x) => `${x["from"]} → ${x["toward"]}: ${x["calls"]} llamadas, ${x["endpoints"]} endpoints, declarada ${x["declared"]}`)).toEqual(["front/svc-shop-web → back/svc-shop-api: 2 llamadas, 2 endpoints, declarada false"]);
-    expect(c.notices).toEqual(["calls detected without a declared connection: front/svc-shop-web → back/svc-shop-api (2)", "communication disabled with: legado"]);
+    expect(c.notices).toEqual(["probable, not confirmed (calls detected without a declared connection): front/svc-shop-web → back/svc-shop-api (2); flowbrain evidence says what to check to confirm it", "communication disabled with: legado"]);
     // From the back end: the impact of its endpoint says who calls it from another brain.
     // The front end's call comes from no screen: it remains as an affected service, without features.
     const imp = (await call("impact", { piece: "GET /pedidos", brain: "back" })) as Record<string, unknown>;
-    expect(imp["inOtherBrains"]).toEqual([{ hop: 1, brain: "front", features: [], screens: { total: 0, list: [] }, services: { total: 1, list: [{ svc: "svc-shop-web", endpoint: "svc-shop-api:GET:/pedidos", ev: "repo-shop-web:src/api.ts#L3" }] } }]);
+    expect(imp["inOtherBrains"]).toEqual([{ hop: 1, brain: "front", features: [], screens: { total: 0, list: [] }, services: { total: 1, list: [{ svc: "svc-shop-web", endpoint: "svc-shop-api:GET:/pedidos", ev: "repo-shop-web:src/api.ts#L3", unconfirmed: true }] } }]);
     expect(imp).not.toHaveProperty("calledFromOtherBrains");
 
     // Drift crosses brains: what the front end calls the back end serves, so it is not drift; and the back end has someone calling it.
@@ -195,6 +195,11 @@ describe("several brains through the MCP", () => {
     // steps of that endpoint in its brain follow, one level down and labeled. From the console and the MCP, the same.
     type StepX = { n: number; depth: number; symbol: string; touches?: string[]; brain?: string; via?: string; ev: string };
     const crosses = (await byConsole(["flow", "listarPedidos", "--brain", "front"])) as { steps: StepX[]; notices: string[] };
+    // Nothing declares that connection: the step says it is only probable, and `evidence` lists it to be confirmed (dec. 382).
+    expect((crosses.steps[0] as StepX & { notice?: string }).notice).toBe("back/svc-shop-api:GET:/pedidos is probable, not confirmed: no declared connection says this call goes there");
+    expect((flow["calledFromOtherBrains"] as { calls: Array<Record<string, unknown>> }).calls[0]).toMatchObject({ unconfirmed: true });
+    const { unconfirmed } = (await byConsole(["evidence", "--brain", "front"])) as { unconfirmed: Array<Record<string, unknown>> };
+    expect(unconfirmed).toMatchObject([{ from: "front/svc-shop-web", toward: "back/svc-shop-api", calls: 2 }]);
     expect(crosses.steps.map((x) => [x.n, x.depth, x.brain ?? "front", x.symbol, x.touches ?? [], x.via ?? ""])).toEqual([
       [0, 0, "front", "listarPedidos", ["calls back/svc-shop-api:GET:/pedidos"], ""],
       [1, 1, "back", "listarPedidos", [], "over HTTP: back/svc-shop-api:GET:/pedidos"],
@@ -268,8 +273,51 @@ describe("hook with several brains", () => {
   it("loads only the brain of the repo you are in; outside any known repo it injects nothing", async () => {
     expect(await hook(join(dir, "repos/shop-api"), "¿qué hace GET /pedidos?")).toContain("Current repo: repo-shop-api");
     expect(await hook(join(dir, "repos/shop-web"), "revisá el repo")).toContain("Current repo: repo-shop-web");
-    expect(await hook(dir, "¿qué hace GET /pedidos?")).toBe("");
-    expect(await hook(tmpdir(), "shop-api")).toBe("");
+    expect(await hook(join(dir, "registro"), "¿qué hace GET /pedidos?")).toBe("");
+  });
+
+  it("in the folder that holds the repos it says which brains there are (dec. 392)", async () => {
+    const text = (JSON.parse(await hook(join(dir, "repos"), "¿qué hace GET /pedidos?")) as { hookSpecificOutput: { additionalContext: string } }).hookSpecificOutput.additionalContext;
+    expect(text).toContain("- front: shop-web\n- back: shop-api\n- legado: shop-vieja");
+  });
+});
+
+describe("asking from a folder that holds several repos (dec. 392)", () => {
+  type R = Record<string, any>;
+  it("finds the piece wherever it is, and says where else there is one with that name", async () => {
+    const { call, client } = await mcp(join(dir, "repos"));
+    // Before, the first brain of the registry (front) answered that it did not exist.
+    expect(await call("walk", { from: "GET /pedidos" })).toMatchObject({ brain: "back", alsoIn: ["legado"], searched: ["front", "back", "legado"] });
+    expect(await call("traceability", { node: "GET /pedidos" })).toMatchObject({ brain: "back", alsoIn: ["legado"] });
+    expect(await call("who_calls", { symbol: "listarPedidos", brain: "legado" })).toMatchObject({ brain: "legado", unreviewed: true });
+    expect(client.getInstructions()).toContain("(front, back, legado)");
+    const found = (await call("find_node", { text: "listarPedidos" })) as R;
+    expect(found["symbols"].map((s: R) => s["brain"])).toEqual(["front", "back", "legado"]);
+    expect(found).toMatchObject({ totalSymbols: 3, searched: ["front", "back", "legado"] });
+  });
+
+  it("inside a repo its brain rules, and what it does not have is looked up only in the connected ones", async () => {
+    const before = await readFile(join(reg, "flowbrain.yaml"), "utf8");
+    try {
+      await registry(CONNECTED);
+      const { call } = await mcp(join(dir, "repos/shop-web"));
+      expect(await call("who_calls", { symbol: "listarPedidos" })).toMatchObject({ brain: "front" });
+      const r = (await call("walk", { from: "GET /pedidos" })) as R;
+      expect(r).toMatchObject({ brain: "back", searched: ["front", "back"] });
+      expect(r["alsoIn"]).toBeUndefined();
+    } finally {
+      await writeFile(join(reg, "flowbrain.yaml"), before);
+    }
+  });
+
+  it("a piece nobody has says where it was looked for; a question about no piece asks for the brain", async () => {
+    const { call } = await mcp(join(dir, "repos"));
+    expect(((await call("who_calls", { symbol: "noExiste" })) as R)["error"]).toMatchObject({ code: "unknown_node", message: expect.stringContaining("searched in the brains front, back, legado") });
+    expect(((await call("who_calls", { symbol: "noExiste", brain: "back" })) as R)["error"].message).toContain("in brain back");
+    for (const tool of ["drift", "connections", "unassigned"]) expect(((await call(tool)) as R)["error"]).toMatchObject({ code: "invalid_parameter", message: expect.stringContaining("(front, back, legado)") });
+    expect(await call("drift", { brain: "back" })).toMatchObject({ brain: "back" });
+    const nothing = (await call("find_node", { text: "zzqwx" })) as R;
+    expect(nothing).toMatchObject({ total: 0, nodes: [], words: { unmatched: [{ word: "zzqwx" }] } });
   });
 });
 

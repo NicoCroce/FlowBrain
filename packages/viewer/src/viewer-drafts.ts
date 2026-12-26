@@ -393,6 +393,8 @@ export const DRAFTS_JS = String.raw`
   });
   // The "Agent" button's number is requested on load, on any screen.
   load();
-  window.draftsBrain = { show: function () { paint(); load(); }, load: load, howMany: howMany };
+  window.draftsBrain = { show: function () { paint(); load(); }, load: load, howMany: howMany,
+    // Whether a zero is known: without a server there is no list, and until it answers nothing is known.
+    state: function () { return !ED ? "none" : LIST ? "read" : ERROR ? "failed" : "waiting"; } };
 })();
 `;

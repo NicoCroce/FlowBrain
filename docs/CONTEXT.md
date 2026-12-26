@@ -27,9 +27,14 @@ When you type a question, the hook analyzes it with fixed rules, no AI involved:
 - It detects HTTP routes (`POST /auth/login`) and file paths, and prepares up to **3 traces** (`trace`).
 - It detects exact node names (service, table, feature, repo…) and prepares up to **5 neighborhoods** (`walk_graph`).
 - It builds a `<flowbrain-context>` block section by section. Each section gets **only what is left of the budget**. If fewer than 80 tokens remain, the section is skipped and reported ("N sections omitted due to budget").
-- If the question names nothing it recognizes, it injects nothing (or only the current repo's line).
+- If nothing is named exactly, it searches by words and proposes up to **5 candidates**, marked as not confirmed, only inside a known repo and when their name covers more than half of what was asked (dec. 389).
+- If there is nothing like that either, it injects nothing (or only the current repo's line).
 
 A vague question costs almost nothing. One that names the endpoint and the table arrives with the flow and the neighbors already resolved.
+
+**When the agent is about to search by hand** (`PreToolUse`, dec. 390): if it is going to use Grep, Glob, Read or a terminal search on a repo that has a graph, it gets a notice of about 100 tokens with the tool that answers that. It never blocks nor decides on the tool. Up to 3 for searches and 1 for reads, 2 minutes apart, for the session and for each subagent. None if it queried the graph in the last 15 minutes. When the conversation is compacted, a short reminder, and the count starts over. `FLOWBRAIN_NO_HINTS=1` turns it off.
+
+**When the agent is about to edit without having told you what it understood** (`PreToolUse`, dec. 402): the first edit of code of each request waits until it writes it, three times at most. It does not apply to subagents nor to what is not code.
 
 ### 3. On demand: MCP tools (pages of ≤20,000 tokens by default)
 
@@ -75,7 +80,7 @@ The code graph (endpoints, methods, calls, tables, screens, infrastructure) is *
 
 When the agent adds a new feature (screen → endpoint → service → table), **after the commit** the next query already sees it end to end: `walk`, `screen`, `impact` and `who_calls` include it. Without `--sync`, `flowbrain sync` does the same.
 
-Uncommitted work is not visible yet: the graph stays at the previous commit, and answers say so when the index fell behind.
+Uncommitted work is not in the graph yet, which stays at the last index, but answers say so: `changedSinceIndex` names the files of that answer that were edited or deleted after they were read, committed or not, and counts the other code files that changed (`elsewhere`). The agent reads those from the code and trusts the rest.
 
 ### The product layer is proposed and reviewed
 
@@ -110,7 +115,7 @@ If, while working, the agent sees that the code says something different from th
 
 The rules block (`flowbrain gen …`) and the MCP server instructions teach the agent to keep the graph current while it develops:
 
-- **Uncommitted work is read from the code.** For files it created or changed and has not committed, it reads the code, not the graph.
+- **Uncommitted work is read from the code.** For files it created or changed and has not committed, it reads the code, not the graph. Each answer names them in `changedSinceIndex`, also when somebody else changed them.
 - **Check who uses it before changing it.** Before touching a method, an endpoint or a table, it asks `who_calls` or `impact`.
 - **New things are proposed, not imposed.** When it adds a feature or new files, once they are committed it checks `unassigned` and says which feature each file belongs to. For a new feature it proposes the page as a draft in `_drafts/product/feat-<id>.md`. It never edits `product/` or `technology/` directly: you review and promote with `flowbrain promote`.
 

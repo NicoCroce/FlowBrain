@@ -17,7 +17,7 @@ interface RequestItem {
   listen(f: (ev: string) => void): void;
 }
 
-function mount(options: { local?: Map<string, string>; agent?: boolean; fetch?: (url: string, init: { method: string; body?: string }) => Promise<unknown>; lang?: "es" } = {}) {
+function mount(options: { local?: Map<string, string>; agent?: boolean; found?: Record<string, unknown>; fetch?: (url: string, init: { method: string; body?: string }) => Promise<unknown>; lang?: "es" } = {}) {
   const local = options.local ?? new Map<string, string>();
   const localStorage = { getItem: (k: string) => local.get(k) ?? null, setItem: (k: string, v: string) => void local.set(k, v), removeItem: (k: string) => void local.delete(k) };
   const elements = new Map<string, { innerHTML: string; className: string; listeners: Record<string, Listener>; addEventListener(t: string, f: Listener): void }>();
@@ -37,7 +37,7 @@ function mount(options: { local?: Map<string, string>; agent?: boolean; fetch?: 
   };
   const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const agentLocal = { unavailable: null, providers: [{ id: "claude-code", name: "Claude Code", models: [{ id: "opus", name: "Opus", default: true, costByRuleUsd: 0.4, costByFileUsd: 0.1 }, { id: "other", name: "Otro" }] }] };
-  const window = { viewerBrain: { esc }, FLOWBRAIN_EDITING: options.agent ? { token: "t", agent: agentLocal } : null, brainI18n: options.lang ? { lang: options.lang } : undefined, requestBrain: null as unknown as RequestItem };
+  const window = { viewerBrain: { esc }, FLOWBRAIN_EDITING: options.agent ? { token: "t", agent: { ...agentLocal, ...options.found } } : null, brainI18n: options.lang ? { lang: options.lang } : undefined, requestBrain: null as unknown as RequestItem };
   new Function("window", "document", "localStorage", "fetch", REQUEST_JS)(window, doc, localStorage, options.fetch);
   const P = window.requestBrain;
   const buttonLocal = (attrs: Record<string, string>) => ({ closest: () => ({ getAttribute: (k: string) => attrs[k] ?? null }) });
@@ -133,6 +133,8 @@ describe("the agent request (single component)", () => {
     // Already requested: the same button says "✔ In the request"; the whole case's does not, because r2 is missing.
     expect(v.P.button({ type: "test", k: "r1", et: "Request" })).toContain('aria-pressed="true" title="Click to remove it from the request">✔ In the request</button>');
     expect(v.P.button({ type: "test", k: "case", et: "Request" })).toContain('aria-pressed="false"');
+    // Its tooltip says how many it asks for, and that nothing is sent yet.
+    expect(v.P.button({ type: "test", k: "case", et: "Request" })).toMatch(/title="Asks the agent for \d+ tests?[^"]*\. Adds it to the request/);
     v.P.add("assign", "folder");
     v.P.add("test", "case");
     expect(v.open()).toBe(true);
@@ -371,7 +373,7 @@ describe("the agent request (single component)", () => {
     expect(p).toContain("<small>1 resolved · 1 could not be resolved</small>");
     expect(p).toContain('<summary>What the agent said</summary><p class="sp-result">Listo.</p>');
     expect(p).toContain('<p class="rq-status no">✕ It could not resolve it: the agent didn\'t return a valid result. The agent says: «Needs a database» <small>(the agent did not return a valid outcome for this rule)</small></p>');
-    expect(p).toContain('<button type="button" class="button small" data-action="other-time" data-type="test" data-k="web/feat|r2">Request again</button>');
+    expect(p).toContain('<button type="button" class="button small rq-again" data-action="other-time" data-type="test" data-k="web/feat|r2" title="Request again" aria-label="Request again"><svg');
     expect(p).toContain('<p class="rq-status ok">✔ Resolved by the agent · new test <code>repo-web:a.test.ts::r1</code></p>');
     expect(p).toContain('<p class="rq-status ok">✔ Resolved by the agent · file assigned</p>');
     expect(p).not.toContain("Reload to see the changes");
@@ -471,5 +473,30 @@ describe("the agent request (single component)", () => {
     v.touch({ "data-action": "download-list" });
     expect(v.downloaded[1]!.name).toBe("flowbrain-request.md");
     expect(await v.downloaded[1]!.text()).toBe("# Tests\n- r1\n\n---\n\n# Files\n- repo-web:src/a.ts\n");
+  });
+});
+
+describe("the agents found on the machine", () => {
+  const open = (found: Record<string, unknown>, local = new Map([["flowbrain.request", JSON.stringify({ items: [rule("r1")], panel: true, chosen: { provider: "x", model: "" } })]])) => {
+    const v = mount({ agent: true, found, local });
+    registerLocal(v.P);
+    v.touch({ "data-action": "stage", "data-k": "request" });
+    return v.panel();
+  };
+  it("models of several houses go grouped, with the usual one chosen; with limits of its own nothing is warned", () => {
+    const p = open({ providers: [{ id: "x", name: "OpenCode", limits: "own", models: [{ id: "a/1", name: "One", group: "House A" }, { id: "b/2", name: "Two", group: "House B", default: true }] }] });
+    expect(p).toContain('<optgroup label="House A"><option value="a/1">One</option></optgroup><optgroup label="House B"><option value="b/2" selected>Two (default)</option></optgroup>');
+    expect(p).toContain("no estimate for this model");
+    expect(p).not.toContain("no limits of its own");
+  });
+  it("one that does not say its models has no model to choose, and one without limits says so", () => {
+    const p = open({ providers: [{ id: "x", name: "Copilot", limits: "asked", models: [] }] });
+    expect(p).not.toContain("request-model");
+    expect(p).toContain("Copilot has no limits of its own that FlowBrain can set");
+  });
+  it("what is installed and cannot be offered says why, escaped", () => {
+    const p = open({ notes: [{ why: "bridge", name: "Codex", detail: "npm install -g <x>" }, { why: "silent", name: "goose", detail: "did not answer" }] });
+    expect(p).toContain("needs one more piece to receive requests: <code>npm install -g &#60;x&#62;</code>");
+    expect(p).toContain("<b>goose</b> is installed, but can't be used: did not answer");
   });
 });

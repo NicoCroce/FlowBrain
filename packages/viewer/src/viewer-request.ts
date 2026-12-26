@@ -68,6 +68,8 @@ export const REQUEST_JS = String.raw`
   // With the viewer served and an agent installed, the run is sent directly; otherwise, the .md is the way.
   var AG = !!(ED && ED.agent && !ED.agent.unavailable);
   var PROVS = AG && ED.agent.providers ? ED.agent.providers : [];
+  // Agents that are on the machine and cannot be offered, with the reason.
+  var NOTES = ED && ED.agent && ED.agent.notes ? ED.agent.notes : [];
   // The server accepts up to 3000 items per run.
   var CAP = 3000;
 
@@ -215,6 +217,9 @@ export const REQUEST_JS = String.raw`
   function model() {
     var p = provider(); if (!p) return null;
     for (var i = 0; i < p.models.length; i++) if (p.models[i].id === E.chosen.model) return p.models[i];
+    // A version chosen before the aliases (dec. 379): it stays in its family, now in the latest one.
+    var fam = /^claude-([a-z]+)-\d/.exec(E.chosen.model);
+    if (fam) for (var k = 0; k < p.models.length; k++) if (p.models[k].latest && p.models[k].id === fam[1]) return p.models[k];
     for (var j = 0; j < p.models.length; j++) if (p.models[j].default) return p.models[j];
     return p.models[0] || null;
   }
@@ -226,11 +231,28 @@ export const REQUEST_JS = String.raw`
   }
   // The selects carry id pre + "-prov" and pre + "-model": the panel's is handled by the component; the screens'
   // (pedidos sueltos) llaman a elegir.
+  function modelOptions(models, mo) {
+    var one = function (m) { return '<option value="' + esc(m.id) + '"' + (mo && m.id === mo.id ? " selected" : "") + ">" + esc(m.name) + (m.latest ? L(" · latest version", " · última versión") : "") + (m.default ? L(" (default)", " (por defecto)") : "") + "</option>"; };
+    var groups = [], by = {};
+    models.forEach(function (m) { var g = m.group || ""; if (!by["g" + g]) { by["g" + g] = []; groups.push(g); } by["g" + g].push(m); });
+    return groups.map(function (g) { var os = by["g" + g].map(one).join(""); return g ? '<optgroup label="' + esc(g) + '">' + os + "</optgroup>" : os; }).join("");
+  }
+  // What was found and is not in the list: said, with what is missing for it to be.
+  function notesHtml() {
+    return NOTES.map(function (n) {
+      var name = "<b>" + esc(n.name) + "</b>", d = "<code>" + esc(n.detail) + "</code>";
+      return '<p class="fd-note">' + (n.why === "bridge" ? name + L(" is installed, but needs one more piece to receive requests: ", " está instalado, pero le falta una pieza para recibir pedidos: ") + d
+        : n.why === "missing" ? name + L(" is in your agents.json, but its command isn't on this machine: ", " está en tu agents.json, pero su comando no está en esta máquina: ") + d
+        : n.why === "silent" ? name + L(" is installed, but can't be used: ", " está instalado, pero no se puede usar: ") + esc(n.detail)
+        : L("Your agents.json can't be read: ", "No se puede leer tu agents.json: ") + esc(n.detail)) + "</p>";
+    }).join("");
+  }
   function selector(pre, disabled) {
     var pr = provider(), mo = model(), dis = disabled ? " disabled" : "";
     if (!pr) return "";
     return '<div class="sp-agent-select"><label>' + L("Provider", "Proveedor") + '<select id="' + pre + '-prov"' + dis + ">" + PROVS.map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === pr.id ? " selected" : "") + ">" + esc(p.name) + "</option>"; }).join("") + "</select></label>" +
-      "<label>" + L("Model", "Modelo") + '<select id="' + pre + '-model"' + dis + ">" + pr.models.map(function (m) { return '<option value="' + esc(m.id) + '"' + (mo && m.id === mo.id ? " selected" : "") + ">" + esc(m.name) + (m.default ? L(" (default)", " (por defecto)") : "") + "</option>"; }).join("") + "</select></label></div>";
+      (pr.models.length ? "<label>" + L("Model", "Modelo") + '<select id="' + pre + '-model"' + dis + ">" + modelOptions(pr.models, mo) + "</select></label>" : "") + "</div>" +
+      (pr.limits === "asked" ? '<p class="fd-note">' + L(esc(pr.name) + " has no limits of its own that FlowBrain can set: FlowBrain answers each permission it asks for and stops it if it goes beyond, but it can't prevent what it does without asking. Check its changes.", esc(pr.name) + " no tiene límites propios que FlowBrain pueda fijar: FlowBrain responde cada permiso que pide y lo corta si se pasa, pero no puede impedir lo que haga sin preguntar. Revisá sus cambios.") + "</p>" : "") + notesHtml();
   }
   // What the server says when nobody is signed in to the agent: the one error a person solves with a command, in their language.
   var NO_SESSION = /^(.+) has no active session: run (.+) in a terminal and request it again$/;
@@ -248,6 +270,9 @@ export const REQUEST_JS = String.raw`
     try { p = call("/api/agent"); } catch (e) { return; }
     p.then(function (j) {
       JOBS = j.jobs || []; RUNS = j.runs || []; FOLDERS = j.folders || [];
+      // An agent that took long to answer, or was installed since, appears without reloading.
+      if (j.providers && j.providers.length) PROVS.splice.apply(PROVS, [0, PROVS.length].concat(j.providers));
+      if (j.notes) NOTES = j.notes;
       clear();
       var reload = finish();
       warn("jobs"); paint();
@@ -270,7 +295,7 @@ export const REQUEST_JS = String.raw`
       E.items.forEach(function (x) { if (x.type === type) byKey[keyOf(x)] = x; });
       t.outcomes.forEach(function (ds) {
         var c = cl(ds.item), x = byKey[c];
-        E.res[type + "|" + (x ? x.k : c)] = { l: LT.id, ok: !!ds.resolved, c: ds.change || null, m: ds.reason || null, it: x || null };
+        E.res[type + "|" + (x ? x.k : c)] = { l: LT.id, ok: !!ds.resolved, c: ds.change || null, m: ds.reason || null, e: ds.explained || null, it: x || null };
         if (x) outside[x.k] = true;
       });
       E.items = E.items.filter(function (x) { return x.type !== type || !outside[x.k]; });
@@ -390,6 +415,12 @@ export const REQUEST_JS = String.raw`
     return (T[m.code] || esc(m.code)) + (m.agent ? ". " + L("The agent says: ", "El agente dice: ") + "«" + esc(m.agent) + "»" : "") + (m.detail ? ' <small>(' + esc(said(m.detail)) + ")</small>" : "");
   }
   var flat = function (h) { return String(h).replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"); };
+  // What the agent explained of an item (fidelity, dec. 374): what the code is for, what it did and what it needs to know.
+  function htmlExplained(e) {
+    if (!e || !e.what) return "";
+    return '<dl class="rq-why"><dt>' + L("What it is for", "Para qué sirve") + "</dt><dd>" + esc(e.what) + "</dd>" + (e.did ? "<dt>" + L("What the agent did", "Qué hizo el agente") + "</dt><dd>" + esc(e.did) + "</dd>" : "") +
+      (e.needs ? "<dt>" + L("What it needs you to say", "Qué necesita que le digas") + "</dt><dd><b>" + esc(e.needs) + "</b></dd>" : "") + "</dl>";
+  }
   // A button's state: null (there is no outcome for everything it adds, or something is in the list), resolved or not.
   function statusOf(type, ks) {
     if (!ks || !ks.length || ks.some(function (c) { return isIn(type, c); })) return null;
@@ -406,9 +437,15 @@ export const REQUEST_JS = String.raw`
   }
   // o: { type, k, et: what it says without adding, keys?: the item keys it adds (otherwise def.keys(k)) }. The
   // screen handles data-action="request" with add(type, k).
+  // What pressing it asks for, with how many: its tooltip, the same on every screen.
+  function tipOf(type, ks) {
+    var d = def(type), n = ks ? ks.length : 0;
+    return (!n || !d || !d.unit ? "" : type === "test" ? L("Asks the agent for " + plural(n, "test", "tests") + (n > 1 ? ", one per rule" : " for this rule") + ". ", "Le pide al agente " + plural(n, "test", "tests") + (n > 1 ? ", uno por regla" : " para esta regla") + ". ")
+      : L("Asks the agent to take care of ", "Le pide al agente que se ocupe de ") + pl(n, d.unit) + ". ") + TEXTS.title + ".";
+  }
   function button(o) {
     var d = def(o.type), ks = o.keys || (d && d.keys ? d.keys(o.k, {}) : []), y = ya(o.type, o.k, ks) === true, e = y ? null : statusOf(o.type, ks);
-    return '<button type="button" class="button sp-request' + (y ? " in-list" : "") + '" data-action="request" data-type="' + esc(o.type) + '" data-k="' + esc(o.k) + '" data-et="' + esc(o.et) + '" aria-pressed="' + y + '" title="' + esc(y ? TEXTS.titleAlready : TEXTS.title) + '">' + esc(y ? TEXTS.already : e && !e.ok ? TEXTS.otherTime : o.et) + "</button>" + htmlMark(e);
+    return '<button type="button" class="button sp-request' + (y ? " in-list" : "") + '" data-action="request" data-type="' + esc(o.type) + '" data-k="' + esc(o.k) + '" data-et="' + esc(o.et) + '" aria-pressed="' + y + '" title="' + esc(y ? TEXTS.titleAlready : tipOf(o.type, ks)) + '">' + esc(y ? TEXTS.already : e && !e.ok ? TEXTS.otherTime : o.et) + "</button>" + htmlMark(e);
   }
   // Changes the already painted buttons without repainting the screen (so what was being looked at does not close).
   function markItem() {
@@ -424,7 +461,7 @@ export const REQUEST_JS = String.raw`
         if (y === null) continue;
         var e = y ? null : statusOf(type, ks);
         b.setAttribute("aria-pressed", String(y));
-        b.setAttribute("title", y ? TEXTS.titleAlready : TEXTS.title);
+        b.setAttribute("title", y ? TEXTS.titleAlready : tipOf(type, ks));
         if (b.classList) { if (y) b.classList.add("in-list"); else b.classList.remove("in-list"); }
         b.textContent = y ? TEXTS.already : e && !e.ok ? TEXTS.otherTime : (b.getAttribute("data-et") || "");
         putMark(b, htmlMark(e));
@@ -458,6 +495,8 @@ export const REQUEST_JS = String.raw`
   }
   var figuresRun = function (ts) { var ok = 0, allItem = 0; ts.forEach(function (t) { (t.outcomes || []).forEach(function (x) { allItem++; if (x.resolved) ok++; }); }); return figures(ok, allItem - ok); };
   var figures = function (ok, no) { return L(num(ok) + " resolved · " + num(no) + " could not be resolved", plural(ok, "resuelto", "resueltos") + " · " + num(no) + " sin resolver"); };
+  // The retry icon: the words go in its tooltip, so the card keeps its width for what the agent said.
+  var ICON_AGAIN = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"></path><path d="M21 3v5h-5"></path></svg>';
   // What a run left, item by item: first what was not resolved (with "Request again"), then what was resolved.
   function htmlResults(LT) {
     var type = typeOfRun(LT), d = def(type), rs = [];
@@ -467,13 +506,25 @@ export const REQUEST_JS = String.raw`
     var li = function (x) {
       var r = x.r, bodyContent = r.it && d && d.card ? titled(d.card(r.it, false), type, x.k) : "<code>" + esc(x.k) + "</code>";
       var status = r.ok ? '<p class="rq-status ok">✔ ' + TEXTS.resolved + (r.c ? " · " + textChange(r.c) : "") + "</p>" : '<p class="rq-status no">✕ ' + TEXTS.couldNot + ": " + textReason(r.m) + "</p>";
-      return '<li class="sp-request-item rq-res' + (r.ok ? " ok" : " no") + '"><div>' + bodyContent + status + "</div>" + (!r.ok && r.it ? '<button type="button" class="button small" data-action="other-time" data-type="' + esc(type) + '" data-k="' + esc(x.k) + '">' + TEXTS.otherTime + "</button>" : "") + "</li>";
+      status += htmlExplained(r.e);
+      return '<li class="sp-request-item rq-res' + (r.ok ? " ok" : " no") + '"><div>' + bodyContent + status + "</div>" + (!r.ok && r.it ? '<button type="button" class="button small rq-again" data-action="other-time" data-type="' + esc(type) + '" data-k="' + esc(x.k) + '" title="' + esc(TEXTS.otherTime) + '" aria-label="' + esc(TEXTS.otherTime) + '">' + ICON_AGAIN + "</button>" : "") + "</li>";
     };
     var no = rs.filter(function (x) { return !x.r.ok; }), ok = rs.filter(function (x) { return x.r.ok; });
     var mas = function (n) { return n > MAX ? '<p class="fd-note">' + L("And " + num(n - MAX) + " more.", "Y " + num(n - MAX) + " más.") + "</p>" : ""; };
     return '<div class="rq-results">' +
       (no.length ? "<h4>" + TEXTS.couldNot + ' <span class="chip">' + num(no.length) + '</span></h4><ul class="sp-requests">' + no.slice(0, MAX).map(li).join("") + "</ul>" + mas(no.length) : "") +
       (ok.length ? '<details class="tf"' + (no.length ? "" : " open") + "><summary>" + TEXTS.resolved + ' <span class="chip">' + num(ok.length) + '</span></summary><ul class="sp-requests">' + ok.slice(0, MAX).map(li).join("") + "</ul>" + mas(ok.length) + "</details>" : "") + "</div>";
+  }
+  // "claude-opus-5-6" → "Opus 5.6"; any other id is shown as the agent says it.
+  function modelName(id) {
+    var m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id);
+    return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1) + " " + m[2] + (m[3] ? "." + m[3] : "") : id;
+  }
+  // The version that really answered, which an alias does not say.
+  function htmlUsedModel(ts) {
+    var names = [];
+    ts.forEach(function (t) { var n = t.usedModel ? modelName(String(t.usedModel)) : ""; if (n && names.indexOf(n) < 0) names.push(n); });
+    return names.length ? '<span class="rq-model">' + L("Model used: ", "Modelo usado: ") + esc(names.join(", ")) + "</span>" : "";
   }
   function htmlRun(LT) {
     var d = def(typeOfRun(LT)); if (!d || !d.tracking) return "";
@@ -490,9 +541,9 @@ export const REQUEST_JS = String.raw`
     var end = !v
       ? '<div class="sp-end"><b>' + L("Actual cost: ", "Costo real: ") + dollars(cost) + "</b>" +
         (noCost ? '<small class="rq-none-cost">' + L(" (without the canceled batches: the agent reports no cost for them)", " (sin las tandas canceladas: el agente no informa su costo)") + "</small>" : "") + "<span>" + figuresRun(ts) + (o.summary ? " · " + o.summary(ts) : "") +
-        (failed ? " · " + pl(failed, ["batch failed", "batches failed", "tanda falló", "tandas fallaron"]) : "") + (cancelled ? " · " + pl(cancelled, ["batch canceled", "batches canceled", "tanda cancelada", "tandas canceladas"]) : "") + ".</span>" +
+        (failed ? " · " + pl(failed, ["batch failed", "batches failed", "tanda falló", "tandas fallaron"]) : "") + (cancelled ? " · " + pl(cancelled, ["batch canceled", "batches canceled", "tanda cancelada", "tandas canceladas"]) : "") + ".</span>" + htmlUsedModel(ts) +
         (LT.error ? '<p class="fd-msg error">' + esc(LT.error) + "</p>" : "") + "</div>" + htmlResults(LT)
-      : '<div class="sp-end"><span>' + L("Cost so far: ", "Costo hasta ahora: ") + dollars(cost) + "</span></div>";
+      : '<div class="sp-end"><span>' + L("Cost so far: ", "Costo hasta ahora: ") + dollars(cost) + "</span>" + htmlUsedModel(ts) + "</div>";
     return '<section class="sp-run" data-type="' + esc(typeOfRun(LT)) + '"><div class="sp-heading"><h3>' + cab + '</h3><span class="fd-state ' + (v ? "na" : failed ? "no" : "ok") + '">' + L(done + " of " + ts.length + " batches", done + " de " + ts.length + " tandas") + "</span></div>" +
       '<progress max="' + Math.max(1, ts.length) + '" value="' + done + '"></progress>' + bodyContent + end +
       '<div class="fd-action">' + (v ? '<button type="button" class="button" data-action="cancel-run" data-k="' + esc(LT.id) + '">' + L("Cancel all", "Cancelar todo") + "</button>" : '<button type="button" class="button" data-action="close-run" data-k="' + esc(LT.id) + '">' + L("Close the summary", "Cerrar el resumen") + "</button>") + "</div></section>";
@@ -500,12 +551,19 @@ export const REQUEST_JS = String.raw`
 
   // ---------- Request all: one run per type ----------
   // What can be sent now: the types without a run in progress, up to CAP each.
-  function sendable() {
-    return typesInList().filter(function (t) { var d = def(t); return d && d.run && !runLive(runOf(t)); })
+  function sendable(only) {
+    return typesInList().filter(function (t) { return !only || t === only; }).filter(function (t) { var d = def(t); return d && d.run && !runLive(runOf(t)); })
       .map(function (t) { return { type: t, items: itemsOf(t).slice(0, CAP) }; });
   }
-  function requestAll() {
-    var ms = sendable(), pr = provider(), mo = model();
+  // Sends these items now, already confirmed on their screen with how many they are and what they cost: they go into the list (that is
+  // how their outcome is followed) and only their type is sent.
+  function sendNow(type, items) {
+    items.filter(valid).forEach(function (x) { E.items = E.items.filter(function (y) { return y.type !== type || y.k !== x.k; }); E.items.push(x); delete E.res[type + "|" + x.k]; });
+    change();
+    requestAll(type);
+  }
+  function requestAll(only) {
+    var ms = sendable(only), pr = provider(), mo = model();
     if (!ms.length || !AG || !pr || ASKING) return;
     ASKING = true; ERROR = ""; paint();
     var errors = [], noSession = "", chain = Promise.resolve();
@@ -528,6 +586,7 @@ export const REQUEST_JS = String.raw`
     chain.then(function () {
       ASKING = false;
       // What went out is followed in "Working"; if nothing went out, it stays in "To request" with the error.
+      if (only && errors.length === ms.length) { E.panel = true; E.stage = "request"; save(); }
       if (errors.length < ms.length) { E.stage = "working"; E.panel = true; save(); }
       if (errors.length) ERROR = L("It could not be sent: ", "No se pudo mandar: ") + errors.filter(function (x, i) { return errors.indexOf(x) === i; }).join(" · ");
       paint(); update();
@@ -712,6 +771,71 @@ export const REQUEST_JS = String.raw`
     if (E.onFinish && !RESOLVING) { RESOLVING = true; setTimeout(resolveStage, 0); }
   }
   var DEFERRED = false;
+  // ---------- Width of the panel: its left edge is dragged (or moved with the arrows) and the width is kept ----------
+  var WIDTH_KEY = "flowbrain.agentWidth", MIN_W = 360;
+  function setWidth(w, keep) {
+    if (typeof document === "undefined" || !document.documentElement || !document.documentElement.style) return;
+    var max = Math.max(MIN_W, Math.round((typeof innerWidth === "number" ? innerWidth : 1440) * 0.8));
+    w = Math.round(Math.min(max, Math.max(MIN_W, w)));
+    document.documentElement.style.setProperty("--agent-width", w + "px");
+    var h = elem("agent-resize");
+    if (h && h.setAttribute) { h.setAttribute("aria-valuenow", String(w)); h.setAttribute("aria-valuemin", String(MIN_W)); h.setAttribute("aria-valuemax", String(max)); }
+    if (keep) try { localStorage.setItem(WIDTH_KEY, String(w)); } catch (e) { /* sin almacenamiento */ }
+    adjustHeight();
+  }
+  // ---------- Tooltip of the request links ----------
+  // The title of the link, shown at once and also with the keyboard. While it is shown the title is put aside, so the
+  // browser does not draw its own on top.
+  function startTips() {
+    if (typeof document === "undefined" || !document.addEventListener || !document.body || !document.body.appendChild || !document.createElement) return;
+    var box = null, on = null;
+    var hide = function () {
+      if (!on) return;
+      if (!on.getAttribute("title") && on.getAttribute("data-tip")) on.setAttribute("title", on.getAttribute("data-tip"));
+      on.removeAttribute("data-tip"); on.removeAttribute("aria-describedby"); on = null; box.hidden = true;
+    };
+    var show = function (ev) {
+      var b = ev.target && ev.target.closest ? ev.target.closest('.sp-request[data-action="request"], .rq-again') : null;
+      if (b === on) return;
+      hide();
+      var t = b && b.getAttribute("title");
+      if (!t) return;
+      if (!box) { box = document.createElement("div"); box.id = "ask-tip"; box.className = "ask-tip"; box.setAttribute("role", "tooltip"); document.body.appendChild(box); }
+      on = b; b.setAttribute("data-tip", t); b.removeAttribute("title"); b.setAttribute("aria-describedby", "ask-tip");
+      box.textContent = t; box.hidden = false;
+      var r = b.getBoundingClientRect(), h = box.offsetHeight, w = box.offsetWidth;
+      box.style.left = Math.max(8, Math.min(r.left, document.documentElement.clientWidth - w - 8)) + "px";
+      box.style.top = (r.bottom + 6 + h > innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6) + "px";
+    };
+    document.addEventListener("mouseover", show); document.addEventListener("focusin", show);
+    document.addEventListener("focusout", hide); document.addEventListener("click", hide, true); document.addEventListener("scroll", hide, true);
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") hide(); });
+  }
+  function startResize() {
+    var h = elem("agent-resize");
+    if (!h || !h.addEventListener) return;
+    var saved = Number(read(WIDTH_KEY));
+    if (saved) setWidth(saved, false);
+    var current = function () { var p = elem("request-panel"); return p && p.getBoundingClientRect ? p.getBoundingClientRect().width : 440; };
+    h.addEventListener("pointerdown", function (ev) {
+      ev.preventDefault();
+      if (h.setPointerCapture) h.setPointerCapture(ev.pointerId);
+      h.classList.add("dragging"); document.body.classList.add("resizing-agent");
+      var move = function (e) { setWidth(innerWidth - e.clientX, false); };
+      var up = function () {
+        h.removeEventListener("pointermove", move); h.removeEventListener("pointerup", up); h.removeEventListener("pointercancel", up);
+        h.classList.remove("dragging"); document.body.classList.remove("resizing-agent");
+        setWidth(current(), true);
+      };
+      h.addEventListener("pointermove", move); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up);
+    });
+    // Arrows widen or narrow it; a double click goes back to the usual width.
+    h.addEventListener("keydown", function (e) {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault(); setWidth(current() + (e.key === "ArrowLeft" ? 40 : -40), true);
+    });
+    h.addEventListener("dblclick", function () { setWidth(440, true); });
+  }
   function writingIn(el) {
     var a = typeof document !== "undefined" ? document.activeElement : null;
     if (!a || !el.contains || !el.contains(a)) return false;
@@ -739,6 +863,8 @@ export const REQUEST_JS = String.raw`
     var c = elem("header"), root = typeof document !== "undefined" ? document.documentElement : null;
     if (c && c.offsetHeight && root && root.style && root.style.setProperty) root.style.setProperty("--header-height", c.offsetHeight + "px");
   }
+  // A notice that arrives later (the code changed, there is a new version) can add a line to the bar.
+  if (typeof ResizeObserver !== "undefined" && elem("header")) new ResizeObserver(adjustHeight).observe(elem("header"));
   function openItem(open) { E.panel = open; if (open) E.notices = []; save(); paint(); if (open) update(); }
   // In which branch the agent is going to write what these items ask for, in words (HTML). Empty if it is not known.
   function whereWritten(its) {
@@ -843,8 +969,10 @@ export const REQUEST_JS = String.raw`
     register: function (type, d) { if (!TYPES[type]) ORDER.push(type); TYPES[type] = d; paint(); },
     // Another screen with "Request" buttons (of any type): the component marks them there too.
     root: function (el) { if (el && ROOTS.indexOf(el) < 0) ROOTS.push(el); },
-    button: button, add: add, remove: remove, this: isIn, prune: prune, items: itemsOf, paint: paint, open: openItem,
+    button: button, add: add, remove: remove, this: isIn, prune: prune, items: itemsOf, paint: paint, open: openItem, sendNow: sendNow, cap: CAP, explained: htmlExplained,
     /** An error of the agent as it is shown: the missing session, in the viewer's language; the rest, as it came. */
+    /** Reloads where the person is, and never over something being written. */
+    reload: reloadOnly,
     said: said, whereWritten: whereWritten,
     listen: function (f) { LISTENERS.push(f); },
     // first: it is asked before the others (a screen that shows the same thing with more detail).
@@ -862,6 +990,8 @@ export const REQUEST_JS = String.raw`
   };
   restoreView();
   paint();
+  startResize();
+  startTips();
   update();
 })();
 `;

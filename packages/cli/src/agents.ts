@@ -18,8 +18,10 @@ export interface Agent {
   name: string;
   /** The command that has to be on the PATH. */
   command: string;
-  /** How to open it, interactive, with the request already written. */
-  analyze(request: string): { program: string; args: string[] };
+  /** The models it can be opened with, the recommended one first. Empty: it uses the one chosen inside it. */
+  models: Array<{ id: string; name: string }>;
+  /** How to open it, interactive, with the request already written. Without a model, the recommended one. */
+  analyze(request: string, model?: string): { program: string; args: string[]; env?: Record<string, string> };
   /** How to register the MCP server with it: a line that is run, or a text to paste into its configuration. */
   mcp(cmd: string): { run: string; remove: { program: string; args: string[] } } | { paste: string; file: string };
 }
@@ -30,13 +32,17 @@ export const AGENTS: Agent[] = [
     name: "Claude Code",
     command: "claude",
     // The coordinator of the analysis runs on Opus (dec. 321); its subagents carry their own model.
-    analyze: (p) => ({ program: "claude", args: ["--model", "opus", p] }),
+    // They go by alias, as in the agent panel (dec. 379): Claude Code takes the latest of each family.
+    models: [{ id: "opus", name: "Opus" }, { id: "sonnet", name: "Sonnet" }, { id: "fable", name: "Fable" }, { id: "haiku", name: "Haiku" }],
+    // Another model is for all the work, and the subagents do most of it: without this they would stay on theirs.
+    analyze: (p, model = "opus") => ({ program: "claude", args: ["--model", model, p], ...(model === "opus" ? {} : { env: { CLAUDE_CODE_SUBAGENT_MODEL: model, CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1" } }) }),
     mcp: (cmd) => ({ run: `claude mcp add --scope user flowbrain -- ${mcpCommand(cmd)} serve --sync`, remove: { program: "claude", args: ["mcp", "remove", "--scope", "user", "flowbrain"] } }),
   },
   {
     id: "codex",
     name: "Codex (OpenAI)",
     command: "codex",
+    models: [],
     analyze: (p) => ({ program: "codex", args: [p] }),
     mcp: (cmd) => ({ run: `codex mcp add flowbrain -- ${mcpCommand(cmd)} serve --sync`, remove: { program: "codex", args: ["mcp", "remove", "flowbrain"] } }),
   },
@@ -44,6 +50,7 @@ export const AGENTS: Agent[] = [
     id: "opencode",
     name: "OpenCode",
     command: "opencode",
+    models: [],
     analyze: (p) => ({ program: "opencode", args: ["--prompt", p] }),
     // OpenCode has no command to add it without questions: the entry for its configuration goes instead.
     mcp: (cmd) => ({
@@ -105,7 +112,7 @@ export async function chooseAgent(c: MenuContext, e: Environment, purpose: "anal
 }
 
 /** The full analysis with the chosen agent; without an agent, the instructions to paste into any. */
-export async function analyzeWith(a: Agent | null, request: string, c: MenuContext, e: Environment): Promise<void> {
+export async function analyzeWith(a: Agent | null, request: string, c: MenuContext, e: Environment, model?: string): Promise<void> {
   if (!a) {
     e.write(
       [
@@ -131,8 +138,8 @@ export async function analyzeWith(a: Agent | null, request: string, c: MenuConte
       `Abriendo ${a.name} con el análisis completo. Va a tardar: estudia cada repo de punta a punta.\n`,
     ),
   );
-  const { program: program, args } = a.analyze(request);
-  await e.run(program, args, c.project);
+  const { program: program, args, env } = a.analyze(request, model);
+  await e.run(program, args, c.project, env);
 }
 
 /** Registers FlowBrain's MCP server in an agent. `confirm` false when the person already said yes. */

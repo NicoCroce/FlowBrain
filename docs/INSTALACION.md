@@ -81,7 +81,7 @@ Variables de entorno: `FLOWBRAIN_AGENT_TIMEOUT_MS` (cuánto puede tardar una cor
 npx @nicocroce/flowbrain init mi-brain --claude-code
 ```
 
-Crea el brain (estructura, `SCHEMA.md`, `README.md`), lo compila, registra los hooks `UserPromptSubmit` y `SessionEnd` en `~/.claude/settings.json` (conserva los demás hooks y deja un respaldo `settings.json.flowbrain.bak`) e imprime la única línea que falta, la del servidor MCP:
+Crea el brain (estructura, `SCHEMA.md`, `README.md`), lo compila, registra los hooks (`UserPromptSubmit`, `SessionEnd`, `PreToolUse` y `SessionStart`) en `~/.claude/settings.json` (conserva los demás hooks y deja un respaldo `settings.json.flowbrain.bak`) e imprime la única línea que falta, la del servidor MCP:
 
 ```bash
 claude mcp add --scope user flowbrain -- npx -y @nicocroce/flowbrain@0.1.1 serve --root /ruta/absoluta/a/mi-brain
@@ -156,6 +156,10 @@ Mismo comando, registrado también en `SessionEnd`:
 
 El hook distingue el evento por `hook_event_name`. Cuando el agente encuentra que el código contradice al brain, escribe en su respuesta una línea `flowbrain-note <id-del-nodo>: <qué cambió>` (lo pide el bloque `<flowbrain-context>` y el bloque de reglas de `CLAUDE.md`). Al cerrar la sesión, el hook lee el transcript y agrega esas líneas a `_drafts/notes/<id>.md`. No gasta tokens ni bloquea nada. A mano: `flowbrain note <id> <texto>`.
 
+### Avisos al buscar (`PreToolUse` y `SessionStart`)
+
+Los registra `flowbrain setup` (o `install`), que copia un script liviano en `~/.claude/hooks/flowbrain-hint.mjs`: corre antes de cada búsqueda, lectura y edición, así que no abre FlowBrain entero (unos 40 ms). Nunca bloquea una búsqueda ni una lectura; la primera edición de un pedido, solo mientras el agente no te haya dicho qué entendió. Si venís de una versión anterior, `flowbrain status` dice que faltan y `flowbrain setup` los suma. Cómo funcionan: [CONTEXTO.md](CONTEXTO.md).
+
 ## 5. Verificación en CI
 
 ```bash
@@ -210,7 +214,7 @@ connections:                  # opcional: qué servicio llama a cuál y por dón
     by: LEGACY_API_URL      # variable de la URL base o host
 ```
 
-El servidor MCP y los hooks apuntan a la carpeta del registro en vez de a un brain. `flowbrain brains register --root ~/brains` registra los hooks en Claude Code (reemplaza los de un brain anterior) e imprime la línea de `claude mcp add` para el servidor. Cada consulta usa el cerebro del repo donde estás; `brain` (o `--brain` en la CLI) elige otro. Volver a correr `apply` actualiza; cambiar `communication` o `connections` tiene efecto en la siguiente consulta, sin reindexar.
+El servidor MCP y los hooks apuntan a la carpeta del registro en vez de a un brain. `flowbrain brains register --root ~/brains` registra los hooks en Claude Code (reemplaza los de un brain anterior) e imprime la línea de `claude mcp add` para el servidor. Cada consulta usa el cerebro del repo donde estás; si la pieza no está ahí, o estás en una carpeta con varios repos, el servidor MCP busca en los demás y dice dónde buscó. `brain` (o `--brain` en la CLI) elige uno. Volver a correr `apply` actualiza; cambiar `communication` o `connections` tiene efecto en la siguiente consulta, sin reindexar.
 
 ## 6. Reglas para el agente
 
@@ -220,6 +224,8 @@ pnpm -s -C "$FLOWBRAIN_TOOL" flowbrain gen claude --root "$FLOWBRAIN_ROOT" --rep
 ```
 
 Destinos: `claude` (bloque en `CLAUDE.md`), `agents` (bloque en `AGENTS.md`), `cursor` (`.cursor/rules/flowbrain.mdc`) y `windsurf` (`.windsurf/rules/flowbrain.md`). En `CLAUDE.md` y `AGENTS.md` el bloque va entre `<!-- flowbrain:rules:start -->` y `<!-- flowbrain:rules:end -->`, así que regenerarlo no toca el resto del archivo. Sin `--write`, lo imprime. `--repo` acepta un directorio o un id de repo.
+
+Las reglas también le piden al agente que diga qué entendió antes de la primera edición de un cambio: qué va a ser distinto, qué toca y hasta dónde llega, qué especificaciones cumple y qué no está claro. Sigue solo, salvo que una duda cambie lo que se construye, se contradiga una regla confirmada o llegue a algo que no mencionaste. En Claude Code, si está por editar código sin haberte dicho nada, la primera edición espera a que lo haga (tres veces como máximo por pedido, así nunca se traba; `FLOWBRAIN_NO_HOLD=1` lo apaga). En otros agentes es solo una instrucción. En un proyecto que ya tiene las reglas, `flowbrain install` las actualiza.
 
 ## 7. Visor
 
@@ -269,3 +275,37 @@ Después de cada versión se actualiza el changelog visual (`changelog/`, servid
 - **Bitbucket Cloud:** definí `BITBUCKET_TOKEN` (un access token del repositorio, proyecto o workspace), o `BITBUCKET_EMAIL` y `BITBUCKET_API_TOKEN`. Alcanza con permiso de lectura de repositorios y pull requests. Abrí el visor desde una terminal que las tenga.
 
 Sin eso, las ramas y los worktrees se ven igual, y la pantalla dice de qué repositorios no se pudieron leer los PRs y por qué.
+
+## En cada PR (GitHub Action)
+
+Necesita `.flowbrain/` commiteado en el repositorio y una versión publicada que tenga `flowbrain pr` (posterior a la 0.16.0).
+
+```yaml
+# .github/workflows/flowbrain.yml
+name: FlowBrain
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+concurrency:
+  group: flowbrain-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  impact:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: NicoCroce/FlowBrain@vX.Y.Z   # la versión que uses
+```
+
+- **Deja un solo comentario y lo reemplaza en cada push.** El informe entero queda también en el resumen de la corrida. Dice qué alcanza el PR y tres motivos para mirar otro abierto: git no puede unir los dos, los dos cambian la misma función, o uno cambia una función que el otro usa. Compartir solo un archivo, una constante, un tipo, un endpoint o una tabla va plegado, sin aviso.
+- **Compara con los PRs abiertos al correr.** Uno que se abre después avisa en su propio comentario.
+- **Instalá antes las dependencias** (`npm ci`) si querés que se resuelvan los tipos de tus paquetes, como en tu máquina.
+- **Los extractores del proyecto no corren por defecto,** y el comentario lo dice. Con `run-extractors: true` corren, sin sandbox en Linux: son programas que un PR puede cambiar, igual que sus tests.
+- **Los PRs de un fork** reciben de GitHub un token que no puede comentar: el informe queda en el resumen de la corrida. No pases a `pull_request_target` para evitarlo: correría código del fork con permiso de escritura.
+- **Un cerebro en otro repositorio:** hacé checkout de los dos con `path:`, en las carpetas que nombra `flowbrain.yaml`, y pasá `path` (el repositorio del PR) y `root` (la carpeta con `flowbrain.yaml`).
+- Otras opciones: `lang` (`en`, `es`), `comment: false` (solo el resumen), `version` y `token`.
+
+**Bitbucket, o a mano.** `flowbrain pr` escribe el mismo informe en Markdown (`--json` para los datos) y lee los PRs de los dos proveedores. En Bitbucket Pipelines toma el número de `BITBUCKET_PR_ID`; ahí no publica el comentario. Necesita la historia completa del clon y el índice de ese commit (`flowbrain sync`). Sin PR, compara la rama con la principal.
+
+**Lo que no ve:** una función que este PR borra y otro empieza a usar, porque ya no está en el código indexado; y los PRs de otros repositorios.

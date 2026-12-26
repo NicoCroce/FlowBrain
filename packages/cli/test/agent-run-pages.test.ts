@@ -63,6 +63,10 @@ beforeAll(async () => {
     execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "add", "."], { cwd: join(dir, "repos", folder) });
     execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x"], { cwd: join(dir, "repos", folder) });
   }
+  // A test of its own file, which no rule names: what "link" asks to join.
+  await w("repos/api/src/pay.ts", "export const pay = 1;\n");
+  await w("repos/api/src/pay.test.ts", 'import { it } from "vitest";\nimport { pay } from "./pay";\nit("charges once", () => { pay; });\n');
+  execFileSync("git", ["add", "."], { cwd: join(dir, "repos", "api") });
   await mkdir(reg, { recursive: true });
   await writeFile(join(reg, "flowbrain.yaml"), "version: 1\nbrains:\n  - name: shop\n    repos: [{ path: ../repos/api, id: repo-api }]\n  - name: admin\n    repos: [{ path: ../repos/admin, id: repo-admin }]\n");
   expect((await execute(["brains", "apply", "--root", reg], {}, dir)).code).toBe(0);
@@ -74,6 +78,10 @@ beforeAll(async () => {
   await writeFile(join(reg, "shop/product/feat-dejado.md"), page("feat-dejado", "Dejado", []));
   await writeFile(join(reg, "shop/product/feat-envios.md"), page("feat-envios", "Envíos", ["# write: specs: [{ id: costo, text: El envío cuesta según la distancia., type: business, files: [repo-api:src/main.ts], tests: [], status: proposed }]"]));
   await writeFile(join(reg, "shop/product/feat-stock.md"), page("feat-stock", "Stock", ["# write: specs: [{ id: nunca-negativo, text: El stock nunca es negativo., type: business, files: [repo-api:src/main.ts], tests: [], status: proposed }]"]));
+  // link: one is joined; in the other the agent invents a use case.
+  const paid = (id: string, lines: string[]) => page(id, id, ["specs:", ...rule("total"), "cases: [{ id: cobrar, name: Cobrar, specs: [total] }]", ...lines]).replace("code:\n  - repo-api:src/main.ts", "code:\n  - repo-api:src/pay.ts\n  - repo-api:src/pay.test.ts");
+  await writeFile(join(reg, "shop/product/feat-vincula.md"), paid("feat-vincula", ['# link: technical: [{ ref: "repo-api:src/pay.test.ts::charges once", why: No es un requisito. }]']));
+  await writeFile(join(reg, "shop/product/feat-inventa.md"), paid("feat-inventa", []).replace("cases: [{", "# link: cases: [{ id: cobrar, name: Cobrar, specs: [total] }, { id: inventado, name: Inventado, specs: [] }] \ncases: # link-delete\n  [{").replace("  [{ id: cobrar, name: Cobrar, specs: [total] }]", "  - { id: cobrar, name: Cobrar, specs: [total] } # link-delete"));
   // fix: a case marked as wrong and a rule with the finding "the rule is wrong".
   await writeFile(join(reg, "shop/product/feat-pagos.md"), page("feat-pagos", "Pagos", [
     "specs:", ...rule("cobro", ["    finding: # fix-delete", "      result: code_does_not_comply # fix-delete", "      change: Cobrar una sola vez. # fix-delete", "      decision: rule_wrong # fix-delete"]),
@@ -90,7 +98,7 @@ beforeAll(async () => {
     'if (a[0] === "--version") { console.log("9.9.9 (Claude Code)"); process.exit(0); }',
     'if (a[0] === "auth") { console.log(JSON.stringify({ loggedIn: true })); process.exit(0); }',
     'const prompt = readFileSync(0, "utf8");',
-    'const tipo = prompt.includes("Group into use cases the specifications that are not") ? "group" : prompt.includes("Write the use cases and specifications of") ? "write" : "fix";',
+    'const tipo = prompt.includes("Group into use cases the specifications that are not") ? "group" : prompt.includes("Write the use cases and specifications of") ? "write" : /Link what the?[is]/.test(prompt) ? "link" : "fix";',
     "const items = [...prompt.matchAll(/^- (feat-[a-z]+)\\b.*?brain ([a-z]+)/gm)].map((m) => ({ feat: m[1], brain: m[2] }));",
     "const desde = Date.now();",
     "await new Promise((r) => setTimeout(r, 200));",
@@ -116,7 +124,7 @@ const readLog = async () => (await readFile(join(dir, "tandas.jsonl"), "utf8")).
 
 describe("group, write and fix batches", () => {
   it("bring together everything of the same feature and do not exceed the maximum (except a feature that alone does)", () => {
-    expect(MAX_PAGES_BATCH).toEqual({ group: 8, write: 3, fix: 10, feature: 5, draft: 8 });
+    expect(MAX_PAGES_BATCH).toEqual({ group: 8, link: 4, write: 3, fix: 10, feature: 5, draft: 8 });
     const xs = ["a", "b", "b", "c", "d", "d", "d", "d", "e"].map((f, i) => ({ feature: f, i }));
     expect(pageBatches(xs, 3).map((t) => t.map((x) => x.feature).join(""))).toEqual(["abb", "c", "dddd", "e"]);
   });
@@ -133,7 +141,7 @@ describe("group, write and fix batches", () => {
     expect(c).not.toContain("batch");
   });
   it("with limited permissions: only the product pages of their brains, and read and compile FlowBrain", () => {
-    for (const t of ["group", "write", "fix"] as const) {
+    for (const t of ["group", "link", "write", "fix"] as const) {
       const p = requestPermissions(t, ["/x/.flowbrain/shop"]);
       expect(p.write).toEqual([posix.join("/x/.flowbrain/shop", "product", "feat-*.md"), posix.join("/x/.flowbrain/shop", "_drafts", "product", "feat-*.md")]);
       expect(p.commands).toContain("flowbrain specs");
@@ -145,14 +153,14 @@ describe("group, write and fix batches", () => {
 describe("group, write and fix run", () => {
   it("group: one batch with those of both brains, compiles and measures what is left without loose rules", async () => {
     const items = [item("shop", "feat-pedidos"), item("admin", "feat-pedidos"), item("shop", "feat-deja")];
-    const r = await httpRequest("POST", "/api/agent/run", { type: "group", items, provider: "claude-code", model: "claude-sonnet-5-5" });
+    const r = await httpRequest("POST", "/api/agent/run", { type: "group", items, provider: "claude-code", model: "sonnet" });
     expect(r.status).toBe(200);
     expect((r.json["run"] as Tr)["type"]).toBe("group");
     const { run: batch, jobs: jobs } = await waitBatch((r.json["run"] as Tr)["id"]);
     expect(batch["error"]).toBeUndefined();
     expect(jobs).toHaveLength(1);
     const t = jobs[0]!;
-    expect(t).toMatchObject({ type: "group", status: "finished", model: "claude-sonnet-5-5", batch: { n: 1, of: 1 }, label: "2 features" });
+    expect(t).toMatchObject({ type: "group", status: "finished", model: "sonnet", batch: { n: 1, of: 1 }, label: "2 features" });
     expect(t["brains"].sort()).toEqual(["admin", "shop"]);
     expect(t["resolved"]).toEqual([{ brain: "shop", feature: "feat-pedidos" }, { brain: "admin", feature: "feat-pedidos" }]);
     expect(t["remain"]).toEqual([{ brain: "shop", feature: "feat-deja" }]);
@@ -165,6 +173,17 @@ describe("group, write and fix run", () => {
     expect(permissions).toContain(absoluteRule(join(reg, "shop", "product", "feat-*.md")));
     expect(permissions).toContain(absoluteRule(join(reg, "admin", "product", "feat-*.md")));
     expect(permissions).not.toContain("npx vitest");
+  }, 60_000);
+
+  it("link: measures what is still in no use case, and says so if the agent wrote a new one", async () => {
+    const r = await httpRequest("POST", "/api/agent/run", { type: "link", items: [item("shop", "feat-vincula"), item("shop", "feat-inventa")], provider: "claude-code", model: "sonnet" });
+    expect(r.status).toBe(200);
+    const { jobs } = await waitBatch((r.json["run"] as Tr)["id"]);
+    expect(jobs[0]!["resolved"]).toEqual([{ brain: "shop", feature: "feat-vincula" }]);
+    expect(jobs[0]!["remain"]).toEqual([{ brain: "shop", feature: "feat-inventa" }]);
+    expect(jobs[0]!["error"]).toContain("use cases that did not exist");
+    expect(jobs[0]!["error"]).toContain("feat-inventa/inventado");
+    expect(jobs[0]!["error"]).not.toContain("cobrar");
   }, 60_000);
 
   it("write: 3 features per batch, one after another", async () => {

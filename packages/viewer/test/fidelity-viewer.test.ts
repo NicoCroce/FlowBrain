@@ -1,5 +1,5 @@
 import { resolveObjectURL } from "node:buffer";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { agentCount } from "./agent-helper.js";
 import { FIDELITY_JS } from "../src/viewer-fidelity.js";
 import { FILTERS_JS } from "../src/viewer-filters.js";
@@ -12,9 +12,9 @@ const OF_REQUEST = new Set(["panel", "close-panel", "remove", "empty", "request-
  * `innerHTML` and listeners) to pin down what matters: which list, how it filters and what it says when it ends up empty.
  */
 type Listener = (ev: { target: Record<string, unknown> }) => void;
-function mount(dataLocal: Record<string, unknown>, options: { editing?: unknown; lang?: "es"; saved?: Map<string, string>; local?: Map<string, string>; fetch?: (url: string, init: { method: string; body?: string; headers: Record<string, string> }) => Promise<unknown> } = {}) {
+function mount(dataLocal: Record<string, unknown>, options: { blocks?: unknown; usedBy?: (id: string) => unknown; editing?: unknown; lang?: "es"; saved?: Map<string, string>; local?: Map<string, string>; fetch?: (url: string, init: { method: string; body?: string; headers: Record<string, string> }) => Promise<unknown> } = {}) {
   const savedLocal = options.saved ?? new Map<string, string>();
-  const sessionStorage = { getItem: (k: string) => savedLocal.get(k) ?? null, setItem: (k: string, v: string) => void savedLocal.set(k, v) };
+  const sessionStorage = { getItem: (k: string) => savedLocal.get(k) ?? null, setItem: (k: string, v: string) => void savedLocal.set(k, v), removeItem: (k: string) => void savedLocal.delete(k) };
   const local = options.local ?? new Map<string, string>();
   const localStorage = { getItem: (k: string) => local.get(k) ?? null, setItem: (k: string, v: string) => void local.set(k, v) };
   const elements = new Map<string, { innerHTML: string; listeners: Record<string, Listener>; addEventListener(t: string, f: Listener): void }>();
@@ -28,7 +28,7 @@ function mount(dataLocal: Record<string, unknown>, options: { editing?: unknown;
   const byId: Record<string, { n: string }> = {};
   for (const n of (dataLocal["nodes"] as Array<{ id: string; n: string }> | undefined) ?? []) byId[n.id] = n;
   const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const window = { viewerBrain: { D: dataLocal, byId: byId, esc }, filtersBrain: null as unknown, fidelityBrain: null as null | { show(): void }, FLOWBRAIN_EDITING: options.editing, ...(options.lang ? { brainI18n: { lang: options.lang } } : {}) };
+  const window = { viewerBrain: { D: dataLocal, byId: byId, esc, usedBy: options.usedBy }, filtersBrain: null as unknown, fidelityBrain: null as null | { show(id?: string): void }, FLOWBRAIN_EDITING: options.editing, codeBlocks: options.blocks, ...(options.lang ? { brainI18n: { lang: options.lang } } : {}) };
   let reloads = 0;
   new Function("window", "document", "sessionStorage", FILTERS_JS)(window, { getElementById: el }, sessionStorage);
   // "Download .md": the document keeps what is downloaded.
@@ -46,17 +46,20 @@ function mount(dataLocal: Record<string, unknown>, options: { editing?: unknown;
       html = v;
       const i = v.indexOf('<div id="fd-list">');
       el("fd-list").innerHTML = i < 0 ? "" : v.slice(i);
-      const g = v.indexOf('<div id="fd-charts">');
-      el("fd-charts").innerHTML = g < 0 ? "" : v.slice(g, i < 0 ? undefined : i);
     },
   });
   window.fidelityBrain!.show();
   const button = (attrs: Record<string, string>) => ({ closest: () => ({ getAttribute: (k: string) => attrs[k] ?? null, hasAttribute: (k: string) => k in attrs }) });
   return {
     page: () => root.innerHTML,
-    charts: () => el("fd-charts").innerHTML,
     list: () => el("fd-list").innerHTML,
-    paths: () => [...el("fd-list").innerHTML.matchAll(/<div class="fd-path"><code>([^<]+)<\/code>/g)].map((m) => m[1]),
+    top: () => el("fd-top").innerHTML,
+    // A chart by its title, and a click on one of its bars.
+    chart: (title: string) => { const p = root.innerHTML, i = p.indexOf("<h2>" + title + "</h2>"); return i < 0 ? "" : p.slice(i, p.indexOf("</section>", i)); },
+    bar: (set: Record<string, string>) => root.listeners["click"]!({ target: button({ "data-fl": "fd", "data-fl-set": JSON.stringify(set) }) }),
+    feats: () => [...el("fd-list").innerHTML.matchAll(/class="fd-name">[▸▾] <b>([^<]+)<\/b>/g)].map((m) => m[1]),
+    // Opens or closes a feature by its name.
+    open: (name: string) => root.listeners["click"]!({ target: button({ "data-action": "open", "data-k": name }) }),
     change: (id: string, value: string) => root.listeners["change"]!({ target: { id, value } }),
     write: (value: string) => root.listeners["input"]!({ target: { id: "fd-q", value } }),
     // The request's buttons (panel and tray) belong to the component; the others, to the screen.
@@ -66,13 +69,9 @@ function mount(dataLocal: Record<string, unknown>, options: { editing?: unknown;
     downloaded: downloaded,
     // From the shared filter: a group or a statistics bar.
     group: (g: string) => root.listeners["click"]!({ target: button({ "data-fl": "fd", "data-group": g }) }),
-    bar: (set: Record<string, string | number>) => root.listeners["click"]!({ target: button({ "data-fl": "fd", "data-fl-set": JSON.stringify(set) }) }),
     put: (id: string, value: string) => void ((el(id) as unknown as { value: string }).value = value),
-    // A checkbox: it is checked on the element and, unless asked not to, the change is announced.
-    mark: (id: string, checked: boolean, warn = true) => {
-      (el(id) as unknown as { checked: boolean }).checked = checked;
-      if (warn) root.listeners["change"]!({ target: { id, checked } });
-    },
+    check: (id: string, checked: boolean) => void ((el(id) as unknown as { checked: boolean }).checked = checked),
+    show: (id: string) => window.fidelityBrain!.show(id),
     reloads: () => reloads,
   };
 }
@@ -98,185 +97,256 @@ const dataLocal = {
   },
 };
 
+// The same feature on both sides: a screen that calls an endpoint, whose method writes a table without saying its columns.
+const joined = {
+  brains: [{ name: "front" }, { name: "back" }],
+  nodes: [
+    { id: "front/feat-pedidos", n: "Pedidos", t: "feat", c: 0 }, { id: "back/feat-orders", n: "pedidos", t: "feat", c: 1 }, { id: "back/feat-vacia", n: "Vacía", t: "feat", c: 1 },
+    { id: "front/scr", n: "Lista", t: "screen", at: { path: "/orders" } }, { id: "back/ep", n: "x", t: "endpoint", at: { method: "POST", path: "/api/orders" } }, { id: "back/tbl", n: "orders_t", t: "table" },
+  ],
+  features: [{ id: "front/feat-pedidos", walks: [] }, { id: "back/feat-orders", walks: [] }, { id: "back/feat-vacia", walks: [] }],
+  edges: [{ s: "front/scr", h: "back/svc", p: "back/ep" }],
+  // A walk another brain gives comes without its endpoint inside: it is its key.
+  cross: { backs: { "back/ep": { steps: [{ symbol: "Repo.create", evidence: "repo-api:src/Repo.ts#L3" }] } } },
+  fidelity: {
+    files: [
+      { ...row(0, "front/repo-web:src/List.tsx", 100, ["front/feat-pedidos"], { screens: [1, 1], http: [2, 2] }, []), o: { parser: 3 } },
+      { ...row(1, "back/repo-api:src/Repo.ts", 50, ["back/feat-orders"], { data: [1, 3] }, [["data", 0, "engine text", "engine advice", [7, 9], "no_columns", [{ l: 7, s: "Repo.create", n: "back/tbl" }, { l: 9, s: "Repo.other", n: "back/tbl" }]] as unknown as T], "ts", "data"), o: { parser: 1, extractor: 1 } },
+    ],
+    uncertain: [{ to: "back/repo-api:src/types.ts", m: 1, l: "ts", k: "domain", f: ["back/feat-orders"], c: 1 }],
+    plan: dataLocal.fidelity.plan,
+  },
+};
+
 describe("Fidelity screen", () => {
-  it("it lists the files of all the brains, from lowest to highest, with what is missing and what to do", () => {
-    const v = mount(dataLocal);
-    expect(v.paths()).toEqual(["src/api.ts", "src/Servicio.php", "src/Orders.tsx", "src/loose.ts"]);
-    expect(v.page()).toContain("average score");
-    expect(v.list()).toContain("1 llamada HTTP cuya ruta no se pudo leer");
-    expect(v.list()).toContain("Escribir la ruta.");
-    expect(v.list()).toContain('<a class="chip fd-nofeat" href="#/unassigned"');
-    expect(v.list()).toContain("Complete: everything the index saw here is linked.");
-    // What could not be measured is explained, not hidden.
-    expect(v.page()).toContain("2 files have uncertain fidelity");
-    expect(v.page()).toContain('data-group="uncertain" aria-pressed="false">Uncertain fidelity <small>2</small>');
-    v.touch({ "data-action": "order" });
-    expect(v.paths()[0]).toBe("src/Orders.tsx");
-  });
-
-  it("traceability chain: what was understood, where it is cut and what does not apply", () => {
-    const v = mount(dataLocal);
-    const chains = [...v.list().matchAll(/<div class="fd-chain"[^>]*>(.*?)<\/div>/g)].map((m) => [...m[1]!.matchAll(/class="fd-state (\w+)"[^>]*>([^<]+)</g)].map((e) => `${e[2]}:${e[1]}`));
-    // api.ts: one of two HTTP calls was left unlinked.
-    expect(chains[0]).toEqual(["Read:na", "Screen:na", "HTTP 1/2:no", "Endpoint:na", "Calls:na", "Data:na", "External:na"]);
-    expect(chains[2]).toEqual(["Read:na", "Screen:ok", "HTTP:na", "Endpoint:na", "Calls:na", "Data:na", "External:na"]);
-    // loose.ts: there is nothing to measure, and having no feature does not enter the chain.
-    expect(chains[3]).toEqual(["Read:na", "Screen:na", "HTTP:na", "Endpoint:na", "Calls:na", "Data:na", "External:na"]);
-  });
-
-  it("a file that only fails in reading shows where it is cut, and the code in the engine's text goes as code", () => {
-    const v = mount({ ...dataLocal, fidelity: { ...dataLocal.fidelity, files: [row(0, "front/repo-web:src/broken.ts", 0, [], { readIssues: [0, 1] }, [["readIssues", 0, "1 import that does not resolve: check `paths`", "Open the `tsconfig`.", [5]]])], uncertain: [] } });
+  it("one item per feature, with its parts in every brain together, the ones with gaps first (dec. 372)", () => {
+    const v = mount(joined);
+    expect(v.feats()).toEqual(["Pedidos", "Vacía"]);
+    // 1 screen, 2 HTTP calls and 1 of 3 accesses: 4 of 6.
+    expect(v.list()).toContain("66.6%</b> <small>4 of 6</small>");
+    expect(v.list()).toContain("2 gaps");
     const chain = [...v.list().matchAll(/class="fd-state (\w+)"[^>]*>([^<]+)</g)].map((e) => `${e[2]}:${e[1]}`);
-    expect(chain).toEqual(["Read:no", "Screen:na", "HTTP:na", "Endpoint:na", "Calls:na", "Data:na", "External:na"]);
-    expect(v.list()).toContain("check <code>paths</code>");
-    expect(v.list()).toContain("Open the <code>tsconfig</code>.");
-    expect(v.list()).not.toContain("\x60");
+    expect(chain).toEqual(["Screen:ok", "HTTP:ok", "Data 33.3%:no"]);
+    // The criterion, with the project's own numbers, and each link with what it means that it is missing.
+    expect(v.page()).toContain("the index saw <b>6</b> relations");
+    expect(v.page()).toContain("followed <b>4</b> to the other end");
+    expect(v.page()).toContain("What is measured, link by link");
+    // Nothing to follow is said, not hidden.
+    expect(v.list()).toContain("None of its files is in the index");
+    // In one brain, the feature is left with its part in it.
+    v.change("fd-brain", "0");
+    expect(v.feats()).toEqual(["Pedidos"]);
+    expect(v.list()).toContain("100%</b> <small>3 of 3</small>");
   });
 
-  it("it groups by who resolves what is missing; a file with both is in both groups", () => {
-    const v = mount(dataLocal);
-    expect(v.page()).toContain('data-group="you" aria-pressed="false">You resolve it <small>2</small>');
-    expect(v.page()).toContain('data-group="agent" aria-pressed="false">The agent resolves it <small>1</small>');
-    expect(v.page()).toContain('data-group="complete" aria-pressed="false">Complete <small>2</small>');
-    v.group("agent");
-    expect(v.paths()).toEqual(["src/Servicio.php"]);
-    v.group("complete");
-    expect(v.paths()).toEqual(["src/Orders.tsx", "src/loose.ts"]);
+  it("a gap can be left out, one by one, and stays listed; the file with no owner leads to itself (dec. 409)", async () => {
+    const ep = (id: string, line: number) => ({ id: `back/svc-a:GET:${id}`, n: `GET ${id}`, t: "endpoint", c: 1, at: { method: "GET", path: id, evidence: `repo-api:src/index.ts#L${line}` } });
+    const two = [{ n: "back/svc-a:GET:/" }, { n: "back/svc-a:GET:/ok" }];
+    const F = { ...row(1, "back/repo-api:src/index.ts", 0, [], { inputs: [0, 2] }, [["inputs", 0, "x", "y", [], "no_reach", two] as unknown as T]), z: [{ k: "unresolved", l: 4, s: "run", c: "job.<run>", w: "a <reason>" }] };
+    const D = { brains: dataLocal.brains, nodes: [ep("/", 64), ep("/ok", 70)], features: [], edges: [], architecture: [] as object[], fidelity: { files: [F], uncertain: [], plan: dataLocal.fidelity.plan } };
+    const sent: Array<Record<string, unknown>> = [], blocks = { create: () => ({ button: (o: { label: string; line: number; wide: boolean }) => `[${o.label}@${o.line}${o.wide ? "w" : ""}]`, box: () => "", listen() {}, clicked() {}, fresh() {}, typed: () => false, act: () => false }) };
+    const v = mount(D, { editing: { token: "t" }, blocks, fetch: (_u, init) => { if (init.body) sent.push(JSON.parse(init.body)); return Promise.resolve({ ok: true, json: () => Promise.resolve({ change: true, written: "back/excluded.yaml" }) }); } });
+    v.open("__none");
+    const at = { "data-a": F.to }, inside = /data-what="exclude:no_reach"[^>]*data-in="([^"]*)"/.exec(v.list())![1]!;
+    expect(v.list()).toContain("[See its block of code@64w]");
+    expect(v.list()).toContain("marked as not product");
+    expect(v.list()).toContain(`#/unassigned/${encodeURIComponent(F.to)}`);
+    expect(v.list()).toContain("1 left out");
+    expect(v.list()).toContain("Why: a &#60;reason&#62;");
+    v.touch({ ...at, "data-action": "resolve", "data-what": "exclude:no_reach", "data-in": inside });
+    expect(v.list()).toContain("An endpoint leaves with all its gaps");
+    v.check("fd-z-0", true); v.check("fd-z-1", false); v.put("fd-z-why", "alive");
+    v.touch({ ...at, "data-action": "exclude", "data-kind": "no_reach" });
+    await vi.waitFor(() => expect(v.reloads()).toBe(1));
+    v.touch({ ...at, "data-action": "include", "data-i": "0" });
+    await vi.waitFor(() => expect(v.reloads()).toBe(2));
+    const base = { type: "exclude", brain: "back", file: "repo-api:src/index.ts" };
+    expect(sent).toEqual([{ ...base, items: [{ endpoint: "svc-a:GET:/" }], why: "alive", undo: false }, { ...base, items: [{ gap: "unresolved", in: "run", about: "job.<run>" }], undo: true }]);
+    const start = mount({ ...D, architecture: [{ to: F.to, r: "start", b: "App", c: 1 }] });
+    start.open("__none");
+    expect(start.list()).toContain("it needs none");
+    expect(start.list()).not.toContain('data-what="exclude');
+  });
+
+  it("the gaps of a file go in one card, those of the same endpoint or method together, and the buttons once (dec. 410)", async () => {
+    const ep = (id: string) => ({ id: `back/svc-a:GET:${id}`, n: `GET ${id}`, t: "endpoint", c: 1, at: { method: "GET", path: id } });
+    const file = (to: string, t: unknown[]) => ({ ...row(1, `back/repo-api:src/${to}`, 0, [], { inputs: [0, 1], contract: [0, 1], calls: [0, 1], data: [0, 1] }, t as T[]) });
+    const same = file("index.ts", [["inputs", 0, "stops", "follow", [], "no_reach", [{ n: "back/svc-a:GET:/" }]], ["contract", 0, "untyped", "type it", [], "no_response", [{ n: "back/svc-a:GET:/" }]]]);
+    // From the data to the endpoint: the card goes in the first link, and the other one says where it is.
+    const mixed = file("mix.ts", [["data", 0, "no columns", "teach", [9], "no_columns", [{ l: 9, s: "Repo.save", n: "back/tbl" }]], ["calls", 1, "unknown", "say", [7], "unresolved", [{ l: 7, s: "Repo.save", c: "job.run" }]], ["inputs", 0, "stops", "follow", [], "no_reach", [{ n: "back/svc-a:GET:/x" }]]]);
+    const D = { brains: dataLocal.brains, nodes: [ep("/"), ep("/x"), { id: "back/tbl", n: "orders_t", t: "table", c: 1 }], features: [], edges: [], fidelity: { files: [same, mixed], uncertain: [], plan: dataLocal.fidelity.plan } };
+    const sent: Array<{ items?: unknown }> = [];
+    const v = mount(D, { editing: { token: "t" }, fetch: (_u, init) => { if (init.body) sent.push(JSON.parse(init.body)); return Promise.resolve({ ok: true, json: () => Promise.resolve({ change: true, written: "x", lines: ["a"] }) }); } });
+    v.open("__none");
+    const cards = v.list().split('<div class="fd-gap">').slice(1), [one, two] = cards as [string, string];
+    expect(cards).toHaveLength(2);
+    expect(one).toContain("<b>GET /</b>: <b>2 problems</b>");
+    expect(one.match(/fd-mark" aria-hidden="true">✕/g)).toHaveLength(2);
+    expect(one).toContain("It does not say what it returns.");
+    for (const a of ["explain", "resolve", "request"]) expect(one.match(new RegExp(`data-action="${a}"`, "g"))).toHaveLength(1);
+    expect(one.match(/The agent resolves it/g)).toHaveLength(1);
+    expect(two).toContain("<b>3 problems</b>");
+    // The method is told once, with its two problems, and the endpoint apart.
+    expect(two.match(/<code>Repo\.save<\/code>/g)).toHaveLength(1);
+    expect(two.match(/<ol class="fd-route">/g)).toHaveLength(2);
+    expect(v.list().match(/it is in its card, above/g)).toHaveLength(2);
+    // Leaving it out is for all of them: the endpoint once, and each gap of the method.
+    const what = "exclude:no_reach,unresolved,no_columns";
+    expect(two).toContain(`data-what="${what}"`);
+    v.touch({ "data-a": mixed.to, "data-action": "resolve", "data-what": what, "data-in": "__none" });
+    for (const i of [0, 1, 2]) v.check(`fd-z-${i}`, true);
+    v.touch({ "data-a": mixed.to, "data-action": "exclude", "data-kind": what.slice(8) });
+    await vi.waitFor(() => expect(sent.at(-1)?.items).toHaveLength(3));
+    expect(sent.at(-1)!.items).toEqual(expect.arrayContaining([{ endpoint: "svc-a:GET:/x" }, { gap: "unresolved", in: "Repo.save", about: "job.run" }, { gap: "no_columns", in: "Repo.save", about: "tbl" }]));
+    // And so is the prompt.
+    v.touch({ "data-a": same.to, "data-action": "explain", "data-k": `__none|${same.to}|0,1`, "data-in": "__none", "data-i": "0,1", "data-of": "gap" });
+    await vi.waitFor(() => expect(v.list()).toContain("close 2 gaps of the same file"));
+    expect(v.list()).toContain("These gaps (inputs, no_reach; contract, no_response)");
+    // Filtered by what a person resolves, the card has only that.
     v.group("you");
-    expect(v.paths()).toEqual(["src/api.ts", "src/Servicio.php"]);
+    expect(v.list()).not.toContain("3 problems");
   });
 
-  it("the filters and statistics are always visible, and filter by range, brain, type, feature, signal and text", () => {
-    const v = mount(dataLocal);
-    expect(v.page()).not.toContain('data-action="mas-filters"');
-    expect(v.page()).toContain('id="fd-language"');
-    expect(v.page()).toContain("By brain");
-    v.change("fd-min", "40");
-    v.change("fd-max", "60");
-    expect(v.paths()).toEqual(["src/api.ts", "src/Servicio.php"]);
-    v.change("fd-brain", "1");
-    expect(v.paths()).toEqual(["src/Servicio.php"]);
-    v.touch({ "data-fl": "fd", "data-fl-clean": "1" });
-    v.change("fd-feat", "front/feat-pedidos");
-    expect(v.paths()).toEqual(["src/api.ts", "src/Orders.tsx"]);
-    v.change("fd-feat", "__ninguna");
-    expect(v.paths()).toEqual(["src/loose.ts"]);
-    v.change("fd-feat", "");
-    v.change("fd-language", "php");
-    expect(v.paths()).toEqual(["src/Servicio.php"]);
-    v.change("fd-language", "");
-    // The summary bars switch their filter on and off.
-    v.bar({ signal: "http" });
-    expect(v.paths()).toEqual(["src/api.ts"]);
-    v.bar({ signal: "http" });
-    v.bar({ min: 100, max: 100 });
-    expect(v.paths()).toEqual(["src/Orders.tsx", "src/loose.ts"]);
-    v.bar({ min: 100, max: 100 });
-    v.write("a qué método");
-    expect(v.paths()).toEqual(["src/Servicio.php"]);
+  it("copies where the code is as a sentence to go on writing in any AI, from the root of the project (dec. 411)", async () => {
+    const D = { brains: [{ name: "front" }, { name: "back", roots: { "repo-api": "packages/api" } }], nodes: [{ id: "back/svc-a:GET:/", n: "GET /", t: "endpoint", c: 1, at: { method: "GET", path: "/", evidence: "repo-api:src/index.ts#L64" } }], features: [], edges: [],
+      fidelity: { files: [{ ...row(1, "back/repo-api:src/index.ts", 0, [], { inputs: [0, 1], calls: [0, 1] }, [["inputs", 0, "x", "y", [], "no_reach", [{ n: "back/svc-a:GET:/" }]], ["calls", 1, "x", "y", [7], "unresolved", [{ l: 7, s: "run", c: "job.run" }]]] as unknown as T[]) }], uncertain: [], plan: dataLocal.fidelity.plan } };
+    const texts = (v: ReturnType<typeof mount>) => { v.open("__none"); return [...new Set([...v.list().matchAll(/data-action="path" data-text="([^"]*)"/g)].map((m) => m[1]))]; };
+    // Without a server too: it only needs the page.
+    expect(texts(mount(D))).toEqual(expect.arrayContaining(["In the file `packages/api/src/index.ts`: ", "In the file `packages/api/src/index.ts`, on line 64 is the endpoint `GET /`. ", "In the file `packages/api/src/index.ts`, on line 7, inside `run`: "]));
+    const es = mount(D, { lang: "es" });
+    expect(texts(es)).toContain("En el archivo `packages/api/src/index.ts`, en la línea 64, está el endpoint `GET /`. ");
+    expect(es.list()).toContain("Copiar ruta");
+    // A project made before this has no folder of its repos: the path inside the repo.
+    expect(texts(mount({ ...D, brains: dataLocal.brains }))).toContain("In the file `src/index.ts`: ");
+    const writeText = vi.fn((_: string) => Promise.resolve());
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try { es.touch({ "data-action": "path", "data-text": "En el archivo x: " }); } finally { vi.unstubAllGlobals(); }
+    expect(writeText).toHaveBeenCalledWith("En el archivo x: ");
   });
 
-  it("the statistics are computed over the same set as the list; each panel does not apply its own filter", () => {
+  it("open, each gap says what cannot be taken for granted, where it is, what it touches and where it shows", () => {
+    const v = mount(joined);
+    v.open("pedidos");
+    expect(v.list()).toContain("What you can't take for granted");
+    expect(v.list()).toContain("2 table accesses do not say which columns they use");
+    expect(v.list()).toContain("If a column of these tables changes");
+    expect(v.list()).toContain('<code>Repo.create</code> <small>Repo.ts:7</small>');
+    expect(v.list()).toContain('Line 7: gets to <a href="#/n/back%2Ftbl">orders_t</a>, but which columns it uses is unknown.');
+    expect(v.list()).toContain('<b>Feature: </b><a href="#/f/back%2Ffeat-orders">pedidos</a>');
+    expect(v.list()).toContain("It shows in 1 endpoint and 1 screen");
+    expect(v.list()).toContain('<a href="#/contracts/back%2Fep">POST /api/orders</a>');
+    expect(v.list()).toContain('<a href="#/p/front%2Fscr">/orders</a>');
+    // Where the rest comes from, and its files: the ones with nothing to follow say so.
+    expect(v.list()).toContain("<b>80%</b> was read from the code, <b>20%</b> was declared by a project extractor.");
+    expect(v.list()).toContain("1 file with code but nothing to follow");
+    expect(v.list()).toContain('href="#/f/back%2Ffeat-orders">Its card (back)</a>');
+    v.open("pedidos");
+    expect(v.list()).not.toContain("What you can't take for granted");
+  });
+
+  it("the way to a gap: where it starts, what was followed and the line where it stops (dec. 375)", () => {
+    const symbol = "back/repo-api:src/Repo.ts#Repo.create", data = JSON.parse(JSON.stringify(joined)) as typeof joined;
+    data.fidelity.files[1]!.t = [["calls", 1, "x", "y", [7], "unresolved", [{ l: 7, s: "Repo.create", c: "res.cookie" }]]] as unknown as T[];
+    const usedBy = () => ({ callers: [], tests: [], endpoints: ["back/ep"], screens: ["front/scr"], routes: [
+      { to: "back/ep", steps: ["back/repo-api:src/Ctl.ts#Ctl.create", symbol] }, { to: null, steps: ["back/repo-api:src/Job.ts#run", symbol] }, { to: "back/ep2", steps: [symbol] }] });
+    const v = mount({ ...data, nodes: [...data.nodes, { id: "back/ep2", n: "y", t: "endpoint", at: { method: "GET", path: "/api/other" } }] }, { usedBy });
+    v.open("pedidos");
+    const route = v.list().slice(v.list().indexOf('<ol class="fd-route">'), v.list().indexOf("</ol>"));
+    const text = route.replace(/<\/li>/g, "|").replace(/<[^>]+>/g, "").replace(/ +(?=\|)/g, "");
+    expect(text).toBe("✓Screen /orders|✓Endpoint POST /api/orders|✓Ctl.create Ctl.ts|✓Repo.create Repo.ts:7|✕It stops here. Line 7: calls res.cookie, and which code runs was not found. It may be code of the project the index did not reach, or a method of a library.|");
+    // The other endpoint, apart; what nobody calls is no start when an endpoint gets there.
+    expect(v.list()).toContain("See 1 more way that gets here");
+    expect(v.list()).toContain("GET /api/other");
+    expect(v.list()).not.toContain("starts here");
+    // No screen or endpoint: it says where it starts.
+    const alone = mount({ ...data, cross: { backs: {} } }, { usedBy: () => ({ ...usedBy(), endpoints: [], screens: [], routes: [usedBy().routes[1]!] }) });
+    alone.open("pedidos");
+    expect(alone.list()).toContain("run</code></a> <small>Job.ts · starts here: no screen or endpoint gets to it");
+  });
+
+  it("the address of a feature opens it, even with a filter that left it out", () => {
+    const v = mount(joined);
+    v.group("complete");
+    expect(v.feats()).toEqual([]);
+    v.show("back/feat-orders");
+    expect(v.list()).toContain("What you can't take for granted");
+  });
+
+  it("the code of no feature is one more row, with the way to assign it", () => {
     const v = mount(dataLocal);
-    const section = (title: string) => { const p = v.charts(), i = p.indexOf("<h2>" + title); return p.slice(i, p.indexOf("</section>", i)); };
-    const bar = (sec: string, attr: string) => { const i = sec.indexOf(attr); return sec.slice(i, sec.indexOf("</button>", i)); };
-    // Without filters: all the measured files.
-    expect(section("Score distribution")).toContain("Across all measured files · 4 files");
-    expect(bar(section("Score distribution"), 'data-fl-set="{&#34;min&#34;:100,&#34;max&#34;:100}"')).toContain("2 files");
-    expect(bar(section("What was understood"), 'data-fl-set="{&#34;signal&#34;:&#34;http&#34;}"')).toContain("50% · 1 file with gaps");
-    // Back brain: the distribution and the signals count only its files; By brain still shows all of them, with back marked.
-    v.change("fd-brain", "1");
-    expect(section("Score distribution")).toContain("Across brain back · 1 file");
-    expect(bar(section("Score distribution"), 'data-fl-set="{&#34;min&#34;:100,&#34;max&#34;:100}"')).toContain("0 files");
-    expect(bar(section("Score distribution"), 'data-fl-set="{&#34;min&#34;:60,&#34;max&#34;:79}"')).toContain("1 file");
-    expect(section("What was understood")).toContain("Across brain back · 1 file");
-    expect(section("What was understood")).not.toContain('data-fl-set="{&#34;signal&#34;:&#34;http&#34;}"');
-    expect(section("What was understood")).toContain("Not applicable to these files: HTTP calls, Endpoint flow, Response type, Screens with calls, External effects.");
-    expect(bar(section("What was understood"), 'data-fl-set="{&#34;signal&#34;:&#34;calls&#34;}"')).toContain("50% · 1 file with gaps");
-    expect(section("By brain")).toContain("Across all measured files · 4 files · ignoring the chosen brain");
-    expect(section("By brain")).toContain('data-fl-set="{&#34;brain&#34;:&#34;0&#34;}"');
-    expect(section("By brain")).toMatch(/fd-bar on" data-fl="fd" data-fl-set="\{&#34;brain&#34;:&#34;1&#34;\}"/);
-    // The other filters too: type tsx leaves a single file in all the panels, and a brain with no matches says so.
-    v.change("fd-brain", "");
-    v.change("fd-language", "tsx");
-    expect(section("Score distribution")).toContain("Across type tsx · 1 file");
-    expect(section("By brain")).toContain("<strong>back</strong> · no file matches the other filters");
-    // The score range filters the list, but the distribution does not apply it to itself: it marks it in its bar.
-    v.change("fd-language", "");
-    v.bar({ min: 40, max: 59 });
-    expect(section("Score distribution")).toContain("Across all measured files · 4 files · ignoring the score range");
-    expect(section("Score distribution")).toMatch(/fd-bar on" data-fl="fd" data-fl-set="\{&#34;min&#34;:40,&#34;max&#34;:59\}"/);
-    expect(section("What was understood")).toContain("Across score 40 to 59 · 1 file");
-    // An empty set says so and offers a way out.
+    expect(v.feats()).toEqual(["In no feature", "Pedidos"]);
+    expect(v.list()).toContain("1 feature and the code of no feature");
+    v.open("__none");
+    expect(v.list()).toContain('href="#/unassigned"');
+    // A gap from before its kinds were told keeps the engine's own text.
+    expect(v.list()).toContain("1 llamada que no se sabe a qué método va");
+  });
+
+  it("the filters choose features and leave in view only the gaps they name", () => {
+    const v = mount(dataLocal);
+    v.open("__none");
+    v.group("agent");
+    expect(v.feats()).toEqual(["In no feature"]);
+    expect(v.list()).toContain("1 acceso a una tabla");
+    expect(v.list()).not.toContain("1 llamada que no se sabe");
+    v.group("agent");
+    v.change("fd-signal", "http");
+    expect(v.feats()).toEqual(["Pedidos"]);
+    v.change("fd-signal", "");
+    v.write("Orders.tsx");
+    expect(v.feats()).toEqual(["Pedidos"]);
     v.write("no-existe");
-    // Searching repaints the statistics together with the list.
-    expect(section("Score distribution")).toContain("No file matches the other filters");
-  });
-
-  it("coverage and confidence, side by side: the confidence figure comes from the origins and each row shows it with its detail (dec. 298)", () => {
-    const v = mount(dataLocal);
-    // (0.7 + 0.8) / 2 = 75: only the file that carries relations by origin.
-    expect(v.page()).toContain("<b style=\"color:var(--attention)\">75</b><span>confidence of what is linked, by origin</span>");
-    expect(v.list()).toContain('title="Confidence: how sure what is linked is, by origin — 1 declared by an extractor · 1 joined by a profile rule">confidence 75</span>');
-    // That row's coverage is still its own.
-    expect(v.list()).toContain('border-color:var(--attention)">60</span>');
-  });
-
-  it("uncertain fidelity: a section without a score, with the reason for each file, outside the average", () => {
-    const v = mount(dataLocal);
-    // The average is only of the measured ones: (50 + 60 + 100 + 100) / 4.
-    expect(v.page()).toContain("<b style=\"color:var(--attention)\">77.5</b><span>average score (coverage) of what was measured</span>");
-    expect(v.page()).toContain("<b>2</b><span>of uncertain fidelity</span>");
-    v.group("uncertain");
-    // First those with code; each says why it cannot be measured.
-    expect(v.paths()).toEqual(["src/tipos.ts", "config.json"]);
-    expect(v.list()).toContain('<span class="fd-p fd-inc" title="Uncertain fidelity">?</span>');
-    expect(v.list()).toContain("The index saw code, but no relationship to measure");
-    expect(v.list()).toContain("The index found nothing here");
-    expect(v.list()).toContain("2 files of uncertain fidelity: 1 with code but no relationships, 1 where the index saw nothing");
-    expect(v.list()).toContain('<a class="chip" href="#/f/front%2Ffeat-pedidos">Pedidos</a>');
-    // There is no plan or tasks for them, and the search filters them too.
-    expect(v.list()).not.toContain('data-action="plan"');
-    v.write("config");
-    expect(v.paths()).toEqual(["config.json"]);
-    v.write("nada-que-coincida");
-    expect(v.list()).toContain("No uncertain-fidelity file matches the filters. There are 2 files in total.");
-  });
-
-  it("an empty state says why it is empty and offers a way out", () => {
-    const v = mount(dataLocal);
-    v.change("fd-brain", "1");
-    v.change("fd-language", "tsx");
-    expect(v.paths()).toEqual([]);
-    expect(v.list()).toContain("No file matches brain back, type tsx");
-    expect(v.list()).toContain("4 measured files in total");
+    expect(v.list()).toContain("No feature matches");
     expect(v.list()).toContain('data-fl-clean="1"');
-    // Without a code index there is no list: it says how to get one.
     expect(mount({ brains: [], nodes: [], fidelity: null }).page()).toContain("There is no code index");
   });
 
-  it("it remembers the filter on reload", () => {
+  it("the charts say how much was followed by brain, file type, layer and link, and how many files are in each range (dec. 373)", () => {
+    const v = mount(joined);
+    expect(v.chart("By brain")).toMatch(/front <small>1 file<.*100% · no gaps.*back <small>1 file<.*33.3% · 2 gaps/);
+    expect(v.chart("By file type")).toMatch(/\.ts <small>.*33.3%.*/);
+    expect(v.chart("By file type")).toMatch(/\.tsx <small>.*100%/);
+    expect(v.chart("By layer")).toMatch(/Data <small>.*33.3%/);
+    expect(v.chart("By link")).toContain("Table accesses");
+    expect(v.chart("Files by how much was followed")).toMatch(/20–39%<.*1 file.*100%<.*1 file/);
+  });
+
+  it("a bar filters the list and the other charts; its own chart keeps every bar to choose another", () => {
+    const v = mount(joined);
+    v.bar({ language: ".ts" });
+    // Each feature is left with its files of that type, and the ones without any leave.
+    expect(v.feats()).toEqual(["pedidos"]);
+    expect(v.list()).toContain("33.3%</b> <small>1 of 3</small>");
+    expect(v.chart("By file type")).toContain(".tsx");
+    expect(v.chart("By file type")).toContain("ignoring the chosen type");
+    expect(v.chart("By link")).not.toContain("HTTP calls");
+    expect(v.chart("By brain")).toContain("no file matches the other filters");
+    v.bar({ language: ".ts" });
+    v.bar({ range: "100" });
+    expect(v.list()).toContain("100%</b> <small>3 of 3</small>");
+    expect(v.chart("Files by how much was followed")).toContain("20–39%");
+  });
+
+  it("it remembers the filter and what was open on reload", () => {
     const savedLocal = new Map<string, string>();
     const v = mount(dataLocal, { saved: savedLocal });
     v.group("agent");
-    expect(mount(dataLocal, { saved: savedLocal }).paths()).toEqual(["src/Servicio.php"]);
+    v.open("__none");
+    const again = mount(dataLocal, { saved: savedLocal });
+    expect(again.feats()).toEqual(["In no feature"]);
+    expect(again.list()).toContain("What you can't take for granted");
   });
 
-  it("agent request: \"Request\" per file and \"Request all N of the list\", with the relations marked, to the single panel", async () => {
+  it("agent request: \"Request\" per file and \"Request all N of the list\", with the gaps in view, to the single panel", async () => {
     const local = new Map<string, string>();
     const v = mount(dataLocal, { local });
     // Nothing to copy and paste: no texts or copy buttons.
     expect(v.page()).not.toContain("<textarea");
     expect(v.page()).not.toContain("Copy");
-    // The two files with gaps have their "Request"; above, the checkboxes and "Request all 2 of the list".
+    v.open("pedidos"); v.open("__none");
+    // Each file has its "Request", whatever it lacks; above, everything the list lacks.
     expect(v.list().match(/data-action="request" data-type="fidelity" data-k="a\|/g)).toHaveLength(2);
-    expect(v.list()).toContain('data-k="l|" data-et="Request the 2 in the list"');
-    expect(v.list()).toContain('id="fd-pl-s-http" checked');
-    // With no HTTP marked, api.ts (which only has that) is no longer requested.
-    v.mark("fd-pl-s-http", false);
-    expect(v.list()).toContain('data-et="Request it"');
-    expect(v.list().match(/data-k="a\|/g)).toHaveLength(1);
-    v.mark("fd-pl-s-http", true);
+    expect(v.list()).toContain('data-k="l|" data-et="Request what the 2 files are missing"');
     v.touch({ "data-action": "request", "data-type": "fidelity", "data-k": "a|front/repo-web:src/api.ts" });
     expect(v.list()).toContain("✔ In the request");
     expect(agentCount(v.tray())).toBe("1");
@@ -285,8 +355,8 @@ describe("Fidelity screen", () => {
     expect(v.panel()).toContain(">50/100</span>");
     expect(v.panel()).toContain('title="1 llamada HTTP cuya ruta no se pudo leer">HTTP calls · L14</span>');
     expect(v.panel()).toContain('data-action="remove" data-type="fidelity" data-k="front/repo-web:src/api.ts"');
-    // The whole list: it adds what is missing (Servicio.php, only with the calls part if data is unchecked).
-    v.mark("fd-pl-s-data", false);
+    // The whole list: it adds what is missing (Servicio.php, only with the calls part, the one in view).
+    v.group("you");
     v.touch({ "data-action": "request", "data-type": "fidelity", "data-k": "l|" });
     expect(agentCount(v.tray())).toBe("2");
     const items = (JSON.parse(local.get("flowbrain.request")!) as { items: Array<{ type: string; k: string; brain: string; repo: string; data: { file: string; p: number; t: unknown[] } }> }).items;
@@ -346,6 +416,7 @@ describe("Fidelity screen", () => {
 
   it("opened as a file it is read-only and says so; served, it offers to resolve what depends on a person", () => {
     const fixed = mount(dataLocal);
+    fixed.open("pedidos"); fixed.open("__none");
     expect(fixed.page()).toContain("This page is read-only");
     expect(fixed.page()).toContain("flowbrain viewer --serve");
     expect(fixed.list()).not.toContain('data-action="resolve"');
@@ -353,6 +424,7 @@ describe("Fidelity screen", () => {
     // Adding to the request needs no server: it comes out as .md.
     expect(fixed.list().match(/data-action="request" data-type="fidelity" data-k="a\|/g)).toHaveLength(2);
     const served = mount(dataLocal, { editing: { token: "t", unapplied: ["back"] } });
+    served.open("pedidos"); served.open("__none");
     expect(served.page()).not.toContain("read-only");
     // What a person resolves has its button; what the agent does, does not. Assigning to a feature is no longer done here.
     expect(served.list()).not.toContain("sumar-sugerida");
@@ -363,15 +435,13 @@ describe("Fidelity screen", () => {
   });
 
   it("in Spanish: the usual texts, and the plan for the model stays in English", () => {
-    const v = mount(dataLocal, { lang: "es" });
+    const v = mount(joined, { lang: "es" });
     expect(v.page()).toContain("<h1>Fidelidad</h1>");
-    expect(v.page()).toContain('data-group="you" aria-pressed="false">Lo resolvés vos <small>2</small>');
-    expect(v.page()).toContain("Reparto por puntaje");
-    expect(v.page()).toContain("2 archivos tienen fidelidad incierta");
-    expect(v.list()).toContain('<span class="fd-state na" title="No aplica a este archivo">Pantalla</span>');
-    expect(v.list()).toContain("Qué relaciones pedir");
-    expect(v.list()).toContain('data-et="Pedir los 2 de la lista"');
-    v.touch({ "data-action": "request", "data-type": "fidelity", "data-k": "l|" });
+    expect(v.page()).toContain("Qué se mide, eslabón por eslabón");
+    v.open("pedidos");
+    expect(v.list()).toContain("Qué no podés dar por cierto");
+    expect(v.list()).toContain("2 accesos a tablas no dicen qué columnas usan");
+    v.touch({ "data-action": "request", "data-type": "fidelity", "data-k": "f|pedidos" });
     expect(v.panel()).toContain("<h2>Agente</h2>");
     v.touch({ "data-action": "download-list" });
     return v.downloaded[0]!.text().then((md) => expect(md).toContain("# Fidelity plan"));
@@ -389,12 +459,11 @@ describe("Fidelity screen", () => {
     new Function("window", "document", REQUEST_JS)(window, { getElementById: el });
     new Function("window", "document", "sessionStorage", FIDELITY_JS)(window, { getElementById: el }, sessionStorage);
     window.fidelityBrain!.show();
-    expect(el("fidelity").innerHTML).toContain("Score distribution");
+    expect(el("fidelity").innerHTML).toContain("Search a feature");
     i18n.lang = "es";
     listenersLocal.forEach((fn) => fn());
     window.fidelityBrain!.show();
-    expect(el("fidelity").innerHTML).toContain("Reparto por puntaje");
-    expect(el("fidelity").innerHTML).toContain("Buscar por ruta o por lo que falta…");
+    expect(el("fidelity").innerHTML).toContain("Buscar una funcionalidad");
   });
 
   it("resolve: choosing a target shows the candidates as buttons and sends the brain's ids", async () => {
@@ -411,7 +480,8 @@ describe("Fidelity screen", () => {
     };
     const v = mount(dataLocal, { editing: { token: "secreto", unapplied: [] }, fetch });
     const wait = () => new Promise((ok) => setTimeout(ok, 0));
-    v.touch({ "data-action": "resolve", "data-what": "calls", "data-a": "back/repo-api:src/Servicio.php" });
+    v.open("__none");
+    v.touch({ "data-action": "resolve", "data-what": "calls", "data-in": "__none", "data-a": "back/repo-api:src/Servicio.php" });
     expect(v.list()).toContain("Reading the file");
     await wait();
     // The id that travels is the brain's, without the prefix the viewer adds.
@@ -436,6 +506,140 @@ describe("project extractors that need a look", () => {
     expect(en).toContain("failed: <code>Error: &#60;boom&#62;</code>. Meanwhile, its last good result is used.");
     expect(mount(data([{ ...x, v: 0 }]), { lang: "es" }).page()).toContain("Nada de lo que declara está en el índice.");
     expect(mount(data([{ n: "repo-a/x", k: "drop", now: 2, before: 20 }]), { lang: "es" }).page()).toContain("devolvió 2 datos y la vez anterior fueron 20");
+    // The ones only waiting for approval go together in one line: what they declared is in use.
+    const wait = mount(data([{ n: "repo-a/1", k: "unapproved", v: 1 }, { n: "repo-a/2", k: "unapproved", v: 1 }])).page();
+    expect(wait).toContain("<summary>2 project extractors wait for your approval");
+    // With several brains the command asks which one: it is said.
+    expect(wait).toContain("<code>flowbrain extractors approve --brain front</code>");
     expect(mount(data([])).page()).not.toContain("fd-extractors");
+  });
+
+  // A call nobody serves and another one that somebody already said is external (dec. 374).
+  const image = { ...dataLocal, fidelity: { ...dataLocal.fidelity, files: [
+    { ...row(0, "front/repo-web:src/Image.ts", 50, ["front/feat-pedidos"], { http: [2, 3] }, [["http", 1, "1 HTTP call that reaches no known endpoint", "x", [14], "no_target", [{ l: 14, s: "Image.upload", c: "POST ${IMG}/images", w: "ask Ana" }]] as unknown as T]), x: [{ l: 30, s: "Image.pay", c: "POST ${PAY}/pay", b: "${PAY}", w: "the payment provider" }] },
+  ] } };
+
+  it("a call nobody serves is marked as external on the spot; one already external is listed and can be taken back", async () => {
+    const edits: Array<Record<string, unknown>> = [];
+    const fetch = (url: string, init: { method: string; body?: string }) => {
+      if (url === "/api/edit") edits.push(JSON.parse(init.body!));
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ written: "flowbrain.yaml", change: true, missingReindex: false, calls: 2, message: "m" }) });
+    };
+    const v = mount(image, { editing: { token: "t", unapplied: [] }, fetch });
+    v.open("pedidos");
+    expect(v.list()).toContain("External services");
+    expect(v.list()).toContain("the payment provider");
+    expect(v.list()).toContain("«ask Ana»");
+    const at = { "data-a": "front/repo-web:src/Image.ts" };
+    v.touch({ ...at, "data-action": "resolve", "data-what": "outside:no_target", "data-in": "pedidos" });
+    expect(v.list()).toContain('id="fd-x-14"');
+    v.put("fd-x-14", "the image server");
+    v.touch({ ...at, "data-action": "outside", "data-line": "14" });
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(v.list()).toContain("External service: 2 calls are no longer a gap.");
+    v.touch({ ...at, "data-action": "inside", "data-line": "30" });
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(edits).toMatchObject([{ type: "external", line: 14, what: "the image server" }, { type: "external", line: 30, what: null, undo: true }]);
+    // Without a server there is nothing to write it with.
+    const fixed = mount(image); fixed.open("pedidos");
+    expect(fixed.list()).not.toContain('data-action="outside"');
+    expect(fixed.list()).not.toContain('data-action="inside"');
+  });
+
+  it("\"Explain what it does\": the prompt for the person's LLM, before \"Request this file\"", () => {
+    const v = mount(image, { lang: "es" });
+    v.open("pedidos");
+    expect(v.list()).toMatch(/data-action="explain"[^>]*><svg[\s\S]*?<\/svg>Explicar funcionalidad<\/button><button[^>]*>Pedir este archivo/);
+    v.touch({ "data-action": "explain", "data-k": "pedidos|front/repo-web:src/Image.ts|0", "data-in": "pedidos", "data-a": "front/repo-web:src/Image.ts", "data-i": "0", "data-of": "gap" });
+    // Without clipboard it leaves the text in view.
+    const text = v.list();
+    expect(text).toContain("copialo de acá");
+    expect(text).toContain("Talk to me in Spanish");
+    expect(text).toContain("line 14, in Image.upload, calls POST ${IMG}/images, a person said: ask Ana");
+    expect(text).toContain("The source is not included");
+  });
+
+  it("\"Resolve everything\" is on top, says how many and how much, and runs only when confirmed", async () => {
+    const runs: Array<Record<string, unknown>> = [];
+    const fetch = (url: string, init: { method: string; body?: string }) => {
+      if (url === "/api/agent/run") runs.push(JSON.parse(init.body!));
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url === "/api/agent/run" ? { run: { id: "l1", type: "fidelity", status: "running" }, jobs: [] } : { jobs: [], runs: [] }) });
+    };
+    const agent = { providers: [{ id: "claude-code", name: "Claude Code", models: [{ id: "claude-opus-5-5", name: "Opus 5.5", default: true, costByFidelityUsd: 0.25 }] }] };
+    const v = mount(dataLocal, { editing: { token: "t", unapplied: [], agent }, fetch });
+    const p = v.page();
+    expect(p.indexOf('data-action="all-ask"')).toBeGreaterThan(0);
+    expect(p.indexOf('data-action="all-ask"')).toBeLessThan(p.indexOf('id="fd-list"'));
+    expect(p).toContain("≈ US$ 0.50");
+    // It looks like the header's "Agent" button.
+    expect(p).toContain('class="button sp-request" data-action="all-ask"');
+    v.group("you");
+    v.touch({ "data-action": "all-ask" });
+    expect(runs).toHaveLength(0);
+    expect(v.top()).toContain("Start with 2 files");
+    v.touch({ "data-action": "all-go" });
+    await new Promise((ok) => setTimeout(ok, 0));
+    // Everything, whatever the filter shows.
+    expect((runs[0]!["files"] as Array<{ tasks: unknown[] }>).map((f) => f.tasks.length)).toEqual([1, 2]);
+    // Without an agent it prepares the request to download.
+    const fixed = mount(dataLocal);
+    fixed.touch({ "data-action": "all-list" });
+    expect(agentCount(fixed.tray())).toBe("2");
+  });
+
+  it("a call whose code was not found is said to be a library's; the ones already said are listed and can be taken back (dec. 376)", async () => {
+    const edits: Array<Record<string, unknown>> = [];
+    const fetch = (url: string, init: { method: string; body?: string }) => {
+      if (url === "/api/edit") edits.push(JSON.parse(init.body!));
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ written: "calls.yaml", change: true, missingReindex: true, message: "m" }) });
+    };
+    const file = "front/repo-web:src/cookie.ts";
+    const data = { ...dataLocal, fidelity: { ...dataLocal.fidelity, files: [{ ...row(0, file, 50, ["front/feat-pedidos"], { calls: [1, 2] }, [["calls", 1, "x", "y", [15], "unresolved", [{ l: 15, s: "set", c: "res.cookie" }]] as unknown as T]), y: [{ l: 20, s: "clear", c: "res.clearCookie", w: "express" }] }] } };
+    const v = mount(data, { editing: { token: "t", unapplied: [] }, fetch });
+    v.open("pedidos");
+    expect(v.list()).toContain("Calls to libraries");
+    expect(v.list()).toContain("<code>res.clearCookie</code>");
+    v.touch({ "data-action": "resolve", "data-what": "library", "data-a": file, "data-in": "pedidos" });
+    v.put("fd-y-15-0", "express");
+    v.touch({ "data-action": "library", "data-a": file, "data-line": "15", "data-call": "res.cookie", "data-from": "fd-y-15-0" });
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(v.list()).toContain("it stops being a gap when the brain is reindexed");
+    v.touch({ "data-action": "no-library", "data-a": file, "data-line": "20", "data-call": "res.clearCookie" });
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(edits).toMatchObject([{ type: "library", line: 15, call: "res.cookie", library: "express" }, { type: "library", line: 20, call: "res.clearCookie", library: null, undo: true }]);
+    const fixed = mount(data); fixed.open("pedidos");
+    expect(fixed.list()).not.toContain('data-what="library"');
+  });
+
+  it("the prompt of a gap also closes it, and the page finds out by measuring again, not by being told (dec. 377)", async () => {
+    vi.useFakeTimers();
+    try {
+      const file = "front/repo-web:src/cookie.ts", saved = new Map<string, string>();
+      let version = "aa";
+      const fetch = (url: string) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url === "/api/version" ? { version } : { lines: ["code"] }) });
+      const gap = (line: number) => ["calls", 1, "one call", "y", [line], "unresolved", [{ l: line, s: "set", c: "res.cookie" }]] as unknown as T;
+      const data = (gaps: T[]) => ({ ...dataLocal, fidelity: { ...dataLocal.fidelity, files: [row(0, file, gaps.length ? 50 : 100, ["front/feat-pedidos"], { calls: [gaps.length ? 1 : 2, 2] }, gaps)] } });
+      const page = (gaps: T[], v: string) => mount(data(gaps), { editing: { token: "t", version: v, unapplied: [] }, fetch, saved });
+      const first = page([gap(15)], "aa");
+      first.open("pedidos");
+      first.touch({ "data-action": "explain", "data-k": "pedidos|" + file + "|0", "data-in": "pedidos", "data-a": file, "data-i": "0", "data-of": "gap" });
+      await vi.advanceTimersByTimeAsync(10);
+      for (const part of ["Step 1. Explain it", "stop and wait for my answer", "repo-web:src/cookie.ts#set", "flowbrain brains apply front", "flowbrain fidelity src/cookie.ts --brain front"]) expect(first.list()).toContain(part);
+      expect(first.list()).toContain("Waiting for your LLM");
+      // Nothing changed: it keeps waiting. It changed and it is quiet: it reloads.
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(first.reloads()).toBe(0);
+      version = "bb";
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(first.reloads()).toBe(1);
+      // The same gap on another line is still the same gap.
+      const second = page([gap(22)], "bb");
+      expect(second.page()).not.toContain("Closed in");
+      expect(second.list()).toContain("this gap is still here");
+      const third = page([], "cc");
+      expect(third.page()).toContain("Closed in <code>cookie.ts</code>");
+      // Said once.
+      expect(page([], "cc").page()).not.toContain("Closed in");
+    } finally { vi.useRealTimers(); }
   });
 });

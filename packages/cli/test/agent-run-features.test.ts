@@ -125,8 +125,8 @@ describe("Features requests", () => {
   });
   it("each model estimates describing a feature and proposing those of a brain", () => {
     for (const m of PROVIDERS.flatMap((f) => f().models())) {
-      expect(m.costByPageUsd.feature).toBeGreaterThan(0);
-      expect(m.costByPageUsd.propose).toBeGreaterThan(m.costByPageUsd.feature);
+      expect(m.costByPageUsd!.feature).toBeGreaterThan(0);
+      expect(m.costByPageUsd!.propose).toBeGreaterThan(m.costByPageUsd!.feature);
     }
   });
   it("resolved: the feature's draft with a real name and summary; a proposal, a new one since it started", async () => {
@@ -155,7 +155,7 @@ describe("feature run", () => {
 
   it("describes and proposes, writes only drafts and measures in them what got done", async () => {
     const items = [describeItem("shop", "feat-envios"), describeItem("shop", "feat-deja"), propose("admin"), propose("vacio")].map(({ feature: feature, ...x }) => (feature ? { ...x, feature: feature } : x));
-    const r = await httpRequest("POST", "/api/agent/run", { type: "feature", items, provider: "claude-code", model: "claude-sonnet-5-5" });
+    const r = await httpRequest("POST", "/api/agent/run", { type: "feature", items, provider: "claude-code", model: "sonnet" });
     expect(r.status).toBe(200);
     expect((r.json["run"] as Tr)["type"]).toBe("feature");
     const { jobs: jobs } = await waitBatch((r.json["run"] as Tr)["id"]);

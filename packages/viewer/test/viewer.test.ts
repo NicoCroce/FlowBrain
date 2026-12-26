@@ -22,7 +22,7 @@ describe("viewer.html", () => {
     const d = data(a);
     expect(d.nodes.map((n) => n.id)).toEqual(g.nodes.map((n) => n.id));
     expect(d.edges).toHaveLength(g.edges.length);
-    expect(d.initialTypes).not.toContain("file");
+    expect(d.initialTypes).toEqual(["feat", "screen", "endpoint", "svc", "ext"]);
   });
 
   it("text with an HTML comment or a closing script tag neither breaks the data nor closes the script", async () => {
@@ -82,7 +82,7 @@ describe("viewer.html", () => {
     const g = await graph();
     const bad = { ...g, nodes: g.nodes.map((n, i) => (i === 0 ? { ...n, name: "</script><script>alert(1)</script><!--" } : n)) };
     const html = renderViewer(bad);
-    expect(html.match(/<\/script>/g)).toHaveLength(17);
+    expect(html.match(/<\/script>/g)).toHaveLength(26);
     expect(data(html).nodes[0]!.n).toBe("</script><script>alert(1)</script><!--");
   });
 });

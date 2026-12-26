@@ -142,6 +142,8 @@ export interface RawFile {
   symbols: Symbol[];
   /** Files of the same repo it imports, sorted. */
   imports?: string[];
+  /** Each import with its line and what it really brings (dec. 398). Absent: the reader of its language does not say it. */
+  imported?: ImportedFile[];
   /** Calls from its methods and functions to symbols of other files or classes of the repo. */
   invokes?: Invocation[];
   /**
@@ -157,10 +159,35 @@ export interface RawFile {
   readIssues?: ReadingGap[];
   /** If it is a test file: the cases it defines. */
   cases?: TestCase[];
+  /** Why the code is like that, in the words of its comments (dec. 396). */
+  reasons?: RawReason[];
   /** Interface components the file exports, if it is part of a library (a design system, a UI kit). */
   components?: RawComponent[];
   /** Components the file takes from another package (`import { Button } from "@acme/ui"`) and where it uses them. */
   usesPackages?: PackageUse[];
+}
+
+export interface ImportedFile {
+  file: string;
+  line: number;
+  /** It only brings types: nothing of it is loaded when the code runs. */
+  types?: true;
+  /** The file it names, when that one only passes on what `file` declares (an `index.ts`). */
+  through?: string;
+  /** Taken whole (`import * as x`, `export *`, `require`, or for its effect): which of its names are used is not known. */
+  whole?: true;
+}
+
+export interface RawReason {
+  line: number;
+  /** The whole paragraph, on one line. */
+  text: string;
+  /** The function, method or type it is about; without it, the file. */
+  of?: string;
+  /** The decisions it names (`ADR-12`, `decisión 24`). */
+  cites?: string[];
+  /** The document of the repo that holds the decision. */
+  doc?: string;
 }
 
 export interface TestCase {
@@ -200,6 +227,13 @@ export interface RawEndpoint {
   response: string | null;
   /** Type of the query parameters, if the parser determines it. */
   query?: string | null;
+  /** Type of the path parameters, if a schema declares it. */
+  params?: string | null;
+  /** It is known to receive nothing. */
+  noInput?: true;
+  /** Where each side's schema is declared. */
+  at?: RouteContract["at"];
+  validates?: RouteContract["validates"];
   file: string;
   line: number;
   /**
@@ -284,6 +318,23 @@ export interface CallFields {
   sends?: CallSide;
   query?: CallSide;
   expects?: CallSide;
+  /**
+   * The client is typed with the server's router (tRPC, dec. 371): this type. Both sides share one contract and TypeScript
+   * checks it, so there is nothing to compare field by field.
+   */
+  router?: string;
+  /** The project's hook that makes the call and what it gives. */
+  hook?: CallHook;
+}
+
+/**
+ * What a hook that wraps a call gives to whoever uses it: `$result` if it hands over the library's whole result
+ * (`$hook`, the function that gives it, still to be called), or the
+ * fields of the object it builds. `$data` is the endpoint's output and `$send` the function that fires it.
+ */
+export interface CallHook {
+  name: string;
+  gives?: string | Record<string, string>;
 }
 
 export interface TableAccess {
@@ -374,6 +425,12 @@ export interface SchemaTable {
   file: string;
   line: number;
   columns: RawColumn[];
+  /**
+   * Only seen in a description of a database that exists somewhere else (Kysely's types, `schema.prisma` or Drizzle without the
+   * migration that creates it, a dump, models a tool generated): it lists all of it, whoever owns it, so being there does not
+   * say that this code has anything to do with the table (dec. 383 and 384).
+   */
+  mirror?: true;
   fks: Array<{ columns: string[]; table: string; refColumns: string[]; file: string; line: number }>;
 }
 
@@ -406,6 +463,29 @@ export interface RawInfra {
 }
 
 export type Shape = Record<string, string>;
+/** Validations of each field of a shape, as the code says them (`min 1`, `email`, `default 10`). */
+export type Rules = Record<string, string[]>;
+
+/** What a place of the code (a procedure, a route registration, a handler) says its route receives and returns. */
+export interface RouteContract {
+  package: string;
+  file: string;
+  /** Lines it covers: it belongs to the endpoint whose evidence or registration falls there. */
+  line: number;
+  end: number;
+  /** Only for that method; without it, for any. */
+  method?: string;
+  request?: string;
+  query?: string;
+  params?: string;
+  response?: string;
+  /** It is known to receive nothing (a tRPC procedure without `.input`). */
+  noInput?: true;
+  /** Where each side is declared (its schema); with a place and no type, it was seen and could not be read. */
+  at?: Partial<Record<"request" | "query" | "params" | "response", { file: string; line: number }>>;
+  /** Validations of a whole side (`z.string().email()` as the only input): those of its fields go with the shape. */
+  validates?: Partial<Record<"request" | "query" | "params" | "response", string[]>>;
+}
 
 /** What an external effect does, by the provider that runs it. `library`: an unclassified third-party dependency. */
 export const EFFECT_CATEGORIES = ["mail", "storage", "payments", "messaging", "cache", "ai", "external_http", "library"] as const;
@@ -451,10 +531,16 @@ export interface Extraction {
   events?: RawEvent[];
   /** Database schema: tables with columns and foreign keys. */
   schema?: SchemaTable[];
+  /** Queries whose table is only known when they run (`selectFrom(table)`, `` `SELECT … FROM ${table}` ``): they are said, not guessed. */
+  unreadTables?: Array<{ package: string; file: string; line: number }>;
   /** Infrastructure: images, compose, pipelines, example variables and proxy. */
   infra?: RawInfra[];
   /** Declared type shapes, by package and name. */
   shapes: Record<string, Record<string, Shape>>;
+  /** Validations of the shapes' fields, by package and shape. */
+  rules?: Record<string, Record<string, Rules>>;
+  /** What the code says each route receives and returns: joined to the endpoints once all of them are known. */
+  routeContracts?: RouteContract[];
   /** Packages whose endpoints this parser declares with authority (OpenAPI). */
   authoritative: string[];
   /** External effects: SDKs, libraries that run something and third-party APIs. */

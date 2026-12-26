@@ -52,7 +52,9 @@ $ARGUMENTS
    - \`definitions\`: where each variable or function of the base is defined;
    - \`declared\`: what the registry already says;
    and separately \`disputed\`: calls that today join nothing because they match in more than one brain, and
-   \`candidates\`: what you have to ask the user before declaring anything (step 4).
+   \`candidates\`: what you have to ask the user before declaring anything (step 4);
+   \`unconfirmed\`: calls that today are joined without a declared connection, only because one single indexed brain has
+   that method and path. The map draws them as "probable": the right service may simply not be indexed.
 
 3. **Decide each base, from most to fewest calls.** For each one, find which service it really points to:
    - Open the \`definitions\` and follow the variable to its value: example file, per-environment configuration,
@@ -101,6 +103,11 @@ $ARGUMENTS
      the core's port"). "I don't know", or nobody there to answer (a run without a person): declare only what your own
      evidence proves, with \`origin: model\`; the question stays in the list by itself and is asked again on the
      next run, by you or by FlowBrain's own menu.
+   - **Leave no \`unconfirmed\` without a decision.** Those with a base are already among the \`candidates\`. Those of a
+     relative URL (\`base\` empty) are not: open the examples, and look for the proxy or the server that serves that
+     front. If its own server answers, it is \`internal\`; if a proxy sends them to the other brain, declare the
+     connection without \`by\` only when the service has no other destination (without \`by\` it applies to all its calls);
+     if you cannot tell, ask the user in the same round.
    - Do not ask again about what the registry already has with \`origin: person\`: \`candidates\` leaves it out.
 
    What you write in \`.flowbrain/flowbrain.yaml\`:
@@ -136,6 +143,19 @@ $ARGUMENTS
        note: "fetch('/assets/version.json'): served by the front itself, not the API"
    \`\`\`
 
+   - \`external\`: when the service calls one **outside the project** (a payment provider, another team's system), it
+     goes to no brain either: with this those calls are no gap in \`fidelity\` nor drift. \`by\` is the URL base as the code
+     writes it, or what tells it apart; \`note\`, what the service is. An answer in \`questions:\` that says it is external
+     already counts: do not ask it again.
+
+   \`\`\`yaml
+   external:
+     - of: web/svc-shop-web
+       by: PAYMENTS_URL
+       origin: model
+       note: "the payment provider"
+   \`\`\`
+
    What you could not confirm goes to \`questions:\` (one sentence per question, with the base and what is missing).
    Do not delete connections that have \`origin: person\` or no \`origin\`: someone wrote them; if you contradict them,
    say so.
@@ -143,6 +163,7 @@ $ARGUMENTS
 5. **Verify.** \`flowbrain brains viewer\` regenerates the map. Then, for each calling brain,
    \`flowbrain connections --brain <brain>\` and \`flowbrain evidence\` again:
    - the \`disputed\` must have gone down; the ones left are real open questions;
+   - \`unconfirmed\` must be empty, or each one left must be among the open questions: say which ones in your answer;
    - a declared connection with 0 calls is declared wrong or its \`by\` does not match the base: fix it.
 
 6. **Look for improvement opportunities** with what is already indexed:
@@ -188,6 +209,9 @@ $ARGUMENTS
 
      \`from\` is the \`from\` value \`calls\` gave you; \`toward\` is one of its \`candidates\`, or the symbol you
      found (\`flowbrain search <Class.method> --brain <brain>\` gives its key \`repo:path#Symbol\`).
+   - If it is a method of a library or of the runtime (no code of the project behind it: \`res.cookie\` of Express behind an
+     interface of the project), declare it in \`libraries:\` of the same file: \`{ from, call: "res.cookie", library: express,
+     origin: model }\`, with \`call\` as \`calls\` gives it. It stops being a gap.
    - If you cannot determine it by reading the code, do not declare it: it goes on the list of open questions.
    - Start with \`mostRepeated\`: a single call (an authentication helper, a serializer) can be cutting off dozens
      of flows. Then go on with the most used endpoints, in batches. After each batch:
@@ -413,6 +437,9 @@ $ARGUMENTS
      injected field, a name in the container, \`new X()\`, the message type). Check \`flowbrain coverage\`
      (\`dispatches.unresolved\`) and \`flowbrain flow\` on two endpoints that share the executor.
    - **Tables:** the ORM or data access, how to tell which table each access touches and whether it reads or writes.
+     \`flowbrain coverage\` lists in \`tables.unreadQueries\` the queries that get the table's name when they run: find who
+     calls each one and declare its tables with an extractor (\`tables\` section, on that same line). Do it before trusting
+     \`tables.leftOut\`, the tables left out of the brain because no query names them.
    - **Layers:** which folders, names, decorators or base classes mark each layer, and which pieces contradict the
      folder they live in (an executor of use cases inside an \`Adapters\` folder is logic, not data).
 
@@ -550,7 +577,8 @@ ${ENGINES_HOW.split("\n").map((l) => (l ? `   ${l}` : l)).join("\n")}
      "references":  [{ "from": { "file": "src/orders/handler.go", "symbol": "OrdersHandler.Create" },
                         "toward": { "file": "src/orders/types.go", "symbol": "OrderStatus" }, "line": 30 }],
      "endpoints":    [{ "method": "POST", "path": "/api/orders", "file": "src/routes.go", "line": 12,
-                        "handler": { "file": "src/orders/handler.go", "symbol": "OrdersHandler.Create" } }],
+                        "handler": { "file": "src/orders/handler.go", "symbol": "OrdersHandler.Create" },
+                        "request": { "amount": "number", "note?": "string" }, "response": { "id": "string", "status": "string" } }],
      "calls":     [{ "file": "src/api/orders.ts", "line": 30, "method": "GET", "path": "/orders/{id}", "base": "API_URL" },
                       { "file": "src/payments/stripe.go", "line": 18, "method": "POST", "path": "/v1/charges", "host": "api.stripe.com",
                         "sends": { "amount": "number", "currency": "string", "note?": "string" }, "expects": { "id": "string" } }],
@@ -612,6 +640,11 @@ ${ENGINES_HOW.split("\n").map((l) => (l ? `   ${l}` : l)).join("\n")}
      by a method somewhere else (\`r.POST("/x", h.Create)\`, \`path("x/", views.create)\`, \`get "/x", to: "x#create"\`),
      say which one with \`handler\` (a symbol that exists): the flow and the trace start from there. Without
      \`handler\`, the method is the one that contains the line or the one that starts up to 40 lines after it.
+     Say also what it receives and returns: \`request\` (the body), \`query\` and \`response\`, each one the name of a
+     type the index knows or its fields (field → type, \`?\` at the end of the field if it is optional). It is what
+     Contracts and \`contract_of\` show of the endpoint. In an endpoint the parser already has, yours completes or
+     corrects that side only: check first which ones lack \`request\` or \`response\` in
+     \`_build/contracts/<svc>.json\` (with \`no_input\` it is known to receive nothing) and declare those.
    - A **call** with \`host\` goes to that system (a third party, like a payment gateway, or one of your own services by
      its host name); without \`host\`, it is resolved by its path against the known endpoints.
      With \`sends\`, \`query\` and \`expects\` (field → type, \`?\` at the end of the field if it is optional) it says what
@@ -745,6 +778,25 @@ ${ENGINES_HOW.split("\n").map((l) => (l ? `   ${l}` : l)).join("\n")}
    Leave at least five per brain, and include complete traces: they are the ones that prove the whole path exists.
    In a back, \`trace\` (endpoint → table); in a front, \`reaches\` (screen → call).
 
+   **Architecture rules, only the ones the project already states.** If its docs, its ADRs or its linter (dependency-cruiser,
+   eslint boundaries) say which layer or module may depend on which, write them in
+   \`.flowbrain/<brain>/repos/<repo-id>/architecture.yaml\`, with where it says so in \`why\`. Never invent one: what
+   \`flowbrain architecture\` lists in \`suggested\` is a habit, and goes as a question to the person. Then run
+   \`flowbrain architecture --repo <repo-id>\`: a rule that applies to no file (\`files: 0\`) is badly written.
+   \`cycles\` is \`forbid\`, \`allow-index\` (the project accepts the cycles only an index file closes) or \`allow\` (all of
+   them): what is accepted stops being pending in the viewer, so only write an \`allow\` that a person decided.
+   \`accepted\` lists what a person left as it is, with the reason (the viewer writes it): never add, change or remove one on
+   your own, not even when studying the repo from scratch. The same goes for \`discarded\` (proposals a person said are not
+   rules), \`concepts\` (the project's words) and \`stable\` (what it asks before calling itself stable): they live in the brain's \`architecture.yaml\`, which this study does not touch.
+
+   \`\`\`yaml
+   version: 1
+   cycles: forbid
+   rules:
+     - { from: domain, not: [data, interface], why: "docs/ARCHITECTURE.md: the domain knows no database" }
+     - { apart: "src/features/{name}/**", index: true, why: "eslint: a feature is used only through its index" }
+   \`\`\`
+
    **Pieces of no known type.** If the system has something that is not a screen, endpoint, service, table or queue
    (a scheduled job, a worker, an incoming webhook, a bucket), write its page by hand in
    \`.flowbrain/<brain>/technology/<type>-<name>.md\` with a custom lowercase \`type\` (\`job\`, \`worker\`,
@@ -831,6 +883,34 @@ $ARGUMENTS
 - \`product\` (product): how the product behaves for the person using it. What they see, what they can do, what
   happens when something fails ("If the payment fails, the cart stays as it was and the reason is shown").
 
+## Link what already exists
+
+\`flowbrain specs <feat> --brain <brain>\` lists what the product already does and no use case names:
+\`casesWithoutSpec\` (tests that verify no rule) and \`entriesWithoutSpec\` (endpoints and screens no rule reaches;
+\`testFiles: []\` means no test imports their code). Open each one and leave it in one of these four ways, in this order:
+
+1. **A rule already says it**: add the test to its \`tests\`, or the file and line to its \`files\`. Most tests end here:
+   several test cases that check the same rule with other data belong to that rule.
+2. **No rule says it, but it is part of a use case that exists**: write the rule and add its id to that use case. Only
+   what the code does today, seen in the file or in the test. If the use case exists in another brain and not in this
+   one, repeat it here with the same \`id\` and \`name\`: that is not a new use case.
+3. **It is not a requirement**: how the code is built (a constructor, a getter, a log, a call that is delegated, a
+   health check). Add it to \`technical\` of the page, with why in plain words, so it is not asked again:
+
+   \`\`\`yaml
+   technical:
+     - ref: repo-shop:tests/orders/order.entity.test.ts::exposes the id   # or the whole file, or the id of the entry
+       why: It checks how the object is built; no one using the product notices it.
+   \`\`\`
+
+   A permission, a limit, a message the person sees or what happens when something fails is never technical.
+4. **It is a requirement and fits in no use case**: do **not** create one. When this section is what you were asked
+   for, leave it as it is and report it with what it does and where, for a person to decide. The product's scope is
+   theirs to set.
+
+Never add a use case, or widen the name of one, to make something fit. Do not write a rule for what the code does not do.
+\`technicalNotFound\` are entries of \`technical\` that no longer match anything: fix the reference or delete it.
+
 ## Steps
 
 1. **Check the status.** First what was flagged as wrong: \`flowbrain specs --problems --brain <brain>\` in each brain.
@@ -888,9 +968,8 @@ $ARGUMENTS
 4. **Compile and review.** \`flowbrain compile --brain <brain>\` (if it does not compile, the error says
    which line to fix). Then \`flowbrain specs <feat> --brain <brain>\`: each use case comes with its \`estado\`
    (\`met\`, \`untested\`, \`no_code\`) and no \`specsWithoutCase\` must be left. \`broken\` are references the
-   index did not find (misspelled path, test case with another name): fix them. Review the \`casesWithoutSpec\`
-   that are left: is a specification missing, or does the test case check a technical detail that is not a
-   requirement?
+   index did not find (misspelled path, test case with another name): fix them. Then do "Link what already exists"
+   with what is left in \`casesWithoutSpec\` and \`entriesWithoutSpec\`.
 
 5. **Report to the user**, briefly: per feature, how many use cases ended up fulfilled and which ones have no test
    (and which are the riskiest to leave that way), what you fixed of what was flagged as wrong, and the open

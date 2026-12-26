@@ -1,7 +1,8 @@
+import { testHelpers, testSupport } from "./test-support.js";
 import { readText } from "./read-text.js";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { INDEX_VERSION, secretsNotice, type SecretFinding, maskWithReport, maskSecrets, writeAtomic, type Layer, type RepoPackage, warn, type Progress, IS_TEST, applyDeclaredCalls, CALLS_FILE, readBrainCalls, declaredHttpOf, relativePosix, normalizeEol, cmp, cmpTuple, commitOf, QueryError, FrontmatterSchema, parsePage, stringifyCanonical, endpointId, type Contract } from "@flowbrain/core";
+import { callKey, INDEX_VERSION, uncommittedContent, shapesIn, secretsNotice, type SecretFinding, maskWithReport, maskSecrets, writeAtomic, type Layer, type RepoPackage, warn, type Progress, IS_TEST, applyDeclaredCalls, applyDeclaredLibraries, CALLS_FILE, readBrainCalls, declaredHttpOf, relativePosix, normalizeEol, cmp, cmpTuple, commitOf, QueryError, FrontmatterSchema, parsePage, stringifyCanonical, endpointId, type Contract } from "@flowbrain/core";
 import { completeLearnedAccesses } from "./learned-accesses.js";
 import { runExtractors, EXTRACTORS_REPORT_PATH, type ExtractorReport, type ExtractorsOptions } from "./extractors.js";
 import { uncommittedChanges, readRepo, prunePackages } from "./repo.js";
@@ -12,11 +13,13 @@ import { baseParser } from "./base/index.js";
 import { applyRepoProfile, PROFILE_REPORT_PATH, type ProfileReport } from "./profile/index.js";
 import { schemaParser } from "./schema-parser.js";
 import { infraParser } from "./infra-parser.js";
-import type { CallFields, Extraction, Shape, RawInfra, RepoListing, RawCall, Parser, SourceRepo } from "./types.js";
+import type { RouteContract, Rules, CallFields, Extraction, Shape, RawInfra, RepoListing, RawCall, Parser, SourceRepo } from "./types.js";
 import { packageOf } from "./types.js";
 import { librariesByAlias } from "./alias.js";
 import { IS_TEST_CODE, LOOKS_TEST, testCases } from "./test-cases.js";
 import { variableCategory, repoEffects, isExternalHost, environmentVariables } from "./effects.js";
+import { addImported } from "./imported.js";
+import { addReasons } from "./reasons.js";
 import { markOnFailureByText } from "./on-failure.js";
 import { applyExtractorWrappers, repoWrappers } from "./wrappers.js";
 import type { EffectCategory, RawEffect } from "./types.js";
@@ -154,6 +157,13 @@ export interface IndexResult {
   externals?: IndexExternal[];
   /** Schema tables (DDL, migrations, ORM models, extractors) that do not have a page yet: the draft proposes them. */
   tablesWithoutPage?: Array<{ table: string; evidence: string }>;
+  /**
+   * Tables that are only in a description of the database and this code never reads or writes: they get no page. `id` is that
+   * of the page an earlier index gave them, which `brains apply --prune` removes (dec. 383).
+   */
+  unusedTables?: Array<{ table: string; evidence: string; id?: string }>;
+  /** Queries whose table could not be read: any of `unusedTables` may be used there (dec. 384). */
+  unreadQueries?: string[];
   contracts: Contract[];
   files: {
     files: Extraction["files"];
@@ -171,6 +181,8 @@ export interface IndexResult {
      * commit and some.
      */
     dirty?: number;
+    /** Content of each of them when it was read (dec. 394). */
+    dirtyFiles?: Record<string, string>;
     /**
      * Index version (`INDEX_VERSION`): an earlier one does not see everything this one sees, and reindexing is
      * requested.
@@ -298,12 +310,15 @@ export function merge(xs: Extraction[]): Extraction {
     sum(out.tables, x.tables.filter((t) => !isTestFile(t.file)));
     sum(out.models, x.models);
     sum((out.schema ??= []), x.schema ?? []);
+    if (x.unreadTables) sum((out.unreadTables ??= []), x.unreadTables.filter((t) => !isTestFile(t.file)));
     sum((out.infra ??= []), (x.infra ?? []).filter((i) => !isTestFile(i.file)));
     sum((out.events ??= []), (x.events ?? []).filter((e) => !isTestFile(e.file)));
     sum(out.screens, (x.screens ?? []).filter((p) => !isTestFile(p.file)));
     sum(out.navigations, (x.navigations ?? []).filter((n) => !isTestFile(n.file)));
     if (x.base) sum((out.base ??= []), x.base);
     for (const [p, fs] of Object.entries(x.shapes)) Object.assign((shapes[p] ??= {}), fs);
+    for (const [p, fs] of Object.entries(x.rules ?? {})) Object.assign(((out.rules ??= {})[p] ??= {}), fs);
+    if (x.routeContracts) sum((out.routeContracts ??= []), x.routeContracts);
   }
   out.files = [...files.values()].sort((a, b) => cmp(a.path, b.path));
   const unique = new Map<string, Extraction["endpoints"][number]>();
@@ -312,6 +327,31 @@ export function merge(xs: Extraction[]): Extraction {
   }
   out.endpoints = out.endpoints.filter((e) => unique.get(key(e)) === e);
   return out;
+}
+
+/**
+ * Joins what the code says each route receives and returns (`routeContracts`) to its endpoint, by where it is served and
+ * where it is registered. It only fills what is missing: what the parser, a spec or an extractor already said wins, and
+ * the innermost place wins over the one that contains it.
+ */
+export function joinRouteContracts(x: Extraction): void {
+  const byFile = new Map<string, RouteContract[]>();
+  for (const r of x.routeContracts ?? []) byFile.set(r.file, [...(byFile.get(r.file) ?? []), r]);
+  for (const e of x.endpoints) {
+    const places = [{ file: e.file, line: e.line }, ...(e.declared ? [e.declared] : [])];
+    for (const p of places) {
+      const rs = (byFile.get(p.file) ?? []).filter((r) => r.line <= p.line && p.line <= r.end && (!r.method || r.method === e.method)).sort((a, b) => a.end - a.line - (b.end - b.line) || b.line - a.line);
+      for (const r of rs) {
+        for (const k of ["request", "query", "params", "response"] as const) {
+          if (e[k]) continue;
+          if (r[k]) e[k] = r[k];
+          if (r.validates?.[k]) e.validates = { ...e.validates, [k]: r.validates[k] };
+          if (r.at?.[k] && !e.at?.[k]) e.at = { ...e.at, [k]: r.at[k] };
+        }
+        if (r.noInput && !e.request && !e.query) e.noInput = true;
+      }
+    }
+  }
 }
 
 const isParam = (s: string) => s.startsWith("{") && s.endsWith("}");
@@ -394,6 +434,8 @@ export async function index(
   const repo = readRepo(pathRepo);
   const commit = await commitOf(repo.root);
   const dirty = commit ? uncommittedChanges(repo.root) : 0;
+  // Before reading the files: one edited meanwhile counts as changed, never as read.
+  const dirtyFiles = commit && dirty ? await uncommittedContent(repo.root, commit, new Set(repo.files)) : {};
   const location = relativePosix(resolve(brainRoot), repo.root) || ".";
   const nodes = await readPageNodes(brainRoot);
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -431,8 +473,23 @@ export async function index(
     }
   }
   const x = merge(extractions);
+  // Test code whose path does not say so (the setup of a contract suite): what it calls is not the system's (dec. 381).
+  const support = testSupport(repo, [...x.calls, ...x.tables, ...x.endpoints, ...x.screens, ...x.navigations, ...(x.events ?? [])].map((d) => d.file));
+  const helpers = testHelpers(repo, x.files, support, isTestFile, new Set([...x.endpoints, ...x.screens].map((d) => d.file)));
+  const dropped = [...new Set(x.calls.map((d) => d.file).filter((f) => helpers.has(f)))].sort();
+  if (dropped.length) notices.push(`calls not counted because only tests import the file that makes them: ${dropped.join(", ")}`);
+  for (const f of helpers) support.add(f);
+  const isTest = (path: string) => isTestFile(path) || support.has(path);
+  if (support.size) {
+    x.calls = x.calls.filter((d) => !support.has(d.file));
+    x.tables = x.tables.filter((d) => !support.has(d.file));
+    x.endpoints = x.endpoints.filter((d) => !support.has(d.file));
+    x.screens = x.screens.filter((d) => !support.has(d.file));
+    x.navigations = x.navigations.filter((d) => !support.has(d.file));
+    if (x.events) x.events = x.events.filter((d) => !support.has(d.file));
+  }
   // External effects (SDKs, libraries, third-party APIs), in any language: before the extractors, which correct them.
-  x.effects = repoEffects(repo, { isTest: isTestFile, own: publishedPackages(repo).flatMap((p) => (p.name ? [p.name] : [])) });
+  x.effects = repoEffects(repo, { isTest, own: publishedPackages(repo).flatMap((p) => (p.name ? [p.name] : [])) });
   // Extractors written for this repo (`extractors/<repo>/`): they complete what the parsers do not understand (old
   // path).
   warn(progress, { stage: "extractors", repo: repoId });
@@ -445,11 +502,14 @@ export async function index(
   markOnFailureByText(repo, x);
   // Wrapper of each endpoint (middleware, guards, validation…), in any language, and what the extractors correct.
   repoWrappers(repo, x);
+  joinRouteContracts(x);
   profile.wrappers();
   applyExtractorWrappers(repo, x);
   // Calls equal to already recognized accesses that the parser or the extractor did not see (dec. 245).
-  completeLearnedAccesses(repo, x, x.removedAccesses, isTestFile);
+  completeLearnedAccesses(repo, x, x.removedAccesses, isTest);
   addTestCases(repo, x);
+  addReasons(repo, x);
+  addImported(repo, x);
   warn(progress, { stage: "calls", repo: repoId });
   const ev = (file: string, line: number) => `${repoId}:${file}#L${line}`;
   // What someone resolved by reading the code and left in `calls.yaml`: HTTP calls the parser did not see or could not
@@ -548,7 +608,7 @@ export async function index(
               ? "base-sintactica"
               : "ts-parser";
     const packageEndpoints = eps
-        .map((e) => ({ evidence: ev(e.file, e.line), method: e.method as Contract["endpoints"][number]["method"], request: e.request, response: e.response, path: e.path, ...(e.origin === "extractor" || e.origin === "profile" ? { origin: e.origin } : {}), ...(e.query ? { query: e.query } : {}), ...(e.schedule ? { schedule: e.schedule } : {}), ...(e.proto ? { proto: ev(e.proto.file, e.proto.line) } : {}), ...(e.wraps?.length ? { wraps: e.wraps.map((w) => ({ name: w.name, role: w.role, scope: w.scope, evidence: ev(w.file, w.line), ...(w.symbol ? { symbol: `${repoId}:${w.symbol}` } : {}), ...(w.origin ? { origin: w.origin } : {}) })) } : {}) }))
+        .map((e) => ({ evidence: ev(e.file, e.line), method: e.method as Contract["endpoints"][number]["method"], request: e.request, response: e.response, path: e.path, ...(e.origin === "extractor" || e.origin === "profile" ? { origin: e.origin } : {}), ...(e.query ? { query: e.query } : {}), ...(e.params ? { params: e.params } : {}), ...(e.noInput ? { no_input: true as const } : {}), ...(e.validates ? { validates: e.validates } : {}), ...(e.at ? { declared_in: Object.fromEntries(Object.entries(e.at).map(([k, p]) => [k, ev(p.file, p.line)])) } : {}), ...(e.schedule ? { schedule: e.schedule } : {}), ...(e.proto ? { proto: ev(e.proto.file, e.proto.line) } : {}), ...(e.wraps?.length ? { wraps: e.wraps.map((w) => ({ name: w.name, role: w.role, scope: w.scope, evidence: ev(w.file, w.line), ...(w.symbol ? { symbol: `${repoId}:${w.symbol}` } : {}), ...(w.origin ? { origin: w.origin } : {}) })) } : {}) }))
         .sort((a, b) => cmpTuple([a.path, a.method], [b.path, b.method]));
     // A service with two packages (its entries in two folders) has a single contract: the endpoints are added, without
     // repeating method and path (the first package's wins).
@@ -791,9 +851,17 @@ export async function index(
     const shapes: Record<string, Shape> = {};
     for (const s of [...services].reverse()) if (s.svc === c.svc) Object.assign(shapes, x.shapes[s.package] ?? {});
     const names = new Set<string>();
-    for (const e of c.endpoints) for (const n of [e.request, e.response, e.query]) for (const part of (n ?? "").split(" | ")) if (part) names.add(part.replace(/\[\]$/, ""));
+    for (const e of c.endpoints) for (const n of [e.request, e.response, e.query, e.params]) for (const part of shapesIn(n ?? "", shapes)) names.add(part);
     for (const a of finalEdges) if (a.from === c.svc && a.data) names.add(a.data);
-    for (const n of [...names].sort(cmp)) if (shapes[n]) c.types[n] = shapes[n]!;
+    // And those the fields of each one name, all the way down: a nested object is also part of the contract.
+    for (const n of names) for (const t of Object.values(shapes[n] ?? {})) for (const m of shapesIn(t, shapes)) names.add(m);
+    const rules: Record<string, Rules> = {};
+    for (const s of [...services].reverse()) if (s.svc === c.svc) Object.assign(rules, x.rules?.[s.package] ?? {});
+    for (const n of [...names].sort(cmp)) {
+      if (!shapes[n]) continue;
+      c.types[n] = shapes[n]!;
+      if (rules[n]) (c.rules ??= {})[n] = rules[n]!;
+    }
   }
 
   // ---------- Schema: only tables with a page; a foreign key stays if its target also has one ---------- The physical
@@ -807,8 +875,28 @@ export async function index(
   };
   const schema: TableSchema[] = [];
   const tablesWithoutPage = new Map<string, { table: string; evidence: string }>();
+  const nameKey = (name: string) => compact(normalize(name));
+  const inUse = new Set([
+    ...x.tables.flatMap((t) => [t.model, ...x.models.filter((m) => m.name === t.model).map((m) => m.table)]),
+  ].filter((n): n is string => !!n).map(nameKey));
+  // The repo's own tables and what they point to; and the neighbors of a table in use, which an ORM brings along without naming
+  // them (Prisma's `include`). One step only: an imported schema is joined from end to end.
+  const direct = new Set(inUse);
+  for (const t of x.schema ?? []) {
+    const own = !t.mirror, used = direct.has(nameKey(t.table));
+    if (own || t.fks.some((f) => direct.has(nameKey(f.table)))) inUse.add(nameKey(t.table));
+    if (own || used) for (const f of t.fks) inUse.add(nameKey(f.table));
+  }
+  // Without a single access read (a language or a client the index does not read), "nobody queries it" cannot be said.
+  const readsData = x.tables.length > 0;
+  const unreadQueries = [...new Set((x.unreadTables ?? []).filter((t) => !support.has(t.file) && !x.tables.some((a) => a.extractor && a.file === t.file && a.line === t.line)).map((t) => ev(t.file, t.line)))].sort(cmp);
+  const unusedTables = new Map<string, { table: string; evidence: string; id?: string }>();
   for (const t of x.schema ?? []) {
     const id = tableOf(t.table);
+    if (readsData && t.mirror && !inUse.has(nameKey(t.table))) {
+      unusedTables.set(nameKey(t.table), { table: t.table, evidence: ev(t.file, t.line), ...(id ? { id } : {}) });
+      if (!id) continue;
+    }
     if (!id && !tablesWithoutPage.has(normalize(t.table))) tablesWithoutPage.set(normalize(t.table), { table: t.table, evidence: ev(t.file, t.line) });
     if (!id || schema.some((e) => e.table === id)) continue;
     schema.push({
@@ -822,6 +910,11 @@ export async function index(
     });
   }
   schema.sort((a, b) => cmp(a.table, b.table));
+  if (unusedTables.size) {
+    const from = [...new Set([...unusedTables.values()].map((t) => t.evidence.split("#")[0]))].join(", ");
+    notices.push(`${unusedTables.size} tables of the database description (${from}) are not part of the brain because this code never queries them`);
+    if (unreadQueries.length) notices.push(`${unreadQueries.length} queries get the name of their table when they run, so it could not be read; one of the tables left out may be used there: ${unreadQueries.join(", ")}`);
+  }
 
   // ---------- Infrastructure: of the package's service (or the repo's); a compose service, of the node with its name
   // ----------
@@ -876,12 +969,16 @@ export async function index(
   infra.sort((a, b) => cmpTuple([a.of, ...place(a.evidence), a.name], [b.of, ...place(b.evidence), b.name]));
 
   // What the code does not say with types and was resolved in `calls.yaml`: added here so it survives reindexing.
-  if (declared) for (const r of applyDeclaredCalls(x.files, repoId, declared.calls).rejected) notices.push(`${CALLS_FILE}: ${r}`);
+  if (declared) for (const r of [...applyDeclaredCalls(x.files, repoId, declared.calls).rejected, ...applyDeclaredLibraries(x.files, repoId, declared.libraries).rejected]) notices.push(`${CALLS_FILE}: ${r}`);
   const published = publishedPackages(repo);
-  const reportProfile = await profile.report(x, isTestFile);
+  const reportProfile = await profile.report(x, isTest);
   const layersProfile = profile.layers as NonNullable<IndexResult["files"]["layers"]>;
   const hasLayers = Object.keys(layersProfile.files).length + Object.keys(layersProfile.symbols).length > 0;
 
+  // Several calls on one line: each keeps its own fields.
+  const onLine = new Map<string, Set<string>>();
+  for (const l of x.calls) onLine.set(ev(l.file, l.line), (onLine.get(ev(l.file, l.line)) ?? new Set()).add(`${l.method} ${l.url.path}`));
+  const fieldsKey = (l: RawCall) => (onLine.get(ev(l.file, l.line))!.size > 1 ? callKey(ev(l.file, l.line), l.method, l.url.path ?? "") : ev(l.file, l.line));
   return {
     extractors,
     profile: reportProfile,
@@ -893,8 +990,10 @@ export async function index(
     edges: finalEdges,
     accesses,
     pending,
-    fields: Object.fromEntries(x.calls.filter((l) => l.fields).map((l) => [ev(l.file, l.line), l.fields!] as const).sort(([a], [b]) => cmp(a, b))),
+    fields: Object.fromEntries(x.calls.filter((l) => l.fields).map((l) => [fieldsKey(l), l.fields!] as const).sort(([a], [b]) => cmp(a, b))),
     ...(external.size ? { externals: [...external.values()].sort((a, b) => cmp(a.id, b.id)) } : {}),
+    ...(unusedTables.size ? { unusedTables: [...unusedTables.values()].sort((a, b) => cmp(a.table, b.table)) } : {}),
+    ...(unreadQueries.length ? { unreadQueries } : {}),
     ...(tablesWithoutPage.size ? { tablesWithoutPage: [...tablesWithoutPage.values()].sort((a, b) => cmp(a.table, b.table)) } : {}),
     contracts: contracts.sort((a, b) => cmp(a.svc, b.svc)),
     files: {
@@ -904,7 +1003,7 @@ export async function index(
       ...(schema.length ? { schema } : {}),
       ...(infra.length ? { infra } : {}),
       ...(published.length ? { packages: published } : {}),
-      root: location, repo: repoId, ...(commit ? { commit } : {}), ...(dirty > 0 ? { dirty } : {}), version: INDEX_VERSION, ...(hasLayers ? { layers: layersProfile } : {}) },
+      root: location, repo: repoId, ...(commit ? { commit } : {}), ...(dirty > 0 ? { dirty } : {}), ...(Object.keys(dirtyFiles).length ? { dirtyFiles } : {}), version: INDEX_VERSION, ...(hasLayers ? { layers: layersProfile } : {}) },
   };
 }
 
@@ -1002,7 +1101,7 @@ export async function writeIndex(brainRoot: string, r: IndexResult, options: { o
   const paths = indexPaths(r.repo);
   const outputs: Record<string, string> = {
     [paths.files]: stringifyCanonical(r.files),
-    [paths.extraction]: stringifyCanonical({ accesses: r.accesses, edges: r.edges, fields: r.fields, ...(r.externals?.length ? { externals: r.externals } : {}), pending: r.pending, repo: r.repo, services: r.services, version: INDEX_VERSION }),
+    [paths.extraction]: stringifyCanonical({ accesses: r.accesses, edges: r.edges, fields: r.fields, ...(r.externals?.length ? { externals: r.externals } : {}), pending: r.pending, repo: r.repo, services: r.services, ...(r.unusedTables?.length ? { unusedTables: r.unusedTables.map(({ table, evidence }) => ({ table, evidence })) } : {}), ...(r.unreadQueries?.length ? { unreadQueries: r.unreadQueries } : {}), version: INDEX_VERSION }),
   };
   // Each index JSON carries the version that wrote it (dec. 294): another FlowBrain version knows whether it can read
   // it.

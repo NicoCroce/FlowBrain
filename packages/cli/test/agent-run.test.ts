@@ -96,6 +96,7 @@ beforeAll(async () => {
     '  return { ...base, result: "d", adjustment: "Exportar la función para poder probarla." };',
     "});",
     'const ev = (o) => console.log(JSON.stringify(o));',
+    'ev({ type: "system", subtype: "init", model: "claude-sonnet-5-6" });',
     'ev({ type: "assistant", message: { content: [{ type: "text", text: "Miro cómo testea el repo." }] } });',
     'ev({ type: "result", subtype: "success", is_error: false, result: "Listo.\\n```flowbrain-results\\n" + JSON.stringify(salida) + "\\n```", total_cost_usd: 0.1 });',
   ].join("\n"));
@@ -133,13 +134,13 @@ describe("request all", () => {
     const page = (await httpRequest("GET", "/")).body;
     expect(page).toContain('"providers":[{"id":"claude-code"');
     const p = ((await status()) as unknown as { providers: Array<{ models: Array<{ id: string; default?: boolean }> }> }).providers[0]!;
-    expect(p.models.map((m) => m.id)).toEqual(["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]);
-    expect(p.models.filter((m) => m.default).map((m) => m.id)).toEqual(["claude-opus-5-5"]);
+    expect(p.models.map((m) => m.id)).toEqual(["fable", "opus", "sonnet", "haiku"]);
+    expect(p.models.filter((m) => m.default).map((m) => m.id)).toEqual(["opus"]);
   });
 
   it("splits by repo in parallel and by batch, a failed batch does not stop the others, and notes the four outcomes", async () => {
     const rules = [...ids("repo-api", 18).map((id, i) => rule("repo-api", id, i === 0 ? " FALLA" : "")), ...ids("repo-web", 4).map((id) => rule("repo-web", id))];
-    const r = await httpRequest("POST", "/api/agent/run", { rules: rules, provider: "claude-code", model: "claude-sonnet-5-5" });
+    const r = await httpRequest("POST", "/api/agent/run", { rules: rules, provider: "claude-code", model: "sonnet" });
     expect(r.status).toBe(200);
     const jobs = await waitBatch((r.json["run"] as Tr)["id"]);
     expect(jobs.map((t) => `${t["repo"]} ${t["batch"].n}/${t["batch"].of}`).sort()).toEqual(["repo-api 1/2", "repo-api 2/2", "repo-web 1/1"]);
@@ -149,7 +150,9 @@ describe("request all", () => {
     expect(api2["status"]).toBe("finished");
     expect(web["status"]).toBe("finished");
     expect(web["costUsd"]).toBe(0.1);
-    expect(web["model"]).toBe("claude-sonnet-5-5");
+    // An alias is requested; the exact version is the one the agent says it used.
+    expect(web["model"]).toBe("sonnet");
+    expect(web["usedModel"]).toBe("claude-sonnet-5-6");
 
     // Four outcomes, noted on the page.
     expect(web["results"].map((x: Tr) => `${x["rule"]}:${x["result"]}`)).toEqual(["web-1:a", "web-2:b", "web-3:c", "web-4:d"]);
@@ -167,7 +170,7 @@ describe("request all", () => {
     const tw = log.find((x) => x.repo === "repo-web")!;
     expect(t2!.from).toBeGreaterThanOrEqual(t1!.to - 50);
     expect(tw.from).toBeLessThan(t1!.to);
-    expect(tw.model).toBe("claude-sonnet-5-5");
+    expect(tw.model).toBe("sonnet");
     expect(tw.args).toContain("Bash(git push:*)");
     expect(log.map((x) => x.rules.length).sort()).toEqual([4, 9, 9]);
   }, 60_000);

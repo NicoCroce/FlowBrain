@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { cmp } from "../canonical.js";
 import { commitOf } from "../git.js";
+import { changesOfRepos, type RepoChanges } from "../changed-since.js";
 import { toPosix } from "../paths.js";
 import { INDEX_VERSION, indexVersion } from "../externals.js";
 import {
@@ -18,10 +19,12 @@ import {
   type Walker,
   type ExtraTouches,
 } from "../features.js";
-import { graphDependencies, dependsOn as walkDependencies, impact as walkImpact, codeImpact, type Dependency, type CodeImpactEntry } from "../impact.js";
+import { graphDependencies, dependsOn as walkDependencies, impact as walkImpact, codeImpact, type Dependency, type CodeImpactEntry, usedBy, type UsedByEntry } from "../impact.js";
 import { isWithin, ENDPOINT_REF, normalizePath, NO_CALLER, type EndpointWrapper, type Graph, type GraphNode } from "../schema.js";
 import { compactWrapper } from "../traceability.js";
+import { unspecified } from "../unspecified.js";
 import { layerOf, countByLayer, registerProfileLayers, type Layer } from "../layers.js";
+import { externalOf, type External, type SaidOfBase } from "../registry.js";
 import { keyClass, ascentSignature, ascendByCall, type CallForAscent, type AscentConstraint } from "../ascend.js";
 import { notesOf, type Context } from "./context.js";
 import { QueryError, normalize, pathMatches } from "./tools.js";
@@ -47,6 +50,10 @@ export interface CodeIndex {
   commits: Record<string, string>;
   /** repo → uncommitted changes the clone had at indexing time (`dirty` in the manifest); only those that had any. */
   dirty: Record<string, number>;
+  /** repo → content those files had when they were read (`dirtyFiles` in the manifest). */
+  dirtyFiles?: Record<string, Record<string, string>>;
+  /** repo → what changed in the clone since the index, read at query time (`updateHeads`); absent if git cannot compare. */
+  changes?: Record<string, RepoChanges>;
   /** Repos indexed by an earlier FlowBrain (`version` lower than `INDEX_VERSION`): they do not see everything the current one sees. */
   previousIndex?: string[];
   /** Project extractors that failed, did not run or returned much less than before in the last indexing. */
@@ -71,9 +78,11 @@ export interface CodeIndex {
   /** Code of a wrapper (`repo:path#Symbol`) → the pieces it registers and which endpoints they wrap. */
   wrappedVia: Map<string, Array<{ name: string; role: string; evidence: string; endpoints: string[] }>>;
   /** Endpoint → methods that call it over HTTP (from any repo), with their evidence. */
-  endpointCall: Map<string, Array<{ key: string; evidence: string }>>;
+  endpointCall: Map<string, Array<{ key: string; evidence: string; origin?: string }>>;
+  /** What the code calls outside, publishes or consumes, by method. `origin`, here and in the two around it: only if FlowBrain did not read it itself. */
+  outside: Array<{ key: string; verb: string; to: string; evidence: string; origin?: string }>;
   /** Table → methods that read or write it, with their evidence. */
-  touchTable: Map<string, Array<{ key: string; verb: string; evidence: string }>>;
+  touchTable: Map<string, Array<{ key: string; verb: string; evidence: string; origin?: string }>>;
   /** Table accesses of the index, and how many say which columns they read or write. */
   accesses: { total: number; withColumns: number };
   /** HTTP calls the index could not join to an endpoint (`pending` of the extraction). */
@@ -99,6 +108,23 @@ export interface CallFields {
   sends?: CallSide;
   query?: CallSide;
   expects?: CallSide;
+  /**
+   * The client is typed with the server's router (tRPC, dec. 371): this type. Both sides share one contract and TypeScript
+   * checks it, so there is nothing to compare field by field.
+   */
+  router?: string;
+  /** The project's hook that makes the call and what it gives. */
+  hook?: CallHook;
+}
+
+/**
+ * What a hook that wraps a call gives to whoever uses it: `$result` if it hands over the library's whole result
+ * (`$hook`, the function that gives it, still to be called), or the
+ * fields of the object it builds. `$data` is the endpoint's output and `$send` the function that fires it.
+ */
+export interface CallHook {
+  name: string;
+  gives?: string | Record<string, string>;
 }
 
 /** What leaves a file according to the extraction: calls to other services and table accesses. */
@@ -110,6 +136,8 @@ export interface FileData {
   withColumns: number;
   /** Table accesses that have no page in the brain, with their line. */
   noPage: Array<{ table: string; line: number }>;
+  /** Accesses to a table with a page that do not say which columns they touch: the table's id and the line. */
+  noColumns: Array<{ table: string; line: number }>;
   /** Calls to external systems (SDKs, libraries, third-party APIs), and those of an unclassified dependency. */
   effects: number;
   unclassified: Array<{ dependency: string; line: number }>;
@@ -118,16 +146,19 @@ export interface FileData {
 }
 
 const key = (file: string, symbol: string) => `${file}#${symbol}`;
-const parts = (k: string) => {
+export const parts = (k: string) => {
   const i = k.lastIndexOf("#");
   return { file: k.slice(0, i), symbol: k.slice(i + 1) };
 };
+
+const declaredBy = (a: { origin?: string }) => (a.origin && a.origin !== "parser" ? { origin: a.origin } : {});
 
 /** Builds the index from the contents of the `_build` JSONs (those that cannot be read are ignored). */
 export function createCodeIndex(graph: Graph, cards: Card[], files: string[], extractions: string[]): CodeIndex {
   const structure = new Map<string, FileStructure>();
   const commits: Record<string, string> = {};
   const dirty: Record<string, number> = {};
+  const dirtyFiles: Record<string, Record<string, string>> = {};
   const previousIndex: string[] = [];
   const roots: Record<string, string> = {};
   const withoutReferences = new Set<string>();
@@ -139,10 +170,12 @@ export function createCodeIndex(graph: Graph, cards: Card[], files: string[], ex
       // Defensive read: the field is optional and old indexes do not have it.
       const dirtyCount = (j as { dirty?: unknown }).dirty;
       if (typeof dirtyCount === "number" && dirtyCount > 0) dirty[j.repo] = dirtyCount;
+      const content = (j as { dirtyFiles?: Record<string, string> }).dirtyFiles;
+      if (content) dirtyFiles[j.repo] = content;
       if (indexVersion(j) < INDEX_VERSION) previousIndex.push(j.repo);
       // The clone path is written relative to the brain; one made on Windows may carry `\\`: read it with `/`, which every OS resolves.
       if (j.root) roots[j.repo] = toPosix(j.root);
-      for (const a of j.files ?? []) structure.set(`${j.repo}:${a.path}`, { symbols: a.symbols ?? [], imports: a.imports ?? [], invokes: a.invokes ?? [], unresolved: a.unresolved, ...(a.references ? { references: a.references } : {}), ...(a.cases ? { cases: a.cases } : {}), ...(a.readIssues ? { readIssues: a.readIssues } : {}) });
+      for (const a of j.files ?? []) structure.set(`${j.repo}:${a.path}`, { symbols: a.symbols ?? [], imports: a.imports ?? [], invokes: a.invokes ?? [], unresolved: a.unresolved, ...(a.library ? { library: a.library } : {}), ...(a.references ? { references: a.references } : {}), ...(a.cases ? { cases: a.cases } : {}), ...(a.readIssues ? { readIssues: a.readIssues } : {}), ...(a.reasons ? { reasons: a.reasons } : {}), ...(a.imported ? { imported: a.imported } : {}) });
       if (!(j.files ?? []).some((a) => a.references)) withoutReferences.add(j.repo);
     } catch {
       /* ignored */
@@ -185,15 +218,16 @@ export function createCodeIndex(graph: Graph, cards: Card[], files: string[], ex
       if (!x.endpoints.includes(n.id)) x.endpoints.push(n.id);
     }
   }
-  const callEndpoint = new Map<string, Array<{ key: string; evidence: string }>>();
-  const tableTouch = new Map<string, Array<{ key: string; verb: string; evidence: string }>>();
+  const callEndpoint: CodeIndex["endpointCall"] = new Map();
+  const tableTouch: CodeIndex["touchTable"] = new Map();
+  const outside: CodeIndex["outside"] = [];
   const alreadyCalls = new Set<string>(), alreadyTouches = new Set<string>();
   const accesses = { total: 0, withColumns: 0 };
   const byFile = new Map<string, FileData>();
   const fileOfEvidence = (evidence: string) => {
     const m = /^([^#]+)#L(\d+)/.exec(evidence);
     if (!m) return null;
-    const d = byFile.get(m[1]!) ?? byFile.set(m[1]!, { calls: 0, accesses: 0, withColumns: 0, noPage: [], effects: 0, unclassified: [], origins: {} }).get(m[1]!)!;
+    const d = byFile.get(m[1]!) ?? byFile.set(m[1]!, { calls: 0, accesses: 0, withColumns: 0, noPage: [], noColumns: [], effects: 0, unclassified: [], origins: {} }).get(m[1]!)!;
     return { d, line: Number(m[2]) };
   };
   for (const s of withoutPage) fileOfEvidence(s.evidence)?.d.noPage.push({ table: s.table, line: fileOfEvidence(s.evidence)!.line });
@@ -206,6 +240,7 @@ export function createCodeIndex(graph: Graph, cards: Card[], files: string[], ex
       if (da) {
         da.accesses++;
         if (a.columns?.length) da.withColumns++;
+        else da.noColumns.push({ table: a.to, line: fileOfEvidence(a.evidence)!.line });
       }
     } else if (a.verb === "calls" && da) da.calls++;
     if (a.call && da) {
@@ -221,19 +256,24 @@ export function createCodeIndex(graph: Graph, cards: Card[], files: string[], ex
       // Dedup with a Set (H9, dec. 303): before, a linear search per edge, quadratic on a heavily called endpoint.
       if (!alreadyCalls.has(`${a.endpoint}\u0000${k}`)) {
         alreadyCalls.add(`${a.endpoint}\u0000${k}`);
-        list.push({ key: k, evidence: a.evidence });
+        list.push({ key: k, evidence: a.evidence, ...declaredBy(a) });
       }
       callEndpoint.set(a.endpoint, list);
     }
-    if (a.verb !== "reads_from" && a.verb !== "writes_to") continue;
+    const isAccess = a.verb === "reads_from" || a.verb === "writes_to";
+    if (!isAccess && (a.endpoint || (a.verb !== "calls" && a.verb !== "publishes_to" && a.verb !== "consumes_from"))) continue;
     const m = /^([^#]+)#L(\d+)/.exec(a.evidence);
     const e = m ? structure.get(m[1]!) : undefined;
     const s = e ? lineSymbol(e, Number(m![2])) : null;
     const k = s ? key(m![1]!, s.name) : a.evidence;
+    if (!isAccess) {
+      outside.push({ key: k, verb: a.verb, to: a.to, evidence: a.evidence, ...declaredBy(a) });
+      continue;
+    }
     const touchList = tableTouch.get(a.to) ?? [];
     if (!alreadyTouches.has(`${a.to}\u0000${k}\u0000${a.verb}`)) {
       alreadyTouches.add(`${a.to}\u0000${k}\u0000${a.verb}`);
-      touchList.push({ key: k, verb: a.verb, evidence: a.evidence });
+      touchList.push({ key: k, verb: a.verb, evidence: a.evidence, ...declaredBy(a) });
     }
     tableTouch.set(a.to, touchList);
   }
@@ -275,10 +315,13 @@ export function createCodeIndex(graph: Graph, cards: Card[], files: string[], ex
   }
   const joinedCalls = [...joined.values()].sort((a, b) => cmp(a.evidence, b.evidence));
   pendingCalls.sort((a, b) => cmp(a.evidence, b.evidence) || cmp(a.reference, b.reference));
-  return { ...(previousIndex.length ? { previousIndex: previousIndex.sort(cmp) } : {}), cards: new Map(cards.map((f) => [f.id, f])), dependencies: graphDependencies(graph, cards), structure: structure, walker: walker, commits, dirty: dirty, roots: roots, current: {}, callers: callers, use: use, noReferences: withoutReferences, byName: byName, handler: handler, wrappers: wrappers, wrappedVia: wrapsBy, accesses: accesses, endpointCall: callEndpoint, touchTable: tableTouch, pendingCalls: pendingCalls, byFile: byFile, joinedCalls: joinedCalls, callFields: callFields, noFields: withoutFields };
+  return { ...(previousIndex.length ? { previousIndex: previousIndex.sort(cmp) } : {}), cards: new Map(cards.map((f) => [f.id, f])), dependencies: graphDependencies(graph, cards), structure: structure, walker: walker, commits, dirty: dirty, dirtyFiles, roots: roots, current: {}, callers: callers, use: use, noReferences: withoutReferences, byName: byName, handler: handler, wrappers: wrappers, wrappedVia: wrapsBy, accesses: accesses, endpointCall: callEndpoint, outside, touchTable: tableTouch, pendingCalls: pendingCalls, byFile: byFile, joinedCalls: joinedCalls, callFields: callFields, noFields: withoutFields };
 }
 
-/** Reads the current HEAD of each indexed clone, to warn if the index fell behind. Cheap: a few `.git` reads. */
+/**
+ * Reads the current HEAD of each indexed clone and what changed in it since the index, committed or not. Two git commands per
+ * repo, all at once: about 40 ms with 2,400 files.
+ */
 export async function updateHeads(ix: CodeIndex, rootBrain: string): Promise<void> {
   const current: Record<string, string> = {};
   for (const [repo, r] of Object.entries(ix.roots)) {
@@ -286,13 +329,14 @@ export async function updateHeads(ix: CodeIndex, rootBrain: string): Promise<voi
     if (c) current[repo] = c;
   }
   ix.current = current;
+  ix.changes = await changesOfRepos(rootBrain, Object.entries(ix.roots).flatMap(([repo, root]) => (ix.commits[repo] ? [{ repo, root, commit: ix.commits[repo]!, uncommitted: ix.dirtyFiles?.[repo] }] : [])));
 }
 
-/** Stale index notices: the clone advanced (or changed branch) since it was indexed. */
+/** Stale index notices: the clone advanced (or changed branch) since it was indexed. Not if the code is the same (a merge that brings nothing). */
 export function indexNotices(ix: CodeIndex): string[] {
   return (ix.oldGraph ? [ix.oldGraph] : []).concat(Object.keys(ix.commits)
     .sort(cmp)
-    .filter((r) => ix.current[r] && ix.current[r] !== ix.commits[r])
+    .filter((r) => ix.current[r] && ix.current[r] !== ix.commits[r] && ix.changes?.[r]?.size !== 0)
     .map((r) => `outdated index: ${r} was indexed at ${short(ix.commits[r]!)} and the clone is at ${short(ix.current[r]!)}; lines may not match (run \`flowbrain index\` and \`flowbrain compile\`)`)
     .concat(Object.keys(ix.dirty ?? {}).sort(cmp).map((r) => `index of ${r} includes ${ix.dirty[r]} uncommitted changes on top of ${ix.commits[r] ? short(ix.commits[r]!) : "an unknown commit"}`))
     .concat((ix.previousIndex ?? []).map((r) => `index made by an older FlowBrain: ${r} does not show external effects (SDKs, libraries, third-party APIs), the error path (calls made only when something fails show as flow steps) nor the wrapping of endpoints (middleware, guards, validation) and may miss what newer parsers read; run \`flowbrain sync\` (or \`flowbrain brains apply\`) before analyzing`))
@@ -301,15 +345,15 @@ export function indexNotices(ix: CodeIndex): string[] {
 
 // ------------------------------------------------------------------ utilities
 
-function index(ctx: Context): CodeIndex {
+export function index(ctx: Context): CodeIndex {
   if (!ctx.code) throw new QueryError("invalid_parameter", "there is no code index: run `flowbrain index <repo>` and `flowbrain compile`");
   return ctx.code;
 }
 const short = (c: string) => c.slice(0, 12);
-const versions = (ix: CodeIndex) => Object.fromEntries(Object.entries(ix.commits).map(([r, c]) => [r, short(c)]));
+export const versions = (ix: CodeIndex) => Object.fromEntries(Object.entries(ix.commits).map(([r, c]) => [r, short(c)]));
 const name = (ctx: Context, id: string) => ctx.node.get(id)?.name ?? id;
 /** `repo:path#Class.method` + line → as an evidence cites it: `Class.method @ repo:path#Ln`. */
-const cites = (ix: CodeIndex, k: string, line?: number) => {
+export const cites = (ix: CodeIndex, k: string, line?: number) => {
   const { file: file, symbol: symbol } = parts(k);
   const l = line ?? ix.structure.get(file)?.symbols.find((s) => s.name === symbol)?.line;
   return `${symbol} @ ${file}${l ? `#L${l}` : ""}`;
@@ -337,7 +381,7 @@ export function adjustList<T extends Record<string, unknown>>(r: T, fields: (key
   return (omitted ? { ...copy, truncated: true, omitted: omitted } : copy) as T & { truncated?: true; omitted?: number };
 }
 
-function resolveEndpoints(ctx: Context, ref: string): string[] {
+export function resolveEndpoints(ctx: Context, ref: string): string[] {
   if (ctx.node.get(ref)?.type === "endpoint") return [ref];
   const m = ENDPOINT_REF.exec(ref);
   const method = m ? m[1]! : null;
@@ -355,7 +399,7 @@ function resolveEndpoints(ctx: Context, ref: string): string[] {
 }
 
 /** Symbol by `repo:path#Symbol`, `path#Symbol` or name (`Class.method`, `function`, `Class` → all its methods). */
-function resolveSymbol(ix: CodeIndex, ref: string): string[] {
+export function resolveSymbol(ix: CodeIndex, ref: string): string[] {
   const withFile = /^(.+)#([^#]+)$/.exec(ref);
   let keys: string[];
   if (withFile) {
@@ -407,13 +451,50 @@ function endpointsWrapped(ix: CodeIndex, ea: ReturnType<typeof wrapperEntries>):
   return [...ix.wrappers].filter(([, ws]) => ws.some((w) => evs.has(`${w.name}\u0000${w.evidence}`))).map(([ep]) => ep).sort(cmp);
 }
 
-function suggestions(ix: CodeIndex, ref: string): string[] {
+export function suggestions(ix: CodeIndex, ref: string): string[] {
   const q = normalize(ref.replace(/^.*#/, ""));
   return [...ix.byName.keys()].filter((n) => normalize(n).includes(q)).sort(cmp).slice(0, 8);
 }
 
 const BEFORE_REPEATS = "already walked: touches summarizes what it touched (itself and what it calls)";
 const touch = (t: { verb: string; to: string; endpoint: string | null; noPage?: true }) => `${t.verb} ${t.endpoint ?? t.to}${t.noPage ? " (table without a page in the brain)" : ""}`;
+/** What a comment explains about some code, with where it is written and the document of the decision it cites. */
+export interface Why {
+  of?: string;
+  why: string;
+  ev: string;
+  doc?: string;
+}
+type Reason = NonNullable<FileStructure["reasons"]>[number];
+const docOf = (file: string, r: Reason) => (r.doc ? `${file.slice(0, file.indexOf(":"))}:${r.doc}` : null);
+/** The reasons written in a file, about the whole of it or about the code `about` picks. */
+function whyIn(ix: CodeIndex, file: string, about: (of: string | undefined) => boolean = () => true): Why[] {
+  return (ix.structure.get(file)?.reasons ?? []).filter((r) => about(r.of)).map((r) => ({ ...(r.of ? { of: r.of } : {}), why: r.text, ev: `${file}#L${r.line}`, ...(r.doc ? { doc: docOf(file, r)! } : {}) }));
+}
+/** The reasons about some symbols: their own, those of their class and those of their file. */
+function whyOf(ix: CodeIndex, keys: string[]): { why?: Why[] } {
+  const byFile = new Map<string, Set<string>>();
+  for (const k of keys) {
+    const { file, symbol } = parts(k);
+    const names = byFile.get(file) ?? byFile.set(file, new Set()).get(file)!;
+    names.add(symbol).add(symbol.replace(/\.[^.]*$/, ""));
+  }
+  const why = [...byFile].flatMap(([file, names]) => whyIn(ix, file, (of) => of === undefined || names.has(of)));
+  return why.length ? { why } : {};
+}
+/** The steps of a walk, each with the reasons of its method and, the first time a class appears, those of the class. */
+const stepper = (ix: CodeIndex) => {
+  const seen = new Set<string>();
+  return (p: Step) => {
+    const file = p.evidence.replace(/#L\d+$/, ""), cls = p.symbol.includes(".") ? p.symbol.replace(/\.[^.]*$/, "") : null;
+    const why = [p.symbol, cls].flatMap((name) => {
+      if (name === null || seen.has(key(file, name))) return [];
+      seen.add(key(file, name));
+      return (ix.structure.get(file)?.reasons ?? []).filter((r) => r.of === name).map((r) => `L${r.line}${name === cls ? ` (${cls})` : ""}: ${r.text}${r.doc ? ` → ${docOf(file, r)}` : ""}`);
+    });
+    return { ...step(ix, p), ...(why.length ? { why } : {}) };
+  };
+};
 const step = (ix: CodeIndex, p: Step) => ({
   // `n`: the indentation of the tree (who expanded first); `depth`: the minimum distance from the start (dec. 281).
   n: p.level,
@@ -506,6 +587,8 @@ export function feature(ctx: Context, p: FeatureParams) {
       cases: (f.tests ?? []).reduce((n, t) => n + t.cases.length, 0),
       list: [...(f.tests ?? [])].sort((a, b) => b.cases.length - a.cases.length || cmp(a.file, b.file)).map((t) => ({ file: t.file, cases: t.cases.length, by: t.by, examples: t.cases.slice(0, 5).map((c) => `${c.name} (L${c.line})`) })),
     },
+    // Why its code is like that, in the words of its comments (dec. 396).
+    ...((why) => (why.length ? { why } : {}))([...ix.structure.keys()].filter((file) => f.code.some((c) => isWithin(file, c))).sort(cmp).flatMap((file) => whyIn(ix, file))),
     // Requirements declared in its page: `specs(feature)` gives the detail.
     specs: specsSummary(f),
     exposes: f.exposes.map((ep) => {
@@ -530,7 +613,7 @@ export function feature(ctx: Context, p: FeatureParams) {
     ],
     index: versions(ix),
   };
-  return adjustList(res, ["sharedDomain", "dataVia", "consume", "screens", "exposes", "data"], p.budget_tokens);
+  return adjustList(res, ["why", "sharedDomain", "dataVia", "consume", "screens", "exposes", "data"], p.budget_tokens);
 }
 
 // ------------------------------------------------------------------ specs
@@ -577,13 +660,12 @@ function cardCases(f: Card) {
   return { cases: cases, noCase: cardSpecs.filter((e) => !used.has(e.id)) };
 }
 
-/** Test cases of the feature that no spec names (neither by case nor by whole file). */
-function specWithoutCases(f: Card) {
-  const integers = new Set<string>();
-  const named = new Set<string>();
-  for (const e of f.specs ?? []) for (const t of e.tests) t.line === undefined ? integers.add(t.file) : named.add(`${t.file}#${t.line}`);
-  return (f.tests ?? []).flatMap((t) => (integers.has(t.file) ? [] : t.cases.filter((c) => !named.has(`${t.file}#${c.line}`)).map((c) => ({ file: t.file, case: c.name, line: c.line }))));
-}
+/** What each feature does and no rule names: its loose tests, and the endpoints and screens no rule reaches. */
+const unspecifiedOf = (ctx: Context, ix: CodeIndex) =>
+  unspecified([...ix.cards.values()], (id) => {
+    const ev = ctx.node.get(id)?.attributes["evidence"];
+    return typeof ev === "string" ? ev : null;
+  });
 
 /**
  * Rules an agent could not close with a test, separated as the screen sees them: `toDecide` (the code does not
@@ -619,6 +701,7 @@ function specsSummary(f: Card) {
 
 const HOW_TO_COMPLETE = "Specifications are written in `specs` of the feature page (product/feat-*.md). The guide to deduce them from the code and the tests: `flowbrain specs --guide`.";
 const HOW_TO_GROUP = "Some specifications are in no use case: group them in `cases` of the page (name of what someone does, who, and the ids of its specifications). The guide: `flowbrain specs --guide`.";
+const HOW_TO_LINK = "Some tests (`casesWithoutSpec`) or ways into the code (`entriesWithoutSpec`) are in no use case: link each one to a rule of a use case that already exists, or say in `technical` why it is not a requirement. Never create a use case for this. The guide: `flowbrain specs --guide`.";
 const HOW_TO_FINDINGS = "Some rules have a `finding` (finding): the agent that tried to test them found that the code does not satisfy them (`code_does_not_comply`) or that they cannot be tested without touching the code (`not_testable`). Without `decision`, a person decides; with `rule_wrong`, fix the rule text (or delete it) with /flowbrain-specs and delete the finding; with `code_wrong`, it is development work: don't fix it here. The product code is never changed from a test request.";
 const HOW_TO_FIX = "A person marked use cases or specifications as wrong (`problem`): fix the case or the specification according to what it says and delete `problem` from the page.";
 
@@ -634,12 +717,13 @@ export function specs(ctx: Context, p: SpecsParams = {}) {
 
   if (!p.feature) {
     const cards = [...ix.cards.values()];
+    const un = unspecifiedOf(ctx, ix);
     const rows = cards
       .map((f) => {
         const passing = (f.specs ?? []).filter(passes);
         const cases = (f.tests ?? []).reduce((n, t) => n + t.cases.length, 0);
         const caseInfo = cardCases(f);
-        return { id: f.id, name: name(ctx, f.id), useCases: caseInfo.cases.length, metCases: caseInfo.cases.filter((c) => c.status === "met").length, ...(caseInfo.cases.some((c) => c.problem) ? { casesWithProblem: caseInfo.cases.filter((c) => c.problem).length } : {}), ...((f.specs ?? []).some((e) => e.problem) ? { specsWithProblem: (f.specs ?? []).filter((e) => e.problem).length } : {}), specsWithoutCase: caseInfo.noCase.length, specs: passing.length, confirmed: passing.filter((e) => e.status === "confirmed").length, noTest: passing.filter((e) => withoutVerify(e)).length, testCases: cases, casesWithoutSpec: specWithoutCases(f).length };
+        return { id: f.id, name: name(ctx, f.id), useCases: caseInfo.cases.length, metCases: caseInfo.cases.filter((c) => c.status === "met").length, ...(caseInfo.cases.some((c) => c.problem) ? { casesWithProblem: caseInfo.cases.filter((c) => c.problem).length } : {}), ...((f.specs ?? []).some((e) => e.problem) ? { specsWithProblem: (f.specs ?? []).filter((e) => e.problem).length } : {}), specsWithoutCase: caseInfo.noCase.length, specs: passing.length, confirmed: passing.filter((e) => e.status === "confirmed").length, noTest: passing.filter((e) => withoutVerify(e)).length, testCases: cases, casesWithoutSpec: un.get(f.id)!.tests.length, ...(un.get(f.id)!.entries.length ? { entriesWithoutSpec: un.get(f.id)!.entries.length } : {}) };
       })
       .filter((x) => !p.with_problem || x.casesWithProblem || x.specsWithProblem)
       .sort((a, b) => b.specs - a.specs || b.testCases - a.testCases || cmp(a.id, b.id));
@@ -674,7 +758,7 @@ export function specs(ctx: Context, p: SpecsParams = {}) {
   }
 
   const f = resolveFeat(ctx, ix, p.feature);
-  const loose = specWithoutCases(f);
+  const un = unspecifiedOf(ctx, ix).get(f.id)!;
   const caseInfo = cardCases(f);
   const useCaseOf = new Map<string, string>();
   caseInfo.cases.forEach((c) => c.theirs.forEach((e) => useCaseOf.set(e.id, c.id)));
@@ -705,12 +789,21 @@ export function specs(ctx: Context, p: SpecsParams = {}) {
     ...(caseInfo.noCase.length ? { specsWithoutCase: caseInfo.noCase.map((e) => e.id) } : {}),
     specs: list,
     // Test cases that verify no declared spec: either it is missing to write it, or it is missing to join them.
-    casesWithoutSpec: { total: loose.length, list: loose.slice(0, 40).map((c) => `${c.file}::${c.case} (L${c.line})`) },
+    casesWithoutSpec: { total: un.tests.length, list: un.tests.map((c) => `${c.file}::${c.case} (L${c.line})`) },
+    ...(un.elsewhere.length ? { casesOfAnotherFeature: un.elsewhere.map((c) => `${c.file}::${c.case} (L${c.line}) → ${c.feature}/${c.rule}`) } : {}),
+    // Ways into its code that no rule reaches: what the product already does and no use case says.
+    ...(un.entries.length ? { entriesWithoutSpec: un.entries.map((e) => ({ id: e.id, kind: e.kind, ...(e.evidence ? { evidence: e.evidence } : {}), ...(e.tests ? { testFiles: e.tests } : {}) })) } : {}),
+    ...(un.unread.length ? { entriesUnread: un.unread } : {}),
+    ...(un.technical.length ? { technical: un.technical } : {}),
+    ...(un.technicalLost.length ? { technicalNotFound: un.technicalLost } : {}),
     notices: [
       ...((f.specs ?? []).length === 0 ? [HOW_TO_COMPLETE] : []),
       ...(caseInfo.noCase.length ? [HOW_TO_GROUP] : []),
       ...(caseInfo.cases.some((c) => c.problem) || (f.specs ?? []).some((e) => e.problem) ? [HOW_TO_FIX] : []),
       ...((f.specs ?? []).some((e) => e.finding) ? [HOW_TO_FINDINGS] : []),
+      ...((f.specs ?? []).length && (un.tests.length || un.entries.length) ? [HOW_TO_LINK] : []),
+      ...(un.unread.length ? ["`entriesUnread`: what these endpoints execute is unknown or was cut, so it cannot be said whether a rule reaches them"] : []),
+      ...(un.recompile ? ["compiled by an older version: run `flowbrain compile` to know which screens no rule reaches"] : []),
       ...((f.specs ?? []).some((e) => e.broken.length) ? ["there are references the index no longer finds (`broken`): a moved file or a renamed test case; fix them in the page"] : []),
       ...indexNotices(ix),
     ],
@@ -729,6 +822,8 @@ export interface WalkParams {
 }
 
 export type WalkStep = ReturnType<typeof step> & {
+  /** Why its method, or its class, is like that, in the words of its comments. */
+  why?: string[];
   /** The step runs in another brain: it is what the endpoint called over HTTP executes there. */
   brain?: string;
   /** On the first step of another brain: the wrapper of the endpoint that was reached (guards, validation). */
@@ -742,7 +837,7 @@ export type WalkStep = ReturnType<typeof step> & {
  */
 export interface WalkCrossings {
   /** Calls of this brain that an endpoint of another serves, by their evidence (`repo:path#Ln`). */
-  outgoing: Map<string, { brain: string; endpoint: string }>;
+  outgoing: Map<string, { brain: string; endpoint: string; unconfirmed?: true }>;
   /** What that endpoint executes in its brain, already as steps of `walk`; or why it cannot be followed. */
   follow(brain: string, endpoint: string): { steps: WalkStep[]; wrappedBy?: string[] } | { notFollowed: UnfollowedCrossing };
   /**
@@ -756,6 +851,7 @@ export interface WalkCrossings {
  * walked further up (two services that call each other); or its walk did not come out (nobody was found to serve it).
  */
 export type UnfollowedCrossing = "uncompiled" | "in_progress" | "no_walk";
+const unconfirmedNotice = (target: string) => `${target} is probable, not confirmed: no declared connection says this call goes there`;
 const unfollowedNotice = (target: string, brain: string, reason: UnfollowedCrossing) =>
   reason === "uncompiled"
     ? `calls ${target}, but brain ${brain} could not be loaded (not compiled): what that endpoint executes there is unknown, not empty`
@@ -793,6 +889,7 @@ function withCrossings(ix: CodeIndex, steps: WalkStep[], x: WalkCrossings | unde
     const m = /^([^#]+)#L(\d+)/.exec(ev);
     if (m) byFile.set(m[1]!, [...(byFile.get(m[1]!) ?? []), { line: Number(m[2]), target: `${d.brain}/${d.endpoint}` }]);
   }
+  const confirmed = new Set([...x.outgoing.values()].filter((d) => !d.unconfirmed).map((d) => `${d.brain}/${d.endpoint}`));
   const out: WalkStep[] = [];
   // The endpoints of other brains already expanded in this walk: their first step and what their whole walk touched.
   const facts = new Map<string, { first: WalkStep; touches: string[] }>();
@@ -844,7 +941,7 @@ function withCrossings(ix: CodeIndex, steps: WalkStep[], x: WalkCrossings | unde
       r.steps.forEach((h, i) => extra.push({ ...h, n: p.n + 1 + h.n, depth: p.depth + h.depth, brain: h.brain ?? brain, ...(i === 0 ? { via, ...(r.wrappedBy?.length ? { wrappedBy: r.wrappedBy } : {}) } : {}) }));
     }
     // "No table access was detected" was already removed; what could not be followed is added to the step's notice.
-    const notices = [...own, ...notFollowed];
+    const notices = [...own, ...targets.filter((d) => !confirmed.has(d)).map(unconfirmedNotice), ...notFollowed];
     out.push({ ...rest, touches: touches, ...(notices.length ? { notice: notices.join("; ") } : {}) });
     if (extra.length) open.push({ n: p.n, extra });
   }
@@ -871,7 +968,7 @@ export function walk(ctx: Context, p: WalkParams) {
       const r = ix.walker.fromEndpoint(ep, extra);
       // The wrapper (middleware, guards, validation) runs before the handler: it goes apart from the steps.
       const env = ix.wrappers.get(ep);
-      return { start: ep, handler: h ? cites(ix, key(h.file, h.symbol)) : null, ...(env ? { wrappedBy: env.map(compactWrapper) } : {}), steps: r.steps.map((x) => step(ix, x)), ...(r.truncated ? { truncated: true as const } : {}) };
+      return { start: ep, handler: h ? cites(ix, key(h.file, h.symbol)) : null, ...(env ? { wrappedBy: env.map(compactWrapper) } : {}), steps: r.steps.map(stepper(ix)), ...(r.truncated ? { truncated: true as const } : {}) };
     });
   } else {
     const keys = resolveSymbol(ix, p.from).filter((k) => ix.structure.get(parts(k).file)?.symbols.some((s) => s.name === parts(k).symbol && s.type !== "class"));
@@ -883,7 +980,7 @@ export function walk(ctx: Context, p: WalkParams) {
       const { file: file, symbol: symbol } = parts(k);
       const r = ix.walker.fromSymbol(file, symbol, 0, extra);
       const ea = wrapperEntries(ix, [k]);
-      return { start: k, handler: cites(ix, k), ...(ea.length ? { wrapsTarget: ea } : {}), steps: r.steps.map((x) => step(ix, x)), ...(r.truncated ? { truncated: true as const } : {}) };
+      return { start: k, handler: cites(ix, k), ...(ea.length ? { wrapsTarget: ea } : {}), steps: r.steps.map(stepper(ix)), ...(r.truncated ? { truncated: true as const } : {}) };
     });
   }
   // Unresolved calls are searched in the steps of this brain; then what crosses to another enters.
@@ -927,7 +1024,7 @@ type ScreenAttributes = {
  * Screen by id, by `screen /path`, by a front path that matches a screen (and no endpoint),
  * or by its component's name. `null` if the reference does not look like a screen.
  */
-function resolveScreen(ctx: Context, ref: string): GraphNode | null {
+export function resolveScreen(ctx: Context, ref: string): GraphNode | null {
   const n = ctx.node.get(ref);
   if (n) return n.type === "screen" ? n : null;
   const screens = ctx.graph.nodes.filter((x) => x.type === "screen");
@@ -966,7 +1063,7 @@ function screenWalk(ctx: Context, ix: CodeIndex, n: GraphNode, extra?: ExtraTouc
     truncated ||= r.truncated;
   }
   // The screen is 0 and each start component (it and what wraps it), 1 (dec. 281).
-  const steps = withDepth(raw, 1).map((x) => step(ix, x));
+  const steps = withDepth(raw, 1).map(stepper(ix));
   const notices = [
     ...(a.components.length > 1 ? [`route ${a.path} is declared ${a.components.length} times: all its components are walked`] : []),
     ...(a.components.length === 0 ? ["the screen component was not found"] : []),
@@ -1105,6 +1202,7 @@ export function whoCalls(ctx: Context, p: WhoCallsParams) {
   const withoutStartCaller = !calls.length && !endpoints.length && !ea.length ? withoutKnownCaller(ix, start) : [];
   const res = {
     symbol: start.map((k) => cites(ix, k)),
+    ...whyOf(ix, start),
     endpoints,
     features: [...feats].sort(cmp),
     consumersOfThoseEndpoints: consumers.filter((f) => !feats.has(f)).sort(cmp),
@@ -1125,7 +1223,7 @@ export function whoCalls(ctx: Context, p: WhoCallsParams) {
     ],
     index: versions(ix),
   };
-  return adjustList(res, ["calls", "byHttp", "consumersOfThoseEndpoints", "endpoints"], p.budget_tokens);
+  return adjustList(res, ["why", "calls", "byHttp", "consumersOfThoseEndpoints", "endpoints"], p.budget_tokens);
 }
 
 /** Impact of a wrapper that is not a symbol of the repo (`cors`, `isAuthed` written inline, `auth:sanctum`). */
@@ -1278,6 +1376,7 @@ function symbolImpact(ctx: Context, ix: CodeIndex, keys: string[], budget: numbe
   const ea = wrapperEntries(ix, keys);
   const res = {
     symbol: keys.map((k) => cites(ix, k)),
+    ...whyOf(ix, keys),
     summary: piecesSummary(affected),
     endpoints: ids.filter((k) => ctx.node.get(k)?.type === "endpoint").sort(cmp),
     features: ids.filter((k) => ctx.node.get(k)?.type === "feat").sort(cmp),
@@ -1291,7 +1390,7 @@ function symbolImpact(ctx: Context, ix: CodeIndex, keys: string[], budget: numbe
     index: versions(ix),
     note: "it is a code symbol: impact = who calls it or names it (types, constants) and, from the endpoints, wrapped endpoints and features reached, the graph impact; `who_calls` lists only the calls, line by line",
   };
-  return adjustList(res, ["affected", "endpoints", "features"], budget);
+  return adjustList(res, ["why", "affected", "endpoints", "features"], budget);
 }
 
 /** The layer of a graph node that is code (a file, a component, a test), by its path; nothing if it is not. */
@@ -1358,6 +1457,8 @@ export function impactOf(ctx: Context, p: ImpactParams) {
     piece: id,
     type: ctx.node.get(id)?.type ?? "",
     ...nodeLayer(ctx, id),
+    // Of an endpoint, why the method that serves it is like that; of a file, everything it explains.
+    ...(ix.structure.has(id) ? ((why) => (why.length ? { why } : {}))(whyIn(ix, id)) : whyOf(ix, [ix.walker.handler(id)].flatMap((h) => (h ? [key(h.file, h.symbol)] : [])))),
     // Counts up front, even if the lists come in pages: by piece type, by layer (those of code) and by depth.
     summary: piecesSummary(affected),
     features: affected.filter((a) => a.type === "feat"),
@@ -1369,7 +1470,7 @@ export function impactOf(ctx: Context, p: ImpactParams) {
     notices: [...(affected.length ? [] : [`nothing depends on this piece in the graph${dependsOf.length ? "; `dependsOn` lists what affects it if it changes" : ""}`]), ...indexNotices(ix)],
     index: versions(ix),
   };
-  return adjustList(res, ["dependsOn", "technical", "touchedBy", "columns", "features"], p.budget_tokens);
+  return adjustList(res, ["why", "dependsOn", "technical", "touchedBy", "columns", "features"], p.budget_tokens);
 }
 
 // ------------------------------------------------------------------ risk of a change
@@ -1622,7 +1723,55 @@ export interface DriftParams {
    * appear among those nobody calls; it goes apart, in `intentionallyUnused`. Without this, the context's.
    */
   notProduct?: readonly NotProductMark[];
+  /** Calls to services outside the project (`externalCalls`), by their evidence: they are not drift. */
+  external?: ExternalCalls | undefined;
   budget_tokens?: number | null;
+}
+
+/** The calls that go outside the project, by their evidence: which service each one goes to (dec. 374). */
+export type ExternalCalls = ReadonlyMap<string, External>;
+export function externalCalls(ctx: Context, brain: string, externals: readonly External[]): ExternalCalls {
+  const out = new Map<string, External>();
+  if (externals.some((x) => x.of.brain === brain)) for (const l of ctx.code?.pendingCalls ?? []) {
+    const x = l.call ? externalOf(externals, brain, l.from, l.call) : null;
+    if (x) out.set(l.evidence, x);
+  }
+  return out;
+}
+
+/** What a person answered about the calls of a brain: the ones to an external service, and any other answer, by evidence. */
+export function answeredCalls(ctx: Context, brain: string, registry: { external: readonly External[]; said: readonly SaidOfBase[] }): { external: ExternalCalls; said: ReadonlyMap<string, string> } {
+  const external = externalCalls(ctx, brain, registry.external), said = new Map<string, string>();
+  for (const l of registry.said.some((x) => x.of.brain === brain) ? ctx.code?.pendingCalls ?? [] : []) {
+    const x = l.call && !external.has(l.evidence) ? registry.said.find((y) => y.of.brain === brain && y.of.svc === l.from && y.base === l.call!.base) : undefined;
+    if (x) said.set(l.evidence, x.answer);
+  }
+  return { external, said };
+}
+
+/** Who uses a symbol, according to the index: who calls or names it, and which endpoints and screens end up there. */
+export interface UsedBy {
+  /** Who calls or names it directly, as symbol keys (`repo:path#Name`); the tests apart. */
+  callers: string[];
+  tests: string[];
+  endpoints: string[];
+  screens: string[];
+}
+const usedByEntries = new WeakMap<Context, UsedByEntry>();
+export function usedBySymbol(ctx: Context, symbol: string): UsedBy {
+  const ix = index(ctx);
+  let e = usedByEntries.get(ctx);
+  if (!e) {
+    const screensOf = new Map<string, string[]>(), add = (k: string, id: string) => void (screensOf.get(k) ?? screensOf.set(k, []).get(k)!).push(id);
+    for (const n of ctx.graph.nodes) if (n.type === "screen") for (const c of screenRoots(n.attributes as { components?: string[] })) add(c, n.id);
+    for (const x of ctx.graph.edges) if (x.verb === "calls" && x.endpoint && ctx.node.get(x.from)?.type === "screen") add(x.endpoint, x.from);
+    const code = codeImpactEntry(ctx, ix);
+    e = { ascends: code.ascends, class: code.class, handles: (k) => ix.handler.get(k) ?? [], screensOf: (k) => screensOf.get(k) ?? [] };
+    usedByEntries.set(ctx, e);
+  }
+  // The ways down are for the viewer: here, `walk` and `traceability` give them whole.
+  const { routes: _, ...used } = usedBy(symbol, e);
+  return used;
 }
 
 /** What crosses brains, seen from one: it comes from the registry's crossings (the same rule as `impact` and `connections`). */
@@ -1630,7 +1779,7 @@ export interface CrossDrift {
   /** Brains with active communication with this one. */
   neighbors: string[];
   /** Calls of this brain that an endpoint of another serves, by their evidence. */
-  outgoing: Map<string, { brain: string; endpoint: string }>;
+  outgoing: Map<string, { brain: string; endpoint: string; unconfirmed?: true }>;
   /** Endpoints of this brain that another calls: who (`brain/service`). */
   incoming: Map<string, Set<string>>;
   /** Calls that match endpoints of more than one brain and were joined to none, by their evidence. */
@@ -1827,25 +1976,34 @@ export function drift(ctx: Context, p: DriftParams) {
   const pathOf = (ref: string) => /^(\w+) (?:\$\{[^}]*\})?(\/\S*)$/.exec(ref);
   const pending = ix.pendingCalls.filter((l) => !p.node || l.from === p.node || endpoints.some((n) => svcOf(n.id) === p.node && l.reason.includes(String(n.attributes["path"]))));
   // Those served by another brain, by brain, with an example of each.
-  const outside = new Map<string, { calls: number; endpoints: Set<string>; examples: Array<{ call: string; endpoint: string; ev: string }> }>();
+  const outside = new Map<string, { calls: number; unconfirmed: number; endpoints: Set<string>; examples: Array<{ call: string; endpoint: string; ev: string; unconfirmed?: true }> }>();
   for (const l of pending) {
     const d = x?.outgoing.get(l.evidence);
     if (!d) continue;
-    const v = outside.get(d.brain) ?? outside.set(d.brain, { calls: 0, endpoints: new Set(), examples: [] }).get(d.brain)!;
+    const v = outside.get(d.brain) ?? outside.set(d.brain, { calls: 0, unconfirmed: 0, endpoints: new Set(), examples: [] }).get(d.brain)!;
     v.calls++;
-    if (!v.endpoints.has(d.endpoint) && v.examples.length < 5) v.examples.push({ call: l.reference, endpoint: d.endpoint, ev: l.evidence });
+    if (d.unconfirmed) v.unconfirmed++;
+    if (!v.endpoints.has(d.endpoint) && v.examples.length < 5) v.examples.push({ call: l.reference, endpoint: d.endpoint, ev: l.evidence, ...(d.unconfirmed ? { unconfirmed: true as const } : {}) });
     v.endpoints.add(d.endpoint);
   }
   const disputed = pending.filter((l) => x?.disputed.has(l.evidence)).map((l) => ({ from: l.from, call: l.reference, ev: l.evidence, candidates: x!.disputed.get(l.evidence)! }));
   const withoutEndpoint = pending
-    .filter((l) => (l.reason.startsWith("dynamic base and no known endpoint") || l.reason.startsWith("no known endpoint matches") || l.reason.endsWith("matches only ignoring case") || l.reason.startsWith("endpoint no longer in the contract")) && !x?.outgoing.has(l.evidence) && !x?.disputed.has(l.evidence) && !x?.internal?.has(l.evidence))
+    .filter((l) => (l.reason.startsWith("dynamic base and no known endpoint") || l.reason.startsWith("no known endpoint matches") || l.reason.endsWith("matches only ignoring case") || l.reason.startsWith("endpoint no longer in the contract")) && !x?.outgoing.has(l.evidence) && !x?.disputed.has(l.evidence) && !x?.internal?.has(l.evidence) && !p.external?.has(l.evidence))
     .map((l) => {
       const m = pathOf(l.reference);
       const others = m ? endpoints.filter((n) => pathMatches(String(n.attributes["path"]), normalizePath(m[2]!)) && n.attributes["method"] !== m[1]).map((n) => n.id).sort(cmp) : [];
       return { from: l.from, call: l.reference, ev: l.evidence, ...(others.length ? { existsWithOtherMethod: others } : {}) };
     });
   const ambiguous = pending.filter((l) => l.reason === "several endpoints match").map((l) => ({ from: l.from, call: l.reference, ev: l.evidence, candidates: l.candidates }));
-  const withoutAnalyze = pending.filter((l) => l.reason === "URL without a recognizable path").length;
+  const withoutAnalyze = pending.filter((l) => l.reason === "URL without a recognizable path" && !p.external?.has(l.evidence)).length;
+  const outsideProject = new Map<External, { calls: number; evs: string[] }>();
+  for (const l of pending) {
+    const e = p.external?.get(l.evidence);
+    if (!e) continue;
+    const v = outsideProject.get(e) ?? outsideProject.set(e, { calls: 0, evs: [] }).get(e)!;
+    v.calls++;
+    v.evs.push(l.evidence);
+  }
   const fields = compareFields(ctx, ix, p.node, pending, x);
   const res = {
     ...(p.node ? { node: p.node } : {}),
@@ -1853,11 +2011,12 @@ export function drift(ctx: Context, p: DriftParams) {
     ...(x
       ? {
           connectedTo: x.neighbors,
-          handledInOtherBrains: [...outside.entries()].sort(([a], [b]) => cmp(a, b)).map(([brain, v]) => ({ brain: brain, calls: v.calls, endpoints: v.endpoints.size, examples: v.examples })),
+          handledInOtherBrains: [...outside.entries()].sort(([a], [b]) => cmp(a, b)).map(([brain, v]) => ({ brain: brain, calls: v.calls, ...(v.unconfirmed ? { unconfirmed: v.unconfirmed } : {}), endpoints: v.endpoints.size, examples: v.examples })),
           ...(disputed.length ? { disputedAcrossBrains: disputed } : {}),
           ...(x.internal?.size ? { serviceInternal: pending.filter((l) => x.internal!.has(l.evidence)).length } : {}),
         }
       : {}),
+    ...(outsideProject.size ? { externalServices: [...outsideProject].map(([e, v]) => ({ from: e.of.svc, base: e.by, ...(e.note ? { what: e.note } : {}), calls: v.calls, ev: v.evs })) } : {}),
     ambiguousCalls: ambiguous,
     endpointsWithoutDetectedCalls: withoutCalls,
     ...(withoutUse.length ? { intentionallyUnused: withoutUse } : {}),
@@ -1901,6 +2060,7 @@ function compareFields(ctx: Context, ix: CodeIndex, node: string | undefined, pe
   const reasons = new Map<string, { side: ComparedSide; reason: string; calls: number; types: Set<string>; examples: Array<{ call: string; ev: string }> }>();
   let compared = 0;
   let equal = 0;
+  let sameRouter = 0;
   let grpc = 0;
   const annotate = (side: ComparedSide, reason: string, type: string | undefined, u: (typeof joined)[number]) => {
     const k = `${side}\u0000${reason}`;
@@ -1920,7 +2080,13 @@ function compareFields(ctx: Context, ix: CodeIndex, node: string | undefined, pe
       grpc++;
       continue;
     }
-    const r = compareCall(ix.callFields.get(u.ev), u.contract, method);
+    const sent = fieldsOfCall(ix.callFields, u.ev, u.endpoint);
+    // tRPC: the client is typed with the server's own router. There are not two contracts to compare.
+    if (sent?.router) {
+      sameRouter++;
+      continue;
+    }
+    const r = compareCall(sent, u.contract, method);
     for (const n of r.notComparable) annotate(n.side, n.reason, n.type, u);
     if (!r.compared) continue;
     compared++;
@@ -1939,6 +2105,7 @@ function compareFields(ctx: Context, ix: CodeIndex, node: string | undefined, pe
   const summary = {
     ...(reposFieldsWithout.length ? { reposWithoutFields: reposFieldsWithout } : {}),
     joinedCalls: joined.length,
+    ...(sameRouter ? { sameRouter } : {}),
     compared: compared,
     noDifferences: equal,
     withDifferences: differ.length,
@@ -1951,6 +2118,7 @@ function compareFields(ctx: Context, ix: CodeIndex, node: string | undefined, pe
   const notices = [
     ...(withoutFields.length ? [`the index of ${withoutFields.join(", ")} does not include call fields (indexed before they were recorded): run \`flowbrain index\` so \`drift\` compares them`] : []),
     ...(joined.length ? ["fields are compared at the top level of the object (not inside `data`), by name; a side without a type or shape shows up in `fields.notComparable`, not as a match"] : []),
+    ...(sameRouter ? [`${sameRouter} linked tRPC ${sameRouter === 1 ? "call is" : "calls are"} typed with the server's router: both sides share one contract and the project's type check guarantees it (\`fields.sameRouter\`), so ${sameRouter === 1 ? "it is" : "they are"} not compared field by field`] : []),
     ...(grpc ? [`${grpc} linked gRPC ${grpc === 1 ? "call is" : "calls are"} not compared by fields: messages live in the \`.proto\` and the index does not read what the client builds`] : []),
     ...(incoming ? ["the fields of calls coming from other brains are compared in the drift of the calling brain"] : []),
   ];
@@ -2267,6 +2435,26 @@ const JS_OR_TS = /\.(?:[cm]?[jt]sx?|vue|svelte)$/;
  * `handler`: `[symbol, endpoint]`. A hook is a `useX` function or constant of JavaScript or TypeScript.
  * `null` without a code index.
  */
+/** Two calls on one line share their evidence: there, the fields of each are kept with its method and the end of its path. */
+export const callKey = (ev: string, method: string, path: string): string => `${ev} ${method} ${path.slice(path.lastIndexOf("/") + 1)}`;
+/** The fields of the call at `ev` that reaches `endpoint` (`svc:METHOD:/path`). `prefix`: what the map puts before the evidence. */
+export function fieldsOfCall<T>(fields: Map<string, T>, ev: string, endpoint: string, prefix = ""): T | undefined {
+  const [, method = "", ...path] = endpoint.split(":");
+  return fields.get(prefix + ev) ?? fields.get(prefix + callKey(ev, method, path.join(":")));
+}
+
+/** For the viewer: each call with what it sends and what its hook gives (`e`: the endpoint of this brain it reaches), and the repos an older FlowBrain indexed. */
+export interface ViewerCalls {
+  calls: Array<{ ev: string; e: string | null } & CallFields>;
+  outdated: string[];
+}
+export function viewerCalls(ctx: Context): ViewerCalls {
+  const ix = ctx.code;
+  if (!ix) return { calls: [], outdated: [] };
+  // First by their key, for the brains they cross to; then the ones that reach an endpoint of this one.
+  return { calls: [...[...ix.callFields].map(([ev, f]) => ({ ev, e: null, ...f })), ...ix.joinedCalls.map((c) => ({ ev: c.evidence, e: c.endpoint, ...fieldsOfCall(ix.callFields, c.evidence, c.endpoint) }))], outdated: ix.previousIndex ?? [] };
+}
+
 export function viewerSymbols(ctx: Context): ViewerCode | null {
   const ix = ctx.code;
   if (!ix) return null;

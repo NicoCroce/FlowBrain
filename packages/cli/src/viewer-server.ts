@@ -1,18 +1,21 @@
 import { saveBitbucket } from "./changes/providers.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readdirSync, realpathSync, statSync } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { QueryError, readRegistry, SIGNALS, type Registry, type Signal } from "@flowbrain/core";
-import { applyBrain, viewerHtml } from "./brains.js";
-import { DRIFT_CLASSES, createAgent, isPageType, REQUEST_TYPES, type Agent, type CodeItem, type RepairItem, type FidelityFile, type DriftClass, type DriftProblem, type RequestFile, type PageItem, type RequestRule, type RequestType } from "./agent.js";
+import { codeSinceIndex, maskSecrets, QueryError, readRegistry, SIGNALS, type CodeSinceIndex, type GapKind, type Registry, type Signal } from "@flowbrain/core";
+import { applyBrain, VIEWER_FILE, viewerHtml } from "./brains.js";
+import { acpAgents } from "./acp.js";
+import { DRIFT_CLASSES, activeBranch, createAgent, isPageType, REQUEST_TYPES, type Agent, type CodeItem, type RepairItem, type FidelityFile, type DriftClass, type DriftProblem, type RequestFile, type PageItem, type RequestRule, type RequestType } from "./agent.js";
 import { acceptDrafts, discardDraft, draftDiff, listDrafts, draftPath } from "./drafts.js";
 import { fileCode, fileDetail, edit, type Edit } from "./editing.js";
-import { L } from "./locale.js";
+import { L, locale } from "./locale.js";
 import { VERSION } from "./init.js";
 import { git } from "./changes/git.js";
 import { createChangesService, type ChangesService } from "./changes/service.js";
+import { indexedFile, specCode } from "./specs-code.js";
 import { createSpecsTests, type SpecsTests } from "./specs-tests.js";
 
 /**
@@ -36,7 +39,7 @@ export const VIEWER_PORT = 4780;
  */
 export const FINGERPRINT: string = VERSION !== "dev" ? VERSION : fingerprintDev();
 
-function fingerprintDev(): string {
+export function fingerprintDev(): string {
   const h = createHash("sha1");
   const packages = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
   const walk = (d: string): void => {
@@ -88,13 +91,13 @@ export interface ViewerServer {
   url(): string;
 }
 
-class ErrorHttp extends Error {
+export class ErrorHttp extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
   }
 }
 
-async function bodyJson(req: IncomingMessage, max = MAX_BODY): Promise<Record<string, unknown>> {
+export async function bodyJson(req: IncomingMessage, max = MAX_BODY): Promise<Record<string, unknown>> {
   if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) throw new ErrorHttp(415, "the body must be application/json");
   const parts: Buffer[] = [];
   let total = 0;
@@ -119,7 +122,25 @@ const requestBrain = (registry: Registry, name: unknown) => {
 };
 
 /** The server, not yet listening. `folder` is the registry's (`.flowbrain`). */
-export function createViewerServer(folder: string, options: { token?: string; agent?: Agent; changes?: ChangesService; specs?: SpecsTests } = {}): ViewerServer {
+/** One project's viewer without its own server: the page and its `/api/…`. The app (`app.ts`) serves several at once. */
+export interface ProjectViewer {
+  folder: string;
+  token: string;
+  answer(req: IncomingMessage, url: URL): Promise<Answer>;
+  /** Builds the page ahead of time, so opening it does not wait. */
+  prepare(): Promise<void>;
+  /** Whether an agent is working on it: closing now would cut it. */
+  busy(): boolean;
+  close(): void;
+}
+
+export interface Answer {
+  status?: number;
+  html?: string;
+  json?: unknown;
+}
+
+export function createProjectViewer(folder: string, options: { token?: string; agent?: Agent; changes?: ChangesService; specs?: SpecsTests; findAgents?: boolean } = {}): ProjectViewer {
   const token = options.token ?? randomBytes(32).toString("hex");
   const folderReal = realPath(folder);
   /** Brains with declarations in `calls.yaml` that have not yet entered the index. */
@@ -134,6 +155,7 @@ export function createViewerServer(folder: string, options: { token?: string; ag
   // The requests the page sends to the agent (Specifications and Unassigned screens). What the agent resolves is noted through
   // the same edit queue, and when a batch finishes the brain's index is updated.
   const agent = options.agent ?? createAgent(() => readRegistry(folder), {
+    ...(options.findAgents ? { found: acpAgents(() => dirname(folderReal)) } : {}),
     apply: async (ed) => inQueue(async () => edit(await readRegistry(folder), ed)),
     reindex: async (name) => {
       await inQueue(async () => {
@@ -147,6 +169,13 @@ export function createViewerServer(folder: string, options: { token?: string; ag
       await changes.projectChanged();
     },
   });
+  // The agents are looked for from the start, so the first page already has them. It never waits long for a slow one.
+  const lookAgents = async () => {
+    let clock: NodeJS.Timeout | undefined;
+    await Promise.race([agent.look(), new Promise((r) => { clock = setTimeout(r, 6_000); })]).catch(() => {});
+    clearTimeout(clock);
+  };
+  void lookAgents();
   // Branches, worktrees and pull requests: it only reads git and the hosts, and runs tests when the person asks.
   const changes = options.changes ?? createChangesService(() => readRegistry(folder));
   // Where the agent writes: the folder of each repo, with the branch it has active now.
@@ -162,27 +191,37 @@ export function createViewerServer(folder: string, options: { token?: string; ag
     })));
     return [...out.values()].map((x) => ({ ...x, brains: x.brains.sort() })).sort((a, b) => (a.name < b.name ? -1 : 1));
   };
-  const port = () => (server.address() as { port: number } | null)?.port ?? 0;
-  const own = () => new Set([`127.0.0.1:${port()}`, `localhost:${port()}`]);
-
-  const tokenValid = (req: IncomingMessage) => {
-    const t = req.headers["x-flowbrain-token"];
-    if (typeof t !== "string" || t.length !== token.length) return false;
-    return timingSafeEqual(Buffer.from(t), Buffer.from(token));
-  };
 
   // The tests of the rules (Specifications): only when the person asks.
   const specs = options.specs ?? createSpecsTests(() => readRegistry(folder));
 
-  async function handle(req: IncomingMessage, url: URL, registry: Registry): Promise<{ status?: number; html?: string; json?: unknown }> {
+  // Building the page of a big project takes seconds: it is kept while no file it comes from changes.
+  let built: { key: string; html: Promise<string | null> } | null = null;
+  async function page(registry: Registry, version?: string): Promise<string | null> {
+    const key = `${locale()} ${version ?? (await filesKey(folder))}`;
+    if (built?.key !== key) {
+      const mine = (built = { key, html: viewerHtml(registry) });
+      mine.html.catch(() => { if (built === mine) built = null; });
+    }
+    return built.html;
+  }
+
+  async function handle(req: IncomingMessage, url: URL, registry: Registry): Promise<Answer> {
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
-      const html = await viewerHtml(registry);
+      // Taken before building: a change while it builds is seen as one by the page, not lost.
+      const version = await filesKey(folder), indexed = (await sinceIndex(registry)).indexed;
+      const html = await page(registry, version);
       if (html === null) throw new ErrorHttp(409, "no brain is compiled: run flowbrain brains apply");
-      const editing = JSON.stringify({ token, unapplied: [...withoutApply].sort(), agent: { unavailable: agent.unavailable(), providers: agent.providers() } }).replace(/</g, "\\u003c");
+      // The page does not wait for the agents to answer (seconds, the first time): its panel asks for them on its own. Only
+      // when none is known yet, because without one the page is drawn without its panel.
+      if (agent.unavailable()) await lookAgents();
+      const editing = JSON.stringify({ token, version, indexed, unapplied: [...withoutApply].sort(), agent: { unavailable: agent.unavailable(), providers: agent.providers(), notes: agent.notes() } }).replace(/</g, "\\u003c");
       return { html: html.replace(DATA_MARK, `<script>window.FLOWBRAIN_EDITING=${editing};</script>\n${DATA_MARK}`) };
     }
     if (!url.pathname.startsWith("/api/")) throw new ErrorHttp(404, "not found");
-    if (!tokenValid(req)) throw new ErrorHttp(403, "the edit token is missing or is not this session's: reload the page");
+    if (!tokenValid(req, token)) throw new ErrorHttp(403, "the edit token is missing or is not this session's: reload the page");
+    // Whoever has just signed in to an agent and asks again is not told the same.
+    if (req.method === "POST" && url.pathname.startsWith("/api/agent") && !url.pathname.endsWith("/cancel")) await lookAgents();
     // The token goes to a file only its owner reads; it is never answered back nor written in a log.
     if (req.method === "POST" && url.pathname === "/api/connections/bitbucket") {
       const b = await bodyJson(req);
@@ -194,7 +233,7 @@ export function createViewerServer(folder: string, options: { token?: string; ag
     if (url.pathname === "/api/changes" || url.pathname.startsWith("/api/changes/")) {
       const what = url.pathname.slice("/api/changes".length), id = url.searchParams.get("id");
       if (req.method === "GET") {
-        if (what === "") return { json: await changes.list(url.searchParams.get("refresh") === "1") };
+        if (what === "") return { json: await changes.list(url.searchParams.get("refresh") === "1", url.searchParams.get("quiet") === "1") };
         if (what === "/detail") return { json: await changes.detail(id) };
         if (what === "/diff") return { json: await changes.diff(id, url.searchParams.get("path"), url.searchParams.get("full") === "1") };
         if (what === "/code") return { json: await changes.code(id, url.searchParams.get("path"), Number(url.searchParams.get("line")) || null) };
@@ -235,9 +274,22 @@ export function createViewerServer(folder: string, options: { token?: string; ag
       }
       throw new ErrorHttp(404, "not found");
     }
+    // The code a rule or a test names, outside a change.
+    if (req.method === "GET" && url.pathname === "/api/specs/code") {
+      const q = url.searchParams;
+      return { json: await specCode(registry, q.get("brain"), q.get("file"), Number(q.get("line")) || null, q.get("test"), q.get("exact") === "1") };
+    }
+    // Whether the brains changed since the page was built, whoever changed them (another agent, the console).
+    if (req.method === "GET" && url.pathname === "/api/version") return { json: { version: await filesKey(folder) } };
+    // Whether the code moved since it was indexed, or someone indexed it again: the notice of the header.
+    if (req.method === "GET" && url.pathname === "/api/stale") return { json: { ...(await sinceIndex(registry)), version: await filesKey(folder) } };
     if (req.method === "GET" && url.pathname === "/api/file") {
       // With content=1, the file's code ("View code" of Unassigned); without it, what can be corrected (Fidelity).
-      if (url.searchParams.get("content") === "1") return { json: await fileCode(registry, url.searchParams.get("brain"), url.searchParams.get("file")) };
+      if (url.searchParams.get("content") === "1") {
+        const code = await fileCode(registry, url.searchParams.get("brain"), url.searchParams.get("file"));
+        // With mask=1, for a prompt that leaves this machine: a secret written in the code does not go with it.
+        return { json: url.searchParams.get("mask") === "1" && "lines" in code ? { ...code, lines: maskSecrets(code.lines.join("\n")).split("\n") } : code };
+      }
       return { json: await fileDetail(registry, url.searchParams.get("brain"), url.searchParams.get("file")) };
     }
     if (req.method === "POST" && url.pathname === "/api/edit") {
@@ -252,7 +304,9 @@ export function createViewerServer(folder: string, options: { token?: string; ag
         }),
       };
     }
-    if (req.method === "GET" && url.pathname === "/api/agent") return { json: { unavailable: agent.unavailable(), providers: agent.providers(), jobs: agent.list(), runs: agent.runs(), folders: await folders(registry) } };
+    // The first answer brings the agents that were still being asked when the page was drawn.
+    if (req.method === "GET" && url.pathname === "/api/agent") await lookAgents();
+    if (req.method === "GET" && url.pathname === "/api/agent") return { json: { unavailable: agent.unavailable(), providers: agent.providers(), notes: agent.notes(), jobs: agent.list(), runs: agent.runs(), folders: await folders(registry) } };
     if (req.method === "POST" && url.pathname === "/api/agent/run") {
       // A batch: rules to test (Specifications, `type` test or no type), files to assign (Unassigned),
       // features, cases and rules to group, write or fix (Specifications), features to describe or
@@ -315,7 +369,7 @@ export function createViewerServer(folder: string, options: { token?: string; ag
             typeof score !== "number" || !(score >= 0 && score <= 100) || !Array.isArray(tasks) || !tasks.length || tasks.length > 50 || !tasks.every(task)) throw new ErrorHttp(400, `invalid file: ${JSON.stringify(x).slice(0, 160)}`);
           if (seen.has(`${brain}|${file}`)) throw new ErrorHttp(400, `repeated file: ${brain} ${file}`);
           seen.add(`${brain}|${file}`);
-          return { brain: brain, file: file, score: score, tasks: (tasks as Array<Record<string, unknown>>).map((t) => ({ signal: t["signal"] as Signal, what: (t["what"] as string).trim(), lines: t["lines"] as number[] })) };
+          return { brain: brain, file: file, score: score, tasks: (tasks as Array<Record<string, unknown>>).map((t) => ({ signal: t["signal"] as Signal, what: (t["what"] as string).trim(), lines: t["lines"] as number[], ...(typeof t["kind"] === "string" ? { kind: t["kind"] as GapKind } : {}) })) };
         });
         const no = agent.notReady(chosen.provider);
         if (no) throw new ErrorHttp(409, no);
@@ -352,14 +406,22 @@ export function createViewerServer(folder: string, options: { token?: string; ag
         const seen = new Set<string>(), valid: CodeItem[] = [];
         const text = (v: unknown, max: number): v is string => typeof v === "string" && !!v.trim() && v.length <= max;
         for (const x of items as Array<Record<string, unknown>>) {
-          const { id, change, brain, file, path, from, to, text: code, note, rule } = x ?? {};
+          const { id, change, branch, brain, file, path, from, to, text: code, note, rule } = x ?? {};
           if (!text(id, 400) || typeof brain !== "string" || !registry.brain(brain) || !text(file, 1000) || !/^repo-[\w.-]+:[^\n]+$/.test(file) || file.split(/[:/\\]/).includes("..") || !text(path, 1000) ||
             !Number.isInteger(from) || !Number.isInteger(to) || (from as number) < 1 || (to as number) < (from as number) || !text(code, 40_000) || !text(note, 2000) || (rule !== undefined && !text(rule, 1000))) throw new ErrorHttp(400, `invalid selection: ${JSON.stringify(x).slice(0, 160)}`);
           if (seen.has(id)) throw new ErrorHttp(400, `repeated selection: ${id}`);
           seen.add(id);
-          const at = await onBranch(change);
-          // And the file, one that the rules of the change name.
-          await changes.code(change, path, null);
+          let at: { branch: string; clone: string };
+          if (change === undefined) {
+            // From Specifications there is no change: it is the branch the person was seeing, if it is still the active one.
+            const f = await indexedFile(registry, brain, file), current = activeBranch(f.clone);
+            if (!text(branch, 400) || current !== branch) throw new ErrorHttp(409, `to change its code the branch ${String(branch ?? "you were reading")} has to be the active one, and ${current ?? "none"} is`);
+            at = { branch, clone: f.clone };
+          } else {
+            at = await onBranch(change);
+            // And the file, one that the rules of the change name.
+            await changes.code(change, path, null);
+          }
           if (!(path === file.slice(file.indexOf(":") + 1) || path.endsWith(`/${file.slice(file.indexOf(":") + 1)}`))) throw new ErrorHttp(400, `invalid selection: ${file} is not ${path}`);
           valid.push({ id, brain, file, from: from as number, to: to as number, text: code, note: note.trim(), ...(rule !== undefined ? { rule: rule as string } : {}), ...at });
         }
@@ -476,45 +538,92 @@ export function createViewerServer(folder: string, options: { token?: string; ag
     throw new ErrorHttp(404, "not found");
   }
 
+  return {
+    folder: folderReal,
+    token,
+    answer: async (req, url) => {
+      if (ROUTE_ALIASES[url.pathname]) url.pathname = ROUTE_ALIASES[url.pathname]!;
+      // Without a token or registry: the menu asks whether a FlowBrain viewer for its registry is already on a port, and reuses it.
+      if (req.method === "GET" && url.pathname === "/api/who") return { json: { flowbrain: true, registry: folderReal, fingerprint: FINGERPRINT } };
+      // The registry is read on every request: if someone edits it by hand, what is on disk counts.
+      return handle(req, url, await readRegistry(folder));
+    },
+    busy: () => agent.list().some((j) => j.status === "queued" || j.status === "running"),
+    prepare: async () => void (await page(await readRegistry(folder))),
+    close: () => {
+      changes.close();
+      specs.close();
+    },
+  };
+}
+
+/** What changed in the code of each brain since its index, and the mark of those indexes. */
+async function sinceIndex(registry: Registry): Promise<{ indexed: string; brains: Array<{ brain: string; files: CodeSinceIndex["files"] }> }> {
+  const all = await Promise.all(registry.brains.map(async (b) => ({ brain: b.name, ...(await codeSinceIndex(b.root)) })));
+  return { indexed: all.map((x) => `${x.brain}:${x.indexed}`).join(" "), brains: all.filter((x) => x.files.length).map(({ brain, files }) => ({ brain, files })) };
+}
+
+/** What a brain folder holds now: every file with its size and its time. The page written by `brains apply` is an output. */
+async function filesKey(folder: string): Promise<string> {
+  const hash = createHash("sha1");
+  const files = (await readdir(folder, { withFileTypes: true, recursive: true })).filter((e) => e.isFile() && e.name !== VIEWER_FILE).map((e) => join(e.parentPath ?? e.path, e.name)).sort();
+  const stats = await Promise.all(files.map((f) => stat(f).catch(() => null)));
+  files.forEach((f, i) => hash.update(`${f} ${stats[i]?.size} ${stats[i]?.mtimeMs}\n`));
+  return hash.digest("hex");
+}
+
+export const tokenValid = (req: IncomingMessage, token: string) => {
+  const t = req.headers["x-flowbrain-token"];
+  if (typeof t !== "string" || t.length !== token.length) return false;
+  return timingSafeEqual(Buffer.from(t), Buffer.from(token));
+};
+
+/** The page is self-contained: nothing from outside, and it only connects to this same server. */
+export const PAGE_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/** A server that only this machine and its own page can use (see the top of the file), whatever it answers. */
+export function localServer(answer: (req: IncomingMessage, url: URL) => Promise<Answer & { type?: string; body?: string | Buffer }>, policy = PAGE_POLICY): Server {
   const server = createServer((req, res: ServerResponse) => {
-    const respond = (status: number, type: string, body: string) => {
+    const respond = (status: number, type: string, body: string | Buffer) => {
       res.writeHead(status, {
-        "content-type": `${type}; charset=utf-8`,
+        "content-type": /^(?:text|application)\//.test(type) ? `${type}; charset=utf-8` : type,
         "cache-control": "no-store",
         "x-content-type-options": "nosniff",
         "referrer-policy": "no-referrer",
-        // The page is self-contained: nothing from outside, and it only connects to this same server.
-        "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "content-security-policy": policy,
       });
       res.end(body);
     };
     void (async () => {
       try {
+        const port = (server.address() as { port: number } | null)?.port ?? 0;
         const host = req.headers.host ?? "";
-        if (!own().has(host)) throw new ErrorHttp(403, "this server only serves 127.0.0.1");
+        if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) throw new ErrorHttp(403, "this server only serves 127.0.0.1");
         const origin = req.headers.origin;
         if (origin !== undefined && origin !== `http://${host}`) throw new ErrorHttp(403, "request from another origin");
-        const url = new URL(req.url ?? "/", `http://${host}`);
-        if (ROUTE_ALIASES[url.pathname]) url.pathname = ROUTE_ALIASES[url.pathname]!;
-        // Without a token or registry: the menu asks whether a FlowBrain viewer for its registry is already on a port, and reuses it.
-        if (req.method === "GET" && url.pathname === "/api/who") return respond(200, "application/json", JSON.stringify({ flowbrain: true, registry: folderReal, fingerprint: FINGERPRINT }));
-        // The registry is read on every request: if someone edits it by hand, what is on disk counts.
-        const r = await handle(req, url, await readRegistry(folder));
-        if (r.html !== undefined) respond(200, "text/html", r.html);
-        else respond(200, "application/json", JSON.stringify(r.json));
+        const r = await answer(req, new URL(req.url ?? "/", `http://${host}`));
+        if (r.type !== undefined) respond(r.status ?? 200, r.type, r.body ?? "");
+        else if (r.html !== undefined) respond(r.status ?? 200, "text/html", r.html);
+        else respond(r.status ?? 200, "application/json", JSON.stringify(r.json));
       } catch (e) {
         const status = e instanceof ErrorHttp ? e.status : e instanceof QueryError ? (e.code === "unknown_node" ? 404 : 400) : 500;
         respond(status, "application/json", JSON.stringify({ error: (e as Error).message }));
       }
     })();
   });
-  server.on("close", () => { changes.close(); specs.close(); });
-  return { server, token, url: () => `http://127.0.0.1:${port()}/` };
+  return server;
+}
+
+export function createViewerServer(folder: string, options: Parameters<typeof createProjectViewer>[1] = {}): ViewerServer {
+  const v = createProjectViewer(folder, options);
+  const server = localServer((req, url) => v.answer(req, url));
+  server.on("close", () => v.close());
+  return { server, token: v.token, url: () => `http://127.0.0.1:${(server.address() as { port: number } | null)?.port ?? 0}/` };
 }
 
 /** Starts the server on `127.0.0.1` and waits for it to listen. With `port` 0, the system picks a free one. */
 export function serveViewer(folder: string, port = VIEWER_PORT): Promise<ViewerServer> {
-  const s = createViewerServer(folder);
+  const s = createViewerServer(folder, { findAgents: true });
   return new Promise((ok, wrong) => {
     s.server.once("error", (e: NodeJS.ErrnoException) => wrong(e.code === "EADDRINUSE" ? Object.assign(new Error(L(`port ${port} is in use: try --port <another>`, `el puerto ${port} está en uso: probá con --port <otro>`)), { code: e.code }) : e));
     s.server.listen(port, "127.0.0.1", () => ok(s));

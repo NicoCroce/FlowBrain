@@ -1,0 +1,75 @@
+name: FlowBrain pull request impact
+description: Comments what a pull request reaches (features, screens, endpoints, tables) and which other open pull requests touch the same code.
+author: Nicolás Croce
+branding:
+  icon: git-pull-request
+  color: blue
+
+inputs:
+  path:
+    description: Folder of the repository of the pull request, already checked out.
+    default: .
+  root:
+    description: Folder with flowbrain.yaml, if it is not the .flowbrain of that repository (a brain kept in another one).
+    default: ""
+  version:
+    description: Version of @nicocroce/flowbrain to run.
+    default: latest
+  lang:
+    description: Language of the comment, en or es.
+    default: en
+  run-extractors:
+    description: >-
+      Set it to true to run the project's own extractors. They are programs kept in the brain, and a pull request can change them: they run
+      with no sandbox on Linux, like its tests do. Without them the report says what is missing.
+    default: "false"
+  comment:
+    description: Set it to false to leave the report only in the summary of the run.
+    default: "true"
+  token:
+    description: Token that reads the pull requests and writes the comment. It needs pull-requests write.
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    # Inputs go through the environment, never inside a script: what they hold is text, not commands.
+    - name: Install FlowBrain
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: npm install --global --no-fund --no-audit "@nicocroce/flowbrain@$VERSION"
+    - name: Bring the whole history
+      shell: bash
+      working-directory: ${{ inputs.path }}
+      run: if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --quiet --unshallow; fi
+    # This step reads the code of the pull request, and with run-extractors it runs part of it: it is not given the token.
+    - name: Index the code
+      shell: bash
+      working-directory: ${{ inputs.path }}
+      env:
+        BRAIN: ${{ inputs.root }}
+        FLOWBRAIN_LANG: ${{ inputs.lang }}
+        RUN_EXTRACTORS: ${{ inputs.run-extractors }}
+      run: |
+        if [ -n "$BRAIN" ]; then export FLOWBRAIN_ROOT="$(cd "$GITHUB_WORKSPACE" && cd "$BRAIN" && pwd)"; fi
+        set -- brains apply
+        if [ "$RUN_EXTRACTORS" = true ]; then export FLOWBRAIN_EXTRACTORS_NO_SANDBOX=1; set -- "$@" --approve-extractors; fi
+        # A repository of the project that is not checked out here is not a failure: the report says it is missing.
+        flowbrain "$@" || echo "::warning::FlowBrain could not index everything: see this step"
+    - name: Report
+      shell: bash
+      working-directory: ${{ inputs.path }}
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        # GitHub CLI takes this one on GitHub Enterprise.
+        GH_ENTERPRISE_TOKEN: ${{ inputs.token }}
+        BRAIN: ${{ inputs.root }}
+        FLOWBRAIN_LANG: ${{ inputs.lang }}
+        COMMENT: ${{ inputs.comment }}
+      run: |
+        if [ -n "$BRAIN" ]; then export FLOWBRAIN_ROOT="$(cd "$GITHUB_WORKSPACE" && cd "$BRAIN" && pwd)"; fi
+        if [ "$COMMENT" = true ]; then flowbrain pr --publish; else flowbrain pr | tee -a "$GITHUB_STEP_SUMMARY"; fi

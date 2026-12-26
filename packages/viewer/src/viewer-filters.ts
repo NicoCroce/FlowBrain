@@ -31,9 +31,9 @@ export const FILTERS_JS = String.raw`
       '<span class="fd-et">' + label + '</span><span class="fd-hint"><span class="fd-fill" style="width:' + Math.max(pct, pct > 0 ? 1.5 : 0) + "%;background:" + (color || "var(--primary)") + '"></span></span>' +
       '<span class="fd-val">' + esc(detail) + "</span></button>";
   }
-  var figure = function (value, text, color, group, pre) {
+  var figure = function (value, text, color, group, pre, on) {
     var go = group !== undefined && group !== null;
-    return '<div class="fd-figure' + (go ? " sp-goto" : "") + '"' + (go ? ' role="button" tabindex="0" data-fl="' + pre + '" data-group="' + esc(group) + '"' : "") + "><b" + (color ? ' style="color:' + color + '"' : "") + ">" + (typeof value === "number" ? num(value) : value) + "</b><span>" + text + "</span></div>";
+    return '<div class="fd-figure' + (go ? " sp-goto" : "") + '"' + (go ? ' role="button" tabindex="0" aria-pressed="' + !!on + '" data-fl="' + pre + '" data-group="' + esc(group) + '"' : "") + "><b" + (color ? ' style="color:' + color + '"' : "") + ">" + (typeof value === "number" ? num(value) : value) + "</b><span>" + text + "</span></div>";
   };
 
   /**
@@ -42,7 +42,7 @@ export const FILTERS_JS = String.raw`
    * can be a text or a function that returns it: the function is evaluated when painting, so it follows the language change
    * without redoing the filter (e.g. unit: function () { return L(["case", "cases"], ["caso", "casos"]); }).
    * cfg = {
-   *   pre, key (sessionStorage; without a key it is not saved), items: () => [...], unit: ["caso", "casos"] (with "f" as a third element if feminine: "Ninguna pieza"; only counts in Spanish), all: "todos los casos",
+   *   pre, key (sessionStorage; without a key it is not saved), items: (except?) => [...] (except: the dimension a panel leaves out, for a screen that applies some filters while building its items), unit: ["caso", "casos"] (with "f" as a third element if feminine: "Ninguna pieza"; only counts in Spanish), all: "todos los casos",
    *   groups: [{ id, label, es(x), n?() , word?, noPanels?, hideEmpty? }]  (the first, id "", is "All"),
    *   buscar: { ph, texto(x) },
    *   fields: [{ id, label, of(x) → value or list, values?() → [[v, label, n]], labelOf?(v), all?, word?(v),
@@ -52,6 +52,24 @@ export const FILTERS_JS = String.raw`
  *   status?: { the screen's own state that is saved and cleared with the filter, like the order }
    * }
    */
+  // The charts are in view unless someone hides them: the same choice in every screen.
+  var CHARTS = true, KEY_CHARTS = "flowbrain.charts";
+  try { CHARTS = !(typeof localStorage !== "undefined" && localStorage.getItem(KEY_CHARTS) === "hidden"); } catch (e) { /* no storage */ }
+
+  // ---------- The brain that is followed ----------
+  // One choice for the whole viewer (the header's): each screen's "brain" field takes it, and choosing one in a screen changes
+  // it everywhere. BRAIN is the name; a screen can keep it as a number, so it is looked up by its label.
+  var BRAIN = "", TURN = 0, ONBRAIN = [], KEY_BRAIN = "flowbrain.brain";
+  try { BRAIN = (typeof localStorage !== "undefined" && localStorage.getItem(KEY_BRAIN)) || ""; } catch (e) { /* no storage */ }
+  function follow(name, quiet) {
+    name = name || "";
+    if (name && window.viewerBrain && window.viewerBrain.D && !(window.viewerBrain.D.brains || []).some(function (c) { return c.name === name; })) name = "";
+    if (name === BRAIN) return;
+    BRAIN = name; TURN++;
+    try { if (typeof localStorage !== "undefined") localStorage.setItem(KEY_BRAIN, BRAIN); } catch (e) { /* no storage */ }
+    if (quiet) ONBRAIN.forEach(function (f) { f(BRAIN); });
+  }
+
   function create(cfg) {
     var pre = cfg.pre, fields = cfg.fields || [], groups = cfg.groups || [], panels = cfg.panels || [];
     // The unit is read when painting: it can change with the language.
@@ -70,6 +88,23 @@ export const FILTERS_JS = String.raw`
     var groupOf = function (id) { for (var i = 0; i < groups.length; i++) if (groups[i].id === id) return groups[i]; return null; };
     var fieldOf = function (id) { for (var i = 0; i < fields.length; i++) if (fields[i].id === id) return fields[i]; return null; };
     if (!groupOf(S.group)) S.group = "";
+    // The followed brain, taken the first time it is painted after changing.
+    var seen = -1;
+    function take() {
+      if (seen === TURN) return;
+      var c = fieldOf("brain");
+      seen = TURN;
+      if (!c) return;
+      var v = "";
+      if (BRAIN) optionsOf(c).forEach(function (o) { if (String(o[0]) === BRAIN || String(o[1]) === BRAIN) v = String(o[0]); });
+      if (S.brain !== v) { S.brain = v; save(); }
+    }
+    function told() {
+      var c = fieldOf("brain");
+      if (!c || seen < 0 || !visible(c)) return;
+      var name = S.brain === "" ? "" : labelOf(c, S.brain);
+      if (name !== BRAIN) { follow(name, true); seen = TURN; }
+    }
     var dimOf = function (c) { return c.dim || c.id; };
     var visible = function (c) { return !c.only || c.only(); };
     var placed = function (c) { var i = c.initial !== undefined ? c.initial : ""; return visible(c) && S[c.id] !== i; };
@@ -91,9 +126,10 @@ export const FILTERS_JS = String.raw`
       if (q && cfg.find && cfg.find.text(x).toLowerCase().indexOf(q) < 0) return false;
       return true;
     }
-    var filter = function (except) { return cfg.items().filter(function (x) { return matches(x, except); }); };
+    var filter = function (except) { take(); return cfg.items(except).filter(function (x) { return matches(x, except); }); };
     // What is set, in words: for the result line and to say why something ended up empty.
     function active(except) {
+      take();
       var out = [], g = groupOf(S.group);
       if (g && g.id && !(except && g.noPanels)) out.push(val(g.word) || et(g).toLowerCase());
       fields.forEach(function (c) { if (dimOf(c) !== except && placed(c)) { var w = word(c); if (w && out.indexOf(w) < 0) out.push(w); } });
@@ -110,7 +146,7 @@ export const FILTERS_JS = String.raw`
     // ---------- Parts of the screen ----------
     function figures() {
       var cs = cfg.figures ? cfg.figures() : [];
-      return cs.length ? '<div class="fd-figures">' + cs.map(function (x) { return figure(x[0], x[1], x[2], x[3], pre); }).join("") + "</div>" : "";
+      return cs.length ? '<div class="fd-figures">' + cs.map(function (x) { return figure(x[0], x[1], x[2], x[3], pre, x[3] && S.group === x[3]); }).join("") + "</div>" : "";
     }
     function htmlGroups() {
       if (groups.length < 2) return "";
@@ -123,6 +159,7 @@ export const FILTERS_JS = String.raw`
     }
     function tools() {
       var action = cfg.actions ? cfg.actions() : "";
+      if (panels.length) action += '<button type="button" class="btn" data-fl="' + pre + '" data-fl-charts="1" aria-expanded="' + CHARTS + '">' + (CHARTS ? L("Hide charts", "Ocultar gráficos") : L("Show charts", "Ver gráficos")) + "</button>";
       if (!cfg.find && !action) return "";
       return '<div class="fd-tools">' + (cfg.find ? '<input id="' + pre + '-q" type="search" placeholder="' + esc(val(cfg.find.ph)) + '" aria-label="' + L("Search", "Buscar") + '" autocomplete="off" value="' + esc(S.q) + '">' : "") + action + "</div>";
     }
@@ -175,6 +212,7 @@ export const FILTERS_JS = String.raw`
         (noValue && p.noValue ? '<p class="fd-none">' + plural(noValue, u[0], u[1]) + ": " + esc(val(p.noValue)) + "</p>" : "");
     }
     function charts() {
+      if (!CHARTS) return "";
       var facts = panels.map(function (p) {
         if (p.only && !p.only()) return "";
         var except = p.except || (p.field ? dimOf(fieldOf(p.field)) : ""), xs = filter(except);
@@ -186,7 +224,7 @@ export const FILTERS_JS = String.raw`
       return facts ? '<div class="fd-charts">' + facts + "</div>" : "";
     }
     // Everything above the list: figures, groups, search box, filters and statistics.
-    function html() { return figures() + htmlGroups() + tools() + filters() + '<div id="' + pre + '-charts">' + charts() + "</div>"; }
+    function html() { take(); return figures() + htmlGroups() + tools() + filters() + '<div id="' + pre + '-charts">' + charts() + "</div>"; }
     function paintCharts() { var g = elem(pre + "-charts"); if (g) g.innerHTML = charts(); }
 
     // The result line: how many match and with what, what the screen adds and "Clear filters".
@@ -207,7 +245,7 @@ export const FILTERS_JS = String.raw`
         (a.length ? " " + remove() : "") + "</p>";
     }
 
-    var change = function (all) { save(); if (cfg.onChange) cfg.onChange(all); };
+    var change = function (all) { save(); told(); if (cfg.onChange) cfg.onChange(all); };
     function put(changes, all) { Object.keys(changes).forEach(function (k) { if (k in S) S[k] = changes[k]; }); change(all !== false); }
     // It is emptied on the same object: the screen can hold S = fl.S() by hand. quiet: without notifying the screen.
     function clear(silent) { var start = initial(); Object.keys(start).forEach(function (k) { S[k] = start[k]; }); if (silent) save(); else change(true); }
@@ -243,6 +281,7 @@ export const FILTERS_JS = String.raw`
       }
       var b = t.closest ? t.closest("[data-fl]") : null;
       if (!b || b.getAttribute("data-fl") !== pre) return false;
+      if (b.getAttribute("data-fl-charts")) { CHARTS = !CHARTS; try { if (typeof localStorage !== "undefined") localStorage.setItem(KEY_CHARTS, CHARTS ? "shown" : "hidden"); } catch (e) { /* no storage */ } change(true); refocus(b, "data-fl-charts", "1"); return true; }
       if (b.getAttribute("data-fl-clean")) { clear(false); return true; }
       var g = b.getAttribute("data-group");
       if (g !== null && g !== undefined) { S.group = S.group === g && g ? "" : g; change(true); refocus(b, "data-group", g); return true; }
@@ -263,6 +302,6 @@ export const FILTERS_JS = String.raw`
     };
   }
 
-  window.filtersBrain = { create: create, plural: plural, val: val };
+  window.filtersBrain = { create: create, plural: plural, val: val, brain: function () { return BRAIN; }, follow: function (name) { follow(name, false); }, onBrain: function (f) { ONBRAIN.push(f); } };
 })();
 `;

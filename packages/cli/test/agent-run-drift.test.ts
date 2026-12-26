@@ -144,14 +144,14 @@ describe("drift batches", () => {
 
 describe("drift run", () => {
   it("one batch per repo, one after another in the brain: reindexes, redoes the drift and measures which problems are gone", async () => {
-    const r = await httpRequest("POST", "/api/agent/run", { type: "drift", problems: [BROKEN, HEALTH, WEBHOOK], provider: "claude-code", model: "claude-sonnet-5-5" });
+    const r = await httpRequest("POST", "/api/agent/run", { type: "drift", problems: [BROKEN, HEALTH, WEBHOOK], provider: "claude-code", model: "sonnet" });
     expect(r.status).toBe(200);
     expect((r.json["run"] as Tr)["type"]).toBe("drift");
     const { run: batch, jobs: jobs } = await waitBatch((r.json["run"] as Tr)["id"]);
     expect(batch["error"]).toBeUndefined();
     expect(jobs).toHaveLength(2);
     const web = jobs.find((t) => t["repo"] === WEB)!, api = jobs.find((t) => t["repo"] === API)!;
-    expect(web).toMatchObject({ type: "drift", status: "finished", model: "claude-sonnet-5-5", batch: { n: 1, of: 1 }, label: `${WEB} · 1 problem` });
+    expect(web).toMatchObject({ type: "drift", status: "finished", model: "sonnet", batch: { n: 1, of: 1 }, label: `${WEB} · 1 problem` });
     expect(web["problems"]).toEqual([BROKEN]);
     expect(web["fixed"]).toEqual([BROKEN]);
     expect(web["persist"]).toBeUndefined();

@@ -63,6 +63,11 @@ export interface Evidence {
   candidates: Candidate[];
   /** With today's communication and connections: how many calls were not joined because they match in more than one brain, per base. */
   disputed: Array<{ from: string; base: string; calls: number; between: string[] }>;
+  /**
+   * What is joined today without a declared connection: that brain is the only indexed one that serves those calls, which does
+   * not prove they go there. Also those of a relative URL (`base` empty), which have no candidate.
+   */
+  unconfirmed: Array<{ from: string; base: string; toward: string; calls: number; examples: Array<{ endpoint: string; evidence: string }> }>;
   notices: string[];
 }
 
@@ -218,6 +223,8 @@ async function candidatesOf(bases: BaseEvidence[], originOf: Map<BaseEvidence, {
   const open = bases.filter((b) => {
     const o = originOf.get(b)!;
     if (!b.base || b.declared.some((d) => d.origin === "person")) return false;
+    // Already declared as a service outside the project: there is nothing to ask (what was answered in words is listed as answered).
+    if (registry.external.some((x) => x.origin === "person" && x.of.brain === o.brain && x.of.svc === o.svc && b.base.includes(x.by))) return false;
     return !registry.internal.some((i) => i.of.brain === o.brain && i.of.svc === o.svc && i.by !== null && b.base.includes(i.by));
   });
   const values = new Map(open.map((b) => [b, valuesOf(b.base, b.definitions)]));
@@ -353,7 +360,18 @@ export async function evidence(registry: Registry, only?: string): Promise<Evide
   const candidates = await candidatesOf(bases, originOf, registry);
   bases.sort((a, b) => cmp(a.from, b.from) || b.calls - a.calls || cmp(a.base, b.base));
   const disp = new Map<string, { from: string; base: string; calls: number; between: Set<string> }>();
-  for (const d of registryCrossings(light, registry.connected, registry.connections, registry.internal).acrossBrains) {
+  const joined = registryCrossings(light, registry.connected, registry.connections, registry.internal, registry.external);
+  const baseAt = new Map(light.flatMap((l) => l.pending.map((p) => [`${l.name} ${p.evidence}`, p.base] as const)));
+  const loose = new Map<string, Evidence["unconfirmed"][number]>();
+  for (const c of joined.crossings) {
+    if (c.declared || (only && c.from.brain !== only)) continue;
+    const x = { from: `${c.from.brain}/${c.from.svc}`, base: baseAt.get(`${c.from.brain} ${c.from.evidence}`) ?? "", toward: `${c.toward.brain}/${svcOf(c.toward.endpoint)}`, calls: 0, examples: [] };
+    const k = `${x.from}\u0000${x.base}\u0000${x.toward}`;
+    const v = loose.get(k) ?? loose.set(k, x).get(k)!;
+    v.calls++;
+    if (v.examples.length < 3) v.examples.push({ endpoint: c.toward.endpoint, evidence: c.from.evidence });
+  }
+  for (const d of joined.acrossBrains) {
     if (only && d.brain !== only) continue;
     const k = `${d.brain}/${d.svc}\u0000${d.base}`;
     const x = disp.get(k) ?? { from: `${d.brain}/${d.svc}`, base: d.base, calls: 0, between: new Set<string>() };
@@ -381,6 +399,7 @@ export async function evidence(registry: Registry, only?: string): Promise<Evide
     bases,
     candidates: candidates,
     disputed: [...disp.values()].map((x) => ({ from: x.from, base: x.base, calls: x.calls, between: [...x.between].sort(cmp) })).sort((a, b) => b.calls - a.calls || cmp(a.from, b.from)),
+    unconfirmed: [...loose.values()].sort((a, b) => b.calls - a.calls || cmp(a.from, b.from) || cmp(a.base, b.base) || cmp(a.toward, b.toward)),
     notices: notices,
   };
 }

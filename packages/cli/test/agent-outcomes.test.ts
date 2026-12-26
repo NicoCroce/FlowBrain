@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pendingClosing, batchOutcomes, batchItems, driftBatchRequest, fidelityBatchRequest, pagesBatchRequest, agentPending, type Job } from "../src/agent.js";
+import { pendingClosing, batchOutcomes, batchItems, driftBatchRequest, fidelityBatchRequest, pagesBatchRequest, agentPending, agentExplained, type Job } from "../src/agent.js";
 
 /**
  * The outcome of each item of a batch (dec. 235): the same for all types. What was resolved says what changed; what
@@ -39,6 +39,17 @@ describe("batchOutcomes", () => {
       { item: a, resolved: true, change: { score: { before: 40, after: 100 } } },
       { item: b, resolved: false, reason: { code: "follows", agent: "The URL is built at runtime" } },
     ]);
+  });
+  it("fidelity: what the agent explained goes with each file, resolved or not (dec. 374)", () => {
+    const a = { brain: "c", file: "repo-a:src/a.ts" }, b = { brain: "c", file: "repo-a:src/b.ts" };
+    const result = "```flowbrain-explained\n" + JSON.stringify([
+      { ref: "`repo-a:src/a.ts`", what: "Uploads images", did: "Declared the route", needs: "" },
+      { ref: "repo-a:src/b.ts", what: "Resets the password", needs: "Which system is PORTAL?", external: "The portal" },
+      { ref: "repo-a:src/c.ts" }, null,
+    ]) + "\n```";
+    const ds = batchOutcomes(base({ type: "fidelity", files: [a, b], completed: [{ ...a, score: 100 }], pending: [{ ...b, score: 60 }], result }));
+    expect(ds.map((d) => d.explained)).toEqual([{ what: "Uploads images", did: "Declared the route" }, { what: "Resets the password", needs: "Which system is PORTAL?", external: "The portal" }]);
+    expect(agentExplained("```flowbrain-explained\nnot json\n```").size).toBe(0);
   });
   it("drift: fixed or still there, recognized by its location", () => {
     const p1 = { brain: "c", class: "noEndpoint" as const, ev: "repo-a:src/api.ts#L3", call: "GET /x", what: "nobody serves it" };

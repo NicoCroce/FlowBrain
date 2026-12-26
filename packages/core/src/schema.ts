@@ -269,6 +269,16 @@ export const UseCaseSchema = z
   })
   .strict();
 
+/**
+ * Something the code does that is in no use case because it is not a requirement: `ref` is a test (`repo:path::case
+ * name`, or `repo:path` for the whole file) or the id of an endpoint or a screen; `why`, in plain words. The agent writes
+ * it when it reviews what no use case names, so it is not asked again; a person deletes it if it does matter.
+ */
+export const TechnicalSchema = z
+  .object({ ref: z.string().min(1).max(600), why: z.string().min(1).max(300, "why: 300 characters max") })
+  .strict();
+export type Technical = z.infer<typeof TechnicalSchema>;
+
 export const FrontmatterSchema = z
   .object({
     id: z.string(),
@@ -292,6 +302,7 @@ export const FrontmatterSchema = z
     relations: z.array(RelationSchema).optional(),
     specs: z.array(SpecSchema).optional(),
     cases: z.array(UseCaseSchema).optional(),
+    technical: z.array(TechnicalSchema).optional(),
   })
   .strict();
 
@@ -331,6 +342,14 @@ export const ContractSchema = z
           response: z.string().nullable(),
           /** Type of the query parameters; absent if not determined. */
           query: z.string().optional(),
+          /** Type of the path parameters, if a schema declares it. */
+          params: z.string().optional(),
+          /** It is known to receive nothing: not the same as a `request` that could not be read. */
+          no_input: z.literal(true).optional(),
+          /** Where each side is declared (`repo:path#Ln`): its schema. With a place and no type, it was seen and could not be read. */
+          declared_in: z.record(z.enum(["request", "query", "params", "response"]), z.string()).optional(),
+          /** Validations of a whole side (a body that is just an email); those of its fields go in `rules`. */
+          validates: z.record(z.enum(["request", "query", "params", "response"]), z.array(z.string())).optional(),
           /** CRON: when it runs, as the code says it (`0 3 * * *`, `every 5000 ms`, `daily`). */
           schedule: z.string().optional(),
           /** GRPC: where the rpc is declared in the `.proto` (`repo:path#Ln`). */
@@ -372,6 +391,8 @@ export const ContractSchema = z
         .strict(),
     ),
     types: z.record(z.string(), z.record(z.string(), z.string())),
+    /** Validations of each field of `types`, as the code says them (`min 1`, `email`, `default 10`). */
+    rules: z.record(z.string(), z.record(z.string(), z.array(z.string()))).optional(),
   })
   .strict();
 
@@ -388,6 +409,8 @@ export const FilesSchema = z
     root: z.string().optional(),
     /** Files with uncommitted changes at indexing time (`git status`): the index is not exactly that of `commit`. */
     dirty: z.number().int().positive().optional(),
+    /** Content of each of those files when it was read (dec. 394): tells what changed later from what was already like that. */
+    dirtyFiles: z.record(z.string(), z.string()).optional(),
     files: z.array(
       z
         .object({
@@ -397,6 +420,8 @@ export const FilesSchema = z
             z.object({ name: z.string(), type: z.string(), line: z.number().int().positive(), end: z.number().int().positive().optional() }).strict(),
           ),
           imports: z.array(z.string()).optional(),
+          /** Each import with its line; `types`: it only brings types; `through`: the file it names, that passes on what `file` declares; `whole`: not by names (dec. 398). */
+          imported: z.array(z.object({ file: z.string().min(1), line: z.number().int().positive(), types: z.literal(true).optional(), through: z.string().optional(), whole: z.literal(true).optional() }).strict()).optional(),
           invokes: z
             .array(
               z
@@ -421,10 +446,14 @@ export const FilesSchema = z
           /** Types, interfaces, enums, classes and constants of the repo that each symbol names. */
           references: z.array(z.object({ from: z.string(), file: z.string(), symbol: z.string(), line: z.number().int().positive() }).strict()).optional(),
           unresolved: z.array(z.object({ from: z.string(), line: z.number().int().positive(), call: z.string(), candidates: z.array(z.string()).optional(), reason: z.string().optional() }).strict()).optional(),
+          /** Calls declared as a library's in `calls.yaml` (dec. 376): no gap, there is no code of the project behind. */
+          library: z.array(z.object({ from: z.string(), line: z.number().int().positive(), call: z.string(), library: z.string().optional() }).strict()).optional(),
           /** What the parser could not read from the file: syntax, unresolved repo imports, paths or prefixes (dec. 278). */
           readIssues: z.array(z.object({ line: z.number().int().positive(), type: z.enum(["syntax", "import", "path", "prefix"]), detail: z.string() }).strict()).optional(),
           /** Test cases, if it is a test file. */
           cases: z.array(z.object({ name: z.string().min(1), line: z.number().int().positive(), group: z.string().optional() }).strict()).optional(),
+          /** Why the code is like that, in the words of its comments (dec. 396). */
+          reasons: z.array(z.object({ line: z.number().int().positive(), text: z.string().min(1), of: z.string().optional(), cites: z.array(z.string()).optional(), doc: z.string().optional() }).strict()).optional(),
           components: z.array(z.object({ name: z.string().min(1), line: z.number().int().positive() }).strict()).optional(),
           usesPackages: z
             .array(z.object({ from: z.string().nullable(), package: z.string().min(1), symbol: z.string().min(1), line: z.number().int().positive() }).strict())

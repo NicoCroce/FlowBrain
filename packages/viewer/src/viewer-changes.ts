@@ -1,3 +1,4 @@
+import { CRUMBS_JS } from "./viewer-back.js";
 /**
  * "Changes" (`#/changes`) and "Change detail" (`#/change/<id>[/code|/tests|/map][?case=<id>&file=<path>]`): what is open in
  * the project's repositories (pull requests, branches with no pull request, worktrees), what each one lacks to be approved
@@ -18,7 +19,7 @@ export const CHANGES_JS = String.raw`
 (function () {
   "use strict";
   var V = window.viewerBrain, D = V.D || {}, esc = V.esc;
-  var root = document.getElementById("changes");
+${CRUMBS_JS}  var root = document.getElementById("changes");
   if (!root) return;
   var ED = window.FLOWBRAIN_EDITING || null, PD = window.requestBrain || null;
   var say = window.changesSay || function (t) { return String(t); };
@@ -43,7 +44,7 @@ export const CHANGES_JS = String.raw`
   var DET = {}, ANA = {}, DIFFS = {}, CONF = {}, UI = null;
   var SPLIT = store(KEY_SPLIT) === "1", LASTHASH = null, SIG = "";
   var QUEUE = [], INFLIGHT = 0, IO = null;
-  var newUi = function () { return { caseSel: "", unc: false, onlyTests: false, mapCase: null, mapAll: false, mapMore: false, mapRest: false, mapOpen: {}, mapWay: {}, det: {}, blk: {}, ctx: {}, rv: { k: "", draft: "" }, rvMsg: null, pk: { k: "", from: 0, to: 0, at: 0, note: "" }, pkMsg: null, moreCases: false, mapSel: "", opened: {}, full: {}, filter: "", alt: {}, altMore: false, altBad: "", altMsg: null, altBusy: false, runErr: "" }; };
+  var newUi = function () { return { caseSel: "", unc: false, onlyTests: false, trace: "", mapView: "", mapCase: null, mapAll: false, mapMore: false, mapRest: false, mapOpen: {}, mapWay: {}, det: {}, blk: {}, ctx: {}, rv: { k: "", draft: "" }, rvMsg: null, pk: { k: "", from: 0, to: 0, at: 0, note: "" }, pkMsg: null, mapSel: "", opened: {}, full: {}, filter: "", alt: {}, altMore: false, altBad: "", altMsg: null, altBusy: false, runErr: "" }; };
   UI = newUi();
   var SEEN = (function () { try { var o = JSON.parse(store(KEY_SEEN) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (e) { return {}; } })();
 
@@ -234,7 +235,7 @@ export const CHANGES_JS = String.raw`
     var all = LIST ? LIST.changes : [];
     return STATES.map(function (s) {
       var info = stateInfo(s), n = all.filter(function (c) { return byR(c) && byQ(c) && byK(c) && c.state === s; }).length, on = FS === s;
-      return '<button type="button" class="ch-state' + (on ? " on" : "") + '" data-a="state" data-k="' + s + '" data-f="state-' + s + '" aria-pressed="' + on + '"><span class="ch-big" style="color:' + info.col + '">' + num(n) + '</span><span class="ch-nm"><b>' + esc(info.n) + "</b><span>" + esc(info.h) + "</span></span></button>";
+      return '<button type="button" class="ch-state' + (on ? " on" : "") + '" data-a="state" data-k="' + s + '" data-f="state-' + s + '" aria-pressed="' + on + '"><span class="ch-big" style="color:' + info.col + '">' + (s !== "none" && !n && unread().length ? '<span title="' + esc(L("Not read, so it isn't known", "Sin leer: no se sabe cuántos hay")) + '">?</span>' : num(n)) + '</span><span class="ch-nm"><b>' + esc(info.n) + "</b><span>" + esc(info.h) + "</span></span></button>";
     }).join("");
   }
   function kindsHtml() {
@@ -379,6 +380,7 @@ export const CHANGES_JS = String.raw`
     }, function (e) { LBUSY = false; REFRESHING = false; LERR = e.message; afterList(); });
   }
   function afterList() {
+    tell();
     if (MODE !== "list" || !visible()) return;
     paintListParts();
     clearTimeout(TL);
@@ -417,8 +419,9 @@ export const CHANGES_JS = String.raw`
   }
   var missingRules = function (A) { var seen = {}, n = 0; A.cases.forEach(function (c) { c.rules.forEach(function (r) { var k = ruleOf(c, r).k; if (!seen[k]) { seen[k] = true; if (r.missing) n++; } }); }); return n; };
 
+  var titleOf = function (c) { return c.title || c.branch || L("detached commit ", "commit suelto ") + String(c.head || "").slice(0, 7); };
   function headHtml() {
-    var e = DET[CUR.id], back = '<a class="ch-s" href="#/changes">← ' + L("Changes", "Cambios") + "</a>";
+    var e = DET[CUR.id], back = crumbs([[L("Changes", "Cambios"), "#/changes"], [e && e.data ? titleOf(e.data.change) : CUR.id]]);
     if (!e || !e.data) {
       if (e && e.error) return '<div class="ch-col" style="gap:10px">' + back + '<div class="ch-err" role="alert">' + L("This change could not be read: ", "No se pudo leer este cambio: ") + esc(e.error) + " " + L("It may no longer exist (a closed pull request or a deleted branch).", "Puede que ya no exista (un PR cerrado o una rama borrada).") + ' <button type="button" class="ch-b" data-a="retry-detail" data-f="retry">' + L("Try again", "Reintentar") + "</button></div></div>";
       return '<div class="ch-col" style="gap:10px">' + back + '<p class="ch-mid" role="status">' + L("Reading the change…", "Leyendo el cambio…") + "</p></div>";
@@ -435,11 +438,22 @@ export const CHANGES_JS = String.raw`
   }
   function tabsHtml() {
     var d = detailOf(), A = anaOf(), miss = A ? missingRules(A) : 0, alt = A ? toReview(A) : 0;
-    var tabs = [["summary", L("Summary", "Resumen"), ""], ["code", L("Code", "Código"), d ? num(d.files.length) : ""], ["tests", L("Tests", "Pruebas"), alt ? L(num(alt) + " altered", num(alt) + (alt === 1 ? " alterado" : " alterados")) : miss ? L(num(miss) + " untested", num(miss) + " sin test") : "", alt ? "warn" : ""], ["map", L("Map", "Mapa"), ""]];
+    var tabs = [["summary", L("Summary", "Resumen"), ""], ["code", L("Code", "Código"), d ? num(d.files.length) : ""], ["tests", L("Tests", "Pruebas"), alt ? L(num(alt) + " altered", num(alt) + (alt === 1 ? " alterado" : " alterados")) : miss ? L(num(miss) + " untested", num(miss) + " sin test") : "", alt ? "warn" : ""], ["map", L("Trace", "Recorrido"), ""]], keepCase = CUR.tab !== "summary" && UI.caseSel ? { "case": UI.caseSel } : null;
     return tabs.map(function (t) {
       var on = CUR.tab === t[0];
-      return '<a href="' + link(t[0]) + '"' + (on ? ' class="on" aria-current="page"' : "") + ">" + esc(t[1]) + (t[2] ? "<b" + (t[3] ? ' class="' + t[3] + '"' : "") + ">" + esc(t[2]) + "</b>" : "") + "</a>";
+      return '<a href="' + link(t[0], t[0] === "summary" ? null : keepCase) + '"' + (on ? ' class="on" aria-current="page"' : "") + ">" + esc(t[1]) + (t[2] ? "<b" + (t[3] ? ' class="' + t[3] + '"' : "") + ">" + esc(t[2]) + "</b>" : "") + "</a>";
     }).join("");
+  }
+
+  // One choice of use case for the code, the tests and the trace: it goes in the address, so it is shared and it can be gone back to.
+  function caseBarHtml() {
+    var A = anaOf();
+    if (CUR.tab === "summary" || !A || !A.cases.length) return "";
+    var opts = function (cs) { return cs.map(function (c) { return '<option value="' + esc(c.id) + '"' + (UI.caseSel === c.id ? " selected" : "") + ">" + esc(caseTitle(c)) + (c.name ? " (" + esc(c.feature.name) + ")" : "") + "</option>"; }).join(""); };
+    var group = function (label, cs) { return cs.length ? '<optgroup label="' + esc(label) + '">' + opts(cs) + "</optgroup>" : ""; };
+    return '<label for="ch-case">' + L("Use case", "Caso de uso") + '</label><select id="ch-case" class="ch-sel" data-f="case-filter"><option value="">' + L("The whole change", "Todo el cambio") + "</option>" +
+      group(L("The ones it changes", "Los que cambia"), A.cases.filter(function (c) { return c.how === "changed"; })) + group(L("They use code that changes", "Usan código que cambia"), A.cases.filter(function (c) { return c.how !== "changed"; })) + "</select>" +
+      (UI.caseSel ? '<a class="ch-b" href="' + link(CUR.tab) + '">' + L("See the whole change", "Ver todo el cambio") + "</a>" : "");
   }
 
   // ---------- Summary ----------
@@ -559,20 +573,20 @@ export const CHANGES_JS = String.raw`
   var segs = function (xs) { return '<div class="ch-seg" aria-hidden="true">' + xs.filter(function (x) { return x[0]; }).map(function (x) { return '<i style="flex:' + x[0] + " 1 0;background:" + x[1] + '"></i>'; }).join("") + "</div>"; };
   function tilesHtml(d) {
     var A = anaOf(), into = intoOf(d), cf = sumCheck(d, "conflicts"), base = esc(d.change.base || L("the base", "la base")), out = "", x;
-    var tile = function (label, big, sub, cls, bar) { out += '<div><span class="ch-s ch-mid">' + label + '</span><b class="' + (cls || "") + '">' + big + "</b>" + (bar || "") + '<span class="ch-s ch-soft">' + sub + "</span></div>"; };
+    var tile = function (label, big, sub, cls, bar, href, act) { out += '<div><span class="ch-s ch-mid">' + label + '</span><b class="' + (cls || "") + '">' + big + "</b>" + (bar || "") + '<span class="ch-s ch-soft">' + sub + "</span>" + (href ? '<a class="ch-s" href="' + href + '">' + act + "</a>" : "") + "</div>"; };
     if (A) {
       x = sumCheck(d, "rules").data;
       var tot = Number(x.total) || 0, miss = Number(x.missing) || 0;
-      tile(L("Rules with a test", "Reglas con test"), tot ? L(num(tot - miss) + " of " + num(tot), num(tot - miss) + " de " + num(tot)) : "—", tot ? (miss ? L(num(miss) + " with no test", num(miss) + " sin test") : L("None is missing", "No falta ninguna")) : (Number(x.undescribed) ? pl(Number(x.undescribed), "file with no rule", "files with no rule", "archivo sin regla", "archivos sin regla") : L("No rule is affected", "Ninguna regla afectada")), tot ? (miss ? "warn" : "ch-tok") : Number(x.undescribed) ? "warn" : "", tot ? segs([[tot - miss, "var(--good)"], [miss, "var(--attention)"]]) : "");
+      tile(L("Rules with a test", "Reglas con test"), tot ? L(num(tot - miss) + " of " + num(tot), num(tot - miss) + " de " + num(tot)) : "—", tot ? (miss ? L(num(miss) + " with no test", num(miss) + " sin test") : L("None is missing", "No falta ninguna")) : (Number(x.undescribed) ? pl(Number(x.undescribed), "file with no rule", "files with no rule", "archivo sin regla", "archivos sin regla") : L("No rule is affected", "Ninguna regla afectada")), tot ? (miss ? "warn" : "ch-tok") : Number(x.undescribed) ? "warn" : "", tot ? segs([[tot - miss, "var(--good)"], [miss, "var(--attention)"]]) : "", link("tests"), L("See the rules", "Ver las reglas"));
       var all = (A.altered || []).length, left = toReview(A);
-      tile(L("Existing tests to review", "Tests existentes por revisar"), num(left), all ? L(num(all - left) + " of " + num(all) + " reviewed", num(all - left) + " de " + num(all) + " revisados") : L("The change alters none", "El cambio no altera ninguno"), left ? "warn" : "ch-tok");
+      tile(L("Existing tests to review", "Tests existentes por revisar"), num(left), all ? L(num(all - left) + " of " + num(all) + " reviewed", num(all - left) + " de " + num(all) + " revisados") : L("The change alters none", "El cambio no altera ninguno"), left ? "warn" : "ch-tok", "", all ? link("tests", { show: "altered" }) : "", L("Review them", "Revisarlos"));
     }
     var late = into.behind === null || into.behind === undefined ? "" : into.behind ? L(plural(into.behind, "commit", "commits") + " behind " + base, plural(into.behind, "commit", "commits") + " atrás de " + base) : L("Up to date with " + base, "Al día con " + base);
     var nf = (into.conflicts || []).length;
     tile(L("Conflicts with ", "Conflictos con ") + base, cf.state === "met" ? L("None", "Ninguno") : cf.state === "unmet" ? (nf ? plural(nf, L("file", "archivo"), L("files", "archivos")) : L("Yes", "Sí")) : L("No data", "Sin dato"), late || (cf.why ? esc(say(cf.why)) : ""), cf.state === "met" ? "ch-tok" : cf.state === "unmet" ? "warn" : "");
     if (A) {
       var ch = A.coverage.changed, pct = ch && ch.total ? Math.floor(ch.covered * 100 / ch.total) : null, run = A.run, ran = run.passed + run.failed;
-      tile(L("Coverage of what changed", "Cobertura de lo que cambió"), pct === null ? (ch ? "—" : L("No data", "Sin dato")) : num(pct) + " %", pct === null ? (ch ? L("It adds no lines to cover", "No agrega líneas para cubrir") : A.run.status === "never" ? L("The tests were not run yet", "Falta correr los tests") : esc(say(A.coverage.why || ""))) : (ran ? L(num(run.passed) + " of " + num(ran) + " tests pass", num(run.passed) + " de " + num(ran) + " tests pasan") : L("The minimum is " + num(A.coverage.minimum) + " %", "El mínimo es " + num(A.coverage.minimum) + " %")), pct === null ? "" : pct >= A.coverage.minimum ? "ch-tok" : "warn", pct === null ? "" : segs([[ch.covered, "var(--good)"], [ch.total - ch.covered, "var(--attention)"]]));
+      tile(L("Coverage of what changed", "Cobertura de lo que cambió"), pct === null ? (ch ? "—" : L("No data", "Sin dato")) : num(pct) + " %", pct === null ? (ch ? L("It adds no lines to cover", "No agrega líneas para cubrir") : A.run.status === "never" ? L("The tests were not run yet", "Falta correr los tests") : esc(say(A.coverage.why || ""))) : (ran ? L(num(run.passed) + " of " + num(ran) + " tests pass", num(run.passed) + " de " + num(ran) + " tests pasan") : L("The minimum is " + num(A.coverage.minimum) + " %", "El mínimo es " + num(A.coverage.minimum) + " %")), pct === null ? "" : pct >= A.coverage.minimum ? "ch-tok" : "warn", pct === null ? "" : segs([[ch.covered, "var(--good)"], [ch.total - ch.covered, "var(--attention)"]]), link(pct === null ? "tests" : "code"), pct === null ? L("See the tests", "Ver las pruebas") : L("See the code", "Ver el código"));
     }
     return '<div class="ch-tiles">' + out + "</div>";
   }
@@ -592,11 +606,11 @@ export const CHANGES_JS = String.raw`
     A.cases.forEach(function (c) { max = Math.max(max, c.rules.length); });
     var bar = function (t) { return '<div style="width:' + Math.max(4, Math.round(Math.min(1, t.n / max) * 100)) + '%">' + segs([[t.ok, "var(--good)"], [t.miss, "var(--attention)"], [t.bad, "var(--bad)"]]) + "</div>"; };
     var said = function (t) { return t.bad ? '<span class="ch-tbad">' + pl(t.bad, "rule fails", "rules fail", "regla falla", "reglas fallan") + "</span>" : t.miss ? '<span class="ch-tatt">' + L(num(t.miss) + " of " + num(t.n) + " with no test", num(t.miss) + " de " + num(t.n) + " sin test") + "</span>" : '<span class="ch-tok">' + L("All " + num(t.n) + " with a test", t.n === 1 ? "Con test" : "Las " + num(t.n) + " con test") + "</span>"; };
-    var row = function (c) { var t = of(c); return '<a class="ch-crow" href="' + link("tests", { "case": c.id }) + '"><span>' + esc(caseTitle(c)) + (c.name ? '<br><span class="ch-s ch-soft">' + esc(c.feature.name) + "</span>" : "") + "</span>" + bar(t) + '<span class="ch-s">' + said(t) + "</span></a>"; };
+    var row = function (c) { var t = of(c); var q = { "case": c.id }; return '<div class="ch-crow"><span><a class="ch-cname" href="' + link("tests", q) + '">' + esc(caseTitle(c)) + "</a>" + (c.name ? '<br><a class="ch-s" href="#/f/' + enc(c.feature.id) + '">' + esc(c.feature.name) + "</a>" : "") + "</span><div>" + bar(t) + '<span class="ch-s">' + said(t) + '</span></div><span class="ch-row" style="gap:8px"><a class="ch-b" href="' + link("tests", q) + '">' + L("Rules", "Reglas") + '</a><a class="ch-b" href="' + link("code", q) + '">' + L("Code", "Código") + '</a><a class="ch-b" href="' + link("map", q) + '">' + L("Trace", "Recorrido") + "</a></span></div>"; };
     var direct = order(A.cases.filter(function (c) { return c.how === "changed"; })), used = order(A.cases.filter(function (c) { return c.how !== "changed"; })), SHOW = 8;
     var group = function (k, title, cs, open) { var t = sum(cs); return '<details class="tf ch-cmore" data-d="' + k + '"' + isOpen(k, open) + "><summary>" + title + ' <span class="ch-s">· ' + said(t) + "</span></summary>" + cs.map(row).join("") + "</details>"; };
     var first = direct.filter(function (_, i) { return i < SHOW; }), more = direct.filter(function (_, i) { return i >= SHOW; });
-    return '<section class="ch-card ch-stack"><div class="ch-row ch-sp"><h2>' + L("Use cases it changes", "Casos de uso que cambia") + '</h2><span class="ch-row ch-s ch-soft"><span class="ch-key"><i style="background:var(--good)"></i>' + L("Rules with a test", "Reglas con test") + '</span><span class="ch-key"><i style="background:var(--attention)"></i>' + L("With no test", "Sin test") + "</span></span></div>" +
+    return '<section class="ch-card ch-stack"><div class="ch-row ch-sp"><div><h2>' + L("What changes in the product", "Qué cambia en el producto") + '</h2><p class="ch-s ch-mid">' + L("The use cases this change touches, first the ones with more rules with no test.", "Los casos de uso que toca este cambio, primero los que tienen más reglas sin test.") + '</p></div><span class="ch-row ch-s ch-soft"><span class="ch-key"><i style="background:var(--good)"></i>' + L("Rules with a test", "Reglas con test") + '</span><span class="ch-key"><i style="background:var(--attention)"></i>' + L("With no test", "Sin test") + "</span></span></div>" +
       (direct.length ? "<div>" + first.map(row).join("") + "</div>" : '<p class="ch-mid">' + L("It changes no use case directly.", "No cambia ningún caso de uso en forma directa.") + "</p>") +
       (more.length ? group("sum-more", L(num(more.length) + " more that it changes", "Otros " + num(more.length) + " que cambia"), more, false) : "") +
       (used.length ? group("sum-used", pl(used.length, "use case only uses the code that changes", "use cases only use the code that changes", "caso de uso solo usa el código que cambia", "casos de uso solo usan el código que cambia"), used, !direct.length) : "") +
@@ -605,7 +619,7 @@ export const CHANGES_JS = String.raw`
   function reachCard(A) {
     var r = A.reach, mono = function (x) { return '<span class="ch-m">' + esc(x.name) + "</span>"; };
     var box = function (k, n, one, many, xs) { return "<div><b>" + num(n) + '</b><span class="ch-s ch-mid">' + (n === 1 ? one : many) + "</span>" + (n ? namesBox("sum-" + k, L("See which", "Ver cuáles"), xs) : "") + "</div>"; };
-    return '<section class="ch-card ch-stack"><div class="ch-row ch-sp"><h2>' + L("How far it reaches", "Hasta dónde llega") + '</h2><a class="ch-s" href="' + link("map") + '">' + L("See on the map", "Ver en el mapa") + '</a></div><div class="ch-tiles">' +
+    return '<section class="ch-card ch-stack"><div class="ch-row ch-sp"><h2>' + L("How far it reaches", "Hasta dónde llega") + '</h2><a class="ch-b" href="' + link("map") + '">' + L("See the trace", "Ver el recorrido") + '</a></div><div class="ch-tiles">' +
       box("feat", r.features.length, L("feature", "funcionalidad"), L("features", "funcionalidades"), r.features.map(function (x) { return esc(x.name); })) +
       box("scr", r.screens.length, L("screen", "pantalla"), L("screens", "pantallas"), r.screens.map(function (x) { return esc(x.name); })) +
       box("end", r.endpoints.length, "endpoint", "endpoints", r.endpoints.map(mono)) +
@@ -634,45 +648,27 @@ export const CHANGES_JS = String.raw`
     var d = detailOf();
     if (!d) return "";
     var A = anaOf(), c = d.change, pr = c.kind === "pr", ana = ANA[c.id], top = ana && ana.status === "failed" ? failedCard(ana) : !A ? stageCard() : "";
-    return top + (A ? meaningHtml(A) : "") + verdictCard(d) + tilesHtml(d) + (A ? rulesFromCard(A) : "") + madeCard(d) + (A && A.cases.length ? casesCard(A) : "") + (A ? reachCard(A) : "") +
+    return top + verdictCard(d) + tilesHtml(d) + (A ? meaningHtml(A) : "") + (A && A.cases.length ? casesCard(A) : "") +
+      (A ? '<div class="ch-two ch-pair">' + reachCard(A) + '<div class="ch-col" style="gap:14px">' + madeCard(d) + rulesFromCard(A) + "</div></div>" : madeCard(d)) +
       (pr ? '<div class="ch-two">' + conditionsCard(d) + '<div style="flex:2 1 360px;display:flex;flex-direction:column;gap:20px">' + reviewsCard(c) + relatedCard(d) + "</div></div>" : relatedCard(d)) +
-      (c.description ? '<section class="ch-card ch-stack" style="gap:8px"><h2>' + L("Description", "Descripción") + '</h2><p class="ch-desc">' + esc(c.description) + "</p></section>" : "") +
+      (c.description ? '<section class="ch-card ch-stack" style="gap:8px"><h2>' + L("Description", "Descripción") + '</h2><div class="md">' + window.viewerMarkdown(c.description, true) + "</div></section>" : "") +
       (A && A.notices.length ? '<section class="ch-card">' + namesBox("sum-not", "<b>" + L("What could not be measured", "Lo que no se pudo medir") + "</b> <span class=\"ch-soft\">" + num(A.notices.length) + "</span>", A.notices.map(function (t) { return esc(say(t)); })) + "</section>" : "");
   }
 
   // ---------- Code ----------
-  var KW = {};
-  ("abstract as async await break case catch class const continue debugger def default defer del delete do elif else enum except export extends extern false final finally fn for foreach from func function go if implements import in instanceof interface is lambda let match module namespace new nil null of or override package pass private protected pub public raise readonly ref return select self static struct super switch this throw throws trait true try type typeof undefined unless until use using var virtual void volatile when where while with yield and echo elseif endif begin rescue then None True False")
-    .split(" ").forEach(function (k) { KW[k] = true; });
-  var TAIL = '|("(?:[^"\\\\]|\\\\.)*"?|\'(?:[^\'\\\\]|\\\\.)*\'?|\\x60(?:[^\\x60\\\\]|\\\\.)*\\x60?)|(\\b\\d[\\d_]*(?:\\.\\d+)?\\b)|([A-Za-z_$][\\w$]*)';
-  var RES = {};
-  function reOf(ext) {
-    var hash = /^(py|rb|sh|bash|zsh|yml|yaml|php|pl|r|toml|ini|conf)$/.test(ext), slash = !/^(py|rb|sh|bash|zsh|yml|yaml|toml|ini|conf|r|pl)$/.test(ext), k = (slash ? "s" : "") + (hash ? "h" : "");
-    if (!RES[k]) {
-      var com = [];
-      if (slash) com.push("\\/\\/.*$", "\\/\\*.*?\\*\\/", "\\/\\*.*$");
-      if (hash) com.push("#.*$");
-      RES[k] = new RegExp("(" + (com.length ? com.join("|") : "(?!)") + ")" + TAIL, "g");
-    }
-    return RES[k];
-  }
-  // A small tokenizer, line by line: comments, strings, numbers and the keywords common to TS/JS/PHP/Python/Go/Java/C#/Ruby. The text is escaped piece by piece.
-  function tok(text, ext) {
-    if (text.length > 2000) return esc(text);
-    if (/^(ts|tsx|js|jsx|mjs|cjs|java|cs|php|go|kt|swift|c|h|cpp|scala|rs)$/.test(ext) && /^\s*\*/.test(text)) return '<span class="ch-c">' + esc(text) + "</span>";
-    var re = reOf(ext), out = "", last = 0, m;
-    re.lastIndex = 0;
-    while ((m = re.exec(text))) {
-      if (m.index > last) out += esc(text.slice(last, m.index));
-      var cls = m[1] ? "ch-c" : m[2] !== undefined ? "ch-s2" : m[3] !== undefined ? "ch-n" : m[4] !== undefined && KW[m[4]] ? "ch-k" : "";
-      out += cls ? '<span class="' + cls + '">' + esc(m[0]) + "</span>" : esc(m[0]);
-      last = re.lastIndex;
-      if (m[0] === "") re.lastIndex++;
-    }
-    return out + esc(text.slice(last));
-  }
-  var extOf = function (p) { var i = p.lastIndexOf("."); return i < 0 ? "" : p.slice(i + 1).toLowerCase(); };
-
+  // How the code is shown, and asked for, is the same in Specifications (viewer-blocks).
+  var CB = window.codeBlocks, extOf = CB.extOf, tok = CB.tok, rowsUnified = CB.rows;
+  var blocks = CB.create({
+    ui: function () { return UI; },
+    id: function () { return CUR.id; }, change: function () { return CUR.id; },
+    load: function (o) { return call("/api/changes/code?id=" + enc(CUR.id) + "&path=" + enc(o.path) + (o.line ? "&line=" + o.line : "")); },
+    live: function () { var id = CUR.id; return function () { return !!CUR && CUR.id === id && CUR.tab === "tests"; }; },
+    editable: function () { return detailOf() && detailOf().editable; },
+    coverage: function (path) { var A = anaOf(); return A && A.coverage.lines ? A.coverage.lines[path] : null; },
+    about: function (d) { return d.changed ? '<a href="' + link("code", { file: d.path }) + '">' + L("See its diff", "Ver su diff") + "</a>" : '<span class="ch-soft">' + L("Does not change", "No cambia") + "</span>"; },
+    noBranch: function () { return L("This change has no branch, and the agent writes in the branch of your folder: it can't be asked here.", "Este cambio no tiene rama, y el agente escribe en la rama de tu carpeta: no se puede pedir acá."); },
+    recheck: function (o, end) { var id = CUR.id; call("/api/changes/detail?id=" + enc(id)).then(function (j) { DET[id] = { data: j }; if (showing() && CUR.id === id) end(null); }, end); }
+  });
   function seenKey() { var d = detailOf(); return CUR.id + "@" + (d ? d.change.head : ""); }
   var isSeen = function (path) { var m = SEEN[seenKey()]; return !!(m && m[path]); };
   function setSeen(path, on) {
@@ -704,10 +700,7 @@ export const CHANGES_JS = String.raw`
   function ctrlHtml() {
     var A = anaOf(), btns = "";
     if (A) {
-      var sp = splitCases(A.cases, function (c) { return UI.caseSel === c.id; });
-      btns = '<button type="button" class="ch-b' + (!UI.caseSel ? " on" : "") + '" data-a="casesel" data-k="" aria-pressed="' + !UI.caseSel + '">' + L("All the use cases", "Todos los casos") + "</button>" +
-        sp.shown.map(function (c) { var on = UI.caseSel === c.id; return '<button type="button" class="ch-b' + (on ? " on" : "") + '" data-a="casesel" data-k="' + esc(c.id) + '" aria-pressed="' + on + '" title="' + esc(c.feature.name) + '">' + esc(caseTitle(c)) + "</button>"; }).join("") + moreCasesButton(sp) +
-        '<button type="button" class="ch-b' + (UI.unc ? " on" : "") + '" data-a="unc" aria-pressed="' + !!UI.unc + '">' + L("Only with uncovered lines", "Solo con líneas sin cubrir") + "</button>" + onlyTestsButton();
+      btns = '<button type="button" class="ch-b' + (UI.unc ? " on" : "") + '" data-a="unc" aria-pressed="' + !!UI.unc + '">' + L("Only with uncovered lines", "Solo con líneas sin cubrir") + "</button>" + onlyTestsButton();
     } else btns = '<span class="ch-s ch-soft" role="status">' + esc(stageText(ANA[CUR.id])) + " " + L("The use case filters and the coverage appear when the analysis is done.", "Los filtros por caso y la cobertura aparecen cuando termine el análisis.") + "</span>" + onlyTestsButton();
     return '<div class="ch-row ch-sp" style="align-items:flex-start"><div class="ch-row" style="gap:6px;flex:1 1 420px;min-width:0">' + btns + '</div><div class="ch-row" style="gap:6px"><button type="button" class="ch-b' + (SPLIT ? "" : " on") + '" data-a="split" data-k="0" aria-pressed="' + !SPLIT + '">' + L("Unified", "Unificado") + '</button><button type="button" class="ch-b' + (SPLIT ? " on" : "") + '" data-a="split" data-k="1" aria-pressed="' + SPLIT + '">' + L("Side by side", "Lado a lado") + "</button></div></div>";
   }
@@ -725,15 +718,6 @@ export const CHANGES_JS = String.raw`
       }).join("");
   }
 
-  // The rows of a diff. Coverage is by the number of the new line.
-  // at: the line to mark. pick: { k, from, to } in a block whose lines can be selected.
-  function rowsUnified(lines, cov, ext, at, pick) {
-    return lines.map(function (l) {
-      if (l.k === "@") return '<div class="ch-ln hunk"><span class="cv"></span><span class="hk">⋯ ' + esc(l.text) + "</span></div>";
-      var c = l.k !== "-" && l.n != null && cov ? cov[l.n] : null;
-      return '<div class="ch-ln ' + (l.k === "+" ? "add" : l.k === "-" ? "del" : "") + (at && l.n === at ? " at" : "") + (pick && l.n && l.n >= pick.from && l.n <= pick.to ? " pk" : "") + '"' + (pick && l.n ? ' data-n="' + l.n + '"' : "") + '><span class="cv ' + (c === "covered" ? "c" : c === "uncovered" ? "u" : "") + '"></span><span class="no">' + (l.o == null ? "" : l.o) + '</span>' + (pick && l.n ? '<button type="button" class="no" data-a="pick" data-k="' + esc(pick.k) + '" data-n="' + l.n + '" aria-label="' + esc(L("Select from line ", "Seleccionar desde la línea ") + l.n) + '" title="' + esc(L("Select this line; another one extends the selection", "Seleccionar esta línea; otra extiende la selección")) + '">' + l.n + "</button>" : '<span class="no">' + (l.n == null ? "" : l.n) + "</span>") + '<span class="sg">' + (l.k === "+" ? "+" : l.k === "-" ? "−" : "") + '</span><span class="tx">' + tok(l.text, ext) + "</span></div>";
-    }).join("");
-  }
   function rowsSplit(lines, cov, ext) {
     var left = [], right = [], dels = [], adds = [];
     var flush = function () { for (var i = 0; i < Math.max(dels.length, adds.length); i++) { left.push(dels[i] || null); right.push(adds[i] || null); } dels = []; adds = []; };
@@ -866,154 +850,6 @@ export const CHANGES_JS = String.raw`
   };
   // What the person opened or closed stays so when the results of a run repaint the list.
   var isOpen = function (k, byDefault) { return (UI.det[k] === undefined ? byDefault : UI.det[k]) ? " open" : ""; };
-  // ---------- The code of a rule or a test, in its place ----------
-  // The name opens the block under it: only its lines, with what the change adds and deletes. "See around it" brings the
-  // whole file to the same box. Several can be open, and a repaint leaves them as they were.
-  var BK = {}, CODES = {}, BIDS = {}, NBID = 0;
-  var bidOf = function (k) { return (BIDS[k] = BIDS[k] || "ch-bk-" + (++NBID)); };
-  var ckey = function (o) { return CUR.id + "|" + o.path + "|" + (o.own || o.line || ""); };
-  function blockButton(o) {
-    BK[o.k] = o;
-    return '<button type="button" class="ch-bb' + (o.name ? " name" : "") + '" data-a="block" data-k="' + esc(o.k) + '" data-f="' + esc(o.k) + '" aria-expanded="' + !!UI.blk[o.k] + '" aria-controls="' + bidOf(o.k) + '" title="' + esc(o.path + (o.line ? " L" + o.line : "")) + '">' + o.label + "</button>";
-  }
-  var blockBox = function (o) { return '<div id="' + bidOf(o.k) + '">' + blockHtml(o.k) + "</div>"; };
-  function blockHtml(k) {
-    var o = BK[k], c = o && UI.blk[k] ? CODES[ckey(o)] : null;
-    if (!o || !UI.blk[k]) return "";
-    if (!c || c.loading) return '<p class="ch-s ch-soft" role="status">' + L("Loading the code…", "Cargando el código…") + "</p>";
-    if (c.error) return '<p class="ch-s ch-soft">' + L("The code could not be read: ", "No se pudo leer el código: ") + esc(c.error) + ' <button type="button" class="ch-b" data-a="block-retry" data-k="' + esc(k) + '">' + L("Try again", "Reintentar") + "</button></p>";
-    var d = c.d, from = o.from && o.to ? o.from : d.block ? d.block.from : null, to = o.from && o.to ? o.to : d.block ? d.block.to : null, all = from === null || !!UI.ctx[k];
-    if (!d.lines.length) return '<p class="ch-s ch-soft">' + L("There is no code to show: ", "No hay código para mostrar: ") + esc(d.reason || "") + "</p>";
-    var rows = all ? d.lines : linesIn(d.lines, from, to), A = anaOf();
-    // A line the page cites and the file no longer has: the whole file, and it is said.
-    var lost = o.line && from === null ? '<p class="ch-s ch-soft">' + L("Its block was not found in this version of the file: here it is whole.", "No se encontró su bloque en esta versión del archivo: acá está entero.") + "</p>" : "";
-    return '<div class="ch-bx' + (d.changed ? "" : " same") + '"><div class="ch-row ch-sp ch-bxh"><span class="ch-m ch-mid">' + esc(d.path) + (all || from === null ? "" : from === to ? L(" · line ", " · línea ") + from : L(" · lines " + from + " to " + to, " · líneas " + from + " a " + to)) + '</span><span class="ch-row ch-s">' +
-      (from === null ? "" : '<button type="button" class="ch-bl" data-a="block-ctx" data-k="' + esc(k) + '" aria-pressed="' + all + '">' + (all ? L("Only the block", "Solo el bloque") : L("See around it", "Ver el contexto")) + "</button>") +
-      (d.changed ? '<a href="' + link("code", { file: d.path }) + '">' + L("See its diff", "Ver su diff") + "</a>" : '<span class="ch-soft">' + L("Does not change", "No cambia") + "</span>") + "</span></div>" + lost +
-      '<div class="ch-code" role="region" tabindex="0" aria-label="' + esc(d.path) + '"><div class="ch-in">' + rowsUnified(rows, A && A.coverage.lines ? A.coverage.lines[d.path] : null, extOf(d.path), o.mark || (all ? from : null), o.ref && PD ? { k: k, from: UI.pk.k === k ? UI.pk.from : 0, to: UI.pk.k === k ? UI.pk.to : -1 } : null) + "</div></div>" + (o.ref && PD ? '<div class="ch-ask">' + askCodeHtml(k) + "</div>" : "") + "</div>";
-  }
-  // ---------- Asking the agent to change the selected lines ----------
-  // It writes in the person's own folder, so only with this branch active. The server asks git again when it is sent.
-  var CODEQ = {};
-  var codeCount = 0;
-  var BYKEY = false;
-  function askCodeHtml(k) {
-    var e = detailOf() && detailOf().editable, P = UI.pk, msg = UI.pkMsg && UI.pkMsg.k === k ? UI.pkMsg : null;
-    var hint = '<p class="ch-s ch-soft ch-bxf">' + L("Select lines (by their number or dragging over the code) to ask the agent to change them.", "Seleccioná líneas (por su número o arrastrando sobre el código) para pedirle un cambio al agente.") + (msg && P.k !== k ? ' <b class="ch-tok" role="status">' + esc(msg.text) + "</b>" : "") + "</p>";
-    if (P.k !== k) return hint;
-    var b = e && e.branch, ready = e && e.ok;
-    var what = P.from === P.to ? L("Line " + P.from, "Línea " + P.from) : L("Lines " + P.from + " to " + P.to, "Líneas " + P.from + " a " + P.to);
-    var off = '<button type="button" class="button" data-a="pick-off" data-k="' + esc(k) + '">' + L("Cancel", "Cancelar") + "</button>";
-    var check = ' <button type="button" class="ch-bl" data-a="pick-check" data-k="' + esc(k) + '">' + L("Check again", "Volver a comprobar") + "</button>";
-    // With another branch active it can be written and added all the same: what it cannot do is be sent.
-    var state = ready ? L("It is sent from the Agent panel. It changes the code in your folder, without committing.", "Se manda desde el panel del Agente. Cambia el código en tu carpeta, sin commitear.") :
-      !b ? L("This change has no branch, and the agent writes in the branch of your folder: it can't be asked here.", "Este cambio no tiene rama, y el agente escribe en la rama de tu carpeta: no se puede pedir acá.") :
-      e.why === "behind" ? L("You can write it now. To send it, update your copy of ", "Podés escribirlo ahora. Para mandarlo, actualizá tu copia de ") + cmd(b) + L(": it does not have the commit you are reviewing.", ": no tiene el commit que estás revisando.") + check :
-      L("You can write it now. To send it, switch to its branch: ", "Podés escribirlo ahora. Para mandarlo, activá su rama: ") + cmd("git switch " + b) + "." + check;
-    return hint + '<div class="ch-tip sp-form" role="dialog" aria-label="' + esc(L("Ask the agent for a change", "Pedirle un cambio al agente")) + '" data-k="' + esc(k) + '">' +
-      (b ? '<label for="ch-code-note"><b>' + what + ".</b> " + L("What should change?", "¿Qué querés que cambie?") + '</label><textarea id="ch-code-note" rows="3" maxlength="2000" placeholder="' + esc(L("Tell the agent what to change in these lines…", "Contale al agente qué cambiar en estas líneas…")) + '">' + esc(P.note) + "</textarea>" : "<b>" + what + ".</b>") +
-      (msg ? '<p class="fd-msg error" role="alert">' + esc(msg.text) + "</p>" : "") + "<small" + (b && !ready ? ' class="ch-tipw"' : "") + ">" + state + "</small>" +
-      '<div class="fd-action">' + (b ? '<button type="button" class="button sp-request" data-a="pick-add" data-k="' + esc(k) + '" title="' + esc(L("Ctrl or ⌘ + Enter", "Ctrl o ⌘ + Enter")) + '">' + L("Add to the request", "Sumar al pedido") + "</button>" : "") + off + "</div></div>";
-  }
-  function pickLines(k, a, b) {
-    var old = UI.pk.k, note = (old || UI.pk.was) === k ? UI.pk.note : "";
-    UI.pk = { k: k, from: Math.min(a, b), to: Math.max(a, b), at: a, note: note };
-    UI.pkMsg = null;
-    if (old && old !== k) paintPick(old);
-    paintPick(k);
-  }
-  // keep: what was written comes back if lines of the same block are selected again.
-  function pickOff(keep) {
-    var P = UI.pk;
-    UI.pk = { k: "", from: 0, to: 0, at: 0, note: keep ? P.note : "", was: keep ? P.k : "" };
-    UI.pkMsg = null;
-    if (P.k) paintPick(P.k);
-  }
-  // Only the marked lines and the box: the rows stay, with their scroll and what the person has selected to copy.
-  function paintPick(k) {
-    var e = elem(bidOf(k)), ask = e && e.querySelector ? e.querySelector(".ch-ask") : null, P = UI.pk;
-    if (!e) return;
-    if (!ask) { e.innerHTML = blockHtml(k); return; }
-    [].forEach.call(e.querySelectorAll(".ch-ln[data-n]"), function (x) { var n = Number(x.getAttribute("data-n")); x.classList.toggle("pk", P.k === k && n >= P.from && n <= P.to); });
-    ask.innerHTML = askCodeHtml(k);
-    placeTip();
-  }
-  // Under the last selected line, or over the first one if it does not fit under it.
-  function placeTip() {
-    var k = UI.pk.k, e = k ? elem(bidOf(k)) : null, tip = e && e.querySelector ? e.querySelector(".ch-tip") : null;
-    if (!tip) return;
-    var rows = e.querySelectorAll(".ch-ln.pk"), box = e.querySelector(".ch-bx").getBoundingClientRect(), code = e.querySelector(".ch-code").getBoundingClientRect(), head = elem("header");
-    if (!rows.length) return;
-    var inside = function (y) { return Math.max(code.top, Math.min(code.bottom, y)); }, h = tip.offsetHeight, ceil = head && head.getBoundingClientRect ? Math.max(0, head.getBoundingClientRect().bottom) : 0;
-    var top = inside(rows[0].getBoundingClientRect().top), bottom = inside(rows[rows.length - 1].getBoundingClientRect().bottom);
-    var over = bottom + 8 + h > window.innerHeight && top - 8 - h > ceil;
-    tip.style.top = (over ? top - 8 - h : bottom + 8) - box.top + "px";
-    tip.style.left = Math.max(8, Math.min(64, box.width - tip.offsetWidth - 8)) + "px";
-  }
-  function focusNote() { var t = elem("ch-code-note"); if (t && t.focus) t.focus({ preventScroll: true }); }
-  function addCode(k) {
-    var P = UI.pk, o = BK[k], c = CODES[ckey(o)], note = P.note.trim();
-    if (P.k !== k || !c || !c.d || !detailOf().editable || !detailOf().editable.branch) return;
-    if (!note) { UI.pkMsg = { k: k, text: L("Write what should change: it's what the agent will read.", "Escribí qué tiene que cambiar: es lo que va a leer el agente.") }; paintPick(k); focusNote(); return; }
-    var text = c.d.lines.filter(function (l) { return l.n !== null && l.n >= P.from && l.n <= P.to; }).map(function (l) { return l.text; }).join("\n");
-    var id = CUR.id + "|" + o.path + "|" + P.from + "-" + P.to + "|" + Date.now().toString(36) + (++codeCount);
-    CODEQ[id] = { type: "code", k: id, brain: o.brain, repo: o.ref.split(":")[0], data: { id: id, change: CUR.id, branch: detailOf().editable.branch, brain: o.brain, file: o.ref.replace(/#.*$/, ""), path: o.path, from: P.from, to: P.to, text: text, note: note, rule: o.rule || "" } };
-    PD.add("code", id);
-    UI.pk = { k: "", from: 0, to: 0, at: 0, note: "" };
-    UI.pkMsg = { k: k, text: L("Added to the request.", "Sumado al pedido.") };
-    paintPick(k);
-  }
-  if (PD && PD.register) PD.register("code", {
-    get name() { return L("Code changes", "Cambios de código"); },
-    unit: ["change", "changes", "cambio", "cambios"],
-    root: root,
-    keys: function (k) { return [k]; },
-    items: function (k) { return CODEQ[k] ? [CODEQ[k]] : PD.items ? PD.items("code").filter(function (it) { return it.k === k; }) : []; },
-    repaint: function () {},
-    summary: function (its) { var bs = []; its.forEach(function (it) { if (bs.indexOf(it.data.branch) < 0) bs.push(it.data.branch); }); return [L("In your folder, without committing. Branch: ", "En tu carpeta, sin commitear. Rama: ") + bs.join(", ")]; },
-    cost: function (mo) { return typeof mo.costByRuleUsd === "number" ? mo.costByRuleUsd : null; },
-    run: function (its) { return { type: "code", items: its.map(function (it) { var d = it.data, x = { id: d.id, change: d.change, brain: d.brain, file: d.file, path: d.path, from: d.from, to: d.to, text: d.text, note: d.note }; if (d.rule) x.rule = d.rule; return x; }) }; },
-    md: { file: "code-changes.md", text: function (its) {
-      var tick = String.fromCharCode(96), fence = tick + tick + tick + tick;
-      return ["Change the code below as each request asks. Do only what is asked, run the tests of what you touch, and do not commit: a person reviews the changes.", ""].concat(its.map(function (it) {
-        var d = it.data;
-        return ["## " + d.file + "#L" + d.from + (d.to > d.from ? "-L" + d.to : "") + " (branch " + d.branch + ")", "", "What the person wants: " + d.note, d.rule ? "The rule it was selected from: " + d.rule : "", "", fence, d.text, fence, ""].join("\n");
-      })).join("\n");
-    } },
-    batch: { list: "code", key: function (x) { return x.id; } },
-    tracking: { asking: function (n) { return L("Changing the code of " + plural(n, "request", "requests"), "Cambiando el código de " + plural(n, "pedido", "pedidos")); } },
-    card: function (it) {
-      var d = it.data;
-      return '<p class="sp-text">' + esc(d.note) + "</p><small><code>" + esc(lastOf(d.path)) + "</code> · " + (d.from === d.to ? L("line ", "línea ") + d.from : L("lines " + d.from + " to " + d.to, "líneas " + d.from + " a " + d.to)) + '</small><div class="chips"><span class="chip" title="' + esc(L("Branch", "Rama")) + '">' + esc(d.branch) + '</span><span class="chip sp-brain">' + esc(d.brain) + "</span></div>";
-    }
-  });
-  // The lines from one number to another, with the deleted ones that were among them.
-  function linesIn(lines, from, to) {
-    var out = [], last = 0, gone = [];
-    lines.forEach(function (l) {
-      if (l.n === null) { gone.push(l); return; }
-      // What was deleted just before the first line is of the block only if that line takes its place.
-      if (l.n >= from && l.n <= to) out = out.concat(l.n > from || l.k === "+" ? gone : [], [l]);
-      gone = []; last = l.n;
-    });
-    return out;
-  }
-  function paintBlock(k) {
-    var e = elem(bidOf(k));
-    if (!e) return;
-    e.innerHTML = blockHtml(k);
-    // The box opens on the line that matters: the one the rule cites or, in the whole file, where the block starts.
-    var box = e.querySelector ? e.querySelector(".ch-code") : null, at = box ? box.querySelector(".ch-ln.at") : null;
-    if (at) box.scrollTop = Math.max(0, at.offsetTop - box.offsetTop - 63);
-    placeTip();
-  }
-  function wantBlock(k) {
-    var o = BK[k], id = CUR.id, ck = ckey(o);
-    if (CODES[ck] && !CODES[ck].error) return;
-    CODES[ck] = { loading: true };
-    var end = function (v) { CODES[ck] = v; if (CUR && CUR.id === id && CUR.tab === "tests") Object.keys(UI.blk).forEach(function (x) { if (UI.blk[x] && BK[x] && ckey(BK[x]) === ck) paintBlock(x) }); };
-    call("/api/changes/code?id=" + enc(id) + "&path=" + enc(o.path) + (o.line ? "&line=" + o.line : "")).then(function (d) { end({ d: d }); }, function (e) { end({ error: e.message }); });
-  }
   // The rule a selection comes from, as the agent reads it.
   var ruleLine = function (x) { return (x.f.slice(x.f.indexOf("/") + 1) + "/" + x.id + ": " + x.r.text).slice(0, 1000); };
   // The files that fulfill a rule. One of another repository is only named: its code is not in this change.
@@ -1026,8 +862,8 @@ export const CHANGES_JS = String.raw`
       if (c.path === null) return '<code title="' + esc(c.file) + '">' + esc(lastOf(path)) + "</code>";
       var changes = !!d && d.files.some(function (f) { return f.path === c.path; });
       var o = { k: "f|" + x.c.id + "|" + r.id + "|" + i, path: c.path, line: c.line, from: c.from, to: c.to, mark: c.line, ref: c.file, brain: brainOfId(x.f), rule: ruleLine(x), label: "<code>" + esc(lastOf(path)) + "</code>" };
-      boxes += blockBox(o);
-      return blockButton(o) + (changes ? '<span class="ch-dot" role="img" aria-label="' + esc(L("Changes in this branch", "Cambia en esta rama")) + '" title="' + esc(L("Changes in this branch", "Cambia en esta rama")) + '"></span>' : "");
+      boxes += blocks.box(o);
+      return blocks.button(o) + (changes ? '<span class="ch-dot" role="img" aria-label="' + esc(L("Changes in this branch", "Cambia en esta rama")) + '" title="' + esc(L("Changes in this branch", "Cambia en esta rama")) + '"></span>' : "");
     }).filter(Boolean).join(" ");
     return (names || '<span class="sp-wrong">' + L("doesn't say which file fulfills it", "no dice qué archivo la cumple") + "</span>") + boxes;
   }
@@ -1041,7 +877,7 @@ export const CHANGES_JS = String.raw`
     }
     if (r.missing) {
       var ask = featureHas(x.f, x.id) ? (PD && otherBranch() && !PD.this("test", x.k) ? '<small>' + L("It is requested with ", "Se pide con ") + cmd(otherBranch().branch) + L(" active.", " activa.") + "</small>" : PD ? PD.button({ type: "test", k: "test|" + x.k, et: L("Request the test", "Pedir el test") }) : "") : "";
-      return '<div class="sp-verifies"><span class="sp-wrong">' + L("No test verifies it: if someone breaks it, nothing warns you.", "Ningún test la verifica: si alguien la rompe, nada avisa.") + "</span><span class=\"ch-row\" style=\"gap:8px\">" + ask + says.noTest + "</span></div>" +
+      return '<div class="sp-verifies"><span class="sp-untested">' + L("No test verifies it: if someone breaks it, nothing warns you.", "Ningún test la verifica: si alguien la rompe, nada avisa.") + "</span><span class=\"ch-row\" style=\"gap:8px\">" + ask + says.noTest + "</span></div>" +
         (featureHas(x.f, x.id) ? "" : '<small>' + L("This rule exists only in the branch: it is not in the brain yet, so its test can't be requested from here.", "Esta regla solo está en la rama: todavía no está en el cerebro, así que desde acá no se puede pedir su test.") + "</small>");
     }
     var out = r.tests.filter(function (t) { return t.blocked; }), count = function (v) { return r.tests.filter(function (t) { return t.result === v; }).length; }, bad = count("failed"), ok = count("passed"), ran = someRan(A), of = pl(n, "test", "tests", "test", "tests"), sum;
@@ -1055,13 +891,14 @@ export const CHANGES_JS = String.raw`
       var label = t.name ? "«" + esc(t.name) + "»" : L("The whole file", "Todo el archivo");
       // One of another repository (it keeps its "repo:") has no code here.
       var o = t.file.indexOf(":") < 0 ? { k: "b|" + x.c.id + "|" + r.id + "|" + i, path: t.file, line: t.line, ref: t.ref, brain: brainOfId(x.f), rule: ruleLine(x), name: true, label: label } : null;
-      return "<li><span>" + (o ? blockButton(o) : label) + (t.change ? " " + chip("", t.change === "added" ? L("New", "Nuevo") : L("Edited", "Editado"), t.change === "added" ? L("This change writes it", "Lo escribe este cambio") : L("It existed and this change edits it", "Ya existía y este cambio lo edita")) : "") + '</span><small><code title="' + esc(t.file) + '">' + esc(lastOf(t.file)) + "</code>" + (ran ? ' · <span class="ch-res ' + esc(t.result) + '">' + esc(L(res[0], res[1])) + "</span>" : "") + "</small>" + (t.error ? '<pre class="ch-pre">' + esc(t.error) + "</pre>" : "") + (o ? blockBox(o) : "") + (t.result === "failed" && failureAt(A, t) ? '<div class="fd-action">' + repairButton(failureAt(A, t), L("Request the fix of the code", "Pedir que arregle el código")) + "</div>" : "") + "</li>";
+      return "<li><span>" + (o ? blocks.button(o) : label) + (t.change ? " " + chip("", t.change === "added" ? L("New", "Nuevo") : L("Edited", "Editado"), t.change === "added" ? L("This change writes it", "Lo escribe este cambio") : L("It existed and this change edits it", "Ya existía y este cambio lo edita")) : "") + '</span><small><code title="' + esc(t.file) + '">' + esc(lastOf(t.file)) + "</code>" + (ran ? ' · <span class="ch-res ' + esc(t.result) + '">' + esc(L(res[0], res[1])) + "</span>" : "") + "</small>" + (t.error ? '<pre class="ch-pre">' + esc(t.error) + "</pre>" : "") + (o ? blocks.box(o) : "") + (t.result === "failed" && failureAt(A, t) ? '<div class="fd-action">' + repairButton(failureAt(A, t), L("Request the fix of the code", "Pedir que arregle el código")) + "</div>" : "") + "</li>";
     }).join("") + "</ul></details>";
   }
   function ruleHtml(x, A) {
     var r = x.r, ty = TYPE(r.type), brain = brainOfId(x.f), says = RV() && RV().rule && RV().rule(x.k, "ch") || { chip: "", links: "", box: "", noTest: "", askTest: "" };
-    var mark = failedOf(r) || r.missing || !r.files.length ? '<span class="sp-wrong" aria-hidden="true">✘</span> ' : '<span class="sp-well" aria-hidden="true">✔</span> ';
-    return '<li class="sp-rule" data-spot="r|' + esc(x.k) + '"><p class="sp-text">' + mark + esc(r.text) + ' <span class="chip" title="' + esc(ty[1]) + '">' + esc(ty[0]) + "</span>" + (x.c.twins && brain ? ' <span class="chip">' + esc(brain) + "</span>" : "") + (r.page ? " " + chip("ch-att", r.page === "added" ? L("New rule", "Regla nueva") : L("Rewritten rule", "Regla reescrita"), L("This change writes it in the project's pages: read that it says what the code does.", "La escribe este cambio en las páginas del proyecto: leé que diga lo que hace el código.")) : "") + (r.how === "reached" ? ' <span class="chip" title="' + esc(L("Its own code does not change", "Su propio código no cambia")) + '">' + L("Uses code that changed", "Usa código que cambió") + "</span>" : "") + (alteredFor(A, x.f, x.id).length ? ' <span class="chip ch-att" title="' + esc(L("A test that verified it and was already there is altered by this change", "Este cambio altera un test que ya existía y que la verificaba")) + '">' + L("Its existing test changes", "Cambia un test que ya tenía") + "</span>" : "") + says.chip + says.links + "</p>" +
+    // The same words, colors and place as in Specifications.
+    var st = failedOf(r) ? ["no", L("Fails", "Falla")] : !r.files.length ? ["no", L("No code", "Sin código")] : r.missing ? ["missing", L("Untested", "Sin test")] : r.manual ? ["na", L("By hand", "A mano")] : ["ok", L("With a test", "Con test")];
+    return '<li class="sp-rule" data-spot="r|' + esc(x.k) + '"><p class="sp-text">' + esc(r.text) + ' <span class="chip" title="' + esc(ty[1]) + '">' + esc(ty[0]) + "</span>" + (x.c.twins && brain ? ' <span class="chip">' + esc(brain) + "</span>" : "") + ' <span class="fd-state ' + st[0] + '">' + st[1] + "</span>" + (r.page ? " " + chip("ch-att", r.page === "added" ? L("New rule", "Regla nueva") : L("Rewritten rule", "Regla reescrita"), L("This change writes it in the project's pages: read that it says what the code does.", "La escribe este cambio en las páginas del proyecto: leé que diga lo que hace el código.")) : "") + (r.how === "reached" ? ' <span class="chip" title="' + esc(L("Its own code does not change", "Su propio código no cambia")) + '">' + L("Uses code that changed", "Usa código que cambió") + "</span>" : "") + (alteredFor(A, x.f, x.id).length ? ' <span class="chip ch-att" title="' + esc(L("A test that verified it and was already there is altered by this change", "Este cambio altera un test que ya existía y que la verificaba")) + '">' + L("Its existing test changes", "Cambia un test que ya tenía") + "</span>" : "") + says.chip + says.links + "</p>" +
       '<div class="sp-ref"><span class="lbl">' + L("Fulfilled by", "Lo cumple") + "</span><div>" + fulfilledHtml(x) + "</div></div>" +
       '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifiedHtml(x, A, says) + "</div></div>" + says.box + "</li>";
   }
@@ -1085,7 +922,7 @@ export const CHANGES_JS = String.raw`
   function alteredBlock(t) {
     if (!t.lines.length) return null;
     var r = t.rules[0], o = { k: "al|" + t.key, path: t.file, own: "al" + t.key, line: null, ref: t.line !== null ? t.ref : null, brain: t.brain, rule: r ? (r.feature.id.slice(r.feature.id.indexOf("/") + 1) + "/" + r.id + ": " + r.text).slice(0, 1000) : "" };
-    BK[o.k] = o; CODES[ckey(o)] = { d: { path: t.file, lines: t.lines, block: null, changed: t.what !== "same" } };
+    blocks.put(o, { path: t.file, lines: t.lines, block: null, changed: t.what !== "same" });
     return o;
   }
   // The serious ones are read without asking for it; the others open with their button.
@@ -1102,7 +939,7 @@ export const CHANGES_JS = String.raw`
       (t.by ? '<p class="ch-s">' + L("Now: ", "Ahora: ") + "«" + esc(t.by) + "»</p>" : "") +
       '<p class="ch-s ch-mid">' + kind.text + ' <code title="' + esc(t.file) + '">' + esc(lastOf(t.file)) + "</code></p>" +
       (t.rules.length ? '<div class="sp-ref"><span class="lbl">' + L("Verifies", "Verifica") + "</span><div>" + t.rules.map(function (r) { return "<p>" + esc(r.text) + "</p>"; }).join("") + says.chip + "</div></div>" : '<p class="ch-s ch-soft">' + L("No rule of the specifications names it.", "Ninguna regla de las especificaciones lo nombra.") + "</p>") +
-      (t.error ? '<pre class="ch-pre">' + esc(t.error) + "</pre>" : "") + (open ? blockBox(o) : "") +
+      (t.error ? '<pre class="ch-pre">' + esc(t.error) + "</pre>" : "") + (open ? blocks.box(o) : "") +
       '<div class="fd-action">' + (o ? '<button type="button" class="button" data-a="alt-see" data-k="' + esc(t.key) + '" data-f="' + esc("alt-see-" + t.key) + '" aria-expanded="' + open + '">' + (t.what === "same" ? (open ? L("Hide the test", "Ocultar el test") : L("See the test", "Ver el test")) : open ? L("Hide the diff", "Ocultar el diff") : L("See the diff", "Ver el diff")) + "</button>" : t.what === "same" ? "" : '<a class="button" href="' + link("code", { file: t.file }) + '">' + L("See its diff in Code", "Ver su diff en Código") + "</a>") +
       (fail ? repairButton(fail, L("Request the fix of the code", "Pedir que arregle el código")) : "") + (!ED ? "" : t.reviewed ? altB("alt-undo", t, L("Undo", "Deshacer")) : altB("alt-ok", t, L("Still holds", "Sigue valiendo")) + (canCode || rk ? altB("alt-bad", t, L("It's wrong", "Está mal")) : "")) + "</div>" + msg +
       (bad ? '<div class="sp-form"><b>' + L("What is wrong?", "¿Qué está mal?") + '</b><div class="fd-action">' + (canCode ? altB("alt-code", t, L("The test should not change", "El test no tenía que cambiar")) : "") + (rk ? altB("alt-rule", t, L("The rule is no longer so", "La regla ya no es así")) : "") + altB("alt-bad", t, L("Cancel", "Cancelar")) + "</div><small>" +
@@ -1153,22 +990,12 @@ export const CHANGES_JS = String.raw`
       // Its lines, selected, with the request half written: the person says the rest.
       var ns = t.lines.filter(function (l) { return l.n !== null; }).map(function (l) { return l.n; });
       UI.altBad = ""; UI.alt[k] = true; keep(paintBody);
-      pickWith("al|" + k, ns[0], ns[ns.length - 1], L("This test was already there and has to check the same as before (as it was in " + (detailOf().change.base || "the base") + "): adapt the code, not the test. ", "Este test ya existía y tiene que comprobar lo mismo que antes (como estaba en " + (detailOf().change.base || "la base") + "): adaptá el código, no el test. "));
+      blocks.pickWith("al|" + k, ns[0], ns[ns.length - 1], L("This test was already there and has to check the same as before (as it was in " + (detailOf().change.base || "the base") + "): adapt the code, not the test. ", "Este test ya existía y tiene que comprobar lo mismo que antes (como estaba en " + (detailOf().change.base || "la base") + "): adaptá el código, no el test. "));
       return;
     }
     UI.altBusy = true; keep(paintBody);
     var end = function (m) { UI.altBusy = false; UI.altMsg = m; if (showing() && CUR.id === id) { setPart("ch-tabs", tabsHtml()); keep(paintBody); } };
     call("/api/changes/review", { id: id, keys: [t.key], still: a === "alt-ok" }).then(function (r) { ANA[id] = r; end(null); }, function (e) { end({ k: k, text: say(e.message) }); });
-  }
-  // Selects lines of a block and opens the box to ask for a change of them, with something written.
-  function pickWith(k, from, to, note) {
-    var e = elem(bidOf(k));
-    UI.pk = { k: k, from: from, to: to, at: from, note: note };
-    paintPick(k);
-    var tip = e && e.querySelector ? e.querySelector(".ch-tip") : null;
-    if (tip && tip.scrollIntoView) tip.scrollIntoView({ block: "nearest" });
-    focusNote();
-    var t = elem("ch-code-note"); if (t && t.setSelectionRange) t.setSelectionRange(t.value.length, t.value.length);
   }
   // ---------- Right or wrong, as in Specifications ----------
   // What a person says about a use case is written in the pages of the project, by the same code as that screen. A case the
@@ -1186,8 +1013,8 @@ export const CHANGES_JS = String.raw`
     if (ok) out.chip = '<span class="chip sp-ok" title="' + esc(L("A person read these rules and said they are right.", "Una persona leyó estas reglas y dijo que están bien.")) + '">✔ ' + L("Reviewed", "Revisado") + "</span>";
     if (R.wrong) out.chip += R.wrong;
     if (UI.rv.k !== c.id) {
-      if (!R.problems.length && !R.wrong && ks.length) out.buttons = b(ok ? "rv-unright" : "rv-right", ok ? L("Undo review", "Quitar la revisión") : L("This is right", "Está bien"));
-      if (!R.problems.length) out.buttons += b("rv-wrong", L("This is wrong", "Esto está mal"));
+      if (!R.problems.length && !R.wrong && ks.length) out.buttons = b(ok ? "rv-unright" : "rv-right", ok ? L("Undo review", "Quitar la revisión") : L("This is right", "Está bien"), " quiet");
+      if (!R.problems.length) out.buttons += b("rv-wrong", L("This is wrong", "Esto está mal"), " quiet");
     }
     if (R.problems.length && UI.rv.k !== c.id) {
       var seen = {};
@@ -1233,8 +1060,8 @@ export const CHANGES_JS = String.raw`
       });
       var fs = Object.keys(files), n = Object.keys(tests).length, SHOW = 4;
       var code = fs.length ? fs.filter(function (_, i) { return i < SHOW; }).map(function (p) { return '<code title="' + esc(p) + '">' + esc(files[p]) + "</code>"; }).join(" ") + (fs.length > SHOW ? " <small>" + L("and " + (fs.length - SHOW) + " more", "y " + (fs.length - SHOW) + " más") + "</small>" : "") : '<span class="sp-wrong">' + L("no code", "sin código") + "</span>";
-      var v = bad ? '<span class="sp-wrong">✘ ' + pl(bad, "test fails", "tests fail", "test falla", "tests fallan") + "</span>" : miss ? '<span class="sp-wrong">✘ ' + (miss === rs.length ? L("untested", "sin test") : L(num(miss) + " of " + num(rs.length) + " rules untested", num(miss) + " de " + num(rs.length) + " reglas sin test")) + "</span>" + (n ? " <small>(" + pl(n, "test", "tests", "test", "tests") + L(" in the others", " en las otras") + ")</small>" : "") :
-        '<span class="sp-well">✔ ' + (n ? pl(n, "test", "tests", "test", "tests") : L("tested by hand", "se prueba a mano")) + "</span>";
+      var v = bad ? '<span class="fd-state no">' + pl(bad, "test fails", "tests fail", "test falla", "tests fallan") + "</span>" : miss ? '<span class="fd-state missing">' + (miss === rs.length ? L("Untested", "Sin test") : L(num(miss) + " of " + num(rs.length) + " rules untested", num(miss) + " de " + num(rs.length) + " reglas sin test")) + "</span>" + (n ? " <small>(" + pl(n, "test", "tests", "test", "tests") + L(" in the others", " en las otras") + ")</small>" : "") :
+        '<span class="fd-state ok">' + (n ? pl(n, "test", "tests", "test", "tests") : L("Tested by hand", "Se prueba a mano")) + "</span>";
       return '<tr><th scope="row">' + esc(b || "—") + "</th><td>" + code + "</td><td>" + v + "</td></tr>";
     }).join("") + "</tbody></table>";
   }
@@ -1244,16 +1071,14 @@ export const CHANGES_JS = String.raw`
     var cvr = c.coverage && c.coverage.total ? Math.floor(c.coverage.covered * 100 / c.coverage.total) : null, min = A.coverage.minimum, rv = reviewHtml(c);
     var bad = c.rules.reduce(function (n, r) { return n + failedOf(r); }, 0);
     // The words and colors of Specifications, over the rules this change reaches; a test that fails goes before everything.
-    var st = bad ? ["no", "✘ " + pl(bad, "test fails", "tests fail", "test falla", "tests fallan"), L("A test that verifies one of its rules does not pass.", "Un test que verifica una de sus reglas no pasa.")] :
-      c.rules.some(function (r) { return !r.files.length; }) ? ["no", "✘ " + L("No code", "Sin código"), L("Some rule doesn't say which file fulfills it.", "Alguna regla no dice qué archivo la cumple.")] :
-      c.rules.some(function (r) { return r.missing; }) ? ["missing", "✘ " + L("Untested", "Sin test"), L("Some rule has no test that verifies it: if it breaks, nothing warns you.", "Alguna regla no tiene un test que la verifique: si se rompe, nada avisa.")] :
-      ["ok", "✔ " + L("Fulfilled", "Cumplido"), L("Every rule has the code that fulfills it and a test that verifies it.", "Cada regla tiene el código que la cumple y un test que la verifica.")];
+    var st = bad ? ["no", pl(bad, "test fails", "tests fail", "test falla", "tests fallan"), L("A test that verifies one of its rules does not pass.", "Un test que verifica una de sus reglas no pasa.")] :
+      c.rules.some(function (r) { return !r.files.length; }) ? ["no", L("No code", "Sin código"), L("Some rule doesn't say which file fulfills it.", "Alguna regla no dice qué archivo la cumple.")] :
+      c.rules.some(function (r) { return r.missing; }) ? ["missing", L("Untested", "Sin test"), L("Some rule has no test that verifies it: if it breaks, nothing warns you.", "Alguna regla no tiene un test que la verifique: si se rompe, nada avisa.")] :
+      ["ok", L("Fulfilled", "Cumplido"), L("Every rule has the code that fulfills it and a test that verifies it.", "Cada regla tiene el código que la cumple y un test que la verifica.")];
     var list = '<ul class="list">' + rules.map(function (r) { return ruleHtml(ruleOf(c, r), A); }).join("") + "</ul>", k = "c|" + c.id;
     var rest = c.unaffected > 0 ? '<p class="ch-s ch-soft">' + pl(c.unaffected, "more rule of this use case does not change", "more rules of this use case do not change", "regla más de este caso no cambia", "reglas más de este caso no cambian") + "</p>" : "";
-    return '<section class="ch-card ch-tcase" data-spot="c|' + esc(c.id) + '"><div class="sp-head"><div><h2>' + esc(caseTitle(c)) + "</h2><small>" + (c.who ? L("Who: ", "Quién: ") + esc(c.who) + " · " : "") + esc(c.feature.name) +
-      ' · <a href="' + link("code", { "case": c.id }) + '">' + L("See the code", "Ver código") + '</a> · <a href="' + link("map", { "case": c.id }) + '">' + L("See on the map", "Ver en el mapa") + "</a></small></div>" +
-      '<div class="sp-actions">' + (cvr !== null ? chip(cvr >= min ? "ch-ok" : "ch-att", L(num(cvr) + " % of " + num(c.coverage.total) + " lines covered", num(cvr) + " % de " + num(c.coverage.total) + " líneas cubiertas")) : "") +
-      '<span class="fd-state ' + st[0] + '" title="' + esc(st[2]) + '">' + st[1] + "</span>" + rv.chip + rv.buttons + "</div></div>" + rv.box + legsHtml(c) +
+    return '<section class="ch-card ch-tcase" data-spot="c|' + esc(c.id) + '"><div class="sp-head"><div><div class="sp-name"><h2>' + esc(caseTitle(c)) + '</h2><span class="fd-state ' + st[0] + '" title="' + esc(st[2]) + '">' + st[1] + "</span>" + (cvr !== null ? chip(cvr >= min ? "ch-ok" : "ch-att", L(num(cvr) + " % of " + num(c.coverage.total) + " lines covered", num(cvr) + " % de " + num(c.coverage.total) + " líneas cubiertas")) : "") + rv.chip + "</div><small>" + (c.who ? L("Who: ", "Quién: ") + esc(c.who) + " · " : "") + esc(c.feature.name) +
+      ' · <a href="' + link("code", { "case": c.id }) + '">' + L("See the code", "Ver código") + '</a> · <a href="' + link("map", { "case": c.id }) + '">' + L("See the trace", "Ver el recorrido") + "</a></small></div></div>" + rv.box + legsHtml(c) + (rv.buttons ? '<div class="sp-actions sp-case-do">' + rv.buttons + "</div>" : "") +
       (alone ? list + rest : '<details class="tf sp-rules" data-d="' + esc(k) + '"' + isOpen(k, bad > 0 || filterOf(A) === "missing") + "><summary>" + pl(rules.length, "rule", "rules", "regla", "reglas") + ": " + esc(rules.filter(function (_, i) { return i < 3; }).map(function (r) { return r.text.replace(/\.$/, ""); }).join(" · ")) + (rules.length > 3 ? " …" : "") + "</summary>" + list + rest + "</details>") + "</section>";
   }
   function runBar(A) {
@@ -1399,7 +1224,7 @@ export const CHANGES_JS = String.raw`
       body = L("No product code changes: ", "No cambia código del producto: ") + [tests ? pl(tests, "test file", "test files", "archivo de test", "archivos de test") : "", other ? pl(other, "file of configuration, documents or dependencies", "files of configuration, documents or dependencies", "archivo de configuración, documentos o dependencias", "archivos de configuración, documentos o dependencias") : ""].filter(Boolean).join(L(" and ", " y ")) + ".";
       tone = " ok";
     } else if (changed.length) {
-      title = L("It changes: ", "Cambia: ") + changed.map(caseTitle).join(" · ");
+      title = changed.length > 3 ? L("It changes " + num(changed.length) + " use cases", "Cambia " + num(changed.length) + " casos de uso") : L("It changes: ", "Cambia: ") + changed.map(caseTitle).join(" · ");
       body = L("Its rules and tests are under Tests.", "Sus reglas y tests están en Pruebas.");
     } else {
       title = L("It touches product code that no use case describes", "Toca código del producto que ningún caso de uso describe");
@@ -1429,7 +1254,7 @@ export const CHANGES_JS = String.raw`
     var cs = t.cases.map(function (id) { var c = null; A.cases.forEach(function (x) { if (x.id === id) c = x; }); return c ? '<a class="ch-s" href="' + link("tests", { "case": id }) + '">' + esc(caseTitle(c)) + "</a>" : ""; }).join(" ");
     var head = '<span class="ch-m">' + esc(t.path) + "</span> " + chip("", esc(STAT[t.status] || t.status)) + " " + cs;
     if (t.status === "deleted") return '<div class="ch-row ch-s" style="border-top:1px solid var(--border);padding-top:8px">' + head + "</div>";
-    var block = function (o) { var h = blockButton(o); return [h, blockBox(o)]; };
+    var block = function (o) { var h = blocks.button(o); return [h, blocks.box(o)]; };
     // Each test reads as a rule: what it says, the code that fulfills it and the test that verifies it, each opening in its place.
     var covers = function (j) {
       var buttons = "", boxes = "";
@@ -1486,27 +1311,52 @@ export const CHANGES_JS = String.raw`
   }
   function paintFilter() { var A = anaOf(); if (A && ruleList(A).length) { setPart("ch-filter", filterHtml(A)); setPart("ch-ask", askHtml(A)); } }
 
-  // ---------- Map ----------
+  // ---------- Trace ----------
+  // The pieces whose trace can be drawn: the endpoints and screens of the case in view, or of the whole change, the ones it changes first.
+  function traces(A) {
+    var known = window.viewerBrain.byId || {}, by = {}, out = [], changed = {};
+    A.map.nodes.forEach(function (n) { by[n.id] = n; if (n.state !== "affected") changed[n.id] = true; });
+    var add = function (id) { if (!id || !known[id] || out.some(function (x) { return x.id === id; })) return; var t = known[id].t; if (t === "endpoint" || t === "screen") out.push({ id: id, t: t, n: known[id].n, on: !!changed[id], steps: 0 }); };
+    A.map.cases.forEach(function (c) { if (UI.caseSel && c.id !== UI.caseSel) return; c.paths.forEach(function (p) {
+      add(p.endpoint); (p.from || []).forEach(function (f) { f.forEach(function (s) { add(s.id); }); });
+      var n = 0; (p.entry || []).concat.apply(p.entry || [], (p.branches || []).map(function (b) { return b.steps; })).forEach(function (s) { if (changed[s.id]) n++; });
+      out.forEach(function (x) { if (x.id === p.endpoint) x.steps = Math.max(x.steps, n); });
+    }); });
+    if (!UI.caseSel) A.map.nodes.forEach(function (n) { add(n.id); });
+    return out.sort(function (a, b) { return (b.on ? 1 : 0) - (a.on ? 1 : 0) || b.steps - a.steps || (a.t === b.t ? 0 : a.t === "endpoint" ? -1 : 1); });
+  }
+  function traceNow() { var A = anaOf(), xs = A ? traces(A) : []; return xs.some(function (x) { return x.id === UI.trace; }) ? UI.trace : xs.length ? xs[0].id : ""; }
+  var diagramOn = function (A) { return !!window.viewerBrain.embed && UI.mapView !== "paths" && traces(A).length > 0; };
+  function traceBarHtml(A) {
+    var can = !!window.viewerBrain.embed && traces(A).length > 0, on = diagramOn(A), xs = traces(A), now = traceNow();
+    var opts = function (t, label) { var ys = xs.filter(function (x) { return x.t === t; }); return ys.length ? '<optgroup label="' + esc(label) + '">' + ys.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === now ? " selected" : "") + ">" + esc(x.n) + (x.on ? " · " + L("changes", "cambia") : "") + "</option>"; }).join("") + "</optgroup>" : ""; };
+    return '<div class="ch-row ch-sp"><div class="ch-row" style="flex:1 1 420px;min-width:0">' + (on ? '<label for="ch-trace-of">' + L("Trace of", "Recorrido de") + '</label><select id="ch-trace-of" class="ch-sel" data-f="trace-of">' + opts("endpoint", "Endpoints") + opts("screen", L("Screens", "Pantallas")) + "</select>" : "") + '</div><div class="ch-row" style="gap:8px">' +
+      (can ? '<button type="button" class="ch-b' + (on ? " on" : "") + '" data-a="mapview" data-k="diagram" data-f="view-d" aria-pressed="' + on + '">' + L("2D diagram", "Diagrama 2D") + '</button><button type="button" class="ch-b' + (on ? "" : " on") + '" data-a="mapview" data-k="paths" data-f="view-p" aria-pressed="' + !on + '">' + L("Step by step", "Paso por paso") + "</button>" : "") +
+      (on ? '<button type="button" class="ch-b" data-a="bigtrace">' + L("Full size", "Ver en grande") + "</button>" : "") + "</div></div>" +
+      (on ? '<p class="ch-s ch-mid">' + (UI.caseSel ? L("Only what this use case goes through. ", "Solo lo que recorre este caso de uso. ") : "") + L("Hover a piece to see where the information comes in and how far it goes. What this change touches carries the “Changes” mark. It is drawn with the last index: what is new in this branch is in “Step by step”.", "Pasá el mouse por una pieza para ver por dónde entra y hasta dónde llega la información. Lo que toca este cambio lleva la marca «Cambia». Se dibuja con el último índice: lo nuevo de esta rama está en «Paso por paso».") + "</p>" : "");
+  }
   function mapHtml() {
     return withAnalysis(function (A) {
-      return '<div class="ch-mlay"><nav class="ch-mlist" id="ch-maplist" aria-label="' + esc(L("Use cases", "Casos de uso")) + '"></nav><div class="ch-col" style="gap:16px"><div class="ch-col" style="gap:16px" id="ch-mapmain"></div><div id="ch-mapdet" class="ch-mstick"></div><div id="ch-maprest"></div></div></div>';
+      if (diagramOn(A)) return '<div class="ch-col" style="gap:12px" id="ch-tracebar"></div><div id="ch-trace" class="solo-box"></div>';
+      return '<div class="ch-col" style="gap:12px" id="ch-tracebar"></div>' + pathsHtml();
     });
   }
-  // With many use cases, the ones whose code the change touches go first and the ones that only use that code are one click
-  // away, with their number. A chosen one is always in view.
-  function splitCases(cases, chosen) {
-    var direct = cases.filter(function (c) { return c.how === "changed"; });
-    if (cases.length <= 8 || !direct.length || direct.length === cases.length) return { shown: cases, rest: 0 };
-    var shown = UI.moreCases ? cases : cases.filter(function (c) { return c.how === "changed" || chosen(c); });
-    return { shown: shown, rest: cases.length - shown.length, folds: true };
-  }
-  function moreCasesButton(x) {
-    if (!x.folds) return "";
-    return '<button type="button" class="ch-b" data-a="morecases" data-f="morecases" aria-expanded="' + UI.moreCases + '">' + (UI.moreCases ? L("Show fewer", "Mostrar menos") : L("+ " + num(x.rest) + " that use changed code", "+ " + num(x.rest) + " que usan código que cambió")) + "</button>";
+  function pathsHtml() {
+      return '<div class="ch-mlay"><nav class="ch-mlist" id="ch-maplist" aria-label="' + esc(L("Use cases", "Casos de uso")) + '"></nav><div class="ch-col" style="gap:16px"><div class="ch-col" style="gap:16px" id="ch-mapmain"></div><div id="ch-mapdet" class="ch-mstick"></div><div id="ch-maprest"></div></div></div>';
   }
   function paintMap() {
     var A = anaOf();
-    if (!A || !window.changesMap || !elem("ch-mapmain")) return;
+    if (!A) return;
+    var box = elem("ch-trace"), bar = window.viewerBrain.embed ? traceBarHtml(A) : "";
+    if (bar) keep(function () { setPart("ch-tracebar", bar); });
+    if (bar && box && diagramOn(A)) {
+      var touched = {}, now = traceNow();
+      A.map.nodes.forEach(function (n) { if (n.state !== "affected") touched[n.id] = true; });
+      if (!window.viewerBrain.embed(box, { mode: "solo", id: now, marks: function (n) { return !!touched[n.id]; } }))
+        box.innerHTML = '<p class="ch-mid" style="padding:18px">' + L("This piece is not in the index, so its diagram can't be drawn. “Step by step” shows it.", "Esta pieza no está en el índice, así que no se puede dibujar su diagrama. «Paso por paso» la muestra.") + "</p>";
+      return;
+    }
+    if (!window.changesMap || !elem("ch-mapmain")) return;
     keep(function () { window.changesMap.paint(A, UI, { num: num, L: L, esc: esc, elem: elem, caseTitle: caseTitle, href: href, isPr: isPr() }); });
   }
 
@@ -1526,8 +1376,11 @@ export const CHANGES_JS = String.raw`
   function paintBody() {
     SIG = sigOf();
     if (CUR.tab !== "code" && IO && IO.disconnect) { IO.disconnect(); IO = null; }
+    // The 2D diagram is the map itself, moved here: it goes back to its place before this is painted again.
+    if (window.viewerBrain.release && elem("ch-trace")) window.viewerBrain.release();
+    setPart("ch-casebar", caseBarHtml());
     setPart("ch-body", bodyHtml());
-    placeTip();
+    blocks.place();
     if (!detailOf()) return;
     if (CUR.tab === "code") paintCode();
     else if (CUR.tab === "tests") { paintFilter(); tryWant(); }
@@ -1535,7 +1388,7 @@ export const CHANGES_JS = String.raw`
   }
   function paintDetail() { setPart("ch-head", headHtml()); setPart("ch-tabs", tabsHtml()); paintBody(); }
   function paintDetailShell() {
-    root.innerHTML = '<div id="ch-head"></div><nav class="ch-tabs" id="ch-tabs" aria-label="' + esc(L("Change detail", "Detalle del cambio")) + '"></nav><div class="ch-col" id="ch-body"></div>';
+    root.innerHTML = '<div id="ch-head"></div><nav class="ch-tabs" id="ch-tabs" aria-label="' + esc(L("Change detail", "Detalle del cambio")) + '"></nav><div class="ch-row" id="ch-casebar"></div><div class="ch-col" id="ch-body"></div>';
     paintDetail();
   }
   var showing = function () { return MODE === "detail" && CUR && visible(); };
@@ -1563,7 +1416,7 @@ export const CHANGES_JS = String.raw`
     if (live(ANA[id])) TD = setTimeout(function () { if (showing() && CUR.id === id) loadAnalysis(); }, 1500);
   }
   function applyParams(h) {
-    UI.caseSel = ""; UI.mapCase = null; UI.mapOpen = {}; UI.mapWay = {}; UI.mapMore = false; UI.moreCases = false; UI.mapSel = ""; UI.fileParam = h.q.file || "";
+    UI.caseSel = ""; UI.mapCase = null; UI.mapOpen = {}; UI.mapWay = {}; UI.mapMore = false; UI.mapSel = ""; UI.fileParam = h.q.file || "";
     if (h.q["case"]) { UI.caseSel = h.q["case"]; UI.mapCase = h.q["case"]; UI.filter = "all"; }
     if (h.q.show === "altered") UI.filter = "altered";
   }
@@ -1598,7 +1451,9 @@ export const CHANGES_JS = String.raw`
     if (a === "reanalyze") { ANA[id] = { status: "queued", stage: "wait" }; paintBody(); setPart("ch-tabs", tabsHtml()); post("/api/changes/reanalyze", { id: id }, id).then(function (r) { ANA[id] = r; onAnalysis(id); }, function (er) { ANA[id] = { status: "failed", error: er.message }; onAnalysis(id); }); return; }
     if (a === "only-tests") { UI.onlyTests = !UI.onlyTests; paintCode(); return; }
     if (a === "unc") { UI.unc = CUR.tab === "code" ? !UI.unc : true; if (CUR.tab === "code") paintCode(); return; }
-    if (a === "casesel") { UI.caseSel = k; paintCode(); return; }
+    if (a === "casesel") { UI.caseSel = k; setPart("ch-casebar", caseBarHtml()); paintCode(); return; }
+    if (a === "mapview") { UI.mapView = k; paintBody(); return; }
+    if (a === "bigtrace") { var tg = traceNow(); if (tg && window.shellBrain) window.shellBrain.big(tg, detailOf().change.title || detailOf().change.branch); return; }
     if (a === "split") { SPLIT = k === "1"; put(KEY_SPLIT, k); paintCode(); return; }
     if (a === "goto") { var e = elem("ch-f-" + k); if (e && e.scrollIntoView) e.scrollIntoView(); return; }
     if (a === "seen") { var f = d.files[Number(k)]; setSeen(f.path, !isSeen(f.path)); delete UI.opened[f.path]; paintFile(Number(k)); setPart("ch-tree", treeHtml()); if (!isSeen(f.path)) wantDiff(Number(k)); return; }
@@ -1616,22 +1471,7 @@ export const CHANGES_JS = String.raw`
     }
     if (a.indexOf("alt-") === 0) { actAltered(a, k); return; }
     if (a.indexOf("rv-") === 0) { actReview(a, k); return; }
-    if (a === "block") { UI.blk[k] = !UI.blk[k]; if (b && b.setAttribute) b.setAttribute("aria-expanded", String(UI.blk[k])); if (UI.blk[k]) wantBlock(k); paintBlock(k); return; }
-    if (a === "pick") {
-      var ln = Number(b.getAttribute("data-n")), P = UI.pk;
-      // The first one starts the selection, the next one extends it from there; the same alone again, takes it away.
-      if (P.k === k && P.from === P.to && P.from === ln) { pickOff(true); return; }
-      var more = P.k === k && P.from === P.to;
-      pickLines(k, more ? P.at : ln, ln);
-      // With the keyboard, the first line keeps the focus: the next one is still to be chosen.
-      if (more || !BYKEY) focusNote();
-      return;
-    }
-    if (a === "pick-off") { pickOff(false); return; }
-    if (a === "pick-add") { addCode(k); return; }
-    if (a === "pick-check") { call("/api/changes/detail?id=" + enc(id)).then(function (j) { DET[id] = { data: j }; if (showing() && CUR.id === id) paintPick(k); }, function (er) { UI.pkMsg = { k: k, text: er.message }; paintPick(k); }); return; }
-    if (a === "block-ctx") { UI.ctx[k] = !UI.ctx[k]; paintBlock(k); return; }
-    if (a === "block-retry") { wantBlock(k); paintBlock(k); return; }
+    if (blocks.act(a, k, b)) return;
     if (a === "describe") {
       var pr = PD.provider && PD.provider(), mo = PD.model && PD.model();
       UI.descMsg = { text: L("Sending…", "Enviando…") }; paintBody();
@@ -1662,20 +1502,17 @@ export const CHANGES_JS = String.raw`
       paintFilter();
       return;
     }
-    if (a === "mapcase") { UI.mapCase = k; UI.mapOpen = {}; UI.mapWay = {}; UI.mapMore = false; UI.mapSel = ""; paintMap(); return; }
+    if (a === "mapcase") { UI.mapCase = k; UI.caseSel = k; setPart("ch-casebar", caseBarHtml()); UI.mapOpen = {}; UI.mapWay = {}; UI.mapMore = false; UI.mapSel = ""; paintMap(); return; }
     if (a === "mapall") { UI.mapAll = !UI.mapAll; UI.mapOpen = {}; paintMap(); return; }
     if (a === "mapmore") { UI.mapMore = !UI.mapMore; paintMap(); return; }
     if (a === "maprest") { UI.mapRest = !UI.mapRest; paintMap(); return; }
     if (a === "mapfold") { UI.mapOpen[k] = !UI.mapOpen[k]; paintMap(); return; }
     if (a === "mapway") { var bar = k.indexOf("|"); UI.mapWay[k.slice(bar + 1)] = Number(k.slice(0, bar)); paintMap(); return; }
-    if (a === "morecases") { UI.moreCases = !UI.moreCases; setPart("ch-ctrl", ctrlHtml()); return; }
     if (a === "mapsel") { UI.mapSel = k; paintMap(); return; }
   }
   root.addEventListener("click", function (ev) {
     var t = ev.target, b = t && t.closest ? t.closest("[data-a],[data-action]") : null;
-    BYKEY = ev.detail === 0;
-    // A click outside takes the box away, unless something was already written in it.
-    if (UI.pk.k && !UI.pk.note.trim() && t && t.closest && !t.closest(".ch-tip") && !t.closest(".ch-code")) pickOff(false);
+    blocks.clicked(ev);
     if (!b || b.disabled) return;
     var a = b.getAttribute("data-a"), k = b.getAttribute("data-k");
     // A button of the agent request ("Ask for the test"): the component does the adding.
@@ -1684,33 +1521,14 @@ export const CHANGES_JS = String.raw`
     if (!a) { UI.rvMsg = null; if (RV() && RV().handle) RV().handle(b); return; }
     act(a, k === null ? "" : k, b);
   });
-  // Dragging over the code selects its whole lines.
-  root.addEventListener("mouseup", function (ev) {
-    var s = window.getSelection ? window.getSelection() : null, on = ev.target;
-    // What is selected stays so while the box is used: a click in it is not another selection.
-    if (on && on.closest && on.closest(".ch-tip, button")) return;
-    if (!s || s.isCollapsed || !s.anchorNode || !String(s).trim()) return;
-    var row = function (n) { var e = n && (n.nodeType === 1 ? n : n.parentNode); return e && e.closest ? e.closest(".ch-ln[data-n]") : null; };
-    var a = row(s.anchorNode), b = row(s.focusNode), box = a && a.closest(".ch-code"), one = a && a.querySelector('[data-a="pick"]');
-    if (!a || !b || !one || b.closest(".ch-code") !== box) return;
-    pickLines(one.getAttribute("data-k"), Number(a.getAttribute("data-n")), Number(b.getAttribute("data-n")));
-  });
-  root.addEventListener("keydown", function (ev) {
-    var k = UI.pk.k;
-    if (!k) return;
-    if (ev.key === "Escape") { pickOff(true); return; }
-    if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey) && ev.target && ev.target.id === "ch-code-note") { ev.preventDefault(); addCode(k); }
-  });
-  // The code scrolls inside its block: the box follows its lines.
-  root.addEventListener("scroll", function (ev) { if (UI.pk.k && ev.target && ev.target.id !== "ch-code-note") placeTip(); }, true);
-  if (window.addEventListener) window.addEventListener("resize", function () { if (UI.pk.k) placeTip(); });
+  blocks.listen(root);
   root.addEventListener("toggle", function (ev) {
     var t = ev.target, k = t && t.getAttribute ? t.getAttribute("data-d") : null;
     if (k) UI.det[k] = t.open;
   }, true);
   root.addEventListener("input", function (ev) {
     var t = ev.target;
-    if (t && t.id === "ch-code-note") { UI.pk.note = t.value; return; }
+    if (blocks.typed(t)) return;
     if (t && t.id === "ch-note") { UI.rv.draft = t.value; return; }
     if (t && RV() && RV().typed && RV().typed(t.id, t.value)) return;
     if (t && t.id === "ch-q") { FQ = t.value; paintListFilters(); }
@@ -1718,6 +1536,8 @@ export const CHANGES_JS = String.raw`
 
   root.addEventListener("change", function (ev) {
     var t = ev.target;
+    if (t && t.id === "ch-case" && CUR) { window.location.hash = href(CUR.tab, t.value ? { "case": t.value } : null); return; }
+    if (t && t.id === "ch-trace-of" && CUR) { UI.trace = t.value; paintMap(); return; }
     if (t && t.id === "ch-repo") { FR = t.value; paintListFilters(); }
     var brain = t && t.getAttribute && t.getAttribute("data-rules");
     if (brain && CUR) {
@@ -1814,8 +1634,9 @@ export const CHANGES_JS = String.raw`
     if (p) setTimeout(function () { if (showing()) showPlace(p); }, 0);
   }
   if (PD && PD.finder) PD.finder(function (type, it) {
-    if (!ED || !window.spotlightBrain) return false;
-    var own = type === "code" || type === "repair", A = showing() ? anaOf() : null;
+    if (!ED || !window.spotlightBrain || (type === "code" && !it.data.change)) return false;
+    // A piece of code asked for from Specifications is of no change.
+    var own = (type === "code" && !!it.data.change) || type === "repair", A = showing() ? anaOf() : null;
     if (!own && (["test", "fix"].indexOf(type) < 0 || !A || !placeOf(A, type, it))) return false;
     var id = own ? it.data.change : CUR.id;
     WANT = { id: id, type: type, it: it };
@@ -1823,6 +1644,35 @@ export const CHANGES_JS = String.raw`
     else if (window.location) window.location.hash = href("tests", null, id);
     return true;
   }, true);
-  window.changesBrain = { show: show, reload: function () { loadList(true); } };
+  // For the menu and Home: what is open, without starting any analysis (that is done when entering Changes).
+  var WATCH = [], PEEKED = false;
+  function tell() { WATCH.forEach(function (f) { f(); }); }
+  function peek() {
+    if (!ED || LIST || LBUSY || PEEKED) return;
+    PEEKED = true; tell();
+    call("/api/changes?quiet=1").then(function (j) { PEEKED = false; if (!LIST) LIST = j; tell(); }, function (e) { PEEKED = false; LERR = LERR || e.message; tell(); });
+  }
+  function openOnes() {
+    if (!ED) return null;
+    if (!LIST) return { prs: 0, unread: false, loading: PEEKED || LBUSY, error: LERR };
+    var prs = LIST.changes.filter(function (c) { return c.kind === "pr"; }), by = {};
+    prs.forEach(function (c) { by[c.state] = (by[c.state] || 0) + 1; });
+    var active = {};
+    LIST.repos.forEach(function (r) { (r.worktrees || []).forEach(function (w) { if (w.main && w.branch) active[r.id + "|" + w.branch] = true; }); });
+    // The branch someone is working on: the one open in its folder, the latest if there are several.
+    var mine = LIST.changes.filter(function (c) { return active[c.repo + "|" + c.branch] && (c.kind === "pr" || c.ahead > 0 || (c.worktree && c.worktree.dirty > 0)); }).sort(function (a, b) { return Date.parse(b.updated) - Date.parse(a.updated); })[0];
+    return {
+      prs: prs.length, loading: false, error: "",
+      unread: LIST.repos.some(function (r) { return r.prsError && r.prsError.code !== "no_remote"; }),
+      says: ["ready", "review", "problems"].filter(function (s) { return by[s]; }).map(function (s) { return num(by[s]) + " " + stateInfo(s).n.toLowerCase(); }).join(", ") + ".",
+      current: mine ? { title: mine.kind === "pr" ? mine.title || mine.branch : L("Your changes in ", "Tus cambios en ") + mine.branch, why: why(mine), href: href("", null, mine.id) } : null
+    };
+  }
+  window.changesBrain = {
+    // The title of a change by its address, if it was read.
+    title: function (hash) { var m = /^#\/change\/(.+?)(?:\/(?:code|tests|map))?(?:\?.*)?$/.exec(hash), e = m && DET[dec(m[1])]; return e && e.data ? titleOf(e.data.change) : ""; },
+    show: show, reload: function () { loadList(true); }, peek: peek, open: openOnes, watch: function (f) { WATCH.push(f); },
+    all: function () { return (LIST ? LIST.changes : []).map(function (c) { return { title: c.title || c.branch || "", sub: [c.number != null ? "#" + c.number : "", c.repoName, c.branch].filter(Boolean).join(" · "), href: href("", null, c.id) }; }); }
+  };
 })();
 `;

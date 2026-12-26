@@ -62,6 +62,7 @@ describe("specs in a feature's page", () => {
     expect(e.some((x) => x.includes('specs.a.files with invalid format: "src/loose.ts"'))).toBe(true);
     expect(e.some((x) => x.includes("specs.a.tests: nonexistent repo: repo-other"))).toBe(true);
     expect(errors(withSpecs("technology/svc-bff.md", "specs: []")).join("\n")).toContain("specs only applies to feat");
+    expect(errors(withSpecs("technology/svc-bff.md", "technical: []")).join("\n")).toContain("technical only applies to feat");
     expect(errors(withSpecs("product/feat-checkout.md", "specs:\n  - { id: a, text: One, type: tecnica }")).length).toBeGreaterThan(0);
   });
 });

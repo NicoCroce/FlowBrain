@@ -25,7 +25,7 @@ function mount(data: Record<string, unknown>, options: { editing?: unknown; lang
   const byId: Record<string, { n: string }> = {};
   for (const n of (data["nodes"] as Array<{ id: string; n: string }> | undefined) ?? []) byId[n.id] = n;
   const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const window = { viewerBrain: { D: data, byId: byId, esc }, brainUnassigned: null as null | { show(): void }, FLOWBRAIN_EDITING: options.editing, ...(options.confirm ? { confirm: options.confirm } : {}), ...(options.reload ? { location: { reload: options.reload } } : {}), ...(options.lang ? { brainI18n: { lang: options.lang } } : {}) };
+  const window = { viewerBrain: { D: data, byId: byId, esc }, brainUnassigned: null as null | { show(id?: string): void }, FLOWBRAIN_EDITING: options.editing, ...(options.confirm ? { confirm: options.confirm } : {}), ...(options.reload ? { location: { reload: options.reload } } : {}), ...(options.lang ? { brainI18n: { lang: options.lang } } : {}) };
   new Function("window", "document", "sessionStorage", FILTERS_JS)(window, { getElementById: el }, sessionStorage);
   // "Download .md": the document keeps what is downloaded.
   const downloaded: Array<{ name: string; text: () => Promise<string> }> = [];
@@ -59,6 +59,7 @@ function mount(data: Record<string, unknown>, options: { editing?: unknown; lang
     touch: (attrs: Record<string, string>) => (OF_REQUEST.has(attrs["data-action"] ?? "") ? el(attrs["data-action"] === "panel" ? "request-tray" : "request-panel") : root).listeners["click"]!({ target: button(attrs) }),
     put: (id: string, value: string) => void (el(id).value = value),
     downloaded: downloaded,
+    show: (id: string) => window.brainUnassigned!.show(id),
   };
 }
 
@@ -90,7 +91,7 @@ describe("Unassigned screen", () => {
     const p = v.page();
     // Figures: 5 unassigned, 3 with a recommendation, 1 shared, 1 with no hint, 3 folders.
     expect([...p.matchAll(/<div class="fd-figure[^"]*"[^>]*><b[^>]*>(\d+)<\/b>/g)].map((m) => m[1])).toEqual(["5", "3", "1", "1", "3"]);
-    expect(p).toMatch(/→ <a href="#\/f\/front%2Ffeat-pagos">Pagos<\/a><\/span> <span class="fd-state ok un-conf" title="[^"]+">High confidence<\/span> <small>imported by 2 files of Pagos<\/small>/);
+    expect(p).toMatch(/→ <a href="#\/f\/front%2Ffeat-pagos">Pagos<\/a><\/span> <span class="fd-state ok un-conf" title="[^"]+">High confidence<\/span> <small>used by 2 files of Pagos<\/small>/);
     // Without signals, the engine's text and no confidence label.
     expect(p).toContain('Pagos</a></span> <small>lo importa 1 archivo de Pagos</small>');
     // The folder has a recommendation because more than half of its files vote for it.
@@ -107,9 +108,25 @@ describe("Unassigned screen", () => {
     expect(es).toContain("Código compartido</span> <small>Lo usan 3 funcionalidades");
     expect(es).toContain("Sin pista</span> <small>Nada lo une a una funcionalidad");
     // The reason and the confidence, in Spanish: the viewer builds them from the signals, not from the engine's English text.
-    expect(es).toContain(">Confianza alta</span> <small>lo importan 2 archivos de Pagos</small>");
+    expect(es).toContain(">Confianza alta</span> <small>lo usan 2 archivos de Pagos</small>");
     expect(es).toContain(">Confianza baja</span> <small>4 vecinos de carpeta son de Pagos</small>");
     expect(es).not.toContain("imported by 2 files");
+  });
+
+  it("opens on the file another screen sends to, marked, whatever was filtered (dec. 409)", () => {
+    const hit = (p: string) => [...p.matchAll(/<li class="un-[\w-]+ un-hit">(?:<div class="un-what">)?<code[^>]*>([^<]+)<\/code>/g)].map((m) => m[1]);
+    const v = mount({ ...data(), architecture: [{ to: "back/repo-api:src/index.ts", r: "start", b: "App", c: 1 }], notProduct: [{ e: "back/repo-api:scripts", m: "script", n: 2, c: 1 }] });
+    v.change("un-confidence", "high");
+    v.show(`${W}src/shared/fecha.ts`);
+    expect(hit(v.page())).toEqual(["fecha.ts"]);
+    v.show("back/repo-api:src/index.ts");
+    expect(hit(v.page())).toEqual(["repo-api:src/index.ts"]);
+    expect(v.page()).toContain('<details class="tf un-arch" open>');
+    v.show("back/repo-api:scripts/seed.ts");
+    expect(hit(v.page())).toEqual(["repo-api:scripts"]);
+    v.show(`${W}src/gone.ts`);
+    expect(hit(v.page())).toEqual([]);
+    expect(v.page()).toContain("That file is no longer unassigned");
   });
 
   it("it filters by confidence, with its panel; what has no recommendation is counted apart", () => {
@@ -157,7 +174,7 @@ describe("Unassigned screen", () => {
     expect(v.panel()).toContain("→ Pagos</span>");
     expect(v.panel()).toContain(">High confidence</span>");
     // The card carries the reason, like the rule in "Requested tests".
-    expect(v.panel()).toContain("<code>dinero.ts</code> <small>imported by 2 files of Pagos</small>");
+    expect(v.panel()).toContain("<code>dinero.ts</code> <small>used by 2 files of Pagos</small>");
     expect(v.panel()).toContain('<small class="sp-file">File: <code>repo-web:src/shared/dinero.ts</code></small>');
     expect(v.tray()).toContain('data-action="panel" aria-expanded="true" aria-controls="request-panel"');
     expect(agentCount(v.tray())).toBe("1");
@@ -231,7 +248,7 @@ describe("Unassigned screen", () => {
     expect(es.panel()).toContain("3 con recomendación · 1 compartido · 1 sin pista");
     expect(es.panel()).toContain(">Descargar .md</button>");
     expect(es.panel()).toContain(">Vaciar la lista</button>");
-    expect(es.panel()).toContain("<code>dinero.ts</code> <small>lo importan 2 archivos de Pagos</small>");
+    expect(es.panel()).toContain("<code>dinero.ts</code> <small>lo usan 2 archivos de Pagos</small>");
   });
 
   it("without an index, without features or with nothing to assign it explains what is happening", () => {
@@ -446,7 +463,7 @@ describe("Unassigned screen", () => {
     expect(p).toContain("Asocié 2; dejé nota.ts: no sé de quién es.");
     expect(p).not.toContain("Reload to see the changes");
     expect(p).toContain("It could not resolve it: after the batch it is still pending. The agent says: «No feature covers notes»");
-    expect(p).toContain('data-action="other-time" data-type="assign" data-k="front|repo-web:src/pagos/nota.ts">Request again</button>');
+    expect(p).toContain('data-action="other-time" data-type="assign" data-k="front|repo-web:src/pagos/nota.ts" title="Request again" aria-label="Request again"><svg');
     // What is in a run cancelled before starting stays in the list ("To request"); the rest left with its outcome.
     expect(p).toContain('data-k="request">To request <span class="rq-num">1</span>');
     expect(JSON.parse(local.get("flowbrain.request")!).items.map((e: { k: string }) => e.k)).toEqual(["back|repo-api:src/Util/Texto.php"]);
@@ -536,6 +553,49 @@ describe("Unassigned screen", () => {
     expect(l).toContain("This page is static");
   });
 
+  it("it says what it is for: how much has an owner, what each file is, who uses it and what to do", async () => {
+    const d = data() as unknown as Record<string, unknown> & { unassigned: Array<Record<string, unknown>> };
+    d["fidelity"] = { files: [1, 2, 3].map((i) => ({ to: `${W}src/pagos/${i}.ts`, c: 0 })), uncertain: d.unassigned.map((x) => ({ to: x["to"], c: x["c"] })) };
+    Object.assign(d.unassigned[2]!, { w: [`${W}src/pagos/1.ts`, `${W}src/envios/9.ts`], wf: [["front/feat-pagos", 1], ["front/feat-envios", 1]], wt: 2 });
+    d.unassigned.push({ to: `${W}vite.config.ts`, l: "ts", k: "otros", r: "config", c: 0 }, { to: `${W}src/viejo.ts`, l: "ts", k: "otros", r: "unused", g: ["front/feat-pagos", "x", "low", [["neighbors", 1]]], c: 0 });
+    (d["fidelity"] as { uncertain: unknown[] }).uncertain.push({ to: "x", c: 0 }, { to: "y", c: 0 });
+    const calls: Array<Record<string, unknown>> = [];
+    const fetch = (url: string, init: { method: string; body: string; headers: Record<string, string> }) => {
+      calls.push({ url, ...(init.body ? JSON.parse(init.body) as Record<string, unknown> : {}) });
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url.startsWith("/api/file") ? { lines: ["export const hoy = 1;"] } : { message: "ok", written: "w", change: true }) });
+    };
+    const v = mount(d, { editing: { token: "t", unapplied: [] }, fetch, lang: "es" }), p = v.page();
+    expect(p).toContain("De <b>10</b> archivos de código, FlowBrain sabe de qué funcionalidad o librería son <b>3</b>. De los otros <b>7</b>");
+    expect(p).toContain("<b>33%</b> · 3 de 9");
+    // Each kind with its count, its way out and its filter; all the charts are still there.
+    expect(p).toContain("<td>Configuración</td>");
+    for (const t of ["Qué es cada uno", "Por cerebro", "Por capa", "Funcionalidad recomendada", "Confianza de la recomendación"]) expect(p).toContain(t);
+    const l = v.list();
+    expect(l).toMatch(/Lo usan <a href="#\/n\/[^"]+" title="repo-web:src\/pagos\/1.ts"><code>1.ts<\/code><\/a>, .*y 2 tests\. Funcionalidades: <a href="#\/f\/front%2Ffeat-pagos">Pagos<\/a> \(1\)/);
+    expect(l).toContain("Sin uso a la vista</span> <small>El índice no ve a nadie que lo use.");
+    // Low confidence is not the main button; the request goes last, after the explanation.
+    expect(l).toContain(`class="button" data-action="assign" data-f="front/feat-pagos" data-a="${W}src/viejo.ts"`);
+    expect(l.indexOf(`data-action="explain" data-a="${W}src/viejo.ts"`)).toBeLessThan(l.indexOf(`data-k="a|${W}src/viejo.ts"`));
+    v.touch({ "data-fl": "un", "data-fl-set": '{"what":"config"}' });
+    expect(v.files()).toEqual(["vite.config.ts"]);
+    v.touch({ "data-action": "not-all" });
+    for (let i = 0; i < 4; i++) await new Promise((ok) => setTimeout(ok, 0));
+    expect(calls).toEqual([{ url: "/api/edit", type: "not_product", brain: "front", file: "repo-web:vite.config.ts", entry: "repo-web:vite.config.ts", reason: "config" }]);
+    expect(v.page()).toContain("1 archivo quedó marcado como no de producto.");
+    // The prompt for the person's LLM: without a clipboard it is shown, with the code and who uses it.
+    v.touch({ "data-fl": "un", "data-fl-clean": "1" });
+    v.touch({ "data-action": "explain", "data-a": `${W}src/shared/fecha.ts` });
+    for (let i = 0; i < 4; i++) await new Promise((ok) => setTimeout(ok, 0));
+    const t = v.list();
+    expect(t).toContain("Talk to me in Spanish");
+    expect(t).toContain("shared code, used by 3 features; used by src/pagos/1.ts, src/envios/9.ts (feat-pagos: 1, feat-envios: 1)");
+    expect(t).toContain("export const hoy = 1;");
+    // A static page prepares the request with everything, whatever the filters.
+    const est = mount(d);
+    est.touch({ "data-action": "all-list" });
+    expect(est.panel()).toContain("<b>7 files</b>");
+  });
+
   it("no hint: it proposes a new feature, or is marked \"Not product\" (file or folder) and undone", async () => {
     const requests: Array<Record<string, unknown>> = [];
     let reloads = 0;
@@ -575,6 +635,54 @@ describe("Unassigned screen", () => {
     await wait();
     expect(requests[1]).toEqual({ url: "/api/edit", type: "not_product", brain: "back", entry: "repo-api:src/Util", reason: null });
     expect(reloads).toBe(1);
+  });
+
+  it("a brain with no features is not at 100%: it says so, how to create them, and its files do not count (dec. 387)", () => {
+    const base = data(), files = (n: number, c: number) => Array.from({ length: n }, () => ({ to: "x", c }));
+    const loose = base.unassigned.filter((x) => x.c === 0);
+    const d = { ...base, brains: [...base.brains, { name: "api" }], features: base.features.filter((x) => !x.id.startsWith("back/")), unassigned: loose, fidelity: { files: files(8, 0), uncertain: [...files(5, 1), ...files(1200, 2)] } };
+    const p = mount(d, { lang: "es" }).page();
+    expect(p).toContain(`De <b>8</b> archivos de código, FlowBrain sabe de qué funcionalidad o librería son <b>${8 - loose.length}</b>`);
+    expect(p).not.toContain("<b>100%</b>");
+    expect(p.match(/Sin funcionalidades todavía/g)).toHaveLength(2);
+    expect(p).toContain("<b>back</b>, <b>api</b> todavía no tienen funcionalidades: no hay a qué asociar sus archivos (1205) y no cuentan acá. Se crean con <code>/flowbrain-features</code>");
+    const empty = mount({ ...d, unassigned: [] }).page();
+    expect(empty).toContain("In the brains with features, every file belongs to a feature or library.");
+    expect(empty).toContain("have no features yet");
+    expect(mount(data()).page()).not.toContain("no features yet");
+  });
+
+  it("configuration and start-up go in a folded line with who reads them, and one can be put back in the list (dec. 386)", async () => {
+    const d = { ...data(), architecture: [{ to: `${W}vite.config.ts`, r: "config", b: "Vite", c: 0 }, { to: `${W}jest.setup.ts`, r: "config", b: "Tests", c: 0 }, { to: "back/repo-api:main.go", r: "start", b: "App", c: 1 }], fidelity: { files: [], uncertain: Array.from({ length: 10 }, () => ({ to: "x", c: 0 })) } };
+    const l = mount(d, { lang: "es" }).list();
+    expect(l).toContain("De arquitectura, no cuentan: 3 archivos");
+    expect(l).toContain("Lo lee Vite.");
+    expect(l).toContain("Prepara los tests.");
+    expect(l).toContain("Pone en marcha la app.");
+    expect(l).not.toContain('data-action="arch-back"');
+    // They leave the total: 10 files, 3 of architecture, 5 without an owner.
+    expect(mount(d).page()).toContain("Of <b>7</b> code files, FlowBrain knows which feature or library <b>2</b> belong to.");
+    expect(mount(d).page()).toContain("of architecture (not counted)");
+    const empty = mount({ ...d, unassigned: [] }, { lang: "es" }).page();
+    expect(empty).toContain("3 archivos de configuración o arranque no la necesitan: abajo se ven.");
+    expect(empty).toContain("un-arch-row");
+
+    const requests: Array<Record<string, unknown>> = [];
+    let reloads = 0;
+    const fetch = (url: string, init: { method: string; body: string; headers: Record<string, string> }) => {
+      requests.push({ url, ...(JSON.parse(init.body) as Record<string, unknown>) });
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ message: "ok", written: "w", change: true }) });
+    };
+    const wait = () => new Promise((ok) => setTimeout(ok, 0));
+    const v = mount({ ...d, unassigned: [...data().unassigned, { to: `${W}src/main.ts`, l: "ts", k: "entry", r: "start", p: 1, c: 0 }] }, { editing: { token: "t", unapplied: [] }, fetch, reload: () => void reloads++ });
+    expect(v.list()).toContain("You said it is product: choose its feature.");
+    v.touch({ "data-action": "arch-back", "data-k": "0" });
+    await wait();
+    v.touch({ "data-action": "arch-out", "data-a": `${W}src/main.ts` });
+    await wait();
+    const one = { url: "/api/edit", type: "not_product", brain: "front" };
+    expect(requests).toEqual([{ ...one, file: "repo-web:vite.config.ts", entry: "repo-web:vite.config.ts", reason: "product" }, { ...one, file: "repo-web:src/main.ts", entry: "repo-web:src/main.ts", reason: null }]);
+    expect(reloads).toBe(2);
   });
 
   it("what is marked as not product is counted and explained, also with the list empty and on the static page", () => {

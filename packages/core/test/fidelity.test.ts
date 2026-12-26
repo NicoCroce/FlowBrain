@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { QueryError, confidenceOf, originConfidence, coverage, createContext, createCodeIndex, fidelity, filesFidelity, sourcesFidelity, fidelityPlan, unassigned, type Card, type Graph, type GraphEdge, type GraphNode } from "../src/index.js";
+import { architectureOf, QueryError, confidenceOf, originConfidence, coverage, createContext, createCodeIndex, fidelity, filesFidelity, sourcesFidelity, fidelityPlan, unassigned, type Card, type Graph, type GraphEdge, type GraphNode } from "../src/index.js";
 
 /**
  * A minimal back and front, assembled by hand so each file has a distinct, known gap:
@@ -101,12 +101,15 @@ describe("tasks: what to do to reach 100", () => {
   it("each gap says what happens, what to do, who resolves it and on which lines", () => {
     expect(de("web/Orders.tsx").tasks).toEqual([]);
     expect(de("api/service.ts").tasks).toEqual([
-      { signal: "calls", resolves: "person", lines: [6], what: "1 call whose target method is unknown: the code does not say it with types", do: expect.stringContaining("calls.yaml") },
-      { signal: "data", resolves: "agent", lines: [8], what: "Touches 1 table the brain does not know (auditoria)", do: expect.any(String) },
+      { signal: "calls", resolves: "person", kind: "unresolved", lines: [6], places: [{ line: 6, symbol: "buscar", call: "repo.traer" }], what: "1 call whose target method is unknown: the code does not say it with types", do: expect.stringContaining("calls.yaml") },
+      { signal: "data", resolves: "agent", kind: "no_page", lines: [8], places: [{ line: 8, symbol: "buscar", call: "auditoria" }], what: "Touches 1 table the brain does not know (auditoria)", do: expect.any(String) },
     ]);
     expect(de("web/api.ts").tasks.map((t) => [t.signal, t.resolves, t.lines])).toEqual([["http", "person", [14]]]);
     expect(de("api/orders.ts").tasks.map((t) => [t.signal, t.resolves])).toEqual([["inputs", "agent"], ["contract", "agent"]]);
     expect(de("web/Ayuda.tsx").tasks.map((t) => t.signal)).toEqual(["screens"]);
+    // What has no line of its own says which endpoint or screen it is about (dec. 372).
+    expect(de("api/orders.ts").tasks.map((t) => [t.kind, t.places.length, t.places.every((q) => q.node?.includes(":"))])).toEqual([["no_reach", 1, true], ["no_response", 1, true]]);
+    expect(de("web/Ayuda.tsx").tasks[0]!.places).toHaveLength(1);
   });
 
   it("plan for the model: tasks per file, how each type is resolved and what to run at the end", () => {
@@ -199,6 +202,24 @@ describe("fidelity report", () => {
     expect((r as unknown as { notices: string[] }).notices.join(" ")).toContain("2 files with uncertain fidelity");
   });
 
+  it("the report gives the agent where each gap is (dec. 372)", () => {
+    const r = fidelity(ctx) as unknown as { list: Array<{ file: string; where?: unknown[] }> };
+    expect(r.list.find((a) => a.file.endsWith("api/service.ts"))!.where![0]).toEqual({ signal: "calls", kind: "unresolved", places: [{ line: 6, symbol: "buscar", call: "repo.traer", usedBy: { callers: [`${R}:api/orders.ts#listar`], tests: [], endpoints: expect.any(Array), screens: expect.any(Array) } }] });
+    expect(r.list.find((a) => a.file.endsWith("web/Orders.tsx"))!.where).toBeUndefined();
+  });
+
+  it("a call to a service outside the project is not a gap, and is listed with who uses it (dec. 374)", () => {
+    const ev = `${R}:web/api.ts#L14`, out = { of: { brain: "x", svc: "svc-web" }, by: "url", note: "the image server", origin: "person" as const };
+    const answered = { external: new Map([[ev, out]]), said: new Map<string, string>() };
+    const file = filesFidelity(ctx, { answered }).files.find((a) => a.file.endsWith("web/api.ts"))!;
+    expect(file.tasks.filter((t) => t.signal === "http")).toEqual([]);
+    expect(file.external).toMatchObject([{ line: 14, symbol: "otra", what: "the image server" }]);
+    expect((fidelity(ctx, { answered }) as unknown as { externalServices: unknown[] }).externalServices).toHaveLength(1);
+    // What they answered without saying it is external stays a gap, with their words.
+    const said = filesFidelity(ctx, { answered: { external: new Map(), said: new Map([[ev, "ask Ana"]]) } }).files.find((a) => a.file.endsWith("web/api.ts"))!;
+    expect(said.tasks.find((t) => t.signal === "http")!.places[0]!.said).toBe("ask Ana");
+  });
+
   it("filters by range, feature, type and signal", () => {
     const list = (p: Parameters<typeof fidelity>[1]) => (fidelity(ctx, p) as unknown as { list: Array<{ file: string }> }).list.map((a) => a.file.slice(R.length + 1));
     expect(list({ min: 50, max: 75 })).toEqual(["api/service.ts", "web/api.ts", "api/orders.ts"]);
@@ -255,8 +276,8 @@ describe("unassigned files", () => {
 
   it("recommends by who uses it, what it uses and, if there is nothing more, by the folder neighbors", () => {
     // The reason goes in English (MCP and request to the agent) and structured (the viewer says it in its language), with its confidence.
-    expect(de("src/shared/money.ts").recommended).toEqual({ id: "feat-payments", reason: "imported by 2 files of Payments", signals: [{ type: "used_by", count: 2 }], confidence: "high" });
-    expect(de("src/shared/uses-payments.ts").recommended).toEqual({ id: "feat-payments", reason: "imports 1 file of Payments", signals: [{ type: "uses", count: 1 }], confidence: "high" });
+    expect(de("src/shared/money.ts").recommended).toEqual({ id: "feat-payments", reason: "used by 2 files of Payments", signals: [{ type: "used_by", count: 2 }], confidence: "high" });
+    expect(de("src/shared/uses-payments.ts").recommended).toEqual({ id: "feat-payments", reason: "imports 1 file of Payments", signals: [{ type: "uses", count: 1 }], confidence: "medium" });
     // Only neighbors from the folder above: they say where it is, not what it does. Low confidence.
     expect(de("src/payments/extra/nota.ts").recommended).toEqual({ id: "feat-payments", reason: "2 files in src/payments/ belong to Payments", signals: [{ type: "up", count: 2, folder: "src/payments" }], confidence: "low" });
     expect(de("src/sueltos/nada.ts")).toMatchObject({ others: [], freeFolder: true });
@@ -295,13 +316,95 @@ describe("unassigned files", () => {
     expect([r.total, r.withRecommendation, r.shared, r.noHint]).toEqual([6, 3, 1, 2]);
     expect(r.folders[0]).toMatchObject({ folder: `${A}:src/shared`, files: 3, recommended: { id: "feat-payments", files: 2 }, freeFolder: true, shared: 1 });
     // The MCP output keeps the reason as text and adds the confidence.
-    expect((r.folders[0] as unknown as { list: unknown[] }).list).toContainEqual({ file: `${A}:src/shared/money.ts`, recommended: "feat-payments", reason: "imported by 2 files of Payments", confidence: "high" });
+    expect((r.folders[0] as unknown as { list: unknown[] }).list).toContainEqual({ file: `${A}:src/shared/money.ts`, recommended: "feat-payments", reason: "used by 2 files of Payments", confidence: "high", usedByFiles: 2 });
     const only = unassigned(c, { folder: "src/payments", budget_tokens: null }) as unknown as { filter: { match: number }; folders: Array<{ folder: string }> };
     expect(only.filter).toEqual({ match: 1 });
     expect((unassigned(c, { feature: "none", budget_tokens: null }) as unknown as { filter: { match: number } }).filter).toEqual({ match: 3 });
     expect((unassigned(c, { feature: "payments", budget_tokens: null }) as unknown as { filter: { match: number } }).filter).toEqual({ match: 3 });
     expect(() => unassigned(c, { feature: "no-existe" })).toThrow(QueryError);
     expect((fidelity(c) as unknown as { notices: string[] }).notices.join(" ")).toContain("6 files belong to no feature or library");
+  });
+
+  it("who really uses a file counts through a barrel, and what the code says of each one goes with it", () => {
+    const B = "repo-b";
+    const x = (path: string, imports: string[] = [], references: string[] = [], symbols = 1) => ({ path, language: "typescript", symbols: symbols ? [{ name: "f", type: "function", line: 1 }] : [], imports, invokes: [], references: references.map((file) => ({ from: "f", file, symbol: "f", line: 2 })) });
+    const ix = JSON.stringify({ repo: B, files: [
+      x("src/pay/a.ts", ["src/common/index.ts"], ["src/common/types.ts"]),
+      x("src/ship/b.ts", ["src/common/index.ts"], ["src/common/types.ts"]),
+      x("src/ship/c.ts", ["src/common/index.ts"], ["src/common/types.ts"]),
+      x("src/ship/b.test.ts", ["src/common/types.ts"]),
+      // The barrel imports everything behind it, and only Payments imports types.ts directly: it used to be Payments', high.
+      x("src/common/index.ts", ["src/common/types.ts", "src/common/base.ts", "src/common/left.ts"], [], 0),
+      x("src/common/types.ts", [], ["src/common/base.ts"]),
+      x("src/common/base.ts"),
+      x("src/common/left.ts"),
+      x("src/pay/direct.ts", ["src/common/types.ts"]),
+      x("src/shell/header.ts", ["src/pay/a.ts"]),
+      x("src/shell/page.ts", ["src/shell/header.ts"]),
+      x("src/main.ts", ["src/pay/a.ts"]),
+      x("vite.config.ts"),
+    ] });
+    const gb: Graph = { version: 1, nodes: [nd("feat-payments", "feat", "Payments"), nd("feat-shipments", "feat", "Shipments")], edges: [] };
+    const cb = createContext(gb, [], new Map(), createCodeIndex(gb, [f("feat-payments", [`${B}:src/pay`]), f("feat-shipments", [`${B}:src/ship`])], [ix], []));
+    const of = (path: string) => filesFidelity(cb).unassigned.find((y) => y.file === `${B}:${path}`)!;
+    expect(of("src/common/types.ts")).toMatchObject({ shared: { features: 2 }, usedBy: { files: [`${B}:src/pay/a.ts`, `${B}:src/pay/direct.ts`, `${B}:src/ship/b.ts`, `${B}:src/ship/c.ts`], tests: 1, features: [{ id: "feat-payments", files: 2 }, { id: "feat-shipments", files: 2 }] } });
+    expect(of("src/common/types.ts").recommended).toBeUndefined();
+    // Only shared code uses it: it is shared too. The barrel, by itself, is what it is.
+    expect(of("src/common/base.ts")).toMatchObject({ shared: { features: 2, through: true } });
+    expect(of("src/common/index.ts")).toMatchObject({ role: "barrel", shared: { features: 2 } });
+    // The barrel that re-exports it is not a use.
+    expect(of("src/common/left.ts")).toMatchObject({ role: "unused" });
+    expect(of("src/common/left.ts").usedBy).toBeUndefined();
+    // It uses the feature and nobody of the feature uses it: never high.
+    expect(of("src/shell/header.ts").recommended).toMatchObject({ id: "feat-payments", confidence: "medium" });
+    // What starts or configures the app is nobody's, whatever it imports: it is not listed.
+    expect(of("src/main.ts")).toBeUndefined();
+    expect(filesFidelity(cb).architecture).toEqual([{ file: `${B}:src/main.ts`, role: "start", by: "App" }, { file: `${B}:vite.config.ts`, role: "config", by: "Vite" }]);
+    const q = unassigned(cb, { budget_tokens: null }) as unknown as { byRole: Record<string, number>; architecture: unknown; notices: string[]; folders: Array<{ list: unknown[] }> };
+    expect(q.byRole).toEqual({ unused: expect.any(Number), start: 0, config: 0, barrel: 1 });
+    expect(q.architecture).toEqual({ files: 2, by: { "start-up": [`${B}:src/main.ts`], Vite: [`${B}:vite.config.ts`] } });
+    expect(q.notices[0]).toContain("2 files are not listed because they are configuration or start-up");
+    expect(q.folders.flatMap((y) => y.list)).toContainEqual({ file: `${B}:src/common/base.ts`, shared: "reaches 2 features through other shared code", usedByFiles: 1 });
+  });
+
+  it("architecture stays in the list when the product uses it, it serves, draws or reads something, or a person says so (dec. 386)", () => {
+    const D = "repo-d";
+    const x = (path: string, imports: string[] = []) => ({ path, language: "typescript", symbols: [{ name: "f", type: "function", line: 1 }], imports, invokes: [] });
+    const ix = JSON.stringify({ repo: D, files: [
+      x("src/pay/a.ts", ["tailwind.config.ts"]), x("tailwind.config.ts"), x("vite.config.ts"), x("vitest.config.ts", ["vite.config.ts"]), x("payment.config.ts"),
+      x("apps/api/src/main.ts"), x("apps/worker/src/main.ts"), x("apps/alive/src/main.ts"), x("src/main.tsx"), x("eslint.config.js"),
+    ] });
+    const ep = (id: string, path: string) => nd(id, "endpoint", id, { method: "GET", path, handler: "f" });
+    const served = [["svc-d:GET:/orders", "/orders", "api"], ["svc-d:GET:/health", "/health", "alive"]] as const;
+    const gd: Graph = { version: 1, nodes: [nd("feat-payments", "feat", "Payments"), ...served.map(([id, path, app]) => ({ ...ep(id, path), attributes: { method: "GET", path, evidence: `${D}:apps/${app}/src/main.ts#L1`, symbol: "f" } }))], edges: [] };
+    const code = createCodeIndex(gd, [f("feat-payments", [`${D}:src/pay`])], [ix], []);
+    // Who serves each endpoint, as the index leaves it.
+    code.handler = new Map(served.map(([id, , app]) => [`${D}:apps/${app}/src/main.ts#f`, [id]]));
+    const cd = createContext(gd, [], new Map(), code);
+    const r = filesFidelity(cd), listed = r.unassigned.map((y) => y.file.slice(D.length + 1));
+    // Used by the product, unknown to every tool, serves an endpoint. A health check does not count as serving.
+    expect(listed).toEqual(["apps/api/src/main.ts", "payment.config.ts", "tailwind.config.ts"]);
+    expect(r.architecture.map((y) => y.file.slice(D.length + 1))).toEqual(["apps/alive/src/main.ts", "apps/worker/src/main.ts", "eslint.config.js", "src/main.tsx", "vite.config.ts", "vitest.config.ts"]);
+    // A person says it is product: it goes back to the list, even inside a folder marked as not product.
+    const back = filesFidelity(cd, { notProduct: [{ entry: `${D}:apps`, reason: "script" }, { entry: `${D}:apps/worker/src/main.ts`, reason: "product" }] });
+    expect(back.unassigned.find((y) => y.file === `${D}:apps/worker/src/main.ts`)).toMatchObject({ relisted: true });
+    expect(back.architecture.map((y) => y.file)).not.toContain(`${D}:apps/worker/src/main.ts`);
+    expect(back.notProduct).toEqual([{ entry: `${D}:apps`, reason: "script", files: 2 }]);
+  });
+
+  it("architecture is recognized in every language, and what only looks like it is not", () => {
+    const of = (path: string, symbols: string[] = [], others: string[] = [], layer: "no_layer" | "domain" = "no_layer") => architectureOf(path, { symbols: symbols.map((name) => ({ name })), layer, exists: (y) => others.includes(y) });
+    const config = ["postcss.config.js", "vite.lib.config.ts", "webpack.config.prod.js", "webpack.common.js", "jest.config.e2e.js", ".eslintrc.cjs", ".storybook/main.ts", "karma.conf.js", "gulpfile.js", "jest.setup.ts", "vite-env.d.ts", "tsconfig.build.json", "app.config.ts",
+      "build.gradle.kts", "app/build.gradle.kts", "src/main/java/com/x/package-info.java", "module-info.java", "magefile.go", "build.rs", "setup.py", "conftest.py", "noxfile.py", "gunicorn.conf.py", "docs/conf.py", "src/Api/Properties/AssemblyInfo.cs", "Rakefile", "config/initializers/cors.rb", "config/app.php", "mix.exs", "Package.swift", "pkg/__init__.py", "tools.go"];
+    for (const p of config) expect([p, of(p)?.role]).toEqual([p, "config"]);
+    for (const p of ["src/main.tsx", "apps/api/src/main.ts", "src/index.ts", "cmd/api/main.go", "src/main.rs", "manage.py", "backend/shop/wsgi.py", "src/Api/Program.cs", "config.ru", "public/index.php", "lib/main.dart"]) expect([p, of(p)?.role]).toEqual([p, "start"]);
+    expect(of("src/main/java/com/x/DemoApplication.java", ["DemoApplication", "main"])).toEqual({ role: "start", by: "App" });
+    expect(of("shop/settings.py", ["DEBUG"], ["shop/wsgi.py"])).toEqual({ role: "config", by: "Django" });
+    // An application for a loan, a study program, the user's settings, the product's tools, a page, Remix's server code, a catalog.
+    for (const p of ["src/main/java/com/x/LoanApplication.java", "users/settings.py", "payment.config.ts", "pages/index.tsx", "app/index.tsx", "src/features/orders/app.ts", "app/.server/db.ts", "src/app/app.config.ts", "data/catalog.json", "src/users/setup.ts", "src/build.rs"]) expect([p, of(p, ["f"])]).toEqual([p, null]);
+    expect(of("internal/tools.go", ["Hammer"])).toBeNull();
+    expect(of("src/Domain/Program.cs", ["Program"], [], "domain")).toBeNull();
+    expect(of("pkg/__init__.py", ["load"])).toBeNull();
   });
 
   it("what is marked \"Not product\" stops being listed, is counted apart and a mark without files is still seen", () => {

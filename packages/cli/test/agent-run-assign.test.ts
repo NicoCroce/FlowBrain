@@ -127,14 +127,14 @@ describe("assign batches", () => {
 describe("assign run", () => {
   it("splits by brain and repo, each brain in order and the brains in parallel, and counts what ended up assigned", async () => {
     const files = [...api.map((a) => file("shop", a)), ...web.map((a) => file("shop", a)), ...adm.map((a) => file("admin", a))];
-    const r = await httpRequest("POST", "/api/agent/run", { type: "assign", files: files, provider: "claude-code", model: "claude-sonnet-5-5" });
+    const r = await httpRequest("POST", "/api/agent/run", { type: "assign", files: files, provider: "claude-code", model: "sonnet" });
     expect(r.status).toBe(200);
     expect((r.json["run"] as Tr)["type"]).toBe("assign");
     const { run: batch, jobs: jobs } = await waitBatch((r.json["run"] as Tr)["id"]);
     expect(batch["error"]).toBeUndefined();
     expect(jobs.map((t) => `${t["repo"]} ${t["batch"].n}/${t["batch"].of} ${t["files"].length}`).sort()).toEqual(["repo-admin 1/1 2", "repo-api 1/2 18", "repo-api 2/2 17", "repo-web 1/1 3"]);
     for (const t of jobs) expect(t["type"]).toBe("assign");
-    expect(jobs.find((t) => t["repo"] === "repo-web")!["model"]).toBe("claude-sonnet-5-5");
+    expect(jobs.find((t) => t["repo"] === "repo-web")!["model"]).toBe("sonnet");
 
     // The server counts it, by compiling: "deja" and the failed batch are still unassigned.
     const api1 = jobs.find((t) => t["repo"] === "repo-api" && t["batch"].n === 1)!;
