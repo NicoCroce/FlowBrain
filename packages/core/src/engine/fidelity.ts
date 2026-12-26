@@ -3,6 +3,7 @@ import { cmp } from "../canonical.js";
 import { architectureOf, type Architecture } from "../architecture.js";
 import { layerOf, NO_LAYER, type Layer } from "../layers.js";
 import { lineSymbol, unresolvedDispatches, IS_TEST, READS_ERROR_PATH, READS_WRAPPER, METHODS_WITH_WRAPPER, type UnresolvedDispatch, type Card } from "../features.js";
+import type { Exclusion } from "../excluded.js";
 import { IS_PRODUCT, isEndpointMark, type NotProductMark } from "../not-product.js";
 import { isWithin, NO_CALLER, type Contract, type Graph } from "../schema.js";
 import { adjustList, answeredCalls, createCodeIndex, screensWithoutCalls, usedBySymbol, type UsedBy } from "./code.js";
@@ -93,6 +94,8 @@ export interface FileFidelity {
   external?: ExternalUse[];
   /** Its calls declared as a library's (dec. 376): they are not a gap. `library`: which one, if it was said. */
   library?: Array<GapPlace & { library?: string }>;
+  /** What a person left out of the analysis (`excluded.yaml`, dec. 409): neither a gap nor counted as followed. */
+  excluded?: Array<GapPlace & { kind: GapKind; why?: string }>;
   /** Belongs to no feature or library. It does not subtract score: it shows in `unassigned`. */
   unassigned?: true;
 }
@@ -182,7 +185,8 @@ export interface RecommendationSignal {
 export type Confidence = "high" | "medium" | "low";
 
 /** Which gap it is, within its signal: with it each screen says it in its own words. */
-export type GapKind = "unresolved" | "dispatch" | "no_target" | "no_path" | "no_page" | "no_columns" | "unclassified" | "error_path" | "no_reach" | "wrapping" | "no_response" | "syntax" | "import" | "route_path" | "silent_screen";
+export const GAP_KINDS = ["unresolved", "dispatch", "no_target", "no_path", "no_page", "no_columns", "unclassified", "error_path", "no_reach", "wrapping", "no_response", "syntax", "import", "route_path", "silent_screen"] as const;
+export type GapKind = (typeof GAP_KINDS)[number];
 /** Where a gap is: the line and the method that holds it, what is called there, and the piece it is about (a table, an endpoint, a screen). */
 export interface GapPlace {
   line?: number;
@@ -299,6 +303,9 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
   const masked = new Map(marks.map((m) => [m.entry, 0]));
   const markOf = (file: string) => (isProduct(file) ? undefined : marks.find((m) => isWithin(file, m.entry)));
 
+  const left = new Map<string, Exclusion[]>();
+  for (const x of ctx.excluded ?? []) (left.get(x.file) ?? left.set(x.file, []).get(x.file)!).push(x);
+
   // HTTP calls that were not joined to anything, by file.
   /** What each call says (`GET /path`), by its evidence. */
   const callText = new Map<string, string>();
@@ -319,12 +326,13 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
   }
 
   // Endpoints served in each file.
+  const refOf = (ep: string) => { const n = ctx.node.get(ep); return n ? `${String(n.attributes["method"])} ${String(n.attributes["path"])}` : ep; };
   const entries = new Map<string, { total: number; noTarget: string[]; noResponse: string[]; noTargetIds: string[]; noResponseIds: string[]; scheduled: number; http: number; withWrapper: number }>();
   for (const [k, eps] of ix.handler) {
     const e = entries.get(fileOf(k)) ?? entries.set(fileOf(k), { total: 0, noTarget: [], noResponse: [], noTargetIds: [], noResponseIds: [], scheduled: 0, http: 0, withWrapper: 0 }).get(fileOf(k))!;
     for (const ep of eps) {
       const n = ctx.node.get(ep);
-      const ref = n ? `${String(n.attributes["method"])} ${String(n.attributes["path"])}` : ep;
+      const ref = refOf(ep);
       e.total++;
       if (METHODS_WITH_WRAPPER.has(String(n?.attributes["method"] ?? "").toUpperCase())) {
         e.http++;
@@ -379,14 +387,23 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
       return { line, ...(call ? { call } : {}), ...(said ? { said } : {}) };
     });
 
-    const withoutResolve = e.unresolved ?? [];
+    // What a person left out: it goes neither to the gaps nor to the total. By its method and what it is about, not by its line.
+    const mine = left.get(file) ?? [], excluded: NonNullable<FileFidelity["excluded"]> = [];
+    const keep = <T,>(kind: GapKind, xs: T[], at: (x: T) => GapPlace): T[] => !mine.length ? xs : xs.filter((x) => {
+      const p = at(x), symbol = p.symbol ?? (p.line === undefined ? undefined : lineSymbol(e, p.line)?.name), about = p.call ?? p.node;
+      const hit = mine.find((y) => (y.endpoint ? y.endpoint === p.node : y.gap === kind && (y.in ?? "") === (symbol ?? "") && (y.about ?? "") === (about ?? "")));
+      if (hit) excluded.push({ kind, ...p, ...(symbol ? { symbol } : {}), ...(hit.why ? { why: hit.why } : {}) });
+      return !hit;
+    });
+
+    const withoutResolve = keep("unresolved", e.unresolved ?? [], (s) => ({ line: s.line, call: s.call }));
     // A dynamic dispatch is a call, even if it has one invocation per candidate.
     const groups = new Set(e.invokes.filter((i) => i.dispatch).map((i) => `${i.from}\u0000${i.line}\u0000${i.dispatch!.by}`));
     const calls = e.invokes.filter((i) => !i.dispatch).length + groups.size;
-    const dispatchList = dispatches.get(file) ?? [];
-    const ofLibrary = e.library?.length ?? 0;
-    if (calls + ofLibrary + withoutResolve.length) {
-      signals.calls = { ok: Math.max(0, calls - dispatchList.length) + ofLibrary, total: calls + ofLibrary + withoutResolve.length };
+    const everyDispatch = dispatches.get(file) ?? [], dispatchList = keep("dispatch", everyDispatch, (s) => ({ line: s.line, call: s.call }));
+    const ofLibrary = e.library?.length ?? 0, callsTotal = calls - (everyDispatch.length - dispatchList.length) + ofLibrary + withoutResolve.length;
+    if (callsTotal > 0) {
+      signals.calls = { ok: Math.max(0, calls - everyDispatch.length) + ofLibrary, total: callsTotal };
       if (withoutResolve.length) gaps.push(`${howMany(withoutResolve.length, "unresolved call", "unresolved calls")} (${lines(withoutResolve.map((s) => s.line))}): declare them in calls.yaml or with an extractor`);
       if (withoutResolve.length) task("calls", "unresolved", "person", `${howMany(withoutResolve.length, "call", "calls")} whose target method is unknown: the code does not say it with types`, "Say which method each one goes to. It is saved in calls.yaml and enters the index on reindex.", withoutResolve.map((s) => ({ line: s.line, call: s.call })));
       if (dispatchList.length) {
@@ -402,7 +419,8 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
       }
     }
 
-    const d = ix.byFile.get(file), pendingEntry = pending.get(file);
+    const d = ix.byFile.get(file), before = pending.get(file), httpPlace = (line: number) => httpAt([line])[0]!;
+    const pendingEntry = before && { ...before, noTarget: keep("no_target", before.noTarget, httpPlace), noPath: keep("no_path", before.noPath, httpPlace) };
     const http = (d?.calls ?? 0) + (pendingEntry?.withPath ?? 0) + (pendingEntry?.noTarget.length ?? 0) + (pendingEntry?.noPath.length ?? 0);
     if (http) {
       signals.http = { ok: (d?.calls ?? 0) + (pendingEntry?.withPath ?? 0), total: http };
@@ -412,27 +430,30 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
       if (pendingEntry?.noPath.length) task("http", "no_path", "person", `${howMany(pendingEntry.noPath.length, "HTTP call whose path could not be read", "HTTP calls whose path could not be read")}: it is built while the program runs`, "Write the path each one calls, for example /orders/{id}. It is saved in calls.yaml.", httpAt(pendingEntry.noPath));
     }
 
-    const accesses = (d?.accesses ?? 0) + (d?.noPage.length ?? 0);
+    const noPage = keep("no_page", d?.noPage ?? [], (s) => ({ line: s.line, call: s.table })), noColumns = keep("no_columns", d?.noColumns ?? [], (s) => ({ line: s.line, node: s.table }));
+    const columnsOut = (d?.noColumns.length ?? 0) - noColumns.length, blindAccesses = (d?.accesses ?? 0) - (d?.withColumns ?? 0) - columnsOut;
+    const accesses = (d?.accesses ?? 0) - columnsOut + noPage.length;
     if (accesses) {
       signals.data = { ok: d!.withColumns, total: accesses };
-      if (d!.noPage.length) gaps.push(`${howMany(d!.noPage.length, "access", "accesses")} to tables without a page (${[...new Set(d!.noPage.map((s) => s.table))].sort(cmp).slice(0, 5).join(", ")}; ${lines(d!.noPage.map((s) => s.line))})`);
-      if (d!.accesses - d!.withColumns > 0) gaps.push(`${howMany(d!.accesses - d!.withColumns, "access", "accesses")} to tables without columns (${lines(d!.noColumns.map((s) => s.line))})`);
-      if (d!.noPage.length) task("data", "no_page", "agent", `Touches ${howMany(new Set(d!.noPage.map((s) => s.table)).size, "table the brain does not know", "tables the brain does not know")} (${[...new Set(d!.noPage.map((s) => s.table))].sort(cmp).slice(0, 5).join(", ")})`, "Create the page of each table in the brain.", d!.noPage.map((s) => ({ line: s.line, call: s.table })));
-      if (d!.accesses - d!.withColumns > 0) task("data", "no_columns", "agent", `${howMany(d!.accesses - d!.withColumns, "table access", "table accesses")} without knowing which columns ${d!.accesses - d!.withColumns === 1 ? "it touches" : "they touch"}`, "Teach the index to read the columns, with an extractor.", d!.noColumns.map((s) => ({ line: s.line, node: s.table })));
+      if (noPage.length) gaps.push(`${howMany(noPage.length, "access", "accesses")} to tables without a page (${[...new Set(noPage.map((s) => s.table))].sort(cmp).slice(0, 5).join(", ")}; ${lines(noPage.map((s) => s.line))})`);
+      if (blindAccesses > 0) gaps.push(`${howMany(blindAccesses, "access", "accesses")} to tables without columns (${lines(noColumns.map((s) => s.line))})`);
+      if (noPage.length) task("data", "no_page", "agent", `Touches ${howMany(new Set(noPage.map((s) => s.table)).size, "table the brain does not know", "tables the brain does not know")} (${[...new Set(noPage.map((s) => s.table))].sort(cmp).slice(0, 5).join(", ")})`, "Create the page of each table in the brain.", noPage.map((s) => ({ line: s.line, call: s.table })));
+      if (blindAccesses > 0) task("data", "no_columns", "agent", `${howMany(blindAccesses, "table access", "table accesses")} without knowing which columns ${blindAccesses === 1 ? "it touches" : "they touch"}`, "Teach the index to read the columns, with an extractor.", noColumns.map((s) => ({ line: s.line, node: s.table })));
     }
 
-    if (d?.effects) {
-      signals.effects = { ok: d.effects - d.unclassified.length, total: d.effects };
-      if (d.unclassified.length) {
-        const deps = [...new Set(d.unclassified.map((s) => s.dependency))].sort(cmp).slice(0, 4).join(", ");
-        gaps.push(`${howMany(d.unclassified.length, "call", "calls")} to an unclassified third-party dependency (${deps}; ${lines(d.unclassified.map((s) => s.line))})`);
-        task("effects", "unclassified", "agent", `${howMany(d.unclassified.length, "call", "calls")} to a third-party dependency the index doesn't classify (${deps})`, "Read what it does: if it sends something out of the process (mail, files, payments, messages, cache, AI, an API), classify it with an extractor (effects); if it doesn't, remove it (remove, type effect).", d.unclassified.map((s) => ({ line: s.line, call: s.dependency })));
+    const unclassified = keep("unclassified", d?.unclassified ?? [], (s) => ({ line: s.line, call: s.dependency })), effectsTotal = d ? d.effects - (d.unclassified.length - unclassified.length) : 0;
+    if (d && effectsTotal > 0) {
+      signals.effects = { ok: d.effects - d.unclassified.length, total: effectsTotal };
+      if (unclassified.length) {
+        const deps = [...new Set(unclassified.map((s) => s.dependency))].sort(cmp).slice(0, 4).join(", ");
+        gaps.push(`${howMany(unclassified.length, "call", "calls")} to an unclassified third-party dependency (${deps}; ${lines(unclassified.map((s) => s.line))})`);
+        task("effects", "unclassified", "agent", `${howMany(unclassified.length, "call", "calls")} to a third-party dependency the index doesn't classify (${deps})`, "Read what it does: if it sends something out of the process (mail, files, payments, messages, cache, AI, an API), classify it with an extractor (effects); if it doesn't, remove it (remove, type effect).", unclassified.map((s) => ({ line: s.line, call: s.dependency })));
       }
     }
 
     // Error path: in a language FlowBrain does not read (neither by tree nor by text), what is called only if something
     // fails appears as a step of the flow until an extractor marks it (`on_failure`).
-    if (e.invokes.length && !READS_ERROR_PATH.test(path)) {
+    if (e.invokes.length && !READS_ERROR_PATH.test(path) && keep("error_path", [0], () => ({})).length) {
       const marked = e.invokes.some((i) => i.onFailure);
       signals.errors = { ok: marked ? e.invokes.length : 0, total: e.invokes.length };
       if (!marked) {
@@ -443,26 +464,29 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
 
     const fileEntry = entries.get(file);
     if (fileEntry) {
-      signals.inputs = { ok: fileEntry.total - fileEntry.noTarget.length, total: fileEntry.total };
-      if (fileEntry.total > fileEntry.scheduled) signals.contract = { ok: fileEntry.total - fileEntry.scheduled - fileEntry.noResponse.length, total: fileEntry.total - fileEntry.scheduled };
-      if (fileEntry.noTarget.length) gaps.push(`${howMany(fileEntry.noTarget.length, "endpoint", "endpoints")} whose flow reaches nothing (${fileEntry.noTarget.sort(cmp).slice(0, 4).join(", ")}${fileEntry.noTarget.length > 4 ? "…" : ""})`);
-      if (fileEntry.noResponse.length) gaps.push(`${howMany(fileEntry.noResponse.length, "endpoint", "endpoints")} without a response type`);
+      const node = (x: string) => ({ node: x }), noTargetIds = keep("no_reach", fileEntry.noTargetIds, node), noResponseIds = keep("no_response", fileEntry.noResponseIds, node);
+      const noTarget = noTargetIds.map(refOf), noResponse = noResponseIds.map(refOf), answers = fileEntry.total - fileEntry.scheduled;
+      const inputsTotal = fileEntry.total - (fileEntry.noTargetIds.length - noTargetIds.length), contractTotal = answers - (fileEntry.noResponseIds.length - noResponseIds.length);
+      if (inputsTotal > 0) signals.inputs = { ok: fileEntry.total - fileEntry.noTargetIds.length, total: inputsTotal };
+      if (contractTotal > 0) signals.contract = { ok: answers - fileEntry.noResponseIds.length, total: contractTotal };
+      if (noTarget.length) gaps.push(`${howMany(noTarget.length, "endpoint", "endpoints")} whose flow reaches nothing (${noTarget.sort(cmp).slice(0, 4).join(", ")}${noTarget.length > 4 ? "…" : ""})`);
+      if (noResponse.length) gaps.push(`${howMany(noResponse.length, "endpoint", "endpoints")} without a response type`);
       const refs = (xs: string[]) => `${xs.slice(0, 4).join(", ")}${xs.length > 4 ? "…" : ""}`;
-      if (fileEntry.noTarget.length) task("inputs", "no_reach", "agent", `${howMany(fileEntry.noTarget.length, "endpoint whose flow stops", "endpoints whose flow stops")} before reaching a table, a service or a queue (${refs(fileEntry.noTarget)})`, "Follow the flow in the code and declare the call where it stops.", fileEntry.noTargetIds.map((node) => ({ node })));
+      if (noTarget.length) task("inputs", "no_reach", "agent", `${howMany(noTarget.length, "endpoint whose flow stops", "endpoints whose flow stops")} before reaching a table, a service or a queue (${refs(noTarget)})`, "Follow the flow in the code and declare the call where it stops.", noTargetIds.map((node) => ({ node })));
       // Wrapping: in a language FlowBrain does not read, the middleware and guards of these endpoints are not seen until
       // an extractor declares them (`wraps`). If it declared any, the file counts as read.
-      if (fileEntry.http && !READS_WRAPPER.test(path)) {
+      if (fileEntry.http && !READS_WRAPPER.test(path) && keep("wrapping", [0], () => ({})).length) {
         signals.wrapper = { ok: fileEntry.withWrapper ? fileEntry.http : 0, total: fileEntry.http };
         if (!fileEntry.withWrapper) {
           gaps.push(`FlowBrain cannot read the middleware, guards and interceptors of this language: what wraps these endpoints (auth, validation, logging) is not known`);
           task("wrapper", "wrapping", "agent", `${howMany(fileEntry.http, "HTTP endpoint", "HTTP endpoints")} in a language whose wrapping (middleware, guards, interceptors) the index cannot read`, HOW_TO_RESOLVE.wrapper);
         }
       }
-      if (fileEntry.noResponse.length) task("contract", "no_response", "agent", `${howMany(fileEntry.noResponse.length, "endpoint", "endpoints")} with an unknown return type (${refs([...fileEntry.noResponse].sort(cmp))})`, "Teach the index what they return, with an extractor (`endpoints` with `response`, and `request` if it is missing too).", fileEntry.noResponseIds.map((node) => ({ node })));
+      if (noResponse.length) task("contract", "no_response", "agent", `${howMany(noResponse.length, "endpoint", "endpoints")} with an unknown return type (${refs([...noResponse].sort(cmp))})`, "Teach the index what they return, with an extractor (`endpoints` with `response`, and `request` if it is missing too).", noResponseIds.map((node) => ({ node })));
     }
 
     // Reading (dec. 278): only applies if the parser left gaps in the file; counts the repo's imports that did resolve.
-    const readIssueList = e.readIssues ?? [];
+    const readIssueList = (e.readIssues ?? []).filter((h) => keep(h.type === "syntax" ? "syntax" : h.type === "import" ? "import" : "route_path", [h], () => ({ line: h.line, ...(h.type === "syntax" ? {} : { call: h.detail }) })).length > 0);
     if (readIssueList.length) {
       signals.readIssues = { ok: e.imports.length, total: e.imports.length + readIssueList.length };
       const ofType = (t: string) => readIssueList.filter((h) => h.type === t);
@@ -483,13 +507,14 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
 
     const pa = screens.get(file);
     if (pa) {
-      signals.screens = { ok: pa.total - pa.silent.length, total: pa.total };
-      if (pa.silent.length) gaps.push(`${howMany(pa.silent.length, "screen", "screens")} without detected HTTP calls (${pa.silent.sort(cmp).slice(0, 4).join(", ")}${pa.silent.length > 4 ? "…" : ""})`);
-      if (pa.silent.length) task("screens", "silent_screen", "agent", `${howMany(pa.silent.length, "screen", "screens")} with no visible call to the back end (${pa.silent.slice(0, 4).join(", ")}${pa.silent.length > 4 ? "…" : ""})`, "Find how it requests its data (a store, a hook, its own client) and teach it to the index.", pa.ids.map((node) => ({ node })));
+      const ids = keep("silent_screen", pa.ids, (x) => ({ node: x })), silent = ids.map((x) => String(ctx.node.get(x)?.attributes["path"] ?? x)), screensTotal = pa.total - (pa.ids.length - ids.length);
+      if (screensTotal > 0) signals.screens = { ok: pa.total - pa.ids.length, total: screensTotal };
+      if (silent.length) gaps.push(`${howMany(silent.length, "screen", "screens")} without detected HTTP calls (${silent.sort(cmp).slice(0, 4).join(", ")}${silent.length > 4 ? "…" : ""})`);
+      if (silent.length) task("screens", "silent_screen", "agent", `${howMany(silent.length, "screen", "screens")} with no visible call to the back end (${silent.slice(0, 4).join(", ")}${silent.length > 4 ? "…" : ""})`, "Find how it requests its data (a store, a hook, its own client) and teach it to the index.", ids.map((node) => ({ node })));
     }
 
     // Without any relation to measure, fidelity is uncertain: there is nothing to say how much was understood.
-    if (!Object.keys(signals).length) {
+    if (!Object.keys(signals).length && !excluded.length) {
       uncertain.push({ file: file, reason: e.symbols.length ? "no_relations" : "none", language: language, layer: layerOf(file), features: featsOf.get(file) ?? [] });
       continue;
     }
@@ -512,8 +537,9 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
         for (const w of ix.wrappers.get(ep) ?? []) add(w.origin === "profile" ? "profile" : "text");
       }
     }
-    const coverage = Math.round((100 * sum) / weight);
-    files.push({ file: file, score: coverage, coverage: coverage, confidence: originConfidence(byOrigin), byOrigin: byOrigin, language: language, layer: layerOf(file), features: featsOf.get(file) ?? [], signals, gaps: gaps, tasks: tasks, ...(external.has(file) ? { external: external.get(file)!.map((x) => { const s = lineSymbol(e, x.line!)?.name; return s ? { ...x, symbol: s } : x; }) } : {}), ...(e.library?.length ? { library: e.library.map((x) => ({ line: x.line, symbol: x.from, call: x.call, ...(x.library ? { library: x.library } : {}) })) } : {}), ...(!theirs.length && hasFeatures && !mark ? { unassigned: true as const } : {}) });
+    // With everything it had left out, nothing is missing.
+    const coverage = weight ? Math.round((100 * sum) / weight) : 100;
+    files.push({ file: file, score: coverage, coverage: coverage, confidence: originConfidence(byOrigin), byOrigin: byOrigin, language: language, layer: layerOf(file), features: featsOf.get(file) ?? [], signals, gaps: gaps, tasks: tasks, ...(external.has(file) ? { external: external.get(file)!.map((x) => { const s = lineSymbol(e, x.line!)?.name; return s ? { ...x, symbol: s } : x; }) } : {}), ...(e.library?.length ? { library: e.library.map((x) => ({ line: x.line, symbol: x.from, call: x.call, ...(x.library ? { library: x.library } : {}) })) } : {}), ...(excluded.length ? { excluded } : {}), ...(!theirs.length && hasFeatures && !mark ? { unassigned: true as const } : {}) });
   }
 
   const notProduct = marks.map((m) => ({ ...m, files: masked.get(m.entry) ?? 0 })).sort((a, b) => cmp(a.entry, b.entry));
@@ -962,6 +988,8 @@ export function fidelity(ctx: Context, params: FidelityParams = {}) {
     // Calls that leave the project: a person said where to, so they are not gaps (dec. 374).
     ...(files.some((a) => a.external) ? { externalServices: files.flatMap((a) => (a.external ?? []).map(({ line, ...x }) => ({ ev: `${a.file}#L${line}`, ...x }))) } : {}),
     ...(files.some((a) => a.library) ? { libraryCalls: files.flatMap((a) => (a.library ?? []).map(({ line, ...x }) => ({ ev: `${a.file}#L${line}`, ...x }))) } : {}),
+    // What a person left out of the analysis: it is no gap, do not try to close it (dec. 409).
+    ...(files.some((a) => a.excluded) ? { excluded: files.flatMap((a) => (a.excluded ?? []).map((x) => ({ file: a.file, ...x }))) } : {}),
     byFeature: group(files, (a) => (a.features.length ? a.features : ["none"])),
     byLayer: group(files, (a) => [a.layer]),
     byLanguage: group(files, (a) => [a.language]),

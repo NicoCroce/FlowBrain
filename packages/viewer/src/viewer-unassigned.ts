@@ -452,15 +452,17 @@ export const UNASSIGNED_JS = String.raw`
       '<button type="button" class="button" data-action="noprod" data-a="' + esc(x.to) + '">' + L("Cancel", "Cancelar") + "</button></div></div>";
   }
   var totalIgnored = function () { return IGNORED.reduce(function (n, m) { return n + (m.n || 0); }, 0); };
+  // The mark that covers a file: the file itself or a folder above it.
+  var covering = function (id) { return IGNORED.filter(function (m) { var f = local(id, m), e = local(m.e, m); return f === e || f.indexOf(e + "/") === 0; })[0] || null; };
   function htmlIgnored() {
     if (!IGNORED.length) return "";
     var t = totalIgnored();
-    return '<details class="tf un-ignored"><summary>' + L("Marked as not product: " + plural(t, "file", "files") + " (" + plural(IGNORED.length, "entry", "entries") + ")", "Marcados como no de producto: " + plural(t, "archivo", "archivos") + " (" + plural(IGNORED.length, "entry", "entradas") + ")") + "</summary>" +
+    return '<details class="tf un-ignored"' + (HIT && covering(HIT) ? " open" : "") + "><summary>" + L("Marked as not product: " + plural(t, "file", "files") + " (" + plural(IGNORED.length, "entry", "entries") + ")", "Marcados como no de producto: " + plural(t, "archivo", "archivos") + " (" + plural(IGNORED.length, "entry", "entradas") + ")") + "</summary>" +
       '<p class="fd-note">' + L("Tests, configuration, scripts or generated files: they are not listed above or in <code>unassigned</code>. They live in each brain's <code>not-product.yaml</code>.", "Tests, configuración, scripts o generados: no se listan arriba ni en <code>unassigned</code>. Viven en el <code>not-product.yaml</code> de cada cerebro.") +
       (ED ? "" : " " + L("To list them again, remove the entry from that file and recompile, or open this page with <code>flowbrain viewer --serve</code> and undo it here.", "Para volver a listarlos, sacá la entrada de ese archivo y recompilá, o abrí esta página con <code>flowbrain viewer --serve</code> y deshacela acá.")) + "</p>" +
       '<ul class="list">' + IGNORED.map(function (m, i) {
         var c = BRAINS.length > 1 && BRAINS[m.c] ? ' <span class="chip">' + esc(BRAINS[m.c].name) + "</span>" : "";
-        return '<li class="un-ignored-row"><code>' + esc(local(m.e, m)) + '</code> <span class="chip">' + reasonEt(m.m) + "</span>" + c + " <small>" +
+        return '<li class="un-ignored-row' + (HIT && covering(HIT) === m ? " un-hit" : "") + '"><code>' + esc(local(m.e, m)) + '</code> <span class="chip">' + reasonEt(m.m) + "</span>" + c + " <small>" +
           (m.n ? plural(m.n, L("unassigned file hidden", "archivo sin asociar oculto"), L("unassigned files hidden", "archivos sin asociar ocultos")) : L("it hides no unassigned file today", "hoy no oculta ningún archivo sin asociar")) + "</small>" +
           (ED ? ' <button type="button" class="button small" data-action="noprod-undo" data-k="' + i + '"' + (busy ? " disabled" : "") + ">" + L("Undo", "Deshacer") + "</button>" : "") + "</li>";
       }).join("") + "</ul></details>";
@@ -477,11 +479,11 @@ export const UNASSIGNED_JS = String.raw`
   }
   function htmlArch() {
     if (!ARCH.length) return "";
-    return '<details class="tf un-arch"><summary>' + L("Architecture, not counted: " + plural(ARCH.length, "file", "files"), "De arquitectura, no " + (ARCH.length === 1 ? "cuenta" : "cuentan") + ": " + plural(ARCH.length, "archivo", "archivos")) + "</summary>" +
+    return '<details class="tf un-arch"' + (ARCH.some(function (x) { return x.to === HIT; }) ? " open" : "") + "><summary>" + L("Architecture, not counted: " + plural(ARCH.length, "file", "files"), "De arquitectura, no " + (ARCH.length === 1 ? "cuenta" : "cuentan") + ": " + plural(ARCH.length, "archivo", "archivos")) + "</summary>" +
       '<p class="fd-note">' + L("Configuration and start-up: they hold the project up and are no part of the product, so they need no feature. One that the product uses, that serves endpoints or that reads data stays in the list.", "Configuración y arranque: sostienen el proyecto y no son parte del producto, así que no necesitan funcionalidad. El que el producto usa, atiende endpoints o lee datos se queda en la lista.") +
       (ED ? "" : " " + L("If one is product, add it to <code>not-product.yaml</code> with <code>reason: product</code> and recompile, or open this page with <code>flowbrain viewer --serve</code>.", "Si uno es de producto, sumalo a <code>not-product.yaml</code> con <code>reason: product</code> y recompilá, o abrí esta página con <code>flowbrain viewer --serve</code>.")) + "</p>" +
       '<ul class="list">' + ARCH.map(function (x, i) {
-        return '<li class="un-arch-row"><code>' + esc(local(x.to, x)) + '</code> <span class="chip">' + whatEt(x.r) + "</span>" + (BRAINS.length > 1 ? ' <span class="chip">' + esc(brainOf(x)) + "</span>" : "") + " <small>" + whyArch(x) + "</small>" +
+        return '<li class="un-arch-row' + (HIT === x.to ? " un-hit" : "") + '"><code>' + esc(local(x.to, x)) + '</code> <span class="chip">' + whatEt(x.r) + "</span>" + (BRAINS.length > 1 ? ' <span class="chip">' + esc(brainOf(x)) + "</span>" : "") + " <small>" + whyArch(x) + "</small>" +
           (ED ? ' <button type="button" class="button small" data-action="arch-back" data-k="' + i + '"' + (busy ? " disabled" : "") + ">" + L("It is product", "Es de producto") + "</button>" : "") + "</li>";
       }).join("") + "</ul></details>";
   }
@@ -537,7 +539,7 @@ export const UNASSIGNED_JS = String.raw`
     if (cl === "shared") buttons += '<button type="button" class="button" data-action="create-lib" data-a="' + esc(x.to) + '" title="' + esc(L("With the shared files of this folder", "Con los archivos compartidos de esta carpeta")) + '">' + L("Create library", "Crear librería") + (nv > 1 ? " (" + num(nv) + ")" : "") + "</button>";
     if (canBeFeat(x)) buttons += '<button type="button" class="button" data-action="new-feat" data-a="' + esc(x.to) + '" title="' + esc(L("With the files of this folder that have no hint", "Con los archivos sin pista de esta carpeta")) + '">' + L("Propose new feature", "Proponer funcionalidad nueva") + (nv > 1 ? " (" + num(nv) + ")" : "") + "</button>";
     buttons += buttonExplain(x) + buttonAdd("a|" + x.to, [x], L("Request", "Pedir"));
-    return '<li class="un-row"><div class="un-what"><code title="' + esc(local(x.to, x)) + '">' + esc(fileOf(x.to)) + '</code> <span class="layer layer-' + esc(x.k) + '">' + esc(layer(x.k)) + "</span><div>" + que + "</div></div>" +
+    return '<li class="un-row' + (HIT === x.to ? " un-hit" : "") + '"><div class="un-what"><code title="' + esc(local(x.to, x)) + '">' + esc(fileOf(x.to)) + '</code> <span class="layer layer-' + esc(x.k) + '">' + esc(layer(x.k)) + "</span><div>" + que + "</div></div>" +
       (buttons ? '<div class="fd-actions">' + buttons + "</div>" : "") + (OTHER === x.to ? selector(x.to, x) : "") + (LIB === x.to ? selectorLib(x) : "") + (NP === x.to ? panelNotProduct(x) : "") + (CODE && CODE.to === x.to ? panelCode(x) : "") + askHtml(x) + requestItem(x.to) + "</li>";
   }
   // ---------- "Explain what it does": a prompt for the person's own LLM ----------
@@ -736,7 +738,7 @@ export const UNASSIGNED_JS = String.raw`
       buttonAdd("c|" + g.k, g.xs, g.xs.length === 1 ? L("Request", "Pedir") : L("Request the " + num(g.xs.length), "Pedir los " + num(g.xs.length))) + "</div></div>" +
       (actions ? '<div class="fd-actions un-action">' + actions + "</div>" : "") + (OTHER === g.k ? selector(g.k, x0) : "") + note +
       '<ul class="list">' + visible.map(row).join("") + "</ul>" +
-      (rest.length ? '<details class="tf"' + (rest.some(function (x) { return OTHER === x.to || LIB === x.to || NP === x.to || (CODE && CODE.to === x.to) || (REQUEST && REQUEST.where === x.to); }) ? " open" : "") + "><summary>" + plural(rest.length, L("more file", "archivo más"), L("more files", "archivos más")) + '</summary><ul class="list">' + rest.map(row).join("") + "</ul></details>" : "") + "</section>";
+      (rest.length ? '<details class="tf"' + (rest.some(function (x) { return HIT === x.to || OTHER === x.to || LIB === x.to || NP === x.to || (CODE && CODE.to === x.to) || (REQUEST && REQUEST.where === x.to); }) ? " open" : "") + "><summary>" + plural(rest.length, L("more file", "archivo más"), L("more files", "archivos más")) + '</summary><ul class="list">' + rest.map(row).join("") + "</ul></details>" : "") + "</section>";
   }
 
   // ---------- Filter and statistics: the shared component (viewer-filters) ----------
@@ -1040,6 +1042,27 @@ export const UNASSIGNED_JS = String.raw`
 
   // Choosing another provider or model changes what the open standalone request says.
   PD.listen(function (ev) { if (ev === "chosen" && REQUEST) paintList(); });
-  window.brainUnassigned = { show: function () { compareWatched(); paintAll(); look(); } };
+  // Coming for one file, from another screen: the list opens on it, marked, with nothing filtered that would hide it.
+  var HIT = null;
+  function show(id) {
+    compareWatched();
+    var x = id && U ? byFile(id) : null, arch = ARCH.some(function (y) { return y.to === id; });
+    HIT = id || null;
+    if (x && fl) {
+      var all = { group: "", q: "" };
+      CFG.fields.forEach(function (f) { if (f.id !== "brain" || (S.brain !== "" && String(x.c) !== String(S.brain))) all[f.id] = ""; });
+      fl.put(all, false);
+      // The folders come in pages: as many as it takes to get to its own.
+      var at = folders(filtered()).map(function (g) { return g.xs.indexOf(x) >= 0; }).indexOf(true);
+      if (at >= S.howMany) S.howMany = Math.ceil((at + 1) / STEP) * STEP;
+    }
+    if (id && !x && !arch && !covering(id)) MSG = { text: L("That file is no longer unassigned: it already has an owner, or it is not in the index.", "Ese archivo ya no está sin asociar: tiene dueño, o no está en el índice.") };
+    paintAll(); look();
+    var e = id && root.querySelector ? root.querySelector(".un-hit") : null;
+    if (!e || !e.scrollIntoView) return false;
+    e.scrollIntoView({ block: "center" });
+    return true;
+  }
+  window.brainUnassigned = { show: show };
 })();
 `;

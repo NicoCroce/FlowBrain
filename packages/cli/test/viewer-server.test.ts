@@ -156,6 +156,36 @@ describe("flowbrain viewer --serve", () => {
     expect((await httpRequest("GET", `/api/file?brain=shop&file=${encodeURIComponent(`${R}:src/main.ts`)}&content=1`, { token: null })).status).toBe(403);
   });
 
+  it("leaves gaps out of the analysis: they count neither as followed nor as missing, and can be brought back (dec. 409)", async () => {
+    type M = { score: number; tasks: Array<{ kind: string; places: Array<{ symbol?: string; call?: string; node?: string }> }>; excluded?: Array<{ kind: string; why?: string }>; signals: Record<string, { ok: number; total: number }> };
+    const of = async (file: string) => fidelity(await loadContext(join(reg, "shop")), { file }) as unknown as M, before = await of("src/notices.ts");
+    const leave = (items: object[], more: object = {}) => edit({ type: "exclude", items, ...more });
+    for (const bad of [{ items: [] }, { items: [{}] }, { items: [{ gap: "nothing" }] }, { items: [{ endpoint: "svc-x:GET:/no" }] }, { items: [{ gap: "no_path", endpoint: "x" }] }]) expect((await edit({ type: "exclude", ...bad })).status).toBe(400);
+    const items = before.tasks.flatMap((t) => t.places.map((p) => ({ gap: t.kind, in: p.symbol, about: p.call ?? p.node })));
+    expect(items.length).toBeGreaterThan(1);
+    expect((await leave(items.slice(0, 1), { why: "not worth\nfollowing" })).json).toMatchObject({ change: true, written: "shop/excluded.yaml", missingReindex: false });
+    const one = await of("src/notices.ts");
+    expect(one.tasks.flatMap((t) => t.places)).toHaveLength(items.length - 1);
+    expect(one.excluded).toEqual([expect.objectContaining({ kind: items[0]!.gap, why: "not worth following" })]);
+    await leave(items.slice(1));
+    // With everything left out nothing is missing, and it is not taken for a file with nothing to measure.
+    expect(await of("src/notices.ts")).toMatchObject({ score: 100, tasks: [] });
+    expect((await httpRequest("GET", "/")).body).toContain('"w":"not worth following"');
+    // It holds on reindex.
+    expect((await execute(["brains", "apply", "--root", reg], {}, dir)).code).toBe(0);
+    expect((await of("src/notices.ts")).score).toBe(100);
+    // An endpoint leaves with all its gaps.
+    const main = await of("src/main.ts"), ep = main.tasks.flatMap((t) => t.places).find((p) => p.node?.startsWith("svc-"))!.node!, about = (m: M) => m.tasks.filter((t) => t.places.some((p) => p.node === ep)).length;
+    expect(about(main)).toBeGreaterThan(0);
+    expect((await edit({ type: "exclude", file: `${R}:src/main.ts`, items: [{ endpoint: ep }] })).status).toBe(200);
+    expect(about(await of("src/main.ts"))).toBe(0);
+    await edit({ type: "exclude", file: `${R}:src/main.ts`, items: [{ endpoint: ep }], undo: true });
+    expect(await of("src/main.ts")).toEqual(main);
+    expect((await leave(items, { undo: true })).json).toMatchObject({ change: true });
+    expect((await leave(items, { undo: true })).json).toMatchObject({ change: false });
+    expect((await of("src/notices.ts")).score).toBe(before.score);
+  }, 60_000);
+
   it("declaring the calls writes calls.yaml; they enter the index on reindex and the file reaches 100", async () => {
     const http = await edit({ type: "http", line: 5, method: "post", path: "/avisos" });
     expect(http.json).toMatchObject({ written: "shop/calls.yaml", change: true, missingReindex: true, unapplied: ["shop"] });

@@ -277,7 +277,7 @@ export function createProjectViewer(folder: string, options: { token?: string; a
     // The code a rule or a test names, outside a change.
     if (req.method === "GET" && url.pathname === "/api/specs/code") {
       const q = url.searchParams;
-      return { json: await specCode(registry, q.get("brain"), q.get("file"), Number(q.get("line")) || null, q.get("test")) };
+      return { json: await specCode(registry, q.get("brain"), q.get("file"), Number(q.get("line")) || null, q.get("test"), q.get("exact") === "1") };
     }
     // Whether the brains changed since the page was built, whoever changed them (another agent, the console).
     if (req.method === "GET" && url.pathname === "/api/version") return { json: { version: await filesKey(folder) } };

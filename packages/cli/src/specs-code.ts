@@ -43,7 +43,7 @@ function nearest(lines: string[], line: number, has: (l: string) => boolean): nu
   return null;
 }
 
-export async function specCode(registry: Registry, brainName: unknown, file: unknown, line: number | null, test: string | null): Promise<SpecCode> {
+export async function specCode(registry: Registry, brainName: unknown, file: unknown, line: number | null, test: string | null, exact = false): Promise<SpecCode> {
   const at = await indexedFile(registry, brainName, file);
   const branch = activeBranch(at.clone), base = { path: at.path, changed: false as const, editable: { ok: branch !== null, branch, current: branch } };
   const none = (reason: string): SpecCode => ({ ...base, lines: [], line: null, block: null, reason });
@@ -64,6 +64,8 @@ export async function specCode(registry: Registry, brainName: unknown, file: unk
   if (line === null) return { ...base, lines, line: null, block: null };
 
   const same = !!at.commit && spawnSync("git", ["diff", "--quiet", at.commit, "--", at.path], { cwd: at.clone, timeout: 20_000 }).status === 0;
+  // `exact`: what starts on that line (the registration of a route), not the function around it.
+  if (exact) return { ...base, lines, line: Math.min(now.length, line), block: blockAt(now, line), ...(same ? {} : { moved: true as const }) };
   // A constant is no function: the smallest thing that holds the line.
   const holds = test === null ? at.structure.symbols.filter((s) => s.line <= line && line <= (s.end ?? s.line)) : [];
   const symbol = holds.length ? holds.reduce((a, b) => ((b.end ?? b.line) - b.line < (a.end ?? a.line) - a.line ? b : a)) : null;

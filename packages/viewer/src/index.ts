@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { editLimits, LIMITS_FILE, loadArchitecture, readExtractorReports, warn, loadNotProduct, compileDir, maskSecrets, sourcesContext, type Progress, drift, filesFidelity, viewerCalls, type ViewerCalls, viewerSymbols, type ViewerCode, type Contract, type Crossing, type ConnectionSummary, type CrossTraces, type Outputs } from "@flowbrain/core";
+import { loadExcluded, editLimits, LIMITS_FILE, loadArchitecture, readExtractorReports, warn, loadNotProduct, compileDir, maskSecrets, sourcesContext, type Progress, drift, filesFidelity, viewerCalls, type ViewerCalls, viewerSymbols, type ViewerCode, type Contract, type Crossing, type ConnectionSummary, type CrossTraces, type Outputs } from "@flowbrain/core";
 import { renderBrainsViewer, type ViewerBrain, type ByPackage } from "./brains.js";
 import { renderViewer, viewerStructure, type ViewerContract, type ViewerDrift, type ViewerFidelity } from "./viewer.js";
 
@@ -38,7 +38,7 @@ export const compileDirWithViewer = (root: string, progress?: Progress) =>
     }
     warn(progress, { stage: "fidelity" });
     const rules = await loadArchitecture(root);
-    const ctx = { ...sourcesContext(s.graph, s.features, files, extractions, parsed), ...(rules ? { architectureRules: rules } : {}) };
+    const ctx = { ...sourcesContext(s.graph, s.features, files, extractions, parsed), ...(rules ? { architectureRules: rules } : {}), excluded: await loadExcluded(root) };
     const notProduct = await loadNotProduct(root);
     const fidelity = { ...filesFidelity(ctx, { notProduct: notProduct }), extractors: await readExtractorReports(root), structure: viewerStructure(ctx) };
     const driftViewer = drift(ctx, { budget_tokens: null, notProduct: notProduct }) as unknown as ViewerDrift;

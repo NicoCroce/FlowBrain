@@ -35,6 +35,7 @@ export * from "./engine/brains.js";
 export * from "./calls.js";
 export * from "./legacy-yaml.js";
 export * from "./not-product.js";
+export * from "./excluded.js";
 export * from "./architecture.js";
 export * from "./engine/coverage.js";
 export * from "./engine/fidelity.js";

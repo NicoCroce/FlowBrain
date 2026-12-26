@@ -46,6 +46,12 @@ describe("The code of a rule or a test outside a change", () => {
     expect(await ask(SRC, null)).toMatchObject({ line: null, block: null });
   });
 
+  it("the block that starts on a line, and not the function around it, for the code of an endpoint (dec. 409)", async () => {
+    const of = async (exact: string) => (await http(`/api/specs/code?brain=shop&file=${encodeURIComponent(SRC)}&line=3${exact}`)).json as { block: { from: number; to: number } };
+    expect((await of("")).block).toEqual({ from: 2, to: 5 });
+    expect((await of("&exact=1")).block.from).toBe(3);
+  });
+
   it("finds them by name when the file changed since it was indexed, and says when it cannot", async () => {
     await w("src/pay.ts", ["// one", "// two", "// three", ...PAY]);
     await w("src/pay.test.ts", ["// one", "// two", ...SPEC.map((l) => l.replace("it('pays', ", "it(\n  'pays', "))]);

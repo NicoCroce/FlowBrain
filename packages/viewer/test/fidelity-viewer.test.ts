@@ -12,9 +12,9 @@ const OF_REQUEST = new Set(["panel", "close-panel", "remove", "empty", "request-
  * `innerHTML` and listeners) to pin down what matters: which list, how it filters and what it says when it ends up empty.
  */
 type Listener = (ev: { target: Record<string, unknown> }) => void;
-function mount(dataLocal: Record<string, unknown>, options: { usedBy?: (id: string) => unknown; editing?: unknown; lang?: "es"; saved?: Map<string, string>; local?: Map<string, string>; fetch?: (url: string, init: { method: string; body?: string; headers: Record<string, string> }) => Promise<unknown> } = {}) {
+function mount(dataLocal: Record<string, unknown>, options: { blocks?: unknown; usedBy?: (id: string) => unknown; editing?: unknown; lang?: "es"; saved?: Map<string, string>; local?: Map<string, string>; fetch?: (url: string, init: { method: string; body?: string; headers: Record<string, string> }) => Promise<unknown> } = {}) {
   const savedLocal = options.saved ?? new Map<string, string>();
-  const sessionStorage = { getItem: (k: string) => savedLocal.get(k) ?? null, setItem: (k: string, v: string) => void savedLocal.set(k, v) };
+  const sessionStorage = { getItem: (k: string) => savedLocal.get(k) ?? null, setItem: (k: string, v: string) => void savedLocal.set(k, v), removeItem: (k: string) => void savedLocal.delete(k) };
   const local = options.local ?? new Map<string, string>();
   const localStorage = { getItem: (k: string) => local.get(k) ?? null, setItem: (k: string, v: string) => void local.set(k, v) };
   const elements = new Map<string, { innerHTML: string; listeners: Record<string, Listener>; addEventListener(t: string, f: Listener): void }>();
@@ -28,7 +28,7 @@ function mount(dataLocal: Record<string, unknown>, options: { usedBy?: (id: stri
   const byId: Record<string, { n: string }> = {};
   for (const n of (dataLocal["nodes"] as Array<{ id: string; n: string }> | undefined) ?? []) byId[n.id] = n;
   const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const window = { viewerBrain: { D: dataLocal, byId: byId, esc, usedBy: options.usedBy }, filtersBrain: null as unknown, fidelityBrain: null as null | { show(id?: string): void }, FLOWBRAIN_EDITING: options.editing, ...(options.lang ? { brainI18n: { lang: options.lang } } : {}) };
+  const window = { viewerBrain: { D: dataLocal, byId: byId, esc, usedBy: options.usedBy }, filtersBrain: null as unknown, fidelityBrain: null as null | { show(id?: string): void }, FLOWBRAIN_EDITING: options.editing, codeBlocks: options.blocks, ...(options.lang ? { brainI18n: { lang: options.lang } } : {}) };
   let reloads = 0;
   new Function("window", "document", "sessionStorage", FILTERS_JS)(window, { getElementById: el }, sessionStorage);
   // "Download .md": the document keeps what is downloaded.
@@ -70,6 +70,7 @@ function mount(dataLocal: Record<string, unknown>, options: { usedBy?: (id: stri
     // From the shared filter: a group or a statistics bar.
     group: (g: string) => root.listeners["click"]!({ target: button({ "data-fl": "fd", "data-group": g }) }),
     put: (id: string, value: string) => void ((el(id) as unknown as { value: string }).value = value),
+    check: (id: string, checked: boolean) => void ((el(id) as unknown as { checked: boolean }).checked = checked),
     show: (id: string) => window.fidelityBrain!.show(id),
     reloads: () => reloads,
   };
@@ -136,6 +137,35 @@ describe("Fidelity screen", () => {
     v.change("fd-brain", "0");
     expect(v.feats()).toEqual(["Pedidos"]);
     expect(v.list()).toContain("100%</b> <small>3 of 3</small>");
+  });
+
+  it("a gap can be left out, one by one, and stays listed; the file with no owner leads to itself (dec. 409)", async () => {
+    const ep = (id: string, line: number) => ({ id: `back/svc-a:GET:${id}`, n: `GET ${id}`, t: "endpoint", c: 1, at: { method: "GET", path: id, evidence: `repo-api:src/index.ts#L${line}` } });
+    const two = [{ n: "back/svc-a:GET:/" }, { n: "back/svc-a:GET:/ok" }];
+    const F = { ...row(1, "back/repo-api:src/index.ts", 0, [], { inputs: [0, 2] }, [["inputs", 0, "x", "y", [], "no_reach", two] as unknown as T]), z: [{ k: "unresolved", l: 4, s: "run", c: "job.<run>", w: "a <reason>" }] };
+    const D = { brains: dataLocal.brains, nodes: [ep("/", 64), ep("/ok", 70)], features: [], edges: [], architecture: [] as object[], fidelity: { files: [F], uncertain: [], plan: dataLocal.fidelity.plan } };
+    const sent: Array<Record<string, unknown>> = [], blocks = { create: () => ({ button: (o: { label: string; line: number; wide: boolean }) => `[${o.label}@${o.line}${o.wide ? "w" : ""}]`, box: () => "", listen() {}, clicked() {}, fresh() {}, typed: () => false, act: () => false }) };
+    const v = mount(D, { editing: { token: "t" }, blocks, fetch: (_u, init) => { if (init.body) sent.push(JSON.parse(init.body)); return Promise.resolve({ ok: true, json: () => Promise.resolve({ change: true, written: "back/excluded.yaml" }) }); } });
+    v.open("__none");
+    const at = { "data-a": F.to }, inside = /data-what="exclude:no_reach"[^>]*data-in="([^"]*)"/.exec(v.list())![1]!;
+    expect(v.list()).toContain("[See its block of code@64w]");
+    expect(v.list()).toContain("marked as not product");
+    expect(v.list()).toContain(`#/unassigned/${encodeURIComponent(F.to)}`);
+    expect(v.list()).toContain("1 left out");
+    expect(v.list()).toContain("Why: a &#60;reason&#62;");
+    v.touch({ ...at, "data-action": "resolve", "data-what": "exclude:no_reach", "data-in": inside });
+    expect(v.list()).toContain("An endpoint leaves with all its gaps");
+    v.check("fd-z-0", true); v.check("fd-z-1", false); v.put("fd-z-why", "alive");
+    v.touch({ ...at, "data-action": "exclude", "data-kind": "no_reach" });
+    await vi.waitFor(() => expect(v.reloads()).toBe(1));
+    v.touch({ ...at, "data-action": "include", "data-i": "0" });
+    await vi.waitFor(() => expect(v.reloads()).toBe(2));
+    const base = { type: "exclude", brain: "back", file: "repo-api:src/index.ts" };
+    expect(sent).toEqual([{ ...base, items: [{ endpoint: "svc-a:GET:/" }], why: "alive", undo: false }, { ...base, items: [{ gap: "unresolved", in: "run", about: "job.<run>" }], undo: true }]);
+    const start = mount({ ...D, architecture: [{ to: F.to, r: "start", b: "App", c: 1 }] });
+    start.open("__none");
+    expect(start.list()).toContain("it needs none");
+    expect(start.list()).not.toContain('data-what="exclude');
   });
 
   it("open, each gap says what cannot be taken for granted, where it is, what it touches and where it shows", () => {

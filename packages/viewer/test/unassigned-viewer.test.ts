@@ -25,7 +25,7 @@ function mount(data: Record<string, unknown>, options: { editing?: unknown; lang
   const byId: Record<string, { n: string }> = {};
   for (const n of (data["nodes"] as Array<{ id: string; n: string }> | undefined) ?? []) byId[n.id] = n;
   const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const window = { viewerBrain: { D: data, byId: byId, esc }, brainUnassigned: null as null | { show(): void }, FLOWBRAIN_EDITING: options.editing, ...(options.confirm ? { confirm: options.confirm } : {}), ...(options.reload ? { location: { reload: options.reload } } : {}), ...(options.lang ? { brainI18n: { lang: options.lang } } : {}) };
+  const window = { viewerBrain: { D: data, byId: byId, esc }, brainUnassigned: null as null | { show(id?: string): void }, FLOWBRAIN_EDITING: options.editing, ...(options.confirm ? { confirm: options.confirm } : {}), ...(options.reload ? { location: { reload: options.reload } } : {}), ...(options.lang ? { brainI18n: { lang: options.lang } } : {}) };
   new Function("window", "document", "sessionStorage", FILTERS_JS)(window, { getElementById: el }, sessionStorage);
   // "Download .md": the document keeps what is downloaded.
   const downloaded: Array<{ name: string; text: () => Promise<string> }> = [];
@@ -59,6 +59,7 @@ function mount(data: Record<string, unknown>, options: { editing?: unknown; lang
     touch: (attrs: Record<string, string>) => (OF_REQUEST.has(attrs["data-action"] ?? "") ? el(attrs["data-action"] === "panel" ? "request-tray" : "request-panel") : root).listeners["click"]!({ target: button(attrs) }),
     put: (id: string, value: string) => void (el(id).value = value),
     downloaded: downloaded,
+    show: (id: string) => window.brainUnassigned!.show(id),
   };
 }
 
@@ -110,6 +111,22 @@ describe("Unassigned screen", () => {
     expect(es).toContain(">Confianza alta</span> <small>lo usan 2 archivos de Pagos</small>");
     expect(es).toContain(">Confianza baja</span> <small>4 vecinos de carpeta son de Pagos</small>");
     expect(es).not.toContain("imported by 2 files");
+  });
+
+  it("opens on the file another screen sends to, marked, whatever was filtered (dec. 409)", () => {
+    const hit = (p: string) => [...p.matchAll(/<li class="un-[\w-]+ un-hit">(?:<div class="un-what">)?<code[^>]*>([^<]+)<\/code>/g)].map((m) => m[1]);
+    const v = mount({ ...data(), architecture: [{ to: "back/repo-api:src/index.ts", r: "start", b: "App", c: 1 }], notProduct: [{ e: "back/repo-api:scripts", m: "script", n: 2, c: 1 }] });
+    v.change("un-confidence", "high");
+    v.show(`${W}src/shared/fecha.ts`);
+    expect(hit(v.page())).toEqual(["fecha.ts"]);
+    v.show("back/repo-api:src/index.ts");
+    expect(hit(v.page())).toEqual(["repo-api:src/index.ts"]);
+    expect(v.page()).toContain('<details class="tf un-arch" open>');
+    v.show("back/repo-api:scripts/seed.ts");
+    expect(hit(v.page())).toEqual(["repo-api:scripts"]);
+    v.show(`${W}src/gone.ts`);
+    expect(hit(v.page())).toEqual([]);
+    expect(v.page()).toContain("That file is no longer unassigned");
   });
 
   it("it filters by confidence, with its panel; what has no recommendation is counted apart", () => {

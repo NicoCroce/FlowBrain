@@ -1,6 +1,6 @@
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { BASELINE_FILE, baselineText, readBaseline, takeBaseline, ARCHITECTURE_FILE, architecture, brainFileParts, CYCLES_RULE, decideArchitecture, defineArchitecture, importKey, isStableAsk, type ArchitectureDecision, writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, IS_PRODUCT, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecsStatus, unconfirmCase, decideFinding, type RuleResult, markCaseProblem, markManualTest, markSpecProblem, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, REGISTRY_FILE, interpretRegistry, externalOf, externalCalls, markExternal, removeLibrary, type Brain, type Context, type Registry } from "@flowbrain/core";
+import { EXCLUDED_FILE, markExcluded, type Exclusion, GAP_KINDS, BASELINE_FILE, baselineText, readBaseline, takeBaseline, ARCHITECTURE_FILE, architecture, brainFileParts, CYCLES_RULE, decideArchitecture, defineArchitecture, importKey, isStableAsk, type ArchitectureDecision, writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, IS_PRODUCT, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecsStatus, unconfirmCase, decideFinding, type RuleResult, markCaseProblem, markManualTest, markSpecProblem, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, REGISTRY_FILE, interpretRegistry, externalOf, externalCalls, markExternal, removeLibrary, type Brain, type Context, type Registry } from "@flowbrain/core";
 import { compileDirWithViewer } from "@flowbrain/viewer";
 import { saidKey } from "./questions.js";
 
@@ -32,6 +32,8 @@ export type Edit =
   | { type: "define"; brain: string; rule?: string; repo?: string; concept?: string; decision: "yes" | "no" | "undo"; why?: string }
   /** Whether a stable project asks for this or it can wait (`STABLE_ASKS`), in `architecture.yaml` (dec. 407). */
   | { type: "stable"; brain: string; ask: string; asked: boolean }
+  /** Leave gaps of a file out of the analysis, in `excluded.yaml` (dec. 409), or bring them back (`undo`). */
+  | { type: "exclude"; brain: string; file: string; items: Array<{ endpoint?: string; gap?: string; in?: string; about?: string }>; why?: string; undo?: boolean }
   /** Take the baseline: what is pending today is not new (dec. 408). With one already there it only drops what was solved, unless `all`. */
   | { type: "baseline"; brain: string; all?: boolean }
   /** Declare the path of an HTTP call that the index saw but could not route. */
@@ -412,6 +414,30 @@ export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
   }
 
   const { e, file: sourceFile, repo } = structureOf(ctx, ed.file);
+
+  if (ed.type === "exclude") {
+    const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined), why = text(ed.why)?.replace(/\s+/g, " ");
+    if (!Array.isArray(ed.items) || !ed.items.length || (why?.length ?? 0) > 1000) throw invalid("say what is left out, with a reason of up to 1000 characters");
+    const items = ed.items.map((x): Exclusion => {
+      const endpoint = text(x?.endpoint), gap = text(x?.gap), inside = text(x?.in), about = text(x?.about);
+      if (!endpoint === !gap) throw invalid("each one is an endpoint or a kind of gap");
+      if (!ed.undo && endpoint && ctx.node.get(endpoint)?.type !== "endpoint") throw invalid(`${endpoint} is not an endpoint of ${c.name}`);
+      if (gap && !(GAP_KINDS as readonly string[]).includes(gap)) throw invalid(`unknown kind of gap: ${gap}`);
+      return { file: sourceFile, ...(endpoint ? { endpoint } : { gap: gap!, ...(inside ? { in: inside } : {}), ...(about ? { about } : {}) }), ...(why ? { why } : {}) };
+    });
+    const target = await pathInside(c.root, EXCLUDED_FILE);
+    let r: { content: string; change: boolean };
+    try {
+      r = markExcluded(await readFile(target, "utf8").catch(() => null), items, ed.undo === true);
+    } catch (err) {
+      throw invalid((err as Error).message);
+    }
+    if (r.change) {
+      await writeAtomic(target, r.content);
+      await compileDirWithViewer(c.root);
+    }
+    return { written: rel(target), change: r.change, missingReindex: false, message: r.change ? `Saved in ${c.name}.` : "Nothing changed: it was already like that." };
+  }
 
   if (ed.type === "feature") {
     const n = typeof ed.feature === "string" ? ctx.node.get(ed.feature) : undefined;

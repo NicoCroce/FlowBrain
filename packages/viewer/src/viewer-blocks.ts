@@ -8,7 +8,8 @@
  * that says whether what was asked for is still in view; `editable(o, code)`, the branch the agent would write in; `about(d)`,
  * what the head of the box says of the file; `noBranch()`, why it cannot be asked; `recheck(o, end)`, asks again for that
  * branch; `change()`, the change it is of, and `coverage(path)`, its covered lines, if any.
- * A block (o): `{ k, path, line, from, to, mark, ref, brain, rule, name, label }`.
+ * A block (o): `{ k, path, line, from, to, mark, ref, brain, rule, name, label, wide }`. `wide`: it opens on the whole file, at the
+ * block and with all its lines marked, instead of showing only them.
  *
  * Plain JavaScript inside `String.raw`: no backticks or `${`.
  */
@@ -58,11 +59,11 @@ export const BLOCKS_JS = String.raw`
 
   // The rows of a diff. Coverage is by the number of the new line.
   // at: the line to mark. pick: { k, from, to } in a block whose lines can be selected.
-  function rows(lines, cov, ext, at, pick) {
+  function rows(lines, cov, ext, at, pick, end) {
     return lines.map(function (l) {
       if (l.k === "@") return '<div class="ch-ln hunk"><span class="cv"></span><span class="hk">⋯ ' + esc(l.text) + "</span></div>";
       var c = l.k !== "-" && l.n != null && cov ? cov[l.n] : null;
-      return '<div class="ch-ln ' + (l.k === "+" ? "add" : l.k === "-" ? "del" : "") + (at && l.n === at ? " at" : "") + (pick && l.n && l.n >= pick.from && l.n <= pick.to ? " pk" : "") + '"' + (pick && l.n ? ' data-n="' + l.n + '"' : "") + '><span class="cv ' + (c === "covered" ? "c" : c === "uncovered" ? "u" : "") + '"></span><span class="no">' + (l.o == null ? "" : l.o) + '</span>' + (pick && l.n ? '<button type="button" class="no" data-a="pick" data-k="' + esc(pick.k) + '" data-n="' + l.n + '" aria-label="' + esc(L("Select from line ", "Seleccionar desde la línea ") + l.n) + '" title="' + esc(L("Select this line; another one extends the selection", "Seleccionar esta línea; otra extiende la selección")) + '">' + l.n + "</button>" : '<span class="no">' + (l.n == null ? "" : l.n) + "</span>") + '<span class="sg">' + (l.k === "+" ? "+" : l.k === "-" ? "−" : "") + '</span><span class="tx">' + tok(l.text, ext) + "</span></div>";
+      return '<div class="ch-ln ' + (l.k === "+" ? "add" : l.k === "-" ? "del" : "") + (at && l.n !== null && l.n >= at && l.n <= (end || at) ? " at" : "") + (pick && l.n && l.n >= pick.from && l.n <= pick.to ? " pk" : "") + '"' + (pick && l.n ? ' data-n="' + l.n + '"' : "") + '><span class="cv ' + (c === "covered" ? "c" : c === "uncovered" ? "u" : "") + '"></span><span class="no">' + (l.o == null ? "" : l.o) + '</span>' + (pick && l.n ? '<button type="button" class="no" data-a="pick" data-k="' + esc(pick.k) + '" data-n="' + l.n + '" aria-label="' + esc(L("Select from line ", "Seleccionar desde la línea ") + l.n) + '" title="' + esc(L("Select this line; another one extends the selection", "Seleccionar esta línea; otra extiende la selección")) + '">' + l.n + "</button>" : '<span class="no">' + (l.n == null ? "" : l.n) + "</span>") + '<span class="sg">' + (l.k === "+" ? "+" : l.k === "-" ? "−" : "") + '</span><span class="tx">' + tok(l.text, ext) + "</span></div>";
     }).join("");
   }
   if (PD && PD.register) PD.register("code", {
@@ -96,18 +97,20 @@ export const BLOCKS_JS = String.raw`
   // whole file to the same box. Several can be open, and a repaint leaves them as they were.
   var BK = {}, CODES = {}, BIDS = {}, BYKEY = false;
   var bidOf = function (k) { return (BIDS[k] = BIDS[k] || "ch-bk-" + (++NBID)); };
-  var ckey = function (o) { return H.id(o) + "|" + o.path + "|" + (o.own || o.line || ""); };
+  var ckey = function (o) { return H.id(o) + "|" + o.path + "|" + (o.own || o.line || "") + (o.wide ? "|w" : ""); };
   function blockButton(o) {
     BK[o.k] = o;
     return '<button type="button" class="ch-bb' + (o.name ? " name" : "") + '" data-a="block" data-k="' + esc(o.k) + '" data-f="' + esc(o.k) + '" aria-expanded="' + !!H.ui().blk[o.k] + '" aria-controls="' + bidOf(o.k) + '" title="' + esc(o.path + (o.line ? " L" + o.line : "")) + '">' + o.label + "</button>";
   }
   var blockBox = function (o) { return '<div id="' + bidOf(o.k) + '">' + blockHtml(o.k) + "</div>"; };
+  // Whether it shows the whole file: what the person chose, or how that block opens.
+  var wide = function (k) { var c = H.ui().ctx[k]; return c === undefined ? !!(BK[k] && BK[k].wide) : !!c; };
   function blockHtml(k) {
     var o = BK[k], c = o && H.ui().blk[k] ? CODES[ckey(o)] : null;
     if (!o || !H.ui().blk[k]) return "";
     if (!c || c.loading) return '<p class="ch-s ch-soft" role="status">' + L("Loading the code…", "Cargando el código…") + "</p>";
     if (c.error) return '<p class="ch-s ch-soft">' + L("The code could not be read: ", "No se pudo leer el código: ") + esc(c.error) + ' <button type="button" class="ch-b" data-a="block-retry" data-k="' + esc(k) + '">' + L("Try again", "Reintentar") + "</button></p>";
-    var d = c.d, from = o.from && o.to ? o.from : d.block ? d.block.from : null, to = o.from && o.to ? o.to : d.block ? d.block.to : null, all = from === null || !!H.ui().ctx[k];
+    var d = c.d, from = o.from && o.to ? o.from : d.block ? d.block.from : null, to = o.from && o.to ? o.to : d.block ? d.block.to : null, all = from === null || wide(k);
     if (!d.lines.length) return '<p class="ch-s ch-soft">' + L("There is no code to show: ", "No hay código para mostrar: ") + esc(d.reason || "") + "</p>";
     var shown = all ? d.lines : linesIn(d.lines, from, to);
     // A line the page cites and the file no longer has: the whole file, and it is said.
@@ -116,7 +119,7 @@ export const BLOCKS_JS = String.raw`
     return '<div class="ch-bx' + (d.changed ? "" : " same") + '"><div class="ch-row ch-sp ch-bxh"><span class="ch-m ch-mid">' + esc(d.path) + (all || from === null ? "" : from === to ? L(" · line ", " · línea ") + from : L(" · lines " + from + " to " + to, " · líneas " + from + " a " + to)) + '</span><span class="ch-row ch-s">' +
       (from === null ? "" : '<button type="button" class="ch-bl" data-a="block-ctx" data-k="' + esc(k) + '" aria-pressed="' + all + '">' + (all ? L("Only the block", "Solo el bloque") : L("See around it", "Ver el contexto")) + "</button>") +
       H.about(d) + "</span></div>" + lost +
-      '<div class="ch-code" role="region" tabindex="0" aria-label="' + esc(d.path) + '"><div class="ch-in">' + rows(shown, H.coverage ? H.coverage(d.path) : null, extOf(d.path), (o.mark && d.line) || o.mark || (all ? from : null), o.ref && PD ? { k: k, from: H.ui().pk.k === k ? H.ui().pk.from : 0, to: H.ui().pk.k === k ? H.ui().pk.to : -1 } : null) + "</div></div>" + (o.ref && PD ? '<div class="ch-ask">' + askCodeHtml(k) + "</div>" : "") + "</div>";
+      '<div class="ch-code" role="region" tabindex="0" aria-label="' + esc(d.path) + '"><div class="ch-in">' + rows(shown, H.coverage ? H.coverage(d.path) : null, extOf(d.path), o.wide && from !== null ? (all ? from : null) : (o.mark && d.line) || o.mark || (all ? from : null), o.ref && PD ? { k: k, from: H.ui().pk.k === k ? H.ui().pk.from : 0, to: H.ui().pk.k === k ? H.ui().pk.to : -1 } : null, o.wide && all ? to : null) + "</div></div>" + (o.ref && PD ? '<div class="ch-ask">' + askCodeHtml(k) + "</div>" : "") + "</div>";
   }
   // ---------- Asking the agent to change the selected lines ----------
   // It writes in the person's own folder, so only with this branch active. The server asks git again when it is sent.
@@ -243,7 +246,7 @@ export const BLOCKS_JS = String.raw`
     if (a === "pick-off") { pickOff(false); return true; }
     if (a === "pick-add") { addCode(k); return true; }
     if (a === "pick-check") { H.recheck(BK[k], function (e) { if (e) H.ui().pkMsg = { k: k, text: e.message }; paintPick(k); }); return true; }
-    if (a === "block-ctx") { U.ctx[k] = !U.ctx[k]; paintBlock(k); return true; }
+    if (a === "block-ctx") { U.ctx[k] = !wide(k); paintBlock(k); return true; }
     if (a === "block-retry") { wantBlock(k); paintBlock(k); return true; }
     return false;
   }
