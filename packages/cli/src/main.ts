@@ -72,7 +72,7 @@ import { draftDir } from "@flowbrain/indexer";
 import { INDEX_COPY, indexCopyCommand, startedAs } from "./changes/apart.js";
 import { prComment, prMarkdown, prReport, publishComment } from "./changes/pr.js";
 import { repoLine } from "./wizard.js";
-import { apply, type BrainResult, VIEWER_FILE, ensureGitignore, createRegistry, detectRepo, findRepos, folderLanguages, writeViewer, list, propose } from "./brains.js";
+import { apply, type BrainResult, VIEWER_FILE, ensureGitignore, createRegistry, detectRepo, findRepos, folderLanguages, workspaceParts, writeViewer, list, propose } from "./brains.js";
 import { doctor, brainState, extractorNotices, folderList, indexedRepos, syncFromMcp, sync, repoStateText, stateText, unlinkedNotices, indexOutdated, analysisOutdated, stampAnalysis } from "./state.js";
 import { evidence } from "./evidence.js";
 import { ANALYSIS_GUIDE, SPECS_GUIDE, STUDY_GUIDE, FEATURES_GUIDE, TESTS_GUIDE, COORDINATOR_GUIDE, COMMAND_NAME, SPECS_NAME, STUDY_NAME, FEATURES_NAME, TESTS_NAME, COORDINATOR_NAME } from "./guide.js";
@@ -730,7 +730,9 @@ export async function execute(
         const found = await findRepos(folder);
         // `--include` (what the app sends): only the repos the person left in.
         const chosen = o.include?.map((x) => resolve(folder, x));
-        const unknown = chosen?.find((x) => !(found.length ? found : [folder]).some((f) => samePath(f, x)));
+        // One of its parts too, when the repo is a workspace: `brains detect` offers them.
+        const parts = chosen?.some((x) => !found.some((f) => samePath(f, x))) ? (await workspaceParts(folder)).map((x) => x.path) : [];
+        const unknown = chosen?.find((x) => ![...(found.length ? found : [folder]), ...parts].some((f) => samePath(f, x)));
         if (unknown) throw new QueryError("invalid_parameter", L(`not one of the repositories found in ${folder}: ${unknown}`, `no es uno de los repositorios de ${folder}: ${unknown}`));
         const paths = chosen?.length ? chosen : found.length ? found : [folder];
         let split = false;
@@ -807,7 +809,7 @@ export async function execute(
         const folder = resolve(cwd, positionals[2] ?? ".");
         const found = await findRepos(folder), repos = [];
         for (const p of found.length ? found : folderLanguages(folder).length ? [folder] : []) repos.push({ ...(await detectRepo(p)), extensions: folderLanguages(p) });
-        return { code: 0, stdout: o.json ? JSON.stringify({ folder, max: MAX_BRAINS, repos }) + "\n" : repos.map((x) => `${repoLine(x, x.extensions, folder)}\n`).join("") || L("no code found\n", "no encontré código\n"), stderr: "" };
+        return { code: 0, stdout: o.json ? JSON.stringify({ folder, max: MAX_BRAINS, repos, parts: repos.length === 1 && repos[0]!.path === folder ? await workspaceParts(folder) : [] }) + "\n" : repos.map((x) => `${repoLine(x, x.extensions, folder)}\n`).join("") || L("no code found\n", "no encontré código\n"), stderr: "" };
       }
       if (!(await isRegistry(root))) throw new QueryError("invalid_parameter", L(`no ${REGISTRY_FILE} in ${root}; create it with: flowbrain brains propose <folder> --root ${root}`, `no hay ${REGISTRY_FILE} en ${root}; creálo con: flowbrain brains propose <carpeta> --root ${root}`));
       if (arg === "apply") {
@@ -1579,7 +1581,8 @@ if (isMain && process.argv[2] === "serve") {
       }
     };
     if (analyze !== undefined) {
-      await analyzeNow(process.cwd(), terminal(withProgress), analyze, withoutLang.includes("--from-scratch"));
+      const model = withoutLang.includes("--model") ? withoutLang[withoutLang.indexOf("--model") + 1] : undefined;
+      await analyzeNow(process.cwd(), terminal(withProgress), analyze, withoutLang.includes("--from-scratch"), model);
       process.exit(0);
     }
     const registry = await findRegistry(process.cwd());

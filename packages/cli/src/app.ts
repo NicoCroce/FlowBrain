@@ -4,17 +4,18 @@ import { existsSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { killChild, openCommand, PROJECT_FOLDER, shellLine, spawnCommand } from "@flowbrain/core";
+import { killChild, openCommand, PROJECT_FOLDER, readRegistry, shellLine, spawnCommand } from "@flowbrain/core";
 import { APP_ICON_PNG, APP_ICON_SVG, APP_MANIFEST, APP_WORKER, appHtml, inAppHtml } from "@flowbrain/viewer";
 import { onPath } from "./acp.js";
-import { AGENTS } from "./agents.js";
+import { AGENTS, type Agent } from "./agents.js";
+import { analysisProgress } from "./analysis-progress.js";
 import { autostartState, setAutostart } from "./autostart.js";
 import { commandLine, openConsole } from "./console.js";
 import { brainCommand, PACKAGE, VERSION } from "./init.js";
 import { isLocale, L, locale, saveLocale, setLocale } from "./locale.js";
-import { ANALYSIS_PROMPT, analysisPrompt, menuContext, next, repoFlowbrain } from "./menu.js";
+import { ANALYSIS_PROMPT, analysisPrompt, menuContext, next, repoFlowbrain, type MenuContext } from "./menu.js";
 import { news } from "./news.js";
-import { addProjects, listFolder, projectContext, projectId, projectView, removeProject, savedProjects, searchProjects, type SavedProject } from "./projects.js";
+import { addProjects, halfway, listFolder, noteAnalysis, projectContext, projectId, projectView, removeProject, savedProjects, searchProjects, type SavedProject, type StartedAnalysis } from "./projects.js";
 import { bodyJson, createProjectViewer, ErrorHttp, FINGERPRINT, localServer, PAGE_POLICY, realPath, tokenValid, type Answer, type ProjectViewer, type ViewerServer } from "./viewer-server.js";
 
 /**
@@ -30,7 +31,7 @@ export const APP_PORT = 4770;
 /** How this same FlowBrain is started again: what runs now, with its loaders (`tsx` in development). */
 export const selfCommand = (): string[] => [process.execPath, ...process.execArgv, process.argv[1] ?? ""];
 
-export type JobKind = "install" | "configure" | "reindex" | "status" | "mcp" | "update";
+export type JobKind = "setup" | "install" | "configure" | "reindex" | "status" | "mcp" | "update";
 export interface AppJob {
   id: string;
   /** The project it works on; `null` for the machine's. */
@@ -41,6 +42,19 @@ export interface AppJob {
   finished?: number;
   /** Everything it wrote, by line. */
   lines: string[];
+  /** Which step of the setup it is on, or stopped at. */
+  step?: SetupStep;
+}
+
+/** What a project needs to work, in the only order that works: the same as the terminal's wizard. */
+export type SetupStep = "machine" | "repos" | "index" | "agent" | "analysis";
+
+/** A program of a job. */
+interface Step {
+  words: string[];
+  step?: SetupStep;
+  /** If it fails, it goes on. */
+  mayFail?: boolean;
 }
 
 /** Lines kept of a job; what is dropped is said in the first one. */
@@ -74,8 +88,8 @@ export function createApp(options: AppOptions = {}): ViewerServer {
   };
   const busy = (id: string | null) => jobs.find((j) => j.project === id && j.status === "running" && j.kind !== "status");
 
-  /** Runs programs one after another as a job; it stops at the first that fails (`mayFail`: except that one). */
-  function run(kind: JobKind, id: string | null, steps: string[][], cwd: string, after?: () => void, mayFail = -1): AppJob {
+  /** Runs programs one after another as a job; it stops at the first that fails. "after" is still part of it. */
+  function run(kind: JobKind, id: string | null, steps: Array<string[] | Step>, cwd: string, after?: (job: AppJob) => unknown): AppJob {
     const now = busy(id);
     if (now && kind !== "status") throw new ErrorHttp(409, L("something is already running in this project: wait for it or cancel it", "ya hay algo corriendo en este proyecto: esperá a que termine o cancelalo"));
     const job: AppJob = { id: randomBytes(6).toString("hex"), project: id, kind, status: "running", started: Date.now(), lines: [] };
@@ -112,15 +126,25 @@ export function createApp(options: AppOptions = {}): ViewerServer {
       });
     void (async () => {
       let code = 0;
-      for (const [i, s] of steps.entries()) {
+      for (const x of steps) {
         if (job.status !== "running") break;
-        code = await one(s);
-        if (code && i !== mayFail) break;
+        const s = Array.isArray(x) ? { words: x } : x;
+        if (s.step) job.step = s.step;
+        code = await one(s.words);
+        if (code && s.mayFail) code = 0;
+        if (code) break;
       }
       processes.delete(job.id);
+      if (job.status === "running" && !code) {
+        try {
+          await after?.(job);
+        } catch (e) {
+          write((e as Error).message);
+          code = 1;
+        }
+      }
       if (job.status === "running") job.status = code ? "failure" : "finished";
       job.finished = Date.now();
-      if (job.status === "finished") after?.();
     })();
     return job;
   }
@@ -163,16 +187,83 @@ export function createApp(options: AppOptions = {}): ViewerServer {
   async function detail(id: unknown) {
     const p = await project(id), view = await projectView(p);
     if (view.state === "missing" || view.state === "broken") return { ...view, jobs: jobs.filter((j) => j.project === view.id) };
-    const c = await projectContext(p.path);
+    const c = await projectContext(p.path), mine = jobs.filter((j) => j.project === view.id);
+    const started = p.analysis, how = started && c.registry ? await analysisProgress(await readRegistry(c.registry), started.started) : null;
     return {
       ...view,
+      // What is done of the setup: the page says it step by step, and one button does the rest.
+      setup: { ...setupOf(c), ...(started?.needed && how && !how.finished ? { analysis: false } : {}) },
+      ...(started && how ? { analysis: { ...started, ...how } } : {}),
       reason: next(c)?.key === "mcp" ? null : (next(c)?.reason ?? null),
       analyzed: c.brains.length > c.missingAnalysis.length,
       needsScratch: !!c.oldAnalysis?.length,
-      agents: AGENTS.filter((a) => c.agents.includes(a.id)).map((a) => ({ id: a.id, name: a.name })),
+      agents: AGENTS.filter((a) => c.agents.includes(a.id)).map((a) => {
+        const m = a.mcp(brainCommand(env));
+        return { id: a.id, name: a.name, models: a.models, connected: c.mcpIn.includes(a.id), ...("run" in m ? {} : { paste: m.paste, file: m.file }) };
+      }),
       prompt: ANALYSIS_PROMPT,
-      jobs: jobs.filter((j) => j.project === view.id),
+      jobs: mine,
     };
+  }
+
+  /** Which steps are done. The analysis counts from its stamp or its files, and a version may ask for it again. */
+  const setupOf = (c: MenuContext): Record<SetupStep, boolean> => ({
+    machine: !c.missingHooks?.length,
+    repos: !!c.registry && c.brains.length > 0,
+    index: !!c.registry && c.brains.length > 0 && !c.missingIndex.length && !c.oldIndex?.length,
+    agent: c.mcp,
+    analysis: !!c.registry && c.brains.length > 0 && !c.missingAnalysis.length && !c.oldAnalysis?.length,
+  });
+
+  /** The agent and the model the person chose for the analysis. */
+  function chosen(b: Record<string, unknown>): { agent: Agent; model?: string } {
+    const agent = AGENTS.find((a) => a.id === b["agent"]), model = text(b["model"], 60);
+    if (!agent) throw new ErrorHttp(400, L("choose an agent", "elegí un agente"));
+    if (model && !agent.models.some((m) => m.id === model)) throw new ErrorHttp(400, L(`${agent.name} has no model ${model}`, `${agent.name} no tiene el modelo ${model}`));
+    return { agent, ...(model ? { model } : {}) };
+  }
+
+  /** Opens the console with the analysis and notes it, so the page can say how it is going. */
+  async function startAnalysis(p: SavedProject, x: { agent: Agent; model?: string }, scratch: boolean): Promise<StartedAnalysis> {
+    const words = flowbrain("menu", "--analyze", x.agent.id, ...(x.model ? ["--model", x.model] : []), ...(scratch ? ["--from-scratch"] : []), "--lang", locale());
+    const c = await projectContext(p.path), needed = c.missingAnalysis.length > 0 || !!c.oldAnalysis?.length || !!p.analysis?.needed;
+    const started = Date.now(), wrong = await (options.openConsole ?? openConsole)(words, p.path);
+    const analysis: StartedAnalysis = { started, agent: x.agent.id, ...(x.model ? { model: x.model } : {}), scratch, ...(needed ? { needed } : {}), opened: wrong === null, ...(wrong ? { why: wrong } : {}), command: commandLine(words, p.path) };
+    await noteAnalysis(projectId(p.path), analysis, env);
+    return analysis;
+  }
+
+  /** The repositories the person left in, as `install` takes them. */
+  function chosenRepos(b: Record<string, unknown>, p: SavedProject): string[] {
+    const repos = b["repos"];
+    if (!Array.isArray(repos) || !repos.length || !repos.every((x) => text(x))) throw new ErrorHttp(400, L("choose at least one repository", "elegí al menos un repositorio"));
+    return ["--repos", text(b["from"]) ?? p.path, ...repos.flatMap((x) => ["--include", x as string]), b["split"] === true ? "--split" : "--single"];
+  }
+
+  /**
+   * Everything the project needs to work, in order and with one click: the machine, the repos and their index (again if it
+   * is of an earlier version), the agent's connection and, if the person chose who does it, the analysis in its console.
+   */
+  async function setup(b: Record<string, unknown>, p: SavedProject): Promise<AppJob> {
+    const c = await projectContext(p.path), done = setupOf(c), who = b["agent"] === undefined ? null : chosen(b), steps: Step[] = [];
+    if (!done.machine || !done.repos || c.oldIndex?.length || c.oldAnalysis?.length) steps.push({ step: "machine", words: flowbrain("setup") });
+    // The machine is ready by then: `install` only does the project's part, which also renews its working rules.
+    if (!done.repos) steps.push({ step: "repos", words: flowbrain("install", ...chosenRepos(b, p), "--no-hooks") });
+    else if (!done.index || c.oldAnalysis?.length) steps.push({ step: "index", words: flowbrain("install", "--no-hooks") });
+    const connects = who && !c.mcpIn.includes(who.agent.id) ? who.agent.mcp(brainCommand(env)) : null;
+    if (connects && "run" in connects) {
+      const line = shellLine(process.platform, connects.run);
+      steps.push({ step: "agent", words: [line.program, ...line.args] });
+    }
+    if (c.registry && done.analysis && (await halfway(p, await readRegistry(c.registry)))) done.analysis = false;
+    const analyze = !!who && b["analyze"] !== false && (b["scratch"] === true || !done.analysis || !!c.oldAnalysis?.length);
+    if (!steps.length && !analyze) throw new ErrorHttp(409, L("there is nothing left to do", "no queda nada por hacer"));
+    return run("setup", projectId(p.path), steps, p.path, async (job) => {
+      if (!analyze || !who) return;
+      job.step = "analysis";
+      const a = await startAnalysis(p, who, b["scratch"] === true || !!c.oldAnalysis?.length);
+      if (!a.opened) throw new Error(L(`The console could not be opened: ${a.why}. Run it by hand:\n${a.command}`, `No se pudo abrir la consola: ${a.why}. Corrélo a mano:\n${a.command}`));
+    });
   }
 
   async function action(b: Record<string, unknown>) {
@@ -182,19 +273,16 @@ export function createApp(options: AppOptions = {}): ViewerServer {
     if (kind === "reindex") return run("reindex", id, [flowbrain("brains", "apply", "--root", folder)], p.path);
     if (kind === "status") return run("status", id, [flowbrain("status", "--root", folder)], p.path);
     if (kind === "configure") return run("configure", id, [flowbrain("install")], p.path);
-    if (kind === "install") {
-      const repos = b["repos"];
-      if (!Array.isArray(repos) || !repos.length || !repos.every((x) => text(x))) throw new ErrorHttp(400, L("choose at least one repository", "elegí al menos un repositorio"));
-      const from = text(b["from"]) ?? p.path;
-      return run("install", id, [flowbrain("install", "--repos", from, ...repos.flatMap((x) => ["--include", x as string]), b["split"] === true ? "--split" : "--single")], p.path);
-    }
+    if (kind === "setup") return setup(b, p);
+    if (kind === "install") return run("install", id, [flowbrain("install", ...chosenRepos(b, p))], p.path);
     if (kind === "analyze") {
       if (busy(id)) throw new ErrorHttp(409, L("wait for what is running to finish", "esperá a que termine lo que está corriendo"));
-      const agent = AGENTS.find((a) => a.id === b["agent"]);
-      if (!agent) throw new ErrorHttp(400, L("choose an agent", "elegí un agente"));
-      const words = flowbrain("menu", "--analyze", agent.id, ...(b["scratch"] === true ? ["--from-scratch"] : []), "--lang", locale());
-      const wrong = await (options.openConsole ?? openConsole)(words, p.path);
-      return { opened: wrong === null, ...(wrong ? { why: wrong } : {}), command: commandLine(words, p.path), prompt: analysisPrompt(b["scratch"] === true) };
+      return { ...(await startAnalysis(p, chosen(b), b["scratch"] === true)), prompt: analysisPrompt(b["scratch"] === true) };
+    }
+    // The person closed its console: it stops being shown as under way.
+    if (kind === "forget") {
+      await noteAnalysis(id, p.analysis?.needed ? { ...p.analysis, stopped: true } : null, env);
+      return { ok: true };
     }
     throw new ErrorHttp(400, `no such action: ${String(kind)}`);
   }
@@ -215,7 +303,7 @@ export function createApp(options: AppOptions = {}): ViewerServer {
     if (!a || !m || !("run" in m)) throw new ErrorHttp(400, L("that agent is configured by hand", "ese agente se configura a mano"));
     const line = shellLine(process.platform, m.run);
     // Registering it twice is an error: the old one goes first. That there was none is not a failure.
-    return run("mcp", null, [[m.remove.program, ...m.remove.args], [line.program, ...line.args]], homedir(), undefined, 0);
+    return run("mcp", null, [{ words: [m.remove.program, ...m.remove.args], mayFail: true }, [line.program, ...line.args]], homedir());
   }
 
   async function api(req: IncomingMessage, url: URL): Promise<unknown> {

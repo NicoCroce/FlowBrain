@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { configHome, isRegistry, PROJECT_FOLDER, readRegistry, samePath, writeAtomic } from "@flowbrain/core";
+import { configHome, isRegistry, PROJECT_FOLDER, readRegistry, samePath, writeAtomic, type Registry } from "@flowbrain/core";
+import { analysisProgress } from "./analysis-progress.js";
 import { git } from "./changes/git.js";
 import { indexedRepos } from "./state.js";
 import { menuContext, next, type Key, type MenuContext } from "./menu.js";
@@ -18,6 +19,23 @@ export interface SavedProject {
   path: string;
   /** When it was last opened, to put first what is used. */
   opened?: number;
+  /** The last full analysis started from the app: what tells how it is going, also after a restart. */
+  analysis?: StartedAnalysis;
+}
+
+export interface StartedAnalysis {
+  started: number;
+  agent: string;
+  model?: string;
+  scratch: boolean;
+  /** The project needed it: until it finishes it is not analyzed, however much was written. */
+  needed?: boolean;
+  /** The person said its console is not working any more. */
+  stopped?: boolean;
+  /** Whether its console opened; if not, why. The command does the same by hand. */
+  opened: boolean;
+  why?: string;
+  command: string;
 }
 
 export const projectId = (path: string) =>
@@ -68,6 +86,10 @@ export const addProjects = (paths: string[], env: NodeJS.ProcessEnv = process.en
     return out;
   }, env);
 
+/** Notes the analysis that was started, or forgets it. */
+export const noteAnalysis = (id: string, analysis: StartedAnalysis | null, env: NodeJS.ProcessEnv = process.env): Promise<void> =>
+  change((xs) => xs.map((x) => (projectId(x.path) !== id ? x : analysis ? { ...x, analysis } : { path: x.path, ...(x.opened !== undefined ? { opened: x.opened } : {}) })), env);
+
 export const removeProject = (id: string, env: NodeJS.ProcessEnv = process.env): Promise<void> => change((xs) => xs.filter((x) => projectId(x.path) !== id), env);
 
 /** Notes a project opened from the terminal, so it appears in the app. It never gets in the way of what was asked. */
@@ -101,6 +123,9 @@ export async function projectContext(path: string): Promise<MenuContext> {
   return c;
 }
 
+/** Whether the analysis the project needed was started and has not finished. */
+export const halfway = async (p: SavedProject, registry: Registry): Promise<boolean> => !!p.analysis?.needed && !(await analysisProgress(registry, p.analysis.started)).finished;
+
 export async function projectView(p: SavedProject): Promise<ProjectView> {
   const base = { id: projectId(p.path), name: basename(p.path), path: p.path, opened: p.opened ?? 0, brains: [], stale: [], questions: 0, next: null, viewer: false };
   if (!existsSync(p.path)) return { ...base, state: "missing" };
@@ -114,6 +139,8 @@ export async function projectView(p: SavedProject): Promise<ProjectView> {
       indexed: await stat(join(b.root, "_build/files", `${r.repo}.json`)).then((s) => s.mtimeMs, () => null),
     })))))).flat();
     const state: ProjectState = c.missingIndex.length ? "unindexed" : c.oldIndex?.length || c.oldAnalysis?.length ? "outdated" : c.missingAnalysis.length ? "unanalyzed" : stale.length ? "stale" : c.questions ? "questions" : "ready";
+    // Halfway there are already profiles and pages: only its stamp says that the first analysis finished.
+    if (await halfway(p, registry) && ["ready", "questions", "stale"].includes(state)) return { ...base, state: "unanalyzed", brains: c.brains, stale, questions: c.questions ?? 0, next: "analyze", viewer: true };
     const step = next(c)?.key ?? null;
     return { ...base, state, brains: c.brains, stale, questions: c.questions ?? 0, next: step === "mcp" ? null : step, viewer: c.brains.length > c.missingIndex.length };
   } catch (e) {

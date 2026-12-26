@@ -63,7 +63,7 @@ export interface Environment {
   /** Runs `flowbrain <args>` in `cwd` and returns its output. */
   flowbrain(args: string[], cwd: string): Promise<{ code: number; stdout: string; stderr: string }>;
   /** Runs a program with the terminal attached (Claude Code, git, pnpm) and returns its exit code. */
-  run(program: string, args: string[], cwd: string): Promise<number>;
+  run(program: string, args: string[], cwd: string, env?: Record<string, string>): Promise<number>;
   write(text: string): void;
   /** A key: `up`, `down`, `enter`, `quit`, or a digit. */
   key(): Promise<string>;
@@ -369,26 +369,27 @@ export async function action(o: Option, c: MenuContext, e: Environment): Promise
 }
 
 /** Indexes what is missing or outdated and opens the agent the person picks with the full analysis. */
-async function startAnalysis(c: MenuContext, e: Environment, fromScratch: boolean, picked?: Agent): Promise<void> {
+async function startAnalysis(c: MenuContext, e: Environment, fromScratch: boolean, picked?: Agent, model?: string): Promise<void> {
   if (c.missingIndex.length || c.oldIndex?.length) {
     e.write(L("First indexing what is missing…\n", "Primero indexo lo que falta…\n"));
     const r = await e.flowbrain(["brains", "apply"], c.project);
     e.write(r.stdout + (r.stderr ? r.stderr : ""));
   }
   const agent = picked ?? (await chooseAgent(c, e, "analyze"));
-  await analyzeWith(agent, analysisPrompt(fromScratch), c, e);
+  await analyzeWith(agent, analysisPrompt(fromScratch), c, e, model);
   // Whatever the agent asked or did not, FlowBrain asks what is still open (dec. 328): it does not depend on the model.
   if (agent) await offerQuestions(c, e);
 }
 
 /** `flowbrain menu --analyze <agent>`: what the app opens in a console. The person already chose everything there. */
-export async function analyzeNow(cwd: string, e: Environment, agent: string, fromScratch: boolean): Promise<void> {
+export async function analyzeNow(cwd: string, e: Environment, agent: string, fromScratch: boolean, model?: string): Promise<void> {
   const c = await (e.context ?? menuContext)(cwd), a = AGENTS.find((x) => x.id === agent);
   if (!c.registry || !a) {
     e.write(c.registry ? L(`No such agent: ${agent}\n`, `No existe el agente: ${agent}\n`) : L("The project has to be set up before analyzing it.\n", "Antes de analizar hay que configurar el proyecto.\n"));
     return;
   }
-  await startAnalysis(c, e, fromScratch || !!c.oldAnalysis?.length, a);
+  if (model && !a.models.some((m) => m.id === model)) return e.write(L(`${a.name} has no model ${model}\n`, `${a.name} no tiene el modelo ${model}\n`));
+  await startAnalysis(c, e, fromScratch || !!c.oldAnalysis?.length, a, model);
 }
 
 /** The questions as the command lists them; none if it fails (a project without an index yet). */
@@ -681,9 +682,9 @@ export function terminal(flowbrain: Environment["flowbrain"]): Environment {
   emitKeypressEvents(process.stdin);
   return {
     flowbrain,
-    run: (program, args, cwd) =>
+    run: (program, args, cwd, env) =>
       new Promise((res) => {
-        const p = spawnCommand(program, args, { cwd, stdio: "inherit" });
+        const p = spawnCommand(program, args, { cwd, stdio: "inherit", ...(env ? { env: { ...process.env, ...env } } : {}) });
         p.on("error", () => res(127));
         p.on("close", (code) => res(code ?? 1));
       }),

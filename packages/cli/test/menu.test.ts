@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
-import { agentsWithMcp, split, refreshMcp } from "../src/agents.js";
+import { AGENTS, agentsWithMcp, split, refreshMcp } from "../src/agents.js";
 import { wizard } from "../src/wizard.js";
 import { execute } from "../src/main.js";
 import { setLocale, locale } from "../src/locale.js";
@@ -174,6 +174,13 @@ describe("menu", () => {
       expect(other.runs).toEqual([]);
       expect(other.output.join("")).toContain(ANALYSIS_PROMPT);
     }
+  });
+
+  it("the chosen model does all the work, its subagents too; Opus leaves each one with its own", () => {
+    const claude = AGENTS.find((a) => a.id === "claude")!;
+    expect(claude.models[0]!.id).toBe("opus");
+    expect(claude.analyze("x")).toEqual({ program: "claude", args: ["--model", "opus", "x"] });
+    expect(claude.analyze("x", "sonnet")).toEqual({ program: "claude", args: ["--model", "sonnet", "x"], env: { CLAUDE_CODE_SUBAGENT_MODEL: "sonnet", CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1" } });
   });
 
   it("MCP in Codex runs its command; in OpenCode, and in another, it shows what to paste", async () => {

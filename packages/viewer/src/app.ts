@@ -148,7 +148,10 @@ export const APP_JS = String.raw`
   var view = el("ap-view"), jobBox = el("ap-job"), errorBox = el("ap-error");
   // What each screen knows. LAST: what is drawn, so an answer that says the same does not erase what is being typed.
   var LIST = null, PROJECT = null, FOLDER = null, FOUND = null, DETECTED = null, QUESTIONS = null, MACHINE = null, LAST = "", TIMER = null, SENDING = false;
-  var OPENED = null, SKIP = {}, SPLIT = true, FROM = "", FOLD = {}, FILTER = "", INSTALL = null;
+  var SKIP = {}, SPLIT = true, FROM = "", FOLD = {}, FILTER = "", INSTALL = null;
+  // PARTS: a repo with several applications inside goes separated. AGENT and MODEL: who does the analysis; the choice is kept.
+  var PARTS = true, AGENT = "", MODEL = "";
+  try { AGENT = localStorage.getItem("flowbrain.app.agent") || ""; MODEL = localStorage.getItem("flowbrain.app.model") || ""; } catch (e) { /* no storage */ }
 
   function call(path, body) {
     return fetch("/api/app/" + path, { method: body ? "POST" : "GET", headers: body ? { "content-type": "application/json", "x-flowbrain-token": S.token } : { "x-flowbrain-token": S.token }, body: body ? JSON.stringify(body) : undefined })
@@ -204,7 +207,7 @@ export const APP_JS = String.raw`
     }[p.state];
     return { chip: '<span class="fd-state ' + S2[0] + '">' + S2[1] + "</span>", text: S2[2] };
   }
-  var NAMES = function () { return { install: L("Setting up the project", "Configurando el proyecto"), configure: L("Updating the setup", "Actualizando la configuración"), reindex: L("Reindexing", "Reindexando"), status: L("Status", "Estado"), mcp: L("Connecting the agent", "Conectando el agente"), update: L("Updating FlowBrain", "Actualizando FlowBrain") }; };
+  var NAMES = function () { return { setup: L("Getting ready", "Preparando"), install: L("Setting up the project", "Configurando el proyecto"), configure: L("Updating the setup", "Actualizando la configuración"), reindex: L("Reindexing", "Reindexando"), status: L("Status", "Estado"), mcp: L("Connecting the agent", "Conectando el agente"), update: L("Updating FlowBrain", "Actualizando FlowBrain") }; };
 
   // ---------- Projects ----------
   function paintList() {
@@ -215,7 +218,8 @@ export const APP_JS = String.raw`
     paint(top + (ps.length > 6 ? '<div class="ap-row" style="margin-bottom:16px"><input id="ap-filter" type="search" value="' + esc(FILTER) + '" placeholder="' + L("Search by name or folder", "Buscar por nombre o carpeta") + '" aria-label="' + L("Search a project", "Buscar un proyecto") + '"></div>' : "") + '<ul class="ap-grid">' + ps.map(function (p) {
       var s = stateOf(p), manage = "#/project/" + enc(p.id), open = "/p/" + enc(p.id) + "/";
       return '<li class="ap-card" data-name="' + esc((p.name + " " + p.path).toLowerCase()) + '"><div class="ap-row"><h2><a href="' + (p.viewer ? open : manage) + '">' + esc(p.name) + "</a></h2>" + (runs[p.id] ? '<span class="fd-state">' + spin(NAMES()[runs[p.id]]) + "</span>" : s.chip) + "</div><code>" + esc(p.path) + "</code><p>" + s.text + (p.brains.length ? " " + plural(p.brains.length, "brain", "brains", "cerebro", "cerebros") + ": " + p.brains.map(esc).join(", ") + "." : "") + '</p><div class="ap-row">' +
-        (p.viewer ? '<a class="button pri" href="' + open + '">' + L("Open", "Abrir") + '</a><a class="button" href="' + manage + '">' + L("Manage", "Administrar") + "</a>" : '<a class="button pri" href="' + manage + '">' + (p.state === "unset" ? L("Set up", "Configurar") : L("Manage", "Administrar")) + "</a>") + "</div></li>";
+        (p.viewer && p.next ? '<a class="button pri" href="' + manage + '">' + (p.state === "outdated" ? L("Bring up to date", "Poner al día") : L("Finish setting up", "Terminar de configurar")) + '</a><a class="button" href="' + open + '">' + L("Open", "Abrir") + "</a>"
+          : p.viewer ? '<a class="button pri" href="' + open + '">' + L("Open", "Abrir") + '</a><a class="button" href="' + manage + '">' + L("Manage", "Administrar") + "</a>" : '<a class="button pri" href="' + manage + '">' + (p.state === "unset" ? L("Set up", "Configurar") : L("Manage", "Administrar")) + "</a>") + "</div></li>";
     }).join("") + "</ul>" + '<p class="empty" id="ap-none" hidden>' + L("No project has that name.", "Ningún proyecto tiene ese nombre.") + "</p>");
     applyFilter();
   }
@@ -243,28 +247,81 @@ export const APP_JS = String.raw`
   function goFolder(path) { FOUND = null; SKIP = {}; call("folder" + (path ? "?path=" + enc(path) : "")).then(function (f) { fail(null); FOLDER = f; if (route() === "/import") paintImport(); }, fail); }
 
   // ---------- One project ----------
-  function setupHtml(p) {
-    if (!DETECTED) return '<section class="ap-block next">' + spin(L("Looking for repositories…", "Buscando repositorios…")) + "</section>";
-    var rs = DETECTED.repos, n = rs.filter(function (r) { return !SKIP[r.path]; }).length, many = n > DETECTED.max;
-    var where = '<form class="ap-row" id="ap-from" style="margin-bottom:12px"><input class="ap-input mono" id="ap-from-path" value="' + esc(DETECTED.folder) + '" aria-label="' + L("Folder with the repositories", "Carpeta de los repositorios") + '" spellcheck="false" autocomplete="off"><button class="button">' + L("Look here", "Buscar acá") + "</button></form>";
-    if (!rs.length) return '<section class="ap-block next"><h2>' + L("There is no code here", "Acá no hay código") + "</h2><p>" + L("FlowBrain is built on code that already exists. If the repositories are in another folder, write it.", "FlowBrain se arma sobre código que ya existe. Si los repositorios están en otra carpeta, escribila.") + "</p>" + where + "</section>";
-    return '<section class="ap-block next"><h2>' + L("1. Which repositories go in", "1. Qué repositorios entran") + "</h2>" + where + '<ul class="ap-list">' + rs.map(function (r) {
+  // The repositories to choose from: the ones found or, when the only one is a workspace, the applications inside it.
+  var inWorkspace = function () { return !!(DETECTED && DETECTED.parts && DETECTED.parts.length && PARTS); };
+  var repos = function () { return !DETECTED ? [] : inWorkspace() ? DETECTED.parts : DETECTED.repos; };
+  var picked = function () { return repos().filter(function (r) { return !SKIP[r.path]; }); };
+  function reposHtml() {
+    if (!DETECTED) return spin(L("Looking for repositories…", "Buscando repositorios…"));
+    var rs = repos(), n = picked().length, many = n > DETECTED.max;
+    var where = '<details data-fold="where"' + (FOLD.where || !rs.length ? " open" : "") + '><summary>' + L("They are in another folder", "Están en otra carpeta") + '</summary><form class="ap-row" id="ap-from" style="margin-top:8px"><input class="ap-input mono" id="ap-from-path" value="' + esc(DETECTED.folder) + '" aria-label="' + L("Folder with the repositories", "Carpeta de los repositorios") + '" spellcheck="false" autocomplete="off"><button class="button">' + L("Look here", "Buscar acá") + "</button></form></details>";
+    if (!rs.length) return "<p>" + L("There is no code here. FlowBrain is built on code that already exists: if the repositories are in another folder, write it.", "Acá no hay código. FlowBrain se arma sobre código que ya existe: si los repositorios están en otra carpeta, escribila.") + "</p>" + where;
+    return (DETECTED.parts && DETECTED.parts.length ? '<p>' + (PARTS ? L("It is one repository with several applications inside: each one is a map of its own, joined with the others.", "Es un repositorio con varias aplicaciones adentro: cada una es un mapa propio, unido con los demás.") : L("The whole repository goes as one.", "El repositorio entero va como uno solo.")) + ' <button type="button" class="linkish" data-action="parts">' + (PARTS ? L("Take it as only one", "Tomarlo como uno solo") : L("Separate its applications", "Separar sus aplicaciones")) + "</button></p>" : "") +
+      '<ul class="ap-list">' + rs.map(function (r) {
       var tech = r.stack.concat(r.languages.length ? r.languages : r.extensions.slice(0, 3)).filter(function (x, i, a) { return a.indexOf(x) === i; });
       var has = [r.endpoints && num(r.endpoints) + " endpoints", r.screens && plural(r.screens, "screen", "screens", "pantalla", "pantallas"), r.tables && plural(r.tables, "table", "tables", "tabla", "tablas")].filter(Boolean);
       return '<li><label class="ap-check"><input type="checkbox" data-skip="' + esc(r.path) + '"' + (SKIP[r.path] ? "" : " checked") + "><span><b>" + esc(r.name) + "</b><small>" + (tech.length ? tech.map(esc).join(", ") : L("no recognized code", "sin código reconocido")) + (has.length ? " · " + has.join(", ") : "") + "</small></span></label></li>";
-    }).join("") + "</ul></section>" +
-      (n > 1 ? '<section class="ap-block"><h2>' + L("2. How they are grouped", "2. Cómo se agrupan") + "</h2><p>" + (many ? L("There are more than " + DETECTED.max + " repositories: they all go in one brain. You can group them later in .flowbrain/flowbrain.yaml.", "Son más de " + DETECTED.max + " repositorios: van todos en un cerebro. Después se pueden agrupar en .flowbrain/flowbrain.yaml.") : L("Each brain is a map.", "Cada cerebro es un mapa.")) + "</p>" +
-        (many ? "" : '<label class="ap-check"><input type="radio" name="ap-split" value="1"' + (SPLIT ? " checked" : "") + "><span><b>" + L("One per repository", "Uno por repositorio") + '</b><br><span class="empty">' + L("When each one is a service: a front end, an API.", "Cuando cada uno es un servicio: un front, una API.") + '</span></span></label><label class="ap-check" style="margin-top:10px"><input type="radio" name="ap-split" value=""' + (SPLIT ? "" : " checked") + "><span><b>" + L("All in one", "Todos en uno") + '</b><br><span class="empty">' + L("When they are parts of the same thing.", "Cuando son partes de lo mismo.") + "</span></span></label>") + "</section>" : "") +
-      '<section class="ap-block"><h2>' + L("What it writes", "Qué escribe") + "</h2><p>" + L("The .flowbrain/ folder in the project, a block with working rules in its CLAUDE.md and AGENTS.md, and FlowBrain's command and hooks for Claude Code on this machine. It is the same as flowbrain install; no AI is used and your code is not touched.", "La carpeta .flowbrain/ en el proyecto, un bloque con reglas de trabajo en su CLAUDE.md y su AGENTS.md, y el comando y los hooks de FlowBrain para Claude Code en esta máquina. Es lo mismo que flowbrain install; no usa IA ni toca tu código.") + "</p>" + button("install", L("Set up and index ", "Configurar e indexar ") + plural(n, "repository", "repositories", "repositorio", "repositorios"), { pri: true, off: !n }) + "</section>";
+    }).join("") + "</ul>" +
+      (n > 1 && !inWorkspace() ? (many ? "<p>" + L("There are more than " + DETECTED.max + " repositories: they all go in one brain. You can group them later in .flowbrain/flowbrain.yaml.", "Son más de " + DETECTED.max + " repositorios: van todos en un cerebro. Después se pueden agrupar en .flowbrain/flowbrain.yaml.") + "</p>"
+        : '<div class="ap-row"><label class="ap-check"><input type="radio" name="ap-split" value="1"' + (SPLIT ? " checked" : "") + "><span>" + L("One map per repository", "Un mapa por repositorio") + '<small class="empty">' + L("each one is a service: a front end, an API", "cada uno es un servicio: un front, una API") + '</small></span></label><label class="ap-check"><input type="radio" name="ap-split" value=""' + (SPLIT ? "" : " checked") + "><span>" + L("All in one", "Todos en uno") + '<small class="empty">' + L("they are parts of the same thing", "son partes de lo mismo") + "</small></span></label></div>") : "") + where;
+  }
+  // ---------- Who does the analysis ----------
+  var agentOf = function (p) { return p.agents.filter(function (a) { return a.id === AGENT; })[0] || p.agents[0] || null; };
+  function whoHtml(p) {
+    var a = agentOf(p);
+    if (!a) return "";
+    var ms = a.models || [], m = ms.some(function (x) { return x.id === MODEL; }) ? MODEL : (ms[0] || {}).id;
+    return '<div class="ap-row ap-who"><label>' + L("Agent", "Agente") + ' <select data-who="agent">' + p.agents.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x === a ? " selected" : "") + ">" + esc(x.name) + "</option>"; }).join("") + "</select></label>" +
+      (ms.length ? "<label>" + L("Model", "Modelo") + ' <select data-who="model">' + ms.map(function (x, i) { return '<option value="' + esc(x.id) + '"' + (x.id === m ? " selected" : "") + ">" + esc(x.name) + (i ? "" : L(" (recommended)", " (recomendado)")) + "</option>"; }).join("") + "</select></label>"
+        : "<small>" + L("It uses the model you have chosen in " + esc(a.name) + ".", "Usa el modelo que tengas elegido en " + esc(a.name) + ".") + "</small>") + "</div>";
+  }
+  function whoSent(p) { var a = agentOf(p); if (!a) return {}; var ms = a.models || []; return ms.length ? { agent: a.id, model: ms.some(function (x) { return x.id === MODEL; }) ? MODEL : ms[0].id } : { agent: a.id }; }
+
+  // ---------- The setup, step by step: what is done, what is being done and what is left ----------
+  function ago(ms) { var m = Math.max(0, Math.round((Date.now() - ms) / 60000)); return m < 1 ? L("just now", "recién") : m < 60 ? L(m + " min ago", "hace " + m + " min") : when(ms); }
+  var underWay = function (p) { return !!(p.analysis && p.analysis.opened && !p.analysis.stopped && !p.analysis.finished); };
+  var working = function () { return (PROJECT.jobs || []).filter(function (j) { return j.kind === "setup"; })[0]; };
+  var pending = function (p) { return !p.setup || !p.setup.repos || !p.setup.index || !p.setup.analysis || !p.setup.machine; };
+  function guideHtml(p) {
+    var j = working(), on = j && j.status === "running", d = p.setup, a = agentOf(p), run = active(), way = underWay(p), old = p.state === "outdated";
+    // While it installs, the registry appears first and the index comes after.
+    var step = j && (j.step === "repos" && d.repos ? "index" : j.step), failed = j && j.status === "failure" ? step : null;
+    var connected = a ? a.connected : d.agent;
+    var rows = [
+      { k: "machine", t: L("This computer", "Esta computadora"), ok: d.machine, x: L("FlowBrain's command and its hooks for Claude Code.", "El comando de FlowBrain y sus hooks para Claude Code.") },
+      { k: "repos", t: L("Repositories", "Repositorios"), ok: d.repos, x: d.repos ? plural(p.brains.length, "brain", "brains", "cerebro", "cerebros") + ": " + p.brains.map(esc).join(", ") + "." : L("What goes in. It creates .flowbrain/ in the project and a block of rules in its CLAUDE.md and AGENTS.md; your code is not touched.", "Qué entra. Crea .flowbrain/ en el proyecto y un bloque de reglas en su CLAUDE.md y su AGENTS.md; tu código no se toca."), h: d.repos || on ? "" : reposHtml() },
+      { k: "index", t: L("Index", "Índice"), ok: d.index, x: d.index ? L("The code is read.", "El código está leído.") : old ? L("This version reads more of the code: it has to be read again.", "Esta versión lee más del código: hay que leerlo de nuevo.") : L("It reads the code of each repository.", "Lee el código de cada repositorio.") },
+      { k: "agent", t: L("Connection with the agent", "Conexión con el agente"), ok: connected, x: !a ? L("No agent was found: install Claude Code, Codex or OpenCode.", "No encontré ningún agente: instalá Claude Code, Codex u OpenCode.") : connected ? L(esc(a.name) + " asks FlowBrain in all your projects.", esc(a.name) + " le pregunta a FlowBrain en todos tus proyectos.") : a.paste ? L("It is configured by hand and does not stop the rest: add this to ", "Se configura a mano y no frena lo demás: agregá esto en ") + "<code>" + esc(a.file) + "</code>" : L("So that " + esc(a.name) + " asks FlowBrain (MCP).", "Para que " + esc(a.name) + " le pregunte a FlowBrain (MCP)."), h: a && !connected && a.paste ? '<pre class="ap-log">' + esc(a.paste) + "</pre>" + button("copy", L("Copy", "Copiar"), { k: a.paste }) : "", skip: !a || (!connected && !!a.paste) },
+      { k: "analysis", t: L("Analysis with AI", "Análisis con IA"), ok: d.analysis && !way, x: way ? "" : d.analysis ? L("Features and rules described.", "Funcionalidades y reglas descriptas.") : (p.analysis && p.analysis.stopped ? L("It was left halfway: it goes on with what is missing. ", "Quedó a medias: sigue con lo que falta. ") : "") + (p.needsScratch ? L("This version needs it done again from scratch; what a person confirmed is kept. ", "Esta versión necesita hacerlo de nuevo desde cero; lo que confirmó una persona se conserva. ") : "") + L("An agent studies each repository and describes the features and their rules. It opens in a console, where it asks you. From several minutes to over an hour, and it uses your agent's plan.", "Un agente estudia cada repositorio y describe las funcionalidades y sus reglas. Se abre en una consola, donde te pregunta. De varios minutos a más de una hora, y consume el plan de tu agente."),
+        h: way ? wayHtml(p) : d.analysis || on ? "" : a ? whoHtml(p) : '<details data-fold="byhand"' + (FOLD.byhand ? " open" : "") + "><summary>" + L("Do it with another agent", "Hacerlo con otro agente") + "</summary><p>" + L("Give it this request in the project's folder:", "Pasale este pedido en la carpeta del proyecto:") + '</p><pre class="ap-log">' + esc(p.prompt) + "</pre>" + button("copy", L("Copy the request", "Copiar el pedido"), { k: p.prompt }) + "</details>" }
+    ];
+    var current = on ? step : way ? "analysis" : failed || (rows.filter(function (r) { return !r.ok && !r.skip; })[0] || {}).k;
+    var free = rows.some(function (r) { return !r.ok && !r.skip && r.k !== "analysis"; }), think = !d.analysis && !!a && !way, n = picked().length, wait = !d.repos && !n;
+    var go = on || way ? "" : '<div class="ap-row ap-go">' + (think ? button("setup", free ? L("Do everything", "Hacer todo") : L("Start the analysis", "Empezar el análisis"), { pri: true, k: "all", off: !!run || wait }) : "") +
+      (free ? button("setup", think ? L("Only what uses no AI", "Solo lo que no usa IA") : failed ? L("Try again", "Reintentar") : L("Do everything", "Hacer todo"), { pri: !think, k: "", off: !!run || wait }) : "") + "</div>" +
+      (think && free ? '<p class="ap-note">' + L("The first steps take seconds or a few minutes and use no AI. Then the analysis opens in a console with ", "Los primeros pasos tardan segundos o pocos minutos y no usan IA. Después se abre el análisis en una consola con ") + esc(a.name) + ".</p>" : "");
+    var title = way ? L("The analysis is under way", "El análisis está en curso") : on ? L("Getting it ready…", "Preparándolo…") : failed ? L("It stopped halfway", "Se detuvo a mitad de camino") : old ? L("Bring this project to the new version", "Poner este proyecto en la versión nueva") : !d.repos ? L("Set up FlowBrain here", "Configurar FlowBrain acá") : L("What is left to do", "Lo que falta");
+    return '<section class="ap-block next"><h2>' + title + "</h2>" + (failed ? "<p>" + L("What was done is kept. Below is what it wrote; trying again goes on from here.", "Lo hecho queda. Abajo está lo que escribió; al reintentar sigue desde acá.") + "</p>" : "") + '<ol class="ap-steps">' + rows.map(function (r, i) {
+      var now = current === r.k, bad = failed === r.k, mark = r.ok && !(on && now) ? "✓" : bad ? "✕" : on && now || way && now ? '<span class="ap-spin" aria-hidden="true"></span>' : num(i + 1);
+      var says = r.ok && !(on && now) ? L("done", "hecho") : bad ? L("failed", "falló") : now && (on || way) ? L("under way", "en curso") : L("pending", "pendiente");
+      return '<li class="' + (r.ok && !(on && now) ? "done" : bad ? "bad" : now ? "now" : "") + '"' + (now ? ' aria-current="step"' : "") + '><span class="ap-mark">' + mark + '</span><div><b>' + r.t + '</b><span class="ap-says"> · ' + says + "</span>" + (r.x ? "<small>" + r.x + "</small>" : "") + (r.h ? '<div class="ap-in">' + r.h + "</div>" : "") + "</div></li>";
+    }).join("") + "</ol>" + go + "</section>";
+  }
+  // The analysis while its console works: what it has written so far, since it reports to nobody.
+  function wayHtml(p) {
+    var x = p.analysis, quiet = Date.now() - (x.last || x.started) > 20 * 60000;
+    var line = function (done, text) { return '<li class="' + (done ? "done" : "") + '"><span class="ap-mark">' + (done ? "✓" : "·") + "</span><div>" + text + "</div></li>"; };
+    return '<ul class="ap-steps small">' + line(x.study.total && x.study.done >= x.study.total, L("Repositories studied: ", "Repositorios estudiados: ") + num(x.study.done) + L(" of ", " de ") + num(x.study.total)) +
+      line(x.specs > 0, L("Features described: ", "Funcionalidades descriptas: ") + num(x.features)) + line(x.features > 0 && x.specs >= x.features, L("With their rules: ", "Con sus reglas: ") + num(x.specs) + (x.features ? L(" of ", " de ") + num(x.features) : "")) + line(false, L("Close: it reindexes and asks you what the code does not say", "Cierre: reindexa y te pregunta lo que el código no dice")) + "</ul>" +
+      "<p>" + L("It started ", "Empezó ") + ago(x.started) + (x.last ? L(" and last wrote something ", " y escribió algo por última vez ") + ago(x.last) : L("; it has not written anything yet", "; todavía no escribió nada")) + ". " + (quiet ? L("If you closed its console, it is not working any more: open it again and it goes on with what is left.", "Si cerraste su consola, ya no está trabajando: abrila de nuevo y sigue con lo que falta.") : L("It asks you and requests permissions in its console. This page updates by itself.", "Te pregunta y te pide permisos en su consola. Esta página se actualiza sola.")) + "</p>" +
+      '<div class="ap-row">' + button("resume", L("Open the console again", "Abrir la consola de nuevo"), { pri: quiet }) + button("forget", L("It is not running any more", "Ya no está corriendo")) + "</div>" +
+      '<details data-fold="command"' + (FOLD.command ? " open" : "") + "><summary>" + L("Run it by hand", "Correrlo a mano") + '</summary><pre class="ap-log">' + esc(x.command) + "</pre>" + button("copy", L("Copy the command", "Copiar el comando"), { k: x.command }) + "</details>";
   }
   var active = function () { return (PROJECT.jobs || []).filter(function (j) { return j.status === "running" && j.kind !== "status"; })[0]; };
-  function analyzeHtml(p, first) {
-    var scratch = p.needsScratch;
+  // Again, when it was already done: from the project's actions.
+  function analyzeHtml(p) {
     if (!p.agents.length) return "<p>" + L("No agent that can do it was found: install Claude Code, Codex or OpenCode, or give this request to the one you use, in the project's folder.", "No encontré un agente que pueda hacerlo: instalá Claude Code, Codex u OpenCode, o pasale este pedido al que uses, en la carpeta del proyecto.") + '</p><pre class="ap-log">' + esc(p.prompt) + "</pre>" + button("copy", L("Copy the request", "Copiar el pedido"), { k: p.prompt });
-    return "<p>" + L("An AI agent studies each repository, joins the services and describes the features and their rules. It opens in a console, where it asks you and requests permissions. It takes from several minutes to over an hour and uses your agent's plan.", "Un agente de IA estudia cada repositorio, une los servicios y describe las funcionalidades y sus reglas. Se abre en una consola, donde te pregunta y te pide permisos. Tarda de varios minutos a más de una hora y consume el plan de tu agente.") + "</p>" +
-      (scratch ? "<p>" + L("This version of FlowBrain requires doing it again from scratch. What a person confirmed is kept.", "Esta versión de FlowBrain requiere hacerlo de nuevo desde cero. Lo que confirmó una persona se conserva.") + "</p>" : p.analyzed ? '<label class="ap-check" style="margin-bottom:12px"><input type="checkbox" id="ap-scratch"><span>' + L("From scratch: study everything again and rewrite it, keeping what a person confirmed", "Desde cero: volver a estudiar todo y reescribirlo, conservando lo que confirmó una persona") + "</span></label>" : "") +
-      '<div class="ap-row">' + (p.agents.length > 1 ? '<select id="ap-agent" style="width:auto" aria-label="' + L("Agent", "Agente") + '">' + p.agents.map(function (a) { return '<option value="' + esc(a.id) + '">' + esc(a.name) + "</option>"; }).join("") + "</select>" : "") + button("analyze", L("Open the console", "Abrir la consola") + (p.agents.length > 1 ? "" : L(" with ", " con ") + esc(p.agents[0].name)), { pri: first, off: !!active() }) + "</div>" +
-      (OPENED ? '<p style="margin-top:12px">' + (OPENED.opened ? L("The console was opened. This page updates by itself when the analysis finishes.", "La consola se abrió. Esta página se actualiza sola cuando termine el análisis.") : L("The console could not be opened: ", "No se pudo abrir la consola: ") + esc(OPENED.why) + ".") + " " + L("If you don't see it, run this in a terminal:", "Si no la ves, corré esto en una terminal:") + '</p><pre class="ap-log">' + esc(OPENED.command) + "</pre>" + button("copy", L("Copy the command", "Copiar el comando"), { k: OPENED.command }) : "");
+    return "<p>" + L("It opens in a console, where the agent asks you and requests permissions. It uses your agent's plan.", "Se abre en una consola, donde el agente te pregunta y te pide permisos. Consume el plan de tu agente.") + '</p><label class="ap-check" style="margin-bottom:12px"><input type="checkbox" id="ap-scratch"><span>' + L("From scratch: study everything again and rewrite it, keeping what a person confirmed", "Desde cero: volver a estudiar todo y reescribirlo, conservando lo que confirmó una persona") + "</span></label>" + whoHtml(p) + '<div class="ap-row">' + button("analyze", L("Open the console", "Abrir la consola"), { off: !!active() }) + "</div>";
   }
   function questionsHtml(p) {
     if (!p.questions && !QUESTIONS) return "";
@@ -276,29 +333,32 @@ export const APP_JS = String.raw`
     }).join("") + "</ul>") + "</details>";
   }
   function paintProject() {
-    var p = PROJECT, s = stateOf(p), now = active(), busy = !!now;
+    var p = PROJECT, s = stateOf(p), now = active(), busy = !!now, last = (p.jobs || [])[0];
+    // The setup stays in view until everything is done, and while it is being done.
+    var guided = !!p.setup && (pending(p) || underWay(p) || !!last && last.kind === "setup" && last.status === "running");
     // While something runs, that is its state: what was missing before is being solved.
-    var chip = now ? '<span class="fd-state">' + spin(NAMES()[now.kind]) + "</span>" : s.chip;
-    var head = '<a class="back" href="#/">← ' + L("Projects", "Proyectos") + '</a><div class="ap-top"><div><div class="ap-row"><h1>' + esc(p.name) + "</h1>" + chip + "</div><code>" + esc(p.path) + "</code></div>" + (p.viewer ? '<a class="button' + (p.next ? "" : " pri") + '" href="/p/' + enc(p.id) + '/">' + L("Open the project", "Abrir el proyecto") + "</a>" : "") + '</div><div id="ap-slot"></div>';
+    var chip = now ? '<span class="fd-state">' + spin(NAMES()[now.kind]) + "</span>" : underWay(p) ? '<span class="fd-state">' + spin(L("Analyzing", "Analizando")) + "</span>" : s.chip;
+    var head = '<a class="back" href="#/">← ' + L("Projects", "Proyectos") + '</a><div class="ap-top"><div><div class="ap-row"><h1>' + esc(p.name) + "</h1>" + chip + "</div><code>" + esc(p.path) + "</code></div>" + (p.viewer ? '<a class="button' + (guided ? "" : " pri") + '" href="/p/' + enc(p.id) + '/">' + L("Open the project", "Abrir el proyecto") + "</a>" : "") + "</div>" + (guided ? guideHtml(p) : "") + '<div id="ap-slot"></div>';
     var away = '<section class="ap-block"><h2>' + L("Take it off the list", "Quitarlo de la lista") + "</h2><p>" + L("Nothing in its folder is deleted: you can import it again whenever you want.", "No se borra nada de su carpeta: podés volver a importarlo cuando quieras.") + "</p>" + button("remove", L("Take off the list", "Quitar de la lista"), { off: busy }) + "</section>";
     if (p.state === "missing" || p.state === "broken") return paint(head + '<p class="notice">' + s.text + "</p>" + away);
-    if (p.state === "unset") return paint(head + (busy ? "" : setupHtml(p) + away));
-    var next = busy ? "" : p.next === "reindex" ? '<section class="ap-block next"><h2>' + L("Next step: reindex", "Siguiente paso: reindexar") + "</h2><p>" + s.text + " " + L("FlowBrain reads the code again. It uses no AI.", "FlowBrain vuelve a leer el código. No usa IA.") + "</p>" + button("reindex", L("Reindex", "Reindexar"), { pri: true, off: busy }) + "</section>"
-      : p.next === "analyze" ? '<section class="ap-block next"><h2>' + L("Next step: analyze the whole project", "Siguiente paso: analizar el proyecto completo") + "</h2>" + analyzeHtml(p, true) + "</section>" : '<p class="notice">' + s.text + "</p>";
+    if (p.state === "unset") return paint(head + (busy ? "" : away));
+    var next = guided || busy ? "" : '<p class="notice">' + s.text + "</p>";
     var row = function (title, text, b) { return "<li><div><b>" + title + "</b><small>" + text + "</small></div>" + b + "</li>"; };
     paint(head + next + questionsHtml(p) + '<section class="ap-block"><h2>' + L("Actions", "Acciones") + '</h2><ul class="ap-list">' +
-      (p.next === "reindex" && !busy ? "" : row(L("Reindex", "Reindexar"), L("Reads the code again and redoes the viewer. It uses no AI.", "Vuelve a leer el código y rehace el visor. No usa IA."), button("reindex", L("Reindex", "Reindexar"), { off: busy }))) +
+      row(L("Reindex", "Reindexar"), L("Reads the code again and redoes the viewer. It uses no AI.", "Vuelve a leer el código y rehace el visor. No usa IA."), button("reindex", L("Reindex", "Reindexar"), { off: busy })) +
       row(L("See the status", "Ver el estado"), L("Each repository, what was counted and the known gaps.", "Cada repositorio, lo que se contó y los huecos conocidos."), button("status", L("See the status", "Ver el estado"))) +
       row(L("Update the setup", "Actualizar la configuración"), L("Command, hooks and working rules up to date, and reindexes the brains of flowbrain.yaml.", "Comando, hooks y reglas de trabajo al día, y reindexa los cerebros de flowbrain.yaml."), button("configure", L("Update", "Actualizar"), { off: busy })) + "</ul></section>" +
-      (p.next === "analyze" && !busy ? "" : '<details class="ap-block" data-fold="analyze"' + (FOLD.analyze ? " open" : "") + "><summary><b>" + L("Analyze the whole project", "Analizar el proyecto completo") + '</b></summary><div style="margin-top:12px">' + analyzeHtml(p, false) + "</div></details>") + away);
+      (guided ? "" : '<details class="ap-block" data-fold="analyze"' + (FOLD.analyze ? " open" : "") + "><summary><b>" + L("Analyze the whole project again", "Volver a analizar el proyecto completo") + '</b></summary><div style="margin-top:12px">' + analyzeHtml(p) + "</div></details>") + away);
   }
 
   // ---------- The work in progress, or the last one, with everything it wrote ----------
   function paintJob(jobs) {
     var j = (jobs || [])[0];
-    if (!j) { jobBox.innerHTML = ""; jobBox.removeAttribute("data-k"); return; }
+    // The setup says its steps by itself: what each program wrote is there for whoever wants it, and in view if it failed.
+    var quiet = !!j && j.kind === "setup" && j.status !== "failure";
+    if (!j || quiet && j.status === "finished") { jobBox.innerHTML = ""; jobBox.removeAttribute("data-k"); return; }
     var s = { running: ["", spin(L("Running", "En curso"))], finished: ["ok", L("Done", "Listo")], failure: ["no", L("Failed", "Falló")], cancelled: ["na", L("Cancelled", "Cancelado")] }[j.status], old = jobBox.querySelector("pre"), end = !old || old.scrollTop + old.clientHeight > old.scrollHeight - 30, at = old ? old.scrollTop : 0;
-    var html = '<section class="ap-block"><div class="ap-row" style="margin-bottom:12px"><h2 style="margin:0">' + NAMES()[j.kind] + '</h2><span class="fd-state ' + s[0] + '">' + s[1] + "</span>" + (j.status === "running" ? button("cancel", L("Cancel", "Cancelar"), { k: j.id }) : "") + '</div><pre class="ap-log" tabindex="0">' + (j.lines.length ? esc(j.lines.join("\n")) : L("Starting…", "Arrancando…")) + "</pre></section>";
+    var html = '<section class="ap-block"><div class="ap-row" style="margin-bottom:12px"><h2 style="margin:0">' + NAMES()[j.kind] + '</h2><span class="fd-state ' + s[0] + '">' + s[1] + "</span>" + (j.status === "running" ? button("cancel", L("Cancel", "Cancelar"), { k: j.id }) : "") + "</div>" + (quiet ? '<details data-fold="log"' + (FOLD.log ? " open" : "") + "><summary>" + L("See what it writes", "Ver lo que escribe") + "</summary>" : "") + '<pre class="ap-log" tabindex="0">' + (j.lines.length ? esc(j.lines.join("\n")) : L("Starting…", "Arrancando…")) + "</pre>" + (quiet ? "</details>" : "") + "</section>";
     if (jobBox.innerHTML !== html) { jobBox.innerHTML = html; var now = jobBox.querySelector("pre"); now.scrollTop = jobBox.getAttribute("data-k") !== j.id && j.kind === "status" ? 0 : end && j.kind !== "status" ? now.scrollHeight : at; }
     if (jobBox.getAttribute("data-k") !== j.id) { jobBox.setAttribute("data-k", j.id); if (j.status === "running" && jobBox.scrollIntoView) jobBox.scrollIntoView({ block: "nearest" }); }
   }
@@ -334,10 +394,10 @@ export const APP_JS = String.raw`
     jobBox.innerHTML = "";
     call("projects").then(function (l) { if (!here()) return; fail(null); LIST = l; paintList(); again(l.running.length ? 2000 : 15000); }, bad);
   }
-  function detect(folder) { DETECTED = null; var id = projectOf(); call("detect", { folder: folder }).then(function (d) { if (projectOf() !== id) return; fail(null); DETECTED = d; FROM = d.folder; SKIP = {}; paintProject(); }, function (e) { fail(e); DETECTED = { folder: folder, repos: [], max: 0 }; if (PROJECT) paintProject(); }); }
+  function detect(folder) { DETECTED = null; var id = projectOf(); call("detect", { folder: folder }).then(function (d) { if (projectOf() !== id) return; fail(null); DETECTED = d; FROM = d.folder; SKIP = {}; paintProject(); }, function (e) { fail(e); DETECTED = { folder: folder, repos: [], parts: [], max: 0 }; if (PROJECT) paintProject(); }); }
   function readQuestions() { var id = projectOf(); call("questions?id=" + enc(id)).then(function (q) { if (projectOf() !== id) return; QUESTIONS = q; paintProject(); }, fail); }
   function go() {
-    PROJECT = null; DETECTED = null; QUESTIONS = null; OPENED = null; FOUND = null; SKIP = {}; FOLD = {}; LAST = ""; document.title = "FlowBrain";
+    PROJECT = null; DETECTED = null; QUESTIONS = null; PARTS = true; FOUND = null; SKIP = {}; FOLD = {}; LAST = ""; document.title = "FlowBrain";
     fail(null); view.innerHTML = spin(L("Loading…", "Cargando…")); jobBox.innerHTML = ""; view.parentNode.appendChild(jobBox); window.scrollTo(0, 0); load();
   }
   var act = function (body) { body.id = projectOf(); send("action", body, function () { load(); }); };
@@ -370,9 +430,18 @@ export const APP_JS = String.raw`
     if (action === "import") return send("import", { paths: [k] }, function (r) { location.hash = "#/project/" + r.ids[0]; });
     if (action === "search") { FOUND = "wait"; paintImport(); return send("search", { folder: FOLDER.path }, function (r) { FOUND = r; SKIP = {}; paintImport(); }); }
     if (action === "import-found") return send("import", { paths: FOUND.found.filter(function (x) { return !x.listed && !SKIP[x.path]; }).map(function (x) { return x.path; }) }, function () { location.hash = "#/"; });
-    if (action === "install") return act({ action: "install", from: FROM, split: SPLIT && DETECTED.repos.length <= DETECTED.max, repos: DETECTED.repos.filter(function (r) { return !SKIP[r.path]; }).map(function (r) { return r.path; }) });
+    if (action === "parts") { PARTS = !PARTS; SKIP = {}; return paintProject(); }
+    if (action === "setup") {
+      var b = whoSent(PROJECT);
+      // Connecting the agent uses no AI: it is done either way.
+      b.action = "setup"; b.analyze = !!k;
+      if (!PROJECT.setup.repos) { b.from = FROM; b.split = inWorkspace() || SPLIT && picked().length <= DETECTED.max; b.repos = picked().map(function (r) { return r.path; }); }
+      return act(b);
+    }
+    if (action === "resume") return send("action", { id: projectOf(), action: "analyze", agent: PROJECT.analysis.agent, model: PROJECT.analysis.model }, load);
+    if (action === "forget") return act({ action: "forget" });
     if (action === "reindex" || action === "status" || action === "configure") return act({ action: action });
-    if (action === "analyze") { var a = el("ap-agent"), s = el("ap-scratch"); return send("action", { id: projectOf(), action: "analyze", agent: a ? a.value : PROJECT.agents[0].id, scratch: !!(s && s.checked) || PROJECT.needsScratch }, function (r) { OPENED = r; FOLD.analyze = true; paintProject(); }); }
+    if (action === "analyze") { var again = whoSent(PROJECT), s = el("ap-scratch"); again.id = projectOf(); again.action = "analyze"; again.scratch = !!(s && s.checked); return send("action", again, load); }
     if (action === "cancel") return send("cancel", { job: k }, load);
     if (action === "remove") return send("remove", { id: projectOf() }, function () { location.hash = "#/"; });
     if (action === "suggest") { var i = el("ap-a-" + k); i.value = t.getAttribute("data-text"); i.focus(); return; }
@@ -395,9 +464,15 @@ export const APP_JS = String.raw`
     var t = ev.target, skip = t.getAttribute("data-skip");
     if (skip !== null) { if (t.checked) delete SKIP[skip]; else SKIP[skip] = true; if (route() === "/import") paintImport(); else paintProject(); }
     if (t.name === "ap-split") SPLIT = !!t.value;
+    var who = t.getAttribute("data-who");
+    if (who) {
+      if (who === "agent") AGENT = t.value; else MODEL = t.value;
+      try { localStorage.setItem("flowbrain.app." + who, t.value); } catch (e) { /* no storage */ }
+      paintProject();
+    }
   });
   document.addEventListener("input", function (ev) { if (ev.target.id === "ap-filter") { FILTER = ev.target.value; applyFilter(); } });
-  document.addEventListener("toggle", function (ev) { var f = ev.target.getAttribute && ev.target.getAttribute("data-fold"); if (!f) return; FOLD[f] = ev.target.open; if (f === "questions" && ev.target.open && !QUESTIONS) readQuestions(); else if (PROJECT) paintProject(); }, true);
+  document.addEventListener("toggle", function (ev) { var f = ev.target.getAttribute && ev.target.getAttribute("data-fold"); if (!f) return; FOLD[f] = ev.target.open; if (f === "questions" && ev.target.open && !QUESTIONS) readQuestions(); else if (PROJECT && f !== "log") paintProject(); }, true);
   window.addEventListener("hashchange", go);
   window.addEventListener("beforeinstallprompt", function (ev) { ev.preventDefault(); INSTALL = ev; if (route() === "/settings" && MACHINE) paintSettings(); });
   I.onChange(function (lang) { call("locale", { lang: lang }).then(function () {}, fail); });

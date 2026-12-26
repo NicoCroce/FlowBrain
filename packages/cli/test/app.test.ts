@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApp, type AppJob, type AppOptions } from "../src/app.js";
@@ -144,6 +144,59 @@ describe("the app's server", () => {
     await s.call("/api/app/remove", { id });
     expect((await s.call("/api/app/projects")).json.projects).toEqual([]);
     expect(existsSync(join(shop, ".flowbrain/flowbrain.yaml"))).toBe(true);
+  }, 60_000);
+
+  it("one click does everything that is left, in order, and says how the analysis goes", async () => {
+    const shop = join(dir, "shop"), opened: string[][] = [];
+    // One repo with two applications inside: they are offered apart.
+    for (const a of ["api", "admin"]) {
+      await mkdir(join(shop, "packages", a, "src"), { recursive: true });
+      await writeFile(join(shop, "packages", a, "package.json"), JSON.stringify({ name: a, dependencies: { express: "4" } }));
+      await writeFile(join(shop, "packages", a, "src/main.ts"), `import express from "express";\nconst app = express();\napp.get("/${a}", (req, res) => res.json([]));\n`);
+    }
+    await writeFile(join(shop, "package.json"), JSON.stringify({ name: "shop", workspaces: ["packages/*"] }));
+    execFileSync("git", ["init", "-q", shop]);
+    // The setup writes the command: only in the temporary home, never where this machine has its own.
+    const PATH = (env["PATH"] ?? "").split(delimiter).filter((x) => !/^\/(opt\/homebrew|usr\/local)\/bin\/?$/.test(x)).join(delimiter);
+    const s = await start({ env: { ...env, PATH, LOCALAPPDATA: join(dir, "home/Local") }, openConsole: async (words) => (opened.push(words), null) });
+    const id = (await s.call("/api/app/import", { paths: [shop] })).json.ids[0] as string;
+    const found = (await s.call("/api/app/detect", { folder: shop })).json as { repos: Array<{ path: string }>; parts: Array<{ name: string; path: string }> };
+    expect([found.repos.length, found.parts.map((r) => r.name)]).toEqual([1, ["admin", "api"]]);
+    const view = async () => (await s.call(`/api/app/project?id=${id}`)).json;
+    expect((await view()).setup).toMatchObject({ repos: false, index: false, analysis: false });
+    expect((await s.call("/api/app/action", { id, action: "setup" })).status).toBe(400);
+    expect((await s.call("/api/app/action", { id, action: "setup", agent: "claude", model: "gpt", repos: [shop] })).status).toBe(400);
+
+    const words = { id, action: "setup", from: shop, split: true, repos: found.parts.map((r) => r.path) };
+    const job = (await s.call("/api/app/action", words)).json as AppJob;
+    let now = job;
+    for (let i = 0; i < 400 && now.status === "running"; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      now = (await view()).jobs.find((j: AppJob) => j.id === job.id)!;
+    }
+    expect(now.status, now.lines.join("\n")).toBe("finished");
+    expect(await view()).toMatchObject({ brains: ["admin", "api"], setup: { repos: true, index: true, analysis: false } });
+    expect(opened).toEqual([]);
+
+    // What is left is the analysis: with the model that was chosen, and followed from what the agent writes.
+    expect((await s.call("/api/app/action", { id, action: "analyze", agent: "claude", model: "sonnet" })).json).toMatchObject({ opened: true, model: "sonnet" });
+    expect(opened[0]!.join(" ")).toContain("--analyze claude --model sonnet");
+    expect((await view()).analysis).toMatchObject({ study: { done: 0, total: 2 }, features: 0, finished: false, last: null });
+    const brain = join(shop, ".flowbrain/api");
+    await mkdir(join(brain, "profiles"), { recursive: true });
+    await mkdir(join(brain, "product"), { recursive: true });
+    await writeFile(join(brain, "profiles/repo-api.yaml"), "version: 1\n");
+    await writeFile(join(brain, "product/feat-a.md"), "---\nid: feat-a\nspecs:\n  - id: x\n---\n");
+    await writeFile(join(brain, "product/feat-b.md"), "---\nid: feat-b\n---\nspecs: later\n");
+    expect((await view()).analysis).toMatchObject({ study: { done: 1, total: 2 }, features: 2, specs: 1, finished: false, last: expect.any(Number) });
+    // Halfway, or left there, it is not analyzed: what was written does not make it look finished.
+    for (const b of ["api", "admin"]) await mkdir(join(shop, ".flowbrain", b, "profiles"), { recursive: true });
+    expect(await view()).toMatchObject({ state: "unanalyzed", setup: { analysis: false } });
+    await s.call("/api/app/action", { id, action: "forget" });
+    expect(await view()).toMatchObject({ state: "unanalyzed", next: "analyze", setup: { analysis: false }, analysis: { stopped: true } });
+    for (const b of ["api", "admin"]) await writeFile(join(shop, ".flowbrain", b, "analysis.json"), JSON.stringify({ version: 99 }));
+    expect(await view()).toMatchObject({ setup: { analysis: true }, analysis: { finished: true } });
+    expect((await view()).state).not.toBe("unanalyzed");
   }, 60_000);
 
   it("says what is wrong with a project instead of failing the whole list", async () => {

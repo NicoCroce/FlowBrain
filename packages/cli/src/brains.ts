@@ -188,6 +188,28 @@ export async function propose(registryFolder: string, folders: string[], asRepo 
  * New registry for `flowbrain install`: all repos in one brain, or one brain per repo with communication
  * active among all. Returns the names of the brains.
  */
+/**
+ * The applications a single repo holds (a workspace: `packages/app` and `packages/server`), to offer one brain for each.
+ * Only if at least two of them are applications (endpoints or screens) and they all fit: a repo with dozens of small
+ * libraries is better as one.
+ */
+export async function workspaceParts(folder: string): Promise<Array<DetectedRepo & { extensions: string[] }>> {
+  const found: string[] = [];
+  const work = async (dir: string, level: number) => {
+    for (const e of (await readdir(dir, { withFileTypes: true }).catch(() => [])).sort((a, b) => cmp(a.name, b.name))) {
+      if (!e.isDirectory() || IGNORE.has(e.name) || e.name.startsWith(".")) continue;
+      const d = join(dir, e.name);
+      if (await manifestHas(d)) found.push(d);
+      else if (level < 2) await work(d, level + 1);
+    }
+  };
+  await work(resolve(folder), 1);
+  if (found.length < 2 || found.length > MAX_BRAINS) return [];
+  const out = [];
+  for (const p of found) if (folderLanguages(p).length) out.push({ ...(await detectRepo(p)), extensions: folderLanguages(p) });
+  return out.filter((r) => r.endpoints || r.screens).length > 1 ? out : [];
+}
+
 export async function createRegistry(registryFolder: string, project: string, paths: string[], split: boolean): Promise<{ file: string; repos: DetectedRepo[]; brains: string[] }> {
   const repos: DetectedRepo[] = [];
   for (const r of paths) repos.push(await detectRepo(r));
