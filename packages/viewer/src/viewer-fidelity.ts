@@ -489,20 +489,31 @@ export const FIDELITY_JS = String.raw`
     recheck: function (o, end) { end(null); }
   }) : null;
   var lastOf = function (path) { return path.slice(path.lastIndexOf("/") + 1); };
+  // Copies where the code is, as a sentence to paste to an agent and go on writing what to do with it: the path from the root of
+  // the project, its line and what is there. In the viewer's language, for the person writes the rest.
+  // file: "repo-x:src/a.ts". says: what is there, for the line may have moved; how the sentence goes on, whole. text: with its name, not only the icon.
+  function copyPath(x, file, line, says, text) {
+    var i = file.indexOf(":"), root = (BRAINS[x.c] && BRAINS[x.c].roots || {})[file.slice(0, i)], path = (root ? root + "/" : "") + file.slice(i + 1), tick = "\x60";
+    var sentence = L("In the file ", "En el archivo ") + tick + path + tick + (line ? L(", on line ", ", en la línea ") + line : "") + (says || ":");
+    var title = L("Copies this, to paste it to your AI and go on writing what you want: ", "Copia esto, para pegarlo en tu IA y seguir escribiendo lo que querés: ") + sentence;
+    return ' <button type="button" class="fd-path" data-action="path" data-text="' + esc(sentence + " ") + '" title="' + esc(title) + '"' + (text ? "" : ' aria-label="' + esc(title) + '"') + ">" + COPY_ICON + (text ? "<span>" + L("Copy path", "Copiar ruta") + "</span>" : "") + "</button>";
+  }
   // A place with its name: the name opens the box with its code.
   function place(k, x, line, label, rule) {
-    var p = parts(x), brain = brainOf(x), short = lastOf(p.path) + (line ? ":" + line : ""), name = label ? "<code>" + esc(label) + "</code>" : "<code>" + esc(short) + "</code>";
-    if (!blocks || !brain) return { name: name + (label ? " <small>" + esc(short) + "</small>" : ""), box: "" };
+    var p = parts(x), brain = brainOf(x), short = lastOf(p.path) + (line ? ":" + line : ""), name = label ? "<code>" + esc(label) + "</code>" : "<code>" + esc(short) + "</code>", copy = copyPath(x, p.repo + ":" + p.path, line, label && label !== p.path ? L(", inside ", ", dentro de ") + "\x60" + label + "\x60:" : "", false);
+    if (!blocks || !brain) return { name: name + (label ? " <small>" + esc(short) + "</small>" : ""), copy: copy, box: "" };
     var file = p.repo + ":" + p.path, o = { k: k, path: p.path, file: file, line: line || null, mark: line || null, ref: file, brain: brain, rule: rule, name: true, label: name };
-    return { name: blocks.button(o) + (label ? " <small>" + esc(short) + "</small>" : ""), box: blocks.box(o) };
+    return { name: blocks.button(o) + (label ? " <small>" + esc(short) + "</small>" : ""), copy: copy, box: blocks.box(o) };
   }
   // The code of an endpoint or a screen: it opens its file at the place where it is declared, with that block marked.
   function codeOf(k, x, id, rule) {
     var n = byId[id], ev = n && n.at && n.at.evidence, m = typeof ev === "string" ? /^(.+)#L(\d+)$/.exec(ev) : null, brain = brainOf(x);
-    if (!m || !blocks || !brain) return { button: "", box: "" };
+    if (!m) return { button: "", box: "" };
     var file = m[1].indexOf(brain + "/") === 0 ? m[1].slice(brain.length + 1) : m[1], line = Number(m[2]);
+    var copy = copyPath(x, file, line, L(" is ", ", está ") + (isA("screen")(id) ? L("the screen ", "la pantalla ") : isA("endpoint")(id) ? L("the endpoint ", "el endpoint ") : "") + "\x60" + nameOf(id) + "\x60.", true);
+    if (!blocks || !brain) return { button: copy, box: "" };
     var o = { k: k, path: file.slice(file.indexOf(":") + 1), file: file, line: line, ref: file, brain: brain, rule: rule, wide: true, label: L("See its block of code", "Ver bloque de código") };
-    return { button: " " + blocks.button(o), box: blocks.box(o) };
+    return { button: " " + blocks.button(o) + copy, box: blocks.box(o) };
   }
   // Where a file with no feature is told: not every one of them is waiting for one.
   function noOwner(x) {
@@ -710,8 +721,8 @@ export const FIDELITY_JS = String.raw`
         }
         if (y.q.l === undefined) { loose += "<p>" + about + "</p>"; return; }
         var p = place("g|" + at, x, y.q.l, y.q.s || "", rule);
-        if (!y.q.s) { loose += "<p>" + p.name + (about ? " <small>→</small> " + about : "") + (one ? "" : " <small>" + esc(say(t)) + "</small>") + "</p>" + p.box; return; }
-        if (!groups[y.q.s]) { groups[y.q.s] = { s: y.q.s, name: p.name, box: p.box, stops: "" }; gs.push(groups[y.q.s]); }
+        if (!y.q.s) { loose += "<p>" + p.name + p.copy + (about ? " <small>→</small> " + about : "") + (one ? "" : " <small>" + esc(say(t)) + "</small>") + "</p>" + p.box; return; }
+        if (!groups[y.q.s]) { groups[y.q.s] = { s: y.q.s, name: p.name + p.copy, box: p.box, stops: "" }; gs.push(groups[y.q.s]); }
         else if (p.box) groups[y.q.s].box += p.box;
         groups[y.q.s].stops += row1(t[5] === "no_columns" ? "part" : "stop", t[5] === "no_columns" ? "!" : "✕", (t[5] === "no_columns" ? "" : "<b>" + L("It stops here. ", "Acá se corta. ") + "</b>") + stopText(t[5], y.q.l, about));
       });
@@ -734,7 +745,7 @@ export const FIDELITY_JS = String.raw`
     var miss = one ? (w ? '<p class="fd-use"><b>' + L("What you miss: ", "Qué te perdés: ") + "</b>" + esc(w[1]) + "</p>" : "")
       : '<p class="fd-use"><b>' + L("What you miss, and what to do:", "Qué te perdés y qué hacer:") + '</b></p><ul class="fd-each">' + each(function (t) { var v = wordsOf(t); return "<li><b>" + (v ? esc(v[0]) : withCode(t[2])) + "</b> <small>" + esc(link(t)) + "</small><br>" + (v ? esc(v[1] + " " + v[2]) : withCode(t[3])) + "</li>"; }) + "</ul>";
     var acts = unique(ts.map(function (y) { return actionName(g, x, y.t); })).join("");
-    return '<div class="fd-gap"><p class="fd-says"><b>' + (!one && es.length === 1 && !gs.length && !loose ? esc(nameOf(es[0].n)) + "</b>: <b>" : "") + (!one ? plural(ts.length, L("problem", "problema"), L("problems", "problemas")) : w ? esc(w[0]) : withCode(t[2])) + "</b> <small>" + L("in ", "en ") + "</small>" + file.name + "</p>" + file.box +
+    return '<div class="fd-gap"><p class="fd-says"><b>' + (!one && es.length === 1 && !gs.length && !loose ? esc(nameOf(es[0].n)) + "</b>: <b>" : "") + (!one ? plural(ts.length, L("problem", "problema"), L("problems", "problemas")) : w ? esc(w[0]) : withCode(t[2])) + "</b> <small>" + L("in ", "en ") + "</small>" + file.name + file.copy + "</p>" + file.box +
       (touched.length ? '<p class="fd-use"><b>' + L(touched.length === 1 ? "Feature: " : "Features: ", touched.length === 1 ? "Funcionalidad: " : "Funcionalidades: ") + "</b>" + touched.map(cardOf).join(", ") + "</p>" : '<p class="fd-use"><b>' + L("Feature: ", "Funcionalidad: ") + "</b>" + noOwner(x) + "</p>") +
       where + miss + usesHtml(use) +
       unique(qs.map(function (q) { return q.w; }).filter(Boolean)).map(function (s) { return '<p class="fd-use"><b>' + L("You already answered: ", "Ya respondiste: ") + "</b>«" + esc(s) + "». " + L("If that means it is outside the project, say it with the button below.", "Si eso quiere decir que es de afuera del proyecto, decilo con el botón de abajo.") + "</p>"; }).join("") +
@@ -751,7 +762,7 @@ export const FIDELITY_JS = String.raw`
     return "<section><h3>" + L("External services", "Servicios externos") + " <small>" + num(xs.length) + '</small></h3><p class="fd-note">' + L("These calls leave the project, and somebody already said where to: they are not gaps.", "Estas llamadas salen del proyecto, y alguien ya dijo adónde: no son huecos.") + "</p>" +
       xs.map(function (y, i) {
         var id = "x|" + g.k + "|" + y.x.to + "|" + y.q.l, p = place(id, y.x, y.q.l, y.q.s || "", y.q.w || y.q.b);
-        return '<div class="fd-gap"><p class="fd-says"><span class="chip">' + L("External", "Externo") + "</span> <b>" + esc(y.q.w || L("Service outside the project", "Servicio de afuera del proyecto")) + "</b></p><p>" + p.name + (y.q.c ? " <small>→</small> <code>" + esc(y.q.c) + "</code>" : "") + " <small>" + esc(y.q.b) + "</small></p>" + p.box + usesHtml(usesOf(y.x, [y.q])) +
+        return '<div class="fd-gap"><p class="fd-says"><span class="chip">' + L("External", "Externo") + "</span> <b>" + esc(y.q.w || L("Service outside the project", "Servicio de afuera del proyecto")) + "</b></p><p>" + p.name + p.copy + (y.q.c ? " <small>→</small> <code>" + esc(y.q.c) + "</code>" : "") + " <small>" + esc(y.q.b) + "</small></p>" + p.box + usesHtml(usesOf(y.x, [y.q])) +
           '<div class="fd-actions">' + buttonExplain(id, g, y.x, i, "outside") + (ED && brainOf(y.x) ? '<button type="button" class="button" data-action="inside" data-a="' + esc(y.x.to) + '" data-line="' + y.q.l + '">' + L("It is not external", "No es externo") + "</button>" : "") + "</div>" + askHtml(id) + messageOf(y.x) + "</div>";
       }).join("") + "</section>";
   }
@@ -761,7 +772,7 @@ export const FIDELITY_JS = String.raw`
     return "<section><h3>" + L("Calls to libraries", "Llamadas a librerías") + " <small>" + num(xs.length) + '</small></h3><p class="fd-note">' + L("Somebody said these go to a library: there is no code of the project to follow, and they are not gaps.", "Alguien dijo que estas van a una librería: no hay código del proyecto para seguir, y no son huecos.") + "</p>" +
       xs.map(function (y, i) {
         var id = "y|" + g.k + "|" + y.x.to + "|" + y.q.l + "|" + i, p = place(id, y.x, y.q.l, y.q.s || "", y.q.c);
-        return '<div class="fd-gap"><p class="fd-says"><span class="chip">' + L("Library", "Librería") + "</span> <b>" + esc(y.q.w || L("Which one was not said", "No se dijo cuál")) + "</b></p><p>" + p.name + " <small>→</small> <code>" + esc(y.q.c) + "</code></p>" + p.box + usesHtml(usesOf(y.x, [y.q])) +
+        return '<div class="fd-gap"><p class="fd-says"><span class="chip">' + L("Library", "Librería") + "</span> <b>" + esc(y.q.w || L("Which one was not said", "No se dijo cuál")) + "</b></p><p>" + p.name + p.copy + " <small>→</small> <code>" + esc(y.q.c) + "</code></p>" + p.box + usesHtml(usesOf(y.x, [y.q])) +
           '<div class="fd-actions">' + buttonExplain(id, g, y.x, i, "library") + (ED && brainOf(y.x) ? '<button type="button" class="button" data-action="no-library" data-a="' + esc(y.x.to) + '" data-line="' + y.q.l + '" data-call="' + esc(y.q.c) + '">' + L("It is not a library's", "No es de una librería") + "</button>" : "") + "</div>" + askHtml(id) + messageOf(y.x) + "</div>";
       }).join("") + "</section>";
   }
@@ -845,7 +856,7 @@ export const FIDELITY_JS = String.raw`
   }
   function filesHtml(g) {
     var none = g.inc.filter(function (x) { return x.m !== 1; }), types = g.inc.filter(function (x) { return x.m === 1; });
-    var li = function (x, says) { var q = place("l|" + g.k + "|" + x.to, x, null, parts(x).path, titleOf(g)); return "<li>" + q.name.replace(/ <small>[^<]*<\/small>$/, "") + " <small>" + says + "</small>" + q.box + "</li>"; };
+    var li = function (x, says) { var q = place("l|" + g.k + "|" + x.to, x, null, parts(x).path, titleOf(g)); return "<li>" + q.name.replace(/ <small>[^<]*<\/small>$/, "") + " <small>" + says + "</small>" + q.copy + q.box + "</li>"; };
     var block = function (title, note, xs, says) { return xs.length ? '<details class="fd-through"><summary>' + title + "</summary>" + (note ? '<p class="fd-note">' + note + "</p>" : "") + '<ul class="fd-places">' + xs.slice().sort(function (a, b) { return a.to < b.to ? -1 : 1; }).map(function (x) { return li(x, says(x)); }).join("") + "</ul></details>" : ""; };
     var brainSays = function (x) { return BRAINS.length > 1 ? esc(brainOf(x)) : ""; };
     return "<h3>" + L("Its files", "Sus archivos") + " <small>" + num(g.files.length + g.inc.length) + "</small></h3>" +
@@ -1072,6 +1083,13 @@ export const FIDELITY_JS = String.raw`
       var bodyX = { type: "external", line: lx, what: undo ? null : value("fd-x-" + lx) || null };
       if (undo) bodyX.undo = true;
       send(x, bodyX, function (r) { return undo ? L("It counts as a gap again: ", "Vuelve a contar como hueco: ") + calls(r) + "." : L("External service: ", "Servicio externo: ") + calls(r) + L((r.calls === 1 ? " is" : " are") + " no longer a gap.", (r.calls === 1 ? " deja" : " dejan") + " de ser un hueco."); });
+      return;
+    }
+    if (action === "path") {
+      var nv = typeof navigator !== "undefined" ? navigator : null, was = b.innerHTML, told = function (ok) { b.innerHTML = "<span>" + (ok ? L("✔ Copied", "✔ Copiado") : L("Could not copy", "No se pudo copiar")) + "</span>"; setTimeout(function () { b.innerHTML = was; }, 1800); };
+      if (/✔/.test(String(was))) return;
+      if (!nv || !nv.clipboard || !nv.clipboard.writeText) { told(false); return; }
+      nv.clipboard.writeText(b.getAttribute("data-text")).then(function () { told(true); }, function () { told(false); });
       return;
     }
     if (action === "exclude") {

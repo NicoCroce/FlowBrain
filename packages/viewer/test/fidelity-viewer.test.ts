@@ -207,6 +207,23 @@ describe("Fidelity screen", () => {
     expect(v.list()).not.toContain("3 problems");
   });
 
+  it("copies where the code is as a sentence to go on writing in any AI, from the root of the project (dec. 411)", async () => {
+    const D = { brains: [{ name: "front" }, { name: "back", roots: { "repo-api": "packages/api" } }], nodes: [{ id: "back/svc-a:GET:/", n: "GET /", t: "endpoint", c: 1, at: { method: "GET", path: "/", evidence: "repo-api:src/index.ts#L64" } }], features: [], edges: [],
+      fidelity: { files: [{ ...row(1, "back/repo-api:src/index.ts", 0, [], { inputs: [0, 1], calls: [0, 1] }, [["inputs", 0, "x", "y", [], "no_reach", [{ n: "back/svc-a:GET:/" }]], ["calls", 1, "x", "y", [7], "unresolved", [{ l: 7, s: "run", c: "job.run" }]]] as unknown as T[]) }], uncertain: [], plan: dataLocal.fidelity.plan } };
+    const texts = (v: ReturnType<typeof mount>) => { v.open("__none"); return [...new Set([...v.list().matchAll(/data-action="path" data-text="([^"]*)"/g)].map((m) => m[1]))]; };
+    // Without a server too: it only needs the page.
+    expect(texts(mount(D))).toEqual(expect.arrayContaining(["In the file `packages/api/src/index.ts`: ", "In the file `packages/api/src/index.ts`, on line 64 is the endpoint `GET /`. ", "In the file `packages/api/src/index.ts`, on line 7, inside `run`: "]));
+    const es = mount(D, { lang: "es" });
+    expect(texts(es)).toContain("En el archivo `packages/api/src/index.ts`, en la línea 64, está el endpoint `GET /`. ");
+    expect(es.list()).toContain("Copiar ruta");
+    // A project made before this has no folder of its repos: the path inside the repo.
+    expect(texts(mount({ ...D, brains: dataLocal.brains }))).toContain("In the file `src/index.ts`: ");
+    const writeText = vi.fn((_: string) => Promise.resolve());
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try { es.touch({ "data-action": "path", "data-text": "En el archivo x: " }); } finally { vi.unstubAllGlobals(); }
+    expect(writeText).toHaveBeenCalledWith("En el archivo x: ");
+  });
+
   it("open, each gap says what cannot be taken for granted, where it is, what it touches and where it shows", () => {
     const v = mount(joined);
     v.open("pedidos");
@@ -235,7 +252,7 @@ describe("Fidelity screen", () => {
     const v = mount({ ...data, nodes: [...data.nodes, { id: "back/ep2", n: "y", t: "endpoint", at: { method: "GET", path: "/api/other" } }] }, { usedBy });
     v.open("pedidos");
     const route = v.list().slice(v.list().indexOf('<ol class="fd-route">'), v.list().indexOf("</ol>"));
-    const text = route.replace(/<\/li>/g, "|").replace(/<[^>]+>/g, "");
+    const text = route.replace(/<\/li>/g, "|").replace(/<[^>]+>/g, "").replace(/ +(?=\|)/g, "");
     expect(text).toBe("✓Screen /orders|✓Endpoint POST /api/orders|✓Ctl.create Ctl.ts|✓Repo.create Repo.ts:7|✕It stops here. Line 7: calls res.cookie, and which code runs was not found. It may be code of the project the index did not reach, or a method of a library.|");
     // The other endpoint, apart; what nobody calls is no start when an endpoint gets there.
     expect(v.list()).toContain("See 1 more way that gets here");

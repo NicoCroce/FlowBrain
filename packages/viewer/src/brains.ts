@@ -24,6 +24,8 @@ export interface ViewerBrain {
   code?: ViewerCode | null;
   /** Its calls, and the repos an older FlowBrain indexed (`viewerCalls`). */
   calls?: ViewerCalls;
+  /** Repo → its folder from the root of the project, for a path that can be pasted to an agent working there (dec. 411). */
+  roots?: Record<string, string>;
   /** Tables of a database description its code never queries, and the queries whose table could not be read (dec. 384). */
   leftOut?: { tables: Array<{ table: string; evidence: string }>; unread: string[] };
 }
@@ -160,7 +162,7 @@ export function brainsData(brains: ViewerBrain[], crossings: Crossing[], connect
     ...[...usesBetween.values()].sort((x, y) => (x.to + x.b < y.to + y.b ? -1 : 1)).map((u) => [u.to, u.b, "uses", u.endpoints.size] as [string, string, string, number]),
   ];
   return {
-    brains: brains.map((c, i) => ({ name: c.name, unreviewed: c.unreviewed, nodes: parts[i]!.nodes.length })),
+    brains: brains.map((c, i) => ({ name: c.name, unreviewed: c.unreviewed, nodes: parts[i]!.nodes.length, ...(c.roots ? { roots: c.roots } : {}) })),
     // Each row says which brain it is from (`c`); the ones without a code index contribute no rows.
     fidelity: parts.some((p) => p.fidelity)
       ? {

@@ -1,5 +1,5 @@
 import { readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { basename, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { type ArchitectureRules, loadArchitecture, loadExcluded, type Exclusion, type BriefExtractorReport, bringOldFormat, oldFormatNotices, readExtractorReports, readGraph, readCards, writeAtomic, secretsNotice, maskWithReport, maskSecrets,REGISTRY_FILE, warn, loadNotProduct, type Progress, lightBrain, leftOutTables, cmp, toPosix, sourcesContext, endpointContract, drift, crossDriftOf, filesFidelity, viewerCalls, viewerSymbols, CompileError, onlyInIndex, registryCrossings, answeredCalls, crossBrainUses, isRegistry, readRegistry, MAX_BRAINS, connectionsSummary, crossTraces, type Brain, type TraceSource, type LightBrain, type Contract, type Crossing, type NotProductMark, type Card, type Graph, type Registry } from "@flowbrain/core";
 import { draftDir, PENDING_SUMMARY } from "@flowbrain/indexer";
 import { writeIndex, merge, IGNORE, index, readRepo, PARSERS, slug, type ExtractorsOptions } from "@flowbrain/parsers";
@@ -496,6 +496,9 @@ async function analyzeRegistry(registry: Registry) {
     const answered = answeredCalls(ctx, x.visible.name, registry);
     x.visible.fidelity = { ...filesFidelity(ctx, { cross: cross, answered, notProduct: x.notProduct }), extractors: x.extractors, structure: viewerStructure(ctx) };
     x.visible.code = viewerSymbols(ctx);
+    // From the folder that holds `.flowbrain`, where the person's agent works; a repo beside it goes with `../`.
+    const project = basename(registry.folder) === ".flowbrain" ? dirname(registry.folder) : registry.folder, own = registry.brain(x.visible.name)?.root;
+    if (own && ctx.code) x.visible.roots = Object.fromEntries(Object.entries(ctx.code.roots).map(([repo, root]) => [repo, toPosix(relative(project, resolve(own, root)))]));
     x.visible.calls = viewerCalls(ctx);
     // And its drift, with the same rule: what another connected brain serves or calls is not drift.
     const neighbors = visibleBrains.map((v) => v.name).filter((n) => n !== x.visible.name && registry.connected(x.visible.name, n));

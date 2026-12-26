@@ -90,6 +90,8 @@ describe("flowbrain viewer --serve", () => {
     expect(r.body).not.toMatch(/<script[^>]+src=|<link[^>]+href="(?!data:)/);
     // The file on disk stays read-only: the token is never written.
     expect(await readFile(join(reg, "flowbrain.html"), "utf8")).not.toContain("FLOWBRAIN_EDITING=");
+    // Where each repo is from the root of the project, never with this machine's path (dec. 411).
+    expect(r.body).toContain(`"roots":{"${R}":"../repos/shop-api"}`);
   });
 
   it("answers the old Spanish routes as aliases of the English ones, and the agent status has its documented shape", async () => {

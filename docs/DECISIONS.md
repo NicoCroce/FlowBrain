@@ -2080,3 +2080,7 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Excluir, explicar y pedir van una vez** y valen para todos; al excluir se elige cuáles. Lo que contesta una persona (a qué método va, qué ruta llama) sigue siendo de cada problema.
    - **La tarjeta va en el primer eslabón donde al archivo le falta algo,** y los siguientes dicen que está más arriba. Los porcentajes no cambian: se une cómo se muestra, no cómo se mide.
    - **No acorta las listas:** en cuatro repos reales se unen entre 0 y 4 tarjetas. Lo que las alarga es el mismo problema en muchos archivos, y eso no se une, porque cada uno está en otro lugar.
+411. **2026-12-26 · «Copiar ruta»: dónde está el código, como una frase para seguir escribiendo en cualquier IA.** Pedido del usuario: pegarla y agregar a mano qué quiere hacer («eliminá este endpoint»).
+   - **Copia, por ejemplo:** «En el archivo `packages/server/src/index.ts`, en la línea 64, está el endpoint `GET /`.» Nombra lo que hay además de la línea, porque la línea se mueve. Va en el idioma del visor, porque el resto lo escribe la persona.
+   - **La ruta sale de la raíz del proyecto,** la carpeta que tiene `.flowbrain`, que es donde trabaja el agente; un repo de al lado va con `../`. Nunca lleva la ruta de esta computadora.
+   - **Dónde:** en Fidelidad, junto a «Ver bloque de código» y, solo con el ícono, en cada archivo y método de un hueco. Funciona también sin servidor.
