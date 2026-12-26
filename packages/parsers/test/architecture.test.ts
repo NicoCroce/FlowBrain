@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { architecture, circles, compileDir, decideArchitecture, FilesSchema, loadContext, readArchitecture, type Context } from "@flowbrain/core";
+import { architecture, circles, compileDir, decideArchitecture, defineArchitecture, FilesSchema, findNode, proposeRules, vocabulary, loadContext, readArchitecture, type Context } from "@flowbrain/core";
 import { index, writeIndex } from "../src/index.js";
 
 /** How the code holds together: cycles, layers against the project's rules and central files (dec. 398). */
@@ -198,6 +198,57 @@ describe("cycles, layers and central files", () => {
     const bad = readArchitecture([{ path: "architecture.yaml", text: "accepted:\n  - { imports: ['r:a -> r:b'] }\n  - { why: x }\n  - { imports: [a], why: x }\n" }]);
     expect(bad.accepted).toBeUndefined();
     expect(bad.malformed).toEqual([expect.stringContaining("it needs why"), expect.stringContaining("imports or cycle"), expect.stringContaining("each import is written")]);
+  });
+
+  it("proposes what the code keeps and nobody wrote, until it is a rule or a person says it is not", async () => {
+    const facts = (over: Partial<Parameters<typeof proposeRules>[0]>) => ({ repo: "r", files: [], deps: [], layer: () => "no_layer" as const, isIndex: (f: string) => f.endsWith("index.ts"), covered: () => false, ...over });
+    // Modules: always through the index, except what everybody shares.
+    const mods = ["cart", "pay", "user", "shared"], files = mods.flatMap((m) => ["index.ts", "a.ts", "b.ts", "c.ts"].map((f) => `r:src/mods/${m}/${f}`));
+    const by = ["cart", "pay", "user"].flatMap((a) => ["cart", "pay", "user"].filter((b) => b !== a).flatMap((b) => ["a", "b"].map((f) => ({ from: `r:src/mods/${a}/${f}.ts`, to: `r:src/mods/${b}/c.ts`, through: `r:src/mods/${b}/index.ts` }))));
+    const shared = ["cart", "pay", "user"].map((a) => ({ from: `r:src/mods/${a}/a.ts`, to: "r:src/mods/shared/b.ts" }));
+    expect(proposeRules(facts({ files, deps: [...by, ...shared] }))).toEqual([{ apart: "src/mods/{name}/**", index: true, except: ["src/mods/shared/**"], repo: "r", shows: { files: 12, others: 12, modules: 3 } }]);
+    expect(proposeRules(facts({ files, deps: [...by, ...shared, { from: "r:src/mods/cart/a.ts", to: "r:src/mods/pay/b.ts" }] }))).toEqual([]);
+    expect(proposeRules(facts({ files, deps: [...by, ...shared], covered: () => true }))).toEqual([]);
+    // A layer: the other way round has to be used enough for a zero to mean something.
+    const layered = (n: number) => facts({ files: [1, 2, 3].flatMap((i) => [`r:d${i}`, `r:s${i}`]), layer: ((f: string) => (f[2] === "d" ? "domain" : "logic")) as never, deps: Array.from({ length: n }, () => ({ from: "r:s1", to: "r:d1" })) });
+    expect(proposeRules(layered(10))).toEqual([{ from: ["domain"], not: ["logic"], repo: "r", shows: { files: 3, others: 10 } }]);
+    expect(proposeRules(layered(9))).toEqual([]);
+    // That the logic uses nothing of the domain, or a screen nothing of a service, is chance.
+    expect(proposeRules({ ...layered(10), deps: Array.from({ length: 10 }, () => ({ from: "r:d1", to: "r:s1" })) })).toEqual([]);
+    // In a project: the domain is used by the data and depends on it once, so that goes in `suggested`, not here.
+    const r = await load(null);
+    expect(r.proposed.map((x) => x.says)).toEqual([]);
+    // Neither an index nor a tool's file is a layer to decide.
+    await w("app/vite.config.ts", "export default {};\n");
+    expect(r.undecidedLayer).toContain(at("ring/a.ts"));
+    expect(r.undecidedLayer!.filter((f) => f.endsWith("/index.ts"))).toEqual([]);
+    expect(r.summary.undecidedLayer).toBeLessThan(r.summary.withoutLayer);
+  });
+
+  it("a rule of only one repo, what is not a rule and the project's words are read and written", () => {
+    const read = (text: string) => readArchitecture([{ path: "architecture.yaml", text }]);
+    const one = defineArchitecture("# ours\nrules: []\n", { rule: { from: ["domain"], not: ["data"], repo: "repo-x", why: "decided" } }).content;
+    expect(one).toContain("# ours");
+    expect(read(one).rules).toEqual([{ from: ["domain"], not: ["data"], repo: "repo-x", why: "decided" }]);
+    expect(read(defineArchitecture(null, { rule: { apart: "src/{name}/**", index: true, except: ["src/shared/**"] } }).content).rules).toEqual([{ apart: "src/{name}/**", index: true, except: ["src/shared/**"] }]);
+    expect(read(defineArchitecture(null, { cycles: "forbid" }).content).noCycles).toEqual(["*"]);
+    const no = defineArchitecture(one, { discard: { rule: "x", repo: "repo-x" } });
+    expect(read(no.content).discarded).toEqual([{ rule: "x", repo: "repo-x" }]);
+    expect(defineArchitecture(no.content, { discard: { rule: "x", repo: "repo-x" } }).change).toBe(false);
+    expect(defineArchitecture(no.content, { discard: { rule: "x", repo: "repo-x" }, undo: true }).content).not.toContain("discarded");
+    const words = "concepts:\n  - { name: Licencia, means: a leave, also: [Certificate], status: proposed }\n  - { name: X }\n  - { name: Y, means: y, status: maybe }\n";
+    expect(read(words).concepts).toEqual([{ name: "Licencia", means: "a leave", also: ["Certificate"], proposed: true }]);
+    expect(read(words).malformed).toEqual([expect.stringContaining("it needs name and means"), expect.stringContaining("proposed or confirmed")]);
+    expect(read(defineArchitecture(words, { concept: "Licencia", confirm: true }).content).concepts![0]).not.toHaveProperty("proposed");
+    expect(read(defineArchitecture(words, { concept: "Licencia", confirm: false }).content).concepts).toBeUndefined();
+    expect(defineArchitecture(words, { concept: "Other", confirm: true }).change).toBe(false);
+  });
+
+  it("a confirmed word comes with any search that uses one of its names", async () => {
+    await load("concepts:\n  - { name: Pedido, means: what a customer buys, also: [order, compra] }\n  - { name: Total, means: x, status: proposed }\n");
+    const c = await loadContext(join(dir, "brain")), of = (text: string) => (findNode(c, { text }) as { concepts?: Array<{ name: string }> }).concepts?.map((x) => x.name);
+    expect([of("orders by customer"), of("compras"), of("Pedido"), of("total"), of("border")]).toEqual([["Pedido"], ["Pedido"], ["Pedido"], undefined, undefined]);
+    expect(vocabulary(c).features).toEqual([{ name: "feat-totals", folders: ["repo-api:src/data/"], tables: [] }]);
   });
 
   it("a rule that cannot be read or applies to nothing says so", async () => {

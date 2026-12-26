@@ -1,6 +1,6 @@
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { ARCHITECTURE_FILE, architecture, brainFileParts, decideArchitecture, importKey, type ArchitectureDecision, writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, IS_PRODUCT, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecsStatus, unconfirmCase, decideFinding, type RuleResult, markCaseProblem, markManualTest, markSpecProblem, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, REGISTRY_FILE, interpretRegistry, externalOf, externalCalls, markExternal, removeLibrary, type Brain, type Context, type Registry } from "@flowbrain/core";
+import { ARCHITECTURE_FILE, architecture, brainFileParts, CYCLES_RULE, decideArchitecture, defineArchitecture, importKey, type ArchitectureDecision, writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, IS_PRODUCT, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecsStatus, unconfirmCase, decideFinding, type RuleResult, markCaseProblem, markManualTest, markSpecProblem, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, REGISTRY_FILE, interpretRegistry, externalOf, externalCalls, markExternal, removeLibrary, type Brain, type Context, type Registry } from "@flowbrain/core";
 import { compileDirWithViewer } from "@flowbrain/viewer";
 import { saidKey } from "./questions.js";
 
@@ -24,6 +24,12 @@ export type Edit =
    * `rule` (without it, against the usual direction) or a `cycle`. A null `why` takes it back.
    */
   | { type: "architecture"; brain: string; imports?: string[]; rule?: string; cycle?: string[]; why: string | null }
+  /**
+   * What a person decides about something proposed, in `architecture.yaml` (dec. 406): `rule` (as FlowBrain words it, of what it
+   * proposes or of what goes against the usual direction) becomes one, with its `why`, or is not one (`undo`: propose it again);
+   * a `concept` the agent proposed is right, or goes.
+   */
+  | { type: "define"; brain: string; rule?: string; repo?: string; concept?: string; decision: "yes" | "no" | "undo"; why?: string }
   /** Declare the path of an HTTP call that the index saw but could not route. */
   | { type: "http"; brain: string; file: string; line: number; method: string; path: string }
   /** Declare which method a call goes to that the index could not attribute. */
@@ -319,6 +325,46 @@ export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
     }
     if (change) await compileDirWithViewer(c.root);
     return { written: rel(next[0]?.[0] ?? target), change, missingReindex: false, message: !change ? "Nothing changed: it was already like that." : why === null ? `It is pending again. Brain ${c.name} was recompiled.` : `It stays as it is, and the reason is written down. Brain ${c.name} was recompiled.` };
+  }
+
+  if (ed.type === "define") {
+    const text = (v: unknown) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "");
+    const why = text(ed.why), rule = text(ed.rule), concept = text(ed.concept);
+    if (!rule === !concept || !["yes", "no", "undo"].includes(ed.decision) || (ed.repo !== undefined && typeof ed.repo !== "string")) throw invalid("either a rule or a concept is needed, and what was decided about it");
+    if (why.length > 1000) throw invalid("the reason goes up to 1000 characters");
+    const target = await pathInside(c.root, ARCHITECTURE_FILE), current = await readFile(target, "utf8").catch(() => null);
+    let r: { content: string; change: boolean };
+    try {
+      if (concept) {
+        // The agent may have written it in a repo's file: there it is decided.
+        const file = (await brainFileParts(c.root, ARCHITECTURE_FILE)).find((x) => defineArchitecture(x.text, { concept, confirm: false }).change)?.path;
+        if (!file) throw new Error(`no such concept: ${concept}`);
+        const at = await pathInside(c.root, file);
+        r = defineArchitecture(await readFile(at, "utf8"), { concept, confirm: ed.decision === "yes" });
+        if (r.change) {
+          await writeAtomic(at, r.content);
+          await compileDirWithViewer(c.root);
+        }
+        return { written: rel(at), change: r.change, missingReindex: false, message: r.change ? `Saved in ${c.name}.` : "Nothing changed: it was already like that." };
+      }
+      if (ed.decision !== "undo") {
+        const now = architecture(ctx), manyRepos = ctx.graph.nodes.filter((n) => n.type === "repo").length > 1;
+        const known = now.proposed.find((x) => x.says === rule && (!("repo" in x) || ed.repo === undefined || x.repo === ed.repo));
+        const habit = now.suggested.find((x) => `${x.from} must not depend on ${x.not}` === rule);
+        if (!known && !habit) throw new Error(`FlowBrain is not proposing that rule: ${rule}`);
+        const only = known && "repo" in known && manyRepos ? { repo: known.repo } : {};
+        r = ed.decision === "no" ? defineArchitecture(current, { discard: { rule, ...only } })
+          : rule === CYCLES_RULE ? defineArchitecture(current, { cycles: "forbid" })
+          : defineArchitecture(current, { rule: { ...(known && "repo" in known ? { ...(known.apart ? { apart: known.apart } : { from: known.from!, not: known.not! }), ...(known.index ? { index: true } : {}), ...(known.except ? { except: known.except } : {}) } : { from: [habit!.from], not: [habit!.not] }), ...only, ...(why ? { why } : {}) } });
+      } else r = defineArchitecture(current, { discard: { rule, ...(ed.repo ? { repo: ed.repo } : {}) }, undo: true });
+    } catch (err) {
+      throw invalid((err as Error).message);
+    }
+    if (r.change) {
+      await writeAtomic(target, r.content);
+      await compileDirWithViewer(c.root);
+    }
+    return { written: rel(target), change: r.change, missingReindex: false, message: r.change ? `Saved in ${c.name}.` : "Nothing changed: it was already like that." };
   }
 
   const { e, file: sourceFile, repo } = structureOf(ctx, ed.file);

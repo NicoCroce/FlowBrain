@@ -3,6 +3,7 @@ import { cmp, cmpTuple } from "../canonical.js";
 import { ENDPOINT_REF, VERBS, normalizePath, type Status, type GraphEdge, type GraphNode, type Verb } from "../schema.js";
 import type { Context } from "./context.js";
 import { adjust, nodeConf, endpointsOf, PROJECTIONS, project, tokens, type WithBudget, type Item, type Projection } from "./projection.js";
+import { conceptsIn } from "./vocabulary.js";
 import { searchWords, type WordSearch } from "./words.js";
 
 export class QueryError extends Error {
@@ -187,7 +188,9 @@ export function findNode(ctx: Context, p: FindParams) {
   const symbols = found.slice(0, limit);
   const total = matches.length;
   const nodes = matches.slice(0, limit).map(({ n, extra }) => project(ctx, n, projection, extra));
-  const base = { query: { limit: limit, projection: projection, text: p.text, types: p.types ?? [] }, tool: "find_node" as const, ...(words ? { words } : {}), nodes: nodes, total };
+  // The project may call it otherwise in the code: the answer says how.
+  const concepts = conceptsIn(ctx, p.text);
+  const base = { query: { limit: limit, projection: projection, text: p.text, types: p.types ?? [] }, tool: "find_node" as const, ...(words ? { words } : {}), ...(concepts.length ? { concepts } : {}), nodes: nodes, total };
   if (!found.length) return adjust(base, budget);
   // Symbols enter the budget first: they are one line each; then the nodes are trimmed.
   const r = adjust({ ...base, symbols: symbols, totalSymbols: found.length }, budget);

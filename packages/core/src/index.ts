@@ -23,6 +23,8 @@ export * from "./changed-since.js";
 export * from "./engine/path.js";
 export * from "./engine/searches.js";
 export * from "./engine/structure.js";
+export * from "./engine/proposals.js";
+export * from "./engine/vocabulary.js";
 export * from "./engine/evaluate.js";
 export * from "./screens.js";
 export * from "./components.js";

@@ -20,7 +20,7 @@ function mount(data: Record<string, unknown>, lang: "en" | "es" = "en", editing:
 const X = "back/repo-a:src/x.ts", Y = "repo-a:src/index.ts";
 const empty = { rules: [], bad: [], v: [], cy: [], l: [], sg: [], ce: [], none: 0, blind: {} };
 const brain = {
-  ...empty, c: 1, none: 3, blind: { cs: 4 },
+  ...empty, c: 1, none: 9, un: ["repo-a:a.ts", "repo-a:b.ts", "repo-a:c.ts"], blind: { cs: 4 },
   rules: [{ f: ["domain"], t: ["data"], n: 5, v: 1, w: "no <db>", s: "domain must not depend on data" }, { a: "src/{name}/**", i: 1, n: 0, v: 0 }], bad: ["architecture.yaml: rule 3: bad"],
   v: [{ r: 0, e: [X, 7, "repo-a:src/db.ts"], l: ["domain", "data"], t: 1 }],
   cy: [
@@ -47,7 +47,7 @@ describe("Architecture screen", () => {
     expect(en).toContain("this index does not say. Reindex the repo");
     expect(en).toContain("applies to no file");
     expect(en).toContain("back/architecture.yaml: rule 3: bad");
-    expect(en).toContain("3 files have no layer");
+    expect(en).toContain("3 files have a layer nobody decided");
     expect(en).toContain("4 .cs");
     expect(en).toContain('1 <span class="ar-broken"');
     expect(es.replace(/<pre[\s\S]*?<\/pre>/g, "")).not.toMatch(/must not depend|Import cycle|Only types/);
@@ -168,6 +168,34 @@ describe("Architecture screen", () => {
       expect(JSON.parse(post.mock.calls[2]![1].body).cycle).toEqual(["repo-a:src/x.ts", "repo-a:src/index.ts"]);
       expect(v.page()).toContain(">legacy</textarea>");
       expect(v.pending(() => true)).toBe(3);
+    });
+
+    it("proposes rules, layers and words, and each one is decided or taken to the agent", async () => {
+      const w = copied(), reload = vi.fn(), post = vi.fn((_: string, _o: { body: string }) => Promise.resolve({ ok: true, json: () => Promise.resolve({ written: "back/architecture.yaml" }) }));
+      vi.stubGlobal("fetch", post); vi.stubGlobal("location", { reload });
+      const more = { pr: [{ s: "domain must not depend on logic", p: "back/repo-a", f: ["domain"], t: ["logic"], n: 62, o: 361 }, { s: "cycles: forbid", cy: 1, n: 80, o: 300 }], dis: [{ rule: "old one" }], un: ["repo-a:src/odd.ts"], co: [{ n: "Licencia", m: "a leave", al: ["Certificate"], p: 1 }, { n: "Recibo", m: "a <payslip>" }], vo: { features: [{ name: "Mis licencias", folders: ["repo-a:src/Certificates"], tables: ["certificados"] }], sameName: [{ name: "Fee", files: ["back/repo-a:src/a/fee.ts", "repo-a:src/b/fee.ts"] }] }, repos: 1 };
+      const with2 = () => { const d = fresh(); Object.assign(d.structure[1]!, more); return d; };
+      const v = mount(with2(), "es", { token: "t" }), p = v.page();
+      for (const t of ["Lo que falta definir", "Ninguno de los 62 archivos de Dominio importa a Lógica; al revés hay 361 imports.", "Sin ciclos de imports", "1 propuesta que descartaste", "1 archivo no dice", "Tu agente propuso estas", "También se llama: Certificate", "1 palabra definida", "a &#60;payslip&#62;"]) expect(p).toContain(t);
+      expect(v.pending(() => true)).toBe(3); // A proposal is not pending.
+      v.press({ "data-action": "words", "data-k": "words" });
+      await vi.waitFor(() => expect(w).toHaveBeenCalledTimes(1));
+      for (const t of ["Do not change anything until I answer", "- Mis licencias: code in repo-a:src/Certificates; tables certificados", "- Fee: repo-a:src/a/fee.ts, repo-a:src/b/fee.ts", "- Licencia (not confirmed): a leave Also: Certificate", "Renaming code is not part of this"]) expect(w.mock.calls[0]![0]).toContain(t);
+      v.press({ "data-action": "layers", "data-k": "layers" });
+      await vi.waitFor(() => expect(w).toHaveBeenCalledTimes(2));
+      expect(w.mock.calls[1]![0]).toContain("- repo-a:src/odd.ts");
+      v.press({ "data-action": "rule-yes", "data-k": "p:1:0" });
+      expect(v.page()).toContain("el código ya funciona así</textarea>");
+      v.press({ "data-action": "rule-save", "data-k": "p:1:0" });
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+      for (const [action, k] of [["rule-no", "p:1:1"], ["rule-undo", "d:1:0"], ["word-yes", "w:1:0"], ["rule-save", "h:4"]] as const) { const n = reload.mock.calls.length; v.press({ "data-action": action, "data-k": k }); await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(n + 1)); }
+      expect(post.mock.calls.map((c) => { const { type, brain: b, why, ...rest } = JSON.parse(c[1].body); return rest; })).toEqual([
+        { decision: "yes", rule: "domain must not depend on logic", repo: "repo-a" }, { decision: "no", rule: "cycles: forbid" }, { decision: "undo", rule: "old one" }, { decision: "yes", concept: "Licencia" }, { decision: "yes", rule: "domain must not depend on entry" },
+      ]);
+      // Without a server it is only shown, with how to write it.
+      const still = mount(with2()).page();
+      expect(still).toContain("- { from: [domain], not: [logic] }");
+      expect(still).not.toContain('data-action="rule-yes"');
     });
 
     it("says what changed since the request was copied", () => {

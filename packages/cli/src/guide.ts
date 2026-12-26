@@ -786,7 +786,8 @@ ${ENGINES_HOW.split("\n").map((l) => (l ? `   ${l}` : l)).join("\n")}
    \`cycles\` is \`forbid\`, \`allow-index\` (the project accepts the cycles only an index file closes) or \`allow\` (all of
    them): what is accepted stops being pending in the viewer, so only write an \`allow\` that a person decided.
    \`accepted\` lists what a person left as it is, with the reason (the viewer writes it): never add, change or remove one on
-   your own, not even when studying the repo from scratch.
+   your own, not even when studying the repo from scratch. The same goes for \`discarded\` (proposals a person said are not
+   rules) and \`concepts\` (the project's words): both live in the brain's \`architecture.yaml\`, which this study does not touch.
 
    \`\`\`yaml
    version: 1

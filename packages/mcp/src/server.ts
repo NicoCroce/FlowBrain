@@ -246,7 +246,7 @@ const RANK: Record<string, number> = { exact: 5, prefix: 4, contains: 3, column:
 const changed = (ctx: Context) => (ctx.code ? changedRepos(ctx.code) : []);
 
 type Found = ReturnType<typeof findNode> & { symbols?: Array<{ match?: string }>; totalSymbols?: number };
-const isEmpty = (r: Found) => !r.total && !r.totalSymbols;
+const isEmpty = (r: Found) => !r.total && !r.totalSymbols && !r.concepts?.length;
 
 /** The searches of several brains as one: the best matches first and, among equals, one from each brain in turn. The limit asked for still holds, and `total` counts them all. */
 export function mergeSearches(all: Array<{ brain: string; r: Found }>): Record<string, unknown> {
@@ -256,15 +256,18 @@ export function mergeSearches(all: Array<{ brain: string; r: Found }>): Record<s
       .sort((a, b) => b.rank - a.rank || a.i - b.i)
       .slice(0, all[0]!.r.query.limit)
       .map((y) => y.x);
-  const { words: _w, symbols: _s, totalSymbols: _t, ...first } = all[0]!.r;
+  const { words: _w, symbols: _s, totalSymbols: _t, concepts: _c, ...first } = all[0]!.r;
   const symbols = merged((r) => r.symbols ?? []);
   const empty = all.every((x) => isEmpty(x.r));
   const words = all.map((x) => x.r.words).filter((w) => w !== undefined);
   // A word is missing only if no brain has it; the similar ones, from all of them.
   const unmatched = words.length === all.length ? (words[0]!.unmatched ?? []).filter((u) => words.every((w) => w.unmatched?.some((x) => x.word === u.word))).map((u) => ({ ...u, similar: [...new Set(words.flatMap((w) => w.unmatched?.find((x) => x.word === u.word)?.similar ?? []))] })) : [];
   const hint = words.find((w) => w.hint)?.hint;
+  // Each brain defines its own words: the same one may mean something else in another.
+  const concepts = all.flatMap(({ brain, r }) => (r.concepts ?? []).map((x) => ({ ...x, brain })));
   return {
     ...first,
+    ...(concepts.length ? { concepts } : {}),
     ...(words.length ? { words: { searched: words[0]!.searched, ...(unmatched.length ? { unmatched } : {}), ...(hint && (unmatched.length || empty) ? { hint } : {}) } } : {}),
     nodes: merged((r) => r.nodes),
     total: all.reduce((n, x) => n + x.r.total, 0),
@@ -374,7 +377,7 @@ export function createServer(get: () => Promise<Context>, multi?: Multi, log?: S
     "find_node",
     {
       description:
-        "Searches graph nodes (services, repos, tables, features, endpoints, screens) by id, name or alias, and also inside the name and in the text of their page. It also returns `symbols`: classes, methods and functions in the code with that name, with their `repo:path#Ln`. Exact > prefix > contains > fuzzy > text. A phrase nothing is named after (\"refund order\") is searched word by word (`match: words`, with the `words` each result matched); `words.unmatched` says which ones appear nowhere, with `similar` ones that do: search again with those or with the word the code would use.",
+        "Searches graph nodes (services, repos, tables, features, endpoints, screens) by id, name or alias, and also inside the name and in the text of their page. It also returns `symbols`: classes, methods and functions in the code with that name, with their `repo:path#Ln`. Exact > prefix > contains > fuzzy > text. A phrase nothing is named after (\"refund order\") is searched word by word (`match: words`, with the `words` each result matched); `words.unmatched` says which ones appear nowhere, with `similar` ones that do: search again with those or with the word the code would use. `concepts` brings the words this project defined for what you searched: what each one means and its other names (search those too, and use `name` in new code).",
       inputSchema: {
         text: z.string().min(1),
         types: z.array(z.string()).optional().describe("filter by node type, e.g. [\"svc\", \"endpoint\"]; \"symbol\" for code symbols only"),
@@ -460,7 +463,7 @@ export function createServer(get: () => Promise<Context>, multi?: Multi, log?: S
     "architecture",
     {
       description:
-        "How the code of a brain holds together, from its imports: `violations` of the layer rules the project declares (`architecture.yaml`), `cycles` of files that import each other (`example`: a short one, import by import; `cut`: imports that undo it; `onlyTypes`: harmless when it runs; `onlyThrough`: only those index files close it, import the file itself), `layers` (which depends on which), `suggested` (dependencies against the project's own habit: not a rule, ask a person) and `central` (the files most of the code leans on). What carries `accepted` was left as it is by a person, for that reason: do not fix it nor copy it elsewhere. Ask it before adding a dependency between layers or modules, and before changing a file of `central`.",
+        "How the code of a brain holds together, from its imports: `violations` of the layer rules the project declares (`architecture.yaml`), `cycles` of files that import each other (`example`: a short one, import by import; `cut`: imports that undo it; `onlyTypes`: harmless when it runs; `onlyThrough`: only those index files close it, import the file itself), `layers` (which depends on which), `suggested` (dependencies against the project's own habit: not a rule, ask a person) and `central` (the files most of the code leans on). What carries `accepted` was left as it is by a person, for that reason: do not fix it nor copy it elsewhere. `proposed` are rules nobody wrote and the code keeps today: follow them, but only a person makes one a rule. Ask it before adding a dependency between layers or modules, and before changing a file of `central`.",
       inputSchema: {
         repo: z.string().min(1).optional().describe("only one repo (`repo-x`); by default, all those of the brain"),
         ...budget,

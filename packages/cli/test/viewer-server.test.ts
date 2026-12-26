@@ -388,5 +388,25 @@ describe("flowbrain viewer --serve", () => {
     expect(await readFile(own, "utf8")).not.toContain("by hand");
     expect((await decide({ why: null })).json).toMatchObject({ change: false });
     expect((await check()).code).toBe(1);
+
+    // What is proposed: made a rule or not, and the words the agent proposed (dec. 406).
+    await rm(own);
+    for (let i = 0; i < 10; i++) await w(`repos/shop-api/src/services/s${i}.service.ts`, [`import { price } from "../domain/price";`, `export const s${i} = () => price;`]);
+    for (const x of ["tax", "cost", "price"]) await w(`repos/shop-api/src/domain/${x}.ts`, [`export const ${x} = 1;`]);
+    expect((await execute(["brains", "apply", "--root", reg], {}, dir)).code).toBe(0);
+    const proposed = async () => (JSON.parse((await execute(["architecture", "--root", join(reg, "shop")], {}, dir)).stdout) as { proposed: Array<{ says: string }> }).proposed.map((x) => x.says);
+    const define = (body: Record<string, unknown>) => httpRequest("POST", "/api/edit", { body: { type: "define", brain: "shop", ...body } }), layered = "domain must not depend on logic";
+    expect(await proposed()).toContain(layered);
+    for (const bad of [{ decision: "yes" }, { rule: "data must not depend on domain", decision: "yes" }, { rule: layered, decision: "maybe" }, { concept: "Nope", decision: "yes" }]) expect((await define(bad)).status).toBe(400);
+    expect((await define({ rule: layered, decision: "no" })).json).toMatchObject({ change: true, written: "shop/architecture.yaml" });
+    expect(await proposed()).not.toContain(layered);
+    expect((await define({ rule: layered, decision: "undo" })).json).toMatchObject({ change: true });
+    expect((await define({ rule: layered, decision: "yes", why: "on purpose" })).json).toMatchObject({ change: true });
+    expect(await readFile(brain, "utf8")).toContain("why: on purpose");
+    expect(await proposed()).not.toContain(layered);
+    expect((await check()).code).toBe(0);
+    await writeFile(own, "concepts:\n  - { name: Precio, means: what it costs, also: [price], status: proposed }\n");
+    expect((await define({ concept: "Precio", decision: "yes" })).json).toMatchObject({ change: true });
+    expect((await execute(["search", "price", "--root", join(reg, "shop")], {}, dir)).stdout).toContain("what it costs");
   }, 60_000);
 });

@@ -1,7 +1,8 @@
 import { isMap, isSeq, parseDocument, YAMLSeq } from "yaml";
+import { architectureOf } from "../architecture.js";
 import { cmp } from "../canonical.js";
 import { IS_TEST } from "../features.js";
-import { LAYERS, layerOf, NO_LAYER, type Layer } from "../layers.js";
+import { LAYERS, layerOf, layerOrigin, NO_LAYER, type Layer } from "../layers.js";
 import { parseLegacyYaml } from "../legacy-yaml.js";
 import { normalizeEol } from "../paths.js";
 import { eolOf, withEol } from "../platform.js";
@@ -9,6 +10,7 @@ import { brainFileParts } from "../repo-files.js";
 import { isWithin } from "../schema.js";
 import { index } from "./code.js";
 import type { Context } from "./context.js";
+import { proposeRules, type ProposedRule } from "./proposals.js";
 import { QueryError } from "./tools.js";
 
 /**
@@ -33,7 +35,7 @@ export interface ArchitectureRule {
   /** `false`: importing only types is allowed. */
   types?: boolean;
   why?: string;
-  /** Only for the files of this repo: the rule is written in its folder. */
+  /** Only for the files of this repo: the rule is written in its folder, or says it. */
   repo?: string;
 }
 export interface ArchitectureRules {
@@ -44,7 +46,27 @@ export interface ArchitectureRules {
   okCycles?: Array<{ repo: string; only: "all" | "index" }>;
   /** What a person decided to leave as it is, with the reason (dec. 405). */
   accepted?: Accepted[];
+  /** Proposals a person said are not rules: they are not proposed again (dec. 406). */
+  discarded?: Discarded[];
+  /** The project's words: what each one means and how else it is called (dec. 406). */
+  concepts?: Concept[];
   malformed: string[];
+}
+
+/** `rule` as FlowBrain words it (or `cycles: forbid`); `repo`: only there. */
+export interface Discarded {
+  rule: string;
+  repo?: string;
+}
+/**
+ * A word of the business: what it means here and the other names the code, the tables or the screens give it. `proposed`: the
+ * agent wrote it and nobody confirmed it yet, so no answer uses it.
+ */
+export interface Concept {
+  name: string;
+  means: string;
+  also?: string[];
+  proposed?: true;
 }
 
 /**
@@ -82,7 +104,7 @@ export function readArchitecture(parts: Array<{ path: string; text: string }>): 
   const out: ArchitectureRules = { rules: [], noCycles: [], malformed: [] };
   for (const { path, text } of parts) {
     const repo = /^repos\/([^/]+)\//.exec(path)?.[1];
-    let doc: { rules?: unknown; cycles?: unknown; accepted?: unknown } | null;
+    let doc: { rules?: unknown; cycles?: unknown; accepted?: unknown; discarded?: unknown; concepts?: unknown } | null;
     try {
       doc = parseLegacyYaml(text) as typeof doc;
     } catch (e) {
@@ -96,7 +118,7 @@ export function readArchitecture(parts: Array<{ path: string; text: string }>): 
     (Array.isArray(doc?.rules) ? (doc.rules as Array<Record<string, unknown> | null>) : []).forEach((r, i) => {
       const list = (v: unknown) => [v].flat().filter((x): x is string => typeof x === "string" && !!x.trim()).map((x) => x.trim());
       const from = list(r?.["from"]), not = list(r?.["not"]), apart = list(r?.["apart"])[0], except = list(r?.["except"]);
-      const unknown = Object.keys(r ?? {}).filter((k) => !["from", "not", "apart", "except", "index", "types", "why"].includes(k));
+      const unknown = Object.keys(r ?? {}).filter((k) => !["from", "not", "apart", "except", "index", "types", "why", "repo"].includes(k));
       const word = [...from, ...not].find((x) => !isLayer(x) && !/[/*:]/.test(x));
       const problem =
         unknown.length ? `unknown field ${unknown.join(", ")}`
@@ -112,7 +134,7 @@ export function readArchitecture(parts: Array<{ path: string; text: string }>): 
           ...(r?.["index"] === true ? { index: true } : {}),
           ...(r?.["types"] === false ? { types: false } : {}),
           ...(typeof r?.["why"] === "string" ? { why: r["why"].trim() } : {}),
-          ...(repo ? { repo } : {}),
+          ...(repo ?? list(r?.["repo"])[0] ? { repo: repo ?? list(r?.["repo"])[0]! } : {}),
         });
     });
     if (doc?.accepted !== undefined && !Array.isArray(doc.accepted)) out.malformed.push(`${path}: accepted must be a list`);
@@ -126,6 +148,18 @@ export function readArchitecture(parts: Array<{ path: string; text: string }>): 
         : null;
       if (problem) out.malformed.push(`${path}: accepted ${i + 1}: ${problem}`);
       else (out.accepted ??= []).push({ ...(imports.length ? { imports, ...(rule ? { rule } : {}) } : { cycle }), why: why! });
+    });
+    const some = (k: "discarded" | "concepts") => {
+      if (doc?.[k] !== undefined && doc[k] !== null && !Array.isArray(doc[k])) out.malformed.push(`${path}: ${k} must be a list`);
+      return Array.isArray(doc?.[k]) ? (doc[k] as Array<Record<string, unknown> | null>) : [];
+    };
+    const word = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
+    for (const x of some("discarded")) if (word(x?.["rule"])) (out.discarded ??= []).push({ rule: word(x!["rule"]), ...(word(x!["repo"]) ? { repo: word(x!["repo"]) } : {}) });
+    some("concepts").forEach((x, i) => {
+      const name = word(x?.["name"]), means = word(x?.["means"]), also = [x?.["also"]].flat().map(word).filter(Boolean), status = x?.["status"];
+      if (!name || !means) out.malformed.push(`${path}: concept ${i + 1}: it needs name and means`);
+      else if (status !== undefined && status !== "proposed" && status !== "confirmed") out.malformed.push(`${path}: concept ${name}: status is proposed or confirmed`);
+      else (out.concepts ??= []).push({ name, means, ...(also.length ? { also } : {}), ...(status === "proposed" ? { proposed: true as const } : {}) });
     });
   }
   return out;
@@ -174,6 +208,55 @@ export function decideArchitecture(text: string | null, d: ArchitectureDecision)
   }
   list.items.push(doc.createNode("cycle" in d ? { cycle: d.cycle, why: d.why } : { imports: d.imports, ...(d.rule ? { rule: d.rule } : {}), why: d.why }));
   return { content: withEol(doc.toString({ lineWidth: 0 }), eol), change: true };
+}
+
+export type RuleToWrite = Pick<ArchitectureRule, "from" | "not" | "apart" | "index" | "except" | "why" | "repo">;
+/**
+ * Writes what a person decided about something FlowBrain or the agent proposed: a rule (or `cycles: forbid`) to declare, a
+ * proposal that is not a rule (`undo`: propose it again), or a concept to confirm or take out. Text to text, keeping the comments.
+ */
+export function defineArchitecture(text: string | null, d: { rule: RuleToWrite } | { cycles: "forbid" } | { discard: Discarded; undo?: boolean } | { concept: string; confirm: boolean }): { content: string; change: boolean } {
+  const eol = eolOf(text ?? ""), previous = normalizeEol(text ?? "version: 1\n");
+  const doc = parseDocument(previous, { version: "1.2", schema: "core" });
+  if (doc.errors.length) throw new Error(`${ARCHITECTURE_FILE}: invalid YAML (${doc.errors[0]!.message.split("\n")[0]}); fix it before deciding`);
+  const listOf = (k: string): YAMLSeq => {
+    const had: unknown = doc.get(k, true);
+    if (isSeq(had)) return had;
+    if (had !== undefined && had !== null && (had as { value?: unknown }).value !== null) throw new Error(`${ARCHITECTURE_FILE}: ${k} must be a list; fix it before deciding`);
+    const seq = new YAMLSeq();
+    doc.set(k, seq);
+    return seq;
+  };
+  const done = () => ({ content: withEol(doc.toString({ lineWidth: 0 }), eol), change: true }), same = { content: text ?? previous, change: false };
+  if ("cycles" in d) {
+    if (doc.get("cycles") === d.cycles) return same;
+    doc.set("cycles", d.cycles);
+    return done();
+  }
+  if ("rule" in d) {
+    const { from, not, apart, index: byIndex, except, repo, why } = d.rule;
+    const seq = listOf("rules");
+    seq.flow = false;
+    seq.items.push(doc.createNode({ ...(apart ? { apart } : { from, not }), ...(byIndex ? { index: true } : {}), ...(except?.length ? { except } : {}), ...(repo ? { repo } : {}), ...(why ? { why } : {}) }));
+    return done();
+  }
+  const key = "concept" in d ? "concepts" : "discarded", seq: unknown = doc.get(key, true);
+  const at = isSeq(seq) ? seq.items.findIndex((x) => isMap(x) && ("concept" in d ? String(x.get("name")).trim() === d.concept : x.get("rule") === d.discard.rule && (x.get("repo") ?? undefined) === d.discard.repo)) : -1;
+  if ("concept" in d && d.confirm) {
+    const x = at < 0 ? null : (seq as YAMLSeq).items[at];
+    if (!isMap(x) || x.get("status") !== "proposed") return same;
+    x.delete("status");
+    return done();
+  }
+  if ("concept" in d || d.undo) {
+    if (at < 0) return same;
+    (seq as YAMLSeq).items.splice(at, 1);
+    if (!(seq as YAMLSeq).items.length) doc.delete(key);
+    return done();
+  }
+  if (at >= 0) return same;
+  listOf(key).items.push(doc.createNode(d.discard));
+  return done();
 }
 
 /** A path with `*` and `**` over `repo:path` (or over the path of any repo, if it names none). `{name}` is one folder or file, captured. */
@@ -346,7 +429,8 @@ export interface ArchitectureParams {
   budget_tokens?: number | null;
 }
 
-const said = (r: ArchitectureRule) => `${r.apart ? `${r.apart}: apart from each other` : `${r.from!.join(", ")} must not depend on ${r.not!.join(", ")}`}${r.index ? ", except through their index" : ""}`;
+export const CYCLES_RULE = "cycles: forbid";
+const said = (r: Pick<ArchitectureRule, "from" | "not" | "apart" | "index">) => `${r.apart ? `${r.apart}: apart from each other` : `${r.from!.join(", ")} must not depend on ${r.not!.join(", ")}`}${r.index ? ", except through their index" : ""}`;
 
 export function architecture(ctx: Context, p: ArchitectureParams = {}) {
   const ix = index(ctx);
@@ -467,7 +551,7 @@ export function architecture(ctx: Context, p: ArchitectureParams = {}) {
     metCycles.add(x);
     c.accepted = x.why;
   }
-  const counted = rules.map((r, rule) => {
+  const matched = rules.map((r) => {
     const side = (xs: string[]) => {
       const names = new Set(xs.filter(isLayer)), paths = xs.filter((x) => !isLayer(x)).map(pathMatcher);
       return (f: string) => names.has(layer.get(f)!) || paths.some((m) => m(f));
@@ -476,12 +560,16 @@ export function architecture(ctx: Context, p: ArchitectureParams = {}) {
     const group = r.apart ? pathMatcher(r.apart) : null, from = side(r.from ?? []), not = side(r.not ?? []);
     let applies = 0;
     for (const [f] of mine) if (!out(f) && (group ? group(f) : from(f))) applies++;
-    const breaks = (d: Dep) => {
+    const breaks = (d: Pick<Dep, "from" | "to">) => {
       if (!group) return from(d.from) && not(d.to);
       const a = group(d.from), b = group(d.to);
       return !!a && !!b && a.join("/") !== b.join("/");
     };
-    const mineBroken = all.filter((d) => !(d.types && r.types === false) && !(r.index && (d.through || passesOn(d.to))) && !out(d.from) && !out(d.to) && breaks(d));
+    return { applies, breaks: (d: Pick<Dep, "from" | "to">) => !out(d.from) && !out(d.to) && breaks(d) };
+  });
+  const counted = rules.map((r, rule) => {
+    const { applies, breaks } = matched[rule]!;
+    const mineBroken = all.filter((d) => !(d.types && r.types === false) && !(r.index && (d.through || passesOn(d.to))) && breaks(d));
     const found = mineBroken.map((d) => ({ rule, ev: evOf(d), to: d.to, ...(d.types ? { types: true as const } : {}), ...(d.through ? { through: d.through } : {}), ...acceptedImport(said(r), d) }));
     violations.push(...found);
     const left = found.filter((v) => v.accepted === undefined).length;
@@ -501,6 +589,22 @@ export function architecture(ctx: Context, p: ArchitectureParams = {}) {
     return other >= 10 && b.imports * 10 <= other
       ? [{ from: b.from, not: b.to, against: b.imports, otherWay: other, ev: all.filter((d) => layer.get(d.from) === b.from && layer.get(d.to) === b.to).map((d) => ({ ev: evOf(d), to: d.to, ...acceptedImport("", d) })) }]
       : [];
+  });
+
+  // ---------- what the code already does and nobody wrote ----------
+  const repos = [...new Set(mine.map(([f]) => repoOf(f)))];
+  const isDiscarded = (rule: string, repo?: string) => !!declared.discarded?.some((x) => x.rule === rule && (x.repo === undefined || repo === undefined || x.repo === repo));
+  const proposed: Array<(ProposedRule | { cycles: "forbid"; shows: ProposedRule["shows"] }) & { says: string }> = repos.flatMap((repo) =>
+    proposeRules({
+      repo, files: mine.map(([f]) => f).filter((f) => repoOf(f) === repo), layer: (f) => layer.get(f) ?? layerOf(f), deps: [...real].flatMap(([f, ds]) => (repoOf(f) === repo ? ds : [])), isIndex: passesOn,
+      covered: (from, to, apart) => matched.some((m, i) => !!rules[i]!.apart === apart && m.breaks({ from, to })),
+    }).map((r) => ({ ...r, says: said(r) })).filter((r) => !isDiscarded(r.says, repo)));
+  if (!p.repo && all.length >= 50 && !live.length && repos.every((r) => cyclesOf(declared, r) === null) && !isDiscarded(CYCLES_RULE)) proposed.push({ cycles: "forbid", says: CYCLES_RULE, shows: { files: mine.length, others: all.length } });
+  // Without a layer, and it is not on purpose: neither the profile says so, nor is it an index or a tool's file.
+  const undecided = mine.map(([f]) => f).filter((f) => {
+    if (layer.get(f) !== NO_LAYER || layerOrigin(f) === "profile" || passesOn(f)) return false;
+    const path = f.slice(f.indexOf(":") + 1);
+    return !architectureOf(path, { symbols: ix.structure.get(f)!.symbols, layer: NO_LAYER, exists: (x) => known.has(`${repoOf(f)}:${x}`) });
   });
 
   const stale = decided.flatMap((x) => (x.cycle ? (metCycles.has(x) ? [] : [`cycle of ${x.cycle.join(", ")}`]) : x.imports!.filter((i) => !met.has(`${x.rule ?? ""}\n${i}`))));
@@ -528,6 +632,8 @@ export function architecture(ctx: Context, p: ArchitectureParams = {}) {
       forbiddenCycles: forbidden.length,
       ...(declared.okCycles || accepted.length ? { acceptedCycles: accepted.length } : {}),
       withoutLayer: noLayer,
+      undecidedLayer: undecided.length,
+      proposed: proposed.length,
     },
     rules: counted,
     ...(declared.noCycles.length ? { noCycles: declared.noCycles } : {}),
@@ -536,6 +642,10 @@ export function architecture(ctx: Context, p: ArchitectureParams = {}) {
     cycles,
     layers,
     suggested,
+    // Rules nobody wrote and the code keeps: only a person makes one a rule.
+    proposed,
+    ...(undecided.length ? { undecidedLayer: undecided } : {}),
+    ...(declared.concepts ? { concepts: declared.concepts } : {}),
     central,
     // Decisions that no longer apply to anything: solved, or their rule changed.
     ...(stale.length ? { staleAccepted: stale } : {}),
@@ -547,7 +657,7 @@ export function architecture(ctx: Context, p: ArchitectureParams = {}) {
       ...counted.filter((r) => !r.files).map((r) => `a rule that applies to no file: ${r.says}`),
       ...(stale.length ? [`${stale.length} accepted in ${ARCHITECTURE_FILE} that no longer apply (solved, or their rule changed): remove them; they are in staleAccepted`] : []),
       ...(old.size ? [`indexed by an older FlowBrain: ${[...old].join(", ")} has no line, kind or real target of each import, so circles of types and those an index file closes count as any other; reindex it`] : []),
-      ...(noLayer && rules.some((r) => [...(r.from ?? []), ...(r.not ?? [])].some(isLayer)) ? [`${noLayer} files have no layer: rules by layer do not see them (the project profile can say it)`] : []),
+      ...(undecided.length && rules.some((r) => [...(r.from ?? []), ...(r.not ?? [])].some(isLayer)) ? [`${undecided.length} files whose layer nobody decided: rules by layer do not see them (the project profile can say it)`] : []),
       ...(blind.size ? [`files whose imports are not read, so nothing is known of their circles or layers: ${[...blind].map(([e, n]) => `${n} .${e}`).join(", ")}`] : []),
       ...(mine.filter(([f]) => /\.(java|kts?|php)$/.test(f)).length * 20 > mine.length ? ["Java, Kotlin and PHP: a class of the same package or namespace is used without importing it, so that dependency is not seen"] : []),
     ],

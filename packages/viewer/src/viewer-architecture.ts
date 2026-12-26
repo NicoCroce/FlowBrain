@@ -10,6 +10,10 @@
  * which is written in `architecture.yaml` (only with the viewer served); or copy a request to review the rule. FlowBrain never
  * touches the code.
  *
+ * "What is not defined yet" (dec. 406) proposes: rules nobody wrote and the code keeps, layers nobody decided and the project's
+ * words. A person makes a rule of one, says it is not one, or takes the rest to their agent. None of it is pending: it is not counted
+ * in the menu.
+ *
  * Data, one per brain (`D.structure`, see `viewerStructure`). Plain JavaScript inside `String.raw`: no backticks or `${`.
  */
 export const ARCHITECTURE_JS = String.raw`
@@ -152,7 +156,7 @@ export const ARCHITECTURE_JS = String.raw`
       return '<li class="ar-row">' + state(x.k) + brainEt(x) + "<div>" + L("<b>" + layer(x.from) + "</b> imports <b>" + layer(x.not) + "</b> " + plural(x.a, "time", "times") + "; the usual is the other way round (" + num(x.o) + ").", "<b>" + layer(x.from) + "</b> importa a <b>" + layer(x.not) + "</b> " + plural(x.a, "vez", "veces") + "; lo habitual es al revés (" + num(x.o) + ").") +
         (x.ty === x.a ? " " + L("They only bring types: nothing changes when it runs.", "Solo traen tipos: nada cambia al ejecutar.") : x.ty ? " " + L(num(x.ty) + " only bring types.", num(x.ty) + (x.ty === 1 ? " solo trae tipos." : " solo traen tipos.")) : "") + "</div>" +
         '<details class="tf"><summary>' + L("See ", "Ver ") + plural(x.a, L("import", "el import"), L("imports", "imports")).replace(/^1 el /, "el ") + "</summary>" + chain(x.ev) + "</details>" +
-        '<details class="tf"><summary>' + L("If it should never happen, make it a rule", "Si no tiene que pasar, hacelo regla") + "</summary><p>" + L("Add to <code>architecture.yaml</code>, under <code>rules</code>:", "Agregá en <code>architecture.yaml</code>, dentro de <code>rules</code>:") + '</p><pre class="ar-yaml">' + esc(yaml(x.from, x.not)) + "</pre></details>" + decide(x) + "</li>";
+        '<details class="tf"><summary>' + L("If it should never happen, make it a rule", "Si no tiene que pasar, hacelo regla") + "</summary><p>" + L("Add to <code>architecture.yaml</code>, under <code>rules</code>:", "Agregá en <code>architecture.yaml</code>, dentro de <code>rules</code>:") + '</p><pre class="ar-yaml">' + esc(yaml(x.from, x.not)) + "</pre>" + (ED ? '<div class="ar-do">' + ruleButton("h:" + x.id) + "</div>" + noteOf("h:" + x.id) : "") + "</details>" + decide(x) + "</li>";
     }
     var why = x.k === "types" ? L("Only types go around: nothing breaks when it runs.", "Solo circulan tipos: nada se rompe al ejecutar.")
       : x.k === "index" ? L("The code does not depend in a circle: it is closed by " + x.th.map(function (f) { return "<code>" + esc(repoPath(f)) + "</code>"; }).join(", ") + ". Importing the file itself, instead of the index, undoes it.", "El código no depende en círculo: lo cierra " + x.th.map(function (f) { return "<code>" + esc(repoPath(f)) + "</code>"; }).join(", ") + ". Se deshace importando el archivo mismo en lugar del index.")
@@ -178,6 +182,11 @@ export const ARCHITECTURE_JS = String.raw`
   // It is written in the project: a static page cannot.
   var acceptButton = function (key, n) { return ED ? '<button type="button" class="button small" data-action="accept" data-k="' + key + '"' + (busy ? " disabled" : "") + ">" + (n > 1 ? L("Accept the " + num(n), "Aceptar los " + num(n)) : L("Accept it", "Aceptarlo")) + "</button>" : ""; };
   function noteOf(key) {
+    if (FORM && FORM.k === key && FORM.rule) {
+      return '<div class="ar-form sp-form"><label for="ar-why">' + L("Why it is a rule (it will be read by your team and your agent)", "Por qué es una regla (lo van a leer tu equipo y tu agente)") + '</label><textarea id="ar-why" rows="2" maxlength="1000">' + esc(FORM.text) + '</textarea><p class="fd-note">' +
+        L("It is written in <code>architecture.yaml</code>. From then on, whoever breaks it shows up here, and <code>flowbrain architecture --check</code> can stop it in CI. To take it out, delete it from that file.", "Se escribe en <code>architecture.yaml</code>. Desde ahí, quien la rompa aparece acá, y <code>flowbrain architecture --check</code> puede frenarlo en CI. Para sacarla, borrala de ese archivo.") +
+        '</p><div class="ar-do"><button type="button" class="button small pri" data-action="rule-save" data-k="' + key + '"' + (busy ? " disabled" : "") + ">" + L("Make it a rule", "Hacerla regla") + '</button><button type="button" class="button small" data-action="accept-cancel">' + L("Cancel", "Cancelar") + "</button></div>" + (MSG && MSG.k === key ? said(MSG) : "") + "</div>";
+    }
     if (FORM && FORM.k === key) {
       var n = groupOf(key).length;
       return '<div class="ar-form sp-form"><label for="ar-why">' + (n > 1 ? L("Why these " + num(n) + " stay as they are", "Por qué estos " + num(n) + " se dejan así") : L("Why it stays as it is", "Por qué se deja así")) + '</label><textarea id="ar-why" rows="2" maxlength="1000" placeholder="' + esc(L("It goes away when the old screen is removed", "Se va cuando se saque la pantalla vieja")) + '">' + esc(FORM.text) + "</textarea>" +
@@ -285,9 +294,9 @@ export const ARCHITECTURE_JS = String.raw`
     out.push("", "- To check it: flowbrain brains apply " + brain + " and then flowbrain architecture --check --brain " + brain + (k === "rule" ? "" : " (without --check, it lists cycles and suggested)") + (names.length > 1 ? ", for each of these brains: " + names.join(", ") : "") + ". Tell me how many there were, how many are left and why.");
     return out.join("\n") + "\n";
   }
-  function copy(key, review) {
-    if (!groupOf(key).length) return;
-    var text = promptOf(key, review), nav = typeof navigator !== "undefined" ? navigator : null;
+  function copy(key, review) { if (groupOf(key).length) copyText(key, promptOf(key, review)); }
+  function copyText(key, text) {
+    var nav = typeof navigator !== "undefined" ? navigator : null;
     var end = function (ok) {
       FORM = null; MSG = null;
       ASK = ok ? { k: key, note: L("✔ Copied: paste it in the agent you use, inside your project. It changes nothing until you answer.", "✔ Copiado: pegalo en el agente que uses, dentro de tu proyecto. No cambia nada hasta que le respondas.") + (ED && ED.version ? " " + L("When it reindexes, this page updates by itself.", "Cuando reindexe, esta página se actualiza sola.") : "") }
@@ -301,10 +310,12 @@ export const ARCHITECTURE_JS = String.raw`
   // ---------- Finding out that it was solved from outside ----------
   // Nobody tells the page: after copying a request it looks whether the brains changed, reloads and says what each number was.
   // WATCH: { v: the version seen, n: { kind: how many were pending } }.
-  var KEY_WATCH = "flowbrain.architecture.watch", WATCH = null, NEWS = null, TIMER = null, LAST = null, LOOKED = ["rule", "cycle", "index", "habit"];
+  var KEY_WATCH = "flowbrain.architecture.watch", KEY_SAID = "flowbrain.architecture.said", WATCH = null, NEWS = null, TIMER = null, LAST = null, LOOKED = ["rule", "cycle", "index", "habit"];
   var counts = function () { var n = {}; LOOKED.forEach(function (k) { n[k] = waiting(k); }); return n; };
   function keep() { try { if (WATCH) sessionStorage.setItem(KEY_WATCH, JSON.stringify(WATCH)); else sessionStorage.removeItem(KEY_WATCH); } catch (e) { /* no storage */ } }
   function compare() {
+    // A rule changes what is broken, what is proposed and the table: the page is loaded again, and says here how it ended.
+    try { MSG = JSON.parse(sessionStorage.getItem(KEY_SAID) || "null"); sessionStorage.removeItem(KEY_SAID); } catch (e) { /* no storage */ }
     try { WATCH = JSON.parse(sessionStorage.getItem(KEY_WATCH) || "null"); } catch (e) { /* no storage */ }
     if (!WATCH || !WATCH.n || !ED || !ED.version || !DATA) { WATCH = null; return; }
     if (WATCH.v !== ED.version) { NEWS = { was: WATCH.n, now: counts() }; WATCH = { v: ED.version, n: NEWS.now }; keep(); }
@@ -403,6 +414,104 @@ export const ARCHITECTURE_JS = String.raw`
       (rest.length ? '<p class="fd-note">' + rest.join(" ") + "</p>" : "") + "</section>";
   }
 
+  // ---------- What is not defined yet: proposals, for a person to decide (dec. 406) ----------
+  // Keys: "p:<brain>:<n>" a rule proposed, "d:<brain>:<n>" one discarded, "h:<item>" a habit, "w:<brain>:<n>" a concept, "layers", "words".
+  var ruleButton = function (key) { return '<button type="button" class="button small" data-action="rule-yes" data-k="' + key + '"' + (busy ? " disabled" : "") + ">" + L("Make it a rule", "Hacerla regla") + "</button>"; };
+  var dataOf = function (c) { return (DATA || []).filter(function (d) { return String(d.c) === String(c); })[0]; };
+  var where = function (d, r) { return brainEt(d) + (r.p && d.repos > 1 ? " <small>" + esc(local(r.p, d.c)) + "</small>" : ""); };
+  var ruleYaml = function (r) { return r.cy ? "cycles: forbid" : "- { " + (r.a ? 'apart: "' + r.a + '"' : "from: [" + r.f.join(", ") + "], not: [" + r.t.join(", ") + "]") + (r.i ? ", index: true" : "") + (r.x ? ", except: [" + r.x.map(function (x) { return '"' + x + '"'; }).join(", ") + "]" : "") + " }"; };
+  // The words of a rule, and what in the code shows it.
+  function proposal(d, r, i) {
+    var key = "p:" + d.c + ":" + i, names = function (xs) { return xs.map(layer).join(L(" or ", " ni ")); };
+    var text = r.cy ? L("No import cycles", "Sin ciclos de imports") : says(r) + (r.x ? L(" (everyone uses: ", " (de uso común: ") + r.x.join(", ") + ")" : "");
+    var shows = r.cy ? L("There is none today, over " + plural(r.n, "file", "files") + ".", "Hoy no hay ninguno, sobre " + plural(r.n, "archivo", "archivos") + ".")
+      : r.a ? L("The " + num(r.m) + " folders use each other " + num(r.o) + " times, always through their index.", "Las " + num(r.m) + " carpetas se usan entre sí " + num(r.o) + " veces, siempre a través de su index.")
+      : L("None of the " + num(r.n) + " files of " + layer(r.f[0]) + " imports " + names(r.t) + "; the other way round there are " + num(r.o) + " imports.", "Ninguno de los " + num(r.n) + " archivos de " + layer(r.f[0]) + " importa a " + names(r.t) + "; al revés hay " + num(r.o) + " imports.");
+    return "<li><b>" + esc(text) + "</b>" + where(d, r) + "<div><small>" + esc(shows) + "</small></div>" +
+      (ED ? '<div class="ar-do">' + ruleButton(key) + '<button type="button" class="button small" data-action="rule-no" data-k="' + key + '"' + (busy ? " disabled" : "") + ">" + L("It is not a rule", "No es una regla") + "</button></div>" + noteOf(key)
+        : '<details class="tf"><summary>' + L("How to declare it", "Cómo declararla") + '</summary><pre class="ar-yaml">' + esc(ruleYaml(r)) + "</pre></details>") + "</li>";
+  }
+  function define() {
+    var ds = here(), props = "", n = 0, gone = [], un = 0, asked = "", known = "", nk = 0, words = 0, out = "";
+    ds.forEach(function (d) {
+      (d.pr || []).forEach(function (r, i) { props += proposal(d, r, i); n++; });
+      (d.dis || []).forEach(function (r, i) { gone.push("<li><code>" + esc(r.rule) + "</code>" + brainEt(d) + (ED ? ' <button type="button" class="button small" data-action="rule-undo" data-k="d:' + d.c + ":" + i + '">' + L("Propose it again", "Volver a proponerla") + "</button>" : "") + "</li>"); });
+      un += (d.un || []).length; words += d.vo ? d.vo.features.length : 0;
+      (d.co || []).forEach(function (w, i) {
+        var key = "w:" + d.c + ":" + i, li = "<li><b>" + esc(w.n) + "</b>" + brainEt(d) + ": " + esc(w.m) + (w.al ? "<div><small>" + L("Also called: ", "También se llama: ") + w.al.map(esc).join(", ") + "</small></div>" : "") +
+          (ED ? '<div class="ar-do">' + (w.p ? '<button type="button" class="button small pri" data-action="word-yes" data-k="' + key + '">' + L("It is right", "Está bien") + "</button>" : "") + '<button type="button" class="button small" data-action="word-no" data-k="' + key + '">' + (w.p ? L("Discard it", "Descartarlo") : L("Take it out", "Sacarlo")) + "</button></div>" + noteOf(key) : "") + "</li>";
+        if (w.p) asked += li; else { known += li; nk++; }
+      });
+    });
+    var button = function (key, text) { return '<button type="button" class="button small" data-action="' + key + '" data-k="' + key + '">' + text + "</button>"; };
+    out += "<h3>" + L("Rules the code already keeps", "Reglas que el código ya cumple") + "</h3>" + (n ? "<p>" + L("Nobody wrote them. If one is on purpose, make it a rule and nobody will break it without noticing.", "Nadie las escribió. Si una es a propósito, hacela regla y nadie la va a romper sin darse cuenta.") + '</p><ul class="list">' + props + "</ul>"
+      : "<p>" + L("Nothing to propose: either its rules are already declared, or no habit is clear enough (at least 10 imports have to show it).", "Nada para proponer: o las reglas ya están declaradas, o ninguna costumbre es lo bastante clara (la tienen que mostrar al menos 10 imports).") + "</p>") +
+      (gone.length ? '<details class="tf"><summary>' + plural(gone.length, L("proposal you discarded", "propuesta que descartaste"), L("proposals you discarded", "propuestas que descartaste")) + '</summary><ul class="list">' + gone.join("") + "</ul></details>" : "");
+    if (un) out += "<h3>" + L("Files whose layer nobody decided", "Archivos con una capa que nadie decidió") + "</h3><p>" + L(plural(un, "file does", "files do") + " not say by name or folder what they are, so no rule by layer sees them.", plural(un, "archivo no dice", "archivos no dicen") + " por su nombre ni su carpeta qué " + (un === 1 ? "es" : "son") + ", así que ninguna regla por capa " + (un === 1 ? "lo ve." : "los ve.")) + '</p><div class="ar-do">' + button("layers", L("Copy the request to define them", "Copiar el pedido para definirlas")) + "</div>" + noteOf("layers") +
+      '<details class="tf"><summary>' + L("See them", "Verlos") + '</summary><ul class="list">' + ds.map(function (d) { return (d.un || []).map(function (f) { return "<li>" + file(f) + brainEt(d) + "</li>"; }).join(""); }).join("") + "</ul></details>";
+    out += "<h3>" + L("The project's words", "Las palabras del proyecto") + "</h3><p>" + L("The product, the code and the tables may call the same thing differently. With each word defined, your agent finds the code by any of its names, and new code uses the right one.", "El producto, el código y las tablas pueden llamar distinto a lo mismo. Con cada palabra definida, tu agente encuentra el código por cualquiera de sus nombres y el código nuevo usa el correcto.") + "</p>" +
+      (asked ? "<p><b>" + L("Your agent proposed these: are they right?", "Tu agente propuso estas: ¿están bien?") + '</b></p><ul class="list">' + asked + "</ul>" : "") +
+      (words ? '<div class="ar-do">' + button("words", L("Copy the request to define them", "Copiar el pedido para definirlas")) + "</div>" + noteOf("words") : '<p class="fd-note">' + L("They are proposed from the features, and there is none yet: analyze the project first.", "Se proponen a partir de las funcionalidades, y todavía no hay: primero analizá el proyecto.") + "</p>") +
+      (nk ? '<details class="tf"><summary>' + plural(nk, L("word defined", "palabra definida"), L("words defined", "palabras definidas")) + '</summary><ul class="list">' + known + "</ul></details>" : "");
+    return '<section class="im-card ar-define" id="ar-define"><h2>' + L("What is not defined yet", "Lo que falta definir") + '</h2><p class="subtitle">' + L("FlowBrain proposes and you decide. None of this is an error, so the menu does not count it.", "FlowBrain propone y vos decidís. Nada de esto es un error, así que el menú no lo cuenta.") + "</p>" + (MSG && MSG.k === "define" ? said(MSG) : "") + out + "</section>";
+  }
+  // A habit's form lives inside its folded details.
+  function openHabit(key) { if (key.charAt(0) !== "h") return; var e = elem("ar-why"), t = e && e.closest ? e.closest("details") : null; if (t) t.open = true; }
+  function defineIt(key, decision, why) {
+    var p = key.split(":"), x = p[0] === "h" ? ITEMS[p[1]] : null, d = dataOf(x ? x.c : p[1]), i = p[2];
+    if (!ED || busy || !d) return;
+    var r = p[0] === "p" ? d.pr[i] : p[0] === "d" ? d.dis[i] : null, w = p[0] === "w" ? d.co[i] : null, body = { type: "define", brain: BRAINS[d.c] ? BRAINS[d.c].name : "", decision: decision };
+    if (w) body.concept = w.n; else { body.rule = x ? x.from + " must not depend on " + x.not : p[0] === "d" ? r.rule : r.s; if (r && (r.p || r.repo)) body.repo = local(r.p || r.repo, d.c); }
+    if (why) body.why = why;
+    busy = true; MSG = { k: key, note: L("Saving…", "Guardando…") }; paint(); openHabit(key);
+    fetch("/api/edit", { method: "POST", headers: { "content-type": "application/json", "x-flowbrain-token": ED.token }, body: JSON.stringify(body) })
+      .then(function (a) { return a.json().then(function (j) { if (!a.ok) throw new Error(j.error || L("the server responded ", "el servidor respondió ") + a.status); return j; }); })
+      .then(function (a) {
+        var note = (w ? (decision === "yes" ? L("Defined: your agent already uses it.", "Definida: tu agente ya la usa.") : L("Taken out.", "Quedó afuera.")) : decision === "yes" ? L("It is a rule now.", "Ya es una regla.") : decision === "no" ? L("It will not be proposed again.", "No se vuelve a proponer.") : L("It is proposed again.", "Se vuelve a proponer.")) + " (" + a.written + ")";
+        try { sessionStorage.setItem(KEY_SAID, JSON.stringify({ k: "define", note: note })); } catch (e) { /* no storage */ }
+        busy = false; FORM = null;
+        // The change was made here: it is not news.
+        if (WATCH) { WATCH = null; keep(); }
+        fl.save(); location.reload();
+      }).catch(function (e) { busy = false; MSG = { k: key, error: true, note: e.message }; paint(); openHabit(key); });
+  }
+  var ASKING = function () { return " Do not change anything until I answer. Talk to me in " + L("English", "Spanish") + ", in plain words."; };
+  var nameOfBrain = function (d) { return BRAINS[d.c] ? BRAINS[d.c].name : "<brain>"; };
+  function layersPrompt() {
+    var out = ["Help me decide which architecture layer some files of this project belong to. FlowBrain (the code index of this project) could not tell by their name or folder, and nobody said it." + ASKING(), "", "## The files", ""], ds = here().filter(function (d) { return (d.un || []).length; });
+    ds.forEach(function (d) { out.push("### Brain " + nameOfBrain(d), ""); d.un.forEach(function (f) { out.push("- " + local(f, d.c)); }); out.push(""); });
+    out.push("Each path is repo:path, inside that repo's folder.", "", "## Step 1. Study them, without changing anything", "",
+      "1. Open them and see what each one does, who uses it and what it uses. Group those that are the same kind of thing.",
+      "2. For each group, say its layer: interface (components, screens), entry (controllers, routes), logic (services, use cases), domain (entities, types), data (repositories, clients), or no_layer if it is none on purpose (scripts, wiring, test support).",
+      "3. If a file mixes two layers, say so: it may be worth splitting, but that is another decision.",
+      "", "## Step 2. Ask me", "", "Show me the groups with the layer you recommend and why, and ask only what the code cannot answer. Then wait.",
+      "", "## Step 3. Only after I answer", "",
+      "- Add to layers, in .flowbrain/<brain>/profiles/<repo>.yaml, one rule per group, by folder or name pattern and not file by file: - { layer: logic, where: { path: \"src/jobs/**\" }, note: \"<why>\" }. The first one that matches wins, so check it does not catch other files.",
+      "- Validate it with flowbrain profile check <file>, reindex with " + ds.map(function (d) { return "flowbrain brains apply " + nameOfBrain(d); }).join(" and ") + ", and check with flowbrain architecture --brain <brain> that undecidedLayer went down. Tell me also if a rule is now broken that was not before.");
+    return out.join("\n") + "\n";
+  }
+  function wordsPrompt() {
+    var out = ["Help me define the words of this project: what each thing of the business is called, what it means and how else the product, the code and the tables call it." + ASKING(), "", "## What FlowBrain (the code index of this project) sees", ""], ds = here().filter(function (d) { return d.vo && d.vo.features.length; });
+    ds.forEach(function (d) {
+      out.push("### Brain " + nameOfBrain(d), "", "Features, with the folders of their code and the tables they touch:", "");
+      d.vo.features.forEach(function (f) { out.push("- " + f.name + ": code in " + f.folders.map(function (x) { return local(x, d.c); }).join(", ") + (f.tables.length ? "; tables " + f.tables.join(", ") : "")); });
+      if (d.vo.sameName.length) { out.push("", "Domain types with the same name in different folders (the same thing twice, or two things that share a word):", ""); d.vo.sameName.forEach(function (t) { out.push("- " + t.name + ": " + t.files.map(function (f) { return local(f, d.c); }).join(", ")); }); }
+      if ((d.co || []).length) { out.push("", "Already defined (do not repeat them; tell me if one is wrong):", ""); d.co.forEach(function (w) { out.push("- " + w.n + (w.p ? " (not confirmed)" : "") + ": " + w.m + (w.al ? " Also: " + w.al.join(", ") : "")); }); }
+      out.push("");
+    });
+    out.push("## Step 1. Study it, without changing anything", "",
+      "1. Find the words that matter: the things the business talks about, not the technical ones (service, handler, DTO). Read the screens' texts, the entities, the tables and the docs.",
+      "2. Find where the same thing has several names (in another language, a synonym, an old name) and where one name means different things. Show me the evidence, with file and line.",
+      "3. For each word, propose the name to use from now on, one sentence of what it means here and its other names. Say which mix-ups are the most expensive.",
+      "", "## Step 2. Ask me", "", "Show me the list, the most confusing ones first, and ask only what the code cannot answer. Then wait. Renaming code is not part of this: if something is worth renaming, list it apart, with its size and risk, for me to decide later.",
+      "", "## Step 3. Only after I answer", "",
+      "- Write them in .flowbrain/<brain>/architecture.yaml, under concepts, in each brain where the word is used (" + ds.map(nameOfBrain).join(", ") + "). Keep what the file already has:", "",
+      "  concepts:", "    - name: <the name to use>", "      means: \"<one sentence>\"", "      also: [<other names: in the code, the tables, the screens>]", "      status: proposed   # only if I did not confirm it", "",
+      "- Leave out status in the ones I confirmed. The proposed ones wait for me in FlowBrain's Architecture screen.",
+      "- Then run flowbrain compile and check it with flowbrain search \"<one of the other names>\": the answer has to bring the concept.");
+    return out.join("\n") + "\n";
+  }
+
   // ---------- The rules ----------
   function rules() {
     var ds = here(), any = ds.filter(function (d) { return d.rules.length || d.ban || d.ok; }), bad = [];
@@ -430,8 +539,8 @@ export const ARCHITECTURE_JS = String.raw`
   // ---------- What could not be seen ----------
   function limits() {
     var ds = here(), out = [], none = 0, langs = {};
-    ds.forEach(function (d) { none += d.none; Object.keys(d.blind).forEach(function (e) { langs[e] = (langs[e] || 0) + d.blind[e]; }); });
-    if (none) out.push(plural(none, L("file has", "archivo no tiene"), L("files have", "archivos no tienen")) + L(" no layer: rules by layer do not see them.", " capa: las reglas por capa no los ven."));
+    ds.forEach(function (d) { none += (d.un || []).length; Object.keys(d.blind).forEach(function (e) { langs[e] = (langs[e] || 0) + d.blind[e]; }); });
+    if (none) out.push(plural(none, L("file has", "archivo tiene"), L("files have", "archivos tienen")) + L(" a layer nobody decided: rules by layer do not see them.", " una capa que nadie decidió: las reglas por capa no los ven."));
     if (Object.keys(langs).length) out.push(L("Their imports are not read, so nothing is known of ", "No se leen sus imports, así que no se sabe nada de ") + Object.keys(langs).map(function (e) { return num(langs[e]) + " ." + esc(e); }).join(", ") + ".");
     if (ds.some(function (d) { return d.same; })) out.push(L("In Java, Kotlin and PHP, a class of the same package is used without importing it: that dependency is not seen.", "En Java, Kotlin y PHP, una clase del mismo paquete se usa sin importarla: esa dependencia no se ve."));
     if (ds.some(function (d) { return d.old; })) out.push(L("A repo was indexed by an older FlowBrain: its cycles of types, or closed by an index, count as any other. Reindex it.", "Un repo se indexó con un FlowBrain anterior: sus ciclos de tipos, o cerrados por un index, cuentan como cualquier otro. Reindexalo."));
@@ -454,7 +563,7 @@ export const ARCHITECTURE_JS = String.raw`
     }
     // The filter takes the followed brain when it paints: it goes first, the rest reads it.
     var filter = fl.html();
-    root.innerHTML = head + '<div id="ar-changed"></div>' + (ED ? "" : '<p class="notice">' + L("This page is read-only: you can copy the requests. To accept something with its reason, open it with <code>flowbrain viewer --serve</code>.", "Esta página es de solo lectura: podés copiar los pedidos. Para aceptar algo con su motivo, abrila con <code>flowbrain viewer --serve</code>.") + "</p>") + start() + matrix() + rules() + '<h2 class="ar-all" id="ar-all" tabindex="-1">' + L("Everything found", "Todo lo encontrado") + "</h2>" + limits() + filter + '<div id="ar-list" tabindex="-1">' + list() + "</div>";
+    root.innerHTML = head + '<div id="ar-changed"></div>' + (ED ? "" : '<p class="notice">' + L("This page is read-only: you can copy the requests. To accept something with its reason, open it with <code>flowbrain viewer --serve</code>.", "Esta página es de solo lectura: podés copiar los pedidos. Para aceptar algo con su motivo, abrila con <code>flowbrain viewer --serve</code>.") + "</p>") + start() + define() + matrix() + rules() + '<h2 class="ar-all" id="ar-all" tabindex="-1">' + L("Everything found", "Todo lo encontrado") + "</h2>" + limits() + filter + '<div id="ar-list" tabindex="-1">' + list() + "</div>";
   }
   root.addEventListener("click", function (ev) {
     if (fl && fl.handle(ev, "click")) return;
@@ -468,6 +577,11 @@ export const ARCHITECTURE_JS = String.raw`
     if (action === "accept-cancel") { FORM = null; paint(); }
     if (action === "accept-save") save(key, FORM ? FORM.text : "");
     if (action === "undo") save(key, null);
+    if (action === "rule-yes") { FORM = { k: key, text: L("Decided in FlowBrain: the code already works like this", "Decidido en FlowBrain: el código ya funciona así"), rule: true }; ASK = null; MSG = null; paint(); openHabit(key); var f = elem("ar-why"); if (f && f.focus) f.focus(); }
+    if (action === "rule-save") defineIt(key, "yes", FORM ? FORM.text : "");
+    if (action === "rule-no" || action === "rule-undo") defineIt(key, action === "rule-no" ? "no" : "undo");
+    if (action === "word-yes" || action === "word-no") defineIt(key, action === "word-yes" ? "yes" : "no");
+    if (action === "layers" || action === "words") copyText(key, action === "layers" ? layersPrompt() : wordsPrompt());
     if (action === "reload") { fl.save(); location.reload(); }
     if (action === "go") {
       var k = b.getAttribute("data-kind");
