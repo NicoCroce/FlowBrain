@@ -2084,3 +2084,9 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Copia, por ejemplo:** «En el archivo `packages/server/src/index.ts`, en la línea 64, está el endpoint `GET /`.» Nombra lo que hay además de la línea, porque la línea se mueve. Va en el idioma del visor, porque el resto lo escribe la persona.
    - **La ruta sale de la raíz del proyecto,** la carpeta que tiene `.flowbrain`, que es donde trabaja el agente; un repo de al lado va con `../`. Nunca lleva la ruta de esta computadora.
    - **Dónde:** en Fidelidad, junto a «Ver bloque de código» y, solo con el ícono, en cada archivo y método de un hueco. Funciona también sin servidor.
+412. **2026-12-26 · El encabezado avisa que el código cambió después del índice, con «Reindexar» ahí mismo.** Un endpoint ya borrado seguía saliendo en Fidelidad: los datos eran de antes y nada lo decía. Pedido del usuario: en el encabezado y no en cada pantalla.
+   - **Dice cuántos archivos cambiaron** («El código cambió: 19 archivos») y cuáles, al pasar el mouse. Cuenta los que el índice leyó y los nuevos del mismo tipo; un README no cuenta. Es la misma comparación que ya usan las respuestas al agente (dec. 394).
+   - **«Reindexar» no usa IA,** corre solo en los cerebros que cambiaron y deja a la persona en la misma pantalla y a la misma altura. Si hay algo a medio escribir, no recarga: ofrece «Ver los datos nuevos».
+   - **Si reindexó otro** (un agente, la consola), también ofrece «Ver los datos nuevos», cuando ese terminó de escribir. Sin eso, el aviso se iría y la página seguiría mostrando lo viejo.
+   - **Pregunta al abrir, al volver a la ventana y cada 20 segundos** mientras se ve; unos 25 ms en un proyecto real. Sin servidor no aparece, y un repo sin git no se puede comparar.
+   - **La altura del encabezado se mide cada vez que cambia:** un aviso que llegaba después sumaba una línea y tapaba el comienzo del menú.

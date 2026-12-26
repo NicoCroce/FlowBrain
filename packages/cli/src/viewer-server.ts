@@ -5,7 +5,7 @@ import { readdir, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { maskSecrets, QueryError, readRegistry, SIGNALS, type GapKind, type Registry, type Signal } from "@flowbrain/core";
+import { codeSinceIndex, maskSecrets, QueryError, readRegistry, SIGNALS, type CodeSinceIndex, type GapKind, type Registry, type Signal } from "@flowbrain/core";
 import { applyBrain, VIEWER_FILE, viewerHtml } from "./brains.js";
 import { acpAgents } from "./acp.js";
 import { DRIFT_CLASSES, activeBranch, createAgent, isPageType, REQUEST_TYPES, type Agent, type CodeItem, type RepairItem, type FidelityFile, type DriftClass, type DriftProblem, type RequestFile, type PageItem, type RequestRule, type RequestType } from "./agent.js";
@@ -209,13 +209,13 @@ export function createProjectViewer(folder: string, options: { token?: string; a
   async function handle(req: IncomingMessage, url: URL, registry: Registry): Promise<Answer> {
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
       // Taken before building: a change while it builds is seen as one by the page, not lost.
-      const version = await filesKey(folder);
+      const version = await filesKey(folder), indexed = (await sinceIndex(registry)).indexed;
       const html = await page(registry, version);
       if (html === null) throw new ErrorHttp(409, "no brain is compiled: run flowbrain brains apply");
       // The page does not wait for the agents to answer (seconds, the first time): its panel asks for them on its own. Only
       // when none is known yet, because without one the page is drawn without its panel.
       if (agent.unavailable()) await lookAgents();
-      const editing = JSON.stringify({ token, version, unapplied: [...withoutApply].sort(), agent: { unavailable: agent.unavailable(), providers: agent.providers(), notes: agent.notes() } }).replace(/</g, "\\u003c");
+      const editing = JSON.stringify({ token, version, indexed, unapplied: [...withoutApply].sort(), agent: { unavailable: agent.unavailable(), providers: agent.providers(), notes: agent.notes() } }).replace(/</g, "\\u003c");
       return { html: html.replace(DATA_MARK, `<script>window.FLOWBRAIN_EDITING=${editing};</script>\n${DATA_MARK}`) };
     }
     if (!url.pathname.startsWith("/api/")) throw new ErrorHttp(404, "not found");
@@ -281,6 +281,8 @@ export function createProjectViewer(folder: string, options: { token?: string; a
     }
     // Whether the brains changed since the page was built, whoever changed them (another agent, the console).
     if (req.method === "GET" && url.pathname === "/api/version") return { json: { version: await filesKey(folder) } };
+    // Whether the code moved since it was indexed, or someone indexed it again: the notice of the header.
+    if (req.method === "GET" && url.pathname === "/api/stale") return { json: { ...(await sinceIndex(registry)), version: await filesKey(folder) } };
     if (req.method === "GET" && url.pathname === "/api/file") {
       // With content=1, the file's code ("View code" of Unassigned); without it, what can be corrected (Fidelity).
       if (url.searchParams.get("content") === "1") {
@@ -553,6 +555,12 @@ export function createProjectViewer(folder: string, options: { token?: string; a
       specs.close();
     },
   };
+}
+
+/** What changed in the code of each brain since its index, and the mark of those indexes. */
+async function sinceIndex(registry: Registry): Promise<{ indexed: string; brains: Array<{ brain: string; files: CodeSinceIndex["files"] }> }> {
+  const all = await Promise.all(registry.brains.map(async (b) => ({ brain: b.name, ...(await codeSinceIndex(b.root)) })));
+  return { indexed: all.map((x) => `${x.brain}:${x.indexed}`).join(" "), brains: all.filter((x) => x.files.length).map(({ brain, files }) => ({ brain, files })) };
 }
 
 /** What a brain folder holds now: every file with its size and its time. The page written by `brains apply` is an output. */

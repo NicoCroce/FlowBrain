@@ -86,7 +86,7 @@ describe("flowbrain viewer --serve", () => {
   it("serves the viewer with the edit token inside, and nothing from outside", async () => {
     const r = await httpRequest("GET", "/", { token: null });
     expect(r.status).toBe(200);
-    expect(r.body).toMatch(new RegExp(`window\\.FLOWBRAIN_EDITING=\\{"token":"${s.token}","version":"[0-9a-f]+","unapplied":\\[\\],"agent":\\{"unavailable":`));
+    expect(r.body).toMatch(new RegExp(`window\\.FLOWBRAIN_EDITING=\\{"token":"${s.token}","version":"[0-9a-f]+","indexed":"[^"]+","unapplied":\\[\\],"agent":\\{"unavailable":`));
     expect(r.body).not.toMatch(/<script[^>]+src=|<link[^>]+href="(?!data:)/);
     // The file on disk stays read-only: the token is never written.
     expect(await readFile(join(reg, "flowbrain.html"), "utf8")).not.toContain("FLOWBRAIN_EDITING=");

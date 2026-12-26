@@ -56,6 +56,8 @@ Abre `http://localhost:4770` con todos los proyectos que tienen FlowBrain en tu 
 
 Cuando FlowBrain cambia o hay una versión nueva, aparece un botón en el encabezado para reiniciar o actualizar.
 
+Cuando el código cambió después del último índice, el encabezado de cada proyecto lo dice, con el botón **Reindexar**: lee el código de nuevo, sin IA, y te deja en la misma pantalla.
+
 En el encabezado de cada proyecto, *Volver a…* retrocede paso a paso por donde viniste, a la misma altura de cada pantalla.
 
 Se instala como aplicación desde el navegador (en Ajustes dice cómo) y, si querés, arranca con la computadora. Solo la puede abrir tu máquina. Quitar un proyecto de la lista no borra nada de su carpeta. El menú de la terminal sigue igual: usá el que prefieras.

@@ -863,6 +863,8 @@ export const REQUEST_JS = String.raw`
     var c = elem("header"), root = typeof document !== "undefined" ? document.documentElement : null;
     if (c && c.offsetHeight && root && root.style && root.style.setProperty) root.style.setProperty("--header-height", c.offsetHeight + "px");
   }
+  // A notice that arrives later (the code changed, there is a new version) can add a line to the bar.
+  if (typeof ResizeObserver !== "undefined" && elem("header")) new ResizeObserver(adjustHeight).observe(elem("header"));
   function openItem(open) { E.panel = open; if (open) E.notices = []; save(); paint(); if (open) update(); }
   // In which branch the agent is going to write what these items ask for, in words (HTML). Empty if it is not known.
   function whereWritten(its) {
@@ -969,6 +971,8 @@ export const REQUEST_JS = String.raw`
     root: function (el) { if (el && ROOTS.indexOf(el) < 0) ROOTS.push(el); },
     button: button, add: add, remove: remove, this: isIn, prune: prune, items: itemsOf, paint: paint, open: openItem, sendNow: sendNow, cap: CAP, explained: htmlExplained,
     /** An error of the agent as it is shown: the missing session, in the viewer's language; the rest, as it came. */
+    /** Reloads where the person is, and never over something being written. */
+    reload: reloadOnly,
     said: said, whereWritten: whereWritten,
     listen: function (f) { LISTENERS.push(f); },
     // first: it is asked before the others (a screen that shows the same thing with more detail).

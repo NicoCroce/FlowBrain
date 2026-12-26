@@ -7,6 +7,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createMulti, createServer } from "@flowbrain/mcp";
 import { execute } from "../src/main.js";
+import { createProjectViewer } from "../src/viewer-server.js";
 
 let dir: string, reg: string;
 type Answer = Record<string, unknown> & { changedSinceIndex?: { files?: Array<{ file: string; state: string }>; elsewhere?: number }; notices?: string[] };
@@ -87,4 +88,23 @@ describe("an answer says which of its files changed after they were indexed (dec
     const hook = await execute(["hook", "claude-code", "--root", reg], {}, dir, async () => JSON.stringify({ prompt: "how does Orders.list work", cwd: join(dir, "repos/api"), hook_event_name: "UserPromptSubmit" }));
     expect(hook.stdout).toContain("changed after they were indexed, read them instead: repo-api:src/orders.ts)");
   });
+});
+
+describe("the viewer says in its header that the code changed, and reindexing clears it (dec. 412)", () => {
+  it("names the changed files by brain; after applying there are none and the mark is another", async () => {
+    const v = createProjectViewer(reg), url = (p: string) => new URL(p, "http://localhost");
+    const get = async (p: string) => (await v.answer({ method: "GET", headers: { "x-flowbrain-token": v.token } } as never, url(p))) as { html?: string; json: { indexed: string; version: string; brains: Array<{ brain: string; files: Array<{ file: string; state: string }> }> } };
+    try {
+      await run("brains", "apply");
+      const page = JSON.parse(/FLOWBRAIN_EDITING=(\{.*?\});<\/script>/.exec((await get("/")).html!)![1]!) as { indexed: string };
+      expect((await get("/api/stale")).json).toMatchObject({ indexed: page.indexed, brains: [] });
+      await w("repos/api/src/orders.ts", `// moved again\n${SERVICE}`);
+      expect((await get("/api/stale")).json).toMatchObject({ indexed: page.indexed, brains: [{ brain: "api", files: [{ file: "repo-api:src/orders.ts", state: "edited" }] }] });
+      await run("brains", "apply");
+      const now = (await get("/api/stale")).json;
+      expect(now.brains).toEqual([]);
+      expect(now.indexed).not.toBe(page.indexed);
+      await expect(v.answer({ method: "GET", headers: {} } as never, url("/api/stale"))).rejects.toThrow(/token/);
+    } finally { v.close(); }
+  }, 60_000);
 });

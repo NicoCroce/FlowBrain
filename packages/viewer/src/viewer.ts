@@ -25,6 +25,7 @@ import { CASE_CSS, CASE_JS } from "./viewer-case.js";
 import { PIECES_CSS, PIECES_JS } from "./viewer-pieces.js";
 import { BACK_CSS, BACK_HTML, BACK_JS } from "./viewer-back.js";
 import { PATH_CSS, PATH_JS } from "./viewer-path.js";
+import { STALE_CSS, STALE_HTML, STALE_JS } from "./viewer-stale.js";
 import { MENU_HTML, MENU_OPENER, SHELL_CSS, SHELL_JS } from "./viewer-shell.js";
 
 /**
@@ -695,7 +696,7 @@ ${SPOTLIGHT_CSS}
   .m3-left, .m3-right, .right { border: 0; border-bottom: 1px solid #1A1F2B; }
   .header-tools { margin-left: 0; justify-content: flex-start; }
 }
-${PIECES_CSS}${CASE_CSS}${SHELL_CSS}${PATH_CSS}${BACK_CSS}
+${PIECES_CSS}${CASE_CSS}${SHELL_CSS}${PATH_CSS}${BACK_CSS}${STALE_CSS}
 </style>
 </head>
 <body>
@@ -707,6 +708,7 @@ ${PIECES_CSS}${CASE_CSS}${SHELL_CSS}${PATH_CSS}${BACK_CSS}
   <button type="button" id="find-btn" class="btn"><span ${bilingual("Search a piece, rule, file or change", "Buscar una pieza, regla, archivo o cambio")}</span><kbd>Ctrl K</kbd></button>
   <select id="shell-brain" class="hidden" ${attr("aria-label", "Brain", "Cerebro")}></select>
   <div class="header-tools">
+    ${STALE_HTML}
     ${LOCALE_SWITCH}
     <span id="request-tray" class="request-tray"></span>
   </div>
@@ -815,6 +817,7 @@ ${safeInScript(SPECS_JS)}</script>
 <script>${safeInScript(PATH_JS)}</script>
 <script>${safeInScript(SHELL_JS)}</script>
 <script>${safeInScript(BACK_JS)}</script>
+<script>${safeInScript(STALE_JS)}</script>
 <script>${safeInScript(MAP_JS)}</script>
 </body>
 </html>
