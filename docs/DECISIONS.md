@@ -2050,3 +2050,11 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **El agente las usa:** `find_node` trae el concepto cuando se busca cualquiera de sus nombres, solo si está confirmado. No traduce la búsqueda: dice qué otros nombres buscar.
    - **Una regla puede ser de un solo repo** (`repo: repo-x`) aunque esté en el archivo del cerebro. Un FlowBrain anterior la da por ilegible.
    - No hay que reindexar. **Medido** en siete repos reales: entre 0 y 3 propuestas por repo, hasta 102 ms. **Verificado** en el navegador con una copia de un proyecto real. Ningún agente corrió todavía los pedidos.
+407. **2026-12-26 · Inicio muestra el camino a un proyecto estable, con un solo próximo paso.** Tercera etapa de las dec. 405 y 406. «Te espera a vos» era una lista de números sin orden, y Arquitectura ni figuraba.
+   - **Cuatro pasos, cada uno con su porqué:** entenderlo (huecos y borradores), definir qué está bien (reglas, capas y palabras propuestas), proteger lo que se va a mover (tests) y corregir (reglas rotas, ciclos, contratos). El orden importa: cada paso hace más seguro al siguiente. Se destaca uno solo, el primero con algo pendiente.
+   - **Los tests que se piden son los que hacen falta para corregir:** las reglas del producto cuyos archivos aparecen en un import que rompe una regla o en los que cortan un ciclo. En un proyecto real son 19 de 143, por funcionalidad. Los ciclos que cierra un index no cuentan: alcanzan a casi todo el código.
+   - **«Estable» lo define el proyecto.** Cada cosa se puede sacar y pasa a «Puede esperar», donde se sigue viendo. Por defecto esperan los archivos sin asociar, el resto de los tests y lo que va al revés de lo habitual. Se guarda en `stable`, en el `architecture.yaml` de cada cerebro que se sigue, y solo lo que difiere de lo habitual.
+   - **Sin puntaje:** un paso está listo, tiene algo pendiente o no se pudo medir, y lo que no se midió nunca cuenta como listo.
+   - **No se perdió nada de Inicio:** las cinco cuentas de antes están en el camino, con sus enlaces; los PRs y la rama actual quedan en «Tus cambios». El camino va arriba del mapa.
+   - `#/architecture/<tipo>` y `#/architecture/define` abren la pantalla en esa parte.
+   - **Límite:** el camino se calcula en el visor. El MCP y el menú de la terminal todavía no lo dicen.

@@ -12,7 +12,7 @@
  *
  * "What is not defined yet" (dec. 406) proposes: rules nobody wrote and the code keeps, layers nobody decided and the project's
  * words. A person makes a rule of one, says it is not one, or takes the rest to their agent. None of it is pending: it is not counted
- * in the menu.
+ * in the menu; the path to a stable project, in Home, does (viewer-path).
  *
  * Data, one per brain (`D.structure`, see `viewerStructure`). Plain JavaScript inside `String.raw`: no backticks or `${`.
  */
@@ -171,7 +171,7 @@ export const ARCHITECTURE_JS = String.raw`
   // ---------- Deciding: solve it in the project, leave it as it is, or review the rule (dec. 405) ----------
   // A group is "k:<kind>" (all pending of that kind, of the followed brain), "r:<brain>:<rule>" (pending), "a:<brain>:<rule>" (accepted) or "i:<item>".
   // FORM: the reason being written; ASK: the last request copied; MSG: how the last decision ended. Each says its group in k.
-  var FORM = null, ASK = null, MSG = null, busy = false;
+  var FORM = null, ASK = null, MSG = null, busy = false, AT = "";
   function groupOf(key) {
     var p = String(key).split(":");
     if (p[0] === "i") return ITEMS[p[1]] ? [ITEMS[p[1]]] : [];
@@ -596,9 +596,27 @@ export const ARCHITECTURE_JS = String.raw`
   root.addEventListener("change", function (ev) { if (fl) fl.handle(ev, "change"); });
 
   compare();
+  // Coming back to the same section from another screen opens it there again; painting it again (the language) does not.
+  if (window.addEventListener) window.addEventListener("hashchange", function () { if (!/^#\/architecture/.test(window.location.hash)) AT = ""; });
   window.architectureBrain = {
     // The browser goes back to where the page was; what changed is said at the top, once.
-    show: function () { paint(); if (NEWS && !NEWS.seen) { NEWS.seen = true; setTimeout(function () { if (window.scrollTo) window.scrollTo(0, 0); }, 200); } },
+    // to: a kind, or "define": the page opens there. true if it scrolled by itself.
+    show: function (to) {
+      if (to && LOOKED.indexOf(to) >= 0 && fl) fl.put({ group: to, q: "", layer: "", what: "" });
+      paint();
+      if (to && to !== AT) { AT = to; var e = elem(to === "define" ? "ar-define" : "ar-list"); if (e && e.scrollIntoView) { e.scrollIntoView({ block: "start" }); return true; } }
+      AT = to || "";
+      if (NEWS && !NEWS.seen) { NEWS.seen = true; setTimeout(function () { if (window.scrollTo) window.scrollTo(0, 0); }, 200); }
+      return false;
+    },
+    // For the path to a stable project: how many of a kind are pending, and the files that solving them would move.
+    kinds: function (inBrain) {
+      var n = { define: 0, layers: 0, words: 0 }, files = {};
+      LOOKED.forEach(function (k) { n[k] = ITEMS.filter(function (x) { return x.k === k && !x.ok && inBrain(x.c); }).length; });
+      ITEMS.forEach(function (x) { if (x.ok || !inBrain(x.c)) return; if (x.k === "rule") { files[local(x.e[0], x.c)] = 1; files[local(x.e[2], x.c)] = 1; } if (x.k === "cycle") x.cut.forEach(function (e) { files[local(e[0], x.c)] = 1; files[local(e[2], x.c)] = 1; }); });
+      (DATA || []).forEach(function (d) { if (!inBrain(d.c)) return; n.define += (d.pr || []).length; n.layers += (d.un || []).length; n.words += (d.co || []).filter(function (w) { return w.p; }).length; });
+      return { n: n, moves: files };
+    },
     // For the menu: what breaks a rule and the circles nobody accepted, of the brain that is followed.
     pending: function (inBrain) { return ITEMS.filter(function (x) { return (x.k === "rule" || x.k === "cycle" || x.k === "index") && !x.ok && inBrain(x.c); }).length; }
   };

@@ -1,6 +1,6 @@
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { ARCHITECTURE_FILE, architecture, brainFileParts, CYCLES_RULE, decideArchitecture, defineArchitecture, importKey, type ArchitectureDecision, writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, IS_PRODUCT, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecsStatus, unconfirmCase, decideFinding, type RuleResult, markCaseProblem, markManualTest, markSpecProblem, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, REGISTRY_FILE, interpretRegistry, externalOf, externalCalls, markExternal, removeLibrary, type Brain, type Context, type Registry } from "@flowbrain/core";
+import { ARCHITECTURE_FILE, architecture, brainFileParts, CYCLES_RULE, decideArchitecture, defineArchitecture, importKey, isStableAsk, type ArchitectureDecision, writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, IS_PRODUCT, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecsStatus, unconfirmCase, decideFinding, type RuleResult, markCaseProblem, markManualTest, markSpecProblem, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, REGISTRY_FILE, interpretRegistry, externalOf, externalCalls, markExternal, removeLibrary, type Brain, type Context, type Registry } from "@flowbrain/core";
 import { compileDirWithViewer } from "@flowbrain/viewer";
 import { saidKey } from "./questions.js";
 
@@ -30,6 +30,8 @@ export type Edit =
    * a `concept` the agent proposed is right, or goes.
    */
   | { type: "define"; brain: string; rule?: string; repo?: string; concept?: string; decision: "yes" | "no" | "undo"; why?: string }
+  /** Whether a stable project asks for this or it can wait (`STABLE_ASKS`), in `architecture.yaml` (dec. 407). */
+  | { type: "stable"; brain: string; ask: string; asked: boolean }
   /** Declare the path of an HTTP call that the index saw but could not route. */
   | { type: "http"; brain: string; file: string; line: number; method: string; path: string }
   /** Declare which method a call goes to that the index could not attribute. */
@@ -325,6 +327,22 @@ export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
     }
     if (change) await compileDirWithViewer(c.root);
     return { written: rel(next[0]?.[0] ?? target), change, missingReindex: false, message: !change ? "Nothing changed: it was already like that." : why === null ? `It is pending again. Brain ${c.name} was recompiled.` : `It stays as it is, and the reason is written down. Brain ${c.name} was recompiled.` };
+  }
+
+  if (ed.type === "stable") {
+    if (!isStableAsk(ed.ask) || typeof ed.asked !== "boolean") throw invalid("what a stable project asks is not one of those known, or it is neither yes nor no");
+    const target = await pathInside(c.root, ARCHITECTURE_FILE);
+    let r: { content: string; change: boolean };
+    try {
+      r = defineArchitecture(await readFile(target, "utf8").catch(() => null), { stable: ed.ask, asked: ed.asked });
+    } catch (err) {
+      throw invalid((err as Error).message);
+    }
+    if (r.change) {
+      await writeAtomic(target, r.content);
+      await compileDirWithViewer(c.root);
+    }
+    return { written: rel(target), change: r.change, missingReindex: false, message: r.change ? `Saved in ${c.name}.` : "Nothing changed: it was already like that." };
   }
 
   if (ed.type === "define") {

@@ -244,6 +244,19 @@ describe("cycles, layers and central files", () => {
     expect(defineArchitecture(words, { concept: "Other", confirm: true }).change).toBe(false);
   });
 
+  it("what a stable project asks: only what differs from the default is written", () => {
+    const read = (text: string) => readArchitecture([{ path: "architecture.yaml", text }]);
+    const one = defineArchitecture("# ours\nrules: []\n", { stable: "index", asked: false }).content, two = defineArchitecture(one, { stable: "specs", asked: true }).content;
+    expect(two).toContain("# ours");
+    expect(read(two).stable).toEqual({ index: false, specs: true });
+    expect(defineArchitecture(two, { stable: "specs", asked: true }).change).toBe(false);
+    const back = defineArchitecture(two, { stable: "index", asked: true }).content;
+    expect(read(back).stable).toEqual({ specs: true });
+    expect(defineArchitecture(back, { stable: "specs", asked: false }).content).not.toContain("stable");
+    expect(defineArchitecture(null, { stable: "rule", asked: true }).change).toBe(false);
+    expect(read("stable: { rules: true, index: maybe }\n").malformed).toEqual([expect.stringContaining("rules: it is none of"), expect.stringContaining("index: it must be true or false")]);
+  });
+
   it("a confirmed word comes with any search that uses one of its names", async () => {
     await load("concepts:\n  - { name: Pedido, means: what a customer buys, also: [order, compra] }\n  - { name: Total, means: x, status: proposed }\n");
     const c = await loadContext(join(dir, "brain")), of = (text: string) => (findNode(c, { text }) as { concepts?: Array<{ name: string }> }).concepts?.map((x) => x.name);

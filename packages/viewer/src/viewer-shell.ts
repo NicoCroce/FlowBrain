@@ -79,7 +79,7 @@ export const SHELL_CSS = `
 .ho-hero { position: relative; height: 400px; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
 .ho-map { position: absolute; inset: 0; } .ho-txt { position: absolute; left: 20px; top: 18px; max-width: 320px; pointer-events: none; } .ho-txt p { margin: 4px 0 0; color: var(--mid); font-size: 13px; }
 .ho-go { position: absolute; left: 20px; bottom: 18px; }
-.ho-cols { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+.ho-cols { margin-top: 20px; display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
 .ho-card { min-width: 0; padding: 18px 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); } .page .ho-card h2 { margin: 0 0 12px; }
 .ho-card ul { list-style: none; margin: 0; padding: 0; }
 .ho-li { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding: 13px 0; border-top: 1px solid var(--border); }
@@ -270,19 +270,18 @@ export const SHELL_JS = String.raw`
   // ---------- Home ----------
   var row = function (t, href) { return '<li class="ho-li"><div><b>' + t[0] + "</b><p>" + t[1] + '</p></div><a class="btn" href="' + href + '">' + t[2] + "</a></li>"; };
   function todo() {
-    var c = counts(), w = WHAT(), o = CH.open ? CH.open() : null, out = [], open = L("Open", "Abrir");
+    var o = CH.open ? CH.open() : null, out = [], open = L("Open", "Abrir");
     if (o && o.prs) out.push(row([L("Accept or review " + pl(o.prs, "open pull request", "open pull requests", "", ""), "Aceptar o revisar " + pl(o.prs, "", "", "PR abierto", "PRs abiertos")), esc(o.says) + (o.unread ? " " + L("Some repositories could not be read.", "Hay repositorios que no se pudieron leer.") : ""), L("See the PRs", "Ver los PRs")], "#/changes"));
     else if (o && o.unread) out.push(row([L("Read the pull requests", "Leer los PRs"), L("They could not be read, so it isn't known how many are waiting.", "No se pudieron leer, así que no se sabe cuántos esperan."), L("See why", "Ver por qué")], "#/changes"));
     if (o && o.current) out.push(row([esc(o.current.title), L("The branch you are on. ", "La rama en la que estás. ") + esc(o.current.why) + ".", L("Open the change", "Abrir el cambio")], esc(o.current.href)));
-    [["specs", L("Cover rules with no test", "Cubrir reglas sin test")], ["contracts", L("Fix contracts", "Arreglar contratos")], ["fidelity", L("Complete what the AI didn't understand", "Completar lo que la IA no entendió")], ["unassigned", L("Assign files to a feature", "Asociar archivos")], ["drafts", L("Review drafts", "Revisar borradores")]].forEach(function (x) {
-      if (c[x[0]]) out.push(row([x[1], num(c[x[0]]) + " " + w[x[0]] + ".", open], "#/" + x[0]));
-    });
     if (o && o.loading) out.unshift('<li class="ho-li"><p role="status">' + L("Reading the repositories' changes…", "Leyendo los cambios de los repositorios…") + "</p></li>");
     if (o && o.error) out.unshift(row([L("Read the changes", "Leer los cambios"), esc(o.error), open], "#/changes"));
     if (!ED) out.push('<li class="ho-li"><p>' + L("This page is read-only, so the changes of the repositories are not here: open it with <code>flowbrain viewer --serve</code>.", "Esta página es de solo lectura, por eso no están los cambios de los repositorios: abrila con <code>flowbrain viewer --serve</code>.") + "</p></li>");
-    return out.length ? "<ul>" + out.join("") + "</ul>" : '<p class="empty">' + L("Nothing is waiting for you.", "No te espera nada.") + "</p>";
+    return out.length ? "<ul>" + out.join("") + "</ul>" : '<p class="empty">' + L("No open changes.", "No hay cambios abiertos.") + "</p>";
   }
-  function paintTodo() { var e = el("ho-todo"); if (e) e.innerHTML = todo(); }
+  function paintTodo() { var e = el("ho-todo"); if (e) e.innerHTML = todo(); paintPath(); }
+  // The path to a stable project: what is pending, in the order it is worth doing.
+  function paintPath() { var e = el("ho-path"), P = window.pathBrain; if (e && P && !P.writing()) e.innerHTML = P.html({ counts: counts(), zero: zero, inBrain: inBrain }); }
   var ALL = false, SHOWN = 6;
   // The same feature in several brains is one for whoever uses the product.
   function products() {
@@ -300,14 +299,16 @@ export const SHELL_JS = String.raw`
   function showHome() {
     var n = 0, links = (D.connections || []).length, svcs = (D.nodes || []).filter(function (x) { if (inBrain(x.c)) n++; return x.t === "svc" && inBrain(x.c); }).length, xs = products();
     var nb = brain() ? 1 : BRAINS.length;
-    home.innerHTML = '<section class="ho-hero"><div class="ho-map" id="ho-map"></div><div class="ho-txt"><h1>' + L("Your system", "Tu sistema") + "</h1><p>" +
+    // What to do goes first; the map, below, is to look around.
+    home.innerHTML = '<section class="ho-card pt" id="ho-path"></section><section class="ho-hero"><div class="ho-map" id="ho-map"></div><div class="ho-txt"><h1>' + L("Your system", "Tu sistema") + "</h1><p>" +
       [nb > 0 ? pl(nb, "brain", "brains", "cerebro", "cerebros") : "", svcs ? pl(svcs, "service", "services", "servicio", "servicios") : "", pl(n, "piece", "pieces", "pieza", "piezas")].filter(Boolean).join(", ") + (links && !brain() ? L(" and how they connect", " y cómo se conectan") : "") + ". " + L("Tap a neuron to see what's inside.", "Tocá una neurona para ver qué hay adentro.") +
       '</p></div><a class="btn pri ho-go" href="#/graph" data-shell="map">' + L("Explore the 3D map", "Explorar el mapa 3D") + "</a></section>" +
-      '<div class="ho-cols"><section class="ho-card" style="flex:3 1 min(100%,440px)"><h2>' + L("Waiting for you", "Te espera a vos") + '</h2><div id="ho-todo">' + todo() + "</div></section>" +
+      '<div class="ho-cols"><section class="ho-card" style="flex:3 1 min(100%,440px)"><h2>' + L("Your changes", "Tus cambios") + '</h2><div id="ho-todo">' + todo() + "</div></section>" +
       '<section class="ho-card" style="flex:2 1 min(100%,320px)"><h2>' + L("Enter through the product", "Entrar por el producto") + "</h2>" + (xs.length
         ? "<ul>" + (ALL ? xs : xs.slice(0, SHOWN)).map(function (x) { return '<li class="ho-li"><a class="open" href="#/f/' + encodeURIComponent(x.id) + '"><b>' + esc(x.name) + "</b><p>" + (x.text ? esc(x.text) : L("No description yet.", "Todavía sin descripción.")) + "</p></a></li>"; }).join("") + "</ul>" +
           (xs.length > SHOWN ? '<button type="button" class="linkish" data-shell="all">' + (ALL ? L("Show fewer", "Ver menos") : L("See the " + num(xs.length) + " features", "Ver las " + num(xs.length) + " funcionalidades")) + "</button>" : "")
         : '<p class="empty">' + L("No features deduced yet: run <code>/flowbrain-features</code> in the agent.", "Todavía no hay funcionalidades deducidas: corré <code>/flowbrain-features</code> en el agente.") + "</p>") + "</section></div>";
+    paintPath();
     mapBrain();
     V.embed(el("ho-map"), { mode: "hero", pick: function (id) { location.hash = "#/graph/" + encodeURIComponent(id); } });
     if (CH.peek) CH.peek();

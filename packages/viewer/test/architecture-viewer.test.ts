@@ -9,13 +9,13 @@ function mount(data: Record<string, unknown>, lang: "en" | "es" = "en", editing:
   const el = (id: string) => elements.get(id) ?? elements.set(id, { innerHTML: "", listeners: {}, addEventListener(t, f) { this.listeners[t] = f; } }).get(id)!;
   const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const refresh = vi.fn();
-  const window = { FLOWBRAIN_EDITING: editing, shellBrain: { refresh }, viewerBrain: { D: data, byId: { "back/repo-a:src/x.ts": {} }, esc }, brainI18n: { lang }, architectureBrain: null as null | { show(): void; pending(f: (c: number) => boolean): number } };
+  const window = { FLOWBRAIN_EDITING: editing, shellBrain: { refresh }, viewerBrain: { D: data, byId: { "back/repo-a:src/x.ts": {} }, esc }, brainI18n: { lang }, architectureBrain: null as null | { show(to?: string): boolean; pending(f: (c: number) => boolean): number; kinds(f: (c: number) => boolean): { n: object; moves: object } } };
   const storage = { getItem: () => null, setItem: () => undefined };
   new Function("window", "document", "sessionStorage", "localStorage", FILTERS_JS)(window, { getElementById: el }, storage, storage);
   new Function("window", "document", ARCHITECTURE_JS)(window, { getElementById: el });
   window.architectureBrain!.show();
   const press = (attrs: Record<string, string>) => el("architecture").listeners["click"]!({ target: { closest: (q: string) => (Object.keys(attrs).some((k) => q === `[${k}]`) ? { getAttribute: (k: string) => attrs[k] ?? null } : null) } });
-  return { page: () => el("architecture").innerHTML, list: () => el("ar-list").innerHTML, refresh, type: (value: string) => el("architecture").listeners["input"]!({ target: { id: "ar-why", value } }), press, pending: window.architectureBrain!.pending };
+  return { page: () => el("architecture").innerHTML, list: () => el("ar-list").innerHTML, refresh, type: (value: string) => el("architecture").listeners["input"]!({ target: { id: "ar-why", value } }), press, pending: window.architectureBrain!.pending, show: window.architectureBrain!.show, kinds: window.architectureBrain!.kinds };
 }
 const X = "back/repo-a:src/x.ts", Y = "repo-a:src/index.ts";
 const empty = { rules: [], bad: [], v: [], cy: [], l: [], sg: [], ce: [], none: 0, blind: {} };
@@ -107,6 +107,14 @@ describe("Architecture screen", () => {
     expect(none).toContain("cycles: forbid");
     expect(none).toContain("No cycles, no broken rules");
     expect(mount({ brains: [], structure: null }).page()).toContain("There is no code index");
+  });
+
+  it("opens where the link says, once, and tells which files solving it would move (dec. 407)", () => {
+    const v = mount(data);
+    expect(v.show("habit")).toBe(false); // There is nothing to scroll in this DOM.
+    expect(v.page()).toContain("1 finding matches (against the usual direction)");
+    expect(v.kinds((c) => c === 1)).toEqual({ n: { rule: 1, cycle: 1, index: 1, habit: 1, define: 0, layers: 3, words: 0 }, moves: { "repo-a:src/x.ts": 1, "repo-a:src/db.ts": 1, "repo-a:src/index.ts": 1 } });
+    expect(v.kinds((c) => c === 0).moves).toEqual({});
   });
 
   describe("deciding", () => {

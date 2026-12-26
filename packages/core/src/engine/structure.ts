@@ -50,8 +50,23 @@ export interface ArchitectureRules {
   discarded?: Discarded[];
   /** The project's words: what each one means and how else it is called (dec. 406). */
   concepts?: Concept[];
+  /** What the project asks before calling itself stable, where it differs from STABLE_ASKS (dec. 407). */
+  stable?: Partial<Record<StableAsk, boolean>>;
   malformed: string[];
 }
+
+/**
+ * What a stable project asks by default, in the order it is worth doing: understand it, define what is right, protect what will
+ * move and fix it (dec. 407). What is `false` can wait: it is told apart and does not hold anything back.
+ */
+export const STABLE_ASKS = {
+  fidelity: true, drafts: true,
+  define: true, layers: true, words: true, unassigned: false,
+  near: true, specs: false,
+  rule: true, cycle: true, index: true, contracts: true, habit: false,
+} as const satisfies Record<string, boolean>;
+export type StableAsk = keyof typeof STABLE_ASKS;
+export const isStableAsk = (k: unknown): k is StableAsk => typeof k === "string" && Object.hasOwn(STABLE_ASKS, k);
 
 /** `rule` as FlowBrain words it (or `cycles: forbid`); `repo`: only there. */
 export interface Discarded {
@@ -104,7 +119,7 @@ export function readArchitecture(parts: Array<{ path: string; text: string }>): 
   const out: ArchitectureRules = { rules: [], noCycles: [], malformed: [] };
   for (const { path, text } of parts) {
     const repo = /^repos\/([^/]+)\//.exec(path)?.[1];
-    let doc: { rules?: unknown; cycles?: unknown; accepted?: unknown; discarded?: unknown; concepts?: unknown } | null;
+    let doc: { rules?: unknown; cycles?: unknown; accepted?: unknown; discarded?: unknown; concepts?: unknown; stable?: unknown } | null;
     try {
       doc = parseLegacyYaml(text) as typeof doc;
     } catch (e) {
@@ -155,6 +170,13 @@ export function readArchitecture(parts: Array<{ path: string; text: string }>): 
     };
     const word = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
     for (const x of some("discarded")) if (word(x?.["rule"])) (out.discarded ??= []).push({ rule: word(x!["rule"]), ...(word(x!["repo"]) ? { repo: word(x!["repo"]) } : {}) });
+    if (doc?.stable !== undefined && doc.stable !== null) {
+      if (typeof doc.stable !== "object" || Array.isArray(doc.stable)) out.malformed.push(`${path}: stable must say yes or no to each thing (${Object.keys(STABLE_ASKS).join(", ")})`);
+      else for (const [k, v] of Object.entries(doc.stable)) {
+        if (isStableAsk(k) && typeof v === "boolean") (out.stable ??= {})[k] = v;
+        else out.malformed.push(`${path}: stable: ${k}: ${isStableAsk(k) ? "it must be true or false" : `it is none of ${Object.keys(STABLE_ASKS).join(", ")}`}`);
+      }
+    }
     some("concepts").forEach((x, i) => {
       const name = word(x?.["name"]), means = word(x?.["means"]), also = [x?.["also"]].flat().map(word).filter(Boolean), status = x?.["status"];
       if (!name || !means) out.malformed.push(`${path}: concept ${i + 1}: it needs name and means`);
@@ -215,7 +237,7 @@ export type RuleToWrite = Pick<ArchitectureRule, "from" | "not" | "apart" | "ind
  * Writes what a person decided about something FlowBrain or the agent proposed: a rule (or `cycles: forbid`) to declare, a
  * proposal that is not a rule (`undo`: propose it again), or a concept to confirm or take out. Text to text, keeping the comments.
  */
-export function defineArchitecture(text: string | null, d: { rule: RuleToWrite } | { cycles: "forbid" } | { discard: Discarded; undo?: boolean } | { concept: string; confirm: boolean }): { content: string; change: boolean } {
+export function defineArchitecture(text: string | null, d: { rule: RuleToWrite } | { cycles: "forbid" } | { discard: Discarded; undo?: boolean } | { concept: string; confirm: boolean } | { stable: StableAsk; asked: boolean }): { content: string; change: boolean } {
   const eol = eolOf(text ?? ""), previous = normalizeEol(text ?? "version: 1\n");
   const doc = parseDocument(previous, { version: "1.2", schema: "core" });
   if (doc.errors.length) throw new Error(`${ARCHITECTURE_FILE}: invalid YAML (${doc.errors[0]!.message.split("\n")[0]}); fix it before deciding`);
@@ -231,6 +253,18 @@ export function defineArchitecture(text: string | null, d: { rule: RuleToWrite }
   if ("cycles" in d) {
     if (doc.get("cycles") === d.cycles) return same;
     doc.set("cycles", d.cycles);
+    return done();
+  }
+  if ("stable" in d) {
+    // Only what differs from the default is written: the file says what the project decided, not everything there is.
+    const had: unknown = doc.getIn(["stable", d.stable]), usual = STABLE_ASKS[d.stable] === d.asked;
+    if (usual ? had === undefined : had === d.asked) return same;
+    if (!usual) doc.setIn(["stable", d.stable], d.asked);
+    else {
+      doc.deleteIn(["stable", d.stable]);
+      const left: unknown = doc.get("stable", true);
+      if (isMap(left) && !left.items.length) doc.delete("stable");
+    }
     return done();
   }
   if ("rule" in d) {

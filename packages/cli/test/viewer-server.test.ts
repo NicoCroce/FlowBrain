@@ -405,6 +405,12 @@ describe("flowbrain viewer --serve", () => {
     expect(await readFile(brain, "utf8")).toContain("why: on purpose");
     expect(await proposed()).not.toContain(layered);
     expect((await check()).code).toBe(0);
+    // What a stable project asks (dec. 407).
+    const stable = (body: Record<string, unknown>) => httpRequest("POST", "/api/edit", { body: { type: "stable", brain: "shop", ...body } });
+    for (const bad of [{ ask: "nothing", asked: true }, { ask: "toString", asked: true }, { ask: "index" }]) expect((await stable(bad)).status).toBe(400);
+    expect((await stable({ ask: "index", asked: false })).json).toMatchObject({ change: true, written: "shop/architecture.yaml" });
+    expect((await stable({ ask: "index", asked: false })).json).toMatchObject({ change: false });
+    expect((await httpRequest("GET", "/")).body).toContain('"index":false');
     await writeFile(own, "concepts:\n  - { name: Precio, means: what it costs, also: [price], status: proposed }\n");
     expect((await define({ concept: "Precio", decision: "yes" })).json).toMatchObject({ change: true });
     expect((await execute(["search", "price", "--root", join(reg, "shop")], {}, dir)).stdout).toContain("what it costs");

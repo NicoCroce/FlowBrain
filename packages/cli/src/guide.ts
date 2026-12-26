@@ -787,7 +787,7 @@ ${ENGINES_HOW.split("\n").map((l) => (l ? `   ${l}` : l)).join("\n")}
    them): what is accepted stops being pending in the viewer, so only write an \`allow\` that a person decided.
    \`accepted\` lists what a person left as it is, with the reason (the viewer writes it): never add, change or remove one on
    your own, not even when studying the repo from scratch. The same goes for \`discarded\` (proposals a person said are not
-   rules) and \`concepts\` (the project's words): both live in the brain's \`architecture.yaml\`, which this study does not touch.
+   rules), \`concepts\` (the project's words) and \`stable\` (what it asks before calling itself stable): they live in the brain's \`architecture.yaml\`, which this study does not touch.
 
    \`\`\`yaml
    version: 1
