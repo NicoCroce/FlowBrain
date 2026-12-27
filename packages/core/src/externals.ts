@@ -93,8 +93,9 @@ export function extractionExternals(contents: string[]): ExtractedExternal[] {
  *   environment): they were dropped without a notice (dec. 417).
  * - 19: where a method clears a cookie or ends the session (`answers`): a logout that does only that ends there (dec. 419).
  * - 20: the endpoints that answer with what the back end already has: an environment variable, a fixed value (dec. 421).
+ * - 21: the methods nobody wrote yet, that only fail saying so (`unfinished`, dec. 422).
  */
-export const INDEX_VERSION = 20;
+export const INDEX_VERSION = 21;
 /** The version of an already-read `_build/files/<repo>.json`. */
 export const indexVersion = (j: { version?: unknown } | null | undefined) => (typeof j?.version === "number" ? j.version : 1);
 

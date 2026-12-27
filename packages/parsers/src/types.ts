@@ -163,6 +163,8 @@ export interface RawFile {
   reasons?: RawReason[];
   /** Where it clears a cookie or ends the session of whoever called (dec. 419). */
   answers?: RawAnswer[];
+  /** Methods nobody wrote yet: all `of` does is fail saying so, on `line` (dec. 422). */
+  unfinished?: Array<{ line: number; of: string }>;
   /** Interface components the file exports, if it is part of a library (a design system, a UI kit). */
   components?: RawComponent[];
   /** Components the file takes from another package (`import { Button } from "@acme/ui"`) and where it uses them. */

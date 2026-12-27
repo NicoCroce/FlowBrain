@@ -75,6 +75,21 @@ describe("a call to a service outside the project is part of the walk, in any la
     expect(says("blind")).toEqual([]);
   }, 30_000);
 
+  it("a method nobody wrote is where the walk ends: a gap of its own, that a person closes writing it (dec. 422)", async () => {
+    const ctx = await loadContext(join(reg, "ts")), devices = endpointsOf(ctx).find((e) => e.endsWith("devices"))!;
+    const says = "not implemented: all it does is fail saying so (L15)";
+    expect((walk(ctx, { from: devices, budget_tokens: null }) as unknown as { steps: Array<{ symbol: string; unfinished?: string }> }).steps.flatMap((s) => (s.unfinished ? [[s.symbol, s.unfinished]] : []))).toEqual([["AuthService.devices", says]]);
+    const tasks = filesFidelity(ctx).files.flatMap((f) => f.tasks.filter((t) => t.places.some((p) => p.node === devices) && t.signal === "inputs").map((t) => ({ file: f.file, t })));
+    expect(tasks.map((x) => [x.t.kind, x.t.resolves])).toEqual([["unfinished", "person"]]);
+    expect(tasks[0]!.t.what).toContain("AuthService.devices, repo-ts:src/auth/auth.service.ts#L15");
+    // The agent cannot say that it ends there on its own: only a person leaves it out.
+    expect(endpointThatEnds(ctx, tasks[0]!.file, devices)).toBeNull();
+    await edit(await readRegistry(reg), { type: "exclude", brain: "ts", file: tasks[0]!.file, items: [{ gap: "unfinished", about: devices }], why: "next month" });
+    const after = filesFidelity(await loadContext(join(reg, "ts"))).files.find((f) => f.file === tasks[0]!.file)!;
+    expect(after.tasks.some((t) => t.kind === "unfinished")).toBe(false);
+    expect(after.excluded).toEqual([expect.objectContaining({ kind: "unfinished", node: devices, why: "next month" })]);
+  }, 30_000);
+
   it("the answer is the end of the chain, as a table would be", async () => {
     await mkdir(join(reg, "go/product"), { recursive: true });
     await writeFile(join(reg, "go/product/feat-auth.md"), "---\nid: feat-auth\ntype: feat\nname: Auth\nsummary: Access.\nstatus: active\norigin: curated\nupdated: 2026-12-27\nverified: 2026-12-27\ncode: [repo-go:auth]\n---\n\n# Auth\n");

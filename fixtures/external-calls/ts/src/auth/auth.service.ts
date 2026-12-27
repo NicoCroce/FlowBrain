@@ -10,4 +10,8 @@ export class AuthService {
   async limits() {
     return { attempts: 3 };
   }
+
+  async devices(_id: string): Promise<string[]> {
+    throw new Error("Method not implemented.");
+  }
 }

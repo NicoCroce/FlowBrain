@@ -22,6 +22,7 @@ import { variableCategory, repoEffects, isExternalHost, environmentVariables } f
 import { addImported } from "./imported.js";
 import { addAnswers } from "./answers.js";
 import { addOwnData } from "./own-data.js";
+import { addUnfinished } from "./unfinished.js";
 import { addReasons } from "./reasons.js";
 import { markOnFailureByText } from "./on-failure.js";
 import { applyExtractorWrappers, repoWrappers } from "./wrappers.js";
@@ -515,6 +516,7 @@ export async function index(
   addTestCases(repo, x);
   addReasons(repo, x);
   addAnswers(repo, x);
+  addUnfinished(repo, x);
   addImported(repo, x);
   warn(progress, { stage: "calls", repo: repoId });
   const ev = (file: string, line: number) => `${repoId}:${file}#L${line}`;

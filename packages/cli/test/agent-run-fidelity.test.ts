@@ -151,6 +151,10 @@ describe("fidelity batches", () => {
     const requestText = { tasks: [{ signal: "http" as const, kind: "no_path" as const, places: [], what: "x", lines: [5] }] };
     expect(resolvedFidelity(undefined, requestText)).toBe(false);
     expect(resolvedFidelity({ tasks: [] }, requestText)).toBe(true);
+    // A method nobody wrote, in the same relation, was not what was asked for.
+    const inputs = { tasks: [{ signal: "inputs" as const, kind: "no_reach" as const, what: "x", lines: [] }] }, blank = { signal: "inputs" as const, kind: "unfinished" as const, places: [], what: "x", do: "", resolves: "person" as const, lines: [] };
+    expect(resolvedFidelity({ tasks: [blank] }, inputs)).toBe(true);
+    expect(resolvedFidelity({ tasks: [{ ...blank, kind: "no_reach" }] }, inputs)).toBe(false);
     expect(resolvedFidelity({ tasks: [{ signal: "http", kind: "no_path" as const, places: [], what: "x", do: "", resolves: "person", lines: [9] }] }, requestText)).toBe(true);
     expect(resolvedFidelity({ tasks: [{ signal: "http", kind: "no_path" as const, places: [], what: "x", do: "", resolves: "person", lines: [5, 9] }] }, requestText)).toBe(false);
     expect(resolvedFidelity({ tasks: [{ signal: "data", kind: "no_columns" as const, places: [], what: "x", do: "", resolves: "agent", lines: [] }] }, { tasks: [{ signal: "data", what: "x", lines: [] }] })).toBe(false);

@@ -456,6 +456,8 @@ export const FilesSchema = z
           reasons: z.array(z.object({ line: z.number().int().positive(), text: z.string().min(1), of: z.string().optional(), cites: z.array(z.string()).optional(), doc: z.string().optional() }).strict()).optional(),
           /** What it answers with, with no table or service behind (dec. 419, 421). */
           answers: z.array(z.object({ line: z.number().int().positive(), what: z.enum(["clears_cookie", "ends_session", "reads_env", "fixed", "held", "passes"]), name: z.string().min(1).optional(), of: z.string().min(1).optional() }).strict()).optional(),
+          /** Methods nobody wrote yet: all they do is fail saying so (dec. 422). */
+          unfinished: z.array(z.object({ line: z.number().int().positive(), of: z.string().min(1) }).strict()).optional(),
           components: z.array(z.object({ name: z.string().min(1), line: z.number().int().positive() }).strict()).optional(),
           usesPackages: z
             .array(z.object({ from: z.string().nullable(), package: z.string().min(1), symbol: z.string().min(1), line: z.number().int().positive() }).strict())

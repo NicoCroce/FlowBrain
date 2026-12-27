@@ -906,13 +906,14 @@ export function repairBatchRequest(items: RepairItem[], repo: string, n: number,
 /**
  * Whether a file no longer has any of the requested gaps: none of its gaps of those relations cites a requested
  * line (gaps without a line are looked at by relation). What another brain serves was not requested, so it does not count.
+ * Neither does a method nobody wrote yet: there is nothing to declare about it.
  * A route that could not be read and now is counts as resolved, even if nobody known serves it: that is another gap.
  * A file that is no longer measured cannot be checked: it remains.
  */
 export function resolvedFidelity(measured: Pick<FileFidelity, "tasks"> | undefined, request: Pick<FidelityFile, "tasks">): boolean {
   if (!measured) return false;
   return request.tasks.every((p) => {
-    const remain = measured.tasks.filter((t) => t.signal === p.signal && !(p.kind === "no_path" && t.kind === "no_target"));
+    const remain = measured.tasks.filter((t) => t.signal === p.signal && !(p.kind === "no_path" && t.kind === "no_target") && (t.kind !== "unfinished" || p.kind === "unfinished"));
     if (!p.lines.length) return !remain.length;
     return !remain.some((t) => t.lines.some((l) => p.lines.includes(l)));
   });

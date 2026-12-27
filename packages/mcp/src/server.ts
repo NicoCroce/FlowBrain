@@ -177,7 +177,7 @@ export const INSTRUCTIONS = [
   "- I don't know the id of something, or I'm looking for a class, method, word or phrase: find_node.",
   "- What a product feature does: feature.",
   "- A front-end screen end to end: screen.",
-  "- What an endpoint or a method executes, step by step: walk. What a step does only when something fails (an error adapter, an error log, a rollback, a lookup in a catch) comes listed in that step's `onFailure` and is still walked: its steps carry `onlyOnFailure: true` and what they touch counts. What runs before the handler (middleware, guards, interceptors, validation) is not a step either: it is the endpoint's wrapping, in `wrappedBy`, in order.",
+  "- What an endpoint or a method executes, step by step: walk. What a step does only when something fails (an error adapter, an error log, a rollback, a lookup in a catch) comes listed in that step's `onFailure` and is still walked: its steps carry `onlyOnFailure: true` and what they touch counts. What runs before the handler (middleware, guards, interceptors, validation) is not a step either: it is the endpoint's wrapping, in `wrappedBy`, in order. A step with `unfinished` is a method nobody wrote yet: it only fails saying so, and the walk ends there.",
   "- What an endpoint receives and returns: contract_of.",
   "- What breaks if I change a table, endpoint, service, feature, method or class: impact (the same answer as the viewer's Impact). Just the calls to a method or class, line by line: who_calls. For a middleware or a guard (by its name or its symbol), impact reaches every endpoint it wraps and their features.",
   "- How risky a concrete change is (a diff or some files): risk.",

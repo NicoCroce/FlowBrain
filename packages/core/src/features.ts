@@ -212,6 +212,8 @@ export interface FileStructure {
   reasons?: Array<{ line: number; text: string; of?: string | undefined; cites?: string[] | undefined; doc?: string | undefined }> | undefined;
   /** Where it clears a cookie or ends the session of whoever called (dec. 419). */
   answers?: StepAnswer[] | undefined;
+  /** Methods nobody wrote yet: all `of` does is fail saying so, on `line` (dec. 422). */
+  unfinished?: Array<{ line: number; of: string }> | undefined;
   /** What the parser could not read from the file (dec. 278). */
   readIssues?: Array<{ line: number; type: "syntax" | "import" | "path" | "prefix"; detail: string }> | undefined;
 }
@@ -333,6 +335,8 @@ export interface Step {
   touches: Touch[];
   /** It answers whoever called with something done: a walk may end here with no table or service behind (dec. 419). */
   answers?: StepAnswer[];
+  /** Nobody wrote it yet: all it does is fail saying so, on this line. The walk was not cut there: it has nowhere to go on (dec. 422). */
+  unfinished?: number;
   /** Known gap: e.g. a repository with no table access detected. Absent if there is nothing to warn about. */
   notice?: string;
   /**
@@ -494,7 +498,7 @@ export function prune(steps: Step[]): Step[] {
       }
     }
   });
-  const visible = (p: Step) => p.level === 0 || p.symbol.includes(".") || p.touches.length > 0 || !!p.answers || !!p.notice || !!p.onFailure?.length || path.has(p);
+  const visible = (p: Step) => p.level === 0 || p.symbol.includes(".") || p.touches.length > 0 || !!p.answers || !!p.unfinished || !!p.notice || !!p.onFailure?.length || path.has(p);
   const out: Step[] = [];
   const stack: Array<{ level: number; visible: Step | null }> = [];
   for (const p of steps) {
@@ -580,7 +584,7 @@ export const NO_TABLE_NOTICE = "could not detect which table it accesses (possib
 /** Marks the repository steps that touch no table, neither themselves nor what they call: silence is not "touches nothing". */
 function markGaps(steps: Step[]): Step[] {
   return steps.map((p, i) => {
-    if (p.notice || p.touches.length || p.repeats === "cycle" || !REPOSITORY_LOOKS.test(p.evidence)) return p;
+    if (p.notice || p.unfinished || p.touches.length || p.repeats === "cycle" || !REPOSITORY_LOOKS.test(p.evidence)) return p;
     for (let j = i + 1; j < steps.length && steps[j]!.level > p.level; j++) if (steps[j]!.touches.length) return p;
     return { ...p, notice: NO_TABLE_NOTICE };
   });
@@ -775,7 +779,8 @@ export function createWalker(
       stepTouches.sort(touchOrder);
       const stepsStart = steps.length;
       const answers = fileStructure?.answers?.filter((a) => !a.of && a.line >= startLine && a.line <= endLine);
-      steps.push({ ...base, touches: stepTouches, ...(answers?.length ? { answers } : {}) });
+      const unfinished = fileStructure?.unfinished?.find((u) => u.of === symbol);
+      steps.push({ ...base, touches: stepTouches, ...(answers?.length ? { answers } : {}), ...(unfinished ? { unfinished: unfinished.line } : {}) });
       if (level === 0 || symbol.includes(".") || stepTouches.length) visible++;
       const repo = file.slice(0, file.indexOf(":"));
       const children = new Set<string>();

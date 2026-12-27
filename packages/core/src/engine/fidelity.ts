@@ -185,7 +185,7 @@ export interface RecommendationSignal {
 export type Confidence = "high" | "medium" | "low";
 
 /** Which gap it is, within its signal: with it each screen says it in its own words. */
-export const GAP_KINDS = ["unresolved", "dispatch", "no_target", "no_path", "no_page", "no_columns", "unclassified", "error_path", "no_reach", "wrapping", "no_response", "syntax", "import", "route_path", "silent_screen"] as const;
+export const GAP_KINDS = ["unresolved", "dispatch", "no_target", "no_path", "no_page", "no_columns", "unclassified", "error_path", "no_reach", "unfinished", "wrapping", "no_response", "syntax", "import", "route_path", "silent_screen"] as const;
 export type GapKind = (typeof GAP_KINDS)[number];
 /** Where a gap is: the line and the method that holds it, what is called there, and the piece it is about (a table, an endpoint, a screen). */
 export interface GapPlace {
@@ -327,9 +327,9 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
 
   // Endpoints served in each file.
   const refOf = (ep: string) => { const n = ctx.node.get(ep); return n ? `${String(n.attributes["method"])} ${String(n.attributes["path"])}` : ep; };
-  const entries = new Map<string, { total: number; noTarget: string[]; noResponse: string[]; noTargetIds: string[]; noResponseIds: string[]; scheduled: number; http: number; withWrapper: number }>();
+  const entries = new Map<string, { total: number; noTarget: string[]; noResponse: string[]; noTargetIds: string[]; noResponseIds: string[]; scheduled: number; http: number; withWrapper: number; unfinished: Map<string, string> }>();
   for (const [k, eps] of ix.handler) {
-    const e = entries.get(fileOf(k)) ?? entries.set(fileOf(k), { total: 0, noTarget: [], noResponse: [], noTargetIds: [], noResponseIds: [], scheduled: 0, http: 0, withWrapper: 0 }).get(fileOf(k))!;
+    const e = entries.get(fileOf(k)) ?? entries.set(fileOf(k), { total: 0, noTarget: [], noResponse: [], noTargetIds: [], noResponseIds: [], scheduled: 0, http: 0, withWrapper: 0, unfinished: new Map() }).get(fileOf(k))!;
     for (const ep of eps) {
       const n = ctx.node.get(ep);
       const ref = refOf(ep);
@@ -341,6 +341,9 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
       const w = ix.walker.fromEndpoint(ep);
       // Answering with what it already has, or clearing the cookie, is an end too (dec. 419, 421), if nothing on the way was left unknown.
       if (!w.steps.some((x) => x.touches.length) && !(w.steps.some((x) => x.answers) && followedWhole(ix, w))) e.noTarget.push(ref), e.noTargetIds.push(ep);
+      // It was not cut: whoever has to go on is not written (dec. 422).
+      const blank = w.steps.find((x) => x.unfinished && !x.onlyOnFailure);
+      if (blank) e.unfinished.set(ep, `${blank.symbol}, ${blank.evidence.replace(/#L\d+$/, "")}#L${blank.unfinished}`);
       // A scheduled task returns nothing to anyone: it does not count for the contract.
       if (NO_CALLER.has(String(n?.attributes["method"] ?? ""))) e.scheduled++;
       else if (n?.attributes["response"] == null) e.noResponse.push(ref), e.noResponseIds.push(ep);
@@ -466,15 +469,17 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
 
     const fileEntry = entries.get(file);
     if (fileEntry) {
-      const node = (x: string) => ({ node: x }), noTargetIds = keep("no_reach", fileEntry.noTargetIds, node), noResponseIds = keep("no_response", fileEntry.noResponseIds, node);
+      const node = (x: string) => ({ node: x }), reachesNone = keep("no_reach", fileEntry.noTargetIds, node), unwritten = keep("unfinished", reachesNone.filter((ep) => fileEntry.unfinished.has(ep)), node), noTargetIds = reachesNone.filter((ep) => !fileEntry.unfinished.has(ep)), noResponseIds = keep("no_response", fileEntry.noResponseIds, node);
       const noTarget = noTargetIds.map(refOf), noResponse = noResponseIds.map(refOf), answers = fileEntry.total - fileEntry.scheduled;
-      const inputsTotal = fileEntry.total - (fileEntry.noTargetIds.length - noTargetIds.length), contractTotal = answers - (fileEntry.noResponseIds.length - noResponseIds.length);
+      const inputsTotal = fileEntry.total - (fileEntry.noTargetIds.length - noTargetIds.length - unwritten.length), contractTotal = answers - (fileEntry.noResponseIds.length - noResponseIds.length);
       if (inputsTotal > 0) signals.inputs = { ok: fileEntry.total - fileEntry.noTargetIds.length, total: inputsTotal };
       if (contractTotal > 0) signals.contract = { ok: answers - fileEntry.noResponseIds.length, total: contractTotal };
-      if (noTarget.length) gaps.push(`${howMany(noTarget.length, "endpoint", "endpoints")} whose flow reaches nothing (${noTarget.sort(cmp).slice(0, 4).join(", ")}${noTarget.length > 4 ? "…" : ""})`);
-      if (noResponse.length) gaps.push(`${howMany(noResponse.length, "endpoint", "endpoints")} without a response type`);
       const refs = (xs: string[]) => `${xs.slice(0, 4).join(", ")}${xs.length > 4 ? "…" : ""}`;
+      if (noTarget.length) gaps.push(`${howMany(noTarget.length, "endpoint", "endpoints")} whose flow reaches nothing (${noTarget.sort(cmp).slice(0, 4).join(", ")}${noTarget.length > 4 ? "…" : ""})`);
+      if (unwritten.length) gaps.push(`${howMany(unwritten.length, "endpoint", "endpoints")} ending in a method that is not implemented (${refs(unwritten.map((ep) => fileEntry.unfinished.get(ep)!).sort(cmp))})`);
+      if (noResponse.length) gaps.push(`${howMany(noResponse.length, "endpoint", "endpoints")} without a response type`);
       if (noTarget.length) task("inputs", "no_reach", "agent", `${howMany(noTarget.length, "endpoint whose flow stops", "endpoints whose flow stops")} before reaching a table, a service or a queue (${refs(noTarget)})`, "Follow the flow in the code and declare the call where it stops.", noTargetIds.map((node) => ({ node })));
+      if (unwritten.length) task("inputs", "unfinished", "person", `${howMany(unwritten.length, "endpoint ends", "endpoints end")} in a method that is not implemented (${refs(unwritten.map((ep) => `${refOf(ep)} → ${fileEntry.unfinished.get(ep)!}`).sort(cmp))})`, "There is nothing to declare: write the method, or take the endpoint away if nobody needs it.", unwritten.map((node) => ({ node })));
       // Wrapping: in a language FlowBrain does not read, the middleware and guards of these endpoints are not seen until
       // an extractor declares them (`wraps`). If it declared any, the file counts as read.
       if (fileEntry.http && !READS_WRAPPER.test(path) && keep("wrapping", [0], () => ({})).length) {
@@ -1112,7 +1117,7 @@ function followedWhole(ix: NonNullable<Context["code"]>, w: Walk): boolean {
 }
 
 /**
- * The endpoint of a file that the index followed whole and that reaches nothing: no call without a target on the way, no notice in
+ * The endpoint of a file that the index followed whole and that reaches nothing: no method to be written, no call without a target on the way, no notice in
  * any step. `ref`: its id or `POST /path`. `null` if it is another file's, if it reaches something or if part of it is unknown.
  */
 export function endpointThatEnds(ctx: Context, file: string, ref: string): string | null {
@@ -1125,7 +1130,7 @@ export function endpointThatEnds(ctx: Context, file: string, ref: string): strin
       const n = ctx.node.get(ep);
       if (ep !== ref && `${String(n?.attributes["method"])} ${String(n?.attributes["path"])}`.toUpperCase() !== wanted) continue;
       const w = ix.walker.fromEndpoint(ep);
-      return !w.steps.some((s) => s.touches.length) && followedWhole(ix, w) ? ep : null;
+      return !w.steps.some((s) => s.touches.length || (s.unfinished && !s.onlyOnFailure)) && followedWhole(ix, w) ? ep : null;
     }
   }
   return null;

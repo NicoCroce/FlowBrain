@@ -150,6 +150,7 @@ export const FLOW_NETWORK_JS = String.raw`function flowNetwork(d) {
       addEdge(parent, mid, parent === ownerId ? (front ? "draws" : "serves") : "calls", p.evidence, p.via, ownerId);
       stack[p.level] = mid;
       if (p.notice) addGap(mid, p.notice, p.evidence);
+      if (p.unfinished) { methodById[mid].unfinished = p.unfinished; addGap(mid, "unfinished", file + "#L" + p.unfinished); }
       // It ends here, answering whoever called (dec. 421): the answer is a piece of the chain, like a table would be.
       if (p.answers && p.answers.length && !p.repeats && !front) {
         var aid = "a:" + mid.slice(2);
@@ -406,7 +407,7 @@ function traceability(network, origin, limit) {
     var m = network.method[id], n = { id: id, type: network.type[id], name: network.name[id], c: network.brain[id], layer: layerNumber(id), side: sideOf[id], dist: dist[id], depth: dist[id] };
     var an = (network.answers || {})[id];
     if (an) n.answers = an;
-    if (m) { n.ev = m.ev; n.file = m.file; n.codeLayer = m.layer; if (m.role) n.role = m.role; if (m.onlyOnFailure) n.onlyOnFailure = true; if ((network.wrappedVia || {})[id]) n.wrapper = network.wrappedVia[id][0].role; }
+    if (m) { n.ev = m.ev; n.file = m.file; n.codeLayer = m.layer; if (m.role) n.role = m.role; if (m.onlyOnFailure) n.onlyOnFailure = true; if (m.unfinished) n.unfinished = m.unfinished; if ((network.wrappedVia || {})[id]) n.wrapper = network.wrappedVia[id][0].role; }
     return n;
   }).sort(function (a, b) { return a.layer - b.layer || a.dist - b.dist || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0); });
   var gaps = [];
@@ -719,7 +720,7 @@ export interface FlowNetwork {
   type: Record<string, string>;
   brain: Record<string, string | number | null>;
   name: Record<string, string>;
-  method: Record<string, { id: string; symbol: string; ev: string; layer: string; file: string | null; front: boolean; role?: string; onlyOnFailure?: true }>;
+  method: Record<string, { id: string; symbol: string; ev: string; layer: string; file: string | null; front: boolean; role?: string; onlyOnFailure?: true; unfinished?: number }>;
   byFile: Record<string, string[]>;
   gaps: Record<string, Array<{ text: string; ev: string | null }>>;
   /** Per step: what it calls only if something fails (`onFailure`), with no flow edges. */
@@ -746,7 +747,7 @@ export interface Traceability {
    * (its architecture layer, dec. 280). `depth` (= `dist`): the minimum distance to the origin over the edges of the chain,
    * in its direction (dec. 281).
    */
-  nodes: Array<{ id: string; type: string; name: string; c: string | number | null; layer: number; side: "origin" | "up" | "down"; dist: number; depth: number; ev?: string; file?: string | null; codeLayer?: string; answers?: StepAnswer[]; role?: string; wrapper?: string; onlyOnFailure?: true }>;
+  nodes: Array<{ id: string; type: string; name: string; c: string | number | null; layer: number; side: "origin" | "up" | "down"; dist: number; depth: number; unfinished?: number; ev?: string; file?: string | null; codeLayer?: string; answers?: StepAnswer[]; role?: string; wrapper?: string; onlyOnFailure?: true }>;
   /** `columns`: on a table access (`reads_from` / `writes_to`), the ones it reads or writes, if detected. */
   edges: Array<{ from: string; to: string; verb: string; ev: string | null; via: string | null; crosses: boolean; columns?: string[] }>;
   /**
@@ -956,6 +957,7 @@ export function traceabilityOf(ctx: Context, p: TraceabilityParams, crossings?: 
       depth: n.depth,
       ...(v.hidden[n.id] ? { crossCutting: CROSS_CUTTING[v.hidden[n.id]!] } : {}),
       ...(n.role ? { role: n.role } : {}),
+      ...(n.unfinished ? { unfinished: `not implemented: all it does is fail saying so (L${n.unfinished})` } : {}),
       ...(n.onlyOnFailure ? { onFailure: true } : {}),
     })),
     ...(shortcuts.length ? { shortcuts: shortcuts } : {}),
