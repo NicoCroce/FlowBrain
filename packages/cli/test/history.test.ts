@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -71,6 +71,23 @@ describe("the history of the requests", () => {
     // Another viewer of the same project reads it; a name that is not one of its own, does not open anything.
     expect((await createHistory(join(project, ".flowbrain"), env)!.list(NONE)).length).toBe(1);
     expect(await h.entry("../../x", NONE)).toBeNull();
+  });
+
+  it("an edit made in the same instant as the last git command is still the person's, not the agent's", async () => {
+    const h = createHistory(join(project, ".flowbrain"), env)!, file = join(project, "src/tick.ts"), at = Math.floor(Date.now() / 1000) - 60;
+    // Same size, same time: only the time of git's index tells that the file has to be read again.
+    git("config", "core.trustctime", "false");
+    await put("src/tick.ts", "aaa\nbbb\n"); await utimes(file, at, at);
+    git("add", "src/tick.ts"); await utimes(join(project, ".git/index"), at, at);
+    await put("src/tick.ts", "AAA\nbbb\n"); await utimes(file, at, at);
+    const t = job(), trace = await h.begin(t, project, [project]);
+    await put("src/tick.ts", "AAA\nBBB\nccc\n");
+    await trace.end([file]);
+    await h.save({ ...t, status: "finished", finished: Date.now() });
+    const patch = (await h.entry(t.id, NONE))!.touched.find((f) => f.path === "src/tick.ts")!.patch!;
+    expect(patch).toContain("+BBB");
+    expect(patch).not.toContain("+AAA");
+    git("config", "--unset", "core.trustctime"); git("rm", "-q", "-f", "--cached", "src/tick.ts"); await rm(file);
   });
 
   it("tells the commits that appeared meanwhile", async () => {

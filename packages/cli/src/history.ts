@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, stat, utimes } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { configHome, isInside, maskSecrets, relativePosix, toPosix, writeAtomic } from "@flowbrain/core";
@@ -101,7 +101,10 @@ async function picture(top: string, folder: string): Promise<Picture | null> {
     const objects = join(folder, "objects"), index = join(folder, "index");
     await mkdir(objects, { recursive: true });
     // From the real index, git only reads again what changed.
-    await copyFile(await at("index"), index).catch(() => {});
+    // The copy keeps its time (rounded down): by it git knows which files may have changed in the instant it was written, and a
+    // newer one would make it skip an edit of the person, that would then look like the agent's.
+    const own = await at("index");
+    await copyFile(own, index).then(async () => { const s = Math.floor((await stat(own)).mtimeMs / 1000); await utimes(index, s, s); }).catch(() => rm(index, { force: true }));
     const env = { GIT_INDEX_FILE: index, GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: await at("objects") };
     return { top, env, ...(await now(top, env)) };
   } catch {

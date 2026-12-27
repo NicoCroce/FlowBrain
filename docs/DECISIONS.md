@@ -2130,3 +2130,4 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Solo si el recorrido se siguió entero.** Si en el camino queda una llamada sin resolver, sigue siendo un hueco: borrar la cookie no lo tapa.
    - **Crear una cookie no alcanza:** un login que la crea y no llega a ninguna tabla es un recorrido cortado.
    - **Queda igual:** una respuesta fija o un chequeo de vida no dejan esa prueba en el código. Para esos sigue «Sí, termina acá».
+420. **2026-12-27 · Historial: una edición de la persona hecha en el mismo instante que un comando de git ya no se le atribuye al agente.** Lo encontró el CI (Ubuntu, Node 20), y no era un test inestable. La copia del índice de git quedaba con hora nueva, y git daba por leído un archivo recién cambiado, del mismo tamaño. Ahora la copia conserva la hora del original. Solo afectaba a lo que mostraba el historial: no escribía nada en el repo.
