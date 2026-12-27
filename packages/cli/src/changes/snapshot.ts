@@ -225,10 +225,29 @@ async function attachGit(clone: string, code: string, head: string, linked: stri
   }
 }
 
+/**
+ * Copies a folder someone may be writing in (the agent, the viewer, an indexing). The temporary file of a write in one go is
+ * not part of it, nor is a file that went away after being listed: only that one is left out.
+ */
+export async function copyLive(from: string, to: string, filter: (src: string) => boolean = () => true): Promise<void> {
+  const entries = await readdir(from, { withFileTypes: true });
+  await mkdir(to, { recursive: true });
+  for (const e of entries) {
+    const src = join(from, e.name);
+    if (e.name.endsWith(".tmp") || !filter(src)) continue;
+    try {
+      if (e.isDirectory()) await copyLive(src, join(to, e.name), filter);
+      else await cp(src, join(to, e.name), { verbatimSymlinks: true });
+    } catch (x) {
+      if ((x as NodeJS.ErrnoException).code !== "ENOENT") throw x;
+    }
+  }
+}
+
 /** Copies the brain without what is regenerated, keeping the approvals of its extractors. */
 async function copyBrain(from: string, to: string): Promise<void> {
   const top = (p: string) => relative(from, p).split(sep)[0] ?? "";
-  await cp(from, to, { recursive: true, verbatimSymlinks: true, filter: (src) => !NOT_COPIED.has(top(src)) });
+  await copyLive(from, to, (src) => !NOT_COPIED.has(top(src)));
   for (const a of APPROVALS) {
     if (!(await exists(join(from, a)))) continue;
     await mkdir(join(to, "_build"), { recursive: true });
