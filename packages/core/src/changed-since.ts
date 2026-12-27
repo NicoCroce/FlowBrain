@@ -8,6 +8,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { cmp } from "./canonical.js";
 import type { CodeIndex } from "./engine/code.js";
+import { INDEX_VERSION, indexVersion } from "./externals.js";
 import { toPosix } from "./paths.js";
 
 export type FileChange = "edited" | "deleted" | "added";
@@ -172,13 +173,15 @@ interface IndexRead {
   uncommitted?: Record<string, string>;
   files: ReadonlySet<string>;
 }
-const READ = new Map<string, { stamp: number; read: IndexRead | null }>();
+const READ = new Map<string, { stamp: number; read: IndexRead | null; old: boolean }>();
 
 export interface CodeSinceIndex {
   /** Changes when the code is indexed again, whoever does it; editing the brain's pages does not move it. */
   indexed: string;
   /** The code files that are no longer what the index read, and the new ones of a kind it reads. */
   files: Array<{ file: string; state: FileChange }>;
+  /** Made by an earlier FlowBrain, which reads less than this one: the code did not change and it is worth indexing again (dec. 418). */
+  old: boolean;
 }
 
 /**
@@ -193,10 +196,11 @@ export async function codeSinceIndex(brainRoot: string): Promise<CodeSinceIndex>
     try {
       const stamp = (await stat(path)).mtimeMs, kept = READ.get(path);
       if (kept?.stamp === stamp) return kept;
-      const j = JSON.parse(await readFile(path, "utf8")) as { repo: string; root?: string; commit?: string; dirtyFiles?: Record<string, string>; files?: Array<{ path: string }> };
+      const j = JSON.parse(await readFile(path, "utf8")) as { version?: unknown; repo: string; root?: string; commit?: string; dirtyFiles?: Record<string, string>; files?: Array<{ path: string }> };
       const read = j.commit && j.root ? { repo: j.repo, root: toPosix(j.root), commit: j.commit, ...(j.dirtyFiles ? { uncommitted: j.dirtyFiles } : {}), files: new Set((j.files ?? []).map((f) => f.path)) } : null;
-      READ.set(path, { stamp, read });
-      return { stamp, read };
+      const entry = { stamp, read, old: indexVersion(j) < INDEX_VERSION };
+      READ.set(path, entry);
+      return entry;
     } catch {
       return null; // being written right now: the next question reads it
     }
@@ -207,5 +211,5 @@ export async function codeSinceIndex(brainRoot: string): Promise<CodeSinceIndex>
     const kinds = new Set([...r.files].map((f) => extname(f)));
     return [...(changes[r.repo] ?? [])].filter(([path, state]) => isCode(r.files, kinds, path, state)).map(([path, state]) => ({ file: `${r.repo}:${path}`, state }));
   });
-  return { indexed: all.map((x) => x?.stamp ?? 0).join("-"), files: files.sort((a, b) => cmp(a.file, b.file)) };
+  return { indexed: all.map((x) => x?.stamp ?? 0).join("-"), files: files.sort((a, b) => cmp(a.file, b.file)), old: all.some((x) => x?.old) };
 }

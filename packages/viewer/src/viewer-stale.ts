@@ -1,7 +1,7 @@
 /**
  * In the header of every screen: the code changed after it was indexed, so what is shown is from before, with the button
  * that indexes it again and leaves the person where they were (dec. 412). If someone else indexed it (an agent, the
- * terminal), it offers the new data instead. It asks when the page opens, when the person comes back to it and every 20
+ * terminal), it offers the new data instead. An index of an earlier FlowBrain, which reads less, is told too (dec. 418). It asks when the page opens, when the person comes back to it and every 20
  * seconds while it is in view. Without a server it does not appear. Plain JavaScript inside `String.raw`: no backticks or `${`.
  */
 export const STALE_HTML = `<span id="stale" class="news" role="status"></span>`;
@@ -24,15 +24,18 @@ export const STALE_JS = String.raw`
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); });
   }
   var files = function () { return NOW ? [].concat.apply([], NOW.brains.map(function (b) { return b.files; })) : []; };
+  // Indexed by an earlier FlowBrain: nothing changed in the code, and there is more to read in it.
+  var isOld = function () { return !!NOW && NOW.brains.some(function (b) { return b.old; }); };
   function draw() {
     var fs = files(), n = fs.length, html = "";
     if (BUSY) html = '<span class="ap-spin" aria-hidden="true"></span><span class="news-why">' + L("Reindexing… it may take a few seconds.", "Reindexando… puede tardar unos segundos.") + "</span>";
     else if (WHY) html = '<span class="news-why bad">' + L("It could not be reindexed: ", "No se pudo reindexar: ") + esc(WHY) + '</span><button type="button" class="button news-button" data-stale="index">' + L("Try again", "Probar de nuevo") + "</button>";
-    else if (n) {
+    else if (n || isOld()) {
       var said = { edited: L("edited", "editado"), deleted: L("deleted", "borrado"), added: L("new", "nuevo") };
       var list = fs.slice(0, SHOWN).map(function (f) { return f.file.slice(f.file.indexOf(":") + 1) + " (" + said[f.state] + ")"; }).join("\n") + (n > SHOWN ? "\n" + L("and " + num(n - SHOWN) + " more", "y " + num(n - SHOWN) + " más") : "");
-      html = '<span class="news-why" title="' + L("Changed since the last index:", "Cambiaron desde el último índice:") + "\n" + esc(list) + '">' + L("The code changed: ", "El código cambió: ") + num(n) + " " + (n === 1 ? L("file", "archivo") : L("files", "archivos")) + "</span>" +
-        '<button type="button" class="button news-button" data-stale="index" title="' + L("Reads the code again, without AI, and leaves you on this screen", "Lee el código de nuevo, sin IA, y te deja en esta pantalla") + '">' + L("Reindex", "Reindexar") + "</button>";
+      var more = isOld() ? L("This version of FlowBrain reads more than the one that made this index.", "Esta versión de FlowBrain lee más que la que hizo este índice.") : "";
+      html = !n ? '<span class="news-why" title="' + more + '">' + L("FlowBrain now reads more of your code", "FlowBrain ahora lee más de tu código") + "</span>" : '<span class="news-why" title="' + L("Changed since the last index:", "Cambiaron desde el último índice:") + "\n" + esc(list) + (more ? "\n\n" + more : "") + '">' + L("The code changed: ", "El código cambió: ") + num(n) + " " + (n === 1 ? L("file", "archivo") : L("files", "archivos")) + "</span>";
+      html += '<button type="button" class="button news-button" data-stale="index" title="' + L("Reads the code again, without AI, and leaves you on this screen", "Lee el código de nuevo, sin IA, y te deja en esta pantalla") + '">' + L("Reindex", "Reindexar") + "</button>";
     } else if (FRESH) html = '<span class="news-why">' + L("The project was reindexed", "El proyecto se reindexó") + '</span><button type="button" class="button news-button" data-stale="reload">' + L("See the new data", "Ver los datos nuevos") + "</button>";
     // Only when it says something else: a screen reader announces every change.
     if (html !== DRAWN) { DRAWN = html; box.innerHTML = html; }

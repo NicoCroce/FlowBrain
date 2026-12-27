@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { STALE_CSS, STALE_HTML, STALE_JS } from "../src/viewer-stale.js";
 
-type Stale = { indexed: string; version: string; brains: Array<{ brain: string; files: Array<{ file: string; state: string }> }> };
+type Stale = { indexed: string; version: string; brains: Array<{ brain: string; files: Array<{ file: string; state: string }>; old?: true }> };
 const file = (f: string, state = "edited") => ({ file: `repo-api:${f}`, state });
 
 /** The header with its server: `now` is what `/api/stale` answers; the timers run by hand. */
@@ -46,6 +46,18 @@ describe("the header says that the code changed since the index (dec. 412)", () 
     expect(v.text()).toContain("Reindexando…");
     await v.rest();
     expect([v.applied, v.reloads()]).toEqual([["api", "web"], 1]);
+  });
+
+  it("an index of an earlier FlowBrain is told too, and only its brains are indexed (dec. 418)", async () => {
+    const v = mount({ lang: "es", now: { brains: [{ brain: "api", files: [], old: true }] } });
+    await v.rest();
+    expect(v.text()).toBe("|FlowBrain ahora lee más de tu código|Reindexar|");
+    v.press("index"); await v.rest();
+    expect([v.applied, v.reloads()]).toEqual([["api"], 1]);
+    const both = mount({ now: { brains: [{ brain: "api", files: [file("a.ts")], old: true }] } });
+    await both.rest();
+    expect(both.text()).toBe("|The code changed: 1 file|Reindex|");
+    expect(both.html()).toContain("reads more than the one that made this index");
   });
 
   it("notices it by itself while the page is in view, and when coming back to it", async () => {

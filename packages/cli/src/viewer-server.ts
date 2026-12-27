@@ -588,9 +588,9 @@ function contextIn(x: Record<string, unknown>): { context?: string } {
 }
 
 /** What changed in the code of each brain since its index, and the mark of those indexes. */
-async function sinceIndex(registry: Registry): Promise<{ indexed: string; brains: Array<{ brain: string; files: CodeSinceIndex["files"] }> }> {
+async function sinceIndex(registry: Registry): Promise<{ indexed: string; brains: Array<{ brain: string; files: CodeSinceIndex["files"]; old?: true }> }> {
   const all = await Promise.all(registry.brains.map(async (b) => ({ brain: b.name, ...(await codeSinceIndex(b.root)) })));
-  return { indexed: all.map((x) => `${x.brain}:${x.indexed}`).join(" "), brains: all.filter((x) => x.files.length).map(({ brain, files }) => ({ brain, files })) };
+  return { indexed: all.map((x) => `${x.brain}:${x.indexed}`).join(" "), brains: all.filter((x) => x.files.length || x.old).map(({ brain, files, old }) => ({ brain, files, ...(old ? { old: true as const } : {}) })) };
 }
 
 /** What a brain folder holds now: every file with its size and its time. The page written by `brains apply` is an output. */

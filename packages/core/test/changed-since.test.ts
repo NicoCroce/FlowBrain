@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { changedSinceIndex, changesSince, codeSinceIndex, inputsFingerprint, stringifyCanonical, uncommittedContent, withChanges, type IndexedRepo } from "../src/index.js";
+import { INDEX_VERSION, changedSinceIndex, changesSince, codeSinceIndex, inputsFingerprint, stringifyCanonical, uncommittedContent, withChanges, type IndexedRepo } from "../src/index.js";
 
 let dir: string;
 const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: dir, encoding: "utf8" }).trim();
@@ -110,14 +110,14 @@ describe("what an answer says about it", () => {
 describe("whether the code moved since it was indexed, for the header (dec. 412)", () => {
   it("counts the files the index read and new ones of their kind, and its mark only moves when it is indexed again", async () => {
     const c = commit(), brain = join(dir, "app/.flowbrain/shop");
-    const indexed = (commit: string) => put("app/.flowbrain/shop/_build/files/repo-app.json", JSON.stringify({ repo: "repo-app", root: "../..", commit, files: ["a.ts", "b.ts", "c.ts"].map((path) => ({ path })) }));
+    const indexed = (commit: string) => put("app/.flowbrain/shop/_build/files/repo-app.json", JSON.stringify({ version: INDEX_VERSION, repo: "repo-app", root: "../..", commit, files: ["a.ts", "b.ts", "c.ts"].map((path) => ({ path })) }));
     await indexed(c);
     const before = await codeSinceIndex(brain);
     expect(before.files).toEqual([]);
     await put("app/a.ts", "// other\n"); await rm(join(dir, "app/b.ts")); await put("app/new.ts", "//\n");
     await put("app/README.md", "notes\n"); await put("other/x.ts", "// not of this repo\n");
     const after = await codeSinceIndex(brain);
-    expect(after).toEqual({ indexed: before.indexed, files: [{ file: "repo-app:a.ts", state: "edited" }, { file: "repo-app:b.ts", state: "deleted" }, { file: "repo-app:new.ts", state: "added" }] });
+    expect(after).toEqual({ indexed: before.indexed, old: false, files: [{ file: "repo-app:a.ts", state: "edited" }, { file: "repo-app:b.ts", state: "deleted" }, { file: "repo-app:new.ts", state: "added" }] });
     await new Promise((r) => setTimeout(r, 10));
     await indexed(commit());
     const again = await codeSinceIndex(brain);
@@ -126,8 +126,9 @@ describe("whether the code moved since it was indexed, for the header (dec. 412)
   });
 
   it("without an index or without git there is nothing to say", async () => {
-    expect(await codeSinceIndex(join(dir, "nothing"))).toEqual({ indexed: "", files: [] });
+    expect(await codeSinceIndex(join(dir, "nothing"))).toEqual({ indexed: "", files: [], old: false });
     await put("b/_build/files/r.json", JSON.stringify({ repo: "r", root: "..", files: [{ path: "a.ts" }] }));
-    expect((await codeSinceIndex(join(dir, "b"))).files).toEqual([]);
+    // With nothing to compare, that an earlier FlowBrain made it is known all the same (dec. 418).
+    expect(await codeSinceIndex(join(dir, "b"))).toMatchObject({ files: [], old: true });
   });
 });

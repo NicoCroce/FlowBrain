@@ -695,6 +695,9 @@ describe("an endpoint that ends there on purpose (dec. 417)", () => {
     expect(p).toContain("For you to decide");
     expect(p).toContain("It is up to you. The agent says: «it is not implemented»");
     expect(p).not.toContain("It could not resolve it");
+    // Its reason is also in the card of the gap, not only in the panel.
+    v.open("pedidos");
+    expect(v.list()).toMatch(/What the agent said of [^]*<p>it is not implemented<\/p><div class="fd-action"><button[^>]*data-action="fd-leave"/);
     v.touch({ "data-action": "fd-leave", "data-k": to });
     await new Promise((r) => setTimeout(r, 5));
     expect(edits[0]).toMatchObject({ type: "exclude", brain: "back", items: [{ endpoint: "ep" }], why: "it is not implemented" });

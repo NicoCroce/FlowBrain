@@ -467,16 +467,9 @@ export const FIDELITY_JS = String.raw`
       asking: function (n, repos) { return L("Bringing " + plural(n, "file", "files") + " to 100 in " + plural(repos, "repo", "repos"), "Llevando " + plural(n, "archivo", "archivos") + " a 100 en " + plural(repos, "repo", "repos")); },
     },
     // What the agent could not close and explained: with its reason, it can be left out of the measure from here.
-    decide: function (it) {
-      var x = byFile(it.data.to);
-      return !ED || !x || !brainOf(x) || !x.t.length ? "" : '<div class="fd-action"><button type="button" class="button small" data-action="fd-leave" data-k="' + esc(it.k) + '">' + L("Leave it out, with that reason", "No contarlo, con ese motivo") + "</button></div>";
-    },
+    decide: function (it) { var x = byFile(it.data.to); return x ? leaveButton(x) : ""; },
     action: function (action, k) {
-      if (action === "fd-leave") {
-        var x = byFile(k), r = PD.result("fidelity", k);
-        if (x && x.t.length) leaveOut(x, leavable(x, x.t).map(function (y) { return y.it; }), r && r.m && r.m.agent ? String(r.m.agent).slice(0, 900) : "", false);
-        return true;
-      }
+      if (action === "fd-leave") { leaveWithReason(k); return true; }
       return false;
     },
     // The card: the file, its score, what it lacks (by relation, with its lines) and the brain.
@@ -851,9 +844,17 @@ export const FIDELITY_JS = String.raw`
       save(); location.reload();
     }).catch(function (e) { busy = false; MSG = { to: x.to, text: e.message, error: true }; paintList(); });
   }
+  // All that is left of a file, with the reason the agent gave.
+  var leaveButton = function (x) { return !ED || !brainOf(x) || !x.t.length ? "" : '<div class="fd-action"><button type="button" class="button small" data-action="fd-leave" data-k="' + esc(x.to) + '"' + (busy ? " disabled" : "") + ">" + L("Leave it out, with that reason", "No contarlo, con ese motivo") + "</button></div>"; };
+  function leaveWithReason(k) {
+    var x = byFile(k), r = PD.result("fidelity", k);
+    if (x && x.t.length) leaveOut(x, leavable(x, x.t).map(function (y) { return y.it; }), r && r.m && r.m.agent ? String(r.m.agent).slice(0, 900) : "", false);
+  }
   // What the agent explained of the file the last time it was asked for.
   function explainedOf(x) {
     var r = PD.result ? PD.result("fidelity", x.to) : null, h = r && r.e && PD.explained ? PD.explained(r.e) : "";
+    // Why it could not be closed, in view: the mark next to the button only says that there is a reason.
+    if (r && !r.ok && r.m && r.m.agent) h = "<p>" + esc(r.m.agent) + "</p>" + leaveButton(x) + h;
     return h ? '<div class="fd-gap fd-told"><p class="fd-says"><b>' + L("What the agent said of ", "Lo que dijo el agente de ") + "</b><code>" + esc(lastOf(parts(x).path)) + "</code></p>" + h + "</div>" : "";
   }
   function messageOf(x) {
@@ -1139,6 +1140,7 @@ export const FIDELITY_JS = String.raw`
       leaveOut(x, zs.filter(function (y, i) { var c = zs.length > 1 ? elem("fd-z-" + i) : null; return !c || c.checked; }).map(function (y) { return y.it; }), value("fd-z-why"), false);
       return;
     }
+    if (action === "fd-leave") { leaveWithReason(b.getAttribute("data-k")); return; }
     if (action === "ends-here") { leaveOut(x, [{ gap: "no_reach", about: idLocal(x, b.getAttribute("data-n")) }], L("It ends here on purpose", "Termina acá a propósito"), false); return; }
     if (action === "include") {
       var qz = (x.z || [])[Number(b.getAttribute("data-i"))], ez = qz && qz.n && isA("endpoint")(qz.n);

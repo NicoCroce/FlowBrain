@@ -2121,3 +2121,6 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **«Para que decidas vos»:** lo que el agente entendió y no puede cerrar (un endpoint sin implementar) ya no sale en rojo como si hubiera fallado. Se puede dejar afuera con el motivo que dio.
    - **De paso:** en Python, un `service = AuthService()` a nivel del módulo ya no corta el recorrido.
    - **Queda afuera:** clientes propios del proyecto que envuelven a otro, y Retrofit. Para esos sigue el extractor.
+418. **2026-12-27 · El encabezado también pide reindexar cuando FlowBrain aprendió a leer más.** Después de actualizar, el índice seguía siendo el de antes y nada lo decía: el aviso de la dec. 412 solo miraba si había cambiado el código. Reporte del usuario.
+   - **«FlowBrain ahora lee más de tu código»,** con el mismo botón «Reindexar». Sale también en un repo sin git, donde no se puede saber si el código cambió. Al reindexar se va.
+   - **El motivo del agente se lee en la tarjeta del hueco,** con «No contarlo, con ese motivo». Antes solo estaba al pasar el mouse por la marca, y en el panel, que se vacía al reiniciar la app.
