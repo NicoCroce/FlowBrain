@@ -2,7 +2,7 @@ import { profileNotices } from "./profile.js";
 import { cmp } from "../canonical.js";
 import { architectureOf, type Architecture } from "../architecture.js";
 import { layerOf, NO_LAYER, type Layer } from "../layers.js";
-import { lineSymbol, unresolvedDispatches, IS_TEST, READS_ERROR_PATH, READS_WRAPPER, METHODS_WITH_WRAPPER, type UnresolvedDispatch, type Card } from "../features.js";
+import { lineSymbol, unresolvedDispatches, IS_TEST, READS_ERROR_PATH, READS_WRAPPER, METHODS_WITH_WRAPPER, type UnresolvedDispatch, type Card, type Step, type Walk } from "../features.js";
 import type { Exclusion } from "../excluded.js";
 import { IS_PRODUCT, isEndpointMark, type NotProductMark } from "../not-product.js";
 import { isWithin, NO_CALLER, type Contract, type Graph } from "../schema.js";
@@ -58,7 +58,7 @@ export const WHAT_IT_MEASURES: Record<Signal, string> = {
   calls: "calls between methods that the index could attribute to their target",
   http: "HTTP calls linked to an endpoint or an external (with a single brain, having a path is enough)",
   data: "table accesses whose table has a page and that say which columns they touch",
-  inputs: "endpoints served here whose flow reaches a table, a service or a queue",
+  inputs: "endpoints served here whose flow reaches a table, a service or a queue, or that only clear the cookie or the session of whoever called",
   contract: "endpoints served here with a response type",
   screens: "screens rendered here from which an HTTP call is reached",
   effects: "calls to third-party dependencies (SDKs, libraries) classified as an external effect (mail, storage, payments…)",
@@ -338,7 +338,9 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
         e.http++;
         if (ix.wrappers.has(ep)) e.withWrapper++;
       }
-      if (!ix.walker.fromEndpoint(ep).steps.some((x) => x.touches.length)) e.noTarget.push(ref), e.noTargetIds.push(ep);
+      const w = ix.walker.fromEndpoint(ep);
+      // Clearing the cookie and answering is an end too (dec. 419), if nothing on the way was left unknown.
+      if (!w.steps.some((x) => x.touches.length) && !(w.steps.some((x) => x.answers) && followedWhole(ix, w))) e.noTarget.push(ref), e.noTargetIds.push(ep);
       // A scheduled task returns nothing to anyone: it does not count for the contract.
       if (NO_CALLER.has(String(n?.attributes["method"] ?? ""))) e.scheduled++;
       else if (n?.attributes["response"] == null) e.noResponse.push(ref), e.noResponseIds.push(ep);
@@ -1103,6 +1105,12 @@ export function unassigned(ctx: Context, p: UnassignedParams = {}) {
   return adjustList(r, "folders", p.budget_tokens);
 }
 
+/** Nothing on the way of an endpoint was left unknown: no call without a target, no notice in any step, no cut. */
+function followedWhole(ix: NonNullable<Context["code"]>, w: Walk): boolean {
+  const unknown = (s: Step) => (ix.structure.get(s.evidence.replace(/#L\d+$/, ""))?.unresolved ?? []).some((u) => u.from === s.symbol);
+  return w.steps.length > 0 && !w.truncated && !w.steps.some((s) => s.notice || unknown(s));
+}
+
 /**
  * The endpoint of a file that the index followed whole and that reaches nothing: no call without a target on the way, no notice in
  * any step. `ref`: its id or `POST /path`. `null` if it is another file's, if it reaches something or if part of it is unknown.
@@ -1116,9 +1124,8 @@ export function endpointThatEnds(ctx: Context, file: string, ref: string): strin
     for (const ep of eps) {
       const n = ctx.node.get(ep);
       if (ep !== ref && `${String(n?.attributes["method"])} ${String(n?.attributes["path"])}`.toUpperCase() !== wanted) continue;
-      const steps = ix.walker.fromEndpoint(ep).steps;
-      const unknown = (s: { evidence: string; symbol: string }) => (ix.structure.get(s.evidence.replace(/#L\d+$/, ""))?.unresolved ?? []).some((u) => u.from === s.symbol);
-      return steps.length && !steps.some((s) => s.touches.length || s.notice || unknown(s)) ? ep : null;
+      const w = ix.walker.fromEndpoint(ep);
+      return !w.steps.some((s) => s.touches.length) && followedWhole(ix, w) ? ep : null;
     }
   }
   return null;

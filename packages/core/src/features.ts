@@ -208,6 +208,8 @@ export interface FileStructure {
   cases?: TestCase[] | undefined;
   /** Why the code is like that, in the words of its comments (dec. 396). `of`: the symbol it is about; without it, the file. */
   reasons?: Array<{ line: number; text: string; of?: string | undefined; cites?: string[] | undefined; doc?: string | undefined }> | undefined;
+  /** Where it clears a cookie or ends the session of whoever called (dec. 419). */
+  answers?: StepAnswer[] | undefined;
   /** What the parser could not read from the file (dec. 278). */
   readIssues?: Array<{ line: number; type: "syntax" | "import" | "path" | "prefix"; detail: string }> | undefined;
 }
@@ -294,6 +296,13 @@ export function leftOutTables(contents: string[]): { tables: Array<{ table: stri
   return out;
 }
 
+/** What a step does in the browser of whoever called, with the answer: it clears a cookie (`name`, if known) or ends the session. */
+export interface StepAnswer {
+  line: number;
+  what: "clears_cookie" | "ends_session";
+  name?: string | undefined;
+}
+
 export interface Step {
   symbol: string;
   evidence: string;
@@ -312,6 +321,8 @@ export interface Step {
   depth?: number;
   from: string | null;
   touches: Touch[];
+  /** It answers whoever called with something done: a walk may end here with no table or service behind (dec. 419). */
+  answers?: StepAnswer[];
   /** Known gap: e.g. a repository with no table access detected. Absent if there is nothing to warn about. */
   notice?: string;
   /**
@@ -473,7 +484,7 @@ export function prune(steps: Step[]): Step[] {
       }
     }
   });
-  const visible = (p: Step) => p.level === 0 || p.symbol.includes(".") || p.touches.length > 0 || !!p.notice || !!p.onFailure?.length || path.has(p);
+  const visible = (p: Step) => p.level === 0 || p.symbol.includes(".") || p.touches.length > 0 || !!p.answers || !!p.notice || !!p.onFailure?.length || path.has(p);
   const out: Step[] = [];
   const stack: Array<{ level: number; visible: Step | null }> = [];
   for (const p of steps) {
@@ -753,7 +764,8 @@ export function createWalker(
       }
       stepTouches.sort(touchOrder);
       const stepsStart = steps.length;
-      steps.push({ ...base, touches: stepTouches });
+      const answers = fileStructure?.answers?.filter((a) => a.line >= startLine && a.line <= endLine);
+      steps.push({ ...base, touches: stepTouches, ...(answers?.length ? { answers } : {}) });
       if (level === 0 || symbol.includes(".") || stepTouches.length) visible++;
       const repo = file.slice(0, file.indexOf(":"));
       const children = new Set<string>();

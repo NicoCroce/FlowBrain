@@ -38,6 +38,12 @@ function mount(saved: string | null = null, extra: Array<[string, string]> = [])
 }
 
 describe("viewer language", () => {
+  it("says what a step answers with: the cookie it clears or the session it ends, each once (dec. 419)", () => {
+    const { I } = mount("es"), of = (I as unknown as { answers(p: object): string }).answers;
+    expect(of({})).toBe("");
+    expect(of({ answers: [{ line: 3, what: "clears_cookie", name: "sid" }, { line: 4, what: "ends_session" }, { line: 9, what: "ends_session" }] })).toBe("Responde al front: borra la cookie sid, cierra la sesión");
+  });
+
   it("the keys this browser saved under the old Spanish names move to the English ones (the new one wins if both exist)", () => {
     const { store, I } = mount(null, [["flowbrain.idioma", "es"], ["flowbrain.sinasociar", "x"], ["flowbrain-m3-izq", "plegado"], ["flowbrain-m3-der", "320"], ["flowbrain.impacto", "old"], ["flowbrain.impact", "new"]]);
     expect(I.lang).toBe("es");

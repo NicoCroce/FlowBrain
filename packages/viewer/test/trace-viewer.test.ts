@@ -48,7 +48,7 @@ function views(D: any, multi: boolean, origin: string, by: Record<string, unknow
     "var esc = function (s) { return String(s).replace(/[&<>\"']/g, ''); }, colorC = function () { return '#8FA6FF'; }, huecoTxt = String;" +
     "var in3 = function () { return null; }, ui = function () {}, $ = function () { return null; }, canvas = null;" +
     TRACE_VIEW_JS + "\n" + TRACE_VIEWS_JS + "; return { arrangeDiagram: arrangeDiagram, cardOf: cardOf, brainsInOrder: brainsInOrder, diagramView: diagramView, r: TZ ? TZ.r : null, diagramPath: diagramPath, curveDg: curveDg, placeJumpLabels: placeJumpLabels, tz: TZ, pullsFrom: pullsFrom, diagramMarks: diagramMarks, envKey: envKey };");
-  const window = { viewerBrain: { D, byId, esc: String }, brainI18n: { lang: "es" } };
+  const window = { viewerBrain: { D, byId, esc: String }, brainI18n: { lang: "es", answers: () => "" } };
   new Function("window", SCHEMA_JS)(window);
   return f(ctx, () => [], window) as Views;
 }

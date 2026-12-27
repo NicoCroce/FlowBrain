@@ -96,7 +96,7 @@ ${CRUMBS_JS}  var P = function () { return window.productBrain; };
       seen[t.endpoint] = true;
       b.r.steps.forEach(function (bp) {
         var n = level + 1 + bp.level;
-        rows.push({ n: n, t: "back", label: bp.symbol, sub: noRepo(bp.evidence), note: bp.repeats ? repeatsText(bp.repeats) : bp.notice || "" });
+        rows.push({ n: n, t: "back", label: bp.symbol, sub: noRepo(bp.evidence), note: bp.repeats ? repeatsText(bp.repeats) : bp.notice || window.brainI18n.answers(bp) });
         if (!bp.repeats) bp.touches.forEach(function (bt) { if (bt.verb === "calls" && bt.endpoint && backOf[bt.endpoint]) call(n + 1, bt); else leaf(n + 1, bt); });
       });
       if (b.r.truncated) rows.push({ n: level + 1, t: "back", label: "…", sub: L("cut short", "recortado"), note: L("full: ", "completo: ") + 'flowbrain flow "' + name(t.endpoint) + '"' });

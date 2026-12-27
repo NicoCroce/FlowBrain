@@ -454,6 +454,8 @@ export const FilesSchema = z
           cases: z.array(z.object({ name: z.string().min(1), line: z.number().int().positive(), group: z.string().optional() }).strict()).optional(),
           /** Why the code is like that, in the words of its comments (dec. 396). */
           reasons: z.array(z.object({ line: z.number().int().positive(), text: z.string().min(1), of: z.string().optional(), cites: z.array(z.string()).optional(), doc: z.string().optional() }).strict()).optional(),
+          /** Where it clears a cookie or ends the session of whoever called (dec. 419). */
+          answers: z.array(z.object({ line: z.number().int().positive(), what: z.enum(["clears_cookie", "ends_session"]), name: z.string().min(1).optional() }).strict()).optional(),
           components: z.array(z.object({ name: z.string().min(1), line: z.number().int().positive() }).strict()).optional(),
           usesPackages: z
             .array(z.object({ from: z.string().nullable(), package: z.string().min(1), symbol: z.string().min(1), line: z.number().int().positive() }).strict())

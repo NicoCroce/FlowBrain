@@ -517,7 +517,7 @@ function structureOf(files: string[]): Map<string, FileStructure> {
   for (const c of files) {
     try {
       const j = JSON.parse(c) as { repo: string; files?: Array<{ path: string } & Partial<FileStructure>> };
-      for (const a of j.files ?? []) structure.set(`${j.repo}:${a.path}`, { symbols: a.symbols ?? [], imports: a.imports ?? [], invokes: a.invokes ?? [] });
+      for (const a of j.files ?? []) structure.set(`${j.repo}:${a.path}`, { symbols: a.symbols ?? [], imports: a.imports ?? [], invokes: a.invokes ?? [], ...(a.answers ? { answers: a.answers } : {}) });
     } catch {
       /* unreadable: contributes nothing */
     }

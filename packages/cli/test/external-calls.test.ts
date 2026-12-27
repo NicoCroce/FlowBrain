@@ -12,10 +12,12 @@ import type { AgentAdapter } from "../src/providers.js";
 
 /**
  * The same small back end in seven languages (dec. 417): an endpoint that ends in a service outside the project, through its
- * service and its repository, with the URL in a variable; and another that only clears a cookie.
+ * service and its repository, with the URL in a variable; and a logout, that clears a cookie or only answers a fixed text.
  */
 const FROM = resolve(dirname(fileURLToPath(import.meta.url)), "../../../fixtures/external-calls");
 const LANGS = ["ts", "py", "go", "php", "java", "rb", "cs"];
+/** Those whose logout clears the cookie: the index knows that it ends there (dec. 419). The others only answer a text. */
+const CLEARS = new Set(["ts", "go", "php", "rb", "cs"]);
 let dir: string, reg: string;
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "flowbrain-external-"));
@@ -37,9 +39,11 @@ describe("a call to a service outside the project is part of the walk, in any la
     // It used to say that it touches a table nobody could find.
     expect(w.steps.some((s) => s.notice)).toBe(false);
     const files = filesFidelity(ctx).files, tasks = files.flatMap((f) => f.tasks.filter((t) => t.kind === "no_reach").map((t) => ({ file: f.file, places: t.places.map((p) => p.node) })));
-    expect(tasks).toEqual([{ file: expect.any(String) as string, places: [logout] }]);
+    expect(tasks).toEqual(CLEARS.has(l) ? [] : [{ file: expect.any(String) as string, places: [logout] }]);
+    const out = walk(ctx, { from: logout, budget_tokens: null }) as unknown as { steps: Array<{ answers?: string[] }> };
+    expect(out.steps.flatMap((s) => s.answers ?? [])).toEqual(CLEARS.has(l) ? [expect.stringMatching(/^clears the cookie auth_token \(L\d+\) and answers whoever called$/)] : []);
     // The index followed it whole: the agent can say that it ends there. Not of the other one.
-    const file = tasks[0]!.file;
+    const file = String(ctx.node.get(logout)!.attributes["evidence"]).replace(/#L\d+$/, "");
     expect(endpointThatEnds(ctx, file, logout)).toBe(logout);
     expect(endpointThatEnds(ctx, file, `POST ${logout.split(":").slice(2).join(":")}`)).toBe(logout);
     expect(endpointThatEnds(ctx, file, restore)).toBeNull();
@@ -47,15 +51,23 @@ describe("a call to a service outside the project is part of the walk, in any la
   }, 30_000);
 
   it("saying that it ends there leaves out that gap, and no other of the endpoint", async () => {
-    const root = join(reg, "ts"), before = filesFidelity(await loadContext(root)).files.find((f) => f.tasks.some((t) => t.kind === "no_reach"))!;
+    const root = join(reg, "py"), before = filesFidelity(await loadContext(root)).files.find((f) => f.tasks.some((t) => t.kind === "no_reach"))!;
     const logout = endpointsOf(await loadContext(root)).find((e) => e.endsWith("logout"))!;
-    await edit(await readRegistry(reg), { type: "exclude", brain: "ts", file: before.file, items: [{ gap: "no_reach", about: logout }], why: "It only clears the cookie" });
+    await edit(await readRegistry(reg), { type: "exclude", brain: "py", file: before.file, items: [{ gap: "no_reach", about: logout }], why: "It only says goodbye" });
     const after = filesFidelity(await loadContext(root)).files.find((f) => f.file === before.file)!;
     expect(after.tasks.some((t) => t.kind === "no_reach")).toBe(false);
     expect(after.tasks.filter((t) => t.kind !== "no_reach")).toEqual(before.tasks.filter((t) => t.kind !== "no_reach"));
-    expect(after.excluded).toEqual([expect.objectContaining({ kind: "no_reach", node: logout, why: "It only clears the cookie" })]);
-    expect(await readFile(join(root, "excluded.yaml"), "utf8")).toContain("It only clears the cookie");
+    expect(after.excluded).toEqual([expect.objectContaining({ kind: "no_reach", node: logout, why: "It only says goodbye" })]);
+    expect(await readFile(join(root, "excluded.yaml"), "utf8")).toContain("It only says goodbye");
   }, 30_000);
+
+  it("clearing the cookie does not cover a walk that was cut: something on the way is still unknown", async () => {
+    const file = join(dir, "repos/ts/src/main.ts"), code = await readFile(file, "utf8");
+    await writeFile(file, code.replace('res.clearCookie("auth_token");', 'res.clearCookie("auth_token");\n  const audit: any = _req.app.get("audit");\n  audit.save("logout");'));
+    expect((await execute(["brains", "apply", "ts", "--root", reg], {}, dir)).code).toBe(0);
+    const ctx = await loadContext(join(reg, "ts")), logout = endpointsOf(ctx).find((e) => e.endsWith("logout"))!;
+    expect(filesFidelity(ctx).files.flatMap((f) => f.tasks.filter((t) => t.kind === "no_reach").flatMap((t) => t.places.map((p) => p.node)))).toEqual([logout]);
+  }, 60_000);
 
   it("the agent says it too, with its reason, and only of what the index followed whole", async () => {
     const root = join(reg, "java"), before = filesFidelity(await loadContext(root)).files.find((f) => f.tasks.some((t) => t.kind === "no_reach"))!;

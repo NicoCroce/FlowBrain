@@ -2124,3 +2124,9 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
 418. **2026-12-27 · El encabezado también pide reindexar cuando FlowBrain aprendió a leer más.** Después de actualizar, el índice seguía siendo el de antes y nada lo decía: el aviso de la dec. 412 solo miraba si había cambiado el código. Reporte del usuario.
    - **«FlowBrain ahora lee más de tu código»,** con el mismo botón «Reindexar». Sale también en un repo sin git, donde no se puede saber si el código cambió. Al reindexar se va.
    - **El motivo del agente se lee en la tarjeta del hueco,** con «No contarlo, con ese motivo». Antes solo estaba al pasar el mouse por la marca, y en el panel, que se vacía al reiniciar la app.
+419. **2026-12-27 · Borrar la cookie y responder al front es un final del recorrido.** `logout` solo borra una cookie, y Fidelidad seguía diciendo «no llega a ninguna tabla, servicio ni cola»: el final que corresponde es la respuesta. Reporte del usuario. Con la dec. 417 había que decirlo a mano en cada proyecto.
+   - **Se detecta solo:** borrar una cookie o cerrar la sesión, con las formas habituales de JS y TS, Python, PHP, Ruby, Go, C#, Java y Kotlin. Deja de ser un hueco y cuenta como seguido. **Índice versión 19: hay que reindexar.**
+   - **Se dice en el recorrido:** «Responde al front: borra la cookie auth_token», en la ficha del endpoint, en la de la funcionalidad y en la traza; en `flow` y en el MCP, `answers`.
+   - **Solo si el recorrido se siguió entero.** Si en el camino queda una llamada sin resolver, sigue siendo un hueco: borrar la cookie no lo tapa.
+   - **Crear una cookie no alcanza:** un login que la crea y no llega a ninguna tabla es un recorrido cortado.
+   - **Queda igual:** una respuesta fija o un chequeo de vida no dejan esa prueba en el código. Para esos sigue «Sí, termina acá».

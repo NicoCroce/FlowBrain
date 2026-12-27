@@ -61,6 +61,11 @@ export const LOCALE_JS = String.raw`
     // The text in the current language: English first.
     L: function (en, es) { return I.lang === "es" ? es : en; },
     num: function (n) { return Number(n).toLocaleString(I.lang === "es" ? "es" : "en"); },
+    // What a step does in the browser of whoever called, as it answers (dec. 419): it clears a cookie or ends the session.
+    answers: function (p) {
+      var xs = (p.answers || []).map(function (a) { return a.what === "clears_cookie" ? I.L("clears the cookie", "borra la cookie") + (a.name ? " " + a.name : "") : I.L("ends the session", "cierra la sesión"); }).filter(function (t, i, all) { return all.indexOf(t) === i; });
+      return xs.length ? I.L("Answers the front end: ", "Responde al front: ") + xs.join(", ") : "";
+    },
     // What a screen builds only once on load and has to redo when the language changes.
     onChange: function (fn) { listeners.push(fn); },
     // The router (viewer-map) sets it: it redraws the open screen.

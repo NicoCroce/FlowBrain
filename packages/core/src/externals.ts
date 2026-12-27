@@ -91,8 +91,9 @@ export function extractionExternals(contents: string[]): ExtractedExternal[] {
  *   line, whether it only brings types and which file it really reaches (`imported`, dec. 398).
  * - 18: the HTTP calls of Python, Go, Java, Kotlin, C# and Ruby whose URL does not name a host (its base comes from the
  *   environment): they were dropped without a notice (dec. 417).
+ * - 19: where a method clears a cookie or ends the session (`answers`): a logout that does only that ends there (dec. 419).
  */
-export const INDEX_VERSION = 18;
+export const INDEX_VERSION = 19;
 /** The version of an already-read `_build/files/<repo>.json`. */
 export const indexVersion = (j: { version?: unknown } | null | undefined) => (typeof j?.version === "number" ? j.version : 1);
 

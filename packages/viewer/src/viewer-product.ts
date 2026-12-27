@@ -336,7 +336,7 @@ ${CRUMBS_JS}  // Language (dec. 214): every visible text is built when painting 
         (p.onlyOnFailure ? ' <span class="chip chip-failure" title="' + esc(L("It runs only if something fails before it (error path); what it touches still counts.", "Corre solo si algo falla antes (camino de error); lo que toca igual cuenta.")) + '">⚠ ' + L("only if it fails", "solo si falla") + "</span>" : "") +
         (p.repeats ? ' <small class="empty">' + (p.repeats === "cycle" ? L("(recursive)", "(recursivo)") : L("(already traversed above)", "(ya recorrido arriba)")) + "</small>" : "") +
         (p.notice ? ' <small class="empty">⚠ ' + esc(p.notice) + "</small>" : "") +
-        (p.touches.length ? '<div class="chips touches">' + p.touches.map(touch).join("") + "</div>" : "") + "</li>";
+        (p.touches.length || p.answers ? '<div class="chips touches">' + p.touches.map(touch).join("") + (p.answers ? '<span class="chip">↩ ' + esc(window.brainI18n.answers(p)) + "</span>" : "") + "</div>" : "") + "</li>";
     }).join("") + "</ol>";
   }
   function summaryWalk(r) {

@@ -161,6 +161,8 @@ export interface RawFile {
   cases?: TestCase[];
   /** Why the code is like that, in the words of its comments (dec. 396). */
   reasons?: RawReason[];
+  /** Where it clears a cookie or ends the session of whoever called (dec. 419). */
+  answers?: RawAnswer[];
   /** Interface components the file exports, if it is part of a library (a design system, a UI kit). */
   components?: RawComponent[];
   /** Components the file takes from another package (`import { Button } from "@acme/ui"`) and where it uses them. */
@@ -176,6 +178,13 @@ export interface ImportedFile {
   through?: string;
   /** Taken whole (`import * as x`, `export *`, `require`, or for its effect): which of its names are used is not known. */
   whole?: true;
+}
+
+/** Something done in the browser of whoever called, with the answer: `name` is the cookie, if it is written there. */
+export interface RawAnswer {
+  line: number;
+  what: "clears_cookie" | "ends_session";
+  name?: string;
 }
 
 export interface RawReason {

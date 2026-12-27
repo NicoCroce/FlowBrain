@@ -175,7 +175,7 @@ export function createCodeIndex(graph: Graph, cards: Card[], files: string[], ex
       if (indexVersion(j) < INDEX_VERSION) previousIndex.push(j.repo);
       // The clone path is written relative to the brain; one made on Windows may carry `\\`: read it with `/`, which every OS resolves.
       if (j.root) roots[j.repo] = toPosix(j.root);
-      for (const a of j.files ?? []) structure.set(`${j.repo}:${a.path}`, { symbols: a.symbols ?? [], imports: a.imports ?? [], invokes: a.invokes ?? [], unresolved: a.unresolved, ...(a.library ? { library: a.library } : {}), ...(a.references ? { references: a.references } : {}), ...(a.cases ? { cases: a.cases } : {}), ...(a.readIssues ? { readIssues: a.readIssues } : {}), ...(a.reasons ? { reasons: a.reasons } : {}), ...(a.imported ? { imported: a.imported } : {}) });
+      for (const a of j.files ?? []) structure.set(`${j.repo}:${a.path}`, { symbols: a.symbols ?? [], imports: a.imports ?? [], invokes: a.invokes ?? [], unresolved: a.unresolved, ...(a.library ? { library: a.library } : {}), ...(a.references ? { references: a.references } : {}), ...(a.cases ? { cases: a.cases } : {}), ...(a.readIssues ? { readIssues: a.readIssues } : {}), ...(a.reasons ? { reasons: a.reasons } : {}), ...(a.answers ? { answers: a.answers } : {}), ...(a.imported ? { imported: a.imported } : {}) });
       if (!(j.files ?? []).some((a) => a.references)) withoutReferences.add(j.repo);
     } catch {
       /* ignored */
@@ -503,6 +503,7 @@ const step = (ix: CodeIndex, p: Step) => ({
   layer: p.layer,
   depth: p.depth ?? p.level,
   ...(p.touches.length ? { touches: p.touches.map(touch) } : {}),
+  ...(p.answers ? { answers: p.answers.map((a) => `${a.what === "clears_cookie" ? `clears the cookie${a.name ? ` ${a.name}` : ""}` : "ends the session"} (L${a.line}) and answers whoever called`) } : {}),
   ...(p.notice ? { notice: p.notice } : {}),
   ...(p.via ? { via: p.via.startsWith("HTTP ") ? `over HTTP: ${p.via.slice(5)}` : `deferred, through event or queue ${p.via}` } : {}),
   ...(p.repeats ? { repeats: p.repeats === "cycle" ? "recursive call: not expanded" : BEFORE_REPEATS } : {}),

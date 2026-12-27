@@ -20,6 +20,7 @@ import { librariesByAlias } from "./alias.js";
 import { IS_TEST_CODE, LOOKS_TEST, testCases } from "./test-cases.js";
 import { variableCategory, repoEffects, isExternalHost, environmentVariables } from "./effects.js";
 import { addImported } from "./imported.js";
+import { addAnswers } from "./answers.js";
 import { addReasons } from "./reasons.js";
 import { markOnFailureByText } from "./on-failure.js";
 import { applyExtractorWrappers, repoWrappers } from "./wrappers.js";
@@ -512,6 +513,7 @@ export async function index(
   completeLearnedAccesses(repo, x, x.removedAccesses, isTest);
   addTestCases(repo, x);
   addReasons(repo, x);
+  addAnswers(repo, x);
   addImported(repo, x);
   warn(progress, { stage: "calls", repo: repoId });
   const ev = (file: string, line: number) => `${repoId}:${file}#L${line}`;
