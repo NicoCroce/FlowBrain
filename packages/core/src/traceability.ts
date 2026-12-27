@@ -165,6 +165,8 @@ export const FLOW_NETWORK_JS = String.raw`function flowNetwork(d) {
       // which become this owner's too (those of the walk that expanded it first).
       if (p.repeats) { inheritOwners(mid, ownerId); return; }
       (p.touches || []).forEach(function (t) {
+        // It leaves the project: it is already told as such, with its line, by what the index could not join.
+        if (t.unjoined) return;
         var h = t.endpoint && typeById[t.endpoint] ? t.endpoint : t.to;
         if (!typeById[h] && t.noPage) {
           h = "t:" + p0 + t.to;

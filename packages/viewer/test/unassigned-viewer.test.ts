@@ -462,13 +462,13 @@ describe("Unassigned screen", () => {
     expect(p).toContain("2 resolved · 1 could not be resolved · 1 batch canceled.");
     expect(p).toContain("Asocié 2; dejé nota.ts: no sé de quién es.");
     expect(p).not.toContain("Reload to see the changes");
-    expect(p).toContain("It could not resolve it: after the batch it is still pending. The agent says: «No feature covers notes»");
+    expect(p).toContain("It is up to you. The agent says: «No feature covers notes»");
     expect(p).toContain('data-action="other-time" data-type="assign" data-k="front|repo-web:src/pagos/nota.ts" title="Request again" aria-label="Request again"><svg');
     // What is in a run cancelled before starting stays in the list ("To request"); the rest left with its outcome.
     expect(p).toContain('data-k="request">To request <span class="rq-num">1</span>');
     expect(JSON.parse(local.get("flowbrain.request")!).items.map((e: { k: string }) => e.k)).toEqual(["back|repo-api:src/Util/Texto.php"]);
     // The row of the file that remained carries the mark, and its button says "Request again".
-    expect(other.list()).toContain('>Request again</button><span class="rq-mark no"');
+    expect(other.list()).toContain('>Request again</button><span class="rq-mark ask"');
     // The run changed something after the page loaded: the new data is fetched by itself (without a manual "Reload").
     expect(reloads).toBeGreaterThanOrEqual(1);
     other.touch({ "data-action": "close-run", "data-k": "L1" });

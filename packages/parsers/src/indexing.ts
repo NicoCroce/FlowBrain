@@ -10,6 +10,7 @@ import { openapiParser } from "./openapi-parser.js";
 import { tsParser } from "./ts-parser.js";
 import { phpParser } from "./php-parser.js";
 import { baseParser } from "./base/index.js";
+import { httpClientCalls } from "./http-clients.js";
 import { applyRepoProfile, PROFILE_REPORT_PATH, type ProfileReport } from "./profile/index.js";
 import { schemaParser } from "./schema-parser.js";
 import { infraParser } from "./infra-parser.js";
@@ -490,6 +491,8 @@ export async function index(
   }
   // External effects (SDKs, libraries, third-party APIs), in any language: before the extractors, which correct them.
   x.effects = repoEffects(repo, { isTest, own: publishedPackages(repo).flatMap((p) => (p.name ? [p.name] : [])) });
+  // HTTP calls of the languages with a syntactic base (dec. 417): before the extractors too, which correct them by line.
+  x.calls.push(...httpClientCalls(repo, x.base ?? [], x.effects, isTest).filter((c) => !x.calls.some((y) => y.file === c.file && y.line === c.line)));
   // Extractors written for this repo (`extractors/<repo>/`): they complete what the parsers do not understand (old
   // path).
   warn(progress, { stage: "extractors", repo: repoId });

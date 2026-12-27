@@ -110,6 +110,7 @@ export function brainsData(brains: ViewerBrain[], crossings: Crossing[], connect
   // The same calls for full traceability, from the function that writes them: with the walks alone, a call no screen reaches
   // was only the service's, and the trace of its file was the file alone (dec. 381).
   const symbolsOf = new Map<string, ViewerCode["files"][number][1]>(brains.flatMap((b) => (b.code?.files ?? []).map(([f, ss]) => [`${b.name}/${f}`, ss] as const)));
+  const served = new Set(crossings.map((x) => x.from.evidence));
   const fileCalls = crossings.flatMap((x) => {
     const file = `${x.from.brain}/${x.from.evidence.split("#")[0]}`, at = Number(/#L(\d+)/.exec(x.from.evidence)?.[1] ?? 0);
     if (typeOf.get(file) !== "file") return [];
@@ -201,7 +202,8 @@ export function brainsData(brains: ViewerBrain[], crossings: Crossing[], connect
       ? [{ c: i, unread: b.leftOut.unread, tables: b.leftOut.tables.map((t) => [t.table, t.evidence, brains.flatMap((o, j) => (j !== i && usedTables[j]!.has(t.table.toLowerCase()) ? [j] : []))] as [string, string, number[]]) }]
       : [])),
     dependencies: [...parts.flatMap((p) => p.dependencies), ...depsCross],
-    features: parts.flatMap((p) => p.features),
+    // A call another brain serves is not one that leaves the project: its crossing already says where it goes.
+    features: parts.flatMap((p) => p.features.map((f) => ({ ...f, walks: f.walks.map((w) => ({ ...w, steps: w.steps.map((s) => (s.touches.some((t) => t.unjoined) ? { ...s, touches: s.touches.filter((t) => !t.unjoined || !served.has(`${s.evidence.replace(/#L\d+$/, "")}#L${t.line}`)) } : s)) })) }))),
     screens: parts.flatMap((p) => p.screens),
     map3d: {
       edges: [

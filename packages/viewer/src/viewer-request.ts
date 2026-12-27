@@ -437,6 +437,7 @@ export const REQUEST_JS = String.raw`
   function htmlMark(e) {
     if (!e) return "";
     if (e.ok) { var c = e.one ? textChange(e.r.c) : ""; return '<span class="rq-mark ok" title="' + esc(TEXTS.resolved + (c ? ": " + flat(c) : "")) + '">✔ ' + TEXTS.resolved + (c ? " · " + c : "") + "</span>"; }
+    if (askOf(e.r)) return '<span class="rq-mark ask" title="' + esc("«" + e.r.m.agent + "»") + '">' + L("Up to you: the agent explained why", "Te toca decidir: el agente explicó por qué") + "</span>";
     return '<span class="rq-mark no" title="' + esc(flat(textReason(e.r.m))) + '">✕ ' + TEXTS.couldNot + "</span>";
   }
   // o: { type, k, et: what it says without adding, keys?: the item keys it adds (otherwise def.keys(k)) }. The
@@ -579,12 +580,13 @@ export const REQUEST_JS = String.raw`
       (rest.length ? fold(d.id + ":rest", !own.length && rest.length < 6, L("Also changed meanwhile", "También cambió mientras trabajaba") + ' <span class="chip">' + num(rest.length) + "</span>", '<p class="fd-note">' + L("By a command it ran, like reindexing, or by someone else at that moment.", "Por un comando que corrió, como reindexar, o por otra persona o sesión en ese momento.") + "</p>" + filesHtml(d.id, rest)) : "") +
       (cs.length ? "<b>" + L("Commits that appeared meanwhile", "Commits que aparecieron mientras trabajaba") + '</b><ul class="rq-commits">' + cs.map(function (c) { return "<li><code>" + esc(c.hash.slice(0, 9)) + "</code> " + esc(c.subject) + " <small>" + esc(c.author + " · " + c.repo) + "</small></li>"; }).join("") + "</ul>" : d.compared ? '<p class="fd-note">' + L("No commits: what changed was left for you to review.", "Sin commits: lo que cambió quedó para que lo revises.") + "</p>" : "") + "</section>";
   }
+  var asked_ = function (o) { return !o.resolved && o.reason && o.reason.code === "follows" && !!o.reason.agent; };
   // How each thing it was asked ended.
   function endedHtml(d) {
     var os = d.outcomes || [], as = d.asked || [];
     if (!os.length) return "";
     return fold(d.id + ":ended", os.length < 4, L("How each one ended", "Cómo terminó cada uno") + ' <span class="chip">' + num(os.length) + "</span>", '<ul class="rq-asked">' + os.map(function (o, i) {
-      return "<li><code>" + esc((as[i] || {}).name || "") + '</code><p class="rq-status ' + (o.resolved ? "ok" : "no") + '">' + (o.resolved ? "✔ " + TEXTS.resolved + (o.change ? " · " + textChange(o.change) : "") : "✕ " + TEXTS.couldNot + ": " + textReason(o.reason)) + "</p>" + htmlExplained(o.explained) + "</li>";
+      return "<li><code>" + esc((as[i] || {}).name || "") + '</code><p class="rq-status ' + (o.resolved ? "ok" : asked_(o) ? "ask" : "no") + '">' + (asked_(o) ? L("It is up to you. The agent says: ", "Te toca decidir a vos. El agente dice: ") + "«" + esc(o.reason.agent) + "»" : o.resolved ? "✔ " + TEXTS.resolved + (o.change ? " · " + textChange(o.change) : "") : "✕ " + TEXTS.couldNot + ": " + textReason(o.reason)) + "</p>" + htmlExplained(o.explained) + "</li>";
     }).join("") + "</ul>");
   }
   function entryHtml(id) {
@@ -645,6 +647,8 @@ export const REQUEST_JS = String.raw`
   var figures = function (ok, no) { return L(num(ok) + " resolved · " + num(no) + " could not be resolved", plural(ok, "resuelto", "resueltos") + " · " + num(no) + " sin resolver"); };
   // The retry icon: the words go in its tooltip, so the card keeps its width for what the agent said.
   var ICON_AGAIN = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"></path><path d="M21 3v5h-5"></path></svg>';
+  // Measured after the batch, still pending, and the agent said why.
+  var askOf = function (r) { return !r.ok && r.m && r.m.code === "follows" && r.m.agent; };
   // What a run left, item by item: first what was not resolved (with "Request again"), then what was resolved.
   function htmlResults(LT) {
     var type = typeOfRun(LT), d = def(type), rs = [];
@@ -653,15 +657,18 @@ export const REQUEST_JS = String.raw`
     var MAX = 200;
     var li = function (x) {
       var r = x.r, bodyContent = r.it && d && d.card ? titled(d.card(r.it, false), type, x.k) : "<code>" + esc(x.k) + "</code>";
-      var status = r.ok ? '<p class="rq-status ok">✔ ' + TEXTS.resolved + (r.c ? " · " + textChange(r.c) : "") + "</p>" : '<p class="rq-status no">✕ ' + TEXTS.couldNot + ": " + textReason(r.m) + "</p>";
+      // The agent looked and explained why it cannot be closed by reading the code: it is not a failure, it waits for a person.
+      var asks = askOf(r), more = asks && d && d.decide && r.it ? d.decide(r.it, r) : "";
+      var status = asks ? '<p class="rq-status ask">' + L("It is up to you. The agent says: ", "Te toca decidir a vos. El agente dice: ") + "«" + esc(r.m.agent) + "»</p>" + more : r.ok ? '<p class="rq-status ok">✔ ' + TEXTS.resolved + (r.c ? " · " + textChange(r.c) : "") + "</p>" : '<p class="rq-status no">✕ ' + TEXTS.couldNot + ": " + textReason(r.m) + "</p>";
       status += htmlExplained(r.e);
-      return '<li class="sp-request-item rq-res' + (r.ok ? " ok" : " no") + '"><div>' + bodyContent + status + "</div>" + (!r.ok && r.it ? '<button type="button" class="button small rq-again" data-action="other-time" data-type="' + esc(type) + '" data-k="' + esc(x.k) + '" title="' + esc(TEXTS.otherTime) + '" aria-label="' + esc(TEXTS.otherTime) + '">' + ICON_AGAIN + "</button>" : "") + "</li>";
+      return '<li class="sp-request-item rq-res' + (r.ok ? " ok" : asks ? " ask" : " no") + '"><div>' + bodyContent + status + "</div>" + (!r.ok && r.it ? '<button type="button" class="button small rq-again" data-action="other-time" data-type="' + esc(type) + '" data-k="' + esc(x.k) + '" title="' + esc(TEXTS.otherTime) + '" aria-label="' + esc(TEXTS.otherTime) + '">' + ICON_AGAIN + "</button>" : "") + "</li>";
     };
-    var no = rs.filter(function (x) { return !x.r.ok; }), ok = rs.filter(function (x) { return x.r.ok; });
+    var ask = rs.filter(function (x) { return askOf(x.r); }), no = rs.filter(function (x) { return !x.r.ok && !askOf(x.r); }), ok = rs.filter(function (x) { return x.r.ok; });
     var mas = function (n) { return n > MAX ? '<p class="fd-note">' + L("And " + num(n - MAX) + " more.", "Y " + num(n - MAX) + " más.") + "</p>" : ""; };
     return '<div class="rq-results">' +
+      (ask.length ? "<h4>" + L("For you to decide", "Para que decidas vos") + ' <span class="chip">' + num(ask.length) + '</span></h4><ul class="sp-requests">' + ask.slice(0, MAX).map(li).join("") + "</ul>" + mas(ask.length) : "") +
       (no.length ? "<h4>" + TEXTS.couldNot + ' <span class="chip">' + num(no.length) + '</span></h4><ul class="sp-requests">' + no.slice(0, MAX).map(li).join("") + "</ul>" + mas(no.length) : "") +
-      (ok.length ? '<details class="tf"' + (no.length ? "" : " open") + "><summary>" + TEXTS.resolved + ' <span class="chip">' + num(ok.length) + '</span></summary><ul class="sp-requests">' + ok.slice(0, MAX).map(li).join("") + "</ul>" + mas(ok.length) + "</details>" : "") + "</div>";
+      (ok.length ? '<details class="tf"' + (no.length + ask.length ? "" : " open") + "><summary>" + TEXTS.resolved + ' <span class="chip">' + num(ok.length) + '</span></summary><ul class="sp-requests">' + ok.slice(0, MAX).map(li).join("") + "</ul>" + mas(ok.length) + "</details>" : "") + "</div>";
   }
   // "claude-opus-5-6" → "Opus 5.6"; any other id is shown as the agent says it.
   function modelName(id) {

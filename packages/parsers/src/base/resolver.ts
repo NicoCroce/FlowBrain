@@ -236,7 +236,9 @@ export function resolveBase(bases: FileBase[], options: ResolverOptions = {}): R
 
     const localType = (l: BaseCall, name: string): string | null => {
       const ls = b.local.filter((x) => x.from === l.from && x.name === name && x.line <= l.line);
-      return ls.length ? ls[ls.length - 1]!.type : null;
+      // One of the file, that every function sees (`service = AuthService()` in a FastAPI module): unless a function has its own.
+      const all = ls.length || l.from === null ? ls : b.local.filter((x) => x.from === null && x.name === name);
+      return all.length ? all[all.length - 1]!.type : null;
     };
 
     /** The type (short name) of a call's receiver, by what the code declares; `null` if unknown. */

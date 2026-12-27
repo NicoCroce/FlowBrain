@@ -4,7 +4,7 @@ import { spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { isInside, killChild, toPosix, spawnCommand, loadContext, DRIFT_CLOSING, parsePage, HOW_TO_RESOLVE_DRIFT, QueryError, specs, DRIFT_RULES, filesFidelity, fidelityPlan, TEST_REF, type Context, type FileFidelity, type GapKind, type Registry, type Signal } from "@flowbrain/core";
+import { endpointThatEnds, isInside, killChild, toPosix, spawnCommand, loadContext, DRIFT_CLOSING, parsePage, HOW_TO_RESOLVE_DRIFT, QueryError, specs, DRIFT_RULES, filesFidelity, fidelityPlan, TEST_REF, type Brain, type Context, type FileFidelity, type GapKind, type Registry, type Signal } from "@flowbrain/core";
 import type { ViewerDrift } from "@flowbrain/viewer";
 import { compileDirWithViewer } from "@flowbrain/viewer";
 import { reviewedDraft } from "./drafts.js";
@@ -657,11 +657,15 @@ export interface Explained {
   needs?: string;
   /** The service outside the project its calls go to, if that is what it found. */
   external?: string;
+  /** Endpoints that reach nothing because they really end there: what each one does and where it says so. */
+  ends?: Array<{ endpoint: string; why: string }>;
 }
 /** The closing that asks for the explanations (for the model, in English). */
 export function explainedClosing(ref: string): string {
-  return `End your answer with a \`\`\`flowbrain-explained block: a JSON list with one entry per file of this batch, resolved or not: {"ref": "...", "what": "...", "did": "...", "needs": "...", "external": "..."}. ref is ${ref}; what says in one or two plain sentences what that code is for in the product and who uses it (or that nobody does); did, what you declared or checked; needs, the question only a person can answer (leave it out if there is none); external, the name of the service outside the project its call goes to (only if you found that). The texts, in the user's language.`;
+  return `End your answer with a \`\`\`flowbrain-explained block: a JSON list with one entry per file of this batch, resolved or not: {"ref": "...", "what": "...", "did": "...", "needs": "...", "external": "...", "ends": [{"endpoint": "POST /x", "why": "..."}]}. ref is ${ref}; what says in one or two plain sentences what that code is for in the product and who uses it (or that nobody does); did, what you declared or checked; needs, the question only a person can answer (leave it out if there is none); external, the name of the service outside the project its call goes to (only if you found that); ends, only for an endpoint that reaches no table, service or queue because it really ends there: you read it to its last line and why says what it does and where ("clears the cookie, src/auth.ts:31"). It stops counting as a gap, so never use it for one you did not read whole, that is not implemented or that nobody uses. The texts, in the user's language.`;
 }
+const endsOf = (v: unknown): Array<{ endpoint: string; why: string }> =>
+  (Array.isArray(v) ? (v as Array<Record<string, unknown> | null>) : []).flatMap((e) => (typeof e?.["endpoint"] === "string" && typeof e["why"] === "string" && e["why"].trim() ? [{ endpoint: e["endpoint"].trim(), why: e["why"].replace(/\s+/g, " ").trim().slice(0, 900) }] : []));
 /** The explanations of an answer: the last \`\`\`flowbrain-explained block (ref → explanation). */
 export function agentExplained(text: string | undefined): Map<string, Explained> {
   const out = new Map<string, Explained>();
@@ -671,7 +675,7 @@ export function agentExplained(text: string | undefined): Map<string, Explained>
   for (const x of Array.isArray(list) ? (list as Array<Record<string, unknown> | null>) : []) {
     const t = (k: string) => (typeof x?.[k] === "string" ? (x[k] as string).trim() : "");
     const ref = normalRef(t("ref")), what = t("what");
-    if (ref && what && !out.has(ref)) out.set(ref, { what, ...(t("did") ? { did: t("did") } : {}), ...(t("needs") ? { needs: t("needs") } : {}), ...(t("external") ? { external: t("external") } : {}) });
+    if (ref && what && !out.has(ref)) out.set(ref, { what, ...(t("did") ? { did: t("did") } : {}), ...(t("needs") ? { needs: t("needs") } : {}), ...(t("external") ? { external: t("external") } : {}), ...(endsOf(x?.["ends"]).length ? { ends: endsOf(x?.["ends"]) } : {}) });
   }
   return out;
 }
@@ -1441,6 +1445,26 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
   /** What each `fidelity` batch requested, with its gaps: with that it is measured when it finishes. */
   const fidelityRequest = new Map<string, FidelityFile[]>();
 
+  /**
+   * What the agent says that really ends there is left out of the analysis, with its reason, where a person sees it and can take
+   * it back (dec. 417). Only endpoints it was asked about, and only if the index followed them whole: with a call it could not
+   * resolve on the way, the agent's word is not enough.
+   */
+  async function noteEnds(t: Job, c: Brain, theirs: FidelityFile[]) {
+    if (!options.apply || t.status === "cancelled") return;
+    const explained = agentExplained(t.result);
+    if (![...explained.values()].some((e) => e.ends?.length)) return;
+    const ctx = await loadContext(c.root).catch(() => null);
+    if (!ctx) return;
+    for (const f of theirs) {
+      if (!f.tasks.some((x) => x.kind === "no_reach")) continue;
+      for (const e of explained.get(f.file)?.ends ?? []) {
+        const id = endpointThatEnds(ctx, f.file, e.endpoint);
+        if (id) await options.apply({ type: "exclude", brain: c.name, file: f.file, items: [{ gap: "no_reach", about: id }], why: e.why }).catch((err: Error) => { t.error = `${t.error ? `${t.error}. ` : ""}${e.endpoint}: ${err.message}`; });
+      }
+    }
+  }
+
   /** A `fidelity` batch: runs the agent, reindexes the brain (so `calls.yaml` gets in) and measures which requested gaps are gone. */
   async function runFidelityBatch(t: Job, repoPath: string | undefined) {
     const requests = fidelityRequest.get(t.id) ?? [];
@@ -1455,6 +1479,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
           t.pending = [...(t.pending ?? []), ...withoutMeasure(theirs)];
           continue;
         }
+        await noteEnds(t, c, theirs);
         try {
           if (options.reindex) await options.reindex(name);
           else await applyBrain(c);

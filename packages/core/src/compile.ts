@@ -35,7 +35,7 @@ import {
   isWithin,
   type Verb,
 } from "./schema.js";
-import { extractionEdges, featureCards, tablesWithoutPage, FEATURES_PATH, type FileStructure, type Card } from "./features.js";
+import { extractionEdges, featureCards, tablesWithoutPage, unjoinedCalls, FEATURES_PATH, type FileStructure, type Card } from "./features.js";
 import { fineEdges } from "./fine.js";
 import { serializeCards } from "./engine/cards-io.js";
 import { scopeByScreen, screensGraph } from "./screens.js";
@@ -555,7 +555,7 @@ export function compile(entries: Inputs): Outputs {
     [OUTPUT_PATHS.map]: renderMermaid(graph),
     [OUTPUT_PATHS.index]: renderIndex(graph),
   };
-  const features = featureCards(graph, pageFeats, accesses, structure, withoutPage);
+  const features = featureCards(graph, pageFeats, accesses, structure, withoutPage, unjoinedCalls(extractions));
   if (features.length > 0) generated[FEATURES_PATH] = serializeCards(features);
   const pagesOutput: Record<string, string> = {};
   for (const p of pages) {

@@ -233,7 +233,7 @@ describe("several brains through the MCP", () => {
     await registry(["communication:", "  - { between: [front, back], active: false }"]);
     expect(await call("find_node", { text: "/pedidos" })).not.toHaveProperty("otherBrains");
     expect(await call("impact", { piece: "GET /pedidos", brain: "back" })).not.toHaveProperty("inOtherBrains");
-    expect(((await call("walk", { from: "listarPedidos" })) as unknown as { steps: Array<{ symbol: string; touches?: string[] }> }).steps).toEqual([expect.not.objectContaining({ touches: expect.anything() })]);
+    expect(((await call("walk", { from: "listarPedidos" })) as unknown as { steps: Array<{ symbol: string; touches?: string[] }> }).steps).toEqual([expect.objectContaining({ touches: [expect.stringMatching(/^calls GET .* \(leaves over HTTP: no indexed endpoint serves it\)$/)] })]);
     // And drift sees again the front end's two calls with nobody serving them, and says why.
     const off = (await call("drift")) as unknown as Drift;
     expect([off.callsWithoutEndpoint.length, off.connectedTo]).toEqual([2, []]);

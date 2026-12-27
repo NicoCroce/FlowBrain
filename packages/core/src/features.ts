@@ -244,6 +244,11 @@ export interface Touch {
   /** External effect: the step's first call to that external (`transporter.sendMail`) and its line. */
   call?: string;
   line?: number;
+  /**
+   * An HTTP call that was joined to no endpoint: a service outside the project, or one that is not indexed. `to` is what the
+   * call says (`POST ${env:PORTAL_URL}/reset`), not a node: the walk leaves the code there, it does not end (dec. 417).
+   */
+  unjoined?: true;
 }
 
 /** Table accesses the index could not resolve because the table has no page (`pending` in the extraction). */
@@ -260,6 +265,18 @@ export function tablesWithoutPage(contents: string[]): Array<{ verb: string; tab
     }
   }
   return out;
+}
+
+/** HTTP calls the index joined to no endpoint (`pending` in the extraction), as they are written. */
+export function unjoinedCalls(contents: string[]): Array<{ reference: string; evidence: string }> {
+  return contents.flatMap((c) => {
+    try {
+      const j = JSON.parse(c) as { pending?: Array<{ verb: string; reference: string; evidence: string; call?: unknown }> };
+      return (j.pending ?? []).filter((p) => p.verb === "calls" && p.call).map((p) => ({ reference: p.reference, evidence: p.evidence }));
+    } catch {
+      return [];
+    }
+  });
 }
 
 /** What each index left out (dec. 384): tables only a database description lists, and queries whose table could not be read. */
@@ -662,6 +679,8 @@ export function createWalker(
   edges: ExtractionEdge[],
   withoutPage: Array<{ verb: string; table: string; evidence: string }> = [],
   limits: WalkLimits = CARD_LIMITS,
+  /** HTTP calls joined to no endpoint; asked for on the first walk, when they are all known. */
+  unjoined?: () => Array<{ reference: string; evidence: string }>,
 ): Walker {
   const node = new Map(graph.nodes.map((n) => [n.id, n]));
   const roles = errorHandlingRoles(structure);
@@ -677,6 +696,14 @@ export function createWalker(
     if (!m?.[2]) continue;
     touches.set(m[1]!, [...(touches.get(m[1]!) ?? []), { line: Number(m[2]), touch: { verb: p.verb, to: p.table, endpoint: null, noPage: true } }]);
   }
+  let waiting = unjoined;
+  const joinWaiting = () => {
+    for (const p of waiting?.() ?? []) {
+      const m = EV.exec(p.evidence);
+      if (m?.[2]) touches.set(m[1]!, [...(touches.get(m[1]!) ?? []), { line: Number(m[2]), touch: { verb: "calls", to: p.reference, endpoint: null, line: Number(m[2]), unjoined: true } }]);
+    }
+    waiting = undefined;
+  };
   const handler = (ep: string) => {
     const ev = node.get(ep)?.attributes["evidence"];
     const m = typeof ev === "string" ? EV.exec(ev) : null;
@@ -685,6 +712,7 @@ export function createWalker(
     return h ? { file: m![1]!, symbol: h.name } : null;
   };
   const fromSymbol = (start: string, startSymbol: string, base = 0, extra?: ExtraTouches) => {
+    joinWaiting();
     const steps: Step[] = [];
     let truncated = false;
     // What each visited method touched, adding what it calls; `null` while it is being walked (recursion).
@@ -716,6 +744,8 @@ export function createWalker(
       const deExtra = extra?.get(file);
       for (const t of deExtra ? [...(touches.get(file) ?? []), ...deExtra] : (touches.get(file) ?? [])) {
         if (t.line < startLine || t.line > endLine) continue;
+        // Another brain serves it: it is not a call to nowhere.
+        if (t.touch.unjoined && deExtra?.some((x) => x.line === t.line)) continue;
         const existing = stepTouches.find((x) => sameTouch(x, t.touch));
         // Two accesses to the same table in the same method: one touch, with the columns of both.
         if (!existing) stepTouches.push({ ...t.touch });
@@ -824,6 +854,7 @@ export function featureCards(
   edges: ExtractionEdge[],
   structure: Map<string, FileStructure> = new Map(),
   withoutPage: Array<{ verb: string; table: string; evidence: string }> = [],
+  unjoined: Array<{ reference: string; evidence: string }> = [],
 ): Card[] {
   const node = new Map(graph.nodes.map((n) => [n.id, n]));
   const inCode = (ev: string | null | undefined, code: string[]) => !!ev && code.some((c) => isWithin(ev, c));
@@ -833,7 +864,7 @@ export function featureCards(
     return typeof ev === "string" ? ev : null;
   };
 
-  const rec = createWalker(graph, structure, edges, withoutPage);
+  const rec = createWalker(graph, structure, edges, withoutPage, CARD_LIMITS, () => unjoined);
   const screenWalker = createWalker(graph, structure, edges, withoutPage, SCREEN_LIMITS);
   const incoming = new Map<string, Array<{ from: string; evidence: string }>>();
   for (const e of graph.edges) if (e.verb === "navigates_to") incoming.set(e.to, [...(incoming.get(e.to) ?? []), { from: e.from, evidence: e.evidence ?? "" }]);

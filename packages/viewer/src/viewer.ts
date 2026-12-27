@@ -530,13 +530,13 @@ body.with-request .sp-resize { display: block; } body.resizing-agent { cursor: c
 .rq-after { display: grid; gap: 12px; }
 /* How each item ended (dec. 235): the same mark next to "Request" on all screens and the same state in the panel. */
 .rq-mark { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 2px 8px; border: 1px solid; border-radius: 999px; font-size: 12px; white-space: nowrap; vertical-align: middle; }
-.rq-mark.ok { color: var(--good); border-color: var(--good-border); background: var(--good-bg); } .rq-mark.no { color: var(--bad); border-color: var(--bad-border); background: var(--bad-bg); }
+.rq-mark.ask { color: var(--attention); border-color: var(--attention-border); } .rq-mark.ok { color: var(--good); border-color: var(--good-border); background: var(--good-bg); } .rq-mark.no { color: var(--bad); border-color: var(--bad-border); background: var(--bad-bg); }
 .rq-mark a, .rq-status a { color: inherit; text-decoration: underline; }
 .rq-status { margin: 6px 0 0; font-size: 12px; } .rq-status.ok { color: var(--good); } .rq-status.no { color: var(--bad); } .rq-status.na { color: var(--soft); }
 .rq-talk { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 6px; font-size: 13px; } .rq-talk section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 10px 12px; border-radius: 10px; } .rq-you { background: var(--sel-bg); } .rq-answer { border: 1px solid var(--border); background: var(--card); } .rq-talk h5 { margin: 0; font-size: 13px; color: var(--text); } .rq-talk .tf { border-top: 0; padding: 2px 0; }
 .rq-asked { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; } .rq-asked .sp-text { margin: 0 0 4px; } .rq-asked .sp-text code, .rq-steps code { color: var(--light); } .rq-md { font-size: 13px; margin-top: 4px; } .rq-md h3 { font-size: 15px; } .rq-md .md-table { font-size: 12px; } .rq-steps { margin: 6px 0 0; padding-left: 26px; display: grid; gap: 4px; font-size: 12px; color: var(--mid); } .rq-steps li { overflow-wrap: anywhere; } .rq-steps b { font-weight: 600; color: var(--text); } .rq-thought { color: var(--text); } .rq-thought p { margin: 0; }
 .rq-results { display: grid; gap: 8px; margin-top: 10px; } .rq-results h4 { margin: 0; font-size: 13px; display: flex; align-items: center; gap: 6px; }
-.rq-res.ok { border-color: var(--good-border); } .rq-res.no { border-color: var(--bad-border); }
+.rq-res.ok { border-color: var(--good-border); } .rq-res.no { border-color: var(--bad-border); } .rq-res.ask { border-color: var(--attention-border); } .rq-status.ask { color: var(--attention); }
 .rq-notice { margin-left: 4px; padding: 0 6px; border-radius: 999px; background: #FFFFFF; color: var(--request); font-size: 11px; font-weight: 600; }
 /* The "Agent" button and its three stages (dec. 236): a single number, that of what waits for the person. */
 .request-tray .rq-agent { display: inline-flex; align-items: center; gap: 6px; }

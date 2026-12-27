@@ -5,7 +5,7 @@ import { FIDELITY_JS } from "../src/viewer-fidelity.js";
 import { FILTERS_JS } from "../src/viewer-filters.js";
 import { REQUEST_JS } from "../src/viewer-request.js";
 
-const OF_REQUEST = new Set(["panel", "close-panel", "remove", "empty", "request-all", "download-list", "cancel-run", "close-run"]);
+const OF_REQUEST = new Set(["fd-leave", "panel", "close-panel", "remove", "empty", "request-all", "download-list", "cancel-run", "close-run"]);
 
 /**
  * The Fidelity screen is plain JavaScript that runs in the browser. Here it is run with a minimal DOM (elements with
@@ -670,5 +670,33 @@ describe("a file with nothing to follow can be asked about, and hidden gaps are 
     v.touch({ "data-action": "show-gaps" });
     expect(v.list()).not.toContain("because of the filters");
     expect(v.page()).toMatch(/class="fd-group on"[^>]*data-group="gaps"/);
+  });
+});
+
+describe("an endpoint that ends there on purpose (dec. 417)", () => {
+  const ends = { ...joined, fidelity: { ...joined.fidelity, files: [{ ...row(1, "back/repo-api:src/Auth.ts", 50, ["back/feat-orders"], { inputs: [0, 1] }, [["inputs", 0, "1 endpoint", "x", [], "no_reach", [{ n: "back/ep" }]] as unknown as T]) }] } };
+  it("one click says so: it leaves only that gap, with its reason", async () => {
+    const edits: Array<Record<string, unknown>> = [];
+    const v = mount(ends as unknown as Record<string, unknown>, { editing: { token: "t", unapplied: [] }, fetch: (url, init) => { if (url === "/api/edit") edits.push(JSON.parse(init.body!) as Record<string, unknown>); return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ written: "excluded.yaml", change: true }) }); } });
+    v.open("pedidos");
+    expect(v.list()).toMatch(/If the code does nothing else, it is not a gap: <button[^>]*data-action="ends-here" data-a="back\/repo-api:src\/Auth\.ts" data-n="back\/ep">Yes, it ends here<\/button>/);
+    v.touch({ "data-action": "ends-here", "data-a": "back/repo-api:src/Auth.ts", "data-n": "back/ep" });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(edits).toEqual([{ type: "exclude", brain: "back", file: "repo-api:src/Auth.ts", items: [{ gap: "no_reach", about: "ep" }], why: "It ends here on purpose", undo: false }]);
+  });
+  it("what the agent could not close and explained waits for a person, and can be left out with its reason", async () => {
+    const to = "back/repo-api:src/Auth.ts", item = { type: "fidelity", k: to, brain: "back", repo: "repo-api", data: { to, brain: "back", file: "repo-api:src/Auth.ts", p: 50, t: [["inputs", "1 endpoint", [], "no_reach"]] } };
+    const local = new Map([["flowbrain.request", JSON.stringify({ v: 1, items: [], panel: true, stage: "working", clean: ["t"], res: { ["fidelity|" + to]: { l: "L", ok: false, c: null, m: { code: "follows", agent: "it is not implemented" }, e: null, it: item } } })]]);
+    const edits: Array<Record<string, unknown>> = [];
+    const agent = { providers: [{ id: "claude-code", name: "Claude Code", models: [{ id: "opus", name: "Opus", default: true }] }] };
+    const v = mount(ends as unknown as Record<string, unknown>, { local, editing: { token: "t", unapplied: [], agent }, fetch: (url, init) => { if (url === "/api/edit") edits.push(JSON.parse(init.body!) as Record<string, unknown>); return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url === "/api/agent" ? { runs: [{ id: "L", type: "fidelity", status: "finished" }], jobs: [{ id: "t", run: "L", repo: "repo-api", batch: { n: 1, of: 1 }, status: "finished", steps: [], files: [{ brain: "back", file: "repo-api:src/Auth.ts" }], outcomes: [] }] } : { written: "x", change: true }) }); } });
+    await new Promise((r) => setTimeout(r, 5));
+    const p = v.panel();
+    expect(p).toContain("For you to decide");
+    expect(p).toContain("It is up to you. The agent says: «it is not implemented»");
+    expect(p).not.toContain("It could not resolve it");
+    v.touch({ "data-action": "fd-leave", "data-k": to });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(edits[0]).toMatchObject({ type: "exclude", brain: "back", items: [{ endpoint: "ep" }], why: "it is not implemented" });
   });
 });

@@ -89,8 +89,10 @@ export function extractionExternals(contents: string[]): ExtractedExternal[] {
  *   no longer counts as the system's calls, wherever it lives (dec. 381).
  * - 17: why the code is like that, in the words of its comments (`reasons`, dec. 396), and each import with its
  *   line, whether it only brings types and which file it really reaches (`imported`, dec. 398).
+ * - 18: the HTTP calls of Python, Go, Java, Kotlin, C# and Ruby whose URL does not name a host (its base comes from the
+ *   environment): they were dropped without a notice (dec. 417).
  */
-export const INDEX_VERSION = 17;
+export const INDEX_VERSION = 18;
 /** The version of an already-read `_build/files/<repo>.json`. */
 export const indexVersion = (j: { version?: unknown } | null | undefined) => (typeof j?.version === "number" ? j.version : 1);
 

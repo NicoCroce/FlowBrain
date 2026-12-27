@@ -466,6 +466,19 @@ export const FIDELITY_JS = String.raw`
     tracking: {
       asking: function (n, repos) { return L("Bringing " + plural(n, "file", "files") + " to 100 in " + plural(repos, "repo", "repos"), "Llevando " + plural(n, "archivo", "archivos") + " a 100 en " + plural(repos, "repo", "repos")); },
     },
+    // What the agent could not close and explained: with its reason, it can be left out of the measure from here.
+    decide: function (it) {
+      var x = byFile(it.data.to);
+      return !ED || !x || !brainOf(x) || !x.t.length ? "" : '<div class="fd-action"><button type="button" class="button small" data-action="fd-leave" data-k="' + esc(it.k) + '">' + L("Leave it out, with that reason", "No contarlo, con ese motivo") + "</button></div>";
+    },
+    action: function (action, k) {
+      if (action === "fd-leave") {
+        var x = byFile(k), r = PD.result("fidelity", k);
+        if (x && x.t.length) leaveOut(x, leavable(x, x.t).map(function (y) { return y.it; }), r && r.m && r.m.agent ? String(r.m.agent).slice(0, 900) : "", false);
+        return true;
+      }
+      return false;
+    },
     // The card: the file, its score, what it lacks (by relation, with its lines) and the brain.
     card: function (it) {
       var d = it.data, x = byFile(d.to), ps = x ? parts(x) : { path: d.file, repo: "" };
@@ -716,6 +729,10 @@ export const FIDELITY_JS = String.raw`
     var T = { no_reach: L("From here on it reaches no table, service or queue.", "De acá no llega a ninguna tabla, servicio ni cola."), no_response: L("It does not say what it returns.", "No dice qué devuelve."), silent_screen: L("It calls no visible endpoint.", "No llama a ningún endpoint a la vista.") };
     return T[t[5]] || esc(say(t));
   }
+  // An endpoint may end there on purpose (it clears a cookie, it answers a fixed text): one click says so (dec. 417).
+  function endsHere(x, n) {
+    return !ED || !brainOf(x) ? "" : " " + L("If the code does nothing else, it is not a gap:", "Si el código no hace nada más, no es un hueco:") + ' <button type="button" class="button small" data-action="ends-here" data-a="' + esc(x.to) + '" data-n="' + esc(n) + '"' + (busy ? " disabled" : "") + ">" + L("Yes, it ends here", "Sí, termina acá") + "</button>";
+  }
   // The gaps of a file, in one card (dec. 410): what goes wrong in the same endpoint or method is told together, one mark for
   // each problem, and the buttons go once. ts: [{ t: gap, i: its position in the file }], from the screen to the data.
   function gapHtml(g, x, ts) {
@@ -730,7 +747,7 @@ export const FIDELITY_JS = String.raw`
         var y = by[k], about = unique(y.about).join(", "), at = id + "|" + z.i + "|" + j;
         if (y.q.l === undefined && y.q.n) {
           if (!ends_[y.q.n]) { ends_[y.q.n] = { n: y.q.n, code: codeOf("c|" + at, x, y.q.n, rule), about: about, stops: "", plain: one && t[5] !== "no_reach" }; es.push(ends_[y.q.n]); }
-          ends_[y.q.n].stops += row1("stop", "✕", endText(t));
+          ends_[y.q.n].stops += row1("stop", "✕", endText(t) + (t[5] === "no_reach" ? endsHere(x, y.q.n) : ""));
           return;
         }
         if (y.q.l === undefined) { loose += "<p>" + about + "</p>"; return; }
@@ -1122,6 +1139,7 @@ export const FIDELITY_JS = String.raw`
       leaveOut(x, zs.filter(function (y, i) { var c = zs.length > 1 ? elem("fd-z-" + i) : null; return !c || c.checked; }).map(function (y) { return y.it; }), value("fd-z-why"), false);
       return;
     }
+    if (action === "ends-here") { leaveOut(x, [{ gap: "no_reach", about: idLocal(x, b.getAttribute("data-n")) }], L("It ends here on purpose", "Termina acá a propósito"), false); return; }
     if (action === "include") {
       var qz = (x.z || [])[Number(b.getAttribute("data-i"))], ez = qz && qz.n && isA("endpoint")(qz.n);
       if (qz) { var iz = ez ? { endpoint: idLocal(x, qz.n) } : { gap: qz.k }, az = qz.c || (qz.n ? idLocal(x, qz.n) : ""); if (!ez && qz.s) iz["in"] = qz.s; if (!ez && az) iz.about = az; leaveOut(x, [iz], "", true); }

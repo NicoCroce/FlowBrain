@@ -785,7 +785,7 @@ export const HOW_TO_RESOLVE: Record<Signal, string> = {
   calls: "Open the file at the given line, identify which concrete method the call goes to and declare it in the brain's `calls.yaml`, section `calls`: `{ from: \"repo:path#Symbol\", line: N, toward: \"repo:path#Class.method\", origin: \"model\" }`. `flowbrain calls` lists the calls with their candidates. If it is a method of a library or of the language's runtime (there is no code of the project behind it), declare it in the section `libraries` instead: `{ from: \"repo:path#Symbol\", call: \"res.cookie\", library: \"express\", origin: \"model\" }`, with `call` exactly as the gap gives it.",
   http: "Open the file at the given line and rebuild the path by reading where the URL comes from. Declare it in `calls.yaml`, section `http`: `{ from: \"repo:path#Symbol\", line: N, method: \"GET\", path: \"/path/{id}\", origin: \"model\" }`. If the path was already read and nobody serves it, check with `flowbrain drift` whether the endpoint exists in another form or belongs to an unindexed service. If it goes to a service outside the project (a provider, another team's system), do not declare a path for it: say which service it is and what tells you so in your answer, and a person confirms it (`external:` in `flowbrain.yaml`, or «It is an external service» in the viewer).",
   data: "For a table without a page, create its page in the brain (use an existing table page as a model). For accesses without columns, the index cannot read how this code names the columns: follow `flowbrain coverage --guide` and write or adjust an extractor.",
-  inputs: "Run `flowbrain flow \"METHOD /path\"` to see where the flow stops. It is almost always an unresolved call along the way: declare it in `calls.yaml` (section `calls`). If the endpoint really touches no data or other services, note it and move on.",
+  inputs: "Run `flowbrain flow \"METHOD /path\"` to see where the flow stops. It is almost always an unresolved call along the way: declare it in `calls.yaml` (section `calls`). If you followed it to its last line and it really ends there (it only clears a cookie, answers a fixed text, reads the session), nothing is missing: say so in `ends`, in the closing block, with the line that shows it. Do not use `ends` for an endpoint that is not implemented or that nobody uses: that one is for a person to decide.",
   contract: "The index could not read what the endpoint returns. Follow `flowbrain coverage --guide` to teach it to read this framework's response type with an extractor.",
   screens: "Run `flowbrain screen <path>` and look in the code for how the screen requests its data (a store, a hook, its own client). If it calls through a path the index does not follow, declare it in `calls.yaml` or teach it with an extractor (`flowbrain coverage --guide`). If the screen really does not call the back end, note it.",
   errors: "Open the file and find the calls that only happen when something fails (inside a catch/except/rescue block, an error callback, an `Err`/`Left` branch, a registered error handler). Mark them with a project extractor (`flowbrain coverage --guide`): the invocation with `\"on_failure\": true` (`invocations: [{ from, toward, line, on_failure: true }]`). They stop being flow steps and show as what the method does if it fails. If the file has no error path, note it and move on.",
@@ -1101,4 +1101,25 @@ export function unassigned(ctx: Context, p: UnassignedParams = {}) {
     ],
   };
   return adjustList(r, "folders", p.budget_tokens);
+}
+
+/**
+ * The endpoint of a file that the index followed whole and that reaches nothing: no call without a target on the way, no notice in
+ * any step. `ref`: its id or `POST /path`. `null` if it is another file's, if it reaches something or if part of it is unknown.
+ */
+export function endpointThatEnds(ctx: Context, file: string, ref: string): string | null {
+  const ix = ctx.code;
+  if (!ix) return null;
+  const wanted = ref.trim().toUpperCase();
+  for (const [k, eps] of ix.handler) {
+    if (k.slice(0, k.lastIndexOf("#")) !== file) continue;
+    for (const ep of eps) {
+      const n = ctx.node.get(ep);
+      if (ep !== ref && `${String(n?.attributes["method"])} ${String(n?.attributes["path"])}`.toUpperCase() !== wanted) continue;
+      const steps = ix.walker.fromEndpoint(ep).steps;
+      const unknown = (s: { evidence: string; symbol: string }) => (ix.structure.get(s.evidence.replace(/#L\d+$/, ""))?.unresolved ?? []).some((u) => u.from === s.symbol);
+      return steps.length && !steps.some((s) => s.touches.length || s.notice || unknown(s)) ? ep : null;
+    }
+  }
+  return null;
 }

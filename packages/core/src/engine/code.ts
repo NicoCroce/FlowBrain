@@ -183,7 +183,7 @@ export function createCodeIndex(graph: Graph, cards: Card[], files: string[], ex
   }
   const edges = extractionEdges(extractions);
   const withoutPage = tablesWithoutPage(extractions);
-  const walker = createWalker(graph, structure, edges, withoutPage, AGENT_LIMITS);
+  const walker = createWalker(graph, structure, edges, withoutPage, AGENT_LIMITS, () => pendingCalls.filter((p) => p.call));
   const callers: CodeIndex["callers"] = new Map();
   const byName = new Map<string, string[]>();
   const use = new Map<string, Array<{ key: string; line: number }>>();
@@ -457,7 +457,7 @@ export function suggestions(ix: CodeIndex, ref: string): string[] {
 }
 
 const BEFORE_REPEATS = "already walked: touches summarizes what it touched (itself and what it calls)";
-const touch = (t: { verb: string; to: string; endpoint: string | null; noPage?: true }) => `${t.verb} ${t.endpoint ?? t.to}${t.noPage ? " (table without a page in the brain)" : ""}`;
+const touch = (t: { verb: string; to: string; endpoint: string | null; noPage?: true; unjoined?: true }) => `${t.verb} ${t.endpoint ?? t.to}${t.noPage ? " (table without a page in the brain)" : t.unjoined ? " (leaves over HTTP: no indexed endpoint serves it)" : ""}`;
 /** What a comment explains about some code, with where it is written and the document of the decision it cites. */
 export interface Why {
   of?: string;
