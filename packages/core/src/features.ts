@@ -2,7 +2,7 @@ import { cmp, cmpTuple } from "./canonical.js";
 import { layerOf, type Layer } from "./layers.js";
 import { walkWithStack } from "./stack.js";
 import { END_MARK, START_MARK, withoutLegacyBacklinks } from "./render.js";
-import { isWithin, TEST_REF, type UseCase, type Spec, type Graph, type Finding, type Technical } from "./schema.js";
+import { isWithin, TEST_REF, type UseCase, type Spec, type Break, type Graph, type Finding, type Technical } from "./schema.js";
 
 /**
  * Product view of each feature (`feat`), derived from the paths of its `code` field: what it exposes, what it uses,
@@ -102,6 +102,8 @@ export interface CardSpec {
   finding?: Finding;
   /** What a person says is wrong with it; the agent fixes it and deletes it. */
   problem?: string;
+  /** Ways to break it, to check that its tests notice. */
+  breaks?: Break[];
 }
 
 export interface CardScreen {
@@ -443,7 +445,7 @@ export function resolveSpecs(specs: Spec[], structure: Map<string, FileStructure
       if (c) tests.push({ file: file, case: c.name, line: c.line });
       else broken.push(t);
     }
-    return { id: e.id, text: e.text, type: e.type, status: e.status ?? "proposed", files: [...(e.files ?? [])], tests, broken: broken, ...(e.manual ? { manual: e.manual } : {}), ...(e.finding ? { finding: e.finding } : {}), ...(e.problem ? { problem: e.problem } : {}) };
+    return { id: e.id, text: e.text, type: e.type, status: e.status ?? "proposed", files: [...(e.files ?? [])], tests, broken: broken, ...(e.manual ? { manual: e.manual } : {}), ...(e.finding ? { finding: e.finding } : {}), ...(e.problem ? { problem: e.problem } : {}), ...(e.breaks?.length ? { breaks: e.breaks } : {}) };
   });
 }
 

@@ -626,6 +626,44 @@ describe("Specifications screen", () => {
     expect(v.page()).toContain("is now on <code>main</code>");
   });
 
+  it("says whether the test of a rule notices when it breaks: what to ask for, what to check and what came of it", async () => {
+    const d = data() as { features: Array<{ id: string; specs?: Array<Record<string, unknown> & { id: string }> }> };
+    const rule = d.features.find((x) => x.id === "front/feat-pagos")!.specs!.find((x) => x.id === "vencida")!;
+    const b = { file: "front/repo-web:src/pagos/cobrar.ts", find: "a < b", replace: "", what: "Se cobra igual" }, seen = { file: "repo-web:src/pagos/cobrar.ts", find: "a < b", replace: "", of: "x" };
+    const asked: Array<[string, unknown]> = [], edits: unknown[] = [];
+    let proof: object = { status: "never", done: 0, total: 0, rules: {} };
+    const now = (o: object = {}) => ({ state: { status: "done", command: "vitest run", folder: "/x", passed: 1, failed: 0, skipped: 0, finished: "2026-01-01T00:00:00Z" }, brains: ["front"], notices: [], rules: {}, again: true, proof, ...o });
+    const tick = () => new Promise((ok) => setTimeout(ok, 0));
+    const open = async () => { const v = mount(d as never, { editing: { token: "t", unapplied: [] }, fetch: (_u, i) => { if (i.body) edits.push(JSON.parse(i.body)); return Promise.resolve({ ok: true, json: () => Promise.resolve({}) }); }, specs: (url, body) => { if (body) asked.push([url, JSON.parse(String(body))]); return now(); } }); await tick(); v.write("vencida"); return v; };
+    // Nobody said how to break it: it is asked to the agent, not checked.
+    let v = await open();
+    expect(v.page()).toContain("2 nobody said how to check");
+    expect(v.list()).toContain("Request how to check it");
+    expect(v.page()).not.toContain('data-action="run-prove"');
+    // Written and not checked: the command is shown before.
+    rule["breaks"] = [b];
+    v = await open();
+    v.touch({ "data-action": "run-prove" }); await tick();
+    expect(v.run()).toContain("in a copy of your folder");
+    v.touch({ "data-action": "run-yes" }); await tick();
+    expect(asked.map((x) => x[0])).toEqual(["/api/specs/tests/plan", "/api/specs/tests/prove"]);
+    // It still passes with the rule broken: the case is not fulfilled, what was changed is shown and a better test is asked for.
+    proof = { status: "done", done: 1, total: 1, rules: { "front/feat-pagos|vencida": [{ ...seen, verdict: "missed" }] } };
+    v = await open();
+    expect(v.page()).toContain("The test doesn&#39;t notice".replace("&#39;", "'"));
+    for (const t of ["its test doesn't notice", "<del>a &#60; b</del>", "(deleted)", "Request a test that notices", "This doesn't break the rule"]) expect(v.list()).toContain(t);
+    v.touch({ "data-action": "break-remove", "data-k": "front/feat-pagos|vencida|0" }); await tick();
+    expect(edits).toContainEqual({ type: "break", id: "vencida", file: "repo-web:src/pagos/cobrar.ts", find: "a < b", replace: "", brain: "front", feature: "feat-pagos" });
+    // It notices; and with other code, what was found no longer counts.
+    rule["breaks"] = [b];
+    proof = { status: "done", done: 1, total: 1, rules: { "front/feat-pagos|vencida": [{ ...seen, verdict: "caught", test: "rechaza" }] } };
+    v = await open();
+    expect(v.list()).toContain("The test notices when this rule breaks");
+    proof = { status: "done", done: 1, total: 1, rules: { "front/feat-pagos|vencida": [{ ...seen, verdict: "caught", old: true }] } };
+    v = await open();
+    expect(v.list()).toContain("To check whether the test notices");
+  });
+
   it("flags the rules whose tests were not in the last run, and says when they ran by themselves", async () => {
     const run = (o: object = {}) => ({ state: { status: "done", command: "x", folder: "/x", passed: 1, failed: 0, skipped: 0, finished: "2026-01-01T00:00:00Z" }, brains: ["front"], notices: [], rules: {}, again: true, ...o });
     const asked: Array<[string, unknown]> = [];

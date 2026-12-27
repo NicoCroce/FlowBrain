@@ -222,6 +222,22 @@ export const FindingSchema = z
 export type Finding = z.infer<typeof FindingSchema>;
 
 /**
+ * A way to break a rule in the code, to know whether its tests notice: `find` (a text that is once in `file`) is replaced by
+ * `replace` in a copy of the repo and the tests have to fail. An agent writes it; whether a test notices is measured, not said.
+ */
+export const BreakSchema = z
+  .object({
+    /** `repo:path`: product code, never a test. */
+    file: z.string().regex(/^repo-[a-z0-9-]+:[^\s#:][^#:\n]*$/, "file: repo-x:path/inside/the/repo"),
+    find: z.string().min(1).max(4000),
+    replace: z.string().max(4000),
+    /** What stops being true, in plain words. */
+    what: z.string().min(1).max(300),
+  })
+  .strict();
+export type Break = z.infer<typeof BreakSchema>;
+
+/**
  * A requirement of a feature, in plain words: what must hold for the use case to pass. `business` is a business rule
  * (valid even if the screen changes); `product`, how the product behaves for whoever uses it.
  */
@@ -248,6 +264,8 @@ export const SpecSchema = z
      * tested without touching it. The agent never changes the product's code: it leaves the report here.
      */
     finding: FindingSchema.optional(),
+    /** Ways to break it in the code, to check that its tests notice. */
+    breaks: z.array(BreakSchema).optional(),
   })
   .strict();
 

@@ -2158,3 +2158,13 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Los tests se corren de nuevo** si alguna regla ganó tests: los de la última corrida más los nuevos. Si ya había una corrida, espera a que termine. Los resultados dicen «Solos, al terminar el agente».
    - **Cambia la dec. 345 (nada corre sin que la persona lo pida), con límites:** solo con un comando que ya se aprobó o ya se corrió en esta máquina. Uno nuevo o cambiado, o sin el Node del proyecto, no corre: dice por qué. Se apaga con una casilla en Especificaciones, que vale para todos los proyectos de la máquina.
    - **La marca ⚑:** «N reglas tienen tests que no estaban en esta corrida». Sale siempre que haya, los haya escrito el agente o una persona, y se va al correrlos.
+427. **2026-12-27 · FlowBrain comprueba que el test de cada regla avise cuando la regla se rompe.** Una regla figuraba cumplida con que su test existiera y pasara. En gestDoc, de 16 reglas rotas a mano, 4 seguían con todos los tests en verde. Pedido del usuario: llegar a cero «sin test» sabiendo que es correcto.
+   - **El agente dice cómo romperla y FlowBrain mide.** El agente no aplica nada ni da el veredicto: propone cambios chicos en el código (`breaks`, en la página de la regla). FlowBrain los hace en una copia, corre los tests de esa regla y mira si fallan.
+   - **Por qué no roturas automáticas, sin IA:** al cambiar una línea cualquiera, que el test no falle no dice nada de esa regla. Daría avisos falsos.
+   - **Qué puede salir:** «avisa», «no avisa», «no ejecuta ese archivo» (un doble lo reemplaza), «ya no se puede probar» (el código cambió) y «no se pudo saber», con el motivo. Una rotura que no compila no cuenta como detectada.
+   - **La carpeta de la persona no se toca.** La copia lleva lo que no está commiteado; las dependencias van enlazadas, salvo los paquetes del mismo monorepo, que son los de la copia. Al terminar se borra.
+   - **Un caso con un test que no avisa deja de estar cumplido.** Hay filtro, número y «Pedir un test que avise», que le manda al agente la rotura exacta.
+   - **La rotura que nadie detectó no se borra porque el agente proponga otra.** Solo la quita una persona: «Esto no rompe la regla».
+   - **Vale para los tests que ya había** («Pedir cómo comprobar N») y para los nuevos, que se comprueban solos con los límites de la dec. 426. Si cambian el código o el test, el resultado se da por viejo.
+   - **Los resultados son de esta máquina,** como los de la última corrida; `breaks` va en la página, con el repo. Una versión anterior de FlowBrain no lee una página que los tenga.
+   - **Queda afuera:** un repo sin git, una regla que se rompe en un repo y se prueba en otro (lo avisa), y ver los resultados por el MCP o la consola.

@@ -31,9 +31,10 @@ export const SPECS_JS = String.raw`
     no_code: { get txt() { return L("No code", "Sin código"); }, cls: "no", get what() { return L("Some rule doesn't say which file fulfills it.", "Alguna regla no dice qué archivo la cumple."); } },
     untested: { get txt() { return L("Untested", "Sin test"); }, cls: "missing", get what() { return L("Some rule has no test that verifies it: if it breaks, nothing warns you.", "Alguna regla no tiene un test que la verifique: si se rompe, nada avisa."); } },
     no_rules: { get txt() { return L("No rules", "Sin reglas"); }, cls: "na", get what() { return L("The use case has no written rule.", "El caso no tiene ninguna regla escrita."); } },
+    weak: { get txt() { return L("The test doesn't notice", "El test no avisa"); }, cls: "no", get what() { return L("With some rule broken in the code, its tests still pass.", "Con alguna regla rota en el código, sus tests siguen pasando."); } },
     met: { get txt() { return L("Fulfilled", "Cumplido"); }, cls: "ok", get what() { return L("Every rule has the code that fulfills it and a test that verifies it.", "Cada regla tiene el código que la cumple y un test que la verifica."); } }
   };
-  var WEIGHT = { no_code: 0, untested: 1, no_rules: 2, met: 3 };
+  var WEIGHT = { no_code: 0, weak: 1, untested: 2, no_rules: 3, met: 4 };
   // The filter and statistics are the shared component (viewer-filters); it is built further down, with the cases.
   var S = null, fl = null;
   // The chosen brains are a lasting preference (localStorage); the rest of the view, only the tab.
@@ -56,13 +57,33 @@ export const SPECS_JS = String.raw`
   var tell = function (what) { TOLD.forEach(function (f) { f(what); }); };
 
   // The tests of the rules run from here. RUN: the last run (or the one going on); ASK: what would run, waiting for a yes.
-  var RUN = null, ASK = null, RUNERR = "", POLL = null, ASKING = false, AGAIN = null;
+  var RUN = null, ASK = null, RUNERR = "", POLL = null, ASKING = false, AGAIN = null, TOPROVE = false;
   var runKey = function (f, e) { return brainOf(f.id) + "/" + local(f.id, f.id) + "|" + e.id; };
   var resultsOf = function (f, e) { return (RUN && RUN.rules && RUN.rules[runKey(f, e)]) || []; };
   var resultOf = function (f, e, t) { var ref = local(t.file, f.id), c = t.case || null; return resultsOf(f, e).filter(function (r) { return r.file === ref && r.case === c; })[0] || null; };
   var fails = function (f, e) { return e.tests.some(function (t) { var r = resultOf(f, e, t); return !!r && r.result === "failed"; }); };
   var failsItem = function (it) { return it.C ? it.C.legs.some(function (p) { return p.rules.some(function (e) { return fails(p.f, e); }); }) : fails(it.x.f, it.x.e); };
   var running = function () { return !!RUN && RUN.state.status === "running"; };
+
+  // Whether the tests of a rule notice when it is broken (checked in a copy of the code, RUN.proof).
+  var PF = function () { return (RUN && RUN.proof) || { status: "never", done: 0, total: 0, rules: {} }; };
+  var proving = function () { return PF().status === "running"; };
+  var proofsOf = function (f, e) {
+    var rs = PF().rules[runKey(f, e)] || [];
+    return (e.breaks || []).map(function (b) { var file = local(b.file, f.id); return { b: b, r: rs.filter(function (r) { return r.file === file && r.find === b.find && r.replace === b.replace; })[0] || null }; });
+  };
+  // "": it has no test. The worst first: one break that nobody notices is enough.
+  function proofState(f, e) {
+    if (!e.tests.length) return "";
+    var xs = proofsOf(f, e), is = function (v) { return xs.some(function (x) { return x.r && !x.r.old && x.r.verdict === v; }); };
+    if (!xs.length) return "unwritten";
+    if (is("missed")) return "missed";
+    if (is("not_reached")) return "not_reached";
+    if (xs.some(function (x) { return !x.r || x.r.old; })) return "pending";
+    return is("unknown") || !is("caught") ? "unknown" : "caught";
+  }
+  var deaf = function (f, e) { var s = proofState(f, e); return s === "missed" || s === "not_reached"; };
+  var deafItem = function (it) { return it.C ? it.C.legs.some(function (p) { return p.rules.some(function (e) { return deaf(p.f, e); }); }) : deaf(it.x.f, it.x.e); };
 
   var plural = function (n, one, several) { return num(n) + " " + (n === 1 ? one : several); };
   // The plural in both languages: pl(n, "rule", "rules", "regla", "reglas").
@@ -80,9 +101,10 @@ export const SPECS_JS = String.raw`
   // Without a test and without a person having decided to test it by hand.
   var unverified = function (e) { return !e.tests.length && !e.manual; };
   var key = function (f, e) { return f.id + "|" + e.id; };
-  var statusOfRules = function (es) {
+  var statusOfRules = function (es, f) {
     if (!es.length) return "no_rules";
     if (es.some(function (e) { return !e.files.length; })) return "no_code";
+    if (es.some(function (e) { return deaf(f, e); })) return "weak";
     if (es.some(unverified)) return "untested";
     return "met";
   };
@@ -122,7 +144,7 @@ export const SPECS_JS = String.raw`
           var C = cases[c.id], rules = c.specs.map(function (id) { return byIdSpec[id]; }).filter(Boolean);
           rules.forEach(function (e) { used[e.id] = true; });
           if (!C.who && c.who) C.who = c.who;
-          C.allItem.push({ f: f, brain: brainOf(f.id), rules: rules, status: statusOfRules(rules) });
+          C.allItem.push({ f: f, brain: brainOf(f.id), rules: rules, status: statusOfRules(rules, f) });
           if (c.problem) C.problems.push({ brain: brainOf(f.id), text: c.problem });
         });
         specs(f).forEach(function (e) { if (!used[e.id]) P.loose.push({ f: f, e: e }); });
@@ -150,7 +172,7 @@ export const SPECS_JS = String.raw`
   var brainsOfCase = function (C) { return C.legs.map(function (p) { return p.brain; }); };
   // Marked as wrong: the case itself or one of its rules.
   var isWrong = function (C) { return C.problems.length > 0 || C.legs.some(function (p) { return p.rules.some(function (e) { return e.problem; }); }); };
-  var inGroup = function (C, g) { return g === "sintest" ? C.status === "untested" || C.status === "no_code" : g === "problem" ? isWrong(C) : g === "met" ? C.status === "met" : true; };
+  var inGroup = function (C, g) { return g === "sintest" ? C.status === "untested" || C.status === "no_code" || C.legs.some(function (p) { return p.rules.some(unverified); }) : g === "problem" ? isWrong(C) : g === "met" ? C.status === "met" : true; };
   var looseInGroup = function (x, g) { return g === "sintest" ? unverified(x.e) || !x.e.files.length : g === "met" ? !unverified(x.e) && x.e.files.length > 0 : g === "problem" ? false : true; };
   var textOfRule = function (x) { return x.e.text + " " + x.e.files.join(" ") + " " + x.e.tests.map(function (t) { return t.file + " " + (t.case || ""); }).join(" "); };
   var withSpecs = function (P) { return P.cards.some(function (f) { return specs(f).length; }); };
@@ -170,9 +192,9 @@ export const SPECS_JS = String.raw`
     });
     return ITEMS;
   }
-  var STATUSES = function () { return [["met", L("Fulfilled: code and test", "Cumplido: código y test"), "var(--good)"], ["untested", L("Untested", "Sin test"), "var(--attention)"], ["no_code", L("No code", "Sin código"), "var(--bad)"], ["no_rules", L("No rules", "Sin reglas"), "var(--attention)"]]; };
+  var STATUSES = function () { return [["met", L("Fulfilled: code and test", "Cumplido: código y test"), "var(--good)"], ["untested", L("Untested", "Sin test"), "var(--attention)"], ["weak", L("The test doesn't notice", "El test no avisa"), "var(--bad)"], ["no_code", L("No code", "Sin código"), "var(--bad)"], ["no_rules", L("No rules", "Sin reglas"), "var(--attention)"]]; };
   var ofStatus = function (v, i) { var es = STATUSES(); for (var j = 0; j < es.length; j++) if (es[j][0] === v) return es[j][i]; return i === 1 ? v : ""; };
-  var statusOf = function (it) { return it.C ? it.C.status : !it.x.e.files.length ? "no_code" : unverified(it.x.e) ? "untested" : "met"; };
+  var statusOf = function (it) { return it.C ? it.C.status : !it.x.e.files.length ? "no_code" : deaf(it.x.f, it.x.e) ? "weak" : unverified(it.x.e) ? "untested" : "met"; };
   var rulesOf = function (it) { var out = []; if (it.C) it.C.legs.forEach(function (p) { out = out.concat(p.rules); }); else out.push(it.x.e); return out; };
   var nameP = function (id) { for (var i = 0; i < PRODUCT.length; i++) if (PRODUCT[i].id === id) return PRODUCT[i].name; return id; };
   var textOf = function (it) {
@@ -195,6 +217,7 @@ export const SPECS_JS = String.raw`
       { id: "", get label() { return L("All", "Todos"); } },
       { id: "sintest", get label() { return L("Untested", "Sin test"); }, get word() { return L("untested", "sin test"); }, es: function (it) { return it.C ? inGroup(it.C, "sintest") : looseInGroup(it.x, "sintest"); } },
       { id: "failing", get label() { return L("Failing", "Fallan"); }, get word() { return L("with a failing test", "con un test que falla"); }, es: failsItem },
+      { id: "deaf", get label() { return L("The test doesn't notice", "El test no avisa"); }, get word() { return L("with a test that doesn't notice", "con un test que no avisa"); }, es: deafItem },
       { id: "problem", get label() { return L("Marked as wrong", "Marcados como mal"); }, get word() { return L("marked as wrong", "marcados como mal"); }, es: function (it) { return !!it.C && it.C.problems.length > 0; } },
       { id: "met", get label() { return L("Fulfilled", "Cumplidos"); }, get word() { return L("fulfilled", "cumplidos"); }, es: function (it) { return statusOf(it) === "met"; } }
     ],
@@ -227,6 +250,8 @@ export const SPECS_JS = String.raw`
       var out = [[cs.length, L("use cases", "casos de uso")], [met, L("fulfilled: code and test", "cumplidos: código y test"), met ? "var(--good)" : "", "met"], [noTest, L("without a test that verifies them", "sin test que los verifique"), noTest ? "var(--attention)" : "", "sintest"], [wrong, L("marked as wrong", "marcados como mal"), wrong ? "var(--bad)" : "", "problem"]];
       var failing = items().filter(failsItem).length;
       if (failing) out.push([failing, L("with a failing test", "con un test que falla"), "var(--bad)", "failing"]);
+      var deafs = items().filter(deafItem).length;
+      if (deafs) out.push([deafs, L("with a test that doesn't notice", "con un test que no avisa"), "var(--bad)", "deaf"]);
       if (loose) out.push([loose, L("rules without a use case", "reglas sin caso de uso"), "var(--attention)"]);
       if (emptyItem) out.push([emptyItem, L("features with nothing written", "funcionalidades sin nada escrito"), "var(--attention)"]);
       return out;
@@ -442,7 +467,10 @@ export const SPECS_JS = String.raw`
     if (!ED) return "";
     var s = RUN && RUN.state, left, buttons = "";
     var b = function (action, text, cls) { return '<button type="button" class="' + (cls || "button") + '" data-action="' + action + '">' + text + "</button>"; };
-    if (running()) {
+    if (proving()) {
+      left = L("Checking whether the tests notice: ", "Comprobando si los tests avisan: ") + num(PF().done) + L(" of ", " de ") + num(PF().total) + '. <small>' + L("The rules are broken in a copy: your folder isn't touched.", "Las reglas se rompen en una copia: tu carpeta no se toca.") + "</small>";
+      buttons = b("run-cancel", L("Cancel", "Cancelar"));
+    } else if (running()) {
       left = RUN.auto ? L("Running the tests again, with the new ones the agent left…", "Corriendo los tests de nuevo, con los nuevos que dejó el agente…") : L("Running the tests…", "Corriendo los tests…");
       buttons = b("run-cancel", L("Cancel", "Cancelar"));
     } else {
@@ -454,26 +482,40 @@ export const SPECS_JS = String.raw`
           '<span class="' + (s.failed ? "sp-wrong" : "") + '">✘ ' + pl(s.failed, "failed", "failed", "falló", "fallaron") + "</span>" +
           (s.skipped ? " · " + pl(s.skipped, "skipped", "skipped", "saltado", "saltados") : "") + (RUN.auto ? " <small>" + L("By themselves, when the agent finished.", "Solos, al terminar el agente.") + "</small>" : "");
       }
-      buttons = b("run", ASKING ? L("Looking…", "Mirando…") : L("Run tests", "Correr tests"), "button pri");
+      buttons = b("run", ASKING && !TOPROVE ? L("Looking…", "Mirando…") : L("Run tests", "Correr tests"), "button pri");
     }
     var out = '<div class="sp-run"><div class="sp-heading"><p role="status">' + left + "</p><div class=\"fd-action\">" + buttons + "</div></div>";
     if (s && s.status !== "never" && !ASK) out += whereHtml(RUN.where) + (running() ? "" : movedHtml() + (s.failed && s.node && !s.node.found ? nodeHtml(s) : ""));
     var fresh = ASK ? 0 : notRunYet();
     if (fresh) out += '<p class="sp-untested" role="status">⚑ ' + pl(fresh, "rule has tests that were not in this run: run them again to know if they pass.", "rules have tests that were not in this run: run them again to know if they pass.", "regla tiene tests que no estaban en esta corrida: volvé a correrlos para saber si pasan.", "reglas tienen tests que no estaban en esta corrida: volvé a correrlos para saber si pasan.") + "</p>";
+    if (!ASK && !running()) out += proofBar(b);
     if (AGAIN !== null && !ASK) out += '<label class="sp-again"><input type="checkbox" id="sp-again"' + (AGAIN ? " checked" : "") + "> " + L("Run them by themselves when the agent leaves new tests", "Correrlos solos cuando el agente deja tests nuevos") + "</label>";
     if (RUNERR) out += '<p class="fd-msg error" role="status">' + esc(RUNERR) + "</p>";
     if (ASK) {
       var st = ASK.state, engines = st.engines || [], pending = engines.filter(function (x) { return !x.approved; });
       out += st.command
-        ? "<p>" + L("This runs in your folder, with what is on disk now:", "Esto corre en tu carpeta, con lo que hay ahora en disco:") + "</p>" + whereHtml(ASK.where) + '<pre class="sp-out">' + esc(st.command) + "</pre><small>" + esc(st.folder) + "</small>" + nodeHtml(st) +
+        ? "<p>" + (TOPROVE ? L("This runs in a copy of your folder, once for each way to break a rule, only with the tests of that rule:", "Esto corre en una copia de tu carpeta, una vez por cada forma de romper una regla y solo con los tests de esa regla:") : L("This runs in your folder, with what is on disk now:", "Esto corre en tu carpeta, con lo que hay ahora en disco:")) + "</p>" + whereHtml(ASK.where) + '<pre class="sp-out">' + esc(st.command) + "</pre><small>" + esc(st.folder) + "</small>" + nodeHtml(st) +
           (pending.length ? '<p class="sp-wrong">' + L("The command comes from the project profile and nobody approved it on this machine: read it before running it.", "El comando sale del perfil del proyecto y nadie lo aprobó en esta máquina: leelo antes de correrlo.") + "</p>" : "") +
-          '<div class="fd-action">' + b("run-yes", pending.length ? L("Approve and run", "Aprobar y correr") : L("Run", "Correr"), "button pri") + b("run-no", L("Cancel", "Cancelar")) + "</div>"
+          '<div class="fd-action">' + b("run-yes", pending.length ? L("Approve and run", "Aprobar y correr") : TOPROVE ? L("Check", "Comprobar") : L("Run", "Correr"), "button pri") + b("run-no", L("Cancel", "Cancelar")) + "</div>"
         : '<p class="sp-wrong">' + L("They can't run: ", "No se pueden correr: ") + esc(st.why || "") + "</p><div class=\"fd-action\">" + b("run-no", L("Close", "Cerrar")) + "</div>";
     }
     var seen = ASK || RUN;
     if (s && !running() && !ASK && (s.why || s.output)) out += (s.why ? '<p class="sp-wrong">' + esc(s.why) + "</p>" : "") + (s.output && s.status === "failed" ? '<details class="tf"><summary>' + L("Output of the run", "Salida de la corrida") + '</summary><pre class="sp-out">' + esc(s.output) + "</pre></details>" : "");
     if (seen && seen.notices && seen.notices.length) out += '<details class="tf"><summary>' + pl(seen.notices.length, "notice about the run", "notices about the run", "aviso sobre la corrida", "avisos sobre la corrida") + "</summary><ul>" + seen.notices.map(function (n) { return "<li>" + esc(n) + "</li>"; }).join("") + "</ul></details>";
     return out + "</div>";
+  }
+  // The rules with a test, by whether it was seen to notice. In the chosen brains.
+  function proofBar(b) {
+    var by = { caught: 0, missed: 0, not_reached: 0, pending: 0, unknown: 0, unwritten: 0 }, all = 0, bare = [], p = PF(), brains = chosenBrains();
+    CARDS.forEach(function (f) { if (brains.indexOf(brainOf(f.id)) >= 0 && (!HOST || local(f.id, f.id) === AT.id)) specs(f).forEach(function (e) { var s = proofState(f, e); if (!s) return; all++; by[s]++; if (s === "unwritten") bare.push([e, f]); }); });
+    if (!all) return "";
+    var bad = by.missed + by.not_reached, part = function (n, cls, text) { return n ? '<span class="' + cls + '">' + num(n) + " " + text + "</span>" : ""; };
+    var said = [part(by.caught, "sp-well", L("notice", by.caught === 1 ? "avisa" : "avisan")), part(bad, "sp-wrong", L("don't notice", bad === 1 ? "no avisa" : "no avisan")), part(by.unknown, "sp-untested", L("couldn't be known", "no se pudo saber")), part(by.pending, "sp-untested", L("to check", "por comprobar")), part(by.unwritten, "ch-soft", L("nobody said how to check", "sin forma de comprobarlo"))].filter(Boolean).join(" · ");
+    return '<div class="sp-proofs"><div class="sp-heading"><p><b>' + L("If a rule breaks, does its test notice?", "Si una regla se rompe, ¿su test avisa?") + "</b> " + said + L(", of " + num(all) + " with a test.", ", de " + num(all) + " con test.") + '</p><div class="fd-action">' +
+      (by.pending && !proving() ? b("run-prove", ASKING && TOPROVE ? L("Looking…", "Mirando…") : L("Check " + num(by.pending), "Comprobar " + num(by.pending)), "button pri") : "") +
+      (bare.length && PD && !proving() ? buttonRequest("test|prove|all", "test", bare, L("Request how to check " + num(bare.length), "Pedir cómo comprobar " + num(bare.length))) : "") + "</div></div>" +
+      "<small>" + L("A test that passes only proves something if it fails when the rule is broken. The agent says what to change in the code to break it; FlowBrain does it in a copy, runs the tests and looks.", "Un test que pasa solo prueba algo si falla cuando la regla se rompe. El agente dice qué cambiar en el código para romperla; FlowBrain lo hace en una copia, corre los tests y mira.") + "</small>" +
+      (p.status === "failed" && p.why ? '<p class="sp-wrong">' + (p.why === "cancelled" ? L("It was canceled: what was already checked is kept.", "Se canceló: lo ya comprobado queda.") : p.why === "interrupted" ? L("It was cut off: what was already checked is kept.", "Se cortó: lo ya comprobado queda.") : esc(p.why)) + "</p>" : "") + "</div>";
   }
   function paintRun() { var e = elem("sp-run"); if (e) e.innerHTML = runBar(); }
   function api(sub, bodyContent) {
@@ -485,13 +527,13 @@ export const SPECS_JS = String.raw`
   function took(run) {
     if (!run || !run.state) return;
     if (typeof run.again === "boolean") AGAIN = run.again;
-    var was = running();
+    var was = running() || proving();
     RUN = run; ITEMS = null; PRODUCT = choose(build());
-    if (running()) { if (!was) paintAll(); else paintRun(); poll(); }
+    if (running() || proving()) { if (!was) paintAll(); else paintRun(); poll(); }
     else paintAll();
   }
   function poll() {
-    if (POLL || !running()) return;
+    if (POLL || !(running() || proving())) return;
     POLL = setTimeout(function () {
       api("").then(function (r) { POLL = null; took(r); }, function (e) { POLL = null; RUNERR = e.message; paintRun(); poll(); });
     }, 1500);
@@ -500,10 +542,11 @@ export const SPECS_JS = String.raw`
   function runAction(action) {
     var failed = function (e) { ASKING = false; RUNERR = e.message; paintRun(); };
     RUNERR = "";
-    if (action === "run") {
+    if (action === "run" || action === "run-prove") {
       if (ASKING) return;
+      TOPROVE = action === "run-prove";
       ASKING = true; paintRun();
-      api("/plan", { brains: chosenBrains() }).then(function (r) { ASKING = false; ASK = r; paintRun(); }, failed);
+      api("/plan", TOPROVE ? { brains: chosenBrains(), prove: true } : { brains: chosenBrains() }).then(function (r) { ASKING = false; ASK = r; paintRun(); }, failed);
     } else if (action === "run-node") {
       if (NODEST.busy) return;
       NODEST = { busy: true }; paintRun();
@@ -513,7 +556,7 @@ export const SPECS_JS = String.raw`
     else if (action === "run-yes" && ASK) {
       var approve = (ASK.state.engines || []).map(function (x) { return x.hash; });
       ASK = null;
-      api("", { brains: chosenBrains(), approve: approve }).then(took, failed);
+      api(TOPROVE ? "/prove" : "", { brains: chosenBrains(), approve: approve }).then(took, failed);
     } else if (action === "run-cancel") api("/cancel", {}).then(took, failed);
   }
 
@@ -523,7 +566,8 @@ export const SPECS_JS = String.raw`
     if (fails(f, e)) return ["no", L("Fails", "Falla")];
     if (!e.files.length) return ["no", L("No code", "Sin código")];
     if (e.manual) return ["na", L("By hand", "A mano")];
-    return e.tests.length ? ["ok", L("With a test", "Con test")] : ["missing", L("Untested", "Sin test")];
+    if (deaf(f, e)) return ["no", STATUS.weak.txt];
+    return e.tests.length ? ["ok", proofState(f, e) === "caught" ? L("With a proven test", "Con test comprobado") : L("With a test", "Con test")] : ["missing", L("Untested", "Sin test")];
   }
   // ---------- The code of a rule and of its tests ----------
   // The same boxes as the Tests of a change (viewer-blocks), with the code of the person's folder. Without a server there is
@@ -579,6 +623,32 @@ export const SPECS_JS = String.raw`
         (r && r.result === "failed" && r.error ? '<pre class="ch-pre">' + esc(r.error) + "</pre>" : "") + (o ? blocks.box(o) : "") + "</li>";
     }).join("") + "</ul></details>";
   }
+  // How each way to break the rule ended, with the change that was made: what was broken is what a person can judge.
+  var VERDICT = {
+    caught: ["sp-well", "✔", function () { return L("The test notices", "El test avisa"); }],
+    missed: ["sp-wrong", "✘", function () { return L("The test doesn't notice: it still passes with the rule broken", "El test no avisa: sigue pasando con la regla rota"); }],
+    not_reached: ["sp-wrong", "✘", function () { return L("The test never runs this file: it can't notice", "El test no ejecuta este archivo: no puede avisar"); }],
+    stale: ["sp-untested", "⚑", function () { return L("Can't be tried any more", "Ya no se puede probar"); }],
+    unknown: ["sp-untested", "?", function () { return L("Couldn't be known", "No se pudo saber"); }]
+  };
+  var WHY = function (w) {
+    var T = { "the text to change is not in the file: the code changed": "el texto a cambiar no está en el archivo: el código cambió", "the text to change is more than once in the file": "el texto a cambiar está más de una vez en el archivo", "the file is not there any more": "el archivo ya no está", "it changes a test, not the code": "cambia un test, no el código", "it changes nothing": "no cambia nada", "it is outside its repo": "está fuera de su repo",
+      "its tests do not pass as the code is now": "sus tests no pasan con el código como está", "with the code broken, its tests did not get to run": "con el código roto, sus tests no llegaron a correr" };
+    return L(w, T[w] || w);
+  };
+  function proofHtml(e, f, k) {
+    var st = proofState(f, e), xs = proofsOf(f, e);
+    if (!st || !ED) return "";
+    var ask = function (text) { return PD ? " " + buttonRequest("test|" + k, "test", [[e, f]], text) : ""; };
+    if (st === "unwritten") return '<div class="sp-proof"><span class="ch-soft">' + L("Nobody checked whether the test notices when this rule breaks.", "Nadie comprobó si el test avisa cuando esta regla se rompe.") + "</span>" + ask(L("Request how to check it", "Pedir cómo comprobarlo")) + "</div>";
+    var head = { missed: ["sp-wrong", L("✘ The rule can break and its test doesn't notice", "✘ La regla se puede romper y su test no avisa")], not_reached: ["sp-wrong", L("✘ Its test never runs the code of this rule", "✘ Su test no ejecuta el código de esta regla")], pending: ["sp-untested", L("⚑ To check whether the test notices", "⚑ Falta comprobar si el test avisa")], unknown: ["sp-untested", L("⚑ Couldn't be known whether the test notices", "⚑ No se pudo saber si el test avisa")], caught: ["sp-well", L("✔ The test notices when this rule breaks", "✔ El test avisa cuando esta regla se rompe")] }[st];
+    return '<div class="sp-proof"><details class="ch-vt" data-d="pf|' + esc(k) + '"' + (SEEN["pf|" + k] ? " open" : "") + '><summary><span class="' + head[0] + '">' + head[1] + "</span></summary><ul>" + xs.map(function (x, i) {
+      var r = x.r, v = r && !r.old ? VERDICT[r.verdict] : null;
+      return '<li><span>' + esc(x.b.what) + '</span> <small class="' + (v ? v[0] : "ch-soft") + '">' + (v ? v[1] + " " + v[2]() + (r.why ? ": " + esc(WHY(r.why)) : r.test ? ": «" + esc(r.test) + "»" : "") : r ? L("The code or the test changed since it was checked", "El código o el test cambiaron desde que se comprobó") : L("Not checked yet", "Sin comprobar")) + "</small>" +
+        '<div class="sp-break"><small><code title="' + esc(path(x.b.file, f.id)) + '">' + esc(short(x.b.file, f.id)) + "</code></small><pre class=\"ch-pre\"><del>" + esc(x.b.find) + "</del>\n<ins>" + (x.b.replace ? esc(x.b.replace) : esc(L("(deleted)", "(se borra)"))) + "</ins></pre></div>" +
+        (v && r.verdict !== "caught" ? rb("break-remove", k + "|" + i, r.verdict === "stale" ? L("Remove it", "Quitarla") : L("This doesn't break the rule", "Esto no rompe la regla"), "sp-q") : "") + "</li>";
+    }).join("") + "</ul></details>" + (st === "missed" || st === "not_reached" ? ask(L("Request a test that notices", "Pedir un test que avise")) : st === "unknown" ? ask(L("Request another way to check it", "Pedir otra forma de comprobarlo")) : "") + "</div>";
+  }
   function oneRule(e, f, withBrain, n) {
     var k = key(f, e);
     var form = MANUAL === k ? manualForm(k, "sp") + "<small>" + L("It stops counting as untested. It's saved in the feature page of ", "Deja de contar como sin test. Se guarda en la página de la funcionalidad de ") + esc(brainOf(f.id)) + ".</small></div>" : "";
@@ -587,7 +657,7 @@ export const SPECS_JS = String.raw`
     var broken = e.broken.length ? '<p class="fd-msg error sp-broken">' + L("The index no longer finds ", "El índice ya no encuentra ") + e.broken.map(function (r) { return "<code>" + esc(local(r, f.id)) + "</code>"; }).join(", ") + L(": a file moved or a test was renamed. Ask the agent to fix it.", ": se movió un archivo o cambió el nombre de un test. Pedile al agente que lo corrija.") + "</p>" : "";
     return '<li class="sp-rule" data-spot="r|' + esc(key(f, e)) + '"><div class="sp-line"><p class="sp-text">' + (n ? n + ". " : "") + esc(e.text) + ' <span class="chip" title="' + esc(THAT_IS[e.type] || "") + '">' + esc(TYPE[e.type] || e.type) + "</span>" + (withBrain ? ' <span class="chip">' + esc(brainOf(f.id)) + "</span>" : "") + (function (st) { return ' <span class="fd-state ' + st[0] + '">' + st[1] + "</span>"; })(ruleState(e, f)) + says.chip + says.links + "</p></div>" +
       '<div class="sp-ref"><span class="lbl">' + L("Fulfilled by", "Lo cumple") + "</span><div>" + fulfilledHtml(e, f) + "</div></div>" +
-      '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifiedHtml(e, f, k) + "</div></div>" + broken + says.box + form + msg + "</li>";
+      '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifiedHtml(e, f, k) + proofHtml(e, f, k) + "</div></div>" + broken + says.box + form + msg + "</li>";
   }
 
   var wrongChip = function (n) { return n ? '<span class="chip sp-missing">' + pl(n, "rule marked as wrong", "rules marked as wrong", "regla marcada como mal", "reglas marcadas como mal") + "</span>" : ""; };
@@ -701,7 +771,7 @@ export const SPECS_JS = String.raw`
     var openItem = openOf(P.id) || !!S.q.trim();
     var vs = liveItem(P), ns = looseLive(P).length;
     var met = vs.filter(function (C) { return C.status === "met"; }).length;
-    var noTest = vs.filter(function (C) { return C.status === "untested" || C.status === "no_code"; }).length;
+    var noTest = vs.filter(function (C) { return inGroup(C, "sintest"); }).length;
     var wrong = vs.filter(isWrong).length;
     var chips = (vs.length ? '<span class="chip">' + pl(vs.length, "use case", "use cases", "caso de uso", "casos de uso") + "</span>" +
         '<span class="chip sp-ok">' + L(met + " fulfilled", met + " cumplido" + (met === 1 ? "" : "s")) + "</span>" +
@@ -923,12 +993,22 @@ export const SPECS_JS = String.raw`
   // The rule as the agent reads it (brain, feature, case, id, type, text and the file that satisfies it): in English only.
   function lineOfRule(x) {
     return "- Brain " + x.brain + ", " + x.feature + " (" + x.funcName + ")" + (x.case ? ", use case " + x.case + " (" + x.caseName + ")" : "") + ", rule " + x.rule + " [" + x.type + "]: " + x.text +
-      (x.files.length ? " Fulfilled by: " + x.files.join(", ") + "." : " It doesn't say which file fulfills it: find it first.");
+      (x.files.length ? " Fulfilled by: " + x.files.join(", ") + "." : " It doesn't say which file fulfills it: find it first.") + (x.proof || "");
+  }
+  // A rule that already has tests is asked for to know whether they notice: what there is, and the breaks nobody noticed.
+  function proofLine(e, f) {
+    if (!e.tests.length) return "";
+    var out = " It already has tests: " + e.tests.map(function (t) { return local(t.file, f.id) + (t.case ? "::" + t.case : ""); }).join("; ") + ".", xs = proofsOf(f, e);
+    var deafOnes = xs.filter(function (x) { return x.r && !x.r.old && (x.r.verdict === "missed" || x.r.verdict === "not_reached"); });
+    if (deafOnes.length) out += " FlowBrain broke the rule and they still passed" + (deafOnes.some(function (x) { return x.r.verdict === "not_reached"; }) ? " (some never run that file)" : "") + ": " + deafOnes.map(function (x) { return JSON.stringify({ file: local(x.b.file, f.id), find: x.b.find, replace: x.b.replace, what: x.b.what }); }).join(" ") + ". Write or strengthen a test that fails with that change (outcome a).";
+    else out += " Give its breaks" + (xs.length ? ", different from these, which could not be used: " + xs.map(function (x) { return JSON.stringify({ find: x.b.find, why: x.r && x.r.why || "" }); }).join(" ") : "") + ".";
+    return out.length > 2800 ? out.slice(0, 2800) + "…" : out;
   }
   // The request item: { type: "test", k: "<card>|<rule>", brain, repo, data: the rule as the card shows it }.
   function entryOf(e, f) {
     var C = caseOfRule(f, e), files = e.files.map(function (a) { return local(a, f.id); }), repo = files.length ? files[0].split(":")[0] : "";
     var x = { k: f.id + "|" + e.id, brain: brainOf(f.id), feature: local(f.id, f.id), funcName: name(f.id), rule: e.id, type: e.type, text: e.text, case: C ? C.id : "", caseName: C ? C.name : "", files: files, repo: /^repo-/.test(repo) ? repo : null };
+    x.proof = proofLine(e, f);
     x.line = lineOfRule(x);
     return { type: "test", k: x.k, brain: x.brain, repo: x.repo, data: x };
   }
@@ -1243,6 +1323,11 @@ export const SPECS_JS = String.raw`
       putManual(k, reason); return;
     }
     if (action === "automatic") { putManual(k, ""); return; }
+    if (action === "break-remove") {
+      var cut = k.lastIndexOf("|"), rk = k.slice(0, cut), br = findRule(rk), bx = br && (br[0].breaks || [])[Number(k.slice(cut + 1))];
+      if (bx) sayRule(rk, { type: "break", id: rk.slice(rk.indexOf("|") + 1), file: local(bx.file, br[1].id), find: bx.find, replace: bx.replace }, function (e) { e.breaks = e.breaks.filter(function (y) { return y !== bx; }); }, L("Removed: the test is no longer checked with that change.", "Quitada: el test ya no se comprueba con ese cambio."));
+      return;
+    }
     // Add to or remove from the request: the component changes the buttons without repainting (what was being looked at does not close).
     // The button's key starts with its type: "test|…", "group|…", "write|…", "fix|…".
     if (action === "request") { var prefix = k.slice(0, k.indexOf("|")); PD.add({ group: "group", link: "link", write: "write", fix: "fix" }[prefix] || prefix, k); return; }

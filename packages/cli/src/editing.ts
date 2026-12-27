@@ -1,6 +1,6 @@
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { EXCLUDED_FILE, markExcluded, type Exclusion, GAP_KINDS, BASELINE_FILE, baselineText, readBaseline, takeBaseline, ARCHITECTURE_FILE, architecture, brainFileParts, CYCLES_RULE, decideArchitecture, defineArchitecture, importKey, isStableAsk, type ArchitectureDecision, writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, IS_PRODUCT, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecsStatus, unconfirmCase, decideFinding, type RuleResult, markCaseProblem, markManualTest, markSpecProblem, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, REGISTRY_FILE, interpretRegistry, externalOf, externalCalls, markExternal, removeLibrary, type Brain, type Context, type Registry } from "@flowbrain/core";
+import { EXCLUDED_FILE, markExcluded, type Exclusion, GAP_KINDS, BASELINE_FILE, baselineText, readBaseline, takeBaseline, ARCHITECTURE_FILE, architecture, brainFileParts, CYCLES_RULE, decideArchitecture, defineArchitecture, importKey, isStableAsk, type ArchitectureDecision, writeAtomic, addCodeToPage, NOT_PRODUCT_FILE, IS_PRODUCT, ENDPOINT_ID, markNotProduct, addDeclaration, annotateResults, changeSpecsStatus, unconfirmCase, decideFinding, type RuleResult, markCaseProblem, markManualTest, removeBreak, markSpecProblem, CALLS_FILE, loadContext, cmp, QueryError, isWithin, isInside, toPosix, REGISTRY_FILE, interpretRegistry, externalOf, externalCalls, markExternal, removeLibrary, type Brain, type Context, type Registry } from "@flowbrain/core";
 import { compileDirWithViewer } from "@flowbrain/viewer";
 import { saidKey } from "./questions.js";
 
@@ -54,6 +54,8 @@ export type Edit =
   | { type: "manual"; brain: string; feature: string; id?: string; ids?: string[]; reason: string | null }
   /** Note what an agent resolved of several rules of a feature: tests that verify them or findings. */
   | { type: "results"; brain: string; feature: string; items: RuleResult[] }
+  /** Say that a way to break a rule does not break it (or no longer applies): it is deleted. */
+  | { type: "break"; brain: string; feature: string; id: string; file: string; find: string; replace: string }
   /** Decide what to do with a rule's finding: `rule_wrong`, `code_wrong` or `null` (remove the decision). */
   | { type: "decision"; brain: string; feature: string; id: string; decision: string | null };
 
@@ -232,16 +234,17 @@ export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
     };
   }
 
-  if (ed.type === "results" || ed.type === "decision") {
+  if (ed.type === "results" || ed.type === "decision" || ed.type === "break") {
     const n = typeof ed.feature === "string" ? ctx.node.get(ed.feature) : undefined;
     if (!n || n.type !== "feat" || !n.page || !/\.md$/.test(n.page)) throw new QueryError("unknown_node", `no such feature (or it has no page): ${String(ed.feature)}`);
     if (ed.type === "results" && (!Array.isArray(ed.items) || !ed.items.length || ed.items.some((i) => typeof i?.id !== "string"))) throw invalid("the resolved rules are missing: each one with its id");
     if (ed.type === "decision" && (typeof ed.id !== "string" || (ed.decision !== null && typeof ed.decision !== "string"))) throw invalid("the rule id is missing, or the decision is not text");
+    if (ed.type === "break" && [ed.id, ed.file, ed.find, ed.replace].some((x) => typeof x !== "string")) throw invalid("the rule id is missing, or what it changes");
     const target = await pathInside(c.root, n.page);
     let r: { content: string; change: boolean };
     try {
       const previous = await readFile(target, "utf8");
-      r = ed.type === "results" ? annotateResults(n.page, previous, ed.items) : decideFinding(n.page, previous, ed.id, ed.decision);
+      r = ed.type === "break" ? removeBreak(n.page, previous, ed.id, ed) : ed.type === "results" ? annotateResults(n.page, previous, ed.items) : decideFinding(n.page, previous, ed.id, ed.decision);
     } catch (err) {
       throw new QueryError("invalid_parameter", (err as Error).message);
     }
@@ -249,7 +252,7 @@ export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
       await writeAtomic(target, r.content);
       await compileDirWithViewer(c.root);
     }
-    return { written: rel(target), change: r.change, missingReindex: false, message: !r.change ? "Nothing changed: it was already like that." : ed.type === "results" ? `Results recorded in ${c.name}.` : `Decision saved in ${c.name}.` };
+    return { written: rel(target), change: r.change, missingReindex: false, message: !r.change ? "Nothing changed: it was already like that." : ed.type === "results" ? `Results recorded in ${c.name}.` : ed.type === "break" ? `Removed in ${c.name}: the tests are no longer checked with it.` : `Decision saved in ${c.name}.` };
   }
 
   if (ed.type === "manual") {

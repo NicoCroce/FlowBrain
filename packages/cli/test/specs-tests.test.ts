@@ -1,9 +1,10 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { readRegistry } from "@flowbrain/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { edit } from "../src/editing.js";
 import { createSpecsTests, type SpecsRun } from "../src/specs-tests.js";
 import { createProject, type Project } from "./changes/project.js";
 
@@ -63,10 +64,9 @@ describe("the tests of the rules, from Specifications", () => {
     // Nobody has seen the command yet.
     expect(await s.again(["api"])).toEqual({ why: "never" });
     expect((await s.last()).state.status).toBe("never");
-    await s.run(["api"]);
+    expect((await s.run(["api"])).auto).toBeUndefined();
     // Asked for while they run: they run again when it ends.
     expect(await s.again(["api"])).toEqual({ started: true });
-    expect((await ended(s)).auto).toBeUndefined();
     let run = await s.last();
     for (let i = 0; !(run.auto && run.state.finished) && i < 200; i++) { await new Promise((ok) => setTimeout(ok, 100)); run = await s.last(); }
     expect(run).toMatchObject({ auto: true, again: true, brains: ["api"], state: { status: "done", passed: 1 } });
@@ -74,6 +74,29 @@ describe("the tests of the rules, from Specifications", () => {
     expect(await s.again(["api"])).toEqual({ why: "off" });
     await expect(s.setAgain("yes")).rejects.toThrow(/true or false/);
     on = true;
+  }, 60_000);
+
+  it.skipIf(process.platform === "win32")("breaks the rules in a copy, keeps what it found and says when it is of other code", async () => {
+    const s = service("proof"), key = "api/feat-subscriptions|charges-today", at = join(project.api, "test/renew.test.ts");
+    await expect(s.prove(["api"])).rejects.toThrow(/how to break it/);
+    const b = { file: "repo-shop-api:src/subscription.repository.ts", find: "return r.rows;", replace: "return [];", what: "Nobody is charged" };
+    const said = { type: "results" as const, brain: "api", feature: "feat-subscriptions", items: [{ id: "charges-today", tests: ["repo-shop-api:test/renew.test.ts::charges the ones that renew today"], breaks: [b] }] };
+    expect((await edit(await readRegistry(project.registry), said)).change).toBe(true);
+    // Another one is added to it, and the same one is not repeated.
+    expect((await edit(await readRegistry(project.registry), said)).change).toBe(false);
+    const done = async () => { let r = await s.last(); for (let i = 0; r.proof!.status === "running" && i < 200; i++) { await new Promise((ok) => setTimeout(ok, 100)); r = await s.last(); } return r.proof!; };
+    expect((await s.prove(["api"])).proof).toMatchObject({ status: "running", total: 1 });
+    // The runner of this project says that everything passes, whatever the code is.
+    expect(await done()).toMatchObject({ status: "done", done: 1, rules: { [key]: [{ verdict: "not_reached", find: "return r.rows;" }] } });
+    expect((await service("proof").last()).proof).toMatchObject({ status: "done", rules: { [key]: [{ verdict: "not_reached" }] } });
+    await expect(s.prove(["api"])).rejects.toThrow(/already checked/);
+    const text = await readFile(at, "utf8");
+    await writeFile(at, `${text}// other\n`);
+    expect((await s.last()).proof!.rules[key]![0]!.old).toBe(true);
+    await writeFile(at, text);
+    // A person says that it does not break the rule: it goes, and what was found with it too.
+    await edit(await readRegistry(project.registry), { type: "break", brain: "api", feature: "feat-subscriptions", id: "charges-today", file: b.file, find: b.find, replace: b.replace });
+    expect((await s.last()).proof!.rules).toEqual({});
   }, 60_000);
 
   it("takes only names of brains, never a path", async () => {

@@ -4,7 +4,7 @@ import { spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { endpointThatEnds, isInside, killChild, toPosix, spawnCommand, loadContext, DRIFT_CLOSING, parsePage, HOW_TO_RESOLVE_DRIFT, QueryError, specs, DRIFT_RULES, filesFidelity, fidelityPlan, TEST_REF, type Brain, type Context, type FileFidelity, type GapKind, type Registry, type Signal } from "@flowbrain/core";
+import { endpointThatEnds, isInside, killChild, toPosix, spawnCommand, loadContext, DRIFT_CLOSING, parsePage, HOW_TO_RESOLVE_DRIFT, QueryError, specs, DRIFT_RULES, filesFidelity, fidelityPlan, TEST_REF, BreakSchema, type Break, type Brain, type Context, type FileFidelity, type GapKind, type Registry, type Signal } from "@flowbrain/core";
 import type { ViewerDrift } from "@flowbrain/viewer";
 import { compileDirWithViewer } from "@flowbrain/viewer";
 import { reviewedDraft } from "./drafts.js";
@@ -364,6 +364,8 @@ export interface RuleResult {
   result: TestResult;
   /** a and b: the tests that verify it (`repo-x:path::case`). */
   tests?: string[];
+  /** a and b: how to break the rule in the code, to check that they notice. */
+  breaks?: Break[];
   /** c: what the code does today (`file#Ln`). */
   today?: string;
   /** c: what would have to change, in words. d: the minimal adjustment to be able to test it. */
@@ -814,6 +816,7 @@ export function batchRequest(rules: RequestRule[], repo: string, n: number, tota
   return [
     `Resolve ${rules.length === 1 ? "this FlowBrain rule" : `these ${rules.length} FlowBrain rules`} (repo ${repo}${totalBatches > 1 ? `, batch ${n} of ${totalBatches}` : ""}), following the guide.`,
     "This is a request from the viewer: do NOT edit the feature pages or compile; the server records the tests and findings from your answer. NEVER change the product code, and never leave a failing test in the repo.",
+    "A rule that says it already has tests is asked for to know whether they notice when it is broken: give its `breaks` with outcome b and its tests as they are listed. If you see that they would not notice, write or strengthen a test (outcome a).",
     "Each rule ends in one of the four outcomes (a, b, c, d) from the guide. At the end, answer with the guide's `flowbrain-results` block, with one entry per rule (brain, feature and rule exactly as they appear below).",
     "",
     ...rules.map((r) => r.line),
@@ -1082,7 +1085,9 @@ export function extractResults(text: string): { results: RuleResult[]; errors: s
       errors.push(`${id}: outcome ${r} needs to say what would have to change`);
       continue;
     }
-    results.push({ brain: brain, feature: feature, rule: rule, result: r as TestResult, ...(tests.length ? { tests } : {}), ...(trimmedText(x["today"], 1200) ? { today: trimmedText(x["today"], 1200)! } : {}), ...(change ? { change: change } : {}), ...(trimmedText(x["test"], 4000) ? { test: trimmedText(x["test"], 4000)! } : {}) });
+    // One that is badly written is left out alone: the tests are still what the rule needed.
+    const breaks = (r === "a" || r === "b") && Array.isArray(x["breaks"]) ? (x["breaks"] as unknown[]).flatMap((b) => { const ok = BreakSchema.safeParse(b); return ok.success ? [ok.data] : []; }) : [];
+    results.push({ brain: brain, feature: feature, rule: rule, result: r as TestResult, ...(tests.length ? { tests } : {}), ...(breaks.length ? { breaks } : {}), ...(trimmedText(x["today"], 1200) ? { today: trimmedText(x["today"], 1200)! } : {}), ...(change ? { change: change } : {}), ...(trimmedText(x["test"], 4000) ? { test: trimmedText(x["test"], 4000)! } : {}) });
   }
   return { results: results, errors: errors };
 }
@@ -1139,8 +1144,8 @@ export interface AgentOptions {
   reindex?: (brainName: string) => Promise<void>;
   /** A brain's drift, crossed with the others (to measure a `drift` batch run); by default, the registry's. */
   drift?: (brainName: string) => Promise<Parameters<typeof driftKeys>[1] | null>;
-  /** A run left tests in the rules of these brains that had not been run. */
-  newTests?: (brains: string[]) => Promise<TestsAgain>;
+  /** A run left tests in the rules of these brains that had not been run, or only (`tests: false`) ways to break them. */
+  newTests?: (brains: string[], what: { tests: boolean }) => Promise<TestsAgain>;
 }
 
 /** Deadline of an agent run (`FLOWBRAIN_AGENT_TIMEOUT_MS`); by default, 30 minutes. */
@@ -1411,7 +1416,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       const [brain, feature] = k.split("|") as [string, string];
       const items = rs.map((r) => ({
         id: r.rule,
-        ...(r.result === "a" || r.result === "b" ? { tests: r.tests ?? [] } : {}),
+        ...(r.result === "a" || r.result === "b" ? { tests: r.tests ?? [], ...(r.breaks ? { breaks: r.breaks } : {}) } : {}),
         ...(r.result === "c" ? { finding: { result: "code_does_not_comply" as const, ...(r.today ? { today: r.today } : {}), change: r.change!, ...(r.test ? { test: r.test } : {}) } } : {}),
         ...(r.result === "d" ? { finding: { result: "not_testable" as const, change: r.change! } } : {}),
       }));
@@ -1736,8 +1741,9 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     before.delete(l.id);
     if (!old || !now) return;
     l.changed = ruleChanges(old, now);
-    const brains = [...new Set(l.changed.filter((x) => x.tests).map((x) => x.brain))];
-    if (brains.length && options.newTests) l.tests = await options.newTests(brains).catch((e: Error) => ({ why: "cannot" as const, detail: e.message.split("\n")[0]! }));
+    const tests = l.changed.some((x) => x.tests);
+    const brains = [...new Set(l.changed.filter((x) => (tests ? x.tests || x.breaks : x.breaks)).map((x) => x.brain))];
+    if (brains.length && options.newTests) l.tests = await options.newTests(brains, { tests }).catch((e: Error) => ({ why: "cannot" as const, detail: e.message.split("\n")[0]! }));
   }
 
   async function finishBatch(l: Run) {

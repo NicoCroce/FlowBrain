@@ -4,7 +4,7 @@ import { CALLS_FILE, type DeclaredHttp, type DeclaredCall, type DeclaredLibrary 
 import { migrateLegacyYaml } from "./legacy-yaml.js";
 import { normalizeEol } from "./paths.js";
 import { eolOf, withEol } from "./platform.js";
-import { CODE, isWithin, FINDING_DECISIONS, SPEC_STATUSES, FindingSchema, TEST_REF, type Finding } from "./schema.js";
+import { CODE, isWithin, FINDING_DECISIONS, SPEC_STATUSES, BreakSchema, FindingSchema, TEST_REF, type Break, type Finding } from "./schema.js";
 
 /**
  * Edits to a brain's files that someone makes by hand from the viewer: adding code to a feature and declaring calls in
@@ -108,7 +108,11 @@ export interface RuleResult {
   id: string;
   tests?: string[];
   finding?: Finding | null;
+  /** Ways to break it, added to those it has: one that no test noticed never goes away because an agent proposes another. */
+  breaks?: Break[];
 }
+
+export const sameBreak = (a: Break, b: Break) => a.file === b.file && a.find === b.find && a.replace === b.replace;
 
 /** The edited text with the end of line the file already had (`\r\n` stays `\r\n`): the editors below build their output with `\n`. */
 const keep = <T extends { content: string }>(original: string, r: T): T => ({ ...r, content: withEol(r.content, eolOf(original)) });
@@ -147,6 +151,14 @@ export function annotateResults(file: string, content: string, results: RuleResu
       for (const t of fresh) list.items.push(doc.createNode(t));
       change = true;
     }
+    if (r.breaks?.length) {
+      const had = (isMap(item) ? (item.toJSON() as { breaks?: Break[] }).breaks : undefined) ?? [];
+      const more = r.breaks.map((b) => BreakSchema.parse(b)).filter((b, i, xs) => !had.some((x) => sameBreak(x, b)) && xs.findIndex((x) => sameBreak(x, b)) === i);
+      if (more.length) {
+        item.set("breaks", breaksNode(doc, [...had, ...more]));
+        change = true;
+      }
+    }
     let h: Finding | null | undefined = r.finding;
     if ((r.tests ?? []).length && h === undefined) h = null;
     if (h === null && item.has("finding")) {
@@ -167,6 +179,27 @@ export function annotateResults(file: string, content: string, results: RuleResu
     }
   }
   return change ? keep(content, { content: newBody(p, doc), change: true }) : { content: content, change: false };
+}
+
+/** Code goes as a block or quoted, never folded: a space that changes makes it another text. */
+function breaksNode(doc: ReturnType<typeof parseDocument>, breaks: Break[]) {
+  const node = doc.createNode(breaks) as unknown as YAMLSeq<{ items: Array<{ key: Scalar; value: Scalar }> }>;
+  for (const b of node.items) for (const pair of b.items) if (pair.key.value !== "file") pair.value.type = Scalar.QUOTE_DOUBLE;
+  return node;
+}
+
+/** A person says that a way to break a rule does not break it (or no longer applies): it is deleted. */
+export function removeBreak(file: string, content: string, id: string, gone: Pick<Break, "file" | "find" | "replace">): { content: string; change: boolean } {
+  const p = parsePage(file, content);
+  const doc = parseFrontmatterDoc(p.frontmatter);
+  const seq = doc.get("specs", true);
+  const item = isSeq(seq) ? seq.items.find((x) => isMap(x) && x.get("id") === id) : undefined;
+  if (!item || !isMap(item)) throw new Error(`page ${file} has no specification with id ${id}`);
+  const had = (item.toJSON() as { breaks?: Break[] }).breaks ?? [], left = had.filter((b) => !sameBreak(b, gone as Break));
+  if (left.length === had.length) return { content, change: false };
+  if (left.length) item.set("breaks", breaksNode(doc, left));
+  else item.delete("breaks");
+  return keep(content, { content: newBody(p, doc), change: true });
 }
 
 /**

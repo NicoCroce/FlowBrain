@@ -25,6 +25,9 @@ $ARGUMENTS
   mocked with what the repo's tests already use.
 - **No commits or pushes.** The changes stay in each repo for the person to review.
 - **One test per rule**, with a name that states the rule in the language of the repo's tests.
+- **Say how to break each rule** (outcomes a and b): a test that passes proves nothing until it has been seen to fail. In
+  \`breaks\`, give one to three small changes to the product code that make the rule false, and FlowBrain applies them **in a
+  copy** and checks that the tests notice. You never apply them yourself. See «Breaking a rule».
 - **Do not touch** \`texto\`, \`tipo\`, \`estado\` or \`manual\` of the rules.
 
 ## The four outcomes
@@ -39,6 +42,21 @@ Each rule ends in one, and only one, of these:
   makes sense and the rule is the doubtful one, the report says so, because a person decides.
 - **d. It cannot be tested without touching code.** The report says what the minimal adjustment would be (for example: export a
   function, inject a clock) and why it is needed.
+
+## Breaking a rule
+
+- \`file\`: \`repo:path\` of the product code (never a test). \`find\`: the exact text, copied from the file with its spaces, that
+  appears **once** in it (add a line around it if it is repeated). \`replace\`: what goes in its place (empty: it is deleted).
+  \`what\`: what stops being true, in one plain sentence, in the user's language.
+- It has to break **this rule** and nothing else: remove the filter that separates one company from another, turn a comparison
+  around, stop saving the field, skip the check. The code must still compile and run. A syntax error, an exception or
+  deleting the whole function proves nothing: any test falls with that.
+- Break it where the rule is really decided. If two places enforce it and one alone keeps it true, that change does not
+  break it: choose one that does.
+- If the rule says several things («only the owner **and** only while it is open»), give one for each.
+- Do not choose the break to suit the test. If you see that the tests would not notice, that is what has to be known: write or
+  strengthen a test until it does (outcome a), and give the break anyway.
+- **A test that replaces with a mock the piece that decides the rule does not verify it.** Test that piece.
 
 ## Steps
 
@@ -65,9 +83,13 @@ Each rule ends in one, and only one, of these:
    \`\`\`flowbrain-results
    [
      { "brain": "web", "feature": "feat-payments", "rule": "rejects-expired-card", "result": "a",
-       "tests": ["repo-shop:src/payments/validate-card.test.ts::rejects an expired card"] },
+       "tests": ["repo-shop:src/payments/validate-card.test.ts::rejects an expired card"],
+       "breaks": [{ "file": "repo-shop:src/payments/validate-card.ts", "find": "card.expires < today",
+                    "replace": "false", "what": "An expired card is accepted" }] },
      { "brain": "web", "feature": "feat-payments", "rule": "retries-charge", "result": "b",
-       "tests": ["repo-shop:src/payments/charge.test.ts::retries up to three times"] },
+       "tests": ["repo-shop:src/payments/charge.test.ts::retries up to three times"],
+       "breaks": [{ "file": "repo-shop:src/payments/charge.ts", "find": "attempt < retries",
+                    "replace": "attempt < retries - 1", "what": "It stops one attempt earlier" }] },
      { "brain": "web", "feature": "feat-payments", "rule": "maximum-discount", "result": "c",
        "today": "src/payments/discount.ts#L40: accepts up to 100% discount",
        "change": "Cap the discount at the 50% the rule states.",
@@ -81,7 +103,7 @@ Each rule ends in one, and only one, of these:
 
 5. **Record.** If the rules were requested from the viewer, the server records what you answered: don't edit the pages or
    compile. If you work on your own (for example, from a \`.md\` you were given), record it yourself:
-   - a and b: add each test to the rule's \`tests\`.
+   - a and b: add each test to the rule's \`tests\`, and its \`breaks\`. Never delete one that was there.
    - c and d: add \`finding\` to the rule, with \`result: code_does_not_comply\` or \`not_testable\`, \`today\` (c only), \`change\`
      (what to change; in d, the minimal adjustment) and \`test\` (c only, as a \`|\` block scalar).
 

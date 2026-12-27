@@ -686,10 +686,11 @@ export const REQUEST_JS = String.raw`
     var xs = LT.changed, T = LT.tests, out = "";
     if (!xs) return "";
     var count = function (how) { return xs.filter(function (x) { return x.how === how; }).length; }, tests = xs.reduce(function (n, x) { return n + x.tests; }, 0);
-    var HOW = { "new": [L("New", "Nueva"), "ok"], tests: [L("Has a test now", "Ahora tiene test"), "ok"], rewritten: [L("Rewritten", "Reescrita"), "na"], moved: [L("Changed use case", "Cambió de caso"), "na"], removed: [L("Removed", "Quitada"), "missing"] };
+    var HOW = { "new": [L("New", "Nueva"), "ok"], tests: [L("Has a test now", "Ahora tiene test"), "ok"], rewritten: [L("Rewritten", "Reescrita"), "na"], moved: [L("Changed use case", "Cambió de caso"), "na"], removed: [L("Removed", "Quitada"), "missing"], breaks: [L("Can be checked", "Se puede comprobar"), "ok"] };
     var said = [];
     if (count("new")) said.push(pl(count("new"), ["new rule", "new rules", "regla nueva", "reglas nuevas"]));
     if (tests) said.push(pl(tests, ["test linked", "tests linked", "test vinculado", "tests vinculados"]));
+    if (count("breaks")) said.push(pl(count("breaks"), ["rule whose test can now be checked", "rules whose tests can now be checked", "regla cuyo test ya se puede comprobar", "reglas cuyos tests ya se pueden comprobar"]));
     if (count("rewritten")) said.push(pl(count("rewritten"), ["rule rewritten", "rules rewritten", "regla reescrita", "reglas reescritas"]));
     if (count("moved")) said.push(pl(count("moved"), ["rule changed use case", "rules changed use case", "regla cambió de caso", "reglas cambiaron de caso"]));
     if (count("removed")) said.push(pl(count("removed"), ["rule removed", "rules removed", "regla quitada", "reglas quitadas"]));
@@ -704,7 +705,7 @@ export const REQUEST_JS = String.raw`
         }).join("") + "</ul>";
       }).join("") + (LT.shared ? "<small>" + L("Another request was working at the same time: some of these changes may be its own.", "Otro pedido trabajaba a la vez: algunos de estos cambios pueden ser suyos.") + "</small>" : "");
     }
-    if (T) out += '<p class="' + (T.started ? "" : "sp-untested") + '">' + (T.started ? L("The tests were run again by themselves, to include the new ones.", "Los tests se volvieron a correr solos, para incluir los nuevos.")
+    if (T) out += '<p class="' + (T.started ? "" : "sp-untested") + '">' + (T.started ? tests ? L("The tests were run again by themselves, to include the new ones, and then it is checked whether they notice when their rule breaks.", "Los tests se volvieron a correr solos, para incluir los nuevos, y después se comprueba si avisan cuando su regla se rompe.") : L("It is being checked by itself whether the tests notice when their rule breaks.", "Se está comprobando solo si los tests avisan cuando su regla se rompe.")
       : L("The new tests were not run by themselves: ", "Los tests nuevos no se corrieron solos: ") + ({
         off: L("you turned it off.", "lo desactivaste."), never: L("the tests of this project were never run on this machine, and the first time you see the command before.", "los tests de este proyecto nunca se corrieron en esta máquina, y la primera vez ves antes el comando."),
         approve: L("the command is new or changed, and you have to approve it.", "el comando es nuevo o cambió, y lo tenés que aprobar vos."), node: L("the Node the project asks for is not installed. You can install it from there.", "falta instalar el Node que pide el proyecto. Se instala desde ahí."),

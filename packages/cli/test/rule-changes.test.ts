@@ -3,7 +3,7 @@ import { ruleChanges, type RuleShot } from "../src/rule-changes.js";
 
 const shot = (rules: Array<[string, string, string[], string?]>, read = ["api"]): RuleShot => ({
   read: new Set(read),
-  rules: new Map(rules.map(([rule, text, tests, c]) => [`api/feat-a|${rule}`, { brain: "api", feature: "feat-a", featureName: "A", rule, text, tests: new Set(tests), ...(c ? { case: { id: c, name: c } } : {}) }])),
+  rules: new Map(rules.map(([rule, text, tests, c]) => [`api/feat-a|${rule}`, { brain: "api", feature: "feat-a", featureName: "A", rule, text, tests: new Set(tests), breaks: new Set(), ...(c ? { case: { id: c, name: c } } : {}) }])),
 });
 
 describe("what a run left different in the rules", () => {

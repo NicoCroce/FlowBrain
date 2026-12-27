@@ -170,7 +170,7 @@ export function createProjectViewer(folder: string, options: { token?: string; a
       // The tests it wrote count in the changes in view from now on, without waiting for the next reading.
       await changes.projectChanged();
     },
-    newTests: (brains) => specs.again(brains),
+    newTests: (brains, what) => specs.again(brains, what),
   });
   // The agents are looked for from the start, so the first page already has them. It never waits long for a slow one.
   const lookAgents = async () => {
@@ -271,9 +271,9 @@ export function createProjectViewer(folder: string, options: { token?: string; a
     if (url.pathname === "/api/specs/tests" || url.pathname.startsWith("/api/specs/tests/")) {
       const what = url.pathname.slice("/api/specs/tests".length);
       if (req.method === "GET" && what === "") return { json: await specs.last() };
-      if (req.method === "POST" && ["", "/plan", "/node", "/again", "/cancel"].includes(what)) {
+      if (req.method === "POST" && ["", "/plan", "/node", "/again", "/prove", "/cancel"].includes(what)) {
         const b = await bodyJson(req);
-        return { json: await (what === "/plan" ? specs.plan(b["brains"]) : what === "/node" ? specs.installNode(b["brains"]) : what === "/again" ? specs.setAgain(b["on"]) : what === "/cancel" ? specs.cancel() : specs.run(b["brains"], b["approve"])) };
+        return { json: await (what === "/plan" ? specs.plan(b["brains"], b["prove"]) : what === "/node" ? specs.installNode(b["brains"]) : what === "/again" ? specs.setAgain(b["on"]) : what === "/prove" ? specs.prove(b["brains"], b["approve"], b["all"]) : what === "/cancel" ? specs.cancel() : specs.run(b["brains"], b["approve"])) };
       }
       throw new ErrorHttp(404, "not found");
     }

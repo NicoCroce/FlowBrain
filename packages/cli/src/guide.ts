@@ -872,6 +872,8 @@ $ARGUMENTS
   product's code is not changed from here.
 - Do not make up tests: \`tests\` only names test cases that exist. A specification without a test is useful data, not
   an error.
+- **\`breaks\`** are the ways to break a rule that show whether its tests notice: leave them as they are. Only if you change
+  what the rule says, delete the ones that no longer break it.
 - **\`manual\`** is written by a person who decides to test a rule by hand: do not touch it. To write the missing tests
   there is \`/flowbrain-tests\` (\`flowbrain specs --guide-tests\`).
 - Reply in the user's language. The text of each specification goes in the product's language.

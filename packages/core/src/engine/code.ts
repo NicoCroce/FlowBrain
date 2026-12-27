@@ -777,6 +777,7 @@ export function specs(ctx: Context, p: SpecsParams = {}) {
     ...(e.manual ? { manual: e.manual } : {}),
     ...(e.finding ? { finding: e.finding } : {}),
     ...(e.problem ? { problem: e.problem } : {}),
+    ...(e.breaks ? { breaks: e.breaks } : {}),
     ...(e.broken.length ? { broken: e.broken } : {}),
   }));
   const res = {

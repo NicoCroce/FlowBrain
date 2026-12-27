@@ -13,13 +13,15 @@ export interface RuleChange {
   /** The use case it belongs to, if it is in one. */
   case?: { id: string; name: string };
   /** The most important thing that happened to it: it is new, it gained tests, it says something else, it changed use case. */
-  how: "new" | "tests" | "rewritten" | "moved" | "removed";
+  how: "new" | "tests" | "rewritten" | "moved" | "removed" | "breaks";
   /** Tests it did not have. */
   tests: number;
+  /** Ways to break it that it did not have, to check that its tests notice. */
+  breaks?: number;
 }
 
 export interface RuleShot {
-  rules: Map<string, Omit<RuleChange, "how" | "tests"> & { tests: Set<string> }>;
+  rules: Map<string, Omit<RuleChange, "how" | "tests" | "breaks"> & { tests: Set<string>; breaks: Set<string> }>;
   /** The brains that could be read: one that cannot says nothing of its rules. */
   read: Set<string>;
 }
@@ -36,6 +38,7 @@ export async function rulesNow(registry: Registry): Promise<RuleShot> {
       out.rules.set(`${b.name}/${f.id}|${s.id}`, {
         brain: b.name, feature: f.id, featureName: ctx.node.get(f.id)?.name ?? f.id, rule: s.id, text: s.text, ...(c ? { case: { id: c.id, name: c.name } } : {}),
         tests: new Set(s.tests.map((t) => `${t.file}::${t.case ?? ""}`)),
+        breaks: new Set((s.breaks ?? []).map((b) => JSON.stringify([b.file, b.find, b.replace]))),
       });
     }
   }
@@ -44,14 +47,15 @@ export async function rulesNow(registry: Registry): Promise<RuleShot> {
 
 export function ruleChanges(before: RuleShot, after: RuleShot): RuleChange[] {
   const out: RuleChange[] = [];
-  const add = (r: Omit<RuleChange, "how" | "tests"> & { tests: Set<string> }, how: RuleChange["how"], tests: number) => out.push({ ...r, how, tests });
+  const add = ({ breaks: _, ...r }: Omit<RuleChange, "how" | "tests" | "breaks"> & { tests: Set<string>; breaks: Set<string> }, how: RuleChange["how"], tests: number, breaks = 0) => out.push({ ...r, how, tests, ...(breaks ? { breaks } : {}) });
   for (const [k, now] of after.rules) {
     if (!before.read.has(now.brain)) continue;
-    const old = before.rules.get(k), tests = [...now.tests].filter((t) => !old?.tests.has(t)).length;
-    if (!old) add(now, "new", tests);
-    else if (tests) add(now, "tests", tests);
-    else if (old.text !== now.text) add(now, "rewritten", 0);
-    else if (old.case?.id !== now.case?.id) add(now, "moved", 0);
+    const old = before.rules.get(k), tests = [...now.tests].filter((t) => !old?.tests.has(t)).length, breaks = [...now.breaks].filter((b) => !old?.breaks.has(b)).length;
+    if (!old) add(now, "new", tests, breaks);
+    else if (tests) add(now, "tests", tests, breaks);
+    else if (old.text !== now.text) add(now, "rewritten", 0, breaks);
+    else if (old.case?.id !== now.case?.id) add(now, "moved", 0, breaks);
+    else if (breaks) add(now, "breaks", 0, breaks);
   }
   for (const [k, old] of before.rules) if (after.read.has(old.brain) && !after.rules.has(k)) add(old, "removed", 0);
   const by = (r: RuleChange) => `${r.featureName}\u0000${r.case?.name ?? "\uffff"}\u0000${r.brain}\u0000${r.rule}`;
