@@ -5,7 +5,7 @@ import { readdir, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { codeSinceIndex, maskSecrets, QueryError, readRegistry, SIGNALS, type CodeSinceIndex, type GapKind, type Registry, type Signal } from "@flowbrain/core";
+import { codeSinceIndex, maskSecrets, QueryError, readRegistry, relativePosix, SIGNALS, type CodeSinceIndex, type GapKind, type Registry, type Signal } from "@flowbrain/core";
 import { applyBrain, VIEWER_FILE, viewerHtml } from "./brains.js";
 import { acpAgents } from "./acp.js";
 import { DRIFT_CLASSES, activeBranch, createAgent, isPageType, REQUEST_TYPES, type Agent, type CodeItem, type RepairItem, type FidelityFile, type DriftClass, type DriftProblem, type RequestFile, type PageItem, type RequestRule, type RequestType } from "./agent.js";
@@ -16,6 +16,7 @@ import { VERSION } from "./init.js";
 import { git } from "./changes/git.js";
 import { createChangesService, type ChangesService } from "./changes/service.js";
 import { indexedFile, specCode } from "./specs-code.js";
+import { createHistory, type HistorySummary } from "./history.js";
 import { createSpecsTests, type SpecsTests } from "./specs-tests.js";
 
 /**
@@ -155,6 +156,7 @@ export function createProjectViewer(folder: string, options: { token?: string; a
   // The requests the page sends to the agent (Specifications and Unassigned screens). What the agent resolves is noted through
   // the same edit queue, and when a batch finishes the brain's index is updated.
   const agent = options.agent ?? createAgent(() => readRegistry(folder), {
+    history: createHistory(folderReal),
     ...(options.findAgents ? { found: acpAgents(() => dirname(folderReal)) } : {}),
     apply: async (ed) => inQueue(async () => edit(await readRegistry(folder), ed)),
     reindex: async (name) => {
@@ -307,6 +309,12 @@ export function createProjectViewer(folder: string, options: { token?: string; a
     // The first answer brings the agents that were still being asked when the page was drawn.
     if (req.method === "GET" && url.pathname === "/api/agent") await lookAgents();
     if (req.method === "GET" && url.pathname === "/api/agent") return { json: { unavailable: agent.unavailable(), providers: agent.providers(), notes: agent.notes(), jobs: agent.list(), runs: agent.runs(), folders: await folders(registry) } };
+    if (req.method === "GET" && url.pathname === "/api/agent/history") return { json: { kept: !!agent.history, entries: (await agent.history?.list()) ?? [] } };
+    if (req.method === "GET" && url.pathname === "/api/agent/history/entry") {
+      const e = await agent.history?.entry(url.searchParams.get("id") ?? "");
+      if (!e) throw new ErrorHttp(404, "that request is not in the history");
+      return { json: e };
+    }
     if (req.method === "POST" && url.pathname === "/api/agent/run") {
       // A batch: rules to test (Specifications, `type` test or no type), files to assign (Unassigned),
       // features, cases and rules to group, write or fix (Specifications), features to describe or
@@ -489,8 +497,8 @@ export function createProjectViewer(folder: string, options: { token?: string; a
     // Drafts (dec. 234): what awaits review in each brain's `_drafts/`, what changes against the page,
     // accepting it (the logic of `flowbrain promote`) and discarding it. Only paths inside `_drafts/`.
     if (req.method === "GET" && url.pathname === "/api/drafts") {
-      const drafts = [];
-      for (const c of registry.brains) drafts.push(...(await listDrafts(c)));
+      const drafts = [], asked = (await agent.history?.list()) ?? [], project = dirname(folderReal);
+      for (const c of registry.brains) for (const d of await listDrafts(c)) drafts.push({ ...d, by: writerOf(d, relativePosix(project, join(realPath(c.root), d.origin)), asked) });
       return { json: { drafts: drafts } };
     }
     if (req.method === "GET" && url.pathname === "/api/drafts/diff") {
@@ -555,6 +563,19 @@ export function createProjectViewer(folder: string, options: { token?: string; a
       specs.close();
     },
   };
+}
+
+/**
+ * Who wrote a draft last: a request to the agent, or indexing (`_drafts/<repo>/…` is what it proposes), during a request or
+ * not. `null` if it is not known: it is from before the history, or was written by hand or from a terminal.
+ */
+export function writerOf(d: { origin: string; modified: number }, path: string, asked: HistorySummary[]): { kind: "request" | "index"; id?: string; created?: number } | null {
+  // Written after the request ended is written by someone else.
+  const t = asked.find((x) => x.created <= d.modified && (x.finished ?? Infinity) + 2_000 >= d.modified && x.files.some((f) => f.path === path));
+  const own = t?.files.some((f) => f.path === path && f.own);
+  if (t && own) return { kind: "request", id: t.id, created: t.created };
+  if (/^_drafts\/(?!notes\/|product\/)[^/]+\//.test(d.origin)) return { kind: "index", ...(t ? { id: t.id, created: t.created } : {}) };
+  return t ? { kind: "request", id: t.id, created: t.created } : null;
 }
 
 /** What the person added to an item of a request (optional), as one line. */

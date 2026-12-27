@@ -1,0 +1,120 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { readRegistry } from "@flowbrain/core";
+import { createAgent, type Job } from "../src/agent.js";
+import { createHistory, type HistorySummary } from "../src/history.js";
+import type { AgentAdapter } from "../src/providers.js";
+import { writerOf } from "../src/viewer-server.js";
+
+/** What was asked of the agent is kept, with the files it changed and the commits (dec. 415), over a real git repository. */
+let dir: string, env: NodeJS.ProcessEnv, project: string;
+const KEY = `AKIA${"ABCDEFGHIJKLMNOP"}`;
+const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Ana", "-c", "user.email=a@example.com", ...args], { cwd: project, encoding: "utf8" }).trim();
+const put = async (path: string, text: string) => { await mkdir(dirname(join(project, path)), { recursive: true }); await writeFile(join(project, path), text); };
+const job = (o: Partial<Job> = {}): Job => ({ id: "a1b2c3d4e5f6", type: "fidelity", label: "1 file", request: "Do it", brains: ["shop"], status: "running", created: Date.now(), started: Date.now(), steps: [], changes: [], ...o });
+const NONE: ReadonlySet<string> = new Set();
+/** Everything git keeps, to see that the history writes nothing there. */
+const gitFolder = async () => createHash("sha1").update((await Promise.all((await readdir(join(project, ".git"), { recursive: true, withFileTypes: true })).filter((e) => e.isFile()).map(async (e) => { const p = join(e.parentPath, e.name); return `${p} ${createHash("sha1").update(await readFile(p)).digest("hex")}`; }))).sort().join("\n")).digest("hex");
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), "flowbrain-history-test-"));
+  env = { XDG_CONFIG_HOME: join(dir, "config"), APPDATA: join(dir, "config") };
+  project = join(dir, "shop");
+  await mkdir(project);
+  git("init", "-q");
+  await put(".gitignore", "secret/\n");
+  await put("src/a.ts", "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n");
+  await put("src/gone.ts", "x\n");
+  await put(".flowbrain/flowbrain.yaml", "version: 1\nbrains:\n  - name: shop\n    repos: [{ path: .., id: repo-shop }]\n");
+  git("add", "-A"); git("commit", "-qm", "first");
+});
+afterAll(() => rm(dir, { recursive: true, force: true }));
+
+describe("the history of the requests", () => {
+  it("keeps only what changed while the agent worked, says which it edited, and writes nothing in the repository", async () => {
+    const h = createHistory(join(project, ".flowbrain"), env)!;
+    // The person already had this uncommitted.
+    await put("src/a.ts", "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n");
+    await put("src/mine.ts", "mine\n");
+    const before = await gitFolder(), t = job();
+    const trace = await h.begin(t, project, [project, join(project, "src")]);
+    expect((await h.list(new Set([t.id])))[0]).toMatchObject({ id: t.id, status: "running" });
+    // The app closed here: nobody is running it any more.
+    expect((await h.list(NONE))[0]!.status).toBe("interrupted");
+    await put("src/a.ts", "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nNINE\n");
+    await put("src/new file.ts", `const k = "${KEY}";\n`);
+    await put("generated/index.json", "{}\n");
+    await put("secret/x.txt", "x\n");
+    await rm(join(project, "src/gone.ts"));
+    await trace.end([join(project, "src/a.ts"), join(project, "src/new file.ts"), join(project, "secret/x.txt"), join(project, ".flowbrain/flowbrain.yaml")]);
+    await h.save({ ...t, status: "finished", finished: Date.now(), result: `Done with ${KEY}`, asked: [{ name: "repo-shop:src/a.ts", context: "careful" }], outcomes: [{ item: {}, resolved: true }] });
+    expect(await gitFolder()).toBe(before);
+    const e = (await h.entry(t.id, NONE))!;
+    expect(e.compared).toBe(true);
+    expect(e.touched.map((f) => [f.path, f.state, f.own, f.without ?? ""])).toEqual([
+      ["secret/x.txt", "edited", true, "ignored"], ["src/a.ts", "edited", true, ""], ["src/new file.ts", "added", true, ""],
+      ["generated/index.json", "added", false, ""], ["src/gone.ts", "deleted", false, ""],
+    ]);
+    const patch = e.touched.find((f) => f.path === "src/a.ts")!.patch!;
+    expect(patch).toContain("-nine\n+NINE");
+    // Not what the person had changed before asking.
+    expect(patch).not.toContain("+ONE");
+    expect(JSON.stringify(e)).not.toContain(KEY);
+    expect(e.commits).toEqual([]);
+    const [line] = await h.list(NONE);
+    expect(line).toMatchObject({ status: "finished", resolved: 1, total: 1, asked: ["repo-shop:src/a.ts"], commits: 0 });
+    if (process.platform !== "win32") expect((await stat(join(dir, "config/flowbrain/history", (await readdir(join(dir, "config/flowbrain/history")))[0]!))).mode & 0o077).toBe(0);
+    // Another viewer of the same project reads it; a name that is not one of its own, does not open anything.
+    expect((await createHistory(join(project, ".flowbrain"), env)!.list(NONE)).length).toBe(1);
+    expect(await h.entry("../../x", NONE)).toBeNull();
+  });
+
+  it("tells the commits that appeared meanwhile", async () => {
+    const h = createHistory(join(project, ".flowbrain"), env)!, t = job({ id: "bbbbbbbbbbbb" });
+    const trace = await h.begin(t, project, [project]);
+    await put("src/b.ts", "b\n");
+    git("add", "-A"); git("commit", "-qm", "the agent should not");
+    await trace.end([]);
+    await h.save({ ...t, status: "finished", finished: Date.now() });
+    const e = (await h.entry(t.id, NONE))!;
+    expect(e.commits).toEqual([{ hash: git("rev-parse", "HEAD"), author: "Ana", subject: "the agent should not", repo: "shop" }]);
+    // What was already uncommitted did not change: it only got committed.
+    expect(e.touched.map((f) => f.path)).toEqual(["src/b.ts"]);
+  });
+
+  it("without git it says that it could not compare, and keeps the rest", async () => {
+    const loose = join(dir, "loose"); await mkdir(join(loose, ".flowbrain"), { recursive: true });
+    const h = createHistory(join(loose, ".flowbrain"), env)!, t = job({ id: "cccccccccccc" });
+    await (await h.begin(t, loose, [loose])).end([join(loose, "x.ts")]);
+    await h.save({ ...t, status: "finished", finished: Date.now(), result: "ok" });
+    expect(await h.entry(t.id, NONE)).toMatchObject({ compared: false, result: "ok", touched: [{ path: "x.ts", own: true, without: "ignored" }] });
+  });
+
+  it("a real request goes in from its start to its outcome, with what the agent said it edits", async () => {
+    const h = createHistory(join(project, ".flowbrain"), env)!;
+    const script = `require("fs").writeFileSync("src/c.ts","c\\n");console.log("Edits src/c.ts");console.log("RESULT done")`;
+    const fake = { id: "fake", name: "Fake", detect: () => ({ installed: true, version: "1" }), models: () => [], build: () => ({ command: process.execPath, args: ["-e", script] }), readLine: (l: string) => (l.startsWith("RESULT ") ? { steps: [], result: l.slice(7) } : { steps: [l] }) } as unknown as AgentAdapter;
+    const agent = createAgent(() => readRegistry(join(project, ".flowbrain")), { providers: [fake], history: h, reindex: async () => {} });
+    const { jobs } = agent.enqueueRun({ type: "code", items: [{ id: "k", brain: "shop", file: "repo-shop:src/c.ts", from: 1, to: 1, text: "c", note: "Make it c", branch: git("symbolic-ref", "--short", "HEAD"), clone: project }] });
+    for (let i = 0; i < 200 && (await agent.history!.list()).find((x) => x.id === jobs[0]!.id)?.status !== "finished"; i++) await new Promise((r) => setTimeout(r, 50));
+    const e = (await agent.history!.entry(jobs[0]!.id))!;
+    expect(e).toMatchObject({ status: "finished", result: "done", asked: [{ name: "repo-shop:src/c.ts#L1: Make it c" }], touched: [{ path: "src/c.ts", state: "added", own: true }] });
+  }, 30_000);
+});
+
+describe("who wrote a draft", () => {
+  const S = (o: Partial<HistorySummary>): HistorySummary => ({ id: "r1", type: "fidelity", label: "", brains: [], created: 100, finished: 200_000, status: "finished", asked: [], files: [], commits: 0, ...o });
+  const own = { origin: "_drafts/product/feat-a.md", modified: 5_000 }, tech = { origin: "_drafts/repo-shop/technology/svc-a.md", modified: 5_000 };
+  it("the request that edited it, or indexing, during a request or not; otherwise it is not known", () => {
+    expect(writerOf(own, "p", [S({ files: [{ path: "p", own: true }] })])).toEqual({ kind: "request", id: "r1", created: 100 });
+    expect(writerOf(tech, "p", [S({ files: [{ path: "p", own: false }] })])).toEqual({ kind: "index", id: "r1", created: 100 });
+    expect(writerOf(tech, "p", [])).toEqual({ kind: "index" });
+    expect(writerOf(own, "p", [])).toBeNull();
+    // Written again after that request: it was someone else.
+    expect(writerOf({ ...own, modified: 900_000 }, "p", [S({ files: [{ path: "p", own: true }] })])).toBeNull();
+  });
+});

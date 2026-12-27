@@ -74,7 +74,7 @@ export const REQUEST_JS = String.raw`
   var CAP = 3000;
 
   // ---------- What is saved: a single key ----------
-  var KEY = "flowbrain.request", STAGES = ["request", "working", "review"];
+  var KEY = "flowbrain.request", STAGES = ["request", "working", "review", "history"];
   var read = function (k) { try { if (typeof localStorage !== "undefined") { var v = localStorage.getItem(k); if (v !== null) return JSON.parse(v); } } catch (e) { /* sin almacenamiento */ } return null; };
   var deleteItem = function (k) { try { if (typeof localStorage !== "undefined" && localStorage.removeItem) localStorage.removeItem(k); } catch (e) { /* sin almacenamiento */ } };
   var valid = function (x) { return x && typeof x.type === "string" && typeof x.k === "string" && x.data && typeof x.data === "object"; };
@@ -262,6 +262,7 @@ export const REQUEST_JS = String.raw`
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || L("the server responded ", "el servidor respondió ") + r.status); return j; }); });
   }
   var warn = function (ev) { LISTENERS.forEach(function (f) { try { f(ev); } catch (e) { /* one screen does not block the others */ } }); };
+  var DONE = -1;
   // The agent's state, for the whole viewer: every 2 s while something runs.
   function update() {
     if (!AG) return;
@@ -276,6 +277,9 @@ export const REQUEST_JS = String.raw`
       clear();
       var reload = finish();
       warn("jobs"); paint();
+      // A request that has just ended is already in the history.
+      var done = JOBS.filter(function (t) { return !live(t); }).length;
+      if (done !== DONE) { DONE = done; readHistory(); }
       if (reload) { reloadOnly(); return; }
       if (JOBS.some(live) || RUNS.some(runLive)) WAIT = setTimeout(update, 2000);
     }).catch(function () { WAIT = setTimeout(update, 5000); });
@@ -490,7 +494,7 @@ export const REQUEST_JS = String.raw`
   // How a run ended: how many it resolved and how many not, and the conversation.
   function figuresBatch(t, d, type) {
     var ds = Array.isArray(t.outcomes) ? t.outcomes : null, ok = ds ? ds.filter(function (x) { return x.resolved; }).length : 0;
-    return (ds ? "<small>" + figures(ok, ds.length - ok) + "</small>" : "") + (t.result || ds ? htmlTalk(t, askedCards(t, d, type), t.batch.of === 1, unitOf(type)) : "");
+    return (ds ? "<small>" + figures(ok, ds.length - ok) + "</small>" : "") + (t.result || ds ? htmlTalk(t, askedCards(t, d, type), t.batch.of === 1, unitOf(type), HIST && HIST.some(function (x) { return x.id === t.id; }) ? '<div class="fd-action"><button type="button" class="button small" data-action="history" data-k="' + esc(t.id) + '">' + L("See the files it changed", "Ver los archivos que cambió") + "</button></div>" : "") : "");
   }
   // ---------- The conversation: what was asked, what the agent answered and how it got there (dec. 413) ----------
   // What the person opened or closed: the panel is drawn again every 2 s while something runs.
@@ -500,7 +504,10 @@ export const REQUEST_JS = String.raw`
   }
   if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("toggle", function (ev) {
     var id = ev.target && ev.target.getAttribute ? ev.target.getAttribute("data-fold") : null;
+    var was = id ? FOLDS[id] : false;
     if (id) FOLDS[id] = ev.target.open;
+    // Its content is drawn when it is opened: drawing it again fires this too, already open.
+    if (id && ev.target.open && !was && id.indexOf("h:") === 0) { if (ENTRY[id.slice(2)]) paint(); else loadEntry(id.slice(2)); }
   }, true);
   var asMarkdown = function (text) { return window.viewerMarkdown ? '<div class="md rq-md">' + window.viewerMarkdown(text, true) + "</div>" : '<p class="sp-result">' + esc(text) + "</p>"; };
   // The blocks the agent writes for FlowBrain are shown with each item, in words. One that cannot be read stays: nothing else tells what it said.
@@ -519,6 +526,91 @@ export const REQUEST_JS = String.raw`
       return "<li>" + (it && d.card ? titled(d.card(it, false), type, it.k) + saidContext(it) : "<code>" + esc(k) + "</code>") + "</li>";
     });
   }
+  // ---------- History: what was asked before, kept by the server (dec. 415) ----------
+  // HIST: null until it is read. ENTRY: the whole of each one opened.
+  var HIST = null, KEPT = true, HERR = "", ENTRY = {}, HREAD = false;
+  function readHistory() {
+    if (!ED || HREAD) return;
+    HREAD = true;
+    var p; try { p = call("/api/agent/history"); } catch (e) { HREAD = false; return; }
+    p.then(function (j) {
+      HREAD = false; HERR = ""; HIST = j.entries || []; KEPT = j.kept !== false;
+      // One that was read while it was running is read again.
+      Object.keys(ENTRY).forEach(function (id) { var x = ENTRY[id]; if (!x.d || !x.d.finished) { delete ENTRY[id]; if (FOLDS["h:" + id]) loadEntry(id); } });
+      paint();
+    }, function (e) { HREAD = false; HERR = e.message; paint(); });
+  }
+  function loadEntry(id) {
+    if (ENTRY[id]) return;
+    ENTRY[id] = {};
+    call("/api/agent/history/entry?id=" + encodeURIComponent(id)).then(function (d) { ENTRY[id] = { d: d }; paint(); }, function (e) { ENTRY[id] = { error: e.message }; paint(); });
+  }
+  function openHistory(id) {
+    E.panel = true; E.stage = "history"; FOLDS["h:" + id] = true; HSEEN = id;
+    save(); readHistory(); loadEntry(id); paint();
+  }
+  // The one just opened from elsewhere is brought into view, once.
+  var HSEEN = "";
+  function showEntry() {
+    if (!HSEEN || !HIST || typeof document === "undefined" || !document.querySelector) return;
+    var el = document.querySelector('#request-panel [data-fold="h:' + HSEEN + '"]');
+    if (!el) return;
+    HSEEN = "";
+    if (el.scrollIntoView) el.scrollIntoView({ block: "start" });
+  }
+  var diffHtml = function (patch) {
+    return '<pre class="dr-diff">' + patch.replace(/\n$/, "").replace(/^--- [^\n]*\n\+\+\+ [^\n]*\n/, "").split("\n").map(function (l) {
+      return '<span class="dr-l ' + (l.charAt(0) === "+" ? "dr-more" : l.charAt(0) === "-" ? "dr-minus" : /^@@/.test(l) ? "dr-cut" : "dr-equal") + '">' + esc(/^@@/.test(l) ? l.replace(/^@@ -\d+(?:,\d+)? \+(\d+).*@@/, "⋯ L$1") : l) + "</span>";
+    }).join("") + "</pre>";
+  };
+  function filesHtml(id, xs) {
+    var state = { added: L("new", "nuevo"), deleted: L("deleted", "borrado"), edited: L("edited", "editado") };
+    return xs.map(function (f) {
+      var head = "<code>" + esc(f.path) + '</code> <span class="chip">' + state[f.state] + "</span>";
+      return f.patch ? fold(id + ":f:" + f.path, false, head, diffHtml(f.patch)) : '<p class="rq-file">' + head + " <small>" + (f.without === "long" ? L("Its diff is too long to show here: see it with git.", "Su diff es demasiado largo para mostrarlo acá: miralo con git.") : f.without === "ignored" ? L("Git ignores it, so there is no diff.", "Git lo ignora, así que no hay diff.") : L("Without a diff: it is binary or only its permissions changed.", "Sin diff: es binario o solo cambiaron sus permisos.")) + "</small></p>";
+    }).join("");
+  }
+  function whatChanged(d) {
+    var xs = d.touched || [], own = xs.filter(function (f) { return f.own; }), rest = xs.filter(function (f) { return !f.own; }), cs = d.commits || [];
+    var none = !xs.length && d.compared ? '<p class="fd-note">' + L("No file changed.", "No cambió ningún archivo.") + "</p>" : "";
+    return '<section class="rq-answer"><h5>' + L("What it changed", "Qué cambió") + "</h5>" + none +
+      (d.compared || live(d) ? "" : '<p class="fd-note">' + (d.status === "interrupted" ? L("The app closed before it ended, so its files were not compared.", "La app se cerró antes de que terminara, así que sus archivos no se compararon.") : L("Git could not compare what there was before with what there was after, so some change may be missing.", "Git no pudo comparar lo que había antes con lo que quedó, así que puede faltar algún cambio.")) + "</p>") +
+      (own.length ? "<b>" + L("The agent edited ", "El agente editó ") + pl(own.length, ["file", "files", "archivo", "archivos"]) + "</b>" + filesHtml(d.id, own) : "") +
+      (rest.length ? fold(d.id + ":rest", !own.length && rest.length < 6, L("Also changed meanwhile", "También cambió mientras trabajaba") + ' <span class="chip">' + num(rest.length) + "</span>", '<p class="fd-note">' + L("By a command it ran, like reindexing, or by someone else at that moment.", "Por un comando que corrió, como reindexar, o por otra persona o sesión en ese momento.") + "</p>" + filesHtml(d.id, rest)) : "") +
+      (cs.length ? "<b>" + L("Commits that appeared meanwhile", "Commits que aparecieron mientras trabajaba") + '</b><ul class="rq-commits">' + cs.map(function (c) { return "<li><code>" + esc(c.hash.slice(0, 9)) + "</code> " + esc(c.subject) + " <small>" + esc(c.author + " · " + c.repo) + "</small></li>"; }).join("") + "</ul>" : d.compared ? '<p class="fd-note">' + L("No commits: what changed was left for you to review.", "Sin commits: lo que cambió quedó para que lo revises.") + "</p>" : "") + "</section>";
+  }
+  // How each thing it was asked ended.
+  function endedHtml(d) {
+    var os = d.outcomes || [], as = d.asked || [];
+    if (!os.length) return "";
+    return fold(d.id + ":ended", os.length < 4, L("How each one ended", "Cómo terminó cada uno") + ' <span class="chip">' + num(os.length) + "</span>", '<ul class="rq-asked">' + os.map(function (o, i) {
+      return "<li><code>" + esc((as[i] || {}).name || "") + '</code><p class="rq-status ' + (o.resolved ? "ok" : "no") + '">' + (o.resolved ? "✔ " + TEXTS.resolved + (o.change ? " · " + textChange(o.change) : "") : "✕ " + TEXTS.couldNot + ": " + textReason(o.reason)) + "</p>" + htmlExplained(o.explained) + "</li>";
+    }).join("") + "</ul>");
+  }
+  function entryHtml(id) {
+    var x = ENTRY[id] || {}, d = x.d;
+    if (x.error) return '<p class="fd-msg error">' + esc(x.error) + "</p>";
+    if (!d) return '<p class="fd-note">' + L("Reading it…", "Leyéndolo…") + "</p>";
+    var cards = (d.asked || []).map(function (a) { return "<li><code>" + esc(a.name) + "</code>" + (a.context ? '<p class="rq-added"><b>' + L("You added: ", "Agregaste: ") + "</b>" + esc(a.context) + "</p>" : "") + "</li>"; });
+    return (d.error ? '<p class="fd-msg error">' + esc(said(d.error)) + "</p>" : "") + htmlTalk(d, cards.length ? cards : ["<li>" + esc(d.label) + "</li>"], true, null, whatChanged(d) + endedHtml(d)) +
+      '<p class="fd-note">' + (typeof d.costUsd === "number" ? L("Cost: ", "Costo: ") + dollars(d.costUsd) + ". " : "") + (d.usedModel ? L("Model: ", "Modelo: ") + esc(modelName(String(d.usedModel))) + ". " : "") + "</p>";
+  }
+  function htmlHistory() {
+    if (!ED) return '<p class="fd-note">' + L("The history needs the served viewer: this page was opened as a file.", "El historial necesita el visor servido: esta página se abrió como archivo.") + "</p>";
+    if (HERR) return '<p class="fd-msg error">' + L("The history could not be read: ", "No se pudo leer el historial: ") + esc(HERR) + "</p>";
+    if (!HIST) return '<p class="fd-note">' + L("Reading the history…", "Leyendo el historial…") + "</p>";
+    if (!KEPT) return '<p class="fd-note">' + L("This machine has no user folder to keep it in.", "Esta máquina no tiene una carpeta de usuario donde guardarlo.") + "</p>";
+    if (!HIST.length) return '<p class="fd-note">' + L("Nothing yet. From now on, each request to the agent is kept here: what you asked, what it answered, the files it changed and the commits.", "Todavía no hay nada. Desde ahora, cada pedido al agente queda acá: qué pediste, qué respondió, qué archivos cambió y los commits.") + "</p>";
+    var day = "", STATE = { interrupted: [L("Cut short", "Se cortó"), "no"] };
+    return '<p class="fd-note">' + L("It is kept on this machine, outside the project.", "Se guarda en esta máquina, fuera del proyecto.") + "</p>" + HIST.map(function (x) {
+      var d = dayOf(x.created), head = d !== day ? '<h3 class="rq-day">' + esc(d) + "</h3>" : "", s = STATE[x.status] || status(x.status), own = x.files.filter(function (f) { return f.own; }).length, type = def(x.type);
+      day = d;
+      var what = x.asked.length === 1 ? x.asked[0] : x.asked.length ? pl(x.asked.length, type && type.unit ? type.unit : ["item", "items", "ítem", "ítems"]) : x.label;
+      return head + '<details class="rq-entry" data-fold="h:' + esc(x.id) + '"' + (FOLDS["h:" + x.id] ? " open" : "") + '><summary><span class="rq-entry-top"><b>' + esc(type ? nameOf(x.type) : x.label) + '</b><span class="fd-state ' + s[1] + '">' + s[0] + "</span></span>" +
+        '<span class="rq-entry-what">' + esc(what) + (x.batch && x.batch.of > 1 ? " · " + L("batch " + x.batch.n + " of " + x.batch.of, "tanda " + x.batch.n + " de " + x.batch.of) : "") + "</span>" +
+        "<small>" + hourOf(x.created) + (x.total ? " · " + figures(x.resolved, x.total - x.resolved) : "") + (x.finished ? " · " + L(plural(own, "file edited", "files edited"), plural(own, "archivo editado", "archivos editados")) + " · " + (x.commits ? plural(x.commits, "commit", "commits") : L("no commits", "sin commits")) : "") + "</small></summary>" + (FOLDS["h:" + x.id] ? '<div class="rq-entry-body">' + entryHtml(x.id) + "</div>" : "") + "</details>";
+    }).join("");
+  }
   // The steps come from the server in English: what it did with each thing, in the viewer's language.
   var DID = [["Not allowed: ", "Not allowed", "No se le permitió"], ["Runs: ", "Ran", "Corrió"], ["Reads ", "Read", "Leyó"], ["Edits ", "Edited", "Editó"], ["Writes ", "Wrote", "Escribió"], ["Searches ", "Searched", "Buscó"]];
   function stepHtml(s) {
@@ -530,7 +622,7 @@ export const REQUEST_JS = String.raw`
     return '<li class="rq-thought">' + (window.viewerMarkdown ? window.viewerMarkdown("\u200b" + s) : esc(s)) + "</li>";
   }
   // asked: the cards (<li>) of what it was about, or nothing if its title already says it. open: its answer starts in view.
-  function htmlTalk(t, asked, open, unit) {
+  function htmlTalk(t, asked, open, unit, more) {
     var steps = t.steps || [], text = answerOf(t), last = steps.length ? steps[steps.length - 1].replace(/…$/, "") : "";
     // The answer itself also comes as the last step, cut.
     if (last && String(t.result || "").trim().replace(/\s+/g, " ").indexOf(last) === 0) steps = steps.slice(0, -1);
@@ -541,7 +633,7 @@ export const REQUEST_JS = String.raw`
       (t.request ? fold(t.id + ":request", false, L("The full request, as the agent received it", "El pedido completo, como lo recibió el agente") + L("", " (en inglés)"), asMarkdown(t.request)) : "") + "</section>" +
       (text ? '<section class="rq-answer">' + (open ? "<h5>" + L("What " + who + " answered", "Lo que respondió " + who) + "</h5>" + asMarkdown(text) : fold(t.id + ":answer", false, L("What " + who + " answered", "Lo que respondió " + who), asMarkdown(text))) + "</section>" : "") +
       (steps.length ? fold(t.id + ":steps", false, L("How it did it, step by step", "Cómo lo hizo, paso a paso") + ' <span class="chip">' + num(steps.length + (t.earlierSteps || 0)) + "</span>", (t.earlierSteps ? '<p class="fd-note">' + L("The first " + num(t.earlierSteps) + " are not kept: these are the last " + num(steps.length) + ".", "Los primeros " + num(t.earlierSteps) + " no se guardan: estos son los últimos " + num(steps.length) + ".") + "</p>" : "") + '<ol class="rq-steps">' + steps.map(stepHtml).join("") + "</ol>") : "") +
-      (files ? '<div class="sp-changes"><small>' + L("Changed in the repos, uncommitted:", "Cambió en los repos, sin commitear:") + "</small><ul>" + files + "</ul></div>" : "") + "</div>";
+      (more || "") + (files ? '<div class="sp-changes"><small>' + L("Changed in the repos, uncommitted:", "Cambió en los repos, sin commitear:") + "</small><ul>" + files + "</ul></div>" : "") + "</div>";
   }
   // "Today 17:05", "Yesterday 18:02" or the date.
   function dayOf(ms) {
@@ -709,13 +801,13 @@ export const REQUEST_JS = String.raw`
   // waits for a decision. The button adds the first and the last: what waits for the person.
   function counts() {
     var liveItem = inBatches(), working = E.items.filter(function (x) { return liveItem[x.type + "|" + keyOf(x)]; }).length;
-    return { request: E.items.length - working, working: working, review: byReview().n };
+    return { request: E.items.length - working, working: working, review: byReview().n, history: HIST ? HIST.length : null };
   }
   function htmlStages(c) {
-    var et = { request: L("To request", "Por pedir"), working: L("Working", "Trabajando"), review: L("To review", "A revisar") };
+    var et = { request: L("To request", "Por pedir"), working: L("Working", "Trabajando"), review: L("To review", "A revisar"), history: L("History", "Historial") };
     return '<div class="seg rq-stages" role="tablist" aria-label="' + esc(L("Stages", "Etapas")) + '">' + STAGES.map(function (e) {
       var on = E.stage === e;
-      return '<button type="button" class="sb' + (on ? " on" : "") + '" role="tab" aria-selected="' + on + '" data-action="stage" data-k="' + e + '">' + et[e] + ' <span class="rq-num">' + num(c[e]) + "</span></button>";
+      return '<button type="button" class="sb' + (on ? " on" : "") + '" role="tab" aria-selected="' + on + '" data-action="stage" data-k="' + e + '">' + et[e] + (c[e] === null ? "" : ' <span class="rq-num">' + num(c[e]) + "</span>") + "</button>";
     }).join("") + "</div>";
   }
   // ---------- Where each request comes from ----------
@@ -821,7 +913,7 @@ export const REQUEST_JS = String.raw`
   }
   function htmlPanel() {
     var c = counts(), rv = byReview(), e = E.stage;
-    var bodyContent = e === "working" ? htmlWorking(c) : e === "review" ? htmlReview(rv) : htmlRequest(c);
+    var bodyContent = e === "history" ? htmlHistory() : e === "working" ? htmlWorking(c) : e === "review" ? htmlReview(rv) : htmlRequest(c);
     return '<div class="sp-panel-heading"><h2>' + L("Agent", "Agente") + '</h2><button type="button" class="button small" data-action="close-panel" aria-label="' + L("Close the panel", "Cerrar el panel") + '">✕</button></div>' +
       htmlStages(c) +
       (ERROR ? '<p class="fd-msg error">' + esc(ERROR) + "</p>" : NOTE ? '<p class="fd-note">' + esc(NOTE) + "</p>" : "") +
@@ -850,7 +942,7 @@ export const REQUEST_JS = String.raw`
     var b = elem("request-tray"); if (b) b.innerHTML = htmlTray();
     var body = typeof document !== "undefined" ? document.body : null;
     if (body && body.classList) { if (E.panel) body.classList.add("with-request"); else body.classList.remove("with-request"); }
-    adjustHeight();
+    adjustHeight(); showEntry();
     if (E.onFinish && !RESOLVING) { RESOLVING = true; setTimeout(resolveStage, 0); }
   }
   var DEFERRED = false;
@@ -993,7 +1085,8 @@ export const REQUEST_JS = String.raw`
   function actionName(b) {
     var action = b.getAttribute("data-action"), k = b.getAttribute("data-k");
     if (action === "panel") { openItem(!E.panel); return; }
-    if (action === "stage") { if (STAGES.indexOf(k) >= 0) { E.stage = k; E.notices = []; save(); paint(); var p = elem("request-panel"); if (p && typeof p.scrollTop === "number") p.scrollTop = 0; } return; }
+    if (action === "stage") { if (k === "history") readHistory(); if (STAGES.indexOf(k) >= 0) { E.stage = k; E.notices = []; save(); paint(); var p = elem("request-panel"); if (p && typeof p.scrollTop === "number") p.scrollTop = 0; } return; }
+    if (action === "history") { openHistory(k); return; }
     if (action === "close-panel") { openItem(false); return; }
     if (action === "locate") { locate(b.getAttribute("data-type"), b.getAttribute("data-k")); return; }
     if (action === "remove") { remove(b.getAttribute("data-type"), k); return; }
@@ -1072,7 +1165,7 @@ export const REQUEST_JS = String.raw`
     jobs: function () { return JOBS; }, runs: runsVisible, run: runOf, batches: batches, runLive: runLive,
     // Notices in the panel (a type's results use them when saving something).
     notice: function (o) { ERROR = o && o.error ? o.error : ""; NOTE = o && o.note ? o.note : ""; paint(); },
-    live: live, status: status, day: dayOf, hour: hourOf, dollars: dollars, download: download,
+    live: live, status: status, day: dayOf, hour: hourOf, history: openHistory, dollars: dollars, download: download,
     // How an item of the list ended in its last run (null if there is no outcome).
     result: function (type, k) { return E.res[type + "|" + k] || null; },
     // The panel's stage: stage() says it, stage("review") opens it (with the panel).

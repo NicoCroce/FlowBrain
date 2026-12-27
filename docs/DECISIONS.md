@@ -2102,3 +2102,10 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **«Agregar contexto (opcional)» en cada ítem de «Por pedir».** Llega al agente al final del pedido, con el nombre del ítem; también va en el .md y se ve en «Lo que pediste». No cambia dónde puede escribir.
    - **Lo que ya tenía una nota propia usa esa misma:** un borrador, «Qué corregir», y un cambio de código, lo que se pidió. No hay dos lugares para lo mismo.
    - **Un borrador se puede pedir sin escribir nada:** el agente lo compara con el código y con su página, corrige y completa.
+415. **2026-12-27 · «Historial»: cada pedido al agente queda guardado, y cada borrador dice quién lo escribió.** Desde un borrador no se podía saber qué se había pedido, qué respondió la IA ni qué archivos tocó, y lo que mostraba «Trabajando» se perdía al reiniciar. Pedido del usuario.
+   - **Qué guarda:** lo que se pidió y el contexto, la respuesta, los pasos, cómo terminó cada ítem, los archivos que cambiaron con su diff y los commits que aparecieron. Desde ahora: lo anterior no está.
+   - **Qué cambió el agente se mide, no se le cree:** se compara el proyecto antes y después de que trabaje. Lo que ya estaba sin commitear no se le atribuye. Va separado lo que editó y lo que cambió mientras tanto (reindexar, otra sesión).
+   - **No escribe nada en el repo del usuario,** ni en su `.git`: la comparación usa un índice y una carpeta de objetos aparte, que se borran. Un archivo que git ignora se nombra, sin diff.
+   - **Dónde vive:** en la carpeta de usuario, fuera del proyecto, con las claves tapadas. Si la app se cierra a mitad de un pedido, queda como «Se cortó».
+   - **Cada borrador dice quién lo escribió:** un pedido, con enlace a su conversación, o la indexación. Si no se sabe, lo dice.
+   - **Los borradores iguales a su página van aparte y no cuentan:** no hay nada que decidir y la indexación los vuelve a escribir.

@@ -575,3 +575,48 @@ describe("context for what is to be requested (dec. 414)", () => {
     expect(v.P.items("assign")[0]).not.toHaveProperty("context");
   });
 });
+
+describe("the history of the requests (dec. 415)", () => {
+  const LINE = { id: "a1b2c3d4e5f6", type: "assign", label: "x", brains: ["web"], created: Date.now(), finished: Date.now(), status: "finished", resolved: 1, total: 1, asked: ["repo-web:src/a.ts"], files: [{ path: "src/a.ts", own: true }, { path: "gen.json", own: false }], commits: 1 };
+  const WHOLE = { ...LINE, request: "Assign it", result: "Done", steps: ["Reads src/a.ts"], changes: [], provider: "claude-code", costUsd: 0.5, compared: true, asked: [{ name: "repo-web:src/a.ts", context: "careful" }], outcomes: [{ item: {}, resolved: true, change: { assigned: true } }],
+    touched: [{ path: "src/a.ts", state: "edited", own: true, patch: "--- a/x\n+++ b/x\n@@ -1,2 +7,2 @@ f\n--- <old>\n+new\n" }, { path: "gen.json", state: "added", own: false, without: "long" }], commits: [{ hash: "0123456789abcdef", author: "Ana", subject: "Oh <no>", repo: "web" }] };
+  const open = async (entries: unknown[], whole: unknown = WHOLE) => {
+    const v = mount({ agent: true, fetch: (url) => Promise.resolve({ ok: true, json: () => Promise.resolve(url.startsWith("/api/agent/history/entry") ? whole : url === "/api/agent/history" ? { kept: true, entries } : { jobs: [], runs: [] }) }) });
+    registerLocal(v.P);
+    await new Promise((r) => setTimeout(r, 5));
+    v.touch({ "data-action": "stage", "data-k": "history" });
+    await new Promise((r) => setTimeout(r, 5));
+    return v;
+  };
+
+  it("lists them by day, and one opens with its conversation, its diff and its commits", async () => {
+    const v = await open([LINE]);
+    expect(v.panel()).toContain('data-k="history">History <span class="rq-num">1</span>');
+    expect(v.panel()).toContain('<h3 class="rq-day">Today</h3>');
+    expect(v.panel()).toContain("1 resolved · 0 could not be resolved · 1 file edited · 1 commit</small>");
+    v.touch({ "data-action": "history", "data-k": LINE.id });
+    await new Promise((r) => setTimeout(r, 5));
+    const p = v.panel();
+    expect(p).toContain("<b>You added: </b>careful");
+    expect(p).toContain("<h5>What Claude Code answered</h5>");
+    expect(p).toContain('<span class="dr-l dr-cut">⋯ L7 f</span><span class="dr-l dr-minus">--- &#60;old&#62;</span><span class="dr-l dr-more">+new</span></pre>');
+    expect(p).toContain("Also changed meanwhile");
+    expect(p).toContain("Its diff is too long to show here");
+    expect(p).toContain("<li><code>012345678</code> Oh &#60;no&#62; <small>Ana · web</small></li>");
+    expect(p).toContain("✔ Resolved by the agent · file assigned");
+  });
+
+  it("says when there is nothing yet, when it was cut short and when nothing changed", async () => {
+    expect((await open([])).panel()).toContain("Nothing yet. From now on");
+    const v = await open([{ ...LINE, status: "interrupted", finished: undefined }], { ...WHOLE, status: "interrupted", compared: false, touched: [], commits: [], outcomes: undefined });
+    v.touch({ "data-action": "history", "data-k": LINE.id });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(v.panel()).toContain("Cut short");
+    expect(v.panel()).toContain("The app closed before it ended");
+    const same = await open([LINE], { ...WHOLE, touched: [], commits: [] });
+    same.touch({ "data-action": "history", "data-k": LINE.id });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(same.panel()).toContain("No file changed.");
+    expect(same.panel()).toContain("No commits: what changed was left for you to review.");
+  });
+});

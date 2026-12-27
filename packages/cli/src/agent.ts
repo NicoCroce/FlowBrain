@@ -1,3 +1,4 @@
+import type { History, HistoryEntry, HistorySummary } from "./history.js";
 import { ENGINE_GUIDE } from "./engine-guide.js";
 import { spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -374,6 +375,8 @@ export interface RuleResult {
 export interface WithContext {
   context?: string;
 }
+/** What was asked, item by item, to be read afterwards. */
+const askedOf = <T extends WithContext>(items: T[], ref: (x: T) => string) => ({ asked: items.map((x) => ({ name: ref(x), ...(x.context ? { context: x.context } : {}) })) });
 /** The end of a batch's request: what the person added to some of its items, each with its name. */
 export function personContext<T extends WithContext>(items: T[], ref: (x: T) => string): string {
   const xs = items.filter((x) => x.context);
@@ -514,6 +517,8 @@ export interface Job {
   /** What was requested, short: "2 tests of Recover the password". */
   label: string;
   request: string;
+  /** A batch: each thing it is about, in the order of its list, with what the person added. */
+  asked?: Array<{ name: string; context?: string }>;
   /** Brains it touches: they are recompiled when it finishes. */
   brains: string[];
   status: "queued" | "running" | "finished" | "failure" | "cancelled";
@@ -944,6 +949,8 @@ const PAGE_REQUEST: Record<PageType | "rules" | "propose", (n: number) => string
   rules: (n) => `Fix the text of ${n === 1 ? "this FlowBrain rule" : `these ${n} FlowBrain rules`}: the agent that tried to test them found that the code does something else, and a person decided the rule is wrong, not the code. Fix the text of each rule (or delete it, if it no longer holds) according to what the code does today, following the guide, and delete its finding (hallazgo). Don't change the product code.`,
 };
 
+const pageRef = (x: PageItem) => x.draft ?? `brain ${x.brain}${x.feature ? ` · ${x.feature}` : ""}${x.case ? ` · use case ${x.case}` : ""}${x.rule ? ` · rule ${x.rule}` : ""}`;
+
 /** The request of a group, write or fix batch: what to do, the items and how to close. The agent edits the pages. */
 export function pagesBatchRequest(type: PageType, items: PageItem[], n: number, totalBatches: number): string {
   const parts: string[] = [];
@@ -1086,6 +1093,8 @@ export interface Agent {
   runs(): Run[];
   cancel(id: string): Job | null;
   cancelRun(id: string): Job[] | null;
+  /** What was asked before, or `null` if it is not kept. */
+  history: { list(): Promise<HistorySummary[]>; entry(id: string): Promise<HistoryEntry | null> } | null;
 }
 
 /** The branch a clone has active, or `null` (a detached HEAD, or it is not a git repo). */
@@ -1102,6 +1111,8 @@ function gitStatus(repo: string): Set<string> | null {
 }
 
 export interface AgentOptions {
+  /** Keeps what was asked and what came of it after the app closes. */
+  history?: History | null;
   /** Claude Code executable (shortcut to try another): builds the only provider. */
   command?: string;
   providers?: AgentAdapter[];
@@ -1202,13 +1213,23 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     if (!signedOut.has(t.id) || outcomes.some((x) => x.resolved)) t.outcomes = outcomes;
   }
 
+  const liveIds = () => new Set(jobs.filter(live).map((t) => t.id));
+  /** Runs it and keeps it with its outcome, whatever happens. */
+  const kept = async (t: Job, f: () => Promise<void>) => {
+    try {
+      await f();
+    } finally {
+      await options.history?.save(t);
+    }
+  };
+
   function next() {
     if (running) return;
     const t = jobs.find((x) => x.status === "queued" && !x.run);
     if (!t) return;
     if (withoutSession(t)) return next();
     running = true;
-    void run(t, {}).finally(() => {
+    void kept(t, () => run(t, {})).finally(() => {
       running = false;
       next();
     });
@@ -1228,7 +1249,10 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     const roots = t.brains.map((n) => reg.brain(n)?.root).filter((r): r is string => !!r).map((r) => resolve(r));
     const request = onlyRepo && t.repo ? `${t.request.trim()}\n\n${whereIsRepo(t.repo, onlyRepo, cwd)}` : t.request;
     const { command: command, args, stdin, env, chat } = a.build({ prompt: requestHints(t.type, request), ...(t.model ? { model: t.model } : {}), cwd, extraFolders: outside, ...requestPermissions(t.type, roots, t.type === "test" ? repos.map((r) => resolve(r)) : onlyRepo ? [resolve(onlyRepo)] : []) });
-    await new Promise<void>((ready) => {
+    // Before the agent starts: what is already changed is not its doing.
+    const edited = new Set<string>(), trace = await options.history?.begin(t, cwd, [cwd, ...all]);
+    // Cancelled while it was being prepared.
+    if ((t.status as Job["status"]) !== "cancelled") await new Promise<void>((ready) => {
       const p = spawnCommand(command, args, { cwd, stdio: [stdin === undefined && !chat ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, ...env, FLOWBRAIN_ROOT: reg.folder, FLOWBRAIN_AGENT: "1" } });
       processes.set(t.id, p);
       if (stdin !== undefined) {
@@ -1253,6 +1277,8 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       let rest = "", errors = "";
       const step = (s: string) => {
         t.steps.push(s);
+        const file = /^(?:Edits|Writes) (.+)$/.exec(s)?.[1];
+        if (file) edited.add(resolve(cwd, file));
         if (t.steps.length > MAX_STEPS) t.earlierSteps = (t.earlierSteps ?? 0) + t.steps.splice(0, t.steps.length - MAX_STEPS).length;
       };
       p.stdout!.setEncoding("utf8");
@@ -1305,6 +1331,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
         ready();
       });
     });
+    await trace?.end(edited).catch(() => {});
     for (const r of repos) {
       const beforeRepo = before.get(r), after = gitStatus(r);
       if (!beforeRepo || !after) continue;
@@ -1572,7 +1599,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       const t = fresh({
         type: type, provider: a.id, ...(model ? { model: model } : {}), run: batch.id, repo, batch: { n, of: totalBatches },
         label: `${totalBatches > 1 ? `Batch ${n} of ${totalBatches} · ` : ""}${summarize(part)}`,
-        request: pagesBatchRequest(type, part, n, totalBatches) + personContext(part, (x) => x.draft ?? `brain ${x.brain}${x.feature ? ` · ${x.feature}` : ""}${x.case ? ` · use case ${x.case}` : ""}${x.rule ? ` · rule ${x.rule}` : ""}`), brains: [...new Set(part.map((x) => x.brain))],
+        request: pagesBatchRequest(type, part, n, totalBatches) + personContext(part, pageRef), ...askedOf(part, pageRef), brains: [...new Set(part.map((x) => x.brain))],
         items: part.map(({ line: _, ...x }) => x),
       });
       adapterOf.set(t.id, a);
@@ -1581,7 +1608,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     });
     prune();
     void (async () => {
-      for (const t of facts) if (t.status !== "cancelled" && !withoutBudget(t) && !withoutSession(t)) await runPagesBatch(t as Job & { type: PageType });
+      for (const t of facts) if (t.status !== "cancelled" && !withoutBudget(t) && !withoutSession(t)) await kept(t, () => runPagesBatch(t as Job & { type: PageType }));
       await finishBatch(batch);
     })();
     return { run: batch, jobs: facts };
@@ -1636,7 +1663,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
           type, provider: a.id, ...(model ? { model } : {}), run: batch.id, repo, batch: { n, of: totalBatches },
           label: `${repo}${totalBatches > 1 ? ` · batch ${n} of ${totalBatches}` : ""} · ${part.length} ${type === "repair" ? (part.length === 1 ? "failure" : "failures") : part.length === 1 ? "change" : "changes"}`,
           brains: [xs[0]!.brain],
-          ...(type === "repair" ? { request: repairBatchRequest(part as RepairItem[], repo, n, totalBatches) + personContext(part as RepairItem[], (x) => repairRef(part as RepairItem[], x)), repairs: part as RepairItem[] } : { request: codeBatchRequest(part as CodeItem[], repo, n, totalBatches), code: part as CodeItem[] }),
+          ...(type === "repair" ? { request: repairBatchRequest(part as RepairItem[], repo, n, totalBatches) + personContext(part as RepairItem[], (x) => repairRef(part as RepairItem[], x)), repairs: part as RepairItem[], ...askedOf(part as RepairItem[], (x) => x.where ?? x.tests[0] ?? x.id) } : { request: codeBatchRequest(part as CodeItem[], repo, n, totalBatches), code: part as CodeItem[], ...askedOf(part as CodeItem[], (x) => `${x.file}#L${x.from}${x.to > x.from ? `-L${x.to}` : ""}: ${x.note}`) }),
         });
         adapterOf.set(t.id, a);
         jobs.push(t);
@@ -1647,7 +1674,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     void (async () => {
       const reg = await registry();
       const pathOf = folderOfRepo(reg);
-      for (const t of facts) if (t.status !== "cancelled" && !withoutBudget(t) && !withoutSession(t)) await runCodeBatch(t, await pathOf(t.repo!, t.brains[0]));
+      for (const t of facts) if (t.status !== "cancelled" && !withoutBudget(t) && !withoutSession(t)) { const path = await pathOf(t.repo!, t.brains[0]); await kept(t, () => runCodeBatch(t, path)); }
       await finishBatch(batch);
     })();
     return { run: batch, jobs: facts };
@@ -1736,24 +1763,24 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
           const t = type === "drift"
             ? fresh({
               ...base, type: "drift", label: `${g.repo}${totalBatches > 1 ? ` · batch ${n} of ${totalBatches}` : ""} · ${part.length} ${part.length === 1 ? "problem" : "problems"}`,
-              request: driftBatchRequest(part as DriftProblem[], g.repo, g.brain, n, totalBatches) + personContext(part as DriftProblem[], (x) => x.ev), brains: [g.brain],
+              request: driftBatchRequest(part as DriftProblem[], g.repo, g.brain, n, totalBatches) + personContext(part as DriftProblem[], (x) => x.ev), ...askedOf(part as DriftProblem[], (x) => `${x.endpoint ?? x.call} · ${x.ev}`), brains: [g.brain],
               problems: (part as Array<DriftProblem & { repo?: string }>).map(({ repo: _, ...x }) => x),
             })
             : type === "fidelity"
             ? fresh({
               ...base, type: "fidelity", label: `${g.repo}${totalBatches > 1 ? ` · batch ${n} of ${totalBatches}` : ""} · ${part.length} ${part.length === 1 ? "file" : "files"}`,
-              request: fidelityBatchRequest(part as FidelityFile[], g.repo, g.brain, n, totalBatches) + personContext(part as FidelityFile[], (x) => x.file), brains: [g.brain],
+              request: fidelityBatchRequest(part as FidelityFile[], g.repo, g.brain, n, totalBatches) + personContext(part as FidelityFile[], (x) => x.file), ...askedOf(part as FidelityFile[], (x) => x.file), brains: [g.brain],
               files: (part as FidelityFile[]).map((x) => ({ brain: x.brain, file: x.file })),
             })
             : type === "assign"
             ? fresh({
               ...base, type: "assign", label: `${g.repo}${totalBatches > 1 ? ` · batch ${n} of ${totalBatches}` : ""} · ${part.length} ${part.length === 1 ? "file" : "files"}`,
-              request: assignBatchRequest(part as RequestFile[], g.repo, g.brain, n, totalBatches) + personContext(part as RequestFile[], (x) => x.file), brains: [g.brain],
+              request: assignBatchRequest(part as RequestFile[], g.repo, g.brain, n, totalBatches) + personContext(part as RequestFile[], (x) => x.file), ...askedOf(part as RequestFile[], (x) => x.file), brains: [g.brain],
               files: (part as RequestFile[]).map((x) => ({ brain: x.brain, file: x.file })),
             })
             : fresh({
               ...base, type: "test", label: `${g.repo}${totalBatches > 1 ? ` · batch ${n} of ${totalBatches}` : ""} · ${part.length} ${part.length === 1 ? "rule" : "rules"}`,
-              request: batchRequest(part as RequestRule[], g.repo, n, totalBatches) + personContext(part as RequestRule[], (r) => `brain ${r.brain} · ${r.feature} · rule ${r.rule}`), brains: [...new Set(part.map((r) => r.brain))],
+              request: batchRequest(part as RequestRule[], g.repo, n, totalBatches) + personContext(part as RequestRule[], (r) => `brain ${r.brain} · ${r.feature} · rule ${r.rule}`), ...askedOf(part as RequestRule[], (r) => `${r.brain} · ${r.feature} · ${r.rule}`), brains: [...new Set(part.map((r) => r.brain))],
               rules: (part as RequestRule[]).map((r) => ({ brain: r.brain, feature: r.feature, rule: r.rule })),
             });
           adapterOf.set(t.id, a);
@@ -1775,7 +1802,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
               continue;
             }
             const path = await pathOf(repo, t.brains[0]);
-            await (type === "drift" ? runDriftBatch(t, path) : type === "fidelity" ? runFidelityBatch(t, path) : type === "assign" ? runAssignBatch(t, path) : runBatch(t, path));
+            await kept(t, () => (type === "drift" ? runDriftBatch(t, path) : type === "fidelity" ? runFidelityBatch(t, path) : type === "assign" ? runAssignBatch(t, path) : runBatch(t, path)));
           }
         }));
         await finishBatch(batch);
@@ -1784,6 +1811,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     },
     list: () => jobs.slice().reverse(),
     runs: () => batches.slice().reverse(),
+    history: options.history ? { list: () => options.history!.list(liveIds()), entry: (id) => options.history!.entry(id, liveIds()) } : null,
     cancel(id) {
       const t = jobs.find((x) => x.id === id);
       if (!t || !live(t)) return t ?? null;

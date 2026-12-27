@@ -41,10 +41,10 @@ export const DRAFTS_JS = String.raw`
   var LIST = null, LOADING = false, ERROR = "", DIFFS = {}, OPEN = {}, NOTES = {}, MSG = null, BUSY = false;
   var key = function (x) { return x.brain + "|" + x.origin; };
   var byKey = function (k) { var xs = LIST || []; for (var i = 0; i < xs.length; i++) if (key(xs[i]) === k) return xs[i]; return null; };
-  // THE number of drafts (dec. 236): those in _drafts/ waiting for a decision from the person (accept or
-  // discard; the ones equal to their page too, because that clears them). The ones returned to the agent ("Request
+  // THE number of drafts (dec. 236): those in _drafts/ waiting for a decision from the person. The ones equal to their page
+  // do not count: there is nothing to decide, and indexing writes them again (dec. 415). The ones returned to the agent ("Request
   // correction") do not count: they wait for the agent, and are seen in "To request" or "Working". The same in the button, the stage and the title.
-  var review = function () { return (LIST || []).filter(function (x) { return !(PD && PD.this("draft", key(x))); }); };
+  var review = function () { return (LIST || []).filter(function (x) { return x.status !== "equal" && !(PD && PD.this("draft", key(x))); }); };
   var howMany = function () { return review().length; };
   var CLASSES = ["feature", "specs", "library", "technology", "note"];
   function classEt(c, several) {
@@ -350,12 +350,26 @@ export const DRAFTS_JS = String.raw`
         PD.button({ type: "draft", k: k, et: et }) + (x.class !== "note" && !ya ? " <small>" + L("If you leave it empty, the agent compares it with the code and completes it.", "Si lo dejás vacío, el agente lo compara con el código y lo completa.") + "</small>" : "") + "</div>";
     }
     return '<li class="dr-item" data-k="' + esc(k) + '"><div class="sp-row"><span><strong>' + esc(x.name || x.id) + "</strong> <small><code>" + esc(x.origin) + "</code></small>" +
-      (x.modified && PD && PD.day ? '<small class="dr-when" title="' + esc(L("The last time this draft was written", "La última vez que se escribió este borrador")) + '">' + L("Written: ", "Escrito: ") + esc(PD.day(x.modified)) + " " + PD.hour(x.modified) + "</small>" : "") + "</span>" +
+      (x.modified && PD && PD.day ? '<small class="dr-when" title="' + esc(L("The last time this draft was written", "La última vez que se escribió este borrador")) + '">' + L("Written: ", "Escrito: ") + esc(PD.day(x.modified)) + " " + PD.hour(x.modified) + "</small>" : "") + writtenBy(x) + "</span>" +
       '<div class="chips"><span class="chip">' + esc(classEt(x.class)) + '</span><span class="chip ' + (x.status === "different" ? "sp-notice" : x.status === "new" ? "sp-ok" : "") + '">' + esc(statusEt(x.status)) + "</span>" +
       (several() ? '<span class="chip sp-brain" title="' + L("Brain", "Cerebro") + '">' + esc(x.brain) + "</span>" : "") + (x.repo ? '<span class="chip">' + esc(x.repo) + "</span>" : "") +
       (fresh ? '<span class="chip sp-ok" title="' + L("Written by an agent batch that just finished", "Lo escribió un lote del agente que acaba de terminar") + '">' + L("From the agent", "Del agente") + "</span>" : "") + (ya ? '<span class="chip sp-ok">' + L("In the request", "En el pedido") + "</span>" : "") + "</div></div>" +
       '<div class="fd-action">' + buttons + "</div>" + (open ? '<div class="dr-detail">' + htmlDiff(x, DIFFS[k]) + request + "</div>" : "") + "</li>";
   }
+  // Who wrote it: a request, with its conversation at hand, or indexing.
+  function writtenBy(x) {
+    if (!PD || !PD.history || x.by === undefined) return "";
+    var b = x.by, see = b && b.id ? ' <button type="button" class="rq-go dr-by" data-action="history" data-k="' + esc(b.id) + '">' + (b.kind === "request" ? L("See what was asked and answered", "Ver qué se pidió y qué respondió") : L("See that request", "Ver ese pedido")) + "</button>" : "";
+    var when = b && b.created ? PD.day(b.created) + " " + PD.hour(b.created) : "";
+    return '<small class="dr-when">' + (!b ? L("Written by: not known (before the history, by hand or from a terminal)", "Lo escribió: no se sabe (es de antes del historial, a mano o desde una terminal)")
+      : b.kind === "request" ? L("Written by: your request of ", "Lo escribió: tu pedido de ") + esc(when) + "."
+      : L("Written by: FlowBrain, when indexing", "Lo escribió: FlowBrain, al indexar") + (when ? L(", during your request of ", ", durante tu pedido de ") + esc(when) : "") + ".") + see + "</small>";
+  }
+  // The ones equal to their page, apart and folded.
+  function equals(xs, recent, pre, open) {
+    return xs.length ? '<details class="dr-same"' + (open ? " open" : "") + "><summary>" + L("Same as their page: nothing to decide", "Iguales a su página: nada que decidir") + ' <span class="chip">' + num(xs.length) + '</span></summary><p class="fd-note">' + L("Indexing writes them again each time. Accepting or discarding them only takes them out of here.", "La indexación los vuelve a escribir cada vez. Aceptarlos o descartarlos solo los saca de acá.") + '</p><ul class="list dr-list' + (pre === "bp" ? " bp-list" : "") + '">' + xs.map(function (x) { return row(x, LIST.indexOf(x), recent, pre); }).join("") + "</ul></details>" : "";
+  }
+  var isSame = function (x) { return x.status === "equal"; }, notSame = function (x) { return x.status !== "equal"; };
   // The newest first, under the day they were written.
   function byDay(xs, max, recent, pre) {
     var day = null, counts = {}, of = function (x) { return PD && PD.day && x.modified ? PD.day(x.modified) : ""; };
@@ -367,10 +381,10 @@ export const DRAFTS_JS = String.raw`
     }).join("");
   }
   function list() {
-    var xs = fl.filter(), recent = ofRuns(), acceptable = xs.filter(function (x) { return x.class !== "note"; }).length;
+    var xs = fl.filter(), recent = ofRuns(), news = xs.filter(notSame), same = xs.filter(isSame), acceptable = news.filter(function (x) { return x.class !== "note"; }).length;
     var buttons = acceptable ? '<button type="button" class="button pri" data-action="accept-all"' + (BUSY ? " disabled" : "") + ">" + L("Accept all", "Aceptar todo") + " (" + num(acceptable) + ")</button>" : "";
     if (!xs.length) return fl.empty(LIST);
-    return fl.result(xs, "", buttons) + '<ul class="list dr-list">' + byDay(xs, xs.length, recent, "bo") + "</ul>";
+    return fl.result(xs, "", buttons) + '<ul class="list dr-list">' + byDay(news, news.length, recent, "bo") + "</ul>" + equals(same, recent, "bo", !news.length);
   }
   function paintList() { var e = elem("dr-list"); if (e) e.innerHTML = list(); else paint(); }
   // What was accepted before reloading: the notice survives the reload once (on the screen or in the panel).
@@ -383,15 +397,15 @@ export const DRAFTS_JS = String.raw`
     var loading = LOADING || (LIST === null && !ERROR);
     if (LIST === null) return { n: 0, loading: loading, html: ERROR ? '<p class="fd-msg error">' + L("The drafts could not be read: ", "No se pudieron leer los borradores: ") + esc(ERROR) + ' <button type="button" class="button small" data-action="reload">' + L("Try again", "Reintentar") + "</button></p>" : '<p class="fd-note">' + L("Reading the drafts…", "Leyendo los borradores…") + "</p>" };
     readNotice();
-    var xs = review(), n = xs.length, recent = ofRuns(), acceptable = xs.filter(function (x) { return x.class !== "note"; }).length;
+    var xs = review(), n = xs.length, recent = ofRuns(), same = (LIST || []).filter(function (x) { return isSame(x) && !(PD && PD.this("draft", key(x))); }), acceptable = xs.filter(function (x) { return x.class !== "note"; }).length;
     // Going to the full review closes the panel: the screen shows the same, with filters.
     var full = '<a class="button small" href="#/drafts" data-action="close-panel">' + L("Open the full review", "Abrir la revisión completa") + "</a>";
-    if (!n) return { n: 0, loading: loading, html: MSG ? notice() : "" };
+    if (!n) return { n: 0, loading: loading, html: (MSG ? notice() : "") + equals(same, recent, "bp", false) };
     return { n: n, loading: loading, html: notice() +
       '<div class="fd-action bp-action"><span>' + L(plural(n, "draft", "drafts") + " to review", plural(n, "borrador", "borradores") + " para revisar") + "</span>" +
       (acceptable ? '<button type="button" class="button pri small" data-action="accept-all"' + (BUSY ? " disabled" : "") + ">" + L("Accept all", "Aceptar todo") + " (" + num(acceptable) + ")</button>" : "") + full + "</div>" +
       '<ul class="list dr-list bp-list">' + byDay(xs, IN_PANEL, recent, "bp") + "</ul>" +
-      (n > IN_PANEL ? '<p class="fd-note">' + L("And " + num(n - IN_PANEL) + " more: ", "Y " + num(n - IN_PANEL) + " más: ") + '<a href="#/drafts">' + L("open the full review, with filters", "abrí la revisión completa, con filtros") + "</a>.</p>" : "") };
+      (n > IN_PANEL ? '<p class="fd-note">' + L("And " + num(n - IN_PANEL) + " more: ", "Y " + num(n - IN_PANEL) + " más: ") + '<a href="#/drafts">' + L("open the full review, with filters", "abrí la revisión completa, con filtros") + "</a>.</p>" : "") + equals(same, recent, "bp", false) };
   }
   function paint() {
     readNotice();
@@ -416,9 +430,10 @@ export const DRAFTS_JS = String.raw`
     if (action === "view") { openItem(k); return true; }
     if (action === "draft-view") { VIEW[k] = b.getAttribute("data-v") === "text"; refresh(); return true; }
     if (action === "accept") { var x = byKey(k); if (x) accept([x]); return true; }
-    if (action === "accept-all") { acceptAll(where === root ? fl.filter() : review()); return true; }
+    if (action === "accept-all") { acceptAll(where === root ? fl.filter().filter(notSame) : review()); return true; }
     if (action === "discard") { discard(byKey(k)); return true; }
     if (action === "reload") { load(); return true; }
+    if (action === "history") { if (PD && PD.history) PD.history(k); return true; }
     // Add to or remove from the request: with the note written (the component changes the button and the panel).
     if (action === "request") {
       if (!PD || (b && b.getAttribute && b.getAttribute("data-type") && b.getAttribute("data-type") !== "draft")) return false;

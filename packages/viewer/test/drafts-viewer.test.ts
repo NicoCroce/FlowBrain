@@ -325,3 +325,22 @@ describe("a draft is read as a page, with its date (dec. 414)", () => {
     expect((v.calls.find((l) => l.url === "/api/agent/run")?.body?.["items"] as Array<{ line: string }>)[0]).toEqual({ brain: "tienda", feature: "feat-checkout", draft: "_drafts/product/feat-checkout.md", line: "- brain tienda · draft _drafts/product/feat-checkout.md (replaces product/feat-checkout.md) · the person asks: Say it shorter" });
   });
 });
+
+describe("who wrote each draft (dec. 415)", () => {
+  it("says it and leads to the request; the ones equal to their page do not count and go apart", async () => {
+    const v = mount({ list: [
+      { ...LIST[0], by: { kind: "request", id: "a1b2c3d4e5f6", created: Date.now() } }, { ...LIST[1], by: null }, { ...LIST[2], by: { kind: "index" } },
+      { ...LIST[2], origin: "_drafts/repo-shop/technology/svc-shop.md", id: "svc-shop", status: "equal", by: { kind: "index" } },
+    ] });
+    const h = await v.show();
+    expect(v.count()).toBe("3");
+    expect(h).toMatch(/Written by: your request of Today \d\d:\d\d\. <button type="button" class="rq-go dr-by" data-action="history" data-k="a1b2c3d4e5f6">See what was asked and answered<\/button>/);
+    expect(h).toContain("Written by: not known");
+    expect(h).toContain("Written by: FlowBrain, when indexing.");
+    expect(h).toContain("Accept all (3)");
+    expect(h).toMatch(/<details class="dr-same"><summary>Same as their page: nothing to decide <span class="chip">1<\/span>[^]*svc-shop/);
+    await v.touch({ "data-action": "history", "data-k": "a1b2c3d4e5f6" });
+    expect(v.panel()).toContain('data-stage="history"');
+    expect(v.calls.some((c) => c.url === "/api/agent/history/entry?id=a1b2c3d4e5f6")).toBe(true);
+  });
+});
