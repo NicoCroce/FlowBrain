@@ -33,7 +33,16 @@ export interface TouchedFile {
   fixed?: "secret" | "long" | "ignored" | "binary";
 }
 /** What a person decided about what a request changed. `pending`: nobody has yet. */
-export interface Review { state: "pending" | "accepted" | "discarded"; at?: number }
+export interface Review { state: "pending" | "accepted" | "discarded"; at?: number; /** Those made with it, one for each clone. */ commits?: Array<{ repo: string; branch: string; hash: string }> }
+/** What would be committed of an accepted request, to show it before. */
+export interface CommitPlan {
+  repos: Array<{ repo: string; branch: string; files: string[] }>;
+  /** Git ignores them: they are not committed. */
+  left: string[];
+  /** They changed again afterwards: what is committed is what was reviewed, and the rest stays uncommitted. */
+  later: string[];
+  message: string;
+}
 export interface NewCommit {
   hash: string;
   author: string;
@@ -61,6 +70,8 @@ export interface HistorySummary {
   commits: number;
   /** Absent if it changed nothing to look at (or only drafts, which have a review of their own). */
   review?: Review["state"];
+  /** It was committed from here. */
+  committed?: true;
 }
 /** The whole request, as the viewer draws one that has just finished. */
 export interface HistoryEntry extends Omit<Job, "status" | "changes"> {
@@ -84,6 +95,10 @@ export interface History {
   wrote(id: string, cwd: string, path: string, before: string, after: string): Promise<void>;
   /** A person accepts what a request changed, or takes it back: all of it or nothing, and never over later work. */
   decide(id: string, state: "accepted" | "discarded", live: ReadonlySet<string>): Promise<HistoryEntry>;
+  /** What a commit of an accepted request would have. It rejects, saying why, if it cannot be made. */
+  plan(id: string): Promise<CommitPlan>;
+  /** Commits only what that request changed, as the person says it. Never pushes. */
+  commit(id: string, message: string): Promise<HistoryEntry>;
   /** The job has ended, with its outcome. */
   save(t: Job): Promise<void>;
   list(live: ReadonlySet<string>): Promise<HistorySummary[]>;
@@ -166,6 +181,51 @@ async function takeBack(e: HistoryEntry): Promise<void> {
   for (const [top, fs] of tops) await apply(top, fs, false);
 }
 
+const no = (m: string) => new QueryError("invalid_parameter", m);
+const patchOf = (fs: TouchedFile[]) => fs.map((f) => f.undo!.head + (f.patch ?? "")).join("");
+
+/** What a request changed, by clone, once it is sure that it can be committed alone. Nothing is written. */
+async function committable(e: HistoryEntry): Promise<{ groups: Array<{ top: string; branch: string; files: TouchedFile[] }>; left: string[]; later: string[] }> {
+  if (e.review?.state !== "accepted") throw no("accept it before committing it");
+  if (e.review.commits) throw no("it was already committed");
+  const own = e.touched.filter((f) => f.own), left = own.filter((f) => f.fixed === "ignored").map((f) => f.path), tops = new Map<string, TouchedFile[]>();
+  const hand = own.filter((f) => !f.undo && f.fixed !== "ignored");
+  if (hand.length) throw no(`these files can only be committed by hand: ${hand.map((f) => f.path).join(", ")}`);
+  for (const f of own) if (f.undo) {
+    const inTop = /^diff --git a\/([^\n]*) b\/\1$/m.exec(f.undo.head)?.[1];
+    // One that is followed is committed even if a rule ignores it, as git does.
+    const ignored = inTop !== undefined && !!(await git(f.undo.top, ["check-ignore", "--", inTop], { ok: [1] })).trim();
+    if (ignored) left.push(f.path);
+    else tops.set(f.undo.top, [...(tops.get(f.undo.top) ?? []), f]);
+  }
+  if (!tops.size) throw no("git ignores everything it changed: there is nothing to commit");
+  const groups: Array<{ top: string; branch: string; files: TouchedFile[] }> = [], later: string[] = [];
+  for (const [top, files] of tops) {
+    const name = basename(top), branch = (await git(top, ["symbolic-ref", "--short", "-q", "HEAD"], { ok: [1] })).trim();
+    if (!branch) throw no(`${name} is on no branch: switch to one to commit`);
+    for (const m of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"]) if (await stat(resolve(top, (await git(top, ["rev-parse", "--git-path", m])).trim())).catch(() => null)) throw no(`${name} is in the middle of a merge or a rebase: finish it first`);
+    if ((await git(top, ["diff", "--cached", "--name-only"])).trim()) throw no(`${name} has changes already staged, and they would go in the same commit: commit them or unstage them first`);
+    const over: string[] = [];
+    for (const f of files) {
+      await git(top, ["-c", "core.quotePath=false", "apply", "-R", "--check", "--whitespace=nowarn", "-"], { input: patchOf([f]) }).catch(() => later.push(f.path));
+      // Over what is committed, not over what is on disk: what the person has uncommitted is not in it.
+      await git(top, ["-c", "core.quotePath=false", "apply", "--cached", "--check", "--whitespace=nowarn", "-"], { input: patchOf([f]) }).catch(() => over.push(f.path));
+    }
+    if (over.length) throw no(`it was made over changes that are not committed yet: ${over.join(", ")}`);
+    groups.push({ top, branch, files });
+  }
+  return { groups, left, later };
+}
+
+const KIND: Record<string, [string, string]> = { test: ["test", "Tests"], code: ["feat", "Code"], repair: ["fix", "Fix"], drift: ["fix", "Contracts"], fidelity: ["docs", "FlowBrain fidelity"] };
+/** A message to start from, in the form the project's commits have. The person changes it. */
+async function messageFor(e: HistoryEntry, top: string): Promise<string> {
+  const last = (await git(top, ["log", "-20", "--format=%s"]).catch(() => "")).split("\n").filter(Boolean), typed = last.filter((s) => /^[a-z]+(\([^)]*\))?!?: /.test(s)).length * 2 > last.length;
+  const [short, long] = KIND[e.type] ?? ["docs", "FlowBrain specifications"], rules = e.rules ?? [];
+  const what = rules.length ? `${[...new Set(rules.map((r) => r.feature.replace(/^feat-/, "")))].join(", ")} (${rules.length <= 3 ? rules.map((r) => r.rule).join(", ") : `${rules.length} rules`})` : (e.asked ?? []).length === 1 ? e.asked![0]!.name : e.label;
+  return `${typed ? short : long}: ${what}`.replace(/\s+/g, " ").slice(0, 100);
+}
+
 /** The history of a project. `folder`: its `.flowbrain`. Without a home to write in, `null`. */
 export function createHistory(folder: string, env: NodeJS.ProcessEnv = process.env): History | null {
   const home = configHome({ HOME: homedir(), ...env });
@@ -180,7 +240,7 @@ export function createHistory(folder: string, env: NodeJS.ProcessEnv = process.e
     id: e.id, type: e.type, label: e.label, brains: e.brains, created: e.created, status: e.status,
     ...(e.run ? { run: e.run } : {}), ...(e.repo ? { repo: e.repo } : {}), ...(e.batch ? { batch: e.batch } : {}), ...(e.finished ? { finished: e.finished } : {}),
     ...(e.outcomes ? { resolved: e.outcomes.filter((x) => x.resolved).length, total: e.outcomes.length } : {}),
-    asked: (e.asked ?? []).map((x) => x.name), files: e.touched.map((f) => ({ path: f.path, own: f.own })), commits: e.commits.length, ...(e.review ? { review: e.review.state } : {}),
+    asked: (e.asked ?? []).map((x) => x.name), files: e.touched.map((f) => ({ path: f.path, own: f.own })), commits: e.commits.length, ...(e.review ? { review: e.review.state } : {}), ...(e.review?.commits ? { committed: true as const } : {}),
   });
   const write = async (e: HistoryEntry) => {
     await mkdir(base, { recursive: true, mode: 0o700 });
@@ -273,8 +333,42 @@ export function createHistory(folder: string, env: NodeJS.ProcessEnv = process.e
         if (!e) throw new QueryError("invalid_parameter", "that request is not in the history");
         if (live.has(id) || !e.review) throw new QueryError("invalid_parameter", "there is nothing to decide about that request");
         if (e.review.state === "discarded") throw new QueryError("invalid_parameter", "it was already discarded");
+        if (e.review.commits) throw no("it is already committed: revert it with git");
         if (state === "discarded") await takeBack(e);
         e.review = { state, at: Date.now() };
+        await write(e);
+        return e;
+      });
+      queue = done.catch(() => {});
+      return done;
+    },
+    async plan(id) {
+      const e = await read(id);
+      if (!e) throw no("that request is not in the history");
+      const { groups, left, later } = await committable(e);
+      return { repos: groups.map((g) => ({ repo: basename(g.top), branch: g.branch, files: g.files.map((f) => f.path) })), left, later, message: await messageFor(e, groups[0]!.top) };
+    },
+    commit(id, message) {
+      const done = queue.then(async () => {
+        const e = await read(id);
+        if (!e) throw no("that request is not in the history");
+        if (!message.trim()) throw no("write the message of the commit");
+        const { groups } = await committable(e), commits: NonNullable<Review["commits"]> = [];
+        for (const g of groups) {
+          const at = await git(g.top, ["rev-parse", "HEAD"]).catch(() => "");
+          await git(g.top, ["-c", "core.quotePath=false", "apply", "--cached", "--whitespace=nowarn", "-"], { input: patchOf(g.files) });
+          try {
+            // With the project's hooks: what they check is asked of this commit too.
+            await git(g.top, ["commit", "-q", "-F", "-"], { input: message.trim() + "\n", timeoutMs: 10 * 60_000 });
+          } catch (x) {
+            // Nothing was staged before: it is left that way.
+            if ((await git(g.top, ["rev-parse", "HEAD"]).catch(() => "")) === at) await git(g.top, ["reset", "-q"]).catch(() => undefined);
+            if (commits.length) { e.review = { ...e.review!, commits }; await write(e); }
+            throw no(`${basename(g.top)} did not accept the commit${commits.length ? ` (${commits.map((c) => c.repo).join(", ")} did)` : ""}: ${(x as Error).message}`);
+          }
+          commits.push({ repo: basename(g.top), branch: g.branch, hash: (await git(g.top, ["rev-parse", "HEAD"])).trim() });
+        }
+        e.review = { ...e.review!, commits };
         await write(e);
         return e;
       });

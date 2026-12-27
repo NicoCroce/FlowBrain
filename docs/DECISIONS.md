@@ -2176,3 +2176,11 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Aceptar no commitea nada:** deja dicho que una persona lo miró.
    - **De paso:** «Cambió en los repos» omitía un archivo que ya estaba sin commitear y el agente volvía a editar. Ahora sale de comparar el antes y el después.
    - **Queda afuera:** aceptar o descartar una regla o un archivo suelto de un pedido, y los pedidos hechos antes de esta versión, que no guardaron lo necesario.
+429. **2026-12-27 · Un commit por pedido aceptado, solo con lo suyo.** Después de aceptar había que commitear a mano o pedírselo a la IA, y «commiteá todo» mezcla tests, producto y lo que la persona tenía a medias. Pedido del usuario.
+   - **«Commitear», en el pedido aceptado.** Antes muestra qué archivos van, en qué rama y el mensaje, que se puede cambiar. Avisa si la rama es la compartida. Nada se commitea sin ese segundo clic, y nunca se sube.
+   - **Van las líneas del pedido, no los archivos enteros:** lo que la persona tenía sin commitear en el mismo archivo sigue sin commitear. Si volvió a cambiar después, va lo que se revisó.
+   - **El mensaje propuesto sigue la forma de los últimos commits del repo.** No lleva ninguna mención a la IA.
+   - **Corren los controles del proyecto** (hooks), como en cualquier commit. Si lo rechazan, muestra por qué y no queda nada preparado.
+   - **Cuándo no se puede, y lo dice:** el pedido se hizo encima de cambios sin commitear, ya hay algo preparado, no hay rama, hay un merge o un rebase a medias, o trabaja un agente.
+   - **Límite visto en gestDoc:** su control de commit reformatea también las páginas de las reglas. Si dos pedidos tocaron la misma página, al commitear el primero el segundo puede quedar para hacer a mano. Conviene decidir y commitear cada uno antes de pedir el siguiente.
+   - **Un commit por repositorio** si el pedido tocó varios. Uno ya commiteado no se descarta desde acá: se revierte con git.

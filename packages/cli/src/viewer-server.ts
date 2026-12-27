@@ -318,6 +318,14 @@ export function createProjectViewer(folder: string, options: { token?: string; a
       if (!e) throw new ErrorHttp(404, "that request is not in the history");
       return { json: e };
     }
+    // Without a message, what would be committed; with it, the person's yes to that commit.
+    if (req.method === "POST" && url.pathname === "/api/agent/history/commit") {
+      const b = await bodyJson(req), id = b["id"], message = b["message"];
+      if (!agent.history) throw new ErrorHttp(404, "that request is not in the history");
+      if (typeof id !== "string" || (message !== undefined && (typeof message !== "string" || message.length > 5000))) throw new ErrorHttp(400, "id is missing, or the message is not text");
+      if (message === undefined) return { json: { plan: await agent.history.plan(id) } };
+      return { json: { entry: await inQueue(() => agent.history!.commit(id, message)) } };
+    }
     // A person looked at what a request changed: it stays, or it is taken back and the index with it.
     if (req.method === "POST" && url.pathname === "/api/agent/history/decide") {
       const b = await bodyJson(req), state = b["state"];

@@ -1,4 +1,4 @@
-import type { History, HistoryEntry, HistorySummary } from "./history.js";
+import type { CommitPlan, History, HistoryEntry, HistorySummary } from "./history.js";
 import { ENGINE_GUIDE } from "./engine-guide.js";
 import { spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -1114,7 +1114,7 @@ export interface Agent {
   cancel(id: string): Job | null;
   cancelRun(id: string): Job[] | null;
   /** What was asked before, or `null` if it is not kept. */
-  history: { list(): Promise<HistorySummary[]>; entry(id: string): Promise<HistoryEntry | null>; decide(id: string, state: "accepted" | "discarded"): Promise<HistoryEntry> } | null;
+  history: { list(): Promise<HistorySummary[]>; entry(id: string): Promise<HistoryEntry | null>; decide(id: string, state: "accepted" | "discarded"): Promise<HistoryEntry>; plan(id: string): Promise<CommitPlan>; commit(id: string, message: string): Promise<HistoryEntry> } | null;
 }
 
 /** The branch a clone has active, or `null` (a detached HEAD, or it is not a git repo). */
@@ -1891,6 +1891,10 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       // An agent may be reading or writing those same files.
       if (state === "discarded" && jobs.some((x) => x.status === "running")) throw new QueryError("invalid_parameter", "an agent is working: discard it when it finishes");
       return options.history!.decide(id, state, liveIds());
+    }, plan: (id) => options.history!.plan(id), commit: async (id, message) => {
+      // The hooks of the project may change files while an agent works on them.
+      if (jobs.some((x) => x.status === "running")) throw new QueryError("invalid_parameter", "an agent is working: commit it when it finishes");
+      return options.history!.commit(id, message);
     } } : null,
     cancel(id) {
       const t = jobs.find((x) => x.id === id);

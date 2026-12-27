@@ -638,8 +638,38 @@ describe("the history of the requests (dec. 415)", () => {
     v.touch({ "data-action": "decide-accept", "data-k": LINE.id }); await tick();
     expect(sent).toEqual([{ id: LINE.id, state: "discarded" }, { id: LINE.id, state: "accepted" }]);
     expect(v.tray()).toContain("1 to review");
+    // It stays there to be committed.
+    expect(v.panel()).toContain("Accepted, not committed from here");
+    expect(v.panel()).toContain('data-action="commit-ask"');
     v.touch({ "data-action": "stage", "data-k": "history" }); await tick();
     expect(v.panel()).toContain("You accepted it");
+  });
+
+  it("an accepted request is committed after seeing what goes, where, and with which message", async () => {
+    const own = { path: "src/a.test.ts", state: "added", own: true, patch: "@@ -0,0 +1 @@\n+x\n", undo: { top: "/x", head: "h" } }, sent: unknown[] = [];
+    const whole = { ...WHOLE, touched: [own], commits: [], review: { state: "accepted" } };
+    let error = "it was made over changes that are not committed yet: src/a.test.ts";
+    const v = mount({ agent: true, fetch: (url, init) => {
+      if (url === "/api/agent/history/commit") {
+        const b = JSON.parse(String((init as { body?: string }).body)) as { message?: string }; sent.push(b);
+        if (error) return Promise.resolve({ ok: false, status: 400, json: () => Promise.resolve({ error }) });
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(b.message === undefined ? { plan: { repos: [{ repo: "shop", branch: "main", files: ["src/a.test.ts"] }], left: ["x.env"], message: "test: <pay>" } } : { entry: { ...whole, review: { state: "accepted", commits: [{ repo: "shop", branch: "main", hash: "0123456789abcdef" }] } } }) });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(url.startsWith("/api/agent/history/entry") ? whole : url === "/api/agent/history" ? { kept: true, entries: [{ ...LINE, review: "accepted" }] } : { jobs: [], runs: [] }) });
+    } });
+    registerLocal(v.P);
+    const tick = () => new Promise((r) => setTimeout(r, 10));
+    v.touch({ "data-action": "history", "data-k": LINE.id }); await tick();
+    v.touch({ "data-action": "commit-ask", "data-k": LINE.id }); await tick();
+    expect(v.panel()).toContain("Commit those first");
+    error = "";
+    v.touch({ "data-action": "commit-ask", "data-k": LINE.id }); await tick();
+    for (const t of ["<code>src/a.test.ts</code>", "the shared branch", "<code>x.env</code>", "test: &#60;pay&#62;", "Nothing is pushed"]) expect(v.panel()).toContain(t);
+    expect(sent.every((x) => (x as { message?: string }).message === undefined)).toBe(true);
+    v.touch({ "data-action": "commit-yes", "data-k": LINE.id }); await tick();
+    expect(sent.at(-1)).toEqual({ id: LINE.id, message: "test: <pay>" });
+    expect(v.panel()).toContain("<code>012345678</code> shop · main");
+    expect(v.panel()).not.toContain('data-action="decide-sure"');
   });
 
   it("says when there is nothing yet, when it was cut short and when nothing changed", async () => {

@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -141,6 +141,53 @@ describe("the history of the requests", () => {
     expect((await asks("333333333333", () => put("src/x.ts", "x\n"), [])).review).toBeUndefined();
     expect((await asks("444444444444", () => put(".flowbrain/shop/_drafts/product/feat-d.md", "x\n"), [".flowbrain/shop/_drafts/product/feat-d.md"])).review).toBeUndefined();
     git("add", "-A"); git("commit", "-qm", "end");
+  });
+
+  it("an accepted request is committed alone: without the person's lines, with the project's checks, and saying why when it cannot", async () => {
+    const h = createHistory(join(project, ".flowbrain"), env)!, base = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+    git("config", "user.name", "Ana"); git("config", "user.email", "a@example.com");
+    await put("src/m.ts", base); git("add", "-A"); git("commit", "-qm", "test: base");
+    await put("src/m.ts", base.replace("1", "MINE")); await put("src/loose.ts", "mine too\n");
+    const asks = async (id: string, work: () => Promise<void>, edited: string[]) => {
+      const t = job({ id, type: "test", rules: [{ brain: "shop", feature: "feat-pay", rule: "only-once" }] }), trace = await h.begin(t, project, [project]);
+      await work(); await trace.end(edited.map((x) => join(project, x)));
+      await h.save({ ...t, status: "finished", finished: Date.now() });
+    };
+    const A = "555555555555", B = "666666666666";
+    await asks(A, async () => { await put("src/m.ts", base.replace("1", "MINE").replace("9", "AGENT")); await put("src/m.test.ts", "t\n"); await put("secret/z.txt", "z\n"); }, ["src/m.ts", "src/m.test.ts", "secret/z.txt"]);
+    // Made over the previous one, which is not committed yet.
+    await asks(B, () => put("src/m.test.ts", "t\nu\n"), ["src/m.test.ts"]);
+    await expect(h.plan(A)).rejects.toThrow(/accept it/);
+    await h.decide(A, "accepted", NONE); await h.decide(B, "accepted", NONE);
+    await expect(h.plan(B)).rejects.toThrow(/not committed yet: src\/m\.test\.ts/);
+    expect(await h.plan(A)).toMatchObject({ repos: [{ repo: "shop", files: ["src/m.test.ts", "src/m.ts"] }], left: ["secret/z.txt"], later: ["src/m.test.ts"], message: expect.stringContaining("pay (only-once)") });
+    // What the person had staged does not go in it.
+    git("add", "src/loose.ts");
+    await expect(h.commit(A, "x")).rejects.toThrow(/already staged/);
+    git("reset", "-q");
+    // A check of the project says no: nothing is committed nor left staged.
+    if (process.platform !== "win32") {
+      await put(".git/hooks/pre-commit", "#!/bin/sh\necho 'lint: bad' >&2\nexit 1\n"); await chmod(join(project, ".git/hooks/pre-commit"), 0o755);
+      const head = git("rev-parse", "HEAD");
+      await expect(h.commit(A, "x")).rejects.toThrow(/did not accept the commit.*lint: bad/s);
+      expect([git("rev-parse", "HEAD"), git("diff", "--cached", "--name-only")]).toEqual([head, ""]);
+      await rm(join(project, ".git/hooks/pre-commit"));
+    }
+    await expect(h.commit(A, "  ")).rejects.toThrow(/message/);
+    const done = await h.commit(A, "test: pays once\n\nBecause.");
+    expect(done.review!.commits).toEqual([{ repo: "shop", branch: git("symbolic-ref", "--short", "HEAD"), hash: git("rev-parse", "HEAD") }]);
+    expect(git("log", "-1", "--format=%B")).toBe("test: pays once\n\nBecause.");
+    expect(git("show", "--name-only", "--format=", "HEAD").split("\n")).toEqual(["src/m.test.ts", "src/m.ts"]);
+    expect(git("show", "HEAD:src/m.ts")).toBe(base.replace("9", "AGENT").trim());
+    // The person's is still theirs, uncommitted.
+    expect(await readFile(join(project, "src/m.ts"), "utf8")).toContain("MINE");
+    expect(git("diff", "--name-only")).toContain("src/m.ts");
+    expect((await h.list(NONE)).find((x) => x.id === A)).toMatchObject({ review: "accepted", committed: true });
+    await expect(h.commit(A, "again")).rejects.toThrow(/already committed/);
+    await expect(h.decide(A, "discarded", NONE)).rejects.toThrow(/revert it with git/);
+    // Now the second one can.
+    expect((await h.commit(B, "test: more")).review!.commits).toHaveLength(1);
+    git("add", "-A"); git("commit", "-qm", "rest");
   });
 
   it("without git it says that it could not compare, and keeps the rest", async () => {

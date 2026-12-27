@@ -603,6 +603,14 @@ export const REQUEST_JS = String.raw`
   var toReview = function () { return (HIST || []).filter(function (x) { return x.review === "pending"; }); };
   function whyNot(m) {
     var a = /^changed again since that request: ([^]*)$/.exec(m), b = /^these files can only be taken back by hand: ([^]*)$/.exec(m);
+    var by = [[/^it was made over changes that are not committed yet: ([^]*)$/, function (x) { return L("It was made over changes that are not committed yet, in ", "Se hizo encima de cambios que todavía no están commiteados, en ") + x + L(". Commit those first (an earlier request, or your own), and then this one. If there are none, the project's checks reformatted that file in another commit: this one goes by hand.", ". Commiteá primero esos (un pedido anterior, o los tuyos) y después este. Si no hay ninguno, los controles del proyecto le cambiaron el formato en otro commit: este va a mano."); }],
+      [/^these files can only be committed by hand: ([^]*)$/, function (x) { return L(m, "Estos archivos solo se pueden commitear a mano: " + x); }],
+      [/^(\S+) has changes already staged/, function (x) { return L(m, x + " ya tiene cambios preparados (staged) y se irían en el mismo commit: commitealos o sacalos primero"); }],
+      [/^(\S+) is on no branch/, function (x) { return L(m, x + " no está en ninguna rama: activá una para commitear"); }],
+      [/^(\S+) is in the middle of/, function (x) { return L(m, x + " está en medio de un merge o un rebase: terminalo primero"); }],
+      [/^(\S+) did not accept the commit([^:]*): ([^]*)$/, function (x, q) { return L(m, x + " no aceptó el commit: " + q[3]) + L(". Nothing was left staged.", ". No quedó nada preparado."); }],
+      [/^git ignores everything/, function () { return L(m, "git ignora todo lo que cambió: no hay nada para commitear"); }], [/^an agent is working: commit/, function () { return L(m, "hay un agente trabajando: commitealo cuando termine"); }]];
+    for (var i = 0; i < by.length; i++) { var q = by[i][0].exec(m); if (q) return by[i][1](q[1], q); }
     return a ? L(m, "Volvieron a cambiar después de ese pedido: " + a[1]) + L(". Nothing was touched: discard first the newer request, or take it back by hand.", ". No se tocó nada: descartá primero el pedido más nuevo, o deshacelo a mano.")
       : b ? L(m, "Estos archivos solo se pueden deshacer a mano: " + b[1]) : m === "an agent is working: discard it when it finishes" ? L(m, "hay un agente trabajando: descartalo cuando termine") : m;
   }
@@ -618,6 +626,35 @@ export const REQUEST_JS = String.raw`
       if (state === "discarded" && !j.error) reloadOnly();
     }, function (e) { DECIDING = ""; DERR[id] = whyNot(e.message); paint(); });
   }
+  // PLAN: what would be committed of a request, by its id, with the message as it is being written.
+  var PLAN = {};
+  function askCommit(id) {
+    if (DECIDING) return;
+    DECIDING = id; delete DERR[id]; paint();
+    call("/api/agent/history/commit", { id: id }).then(function (j) { DECIDING = ""; PLAN[id] = j.plan; paint(); }, function (e) { DECIDING = ""; DERR[id] = whyNot(e.message); paint(); });
+  }
+  function doCommit(id) {
+    var p = PLAN[id];
+    if (DECIDING || !p) return;
+    if (!p.message.trim()) { DERR[id] = L("Write the message of the commit.", "Escribí el mensaje del commit."); paint(); return; }
+    DECIDING = id; delete DERR[id]; paint();
+    call("/api/agent/history/commit", { id: id, message: p.message }).then(function (j) {
+      DECIDING = ""; delete PLAN[id]; ENTRY[id] = { d: j.entry };
+      (HIST || []).forEach(function (x) { if (x.id === id) x.committed = true; });
+      paint();
+    }, function (e) { DECIDING = ""; DERR[id] = whyNot(e.message); paint(); });
+  }
+  function commitHtml(d, b) {
+    var p = PLAN[d.id];
+    if (!p) return b("commit-ask", DECIDING === d.id ? L("Looking…", "Mirando…") : L("Commit it", "Commitear"), " pri");
+    var risky = p.repos.filter(function (r) { return /^(main|master|trunk|develop|production)$/.test(r.branch); });
+    return '<div class="rq-commit"><p>' + (p.repos.length > 1 ? L("One commit in each repository, with this and nothing else:", "Un commit en cada repositorio, con esto y nada más:") : L("One commit, with this and nothing else:", "Un commit, con esto y nada más:")) + "</p>" + p.repos.map(function (r) { return "<p><b>" + esc(r.repo) + "</b> · " + L("branch ", "rama ") + "<code>" + esc(r.branch) + '</code></p><ul class="rq-commits">' + r.files.map(function (f) { return "<li><code>" + esc(f) + "</code></li>"; }).join("") + "</ul>"; }).join("") +
+      (risky.length ? '<p class="sp-untested">⚑ ' + L("It goes to ", "Va a ") + risky.map(function (r) { return "<code>" + esc(r.branch) + "</code>"; }).join(", ") + L(", the shared branch: switch to another one if it should not.", ", la rama compartida: cambiá a otra si no corresponde.") + "</p>" : "") +
+      (p.later && p.later.length ? '<p class="fd-note">' + L("They changed again afterwards: what you reviewed is what goes, and the rest stays uncommitted. ", "Volvieron a cambiar después: va lo que revisaste, y el resto queda sin commitear. ") + p.later.map(function (f) { return "<code>" + esc(f) + "</code>"; }).join(", ") + "</p>" : "") +
+      (p.left.length ? '<p class="fd-note">' + L("Not included, because git ignores them: ", "No van, porque git los ignora: ") + p.left.map(function (f) { return "<code>" + esc(f) + "</code>"; }).join(", ") + "</p>" : "") +
+      '<label for="rq-message">' + L("Message", "Mensaje") + '</label><textarea id="rq-message" class="rq-ctx" rows="2" maxlength="5000" data-message="' + esc(d.id) + '">' + esc(p.message) + "</textarea>" +
+      '<p class="fd-note">' + L("The project's checks run as in any commit. Nothing is pushed.", "Corren los controles del proyecto, como en cualquier commit. No se sube nada.") + '</p><div class="fd-action">' + b("commit-yes", DECIDING === d.id ? L("Committing…", "Commiteando…") : L("Commit", "Commitear"), " pri") + b("commit-no", L("Cancel", "Cancelar")) + "</div></div>";
+  }
   function decideHtml(d) {
     var r = d.review, own = (d.touched || []).filter(function (f) { return f.own; }), hand = own.filter(function (f) { return !f.undo; });
     if (!r) return "";
@@ -625,12 +662,13 @@ export const REQUEST_JS = String.raw`
     var WHY = { secret: L("it has what may be a secret, which is not kept", "tiene lo que puede ser un secreto, y eso no se guarda"), long: L("its diff is too long", "su diff es demasiado largo"), ignored: L("git ignores it", "git lo ignora"), binary: L("it is binary", "es binario") };
     var err = DERR[d.id] ? '<p class="fd-msg error" role="alert">' + esc(DERR[d.id]) + "</p>" : "";
     if (r.state === "discarded") return '<section class="rq-decide"><p>↩ ' + L("You discarded it: its files are as they were before.", "Lo descartaste: sus archivos quedaron como estaban antes.") + "</p>" + err + "</section>";
+    if (r.commits) return '<section class="rq-decide"><p>✔ ' + L("You accepted it and it is committed, not pushed:", "Lo aceptaste y está commiteado, sin subir:") + '</p><ul class="rq-commits">' + r.commits.map(function (c) { return "<li><code>" + esc(c.hash.slice(0, 9)) + "</code> " + esc(c.repo) + " · " + esc(c.branch) + "</li>"; }).join("") + "</ul>" + err + "</section>";
     var news = own.filter(function (f) { return f.state === "added"; }).length, rest = own.length - news;
     var discard = hand.length ? "" : SURE === d.id
       ? '<div role="alert"><p>' + L("This ", "Esto ") + [news ? L("deletes ", "borra ") + pl(news, ["new file", "new files", "archivo nuevo", "archivos nuevos"]) : "", rest ? L("undoes what it changed in ", "deshace lo que cambió en ") + pl(rest, ["file", "files", "archivo", "archivos"]) : ""].filter(Boolean).join(L(" and ", " y ")) + L(". What you had changed yourself stays.", ". Lo que habías cambiado vos queda.") + "</p>" + '<div class="fd-action">' + b("decide-discard", L("Yes, discard", "Sí, descartar"), " pri") + b("decide-no", L("Cancel", "Cancelar")) + "</div></div>"
       : b("decide-sure", L("Discard", "Descartar"));
-    return '<section class="rq-decide">' + (r.state === "accepted" ? "<p>✔ " + L("You accepted it. It is still uncommitted if you did not commit it.", "Lo aceptaste. Sigue sin commitear si no lo commiteaste.") + "</p>" : SURE === d.id ? "" : "<p><b>" + L("Does it stay?", "¿Queda?") + "</b></p>") +
-      '<div class="fd-action">' + (r.state === "accepted" || SURE === d.id ? "" : b("decide-accept", DECIDING === d.id ? L("Saving…", "Guardando…") : L("Accept", "Aceptar"), " pri")) + discard + "</div>" +
+    return '<section class="rq-decide">' + (r.state === "accepted" ? "<p>✔ " + L("You accepted it. It is not committed from here yet.", "Lo aceptaste. Todavía no se commiteó desde acá.") + "</p>" : SURE === d.id ? "" : "<p><b>" + L("Does it stay?", "¿Queda?") + "</b></p>") +
+      '<div class="fd-action">' + (r.state === "accepted" || SURE === d.id ? "" : b("decide-accept", DECIDING === d.id ? L("Saving…", "Guardando…") : L("Accept", "Aceptar"), " pri")) + (r.state === "accepted" && SURE !== d.id && !PLAN[d.id] ? commitHtml(d, b) : "") + (PLAN[d.id] ? "" : discard) + "</div>" + (r.state === "accepted" && PLAN[d.id] ? commitHtml(d, b) : "") +
       (hand.length ? '<p class="fd-note">' + L("It can only be discarded by hand: ", "Solo se puede descartar a mano: ") + hand.map(function (f) { return "<code>" + esc(f.path) + "</code> (" + (WHY[f.fixed] || L("it is from before this version", "es de antes de esta versión")) + ")"; }).join(", ") + ".</p>" : "") + err + "</section>";
   }
   // The rules it was about, with whether their tests notice when they break: that is what says if the test is any good.
@@ -641,9 +679,11 @@ export const REQUEST_JS = String.raw`
     return '<section class="rq-answer"><h5>' + L("The rules, and what their tests are worth", "Las reglas, y cuánto valen sus tests") + '</h5><ul class="rq-asked">' + rows.map(function (h, i) { return "<li>" + (h || "<code>" + esc(xs[i].rule) + "</code> " + L("(it is no longer in the page)", "(ya no está en la página)")) + "</li>"; }).join("") + "</ul></section>";
   }
   function htmlPending() {
-    var xs = toReview();
-    if (!xs.length) return "";
-    return '<section class="rq-review rq-pending"><h3>' + L("What the agent changed", "Lo que cambió el agente") + ' <span class="chip">' + num(xs.length) + '</span></h3><p class="fd-note">' + L("Look at each request and say if it stays. Accepting commits nothing.", "Mirá cada pedido y decí si queda. Aceptar no commitea nada.") + "</p>" + xs.map(entryRow).join("") + "</section>";
+    var xs = toReview(), kept = (HIST || []).filter(function (x) { return x.review === "accepted" && !x.committed; });
+    // An accepted one stays at hand, to commit it: it no longer waits, so it does not count.
+    var more = kept.length ? fold("kept", true, L("Accepted, not committed from here", "Aceptados, sin commitear desde acá") + ' <span class="chip">' + num(kept.length) + "</span>", kept.map(entryRow).join("")) : "";
+    if (!xs.length) return more && '<section class="rq-review rq-pending">' + more + "</section>";
+    return '<section class="rq-review rq-pending"><h3>' + L("What the agent changed", "Lo que cambió el agente") + ' <span class="chip">' + num(xs.length) + '</span></h3><p class="fd-note">' + L("Look at each request and say if it stays. Accepting commits nothing.", "Mirá cada pedido y decí si queda. Aceptar no commitea nada.") + "</p>" + xs.map(entryRow).join("") + more + "</section>";
   }
   function htmlHistory() {
     if (!ED) return '<p class="fd-note">' + L("The history needs the served viewer: this page was opened as a file.", "El historial necesita el visor servido: esta página se abrió como archivo.") + "</p>";
@@ -660,7 +700,7 @@ export const REQUEST_JS = String.raw`
   }
   // A request of the history, folded: the same in the history and in what waits for a decision.
   function entryRow(x) {
-      var STATE = { interrupted: [L("Cut short", "Se cortó"), "no"] }, KEEP = { pending: [L("To review", "A revisar"), "missing"], accepted: [L("Accepted", "Aceptado"), "ok"], discarded: [L("Discarded", "Descartado"), "na"] }[x.review], s = STATE[x.status] || status(x.status), own = x.files.filter(function (f) { return f.own; }).length, type = def(x.type);
+      var STATE = { interrupted: [L("Cut short", "Se cortó"), "no"] }, KEEP = { pending: [L("To review", "A revisar"), "missing"], accepted: [x.committed ? L("Committed", "Commiteado") : L("Accepted", "Aceptado"), "ok"], discarded: [L("Discarded", "Descartado"), "na"] }[x.review], s = STATE[x.status] || status(x.status), own = x.files.filter(function (f) { return f.own; }).length, type = def(x.type);
       var what = x.asked.length === 1 ? x.asked[0] : x.asked.length ? pl(x.asked.length, type && type.unit ? type.unit : ["item", "items", "ítem", "ítems"]) : x.label;
       return '<details class="rq-entry" data-fold="h:' + esc(x.id) + '"' + (FOLDS["h:" + x.id] ? " open" : "") + '><summary><span class="rq-entry-top"><b>' + esc(type ? nameOf(x.type) : x.label) + '</b><span class="fd-state ' + s[1] + '">' + s[0] + "</span>" + (KEEP ? '<span class="fd-state ' + KEEP[1] + '">' + KEEP[0] + "</span>" : "") + "</span>" +
         '<span class="rq-entry-what">' + esc(what) + (x.batch && x.batch.of > 1 ? " · " + L("batch " + x.batch.n + " of " + x.batch.of, "tanda " + x.batch.n + " de " + x.batch.of) : "") + "</span>" +
@@ -1181,6 +1221,9 @@ export const REQUEST_JS = String.raw`
     if (action === "stage") { if (k === "history" || k === "review") readHistory(); if (k === "review" && window.specsBrain && window.specsBrain.peek) window.specsBrain.peek(paint); if (STAGES.indexOf(k) >= 0) { E.stage = k; E.notices = []; save(); paint(); var p = elem("request-panel"); if (p && typeof p.scrollTop === "number") p.scrollTop = 0; } return; }
     if (action === "history") { openHistory(k); return; }
     if (action === "decide-sure" || action === "decide-no") { SURE = action === "decide-sure" ? k : ""; paint(); return; }
+    if (action === "commit-ask") { askCommit(k); return; }
+    if (action === "commit-yes") { doCommit(k); return; }
+    if (action === "commit-no") { delete PLAN[k]; delete DERR[k]; paint(); return; }
     if (action === "decide-accept" || action === "decide-discard") { decide(k, action === "decide-accept" ? "accepted" : "discarded"); return; }
     if (action === "close-panel") { openItem(false); return; }
     if (action === "locate") { locate(b.getAttribute("data-type"), b.getAttribute("data-k")); return; }
@@ -1211,6 +1254,8 @@ export const REQUEST_JS = String.raw`
     // It is kept as it is written, without drawing the panel again.
     panelEl.addEventListener("input", function (ev) {
       var t = ev.target, k = t && t.getAttribute ? t.getAttribute("data-ctx") : null, it = k ? INDEX[t.getAttribute("data-type") + "|" + k] : null;
+      var mid = t && t.getAttribute ? t.getAttribute("data-message") : null;
+      if (mid && PLAN[mid]) { PLAN[mid].message = String(t.value || ""); return; }
       if (it) putContext(it, String(t.value || ""));
     });
     panelEl.addEventListener("change", function (ev) {
