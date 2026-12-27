@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, stat, utimes } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { configHome, isInside, maskSecrets, relativePosix, toPosix, writeAtomic } from "@flowbrain/core";
+import { configHome, isInside, maskSecrets, QueryError, relativePosix, toPosix, writeAtomic } from "@flowbrain/core";
 import type { Job } from "./agent.js";
 import { git } from "./changes/git.js";
 
@@ -27,7 +27,13 @@ export interface TouchedFile {
   patch?: string;
   /** Why there is no diff: too long, or git does not follow the file. */
   without?: "long" | "ignored";
+  /** What git needs, with the diff, to take it back: its clone and the header of the diff. Absent if it cannot be: see `fixed`. */
+  undo?: { top: string; head: string };
+  /** Why it can only be taken back by hand: its diff is not whole here. */
+  fixed?: "secret" | "long" | "ignored" | "binary";
 }
+/** What a person decided about what a request changed. `pending`: nobody has yet. */
+export interface Review { state: "pending" | "accepted" | "discarded"; at?: number }
 export interface NewCommit {
   hash: string;
   author: string;
@@ -53,6 +59,8 @@ export interface HistorySummary {
   asked: string[];
   files: Array<Pick<TouchedFile, "path" | "own">>;
   commits: number;
+  /** Absent if it changed nothing to look at (or only drafts, which have a review of their own). */
+  review?: Review["state"];
 }
 /** The whole request, as the viewer draws one that has just finished. */
 export interface HistoryEntry extends Omit<Job, "status" | "changes"> {
@@ -62,15 +70,20 @@ export interface HistoryEntry extends Omit<Job, "status" | "changes"> {
   commits: NewCommit[];
   /** Whether git could compare what there was before with what there was after. */
   compared: boolean;
+  review?: Review;
 }
 
 export interface Trace {
-  /** The agent has ended (and nothing else has been touched yet). `edited`: absolute paths it said it edits. */
-  end(edited: Iterable<string>): Promise<void>;
+  /** The agent has ended (and nothing else has been touched yet). `edited`: absolute paths it said it edits. `null`: git could not compare. */
+  end(edited: Iterable<string>): Promise<TouchedFile[] | null>;
 }
 export interface History {
   /** Before launching the agent. `tops`: the folders of the project and its repos. */
   begin(t: Job, cwd: string, folders: string[]): Promise<Trace>;
+  /** The server wrote a page with what the agent answered: it is also a change of that request. */
+  wrote(id: string, cwd: string, path: string, before: string, after: string): Promise<void>;
+  /** A person accepts what a request changed, or takes it back: all of it or nothing, and never over later work. */
+  decide(id: string, state: "accepted" | "discarded", live: ReadonlySet<string>): Promise<HistoryEntry>;
   /** The job has ended, with its outcome. */
   save(t: Job): Promise<void>;
   list(live: ReadonlySet<string>): Promise<HistorySummary[]>;
@@ -116,15 +129,41 @@ async function now(top: string, env: Record<string, string>): Promise<{ head: st
   return { tree: (await git(top, ["write-tree"], { env })).trim(), head: (await git(top, ["rev-parse", "-q", "--verify", "HEAD"], { ok: [1] })).trim() || null };
 }
 
-async function difference(before: Picture, after: { head: string | null; tree: string }): Promise<Array<{ path: string; state: TouchedFile["state"]; patch: string }>> {
+async function difference(before: Picture, after: { head: string | null; tree: string }): Promise<Array<{ path: string; state: TouchedFile["state"]; patch: string; head: string }>> {
   if (before.tree === after.tree) return [];
   const args = ["--no-renames", "--no-ext-diff", "--no-color", before.tree, after.tree];
   const names = (await git(before.top, [...QUIET, "diff", "--name-status", "-z", ...args], { env: before.env })).split("\0");
   const patches = (await git(before.top, [...QUIET, "diff", "-p", ...args], { env: before.env })).split(/^(?=diff --git )/m).filter(Boolean);
-  const out: Array<{ path: string; state: TouchedFile["state"]; patch: string }> = [];
+  const out: Array<{ path: string; state: TouchedFile["state"]; patch: string; head: string }> = [];
   // Both lists come in the same order.
-  for (let i = 0; i + 1 < names.length; i += 2) out.push({ path: names[i + 1]!, state: names[i] === "A" ? "added" : names[i] === "D" ? "deleted" : "edited", patch: (patches[i / 2] ?? "").replace(/^diff --git [^\n]*\n(?:(?:index|old mode|new mode|new file|deleted file)[^\n]*\n)*/, "") });
+  for (let i = 0; i + 1 < names.length; i += 2) out.push({ path: names[i + 1]!, state: names[i] === "A" ? "added" : names[i] === "D" ? "deleted" : "edited", ...parted(patches[i / 2] ?? "") });
   return out;
+}
+/** The header of a diff, which only git needs, apart from what a person reads. */
+function parted(whole: string): { head: string; patch: string } {
+  const head = /^diff --git [^\n]*\n(?:(?:index|old mode|new mode|new file|deleted file)[^\n]*\n)*/.exec(whole)?.[0] ?? "";
+  return { head, patch: whole.slice(head.length) };
+}
+/** A changed file as it is kept: its diff to read, and what is needed to take it back when it is whole. */
+function touched(root: string, top: string, d: { path: string; state: TouchedFile["state"]; patch: string; head: string }, own: boolean): TouchedFile {
+  const patch = maskSecrets(d.patch), fixed = patch.length > LONG ? "long" as const : patch !== d.patch ? "secret" as const : /^(?:Binary files |GIT binary patch)/m.test(d.patch) && !/^@@/m.test(d.patch) ? "binary" as const : null;
+  return { path: relativePosix(root, join(top, d.path)), state: d.state, own, ...(patch.length > LONG ? { without: "long" as const } : { patch }), ...(!own ? {} : fixed ? { fixed } : { undo: { top, head: d.head } }) };
+}
+
+/**
+ * Takes back what a request changed, in the working tree only (nothing is committed nor added). First it is seen whether every
+ * file can: with one that changed again in the same lines, none is touched.
+ */
+async function takeBack(e: HistoryEntry): Promise<void> {
+  const own = e.touched.filter((f) => f.own), hand = own.filter((f) => !f.undo);
+  if (hand.length) throw new QueryError("invalid_parameter", `these files can only be taken back by hand: ${hand.map((f) => f.path).join(", ")}`);
+  const apply = (top: string, fs: TouchedFile[], check: boolean) => git(top, ["-c", "core.quotePath=false", "apply", "-R", "--whitespace=nowarn", ...(check ? ["--check"] : []), "-"], { input: fs.map((f) => f.undo!.head + (f.patch ?? "")).join("") });
+  const changed: string[] = [];
+  for (const f of own) await apply(f.undo!.top, [f], true).catch(() => changed.push(f.path));
+  if (changed.length) throw new QueryError("invalid_parameter", `changed again since that request: ${changed.join(", ")}`);
+  const tops = new Map<string, TouchedFile[]>();
+  for (const f of own) tops.set(f.undo!.top, [...(tops.get(f.undo!.top) ?? []), f]);
+  for (const [top, fs] of tops) await apply(top, fs, false);
 }
 
 /** The history of a project. `folder`: its `.flowbrain`. Without a home to write in, `null`. */
@@ -141,8 +180,18 @@ export function createHistory(folder: string, env: NodeJS.ProcessEnv = process.e
     id: e.id, type: e.type, label: e.label, brains: e.brains, created: e.created, status: e.status,
     ...(e.run ? { run: e.run } : {}), ...(e.repo ? { repo: e.repo } : {}), ...(e.batch ? { batch: e.batch } : {}), ...(e.finished ? { finished: e.finished } : {}),
     ...(e.outcomes ? { resolved: e.outcomes.filter((x) => x.resolved).length, total: e.outcomes.length } : {}),
-    asked: (e.asked ?? []).map((x) => x.name), files: e.touched.map((f) => ({ path: f.path, own: f.own })), commits: e.commits.length,
+    asked: (e.asked ?? []).map((x) => x.name), files: e.touched.map((f) => ({ path: f.path, own: f.own })), commits: e.commits.length, ...(e.review ? { review: e.review.state } : {}),
   });
+  const write = async (e: HistoryEntry) => {
+    await mkdir(base, { recursive: true, mode: 0o700 });
+    await writeAtomic(join(base, `${e.id}.json`), JSON.stringify(e));
+    await appendFile(index, `${JSON.stringify(summary(e))}\n`, { mode: 0o600 });
+  };
+  const read = async (id: string): Promise<HistoryEntry | null> => {
+    if (!/^[0-9a-f]{12}$/.test(id)) return null;
+    const text = await readFile(join(base, `${id}.json`), "utf8").catch(() => null);
+    return text === null ? null : JSON.parse(text) as HistoryEntry;
+  };
   /** Never makes the request fail: a full disk loses the history, not the work. */
   const save = (t: Job) => {
     const { changes: _, ...rest } = structuredClone(t), x = traces.get(t.id);
@@ -152,11 +201,9 @@ export function createHistory(folder: string, env: NodeJS.ProcessEnv = process.e
     if (e.result !== undefined) e.result = clean(e.result)!;
     if (e.error !== undefined) e.error = clean(e.error)!;
     if (t.finished) traces.delete(t.id);
-    const done = queue.then(async () => {
-      await mkdir(base, { recursive: true, mode: 0o700 });
-      await writeAtomic(join(base, `${e.id}.json`), JSON.stringify(e));
-      await appendFile(index, `${JSON.stringify(summary(e))}\n`, { mode: 0o600 });
-    }).catch(() => {});
+    // Drafts are reviewed one by one in their screen.
+    if (t.finished && e.touched.some((f) => f.own && !f.path.split("/").includes("_drafts"))) e.review = { state: "pending" };
+    const done = queue.then(() => write(e)).catch(() => {});
     queue = done;
     return done;
   };
@@ -179,9 +226,7 @@ export function createHistory(folder: string, env: NodeJS.ProcessEnv = process.e
               try {
                 const after = await now(b.top, b.env);
                 for (const d of await difference(b, after)) {
-                  const full = join(b.top, d.path), isOwn = own.delete(toPosix(full));
-                  const patch = maskSecrets(d.patch);
-                  files.push({ path: relativePosix(root, full), state: d.state, own: isOwn, ...(patch.length > LONG ? { without: "long" as const } : { patch }) });
+                  files.push(touched(root, b.top, d, own.delete(toPosix(join(b.top, d.path)))));
                 }
                 if (after.head && after.head !== b.head) {
                   const log = await git(b.top, ["log", "--format=%H%x00%an%x00%s", `--since=@${Math.floor((t.started ?? t.created) / 1000)}`, b.head ? `${b.head}..${after.head}` : after.head]);
@@ -195,17 +240,47 @@ export function createHistory(folder: string, env: NodeJS.ProcessEnv = process.e
             for (const p of own.values()) {
               const top = tops.find((x) => isInside(p, x));
               const ignored = !top || !!(await git(top, ["check-ignore", "--", p], { ok: [1] }).catch(() => "")).trim();
-              if (ignored) files.push({ path: relativePosix(root, p), state: "edited", own: true, without: "ignored" });
+              if (ignored) files.push({ path: relativePosix(root, p), state: "edited", own: true, without: "ignored", fixed: "ignored" });
             }
           } finally {
             await rm(temp, { recursive: true, force: true }).catch(() => {});
           }
           files.sort((a, b) => Number(b.own) - Number(a.own) || (a.path < b.path ? -1 : 1));
           traces.set(t.id, { files, commits, compared });
+          return compared ? files : null;
         },
       };
     },
     save,
+    async wrote(id, cwd, path, before, after) {
+      const x = traces.get(id);
+      if (!x || before === after) return;
+      const temp = await mkdtemp(join(tmpdir(), "flowbrain-history-"));
+      try {
+        const full = real(path), top = await git(dirname(full), ["rev-parse", "--show-toplevel"]).then((y) => real(y.trim()), () => real(cwd)), rel = relativePosix(top, full);
+        await writeFile(join(temp, "a"), before);
+        await writeFile(join(temp, "b"), after);
+        const { patch } = parted(await git(temp, [...QUIET, "-c", "core.autocrlf=false", "diff", "--no-index", "--no-ext-diff", "--no-color", "a", "b"], { ok: [1] }));
+        const named = patch.replace(/^--- [^\n]*\n\+\+\+ [^\n]*\n/, () => `--- a/${rel}\n+++ b/${rel}\n`);
+        x.files = [...x.files.filter((f) => f.path !== relativePosix(real(cwd), full)), touched(real(cwd), top, { path: rel, state: "edited", patch: named, head: `diff --git a/${rel} b/${rel}\n` }, true)];
+      } catch { /* the history loses that page, not the work */ } finally {
+        await rm(temp, { recursive: true, force: true }).catch(() => {});
+      }
+    },
+    decide(id, state, live) {
+      const done = queue.then(async () => {
+        const e = await read(id);
+        if (!e) throw new QueryError("invalid_parameter", "that request is not in the history");
+        if (live.has(id) || !e.review) throw new QueryError("invalid_parameter", "there is nothing to decide about that request");
+        if (e.review.state === "discarded") throw new QueryError("invalid_parameter", "it was already discarded");
+        if (state === "discarded") await takeBack(e);
+        e.review = { state, at: Date.now() };
+        await write(e);
+        return e;
+      });
+      queue = done.catch(() => {});
+      return done;
+    },
     async list(live) {
       const last = new Map<string, HistorySummary>();
       for (const l of (await readFile(index, "utf8").catch(() => "")).split("\n")) {
@@ -216,9 +291,8 @@ export function createHistory(folder: string, env: NodeJS.ProcessEnv = process.e
       return [...last.values()].map((x) => seen(x, live)).sort((a, b) => b.created - a.created || (b.batch?.n ?? 0) - (a.batch?.n ?? 0));
     },
     async entry(id, live) {
-      if (!/^[0-9a-f]{12}$/.test(id)) return null;
-      const text = await readFile(join(base, `${id}.json`), "utf8").catch(() => null);
-      return text === null ? null : seen(JSON.parse(text) as HistoryEntry, live);
+      const e = await read(id);
+      return e && seen(e, live);
     },
   };
 }

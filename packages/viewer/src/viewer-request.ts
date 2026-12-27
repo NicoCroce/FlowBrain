@@ -594,8 +594,56 @@ export const REQUEST_JS = String.raw`
     if (x.error) return '<p class="fd-msg error">' + esc(x.error) + "</p>";
     if (!d) return '<p class="fd-note">' + L("Reading it…", "Leyéndolo…") + "</p>";
     var cards = (d.asked || []).map(function (a) { return "<li><code>" + esc(a.name) + "</code>" + (a.context ? '<p class="rq-added"><b>' + L("You added: ", "Agregaste: ") + "</b>" + esc(a.context) + "</p>" : "") + "</li>"; });
-    return (d.error ? '<p class="fd-msg error">' + esc(said(d.error)) + "</p>" : "") + htmlTalk(d, cards.length ? cards : ["<li>" + esc(d.label) + "</li>"], true, null, whatChanged(d) + endedHtml(d)) +
+    return (d.error ? '<p class="fd-msg error">' + esc(said(d.error)) + "</p>" : "") + htmlTalk(d, cards.length ? cards : ["<li>" + esc(d.label) + "</li>"], true, null, rulesHtml(d) + whatChanged(d) + decideHtml(d) + endedHtml(d)) +
       '<p class="fd-note">' + (typeof d.costUsd === "number" ? L("Cost: ", "Costo: ") + dollars(d.costUsd) + ". " : "") + (d.usedModel ? L("Model: ", "Modelo: ") + esc(modelName(String(d.usedModel))) + ". " : "") + "</p>";
+  }
+  // ---------- What a request changed, for a person to accept or take back ----------
+  // SURE: the request whose discard waits for a second click. DECIDING: the one being written.
+  var SURE = "", DECIDING = "", DERR = {};
+  var toReview = function () { return (HIST || []).filter(function (x) { return x.review === "pending"; }); };
+  function whyNot(m) {
+    var a = /^changed again since that request: ([^]*)$/.exec(m), b = /^these files can only be taken back by hand: ([^]*)$/.exec(m);
+    return a ? L(m, "Volvieron a cambiar después de ese pedido: " + a[1]) + L(". Nothing was touched: discard first the newer request, or take it back by hand.", ". No se tocó nada: descartá primero el pedido más nuevo, o deshacelo a mano.")
+      : b ? L(m, "Estos archivos solo se pueden deshacer a mano: " + b[1]) : m === "an agent is working: discard it when it finishes" ? L(m, "hay un agente trabajando: descartalo cuando termine") : m;
+  }
+  function decide(id, state) {
+    if (DECIDING) return;
+    DECIDING = id; SURE = ""; delete DERR[id]; paint();
+    call("/api/agent/history/decide", { id: id, state: state }).then(function (j) {
+      DECIDING = ""; ENTRY[id] = { d: j.entry };
+      if (j.error) DERR[id] = j.error;
+      (HIST || []).forEach(function (x) { if (x.id === id) x.review = j.entry.review.state; });
+      paint();
+      // The rules, the tests and the numbers of every screen are others now.
+      if (state === "discarded" && !j.error) reloadOnly();
+    }, function (e) { DECIDING = ""; DERR[id] = whyNot(e.message); paint(); });
+  }
+  function decideHtml(d) {
+    var r = d.review, own = (d.touched || []).filter(function (f) { return f.own; }), hand = own.filter(function (f) { return !f.undo; });
+    if (!r) return "";
+    var b = function (action, text, cls) { return '<button type="button" class="button' + (cls || "") + '" data-action="' + action + '" data-k="' + esc(d.id) + '"' + (DECIDING ? " disabled" : "") + ">" + text + "</button>"; };
+    var WHY = { secret: L("it has what may be a secret, which is not kept", "tiene lo que puede ser un secreto, y eso no se guarda"), long: L("its diff is too long", "su diff es demasiado largo"), ignored: L("git ignores it", "git lo ignora"), binary: L("it is binary", "es binario") };
+    var err = DERR[d.id] ? '<p class="fd-msg error" role="alert">' + esc(DERR[d.id]) + "</p>" : "";
+    if (r.state === "discarded") return '<section class="rq-decide"><p>↩ ' + L("You discarded it: its files are as they were before.", "Lo descartaste: sus archivos quedaron como estaban antes.") + "</p>" + err + "</section>";
+    var news = own.filter(function (f) { return f.state === "added"; }).length, rest = own.length - news;
+    var discard = hand.length ? "" : SURE === d.id
+      ? '<div role="alert"><p>' + L("This ", "Esto ") + [news ? L("deletes ", "borra ") + pl(news, ["new file", "new files", "archivo nuevo", "archivos nuevos"]) : "", rest ? L("undoes what it changed in ", "deshace lo que cambió en ") + pl(rest, ["file", "files", "archivo", "archivos"]) : ""].filter(Boolean).join(L(" and ", " y ")) + L(". What you had changed yourself stays.", ". Lo que habías cambiado vos queda.") + "</p>" + '<div class="fd-action">' + b("decide-discard", L("Yes, discard", "Sí, descartar"), " pri") + b("decide-no", L("Cancel", "Cancelar")) + "</div></div>"
+      : b("decide-sure", L("Discard", "Descartar"));
+    return '<section class="rq-decide">' + (r.state === "accepted" ? "<p>✔ " + L("You accepted it. It is still uncommitted if you did not commit it.", "Lo aceptaste. Sigue sin commitear si no lo commiteaste.") + "</p>" : SURE === d.id ? "" : "<p><b>" + L("Does it stay?", "¿Queda?") + "</b></p>") +
+      '<div class="fd-action">' + (r.state === "accepted" || SURE === d.id ? "" : b("decide-accept", DECIDING === d.id ? L("Saving…", "Guardando…") : L("Accept", "Aceptar"), " pri")) + discard + "</div>" +
+      (hand.length ? '<p class="fd-note">' + L("It can only be discarded by hand: ", "Solo se puede descartar a mano: ") + hand.map(function (f) { return "<code>" + esc(f.path) + "</code> (" + (WHY[f.fixed] || L("it is from before this version", "es de antes de esta versión")) + ")"; }).join(", ") + ".</p>" : "") + err + "</section>";
+  }
+  // The rules it was about, with whether their tests notice when they break: that is what says if the test is any good.
+  function rulesHtml(d) {
+    var S = window.specsBrain, xs = d.rules || [];
+    if (!xs.length || !S || !S.verdict) return "";
+    var rows = xs.map(function (x) { return S.verdict(x.brain, x.feature, x.rule); });
+    return '<section class="rq-answer"><h5>' + L("The rules, and what their tests are worth", "Las reglas, y cuánto valen sus tests") + '</h5><ul class="rq-asked">' + rows.map(function (h, i) { return "<li>" + (h || "<code>" + esc(xs[i].rule) + "</code> " + L("(it is no longer in the page)", "(ya no está en la página)")) + "</li>"; }).join("") + "</ul></section>";
+  }
+  function htmlPending() {
+    var xs = toReview();
+    if (!xs.length) return "";
+    return '<section class="rq-review rq-pending"><h3>' + L("What the agent changed", "Lo que cambió el agente") + ' <span class="chip">' + num(xs.length) + '</span></h3><p class="fd-note">' + L("Look at each request and say if it stays. Accepting commits nothing.", "Mirá cada pedido y decí si queda. Aceptar no commitea nada.") + "</p>" + xs.map(entryRow).join("") + "</section>";
   }
   function htmlHistory() {
     if (!ED) return '<p class="fd-note">' + L("The history needs the served viewer: this page was opened as a file.", "El historial necesita el visor servido: esta página se abrió como archivo.") + "</p>";
@@ -603,15 +651,20 @@ export const REQUEST_JS = String.raw`
     if (!HIST) return '<p class="fd-note">' + L("Reading the history…", "Leyendo el historial…") + "</p>";
     if (!KEPT) return '<p class="fd-note">' + L("This machine has no user folder to keep it in.", "Esta máquina no tiene una carpeta de usuario donde guardarlo.") + "</p>";
     if (!HIST.length) return '<p class="fd-note">' + L("Nothing yet. From now on, each request to the agent is kept here: what you asked, what it answered, the files it changed and the commits.", "Todavía no hay nada. Desde ahora, cada pedido al agente queda acá: qué pediste, qué respondió, qué archivos cambió y los commits.") + "</p>";
-    var day = "", STATE = { interrupted: [L("Cut short", "Se cortó"), "no"] };
+    var day = "";
     return '<p class="fd-note">' + L("It is kept on this machine, outside the project.", "Se guarda en esta máquina, fuera del proyecto.") + "</p>" + HIST.map(function (x) {
-      var d = dayOf(x.created), head = d !== day ? '<h3 class="rq-day">' + esc(d) + "</h3>" : "", s = STATE[x.status] || status(x.status), own = x.files.filter(function (f) { return f.own; }).length, type = def(x.type);
+      var d = dayOf(x.created), head = d !== day ? '<h3 class="rq-day">' + esc(d) + "</h3>" : "";
       day = d;
+      return head + entryRow(x);
+    }).join("");
+  }
+  // A request of the history, folded: the same in the history and in what waits for a decision.
+  function entryRow(x) {
+      var STATE = { interrupted: [L("Cut short", "Se cortó"), "no"] }, KEEP = { pending: [L("To review", "A revisar"), "missing"], accepted: [L("Accepted", "Aceptado"), "ok"], discarded: [L("Discarded", "Descartado"), "na"] }[x.review], s = STATE[x.status] || status(x.status), own = x.files.filter(function (f) { return f.own; }).length, type = def(x.type);
       var what = x.asked.length === 1 ? x.asked[0] : x.asked.length ? pl(x.asked.length, type && type.unit ? type.unit : ["item", "items", "ítem", "ítems"]) : x.label;
-      return head + '<details class="rq-entry" data-fold="h:' + esc(x.id) + '"' + (FOLDS["h:" + x.id] ? " open" : "") + '><summary><span class="rq-entry-top"><b>' + esc(type ? nameOf(x.type) : x.label) + '</b><span class="fd-state ' + s[1] + '">' + s[0] + "</span></span>" +
+      return '<details class="rq-entry" data-fold="h:' + esc(x.id) + '"' + (FOLDS["h:" + x.id] ? " open" : "") + '><summary><span class="rq-entry-top"><b>' + esc(type ? nameOf(x.type) : x.label) + '</b><span class="fd-state ' + s[1] + '">' + s[0] + "</span>" + (KEEP ? '<span class="fd-state ' + KEEP[1] + '">' + KEEP[0] + "</span>" : "") + "</span>" +
         '<span class="rq-entry-what">' + esc(what) + (x.batch && x.batch.of > 1 ? " · " + L("batch " + x.batch.n + " of " + x.batch.of, "tanda " + x.batch.n + " de " + x.batch.of) : "") + "</span>" +
         "<small>" + hourOf(x.created) + (x.total ? " · " + figures(x.resolved, x.total - x.resolved) : "") + (x.finished ? " · " + L(plural(own, "file edited", "files edited"), plural(own, "archivo editado", "archivos editados")) + " · " + (x.commits ? plural(x.commits, "commit", "commits") : L("no commits", "sin commits")) : "") + "</small></summary>" + (FOLDS["h:" + x.id] ? '<div class="rq-entry-body">' + entryHtml(x.id) + "</div>" : "") + "</details>";
-    }).join("");
   }
   // The steps come from the server in English: what it did with each thing, in the viewer's language.
   var DID = [["Not allowed: ", "Not allowed", "No se le permitió"], ["Runs: ", "Ran", "Corrió"], ["Reads ", "Read", "Leyó"], ["Edits ", "Edited", "Editó"], ["Writes ", "Wrote", "Escribió"], ["Searches ", "Searched", "Buscó"]];
@@ -839,7 +892,7 @@ export const REQUEST_JS = String.raw`
   // waits for a decision. The button adds the first and the last: what waits for the person.
   function counts() {
     var liveItem = inBatches(), working = E.items.filter(function (x) { return liveItem[x.type + "|" + keyOf(x)]; }).length;
-    return { request: E.items.length - working, working: working, review: byReview().n, history: HIST ? HIST.length : null };
+    return { request: E.items.length - working, working: working, review: byReview().n + toReview().length, history: HIST ? HIST.length : null };
   }
   function htmlStages(c) {
     var et = { request: L("To request", "Por pedir"), working: L("Working", "Trabajando"), review: L("To review", "A revisar"), history: L("History", "Historial") };
@@ -944,8 +997,10 @@ export const REQUEST_JS = String.raw`
   // "To review": what each type puts (the drafts, the rules to decide).
   function htmlReview(rv) {
     var con = rv.types.filter(function (x) { return x.html; });
-    if (!con.length) return '<p class="fd-note">' + L("Nothing to review. What the agent leaves for you to decide (drafts, rules the code doesn't fulfill) shows here.", "No hay nada para revisar. Acá aparece lo que el agente te deja para decidir (borradores, reglas que el código no cumple).") + "</p>";
-    return con.map(function (x) {
+    var pend = htmlPending();
+    if (!con.length && pend) return pend;
+    if (!con.length) return '<p class="fd-note">' + L("Nothing to review. What the agent leaves for you to decide (what it changed, drafts, rules the code doesn't fulfill) shows here.", "No hay nada para revisar. Acá aparece lo que el agente te deja para decidir (lo que cambió, borradores, reglas que el código no cumple).") + "</p>";
+    return pend + con.map(function (x) {
       return '<section class="rq-review" data-type="' + esc(x.type) + '">' + (con.length > 1 ? "<h3>" + esc(nameOf(x.type)) + ' <span class="chip">' + num(x.n) + "</span></h3>" : "") + x.html + "</section>";
     }).join("");
   }
@@ -1123,8 +1178,10 @@ export const REQUEST_JS = String.raw`
   function actionName(b) {
     var action = b.getAttribute("data-action"), k = b.getAttribute("data-k");
     if (action === "panel") { openItem(!E.panel); return; }
-    if (action === "stage") { if (k === "history") readHistory(); if (STAGES.indexOf(k) >= 0) { E.stage = k; E.notices = []; save(); paint(); var p = elem("request-panel"); if (p && typeof p.scrollTop === "number") p.scrollTop = 0; } return; }
+    if (action === "stage") { if (k === "history" || k === "review") readHistory(); if (k === "review" && window.specsBrain && window.specsBrain.peek) window.specsBrain.peek(paint); if (STAGES.indexOf(k) >= 0) { E.stage = k; E.notices = []; save(); paint(); var p = elem("request-panel"); if (p && typeof p.scrollTop === "number") p.scrollTop = 0; } return; }
     if (action === "history") { openHistory(k); return; }
+    if (action === "decide-sure" || action === "decide-no") { SURE = action === "decide-sure" ? k : ""; paint(); return; }
+    if (action === "decide-accept" || action === "decide-discard") { decide(k, action === "decide-accept" ? "accepted" : "discarded"); return; }
     if (action === "close-panel") { openItem(false); return; }
     if (action === "locate") { locate(b.getAttribute("data-type"), b.getAttribute("data-k")); return; }
     if (action === "remove") { remove(b.getAttribute("data-type"), k); return; }
@@ -1211,6 +1268,8 @@ export const REQUEST_JS = String.raw`
   };
   restoreView();
   paint();
+  // How many requests wait for a decision is said from the start, in the button.
+  if (ED && AG) setTimeout(readHistory, 0);
   startResize();
   startTips();
   update();

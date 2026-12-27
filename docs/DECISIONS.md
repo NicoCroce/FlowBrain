@@ -2168,3 +2168,11 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Vale para los tests que ya había** («Pedir cómo comprobar N») y para los nuevos, que se comprueban solos con los límites de la dec. 426. Si cambian el código o el test, el resultado se da por viejo.
    - **Los resultados son de esta máquina,** como los de la última corrida; `breaks` va en la página, con el repo. Una versión anterior de FlowBrain no lee una página que los tenga.
    - **Queda afuera:** un repo sin git, una regla que se rompe en un repo y se prueba en otro (lo avisa), y ver los resultados por el MCP o la consola.
+428. **2026-12-27 · Lo que cambia el agente se revisa por pedido: se acepta o se descarta.** Los cambios quedaban sueltos en la carpeta, mezclados con los de la persona, y para saber si servían había que juntar la regla, el test y el resultado a mano. Pedido del usuario, para todo lo que hace la IA.
+   - **«Lo que cambió el agente», en «A revisar» del panel.** Cada pedido junta las reglas con si su test avisa (dec. 427), los archivos con su diff, y «Aceptar» o «Descartar». Suma en el número del botón «Agente». Vale para todos los pedidos que escriben: tests, especificaciones, contratos, fidelidad y código. Los borradores ya tenían su revisión y no se repiten.
+   - **Descartar deshace solo lo del agente:** lo que la persona ya tenía sin commitear queda, también en el mismo archivo. Saca además los tests y las roturas que se anotaron en la página de la regla, y reindexa. Pide un segundo clic.
+   - **Todo o nada, y nunca encima de algo posterior:** si un archivo volvió a cambiar en esas líneas, no se toca ninguno y dice cuál. Tampoco se descarta mientras trabaja un agente.
+   - **Lo que no se puede deshacer desde acá se dice, con el motivo:** un posible secreto (no se guarda), un diff muy largo, un binario o un archivo que git ignora. Se acepta igual.
+   - **Aceptar no commitea nada:** deja dicho que una persona lo miró.
+   - **De paso:** «Cambió en los repos» omitía un archivo que ya estaba sin commitear y el agente volvía a editar. Ahora sale de comparar el antes y el después.
+   - **Queda afuera:** aceptar o descartar una regla o un archivo suelto de un pedido, y los pedidos hechos antes de esta versión, que no guardaron lo necesario.

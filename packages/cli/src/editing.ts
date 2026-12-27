@@ -69,6 +69,8 @@ export interface EditResult {
   /** `external`: how many calls of that service share the base, and so changed with this one. */
   calls?: number;
   message: string;
+  /** `results`: the page before and after, for the history of the request. It never leaves the server. */
+  was?: { path: string; before: string; after: string };
 }
 
 const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
@@ -241,9 +243,9 @@ export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
     if (ed.type === "decision" && (typeof ed.id !== "string" || (ed.decision !== null && typeof ed.decision !== "string"))) throw invalid("the rule id is missing, or the decision is not text");
     if (ed.type === "break" && [ed.id, ed.file, ed.find, ed.replace].some((x) => typeof x !== "string")) throw invalid("the rule id is missing, or what it changes");
     const target = await pathInside(c.root, n.page);
-    let r: { content: string; change: boolean };
+    let r: { content: string; change: boolean }, previous = "";
     try {
-      const previous = await readFile(target, "utf8");
+      previous = await readFile(target, "utf8");
       r = ed.type === "break" ? removeBreak(n.page, previous, ed.id, ed) : ed.type === "results" ? annotateResults(n.page, previous, ed.items) : decideFinding(n.page, previous, ed.id, ed.decision);
     } catch (err) {
       throw new QueryError("invalid_parameter", (err as Error).message);
@@ -252,7 +254,7 @@ export async function edit(registry: Registry, ed: Edit): Promise<EditResult> {
       await writeAtomic(target, r.content);
       await compileDirWithViewer(c.root);
     }
-    return { written: rel(target), change: r.change, missingReindex: false, message: !r.change ? "Nothing changed: it was already like that." : ed.type === "results" ? `Results recorded in ${c.name}.` : ed.type === "break" ? `Removed in ${c.name}: the tests are no longer checked with it.` : `Decision saved in ${c.name}.` };
+    return { ...(ed.type === "results" && r.change ? { was: { path: target, before: previous, after: r.content } } : {}), written: rel(target), change: r.change, missingReindex: false, message: !r.change ? "Nothing changed: it was already like that." : ed.type === "results" ? `Results recorded in ${c.name}.` : ed.type === "break" ? `Removed in ${c.name}: the tests are no longer checked with it.` : `Decision saved in ${c.name}.` };
   }
 
   if (ed.type === "manual") {

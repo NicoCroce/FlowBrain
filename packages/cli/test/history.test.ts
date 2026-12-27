@@ -103,6 +103,46 @@ describe("the history of the requests", () => {
     expect(e.touched.map((f) => f.path)).toEqual(["src/b.ts"]);
   });
 
+  it("a request is accepted, or taken back whole: never the person's work, nor over what changed later", async () => {
+    const h = createHistory(join(project, ".flowbrain"), env)!, text = (p: string) => readFile(join(project, p), "utf8").catch(() => null);
+    await put("src/r.ts", "1\n2\n3\n4\n5\n6\n7\n8\n9\n"); git("add", "-A"); git("commit", "-qm", "r");
+    // Uncommitted, of the person.
+    await put("src/r.ts", "MINE\n2\n3\n4\n5\n6\n7\n8\n9\n");
+    const page = ".flowbrain/shop/product/feat-r.md";
+    await put(page, "a\nb\n");
+    const asks = async (id: string, work: () => Promise<void>, edited: string[], after?: () => Promise<void>) => {
+      const t = job({ id }), trace = await h.begin(t, project, [project]);
+      await work(); await trace.end(edited.map((x) => join(project, x))); await after?.();
+      await h.save({ ...t, status: "finished", finished: Date.now() });
+      return (await h.entry(id, NONE))!;
+    };
+    const agents = "MINE\n2\n3\n4\n5\n6\n7\n8\nAGENT\n";
+    const one = await asks("111111111111", async () => { await put("src/r.ts", agents); await put("src/r.test.ts", "t\n"); await put("src/other.ts", "someone else\n"); }, ["src/r.ts", "src/r.test.ts"], async () => {
+      await put(page, "a\nb\nc\n"); await h.wrote("111111111111", project, join(project, page), "a\nb\n", "a\nb\nc\n");
+    });
+    expect(one.review).toEqual({ state: "pending" });
+    expect((await h.list(NONE)).find((x) => x.id === one.id)!.review).toBe("pending");
+    // It changed again in the same lines: nothing is touched, and it says which.
+    await put("src/r.ts", "MINE\n2\n3\n4\n5\n6\n7\n8\nLATER\n");
+    await expect(h.decide(one.id, "discarded", NONE)).rejects.toThrow(/changed again.*src\/r\.ts/);
+    expect(await text("src/r.test.ts")).toBe("t\n");
+    await put("src/r.ts", agents);
+    const before = await gitFolder();
+    expect((await h.decide(one.id, "discarded", NONE)).review!.state).toBe("discarded");
+    expect([await text("src/r.ts"), await text("src/r.test.ts"), await text("src/other.ts"), await text(page)]).toEqual(["MINE\n2\n3\n4\n5\n6\n7\n8\n9\n", null, "someone else\n", "a\nb\n"]);
+    expect(await gitFolder()).toBe(before);
+    await expect(h.decide(one.id, "accepted", NONE)).rejects.toThrow(/already discarded/);
+    // Its diff is not whole here: it can be accepted, not taken back.
+    const two = await asks("222222222222", () => put("src/k.ts", `const k = "${KEY}";\n`), ["src/k.ts"]);
+    expect(two.touched[0]).toMatchObject({ fixed: "secret" });
+    await expect(h.decide(two.id, "discarded", NONE)).rejects.toThrow(/by hand: src\/k\.ts/);
+    expect((await h.decide(two.id, "accepted", NONE)).review!.state).toBe("accepted");
+    // Nothing of its own, or only drafts: there is nothing to decide here.
+    expect((await asks("333333333333", () => put("src/x.ts", "x\n"), [])).review).toBeUndefined();
+    expect((await asks("444444444444", () => put(".flowbrain/shop/_drafts/product/feat-d.md", "x\n"), [".flowbrain/shop/_drafts/product/feat-d.md"])).review).toBeUndefined();
+    git("add", "-A"); git("commit", "-qm", "end");
+  });
+
   it("without git it says that it could not compare, and keeps the rest", async () => {
     const loose = join(dir, "loose"); await mkdir(join(loose, ".flowbrain"), { recursive: true });
     const h = createHistory(join(loose, ".flowbrain"), env)!, t = job({ id: "cccccccccccc" });

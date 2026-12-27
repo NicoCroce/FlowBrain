@@ -1479,6 +1479,16 @@ export const SPECS_JS = String.raw`
       typed: typed,
       listen: function (f) { TOLD.push(f); }
     },
+    // One rule and whether its tests notice when it breaks, for the review of a request. null if the pages do not have it.
+    verdict: function (brain, feature, rule) {
+      var ef = findRule(brain + "/" + feature + "|" + rule);
+      if (!ef) return null;
+      var st = ruleState(ef[0], ef[1]), p = proofState(ef[1], ef[0]), xs = proofsOf(ef[1], ef[0]);
+      var says = { caught: ["sp-well", L("Its test notices when it breaks", "Su test avisa cuando se rompe")], missed: ["sp-wrong", L("It can break and its test doesn't notice", "Se puede romper y su test no avisa")], not_reached: ["sp-wrong", L("Its test never runs this code", "Su test no ejecuta este código")], pending: ["sp-untested", L("Not checked yet whether its test notices", "Falta comprobar si su test avisa")], unknown: ["sp-untested", L("Couldn't be known whether its test notices", "No se pudo saber si su test avisa")], unwritten: ["ch-soft", L("Nobody said how to check its test", "Nadie dijo cómo comprobar su test")] }[p];
+      return '<a href="#/specs/' + encodeURIComponent(ef[1].id) + '">' + esc(ef[0].text) + '</a> <span class="fd-state ' + st[0] + '">' + st[1] + "</span>" + (says ? '<br><small class="' + says[0] + '">' + says[1] + "</small>" : "") + (xs.length ? "<ul>" + xs.map(function (x) { return "<li><small>" + (x.r && !x.r.old ? VERDICT[x.r.verdict][1] + " " : "· ") + L("If broken like this: ", "Si se rompe así: ") + esc(x.b.what) + "</small></li>"; }).join("") + "</ul>" : "");
+    },
+    // The last results, for another screen, without drawing this one.
+    peek: function (done) { if (ED && typeof fetch === "function") api("").then(function (r) { if (r && r.state) { RUN = r; ITEMS = null; PRODUCT = choose(build()); done(); } }, function () { /* without results, it says what the pages say */ }); },
     // Whether there are use cases to join a card's loose pieces to: its feature has some, in any brain.
     canLink: function (id) { return PRODUCT.some(function (P) { return P.cases.length > 0 && P.cards.some(function (f) { return f.id === id; }); }); },
     // The same view inside another screen: one feature, or only one of its use cases (key). false if there is nothing to show.

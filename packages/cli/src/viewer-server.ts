@@ -153,23 +153,24 @@ export function createProjectViewer(folder: string, options: { token?: string; a
     queue = r.catch(() => undefined);
     return r;
   };
+  const reindex = async (name: string): Promise<void> => {
+    await inQueue(async () => {
+      const c = (await readRegistry(folder)).brain(name);
+      if (c) {
+        await applyBrain(c);
+        withoutApply.delete(name);
+      }
+    });
+    // The tests that were written count in the changes in view from now on, without waiting for the next reading.
+    await changes.projectChanged();
+  };
   // The requests the page sends to the agent (Specifications and Unassigned screens). What the agent resolves is noted through
   // the same edit queue, and when a batch finishes the brain's index is updated.
   const agent = options.agent ?? createAgent(() => readRegistry(folder), {
     history: createHistory(folderReal),
     ...(options.findAgents ? { found: acpAgents(() => dirname(folderReal)) } : {}),
     apply: async (ed) => inQueue(async () => edit(await readRegistry(folder), ed)),
-    reindex: async (name) => {
-      await inQueue(async () => {
-        const c = (await readRegistry(folder)).brain(name);
-        if (c) {
-          await applyBrain(c);
-          withoutApply.delete(name);
-        }
-      });
-      // The tests it wrote count in the changes in view from now on, without waiting for the next reading.
-      await changes.projectChanged();
-    },
+    reindex: (name) => reindex(name),
     newTests: (brains, what) => specs.again(brains, what),
   });
   // The agents are looked for from the start, so the first page already has them. It never waits long for a slow one.
@@ -303,6 +304,7 @@ export function createProjectViewer(folder: string, options: { token?: string; a
           // "Needs no test" also counts in the changes that reach the rule.
           if (ed.type === "manual" && r.change) await changes.marksChanged();
           if (r.missingReindex) withoutApply.add(ed.brain);
+          delete r.was;
           return { ...r, unapplied: [...withoutApply].sort() };
         }),
       };
@@ -315,6 +317,18 @@ export function createProjectViewer(folder: string, options: { token?: string; a
       const e = await agent.history?.entry(url.searchParams.get("id") ?? "");
       if (!e) throw new ErrorHttp(404, "that request is not in the history");
       return { json: e };
+    }
+    // A person looked at what a request changed: it stays, or it is taken back and the index with it.
+    if (req.method === "POST" && url.pathname === "/api/agent/history/decide") {
+      const b = await bodyJson(req), state = b["state"];
+      if (!agent.history) throw new ErrorHttp(404, "that request is not in the history");
+      if (typeof b["id"] !== "string" || (state !== "accepted" && state !== "discarded")) throw new ErrorHttp(400, "id and state (accepted or discarded) are missing");
+      const e = await inQueue(() => agent.history!.decide(b["id"] as string, state));
+      let error: string | undefined;
+      if (state === "discarded") {
+        for (const name of e.brains) await reindex(name).catch((x: Error) => { error = `it was discarded, but ${name} could not be reindexed: ${x.message.split("\n")[0]}`; });
+      }
+      return { json: { entry: e, ...(error ? { error } : {}) } };
     }
     if (req.method === "POST" && url.pathname === "/api/agent/run") {
       // A batch: rules to test (Specifications, `type` test or no type), files to assign (Unassigned),

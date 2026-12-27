@@ -1114,7 +1114,7 @@ export interface Agent {
   cancel(id: string): Job | null;
   cancelRun(id: string): Job[] | null;
   /** What was asked before, or `null` if it is not kept. */
-  history: { list(): Promise<HistorySummary[]>; entry(id: string): Promise<HistoryEntry | null> } | null;
+  history: { list(): Promise<HistorySummary[]>; entry(id: string): Promise<HistoryEntry | null>; decide(id: string, state: "accepted" | "discarded"): Promise<HistoryEntry> } | null;
 }
 
 /** The branch a clone has active, or `null` (a detached HEAD, or it is not a git repo). */
@@ -1353,8 +1353,14 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
         ready();
       });
     });
-    await trace?.end(edited).catch(() => {});
+    const seen = (await trace?.end(edited).catch(() => null)) ?? null;
     for (const r of repos) {
+      if (seen) {
+        // By what each file had before and has now: one that was already uncommitted and it edited again is here too.
+        const at = toPosix(relative(cwd, r)), files = seen.map((f) => f.path).filter((f) => !at || f.startsWith(`${at}/`)).map((f) => (at ? f.slice(at.length + 1) : f)).sort();
+        if (files.length) t.changes.push({ repo: at || r, files });
+        continue;
+      }
       const beforeRepo = before.get(r), after = gitStatus(r);
       if (!beforeRepo || !after) continue;
       const fresh = [...after].filter((x) => !beforeRepo.has(x)).sort();
@@ -1422,7 +1428,8 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       }));
       try {
         if (!options.apply) throw new Error("the server cannot write the pages");
-        await options.apply({ type: "results", brain: brain, feature: feature, items });
+        const { was } = ((await options.apply({ type: "results", brain: brain, feature: feature, items })) ?? {}) as { was?: { path: string; before: string; after: string } };
+        if (was) await options.history?.wrote(t.id, dirname((await registry()).folder), was.path, was.before, was.after);
         t.results.push(...rs);
       } catch (e) {
         for (const r of rs) t.noResult.push({ brain: r.brain, feature: r.feature, rule: r.rule, reason: `could not record it: ${(e as Error).message}` });
@@ -1880,7 +1887,11 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     },
     list: () => jobs.slice().reverse(),
     runs: () => batches.slice().reverse(),
-    history: options.history ? { list: () => options.history!.list(liveIds()), entry: (id) => options.history!.entry(id, liveIds()) } : null,
+    history: options.history ? { list: () => options.history!.list(liveIds()), entry: (id) => options.history!.entry(id, liveIds()), decide: async (id, state) => {
+      // An agent may be reading or writing those same files.
+      if (state === "discarded" && jobs.some((x) => x.status === "running")) throw new QueryError("invalid_parameter", "an agent is working: discard it when it finishes");
+      return options.history!.decide(id, state, liveIds());
+    } } : null,
     cancel(id) {
       const t = jobs.find((x) => x.id === id);
       if (!t || !live(t)) return t ?? null;

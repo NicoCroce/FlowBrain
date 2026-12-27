@@ -609,6 +609,39 @@ describe("the history of the requests (dec. 415)", () => {
     expect(p).toContain("✔ Resolved by the agent · file assigned");
   });
 
+  it("what a request changed waits for a person: it is accepted, or discarded after a second yes, and an error says what to do", async () => {
+    const line = { ...LINE, review: "pending" }, own = { path: "src/a.test.ts", state: "added", own: true, patch: "@@ -0,0 +1 @@\n+x\n", undo: { top: "/x", head: "h" } };
+    const whole = { ...WHOLE, touched: [own, { ...own, path: "src/b.ts", state: "edited" }], commits: [], review: { state: "pending" } }, sent: unknown[] = [];
+    let fails = true;
+    const v = mount({ agent: true, fetch: (url, init) => {
+      if (url === "/api/agent/history/decide") {
+        const b = JSON.parse(String((init as { body?: string }).body)) as { state: string }; sent.push(b);
+        return Promise.resolve(fails && b.state === "discarded" ? { ok: false, status: 400, json: () => Promise.resolve({ error: "changed again since that request: src/b.ts" }) } : { ok: true, json: () => Promise.resolve({ entry: { ...whole, review: { state: b.state } } }) });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(url.startsWith("/api/agent/history/entry") ? whole : url === "/api/agent/history" ? { kept: true, entries: [{ ...line }] } : { jobs: [], runs: [] }) });
+    } });
+    registerLocal(v.P);
+    const tick = () => new Promise((r) => setTimeout(r, 10));
+    await tick();
+    // The button says it without opening anything.
+    expect(v.tray()).toContain("2 to review");
+    v.touch({ "data-action": "history", "data-k": LINE.id }); await tick();
+    v.touch({ "data-action": "stage", "data-k": "review" }); await tick();
+    expect(v.panel()).toContain("What the agent changed");
+    expect(v.panel()).toContain("Does it stay?");
+    v.touch({ "data-action": "decide-sure", "data-k": LINE.id });
+    expect(v.panel()).toContain("deletes 1 new file and undoes what it changed in 1 file");
+    expect(sent).toEqual([]);
+    v.touch({ "data-action": "decide-discard", "data-k": LINE.id }); await tick();
+    expect(v.panel()).toContain("changed again since that request: src/b.ts. Nothing was touched");
+    fails = false;
+    v.touch({ "data-action": "decide-accept", "data-k": LINE.id }); await tick();
+    expect(sent).toEqual([{ id: LINE.id, state: "discarded" }, { id: LINE.id, state: "accepted" }]);
+    expect(v.tray()).toContain("1 to review");
+    v.touch({ "data-action": "stage", "data-k": "history" }); await tick();
+    expect(v.panel()).toContain("You accepted it");
+  });
+
   it("says when there is nothing yet, when it was cut short and when nothing changed", async () => {
     expect((await open([])).panel()).toContain("Nothing yet. From now on");
     const v = await open([{ ...LINE, status: "interrupted", finished: undefined }], { ...WHOLE, status: "interrupted", compared: false, touched: [], commits: [], outcomes: undefined });
