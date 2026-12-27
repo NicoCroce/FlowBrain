@@ -85,6 +85,12 @@ describe.skipIf(process.platform === "win32")("whether the tests notice when a r
     expect(await stampOf(y, y.breaks[0]!)).not.toBe(of);
   }, 60_000);
 
+  it("stops at once if running in the copy reaches the person's dependencies", async () => {
+    await w("packages/app/src/install.test.js", 'const fs = require("fs"), at = fs.realpathSync("node_modules/.bin");\nit("installs", () => { fs.writeFileSync(at + "/other", "x"); });\n');
+    await expect(check([x("installs", "install.test.js", ["installs"], b("app/src/orders.js", "a > b", "a < b"))])).rejects.toThrow(/install them again/);
+    await rm(join(app, "node_modules/.bin/other")); await rm(join(app, "src/install.test.js"));
+  }, 60_000);
+
   it("stops when it is cancelled and leaves no copy", async () => {
     const seen: string[] = [];
     const p = prove([x("company", "orders.test.js", ["only those of the company"], b("app/src/orders.js", "x.company === c", "true"))], { dir: join(dir, "copies"), planOptions: () => ({ out: "" }), onResult: (k) => void seen.push(k) });

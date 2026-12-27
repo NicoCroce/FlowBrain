@@ -289,7 +289,8 @@ describe.skipIf(!posix)("runTests", () => {
   it("custom: reads a JUnit XML the command left, with files relative to the repo", async () => {
     await w(
       "runner.js",
-      `require("fs").writeFileSync("junit.xml", ${JSON.stringify(`<?xml version="1.0"?><testsuites><testsuite name="s" file="${dir}/tests/FooTest.php">
+      // Running the tests never installs: in a copy, whose dependencies are links, it would write over the person's.
+      `if (process.env.pnpm_config_verify_deps_before_run !== "false" || process.env.UV_NO_SYNC !== "1") process.exit(9);\nrequire("fs").writeFileSync("junit.xml", ${JSON.stringify(`<?xml version="1.0"?><testsuites><testsuite name="s" file="${dir}/tests/FooTest.php">
 <testcase name="test_ok" classname="Foo" file="${dir}/tests/FooTest.php" time="0.1"/>
 <testcase name="test_bad" classname="Foo" file="${dir}/tests/FooTest.php"><failure message="Failed &amp;lt; asserting" type="X">trace here</failure></testcase>
 <testcase name="test_skip" classname="Foo" file="${dir}/tests/FooTest.php"><skipped/></testcase>

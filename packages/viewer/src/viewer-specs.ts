@@ -463,6 +463,12 @@ export const SPECS_JS = String.raw`
   function nodeHtml(state) {
     return window.testsNode ? window.testsNode(state, NODEST, function (text) { return '<button type="button" class="button" data-action="run-node">' + text + "</button>"; }) : "";
   }
+  // Why a run gave nothing, in the viewer's language; what is not known goes as it came.
+  function whyRun(w) {
+    var m = /^the runner ended \(exit code ([^)]*)\) without leaving results/.exec(w), none = /^the runner ran no tests/.test(w);
+    return m ? L("The program that runs them stopped before starting (code " + m[1] + "). The reason is in the output, below.", "El programa que los corre se cortó antes de empezar (código " + m[1] + "). El motivo está en la salida, abajo.")
+      : none ? L(w, "El programa que los corre no encontró ninguno de estos tests con su configuración.") : w === "cancelled" ? L("It was canceled.", "Se canceló.") : w;
+  }
   function runBar() {
     if (!ED) return "";
     var s = RUN && RUN.state, left, buttons = "";
@@ -477,7 +483,8 @@ export const SPECS_JS = String.raw`
       if (!s || s.status === "never") left = L("The tests of these rules have not been run on this machine yet", "Los tests de estas reglas todavía no se corrieron en esta máquina");
       else {
         var when = s.finished ? new Date(s.finished).toLocaleString(window.brainI18n && window.brainI18n.lang === "es" ? "es" : "en") : "";
-        left = L("Run ", "Corridos ") + esc(when) + L(" on the code on disk (", " sobre el código en disco (") + esc(RUN.brains.join(", ")) + "): " +
+        if (s.status === "failed" && !s.passed && !s.failed && !s.skipped) left = '<span class="sp-wrong">' + L("The tests did not get to run", "Los tests no llegaron a correr") + "</span> · " + esc(when) + " (" + esc(RUN.brains.join(", ")) + ")";
+        else left = L("Run ", "Corridos ") + esc(when) + L(" on the code on disk (", " sobre el código en disco (") + esc(RUN.brains.join(", ")) + "): " +
           '<span class="sp-well">✔ ' + pl(s.passed, "passed", "passed", "pasó", "pasaron") + "</span> · " +
           '<span class="' + (s.failed ? "sp-wrong" : "") + '">✘ ' + pl(s.failed, "failed", "failed", "falló", "fallaron") + "</span>" +
           (s.skipped ? " · " + pl(s.skipped, "skipped", "skipped", "saltado", "saltados") : "") + (RUN.auto ? " <small>" + L("By themselves, when the agent finished.", "Solos, al terminar el agente.") + "</small>" : "");
@@ -500,7 +507,7 @@ export const SPECS_JS = String.raw`
         : '<p class="sp-wrong">' + L("They can't run: ", "No se pueden correr: ") + esc(st.why || "") + "</p><div class=\"fd-action\">" + b("run-no", L("Close", "Cerrar")) + "</div>";
     }
     var seen = ASK || RUN;
-    if (s && !running() && !ASK && (s.why || s.output)) out += (s.why ? '<p class="sp-wrong">' + esc(s.why) + "</p>" : "") + (s.output && s.status === "failed" ? '<details class="tf"><summary>' + L("Output of the run", "Salida de la corrida") + '</summary><pre class="sp-out">' + esc(s.output) + "</pre></details>" : "");
+    if (s && !running() && !ASK && (s.why || s.output)) out += (s.why ? '<p class="sp-wrong">' + esc(whyRun(s.why)) + "</p>" : "") + (s.output && s.status === "failed" ? '<details class="tf"' + (s.passed || s.failed ? "" : " open") + "><summary>" + L("Output of the run", "Salida de la corrida") + '</summary><pre class="sp-out">' + esc(s.output) + "</pre></details>" : "");
     if (seen && seen.notices && seen.notices.length) out += '<details class="tf"><summary>' + pl(seen.notices.length, "notice about the run", "notices about the run", "aviso sobre la corrida", "avisos sobre la corrida") + "</summary><ul>" + seen.notices.map(function (n) { return "<li>" + esc(n) + "</li>"; }).join("") + "</ul></details>";
     return out + "</div>";
   }

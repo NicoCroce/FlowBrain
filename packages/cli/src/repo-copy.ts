@@ -19,7 +19,7 @@ const link = (target: string, path: string) => symlink(target, path, LINK).catch
 });
 
 /** What a run writes: a new one is made in the copy. */
-const WRITTEN = new Set(["coverage", ".nyc_output", "__pycache__", ".pytest_cache", ".gradle", "target", ".flowbrain", ".turbo", ".cache"]);
+const WRITTEN = new Set(["coverage", ".nyc_output", "__pycache__", ".pytest_cache", ".gradle", "target", "_build", ".flowbrain", ".turbo", ".cache"]);
 /** Folders that hold what is compiled, only next to the files of those languages. */
 const COMPILED = new Set(["build", "bin", "obj", "out"]);
 const COMPILES = /^(?:build\.gradle(?:\.kts)?|settings\.gradle(?:\.kts)?|pom\.xml|.*\.(?:cs|fs|vb)proj|.*\.sln)$/;
@@ -30,6 +30,21 @@ export interface RepoCopy {
   /** Where the clone is, and its copy. */
   from: string;
   to: string;
+}
+
+/**
+ * What a package manager writes when it installs, in the person's folder: with links in the copy, one that installed by itself
+ * would leave their launchers pointing to a folder that is going to be deleted.
+ */
+export async function installMark(clone: string): Promise<string> {
+  const from = await real(clone), out: string[] = [];
+  const dirs = new Set([""]);
+  for (const f of (await git(from, ["ls-files", "-z", "--", "package.json", "**/package.json"]).catch(() => "")).split("\0")) if (f) dirs.add(toPosix(dirname(f)));
+  for (const d of [...dirs].sort()) for (const n of [".bin", ".modules.yaml", ".package-lock.json", ".yarn-state.yml", ".yarn-integrity", ".pnpm/lock.yaml"]) {
+    const s = await lstat(join(from, d, "node_modules", n)).catch(() => null);
+    if (s) out.push(`${d}/${n}:${s.mtimeMs}:${s.ino}`);
+  }
+  return out.join("\n");
 }
 
 /** The clone a folder belongs to, or the folder itself without git. */

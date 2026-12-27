@@ -664,6 +664,16 @@ describe("Specifications screen", () => {
     expect(v.list()).toContain("To check whether the test notices");
   });
 
+  it("a run that never started says so, and shows why without looking for it", async () => {
+    const run = { state: { status: "failed", command: "x", folder: "/x", passed: 0, failed: 0, skipped: 0, finished: "2026-01-01T00:00:00Z", why: "the runner ended (exit code 1) without leaving results", output: "Cannot find module" }, brains: ["front"], notices: [], rules: {} };
+    const v = mount(data() as never, { editing: { token: "t", unapplied: [] }, fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }), specs: () => run });
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(v.page()).toContain("The tests did not get to run");
+    expect(v.page()).not.toContain("0 passed");
+    expect(v.page()).toContain("stopped before starting (code 1)");
+    expect(v.page()).toContain('<details class="tf" open><summary>Output of the run');
+  });
+
   it("flags the rules whose tests were not in the last run, and says when they ran by themselves", async () => {
     const run = (o: object = {}) => ({ state: { status: "done", command: "x", folder: "/x", passed: 1, failed: 0, skipped: 0, finished: "2026-01-01T00:00:00Z" }, brains: ["front"], notices: [], rules: {}, again: true, ...o });
     const asked: Array<[string, unknown]> = [];

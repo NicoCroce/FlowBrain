@@ -719,6 +719,7 @@ async function setBlocked(plan: TestPlan, results: TestResultsMap): Promise<{ fi
 // ---------------------------------------------------------------------------------------------------------------------
 // Run
 
+export const NEVER_INSTALL = { pnpm_config_verify_deps_before_run: "false", npm_config_verify_deps_before_run: "false", UV_NO_SYNC: "1" };
 const TAIL = 8 * 1024;
 const DEFAULT_TIMEOUT = 20 * 60_000;
 
@@ -755,6 +756,9 @@ export function runTests(plan: TestPlan, options: { timeoutMs?: number; onOutput
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) if (!/^VITEST/i.test(k)) env[k] = v;
   Object.assign(env, { CI: "1", FORCE_COLOR: "0", NO_COLOR: "1" });
+  // Running the tests never installs. `pnpm exec` and `uv run` do it by themselves when the folder is not the one that was
+  // installed, and in a copy, whose dependencies are links, they would write over the person's.
+  Object.assign(env, NEVER_INSTALL);
   if (plan.node?.bin) {
     // On Windows the variable may be written `Path`: two of them would leave the old one in charge.
     const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";

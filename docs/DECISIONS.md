@@ -2184,3 +2184,7 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Cuándo no se puede, y lo dice:** el pedido se hizo encima de cambios sin commitear, ya hay algo preparado, no hay rama, hay un merge o un rebase a medias, o trabaja un agente.
    - **Límite visto en gestDoc:** su control de commit reformatea también las páginas de las reglas. Si dos pedidos tocaron la misma página, al commitear el primero el segundo puede quedar para hacer a mano. Conviene decidir y commitear cada uno antes de pedir el siguiente.
    - **Un commit por repositorio** si el pedido tocó varios. Uno ya commiteado no se descarta desde acá: se revierte con git.
+430. **2026-12-27 · Correr los tests nunca instala nada.** En gestDoc, «Correr tests» terminó con «the runner ended (exit code 1) without leaving results». La causa la había dejado una corrida en una copia: `pnpm exec`, al ver que la carpeta es otra, reinstala solo, y a través de los enlaces reescribió los lanzadores de las dependencias de la persona, apuntando a una copia que después se borró. Reporte del usuario.
+   - **Vale para toda corrida,** en la carpeta o en una copia: se le dice a pnpm que no instale y a uv que no sincronice. «Cambios» enlaza las dependencias igual y tenía el mismo riesgo desde antes.
+   - **Además se controla:** si al comprobar una regla cambian las dependencias de la carpeta original, se corta ahí y lo dice.
+   - **Una corrida que no llegó a empezar lo dice así,** en el idioma de la pantalla y con la salida abierta, en vez de «0 pasaron · 0 fallaron».

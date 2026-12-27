@@ -3,7 +3,7 @@ import { lstat, readFile, realpath, rm, utimes, writeFile } from "node:fs/promis
 import { cpus } from "node:os";
 import { join, relative } from "node:path";
 import { caseResult, FILE_DID_NOT_RUN, isInside, type Break } from "@flowbrain/core";
-import { copyRepo, cloneOf } from "./repo-copy.js";
+import { copyRepo, cloneOf, installMark } from "./repo-copy.js";
 import { planAll, runAll, runTests, type TestResultsMap } from "./changes/tests-run.js";
 
 /**
@@ -156,9 +156,12 @@ export function prove(xs: ToProve[], options: ProveOptions): { done: Promise<voi
     const groups = new Map<string, ToProve[]>();
     for (const { x } of jobs) groups.set(`${x.brain}|${x.repo}`, [...(groups.get(`${x.brain}|${x.repo}`) ?? []), x]);
     let g = 0;
+    const installed = await installMark(clone);
     for (const [k, group] of groups) {
       if (cancelled) return;
       base.set(k, await run(group[0]!, inCopy(lanes[0]!, group[0]!.folder), [...new Set(group.flatMap((x) => x.tests.map((t) => t.path)))].sort(), join(lanes[0]!.out, `base-${g++}`)));
+      // It is told as soon as it happens, and nothing else runs: it should not, and if it does the person has to know.
+      if ((await installMark(clone)) !== installed) throw new Error("the dependencies of your folder were installed again while the tests ran in the copy: install them again in your project before going on");
     }
 
     // Each write is given a later time: a runner that keeps what it compiled by the date of the file would not see the change.
