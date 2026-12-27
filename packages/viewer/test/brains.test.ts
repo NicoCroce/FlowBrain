@@ -108,7 +108,7 @@ describe("multi-brain viewer", () => {
 
   it("the 3D map speaks English by default and Spanish with the switch, and redoes its panels on changing language", () => {
     for (const pair of [['"Turn all on"', '"Prender todo"'], ['"What travels between brains"', '"Qué viaja entre cerebros"'], ['["Features", "Feature", "Funcionalidades", "Funcionalidad"]'], ['calls: "llama a"'], ['walk: "flow"', 'walk: "recorrido"']]) for (const t of pair) expect(GRAPH3D_JS).toContain(t);
-    expect(GRAPH3D_JS).toContain("window.brainI18n.onChange(function () { relabel(); ui(); results(); panelLeft.relabel(); })");
+    expect(GRAPH3D_JS).toContain("window.brainI18n.onChange(function () { relabel(); if (TZ) { nameAnswers(TZ.r); TZ.mark = marks3D(TZ.r); TZ.gives = answers3D(TZ.r); } ui(); results(); panelLeft.relabel(); })");
   });
 
   it("fidelity: each row says which brain it is from, with prefixed ids; a brain without an index contributes no rows", () => {

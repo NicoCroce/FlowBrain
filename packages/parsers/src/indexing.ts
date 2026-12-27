@@ -21,6 +21,7 @@ import { IS_TEST_CODE, LOOKS_TEST, testCases } from "./test-cases.js";
 import { variableCategory, repoEffects, isExternalHost, environmentVariables } from "./effects.js";
 import { addImported } from "./imported.js";
 import { addAnswers } from "./answers.js";
+import { addOwnData } from "./own-data.js";
 import { addReasons } from "./reasons.js";
 import { markOnFailureByText } from "./on-failure.js";
 import { applyExtractorWrappers, repoWrappers } from "./wrappers.js";
@@ -975,6 +976,7 @@ export async function index(
 
   // What the code does not say with types and was resolved in `calls.yaml`: added here so it survives reindexing.
   if (declared) for (const r of [...applyDeclaredCalls(x.files, repoId, declared.calls).rejected, ...applyDeclaredLibraries(x.files, repoId, declared.libraries).rejected]) notices.push(`${CALLS_FILE}: ${r}`);
+  addOwnData(repo, x);
   const published = publishedPackages(repo);
   const reportProfile = await profile.report(x, isTest);
   const layersProfile = profile.layers as NonNullable<IndexResult["files"]["layers"]>;

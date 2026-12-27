@@ -18,4 +18,14 @@ public class AuthController {
     public String logout() {
         return "bye";
     }
+
+    @GetMapping("/version")
+    public String version() {
+        return System.getenv("APP_VERSION");
+    }
+
+    @GetMapping("/metric")
+    public long metric() {
+        return Metrics.count();
+    }
 }

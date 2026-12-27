@@ -18,4 +18,14 @@ class AuthController
     {
         return response()->json(['message' => 'bye'])->withoutCookie('auth_token');
     }
+
+    public function version()
+    {
+        return response()->json(['version' => env('APP_VERSION')]);
+    }
+
+    public function metric()
+    {
+        return response()->json(['total' => \Metrics::count()]);
+    }
 }

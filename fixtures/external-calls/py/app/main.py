@@ -1,3 +1,5 @@
+import os
+import metrics
 from fastapi import FastAPI
 from app.service import AuthService
 app = FastAPI()
@@ -11,3 +13,11 @@ def restore(mail: str):
 @app.post("/auth/logout")
 def logout():
     return {"message": "bye"}
+
+@app.get("/auth/version")
+def version():
+    return {"version": os.environ.get("APP_VERSION")}
+
+@app.get("/auth/metric")
+def metric():
+    return {"total": metrics.count()}

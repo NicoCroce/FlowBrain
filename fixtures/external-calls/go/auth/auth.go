@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 
+	"example.com/metrics"
 	"github.com/gin-gonic/gin"
 )
 
@@ -35,4 +36,12 @@ func (h *Handler) Restore(c *gin.Context) {
 func (h *Handler) Logout(c *gin.Context) {
 	c.SetCookie("auth_token", "", -1, "/", "", true, true)
 	c.JSON(200, gin.H{"message": "bye"})
+}
+
+func (h *Handler) Version(c *gin.Context) {
+	c.JSON(200, gin.H{"version": os.Getenv("APP_VERSION")})
+}
+
+func (h *Handler) Metric(c *gin.Context) {
+	c.JSON(200, gin.H{"total": metrics.Count()})
 }

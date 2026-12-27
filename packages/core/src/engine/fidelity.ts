@@ -58,7 +58,7 @@ export const WHAT_IT_MEASURES: Record<Signal, string> = {
   calls: "calls between methods that the index could attribute to their target",
   http: "HTTP calls linked to an endpoint or an external (with a single brain, having a path is enough)",
   data: "table accesses whose table has a page and that say which columns they touch",
-  inputs: "endpoints served here whose flow reaches a table, a service or a queue, or that only clear the cookie or the session of whoever called",
+  inputs: "endpoints served here whose flow reaches a table, a service or a queue, or that answer without needing one (they clear the cookie, end the session, or give an environment variable or a fixed value)",
   contract: "endpoints served here with a response type",
   screens: "screens rendered here from which an HTTP call is reached",
   effects: "calls to third-party dependencies (SDKs, libraries) classified as an external effect (mail, storage, payments…)",
@@ -339,7 +339,7 @@ export function filesFidelity(ctx: Context, options: FidelityOptions = {}): { fi
         if (ix.wrappers.has(ep)) e.withWrapper++;
       }
       const w = ix.walker.fromEndpoint(ep);
-      // Clearing the cookie and answering is an end too (dec. 419), if nothing on the way was left unknown.
+      // Answering with what it already has, or clearing the cookie, is an end too (dec. 419, 421), if nothing on the way was left unknown.
       if (!w.steps.some((x) => x.touches.length) && !(w.steps.some((x) => x.answers) && followedWhole(ix, w))) e.noTarget.push(ref), e.noTargetIds.push(ep);
       // A scheduled task returns nothing to anyone: it does not count for the contract.
       if (NO_CALLER.has(String(n?.attributes["method"] ?? ""))) e.scheduled++;

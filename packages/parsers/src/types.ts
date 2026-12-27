@@ -180,11 +180,16 @@ export interface ImportedFile {
   whole?: true;
 }
 
-/** Something done in the browser of whoever called, with the answer: `name` is the cookie, if it is written there. */
+/**
+ * What a method answers with, with no table or service behind. `clears_cookie`, `ends_session`: done in the browser of whoever
+ * called. `reads_env`, `fixed`, `held`: data the back end already has (dec. 421); `passes`: it only passes on what another
+ * method answers. `name`: the cookie or the variable, if known. `of`: the whole method `of` is explained (dec. 421).
+ */
 export interface RawAnswer {
   line: number;
-  what: "clears_cookie" | "ends_session";
+  what: "clears_cookie" | "ends_session" | "reads_env" | "fixed" | "held" | "passes";
   name?: string;
+  of?: string;
 }
 
 export interface RawReason {

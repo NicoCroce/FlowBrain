@@ -153,6 +153,8 @@ export const READS_ERROR_PATH = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|svelte|ast
  * (`packages/parsers/src/wrappers.ts`): JS/TS, PHP, Python, Java/Kotlin, C#, Go and Ruby. For the others, an extractor.
  */
 export const READS_WRAPPER = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|php|py|java|kt|kts|cs|go|rb)$/;
+/** What is asked to be read: only there an answer with no table or service behind is taken for complete (dec. 421). */
+export const READ_METHODS = new Set(["GET", "HEAD", "QUERY"]);
 /** Entry methods that go through HTTP middleware (a cron, an event or an rpc do not). */
 export const METHODS_WITH_WRAPPER = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "ALL", "ANY"]);
 
@@ -296,12 +298,20 @@ export function leftOutTables(contents: string[]): { tables: Array<{ table: stri
   return out;
 }
 
-/** What a step does in the browser of whoever called, with the answer: it clears a cookie (`name`, if known) or ends the session. */
+/**
+ * What a step answers whoever called with: it clears a cookie or ends the session, or gives data the back end already has: an
+ * environment variable, a fixed value, or one held in memory, in the configuration or in the request (dec. 421). In
+ * `_build/files`, `of` marks a method explained whole and `passes` one that only passes on what another answers.
+ */
 export interface StepAnswer {
   line: number;
-  what: "clears_cookie" | "ends_session";
+  what: "clears_cookie" | "ends_session" | "reads_env" | "fixed" | "held" | "passes";
   name?: string | undefined;
+  of?: string | undefined;
 }
+
+/** An answer in words, for the model. */
+export const answerText = (a: StepAnswer) => ({ clears_cookie: `clears the cookie${a.name ? ` ${a.name}` : ""}`, ends_session: "ends the session", reads_env: `gives the environment variable ${a.name ?? ""}`.trimEnd(), fixed: "gives a fixed value", held: "gives a value it already has (configuration, memory or the request)", passes: "passes on the answer" })[a.what];
 
 export interface Step {
   symbol: string;
@@ -764,7 +774,7 @@ export function createWalker(
       }
       stepTouches.sort(touchOrder);
       const stepsStart = steps.length;
-      const answers = fileStructure?.answers?.filter((a) => a.line >= startLine && a.line <= endLine);
+      const answers = fileStructure?.answers?.filter((a) => !a.of && a.line >= startLine && a.line <= endLine);
       steps.push({ ...base, touches: stepTouches, ...(answers?.length ? { answers } : {}) });
       if (level === 0 || symbol.includes(".") || stepTouches.length) visible++;
       const repo = file.slice(0, file.indexOf(":"));
@@ -855,6 +865,18 @@ export function createWalker(
       const h = handler(ep);
       if (!h) return { endpoint: ep, steps: [] };
       const r = fromSymbol(h.file, h.symbol, 1, extra);
+      // It answers with what the back end already has, only if every method of the walk is explained and none goes anywhere.
+      const own = (p: Step) => structure.get(p.evidence.slice(0, p.evidence.lastIndexOf("#")))?.answers?.filter((a) => a.of === p.symbol) ?? [];
+      const asked = READ_METHODS.has(String(node.get(ep)?.attributes["method"] ?? "").toUpperCase());
+      if (asked && !r.truncated && !r.steps.some((p) => p.touches.length || p.answers || p.notice || (!p.onlyOnFailure && !own(p).length))) {
+        // What a log or the error path gives is not the answer. With a variable, what goes along with it does not matter.
+        const gives = r.steps.filter((p) => !p.repeats && !p.onlyOnFailure && !/log/i.test(p.symbol)).map((p) => ({ p, own: own(p).filter((a) => a.what !== "passes") }));
+        const env = gives.some((g) => g.own.some((a) => a.what === "reads_env"));
+        for (const g of gives) {
+          const xs = g.own.filter((a) => !env || a.what === "reads_env").map(({ of: _of, ...a }) => a);
+          if (xs.length) g.p.answers = xs;
+        }
+      }
       return r.truncated ? { endpoint: ep, steps: r.steps, truncated: true } : { endpoint: ep, steps: r.steps };
     },
   };

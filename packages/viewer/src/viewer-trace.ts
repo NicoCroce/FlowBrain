@@ -746,11 +746,13 @@ export const TRACE_VIEWS_JS = String.raw`
   var prefC = function (c) { return MULTI && BRAINS[c] ? BRAINS[c].name + "/" : ""; };
   // Pieces that do not live in a file of their own: their fidelity is not measured by file.
   var NO_FILE = { table: 1, queue: 1, feat: 1, svc: 1, ext: 1, db: 1 };
+  var methodOf = function (x) { return x.type === "answer" ? "m:" + x.id.slice(2) : x.id; };
   /** The file (graph id) where a piece lives, if known. */
   function fileOfPiece(x) {
     if (x.type === "file" || x.type === "test") return x.id;
     if (NO_FILE[x.type]) return null;
-    if (x.type === "method") { var m = NET.method[x.id]; if (m && m.file) return m.file; }
+    // An answer lives where the method that gives it does.
+    if (x.type === "method" || x.type === "answer") { var m = NET.method[methodOf(x)]; if (m && m.file) return m.file; }
     var n = byId[x.id], ev = x.ev || (n && n.at && (n.at.evidence || n.at.file)) || "";
     if (n && n.t === "component" && n.at && n.at.file) ev = n.at.file;
     if (x.type === "screen" && IX.scr[x.id] && IX.scr[x.id].components && IX.scr[x.id].components[0]) ev = IX.scr[x.id].components[0];
@@ -816,6 +818,7 @@ export const TRACE_VIEWS_JS = String.raw`
     if (x.type === "wrapper") return L("Verified: read from the code by the parser (how the framework registers it), or declared by an extractor.", "Verificado: lo leyó el parser del código (cómo lo registra el framework), o lo declaró un extractor.");
     if (x.type === "method" && x.side === "outside") return L("Verified: read from the code by the parser (the error path or the wrapping of the pieces that use it).", "Verificado: lo leyó el parser del código (el camino de error o la envoltura de las piezas que lo usan).");
     if (x.type === "method") return L("Verified: read from the code by the parser (walk of its endpoint or screen).", "Verificado: lo leyó el parser del código (recorrido de su endpoint o pantalla).");
+    if (x.type === "answer") return L("Verified: read from the code of the method that gives it.", "Verificado: se leyó del código del método que la da.");
     if (!n) return L("Verified: found by the parser in a walk (the table has no page in the brain).", "Verificado: lo encontró el parser en un recorrido (la tabla no tiene página en el brain).");
     var base = n.o === "curated" ? L("Verified: curated page in the brain", "Verificado: página curada en el brain") : n.o === "parser" ? L("Verified: read from the code by the parser", "Verificado: lo leyó el parser del código") : n.o === "profile" ? L("Joined by a rule of the project profile (profiles/<repo>.yaml): the parser read the code, the rule said what it is", "Lo unió una regla del perfil del proyecto (profiles/<repo>.yaml): el parser leyó el código y la regla dijo qué es") : n.o === "extractor" ? L("Declared by a project extractor (the cited line was checked, the parser did not read it)", "Lo declaró un extractor del proyecto (se comprobó la línea citada; el parser no lo leyó)") : n.o === "text" ? L("Read with text patterns (no syntax tree for this language)", "Leído con patrones de texto (sin árbol sintáctico para este lenguaje)") : L("Inferred (", "Inferido (") + esc(n.o || "?") + ")";
     var infer = (D.edges || []).filter(function (e) { return (e.s === x.id || e.h === x.id) && e.o === "inferred"; }).length;
@@ -846,7 +849,7 @@ export const TRACE_VIEWS_JS = String.raw`
     // A step or a file is not in the dependencies: it counts what its owner endpoint or screen reaches.
     var ids = [x.id], por = [];
     if (!has(x.id)) {
-      var ms = x.type === "method" ? [x.id] : NET.byFile[x.id] || [];
+      var ms = x.type === "method" || x.type === "answer" ? [methodOf(x)] : NET.byFile[x.id] || [];
       ids = [];
       var add = function (id) { if (has(id) && ids.indexOf(id) < 0) ids.push(id); };
       // The owners of a step: all the endpoints or screens whose walk goes through it (a shared method has many).
@@ -1335,6 +1338,7 @@ export const TRACE_VIEWS_JS = String.raw`
     else if (x.type === "file" || x.type === "test" || x.type === "component") bodyContent = (x.type === "component" ? fx(L("File", "Archivo"), file ? code(file.slice(prefC(x.c).length)) : missing(L("not known", "no se sabe"))) : "") + sectionFile(x, file);
     else if (x.type === "endpoint") bodyContent = sectionEndpoint(x);
     else if (x.type === "table") bodyContent = sectionTable(x);
+    else if (x.type === "answer") bodyContent = fx(L("What it is", "Qué es"), esc(window.brainI18n.answers(x)) + "<br><small>" + L("It is what whoever called receives: it needs no table, service or queue.", "Es lo que recibe quien llamó: no necesita ninguna tabla, servicio ni cola.") + "</small>");
     else if (x.type === "queue") bodyContent = sectionQueue(x);
     else if (x.type === "ext") bodyContent = sectionExternal(x);
     else if (x.type === "feat") bodyContent = sectionFeat(x);

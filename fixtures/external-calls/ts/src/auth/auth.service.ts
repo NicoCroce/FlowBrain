@@ -6,4 +6,8 @@ export class AuthService {
   async restorePassword(mail: string): Promise<void> {
     await this.repository.restorePassword(mail);
   }
+
+  async limits() {
+    return { attempts: 3 };
+  }
 }

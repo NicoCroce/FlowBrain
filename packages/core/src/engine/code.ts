@@ -18,6 +18,7 @@ import {
   type Step,
   type Walker,
   type ExtraTouches,
+  answerText,
 } from "../features.js";
 import { graphDependencies, dependsOn as walkDependencies, impact as walkImpact, codeImpact, type Dependency, type CodeImpactEntry, usedBy, type UsedByEntry } from "../impact.js";
 import { isWithin, ENDPOINT_REF, normalizePath, NO_CALLER, type EndpointWrapper, type Graph, type GraphNode } from "../schema.js";
@@ -503,7 +504,7 @@ const step = (ix: CodeIndex, p: Step) => ({
   layer: p.layer,
   depth: p.depth ?? p.level,
   ...(p.touches.length ? { touches: p.touches.map(touch) } : {}),
-  ...(p.answers ? { answers: p.answers.map((a) => `${a.what === "clears_cookie" ? `clears the cookie${a.name ? ` ${a.name}` : ""}` : "ends the session"} (L${a.line}) and answers whoever called`) } : {}),
+  ...(p.answers ? { answers: p.answers.map((a) => `${answerText(a)} (L${a.line}) and answers whoever called`) } : {}),
   ...(p.notice ? { notice: p.notice } : {}),
   ...(p.via ? { via: p.via.startsWith("HTTP ") ? `over HTTP: ${p.via.slice(5)}` : `deferred, through event or queue ${p.via}` } : {}),
   ...(p.repeats ? { repeats: p.repeats === "cycle" ? "recursive call: not expanded" : BEFORE_REPEATS } : {}),

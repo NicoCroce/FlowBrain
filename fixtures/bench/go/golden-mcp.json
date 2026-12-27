@@ -497,6 +497,9 @@
       "start": "svc-api:GET:/healthz",
       "steps": [
         {
+          "answers": [
+            "gives a fixed value (L5) and answers whoever called"
+          ],
           "depth": 1,
           "ev": "repo-api:cmd/api/health.go#L5",
           "layer": "data",

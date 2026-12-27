@@ -23,4 +23,16 @@ public class AuthController : ControllerBase
         Response.Cookies.Delete("auth_token");
         return Ok("bye");
     }
+
+    [HttpGet("version")]
+    public IActionResult Version()
+    {
+        return Ok(Environment.GetEnvironmentVariable("APP_VERSION"));
+    }
+
+    [HttpGet("metric")]
+    public IActionResult Metric()
+    {
+        return Ok(Metrics.Count());
+    }
 }

@@ -53,7 +53,10 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + CODE_CALLS_JS + "\n" + FLOW_NETWORK_
       t[1] = L(x[0], x[2]); t[2] = L(x[1], x[3]);
       TYPE[t[0]].label = t[1]; TYPE[t[0]].one = t[2];
     });
+    TYPE.answer.label = L("Answers", "Respuestas"); TYPE.answer.one = L("Answer to the front end", "Respuesta al front");
   }
+  // Not a type of the graph (it has no point of its own nor a filter): a piece of the chain only.
+  TYPE.answer = { label: "", one: "" };
   relabel();
   // Name of a relation in the current language; in Spanish, the verb as is (without the first underscore).
   // The verb ids are English: each language has its own text (an unknown verb shows its id, in both).
@@ -516,7 +519,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + CODE_CALLS_JS + "\n" + FLOW_NETWORK_
     return NET;
   }
   /** The map node of a chain element: itself, or the file where a step lives. */
-  function in3(id) { var m = NET.method[id]; return by[m ? m.file : id] || null; }
+  function in3(id) { var m = NET.method[id] || (NET.answers && NET.answers[id] ? NET.method["m:" + id.slice(2)] : null); return by[m ? m.file : id] || null; }
   /**
    * What the chain switches on in "In the brains": the same reading as the diagram (traceView, dec. 246-247), so
    * the cross-cutting pieces (a shared executor, an error adapter) do not switch on their file or pull lines
@@ -553,8 +556,22 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + CODE_CALLS_JS + "\n" + FLOW_NETWORK_
     var m = new Map();
     (r.onFailure || []).forEach(function (f) { var n = in3(f.at); if (n) m.set(n, "⚠"); });
     r.nodes.forEach(function (x) { var n = by[x.id]; if (n && x.type === "endpoint" && NET.wraps && NET.wraps[x.id]) m.set(n, (m.get(n) ? m.get(n) + " " : "") + "◆"); });
+    answers3D(r).forEach(function (txt, n) { m.set(n, (m.get(n) ? m.get(n) + " " : "") + "↩"); });
     return m;
   }
+  /** The answer has no point of its own: it is said over the endpoint that gives it (dec. 421). */
+  function answers3D(r) {
+    var m = new Map();
+    r.nodes.forEach(function (x) {
+      if (!x.answers) return;
+      var txt = window.brainI18n.gives(x, true);
+      (NET.enters[x.id] || []).forEach(function (e) { Object.keys(e.owners || {}).forEach(function (o) { var n = by[o]; if (n && hasPiece(r, o) && (m.get(n) || "").indexOf(txt) < 0) m.set(n, (m.get(n) ? m.get(n) + ", " : "") + txt); }); });
+    });
+    return m;
+  }
+  function hasPiece(r, id) { return r.nodes.some(function (x) { return x.id === id; }); }
+  /** The name of each answer, in the current language. */
+  function nameAnswers(r) { r.nodes.forEach(function (x) { if (x.answers) NET.name[x.id] = x.name = window.brainI18n.gives(x, true); }); return r; }
   // A use case ("case:<key>") is an origin made of several methods: the code that meets its rules (viewer-case.ts).
   function traceFrom(id) {
     var net = networkFlow(), many = /^case:/.test(id);
@@ -563,7 +580,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + CODE_CALLS_JS + "\n" + FLOW_NETWORK_
     var r = traceability(net, id, CAP_TZ);
     // The case is not a piece of the system: only its code is drawn.
     if (r && many) r.nodes = r.nodes.filter(function (x) { return x.id !== id; });
-    return r;
+    return r && nameAnswers(r);
   }
   function enterTrace(id) {
     var r = traceFrom(id);
@@ -581,7 +598,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + CODE_CALLS_JS + "\n" + FLOW_NETWORK_
     cand.forEach(function (k) { put(k.n, k.p); });
     var label = new Map();
     Array.from(priority.keys()).sort(function (a, b) { return priority.get(a) - priority.get(b); }).slice(0, CAP_LABEL).forEach(function (n) { label.set(n, priority.get(n)); });
-    TZ = { id: id, r: r, ns: ns, es: es, idx: idx, label: label, hov: null, allItem: {}, rotated: rotated, re: 0, card: idx[id] ? id : null, code: null, mark: marks3D(r) };
+    TZ = { id: id, r: r, ns: ns, es: es, idx: idx, label: label, hov: null, allItem: {}, rotated: rotated, re: 0, card: idx[id] ? id : null, code: null, mark: marks3D(r), gives: answers3D(r) };
     S.rotating = false; S.selId = by[id] ? id : S.selId; S.isolate = false; pathN = pathE = null; pathL = [];
     pulses.length = 0;
     updateActive(); rearrange(0.35);
@@ -851,6 +868,16 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + CODE_CALLS_JS + "\n" + FLOW_NETWORK_
       ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(q.x - w / 2, q.y - 10, w, 20, 10); else ctx.rect(q.x - w / 2, q.y - 10, w, 20); ctx.fill(); ctx.stroke();
       ctx.fillStyle = colorC(q.to); ctx.textAlign = "center"; ctx.fillText(txt, q.x, q.y); ctx.textAlign = "start"; ctx.globalAlpha = 1;
     });
+    if (TZ && TZ.gives) TZ.gives.forEach(function (what, n) {
+      var pg = pm.get(n);
+      if (!pg) return;
+      var txt = "↩ " + what;
+      ctx.font = "600 11px " + color("sans");
+      var w = ctx.measureText(txt).width + 16, gx = Math.max(w / 2 + 6, Math.min(W - w / 2 - 6, pg.sx)), gy = pg.sy + pg.r + 22;
+      ctx.globalAlpha = 0.95; ctx.fillStyle = "rgba(18,22,32,.92)"; ctx.strokeStyle = "#5EDBB0"; ctx.lineWidth = 1.2;
+      ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(gx - w / 2, gy - 10, w, 20, 10); else ctx.rect(gx - w / 2, gy - 10, w, 20); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#5EDBB0"; ctx.textAlign = "center"; ctx.fillText(txt, gx, gy); ctx.textAlign = "start"; ctx.globalAlpha = 1;
+    });
     pop = null;
     var ph = hov && !ptr && mouse ? pm.get(hov) : null;
     if (ph) {
@@ -1081,6 +1108,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + CODE_CALLS_JS + "\n" + FLOW_NETWORK_
   }
   function connectionsInMap(x) {
     var n = by[x.id];
+    if (!n && x.type === "answer") return missing(L("On the 3D map it is said under its endpoint, with ↩.", "En el mapa 3D se dice debajo de su endpoint, con ↩."));
     if (!n) return missing(L("This piece has no point on the 3D map (its file isn't indexed as a node, or it's a table without a page): its uses and connections aren't counted.", "Esta pieza no tiene punto en el mapa 3D (su archivo no está indexado como nodo, o es una tabla sin página): no se cuentan sus usos ni sus conexiones."));
     var children = desc(n).length;
     var line = '<div class="tz-cnx">' + L("<b>" + num(n.use) + "</b>" + pl(n.use, " use", " uses") + " in code · <b>" + num(n.deg) + "</b>" + pl(n.deg, " connection", " connections") + " · <b>" + num(children) + "</b>" + pl(children, " child", " children"),
@@ -1134,7 +1162,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + CODE_CALLS_JS + "\n" + FLOW_NETWORK_
   // Layers of the chain, from top to bottom (numbered by core).
   // Plural in both languages: they are columns and groups of pieces ("FEATURES 3"), the same as in English.
   var LAYERS_TZ = [["Features", "Funcionalidades"], ["Screens", "Pantallas"], ["Hooks and components", "Hooks y componentes"], ["Files", "Archivos"], ["Endpoints", "Endpoints"],
-    ["Services and methods", "Servicios y métodos"], ["Queues and events", "Colas y eventos"], ["Tables", "Tablas"], ["External", "Externos"], ["Other", "Otros"]];
+    ["Services and methods", "Servicios y métodos"], ["Queues and events", "Colas y eventos"], ["Tables", "Tablas"], ["External", "Externos"], ["Answer", "Respuesta"], ["Other", "Otros"]];
   var CAP_LAYER = 40;
   function gapTxt(t) {
     if (t === "no_method") return L("No method found that serves this endpoint.", "No se encontró el método que atiende este endpoint.");
@@ -1202,7 +1230,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + CODE_CALLS_JS + "\n" + FLOW_NETWORK_
         num(r.nodes.length) + (r.nodes.length === 1 ? " pieza" : " piezas") + (MULTI ? " en " + brainsIn.length + (brainsIn.length === 1 ? " cerebro" : " cerebros") + " · " + num(hops) + (hops === 1 ? " salto" : " saltos") + " entre cerebros" : "") + ". ↑ llega a ella · ↓ llega desde ella.") + "</p>" + path + "</div>" +
       // The layers switched off in the diagram are not switched on here either: it says which and how to see them again (dec. 282).
       (MODE_TZ === "brains" && DG && DG.layerOff && Object.keys(DG.layerOff).length ? '<p class="m3-summary tz-marks">' + esc(L("Layers hidden in the Diagram (2D): ", "Capas ocultas en el Diagrama (2D): ") + Object.keys(DG.layerOff).map(layerTxt).join(", ") + L(". Their methods don't light up here either; the lines go through them. Turn them back on in the Diagram's Layers.", ". Sus métodos tampoco se prenden acá; las líneas pasan por encima. Se vuelven a prender en «Capas» del diagrama.")) + "</p>" : "") +
-      (MODE_TZ === "brains" && TZ.mark && TZ.mark.size ? '<p class="m3-summary tz-marks">' + L("⚠ the file has a method that calls something only if it fails · ◆ endpoint with wrapping (middleware, guards…). Neither lights up as part of the flow: open the piece's card to see them.", "⚠ el archivo tiene un método que llama algo solo si falla · ◆ endpoint con envoltura (middleware, guardas…). Ninguno se prende como parte del flujo: abrí la ficha de la pieza para verlos.") + "</p>" : "") +
+      (MODE_TZ === "brains" && TZ.mark && TZ.mark.size ? '<p class="m3-summary tz-marks">' + L("↩ what an endpoint answers with, with no table or service behind · ⚠ the file has a method that calls something only if it fails · ◆ endpoint with wrapping (middleware, guards…). Neither lights up as part of the flow: open the piece's card to see them.", "↩ con qué responde un endpoint, sin tabla ni servicio detrás · ⚠ el archivo tiene un método que llama algo solo si falla · ◆ endpoint con envoltura (middleware, guardas…). Ninguno se prende como parte del flujo: abrí la ficha de la pieza para verlos.") + "</p>" : "") +
       '<div class="tz-mode"><span class="lbl">' + L("Show", "Ver") + '</span><div class="seg">' + seg("tzmodo", [["diagram", L("Diagram (2D)", "Diagrama (2D)")], ["brains", L("In the brains (3D)", "En los cerebros (3D)")]], MODE_TZ) + "</div></div>" +
       '<div class="m3-actions"><button type="button" class="btn pri" data-action="tz-exit">' + L("Exit traceability", "Salir de la trazabilidad") + '</button><button type="button" class="btn" data-action="tz-frame">' + L("Frame the chain", "Encuadrar la cadena") + "</button></div>" +
       (TZ.card ? cardOf(TZ.card) : '<p class="empty">' + L("Click a piece of the chain (in the diagram, the map or the list) to see its card.", "Hacé clic en una pieza de la cadena (en el diagrama, el mapa o la lista) para ver su ficha.") + "</p>") +
@@ -1432,7 +1460,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + CODE_CALLS_JS + "\n" + FLOW_NETWORK_
   $("m3-int").addEventListener("input", function (ev) { S.intensity = parseFloat(ev.target.value) / 100; $("m3-int-txt").textContent = ev.target.value + "%"; });
   ui();
   // On changing language: the type names and all the panels (the canvas repaints itself on every frame).
-  if (window.brainI18n) window.brainI18n.onChange(function () { relabel(); ui(); results(); panelLeft.relabel(); });
+  if (window.brainI18n) window.brainI18n.onChange(function () { relabel(); if (TZ) { nameAnswers(TZ.r); TZ.mark = marks3D(TZ.r); TZ.gives = answers3D(TZ.r); } ui(); results(); panelLeft.relabel(); });
 
   // ---------- The map inside another screen ----------
   // The same map and the same trace, drawn inside a page: there is one, and it moves to where it is seen. "hero" is only the

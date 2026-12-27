@@ -8,4 +8,12 @@ class AuthController < ApplicationController
     cookies.delete(:auth_token)
     render json: { message: "bye" }
   end
+
+  def version
+    render json: { version: ENV["APP_VERSION"] }
+  end
+
+  def metric
+    render json: { total: Metrics.count }
+  end
 end
