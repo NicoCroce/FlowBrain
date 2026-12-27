@@ -123,6 +123,7 @@ function mount(options: Options = {}) {
     if (url === "/api/changes/review") return [200, { status: "done", analysis: ALTERED("2026-12-16T10:00:00Z") }];
     if (url === "/api/changes/engine") return [200, { id: "j1", type: "engine", status: "queued" }];
     if (url === "/api/changes/tests") return [200, { status: "running", command: "pnpm test", folder: "/home/x/tienda-api", passed: 0, failed: 0, skipped: 0 }];
+    if (url === "/api/changes/tests/node") return [200, { status: "done", command: "pnpm test", folder: "/x", passed: 1, failed: 2, skipped: 0, node: { asked: "22.12.0", from: ".nvmrc", version: "22.12.0", found: true } }];
     if (url === "/api/changes/tests/cancel") return [200, { status: "failed", command: "pnpm test", folder: "/home/x/tienda-api", passed: 0, failed: 0, skipped: 0 }];
     if (url === "/api/changes/reanalyze") return [200, { status: "working", stage: "copy" }];
     if (url.startsWith("/api/changes")) return options.failList ? [500, { error: "git exploded" }] : [200, options.list ?? LIST()];
@@ -978,6 +979,18 @@ describe("Changes: Tests", () => {
     for (const t of ["2 archivos de test no se pudieron correr", "<code>@acme/design</code>", "No es un error del código.", "instalá sus paquetes", "no está instalado"]) expect(v.el("ch-body").innerHTML, t).toContain(t);
     await v.click("run");
     expect(v.el("ch-body").innerHTML).toContain("Con Node 22.12.0, el que pide el proyecto (<code>.nvmrc</code>)");
+  });
+
+  it("with the project's Node missing, the failures say so and it is installed from there", async () => {
+    const run = { status: "done", command: "pnpm test", folder: "/x", passed: 1, failed: 2, skipped: 0, finished: iso(1), node: { asked: "22.12.0", from: ".nvmrc", version: "26.1.0", found: false } };
+    const v = mount({ lang: "es", hash: hashOf(ID, "tests"), analysis: { status: "done", analysis: ANALYSIS({ run }) } });
+    await v.show();
+    for (const t of ["El proyecto pide Node 22.12.0", "no está instalado", "Instalar Node 22.12.0", "El Node de tu terminal no cambia"]) expect(v.el("ch-body").innerHTML, t).toContain(t);
+    await v.click("node-install");
+    expect(v.calls.find((c) => c.url === "/api/changes/tests/node")).toMatchObject({ method: "POST", body: { id: ID } });
+    // It is left ready to run again: the results were of the other one.
+    expect(v.el("ch-body").innerHTML).toContain("Con Node 22.12.0, el que pide el proyecto");
+    expect(v.el("ch-body").innerHTML).toContain('data-a="run-go"');
   });
 
   it("what fails is told by its cause, and the agent is asked to fix the code: one, from its test, or all", async () => {

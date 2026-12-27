@@ -1,6 +1,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { configHome } from "@flowbrain/core";
 
 /**
  * With which Node the tests of a project run: the one the project asks for, if it is installed, and not the one of the
@@ -35,38 +36,109 @@ async function repositoryTop(root: string): Promise<string> {
   }
 }
 
-/** The version a project asks for, in the nearest folder that says one. An alias (`lts/*`) or a range says none exactly. */
-async function askedIn(folder: string, root: string): Promise<{ asked: string; from: string } | null> {
-  const top = await repositoryTop(root);
+export interface AskedNode {
+  asked: string;
+  from: string;
+  /** Whether a version is one of those it asks for. */
+  fits(version: string): boolean;
+  /** It names one version (`22.12.0`, `22`), so another one of the same major is close enough. */
+  major: string | null;
+}
+
+/** The names Node gives to its long-term versions: `.nvmrc` may say `lts/jod`. */
+const LTS: Record<string, string> = { argon: "4", boron: "6", carbon: "8", dubnium: "10", erbium: "12", fermium: "14", gallium: "16", hydrogen: "18", iron: "20", jod: "22", krypton: "24" };
+
+/** What a range of `engines` accepts. `null`: it is not one that can be read. */
+export function nodeRange(text: string): ((version: string) => boolean) | null {
+  type Test = (v: number[]) => boolean;
+  const cmp = (a: number[], b: number[]) => { for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) - (b[i] ?? 0); return 0; };
+  const one = (word: string): Test | null => {
+    const m = /^(>=|<=|>|<|=|\^|~)?v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?$/.exec(word);
+    if (!m) return null;
+    const n: number[] = [];
+    for (const x of m.slice(2)) { if (x === undefined || !/^\d+$/.test(x)) break; n.push(Number(x)); }
+    if (!n.length) return () => true;
+    // `22` is from 22.0.0 up to 23.0.0: the first one after what was written.
+    const low = n, after = n.length === 1 ? [n[0]! + 1] : n.length === 2 ? [n[0]!, n[1]! + 1] : [n[0]!, n[1]!, n[2]! + 1];
+    const until = m[1] === "^" ? [n[0]! + 1] : m[1] === "~" && n.length > 1 ? [n[0]!, n[1]! + 1] : after;
+    if (m[1] === ">=") return (v) => cmp(v, low) >= 0;
+    if (m[1] === ">") return (v) => cmp(v, after) >= 0;
+    if (m[1] === "<") return (v) => cmp(v, low) < 0;
+    if (m[1] === "<=") return (v) => cmp(v, after) < 0;
+    return (v) => cmp(v, low) >= 0 && cmp(v, until) < 0;
+  };
+  const any: Test[][] = [];
+  for (const part of text.split("||")) {
+    const words = part.trim().replace(/^(\S+)\s+-\s+(\S+)$/, ">=$1 <=$2").replace(/(>=|<=|>|<|=|\^|~)\s+/g, "$1").split(/\s+/).filter(Boolean), all = words.map(one);
+    if (!all.length || all.some((t) => !t)) return null;
+    any.push(all as Test[]);
+  }
+  return (v) => any.some((all) => all.every((t) => t(parts(v))));
+}
+
+function read(said: string, from: string): AskedNode | null {
+  const v = VERSION.exec(said)?.[1] ?? LTS[/^lts\/(\w+)$/i.exec(said)?.[1]?.toLowerCase() ?? ""];
+  if (v) return { asked: VERSION.test(said) ? v : said, from, major: v.split(".")[0]!, fits: (x) => x === v || x.startsWith(`${v}.`) };
+  const fits = /\d/.test(said) ? nodeRange(said) : null;
+  return fits && { asked: said, from, major: null, fits };
+}
+
+/**
+ * The version a project asks for, in the nearest folder that says one: first the files that choose it, and only without any of
+ * them the range its manifest accepts. An alias that changes with time (`lts/*`, `node`) says none.
+ */
+export async function askedNode(folder: string, root: string): Promise<AskedNode | null> {
+  const top = await repositoryTop(root), manifests: Array<Record<string, unknown>> = [];
   for (let d = resolve(folder); ; d = dirname(d)) {
     for (const name of [".nvmrc", ".node-version"]) {
-      const v = (await text(join(d, name)))?.split("\n").map((l) => l.replace(/#.*$/, "").trim()).find(Boolean);
-      if (v && VERSION.test(v)) return { asked: VERSION.exec(v)![1]!, from: name };
+      const v = (await text(join(d, name)))?.split("\n").map((l) => l.replace(/#.*$/, "").trim()).find(Boolean), a = v && read(v, name);
+      if (a) return a;
     }
     const tools = /^\s*node(?:js)?\s+v?(\d+(?:\.\d+){0,2})\s*$/m.exec((await text(join(d, ".tool-versions"))) ?? "");
-    if (tools) return { asked: tools[1]!, from: ".tool-versions" };
+    if (tools) return read(tools[1]!, ".tool-versions");
+    for (const name of ["mise.toml", ".mise.toml"]) {
+      const m = /^\s*(?:node|nodejs)\s*=\s*["']v?(\d+(?:\.\d+){0,2})["']/m.exec((await text(join(d, name))) ?? "");
+      if (m) return read(m[1]!, name);
+    }
     try {
-      const v = (JSON.parse((await text(join(d, "package.json"))) ?? "{}") as { volta?: { node?: unknown } }).volta?.node;
-      if (typeof v === "string" && VERSION.test(v)) return { asked: VERSION.exec(v)![1]!, from: "package.json (volta)" };
+      const j = JSON.parse((await text(join(d, "package.json"))) ?? "{}") as Record<string, unknown>, v = (j["volta"] as { node?: unknown } | undefined)?.node;
+      if (typeof v === "string" && VERSION.test(v)) return read(v, "package.json (volta)");
+      manifests.push(j);
     } catch { /* not a readable manifest */ }
-    if (d === top || dirname(d) === d) return null;
+    if (d === top || dirname(d) === d) break;
   }
+  for (const j of manifests) {
+    const dev = (j["devEngines"] as { runtime?: unknown } | undefined)?.runtime, own = (Array.isArray(dev) ? dev : [dev]).find((x) => (x as { name?: unknown } | undefined)?.name === "node") as { version?: unknown } | undefined;
+    for (const [v, from] of [[own?.version, "package.json (devEngines)"], [(j["engines"] as { node?: unknown } | undefined)?.node, "package.json (engines)"]] as const) {
+      const a = typeof v === "string" ? read(v.trim(), from) : null;
+      if (a) return a;
+    }
+  }
+  return null;
+}
+
+/** Where FlowBrain keeps the versions it installs, apart from those of the person. `null`: there is no home to write in. */
+export function ownNodes(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string | null {
+  const base = configHome({ HOME: home, ...env });
+  return base && join(base, "flowbrain", "node");
 }
 
 /** Folders where version managers keep each installed version, by its number. */
 function installs(env: NodeJS.ProcessEnv, home: string): string[] {
+  const own = ownNodes(env, home);
   return [
     join(env["NVM_DIR"] || join(home, ".nvm"), "versions/node"), ...(env["NVM_HOME"] ? [env["NVM_HOME"]] : []),
     ...(env["FNM_DIR"] ? [join(env["FNM_DIR"], "node-versions")] : []), join(home, ".local/share/fnm/node-versions"), join(home, "Library/Application Support/fnm/node-versions"),
     join(env["VOLTA_HOME"] || join(home, ".volta"), "tools/image/node"), join(env["ASDF_DATA_DIR"] || join(home, ".asdf"), "installs/nodejs"), join(env["MISE_DATA_DIR"] || join(home, ".local/share/mise"), "installs/node"),
+    ...(own ? [own] : []),
   ];
 }
 
 export async function projectNode(folder: string, root: string, o: { env?: NodeJS.ProcessEnv; home?: string; current?: string } = {}): Promise<ProjectNode | null> {
-  const want = await askedIn(folder, root), current = o.current ?? process.versions.node;
-  if (!want) return null;
-  const fits = (v: string) => v === want.asked || v.startsWith(`${want.asked}.`);
-  if (fits(current)) return { ...want, version: current, bin: null, found: true };
+  const a = await askedNode(folder, root), current = o.current ?? process.versions.node;
+  if (!a) return null;
+  const want = { asked: a.asked, from: a.from };
+  if (a.fits(current)) return { ...want, version: current, bin: null, found: true };
   const all: Array<{ v: string; bin: string }> = [];
   for (const dir of installs(o.env ?? process.env, o.home ?? homedir())) {
     for (const name of await readdir(dir).catch(() => [] as string[])) {
@@ -75,11 +147,12 @@ export async function projectNode(folder: string, root: string, o: { env?: NodeJ
       for (const bin of [join(dir, name, "bin"), join(dir, name, "installation/bin"), join(dir, name)]) if ((await isFile(join(bin, "node"))) || (await isFile(join(bin, "node.exe")))) { all.push({ v, bin }); break; }
     }
   }
-  all.sort((a, b) => newest(a.v, b.v));
+  all.sort((x, y) => newest(x.v, y.v));
   // The exact one or, if it is not there, the newest of the same major: the one that behaves the most like it.
-  const major = want.asked.split(".")[0]!, hit = all.find((x) => fits(x.v)) ?? (current.split(".")[0] === major ? null : all.find((x) => x.v.split(".")[0] === major));
+  const near = a.major !== null && current.split(".")[0] === a.major;
+  const hit = all.find((x) => a.fits(x.v)) ?? (near || a.major === null ? null : all.find((x) => x.v.split(".")[0] === a.major));
   if (hit) return { ...want, version: hit.v, bin: hit.bin, found: true };
-  return { ...want, version: current, bin: null, found: current.split(".")[0] === major };
+  return { ...want, version: current, bin: null, found: near };
 }
 
 /** The package of an import that could not be resolved, if what failed was that. */

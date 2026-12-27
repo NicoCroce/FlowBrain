@@ -203,7 +203,31 @@ async function groupOf(root: string, file: string): Promise<{ dir: string; kind:
 /** The Go test functions of a file. */
 const goFuncs = async (file: string): Promise<string[]> => [...((await readText(file)) ?? "").matchAll(/^func\s+(Test\w*)\s*\(/gm)].map((m) => m[1]!);
 
-export async function planTests(folder: string, tests: string[], options: { out: string; custom?: ReviewSettings["commands"][string]; engines?: LoadedEngine[] }): Promise<TestPlan | { why: string }> {
+/** Programs that run the tests of another language: the Node of the project changes nothing for them. */
+const NOT_NODE = /^(?:php|composer|phpunit|pest|python[\d.]*|pytest|uv|poetry|tox|go|java|mvnw?|gradlew?|dotnet|cargo|ruby|bundle|rspec|rake|mix|swift|dart|flutter|sbt)$/i;
+
+/**
+ * Gives each plan the Node its project asks for, whoever wrote its command: FlowBrain, the project profile or the registry.
+ * Asked again right before running: it may have been installed since it was shown.
+ */
+export async function withNode<P extends TestPlan>(plans: P[]): Promise<P[]> {
+  for (const p of plans) {
+    delete p.node;
+    const program = p.program.split(/[\\/]/).pop()!.replace(/\.(?:cmd|bat|exe|sh)$/i, "");
+    if (!["vitest", "jest", "custom"].includes(p.kind) || (p.kind === "custom" && NOT_NODE.test(program))) continue;
+    const node = await projectNode(p.folder, p.root);
+    if (node) p.node = node;
+  }
+  return plans;
+}
+
+export async function planTests(...args: Parameters<typeof planRun>): Promise<TestPlan | { why: string }> {
+  const p = await planRun(...args);
+  if (!("why" in p)) await withNode([p]);
+  return p;
+}
+
+async function planRun(folder: string, tests: string[], options: { out: string; custom?: ReviewSettings["commands"][string]; engines?: LoadedEngine[] }): Promise<TestPlan | { why: string }> {
   const root = resolve(folder);
   const files = [...new Set(tests.map(toPosix))].sort();
   if (!files.length) return { why: "the change has no test files to run" };
@@ -269,10 +293,6 @@ export async function planTests(folder: string, tests: string[], options: { out:
       const x = engineFor(g.files[0]!);
       if (x && g.files.every((f) => runsFile(x, f))) p = await planEngine(root, out, x, g.files);
     }
-    if (!("why" in p) && (g.kind === "vitest" || g.kind === "jest")) {
-      const node = await projectNode(g.dir, root);
-      if (node) p.node = node;
-    }
     if ("why" in p) {
       firstWhy ??= p;
       continue;
@@ -316,7 +336,8 @@ export async function planAll(folder: string, tests: string[], options: Paramete
 /** What will run, as it is shown before: each command with its folder when there are several. */
 export function describePlans(plans: TestPlan[]): { command: string; folder: string; node?: NonNullable<TestRunState["node"]>; engines?: TestEngineRef[] } {
   const engines = plans.flatMap((p) => (p.engine ? [p.engine] : []));
-  const n = plans.find((p) => p.node)?.node, node = { ...(n ? { node: { asked: n.asked, from: n.from, version: n.version, found: n.found } } : {}), ...(engines.length ? { engines } : {}) };
+  // One that is missing goes first: it is what the person has to know.
+  const n = (plans.find((p) => p.node && !p.node.found) ?? plans.find((p) => p.node))?.node, node = { ...(n ? { node: { asked: n.asked, from: n.from, version: n.version, found: n.found } } : {}), ...(engines.length ? { engines } : {}) };
   if (plans.length === 1) return { command: plans[0]!.command, folder: plans[0]!.folder, ...node };
   return { ...node, command: plans.map((p) => `cd ${quote(rel(p.root, p.folder))} && ${p.command}`).join("; "), folder: plans[0]!.root };
 }

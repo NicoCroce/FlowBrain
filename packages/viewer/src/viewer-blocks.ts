@@ -291,6 +291,17 @@ export const BLOCKS_JS = String.raw`
     // The ones a repaint finds open and whose code is no longer here are asked for again.
     fresh: function () { CODES = {}; var U = H.ui(); Object.keys(U.blk).forEach(function (k) { if (U.blk[k] && BK[k]) wantBlock(k); }); } };
   }
+  // The Node the tests run with: with another one than the project asks for, a test may fail for that alone.
+  // st: { busy, error } of its installation. button(text): how that screen draws it; null, where it cannot be asked.
+  window.testsNode = function (run, st, button) {
+    var n = run && run.node;
+    if (!n) return "";
+    if (n.found) return '<p class="ch-s ch-mid">' + L("With Node ", "Con Node ") + esc(n.version) + (n.version === n.asked ? L(", the one the project asks for", ", el que pide el proyecto") : L("; the project asks for ", "; el proyecto pide ") + esc(n.asked)) + " (<code>" + esc(n.from) + "</code>).</p>";
+    return '<p class="ch-s ch-tatt">⚠ ' + L("The project asks for Node " + esc(n.asked) + " (" + esc(n.from) + ") and it is not installed: it runs with " + esc(n.version) + ". Some tests may fail only for that.", "El proyecto pide Node " + esc(n.asked) + " (" + esc(n.from) + ") y no está instalado: corre con " + esc(n.version) + ". Algún test puede fallar solo por eso.") + "</p>" +
+      (st.busy ? '<p class="ch-s" role="status"><span class="ch-spin" aria-hidden="true"></span> ' + L("Downloading and checking Node… it can take a minute.", "Descargando y comprobando Node… puede tardar un minuto.") + "</p>" :
+        (st.error ? '<p class="ch-s ch-tbad" role="alert">' + L("It could not be installed: ", "No se pudo instalar: ") + esc(st.error) + "</p>" : "") +
+        (button ? '<div class="ch-row">' + button(L("Install Node ", "Instalar Node ") + esc(n.asked)) + '<span class="ch-s ch-soft">' + L("It is downloaded from nodejs.org to FlowBrain's folder. The Node of your terminal does not change.", "Se descarga de nodejs.org a la carpeta de FlowBrain. El Node de tu terminal no cambia.") + "</span></div>" : ""));
+  };
   window.codeBlocks = { create: create, tok: tok, extOf: extOf, rows: rows };
 })();
 `;

@@ -40,7 +40,7 @@ function mount(data: Record<string, unknown>, options: { editing?: unknown; fetc
   new Function("window", "document", BLOCKS_JS)(window, doc);
   // The last run of the tests is asked for on showing: answered apart, so each test sees only its own requests.
   const specsFetch = options.fetch && ((url: string, init: Parameters<NonNullable<typeof options.fetch>>[1]) =>
-    url.startsWith("/api/specs/tests") ? Promise.resolve({ ok: true, json: () => Promise.resolve(options.specs?.(url, init.body) ?? {}) }) : options.fetch!(url, init));
+    url.startsWith("/api/specs/tests") ? Promise.resolve().then(() => { const r = options.specs?.(url, init.body) ?? {}; return { ok: true, json: () => Promise.resolve(r) }; }) : options.fetch!(url, init));
   new Function("window", "document", "sessionStorage", "localStorage", "fetch", SPECS_JS)(window, doc, sessionStorage, localStorage, specsFetch);
   const root = el("specs");
   let html = "";
@@ -59,6 +59,7 @@ function mount(data: Record<string, unknown>, options: { editing?: unknown; fetc
   if (first) root.listeners["click"]!({ target: button({ "data-action": "open", "data-k": first[1]! }) });
   return {
     brain: window.specsBrain!,
+    run: () => el("sp-run").innerHTML,
     page: () => root.innerHTML,
     list: () => el("sp-list").innerHTML,
     panel: () => el("request-panel").innerHTML,
@@ -623,6 +624,28 @@ describe("Specifications screen", () => {
     expect(v.page()).toContain("with a failing test");
     expect(v.page()).toContain("<code>feat/a</code> · <code>aaaaaaa</code> · with uncommitted changes");
     expect(v.page()).toContain("is now on <code>main</code>");
+  });
+
+  it("says before running that the project's Node is missing, and installs it", async () => {
+    const node = (found: boolean) => ({ state: { status: "never", command: "pnpm exec vitest run", folder: "/x", passed: 0, failed: 0, skipped: 0, node: { asked: "22.12.0", from: ".nvmrc", version: found ? "22.12.0" : "26.1.0", found } }, brains: ["front"], notices: [], rules: {} });
+    let fails = true;
+    const v = mount(data() as never, {
+      editing: { token: "t", unapplied: [] }, fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }),
+      specs: (url) => { if (url.endsWith("/node")) { if (fails) { fails = false; throw new Error("no network"); } return node(true); } return node(false); },
+    });
+    const tick = () => new Promise((ok) => setTimeout(ok, 0));
+    await tick();
+    v.touch({ "data-action": "run" });
+    await tick();
+    expect(v.run()).toContain("The project asks for Node 22.12.0");
+    v.touch({ "data-action": "run-node" });
+    expect(v.run()).toContain("Downloading and checking Node");
+    await tick();
+    expect(v.run()).toContain("It could not be installed: no network");
+    v.touch({ "data-action": "run-node" });
+    await tick();
+    expect(v.run()).toContain("With Node 22.12.0, the one the project asks for");
+    expect(v.run()).toContain('data-action="run-yes"');
   });
 });
 

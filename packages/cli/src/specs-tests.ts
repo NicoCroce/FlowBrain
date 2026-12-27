@@ -6,6 +6,7 @@ import { caseResult, loadContext, QueryError, writeAtomic, type Registry, type T
 import { git } from "./changes/git.js";
 import { approveEngine, enginesOf, noteTried, type LoadedEngine } from "./changes/engines.js";
 import { describePlans, planAll, runAll, type AllTestsResult, type TestPlan, type TestResultsMap } from "./changes/tests-run.js";
+import { installMissing } from "./node-install.js";
 import { brainRepos } from "./plan.js";
 
 /**
@@ -49,6 +50,8 @@ export interface SpecsTests {
   last(): Promise<SpecsRun>;
   /** What would run for these brains (all, without names), to show it before. */
   plan(brains: unknown): Promise<SpecsRun>;
+  /** Installs the Node these tests ask for, when it is missing, and answers the plan again. */
+  installNode(brains: unknown): Promise<SpecsRun>;
   run(brains: unknown, approve?: unknown): Promise<SpecsRun>;
   cancel(): Promise<SpecsRun>;
   close(): void;
@@ -77,7 +80,7 @@ async function checkedOut(folders: string[]): Promise<CheckedOut[]> {
 
 const never = (): TestRunState => ({ status: "never", command: null, folder: null, passed: 0, failed: 0, skipped: 0 });
 
-export function createSpecsTests(registry: () => Promise<Registry>, options: { cacheDir?: string; plan?: typeof planAll; run?: typeof runAll } = {}): SpecsTests {
+export function createSpecsTests(registry: () => Promise<Registry>, options: { cacheDir?: string; plan?: typeof planAll; run?: typeof runAll; install?: typeof installMissing } = {}): SpecsTests {
   const cacheDir = options.cacheDir ?? join(tmpdir(), "flowbrain-changes", "specs");
   const planner = options.plan ?? planAll, runner = options.run ?? runAll;
   let current: SpecsRun | null = null;
@@ -152,11 +155,17 @@ export function createSpecsTests(registry: () => Promise<Registry>, options: { c
   const last = async () => withNow(await kept());
   const whereOf = (planned: Planned[]) => checkedOut(planned.map((x) => x.plan.root));
 
+  const plan = async (names: unknown): Promise<SpecsRun> => {
+    const p = await prepare(names);
+    return { state: { ...never(), ...shown(p.planned), ...(p.why ? { why: p.why } : {}) }, rules: {}, brains: p.brains, notices: p.notices, where: await whereOf(p.planned) };
+  };
+
   return {
     last,
-    async plan(names) {
-      const p = await prepare(names);
-      return { state: { ...never(), ...shown(p.planned), ...(p.why ? { why: p.why } : {}) }, rules: {}, brains: p.brains, notices: p.notices, where: await whereOf(p.planned) };
+    plan,
+    async installNode(names) {
+      await (options.install ?? installMissing)((await prepare(names)).planned.map((x) => x.plan));
+      return plan(names);
     },
     async run(names, approve = []) {
       if (live || starting) return last();

@@ -426,6 +426,11 @@ export const SPECS_JS = String.raw`
         L(": these results are of ", ": estos resultados son de ") + branchOf(w) + " · <code>" + esc(w.commit) + "</code>" + L(". Run them again.", ". Volvé a correrlos.") + "</p>";
     }).join("");
   }
+  // The Node they run with, and how to have the project's when it is missing.
+  var NODEST = {};
+  function nodeHtml(state) {
+    return window.testsNode ? window.testsNode(state, NODEST, function (text) { return '<button type="button" class="button" data-action="run-node">' + text + "</button>"; }) : "";
+  }
   function runBar() {
     if (!ED) return "";
     var s = RUN && RUN.state, left, buttons = "";
@@ -445,12 +450,12 @@ export const SPECS_JS = String.raw`
       buttons = b("run", ASKING ? L("Looking…", "Mirando…") : L("Run tests", "Correr tests"), "button pri");
     }
     var out = '<div class="sp-run"><div class="sp-heading"><p role="status">' + left + "</p><div class=\"fd-action\">" + buttons + "</div></div>";
-    if (s && s.status !== "never" && !ASK) out += whereHtml(RUN.where) + (running() ? "" : movedHtml());
+    if (s && s.status !== "never" && !ASK) out += whereHtml(RUN.where) + (running() ? "" : movedHtml() + (s.failed && s.node && !s.node.found ? nodeHtml(s) : ""));
     if (RUNERR) out += '<p class="fd-msg error" role="status">' + esc(RUNERR) + "</p>";
     if (ASK) {
       var st = ASK.state, engines = st.engines || [], pending = engines.filter(function (x) { return !x.approved; });
       out += st.command
-        ? "<p>" + L("This runs in your folder, with what is on disk now:", "Esto corre en tu carpeta, con lo que hay ahora en disco:") + "</p>" + whereHtml(ASK.where) + '<pre class="sp-out">' + esc(st.command) + "</pre><small>" + esc(st.folder) + "</small>" +
+        ? "<p>" + L("This runs in your folder, with what is on disk now:", "Esto corre en tu carpeta, con lo que hay ahora en disco:") + "</p>" + whereHtml(ASK.where) + '<pre class="sp-out">' + esc(st.command) + "</pre><small>" + esc(st.folder) + "</small>" + nodeHtml(st) +
           (pending.length ? '<p class="sp-wrong">' + L("The command comes from the project profile and nobody approved it on this machine: read it before running it.", "El comando sale del perfil del proyecto y nadie lo aprobó en esta máquina: leelo antes de correrlo.") + "</p>" : "") +
           '<div class="fd-action">' + b("run-yes", pending.length ? L("Approve and run", "Aprobar y correr") : L("Run", "Correr"), "button pri") + b("run-no", L("Cancel", "Cancelar")) + "</div>"
         : '<p class="sp-wrong">' + L("They can't run: ", "No se pueden correr: ") + esc(st.why || "") + "</p><div class=\"fd-action\">" + b("run-no", L("Close", "Cerrar")) + "</div>";
@@ -488,6 +493,11 @@ export const SPECS_JS = String.raw`
       if (ASKING) return;
       ASKING = true; paintRun();
       api("/plan", { brains: chosenBrains() }).then(function (r) { ASKING = false; ASK = r; paintRun(); }, failed);
+    } else if (action === "run-node") {
+      if (NODEST.busy) return;
+      NODEST = { busy: true }; paintRun();
+      // It answers what would run now: that is what is left in view, to run it.
+      api("/node", { brains: chosenBrains() }).then(function (r) { NODEST = {}; ASK = r; paintRun(); }, function (e) { NODEST = { error: e.message }; paintRun(); });
     } else if (action === "run-no") { ASK = null; paintRun(); }
     else if (action === "run-yes" && ASK) {
       var approve = (ASK.state.engines || []).map(function (x) { return x.hash; });

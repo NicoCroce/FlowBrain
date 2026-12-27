@@ -1,10 +1,10 @@
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Brain, TestEngineRef } from "@flowbrain/core";
+import type { Brain, TestEngineRef, TestRunState } from "@flowbrain/core";
 import { engineRuns, readRepo } from "@flowbrain/parsers";
 import { approveEngine, enginesOf, noteTried, outdatedIn, type LoadedEngine } from "./changes/engines.js";
-import { planTests, runTests } from "./changes/tests-run.js";
+import { describePlans, planTests, runTests } from "./changes/tests-run.js";
 import { brainRepos } from "./plan.js";
 
 /** `flowbrain profile tests`: how each repo runs its tests, as its profile says, and whether it was approved and tried here. */
@@ -66,6 +66,8 @@ export interface EngineTrial {
   coverage: boolean;
   why?: string;
   output?: string;
+  /** The Node it ran with, when the project asks for one. `found: false`: it is not installed, and what fails may be for that. */
+  node?: NonNullable<TestRunState["node"]>;
 }
 
 /**
@@ -98,9 +100,9 @@ export async function tryEngines(b: Brain, options: { repo?: string; id?: string
           out.push({ ...base, file, why: plan.why });
           continue;
         }
-        const res = await runTests(plan).done, done = res.state.status === "done";
+        const { node } = describePlans([plan]), res = await runTests(plan).done, done = res.state.status === "done";
         if (done) await noteTried(x, res.state);
-        out.push({ ...base, command: plan.command.split(tmp).join("{out}"), file, ok: done, passed: res.state.passed, failed: res.state.failed, coverage: !!res.coverageFile, ...(res.state.why ? { why: res.state.why } : {}), ...(!done && res.state.output ? { output: res.state.output } : {}) });
+        out.push({ ...base, command: plan.command.split(tmp).join("{out}"), file, ok: done, passed: res.state.passed, failed: res.state.failed, coverage: !!res.coverageFile, ...(node ? { node } : {}), ...(res.state.why ? { why: res.state.why } : {}), ...(!done && res.state.output ? { output: res.state.output } : {}) });
       } finally {
         await rm(tmp, { recursive: true, force: true });
       }

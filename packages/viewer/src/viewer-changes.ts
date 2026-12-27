@@ -1110,12 +1110,15 @@ ${CRUMBS_JS}  var root = document.getElementById("changes");
       (o ? L("Bring these files, and the FlowBrain pages that name them, to ", "Llevá estos archivos, y las páginas de FlowBrain que los nombran, a ") + cmd(o.branch) + L(" and run the tests there: they were written looking at the code of the other branch.", " y corré los tests ahí: se escribieron mirando el código de la otra rama.") : e.branch ? L("Commit them, with the FlowBrain pages that name them, in ", "Commitealos, con las páginas de FlowBrain que los nombran, en ") + cmd(e.branch) + L(" and, if it is a pull request, push them.", " y, si es un pull request, subilos.") : L("Commit them in this change, with the FlowBrain pages that name them.", "Commitealos en este cambio, con las páginas de FlowBrain que los nombran.")) + check + "</p>" +
       '<details class="tf" data-d="where"' + isOpen("where", false) + "><summary>" + pl(files.length, "file", "files", "archivo", "archivos") + '</summary><ul class="ch-list ch-s">' + files.map(function (f) { return "<li><code>" + esc(f) + "</code></li>"; }).join("") + "</ul></details>" + (asks ? '<p class="ch-s ch-mid" id="ch-where">' + go + "</p>" : "") + "</section>";
   }
-  // The Node of the project and not the one of the terminal: with another one, a test may fail for that alone.
+  // The Node of the project and not the one of the terminal, and how to have it when it is missing.
+  var NODEST = {};
   function nodeText(run) {
-    var n = run.node;
-    if (!n) return "";
-    return n.found ? '<p class="ch-s ch-mid">' + L("With Node ", "Con Node ") + esc(n.version) + (n.version === n.asked ? L(", the one the project asks for", ", el que pide el proyecto") : L("; the project asks for ", "; el proyecto pide ") + esc(n.asked)) + " (<code>" + esc(n.from) + "</code>).</p>" :
-      '<p class="ch-s ch-tatt">' + L("The project asks for Node " + esc(n.asked) + " (" + esc(n.from) + ") and it is not installed: it runs with " + esc(n.version) + ". Some tests may fail only for that.", "El proyecto pide Node " + esc(n.asked) + " (" + esc(n.from) + ") y no está instalado: corre con " + esc(n.version) + ". Algún test puede fallar solo por eso.") + "</p>";
+    return window.testsNode(run, NODEST[CUR.id] || {}, ED ? function (text) { return '<button type="button" class="ch-b" data-a="node-install" data-f="node-install">' + text + "</button>"; } : null);
+  }
+  // After a run with failures: before looking for them in the code, that it was not the Node of the project.
+  function nodeMissing(A) {
+    var run = A.run;
+    return run.node && !run.node.found && run.failed && run.status !== "running" && !CONF[CUR.id] ? '<section class="ch-card ch-stack ch-alert" role="status" style="gap:8px">' + nodeText(run) + "</section>" : "";
   }
   // What could not run is told apart from what fails: nothing in the code is to be fixed for it.
   function blockedHtml(A) {
@@ -1303,7 +1306,7 @@ ${CRUMBS_JS}  var root = document.getElementById("changes");
       var tfs = '<section class="ch-card ch-stack"><h2>' + L("Test files of the change", "Archivos de test del cambio") + "</h2>" + (A.testFiles.length ? A.testFiles.map(function (t, i) { return testFileHtml(t, A, i); }).join("") : '<p class="ch-s ch-soft">' + L("The change does not add or modify test files.", "El cambio no agrega ni modifica archivos de test.") + "</p>") + "</section>";
       // With one case in view, the figures of the whole change, its other code and its test files are left for "all the tests".
       var top = one ? '<div class="ch-row ch-sp"><p class="ch-mid">' + L("Only the tests of this use case.", "Solo las pruebas de este caso de uso.") + '</p><a class="ch-b" href="' + link("tests") + '">' + L("See all the tests of the change", "Ver todas las pruebas del cambio") + "</a></div>" : '<div class="ch-two" style="align-items:stretch">' + c1 + c2 + c3 + "</div>";
-      var out = (one ? "" : meaningHtml(A) + alteredCard(A)) + (altered && !one ? "" : top) + runBar(A) + confirmHtml(A) + whereHtml(A) + blockedHtml(A) + (one ? "" : failuresHtml(A)) +
+      var out = (one ? "" : meaningHtml(A) + alteredCard(A)) + (altered && !one ? "" : top) + runBar(A) + confirmHtml(A) + whereHtml(A) + nodeMissing(A) + blockedHtml(A) + (one ? "" : failuresHtml(A)) +
         (UI.runErr ? '<div class="ch-err" role="alert">' + esc(UI.runErr) + "</div>" : "") +
         (run.status === "failed" || (run.output && run.status !== "running") ? '<section class="ch-card ch-stack"><h3>' + L("What the run said", "Lo que dijo la corrida") + "</h3>" + (run.why ? '<p class="ch-s ch-mid">' + esc(say(run.why)) + "</p>" : "") + '<pre class="ch-pre">' + esc(run.output || "") + "</pre></section>" : "");
       return out + (cases || (!one && (A.sustained || []).length ? "" : '<p class="ch-card ch-mid">' + (A.cases.length ? L("No rule is missing a test.", "A ninguna regla le falta test.") : L("No use case reaches this code, so there are no rules to test.", "Ningún caso de uso llega a este código, así que no hay reglas para testear.")) + "</p>")) + (one ? "" : (altered ? "" : sustainedHtml(A) + noCase) + tfs);
@@ -1480,6 +1483,14 @@ ${CRUMBS_JS}  var root = document.getElementById("changes");
     }
     if (a === "run") { CONF[id] = true; UI.runErr = ""; paintBody(); return; }
     if (a === "run-no") { delete CONF[id]; paintBody(); return; }
+    if (a === "node-install") {
+      if (NODEST[id] && NODEST[id].busy) return;
+      NODEST[id] = { busy: true }; paintBody();
+      var ended = function (st) { NODEST[id] = st; if (showing() && CUR.id === id) paintBody(); };
+      // With it installed, the tests are asked to run again: the results in view are of the other one.
+      call("/api/changes/tests/node", { id: id }).then(function (st) { var A = ANA[id]; if (A && A.status === "done") A.analysis.run = st; CONF[id] = true; ended({}); }, function (er) { ended({ error: er.message }); });
+      return;
+    }
     if (a === "run-go") {
       delete CONF[id]; UI.runErr = "";
       post("/api/changes/tests", { id: id, approve: toApprove(anaOf() ? anaOf().run : {}).map(function (e) { return e.hash; }) }, id).then(function (st) { var A = ANA[id]; if (A && A.status === "done") A.analysis.run = st; if (showing() && CUR.id === id) { paintBody(); } clearTimeout(TD); TD = setTimeout(function () { if (showing() && CUR.id === id) loadAnalysis(); }, 1500); }, function () {});

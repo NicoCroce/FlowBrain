@@ -261,18 +261,18 @@ export function createProjectViewer(folder: string, options: { token?: string; a
         if (no) throw new ErrorHttp(409, no);
         return { json: agent.enqueue({ type: "describe", ...(await changes.describeRequest(b["id"])), ...(provider ? { provider } : {}), ...(typeof b["model"] === "string" ? { model: b["model"] } : {}) }) };
       }
-      if (req.method === "POST" && ["/tests", "/tests/cancel", "/reanalyze"].includes(what)) {
+      if (req.method === "POST" && ["/tests", "/tests/cancel", "/tests/node", "/reanalyze"].includes(what)) {
         const b = await bodyJson(req);
-        return { json: await (what === "/tests" ? changes.runTests(b["id"], b["approve"]) : what === "/reanalyze" ? changes.reanalyze(b["id"]) : changes.cancelTests(b["id"])) };
+        return { json: await (what === "/tests" ? changes.runTests(b["id"], b["approve"]) : what === "/tests/node" ? changes.installNode(b["id"]) : what === "/reanalyze" ? changes.reanalyze(b["id"]) : changes.cancelTests(b["id"])) };
       }
       throw new ErrorHttp(404, "not found");
     }
     if (url.pathname === "/api/specs/tests" || url.pathname.startsWith("/api/specs/tests/")) {
       const what = url.pathname.slice("/api/specs/tests".length);
       if (req.method === "GET" && what === "") return { json: await specs.last() };
-      if (req.method === "POST" && ["", "/plan", "/cancel"].includes(what)) {
+      if (req.method === "POST" && ["", "/plan", "/node", "/cancel"].includes(what)) {
         const b = await bodyJson(req);
-        return { json: await (what === "/plan" ? specs.plan(b["brains"]) : what === "/cancel" ? specs.cancel() : specs.run(b["brains"], b["approve"])) };
+        return { json: await (what === "/plan" ? specs.plan(b["brains"]) : what === "/node" ? specs.installNode(b["brains"]) : what === "/cancel" ? specs.cancel() : specs.run(b["brains"], b["approve"])) };
       }
       throw new ErrorHttp(404, "not found");
     }
