@@ -433,10 +433,10 @@ export const REQUEST_JS = String.raw`
     var no = rs.filter(function (r) { return !r.ok; });
     return { ok: !no.length, r: no.length ? no[0] : rs[0], one: rs.length === 1 };
   }
-  // The mark next to the button: the same on all screens.
+  // The mark next to the button: the same on all screens. It names the files; their whole path is in its tooltip.
   function htmlMark(e) {
     if (!e) return "";
-    if (e.ok) { var c = e.one ? textChange(e.r.c) : ""; return '<span class="rq-mark ok" title="' + esc(TEXTS.resolved + (c ? ": " + flat(c) : "")) + '">✔ ' + TEXTS.resolved + (c ? " · " + c : "") + "</span>"; }
+    if (e.ok) { var c = e.one ? textChange(e.r.c) : ""; return '<span class="rq-mark ok" title="' + esc(TEXTS.resolved + (c ? ": " + flat(c) : "")) + '">✔ ' + TEXTS.resolved + (c ? " · " + c.replace(/<code>(?:repo-[\w.-]+:)?(?:[^<:\/]*\/)*/g, "<code>") : "") + "</span>"; }
     if (askOf(e.r)) return '<span class="rq-mark ask" title="' + esc("«" + e.r.m.agent + "»") + '">' + L("Up to you: the agent explained why", "Te toca decidir: el agente explicó por qué") + "</span>";
     return '<span class="rq-mark no" title="' + esc(flat(textReason(e.r.m))) + '">✕ ' + TEXTS.couldNot + "</span>";
   }

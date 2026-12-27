@@ -454,11 +454,12 @@ button.tab { border-top: 0; border-left: 0; border-right: 0; background: none; c
 .sp-head small { color: var(--soft); }
 .sp-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0; font-size: 15px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; } .sp-name > :not(a, h2) { font-weight: 400; } .sp-name > h2 { margin: 0; } .sp-case-do { margin: 10px 0 4px; gap: 8px; }
 .sp-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.sp-legs { width: 100%; border-collapse: collapse; font-size: 13px; }
+.sp-legs { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
 .sp-legs th, .sp-legs td { padding: 6px 10px 6px 0; border-top: 1px solid var(--border); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
-.sp-legs thead th { border-top: 0; font: 600 11px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--soft); }
-.sp-legs tbody th { width: 120px; font-weight: 500; color: var(--light); white-space: nowrap; overflow-wrap: normal; }
-.sp-legs td:last-child { width: 34%; }
+.sp-legs thead th { border-top: 0; font: 600 11px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--soft); overflow-wrap: normal; }
+/* The widths are of the header: whatever a cell holds, it never squeezes the other columns. */
+.sp-legs thead th:first-child { width: 120px; } .sp-legs thead th:last-child { width: 38%; }
+.sp-legs tbody th { font-weight: 500; color: var(--light); } .sp-legs .fd-state { display: inline-block; white-space: normal; }
 .sp-wrong { color: var(--bad); } .sp-untested { color: var(--attention); } .sp-well { color: var(--good); }
 .sp-problem { padding: 10px 12px; border: 1px solid var(--bad-border); border-radius: 8px; background: var(--bad-bg); color: var(--light); font-size: 13px; }
 .sp-problem b { color: var(--bad); } .sp-problem p { margin: 4px 0; } .sp-problem .button { margin-top: 8px; }
@@ -529,7 +530,7 @@ body.with-request .sp-resize { display: block; } body.resizing-agent { cursor: c
 .rq-group h3 { margin: 4px 0 8px; font-size: 14px; display: flex; align-items: center; gap: 6px; } .sp-totals small { text-transform: none; } .rq-total { border-color: var(--request-in-list); }
 .rq-after { display: grid; gap: 12px; }
 /* How each item ended (dec. 235): the same mark next to "Request" on all screens and the same state in the panel. */
-.rq-mark { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 2px 8px; border: 1px solid; border-radius: 999px; font-size: 12px; white-space: nowrap; vertical-align: middle; }
+.rq-mark { display: inline-block; margin-left: 6px; padding: 2px 8px; border: 1px solid; border-radius: 12px; font-size: 12px; max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; vertical-align: middle; }
 .rq-mark.ask { color: var(--attention); border-color: var(--attention-border); } .rq-mark.ok { color: var(--good); border-color: var(--good-border); background: var(--good-bg); } .rq-mark.no { color: var(--bad); border-color: var(--bad-border); background: var(--bad-bg); }
 .rq-mark a, .rq-status a { color: inherit; text-decoration: underline; }
 .rq-status { margin: 6px 0 0; font-size: 12px; } .rq-status.ok { color: var(--good); } .rq-status.no { color: var(--bad); } .rq-status.na { color: var(--soft); }
@@ -562,7 +563,7 @@ body.with-request .sp-resize { display: block; } body.resizing-agent { cursor: c
 .sp-check small { overflow-wrap: anywhere; } .sp-check code { overflow-wrap: anywhere; } .sp-panel h2 { text-transform: none; letter-spacing: 0; color: var(--text); font-size: 16px; }
 .sp-test { margin: 6px 0 0; padding: 8px; background: #0B0F17; border-radius: 6px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .sp-goto { cursor: pointer; } .sp-goto:hover { border-color: var(--border2); }
-@media (max-width: 640px) { .sp-body, .sp-feat > .chips { margin-left: 0; } .sp-legs tbody th { width: auto; } .sp-legs td:last-child { width: auto; } }
+@media (max-width: 640px) { .sp-body, .sp-feat > .chips { margin-left: 0; } .sp-legs thead th:first-child { width: 24%; } .sp-legs thead th:last-child { width: 40%; } .sp-legs thead th { letter-spacing: .02em; } }
 .sp-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; } .sp-row .fd-plan { flex: 1 1 100%; margin: 4px 0 0; }
 .un-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .un-what { flex: 1 1 320px; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; } .un-what > div { flex: 1 1 100%; color: var(--light); } .un-what small { color: var(--soft); }

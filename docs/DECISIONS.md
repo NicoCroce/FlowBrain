@@ -2149,3 +2149,6 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **«Instalar Node X»,** antes de correr y al lado de los fallos si se corrió con otro. **Cambia la dec. 336, que decía que nunca se descarga:** ahora sí, pero solo con ese clic.
    - **De dónde y a dónde:** el paquete oficial de nodejs.org (o el espejo de `NVM_NODEJS_ORG_MIRROR`), comprobado contra su suma publicada, a la carpeta de usuario de FlowBrain. No toca el Node de la terminal ni nvm, fnm, volta, asdf o mise, y sirve sin tener ninguno.
    - **Queda afuera:** Alpine y las máquinas sin paquete oficial (Node 14 en un Mac con Apple Silicon): lo dice, y hay que instalarlo a mano. Tampoco instala versiones de otros lenguajes.
+424. **2026-12-27 · La tabla por cerebro de un caso reparte el ancho por su encabezado, y la marca del agente nombra el archivo.** En Especificaciones, «Lo cumple» se leía de a una letra por renglón. La culpable era otra celda: «Resuelto por el agente · test nuevo», con la ruta entera y sin cortar línea, ensanchaba su columna hasta aplastar las otras dos. Reporte del usuario.
+   - **Los anchos son fijos,** también en la misma tabla de Cambios: lo que traiga una celda no mueve a las demás.
+   - **La marca corta línea y muestra solo el nombre del archivo,** en todas las pantallas. La ruta completa está al pasar el mouse y en el panel del agente.

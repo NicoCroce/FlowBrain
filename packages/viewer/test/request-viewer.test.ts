@@ -355,7 +355,7 @@ describe("the agent request (single component)", () => {
     v.touch({ "data-action": "close-panel" });
     status.runs = [{ id: "LT", type: "test", status: "finished" }, { id: "LA", type: "assign", status: "finished" }];
     status.jobs = [
-      { ...status.jobs[0], status: "finished", costUsd: 0.5, result: "Listo.", outcomes: [{ item: "r1", resolved: true, change: { result: "a", tests: ["repo-web:a.test.ts::r1"] } }, { item: "r2", resolved: false, reason: { code: "no_response", agent: "Needs a database", detail: "the agent did not return a valid outcome for this rule" } }] },
+      { ...status.jobs[0], status: "finished", costUsd: 0.5, result: "Listo.", outcomes: [{ item: "r1", resolved: true, change: { result: "a", tests: ["repo-web:src/pay/a.test.ts::r1"] } }, { item: "r2", resolved: false, reason: { code: "no_response", agent: "Needs a database", detail: "the agent did not return a valid outcome for this rule" } }] },
       { ...status.jobs[1], status: "finished", outcomes: [{ item: "web|repo-web:src/a.ts", resolved: true, change: { assigned: true } }] },
     ];
     v.touch({ "data-action": "cancel-run", "data-k": "LT" });
@@ -376,11 +376,11 @@ describe("the agent request (single component)", () => {
     expect(p).toContain('<h5>What the agent answered</h5><p class="sp-result">Listo.</p>');
     expect(p).toContain('<p class="rq-status no">✕ It could not resolve it: the agent didn\'t return a valid result. The agent says: «Needs a database» <small>(the agent did not return a valid outcome for this rule)</small></p>');
     expect(p).toContain('<button type="button" class="button small rq-again" data-action="other-time" data-type="test" data-k="web/feat|r2" title="Request again" aria-label="Request again"><svg');
-    expect(p).toContain('<p class="rq-status ok">✔ Resolved by the agent · new test <code>repo-web:a.test.ts::r1</code></p>');
+    expect(p).toContain('<p class="rq-status ok">✔ Resolved by the agent · new test <code>repo-web:src/pay/a.test.ts::r1</code></p>');
     expect(p).toContain('<p class="rq-status ok">✔ Resolved by the agent · file assigned</p>');
     expect(p).not.toContain("Reload to see the changes");
     // The same mark next to each "Request" button: resolved, or not (and the button says "Request again").
-    expect(v.P.button({ type: "test", k: "r1", et: "Request" })).toContain('>Request</button><span class="rq-mark ok" title="Resolved by the agent: new test repo-web:a.test.ts::r1">✔ Resolved by the agent · new test <code>repo-web:a.test.ts::r1</code></span>');
+    expect(v.P.button({ type: "test", k: "r1", et: "Request" })).toContain('>Request</button><span class="rq-mark ok" title="Resolved by the agent: new test repo-web:src/pay/a.test.ts::r1">✔ Resolved by the agent · new test <code>a.test.ts::r1</code></span>');
     expect(v.P.button({ type: "test", k: "case", et: "Request both" })).toContain('>Request again</button><span class="rq-mark no" title="the agent didn&#39;t return a valid result. The agent says: «Needs a database» (the agent did not return a valid outcome for this rule)">✕ It could not resolve it</span>');
     expect(v.P.button({ type: "assign", k: "a", et: "Request" })).toContain("✔ Resolved by the agent · file assigned");
     // The "Agent" button announces it finished (with the panel closed) until the panel is opened.
