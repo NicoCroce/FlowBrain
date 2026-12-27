@@ -12,7 +12,7 @@ const OF_REQUEST = new Set(["fd-leave", "panel", "close-panel", "remove", "empty
  * `innerHTML` and listeners) to pin down what matters: which list, how it filters and what it says when it ends up empty.
  */
 type Listener = (ev: { target: Record<string, unknown> }) => void;
-function mount(dataLocal: Record<string, unknown>, options: { blocks?: unknown; usedBy?: (id: string) => unknown; editing?: unknown; lang?: "es"; saved?: Map<string, string>; local?: Map<string, string>; fetch?: (url: string, init: { method: string; body?: string; headers: Record<string, string> }) => Promise<unknown> } = {}) {
+function mount(dataLocal: Record<string, unknown>, options: { blocks?: unknown; drawing?: Record<string, unknown>; usedBy?: (id: string) => unknown; editing?: unknown; lang?: "es"; saved?: Map<string, string>; local?: Map<string, string>; fetch?: (url: string, init: { method: string; body?: string; headers: Record<string, string> }) => Promise<unknown> } = {}) {
   const savedLocal = options.saved ?? new Map<string, string>();
   const sessionStorage = { getItem: (k: string) => savedLocal.get(k) ?? null, setItem: (k: string, v: string) => void savedLocal.set(k, v), removeItem: (k: string) => void savedLocal.delete(k) };
   const local = options.local ?? new Map<string, string>();
@@ -28,7 +28,7 @@ function mount(dataLocal: Record<string, unknown>, options: { blocks?: unknown; 
   const byId: Record<string, { n: string }> = {};
   for (const n of (dataLocal["nodes"] as Array<{ id: string; n: string }> | undefined) ?? []) byId[n.id] = n;
   const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const window = { viewerBrain: { D: dataLocal, byId: byId, esc, usedBy: options.usedBy }, filtersBrain: null as unknown, fidelityBrain: null as null | { show(id?: string): void }, FLOWBRAIN_EDITING: options.editing, codeBlocks: options.blocks, ...(options.lang ? { brainI18n: { lang: options.lang } } : {}) };
+  const window = { viewerBrain: { D: dataLocal, byId: byId, esc, usedBy: options.usedBy, ...options.drawing }, filtersBrain: null as unknown, fidelityBrain: null as null | { show(id?: string): void }, FLOWBRAIN_EDITING: options.editing, codeBlocks: options.blocks, ...(options.lang ? { brainI18n: { lang: options.lang } } : {}) };
   let reloads = 0;
   new Function("window", "document", "sessionStorage", FILTERS_JS)(window, { getElementById: el }, sessionStorage);
   // "Download .md": the document keeps what is downloaded.
@@ -49,9 +49,10 @@ function mount(dataLocal: Record<string, unknown>, options: { blocks?: unknown; 
     },
   });
   window.fidelityBrain!.show();
-  const button = (attrs: Record<string, string>) => ({ closest: () => ({ getAttribute: (k: string) => attrs[k] ?? null, hasAttribute: (k: string) => k in attrs }) });
+  const button = (attrs: Record<string, string>) => ({ closest: (sel: string) => sel === "#app" ? null : ({ getAttribute: (k: string) => attrs[k] ?? null, hasAttribute: (k: string) => k in attrs }) });
   return {
     page: () => root.innerHTML,
+    host: el,
     list: () => el("fd-list").innerHTML,
     top: () => el("fd-top").innerHTML,
     // A chart by its title, and a click on one of its bars.
@@ -701,5 +702,48 @@ describe("an endpoint that ends there on purpose (dec. 417)", () => {
     v.touch({ "data-action": "fd-leave", "data-k": to });
     await new Promise((r) => setTimeout(r, 5));
     expect(edits[0]).toMatchObject({ type: "exclude", brain: "back", items: [{ endpoint: "ep" }], why: "it is not implemented" });
+  });
+});
+
+describe("the walk of a gap, drawn in its place (dec. 422)", () => {
+  const ev = "repo-api:src/Repo.ts#L3", step = (symbol: string, more = {}) => ({ symbol, evidence: `repo-api:src/${symbol.split(".")[0]}.ts#L3`, ...more });
+  const data = (kind: string, steps: object[]) => ({ ...joined, cross: { backs: { "back/ep": { steps } } }, nodes: joined.nodes.map((n) => (n.id === "back/ep" ? { ...n, at: { method: "POST", path: "/api/orders", evidence: ev } } : n)),
+    fidelity: { ...joined.fidelity, files: [{ ...row(1, "back/repo-api:src/Ctl.ts", 50, ["back/feat-orders"], { inputs: [0, 1] }, [["inputs", kind === "unfinished" ? 1 : 0, "1 endpoint", "x", [], kind, [{ n: "back/ep" }]] as unknown as T]) }] } }) as unknown as Record<string, unknown>;
+  const rowsOf = (html: string) => html.slice(html.indexOf('<ol class="fd-route">'), html.indexOf("</ol>")).replace(/<\/li>/g, "|").replace(/<[^>]+>/g, "").replace(/ +(?=\|)/g, "");
+  const steps = [step("Ctl.list"), step("Repo.list", { unfinished: 9 }), step("Errors.adapt", { onlyOnFailure: true })];
+
+  it("the method nobody wrote is the one that is wrong, and what only runs if something fails goes apart", () => {
+    const v = mount(data("unfinished", steps));
+    v.open("pedidos");
+    expect(rowsOf(v.list())).toBe("✓Screen /orders|✓Endpoint POST /api/orders Copy path|✓Ctl.list Ctl.ts|✕Repo.list Repo.ts:9Not implemented. All it does is fail saying so, so this endpoint always answers with an error.|⋯Only if something fails: Errors.adapt|");
+    expect(v.list()).not.toContain('data-action="ends-here"');
+    // There is nothing to declare: it is not asked of the agent that only writes in the brain.
+    expect(v.list()).not.toContain("Request this file");
+    expect(v.page()).toContain("<p>1 endpoint ends in a method that is not implemented: that is code to write, not something to declare.</p>");
+  });
+
+  it("it opens on the piece where it stops, with its code, moves with the page and goes back to the map when closed", () => {
+    const calls: unknown[][] = [], host = { innerHTML: "", appendChild() {}, scrollIntoView() {} };
+    const drawing = { embed: (_h: unknown, o: { id: string; card: string; code: boolean; marks: null | ((y: { id: string }) => boolean) }) => { calls.push(["embed", o.id, o.card, o.code, o.marks ? o.marks({ id: o.card }) : null]); return true; }, move: () => { calls.push(["move"]); return true; }, release: () => void calls.push(["release"]) };
+    const at = (v: ReturnType<typeof mount>, m?: string) => { const b = /data-action="walk" data-k="([^"]*)" data-n="([^"]*)" data-m="([^"]*)" aria-expanded="(\w+)"/.exec(v.list())!; v.touch({ "data-action": "walk", "data-k": b[1]!, "data-n": b[2]!, "data-m": m ?? b[3]! }); return b[4]; };
+    const v = mount(data("unfinished", steps), { drawing });
+    Object.assign(v.host("fd-draw"), host);
+    v.open("pedidos");
+    expect(v.list()).toContain("See the walk");
+    expect(v.list()).not.toContain("See its block of code");
+    expect(at(v)).toBe("false");
+    // What nobody wrote already says so in the drawing: no other mark.
+    expect(calls).toEqual([["embed", "back/ep", "m:back/repo-api:src/Repo.ts#Repo.list", true, null]]);
+    expect(v.list()).toContain('id="fd-draw"');
+    v.group("all");
+    expect(calls.at(-1)).toEqual(["move"]);
+    expect(at(v)).toBe("true");
+    expect(calls.at(-1)).toEqual(["release"]);
+    expect(v.list()).not.toContain('id="fd-draw"');
+    // A walk that was cut: its last step is marked.
+    const cut = mount(data("no_reach", [step("Ctl.list"), step("Repo.list"), step("Errors.adapt", { onlyOnFailure: true })]), { drawing });
+    Object.assign(cut.host("fd-draw"), host);
+    cut.open("pedidos"); at(cut);
+    expect(calls.at(-1)).toEqual(["embed", "back/ep", "m:back/repo-api:src/Repo.ts#Repo.list", true, true]);
   });
 });

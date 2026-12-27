@@ -524,6 +524,17 @@ describe("traceability: Diagram (2D) and node card", () => {
     expect(ft).toContain('data-action="tz-card-close"');
   });
 
+  it("a method nobody wrote says so in its card, and its code is above everything else (dec. 422)", () => {
+    const step = (symbol: string, level: number, more = {}) => ({ symbol, evidence: `repo:${symbol.split(".")[0]}.ts#L4`, layer: "logic", level, from: null, touches: [], ...more });
+    const D = { brains: [], dependencies: [], edges: [], nodes: [{ id: "svc:GET:/x", t: "endpoint", n: "GET /x", at: { method: "GET", path: "/x" } }], features: [{ id: "feat-x", walks: [{ endpoint: "svc:GET:/x", steps: [step("Ctl.list", 0), step("Repo.list", 1, { unfinished: 5 })] }] }] };
+    const v = views(D, false, "svc:GET:/x"), card = v.cardOf("m:repo:Repo.ts#Repo.list");
+    expect(card).toContain("Sin implementar.");
+    expect(card).toContain("(línea 5)");
+    expect(card.indexOf('data-action="tz-code"')).toBeLessThan(card.indexOf("Qué es"));
+    expect(v.cardOf("m:repo:Ctl.ts#Ctl.list")).not.toContain("Sin implementar");
+    expect((v.r as unknown as { gaps: Array<{ text: string }> }).gaps.map((g) => g.text)).toEqual(["unfinished"]);
+  });
+
   it("error path and wrapper: badges on the box, strip on the endpoint and each piece's card, with no arrows", () => {
     const stepData = (symbolItem: string, file: string, level: number, extra: Record<string, unknown> = {}) => ({ symbol: symbolItem, evidence: `repo:${file}#L1`, layer: "logic", level: level, from: null, touches: [], ...extra });
     const wraps = [

@@ -179,6 +179,8 @@ export const FIDELITY_JS = String.raw`
       unclassified: [plural(n, L("call to a library whose effect is unknown", "llamada a una librería que no se sabe qué hace"), L("calls to libraries whose effect is unknown", "llamadas a librerías que no se sabe qué hacen")),
         L("It may send mail, store files or charge, and it is not said.", "Puede mandar correos, guardar archivos o cobrar, y no se dice."), L("Say what the library does.", "Decir qué hace la librería.")],
       error_path: [L("What only happens when something fails is not told apart", "No se distingue lo que solo pasa cuando algo falla"), L("In this language those calls show as normal steps.", "En este lenguaje esas llamadas figuran como pasos normales."), L("Mark which calls are of the error path.", "Marcar qué llamadas son del camino de error.")],
+      unfinished: [plural(n, L("endpoint ends in a method that is not implemented", "endpoint termina en un método sin implementar"), L("endpoints end in a method that is not implemented", "endpoints terminan en un método sin implementar")),
+        L("Whoever calls it always gets an error. The walk is right: what is missing is the code.", "Quien lo llama siempre recibe un error. El recorrido está bien: lo que falta es el código."), L("Write the method, or take the endpoint away if nobody needs it. In the walk, select its lines to ask the agent for it.", "Escribir el método, o sacar el endpoint si nadie lo necesita. En el recorrido, seleccioná sus líneas para pedírselo al agente.")],
       no_reach: [plural(n, L("endpoint reaches no table, service or queue", "endpoint no llega a ninguna tabla, servicio ni cola"), L("endpoints reach no table, service or queue", "endpoints no llegan a ninguna tabla, servicio ni cola")),
         L("Either the walk was cut before the data, or the endpoint really uses none.", "O el recorrido se cortó antes de los datos, o el endpoint de verdad no usa ninguno."), L("Follow it in the code and, if something is missing, declare it.", "Seguirlo en el código y, si falta algo, declararlo.")],
       wrapping: [plural(n, L("endpoint with unknown middleware and guards", "endpoint sin saber su middleware ni sus guardas"), L("endpoints with unknown middleware and guards", "endpoints sin saber su middleware ni sus guardas")), L("It is unknown what validates or authorizes before it.", "No se sabe qué valida o autoriza antes."), L("Declare what wraps them.", "Declarar qué los envuelve.")],
@@ -196,12 +198,18 @@ export const FIDELITY_JS = String.raw`
 
   // ---------- Which endpoints and screens go through a method ----------
   // STEPS: what the walk of each endpoint goes through, in order. FEAT_OF: the features of each endpoint.
-  var THROUGH = null, ENTERS = null, STEPS = null, FEAT_OF = null;
+  // BLANK: the step of each endpoint nobody wrote yet, and its line. ONFAIL: the steps that only run if something fails.
+  var THROUGH = null, ENTERS = null, STEPS = null, FEAT_OF = null, BLANK = null, ONFAIL = null;
   function indexWalks() {
-    THROUGH = {}; ENTERS = {}; STEPS = {}; FEAT_OF = {};
+    THROUGH = {}; ENTERS = {}; STEPS = {}; FEAT_OF = {}; BLANK = {}; ONFAIL = {};
     var add = function (ep, w) {
       var c = BRAINS.length > 1 ? BRAINS[brainOfId(ep)].name + "/" : "";
-      if (!STEPS[ep]) STEPS[ep] = (w.steps || []).map(function (p) { return c + String(p.evidence).split("#")[0] + "#" + p.symbol; });
+      if (!STEPS[ep]) {
+        var sid = function (p) { return c + String(p.evidence).split("#")[0] + "#" + p.symbol; }, flow = (w.steps || []).filter(function (p) { return !p.onlyOnFailure; }), end = flow.filter(function (p) { return p.unfinished; })[0];
+        STEPS[ep] = flow.map(sid);
+        ONFAIL[ep] = (w.steps || []).filter(function (p) { return p.onlyOnFailure; }).map(sid).filter(function (id) { return STEPS[ep].indexOf(id) < 0; });
+        if (end) BLANK[ep] = { id: sid(end), l: end.unfinished };
+      }
       (w.steps || []).forEach(function (p) {
         var k = c + String(p.evidence).split("#")[0] + "|" + p.symbol, xs = THROUGH[k] = THROUGH[k] || [];
         if (xs.indexOf(ep) < 0) xs.push(ep);
@@ -281,11 +289,42 @@ export const FIDELITY_JS = String.raw`
       return okRow('<a href="#/impact/' + encodeURIComponent(id) + '" title="' + esc(id) + '"><code>' + esc(symName(id)) + "</code></a> <small>" + esc(fileOf(id)) + (i || top ? "" : L(" · starts here: no screen or endpoint gets to it", " · empieza acá: ninguna pantalla ni endpoint llega hasta él")) + "</small>");
     }).join("") + stops + "</ol>";
   }
-  // The gap of an endpoint has no line: its way goes down, through what its walk did reach.
+  // The gap of an endpoint has no line: its way goes down, through what its walk did reach. What only runs if something fails is
+  // no step of the way, and goes apart; a method nobody wrote is where it ends, and it is not fine (dec. 422).
   function walkedHtml(ep, stops, code) {
     if (!STEPS) indexWalks();
-    var xs = unique(STEPS[ep] || []), step = function (id) { return okRow("<code>" + esc(symName(id)) + "</code> <small>" + esc(fileOf(id)) + "</small>"); };
-    return routeHtml({ ep: ep, screens: unique(ENTERS[ep] || []).filter(isA("screen")), steps: [], code: code }, "", (xs.length > 8 ? row1("ok", "✓", '<details class="fd-through"><summary>' + L("It went through " + num(xs.length) + " methods", "Pasó por " + num(xs.length) + " métodos") + '</summary><ol class="fd-route">' + xs.map(step).join("") + "</ol></details>") : xs.map(step).join("")) + stops);
+    var end = BLANK[ep] || null, xs = unique(STEPS[ep] || []).filter(function (id) { return !end || id !== end.id; }), fails = unique(ONFAIL[ep] || []);
+    var name = function (id) { return drawable() ? '<button type="button" class="fd-step" data-action="walk" data-n="' + esc(ep) + '" data-m="m:' + esc(id) + '" title="' + esc(L("See its code in the walk", "Ver su código en el recorrido")) + '"><code>' + esc(symName(id)) + "</code></button>" : "<code>" + esc(symName(id)) + "</code>"; };
+    var step = function (id) { return okRow(name(id) + " <small>" + esc(fileOf(id)) + "</small>"); };
+    var last = end ? row1("stop", "✕", name(end.id) + " <small>" + esc(fileOf(end.id)) + ":" + end.l + "</small><br><b>" + L("Not implemented. ", "Sin implementar. ") + "</b>" + L("All it does is fail saying so, so this endpoint always answers with an error.", "Lo único que hace es fallar diciéndolo, así que este endpoint siempre responde con un error.")) : "";
+    var apart = fails.length ? row1("mid", "⋯", "<small>" + L("Only if something fails: ", "Solo si algo falla: ") + "</small>" + fails.map(name).join(", ")) : "";
+    return routeHtml({ ep: ep, screens: unique(ENTERS[ep] || []).filter(isA("screen")), steps: [], code: code }, "", (xs.length > 8 ? row1("ok", "✓", '<details class="fd-through"><summary>' + L("It went through " + num(xs.length) + " methods", "Pasó por " + num(xs.length) + " métodos") + '</summary><ol class="fd-route">' + xs.map(step).join("") + "</ol></details>") : xs.map(step).join("")) + last + stops + apart);
+  }
+  // ---------- The drawing of a walk, inside its gap ----------
+  // The same 2D drawing as everywhere (there is one, and it moves to where it is seen), opened on the piece where the walk stops
+  // and with its code beside it (dec. 422). DRAW: { k: the place it is open in, n: where it starts, m: the piece it opens on }.
+  var DRAW = null;
+  var drawable = function () { return !!V.embed; };
+  function walkButton(k, n, m) {
+    var on = !!DRAW && DRAW.k === k;
+    return ' <button type="button" class="ch-bb" data-action="walk" data-k="' + esc(k) + '" data-n="' + esc(n) + '"' + (m ? ' data-m="' + esc(m) + '"' : "") + ' aria-expanded="' + on + '">' + (on ? L("Hide the walk", "Ocultar recorrido") : L("See the walk", "Ver recorrido")) + "</button>";
+  }
+  var walkBox = function (k) { return DRAW && DRAW.k === k ? '<div class="solo-box fd-draw" id="fd-draw"></div>' : ""; };
+  // After each repaint: the drawing goes to its new place as it was, or is made if it was not out.
+  function placeDraw() {
+    if (!DRAW) return;
+    var host = elem("fd-draw");
+    if (!host || !host.appendChild) { DRAW = null; if (V.release) V.release(); return; }
+    if (DRAW.out && V.move(host)) return;
+    var stop = DRAW.m || "", blank = Object.keys(BLANK || {}).some(function (ep) { return "m:" + BLANK[ep].id === stop; });
+    DRAW.out = V.embed(host, { mode: "solo", id: DRAW.n, card: stop, code: true, marks: stop && !blank ? function (y) { return y.id === stop; } : null, markText: L("It stops here", "Se corta acá") });
+    if (!DRAW.out) { host.className = "notice"; host.textContent = L("This piece has no walk to draw: nothing in the graph connects with it.", "Esta pieza no tiene un recorrido para dibujar: nada del grafo la conecta."); }
+  }
+  // Where the walk of an endpoint ends: what nobody wrote or, without that, the last thing it went through.
+  function endOf(ep) {
+    if (!STEPS) indexWalks();
+    var xs = STEPS[ep] || [];
+    return BLANK[ep] ? "m:" + BLANK[ep].id : xs.length ? "m:" + xs[xs.length - 1] : "";
   }
   // The features a gap touches: the file's, and those of the endpoints that get to it.
   function featuresOf(x, eps) {
@@ -397,7 +436,9 @@ export const FIDELITY_JS = String.raw`
   // One item per file, with its gaps:
   // { type: "fidelity", k: the file as the viewer sees it, brain, repo, data: { a, brain, file, p, t: [[relation, what happens, lines]] } }.
   // The gaps of a file that are requested: the ones in view with the filters (sigs: those of an already requested item, when bringing it up to date).
-  var gapsRequested = function (x, sigs) { return x.t.filter(function (t) { return sigs ? sigs.indexOf(t[0]) >= 0 : shown(t); }).map(function (t) { return t[5] ? [t[0], t[2], t[4], t[5]] : [t[0], t[2], t[4]]; }); };
+  // A method nobody wrote is not among them: that request only writes in the brain, and there is nothing to declare (dec. 422).
+  var askable = function (t) { return t[5] !== "unfinished"; };
+  var gapsRequested = function (x, sigs) { return x.t.filter(askable).filter(function (t) { return sigs ? sigs.indexOf(t[0]) >= 0 : shown(t); }).map(function (t) { return t[5] ? [t[0], t[2], t[4], t[5]] : [t[0], t[2], t[4]]; }); };
   function entryOf(x, sigs) {
     var p = parts(x);
     return { type: "fidelity", k: x.to, brain: brainOf(x), repo: p.repo, data: { to: x.to, brain: brainOf(x), file: idServer(x), p: x.p, t: gapsRequested(x, sigs) } };
@@ -430,7 +471,7 @@ export const FIDELITY_JS = String.raw`
   function xsOfButton(k, memo) {
     if (!k) return [];
     var ofList = function () { return unique([].concat.apply([], fl.filter().map(function (g) { return g.bad; }))); };
-    var xs = k.indexOf("a|") === 0 ? [byFile(k.slice(2))].filter(Boolean) : k.indexOf("f|") === 0 ? (feats().filter(function (g) { return g.k === k.slice(2); })[0] || { bad: [] }).bad : k === "t|" ? rows.filter(function (x) { return x.t.length; }) : k === "l|" ? (memo ? memo.l || (memo.l = ofList()) : ofList()) : [];
+    var xs = k.indexOf("a|") === 0 ? [byFile(k.slice(2))].filter(Boolean) : k.indexOf("f|") === 0 ? (feats().filter(function (g) { return g.k === k.slice(2); })[0] || { bad: [] }).bad : k === "t|" ? rows.filter(function (x) { return x.t.some(askable); }) : k === "l|" ? (memo ? memo.l || (memo.l = ofList()) : ofList()) : [];
     return k === "t|" ? xs : xs.filter(function (x) { return gapsRequested(x).length; });
   }
   // Every file with gaps, with all its gaps, whatever the filters say.
@@ -514,9 +555,11 @@ export const FIDELITY_JS = String.raw`
   // The code of an endpoint or a screen: it opens its file at the place where it is declared, with that block marked.
   function codeOf(k, x, id, rule) {
     var n = byId[id], ev = n && n.at && n.at.evidence, m = typeof ev === "string" ? /^(.+)#L(\d+)$/.exec(ev) : null, brain = brainOf(x);
-    if (!m) return { button: "", box: "" };
+    if (!m) return drawable() ? { button: walkButton(k, id, endOf(id)), box: walkBox(k) } : { button: "", box: "" };
     var file = m[1].indexOf(brain + "/") === 0 ? m[1].slice(brain.length + 1) : m[1], line = Number(m[2]);
     var copy = copyPath(x, file, line, L(" is ", ", está ") + (isA("screen")(id) ? L("the screen ", "la pantalla ") : isA("endpoint")(id) ? L("the endpoint ", "el endpoint ") : "") + "\x60" + nameOf(id) + "\x60.", true);
+    // With its walk drawn, the code of each piece is there, one click away.
+    if (drawable()) return { button: walkButton(k, id, endOf(id)) + copy, box: walkBox(k) };
     if (!blocks || !brain) return { button: copy, box: "" };
     var o = { k: k, path: file.slice(file.indexOf(":") + 1), file: file, line: line, ref: file, brain: brain, rule: rule, wide: true, label: L("See its block of code", "Ver bloque de código") };
     return { button: " " + blocks.button(o) + copy, box: blocks.box(o) };
@@ -717,9 +760,10 @@ export const FIDELITY_JS = String.raw`
   var buttonBlank = function (id, g, x) { return ' <button type="button" class="button small fd-copy" data-action="explain" data-k="' + esc(id) + '" data-in="' + esc(g.k) + '" data-a="' + esc(x.to) + '" data-i="0" data-of="blank" title="' + esc(L("Copies a prompt for your own LLM: whether this file does something FlowBrain did not see", "Copia un prompt para tu propia IA: si este archivo hace algo que FlowBrain no vio")) + '">' + COPY_ICON + L("Ask your AI", "Consultar a tu IA") + "</button>"; };
   var askHtml = function (id) { return !ASK || ASK.id !== id ? "" : '<p class="fd-msg' + (ASK.error ? " error" : "") + '" role="status">' + esc(ASK.note) + "</p>" + (ASK.text ? '<textarea class="fd-prompt" readonly rows="8" aria-label="Prompt">' + esc(ASK.text) + "</textarea>" : ""); };
 
+  var blankOf = function (ep) { if (!BLANK) indexWalks(); return BLANK[ep] || null; };
   // What an endpoint or a screen lacks, as the end of its way.
   function endText(t) {
-    var T = { no_reach: L("From here on it reaches no table, service or queue.", "De acá no llega a ninguna tabla, servicio ni cola."), no_response: L("It does not say what it returns.", "No dice qué devuelve."), silent_screen: L("It calls no visible endpoint.", "No llama a ningún endpoint a la vista.") };
+    var T = { unfinished: L("It ends in a method that is not implemented.", "Termina en un método sin implementar."), no_reach: L("From here on it reaches no table, service or queue.", "De acá no llega a ninguna tabla, servicio ni cola."), no_response: L("It does not say what it returns.", "No dice qué devuelve."), silent_screen: L("It calls no visible endpoint.", "No llama a ningún endpoint a la vista.") };
     return T[t[5]] || esc(say(t));
   }
   // An endpoint may end there on purpose (it clears a cookie, it answers a fixed text): one click says so (dec. 417).
@@ -739,7 +783,9 @@ export const FIDELITY_JS = String.raw`
       order.forEach(function (k, j) {
         var y = by[k], about = unique(y.about).join(", "), at = id + "|" + z.i + "|" + j;
         if (y.q.l === undefined && y.q.n) {
-          if (!ends_[y.q.n]) { ends_[y.q.n] = { n: y.q.n, code: codeOf("c|" + at, x, y.q.n, rule), about: about, stops: "", plain: one && t[5] !== "no_reach" }; es.push(ends_[y.q.n]); }
+          if (!ends_[y.q.n]) { ends_[y.q.n] = { n: y.q.n, code: codeOf("c|" + at, x, y.q.n, rule), about: about, stops: "", plain: one && t[5] !== "no_reach" && t[5] !== "unfinished" }; es.push(ends_[y.q.n]); }
+          // The step says it, where it is.
+          if (t[5] === "unfinished" && blankOf(y.q.n)) return;
           ends_[y.q.n].stops += row1("stop", "✕", endText(t) + (t[5] === "no_reach" ? endsHere(x, y.q.n) : ""));
           return;
         }
@@ -753,7 +799,8 @@ export const FIDELITY_JS = String.raw`
     });
     var where = gs.map(function (y) {
       var rs = routesTo(x, y.s), more = rs.slice(1);
-      return '<div class="fd-way">' + routeHtml(rs[0], y.name, y.stops) + y.box + (more.length ? '<details class="fd-through"><summary>' + L("See " + plural(more.length, "more way that gets here", "more ways that get here"), "Ver " + plural(more.length, "recorrido más que llega acá", "recorridos más que llegan acá")) + "</summary>" + more.map(function (r) { return routeHtml(r, "<code>" + esc(y.s) + "</code>", ""); }).join("") + "</details>" : "") + "</div>";
+      var from = rs[0] && (rs[0].ep || rs[0].screens[0]), dk = "w|" + id + "|" + y.s, draws = drawable() && !!from;
+      return '<div class="fd-way">' + routeHtml(rs[0], y.name + (draws ? walkButton(dk, from, "m:" + x.to + "#" + y.s) : ""), y.stops) + y.box + (draws ? walkBox(dk) : "") + (more.length ? '<details class="fd-through"><summary>' + L("See " + plural(more.length, "more way that gets here", "more ways that get here"), "Ver " + plural(more.length, "recorrido más que llega acá", "recorridos más que llegan acá")) + "</summary>" + more.map(function (r) { return routeHtml(r, "<code>" + esc(y.s) + "</code>", ""); }).join("") + "</details>" : "") + "</div>";
     }).join("") + es.map(function (y) {
       if (y.plain) return "<p>" + y.about + y.code.button + "</p>" + y.code.box;
       return '<div class="fd-way">' + (isA("endpoint")(y.n) ? walkedHtml(y.n, y.stops, y.code.button) : '<ol class="fd-route">' + okRow((KIND_OF(y.n) ? "<small>" + KIND_OF(y.n) + "</small> " : "") + y.about + y.code.button) + y.stops + "</ol>") + y.code.box + "</div>";
@@ -1025,12 +1072,13 @@ export const FIDELITY_JS = String.raw`
   // How many files and how much it costs is said before; nothing runs until it is confirmed.
   var ALL = false;
   function topHtml() {
-    var n = rows.filter(function (x) { return x.t.length; }).length;
-    if (!n) return "";
-    var gaps = rows.reduce(function (s, x) { return s + x.t.reduce(function (c, t) { return c + (placesOf(t).length || 1); }, 0); }, 0);
+    var n = rows.filter(function (x) { return x.t.some(askable); }).length, blank = rows.reduce(function (s, x) { return s + x.t.reduce(function (c, t) { return c + (askable(t) ? 0 : placesOf(t).length || 1); }, 0); }, 0);
+    var yours = blank ? L(plural(blank, "endpoint ends", "endpoints end") + " in a method that is not implemented: that is code to write, not something to declare.", plural(blank, "endpoint termina", "endpoints terminan") + " en un método sin implementar: es código para escribir, no algo para declarar.") : "";
+    if (!n) return yours ? "<p>" + yours + "</p>" : "";
+    var gaps = rows.reduce(function (s, x) { return s + x.t.filter(askable).reduce(function (c, t) { return c + (placesOf(t).length || 1); }, 0); }, 0);
     var mo = PD.agent && PD.model ? PD.model() : null, one = mo && typeof mo.costByFidelityUsd === "number" ? mo.costByFidelityUsd : null, now = Math.min(n, PD.cap || n);
     var cost = !mo ? "" : one === null ? L("There is no estimate for " + esc(mo.name) + ": the actual cost shows while it runs.", "No hay estimación para " + esc(mo.name) + ": el costo real se ve mientras corre.") : L("Estimated cost: ", "Costo estimado: ") + "<b>≈ " + PD.dollars(one * now) + "</b> " + L("with ", "con ") + esc(mo.name) + ".";
-    var head = "<p><b>" + L(plural(gaps, "gap", "gaps") + " in " + files(n), plural(gaps, "hueco", "huecos") + " en " + files(n)) + "</b> " + (mo ? cost : "") + "</p>";
+    var head = "<p><b>" + L(plural(gaps, "gap", "gaps") + " in " + files(n), plural(gaps, "hueco", "huecos") + " en " + files(n)) + "</b> " + (mo ? cost : "") + (yours ? "<br>" + yours : "") + "</p>";
     if (PD.run && PD.runLive && PD.runLive(PD.run("fidelity"))) return "<p><b>" + L("The agent is working on the gaps.", "El agente está resolviendo los huecos.") + '</b></p><button type="button" class="button sp-request" data-action="all-see">' + L("See the progress", "Ver el avance") + "</button>";
     if (!mo) return head + '<button type="button" class="button sp-request" data-action="all-list" title="' + esc(L("There is no agent to run it from here: it prepares the request, to download it and give it to yours", "Desde acá no hay un agente que lo corra: arma el pedido, para descargarlo y dárselo al tuyo")) + '">' + L("Prepare the request with everything", "Armar el pedido con todo") + "</button>";
     if (!ALL) return head + '<button type="button" class="button sp-request" data-action="all-ask">' + L("Resolve everything with the agent", "Resolver todo con el agente") + "</button>";
@@ -1055,7 +1103,7 @@ export const FIDELITY_JS = String.raw`
       "<li>" + L("The same feature in several brains is counted together, so the chain goes from the screen to the data. A file of two features counts in both, and once in the total.", "La misma funcionalidad en varios cerebros se cuenta junta, así la cadena va de la pantalla a los datos. Un archivo de dos funcionalidades cuenta en las dos, y una sola vez en el total.") + "</li>" +
       (inc ? "<li>" + L(files(inc) + " have nothing to follow (types, constants, re-exports, configuration): they neither add nor subtract, and each feature lists its own.", files(inc) + " no tienen nada que seguir (tipos, constantes, reexportaciones, configuración): no suman ni restan, y cada funcionalidad lista los suyos.") + "</li>" : "") + "</ul></details></div>";
   }
-  function paintList() { elem("fd-list").innerHTML = list(); }
+  function paintList() { elem("fd-list").innerHTML = list(); placeDraw(); }
   compareWatched(); look();
   function paintAll() {
     if (!F) {
@@ -1068,14 +1116,16 @@ export const FIDELITY_JS = String.raw`
     }
     root.innerHTML = "<h1>" + L("Fidelity", "Fidelidad") + '</h1><p class="subtitle">' + L("How far you can trust what FlowBrain says of each feature, and what it is missing.", "Cuánto podés confiar en lo que FlowBrain dice de cada funcionalidad, y qué le falta.") + "</p>" + notice(null) + '<div id="fd-closed">' + closedHtml() + "</div>" + '<div id="fd-top" class="fd-top">' + topHtml() + "</div>" + fl.html() + howHtml() + '<div id="fd-list">' + list() + "</div>" + noticeExtractors();
   }
-  function refresh(all) { save(); if (all) paintAll(); else { fl.paintCharts(); paintList(); } }
+  function refresh(all) { save(); if (all) { paintAll(); placeDraw(); } else { fl.paintCharts(); paintList(); } }
   // "#/fidelity/<feature>": that one, open and in view, whatever was filtered.
   function show(id) {
     if (blocks) blocks.fresh();
     var find = function () { return id ? feats().filter(function (g) { return g.ids.indexOf(id) >= 0; })[0] : null; }, g = F ? find() : null;
     if (F && id && (!g || fl.filter().indexOf(g) < 0)) { fl.clean(true); g = find(); }
     if (g) { OPEN[g.k] = true; save(); }
-    paintAll();
+    // The router took the drawing back to the map.
+    if (DRAW) DRAW.out = false;
+    paintAll(); placeDraw();
     var li = g ? elem("fd-f-" + feats().indexOf(g)) : null;
     if (li && li.scrollIntoView) { li.scrollIntoView({ block: "start" }); return true; }
     return false;
@@ -1083,7 +1133,10 @@ export const FIDELITY_JS = String.raw`
 
   if (blocks) { blocks.listen(root); if (PD && PD.root) PD.root(root); }
 
+  // What happens inside the drawing is the drawing's.
+  var inDraw = function (ev) { return !!(ev.target && ev.target.closest && drawable() && ev.target.closest("#app")); };
   root.addEventListener("click", function (ev) {
+    if (inDraw(ev)) return;
     if (blocks) blocks.clicked(ev);
     if (fl.handle(ev, "click")) return;
     var b = ev.target.closest ? ev.target.closest("button") : null;
@@ -1096,6 +1149,17 @@ export const FIDELITY_JS = String.raw`
       if (OPEN[k]) delete OPEN[k]; else OPEN[k] = true;
       save(); paintList();
       var again = id && elem(id); if (again && again.focus) again.focus({ preventScroll: true });
+      return;
+    }
+    if (action === "walk") {
+      // From a step of the way: the same drawing, on that piece.
+      var wk = b.getAttribute("data-k"), wn = b.getAttribute("data-n"), wm = b.getAttribute("data-m") || "";
+      if (!wk) { var way = b.closest(".fd-way"), own = way && way.querySelector('[data-action="walk"][data-k]'); wk = own ? own.getAttribute("data-k") : ""; if (!wk) return; }
+      else if (DRAW && DRAW.k === wk) { DRAW = null; V.release(); paintList(); return; }
+      if (DRAW) V.release();
+      DRAW = { k: wk, n: wn, m: wm, out: false };
+      paintList();
+      var dr = elem("fd-draw"); if (dr && dr.scrollIntoView) dr.scrollIntoView({ block: "nearest" });
       return;
     }
     if (action === "request") { PD.add("fidelity", b.getAttribute("data-k")); return; }
@@ -1157,12 +1221,13 @@ export const FIDELITY_JS = String.raw`
     if (action === "declare-call") { var ll = Number(b.getAttribute("data-line")); send(x, { type: "call", line: ll, toward: b.getAttribute("data-toward") || value("fd-l-" + ll) }); return; }
   });
   root.addEventListener("change", function (ev) {
+    if (inDraw(ev)) return;
     var id = ev.target && ev.target.id;
     if (id === "fd-all-prov") { PD.choose(String(ev.target.value || ""), null); return; }
     if (id === "fd-all-model") { PD.choose(null, String(ev.target.value || "")); return; }
     fl.handle(ev, "change");
   });
-  root.addEventListener("input", function (ev) { if (blocks && blocks.typed(ev.target)) return; fl.handle(ev, "input"); });
+  root.addEventListener("input", function (ev) { if (inDraw(ev)) return; if (blocks && blocks.typed(ev.target)) return; fl.handle(ev, "input"); });
 
   // On load, with everything defined: what has already reached 100 (or no longer has the requested gaps) leaves the request; what remains is brought up to date.
   if (F) PD.prune("fidelity", function (it) {
@@ -1190,7 +1255,7 @@ export const FIDELITY_CSS = `
 .fd-prompt { width: 100%; font: 12px/1.5 var(--mono); } .fd-use { line-height: 1.6; }
 .rq-why { margin: 6px 0 0; font-size: 13px; } .rq-why dt { color: var(--mid); } .rq-why dd { margin: 0 0 6px; }
 .fd-gap { margin: 0 0 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; } .fd-says small { color: var(--mid); } .fd-gap .fd-task { margin-top: 10px; } .fd-gap .fd-task p { margin: 0; } .fd-all { margin-top: 14px; }
-.fd-way { margin: 10px 0; } .fd-way p { margin: 4px 0; } .fd-route { list-style: none; margin: 0; padding: 0; font-size: 13px; line-height: 1.5; } .fd-route li { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; padding: 3px 0; overflow-wrap: anywhere; } .fd-route small { color: var(--mid); }
+.fd-draw { margin: 10px 0 14px; } .fd-step { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; } .fd-step:hover code { text-decoration: underline; } .fd-way { margin: 10px 0; } .fd-way p { margin: 4px 0; } .fd-route { list-style: none; margin: 0; padding: 0; font-size: 13px; line-height: 1.5; } .fd-route li { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; padding: 3px 0; overflow-wrap: anywhere; } .fd-route small { color: var(--mid); }
 .fd-route li:not(:last-child)::before { content: ""; position: absolute; left: 9px; top: 24px; bottom: -4px; width: 2px; background: var(--border2); } .fd-mark { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 700 11px/1 var(--sans); color: var(--mid); background: var(--border); }
 .fd-route .ok > .fd-mark { color: var(--good); background: var(--good-bg); } .fd-route .stop > .fd-mark { color: var(--bad); background: var(--bad-bg); } .fd-route .stop b { color: var(--bad); } .fd-route .part > .fd-mark { color: var(--attention); background: var(--border); }
 .fd-places { list-style: none; margin: 6px 0; padding: 0; font-size: 13px; } .fd-places li { padding: 3px 0; overflow-wrap: anywhere; } .fd-places small { color: var(--soft); } .fd-through { margin: 6px 0; font-size: 13px; } .fd-through p { margin: 6px 0 0; line-height: 1.7; }

@@ -546,8 +546,15 @@ export const TRACE_VIEWS_JS = String.raw`
         el("rect", { x: xr - wm, y: -8, width: wm, height: 15, rx: 7.5, fill: "#121621", stroke: "#F5B94A", "stroke-width": 1.1 }, em);
         el("text", { x: xr - wm / 2, y: 3.2, "text-anchor": "middle", fill: "#F5B94A", "class": "tz-dg-strip" }, em).textContent = tm;
       }
+      // Nobody wrote it yet: the walk gets here and always fails.
+      if (x.unfinished) {
+        var bu = g.querySelector ? g.querySelector(".tz-dg-box") : null, uw = L("Not implemented", "Sin implementar"), uwide = widthChip(uw) + 6;
+        if (bu) { bu.setAttribute("stroke", "#F2645A"); bu.setAttribute("stroke-width", "2.4"); }
+        el("rect", { x: 8, y: -9, width: uwide, height: 16, rx: 8, fill: "#F2645A" }, g);
+        el("text", { x: 8 + uwide / 2, y: 2.6, "text-anchor": "middle", fill: "#0A0C11", "class": "tz-dg-strip" }, g).textContent = uw;
+      }
       // What an open change touches, or the code that meets a use case's rules, carries its mark.
-      if (MARKED && MARKED(x)) {
+      else if (MARKED && MARKED(x)) {
         var bx = g.querySelector ? g.querySelector(".tz-dg-box") : null, mw = MARKTEXT || L("Changes", "Cambia"), mwide = Math.max(54, widthChip(mw));
         if (bx) { bx.setAttribute("stroke", "#F5A524"); bx.setAttribute("stroke-width", "2.4"); }
         el("rect", { x: 8, y: -9, width: mwide, height: 16, rx: 8, fill: "#F5A524" }, g);
@@ -691,9 +698,13 @@ export const TRACE_VIEWS_JS = String.raw`
     var n3 = in3(id);
     if (n3) TZ.hov = n3;
     markDiagram();
+    // With the code of one piece open, the next one opens with its own.
+    if (TZ.codeOn && (TZ.idx[id] || cardPiece(id))) viewCode(TZ.idx[id] || cardPiece(id), true);
     ui();
-    var d = $("m3-detail");
-    if (d && d.scrollTo) d.scrollTo(0, 0);
+    var d = $("m3-detail"), card = d && d.querySelector ? d.querySelector(".tz-card") : null;
+    // The panel is what scrolls, not its content.
+    var p = d && d.parentElement && d.parentElement.scrollTo ? d.parentElement : d;
+    if (p && p.scrollTo) p.scrollTo(0, card && TZ.codeOn ? Math.max(0, card.getBoundingClientRect().top - p.getBoundingClientRect().top + p.scrollTop - 12) : 0);
   }
 
   // ---------- Node card ----------
@@ -1271,29 +1282,61 @@ export const TRACE_VIEWS_JS = String.raw`
     if (IX.noAs[file]) b.push(PD.button({ type: "assign", k: "a|" + file, et: L("Request: assign its file to a feature", "Pedir: asociar su archivo a una funcionalidad") }));
     return b.join("");
   }
+  // The code of a piece, with the same block as every other screen (dec. 422): the whole file, open at its method and with all
+  // its lines marked, and they can be selected to ask for a change. The map's script runs before the blocks': made when first asked for.
+  var TBU = { blk: {}, ctx: {}, pk: { k: "", from: 0, to: 0, at: 0, note: "" }, pkMsg: null }, TBLOCKS = null;
+  function traceBlocks() {
+    var ED = window.FLOWBRAIN_EDITING || null;
+    if (TBLOCKS || !ED || !window.codeBlocks) return TBLOCKS;
+    TBLOCKS = window.codeBlocks.create({
+      ui: function () { return TBU; },
+      id: function (o) { return "trace|" + o.brain; },
+      load: function (o) {
+        return fetch("/api/specs/code?brain=" + encodeURIComponent(o.brain) + "&file=" + encodeURIComponent(o.file) + (o.line ? "&line=" + o.line : "") + (o.exact ? "&exact=1" : ""), { method: "GET", headers: { "x-flowbrain-token": ED.token } })
+          .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || L("the server responded ", "el servidor respondió ") + r.status); return j; }); });
+      },
+      live: function () { return function () { return !!tz().code; }; },
+      editable: function (o, c) { return c && c.d && c.d.editable || null; },
+      about: function (d) { return d.editable && d.editable.branch ? '<span class="ch-soft">' + L("Your folder, branch ", "Tu carpeta, rama ") + "<code>" + esc(d.editable.branch) + "</code></span>" : ""; },
+      noBranch: function () { return L("The folder of this code is on no branch, and the agent writes in the active one: switch to a branch to ask for it.", "La carpeta de este código no está en ninguna rama, y el agente escribe en la que esté activa: activá una para pedirlo."); },
+      recheck: function (o, end) { end(null); }
+    });
+    var d = $("m3-detail");
+    if (d && d.addEventListener) {
+      TBLOCKS.listen(d);
+      d.addEventListener("click", function (ev) {
+        TBLOCKS.clicked(ev);
+        var b = ev.target.closest ? ev.target.closest("button[data-a]") : null;
+        if (b) TBLOCKS.act(b.getAttribute("data-a"), b.getAttribute("data-k") || "", b);
+      });
+      d.addEventListener("input", function (ev) { TBLOCKS.typed(ev.target); });
+      if (window.requestBrain && window.requestBrain.root) window.requestBrain.root(d);
+    }
+    return TBLOCKS;
+  }
   function codeHtml() {
     var c = tz().code;
     if (!c) return "";
     if (c.error) return '<p class="tz-missing">' + L("Could not read the file: ", "No se pudo leer el archivo: ") + esc(c.error) + "</p>";
-    if (!c.d) return '<p class="empty">' + L("Reading the file…", "Leyendo el archivo…") + "</p>";
-    if (c.d.error) return '<p class="tz-missing">' + esc(c.d.error) + "</p>";
-    var ls = c.d.lines || [], l0 = Math.max(0, c.line - 8), l1 = Math.min(ls.length, c.line + 22);
-    if (!c.line) { l0 = 0; l1 = Math.min(ls.length, 40); }
-    return '<pre class="tz-pre">' + ls.slice(l0, l1).map(function (t, i) { var n = l0 + i + 1; return '<span class="tz-ln' + (n === c.line ? " on" : "") + '">' + n + "</span>" + esc(t); }).join("\n") + "</pre>";
+    return '<div class="tz-code">' + traceBlocks().box(c.o) + "</div>";
   }
-  function viewCode(x) {
-    var ED = window.FLOWBRAIN_EDITING || null, ev = evOfPiece(x);
-    if (!ev) return;
-    var file = String(ev).split("#")[0], m = /#L(\d+)/.exec(ev), brain = nameBrain(x.c);
-    if (tz().code && tz().code.ev === ev) { tz().code = null; ui(); return; }
-    tz().code = { ev: ev, line: m ? Number(m[1]) : 0, d: null };
-    if (!ED) { tz().code.error = L("open this page with flowbrain viewer --serve to read the code", "abrí esta página con flowbrain viewer --serve para leer el código"); ui(); return; }
+  // The panel was drawn again: the open code goes back to its line.
+  function paintCode() { var c = tz().code; if (c && c.o && TBLOCKS && TBU.blk[c.o.k]) TBLOCKS.paint(c.o.k); }
+  // keep: from one piece to another, the code goes along instead of closing.
+  function viewCode(x, keep) {
+    var ev = evOfPiece(x), T = tz();
+    if (!ev) { if (keep) T.code = null; return; }
+    if (T.code && T.code.ev === ev && !keep) { T.code = null; T.codeOn = false; ui(); return; }
+    var file = String(ev).split("#")[0], m = /#L(\d+)/.exec(ev), brain = nameBrain(x.c), B = traceBlocks(), k = "tz|" + brain + "|" + ev;
+    if (brain && file.indexOf(brain + "/") === 0) file = file.slice(brain.length + 1);
+    T.codeOn = true;
+    T.code = { ev: ev, line: m ? Number(m[1]) : 0 };
+    if (!B) { T.code.error = L("open this page with flowbrain viewer --serve to read the code", "abrí esta página con flowbrain viewer --serve para leer el código"); ui(); return; }
+    var o = T.code.o = { k: k, path: file.slice(file.indexOf(":") + 1), file: file, line: m ? Number(m[1]) : null, ref: file, brain: brain, rule: "", label: "", wide: true, exact: x.type === "endpoint" };
+    // Its button registers it; it opens at once, and reads the file if nobody did.
+    B.button(o); TBU.blk = {};
     ui();
-    var requestItem = tz().code;
-    fetch("/api/file?brain=" + encodeURIComponent(brain) + "&file=" + encodeURIComponent(file) + "&content=1", { method: "GET", headers: { "x-flowbrain-token": ED.token } })
-      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || L("the server responded ", "el servidor respondió ") + r.status); return j; }); })
-      .then(function (d) { if (tz().code === requestItem) { requestItem.d = d; ui(); } })
-      .catch(function (e) { if (tz().code === requestItem) { requestItem.error = e.message; ui(); } });
+    B.act("block", k, null);
   }
   /** A piece that is not in the chain but is on the map (a file where steps live): its card is still built. */
   /**
@@ -1355,6 +1398,12 @@ export const TRACE_VIEWS_JS = String.raw`
       // 1. What it is: type, name, brain and the body according to the type.
       '<div class="tz-card-head"><span class="tz-fi-type" style="color:' + cc + '">' + esc(typeTxt(x)) + "</span>" + (MULTI ? '<span class="mc" style="color:' + cc + ";border-color:" + cc + '">' + esc(nameBrain(x.c)) + "</span>" : "") + '<button type="button" class="tz-close" data-action="' + (TZ ? "tz-card-close" : "close") + '" aria-label="' + L("Close card", "Cerrar ficha") + '">×</button></div>' +
       '<h3 class="tz-fi-name">' + esc(x.name) + '</h3><code class="tz-fi-id">' + esc(x.id) + "</code>" + summary +
+      (x.unfinished ? '<p class="tz-blank"><b>' + L("Not implemented.", "Sin implementar.") + "</b> " + L("All it does is fail saying so (line " + x.unfinished + "): whoever calls it always gets an error.", "Lo único que hace es fallar diciéndolo (línea " + x.unfinished + "): quien la llama siempre recibe un error.") + "</p>" : "") +
+      // Its code, at hand: it is what one looks for on choosing a piece.
+      '<div class="m3-actions tz-fi-action">' + (ev ? '<button type="button" class="btn' + (T.code ? " on" : "") + '" data-action="tz-code">' + L("See code", "Ver código") + "</button>" : "") +
+      (TZ && id !== TZ.id ? '<button type="button" class="btn" data-action="tz-from">' + L("Trace from here", "Trazar desde acá") + "</button>" : "") + "</div>" +
+      (ev ? "" : '<p class="tz-missing">' + L("No See code: the graph has no evidence (file and line) for this piece.", "Sin Ver código: el grafo no tiene evidencia (archivo y línea) de esta pieza.") + "</p>") +
+      codeHtml() +
       sec(L("What it is", "Qué es")) + bodyContent +
       // 2. Where it lives: evidence and feature.
       sec(L("Where it lives", "Dónde vive")) +
@@ -1370,14 +1419,11 @@ export const TRACE_VIEWS_JS = String.raw`
       fx(L("Affects", "Afecta a"), affectedHtml(x)) +
       // 5. Connections: the figures line and what is folded from the map.
       sec(L("Connections", "Conexiones")) + connections +
-      // 6. Acciones.
+      // 6. What can be asked for.
       sec(L("Actions", "Acciones")) +
-      '<div class="m3-actions tz-fi-action">' + (ev ? '<button type="button" class="btn' + (T.code ? " on" : "") + '" data-action="tz-code">' + L("See code", "Ver código") + "</button>" : "") +
-      (TZ && id !== TZ.id ? '<button type="button" class="btn" data-action="tz-from">' + L("Trace from here", "Trazar desde acá") + "</button>" : "") + "</div>" +
-      (ev ? "" : '<p class="tz-missing">' + L("No See code: the graph has no evidence (file and line) for this piece.", "Sin Ver código: el grafo no tiene evidencia (archivo y línea) de esta pieza.") + "</p>") +
       (request ? '<div class="tz-request"><span class="lbl">' + L("Ask the agent", "Pedir al agente") + "</span>" + request + "</div>"
         : '<p class="tz-missing">' + L("Nothing to ask the agent: the graph shows no gap in its file (fidelity at 100 and assigned to a feature), or its file isn't known.", "Nada para pedir al agente: el grafo no muestra faltas en su archivo (fidelidad en 100 y asociado a una funcionalidad), o no se sabe su archivo.") + "</p>") +
-      codeHtml() + "</div>";
+      "</div>";
   }
 `;
 
@@ -1427,8 +1473,7 @@ export const TRACE_CSS =
   ".tz-tbl-name{min-width:0;text-align:left;overflow-wrap:anywhere;border:0;background:none;padding:0;color:#FFFFFF;font:600 14px var(--sans);cursor:pointer}button.tz-tbl-name:hover{text-decoration:underline}.tz-tbl-n{margin-left:auto;color:var(--soft);font-size:11.5px}" +
   ".tz-gap-cols{margin-top:6px;color:var(--soft)}.tz-who>div{margin:0 0 4px}.tz-who small{color:var(--soft)}" +
   ".tz-request{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.tz-request .lbl{width:100%}" +
-  ".tz-pre{max-height:340px;overflow:auto;margin:0;padding:8px;border:1px solid var(--border);border-radius:8px;background:#0B0E14;font:400 11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre}" +
-  ".tz-ln{display:inline-block;width:38px;color:#566074;user-select:none}.tz-ln.on{color:#FFE08A}" +
+  ".tz-code{margin:10px 0 4px;min-width:0}.tz-code .ch-bx{margin:0}.tz-blank{margin:10px 0 0;padding:8px 10px;border-left:2px solid var(--bad);background:var(--bad-bg);font-size:13px}.tz-blank b{color:var(--bad)}" +
   // Badges (what it calls if it fails) and the endpoint's wrapper strip (dec. 258).
   ".tz-dg-strip{font:600 9.5px var(--sans);pointer-events:none}.tz-dg-pz{cursor:pointer}.tz-dg-pz:hover .tz-dg-pz-bg,.tz-dg-pz.focus .tz-dg-pz-bg{fill:#232A3A;stroke-width:1.8}" +
   ".tz-dg-pz.focus .tz-dg-strip{fill:#FFFFFF}.tz-dg-more{cursor:help}" +

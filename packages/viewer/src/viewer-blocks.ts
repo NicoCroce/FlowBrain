@@ -210,7 +210,8 @@ export const BLOCKS_JS = String.raw`
     e.innerHTML = blockHtml(k);
     // The box opens on the line that matters: the one the rule cites or, in the whole file, where the block starts.
     var box = e.querySelector ? e.querySelector(".ch-code") : null, at = box ? box.querySelector(".ch-ln.at") : null;
-    if (at) box.scrollTop = Math.max(0, at.offsetTop - box.offsetTop - 63);
+    // Two lines before it. The rows are measured from the box itself, unless it is not positioned.
+    if (at) box.scrollTop = Math.max(0, at.offsetTop - (at.offsetParent === box ? 0 : box.offsetTop) - 42);
     placeTip();
   }
   function wantBlock(k) {
@@ -232,8 +233,10 @@ export const BLOCKS_JS = String.raw`
     var t = noteBox(); if (t && t.setSelectionRange) t.setSelectionRange(t.value.length, t.value.length);
   }
   // What its buttons do: true if it was one of them.
+  // A drawing inside this screen has its own blocks: a key that is not of these is left to them.
   function act(a, k, b) {
     var U = H.ui();
+    if (!BK[k]) return false;
     if (a === "block") { U.blk[k] = !U.blk[k]; if (b && b.setAttribute) b.setAttribute("aria-expanded", String(U.blk[k])); if (U.blk[k]) wantBlock(k); paintBlock(k); return true; }
     if (a === "pick") {
       var ln = Number(b.getAttribute("data-n")), P = U.pk;
@@ -269,7 +272,7 @@ export const BLOCKS_JS = String.raw`
       if (!s || s.isCollapsed || !s.anchorNode || !String(s).trim()) return;
       var row = function (n) { var e = n && (n.nodeType === 1 ? n : n.parentNode); return e && e.closest ? e.closest(".ch-ln[data-n]") : null; };
       var a = row(s.anchorNode), b = row(s.focusNode), box = a && a.closest(".ch-code"), one = a && a.querySelector('[data-a="pick"]');
-      if (!a || !b || !one || b.closest(".ch-code") !== box) return;
+      if (!a || !b || !one || b.closest(".ch-code") !== box || !BK[one.getAttribute("data-k")]) return;
       pickLines(one.getAttribute("data-k"), Number(a.getAttribute("data-n")), Number(b.getAttribute("data-n")));
     });
     root.addEventListener("keydown", function (ev) {
@@ -282,7 +285,7 @@ export const BLOCKS_JS = String.raw`
     root.addEventListener("scroll", function (ev) { if (H.ui().pk.k && ev.target && ev.target.id !== "ch-code-note") placeTip(); }, true);
   }
   if (window.addEventListener) window.addEventListener("resize", function () { if (H.ui().pk.k) placeTip(); });
-  return { button: blockButton, box: blockBox, act: act, clicked: clicked, typed: typed, listen: listen, pickWith: pickWith, place: placeTip,
+  return { button: blockButton, box: blockBox, paint: paintBlock, act: act, clicked: clicked, typed: typed, listen: listen, pickWith: pickWith, place: placeTip,
     // A block whose lines are already known.
     put: function (o, d) { BK[o.k] = o; CODES[ckey(o)] = { d: d }; },
     // The ones a repaint finds open and whose code is no longer here are asked for again.

@@ -1157,7 +1157,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + CODE_CALLS_JS + "\n" + FLOW_NETWORK_
     rot.classList.toggle("on", S.rotating); rot.setAttribute("aria-pressed", S.rotating);
     var imp = $("m3-imp"); imp.classList.toggle("on", S.pulses); imp.setAttribute("aria-pressed", S.pulses);
     $("m3-int").disabled = !S.pulses;
-    detail();
+    detail(); paintCode();
   }
   // Layers of the chain, from top to bottom (numbered by core).
   // Plural in both languages: they are columns and groups of pieces ("FEATURES 3"), the same as in English.
@@ -1166,6 +1166,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + CODE_CALLS_JS + "\n" + FLOW_NETWORK_
   var CAP_LAYER = 40;
   function gapTxt(t) {
     if (t === "no_method") return L("No method found that serves this endpoint.", "No se encontró el método que atiende este endpoint.");
+    if (t === "unfinished") return L("Not implemented: all it does is fail saying so.", "Sin implementar: lo único que hace es fallar diciéndolo.");
     if (t === "truncated") return L("Its walk was cut by depth or number of steps: there may be more below.", "Su recorrido se cortó por profundidad o cantidad de pasos: abajo puede haber más.");
     if (t === "no_page") return L("Table found in the code without a page in the brain.", "Tabla que está en el código y no tiene página en el brain.");
     if (t.indexOf("outside_graph:") === 0) return L("Touches ", "Toca ") + t.slice(14) + L(", which isn't in the graph.", ", que no está en el grafo.");
@@ -1433,7 +1434,7 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + CODE_CALLS_JS + "\n" + FLOW_NETWORK_
   // Hovering over a step in the list marks it on the map (ring and name); clicking also focuses it.
   $("m3-detail").addEventListener("mouseover", function (ev) { if (!TZ) return; var b = ev.target.closest ? ev.target.closest("[data-tz]") : null; TZ.hov = b ? in3(b.dataset.tz) : null; });
   $("m3-detail").addEventListener("mouseleave", function () { if (TZ) TZ.hov = null; });
-  document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && TZ && canvas.offsetParent) exitTrace(); });
+  document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && TZ && canvas.offsetParent && !appEl.classList.contains("solo") && !(ev.target && ev.target.id === "ch-code-note")) exitTrace(); });
   (function () {
     var st = document.createElement("style");
     st.textContent = ".tz-row{align-items:flex-start;min-height:40px}.tz-row.on{background:var(--sel-bg)}.tz-row[disabled]{cursor:default;opacity:.75}.tz-row .sw{margin-top:5px}" +
@@ -1476,7 +1477,13 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + CODE_CALLS_JS + "\n" + FLOW_NETWORK_
     appEl.classList.remove("hidden"); appEl.classList.add(o.mode);
     HERO = o.pick || null; MARKED = o.marks || null; MARKTEXT = o.markText || "";
     showMap();
-    if (o.id) { MODE_TZ = "diagram"; enterTrace(o.id); if (!TZ || TZ.id !== o.id) { release(); return false; } }
+    if (o.id) {
+      MODE_TZ = "diagram"; enterTrace(o.id);
+      if (!TZ || TZ.id !== o.id) { release(); return false; }
+      // code: with the code in the card. card: the piece it opens on, if the chain has it.
+      TZ.codeOn = !!o.code;
+      if (o.code || o.card) chooseInTrace(o.card && TZ.idx[o.card] ? o.card : o.id);
+    }
     else if (TZ) exitTrace();
     if (o.mode === "hero") { S.selId = null; computePath(null); S.rotating = !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); recenter(); }
     return true;
@@ -1489,10 +1496,16 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + CODE_CALLS_JS + "\n" + FLOW_NETWORK_
     MARKED = null;
     if (TZ) exitTrace(true);
   }
+  // The page that holds it was drawn again: the same drawing, as it was, to its new place. False: it is not out.
+  function move(host) {
+    if (!host || !SLOT || appEl.parentNode === SLOT.parentNode) return false;
+    host.appendChild(appEl);
+    return true;
+  }
   function showMap() { if (!running) { running = true; loop(); } }
   // A brain's color, by its number or name: the same as the 3D map on every screen.
   var brainColor = function (v) { var i = typeof v === "number" || /^\d+$/.test(String(v)) ? Number(v) : BRAINS.map(function (c) { return c.name; }).indexOf(String(v)); return i >= 0 && MULTI ? colorC(i) : ""; };
-  window.viewerBrain = { D: D, byId: byId, esc: esc, color: color, brainColor: brainColor, focus: function (id) { showMap(); goTo(id); }, showMap: showMap, embed: embed, release: release, refit: refit,
+  window.viewerBrain = { D: D, byId: byId, esc: esc, color: color, brainColor: brainColor, focus: function (id) { showMap(); goTo(id); }, showMap: showMap, embed: embed, move: move, release: release, refit: refit,
     // Only one brain in view (-1: all of them).
     onlyBrain: function (i) { var was = JSON.stringify(S.hiddenBrains); S.hiddenBrains = {}; if (i >= 0) BRAINS.forEach(function (c, j) { if (j !== i) S.hiddenBrains[j] = true; }); if (JSON.stringify(S.hiddenBrains) !== was) { updateActive(); rearrange(0.3); ui(); } },
     labelOf: function (t) { return TYPE[t] || null; },
