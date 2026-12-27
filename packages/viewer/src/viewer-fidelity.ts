@@ -597,12 +597,25 @@ export const FIDELITY_JS = String.raw`
       "5. About what the index could not follow: what really happens there, what the code proves and what it does not.",
       "", "Do not guess: say what the code does not tell.");
     if (t) out = out.concat(resolveSteps(x, ts, qs));
-    if (code && code.lines) {
-      out.push("", "## Source of " + p.path, "");
-      if (code.trimmed) out.push("The file is longer: these are its first " + code.trimmed.shown + " lines.", "");
-      out.push(FENCE + FENCE.charAt(0), code.lines.join("\n"), FENCE + FENCE.charAt(0));
-    } else out.push("", "The source is not included: open the file.");
-    return out.join("\n") + "\n";
+    return out.concat(sourceOf(p, code)).join("\n") + "\n";
+  }
+  // A file with nothing to follow (dec. 416): what is asked is whether that is true.
+  function promptBlank(x, code) {
+    var p = parts(x), brain = brainOf(x) || "<brain>", out = ["FlowBrain (the code index of this project) found nothing to follow in this file: no calls between methods, HTTP calls, tables, queues, endpoints or screens. That is right for types, constants, configuration, re-exports or something that only creates a client for others to use. If the file does something, the index is missing it. Find out which it is. Talk to me in " + L("English", "Spanish") + ", in plain words: I may not have written this code.", "",
+      "## The file", "", "- " + p.path + (p.repo ? " (" + p.repo + ", brain " + brain + ")" : ""),
+      "- Product feature: " + (x.f.length ? x.f.map(nameFeat).join("; ") : "none assigned"),
+      "- What the index saw in it: " + (x.m === 1 ? "code of its own (functions, constants or types), with nothing that goes out of it" : "no functions, classes or types of its own"), "",
+      "## What I need", "", "1. What this file is for, in one or two sentences.",
+      "2. Your verdict, first of all: is there really nothing to follow, or does it do something the index missed? Look for calls to services or libraries, tables, queues, routes, screens, scheduled work, and code that runs when the file is imported.",
+      "3. If it did miss something: each thing with its line, and what it reaches. If you can open the project, check who imports it before saying it.",
+      "4. If it did not, say so and stop there: nothing has to be declared.", "", "Do not guess: say what the code does not tell.", "",
+      "## Only if something was missed", "", "- Propose how to declare it in .flowbrain/" + brain + "/ (calls.yaml, or an extractor of the project if the same pattern is in more files) and wait for my answer. Change nothing before it, and never the project's code.",
+      "- After I answer: declare only what you saw in the code, reindex with flowbrain brains apply " + brain + ", and prove it with flowbrain fidelity " + p.path + " --brain " + brain + " --json."];
+    return out.concat(sourceOf(p, code)).join("\n") + "\n";
+  }
+  function sourceOf(p, code) {
+    if (!code || !code.lines) return ["", "The source is not included: open the file."];
+    return ["", "## Source of " + p.path, ""].concat(code.trimmed ? ["The file is longer: these are its first " + code.trimmed.shown + " lines.", ""] : [], [FENCE + FENCE.charAt(0), code.lines.join("\n"), FENCE + FENCE.charAt(0)]);
   }
   // The second half of the prompt: propose, ask, close the gap and prove it. The same instructions the agent's plan has.
   function resolveSteps(x, ts, qs) {
@@ -677,11 +690,11 @@ export const FIDELITY_JS = String.raw`
     return '<p class="fd-msg error" role="status">' + L("The brain changed, but this gap is still here" + (w.still < w.of ? " (" + w.still + " of " + w.of + ")" : "") + ". If your LLM declared it, reindexing may be missing.", "El cerebro cambió, pero este hueco sigue" + (w.still < w.of ? " (" + w.still + " de " + w.of + ")" : "") + ". Si tu LLM ya lo declaró, puede faltar reindexar.") +
       ' <button type="button" class="button" data-action="apply" data-brain="' + esc(brainOf(x)) + '">' + L("Reindex ", "Reindexar ") + esc(brainOf(x)) + "</button></p>";
   }
-  // ts: the gaps it is about, or nothing for a call that is none.
+  // ts: the gaps it is about, or nothing for a call that is none. No qs: a file with nothing to follow.
   function explain(g, x, id, title, qs, ts) {
     var ready = function (code, why) {
-      var text = promptOf(g, x, title, qs, code, ts);
-      var note = code ? L("It carries the code of the file (" + plural(code.lines.length, "line", "lines") + (code.trimmed ? ", its beginning: the file is longer" : "") + "), with any secret masked, and who uses it.", "Lleva el código del archivo (" + plural(code.lines.length, "línea", "líneas") + (code.trimmed ? ", el principio: el archivo es más largo" : "") + "), con las claves tapadas, y quién lo usa.")
+      var text = qs ? promptOf(g, x, title, qs, code, ts) : promptBlank(x, code);
+      var note = code ? L("It carries the code of the file (" + plural(code.lines.length, "line", "lines") + (code.trimmed ? ", its beginning: the file is longer" : "") + "), with any secret masked" + (qs ? ", and who uses it." : "."), "Lleva el código del archivo (" + plural(code.lines.length, "línea", "líneas") + (code.trimmed ? ", el principio: el archivo es más largo" : "") + "), con las claves tapadas" + (qs ? ", y quién lo usa." : "."))
         : L("It goes without the code" + (why ? " (" + why + ")" : "") + ": paste it in an LLM that can open the project.", "Va sin el código" + (why ? " (" + why + ")" : "") + ": pegalo en un LLM que pueda abrir el proyecto.");
       var end = function (ok) { ASK = ok ? { id: id, note: L("✔ Prompt copied: paste it in your LLM. ", "✔ Prompt copiado: pegalo en tu LLM. ") + note } : { id: id, error: true, note: L("The browser did not allow copying: copy it from here. ", "El navegador no dejó copiar: copialo de acá. ") + note, text: text }; (ts || []).forEach(function (t) { watch(x, t); }); paintList(); };
       var nav = typeof navigator !== "undefined" ? navigator : null;
@@ -695,6 +708,7 @@ export const FIDELITY_JS = String.raw`
   }
   var COPY_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"></rect><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"></path></svg>';
   var buttonExplain = function (id, g, x, i, kind) { return '<button type="button" class="button fd-copy" data-action="explain" data-k="' + esc(id) + '" data-in="' + esc(g.k) + '" data-a="' + esc(x.to) + '" data-i="' + i + '" data-of="' + kind + '" title="' + esc((kind === "gap" ? L("Copies a prompt for your own LLM: it explains the code, proposes how to close the gap, asks you what it needs and closes it", "Copia un prompt para tu propio LLM: te explica el código, propone cómo resolver el hueco, te pregunta lo que necesita y lo resuelve") : L("Copies a prompt for your own LLM: what this code is for and who uses it", "Copia un prompt para tu propio LLM: para qué sirve este código y quién lo usa"))) + '">' + COPY_ICON + L("Explain what it does", "Explicar funcionalidad") + "</button>"; };
+  var buttonBlank = function (id, g, x) { return ' <button type="button" class="button small fd-copy" data-action="explain" data-k="' + esc(id) + '" data-in="' + esc(g.k) + '" data-a="' + esc(x.to) + '" data-i="0" data-of="blank" title="' + esc(L("Copies a prompt for your own LLM: whether this file does something FlowBrain did not see", "Copia un prompt para tu propia IA: si este archivo hace algo que FlowBrain no vio")) + '">' + COPY_ICON + L("Ask your AI", "Consultar a tu IA") + "</button>"; };
   var askHtml = function (id) { return !ASK || ASK.id !== id ? "" : '<p class="fd-msg' + (ASK.error ? " error" : "") + '" role="status">' + esc(ASK.note) + "</p>" + (ASK.text ? '<textarea class="fd-prompt" readonly rows="8" aria-label="Prompt">' + esc(ASK.text) + "</textarea>" : ""); };
 
   // What an endpoint or a screen lacks, as the end of its way.
@@ -856,8 +870,8 @@ export const FIDELITY_JS = String.raw`
   }
   function filesHtml(g) {
     var none = g.inc.filter(function (x) { return x.m !== 1; }), types = g.inc.filter(function (x) { return x.m === 1; });
-    var li = function (x, says) { var q = place("l|" + g.k + "|" + x.to, x, null, parts(x).path, titleOf(g)); return "<li>" + q.name.replace(/ <small>[^<]*<\/small>$/, "") + " <small>" + says + "</small>" + q.copy + q.box + "</li>"; };
-    var block = function (title, note, xs, says) { return xs.length ? '<details class="fd-through"><summary>' + title + "</summary>" + (note ? '<p class="fd-note">' + note + "</p>" : "") + '<ul class="fd-places">' + xs.slice().sort(function (a, b) { return a.to < b.to ? -1 : 1; }).map(function (x) { return li(x, says(x)); }).join("") + "</ul></details>" : ""; };
+    var li = function (x, says) { var id = "l|" + g.k + "|" + x.to, q = place(id, x, null, parts(x).path, titleOf(g)), blank = g.files.indexOf(x) < 0; return "<li>" + q.name.replace(/ <small>[^<]*<\/small>$/, "") + " <small>" + says + "</small>" + q.copy + (blank ? buttonBlank(id, g, x) + askHtml(id) : "") + q.box + "</li>"; };
+    var block = function (title, note, xs, says) { return xs.length ? '<details class="fd-through"' + (ASK && xs.some(function (x) { return ASK.id === "l|" + g.k + "|" + x.to; }) ? " open" : "") + "><summary>" + title + "</summary>" + (note ? '<p class="fd-note">' + note + "</p>" : "") + '<ul class="fd-places">' + xs.slice().sort(function (a, b) { return a.to < b.to ? -1 : 1; }).map(function (x) { return li(x, says(x)); }).join("") + "</ul></details>" : ""; };
     var brainSays = function (x) { return BRAINS.length > 1 ? esc(brainOf(x)) : ""; };
     return "<h3>" + L("Its files", "Sus archivos") + " <small>" + num(g.files.length + g.inc.length) + "</small></h3>" +
       block(files(g.files.length) + L(" with relations to follow", " con relaciones para seguir"), "", g.files, function (x) { var v = sumOf([x], ORDER_SIGNAL); return (BRAINS.length > 1 ? esc(brainOf(x)) + " · " : "") + num(v[0]) + L(" of ", " de ") + num(v[1]) + L(" followed", " seguidas"); }) +
@@ -974,11 +988,18 @@ export const FIDELITY_JS = String.raw`
       (waiting.length ? "<details><summary>" + L(plural(waiting.length, "project extractor waits", "project extractors wait") + " for your approval; meanwhile its last good result is used", plural(waiting.length, "extractor del proyecto espera", "extractores del proyecto esperan") + " tu aprobación; mientras tanto se usa su último resultado bueno") + "</summary><p>" + L("They are programs that run on your machine, so nobody approves them for you. Run ", "Son programas que corren en tu máquina, por eso nadie los aprueba por vos. Corré ") + unique(waiting.map(function (x) { return x.c; })).map(function (c) { return approve(c); }).join(L(" and ", " y ")) + ".</p><ul>" + waiting.map(function (x) { return "<li>" + (BRAINS.length > 1 && BRAINS[x.c] ? esc(BRAINS[x.c].name) + " · " : "") + "<code>" + esc(x.n) + "</code></li>"; }).join("") + "</ul></details>" : "") + "</div>";
   }
   function paintNotice(text) { var e = elem("fd-notice"); if (e && e.outerHTML !== undefined) e.outerHTML = notice(text); }
+  // The number of the menu counts every file with gaps: the ones the filters leave out are said, with the way to see them.
+  function hiddenHtml(xs) {
+    var seen = {}, b = window.filtersBrain && window.filtersBrain.brain ? window.filtersBrain.brain() : "", all = F.files.filter(function (x) { return x.p < 100 && (!b || brainOf(x) === b); });
+    xs.forEach(function (g) { g.files.forEach(function (x) { seen[x.to] = true; }); });
+    var n = all.filter(function (x) { return !seen[x.to]; }).length;
+    return !n ? "" : '<p class="notice"><span>' + L(plural(n, "file with gaps is", "files with gaps are") + " not here because of the filters" + (n < all.length ? ", of the " + num(all.length) + " there are" : "") + ".", plural(n, "archivo con huecos no se ve", "archivos con huecos no se ven") + " acá por los filtros" + (n < all.length ? ", de los " + num(all.length) + " que hay" : "") + ".") + '</span> <button type="button" class="button" data-action="show-gaps">' + L("See the ones with gaps", "Ver los que tienen huecos") + "</button></p>";
+  }
   function list() {
     var xs = fl.filter();
-    if (!xs.length) return fl.empty(feats());
+    if (!xs.length) return fl.empty(feats()) + hiddenHtml(xs);
     var con = xsOfButton("l|"), all = feats();
-    return fl.result(xs, "", con.length ? buttonAdd("l|", con, con.length === 1 ? L("Request what is missing", "Pedir lo que falta") : L("Request what the " + num(con.length) + " files are missing", "Pedir lo que falta en los " + num(con.length) + " archivos")) : "") +
+    return fl.result(xs, "", con.length ? buttonAdd("l|", con, con.length === 1 ? L("Request what is missing", "Pedir lo que falta") : L("Request what the " + num(con.length) + " files are missing", "Pedir lo que falta en los " + num(con.length) + " archivos")) : "") + hiddenHtml(xs) +
       '<ul class="fd-feats">' + xs.map(function (g) { return rowHtml(g, all.indexOf(g)); }).join("") + "</ul>";
   }
 
@@ -1063,6 +1084,7 @@ export const FIDELITY_JS = String.raw`
     if (action === "resolve") { resolveIt(x.to, b.getAttribute("data-what"), b.getAttribute("data-in")); return; }
     if (action === "reload") { save(); location.reload(); return; }
     if (action === "apply") { apply(b.getAttribute("data-brain")); return; }
+    if (action === "show-gaps") { var kept = fl.S().brain; fl.clean(true); fl.put({ brain: kept, group: "gaps" }); return; }
     if (action === "all-ask") { ALL = true; paintTop(); return; }
     if (action === "all-no") { ALL = false; paintTop(); return; }
     if (action === "all-go") { ALL = false; PD.sendNow("fidelity", everything()); paintTop(); return; }
@@ -1070,6 +1092,9 @@ export const FIDELITY_JS = String.raw`
     if (action === "all-list") { PD.add("fidelity", "t|"); return; }
     if (action === "explain") {
       var gx = feats().filter(function (y) { return y.k === b.getAttribute("data-in"); })[0], is = String(b.getAttribute("data-i")).split(",").map(Number), ix = is[0];
+      // A file with nothing to follow is not among the measured ones.
+      var bx = gx && b.getAttribute("data-of") === "blank" ? gx.inc.filter(function (y) { return y.to === b.getAttribute("data-a"); })[0] : null;
+      if (bx) { explain(gx, bx, b.getAttribute("data-k"), "", null); return; }
       if (!gx || !x) return;
       var ask = b.getAttribute("data-of") === "outside" ? outsideOf(gx)[ix] : null, tx = is.map(function (i) { return x.t[i]; }).filter(Boolean);
       var lib = b.getAttribute("data-of") === "library" ? librariesOf(gx)[ix] : null;

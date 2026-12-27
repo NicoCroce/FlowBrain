@@ -2109,3 +2109,7 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Dónde vive:** en la carpeta de usuario, fuera del proyecto, con las claves tapadas. Si la app se cierra a mitad de un pedido, queda como «Se cortó».
    - **Cada borrador dice quién lo escribió:** un pedido, con enlace a su conversación, o la indexación. Si no se sabe, lo dice.
    - **Los borradores iguales a su página van aparte y no cuentan:** no hay nada que decidir y la indexación los vuelve a escribir.
+416. **2026-12-27 · Fidelidad: un archivo sin nada que seguir se puede consultar, y los huecos que tapan los filtros se avisan.** La pantalla decía «si alguno hace algo, el índice se lo está perdiendo» y no daba cómo averiguarlo; y con filtros puestos, el 3 del menú no aparecía en ningún lado. Pedido y pregunta del usuario.
+   - **«Consultar a tu IA»** en cada archivo sin nada que seguir: copia un pedido con el código, que pregunta si de verdad no hay nada o si FlowBrain se perdió algo. Si no hay nada, termina ahí; si hay, propone cómo declararlo y espera la respuesta.
+   - **Sin «Excluir» ni «Pedir»:** no suma ni resta en el puntaje, y no hay un hueco que el agente pueda cerrar.
+   - **«3 archivos con huecos no se ven acá por los filtros»,** con el botón para verlos. El número del menú cuenta todo el proyecto; la lista, lo filtrado.

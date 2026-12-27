@@ -643,3 +643,32 @@ describe("project extractors that need a look", () => {
     } finally { vi.useRealTimers(); }
   });
 });
+
+describe("a file with nothing to follow can be asked about, and hidden gaps are said (dec. 416)", () => {
+  it("each file without gaps to show copies a prompt that asks whether that is true", async () => {
+    const v = mount(dataLocal, { lang: "es", editing: { token: "t", unapplied: [] }, fetch: (url) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url.startsWith("/api/file") ? { lines: ["export type A = 1;"] } : {}) }) });
+    v.open("pedidos");
+    const to = "front/repo-web:src/tipos.ts", key = /data-k="(l\|[^"]*tipos\.ts)"[^>]*data-of="blank"/.exec(v.list())![1]!;
+    expect(v.list()).toContain("Consultar a tu IA</button>");
+    v.touch({ "data-action": "explain", "data-k": key, "data-in": /data-in="([^"]*)"[^>]*data-of="blank"/.exec(v.list())![1]!, "data-a": to, "data-i": "0", "data-of": "blank" });
+    await new Promise((r) => setTimeout(r, 5));
+    const h = v.list();
+    // Without a clipboard the text stays in view, and its list stays open.
+    expect(h).toContain('<details class="fd-through" open>');
+    expect(h).toContain("found nothing to follow in this file");
+    expect(h).toContain("- src/tipos.ts (repo-web, brain front)");
+    expect(h).toContain("Talk to me in Spanish");
+    expect(h).toContain("export type A = 1;");
+    expect(h).toContain("flowbrain fidelity src/tipos.ts --brain front --json");
+  });
+
+  it("says how many files with gaps the filters hide, with the way to see them", () => {
+    const v = mount(dataLocal);
+    expect(v.list()).not.toContain("because of the filters");
+    v.touch({ "data-fl": "fd", "data-group": "complete" });
+    expect(v.list()).toContain("2 files with gaps are not here because of the filters.");
+    v.touch({ "data-action": "show-gaps" });
+    expect(v.list()).not.toContain("because of the filters");
+    expect(v.page()).toMatch(/class="fd-group on"[^>]*data-group="gaps"/);
+  });
+});
