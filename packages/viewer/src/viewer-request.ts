@@ -321,7 +321,7 @@ export const REQUEST_JS = String.raw`
       E.onFinish = { n: E.onFinish ? E.onFinish.n : rv.n, l: (E.onFinish ? E.onFinish.l : []).concat([LT.id]) };
       if (!E.panel || !d || !inScreen(d.root)) E.notices = E.notices.filter(function (a) { return a.l !== LT.id; }).concat([{ l: LT.id, ok: c.ok, no: c.no }]);
       var end = ts.reduce(function (m, t) { return Math.max(m, t.finished || 0); }, 0);
-      if (end >= LOADED && (c.ok || ts.some(function (t) { return t.changes && t.changes.length; }))) reload = true;
+      if (end >= LOADED && (c.ok || ts.some(function (t) { return t.changes && t.changes.length; }) || (LT.changed || []).length)) reload = true;
     });
     if (change) save();
     return reload;
@@ -681,6 +681,36 @@ export const REQUEST_JS = String.raw`
     ts.forEach(function (t) { var n = t.usedModel ? modelName(String(t.usedModel)) : ""; if (n && names.indexOf(n) < 0) names.push(n); });
     return names.length ? '<span class="rq-model">' + L("Model used: ", "Modelo usado: ") + esc(names.join(", ")) + "</span>" : "";
   }
+  // What the run left different in the rules, measured by the server: each one with its feature and use case, to go and see it.
+  function htmlChanged(LT) {
+    var xs = LT.changed, T = LT.tests, out = "";
+    if (!xs) return "";
+    var count = function (how) { return xs.filter(function (x) { return x.how === how; }).length; }, tests = xs.reduce(function (n, x) { return n + x.tests; }, 0);
+    var HOW = { "new": [L("New", "Nueva"), "ok"], tests: [L("Has a test now", "Ahora tiene test"), "ok"], rewritten: [L("Rewritten", "Reescrita"), "na"], moved: [L("Changed use case", "Cambió de caso"), "na"], removed: [L("Removed", "Quitada"), "missing"] };
+    var said = [];
+    if (count("new")) said.push(pl(count("new"), ["new rule", "new rules", "regla nueva", "reglas nuevas"]));
+    if (tests) said.push(pl(tests, ["test linked", "tests linked", "test vinculado", "tests vinculados"]));
+    if (count("rewritten")) said.push(pl(count("rewritten"), ["rule rewritten", "rules rewritten", "regla reescrita", "reglas reescritas"]));
+    if (count("moved")) said.push(pl(count("moved"), ["rule changed use case", "rules changed use case", "regla cambió de caso", "reglas cambiaron de caso"]));
+    if (count("removed")) said.push(pl(count("removed"), ["rule removed", "rules removed", "regla quitada", "reglas quitadas"]));
+    if (!xs.length) out = "<p>" + L("The rules are the same as before.", "Las reglas quedaron igual que antes.") + "</p>";
+    else {
+      var groups = [], by = {};
+      xs.forEach(function (x) { var k = x.feature + "|" + (x["case"] ? x["case"].id : ""); if (!by[k]) { by[k] = { x: x, xs: [] }; groups.push(by[k]); } by[k].xs.push(x); });
+      out = "<p><b>" + said.join(" · ") + "</b></p>" + groups.map(function (g) {
+        var x = g.x, c = x["case"], href = c ? "#/c/" + encodeURIComponent(x.feature + "|" + c.id) : "#/f/" + encodeURIComponent(x.brain + "/" + x.feature);
+        return '<h4><a href="' + esc(href) + '">' + esc(x.featureName) + (c ? " › " + esc(c.name) : "") + "</a></h4><ul>" + g.xs.map(function (r) {
+          return "<li>" + '<span class="fd-state ' + HOW[r.how][1] + '">' + HOW[r.how][0] + "</span> " + esc(r.text) + " <small>" + esc(r.brain) + (r.tests ? " · " + pl(r.tests, ["test", "tests", "test", "tests"]) : "") + "</small></li>";
+        }).join("") + "</ul>";
+      }).join("") + (LT.shared ? "<small>" + L("Another request was working at the same time: some of these changes may be its own.", "Otro pedido trabajaba a la vez: algunos de estos cambios pueden ser suyos.") + "</small>" : "");
+    }
+    if (T) out += '<p class="' + (T.started ? "" : "sp-untested") + '">' + (T.started ? L("The tests were run again by themselves, to include the new ones.", "Los tests se volvieron a correr solos, para incluir los nuevos.")
+      : L("The new tests were not run by themselves: ", "Los tests nuevos no se corrieron solos: ") + ({
+        off: L("you turned it off.", "lo desactivaste."), never: L("the tests of this project were never run on this machine, and the first time you see the command before.", "los tests de este proyecto nunca se corrieron en esta máquina, y la primera vez ves antes el comando."),
+        approve: L("the command is new or changed, and you have to approve it.", "el comando es nuevo o cambió, y lo tenés que aprobar vos."), node: L("the Node the project asks for is not installed. You can install it from there.", "falta instalar el Node que pide el proyecto. Se instala desde ahí."),
+        cannot: esc(T.detail || L("they can't run here.", "acá no se pueden correr.")) })[T.why]) + ' <a href="#/specs">' + (T.started ? L("See the result", "Ver el resultado") : L("Go to Specifications", "Ir a Especificaciones")) + "</a></p>";
+    return '<section class="rq-changed"><h3>' + L("What changed", "Qué cambió") + "</h3>" + out + "</section>";
+  }
   function htmlRun(LT) {
     var d = def(typeOfRun(LT)); if (!d || !d.tracking) return "";
     var o = d.tracking, u = unitOf(typeOfRun(LT)), ts = batches(LT);
@@ -701,7 +731,7 @@ export const REQUEST_JS = String.raw`
       : '<div class="sp-end"><span>' + L("Cost so far: ", "Costo hasta ahora: ") + dollars(cost) + "</span>" + htmlUsedModel(ts) + "</div>";
     return '<section class="sp-run" data-type="' + esc(typeOfRun(LT)) + '"><div class="sp-heading"><h3>' + cab + '</h3><span class="fd-state ' + (v ? "na" : failed ? "no" : "ok") + '">' + L(done + " of " + ts.length + " batches", done + " de " + ts.length + " tandas") + "</span></div>" +
       (LT.created ? '<small class="rq-when">' + L("Requested: ", "Pedido: ") + esc(dayOf(LT.created)) + " " + hourOf(LT.created) + "</small>" : "") +
-      '<progress max="' + Math.max(1, ts.length) + '" value="' + done + '"></progress>' + bodyContent + end +
+      '<progress max="' + Math.max(1, ts.length) + '" value="' + done + '"></progress>' + (v ? "" : htmlChanged(LT)) + bodyContent + end +
       '<div class="fd-action">' + (v ? '<button type="button" class="button" data-action="cancel-run" data-k="' + esc(LT.id) + '">' + L("Cancel all", "Cancelar todo") + "</button>" : '<button type="button" class="button" data-action="close-run" data-k="' + esc(LT.id) + '">' + L("Close the summary", "Cerrar el resumen") + "</button>") + "</div></section>";
   }
 

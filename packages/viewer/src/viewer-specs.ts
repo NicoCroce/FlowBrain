@@ -56,7 +56,7 @@ export const SPECS_JS = String.raw`
   var tell = function (what) { TOLD.forEach(function (f) { f(what); }); };
 
   // The tests of the rules run from here. RUN: the last run (or the one going on); ASK: what would run, waiting for a yes.
-  var RUN = null, ASK = null, RUNERR = "", POLL = null, ASKING = false;
+  var RUN = null, ASK = null, RUNERR = "", POLL = null, ASKING = false, AGAIN = null;
   var runKey = function (f, e) { return brainOf(f.id) + "/" + local(f.id, f.id) + "|" + e.id; };
   var resultsOf = function (f, e) { return (RUN && RUN.rules && RUN.rules[runKey(f, e)]) || []; };
   var resultOf = function (f, e, t) { var ref = local(t.file, f.id), c = t.case || null; return resultsOf(f, e).filter(function (r) { return r.file === ref && r.case === c; })[0] || null; };
@@ -426,6 +426,13 @@ export const SPECS_JS = String.raw`
         L(": these results are of ", ": estos resultados son de ") + branchOf(w) + " · <code>" + esc(w.commit) + "</code>" + L(". Run them again.", ". Volvé a correrlos.") + "</p>";
     }).join("");
   }
+  // Rules with a test the last run did not have: written since, by whoever it was. It only speaks of the brains that ran.
+  function notRunYet() {
+    if (!RUN || !RUN.state || !RUN.state.finished || running()) return 0;
+    var n = 0;
+    CARDS.forEach(function (f) { if (RUN.brains.indexOf(brainOf(f.id)) >= 0) specs(f).forEach(function (e) { if (e.tests.some(function (t) { return !resultOf(f, e, t); })) n++; }); });
+    return n;
+  }
   // The Node they run with, and how to have the project's when it is missing.
   var NODEST = {};
   function nodeHtml(state) {
@@ -436,7 +443,7 @@ export const SPECS_JS = String.raw`
     var s = RUN && RUN.state, left, buttons = "";
     var b = function (action, text, cls) { return '<button type="button" class="' + (cls || "button") + '" data-action="' + action + '">' + text + "</button>"; };
     if (running()) {
-      left = L("Running the tests…", "Corriendo los tests…");
+      left = RUN.auto ? L("Running the tests again, with the new ones the agent left…", "Corriendo los tests de nuevo, con los nuevos que dejó el agente…") : L("Running the tests…", "Corriendo los tests…");
       buttons = b("run-cancel", L("Cancel", "Cancelar"));
     } else {
       if (!s || s.status === "never") left = L("The tests of these rules have not been run on this machine yet", "Los tests de estas reglas todavía no se corrieron en esta máquina");
@@ -445,12 +452,15 @@ export const SPECS_JS = String.raw`
         left = L("Run ", "Corridos ") + esc(when) + L(" on the code on disk (", " sobre el código en disco (") + esc(RUN.brains.join(", ")) + "): " +
           '<span class="sp-well">✔ ' + pl(s.passed, "passed", "passed", "pasó", "pasaron") + "</span> · " +
           '<span class="' + (s.failed ? "sp-wrong" : "") + '">✘ ' + pl(s.failed, "failed", "failed", "falló", "fallaron") + "</span>" +
-          (s.skipped ? " · " + pl(s.skipped, "skipped", "skipped", "saltado", "saltados") : "");
+          (s.skipped ? " · " + pl(s.skipped, "skipped", "skipped", "saltado", "saltados") : "") + (RUN.auto ? " <small>" + L("By themselves, when the agent finished.", "Solos, al terminar el agente.") + "</small>" : "");
       }
       buttons = b("run", ASKING ? L("Looking…", "Mirando…") : L("Run tests", "Correr tests"), "button pri");
     }
     var out = '<div class="sp-run"><div class="sp-heading"><p role="status">' + left + "</p><div class=\"fd-action\">" + buttons + "</div></div>";
     if (s && s.status !== "never" && !ASK) out += whereHtml(RUN.where) + (running() ? "" : movedHtml() + (s.failed && s.node && !s.node.found ? nodeHtml(s) : ""));
+    var fresh = ASK ? 0 : notRunYet();
+    if (fresh) out += '<p class="sp-untested" role="status">⚑ ' + pl(fresh, "rule has tests that were not in this run: run them again to know if they pass.", "rules have tests that were not in this run: run them again to know if they pass.", "regla tiene tests que no estaban en esta corrida: volvé a correrlos para saber si pasan.", "reglas tienen tests que no estaban en esta corrida: volvé a correrlos para saber si pasan.") + "</p>";
+    if (AGAIN !== null && !ASK) out += '<label class="sp-again"><input type="checkbox" id="sp-again"' + (AGAIN ? " checked" : "") + "> " + L("Run them by themselves when the agent leaves new tests", "Correrlos solos cuando el agente deja tests nuevos") + "</label>";
     if (RUNERR) out += '<p class="fd-msg error" role="status">' + esc(RUNERR) + "</p>";
     if (ASK) {
       var st = ASK.state, engines = st.engines || [], pending = engines.filter(function (x) { return !x.approved; });
@@ -474,6 +484,7 @@ export const SPECS_JS = String.raw`
   // What came back: the filters and every rule change with it.
   function took(run) {
     if (!run || !run.state) return;
+    if (typeof run.again === "boolean") AGAIN = run.again;
     var was = running();
     RUN = run; ITEMS = null; PRODUCT = choose(build());
     if (running()) { if (!was) paintAll(); else paintRun(); poll(); }
@@ -1282,6 +1293,11 @@ export const SPECS_JS = String.raw`
   function askRun() { if (ED && typeof fetch === "function") api("").then(took, function () { /* a server without it, or gone: the screen is the same without results */ }); }
   root.addEventListener("change", function (ev) {
     if (fl.handle(ev, "change")) return;
+    if (ev.target && ev.target.id === "sp-again") {
+      var on = !!ev.target.checked, was = AGAIN;
+      AGAIN = on; RUNERR = "";
+      api("/again", { on: on }).then(function (r) { AGAIN = r.again; paintRun(); }, function (e) { AGAIN = was; RUNERR = e.message; paintRun(); });
+    }
   });
 
   // The field of a rule's form, in whichever screen it is open: the one in view.

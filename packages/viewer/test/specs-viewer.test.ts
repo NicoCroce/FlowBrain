@@ -626,6 +626,27 @@ describe("Specifications screen", () => {
     expect(v.page()).toContain("is now on <code>main</code>");
   });
 
+  it("flags the rules whose tests were not in the last run, and says when they ran by themselves", async () => {
+    const run = (o: object = {}) => ({ state: { status: "done", command: "x", folder: "/x", passed: 1, failed: 0, skipped: 0, finished: "2026-01-01T00:00:00Z" }, brains: ["front"], notices: [], rules: {}, again: true, ...o });
+    const asked: Array<[string, unknown]> = [];
+    let now: object = run();
+    const open = () => mount(data() as never, { editing: { token: "t", unapplied: [] }, fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }), specs: (url, body) => { if (body) asked.push([url, JSON.parse(String(body))]); return url.endsWith("/again") ? { ...now, again: false } : now; } });
+    const tick = () => new Promise((ok) => setTimeout(ok, 0));
+    let v = open();
+    await tick();
+    expect(v.page()).toContain("1 rule has tests that were not in this run");
+    expect(v.page()).toContain('id="sp-again" checked');
+    v.change("sp-again", "");
+    await tick();
+    expect(asked).toEqual([["/api/specs/tests/again", { on: false }]]);
+    expect(v.run()).not.toContain("checked");
+    now = run({ auto: true, rules: { "front/feat-pagos|vencida": [{ file: "repo-web:src/pagos/cobrar.test.ts", case: "rechaza una tarjeta vencida", result: "passed" }] } });
+    v = open();
+    await tick();
+    expect(v.page()).toContain("By themselves, when the agent finished.");
+    expect(v.page()).not.toContain("were not in this run");
+  });
+
   it("says before running that the project's Node is missing, and installs it", async () => {
     const node = (found: boolean) => ({ state: { status: "never", command: "pnpm exec vitest run", folder: "/x", passed: 0, failed: 0, skipped: 0, node: { asked: "22.12.0", from: ".nvmrc", version: found ? "22.12.0" : "26.1.0", found } }, brains: ["front"], notices: [], rules: {} });
     let fails = true;

@@ -14,7 +14,14 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(() => rm(dir, { recursive: true, force: true }));
 
-const service = () => createSpecsTests(() => readRegistry(project.registry), { cacheDir: join(dir, "cache") });
+let on = true;
+const choice = { on: async () => on, set: async (x: boolean) => { on = x; } };
+const service = (cache = "cache") => createSpecsTests(() => readRegistry(project.registry), { cacheDir: join(dir, cache), choice });
+const ended = async (s: ReturnType<typeof service>) => {
+  let run: SpecsRun = await s.last();
+  for (let i = 0; run.state.status === "running" && i < 200; i++) { await new Promise((ok) => setTimeout(ok, 100)); run = await s.last(); }
+  return run;
+};
 
 describe("the tests of the rules, from Specifications", () => {
   it("shows what would run before running anything", async () => {
@@ -50,6 +57,24 @@ describe("the tests of the rules, from Specifications", () => {
     expect(after.where).toEqual(before.where);
     expect(after.now!.find((x) => x.repo === "shop-api")!.branch).toBe("other");
   });
+
+  it.skipIf(process.platform === "win32")("runs them by itself after an agent, only what a person already ran here, and never if it was turned off", async () => {
+    const s = service("again");
+    // Nobody has seen the command yet.
+    expect(await s.again(["api"])).toEqual({ why: "never" });
+    expect((await s.last()).state.status).toBe("never");
+    await s.run(["api"]);
+    // Asked for while they run: they run again when it ends.
+    expect(await s.again(["api"])).toEqual({ started: true });
+    expect((await ended(s)).auto).toBeUndefined();
+    let run = await s.last();
+    for (let i = 0; !(run.auto && run.state.finished) && i < 200; i++) { await new Promise((ok) => setTimeout(ok, 100)); run = await s.last(); }
+    expect(run).toMatchObject({ auto: true, again: true, brains: ["api"], state: { status: "done", passed: 1 } });
+    expect((await s.setAgain(false)).again).toBe(false);
+    expect(await s.again(["api"])).toEqual({ why: "off" });
+    await expect(s.setAgain("yes")).rejects.toThrow(/true or false/);
+    on = true;
+  }, 60_000);
 
   it("takes only names of brains, never a path", async () => {
     await expect(service().plan(["../x"])).rejects.toThrow(/brains/);

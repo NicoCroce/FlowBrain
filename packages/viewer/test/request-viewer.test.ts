@@ -353,7 +353,8 @@ describe("the agent request (single component)", () => {
 
     // They finish with the panel closed: r1 was resolved, r2 did not come back; the file was assigned. Each item carries its outcome.
     v.touch({ "data-action": "close-panel" });
-    status.runs = [{ id: "LT", type: "test", status: "finished" }, { id: "LA", type: "assign", status: "finished" }];
+    const r = (rule: string, how: string, tests: number, o: object = {}) => ({ brain: "web", feature: "feat", featureName: "Pagos", rule, text: `Rule <${rule}>`, how, tests, ...o });
+    status.runs = [{ id: "LT", type: "test", status: "finished", changed: [r("r1", "tests", 2, { case: { id: "pay", name: "Pagar" } }), r("n", "new", 1)], tests: { why: "node" } }, { id: "LA", type: "assign", status: "finished" }];
     status.jobs = [
       { ...status.jobs[0], status: "finished", costUsd: 0.5, result: "Listo.", outcomes: [{ item: "r1", resolved: true, change: { result: "a", tests: ["repo-web:src/pay/a.test.ts::r1"] } }, { item: "r2", resolved: false, reason: { code: "no_response", agent: "Needs a database", detail: "the agent did not return a valid outcome for this rule" } }] },
       { ...status.jobs[1], status: "finished", outcomes: [{ item: "web|repo-web:src/a.ts", resolved: true, change: { assigned: true } }] },
@@ -365,6 +366,8 @@ describe("the agent request (single component)", () => {
     // It left nothing new to review: it stays on "Working", which shows how each item ended.
     expect(v.saved().stage).toBe("working");
     expect(p).toContain("Finished · Tests");
+    for (const t of ["What changed", "1 new rule · 3 tests linked", '<a href="#/c/feat%7Cpay">Pagos › Pagar</a>', '<a href="#/f/web%2Ffeat">Pagos</a>', "Has a test now", "The new tests were not run by themselves: the Node the project asks for is not installed"]) expect(p, t).toContain(t);
+    expect(p).not.toContain("Rule <r1>");
     expect(p).toContain("Actual cost: US$ 0.50");
     // Everything in the runs leaves the list and stays with its outcome (dec. 235), the same for both types.
     expect(v.P.items("test")).toEqual([]);

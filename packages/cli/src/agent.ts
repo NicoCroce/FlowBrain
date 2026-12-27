@@ -8,6 +8,7 @@ import { endpointThatEnds, isInside, killChild, toPosix, spawnCommand, loadConte
 import type { ViewerDrift } from "@flowbrain/viewer";
 import { compileDirWithViewer } from "@flowbrain/viewer";
 import { reviewedDraft } from "./drafts.js";
+import { ruleChanges, rulesNow, type RuleChange, type RuleShot } from "./rule-changes.js";
 import { applyBrain, brainDrift, brainFidelity } from "./brains.js";
 import type { Edit } from "./editing.js";
 import { SPECS_GUIDE, FEATURES_GUIDE, TESTS_GUIDE } from "./guide.js";
@@ -747,7 +748,16 @@ export interface Run {
   /** `reindexing`: the batches finished and the index is updated so the new tests count. */
   status: "running" | "reindexing" | "finished";
   error?: string;
+  /** What changed in the rules while it worked (requests that write rules or tests). */
+  changed?: RuleChange[];
+  /** Another request was working at the same time: some of those changes may be its own. */
+  shared?: true;
+  /** It left tests that had not been run: they were run again by themselves, or why not. */
+  tests?: TestsAgain;
 }
+
+/** Whether the tests of the rules were run again by themselves (`SpecsTests.again`). */
+export type TestsAgain = { started: true } | { why: "off" | "never" | "approve" | "node" | "cannot"; detail?: string };
 
 export interface VisibleProvider {
   id: string;
@@ -1129,6 +1139,8 @@ export interface AgentOptions {
   reindex?: (brainName: string) => Promise<void>;
   /** A brain's drift, crossed with the others (to measure a `drift` batch run); by default, the registry's. */
   drift?: (brainName: string) => Promise<Parameters<typeof driftKeys>[1] | null>;
+  /** A run left tests in the rules of these brains that had not been run. */
+  newTests?: (brains: string[]) => Promise<TestsAgain>;
 }
 
 /** Deadline of an agent run (`FLOWBRAIN_AGENT_TIMEOUT_MS`); by default, 30 minutes. */
@@ -1609,6 +1621,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     const brains = [...new Set(items.map((x) => x.brain))];
     const batch: Run = { id: randomBytes(6).toString("hex"), type: type, created: Date.now(), brains: brains, status: "running" };
     batches.push(batch);
+    follow(batch);
     const parts = pageBatches(items, MAX_PAGES_BATCH[type]);
     const summarize = (xs: PageItem[]) => {
       if (type === "feature") {
@@ -1678,6 +1691,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     const repoOf = (x: CodeItem | RepairItem) => ("repo" in x ? x.repo : x.file.split(":")[0]!);
     const batch: Run = { id: randomBytes(6).toString("hex"), type, created: Date.now(), brains: [...new Set(items.map((x) => x.brain))], status: "running" };
     batches.push(batch);
+    follow(batch);
     const groups = new Map<string, Array<CodeItem | RepairItem>>();
     for (const x of items) { const k = `${x.brain}\u0000${repoOf(x)}\u0000${x.branch}`; groups.set(k, [...(groups.get(k) ?? []), x]); }
     const facts: Job[] = [];
@@ -1706,9 +1720,30 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     return { run: batch, jobs: facts };
   }
 
+  /** The rules as they were when each run was asked for. */
+  const before = new Map<string, Promise<RuleShot | null>>();
+  const shot = () => registry().then(rulesNow).catch(() => null);
+  function follow(l: Run) {
+    if (!["test", "group", "link", "write", "fix", "code", "repair"].includes(l.type)) return;
+    if (batches.some((x) => x !== l && x.status !== "finished")) l.shared = true;
+    for (const x of batches) if (x !== l && x.status !== "finished") x.shared = true;
+    before.set(l.id, shot());
+  }
+
+  /** What the run left different, and its new tests run. It never makes a run fail: it already did its work. */
+  async function whatChanged(l: Run) {
+    const old = await before.get(l.id), now = old && (await shot());
+    before.delete(l.id);
+    if (!old || !now) return;
+    l.changed = ruleChanges(old, now);
+    const brains = [...new Set(l.changed.filter((x) => x.tests).map((x) => x.brain))];
+    if (brains.length && options.newTests) l.tests = await options.newTests(brains).catch((e: Error) => ({ why: "cannot" as const, detail: e.message.split("\n")[0]! }));
+  }
+
   async function finishBatch(l: Run) {
     // Each `assign`, `fidelity`, `drift`, group, write or fix batch already compiled (or reindexed) its brains: there are no new tests to index.
     if (l.type !== "test") {
+      await whatChanged(l);
       l.status = "finished";
       return;
     }
@@ -1724,6 +1759,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
         l.error = `${l.error ? `${l.error}. ` : ""}Could not update ${c}: ${(e as Error).message.split("\n")[0]}`;
       }
     }
+    await whatChanged(l);
     l.status = "finished";
   }
 
@@ -1768,6 +1804,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       const brains = [...new Set(items.map((r) => r.brain))];
       const batch: Run = { id: randomBytes(6).toString("hex"), type: type, created: Date.now(), brains: brains, status: "running" };
       batches.push(batch);
+    follow(batch);
       // Each chain runs its batches one at a time; the chains, in parallel. Tests: one chain per repo (the batches do not edit
       // pages). Assign and fidelity: one per brain (the batches write in its folder), with the batches built per repo.
       const repoOf = (r: Item) => r.repo ?? `brain ${r.brain}`;

@@ -112,7 +112,7 @@ beforeAll(async () => {
     'console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Listo; dejé feat-deja.", total_cost_usd: 0.03 }));',
   ].join("\n"));
   await chmod(fake, 0o755);
-  s = createViewerServer(reg, { agent: createAgent(() => readRegistry(reg), { providers: [claudeCode(process.execPath, [fake])] }) });
+  s = createViewerServer(reg, { agent: createAgent(() => readRegistry(reg), { providers: [claudeCode(process.execPath, [fake])], newTests: async (brains) => { withNewTests.push(brains); return { started: true }; } }) });
   await new Promise<void>((ok) => s.server.listen(0, "127.0.0.1", ok));
 }, 120_000);
 afterAll(async () => {
@@ -120,6 +120,7 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+const withNewTests: string[][] = [];
 const readLog = async () => (await readFile(join(dir, "tandas.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l) as { type: string; items: Array<{ feat: string; brain: string }>; from: number; to: number; args: string[]; guide: boolean });
 
 describe("group, write and fix batches", () => {
@@ -190,7 +191,11 @@ describe("group, write and fix run", () => {
     const items = ["feat-envios", "feat-stock", "feat-dejado", "feat-pedidos"].map((f) => item("shop", f));
     const r = await httpRequest("POST", "/api/agent/run", { type: "write", items });
     expect(r.status).toBe(200);
-    const { jobs: jobs } = await waitBatch((r.json["run"] as Tr)["id"]);
+    const { run: wrote, jobs: jobs } = await waitBatch((r.json["run"] as Tr)["id"]);
+    // What it left is measured in the pages. Without tests in it, there is nothing to run.
+    expect((wrote["changed"] as Tr[]).map((x) => [x["feature"], x["featureName"], x["rule"], x["how"], x["tests"]])).toEqual([["feat-envios", "Envíos", "costo", "new", 0], ["feat-stock", "Stock", "nunca-negativo", "new", 0]]);
+    expect(wrote["tests"]).toBeUndefined();
+    expect(withNewTests).toEqual([]);
     expect(jobs.map((t) => `${t["batch"].n}/${t["batch"].of} ${t["items"].length}`).sort()).toEqual(["1/2 3", "2/2 1"]);
     const res = jobs.flatMap((t) => t["resolved"] ?? []).map((x: Tr) => x["feature"]).sort();
     // feat-pedidos already had rules: it counts as resolved; feat-dejado was not written.
@@ -211,6 +216,17 @@ describe("group, write and fix run", () => {
     const p = await readFile(join(reg, "shop/product/feat-pagos.md"), "utf8");
     expect(p).not.toContain("problem:");
     expect(p).not.toContain("finding:");
+  }, 60_000);
+
+  it("the rules that gained a test are run again by themselves", async () => {
+    const path = join(reg, "shop/product/feat-stock.md"), page = await readFile(path, "utf8");
+    expect(page).toContain("tests: []");
+    await writeFile(path, page.replace(/^(specs: .*)tests: \[\](.*)$/m, (_, a: string, b: string) => `# fix: ${a}tests: ["repo-api:src/pay.test.ts::charges once"]${b}\n${a}tests: []${b} # fix-delete`));
+    const r = await httpRequest("POST", "/api/agent/run", { type: "fix", items: [item("shop", "feat-stock", { rule: "nunca-negativo" })] });
+    const { run } = await waitBatch((r.json["run"] as Tr)["id"]);
+    expect((run["changed"] as Tr[]).map((x) => [x["rule"], x["how"], x["tests"]])).toEqual([["nunca-negativo", "tests", 1]]);
+    expect(run["tests"]).toEqual({ started: true });
+    expect(withNewTests).toEqual([["shop"]]);
   }, 60_000);
 
   it("rejects invalid runs with the same limits as the others", async () => {
