@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -42,6 +42,17 @@ export interface CommitPlan {
   /** They changed again afterwards: what is committed is what was reviewed, and the rest stays uncommitted. */
   later: string[];
   message: string;
+}
+/** What one commit with everything accepted would have. */
+export interface AllPlan extends Omit<CommitPlan, "later"> {
+  /** The requests that go in it. */
+  requests: string[];
+  /** Files that go whole, with what they already had uncommitted: the requests were made over it and it cannot be told apart. */
+  whole: string[];
+  /** They can only be committed by hand: they stay out. */
+  hand: string[];
+  /** What is uncommitted and no request changed: it stays out. */
+  rest: string[];
 }
 export interface NewCommit {
   hash: string;
@@ -99,6 +110,12 @@ export interface History {
   plan(id: string): Promise<CommitPlan>;
   /** Commits only what that request changed, as the person says it. Never pushes. */
   commit(id: string, message: string): Promise<HistoryEntry>;
+  /** Accepts several at once, without opening them. */
+  acceptAll(ids: string[], live: ReadonlySet<string>): Promise<HistoryEntry[]>;
+  /** What one commit with every accepted request would have. */
+  planAll(live: ReadonlySet<string>): Promise<AllPlan>;
+  /** One commit (in each clone) with every accepted request of `ids`: those that were shown. Never pushes. */
+  commitAll(ids: string[], message: string, live: ReadonlySet<string>): Promise<HistoryEntry[]>;
   /** The job has ended, with its outcome. */
   save(t: Job): Promise<void>;
   list(live: ReadonlySet<string>): Promise<HistorySummary[]>;
@@ -114,6 +131,9 @@ function real(p: string): string {
     return up === p ? p : join(real(up), basename(p));
   }
 }
+
+/** The folder itself, or the closest one above that is still there. */
+const existing = (p: string): string => (existsSync(p) || dirname(p) === p ? p : existing(dirname(p)));
 
 const LONG = 200_000;
 const NO_ENV = [":(exclude,glob)**/.env", ":(exclude,glob)**/.env.*"];
@@ -184,6 +204,73 @@ async function takeBack(e: HistoryEntry): Promise<void> {
 const no = (m: string) => new QueryError("invalid_parameter", m);
 const patchOf = (fs: TouchedFile[]) => fs.map((f) => f.undo!.head + (f.patch ?? "")).join("");
 
+/** The branch a commit would go to, once it is sure that the clone can take one with nothing else in it. */
+async function ready(top: string): Promise<string> {
+  const name = basename(top), branch = (await git(top, ["symbolic-ref", "--short", "-q", "HEAD"], { ok: [1] })).trim();
+  if (!branch) throw no(`${name} is on no branch: switch to one to commit`);
+  for (const m of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"]) if (await stat(resolve(top, (await git(top, ["rev-parse", "--git-path", m])).trim())).catch(() => null)) throw no(`${name} is in the middle of a merge or a rebase: finish it first`);
+  if ((await git(top, ["diff", "--cached", "--name-only"])).trim()) throw no(`${name} has changes already staged, and they would go in the same commit: commit them or unstage them first`);
+  return branch;
+}
+
+interface AllGroup { top: string; branch: string; /** What goes line by line, in the order it was made. */ lines: TouchedFile[]; /** Paths in the clone that go as they are on disk. */ whole: string[]; /** Everything that goes, from the project's folder. */ files: string[] }
+/**
+ * What every accepted request changed, by clone, for one commit. Where their lines can be told apart from what was
+ * uncommitted before, only they go; where they cannot (they were made over a file nobody had committed), the file goes whole.
+ */
+async function allCommittable(es: HistoryEntry[], waiting: HistoryEntry[], root: string): Promise<{ groups: AllGroup[]; left: string[]; hand: string[]; whole: string[]; rest: string[] }> {
+  if (!es.length) throw no("there is nothing accepted to commit");
+  const left = new Set<string>(), hand = new Set<string>(), whole: string[] = [], rest: string[] = [], tops = new Map<string, Map<string, TouchedFile[]>>();
+  const inTop = (f: TouchedFile) => /^diff --git a\/([^\n]*) b\/\1$/m.exec(f.undo!.head)?.[1];
+  const own = [...es].sort((a, b) => (a.finished ?? a.created) - (b.finished ?? b.created)).flatMap((e) => e.touched.filter((f) => f.own));
+  // What the agent wrote for itself outside every clone (a script in the temporary folder) is nothing to commit.
+  const inClone = (p: string) => git(existing(dirname(resolve(root, p))), ["rev-parse", "--show-toplevel"]).then(() => true, () => false);
+  for (const f of own) if (!f.undo && !left.has(f.path) && !hand.has(f.path)) {
+    if (f.fixed !== "ignored") hand.add(f.path);
+    else if (await inClone(f.path)) left.add(f.path);
+  }
+  // One of its requests cannot be read whole: what the others did in it is not all there is.
+  for (const f of own) if (f.undo && !hand.has(f.path)) {
+    const p = inTop(f);
+    if (p === undefined) { hand.add(f.path); continue; }
+    if ((await git(f.undo.top, ["check-ignore", "--", p], { ok: [1] })).trim()) { left.add(f.path); continue; }
+    const by = tops.get(f.undo.top) ?? tops.set(f.undo.top, new Map()).get(f.undo.top)!;
+    by.set(p, [...(by.get(p) ?? []), f]);
+  }
+  const groups: AllGroup[] = [], undecided = new Set(waiting.flatMap((e) => e.touched.filter((f) => f.own).map((f) => f.path))), mixed: string[] = [];
+  for (const [top, by] of tops) {
+    const g: AllGroup = { top, branch: await ready(top), lines: [], whole: [], files: [] };
+    const temp = await mkdtemp(join(tmpdir(), "flowbrain-commit-"));
+    try {
+      const at = async (what: string) => resolve(top, (await git(top, ["rev-parse", "--git-path", what])).trim());
+      const env = { GIT_INDEX_FILE: join(temp, "index"), GIT_OBJECT_DIRECTORY: join(temp, "objects"), GIT_ALTERNATE_OBJECT_DIRECTORIES: await at("objects") };
+      await mkdir(env.GIT_OBJECT_DIRECTORY);
+      await git(top, ["read-tree", "HEAD"], { env });
+      const dirty = new Set((await git(top, ["status", "--porcelain", "-z", "--no-renames", "-uall"])).split("\0").filter(Boolean).map((l) => l.slice(3)));
+      for (const [p, fs] of by) {
+        // Committed by hand, or taken back, since then.
+        if (!dirty.has(p)) continue;
+        let alone = true;
+        for (const f of fs) alone = alone && await git(top, ["-c", "core.quotePath=false", "apply", "--cached", "--whitespace=nowarn", "-"], { env, input: patchOf([f]) }).then(() => true, () => false);
+        g.files.push(fs[0]!.path);
+        if (alone) g.lines.push(...fs);
+        else {
+          g.whole.push(p);
+          whole.push(fs[0]!.path);
+          if (undecided.has(fs[0]!.path)) mixed.push(fs[0]!.path);
+        }
+      }
+      for (const p of dirty) if (!by.has(p)) rest.push(p);
+    } finally {
+      await rm(temp, { recursive: true, force: true }).catch(() => {});
+    }
+    if (g.files.length) groups.push(g);
+  }
+  if (mixed.length) throw no(`these files also have what a request you have not decided on changed: ${mixed.join(", ")}`);
+  if (!groups.length) throw no("everything accepted is already committed, or can only be committed by hand");
+  return { groups, left: [...left], hand: [...hand], whole, rest };
+}
+
 /** What a request changed, by clone, once it is sure that it can be committed alone. Nothing is written. */
 async function committable(e: HistoryEntry): Promise<{ groups: Array<{ top: string; branch: string; files: TouchedFile[] }>; left: string[]; later: string[] }> {
   if (e.review?.state !== "accepted") throw no("accept it before committing it");
@@ -201,10 +288,7 @@ async function committable(e: HistoryEntry): Promise<{ groups: Array<{ top: stri
   if (!tops.size) throw no("git ignores everything it changed: there is nothing to commit");
   const groups: Array<{ top: string; branch: string; files: TouchedFile[] }> = [], later: string[] = [];
   for (const [top, files] of tops) {
-    const name = basename(top), branch = (await git(top, ["symbolic-ref", "--short", "-q", "HEAD"], { ok: [1] })).trim();
-    if (!branch) throw no(`${name} is on no branch: switch to one to commit`);
-    for (const m of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"]) if (await stat(resolve(top, (await git(top, ["rev-parse", "--git-path", m])).trim())).catch(() => null)) throw no(`${name} is in the middle of a merge or a rebase: finish it first`);
-    if ((await git(top, ["diff", "--cached", "--name-only"])).trim()) throw no(`${name} has changes already staged, and they would go in the same commit: commit them or unstage them first`);
+    const branch = await ready(top);
     const over: string[] = [];
     for (const f of files) {
       await git(top, ["-c", "core.quotePath=false", "apply", "-R", "--check", "--whitespace=nowarn", "-"], { input: patchOf([f]) }).catch(() => later.push(f.path));
@@ -224,6 +308,14 @@ async function messageFor(e: HistoryEntry, top: string): Promise<string> {
   const [short, long] = KIND[e.type] ?? ["docs", "FlowBrain specifications"], rules = e.rules ?? [];
   const what = rules.length ? `${[...new Set(rules.map((r) => r.feature.replace(/^feat-/, "")))].join(", ")} (${rules.length <= 3 ? rules.map((r) => r.rule).join(", ") : `${rules.length} rules`})` : (e.asked ?? []).length === 1 ? e.asked![0]!.name : e.label;
   return `${typed ? short : long}: ${what}`.replace(/\s+/g, " ").slice(0, 100);
+}
+
+async function messageForAll(es: HistoryEntry[], top: string): Promise<string> {
+  const one = await messageFor(es[0]!, top);
+  if (es.length === 1) return one;
+  const types = new Set(es.map((e) => e.type)), rules = es.flatMap((e) => e.rules ?? []), n = new Set(rules.map((r) => `${r.brain}|${r.feature}|${r.rule}`)).size, features = new Set(rules.map((r) => r.feature)).size;
+  const start = types.size === 1 ? one.slice(0, one.indexOf(": ")) : /^[a-z]+: /.test(one) ? "chore" : "FlowBrain";
+  return `${start}: ${n ? `${n} ${n === 1 ? "rule" : "rules"} in ${features} ${features === 1 ? "feature" : "features"}` : `${es.length} requests`}`;
 }
 
 /** The history of a project. `folder`: its `.flowbrain`. Without a home to write in, `null`. */
@@ -266,6 +358,21 @@ export function createHistory(folder: string, env: NodeJS.ProcessEnv = process.e
     const done = queue.then(() => write(e)).catch(() => {});
     queue = done;
     return done;
+  };
+  /** The last line of each request. */
+  const lines = async (): Promise<HistorySummary[]> => {
+    const last = new Map<string, HistorySummary>();
+    for (const l of (await readFile(index, "utf8").catch(() => "")).split("\n")) {
+      try {
+        if (l) { const x = JSON.parse(l) as HistorySummary; last.set(x.id, x); }
+      } catch { /* a line cut by a shutdown */ }
+    }
+    return [...last.values()];
+  };
+  /** Those accepted and not committed from here, and those that wait for a person. */
+  const decided = async (live: ReadonlySet<string>) => {
+    const all = (await Promise.all((await lines()).filter((x) => x.review && !live.has(x.id)).map((x) => read(x.id)))).filter((e): e is HistoryEntry => !!e);
+    return { accepted: all.filter((e) => e.review?.state === "accepted" && !e.review.commits), waiting: all.filter((e) => e.review?.state === "pending") };
   };
   const seen = <T extends { id: string; status: HistorySummary["status"] }>(x: T, live: ReadonlySet<string>): T => (x.status === "running" && !live.has(x.id) ? { ...x, status: "interrupted" } : x);
 
@@ -375,14 +482,58 @@ export function createHistory(folder: string, env: NodeJS.ProcessEnv = process.e
       queue = done.catch(() => {});
       return done;
     },
+    acceptAll(ids, live) {
+      const done = queue.then(async () => {
+        const out: HistoryEntry[] = [];
+        for (const id of ids) {
+          const e = live.has(id) ? null : await read(id);
+          if (e?.review?.state !== "pending") continue;
+          e.review = { state: "accepted", at: Date.now() };
+          await write(e);
+          out.push(e);
+        }
+        return out;
+      });
+      queue = done.catch(() => {});
+      return done;
+    },
+    async planAll(live) {
+      const { accepted, waiting } = await decided(live), { groups, left, hand, whole, rest } = await allCommittable(accepted, waiting, project);
+      return { requests: accepted.map((e) => e.id), repos: groups.map((g) => ({ repo: basename(g.top), branch: g.branch, files: [...g.files].sort() })), left, hand, whole, rest, message: await messageForAll(accepted, groups[0]!.top) };
+    },
+    commitAll(ids, message, live) {
+      const done = queue.then(async () => {
+        if (!message.trim()) throw no("write the message of the commit");
+        const { accepted, waiting } = await decided(live);
+        if (accepted.length !== ids.length || accepted.some((e) => !ids.includes(e.id))) throw no("what is accepted changed since you looked: look at it again");
+        const { groups } = await allCommittable(accepted, waiting, project), commits: Array<NonNullable<Review["commits"]>[number] & { top: string }> = [];
+        const note = async () => {
+          for (const e of accepted) {
+            const its = commits.filter((c) => e.touched.some((f) => f.undo?.top === c.top));
+            if (its.length) { e.review = { ...e.review!, commits: its.map(({ top: _, ...c }) => c) }; await write(e); }
+          }
+        };
+        for (const g of groups) {
+          const at = await git(g.top, ["rev-parse", "HEAD"]).catch(() => "");
+          try {
+            for (const f of g.lines) await git(g.top, ["-c", "core.quotePath=false", "apply", "--cached", "--whitespace=nowarn", "-"], { input: patchOf([f]) });
+            if (g.whole.length) await git(g.top, ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: g.whole.map((p) => `:(top,literal)${p}`).join("\0") });
+            await git(g.top, ["commit", "-q", "-F", "-"], { input: message.trim() + "\n", timeoutMs: 10 * 60_000 });
+          } catch (x) {
+            if ((await git(g.top, ["rev-parse", "HEAD"]).catch(() => "")) === at) await git(g.top, ["reset", "-q"]).catch(() => undefined);
+            await note();
+            throw no(`${basename(g.top)} did not accept the commit${commits.length ? ` (${commits.map((c) => c.repo).join(", ")} did)` : ""}: ${(x as Error).message}`);
+          }
+          commits.push({ top: g.top, repo: basename(g.top), branch: g.branch, hash: (await git(g.top, ["rev-parse", "HEAD"])).trim() });
+        }
+        await note();
+        return accepted;
+      });
+      queue = done.catch(() => {});
+      return done;
+    },
     async list(live) {
-      const last = new Map<string, HistorySummary>();
-      for (const l of (await readFile(index, "utf8").catch(() => "")).split("\n")) {
-        try {
-          if (l) { const x = JSON.parse(l) as HistorySummary; last.set(x.id, x); }
-        } catch { /* a line cut by a shutdown */ }
-      }
-      return [...last.values()].map((x) => seen(x, live)).sort((a, b) => b.created - a.created || (b.batch?.n ?? 0) - (a.batch?.n ?? 0));
+      return (await lines()).map((x) => seen(x, live)).sort((a, b) => b.created - a.created || (b.batch?.n ?? 0) - (a.batch?.n ?? 0));
     },
     async entry(id, live) {
       const e = await read(id);

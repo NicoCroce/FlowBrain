@@ -2201,3 +2201,10 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **«Qué cambió» separa** la regla que no tenía test de la que suma otro: antes las dos decían «Ahora tiene test».
    - **El cartel rojo dice que reindexar no lo arregla** y trae el botón para pedir que se corrija.
    - **Límite:** si un archivo arma los nombres de sus tests al correr, no se puede saber si el citado existe, y se acepta.
+433. **2026-12-28 · Aceptar todos los pedidos juntos, y un solo commit con todo lo aceptado.** En gestDoc quedaron 23 pedidos para revisar uno por uno, y ninguno se podía commitear solo: todos habían tocado páginas de reglas que nunca se commitearon, y el cartel mandaba a commitear «un pedido anterior» que tampoco podía. Pedido del usuario.
+   - **«Aceptar los N», en «A revisar».** Pide un segundo clic: dice cuántos archivos son y cuántas de esas reglas tienen un test que no avisa. Los pedidos que se cortaron no entran: pueden estar a medio hacer y se miran aparte.
+   - **«Commitear todo lo aceptado» hace un commit** (uno por repositorio) y antes muestra qué va, en qué rama y con qué mensaje. Corren los controles del proyecto y nunca se sube.
+   - **Van solo las líneas del agente donde se pueden separar.** Donde no (se escribieron sobre un archivo que nadie había commiteado), el archivo va entero, y se lista aparte.
+   - **Lo que no hizo el agente queda afuera y se muestra,** con el aviso de commitear antes lo que algún test necesite.
+   - **Si un archivo que va entero tiene también cambios de un pedido sin decidir, no se commitea:** primero hay que aceptar o descartar ese.
+   - **El cartel del commit de a uno** manda ahora a este camino, que sí funciona.

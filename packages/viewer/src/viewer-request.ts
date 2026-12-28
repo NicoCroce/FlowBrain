@@ -605,20 +605,22 @@ export const REQUEST_JS = String.raw`
   var toReview = function () { return (HIST || []).filter(function (x) { return x.review === "pending"; }); };
   function whyNot(m) {
     var a = /^changed again since that request: ([^]*)$/.exec(m), b = /^these files can only be taken back by hand: ([^]*)$/.exec(m);
-    var by = [[/^it was made over changes that are not committed yet: ([^]*)$/, function (x) { return L("It was made over changes that are not committed yet, in ", "Se hizo encima de cambios que todavía no están commiteados, en ") + x + L(". Commit those first (an earlier request, or your own), and then this one. If there are none, the project's checks reformatted that file in another commit: this one goes by hand.", ". Commiteá primero esos (un pedido anterior, o los tuyos) y después este. Si no hay ninguno, los controles del proyecto le cambiaron el formato en otro commit: este va a mano."); }],
+    var by = [[/^it was made over changes that are not committed yet: ([^]*)$/, function (x) { return L("It was made over changes that are not committed yet, in ", "Se hizo encima de cambios que todavía no están commiteados, en ") + x + L(". It can't go alone. Use «Commit everything accepted», in «To review»: it goes together with the rest.", ". Solo no puede ir. Usá «Commitear todo lo aceptado», en «A revisar»: va junto con lo demás."); }],
       [/^these files can only be committed by hand: ([^]*)$/, function (x) { return L(m, "Estos archivos solo se pueden commitear a mano: " + x); }],
       [/^(\S+) has changes already staged/, function (x) { return L(m, x + " ya tiene cambios preparados (staged) y se irían en el mismo commit: commitealos o sacalos primero"); }],
       [/^(\S+) is on no branch/, function (x) { return L(m, x + " no está en ninguna rama: activá una para commitear"); }],
       [/^(\S+) is in the middle of/, function (x) { return L(m, x + " está en medio de un merge o un rebase: terminalo primero"); }],
       [/^(\S+) did not accept the commit([^:]*): ([^]*)$/, function (x, q) { return L(m, x + " no aceptó el commit: " + q[3]) + L(". Nothing was left staged.", ". No quedó nada preparado."); }],
       [/^git ignores everything/, function () { return L(m, "git ignora todo lo que cambió: no hay nada para commitear"); }], [/^an agent is working: commit/, function () { return L(m, "hay un agente trabajando: commitealo cuando termine"); }]];
+    by.push([/^these files also have what a request you have not decided on changed: ([^]*)$/, function (x) { return L("In these files there are also changes of a request you have not decided on: ", "En estos archivos también hay cambios de un pedido que todavía no decidiste: ") + x + L(". Accept it or discard it first.", ". Primero aceptalo o descartalo."); }],
+      [/^what is accepted changed since you looked/, function () { return L(m, "lo aceptado cambió desde que lo miraste: miralo de nuevo"); }], [/^everything accepted is already committed/, function () { return L(m, "todo lo aceptado ya está commiteado, o solo se puede commitear a mano"); }]);
     for (var i = 0; i < by.length; i++) { var q = by[i][0].exec(m); if (q) return by[i][1](q[1], q); }
     return a ? L(m, "Volvieron a cambiar después de ese pedido: " + a[1]) + L(". Nothing was touched: discard first the newer request, or take it back by hand.", ". No se tocó nada: descartá primero el pedido más nuevo, o deshacelo a mano.")
       : b ? L(m, "Estos archivos solo se pueden deshacer a mano: " + b[1]) : m === "an agent is working: discard it when it finishes" ? L(m, "hay un agente trabajando: descartalo cuando termine") : m;
   }
   function decide(id, state) {
     if (DECIDING) return;
-    DECIDING = id; SURE = ""; delete DERR[id]; paint();
+    DECIDING = id; SURE = ""; ALLPLAN = null; delete DERR[id]; paint();
     call("/api/agent/history/decide", { id: id, state: state }).then(function (j) {
       DECIDING = ""; ENTRY[id] = { d: j.entry };
       if (j.error) DERR[id] = j.error;
@@ -645,6 +647,58 @@ export const REQUEST_JS = String.raw`
       (HIST || []).forEach(function (x) { if (x.id === id) x.committed = true; });
       paint();
     }, function (e) { DECIDING = ""; DERR[id] = whyNot(e.message); paint(); });
+  }
+  // ---------- All at once ----------
+  // ALLSURE: accepting all waits for a second click. ALLPLAN: what one commit with everything accepted would have.
+  var ALL = "all", ALLSURE = false, ALLPLAN = null;
+  // One that was cut short left its work half done: it is looked at on its own.
+  var whole_ = function (x) { return x.status === "finished"; };
+  function all(body, done, at) {
+    if (DECIDING) return;
+    DECIDING = at || ALL; delete DERR[ALL]; delete DERR.accept; paint();
+    call("/api/agent/history/all", body).then(function (j) { DECIDING = ""; done(j); paint(); }, function (e) { DECIDING = ""; DERR[at || ALL] = whyNot(e.message); paint(); });
+  }
+  function took_(j) {
+    (j.entries || []).forEach(function (e) { ENTRY[e.id] = { d: e }; (HIST || []).forEach(function (x) { if (x.id === e.id) { x.review = e.review.state; x.committed = !!e.review.commits; } }); });
+  }
+  function acceptAll() { ALLSURE = false; ALLPLAN = null; all({ ids: toReview().filter(whole_).map(function (x) { return x.id; }) }, took_, "accept"); }
+  function commitAll() {
+    var p = ALLPLAN;
+    if (!p) return;
+    if (!p.message.trim()) { DERR[ALL] = L("Write the message of the commit.", "Escribí el mensaje del commit."); paint(); return; }
+    all({ ids: p.requests, message: p.message }, function (j) { ALLPLAN = null; took_(j); });
+  }
+  var allButton = function (action, text, cls) { return '<button type="button" class="button' + (cls || "") + '" data-action="' + action + '" data-k="all"' + (DECIDING ? " disabled" : "") + ">" + text + "</button>"; };
+  var filesIn = function (id, title, xs) { return xs.length ? fold(id, false, title + ' <span class="chip">' + num(xs.length) + "</span>", '<ul class="rq-commits">' + xs.map(function (f) { return "<li><code>" + esc(f) + "</code></li>"; }).join("") + "</ul>") : ""; };
+  var allError = function (at) { return DERR[at] ? '<p class="fd-msg error" role="alert">' + esc(DERR[at]) + "</p>" : ""; };
+  function acceptAllHtml(xs) {
+    var ok = xs.filter(whole_), cut = xs.length - ok.length, S = window.specsBrain;
+    if (ok.length < 2) return "";
+    if (!ALLSURE) return '<div class="fd-action">' + allButton("all-sure", DECIDING === "accept" ? L("Saving…", "Guardando…") : L("Accept the " + num(ok.length), "Aceptar los " + num(ok.length))) + "</div>" + allError("accept");
+    var files = {}, mute = {};
+    ok.forEach(function (x) {
+      x.files.forEach(function (f) { if (f.own) files[f.path] = 1; });
+      x.asked.forEach(function (a) { var q = a.split(" · "); if (q.length === 3 && S && S.deaf && S.deaf(q[0], q[1], q[2])) mute[a] = 1; });
+    });
+    var n = Object.keys(files).length, m = Object.keys(mute).length;
+    return '<section class="rq-decide" role="alert"><p><b>' + L("You accept " + num(ok.length) + " requests without opening them one by one: " + plural(n, "file", "files") + ".", "Aceptás " + num(ok.length) + " pedidos sin abrirlos uno por uno: " + plural(n, "archivo", "archivos") + ".") + "</b></p>" +
+      (m ? '<p class="sp-untested">⚑ ' + L(plural(m, "of their rules has a test that doesn't notice", "of their rules have a test that doesn't notice") + " when it breaks. See them in Specifications, with «The test doesn't notice».", plural(m, "de sus reglas tiene un test que no avisa", "de sus reglas tienen un test que no avisa") + " cuando se rompe. Miralas en Especificaciones, con «El test no avisa».") + "</p>" : "") +
+      (cut ? '<p class="fd-note">' + L(plural(cut, "that was cut short stays", "that were cut short stay") + " to be looked at: it may be half done.", plural(cut, "que se cortó queda para mirar aparte: puede estar", "que se cortaron quedan para mirar aparte: pueden estar") + " a medio hacer.") + "</p>" : "") +
+      '<p class="fd-note">' + L("Nothing is committed yet.", "Todavía no se commitea nada.") + '</p><div class="fd-action">' + allButton("all-accept", L("Yes, accept them", "Sí, aceptarlos"), " pri") + allButton("all-no", L("Cancel", "Cancelar")) + "</div></section>";
+  }
+  function commitAllHtml(n) {
+    var p = ALLPLAN;
+    if (!p) return '<div class="fd-action">' + allButton("all-plan", DECIDING === ALL ? L("Looking…", "Mirando…") : L("Commit everything accepted", "Commitear todo lo aceptado") + " (" + num(n) + ")", " pri") + "</div>" + allError(ALL);
+    var risky = p.repos.filter(function (r) { return /^(main|master|trunk|develop|production)$/.test(r.branch); });
+    return '<section class="rq-decide"><div class="rq-commit"><p><b>' + L("One commit with ", "Un commit con ") + pl(p.requests.length, ["accepted request", "accepted requests", "pedido aceptado", "pedidos aceptados"]) + (p.repos.length > 1 ? L(", in each repository", ", en cada repositorio") : "") + "</b></p>" +
+      p.repos.map(function (r) { return "<p><b>" + esc(r.repo) + "</b> · " + L("branch ", "rama ") + "<code>" + esc(r.branch) + "</code></p>" + filesIn("all:" + r.repo, L("Files that go", "Archivos que van"), r.files); }).join("") +
+      (risky.length ? '<p class="sp-untested">⚑ ' + L("It goes to ", "Va a ") + risky.map(function (r) { return "<code>" + esc(r.branch) + "</code>"; }).join(", ") + L(", the shared branch: switch to another one if it should not.", ", la rama compartida: cambiá a otra si no corresponde.") + "</p>" : "") +
+      filesIn("all:whole", L("Of those, they go whole, with what they already had uncommitted", "De esos, van enteros, con lo que ya tenían sin commitear"), p.whole) +
+      filesIn("all:rest", L("Uncommitted and not from the agent: they stay out", "Sin commitear y que no son del agente: quedan afuera"), p.rest) +
+      (p.rest.length ? '<p class="fd-note">' + L("If a test needs one of those, commit that first.", "Si algún test necesita uno de esos, commitealo antes.") + "</p>" : "") +
+      filesIn("all:hand", L("They only go by hand (too long, binary or with a possible secret)", "Solo van a mano (muy largos, binarios o con un posible secreto)"), p.hand) + filesIn("all:left", L("Git ignores them: they don't go", "Git los ignora: no van"), p.left) +
+      '<label for="rq-message-all">' + L("Message", "Mensaje") + '</label><textarea id="rq-message-all" class="rq-ctx" rows="2" maxlength="5000" data-message="all">' + esc(p.message) + "</textarea>" +
+      '<p class="fd-note">' + L("The project's checks run as in any commit. Nothing is pushed.", "Corren los controles del proyecto, como en cualquier commit. No se sube nada.") + '</p><div class="fd-action">' + allButton("all-commit", DECIDING === ALL ? L("Committing…", "Commiteando…") : L("Commit", "Commitear"), " pri") + allButton("all-cancel", L("Cancel", "Cancelar")) + "</div></div>" + allError(ALL) + "</section>";
   }
   function commitHtml(d, b) {
     var p = PLAN[d.id];
@@ -683,9 +737,9 @@ export const REQUEST_JS = String.raw`
   function htmlPending() {
     var xs = toReview(), kept = (HIST || []).filter(function (x) { return x.review === "accepted" && !x.committed; });
     // An accepted one stays at hand, to commit it: it no longer waits, so it does not count.
-    var more = kept.length ? fold("kept", true, L("Accepted, not committed from here", "Aceptados, sin commitear desde acá") + ' <span class="chip">' + num(kept.length) + "</span>", kept.map(entryRow).join("")) : "";
+    var more = kept.length ? commitAllHtml(kept.length) + fold("kept", true, L("Accepted, not committed from here", "Aceptados, sin commitear desde acá") + ' <span class="chip">' + num(kept.length) + "</span>", kept.map(entryRow).join("")) : "";
     if (!xs.length) return more && '<section class="rq-review rq-pending">' + more + "</section>";
-    return '<section class="rq-review rq-pending"><h3>' + L("What the agent changed", "Lo que cambió el agente") + ' <span class="chip">' + num(xs.length) + '</span></h3><p class="fd-note">' + L("Look at each request and say if it stays. Accepting commits nothing.", "Mirá cada pedido y decí si queda. Aceptar no commitea nada.") + "</p>" + xs.map(entryRow).join("") + more + "</section>";
+    return '<section class="rq-review rq-pending"><h3>' + L("What the agent changed", "Lo que cambió el agente") + ' <span class="chip">' + num(xs.length) + '</span></h3><p class="fd-note">' + L("Look at each request and say if it stays. Accepting commits nothing.", "Mirá cada pedido y decí si queda. Aceptar no commitea nada.") + "</p>" + acceptAllHtml(xs) + xs.map(entryRow).join("") + more + "</section>";
   }
   function htmlHistory() {
     if (!ED) return '<p class="fd-note">' + L("The history needs the served viewer: this page was opened as a file.", "El historial necesita el visor servido: esta página se abrió como archivo.") + "</p>";
@@ -1225,6 +1279,11 @@ export const REQUEST_JS = String.raw`
     if (action === "stage") { if (k === "history" || k === "review") readHistory(); if (k === "review" && window.specsBrain && window.specsBrain.peek) window.specsBrain.peek(paint); if (STAGES.indexOf(k) >= 0) { E.stage = k; E.notices = []; save(); paint(); var p = elem("request-panel"); if (p && typeof p.scrollTop === "number") p.scrollTop = 0; } return; }
     if (action === "history") { openHistory(k); return; }
     if (action === "decide-sure" || action === "decide-no") { SURE = action === "decide-sure" ? k : ""; paint(); return; }
+    if (action === "all-sure" || action === "all-no") { ALLSURE = action === "all-sure"; paint(); return; }
+    if (action === "all-accept") { acceptAll(); return; }
+    if (action === "all-plan") { all({}, function (j) { ALLPLAN = j.plan; }); return; }
+    if (action === "all-commit") { commitAll(); return; }
+    if (action === "all-cancel") { ALLPLAN = null; delete DERR[ALL]; paint(); return; }
     if (action === "commit-ask") { askCommit(k); return; }
     if (action === "commit-yes") { doCommit(k); return; }
     if (action === "commit-no") { delete PLAN[k]; delete DERR[k]; paint(); return; }
@@ -1259,6 +1318,7 @@ export const REQUEST_JS = String.raw`
     panelEl.addEventListener("input", function (ev) {
       var t = ev.target, k = t && t.getAttribute ? t.getAttribute("data-ctx") : null, it = k ? INDEX[t.getAttribute("data-type") + "|" + k] : null;
       var mid = t && t.getAttribute ? t.getAttribute("data-message") : null;
+      if (mid === ALL && ALLPLAN) { ALLPLAN.message = String(t.value || ""); return; }
       if (mid && PLAN[mid]) { PLAN[mid].message = String(t.value || ""); return; }
       if (it) putContext(it, String(t.value || ""));
     });

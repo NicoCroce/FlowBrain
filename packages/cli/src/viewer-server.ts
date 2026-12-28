@@ -319,6 +319,14 @@ export function createProjectViewer(folder: string, options: { token?: string; a
       return { json: e };
     }
     // Without a message, what would be committed; with it, the person's yes to that commit.
+    // All of them at once: accepted without opening each one, and one commit with everything accepted.
+    if (req.method === "POST" && url.pathname === "/api/agent/history/all") {
+      const b = await bodyJson(req), ids = b["ids"], message = b["message"];
+      if (!agent.history) throw new ErrorHttp(404, "that request is not in the history");
+      if (ids === undefined && message === undefined) return { json: { plan: await agent.history.planAll() } };
+      if (!Array.isArray(ids) || !ids.length || ids.some((x) => typeof x !== "string") || (message !== undefined && (typeof message !== "string" || message.length > 5000))) throw new ErrorHttp(400, "ids is missing, or the message is not text");
+      return { json: { entries: await inQueue(() => (message === undefined ? agent.history!.acceptAll(ids as string[]) : agent.history!.commitAll(ids as string[], message as string))) } };
+    }
     if (req.method === "POST" && url.pathname === "/api/agent/history/commit") {
       const b = await bodyJson(req), id = b["id"], message = b["message"];
       if (!agent.history) throw new ErrorHttp(404, "that request is not in the history");

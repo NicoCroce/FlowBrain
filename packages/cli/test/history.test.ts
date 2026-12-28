@@ -190,6 +190,49 @@ describe("the history of the requests", () => {
     git("add", "-A"); git("commit", "-qm", "rest");
   });
 
+  it("everything accepted goes in one commit: line by line where it can be told apart, whole where it cannot, and the person's stays out", async () => {
+    const h = createHistory(join(project, ".flowbrain"), { XDG_CONFIG_HOME: join(dir, "config-all"), APPDATA: join(dir, "config-all") })!, base = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+    git("config", "user.name", "Ana"); git("config", "user.email", "a@example.com");
+    await put("src/n.ts", base); git("add", "-A"); git("commit", "-qm", "test: base");
+    // A page nobody ever committed: what each request did in it cannot be told apart from it.
+    await put("page.md", "page\n"); await put("src/n.ts", base.replace("1", "MINE")); await put("src/own.ts", "mine\n"); await put("[odd].ts", "mine\n");
+    const asks = async (id: string, work: () => Promise<void>, edited: string[], at: number) => {
+      const t = job({ id, type: "test", rules: [{ brain: "shop", feature: "feat-pay", rule: id }] }), trace = await h.begin(t, project, [project]);
+      await work(); await trace.end(edited.map((x) => join(project, x)));
+      await h.save({ ...t, status: "finished", finished: at });
+    };
+    const [A, B, C] = ["aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc"] as const;
+    await asks(A, async () => { await put("page.md", "page\nA\n"); await put("src/n.ts", base.replace("1", "MINE").replace("9", "AGENT")); await put("src/n.test.ts", "a\n"); await put("secret/y.txt", "y\n"); await put("../loose/script.py", "s\n"); }, ["page.md", "src/n.ts", "src/n.test.ts", "secret/y.txt", "../loose/script.py"], 1);
+    await asks(B, async () => { await put("page.md", "page\nA\nB\n"); await put("src/n.test.ts", "a\nb\n"); }, ["page.md", "src/n.test.ts"], 2);
+    await asks(C, () => put("page.md", "page\nA\nB\nC\n"), ["page.md"], 3);
+    await expect(h.planAll(NONE)).rejects.toThrow(/nothing accepted/);
+    expect((await h.acceptAll([A, B], NONE)).map((e) => e.review!.state)).toEqual(["accepted", "accepted"]);
+    // Alone it cannot go, and together neither while the page has what nobody decided on.
+    await expect(h.plan(A)).rejects.toThrow(/not committed yet: page\.md/);
+    await expect(h.planAll(NONE)).rejects.toThrow(/not decided on changed: page\.md/);
+    await h.acceptAll([C, "ffffffffffff"], NONE);
+    const p = await h.planAll(NONE);
+    expect(p).toMatchObject({ repos: [{ repo: "shop", files: ["page.md", "src/n.test.ts", "src/n.ts"] }], whole: ["page.md"], left: ["secret/y.txt"], hand: [], message: expect.stringMatching(/: 3 rules in 1 feature$/) });
+    expect(p.rest.sort()).toEqual(["[odd].ts", "src/own.ts"]);
+    expect(git("diff", "--cached", "--name-only")).toBe("");
+    await expect(h.commitAll([A], "x", NONE)).rejects.toThrow(/changed since you looked/);
+    if (process.platform !== "win32") {
+      await put(".git/hooks/pre-commit", "#!/bin/sh\necho 'lint: bad' >&2\nexit 1\n"); await chmod(join(project, ".git/hooks/pre-commit"), 0o755);
+      const head = git("rev-parse", "HEAD");
+      await expect(h.commitAll(p.requests, "x", NONE)).rejects.toThrow(/did not accept the commit.*lint: bad/s);
+      expect([git("rev-parse", "HEAD"), git("diff", "--cached", "--name-only")]).toEqual([head, ""]);
+      await rm(join(project, ".git/hooks/pre-commit"));
+    }
+    const done = await h.commitAll(p.requests, "test: all", NONE), hash = git("rev-parse", "HEAD");
+    expect(done.map((e) => e.review!.commits![0]!.hash)).toEqual([hash, hash, hash]);
+    expect(git("show", "--name-only", "--format=", "HEAD").split("\n")).toEqual(["page.md", "src/n.test.ts", "src/n.ts"]);
+    expect([git("show", "HEAD:src/n.ts"), git("show", "HEAD:page.md"), git("show", "HEAD:src/n.test.ts")]).toEqual([base.replace("9", "AGENT").trim(), "page\nA\nB\nC", "a\nb"]);
+    expect(git("status", "--porcelain", "-uall").split("\n").map((l) => l.trim().split(" ").at(-1)).sort()).toEqual(["[odd].ts", "src/n.ts", "src/own.ts"]);
+    await expect(h.planAll(NONE)).rejects.toThrow(/nothing accepted/);
+    await expect(h.decide(A, "discarded", NONE)).rejects.toThrow(/revert it with git/);
+    git("add", "-A"); git("commit", "-qm", "rest");
+  });
+
   it("without git it says that it could not compare, and keeps the rest", async () => {
     const loose = join(dir, "loose"); await mkdir(join(loose, ".flowbrain"), { recursive: true });
     const h = createHistory(join(loose, ".flowbrain"), env)!, t = job({ id: "cccccccccccc" });

@@ -661,7 +661,7 @@ describe("the history of the requests (dec. 415)", () => {
     const tick = () => new Promise((r) => setTimeout(r, 10));
     v.touch({ "data-action": "history", "data-k": LINE.id }); await tick();
     v.touch({ "data-action": "commit-ask", "data-k": LINE.id }); await tick();
-    expect(v.panel()).toContain("Commit those first");
+    expect(v.panel()).toContain("Use «Commit everything accepted»");
     error = "";
     v.touch({ "data-action": "commit-ask", "data-k": LINE.id }); await tick();
     for (const t of ["<code>src/a.test.ts</code>", "the shared branch", "<code>x.env</code>", "test: &#60;pay&#62;", "Nothing is pushed"]) expect(v.panel()).toContain(t);
@@ -670,6 +670,39 @@ describe("the history of the requests (dec. 415)", () => {
     expect(sent.at(-1)).toEqual({ id: LINE.id, message: "test: <pay>" });
     expect(v.panel()).toContain("<code>012345678</code> shop · main");
     expect(v.panel()).not.toContain('data-action="decide-sure"');
+  });
+
+  it("all that finished is accepted at once after a second yes, and committed together after seeing what goes and what stays out", async () => {
+    const id = (n: number) => `${n}`.repeat(12), sent: Array<Record<string, unknown>> = [];
+    const lines = [1, 2, 3].map((n) => ({ ...LINE, id: id(n), review: "pending", status: n === 3 ? "cancelled" : "finished", files: [{ path: `src/${n}.test.ts`, own: true }] }));
+    let error = "";
+    const v = mount({ agent: true, fetch: (url, init) => {
+      if (url !== "/api/agent/history/all") return Promise.resolve({ ok: true, json: () => Promise.resolve(url === "/api/agent/history" ? { kept: true, entries: lines.map((x) => ({ ...x })) } : { jobs: [], runs: [] }) });
+      const b = JSON.parse(String((init as { body?: string }).body)) as { ids?: string[]; message?: string }; sent.push(b);
+      if (error) return Promise.resolve({ ok: false, status: 400, json: () => Promise.resolve({ error }) });
+      const of = (ids: string[], review: object) => ids.map((x) => ({ ...WHOLE, id: x, touched: [], commits: [], review }));
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(!b.ids ? { plan: { requests: [id(1), id(2)], repos: [{ repo: "shop", branch: "main", files: ["src/1.test.ts", "src/2.test.ts"] }], whole: ["src/2.test.ts"], rest: ["src/<mine>.ts"], hand: [], left: [], message: "test: 2 rules" } }
+        : { entries: of(b.ids, b.message ? { state: "accepted", commits: [{ repo: "shop", branch: "main", hash: "0123456789" }] } : { state: "accepted" }) }) });
+    } });
+    registerLocal(v.P);
+    const tick = () => new Promise((r) => setTimeout(r, 10)), touch = async (a: string, k = "all") => { v.touch({ "data-action": a, "data-k": k }); await tick(); };
+    await touch("stage", "review");
+    expect(v.panel()).toContain("Accept the 2");
+    await touch("all-sure");
+    for (const t of ["2 requests without opening them one by one: 2 files", "1 that was cut short stays"]) expect(v.panel()).toContain(t);
+    expect(sent).toEqual([]);
+    await touch("all-accept");
+    expect(sent).toEqual([{ ids: [id(1), id(2)] }]);
+    expect(v.tray()).toContain("2 to review");
+    await touch("all-plan");
+    for (const t of ["2 accepted requests", "the shared branch", "they go whole", "src/&#60;mine&#62;.ts", "commit that first", "test: 2 rules"]) expect(v.panel(), t).toContain(t);
+    error = "these files also have what a request you have not decided on changed: src/2.test.ts";
+    await touch("all-commit");
+    expect(v.panel()).toContain("Accept it or discard it first");
+    error = "";
+    await touch("all-commit");
+    expect(sent.at(-1)).toEqual({ ids: [id(1), id(2)], message: "test: 2 rules" });
+    expect(v.panel()).not.toContain("Commit everything accepted");
   });
 
   it("says when there is nothing yet, when it was cut short and when nothing changed", async () => {
