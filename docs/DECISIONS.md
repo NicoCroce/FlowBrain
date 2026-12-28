@@ -2229,3 +2229,11 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Se apaga con «Solo», al lado del botón,** para todos los proyectos de la máquina.
    - **Un índice de una versión anterior de FlowBrain no se rehace solo:** puede cambiar el formato de las páginas, y eso lo decide la persona.
    - **Pasa con FlowBrain abierto.** Con la ventana cerrada se pone al día al volver. Los agentes que consultan siguen con `serve --sync`, que mira los commits.
+437. **2026-12-28 · Especificaciones dice qué reglas pueden haber quedado viejas.** Reindexar lee el código otra vez, pero las reglas son texto: después de un cambio grande nada decía cuáles había que mirar. Pedido del usuario.
+   - **Para cada regla se guarda cómo era el código que cita** la última vez que alguien la escribió o dijo que seguía valiendo, y se compara. Mira la función alrededor de la línea citada, no el archivo entero. La mira completa aunque sea larga: puede pedir revisar alguna regla de más, pero no se le escapa un cambio. Mover código o pasarle un formateador no cuenta.
+   - **Dónde se ve:** «N reglas pueden haber quedado viejas», con un filtro, la marca en cada regla y los archivos que cambiaron.
+   - **Cómo se resuelve:** «Sigue valiendo», si la mira una persona, o «Pedir que revise las N», a la IA. Reescribir la regla también la da por vista.
+   - **La IA no adapta la regla a un error:** si el código parece equivocado, o la regla la aprobó una persona, la deja pendiente y dice qué hace hoy. Puede sumar una regla que falte.
+   - **Solo cuenta la que la IA dice que miró,** con qué cambió y qué decidió. La que no nombra sigue en la lista.
+   - **La primera vez** parte del código que leyó el índice, así lo que cambió después de indexar ya cuenta. Una regla que llega con código de otro se toma como escrita para ese código.
+   - **Límites:** no ve un cambio en código que la regla no cita. Tampoco dice si quedó vieja la descripción de una funcionalidad. Lo visto queda en esta máquina, y todavía no sale por el MCP.

@@ -40,7 +40,7 @@ function mount(data: Record<string, unknown>, options: { editing?: unknown; fetc
   new Function("window", "document", BLOCKS_JS)(window, doc);
   // The last run of the tests is asked for on showing: answered apart, so each test sees only its own requests.
   const specsFetch = options.fetch && ((url: string, init: Parameters<NonNullable<typeof options.fetch>>[1]) =>
-    url.startsWith("/api/specs/tests") ? Promise.resolve().then(() => { const r = options.specs?.(url, init.body) ?? {}; return { ok: true, json: () => Promise.resolve(r) }; }) : options.fetch!(url, init));
+    /^\/api\/specs\/(?:tests|review)/.test(url) ? Promise.resolve().then(() => { const r = options.specs?.(url, init.body) ?? {}; return { ok: true, json: () => Promise.resolve(r) }; }) : options.fetch!(url, init));
   new Function("window", "document", "sessionStorage", "localStorage", "fetch", SPECS_JS)(window, doc, sessionStorage, localStorage, specsFetch);
   const root = el("specs");
   let html = "";
@@ -594,6 +594,28 @@ describe("Specifications screen", () => {
     await wait();
     expect(requests.splice(0)).toEqual([{ type: "manual", brain: "front", feature: "feat-pagos", ids: ["motivo"], reason: "se mira en el celular" }]);
     expect(v.list()).toContain("Tested by hand: se mira en el celular");
+  });
+
+  it("a rule whose code changed is said, asked for together or alone, and a person can say that it still holds (dec. 437)", async () => {
+    const sent: string[] = [];
+    let files = [{ ref: "repo-front:src/<pay>.ts#L3" }, { ref: "repo-front:src/old.ts", gone: true }] as object[] | null;
+    const specs = (url: string, body?: string) => { if (url !== "/api/specs/review") return {}; if (body) { sent.push(body); files = null; } return { rules: files ? [{ brain: "front", feature: "feat-pagos", rule: "vencida", files }] : [] }; };
+    const v = mount(data(), { editing: { token: "t", unapplied: [] }, fetch: (() => Promise.resolve({ ok: true, json: () => Promise.resolve({}) })) as never, specs: specs as never });
+    const wait = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); };
+    await wait();
+    const K = "front/feat-pagos|vencida";
+    expect(v.page()).toContain("1 rule may be out of date");
+    expect(v.page()).toContain('data-k="review|all"');
+    expect(v.list()).toContain("&#60;pay&#62;.ts</code>");
+    expect(v.list()).toContain("old.ts</code> (deleted)");
+    v.touch({ "data-action": "request", "data-k": `review|${K}` });
+    v.touch({ "data-action": "panel" });
+    expect(v.panel()).toContain("data-type=\"review\"");
+    v.touch({ "data-action": "rule-still", "data-k": K });
+    await wait();
+    expect(sent.map((x) => JSON.parse(x) as unknown)).toEqual([{ rules: [{ brain: "front", feature: "feat-pagos", rule: "vencida" }] }]);
+    expect(v.page()).not.toContain("may be out of date");
+    expect(v.list()).not.toContain("Its code changed since");
   });
 
   it("runs the tests of the rules: the command is shown first, and each rule gets its result", async () => {

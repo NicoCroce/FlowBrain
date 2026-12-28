@@ -1,4 +1,5 @@
 import { compileDirWithViewer } from "@flowbrain/viewer";
+import { keepSeen } from "./rules-review.js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { readdir, readFile, stat } from "node:fs/promises";
@@ -161,6 +162,7 @@ export async function sync(root: string, options: { folders?: string[]; force?: 
 
 async function syncLockWithout(root: string, options: { folders?: string[]; force?: boolean; progress?: Progress; extractors?: ExtractorsOptions }): Promise<SyncResult> {
   const { progress: progress } = options;
+  await keepSeen(root);
   // The list is read first: a manifest of an earlier format is set aside below, and it says where the clone is.
   const repos = await indexedRepos(root, options.folders);
   // Without its clone, an index of an earlier format cannot be made again: it is left as it is, and it is said.

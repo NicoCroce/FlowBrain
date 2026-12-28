@@ -9,6 +9,7 @@ import { testCases } from "@flowbrain/parsers";
 import type { ViewerDrift } from "@flowbrain/viewer";
 import { compileDirWithViewer } from "@flowbrain/viewer";
 import { reviewedDraft } from "./drafts.js";
+import { rulesToReview } from "./rules-review.js";
 import { NEVER_INSTALL } from "./changes/tests-run.js";
 import { ruleChanges, rulesNow, type RuleChange, type RuleShot } from "./rule-changes.js";
 import { applyBrain, brainDrift, brainFidelity } from "./brains.js";
@@ -36,6 +37,8 @@ export { ALLOWED_TOOLS, FORBIDDEN_TOOLS, eventSteps };
  *     in parallel. When each batch finishes the server compiles the brain and measures which of its files are no longer
  *     unassigned: that is what the summary counts, not what the agent says.
  *   - `link` (Tests tab of a feature, dec. 366): what a feature does and no use case names, to join it to one that exists.
+ *   - `review` (Specifications, dec. 437): rules whose code changed since they were written. It leaves the ones that hold, rewrites
+ *     the ones the code decided otherwise, and leaves pending what looks like a mistake. Resolved is what it says it checked.
  *   - `group`, `write` and `fix` (Specifications screen, dec. 230): features whose loose rules are to be grouped
  *     into use cases, to which cases and rules are to be written, or cases marked as wrong and rules to
  *     fix. They edit the product pages of several brains at once (the same case carries the same id in each
@@ -67,12 +70,12 @@ export { ALLOWED_TOOLS, FORBIDDEN_TOOLS, eventSteps };
  *   or not, with the reason (what the server measured and what the agent said in its `flowbrain-pending` block).
  */
 
-export type RequestType = "test" | "group" | "link" | "write" | "fix" | "feature" | "draft" | "assign" | "fidelity" | "drift" | "code" | "repair" | "engine" | "describe";
+export type RequestType = "test" | "group" | "link" | "write" | "fix" | "review" | "feature" | "draft" | "assign" | "fidelity" | "drift" | "code" | "repair" | "engine" | "describe";
 /**
  * Those the page can send as a single request with its own text (`enqueue`). `code` and `repair` are not: they always go as a run,
  * which checks the branch; nor is `engine` (how the tests run): the server writes its request.
  */
-export const REQUEST_TYPES: readonly RequestType[] = ["test", "group", "link", "write", "fix", "feature", "draft", "assign", "fidelity", "drift"];
+export const REQUEST_TYPES: readonly RequestType[] = ["test", "group", "link", "write", "fix", "review", "feature", "draft", "assign", "fidelity", "drift"];
 
 /**
  * Guide of an `assign` request (Unassigned screen): assign files to their feature or library, or propose a new
@@ -248,7 +251,7 @@ const ASSIGN_COMMANDS = ["flowbrain compile", "flowbrain unassigned", "flowbrain
  * Commands a specifications request (group, write, fix) may run: read FlowBrain (an endpoint's
  * flow, a screen, the test cases) and compile; no tests or promoting.
  */
-const SPECS_COMMANDS = ["flowbrain compile", "flowbrain specs", "flowbrain feature", "flowbrain flow", "flowbrain screen", "flowbrain status", "flowbrain brains", "flowbrain connections", "cd", "ls", "git status", "git diff"];
+const SPECS_COMMANDS = ["flowbrain compile", "flowbrain specs", "flowbrain feature", "flowbrain flow", "flowbrain screen", "flowbrain status", "flowbrain brains", "flowbrain connections", "cd", "ls", "git status", "git diff", "git log"];
 
 /**
  * Guide of a `draft` request (Drafts screen): review drafts that a person returned with a note, or
@@ -418,7 +421,7 @@ export interface PageItem extends WithContext {
   feature: string;
   /** fix: the use case marked as wrong. */
   case?: string;
-  /** fix: the rule a person said is wrong (its finding, with decision `rule_wrong`). */
+  /** review: the rule whose code changed. fix: the rule a person said is wrong (its finding, with decision `rule_wrong`). */
   rule?: string;
   /** draft: the path of the draft or the note inside the brain (`_drafts/product/feat-x.md`); `feature` is its id. */
   draft?: string;
@@ -463,8 +466,8 @@ export interface RepairItem extends WithContext {
   clone: string;
 }
 
-export type PageType = "group" | "link" | "write" | "fix" | "feature" | "draft";
-export const PAGE_TYPES: readonly PageType[] = ["group", "link", "write", "fix", "feature", "draft"];
+export type PageType = "group" | "link" | "write" | "fix" | "review" | "feature" | "draft";
+export const PAGE_TYPES: readonly PageType[] = ["group", "link", "write", "fix", "review", "feature", "draft"];
 export const isPageType = (t: unknown): t is PageType => PAGE_TYPES.includes(t as PageType);
 
 /**
@@ -790,7 +793,7 @@ export const MAX_CODE_BATCH = 6;
  * few per batch. Grouping only tidies what is written; fixing, a case or a rule. Describing a feature
  * reads its screens and endpoints (not its tests); proposing those of a whole brain goes alone in its batch.
  */
-export const MAX_PAGES_BATCH: Readonly<Record<PageType, number>> = { group: 8, link: 4, write: 3, fix: 10, feature: 5, draft: 8 };
+export const MAX_PAGES_BATCH: Readonly<Record<PageType, number>> = { group: 8, link: 4, write: 3, fix: 10, review: 10, feature: 5, draft: 8 };
 
 /** How many each batch carries: as even as possible and never more than `max` (15 rules, or 30 files). */
 export function batchSize(n: number, max = BATCH_MAX): number {
@@ -964,11 +967,20 @@ const PAGE_REQUEST: Record<PageType | "rules" | "propose", (n: number) => string
   link: (n) => `Link what ${n === 1 ? "this FlowBrain feature already does" : `these ${n} FlowBrain features already do`} and no use case names (the tests in casesWithoutSpec and the endpoints and screens in entriesWithoutSpec of flowbrain specs <feature>), following the section "Link what already exists" of the guide. NEVER create a use case: whatever fits in none of the existing ones stays as it is, and in the closing block you name each test, endpoint or screen you left and why.`,
   write: (n) => `Write the use cases and specifications of ${n === 1 ? "this FlowBrain feature" : `these ${n} FlowBrain features`}, following the guide.`,
   fix: (n) => `Fix ${n === 1 ? "this FlowBrain use case" : `these ${n} FlowBrain use cases`} that a person marked as wrong, following the guide. After fixing each one, delete its problem field from the page.`,
+  review: (n) => `The code that fulfills ${n === 1 ? "this FlowBrain rule" : `these ${n} FlowBrain rules`} changed after ${n === 1 ? "it was" : "they were"} written. Read that code as it is today, whole (git log and git diff say what changed), and decide one by one, following the guide:
+- It still holds: leave its text as it is. If the code moved, correct its files so each one names the line where it is now.
+- The product now decides something else: rewrite the text with what the code does today, or delete the rule if nothing of it is left.
+- The code no longer fulfills it and it looks like a mistake, not a decision: do NOT adapt the rule to the mistake. Leave it as it is and put it in the pending block, saying what the code does now.
+- A rule with status confirmed was approved by a person: never change its text. If it no longer holds, put it in the pending block.
+If the code that changed now does something important that no rule of the feature says, add that rule, with status proposed. Don't touch the tests.`,
   feature: (n) => `Complete ${n === 1 ? "this FlowBrain feature" : `these ${n} FlowBrain features`} with a business name, a one-line summary and the "what it is" section, following the guide. Write each one as a draft: copy its page to .flowbrain/<brain>/_drafts/product/<id>.md (same id, same code) and complete it there. Don't merge, rename or delete features.`,
   propose: (n) => `${n === 1 ? "This FlowBrain brain has" : `These ${n} FlowBrain brains have`} no features yet. Propose them, following the guide: if there are no drafts, flowbrain draft <repo> proposes them from the folders; then turn them into product features (merge duplicates, group loose screens, leave out what is not product), each one with a business name, a one-line summary, the "what it is" section and all of its code.`,
   draft: (n) => `Revise ${n === 1 ? "this FlowBrain draft" : `these ${n} FlowBrain drafts`}, as the person asked where they said how, following the guide. Each line has the brain, the path of the draft (or note) inside the brain folder and, if they wrote one, the person's note. A draft without a note: compare it with the code and with its page, correct what is wrong and complete what it leaves to complete.`,
   rules: (n) => `Fix the text of ${n === 1 ? "this FlowBrain rule" : `these ${n} FlowBrain rules`}: the agent that tried to test them found that the code does something else, and a person decided the rule is wrong, not the code. Fix the text of each rule (or delete it, if it no longer holds) according to what the code does today, following the guide, and delete its finding (hallazgo). Don't change the product code.`,
 };
+
+/** What it says it checked is what counts as looked at: a rule it does not name stays to review. */
+const REVIEW_CLOSING = `Then, a \`\`\`flowbrain-explained block: a JSON list with one {"ref": "...", "what": "...", "did": "..."} per rule you did look at and leave right. ref is the feature id followed by /<rule id>; what says in one plain sentence what changed in the code; did, whether the rule still holds as it was or what you changed in it. The texts, in the user's language. A rule that is in neither block counts as not looked at.`;
 
 const pageRef = (x: PageItem) => x.draft ?? `brain ${x.brain}${x.feature ? ` · ${x.feature}` : ""}${x.case ? ` · use case ${x.case}` : ""}${x.rule ? ` · rule ${x.rule}` : ""}`;
 
@@ -1005,6 +1017,7 @@ export function pagesBatchRequest(type: PageType, items: PageItem[], n: number, 
     ...parts,
     "Do NOT modify the project's repositories: only the feature pages of FlowBrain. When done, compile each brain (flowbrain compile --brain <brain>) and check with flowbrain specs <feature> --brain <brain> that no broken references remain. The server compiles again and checks in the pages what got resolved.",
     pendingClosing("the feature id, followed by /<use case or rule id> when the line has one"),
+    ...(type === "review" ? [REVIEW_CLOSING] : []),
   ].join("\n");
 }
 
@@ -1637,6 +1650,13 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
           }
           await compileDirWithViewer(c.root);
           const ctx = await loadContext(c.root);
+          if (t.type === "review") {
+            const said = agentExplained(t.result), left = agentPending(t.result);
+            const done = theirs.filter((x) => said.has(`${x.feature}/${x.rule}`) && !left.has(`${x.feature}/${x.rule}`));
+            await rulesToReview(c.root, new Set(done.map((x) => `${x.feature}|${x.rule}`)));
+            for (const x of theirs) (done.includes(x) ? (t.resolved ??= []) : (t.remain ??= [])).push(x);
+            continue;
+          }
           for (const x of theirs) (resolvedInPage(ctx, t.type, x) ? (t.resolved ??= []) : (t.remain ??= [])).push(x);
         } catch (e) {
           t.remain = [...(t.remain ?? []), ...theirs];
@@ -1667,6 +1687,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
         return [n ? `${n} ${n === 1 ? "feature" : "features"}` : "", p ? `proposal for ${p} ${p === 1 ? "brain" : "brains"}` : ""].filter(Boolean).join(" · ");
       }
       if (type === "draft") return `${xs.length} ${xs.length === 1 ? "draft" : "drafts"}`;
+      if (type === "review") return `${xs.length} ${xs.length === 1 ? "rule" : "rules"}`;
       if (type !== "fix") { const n = new Set(xs.map((x) => x.feature)).size; return `${n} ${n === 1 ? "feature" : "features"}`; }
       return `${xs.length} ${xs.length === 1 ? "use case or rule" : "use cases and rules"}`;
     };
@@ -1762,7 +1783,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
   const before = new Map<string, Promise<RuleShot | null>>();
   const shot = () => registry().then(rulesNow).catch(() => null);
   function follow(l: Run) {
-    if (!["test", "group", "link", "write", "fix", "code", "repair"].includes(l.type)) return;
+    if (!["test", "group", "link", "write", "fix", "review", "code", "repair"].includes(l.type)) return;
     if (batches.some((x) => x !== l && x.status !== "finished")) l.shared = true;
     for (const x of batches) if (x !== l && x.status !== "finished") x.shared = true;
     before.set(l.id, shot());

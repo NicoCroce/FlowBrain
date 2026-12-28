@@ -6,6 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { codeSinceIndex, maskSecrets, QueryError, readRegistry, relativePosix, SIGNALS, type CodeSinceIndex, type GapKind, type Registry, type Signal } from "@flowbrain/core";
+import { rulesToReview, SEEN_FILE } from "./rules-review.js";
 import { bring, readElsewhere } from "./elsewhere.js";
 import { applyBrain, VIEWER_FILE, viewerHtml } from "./brains.js";
 import { acpAgents } from "./acp.js";
@@ -286,6 +287,21 @@ export function createProjectViewer(folder: string, options: { token?: string; a
       }
       throw new ErrorHttp(404, "not found");
     }
+    // The rules whose code changed since they were last looked at; with POST, a person says that these still hold.
+    if (url.pathname === "/api/specs/review") {
+      const still = new Map<string, Set<string>>();
+      if (req.method === "POST") {
+        const rules = (await bodyJson(req, 2 * 1024 * 1024))["rules"];
+        if (!Array.isArray(rules) || !rules.length) throw new ErrorHttp(400, "rules must be a list of rules");
+        for (const x of rules as Array<Record<string, unknown>>) {
+          const b = requestBrain(registry, x?.["brain"]);
+          if (typeof x["feature"] !== "string" || typeof x["rule"] !== "string") throw new ErrorHttp(400, `invalid rule: ${JSON.stringify(x).slice(0, 160)}`);
+          still.set(b.name, (still.get(b.name) ?? new Set()).add(`${x["feature"]}|${x["rule"]}`));
+        }
+      }
+      const rules = await Promise.all(registry.brains.map(async (b) => (await rulesToReview(b.root, still.get(b.name)).catch(() => [])).map((x) => ({ brain: b.name, ...x }))));
+      return { json: { rules: rules.flat() } };
+    }
     // The code a rule or a test names, outside a change.
     if (req.method === "GET" && url.pathname === "/api/specs/code") {
       const q = url.searchParams;
@@ -501,7 +517,7 @@ export function createProjectViewer(folder: string, options: { token?: string; a
           const { brain: brain, feature: feature, case: useCase, rule: rule, draft: draft, line: line } = x ?? {};
           // group and write: a feature. fix: a marked case or a rule, of a feature (either one).
           // feature: a feature to describe or, without it, the brain to propose theirs to.
-          const shape = type === "fix" ? (useCase === undefined) !== (rule === undefined) && (useCase === undefined || text(useCase)) && (rule === undefined || text(rule)) : useCase === undefined && rule === undefined;
+          const shape = type === "fix" ? (useCase === undefined) !== (rule === undefined) && (useCase === undefined || text(useCase)) && (rule === undefined || text(rule)) : type === "review" ? text(rule) && useCase === undefined : useCase === undefined && rule === undefined;
           const proposed = type === "feature" && feature === undefined;
           // draft: the path of the draft or the note in `_drafts/` (it is checked below that it exists and does not escape).
           const withDraft = type === "draft" ? typeof draft === "string" && draft.length <= 1000 : draft === undefined;
@@ -654,7 +670,7 @@ async function sinceIndex(registry: Registry): Promise<{ indexed: string; settle
 /** What a brain folder holds now: every file with its size and its time. The page written by `brains apply` is an output. */
 async function filesKey(folder: string): Promise<string> {
   const hash = createHash("sha1");
-  const files = (await readdir(folder, { withFileTypes: true, recursive: true })).filter((e) => e.isFile() && e.name !== VIEWER_FILE).map((e) => join(e.parentPath ?? e.path, e.name)).sort();
+  const files = (await readdir(folder, { withFileTypes: true, recursive: true })).filter((e) => e.isFile() && e.name !== VIEWER_FILE && e.name !== SEEN_FILE).map((e) => join(e.parentPath ?? e.path, e.name)).sort();
   const stats = await Promise.all(files.map((f) => stat(f).catch(() => null)));
   files.forEach((f, i) => hash.update(`${f} ${stats[i]?.size} ${stats[i]?.mtimeMs}\n`));
   return hash.digest("hex");

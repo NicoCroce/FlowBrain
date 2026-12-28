@@ -85,6 +85,10 @@ export const SPECS_JS = String.raw`
   var deaf = function (f, e) { var s = proofState(f, e); return s === "missed" || s === "not_reached"; };
   var deafItem = function (it) { return it.C ? it.C.legs.some(function (p) { return p.rules.some(function (e) { return deaf(p.f, e); }); }) : deaf(it.x.f, it.x.e); };
 
+  // The rules whose code changed since someone last looked at them (dec. 437), by the key of the rule: the files that changed.
+  var REVIEW = {};
+  var toLook = function (f, e) { return REVIEW[runKey(f, e)] || null; };
+  var lookItem = function (it) { return it.C ? it.C.legs.some(function (p) { return p.rules.some(function (e) { return toLook(p.f, e); }); }) : !!toLook(it.x.f, it.x.e); };
   var plural = function (n, one, several) { return num(n) + " " + (n === 1 ? one : several); };
   // The plural in both languages: pl(n, "rule", "rules", "regla", "reglas").
   var pl = function (n, inOne, inSeveral, isOne, isSeveral) { return L(plural(n, inOne, inSeveral), plural(n, isOne, isSeveral)); };
@@ -218,6 +222,7 @@ export const SPECS_JS = String.raw`
       { id: "sintest", get label() { return L("Untested", "Sin test"); }, get word() { return L("untested", "sin test"); }, es: function (it) { return it.C ? inGroup(it.C, "sintest") : looseInGroup(it.x, "sintest"); } },
       { id: "failing", get label() { return L("Failing", "Fallan"); }, get word() { return L("with a failing test", "con un test que falla"); }, es: failsItem },
       { id: "deaf", get label() { return L("The test doesn't notice", "El test no avisa"); }, get word() { return L("with a test that doesn't notice", "con un test que no avisa"); }, es: deafItem },
+      { id: "changed", get label() { return L("Their code changed", "Cambió su código"); }, get word() { return L("whose code changed", "con código que cambió"); }, es: lookItem },
       { id: "problem", get label() { return L("Marked as wrong", "Marcados como mal"); }, get word() { return L("marked as wrong", "marcados como mal"); }, es: function (it) { return !!it.C && it.C.problems.length > 0; } },
       { id: "met", get label() { return L("Fulfilled", "Cumplidos"); }, get word() { return L("fulfilled", "cumplidos"); }, es: function (it) { return statusOf(it) === "met"; } }
     ],
@@ -252,6 +257,8 @@ export const SPECS_JS = String.raw`
       if (failing) out.push([failing, L("with a failing test", "con un test que falla"), "var(--bad)", "failing"]);
       var deafs = items().filter(deafItem).length;
       if (deafs) out.push([deafs, L("with a test that doesn't notice", "con un test que no avisa"), "var(--bad)", "deaf"]);
+      var looks = items().filter(lookItem).length;
+      if (looks) out.push([looks, L("to look at: their code changed", "para revisar: cambió su código"), "var(--attention)", "changed"]);
       if (loose) out.push([loose, L("rules without a use case", "reglas sin caso de uso"), "var(--attention)"]);
       if (emptyItem) out.push([emptyItem, L("features with nothing written", "funcionalidades sin nada escrito"), "var(--attention)"]);
       return out;
@@ -343,6 +350,14 @@ export const SPECS_JS = String.raw`
       });
       return out;
     },
+    // [[e, f]]: rules whose code changed.
+    review: function (xs) {
+      return xs.map(function (x) {
+        var e = x[0], f = x[1], bn = brainOf(f.id), ft = local(f.id, f.id), files = (toLook(f, e) || []).map(function (y) { return y.ref + (y.gone ? " (that file is gone)" : ""); });
+        return item("review", f.id + "|rule|" + e.id, { brain: bn, feature: ft, name: name(f.id), rule: e.id, text: e.text, files: files,
+          line: "- " + ft + " (" + name(f.id) + "), brain " + bn + ", rule " + e.id + " (status " + e.status + "): «" + e.text + "». Its code changed in: " + files.join(", ") });
+      });
+    },
     // [[P, C]] (cases marked as wrong: one item per brain with the mark) or findings with "the rule is wrong".
     fix: function (xs) {
       var out = [];
@@ -378,6 +393,7 @@ export const SPECS_JS = String.raw`
     link: function (n) { return "Link what " + (n === 1 ? "this FlowBrain feature already does" : "these " + n + " FlowBrain features already do") + " and no use case names (casesWithoutSpec and entriesWithoutSpec of flowbrain specs <feature> --brain <brain>), " + GUIDE + ", section \"Link what already exists\". Never create a use case: tell me what fits in none of the existing ones, and I decide."; },
     write: function (n) { return "Write the use cases and specifications of " + (n === 1 ? "this FlowBrain feature" : "these " + n + " FlowBrain features") + " " + GUIDE + "."; },
     fix: function () { return "Fix these FlowBrain use cases that I marked as wrong, " + GUIDE + ". After fixing each one, delete its problema field from the page."; },
+    review: function () { return "The code that fulfills these FlowBrain rules changed after they were written. Read it as it is today and decide one by one, " + GUIDE + ". If the rule still holds, leave its text and correct the lines of its files if they moved. If the product now decides something else, rewrite it, or delete it if nothing of it is left. If the code looks like a mistake, don't adapt the rule to it: tell me. Never change a rule with status confirmed: tell me."; },
     rules: function () { return "Fix the text of these FlowBrain rules: the agent that tried to test them found that the code does something else, and a person decided the rule is wrong, not the code. Do it " + GUIDE + ". Fix the text of each rule (or delete it, if it no longer holds) according to what the code does today and delete its finding (hallazgo). Don't change the product code."; }
   };
   function mdOfPages(type, its) {
@@ -495,7 +511,7 @@ export const SPECS_JS = String.raw`
     if (s && s.status !== "never" && !ASK) out += whereHtml(RUN.where) + (running() ? "" : movedHtml() + (s.failed && s.node && !s.node.found ? nodeHtml(s) : ""));
     var fresh = ASK ? 0 : notRunYet();
     if (fresh) out += '<p class="sp-untested" role="status">⚑ ' + pl(fresh, "rule has tests that were not in this run: run them again to know if they pass.", "rules have tests that were not in this run: run them again to know if they pass.", "regla tiene tests que no estaban en esta corrida: volvé a correrlos para saber si pasan.", "reglas tienen tests que no estaban en esta corrida: volvé a correrlos para saber si pasan.") + "</p>";
-    if (!ASK && !running()) out += untestedBar() + proofBar(b);
+    if (!ASK && !running()) out += untestedBar() + reviewBar() + proofBar(b);
     if (AGAIN !== null && !ASK) out += '<label class="sp-again"><input type="checkbox" id="sp-again"' + (AGAIN ? " checked" : "") + "> " + L("Run them by themselves when the agent leaves new tests", "Correrlos solos cuando el agente deja tests nuevos") + "</label>";
     if (RUNERR) out += '<p class="fd-msg error" role="status">' + esc(RUNERR) + "</p>";
     if (ASK) {
@@ -519,6 +535,33 @@ export const SPECS_JS = String.raw`
     if (!xs.length) return "";
     return '<div class="sp-proofs"><div class="sp-heading"><p><b>' + pl(xs.length, "rule has no test", "rules have no test", "regla no tiene ningún test", "reglas no tienen ningún test") + "</b>" + (neg ? " · " + L(num(neg) + " business", num(neg) + " de negocio") : "") + '</p><div class="fd-action">' +
       buttonRequest("test|missing|all", "test", xs, xs.length === 1 ? L("Request the test", "Pedir el test") : L("Request the " + num(xs.length) + " tests", "Pedir los " + num(xs.length) + " tests")) + "</div></div></div>";
+  }
+  // The rules written for code that is another now, asked for together. In the chosen brains.
+  function reviewBar() {
+    var brains = chosenBrains(), xs = [];
+    if (proving()) return "";
+    CARDS.forEach(function (f) { if (brains.indexOf(brainOf(f.id)) >= 0 && (!HOST || local(f.id, f.id) === AT.id)) specs(f).forEach(function (e) { if (toLook(f, e)) xs.push([e, f]); }); });
+    if (!xs.length) return "";
+    var feats = {}; xs.forEach(function (x) { feats[x[1].id] = 1; }); var n = Object.keys(feats).length;
+    return '<div class="sp-proofs"><div class="sp-heading"><p><b>' + pl(xs.length, "rule may be out of date", "rules may be out of date", "regla puede haber quedado vieja", "reglas pueden haber quedado viejas") + "</b> " + L("in " + plural(n, "feature", "features") + ": the code that fulfills " + (xs.length === 1 ? "it" : "them") + " changed.", "en " + plural(n, "funcionalidad", "funcionalidades") + ": cambió el código que " + (xs.length === 1 ? "la cumple." : "las cumple.")) + '</p><div class="fd-action">' +
+      (PD ? buttonRequest("review|all", "review", xs, L("Request that " + (xs.length === 1 ? "it" : "the " + num(xs.length)) + " be reviewed", "Pedir que " + (xs.length === 1 ? "la revise" : "revise las " + num(xs.length)))) : "") + "</div></div><small>" + L("Reindexing reads the code, not the rules: those are text, and the AI or you have to look at them.", "Reindexar lee el código, no las reglas: son texto, y las tiene que mirar la IA o vos.") + "</small></div>";
+  }
+  function lookHtml(e, f, k) {
+    var xs = toLook(f, e);
+    if (!xs || !ED) return "";
+    return '<div class="sp-proof"><span class="sp-untested">⚑ ' + L("Its code changed since this was written: ", "Cambió su código desde que se escribió: ") + xs.map(function (x) { return '<code title="' + esc(path(x.ref, f.id)) + '">' + esc(short(x.ref, f.id)) + "</code>" + (x.gone ? L(" (deleted)", " (borrado)") : ""); }).join(", ") + '</span><span class="fd-action">' +
+      (PD ? buttonRequest("review|" + k, "review", [[e, f]], L("Request that it be reviewed", "Pedir que la revise")) : "") + rb("rule-still", k, L("It still holds", "Sigue valiendo"), "button quiet") + "</span></div>";
+  }
+  function askReview(still) {
+    if (!ED || typeof fetch !== "function") return Promise.resolve();
+    var init = { headers: { "x-flowbrain-token": ED.token } };
+    if (still) { init.method = "POST"; init.headers["content-type"] = "application/json"; init.body = JSON.stringify({ rules: still }); }
+    return fetch("/api/specs/review", init).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || L("the server responded ", "el servidor respondió ") + r.status); return j; }); }).then(function (r) {
+      if (!r || !r.rules) return;
+      var was = JSON.stringify(REVIEW); REVIEW = {};
+      r.rules.forEach(function (x) { REVIEW[x.brain + "/" + x.feature + "|" + x.rule] = x.files; });
+      if (still || JSON.stringify(REVIEW) !== was) { ITEMS = null; paintAll(); }
+    });
   }
   // The rules with a test, by whether it was seen to notice. In the chosen brains.
   function proofBar(b) {
@@ -672,7 +715,7 @@ export const SPECS_JS = String.raw`
     var msg = ruleMsg(k);
     var broken = e.broken.length ? '<p class="fd-msg error sp-broken">' + L("The index no longer finds ", "El índice ya no encuentra ") + e.broken.map(function (r) { return "<code>" + esc(local(r, f.id)) + "</code>"; }).join(", ") + L(": the file moved, the test was renamed or it was never written. Reindexing doesn't fix it.", ": se movió el archivo, cambió el nombre del test o nunca se escribió. Reindexar no lo arregla.") + (PD ? " " + buttonRequest("test|" + k, "test", [[e, f]], L("Request that it be fixed", "Pedir que lo corrija")) : "") + "</p>" : "";
     return '<li class="sp-rule" data-spot="r|' + esc(key(f, e)) + '"><div class="sp-line"><p class="sp-text">' + (n ? n + ". " : "") + esc(e.text) + ' <span class="chip" title="' + esc(THAT_IS[e.type] || "") + '">' + esc(TYPE[e.type] || e.type) + "</span>" + (withBrain ? ' <span class="chip">' + esc(brainOf(f.id)) + "</span>" : "") + (function (st) { return ' <span class="fd-state ' + st[0] + '">' + st[1] + "</span>"; })(ruleState(e, f)) + says.chip + says.links + "</p></div>" +
-      '<div class="sp-ref"><span class="lbl">' + L("Fulfilled by", "Lo cumple") + "</span><div>" + fulfilledHtml(e, f) + "</div></div>" +
+      '<div class="sp-ref"><span class="lbl">' + L("Fulfilled by", "Lo cumple") + "</span><div>" + fulfilledHtml(e, f) + lookHtml(e, f, k) + "</div></div>" +
       '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifiedHtml(e, f, k) + proofHtml(e, f, k) + "</div></div>" + broken + says.box + form + msg + "</li>";
   }
 
@@ -1263,6 +1306,16 @@ export const SPECS_JS = String.raw`
         "<small>" + (x.problem ? "«" + esc(x.problem) + "»" : L("The code today: ", "Hoy el código: ") + esc(x.today)) + "</small>";
     }
   });
+  registerPages("review", {
+    name: function () { return L("Rules whose code changed", "Reglas con código que cambió"); },
+    unit: ["rule", "rules", "regla", "reglas"], file: "review-rules.md",
+    summary: function () { return [L("It rewrites a rule only if the product now decides something else; what looks like a mistake it leaves for you", "Reescribe una regla solo si el producto ahora decide otra cosa; lo que parece un error te lo deja a vos")]; },
+    asking: function (n) { return L("Reviewing " + plural(n, "rule", "rules"), "Revisando " + plural(n, "regla", "reglas")); },
+    card: function (it) {
+      var x = it.data;
+      return '<p class="sp-text">' + esc(x.text) + '</p><div class="chips"><span class="chip sp-notice">' + L("Its code changed", "Cambió su código") + '</span><span class="chip" title="' + L("Feature", "Funcionalidad") + '">' + esc(x.name) + "</span>" + chipBrain(x) + "</div>";
+    }
+  });
   // What the agent is running is brought by the component: here, for the results of the test run (findings).
   PD.listen(function (ev) { if (ev === "jobs") JOBS = PD.jobs(); });
 
@@ -1339,6 +1392,11 @@ export const SPECS_JS = String.raw`
       if (!reason) { MSG = { k: k.replace(/^case\|/, ""), text: L("Write why it's tested by hand: it's what whoever comes next will read.", "Escribí por qué se prueba a mano: es lo que va a leer quien venga después."), error: true }; paintList(); tell("rule"); return; }
       putManual(k, reason); return;
     }
+    if (action === "rule-still") {
+      var sf = findRule(k);
+      if (sf) askReview([{ brain: brainOf(sf[1].id), feature: local(sf[1].id, sf[1].id), rule: sf[0].id }]).catch(function (e) { MSG = { k: k, text: e.message, error: true }; paintList(); });
+      return;
+    }
     if (action === "automatic") { putManual(k, ""); return; }
     if (action === "break-remove") {
       var cut = k.lastIndexOf("|"), rk = k.slice(0, cut), br = findRule(rk), bx = br && (br[0].breaks || [])[Number(k.slice(cut + 1))];
@@ -1347,7 +1405,7 @@ export const SPECS_JS = String.raw`
     }
     // Add to or remove from the request: the component changes the buttons without repainting (what was being looked at does not close).
     // The button's key starts with its type: "test|…", "group|…", "write|…", "fix|…".
-    if (action === "request") { var prefix = k.slice(0, k.indexOf("|")); PD.add({ group: "group", link: "link", write: "write", fix: "fix" }[prefix] || prefix, k); return; }
+    if (action === "request") { var prefix = k.slice(0, k.indexOf("|")); PD.add({ group: "group", link: "link", write: "write", fix: "fix", review: "review" }[prefix] || prefix, k); return; }
   }
   root.addEventListener("click", function (ev) {
     folded(ev);
@@ -1392,7 +1450,7 @@ export const SPECS_JS = String.raw`
   }
   // The other screen is left hidden, not removed: what stayed drawn there would take this one's clicks.
   function leave() { if (!HOST) return; HOST.innerHTML = ""; HOST = AT = null; HERE = ""; ITEMS = null; PRODUCT = choose(build()); }
-  function askRun() { if (ED && typeof fetch === "function") api("").then(took, function () { /* a server without it, or gone: the screen is the same without results */ }); }
+  function askRun() { if (ED && typeof fetch === "function") { api("").then(took, function () { /* a server without it, or gone: the screen is the same without results */ }); askReview().catch(function () { /* the same */ }); } }
   root.addEventListener("change", function (ev) {
     if (fl.handle(ev, "change")) return;
     if (ev.target && ev.target.id === "sp-again") {
@@ -1444,7 +1502,7 @@ export const SPECS_JS = String.raw`
       if (d.change || !m) return false;
       it = { data: { brain: d.brain, feature: m[1], rule: m[2] } };
     }
-    if (!window.spotlightBrain || ["test", "fix", "group", "write", "code"].indexOf(type) < 0) return false;
+    if (!window.spotlightBrain || ["test", "fix", "review", "group", "write", "code"].indexOf(type) < 0) return false;
     if (/^#\/specs/.test(String(location.hash))) return showRequested(type, it);
     // The screen is painted when the address changes: from there it goes on.
     WANT = function () { showRequested(type, it); };

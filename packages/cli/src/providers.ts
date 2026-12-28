@@ -39,7 +39,7 @@ export interface AgentModel {
    * draft returned with a note (Drafts screen, dec. 234).
    * Initial estimate, to be adjusted with the real cost each batch shows.
    */
-  costByPageUsd?: { group: number; write: number; fix: number; feature: number; propose: number; draft: number };
+  costByPageUsd?: { group: number; write: number; fix: number; review?: number; feature: number; propose: number; draft: number };
   /**
    * Dollars per file of a fidelity request (dec. 231), approximate: open the code at each missing line,
    * declare it in `calls.yaml` (or write an extractor) and check it. Initial estimate, to be adjusted with the real cost.
@@ -253,10 +253,10 @@ export function claudeCode(command = process.env["FLOWBRAIN_AGENT"] ?? "claude",
     // A wrong API key also says "run /login", but signing in does not fix it: that one is shown as it comes.
     signedOutBy: (error) => (/claude auth login|please run \/login/i.test(error) && !/api key/i.test(error) ? noSession : null),
     models: () => [
-      { id: "fable", name: "Fable", latest: true, costByRuleUsd: 0.9, costByFileUsd: 0.2, costByPageUsd: { group: 0.35, write: 2.7, fix: 0.55, feature: 0.5, propose: 6.0, draft: 0.55 }, costByFidelityUsd: 0.6, costByDriftUsd: 0.7 },
-      { id: "opus", name: "Opus", latest: true, default: true, costByRuleUsd: 0.4, costByFileUsd: 0.08, costByPageUsd: { group: 0.15, write: 1.2, fix: 0.25, feature: 0.22, propose: 2.5, draft: 0.25 }, costByFidelityUsd: 0.25, costByDriftUsd: 0.3 },
-      { id: "sonnet", name: "Sonnet", latest: true, costByRuleUsd: 0.15, costByFileUsd: 0.03, costByPageUsd: { group: 0.06, write: 0.45, fix: 0.09, feature: 0.08, propose: 0.95, draft: 0.09 }, costByFidelityUsd: 0.1, costByDriftUsd: 0.12 },
-      { id: "haiku", name: "Haiku", latest: true, costByRuleUsd: 0.04, costByFileUsd: 0.01, costByPageUsd: { group: 0.015, write: 0.12, fix: 0.025, feature: 0.02, propose: 0.25, draft: 0.025 }, costByFidelityUsd: 0.03, costByDriftUsd: 0.035 },
+      { id: "fable", name: "Fable", latest: true, costByRuleUsd: 0.9, costByFileUsd: 0.2, costByPageUsd: { group: 0.35, write: 2.7, fix: 0.55, review: 0.55, feature: 0.5, propose: 6.0, draft: 0.55 }, costByFidelityUsd: 0.6, costByDriftUsd: 0.7 },
+      { id: "opus", name: "Opus", latest: true, default: true, costByRuleUsd: 0.4, costByFileUsd: 0.08, costByPageUsd: { group: 0.15, write: 1.2, fix: 0.25, review: 0.25, feature: 0.22, propose: 2.5, draft: 0.25 }, costByFidelityUsd: 0.25, costByDriftUsd: 0.3 },
+      { id: "sonnet", name: "Sonnet", latest: true, costByRuleUsd: 0.15, costByFileUsd: 0.03, costByPageUsd: { group: 0.06, write: 0.45, fix: 0.09, review: 0.09, feature: 0.08, propose: 0.95, draft: 0.09 }, costByFidelityUsd: 0.1, costByDriftUsd: 0.12 },
+      { id: "haiku", name: "Haiku", latest: true, costByRuleUsd: 0.04, costByFileUsd: 0.01, costByPageUsd: { group: 0.015, write: 0.12, fix: 0.025, review: 0.025, feature: 0.02, propose: 0.25, draft: 0.025 }, costByFidelityUsd: 0.03, costByDriftUsd: 0.035 },
     ],
     build: (o) => ({
       command: command,

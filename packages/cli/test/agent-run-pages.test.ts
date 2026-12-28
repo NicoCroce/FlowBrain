@@ -100,6 +100,7 @@ beforeAll(async () => {
     'const prompt = readFileSync(0, "utf8");',
     'const tipo = prompt.includes("Group into use cases the specifications that are not") ? "group" : prompt.includes("Write the use cases and specifications of") ? "write" : /Link what the?[is]/.test(prompt) ? "link" : "fix";',
     "const items = [...prompt.matchAll(/^- (feat-[a-z]+)\\b.*?brain ([a-z]+)/gm)].map((m) => ({ feat: m[1], brain: m[2] }));",
+    'if (prompt.includes("changed after")) { const said = [...prompt.matchAll(/^- (feat-[a-z]+)\\b.*?rule ([a-z]+)/gm)].map((m) => ({ ref: m[1] + "/" + m[2], what: "It moved.", did: "It still holds." })).filter((x) => !x.ref.endsWith("/low")); console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Done.\\n```flowbrain-pending\\n" + JSON.stringify([{ ref: "feat-pedidos/high", reason: "It looks like a mistake." }]) + "\\n```\\n```flowbrain-explained\\n" + JSON.stringify(said) + "\\n```", total_cost_usd: 0.01 })); process.exit(0); }',
     "const desde = Date.now();",
     "await new Promise((r) => setTimeout(r, 200));",
     `appendFileSync(${JSON.stringify(join(dir, "tandas.jsonl"))}, JSON.stringify({ type: tipo, items, from: desde, to: Date.now(), args: a, guide: prompt.includes("Everything comes from the code and the tests") }) + "\\n");`,
@@ -125,7 +126,7 @@ const readLog = async () => (await readFile(join(dir, "tandas.jsonl"), "utf8")).
 
 describe("group, write and fix batches", () => {
   it("bring together everything of the same feature and do not exceed the maximum (except a feature that alone does)", () => {
-    expect(MAX_PAGES_BATCH).toEqual({ group: 8, link: 4, write: 3, fix: 10, feature: 5, draft: 8 });
+    expect(MAX_PAGES_BATCH).toEqual({ group: 8, link: 4, write: 3, fix: 10, review: 10, feature: 5, draft: 8 });
     const xs = ["a", "b", "b", "c", "d", "d", "d", "d", "e"].map((f, i) => ({ feature: f, i }));
     expect(pageBatches(xs, 3).map((t) => t.map((x) => x.feature).join(""))).toEqual(["abb", "c", "dddd", "e"]);
   });
@@ -185,6 +186,28 @@ describe("group, write and fix run", () => {
     expect(jobs[0]!["error"]).toContain("use cases that did not exist");
     expect(jobs[0]!["error"]).toContain("feat-inventa/inventado");
     expect(jobs[0]!["error"]).not.toContain("cobrar");
+  }, 60_000);
+
+  it("review: only what the agent says it checked stops being to review; the rest stays, with its reason", async () => {
+    const toReview = async () => ((await httpRequest("GET", "/api/specs/review")).json["rules"] as Tr[]).filter((x) => x["brain"] === "shop").map((x) => `${x["feature"]}/${x["rule"]}`);
+    expect(await toReview()).toEqual([]);
+    const code = await readFile(join(dir, "repos/api/src/main.ts"), "utf8");
+    await w("repos/api/src/main.ts", "export const main = 2;\n");
+    const all = await toReview();
+    expect(all).toEqual(expect.arrayContaining(["feat-pedidos/high", "feat-pedidos/low", "feat-deja/suelta"]));
+    const r = await httpRequest("POST", "/api/agent/run", { type: "review", items: [item("shop", "feat-pedidos", { rule: "high" }), item("shop", "feat-pedidos", { rule: "low" }), item("shop", "feat-deja", { rule: "suelta" })], provider: "claude-code", model: "sonnet" });
+    expect(r.status).toBe(200);
+    const { jobs } = await waitBatch((r.json["run"] as Tr)["id"]);
+    expect(jobs[0]!["label"]).toBe("3 rules");
+    expect(jobs[0]!["resolved"]).toEqual([{ brain: "shop", feature: "feat-deja", rule: "suelta" }]);
+    expect((jobs[0]!["outcomes"] as Tr[]).find((x) => x["item"].rule === "high")!["reason"]["agent"]).toBe("It looks like a mistake.");
+    expect((jobs[0]!["outcomes"] as Tr[]).find((x) => x["item"].rule === "suelta")!["explained"]["did"]).toBe("It still holds.");
+    expect((await toReview()).sort()).toEqual(all.filter((x) => x !== "feat-deja/suelta").sort());
+    // A person says that one holds; an item without its rule is not a request.
+    await httpRequest("POST", "/api/specs/review", { rules: [{ brain: "shop", feature: "feat-pedidos", rule: "low" }] });
+    expect(await toReview()).not.toContain("feat-pedidos/low");
+    expect((await httpRequest("POST", "/api/agent/run", { type: "review", items: [item("shop", "feat-pedidos")] })).status).toBe(400);
+    await w("repos/api/src/main.ts", code);
   }, 60_000);
 
   it("write: 3 features per batch, one after another", async () => {

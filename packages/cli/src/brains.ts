@@ -1,4 +1,5 @@
 import { readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { keepSeen } from "./rules-review.js";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { type ArchitectureRules, loadArchitecture, loadExcluded, type Exclusion, type BriefExtractorReport, bringOldFormat, oldFormatNotices, readExtractorReports, readGraph, readCards, writeAtomic, secretsNotice, maskWithReport, maskSecrets,REGISTRY_FILE, warn, loadNotProduct, type Progress, lightBrain, leftOutTables, cmp, toPosix, sourcesContext, endpointContract, drift, crossDriftOf, filesFidelity, viewerCalls, viewerSymbols, CompileError, onlyInIndex, registryCrossings, answeredCalls, crossBrainUses, isRegistry, readRegistry, MAX_BRAINS, connectionsSummary, crossTraces, type Brain, type TraceSource, type LightBrain, type Contract, type Crossing, type NotProductMark, type Card, type Graph, type Registry } from "@flowbrain/core";
 import { draftDir, PENDING_SUMMARY } from "@flowbrain/indexer";
@@ -321,6 +322,7 @@ async function pruneTables(root: string, ids: string[], remove: boolean): Promis
 export async function applyBrain(c: Brain, progress?: Progress, requested?: ExtractorsOptions, prune = false): Promise<BrainResult> {
   const start = Date.now();
   const res: BrainResult = { name: c.name, root: c.root, curated: c.curated, repos: [], nodes: 0, relations: 0, promoted: 0, drafts: 0, errors: [], ms: 0 };
+  await keepSeen(c.root);
   // How much each extractor returned before this run: the passes below overwrite the report.
   const extractors: ExtractorsOptions = { ...requested, baseline: await readExtractorReports(c.root) };
   // A brain of an earlier FlowBrain is brought to this format first: `init` compiles, and compile cannot read it. Nobody
