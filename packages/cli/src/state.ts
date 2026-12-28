@@ -246,6 +246,8 @@ export interface BrainState {
   extractors: string[];
   /** The graph does not match the index or the pages (a `compile` that failed or was not run): why; `null` if it is up to date. */
   graph: string | null;
+  /** What the project has and the indexed folder does not: another branch is ahead of it. It does not make the index stale. */
+  elsewhere?: string[];
   /** A repo advanced since it was indexed, a project profile went stale or the graph does not match the index. */
   stale: boolean;
 }
@@ -315,6 +317,7 @@ export async function brainState(root: string, folders: string[] = [], ctx?: Con
     unlinked: unlinked,
     profiles: profiles,
     extractors: (await readExtractorReports(root)).map(extractorNotice).filter((x): x is string => x !== null),
+    ...(c.code?.elsewhere?.length ? { elsewhere: c.code.elsewhere } : {}),
     stale: graph !== null || repos.some((r) => r.status !== "up to date" && r.status !== "no clone" && r.status !== "no commit") || profiles.some((p) => p.active === false),
   };
 }
@@ -349,6 +352,7 @@ export function stateText(e: BrainState): string {
   return [
     L("Indexed repos:", "Repos indexados:"),
     ...(e.repos.length ? e.repos.map((r) => L(`  ${r.repo}: ${repoStateText(r.status)} (indexed ${short(r.indexed)}, clone ${short(r.current)})`, `  ${r.repo}: ${repoStateText(r.status)} (indexado ${short(r.indexed)}, clon ${short(r.current)})`)) : [L("  none (run flowbrain index <repo-path>)", "  ninguno (corré flowbrain index <ruta-repo>)")]),
+    ...(e.elsewhere?.length ? [L("The project has code that is not in the indexed folder:", "El proyecto tiene código que no está en la carpeta indexada:"), ...e.elsewhere.map((a) => `  ${L("warning", "aviso")}: ${a}`)] : []),
     ...(e.graph ? [L(`Graph: OUT OF DATE — ${e.graph}`, `Grafo: DESACTUALIZADO — no corresponde al índice ni a las páginas: el último flowbrain compile falló o no se corrió (corré flowbrain compile y arreglá lo que diga)`)] : [L("Graph: matches the index", "Grafo: corresponde al índice")]),
     L(`Nodes: ${total(e.nodes)} (${list(e.nodes)})`, `Nodos: ${total(e.nodes)} (${list(e.nodes)})`),
     L(`Relations: ${total(e.edges)} (${list(e.edges)})`, `Relaciones: ${total(e.edges)} (${list(e.edges)})`),

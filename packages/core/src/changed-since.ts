@@ -23,7 +23,7 @@ const GONE = "";
 const NOT_CODE = /(^|\/)(\.flowbrain|node_modules)\//;
 
 /** `GIT_OPTIONAL_LOCKS=0`: a query must never make the person's own git command fail because the index is locked. */
-const git = (cwd: string, args: string[]) =>
+export const gitText = (cwd: string, args: string[]) =>
   new Promise<string | null>((ok) =>
     execFile("git", ["-c", "core.fsmonitor=false", ...args], { cwd, encoding: "utf8", maxBuffer: 1 << 30, windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } }, (e, out) => ok(e ? null : out)),
   );
@@ -31,8 +31,8 @@ const git = (cwd: string, args: string[]) =>
 /** What differs between the working tree and a commit, new files included. `null` if git cannot say (no git, a commit that is gone). */
 async function differences(root: string, commit: string): Promise<RepoChanges | null> {
   const [diff, others] = await Promise.all([
-    git(root, ["diff", "--name-status", "-z", "--no-renames", "--relative", commit, "--", "."]),
-    git(root, ["ls-files", "-z", "--others", "--exclude-standard"]),
+    gitText(root, ["diff", "--name-status", "-z", "--no-renames", "--relative", commit, "--", "."]),
+    gitText(root, ["ls-files", "-z", "--others", "--exclude-standard"]),
   ]);
   if (diff === null || others === null) return null;
   const out: RepoChanges = new Map();

@@ -6,6 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { codeSinceIndex, maskSecrets, QueryError, readRegistry, relativePosix, SIGNALS, type CodeSinceIndex, type GapKind, type Registry, type Signal } from "@flowbrain/core";
+import { bring, readElsewhere } from "./elsewhere.js";
 import { applyBrain, VIEWER_FILE, viewerHtml } from "./brains.js";
 import { acpAgents } from "./acp.js";
 import { DRIFT_CLASSES, activeBranch, createAgent, isPageType, REQUEST_TYPES, type Agent, type CodeItem, type RepairItem, type FidelityFile, type DriftClass, type DriftProblem, type RequestFile, type PageItem, type RequestRule, type RequestType } from "./agent.js";
@@ -179,6 +180,7 @@ export function createProjectViewer(folder: string, options: { token?: string; a
     reindex: (name) => reindex(name),
     newTests: (brains, what) => specs.again(brains, what),
   });
+  const busy = () => agent.list().some((j) => j.status === "queued" || j.status === "running");
   // The agents are looked for from the start, so the first page already has them. It never waits long for a slow one.
   const lookAgents = async () => {
     let clock: NodeJS.Timeout | undefined;
@@ -293,6 +295,15 @@ export function createProjectViewer(folder: string, options: { token?: string; a
     if (req.method === "GET" && url.pathname === "/api/version") return { json: { version: await filesKey(folder) } };
     // Whether the code moved since it was indexed, or someone indexed it again: the notice of the header.
     if (req.method === "GET" && url.pathname === "/api/stale") return { json: { ...(await sinceIndex(registry)), version: await filesKey(folder) } };
+    // What the project has and this folder does not: another branch that is ahead, another folder of the repo.
+    if (req.method === "GET" && url.pathname === "/api/elsewhere") return { json: { clones: await readElsewhere(registry, url.searchParams.get("refresh") === "1" ? "now" : "ask") } };
+    if (req.method === "POST" && url.pathname === "/api/elsewhere/bring") {
+      const b = await bodyJson(req);
+      if (busy()) throw new ErrorHttp(409, "an agent is working in the folder: wait for it to finish");
+      const done = await inQueue(() => bring(registry, b["top"], b["at"]));
+      await changes.projectChanged();
+      return { json: done };
+    }
     if (req.method === "GET" && url.pathname === "/api/file") {
       // With content=1, the file's code ("View code" of Unassigned); without it, what can be corrected (Fidelity).
       if (url.searchParams.get("content") === "1") {
@@ -593,7 +604,7 @@ export function createProjectViewer(folder: string, options: { token?: string; a
       // The registry is read on every request: if someone edits it by hand, what is on disk counts.
       return handle(req, url, await readRegistry(folder));
     },
-    busy: () => agent.list().some((j) => j.status === "queued" || j.status === "running"),
+    busy,
     prepare: async () => void (await page(await readRegistry(folder))),
     close: () => {
       changes.close();

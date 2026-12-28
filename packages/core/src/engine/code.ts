@@ -1,7 +1,9 @@
 import { resolve } from "node:path";
+import { extname } from "node:path/posix";
 import { cmp } from "../canonical.js";
 import { commitOf } from "../git.js";
 import { changesOfRepos, type RepoChanges } from "../changed-since.js";
+import { newerNotices } from "../elsewhere.js";
 import { toPosix } from "../paths.js";
 import { INDEX_VERSION, indexVersion } from "../externals.js";
 import {
@@ -55,6 +57,8 @@ export interface CodeIndex {
   dirtyFiles?: Record<string, Record<string, string>>;
   /** repo → what changed in the clone since the index, read at query time (`updateHeads`); absent if git cannot compare. */
   changes?: Record<string, RepoChanges>;
+  /** What the project has and the indexed folder does not (another branch is ahead), read at query time (`updateHeads`). */
+  elsewhere?: string[];
   /** Repos indexed by an earlier FlowBrain (`version` lower than `INDEX_VERSION`): they do not see everything the current one sees. */
   previousIndex?: string[];
   /** Project extractors that failed, did not run or returned much less than before in the last indexing. */
@@ -331,10 +335,17 @@ export async function updateHeads(ix: CodeIndex, rootBrain: string): Promise<voi
   }
   ix.current = current;
   ix.changes = await changesOfRepos(rootBrain, Object.entries(ix.roots).flatMap(([repo, root]) => (ix.commits[repo] ? [{ repo, root, commit: ix.commits[repo]!, uncommitted: ix.dirtyFiles?.[repo] }] : [])));
+  // Only where git knows the indexed commit: the rest is not a clone of what was indexed.
+  const kinds = new Map(Object.keys(ix.changes).map((r) => [r, new Set<string>()]));
+  for (const k of ix.structure.keys()) kinds.get(k.slice(0, k.indexOf(":")))?.add(extname(k));
+  ix.elsewhere = await newerNotices([...kinds].map(([repo, ks]) => ({ repo, root: resolve(rootBrain, ix.roots[repo]!), kinds: ks })));
 }
 
+/** What a query has to say about its index: whether it is old, and what the project has that it does not. */
+export const indexNotices = (ix: CodeIndex): string[] => outdatedNotices(ix).concat(ix.elsewhere ?? []);
+
 /** Stale index notices: the clone advanced (or changed branch) since it was indexed. Not if the code is the same (a merge that brings nothing). */
-export function indexNotices(ix: CodeIndex): string[] {
+export function outdatedNotices(ix: CodeIndex): string[] {
   return (ix.oldGraph ? [ix.oldGraph] : []).concat(Object.keys(ix.commits)
     .sort(cmp)
     .filter((r) => ix.current[r] && ix.current[r] !== ix.commits[r] && ix.changes?.[r]?.size !== 0)

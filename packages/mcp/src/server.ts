@@ -6,7 +6,7 @@ import {
   changedRepos,
   withChanges,
   type IndexedRepo,
-  indexNotices,
+  outdatedNotices,
   BUDGET_MCP,
   findNode,
   type SearchLog,
@@ -105,7 +105,7 @@ export function cachedLoader(root: string, lagTo?: () => Promise<unknown>): () =
     const ctx = await load();
     const heads = ctx.code ? JSON.stringify(ctx.code.current) : "";
     // With a reindex in progress another is not launched: the response already carries the `REINDEXING` notice.
-    if (!lagTo || !ctx.code || inProgress || !indexNotices(ctx.code).length || heads === attempted) return ctx;
+    if (!lagTo || !ctx.code || inProgress || !outdatedNotices(ctx.code).length || heads === attempted) return ctx;
     attempted = heads;
     const task = (async () => {
       try {

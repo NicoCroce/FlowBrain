@@ -70,6 +70,8 @@ export const STALE_JS = String.raw`
     if (!b) return;
     if (b.getAttribute("data-stale") === "index") index(); else reload();
   });
+  // Whoever has just changed the code from here (viewer-elsewhere) has it indexed without another click.
+  window.staleBrain = { index: function () { return call("/api/stale").then(function (r) { NOW = r; if (r.brains.length) index(); else draw(); }); } };
   if (I && I.onChange) I.onChange(draw);
   document.addEventListener("visibilitychange", ask);
   window.addEventListener("focus", ask);

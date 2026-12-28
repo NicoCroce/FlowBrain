@@ -2214,3 +2214,11 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Si lo que está sin commitear no puede pasar a esa rama, se dice antes** y no se toca nada. Si los controles del proyecto rechazan el commit, se vuelve a la rama de antes y la recién creada se borra.
    - **Excepción: lo que se pidió cambiar en el código propio** (pedidos desde Cambios) queda en la rama en la que se está trabajando, salvo que sea la compartida.
    - **Nunca se sube.**
+435. **2026-12-28 · FlowBrain avisa cuando el proyecto tiene código que no está en la carpeta que lee, y lo trae.** Una sesión trabajó en otra carpeta del repo y se mergeó a `main`; la carpeta indexada quedó 20 commits atrás y FlowBrain decía «al día». Era cierto para esa carpeta, y no servía. Reporte del usuario.
+   - **En el encabezado: «main tiene 20 commits que no están acá»,** con «Traer y reindexar». Vale para la rama principal y para la que sigue la rama activa. Solo cuenta si cambia código que el índice lee y que acá es distinto: lo mergeado como un solo commit no vuelve a aparecer.
+   - **Traer es un merge a la rama activa, con un segundo clic** que dice a qué rama y carpeta va. Corren los controles del proyecto, no se sube nada y lo que estaba sin commitear queda. Si cambian las dependencias, lo dice.
+   - **Si no se puede, lo dice antes y no toca nada:** conflictos, cambios sin commitear en los mismos archivos, algo preparado, un merge a medias o ninguna rama activa. Si un control rechaza el merge, la carpeta vuelve a como estaba.
+   - **Otra carpeta del mismo repo con código propio** (un worktree) también se avisa, con el camino a Cambios. No se ofrece traerla: puede estar a medio hacer.
+   - **Cada aviso se puede ocultar** hasta que haya otro commit.
+   - **Le pregunta al remoto cada diez minutos como mucho,** y lo guarda en `refs/flowbrain/`: no mueve ramas ni referencias de la persona. Si el remoto no responde, queda lo último que se supo.
+   - **Los agentes también lo ven,** en los avisos de cada respuesta y en `flowbrain status`, con lo que el clon ya sabe, sin salir a la red. No cuenta como índice desactualizado: reindexar no lo arregla.
