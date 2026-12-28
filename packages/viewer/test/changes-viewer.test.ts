@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CHANGES_CSS } from "../src/viewer-changes-css.js";
 import { CHANGES_MAP_JS } from "../src/viewer-changes-map.js";
 import { CHANGES_JS } from "../src/viewer-changes.js";
@@ -15,6 +15,8 @@ import { viewerPage } from "../src/viewer.js";
 type Listener = (ev: { target: Record<string, unknown> }) => void;
 interface Call { url: string; method: string; body: Record<string, unknown> | null; token: string | null }
 
+// Always the same afternoon: past midnight, what was changed two hours ago is not of today.
+vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 5, 17, 16, 0) });
 const NOW = Date.now();
 // What is dated some minutes ago is from yesterday when the suite runs just after midnight.
 const DAY = new Date(NOW - 10 * 60_000).toDateString() === new Date(NOW).toDateString() ? "hoy" : "ayer";

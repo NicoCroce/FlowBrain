@@ -1,4 +1,5 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -105,7 +106,8 @@ describe("the app's server", () => {
     expect(existsSync(join(shop, ".flowbrain"))).toBe(false);
 
     // The same command the app runs, without what it writes for the whole machine (its command and its hooks).
-    execFileSync(SELF[0]!, [...SELF.slice(1), "install", "--repos", shop, "--include", join(shop, "api"), "--single", "--no-hooks", "--bin", join(dir, "bin")], { cwd: shop, env, stdio: "pipe" });
+    // Without stopping this process: the server is in it, and would close the connection the next request is going to use.
+    await promisify(execFile)(SELF[0]!, [...SELF.slice(1), "install", "--repos", shop, "--include", join(shop, "api"), "--single", "--no-hooks", "--bin", join(dir, "bin")], { cwd: shop, env });
     expect(await view()).toMatchObject({ state: "unanalyzed", next: "analyze", viewer: true });
     expect(await readFile(join(shop, ".flowbrain/flowbrain.yaml"), "utf8")).not.toContain("../old");
 
