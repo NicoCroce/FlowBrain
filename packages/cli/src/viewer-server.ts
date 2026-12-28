@@ -116,6 +116,12 @@ export async function bodyJson(req: IncomingMessage, max = MAX_BODY): Promise<Re
   }
 }
 
+/** The branch a person says to commit in, if they say one. */
+const branchIn = (b: Record<string, unknown>): string | undefined => {
+  const to = b["to"];
+  if (to !== undefined && (typeof to !== "string" || !to.trim() || to.length > 250)) throw new ErrorHttp(400, "to must be the name of a branch");
+  return to as string | undefined;
+};
 const requestBrain = (registry: Registry, name: unknown) => {
   const c = typeof name === "string" ? registry.brain(name) : null;
   if (!c) throw new ErrorHttp(404, `no such brain: ${String(name)}`);
@@ -321,18 +327,18 @@ export function createProjectViewer(folder: string, options: { token?: string; a
     // Without a message, what would be committed; with it, the person's yes to that commit.
     // All of them at once: accepted without opening each one, and one commit with everything accepted.
     if (req.method === "POST" && url.pathname === "/api/agent/history/all") {
-      const b = await bodyJson(req), ids = b["ids"], message = b["message"];
+      const b = await bodyJson(req), ids = b["ids"], message = b["message"], to = branchIn(b);
       if (!agent.history) throw new ErrorHttp(404, "that request is not in the history");
       if (ids === undefined && message === undefined) return { json: { plan: await agent.history.planAll() } };
       if (!Array.isArray(ids) || !ids.length || ids.some((x) => typeof x !== "string") || (message !== undefined && (typeof message !== "string" || message.length > 5000))) throw new ErrorHttp(400, "ids is missing, or the message is not text");
-      return { json: { entries: await inQueue(() => (message === undefined ? agent.history!.acceptAll(ids as string[]) : agent.history!.commitAll(ids as string[], message as string))) } };
+      return { json: { entries: await inQueue(() => (message === undefined ? agent.history!.acceptAll(ids as string[]) : agent.history!.commitAll(ids as string[], message as string, to))) } };
     }
     if (req.method === "POST" && url.pathname === "/api/agent/history/commit") {
-      const b = await bodyJson(req), id = b["id"], message = b["message"];
+      const b = await bodyJson(req), id = b["id"], message = b["message"], to = branchIn(b);
       if (!agent.history) throw new ErrorHttp(404, "that request is not in the history");
       if (typeof id !== "string" || (message !== undefined && (typeof message !== "string" || message.length > 5000))) throw new ErrorHttp(400, "id is missing, or the message is not text");
       if (message === undefined) return { json: { plan: await agent.history.plan(id) } };
-      return { json: { entry: await inQueue(() => agent.history!.commit(id, message)) } };
+      return { json: { entry: await inQueue(() => agent.history!.commit(id, message, to)) } };
     }
     // A person looked at what a request changed: it stays, or it is taken back and the index with it.
     if (req.method === "POST" && url.pathname === "/api/agent/history/decide") {

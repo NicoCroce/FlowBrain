@@ -16,6 +16,7 @@ const KEY = `AKIA${"ABCDEFGHIJKLMNOP"}`;
 const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Ana", "-c", "user.email=a@example.com", ...args], { cwd: project, encoding: "utf8" }).trim();
 const put = async (path: string, text: string) => { await mkdir(dirname(join(project, path)), { recursive: true }); await writeFile(join(project, path), text); };
 const job = (o: Partial<Job> = {}): Job => ({ id: "a1b2c3d4e5f6", type: "fidelity", label: "1 file", request: "Do it", brains: ["shop"], status: "running", created: Date.now(), started: Date.now(), steps: [], changes: [], ...o });
+const HERE = () => git("symbolic-ref", "--short", "HEAD");
 const NONE: ReadonlySet<string> = new Set();
 /** Everything git keeps, to see that the history writes nothing there. */
 const gitFolder = async () => createHash("sha1").update((await Promise.all((await readdir(join(project, ".git"), { recursive: true, withFileTypes: true })).filter((e) => e.isFile()).map(async (e) => { const p = join(e.parentPath, e.name); return `${p} ${createHash("sha1").update(await readFile(p)).digest("hex")}`; }))).sort().join("\n")).digest("hex");
@@ -163,18 +164,18 @@ describe("the history of the requests", () => {
     expect(await h.plan(A)).toMatchObject({ repos: [{ repo: "shop", files: ["src/m.test.ts", "src/m.ts"] }], left: ["secret/z.txt"], later: ["src/m.test.ts"], message: expect.stringContaining("pay (only-once)") });
     // What the person had staged does not go in it.
     git("add", "src/loose.ts");
-    await expect(h.commit(A, "x")).rejects.toThrow(/already staged/);
+    await expect(h.commit(A, "x", HERE())).rejects.toThrow(/already staged/);
     git("reset", "-q");
     // A check of the project says no: nothing is committed nor left staged.
     if (process.platform !== "win32") {
       await put(".git/hooks/pre-commit", "#!/bin/sh\necho 'lint: bad' >&2\nexit 1\n"); await chmod(join(project, ".git/hooks/pre-commit"), 0o755);
       const head = git("rev-parse", "HEAD");
-      await expect(h.commit(A, "x")).rejects.toThrow(/did not accept the commit.*lint: bad/s);
+      await expect(h.commit(A, "x", HERE())).rejects.toThrow(/did not accept the commit.*lint: bad/s);
       expect([git("rev-parse", "HEAD"), git("diff", "--cached", "--name-only")]).toEqual([head, ""]);
       await rm(join(project, ".git/hooks/pre-commit"));
     }
     await expect(h.commit(A, "  ")).rejects.toThrow(/message/);
-    const done = await h.commit(A, "test: pays once\n\nBecause.");
+    const done = await h.commit(A, "test: pays once\n\nBecause.", HERE());
     expect(done.review!.commits).toEqual([{ repo: "shop", branch: git("symbolic-ref", "--short", "HEAD"), hash: git("rev-parse", "HEAD") }]);
     expect(git("log", "-1", "--format=%B")).toBe("test: pays once\n\nBecause.");
     expect(git("show", "--name-only", "--format=", "HEAD").split("\n")).toEqual(["src/m.test.ts", "src/m.ts"]);
@@ -186,7 +187,7 @@ describe("the history of the requests", () => {
     await expect(h.commit(A, "again")).rejects.toThrow(/already committed/);
     await expect(h.decide(A, "discarded", NONE)).rejects.toThrow(/revert it with git/);
     // Now the second one can.
-    expect((await h.commit(B, "test: more")).review!.commits).toHaveLength(1);
+    expect((await h.commit(B, "test: more", HERE())).review!.commits).toHaveLength(1);
     git("add", "-A"); git("commit", "-qm", "rest");
   });
 
@@ -219,11 +220,11 @@ describe("the history of the requests", () => {
     if (process.platform !== "win32") {
       await put(".git/hooks/pre-commit", "#!/bin/sh\necho 'lint: bad' >&2\nexit 1\n"); await chmod(join(project, ".git/hooks/pre-commit"), 0o755);
       const head = git("rev-parse", "HEAD");
-      await expect(h.commitAll(p.requests, "x", NONE)).rejects.toThrow(/did not accept the commit.*lint: bad/s);
+      await expect(h.commitAll(p.requests, "x", NONE, HERE())).rejects.toThrow(/did not accept the commit.*lint: bad/s);
       expect([git("rev-parse", "HEAD"), git("diff", "--cached", "--name-only")]).toEqual([head, ""]);
       await rm(join(project, ".git/hooks/pre-commit"));
     }
-    const done = await h.commitAll(p.requests, "test: all", NONE), hash = git("rev-parse", "HEAD");
+    const done = await h.commitAll(p.requests, "test: all", NONE, HERE()), hash = git("rev-parse", "HEAD");
     expect(done.map((e) => e.review!.commits![0]!.hash)).toEqual([hash, hash, hash]);
     expect(git("show", "--name-only", "--format=", "HEAD").split("\n")).toEqual(["page.md", "src/n.test.ts", "src/n.ts"]);
     expect([git("show", "HEAD:src/n.ts"), git("show", "HEAD:page.md"), git("show", "HEAD:src/n.test.ts")]).toEqual([base.replace("9", "AGENT").trim(), "page\nA\nB\nC", "a\nb"]);
@@ -231,6 +232,53 @@ describe("the history of the requests", () => {
     await expect(h.planAll(NONE)).rejects.toThrow(/nothing accepted/);
     await expect(h.decide(A, "discarded", NONE)).rejects.toThrow(/revert it with git/);
     git("add", "-A"); git("commit", "-qm", "rest");
+  });
+
+  it("what is committed goes to a branch apart by itself: created the first time, used afterwards, and nothing moves if it cannot", async () => {
+    const vars = { XDG_CONFIG_HOME: join(dir, "config-branch"), APPDATA: join(dir, "config-branch") }, h = createHistory(join(project, ".flowbrain"), vars)!, home = HERE();
+    git("config", "user.name", "Ana"); git("config", "user.email", "a@example.com");
+    const asks = async (id: string, path: string, text: string, type: Job["type"] = "test") => {
+      const t = job({ id, type }), trace = await h.begin(t, project, [project]);
+      await put(path, text); await trace.end([join(project, path)]);
+      await h.save({ ...t, status: "finished", finished: Date.now() }); await h.decide(id, "accepted", NONE);
+    };
+    await put("src/still-mine.ts", "mine\n");
+    const [A, B, C, D] = ["0a0a0a0a0a0a", "0b0b0b0b0b0b", "0c0c0c0c0c0c", "0d0d0d0d0d0d"] as const, APART = "feat/flowbrain-dev";
+    await asks(A, "src/one.test.ts", "1\n");
+    expect(await h.plan(A)).toMatchObject({ to: APART, repos: [{ branch: home }] });
+    // A check that says no leaves the branch as it was, and the new one is not left behind.
+    if (process.platform !== "win32") {
+      await put(".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n"); await chmod(join(project, ".git/hooks/pre-commit"), 0o755);
+      await expect(h.commit(A, "x")).rejects.toThrow(/did not accept/);
+      expect([HERE(), git("branch", "--list", APART), git("diff", "--cached", "--name-only")]).toEqual([home, "", ""]);
+      await rm(join(project, ".git/hooks/pre-commit"));
+    }
+    const first = git("rev-parse", "HEAD");
+    expect((await h.commit(A, "test: one")).review!.commits).toMatchObject([{ branch: APART }]);
+    // It stays there, with the person's work as it was; the branch it left has nothing new.
+    expect([HERE(), git("rev-parse", home), git("status", "--porcelain", "--", "src/still-mine.ts")]).toEqual([APART, first, "?? src/still-mine.ts"]);
+    // From the other branch, it goes to the one that is there now, over what it has.
+    git("switch", "-q", home);
+    await asks(B, "src/two.test.ts", "2\n");
+    expect((await h.planAll(NONE)).to).toBe(APART);
+    await h.commitAll([B], "test: two", NONE);
+    expect(git("log", "-2", "--format=%s", APART)).toBe("test: two\ntest: one");
+    // What is uncommitted would be stepped on over there: it is said before, and nothing moves.
+    git("switch", "-q", home); await put("src/one.test.ts", "other\n");
+    await asks(C, "src/three.test.ts", "3\n");
+    await expect(h.plan(C)).rejects.toThrow(/cannot go to feat\/flowbrain-dev/);
+    expect(HERE()).toBe(home);
+    await expect(h.commit(C, "x", "bad..name")).rejects.toThrow(/not a name for a branch/);
+    // One the person chooses is remembered in this project.
+    expect((await h.commit(C, "test: three", "tests/mine")).review!.commits).toMatchObject([{ branch: "tests/mine" }]);
+    git("switch", "-q", home); await rm(join(project, "src/one.test.ts")); 
+    await asks(D, "src/four.ts", "4\n", "code");
+    git("switch", "-q", "-c", "feat/own");
+    // What they asked for in their code stays in their branch, unless it is a shared one.
+    expect((await h.plan(D)).to).toBe("feat/own");
+    git("switch", "-q", "-C", "main");
+    expect((await h.plan(D)).to).toBe("tests/mine");
+    git("switch", "-q", "-C", home); git("add", "-A"); git("commit", "-qm", "rest");
   });
 
   it("without git it says that it could not compare, and keeps the rest", async () => {

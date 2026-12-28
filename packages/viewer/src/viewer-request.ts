@@ -611,6 +611,8 @@ export const REQUEST_JS = String.raw`
       [/^(\S+) is on no branch/, function (x) { return L(m, x + " no está en ninguna rama: activá una para commitear"); }],
       [/^(\S+) is in the middle of/, function (x) { return L(m, x + " está en medio de un merge o un rebase: terminalo primero"); }],
       [/^(\S+) did not accept the commit([^:]*): ([^]*)$/, function (x, q) { return L(m, x + " no aceptó el commit: " + q[3]) + L(". Nothing was left staged.", ". No quedó nada preparado."); }],
+      [/^that is not a name for a branch: (.*)$/, function (x) { return L(m, "ese nombre no sirve para una rama: " + x); }],
+      [/^(\S+) cannot go to (\S+) with what is uncommitted: ([^]*)$/, function (x, q) { return L(m, x + " no puede pasar a la rama " + q[2] + " con lo que tiene sin commitear: " + q[3]) + L(". Nothing was touched: write another branch, or commit in the one you are on.", ". No se tocó nada: escribí otra rama, o commiteá en la que estás."); }],
       [/^git ignores everything/, function () { return L(m, "git ignora todo lo que cambió: no hay nada para commitear"); }], [/^an agent is working: commit/, function () { return L(m, "hay un agente trabajando: commitealo cuando termine"); }]];
     by.push([/^these files also have what a request you have not decided on changed: ([^]*)$/, function (x) { return L("In these files there are also changes of a request you have not decided on: ", "En estos archivos también hay cambios de un pedido que todavía no decidiste: ") + x + L(". Accept it or discard it first.", ". Primero aceptalo o descartalo."); }],
       [/^what is accepted changed since you looked/, function () { return L(m, "lo aceptado cambió desde que lo miraste: miralo de nuevo"); }], [/^everything accepted is already committed/, function () { return L(m, "todo lo aceptado ya está commiteado, o solo se puede commitear a mano"); }]);
@@ -640,9 +642,10 @@ export const REQUEST_JS = String.raw`
   function doCommit(id) {
     var p = PLAN[id];
     if (DECIDING || !p) return;
+    if (!p.to) { DERR[id] = L("Write the branch.", "Escribí la rama."); paint(); return; }
     if (!p.message.trim()) { DERR[id] = L("Write the message of the commit.", "Escribí el mensaje del commit."); paint(); return; }
     DECIDING = id; delete DERR[id]; paint();
-    call("/api/agent/history/commit", { id: id, message: p.message }).then(function (j) {
+    call("/api/agent/history/commit", { id: id, message: p.message, to: p.to }).then(function (j) {
       DECIDING = ""; delete PLAN[id]; ENTRY[id] = { d: j.entry };
       (HIST || []).forEach(function (x) { if (x.id === id) x.committed = true; });
       paint();
@@ -665,8 +668,9 @@ export const REQUEST_JS = String.raw`
   function commitAll() {
     var p = ALLPLAN;
     if (!p) return;
+    if (!p.to) { DERR[ALL] = L("Write the branch.", "Escribí la rama."); paint(); return; }
     if (!p.message.trim()) { DERR[ALL] = L("Write the message of the commit.", "Escribí el mensaje del commit."); paint(); return; }
-    all({ ids: p.requests, message: p.message }, function (j) { ALLPLAN = null; took_(j); });
+    all({ ids: p.requests, message: p.message, to: p.to }, function (j) { ALLPLAN = null; took_(j); });
   }
   var allButton = function (action, text, cls) { return '<button type="button" class="button' + (cls || "") + '" data-action="' + action + '" data-k="all"' + (DECIDING ? " disabled" : "") + ">" + text + "</button>"; };
   var filesIn = function (id, title, xs) { return xs.length ? fold(id, false, title + ' <span class="chip">' + num(xs.length) + "</span>", '<ul class="rq-commits">' + xs.map(function (f) { return "<li><code>" + esc(f) + "</code></li>"; }).join("") + "</ul>") : ""; };
@@ -686,13 +690,19 @@ export const REQUEST_JS = String.raw`
       (cut ? '<p class="fd-note">' + L(plural(cut, "that was cut short stays", "that were cut short stay") + " to be looked at: it may be half done.", plural(cut, "que se cortó queda para mirar aparte: puede estar", "que se cortaron quedan para mirar aparte: pueden estar") + " a medio hacer.") + "</p>" : "") +
       '<p class="fd-note">' + L("Nothing is committed yet.", "Todavía no se commitea nada.") + '</p><div class="fd-action">' + allButton("all-accept", L("Yes, accept them", "Sí, aceptarlos"), " pri") + allButton("all-no", L("Cancel", "Cancelar")) + "</div></section>";
   }
+  // Where it goes: FlowBrain's branch, created if it is not there, or the one the person writes.
+  function branchHtml(p, key) {
+    var from = p.repos.map(function (r) { return r.branch; }).filter(function (b, i, a) { return b !== p.to && a.indexOf(b) === i; });
+    return '<label for="rq-branch-' + esc(key) + '">' + L("Branch", "Rama") + '</label><input type="text" id="rq-branch-' + esc(key) + '" class="rq-ctx" spellcheck="false" autocomplete="off" maxlength="250" data-branch="' + esc(key) + '" value="' + esc(p.to) + '">' +
+      '<p class="fd-note">' + (from.length ? L("You are on ", "Estás en ") + from.map(function (b) { return "<code>" + esc(b) + "</code>"; }).join(", ") + L(". If that branch doesn't exist it is created from here, and the folder stays on it, with whatever is left uncommitted.", ". Si esa rama no existe, se crea desde acá, y la carpeta queda en ella, con lo que siga sin commitear.") : L("It is the one you are on.", "Es en la que estás.")) + "</p>" +
+      (/^(main|master|trunk|develop|production)$/.test(p.to) ? '<p class="sp-untested">⚑ ' + L("It is the shared branch.", "Es la rama compartida.") + "</p>" : "");
+  }
   function commitAllHtml(n) {
     var p = ALLPLAN;
     if (!p) return '<div class="fd-action">' + allButton("all-plan", DECIDING === ALL ? L("Looking…", "Mirando…") : L("Commit everything accepted", "Commitear todo lo aceptado") + " (" + num(n) + ")", " pri") + "</div>" + allError(ALL);
-    var risky = p.repos.filter(function (r) { return /^(main|master|trunk|develop|production)$/.test(r.branch); });
     return '<section class="rq-decide"><div class="rq-commit"><p><b>' + L("One commit with ", "Un commit con ") + pl(p.requests.length, ["accepted request", "accepted requests", "pedido aceptado", "pedidos aceptados"]) + (p.repos.length > 1 ? L(", in each repository", ", en cada repositorio") : "") + "</b></p>" +
-      p.repos.map(function (r) { return "<p><b>" + esc(r.repo) + "</b> · " + L("branch ", "rama ") + "<code>" + esc(r.branch) + "</code></p>" + filesIn("all:" + r.repo, L("Files that go", "Archivos que van"), r.files); }).join("") +
-      (risky.length ? '<p class="sp-untested">⚑ ' + L("It goes to ", "Va a ") + risky.map(function (r) { return "<code>" + esc(r.branch) + "</code>"; }).join(", ") + L(", the shared branch: switch to another one if it should not.", ", la rama compartida: cambiá a otra si no corresponde.") + "</p>" : "") +
+      p.repos.map(function (r) { return "<p><b>" + esc(r.repo) + "</b></p>" + filesIn("all:" + r.repo, L("Files that go", "Archivos que van"), r.files); }).join("") +
+      branchHtml(p, ALL) +
       filesIn("all:whole", L("Of those, they go whole, with what they already had uncommitted", "De esos, van enteros, con lo que ya tenían sin commitear"), p.whole) +
       filesIn("all:rest", L("Uncommitted and not from the agent: they stay out", "Sin commitear y que no son del agente: quedan afuera"), p.rest) +
       (p.rest.length ? '<p class="fd-note">' + L("If a test needs one of those, commit that first.", "Si algún test necesita uno de esos, commitealo antes.") + "</p>" : "") +
@@ -703,9 +713,8 @@ export const REQUEST_JS = String.raw`
   function commitHtml(d, b) {
     var p = PLAN[d.id];
     if (!p) return b("commit-ask", DECIDING === d.id ? L("Looking…", "Mirando…") : L("Commit it", "Commitear"), " pri");
-    var risky = p.repos.filter(function (r) { return /^(main|master|trunk|develop|production)$/.test(r.branch); });
-    return '<div class="rq-commit"><p>' + (p.repos.length > 1 ? L("One commit in each repository, with this and nothing else:", "Un commit en cada repositorio, con esto y nada más:") : L("One commit, with this and nothing else:", "Un commit, con esto y nada más:")) + "</p>" + p.repos.map(function (r) { return "<p><b>" + esc(r.repo) + "</b> · " + L("branch ", "rama ") + "<code>" + esc(r.branch) + '</code></p><ul class="rq-commits">' + r.files.map(function (f) { return "<li><code>" + esc(f) + "</code></li>"; }).join("") + "</ul>"; }).join("") +
-      (risky.length ? '<p class="sp-untested">⚑ ' + L("It goes to ", "Va a ") + risky.map(function (r) { return "<code>" + esc(r.branch) + "</code>"; }).join(", ") + L(", the shared branch: switch to another one if it should not.", ", la rama compartida: cambiá a otra si no corresponde.") + "</p>" : "") +
+    return '<div class="rq-commit"><p>' + (p.repos.length > 1 ? L("One commit in each repository, with this and nothing else:", "Un commit en cada repositorio, con esto y nada más:") : L("One commit, with this and nothing else:", "Un commit, con esto y nada más:")) + "</p>" + p.repos.map(function (r) { return "<p><b>" + esc(r.repo) + "</b></p>" + '<ul class="rq-commits">' + r.files.map(function (f) { return "<li><code>" + esc(f) + "</code></li>"; }).join("") + "</ul>"; }).join("") +
+      branchHtml(p, d.id) +
       (p.later && p.later.length ? '<p class="fd-note">' + L("They changed again afterwards: what you reviewed is what goes, and the rest stays uncommitted. ", "Volvieron a cambiar después: va lo que revisaste, y el resto queda sin commitear. ") + p.later.map(function (f) { return "<code>" + esc(f) + "</code>"; }).join(", ") + "</p>" : "") +
       (p.left.length ? '<p class="fd-note">' + L("Not included, because git ignores them: ", "No van, porque git los ignora: ") + p.left.map(function (f) { return "<code>" + esc(f) + "</code>"; }).join(", ") + "</p>" : "") +
       '<label for="rq-message">' + L("Message", "Mensaje") + '</label><textarea id="rq-message" class="rq-ctx" rows="2" maxlength="5000" data-message="' + esc(d.id) + '">' + esc(p.message) + "</textarea>" +
@@ -1318,6 +1327,8 @@ export const REQUEST_JS = String.raw`
     panelEl.addEventListener("input", function (ev) {
       var t = ev.target, k = t && t.getAttribute ? t.getAttribute("data-ctx") : null, it = k ? INDEX[t.getAttribute("data-type") + "|" + k] : null;
       var mid = t && t.getAttribute ? t.getAttribute("data-message") : null;
+      var bid = t && t.getAttribute ? t.getAttribute("data-branch") : null, bp = bid === ALL ? ALLPLAN : bid ? PLAN[bid] : null;
+      if (bp) { bp.to = String(t.value || "").trim(); return; }
       if (mid === ALL && ALLPLAN) { ALLPLAN.message = String(t.value || ""); return; }
       if (mid && PLAN[mid]) { PLAN[mid].message = String(t.value || ""); return; }
       if (it) putContext(it, String(t.value || ""));

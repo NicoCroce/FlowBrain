@@ -653,7 +653,7 @@ describe("the history of the requests (dec. 415)", () => {
       if (url === "/api/agent/history/commit") {
         const b = JSON.parse(String((init as { body?: string }).body)) as { message?: string }; sent.push(b);
         if (error) return Promise.resolve({ ok: false, status: 400, json: () => Promise.resolve({ error }) });
-        return Promise.resolve({ ok: true, json: () => Promise.resolve(b.message === undefined ? { plan: { repos: [{ repo: "shop", branch: "main", files: ["src/a.test.ts"] }], left: ["x.env"], message: "test: <pay>" } } : { entry: { ...whole, review: { state: "accepted", commits: [{ repo: "shop", branch: "main", hash: "0123456789abcdef" }] } } }) });
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(b.message === undefined ? { plan: { to: "feat/flowbrain-dev", repos: [{ repo: "shop", branch: "main", files: ["src/a.test.ts"] }], left: ["x.env"], message: "test: <pay>" } } : { entry: { ...whole, review: { state: "accepted", commits: [{ repo: "shop", branch: "main", hash: "0123456789abcdef" }] } } }) });
       }
       return Promise.resolve({ ok: true, json: () => Promise.resolve(url.startsWith("/api/agent/history/entry") ? whole : url === "/api/agent/history" ? { kept: true, entries: [{ ...LINE, review: "accepted" }] } : { jobs: [], runs: [] }) });
     } });
@@ -664,10 +664,10 @@ describe("the history of the requests (dec. 415)", () => {
     expect(v.panel()).toContain("Use «Commit everything accepted»");
     error = "";
     v.touch({ "data-action": "commit-ask", "data-k": LINE.id }); await tick();
-    for (const t of ["<code>src/a.test.ts</code>", "the shared branch", "<code>x.env</code>", "test: &#60;pay&#62;", "Nothing is pushed"]) expect(v.panel()).toContain(t);
+    for (const t of ["<code>src/a.test.ts</code>", 'value="feat/flowbrain-dev"', "You are on <code>main</code>", "<code>x.env</code>", "test: &#60;pay&#62;", "Nothing is pushed"]) expect(v.panel()).toContain(t);
     expect(sent.every((x) => (x as { message?: string }).message === undefined)).toBe(true);
     v.touch({ "data-action": "commit-yes", "data-k": LINE.id }); await tick();
-    expect(sent.at(-1)).toEqual({ id: LINE.id, message: "test: <pay>" });
+    expect(sent.at(-1)).toEqual({ id: LINE.id, message: "test: <pay>", to: "feat/flowbrain-dev" });
     expect(v.panel()).toContain("<code>012345678</code> shop · main");
     expect(v.panel()).not.toContain('data-action="decide-sure"');
   });
@@ -681,7 +681,7 @@ describe("the history of the requests (dec. 415)", () => {
       const b = JSON.parse(String((init as { body?: string }).body)) as { ids?: string[]; message?: string }; sent.push(b);
       if (error) return Promise.resolve({ ok: false, status: 400, json: () => Promise.resolve({ error }) });
       const of = (ids: string[], review: object) => ids.map((x) => ({ ...WHOLE, id: x, touched: [], commits: [], review }));
-      return Promise.resolve({ ok: true, json: () => Promise.resolve(!b.ids ? { plan: { requests: [id(1), id(2)], repos: [{ repo: "shop", branch: "main", files: ["src/1.test.ts", "src/2.test.ts"] }], whole: ["src/2.test.ts"], rest: ["src/<mine>.ts"], hand: [], left: [], message: "test: 2 rules" } }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(!b.ids ? { plan: { to: "main", requests: [id(1), id(2)], repos: [{ repo: "shop", branch: "main", files: ["src/1.test.ts", "src/2.test.ts"] }], whole: ["src/2.test.ts"], rest: ["src/<mine>.ts"], hand: [], left: [], message: "test: 2 rules" } }
         : { entries: of(b.ids, b.message ? { state: "accepted", commits: [{ repo: "shop", branch: "main", hash: "0123456789" }] } : { state: "accepted" }) }) });
     } });
     registerLocal(v.P);
@@ -701,7 +701,7 @@ describe("the history of the requests (dec. 415)", () => {
     expect(v.panel()).toContain("Accept it or discard it first");
     error = "";
     await touch("all-commit");
-    expect(sent.at(-1)).toEqual({ ids: [id(1), id(2)], message: "test: 2 rules" });
+    expect(sent.at(-1)).toEqual({ ids: [id(1), id(2)], message: "test: 2 rules", to: "main" });
     expect(v.panel()).not.toContain("Commit everything accepted");
   });
 

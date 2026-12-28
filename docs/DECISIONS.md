@@ -2208,3 +2208,9 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Lo que no hizo el agente queda afuera y se muestra,** con el aviso de commitear antes lo que algún test necesite.
    - **Si un archivo que va entero tiene también cambios de un pedido sin decidir, no se commitea:** primero hay que aceptar o descartar ese.
    - **El cartel del commit de a uno** manda ahora a este camino, que sí funciona.
+434. **2026-12-28 · Lo que se commitea desde FlowBrain va solo a una rama aparte, que se crea si no existe.** Hasta ahora iba a la rama activa, y separar las tandas de pruebas de `main` dependía de acordarse de cambiar antes. Pedido del usuario.
+   - **La rama es `feat/flowbrain-dev`,** la misma para todas las tandas: se distinguen por sus commits. Se ve antes de confirmar y se puede escribir otra; en ese proyecto queda recordada, salvo que sea la rama en la que ya estaba.
+   - **La primera vez se crea desde donde está la carpeta; después se sigue sobre ella.** La carpeta queda en esa rama, con lo que siga sin commitear intacto. No se usan worktrees.
+   - **Si lo que está sin commitear no puede pasar a esa rama, se dice antes** y no se toca nada. Si los controles del proyecto rechazan el commit, se vuelve a la rama de antes y la recién creada se borra.
+   - **Excepción: lo que se pidió cambiar en el código propio** (pedidos desde Cambios) queda en la rama en la que se está trabajando, salvo que sea la compartida.
+   - **Nunca se sube.**
