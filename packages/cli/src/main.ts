@@ -83,6 +83,7 @@ import { evidence } from "./evidence.js";
 import { ANALYSIS_GUIDE, SPECS_GUIDE, STUDY_GUIDE, FEATURES_GUIDE, TESTS_GUIDE, COORDINATOR_GUIDE, COMMAND_NAME, SPECS_NAME, STUDY_NAME, FEATURES_NAME, TESTS_NAME, COORDINATOR_NAME } from "./guide.js";
 import { plan, planText, testRepo } from "./plan.js";
 import { approveEngines, listEngines, tryEngines } from "./test-engines.js";
+import { runTestFiles } from "./run-tests.js";
 import { answerMessage, answerQuestion, askQuestions, questionCounts, questions, questionsText } from "./questions.js";
 import { installSubagents, removeSubagents, role, subagentDirs } from "./subagents.js";
 import { createReport, duration, type Report } from "./progress.js";
@@ -204,6 +205,9 @@ Commands:
                                                     finding (the code does not meet them or they cannot be tested);
                                             --guide-tests, how to write the missing tests and record them;
                                             --guide prints how to deduce them from the code and the tests (for the model);
+  test <file...> [--brain <name>]          runs those test files (repo-x:path, or their path) as the project runs them: its
+                                            runner, from their package, with its Node and without installing; exits with 1
+                                            if any fails
   flow <"METHOD /path"|Class.method>   steps controller → service → repository, with what each one touches
   screen </path|Component>                a front-end screen end to end: how you get there, where it leads, what it calls on the back end
   callers <Class.method|Class> [--depth n]
@@ -366,6 +370,9 @@ Comandos:
                                                     reglas con hallazgo (el código no las cumple o no se pueden testear);
                                             --guide-tests, cómo escribir los tests que faltan y anotarlos;
                                             --guide imprime cómo deducirlas del código y de los tests (para el modelo);
+  test <archivo...> [--brain <nombre>]     corre esos archivos de test (repo-x:ruta, o su ruta) como los corre el proyecto: con
+                                            su motor, desde su paquete, con su Node y sin instalar nada; sale con 1 si
+                                            alguno falla
   flow <"MÉTODO /ruta"|Clase.metodo>   pasos controller → servicio → repositorio, con lo que toca cada uno
   screen </ruta|Componente>               pantalla del front de punta a punta: de dónde se llega, a dónde lleva, qué llama del back
   callers <Clase.metodo|Clase> [--depth n]
@@ -671,6 +678,13 @@ export async function execute(
   const failure = (rs: Awaited<ReturnType<typeof apply>>) => rs.some((r) => r.repos.some((x) => x.error) || r.nodes === 0);
 
   try {
+    if (command === "test") {
+      const reg = await readRegistry(root);
+      if (o.brain && !reg.brain(o.brain)) throw new QueryError("invalid_parameter", L(`no such brain: ${o.brain}`, `no existe el cerebro: ${o.brain}`));
+      const r = await runTestFiles(reg, positionals.slice(1), cwd, opt("brain", o.brain));
+      return { code: r.ok ? 0 : 1, stdout: r.text, stderr: "" };
+    }
+
     if (command === "init") {
       const r = await init(resolve(cwd, arg ?? "."), { claudeCode: o["claude-code"] === true, ...(o.settings !== undefined ? { settings: resolve(cwd, o.settings) } : {}), env });
       const lines = [

@@ -2188,3 +2188,9 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Vale para toda corrida,** en la carpeta o en una copia: se le dice a pnpm que no instale y a uv que no sincronice. «Cambios» enlaza las dependencias igual y tenía el mismo riesgo desde antes.
    - **Además se controla:** si al comprobar una regla cambian las dependencias de la carpeta original, se corta ahí y lo dice.
    - **Una corrida que no llegó a empezar lo dice así,** en el idioma de la pantalla y con la salida abierta, en vez de «0 pasaron · 0 fallaron».
+431. **2026-12-28 · `flowbrain test <archivo>`: un solo comando para correr tests, el mismo en cualquier proyecto.** El agente escribía tests y no los podía correr: probaba formas de monorepo que sus permisos no dejaban (`pnpm --dir … exec vitest`), y en gestDoc una que sí corrió usó otro Node y lo llevó a agregar parches en el test. Pedido del usuario.
+   - **Usa lo que ya usa la pantalla:** el motor del repo, desde el paquete del test, con el Node del proyecto y sin instalar nada. Dice test por test cómo terminó, con el error.
+   - **Por qué no más permisos sueltos:** habilitar `pnpm --dir` deja correr cualquier cosa detrás. Este comando solo corre archivos que están en los repos del proyecto.
+   - **Lo usan los agentes que escriben tests o código.** La guía de tests les pide usarlo y no agregar parches al test si falla por el entorno. Un comando del perfil que nadie aprobó no corre.
+   - **Un archivo que el motor no tomó cuenta como falla:** si no, parecería que pasó.
+   - **Tampoco instala nada el agente** con los otros comandos de tests que tiene permitidos.

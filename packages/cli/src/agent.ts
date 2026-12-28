@@ -8,6 +8,7 @@ import { endpointThatEnds, isInside, killChild, toPosix, spawnCommand, loadConte
 import type { ViewerDrift } from "@flowbrain/viewer";
 import { compileDirWithViewer } from "@flowbrain/viewer";
 import { reviewedDraft } from "./drafts.js";
+import { NEVER_INSTALL } from "./changes/tests-run.js";
 import { ruleChanges, rulesNow, type RuleChange, type RuleShot } from "./rule-changes.js";
 import { applyBrain, brainDrift, brainFidelity } from "./brains.js";
 import type { Edit } from "./editing.js";
@@ -190,7 +191,7 @@ $ARGUMENTS
 3. Make the change, in the style of the code around it.
 4. If a request comes with a rule, the code and its test must still agree with it. If what is asked contradicts the rule, do
    what the person asks and say which rule no longer holds, so they fix it in FlowBrain.
-5. Run the tests of what you touched. If a test fails because it verified the old behavior, update it; if it fails for
+5. Run the tests of what you touched (\`flowbrain test <file…>\`: the repo's runner, with the Node the project asks for). If a test fails because it verified the old behavior, update it; if it fails for
    another reason, fix your change. Never weaken or delete a test to make it pass.
 6. Answer in the user's language, briefly: what you changed and where, and which tests you ran with their result.
 `;
@@ -223,13 +224,13 @@ $ARGUMENTS
    a package or a service that is missing); or what is right is a decision of a person.
 3. Make the smallest change that fixes the cause, in the style of the code around it. Look at who else uses it
    (\`flowbrain callers\`, \`flowbrain impact\`) before changing what it returns or receives.
-4. Run those tests again, and the others of the files you touched. If yours pass and another one breaks, fix your change.
+4. Run those tests again (\`flowbrain test <file…>\`), and the others of the files you touched. If yours pass and another one breaks, fix your change.
 5. Answer in the user's language, briefly, failure by failure: the cause, what you changed and where, and the result of the
    tests you ran.
 `;
 
 /** Commands a `code` request may run: the project's tests and reading FlowBrain; nothing that writes a brain. */
-const CODE_COMMANDS = [...POLICY.allowedCommands.filter((c) => c !== "flowbrain"), "flowbrain callers", "flowbrain impact", "flowbrain flow", "flowbrain search", "flowbrain feature", "flowbrain specs", "flowbrain contract", "git log"];
+const CODE_COMMANDS = [...POLICY.allowedCommands.filter((c) => c !== "flowbrain"), "flowbrain test", "flowbrain callers", "flowbrain impact", "flowbrain flow", "flowbrain search", "flowbrain feature", "flowbrain specs", "flowbrain contract", "git log"];
 
 /** Commands a `drift` request may run: read FlowBrain, compile and reindex the brain; no tests or git that changes anything. */
 const DRIFT_COMMANDS = ["flowbrain drift", "flowbrain calls", "flowbrain contract", "flowbrain callers", "flowbrain impact", "flowbrain flow", "flowbrain screen", "flowbrain search", "flowbrain feature", "flowbrain status", "flowbrain compile", "flowbrain brains apply", "cd", "ls", "git status", "git diff", "git log"];
@@ -1275,7 +1276,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     const edited = new Set<string>(), trace = await options.history?.begin(t, cwd, [cwd, ...all]);
     // Cancelled while it was being prepared.
     if ((t.status as Job["status"]) !== "cancelled") await new Promise<void>((ready) => {
-      const p = spawnCommand(command, args, { cwd, stdio: [stdin === undefined && !chat ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, ...env, FLOWBRAIN_ROOT: reg.folder, FLOWBRAIN_AGENT: "1" } });
+      const p = spawnCommand(command, args, { cwd, stdio: [stdin === undefined && !chat ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, ...NEVER_INSTALL, ...env, FLOWBRAIN_ROOT: reg.folder, FLOWBRAIN_AGENT: "1" } });
       processes.set(t.id, p);
       if (stdin !== undefined) {
         // An agent that exits before reading it all closes the pipe: that is reported by its exit, not as an EPIPE crash.

@@ -71,7 +71,10 @@ Each rule ends in one, and only one, of these:
 
 3. **One rule at a time.** First look for an existing test that covers it (b). If there is none, read the file that satisfies it (with
    \`flowbrain flow\` or \`flowbrain screen\` if you need the flow) and write the test against the code as it is.
-   Run only that test file with the repo's command.
+   Run only that test file with \`flowbrain test <repo-x:path>\` (several files, separated by spaces): it uses the repo's
+   runner, from the right package of a monorepo and with the Node the project asks for, and shows each failure. Use it alone in
+   its line, without \`cd\`, pipes or variables before it. If a test only fails because of the environment, do not add
+   workarounds to the test: say it.
    - It passes: outcome a.
    - It fails because of how the test is written: fix the test.
    - It fails because the code does not do what the rule says: outcome c. Keep the test for the report and delete it from the repo.
