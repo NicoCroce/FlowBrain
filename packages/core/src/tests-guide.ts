@@ -80,6 +80,10 @@ Each rule ends in one, and only one, of these:
    - It fails because the code does not do what the rule says: outcome c. Keep the test for the report and delete it from the repo.
    - There is no way to test it without changing the code: outcome d.
 
+   Write test files with your editing tools, not with a script: a command that was not allowed leaves the file as it was.
+   Check that \`flowbrain test\` names the test you just wrote. FlowBrain looks for each test you cite in its file, and one
+   that is not there does not count.
+
 4. **Answer.** Finish with a \`flowbrain-results\` block with one entry per rule, with \`brain\`,
    \`feature\` (the local id, \`feat-…\`) and \`rule\` exactly as they appear in the request:
 

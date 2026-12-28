@@ -60,6 +60,10 @@ beforeAll(async () => {
   for (const [folder, id] of [["api", "repo-api"], ["web", "repo-web"]] as const) {
     await w(`repos/${folder}/package.json`, `{ "name": "${folder}", "dependencies": { "express": "4" } }\n`);
     await w(`repos/${folder}/src/main.ts`, 'import { Router } from "express";\nexport const router = Router();\nrouter.get("/orders", (_q, r) => r.end());\n');
+    // The tests the stand-in agent says it wrote or found.
+    const named = [...ids(id, 18), "lenta-1"].map((x) => `it("${x} funciona", () => {});\nit("${x} ya estaba", () => {});`).join("\n");
+    await w(`repos/${folder}/src/main.test.ts`, named);
+    await w(`repos/${folder}/src/viejo.test.ts`, named);
     execFileSync("git", ["init", "-q"], { cwd: join(dir, "repos", folder) });
     execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "add", "."], { cwd: join(dir, "repos", folder) });
     execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x"], { cwd: join(dir, "repos", folder) });
@@ -173,6 +177,22 @@ describe("request all", () => {
     expect(tw.model).toBe("sonnet");
     expect(tw.args).toContain("Bash(git push:*)");
     expect(log.map((x) => x.rules.length).sort()).toEqual([4, 9, 9]);
+  }, 60_000);
+
+  it("a test the agent says it wrote and is not in the file is not noted: its rule stays to be asked for again", async () => {
+    const file = join(dir, "repos/web/src/main.test.ts"), was = await readFile(file, "utf8"), page = join(reg, "shop/product/feat-pedidos.md"), before = await readFile(page, "utf8");
+    await writeFile(file, 'it("other", () => {});\n');
+    try {
+      await writeFile(page, before.replace("      - repo-web:src/main.test.ts::web-1 funciona\n", "").replace(/(id: web-1\n(?:    (?!tests).*\n)*)    tests:\n/, "$1"));
+      const r = await httpRequest("POST", "/api/agent/run", { rules: [rule("repo-web", "web-1"), rule("repo-web", "web-2")] });
+      const [t] = await waitBatch((r.json["run"] as Tr)["id"]);
+      expect(t!["results"].map((x: Tr) => x["rule"])).toEqual(["web-2"]);
+      expect(t!["noResult"]).toEqual([{ brain: "shop", feature: "feat-pedidos", rule: "web-1", reason: "the agent named a test that is not in the code: repo-web:src/main.test.ts::web-1 funciona" }]);
+      expect(await readFile(page, "utf8")).not.toContain("web-1 funciona");
+    } finally {
+      await writeFile(file, was);
+      await writeFile(page, before);
+    }
   }, 60_000);
 
   it("the MCP and the CLI see the findings; a person's decision stays in the page", async () => {

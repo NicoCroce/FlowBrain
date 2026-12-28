@@ -4,7 +4,8 @@ import { spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { endpointThatEnds, isInside, killChild, toPosix, spawnCommand, loadContext, DRIFT_CLOSING, parsePage, HOW_TO_RESOLVE_DRIFT, QueryError, specs, DRIFT_RULES, filesFidelity, fidelityPlan, TEST_REF, BreakSchema, type Break, type Brain, type Context, type FileFidelity, type GapKind, type Registry, type Signal } from "@flowbrain/core";
+import { citedCase, endpointThatEnds, isInside, killChild, toPosix, spawnCommand, loadContext, DRIFT_CLOSING, parsePage, HOW_TO_RESOLVE_DRIFT, QueryError, specs, DRIFT_RULES, filesFidelity, fidelityPlan, TEST_REF, BreakSchema, type Break, type Brain, type Context, type FileFidelity, type GapKind, type Registry, type Signal } from "@flowbrain/core";
+import { testCases } from "@flowbrain/parsers";
 import type { ViewerDrift } from "@flowbrain/viewer";
 import { compileDirWithViewer } from "@flowbrain/viewer";
 import { reviewedDraft } from "./drafts.js";
@@ -12,6 +13,7 @@ import { NEVER_INSTALL } from "./changes/tests-run.js";
 import { ruleChanges, rulesNow, type RuleChange, type RuleShot } from "./rule-changes.js";
 import { applyBrain, brainDrift, brainFidelity } from "./brains.js";
 import type { Edit } from "./editing.js";
+import { brainRepos } from "./plan.js";
 import { SPECS_GUIDE, FEATURES_GUIDE, TESTS_GUIDE } from "./guide.js";
 import { claudeCode, ALLOWED_TOOLS, FORBIDDEN_TOOLS, eventSteps, POLICY, PROVIDERS, type AgentAdapter, type AgentModel, type AgentNote } from "./providers.js";
 
@@ -1400,6 +1402,18 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     if ((t.status as Job["status"]) !== "cancelled") t.status = t.error && !t.results?.length ? "failure" : "finished";
   }
 
+  /** Of the tests the agent says verify a rule, the ones that are not on disk. A file whose cases cannot be read is not doubted. */
+  async function notWritten(brain: string, tests: string[]): Promise<string[]> {
+    const b = (await registry()).brain(brain), repos = b ? await brainRepos(b) : [], out: string[] = [];
+    for (const x of tests) {
+      const m = TEST_REF.exec(x), repo = m && repos.find((r) => r.id === m[1] && r.exists);
+      if (!m || !repo) continue;
+      const text = await readFile(join(repo.path, m[2]!), "utf8").catch(() => null), cases = text === null ? [] : testCases(text);
+      if (text === null || (m[3] && cases.length && !citedCase(cases, m[3]))) out.push(x);
+    }
+    return out;
+  }
+
   async function annotateBatch(t: Job) {
     const requested = new Set((t.rules ?? []).map((r) => `${r.brain}|${r.feature}|${r.rule}`));
     const { results: results, errors: errors } = extractResults(t.result ?? "");
@@ -1416,9 +1430,20 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     }
     t.results = [];
     t.noResult = [];
+    // What it says it wrote is looked for: a test that is not there is not noted, and its rule stays to be asked for again. What
+    // is there (other tests, how to break it) is kept.
+    const unwritten = new Map<RuleResult, string[]>();
+    for (const [i, r] of good.entries()) {
+      const missing = r.tests?.length ? await notWritten(r.brain, r.tests) : [];
+      if (!missing.length) continue;
+      const kept: RuleResult = { ...r, tests: r.tests!.filter((x) => !missing.includes(x)) };
+      good[i] = kept;
+      unwritten.set(kept, missing);
+      t.noResult.push({ brain: r.brain, feature: r.feature, rule: r.rule, reason: `the agent named a test that is not in the code: ${missing.join(", ")}` });
+    }
     // One edit per feature: one write and one compilation, not one per rule.
     const groups = new Map<string, RuleResult[]>();
-    for (const r of good) groups.set(`${r.brain}|${r.feature}`, [...(groups.get(`${r.brain}|${r.feature}`) ?? []), r]);
+    for (const r of good) if (r.tests?.length || !unwritten.has(r)) groups.set(`${r.brain}|${r.feature}`, [...(groups.get(`${r.brain}|${r.feature}`) ?? []), r]);
     for (const [k, rs] of groups) {
       const [brain, feature] = k.split("|") as [string, string];
       const items = rs.map((r) => ({
@@ -1431,9 +1456,9 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
         if (!options.apply) throw new Error("the server cannot write the pages");
         const { was } = ((await options.apply({ type: "results", brain: brain, feature: feature, items })) ?? {}) as { was?: { path: string; before: string; after: string } };
         if (was) await options.history?.wrote(t.id, dirname((await registry()).folder), was.path, was.before, was.after);
-        t.results.push(...rs);
+        t.results.push(...rs.filter((r) => !unwritten.has(r)));
       } catch (e) {
-        for (const r of rs) t.noResult.push({ brain: r.brain, feature: r.feature, rule: r.rule, reason: `could not record it: ${(e as Error).message}` });
+        for (const r of rs) if (!unwritten.has(r)) t.noResult.push({ brain: r.brain, feature: r.feature, rule: r.rule, reason: `could not record it: ${(e as Error).message}` });
       }
     }
     for (const r of t.rules ?? []) {
