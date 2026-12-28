@@ -495,7 +495,7 @@ export const SPECS_JS = String.raw`
     if (s && s.status !== "never" && !ASK) out += whereHtml(RUN.where) + (running() ? "" : movedHtml() + (s.failed && s.node && !s.node.found ? nodeHtml(s) : ""));
     var fresh = ASK ? 0 : notRunYet();
     if (fresh) out += '<p class="sp-untested" role="status">⚑ ' + pl(fresh, "rule has tests that were not in this run: run them again to know if they pass.", "rules have tests that were not in this run: run them again to know if they pass.", "regla tiene tests que no estaban en esta corrida: volvé a correrlos para saber si pasan.", "reglas tienen tests que no estaban en esta corrida: volvé a correrlos para saber si pasan.") + "</p>";
-    if (!ASK && !running()) out += proofBar(b);
+    if (!ASK && !running()) out += untestedBar() + proofBar(b);
     if (AGAIN !== null && !ASK) out += '<label class="sp-again"><input type="checkbox" id="sp-again"' + (AGAIN ? " checked" : "") + "> " + L("Run them by themselves when the agent leaves new tests", "Correrlos solos cuando el agente deja tests nuevos") + "</label>";
     if (RUNERR) out += '<p class="fd-msg error" role="status">' + esc(RUNERR) + "</p>";
     if (ASK) {
@@ -511,6 +511,15 @@ export const SPECS_JS = String.raw`
     if (seen && seen.notices && seen.notices.length) out += '<details class="tf"><summary>' + pl(seen.notices.length, "notice about the run", "notices about the run", "aviso sobre la corrida", "avisos sobre la corrida") + "</summary><ul>" + seen.notices.map(function (n) { return "<li>" + esc(n) + "</li>"; }).join("") + "</ul></details>";
     return out + "</div>";
   }
+  // The rules with no test at all, asked for together: it is what lowers the number of the menu. In the chosen brains.
+  function untestedBar() {
+    var brains = chosenBrains(), xs = [], neg = 0;
+    if (!PD || proving()) return "";
+    CARDS.forEach(function (f) { if (brains.indexOf(brainOf(f.id)) >= 0 && (!HOST || local(f.id, f.id) === AT.id)) specs(f).forEach(function (e) { if (unverified(e)) { xs.push([e, f]); if (e.type === "business") neg++; } }); });
+    if (!xs.length) return "";
+    return '<div class="sp-proofs"><div class="sp-heading"><p><b>' + pl(xs.length, "rule has no test", "rules have no test", "regla no tiene ningún test", "reglas no tienen ningún test") + "</b>" + (neg ? " · " + L(num(neg) + " business", num(neg) + " de negocio") : "") + '</p><div class="fd-action">' +
+      buttonRequest("test|missing|all", "test", xs, xs.length === 1 ? L("Request the test", "Pedir el test") : L("Request the " + num(xs.length) + " tests", "Pedir los " + num(xs.length) + " tests")) + "</div></div></div>";
+  }
   // The rules with a test, by whether it was seen to notice. In the chosen brains.
   function proofBar(b) {
     var by = { caught: 0, missed: 0, not_reached: 0, pending: 0, unknown: 0, unwritten: 0 }, all = 0, bare = [], p = PF(), brains = chosenBrains();
@@ -521,7 +530,7 @@ export const SPECS_JS = String.raw`
     return '<div class="sp-proofs"><div class="sp-heading"><p><b>' + L("If a rule breaks, does its test notice?", "Si una regla se rompe, ¿su test avisa?") + "</b> " + said + L(", of " + num(all) + " with a test.", ", de " + num(all) + " con test.") + '</p><div class="fd-action">' +
       (by.pending && !proving() ? b("run-prove", ASKING && TOPROVE ? L("Looking…", "Mirando…") : L("Check " + num(by.pending), "Comprobar " + num(by.pending)), "button pri") : "") +
       (bare.length && PD && !proving() ? buttonRequest("test|prove|all", "test", bare, L("Request how to check " + num(bare.length), "Pedir cómo comprobar " + num(bare.length))) : "") + "</div></div>" +
-      "<small>" + L("A test that passes only proves something if it fails when the rule is broken. The agent says what to change in the code to break it; FlowBrain does it in a copy, runs the tests and looks.", "Un test que pasa solo prueba algo si falla cuando la regla se rompe. El agente dice qué cambiar en el código para romperla; FlowBrain lo hace en una copia, corre los tests y mira.") + "</small>" +
+      "<small>" + L("A test that passes only proves something if it fails when the rule is broken. The agent says what to change in the code to break it; FlowBrain does it in a copy, runs the tests and looks.", "Un test que pasa solo prueba algo si falla cuando la regla se rompe. El agente dice qué cambiar en el código para romperla; FlowBrain lo hace en una copia, corre los tests y mira.") + (bare.length ? " " + L("These rules already have a test: asking for this doesn't lower the number of untested ones.", "Estas reglas ya tienen test: pedir esto no baja el número de las que no tienen.") : "") + "</small>" +
       (p.status === "failed" && p.why ? '<p class="sp-wrong">' + (p.why === "cancelled" ? L("It was canceled: what was already checked is kept.", "Se canceló: lo ya comprobado queda.") : p.why === "interrupted" ? L("It was cut off: what was already checked is kept.", "Se cortó: lo ya comprobado queda.") : esc(p.why)) + "</p>" : "") + "</div>";
   }
   function paintRun() { var e = elem("sp-run"); if (e) e.innerHTML = runBar(); }
@@ -661,7 +670,7 @@ export const SPECS_JS = String.raw`
     var form = MANUAL === k ? manualForm(k, "sp") + "<small>" + L("It stops counting as untested. It's saved in the feature page of ", "Deja de contar como sin test. Se guarda en la página de la funcionalidad de ") + esc(brainOf(f.id)) + ".</small></div>" : "";
     var says = ruleSays(e, f, "sp");
     var msg = ruleMsg(k);
-    var broken = e.broken.length ? '<p class="fd-msg error sp-broken">' + L("The index no longer finds ", "El índice ya no encuentra ") + e.broken.map(function (r) { return "<code>" + esc(local(r, f.id)) + "</code>"; }).join(", ") + L(": a file moved or a test was renamed. Ask the agent to fix it.", ": se movió un archivo o cambió el nombre de un test. Pedile al agente que lo corrija.") + "</p>" : "";
+    var broken = e.broken.length ? '<p class="fd-msg error sp-broken">' + L("The index no longer finds ", "El índice ya no encuentra ") + e.broken.map(function (r) { return "<code>" + esc(local(r, f.id)) + "</code>"; }).join(", ") + L(": the file moved, the test was renamed or it was never written. Reindexing doesn't fix it.", ": se movió el archivo, cambió el nombre del test o nunca se escribió. Reindexar no lo arregla.") + (PD ? " " + buttonRequest("test|" + k, "test", [[e, f]], L("Request that it be fixed", "Pedir que lo corrija")) : "") + "</p>" : "";
     return '<li class="sp-rule" data-spot="r|' + esc(key(f, e)) + '"><div class="sp-line"><p class="sp-text">' + (n ? n + ". " : "") + esc(e.text) + ' <span class="chip" title="' + esc(THAT_IS[e.type] || "") + '">' + esc(TYPE[e.type] || e.type) + "</span>" + (withBrain ? ' <span class="chip">' + esc(brainOf(f.id)) + "</span>" : "") + (function (st) { return ' <span class="fd-state ' + st[0] + '">' + st[1] + "</span>"; })(ruleState(e, f)) + says.chip + says.links + "</p></div>" +
       '<div class="sp-ref"><span class="lbl">' + L("Fulfilled by", "Lo cumple") + "</span><div>" + fulfilledHtml(e, f) + "</div></div>" +
       '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifiedHtml(e, f, k) + proofHtml(e, f, k) + "</div></div>" + broken + says.box + form + msg + "</li>";
@@ -1004,8 +1013,9 @@ export const SPECS_JS = String.raw`
   }
   // A rule that already has tests is asked for to know whether they notice: what there is, and the breaks nobody noticed.
   function proofLine(e, f) {
-    if (!e.tests.length) return "";
-    var out = " It already has tests: " + e.tests.map(function (t) { return local(t.file, f.id) + (t.case ? "::" + t.case : ""); }).join("; ") + ".", xs = proofsOf(f, e);
+    var lost = e.broken.length ? " Its page cites this, which is not in the code: " + e.broken.map(function (r) { return local(r, f.id); }).join("; ") + ". If a test, write it with that name if nothing else covers the rule; if it only moved or was renamed, cite where it is now." : "";
+    if (!e.tests.length) return lost;
+    var out = lost + " It already has tests: " + e.tests.map(function (t) { return local(t.file, f.id) + (t.case ? "::" + t.case : ""); }).join("; ") + ".", xs = proofsOf(f, e);
     var deafOnes = xs.filter(function (x) { return x.r && !x.r.old && (x.r.verdict === "missed" || x.r.verdict === "not_reached"); });
     if (deafOnes.length) out += " FlowBrain broke the rule and they still passed" + (deafOnes.some(function (x) { return x.r.verdict === "not_reached"; }) ? " (some never run that file)" : "") + ": " + deafOnes.map(function (x) { return JSON.stringify({ file: local(x.b.file, f.id), find: x.b.find, replace: x.b.replace, what: x.b.what }); }).join(" ") + ". Write or strengthen a test that fails with that change (outcome a).";
     else out += " Give its breaks" + (xs.length ? ", different from these, which could not be used: " + xs.map(function (x) { return JSON.stringify({ find: x.b.find, why: x.r && x.r.why || "" }); }).join(" ") : "") + ".";

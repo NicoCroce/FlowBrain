@@ -638,6 +638,10 @@ describe("Specifications screen", () => {
     // Nobody said how to break it: it is asked to the agent, not checked.
     let v = await open();
     expect(v.page()).toContain("2 nobody said how to check");
+    // The two requests are told apart: the one that lowers the number, and the one that does not.
+    expect(v.page()).toMatch(/rules? ha(?:s|ve) no test<\/b>/);
+    expect(v.page()).toMatch(/Request the (?:\d+ tests|test)</);
+    expect(v.page()).toContain("doesn't lower the number of untested ones");
     expect(v.list()).toContain("Request how to check it");
     expect(v.page()).not.toContain('data-action="run-prove"');
     // Written and not checked: the command is shown before.

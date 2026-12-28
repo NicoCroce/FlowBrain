@@ -416,6 +416,8 @@ export const REQUEST_JS = String.raw`
   function textReason(m) {
     if (!m) return "";
     var T = { follows: L("after the batch it is still pending", "después de la tanda sigue pendiente"), failure: L("the batch failed", "la tanda falló"), cancelled: L("the batch was canceled", "la tanda se canceló"), no_response: L("the agent didn't return a valid result", "el agente no devolvió un resultado válido") };
+    var named = /^the agent named a test that is not in the code: (.+)$/.exec(m.detail || "");
+    if (named) return L("the agent says it verified it with a test that is not in the code, so it was not counted: ", "el agente dice que la verificó con un test que no está en el código, así que no se contó: ") + "<code>" + esc(named[1]) + "</code>";
     return (T[m.code] || esc(m.code)) + (m.agent ? ". " + L("The agent says: ", "El agente dice: ") + "«" + esc(m.agent) + "»" : "") + (m.detail ? ' <small>(' + esc(said(m.detail)) + ")</small>" : "");
   }
   var flat = function (h) { return String(h).replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"); };
@@ -779,9 +781,11 @@ export const REQUEST_JS = String.raw`
     var xs = LT.changed, T = LT.tests, out = "";
     if (!xs) return "";
     var count = function (how) { return xs.filter(function (x) { return x.how === how; }).length; }, tests = xs.reduce(function (n, x) { return n + x.tests; }, 0);
-    var HOW = { "new": [L("New", "Nueva"), "ok"], tests: [L("Has a test now", "Ahora tiene test"), "ok"], rewritten: [L("Rewritten", "Reescrita"), "na"], moved: [L("Changed use case", "Cambió de caso"), "na"], removed: [L("Removed", "Quitada"), "missing"], breaks: [L("Can be checked", "Se puede comprobar"), "ok"] };
+    var HOW = { "new": [L("New", "Nueva"), "ok"], tests: [L("One more test", "Sumó un test"), "ok"], first: [L("Has a test now", "Ahora tiene test"), "ok"], rewritten: [L("Rewritten", "Reescrita"), "na"], moved: [L("Changed use case", "Cambió de caso"), "na"], removed: [L("Removed", "Quitada"), "missing"], breaks: [L("Can be checked", "Se puede comprobar"), "ok"] };
     var said = [];
     if (count("new")) said.push(pl(count("new"), ["new rule", "new rules", "regla nueva", "reglas nuevas"]));
+    var first = xs.filter(function (x) { return x.first; }).length;
+    if (first) said.push(pl(first, ["rule that had no test has one now", "rules that had no test have one now", "regla que no tenía test ahora tiene", "reglas que no tenían test ahora tienen"]));
     if (tests) said.push(pl(tests, ["test linked", "tests linked", "test vinculado", "tests vinculados"]));
     if (count("breaks")) said.push(pl(count("breaks"), ["rule whose test can now be checked", "rules whose tests can now be checked", "regla cuyo test ya se puede comprobar", "reglas cuyos tests ya se pueden comprobar"]));
     if (count("rewritten")) said.push(pl(count("rewritten"), ["rule rewritten", "rules rewritten", "regla reescrita", "reglas reescritas"]));
@@ -791,10 +795,10 @@ export const REQUEST_JS = String.raw`
     else {
       var groups = [], by = {};
       xs.forEach(function (x) { var k = x.feature + "|" + (x["case"] ? x["case"].id : ""); if (!by[k]) { by[k] = { x: x, xs: [] }; groups.push(by[k]); } by[k].xs.push(x); });
-      out = "<p><b>" + said.join(" · ") + "</b></p>" + groups.map(function (g) {
+      out = "<p><b>" + said.join(" · ") + "</b></p>" + (!first && !count("new") && (tests || count("breaks")) ? "<p>" + L("All these rules already had a test: the number of untested ones doesn't go down with this.", "Todas estas reglas ya tenían test: con esto no baja el número de las que no tienen.") + "</p>" : "") + groups.map(function (g) {
         var x = g.x, c = x["case"], href = c ? "#/c/" + encodeURIComponent(x.feature + "|" + c.id) : "#/f/" + encodeURIComponent(x.brain + "/" + x.feature);
         return '<h4><a href="' + esc(href) + '">' + esc(x.featureName) + (c ? " › " + esc(c.name) : "") + "</a></h4><ul>" + g.xs.map(function (r) {
-          return "<li>" + '<span class="fd-state ' + HOW[r.how][1] + '">' + HOW[r.how][0] + "</span> " + esc(r.text) + " <small>" + esc(r.brain) + (r.tests ? " · " + pl(r.tests, ["test", "tests", "test", "tests"]) : "") + "</small></li>";
+          return "<li>" + '<span class="fd-state ' + HOW[r.first ? "first" : r.how][1] + '">' + HOW[r.first ? "first" : r.how][0] + "</span> " + esc(r.text) + " <small>" + esc(r.brain) + (r.tests ? " · " + pl(r.tests, ["test", "tests", "test", "tests"]) : "") + "</small></li>";
         }).join("") + "</ul>";
       }).join("") + (LT.shared ? "<small>" + L("Another request was working at the same time: some of these changes may be its own.", "Otro pedido trabajaba a la vez: algunos de estos cambios pueden ser suyos.") + "</small>" : "");
     }

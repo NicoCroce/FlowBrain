@@ -13,6 +13,10 @@ describe("what a run left different in the rules", () => {
     expect(ruleChanges(before, after).map((x) => [x.rule, x.how, x.tests]).sort()).toEqual([["born", "new", 1], ["gone", "removed", 0], ["moved", "moved", 0], ["said", "rewritten", 0], ["tested", "tests", 2]]);
     expect(ruleChanges(before, before)).toEqual([]);
   });
+  it("a rule that had no test is told apart from one that gains another", () => {
+    const before = shot([["bare", "b", []], ["had", "h", ["t1"]]]), after = shot([["bare", "b", ["t2"]], ["had", "h", ["t1", "t3"]]]);
+    expect(ruleChanges(before, after).map((x) => [x.rule, x.how, x.first])).toEqual([["bare", "tests", true], ["had", "tests", undefined]]);
+  });
   it("a brain that could not be read says nothing of its rules: neither all new nor all removed", () => {
     const some = shot([["a", "a", ["t"]]]), none = shot([], []);
     expect(ruleChanges(none, some)).toEqual([]);

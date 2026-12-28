@@ -2194,3 +2194,10 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Lo usan los agentes que escriben tests o código.** La guía de tests les pide usarlo y no agregar parches al test si falla por el entorno. Un comando del perfil que nadie aprobó no corre.
    - **Un archivo que el motor no tomó cuenta como falla:** si no, parecería que pasó.
    - **Tampoco instala nada el agente** con los otros comandos de tests que tiene permitidos.
+432. **2026-12-28 · Un test citado tiene que existir, y la pantalla dice qué pedido baja el número de «sin test».** Después de un pedido de 289 reglas en gestDoc, el número siguió en 128 y aparecieron 8 carteles de «El índice ya no encuentra». Reporte del usuario. No faltaba reindexar: el índice se había actualizado al terminar.
+   - **Tres de los 8 existían y no se leían:** el nombre no estaba en la línea donde empieza el test, sino después de una tabla de casos (`it.each([…])('…')`) o en la línea de abajo. Ahora se leen, y el resultado de cada fila cuenta para el test aunque el nombre venga completado (`%s`, `$nombre`). Versión 22 del índice: pide reindexar.
+   - **Los otros 5 nunca se escribieron:** el agente dijo que sí y FlowBrain lo anotó sin mirar. Ahora se busca cada test citado en su archivo. Si no está, no se anota, la regla queda sin resolver con el motivo y se puede volver a pedir. Lo demás que trajo (otros tests, cómo romperla) se conserva.
+   - **El número no bajó porque se había pedido otra cosa:** «Pedir cómo comprobar 289» es para reglas que ya tienen test, y era el único pedido general de la pantalla. Se agrega «Pedir los N tests», el que lo baja, y el otro aclara que no.
+   - **«Qué cambió» separa** la regla que no tenía test de la que suma otro: antes las dos decían «Ahora tiene test».
+   - **El cartel rojo dice que reindexar no lo arregla** y trae el botón para pedir que se corrija.
+   - **Límite:** si un archivo arma los nombres de sus tests al correr, no se puede saber si el citado existe, y se acepta.

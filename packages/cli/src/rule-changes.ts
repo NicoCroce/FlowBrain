@@ -16,6 +16,8 @@ export interface RuleChange {
   how: "new" | "tests" | "rewritten" | "moved" | "removed" | "breaks";
   /** Tests it did not have. */
   tests: number;
+  /** It had no test before: it is one less without. */
+  first?: true;
   /** Ways to break it that it did not have, to check that its tests notice. */
   breaks?: number;
 }
@@ -47,12 +49,12 @@ export async function rulesNow(registry: Registry): Promise<RuleShot> {
 
 export function ruleChanges(before: RuleShot, after: RuleShot): RuleChange[] {
   const out: RuleChange[] = [];
-  const add = ({ breaks: _, ...r }: Omit<RuleChange, "how" | "tests" | "breaks"> & { tests: Set<string>; breaks: Set<string> }, how: RuleChange["how"], tests: number, breaks = 0) => out.push({ ...r, how, tests, ...(breaks ? { breaks } : {}) });
+  const add = ({ breaks: _, ...r }: Omit<RuleChange, "how" | "tests" | "breaks"> & { tests: Set<string>; breaks: Set<string> }, how: RuleChange["how"], tests: number, breaks = 0, first = false) => out.push({ ...r, how, tests, ...(first ? { first: true as const } : {}), ...(breaks ? { breaks } : {}) });
   for (const [k, now] of after.rules) {
     if (!before.read.has(now.brain)) continue;
     const old = before.rules.get(k), tests = [...now.tests].filter((t) => !old?.tests.has(t)).length, breaks = [...now.breaks].filter((b) => !old?.breaks.has(b)).length;
     if (!old) add(now, "new", tests, breaks);
-    else if (tests) add(now, "tests", tests, breaks);
+    else if (tests) add(now, "tests", tests, breaks, !old.tests.size);
     else if (old.text !== now.text) add(now, "rewritten", 0, breaks);
     else if (old.case?.id !== now.case?.id) add(now, "moved", 0, breaks);
     else if (breaks) add(now, "breaks", 0, breaks);
