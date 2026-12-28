@@ -36,8 +36,9 @@ async function start(options: AppOptions = {}) {
   await new Promise<void>((ok) => s.server.listen(0, "127.0.0.1", ok));
   close.push(() => (s.server.close(), s.server.closeAllConnections()));
   const base = s.url().replace("localhost", "127.0.0.1").replace(/\/$/, "");
+  // A connection per request: one kept open can be closed by the server right when a busy machine reuses it.
   const call = async (path: string, body?: unknown, headers: Record<string, string> = {}) => {
-    const r = await fetch(base + path, { method: body ? "POST" : "GET", headers: { "x-flowbrain-token": s.token, "content-type": "application/json", ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const r = await fetch(base + path, { method: body ? "POST" : "GET", headers: { "x-flowbrain-token": s.token, "content-type": "application/json", connection: "close", ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) });
     const text = await r.text();
     return { status: r.status, text, json: (() => { try { return JSON.parse(text); } catch { return null; } })() };
   };
