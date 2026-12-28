@@ -39,6 +39,54 @@ describe("test cases, by the text", () => {
     expect(names("for (const [name, fn] of casos) {\n  it(name, async () => {});\n}")).toEqual(["(several cases built at run time, by `name`)"]);
   });
 
+  it("the name further down: after a table of cases, or on the line below", () => {
+    const cases = testCases(
+      [
+        "describe('Ingreso', () => {",
+        "  it.each([",
+        "    ['/panel', 'tiene (un) panel', [{ id: 1 }]],",
+        "    // it('comentado', () => {})",
+        "    ['/elegir', \"it's admin\", [{ id: 1 }, { id: 2 }]],",
+        "  ])('entra a %s cuando %s', async (ruta) => {});",
+        "  it.each([false, true])(",
+        "    'marca cada casilla (celular: %s)',",
+        "    (celular) => {},",
+        "  );",
+        "  it.each<Caso>([",
+        "    { a: 1 },",
+        "  ])(\"suma $a\", () => {});",
+        "  it.each`",
+        "    a    | b",
+        "    ${1} | ${2}",
+        "  `('compara $a con $b', () => {});",
+        "  it(",
+        "    'un nombre largo que no entra en la línea',",
+        "    () => {},",
+        "  );",
+        "  describe.each([",
+        "    ['x'],",
+        "  ])('con %s', () => {",
+        "    it.skipIf(ci)('no corre en el servidor', () => {});",
+        "  });",
+        "  it.each([",
+        "    1,",
+        "  ])(nombre, () => {});",
+        "});",
+      ].join("\n"),
+    );
+    expect(cases).toEqual([
+      { name: "entra a %s cuando %s", line: 2, group: "Ingreso" },
+      { name: "marca cada casilla (celular: %s)", line: 7, group: "Ingreso" },
+      { name: "suma $a", line: 11, group: "Ingreso" },
+      { name: "compara $a con $b", line: 14, group: "Ingreso" },
+      { name: "un nombre largo que no entra en la línea", line: 18, group: "Ingreso" },
+      { name: "no corre en el servidor", line: 25, group: "Ingreso › con %s" },
+      { name: "(several cases built at run time, by `nombre`)", line: 27, group: "Ingreso" },
+    ]);
+    // A table that never closes (a piece of a file) gives nothing, and does not break what follows.
+    expect(names("it.each([\n  [1,\nit('sigue', () => {});")).toEqual(["sigue"]);
+  });
+
   it("functions called test… (PHPUnit, pytest, Go, XCTest)", () => {
     expect(names("class PagoTest extends TestCase {\n  public function testRechazaTarjetaVencida(): void {}\n  private function armar() {}\n}")).toEqual(["rechaza tarjeta vencida"]);
     expect(names("def test_calcula_el_total():\n    pass\n\nasync def test_sin_stock(cliente):\n    pass\n\ndef ayuda():\n    pass")).toEqual(["calcula el total", "sin stock"]);

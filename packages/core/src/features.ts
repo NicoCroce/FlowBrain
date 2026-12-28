@@ -1,4 +1,5 @@
 import { cmp, cmpTuple } from "./canonical.js";
+import { filledIn } from "./changes/altered.js";
 import { layerOf, type Layer } from "./layers.js";
 import { walkWithStack } from "./stack.js";
 import { END_MARK, START_MARK, withoutLegacyBacklinks } from "./render.js";
@@ -403,6 +404,17 @@ export interface FeatPage {
 
 const plain = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 
+/** How the index calls the cases whose name is only known when they run. */
+const AT_RUN_TIME = "(several cases built at run time";
+/**
+ * The case of a test file a page cites: by its name (or `group › name`), by a name its table of cases gives when it runs,
+ * or, if the file builds names while running, the place where it does: the cited one can come from there.
+ */
+export function citedCase<T extends { name: string; group?: string | undefined }>(cases: T[], cited: string): T | undefined {
+  const q = plain(cited), full = (x: T) => `${x.group ?? ""} › ${x.name}`;
+  return cases.find((x) => plain(x.name) === q) ?? cases.find((x) => plain(full(x)) === q) ?? cases.find((x) => filledIn(cited, x.name)) ?? cases.find((x) => x.name.startsWith(AT_RUN_TIME));
+}
+
 /**
  * Joins each specification with the index: the test case by its name (or `group › name`), not by its line, which moves
  * with every change. What is not found stays in `broken`; for an unindexed repo it cannot be known, and it is not marked.
@@ -440,9 +452,8 @@ export function resolveSpecs(specs: Spec[], structure: Map<string, FileStructure
         tests.push({ file: file, cases: cases.length });
         continue;
       }
-      const q = plain(m[3]);
-      const c = cases.find((x) => plain(x.name) === q) ?? cases.find((x) => plain(`${x.group ?? ""} › ${x.name}`) === q);
-      if (c) tests.push({ file: file, case: c.name, line: c.line });
+      const c = citedCase(cases, m[3]);
+      if (c) tests.push({ file: file, case: c.name.startsWith(AT_RUN_TIME) ? m[3].trim() : c.name, line: c.line });
       else broken.push(t);
     }
     return { id: e.id, text: e.text, type: e.type, status: e.status ?? "proposed", files: [...(e.files ?? [])], tests, broken: broken, ...(e.manual ? { manual: e.manual } : {}), ...(e.finding ? { finding: e.finding } : {}), ...(e.problem ? { problem: e.problem } : {}), ...(e.breaks?.length ? { breaks: e.breaks } : {}) };

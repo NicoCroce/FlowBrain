@@ -94,8 +94,10 @@ export function extractionExternals(contents: string[]): ExtractedExternal[] {
  * - 19: where a method clears a cookie or ends the session (`answers`): a logout that does only that ends there (dec. 419).
  * - 20: the endpoints that answer with what the back end already has: an environment variable, a fixed value (dec. 421).
  * - 21: the methods nobody wrote yet, that only fail saying so (`unfinished`, dec. 422).
+ * - 22: the test cases whose name is not on the line they start (a table before it, `it.each([…])(name)`, or a long name on
+ *   the line below), which were missing (dec. 432).
  */
-export const INDEX_VERSION = 21;
+export const INDEX_VERSION = 22;
 /** The version of an already-read `_build/files/<repo>.json`. */
 export const indexVersion = (j: { version?: unknown } | null | undefined) => (typeof j?.version === "number" ? j.version : 1);
 

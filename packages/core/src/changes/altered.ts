@@ -160,6 +160,15 @@ export function plainName(name: string): string {
     .toLowerCase();
 }
 
+/** What a table of cases fills in when it runs: `%s`, `$name`, `${name}`. */
+const FILLED = /%[sdifjoOpc#$]|\$\{[^}]*\}|\$[a-z_][\w.]*/gi;
+/** Whether `given` is `name` with its blanks filled in: `goes to %s` is `goes to /home`. A name that is only blanks is nobody's. */
+export function filledIn(given: string, name: string): boolean {
+  const n = norm(name), parts = n.split(FILLED);
+  if (parts.length < 2 || !/[\p{L}\p{N}]/u.test(parts.join(""))) return false;
+  return new RegExp(`(?:^| )${parts.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "s").test(norm(given));
+}
+
 /**
  * Whether the name a runner gives is that of a test: `describe name`, or, where a test is a function, its name as the code
  * writes it (`addsTwoPrices`, `test_adds_two_prices[1]`, `TestAdds/with_discount`), which the index keeps in words.
@@ -168,12 +177,14 @@ export const sameTest = (given: string, name: string) => {
   const g = norm(given), n = norm(name);
   if (g === n || g.endsWith(` ${n}`)) return true;
   const bare = given.replace(/[([/].*$/s, "");
-  return /^\w+$/.test(bare) && norm(plainName(bare)) === n;
+  return (/^\w+$/.test(bare) && norm(plainName(bare)) === n) || filledIn(given, name);
 };
+/** The test a runner speaks of: the one with that very name before one whose blanks could give it. */
+export const caseNamed = <T extends { name: string }>(cases: T[], given: string): T | undefined => cases.find((x) => sameTest(given, x.name) && !filledIn(given, x.name)) ?? cases.find((x) => sameTest(given, x.name));
 
 /** A test that was already there fails: the most serious, whether the change edits it or not. `now`: its file as it is. */
 export function failedTest(path: string, given: string, error: string | undefined, now: string[], casesOf: (text: string) => TestCaseAt[]): FoundTest {
-  const c = casesOf(now.join("\n")).find((x) => sameTest(given, x.name)), b = c ? blockAt(now, c.line) : null;
+  const c = caseNamed(casesOf(now.join("\n")), given), b = c ? blockAt(now, c.line) : null;
   const lines = b ? now.slice(b.from - 1, b.to).map((text, i): DiffLine => ({ k: " ", o: b.from + i, n: b.from + i, text })) : [];
   return { key: sha([path, given, "failed"]), file: path, name: c?.name ?? given, ...(c?.group ? { group: c.group } : {}), line: c?.line ?? null, what: "same", level: "broken", lines, ...(error ? { error } : {}) };
 }
