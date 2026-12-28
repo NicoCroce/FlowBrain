@@ -117,7 +117,7 @@ describe("whether the code moved since it was indexed, for the header (dec. 412)
     await put("app/a.ts", "// other\n"); await rm(join(dir, "app/b.ts")); await put("app/new.ts", "//\n");
     await put("app/README.md", "notes\n"); await put("other/x.ts", "// not of this repo\n");
     const after = await codeSinceIndex(brain);
-    expect(after).toEqual({ indexed: before.indexed, old: false, files: [{ file: "repo-app:a.ts", state: "edited" }, { file: "repo-app:b.ts", state: "deleted" }, { file: "repo-app:new.ts", state: "added" }] });
+    expect(after).toEqual({ indexed: before.indexed, last: expect.any(Number), old: false, files: [{ file: "repo-app:a.ts", state: "edited" }, { file: "repo-app:b.ts", state: "deleted" }, { file: "repo-app:new.ts", state: "added" }] });
     await new Promise((r) => setTimeout(r, 10));
     await indexed(commit());
     const again = await codeSinceIndex(brain);
@@ -126,7 +126,7 @@ describe("whether the code moved since it was indexed, for the header (dec. 412)
   });
 
   it("without an index or without git there is nothing to say", async () => {
-    expect(await codeSinceIndex(join(dir, "nothing"))).toEqual({ indexed: "", files: [], old: false });
+    expect(await codeSinceIndex(join(dir, "nothing"))).toEqual({ indexed: "", files: [], last: 0, old: false });
     await put("b/_build/files/r.json", JSON.stringify({ repo: "r", root: "..", files: [{ path: "a.ts" }] }));
     // With nothing to compare, that an earlier FlowBrain made it is known all the same (dec. 418).
     expect(await codeSinceIndex(join(dir, "b"))).toMatchObject({ files: [], old: true });

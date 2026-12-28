@@ -12,7 +12,7 @@ import { acpAgents } from "./acp.js";
 import { DRIFT_CLASSES, activeBranch, createAgent, isPageType, REQUEST_TYPES, type Agent, type CodeItem, type RepairItem, type FidelityFile, type DriftClass, type DriftProblem, type RequestFile, type PageItem, type RequestRule, type RequestType } from "./agent.js";
 import { acceptDrafts, discardDraft, draftDiff, listDrafts, draftPath } from "./drafts.js";
 import { fileCode, fileDetail, edit, type Edit } from "./editing.js";
-import { L, locale } from "./locale.js";
+import { L, locale, readPreferences, savePreference } from "./locale.js";
 import { VERSION } from "./init.js";
 import { git } from "./changes/git.js";
 import { createChangesService, type ChangesService } from "./changes/service.js";
@@ -294,7 +294,14 @@ export function createProjectViewer(folder: string, options: { token?: string; a
     // Whether the brains changed since the page was built, whoever changed them (another agent, the console).
     if (req.method === "GET" && url.pathname === "/api/version") return { json: { version: await filesKey(folder) } };
     // Whether the code moved since it was indexed, or someone indexed it again: the notice of the header.
-    if (req.method === "GET" && url.pathname === "/api/stale") return { json: { ...(await sinceIndex(registry)), version: await filesKey(folder) } };
+    if (req.method === "GET" && url.pathname === "/api/stale") return { json: { ...(await sinceIndex(registry)), version: await filesKey(folder), auto: (await readPreferences(process.env))["reindexAlone"] !== false, busy: busy() } };
+    // Whether it is indexed by itself when the code changes: a choice of the person, for every project of this machine.
+    if (req.method === "POST" && url.pathname === "/api/stale/auto") {
+      const { on } = await bodyJson(req);
+      if (typeof on !== "boolean") throw new ErrorHttp(400, "on must be true or false");
+      await savePreference(process.env, { reindexAlone: on });
+      return { json: { auto: on } };
+    }
     // What the project has and this folder does not: another branch that is ahead, another folder of the repo.
     if (req.method === "GET" && url.pathname === "/api/elsewhere") return { json: { clones: await readElsewhere(registry, url.searchParams.get("refresh") === "1" ? "now" : "ask") } };
     if (req.method === "POST" && url.pathname === "/api/elsewhere/bring") {
@@ -635,10 +642,13 @@ function contextIn(x: Record<string, unknown>): { context?: string } {
   return line ? { context: line } : {};
 }
 
+const QUIET_MS = 60_000;
 /** What changed in the code of each brain since its index, and the mark of those indexes. */
-async function sinceIndex(registry: Registry): Promise<{ indexed: string; brains: Array<{ brain: string; files: CodeSinceIndex["files"]; old?: true }> }> {
+async function sinceIndex(registry: Registry): Promise<{ indexed: string; settled: boolean; mark: string; brains: Array<{ brain: string; files: CodeSinceIndex["files"]; old?: true }> }> {
   const all = await Promise.all(registry.brains.map(async (b) => ({ brain: b.name, ...(await codeSinceIndex(b.root)) })));
-  return { indexed: all.map((x) => `${x.brain}:${x.indexed}`).join(" "), brains: all.filter((x) => x.files.length || x.old).map(({ brain, files, old }) => ({ brain, files, ...(old ? { old: true as const } : {}) })) };
+  // A minute without anyone writing: indexing halfway through someone's work would only have to be done again.
+  const last = Math.max(0, ...all.map((x) => x.last)), mark = createHash("sha1").update(JSON.stringify([last, all.map((x) => [x.brain, x.files])])).digest("hex");
+  return { indexed: all.map((x) => `${x.brain}:${x.indexed}`).join(" "), settled: Date.now() - last > QUIET_MS, mark, brains: all.filter((x) => x.files.length || x.old).map(({ brain, files, old }) => ({ brain, files, ...(old ? { old: true as const } : {}) })) };
 }
 
 /** What a brain folder holds now: every file with its size and its time. The page written by `brains apply` is an output. */

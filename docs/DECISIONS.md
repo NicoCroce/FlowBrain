@@ -2222,3 +2222,10 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Cada aviso se puede ocultar** hasta que haya otro commit.
    - **Le pregunta al remoto cada diez minutos como mucho,** y lo guarda en `refs/flowbrain/`: no mueve ramas ni referencias de la persona. Si el remoto no responde, queda lo último que se supo.
    - **Los agentes también lo ven,** en los avisos de cada respuesta y en `flowbrain status`, con lo que el clon ya sabe, sin salir a la red. No cuenta como índice desactualizado: reindexar no lo arregla.
+436. **2026-12-28 · El índice se actualiza solo cuando cambia el código de la carpeta.** El encabezado avisaba y había que apretar «Reindexar» cada vez. No usa IA y tarda segundos. Pedido del usuario. Cambia la dec. 127, que lo dejaba afuera del visor.
+   - **Espera un minuto sin que nadie escriba,** haya commit o no, y a que no esté trabajando un agente de FlowBrain. Mientras tanto se puede reindexar a mano como antes.
+   - **No recarga la página a quien la está usando:** ofrece «Ver los datos nuevos», y se pone al día sola cuando pasan 20 segundos sin tocarla y no hay nada a medio escribir.
+   - **Una vez por cambio.** Si falla, queda el motivo y no insiste hasta que el código vuelva a cambiar.
+   - **Se apaga con «Solo», al lado del botón,** para todos los proyectos de la máquina.
+   - **Un índice de una versión anterior de FlowBrain no se rehace solo:** puede cambiar el formato de las páginas, y eso lo decide la persona.
+   - **Pasa con FlowBrain abierto.** Con la ventana cerrada se pone al día al volver. Los agentes que consultan siguen con `serve --sync`, que mira los commits.

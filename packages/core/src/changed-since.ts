@@ -180,6 +180,8 @@ export interface CodeSinceIndex {
   indexed: string;
   /** The code files that are no longer what the index read, and the new ones of a kind it reads. */
   files: Array<{ file: string; state: FileChange }>;
+  /** When the last of them was written, in ms; `0` if none is on disk any more. */
+  last: number;
   /** Made by an earlier FlowBrain, which reads less than this one: the code did not change and it is worth indexing again (dec. 418). */
   old: boolean;
 }
@@ -211,5 +213,7 @@ export async function codeSinceIndex(brainRoot: string): Promise<CodeSinceIndex>
     const kinds = new Set([...r.files].map((f) => extname(f)));
     return [...(changes[r.repo] ?? [])].filter(([path, state]) => isCode(r.files, kinds, path, state)).map(([path, state]) => ({ file: `${r.repo}:${path}`, state }));
   });
-  return { indexed: all.map((x) => x?.stamp ?? 0).join("-"), files: files.sort((a, b) => cmp(a.file, b.file)), old: all.some((x) => x?.old) };
+  const roots = new Map(repos.map((r) => [r.repo, resolve(brainRoot, r.root)]));
+  const times = await Promise.all(files.map(({ file }) => stat(join(roots.get(file.slice(0, file.indexOf(":")))!, file.slice(file.indexOf(":") + 1))).then((s) => s.mtimeMs, () => 0)));
+  return { indexed: all.map((x) => x?.stamp ?? 0).join("-"), files: files.sort((a, b) => cmp(a.file, b.file)), last: times.reduce((a, b) => Math.max(a, b), 0), old: all.some((x) => x?.old) };
 }

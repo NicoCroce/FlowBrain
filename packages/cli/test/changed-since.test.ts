@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -100,6 +100,13 @@ describe("the viewer says in its header that the code changed, and reindexing cl
       expect((await get("/api/stale")).json).toMatchObject({ indexed: page.indexed, brains: [] });
       await w("repos/api/src/orders.ts", `// moved again\n${SERVICE}`);
       expect((await get("/api/stale")).json).toMatchObject({ indexed: page.indexed, brains: [{ brain: "api", files: [{ file: "repo-api:src/orders.ts", state: "edited" }] }] });
+      // Someone may still be writing: it is indexed alone only after a minute without changes.
+      const early = (await get("/api/stale")).json as unknown as { settled: boolean; mark: string; busy: boolean; auto: boolean };
+      expect(early).toMatchObject({ settled: false, busy: false, auto: true });
+      const before = new Date(Date.now() - 120_000);
+      await utimes(join(dir, "repos/api/src/orders.ts"), before, before);
+      const quiet = (await get("/api/stale")).json as unknown as { settled: boolean; mark: string };
+      expect([quiet.settled, quiet.mark === early.mark]).toEqual([true, false]);
       await run("brains", "apply");
       const now = (await get("/api/stale")).json;
       expect(now.brains).toEqual([]);
