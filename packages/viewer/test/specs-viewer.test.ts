@@ -426,7 +426,7 @@ describe("Specifications screen", () => {
     expect(p).toContain("Verified");
     expect(p).toContain("repo-web:src/pagos/Error.test.tsx::muestra el motivo");
     expect(p).toContain("To decide");
-    expect(p).toContain("src/pagos/Boton.tsx#L9: el botón se ve arriba");
+    expect(p).toContain("<code>src/pagos/Boton.tsx#L9</code>: el botón se ve arriba");
     expect(p).toContain("Mover el botón abajo.");
     expect(p).toContain("The test that proves it");
     expect(p).toContain('data-action="rule-wrong"');

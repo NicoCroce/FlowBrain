@@ -1164,15 +1164,18 @@ export const SPECS_JS = String.raw`
     var cost = 0; ts.forEach(function (t) { cost += t.costUsd || 0; });
     return { rs: rs, to: n("a"), b: n("b"), c: n("c"), d: n("d"), sin: sin, cost: cost, failed: ts.filter(function (t) { return t.status === "failure"; }).length, cancelled: ts.filter(function (t) { return t.status === "cancelled"; }).length };
   }
+  // The files an explanation names read as code, not as part of the sentence.
+  function withPaths(t) { return esc(t).replace(/(^|[\s(])((?:[\w.-]+:)?(?:[\w.@\[\]-]+\/)+[\w.@\[\]-]+\.\w+(?:#L\d+(?:-L?\d+)?)?)/g, "$1<code>$2</code>"); }
   function htmlFinding(x, withButtons) {
     var h = x.h, ca = caseOfRule(x.f, x.e), d = x.decision;
     var buttons = withButtons && ED
       ? '<div class="fd-action"><button type="button" class="button" data-action="rule-wrong" data-k="' + esc(x.k) + '"' + (busy ? " disabled" : "") + ">" + L("The rule is wrong", "La regla está mal") + '</button><button type="button" class="button" data-action="code-wrong" data-k="' + esc(x.k) + '"' + (busy ? " disabled" : "") + ">" + L("The code is wrong", "El código está mal") + "</button></div>"
       : withButtons ? '<p class="fd-note">' + L("To decide, open the viewer with <code>flowbrain viewer --serve</code>.", "Para decidir, abrí el visor con <code>flowbrain viewer --serve</code>.") + "</p>"
       : ED && d ? '<div class="fd-action"><button type="button" class="button small" data-action="undo" data-k="' + esc(x.k) + '"' + (busy ? " disabled" : "") + ">" + L("Decide again", "Volver a decidir") + "</button></div>" : "";
-    return '<li class="sp-finding"><p class="sp-text">' + esc(x.e.text) + '</p><div class="chips"><span class="chip">' + esc(TYPE[x.e.type] || x.e.type) + '</span><span class="chip">' + esc(brainOf(x.f.id)) + '</span><span class="chip">' + esc(name(x.f.id)) + "</span>" + (ca ? '<span class="chip">' + esc(ca.name) + "</span>" : "") + "</div>" +
-      (h.today ? '<div class="sp-ref"><span class="lbl">' + L("The code today", "Hoy el código") + "</span><div>" + esc(h.today) + "</div></div>" : "") +
-      '<div class="sp-ref"><span class="lbl">' + (h.result === "code_does_not_comply" ? L("What should change", "Habría que cambiar") : L("Minimal change", "Ajuste mínimo")) + "</span><div>" + esc(h.change) + "</div></div>" +
+    var said = function (label, text) { return '<div class="sp-said"><span class="lbl">' + label + "</span><p>" + withPaths(text) + "</p></div>"; };
+    return '<li class="sp-finding"><p class="sp-where">' + [TYPE[x.e.type] || x.e.type, brainOf(x.f.id), name(x.f.id) + (ca ? " › " + ca.name : "")].map(esc).join(" · ") + '</p><p class="sp-text">' + esc(x.e.text) + "</p>" +
+      (h.today ? said(L("The code today", "Hoy el código"), h.today) : "") +
+      said(h.result === "code_does_not_comply" ? L("What should change", "Habría que cambiar") : L("Minimal change", "Ajuste mínimo"), h.change) +
       (h.test ? '<details class="tf"><summary>' + L("The test that proves it", "El test que lo demuestra") + '</summary><pre class="sp-test">' + esc(h.test) + "</pre></details>" : "") + buttons + "</li>";
   }
   function htmlResults() {
