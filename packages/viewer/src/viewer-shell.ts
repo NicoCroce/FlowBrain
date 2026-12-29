@@ -332,7 +332,7 @@ export const SHELL_JS = String.raw`
       var P = window.specsBrain && window.specsBrain.product ? window.specsBrain.product(f.id) : null;
       (P ? P.cases : []).forEach(function (c) { if (!once[c.k]) { once[c.k] = true; add("case", c.name, byId[f.id] ? byId[f.id].n : "", "#/c/" + encodeURIComponent(c.k), c.who); } });
     });
-    (D.features || []).forEach(function (f) { (f.specs || []).forEach(function (e) { add("rule", e.text, byId[f.id] ? byId[f.id].n : "", "#/specs/" + encodeURIComponent(f.id), e.files.join(" ")); }); });
+    (D.features || []).forEach(function (f) { (f.specs || []).forEach(function (e) { add("rule", e.text, byId[f.id] ? byId[f.id].n : "", "#/specs/" + encodeURIComponent(f.id) + (e.id ? "?rule=" + encodeURIComponent(e.id) : ""), e.files.join(" ")); }); });
     return INDEX;
   }
   var ORDER = ["change", "feat", "case", "rule", "screen", "hook", "endpoint", "svc", "class", "method", "function", "table", "queue", "ext", "file", "test"];

@@ -60,6 +60,15 @@ describe("the spotlight", () => {
     p.repaint();
     expect(p.dim()).toEqual([]);
   });
+  it("what arrives late does not push it out of view, unless the person already moved the page", () => {
+    const p = page();
+    p.window.spotlightBrain.on(() => p.rule);
+    p.rule.scrolled = null; p.repaint();
+    expect(p.rule.scrolled).toEqual({ block: "center" });
+    p.fire("wheel"); p.rule.scrolled = null; p.repaint();
+    expect(p.rule.scrolled).toBeNull();
+    expect(p.rule.cls.has("spot-on")).toBe(true);
+  });
   it("with nothing to show it dims nothing", () => {
     const p = page();
     expect(p.window.spotlightBrain.on(() => null)).toBe(false);

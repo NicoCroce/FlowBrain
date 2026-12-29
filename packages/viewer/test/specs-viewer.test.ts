@@ -59,6 +59,7 @@ function mount(data: Record<string, unknown>, options: { editing?: unknown; fetc
   if (first) root.listeners["click"]!({ target: button({ "data-action": "open", "data-k": first[1]! }) });
   return {
     brain: window.specsBrain!,
+    window, el,
     run: () => el("sp-run").innerHTML,
     page: () => root.innerHTML,
     list: () => el("sp-list").innerHTML,
@@ -688,6 +689,25 @@ describe("Specifications screen", () => {
     proof = { status: "done", done: 1, total: 1, rules: { "front/feat-pagos|vencida": [{ ...seen, verdict: "caught", old: true }] } };
     v = await open();
     expect(v.list()).toContain("To check whether the test notices");
+  });
+
+  it("the link of a rule leads to that rule, unfolded and lit, not just to its feature", async () => {
+    const v = mount(data(), { folded: true }), lit: Array<() => unknown> = [];
+    Object.assign(v.window, { spotlightBrain: { on: (find: () => unknown) => { lit.push(find); return true; } } });
+    const S = v.brain as unknown as { verdict(b: string, f: string, r: string): string; show(f: string, c: string | null, r: string | null): void };
+    expect(S.verdict("front", "feat-pagos", "motivo")).toContain('href="#/specs/front%2Ffeat-pagos?rule=motivo"');
+    const spots = ["vencida", "motivo"].map((r) => ({ getAttribute: () => `r|front/feat-pagos|${r}` })), rules = { open: false };
+    Object.assign(v.el("sp-case-feat-pagos|pagar"), { querySelector: () => rules, querySelectorAll: () => spots });
+    S.show("front/feat-pagos", null, "motivo");
+    await new Promise((r) => setTimeout(r, 5));
+    expect(v.list()).toContain('data-spot="r|front/feat-pagos|motivo"');
+    expect(rules.open).toBe(true);
+    expect(lit.map((f) => f())).toEqual([spots[1]]);
+    // Without a rule, or with one that is no longer written, the feature opens and nothing is lit.
+    S.show("front/feat-pagos", null, null); S.show("front/feat-pagos", null, "gone");
+    await new Promise((r) => setTimeout(r, 5));
+    expect(lit.slice(1).map((f) => f())).toEqual([null]);
+    expect(v.list()).toContain('data-spot="r|front/feat-pagos|motivo"');
   });
 
   it("a run that never started says so, and shows why without looking for it", async () => {

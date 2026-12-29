@@ -2237,3 +2237,8 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Solo cuenta la que la IA dice que miró,** con qué cambió y qué decidió. La que no nombra sigue en la lista.
    - **La primera vez** parte del código que leyó el índice, así lo que cambió después de indexar ya cuenta. Una regla que llega con código de otro se toma como escrita para ese código.
    - **Límites:** no ve un cambio en código que la regla no cita. Tampoco dice si quedó vieja la descripción de una funcionalidad. Lo visto queda en esta máquina, y todavía no sale por el MCP.
+438. **2026-12-29 · El enlace a una regla abre esa regla y la resalta.** En el resultado de un pedido, tocar una regla llevaba al comienzo de su funcionalidad y había que buscarla a mano. Pedido del usuario.
+   - **La dirección dice cuál es** (`#/specs/<funcionalidad>?rule=<regla>`), así también sirve para compartirla o volver con «atrás». El buscador lleva igual.
+   - **Se despliega su caso de uso y se usa el mismo resaltado que ya tenían los pedidos.** Si un filtro la escondía, se saca. Tocar otra vez el mismo enlace la vuelve a resaltar.
+   - **No la corre lo que llega tarde,** como los resultados de los tests, salvo que la persona ya haya movido la página. En una ventana angosta se cierra el panel, que la tapaba.
+   - **Si la regla ya no está escrita,** se abre su funcionalidad.

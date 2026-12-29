@@ -27,7 +27,7 @@ function legacyHash(h) {
 
 /**
  * "Impact" (if this piece changes, what is affected, by depth and with the why) and the router of the whole viewer:
- * `#/features`, `#/f/<id>`, `#/impact[/<id>]`, `#/fidelity`, `#/specs[/<feat>]`, `#/unassigned[/<file>]`, `#/architecture[/<kind>|/define]`, `#/contracts`, `#/n/<id>[?tab=<tab>]` (technical card of any piece), `#/graph[/<id>]`, `#/trace/<id>` (its full traceability in the 2D Diagram). The old links `#/map[/<id>]` (the dependencies view
+ * `#/features`, `#/f/<id>`, `#/impact[/<id>]`, `#/fidelity`, `#/specs[/<feat>[?rule=<id>]]`, `#/unassigned[/<file>]`, `#/architecture[/<kind>|/define]`, `#/contracts`, `#/n/<id>[?tab=<tab>]` (technical card of any piece), `#/graph[/<id>]`, `#/trace/<id>` (its full traceability in the 2D Diagram). The old links `#/map[/<id>]` (the dependencies view
  * that was removed) open the 3D map. Plain JavaScript inside `String.raw`: no backticks or `${`.
  */
 export const MAP_JS =
@@ -671,7 +671,7 @@ ${CRUMBS_JS}  var cards = D.features || [], deps = D.dependencies || [], BRAINS 
     if (view === "changes") { window.changesBrain.show(); return; }
     if (view === "architecture") { if (!window.architectureBrain.show((m = /^\/architecture\/(\w+)$/.exec(h)) ? m[1] : "")) window.scrollTo(0, 0); return; }
     if (view === "unassigned") { if (!window.brainUnassigned.show((m = /^\/unassigned\/(.+)$/.exec(h)) ? m[1] : "")) window.scrollTo(0, 0); return; }
-    if (view === "specs") { m = /^\/specs\/(.+?)(?:\?case=(.+))?$/.exec(h); window.scrollTo(0, 0); window.specsBrain.show(m ? m[1] : null, m ? m[2] : null); return; }
+    if (view === "specs") { m = /^\/specs\/(.+?)(?:\?(case|rule)=(.+))?$/.exec(h); window.scrollTo(0, 0); window.specsBrain.show(m ? m[1] : null, m && m[2] === "case" ? m[3] : null, m && m[2] === "rule" ? m[3] : null); return; }
     if (view === "impact" && (m = /^\/n\/(.+)$/.exec(h))) { showCard(m[1], tab); window.scrollTo(0, 0); return; }
     if (view === "impact") { m = /^\/impact\/(.+?)(?:\/(affects|depends))?$/.exec(h); 
       var stay = showImpact(m ? m[1] : null), to = document.getElementById(m && m[2] === "depends" ? "im-depends" : "im-detail");
