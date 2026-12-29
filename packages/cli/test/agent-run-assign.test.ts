@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readRegistry, toPosix } from "@flowbrain/core";
-import { createAgent, whereIsRepo, assignBatchRequest, batchSize, MAX_ASSIGN_BATCH } from "../src/agent.js";
+import { createAgent, whereIsRepo, assignBatchRequest, MAX_ASSIGN_BATCH } from "../src/agent.js";
+import { splitBatches } from "../src/batches.js";
 import { execute } from "../src/main.js";
 import { absoluteRule, claudeCode } from "../src/providers.js";
 import { createViewerServer, type ViewerServer } from "../src/viewer-server.js";
@@ -107,7 +108,7 @@ afterAll(async () => {
 describe("assign batches", () => {
   it("go up to 30 files, as even as possible", () => {
     expect(MAX_ASSIGN_BATCH).toBe(30);
-    expect([1, 30, 31, 35, 60, 61].map((n) => batchSize(n, MAX_ASSIGN_BATCH))).toEqual([1, 30, 16, 18, 30, 21]);
+    expect([1, 30, 31, 35, 60, 61].map((n) => splitBatches(Array.from({ length: n }, (_, i) => i), MAX_ASSIGN_BATCH, (x) => [String(x)])[0]!.items.length)).toEqual([1, 30, 16, 18, 30, 21]);
   });
   it("a batch's request carries its files, its repo, its brain and which one it is of how many", () => {
     const p = assignBatchRequest([file("shop", "repo-api:src/x.ts")], "repo-api", "shop", 2, 3);
@@ -127,7 +128,7 @@ describe("assign batches", () => {
 describe("assign run", () => {
   it("splits by brain and repo, each brain in order and the brains in parallel, and counts what ended up assigned", async () => {
     const files = [...api.map((a) => file("shop", a)), ...web.map((a) => file("shop", a)), ...adm.map((a) => file("admin", a))];
-    const r = await httpRequest("POST", "/api/agent/run", { type: "assign", files: files, provider: "claude-code", model: "sonnet" });
+    const r = await httpRequest("POST", "/api/agent/run", { type: "assign", files: files, provider: "claude-code", model: "sonnet", parallel: 1 });
     expect(r.status).toBe(200);
     expect((r.json["run"] as Tr)["type"]).toBe("assign");
     const { run: batch, jobs: jobs } = await waitBatch((r.json["run"] as Tr)["id"]);
@@ -174,6 +175,18 @@ describe("assign run", () => {
     expect(permissions).toContain(absoluteRule(join(reg, "shop", "product", "feat-*.md")));
     expect(permissions).not.toContain(absoluteRule(join(reg, "admin")));
   }, 90_000);
+
+  it("several batches of a brain work at the same time, but not those for the same page", async () => {
+    const to = (feature: string, n: number) => Array.from({ length: n }, (_, i) => ({ brain: "shop", file: `repo-api:src/later/${feature}-${i}-deja.ts`, line: `- repo-api:src/later/${feature}-${i}-deja.ts (brain shop): recommended ${feature} (imports it)` }));
+    const read = async () => (await readFile(join(dir, "tandas.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l) as { files: string[]; from: number; to: number }), old = (await read()).length;
+    const r = await httpRequest("POST", "/api/agent/run", { type: "assign", files: [...to("feat-a", 60), ...to("feat-b", 30)] });
+    const { jobs } = await waitBatch((r.json["run"] as Tr)["id"]);
+    expect(jobs).toHaveLength(3);
+    expect(jobs[0]!["request"]).toContain("The pages are shared with them: read the file again right before each edit");
+    const ran = (await read()).slice(old), of = (f: string) => ran.filter((x) => x.files[0]!.includes(f)).sort((x, y) => x.from - y.from), [a1, a2] = of("feat-a"), [b] = of("feat-b");
+    expect(a2!.from).toBeGreaterThanOrEqual(a1!.to);
+    expect(b!.from).toBeLessThan(a1!.to);
+  }, 60_000);
 
   it("rejects invalid assign runs with the same limits as the tests ones", async () => {
     const one = file("shop", "repo-api:src/extra/a1.ts");

@@ -58,7 +58,7 @@ function mount(options: { local?: Map<string, string>; agent?: boolean; found?: 
 // Two test types: rules (like Specifications) and files (like Unassigned). Each button "k" adds its items.
 const rule = (id: string, brainLocal = "web"): Item => ({ type: "test", k: `${brainLocal}/feat|${id}`, brain: brainLocal, repo: "repo-web", data: { rule: id, text: `La regla ${id}` } });
 const file = (path: string): Item => ({ type: "assign", k: `web|repo-web:${path}`, brain: "web", repo: "repo-web", data: { file: `repo-web:${path}` } });
-const BUTTONS: Record<string, Item[]> = { r1: [rule("r1")], case: [rule("r1"), rule("r2")], a: [file("src/a.ts")], folder: [file("src/a.ts"), file("src/b.ts"), file("src/c.ts")] };
+const BUTTONS: Record<string, Item[]> = { r1: [rule("r1")], case: [rule("r1"), rule("r2")], many: Array.from({ length: 16 }, (_, i) => rule(`m${i}`)), a: [file("src/a.ts")], folder: [file("src/a.ts"), file("src/b.ts"), file("src/c.ts")] };
 // What the "test" type has to review (the rules to decide): a run that leaves more moves the panel to "To review".
 const REVIEW = { n: 1, loading: false };
 function registerLocal(P: RequestItem) {
@@ -329,8 +329,8 @@ describe("the agent request (single component)", () => {
     await wait();
     const runsLocal = calls.filter((x) => x.url === "/api/agent/run").map((x) => x.body);
     expect(runsLocal).toEqual([
-      { type: "test", rules: [{ rule: "r1" }, { rule: "r2" }], provider: "claude-code", model: "opus" },
-      { type: "assign", files: [{ file: "repo-web:src/a.ts" }], provider: "claude-code", model: "opus" },
+      { type: "test", rules: [{ rule: "r1" }, { rule: "r2" }], provider: "claude-code", model: "opus", parallel: 4 },
+      { type: "assign", files: [{ file: "repo-web:src/a.ts" }], provider: "claude-code", model: "opus", parallel: 4 },
     ]);
     p = v.panel();
     expect(p).toContain('<section class="sp-run" data-type="test"><div class="sp-heading"><h3>Pidiendo 2 reglas</h3>');
@@ -427,6 +427,37 @@ describe("the agent request (single component)", () => {
     expect(inProgress).toBeGreaterThanOrEqual(0);
     expect(finished).toBeGreaterThan(inProgress);
     expect(p).toContain('<small class="rq-none-cost"> (without the canceled batches: the agent reports no cost for them)</small>');
+  });
+
+  it("how many batches work at the same time in each repo is chosen, remembered and sent; one that waits says for what", async () => {
+    const bodies: Array<Record<string, any>> = [], status: { jobs: unknown[]; runs: unknown[] } = { jobs: [], runs: [] }, local = new Map<string, string>();
+    const fetch = (url: string, init: { method: string; body?: string }) => {
+      if (url === "/api/agent/run") bodies.push(JSON.parse(init.body!) as Record<string, any>);
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url === "/api/agent/run" ? { run: { id: "LT", type: "test", status: "running", parallel: 2 }, jobs: [] } : url === "/api/agent" ? status : {}) });
+    };
+    const v = mount({ agent: true, fetch, local });
+    registerLocal(v.P);
+    await wait();
+    v.P.add("test", "r1");
+    expect(v.panel()).not.toContain("request-parallel");
+    v.P.add("test", "many");
+    expect(v.panel()).toContain('<option value="4" selected>4</option>');
+    v.change("request-parallel", "2");
+    const again = mount({ agent: true, fetch, local });
+    registerLocal(again.P);
+    await wait();
+    again.P.update();
+    expect(again.panel()).toContain('<option value="2" selected>2</option>');
+    const batch = (n: number, status: string, more = {}) => ({ id: `t${n}`, run: "LT", repo: "repo-web", batch: { n, of: 4 }, status, steps: [], rules: [`m${n}`], ...more });
+    status.runs = [{ id: "LT", type: "test", status: "running", parallel: 2 }];
+    status.jobs = [batch(1, "running"), batch(2, "queued", { waits: { batch: 1 } }), batch(3, "queued"), batch(4, "queued", { waits: {} })];
+    again.touch({ "data-action": "request-all" });
+    await wait();
+    expect(bodies[0]!["parallel"]).toBe(2);
+    const p = again.panel();
+    expect(p).toContain("It touches the same as batch 1: it waits for it to finish.");
+    expect(p).toContain("Waits for one of the 2 that work at the same time to finish.");
+    expect(p).toContain("It touches the same as another request that is running");
   });
 
   it("a run that finishes and leaves something new to review moves the panel to \"To review\" (and it is remembered on reload)", async () => {

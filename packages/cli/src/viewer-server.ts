@@ -10,7 +10,7 @@ import { rulesToReview, SEEN_FILE } from "./rules-review.js";
 import { bring, readElsewhere } from "./elsewhere.js";
 import { applyBrain, VIEWER_FILE, viewerHtml } from "./brains.js";
 import { acpAgents } from "./acp.js";
-import { DRIFT_CLASSES, activeBranch, createAgent, isPageType, REQUEST_TYPES, type Agent, type CodeItem, type RepairItem, type FidelityFile, type DriftClass, type DriftProblem, type RequestFile, type PageItem, type RequestRule, type RequestType } from "./agent.js";
+import { DRIFT_CLASSES, MAX_PARALLEL, activeBranch, createAgent, isPageType, REQUEST_TYPES, type Agent, type CodeItem, type RepairItem, type FidelityFile, type DriftClass, type DriftProblem, type RequestFile, type PageItem, type RequestRule, type RequestType } from "./agent.js";
 import { acceptDrafts, discardDraft, draftDiff, listDrafts, draftPath } from "./drafts.js";
 import { fileCode, fileDetail, edit, type Edit } from "./editing.js";
 import { L, locale, readPreferences, savePreference } from "./locale.js";
@@ -395,7 +395,9 @@ export function createProjectViewer(folder: string, options: { token?: string; a
       const type = b["type"] ?? "test", provider = b["provider"], model = b["model"];
       if (type !== "test" && type !== "assign" && type !== "fidelity" && type !== "drift" && type !== "code" && type !== "repair" && !isPageType(type)) throw new ErrorHttp(400, `unknown batch type: ${String(type)}`);
       if ((provider !== undefined && typeof provider !== "string") || (model !== undefined && typeof model !== "string")) throw new ErrorHttp(400, "proveedor and modelo must be text");
-      const chosen = { ...(provider ? { provider: provider } : {}), ...(model ? { model: model } : {}) };
+      const parallel = b["parallel"];
+      if (parallel !== undefined && !(Number.isInteger(parallel) && (parallel as number) >= 1 && (parallel as number) <= MAX_PARALLEL)) throw new ErrorHttp(400, `parallel must be a number from 1 to ${MAX_PARALLEL}`);
+      const chosen = { ...(provider ? { provider: provider } : {}), ...(model ? { model: model } : {}), ...(parallel !== undefined ? { parallel: parallel as number } : {}) };
       if (type === "assign") {
         const files = b["files"];
         if (!Array.isArray(files) || !files.length || files.length > 3000) throw new ErrorHttp(400, "archivos must be a list of 1 to 3000 files");

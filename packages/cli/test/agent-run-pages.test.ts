@@ -212,7 +212,7 @@ describe("group, write and fix run", () => {
 
   it("write: 3 features per batch, one after another", async () => {
     const items = ["feat-envios", "feat-stock", "feat-dejado", "feat-pedidos"].map((f) => item("shop", f));
-    const r = await httpRequest("POST", "/api/agent/run", { type: "write", items });
+    const r = await httpRequest("POST", "/api/agent/run", { type: "write", items, parallel: 1 });
     expect(r.status).toBe(200);
     const { run: wrote, jobs: jobs } = await waitBatch((r.json["run"] as Tr)["id"]);
     // What it left is measured in the pages. Without tests in it, there is nothing to run.
@@ -226,6 +226,17 @@ describe("group, write and fix run", () => {
     const log = (await readLog()).filter((x) => x.type === "write").sort((a, b) => a.from - b.from);
     expect(log).toHaveLength(2);
     expect(log[1]!.from).toBeGreaterThanOrEqual(log[0]!.to - 50);
+  }, 60_000);
+
+  it("batches of different features work at the same time; another request about the same feature waits", async () => {
+    const old = (await readLog()).length, ask = (features: string[]) => httpRequest("POST", "/api/agent/run", { type: "write", items: features.map((f) => item("shop", f)) });
+    const one = await ask(["feat-envios", "feat-stock", "feat-dejado", "feat-pedidos"]), two = await ask(["feat-envios"]);
+    for (const r of [one, two]) await waitBatch((r.json["run"] as Tr)["id"]);
+    const [a, b, c] = (await readLog()).slice(old).sort((x, y) => x.from - y.from);
+    expect(b!.from).toBeLessThan(a!.to);
+    const first = [a!, b!].find((x) => JSON.stringify(x.items).includes("feat-envios"))!;
+    expect(JSON.stringify(c!.items)).toContain("feat-envios");
+    expect(c!.from).toBeGreaterThanOrEqual(first.to);
   }, 60_000);
 
   it("fix: the marked case and the rule with a finding, in the same batch; they are resolved once the mark is removed", async () => {

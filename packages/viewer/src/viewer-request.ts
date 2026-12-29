@@ -117,12 +117,14 @@ export const REQUEST_JS = String.raw`
     }
     var el = o.elegido || o.chosen, fin = o.alTerminar || o.onFinish;
     return {
-      v: o.v, items: Array.isArray(o.items) ? o.items.map(item) : o.items, panel: o.panel,
+      v: o.v, items: Array.isArray(o.items) ? o.items.map(item) : o.items, panel: o.panel, parallel: o.parallel,
       chosen: el && typeof el === "object" ? { provider: el.proveedor !== undefined ? el.proveedor : el.provider, model: el.modelo !== undefined ? el.modelo : el.model } : el,
       clean: list(o.limpios || o.clean), hidden: list(o.ocultos || o.hidden), res: res || o.res, followed: o.seguidos || o.followed, notices: o.avisos || o.notices,
       stage: STAGE[o.etapa] || STAGE[o.stage] || o.etapa || o.stage, onFinish: fin
     };
   }
+  // How many batches work at the same time in each repo.
+  var PARALLEL = [1, 2, 4, 6, 8];
   var RAW = read(KEY);
   var OLD_NAMES = !!RAW && typeof RAW === "object" && (RAW.elegido !== undefined || RAW.etapa !== undefined || (Array.isArray(RAW.items) && RAW.items.some(function (x) { return x && typeof x.tipo === "string"; })));
   var E = legacyRequest(RAW);
@@ -131,6 +133,7 @@ export const REQUEST_JS = String.raw`
     items: Array.isArray(E.items) ? E.items.filter(valid) : [],
     panel: E.panel === true,
     chosen: E.chosen && typeof E.chosen === "object" ? { provider: String(E.chosen.provider || ""), model: String(E.chosen.model || "") } : { provider: "", model: "" },
+    parallel: PARALLEL.indexOf(E.parallel) >= 0 ? E.parallel : 4,
     clean: Array.isArray(E.clean) ? E.clean : [],
     hidden: Array.isArray(E.hidden) ? E.hidden : [],
     res: E.res && typeof E.res === "object" && !Array.isArray(E.res) ? E.res : {},
@@ -166,7 +169,7 @@ export const REQUEST_JS = String.raw`
     return out;
   }
   function save() {
-    try { if (typeof localStorage !== "undefined") localStorage.setItem(KEY, JSON.stringify({ v: 1, items: E.items, panel: E.panel, chosen: E.chosen, clean: E.clean.slice(-400), hidden: E.hidden.slice(-60), res: E.res, followed: E.followed.slice(-20), notices: E.notices.slice(-10), stage: E.stage, onFinish: E.onFinish })); } catch (e) { /* sin almacenamiento */ }
+    try { if (typeof localStorage !== "undefined") localStorage.setItem(KEY, JSON.stringify({ v: 1, items: E.items, panel: E.panel, chosen: E.chosen, parallel: E.parallel, clean: E.clean.slice(-400), hidden: E.hidden.slice(-60), res: E.res, followed: E.followed.slice(-20), notices: E.notices.slice(-10), stage: E.stage, onFinish: E.onFinish })); } catch (e) { /* sin almacenamiento */ }
   }
   // Index type|k → item, to know at a glance whether something is already in the list.
   var INDEX = {};
@@ -253,6 +256,10 @@ export const REQUEST_JS = String.raw`
     return '<div class="sp-agent-select"><label>' + L("Provider", "Proveedor") + '<select id="' + pre + '-prov"' + dis + ">" + PROVS.map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === pr.id ? " selected" : "") + ">" + esc(p.name) + "</option>"; }).join("") + "</select></label>" +
       (pr.models.length ? "<label>" + L("Model", "Modelo") + '<select id="' + pre + '-model"' + dis + ">" + modelOptions(pr.models, mo) + "</select></label>" : "") + "</div>" +
       (pr.limits === "asked" ? '<p class="fd-note">' + L(esc(pr.name) + " has no limits of its own that FlowBrain can set: FlowBrain answers each permission it asks for and stops it if it goes beyond, but it can't prevent what it does without asking. Check its changes.", esc(pr.name) + " no tiene límites propios que FlowBrain pueda fijar: FlowBrain responde cada permiso que pide y lo corta si se pasa, pero no puede impedir lo que haga sin preguntar. Revisá sus cambios.") + "</p>" : "") + notesHtml();
+  }
+  function parallelHtml() {
+    return '<div class="sp-agent-select"><label>' + L("Batches at the same time in each repo", "Tandas a la vez en cada repo") + '<select id="request-parallel">' + PARALLEL.map(function (n) { return '<option value="' + n + '"' + (n === E.parallel ? " selected" : "") + ">" + (n === 1 ? L("1 · one after another", "1 · una detrás de otra") : n) + "</option>"; }).join("") + "</select></label></div>" +
+      '<p class="fd-note">' + L("With more, they finish sooner at about the same cost, but they use your agent's limits and this computer faster. Those that touch the same files or the same feature wait for each other.", "Con más terminan antes y cuestan casi lo mismo, pero gastan más rápido los límites de tu agente y exigen más a esta computadora. Las que tocan los mismos archivos o la misma funcionalidad se esperan entre sí.") + "</p>";
   }
   // What the server says when nobody is signed in to the agent: the one error a person solves with a command, in their language.
   var NO_SESSION = /^(.+) has no active session: run (.+) in a terminal and request it again$/;
@@ -486,11 +493,16 @@ export const REQUEST_JS = String.raw`
   }
 
   // ---------- Tracking a run ----------
-  function htmlBatch(t, o, u, d, type) {
+  // Several batches work at the same time, but never two that touch the same files or the same feature.
+  function waitsFor(t, LT) {
+    if (t.waits) return t.waits.batch ? L("It touches the same as batch " + t.waits.batch + ": it waits for it to finish.", "Toca lo mismo que la tanda " + t.waits.batch + ": espera a que termine.") : L("It touches the same as another request that is running: it waits for it to finish.", "Toca lo mismo que otro pedido en curso: espera a que termine.");
+    return LT.parallel > 1 ? L("Waits for one of the " + LT.parallel + " that work at the same time to finish.", "Espera a que termine una de las " + LT.parallel + " que trabajan a la vez.") : L("Waits for the previous batch to finish.", "Espera a que termine la tanda anterior.");
+  }
+  function htmlBatch(t, o, u, d, type, LT) {
     var e = status(t.status), steps = (t.steps || []).slice(-2);
     return '<li class="sp-batch"><div class="sp-heading"><span>' + (t.batch.of > 1 ? L("Batch " + t.batch.n + " of " + t.batch.of, "Tanda " + t.batch.n + " de " + t.batch.of) : L("One batch", "Una tanda")) + " · " + pl(ofBatch(d, t).length, u) + '</span><span class="fd-state ' + e[1] + '">' + e[0] + "</span></div>" +
       (live(t) && steps.length ? '<ul class="sp-steps">' + steps.map(stepHtml).join("") + "</ul>" : "") +
-      (t.status === "queued" ? "<small>" + L("Waits for the previous batch to finish.", "Espera a que termine la tanda anterior.") + "</small>" : "") +
+      (t.status === "queued" ? "<small>" + waitsFor(t, LT) + "</small>" : "") +
       (t.error ? '<p class="fd-msg error">' + esc(said(t.error)) + "</p>" : "") +
       (t.status === "cancelled" && !Array.isArray(t.outcomes) ? "<small>" + L("It was not done: it stays in «To request».", "No se hizo: sigue en «Por pedir».") + "</small>" : "") + (live(t) ? "" : figuresBatch(t, d, type)) + "</li>";
   }
@@ -721,10 +733,10 @@ export const REQUEST_JS = String.raw`
       '<p class="fd-note">' + L("The project's checks run as in any commit. Nothing is pushed.", "Corren los controles del proyecto, como en cualquier commit. No se sube nada.") + '</p><div class="fd-action">' + b("commit-yes", DECIDING === d.id ? L("Committing…", "Commiteando…") : L("Commit", "Commitear"), " pri") + b("commit-no", L("Cancel", "Cancelar")) + "</div></div>";
   }
   function decideHtml(d) {
-    var r = d.review, own = (d.touched || []).filter(function (f) { return f.own; }), hand = own.filter(function (f) { return !f.undo; });
+    var r = d.review, own = (d.touched || []).filter(function (f) { return f.own; }), hand = own.filter(function (f) { return !f.undo || f.fixed; });
     if (!r) return "";
     var b = function (action, text, cls) { return '<button type="button" class="button' + (cls || "") + '" data-action="' + action + '" data-k="' + esc(d.id) + '"' + (DECIDING ? " disabled" : "") + ">" + text + "</button>"; };
-    var WHY = { secret: L("it has what may be a secret, which is not kept", "tiene lo que puede ser un secreto, y eso no se guarda"), long: L("its diff is too long", "su diff es demasiado largo"), ignored: L("git ignores it", "git lo ignora"), binary: L("it is binary", "es binario") };
+    var WHY = { secret: L("it has what may be a secret, which is not kept", "tiene lo que puede ser un secreto, y eso no se guarda"), long: L("its diff is too long", "su diff es demasiado largo"), ignored: L("git ignores it", "git lo ignora"), binary: L("it is binary", "es binario"), shared: L("another batch changed it at the same time", "otra tanda lo cambió a la vez") };
     var err = DERR[d.id] ? '<p class="fd-msg error" role="alert">' + esc(DERR[d.id]) + "</p>" : "";
     if (r.state === "discarded") return '<section class="rq-decide"><p>↩ ' + L("You discarded it: its files are as they were before.", "Lo descartaste: sus archivos quedaron como estaban antes.") + "</p>" + err + "</section>";
     if (r.commits) return '<section class="rq-decide"><p>✔ ' + L("You accepted it and it is committed, not pushed:", "Lo aceptaste y está commiteado, sin subir:") + '</p><ul class="rq-commits">' + r.commits.map(function (c) { return "<li><code>" + esc(c.hash.slice(0, 9)) + "</code> " + esc(c.repo) + " · " + esc(c.branch) + "</li>"; }).join("") + "</ul>" + err + "</section>";
@@ -877,7 +889,7 @@ export const REQUEST_JS = String.raw`
     var o = d.tracking, u = unitOf(typeOfRun(LT)), ts = batches(LT);
     var v = LT.status !== "finished" || ts.some(live), done = ts.filter(function (t) { return !live(t); }).length;
     var byRepo = {}, repos = []; ts.forEach(function (t) { if (!byRepo[t.repo]) { byRepo[t.repo] = []; repos.push(t.repo); } byRepo[t.repo].push(t); });
-    var bodyContent = repos.map(function (r) { return '<div class="sp-repo"><h4>' + esc(r) + "</h4><ul>" + byRepo[r].map(function (t) { return htmlBatch(t, o, u, d, typeOfRun(LT)); }).join("") + "</ul></div>"; }).join("");
+    var bodyContent = repos.map(function (r) { return '<div class="sp-repo"><h4>' + esc(r) + "</h4><ul>" + byRepo[r].map(function (t) { return htmlBatch(t, o, u, d, typeOfRun(LT), LT); }).join("") + "</ul></div>"; }).join("");
     var n = ts.reduce(function (s, t) { return s + ofBatch(d, t).length; }, 0);
     var cost = ts.reduce(function (s, t) { return s + (t.costUsd || 0); }, 0);
     var failed = ts.filter(function (t) { return t.status === "failure"; }).length, cancelled = ts.filter(function (t) { return t.status === "cancelled"; }).length;
@@ -921,6 +933,7 @@ export const REQUEST_JS = String.raw`
         if (noSession) { errors.push(noSession); return; }
         var bodyContent = withContexts(m.type, def(m.type).run(m.items), m.items);
         bodyContent.provider = pr.id; if (mo) bodyContent.model = mo.id;
+        bodyContent.parallel = E.parallel;
         return call("/api/agent/run", bodyContent).then(function (j) {
           if (j && j.run) {
             E.hidden = E.hidden.filter(function (id) { return id !== j.run.id; });
@@ -1061,7 +1074,7 @@ export const REQUEST_JS = String.raw`
     var free = function (t) { return itemsOf(t).filter(function (x) { return !liveItem[t + "|" + keyOf(x)]; }); };
     var ms = sendable(), send = ms.reduce(function (s, m) { return s + m.items.length; }, 0);
     var sel = AG && pr
-      ? selector("request", running)
+      ? selector("request", running) + (c.request > 1 ? parallelHtml() : "")
       : '<p class="fd-note">' + (ED ? L("There's no agent installed on this machine", "No hay ningún agente instalado en esta máquina") + (ED.agent && ED.agent.unavailable ? ": " + esc(ED.agent.unavailable) : "") + "." : L("This page is read-only: it can't send the requests.", "Esta página es de solo lectura: no puede mandar los pedidos.")) +
         L(" Download the .md and give it to your agent (with access to the repos, not a web chat).", " Descargá el .md y dáselo a tu agente (con acceso a los repos, no un chat web).") + "</p>";
     if (!c.request) {
@@ -1337,6 +1350,7 @@ export const REQUEST_JS = String.raw`
       var id = ev.target ? ev.target.id : "";
       if (id === "request-prov") choose(String(ev.target.value || ""), null);
       else if (id === "request-model") choose(null, String(ev.target.value || ""));
+      else if (id === "request-parallel") { E.parallel = Number(ev.target.value); save(); }
     });
   }
   if (tray && tray.addEventListener) tray.addEventListener("click", toClick);

@@ -281,6 +281,31 @@ describe("the history of the requests", () => {
     git("switch", "-q", "-C", home); git("add", "-A"); git("commit", "-qm", "rest");
   });
 
+  it("with two requests at the same time each one keeps its own; a file both edited is not discarded alone, and goes whole in the commit", async () => {
+    git("add", "-A"); git("commit", "--allow-empty", "-qm", "clean");
+    const h = createHistory(join(project, ".flowbrain"), env)!, one = job({ id: "111111111111" }), two = job({ id: "222222222222" });
+    const at = (p: string) => join(project, p), end = async (t: Job) => h.save({ ...t, status: "finished", finished: Date.now() });
+    const a = await h.begin(one, project, [project]), b = await h.begin(two, project, [project]);
+    await put("par/one.ts", "1\n");
+    await put("par/two.ts", "2\n");
+    await put("par/both.ts", "1\n");
+    await a.end([at("par/one.ts"), at("par/both.ts")], [at("par/two.ts")]);
+    await end(one);
+    await put("par/both.ts", "1\n2\n");
+    await b.end([at("par/two.ts"), at("par/both.ts")], [at("par/one.ts"), at("par/both.ts")]);
+    await end(two);
+    const files = async (id: string) => (await h.entry(id, NONE))!.touched.map((f) => [f.path, f.own, f.fixed ?? ""]);
+    expect(await files(one.id)).toEqual([["par/both.ts", true, ""], ["par/one.ts", true, ""]]);
+    expect(await files(two.id)).toEqual([["par/both.ts", true, "shared"], ["par/two.ts", true, ""]]);
+    await expect(h.decide(two.id, "discarded", NONE)).rejects.toThrow(/by hand: par\/both\.ts/);
+    await h.acceptAll([one.id, two.id], NONE);
+    const plan = await h.planAll(NONE);
+    expect(plan.whole).toEqual(["par/both.ts"]);
+    expect(plan.repos[0]!.files).toEqual(["par/both.ts", "par/one.ts", "par/two.ts"]);
+    await h.commitAll([one.id, two.id], "test: both", NONE);
+    expect(git("show", "HEAD:par/both.ts")).toBe("1\n2");
+  });
+
   it("without git it says that it could not compare, and keeps the rest", async () => {
     const loose = join(dir, "loose"); await mkdir(join(loose, ".flowbrain"), { recursive: true });
     const h = createHistory(join(loose, ".flowbrain"), env)!, t = job({ id: "cccccccccccc" });

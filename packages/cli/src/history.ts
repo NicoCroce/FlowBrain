@@ -29,8 +29,8 @@ export interface TouchedFile {
   without?: "long" | "ignored";
   /** What git needs, with the diff, to take it back: its clone and the header of the diff. Absent if it cannot be: see `fixed`. */
   undo?: { top: string; head: string };
-  /** Why it can only be taken back by hand: its diff is not whole here. */
-  fixed?: "secret" | "long" | "ignored" | "binary";
+  /** Why it can only be taken back by hand: its diff is not whole here, or (`shared`) it also has what another request did at the same time. */
+  fixed?: "secret" | "long" | "ignored" | "binary" | "shared";
 }
 /** What a person decided about what a request changed. `pending`: nobody has yet. */
 export interface Review { state: "pending" | "accepted" | "discarded"; at?: number; /** Those made with it, one for each clone. */ commits?: Array<{ repo: string; branch: string; hash: string }> }
@@ -99,8 +99,10 @@ export interface HistoryEntry extends Omit<Job, "status" | "changes"> {
 }
 
 export interface Trace {
-  /** The agent has ended (and nothing else has been touched yet). `edited`: absolute paths it said it edits. `null`: git could not compare. */
-  end(edited: Iterable<string>): Promise<TouchedFile[] | null>;
+  /**
+   * The agent has ended (and nothing else has been touched yet). `edited`: absolute paths it said it edits. `others`: those that requests working at the same time
+   * said they edit, which are not changes of this one. `null`: git could not compare. */
+  end(edited: Iterable<string>, others?: Iterable<string>): Promise<TouchedFile[] | null>;
 }
 export interface History {
   /** Before launching the agent. `tops`: the folders of the project and its repos. */
@@ -183,9 +185,9 @@ function parted(whole: string): { head: string; patch: string } {
   return { head, patch: whole.slice(head.length) };
 }
 /** A changed file as it is kept: its diff to read, and what is needed to take it back when it is whole. */
-function touched(root: string, top: string, d: { path: string; state: TouchedFile["state"]; patch: string; head: string }, own: boolean): TouchedFile {
+function touched(root: string, top: string, d: { path: string; state: TouchedFile["state"]; patch: string; head: string }, own: boolean, shared = false): TouchedFile {
   const patch = maskSecrets(d.patch), fixed = patch.length > LONG ? "long" as const : patch !== d.patch ? "secret" as const : /^(?:Binary files |GIT binary patch)/m.test(d.patch) && !/^@@/m.test(d.patch) ? "binary" as const : null;
-  return { path: relativePosix(root, join(top, d.path)), state: d.state, own, ...(patch.length > LONG ? { without: "long" as const } : { patch }), ...(!own ? {} : fixed ? { fixed } : { undo: { top, head: d.head } }) };
+  return { path: relativePosix(root, join(top, d.path)), state: d.state, own, ...(patch.length > LONG ? { without: "long" as const } : { patch }), ...(!own ? {} : fixed ? { fixed } : { undo: { top, head: d.head }, ...(shared ? { fixed: "shared" as const } : {}) }) };
 }
 
 /**
@@ -193,7 +195,7 @@ function touched(root: string, top: string, d: { path: string; state: TouchedFil
  * file can: with one that changed again in the same lines, none is touched.
  */
 async function takeBack(e: HistoryEntry): Promise<void> {
-  const own = e.touched.filter((f) => f.own), hand = own.filter((f) => !f.undo);
+  const own = e.touched.filter((f) => f.own), hand = own.filter((f) => !f.undo || f.fixed);
   if (hand.length) throw new QueryError("invalid_parameter", `these files can only be taken back by hand: ${hand.map((f) => f.path).join(", ")}`);
   const apply = (top: string, fs: TouchedFile[], check: boolean) => git(top, ["-c", "core.quotePath=false", "apply", "-R", "--whitespace=nowarn", ...(check ? ["--check"] : []), "-"], { input: fs.map((f) => f.undo!.head + (f.patch ?? "")).join("") });
   const changed: string[] = [];
@@ -248,7 +250,8 @@ async function allCommittable(es: HistoryEntry[], waiting: HistoryEntry[], root:
       for (const [p, fs] of by) {
         // Committed by hand, or taken back, since then.
         if (!dirty.has(p)) continue;
-        let alone = true;
+        // What two requests did in it at the same time is not told apart by lines.
+        let alone = !fs.some((f) => f.fixed === "shared");
         for (const f of fs) alone = alone && await git(top, ["-c", "core.quotePath=false", "apply", "--cached", "--whitespace=nowarn", "-"], { env, input: patchOf([f]) }).then(() => true, () => false);
         g.files.push(fs[0]!.path);
         if (alone) g.lines.push(...fs);
@@ -317,7 +320,7 @@ async function committable(e: HistoryEntry, to: (branch: string) => string): Pro
   if (e.review?.state !== "accepted") throw no("accept it before committing it");
   if (e.review.commits) throw no("it was already committed");
   const own = e.touched.filter((f) => f.own), left = own.filter((f) => f.fixed === "ignored").map((f) => f.path), tops = new Map<string, TouchedFile[]>();
-  const hand = own.filter((f) => !f.undo && f.fixed !== "ignored");
+  const hand = own.filter((f) => (!f.undo || f.fixed) && f.fixed !== "ignored");
   if (hand.length) throw no(`these files can only be committed by hand: ${hand.map((f) => f.path).join(", ")}`);
   for (const f of own) if (f.undo) {
     const inTop = /^diff --git a\/([^\n]*) b\/\1$/m.exec(f.undo.head)?.[1];
@@ -436,8 +439,8 @@ export function createHistory(folder: string, env: NodeJS.ProcessEnv = process.e
       const tops = [...new Set((await Promise.all([...new Set(folders)].map((f) => git(f, ["rev-parse", "--show-toplevel"]).then((x) => real(x.trim()), () => "")))).filter(Boolean))];
       const before = await Promise.all(tops.map((top, i) => picture(top, join(temp, String(i)))));
       return {
-        async end(edited) {
-          const root = real(cwd), own = new Map([...edited].map((p) => real(p)).map((p) => [toPosix(p), p]));
+        async end(edited, others = []) {
+          const root = real(cwd), own = new Map([...edited].map((p) => real(p)).map((p) => [toPosix(p), p])), foreign = new Set([...others].map((p) => toPosix(real(p))));
           const files: TouchedFile[] = [], commits: NewCommit[] = [];
           let compared = before.length > 0;
           try {
@@ -446,7 +449,8 @@ export function createHistory(folder: string, env: NodeJS.ProcessEnv = process.e
               try {
                 const after = await now(b.top, b.env);
                 for (const d of await difference(b, after)) {
-                  files.push(touched(root, b.top, d, own.delete(toPosix(join(b.top, d.path)))));
+                  const at = toPosix(join(b.top, d.path)), mine = own.delete(at);
+                  if (mine || !foreign.has(at)) files.push(touched(root, b.top, d, mine, foreign.has(at)));
                 }
                 if (after.head && after.head !== b.head) {
                   const log = await git(b.top, ["log", "--format=%H%x00%an%x00%s", `--since=@${Math.floor((t.started ?? t.created) / 1000)}`, b.head ? `${b.head}..${after.head}` : after.head]);

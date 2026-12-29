@@ -144,7 +144,7 @@ describe("drift batches", () => {
 
 describe("drift run", () => {
   it("one batch per repo, one after another in the brain: reindexes, redoes the drift and measures which problems are gone", async () => {
-    const r = await httpRequest("POST", "/api/agent/run", { type: "drift", problems: [BROKEN, HEALTH, WEBHOOK], provider: "claude-code", model: "sonnet" });
+    const r = await httpRequest("POST", "/api/agent/run", { type: "drift", problems: [BROKEN, HEALTH, WEBHOOK], provider: "claude-code", model: "sonnet", parallel: 1 });
     expect(r.status).toBe(200);
     expect((r.json["run"] as Tr)["type"]).toBe("drift");
     const { run: batch, jobs: jobs } = await waitBatch((r.json["run"] as Tr)["id"]);

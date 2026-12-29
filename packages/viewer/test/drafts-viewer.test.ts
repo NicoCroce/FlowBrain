@@ -227,7 +227,7 @@ describe("Drafts screen", () => {
     expect(v.panel()).toContain("≈ US$ 0.25");
     await v.touch({ "data-action": "request-all" });
     expect(v.calls.find((l) => l.url === "/api/agent/run")?.body).toEqual({
-      type: "draft", provider: "claude", model: "opus",
+      type: "draft", provider: "claude", model: "opus", parallel: 4,
       items: [{ brain: "tienda", feature: "feat-checkout", draft: "_drafts/product/feat-checkout.md", line: "- brain tienda · draft _drafts/product/feat-checkout.md (replaces product/feat-checkout.md) · the person asks: El resumen tiene que decir que se paga con tarjeta" }],
     });
     // A note already says its own: it is requested without writing anything.

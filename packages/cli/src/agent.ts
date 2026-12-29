@@ -4,13 +4,14 @@ import { spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { citedCase, endpointThatEnds, isInside, killChild, toPosix, spawnCommand, loadContext, DRIFT_CLOSING, parsePage, HOW_TO_RESOLVE_DRIFT, QueryError, specs, DRIFT_RULES, filesFidelity, fidelityPlan, TEST_REF, BreakSchema, type Break, type Brain, type Context, type FileFidelity, type GapKind, type Registry, type Signal } from "@flowbrain/core";
+import { citedCase, endpointThatEnds, isInside, killChild, toPosix, spawnCommand, loadContext, lockBrain, DRIFT_CLOSING, parsePage, HOW_TO_RESOLVE_DRIFT, QueryError, specs, DRIFT_RULES, filesFidelity, fidelityPlan, TEST_REF, BreakSchema, type Break, type Brain, type Context, type FileFidelity, type GapKind, type Registry, type Signal } from "@flowbrain/core";
 import { testCases } from "@flowbrain/parsers";
 import type { ViewerDrift } from "@flowbrain/viewer";
 import { compileDirWithViewer } from "@flowbrain/viewer";
 import { reviewedDraft } from "./drafts.js";
 import { rulesToReview } from "./rules-review.js";
 import { NEVER_INSTALL } from "./changes/tests-run.js";
+import { citedFiles, share, splitBatches } from "./batches.js";
 import { ruleChanges, rulesNow, type RuleChange, type RuleShot } from "./rule-changes.js";
 import { applyBrain, brainDrift, brainFidelity } from "./brains.js";
 import type { Edit } from "./editing.js";
@@ -30,11 +31,11 @@ export { ALLOWED_TOOLS, FORBIDDEN_TOOLS, eventSteps };
  * - a single request (`enqueue`): one at a time, in a queue;
  * - a batch (`enqueueRun`), of several kinds:
  *   - `test` (Specifications screen): rules to test. It is split by repo, the repos run in parallel and each
- *     one goes in batches of 10 to 15 rules, one after another. Each batch answers, rule by rule, one of four
+ *     one goes in batches of up to 15 rules, several at a time. Each batch answers, rule by rule, one of four
  *     outcomes and the server notes it in the pages (batches do not edit pages: two repos in parallel do not step on each other).
  *   - `assign` (Unassigned screen): files without a feature. The batches (up to 30 files of the same repo)
- *     edit the brain's `feat-*`/`lib-*` pages, so a brain's batches go one after another and the brains
- *     in parallel. When each batch finishes the server compiles the brain and measures which of its files are no longer
+ *     edit the brain's `feat-*`/`lib-*` pages, one brain apart from another. When each batch
+ *     finishes the server compiles the brain and measures which of its files are no longer
  *     unassigned: that is what the summary counts, not what the agent says.
  *   - `link` (Tests tab of a feature, dec. 366): what a feature does and no use case names, to join it to one that exists.
  *   - `review` (Specifications, dec. 437): rules whose code changed since they were written. It leaves the ones that hold, rewrites
@@ -42,17 +43,15 @@ export { ALLOWED_TOOLS, FORBIDDEN_TOOLS, eventSteps };
  *   - `group`, `write` and `fix` (Specifications screen, dec. 230): features whose loose rules are to be grouped
  *     into use cases, to which cases and rules are to be written, or cases marked as wrong and rules to
  *     fix. They edit the product pages of several brains at once (the same case carries the same id in each
- *     one), so the batches go one after another, with everything of the same feature together. When each batch finishes
+ *     one), so everything of the same feature goes together. When each batch finishes
  *     the server compiles its brains and looks in the pages at what got resolved (`resolved`) and what did not (`remain`).
  *   - `fidelity` (Fidelity screen, dec. 231): files with what they lack to reach 100. The batches (up to 10
- *     files of the same repo) declare in the brain's folder (`calls.yaml`, extractors, table pages), so
- *     a brain's batches go one after another and the brains in parallel. When each batch finishes the server
- *     reindexes the brain and measures which of the requested gaps are gone (`completed`) and which remain (`pending`).
+ *     files of the same repo) declare in the brain's folder (`calls.yaml`, extractors, table pages), one
+ *     brain apart from another. When each batch finishes the server reindexes the brain and measures which of the requested gaps are gone (`completed`) and which remain (`pending`).
  *   - `drift` (Contracts screen, dec. 232): drift problems (calls nobody serves or with several
  *     candidates, endpoints nobody calls, fields that do not match). The batches (up to 10 problems of the same repo)
  *     fix the call in the repo's code or declare its target in `calls.yaml`, and what they propose deleting they
- *     leave in a note (they never delete). A brain's batches go one after another; the brains, in parallel. When each
- *     batch finishes the server reindexes the brain, redoes its drift and measures which problems are gone (`fixed`).
+ *     leave in a note (they never delete). When each batch finishes the server reindexes the brain, redoes its drift and measures which problems are gone (`fixed`).
  *   - `feature` (Features screen, dec. 233): features without a business name or description, or
  *     a brain with none to propose them to (item without `feature`). They go like the Specifications ones (same
  *     batch engine), but with the `flowbrain features --guide` guide and writing ONLY drafts in
@@ -63,9 +62,10 @@ export { ALLOWED_TOOLS, FORBIDDEN_TOOLS, eventSteps };
  *     (it never promotes: a person accepts it). Resolved is the draft that changed since the batch started (a note:
  *     also if it is no longer there).
  *   - `code` (tests of a change): lines of code a person selected, with what they want changed. The batches write the repo's
- *     code in the person's own checkout, one after another, and only while the branch they were looking at is the active one:
+ *     code in the person's own checkout, and only while the branch they were looking at is the active one:
  *     it is checked before each batch. Done is a request whose code changed and the agent did not leave pending.
- *   In all of them, a batch that fails does not stop the others, and the whole batch run or a single batch can be cancelled. When each
+ *   In all of them several batches work at the same time (`parallel`, dec. 439) but never two that touch the same file or the
+ *   same feature (`batches.ts`), also between two requests: that one waits (`waits`). A batch that fails does not stop the others, and the whole batch run or a single batch can be cancelled. When each
  *   batch finishes, it says how each item ended, the same for all types (`outcomes`, dec. 235): resolved with what changed,
  *   or not, with the reason (what the server measured and what the agent said in its `flowbrain-pending` block).
  */
@@ -552,6 +552,8 @@ export interface Job {
   run?: string;
   repo?: string;
   batch?: { n: number; of: number };
+  /** A queued batch that waits because it touches the same as one that is working: which one, if it is of the same run. */
+  waits?: { batch?: number };
   /** The rules requested of it (batch of a run). */
   rules?: Array<{ brain: string; feature: string; rule: string }>;
   /** What it resolved for each rule, already noted in the pages. */
@@ -760,6 +762,8 @@ export interface Run {
   changed?: RuleChange[];
   /** Another request was working at the same time: some of those changes may be its own. */
   shared?: true;
+  /** How many batches work at the same time in each repo. */
+  parallel?: number;
   /** It left tests that had not been run: they were run again by themselves, or why not. */
   tests?: TestsAgain;
 }
@@ -779,6 +783,9 @@ export interface VisibleProvider {
 const MAX_STEPS = 300;
 const MAX_JOBS = 400;
 const BATCH_MAX = 15;
+/** Batches that work at the same time in each repo (or brain, if they write in its folder), if the request does not say how many. */
+export const PARALLEL = 4;
+export const MAX_PARALLEL = 8;
 /** Files per batch of an `assign` run: reading and deciding on a file costs less than testing a rule. */
 export const MAX_ASSIGN_BATCH = 30;
 /** Files per batch of a `fidelity` run: each gap asks to open the code at its line and declare what is read. */
@@ -794,11 +801,6 @@ export const MAX_CODE_BATCH = 6;
  * reads its screens and endpoints (not its tests); proposing those of a whole brain goes alone in its batch.
  */
 export const MAX_PAGES_BATCH: Readonly<Record<PageType, number>> = { group: 8, link: 4, write: 3, fix: 10, review: 10, feature: 5, draft: 8 };
-
-/** How many each batch carries: as even as possible and never more than `max` (15 rules, or 30 files). */
-export function batchSize(n: number, max = BATCH_MAX): number {
-  return Math.ceil(n / Math.max(1, Math.ceil(n / max)));
-}
 
 /** The text the agent receives: the request type's guide, with the request in place of `$ARGUMENTS`. */
 export function requestHints(type: RequestType, request: string): string {
@@ -827,6 +829,18 @@ export function batchRequest(rules: RequestRule[], repo: string, n: number, tota
     "",
     ...rules.map((r) => r.line),
   ].join("\n");
+}
+
+/** What a batch is told when others may be working next to it: what is theirs, and how to write what they all share. */
+export function besides(type: RequestType, parallel: number): string {
+  if (parallel < 2) return "";
+  const code = type === "test" || type === "code" || type === "repair" || type === "drift", shared = type === "assign" || type === "fidelity" || type === "drift";
+  return `\n\nOther agents may be working right now on other items of this project, in this same folder. Do only yours. ${[
+    ...(code ? [`Run the tests, the linter and the formatter only on the files you write, never on the whole repo.`] : []),
+    ...(shared ? [`${type === "assign" ? "The pages" : "`calls.yaml`, the extractors and the notes"} are shared with them: read the file again right before each edit, change only your own entries with a small edit, and never write the whole file.`] : []),
+    ...(!code || shared ? ["If the brain does not compile because of a page or a declaration you did not write, wait a moment and try again."] : []),
+    "A file you did not write that changes or fails is theirs: leave it as it is.",
+  ].join(" ")}`;
 }
 
 /** The request of an `assign` batch: the files of a repo, with their recommendation. The agent edits the pages. */
@@ -1121,10 +1135,10 @@ export interface Agent {
   notes(): AgentNote[];
   enqueue(p: { type: RequestType; request: string; label: string; brains: string[]; provider?: string; model?: string }): Job;
   /**
-   * `test`: splits the rules by repo (in parallel) and each repo into batches. `assign` and `fidelity`: the files by
-   * brain (in parallel) and by repo, in batches. `group`, `write` and `fix`: the items in batches, one after another.
+   * Splits the items in batches: by repo; `assign`, `fidelity` and `drift`, by brain and repo; those that write pages, by
+   * feature. In each repo (or brain; the pages, in all) `parallel` work at the same time.
    */
-  enqueueRun(p: ({ type?: "test"; rules: RequestRule[] } | { type: "assign"; files: RequestFile[] } | { type: "fidelity"; files: FidelityFile[] } | { type: "drift"; problems: DriftProblem[] } | { type: "code"; items: CodeItem[] } | { type: "repair"; items: RepairItem[] } | { type: PageType; items: PageItem[] }) & { provider?: string; model?: string }): { run: Run; jobs: Job[] };
+  enqueueRun(p: ({ type?: "test"; rules: RequestRule[] } | { type: "assign"; files: RequestFile[] } | { type: "fidelity"; files: FidelityFile[] } | { type: "drift"; problems: DriftProblem[] } | { type: "code"; items: CodeItem[] } | { type: "repair"; items: RepairItem[] } | { type: PageType; items: PageItem[] }) & { provider?: string; model?: string; parallel?: number }): { run: Run; jobs: Job[] };
   list(): Job[];
   runs(): Run[];
   cancel(id: string): Job | null;
@@ -1205,7 +1219,6 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
   const batches: Run[] = [];
   const processes = new Map<string, ChildProcess>();
   const adapterOf = new Map<string, AgentAdapter>();
-  let running = false;
 
   const live = (t: Job) => t.status === "queued" || t.status === "running";
   function prune() {
@@ -1251,6 +1264,63 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     if (!signedOut.has(t.id) || outcomes.some((x) => x.resolved)) t.outcomes = outcomes;
   }
 
+  /** The jobs that wait for their turn and those that work, of every request: two of them do not step on each other either. */
+  interface Turn { t: Job; /** Where at most `parallel` work at the same time. */ place: string; touches: ReadonlySet<string>; parallel: number; run(): Promise<void>; done(): void }
+  const turns: Turn[] = [], working = new Set<Turn>();
+  function advance() {
+    for (const x of [...turns]) {
+      const by = [...working].find((y) => share(x.touches, y.touches));
+      if (x.t.status !== "cancelled") {
+        if (by) x.t.waits = by.t.run === x.t.run && by.t.batch && by.t.repo === x.t.repo ? { batch: by.t.batch.n } : {};
+        else delete x.t.waits;
+        if (by || [...working].filter((y) => y.place === x.place).length >= x.parallel) continue;
+      }
+      turns.splice(turns.indexOf(x), 1);
+      if (x.t.status === "cancelled" || withoutBudget(x.t) || withoutSession(x.t)) {
+        x.done();
+        continue;
+      }
+      working.add(x);
+      void kept(x.t, x.run).catch(() => {}).finally(() => {
+        working.delete(x);
+        x.done();
+        advance();
+      });
+    }
+  }
+  /** Runs these jobs, each in its turn, and waits for all of them. */
+  async function inTurns(ts: Array<Omit<Turn, "done">>): Promise<void> {
+    const all = ts.map((x) => new Promise<void>((done) => turns.push({ ...x, done })));
+    advance();
+    await Promise.all(all);
+  }
+
+  /**
+   * Compiling or reindexing to measure what a batch left: one at a time. With other agents writing in the same folder, it may
+   * fail for something of theirs that is half written: it is tried again before saying that it is this batch's.
+   */
+  let measuring: Promise<unknown> = Promise.resolve();
+  function measured<T>(f: () => Promise<T>): Promise<T> {
+    const go = async () => {
+      for (let left = 5; ; left--) {
+        try {
+          return await f();
+        } catch (e) {
+          if (!left || !writers.size) throw e;
+          await new Promise((ok) => setTimeout(ok, 2000));
+        }
+      }
+    };
+    const r = measuring.then(go, go);
+    measuring = r.catch(() => undefined);
+    return r;
+  }
+  /** Under the brain's lock: an agent may be compiling it at the same time. */
+  const compiled = async (root: string) => {
+    const release = await lockBrain(root, 20 * 60_000);
+    await compileDirWithViewer(root).finally(release);
+  };
+
   const liveIds = () => new Set(jobs.filter(live).map((t) => t.id));
   /** Runs it and keeps it with its outcome, whatever happens. */
   const kept = async (t: Job, f: () => Promise<void>) => {
@@ -1261,17 +1331,14 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     }
   };
 
-  function next() {
-    if (running) return;
-    const t = jobs.find((x) => x.status === "queued" && !x.run);
-    if (!t) return;
-    if (withoutSession(t)) return next();
-    running = true;
-    void kept(t, () => run(t, {})).finally(() => {
-      running = false;
-      next();
-    });
+  /** A single request waits only for another one about the same brains. */
+  function next(t: Job) {
+    void inTurns([{ t, place: "single", touches: new Set(t.brains.map((b) => `single ${b}`)), parallel: PARALLEL, run: () => run(t, {}) }]);
   }
+
+  /** What each agent that is working said it edits, and the ones that worked at some point at the same time as it. */
+  interface Writer { repos: string[]; edited: Set<string>; peers: Set<Writer> }
+  const writers = new Set<Writer>();
 
   /** Runs a job's agent. `onlyRepo`: the path of the repo whose changes are counted (a batch of a run). */
   async function launch(t: Job, onlyRepo?: string) {
@@ -1288,7 +1355,13 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     const request = onlyRepo && t.repo ? `${t.request.trim()}\n\n${whereIsRepo(t.repo, onlyRepo, cwd)}` : t.request;
     const { command: command, args, stdin, env, chat } = a.build({ prompt: requestHints(t.type, request), ...(t.model ? { model: t.model } : {}), cwd, extraFolders: outside, ...requestPermissions(t.type, roots, t.type === "test" ? repos.map((r) => resolve(r)) : onlyRepo ? [resolve(onlyRepo)] : []) });
     // Before the agent starts: what is already changed is not its doing.
-    const edited = new Set<string>(), trace = await options.history?.begin(t, cwd, [cwd, ...all]);
+    const edited = new Set<string>(), me: Writer = { repos, edited, peers: new Set(writers) };
+    for (const x of writers) x.peers.add(me);
+    writers.add(me);
+    const trace = await Promise.resolve(options.history?.begin(t, cwd, [cwd, ...all])).catch((e: unknown) => {
+      writers.delete(me);
+      throw e;
+    });
     // Cancelled while it was being prepared.
     if ((t.status as Job["status"]) !== "cancelled") await new Promise<void>((ready) => {
       const p = spawnCommand(command, args, { cwd, stdio: [stdin === undefined && !chat ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, ...NEVER_INSTALL, ...env, FLOWBRAIN_ROOT: reg.folder, FLOWBRAIN_AGENT: "1" } });
@@ -1368,12 +1441,18 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
         }
         ready();
       });
+    }).catch((e: unknown) => {
+      writers.delete(me);
+      throw e;
     });
-    const seen = (await trace?.end(edited).catch(() => null)) ?? null;
+    const seen = (await trace?.end(edited, [...me.peers].flatMap((x) => [...x.edited])).catch(() => null)) ?? null;
+    writers.delete(me);
     for (const r of repos) {
       if (seen) {
         // By what each file had before and has now: one that was already uncommitted and it edited again is here too.
-        const at = toPosix(relative(cwd, r)), files = seen.map((f) => f.path).filter((f) => !at || f.startsWith(`${at}/`)).map((f) => (at ? f.slice(at.length + 1) : f)).sort();
+        // With another agent in the same repo, what nobody said they edit may be of either one.
+        const alone = ![...me.peers].some((x) => x.repos.includes(r));
+        const at = toPosix(relative(cwd, r)), files = seen.filter((f) => f.own || alone).map((f) => f.path).filter((f) => !at || f.startsWith(`${at}/`)).map((f) => (at ? f.slice(at.length + 1) : f)).sort();
         if (files.length) t.changes.push({ repo: at || r, files });
         continue;
       }
@@ -1392,7 +1471,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       const c = reg.brain(name);
       if (!c) continue;
       try {
-        await compileDirWithViewer(c.root);
+        await measured(() => compiled(c.root));
       } catch (e) {
         t.error = `${t.error ? `${t.error}. ` : ""}${name} does not compile: ${(e as Error).message.split("\n")[0]}`;
       }
@@ -1489,8 +1568,10 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
         const c = reg.brain(name);
         if (!c) continue;
         try {
-          await compileDirWithViewer(c.root);
-          const remain = new Set(filesFidelity(await loadContext(c.root)).unassigned.map((a) => a.file));
+          const remain = await measured(async () => {
+            await compiled(c.root);
+            return new Set(filesFidelity(await loadContext(c.root)).unassigned.map((a) => a.file));
+          });
           const theirs = (t.files ?? []).filter((a) => a.brain === name);
           t.assigned = [...(t.assigned ?? []), ...theirs.filter((a) => !remain.has(a.file))];
           t.follow = [...(t.follow ?? []), ...theirs.filter((a) => remain.has(a.file))];
@@ -1545,12 +1626,14 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
         }
         await noteEnds(t, c, theirs);
         try {
-          if (options.reindex) await options.reindex(name);
-          else await applyBrain(c);
-          // Like the viewer measured it: with the other brains and what a person answered. Alone, a call nobody serves counted as resolved.
-          const measured = new Map(((await brainFidelity(reg, name)) ?? filesFidelity(await loadContext(c.root))).files.map((a) => [a.file, a]));
+          const now = await measured(async () => {
+            if (options.reindex) await options.reindex(name);
+            else await applyBrain(c);
+            // Like the viewer measured it: with the other brains and what a person answered. Alone, a call nobody serves counted as resolved.
+            return new Map(((await brainFidelity(reg, name)) ?? filesFidelity(await loadContext(c.root))).files.map((a) => [a.file, a]));
+          });
           for (const a of theirs) {
-            const m = measured.get(a.file);
+            const m = now.get(a.file);
             (resolvedFidelity(m, a) ? (t.completed ??= []) : (t.pending ??= [])).push({ brain: a.brain, file: a.file, score: m ? m.score : null });
           }
         } catch (e) {
@@ -1584,9 +1667,11 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
           continue;
         }
         try {
-          if (options.reindex) await options.reindex(name);
-          else await applyBrain(c);
-          const d = await (options.drift ?? ((n: string) => brainDrift(reg, n)))(name);
+          const d = await measured(async () => {
+            if (options.reindex) await options.reindex(name);
+            else await applyBrain(c);
+            return (options.drift ?? ((n: string) => brainDrift(reg, n)))(name);
+          });
           const remain = d ? driftKeys(name, d) : null;
           for (const p of theirs) (remain && !remain.has(driftKey(p)) ? (t.fixed ??= []) : (t.persist ??= [])).push(p);
         } catch (e) {
@@ -1648,8 +1733,10 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
             for (const x of theirs) ((await resolvedInDraft(c.root, x, (t.started ?? 0) - 1000)) ? (t.resolved ??= []) : (t.remain ??= [])).push(x);
             continue;
           }
-          await compileDirWithViewer(c.root);
-          const ctx = await loadContext(c.root);
+          const ctx = await measured(async () => {
+            await compiled(c.root);
+            return loadContext(c.root);
+          });
           if (t.type === "review") {
             const said = agentExplained(t.result), left = agentPending(t.result);
             const done = theirs.filter((x) => said.has(`${x.feature}/${x.rule}`) && !left.has(`${x.feature}/${x.rule}`));
@@ -1673,11 +1760,11 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     if ((t.status as Job["status"]) !== "cancelled") t.status = t.error && !t.resolved?.length ? "failure" : "finished";
   }
 
-  /** A group, write or fix run: batches per feature, one after another (they edit pages of several brains). */
-  function enqueuePagesBatch(type: PageType, items: PageItem[], chosen: { to: AgentAdapter; model: string | undefined }): { run: Run; jobs: Job[] } {
+  /** A group, write or fix run: batches per feature (they edit pages of several brains). */
+  function enqueuePagesBatch(type: PageType, items: PageItem[], chosen: { to: AgentAdapter; model: string | undefined }, parallel: number): { run: Run; jobs: Job[] } {
     const { to: a, model: model } = chosen;
     const brains = [...new Set(items.map((x) => x.brain))];
-    const batch: Run = { id: randomBytes(6).toString("hex"), type: type, created: Date.now(), brains: brains, status: "running" };
+    const batch: Run = { id: randomBytes(6).toString("hex"), type: type, created: Date.now(), brains: brains, status: "running", parallel };
     batches.push(batch);
     follow(batch);
     const parts = pageBatches(items, MAX_PAGES_BATCH[type]);
@@ -1697,7 +1784,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       const t = fresh({
         type: type, provider: a.id, ...(model ? { model: model } : {}), run: batch.id, repo, batch: { n, of: totalBatches },
         label: `${totalBatches > 1 ? `Batch ${n} of ${totalBatches} · ` : ""}${summarize(part)}`,
-        request: pagesBatchRequest(type, part, n, totalBatches) + personContext(part, pageRef), ...askedOf(part, pageRef), brains: [...new Set(part.map((x) => x.brain))],
+        request: pagesBatchRequest(type, part, n, totalBatches) + besides(type, parallel) + personContext(part, pageRef), ...askedOf(part, pageRef), brains: [...new Set(part.map((x) => x.brain))],
         items: part.map(({ line: _, ...x }) => x),
       });
       adapterOf.set(t.id, a);
@@ -1706,7 +1793,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     });
     prune();
     void (async () => {
-      for (const t of facts) if (t.status !== "cancelled" && !withoutBudget(t) && !withoutSession(t)) await kept(t, () => runPagesBatch(t as Job & { type: PageType }));
+      await inTurns(facts.map((t, i) => ({ t, place: "pages", touches: new Set(parts[i]!.map((x) => (x.feature ? `page ${x.feature}` : `features of ${x.brain}`))), parallel, run: () => runPagesBatch(t as Job & { type: PageType }) })));
       await finishBatch(batch);
     })();
     return { run: batch, jobs: facts };
@@ -1734,7 +1821,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       // What a failure needed may be anywhere: it is done if the agent changed something and did not leave it pending.
       for (const x of repairs) if (others.length && !pending.has(repairRef(repairs, x))) t.changed.push({ id: x.id, files: others });
       if (t.changes.length || t.changed.length) for (const name of t.brains) {
-        if (options.reindex) await options.reindex(name).catch((e: Error) => { t.error = `${name} could not be reindexed: ${e.message.split("\n")[0]}`; });
+        if (options.reindex) await measured(() => options.reindex!(name)).catch((e: Error) => { t.error = `${name} could not be reindexed: ${e.message.split("\n")[0]}`; });
       }
     } catch (e) {
       t.error = `${t.error ? `${t.error}. ` : ""}${(e as Error).message}`;
@@ -1744,36 +1831,41 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     if ((t.status as Job["status"]) !== "cancelled") t.status = t.error && !t.changed?.length ? "failure" : "finished";
   }
 
-  /** A `code` run: batches per repo, one after another (they are the person's own files). */
-  function enqueueCodeRun(asked: { type: "code"; items: CodeItem[] } | { type: "repair"; items: RepairItem[] }, chosen: { to: AgentAdapter; model: string | undefined }): { run: Run; jobs: Job[] } {
+  /** A `code` run: batches per repo. What a failure needs is not known until it is read: by the file it points to and its tests. */
+  function enqueueCodeRun(asked: { type: "code"; items: CodeItem[] } | { type: "repair"; items: RepairItem[] }, chosen: { to: AgentAdapter; model: string | undefined }, parallel: number): { run: Run; jobs: Job[] } {
     const { to: a, model } = chosen, { type } = asked, items: Array<CodeItem | RepairItem> = asked.items;
     const repoOf = (x: CodeItem | RepairItem) => ("repo" in x ? x.repo : x.file.split(":")[0]!);
-    const batch: Run = { id: randomBytes(6).toString("hex"), type, created: Date.now(), brains: [...new Set(items.map((x) => x.brain))], status: "running" };
+    const batch: Run = { id: randomBytes(6).toString("hex"), type, created: Date.now(), brains: [...new Set(items.map((x) => x.brain))], status: "running", parallel };
     batches.push(batch);
     follow(batch);
     const groups = new Map<string, Array<CodeItem | RepairItem>>();
     for (const x of items) { const k = `${x.brain}\u0000${repoOf(x)}\u0000${x.branch}`; groups.set(k, [...(groups.get(k) ?? []), x]); }
-    const facts: Job[] = [];
+    const facts: Job[] = [], touched = new Map<Job, ReadonlySet<string>>();
+    const touches = (x: CodeItem | RepairItem) => ("file" in x ? [x.file] : [...(x.where ? [x.where.replace(/:\d+(?::\d+)?$/, "")] : []), ...x.tests.map((t) => t.split("::")[0]!)].map((f) => `${x.clone} ${f}`));
     for (const xs of groups.values()) {
-      const repo = repoOf(xs[0]!), size = batchSize(xs.length, MAX_CODE_BATCH), totalBatches = Math.ceil(xs.length / size);
+      const repo = repoOf(xs[0]!), parts = splitBatches(xs, MAX_CODE_BATCH, touches), totalBatches = parts.length;
       for (let n = 1; n <= totalBatches; n++) {
-        const part = xs.slice((n - 1) * size, n * size);
+        const part = parts[n - 1]!.items;
         const t = fresh({
           type, provider: a.id, ...(model ? { model } : {}), run: batch.id, repo, batch: { n, of: totalBatches },
           label: `${repo}${totalBatches > 1 ? ` · batch ${n} of ${totalBatches}` : ""} · ${part.length} ${type === "repair" ? (part.length === 1 ? "failure" : "failures") : part.length === 1 ? "change" : "changes"}`,
           brains: [xs[0]!.brain],
-          ...(type === "repair" ? { request: repairBatchRequest(part as RepairItem[], repo, n, totalBatches) + personContext(part as RepairItem[], (x) => repairRef(part as RepairItem[], x)), repairs: part as RepairItem[], ...askedOf(part as RepairItem[], (x) => x.where ?? x.tests[0] ?? x.id) } : { request: codeBatchRequest(part as CodeItem[], repo, n, totalBatches), code: part as CodeItem[], ...askedOf(part as CodeItem[], (x) => `${x.file}#L${x.from}${x.to > x.from ? `-L${x.to}` : ""}: ${x.note}`) }),
+          ...(type === "repair" ? { request: repairBatchRequest(part as RepairItem[], repo, n, totalBatches) + besides(type, parallel) + personContext(part as RepairItem[], (x) => repairRef(part as RepairItem[], x)), repairs: part as RepairItem[], ...askedOf(part as RepairItem[], (x) => x.where ?? x.tests[0] ?? x.id) } : { request: codeBatchRequest(part as CodeItem[], repo, n, totalBatches) + besides(type, parallel), code: part as CodeItem[], ...askedOf(part as CodeItem[], (x) => `${x.file}#L${x.from}${x.to > x.from ? `-L${x.to}` : ""}: ${x.note}`) }),
         });
         adapterOf.set(t.id, a);
         jobs.push(t);
         facts.push(t);
+        touched.set(t, parts[n - 1]!.touches);
       }
     }
     prune();
     void (async () => {
       const reg = await registry();
       const pathOf = folderOfRepo(reg);
-      for (const t of facts) if (t.status !== "cancelled" && !withoutBudget(t) && !withoutSession(t)) { const path = await pathOf(t.repo!, t.brains[0]); await kept(t, () => runCodeBatch(t, path)); }
+      await inTurns(facts.map((t) => ({ t, place: `repo ${t.repo}`, touches: touched.get(t)!, parallel, run: async () => {
+        const path = await pathOf(t.repo!, t.brains[0]);
+        if (t.status !== "cancelled") await runCodeBatch(t, path);
+      } })));
       await finishBatch(batch);
     })();
     return { run: batch, jobs: facts };
@@ -1810,10 +1902,10 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     l.status = "reindexing";
     for (const c of l.brains) {
       try {
-        if (options.reindex) await options.reindex(c);
+        if (options.reindex) await measured(() => options.reindex!(c));
         else {
           const brain = (await registry()).brain(c);
-          if (brain) await compileDirWithViewer(brain.root);
+          if (brain) await measured(() => compiled(brain.root));
         }
       } catch (e) {
         l.error = `${l.error ? `${l.error}. ` : ""}Could not update ${c}: ${(e as Error).message.split("\n")[0]}`;
@@ -1837,20 +1929,21 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       adapterOf.set(t.id, a);
       jobs.push(t);
       prune();
-      next();
+      next(t);
       return t;
     },
     enqueueRun(p) {
       const no = notAvailable();
       if (no) throw new Error(no);
+      const parallel = p.parallel ?? PARALLEL;
       if (isPageType(p.type)) {
         const q = p as { type: PageType; items: PageItem[] };
         if (!q.items.length) throw new QueryError("invalid_parameter", "there is nothing to request");
-        return enqueuePagesBatch(q.type, q.items, choose(p.provider, p.model));
+        return enqueuePagesBatch(q.type, q.items, choose(p.provider, p.model), parallel);
       }
       if (p.type === "code" || p.type === "repair") {
         if (!p.items.length) throw new QueryError("invalid_parameter", "there is nothing to request");
-        return enqueueCodeRun(p, choose(p.provider, p.model));
+        return enqueueCodeRun(p, choose(p.provider, p.model), parallel);
       }
       const type = p.type === "assign" || p.type === "fidelity" || p.type === "drift" ? p.type : "test";
       // assign, fidelity and drift: things of one brain, which write in its folder.
@@ -1862,72 +1955,69 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       if (!items.length) throw new QueryError("invalid_parameter", type === "drift" ? "there are no problems to request" : byBrain ? "there are no files to request" : "there are no rules to request");
       const { to: a, model: model } = choose(p.provider, p.model);
       const brains = [...new Set(items.map((r) => r.brain))];
-      const batch: Run = { id: randomBytes(6).toString("hex"), type: type, created: Date.now(), brains: brains, status: "running" };
+      const batch: Run = { id: randomBytes(6).toString("hex"), type: type, created: Date.now(), brains: brains, status: "running", parallel };
       batches.push(batch);
-    follow(batch);
-      // Each chain runs its batches one at a time; the chains, in parallel. Tests: one chain per repo (the batches do not edit
-      // pages). Assign and fidelity: one per brain (the batches write in its folder), with the batches built per repo.
+      follow(batch);
+      // Tests write in their repo and do not edit pages. The others write in the brain's folder, with the batches built per repo.
       const repoOf = (r: Item) => r.repo ?? `brain ${r.brain}`;
-      const chainOf = (r: Item) => (byBrain ? `brain ${r.brain}` : repoOf(r));
-      const groups = new Map<string, { chain: string; repo: string; brain: string; xs: typeof items }>();
+      const placeOf = (r: Item) => (byBrain ? `brain ${r.brain}` : `repo ${repoOf(r)}`);
+      // The page of the feature it was recommended for is where a file most likely ends up.
+      const touches = (r: Item) => (type === "test" ? citedFiles(r as RequestRule) : type === "drift" ? [(r as DriftProblem).ev.replace(/#.*$/, "")]
+        : [(r as RequestFile).file, ...(type === "assign" ? [...((r as RequestFile).line.match(/\brecommended ([\w.-]+)/) ?? []).slice(1)].map((f) => `page ${f}`) : [])]);
+      const groups = new Map<string, { place: string; repo: string; brain: string; xs: typeof items }>();
       for (const r of items) {
-        const k = `${chainOf(r)}\u0000${repoOf(r)}`;
-        if (!groups.has(k)) groups.set(k, { chain: chainOf(r), repo: repoOf(r), brain: r.brain, xs: [] });
+        const k = `${placeOf(r)}\u0000${repoOf(r)}`;
+        if (!groups.has(k)) groups.set(k, { place: placeOf(r), repo: repoOf(r), brain: r.brain, xs: [] });
         groups.get(k)!.xs.push(r);
       }
       const facts: Job[] = [];
-      const chains = new Map<string, Array<{ t: Job; repo: string }>>();
+      const waiting: Array<{ t: Job; repo: string; place: string; touches: ReadonlySet<string> }> = [];
       for (const g of groups.values()) {
-        const size = batchSize(g.xs.length, type === "assign" ? MAX_ASSIGN_BATCH : type === "fidelity" ? MAX_FIDELITY_BATCH : type === "drift" ? MAX_DRIFT_BATCH : BATCH_MAX);
-        const totalBatches = Math.ceil(g.xs.length / size);
+        const parts = splitBatches(g.xs, type === "assign" ? MAX_ASSIGN_BATCH : type === "fidelity" ? MAX_FIDELITY_BATCH : type === "drift" ? MAX_DRIFT_BATCH : BATCH_MAX, touches);
+        const totalBatches = parts.length;
         for (let n = 1; n <= totalBatches; n++) {
-          const part = g.xs.slice((n - 1) * size, n * size);
+          const part = parts[n - 1]!.items;
           const base = { provider: a.id, ...(model ? { model: model } : {}), run: batch.id, repo: g.repo, batch: { n, of: totalBatches } };
           const t = type === "drift"
             ? fresh({
               ...base, type: "drift", label: `${g.repo}${totalBatches > 1 ? ` · batch ${n} of ${totalBatches}` : ""} · ${part.length} ${part.length === 1 ? "problem" : "problems"}`,
-              request: driftBatchRequest(part as DriftProblem[], g.repo, g.brain, n, totalBatches) + personContext(part as DriftProblem[], (x) => x.ev), ...askedOf(part as DriftProblem[], (x) => `${x.endpoint ?? x.call} · ${x.ev}`), brains: [g.brain],
+              request: driftBatchRequest(part as DriftProblem[], g.repo, g.brain, n, totalBatches) + besides(type, parallel) + personContext(part as DriftProblem[], (x) => x.ev), ...askedOf(part as DriftProblem[], (x) => `${x.endpoint ?? x.call} · ${x.ev}`), brains: [g.brain],
               problems: (part as Array<DriftProblem & { repo?: string }>).map(({ repo: _, ...x }) => x),
             })
             : type === "fidelity"
             ? fresh({
               ...base, type: "fidelity", label: `${g.repo}${totalBatches > 1 ? ` · batch ${n} of ${totalBatches}` : ""} · ${part.length} ${part.length === 1 ? "file" : "files"}`,
-              request: fidelityBatchRequest(part as FidelityFile[], g.repo, g.brain, n, totalBatches) + personContext(part as FidelityFile[], (x) => x.file), ...askedOf(part as FidelityFile[], (x) => x.file), brains: [g.brain],
+              request: fidelityBatchRequest(part as FidelityFile[], g.repo, g.brain, n, totalBatches) + besides(type, parallel) + personContext(part as FidelityFile[], (x) => x.file), ...askedOf(part as FidelityFile[], (x) => x.file), brains: [g.brain],
               files: (part as FidelityFile[]).map((x) => ({ brain: x.brain, file: x.file })),
             })
             : type === "assign"
             ? fresh({
               ...base, type: "assign", label: `${g.repo}${totalBatches > 1 ? ` · batch ${n} of ${totalBatches}` : ""} · ${part.length} ${part.length === 1 ? "file" : "files"}`,
-              request: assignBatchRequest(part as RequestFile[], g.repo, g.brain, n, totalBatches) + personContext(part as RequestFile[], (x) => x.file), ...askedOf(part as RequestFile[], (x) => x.file), brains: [g.brain],
+              request: assignBatchRequest(part as RequestFile[], g.repo, g.brain, n, totalBatches) + besides(type, parallel) + personContext(part as RequestFile[], (x) => x.file), ...askedOf(part as RequestFile[], (x) => x.file), brains: [g.brain],
               files: (part as RequestFile[]).map((x) => ({ brain: x.brain, file: x.file })),
             })
             : fresh({
               ...base, type: "test", label: `${g.repo}${totalBatches > 1 ? ` · batch ${n} of ${totalBatches}` : ""} · ${part.length} ${part.length === 1 ? "rule" : "rules"}`,
-              request: batchRequest(part as RequestRule[], g.repo, n, totalBatches) + personContext(part as RequestRule[], (r) => `brain ${r.brain} · ${r.feature} · rule ${r.rule}`), ...askedOf(part as RequestRule[], (r) => `${r.brain} · ${r.feature} · ${r.rule}`), brains: [...new Set(part.map((r) => r.brain))],
+              request: batchRequest(part as RequestRule[], g.repo, n, totalBatches) + besides(type, parallel) + personContext(part as RequestRule[], (r) => `brain ${r.brain} · ${r.feature} · rule ${r.rule}`), ...askedOf(part as RequestRule[], (r) => `${r.brain} · ${r.feature} · ${r.rule}`), brains: [...new Set(part.map((r) => r.brain))],
               rules: (part as RequestRule[]).map((r) => ({ brain: r.brain, feature: r.feature, rule: r.rule })),
             });
           adapterOf.set(t.id, a);
           if (type === "fidelity") fidelityRequest.set(t.id, part as FidelityFile[]);
           jobs.push(t);
           facts.push(t);
-          chains.set(g.chain, [...(chains.get(g.chain) ?? []), { t, repo: g.repo }]);
+          waiting.push({ t, repo: g.repo, place: g.place, touches: parts[n - 1]!.touches });
         }
       }
       prune();
-      // Within a chain, one batch after another (two agents in the same repo, or on the same pages, would step on each other).
       void (async () => {
         const reg = await registry();
         const pathOf = folderOfRepo(reg);
-        await Promise.all([...chains.values()].map(async (ts) => {
-          for (const { t, repo } of ts) {
-            if (t.status === "cancelled" || withoutBudget(t) || withoutSession(t)) {
-              fidelityRequest.delete(t.id);
-              continue;
-            }
-            const path = await pathOf(repo, t.brains[0]);
-            await kept(t, () => (type === "drift" ? runDriftBatch(t, path) : type === "fidelity" ? runFidelityBatch(t, path) : type === "assign" ? runAssignBatch(t, path) : runBatch(t, path)));
-          }
-        }));
+        await inTurns(waiting.map(({ t, repo, place, touches }) => ({ t, place, touches, parallel, run: async () => {
+          const path = await pathOf(repo, t.brains[0]);
+          if (t.status !== "cancelled") await (type === "drift" ? runDriftBatch(t, path) : type === "fidelity" ? runFidelityBatch(t, path) : type === "assign" ? runAssignBatch(t, path) : runBatch(t, path));
+        } })));
+        // Those cancelled before their turn.
+        for (const { t } of waiting) fidelityRequest.delete(t.id);
         await finishBatch(batch);
       })();
       return { run: batch, jobs: facts };
@@ -1953,6 +2043,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       t.status = "cancelled";
       t.finished = Date.now();
       if (p) killChild(p);
+      advance();
       return t;
     },
     cancelRun(id) {

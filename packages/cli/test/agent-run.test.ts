@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readRegistry } from "@flowbrain/core";
-import { createAgent, extractResults, batchSize } from "../src/agent.js";
+import { createAgent, extractResults } from "../src/agent.js";
+import { splitBatches } from "../src/batches.js";
 import { edit } from "../src/editing.js";
 import { execute } from "../src/main.js";
 import { claudeCode } from "../src/providers.js";
@@ -116,7 +117,7 @@ afterAll(async () => {
 
 describe("batches", () => {
   it("splits as evenly as possible, without exceeding 15", () => {
-    expect([1, 10, 15, 16, 20, 30, 31, 45].map((n) => batchSize(n))).toEqual([1, 10, 15, 8, 10, 15, 11, 15]);
+    expect([1, 10, 15, 16, 20, 30, 31, 45].map((n) => splitBatches(Array.from({ length: n }, (_, i) => i), 15, (x) => [String(x)])[0]!.items.length)).toEqual([1, 10, 15, 8, 10, 15, 11, 15]);
   });
   it("reads the results block and discards what is no good", () => {
     const ok = '```flowbrain-results\n[{"brain":"c","feature":"feat-x","rule":"r","result":"A","tests":["repo-a:src/x.test.ts::va"]},{"brain":"c","feature":"feat-x","rule":"s","result":"c"},{"brain":"c","feature":"feat-x","rule":"t","result":"a","tests":["suelto"]}]\n```';
@@ -168,7 +169,7 @@ describe("request all", () => {
     expect(page).toMatch(/result: "?not_testable"?/);
     expect(page).toContain("Exportar la función");
 
-    // Repos in parallel; within each repo, one batch after another.
+    // Repos in parallel; within each repo, one batch after another if they touch the same (here, the same feature).
     const log = (await readFile(join(dir, "tandas.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l) as { repo: string; from: number; to: number; model: string; args: string[]; rules: string[] });
     const [t1, t2] = log.filter((x) => x.repo === "repo-api").sort((a, b) => a.from - b.from);
     const tw = log.find((x) => x.repo === "repo-web")!;
@@ -177,6 +178,36 @@ describe("request all", () => {
     expect(tw.model).toBe("sonnet");
     expect(tw.args).toContain("Bash(git push:*)");
     expect(log.map((x) => x.rules.length).sort()).toEqual([4, 9, 9]);
+  }, 60_000);
+
+  it("several batches of a repo work at the same time, never two that cite a same file, also between two requests", async () => {
+    const cites = (id: string, n: number, file: string) => Array.from({ length: n }, (_, i) => rule("repo-api", `${id}-${i}`, `. Fulfilled by: repo-api:src/${file}.ts#L1.`));
+    const log = async () => (await readFile(join(dir, "tandas.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l) as { from: number; to: number; rules: string[]; args: string[] });
+    const old = (await log()).length;
+    for (const parallel of [0, 9, 1.5, "2"]) expect((await httpRequest("POST", "/api/agent/run", { rules: cites("x", 1, "x"), parallel })).status).toBe(400);
+    const r = await httpRequest("POST", "/api/agent/run", { rules: [...cites("same", 30, "same"), ...cites("free", 15, "free"), ...cites("more", 15, "more")], parallel: 2 });
+    expect((r.json["run"] as Tr)["parallel"]).toBe(2);
+    const other = await httpRequest("POST", "/api/agent/run", { rules: cites("late", 1, "same"), parallel: 8 });
+    let waits: unknown[] = [];
+    for (let i = 0; i < 50 && waits.length < 2; i++) {
+      waits = (await status()).jobs.filter((t) => t["waits"]).map((t) => t["waits"]);
+      await new Promise((x) => setTimeout(x, 10));
+    }
+    expect(waits).toContainEqual({ batch: 1 });
+    expect(waits).toContainEqual({});
+    const jobs = [...(await waitBatch((r.json["run"] as Tr)["id"])), ...(await waitBatch((other.json["run"] as Tr)["id"]))];
+    expect(jobs.map((t) => t["status"])).toEqual(Array(5).fill("finished"));
+    expect(jobs.some((t) => t["waits"])).toBe(false);
+    expect(jobs.find((t) => t["batch"].of === 4)!["request"]).toContain("Other agents may be working right now");
+    const ran = (await log()).slice(old), over = (a: { from: number; to: number }, b: { from: number; to: number }) => a.from < b.to && b.from < a.to;
+    expect(ran).toHaveLength(5);
+    const same = ran.filter((x) => /^(same|late)/.test(x.rules[0]!));
+    expect(same).toHaveLength(3);
+    for (const x of same) for (const y of same) if (x !== y) expect(over(x, y)).toBe(false);
+    expect(ran.some((x) => ran.some((y) => x !== y && over(x, y)))).toBe(true);
+    // Never more than two of the first request at a time.
+    const first = ran.filter((x) => !x.rules[0]!.startsWith("late"));
+    for (const x of first) expect(first.filter((y) => y.from <= x.from && x.from < y.to).length).toBeLessThanOrEqual(2);
   }, 60_000);
 
   it("a test the agent says it wrote and is not in the file is not noted: its rule stays to be asked for again", async () => {
