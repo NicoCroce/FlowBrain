@@ -2254,4 +2254,5 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Cada propuesta dice** qué prohíbe en palabras simples, para qué sirve, cuándo hacerla regla y cuándo no. Lo que lo muestra en el código queda abajo.
    - **«Recomendada» o «Depende de tu proyecto».** Se recomienda el orden habitual entre capas y no tener ciclos. Depende cuando es una forma de organizarse: que Datos no conozca a Dominio, que Lógica no conozca a Datos, y las carpetas que solo se usan por su index. FlowBrain no mide la intención: la marca sale del tipo de regla, no del proyecto.
    - **Arriba dice qué hace cada botón:** ninguno cambia el código, los dos se pueden deshacer, y dejarla sin decidir no tiene consecuencias.
-   - Es solo texto de la pantalla: no hay que reindexar.
+   - **Cada propuesta es una tarjeta,** y cada respuesta va con su motivo y su botón, una al lado de la otra. Como texto corrido se leía todo como un mismo bloque (reporte del usuario).
+   - Cambia solo la pantalla: no hay que reindexar.

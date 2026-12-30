@@ -207,10 +207,10 @@ describe("Architecture screen", () => {
     });
 
     it("says what each proposal means, what it is for and when not to take it, in both languages", () => {
-      const L5 = ["interface", "entry", "logic", "domain", "data"], props = (pr: object[], lang: "en" | "es") => { const d = fresh(); Object.assign(d.structure[1]!, { pr }); return mount(d, lang, { token: "t" }).page().split('<li class="ar-prop">').slice(1).map((x) => x.split('<div class="ar-do">')[0]!); };
+      const L5 = ["interface", "entry", "logic", "domain", "data"], props = (pr: object[], lang: "en" | "es") => { const d = fresh(); Object.assign(d.structure[1]!, { pr }); return mount(d, lang, { token: "t" }).page().split('<li class="ar-prop">').slice(1).map((x) => x.split('</li>')[0]!); };
       const one = (r: object, lang: "en" | "es" = "es") => props([{ s: "x", n: 20, o: 30, ...r }], lang)[0]!;
       const usual = one({ f: ["logic"], t: ["entry"] });
-      for (const t of ["Recomendada", "Un archivo de Lógica (servicios, casos de uso) no puede importar nada de Entrada (controladores, rutas). Al revés se sigue pudiendo.", "desde otra ruta, una tarea programada o un test", "Hacela regla si", "No es una regla si</b> es casualidad"]) expect(usual).toContain(t);
+      for (const t of ["Recomendada", "Un archivo de Lógica (servicios, casos de uso) no puede importar nada de Entrada (controladores, rutas). Al revés se sigue pudiendo.", "desde otra ruta, una tarea programada o un test", "Hacela regla si", "No es una regla si</b><p>es casualidad"]) expect(usual).toContain(t);
       // The two that are a choice of each project are not recommended, and say why not.
       expect(one({ f: ["data"], t: ["entry", "domain"] })).toMatch(/Depende de tu proyecto[\s\S]*nada de Entrada \(.*\) ni de Dominio[\s\S]*devolver entidades del dominio/);
       expect(one({ f: ["logic"], t: ["data"] }, "en")).toMatch(/Depends on your project[\s\S]*call the repositories directly/);
