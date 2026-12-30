@@ -206,6 +206,21 @@ describe("Architecture screen", () => {
       expect(still).not.toContain('data-action="rule-yes"');
     });
 
+    it("says what each proposal means, what it is for and when not to take it, in both languages", () => {
+      const L5 = ["interface", "entry", "logic", "domain", "data"], props = (pr: object[], lang: "en" | "es") => { const d = fresh(); Object.assign(d.structure[1]!, { pr }); return mount(d, lang, { token: "t" }).page().split('<li class="ar-prop">').slice(1).map((x) => x.split('<div class="ar-do">')[0]!); };
+      const one = (r: object, lang: "en" | "es" = "es") => props([{ s: "x", n: 20, o: 30, ...r }], lang)[0]!;
+      const usual = one({ f: ["logic"], t: ["entry"] });
+      for (const t of ["Recomendada", "Un archivo de Lógica (servicios, casos de uso) no puede importar nada de Entrada (controladores, rutas). Al revés se sigue pudiendo.", "desde otra ruta, una tarea programada o un test", "Hacela regla si", "No es una regla si</b> es casualidad"]) expect(usual).toContain(t);
+      // The two that are a choice of each project are not recommended, and say why not.
+      expect(one({ f: ["data"], t: ["entry", "domain"] })).toMatch(/Depende de tu proyecto[\s\S]*nada de Entrada \(.*\) ni de Dominio[\s\S]*devolver entidades del dominio/);
+      expect(one({ f: ["logic"], t: ["data"] }, "en")).toMatch(/Depends on your project[\s\S]*call the repositories directly/);
+      expect(one({ cy: 1 })).toContain("si A importa a B, B no puede terminar importando a A");
+      expect(one({ a: "src/features/{name}/**", i: 1, m: 4 })).toContain("Cada carpeta de src/features se usa solo a través de su index");
+      expect(one({ a: "{name}/**", i: 1, m: 4 })).toContain("Cada carpeta de la raíz del repo se usa");
+      // Every pair that can be proposed has its words.
+      for (const f of L5) for (const t of L5) if (L5.indexOf(t) < L5.indexOf(f) || (t === "data" && f !== "data")) for (const lang of ["en", "es"] as const) expect(one({ f: [f], t: [t] }, lang)).not.toMatch(/undefined|null/);
+    });
+
     it("takes the baseline, marks what is new before the rest and saves what was solved (dec. 408)", async () => {
       const reload = vi.fn(), post = vi.fn((_: string, _o: { body: string }) => Promise.resolve({ ok: true, json: () => Promise.resolve({ written: "back/architecture-baseline.json" }) }));
       vi.stubGlobal("fetch", post); vi.stubGlobal("location", { reload });

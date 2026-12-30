@@ -2250,3 +2250,8 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Cada tanda se queda solo con lo suyo** en «A revisar». Si dos cambiaron el mismo archivo a la vez, ese no se descarta solo, y en el commit de todo lo aceptado va entero.
    - **Medir va de a una:** compilar o reindexar para contar lo resuelto espera su turno, y se reintenta si otra tanda dejó algo a medio escribir.
    - **Límites:** `calls.yaml` lo comparten todas las tandas de Fidelidad y de Contratos, así que esas se aceptan juntas o se deshacen a mano. Un archivo sin funcionalidad recomendada no dice qué página va a tocar. El tope de gasto se mira antes de lanzar cada tanda: con varias a la vez puede pasarse por las que ya estaban en marcha.
+440. **2026-12-30 · Cada regla que Arquitectura propone explica qué significa y cómo decidir.** Con «Lógica no debe depender de Entrada» y dos botones, no se entendía si había que hacerla regla. Reporte del usuario. Completa la dec. 406.
+   - **Cada propuesta dice** qué prohíbe en palabras simples, para qué sirve, cuándo hacerla regla y cuándo no. Lo que lo muestra en el código queda abajo.
+   - **«Recomendada» o «Depende de tu proyecto».** Se recomienda el orden habitual entre capas y no tener ciclos. Depende cuando es una forma de organizarse: que Datos no conozca a Dominio, que Lógica no conozca a Datos, y las carpetas que solo se usan por su index. FlowBrain no mide la intención: la marca sale del tipo de regla, no del proyecto.
+   - **Arriba dice qué hace cada botón:** ninguno cambia el código, los dos se pueden deshacer, y dejarla sin decidir no tiene consecuencias.
+   - Es solo texto de la pantalla: no hay que reindexar.

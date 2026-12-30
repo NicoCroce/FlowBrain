@@ -460,14 +460,52 @@ export const ARCHITECTURE_JS = String.raw`
   var dataOf = function (c) { return (DATA || []).filter(function (d) { return String(d.c) === String(c); })[0]; };
   var where = function (d, r) { return brainEt(d) + (r.p && d.repos > 1 ? " <small>" + esc(local(r.p, d.c)) + "</small>" : ""); };
   var ruleYaml = function (r) { return r.cy ? "cycles: forbid" : "- { " + (r.a ? 'apart: "' + r.a + '"' : "from: [" + r.f.join(", ") + "], not: [" + r.t.join(", ") + "]") + (r.i ? ", index: true" : "") + (r.x ? ", except: [" + r.x.map(function (x) { return '"' + x + '"'; }).join(", ") + "]" : "") + " }"; };
-  // The words of a rule, and what in the code shows it.
+  // What is gained when a layer does not know another (dec. 440), by "<from> <to>" or, if it is the same for all, by "<to>".
+  var GAIN = {
+    "interface": ["The screens can be redone without touching this code, and it also works without a screen: in a scheduled task or a script.", "Las pantallas se pueden rehacer sin tocar este código, y también sirve sin pantalla: en una tarea programada o un script."],
+    "entry": ["The same code can be used from another route, a scheduled task or a test, without faking an HTTP call.", "El mismo código se puede usar desde otra ruta, una tarea programada o un test, sin simular una llamada HTTP."],
+    "domain logic": ["Entities and types are used all over the project: if one leaned on a service, changing that service could break everything that uses it.", "Las entidades y los tipos se usan en todo el proyecto: si uno dependiera de un servicio, cambiar ese servicio podría romper todo lo que lo usa."],
+    "data logic": ["Reading and saving stays apart from deciding: a service can change without touching the queries.", "Leer y guardar queda separado de decidir: un servicio puede cambiar sin tocar las consultas."],
+    "data domain": ["The data access can be used without knowing the business.", "El acceso a los datos se puede usar sin conocer el negocio."],
+    "data": ["The database can change, and this code can be tested without one.", "Se puede cambiar la base de datos, y probar este código sin tener una."]
+  };
+  // These two are a way of organizing the project, not what almost everyone does: the reason to say no.
+  var UNSURE = {
+    "data domain": ["your repositories should return entities of the domain. It is common, and it needs that import.", "tus repositorios tienen que devolver entidades del dominio. Es lo común, y necesita ese import."],
+    "logic data": ["your services may call the repositories directly. It is common, and simpler: the rule forces an interface in between.", "tus servicios pueden llamar directo a los repositorios. Es común y más simple: la regla obliga a poner una interfaz en el medio."]
+  };
+  // What a proposal means, what it is for and how to decide: whoever reads it may not know the architecture's words.
+  function explain(r) {
+    var two = function (x) { return L(x[0], x[1]); }, a = r.f && r.f[0], named = function (k) { return layer(k) + " (" + layerHas(k) + ")"; };
+    if (r.cy) return { sure: true,
+      is: L("Two files must not need each other, not even through others: if A imports B, B cannot end up importing A. Cycles of types only do not count.", "Dos archivos no se pueden necesitar entre sí, tampoco a través de otros: si A importa a B, B no puede terminar importando a A. Los ciclos solo de tipos no cuentan."),
+      gain: [L("Each file can be changed, tested and moved on its own, and there are no errors that depend on which one loads first.", "Cada archivo se puede cambiar, probar y mover solo, y no hay errores que dependan de cuál se carga primero.")],
+      yes: L("you want it to stay this way. There is nothing to fix today.", "querés que siga así. Hoy no hay nada para corregir."),
+      no: L("your project needs some files to import each other, such as entities that refer to one another.", "tu proyecto necesita que algunos archivos se importen entre sí, como entidades que se nombran una a la otra.") };
+    if (r.a) return { sure: false,
+      is: L("Each folder of ", "Cada carpeta de ") + (r.a.replace(/\/?\{name\}.*$/, "") || L("the repo's root", "la raíz del repo")) + L(" is used only through its index: the others cannot import a file from inside.", " se usa solo a través de su index: las otras no pueden importar un archivo de adentro."),
+      gain: [L("The inside of a folder can be reorganized without breaking the others: only what its index exports is a promise.", "Se puede reordenar una carpeta por dentro sin romper las otras: solo lo que exporta su index es un compromiso.")],
+      yes: L("each folder is a module with its own subject.", "cada carpeta es un módulo con su propio tema."),
+      no: L("they are only a way of sorting files, and importing any of them directly is fine.", "son solo una forma de ordenar archivos, y está bien importar cualquiera directamente.") };
+    var doubts = r.t.map(function (to) { return UNSURE[a + " " + to]; }).filter(Boolean), gains = [];
+    r.t.forEach(function (to) { var g = two(GAIN[a + " " + to] || GAIN[to]); if (gains.indexOf(g) < 0) gains.push(g); });
+    return { sure: !doubts.length,
+      is: L("A file of " + named(a) + " cannot import anything from ", "Un archivo de " + named(a) + " no puede importar nada de ") + r.t.map(named).join(L(" or ", " ni de ")) + L(". The other way round is still allowed.", ". Al revés se sigue pudiendo."),
+      gain: gains,
+      yes: doubts.length ? L("you separated them on purpose.", "los separaste a propósito.") : L("you want it to stay this way. It is the usual order between these layers.", "querés que siga así. Es el orden habitual entre estas capas."),
+      no: doubts.length ? doubts.map(two).join(" ") : L("it is a coincidence, and soon " + layer(a) + " will have to import something from there.", "es casualidad, y pronto " + layer(a) + " va a tener que importar algo de ahí.") };
+  }
+  // The words of a rule, what it means and what in the code shows it.
   function proposal(d, r, i) {
     var key = "p:" + d.c + ":" + i, names = function (xs) { return xs.map(layer).join(L(" or ", " ni ")); };
     var text = r.cy ? L("No import cycles", "Sin ciclos de imports") : says(r) + (r.x ? L(" (everyone uses: ", " (de uso común: ") + r.x.join(", ") + ")" : "");
     var shows = r.cy ? L("There is none today, over " + plural(r.n, "file", "files") + ".", "Hoy no hay ninguno, sobre " + plural(r.n, "archivo", "archivos") + ".")
       : r.a ? L("The " + num(r.m) + " folders use each other " + num(r.o) + " times, always through their index.", "Las " + num(r.m) + " carpetas se usan entre sí " + num(r.o) + " veces, siempre a través de su index.")
       : L("None of the " + num(r.n) + " files of " + layer(r.f[0]) + " imports " + names(r.t) + "; the other way round there are " + num(r.o) + " imports.", "Ninguno de los " + num(r.n) + " archivos de " + layer(r.f[0]) + " importa a " + names(r.t) + "; al revés hay " + num(r.o) + " imports.");
-    return "<li><b>" + esc(text) + "</b>" + where(d, r) + "<div><small>" + esc(shows) + "</small></div>" +
+    var x = explain(r), line = function (title, what) { return "<p><b>" + title + "</b> " + esc(what) + "</p>"; };
+    return '<li class="ar-prop"><div><b>' + esc(text) + "</b>" + where(d, r) + ' <span class="fd-state ' + (x.sure ? "ok" : "na") + '">' + (x.sure ? L("Recommended", "Recomendada") : L("Depends on your project", "Depende de tu proyecto")) + "</span></div><p>" + esc(x.is) + "</p>" +
+      line(L("What it is for:", "Para qué sirve:"), x.gain.join(" ")) + line(L("Make it a rule if", "Hacela regla si"), x.yes) + line(L("It is not a rule if", "No es una regla si"), x.no) +
+      "<p><small>" + L("In your code: ", "En tu código: ") + esc(shows) + "</small></p>" +
       (ED ? '<div class="ar-do">' + ruleButton(key) + '<button type="button" class="button small" data-action="rule-no" data-k="' + key + '"' + (busy ? " disabled" : "") + ">" + L("It is not a rule", "No es una regla") + "</button></div>" + noteOf(key)
         : '<details class="tf"><summary>' + L("How to declare it", "Cómo declararla") + '</summary><pre class="ar-yaml">' + esc(ruleYaml(r)) + "</pre></details>") + "</li>";
   }
@@ -484,7 +522,10 @@ export const ARCHITECTURE_JS = String.raw`
       });
     });
     var button = function (key, text) { return '<button type="button" class="button small" data-action="' + key + '" data-k="' + key + '">' + text + "</button>"; };
-    out += "<h3>" + L("Rules the code already keeps", "Reglas que el código ya cumple") + "</h3>" + (n ? "<p>" + L("Nobody wrote them. If one is on purpose, make it a rule and nobody will break it without noticing.", "Nadie las escribió. Si una es a propósito, hacela regla y nadie la va a romper sin darse cuenta.") + '</p><ul class="list">' + props + "</ul>"
+    out += "<h3>" + L("Rules the code already keeps", "Reglas que el código ya cumple") + "</h3>" + (n ? "<p>" + L("Your code already works like this, but nobody wrote it down. Neither answer changes your code, and both can be undone:", "Tu código ya funciona así, pero nadie lo escribió. Ninguna de las dos respuestas cambia tu código, y las dos se pueden deshacer:") + '</p><ul class="ar-means"><li>' +
+      L("<b>Make it a rule:</b> it is written in the project. If someone breaks it later, you see it here, and your agent knows it.", "<b>Hacerla regla:</b> queda escrita en el proyecto. Si después alguien la rompe, lo ves acá, y tu agente la conoce.") + "</li><li>" +
+      L("<b>It is not a rule:</b> it is not proposed again, and nobody is warned.", "<b>No es una regla:</b> no se vuelve a proponer y no se avisa nada.") + "</li><li>" +
+      L("<b>Not sure?</b> Leave it: nothing happens until you decide.", "<b>¿No sabés?</b> Dejala: no pasa nada hasta que decidas.") + '</li></ul><ul class="list">' + props + "</ul>"
       : "<p>" + L("Nothing to propose: either its rules are already declared, or no habit is clear enough (at least 10 imports have to show it).", "Nada para proponer: o las reglas ya están declaradas, o ninguna costumbre es lo bastante clara (la tienen que mostrar al menos 10 imports).") + "</p>") +
       (gone.length ? '<details class="tf"><summary>' + plural(gone.length, L("proposal you discarded", "propuesta que descartaste"), L("proposals you discarded", "propuestas que descartaste")) + '</summary><ul class="list">' + gone.join("") + "</ul></details>" : "");
     if (un) out += "<h3>" + L("Files whose layer nobody decided", "Archivos con una capa que nadie decidió") + "</h3><p>" + L(plural(un, "file does", "files do") + " not say by name or folder what they are, so no rule by layer sees them.", plural(un, "archivo no dice", "archivos no dicen") + " por su nombre ni su carpeta qué " + (un === 1 ? "es" : "son") + ", así que ninguna regla por capa " + (un === 1 ? "lo ve." : "los ve.")) + '</p><div class="ar-do">' + button("layers", L("Copy the request to define them", "Copiar el pedido para definirlas")) + "</div>" + noteOf("layers") +
