@@ -135,6 +135,8 @@ describe("cycles, layers and central files", () => {
 
   it("the project's rules: by layer, by path, modules apart, exceptions, and forbidden cycles", async () => {
     const r = await load("version: 1\ncycles: forbid\nrules:\n  - { from: domain, not: data, why: no database }\n  - { from: src/ring/**, not: 'src/ring/d.ts' }\n  - { apart: 'src/features/{name}/**' }\n");
+    // Which files, only for who asks: an agent gets how many.
+    expect(r.rules.every((x) => !("speaksOf" in x))).toBe(true);
     expect(r.rules.map((x) => [x.says, x.files, x.violations])).toEqual([["domain must not depend on data", 2, 1], ["src/ring/** must not depend on src/ring/d.ts", 4, 1], ["src/features/{name}/**: apart from each other", 4, 2]]);
     expect(r.violations[0]).toEqual({ rule: 0, ev: `${at("domain/order.ts")}#L1`, to: at("data/save.repository.ts") });
     expect(r.summary.forbiddenCycles).toBe(4);

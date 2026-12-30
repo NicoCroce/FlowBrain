@@ -30,7 +30,7 @@ export const BACK_JS = String.raw`
   var CUR = null, HERE = null, SEQ = 0, WAIT = 0, TIMER = 0;
   try { H.scrollRestoration = "manual"; } catch (e) { /* the browser's own */ }
 
-  var TABS = { code: ["Code", "Código"], tests: ["Tests", "Pruebas"], trace: ["Trace", "Recorrido"], impact: ["Impact", "Impacto"], map: ["Trace", "Recorrido"] };
+  var TABS = { code: ["Code", "Código"], tests: ["Tests", "Pruebas"], trace: ["Trace", "Recorrido"], impact: ["Impact", "Impacto"], map: ["Trace", "Recorrido"], dictionary: ["Dictionary", "Diccionario"], rules: ["Rules", "Reglas"], findings: ["Findings", "Hallazgos"] };
   function section(view) {
     var s = document.querySelector('#menu [data-view="' + view + '"] .sb-name');
     return s ? s.textContent : L("the previous screen", "la pantalla anterior");
@@ -44,6 +44,7 @@ export const BACK_JS = String.raw`
     else if (/^\/c\//.test(h)) n = window.caseBrain && window.caseBrain.name(h.slice(3)) || L("the use case", "el caso de uso");
     else if ((m = /^\/impact\/(.+?)(?:\/(?:affects|depends))?$/.exec(h)) && byId[m[1]]) { n = byId[m[1]].n; tab = "impact"; }
     else if ((m = /^\/(?:f|p|n)\/(.+)$/.exec(h)) && byId[m[1]]) n = byId[m[1]].n;
+    else if ((m = /^\/architecture\/(\w+)$/.exec(h))) { n = section(p.v); tab = window.architectureBrain && window.architectureBrain.tab ? window.architectureBrain.tab(m[1]) : ""; }
     else n = /^\/screens/.test(h) ? L("Screens", "Pantallas") : section(p.v);
     return n + (TABS[tab] ? " · " + L(TABS[tab][0], TABS[tab][1]) : "");
   }

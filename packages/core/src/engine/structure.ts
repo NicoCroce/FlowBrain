@@ -485,6 +485,8 @@ export interface Violation {
 export interface ArchitectureParams {
   repo?: string;
   budget_tokens?: number | null;
+  /** Each rule with the files it speaks of (`speaksOf`), for a screen: an answer for an agent only says how many. */
+  ruleFiles?: boolean;
 }
 
 export const CYCLES_RULE = "cycles: forbid";
@@ -633,12 +635,12 @@ export function architecture(ctx: Context, p: ArchitectureParams = {}) {
   if (baseline) for (const c of cycles) if (!c.onlyTypes && c.accepted === undefined && !cycleAllowed(declared, c) && isNewCycle(baseline, c)) c.new = true;
   const matched = ruleMatchers(rules, (f) => layer.get(f) ?? layerOf(f));
   const counted = rules.map((r, rule) => {
-    const { speaksOf, breaks } = matched[rule]!, applies = mine.filter(([f]) => speaksOf(f)).length;
+    const { speaksOf, breaks } = matched[rule]!, applies = mine.flatMap(([f]) => (speaksOf(f) ? [f] : []));
     const mineBroken = all.filter((d) => !(d.types && r.types === false) && !(r.index && (d.through || passesOn(d.to))) && breaks(d));
     const found = mineBroken.map((d) => ({ rule, ev: evOf(d), to: d.to, ...(d.types ? { types: true as const } : {}), ...(d.through ? { through: d.through } : {}), ...acceptedImport(said(r), d) })).map((v): Violation => (baseline && v.accepted === undefined && isNewImport(baseline, said(r), v) ? { ...v, new: true } : v));
     violations.push(...found);
     const left = found.filter((v) => v.accepted === undefined).length;
-    return { ...r, says: said(r), files: applies, violations: left, ...(left < found.length ? { accepted: found.length - left } : {}) };
+    return { ...r, says: said(r), files: applies.length, ...(p.ruleFiles ? { speaksOf: applies } : {}), violations: left, ...(left < found.length ? { accepted: found.length - left } : {}) };
   });
   const forbidden = cycles.filter((c) => !c.onlyTypes && c.accepted === undefined && cyclesOf(declared, c.repo) === "forbid");
   const accepted = cycles.filter((c) => {

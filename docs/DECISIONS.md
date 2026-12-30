@@ -2256,3 +2256,17 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Arriba dice qué hace cada botón:** ninguno cambia el código, los dos se pueden deshacer, y dejarla sin decidir no tiene consecuencias.
    - **Cada propuesta es una tarjeta,** y cada respuesta va con su motivo y su botón, una al lado de la otra. Como texto corrido se leía todo como un mismo bloque (reporte del usuario).
    - Cambia solo la pantalla: no hay que reindexar.
+441. **2026-12-30 · Arquitectura se divide en cuatro pestañas, y las palabras del proyecto son un diccionario.** Siete bloques en una sola columna se pisaban entre sí, y las palabras, lo que más se consulta, estaban plegadas dentro de «Lo que falta definir». Reporte del usuario. Completa las dec. 398 y 406.
+   - **Una pregunta por pestaña, con su link:** Resumen (`#/architecture`: por dónde empezar, que no empeore y qué capa depende de cuál), Diccionario (`/dictionary`), Reglas (`/rules`) y Hallazgos (`/findings`). Los links que ya existían abren en la que corresponde: `/define` en Reglas, `/baseline` en Resumen y cada tipo (`/cycle`, `/index`…) en Hallazgos.
+   - **«Lo que falta definir» se reparte:** lo que espera una respuesta va arriba en su pestaña, después de una regla rota si la hay. Si algo empeoró, eso abre el Resumen.
+   - **Cada palabra, una vez.** Con dos cerebros salía repetida (25 por 13). Ahora junta sus nombres y dice en cuáles se usa; si la definen distinto, muestra las dos y avisa. Sacarla pregunta antes, porque la saca de todos. Se busca por cualquiera de sus nombres, sin importar acentos.
+   - **Los archivos muy usados no tapan lo que hay que resolver:** en gestDoc eran 135 de 138 hallazgos. Son una línea al final; aparecen al elegirlos o al buscar.
+   - **Una regla escrita con rutas muestra primero su motivo,** y después las rutas.
+   - **Espacios:** un botón seguido de una sección plegable quedaba a 0 px de su línea. Se corrige en el estilo compartido.
+   - Cambia solo la pantalla: no hay que reindexar.
+442. **2026-12-30 · Cada regla de Arquitectura muestra qué archivos mira y su código.** Decía «sobre 62 archivos» sin decir cuáles. Reporte del usuario. Completa la dec. 441.
+   - **Una tarjeta por regla:** su motivo como título, dónde está escrita, qué archivos no importan a cuáles, y su estado. Si el motivo cita un documento («CLAUDE.md, regla 5: …»), eso se separa del texto.
+   - **«Ver los N archivos»** los lista por carpeta, con buscador si son más de 20 y de a 40. Los que la rompen van primero, con lo que importan.
+   - **Tocar uno abre su código con los imports marcados,** que es lo que mira la regla; en uno que la rompe, la línea. Es el mismo cuadro de Contratos y Fidelidad, así que desde ahí también se le puede pedir un cambio al agente. Necesita el visor servido.
+   - **Los archivos viajan solo al visor** (`ruleFiles`): la respuesta del MCP y de la consola sigue diciendo cuántos, para no gastar tokens. Cada archivo se escribe una vez, aunque lo miren varias reglas.
+   - No hay que reindexar.

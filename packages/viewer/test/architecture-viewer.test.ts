@@ -15,7 +15,9 @@ function mount(data: Record<string, unknown>, lang: "en" | "es" = "en", editing:
   new Function("window", "document", ARCHITECTURE_JS)(window, { getElementById: el });
   window.architectureBrain!.show();
   const press = (attrs: Record<string, string>) => el("architecture").listeners["click"]!({ target: { closest: (q: string) => (Object.keys(attrs).some((k) => q === `[${k}]`) ? { getAttribute: (k: string) => attrs[k] ?? null } : null) } });
-  return { page: () => el("architecture").innerHTML, list: () => el("ar-list").innerHTML, refresh, type: (value: string) => el("architecture").listeners["input"]!({ target: { id: "ar-why", value } }), press, pending: window.architectureBrain!.pending, show: window.architectureBrain!.show, kinds: window.architectureBrain!.kinds };
+  const show = window.architectureBrain!.show, tab = (to: string) => { show(to); return el("architecture").innerHTML; };
+  // page: the four tabs, one after the other. now: what is on the screen.
+  return { page: () => ["", "dictionary", "rules", "findings"].map(tab).join("\n"), tab, now: () => el("architecture").innerHTML, list: () => el("ar-list").innerHTML, refresh, type: (value: string, id = "ar-why") => el("architecture").listeners["input"]!({ target: { id, value } }), words: () => el("ar-dictionary").innerHTML, press, pending: window.architectureBrain!.pending, show, kinds: window.architectureBrain!.kinds };
 }
 const X = "back/repo-a:src/x.ts", Y = "repo-a:src/index.ts";
 const empty = { rules: [], bad: [], v: [], cy: [], l: [], sg: [], ce: [], none: 0, blind: {} };
@@ -76,7 +78,7 @@ describe("Architecture screen", () => {
 
   it("opens with what can be acted on, and each kind says what to do with it", () => {
     const v = mount(data);
-    expect(v.page().indexOf("Where to start")).toBeLessThan(v.page().indexOf("Everything found"));
+    expect(v.now()).toContain("Where to start");
     for (const t of ["1 import breaks a rule", "1 import cycle<", "1 cycle closed by an index", "1 dependency against the usual direction", "Nothing to do with 1 cycle of types only", "Take care when changing 40 very used files"]) expect(v.page()).toContain(t);
     expect(v.page()).not.toContain("No rules yet"); // The brain declares some.
     // Going to a kind drops what would hide it: the button's count and the list's are the same.
@@ -115,6 +117,87 @@ describe("Architecture screen", () => {
     expect(v.page()).toContain("1 finding matches (against the usual direction)");
     expect(v.kinds((c) => c === 1)).toEqual({ n: { rule: 1, cycle: 1, index: 1, habit: 1, define: 0, layers: 3, words: 0, worse: 0 }, open: 1, moves: { "repo-a:src/x.ts": 1, "repo-a:src/db.ts": 1, "repo-a:src/index.ts": 1 } });
     expect(v.kinds((c) => c === 0).moves).toEqual({});
+  });
+
+  it("answers one question per tab, and every link opens in its own (dec. 441)", () => {
+    const v = mount(data), on = (to: string) => /class="tab on" aria-current="page" href="([^"]*)"/.exec(v.tab(to))![1];
+    expect(["", "baseline", "dictionary", "rules", "define", "findings", "cycle", "central", "whatever"].map(on)).toEqual(["", "", "/dictionary", "/rules", "/rules", "/findings", "/findings", "/findings", ""].map((x) => "#/architecture" + x));
+    const [home, words, rules, found] = ["", "dictionary", "rules", "findings"].map(v.tab) as [string, string, string, string];
+    for (const t of ["Where to start", "So it does not get worse", "Which layer depends on which"]) { expect(home).toContain(t); expect(words + rules + found).not.toContain(t); }
+    expect(rules).toContain("The project's rules");
+    expect(home + words + found).not.toContain('id="ar-rules"');
+    expect(home).toContain('Findings <b>4</b>');
+    // A rule is broken: it goes before what waits to be defined.
+    expect(rules.indexOf('id="ar-rules"')).toBeLessThan(rules.indexOf('id="ar-define"'));
+  });
+
+  it("the very used files do not hide what is to be solved, but a search still finds them", () => {
+    const v = mount(data);
+    expect(v.tab("findings")).toContain("40 very used files");
+    expect(v.now()).not.toContain("src/c1.ts");
+    v.type("c39.ts", "ar-q");
+    expect(v.list()).toContain("src/c39.ts");
+    v.type("", "ar-q");
+    v.press({ "data-action": "central" });
+    expect(v.now()).toContain("src/c1.ts");
+  });
+
+  it("the dictionary has each word once, whatever brains define it, and is searched by any of its names", async () => {
+    const co = [[{ n: "Términos", m: "what is accepted", al: ["disclaimer"] }, { n: "Licencia", m: "a leave", al: ["license"] }], [{ n: "Licencia", m: "a leave", al: ["license", "Certificados"] }, { n: "Empleado", m: "who <works>" }]];
+    const two = (words = co) => mount({ brains: [{ name: "app" }, { name: "server" }], structure: words.map((w, c) => ({ ...empty, c, co: w })) }, "en", { token: "t" });
+    const v = two(), p = v.tab("dictionary");
+    expect(p).toContain("Dictionary <b>3</b>");
+    expect(p).toContain("3 words defined");
+    expect(p.match(/<dt>[^<]*/g)).toEqual(["<dt>Empleado", "<dt>Licencia", "<dt>Términos"]);
+    expect(p).toContain("<dt>Licencia<small>app and server</small>");
+    expect(p).toContain("<code>license</code> <code>Certificados</code>");
+    expect(p).toContain("who &#60;works&#62;");
+    v.type("DISCLAIMER", "ar-word-q");
+    expect(v.words()).toContain("1 word defined with that name");
+    v.type("terminos", "ar-word-q");
+    expect(v.words()).toContain("Términos");
+    v.type("nothing", "ar-word-q");
+    expect(v.words()).toContain("No word is called like that");
+    expect(two([[{ n: "Fee", m: "one", al: [] }], [{ n: "fee", m: "another", al: [] }]]).tab("dictionary")).toMatch(/Each brain says something different[\s\S]*app:<\/b> one[\s\S]*server:<\/b> another/);
+    // Taking it out asks first, and does it in both.
+    const post = vi.fn((_: string, _o: { body: string }) => Promise.resolve({ ok: true, json: () => Promise.resolve({ written: "x" }) })), reload = vi.fn();
+    vi.stubGlobal("fetch", post); vi.stubGlobal("location", { reload });
+    v.type("", "ar-word-q");
+    v.press({ "data-action": "word-out", "data-k": "w:0:1,1:0" });
+    expect(v.words()).toContain("Take it out of app and server?");
+    expect(post).not.toHaveBeenCalled();
+    v.press({ "data-action": "word-no", "data-k": "w:0:1,1:0" });
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls.map((c) => JSON.parse(c[1].body))).toEqual(["app", "server"].map((brain) => ({ type: "define", brain, decision: "no", concept: "Licencia" })));
+    vi.unstubAllGlobals();
+  });
+
+  it("each rule says which files it speaks of, the ones that break it first (dec. 442)", () => {
+    const files = [[X, 9], ...Array.from({ length: 44 }, (_, i) => [`repo-a:src/domain/f${i}.ts`, i])];
+    const v = mount({ ...data, structure: [data.structure[0], { ...brain, fs: files, rules: [
+      { ...brain.rules[0], n: 45, fi: files.map((_, i) => i) },
+      { f: ["src/pages/**"], t: ["src/api/**"], n: 1, v: 0, fi: [1], w: ".claude/rules/app.md, «Layers»: pages never call the api", s: "x" },
+      { f: ["src/a/**"], t: ["data"], n: 0, v: 0, fi: [], w: "CLAUDE.md, rule 5: «no one reaches inside»; the index is public", s: "y" },
+    ] }] });
+    const p = v.tab("rules");
+    expect(p).toContain("<h3>Pages never call the api</h3>");
+    expect(p).toContain("From .claude/rules/app.md, «Layers»");
+    expect(p).toContain("<h3>No one reaches inside</h3>");
+    expect(p).toContain("The index is public");
+    expect(p).toContain("See the 45 files");
+    expect(p).toContain("See the file<");
+    expect(p).not.toContain("f3.ts");
+    v.press({ "data-action": "files", "data-k": "r:1:0" });
+    const open = v.now();
+    expect(open).toContain("Hide the files");
+    expect(open.indexOf("They break it")).toBeLessThan(open.indexOf("<h4>src/domain/</h4>"));
+    expect(open).toContain("<code>src/x.ts</code> <small>→ src/db.ts</small>");
+    expect(open).toContain("<code>f0.ts</code> <small>imports nothing of the project</small>");
+    expect(open).toContain("40 of 45");
+    // Without a server there is no code to read, and it is said.
+    expect(open).toContain("To see their code here");
+    v.press({ "data-action": "files", "data-k": "r:1:0" });
+    expect(v.now()).not.toContain("f0.ts");
   });
 
   describe("deciding", () => {
@@ -184,7 +267,7 @@ describe("Architecture screen", () => {
       const more = { pr: [{ s: "domain must not depend on logic", p: "back/repo-a", f: ["domain"], t: ["logic"], n: 62, o: 361 }, { s: "cycles: forbid", cy: 1, n: 80, o: 300 }], dis: [{ rule: "old one" }], un: ["repo-a:src/odd.ts"], co: [{ n: "Licencia", m: "a leave", al: ["Certificate"], p: 1 }, { n: "Recibo", m: "a <payslip>" }], vo: { features: [{ name: "Mis licencias", folders: ["repo-a:src/Certificates"], tables: ["certificados"] }], sameName: [{ name: "Fee", files: ["back/repo-a:src/a/fee.ts", "repo-a:src/b/fee.ts"] }] }, repos: 1 };
       const with2 = () => { const d = fresh(); Object.assign(d.structure[1]!, more); return d; };
       const v = mount(with2(), "es", { token: "t" }), p = v.page();
-      for (const t of ["Lo que falta definir", "Ninguno de los 62 archivos de Dominio importa a Lógica; al revés hay 361 imports.", "Sin ciclos de imports", "1 propuesta que descartaste", "1 archivo no dice", "Tu agente propuso estas", "También se llama: Certificate", "1 palabra definida", "a &#60;payslip&#62;"]) expect(p).toContain(t);
+      for (const t of ["Lo que falta definir", "Ninguno de los 62 archivos de Dominio importa a Lógica; al revés hay 361 imports.", "Sin ciclos de imports", "1 propuesta que descartaste", "1 archivo no dice", "Tu agente propuso estas", "También se llama: </span><code>Certificate</code>", "1 palabra definida<", "a &#60;payslip&#62;"]) expect(p).toContain(t);
       expect(v.pending(() => true)).toBe(3); // A proposal is not pending.
       v.press({ "data-action": "words", "data-k": "words" });
       await vi.waitFor(() => expect(w).toHaveBeenCalledTimes(1));
@@ -233,8 +316,10 @@ describe("Architecture screen", () => {
       for (const x of d.structure) Object.assign(x, { bl: { date: "2026-12-01", solved: 2 } });
       Object.assign((d.structure[1] as unknown as { cy: object[] }).cy[2]!, { w: 1 });
       const v = mount(d, "en", { token: "t" }), p = v.page();
-      expect(p).toContain("Baseline of 2026-12-01");
-      expect(p).toContain("1 new problem</b>, 4 solved");
+      expect(p).toContain("Since the baseline of 2026-12-01, 4 solved");
+      expect(p).toContain("1 new problem</p>");
+      // Something got worse: it is the first thing of the summary.
+      expect(p.indexOf("So it does not get worse")).toBeLessThan(p.indexOf("Where to start"));
       expect(v.kinds(() => true)).toMatchObject({ n: { worse: 1 }, open: 0 });
       // The new one goes first, before the broken rule that was there.
       expect(p.indexOf('ar-new">new')).toBeLessThan(p.indexOf("src/x.ts:7"));
