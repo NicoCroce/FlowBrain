@@ -17,6 +17,8 @@ function cssRegions(file: string, text: string): Array<[number, number]> {
   if (file === "viewer.ts") return [[text.indexOf("<style>"), text.indexOf("</style>")]];
   if (file === "base-css.ts" || file === "app-css.ts") return [[text.indexOf("export const"), text.length]];
   if (file === "viewer-changes-css.ts") return [[text.indexOf("export const CHANGES_CSS"), text.length]];
+  if (file === "viewer-neuron.ts") return [[text.indexOf("export const NEURON_CSS"), text.indexOf("export const NEURON_JS")]];
+  if (file === "viewer-shell.ts") return [[text.indexOf("export const SHELL_CSS"), text.indexOf("export const SHELL_JS")]];
   if (file === "viewer-trace.ts") return [[text.indexOf("export const TRACE_CSS"), text.length]];
   if (file === "viewer-3d.ts") {
     const a = text.indexOf("st.textContent = ");

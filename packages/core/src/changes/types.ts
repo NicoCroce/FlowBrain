@@ -11,6 +11,9 @@ export type ChangeKind = "pr" | "branch" | "worktree";
 /** `none`: no pull request. `problems`: a known condition is not met. `review`: it only waits for someone's review. `ready`: all met. */
 export type ChangeState = "none" | "review" | "problems" | "ready";
 
+/** What an uncommitted file is. `product`, `technology`, `draft` and `flowbrain` (rules, profiles, settings) are FlowBrain's own pages: no code. */
+export type ChangedKind = "code" | "test" | "product" | "technology" | "flowbrain" | "draft" | "other";
+
 export interface ChangeWorktree {
   /** Absolute folder. */
   path: string;
@@ -19,6 +22,8 @@ export interface ChangeWorktree {
   head: string;
   /** Uncommitted files (modified, staged or new and not ignored). `null`: its folder could not be read (`error`). */
   dirty: number | null;
+  /** How many of them are of each kind; missing with none. */
+  files?: Partial<Record<ChangedKind, number>>;
   /** The clone's own folder, not an added worktree. */
   main: boolean;
   error?: string;
@@ -43,7 +48,7 @@ export interface ChangeRepo {
   worktrees: ChangeWorktree[];
   counts: { prs: number; branches: number; worktrees: number; merged: number };
   /** Branches of the clone that are over: merged, or with their pull request declined. */
-  done?: Array<{ branch: string; state: "merged" | "declined"; number: number | null; url: string | null; title: string | null }>;
+  done?: Array<{ branch: string; state: "merged" | "declined"; number: number | null; url: string | null; title: string | null; when?: string }>;
   /** Why its pull requests could not be read (no session, no token, no network, no remote…). `null`: they were read. */
   prsError: { code: "no_remote" | "unknown_host" | "no_cli" | "no_credentials" | "denied" | "not_found" | "network" | "other"; message: string } | null;
   /** Why the clone itself could not be read. */

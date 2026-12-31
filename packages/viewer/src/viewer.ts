@@ -24,6 +24,7 @@ import { attr, bilingual, LOCALE_JS, LOCALE_SWITCH } from "./locale.js";
 import { CASE_CSS, CASE_JS } from "./viewer-case.js";
 import { PIECES_CSS, PIECES_JS } from "./viewer-pieces.js";
 import { BACK_CSS, BACK_HTML, BACK_JS } from "./viewer-back.js";
+import { NEURON_CSS, NEURON_JS } from "./viewer-neuron.js";
 import { PATH_CSS, PATH_JS } from "./viewer-path.js";
 import { ELSEWHERE_CSS, ELSEWHERE_HTML, ELSEWHERE_JS } from "./viewer-elsewhere.js";
 import { STALE_CSS, STALE_HTML, STALE_JS } from "./viewer-stale.js";
@@ -736,7 +737,7 @@ ${SPOTLIGHT_CSS}
   .m3-left, .m3-right, .right { border: 0; border-bottom: 1px solid #1A1F2B; }
   .header-tools { margin-left: 0; justify-content: flex-start; }
 }
-${PIECES_CSS}${CASE_CSS}${SHELL_CSS}${PATH_CSS}${BACK_CSS}${STALE_CSS}${ELSEWHERE_CSS}
+${PIECES_CSS}${CASE_CSS}${SHELL_CSS}${PATH_CSS}${NEURON_CSS}${BACK_CSS}${STALE_CSS}${ELSEWHERE_CSS}
 </style>
 </head>
 <body>
@@ -856,6 +857,7 @@ ${safeInScript(SPECS_JS)}</script>
 <script>${safeInScript(PIECES_JS)}</script>
 <script>${safeInScript(CASE_JS)}</script>
 <script>${safeInScript(PATH_JS)}</script>
+<script>${safeInScript(NEURON_JS)}</script>
 <script>${safeInScript(SHELL_JS)}</script>
 <script>${safeInScript(BACK_JS)}</script>
 <script>${safeInScript(STALE_JS)}</script>

@@ -476,7 +476,8 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + CODE_CALLS_JS + "\n" + FLOW_NETWORK_
     return { x: cx, y: cy, z: cz, r: r / k };
   }
   function focus(n) { cam.goal = { x: n.x, y: n.y, z: n.z, dist: Math.max(360, Math.min(cam.dist, 700)) }; }
-  function recenter() { var c = center(N.filter(visible)); cam.goal = { x: c.x, y: c.y, z: c.z, dist: Math.max(600, Math.min(4000, Math.max(c.r * 4.2, BR * 2.9))) }; }
+  // In Home the brains fill their place: there are no panels nor names to leave room for.
+  function recenter() { var c = center(N.filter(visible)); cam.goal = { x: c.x, y: c.y, z: c.z, dist: Math.max(600, Math.min(4000, Math.max(c.r * 4.2, BR * 2.9))) * (HERO ? 0.72 : 1) }; }
   function split(n) {
     var grp = [n].concat(desc(n)), set = new Set(grp), c = center(grp), g = center(active.filter(function (m) { return !set.has(m); }));
     var dx = c.x - g.x, dy = c.y - g.y, dz = c.z - g.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz);
@@ -633,11 +634,15 @@ export const GRAPH3D_JS = BRAINS_ORDER_JS + CODE_CALLS_JS + "\n" + FLOW_NETWORK_
     cam.goal = { x: c.x, y: c.y, z: c.z, dist: Math.max(420, Math.min(9000, r * 2.5 + 200)) };
   }
 
+  // How long a whole turn of the brains takes, in ms: slow enough to read them while they turn (dec. 444).
+  var TURN = 240000;
   function step() {
     var c = cam;
     T++;
     if (!BR) { measureBrains(false); c.dist = Math.max(c.dist, BR * 2.9); } else if (T % 20 === 0) measureBrains(true);
-    if (S.rotating && !ptr) c.yaw += 0.0016;
+    // By the clock and not by frame: a 120 Hz screen would turn twice as fast.
+    var now = Date.now(), gone = Math.min(100, now - (c.at || now)); c.at = now;
+    if (S.rotating && !ptr) c.yaw += gone * Math.PI * 2 / TURN;
     if (TZ && TZ.re && T >= TZ.re) { TZ.re = 0; frame(); }
     if (alpha > 0.01) { simStep(alpha); if (active.length <= 900) simStep(alpha); alpha *= 0.975; }
     for (var i = anims.length - 1; i >= 0; i--) {

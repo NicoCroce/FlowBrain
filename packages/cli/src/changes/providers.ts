@@ -78,6 +78,8 @@ export interface ClosedPr {
   headSha: string;
   headRepo: string | null;
   state: "merged" | "declined";
+  /** When it was merged, if the provider says it. */
+  when?: string;
 }
 
 export interface PrReader {
@@ -281,7 +283,7 @@ async function githubHeads(r: RemoteRepo, run: (cmd: string, args: string[]) => 
   });
 }
 
-const CLOSED_QUERY = `query($owner: String!, $name: String!, $cursor: String) { repository(owner: $owner, name: $name) { pullRequests(states: [MERGED, CLOSED], first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { number title url state headRefName headRefOid headRepository { nameWithOwner } } } } }`;
+const CLOSED_QUERY = `query($owner: String!, $name: String!, $cursor: String) { repository(owner: $owner, name: $name) { pullRequests(states: [MERGED, CLOSED], first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { number title url state mergedAt headRefName headRefOid headRepository { nameWithOwner } } } } }`;
 
 /** Every pull request a query lists, to the last page. */
 async function githubPages(r: RemoteRepo, run: (cmd: string, args: string[]) => Promise<string>, query: string): Promise<Array<Record<string, any>>> {
@@ -306,7 +308,7 @@ async function githubClosed(r: RemoteRepo, run: (cmd: string, args: string[]) =>
   const own = `${r.owner}/${r.repo}`.toLowerCase();
   return (await githubPages(r, run, CLOSED_QUERY)).map((pr) => {
     const head = text(pr["headRepository"]?.nameWithOwner);
-    return { number: Number(pr["number"]), title: String(pr["title"] ?? ""), url: String(pr["url"] ?? `${r.url}/pull/${pr["number"]}`), branch: String(pr["headRefName"] ?? ""), headSha: String(pr["headRefOid"] ?? ""), headRepo: head && head.toLowerCase() !== own ? head : null, state: pr["state"] === "MERGED" ? "merged" : "declined" };
+    return { number: Number(pr["number"]), title: String(pr["title"] ?? ""), url: String(pr["url"] ?? `${r.url}/pull/${pr["number"]}`), branch: String(pr["headRefName"] ?? ""), headSha: String(pr["headRefOid"] ?? ""), headRepo: head && head.toLowerCase() !== own ? head : null, state: pr["state"] === "MERGED" ? "merged" : "declined", ...(typeof pr["mergedAt"] === "string" ? { when: pr["mergedAt"] } : {}) };
   });
 }
 

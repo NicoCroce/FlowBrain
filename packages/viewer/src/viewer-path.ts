@@ -4,16 +4,25 @@
  * nobody can say what is wrong), protect what will move (only the rules in the files that fixing touches) and fix it. What can
  * wait goes apart. It is no score: a step is done, has something left or could not be measured.
  *
+ * Each step opens with what it has left, and each thing says there whether it holds the project back or can wait (dec. 444).
  * What a stable project asks is the project's to say (`stable` in `architecture.yaml`, `STABLE_ASKS` by default). It sets
  * `window.pathBrain`; `html(o)` receives what the menu counts (viewer-shell). Plain JavaScript inside `String.raw`: no
  * backticks or `${`.
  */
 export const PATH_CSS = String.raw`
-.pt > p { margin: 0 0 14px; color: var(--mid); } .pt-next { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin: 0 0 8px; padding: 16px 18px; border: 1px solid var(--primary); border-radius: 10px; } .pt-next > div { flex: 1 1 320px; min-width: 0; } .pt-next small { color: var(--accent); font-weight: 600; } .pt-next b { display: block; font-size: 17px; } .pt-next p { margin: 2px 0 0; color: var(--mid); font-size: 13px; }
-.pt-worse { border-color: var(--bad); } .pt-worse small { color: var(--bad); }
-.pt-steps > li { display: flex; gap: 14px; padding: 14px 0; border-top: 1px solid var(--border); } .pt-steps > li:first-child { border-top: 0; } .pt-steps > li > div { flex: 1 1 auto; min-width: 0; } .pt-steps p { margin: 0; color: var(--mid); font-size: 13px; }
-.pt-dot { flex: none; width: 26px; height: 26px; border: 1px solid var(--field-border, var(--border)); border-radius: 50%; color: var(--mid); font-size: 13px; line-height: 24px; text-align: center; } .pt-dot.ok { border-color: var(--good); color: var(--good); } .pt-dot.now { border-color: var(--primary); background: var(--primary); color: #FFFFFF; }
-.pt-items { margin-top: 6px !important; } .pt-items li { padding: 3px 0; font-size: 14px; overflow-wrap: anywhere; } .pt-items small { color: var(--soft); } .pt details { margin-top: 4px; } .pt .pt-ask { display: flex; gap: 8px; align-items: flex-start; padding: 5px 0; } .pt .pt-ask input { flex: none; margin-top: 4px; }
+.pt-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 20px; padding: 18px 24px 0; } .page .pt-head h2 { margin: 0; } .pt-head span { color: var(--mid); font-size: 13px; }
+.pt-lead { margin: 4px 24px 0; max-width: 80ch; color: var(--mid); font-size: 13px; }
+.pt-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 12px 12px 0; }
+.pt-tab { display: flex; gap: 12px; align-items: flex-start; min-width: 0; padding: 14px 12px 16px; border: 0; border-radius: 10px 10px 0 0; background: none; color: var(--text); font: 400 14px/1.4 var(--sans); text-align: left; cursor: pointer; } .pt-tab:hover { background: var(--hover); } .pt-tab[aria-pressed=true] { background: #151B2B; box-shadow: inset 0 2px 0 var(--accent); }
+.pt-tab b { display: block; font-weight: 600; } .pt-tab small { color: var(--mid); font-size: 13px; }
+.pt-dot { flex: none; width: 28px; height: 28px; border: 1px solid var(--field-border); border-radius: 50%; color: var(--mid); font-size: 13px; font-weight: 600; line-height: 26px; text-align: center; } .pt-dot.ok { border-color: var(--good-border); background: var(--good-bg); color: var(--good); } .pt-dot.now { border-color: var(--primary); background: var(--primary); color: #FFFFFF; }
+.pt-body { display: flex; flex-wrap: wrap; gap: 20px 40px; padding: 20px 24px 22px; background: #151B2B; } .pt-left { flex: 3 1 380px; min-width: 0; } .pt-left p { margin: 0 0 10px; max-width: 70ch; color: var(--mid); font-size: 13px; }
+.pt-next { flex: 2 1 280px; min-width: 0; } .pt-next small { color: var(--accent); font-size: 13px; font-weight: 600; } .pt-next b { display: block; margin: 2px 0 6px; font: 600 20px/1.3 var(--display); } .pt-next p { margin: 0 0 14px; color: var(--mid); font-size: 13px; }
+.pt-worse { padding: 14px 18px; border: 1px solid var(--bad-border); border-radius: 10px; background: var(--bad-bg); } .pt-worse small { color: var(--bad); }
+.pt-item { display: flex; align-items: center; justify-content: space-between; gap: 4px 16px; padding: 4px 0; border-top: 1px solid var(--border2); font-size: 14px; } .pt-item > div { min-width: 0; padding: 6px 0; overflow-wrap: anywhere; } .pt-item small { color: var(--mid); font-size: 13px; } .pt-item.wait a { color: var(--soft); }
+.pt-flip { flex: none; min-height: 32px; padding: 4px; border: 0; background: none; color: var(--mid); font: 500 13px var(--sans); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; } .pt-flip:hover { color: var(--text); } .pt-flip:disabled { opacity: .5; cursor: default; }
+.pt-left details { margin-top: 6px; } .pt-left summary { color: var(--mid); font-size: 13px; cursor: pointer; } .pt-items li { padding: 3px 0; font-size: 13px; } .pt-items small { color: var(--soft); }
+@media (max-width: 1100px) { .pt-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); } } @media (max-width: 480px) { .pt-tabs { grid-template-columns: 1fr; } } @media (pointer: coarse) { .pt-flip { min-height: 44px; } }
 `;
 
 export const PATH_JS = String.raw`
@@ -24,7 +33,7 @@ export const PATH_JS = String.raw`
   var L = function (en, es) { return window.brainI18n && window.brainI18n.lang === "es" ? es : en; };
   var num = function (n) { return Number(n).toLocaleString(L("en", "es")); };
   var pl = function (n, en1, en2, es1, es2) { return num(n) + " " + (n === 1 ? L(en1, es1) : L(en2, es2)); };
-  var busy = false, MSG = null, LASTO = null, OPEN = {};
+  var busy = false, MSG = null, LASTO = null, OPEN = {}, STEP = "", SHOWN = "";
 
   var STEPS = function () { return [
     { k: "understand", t: L("Understand it", "Entenderlo"), y: L("Everything else is measured with what FlowBrain understood: what it did not see may be hiding a problem.", "Todo lo demás se mide con lo que FlowBrain entendió: lo que no vio puede estar tapando un problema.") },
@@ -50,6 +59,9 @@ export const PATH_JS = String.raw`
   }; };
   // What the menu knows of each thing that could not be measured.
   var MENU = { fidelity: "fidelity", drafts: "drafts", unassigned: "unassigned", specs: "specs", near: "specs", rule: "architecture", cycle: "architecture", index: "architecture", habit: "architecture", define: "architecture", layers: "architecture", contracts: "contracts" };
+
+  // What each number of the menu counts: it goes grey when all of it can wait.
+  var COUNTED = { fidelity: "fidelity", drafts: "drafts", unassigned: "unassigned", specs: "specs", near: "specs", rule: "architecture", cycle: "architecture", index: "architecture", contracts: "contracts" };
 
   // Rules without a test, by feature: those in the files that fixing would move, and the rest.
   function untested(inBrain, moves) {
@@ -87,64 +99,96 @@ export const PATH_JS = String.raw`
     return items;
   }
 
+  // A thing that is asked, or that can wait, with the button that moves it from one to the other.
+  function flip(x) {
+    if (!ED) return "";
+    var t = x.n ? x.a.n(x.n) : x.a.t;
+    return '<button type="button" class="pt-flip" data-pt-ask="' + x.k + '" data-pt-on="' + (x.need ? "0" : "1") + '" aria-label="' + esc((x.need ? L("It can wait: ", "Puede esperar: ") : L("Ask for it again: ", "Volver a pedirlo: ")) + t) + '"' + (busy ? " disabled" : "") + ">" + (x.need ? L("It can wait", "Puede esperar") : L("Ask for it again", "Volver a pedirlo")) + "</button>";
+  }
+  function row(x) {
+    return '<li class="pt-item' + (x.need ? "" : " wait") + '"><div><a href="' + x.a.h + '">' + esc(x.a.n(x.n)) + "</a>" + (x.need ? "" : " <small>" + L("can wait", "puede esperar") + "</small>") +
+      (x.near ? '<details data-pt="near"' + (OPEN.near ? " open" : "") + "><summary>" + L("By feature", "Por funcionalidad") + '</summary><ul class="pt-items">' + x.near.map(function (f) { return '<li><a href="#/specs/' + encodeURIComponent(f.id) + '">' + esc(f.name) + "</a> <small>" + (BRAINS.length > 1 && f.b ? esc(f.b) + " · " : "") + num(f.n) + "</small></li>"; }).join("") + "</ul></details>" : "") + "</div>" + flip(x) + "</li>";
+  }
+
   function html(o) {
     LASTO = o;
-    var items = measure(o), steps = STEPS(), need = items.filter(function (x) { return x.need; });
-    var of = function (s) { return need.filter(function (x) { return x.a.s === s.k; }); };
-    var next = null, done = 0, open = 0;
+    var items = measure(o), steps = STEPS(), next = null, done = 0, open = 0;
     steps.forEach(function (s) {
-      s.left = of(s).filter(function (x) { return x.n; }); s.blind = of(s).filter(function (x) { return !x.n && x.says; });
-      s.asks = of(s).length > 0;
-      if (s.left.length || s.blind.length) open++; else if (s.asks) done++;
+      var mine = items.filter(function (x) { return x.a.s === s.k; }), need = mine.filter(function (x) { return x.need; });
+      s.left = need.filter(function (x) { return x.n; }); s.blind = need.filter(function (x) { return !x.n && x.says; });
+      s.later = mine.filter(function (x) { return !x.need && x.n; });
+      s.asks = need.length > 0; s.ok = !s.left.length && !s.blind.length;
+      if (!s.ok) open++; else if (s.asks) done++;
       if (!next && s.left.length) { next = s.left[0]; s.now = true; }
     });
-    var blind = steps.reduce(function (a, s) { return a.concat(s.blind); }, []);
-    var link = function (x) { return '<a href="' + x.a.h + '">' + esc(x.a.n(x.n)) + "</a>"; };
-    var line = function (x) {
-      return "<li>" + link(x) + (x.near ? '<details data-pt="near"' + (OPEN.near ? " open" : "") + "><summary>" + L("By feature", "Por funcionalidad") + '</summary><ul class="pt-items">' + x.near.map(function (f) { return '<li><a href="#/specs/' + encodeURIComponent(f.id) + '">' + esc(f.name) + "</a> <small>" + (BRAINS.length > 1 && f.b ? esc(f.b) + " · " : "") + num(f.n) + "</small></li>"; }).join("") + "</ul></details>" : "") + "</li>";
-    };
+    var blind = steps.some(function (s) { return s.blind.length; }), first = steps.filter(function (s) { return s.now; })[0] || steps.filter(function (s) { return !s.ok; })[0] || steps[0];
+    // The one they chose; if not, the one it is at.
+    SHOWN = STEP || first.k;
     // The same reason once, however many things it leaves unmeasured.
-    var blindOnce = function (xs) { var seen = {}; return xs.filter(function (x) { if (seen[x.says]) return false; seen[x.says] = 1; return true; }).map(function (x) { return "<li><small>" + L("Not measured: ", "Sin medir: ") + esc(x.says) + "</small></li>"; }).join(""); };
-    var out = "<h2>" + L("The path to a stable project", "El camino a un proyecto estable") + "</h2><p>" +
-      (!open && !items.worse ? "<b>✓ " + L("It is stable, by what this project asks.", "Está estable, según lo que pide este proyecto.") + "</b> " + L("New changes start from something firm. To keep it that way in CI: ", "Los cambios nuevos parten de algo firme. Para mantenerlo en CI: ") + "<code>flowbrain architecture --check</code>."
-        : L(num(done) + " of " + num(done + open) + " steps done. The order matters: each one makes the next safer. How far to go, and when, is up to you.", num(done) + " de " + num(done + open) + " pasos listos. El orden importa: cada uno hace más seguro al siguiente. Hasta dónde llegar, y cuándo, lo decidís vos.")) + "</p>";
-    if (items.worse) {
-      out += '<div class="pt-next pt-worse"><div><small>' + L("First", "Primero") + "</small><b>" + L("Undo what got worse", "Deshacer lo que empeoró") + "</b><p>" + esc(pl(items.worse, "new problem since the baseline", "new problems since the baseline", "problema nuevo desde el punto de partida", "problemas nuevos desde el punto de partida")) + ". " + L("It is cheapest now, while whoever wrote it remembers why.", "Ahora es cuando menos cuesta, mientras quien lo escribió se acuerda por qué.") + '</p></div><a class="btn pri" href="#/architecture/baseline">' + L("See it", "Verlo") + "</a></div>";
-    } else if (next) {
-      var why = steps.filter(function (s) { return s.now; })[0].y;
-      out += '<div class="pt-next"><div><small>' + L("Next", "Lo próximo") + "</small><b>" + esc(next.a.d) + "</b><p>" + esc(next.a.n(next.n)) + ". " + esc(why) + '</p></div><a class="btn pri" href="' + next.a.h + '">' + L("Start", "Empezar") + "</a></div>";
-    } else if (blind.length) out += '<p class="fd-note">' + L("Nothing left of what could be measured. What is missing is being able to measure the rest.", "No queda nada de lo que se pudo medir. Lo que falta es poder medir el resto.") + "</p>";
-    if (items.open) out += '<p class="fd-note">' + L("Before you start: ", "Antes de empezar: ") + '<a href="#/architecture/baseline">' + L("take today as the baseline", "tomá hoy como punto de partida") + "</a>, " + L("so nothing gets worse while you move along.", "así nada empeora mientras avanzás.") + "</p>";
-    out += '<ol class="pt-steps" style="list-style:none;margin:0;padding:0">' + steps.map(function (s, i) {
-      var ok = !s.left.length && !s.blind.length;
-      return '<li><span class="pt-dot' + (!s.asks ? "" : ok ? " ok" : s.now ? " now" : "") + '" aria-hidden="true">' + (!s.asks ? "–" : ok ? "✓" : i + 1) + "</span><div><b>" + s.t + "</b>" + (ok ? " <small>" + (s.asks ? L("done", "listo") : L("nothing asked here", "acá no se pide nada")) + "</small>" : "") + (s.now ? "" : "<p>" + s.y + "</p>") +
-        (ok ? "" : '<ul class="pt-items">' + s.left.map(line).join("") + blindOnce(s.blind) + "</ul>") + "</div></li>";
-    }).join("") + "</ol>";
-    var later = items.filter(function (x) { return !x.need && x.n; });
-    if (later.length) out += "<p><b>" + L("It can wait", "Puede esperar") + "</b>: " + later.map(link).join(", ") + ".</p>";
-    return out + '<details class="tf" data-pt="asks"' + (OPEN.asks ? " open" : "") + "><summary>" + L("What this project asks to be stable", "Qué pide este proyecto para estar estable") + "</summary><p>" +
-      (ED ? L("Take out what does not hold you back: it moves to «It can wait». It is saved in <code>architecture.yaml</code>, for the whole team.", "Sacá lo que no te frena: pasa a «Puede esperar». Se guarda en <code>architecture.yaml</code>, para todo el equipo.") : L("It is changed with the page open with <code>flowbrain viewer --serve</code>, or under <code>stable</code> in <code>architecture.yaml</code>.", "Se cambia con la página abierta con <code>flowbrain viewer --serve</code>, o en <code>stable</code>, en <code>architecture.yaml</code>.")) + "</p>" +
-      (MSG ? '<p class="fd-msg' + (MSG.error ? " error" : "") + '" role="status">' + esc(MSG.text) + "</p>" : "") +
-      items.map(function (x) { return '<label class="pt-ask"><input type="checkbox" data-pt-ask="' + x.k + '"' + (x.need ? " checked" : "") + (ED && !busy ? "" : " disabled") + "><span>" + esc(x.a.t) + "</span></label>"; }).join("") + "</details>";
+    var blindOnce = function (xs) { var seen = {}; return xs.filter(function (x) { if (seen[x.says]) return false; seen[x.says] = 1; return true; }).map(function (x) { return '<li class="pt-item"><div><small>' + L("Not measured: ", "Sin medir: ") + esc(x.says) + "</small></div></li>"; }).join(""); };
+    var sub = function (s) {
+      if (s.left.length) return pl(s.left.length, "thing to solve", "things to solve", "cosa por resolver", "cosas por resolver");
+      if (s.blind.length) return L("could not be measured", "no se pudo medir");
+      return !s.asks && s.later.length ? L("all of it can wait", "todo puede esperar") : !s.asks ? L("nothing asked here", "acá no se pide nada") : s.later.length ? L("done, with something waiting", "listo, con algo en espera") : L("done", "listo");
+    };
+    var stable = !open && !items.worse;
+    var out = '<div class="pt-head"><h2>' + L("The path to a stable project", "El camino a un proyecto estable") + "</h2><span>" + L(num(done) + " of " + num(done + open) + " steps done", num(done) + " de " + num(done + open) + " pasos listos") + '</span></div><p class="pt-lead">' +
+      (stable ? "<b>✓ " + L("It is stable, by what this project asks.", "Está estable, según lo que pide este proyecto.") + "</b> " + L("New changes start from something firm. To keep it that way in CI: ", "Los cambios nuevos parten de algo firme. Para mantenerlo en CI: ") + "<code>flowbrain architecture --check</code>."
+        : L("The order matters: each step makes the next safer. How far to go, and when, is up to you.", "El orden importa: cada paso hace más seguro al siguiente. Hasta dónde llegar, y cuándo, lo decidís vos.")) + "</p>";
+    out += '<div class="pt-tabs" role="group" aria-label="' + L("Steps", "Pasos") + '">' + steps.map(function (s, i) {
+      return '<button type="button" class="pt-tab" data-pt-step="' + s.k + '" aria-pressed="' + (s.k === SHOWN) + '"><span class="pt-dot' + (!s.asks ? "" : s.ok ? " ok" : s.now ? " now" : "") + '" aria-hidden="true">' + (!s.asks ? "–" : s.ok ? "✓" : i + 1) + "</span><span><b>" + s.t + "</b><small>" + sub(s) + "</small></span></button>";
+    }).join("") + '</div><div class="pt-body"><div class="pt-left">' + steps.map(function (s) {
+      return '<div data-pt-panel="' + s.k + '"' + (s.k === SHOWN ? "" : " hidden") + "><p>" + s.y + "</p>" + (s.left.length + s.blind.length + s.later.length ? '<ul>' + s.left.map(row).join("") + blindOnce(s.blind) + s.later.map(row).join("") + "</ul>" : "") + "</div>";
+    }).join("");
+    out += '<p role="status"' + (MSG ? ' class="fd-msg' + (MSG.error ? " error" : "") + '"' : "") + ' style="margin-top:10px">' + (MSG ? esc(MSG.text) : ED && steps.some(function (s) { return s.left.length; }) ? L("If something does not hold you back, choose «It can wait»: the path and the menu change right away.", "Si algo no te frena, tocá «Puede esperar»: el camino y el menú cambian en el momento.") : "") + "</p>";
+    if (items.open) out += "<p>" + L("Before you start: ", "Antes de empezar: ") + '<a href="#/architecture/baseline">' + L("take today as the baseline", "tomá hoy como punto de partida") + "</a>, " + L("so nothing gets worse while you move along.", "así nada empeora mientras avanzás.") + "</p>";
+    // What has nothing left is asked too: it comes back to its step the day it is not met.
+    var met = items.filter(function (x) { return !x.n && !x.says; });
+    if (met.length) out += '<details data-pt="asks"' + (OPEN.asks ? " open" : "") + "><summary>" + pl(met.length, "other thing with nothing left", "other things with nothing left", "otra cosa sin nada pendiente", "otras cosas sin nada pendiente") + "</summary><p>" + L("If one of them stops being met, it shows up in its step. The ones that can wait do not hold it back.", "Si alguna deja de cumplirse, aparece en su paso. Las que pueden esperar no lo frenan.") + "</p><ul>" + met.map(function (x) { return '<li class="pt-item' + (x.need ? "" : " wait") + '"><div><small>' + esc(x.a.t) + (x.need ? "" : " · " + L("can wait", "puede esperar")) + "</small></div>" + flip(x) + "</li>"; }).join("") + "</ul></details>";
+    out += "<p style=\"margin:8px 0 0\"><small>" + (ED ? L("It is saved in <code>architecture.yaml</code>, for the whole team.", "Se guarda en <code>architecture.yaml</code>, para todo el equipo.") : L("What can wait is chosen with the page open with <code>flowbrain viewer --serve</code>, or under <code>stable</code> in <code>architecture.yaml</code>.", "Lo que puede esperar se elige con la página abierta con <code>flowbrain viewer --serve</code>, o en <code>stable</code>, en <code>architecture.yaml</code>.")) + "</small></p></div>";
+    // What got worse goes before anything.
+    if (items.worse) out += '<div class="pt-next pt-worse"><small>' + L("First", "Primero") + "</small><b>" + L("Undo what got worse", "Deshacer lo que empeoró") + "</b><p>" + esc(pl(items.worse, "new problem since the baseline", "new problems since the baseline", "problema nuevo desde el punto de partida", "problemas nuevos desde el punto de partida")) + ". " + L("It is cheapest now, while whoever wrote it remembers why.", "Ahora es cuando menos cuesta, mientras quien lo escribió se acuerda por qué.") + '</p><a class="btn pri" href="#/architecture/baseline">' + L("See it", "Verlo") + "</a></div>";
+    else if (next) out += '<div class="pt-next"><small>' + L("Next", "Lo próximo") + "</small><b>" + esc(next.a.d) + "</b><p>" + esc(next.a.n(next.n)) + ". " + esc(first.y) + '</p><a class="btn pri" href="' + next.a.h + '">' + L("Start", "Empezar") + "</a></div>";
+    else if (blind) out += '<div class="pt-next"><p>' + L("Nothing left of what could be measured. What is missing is being able to measure the rest.", "No queda nada de lo que se pudo medir. Lo que falta es poder medir el resto.") + "</p></div>";
+    return out + "</div>";
   }
-  function paint() { var e = document.getElementById("ho-path"); if (e && LASTO) e.innerHTML = html(LASTO); }
+  // Painting again must not take the keyboard from whoever is on a button.
+  function paint() {
+    var e = document.getElementById("ho-path"); if (!e || !LASTO) return;
+    var on = document.activeElement, at = on && on.getAttribute && e.contains && e.contains(on) ? ["data-pt-ask", "data-pt-step"].filter(function (a) { return on.getAttribute(a); })[0] : "", v = at ? on.getAttribute(at) : "";
+    e.innerHTML = html(LASTO);
+    var b = at ? e.querySelector("[" + at + '="' + v + '"]') : null; if (b) b.focus();
+  }
+  // The numbers of the menu that speak only of what can wait.
+  function waiting(o) {
+    var by = {};
+    measure(o).forEach(function (x) { var k = COUNTED[x.k]; if (k && x.n) by[k] = by[k] !== false && !x.need; });
+    return by;
+  }
   // In every brain that is followed: what it asks is of the whole project.
   function ask(k, on) {
-    var ds = (D.structure || []).filter(function (d) { return d.st && LASTO.inBrain(d.c); }), left = ds.slice();
-    if (!ED || busy || !ds.length) { paint(); return; }
-    busy = true; MSG = { text: L("Saving…", "Guardando…") }; paint();
+    var ds = (D.structure || []).filter(function (d) { return d.st && LASTO.inBrain(d.c); }), left = ds.slice(), x = measure(LASTO).filter(function (y) { return y.k === k; })[0];
+    if (!ED || busy || !ds.length || !x) { paint(); return; }
+    // The step they were on stays in view, even if with this it is done.
+    STEP = SHOWN; busy = true; MSG = { text: L("Saving…", "Guardando…") }; paint();
     var one = function () {
       var d = left.shift();
       if (!d) return Promise.resolve();
       return fetch("/api/edit", { method: "POST", headers: { "content-type": "application/json", "x-flowbrain-token": ED.token }, body: JSON.stringify({ type: "stable", brain: BRAINS[d.c] ? BRAINS[d.c].name : "", ask: k, asked: on }) })
         .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || L("the server responded ", "el servidor respondió ") + r.status); d.st[k] = on; }); }).then(one);
     };
-    one().then(function () { busy = false; MSG = { text: L("Saved.", "Guardado.") }; paint(); }, function (e) { busy = false; MSG = { text: e.message, error: true }; paint(); });
+    var end = function (m) { busy = false; MSG = m; paint(); if (window.shellBrain) window.shellBrain.refresh(); };
+    var t = x.n ? x.a.n(x.n) : x.a.t;
+    one().then(function () { end({ text: L("Saved. ", "Guardado. ") + (on ? L("It counts again: ", "Vuelve a contar: ") : L("It can wait: ", "Puede esperar: ")) + t + "." }); }, function (e) { end({ text: e.message, error: true }); });
   }
-  document.addEventListener("change", function (ev) { var t = ev.target, k = t && t.getAttribute ? t.getAttribute("data-pt-ask") : null; if (k) ask(k, !!t.checked); });
+  document.addEventListener("click", function (ev) {
+    var b = ev.target && ev.target.closest ? ev.target.closest("[data-pt-ask], [data-pt-step]") : null; if (!b) return;
+    if (b.getAttribute("data-pt-ask")) ask(b.getAttribute("data-pt-ask"), b.getAttribute("data-pt-on") === "1");
+    else { STEP = b.getAttribute("data-pt-step"); paint(); }
+  });
   // Home is painted again whenever something is counted: what was unfolded stays so.
   document.addEventListener("toggle", function (ev) { var t = ev.target, k = t && t.getAttribute ? t.getAttribute("data-pt") : null; if (k) OPEN[k] = t.open; }, true);
 
-  window.pathBrain = { html: html, writing: function () { return busy; } };
+  window.pathBrain = { html: html, paint: function (o) { LASTO = o; paint(); }, waiting: waiting, writing: function () { return busy; } };
 })();
 `;

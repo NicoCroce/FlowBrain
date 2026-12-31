@@ -1697,13 +1697,25 @@ ${CRUMBS_JS}  var root = document.getElementById("changes");
     var active = {};
     LIST.repos.forEach(function (r) { (r.worktrees || []).forEach(function (w) { if (w.main && w.branch) active[r.id + "|" + w.branch] = true; }); });
     // The branch someone is working on: the one open in its folder, the latest if there are several.
-    var mine = LIST.changes.filter(function (c) { return active[c.repo + "|" + c.branch] && (c.kind === "pr" || c.ahead > 0 || (c.worktree && c.worktree.dirty > 0)); }).sort(function (a, b) { return Date.parse(b.updated) - Date.parse(a.updated); })[0];
+    var mine = LIST.changes.filter(function (c) { return active[c.repo + "|" + c.branch] && (c.kind === "pr" || c.ahead > 0 || (c.worktree && c.worktree.dirty > 0)); }).sort(newest)[0];
+    var many = LIST.repos.length > 1, clash = function (c) { var x = checkOf(c, "conflicts"); return !!x && x.state === "unmet"; };
+    var merged = [];
+    LIST.repos.forEach(function (r) { (r.done || []).forEach(function (d) { if (d.state === "merged" && d.number != null) merged.push({ title: d.title || d.branch, number: d.number, url: /^https:\/\//.test(d.url || "") ? d.url : "", when: d.when ? whenShort(d.when) : "", at: Date.parse(d.when) || 0, repo: many ? r.name : "" }); }); });
     return {
       prs: prs.length, loading: false, error: "",
       unread: LIST.repos.some(function (r) { return r.prsError && r.prsError.code !== "no_remote"; }),
       says: ["ready", "review", "problems"].filter(function (s) { return by[s]; }).map(function (s) { return num(by[s]) + " " + stateInfo(s).n.toLowerCase(); }).join(", ") + ".",
-      current: mine ? { title: mine.kind === "pr" ? mine.title || mine.branch : L("Your changes in ", "Tus cambios en ") + mine.branch, why: why(mine), href: href("", null, mine.id) } : null
+      total: LIST.changes.length,
+      current: mine ? { title: mine.kind === "pr" ? mine.title || mine.branch : L("Your changes in ", "Tus cambios en ") + mine.branch, branch: mine.branch, why: why(mine), href: href("", null, mine.id), repo: many ? mine.repoName : "", clash: clash(mine), base: mine.base, dirty: (mine.worktree && mine.worktree.dirty) || 0, files: (mine.worktree && mine.worktree.files) || {}, over: mine.kind === "pr" ? null : overOf(mine) } : null,
+      others: LIST.changes.filter(function (c) { return c !== mine; }).sort(newest).map(function (c) { return { title: c.title || c.branch || "", href: href("", null, c.id), pr: c.kind === "pr" ? c.number : null, why: why(c), clash: clash(c), base: c.base, when: whenShort(c.updated), repo: many ? c.repoName : "" }; }),
+      merged: merged.sort(function (a, b) { return b.at - a.at || b.number - a.number; })
     };
+  }
+  function newest(a, b) { return Date.parse(b.updated) - Date.parse(a.updated); }
+  // The pull request that already took this branch: what is still uncommitted stayed out of it.
+  function overOf(c) {
+    var r = LIST.repos.filter(function (x) { return x.id === c.repo; })[0];
+    return ((r && r.done) || []).filter(function (d) { return d.branch === c.branch && d.state === "merged" && d.number != null; })[0] || null;
   }
   window.changesBrain = {
     // The title of a change by its address, if it was read.

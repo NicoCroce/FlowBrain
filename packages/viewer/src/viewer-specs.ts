@@ -1527,6 +1527,8 @@ export const SPECS_JS = String.raw`
 
   var FOR_OTHERS = /^(manual|save-manual|cancel-manual|automatic|rule-.+)$/;
   window.specsBrain = {
+    // How many rules of each feature need work in the code, by its id.
+    toDevelop: function () { var by = {}; forDevelopment(findings()).forEach(function (x) { by[x.f.id] = (by[x.f.id] || 0) + 1; }); return by; },
     // A feature with its use cases and how each one is, for the list of features.
     product: function (id) {
       var P = PRODUCT.filter(function (x) { return x.cards.some(function (f) { return f.id === id; }); })[0];

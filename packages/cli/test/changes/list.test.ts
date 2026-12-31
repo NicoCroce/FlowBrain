@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Registry } from "@flowbrain/core";
 import { git } from "../../src/changes/git.js";
-import { conflictFiles, readChanges } from "../../src/changes/list.js";
+import { conflictFiles, kindOfFile, readChanges } from "../../src/changes/list.js";
 import { PrError, type PrReader, type RemotePr } from "../../src/changes/providers.js";
 
 let dir: string, bare: string, work: string, solo: string, other: string;
@@ -275,6 +275,14 @@ describe("readChanges", () => {
     expect(r.list.repos[0]!.brains).toEqual(["a", "b"]);
     expect(r.list.repos[1]!.error).toBeTruthy();
     expect(r.list.changes.filter((c) => c.repo === "a/repo-shop").length).toBeGreaterThan(0);
+  });
+
+  it("says what the uncommitted files are: code, tests or FlowBrain's own pages", async () => {
+    expect(["src/a.ts", "src/a.test.ts", "README.md", ".flowbrain/app/product/feat-x.md", ".flowbrain/technology/table-y.md", ".flowbrain/app/architecture.yaml", ".flowbrain/app/_drafts/product/feat-z.md"].map(kindOfFile))
+      .toEqual(["code", "test", "other", "product", "technology", "flowbrain", "draft"]);
+    const r = await readChanges(registry({ brain: "tools", paths: [solo] }), { cwd: dir, providers: reader([]) } as never);
+    const w = r.list.repos[0]!.worktrees[0]!;
+    expect(Object.values(w.files ?? {}).reduce((a, b) => a + b, 0)).toBe(w.dirty);
   });
 
   it("a worktree whose folder is gone carries an error and no dirty count", async () => {

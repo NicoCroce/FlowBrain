@@ -14,9 +14,10 @@ function mount(D: Record<string, unknown>, o: { counts?: Record<string, number>;
   const window: Record<string, unknown> = { viewerBrain: { D, byId, esc }, brainI18n: { lang: o.lang ?? "en" }, FLOWBRAIN_EDITING: o.editing === undefined ? { token: "t" } : o.editing };
   const storage = { getItem: () => null, setItem() {} };
   for (const js of [FILTERS_JS, ARCHITECTURE_JS, PATH_JS]) new Function("window", "document", "sessionStorage", "localStorage", js)(window, document, storage, storage);
-  const P = window["pathBrain"] as { html(o: object): string };
+  const P = window["pathBrain"] as { html(o: object): string; waiting(o: object): Record<string, boolean> };
   const html = P.html({ counts: { fidelity: 0, drafts: 0, contracts: 0, unassigned: 0, ...o.counts }, zero: o.zero ?? (() => ({ ok: true, says: "" })), inBrain: (c: number) => o.brain === undefined || c === o.brain });
-  return { html, now: () => els.get("ho-path")!.innerHTML, check: (k: string, checked: boolean) => on["change"]!({ target: { checked, getAttribute: (a: string) => (a === "data-pt-ask" ? k : null) } }) };
+  const press = (at: Record<string, string>) => on["click"]!({ target: { closest: () => ({ getAttribute: (a: string) => at[a] ?? null }) } });
+  return { html, now: () => els.get("ho-path")!.innerHTML, check: (k: string, asked: boolean) => press({ "data-pt-ask": k, "data-pt-on": asked ? "1" : "0" }), step: (k: string) => press({ "data-pt-step": k }), waiting: (o2: object) => P.waiting(o2) };
 }
 const structure = (c: number, more = {}) => ({ rules: [{ f: ["domain"], t: ["data"], n: 5, v: 1, s: "x" }], bad: [], v: [], cy: [], l: [], sg: [], ce: [], none: 0, blind: {}, pr: [], un: [], co: [], st: { ...STABLE_ASKS }, c, ...more });
 const broken = [{ r: 0, e: ["app/repo-a:src/x.ts", 7, "repo-a:src/db.ts"], l: ["domain", "data"] }];
@@ -50,7 +51,7 @@ describe("the path to a stable project", () => {
     const { html } = mount(project());
     expect(html).toContain("2 rules without a test in the code that will be fixed");
     expect(html).toContain('<a href="#/specs/f">Name of f</a> <small>app · 2</small>');
-    expect(html).toMatch(/It can wait<\/b>: .*1 other rule without a test/);
+    expect(html).toMatch(/1 other rule without a test<\/a> <small>can wait/);
     // With nothing to fix there is nothing to protect first.
     expect(mount({ ...project(), structure: [structure(0), structure(1)] }).html).not.toContain("in the code that will be fixed</a>");
   });
@@ -78,6 +79,19 @@ describe("the path to a stable project", () => {
     expect(mount(project()).html).toContain("take today as the baseline");
   });
 
+  it("shows the step it is at, and the one that is chosen", () => {
+    const v = mount(project()), shown = (h: string) => [...h.matchAll(/data-pt-panel="(\w+)">/g)].map((m) => m[1]);
+    expect(shown(v.html)).toEqual(["define"]);
+    v.step("fix");
+    expect(shown(v.now())).toEqual(["fix"]);
+    expect(v.now()).toContain('data-pt-step="fix" aria-pressed="true"');
+  });
+
+  it("tells the menu which numbers speak only of what can wait", () => {
+    const o = { counts: { fidelity: 2, contracts: 3 }, zero: () => ({ ok: true, says: "" }), inBrain: () => true };
+    expect(mount(project({ contracts: false })).waiting(o)).toEqual({ fidelity: false, contracts: true, specs: false, architecture: false });
+  });
+
   it("speaks of the brain that is followed", () => {
     expect(mount(project(), { brain: 1 }).html).toContain("It is stable");
   });
@@ -90,12 +104,12 @@ describe("the path to a stable project", () => {
     await vi.waitFor(() => expect(v.now()).toContain("Saved."));
     expect(post.mock.calls.map((c) => JSON.parse(c[1].body))).toEqual(["app", "server"].map((brain) => ({ type: "stable", brain, ask: "define", asked: false })));
     expect(nextOf(v.now())).toBe("Cover what will move with tests");
-    expect(v.now()).toMatch(/It can wait<\/b>: .*1 rule proposed to decide/);
+    expect(v.now()).toMatch(/1 rule proposed to decide<\/a> <small>can wait/);
     post.mockImplementation(() => Promise.resolve({ ok: false, json: () => Promise.resolve({ error: "nope" }) } as never));
     v.check("near", false);
     await vi.waitFor(() => expect(v.now()).toContain("nope"));
     expect(nextOf(v.now())).toBe("Cover what will move with tests");
-    expect(mount(project(), { editing: null }).html).not.toMatch(/type="checkbox"(?![^>]*disabled)/);
+    expect(mount(project(), { editing: null }).html).not.toContain("data-pt-ask");
   });
 
   it("is plain JavaScript that asks nothing from outside", () => {

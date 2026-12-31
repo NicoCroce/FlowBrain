@@ -1,6 +1,7 @@
 import { lstat, realpath, stat } from "node:fs/promises";
 import { basename, normalize, relative } from "node:path";
-import { toPosix, type ChangeCheck, type ChangeCi, type ChangeKind, type ChangeRepo, type ChangeSummary, type ChangeWorktree, type Registry } from "@flowbrain/core";
+import { toPosix, type ChangeCheck, type ChangeCi, type ChangedKind, type ChangeKind, type ChangeRepo, type ChangeSummary, type ChangeWorktree, type Registry } from "@flowbrain/core";
+import { IS_CODE, isTestFile } from "@flowbrain/parsers";
 import { indexedRepos } from "../state.js";
 import { git, hideCredentials, mapLimit } from "./git.js";
 import { createPrReader, parseRemote, PrError, type ClosedPr, type PrHead, type PrReader, type RemotePr, type RemoteRepo } from "./providers.js";
@@ -24,6 +25,7 @@ interface Checkout {
   main: boolean;
   /** `null`: its folder could not be read. */
   dirty: number | null;
+  files: Partial<Record<ChangedKind, number>>;
   /** Latest modification of its uncommitted files, in ms. */
   mtime: number | null;
   error?: string;
@@ -84,6 +86,13 @@ function statusPaths(out: string): string[] {
   return paths;
 }
 
+/** What a file is, by its path: enough to say in Home whether what is uncommitted is code or FlowBrain's own pages. */
+export function kindOfFile(path: string): ChangedKind {
+  const own = /(?:^|\/)\.flowbrain\/(.*)$/.exec(path)?.[1];
+  if (own !== undefined) return /(?:^|\/)_drafts\//.test(own) ? "draft" : /(?:^|\/)product\//.test(own) ? "product" : /(?:^|\/)technology\//.test(own) ? "technology" : "flowbrain";
+  return isTestFile(path) ? "test" : IS_CODE.test(path) ? "code" : "other";
+}
+
 async function readCheckout(c: Checkout): Promise<void> {
   const exists = await stat(c.path).then((s) => s.isDirectory(), () => false);
   if (!exists) {
@@ -94,6 +103,7 @@ async function readCheckout(c: Checkout): Promise<void> {
   try {
     const paths = statusPaths(await git(c.path, ["status", "--porcelain", "-z", "--untracked-files=all"]));
     c.dirty = paths.length;
+    for (const p of paths) { const k = kindOfFile(p); c.files[k] = (c.files[k] ?? 0) + 1; }
     if (paths.length > 0) {
       const times = await mapLimit(paths, 32, (p) => lstat(`${c.path}/${p}`).then((s) => s.mtimeMs, () => null));
       const known = times.filter((t): t is number => t !== null);
@@ -119,12 +129,12 @@ async function readCheckouts(top: string, current: string | null, head: string |
         else if (line.startsWith("prunable")) prunable = line.slice(8).trim() || "prunable";
       }
       if (!path || bare) continue;
-      out.push({ path, slug: "", head: sha, branch, main: out.length === 0, dirty: null, mtime: null, ...(prunable !== null ? { error: `The folder is gone (${prunable}).` } : {}) });
+      out.push({ path, slug: "", head: sha, branch, main: out.length === 0, dirty: null, files: {}, mtime: null, ...(prunable !== null ? { error: `The folder is gone (${prunable}).` } : {}) });
     }
   } catch {
     // An old git without `worktree list`: the clone alone.
   }
-  if (out.length === 0) out.push({ path: top, slug: "", head: head ?? "", branch: current, main: true, dirty: null, mtime: null });
+  if (out.length === 0) out.push({ path: top, slug: "", head: head ?? "", branch: current, main: true, dirty: null, files: {}, mtime: null });
   const seen = new Map<string, number>();
   for (const c of out) {
     const base = basename(c.path) || "worktree";
@@ -342,7 +352,7 @@ async function readRepo(entry: CloneEntry, reader: PrReader, doFetch: boolean): 
     }
   }
 
-  const worktrees: ChangeWorktree[] = checkouts.map((c) => ({ path: c.path, branch: c.branch, head: c.head, dirty: c.dirty, main: c.main, ...(c.error ? { error: c.error } : {}) }));
+  const worktrees: ChangeWorktree[] = checkouts.map((c) => ({ path: c.path, branch: c.branch, head: c.head, dirty: c.dirty, ...(c.dirty ? { files: c.files } : {}), main: c.main, ...(c.error ? { error: c.error } : {}) }));
   const wtOf = (c: Checkout) => worktrees[checkouts.indexOf(c)]!;
   const idOf = (kind: ChangeKind, key: string) => `${entry.id}~${kind}~${key}`;
   const baseCommon = { repo: entry.id, repoName: basename(top), provider: parsed?.provider ?? null };
@@ -406,7 +416,7 @@ async function readRepo(entry: CloneEntry, reader: PrReader, doFetch: boolean): 
     const inBase = !isPr && (ahead === 0 || (!!mergeSha && (await isInside(top, mergeSha, tip.sha))));
     if (inBase || ended) {
       const state = inBase ? "merged" : last!.state;
-      done.push({ branch: name, state, number: last?.number ?? null, url: last?.url ?? null, title: last?.title ?? null });
+      done.push({ branch: name, state, number: last?.number ?? null, url: last?.url ?? null, title: last?.title ?? null, ...(last?.when ? { when: last.when } : {}) });
       if (state === "merged") merged++;
       return;
     }
