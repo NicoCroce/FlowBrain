@@ -15,7 +15,7 @@ export const SPOTLIGHT_CSS = `
 export const SPOTLIGHT_JS = String.raw`
 (function () {
   "use strict";
-  var FIND = null, LIT = null, WATCH = null, WAIT = 0;
+  var FIND = null, LIT = null, WATCH = null, WAIT = 0, MOVED = false;
   var NEVER = { SCRIPT: 1, STYLE: 1, LINK: 1 };
   function clean() {
     var xs = document.querySelectorAll(".spot-dim, .spot-on");
@@ -47,20 +47,25 @@ export const SPOTLIGHT_JS = String.raw`
     if (!FIND) return;
     // What was painted around it is new too, so it is dimmed again.
     var el = LIT && document.body.contains(LIT) ? LIT : FIND();
-    if (el) light(el); else { clean(); LIT = null; }
+    if (!el) { clean(); LIT = null; return; }
+    light(el);
+    // What arrives late (a run's results) pushes it down: it is brought back, unless the person already moved the page.
+    if (!MOVED) place(el);
+  }
+  function place(el) {
+    if (!el.scrollIntoView) return;
+    // One that is taller than the screen is read from its start, under the header.
+    var tall = el.getBoundingClientRect && el.getBoundingClientRect().height > window.innerHeight * 0.8, head = document.getElementById("header");
+    if (tall) el.style.scrollMarginTop = ((head ? head.offsetHeight : 0) + 16) + "px";
+    el.scrollIntoView({ block: tall ? "start" : "center" });
   }
   function on(find) {
     off();
     var el = find();
     if (!el) return false;
-    FIND = find;
+    FIND = find; MOVED = false;
     light(el);
-    if (el.scrollIntoView) {
-      // One that is taller than the screen is read from its start, under the header.
-      var tall = el.getBoundingClientRect && el.getBoundingClientRect().height > window.innerHeight * 0.8, head = document.getElementById("header");
-      if (tall) el.style.scrollMarginTop = ((head ? head.offsetHeight : 0) + 16) + "px";
-      el.scrollIntoView({ block: tall ? "start" : "center" });
-    }
+    place(el);
     // For whoever uses the keyboard or a screen reader: what follows is read from here.
     if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
     if (el.focus) el.focus({ preventScroll: true });
@@ -70,6 +75,7 @@ export const SPOTLIGHT_JS = String.raw`
   // Before any other handler: the click that takes the light away also does what it was for, and one on another request
   // turns it on again after this.
   document.addEventListener("click", off, true);
+  ["wheel", "touchmove", "pointerdown", "keydown"].forEach(function (t) { document.addEventListener(t, function () { MOVED = true; }, { capture: true, passive: true }); });
   document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") off(); }, true);
   if (window.addEventListener) window.addEventListener("hashchange", off);
   window.spotlightBrain = { on: on, off: off };

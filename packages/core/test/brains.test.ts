@@ -46,8 +46,8 @@ describe("crossings between brains", () => {
       {
         brain: "front",
         features: [{ id: "feat-pedidos", name: "Pedidos", screens: 1 }],
-        screens: [{ id: "svc-web:/pedidos", endpoints: ["svc-api:GET:/pedidos"], ev: "repo-web:src/hooks/usePedidos.ts#L3" }],
-        services: [{ svc: "svc-web", endpoint: "svc-api:POST:/pedidos", ev: "repo-web:scripts/carga.ts#L2" }],
+        screens: [{ id: "svc-web:/pedidos", endpoints: ["svc-api:GET:/pedidos"], ev: "repo-web:src/hooks/usePedidos.ts#L3", unconfirmed: true }],
+        services: [{ svc: "svc-web", endpoint: "svc-api:POST:/pedidos", ev: "repo-web:scripts/carga.ts#L2", unconfirmed: true }],
       },
     ]);
     // An endpoint nobody from outside calls reaches nothing; crossings toward another brain do not count either.
@@ -95,6 +95,24 @@ describe("crossings between brains", () => {
     expect(connectionsSummary(d.crossings, [connection]).map((x) => [x.toward, x.origin, x.calls])).toEqual([["viejo/svc-vieja", "model", 1]]);
   });
 
+  it("a call the declared brain serves as well is not given to another one because its base is unknown", () => {
+    const login = (svc: string, path: string): Graph => ({ version: 1, nodes: [node(svc, "svc"), node(`${svc}:POST:${path}`, "endpoint", { method: "POST", path })], edges: [] });
+    const call = (base: string) => JSON.stringify({ pending: [{ verb: "calls", from: "svc-web", evidence: "repo-web:scripts/carga.ts#L2", call: { method: "POST", path: "/login", base } }] });
+    const connection = { from: { brain: "front", svc: "svc-web" }, toward: { brain: "nest", svc: "svc-nest" }, by: "apiBaseUrl", origin: "person" as const, evidence: [], note: null };
+    const nest = lightBrain("nest", login("svc-nest", "/api/login"), []), office = lightBrain("office", login("svc-office", "/api/auth/login"), []);
+    const run = (base: string, brains = [nest, office]) => registryCrossings([lightBrain("front", front, [call(base)]), ...brains], () => true, [connection]);
+    expect(run("${apiUrl}").crossings).toEqual([]);
+    expect(run("${apiUrl}").acrossBrains.map((x) => x.candidates)).toEqual([["office/svc-office:POST:/api/auth/login", "nest/svc-nest:POST:/api/login"]]);
+    // With the declared base it goes where the connection says; and what the declared brain does not serve can still be another's.
+    expect(run("${env.apiBaseUrl}").crossings.map((c) => c.toward.brain)).toEqual(["nest"]);
+    const other = lightBrain("nest", login("svc-nest", "/api/orders"), []);
+    const probable = run("${apiUrl}", [other, office]);
+    expect(probable.crossings.map((c) => [c.toward.brain, c.declared])).toEqual([["office", false]]);
+    // But only as probable: whoever asks reads that nothing confirms it (dec. 382).
+    expect([...crossDriftOf("front", probable, ["nest", "office"]).outgoing.values()]).toEqual([{ brain: "office", endpoint: "svc-office:POST:/api/auth/login", unconfirmed: true }]);
+    expect([...crossDriftOf("front", run("${env.apiBaseUrl}"), ["nest", "office"]).outgoing.values()]).toEqual([{ brain: "nest", endpoint: "svc-nest:POST:/api/login" }]);
+  });
+
   it("end-to-end trace: a brain's screen reaches the other's table, with each id labeled with its brain", () => {
     const api: Graph = {
       version: 1,
@@ -116,8 +134,8 @@ describe("crossings between brains", () => {
     expect(Object.keys(t.screens)).toEqual(["front/svc-web:/pedidos"]);
     expect(t.screens["front/svc-web:/pedidos"]!.steps.map(line)).toEqual(["0 Pedidos", "1 usePedidos → calls back/svc-api:GET:/pedidos"]);
     expect(t.screens["front/svc-web:/pedidos"]!.endpoints).toEqual(["back/svc-api:GET:/pedidos"]);
-    // The loose script belongs to no screen: its endpoint does not enter the traces.
-    expect(Object.keys(t.backs)).toEqual(["back/svc-api:GET:/pedidos"]);
+    // The loose script belongs to no screen, but its trace starts at its file: what its endpoint runs is walked too (dec. 381).
+    expect(Object.keys(t.backs)).toEqual(["back/svc-api:GET:/pedidos", "back/svc-api:POST:/pedidos"]);
     expect(t.backs["back/svc-api:GET:/pedidos"]!.steps.map(line)).toEqual(["0 PedidosController.listar", "1 PedidosRepository.todos → reads_from back/table-pedidos"]);
     // Without crossings (communication off) there are no traces.
     expect(crossTraces(sources, [])).toEqual({ screens: {}, backs: {} });

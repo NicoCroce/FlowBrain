@@ -268,7 +268,7 @@ describe("changes service", () => {
   it("its code can be changed only with its branch active in the clone, and the server asks git again", async () => {
     const g = (...a: string[]) => execFileSync("git", a, { cwd: p.api, encoding: "utf8" }).trim();
     const asked: unknown[] = [];
-    const agent = { unavailable: () => null, notReady: () => null, providers: () => [], list: () => [], runs: () => [], enqueueRun: (x: unknown) => { asked.push(x); return { run: {}, jobs: [] }; } } as unknown as Agent;
+    const agent = { unavailable: () => null, look: async () => {}, notReady: () => null, providers: () => [], list: () => [], runs: () => [], enqueueRun: (x: unknown) => { asked.push(x); return { run: {}, jobs: [] }; } } as unknown as Agent;
     const v = createViewerServer(p.registry, { changes: s, agent });
     await new Promise<void>((ok) => v.server.listen(0, "127.0.0.1", () => ok()));
     const was = g("symbolic-ref", "--short", "HEAD"), id = idOf(84);

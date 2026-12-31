@@ -2,7 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { cmp } from "./canonical.js";
 import { normalizeEol } from "./paths.js";
-import { CALLS_FILE, readDeclaredCalls, type DeclaredCall, type DeclaredHttp } from "./calls.js";
+import { CALLS_FILE, readDeclaredCalls, type DeclaredCall, type DeclaredHttp, type DeclaredLibrary } from "./calls.js";
 import { CHECKS_FILE, readChecks, type Control } from "./engine/coverage.js";
 
 /**
@@ -43,14 +43,15 @@ const from = (path: string, file: string, problem: string) => `${path}: ${proble
  * Every declared call of the brain: `calls.yaml` and `repos/<repo>/calls.yaml`. `null` when there is no file at all.
  * Each rejected entry says which file it comes from.
  */
-export async function readBrainCalls(root: string): Promise<{ calls: DeclaredCall[]; http: DeclaredHttp[]; rejected: string[] } | null> {
+export async function readBrainCalls(root: string): Promise<{ calls: DeclaredCall[]; http: DeclaredHttp[]; libraries: DeclaredLibrary[]; rejected: string[] } | null> {
   const parts = await brainFileParts(root, CALLS_FILE);
   if (!parts.length) return null;
-  const out = { calls: [] as DeclaredCall[], http: [] as DeclaredHttp[], rejected: [] as string[] };
+  const out = { calls: [] as DeclaredCall[], http: [] as DeclaredHttp[], libraries: [] as DeclaredLibrary[], rejected: [] as string[] };
   for (const p of parts) {
     const r = readDeclaredCalls(p.text);
     out.calls.push(...r.calls);
     out.http.push(...r.http);
+    out.libraries.push(...r.libraries);
     out.rejected.push(...r.rejected.map((x) => from(p.path, CALLS_FILE, x)));
   }
   return out;

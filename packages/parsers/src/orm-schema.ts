@@ -17,8 +17,8 @@ import type { RawColumn, SchemaTable } from "./types.js";
  */
 
 export interface Applier {
-  /** New or replaced table (the real schema). */
-  create(t: Omit<SchemaTable, "package">): void;
+  /** New or replaced table (the real schema). `described`: it says how the table is, but does not create it. */
+  create(t: Omit<SchemaTable, "package">, described?: boolean): void;
   /** Changes to an existing table (incremental migration). */
   add(table: string, cols: RawColumn[], file: string, line: number): void;
   remove(table: string, columns: string[]): void;
@@ -211,8 +211,8 @@ function mongoose(text: string, file: string, ap: Applier) {
 }
 
 /**
- * Drizzle: `pgTable('orders', { id: serial('id').primaryKey(), … })` (also `mysqlTable`, `sqliteTable`). It is the real
- * schema.
+ * Drizzle: `pgTable('orders', { id: serial('id').primaryKey(), … })` (also `mysqlTable`, `sqliteTable`). It is the
+ * real schema, but what creates the table is its SQL migration.
  */
 function drizzle(text: string, file: string, ap: Applier) {
   const re = /\b(?:pg|mysql|sqlite|singlestore)Table\s*\(\s*["'`]([\w.]+)["'`]\s*,\s*(?:\([^)]*\)\s*=>\s*\(?\s*)?\{/g;
@@ -224,7 +224,7 @@ function drizzle(text: string, file: string, ap: Applier) {
       const pk = /\.primaryKey\(/.test(e.value);
       return col(b?.[2] ?? e.key, b?.[1] ?? "?", !pk && !/\.notNull\(/.test(e.value), pk);
     });
-    if (columns.length) ap.create({ table: m[1]!.split(".").pop()!, file, line: lineOf(text, m.index), columns, fks: [] });
+    if (columns.length) ap.create({ table: m[1]!.split(".").pop()!, file, line: lineOf(text, m.index), columns, fks: [] }, true);
   }
 }
 

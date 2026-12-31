@@ -1,3 +1,4 @@
+import { CRUMBS_JS } from "./viewer-back.js";
 /**
  * Front-end screens in the viewer: the "Screens" section of each feature and the "Navigation" view
  * (`#/screens`, `#/p/<id>`). It shows what wraps each screen (layouts, guards and where they redirect), where it
@@ -8,7 +9,7 @@ export const SCREENS_JS = String.raw`
 (function () {
   "use strict";
   var V = window.viewerBrain, D = V.D, byId = V.byId, esc = V.esc;
-  var P = function () { return window.productBrain; };
+${CRUMBS_JS}  var P = function () { return window.productBrain; };
   var root = document.getElementById("product");
   var screens = D.screens || [], cards = D.features || [];
   var byScreen = {}, cardOf = {}, featsOf = {}, backOf = {}, enter = {};
@@ -95,7 +96,7 @@ export const SCREENS_JS = String.raw`
       seen[t.endpoint] = true;
       b.r.steps.forEach(function (bp) {
         var n = level + 1 + bp.level;
-        rows.push({ n: n, t: "back", label: bp.symbol, sub: noRepo(bp.evidence), note: bp.repeats ? repeatsText(bp.repeats) : bp.notice || "" });
+        rows.push({ n: n, t: "back", label: bp.symbol, sub: noRepo(bp.evidence), note: bp.repeats ? repeatsText(bp.repeats) : bp.notice || window.brainI18n.answers(bp) });
         if (!bp.repeats) bp.touches.forEach(function (bt) { if (bt.verb === "calls" && bt.endpoint && backOf[bt.endpoint]) call(n + 1, bt); else leaf(n + 1, bt); });
       });
       if (b.r.truncated) rows.push({ n: level + 1, t: "back", label: "…", sub: L("cut short", "recortado"), note: L("full: ", "completo: ") + 'flowbrain flow "' + name(t.endpoint) + '"' });
@@ -279,8 +280,13 @@ export const SCREENS_JS = String.raw`
     if (sin.length) html += '<section class="group-screen"><h3>' + L("No feature", "Sin funcionalidad") + " <small>" + sin.length + '</small></h3><ul class="list">' + sin.map(row).join("") + "</ul></section>";
     return fl.result(visible.length, L(" · grouped by feature", " · agrupadas por funcionalidad")) + html;
   }
+  // Features, screens and the code they are made of: one option of the menu, three tabs.
+  function tabs(on) {
+    var tab = function (k, href, text) { return '<a class="tab' + (on === k ? " on" : "") + '" href="' + href + '"' + (on === k ? ' aria-current="page"' : "") + ">" + text + "</a>"; };
+    return '<nav class="tabs">' + tab("features", "#/features", L("Features", "Funcionalidades")) + tab("screens", "#/screens", L("Screens", "Pantallas") + " <b>" + screens.length + "</b>") + (window.piecesBrain ? tab("code", "#/code", L("Code", "Código")) : "") + "</nav>";
+  }
   function paintListing() {
-    var title = "<h1>" + L("Screens", "Pantallas") + "</h1>";
+    var title = "<h1>" + L("Features", "Funcionalidades") + "</h1>" + tabs("screens");
     if (!screens.length) {
       root.innerHTML = title + '<p class="notice">' + L("No screens were detected. They are read from the front-end routers (react-router, vue-router, Angular): ", "No se detectaron pantallas. Se leen de los routers del front (react-router, vue-router, Angular): ") + "<code>flowbrain index</code>" + L(" and ", " y ") + "<code>flowbrain compile</code>.</p>";
       return;
@@ -293,14 +299,17 @@ export const SCREENS_JS = String.raw`
   if (root) root.addEventListener("click", function (ev) { fl.handle(ev, "click"); });
   if (root) root.addEventListener("change", function (ev) { fl.handle(ev, "change"); });
   if (root) root.addEventListener("input", function (ev) { fl.handle(ev, "input"); });
-  function detail(id) {
+  function detail(id, tab) {
     var x = data(id);
     if (!x) return "<p>" + L("Screen not found: ", "No existe la pantalla ") + "<code>" + esc(id) + '</code>. <a href="#/screens">' + L("Back to Screens", "Volver a Pantallas") + "</a></p>";
     var others = x.p.components.filter(function (c) { return c !== x.component; });
-    return '<div class="card"><div class="text">' +
-      '<a class="back" href="#/screens">← ' + L("Screens", "Pantallas") + "</a>" +
+    var PB = window.pieceBrain, on = PB && (tab === "trace" || tab === "impact") ? tab : "summary", base = "#/p/" + encodeURIComponent(id);
+    var nav = PB ? PB.tabs(base, on, [["summary", L("Summary", "Resumen")], ["trace", L("Trace", "Recorrido")], ["impact", L("Impact", "Impacto")]]) : "";
+    var route = crumbs([[L("Screens", "Pantallas"), "#/screens"], [x.p.path]]);
+    if (on !== "summary") return route + '<h1 class="path">' + esc(x.p.path) + "</h1>" + nav + (on === "trace" ? PB.trace(id) : PB.impact(id));
+    return '<div class="card"><div class="text">' + route +
       '<h1 class="path">' + esc(x.p.path) + "</h1>" +
-      '<p class="subtitle">' + (x.component ? L("Draws ", "Dibuja ") + "<strong>" + esc(symbolItem(x.component)) + "</strong> · <code>" + esc(file(x.component)) + "</code>" : L("No component detected", "Sin componente detectado")) + "</p>" +
+      '<p class="subtitle">' + (x.component ? L("Draws ", "Dibuja ") + "<strong>" + esc(symbolItem(x.component)) + "</strong> · <code>" + esc(file(x.component)) + "</code>" : L("No component detected", "Sin componente detectado")) + "</p>" + nav +
       "<section><h2>" + L("End to end", "De punta a punta") + "</h2>" + tipTip(x) + "</section>" +
       "</div><div>" +
       P().section(L("Navigation", "Navegación"), navigation(x)) +
@@ -312,8 +321,9 @@ export const SCREENS_JS = String.raw`
   }
 
   window.screensBrain = {
+    tabs: tabs,
     sectionCard: sectionCard,
-    show: function (h) { var m = /^\/p\/(.+)$/.exec(h); if (m) root.innerHTML = detail(m[1]); else paintListing(); }
+    show: function (h, tab) { var m = /^\/p\/(.+)$/.exec(h); if (m) { root.innerHTML = detail(m[1], tab); if (tab === "trace" && window.pieceBrain) window.pieceBrain.draw(m[1]); } else paintListing(); }
   };
 })();
 `;

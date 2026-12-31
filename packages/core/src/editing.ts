@@ -1,10 +1,10 @@
 import { isMap, isSeq, parseDocument, Scalar, YAMLSeq } from "yaml";
 import { parsePage, parseFrontmatterDoc } from "./frontmatter.js";
-import { CALLS_FILE, type DeclaredHttp, type DeclaredCall } from "./calls.js";
+import { CALLS_FILE, type DeclaredHttp, type DeclaredCall, type DeclaredLibrary } from "./calls.js";
 import { migrateLegacyYaml } from "./legacy-yaml.js";
 import { normalizeEol } from "./paths.js";
 import { eolOf, withEol } from "./platform.js";
-import { CODE, isWithin, FINDING_DECISIONS, SPEC_STATUSES, FindingSchema, TEST_REF, type Finding } from "./schema.js";
+import { CODE, isWithin, FINDING_DECISIONS, SPEC_STATUSES, BreakSchema, FindingSchema, TEST_REF, type Break, type Finding } from "./schema.js";
 
 /**
  * Edits to a brain's files that someone makes by hand from the viewer: adding code to a feature and declaring calls in
@@ -29,6 +29,20 @@ export function addCodeToPage(file: string, content: string, entry: string): { c
   (seq as YAMLSeq).items.push(doc.createNode(entry));
   const frontmatter = doc.toString({ lineWidth: 0, flowCollectionPadding: false });
   return keep(content, { content: `---\n${frontmatter.endsWith("\n") ? frontmatter : `${frontmatter}\n`}---\n${p.body}`, change: true });
+}
+
+/** Adds another name to a page (`aliases`), so that searching it finds the page. */
+export function addAliasToPage(file: string, content: string, alias: string): { content: string; change: boolean } {
+  const p = parsePage(file, content);
+  const doc = parseFrontmatterDoc(p.frontmatter);
+  let seq = doc.get("aliases", true);
+  if (isSeq(seq) && seq.items.some((x) => String((x as Scalar).value ?? x) === alias)) return { content, change: false };
+  if (!isSeq(seq)) {
+    seq = new YAMLSeq();
+    doc.set("aliases", seq);
+  }
+  (seq as YAMLSeq).items.push(doc.createNode(alias));
+  return keep(content, { content: newBody(p, doc), change: true });
 }
 
 /**
@@ -94,7 +108,11 @@ export interface RuleResult {
   id: string;
   tests?: string[];
   finding?: Finding | null;
+  /** Ways to break it, added to those it has: one that no test noticed never goes away because an agent proposes another. */
+  breaks?: Break[];
 }
+
+export const sameBreak = (a: Break, b: Break) => a.file === b.file && a.find === b.find && a.replace === b.replace;
 
 /** The edited text with the end of line the file already had (`\r\n` stays `\r\n`): the editors below build their output with `\n`. */
 const keep = <T extends { content: string }>(original: string, r: T): T => ({ ...r, content: withEol(r.content, eolOf(original)) });
@@ -133,6 +151,14 @@ export function annotateResults(file: string, content: string, results: RuleResu
       for (const t of fresh) list.items.push(doc.createNode(t));
       change = true;
     }
+    if (r.breaks?.length) {
+      const had = (isMap(item) ? (item.toJSON() as { breaks?: Break[] }).breaks : undefined) ?? [];
+      const more = r.breaks.map((b) => BreakSchema.parse(b)).filter((b, i, xs) => !had.some((x) => sameBreak(x, b)) && xs.findIndex((x) => sameBreak(x, b)) === i);
+      if (more.length) {
+        item.set("breaks", breaksNode(doc, [...had, ...more]));
+        change = true;
+      }
+    }
     let h: Finding | null | undefined = r.finding;
     if ((r.tests ?? []).length && h === undefined) h = null;
     if (h === null && item.has("finding")) {
@@ -153,6 +179,27 @@ export function annotateResults(file: string, content: string, results: RuleResu
     }
   }
   return change ? keep(content, { content: newBody(p, doc), change: true }) : { content: content, change: false };
+}
+
+/** Code goes as a block or quoted, never folded: a space that changes makes it another text. */
+function breaksNode(doc: ReturnType<typeof parseDocument>, breaks: Break[]) {
+  const node = doc.createNode(breaks) as unknown as YAMLSeq<{ items: Array<{ key: Scalar; value: Scalar }> }>;
+  for (const b of node.items) for (const pair of b.items) if (pair.key.value !== "file") pair.value.type = Scalar.QUOTE_DOUBLE;
+  return node;
+}
+
+/** A person says that a way to break a rule does not break it (or no longer applies): it is deleted. */
+export function removeBreak(file: string, content: string, id: string, gone: Pick<Break, "file" | "find" | "replace">): { content: string; change: boolean } {
+  const p = parsePage(file, content);
+  const doc = parseFrontmatterDoc(p.frontmatter);
+  const seq = doc.get("specs", true);
+  const item = isSeq(seq) ? seq.items.find((x) => isMap(x) && x.get("id") === id) : undefined;
+  if (!item || !isMap(item)) throw new Error(`page ${file} has no specification with id ${id}`);
+  const had = (item.toJSON() as { breaks?: Break[] }).breaks ?? [], left = had.filter((b) => !sameBreak(b, gone as Break));
+  if (left.length === had.length) return { content, change: false };
+  if (left.length) item.set("breaks", breaksNode(doc, left));
+  else item.delete("breaks");
+  return keep(content, { content: newBody(p, doc), change: true });
 }
 
 /**
@@ -198,14 +245,15 @@ const HEADER = "# Calls the code does not declare with types, resolved by readin
 /** Adds a declaration to `calls.yaml` (`text` is `null` if the file does not exist yet). It does not repeat one that is already there. */
 export function addDeclaration(text: string | null, section: "calls", item: DeclaredCall): { content: string; change: boolean };
 export function addDeclaration(text: string | null, section: "http", item: DeclaredHttp): { content: string; change: boolean };
-export function addDeclaration(text: string | null, section: "calls" | "http", item: DeclaredCall | DeclaredHttp): { content: string; change: boolean } {
+export function addDeclaration(text: string | null, section: "libraries", item: DeclaredLibrary): { content: string; change: boolean };
+export function addDeclaration(text: string | null, section: "calls" | "http" | "libraries", item: DeclaredCall | DeclaredHttp | DeclaredLibrary): { content: string; change: boolean } {
   const eol = eolOf(text ?? "");
   const previous = normalizeEol(text ?? HEADER);
   const doc = parseDocument(previous, { version: "1.2", schema: "core" });
   if (doc.errors.length) throw new Error(`${CALLS_FILE}: invalid YAML (${doc.errors[0]!.message.split("\n")[0]}); fix it before adding declarations`);
   migrateLegacyYaml(doc);
   let seq = doc.get(section, true);
-  const ya = (isSeq(seq) ? (seq.toJSON() as Array<Record<string, unknown>>) : []).some((x) => x?.["from"] === item.from && x["line"] === item.line);
+  const ya = (isSeq(seq) ? (seq.toJSON() as Array<Record<string, unknown>>) : []).some((x) => x?.["from"] === item.from && ("call" in item ? x["call"] === item.call : x["line"] === item.line));
   if (ya) return { content: text ?? previous, change: false };
   if (!isSeq(seq)) {
     seq = new YAMLSeq();
@@ -216,4 +264,19 @@ export function addDeclaration(text: string | null, section: "calls" | "http", i
   for (const it of (node as { items: Array<{ value: unknown }> }).items) if (it.value instanceof Scalar && typeof it.value.value === "string") it.value.type = Scalar.QUOTE_DOUBLE;
   (seq as YAMLSeq).items.push(node);
   return { content: withEol(doc.toString({ lineWidth: 0 }), eol), change: true };
+}
+
+/** Takes back a call declared as a library's: it is an unresolved one again when the brain is reindexed. */
+export function removeLibrary(text: string, item: Pick<DeclaredLibrary, "from" | "call">): { content: string; change: boolean } {
+  const doc = parseDocument(normalizeEol(text), { version: "1.2", schema: "core" });
+  if (doc.errors.length) throw new Error(`${CALLS_FILE}: invalid YAML (${doc.errors[0]!.message.split("\n")[0]}); fix it before changing declarations`);
+  const seq = doc.get("libraries", true);
+  if (!isSeq(seq)) return { content: text, change: false };
+  const left = seq.items.filter((x) => !(isMap(x) && x.get("from") === item.from && x.get("call") === item.call));
+  if (left.length === seq.items.length) return { content: text, change: false };
+  seq.items = left;
+  if (!left.length) doc.delete("libraries");
+  // With nothing left, an empty map would be written as "{}".
+  const empty = isMap(doc.contents) && !doc.contents.items.length;
+  return { content: withEol(empty ? HEADER : doc.toString({ lineWidth: 0 }), eolOf(text)), change: true };
 }

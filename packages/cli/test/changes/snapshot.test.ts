@@ -5,10 +5,10 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { readRegistry, type Registry } from "@flowbrain/core";
+import { readRegistry, writeAtomic, type Registry } from "@flowbrain/core";
 import { applyBrain } from "../../src/brains.js";
 import { pairedPages } from "../../src/changes/paired.js";
-import { changeSnapshot, pruneSnapshots } from "../../src/changes/snapshot.js";
+import { changeSnapshot, copyLive, pruneSnapshots } from "../../src/changes/snapshot.js";
 import type { ChangeTarget } from "../../src/changes/target.js";
 import { indexedRepos } from "../../src/state.js";
 
@@ -174,6 +174,37 @@ describe("changeSnapshot", () => {
 
   it("fails with a clear error when the brain is not in the registry", async () => {
     await expect(changeSnapshot(registry, target({ brain: "nope" }), { cacheDir: cache })).rejects.toThrow(/no brain named nope/);
+  });
+});
+
+describe("copyLive", () => {
+  it("copies a brain while its pages are being written, whole and without the temporary files", async () => {
+    const from = join(dir, "live"), to = join(dir, "live-copy");
+    for (let i = 0; i < 20; i++) await writeAtomic(join(from, "product", `feat-${i}.md`), "page");
+    let on = true;
+    const writers = [0, 1, 2].map(async (n) => {
+      while (on) {
+        await writeAtomic(join(from, "product", `feat-${n}.md`), "page");
+        // One that comes and goes under a name of its own: a draft that is discarded.
+        await writeFile(join(from, "product", `gone-${n}.md`), "page");
+        await rm(join(from, "product", `gone-${n}.md`));
+      }
+    });
+    try {
+      for (let i = 0; i < 40; i++) {
+        await rm(to, { recursive: true, force: true });
+        await copyLive(from, to);
+        const names = await readdir(join(to, "product"));
+        expect(names.filter((x) => x.startsWith("feat-") && !x.endsWith(".tmp"))).toHaveLength(20);
+        expect(names.filter((x) => x.endsWith(".tmp"))).toEqual([]);
+      }
+    } finally {
+      on = false;
+      await Promise.all(writers);
+    }
+  }, 30_000);
+  it("a folder that is not there is still an error", async () => {
+    await expect(copyLive(join(dir, "nowhere"), join(dir, "x"))).rejects.toThrow(/ENOENT/);
   });
 });
 

@@ -67,6 +67,8 @@ export interface CoverageParams extends UnresolvedParams {
   controls?: Control[];
   extractors?: BriefExtractorReport[];
   listings?: BriefListing[];
+  /** Tables left out of the brain and queries whose table could not be read (`leftOutTables`, dec. 384). */
+  leftOut?: { tables: Array<{ table: string; evidence: string }>; unread: string[] };
 }
 
 const pct = (n: number, total: number) => (total ? Math.round((1000 * n) / total) / 10 : null);
@@ -162,6 +164,8 @@ export function coverage(ctx: Context, p: CoverageParams = {}) {
   if (env.noReader.length) notices.push(`${env.noReader.length} files serve HTTP endpoints in a language whose middleware, guards and interceptors FlowBrain cannot read: declare what wraps them with an extractor (wraps); see \`flowbrain fidelity --signal wrapper\``);
   if (error.noReader.length) notices.push(`${error.noReader.length} files in a language whose error path (catch/except/rescue) FlowBrain cannot read: what they call only on failure shows as flow steps; mark it with an extractor (on_failure); see \`flowbrain fidelity --signal errors\``);
   if (effects.unclassified.length) notices.push(`${effects.unclassified.length} calls to third-party dependencies the index could not classify as an external effect: classify them with an extractor (effects) or remove them (remove); see \`flowbrain fidelity --signal effects\``);
+  const leftOut = p.leftOut ?? { tables: [], unread: [] };
+  if (leftOut.unread.length) notices.push(`${leftOut.unread.length} queries get the name of their table when they run, so it could not be read (\`tables.unreadQueries\`): say which tables they touch with an extractor (\`tables\` section)${leftOut.tables.length ? `; ${leftOut.tables.length} tables were left out because no query names them, and one may be used there` : ""}`);
   // What each repo's listing did not read: no git (what .gitignore would ignore gets in), large or minified files,
   // skipped folders with a generic name. Never a silent cap.
   const listings = p.listings ?? [];
@@ -211,7 +215,7 @@ export function coverage(ctx: Context, p: CoverageParams = {}) {
     errorPath: { calls: error.calls, onFailure: error.onFailure, handlers: [...roles].sort(cmp).slice(0, 20), totalHandlers: roles.size, noReader: error.noReader.sort(cmp) },
     tableAccesses: { total: ix.accesses.total, withColumns: ix.accesses.withColumns, pct: pct(ix.accesses.withColumns, ix.accesses.total) },
     // Tables with their definition (columns): the missing ones are an ORM or a convention that must be taught with an extractor.
-    tables: { total: tables.length, withColumns: tables.length - withoutColumns.length, pct: pct(tables.length - withoutColumns.length, tables.length), noColumns: withoutColumns.slice(0, 30).map((n) => n.name) },
+    tables: { total: tables.length, withColumns: tables.length - withoutColumns.length, pct: pct(tables.length - withoutColumns.length, tables.length), noColumns: withoutColumns.slice(0, 30).map((n) => n.name), ...(leftOut.tables.length ? { leftOut: leftOut.tables } : {}), ...(leftOut.unread.length ? { unreadQueries: leftOut.unread } : {}) },
     extractors: extractors.map((e) => ({ extractor: `${e.repo}/${e.extractor}`, accepted: Object.fromEntries(Object.entries(e.accepted).filter(([, n]) => n)), rejected: e.rejected, ...(e.error ? { error: e.error } : {}), ...(e.drop ? { drop: true } : {}), ...(e.blocked ? { blocked: e.blocked } : {}), ...(e.previous ? { previous: true } : {}) })),
     controls: { total: (p.controls ?? []).length, fail: fail },
     // The profile of each repo and the recognized frameworks: rules with their matches, coverage and validity (dec. 285-287).

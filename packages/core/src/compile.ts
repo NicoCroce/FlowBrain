@@ -35,7 +35,7 @@ import {
   isWithin,
   type Verb,
 } from "./schema.js";
-import { extractionEdges, featureCards, tablesWithoutPage, FEATURES_PATH, type FileStructure, type Card } from "./features.js";
+import { extractionEdges, featureCards, tablesWithoutPage, unjoinedCalls, FEATURES_PATH, type FileStructure, type Card } from "./features.js";
 import { fineEdges } from "./fine.js";
 import { serializeCards } from "./engine/cards-io.js";
 import { scopeByScreen, screensGraph } from "./screens.js";
@@ -95,10 +95,10 @@ interface ValidPage {
 export function inputsFingerprint(e: Inputs): string {
   const h = createHash("sha256");
   // A verification with no dubious edges does not change the graph; the clone's path (`root`) depends on where the brain
-  // lives, and the commit and the uncommitted changes (`commit`, `dirty`) belong to the repo, not to what was read: with the
+  // lives, and the commit and the uncommitted changes (`commit`, `dirty`, `dirtyFiles`) belong to the repo, not to what was read: with the
   // same files, the graph is the same even if the repo moved to another commit.
   const verification = e.verification && !/"dubious":\s*\[\s*\]/.test(e.verification.content) ? [e.verification] : [];
-  const sources = [...e.pages, ...e.contracts, ...e.files.map((f) => ({ ...f, content: f.content.replace(/^[ \t]*"(?:root|commit)": "[^"\n]*",?\r?\n/gm, "").replace(/^[ \t]*"dirty": \d+,?\r?\n/gm, "") })), ...(e.extractions ?? []), ...verification].sort((a, b) => cmp(a.path, b.path));
+  const sources = [...e.pages, ...e.contracts, ...e.files.map((f) => ({ ...f, content: f.content.replace(/^[ \t]*"(?:root|commit)": "[^"\n]*",?\r?\n/gm, "").replace(/^[ \t]*"dirty": \d+,?\r?\n/gm, "").replace(/^([ \t]*)"dirtyFiles": \{\r?\n[\s\S]*?^\1\},?\r?\n/gm, "") })), ...(e.extractions ?? []), ...verification].sort((a, b) => cmp(a.path, b.path));
   // Backlinks do not count among the pages: compile itself writes them, and if they counted the graph would never be up to date.
   const withoutBacklinks = (tIn: string) => {
     const t = withoutLegacyBacklinks(tIn);
@@ -186,6 +186,9 @@ export function compile(entries: Inputs): Outputs {
     if (fm.cases && fm.type !== "feat") {
       errors.push({ file: f.path, line: L(["cases"]), message: "cases only applies to feat" });
     }
+    if (fm.technical && fm.type !== "feat") {
+      errors.push({ file: f.path, line: L(["technical"]), message: "technical only applies to feat" });
+    }
     if (fm.entry_points && (fm.lives_in?.length ?? 0) !== 1) {
       errors.push({
         file: f.path,
@@ -260,6 +263,10 @@ export function compile(entries: Inputs): Outputs {
           response: ep.response,
           path: path,
           ...(ep.query ? { query: ep.query } : {}),
+          ...(ep.params ? { params: ep.params } : {}),
+          ...(ep.no_input ? { no_input: true } : {}),
+          ...(ep.declared_in ? { declared_in: ep.declared_in } : {}),
+          ...(ep.validates ? { validates: ep.validates } : {}),
           ...(ep.schedule ? { schedule: ep.schedule } : {}),
           ...(ep.proto ? { proto: ep.proto } : {}),
           ...(ep.wraps?.length ? { wraps: ep.wraps } : {}),
@@ -309,7 +316,7 @@ export function compile(entries: Inputs): Outputs {
         return;
       }
       const id = `${a.repo}:${arc.path}`;
-      structure.set(id, { symbols: arc.symbols, imports: arc.imports ?? [], invokes: arc.invokes ?? [], unresolved: arc.unresolved, ...(arc.references ? { references: arc.references } : {}), ...(arc.cases ? { cases: arc.cases } : {}), ...(arc.readIssues ? { readIssues: arc.readIssues } : {}) });
+      structure.set(id, { symbols: arc.symbols, imports: arc.imports ?? [], invokes: arc.invokes ?? [], unresolved: arc.unresolved, ...(arc.library ? { library: arc.library } : {}), ...(arc.references ? { references: arc.references } : {}), ...(arc.cases ? { cases: arc.cases } : {}), ...(arc.readIssues ? { readIssues: arc.readIssues } : {}), ...(arc.answers ? { answers: arc.answers } : {}), ...(arc.unfinished ? { unfinished: arc.unfinished } : {}) });
       addNode(generatedNode(id, "file", arc.path, { language: arc.language, repo: a.repo, path: arc.path }), f.path, null);
       edges.push(edge(a.repo, "contains", id, "parser"));
     });
@@ -523,7 +530,7 @@ export function compile(entries: Inputs): Outputs {
   if (errors.length > 0) throw new CompileError(sortErrors(errors));
 
   // ---------- 5. Fine relations, dedupe and order ----------
-  const pageFeats = pages.filter((p) => p.fm.type === "feat").map((p) => ({ id: p.fm.id, code: p.fm.code ?? [], body: p.body, specs: p.fm.specs ?? [], cases: p.fm.cases ?? [] }));
+  const pageFeats = pages.filter((p) => p.fm.type === "feat").map((p) => ({ id: p.fm.id, code: p.fm.code ?? [], body: p.body, specs: p.fm.specs ?? [], cases: p.fm.cases ?? [], technical: p.fm.technical ?? [] }));
   const extractions = [...(entries.extractions ?? [])].sort(byPath).map((f) => f.content);
   const accesses = extractionEdges(extractions);
   const withoutPage = tablesWithoutPage(extractions);
@@ -548,7 +555,7 @@ export function compile(entries: Inputs): Outputs {
     [OUTPUT_PATHS.map]: renderMermaid(graph),
     [OUTPUT_PATHS.index]: renderIndex(graph),
   };
-  const features = featureCards(graph, pageFeats, accesses, structure, withoutPage);
+  const features = featureCards(graph, pageFeats, accesses, structure, withoutPage, unjoinedCalls(extractions));
   if (features.length > 0) generated[FEATURES_PATH] = serializeCards(features);
   const pagesOutput: Record<string, string> = {};
   for (const p of pages) {

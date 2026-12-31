@@ -87,6 +87,29 @@ const entry = (): NetworkEntry => ({
 const ids = (t: ReturnType<typeof traceability>) => t!.nodes.map((n) => n.id);
 
 describe("traceability of a node", () => {
+  it("from a script no screen reaches: its functions, the call to the other brain and what runs there down to the table", () => {
+    const e = entry();
+    const file = "web/repo-web:scripts/carga.ts", lib = "web/repo-web:scripts/env.ts";
+    e.nodes.push({ id: file, type: "file", c: 0 }, { id: lib, type: "file", c: 0 });
+    const main = { file, symbol: "main", line: 3 }, read = { file: lib, symbol: "readEnv", line: 1 };
+    e.code = [
+      { from: main, to: read, line: 4 },
+      // The code a screen already reaches keeps its walk: the index adds nothing to it.
+      { from: { file: "web/repo-web:src/useReservas.ts", symbol: "useReservas", line: 1 }, to: read, line: 2 },
+    ];
+    e.fileCalls = [{ from: main, endpoint: "api/svc-api:GET:/reservas", ev: "repo-web:scripts/carga.ts#L5" }];
+    const t = traceability(flowNetwork(e), file)!;
+    expect(ids(t)).toEqual(expect.arrayContaining([`m:${file}#main`, `m:${lib}#readEnv`, "api/svc-api:GET:/reservas", "api/table-reservas", "api/queue-avisos"]));
+    expect(ids(t).some((x) => x.includes("useReservas") || x.includes("screen"))).toBe(false);
+    expect(t.edges.filter((a) => a.crosses).map((a) => [a.from, a.to, a.ev])).toEqual([[`m:${file}#main`, "api/svc-api:GET:/reservas", "repo-web:scripts/carga.ts#L5"]]);
+    // Written outside any function, it leaves from the file.
+    const loose = traceability(flowNetwork({ ...entry(), nodes: e.nodes, fileCalls: [{ from: { file, symbol: null, line: 5 }, endpoint: "api/svc-api:GET:/reservas", ev: "x" }] }), file)!;
+    expect(loose.edges.find((a) => a.crosses)!.from).toBe(file);
+    // The chain of a screen is the same with or without the index's calls.
+    const screen = "web/svc-web:screen:/reservas";
+    expect(traceability(flowNetwork({ ...entry(), code: e.code, nodes: e.nodes }), screen)).toEqual(traceability(flowNetwork({ ...entry(), nodes: e.nodes }), screen));
+  });
+
   it("from a screen: climbs to its feature and descends through the hook and the HTTP to the other brain's table, without lateral neighbors", () => {
     const t = traceability(flowNetwork(entry()), "web/svc-web:screen:/reservas")!;
     expect(ids(t)).toEqual([

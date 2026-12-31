@@ -421,7 +421,7 @@ describe("code queries", () => {
     const r = evaluate(ctx, questions);
     expect(r).toMatchObject({ total: 4, hits: 3, percentage: 75, coverage: 80, byTool: { who_calls: { total: 2, hits: 2 }, walk: { total: 2, hits: 1 } } });
     // What the evaluation does not measure stays in plain sight.
-    expect(r.noQuestions).toEqual(["contract_of", "drift", "feature", "fidelity", "find_node", "impact", "infra", "parity", "risk", "screen", "trace", "walk_graph"]);
+    expect(r.noQuestions).toEqual(["architecture", "contract_of", "drift", "feature", "fidelity", "find_node", "impact", "infra", "parity", "path", "risk", "screen", "trace", "walk_graph"]);
     expect(r.failed).toEqual([{ id: "c", question: "c", tool: "walk", ok: false, missing: ["table-inexistente"], extra: [] }]);
     expect(() => readQuestions('[{"id":"x","tool":"other","args":{}}]')).toThrow(/unknown tool/);
   });

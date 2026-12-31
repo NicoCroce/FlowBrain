@@ -41,10 +41,10 @@ export const DRAFTS_JS = String.raw`
   var LIST = null, LOADING = false, ERROR = "", DIFFS = {}, OPEN = {}, NOTES = {}, MSG = null, BUSY = false;
   var key = function (x) { return x.brain + "|" + x.origin; };
   var byKey = function (k) { var xs = LIST || []; for (var i = 0; i < xs.length; i++) if (key(xs[i]) === k) return xs[i]; return null; };
-  // THE number of drafts (dec. 236): those in _drafts/ waiting for a decision from the person (accept or
-  // discard; the ones equal to their page too, because that clears them). The ones returned to the agent ("Request
+  // THE number of drafts (dec. 236): those in _drafts/ waiting for a decision from the person. The ones equal to their page
+  // do not count: there is nothing to decide, and indexing writes them again (dec. 415). The ones returned to the agent ("Request
   // correction") do not count: they wait for the agent, and are seen in "To request" or "Working". The same in the button, the stage and the title.
-  var review = function () { return (LIST || []).filter(function (x) { return !(PD && PD.this("draft", key(x))); }); };
+  var review = function () { return (LIST || []).filter(function (x) { return x.status !== "equal" && !(PD && PD.this("draft", key(x))); }); };
   var howMany = function () { return review().length; };
   var CLASSES = ["feature", "specs", "library", "technology", "note"];
   function classEt(c, several) {
@@ -130,14 +130,58 @@ export const DRAFTS_JS = String.raw`
     }
     return '<pre class="dr-diff">' + out.join("") + "</pre>";
   }
+  // ---------- The draft as it will be read ----------
+  // VIEW: the ones seen as text or line by line, instead of as they will be read.
+  var VIEW = {};
+  // A link to another page of the brain goes with its name.
+  var asRead = function (text, brain) {
+    return window.viewerMarkdown(String(text).replace(/\[\[([^\]|]+)\]\]/g, function (all, id) { if (!byId[id]) id = brain + "/" + id; var n = byId[id]; return n ? "[" + n.n.replace(/[\[\]]/g, "") + "](#/n/" + encodeURIComponent(id) + ")" : "\x60" + id.slice(brain.length + 1) + "\x60"; }));
+  };
+  var FIELDS = { name: ["Name", "Nombre"], summary: ["Summary", "Resumen"], aliases: ["Also called", "También se llama"], code: ["Code", "Código"], cases: ["Use cases", "Casos de uso"], specs: ["Specifications", "Especificaciones"], id: ["Id", "Id"], type: ["Type", "Tipo"], text: ["Text", "Texto"] };
+  var fieldName = function (k) { return Object.prototype.hasOwnProperty.call(FIELDS, k) ? L(FIELDS[k][0], FIELDS[k][1]) : k; };
+  var plain = function (v) { return v === null || typeof v !== "object"; };
+  function valueHtml(v, name) {
+    if (v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length)) return '<span class="dr-none">' + L("empty", "vacío") + "</span>";
+    if (plain(v)) return /^(id|type|code)$/.test(name) ? "<code>" + esc(v) + "</code>" : esc(v);
+    if (Array.isArray(v) && name === "aliases" && v.every(plain)) return esc(v.join(", "));
+    if (Array.isArray(v)) return "<ul>" + v.map(function (y) { return "<li>" + valueHtml(y, name) + "</li>"; }).join("") + "</ul>";
+    // Of each thing, first what a person calls it.
+    var ks = Object.keys(v), title = ["name", "title", "text", "id"].filter(function (k) { return typeof v[k] === "string"; })[0];
+    return (title ? "<strong>" + esc(v[title]) + "</strong>" : "") + '<dl class="dr-fields">' + ks.filter(function (k) { return k !== title; }).map(function (k) { return "<dt>" + esc(fieldName(k)) + "</dt><dd>" + valueHtml(v[k], k) + "</dd>"; }).join("") + "</dl>";
+  }
+  function readHtml(x, d) {
+    var ch = {}; if (x.status === "different") d.changes.forEach(function (c) { ch[c.where + "|" + c.name] = c.change; });
+    var mark = function (where, name) { var c = ch[where + "|" + name]; return c === "new" ? ' <span class="chip sp-ok">' + L("added", "se agrega") + "</span>" : c === "changed" ? ' <span class="chip sp-notice">' + L("changes", "cambia") + "</span>" : ""; };
+    var gone = d.changes.filter(function (c) { return x.status === "different" && c.change === "removed"; }).map(function (c) { return c.where === "field" ? fieldName(c.name) : c.name || L("the text before the first section", "el texto antes de la primera sección"); });
+    var fields = d.page.fields.filter(function (f) { return !/^(id|type)$/.test(f.name) || ch["field|" + f.name]; });
+    return '<div class="dr-page md">' + (fields.length ? '<dl class="dr-fields">' + fields.map(function (f) {
+      // A long list (its files) is folded, so the text is in view.
+      var v = valueHtml(f.value, f.name), n = Array.isArray(f.value) ? f.value.length : 0;
+      return "<dt>" + esc(fieldName(f.name)) + mark("field", f.name) + "</dt><dd>" + (n > 6 ? "<details><summary>" + num(n) + "</summary>" + v + "</details>" : v) + "</dd>";
+    }).join("") + "</dl>" : "") + d.page.sections.map(function (s) {
+      var text = s.name ? s.text : s.text.replace(/^#\s[^\n]*\n?/, "").trim();
+      if (!s.name && !text) return "";
+      return '<section class="' + (ch["section|" + s.name] ? "dr-new" : "") + '">' + (s.name ? "<h3>" + esc(s.name === "What it is" ? L("What it is", "Qué es") : s.name) + mark("section", s.name) + "</h3>" : "") + (text ? asRead(text, x.brain) : '<p class="dr-none">' + L("empty", "vacío") + "</p>") + "</section>";
+    }).join("") + (gone.length ? '<p class="dr-gone">' + L("Removed: ", "Se quita: ") + gone.map(esc).join(", ") + ".</p>" : "") + "</div>";
+  }
   function htmlDiff(x, d) {
+    if (!d || d.error || !d.page || !window.viewerMarkdown) return htmlLines(x, d);
+    var k = key(x), text = !!VIEW[k], tab = function (on, v, label) { return '<button type="button" class="sb' + (on ? " on" : "") + '" aria-pressed="' + on + '" data-action="draft-view" data-v="' + v + '" data-k="' + esc(k) + '">' + label + "</button>"; };
+    if (x.class === "note") return noteSays(x) + readHtml(x, d);
+    if (x.status === "equal") return htmlLines(x, d);
+    var says = x.status === "new" ? L("New page: there is no ", "Página nueva: todavía no hay ") + "<code>" + esc(x.target) + "</code>" + L(" yet. Accepting it creates it.", ". Aceptarla la crea.")
+      : L("Replaces ", "Reemplaza ") + "<code>" + esc(x.target) + "</code> · " + L(plural(d.changes.length, "change", "changes"), plural(d.changes.length, "cambio", "cambios"));
+    return '<div class="seg dr-tabs" role="group">' + tab(!text, "read", L("How it will read", "Cómo queda")) + tab(text, "text", x.status === "new" ? L("The file", "El archivo") : L("Line by line", "Línea por línea")) + "</div>" + (text ? htmlLines(x, d) : '<p class="fd-note">' + says + "</p>" + readHtml(x, d));
+  }
+  function noteSays(x) {
+    var node = byId[x.brain + "/" + x.id] ? x.brain + "/" + x.id : byId[x.id] ? x.id : "";
+    return '<p class="fd-note">' + L("Someone saw that the code contradicts the brain about ", "Alguien vio que el código contradice al cerebro sobre ") + (node ? '<a href="#/n/' + esc(encodeURIComponent(node)) + '"><code>' + esc(x.id) + "</code></a>" : "<code>" + esc(x.id) + "</code>") +
+      L(". A note is not promoted: ask the agent to resolve it (it writes the fix as a draft) or discard it once reviewed.", ". Una nota no se promueve: pedile al agente que la resuelva (escribe el arreglo como borrador) o descartala cuando la revises.") + "</p>";
+  }
+  function htmlLines(x, d) {
     if (!d) return '<p class="fd-note">' + L("Loading the changes…", "Cargando los cambios…") + "</p>";
     if (d.error) return '<p class="fd-msg error">' + esc(d.error) + "</p>";
-    if (x.class === "note") {
-      var node = byId[x.brain + "/" + x.id] ? x.brain + "/" + x.id : byId[x.id] ? x.id : "";
-      return '<p class="fd-note">' + L("Someone saw that the code contradicts the brain about ", "Alguien vio que el código contradice al cerebro sobre ") + (node ? '<a href="#/n/' + esc(encodeURIComponent(node)) + '"><code>' + esc(x.id) + "</code></a>" : "<code>" + esc(x.id) + "</code>") +
-        L(". A note is not promoted: ask the agent to resolve it (it writes the fix as a draft) or discard it once reviewed.", ". Una nota no se promueve: pedile al agente que la resuelva (escribe el arreglo como borrador) o descartala cuando la revises.") + "</p>" + linesDiff(d.changes[0] ? d.changes[0].lines : []);
-    }
+    if (x.class === "note") return noteSays(x) + linesDiff(d.changes[0] ? d.changes[0].lines : []);
     if (x.status === "new") return '<p class="fd-note">' + L("New page: there is no ", "Página nueva: todavía no hay ") + "<code>" + esc(x.target) + "</code>" + L(" yet. Accepting it creates it.", ". Aceptarla la crea.") + "</p>" + '<pre class="dr-diff">' + esc(d.draft) + "</pre>";
     if (!d.changes.length) return '<p class="fd-note">' + L("Same as ", "Igual a ") + "<code>" + esc(x.target) + "</code>" + L(": accepting it only takes it out of the drafts; discarding it, too.", ": aceptarlo solo lo saca de los borradores; descartarlo, también.") + "</p>";
     return '<p class="fd-note">' + L("Replaces ", "Reemplaza ") + "<code>" + esc(x.target) + "</code> · " + L(plural(d.changes.length, "change", "changes"), plural(d.changes.length, "cambio", "cambios")) + "</p>" +
@@ -216,8 +260,7 @@ export const DRAFTS_JS = String.raw`
     var x = byKey(k), ya = PD ? PD.items("draft").filter(function (it) { return it.k === k; })[0] : null;
     if (!x) return ya ? [ya] : [];
     var note = String(NOTES[k] !== undefined ? NOTES[k] : ya ? ya.data.note : "").trim();
-    // A draft comes back with what needs correcting; a note already says its own.
-    if (!note && x.class !== "note") return [];
+    // Without a note, the agent compares it with the code and completes it.
     return [{ type: "draft", k: k, brain: x.brain, repo: x.repo, data: { brain: x.brain, origin: x.origin, id: x.id, class: x.class, name: x.name || "", note: note, line: line(x, note) } }];
   }
   var keyItem = function (o) { return o.brain + "|" + (o.origin || o.draft); };
@@ -238,6 +281,12 @@ export const DRAFTS_JS = String.raw`
       keys: function (k) { return [k]; },
       items: itemOf,
       order: function (a, b) { return a.k < b.k ? -1 : a.k > b.k ? 1 : 0; },
+      // The same note that is written while reviewing it.
+      context: { of: function (it) { return it.data.note; }, put: function (it, text) {
+        var d = it.data, x = byKey(it.k);
+        d.note = text.trim(); NOTES[it.k] = text;
+        d.line = x ? line(x, d.note) : d.line.split(" · the person asks: ")[0] + (d.note ? " · the person asks: " + d.note.replace(/\s+/g, " ") : "");
+      }, title: function () { return L("What to fix (optional)", "Qué corregir (opcional)"); } },
       summary: function () { return [L("Only in _drafts/: you accept what comes back", "Solo en _drafts/: lo que vuelva lo aceptás vos")]; },
       cost: function (mo) { var c = mo.costByPageUsd; return c && typeof c.draft === "number" ? c.draft : null; },
       run: function (its) { return { type: "draft", items: its.map(function (it) { var x = it.data; return { brain: x.brain, feature: x.id, draft: x.origin, line: x.line }; }) }; },
@@ -296,21 +345,46 @@ export const DRAFTS_JS = String.raw`
     var request = "";
     if (open && PD) {
       var et = x.class === "note" ? L("Request it", "Pedirlo") : L("Request a fix", "Pedir corrección");
-      request = '<div class="dr-request"><label class="fd-field" for="' + pre + "-note-" + i + '"><span class="lbl">' + (x.class === "note" ? L("Anything to add (optional)", "Algo para sumar (opcional)") : L("What to fix", "Qué corregir")) + "</span>" +
+      request = '<div class="dr-request"><label class="fd-field" for="' + pre + "-note-" + i + '"><span class="lbl">' + (x.class === "note" ? L("Anything to add (optional)", "Algo para sumar (opcional)") : L("What to fix (optional)", "Qué corregir (opcional)")) + "</span>" +
         '<textarea id="' + pre + "-note-" + i + '" data-k="' + esc(k) + '" rows="2" placeholder="' + esc(x.class === "note" ? L("The note already says what's wrong", "La nota ya dice qué está mal") : L("E.g. the name should be the one the menu shows; the second section repeats the first", "P. ej.: el nombre tiene que ser el que muestra el menú; la segunda sección repite la primera")) + '"' + (ya ? " disabled" : "") + ">" + esc(note) + "</textarea></label>" +
-        PD.button({ type: "draft", k: k, et: et }) + (x.class !== "note" && !ya ? " <small>" + L("Write what to fix first: the agent receives it with the draft.", "Escribí primero qué corregir: el agente lo recibe con el borrador.") + "</small>" : "") + "</div>";
+        PD.button({ type: "draft", k: k, et: et }) + (x.class !== "note" && !ya ? " <small>" + L("If you leave it empty, the agent compares it with the code and completes it.", "Si lo dejás vacío, el agente lo compara con el código y lo completa.") + "</small>" : "") + "</div>";
     }
-    return '<li class="dr-item" data-k="' + esc(k) + '"><div class="sp-row"><span><strong>' + esc(x.name || x.id) + "</strong> <small><code>" + esc(x.origin) + "</code></small></span>" +
+    return '<li class="dr-item" data-k="' + esc(k) + '"><div class="sp-row"><span><strong>' + esc(x.name || x.id) + "</strong> <small><code>" + esc(x.origin) + "</code></small>" +
+      (x.modified && PD && PD.day ? '<small class="dr-when" title="' + esc(L("The last time this draft was written", "La última vez que se escribió este borrador")) + '">' + L("Written: ", "Escrito: ") + esc(PD.day(x.modified)) + " " + PD.hour(x.modified) + "</small>" : "") + writtenBy(x) + "</span>" +
       '<div class="chips"><span class="chip">' + esc(classEt(x.class)) + '</span><span class="chip ' + (x.status === "different" ? "sp-notice" : x.status === "new" ? "sp-ok" : "") + '">' + esc(statusEt(x.status)) + "</span>" +
       (several() ? '<span class="chip sp-brain" title="' + L("Brain", "Cerebro") + '">' + esc(x.brain) + "</span>" : "") + (x.repo ? '<span class="chip">' + esc(x.repo) + "</span>" : "") +
       (fresh ? '<span class="chip sp-ok" title="' + L("Written by an agent batch that just finished", "Lo escribió un lote del agente que acaba de terminar") + '">' + L("From the agent", "Del agente") + "</span>" : "") + (ya ? '<span class="chip sp-ok">' + L("In the request", "En el pedido") + "</span>" : "") + "</div></div>" +
       '<div class="fd-action">' + buttons + "</div>" + (open ? '<div class="dr-detail">' + htmlDiff(x, DIFFS[k]) + request + "</div>" : "") + "</li>";
   }
+  // Who wrote it: a request, with its conversation at hand, or indexing.
+  function writtenBy(x) {
+    if (!PD || !PD.history || x.by === undefined) return "";
+    var b = x.by, see = b && b.id ? ' <button type="button" class="rq-go dr-by" data-action="history" data-k="' + esc(b.id) + '">' + (b.kind === "request" ? L("See what was asked and answered", "Ver qué se pidió y qué respondió") : L("See that request", "Ver ese pedido")) + "</button>" : "";
+    var when = b && b.created ? PD.day(b.created) + " " + PD.hour(b.created) : "";
+    return '<small class="dr-when">' + (!b ? L("Written by: not known (before the history, by hand or from a terminal)", "Lo escribió: no se sabe (es de antes del historial, a mano o desde una terminal)")
+      : b.kind === "request" ? L("Written by: your request of ", "Lo escribió: tu pedido de ") + esc(when) + "."
+      : L("Written by: FlowBrain, when indexing", "Lo escribió: FlowBrain, al indexar") + (when ? L(", during your request of ", ", durante tu pedido de ") + esc(when) : "") + ".") + see + "</small>";
+  }
+  // The ones equal to their page, apart and folded.
+  function equals(xs, recent, pre, open) {
+    return xs.length ? '<details class="dr-same"' + (open ? " open" : "") + "><summary>" + L("Same as their page: nothing to decide", "Iguales a su página: nada que decidir") + ' <span class="chip">' + num(xs.length) + '</span></summary><p class="fd-note">' + L("Indexing writes them again each time. Accepting or discarding them only takes them out of here.", "La indexación los vuelve a escribir cada vez. Aceptarlos o descartarlos solo los saca de acá.") + '</p><ul class="list dr-list' + (pre === "bp" ? " bp-list" : "") + '">' + xs.map(function (x) { return row(x, LIST.indexOf(x), recent, pre); }).join("") + "</ul></details>" : "";
+  }
+  var isSame = function (x) { return x.status === "equal"; }, notSame = function (x) { return x.status !== "equal"; };
+  // The newest first, under the day they were written.
+  function byDay(xs, max, recent, pre) {
+    var day = null, counts = {}, of = function (x) { return PD && PD.day && x.modified ? PD.day(x.modified) : ""; };
+    xs.forEach(function (x) { counts[of(x)] = (counts[of(x)] || 0) + 1; });
+    return xs.slice().sort(function (a, b) { return b.modified - a.modified; }).slice(0, max).map(function (x) {
+      var d = of(x), head = d && d !== day ? '<li class="dr-day"><h3>' + esc(d) + ' <span class="chip">' + num(counts[d]) + "</span></h3></li>" : "";
+      day = d;
+      return head + row(x, LIST.indexOf(x), recent, pre);
+    }).join("");
+  }
   function list() {
-    var xs = fl.filter(), recent = ofRuns(), acceptable = xs.filter(function (x) { return x.class !== "note"; }).length;
+    var xs = fl.filter(), recent = ofRuns(), news = xs.filter(notSame), same = xs.filter(isSame), acceptable = news.filter(function (x) { return x.class !== "note"; }).length;
     var buttons = acceptable ? '<button type="button" class="button pri" data-action="accept-all"' + (BUSY ? " disabled" : "") + ">" + L("Accept all", "Aceptar todo") + " (" + num(acceptable) + ")</button>" : "";
     if (!xs.length) return fl.empty(LIST);
-    return fl.result(xs, "", buttons) + '<ul class="list dr-list">' + xs.map(function (x) { return row(x, LIST.indexOf(x), recent, "bo"); }).join("") + "</ul>";
+    return fl.result(xs, "", buttons) + '<ul class="list dr-list">' + byDay(news, news.length, recent, "bo") + "</ul>" + equals(same, recent, "bo", !news.length);
   }
   function paintList() { var e = elem("dr-list"); if (e) e.innerHTML = list(); else paint(); }
   // What was accepted before reloading: the notice survives the reload once (on the screen or in the panel).
@@ -323,15 +397,15 @@ export const DRAFTS_JS = String.raw`
     var loading = LOADING || (LIST === null && !ERROR);
     if (LIST === null) return { n: 0, loading: loading, html: ERROR ? '<p class="fd-msg error">' + L("The drafts could not be read: ", "No se pudieron leer los borradores: ") + esc(ERROR) + ' <button type="button" class="button small" data-action="reload">' + L("Try again", "Reintentar") + "</button></p>" : '<p class="fd-note">' + L("Reading the drafts…", "Leyendo los borradores…") + "</p>" };
     readNotice();
-    var xs = review(), n = xs.length, recent = ofRuns(), acceptable = xs.filter(function (x) { return x.class !== "note"; }).length;
+    var xs = review(), n = xs.length, recent = ofRuns(), same = (LIST || []).filter(function (x) { return isSame(x) && !(PD && PD.this("draft", key(x))); }), acceptable = xs.filter(function (x) { return x.class !== "note"; }).length;
     // Going to the full review closes the panel: the screen shows the same, with filters.
     var full = '<a class="button small" href="#/drafts" data-action="close-panel">' + L("Open the full review", "Abrir la revisión completa") + "</a>";
-    if (!n) return { n: 0, loading: loading, html: MSG ? notice() : "" };
+    if (!n) return { n: 0, loading: loading, html: (MSG ? notice() : "") + equals(same, recent, "bp", false) };
     return { n: n, loading: loading, html: notice() +
       '<div class="fd-action bp-action"><span>' + L(plural(n, "draft", "drafts") + " to review", plural(n, "borrador", "borradores") + " para revisar") + "</span>" +
       (acceptable ? '<button type="button" class="button pri small" data-action="accept-all"' + (BUSY ? " disabled" : "") + ">" + L("Accept all", "Aceptar todo") + " (" + num(acceptable) + ")</button>" : "") + full + "</div>" +
-      '<ul class="list dr-list bp-list">' + xs.slice(0, IN_PANEL).map(function (x) { return row(x, LIST.indexOf(x), recent, "bp"); }).join("") + "</ul>" +
-      (n > IN_PANEL ? '<p class="fd-note">' + L("And " + num(n - IN_PANEL) + " more: ", "Y " + num(n - IN_PANEL) + " más: ") + '<a href="#/drafts">' + L("open the full review, with filters", "abrí la revisión completa, con filtros") + "</a>.</p>" : "") };
+      '<ul class="list dr-list bp-list">' + byDay(xs, IN_PANEL, recent, "bp") + "</ul>" +
+      (n > IN_PANEL ? '<p class="fd-note">' + L("And " + num(n - IN_PANEL) + " more: ", "Y " + num(n - IN_PANEL) + " más: ") + '<a href="#/drafts">' + L("open the full review, with filters", "abrí la revisión completa, con filtros") + "</a>.</p>" : "") + equals(same, recent, "bp", false) };
   }
   function paint() {
     readNotice();
@@ -354,10 +428,12 @@ export const DRAFTS_JS = String.raw`
   // The buttons of a row, on the screen or in the panel (where: the element that contains them). true if it handled it.
   function serve(action, k, b, where) {
     if (action === "view") { openItem(k); return true; }
+    if (action === "draft-view") { VIEW[k] = b.getAttribute("data-v") === "text"; refresh(); return true; }
     if (action === "accept") { var x = byKey(k); if (x) accept([x]); return true; }
-    if (action === "accept-all") { acceptAll(where === root ? fl.filter() : review()); return true; }
+    if (action === "accept-all") { acceptAll(where === root ? fl.filter().filter(notSame) : review()); return true; }
     if (action === "discard") { discard(byKey(k)); return true; }
     if (action === "reload") { load(); return true; }
+    if (action === "history") { if (PD && PD.history) PD.history(k); return true; }
     // Add to or remove from the request: with the note written (the component changes the button and the panel).
     if (action === "request") {
       if (!PD || (b && b.getAttribute && b.getAttribute("data-type") && b.getAttribute("data-type") !== "draft")) return false;
@@ -393,6 +469,8 @@ export const DRAFTS_JS = String.raw`
   });
   // The "Agent" button's number is requested on load, on any screen.
   load();
-  window.draftsBrain = { show: function () { paint(); load(); }, load: load, howMany: howMany };
+  window.draftsBrain = { show: function () { paint(); load(); }, load: load, howMany: howMany,
+    // Whether a zero is known: without a server there is no list, and until it answers nothing is known.
+    state: function () { return !ED ? "none" : LIST ? "read" : ERROR ? "failed" : "waiting"; } };
 })();
 `;

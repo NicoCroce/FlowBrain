@@ -1,6 +1,6 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { alteredTests, brokenToo, FILE_DID_NOT_RUN, failedTest, failureCauses, sameTest, withoutPrefix, writeAtomic, type ChangeAltered, type ChangeCase, type ChangeFailure, type ChangeFile, type FoundTest, type TestFileDiff } from "@flowbrain/core";
+import { alteredTests, brokenToo, caseNamed, FILE_DID_NOT_RUN, failedTest, failureCauses, sameTest, withoutPrefix, writeAtomic, type ChangeAltered, type ChangeCase, type ChangeFailure, type ChangeFile, type FoundTest, type TestFileDiff } from "@flowbrain/core";
 import { LOOKS_TEST, testCases } from "@flowbrain/parsers";
 import { partsOf, type ChangeTarget, type DiffReader } from "./target.js";
 import type { TestResultsMap } from "./tests-run.js";
@@ -26,7 +26,7 @@ export async function testsAltered(t: ChangeTarget, files: ChangeFile[], cases: 
     if (!failed.length) continue;
     const now = (await diff.code(t, path).catch(() => null))?.lines.filter((l) => l.n !== null).map((l) => l.text) ?? [], here = testCases(now.join("\n"));
     for (const r of failed) {
-      const c = here.find((x) => sameTest(r.name, x.name));
+      const c = caseNamed(here, r.name);
       if (c && isNew(path, c.name)) continue;
       const i = found.findIndex((x) => x.file === path && x.name !== null && (c ? (x.by ?? x.name) === c.name : sameTest(r.name, x.by ?? x.name)));
       // One written in the place of another is new: that it fails is said by the run.

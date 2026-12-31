@@ -34,8 +34,8 @@ export const LOCALE_JS = String.raw`
   var KEY = "flowbrain.locale";
   // One-time move of the keys this browser stored under their old Spanish names: read the new key, fall back to the old one once, write only the new one.
   var MOVED = [["flowbrain.idioma", KEY], ["flowbrain.pedido", "flowbrain.request"], ["flowbrain.pedido.vista", "flowbrain.request.view"], ["flowbrain.especificaciones.cerebros", "flowbrain.specs.brains"],
-    ["flowbrain.especificaciones.v2", "flowbrain.specs.v2"], ["flowbrain.sinasociar", "flowbrain.unassigned"], ["flowbrain.sinasociar.agente", "flowbrain.unassigned.agent"], ["flowbrain.contratos", "flowbrain.contracts"],
-    ["flowbrain.contratos.deriva", "flowbrain.contracts.drift"], ["flowbrain.contratos.paridad", "flowbrain.contracts.parity"], ["flowbrain.borradores.aviso", "flowbrain.drafts.notice"],
+    ["flowbrain.especificaciones.v2", "flowbrain.specs.v2"], ["flowbrain.sinasociar", "flowbrain.unassigned"], ["flowbrain.sinasociar.agente", "flowbrain.unassigned.agent"],
+    ["flowbrain.borradores.aviso", "flowbrain.drafts.notice"],
     ["flowbrain.borradores.filtro", "flowbrain.drafts.filter"], ["flowbrain.fidelidad", "flowbrain.fidelity"], ["flowbrain.funcionalidades", "flowbrain.features"], ["flowbrain.impacto", "flowbrain.impact"],
     ["flowbrain.navegacion", "flowbrain.navigation"], ["flowbrain-m3-izq", "flowbrain-m3-left"], ["flowbrain-m3-der", "flowbrain-m3-right"]];
   ["localStorage", "sessionStorage"].forEach(function (where) {
@@ -61,6 +61,19 @@ export const LOCALE_JS = String.raw`
     // The text in the current language: English first.
     L: function (en, es) { return I.lang === "es" ? es : en; },
     num: function (n) { return Number(n).toLocaleString(I.lang === "es" ? "es" : "en"); },
+    // What a step answers with, and no table or service behind (dec. 419, 421): done in the browser, or data it already has.
+    // short: for a box of the diagram, which already says that it is the answer.
+    gives: function (p, short) {
+      var T = {
+        clears_cookie: function (n) { return I.L("clears the cookie", "borra la cookie") + (n ? " " + n : ""); },
+        ends_session: function () { return I.L("ends the session", "cierra la sesión"); },
+        reads_env: function (n) { return (short ? I.L("variable", "variable") : I.L("gives the environment variable", "devuelve la variable de entorno")) + (n ? " " + n : ""); },
+        fixed: function () { return short ? I.L("value written in the code", "valor escrito en el código") : I.L("gives a value written in the code", "devuelve un valor escrito en el código"); },
+        held: function () { return short ? I.L("value it already has", "dato que ya tiene") : I.L("gives a value it already has (configuration, memory or the request)", "devuelve un dato que ya tiene (configuración, memoria o el propio pedido)"); }
+      };
+      return (p.answers || []).map(function (a) { return T[a.what] ? T[a.what](a.name) : ""; }).filter(function (t, i, all) { return t && all.indexOf(t) === i; }).join(", ");
+    },
+    answers: function (p) { var t = I.gives(p); return t ? I.L("Answers the front end: ", "Responde al front: ") + t : ""; },
     // What a screen builds only once on load and has to redo when the language changes.
     onChange: function (fn) { listeners.push(fn); },
     // The router (viewer-map) sets it: it redraws the open screen.

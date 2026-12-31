@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addCodeToPage, isEndpointMark, readNotProduct, markNotProduct, addDeclaration, changeSpecStatus, readDeclaredCalls } from "../src/index.js";
+import { addCodeToPage, isEndpointMark, readNotProduct, markNotProduct, addDeclaration, changeSpecStatus, readDeclaredCalls, annotateResults, removeBreak, parsePage, SpecSchema } from "../src/index.js";
 
 const PAGE = `---
 id: feat-pedidos
@@ -37,7 +37,7 @@ describe("declaring in calls.yaml", () => {
     const a = addDeclaration(null, "calls", call);
     const b = addDeclaration(a.content, "http", http);
     expect(b.content.startsWith("# Calls the code does not declare")).toBe(true);
-    expect(readDeclaredCalls(b.content)).toEqual({ calls: [call], http: [http], rejected: [] });
+    expect(readDeclaredCalls(b.content)).toEqual({ calls: [call], http: [http], libraries: [], rejected: [] });
   });
 
   it("keeps what was there and does not repeat the same line of the same method", () => {
@@ -70,6 +70,23 @@ describe("confirming a spec", () => {
     expect(() => changeSpecStatus("p.md", WITH, "otra", "confirmed")).toThrow(/has no specification with id otra/);
     expect(() => changeSpecStatus("p.md", PAGE, "sin-stock", "confirmed")).toThrow(/has no specification/);
     expect(() => changeSpecStatus("p.md", WITH, "sin-stock", "lista")).toThrow(/unknown estado/);
+  });
+});
+
+describe("the ways to break a rule", () => {
+  const page = '---\nid: feat-a\ntype: feat\nname: A\nspecs:\n  - id: r1\n    text: "Only yours"\n    type: business\n---\n\nBody.\n';
+  const b = { file: "repo-x:src/a.ts", find: '  where: { a: "1",\n\n\t  b },  ', replace: "", what: "It shows everybody's" };
+  const rule = (text: string) => SpecSchema.parse((parsePage("p.md", text).data as { specs: unknown[] }).specs[0]);
+  it("keep the code to the letter, are added without repeating and only go when a person says so", () => {
+    const one = annotateResults("p.md", page, [{ id: "r1", tests: ["repo-x:a.test.ts::t"], breaks: [b, b] }]);
+    expect(rule(one.content).breaks).toEqual([b]);
+    const other = { ...b, replace: "b" }, two = annotateResults("p.md", one.content, [{ id: "r1", breaks: [other] }]);
+    expect(rule(two.content).breaks).toEqual([b, other]);
+    expect(annotateResults("p.md", two.content, [{ id: "r1", breaks: [b] }]).change).toBe(false);
+    const left = removeBreak("p.md", removeBreak("p.md", two.content, "r1", b).content, "r1", other).content;
+    expect(rule(left).breaks).toBeUndefined();
+    expect(left).toContain("Body.");
+    expect(() => annotateResults("p.md", page, [{ id: "r1", breaks: [{ ...b, file: "../x" }] }])).toThrow();
   });
 });
 

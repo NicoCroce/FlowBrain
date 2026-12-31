@@ -39,15 +39,32 @@ export async function hookUserPromptSubmit(
   const repoDir = entry.cwd ? await repoName(entry.cwd) : null;
   const r = contextForPrompt(ctx, { prompt: entry.prompt, repoDir, budget_tokens: budget });
   if (r.text === "") return "";
-  const text = r.text.includes("</flowbrain-context>") ? r.text.replace("</flowbrain-context>", `${NOTE_INSTRUCTION}\n</flowbrain-context>`) : `${r.text}\n${NOTE_INSTRUCTION}`;
+  const text = r.text.includes("</flowbrain-context>") ? r.text.replace("</flowbrain-context>", `${NOTE_INSTRUCTION}\n${UNDERSTOOD_REMINDER}\n</flowbrain-context>`) : `${r.text}\n${NOTE_INSTRUCTION}\n${UNDERSTOOD_REMINDER}`;
   return JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: text } }) + "\n";
 }
 
+/**
+ * The same hook in a folder that holds the repos of several brains: there is no "current repo" to describe, but the agent has
+ * to know the brains exist and what they are called (dec. 392).
+ */
+export function severalBrainsContext(brains: Array<{ name: string; repos: string[] }>): string {
+  const text = [
+    "<flowbrain-context>",
+    "This folder holds several repos that are in the FlowBrain knowledge graph (MCP server `flowbrain`), each in its brain:",
+    ...brains.map((b) => `- ${b.name}: ${b.repos.join(", ")}`),
+    "Tools that take a piece (find_node, who_calls, walk, screen, impact, traceability…) look in all of them; `brain` picks one.",
+    UNDERSTOOD_REMINDER,
+    "</flowbrain-context>",
+  ].join("\n");
+  return JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: text } }) + "\n";
+}
 
 // ---------- Notes: contradictions between the code and the brain ----------
 
 import { NOTE_PREFIX, LEGACY_NOTE_PREFIX } from "./rules.js";
 export * from "./rules.js";
+/** The rules are read when the session starts and fade as it goes on: each message carries the one that has to come before the code (dec. 401). */
+export const UNDERSTOOD_REMINDER = "FlowBrain's working rules: if this message asks for a change, before the first edit say in a few lines what you understood (what will be different, what it touches and reaches, which rules it meets, what is not clear), and wait only if a doubt changes what gets built.";
 export const NOTE_INSTRUCTION = `If any of this contradicts the code, write a line \`${NOTE_PREFIX} <node-id>: <what changed>\` in your answer.`;
 
 export interface Note {

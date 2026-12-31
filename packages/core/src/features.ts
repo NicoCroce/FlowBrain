@@ -1,8 +1,9 @@
 import { cmp, cmpTuple } from "./canonical.js";
+import { filledIn } from "./changes/altered.js";
 import { layerOf, type Layer } from "./layers.js";
 import { walkWithStack } from "./stack.js";
 import { END_MARK, START_MARK, withoutLegacyBacklinks } from "./render.js";
-import { isWithin, TEST_REF, type UseCase, type Spec, type Graph, type Finding } from "./schema.js";
+import { isWithin, TEST_REF, type UseCase, type Spec, type Break, type Graph, type Finding, type Technical } from "./schema.js";
 
 /**
  * Product view of each feature (`feat`), derived from the paths of its `code` field: what it exposes, what it uses,
@@ -71,6 +72,8 @@ export interface Card {
   specs: CardSpec[];
   /** Use cases declared in its page: what someone can do with it, with the specifications that make it up. */
   cases?: CardCase[];
+  /** What its page says is not a requirement (see `unspecified`). */
+  technical?: Technical[];
 }
 
 export interface CardCase {
@@ -100,6 +103,8 @@ export interface CardSpec {
   finding?: Finding;
   /** What a person says is wrong with it; the agent fixes it and deletes it. */
   problem?: string;
+  /** Ways to break it, to check that its tests notice. */
+  breaks?: Break[];
 }
 
 export interface CardScreen {
@@ -115,6 +120,8 @@ export interface CardScreen {
   /** Endpoints it calls, in walk order. */
   endpoints: string[];
   walk: { steps: Step[]; truncated?: true };
+  /** Files of the feature its component is made of: its own and the ones it imports, directly or not. Absent in older cards. */
+  reaches?: string[];
 }
 
 /**
@@ -149,6 +156,8 @@ export const READS_ERROR_PATH = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|svelte|ast
  * (`packages/parsers/src/wrappers.ts`): JS/TS, PHP, Python, Java/Kotlin, C#, Go and Ruby. For the others, an extractor.
  */
 export const READS_WRAPPER = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|php|py|java|kt|kts|cs|go|rb)$/;
+/** What is asked to be read: only there an answer with no table or service behind is taken for complete (dec. 421). */
+export const READ_METHODS = new Set(["GET", "HEAD", "QUERY"]);
 /** Entry methods that go through HTTP middleware (a cron, an event or an rpc do not). */
 export const METHODS_WITH_WRAPPER = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "ALL", "ANY"]);
 
@@ -191,13 +200,23 @@ export function errorHandlingRoles(structure: Map<string, FileStructure>): Set<s
 export interface FileStructure {
   symbols: Array<{ name: string; type: string; line: number; end?: number | undefined }>;
   imports: string[];
+  /** Each import with its line (dec. 398). `types`: it only brings types; `through`: the file it names, which passes on what `file` declares; `whole`: not by names. */
+  imported?: Array<{ file: string; line: number; types?: true | undefined; through?: string | undefined; whole?: true | undefined }> | undefined;
   invokes: StructureInvocation[];
   /** Types, interfaces, enums, classes and constants of the repo that each symbol names (from `_build/files`). */
   references?: Array<{ from: string; file: string; symbol: string; line: number }> | undefined;
   /** Calls the parser could not attribute (`any` type, interface with no known implementation). */
   unresolved?: Array<{ from: string; line: number; call: string; candidates?: string[] | undefined; reason?: string | undefined }> | undefined;
+  /** Calls someone declared as a library's (`libraries:` in `calls.yaml`). */
+  library?: Array<{ from: string; line: number; call: string; library?: string | undefined }> | undefined;
   /** Test cases it defines, if it is a test file. Empty: it is a test, but its cases could not be read. */
   cases?: TestCase[] | undefined;
+  /** Why the code is like that, in the words of its comments (dec. 396). `of`: the symbol it is about; without it, the file. */
+  reasons?: Array<{ line: number; text: string; of?: string | undefined; cites?: string[] | undefined; doc?: string | undefined }> | undefined;
+  /** Where it clears a cookie or ends the session of whoever called (dec. 419). */
+  answers?: StepAnswer[] | undefined;
+  /** Methods nobody wrote yet: all `of` does is fail saying so, on `line` (dec. 422). */
+  unfinished?: Array<{ line: number; of: string }> | undefined;
   /** What the parser could not read from the file (dec. 278). */
   readIssues?: Array<{ line: number; type: "syntax" | "import" | "path" | "prefix"; detail: string }> | undefined;
 }
@@ -213,6 +232,8 @@ export interface TestCase {
 export interface CardTest {
   file: string;
   cases: TestCase[];
+  /** Files of the product it imports. Absent in cards of an older version. */
+  covers?: string[];
   /**
    * Why it belongs to this feature: `location`, it is inside its `code`; `imports`, it is elsewhere and no other feature
    * imports more files from it than this one.
@@ -232,6 +253,11 @@ export interface Touch {
   /** External effect: the step's first call to that external (`transporter.sendMail`) and its line. */
   call?: string;
   line?: number;
+  /**
+   * An HTTP call that was joined to no endpoint: a service outside the project, or one that is not indexed. `to` is what the
+   * call says (`POST ${env:PORTAL_URL}/reset`), not a node: the walk leaves the code there, it does not end (dec. 417).
+   */
+  unjoined?: true;
 }
 
 /** Table accesses the index could not resolve because the table has no page (`pending` in the extraction). */
@@ -249,6 +275,48 @@ export function tablesWithoutPage(contents: string[]): Array<{ verb: string; tab
   }
   return out;
 }
+
+/** HTTP calls the index joined to no endpoint (`pending` in the extraction), as they are written. */
+export function unjoinedCalls(contents: string[]): Array<{ reference: string; evidence: string }> {
+  return contents.flatMap((c) => {
+    try {
+      const j = JSON.parse(c) as { pending?: Array<{ verb: string; reference: string; evidence: string; call?: unknown }> };
+      return (j.pending ?? []).filter((p) => p.verb === "calls" && p.call).map((p) => ({ reference: p.reference, evidence: p.evidence }));
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** What each index left out (dec. 384): tables only a database description lists, and queries whose table could not be read. */
+export function leftOutTables(contents: string[]): { tables: Array<{ table: string; evidence: string }>; unread: string[] } {
+  const out: { tables: Array<{ table: string; evidence: string }>; unread: string[] } = { tables: [], unread: [] };
+  for (const c of contents) {
+    try {
+      const j = JSON.parse(c) as { unusedTables?: Array<{ table: string; evidence: string }>; unreadQueries?: string[] };
+      out.tables.push(...(j.unusedTables ?? []));
+      out.unread.push(...(j.unreadQueries ?? []));
+    } catch {
+      /* `compile` reports the unreadable ones */
+    }
+  }
+  return out;
+}
+
+/**
+ * What a step answers whoever called with: it clears a cookie or ends the session, or gives data the back end already has: an
+ * environment variable, a fixed value, or one held in memory, in the configuration or in the request (dec. 421). In
+ * `_build/files`, `of` marks a method explained whole and `passes` one that only passes on what another answers.
+ */
+export interface StepAnswer {
+  line: number;
+  what: "clears_cookie" | "ends_session" | "reads_env" | "fixed" | "held" | "passes";
+  name?: string | undefined;
+  of?: string | undefined;
+}
+
+/** An answer in words, for the model. */
+export const answerText = (a: StepAnswer) => ({ clears_cookie: `clears the cookie${a.name ? ` ${a.name}` : ""}`, ends_session: "ends the session", reads_env: `gives the environment variable ${a.name ?? ""}`.trimEnd(), fixed: "gives a fixed value", held: "gives a value it already has (configuration, memory or the request)", passes: "passes on the answer" })[a.what];
 
 export interface Step {
   symbol: string;
@@ -268,6 +336,10 @@ export interface Step {
   depth?: number;
   from: string | null;
   touches: Touch[];
+  /** It answers whoever called with something done: a walk may end here with no table or service behind (dec. 419). */
+  answers?: StepAnswer[];
+  /** Nobody wrote it yet: all it does is fail saying so, on this line. The walk was not cut there: it has nowhere to go on (dec. 422). */
+  unfinished?: number;
   /** Known gap: e.g. a repository with no table access detected. Absent if there is nothing to warn about. */
   notice?: string;
   /**
@@ -327,9 +399,21 @@ export interface FeatPage {
   body: string;
   specs?: Spec[];
   cases?: UseCase[];
+  technical?: Technical[];
 }
 
 const plain = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+
+/** How the index calls the cases whose name is only known when they run. */
+const AT_RUN_TIME = "(several cases built at run time";
+/**
+ * The case of a test file a page cites: by its name (or `group › name`), by a name its table of cases gives when it runs,
+ * or, if the file builds names while running, the place where it does: the cited one can come from there.
+ */
+export function citedCase<T extends { name: string; group?: string | undefined }>(cases: T[], cited: string): T | undefined {
+  const q = plain(cited), full = (x: T) => `${x.group ?? ""} › ${x.name}`;
+  return cases.find((x) => plain(x.name) === q) ?? cases.find((x) => plain(full(x)) === q) ?? cases.find((x) => filledIn(cited, x.name)) ?? cases.find((x) => x.name.startsWith(AT_RUN_TIME));
+}
 
 /**
  * Joins each specification with the index: the test case by its name (or `group › name`), not by its line, which moves
@@ -368,12 +452,11 @@ export function resolveSpecs(specs: Spec[], structure: Map<string, FileStructure
         tests.push({ file: file, cases: cases.length });
         continue;
       }
-      const q = plain(m[3]);
-      const c = cases.find((x) => plain(x.name) === q) ?? cases.find((x) => plain(`${x.group ?? ""} › ${x.name}`) === q);
-      if (c) tests.push({ file: file, case: c.name, line: c.line });
+      const c = citedCase(cases, m[3]);
+      if (c) tests.push({ file: file, case: c.name.startsWith(AT_RUN_TIME) ? m[3].trim() : c.name, line: c.line });
       else broken.push(t);
     }
-    return { id: e.id, text: e.text, type: e.type, status: e.status ?? "proposed", files: [...(e.files ?? [])], tests, broken: broken, ...(e.manual ? { manual: e.manual } : {}), ...(e.finding ? { finding: e.finding } : {}), ...(e.problem ? { problem: e.problem } : {}) };
+    return { id: e.id, text: e.text, type: e.type, status: e.status ?? "proposed", files: [...(e.files ?? [])], tests, broken: broken, ...(e.manual ? { manual: e.manual } : {}), ...(e.finding ? { finding: e.finding } : {}), ...(e.problem ? { problem: e.problem } : {}), ...(e.breaks?.length ? { breaks: e.breaks } : {}) };
   });
 }
 
@@ -428,7 +511,7 @@ export function prune(steps: Step[]): Step[] {
       }
     }
   });
-  const visible = (p: Step) => p.level === 0 || p.symbol.includes(".") || p.touches.length > 0 || !!p.notice || !!p.onFailure?.length || path.has(p);
+  const visible = (p: Step) => p.level === 0 || p.symbol.includes(".") || p.touches.length > 0 || !!p.answers || !!p.unfinished || !!p.notice || !!p.onFailure?.length || path.has(p);
   const out: Step[] = [];
   const stack: Array<{ level: number; visible: Step | null }> = [];
   for (const p of steps) {
@@ -514,7 +597,7 @@ export const NO_TABLE_NOTICE = "could not detect which table it accesses (possib
 /** Marks the repository steps that touch no table, neither themselves nor what they call: silence is not "touches nothing". */
 function markGaps(steps: Step[]): Step[] {
   return steps.map((p, i) => {
-    if (p.notice || p.touches.length || p.repeats === "cycle" || !REPOSITORY_LOOKS.test(p.evidence)) return p;
+    if (p.notice || p.unfinished || p.touches.length || p.repeats === "cycle" || !REPOSITORY_LOOKS.test(p.evidence)) return p;
     for (let j = i + 1; j < steps.length && steps[j]!.level > p.level; j++) if (steps[j]!.touches.length) return p;
     return { ...p, notice: NO_TABLE_NOTICE };
   });
@@ -634,6 +717,8 @@ export function createWalker(
   edges: ExtractionEdge[],
   withoutPage: Array<{ verb: string; table: string; evidence: string }> = [],
   limits: WalkLimits = CARD_LIMITS,
+  /** HTTP calls joined to no endpoint; asked for on the first walk, when they are all known. */
+  unjoined?: () => Array<{ reference: string; evidence: string }>,
 ): Walker {
   const node = new Map(graph.nodes.map((n) => [n.id, n]));
   const roles = errorHandlingRoles(structure);
@@ -649,6 +734,14 @@ export function createWalker(
     if (!m?.[2]) continue;
     touches.set(m[1]!, [...(touches.get(m[1]!) ?? []), { line: Number(m[2]), touch: { verb: p.verb, to: p.table, endpoint: null, noPage: true } }]);
   }
+  let waiting = unjoined;
+  const joinWaiting = () => {
+    for (const p of waiting?.() ?? []) {
+      const m = EV.exec(p.evidence);
+      if (m?.[2]) touches.set(m[1]!, [...(touches.get(m[1]!) ?? []), { line: Number(m[2]), touch: { verb: "calls", to: p.reference, endpoint: null, line: Number(m[2]), unjoined: true } }]);
+    }
+    waiting = undefined;
+  };
   const handler = (ep: string) => {
     const ev = node.get(ep)?.attributes["evidence"];
     const m = typeof ev === "string" ? EV.exec(ev) : null;
@@ -657,6 +750,7 @@ export function createWalker(
     return h ? { file: m![1]!, symbol: h.name } : null;
   };
   const fromSymbol = (start: string, startSymbol: string, base = 0, extra?: ExtraTouches) => {
+    joinWaiting();
     const steps: Step[] = [];
     let truncated = false;
     // What each visited method touched, adding what it calls; `null` while it is being walked (recursion).
@@ -688,6 +782,8 @@ export function createWalker(
       const deExtra = extra?.get(file);
       for (const t of deExtra ? [...(touches.get(file) ?? []), ...deExtra] : (touches.get(file) ?? [])) {
         if (t.line < startLine || t.line > endLine) continue;
+        // Another brain serves it: it is not a call to nowhere.
+        if (t.touch.unjoined && deExtra?.some((x) => x.line === t.line)) continue;
         const existing = stepTouches.find((x) => sameTouch(x, t.touch));
         // Two accesses to the same table in the same method: one touch, with the columns of both.
         if (!existing) stepTouches.push({ ...t.touch });
@@ -695,7 +791,9 @@ export function createWalker(
       }
       stepTouches.sort(touchOrder);
       const stepsStart = steps.length;
-      steps.push({ ...base, touches: stepTouches });
+      const answers = fileStructure?.answers?.filter((a) => !a.of && a.line >= startLine && a.line <= endLine);
+      const unfinished = fileStructure?.unfinished?.find((u) => u.of === symbol);
+      steps.push({ ...base, touches: stepTouches, ...(answers?.length ? { answers } : {}), ...(unfinished ? { unfinished: unfinished.line } : {}) });
       if (level === 0 || symbol.includes(".") || stepTouches.length) visible++;
       const repo = file.slice(0, file.indexOf(":"));
       const children = new Set<string>();
@@ -785,6 +883,18 @@ export function createWalker(
       const h = handler(ep);
       if (!h) return { endpoint: ep, steps: [] };
       const r = fromSymbol(h.file, h.symbol, 1, extra);
+      // It answers with what the back end already has, only if every method of the walk is explained and none goes anywhere.
+      const own = (p: Step) => structure.get(p.evidence.slice(0, p.evidence.lastIndexOf("#")))?.answers?.filter((a) => a.of === p.symbol) ?? [];
+      const asked = READ_METHODS.has(String(node.get(ep)?.attributes["method"] ?? "").toUpperCase());
+      if (asked && !r.truncated && !r.steps.some((p) => p.touches.length || p.answers || p.notice || (!p.onlyOnFailure && !own(p).length))) {
+        // What a log or the error path gives is not the answer. With a variable, what goes along with it does not matter.
+        const gives = r.steps.filter((p) => !p.repeats && !p.onlyOnFailure && !/log/i.test(p.symbol)).map((p) => ({ p, own: own(p).filter((a) => a.what !== "passes") }));
+        const env = gives.some((g) => g.own.some((a) => a.what === "reads_env"));
+        for (const g of gives) {
+          const xs = g.own.filter((a) => !env || a.what === "reads_env").map(({ of: _of, ...a }) => a);
+          if (xs.length) g.p.answers = xs;
+        }
+      }
       return r.truncated ? { endpoint: ep, steps: r.steps, truncated: true } : { endpoint: ep, steps: r.steps };
     },
   };
@@ -796,6 +906,7 @@ export function featureCards(
   edges: ExtractionEdge[],
   structure: Map<string, FileStructure> = new Map(),
   withoutPage: Array<{ verb: string; table: string; evidence: string }> = [],
+  unjoined: Array<{ reference: string; evidence: string }> = [],
 ): Card[] {
   const node = new Map(graph.nodes.map((n) => [n.id, n]));
   const inCode = (ev: string | null | undefined, code: string[]) => !!ev && code.some((c) => isWithin(ev, c));
@@ -805,10 +916,22 @@ export function featureCards(
     return typeof ev === "string" ? ev : null;
   };
 
-  const rec = createWalker(graph, structure, edges, withoutPage);
+  const rec = createWalker(graph, structure, edges, withoutPage, CARD_LIMITS, () => unjoined);
   const screenWalker = createWalker(graph, structure, edges, withoutPage, SCREEN_LIMITS);
   const incoming = new Map<string, Array<{ from: string; evidence: string }>>();
   for (const e of graph.edges) if (e.verb === "navigates_to") incoming.set(e.to, [...(incoming.get(e.to) ?? []), { from: e.from, evidence: e.evidence ?? "" }]);
+  // What a screen is made of inside its feature: following imports, without leaving the feature's code.
+  const madeOf = (component: string, code: string[]): string[] => {
+    const file = component.slice(0, component.lastIndexOf("#")), seen = new Set([file]), todo = [file];
+    for (let k = todo.pop(); k !== undefined; k = todo.pop())
+      for (const i of structure.get(k)?.imports ?? []) {
+        const to = `${k.slice(0, k.indexOf(":"))}:${i}`;
+        if (seen.has(to) || IS_TEST.test(i) || !inCode(to, code)) continue;
+        seen.add(to);
+        todo.push(to);
+      }
+    return [...seen].sort(cmp);
+  };
   const screensOf = (code: string[]): CardScreen[] =>
     graph.nodes
       .filter((n) => n.type === "screen")
@@ -833,6 +956,7 @@ export function featureCards(
             arrivesFrom: [...(incoming.get(n.id) ?? []), ...(a.fromWrappers ?? []).map((d) => ({ from: d.component, evidence: d.evidence, type: d.type }))],
             goesTo: a.leaves,
             endpoints,
+            reaches: madeOf(own, code),
             walk: { steps: r.steps, ...(r.truncated ? { truncated: true as const } : {}) },
           },
         ];
@@ -847,7 +971,8 @@ export function featureCards(
   for (const [k, e] of structure) {
     // It is a test if the index read cases from it (`cases` comes, even empty, in every test file).
     if (!e.cases) continue;
-    const add = (id: string, by: CardTest["by"]) => (testsOf.get(id) ?? testsOf.set(id, []).get(id)!).push({ file: k, cases: e.cases!, by: by });
+    const covers = [...new Set(e.imports.filter((i) => !IS_TEST.test(i)).map((i) => `${k.slice(0, k.indexOf(":"))}:${i}`))].sort(cmp);
+    const add = (id: string, by: CardTest["by"]) => (testsOf.get(id) ?? testsOf.set(id, []).get(id)!).push({ file: k, cases: e.cases!, by: by, covers });
     const testOwners = feats.filter((f) => inCode(k, f.code));
     if (testOwners.length) {
       for (const f of testOwners) add(f.id, "location");
@@ -914,6 +1039,7 @@ export function featureCards(
       tests,
       specs: resolveSpecs(f.specs ?? [], structure),
       cases: (f.cases ?? []).map((c) => ({ id: c.id, name: c.name, ...(c.who ? { who: c.who } : {}), specs: [...(c.specs ?? [])], ...(c.problem ? { problem: c.problem } : {}) })),
+      ...(f.technical?.length ? { technical: f.technical } : {}),
       walks: walks,
       domain: [],
       id: f.id,

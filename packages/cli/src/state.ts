@@ -1,4 +1,5 @@
 import { compileDirWithViewer } from "@flowbrain/viewer";
+import { keepSeen } from "./rules-review.js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { readdir, readFile, stat } from "node:fs/promises";
@@ -6,6 +7,7 @@ import { homedir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
 import { bringOldFormat, oldFormatNotices, oldIndexFiles, extractorNotice, readExtractorReports, toPosix, warn, profileNotices, lockBrain, loadContext, cmp, commitOf, CompileError, onlyInIndex, isWithin, IS_TEST, formatError, unlinkedByType, staleGraph, readGraph, GRAPH_FORMAT, INDEX_VERSION, indexVersion, ANALYSIS_VERSION, ANALYSIS_FILE, analysisVersion, REPOS_FOLDER, type Context, type Progress } from "@flowbrain/core";
 import { writeIndex, index, type ExtractorsOptions, type IndexResult } from "@flowbrain/parsers";
+import { missingHooks } from "./init.js";
 import { L } from "./locale.js";
 import { readBrainQuestions } from "./questions.js";
 
@@ -160,6 +162,7 @@ export async function sync(root: string, options: { folders?: string[]; force?: 
 
 async function syncLockWithout(root: string, options: { folders?: string[]; force?: boolean; progress?: Progress; extractors?: ExtractorsOptions }): Promise<SyncResult> {
   const { progress: progress } = options;
+  await keepSeen(root);
   // The list is read first: a manifest of an earlier format is set aside below, and it says where the clone is.
   const repos = await indexedRepos(root, options.folders);
   // Without its clone, an index of an earlier format cannot be made again: it is left as it is, and it is said.
@@ -245,6 +248,8 @@ export interface BrainState {
   extractors: string[];
   /** The graph does not match the index or the pages (a `compile` that failed or was not run): why; `null` if it is up to date. */
   graph: string | null;
+  /** What the project has and the indexed folder does not: another branch is ahead of it. It does not make the index stale. */
+  elsewhere?: string[];
   /** A repo advanced since it was indexed, a project profile went stale or the graph does not match the index. */
   stale: boolean;
 }
@@ -314,6 +319,7 @@ export async function brainState(root: string, folders: string[] = [], ctx?: Con
     unlinked: unlinked,
     profiles: profiles,
     extractors: (await readExtractorReports(root)).map(extractorNotice).filter((x): x is string => x !== null),
+    ...(c.code?.elsewhere?.length ? { elsewhere: c.code.elsewhere } : {}),
     stale: graph !== null || repos.some((r) => r.status !== "up to date" && r.status !== "no clone" && r.status !== "no commit") || profiles.some((p) => p.active === false),
   };
 }
@@ -348,6 +354,7 @@ export function stateText(e: BrainState): string {
   return [
     L("Indexed repos:", "Repos indexados:"),
     ...(e.repos.length ? e.repos.map((r) => L(`  ${r.repo}: ${repoStateText(r.status)} (indexed ${short(r.indexed)}, clone ${short(r.current)})`, `  ${r.repo}: ${repoStateText(r.status)} (indexado ${short(r.indexed)}, clon ${short(r.current)})`)) : [L("  none (run flowbrain index <repo-path>)", "  ninguno (corré flowbrain index <ruta-repo>)")]),
+    ...(e.elsewhere?.length ? [L("The project has code that is not in the indexed folder:", "El proyecto tiene código que no está en la carpeta indexada:"), ...e.elsewhere.map((a) => `  ${L("warning", "aviso")}: ${a}`)] : []),
     ...(e.graph ? [L(`Graph: OUT OF DATE — ${e.graph}`, `Grafo: DESACTUALIZADO — no corresponde al índice ni a las páginas: el último flowbrain compile falló o no se corrió (corré flowbrain compile y arreglá lo que diga)`)] : [L("Graph: matches the index", "Grafo: corresponde al índice")]),
     L(`Nodes: ${total(e.nodes)} (${list(e.nodes)})`, `Nodos: ${total(e.nodes)} (${list(e.nodes)})`),
     L(`Relations: ${total(e.edges)} (${list(e.edges)})`, `Relaciones: ${total(e.edges)} (${list(e.edges)})`),
@@ -387,18 +394,15 @@ export async function doctor(root: string, options: { folders?: string[]; settin
   const repos = await indexedRepos(root, options.folders);
   for (const r of repos) out.push({ what: L(`clone of ${r.repo}`, `clon de ${r.repo}`), ok: r.status === "up to date", detail: r.status === "no clone" ? L("not found; pass --repos <clones folder>", "no se encontró; pasá --repos <carpeta de clones>") : r.status === "stale" ? L("the clone moved ahead; run flowbrain sync", "el clon avanzó; corré flowbrain sync") : repoStateText(r.status) });
 
-  const readJson = async (p: string) => {
-    try {
-      return JSON.parse(await readFile(p, "utf8")) as Record<string, unknown>;
-    } catch {
-      return null;
-    }
-  };
   const settings = options.settings ?? join(homedir(), ".claude/settings.json");
-  const s = await readJson(settings);
-  const commands = Object.values((s?.["hooks"] ?? {}) as Record<string, Array<{ hooks?: Array<{ command?: string }> }>>).flatMap((es) => es.flatMap((e) => (e.hooks ?? []).map((h) => h.command ?? "")));
-  const hook = commands.find((c) => / hook claude-code( |$)/.test(c));
-  out.push({ what: L("Claude Code hooks", "hooks de Claude Code"), ok: !!hook, detail: hook ? L(`registered in ${settings}`, `registrados en ${settings}`) : L(`not in ${settings}; flowbrain init --claude-code registers them`, `no están en ${settings}; flowbrain init --claude-code los registra`) });
+  const missing = await missingHooks(settings);
+  out.push({
+    what: L("Claude Code hooks", "hooks de Claude Code"),
+    ok: !missing.length,
+    detail: !missing.length
+      ? L(`registered in ${settings}`, `registrados en ${settings}`)
+      : L(`${missing.join(", ")} not in ${settings}; flowbrain setup registers them`, `${missing.join(", ")} no están en ${settings}; flowbrain setup los registra`),
+  });
   const mcp = await registeredMcp(options.mcpConfig);
   out.push({ what: L("MCP server", "servidor MCP"), ok: !!mcp, detail: mcp ? L(`registered in ${mcp}`, `registrado en ${mcp}`) : L("not registered; flowbrain init prints the claude mcp add line", "no está registrado; flowbrain init imprime la línea de claude mcp add") });
   return out;

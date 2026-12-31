@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { readGraph,
@@ -6,14 +7,23 @@ import { readGraph,
   cmp,
   QueryError,
   registryCrossings,
+  answeredCalls,
+  externalCalls,
+  type External,
   drift,
+  stablePath,
   crossDriftOf,
   fidelity,
   type FidelityParams,
   endpointContract,
   crossImpact,
+  pathBetween,
+  type PathCrossing,
+  type PathParams,
+  unconfirmedMark,
   impactOf,
   readRegistry,
+  interpretRegistry,
   parityBetween,
   hints,
   walk,
@@ -28,6 +38,9 @@ import { readGraph,
   type Graph,
   type WalkStep,
   type Registry,
+  type IndexedRepo,
+  fieldsOfCall,
+  changesOfRepos,
 } from "@flowbrain/core";
 import { cachedLoader, type ResolvedBrain, type Multi } from "./server.js";
 
@@ -46,12 +59,22 @@ export function textsOf(x: unknown): Set<string> {
 
 const mtime = (p: string) => stat(p).then((s) => s.mtimeMs, () => 0);
 
+/** The names of the brains, for the instructions: the agent has to know them to choose one. */
+function names(folder: string): string {
+  try {
+    return ` (${interpretRegistry(readFileSync(join(folder, REGISTRY_FILE), "utf8"), folder).brains.map((b) => b.name).join(", ")})`;
+  } catch {
+    // An unreadable registry is reported by each query, with its reason.
+    return "";
+  }
+}
+
 /**
  * Several brains behind one server. The full context is loaded only for the queried brain; for the neighbors (those with
  * communication active with it) a light version is read, for hints and crossings. The registry is re-read when it changes:
  * turning communication on or off requires neither restarting the server nor reindexing.
  */
-export function createMulti(folder: string, options: { cwd?: string; sync?: (root: string) => Promise<unknown> } = {}): Multi & { connections(brain?: string): Promise<unknown>; registry(): Promise<Registry>; cross(brain?: string): Promise<CrossDrift> } {
+export function createMulti(folder: string, options: { cwd?: string; sync?: (root: string) => Promise<unknown> } = {}): Multi & { connections(brain?: string): Promise<unknown>; registry(): Promise<Registry>; changedIn: NonNullable<Multi["changedIn"]>; cross(brain?: string): Promise<CrossDrift>; path: NonNullable<Multi["path"]> } {
   let reg: { m: number; r: Registry } | null = null;
   const registry = async () => {
     const m = await mtime(join(folder, REGISTRY_FILE));
@@ -63,10 +86,12 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
     if (!loaders.has(root)) loaders.set(root, cachedLoader(root, options.sync ? () => options.sync!(root) : undefined));
     return loaders.get(root)!;
   };
-  const light = new Map<string, { m: number; c: LightBrain }>();
+  const light = new Map<string, { m: string; c: LightBrain }>();
   const loadLight = async (name: string, root: string): Promise<LightBrain | null> => {
-    const m = await mtime(join(root, "_build/graph.json"));
-    if (!m) return null;
+    const g = await mtime(join(root, "_build/graph.json"));
+    if (!g) return null;
+    // A reindex that leaves the same graph still changes the commit it was read at.
+    const m = `${g}:${await mtime(join(root, "_build/files"))}`;
     const previous = light.get(root);
     if (previous && previous.m === m && previous.c.name === name) return previous.c;
     const graph = (await readGraph(root));
@@ -78,10 +103,15 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
     light.set(root, { m, c });
     return c;
   };
+  /** The brain of the repo you are in; with a single one, that one. `null` in a folder that holds several repos. */
+  const current = (r: Registry) => r.fromDirectory(options.cwd ?? process.cwd()) ?? (r.brains.length === 1 ? r.brains[0]! : null);
   const choose = async (name?: string) => {
     const r = await registry();
-    const c = name ? r.brain(name) : (r.fromDirectory(options.cwd ?? process.cwd()) ?? r.brains[0]!);
-    if (!c) throw new QueryError("unknown_node", `no such brain: ${name}; available: ${r.brains.map((x) => x.name).join(", ")}`);
+    const c = name ? r.brain(name) : current(r);
+    const available = r.brains.map((x) => x.name).join(", ");
+    if (!c && name) throw new QueryError("unknown_node", `no such brain: ${name}; available: ${available}`);
+    // Never one at random: an answer about another brain reads as "it does not exist" (dec. 392).
+    if (!c) throw new QueryError("invalid_parameter", `this folder is not inside the repo of one brain: say which one with \`brain\` (${available})`);
     return { r, c };
   };
   /** The brain and its neighbors in light version; neighbors that are not compiled are skipped. */
@@ -107,7 +137,7 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
       const l = await loadLight(x.name, x.root);
       if (l) ls.push(l);
     }
-    if (!all || all.r !== r || all.ls.length !== ls.length || all.ls.some((l, i) => l !== ls[i])) all = { r, ls, crossings: registryCrossings(ls, r.connected, r.connections, r.internal) };
+    if (!all || all.r !== r || all.ls.length !== ls.length || all.ls.some((l, i) => l !== ls[i])) all = { r, ls, crossings: registryCrossings(ls, r.connected, r.connections, r.internal, r.external) };
     const t = all;
     return { crossings: t.crossings, light: t.ls, uses: () => (t.uses ??= crossBrainUses(t.ls)) };
   };
@@ -199,7 +229,7 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
             brain: x.brain,
             ...(f.via ? { why: `calls endpoints of ${f.brain} reached from ${f.via}` } : {}),
             features: x.features,
-            screens: { total: x.screens.length, list: x.screens.map((p) => ({ id: p.id, endpoints: p.endpoints, ev: p.ev })) },
+            screens: { total: x.screens.length, list: x.screens },
             ...(x.services.length ? { services: { total: x.services.length, list: x.services } } : {}),
             ...(scope.endpoints.size || scope.features.size
               ? { servicesScope: { endpoints: [...scope.endpoints].sort(cmp), features: [...scope.features].sort(cmp), screens: [...scope.screens].sort(cmp) } }
@@ -221,7 +251,8 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
       const reg = r.brain(v);
       if (reg) contexts.set(v, await loader(reg.root)());
     }
-    return { ...crossDriftOf(name, await crossingsOf(r), neighbors), contractOf: (brain: string, endpoint: string) => (contexts.has(brain) ? endpointContract(contexts.get(brain)!, endpoint) : null) };
+    const own = r.brain(name);
+    return { ...crossDriftOf(name, await crossingsOf(r), neighbors), external: own ? externalCalls(await loader(own.root)(), name, r.external) : new Map<string, External>(), contractOf: (brain: string, endpoint: string) => (contexts.has(brain) ? endpointContract(contexts.get(brain)!, endpoint) : null) };
   };
 
   /**
@@ -233,7 +264,7 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
    */
   const walkCrossings = async (r: Registry, name: string): Promise<WalkCrossings | null> => {
     const crossings = (await crossingsOf(r)).crossings;
-    const outgoingOf = (n: string) => new Map(crossings.filter((x) => x.from.brain === n).map((x) => [x.from.evidence, { brain: x.toward.brain, endpoint: x.toward.endpoint }]));
+    const outgoingOf = (n: string) => new Map(crossings.filter((x) => x.from.brain === n).map((x) => [x.from.evidence, { brain: x.toward.brain, endpoint: x.toward.endpoint, ...unconfirmedMark(x) }]));
     if (!outgoingOf(name).size) return null;
     const contexts = new Map<string, Context>();
     const withoutCompile = new Set<string>();
@@ -280,7 +311,22 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
     return crossingsFor(name);
   };
 
+  /** The repos of the other brains that an answer cites, with what changed in them. */
+  const changedIn = async (answer: unknown, except: string[]) => {
+    const text = [...textsOf(answer)].join("\n");
+    const out: IndexedRepo[] = [];
+    for (const b of (await registry()).brains) {
+      if (except.includes(b.name)) continue;
+      const cited = ((await loadLight(b.name, b.root))?.indexed ?? []).filter((x) => text.includes(`${x.repo}:`));
+      if (!cited.length) continue;
+      const changes = await changesOfRepos(b.root, cited);
+      for (const x of cited) if (changes[x.repo]?.size) out.push({ repo: x.repo, changes: changes[x.repo]!, files: x.files });
+    }
+    return out;
+  };
+
   return {
+    changedIn,
     registry: registry,
     /**
      * Parity with each service in its brain. Each side is named `brain/svc-x`, or just `brain` if that brain has a single service
@@ -302,12 +348,36 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
       };
       return parityBetween(await side(args.old), await side(args.new), args.budget_tokens);
     },
+    /** The path between two pieces, each in any brain: through the calls another brain serves and the components it lends. */
+    async path(args: PathParams, name?: string) {
+      const r = await registry();
+      const own = name ? (await choose(name)).c : current(r);
+      const { crossings, uses } = await allOf(r);
+      const brains: Array<{ name: string; ctx: Context }> = [], notIndexed: string[] = [];
+      for (const b of r.brains) {
+        const ctx = (await mtime(join(b.root, "_build/graph.json"))) ? await loader(b.root)() : null;
+        // One without code cannot be walked, but it does not stop the others.
+        if (ctx?.code) brains.push({ name: b.name, ctx });
+        else notIndexed.push(b.name);
+      }
+      const crosses: PathCrossing[] = [
+        ...crossings.crossings.map((x) => ({ from: x.from, toward: { brain: x.toward.brain, id: x.toward.endpoint }, verb: "calls", ...unconfirmedMark(x) })),
+        ...uses().components.map((x) => ({ from: x.from, toward: { brain: x.toward.brain, id: x.toward.component }, verb: "uses" })),
+      ];
+      return { result: { ...pathBetween(brains, crosses, args, own?.name), ...(notIndexed.length ? { notIndexed } : {}) }, contexts: brains.map((b) => b.ctx) };
+    },
     async cross(name?: string) {
       const { r, c } = await choose(name);
       return crossOf(r, c.name);
     },
+    async scope() {
+      const r = await registry();
+      const own = current(r);
+      return { current: own?.name ?? null, others: own ? r.neighbors(own.name).map((x) => x.name) : r.brains.map((x) => x.name) };
+    },
     description: [
-      "This server has several brains, each with its own repos. By default it queries the brain of the repo you are in; pass `brain` to query another one. Every response says which `brain` (brain) it came from.",
+      `This server has several brains, each with its own repos${names(folder)}. By default it queries the brain of the repo you are in; pass \`brain\` to query another one. Every response says which \`brain\` it came from.`,
+      "Without `brain`, a piece that is not in the brain of your repo, or asked from a folder that holds several repos, is looked up in the other brains: `searched` lists them, `alsoIn` the others that have a piece with that name (repeat the call with `brain` to see it), and in `find_node` each result carries its `brain`.",
       "If the response includes `otherBrains`, there is something with the same name in another brain: tell the user in one line (which brain and what you found) and query it only if the task needs it or the user asks.",
       "`calledFromOtherBrains` are real HTTP calls from another brain to an endpoint in the response: count them as affected by a change; if they include `screens`, those are the screens of the other brain that depend on that endpoint. `unreviewed: true` marks a brain indexed without human review: say so when citing its data.",
       "In `impact`, `inOtherBrains` follows the change into the brains that call the reached endpoints: their features and screens are affected too. `services` are calls that do not come from a screen (a job, another back end); `servicesScope` is what, in that brain, reaches those calls, and from there the impact continues to the next hop (`hop` 2, 3…).",
@@ -338,12 +408,18 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
               : inBrain;
           const packages = r.brains.length > 1 ? await byPackages(r, c.name, inResponse) : {};
           // Drift is redone with what crosses: without that, everything a front end calls shows up as "no endpoint".
-          if (tool === "drift" && r.brains.length > 1) return { ...drift(ctx, { ...(args as { node?: string; budget_tokens?: number | null }), cross: await crossOf(r, c.name) }), ...packages };
+          // What a person answered about its calls counts with a single brain too: a service outside the project is not a gap.
+          if (tool === "next_step") {
+            const said = answeredCalls(ctx, c.name, r), x = r.brains.length > 1 ? await crossOf(r, c.name) : null, drafts = (args as { drafts?: number }).drafts;
+            return { path: stablePath(ctx, { ...(drafts === undefined ? {} : { drafts }), drift: { external: said.external, ...(x ? { cross: x } : {}) }, fidelity: { answered: said, ...(x ? { cross: new Set([...x.outgoing.keys(), ...(x.internal ?? [])]) } : {}) } }) };
+          }
+          const answered = tool === "drift" || tool === "fidelity" ? answeredCalls(ctx, c.name, r) : null;
+          if (tool === "drift" && (r.brains.length > 1 || answered!.external.size)) return { ...drift(ctx, { ...(args as { node?: string; budget_tokens?: number | null }), external: answered!.external, ...(r.brains.length > 1 ? { cross: await crossOf(r, c.name) } : {}) }), ...packages };
           // Fidelity too, with the viewer's rule: a call that another brain serves or that is internal counts as joined, and one
           // with a path nobody serves, as missing. Without that, the console and the viewer give different scores.
-          if (tool === "fidelity" && r.brains.length > 1) {
-            const x = await crossOf(r, c.name);
-            return { ...(fidelity(ctx, { ...(args as FidelityParams), cross: new Set([...x.outgoing.keys(), ...(x.internal ?? [])]) }) as object), ...packages };
+          if (tool === "fidelity" && (r.brains.length > 1 || answered!.external.size || answered!.said.size)) {
+            const x = r.brains.length > 1 ? await crossOf(r, c.name) : null;
+            return { ...(fidelity(ctx, { ...(args as FidelityParams), answered: answered!, ...(x ? { cross: new Set([...x.outgoing.keys(), ...(x.internal ?? [])]) } : {}) }) as object), ...packages };
           }
           // The walk continues in the brain that serves each crossing call (dec. 319): it is redone with the crossings.
           let cross: Record<string, unknown> = {};
@@ -371,17 +447,24 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
           // And the other half: what the response's screens (a screen, those of a feature) call in another brain.
           const outgoing = all.filter((x) => x.from.brain === c.name && x.from.screens.some(inBrain));
           if (outgoing.length) {
-            const byEndpoint = new Map<string, { brain: string; endpoint: string; ev: string; screens: Set<string> }>();
+            const byEndpoint = new Map<string, { brain: string; endpoint: string; ev: string; sure: boolean; screens: Set<string> }>();
             for (const x of outgoing) {
               const k = `${x.toward.brain}/${x.toward.endpoint}`;
-              const v = byEndpoint.get(k) ?? byEndpoint.set(k, { brain: x.toward.brain, endpoint: x.toward.endpoint, ev: x.from.evidence, screens: new Set() }).get(k)!;
+              const v = byEndpoint.get(k) ?? byEndpoint.set(k, { brain: x.toward.brain, endpoint: x.toward.endpoint, ev: x.from.evidence, sure: false, screens: new Set() }).get(k)!;
+              if (x.declared) v.sure = true;
               for (const p of x.from.screens) if (inBrain(p)) v.screens.add(p);
             }
             const list = [...byEndpoint.values()].sort((a, b) => cmp(a.brain + a.endpoint, b.brain + b.endpoint));
-            extra["callsOtherBrains"] = { total: list.length, calls: list.map((v) => ({ brain: v.brain, endpoint: v.endpoint, ev: v.ev, screens: [...v.screens].sort(cmp) })) };
+            extra["callsOtherBrains"] = { total: list.length, calls: list.map((v) => ({ brain: v.brain, endpoint: v.endpoint, ev: v.ev, ...unconfirmedMark({ declared: v.sure }), screens: [...v.screens].sort(cmp) })) };
           }
           if (incoming.length) {
-            extra["calledFromOtherBrains"] = { total: incoming.length, calls: incoming.map((x) => ({ endpoint: x.toward.endpoint, brain: x.from.brain, from: x.from.svc, ev: x.from.evidence, ...(x.from.screens.length ? { screens: x.from.screens } : {}) })) };
+            // An endpoint's contract is also what its callers send and what their hooks give: it is in their brain.
+            const fields = new Map<string, object>();
+            if (tool === "contract_of") for (const b of new Set(incoming.map((x) => x.from.brain))) {
+              const reg = r.brain(b);
+              for (const [ev, f] of reg ? ((await loader(reg.root)()).code?.callFields ?? []) : []) fields.set(`${b} ${ev}`, f);
+            }
+            extra["calledFromOtherBrains"] = { total: incoming.length, calls: incoming.map((x) => ({ endpoint: x.toward.endpoint, brain: x.from.brain, from: x.from.svc, ev: x.from.evidence, ...unconfirmedMark(x), ...(x.from.screens.length ? { screens: x.from.screens } : {}), ...fieldsOfCall(fields, x.from.evidence, x.toward.endpoint, `${x.from.brain} `) })) };
           }
           return extra;
         },
@@ -396,7 +479,7 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
       const all = global.crossings.filter(involvesBrain);
       // Disputed calls that touch this brain: those leaving it and those that have it among their possible targets.
       const disputed = global.acrossBrains.filter((d) => d.brain === c.name || d.candidates.some((k) => k.startsWith(`${c.name}/`)));
-      const ambiguous = registryCrossings([own, ...neighbors], (a, b) => (a === c.name || b === c.name) && r.connected(a, b), r.connections, r.internal).ambiguous;
+      const ambiguous = registryCrossings([own, ...neighbors], (a, b) => (a === c.name || b === c.name) && r.connected(a, b), r.connections, r.internal, r.external).ambiguous;
       const summary = connectionsSummary(all, r.connections.filter(involvesBrain).filter((x) => r.connected(x.from.brain, x.toward.brain)));
       const off = r.brains.filter((x) => x.name !== c.name && !r.connected(c.name, x.name)).map((x) => x.name);
       // By packages: components a screen takes from a library of another brain and declared dependencies.
@@ -419,7 +502,7 @@ export function createMulti(folder: string, options: { cwd?: string; sync?: (roo
         ...(byPackage.length ? { byPackages: byPackage } : {}),
         notices: [
           ...summary.filter((x) => x.declared && x.calls === 0).map((x) => `declared connection with no calls backing it: ${x.from} → ${x.toward}`),
-          ...summary.filter((x) => !x.declared).map((x) => `calls detected without a declared connection: ${x.from} → ${x.toward} (${x.calls})`),
+          ...summary.filter((x) => !x.declared).map((x) => `probable, not confirmed (calls detected without a declared connection): ${x.from} → ${x.toward} (${x.calls}); flowbrain evidence says what to check to confirm it`),
           ...(ambiguous ? [`${ambiguous} calls match several endpoints of the same brain: they are not linked to any`] : []),
           ...(disputed.length ? [`${disputed.length} calls match endpoints of more than one brain and were not linked to any: declare which service each URL base goes to (flowbrain evidence lists them)`] : []),
           ...(off.length ? [`communication disabled with: ${off.join(", ")}`] : []),

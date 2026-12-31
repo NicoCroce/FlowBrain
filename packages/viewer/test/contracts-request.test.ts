@@ -6,6 +6,7 @@ import { brainsData } from "../src/brains.js";
 import type { ViewerDrift } from "../src/viewer.js";
 import { CONTRACTS_JS } from "../src/viewer-contracts.js";
 import { FILTERS_JS } from "../src/viewer-filters.js";
+import { SCHEMA_JS } from "../src/viewer-schema.js";
 import { REQUEST_JS } from "../src/viewer-request.js";
 
 /**
@@ -46,17 +47,20 @@ function mount(data: Record<string, unknown>, options: { editing?: unknown; fetc
   });
   new Function("window", "document", "sessionStorage", FILTERS_JS)(window, doc, sessionStorage);
   new Function("window", "document", "localStorage", "fetch", REQUEST_JS)(window, doc, localStorage, options.fetch);
+  new Function("window", SCHEMA_JS)(window);
   new Function("window", "document", "sessionStorage", CONTRACTS_JS)(window, doc, sessionStorage);
   window.contractsBrain!.show();
+  // The list is repainted on its own: the page is what is above it and the list as it is now.
+  const page = () => (html.includes('<div id="ct-list">') ? html.slice(0, html.indexOf('<div id="ct-list">')) + el("ct-list").innerHTML : html);
   const button = (attrs: Record<string, string>) => ({ closest: () => ({ getAttribute: (k: string) => attrs[k] ?? null, hasAttribute: (k: string) => k in attrs }) });
   return {
-    page: () => root.innerHTML,
+    page: page,
     touch: (attrs: Record<string, string>) => (OF_REQUEST.has(attrs["data-action"] ?? "") ? el(attrs["data-action"] === "panel" ? "request-tray" : "request-panel") : root).listeners["click"]!({ target: button(attrs) }),
     panel: () => el("request-panel").innerHTML,
     tray: () => el("request-tray").innerHTML,
     downloaded: downloaded,
     // The data-k of the page's "Request" buttons, in order.
-    buttons: () => [...root.innerHTML.matchAll(/data-action="request" data-type="drift" data-k="([^"]+)"/g)].map((m) => m[1]!.replace(/&#124;/g, "|").replace(/&#36;/g, "$")),
+    buttons: () => [...page().matchAll(/data-action="request" data-type="drift" data-k="([^"]+)"/g)].map((m) => m[1]!.replace(/&#124;/g, "|").replace(/&#36;/g, "$")),
   };
 }
 
@@ -77,6 +81,8 @@ const drift: ViewerDrift = {
 };
 const data = (d: ViewerDrift = drift) => brainsData([{ name: "tienda", unreviewed: false, graph, features: [], drift: d }], [], []) as unknown as Record<string, unknown>;
 const agent = { providers: [{ id: "claude-code", name: "Claude Code", models: [{ id: "claude-opus-5-5", name: "Opus 5.5", default: true, costByDriftUsd: 0.3 }] }] };
+const open = (ep: string) => ({ "data-action": "ep", "data-k": `tienda/svc-api:${ep}` });
+const group = (g: string) => ({ "data-fl": "ct", "data-group": g });
 const K_BROKEN = "p|noEndpoint|0|repo-web:src/cliente.ts#L6|GET ${API}/request-old";
 const responder = (requests: Array<{ url: string; body: Record<string, unknown> | null }>, extra: Record<string, unknown> = {}): Fetch => (url, init) => {
   requests.push({ url, body: init.body ? (JSON.parse(init.body) as Record<string, unknown>) : null });
@@ -85,9 +91,15 @@ const responder = (requests: Array<{ url: string; body: Record<string, unknown> 
 };
 
 describe("Contracts: the drift in the agent request", () => {
-  it("each problem and each section has its light-blue \"Request\" button; the endpoint with no calls too, by service", () => {
+  it("each problem has its light-blue \"Request\" button, and each kind asks for all the ones in view", () => {
     const v = mount(data());
-    expect(v.buttons()).toEqual(["s|noEndpoint", K_BROKEN, "s|noCalls", "g|0|tienda/svc-api", "p|noCalls|0|tienda/svc-api:GET:/salud", "p|noCalls|0|tienda/svc-api:POST:/hook", "s|fields", "p|fields|0|repo-web:src/cliente.ts#L3|GET /pedidos"]);
+    // Closed, an endpoint only shows its tag; the calls nobody handles have their own block.
+    expect(v.buttons()).toEqual(["s|noEndpoint", K_BROKEN]);
+    v.touch(open("GET:/salud"));
+    v.touch(open("GET:/pedidos"));
+    expect(v.buttons()).toEqual(["s|noEndpoint", K_BROKEN, "p|fields|0|repo-web:src/cliente.ts#L3|GET /pedidos", "p|noCalls|0|tienda/svc-api:GET:/salud"]);
+    v.touch(group("noCalls"));
+    expect(v.buttons()).toEqual(["s|noCalls", "p|noCalls|0|tienda/svc-api:GET:/salud"]);
     expect(v.page()).toContain("Request the 2");
     // Without a server it cannot be marked: adding does work (it comes out as .md).
     expect(v.page()).not.toContain('data-action="unused"');
@@ -100,6 +112,7 @@ describe("Contracts: the drift in the agent request", () => {
     expect(v.panel()).toContain("<code>repo-web:src/cliente.ts#L6</code>");
     expect(v.panel()).toContain('data-action="remove" data-type="drift"');
     expect(agentCount(v.tray())).toBe("1");
+    v.touch(group("noCalls"));
     v.touch({ "data-action": "request", "data-type": "drift", "data-k": "s|noCalls" });
     expect(agentCount(v.tray())).toBe("3");
     v.touch({ "data-action": "download-list" });
@@ -135,6 +148,7 @@ describe("Contracts: the drift in the agent request", () => {
     const requests: Array<{ url: string; body: Record<string, unknown> | null }> = [];
     const v = mount(data(), { editing: { token: "t", agent: agent }, fetch: responder(requests) });
     const k = "noCalls|0|tienda/svc-api:POST:/hook";
+    v.touch(open("POST:/hook"));
     v.touch({ "data-action": "request", "data-type": "drift", "data-k": "p|" + k });
     expect(agentCount(v.tray())).toBe("1");
     v.touch({ "data-action": "unused", "data-k": k });
@@ -156,6 +170,7 @@ describe("Contracts: the drift in the agent request", () => {
     const requests: Array<{ url: string; body: Record<string, unknown> | null }> = [];
     const marked = { ...drift, endpointsWithoutDetectedCalls: [drift.endpointsWithoutDetectedCalls[0]!], intentionallyUnused: [{ endpoint: "svc-api:POST:/hook", ev: "repo-api:src/app.ts#L4", nobodyCallsIt: false }] };
     const v = mount(data(marked), { editing: { token: "t", agent: agent }, fetch: responder(requests) });
+    v.touch(open("POST:/hook"));
     expect(v.page()).toContain("Unused on purpose");
     v.touch({ "data-action": "undo-unused", "data-c": "0", "data-e": "tienda/svc-api:POST:/hook" });
     await new Promise((ok) => setTimeout(ok, 0));

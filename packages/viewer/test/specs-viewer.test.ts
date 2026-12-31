@@ -4,13 +4,14 @@ import { agentCount } from "./agent-helper.js";
 import { TESTS_GUIDE } from "@flowbrain/core";
 import { SPECS_JS } from "../src/viewer-specs.js";
 import { FILTERS_JS } from "../src/viewer-filters.js";
+import { BLOCKS_JS } from "../src/viewer-blocks.js";
 import { REQUEST_JS } from "../src/viewer-request.js";
 
 const OF_REQUEST = new Set(["panel", "stage", "close-panel", "remove", "empty", "request-all", "download-list", "cancel-run", "close-run", "rule-wrong", "code-wrong", "undo", "corregir-reglas", "download-development"]);
 
 /** The Specifications screen, run with a minimal DOM: use cases joined across brains, filters, what is missing and "This is wrong". */
 type Listener = (ev: { target: Record<string, unknown> }) => void;
-function mount(data: Record<string, unknown>, options: { editing?: unknown; fetch?: (url: string, init: { method: string; body: string; headers: Record<string, string> }) => Promise<unknown>; local?: Map<string, string>; lang?: "es"; specs?: (url: string, body?: string) => unknown } = {}) {
+function mount(data: Record<string, unknown>, options: { editing?: unknown; fetch?: (url: string, init: { method: string; body: string; headers: Record<string, string> }) => Promise<unknown>; local?: Map<string, string>; lang?: "es"; specs?: (url: string, body?: string) => unknown; folded?: true } = {}) {
   const saved = new Map<string, string>();
   const sessionStorage = { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v) };
   const local = options.local ?? new Map<string, string>();
@@ -36,9 +37,10 @@ function mount(data: Record<string, unknown>, options: { editing?: unknown; fetc
   };
   new Function("window", "document", "sessionStorage", FILTERS_JS)(window, doc, sessionStorage);
   new Function("window", "document", "localStorage", "fetch", REQUEST_JS)(window, doc, localStorage, options.fetch);
+  new Function("window", "document", BLOCKS_JS)(window, doc);
   // The last run of the tests is asked for on showing: answered apart, so each test sees only its own requests.
   const specsFetch = options.fetch && ((url: string, init: Parameters<NonNullable<typeof options.fetch>>[1]) =>
-    url.startsWith("/api/specs/tests") ? Promise.resolve({ ok: true, json: () => Promise.resolve(options.specs?.(url, init.body) ?? {}) }) : options.fetch!(url, init));
+    /^\/api\/specs\/(?:tests|review)/.test(url) ? Promise.resolve().then(() => { const r = options.specs?.(url, init.body) ?? {}; return { ok: true, json: () => Promise.resolve(r) }; }) : options.fetch!(url, init));
   new Function("window", "document", "sessionStorage", "localStorage", "fetch", SPECS_JS)(window, doc, sessionStorage, localStorage, specsFetch);
   const root = el("specs");
   let html = "";
@@ -52,17 +54,24 @@ function mount(data: Record<string, unknown>, options: { editing?: unknown; fetc
   });
   window.specsBrain!.show();
   const button = (attrs: Record<string, string>) => ({ closest: () => ({ getAttribute: (k: string) => attrs[k] ?? null, hasAttribute: (k: string) => k in attrs }) });
+  // All start folded: the first feature is unfolded, as a person would, to look inside.
+  const first = options.folded ? null : /data-action="open" data-k="([^"]+)"/.exec(el("sp-list").innerHTML);
+  if (first) root.listeners["click"]!({ target: button({ "data-action": "open", "data-k": first[1]! }) });
   return {
+    brain: window.specsBrain!,
+    window, el,
+    run: () => el("sp-run").innerHTML,
     page: () => root.innerHTML,
     list: () => el("sp-list").innerHTML,
     panel: () => el("request-panel").innerHTML,
     tray: () => el("request-tray").innerHTML,
     descargas,
-    cases: () => [...el("sp-list").innerHTML.matchAll(/<p class="sp-name">([^<]+)<\/p>/g)].map((m) => m[1]),
+    cases: () => [...el("sp-list").innerHTML.matchAll(/<p class="sp-name"><a[^>]*>([^<]+)<\/a>/g)].map((m) => m[1]),
     rules: () => [...el("sp-list").innerHTML.matchAll(/<p class="sp-text">([^<]+?) <span/g)].map((m) => m[1]),
     change: (id: string, value: string) => (id.startsWith("request-") ? el("request-panel") : root).listeners["change"]!({ target: { id, value } }),
     write: (value: string, id = "sp-q") => { draft = value; root.listeners["input"]!({ target: { id, value } }); },
     // The request's buttons (panel and tray) belong to the component, as do the run's results (in the panel).
+    click: (target: unknown) => root.listeners["click"]!({ target } as never),
     touch: (attrs: Record<string, string>) => (OF_REQUEST.has(attrs["data-action"] ?? "") ? el(attrs["data-action"] === "panel" ? "request-tray" : "request-panel") : root).listeners["click"]!({ target: button(attrs) }),
   };
 }
@@ -98,25 +107,36 @@ const data = () => ({
 });
 
 describe("Specifications screen", () => {
+  it("every feature starts folded, with its name and its numbers", () => {
+    const v = mount(data(), { folded: true });
+    expect(v.cases()).toEqual([]);
+    expect(v.list()).not.toContain('aria-expanded="true"');
+    expect(v.list()).toContain('<span class="chip">2 use cases</span>');
+    v.touch({ "data-action": "open", "data-k": "feat-pagos" });
+    expect(v.cases()).toEqual(["Pagar el carrito", "Ver el recibo"]);
+  });
+
   it("it joins the feature and the case across brains, with one row per brain and its state", () => {
     const v = mount(data());
     const p = v.page();
     // Figures: 2 cases, 0 met, 1 without a test (pagar: reason has no test), 1 marked, 1 rule without a case, 1 feature with nothing.
     expect([...p.matchAll(/<div class="fd-figure[^"]*"[^>]*><b[^>]*>(\d+)<\/b>/g)].map((m) => m[1])).toEqual(["2", "0", "1", "1", "1", "1"]);
-    // Folded: the name and the numbers, without the detail; a single "Pagos" with the two brains.
+    // Unfolded, with its use cases; folded, only the name and the numbers. A single "Pagos" with the two brains.
+    expect(v.cases()).toEqual(["Pagar el carrito", "Ver el recibo"]);
+    v.touch({ "data-action": "open", "data-k": "feat-pagos" });
     expect(v.cases()).toEqual([]);
+    v.touch({ "data-action": "open", "data-k": "feat-pagos" });
     expect(v.list().match(/<h3>Pagos<\/h3>/g)).toHaveLength(1);
     expect(v.list()).toContain('<span class="chip">2 use cases</span>');
-    v.touch({ "data-action": "open", "data-k": "feat-pagos" });
     // What is marked as wrong and what is missing, first.
     expect(v.cases()).toEqual(["Pagar el carrito", "Ver el recibo"]);
     const l = v.list();
     expect(l).toContain("Who: Cliente");
     expect(l).toContain('<tr><th scope="row">front</th>');
     expect(l).toContain("1 of 2 rules untested");
-    expect(l).toContain('<tr><th scope="row">back</th><td><code title="repo-api:src/Cobro.php">Cobro.php</code></td><td><div class="sp-verifies"><span><span class="sp-well">✔ 1 test</span></span></div></td></tr>');
+    expect(l).toContain('<tr><th scope="row">back</th><td><code title="repo-api:src/Cobro.php">Cobro.php</code></td><td><div class="sp-verifies"><span><span class="fd-state ok">1 test</span></span></div></td></tr>');
     expect(l).toContain("«falta el reintento» <small>(back)</small>");
-    expect(l).toContain("✘ No rules");
+    expect(l).toContain(">No rules</span>");
     // The rule that no case groups is said, with the request for the agent.
     expect(l).toContain("1 rule without a use case");
     expect(v.rules()).toContain("El botón de pagar se ve abajo.");
@@ -128,7 +148,6 @@ describe("Specifications screen", () => {
 
   it("it filters by untested, marked, met, brain and text, and an empty state says why", () => {
     const v = mount(data());
-    v.touch({ "data-action": "all" });
     v.touch({ "data-action": "group", "data-k": "problem" });
     expect(v.cases()).toEqual(["Pagar el carrito"]);
     expect(v.list()).toContain("Request the fix");
@@ -141,8 +160,10 @@ describe("Specifications screen", () => {
     expect(v.list()).toContain("fulfilled");
     expect(v.list()).toContain("2 use cases and 1 rule without a use case");
     v.touch({ "data-fl": "sp", "data-fl-clean": "1" });
+    // Clearing also folds them again, as they start.
+    expect(v.cases()).toEqual([]);
+    v.touch({ "data-action": "open", "data-k": "feat-pagos" });
     v.touch({ "data-action": "brain", "data-k": "back" });
-    v.touch({ "data-action": "all" });
     expect(v.cases()).toEqual(["Pagar el carrito"]);
     expect(v.page()).not.toContain("No use cases or rules (");
     v.touch({ "data-action": "brain", "data-k": "" });
@@ -158,7 +179,6 @@ describe("Specifications screen", () => {
     // Back only: "pagar" becomes met (its back rule has a test) and "Ver el recibo" (front only) is not there.
     expect([...v.page().matchAll(/<div class="fd-figure[^"]*"[^>]*><b[^>]*>(\d+)<\/b>/g)].map((m) => m[1]).slice(0, 4)).toEqual(["1", "1", "0", "1"]);
     expect(v.page()).toContain("You see back: use cases only count what's in that brain.");
-    v.touch({ "data-action": "open", "data-k": "feat-pagos" });
     expect(v.cases()).toEqual(["Pagar el carrito"]);
     expect(v.list()).toContain("1 more brain outside the chosen ones: front.");
     expect(v.list()).not.toContain('<tr><th scope="row">front</th>');
@@ -212,9 +232,8 @@ describe("Specifications screen", () => {
     expect(p).toContain("Pass 1 use case marked as wrong to the agent");
     // It counts the rules of the cases (the loose one goes in "group"): "motivo", a business one, has no test.
     expect(p).toContain("Request the missing tests</b><small>1 business rule untested.");
-    v.touch({ "data-action": "open", "data-k": "feat-pagos" });
     expect(v.list()).toContain('class="button sp-request" data-action="request" data-type="test" data-k="test|feat-pagos|pagar"');
-    expect(v.list()).toContain("Request the missing test</button>");
+    expect(v.list()).toContain("Request the test</button>");
     expect(v.list()).toContain("No test verifies it: if someone breaks it, nothing warns you.");
     // Requesting the test sends nothing: it adds the rule to the list and opens the panel.
     expect(v.panel()).toContain("Nothing to request");
@@ -244,7 +263,6 @@ describe("Specifications screen", () => {
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ message: "ok" }) });
     };
     const v = mount(data(), { editing: { token: "t", unapplied: [] }, fetch });
-    v.touch({ "data-action": "open", "data-k": "feat-pagos" });
     v.touch({ "data-action": "manual", "data-k": "front/feat-pagos|motivo" });
     expect(v.list()).toContain('<input id="sp-reason"');
     v.touch({ "data-action": "save-manual", "data-k": "front/feat-pagos|motivo" });
@@ -259,7 +277,7 @@ describe("Specifications screen", () => {
     expect(l).toContain("Marked as tested by hand");
     // "pagar" no longer has unverified rules: it stays met.
     expect(v.page()).toContain("✔ Every rule has its test or is tested by hand");
-    expect(l).toContain("✔ Fulfilled");
+    expect(l).toContain(">Fulfilled</span>");
     v.touch({ "data-action": "automatic", "data-k": "front/feat-pagos|motivo" });
     await new Promise((r) => setTimeout(r, 0));
     expect(requests[1]).toEqual({ type: "manual", brain: "front", feature: "feat-pagos", id: "motivo", reason: null });
@@ -271,9 +289,30 @@ describe("Specifications screen", () => {
     { id: "claude-sonnet-5-5", name: "Sonnet 5.5", costByRuleUsd: 0.15 }, { id: "claude-haiku-5-5", name: "Haiku 5.5", costByRuleUsd: 0.04, costByPageUsd: { group: 0.015, write: 0.12, fix: 0.025 } }] }];
   const tick = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)); };
 
+  it("offers the latest of each family, keeps the family of a version chosen before, and says which version answered", async () => {
+    const providers = [{ id: "claude-code", name: "Claude Code", version: "9.9.9", models: [
+      { id: "opus", name: "Opus", latest: true, default: true, costByRuleUsd: 0.4 }, { id: "sonnet", name: "Sonnet", latest: true, costByRuleUsd: 0.15 }] }];
+    const local = new Map<string, string>([["flowbrain.request", JSON.stringify({ v: 1, items: [], chosen: { provider: "claude-code", model: "claude-sonnet-5-5" } })]]);
+    const calls: Array<{ url: string; body: Record<string, any> | null }> = [];
+    const status: { runs: unknown[]; jobs: unknown[] } = { runs: [], jobs: [] };
+    const fetch = (url: string, init: { body?: string }) => {
+      calls.push({ url, body: init.body ? JSON.parse(init.body) : null });
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url === "/api/agent/run" ? { run: { id: "L1" }, jobs: [] } : { ...status, providers }) });
+    };
+    const v = mount(data(), { editing: { token: "t", unapplied: [], agent: { unavailable: null, providers } }, fetch, local });
+    v.touch({ "data-action": "request", "data-k": "test|front/feat-pagos|motivo" });
+    expect(v.panel()).toContain('<option value="sonnet" selected>Sonnet · latest version</option>');
+    expect(v.panel()).toContain('<option value="opus">Opus · latest version (default)</option>');
+    status.runs = [{ id: "L1", status: "running", brains: ["front"] }];
+    status.jobs = [{ id: "t1", run: "L1", repo: "repo-web", batch: { n: 1, of: 1 }, status: "running", steps: [], usedModel: "claude-sonnet-5-6", rules: [{ brain: "front", feature: "feat-pagos", rule: "motivo" }] }];
+    v.touch({ "data-action": "request-all" });
+    await tick();
+    expect(calls.find((x) => x.url === "/api/agent/run")!.body).toMatchObject({ provider: "claude-code", model: "sonnet" });
+    expect(v.panel()).toContain("Model used: Sonnet 5.6");
+  });
+
   it("without Claude Code on the machine, the list stays and says why it is not sent: the .md is downloaded", () => {
     const v = mount(data(), { editing: { token: "t", unapplied: [], agent: { unavailable: "no se encontró Claude Code (claude) en esta máquina" } }, fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }) });
-    v.touch({ "data-action": "open", "data-k": "feat-pagos" });
     v.touch({ "data-action": "request", "data-k": "test|feat-pagos|pagar" });
     expect(v.panel()).toContain("There's no agent installed on this machine: no se encontró Claude Code");
     expect(v.panel()).toContain("Download the .md");
@@ -285,7 +324,6 @@ describe("Specifications screen", () => {
     const local = new Map<string, string>();
     const d = data();
     const v = mount(d, { local });
-    v.touch({ "data-action": "open", "data-k": "feat-pagos" });
     v.touch({ "data-action": "request", "data-k": "test|front/feat-pagos|motivo" });
     v.touch({ "data-action": "request", "data-k": "test|front/feat-pagos|loose" });
     expect(v.panel()).toContain("<b>2 rules</b>");
@@ -331,7 +369,6 @@ describe("Specifications screen", () => {
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(j) });
     };
     const v = mount(d, { editing: { token: "t", unapplied: [], agent: { unavailable: null, providers: PROVIDERS } }, fetch });
-    v.touch({ "data-action": "open", "data-k": "feat-pagos" });
     v.touch({ "data-action": "request", "data-k": "test|front/feat-pagos|loose" });
     v.touch({ "data-action": "request", "data-k": "test|front/feat-pagos|motivo" });
     let p = v.panel();
@@ -390,7 +427,7 @@ describe("Specifications screen", () => {
     expect(p).toContain("Verified");
     expect(p).toContain("repo-web:src/pagos/Error.test.tsx::muestra el motivo");
     expect(p).toContain("To decide");
-    expect(p).toContain("src/pagos/Boton.tsx#L9: el botón se ve arriba");
+    expect(p).toContain("<code>src/pagos/Boton.tsx#L9</code>: el botón se ve arriba");
     expect(p).toContain("Mover el botón abajo.");
     expect(p).toContain("The test that proves it");
     expect(p).toContain('data-action="rule-wrong"');
@@ -454,9 +491,8 @@ describe("Specifications screen", () => {
     expect(p).toContain("Pedir que agrupe 1 regla suelta en casos de uso");
     expect(p).toContain("Pedir los tests que faltan</b><small>1 regla de negocio sin test.");
     expect(v.list()).toContain('<span class="chip">2 casos de uso</span>');
-    v.touch({ "data-action": "open", "data-k": "feat-pagos" });
     expect(v.list()).toContain("1 de 2 reglas sin test");
-    expect(v.list()).toContain("Pedir el test que falta</button>");
+    expect(v.list()).toContain("Pedir el test</button>");
     v.touch({ "data-action": "request", "data-k": "test|feat-pagos|pagar" });
     expect(v.panel()).toContain("<b>1 regla</b>");
     expect(v.panel()).toContain("<h2>Agente</h2>");
@@ -491,7 +527,6 @@ describe("Specifications screen", () => {
     };
     const v = mount(data(), { editing: { token: "secreto", unapplied: [] }, fetch });
     expect(v.page()).not.toContain("read-only");
-    v.touch({ "data-action": "open", "data-k": "feat-pagos" });
     v.touch({ "data-action": "mark", "data-k": "feat-pagos|ver-recibo" });
     expect(v.list()).toContain('<textarea id="sp-note"');
     // Without text it does not save: the comment is what the agent reads.
@@ -537,7 +572,6 @@ describe("Specifications screen", () => {
     const v = mount(data(), { editing: { token: "t", unapplied: [] }, fetch: fetch as never });
     const wait = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); };
     const K = "front/feat-pagos|vencida";
-    v.touch({ "data-action": "open", "data-k": "feat-pagos" });
     v.touch({ "data-action": "rule-right", "data-k": K });
     await wait();
     expect(requests.pop()).toEqual({ type: "spec", id: "vencida", status: "confirmed", brain: "front", feature: "feat-pagos" });
@@ -562,6 +596,28 @@ describe("Specifications screen", () => {
     await wait();
     expect(requests.splice(0)).toEqual([{ type: "manual", brain: "front", feature: "feat-pagos", ids: ["motivo"], reason: "se mira en el celular" }]);
     expect(v.list()).toContain("Tested by hand: se mira en el celular");
+  });
+
+  it("a rule whose code changed is said, asked for together or alone, and a person can say that it still holds (dec. 437)", async () => {
+    const sent: string[] = [];
+    let files = [{ ref: "repo-front:src/<pay>.ts#L3" }, { ref: "repo-front:src/old.ts", gone: true }] as object[] | null;
+    const specs = (url: string, body?: string) => { if (url !== "/api/specs/review") return {}; if (body) { sent.push(body); files = null; } return { rules: files ? [{ brain: "front", feature: "feat-pagos", rule: "vencida", files }] : [] }; };
+    const v = mount(data(), { editing: { token: "t", unapplied: [] }, fetch: (() => Promise.resolve({ ok: true, json: () => Promise.resolve({}) })) as never, specs: specs as never });
+    const wait = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); };
+    await wait();
+    const K = "front/feat-pagos|vencida";
+    expect(v.page()).toContain("1 rule may be out of date");
+    expect(v.page()).toContain('data-k="review|all"');
+    expect(v.list()).toContain("&#60;pay&#62;.ts</code>");
+    expect(v.list()).toContain("old.ts</code> (deleted)");
+    v.touch({ "data-action": "request", "data-k": `review|${K}` });
+    v.touch({ "data-action": "panel" });
+    expect(v.panel()).toContain("data-type=\"review\"");
+    v.touch({ "data-action": "rule-still", "data-k": K });
+    await wait();
+    expect(sent.map((x) => JSON.parse(x) as unknown)).toEqual([{ rules: [{ brain: "front", feature: "feat-pagos", rule: "vencida" }] }]);
+    expect(v.page()).not.toContain("may be out of date");
+    expect(v.list()).not.toContain("Its code changed since");
   });
 
   it("runs the tests of the rules: the command is shown first, and each rule gets its result", async () => {
@@ -592,5 +648,239 @@ describe("Specifications screen", () => {
     expect(v.page()).toContain("with a failing test");
     expect(v.page()).toContain("<code>feat/a</code> · <code>aaaaaaa</code> · with uncommitted changes");
     expect(v.page()).toContain("is now on <code>main</code>");
+  });
+
+  it("says whether the test of a rule notices when it breaks: what to ask for, what to check and what came of it", async () => {
+    const d = data() as { features: Array<{ id: string; specs?: Array<Record<string, unknown> & { id: string }> }> };
+    const rule = d.features.find((x) => x.id === "front/feat-pagos")!.specs!.find((x) => x.id === "vencida")!;
+    const b = { file: "front/repo-web:src/pagos/cobrar.ts", find: "a < b", replace: "", what: "Se cobra igual" }, seen = { file: "repo-web:src/pagos/cobrar.ts", find: "a < b", replace: "", of: "x" };
+    const asked: Array<[string, unknown]> = [], edits: unknown[] = [];
+    let proof: object = { status: "never", done: 0, total: 0, rules: {} };
+    const now = (o: object = {}) => ({ state: { status: "done", command: "vitest run", folder: "/x", passed: 1, failed: 0, skipped: 0, finished: "2026-01-01T00:00:00Z" }, brains: ["front"], notices: [], rules: {}, again: true, proof, ...o });
+    const tick = () => new Promise((ok) => setTimeout(ok, 0));
+    const open = async () => { const v = mount(d as never, { editing: { token: "t", unapplied: [] }, fetch: (_u, i) => { if (i.body) edits.push(JSON.parse(i.body)); return Promise.resolve({ ok: true, json: () => Promise.resolve({}) }); }, specs: (url, body) => { if (body) asked.push([url, JSON.parse(String(body))]); return now(); } }); await tick(); v.write("vencida"); return v; };
+    // Nobody said how to break it: it is asked to the agent, not checked.
+    let v = await open();
+    expect(v.page()).toContain("<b>2</b> unchecked");
+    // The two requests are told apart: the one that lowers the number, and the one that does not.
+    expect(v.page()).toMatch(/rules? ha(?:s|ve) no test<\/b>/);
+    expect(v.page()).toMatch(/Request the (?:\d+ tests|test)</);
+    expect(v.page()).toContain("doesn't lower the number of untested ones");
+    expect(v.list()).toContain("Request how to check it");
+    expect(v.page()).not.toContain('data-action="run-prove"');
+    // Written and not checked: the command is shown before.
+    rule["breaks"] = [b];
+    v = await open();
+    v.touch({ "data-action": "run-prove" }); await tick();
+    expect(v.run()).toContain("in a copy of your folder");
+    v.touch({ "data-action": "run-yes" }); await tick();
+    expect(asked.map((x) => x[0])).toEqual(["/api/specs/tests/plan", "/api/specs/tests/prove"]);
+    // It still passes with the rule broken: the case is not fulfilled, what was changed is shown and a better test is asked for.
+    proof = { status: "done", done: 1, total: 1, rules: { "front/feat-pagos|vencida": [{ ...seen, verdict: "missed" }] } };
+    v = await open();
+    expect(v.page()).toContain("The test doesn&#39;t notice".replace("&#39;", "'"));
+    for (const t of ["this rule can break and no test fails", "<pre><mark>a &#60; b</mark></pre>", "(deleted)", "It still passed", "Request a test that notices", "This doesn't break the rule"]) expect(v.list()).toContain(t);
+    // What needs something opens by itself; only what changed is marked.
+    expect(v.list()).toMatch(/data-k="pf\|[^"]*" aria-expanded="true"/);
+    v.touch({ "data-action": "break-remove", "data-k": "front/feat-pagos|vencida|0" }); await tick();
+    expect(edits).toContainEqual({ type: "break", id: "vencida", file: "repo-web:src/pagos/cobrar.ts", find: "a < b", replace: "", brain: "front", feature: "feat-pagos" });
+    // It notices; and with other code, what was found no longer counts.
+    rule["breaks"] = [b];
+    proof = { status: "done", done: 1, total: 1, rules: { "front/feat-pagos|vencida": [{ ...seen, verdict: "caught", test: "rechaza" }] } };
+    v = await open();
+    expect(v.list()).toContain("Checked: if this rule breaks, ");
+    expect(v.list()).toMatch(/data-k="pf\|[^"]*" aria-expanded="false"/);
+    expect(v.list()).toContain("It failed, as it should");
+    rule["breaks"] = [{ ...b, find: "a !== b", replace: "a.length !== b.length" }];
+    v = await open();
+    expect(v.list()).toContain("<pre>a !== b</pre>");
+    expect(v.list()).toContain("a<mark>.length</mark> !== b<mark>.length</mark>");
+    // The "?" explains the same in every rule, and is written only when it is opened.
+    expect(v.list()).not.toContain("a badly made one always passes");
+    const box = { innerHTML: "", hidden: true }, at: Record<string, string> = { "data-action": "fold", "data-k": "ph|front/feat-pagos|vencida", "data-cur": "caught", "aria-expanded": "false" };
+    const button = { disabled: false, getAttribute: (a: string) => at[a] ?? null, setAttribute: (a: string, x: string) => { at[a] = x; }, querySelector: () => null, closest: (q: string): unknown => (q === "[data-action]" ? button : q === ".sm" ? { querySelector: () => box } : null) };
+    v.click(button);
+    expect(at["aria-expanded"]).toBe("true");
+    expect(box.hidden).toBe(false);
+    expect(box.innerHTML).toMatch(/<li class="on">[\s\S]*?Checked<\/b> <small>· this rule/);
+    expect(box.innerHTML.match(/<li/g)).toHaveLength(4);
+    v.click(button);
+    expect(box.hidden).toBe(true);
+    rule["breaks"] = [b];
+    proof = { status: "done", done: 1, total: 1, rules: { "front/feat-pagos|vencida": [{ ...seen, verdict: "caught", old: true }] } };
+    v = await open();
+    expect(v.list()).toContain("Still to check whether the test notices");
+  });
+
+  it("the link of a rule leads to that rule, unfolded and lit, not just to its feature", async () => {
+    const v = mount(data(), { folded: true }), lit: Array<() => unknown> = [];
+    Object.assign(v.window, { spotlightBrain: { on: (find: () => unknown) => { lit.push(find); return true; } } });
+    const S = v.brain as unknown as { verdict(b: string, f: string, r: string): string; show(f: string, c: string | null, r: string | null): void };
+    expect(S.verdict("front", "feat-pagos", "motivo")).toContain('href="#/specs/front%2Ffeat-pagos?rule=motivo"');
+    const spots = ["vencida", "motivo"].map((r) => ({ getAttribute: () => `r|front/feat-pagos|${r}` })), rules = { open: false };
+    Object.assign(v.el("sp-case-feat-pagos|pagar"), { querySelector: () => rules, querySelectorAll: () => spots });
+    S.show("front/feat-pagos", null, "motivo");
+    await new Promise((r) => setTimeout(r, 5));
+    expect(v.list()).toContain('data-spot="r|front/feat-pagos|motivo"');
+    expect(rules.open).toBe(true);
+    expect(lit.map((f) => f())).toEqual([spots[1]]);
+    // Without a rule, or with one that is no longer written, the feature opens and nothing is lit.
+    S.show("front/feat-pagos", null, null); S.show("front/feat-pagos", null, "gone");
+    await new Promise((r) => setTimeout(r, 5));
+    expect(lit.slice(1).map((f) => f())).toEqual([null]);
+    expect(v.list()).toContain('data-spot="r|front/feat-pagos|motivo"');
+  });
+
+  it("a run that never started says so, and shows why without looking for it", async () => {
+    const run = { state: { status: "failed", command: "x", folder: "/x", passed: 0, failed: 0, skipped: 0, finished: "2026-01-01T00:00:00Z", why: "the runner ended (exit code 1) without leaving results", output: "Cannot find module" }, brains: ["front"], notices: [], rules: {} };
+    const v = mount(data() as never, { editing: { token: "t", unapplied: [] }, fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }), specs: () => run });
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(v.page()).toContain("The tests did not get to run");
+    expect(v.page()).not.toContain("0 passed");
+    expect(v.page()).toContain("stopped before starting (code 1)");
+    expect(v.page()).toContain('<details class="tf" open><summary>Output of the run');
+  });
+
+  it("flags the rules whose tests were not in the last run, and says when they ran by themselves", async () => {
+    const run = (o: object = {}) => ({ state: { status: "done", command: "x", folder: "/x", passed: 1, failed: 0, skipped: 0, finished: "2026-01-01T00:00:00Z" }, brains: ["front"], notices: [], rules: {}, again: true, ...o });
+    const asked: Array<[string, unknown]> = [];
+    let now: object = run();
+    const open = () => mount(data() as never, { editing: { token: "t", unapplied: [] }, fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }), specs: (url, body) => { if (body) asked.push([url, JSON.parse(String(body))]); return url.endsWith("/again") ? { ...now, again: false } : now; } });
+    const tick = () => new Promise((ok) => setTimeout(ok, 0));
+    let v = open();
+    await tick();
+    expect(v.page()).toContain("1 rule has tests that were not in this run");
+    expect(v.page()).toContain('id="sp-again" checked');
+    v.change("sp-again", "");
+    await tick();
+    expect(asked).toEqual([["/api/specs/tests/again", { on: false }]]);
+    expect(v.run()).not.toContain('id="sp-again" checked');
+    now = run({ auto: true, rules: { "front/feat-pagos|vencida": [{ file: "repo-web:src/pagos/cobrar.test.ts", case: "rechaza una tarjeta vencida", result: "passed" }] } });
+    v = open();
+    await tick();
+    expect(v.page()).toContain("By themselves, when the agent finished.");
+    expect(v.page()).not.toContain("were not in this run");
+  });
+
+  it("says before running that the project's Node is missing, and installs it", async () => {
+    const node = (found: boolean) => ({ state: { status: "never", command: "pnpm exec vitest run", folder: "/x", passed: 0, failed: 0, skipped: 0, node: { asked: "22.12.0", from: ".nvmrc", version: found ? "22.12.0" : "26.1.0", found } }, brains: ["front"], notices: [], rules: {} });
+    let fails = true;
+    const v = mount(data() as never, {
+      editing: { token: "t", unapplied: [] }, fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }),
+      specs: (url) => { if (url.endsWith("/node")) { if (fails) { fails = false; throw new Error("no network"); } return node(true); } return node(false); },
+    });
+    const tick = () => new Promise((ok) => setTimeout(ok, 0));
+    await tick();
+    v.touch({ "data-action": "run" });
+    await tick();
+    expect(v.run()).toContain("The project asks for Node 22.12.0");
+    v.touch({ "data-action": "run-node" });
+    expect(v.run()).toContain("Downloading and checking Node");
+    await tick();
+    expect(v.run()).toContain("It could not be installed: no network");
+    v.touch({ "data-action": "run-node" });
+    await tick();
+    expect(v.run()).toContain("With Node 22.12.0, the one the project asks for");
+    expect(v.run()).toContain('data-action="run-yes"');
+  });
+});
+
+describe("The same view inside a feature or a use case", () => {
+  type Brain = { mount(el: object, f: string, k?: string): boolean; leave(): void; show(): void };
+  const host = () => ({ innerHTML: "", on: {} as Record<string, (ev: object) => void>, addEventListener(t: string, f: (ev: object) => void) { this.on[t] = f; } });
+  const names = (h: string) => [...h.matchAll(/<p class="sp-name"><a[^>]*>([^<]+)<\/a>/g)].map((m) => m[1]);
+
+  it("shows the feature's cases and loose rules, in every brain whatever is chosen, and gives the screen back", () => {
+    const local = new Map([["flowbrain.specs.brains", '["back"]']]);
+    const v = mount(data(), { local, folded: true }), B = v.brain as unknown as Brain, before = v.page(), h = host();
+    expect(B.mount(h, "front/feat-pagos")).toBe(true);
+    expect(names(h.innerHTML)).toEqual(["Pagar el carrito", "Ver el recibo"]);
+    for (const t of ['<th scope="row">front</th>', '<th scope="row">back</th>', "1 rule without a use case", "falta el reintento"]) expect(h.innerHTML).toContain(t);
+    // One at a time: the parts have the same ids.
+    expect(v.page()).toBe("");
+    B.leave(); B.show();
+    // Left drawn there, unfolding a feature in Specifications painted the hidden copy.
+    expect(h.innerHTML).toBe("");
+    expect(v.page()).toBe(before);
+  });
+
+  it("shows only one use case, with its rules open, and says when there is nothing", () => {
+    const v = mount(data()), B = v.brain as unknown as Brain, h = host();
+    expect(B.mount(h, "back/feat-pagos", "feat-pagos|pagar")).toBe(true);
+    expect(names(h.innerHTML)).toEqual(["Pagar el carrito"]);
+    expect(h.innerHTML).toContain('<details class="tf sp-rules" open>');
+    expect(h.innerHTML).not.toContain("without a use case");
+    expect(B.mount(host(), "front/feat-envios")).toBe(false);
+    expect(B.mount(host(), "front/feat-pagos", "feat-pagos|nope")).toBe(false);
+  });
+
+  it("its buttons work there and nobody else answers them", () => {
+    const v = mount(data(), { editing: { token: "t" }, fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }) }), B = v.brain as unknown as Brain, h = host();
+    B.mount(h, "front/feat-pagos", "feat-pagos|ver-recibo");
+    let stopped = 0;
+    const b = { disabled: false, getAttribute: (k: string) => (k === "data-action" ? "mark" : "feat-pagos|ver-recibo") };
+    h.on["click"]!({ target: { closest: () => b }, stopPropagation: () => stopped++ });
+    expect(stopped).toBe(1);
+    expect(v.list()).toContain('id="sp-note"');
+  });
+});
+
+describe("The code of a rule and of its tests, as in the Tests of a change", () => {
+  const code = { path: "src/pagos/cobrar.test.ts", changed: false, line: 3, block: { from: 3, to: 5 }, editable: { ok: true, branch: "feat/pagos", current: "feat/pagos" },
+    lines: ["import x", "", 'it("rechaza una tarjeta vencida", () => {', "  expect(<b>1</b>);", "});", "// after"].map((text, i) => ({ k: " ", o: i + 1, n: i + 1, text })) };
+  const K = "front/feat-pagos|vencida";
+  const open = (answer: unknown = code, ok = true) => {
+    const urls: string[] = [];
+    const v = mount(data(), { editing: { token: "t" }, fetch: ((url: string) => { urls.push(url); return Promise.resolve({ ok, json: () => Promise.resolve(answer) }); }) as never });
+    return { v, urls: () => urls.filter((u) => u.startsWith("/api/specs/code")), wait: () => new Promise((r) => setTimeout(r, 5)) };
+  };
+  const act = (v: ReturnType<typeof mount>, a: string, k: string, more: Record<string, string> = {}) => v.touch({ "data-a": a, "data-k": k, ...more });
+
+  it("each file and each test opens its code in its place, asked once and only on opening", async () => {
+    const { v, urls, wait } = open();
+    expect(v.list()).toContain('<details class="ch-vt" data-d="' + K + '"><summary><span class="sp-well">✔ 1 test</span></summary>');
+    expect(v.list()).toMatch(/data-a="block" data-k="f\|front\/feat-pagos\|vencida\|0"[^>]*><code>cobrar\.ts<\/code>/);
+    expect(v.list()).toContain("«rechaza una tarjeta vencida»</button>");
+    expect(urls()).toEqual([]);
+    act(v, "block", "b|" + K + "|0"); await wait();
+    act(v, "block", "f|" + K + "|0"); await wait();
+    expect(urls()).toEqual([
+      "/api/specs/code?brain=front&file=repo-web%3Asrc%2Fpagos%2Fcobrar.test.ts&line=3&test=rechaza%20una%20tarjeta%20vencida",
+      "/api/specs/code?brain=front&file=repo-web%3Asrc%2Fpagos%2Fcobrar.ts&line=4",
+    ]);
+    // Only its lines, escaped, with the branch of the folder; "See around it" brings the whole file.
+    v.write("vencida");
+    const box = () => v.list().slice(v.list().indexOf('data-k="b|' + K));
+    for (const t of ["lines 3 to 5", "&#60;b&#62;", "Your folder, branch <code>feat/pagos</code>", "Select lines"]) expect(box()).toContain(t);
+    expect(box()).not.toContain("after");
+    act(v, "block-ctx", "b|" + K + "|0"); v.write("vencid");
+    expect(box()).toContain("after");
+    expect(urls()).toHaveLength(2);
+  });
+
+  it("the selected lines are asked to the agent with the branch of the folder, and with no change", async () => {
+    const { v, wait } = open(), k = "b|" + K + "|0";
+    act(v, "block", k); await wait();
+    act(v, "pick", k, { "data-n": "4" });
+    v.write("Usá el importe real", "ch-code-note");
+    act(v, "pick-add", k);
+    expect(v.panel() + v.tray()).toContain("Usá el importe real");
+    expect(v.panel()).toContain("feat/pagos");
+  });
+
+  it("an error and a place that was not found are said", async () => {
+    const bad = open({ error: "no such brain" }, false), k = "f|" + K + "|0";
+    act(bad.v, "block", k); await bad.wait(); bad.v.write("vencida");
+    expect(bad.v.list()).toContain("The code could not be read: no such brain");
+    const lost = open({ ...code, moved: true });
+    act(lost.v, "block", k); await lost.wait(); lost.v.write("vencida");
+    expect(lost.v.list()).toContain("these lines may be others");
+  });
+
+  it("without a server the names are left, with no button that does nothing", () => {
+    const l = mount(data()).list();
+    expect(l).not.toContain('data-a="block"');
+    expect(l).toContain('<code title="repo-web:src/pagos/cobrar.ts#L4">cobrar.ts</code>');
+    expect(l).toContain("«rechaza una tarjeta vencida»");
   });
 });

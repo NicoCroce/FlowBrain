@@ -1,16 +1,23 @@
+import type { AllPlan, CommitPlan, History, HistoryEntry, HistorySummary } from "./history.js";
 import { ENGINE_GUIDE } from "./engine-guide.js";
 import { spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { isInside, killChild, toPosix, spawnCommand, loadContext, DRIFT_CLOSING, parsePage, HOW_TO_RESOLVE_DRIFT, QueryError, specs, DRIFT_RULES, filesFidelity, fidelityPlan, TEST_REF, type Context, type FileFidelity, type Registry, type Signal } from "@flowbrain/core";
+import { citedCase, endpointThatEnds, isInside, killChild, toPosix, spawnCommand, loadContext, lockBrain, DRIFT_CLOSING, parsePage, HOW_TO_RESOLVE_DRIFT, QueryError, specs, DRIFT_RULES, filesFidelity, fidelityPlan, TEST_REF, BreakSchema, type Break, type Brain, type Context, type FileFidelity, type GapKind, type Registry, type Signal } from "@flowbrain/core";
+import { testCases } from "@flowbrain/parsers";
 import type { ViewerDrift } from "@flowbrain/viewer";
 import { compileDirWithViewer } from "@flowbrain/viewer";
 import { reviewedDraft } from "./drafts.js";
-import { applyBrain, brainDrift } from "./brains.js";
+import { rulesToReview } from "./rules-review.js";
+import { NEVER_INSTALL } from "./changes/tests-run.js";
+import { citedFiles, share, splitBatches } from "./batches.js";
+import { ruleChanges, rulesNow, type RuleChange, type RuleShot } from "./rule-changes.js";
+import { applyBrain, brainDrift, brainFidelity } from "./brains.js";
 import type { Edit } from "./editing.js";
+import { brainRepos } from "./plan.js";
 import { SPECS_GUIDE, FEATURES_GUIDE, TESTS_GUIDE } from "./guide.js";
-import { claudeCode, ALLOWED_TOOLS, FORBIDDEN_TOOLS, eventSteps, POLICY, PROVIDERS, type AgentAdapter, type AgentModel } from "./providers.js";
+import { claudeCode, ALLOWED_TOOLS, FORBIDDEN_TOOLS, eventSteps, POLICY, PROVIDERS, type AgentAdapter, type AgentModel, type AgentNote } from "./providers.js";
 
 export { ALLOWED_TOOLS, FORBIDDEN_TOOLS, eventSteps };
 
@@ -24,26 +31,27 @@ export { ALLOWED_TOOLS, FORBIDDEN_TOOLS, eventSteps };
  * - a single request (`enqueue`): one at a time, in a queue;
  * - a batch (`enqueueRun`), of several kinds:
  *   - `test` (Specifications screen): rules to test. It is split by repo, the repos run in parallel and each
- *     one goes in batches of 10 to 15 rules, one after another. Each batch answers, rule by rule, one of four
+ *     one goes in batches of up to 15 rules, several at a time. Each batch answers, rule by rule, one of four
  *     outcomes and the server notes it in the pages (batches do not edit pages: two repos in parallel do not step on each other).
  *   - `assign` (Unassigned screen): files without a feature. The batches (up to 30 files of the same repo)
- *     edit the brain's `feat-*`/`lib-*` pages, so a brain's batches go one after another and the brains
- *     in parallel. When each batch finishes the server compiles the brain and measures which of its files are no longer
+ *     edit the brain's `feat-*`/`lib-*` pages, one brain apart from another. When each batch
+ *     finishes the server compiles the brain and measures which of its files are no longer
  *     unassigned: that is what the summary counts, not what the agent says.
+ *   - `link` (Tests tab of a feature, dec. 366): what a feature does and no use case names, to join it to one that exists.
+ *   - `review` (Specifications, dec. 437): rules whose code changed since they were written. It leaves the ones that hold, rewrites
+ *     the ones the code decided otherwise, and leaves pending what looks like a mistake. Resolved is what it says it checked.
  *   - `group`, `write` and `fix` (Specifications screen, dec. 230): features whose loose rules are to be grouped
  *     into use cases, to which cases and rules are to be written, or cases marked as wrong and rules to
  *     fix. They edit the product pages of several brains at once (the same case carries the same id in each
- *     one), so the batches go one after another, with everything of the same feature together. When each batch finishes
+ *     one), so everything of the same feature goes together. When each batch finishes
  *     the server compiles its brains and looks in the pages at what got resolved (`resolved`) and what did not (`remain`).
  *   - `fidelity` (Fidelity screen, dec. 231): files with what they lack to reach 100. The batches (up to 10
- *     files of the same repo) declare in the brain's folder (`calls.yaml`, extractors, table pages), so
- *     a brain's batches go one after another and the brains in parallel. When each batch finishes the server
- *     reindexes the brain and measures which of the requested gaps are gone (`completed`) and which remain (`pending`).
+ *     files of the same repo) declare in the brain's folder (`calls.yaml`, extractors, table pages), one
+ *     brain apart from another. When each batch finishes the server reindexes the brain and measures which of the requested gaps are gone (`completed`) and which remain (`pending`).
  *   - `drift` (Contracts screen, dec. 232): drift problems (calls nobody serves or with several
  *     candidates, endpoints nobody calls, fields that do not match). The batches (up to 10 problems of the same repo)
  *     fix the call in the repo's code or declare its target in `calls.yaml`, and what they propose deleting they
- *     leave in a note (they never delete). A brain's batches go one after another; the brains, in parallel. When each
- *     batch finishes the server reindexes the brain, redoes its drift and measures which problems are gone (`fixed`).
+ *     leave in a note (they never delete). When each batch finishes the server reindexes the brain, redoes its drift and measures which problems are gone (`fixed`).
  *   - `feature` (Features screen, dec. 233): features without a business name or description, or
  *     a brain with none to propose them to (item without `feature`). They go like the Specifications ones (same
  *     batch engine), but with the `flowbrain features --guide` guide and writing ONLY drafts in
@@ -54,19 +62,20 @@ export { ALLOWED_TOOLS, FORBIDDEN_TOOLS, eventSteps };
  *     (it never promotes: a person accepts it). Resolved is the draft that changed since the batch started (a note:
  *     also if it is no longer there).
  *   - `code` (tests of a change): lines of code a person selected, with what they want changed. The batches write the repo's
- *     code in the person's own checkout, one after another, and only while the branch they were looking at is the active one:
+ *     code in the person's own checkout, and only while the branch they were looking at is the active one:
  *     it is checked before each batch. Done is a request whose code changed and the agent did not leave pending.
- *   In all of them, a batch that fails does not stop the others, and the whole batch run or a single batch can be cancelled. When each
+ *   In all of them several batches work at the same time (`parallel`, dec. 439) but never two that touch the same file or the
+ *   same feature (`batches.ts`), also between two requests: that one waits (`waits`). A batch that fails does not stop the others, and the whole batch run or a single batch can be cancelled. When each
  *   batch finishes, it says how each item ended, the same for all types (`outcomes`, dec. 235): resolved with what changed,
  *   or not, with the reason (what the server measured and what the agent said in its `flowbrain-pending` block).
  */
 
-export type RequestType = "test" | "group" | "write" | "fix" | "feature" | "draft" | "assign" | "fidelity" | "drift" | "code" | "repair" | "engine" | "describe";
+export type RequestType = "test" | "group" | "link" | "write" | "fix" | "review" | "feature" | "draft" | "assign" | "fidelity" | "drift" | "code" | "repair" | "engine" | "describe";
 /**
  * Those the page can send as a single request with its own text (`enqueue`). `code` and `repair` are not: they always go as a run,
  * which checks the branch; nor is `engine` (how the tests run): the server writes its request.
  */
-export const REQUEST_TYPES: readonly RequestType[] = ["test", "group", "write", "fix", "feature", "draft", "assign", "fidelity", "drift"];
+export const REQUEST_TYPES: readonly RequestType[] = ["test", "group", "link", "write", "fix", "review", "feature", "draft", "assign", "fidelity", "drift"];
 
 /**
  * Guide of an `assign` request (Unassigned screen): assign files to their feature or library, or propose a new
@@ -124,7 +133,14 @@ $ARGUMENTS
   (\`technology/table-*.md\`). Any other write will be refused.
 - **Do not open real environment files** (\`.env\` and similar). No network.
 - Only declare what you read in the code. What you cannot determine stays pending: say so in your answer.
-- Reply in the user's language, briefly: what reached 100, what didn't and why.
+- A call to a service outside the project (a provider, another team's system) is not declared as a path: say which service
+  it is and what in the code tells you so. A person confirms it with one click.
+
+## Explain each file
+
+The person reading this does not know what that code is for: tell them, whether or not you could resolve it. For each
+file, find out who uses it (\`flowbrain callers\`, or the MCP's \`who_calls\` and \`fidelity\` with that file) and say if nobody
+does. Reply in the user's language, briefly: what reached 100, what didn't and why.
 `;
 
 /**
@@ -180,7 +196,7 @@ $ARGUMENTS
 3. Make the change, in the style of the code around it.
 4. If a request comes with a rule, the code and its test must still agree with it. If what is asked contradicts the rule, do
    what the person asks and say which rule no longer holds, so they fix it in FlowBrain.
-5. Run the tests of what you touched. If a test fails because it verified the old behavior, update it; if it fails for
+5. Run the tests of what you touched (\`flowbrain test <file…>\`: the repo's runner, with the Node the project asks for). If a test fails because it verified the old behavior, update it; if it fails for
    another reason, fix your change. Never weaken or delete a test to make it pass.
 6. Answer in the user's language, briefly: what you changed and where, and which tests you ran with their result.
 `;
@@ -213,13 +229,13 @@ $ARGUMENTS
    a package or a service that is missing); or what is right is a decision of a person.
 3. Make the smallest change that fixes the cause, in the style of the code around it. Look at who else uses it
    (\`flowbrain callers\`, \`flowbrain impact\`) before changing what it returns or receives.
-4. Run those tests again, and the others of the files you touched. If yours pass and another one breaks, fix your change.
+4. Run those tests again (\`flowbrain test <file…>\`), and the others of the files you touched. If yours pass and another one breaks, fix your change.
 5. Answer in the user's language, briefly, failure by failure: the cause, what you changed and where, and the result of the
    tests you ran.
 `;
 
 /** Commands a `code` request may run: the project's tests and reading FlowBrain; nothing that writes a brain. */
-const CODE_COMMANDS = [...POLICY.allowedCommands.filter((c) => c !== "flowbrain"), "flowbrain callers", "flowbrain impact", "flowbrain flow", "flowbrain search", "flowbrain feature", "flowbrain specs", "flowbrain contract", "git log"];
+const CODE_COMMANDS = [...POLICY.allowedCommands.filter((c) => c !== "flowbrain"), "flowbrain test", "flowbrain callers", "flowbrain impact", "flowbrain flow", "flowbrain search", "flowbrain feature", "flowbrain specs", "flowbrain contract", "git log"];
 
 /** Commands a `drift` request may run: read FlowBrain, compile and reindex the brain; no tests or git that changes anything. */
 const DRIFT_COMMANDS = ["flowbrain drift", "flowbrain calls", "flowbrain contract", "flowbrain callers", "flowbrain impact", "flowbrain flow", "flowbrain screen", "flowbrain search", "flowbrain feature", "flowbrain status", "flowbrain compile", "flowbrain brains apply", "cd", "ls", "git status", "git diff", "git log"];
@@ -235,7 +251,7 @@ const ASSIGN_COMMANDS = ["flowbrain compile", "flowbrain unassigned", "flowbrain
  * Commands a specifications request (group, write, fix) may run: read FlowBrain (an endpoint's
  * flow, a screen, the test cases) and compile; no tests or promoting.
  */
-const SPECS_COMMANDS = ["flowbrain compile", "flowbrain specs", "flowbrain feature", "flowbrain flow", "flowbrain screen", "flowbrain status", "flowbrain brains", "flowbrain connections", "cd", "ls", "git status", "git diff"];
+const SPECS_COMMANDS = ["flowbrain compile", "flowbrain specs", "flowbrain feature", "flowbrain flow", "flowbrain screen", "flowbrain status", "flowbrain brains", "flowbrain connections", "cd", "ls", "git status", "git diff", "git log"];
 
 /**
  * Guide of a `draft` request (Drafts screen): review drafts that a person returned with a note, or
@@ -354,6 +370,8 @@ export interface RuleResult {
   result: TestResult;
   /** a and b: the tests that verify it (`repo-x:path::case`). */
   tests?: string[];
+  /** a and b: how to break the rule in the code, to check that they notice. */
+  breaks?: Break[];
   /** c: what the code does today (`file#Ln`). */
   today?: string;
   /** c: what would have to change, in words. d: the minimal adjustment to be able to test it. */
@@ -362,7 +380,19 @@ export interface RuleResult {
   test?: string;
 }
 
-export interface RequestRule {
+/** What the person added to an item before asking for it, if anything: one line. */
+export interface WithContext {
+  context?: string;
+}
+/** What was asked, item by item, to be read afterwards. */
+const askedOf = <T extends WithContext>(items: T[], ref: (x: T) => string) => ({ asked: items.map((x) => ({ name: ref(x), ...(x.context ? { context: x.context } : {}) })) });
+/** The end of a batch's request: what the person added to some of its items, each with its name. */
+export function personContext<T extends WithContext>(items: T[], ref: (x: T) => string): string {
+  const xs = items.filter((x) => x.context);
+  return xs.length ? `\n\nWhat the person added to ${items.length === 1 ? "it" : "some of them"} (take it into account; it does not change where you may write):\n${xs.map((x) => `- ${ref(x)}: ${x.context}`).join("\n")}` : "";
+}
+
+export interface RequestRule extends WithContext {
   brain: string;
   feature: string;
   rule: string;
@@ -373,7 +403,7 @@ export interface RequestRule {
 }
 
 /** A file of an `assign` batch: the local id (`repo-x:path`) and the line the agent reads, with its recommendation. */
-export interface RequestFile {
+export interface RequestFile extends WithContext {
   brain: string;
   file: string;
   line: string;
@@ -385,20 +415,20 @@ export interface RequestFile {
  * name and description for, or (with empty `feature`) a brain to propose its features to. `line` is
  * how the agent reads it, in English.
  */
-export interface PageItem {
+export interface PageItem extends WithContext {
   brain: string;
   /** Local id of the feature (`feat-mvp`); empty in a features proposal for the brain. */
   feature: string;
   /** fix: the use case marked as wrong. */
   case?: string;
-  /** fix: the rule a person said is wrong (its finding, with decision `rule_wrong`). */
+  /** review: the rule whose code changed. fix: the rule a person said is wrong (its finding, with decision `rule_wrong`). */
   rule?: string;
   /** draft: the path of the draft or the note inside the brain (`_drafts/product/feat-x.md`); `feature` is its id. */
   draft?: string;
   line: string;
 }
 /** Lines of code a person selected, with what they want changed (`code`). */
-export interface CodeItem {
+export interface CodeItem extends WithContext {
   /** How the viewer recognizes it. */
   id: string;
   brain: string;
@@ -418,7 +448,7 @@ export interface CodeItem {
 }
 
 /** A cause of failure of a run of tests, to fix in the code (`repair`). */
-export interface RepairItem {
+export interface RepairItem extends WithContext {
   /** Its key in the analysis of the change. */
   id: string;
   brain: string;
@@ -436,19 +466,20 @@ export interface RepairItem {
   clone: string;
 }
 
-export type PageType = "group" | "write" | "fix" | "feature" | "draft";
-export const PAGE_TYPES: readonly PageType[] = ["group", "write", "fix", "feature", "draft"];
+export type PageType = "group" | "link" | "write" | "fix" | "review" | "feature" | "draft";
+export const PAGE_TYPES: readonly PageType[] = ["group", "link", "write", "fix", "review", "feature", "draft"];
 export const isPageType = (t: unknown): t is PageType => PAGE_TYPES.includes(t as PageType);
 
 /**
  * A file of a `fidelity` batch: the local id (`repo-x:path`), its score and the gaps requested (those of the
  * relations marked in the viewer), as the viewer measures them (it counts what another connected brain serves).
  */
-export interface FidelityFile {
+export interface FidelityFile extends WithContext {
   brain: string;
   file: string;
   score: number;
-  tasks: Array<{ signal: Signal; what: string; lines: number[] }>;
+  /** `kind`: which gap it was, to tell it from another one the same line may have afterwards. */
+  tasks: Array<{ signal: Signal; what: string; lines: number[]; kind?: GapKind }>;
 }
 
 /** The four classes of drift problem, with the key the viewer gives them. */
@@ -459,7 +490,7 @@ export type DriftClass = (typeof DRIFT_CLASSES)[number];
  * A problem of a `drift` batch: its class, where it is (`ev`, `repo:path#Ln`: the call, or the handler of an
  * endpoint without calls), the call (`GET /x`) or the endpoint (its id), and what is broken in one line, in English.
  */
-export interface DriftProblem {
+export interface DriftProblem extends WithContext {
   brain: string;
   class: DriftClass;
   ev: string;
@@ -495,6 +526,8 @@ export interface Job {
   /** What was requested, short: "2 tests of Recover the password". */
   label: string;
   request: string;
+  /** A batch: each thing it is about, in the order of its list, with what the person added. */
+  asked?: Array<{ name: string; context?: string }>;
   /** Brains it touches: they are recompiled when it finishes. */
   brains: string[];
   status: "queued" | "running" | "finished" | "failure" | "cancelled";
@@ -503,6 +536,8 @@ export interface Job {
   finished?: number;
   /** What it is doing, in plain words: "Reads src/x.ts", "Runs: npx vitest …". The latest ones. */
   steps: string[];
+  /** How many steps before those are no longer kept. */
+  earlierSteps?: number;
   /** What it answered at the end. */
   result?: string;
   error?: string;
@@ -511,10 +546,14 @@ export interface Job {
   changes: Array<{ repo: string; files: string[] }>;
   provider?: string;
   model?: string;
+  /** The exact model that answered, said by the agent: `model` may be an alias (`opus`). */
+  usedModel?: string;
   /** If it is a batch of a run: which one, of which repo, which is of how many. */
   run?: string;
   repo?: string;
   batch?: { n: number; of: number };
+  /** A queued batch that waits because it touches the same as one that is working: which one, if it is of the same run. */
+  waits?: { batch?: number };
   /** The rules requested of it (batch of a run). */
   rules?: Array<{ brain: string; feature: string; rule: string }>;
   /** What it resolved for each rule, already noted in the pages. */
@@ -581,6 +620,8 @@ export interface Outcome {
   resolved: boolean;
   change?: OutcomeChange;
   reason?: { code: ReasonCode; agent?: string; detail?: string };
+  /** What the agent explained of it, resolved or not (fidelity). */
+  explained?: Explained;
 }
 
 /** The list of items of a batch, according to its type. */
@@ -617,6 +658,38 @@ export function agentPending(text: string | undefined): Map<string, string> {
   }
   return out;
 }
+/** What the agent explains of an item, whether or not it was resolved (dec. 374). */
+export interface Explained {
+  /** What that code is for, for someone who does not know it. */
+  what: string;
+  /** What it did (or what it checked, if it changed nothing). */
+  did?: string;
+  /** What only a person can tell it, as a question. */
+  needs?: string;
+  /** The service outside the project its calls go to, if that is what it found. */
+  external?: string;
+  /** Endpoints that reach nothing because they really end there: what each one does and where it says so. */
+  ends?: Array<{ endpoint: string; why: string }>;
+}
+/** The closing that asks for the explanations (for the model, in English). */
+export function explainedClosing(ref: string): string {
+  return `End your answer with a \`\`\`flowbrain-explained block: a JSON list with one entry per file of this batch, resolved or not: {"ref": "...", "what": "...", "did": "...", "needs": "...", "external": "...", "ends": [{"endpoint": "POST /x", "why": "..."}]}. ref is ${ref}; what says in one or two plain sentences what that code is for in the product and who uses it (or that nobody does); did, what you declared or checked; needs, the question only a person can answer (leave it out if there is none); external, the name of the service outside the project its call goes to (only if you found that); ends, only for an endpoint that reaches no table, service or queue because it really ends there: you read it to its last line and why says what it does and where ("clears the cookie, src/auth.ts:31"). It stops counting as a gap, so never use it for one you did not read whole, that is not implemented or that nobody uses. The texts, in the user's language.`;
+}
+const endsOf = (v: unknown): Array<{ endpoint: string; why: string }> =>
+  (Array.isArray(v) ? (v as Array<Record<string, unknown> | null>) : []).flatMap((e) => (typeof e?.["endpoint"] === "string" && typeof e["why"] === "string" && e["why"].trim() ? [{ endpoint: e["endpoint"].trim(), why: e["why"].replace(/\s+/g, " ").trim().slice(0, 900) }] : []));
+/** The explanations of an answer: the last \`\`\`flowbrain-explained block (ref → explanation). */
+export function agentExplained(text: string | undefined): Map<string, Explained> {
+  const out = new Map<string, Explained>();
+  const last = [...(text ?? "").matchAll(/```flowbrain-explained[ \t]*\r?\n([\s\S]*?)```/g)].pop();
+  let list: unknown = null;
+  try { list = last ? JSON.parse(last[1]!) : null; } catch { /* not JSON: there are no explanations */ }
+  for (const x of Array.isArray(list) ? (list as Array<Record<string, unknown> | null>) : []) {
+    const t = (k: string) => (typeof x?.[k] === "string" ? (x[k] as string).trim() : "");
+    const ref = normalRef(t("ref")), what = t("what");
+    if (ref && what && !out.has(ref)) out.set(ref, { what, ...(t("did") ? { did: t("did") } : {}), ...(t("needs") ? { needs: t("needs") } : {}), ...(t("external") ? { external: t("external") } : {}), ...(endsOf(x?.["ends"]).length ? { ends: endsOf(x?.["ends"]) } : {}) });
+  }
+  return out;
+}
 const normalRef = (s: string) => s.trim().replace(/^`+|`+$/g, "").replace(/#L\d+(-\d+)?$/, "").trim();
 
 /** What identifies an item in the `flowbrain-pending` block: from most specific to most general. */
@@ -632,7 +705,7 @@ function refsOf(x: Record<string, unknown>): string[] {
  * score of each file when it was requested.
  */
 export function batchOutcomes(t: Job, scores: Map<string, number> = new Map()): Outcome[] {
-  const reported = agentPending(t.result);
+  const reported = agentPending(t.result), explained = agentExplained(t.result);
   const assignKey = (a: { brain: string; file: string }) => `${a.brain}|${a.file}`;
   const pageKey = (x: { brain: string; feature: string; case?: string; rule?: string; draft?: string }) => `${x.brain}|${x.feature}|${x.case ?? ""}|${x.rule ?? ""}|${x.draft ?? ""}`;
   const facts = new Map<string, OutcomeChange>(), measured = new Set<string>(), withoutResponse = new Map<string, string>();
@@ -668,11 +741,12 @@ export function batchOutcomes(t: Job, scores: Map<string, number> = new Map()): 
   return batchItems(t).map((item) => {
     const k = key(item as never);
     const change = facts.get(k);
-    if (change) return { item, resolved: true, change: change };
+    const why = explained.size ? refsOf(item as Record<string, unknown>).map((r) => explained.get(r)).find(Boolean) : undefined;
+    if (change) return { item, resolved: true, change: change, ...(why ? { explained: why } : {}) };
     const agent = (t.type === "code" ? [codeRef(t.code!, item as CodeItem)] : t.type === "repair" ? [repairRef(t.repairs!, item as RepairItem)] : refsOf(item as Record<string, unknown>)).map((r) => reported.get(r)).find(Boolean);
     const detail = withoutResponse.get(k) ?? t.error;
     const code: ReasonCode = withoutResponse.has(k) ? "no_response" : t.status === "cancelled" ? "cancelled" : !t.error && measured.has(k) ? "follows" : "failure";
-    return { item, resolved: false, reason: { code: code, ...(agent ? { agent: agent } : {}), ...(detail ? { detail: detail.slice(0, 600) } : {}) } };
+    return { item, resolved: false, reason: { code: code, ...(agent ? { agent: agent } : {}), ...(detail ? { detail: detail.slice(0, 600) } : {}) }, ...(why ? { explained: why } : {}) };
   });
 }
 
@@ -684,18 +758,34 @@ export interface Run {
   /** `reindexing`: the batches finished and the index is updated so the new tests count. */
   status: "running" | "reindexing" | "finished";
   error?: string;
+  /** What changed in the rules while it worked (requests that write rules or tests). */
+  changed?: RuleChange[];
+  /** Another request was working at the same time: some of those changes may be its own. */
+  shared?: true;
+  /** How many batches work at the same time in each repo. */
+  parallel?: number;
+  /** It left tests that had not been run: they were run again by themselves, or why not. */
+  tests?: TestsAgain;
 }
+
+/** Whether the tests of the rules were run again by themselves (`SpecsTests.again`). */
+export type TestsAgain = { started: true } | { why: "off" | "never" | "approve" | "node" | "cannot"; detail?: string };
 
 export interface VisibleProvider {
   id: string;
   name: string;
   version: string;
   models: AgentModel[];
+  /** `asked`: it has no limits of its own, FlowBrain answers what it asks for (see `AgentAdapter.limits`). */
+  limits: "own" | "asked";
 }
 
-const MAX_STEPS = 60;
+const MAX_STEPS = 300;
 const MAX_JOBS = 400;
 const BATCH_MAX = 15;
+/** Batches that work at the same time in each repo (or brain, if they write in its folder), if the request does not say how many. */
+export const PARALLEL = 4;
+export const MAX_PARALLEL = 8;
 /** Files per batch of an `assign` run: reading and deciding on a file costs less than testing a rule. */
 export const MAX_ASSIGN_BATCH = 30;
 /** Files per batch of a `fidelity` run: each gap asks to open the code at its line and declare what is read. */
@@ -710,12 +800,7 @@ export const MAX_CODE_BATCH = 6;
  * few per batch. Grouping only tidies what is written; fixing, a case or a rule. Describing a feature
  * reads its screens and endpoints (not its tests); proposing those of a whole brain goes alone in its batch.
  */
-export const MAX_PAGES_BATCH: Readonly<Record<PageType, number>> = { group: 8, write: 3, fix: 10, feature: 5, draft: 8 };
-
-/** How many each batch carries: as even as possible and never more than `max` (15 rules, or 30 files). */
-export function batchSize(n: number, max = BATCH_MAX): number {
-  return Math.ceil(n / Math.max(1, Math.ceil(n / max)));
-}
+export const MAX_PAGES_BATCH: Readonly<Record<PageType, number>> = { group: 8, link: 4, write: 3, fix: 10, review: 10, feature: 5, draft: 8 };
 
 /** The text the agent receives: the request type's guide, with the request in place of `$ARGUMENTS`. */
 export function requestHints(type: RequestType, request: string): string {
@@ -739,10 +824,23 @@ export function batchRequest(rules: RequestRule[], repo: string, n: number, tota
   return [
     `Resolve ${rules.length === 1 ? "this FlowBrain rule" : `these ${rules.length} FlowBrain rules`} (repo ${repo}${totalBatches > 1 ? `, batch ${n} of ${totalBatches}` : ""}), following the guide.`,
     "This is a request from the viewer: do NOT edit the feature pages or compile; the server records the tests and findings from your answer. NEVER change the product code, and never leave a failing test in the repo.",
+    "A rule that says it already has tests is asked for to know whether they notice when it is broken: give its `breaks` with outcome b and its tests as they are listed. If you see that they would not notice, write or strengthen a test (outcome a).",
     "Each rule ends in one of the four outcomes (a, b, c, d) from the guide. At the end, answer with the guide's `flowbrain-results` block, with one entry per rule (brain, feature and rule exactly as they appear below).",
     "",
     ...rules.map((r) => r.line),
   ].join("\n");
+}
+
+/** What a batch is told when others may be working next to it: what is theirs, and how to write what they all share. */
+export function besides(type: RequestType, parallel: number): string {
+  if (parallel < 2) return "";
+  const code = type === "test" || type === "code" || type === "repair" || type === "drift", shared = type === "assign" || type === "fidelity" || type === "drift";
+  return `\n\nOther agents may be working right now on other items of this project, in this same folder. Do only yours. ${[
+    ...(code ? [`Run the tests, the linter and the formatter only on the files you write, never on the whole repo.`] : []),
+    ...(shared ? [`${type === "assign" ? "The pages" : "`calls.yaml`, the extractors and the notes"} are shared with them: read the file again right before each edit, change only your own entries with a small edit, and never write the whole file.`] : []),
+    ...(!code || shared ? ["If the brain does not compile because of a page or a declaration you did not write, wait a moment and try again."] : []),
+    "A file you did not write that changes or fails is theirs: leave it as it is.",
+  ].join(" ")}`;
 }
 
 /** The request of an `assign` batch: the files of a repo, with their recommendation. The agent edits the pages. */
@@ -769,6 +867,7 @@ export function fidelityBatchRequest(files: FidelityFile[], repo: string, brain:
       `These files are in ${repo}, brain ${brain}: what you declare goes in that brain's folder (\`.flowbrain/${brain}/\`), and each brain is reindexed with \`flowbrain brains apply ${brain}\`.${totalBatches > 1 ? ` This is batch ${n} of ${totalBatches} of the request: other batches cover the rest, only handle these.` : ""}`,
       "This is a request from the viewer: when you finish, the server reindexes the brain again and measures which of these gaps are gone.",
       pendingClosing("the file as repo-x:path"),
+      explainedClosing("the file as repo-x:path"),
     ],
   });
 }
@@ -840,12 +939,14 @@ export function repairBatchRequest(items: RepairItem[], repo: string, n: number,
 /**
  * Whether a file no longer has any of the requested gaps: none of its gaps of those relations cites a requested
  * line (gaps without a line are looked at by relation). What another brain serves was not requested, so it does not count.
+ * Neither does a method nobody wrote yet: there is nothing to declare about it.
+ * A route that could not be read and now is counts as resolved, even if nobody known serves it: that is another gap.
  * A file that is no longer measured cannot be checked: it remains.
  */
 export function resolvedFidelity(measured: Pick<FileFidelity, "tasks"> | undefined, request: Pick<FidelityFile, "tasks">): boolean {
   if (!measured) return false;
   return request.tasks.every((p) => {
-    const remain = measured.tasks.filter((t) => t.signal === p.signal);
+    const remain = measured.tasks.filter((t) => t.signal === p.signal && !(p.kind === "no_path" && t.kind === "no_target") && (t.kind !== "unfinished" || p.kind === "unfinished"));
     if (!p.lines.length) return !remain.length;
     return !remain.some((t) => t.lines.some((l) => p.lines.includes(l)));
   });
@@ -877,13 +978,25 @@ export function pageBatches<T extends Pick<PageItem, "feature"> & { brain?: stri
 /** What heads the request of a specifications batch, in English: what to do with the items below. */
 const PAGE_REQUEST: Record<PageType | "rules" | "propose", (n: number) => string> = {
   group: (n) => `Group into use cases the specifications that are not in any use case yet, in ${n === 1 ? "this FlowBrain feature" : `these ${n} FlowBrain features`}, following the guide. The same use case in another brain keeps the same id. Don't change the text of the specifications.`,
+  link: (n) => `Link what ${n === 1 ? "this FlowBrain feature already does" : `these ${n} FlowBrain features already do`} and no use case names (the tests in casesWithoutSpec and the endpoints and screens in entriesWithoutSpec of flowbrain specs <feature>), following the section "Link what already exists" of the guide. NEVER create a use case: whatever fits in none of the existing ones stays as it is, and in the closing block you name each test, endpoint or screen you left and why.`,
   write: (n) => `Write the use cases and specifications of ${n === 1 ? "this FlowBrain feature" : `these ${n} FlowBrain features`}, following the guide.`,
   fix: (n) => `Fix ${n === 1 ? "this FlowBrain use case" : `these ${n} FlowBrain use cases`} that a person marked as wrong, following the guide. After fixing each one, delete its problem field from the page.`,
+  review: (n) => `The code that fulfills ${n === 1 ? "this FlowBrain rule" : `these ${n} FlowBrain rules`} changed after ${n === 1 ? "it was" : "they were"} written. Read that code as it is today, whole (git log and git diff say what changed), and decide one by one, following the guide:
+- It still holds: leave its text as it is. If the code moved, correct its files so each one names the line where it is now.
+- The product now decides something else: rewrite the text with what the code does today, or delete the rule if nothing of it is left.
+- The code no longer fulfills it and it looks like a mistake, not a decision: do NOT adapt the rule to the mistake. Leave it as it is and put it in the pending block, saying what the code does now.
+- A rule with status confirmed was approved by a person: never change its text. If it no longer holds, put it in the pending block.
+If the code that changed now does something important that no rule of the feature says, add that rule, with status proposed. Don't touch the tests.`,
   feature: (n) => `Complete ${n === 1 ? "this FlowBrain feature" : `these ${n} FlowBrain features`} with a business name, a one-line summary and the "what it is" section, following the guide. Write each one as a draft: copy its page to .flowbrain/<brain>/_drafts/product/<id>.md (same id, same code) and complete it there. Don't merge, rename or delete features.`,
   propose: (n) => `${n === 1 ? "This FlowBrain brain has" : `These ${n} FlowBrain brains have`} no features yet. Propose them, following the guide: if there are no drafts, flowbrain draft <repo> proposes them from the folders; then turn them into product features (merge duplicates, group loose screens, leave out what is not product), each one with a business name, a one-line summary, the "what it is" section and all of its code.`,
-  draft: (n) => `Revise ${n === 1 ? "this FlowBrain draft" : `these ${n} FlowBrain drafts`} as the person asked, following the guide. Each line has the brain, the path of the draft (or note) inside the brain folder and the person's note.`,
+  draft: (n) => `Revise ${n === 1 ? "this FlowBrain draft" : `these ${n} FlowBrain drafts`}, as the person asked where they said how, following the guide. Each line has the brain, the path of the draft (or note) inside the brain folder and, if they wrote one, the person's note. A draft without a note: compare it with the code and with its page, correct what is wrong and complete what it leaves to complete.`,
   rules: (n) => `Fix the text of ${n === 1 ? "this FlowBrain rule" : `these ${n} FlowBrain rules`}: the agent that tried to test them found that the code does something else, and a person decided the rule is wrong, not the code. Fix the text of each rule (or delete it, if it no longer holds) according to what the code does today, following the guide, and delete its finding (hallazgo). Don't change the product code.`,
 };
+
+/** What it says it checked is what counts as looked at: a rule it does not name stays to review. */
+const REVIEW_CLOSING = `Then, a \`\`\`flowbrain-explained block: a JSON list with one {"ref": "...", "what": "...", "did": "..."} per rule you did look at and leave right. ref is the feature id followed by /<rule id>; what says in one plain sentence what changed in the code; did, whether the rule still holds as it was or what you changed in it. The texts, in the user's language. A rule that is in neither block counts as not looked at.`;
+
+const pageRef = (x: PageItem) => x.draft ?? `brain ${x.brain}${x.feature ? ` · ${x.feature}` : ""}${x.case ? ` · use case ${x.case}` : ""}${x.rule ? ` · rule ${x.rule}` : ""}`;
 
 /** The request of a group, write or fix batch: what to do, the items and how to close. The agent edits the pages. */
 export function pagesBatchRequest(type: PageType, items: PageItem[], n: number, totalBatches: number): string {
@@ -918,6 +1031,7 @@ export function pagesBatchRequest(type: PageType, items: PageItem[], n: number, 
     ...parts,
     "Do NOT modify the project's repositories: only the feature pages of FlowBrain. When done, compile each brain (flowbrain compile --brain <brain>) and check with flowbrain specs <feature> --brain <brain> that no broken references remain. The server compiles again and checks in the pages what got resolved.",
     pendingClosing("the feature id, followed by /<use case or rule id> when the line has one"),
+    ...(type === "review" ? [REVIEW_CLOSING] : []),
   ].join("\n");
 }
 
@@ -929,8 +1043,9 @@ export function resolvedInPage(ctx: Context, type: PageType, x: Omit<PageItem, "
   } catch {
     return false;
   }
-  const f = r as unknown as { total?: number; specsWithoutCase?: string[]; cases?: Array<{ id: string; problem?: string }>; specs?: Array<{ id: string; finding?: unknown; problem?: string }> };
+  const f = r as unknown as { total?: number; specsWithoutCase?: string[]; casesWithoutSpec?: { total: number }; entriesWithoutSpec?: unknown[]; cases?: Array<{ id: string; problem?: string }>; specs?: Array<{ id: string; finding?: unknown; problem?: string }> };
   if (type === "group") return !f.specsWithoutCase?.length;
+  if (type === "link") return !f.casesWithoutSpec?.total && !f.entriesWithoutSpec?.length;
   if (type === "write") return (f.total ?? 0) > 0;
   if (x.case) return !(f.cases ?? []).some((c) => c.id === x.case && c.problem);
   // The rule was fixed (or deleted, if it no longer held) and its finding and what the person said are gone.
@@ -1000,7 +1115,9 @@ export function extractResults(text: string): { results: RuleResult[]; errors: s
       errors.push(`${id}: outcome ${r} needs to say what would have to change`);
       continue;
     }
-    results.push({ brain: brain, feature: feature, rule: rule, result: r as TestResult, ...(tests.length ? { tests } : {}), ...(trimmedText(x["today"], 1200) ? { today: trimmedText(x["today"], 1200)! } : {}), ...(change ? { change: change } : {}), ...(trimmedText(x["test"], 4000) ? { test: trimmedText(x["test"], 4000)! } : {}) });
+    // One that is badly written is left out alone: the tests are still what the rule needed.
+    const breaks = (r === "a" || r === "b") && Array.isArray(x["breaks"]) ? (x["breaks"] as unknown[]).flatMap((b) => { const ok = BreakSchema.safeParse(b); return ok.success ? [ok.data] : []; }) : [];
+    results.push({ brain: brain, feature: feature, rule: rule, result: r as TestResult, ...(tests.length ? { tests } : {}), ...(breaks.length ? { breaks } : {}), ...(trimmedText(x["today"], 1200) ? { today: trimmedText(x["today"], 1200)! } : {}), ...(change ? { change: change } : {}), ...(trimmedText(x["test"], 4000) ? { test: trimmedText(x["test"], 4000)! } : {}) });
   }
   return { results: results, errors: errors };
 }
@@ -1012,16 +1129,22 @@ export interface Agent {
   notReady(provider?: string): string | null;
   /** The providers installed on the machine, with their models. */
   providers(): VisibleProvider[];
+  /** Looks for the agents again: those installed or signed in since the last time. */
+  look(): Promise<void>;
+  /** Agents that are on the machine and cannot be offered, with the reason of each one. */
+  notes(): AgentNote[];
   enqueue(p: { type: RequestType; request: string; label: string; brains: string[]; provider?: string; model?: string }): Job;
   /**
-   * `test`: splits the rules by repo (in parallel) and each repo into batches. `assign` and `fidelity`: the files by
-   * brain (in parallel) and by repo, in batches. `group`, `write` and `fix`: the items in batches, one after another.
+   * Splits the items in batches: by repo; `assign`, `fidelity` and `drift`, by brain and repo; those that write pages, by
+   * feature. In each repo (or brain; the pages, in all) `parallel` work at the same time.
    */
-  enqueueRun(p: ({ type?: "test"; rules: RequestRule[] } | { type: "assign"; files: RequestFile[] } | { type: "fidelity"; files: FidelityFile[] } | { type: "drift"; problems: DriftProblem[] } | { type: "code"; items: CodeItem[] } | { type: "repair"; items: RepairItem[] } | { type: PageType; items: PageItem[] }) & { provider?: string; model?: string }): { run: Run; jobs: Job[] };
+  enqueueRun(p: ({ type?: "test"; rules: RequestRule[] } | { type: "assign"; files: RequestFile[] } | { type: "fidelity"; files: FidelityFile[] } | { type: "drift"; problems: DriftProblem[] } | { type: "code"; items: CodeItem[] } | { type: "repair"; items: RepairItem[] } | { type: PageType; items: PageItem[] }) & { provider?: string; model?: string; parallel?: number }): { run: Run; jobs: Job[] };
   list(): Job[];
   runs(): Run[];
   cancel(id: string): Job | null;
   cancelRun(id: string): Job[] | null;
+  /** What was asked before, or `null` if it is not kept. */
+  history: { list(): Promise<HistorySummary[]>; entry(id: string): Promise<HistoryEntry | null>; decide(id: string, state: "accepted" | "discarded"): Promise<HistoryEntry>; plan(id: string): Promise<CommitPlan>; commit(id: string, message: string, to?: string): Promise<HistoryEntry>; acceptAll(ids: string[]): Promise<HistoryEntry[]>; planAll(): Promise<AllPlan>; commitAll(ids: string[], message: string, to?: string): Promise<HistoryEntry[]> } | null;
 }
 
 /** The branch a clone has active, or `null` (a detached HEAD, or it is not a git repo). */
@@ -1038,15 +1161,21 @@ function gitStatus(repo: string): Set<string> | null {
 }
 
 export interface AgentOptions {
+  /** Keeps what was asked and what came of it after the app closes. */
+  history?: History | null;
   /** Claude Code executable (shortcut to try another): builds the only provider. */
   command?: string;
   providers?: AgentAdapter[];
+  /** More agents, found on the machine (`acpAgents`). */
+  found?: { adapters: AgentAdapter[]; notes(): AgentNote[] };
   /** Writes in a brain's pages (the same edit queue as the server). */
   apply?: (ed: Edit) => Promise<unknown>;
   /** Updates a brain's index: so the new tests get in and count as verified. */
   reindex?: (brainName: string) => Promise<void>;
   /** A brain's drift, crossed with the others (to measure a `drift` batch run); by default, the registry's. */
   drift?: (brainName: string) => Promise<Parameters<typeof driftKeys>[1] | null>;
+  /** A run left tests in the rules of these brains that had not been run, or only (`tests: false`) ways to break them. */
+  newTests?: (brains: string[], what: { tests: boolean }) => Promise<TestsAgain>;
 }
 
 /** Deadline of an agent run (`FLOWBRAIN_AGENT_TIMEOUT_MS`); by default, 30 minutes. */
@@ -1063,7 +1192,7 @@ export function runCapUsd(env: NodeJS.ProcessEnv = process.env): number | null {
 
 /** `registry()` is read every time: if the registry changes, what is on disk counts. */
 export function createAgent(registry: () => Promise<Registry>, options: AgentOptions = {}): Agent {
-  const adapters = options.providers ?? (options.command ? [claudeCode(options.command)] : PROVIDERS.map((f) => f()));
+  const adapters = (options.providers ?? (options.command ? [claudeCode(options.command)] : PROVIDERS.map((f) => f()))).concat(options.found?.adapters ?? []);
   const installed = () => adapters.filter((a) => a.detect().installed);
   const notAvailable = () => {
     if (installed().length) return null;
@@ -1081,7 +1210,8 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     const det = a.detect();
     if (!det.installed) throw new QueryError("invalid_parameter", det.reason ?? `${a.name} is not installed`);
     const models = a.models();
-    if (model && !models.some((m) => m.id === model)) throw new QueryError("invalid_parameter", `${a.name} does not offer the model ${model}`);
+    // Without a session an agent does not say its models: that is told by `signedOut`, not as a wrong model.
+    if (model && models.length && !models.some((m) => m.id === model)) throw new QueryError("invalid_parameter", `${a.name} does not offer the model ${model}`);
     return { to: a, model: model ?? models.find((m) => m.default)?.id };
   };
 
@@ -1089,7 +1219,6 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
   const batches: Run[] = [];
   const processes = new Map<string, ChildProcess>();
   const adapterOf = new Map<string, AgentAdapter>();
-  let running = false;
 
   const live = (t: Job) => t.status === "queued" || t.status === "running";
   function prune() {
@@ -1135,17 +1264,81 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     if (!signedOut.has(t.id) || outcomes.some((x) => x.resolved)) t.outcomes = outcomes;
   }
 
-  function next() {
-    if (running) return;
-    const t = jobs.find((x) => x.status === "queued" && !x.run);
-    if (!t) return;
-    if (withoutSession(t)) return next();
-    running = true;
-    void run(t, {}).finally(() => {
-      running = false;
-      next();
-    });
+  /** The jobs that wait for their turn and those that work, of every request: two of them do not step on each other either. */
+  interface Turn { t: Job; /** Where at most `parallel` work at the same time. */ place: string; touches: ReadonlySet<string>; parallel: number; run(): Promise<void>; done(): void }
+  const turns: Turn[] = [], working = new Set<Turn>();
+  function advance() {
+    for (const x of [...turns]) {
+      const by = [...working].find((y) => share(x.touches, y.touches));
+      if (x.t.status !== "cancelled") {
+        if (by) x.t.waits = by.t.run === x.t.run && by.t.batch && by.t.repo === x.t.repo ? { batch: by.t.batch.n } : {};
+        else delete x.t.waits;
+        if (by || [...working].filter((y) => y.place === x.place).length >= x.parallel) continue;
+      }
+      turns.splice(turns.indexOf(x), 1);
+      if (x.t.status === "cancelled" || withoutBudget(x.t) || withoutSession(x.t)) {
+        x.done();
+        continue;
+      }
+      working.add(x);
+      void kept(x.t, x.run).catch(() => {}).finally(() => {
+        working.delete(x);
+        x.done();
+        advance();
+      });
+    }
   }
+  /** Runs these jobs, each in its turn, and waits for all of them. */
+  async function inTurns(ts: Array<Omit<Turn, "done">>): Promise<void> {
+    const all = ts.map((x) => new Promise<void>((done) => turns.push({ ...x, done })));
+    advance();
+    await Promise.all(all);
+  }
+
+  /**
+   * Compiling or reindexing to measure what a batch left: one at a time. With other agents writing in the same folder, it may
+   * fail for something of theirs that is half written: it is tried again before saying that it is this batch's.
+   */
+  let measuring: Promise<unknown> = Promise.resolve();
+  function measured<T>(f: () => Promise<T>): Promise<T> {
+    const go = async () => {
+      for (let left = 5; ; left--) {
+        try {
+          return await f();
+        } catch (e) {
+          if (!left || !writers.size) throw e;
+          await new Promise((ok) => setTimeout(ok, 2000));
+        }
+      }
+    };
+    const r = measuring.then(go, go);
+    measuring = r.catch(() => undefined);
+    return r;
+  }
+  /** Under the brain's lock: an agent may be compiling it at the same time. */
+  const compiled = async (root: string) => {
+    const release = await lockBrain(root, 20 * 60_000);
+    await compileDirWithViewer(root).finally(release);
+  };
+
+  const liveIds = () => new Set(jobs.filter(live).map((t) => t.id));
+  /** Runs it and keeps it with its outcome, whatever happens. */
+  const kept = async (t: Job, f: () => Promise<void>) => {
+    try {
+      await f();
+    } finally {
+      await options.history?.save(t);
+    }
+  };
+
+  /** A single request waits only for another one about the same brains. */
+  function next(t: Job) {
+    void inTurns([{ t, place: "single", touches: new Set(t.brains.map((b) => `single ${b}`)), parallel: PARALLEL, run: () => run(t, {}) }]);
+  }
+
+  /** What each agent that is working said it edits, and the ones that worked at some point at the same time as it. */
+  interface Writer { repos: string[]; edited: Set<string>; peers: Set<Writer> }
+  const writers = new Set<Writer>();
 
   /** Runs a job's agent. `onlyRepo`: the path of the repo whose changes are counted (a batch of a run). */
   async function launch(t: Job, onlyRepo?: string) {
@@ -1160,15 +1353,30 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     const outside = all.filter((r) => !isInside(resolve(r), cwd));
     const roots = t.brains.map((n) => reg.brain(n)?.root).filter((r): r is string => !!r).map((r) => resolve(r));
     const request = onlyRepo && t.repo ? `${t.request.trim()}\n\n${whereIsRepo(t.repo, onlyRepo, cwd)}` : t.request;
-    const { command: command, args, stdin } = a.build({ prompt: requestHints(t.type, request), ...(t.model ? { model: t.model } : {}), cwd, extraFolders: outside, ...requestPermissions(t.type, roots, t.type === "test" ? repos.map((r) => resolve(r)) : onlyRepo ? [resolve(onlyRepo)] : []) });
-    await new Promise<void>((ready) => {
-      const p = spawnCommand(command, args, { cwd, stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, FLOWBRAIN_ROOT: reg.folder, FLOWBRAIN_AGENT: "1" } });
+    const { command: command, args, stdin, env, chat } = a.build({ prompt: requestHints(t.type, request), ...(t.model ? { model: t.model } : {}), cwd, extraFolders: outside, ...requestPermissions(t.type, roots, t.type === "test" ? repos.map((r) => resolve(r)) : onlyRepo ? [resolve(onlyRepo)] : []) });
+    // Before the agent starts: what is already changed is not its doing.
+    const edited = new Set<string>(), me: Writer = { repos, edited, peers: new Set(writers) };
+    for (const x of writers) x.peers.add(me);
+    writers.add(me);
+    const trace = await Promise.resolve(options.history?.begin(t, cwd, [cwd, ...all])).catch((e: unknown) => {
+      writers.delete(me);
+      throw e;
+    });
+    // Cancelled while it was being prepared.
+    if ((t.status as Job["status"]) !== "cancelled") await new Promise<void>((ready) => {
+      const p = spawnCommand(command, args, { cwd, stdio: [stdin === undefined && !chat ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, ...NEVER_INSTALL, ...env, FLOWBRAIN_ROOT: reg.folder, FLOWBRAIN_AGENT: "1" } });
       processes.set(t.id, p);
       if (stdin !== undefined) {
         // An agent that exits before reading it all closes the pipe: that is reported by its exit, not as an EPIPE crash.
         p.stdin!.on("error", () => {});
         p.stdin!.end(stdin);
       }
+      if (chat) {
+        p.stdin!.on("error", () => {});
+        p.stdin!.write(`${chat.open}\n`);
+      }
+      // An agent that is talked to does not exit by itself: once it is done it is ended, and how it exits says nothing.
+      let done = false;
       // A hung agent does not run forever: past the deadline it is terminated and the batch ends with a "timeout" error.
       let expired = false;
       const clock = setTimeout(() => {
@@ -1180,7 +1388,9 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       let rest = "", errors = "";
       const step = (s: string) => {
         t.steps.push(s);
-        if (t.steps.length > MAX_STEPS) t.steps.splice(0, t.steps.length - MAX_STEPS);
+        const file = /^(?:Edits|Writes) (.+)$/.exec(s)?.[1];
+        if (file) edited.add(resolve(cwd, file));
+        if (t.steps.length > MAX_STEPS) t.earlierSteps = (t.earlierSteps ?? 0) + t.steps.splice(0, t.steps.length - MAX_STEPS).length;
       };
       p.stdout!.setEncoding("utf8");
       p.stdout!.on("data", (d: string) => {
@@ -1189,12 +1399,20 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
         rest = lines.pop() ?? "";
         for (const l of lines) {
           if (!l.trim()) continue;
-          const ev = a.readLine(l, cwd);
+          if (done) break;
+          const said = chat?.read(l), ev = chat ? said : a.readLine(l, cwd);
           if (!ev) continue;
+          for (const x of said?.send ?? []) p.stdin!.write(`${x}\n`);
           ev.steps.forEach(step);
           if (ev.result !== undefined) t.result = ev.result;
+          if (ev.model !== undefined) t.usedModel = ev.model;
           if (ev.costUsd !== undefined) t.costUsd = ev.costUsd;
           if (ev.error !== undefined) t.error = ev.error;
+          if (said?.done) {
+            done = true;
+            // It is given a moment to read the last thing it was told.
+            setTimeout(() => killChild(p), said.send?.length ? 500 : 0);
+          }
         }
       });
       p.stderr!.setEncoding("utf8");
@@ -1214,7 +1432,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
           t.error = "timeout";
           return ready();
         }
-        if (code !== 0 && !t.error) t.error = errors.trim().split(/\r?\n/).slice(-3).join(" ") || `${a.name} exited with code ${code}`;
+        if (!done && (code !== 0 || chat) && !t.error) t.error = errors.trim().split(/\r?\n/).slice(-3).join(" ") || `${a.name} exited with code ${code}`;
         const no = t.error ? a.signedOutBy?.(t.error) : null;
         if (no) {
           signedOut.add(t.id);
@@ -1223,8 +1441,21 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
         }
         ready();
       });
+    }).catch((e: unknown) => {
+      writers.delete(me);
+      throw e;
     });
+    const seen = (await trace?.end(edited, [...me.peers].flatMap((x) => [...x.edited])).catch(() => null)) ?? null;
+    writers.delete(me);
     for (const r of repos) {
+      if (seen) {
+        // By what each file had before and has now: one that was already uncommitted and it edited again is here too.
+        // With another agent in the same repo, what nobody said they edit may be of either one.
+        const alone = ![...me.peers].some((x) => x.repos.includes(r));
+        const at = toPosix(relative(cwd, r)), files = seen.filter((f) => f.own || alone).map((f) => f.path).filter((f) => !at || f.startsWith(`${at}/`)).map((f) => (at ? f.slice(at.length + 1) : f)).sort();
+        if (files.length) t.changes.push({ repo: at || r, files });
+        continue;
+      }
       const beforeRepo = before.get(r), after = gitStatus(r);
       if (!beforeRepo || !after) continue;
       const fresh = [...after].filter((x) => !beforeRepo.has(x)).sort();
@@ -1240,7 +1471,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       const c = reg.brain(name);
       if (!c) continue;
       try {
-        await compileDirWithViewer(c.root);
+        await measured(() => compiled(c.root));
       } catch (e) {
         t.error = `${t.error ? `${t.error}. ` : ""}${name} does not compile: ${(e as Error).message.split("\n")[0]}`;
       }
@@ -1263,6 +1494,18 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     if ((t.status as Job["status"]) !== "cancelled") t.status = t.error && !t.results?.length ? "failure" : "finished";
   }
 
+  /** Of the tests the agent says verify a rule, the ones that are not on disk. A file whose cases cannot be read is not doubted. */
+  async function notWritten(brain: string, tests: string[]): Promise<string[]> {
+    const b = (await registry()).brain(brain), repos = b ? await brainRepos(b) : [], out: string[] = [];
+    for (const x of tests) {
+      const m = TEST_REF.exec(x), repo = m && repos.find((r) => r.id === m[1] && r.exists);
+      if (!m || !repo) continue;
+      const text = await readFile(join(repo.path, m[2]!), "utf8").catch(() => null), cases = text === null ? [] : testCases(text);
+      if (text === null || (m[3] && cases.length && !citedCase(cases, m[3]))) out.push(x);
+    }
+    return out;
+  }
+
   async function annotateBatch(t: Job) {
     const requested = new Set((t.rules ?? []).map((r) => `${r.brain}|${r.feature}|${r.rule}`));
     const { results: results, errors: errors } = extractResults(t.result ?? "");
@@ -1279,23 +1522,35 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     }
     t.results = [];
     t.noResult = [];
+    // What it says it wrote is looked for: a test that is not there is not noted, and its rule stays to be asked for again. What
+    // is there (other tests, how to break it) is kept.
+    const unwritten = new Map<RuleResult, string[]>();
+    for (const [i, r] of good.entries()) {
+      const missing = r.tests?.length ? await notWritten(r.brain, r.tests) : [];
+      if (!missing.length) continue;
+      const kept: RuleResult = { ...r, tests: r.tests!.filter((x) => !missing.includes(x)) };
+      good[i] = kept;
+      unwritten.set(kept, missing);
+      t.noResult.push({ brain: r.brain, feature: r.feature, rule: r.rule, reason: `the agent named a test that is not in the code: ${missing.join(", ")}` });
+    }
     // One edit per feature: one write and one compilation, not one per rule.
     const groups = new Map<string, RuleResult[]>();
-    for (const r of good) groups.set(`${r.brain}|${r.feature}`, [...(groups.get(`${r.brain}|${r.feature}`) ?? []), r]);
+    for (const r of good) if (r.tests?.length || !unwritten.has(r)) groups.set(`${r.brain}|${r.feature}`, [...(groups.get(`${r.brain}|${r.feature}`) ?? []), r]);
     for (const [k, rs] of groups) {
       const [brain, feature] = k.split("|") as [string, string];
       const items = rs.map((r) => ({
         id: r.rule,
-        ...(r.result === "a" || r.result === "b" ? { tests: r.tests ?? [] } : {}),
+        ...(r.result === "a" || r.result === "b" ? { tests: r.tests ?? [], ...(r.breaks ? { breaks: r.breaks } : {}) } : {}),
         ...(r.result === "c" ? { finding: { result: "code_does_not_comply" as const, ...(r.today ? { today: r.today } : {}), change: r.change!, ...(r.test ? { test: r.test } : {}) } } : {}),
         ...(r.result === "d" ? { finding: { result: "not_testable" as const, change: r.change! } } : {}),
       }));
       try {
         if (!options.apply) throw new Error("the server cannot write the pages");
-        await options.apply({ type: "results", brain: brain, feature: feature, items });
-        t.results.push(...rs);
+        const { was } = ((await options.apply({ type: "results", brain: brain, feature: feature, items })) ?? {}) as { was?: { path: string; before: string; after: string } };
+        if (was) await options.history?.wrote(t.id, dirname((await registry()).folder), was.path, was.before, was.after);
+        t.results.push(...rs.filter((r) => !unwritten.has(r)));
       } catch (e) {
-        for (const r of rs) t.noResult.push({ brain: r.brain, feature: r.feature, rule: r.rule, reason: `could not record it: ${(e as Error).message}` });
+        for (const r of rs) if (!unwritten.has(r)) t.noResult.push({ brain: r.brain, feature: r.feature, rule: r.rule, reason: `could not record it: ${(e as Error).message}` });
       }
     }
     for (const r of t.rules ?? []) {
@@ -1313,8 +1568,10 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
         const c = reg.brain(name);
         if (!c) continue;
         try {
-          await compileDirWithViewer(c.root);
-          const remain = new Set(filesFidelity(await loadContext(c.root)).unassigned.map((a) => a.file));
+          const remain = await measured(async () => {
+            await compiled(c.root);
+            return new Set(filesFidelity(await loadContext(c.root)).unassigned.map((a) => a.file));
+          });
           const theirs = (t.files ?? []).filter((a) => a.brain === name);
           t.assigned = [...(t.assigned ?? []), ...theirs.filter((a) => !remain.has(a.file))];
           t.follow = [...(t.follow ?? []), ...theirs.filter((a) => remain.has(a.file))];
@@ -1333,6 +1590,26 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
   /** What each `fidelity` batch requested, with its gaps: with that it is measured when it finishes. */
   const fidelityRequest = new Map<string, FidelityFile[]>();
 
+  /**
+   * What the agent says that really ends there is left out of the analysis, with its reason, where a person sees it and can take
+   * it back (dec. 417). Only endpoints it was asked about, and only if the index followed them whole: with a call it could not
+   * resolve on the way, the agent's word is not enough.
+   */
+  async function noteEnds(t: Job, c: Brain, theirs: FidelityFile[]) {
+    if (!options.apply || t.status === "cancelled") return;
+    const explained = agentExplained(t.result);
+    if (![...explained.values()].some((e) => e.ends?.length)) return;
+    const ctx = await loadContext(c.root).catch(() => null);
+    if (!ctx) return;
+    for (const f of theirs) {
+      if (!f.tasks.some((x) => x.kind === "no_reach")) continue;
+      for (const e of explained.get(f.file)?.ends ?? []) {
+        const id = endpointThatEnds(ctx, f.file, e.endpoint);
+        if (id) await options.apply({ type: "exclude", brain: c.name, file: f.file, items: [{ gap: "no_reach", about: id }], why: e.why }).catch((err: Error) => { t.error = `${t.error ? `${t.error}. ` : ""}${e.endpoint}: ${err.message}`; });
+      }
+    }
+  }
+
   /** A `fidelity` batch: runs the agent, reindexes the brain (so `calls.yaml` gets in) and measures which requested gaps are gone. */
   async function runFidelityBatch(t: Job, repoPath: string | undefined) {
     const requests = fidelityRequest.get(t.id) ?? [];
@@ -1347,12 +1624,16 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
           t.pending = [...(t.pending ?? []), ...withoutMeasure(theirs)];
           continue;
         }
+        await noteEnds(t, c, theirs);
         try {
-          if (options.reindex) await options.reindex(name);
-          else await applyBrain(c);
-          const measured = new Map(filesFidelity(await loadContext(c.root)).files.map((a) => [a.file, a]));
+          const now = await measured(async () => {
+            if (options.reindex) await options.reindex(name);
+            else await applyBrain(c);
+            // Like the viewer measured it: with the other brains and what a person answered. Alone, a call nobody serves counted as resolved.
+            return new Map(((await brainFidelity(reg, name)) ?? filesFidelity(await loadContext(c.root))).files.map((a) => [a.file, a]));
+          });
           for (const a of theirs) {
-            const m = measured.get(a.file);
+            const m = now.get(a.file);
             (resolvedFidelity(m, a) ? (t.completed ??= []) : (t.pending ??= [])).push({ brain: a.brain, file: a.file, score: m ? m.score : null });
           }
         } catch (e) {
@@ -1386,9 +1667,11 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
           continue;
         }
         try {
-          if (options.reindex) await options.reindex(name);
-          else await applyBrain(c);
-          const d = await (options.drift ?? ((n: string) => brainDrift(reg, n)))(name);
+          const d = await measured(async () => {
+            if (options.reindex) await options.reindex(name);
+            else await applyBrain(c);
+            return (options.drift ?? ((n: string) => brainDrift(reg, n)))(name);
+          });
           const remain = d ? driftKeys(name, d) : null;
           for (const p of theirs) (remain && !remain.has(driftKey(p)) ? (t.fixed ??= []) : (t.persist ??= [])).push(p);
         } catch (e) {
@@ -1404,9 +1687,32 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     if ((t.status as Job["status"]) !== "cancelled") t.status = t.error && !t.fixed?.length ? "failure" : "finished";
   }
 
+  /** The use cases written in a batch's features, without the brain: the same case in another brain is not a new one. */
+  async function useCasesOf(t: Job): Promise<Set<string>> {
+    const out = new Set<string>(), asked = new Set((t.items ?? []).map((x) => x.feature));
+    for (const c of (await registry()).brains) {
+      try {
+        const ctx = await loadContext(c.root);
+        for (const feature of asked) {
+          try {
+            const r = specs(ctx, { feature, budget_tokens: null }) as unknown as { feature: string; cases?: Array<{ id: string }> };
+            for (const x of r.cases ?? []) out.add(`${feature}/${x.id}`);
+          } catch {
+            /* that brain does not have the feature */
+          }
+        }
+      } catch {
+        /* a brain that is not compiled has no use cases to compare */
+      }
+    }
+    return out;
+  }
+
   /** A group, write or fix batch: runs the agent, compiles its brains and looks in the pages at what ended up resolved. */
   async function runPagesBatch(t: Job & { type: PageType }) {
     try {
+      // Linking never adds use cases: what there was before is compared with what is left.
+      const before = t.type === "link" ? await useCasesOf(t) : null;
       const reg = await launch(t);
       // Even if cancelled it may have written something: it is compiled and measured anyway.
       for (const name of t.brains) {
@@ -1427,14 +1733,25 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
             for (const x of theirs) ((await resolvedInDraft(c.root, x, (t.started ?? 0) - 1000)) ? (t.resolved ??= []) : (t.remain ??= [])).push(x);
             continue;
           }
-          await compileDirWithViewer(c.root);
-          const ctx = await loadContext(c.root);
+          const ctx = await measured(async () => {
+            await compiled(c.root);
+            return loadContext(c.root);
+          });
+          if (t.type === "review") {
+            const said = agentExplained(t.result), left = agentPending(t.result);
+            const done = theirs.filter((x) => said.has(`${x.feature}/${x.rule}`) && !left.has(`${x.feature}/${x.rule}`));
+            await rulesToReview(c.root, new Set(done.map((x) => `${x.feature}|${x.rule}`)));
+            for (const x of theirs) (done.includes(x) ? (t.resolved ??= []) : (t.remain ??= [])).push(x);
+            continue;
+          }
           for (const x of theirs) (resolvedInPage(ctx, t.type, x) ? (t.resolved ??= []) : (t.remain ??= [])).push(x);
         } catch (e) {
           t.remain = [...(t.remain ?? []), ...theirs];
           t.error = `${t.error ? `${t.error}. ` : ""}${name} does not compile: ${(e as Error).message.split("\n")[0]}`;
         }
       }
+      const added = before ? [...(await useCasesOf(t))].filter((x) => !before.has(x)) : [];
+      if (added.length) t.error = `${t.error ? `${t.error}. ` : ""}the agent wrote use cases that did not exist, and it was only asked to link: ${added.join(", ")}. Review them in the page`;
     } catch (e) {
       t.error = `${t.error ? `${t.error}. ` : ""}${(e as Error).message}`;
     }
@@ -1443,12 +1760,13 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     if ((t.status as Job["status"]) !== "cancelled") t.status = t.error && !t.resolved?.length ? "failure" : "finished";
   }
 
-  /** A group, write or fix run: batches per feature, one after another (they edit pages of several brains). */
-  function enqueuePagesBatch(type: PageType, items: PageItem[], chosen: { to: AgentAdapter; model: string | undefined }): { run: Run; jobs: Job[] } {
+  /** A group, write or fix run: batches per feature (they edit pages of several brains). */
+  function enqueuePagesBatch(type: PageType, items: PageItem[], chosen: { to: AgentAdapter; model: string | undefined }, parallel: number): { run: Run; jobs: Job[] } {
     const { to: a, model: model } = chosen;
     const brains = [...new Set(items.map((x) => x.brain))];
-    const batch: Run = { id: randomBytes(6).toString("hex"), type: type, created: Date.now(), brains: brains, status: "running" };
+    const batch: Run = { id: randomBytes(6).toString("hex"), type: type, created: Date.now(), brains: brains, status: "running", parallel };
     batches.push(batch);
+    follow(batch);
     const parts = pageBatches(items, MAX_PAGES_BATCH[type]);
     const summarize = (xs: PageItem[]) => {
       if (type === "feature") {
@@ -1456,6 +1774,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
         return [n ? `${n} ${n === 1 ? "feature" : "features"}` : "", p ? `proposal for ${p} ${p === 1 ? "brain" : "brains"}` : ""].filter(Boolean).join(" · ");
       }
       if (type === "draft") return `${xs.length} ${xs.length === 1 ? "draft" : "drafts"}`;
+      if (type === "review") return `${xs.length} ${xs.length === 1 ? "rule" : "rules"}`;
       if (type !== "fix") { const n = new Set(xs.map((x) => x.feature)).size; return `${n} ${n === 1 ? "feature" : "features"}`; }
       return `${xs.length} ${xs.length === 1 ? "use case or rule" : "use cases and rules"}`;
     };
@@ -1465,7 +1784,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       const t = fresh({
         type: type, provider: a.id, ...(model ? { model: model } : {}), run: batch.id, repo, batch: { n, of: totalBatches },
         label: `${totalBatches > 1 ? `Batch ${n} of ${totalBatches} · ` : ""}${summarize(part)}`,
-        request: pagesBatchRequest(type, part, n, totalBatches), brains: [...new Set(part.map((x) => x.brain))],
+        request: pagesBatchRequest(type, part, n, totalBatches) + besides(type, parallel) + personContext(part, pageRef), ...askedOf(part, pageRef), brains: [...new Set(part.map((x) => x.brain))],
         items: part.map(({ line: _, ...x }) => x),
       });
       adapterOf.set(t.id, a);
@@ -1474,7 +1793,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     });
     prune();
     void (async () => {
-      for (const t of facts) if (t.status !== "cancelled" && !withoutBudget(t) && !withoutSession(t)) await runPagesBatch(t as Job & { type: PageType });
+      await inTurns(facts.map((t, i) => ({ t, place: "pages", touches: new Set(parts[i]!.map((x) => (x.feature ? `page ${x.feature}` : `features of ${x.brain}`))), parallel, run: () => runPagesBatch(t as Job & { type: PageType }) })));
       await finishBatch(batch);
     })();
     return { run: batch, jobs: facts };
@@ -1502,7 +1821,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       // What a failure needed may be anywhere: it is done if the agent changed something and did not leave it pending.
       for (const x of repairs) if (others.length && !pending.has(repairRef(repairs, x))) t.changed.push({ id: x.id, files: others });
       if (t.changes.length || t.changed.length) for (const name of t.brains) {
-        if (options.reindex) await options.reindex(name).catch((e: Error) => { t.error = `${name} could not be reindexed: ${e.message.split("\n")[0]}`; });
+        if (options.reindex) await measured(() => options.reindex!(name)).catch((e: Error) => { t.error = `${name} could not be reindexed: ${e.message.split("\n")[0]}`; });
       }
     } catch (e) {
       t.error = `${t.error ? `${t.error}. ` : ""}${(e as Error).message}`;
@@ -1512,65 +1831,96 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
     if ((t.status as Job["status"]) !== "cancelled") t.status = t.error && !t.changed?.length ? "failure" : "finished";
   }
 
-  /** A `code` run: batches per repo, one after another (they are the person's own files). */
-  function enqueueCodeRun(asked: { type: "code"; items: CodeItem[] } | { type: "repair"; items: RepairItem[] }, chosen: { to: AgentAdapter; model: string | undefined }): { run: Run; jobs: Job[] } {
+  /** A `code` run: batches per repo. What a failure needs is not known until it is read: by the file it points to and its tests. */
+  function enqueueCodeRun(asked: { type: "code"; items: CodeItem[] } | { type: "repair"; items: RepairItem[] }, chosen: { to: AgentAdapter; model: string | undefined }, parallel: number): { run: Run; jobs: Job[] } {
     const { to: a, model } = chosen, { type } = asked, items: Array<CodeItem | RepairItem> = asked.items;
     const repoOf = (x: CodeItem | RepairItem) => ("repo" in x ? x.repo : x.file.split(":")[0]!);
-    const batch: Run = { id: randomBytes(6).toString("hex"), type, created: Date.now(), brains: [...new Set(items.map((x) => x.brain))], status: "running" };
+    const batch: Run = { id: randomBytes(6).toString("hex"), type, created: Date.now(), brains: [...new Set(items.map((x) => x.brain))], status: "running", parallel };
     batches.push(batch);
+    follow(batch);
     const groups = new Map<string, Array<CodeItem | RepairItem>>();
     for (const x of items) { const k = `${x.brain}\u0000${repoOf(x)}\u0000${x.branch}`; groups.set(k, [...(groups.get(k) ?? []), x]); }
-    const facts: Job[] = [];
+    const facts: Job[] = [], touched = new Map<Job, ReadonlySet<string>>();
+    const touches = (x: CodeItem | RepairItem) => ("file" in x ? [x.file] : [...(x.where ? [x.where.replace(/:\d+(?::\d+)?$/, "")] : []), ...x.tests.map((t) => t.split("::")[0]!)].map((f) => `${x.clone} ${f}`));
     for (const xs of groups.values()) {
-      const repo = repoOf(xs[0]!), size = batchSize(xs.length, MAX_CODE_BATCH), totalBatches = Math.ceil(xs.length / size);
+      const repo = repoOf(xs[0]!), parts = splitBatches(xs, MAX_CODE_BATCH, touches), totalBatches = parts.length;
       for (let n = 1; n <= totalBatches; n++) {
-        const part = xs.slice((n - 1) * size, n * size);
+        const part = parts[n - 1]!.items;
         const t = fresh({
           type, provider: a.id, ...(model ? { model } : {}), run: batch.id, repo, batch: { n, of: totalBatches },
           label: `${repo}${totalBatches > 1 ? ` · batch ${n} of ${totalBatches}` : ""} · ${part.length} ${type === "repair" ? (part.length === 1 ? "failure" : "failures") : part.length === 1 ? "change" : "changes"}`,
           brains: [xs[0]!.brain],
-          ...(type === "repair" ? { request: repairBatchRequest(part as RepairItem[], repo, n, totalBatches), repairs: part as RepairItem[] } : { request: codeBatchRequest(part as CodeItem[], repo, n, totalBatches), code: part as CodeItem[] }),
+          ...(type === "repair" ? { request: repairBatchRequest(part as RepairItem[], repo, n, totalBatches) + besides(type, parallel) + personContext(part as RepairItem[], (x) => repairRef(part as RepairItem[], x)), repairs: part as RepairItem[], ...askedOf(part as RepairItem[], (x) => x.where ?? x.tests[0] ?? x.id) } : { request: codeBatchRequest(part as CodeItem[], repo, n, totalBatches) + besides(type, parallel), code: part as CodeItem[], ...askedOf(part as CodeItem[], (x) => `${x.file}#L${x.from}${x.to > x.from ? `-L${x.to}` : ""}: ${x.note}`) }),
         });
         adapterOf.set(t.id, a);
         jobs.push(t);
         facts.push(t);
+        touched.set(t, parts[n - 1]!.touches);
       }
     }
     prune();
     void (async () => {
       const reg = await registry();
       const pathOf = folderOfRepo(reg);
-      for (const t of facts) if (t.status !== "cancelled" && !withoutBudget(t) && !withoutSession(t)) await runCodeBatch(t, await pathOf(t.repo!, t.brains[0]));
+      await inTurns(facts.map((t) => ({ t, place: `repo ${t.repo}`, touches: touched.get(t)!, parallel, run: async () => {
+        const path = await pathOf(t.repo!, t.brains[0]);
+        if (t.status !== "cancelled") await runCodeBatch(t, path);
+      } })));
       await finishBatch(batch);
     })();
     return { run: batch, jobs: facts };
   }
 
+  /** The rules as they were when each run was asked for. */
+  const before = new Map<string, Promise<RuleShot | null>>();
+  const shot = () => registry().then(rulesNow).catch(() => null);
+  function follow(l: Run) {
+    if (!["test", "group", "link", "write", "fix", "review", "code", "repair"].includes(l.type)) return;
+    if (batches.some((x) => x !== l && x.status !== "finished")) l.shared = true;
+    for (const x of batches) if (x !== l && x.status !== "finished") x.shared = true;
+    before.set(l.id, shot());
+  }
+
+  /** What the run left different, and its new tests run. It never makes a run fail: it already did its work. */
+  async function whatChanged(l: Run) {
+    const old = await before.get(l.id), now = old && (await shot());
+    before.delete(l.id);
+    if (!old || !now) return;
+    l.changed = ruleChanges(old, now);
+    const tests = l.changed.some((x) => x.tests);
+    const brains = [...new Set(l.changed.filter((x) => (tests ? x.tests || x.breaks : x.breaks)).map((x) => x.brain))];
+    if (brains.length && options.newTests) l.tests = await options.newTests(brains, { tests }).catch((e: Error) => ({ why: "cannot" as const, detail: e.message.split("\n")[0]! }));
+  }
+
   async function finishBatch(l: Run) {
     // Each `assign`, `fidelity`, `drift`, group, write or fix batch already compiled (or reindexed) its brains: there are no new tests to index.
     if (l.type !== "test") {
+      await whatChanged(l);
       l.status = "finished";
       return;
     }
     l.status = "reindexing";
     for (const c of l.brains) {
       try {
-        if (options.reindex) await options.reindex(c);
+        if (options.reindex) await measured(() => options.reindex!(c));
         else {
           const brain = (await registry()).brain(c);
-          if (brain) await compileDirWithViewer(brain.root);
+          if (brain) await measured(() => compiled(brain.root));
         }
       } catch (e) {
         l.error = `${l.error ? `${l.error}. ` : ""}Could not update ${c}: ${(e as Error).message.split("\n")[0]}`;
       }
     }
+    await whatChanged(l);
     l.status = "finished";
   }
 
   return {
     unavailable: notAvailable,
     notReady,
-    providers: () => installed().map((a) => ({ id: a.id, name: a.name, version: a.detect().version ?? "", models: a.models() })),
+    providers: () => installed().map((a) => ({ id: a.id, name: a.name, version: a.detect().version ?? "", models: a.models(), limits: a.limits ?? "own" })),
+    look: async () => void (await Promise.all(adapters.map((a) => a.look?.()))),
+    notes: () => options.found?.notes() ?? [],
     enqueue(p) {
       const no = notAvailable();
       if (no) throw new Error(no);
@@ -1579,20 +1929,21 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       adapterOf.set(t.id, a);
       jobs.push(t);
       prune();
-      next();
+      next(t);
       return t;
     },
     enqueueRun(p) {
       const no = notAvailable();
       if (no) throw new Error(no);
+      const parallel = p.parallel ?? PARALLEL;
       if (isPageType(p.type)) {
         const q = p as { type: PageType; items: PageItem[] };
         if (!q.items.length) throw new QueryError("invalid_parameter", "there is nothing to request");
-        return enqueuePagesBatch(q.type, q.items, choose(p.provider, p.model));
+        return enqueuePagesBatch(q.type, q.items, choose(p.provider, p.model), parallel);
       }
       if (p.type === "code" || p.type === "repair") {
         if (!p.items.length) throw new QueryError("invalid_parameter", "there is nothing to request");
-        return enqueueCodeRun(p, choose(p.provider, p.model));
+        return enqueueCodeRun(p, choose(p.provider, p.model), parallel);
       }
       const type = p.type === "assign" || p.type === "fidelity" || p.type === "drift" ? p.type : "test";
       // assign, fidelity and drift: things of one brain, which write in its folder.
@@ -1604,77 +1955,87 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       if (!items.length) throw new QueryError("invalid_parameter", type === "drift" ? "there are no problems to request" : byBrain ? "there are no files to request" : "there are no rules to request");
       const { to: a, model: model } = choose(p.provider, p.model);
       const brains = [...new Set(items.map((r) => r.brain))];
-      const batch: Run = { id: randomBytes(6).toString("hex"), type: type, created: Date.now(), brains: brains, status: "running" };
+      const batch: Run = { id: randomBytes(6).toString("hex"), type: type, created: Date.now(), brains: brains, status: "running", parallel };
       batches.push(batch);
-      // Each chain runs its batches one at a time; the chains, in parallel. Tests: one chain per repo (the batches do not edit
-      // pages). Assign and fidelity: one per brain (the batches write in its folder), with the batches built per repo.
+      follow(batch);
+      // Tests write in their repo and do not edit pages. The others write in the brain's folder, with the batches built per repo.
       const repoOf = (r: Item) => r.repo ?? `brain ${r.brain}`;
-      const chainOf = (r: Item) => (byBrain ? `brain ${r.brain}` : repoOf(r));
-      const groups = new Map<string, { chain: string; repo: string; brain: string; xs: typeof items }>();
+      const placeOf = (r: Item) => (byBrain ? `brain ${r.brain}` : `repo ${repoOf(r)}`);
+      // The page of the feature it was recommended for is where a file most likely ends up.
+      const touches = (r: Item) => (type === "test" ? citedFiles(r as RequestRule) : type === "drift" ? [(r as DriftProblem).ev.replace(/#.*$/, "")]
+        : [(r as RequestFile).file, ...(type === "assign" ? [...((r as RequestFile).line.match(/\brecommended ([\w.-]+)/) ?? []).slice(1)].map((f) => `page ${f}`) : [])]);
+      const groups = new Map<string, { place: string; repo: string; brain: string; xs: typeof items }>();
       for (const r of items) {
-        const k = `${chainOf(r)}\u0000${repoOf(r)}`;
-        if (!groups.has(k)) groups.set(k, { chain: chainOf(r), repo: repoOf(r), brain: r.brain, xs: [] });
+        const k = `${placeOf(r)}\u0000${repoOf(r)}`;
+        if (!groups.has(k)) groups.set(k, { place: placeOf(r), repo: repoOf(r), brain: r.brain, xs: [] });
         groups.get(k)!.xs.push(r);
       }
       const facts: Job[] = [];
-      const chains = new Map<string, Array<{ t: Job; repo: string }>>();
+      const waiting: Array<{ t: Job; repo: string; place: string; touches: ReadonlySet<string> }> = [];
       for (const g of groups.values()) {
-        const size = batchSize(g.xs.length, type === "assign" ? MAX_ASSIGN_BATCH : type === "fidelity" ? MAX_FIDELITY_BATCH : type === "drift" ? MAX_DRIFT_BATCH : BATCH_MAX);
-        const totalBatches = Math.ceil(g.xs.length / size);
+        const parts = splitBatches(g.xs, type === "assign" ? MAX_ASSIGN_BATCH : type === "fidelity" ? MAX_FIDELITY_BATCH : type === "drift" ? MAX_DRIFT_BATCH : BATCH_MAX, touches);
+        const totalBatches = parts.length;
         for (let n = 1; n <= totalBatches; n++) {
-          const part = g.xs.slice((n - 1) * size, n * size);
+          const part = parts[n - 1]!.items;
           const base = { provider: a.id, ...(model ? { model: model } : {}), run: batch.id, repo: g.repo, batch: { n, of: totalBatches } };
           const t = type === "drift"
             ? fresh({
               ...base, type: "drift", label: `${g.repo}${totalBatches > 1 ? ` · batch ${n} of ${totalBatches}` : ""} · ${part.length} ${part.length === 1 ? "problem" : "problems"}`,
-              request: driftBatchRequest(part as DriftProblem[], g.repo, g.brain, n, totalBatches), brains: [g.brain],
+              request: driftBatchRequest(part as DriftProblem[], g.repo, g.brain, n, totalBatches) + besides(type, parallel) + personContext(part as DriftProblem[], (x) => x.ev), ...askedOf(part as DriftProblem[], (x) => `${x.endpoint ?? x.call} · ${x.ev}`), brains: [g.brain],
               problems: (part as Array<DriftProblem & { repo?: string }>).map(({ repo: _, ...x }) => x),
             })
             : type === "fidelity"
             ? fresh({
               ...base, type: "fidelity", label: `${g.repo}${totalBatches > 1 ? ` · batch ${n} of ${totalBatches}` : ""} · ${part.length} ${part.length === 1 ? "file" : "files"}`,
-              request: fidelityBatchRequest(part as FidelityFile[], g.repo, g.brain, n, totalBatches), brains: [g.brain],
+              request: fidelityBatchRequest(part as FidelityFile[], g.repo, g.brain, n, totalBatches) + besides(type, parallel) + personContext(part as FidelityFile[], (x) => x.file), ...askedOf(part as FidelityFile[], (x) => x.file), brains: [g.brain],
               files: (part as FidelityFile[]).map((x) => ({ brain: x.brain, file: x.file })),
             })
             : type === "assign"
             ? fresh({
               ...base, type: "assign", label: `${g.repo}${totalBatches > 1 ? ` · batch ${n} of ${totalBatches}` : ""} · ${part.length} ${part.length === 1 ? "file" : "files"}`,
-              request: assignBatchRequest(part as RequestFile[], g.repo, g.brain, n, totalBatches), brains: [g.brain],
+              request: assignBatchRequest(part as RequestFile[], g.repo, g.brain, n, totalBatches) + besides(type, parallel) + personContext(part as RequestFile[], (x) => x.file), ...askedOf(part as RequestFile[], (x) => x.file), brains: [g.brain],
               files: (part as RequestFile[]).map((x) => ({ brain: x.brain, file: x.file })),
             })
             : fresh({
               ...base, type: "test", label: `${g.repo}${totalBatches > 1 ? ` · batch ${n} of ${totalBatches}` : ""} · ${part.length} ${part.length === 1 ? "rule" : "rules"}`,
-              request: batchRequest(part as RequestRule[], g.repo, n, totalBatches), brains: [...new Set(part.map((r) => r.brain))],
+              request: batchRequest(part as RequestRule[], g.repo, n, totalBatches) + besides(type, parallel) + personContext(part as RequestRule[], (r) => `brain ${r.brain} · ${r.feature} · rule ${r.rule}`), ...askedOf(part as RequestRule[], (r) => `${r.brain} · ${r.feature} · ${r.rule}`), brains: [...new Set(part.map((r) => r.brain))],
               rules: (part as RequestRule[]).map((r) => ({ brain: r.brain, feature: r.feature, rule: r.rule })),
             });
           adapterOf.set(t.id, a);
           if (type === "fidelity") fidelityRequest.set(t.id, part as FidelityFile[]);
           jobs.push(t);
           facts.push(t);
-          chains.set(g.chain, [...(chains.get(g.chain) ?? []), { t, repo: g.repo }]);
+          waiting.push({ t, repo: g.repo, place: g.place, touches: parts[n - 1]!.touches });
         }
       }
       prune();
-      // Within a chain, one batch after another (two agents in the same repo, or on the same pages, would step on each other).
       void (async () => {
         const reg = await registry();
         const pathOf = folderOfRepo(reg);
-        await Promise.all([...chains.values()].map(async (ts) => {
-          for (const { t, repo } of ts) {
-            if (t.status === "cancelled" || withoutBudget(t) || withoutSession(t)) {
-              fidelityRequest.delete(t.id);
-              continue;
-            }
-            const path = await pathOf(repo, t.brains[0]);
-            await (type === "drift" ? runDriftBatch(t, path) : type === "fidelity" ? runFidelityBatch(t, path) : type === "assign" ? runAssignBatch(t, path) : runBatch(t, path));
-          }
-        }));
+        await inTurns(waiting.map(({ t, repo, place, touches }) => ({ t, place, touches, parallel, run: async () => {
+          const path = await pathOf(repo, t.brains[0]);
+          if (t.status !== "cancelled") await (type === "drift" ? runDriftBatch(t, path) : type === "fidelity" ? runFidelityBatch(t, path) : type === "assign" ? runAssignBatch(t, path) : runBatch(t, path));
+        } })));
+        // Those cancelled before their turn.
+        for (const { t } of waiting) fidelityRequest.delete(t.id);
         await finishBatch(batch);
       })();
       return { run: batch, jobs: facts };
     },
     list: () => jobs.slice().reverse(),
     runs: () => batches.slice().reverse(),
+    history: options.history ? { list: () => options.history!.list(liveIds()), entry: (id) => options.history!.entry(id, liveIds()), decide: async (id, state) => {
+      // An agent may be reading or writing those same files.
+      if (state === "discarded" && jobs.some((x) => x.status === "running")) throw new QueryError("invalid_parameter", "an agent is working: discard it when it finishes");
+      return options.history!.decide(id, state, liveIds());
+    }, plan: (id) => options.history!.plan(id), commit: async (id, message, to) => {
+      // The hooks of the project may change files while an agent works on them.
+      if (jobs.some((x) => x.status === "running")) throw new QueryError("invalid_parameter", "an agent is working: commit it when it finishes");
+      return options.history!.commit(id, message, to);
+    }, acceptAll: (ids) => options.history!.acceptAll(ids, liveIds()), planAll: () => options.history!.planAll(liveIds()), commitAll: async (ids, message, to) => {
+      if (jobs.some((x) => x.status === "running")) throw new QueryError("invalid_parameter", "an agent is working: commit it when it finishes");
+      return options.history!.commitAll(ids, message, liveIds(), to);
+    } } : null,
     cancel(id) {
       const t = jobs.find((x) => x.id === id);
       if (!t || !live(t)) return t ?? null;
@@ -1682,6 +2043,7 @@ export function createAgent(registry: () => Promise<Registry>, options: AgentOpt
       t.status = "cancelled";
       t.finished = Date.now();
       if (p) killChild(p);
+      advance();
       return t;
     },
     cancelRun(id) {

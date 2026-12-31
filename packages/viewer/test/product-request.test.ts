@@ -14,7 +14,7 @@ import { PRODUCT_JS } from "../src/viewer-product.js";
 const OF_REQUEST = new Set(["panel", "close-panel", "remove", "empty", "request-all", "download-list", "cancel-run", "close-run"]);
 type Listener = (ev: { target: Record<string, unknown> }) => void;
 type Fetch = (url: string, init: { method: string; body?: string }) => Promise<unknown>;
-function mount(data: Record<string, unknown>, options: { editing?: unknown; fetch?: Fetch; local?: Map<string, string> } = {}) {
+function mount(data: Record<string, unknown>, options: { editing?: unknown; fetch?: Fetch; local?: Map<string, string>; pieces?: unknown } = {}) {
   const saved = new Map<string, string>();
   const sessionStorage = { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v) };
   const local = options.local ?? new Map<string, string>();
@@ -30,7 +30,7 @@ function mount(data: Record<string, unknown>, options: { editing?: unknown; fetc
   const byId: Record<string, { n: string }> = {};
   for (const n of (data["nodes"] as Array<{ id: string; n: string }> | undefined) ?? []) byId[n.id] = n;
   const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const window = { viewerBrain: { D: data, byId: byId, esc }, productBrain: null as null | { show(h: string): void }, specsBrain: null as null | { show(f?: string | null): void }, FLOWBRAIN_EDITING: options.editing, scrollTo() {} };
+  const window = { viewerBrain: { D: data, byId: byId, esc }, productBrain: null as null | { show(h: string, tab?: string): void }, specsBrain: null as null | { show(f?: string | null): void }, FLOWBRAIN_EDITING: options.editing, pieceBrain: options.pieces, scrollTo() {} };
   const downloaded: Array<{ name: string; text: () => Promise<string> }> = [];
   const doc = { getElementById: el, body: { appendChild() {}, removeChild() {} }, createElement: () => ({ href: "", download: "", click() { const h = this.href; downloaded.push({ name: this.download, text: () => resolveObjectURL(h)!.text() }); } }) };
   const root = el("product");
@@ -59,7 +59,7 @@ function mount(data: Record<string, unknown>, options: { editing?: unknown; fetc
   const button = (attrs: Record<string, string>) => ({ closest: () => ({ getAttribute: (k: string) => attrs[k] ?? null, hasAttribute: (k: string) => k in attrs }) });
   const buttons = (h: string) => [...h.matchAll(/data-action="request" data-type="([^"]+)" data-k="([^"]+)" data-et="([^"]+)" aria-pressed="(true|false)"/g)].map((m) => ({ type: m[1], k: m[2], et: m[3], already: m[4] === "true" }));
   return {
-    go: (h: string) => window.productBrain!.show(h),
+    go: (h: string, tab?: string) => window.productBrain!.show(h, tab),
     specs: () => { window.specsBrain!.show(); return htmlIs; },
     page: () => root.innerHTML,
     buttons: () => buttons(root.innerHTML),
@@ -199,5 +199,46 @@ describe("Empty features: proposing them per brain", () => {
     v.go("");
     expect(v.buttons().map((b) => b.k)).toEqual(["propose|admin", "sindesc"]);
     expect(v.page()).toContain("The brain admin has no features yet.");
+  });
+});
+
+describe("Features: what no use case names, in the Tests tab (dec. 366)", () => {
+  const T = "back/repo-api:src/pay.test.ts";
+  const loose = (x: Record<string, unknown> = {}) => ({ tests: [], elsewhere: [], entries: [], unread: [], recompile: false, technical: [], technicalLost: [], ...x });
+  const data = (l: Record<string, unknown>, cases = [{ id: "pay", name: "Pay", specs: ["once"] }], names: string[] = ["charges", "logs"]) => ({
+    brains: [{ name: "front" }, { name: "back" }],
+    nodes: [{ id: "back/feat-pagos", n: "Pagos", c: 1, r: "Cobrar." }, { id: "back/feat-mail", n: "Avisos", c: 1, r: "Avisar." }, { id: "svc:POST:/pay", n: "POST /pay", c: 1 }],
+    edges: [],
+    features: [feat("back/feat-pagos", { cases, specs: [{ id: "once", text: "Once.", type: "business", status: "proposed", files: [], tests: [], broken: [] }], tests: [{ file: T, by: "location", cases: names.map((name, i) => ({ name, line: i + 1 })) }], loose: l })],
+  });
+  const tab = (d: Record<string, unknown>) => { const v = mount(d, { editing: { token: "t", agent }, pieces: { tabs: () => "" } }); v.go("/f/back/feat-pagos", "tests"); return v; };
+
+  it("lists only what is in no use case, with one request for both, and the whole list folded", () => {
+    const v = tab(data(loose({ tests: [{ file: T, case: "logs", line: 2 }], entries: [{ id: "svc:POST:/pay", kind: "endpoint", evidence: "repo-api:src/pay.ts#L3", tests: [] }] })));
+    const p = v.page();
+    expect(p).toContain("Tested, but in no use case (1)");
+    expect(p).toContain("It exists in the code, but no use case names it (1)");
+    expect(p).toMatch(/POST \/pay[\s\S]*untested/);
+    expect(p).toMatch(/<summary>All its tests \(2 cases in 1 file\)/);
+    expect(p.slice(0, p.indexOf("All its tests"))).not.toContain("charges");
+    expect(v.buttons()).toEqual([{ type: "link", k: "link|back/feat-pagos", et: "Request linking them", already: false }]);
+    v.touch({ "data-action": "request", "data-type": "link", "data-k": "link|back/feat-pagos" });
+    expect(v.panel()).toContain("1 test and 1 endpoint or screen outside the use cases");
+    expect(v.panel()).toContain("It never creates use cases");
+  });
+
+  it("with everything linked it says so in a line, and which feature verifies the others", () => {
+    expect(tab(data(loose(), undefined, ["charges"])).page()).toContain("The only test of this feature already verifies a rule.");
+    const p = tab(data(loose({ elsewhere: [{ file: T, case: "logs", line: 2, feature: "back/feat-mail", rule: "send" }], technical: [{ ref: T + "::x", why: "A log." }] }))).page();
+    expect(p).toContain("1 test verifies rules of another feature");
+    expect(p).toContain("Avisos</a> (1)");
+    expect(p).toContain("A log.");
+    expect(p).not.toContain("in no use case (");
+  });
+
+  it("without use cases there is nothing to link to: no list and no button for it", () => {
+    const v = tab(data(loose({ tests: [{ file: T, case: "logs", line: 2 }] }), []));
+    expect(v.page()).not.toContain("in no use case (");
+    expect(v.buttons()).toEqual([]);
   });
 });

@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { annotate, rulesBlock, extractNotes, hookSessionEnd, transcriptNotes } from "../src/index.js";
+import { annotate, rulesBlock, severalBrainsContext, UNDERSTOOD_REMINDER, extractNotes, hookSessionEnd, transcriptNotes } from "../src/index.js";
 
 let dir: string;
 beforeEach(async () => {
@@ -76,6 +76,19 @@ describe("hook SessionEnd", () => {
 
   it("the rules block teaches the mark", () => {
     expect(rulesBlock()).toContain("flowbrain-note <node-id>: <what changed>");
+  });
+
+  it("the rules block asks to say what was understood before the first edit, and when to wait", () => {
+    const b = rulesBlock();
+    expect(b.indexOf("Before the first edit of a change (not for a question)")).toBeGreaterThan(0);
+    expect(b.indexOf("Before the first edit of a change")).toBeLessThan(b.indexOf("While you develop:"));
+    for (const t of ["**What they want:**", "**What it touches:**", "**Which rules it meets:**", "**What is not clear:**", "Then go on without waiting, unless", "contradicts a `confirmed` rule"]) expect(b).toContain(t);
+  });
+
+  it("each message reminds it, inside a repo and in a folder with several", async () => {
+    const several = JSON.parse(severalBrainsContext([{ name: "a", repos: ["x"] }])).hookSpecificOutput.additionalContext as string;
+    expect(several).toContain(UNDERSTOOD_REMINDER);
+    expect(several.trimEnd().endsWith("</flowbrain-context>")).toBe(true);
   });
 
   it("the rules block teaches keeping the graph up to date while developing", () => {

@@ -6,7 +6,7 @@
  *   a box with a neon border in its color (the same as the 3D map); inside, one column per piece type (Feature →
  *   Screen → Hook / Component → File | Endpoint → Method → Table | Queue; methods, by architecture layer). The boxes follow the direction of the
  *   jumps; within each column, the order lowers the crossings (barycenter). Jumps between brains go in gold with
- *   their label ("→ nestjs-api · HTTP"); internal edges, gray with running dashes. Dragging pans, the wheel
+ *   their label ("→ nestjs-api · HTTP"), seen on the lit path; internal edges, gray with running dashes. Dragging pans, the wheel
  *   zooms, and −, + and "Fit" do the same with buttons.
  * - The node card: what the graph knows about a piece of the chain, by type, with "See code", "Trace from here"
  *   and "Ask the agent". It shows ONLY what the graph has; what is missing is said to be missing.
@@ -16,7 +16,9 @@
 export const TRACE_VIEWS_JS = String.raw`
   // ---------- Diagrama (2D) ----------
   var DG = null;
-  var DG_NW = 206, DG_NH = 46, DG_GY = 12, DG_GX = 58, DG_PAD = 26, DG_TIT = 46, DG_GB = 150, DG_ROWS = 14;
+  // Set by whoever embeds the diagram (an open change): which pieces it touches.
+  var MARKED = null, MARKTEXT = "";
+  var DG_NW = 206, DG_NH = 46, DG_GY = 12, DG_GX = 58, DG_PAD = 48, DG_TIT = 46, DG_GB = 150, DG_ROWS = 14;
   /** The brains of the chain in the direction of the jumps: first the one that calls others the most and receives the least. */
   function brainsInOrder(r) {
     var cs = [], balance = {}, idx = {};
@@ -152,7 +154,87 @@ export const TRACE_VIEWS_JS = String.raw`
         col.nodes.forEach(function (x, i) { pos[x.id] = { x: col.x + Math.floor(i / DG_ROWS) * (DG_NW + 16), y: y0 + (i % DG_ROWS) * (col.rh + DG_GY), w: DG_NW, h: x.strip ? col.rh : DG_NH, n: x }; });
       });
     });
-    return { idx: idx, pos: pos, boxes: boxes, width: Math.max(1, x0 - DG_GB), height: heightMax };
+    var placed = { idx: idx, pos: pos, boxes: boxes, width: Math.max(1, x0 - DG_GB), height: heightMax };
+    return DG && DG.svg && boxes.length ? reflow(placed, r.edges) : placed;
+  }
+  // ---------- The diagram adapts to its space ----------
+  // It tries the ways to place the brains (side by side or one under the other) and to split a long brain into bands,
+  // and keeps the one that leaves the largest boxes in the canvas there is.
+  var DG_BG = 66, DG_RG = 92;
+  function roomDg() { var m = measureSvg(), g = DG.host.querySelector(".tz-dg-guide"), small = m.w < 560; return { w: m.w, h: m.h, side: small ? 12 : 24, top: 112, bottom: (g && g.offsetHeight && !small ? g.offsetHeight : 0) + 28 }; }
+  function widthCols(cols) { return cols.reduce(function (s, c) { return s + c.width + DG_GX; }, -DG_GX); }
+  function bodyCols(cols) { return cols.reduce(function (h, c) { return Math.max(h, c.rows * (c.rh + DG_GY) - DG_GY); }, 0); }
+  function cutsOf(list, parts, cost) {
+    var best = null;
+    var go = function (from, left, acc) {
+      if (left === 1) { var all = acc.concat([list.slice(from)]), c = cost(all); if (!best || c < best.c) best = { c: c, parts: all }; return; }
+      for (var i = from + 1; i <= list.length - left + 1; i++) go(i, left - 1, acc.concat([list.slice(from, i)]));
+    };
+    go(0, parts, []);
+    return best.parts;
+  }
+  function reflow(M, edges) {
+    var R = roomDg(), aw = Math.max(260, R.w - R.side * 2), ah = Math.max(220, R.h - R.top - R.bottom), best = null;
+    var forms = M.boxes.map(function (box) {
+      var out = [];
+      for (var n = 1; n <= Math.min(3, box.cols.length); n++) {
+        var bands = cutsOf(box.cols, n, function (ps) {
+          var at = {}; ps.forEach(function (cols, i) { cols.forEach(function (c) { c.nodes.forEach(function (x) { at[x.id] = i; }); }); });
+          return Math.max.apply(null, ps.map(widthCols)) + 60 * edges.filter(function (e) { return at[e.from] !== undefined && at[e.to] !== undefined && at[e.from] !== at[e.to]; }).length;
+        });
+        out.push({ bands: bands, w: Math.max.apply(null, bands.map(widthCols)) + DG_PAD * 2, h: DG_TIT + DG_PAD + bands.reduce(function (s, b) { return s + 22 + bodyCols(b); }, 0) + (n - 1) * DG_BG, n: n });
+      }
+      return out;
+    });
+    var consider = function (pick) {
+      for (var r = 1; r <= pick.length; r++) {
+        var wide = function (row) { return row.reduce(function (s, f) { return s + f.w + DG_GB; }, -DG_GB); };
+        var rows = cutsOf(pick, r, function (ps) { return Math.max.apply(null, ps.map(wide)); });
+        var W = Math.max.apply(null, rows.map(wide)), H = rows.reduce(function (s, row) { return s + Math.max.apply(null, row.map(function (f) { return f.h; })) + DG_RG; }, -DG_RG);
+        var score = Math.min(1.2, aw / W, ah / H) * Math.pow(0.96, pick.reduce(function (s, f) { return s + f.n - 1; }, 0));
+        // Split into bands, brains side by side would make the jump cross over the boxes: they go one under the other.
+        if (r < pick.length && pick.some(function (f) { return f.n > 1; })) score *= 0.7;
+        if (!best || score > best.score * 1.02) best = { score: score, rows: rows, pick: pick, W: W, H: H, wide: wide };
+      }
+    };
+    if (forms.length <= 4) (function go(i, acc) { if (i === forms.length) { consider(acc); return; } forms[i].forEach(function (f) { go(i + 1, acc.concat([f])); }); })(0, []);
+    else [0, 1, 2].forEach(function (n) { consider(forms.map(function (fs) { return fs[Math.min(n, fs.length - 1)]; })); });
+    var y = 0;
+    best.rows.forEach(function (row, ri) {
+      var x = (best.W - best.wide(row)) / 2, hr = Math.max.apply(null, row.map(function (f) { return f.h; }));
+      row.forEach(function (f) {
+        var box = M.boxes[best.pick.indexOf(f)], top = y + (hr - f.h) / 2, by0 = top + DG_TIT;
+        box.x = x; box.y = top; box.width = f.w; box.height = f.h;
+        f.bands.forEach(function (cols, bi) {
+          var h = bodyCols(cols), band = { row: ri, box: box, y: by0, above: bi ? by0 - DG_BG / 2 : y - DG_RG / 2, below: bi < f.bands.length - 1 ? by0 + 22 + h + DG_BG / 2 : y + hr + DG_RG / 2 }, cx = x + DG_PAD;
+          cols.forEach(function (c) {
+            c.x = cx; c.y = by0 + 6;
+            var y0 = by0 + 22 + (h - (c.rows * (c.rh + DG_GY) - DG_GY)) / 2;
+            c.nodes.forEach(function (n, i) { var p = M.pos[n.id]; p.x = c.x + Math.floor(i / DG_ROWS) * (DG_NW + 16); p.y = y0 + (i % DG_ROWS) * (c.rh + DG_GY); p.band = band; });
+            cx += c.width + DG_GX;
+          });
+          by0 += 22 + h + DG_BG;
+        });
+        x += f.w + DG_GB;
+      });
+      y += hr + DG_RG;
+    });
+    M.width = best.W; M.height = best.H; M.lanes = {};
+    return M;
+  }
+  /** An arrow that changes band or brain goes down the aisle left between the two, without passing over the boxes. */
+  function routeDg(p, q, from) {
+    var a = p.band, b = q.band;
+    if (a === b || (a.row === b.row && a.box !== b.box && q.x > p.x + p.w)) return curveDg(p, q);
+    var gy = b.y > a.y ? b.above : b.below, g = DG.map.lanes[gy] = DG.map.lanes[gy] || { n: 0, of: {} };
+    if (g.of[from] === undefined) g.of[from] = g.n++;
+    var l = g.of[from] % 7, y = gy + (l % 2 ? 1 : -1) * Math.ceil(l / 2) * 7, sx = p.x + p.w, sy = p.y + p.h / 2, tx = q.x, ty = q.y + q.h / 2, ex = sx + 11 + l * 4.5, ix = tx - 16 - l * 3.6;
+    var pts = [[sx, sy], [ex, sy], [ex, y], [ix, y], [ix, ty], [tx, ty]], d = "M" + sx + "," + sy;
+    for (var i = 1; i < pts.length - 1; i++) {
+      var A = pts[i - 1], B = pts[i], C = pts[i + 1], la = Math.abs(B[0] - A[0]) + Math.abs(B[1] - A[1]), lc = Math.abs(C[0] - B[0]) + Math.abs(C[1] - B[1]), r = Math.min(12, la / 2, lc / 2), sg = Math.sign;
+      d += " L" + (B[0] - sg(B[0] - A[0]) * r) + "," + (B[1] - sg(B[1] - A[1]) * r) + " Q" + B[0] + "," + B[1] + " " + (B[0] + sg(C[0] - B[0]) * r) + "," + (B[1] + sg(C[1] - B[1]) * r);
+    }
+    return { d: d + " L" + tx + "," + ty, mx: (ex + ix) / 2, my: y, sx: sx, sy: sy };
   }
   function hostDiagram() {
     if (DG && DG.host) return DG.host;
@@ -231,15 +313,15 @@ export const TRACE_VIEWS_JS = String.raw`
   function measureSvg() { var r = DG.svg.getBoundingClientRect(); return { w: r.width || 800, h: r.height || 600 }; }
   function adjustDiagram() {
     if (!DG || !DG.map) return;
-    var m = measureSvg(), M = DG.map, k = Math.min(1.2, Math.min((m.w - 80) / M.width, (m.h - 120) / M.height));
-    DG.k = Math.max(0.12, k); DG.x = (m.w - M.width * DG.k) / 2; DG.y = (m.h - M.height * DG.k) / 2 + 18;
+    var m = roomDg(), M = DG.map, ah = m.h - m.top - m.bottom, k = Math.min(1.2, Math.min((m.w - m.side * 2) / M.width, ah / M.height));
+    DG.k = Math.max(0.12, k); DG.x = (m.w - M.width * DG.k) / 2; DG.y = m.top + (ah - M.height * DG.k) / 2;
     transform();
   }
   /** Centers a piece; if the whole diagram fits at a readable size, it shows it whole. */
   function centerIn(id, ifEntersAll) {
     if (!DG || !DG.map) return;
     var m = measureSvg(), M = DG.map, p = M.pos[id], kAll = Math.min((m.w - 80) / M.width, (m.h - 120) / M.height);
-    if (ifEntersAll && kAll >= 0.62) { adjustDiagram(); return; }
+    if (ifEntersAll && kAll >= 0.3) { adjustDiagram(); return; }
     // A piece without a box (a badge, a strip chip): it goes to the first box that uses it, or the diagram stays as it is.
     if (!p && DG.uses && DG.uses[id]) p = M.pos[DG.uses[id][0]];
     if (!p) { if (ifEntersAll) adjustDiagram(); return; }
@@ -377,29 +459,25 @@ export const TRACE_VIEWS_JS = String.raw`
       });
     });
     // Edges: internal ones gray with running dashes; jumps between brains, gold with glow and label.
-    var layer = el("g", {}, root), layerS = el("g", {}, root), labels = el("g", {}, root), ya = {}, placedSet = [];
+    var layer = el("g", {}, root), layerS = el("g", {}, root), ya = {};
     // Where each arrow leaves its box (on the border): a dot in the box's color, so it is not confused with those that
     // just pass by.
     var outputs = {};
-    DG.edges = [];
+    DG.edges = []; DG.jumps = [];
     r.edges.forEach(function (a) {
       var p = M.pos[a.from], q = M.pos[a.to];
       if (!p || !q) return;
-      var cv = curveDg(p, q), k = a.from + "\u0000" + a.to;
+      var cv = routeDg(p, q, a.from), k = a.from + "\u0000" + a.to;
       if (ya[k]) return; ya[k] = true;
       var sl = outputs[a.from] = outputs[a.from] || {};
       sl[(cv.sx - p.x) + "," + (cv.sy - p.y)] = true;
       if (a.crosses) {
-        el("path", { d: cv.d, fill: "none", stroke: "#F5B94A", "stroke-width": 5, opacity: 0.45, filter: "url(#tz-glow)" }, layerS);
-        var pa = el("path", { d: cv.d, fill: "none", stroke: "#F5B94A", "stroke-width": 2, "marker-end": "url(#tz-fl-gold)", "class": "tz-dg-hop" }, layerS);
-        var txt = "→ " + nameBrain(q.n.c) + " · " + classByHop(a, M.idx), w = txt.length * 6.3 + 18;
-        // Labels that would overlap move down until there is room.
-        var choca = function () { return placedSet.some(function (q) { return Math.abs(q.x - cv.mx) < (q.w + w) / 2 + 4 && Math.abs(q.y - cv.my) < 24; }); };
-        for (var turns = 0; turns < 12 && choca(); turns++) cv.my += 26;
-        placedSet.push({ x: cv.mx, y: cv.my, w: w });
-        var gr = el("g", { "class": "tz-dg-rot" }, labels);
-        el("rect", { x: cv.mx - w / 2, y: cv.my - 11, width: w, height: 22, rx: 11, fill: "rgba(18,22,32,.95)", stroke: "#F5B94A", "stroke-width": 1.2 }, gr);
-        var tr = el("text", { x: cv.mx, y: cv.my + 4, "text-anchor": "middle" }, gr); tr.textContent = txt;
+        var maybe = typeof maybeJump === "function" && maybeJump(a);
+        if (!maybe) el("path", { d: cv.d, fill: "none", stroke: "#F5B94A", "stroke-width": 5, opacity: 0.45, filter: "url(#tz-glow)" }, layerS);
+        var pa = el("path", { d: cv.d, fill: "none", stroke: "#F5B94A", "stroke-width": 2, "marker-end": "url(#tz-fl-gold)", "class": "tz-dg-hop" + (maybe ? " tz-dg-maybe" : "") }, layerS);
+        var txt = "→ " + nameBrain(q.n.c) + " · " + classByHop(a, M.idx) + (maybe ? L(" · probable", " · probable") : ""), w = txt.length * 6.3 + 18;
+        el("title", {}, pa).textContent = txt + (a.ev ? "\n" + a.ev : "");
+        DG.jumps.push({ k: k, x: cv.mx, y: cv.my, w: w, txt: txt });
         DG.edges.push({ to: a, el: pa });
       } else {
         var pi = el("path", { d: cv.d, fill: "none", stroke: "#7D8699", "stroke-width": 1.2, opacity: 0.75, "marker-end": "url(#tz-fl)", "class": "tz-dg-flow" + (a.by ? " tz-dg-via" : "") }, layer);
@@ -407,6 +485,13 @@ export const TRACE_VIEWS_JS = String.raw`
         DG.edges.push({ to: a, el: pi });
       }
     });
+    // What a jump's label must not cover: the pieces, the column headers and the brains' names.
+    DG.taken = Object.keys(M.pos).map(function (id) { var p = M.pos[id]; return { x: p.x + p.w / 2, y: p.y + p.h / 2, w: p.w, h: p.h }; });
+    M.boxes.forEach(function (box) {
+      DG.taken.push({ x: box.x + DG_PAD + 100, y: box.y + 25, w: 200, h: 22 });
+      box.cols.forEach(function (col) { DG.taken.push({ x: col.x + DG_NW / 2, y: col.y + 8, w: DG_NW, h: 14 }); });
+    });
+    DG.labels = el("g", {}, root); DG.labelsOf = null;
     // Pieces: dark background, border and type in the brain's color, light name; the origin with a thick border and glow.
     var layerN = el("g", {}, root), mc = diagramMarks(TZ.r, r);
     DG.boxesN = {}; DG.pzs = []; DG.uses = {};
@@ -461,13 +546,28 @@ export const TRACE_VIEWS_JS = String.raw`
         el("rect", { x: xr - wm, y: -8, width: wm, height: 15, rx: 7.5, fill: "#121621", stroke: "#F5B94A", "stroke-width": 1.1 }, em);
         el("text", { x: xr - wm / 2, y: 3.2, "text-anchor": "middle", fill: "#F5B94A", "class": "tz-dg-strip" }, em).textContent = tm;
       }
+      // Nobody wrote it yet: the walk gets here and always fails.
+      if (x.unfinished) {
+        var bu = g.querySelector ? g.querySelector(".tz-dg-box") : null, uw = L("Not implemented", "Sin implementar"), uwide = widthChip(uw) + 6;
+        if (bu) { bu.setAttribute("stroke", "#F2645A"); bu.setAttribute("stroke-width", "2.4"); }
+        el("rect", { x: 8, y: -9, width: uwide, height: 16, rx: 8, fill: "#F2645A" }, g);
+        el("text", { x: 8 + uwide / 2, y: 2.6, "text-anchor": "middle", fill: "#0A0C11", "class": "tz-dg-strip" }, g).textContent = uw;
+      }
+      // What an open change touches, or the code that meets a use case's rules, carries its mark.
+      else if (MARKED && MARKED(x)) {
+        var bx = g.querySelector ? g.querySelector(".tz-dg-box") : null, mw = MARKTEXT || L("Changes", "Cambia"), mwide = Math.max(54, widthChip(mw));
+        if (bx) { bx.setAttribute("stroke", "#F5A524"); bx.setAttribute("stroke-width", "2.4"); }
+        el("rect", { x: 8, y: -9, width: mwide, height: 16, rx: 8, fill: "#F5A524" }, g);
+        el("text", { x: 8 + mwide / 2, y: 2.6, "text-anchor": "middle", fill: "#0A0C11", "class": "tz-dg-strip" }, g).textContent = mw;
+      }
       DG.boxesN[id] = g;
     });
     var guide = DG.host.querySelector(".tz-dg-guide");
     guide.innerHTML = '<span><i class="tz-l-int"></i>' + L("call inside a brain", "llamada dentro de un cerebro") + "</span>" +
       (r.edges.some(function (a) { return a.by && !a.byLayer; }) ? '<span><i class="tz-l-via"></i>' + L("through a shared executor (hidden)", "vía un ejecutor compartido (oculto)") + "</span>" : "") +
       (r.edges.some(function (a) { return a.byLayer; }) ? '<span><i class="tz-l-via"></i>' + L("through hidden layers (hover it to see which methods)", "pasa por capas ocultas (pasá el mouse para ver qué métodos)") + "</span>" : "") +
-      '<span><i class="tz-l-gold"></i>' + L("jump between brains", "salto entre cerebros") + "</span>" +
+      '<span><i class="tz-l-gold"></i>' + L("jump between brains (choose a piece to see where it goes)", "salto entre cerebros (elegí una pieza para ver a dónde va)") + "</span>" +
+      (typeof maybeJump === "function" && r.edges.some(maybeJump) ? '<span><i class="tz-l-maybe"></i>' + L("probable jump: no declared connection confirms it", "salto probable: ninguna conexión declarada lo confirma") + "</span>" : "") +
       (Object.keys(mc.badges).length ? '<span><b class="tz-l-ins">⚠</b>' + L("only if something fails (no arrow): hover it to see who else uses it", "solo si algo falla (sin flecha): pasá el mouse para ver quién más la usa") + "</span>" : "") +
       (Object.keys(M.pos).some(function (id) { return M.pos[id].n.strip; }) ? '<span><i class="tz-l-strip"></i>' + L("endpoint wrapping, in order (middleware, guards, validation…), no arrows", "envoltura del endpoint, en orden (middleware, guardas, validación…), sin flechas") + "</span>" : "") + "<span>" + L("Drag to move · scroll to zoom · click a piece for its card", "Arrastrá para mover · rueda para acercar · clic en una pieza para su ficha") + "</span>";
     DG.host.querySelector('[data-dg="fit"]').textContent = L("Fit", "Ajustar");
@@ -492,6 +592,40 @@ export const TRACE_VIEWS_JS = String.raw`
     bt.textContent = DG.showAll ? L("Hide cross-cutting", "Ocultar transversales") : L("Show cross-cutting (" + r.nCrossCutting + ")", "Mostrar transversales (" + r.nCrossCutting + ")");
     bt.title = L("Pieces many others call and the index didn't classify (a shared executor, a helper): hidden so the main path reads better. Error handling and wrapping go as badges and strips.", "Piezas que llaman muchas otras y que el índice no clasificó (un ejecutor compartido, una utilidad): se ocultan para que el camino principal se lea mejor. El manejo de errores y la envoltura van como insignias y tiras.");
     markDiagram();
+  }
+  /**
+   * Where the label of each visible jump goes (dec. 388). Jumps that say the same and would overlap share one label with
+   * how many they are; the rest look for the nearest free place, up or down, without covering a piece or a header.
+   */
+  function placeJumpLabels(jumps, taken) {
+    var out = [], H = 22;
+    var hits = function (a, b, y) { return Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 4 && Math.abs(y - b.y) < (H + b.h) / 2 + 2; };
+    jumps.forEach(function (j) {
+      // Room for the "×N" it may end up carrying.
+      var a = { x: j.x, y: j.y, w: j.w + 30, h: H, txt: j.txt, n: 1 };
+      var same = out.filter(function (b) { return b.txt === a.txt && (hits(a, b, a.y) || hits(a, { x: b.x, y: b.y0, w: b.w, h: H }, a.y)); })[0];
+      if (same) { same.n++; return; }
+      a.y0 = a.y;
+      for (var t = 0; t < 25; t++) {
+        var y = j.y + (t % 2 ? 1 : -1) * Math.ceil(t / 2) * 13;
+        if (!out.concat(taken).some(function (b) { return hits(a, b, y); })) { a.y = y; break; }
+      }
+      out.push(a);
+    });
+    return out;
+  }
+  /** The jumps' labels: those of the lit path; with nothing lit, only if there is a single jump. */
+  function labelJumps(arrows) {
+    var js = (DG.jumps || []).filter(function (j) { return DG.jumps.length === 1 || (arrows && arrows[j.k]); });
+    var key = js.map(function (j) { return j.k; }).join("|");
+    if (!DG.labels || DG.labelsOf === key) return;
+    DG.labelsOf = key;
+    while (DG.labels.firstChild) DG.labels.removeChild(DG.labels.firstChild);
+    placeJumpLabels(js, DG.taken || []).forEach(function (a) {
+      var w = a.n > 1 ? a.w : a.w - 30, g = el("g", { "class": "tz-dg-rot" }, DG.labels);
+      el("rect", { x: a.x - w / 2, y: a.y - 11, width: w, height: 22, rx: 11, fill: "rgba(18,22,32,.95)", stroke: "#F5B94A", "stroke-width": 1.2 }, g);
+      el("text", { x: a.x, y: a.y + 4, "text-anchor": "middle" }, g).textContent = a.txt + (a.n > 1 ? " ×" + a.n : "");
+    });
   }
   /** Marks in the diagram the card's piece and its edges. */
   /**
@@ -543,12 +677,13 @@ export const TRACE_VIEWS_JS = String.raw`
       DG.boxesN[id].classList.toggle("off", !!c && !c.nodes[id]);
     });
     (DG.edges || []).forEach(function (x) { x.el.classList.toggle("focus", !!c && !!c.arrows[x.to.from + "\u0000" + x.to.to]); });
+    labelJumps(c && c.arrows);
     DG.svg.classList.toggle("tz-hov", !!c);
   }
   function viewDiagram(on) {
     var host = hostDiagram();
     host.hidden = !on;
-    if (on) { buildDiagram(); requestAnimationFrame(function () { centerIn(TZ.id, true); }); }
+    if (on) { buildDiagram(); requestAnimationFrame(function () { if (TZ) centerIn(TZ.id, true); }); }
   }
   /** A chosen piece (in the diagram, the map or the list): its card in the panel. */
   function chooseInTrace(id) {
@@ -563,9 +698,13 @@ export const TRACE_VIEWS_JS = String.raw`
     var n3 = in3(id);
     if (n3) TZ.hov = n3;
     markDiagram();
+    // With the code of one piece open, the next one opens with its own.
+    if (TZ.codeOn && (TZ.idx[id] || cardPiece(id))) viewCode(TZ.idx[id] || cardPiece(id), true);
     ui();
-    var d = $("m3-detail");
-    if (d && d.scrollTo) d.scrollTo(0, 0);
+    var d = $("m3-detail"), card = d && d.querySelector ? d.querySelector(".tz-card") : null;
+    // The panel is what scrolls, not its content.
+    var p = d && d.parentElement && d.parentElement.scrollTo ? d.parentElement : d;
+    if (p && p.scrollTo) p.scrollTo(0, card && TZ.codeOn ? Math.max(0, card.getBoundingClientRect().top - p.getBoundingClientRect().top + p.scrollTop - 12) : 0);
   }
 
   // ---------- Node card ----------
@@ -618,11 +757,13 @@ export const TRACE_VIEWS_JS = String.raw`
   var prefC = function (c) { return MULTI && BRAINS[c] ? BRAINS[c].name + "/" : ""; };
   // Pieces that do not live in a file of their own: their fidelity is not measured by file.
   var NO_FILE = { table: 1, queue: 1, feat: 1, svc: 1, ext: 1, db: 1 };
+  var methodOf = function (x) { return x.type === "answer" ? "m:" + x.id.slice(2) : x.id; };
   /** The file (graph id) where a piece lives, if known. */
   function fileOfPiece(x) {
     if (x.type === "file" || x.type === "test") return x.id;
     if (NO_FILE[x.type]) return null;
-    if (x.type === "method") { var m = NET.method[x.id]; if (m && m.file) return m.file; }
+    // An answer lives where the method that gives it does.
+    if (x.type === "method" || x.type === "answer") { var m = NET.method[methodOf(x)]; if (m && m.file) return m.file; }
     var n = byId[x.id], ev = x.ev || (n && n.at && (n.at.evidence || n.at.file)) || "";
     if (n && n.t === "component" && n.at && n.at.file) ev = n.at.file;
     if (x.type === "screen" && IX.scr[x.id] && IX.scr[x.id].components && IX.scr[x.id].components[0]) ev = IX.scr[x.id].components[0];
@@ -688,6 +829,7 @@ export const TRACE_VIEWS_JS = String.raw`
     if (x.type === "wrapper") return L("Verified: read from the code by the parser (how the framework registers it), or declared by an extractor.", "Verificado: lo leyó el parser del código (cómo lo registra el framework), o lo declaró un extractor.");
     if (x.type === "method" && x.side === "outside") return L("Verified: read from the code by the parser (the error path or the wrapping of the pieces that use it).", "Verificado: lo leyó el parser del código (el camino de error o la envoltura de las piezas que lo usan).");
     if (x.type === "method") return L("Verified: read from the code by the parser (walk of its endpoint or screen).", "Verificado: lo leyó el parser del código (recorrido de su endpoint o pantalla).");
+    if (x.type === "answer") return L("Verified: read from the code of the method that gives it.", "Verificado: se leyó del código del método que la da.");
     if (!n) return L("Verified: found by the parser in a walk (the table has no page in the brain).", "Verificado: lo encontró el parser en un recorrido (la tabla no tiene página en el brain).");
     var base = n.o === "curated" ? L("Verified: curated page in the brain", "Verificado: página curada en el brain") : n.o === "parser" ? L("Verified: read from the code by the parser", "Verificado: lo leyó el parser del código") : n.o === "profile" ? L("Joined by a rule of the project profile (profiles/<repo>.yaml): the parser read the code, the rule said what it is", "Lo unió una regla del perfil del proyecto (profiles/<repo>.yaml): el parser leyó el código y la regla dijo qué es") : n.o === "extractor" ? L("Declared by a project extractor (the cited line was checked, the parser did not read it)", "Lo declaró un extractor del proyecto (se comprobó la línea citada; el parser no lo leyó)") : n.o === "text" ? L("Read with text patterns (no syntax tree for this language)", "Leído con patrones de texto (sin árbol sintáctico para este lenguaje)") : L("Inferred (", "Inferido (") + esc(n.o || "?") + ")";
     var infer = (D.edges || []).filter(function (e) { return (e.s === x.id || e.h === x.id) && e.o === "inferred"; }).length;
@@ -697,8 +839,10 @@ export const TRACE_VIEWS_JS = String.raw`
     if (x.type === "feat") {
       var fs = ((D.fidelity && D.fidelity.files) || []).filter(function (y) { return y.f.indexOf(x.id) >= 0; });
       if (!fs.length) return missing(L("None of its files has a fidelity measurement.", "Ninguno de sus archivos tiene medición de fidelidad."));
-      var prom = Math.floor(fs.reduce(function (s0, y) { return s0 + y.p; }, 0) / fs.length), con = fs.filter(function (y) { return y.t.length; }).length;
-      return L("average ", "promedio ") + "<b>" + prom + "/100</b> " + L("in " + fs.length + pl(fs.length, " file", " files") + " · " + con + " with gaps", "en " + fs.length + (fs.length === 1 ? " archivo" : " archivos") + " · " + con + " con faltas");
+      // The same measure as the Fidelity screen: what was followed, of what was seen.
+      var seen = 0, done = 0, con = fs.filter(function (y) { return y.t.length; }).length;
+      fs.forEach(function (y) { Object.keys(y.s || {}).forEach(function (k) { done += y.s[k][0]; seen += y.s[k][1]; }); });
+      return '<a href="#/fidelity/' + encodeURIComponent(x.id) + '"><b>' + (seen ? Math.floor((1000 * done) / seen) / 10 + "%" : "—") + "</b></a> " + L("followed, in " + fs.length + pl(fs.length, " file", " files") + " · " + con + " with gaps", "seguido, en " + fs.length + (fs.length === 1 ? " archivo" : " archivos") + " · " + con + " con faltas");
     }
     if (NO_FILE[x.type]) return missing(L("Fidelity is measured per file, and this piece has no file of its own.", "La fidelidad se mide por archivo, y esta pieza no tiene uno propio."));
     var f = file && IX.fid[file];
@@ -716,7 +860,7 @@ export const TRACE_VIEWS_JS = String.raw`
     // A step or a file is not in the dependencies: it counts what its owner endpoint or screen reaches.
     var ids = [x.id], por = [];
     if (!has(x.id)) {
-      var ms = x.type === "method" ? [x.id] : NET.byFile[x.id] || [];
+      var ms = x.type === "method" || x.type === "answer" ? [methodOf(x)] : NET.byFile[x.id] || [];
       ids = [];
       var add = function (id) { if (has(id) && ids.indexOf(id) < 0) ids.push(id); };
       // The owners of a step: all the endpoints or screens whose walk goes through it (a shared method has many).
@@ -834,7 +978,9 @@ export const TRACE_VIEWS_JS = String.raw`
       var ef = effectsOfMethod(x.id), th = tablesMethodHtml(x.id);
       out += fx(L("External effects", "Efectos externos"), ef.length ? effectsHtml(ef) : L("none detected: it calls no SDK, library or third-party API that the index recognizes", "ninguno detectado: no llama a un SDK, una librería ni una API de terceros que el índice reconozca"));
       out += fx(L("If it fails", "Si falla"), ifFailureHtml(x.id));
-      out += fx(L("Tables read and written", "Tablas que lee y escribe"), th || (ef.length ? L("touches no table (in its walk); what it does goes to the external systems above", "no toca tablas (en su recorrido); lo que hace va a los sistemas externos de arriba") : L("touches no table and calls no external system (in its walk). If it should, the access may be hand-built SQL or an unclassified SDK: the file's fidelity says so.", "no toca tablas ni llama a sistemas externos (en su recorrido). Si debería, el acceso puede ser SQL armado a mano o un SDK sin clasificar: lo dice la fidelidad de su archivo.")), !!th);
+      var ans = ps ? [ps.p].concat(ps.below).map(window.brainI18n.answers).filter(function (t, i, all) { return t && all.indexOf(t) === i; }) : [];
+      if (ans.length) out += fx(L("What it answers with", "Con qué responde"), ans.map(esc).join("<br>"));
+      out += fx(L("Tables read and written", "Tablas que lee y escribe"), th || (ans.length && !ef.length ? L("none, and none is missing: it does its work in the answer", "ninguna, y no falta: hace su trabajo en la respuesta") : ef.length ? L("touches no table (in its walk); what it does goes to the external systems above", "no toca tablas (en su recorrido); lo que hace va a los sistemas externos de arriba") : L("touches no table and calls no external system (in its walk). If it should, the access may be hand-built SQL or an unclassified SDK: the file's fidelity says so.", "no toca tablas ni llama a sistemas externos (en su recorrido). Si debería, el acceso puede ser SQL armado a mano o un SDK sin clasificar: lo dice la fidelidad de su archivo.")), !!th);
     }
     out += outsideOfFlowHtml(x);
     // Two kinds of gap: an HTTP call with no endpoint and an internal call the parser did not resolve.
@@ -872,8 +1018,7 @@ export const TRACE_VIEWS_JS = String.raw`
     var n = byId[x.id], a = (n && n.at) || {}, out = "";
     out += fx(L("Method and route", "Método y ruta"), a.method || a.path ? code((a.method || "") + " " + (a.path || "")) : missing(L("not recorded", "no registrado")));
     out += fx(L("Wrapping", "Envoltura"), wrapperHtml(x.id), true);
-    out += fx(L("Receives", "Recibe"), a.request ? code(a.request) + (a.query ? " · query " + code(a.query) : "") + ' <small class="tz-missing">' + L("its fields aren't in the graph", "sus campos no están en el grafo") + "</small>" : missing(L("no declared request type", "sin tipo de request declarado")));
-    out += fx(L("Returns", "Devuelve"), a.response ? code(a.response) + ' <small class="tz-missing">' + L("its fields aren't in the graph", "sus campos no están en el grafo") + "</small>" : missing(L("no declared response type", "sin tipo de respuesta declarado")));
+    out += fx(L("Receives and returns", "Recibe y devuelve"), window.schemaBrain ? code(window.schemaBrain.brief(x.id)) + '<br><a href="#/contracts/' + encodeURIComponent(x.id) + '">' + L("Its fields, in Contracts", "Sus campos, en Contratos") + "</a>" : missing(L("not recorded", "no registrado")));
     var callItem = entersLeaves(x.id, { calls: 1 }, "enters"), others = callItem.filter(function (id) { return NET.brain[id] !== x.c; });
     out += fx(L("Who calls it", "Quién lo llama"), callItem.length ? listIds(callItem, 10) + (others.length && MULTI ? "<br><small>" + L(others.length + " from other brains", others.length + " desde otros cerebros") + "</small>" : "") : L("nobody in the graph", "nadie en el grafo"));
     var loc = x.id.slice(prefC(x.c).length), diffs = [];
@@ -1137,29 +1282,61 @@ export const TRACE_VIEWS_JS = String.raw`
     if (IX.noAs[file]) b.push(PD.button({ type: "assign", k: "a|" + file, et: L("Request: assign its file to a feature", "Pedir: asociar su archivo a una funcionalidad") }));
     return b.join("");
   }
+  // The code of a piece, with the same block as every other screen (dec. 422): the whole file, open at its method and with all
+  // its lines marked, and they can be selected to ask for a change. The map's script runs before the blocks': made when first asked for.
+  var TBU = { blk: {}, ctx: {}, pk: { k: "", from: 0, to: 0, at: 0, note: "" }, pkMsg: null }, TBLOCKS = null;
+  function traceBlocks() {
+    var ED = window.FLOWBRAIN_EDITING || null;
+    if (TBLOCKS || !ED || !window.codeBlocks) return TBLOCKS;
+    TBLOCKS = window.codeBlocks.create({
+      ui: function () { return TBU; },
+      id: function (o) { return "trace|" + o.brain; },
+      load: function (o) {
+        return fetch("/api/specs/code?brain=" + encodeURIComponent(o.brain) + "&file=" + encodeURIComponent(o.file) + (o.line ? "&line=" + o.line : "") + (o.exact ? "&exact=1" : ""), { method: "GET", headers: { "x-flowbrain-token": ED.token } })
+          .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || L("the server responded ", "el servidor respondió ") + r.status); return j; }); });
+      },
+      live: function () { return function () { return !!tz().code; }; },
+      editable: function (o, c) { return c && c.d && c.d.editable || null; },
+      about: function (d) { return d.editable && d.editable.branch ? '<span class="ch-soft">' + L("Your folder, branch ", "Tu carpeta, rama ") + "<code>" + esc(d.editable.branch) + "</code></span>" : ""; },
+      noBranch: function () { return L("The folder of this code is on no branch, and the agent writes in the active one: switch to a branch to ask for it.", "La carpeta de este código no está en ninguna rama, y el agente escribe en la que esté activa: activá una para pedirlo."); },
+      recheck: function (o, end) { end(null); }
+    });
+    var d = $("m3-detail");
+    if (d && d.addEventListener) {
+      TBLOCKS.listen(d);
+      d.addEventListener("click", function (ev) {
+        TBLOCKS.clicked(ev);
+        var b = ev.target.closest ? ev.target.closest("button[data-a]") : null;
+        if (b) TBLOCKS.act(b.getAttribute("data-a"), b.getAttribute("data-k") || "", b);
+      });
+      d.addEventListener("input", function (ev) { TBLOCKS.typed(ev.target); });
+      if (window.requestBrain && window.requestBrain.root) window.requestBrain.root(d);
+    }
+    return TBLOCKS;
+  }
   function codeHtml() {
     var c = tz().code;
     if (!c) return "";
     if (c.error) return '<p class="tz-missing">' + L("Could not read the file: ", "No se pudo leer el archivo: ") + esc(c.error) + "</p>";
-    if (!c.d) return '<p class="empty">' + L("Reading the file…", "Leyendo el archivo…") + "</p>";
-    if (c.d.error) return '<p class="tz-missing">' + esc(c.d.error) + "</p>";
-    var ls = c.d.lines || [], l0 = Math.max(0, c.line - 8), l1 = Math.min(ls.length, c.line + 22);
-    if (!c.line) { l0 = 0; l1 = Math.min(ls.length, 40); }
-    return '<pre class="tz-pre">' + ls.slice(l0, l1).map(function (t, i) { var n = l0 + i + 1; return '<span class="tz-ln' + (n === c.line ? " on" : "") + '">' + n + "</span>" + esc(t); }).join("\n") + "</pre>";
+    return '<div class="tz-code">' + traceBlocks().box(c.o) + "</div>";
   }
-  function viewCode(x) {
-    var ED = window.FLOWBRAIN_EDITING || null, ev = evOfPiece(x);
-    if (!ev) return;
-    var file = String(ev).split("#")[0], m = /#L(\d+)/.exec(ev), brain = nameBrain(x.c);
-    if (tz().code && tz().code.ev === ev) { tz().code = null; ui(); return; }
-    tz().code = { ev: ev, line: m ? Number(m[1]) : 0, d: null };
-    if (!ED) { tz().code.error = L("open this page with flowbrain viewer --serve to read the code", "abrí esta página con flowbrain viewer --serve para leer el código"); ui(); return; }
+  // The panel was drawn again: the open code goes back to its line.
+  function paintCode() { var c = tz().code; if (c && c.o && TBLOCKS && TBU.blk[c.o.k]) TBLOCKS.paint(c.o.k); }
+  // keep: from one piece to another, the code goes along instead of closing.
+  function viewCode(x, keep) {
+    var ev = evOfPiece(x), T = tz();
+    if (!ev) { if (keep) T.code = null; return; }
+    if (T.code && T.code.ev === ev && !keep) { T.code = null; T.codeOn = false; ui(); return; }
+    var file = String(ev).split("#")[0], m = /#L(\d+)/.exec(ev), brain = nameBrain(x.c), B = traceBlocks(), k = "tz|" + brain + "|" + ev;
+    if (brain && file.indexOf(brain + "/") === 0) file = file.slice(brain.length + 1);
+    T.codeOn = true;
+    T.code = { ev: ev, line: m ? Number(m[1]) : 0 };
+    if (!B) { T.code.error = L("open this page with flowbrain viewer --serve to read the code", "abrí esta página con flowbrain viewer --serve para leer el código"); ui(); return; }
+    var o = T.code.o = { k: k, path: file.slice(file.indexOf(":") + 1), file: file, line: m ? Number(m[1]) : null, ref: file, brain: brain, rule: "", label: "", wide: true, exact: x.type === "endpoint" };
+    // Its button registers it; it opens at once, and reads the file if nobody did.
+    B.button(o); TBU.blk = {};
     ui();
-    var requestItem = tz().code;
-    fetch("/api/file?brain=" + encodeURIComponent(brain) + "&file=" + encodeURIComponent(file) + "&content=1", { method: "GET", headers: { "x-flowbrain-token": ED.token } })
-      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || L("the server responded ", "el servidor respondió ") + r.status); return j; }); })
-      .then(function (d) { if (tz().code === requestItem) { requestItem.d = d; ui(); } })
-      .catch(function (e) { if (tz().code === requestItem) { requestItem.error = e.message; ui(); } });
+    B.act("block", k, null);
   }
   /** A piece that is not in the chain but is on the map (a file where steps live): its card is still built. */
   /**
@@ -1204,13 +1381,14 @@ export const TRACE_VIEWS_JS = String.raw`
     else if (x.type === "file" || x.type === "test" || x.type === "component") bodyContent = (x.type === "component" ? fx(L("File", "Archivo"), file ? code(file.slice(prefC(x.c).length)) : missing(L("not known", "no se sabe"))) : "") + sectionFile(x, file);
     else if (x.type === "endpoint") bodyContent = sectionEndpoint(x);
     else if (x.type === "table") bodyContent = sectionTable(x);
+    else if (x.type === "answer") bodyContent = fx(L("What it is", "Qué es"), esc(window.brainI18n.answers(x)) + "<br><small>" + L("It is what whoever called receives: it needs no table, service or queue.", "Es lo que recibe quien llamó: no necesita ninguna tabla, servicio ni cola.") + "</small>");
     else if (x.type === "queue") bodyContent = sectionQueue(x);
     else if (x.type === "ext") bodyContent = sectionExternal(x);
     else if (x.type === "feat") bodyContent = sectionFeat(x);
     else if (x.type === "wrapper") bodyContent = sectionWrapper(x);
     if (!bodyContent) bodyContent = '<p class="tz-missing">' + L("This kind of piece has no data of its own in the graph: what is known is under Where it lives and Connections.", "Este tipo de pieza no tiene datos propios en el grafo: lo que se sabe está en Dónde vive y en Conexiones.") + "</p>";
     var sec = function (t) { return '<h4 class="tz-sec">' + esc(t) + "</h4>"; };
-    var summary = n && n.r && !/^Borrador:/.test(n.r) ? '<p class="tz-fi-res">' + esc(n.r) + "</p>" : "";
+    var summary = n && n.r && !/^(Borrador|Draft):/.test(n.r) ? '<p class="tz-fi-res">' + esc(n.r) + "</p>" : "";
     var links = [];
     if (x.type === "feat" && IX.feat[x.id]) links.push('<a href="#/f/' + encodeURIComponent(x.id) + '">' + L("Open the feature card", "Abrir la ficha de la funcionalidad") + "</a>");
     if (n && n.p) links.push('<a href="../' + esc(n.p) + '">' + L("Page in the brain", "Página en el brain") + "</a>");
@@ -1220,6 +1398,12 @@ export const TRACE_VIEWS_JS = String.raw`
       // 1. What it is: type, name, brain and the body according to the type.
       '<div class="tz-card-head"><span class="tz-fi-type" style="color:' + cc + '">' + esc(typeTxt(x)) + "</span>" + (MULTI ? '<span class="mc" style="color:' + cc + ";border-color:" + cc + '">' + esc(nameBrain(x.c)) + "</span>" : "") + '<button type="button" class="tz-close" data-action="' + (TZ ? "tz-card-close" : "close") + '" aria-label="' + L("Close card", "Cerrar ficha") + '">×</button></div>' +
       '<h3 class="tz-fi-name">' + esc(x.name) + '</h3><code class="tz-fi-id">' + esc(x.id) + "</code>" + summary +
+      (x.unfinished ? '<p class="tz-blank"><b>' + L("Not implemented.", "Sin implementar.") + "</b> " + L("All it does is fail saying so (line " + x.unfinished + "): whoever calls it always gets an error.", "Lo único que hace es fallar diciéndolo (línea " + x.unfinished + "): quien la llama siempre recibe un error.") + "</p>" : "") +
+      // Its code, at hand: it is what one looks for on choosing a piece.
+      '<div class="m3-actions tz-fi-action">' + (ev ? '<button type="button" class="btn' + (T.code ? " on" : "") + '" data-action="tz-code">' + L("See code", "Ver código") + "</button>" : "") +
+      (TZ && id !== TZ.id ? '<button type="button" class="btn" data-action="tz-from">' + L("Trace from here", "Trazar desde acá") + "</button>" : "") + "</div>" +
+      (ev ? "" : '<p class="tz-missing">' + L("No See code: the graph has no evidence (file and line) for this piece.", "Sin Ver código: el grafo no tiene evidencia (archivo y línea) de esta pieza.") + "</p>") +
+      codeHtml() +
       sec(L("What it is", "Qué es")) + bodyContent +
       // 2. Where it lives: evidence and feature.
       sec(L("Where it lives", "Dónde vive")) +
@@ -1235,14 +1419,11 @@ export const TRACE_VIEWS_JS = String.raw`
       fx(L("Affects", "Afecta a"), affectedHtml(x)) +
       // 5. Connections: the figures line and what is folded from the map.
       sec(L("Connections", "Conexiones")) + connections +
-      // 6. Acciones.
+      // 6. What can be asked for.
       sec(L("Actions", "Acciones")) +
-      '<div class="m3-actions tz-fi-action">' + (ev ? '<button type="button" class="btn' + (T.code ? " on" : "") + '" data-action="tz-code">' + L("See code", "Ver código") + "</button>" : "") +
-      (TZ && id !== TZ.id ? '<button type="button" class="btn" data-action="tz-from">' + L("Trace from here", "Trazar desde acá") + "</button>" : "") + "</div>" +
-      (ev ? "" : '<p class="tz-missing">' + L("No See code: the graph has no evidence (file and line) for this piece.", "Sin Ver código: el grafo no tiene evidencia (archivo y línea) de esta pieza.") + "</p>") +
       (request ? '<div class="tz-request"><span class="lbl">' + L("Ask the agent", "Pedir al agente") + "</span>" + request + "</div>"
         : '<p class="tz-missing">' + L("Nothing to ask the agent: the graph shows no gap in its file (fidelity at 100 and assigned to a feature), or its file isn't known.", "Nada para pedir al agente: el grafo no muestra faltas en su archivo (fidelidad en 100 y asociado a una funcionalidad), o no se sabe su archivo.") + "</p>") +
-      codeHtml() + "</div>";
+      "</div>";
   }
 `;
 
@@ -1256,7 +1437,7 @@ export const TRACE_CSS =
   ".tz-dg-lvl-t{color:var(--soft);font:600 10.5px var(--sans);text-transform:uppercase;letter-spacing:.06em;margin-right:2px}" +
   ".tz-dg-lvl{min-width:26px;height:24px;padding:0 7px;border:1px solid #2E3546;border-radius:7px;background:none;color:var(--soft);font:600 11.5px var(--sans);cursor:pointer}" +
   ".tz-dg-lvl.on{border-color:var(--primary);color:var(--sel-text);background:rgba(124,140,255,.12)}.tz-dg-lvl:hover{color:#FFFFFF}.tz-dg-lvl.all{color:var(--light)}" +
-  ".tz-dg-guide{position:absolute;left:14px;bottom:14px;display:flex;gap:14px;flex-wrap:wrap;padding:8px 12px;border:1px solid var(--border);border-radius:10px;background:rgba(14,17,24,.82);font-size:12px;color:var(--mid);pointer-events:none}" +
+  ".tz-dg-guide{position:absolute;left:14px;bottom:14px;max-width:calc(100% - 28px);display:flex;gap:14px;flex-wrap:wrap;padding:8px 12px;border:1px solid var(--border);border-radius:10px;background:rgba(14,17,24,.82);font-size:12px;color:var(--mid);pointer-events:none}" +
   ".tz-dg-guide span{display:inline-flex;align-items:center;gap:7px}.tz-dg-guide i{display:inline-block;width:22px;height:0;border-top:2px dashed #7D8699}.tz-dg-guide i.tz-l-gold{border-top:2px solid #F5B94A;box-shadow:0 0 6px #F5B94A}" +
   ".tz-dg-brain{font:700 15px var(--sans);letter-spacing:.02em}.tz-dg-layer{font:600 10px var(--sans);letter-spacing:.08em;fill:#6E788C}" +
   ".tz-dg-type{font:700 9.5px var(--sans);letter-spacing:.07em}.tz-dg-name{font:500 12.5px var(--sans);fill:#E6EAF2}" +
@@ -1264,8 +1445,8 @@ export const TRACE_CSS =
   ".tz-dg-flow{stroke-dasharray:6 6;animation:tz-running 1.1s linear infinite}.tz-dg-flow.focus{stroke:#C7D4FF;opacity:1;stroke-width:1.8;marker-end:url(#tz-fl-light)}" +
   ".tz-dg-hop{stroke-dasharray:10 6;animation:tz-running .9s linear infinite}.tz-dg-hop.focus{stroke-width:3}" +
   "@keyframes tz-running{to{stroke-dashoffset:-24}}@media (prefers-reduced-motion:reduce){.tz-dg-flow,.tz-dg-hop{animation:none}}" +
-  ".tz-dg-rot text{font:600 11px var(--sans);fill:#F5D08A}" +
-  ".tz-dg-flow.tz-dg-via{stroke-dasharray:2 5}.tz-dg-guide i.tz-l-via{border-top:2px dotted #7D8699}.tz-dg-chip{font:700 10px var(--sans);fill:#9AA4B8}" +
+  ".tz-dg-rot{pointer-events:none}.tz-dg-rot text{font:600 11px var(--sans);fill:#F5D08A}" +
+  ".tz-dg-hop.tz-dg-maybe{stroke-dasharray:2 6}.tz-dg-guide i.tz-l-maybe{border-top:2px dotted #F5B94A}.tz-dg-flow.tz-dg-via{stroke-dasharray:2 5}.tz-dg-guide i.tz-l-via{border-top:2px dotted #7D8699}.tz-dg-chip{font:700 10px var(--sans);fill:#9AA4B8}" +
   ".tz-hov .tz-dg-flow:not(.focus),.tz-hov .tz-dg-hop:not(.focus){opacity:.12}.tz-dg-n.off{opacity:.3}.tz-dg-n{transition:opacity .15s}" +
   ".tz-card{display:flex;flex-direction:column;gap:8px;border-width:1px;border-style:solid}.tz-card-head{display:flex;align-items:center;gap:8px}" +
   ".tz-fi-type{font:700 10.5px var(--sans);letter-spacing:.08em;text-transform:uppercase}.tz-close{margin-left:auto;border:0;background:transparent;color:var(--soft);font-size:18px;cursor:pointer;line-height:1}" +
@@ -1274,24 +1455,25 @@ export const TRACE_CSS =
   ".tz-sec{margin:6px 0 0;padding-top:8px;border-top:1px solid var(--border);font:700 10.5px var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--soft)}" +
   ".tz-pl{margin-top:4px}.tz-pl>summary{cursor:pointer;color:var(--mid);font-size:12px}.tz-pl[open]>summary{margin-bottom:4px}" +
   ".tz-links{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px}.tz-cnx{font-size:12.5px;color:var(--light)}.tz-cnx b{font-weight:600}" +
-  ".tz-fx{display:grid;grid-template-columns:96px 1fr;gap:8px;font-size:12.5px;align-items:baseline}.tz-fx-et{color:var(--soft);font-size:11.5px}.tz-fx-v{min-width:0;color:var(--light);word-break:break-word}" +
-  ".tz-fx-v code{font:400 11.5px ui-monospace,SFMono-Regular,Menlo,monospace}.tz-fx-v .chip{margin:0 4px 4px 0;max-width:100%;word-break:normal}.tz-fx-v button.chip{display:inline-block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:28px}.tz-goto{cursor:pointer;background:transparent;font:inherit}" +
+  ".tz-fx{display:grid;grid-template-columns:96px minmax(0,1fr);gap:8px;font-size:12.5px;align-items:baseline}.tz-fx-et{color:var(--soft);font-size:11.5px}.tz-fx-v{min-width:0;color:var(--light);overflow-wrap:anywhere}" +
+  ".tz-fx-v code{font:400 11.5px ui-monospace,SFMono-Regular,Menlo,monospace}.tz-fx-v .chip{margin:0 4px 4px 0;max-width:calc(100% - 4px);overflow-wrap:anywhere}.tz-fx-v button.chip{display:inline-block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:28px}.tz-goto{cursor:pointer;background:transparent;font:inherit}" +
   ".tz-missing{color:var(--soft);font-style:italic}.tz-ok{color:#5EDBB0}.tz-more{color:var(--soft);font-size:11.5px}" +
   ".tz-ul,.tz-ol{margin:4px 0 0;padding-left:16px}.tz-ul li,.tz-ol li{margin:2px 0}" +
-  ".tz-fx-width{grid-template-columns:1fr;gap:4px}.tz-table td,.tz-table th{word-break:normal;white-space:nowrap}.tz-table td:first-child{white-space:normal;overflow-wrap:anywhere}" +
+  ".tz-fx-width{grid-template-columns:minmax(0,1fr);gap:4px}" +
+  // A long type (an enum, a union) wraps inside its cell: the table never grows wider than the card. Only the headings and the two ticks stay in one line.
+  ".tz-table td{overflow-wrap:anywhere;vertical-align:top}.tz-table th,.tz-table td:nth-last-child(-n+2){white-space:nowrap;overflow-wrap:normal}.tz-table th:first-child{width:36%}.tz-table th:nth-last-child(-n+2){width:1%}" +
   ".tz-mini{padding:1px 7px;font-size:10.5px;margin-left:4px}" +
   ".tz-table{border-collapse:collapse;font-size:11.5px;width:100%}.tz-table th{color:var(--soft);font-weight:500;text-align:left}.tz-table td,.tz-table th{padding:2px 6px 2px 0;border-bottom:1px solid var(--border)}" +
   ".tz-table tr.tz-touches td{background:rgba(245,185,74,.10);color:#FFFFFF}.tz-table tr.tz-touches td:first-child{box-shadow:inset 2px 0 0 #F5B94A;padding-left:6px}" +
   ".tz-use{display:inline-block;margin:0 4px 0 0;padding:0 6px;border:1px solid;border-radius:9px;font:600 10px var(--sans);letter-spacing:.04em}.tz-use.writes{color:#F5B94A;border-color:#F5B94A}.tz-use.reads{color:#8FD3FF;border-color:#8FD3FF}" +
-  ".tz-table td.tz-chaincell{white-space:normal}.tz-qn{display:inline-flex;gap:3px;margin-left:4px;vertical-align:middle}.tz-num{display:inline-block;min-width:15px;padding:0 3px;border-radius:7px;background:#232A3A;color:#C9D1E0;font:600 10px/15px var(--sans);text-align:center}.tz-filter .tz-num{margin-right:5px}" +
+  ".tz-qn{display:inline-flex;flex-wrap:wrap;gap:3px;margin-left:4px;vertical-align:middle}.tz-num{display:inline-block;min-width:15px;padding:0 3px;border-radius:7px;background:#232A3A;color:#C9D1E0;font:600 10px/15px var(--sans);text-align:center}.tz-filter .tz-num{margin-right:5px}" +
   ".tz-filters{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 8px}.tz-filter{cursor:pointer;font-size:11px}.tz-filter.on{border-color:#FFE08A;color:#FFE08A}" +
   ".tz-tbl{border:1px solid;border-radius:10px;padding:9px 10px 6px;margin:0 0 10px;background:#121621}" +
   ".tz-tbl-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:6px}.tz-tbl-type{font:700 10px var(--sans);letter-spacing:.08em;text-transform:uppercase}" +
-  ".tz-tbl-name{border:0;background:none;padding:0;color:#FFFFFF;font:600 14px var(--sans);cursor:pointer}button.tz-tbl-name:hover{text-decoration:underline}.tz-tbl-n{margin-left:auto;color:var(--soft);font-size:11.5px}" +
+  ".tz-tbl-name{min-width:0;text-align:left;overflow-wrap:anywhere;border:0;background:none;padding:0;color:#FFFFFF;font:600 14px var(--sans);cursor:pointer}button.tz-tbl-name:hover{text-decoration:underline}.tz-tbl-n{margin-left:auto;color:var(--soft);font-size:11.5px}" +
   ".tz-gap-cols{margin-top:6px;color:var(--soft)}.tz-who>div{margin:0 0 4px}.tz-who small{color:var(--soft)}" +
   ".tz-request{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.tz-request .lbl{width:100%}" +
-  ".tz-pre{max-height:340px;overflow:auto;margin:0;padding:8px;border:1px solid var(--border);border-radius:8px;background:#0B0E14;font:400 11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre}" +
-  ".tz-ln{display:inline-block;width:38px;color:#566074;user-select:none}.tz-ln.on{color:#FFE08A}" +
+  ".tz-code{margin:10px 0 4px;min-width:0}.tz-code .ch-bx{margin:0}.tz-blank{margin:10px 0 0;padding:8px 10px;border-left:2px solid var(--bad);background:var(--bad-bg);font-size:13px}.tz-blank b{color:var(--bad)}" +
   // Badges (what it calls if it fails) and the endpoint's wrapper strip (dec. 258).
   ".tz-dg-strip{font:600 9.5px var(--sans);pointer-events:none}.tz-dg-pz{cursor:pointer}.tz-dg-pz:hover .tz-dg-pz-bg,.tz-dg-pz.focus .tz-dg-pz-bg{fill:#232A3A;stroke-width:1.8}" +
   ".tz-dg-pz.focus .tz-dg-strip{fill:#FFFFFF}.tz-dg-more{cursor:help}" +

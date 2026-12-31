@@ -573,6 +573,9 @@
       "start": "svc-api:GET:/health",
       "steps": [
         {
+          "answers": [
+            "gives a fixed value (L2) and answers whoever called"
+          ],
           "depth": 1,
           "ev": "repo-api:app/controllers/health_controller.rb#L2",
           "layer": "entry",

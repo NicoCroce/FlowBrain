@@ -63,6 +63,20 @@ describe("what an extractor contributes comes out with extractor origin", () => 
   });
 });
 
+describe("an extractor says what an endpoint receives and returns", () => {
+  it("with its fields or with the name of a type, and the contract carries them", async () => {
+    const { repo, brain } = await mount();
+    await extractorInLine(brain, {
+      symbols: [{ file: "app/main.py", name: "create_item", type: "function", line: 8, end: 10 }],
+      endpoints: [{ method: "POST", path: "/items", file: "app/main.py", line: 7, handler: { file: "app/main.py", symbol: "create_item" }, request: { sku: "string", "note?": "string" }, response: "Item" }],
+    });
+    const r = await index(repo, brain, { repo: REPO, extractors: { approve: true } });
+    const c = r.contracts.find((x) => x.svc === "svc-inventory")!;
+    expect(c.endpoints[0]).toMatchObject({ request: "POST /items:request", response: "Item" });
+    expect(c.types["POST /items:request"]).toEqual({ sku: "string", "note?": "string" });
+  });
+});
+
 describe("the citation must say what it asserts", () => {
   it("a blank line or one that does not name the symbol, the route, what is called, the table or the wrapper is rejected with the reason", async () => {
     const { repo, brain } = await mount();

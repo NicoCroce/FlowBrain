@@ -36,7 +36,10 @@ Grafo de conocimiento de un sistema de software, hecho para que un agente de có
 | Qué ejecuta un endpoint, paso a paso | `walk` | `flowbrain flow "POST /x"` |
 | Qué se rompe si cambio esto (y de qué depende) | `impact` | `flowbrain impact <pieza>` |
 | Qué tan riesgoso es este diff | `risk` | `git diff \| flowbrain risk --diff -` |
+| Qué alcanza mi PR y qué otros PRs abiertos tocan lo mismo | (terminal y GitHub Action) | `flowbrain pr` |
 | Quién llama a este método | `who_calls` | `flowbrain callers <Clase.metodo>` |
+| Cómo se relacionan dos piezas, salto por salto | `path` | `flowbrain path <desde> <hasta>` |
+| Qué capa depende de cuál, quién rompe las reglas del proyecto, ciclos de imports y archivos más usados | `architecture` | `flowbrain architecture [--check]` |
 | Por dónde viaja un dato entre servicios | `trace` | `flowbrain trace --from <x>` |
 | Qué recibe y devuelve un endpoint | `contract_of` | `flowbrain contract <nodo>` |
 | Llamadas sin endpoint y endpoints sin uso | `drift` | `flowbrain drift` |
@@ -49,6 +52,8 @@ Grafo de conocimiento de un sistema de software, hecho para que un agente de có
 | Buscar un nodo / recorrer el grafo | `find_node`, `walk_graph` | `flowbrain search`, `flowbrain traverse` |
 
 El impacto sigue la dirección de las relaciones (una tabla → los métodos y endpoints que la usan → las pantallas y funcionalidades que los llaman) y cruza de cerebro en cerebro, sin tope de saltos: cambiar una tabla de un servicio en Go (leído con un extractor) llega a la pantalla del front en Vue que, pasando por una API en Python, termina escribiendo en ella. Las respuestas grandes llegan por páginas (`budget_tokens`, 20.000 tokens por página por defecto): no se pierde nada y la primera dice cuántas hay.
+
+Lo que el agente busca y no encuentra puede enseñarle tus palabras al grafo. `flowbrain searches on` guarda esas búsquedas de este proyecto (apagado por defecto, solo en tu máquina, nunca en el repo). Cuando el agente abre una pieza justo después de una, `flowbrain status` propone esa palabra como otro nombre de la pieza («reembolso» → Refunds), y `flowbrain searches accept <texto>` la escribe en su página. Nada se vuelve alias por su cuenta.
 
 ### Qué recibe cada lenguaje
 
@@ -95,7 +100,13 @@ flowbrain
 
 En un proyecto sin configurar arranca un asistente que hace todo en orden: prepara la máquina, te muestra los subrepositorios que encontró (con su tecnología) para que elijas cuáles entran y cómo se agrupan, indexa, conecta el MCP y ofrece el análisis completo con el agente que elijas (Claude Code, Codex, OpenCode, u otro: te da el pedido para pegarlo). Si lo cortás, la próxima vez sigue desde el primer paso pendiente. Ya configurado, abre un menú en la terminal (flechas y Enter, o el número) con lo que se puede hacer ahí: configurar el proyecto (detecta los subrepositorios y arma los cerebros), analizarlo completo con el agente que elijas, reindexar, abrir el visor, ver el estado, conectar el MCP a un agente y actualizar FlowBrain. Las opciones dependen del estado: sin `.flowbrain/`, lo primero es configurarlo. Cada opción corre los mismos comandos que se pueden escribir a mano.
 
+Si preferís una ventana, **`flowbrain app`** abre `http://localhost:4770` con todos tus proyectos: importás, cambiás de uno a otro y hacés lo mismo que en el menú. El análisis completo se abre en una consola.
+
 Volver a correr `flowbrain install` actualiza. Detalle completo, instalación a mano y CI en [docs/INSTALACION.md](https://github.com/NicoCroce/FlowBrain/blob/main/docs/INSTALACION.md).
+
+### En cada PR
+
+Una GitHub Action deja un comentario en cada PR, que se actualiza con cada push: qué alcanza y qué otros PRs abiertos tocan el mismo código (git no los puede unir, los dos cambian una función, o uno cambia algo que el otro usa). Nunca hace fallar un PR por eso. Cómo configurarla, también para Bitbucket, en [docs/INSTALACION.md](https://github.com/NicoCroce/FlowBrain/blob/main/docs/INSTALACION.md#en-cada-pr-github-action).
 
 ## Cómo se completa un proyecto
 
@@ -120,7 +131,7 @@ Todo lo que el modelo escribe queda en `.flowbrain/`, legible y versionable junt
 | `packages/indexer` | Borradores de páginas a partir del código |
 | `packages/mcp` | Servidor MCP |
 | `packages/hooks` | Hooks de Claude Code (contexto en cada prompt, notas al cerrar la sesión) |
-| `packages/viewer` | Visor HTML: catálogo, pantallas, trazas, especificaciones, sin asociar, impacto, contratos (deriva y paridad), fidelidad y mapa 3D |
+| `packages/viewer` | Visor HTML: catálogo, pantallas, trazas, especificaciones, sin asociar, impacto, contratos (cada endpoint con su entrada, salida, código y deriva), fidelidad y mapa 3D |
 | `packages/cli` | Comando `flowbrain` y las guías de los comandos para el modelo |
 | `packages/flowbrain` | Paquete npm publicable (un solo archivo armado con esbuild) |
 
@@ -181,6 +192,7 @@ pnpm install
 pnpm typecheck
 pnpm test
 pnpm bench          # precisión y recall contra fixtures/bench; falla si baja un número
+pnpm bench:agent <preguntas.yaml> # el mismo agente con y sin FlowBrain; gasta plata, solo con --spend
 pnpm build          # packages/flowbrain/dist/flowbrain.mjs
 pnpm flowbrain help # la CLI desde el código, sin armar
 ```

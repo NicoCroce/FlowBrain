@@ -35,7 +35,7 @@ export const preferencesFile = (env: NodeJS.ProcessEnv, platform: NodeJS.Platfor
   return base ? join(base, "flowbrain/config.json") : null;
 };
 
-async function readPreferences(env: NodeJS.ProcessEnv): Promise<Record<string, unknown>> {
+export async function readPreferences(env: NodeJS.ProcessEnv): Promise<Record<string, unknown>> {
   const file = preferencesFile(env);
   if (!file) return {};
   try {
@@ -47,12 +47,14 @@ async function readPreferences(env: NodeJS.ProcessEnv): Promise<Record<string, u
 }
 
 /** Stores the language chosen in the menu. Returns the file, or `null` if there is nowhere to store it. */
-export async function saveLocale(env: NodeJS.ProcessEnv, i: Locale): Promise<string | null> {
+export const saveLocale = (env: NodeJS.ProcessEnv, i: Locale): Promise<string | null> => savePreference(env, { lang: i });
+
+export async function savePreference(env: NodeJS.ProcessEnv, own: Record<string, unknown>): Promise<string | null> {
   const file = preferencesFile(env);
   if (!file) return null;
   const prefs = await readPreferences(env);
   await mkdir(dirname(file), { recursive: true });
-  await writeAtomic(file, JSON.stringify({ ...prefs, lang: i }, null, 2) + "\n");
+  await writeAtomic(file, JSON.stringify({ ...prefs, ...own }, null, 2) + "\n");
   return file;
 }
 

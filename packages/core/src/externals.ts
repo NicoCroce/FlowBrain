@@ -82,8 +82,22 @@ export function extractionExternals(contents: string[]): ExtractedExternal[] {
  *   whose variable chooses between components draws each of them (dec. 334).
  * - 14: the test folders of .NET and Swift (`Shop.Tests/`, `Tests/`) and RSpec's `spec/` are tests, not product, and the
  *   report of each repo says how its tests run (dec. 343).
+ * - 15: what each endpoint receives and returns, read from its validation schemas and its handler, with the nested
+ *   objects and the validations of each field (dec. 370), and the calls of a tRPC client with what each hook sends and
+ *   gives (dec. 371).
+ * - 16: the code that only serves the tests (it imports a test runner, or a runner's configuration names it as its setup)
+ *   no longer counts as the system's calls, wherever it lives (dec. 381).
+ * - 17: why the code is like that, in the words of its comments (`reasons`, dec. 396), and each import with its
+ *   line, whether it only brings types and which file it really reaches (`imported`, dec. 398).
+ * - 18: the HTTP calls of Python, Go, Java, Kotlin, C# and Ruby whose URL does not name a host (its base comes from the
+ *   environment): they were dropped without a notice (dec. 417).
+ * - 19: where a method clears a cookie or ends the session (`answers`): a logout that does only that ends there (dec. 419).
+ * - 20: the endpoints that answer with what the back end already has: an environment variable, a fixed value (dec. 421).
+ * - 21: the methods nobody wrote yet, that only fail saying so (`unfinished`, dec. 422).
+ * - 22: the test cases whose name is not on the line they start (a table before it, `it.each([…])(name)`, or a long name on
+ *   the line below), which were missing (dec. 432).
  */
-export const INDEX_VERSION = 14;
+export const INDEX_VERSION = 22;
 /** The version of an already-read `_build/files/<repo>.json`. */
 export const indexVersion = (j: { version?: unknown } | null | undefined) => (typeof j?.version === "number" ? j.version : 1);
 

@@ -48,7 +48,7 @@ export const CHANGES_MAP_JS = String.raw`
     var title = function (k) { return k === "" ? L("Changed code in no use case", "Código que cambia sin caso de uso") : h.caseTitle(caseOf[k]); };
     if (list) list.innerHTML = '<h3 class="ch-mlh">' + L("Use cases", "Casos de uso") + ' <span class="ch-soft">' + num(ids.length - (read[""] ? 1 : 0)) + "</span></h3>" + ids.map(function (k) {
       var x = caseOf[k], m = x ? missing(x) : 0, on = k === id;
-      var note = !x ? ["ch-mid", pl(read[""].paths.length, "path", "paths", "camino", "caminos")] : m ? ["ch-tbad", pl(m, "rule with no test", "rules with no test", "regla sin test", "reglas sin test")] : ["ch-tok", L("With tests", "Con test")];
+      var note = !x ? ["ch-mid", pl(read[""].paths.length, "path", "paths", "camino", "caminos")] : m ? ["ch-tatt", pl(m, "rule with no test", "rules with no test", "regla sin test", "reglas sin test")] : ["ch-tok", L("With tests", "Con test")];
       return '<button type="button" class="ch-mcase' + (on ? " on" : "") + '" aria-pressed="' + on + '" data-a="mapcase" data-k="' + esc(k) + '" data-f="mc-' + esc(k) + '"' + (x ? ' title="' + esc(x.feature.name) + '"' : "") + "><span>" + esc(title(k)) + '</span><i class="' + note[0] + '">' + note[1] + "</i>" + (x && alteredOf(x, x.rules) ? '<i class="ch-twarn">' + alteredText(alteredOf(x, x.rules)) + "</i>" : "") + "</button>";
     }).join("");
 
@@ -78,7 +78,7 @@ export const CHANGES_MAP_JS = String.raw`
       if (!rs.length) return "";
       var no = rs.filter(function (r) { return r.missing; }).length, failed = rs.some(function (r) { return r.tests.some(function (t) { return t.result === "failed"; }); });
       var t = pl(rs.length, "rule", "rules", "regla", "reglas") + " · " + (failed ? L("a test fails", "un test falla") : no ? (no === rs.length ? L("no test", "sin test") : L(num(no) + " with no test", num(no) + " sin test")) : L("with tests", "con test"));
-      return '<span class="t ' + (no || failed ? "ch-tbad" : "ch-tok") + '">' + t + "</span>" + (alteredOf(c, rs) ? '<span class="t ch-twarn">' + alteredText(alteredOf(c, rs)) + "</span>" : "");
+      return '<span class="t ' + (failed ? "ch-tbad" : no ? "ch-tatt" : "ch-tok") + '">' + t + "</span>" + (alteredOf(c, rs) ? '<span class="t ch-twarn">' + alteredText(alteredOf(c, rs)) + "</span>" : "");
     }
     var drawn = 0;
     function stepHtml(s, second) {
@@ -137,7 +137,7 @@ export const CHANGES_MAP_JS = String.raw`
 
     var ruleLine = function (r) {
       var failed = r.tests.some(function (t) { return t.result === "failed"; });
-      var st = failed ? ["ch-bad", L("A test fails", "Un test falla")] : r.missing ? ["ch-bad", L("No test", "Sin test")] : r.manual ? ["", L("By hand", "A mano")] : ["ch-ok", L("With a test", "Con test")];
+      var st = failed ? ["ch-bad", L("A test fails", "Un test falla")] : r.missing ? ["ch-att", L("Untested", "Sin test")] : r.manual ? ["", L("By hand", "A mano")] : ["ch-ok", L("With a test", "Con test")];
       return '<div class="ch-mrule"><span class="ch-chip ' + st[0] + '">' + st[1] + "</span>" + (c && alteredIn(c, r).length ? '<a class="ch-chip ch-att" href="' + esc(h.href("tests", { show: "altered" })) + '">' + L("Its existing test changes", "Cambia un test que ya tenía") + "</a>" : "") + "<p>" + esc(r.text) + "</p></div>";
     };
     if (main) {

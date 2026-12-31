@@ -1,14 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { createContext, parity, parityBetween, type Graph, type GraphEdge, type GraphNode } from "@flowbrain/core";
+import type { Graph, GraphEdge, GraphNode } from "@flowbrain/core";
 import { brainsData } from "../src/brains.js";
-import { viewerData, viewerDrift } from "../src/viewer.js";
+import { viewerData, viewerDrift, type ViewerContract } from "../src/viewer.js";
 import { CONTRACTS_JS } from "../src/viewer-contracts.js";
 import { FILTERS_JS } from "../src/viewer-filters.js";
+import { SCHEMA_JS } from "../src/viewer-schema.js";
 
-/** The Contracts screen with a minimal DOM. Parity is computed on the page: here it is checked that it matches the engine. */
+/** The Contracts screen (the catalog of endpoints, dec. 370) with a minimal DOM. */
 type Listener = (ev: { target: Record<string, unknown> }) => void;
-interface ParityJs { between: boolean; endpoints: { old: number; new: number; migrated: number; missing: string[]; onlyInNew: string[]; differ: unknown[] }; unmigratedTables: string[] }
-function mount(data: Record<string, unknown>, lang?: "es") {
+interface Schema { html(id: string): string; brief(id: string): string; unread(id: string): string[]; example(id: string, side: string): unknown }
+function mount(data: Record<string, unknown>, options: { lang?: "es"; at?: string } = {}) {
   const saved = new Map<string, string>();
   const sessionStorage = { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v) };
   const listeners: Record<string, Listener[]> = {};
@@ -16,20 +17,26 @@ function mount(data: Record<string, unknown>, lang?: "es") {
   const byId: Record<string, { n: string }> = {};
   for (const n of (data["nodes"] as Array<{ id: string; n: string }> | undefined) ?? []) byId[n.id] = n;
   const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const window = { viewerBrain: { D: data, byId: byId, esc }, filtersBrain: null as unknown, contractsBrain: null as null | { show(): void; parity(v: string, n: string): ParityJs }, brainI18n: lang ? { lang } : undefined };
+  const window = { viewerBrain: { D: data, byId: byId, esc }, filtersBrain: null as unknown, schemaBrain: null as null | Schema, contractsBrain: null as null | { show(id?: string): boolean }, brainI18n: options.lang ? { lang: options.lang } : undefined };
   const document = { getElementById: (id: string) => (id === "contracts" ? root : null) };
   new Function("window", "document", "sessionStorage", FILTERS_JS)(window, document, sessionStorage);
+  new Function("window", SCHEMA_JS)(window);
   new Function("window", "document", "sessionStorage", CONTRACTS_JS)(window, document, sessionStorage);
-  window.contractsBrain!.show();
+  window.contractsBrain!.show(options.at);
   const fire = (kind: string, target: Record<string, unknown>) => (listeners[kind] ?? []).forEach((f) => f({ target }));
   const button = (attrs: Record<string, string>) => ({ closest: () => ({ getAttribute: (k: string) => attrs[k] ?? null, hasAttribute: (k: string) => k in attrs }) });
+  const touch = (attrs: Record<string, string>) => fire("click", button(attrs));
   return {
     page: () => root.innerHTML,
-    parity: window.contractsBrain!.parity,
-    touch: (attrs: Record<string, string>) => fire("click", button(attrs)),
+    schema: window.schemaBrain!,
+    touch,
+    open: (id: string) => touch({ "data-action": "ep", "data-k": id }),
+    group: (g: string) => touch({ "data-fl": "ct", "data-group": g }),
     change: (id: string, value: string) => fire("change", { id, value }),
     write: (value: string) => fire("input", { id: "ct-q", value }),
     figures: () => [...root.innerHTML.matchAll(/<div class="fd-figure[^"]*"[^>]*><b[^>]*>([^<]+)<\/b><span>([^<]+)</g)].map((m) => `${m[1]} ${m[2]}`),
+    rows: () => [...root.innerHTML.matchAll(/<span class="ct-m">([^<]+)<\/span><code>([^<]+)</g)].map((m) => `${m[1]} ${m[2]}`),
+    groups: () => [...root.innerHTML.matchAll(/<section class="ct-dom"><button[^>]*><span>. <b>([^<]+)</g)].map((m) => m[1]),
   };
 }
 
@@ -47,10 +54,9 @@ const graph: Graph = {
     edge("svc-nuevo:POST:/api/turnos", "writes_to", "table-turno"),
   ],
 };
-const side = (svc: string, rename = false): Graph => {
+const side = (svc: string): Graph => {
   const ids = new Set([svc, "table-turno", "table-auditoria", ...eps.filter((e) => e.id.startsWith(`${svc}:`)).map((e) => e.id)]);
-  const g: Graph = { version: 1, nodes: graph.nodes.filter((n) => ids.has(n.id)), edges: graph.edges.filter((e) => ids.has(e.from) && ids.has(e.to)) };
-  return rename ? (JSON.parse(JSON.stringify(g).replaceAll("table-turno", "table-Tur_no")) as Graph) : g;
+  return { version: 1, nodes: graph.nodes.filter((n) => ids.has(n.id)), edges: graph.edges.filter((e) => ids.has(e.from) && ids.has(e.to)) };
 };
 const drift = {
   callsWithoutEndpoint: [{ from: "svc-viejo", call: "GET ${api}/stock", ev: "repo-a:src/api.ts#L9", existsWithOtherMethod: ["svc-nuevo:POST:/api/turnos"] }],
@@ -60,144 +66,210 @@ const drift = {
   notices: ["svc-viejo no tiene consumidores indexados: no se puede decir qué endpoints suyos no se usan"],
 };
 
-describe("Contracts screen: parity", () => {
-  it("it matches the engine, within a single brain", () => {
-    const v = mount(viewerData(graph));
-    const js = v.parity("svc-viejo", "svc-nuevo"), engine = parity(createContext(graph, [], new Map()), { old: "svc-viejo", new: "svc-nuevo" });
-    expect([js.endpoints.old, js.endpoints.new, js.endpoints.migrated]).toEqual([engine.endpoints.total.old, engine.endpoints.total.new, engine.endpoints.total.migrated]);
-    expect(js.endpoints.missing).toEqual(engine.endpoints.missing);
-    expect(js.endpoints.onlyInNew).toEqual(engine.endpoints.onlyInNew);
-    expect(js.endpoints.differ).toEqual(engine.endpoints.differInTables);
-    expect(js.unmigratedTables).toEqual(engine.unmigratedTables);
-    expect(js.between).toBe(false);
+
+// A service with everything a contract can say.
+const shop: Graph = {
+  version: 1,
+  nodes: [
+    node("svc-shop", "svc"), node("svc-web", "svc"), node("feat-orders", "feat"), node("table-orders", "table"),
+    node("svc-web:screen:/checkout", "screen", { path: "/checkout" }),
+    node("svc-shop:POST:/api/orders", "endpoint", { method: "POST", path: "/api/orders", evidence: "repo-shop:src/orders.ts#L10", request: "POST /api/orders:request", response: "Order", declared_in: { request: "repo-shop:src/schemas.ts#L3" } }),
+    node("svc-shop:GET:/api/orders/{id}", "endpoint", { method: "GET", path: "/api/orders/{id}", evidence: "repo-shop:src/orders.ts#L30", request: null, response: "Order | null" }),
+    node("svc-shop:POST:/api/users/ping", "endpoint", { method: "POST", path: "/api/users/ping", evidence: "repo-shop:src/users.ts#L3", request: null, response: "void", no_input: true }),
+    node("svc-shop:POST:/api/users/upload", "endpoint", { method: "POST", path: "/api/users/upload", evidence: "repo-shop:src/users.ts#L9", request: null, response: null, declared_in: { request: "repo-shop:src/users.ts#L8" } }),
+  ],
+  edges: [
+    edge("svc-shop:POST:/api/orders", "implements", "feat-orders"),
+    edge("svc-shop:POST:/api/orders", "writes_to", "table-orders"),
+    { ...edge("svc-web:screen:/checkout", "calls", "svc-shop"), endpoint: "svc-shop:POST:/api/orders", evidence: "repo-web:src/useOrder.ts#L5" },
+  ],
+};
+const contract: ViewerContract = {
+  svc: "svc-shop",
+  types: {
+    "POST /api/orders:request": { email: "string", "note?": "string", kind: '"gift" | "sale"', lines: "Line[]", "tags?": "string[] | undefined" },
+    Line: { sku: "string", quantity: "number", parent: "Line | null" },
+    Order: { id: "string", total: "number", paidAt: "Date | null", lines: "Line[]" },
+  },
+  rules: { "POST /api/orders:request": { email: ["email"], lines: ["min 1"] }, Line: { quantity: ["int", "min 2"] } },
+};
+const shopData = () => viewerData(shop, [], undefined, { ...drift, callsWithoutEndpoint: [], endpointsWithoutDetectedCalls: [], indexedConsumers: { "svc-shop": ["svc-web"] }, notices: [] }, null, [contract]);
+const POST = "svc-shop:POST:/api/orders";
+
+describe("Contracts: what an endpoint receives and returns", () => {
+  it("each row says it in one line; a shape with no name of its own is read by its fields", () => {
+    const { schema } = mount(shopData());
+    expect(schema.brief(POST)).toBe("{ email, note, kind +2 } → Order");
+    expect(schema.brief("svc-shop:GET:/api/orders/{id}")).toBe("— → Order | null");
+    expect(schema.brief("svc-shop:POST:/api/users/ping")).toBe("— → —");
+    expect(schema.brief("svc-shop:POST:/api/users/upload")).toBe("? → ?");
   });
 
-  it("and across brains, with the same table under another id in each", () => {
-    const gv = side("svc-viejo"), gn = side("svc-nuevo", true);
-    const v = mount(brainsData([{ name: "legado", unreviewed: false, graph: gv, features: [] }, { name: "back", unreviewed: false, graph: gn, features: [] }], [], []));
-    const js = v.parity("legado/svc-viejo", "back/svc-nuevo");
-    const engine = parityBetween({ ctx: createContext(gv, [], new Map()), svc: "svc-viejo", brain: "legado" }, { ctx: createContext(gn, [], new Map()), svc: "svc-nuevo", brain: "back" });
-    expect(js.between).toBe(true);
-    expect(js.endpoints.missing).toEqual(engine.endpoints.missing.map((id) => `legado/${id}`));
-    expect(js.endpoints.onlyInNew).toEqual(engine.endpoints.onlyInNew.map((id) => `back/${id}`));
-    // `tabla-turno` and `tabla-Tur_no` are the same: the only thing that differs is the audit.
-    expect(js.endpoints.differ).toEqual([{ old: "legado/svc-viejo:POST:/turnos", new: "back/svc-nuevo:POST:/api/turnos", onlyOld: ["writes_to legado/table-auditoria"], onlyNew: [] }]);
-    expect(js.unmigratedTables).toEqual(["legado/table-auditoria"]);
-    expect(engine.unmigratedTables).toEqual(["table-auditoria"]);
+  it("the example follows the types and their validations, and a type that contains itself stops", () => {
+    const { schema } = mount(shopData());
+    expect(schema.example(POST, "request")).toEqual({ email: "name@example.com", note: "string", kind: "gift", lines: [{ sku: "string", quantity: 2, parent: {} }], tags: ["string"] });
+    expect(schema.example(POST, "response")).toMatchObject({ id: "string", total: 1, paidAt: "2026-01-31T12:00:00.000Z" });
   });
 
-  it("the two services are chosen and it shows what is missing, what is extra and where the tables change", () => {
-    const v = mount(viewerData(graph));
-    v.touch({ "data-tab": "parity" });
-    expect(v.page()).toContain("Choose both services");
-    expect(v.page()).toContain('<option value="svc-viejo">svc-viejo (4 endpoints)</option>');
-    v.change("ct-old", "svc-viejo");
-    v.change("ct-new", "svc-viejo");
-    expect(v.page()).toContain("You chose the same service on both sides");
-    v.change("ct-new", "svc-nuevo");
-    expect(v.figures()).toEqual(["3 of 4 endpoints already on the other side (75 %)", "1 not migrated yet", "1 only in the new one", "1 migrated but touching different tables"]);
-    expect(v.page()).toContain("<code>DELETE /turnos/{id}</code>");
-    expect(v.page()).toContain("Only the old one writes to <code>table-auditoria</code>");
-    expect(v.page()).toContain("Tables the new one doesn't touch yet <small>1</small>");
-    // Without screens on either side, that block is not shown.
-    expect(v.page()).not.toContain("<h2>Pantallas</h2>");
-    v.touch({ "data-action": "invert" });
-    expect(v.figures()[0]).toBe("3 of 4 endpoints already on the other side (75 %)");
-    expect(v.page()).toContain("<code>GET /api/salud</code>");
+  it("the table has every field, the nested ones, what is optional and what validates it", () => {
+    const h = mount(shopData()).schema.html(POST);
+    expect(h).toContain("<code>email</code></td><td><code>string</code></td><td><span class=\"req\">required</span></td><td><span>valid email</span>");
+    expect(h).toContain('<code>note</code></td><td><code>string</code></td><td><span class="opt">optional</span>');
+    expect(h).toContain("↳ quantity");
+    expect(h).toContain("<span>integer</span> · <span>min 2</span>");
+    expect(h).toContain("the same fields again");
+    expect(h).not.toContain("POST /api/orders:request");
+  });
+
+  it("nothing, not read and seen but not readable are three different things", () => {
+    const { schema } = mount(shopData());
+    expect(schema.html("svc-shop:POST:/api/users/ping")).toContain("Nothing: it takes no input.");
+    const upload = schema.html("svc-shop:POST:/api/users/upload");
+    expect(upload).toContain("Its schema is at <code>repo-shop:src/users.ts#L8</code>, but it is built in a way the index cannot read.");
+    expect(upload).toContain("Its handler does not say what it returns");
+    expect(schema.unread("svc-shop:POST:/api/users/upload")).toEqual(["request", "response"]);
+    // A GET with only its route parameter has its input read: the parameter.
+    expect(schema.unread("svc-shop:GET:/api/orders/{id}")).toEqual([]);
+    expect(schema.html("svc-shop:GET:/api/orders/{id}")).toContain("<h5>Path</h5>");
+  });
+});
+
+describe("Contracts screen: the catalog", () => {
+  it("the endpoints go by the domain of their route, without what all of them share, or by feature", () => {
+    const v = mount(shopData());
+    expect(v.groups()).toEqual(["orders", "users"]);
+    expect(v.rows()).toEqual(["POST /api/orders", "GET /api/orders/{id}", "POST /api/users/ping", "POST /api/users/upload"]);
+    expect(v.figures().slice(0, 2)).toEqual(["4 endpoints", "3 of 4 with input and output read"]);
+    v.touch({ "data-action": "by", "data-k": "feat" });
+    expect(v.groups()).toEqual(["feat-orders", "In no feature"]);
+  });
+
+  it("open, it goes from the feature and the screen that calls it to the table, with its code", () => {
+    const v = mount(shopData(), { at: POST });
+    const p = v.page();
+    expect(p).toContain('<a href="#/f/feat-orders">feat-orders</a>');
+    expect(p).toContain("useOrder.ts:5");
+    expect(p).toContain('screen <a href="#/p/svc-web%3Ascreen%3A%2Fcheckout">');
+    expect(p).toContain('<small>writes to</small> <a href="#/n/table-orders">');
+    expect(p).toContain("<dt>Handled at</dt>");
+    expect(p).toContain("<dt>Input schema</dt>");
+    v.open(POST);
+    expect(v.page()).not.toContain("<dt>Handled at</dt>");
+  });
+
+  it("it is searched by the name of a field, and what was not read is a filter", () => {
+    const v = mount(shopData());
+    v.write("quantity");
+    expect(v.rows()).toEqual(["POST /api/orders", "GET /api/orders/{id}"]);
     v.write("nada-que-coincida");
-    expect(v.page()).toContain("Nothing matches text “nada-que-coincida”.");
+    expect(v.page()).toContain("No endpoint matches text “nada-que-coincida”.");
+    v.write("");
+    v.group("unread");
+    expect(v.rows()).toEqual(["POST /api/users/upload"]);
+    expect(v.page()).toContain("Input and output not read");
+  });
+});
+
+describe("Contracts screen: the caller's side", () => {
+  const calls = { outdated: [], calls: [{ ev: "repo-web:src/useOrder.ts#L5", e: POST, router: "AppRouter", sends: { type: "x", shape: { email: "string", "note?": "unknown" } }, hook: { name: "useOrder", gives: { order: "$data", create: "$send" } } }] };
+  const withCalls = (c: typeof calls | { outdated: string[]; calls: [] }) => viewerData(shop, [], undefined, { ...drift, callsWithoutEndpoint: [], endpointsWithoutDetectedCalls: [], indexedConsumers: {}, notices: [], fields: { joinedCalls: 1, sameRouter: 1, compared: 0, noDifferences: 0, withDifferences: 0, notComparable: [] } }, null, c.outdated.length ? [] : [contract], c);
+
+  it("says what each hook sends and gives, and that tRPC shares the contract instead of \"not compared\"", () => {
+    const v = mount(withCalls(calls), { at: POST });
+    const p = v.page();
+    expect(p).toContain("Who uses it and how");
+    expect(p).toContain("typed with the server's router (<code>AppRouter</code>)");
+    expect(p).toContain("<code>useOrder</code>");
+    expect(p).toContain("<code>email</code> <small>string</small>, <code>note</code> <small>string</small> <small>optional</small>");
+    expect(p).toContain("<code>order</code> <small>what it returns</small>, <code>create</code> <small>the function that sends it</small>");
+    expect(v.figures()).toContain("1 calls with the contract shared through tRPC");
+    expect(v.figures().join()).not.toContain("Not compared");
+    v.write("useOrder");
+    expect(v.rows()).toEqual(["POST /api/orders"]);
   });
 
-  it("in Spanish: the usual texts", () => {
-    const v = mount(viewerData(graph), "es");
-    v.touch({ "data-tab": "parity" });
-    expect(v.page()).toContain("Elegí los dos servicios");
-    v.change("ct-old", "svc-viejo");
-    v.change("ct-new", "svc-nuevo");
-    expect(v.figures()).toEqual(["3 de 4 endpoints ya están del otro lado (75 %)", "1 faltan migrar", "1 solo en el nuevo", "1 migrados que tocan tablas distintas"]);
-    v.write("nada-que-coincida");
-    expect(v.page()).toContain("Ninguno coincide con texto «nada-que-coincida».");
-    expect(mount(viewerData(graph, [], undefined, drift), "es").figures()).toEqual(["1 llamadas que nadie atiende", "1 endpoints que nadie llama"]);
-  });
-
-  it("with a single service it says there is nothing to compare with", () => {
-    const v = mount(viewerData(side("svc-viejo")));
-    v.touch({ "data-tab": "parity" });
-    expect(v.page()).toContain("there's only one (svc-viejo)");
+  it("an index made by an older FlowBrain says so first: nothing is \"not read\"", () => {
+    const v = mount(withCalls({ outdated: ["repo-shop"], calls: [] }), { at: "svc-shop:POST:/api/users/upload" });
+    expect(v.page()).toContain("Reindex to see the contracts");
+    expect(v.page()).toContain("<code>repo-shop</code>");
+    expect(v.page()).toContain("this index was made by an older FlowBrain");
+    expect(v.page()).not.toContain("not read</span>");
+    expect(v.figures()).toContain("Reindex to see input and output");
   });
 });
 
 describe("Contracts screen: drift", () => {
-  it("it shows the calls nobody serves and the endpoints nobody calls, and what could not be measured", () => {
+  it("the calls nobody handles go first and the endpoints nobody calls carry their tag; what could not be measured is said", () => {
     const v = mount(viewerData(graph, [], undefined, drift));
-    expect(v.figures()).toEqual(["1 calls nobody handles", "1 endpoints nobody calls"]);
+    expect(v.figures()).toEqual(["8 endpoints", "0 of 8 with input and output read", "1 endpoints nobody calls", "1 calls nobody handles"]);
     const p = v.page();
     expect(p).toContain("<code>GET ${api}/stock</code> <small>from svc-viejo · <code>repo-a:src/api.ts#L9</code></small>");
     expect(p).toContain("Exists with another method: <code>POST /api/turnos</code>");
-    expect(p).toContain("svc-nuevo <small>called by svc-viejo</small>");
-    expect(p).toContain("<code>GET /api/salud</code>");
-    expect(p).toContain("Nothing indexed calls this service");
+    expect(p).toContain("Nothing indexed calls <strong>svc-viejo</strong>");
     expect(p).toContain("What couldn't be measured <small>1</small>");
     // A single brain did not cross with anyone: other brains are not mentioned.
     expect(p).not.toContain("another brain");
+    v.group("noCalls");
+    expect(v.rows()).toEqual(["GET /api/salud"]);
+    expect(v.page()).toContain("Nobody calls it");
   });
 
   it("an ambiguous call within the brain itself is shown with its candidates", () => {
     const amb = { ...drift, ambiguousCalls: [{ from: "svc-viejo", call: "GET ${api}/turnos/{id}", ev: "repo-a:src/api.ts#L20", candidates: ["svc-viejo:GET:/turnos", "svc-viejo:GET:/turnos/{id}"] }] };
-    const p = mount(viewerData(graph, [], undefined, amb)).page();
-    expect(p).toContain("<code>GET ${api}/turnos/{id}</code>");
-    expect(p).toContain("Candidates: <code>");
-    expect(p).toContain("/turnos/{id}</code>");
+    const v = mount(viewerData(graph, [], undefined, amb));
+    v.group("disputed");
+    expect(v.page()).toContain("<code>GET ${api}/turnos/{id}</code>");
+    expect(v.page()).toContain("Candidates: <code>");
   });
 
   it("with several brains, each its own drift: what another brain serves goes apart and the lack of communication is stated", () => {
     const front = { ...drift, callsWithoutEndpoint: [], connectedTo: ["back"], handledInOtherBrains: [{ brain: "back", calls: 7, endpoints: 3 }], serviceInternal: 2, disputedAcrossBrains: [{ from: "svc-viejo", call: "GET /x", ev: "repo-a:x.ts#L1", candidates: ["back/svc-a:GET:/x", "otro/svc-b:GET:/x"] }] };
-    const d = brainsData([{ name: "legado", unreviewed: false, graph: side("svc-viejo"), features: [], drift: front }, { name: "back", unreviewed: false, graph: side("svc-nuevo"), features: [], drift: { ...drift, connectedTo: [] } }], [], []);
-    expect((d.drift as Array<{ c: number }>).map((x) => x.c)).toEqual([0, 1]);
-    const v = mount(d);
-    // With no brain chosen, it adds both; the statistics compare them.
-    expect(v.figures()).toEqual(["1 calls nobody handles", "7 calls handled by another brain", "1 disputed between brains", "2 endpoints nobody calls"]);
-    expect(v.page()).toContain("<h2>By brain</h2>");
+    const v = mount(brainsData([{ name: "legado", unreviewed: false, graph: side("svc-viejo"), features: [], drift: front }, { name: "back", unreviewed: false, graph: side("svc-nuevo"), features: [], drift: { ...drift, connectedTo: [] } }], [], []));
+    expect(v.figures()).toEqual(["8 endpoints", "0 of 8 with input and output read", "1 endpoints nobody calls", "1 calls nobody handles", "7 calls handled by another brain"]);
     v.change("ct-brain", "0");
-    expect(v.figures()).toEqual(["0 calls nobody handles", "7 calls handled by another brain", "1 disputed between brains", "1 endpoints nobody calls"]);
+    expect(v.figures()).toEqual(["4 endpoints", "0 of 4 with input and output read", "0 endpoints nobody calls", "0 calls nobody handles", "7 calls handled by another brain"]);
     expect(v.page()).toContain("Cross-referenced with back");
     // Declared internal calls are not drift, and it says how many were left out.
     expect(v.page()).toContain("Neither do the 2 calls to the service's own server that <code>flowbrain.yaml</code> declares internal (<code>internas</code>).");
-    expect(v.page()).toContain("Every call with a route has something that handles it.");
     expect(v.page()).toContain("back <small>7 calls to 3 endpoints</small>");
     expect(v.page()).toContain("Candidates: <code>back/svc-a:GET:/x</code>, <code>otro/svc-b:GET:/x</code>");
+    v.group("noEndpoint");
+    expect(v.page()).toContain("Every call with a route has something that handles it.");
+    v.group("");
     v.change("ct-brain", "1");
     expect(v.page()).toContain("has no active communication with any other");
-    expect(v.figures()[0]).toBe("1 calls nobody handles");
   });
 
-  it("it shows the fields that do not match, with evidence from both sides, and what could not be compared", () => {
-    const withFields = {
-      ...drift,
-      fields: { joinedCalls: 3, compared: 2, noDifferences: 1, withDifferences: 1, notComparable: [{ side: "body", reason: "la llamada manda un tipo sin campos que comparar", calls: 1, types: ["FormData"] }] },
-      mismatchedFields: [{ call: "POST ${api}/turnos", ev: "repo-a:src/api.ts#L20", endpoint: "svc-nuevo:POST:/api/turnos", brain: "back", evEndpoint: "repo-b:src/turnos.ts#L8", body: { front: "NuevoTurno", back: "CrearTurno", requiredButNotSent: ["fecha"] }, response: { front: "Turno", back: "TurnoDto", differentName: ["horaInicio ↔ hora_inicio"] } }],
-    };
-    const v = mount(viewerData(graph, [], undefined, withFields));
-    expect(v.figures()).toContain("1 with mismatched fields");
+  const withFields = {
+    ...drift,
+    fields: { joinedCalls: 3, compared: 2, noDifferences: 1, withDifferences: 1, notComparable: [{ side: "body", reason: "la llamada manda un tipo sin campos que comparar", calls: 1, types: ["FormData"] }] },
+    mismatchedFields: [{ call: "POST ${api}/turnos", ev: "repo-a:src/api.ts#L20", endpoint: "svc-nuevo:POST:/api/turnos", evEndpoint: "repo-b:src/turnos.ts#L8", body: { front: "NuevoTurno", back: "CrearTurno", requiredButNotSent: ["fecha"] }, response: { front: "Turno", back: "TurnoDto", differentName: ["horaInicio ↔ hora_inicio"] } }],
+  };
+  it("the fields that do not match are on their endpoint, with the call they come from", () => {
+    const v = mount(viewerData(graph, [], undefined, withFields), { at: "svc-nuevo:POST:/api/turnos" });
+    expect(v.figures()).toContain("1 with mismatched fields, of 2 compared");
     const p = v.page();
-    expect(p).toContain("Mismatched fields <small>1</small>");
-    expect(p).toContain("<code>POST ${api}/turnos</code> <small>→ <code>back/POST /api/turnos</code> · call <code>repo-a:src/api.ts#L20</code> · handler <code>repo-b:src/turnos.ts#L8</code></small>");
+    expect(p).toContain("in the call from <code>repo-a:src/api.ts#L20</code>");
     expect(p).toContain("Body (<code>NuevoTurno</code> → <code>CrearTurno</code>): required but not sent: <code>fecha</code>");
     expect(p).toContain("different name: <code>horaInicio ↔ hora_inicio</code>");
     expect(p).toContain("Body: la llamada manda un tipo sin campos que comparar <small>1 call · <code>FormData</code></small>");
-    // A drift without the comparison (computed earlier) says so instead of showing an empty list.
-    expect(mount(viewerData(graph, [], undefined, drift)).page()).toContain("doesn't include the field comparison");
-    // An older index: it is told by an engine datum (`reposWithoutFields`, dec. 315), not the text of a notice, and it is read in
-    // the section in the viewer's language.
-    const old = { ...withFields, fields: { ...withFields.fields, reposWithoutFields: ["repo-a"] }, mismatchedFields: [] };
-    expect(mount(viewerData(graph, [], undefined, old)).page()).toMatch(/Mismatched fields <small>0<\/small><\/h3><\/summary><p class="notice">The index of repo-a is from before call fields were recorded/);
-    // A notice that speaks of call fields but not of an old index is no longer confused with one.
-    const otherNotice = { ...withFields, notices: ["the fields of calls coming from other brains are compared in the drift of the calling brain"] };
-    expect(mount(viewerData(graph, [], undefined, otherNotice)).page()).not.toContain("<p class=\"aviso\">the fields of calls coming from other brains");
+    v.group("fields");
+    expect(v.rows()).toEqual(["POST /api/turnos"]);
   });
 
-  it("without a code index it explains what is needed", () => {
+  it("with nothing compared it says so: it is not zero mismatches", () => {
+    const none = { ...withFields, fields: { ...withFields.fields, compared: 0, noDifferences: 0, withDifferences: 0, reposWithoutFields: ["repo-a"] }, mismatchedFields: [] };
+    const v = mount(viewerData(graph, [], undefined, none));
+    expect(v.figures()).toContain("Not compared the fields of 3 calls");
+    expect(v.figures().join()).not.toContain("mismatched");
+    expect(v.page()).toContain("The index of repo-a is from before call fields were recorded");
+  });
+
+  it("without a code index it explains what is needed, and in Spanish too", () => {
     expect(viewerDrift(undefined)).toBeNull();
     expect(mount(viewerData(graph)).page()).toContain("There's no code index");
+    const es = mount(viewerData(graph, [], undefined, drift), { lang: "es" });
+    expect(es.figures()).toEqual(["8 endpoints", "0 de 8 con entrada y salida leídas", "1 endpoints que nadie llama", "1 llamadas que nadie atiende"]);
+    expect(es.page()).toContain("Qué recibe y qué devuelve cada endpoint");
   });
 });

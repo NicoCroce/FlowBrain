@@ -16,7 +16,8 @@ import { writtenRules } from "./written.js";
 import { pairedPages, type PairedPages } from "./paired.js";
 import { failuresOf, reviewsOf, testsAltered, writeReviews } from "./existing.js";
 import { partsOf, type ChangePart, type ChangesReading, type ChangeTarget, type DiffReader } from "./target.js";
-import { describePlans, findCoverageFile, planAll, runAll, runTests, type AllTestsResult, type TestPlan, type TestResultsMap } from "./tests-run.js";
+import { installMissing } from "../node-install.js";
+import { describePlans, findCoverageFile, planAll, runAll, runTests, withNode, type AllTestsResult, type TestPlan, type TestResultsMap } from "./tests-run.js";
 
 /**
  * What the Changes screens ask the local server. It joins the pieces of this folder and keeps what is expensive: the last
@@ -24,7 +25,8 @@ import { describePlans, findCoverageFile, planAll, runAll, runTests, type AllTes
  * test run. A change is always named by its id from the list: a request never brings a path, a commit or a command.
  */
 export interface ChangesService {
-  list(refresh?: boolean): Promise<ChangesList>;
+  /** `quiet`: only what is open, without analyzing the pull requests. */
+  list(refresh?: boolean, quiet?: boolean): Promise<ChangesList>;
   detail(id: unknown): Promise<ChangeDetail>;
   diff(id: unknown, path: unknown, full: boolean): Promise<FileDiff>;
   /** Whether its branch is the active one in the clone, asked to git now. `clone`: where. */
@@ -36,6 +38,8 @@ export interface ChangesService {
   reanalyze(id: unknown): Promise<AnalysisAnswer>;
   /** `approve`: the commands of a profile the person has just approved, by their hash. */
   runTests(id: unknown, approve?: unknown): Promise<TestRunState>;
+  /** Installs the Node its tests ask for, when it is missing, and says how they would run now. */
+  installNode(id: unknown): Promise<TestRunState>;
   /** What to ask an agent so it finds out how the tests of a change run: the request and the brains it writes in. */
   engineRequest(id: unknown): Promise<{ request: string; brains: string[]; label: string }>;
   /** What to ask an agent so it writes the use cases and rules of what a change adds. */
@@ -63,6 +67,7 @@ export interface ChangesParts {
   map: typeof changeMap;
   plan: typeof planAll;
   run: typeof runTests;
+  install: typeof installMissing;
 }
 
 /** A reading older than this is read again by itself; "Refresh" does not wait. */
@@ -134,7 +139,7 @@ export function partsOfChange(t: ChangeTarget, paths: string[]): { own: Array<{ 
 }
 
 export function createChangesService(registry: () => Promise<Registry>, options: { parts?: Partial<ChangesParts>; cacheDir?: string; auto?: boolean } = {}): ChangesService {
-  const parts: ChangesParts = { read: readChanges, diff: diffReader, snapshot: changeSnapshot, map: changeMap, plan: planAll, run: runTests, ...options.parts };
+  const parts: ChangesParts = { read: readChanges, diff: diffReader, snapshot: changeSnapshot, map: changeMap, plan: planAll, run: runTests, install: installMissing, ...options.parts };
   const cacheDir = options.cacheDir ?? join(tmpdir(), "flowbrain-changes");
   /** Pull requests are analyzed by themselves after each reading, so the list can say which are ready. */
   const auto = options.auto ?? true;
@@ -147,12 +152,21 @@ export function createChangesService(registry: () => Promise<Registry>, options:
   const waiting: string[] = [];
   let working = false, closed = false;
 
-  async function read(refresh = false): Promise<ChangesReading> {
+  /** The last reading whose pull requests were sent to analyze. */
+  let sent: ChangesReading | null = null;
+  async function analyzeAll(value: ChangesReading): Promise<ChangesReading> {
+    if (!auto || sent === value) return value;
+    sent = value;
+    for (const c of value.list.changes) if (c.kind === "pr" && value.targets.has(c.id)) await enqueue(value, c.id, false);
+    return value;
+  }
+  const read = async (refresh = false): Promise<ChangesReading> => analyzeAll(await readQuiet(refresh));
+  /** The reading alone: the viewer counts what is open on every page, and that must not start analyses. */
+  async function readQuiet(refresh = false): Promise<ChangesReading> {
     if (!refresh && reading && Date.now() - reading.at < FRESH_MS) return reading.value;
     inFlight ??= (async () => {
       const value = await parts.read(await registry());
       reading = { value, at: Date.now() };
-      if (auto) for (const c of value.list.changes) if (c.kind === "pr" && value.targets.has(c.id)) await enqueue(value, c.id, false);
       void pruneSnapshots({ cacheDir }).catch(() => undefined);
       return value;
     })().finally(() => { inFlight = null; });
@@ -468,7 +482,8 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     if (e.status !== "done" || !e.analysis) throw new QueryError("invalid_parameter", "the change is still being analyzed: wait for it to finish");
     if (runs.get(e.key)?.live) return (answer(e) as { analysis: ChangeAnalysis }).analysis.run;
     if (!e.plans) throw new QueryError("invalid_parameter", e.analysis.run.why ?? "there is no way to run the tests of this change");
-    const plans = e.plans, out = join(cacheDir, "out", e.key), t = targetOf(r, c);
+    // The Node may have been installed since the change was analyzed.
+    const plans = await withNode(e.plans), out = join(cacheDir, "out", e.key), t = targetOf(r, c);
     // The command of a profile runs only approved, and only as the person saw it: by what it does, not by its name.
     const engines = await enginesOfChange(await registry(), t), seen = new Set(Array.isArray(approve) ? approve : []);
     const engineOf = (p: TestPlan) => engines.find((x) => p.engine && x.ref.brain === p.engine.brain && x.ref.repo === p.engine.repo && x.ref.id === p.engine.id);
@@ -511,8 +526,21 @@ export function createChangesService(registry: () => Promise<Registry>, options:
     return state;
   }
 
+  async function installChangeNode(id: unknown): Promise<TestRunState> {
+    const { r, c } = await find(id);
+    const e = await enqueue(r, c.id, true);
+    if (e.status !== "done" || !e.analysis) throw new QueryError("invalid_parameter", "the change is still being analyzed: wait for it to finish");
+    if (e.plans && !runs.get(e.key)?.live) {
+      await parts.install(e.plans);
+      const { node } = describePlans(await withNode(e.plans));
+      if (node && e.analysis) e.analysis = { ...e.analysis, run: { ...e.analysis.run, node } };
+    }
+    return (answer(e) as { analysis: ChangeAnalysis }).analysis.run;
+  }
+
   return {
-    list: async (refresh = false) => decorated(await read(refresh)),
+    installNode: installChangeNode,
+    list: async (refresh = false, quiet = false) => decorated(await (quiet ? readQuiet(refresh) : read(refresh))),
     async detail(id) {
       const { r, c } = await find(id);
       const t = targetOf(r, c);

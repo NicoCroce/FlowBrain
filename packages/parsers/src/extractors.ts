@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readdir, readFile, readlink, rm, writeFile } from "node
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { WRAPPER_SCOPES, cmp, writeAtomic, normalizePath, readExtractorReports, WRAPPER_ROLES, type BriefExtractorReport } from "@flowbrain/core";
+import { WRAPPER_SCOPES, brainFlag, cmp, writeAtomic, normalizePath, readExtractorReports, WRAPPER_ROLES, type BriefExtractorReport } from "@flowbrain/core";
 import { LEGACY_APPROVED_PATH, LEGACY_ENV_NO_SANDBOX, LEGACY_PREVIOUS_OUTPUT_SUFFIX, legacyOutput } from "./legacy-extractor-keys.js";
 import { EFFECT_CATEGORIES, packageOf, type WrapperScope, type EffectCategory, type CallFields, type Dispatch, type Extraction, type Shape, type Binding, type SourceRepo, type WrapperRole } from "./types.js";
 
@@ -52,7 +52,8 @@ import { EFFECT_CATEGORIES, packageOf, type WrapperScope, type EffectCategory, t
  *   "references":   [{ "from": { "file": "src/Orders.go", "symbol": "OrdersHandler.Create" }, "toward": { "file":
  * "src/types.go", "symbol": "OrderStatus" }, "line": 30 }],
  *   "endpoints":    [{ "method": "POST", "path": "/orders", "file": "src/routes.go", "line": 12, "handler": { "file":
- * "src/Orders.go", "symbol": "OrdersHandler.Create" } }],
+ * "src/Orders.go", "symbol": "OrdersHandler.Create" }, "request": { "amount": "number", "note?": "string" }, "response":
+ * "Order" }],
  *   "calls":        [{ "file": "src/api.ts", "line": 30, "method": "GET", "path": "/orders/{id}", "base": "API_URL" },
  * { "file": "…", "line": 9, "method": "POST", "path": "/v1/charges", "host": "api.stripe.com", "request": { "amount":
  * "number", "note?": "string" }, "response": { "id": "string" } }],
@@ -592,6 +593,7 @@ export async function runExtractors(brainRoot: string, repoId: string, repo: Sou
   const sandbox = hasSandbox(options.platform ?? process.platform);
   const acceptsWithoutSandbox = [ENV_NO_SANDBOX, LEGACY_ENV_NO_SANDBOX].some((k) => env[k] === "1" || env[k] === "true");
   const approved = await readApproved(brainRoot);
+  const approveCommand = `flowbrain extractors approve${await brainFlag(brainRoot)}`;
   let approvedChanged = false;
   const previousList = (options.baseline ?? (await readExtractorReports(brainRoot))).filter((r) => r.repo === repoId);
   const inRepo = new Set(repo.files);
@@ -621,11 +623,11 @@ export async function runExtractors(brainRoot: string, repoId: string, repo: Sou
     if (!approval) {
       inf.blocked = "unapproved";
       inf.notice = options.automatic
-        ? `extractor new or changed${shared.files.length ? " (it, or a file it shares)" : ""} without approval: ${path}; an automatic reindex (sync, serve --sync) never runs it: approve it with \`flowbrain extractors approve\``
-        : `extractor new or changed${shared.files.length ? " (it, or a file it shares)" : ""} without approval: ${path}; approve it with \`flowbrain extractors approve\` (or index with --approve-extractors)`;
+        ? `extractor new or changed${shared.files.length ? " (it, or a file it shares)" : ""} without approval: ${path}; an automatic reindex (sync, serve --sync) never runs it: approve it with \`${approveCommand}\``
+        : `extractor new or changed${shared.files.length ? " (it, or a file it shares)" : ""} without approval: ${path}; approve it with \`${approveCommand}\` (or index with --approve-extractors)`;
     } else if (!sandbox && !acceptsWithoutSandbox && !approval.noSandbox) {
       inf.blocked = "no_sandbox";
-      inf.notice = `extractor ${path} did not run: there is no sandbox on this system (only macOS has one) and it would run with network and disk access; accept that with ${ENV_NO_SANDBOX}=1 or \`flowbrain extractors approve --without-sandbox\``;
+      inf.notice = `extractor ${path} did not run: there is no sandbox on this system (only macOS has one) and it would run with network and disk access; accept that with ${ENV_NO_SANDBOX}=1 or \`${approveCommand} --without-sandbox\``;
     }
     const t0 = Date.now();
     // What was already there: the last good output of an approved version, which is validated just the same against
@@ -826,12 +828,25 @@ export async function runExtractors(brainRoot: string, repoId: string, repo: Sou
       // With `handler`, the endpoint's evidence moves to the method that serves it (as the parsers do): the walk and
       // the trace start from there. The package remains that of the route declaration.
       const where = sh ? { file: h!["file"] as string, line: sh.line, declared: { file: d["file"] as string, line: d["line"] as number } } : { file: d["file"] as string, line: d["line"] as number };
-      const e = { package: packageOf(repo, d["file"] as string), method: (d["method"] as string).toUpperCase(), path: normalPath(d["path"] as string), request: isText(d["request"]) ? d["request"] : null, response: isText(d["response"]) ? d["response"] : null, ...where, origin: "extractor" as const };
+      const pkgE = packageOf(repo, d["file"] as string);
+      // What it receives and returns: the name of a type, or its fields (`{ "amount": "number", "note?": "string" }`).
+      const side = (k: "request" | "response" | "query"): string | null => {
+        const v = d[k];
+        if (isText(v)) return v;
+        if (!v || typeof v !== "object" || Array.isArray(v) || !Object.values(v).every(isText)) return null;
+        const name = `${(d["method"] as string).toUpperCase()} ${normalPath(d["path"] as string)}:${k}`;
+        (x.shapes[pkgE] ??= {})[name] = v as Shape;
+        return name;
+      };
+      const query = side("query");
+      const e = { package: pkgE, method: (d["method"] as string).toUpperCase(), path: normalPath(d["path"] as string), request: side("request"), response: side("response"), ...(query ? { query } : {}), ...where, origin: "extractor" as const };
       const already = x.endpoints.find((y) => y.package === e.package && y.method === e.method && y.path === e.path);
       // If the parser already had it, the extractor corrects where it is served. The evidence becomes the one the
       // extractor says: the endpoint keeps its origin.
       if (already && sh && ofParser.endpoints.has(already)) x.endpoints[x.endpoints.indexOf(already)] = { ...already, ...where, origin: "extractor" };
       else if (!already) x.endpoints.push(e);
+      const kept = already && x.endpoints.find((y) => y.package === e.package && y.method === e.method && y.path === e.path);
+      if (kept) for (const k of ["request", "response", "query"] as const) if (e[k]) kept[k] = e[k]!;
       inf.accepted.endpoints++;
     }
     for (const d of list(output["calls"])) {
@@ -850,8 +865,13 @@ export async function runExtractors(brainRoot: string, repoId: string, repo: Sou
       // Replaces those the parser left on that line, with or without a path: the extractor read it better. What the
       // parser knew about its fields (body, query, response) is kept if the extractor says nothing else.
       const key = `${l.file}#${l.line}`;
-      const previous = x.calls.find((y) => ofParser.calls.has(y) && y.file === l.file && y.line === l.line)?.fields ?? fieldsPrevious.get(key);
-      if (previous) fieldsPrevious.set(key, previous);
+      // With several on the line, only the fields of the one that goes to the same place.
+      const end = (method: string, path: string | null) => `${method} ${(path ?? "").split("/").pop()}`;
+      if (!fixed.has(key)) {
+        const there = x.calls.filter((y) => ofParser.calls.has(y) && y.file === l.file && y.line === l.line);
+        for (const y of there) if (y.fields) fieldsPrevious.set(there.length > 1 ? `${key} ${end(y.method, y.url.path)}` : key, y.fields);
+      }
+      const previous = fieldsPrevious.get(key) ?? fieldsPrevious.get(`${key} ${end(l.method, l.path)}`);
       if (!fixed.has(key)) {
         fixed.add(key);
         x.calls = x.calls.filter((y) => !(ofParser.calls.has(y) && y.file === l.file && y.line === l.line));
@@ -911,20 +931,21 @@ export async function runExtractors(brainRoot: string, repoId: string, repo: Sou
     for (const d of list(output["accesses"])) {
       const verb = VERBS[String(d["verb"] ?? d["op"] ?? "")];
       const modelsOf = (t: string) => x.models.filter((mo) => mo.table === t || mo.name === t).flatMap((mo) => [mo.name, ...(mo.table ? [mo.table] : [])]);
+      const already = x.tables.find((y) => y.file === d["file"] && y.line === d["line"] && y.verb === verb && (y.model === d["table"] || x.models.some((mo) => mo.name === y.model && mo.table === d["table"])));
       const m =
         quote(d["file"], d["line"]) ??
         (!isText(d["table"])
           ? "`table` is missing"
           : !verb
             ? "`verb` must be `reads` or `writes`"
-            : says(d["file"] as string, d["line"] as number, [d["table"], ...modelsOf(d["table"])].flatMap(tableShapes), "the table or its model"));
+            // An access the parser already read needs no proof of its table: one joined by an `include` is named lines below.
+            : already ? null : says(d["file"] as string, d["line"] as number, [d["table"], ...modelsOf(d["table"])].flatMap(tableShapes), "the table or its model"));
       if (m || !verb) {
         reject("accesses", d, m ?? "invalid verb");
         continue;
       }
       const pkg = packageOf(repo, d["file"] as string), table = d["table"] as string;
       const columns = Array.isArray(d["columns"]) ? [...new Set(d["columns"].filter(isText))].sort(cmp) : [];
-      const already = x.tables.find((y) => y.file === d["file"] && y.line === d["line"] && y.verb === verb && (y.model === table || x.models.some((mo) => mo.name === y.model && mo.table === table)));
       // If the parser already saw that access, the extractor adds the columns.
       if (already) {
         if (columns.length) already.columns = [...new Set([...(already.columns ?? []), ...columns])].sort(cmp);

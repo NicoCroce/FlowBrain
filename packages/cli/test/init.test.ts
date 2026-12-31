@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setLocale } from "../src/locale.js";
-import { init, installHooksClaudeCode, backUp, quotes } from "../src/init.js";
+import { init, installHooksClaudeCode, backUp, quotes, hintFile, missingHooks } from "../src/init.js";
 import { execute } from "../src/main.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -25,7 +25,7 @@ describe("flowbrain init", () => {
     await mkdir(join(dir, "b"), { recursive: true });
     await writeFile(join(dir, "b/README.md"), "mío\n");
     const r = await init(join(dir, "b"), { env: { FLOWBRAIN_COMMAND: "flowbrain" } });
-    expect(r.created).toEqual(["INDEX.md", "SCHEMA.md", "_build/backlinks.json", "_build/graph.json", "_build/map.mmd", "_build/viewer.html", "product/.gitkeep", "technology/.gitkeep"]);
+    expect(r.created).toEqual(["INDEX.md", "SCHEMA.md", "_build/backlinks.json", "_build/graph.json", "_build/limits.json", "_build/map.mmd", "_build/viewer.html", "product/.gitkeep", "technology/.gitkeep"]);
     expect(await readFile(join(dir, "b/README.md"), "utf8")).toBe("mío\n");
     expect(await readFile(join(dir, "b/SCHEMA.md"), "utf8")).toBe(await readFile(join(ROOT, "SCHEMA.md"), "utf8"));
     // The root goes through `quotes`: bare on POSIX temp paths, in double quotes on Windows (backslashes are not bare-safe).
@@ -34,7 +34,7 @@ describe("flowbrain init", () => {
     expect((await init(join(dir, "b"), { env: { FLOWBRAIN_COMMAND: "flowbrain" } })).created).toEqual([]);
   });
 
-  it("--claude-code registers both hooks, keeps others' and replaces its own", async () => {
+  it("--claude-code registers its hooks, keeps others' and replaces its own", async () => {
     const settings = join(dir, "settings.json");
     const foreign = { matcher: "", hooks: [{ type: "command", command: "otro-hook" }] };
     await writeFile(settings, JSON.stringify({ model: "x", hooks: { UserPromptSubmit: [foreign, { hooks: [{ type: "command", command: "viejo hook claude-code --root /a" }] }] } }));
@@ -43,6 +43,16 @@ describe("flowbrain init", () => {
     expect(s.model).toBe("x");
     expect(s.hooks.UserPromptSubmit).toEqual([foreign, { hooks: [{ type: "command", command: "flowbrain hook claude-code --root /b" }] }]);
     expect(s.hooks.SessionEnd).toEqual([{ hooks: [{ type: "command", command: "flowbrain hook claude-code --root /b" }] }]);
+    // Before each search and after a compaction, the light script: copied next to the settings, not the whole CLI (dec. 390).
+    const light = { type: "command", command: `node ${quotes(hintFile(settings))} hook claude-code --root /b`, timeout: 5 };
+    expect(s.hooks.PreToolUse).toEqual([{ matcher: "^(Read|Grep|Glob|Bash|Edit|Write|MultiEdit|mcp__(flow)?brain__.*)$", hooks: [light] }]);
+    expect(s.hooks.SessionStart).toEqual([{ matcher: "compact", hooks: [light] }]);
+    expect(await readFile(hintFile(settings), "utf8")).toBe(await readFile(join(ROOT, "packages/hooks/src/hint.mjs"), "utf8"));
+    expect(await missingHooks(settings)).toEqual([]);
+    // One left by a version that did not listen to the edits is missing too.
+    const older = join(dirname(settings), "older.json");
+    await writeFile(older, (await readFile(settings, "utf8")).replace("Edit|Write|MultiEdit|", ""));
+    expect(await missingHooks(older)).toEqual(["PreToolUse"]);
     expect(await installHooksClaudeCode(settings, "flowbrain hook claude-code --root /b")).toBe(false);
     const baks = (await readdir(dir)).filter((n) => /^settings\.json\.flowbrain\..+\.bak$/.test(n));
     expect(baks).toHaveLength(1);
@@ -57,6 +67,8 @@ describe("flowbrain init", () => {
     expect(await installHooksClaudeCode(settings, null)).toBe(true);
     const s = JSON.parse(await readFile(settings, "utf8")) as { model: string; hooks: Record<string, unknown[]> };
     expect(s).toEqual({ model: "x", hooks: { UserPromptSubmit: [foreign] } });
+    expect(existsSync(hintFile(settings))).toBe(false);
+    expect(await missingHooks(settings)).toEqual(["UserPromptSubmit", "SessionEnd", "PreToolUse", "SessionStart"]);
     // Without FlowBrain hooks there is nothing to do (the file is not even reformatted); without a file, none is created.
     expect(await installHooksClaudeCode(settings, null)).toBe(false);
     expect(await installHooksClaudeCode(join(dir, "no-existe.json"), null)).toBe(false);

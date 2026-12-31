@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
-import { DISPATCH_NOTICE, loadContext, coverage, compileDir, fidelity, whoCalls, walk, type Context } from "@flowbrain/core";
+import { DISPATCH_NOTICE, loadContext, coverage, compileDir, fidelity, pathBetween, whoCalls, walk, type Context } from "@flowbrain/core";
 import { writeIndex, index } from "../src/index.js";
 
 /**
@@ -51,6 +51,14 @@ describe("TS: generic executor per call site (fixtures/dispatch/ts-executor)", a
     const ps = steps(ctx, "POST /orders");
     expect(ps.map((p) => p.trim().split(" ")[0])).toEqual(["createOrder", "OrdersService.create", "execute", "CreateOrder.execute"]);
     expect(tables(ps)).toEqual(["table-order"]);
+  });
+
+  it("path: through the executor, only to the case that was passed; and what uses two cases is not the executor alone (dec. 395)", () => {
+    const ways = (from: string, to: string) => (pathBetween([{ name: null, ctx }], [], { from, to }) as unknown as { paths: Array<{ direction: string; reads: string; weakest: { confidence: number } }> }).paths;
+    expect(ways("POST /orders", "table-order")).toMatchObject([{ direction: "from_to", reads: expect.stringContaining("OrdersService.create, which calls execute, which calls CreateOrder.execute, which writes to table-order") }]);
+    expect(ways("POST /orders", "table-session").some((p) => /^(from_to|to_from)$/.test(p.direction))).toBe(false);
+    // `POST /cases/{type}` can go to any of them: it gets there, with little certainty.
+    expect(ways("POST /cases/{type}", "table-session")).toMatchObject([{ direction: "from_to", weakest: { confidence: 0.5 } }]);
   });
 
   it("going up through the executor (who_calls): only callers that pass it that case (dec. 259)", () => {

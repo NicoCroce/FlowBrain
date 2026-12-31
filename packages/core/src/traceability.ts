@@ -1,7 +1,8 @@
 import { cmp } from "./canonical.js";
+import { viewerSymbols, type ViewerCode } from "./engine/code.js";
 import type { Context } from "./engine/context.js";
 import { QueryError, normalize } from "./engine/tools.js";
-import type { Card, Step } from "./features.js";
+import { answerText, IS_TEST, type Card, type Step, type StepAnswer } from "./features.js";
 import type { EndpointWrapper, Graph } from "./schema.js";
 import { layerOf, countByLayer, NO_LAYER, type Layer } from "./layers.js";
 
@@ -38,8 +39,24 @@ export interface NetworkEntry {
    * single one); `type` that of the gap (`unresolved` by default; `other_brain` if another brain serves it).
    */
   gaps?: Array<{ pref: string; ev: string; text: string; type?: string }>;
+  /**
+   * Calls between symbols of the code index. Only the code no walk reaches uses them (a script, a job, a library's
+   * function): without them its trace was the file alone. `file` with its brain's prefix.
+   */
+  code?: Array<{ from: CodePoint; to: CodePoint; line: number }>;
+  /** The architecture layer of each file (with prefix), for the pieces that come from `code`. */
+  layers?: Record<string, string>;
+  /** Calls to another brain, from the file (and the function) where they are written. `ev` without prefix. */
+  fileCalls?: Array<{ from: CodePoint; endpoint: string; ev: string }>;
   /** Several brains: ids carry `brain/` and the evidence of a step is located with the prefix of its owner. */
   multi?: boolean;
+}
+
+/** A function of the code: its file, its name (`null`: outside any function) and the line where it starts. */
+export interface CodePoint {
+  file: string;
+  symbol: string | null;
+  line: number;
 }
 
 export const FLOW_NETWORK_JS = String.raw`function flowNetwork(d) {
@@ -63,7 +80,7 @@ export const FLOW_NETWORK_JS = String.raw`function flowNetwork(d) {
       });
     });
   });
-  var leaves = {}, enters = {}, methodById = {}, byFile = {}, methodsByFile = {}, gaps = {}, edgeByKey = {};
+  var leaves = {}, enters = {}, methodById = {}, byFile = {}, methodsByFile = {}, gaps = {}, edgeByKey = {}, answers = {};
   // Error path (on_failure): what each step calls only if something fails is not a flow edge. It is kept apart, per step
   // (onFailure), and the other way around, per handler (failureOf) and per handler file (failureByFile).
   var onFailure = {}, failureOf = {}, failureByFile = {};
@@ -133,6 +150,14 @@ export const FLOW_NETWORK_JS = String.raw`function flowNetwork(d) {
       addEdge(parent, mid, parent === ownerId ? (front ? "draws" : "serves") : "calls", p.evidence, p.via, ownerId);
       stack[p.level] = mid;
       if (p.notice) addGap(mid, p.notice, p.evidence);
+      if (p.unfinished) { methodById[mid].unfinished = p.unfinished; addGap(mid, "unfinished", file + "#L" + p.unfinished); }
+      // It ends here, answering whoever called (dec. 421): the answer is a piece of the chain, like a table would be.
+      if (p.answers && p.answers.length && !p.repeats && !front) {
+        var aid = "a:" + mid.slice(2);
+        answers[aid] = p.answers; typeById[aid] = "answer"; brainById[aid] = brainById[ownerId]; nameById[aid] = "answer";
+        addEdge(mid, aid, "answers", file + "#L" + p.answers[0].line, null, ownerId);
+        reached[aid] = true;
+      }
       if (p.role) methodById[mid].role = p.role;
       (p.onFailure || []).forEach(function (f) {
         // With several brains, the handler's file may already arrive prefixed (it is the id of a file node).
@@ -148,6 +173,8 @@ export const FLOW_NETWORK_JS = String.raw`function flowNetwork(d) {
       // which become this owner's too (those of the walk that expanded it first).
       if (p.repeats) { inheritOwners(mid, ownerId); return; }
       (p.touches || []).forEach(function (t) {
+        // It leaves the project: it is already told as such, with its line, by what the index could not join.
+        if (t.unjoined) return;
         var h = t.endpoint && typeById[t.endpoint] ? t.endpoint : t.to;
         if (!typeById[h] && t.noPage) {
           h = "t:" + p0 + t.to;
@@ -195,6 +222,33 @@ export const FLOW_NETWORK_JS = String.raw`function flowNetwork(d) {
       }
     }
   });
+  // The code no walk reaches (a script, a job): its functions and what they call, from the code index. These edges are
+  // "loose": only a trace that starts in that code follows them, so the other chains stay the same.
+  var loose = {}, walked = {};
+  Object.keys(methodsByFile).forEach(function (f) { walked[f] = true; });
+  function loosePoint(p) {
+    var mid = "m:" + p.file + "#" + p.symbol;
+    if (methodById[mid]) return mid;
+    var p0 = pref(p.file), isNode = !!typeById[p.file];
+    methodById[mid] = { id: mid, symbol: p.symbol, ev: p.file.slice(p0.length) + "#L" + p.line, layer: (d.layers || {})[p.file] || "no_layer", file: isNode ? p.file : null, c: isNode ? brainById[p.file] : null, front: false };
+    typeById[mid] = "method"; brainById[mid] = methodById[mid].c; nameById[mid] = p.symbol; loose[mid] = true;
+    if (!walked[p.file]) { if (isNode) (byFile[p.file] = byFile[p.file] || []).push(mid); (methodsByFile[p.file] = methodsByFile[p.file] || []).push(mid); }
+    return mid;
+  }
+  (d.code || []).forEach(function (x) {
+    if (walked[x.from.file] || !typeById[x.from.file] || !x.from.symbol || !x.to.symbol) return;
+    var a = loosePoint(x.from), b = loosePoint(x.to), k = a + "\u0000" + b + "\u0000calls";
+    if (edgeByKey[k]) return;
+    addEdge(a, b, "calls", x.from.file.slice(pref(x.from.file).length) + "#L" + x.line);
+    if (edgeByKey[k]) edgeByKey[k].loose = true;
+  });
+  // A call to another brain leaves from the function that writes it or, if it is in none, from its file.
+  (d.fileCalls || []).forEach(function (x) {
+    if (!typeById[x.from.file] || !typeById[x.endpoint]) return;
+    if ((methodsByFile[x.from.file] || []).some(function (m) { return !!edgeByKey[m + "\u0000" + x.endpoint + "\u0000calls"]; })) return;
+    var mid = x.from.symbol ? "m:" + x.from.file + "#" + x.from.symbol : null;
+    addEdge(mid && (methodById[mid] || !walked[x.from.file]) ? loosePoint(x.from) : x.from.file, x.endpoint, "calls", x.ev);
+  });
   // An endpoint lives in the service of its id: if the graph does not say so with "contains", who serves it is still known.
   d.nodes.forEach(function (n) {
     if (n.type !== "endpoint") return;
@@ -210,8 +264,17 @@ export const FLOW_NETWORK_JS = String.raw`function flowNetwork(d) {
     (methodsByFile[a] || []).forEach(function (m) { var bestLine = lineOf(methodById[m].ev); if (bestLine <= l && (!best || bestLine > lineOf(methodById[best].ev))) best = m; });
     if (best) addGap(best, (x.type || "unresolved") + ":" + x.text, x.ev);
   });
-  return { type: typeById, brain: brainById, name: nameById, leaves: leaves, enters: enters, method: methodById, byFile: byFile, gaps: gaps, onFailure: onFailure, failureOf: failureOf, failureByFile: failureByFile, wraps: wrapsById, wrappedVia: wrappedVia, recs: recs };
+  return { answers: answers, type: typeById, brain: brainById, name: nameById, leaves: leaves, enters: enters, method: methodById, byFile: byFile, gaps: gaps, onFailure: onFailure, failureOf: failureOf, failureByFile: failureByFile, wraps: wrapsById, wrappedVia: wrappedVia, recs: recs, loose: loose };
 }`;
+
+/** The calls of the viewer's code index (`ViewerCode`), as the network takes them. Tests are left out. Plain JavaScript. */
+export const CODE_CALLS_JS = `var CODE_TEST = new RegExp(${JSON.stringify(IS_TEST.source)});
+function codeOfViewer(code) {
+  var at = [];
+  (code.files || []).forEach(function (f) { var test = CODE_TEST.test(f[0].slice(f[0].indexOf(":") + 1)); f[1].forEach(function (s) { at.push(test ? null : { file: f[0], symbol: s[0], line: s[2] }); }); });
+  return (code.call || []).filter(function (x) { return at[x[0]] && at[x[1]]; }).map(function (x) { return { from: at[x[1]], to: at[x[0]], line: x[2] }; });
+}`;
+const codeOfViewer = new Function(`${CODE_CALLS_JS}; return codeOfViewer;`)() as (code: Pick<ViewerCode, "files" | "call">) => NonNullable<NetworkEntry["code"]>;
 
 export const TRACEABILITY_JS = String.raw`/**
  * The methods that are really on the paths of some pieces, according to the walks (recs: { mids, lvl } or { mids,
@@ -251,12 +314,14 @@ function traceability(network, origin, limit) {
     return { origin: origin, nodes: [{ id: origin, type: "method", name: w0.symbol ? w0.symbol.split("#").pop() : w0.name, c: null, layer: 5, side: "origin", dist: 0, depth: 0, file: null, role: w0.role }], edges: [], gaps: [], onFailure: [], usedOnFailure: [], wrappedBy: [], wrapsTarget: ep0[origin].map(function (x) { return { name: x.name, role: x.role, ev: x.ev, endpoints: x.endpoints.slice().sort() }; }), truncated: null };
   }
   if (!network.type[origin]) return null;
-  var LAYER_NUMBER = { feat: 0, screen: 1, component: 2, file: 3, test: 3, endpoint: 4, svc: 5, queue: 6, table: 7, db: 7, ext: 8, lib: 8 };
-  var layerNumber = function (id) { var t = network.type[id]; if (t === "method") return network.method[id].front ? 2 : 5; return LAYER_NUMBER[t] === undefined ? 9 : LAYER_NUMBER[t]; };
+  var LAYER_NUMBER = { feat: 0, screen: 1, component: 2, file: 3, test: 3, endpoint: 4, svc: 5, queue: 6, table: 7, db: 7, ext: 8, lib: 8, answer: 9 };
+  var layerNumber = function (id) { var t = network.type[id]; if (t === "method") return network.method[id].front ? 2 : 5; return LAYER_NUMBER[t] === undefined ? 10 : LAYER_NUMBER[t]; };
   // The origin and what is itself: the steps that live in its file (a file, a test, a component).
   var start = [origin].concat(network.byFile[origin] || []);
   var isStart = {}; start.forEach(function (x) { isStart[x] = true; });
   var HARD_LIMIT = Infinity;
+  // The edges of the code no walk reaches are only for a trace that starts there.
+  var fromLoose = start.some(function (x) { return (network.loose || {})[x]; });
   var startMethods = {};
   start.forEach(function (x) { if (network.type[x] === "method") startMethods[x] = true; });
   var onPath = Object.keys(startMethods).length ? inPathsOf(network.recs, startMethods) : null;
@@ -275,6 +340,7 @@ function traceability(network, origin, limit) {
       var as = (goingDown ? network.leaves[x] : network.enters[x]) || [];
       for (var j = 0; j < as.length; j++) {
         var e = as[j];
+        if (e.loose && !fromLoose) continue;
         // "uses" (screen → component) is a rendering neighbor: it is only climbed. "contains" only from the origin.
         if (goingDown && e.v === "uses") continue;
         if (e.v === "contains" && (goingDown ? !isStart[x] : false)) continue;
@@ -339,7 +405,9 @@ function traceability(network, origin, limit) {
   edgeList.sort(function (a, b) { return a.from < b.from ? -1 : a.from > b.from ? 1 : a.to < b.to ? -1 : a.to > b.to ? 1 : 0; });
   var nodeList = kept.map(function (id) {
     var m = network.method[id], n = { id: id, type: network.type[id], name: network.name[id], c: network.brain[id], layer: layerNumber(id), side: sideOf[id], dist: dist[id], depth: dist[id] };
-    if (m) { n.ev = m.ev; n.file = m.file; n.codeLayer = m.layer; if (m.role) n.role = m.role; if (m.onlyOnFailure) n.onlyOnFailure = true; if ((network.wrappedVia || {})[id]) n.wrapper = network.wrappedVia[id][0].role; }
+    var an = (network.answers || {})[id];
+    if (an) n.answers = an;
+    if (m) { n.ev = m.ev; n.file = m.file; n.codeLayer = m.layer; if (m.role) n.role = m.role; if (m.onlyOnFailure) n.onlyOnFailure = true; if (m.unfinished) n.unfinished = m.unfinished; if ((network.wrappedVia || {})[id]) n.wrapper = network.wrappedVia[id][0].role; }
     return n;
   }).sort(function (a, b) { return a.layer - b.layer || a.dist - b.dist || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0); });
   var gaps = [];
@@ -647,10 +715,12 @@ export function traceWalks(cards: NetworkEntry["cards"] = [], multi = false): Tr
 }
 
 export interface FlowNetwork {
+  /** Per answer piece (`a:<file>#<symbol>`): what that method answers with. */
+  answers: Record<string, StepAnswer[]>;
   type: Record<string, string>;
   brain: Record<string, string | number | null>;
   name: Record<string, string>;
-  method: Record<string, { id: string; symbol: string; ev: string; layer: string; file: string | null; front: boolean; role?: string; onlyOnFailure?: true }>;
+  method: Record<string, { id: string; symbol: string; ev: string; layer: string; file: string | null; front: boolean; role?: string; onlyOnFailure?: true; unfinished?: number }>;
   byFile: Record<string, string[]>;
   gaps: Record<string, Array<{ text: string; ev: string | null }>>;
   /** Per step: what it calls only if something fails (`onFailure`), with no flow edges. */
@@ -661,6 +731,8 @@ export interface FlowNetwork {
   failureByFile: Record<string, string[]>;
   /** The walks as stacks: the id of each step and its level, per owner (endpoint or screen). */
   recs: Array<{ owner: string; mids: string[]; lvl: number[] }>;
+  /** Steps no walk reaches, taken from the code index. */
+  loose: Record<string, true>;
   /** Per endpoint: its wrapping, in order. */
   wraps: Record<string, EndpointWrapper[]>;
   /** Per method with the code of a wrapper (`m:repo:file#Symbol`) or its file: what it wraps and which endpoints. */
@@ -671,11 +743,11 @@ export interface Traceability {
   origin: string;
   /**
    * Sorted by piece kind (`layer`, a number: 0 feature, 1 screen, 2 hook or component, 3 file, 4 endpoint, 5 service or
-   * method, 6 queue, 7 table, 8 external) and depth. `type: "method"` is a step of a walk, with its evidence and `codeLayer`
+   * method, 6 queue, 7 table, 8 external, 9 answer) and depth. `type: "method"` is a step of a walk, with its evidence and `codeLayer`
    * (its architecture layer, dec. 280). `depth` (= `dist`): the minimum distance to the origin over the edges of the chain,
    * in its direction (dec. 281).
    */
-  nodes: Array<{ id: string; type: string; name: string; c: string | number | null; layer: number; side: "origin" | "up" | "down"; dist: number; depth: number; ev?: string; file?: string | null; codeLayer?: string; role?: string; wrapper?: string; onlyOnFailure?: true }>;
+  nodes: Array<{ id: string; type: string; name: string; c: string | number | null; layer: number; side: "origin" | "up" | "down"; dist: number; depth: number; unfinished?: number; ev?: string; file?: string | null; codeLayer?: string; answers?: StepAnswer[]; role?: string; wrapper?: string; onlyOnFailure?: true }>;
   /** `columns`: on a table access (`reads_from` / `writes_to`), the ones it reads or writes, if detected. */
   edges: Array<{ from: string; to: string; verb: string; ev: string | null; via: string | null; crosses: boolean; columns?: string[] }>;
   /**
@@ -710,19 +782,29 @@ export const traceability = new Function(`${TRACEABILITY_JS}; return traceabilit
  * The network of a single brain, from its graph and its cards, and the gaps the index knows: the same the viewer builds
  * (dec. 263). Without `gaps`, a chain that is cut at an unresolved call ended without saying so.
  */
-export function graphNetwork(graph: Graph, cards: Card[] = [], gaps: NonNullable<NetworkEntry["gaps"]> = []): FlowNetwork {
+export function graphNetwork(graph: Graph, cards: Card[] = [], gaps: NonNullable<NetworkEntry["gaps"]> = [], code: NonNullable<NetworkEntry["code"]> = []): FlowNetwork {
   return flowNetwork({
     nodes: graph.nodes.map((n) => ({ id: n.id, type: n.type, name: n.name, file: n.type === "component" ? ((n.attributes["file"] as string | undefined) ?? null) : null, ...(n.type === "endpoint" && n.attributes["wraps"] ? { wraps: n.attributes["wraps"] as EndpointWrapper[] } : {}) })),
     edges: graph.edges.filter((e) => e.status !== "deprecated").map((e) => ({ s: e.from, h: e.to, v: e.verb, ev: e.evidence, p: e.endpoint })),
     cards: cards,
     gaps: gaps,
+    code: code,
+    layers: Object.fromEntries([...new Set(code.flatMap((x) => [x.from.file, x.to.file]))].map((f) => [f, layerOf(f)])),
   });
+}
+
+/** The calls between symbols of the index, for the code no walk reaches. Those a test makes are not flow. */
+function codeCalls(ctx: Context): NonNullable<NetworkEntry["code"]> {
+  const code = viewerSymbols(ctx);
+  return code ? codeOfViewer(code) : [];
 }
 
 /** With several brains: which call of this brain another one serves (by its evidence) and which are internal. */
 export interface TraceCrossings {
-  outgoing: Map<string, { brain: string; endpoint: string }>;
+  outgoing: Map<string, { brain: string; endpoint: string; unconfirmed?: true }>;
   internal?: Set<string> | undefined;
+  /** Calls to a service outside the project (dec. 374): the chain ends there because it leaves, not because something is missing. */
+  external?: ReadonlyMap<string, { by: string; note: string | null }> | undefined;
 }
 
 /**
@@ -737,8 +819,10 @@ export function indexGaps(ctx: Context, crossings?: TraceCrossings): NonNullable
   const out: NonNullable<NetworkEntry["gaps"]> = [];
   for (const l of ix.pendingCalls) {
     if (crossings?.internal?.has(l.evidence)) continue;
+    const outside = crossings?.external?.get(l.evidence);
+    if (outside) { out.push({ pref: "", ev: l.evidence, type: "external_service", text: `${l.reference} (a service outside the project${outside.note ? `: ${outside.note}` : ""})` }); continue; }
     const other = crossings?.outgoing.get(l.evidence);
-    if (other) out.push({ pref: "", ev: l.evidence, type: "other_brain", text: `${other.brain}/${other.endpoint} (${l.reference}; query it with brain: ${other.brain})` });
+    if (other) out.push({ pref: "", ev: l.evidence, type: "other_brain", text: `${other.brain}/${other.endpoint} (${l.reference}; query it with brain: ${other.brain}${other.unconfirmed ? "; probable, not confirmed by any declared connection" : ""})` });
     else out.push({ pref: "", ev: l.evidence, text: `${l.reference} (${l.reason}${l.candidates.length ? `: ${l.candidates.join(", ")}` : ""})` });
   }
   for (const [file, e] of ix.structure) {
@@ -759,7 +843,7 @@ export function compactWrapper(w: EndpointWrapper): string {
   return `${base} · code ${sim}${w.evidence.startsWith(`${file}#`) ? "" : ` @ ${file}`}`;
 }
 
-const LAYER_LABELS = ["feature", "screen", "hook/component", "file", "endpoint", "service/method", "queue", "table", "external", "other"];
+const LAYER_LABELS = ["feature", "screen", "hook/component", "file", "endpoint", "service/method", "queue", "table", "external", "answer", "other"];
 /** Per context, the network of each set of crossings (with a single brain, one). */
 const networks = new WeakMap<Context, Map<string, FlowNetwork>>();
 
@@ -811,9 +895,9 @@ export function traceabilityOf(ctx: Context, p: TraceabilityParams, crossings?: 
   const cap = p.cap ?? Infinity;
   if (cap !== Infinity && (!Number.isInteger(cap) || cap < 1)) throw new QueryError("invalid_parameter", "cap must be a positive integer");
   const byCrossings = networks.get(ctx) ?? networks.set(ctx, new Map()).get(ctx)!;
-  const key = crossings ? `${crossings.outgoing.size}:${[...crossings.outgoing.keys()].join("|")}:${[...(crossings.internal ?? [])].join("|")}` : "";
+  const key = crossings ? `${crossings.outgoing.size}:${[...crossings.outgoing].map(([ev, d]) => (d.unconfirmed ? `${ev}?` : ev)).join("|")}:${[...(crossings.internal ?? [])].join("|")}:${[...(crossings.external ?? [])].map(([k, v]) => `${k}=${v.note ?? ""}`).join("|")}` : "";
   let network = byCrossings.get(key);
-  if (!network) byCrossings.set(key, (network = graphNetwork(ctx.graph, ctx.code ? [...ctx.code.cards.values()] : [], indexGaps(ctx, crossings))));
+  if (!network) byCrossings.set(key, (network = graphNetwork(ctx.graph, ctx.code ? [...ctx.code.cards.values()] : [], indexGaps(ctx, crossings), codeCalls(ctx))));
   let id = ctx.node.has(p.node) || network.wrappedVia[p.node] ? p.node : null;
   if (!id) {
     const q = normalize(p.node);
@@ -868,10 +952,12 @@ export function traceabilityOf(ctx: Context, p: TraceabilityParams, crossings?: 
       ...(nodeLayer(n) ? { layer: nodeLayer(n)! } : {}),
       id: n.id,
       ...(n.type === "method" ? { method: n.name, ev: n.ev } : { type: n.type }),
+      ...(n.answers ? { answers: n.answers.map(answerText) } : {}),
       side: n.side,
       depth: n.depth,
       ...(v.hidden[n.id] ? { crossCutting: CROSS_CUTTING[v.hidden[n.id]!] } : {}),
       ...(n.role ? { role: n.role } : {}),
+      ...(n.unfinished ? { unfinished: `not implemented: all it does is fail saying so (L${n.unfinished})` } : {}),
       ...(n.onlyOnFailure ? { onFailure: true } : {}),
     })),
     ...(shortcuts.length ? { shortcuts: shortcuts } : {}),

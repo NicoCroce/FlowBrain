@@ -1,9 +1,10 @@
 import { lstat, realpath, stat } from "node:fs/promises";
 import { basename, normalize, relative } from "node:path";
-import { toPosix, type ChangeCheck, type ChangeCi, type ChangeKind, type ChangeRepo, type ChangeSummary, type ChangeWorktree, type Registry } from "@flowbrain/core";
+import { toPosix, type ChangeCheck, type ChangeCi, type ChangedKind, type ChangeKind, type ChangeRepo, type ChangeSummary, type ChangeWorktree, type Registry } from "@flowbrain/core";
+import { IS_CODE, isTestFile } from "@flowbrain/parsers";
 import { indexedRepos } from "../state.js";
 import { git, hideCredentials, mapLimit } from "./git.js";
-import { createPrReader, parseRemote, PrError, type ClosedPr, type PrReader, type RemotePr, type RemoteRepo } from "./providers.js";
+import { createPrReader, parseRemote, PrError, type ClosedPr, type PrHead, type PrReader, type RemotePr, type RemoteRepo } from "./providers.js";
 import type { ChangePart, ChangesReading, ChangeTarget } from "./target.js";
 
 /**
@@ -24,6 +25,7 @@ interface Checkout {
   main: boolean;
   /** `null`: its folder could not be read. */
   dirty: number | null;
+  files: Partial<Record<ChangedKind, number>>;
   /** Latest modification of its uncommitted files, in ms. */
   mtime: number | null;
   error?: string;
@@ -84,6 +86,13 @@ function statusPaths(out: string): string[] {
   return paths;
 }
 
+/** What a file is, by its path: enough to say in Home whether what is uncommitted is code or FlowBrain's own pages. */
+export function kindOfFile(path: string): ChangedKind {
+  const own = /(?:^|\/)\.flowbrain\/(.*)$/.exec(path)?.[1];
+  if (own !== undefined) return /(?:^|\/)_drafts\//.test(own) ? "draft" : /(?:^|\/)product\//.test(own) ? "product" : /(?:^|\/)technology\//.test(own) ? "technology" : "flowbrain";
+  return isTestFile(path) ? "test" : IS_CODE.test(path) ? "code" : "other";
+}
+
 async function readCheckout(c: Checkout): Promise<void> {
   const exists = await stat(c.path).then((s) => s.isDirectory(), () => false);
   if (!exists) {
@@ -94,6 +103,7 @@ async function readCheckout(c: Checkout): Promise<void> {
   try {
     const paths = statusPaths(await git(c.path, ["status", "--porcelain", "-z", "--untracked-files=all"]));
     c.dirty = paths.length;
+    for (const p of paths) { const k = kindOfFile(p); c.files[k] = (c.files[k] ?? 0) + 1; }
     if (paths.length > 0) {
       const times = await mapLimit(paths, 32, (p) => lstat(`${c.path}/${p}`).then((s) => s.mtimeMs, () => null));
       const known = times.filter((t): t is number => t !== null);
@@ -119,12 +129,12 @@ async function readCheckouts(top: string, current: string | null, head: string |
         else if (line.startsWith("prunable")) prunable = line.slice(8).trim() || "prunable";
       }
       if (!path || bare) continue;
-      out.push({ path, slug: "", head: sha, branch, main: out.length === 0, dirty: null, mtime: null, ...(prunable !== null ? { error: `The folder is gone (${prunable}).` } : {}) });
+      out.push({ path, slug: "", head: sha, branch, main: out.length === 0, dirty: null, files: {}, mtime: null, ...(prunable !== null ? { error: `The folder is gone (${prunable}).` } : {}) });
     }
   } catch {
     // An old git without `worktree list`: the clone alone.
   }
-  if (out.length === 0) out.push({ path: top, slug: "", head: head ?? "", branch: current, main: true, dirty: null, mtime: null });
+  if (out.length === 0) out.push({ path: top, slug: "", head: head ?? "", branch: current, main: true, dirty: null, files: {}, mtime: null });
   const seen = new Map<string, number>();
   for (const c of out) {
     const base = basename(c.path) || "worktree";
@@ -182,13 +192,20 @@ interface PrFetch {
 }
 
 /** Brings the commits of the open pull requests that the clone lacks, and their bases, into `refs/flowbrain/`. */
-async function fetchPrs(top: string, remote: string | null, remoteRepo: RemoteRepo | null, prs: RemotePr[], doFetch: boolean): Promise<PrFetch> {
+async function fetchPrs(top: string, remote: string | null, remoteRepo: RemoteRepo | null, prs: PrHead[], doFetch: boolean): Promise<PrFetch> {
   const why = new Map<number, string>();
   const bases = new Map<string, string>();
   const fetchRef = (spec: string) => git(top, ["fetch", "--no-tags", "--no-write-fetch-head", "--quiet", "--", remote!, spec], { timeoutMs: 90_000 });
   await mapLimit(prs, 3, async (pr) => {
-    if (!/^[0-9a-f]{40,64}$/i.test(pr.headSha)) return void why.set(pr.number, "The host gave no head commit.");
-    if (await resolve(top, pr.headSha)) return;
+    if (!/^[0-9a-f]{7,64}$/i.test(pr.headSha)) return void why.set(pr.number, "The host gave no head commit.");
+    // Bitbucket shortens it to 12 characters: the clone has the whole one, which is what everything after this compares.
+    const inClone = async () => {
+      const sha = await resolve(top, pr.headSha);
+      if (!sha?.toLowerCase().startsWith(pr.headSha.toLowerCase())) return false;
+      pr.headSha = sha;
+      return true;
+    };
+    if (await inClone()) return;
     if (!doFetch) return void why.set(pr.number, "The commits of this pull request are not in the clone (not fetched).");
     if (!remote) return void why.set(pr.number, "The clone has no remote to fetch from.");
     let spec: string;
@@ -204,7 +221,7 @@ async function fetchPrs(top: string, remote: string | null, remoteRepo: RemoteRe
     } catch (e) {
       return void why.set(pr.number, `Fetching its commits failed: ${hideCredentials((e as Error).message).slice(0, 300)}`);
     }
-    if (!(await resolve(top, pr.headSha))) why.set(pr.number, "The fetched branch does not reach the commit the host reports.");
+    if (!(await inClone())) why.set(pr.number, "The fetched branch does not reach the commit the host reports.");
   });
   const names = [...new Set(prs.map((p) => p.base).filter(Boolean))];
   await mapLimit(names, 3, async (b) => {
@@ -213,6 +230,40 @@ async function fetchPrs(top: string, remote: string | null, remoteRepo: RemoteRe
     if (sha) bases.set(b, sha);
   });
   return { why, bases };
+}
+
+/** The remote of a clone and the host behind it. */
+async function remoteOf(top: string): Promise<{ remote: string | null; url: string; parsed: RemoteRepo | null }> {
+  const remotes = (await git(top, ["remote"]).catch(() => "")).split("\n").filter(Boolean);
+  const remote = remotes.includes("origin") ? "origin" : (remotes[0] ?? null);
+  // The URL as written, not `get-url`: that one applies `insteadOf` rewrites, and the host is what the user declared.
+  const url = remote ? (await git(top, ["config", "--get", `remote.${remote}.url`], { ok: [1] }).catch(() => "")).trim() : "";
+  return { remote, url, parsed: url ? parseRemote(url) : null };
+}
+
+/** An open pull request with its commits in the clone. `base`: the commit it left its branch from; `null`, with `why`, if it is not known. */
+export interface OpenPr { pr: PrHead; base: string | null; why?: string }
+export interface OpenPrs { host: RemoteRepo | null; prs: OpenPr[]; error: string | null }
+
+/** The open pull requests of one clone, to compare them with each other: nothing about branches, worktrees, checks or reviews. */
+export async function readOpenPrs(top: string, reader: PrReader = createPrReader(), doFetch = true): Promise<OpenPrs> {
+  const { remote, url, parsed } = await remoteOf(top);
+  if (!remote) return { host: null, prs: [], error: "The clone has no remote: its pull requests cannot be read." };
+  if (!parsed) return { host: null, prs: [], error: `The remote ${hideCredentials(url)} is not GitHub or Bitbucket Cloud.` };
+  let heads: PrHead[];
+  try {
+    heads = await (reader.heads ?? reader.open)(parsed);
+  } catch (e) {
+    return { host: parsed, prs: [], error: hideCredentials(String((e as Error)?.message ?? e)).slice(0, 500) };
+  }
+  const { why, bases } = await fetchPrs(top, remote, parsed, heads, doFetch);
+  const prs = await mapLimit(heads, 6, async (pr): Promise<OpenPr> => {
+    const failed = why.get(pr.number), into = bases.get(pr.base);
+    if (failed) return { pr, base: null, why: failed };
+    const base = into ? await mergeBase(top, into, pr.headSha) : null;
+    return base ? { pr, base } : { pr, base, why: into ? `It shares no commit with ${pr.base} in this clone.` : `Its base branch, ${pr.base}, is not in the clone.` };
+  });
+  return { host: parsed, prs, error: null };
 }
 
 interface Draft {
@@ -250,11 +301,7 @@ export function isInside(top: string, base: string, tip: string): Promise<boolea
 async function readRepo(entry: CloneEntry, reader: PrReader, doFetch: boolean): Promise<{ repo: ChangeRepo; drafts: Draft[] }> {
   const top = entry.top!;
   const repoBase: Pick<ChangeRepo, "id" | "name" | "brains" | "path"> = { id: entry.id, name: basename(top), brains: entry.brains, path: top };
-  const remotes = (await git(top, ["remote"]).catch(() => "")).split("\n").filter(Boolean);
-  const remote = remotes.includes("origin") ? "origin" : (remotes[0] ?? null);
-  // The URL as written, not `get-url`: that one applies `insteadOf` rewrites, and the host is what the user declared.
-  const url = remote ? (await git(top, ["config", "--get", `remote.${remote}.url`], { ok: [1] }).catch(() => "")).trim() : "";
-  const parsed = url ? parseRemote(url) : null;
+  const { remote, url, parsed } = await remoteOf(top);
 
   let prsError: ChangeRepo["prsError"] = null;
   let prs: RemotePr[] = [];
@@ -305,7 +352,7 @@ async function readRepo(entry: CloneEntry, reader: PrReader, doFetch: boolean): 
     }
   }
 
-  const worktrees: ChangeWorktree[] = checkouts.map((c) => ({ path: c.path, branch: c.branch, head: c.head, dirty: c.dirty, main: c.main, ...(c.error ? { error: c.error } : {}) }));
+  const worktrees: ChangeWorktree[] = checkouts.map((c) => ({ path: c.path, branch: c.branch, head: c.head, dirty: c.dirty, ...(c.dirty ? { files: c.files } : {}), main: c.main, ...(c.error ? { error: c.error } : {}) }));
   const wtOf = (c: Checkout) => worktrees[checkouts.indexOf(c)]!;
   const idOf = (kind: ChangeKind, key: string) => `${entry.id}~${kind}~${key}`;
   const baseCommon = { repo: entry.id, repoName: basename(top), provider: parsed?.provider ?? null };
@@ -369,7 +416,7 @@ async function readRepo(entry: CloneEntry, reader: PrReader, doFetch: boolean): 
     const inBase = !isPr && (ahead === 0 || (!!mergeSha && (await isInside(top, mergeSha, tip.sha))));
     if (inBase || ended) {
       const state = inBase ? "merged" : last!.state;
-      done.push({ branch: name, state, number: last?.number ?? null, url: last?.url ?? null, title: last?.title ?? null });
+      done.push({ branch: name, state, number: last?.number ?? null, url: last?.url ?? null, title: last?.title ?? null, ...(last?.when ? { when: last.when } : {}) });
       if (state === "merged") merged++;
       return;
     }
