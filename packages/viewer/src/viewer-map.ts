@@ -27,7 +27,7 @@ function legacyHash(h) {
 
 /**
  * "Impact" (if this piece changes, what is affected, by depth and with the why) and the router of the whole viewer:
- * `#/features`, `#/f/<id>`, `#/impact[/<id>]`, `#/fidelity`, `#/specs[/<feat>[?rule=<id>]]`, `#/unassigned[/<file>]`, `#/architecture[/dictionary|rules|findings|<kind>|/define]`, `#/contracts`, `#/n/<id>[?tab=<tab>]` (technical card of any piece), `#/graph[/<id>]`, `#/trace/<id>` (its full traceability in the 2D Diagram). The old links `#/map[/<id>]` (the dependencies view
+ * `#/features`, `#/code`, `#/f/<id>`, `#/impact[/<id>]`, `#/fidelity`, `#/specs[/<feat>[?rule=<id>]]`, `#/unassigned[/<file>]`, `#/architecture[/dictionary|rules|findings|<kind>|/define]`, `#/contracts`, `#/n/<id>[?tab=<tab>]` (technical card of any piece), `#/graph[/<id>]`, `#/trace/<id>` (its full traceability in the 2D Diagram). The old links `#/map[/<id>]` (the dependencies view
  * that was removed) open the 3D map. Plain JavaScript inside `String.raw`: no backticks or `${`.
  */
 export const MAP_JS =
@@ -678,7 +678,8 @@ ${CRUMBS_JS}  var cards = D.features || [], deps = D.dependencies || [], BRAINS 
       // Coming from another screen with a piece, or on a narrow screen, the result is what has to be seen.
       if (!m) window.scrollTo(0, 0); else if (to && to.scrollIntoView && (!stay || m[2] || window.innerWidth < 900)) to.scrollIntoView(); return; }
     if (/^\/c\//.test(h) && window.caseBrain) window.caseBrain.show(h.slice(3), tab);
-    else if (tabName === "screens") window.screensBrain.show(h, tab); else P.show(h, tab);
+    else if (tabName === "screens") window.screensBrain.show(h, tab);
+    else if (h === "/code" && window.piecesBrain) window.piecesBrain.show(); else P.show(h, tab);
     window.scrollTo(0, 0);
   }
   window.addEventListener("hashchange", go);

@@ -45,7 +45,7 @@ export const BACK_JS = String.raw`
     else if ((m = /^\/impact\/(.+?)(?:\/(?:affects|depends))?$/.exec(h)) && byId[m[1]]) { n = byId[m[1]].n; tab = "impact"; }
     else if ((m = /^\/(?:f|p|n)\/(.+)$/.exec(h)) && byId[m[1]]) n = byId[m[1]].n;
     else if ((m = /^\/architecture\/(\w+)$/.exec(h))) { n = section(p.v); tab = window.architectureBrain && window.architectureBrain.tab ? window.architectureBrain.tab(m[1]) : ""; }
-    else n = /^\/screens/.test(h) ? L("Screens", "Pantallas") : section(p.v);
+    else n = /^\/screens/.test(h) ? L("Screens", "Pantallas") : /^\/code/.test(h) ? L("Code", "Código") : section(p.v);
     return n + (TABS[tab] ? " · " + L(TABS[tab][0], TABS[tab][1]) : "");
   }
   function paint() {

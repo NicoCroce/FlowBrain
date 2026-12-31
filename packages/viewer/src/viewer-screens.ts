@@ -280,10 +280,10 @@ ${CRUMBS_JS}  var P = function () { return window.productBrain; };
     if (sin.length) html += '<section class="group-screen"><h3>' + L("No feature", "Sin funcionalidad") + " <small>" + sin.length + '</small></h3><ul class="list">' + sin.map(row).join("") + "</ul></section>";
     return fl.result(visible.length, L(" · grouped by feature", " · agrupadas por funcionalidad")) + html;
   }
-  // Features and screens are the two ways of entering the product: one option of the menu, two tabs.
+  // Features, screens and the code they are made of: one option of the menu, three tabs.
   function tabs(on) {
     var tab = function (k, href, text) { return '<a class="tab' + (on === k ? " on" : "") + '" href="' + href + '"' + (on === k ? ' aria-current="page"' : "") + ">" + text + "</a>"; };
-    return '<nav class="tabs">' + tab("features", "#/features", L("Features", "Funcionalidades")) + tab("screens", "#/screens", L("Screens", "Pantallas") + " <b>" + screens.length + "</b>") + "</nav>";
+    return '<nav class="tabs">' + tab("features", "#/features", L("Features", "Funcionalidades")) + tab("screens", "#/screens", L("Screens", "Pantallas") + " <b>" + screens.length + "</b>") + (window.piecesBrain ? tab("code", "#/code", L("Code", "Código")) : "") + "</nav>";
   }
   function paintListing() {
     var title = "<h1>" + L("Features", "Funcionalidades") + "</h1>" + tabs("screens");

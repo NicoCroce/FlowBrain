@@ -167,7 +167,7 @@ ${CRUMBS_JS}  // Language (dec. 214): every visible text is built when painting 
     root.innerHTML = "<h1>" + L("Features", "Funcionalidades") + "</h1>" +
       '<p class="subtitle">' + L("What the product lets its users do, one card per feature: which brains it belongs to, how much code it has, which tables and endpoints it touches and whether it has tests. Click one to see its card.",
         "Lo que el producto le permite hacer a quien lo usa, una tarjeta por funcionalidad: de qué cerebros es, cuánto código tiene, qué tablas y endpoints toca y si tiene tests. Tocá una para ver su ficha.") + "</p>" +
-      (window.screensBrain && window.screensBrain.tabs ? window.screensBrain.tabs("features") : "") + brainsNoFeatures() + fl.html() + '<div id="cards">' + cardsItem() + '</div><div id="ft-pieces">' + (window.piecesBrain ? window.piecesBrain.html() : "") + "</div>";
+      (window.screensBrain && window.screensBrain.tabs ? window.screensBrain.tabs("features") : "") + brainsNoFeatures() + fl.html() + '<div id="cards">' + cardsItem() + "</div>";
   }
   // How it is done without the agent: from the terminal (or by hand). It is the usual explanation.
   function byTerminal() {
@@ -176,7 +176,6 @@ ${CRUMBS_JS}  // Language (dec. 214): every visible text is built when painting 
   }
   if (root) root.addEventListener("click", function (ev) {
     if (fl.handle(ev, "click")) return;
-    if (window.piecesBrain && window.piecesBrain.handle(ev)) { var pz = document.getElementById("ft-pieces"); if (pz) pz.innerHTML = window.piecesBrain.html(); return; }
     var ca = ev.target && ev.target.closest ? ev.target.closest("[data-action]") : null, action = ca && ca.getAttribute("data-action");
     if (action === "cases-all") { CASES_ALL = !CASES_ALL; var l = document.getElementById("cards"); if (l) l.innerHTML = cardsItem(); return; }
     // "Request": adds to the single request or removes what was already there; the component changes the buttons without repainting.
