@@ -712,10 +712,36 @@ ${CRUMBS_JS}  var root = document.getElementById("changes");
   function treeHtml() {
     var d = detailOf(), A = anaOf(), seen = d.files.filter(function (f) { return isSeen(f.path); }).length;
     return '<div class="ch-row ch-sp" style="padding-bottom:8px"><h3>' + L("Files", "Archivos") + '</h3><span class="ch-s ch-soft">' + L(num(seen) + " of " + num(d.files.length) + " seen", num(seen) + " de " + num(d.files.length) + " vistos") + "</span></div>" +
-      shownFiles().map(function (i) {
-        var f = d.files[i], k = f.path.lastIndexOf("/"), cv = covOf(A, f.path), s = isSeen(f.path);
-        return '<button type="button" class="ch-tf" data-a="goto" data-k="' + i + '"><span class="ch-m" style="color:var(--text)">' + (s ? '<span aria-label="' + esc(L("seen", "visto")) + '">✓ </span>' : "") + esc(f.path.slice(k + 1)) + '</span><div class="ch-row ch-s" style="gap:4px 8px"><span class="ch-soft">' + esc(k < 0 ? "" : f.path.slice(0, k)) + '</span><span style="color:var(--good)">+' + num(f.additions) + '</span><span style="color:var(--bad)">−' + num(f.deletions) + '</span><span class="ch-soft">' + esc(cv ? L(num(cv.covered) + " of " + num(cv.total) + " covered", num(cv.covered) + " de " + num(cv.total) + " cubiertas") : f.test ? "Test" : "") + "</span></div></button>";
-      }).join("");
+      '<div class="ch-tree">' + branchHtml(treeOf(shownFiles()), d, A) + "</div>";
+  }
+  // The files by folder, in the order the page shows them. A folder that only holds another one goes with it ("src/domains"), so it does not take a level.
+  function treeOf(idx) {
+    var d = detailOf(), root = { p: "", in_: [], by: {}, n: 0, seen: 0 };
+    idx.forEach(function (i) {
+      var parts = d.files[i].path.split("/"), at = root, s = isSeen(d.files[i].path) ? 1 : 0;
+      at.n++; at.seen += s;
+      parts.slice(0, -1).forEach(function (name) {
+        var key = "/" + name;
+        if (!at.by[key]) { at.by[key] = { p: (at.p ? at.p + "/" : "") + name, name: name, in_: [], by: {}, n: 0, seen: 0 }; at.in_.push(at.by[key]); }
+        at = at.by[key]; at.n++; at.seen += s;
+      });
+      at.in_.push(i);
+    });
+    return root;
+  }
+  var FOLDER = '<svg class="ch-fo" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="shut" d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2.5h8.4A1.5 1.5 0 0 1 21 9v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z"/><path class="open" d="M3 17.5v-11A1.5 1.5 0 0 1 4.5 5h4.6l2 2.5h6.4A1.5 1.5 0 0 1 19 9v1.5M3 17.5l2.6-6a1.6 1.6 0 0 1 1.5-1h13a1 1 0 0 1 .9 1.4l-2.7 6.6a1.6 1.6 0 0 1-1.5 1H4.5A1.5 1.5 0 0 1 3 17.5z"/></svg>';
+  function branchHtml(node, d, A) {
+    return "<ul>" + node.in_.map(function (x) {
+      if (typeof x === "number") return "<li>" + leafHtml(x, d, A) + "</li>";
+      var name = x.name;
+      while (x.in_.length === 1 && typeof x.in_[0] !== "number") { x = x.in_[0]; name += "/" + x.name; }
+      var k = "tree|" + x.p, all = x.seen === x.n, says = pl(x.n, "file", "files", "archivo", "archivos") + (all ? L(", all seen", x.n === 1 ? ", visto" : ", todos vistos") : "");
+      return '<li><details data-d="' + esc(k) + '"' + isOpen(k, true) + '><summary title="' + esc(x.p) + '">' + FOLDER + '<span class="ch-fn">' + esc(name) + '</span><span class="ch-n2' + (all ? " all" : "") + '" title="' + esc(says) + '" aria-label="' + esc(says) + '">' + num(x.n) + "</span></summary>" + branchHtml(x, d, A) + "</details></li>";
+    }).join("") + "</ul>";
+  }
+  function leafHtml(i, d, A) {
+    var f = d.files[i], cv = covOf(A, f.path), s = isSeen(f.path), more = cv ? L(num(cv.covered) + " of " + num(cv.total) + " covered", num(cv.covered) + " de " + num(cv.total) + " cubiertas") : f.test ? "Test" : "";
+    return '<button type="button" class="ch-tf' + (s ? " seen" : "") + '" data-a="goto" data-k="' + i + '" title="' + esc(f.path) + '"><span class="ch-m">' + (s ? '<span aria-label="' + esc(L("seen", "visto")) + '">✓ </span>' : "") + esc(f.path.slice(f.path.lastIndexOf("/") + 1)) + '</span><span class="ch-pm"><span style="color:var(--good)">+' + num(f.additions) + '</span> <span style="color:var(--bad)">−' + num(f.deletions) + "</span></span>" + (more ? '<span class="ch-soft ch-more">' + esc(more) + "</span>" : "") + "</button>";
   }
 
   function rowsSplit(lines, cov, ext) {

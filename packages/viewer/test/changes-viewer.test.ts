@@ -623,6 +623,19 @@ describe("Changes: Code", () => {
     expect(v.el("ch-f-1").innerHTML.match(/class="ch-ln add"/g)).toHaveLength(1501);
   });
 
+  it("the files are a tree: each folder says how many it has, and what is folded stays so (dec. 443)", async () => {
+    const v = mount({ hash: hashOf(ID, "code") });
+    await v.show();
+    const tree = () => v.el("ch-tree").innerHTML, h = tree();
+    expect(h).toMatch(/<details data-d="tree\|src" open><summary title="src"><svg class="ch-fo"[\s\S]*?<span class="ch-fn">src<\/span><span class="ch-n2" title="\d files"/);
+    // The file goes inside, by its name; its whole path is in the title.
+    expect(h).toContain('data-k="0" title="src/pause.ts"><span class="ch-m">pause.ts</span>');
+    // The number of each folder is of the files under it, and all of them are in the tree once.
+    expect(h.match(/data-a="goto"/g)).toHaveLength(4);
+    await v.click("seen", "0");
+    expect(tree()).toContain('<span aria-label="seen">✓ </span>pause.ts');
+  });
+
   it("Code in Castellano", async () => {
     const v = mount({ hash: hashOf(ID, "code"), lang: "es" });
     const h = await v.show();

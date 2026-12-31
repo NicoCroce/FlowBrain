@@ -2270,3 +2270,7 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Tocar uno abre su código con los imports marcados,** que es lo que mira la regla; en uno que la rompe, la línea. Es el mismo cuadro de Contratos y Fidelidad, así que desde ahí también se le puede pedir un cambio al agente. Necesita el visor servido.
    - **Los archivos viajan solo al visor** (`ruleFiles`): la respuesta del MCP y de la consola sigue diciendo cuántos, para no gastar tokens. Cada archivo se escribe una vez, aunque lo miren varias reglas.
    - No hay que reindexar.
+443. **2026-12-30 · Los archivos de un cambio se ven como árbol.** En una lista plana, 61 archivos repetían su ruta y no se veía dónde estaba concentrado el cambio. Pedido del usuario.
+   - **Cada carpeta** tiene su ícono (abierta o cerrada) y, al final, cuántos archivos del cambio hay adentro, contando las subcarpetas. Cuenta los que se ven con los filtros. En verde, cuando ya los viste todos.
+   - **Una carpeta que solo tiene otra carpeta** va en el mismo renglón (`.flowbrain/app`), para no gastar un nivel.
+   - **Mismo orden que los diffs de al lado,** así bajar por la página y por el árbol es lo mismo. Lo que se pliega queda plegado al marcar un archivo como visto.
