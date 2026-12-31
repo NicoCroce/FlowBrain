@@ -2293,3 +2293,9 @@ Decisiones que el PRD deja abiertas. Formato: fecha · decisión · motivo.
    - **Un tipo elegido que la vista no tiene no filtra** (por ejemplo «Archivos» al volver a «Por funcionalidad»): dejaría la pantalla vacía sin un botón para apagarlo.
    - **Los archivos de cada funcionalidad son solo un número:** abrirlos repetía, sueltos, lo que ya muestran sus piezas. La lista completa sigue en «Por tipo».
    - **Interfaz, Entrada, Lógica, Datos y Definiciones** quedan pegadas debajo de la barra de arriba al bajar. En pantalla angosta no hay cabecera: cada grupo ya dice el suyo.
+447. **2026-12-31 · En Especificaciones, comprobar que el test avisa se llama «Simulacro» y se explica solo.** «El test avisa cuando esta regla se rompe», con un diff rojo y verde abajo, no se entendía: lo verde parecía una corrección y era el error puesto a propósito. Reporte del usuario, que aprobó el diseño antes de programarlo. Completa la dec. 427.
+   - **Un renglón propio,** debajo de «Lo verifica»: que el test pase y que avise son dos cosas. El título dice el resultado («Comprobado: si esta regla se rompe, el test falla»).
+   - **Un «?» igual en todas las reglas y en el resumen:** qué se comprueba, por qué que falle es buena noticia, que el código no se toca, los cuatro resultados y si cada uno cuenta como cumplida. Se abre debajo y no flotando, para que ande en celular. Se escribe al abrirlo: hay cientos de reglas.
+   - **Tres pasos en lugar de un diff:** el código de hoy, cómo se rompió en la copia y qué hizo el test. Se marca solo lo que cambió, sin verde ni rojo.
+   - **Lo que necesita algo se abre solo** (no avisa, no se pudo saber), como ya hacía un test que falla. Los pedidos van al lado de la forma que los necesita.
+   - Cambia solo la pantalla: qué se mide y qué cuenta como cumplida sigue igual. No hay que reindexar.

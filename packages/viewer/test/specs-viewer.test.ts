@@ -71,6 +71,7 @@ function mount(data: Record<string, unknown>, options: { editing?: unknown; fetc
     change: (id: string, value: string) => (id.startsWith("request-") ? el("request-panel") : root).listeners["change"]!({ target: { id, value } }),
     write: (value: string, id = "sp-q") => { draft = value; root.listeners["input"]!({ target: { id, value } }); },
     // The request's buttons (panel and tray) belong to the component, as do the run's results (in the panel).
+    click: (target: unknown) => root.listeners["click"]!({ target } as never),
     touch: (attrs: Record<string, string>) => (OF_REQUEST.has(attrs["data-action"] ?? "") ? el(attrs["data-action"] === "panel" ? "request-tray" : "request-panel") : root).listeners["click"]!({ target: button(attrs) }),
   };
 }
@@ -660,7 +661,7 @@ describe("Specifications screen", () => {
     const open = async () => { const v = mount(d as never, { editing: { token: "t", unapplied: [] }, fetch: (_u, i) => { if (i.body) edits.push(JSON.parse(i.body)); return Promise.resolve({ ok: true, json: () => Promise.resolve({}) }); }, specs: (url, body) => { if (body) asked.push([url, JSON.parse(String(body))]); return now(); } }); await tick(); v.write("vencida"); return v; };
     // Nobody said how to break it: it is asked to the agent, not checked.
     let v = await open();
-    expect(v.page()).toContain("2 nobody said how to check");
+    expect(v.page()).toContain("<b>2</b> unchecked");
     // The two requests are told apart: the one that lowers the number, and the one that does not.
     expect(v.page()).toMatch(/rules? ha(?:s|ve) no test<\/b>/);
     expect(v.page()).toMatch(/Request the (?:\d+ tests|test)</);
@@ -678,17 +679,37 @@ describe("Specifications screen", () => {
     proof = { status: "done", done: 1, total: 1, rules: { "front/feat-pagos|vencida": [{ ...seen, verdict: "missed" }] } };
     v = await open();
     expect(v.page()).toContain("The test doesn&#39;t notice".replace("&#39;", "'"));
-    for (const t of ["its test doesn't notice", "<del>a &#60; b</del>", "(deleted)", "Request a test that notices", "This doesn't break the rule"]) expect(v.list()).toContain(t);
+    for (const t of ["this rule can break and no test fails", "<pre><mark>a &#60; b</mark></pre>", "(deleted)", "It still passed", "Request a test that notices", "This doesn't break the rule"]) expect(v.list()).toContain(t);
+    // What needs something opens by itself; only what changed is marked.
+    expect(v.list()).toMatch(/data-k="pf\|[^"]*" aria-expanded="true"/);
     v.touch({ "data-action": "break-remove", "data-k": "front/feat-pagos|vencida|0" }); await tick();
     expect(edits).toContainEqual({ type: "break", id: "vencida", file: "repo-web:src/pagos/cobrar.ts", find: "a < b", replace: "", brain: "front", feature: "feat-pagos" });
     // It notices; and with other code, what was found no longer counts.
     rule["breaks"] = [b];
     proof = { status: "done", done: 1, total: 1, rules: { "front/feat-pagos|vencida": [{ ...seen, verdict: "caught", test: "rechaza" }] } };
     v = await open();
-    expect(v.list()).toContain("The test notices when this rule breaks");
+    expect(v.list()).toContain("Checked: if this rule breaks, ");
+    expect(v.list()).toMatch(/data-k="pf\|[^"]*" aria-expanded="false"/);
+    expect(v.list()).toContain("It failed, as it should");
+    rule["breaks"] = [{ ...b, find: "a !== b", replace: "a.length !== b.length" }];
+    v = await open();
+    expect(v.list()).toContain("<pre>a !== b</pre>");
+    expect(v.list()).toContain("a<mark>.length</mark> !== b<mark>.length</mark>");
+    // The "?" explains the same in every rule, and is written only when it is opened.
+    expect(v.list()).not.toContain("a badly made one always passes");
+    const box = { innerHTML: "", hidden: true }, at: Record<string, string> = { "data-action": "fold", "data-k": "ph|front/feat-pagos|vencida", "data-cur": "caught", "aria-expanded": "false" };
+    const button = { disabled: false, getAttribute: (a: string) => at[a] ?? null, setAttribute: (a: string, x: string) => { at[a] = x; }, querySelector: () => null, closest: (q: string): unknown => (q === "[data-action]" ? button : q === ".sm" ? { querySelector: () => box } : null) };
+    v.click(button);
+    expect(at["aria-expanded"]).toBe("true");
+    expect(box.hidden).toBe(false);
+    expect(box.innerHTML).toMatch(/<li class="on">[\s\S]*?Checked<\/b> <small>· this rule/);
+    expect(box.innerHTML.match(/<li/g)).toHaveLength(4);
+    v.click(button);
+    expect(box.hidden).toBe(true);
+    rule["breaks"] = [b];
     proof = { status: "done", done: 1, total: 1, rules: { "front/feat-pagos|vencida": [{ ...seen, verdict: "caught", old: true }] } };
     v = await open();
-    expect(v.list()).toContain("To check whether the test notices");
+    expect(v.list()).toContain("Still to check whether the test notices");
   });
 
   it("the link of a rule leads to that rule, unfolded and lit, not just to its feature", async () => {
@@ -733,7 +754,7 @@ describe("Specifications screen", () => {
     v.change("sp-again", "");
     await tick();
     expect(asked).toEqual([["/api/specs/tests/again", { on: false }]]);
-    expect(v.run()).not.toContain("checked");
+    expect(v.run()).not.toContain('id="sp-again" checked');
     now = run({ auto: true, rules: { "front/feat-pagos|vencida": [{ file: "repo-web:src/pagos/cobrar.test.ts", case: "rechaza una tarjeta vencida", result: "passed" }] } });
     v = open();
     await tick();

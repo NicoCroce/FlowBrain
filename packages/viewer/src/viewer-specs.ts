@@ -568,12 +568,12 @@ export const SPECS_JS = String.raw`
     var by = { caught: 0, missed: 0, not_reached: 0, pending: 0, unknown: 0, unwritten: 0 }, all = 0, bare = [], p = PF(), brains = chosenBrains();
     CARDS.forEach(function (f) { if (brains.indexOf(brainOf(f.id)) >= 0 && (!HOST || local(f.id, f.id) === AT.id)) specs(f).forEach(function (e) { var s = proofState(f, e); if (!s) return; all++; by[s]++; if (s === "unwritten") bare.push([e, f]); }); });
     if (!all) return "";
-    var bad = by.missed + by.not_reached, part = function (n, cls, text) { return n ? '<span class="' + cls + '">' + num(n) + " " + text + "</span>" : ""; };
-    var said = [part(by.caught, "sp-well", L("notice", by.caught === 1 ? "avisa" : "avisan")), part(bad, "sp-wrong", L("don't notice", bad === 1 ? "no avisa" : "no avisan")), part(by.unknown, "sp-untested", L("couldn't be known", "no se pudo saber")), part(by.pending, "sp-untested", L("to check", "por comprobar")), part(by.unwritten, "ch-soft", L("nobody said how to check", "sin forma de comprobarlo"))].filter(Boolean).join(" · ");
-    return '<div class="sp-proofs"><div class="sp-heading"><p><b>' + L("If a rule breaks, does its test notice?", "Si una regla se rompe, ¿su test avisa?") + "</b> " + said + L(", of " + num(all) + " with a test.", ", de " + num(all) + " con test.") + '</p><div class="fd-action">' +
+    var bad = by.missed + by.not_reached, part = function (n, cls, text) { return n ? "<span><b" + (cls ? ' class="' + cls + '"' : "") + ">" + num(n) + "</b> " + text + "</span>" : ""; };
+    var said = part(by.caught, "sp-well", L("checked", by.caught === 1 ? "comprobada" : "comprobadas")) + part(bad, "sp-wrong", L(bad === 1 ? "doesn't notice" : "don't notice", bad === 1 ? "no avisa" : "no avisan")) + part(by.unknown, "sp-untested", L("couldn't be known", "no se pudo saber")) + part(by.pending, "sp-untested", L("ready to check", by.pending === 1 ? "lista para comprobar" : "listas para comprobar")) + part(by.unwritten, "", L("unchecked", "sin comprobar"));
+    return '<div class="sp-proofs sm"><div class="sm-head"><b class="sm-title">' + L("If someone breaks a rule, does its test notice?", "Si alguien rompe una regla, ¿el test se da cuenta?") + "</b>" + askButton("all", "") + '</div><div class="sp-heading"><p class="sm-nums">' + said + "<span>" + L("of " + num(all) + " with a test", "de " + num(all) + " con test") + '</span></p><div class="fd-action">' +
       (by.pending && !proving() ? b("run-prove", ASKING && TOPROVE ? L("Looking…", "Mirando…") : L("Check " + num(by.pending), "Comprobar " + num(by.pending)), "button pri") : "") +
       (bare.length && PD && !proving() ? buttonRequest("test|prove|all", "test", bare, L("Request how to check " + num(bare.length), "Pedir cómo comprobar " + num(bare.length))) : "") + "</div></div>" +
-      "<small>" + L("A test that passes only proves something if it fails when the rule is broken. The agent says what to change in the code to break it; FlowBrain does it in a copy, runs the tests and looks.", "Un test que pasa solo prueba algo si falla cuando la regla se rompe. El agente dice qué cambiar en el código para romperla; FlowBrain lo hace en una copia, corre los tests y mira.") + (bare.length ? " " + L("These rules already have a test: asking for this doesn't lower the number of untested ones.", "Estas reglas ya tienen test: pedir esto no baja el número de las que no tienen.") : "") + "</small>" +
+      askBox("all", "") + (bare.length ? "<small>" + L("The unchecked ones already have a test: asking for this doesn't lower the number of untested ones.", "Las que están sin comprobar ya tienen test: pedir esto no baja el número de las que no tienen.") + "</small>" : "") +
       (p.status === "failed" && p.why ? '<p class="sp-wrong">' + (p.why === "cancelled" ? L("It was canceled: what was already checked is kept.", "Se canceló: lo ya comprobado queda.") : p.why === "interrupted" ? L("It was cut off: what was already checked is kept.", "Se cortó: lo ya comprobado queda.") : esc(p.why)) + "</p>" : "") + "</div>";
   }
   function paintRun() { var e = elem("sp-run"); if (e) e.innerHTML = runBar(); }
@@ -682,31 +682,91 @@ export const SPECS_JS = String.raw`
         (r && r.result === "failed" && r.error ? '<pre class="ch-pre">' + esc(r.error) + "</pre>" : "") + (o ? blocks.box(o) : "") + "</li>";
     }).join("") + "</ul></details>";
   }
-  // How each way to break the rule ended, with the change that was made: what was broken is what a person can judge.
+  // How each way to break the rule ended: the mark, what the test did and what that means for whoever reads it.
   var VERDICT = {
-    caught: ["sp-well", "✔", function () { return L("The test notices", "El test avisa"); }],
-    missed: ["sp-wrong", "✘", function () { return L("The test doesn't notice: it still passes with the rule broken", "El test no avisa: sigue pasando con la regla rota"); }],
-    not_reached: ["sp-wrong", "✘", function () { return L("The test never runs this file: it can't notice", "El test no ejecuta este archivo: no puede avisar"); }],
-    stale: ["sp-untested", "⚑", function () { return L("Can't be tried any more", "Ya no se puede probar"); }],
-    unknown: ["sp-untested", "?", function () { return L("Couldn't be known", "No se pudo saber"); }]
+    caught: ["sp-well", "✔", function () { return L("It failed, as it should", "Falló, como tenía que ser"); }, function () { return L("If someone breaks this, you will find out.", "Si alguien rompe esto, te enterás."); }],
+    missed: ["sp-wrong", "✘", function () { return L("It still passed", "Siguió pasando"); }, function () { return L("If someone breaks this, nobody finds out.", "Si alguien rompe esto, nadie se entera."); }],
+    not_reached: ["sp-wrong", "✘", function () { return L("It never ran this file", "No ejecutó este archivo"); }, function () { return L("It can't notice something it doesn't run.", "No puede avisar de algo que no ejecuta."); }],
+    stale: ["sp-untested", "⚑", function () { return L("Can't be tried any more", "Ya no se puede probar"); }, null],
+    unknown: ["sp-untested", "?", function () { return L("Couldn't be known", "No se pudo saber"); }, null]
   };
   var WHY = function (w) {
     var T = { "the text to change is not in the file: the code changed": "el texto a cambiar no está en el archivo: el código cambió", "the text to change is more than once in the file": "el texto a cambiar está más de una vez en el archivo", "the file is not there any more": "el archivo ya no está", "it changes a test, not the code": "cambia un test, no el código", "it changes nothing": "no cambia nada", "it is outside its repo": "está fuera de su repo",
       "its tests do not pass as the code is now": "sus tests no pasan con el código como está", "with the code broken, its tests did not get to run": "con el código roto, sus tests no llegaron a correr" };
     return L(w, T[w] || w);
   };
+  // The four ways it can end, as the "?" explains them. cur: the one of the rule it was opened from.
+  var MEANS = [
+    ["caught", "sp-well", "✔", function () { return [L("Checked", "Comprobado"), L("The rule was broken and the test failed, as it should.", "Rompimos la regla y el test falló, como tiene que ser."), L("It counts as fulfilled", "Cuenta como cumplida")]; }],
+    ["missed", "sp-wrong", "✘", function () { return [L("The test doesn't notice", "El test no avisa"), L("The rule was broken and the test still passed. A better one is needed.", "Rompimos la regla y el test siguió pasando. Hace falta uno mejor."), L("It doesn't count as fulfilled", "No cuenta como cumplida")]; }],
+    ["unknown", "sp-untested", "?", function () { return [L("Couldn't be known", "No se pudo saber"), L("The drill gave no result. It has to be tried another way.", "El simulacro no llegó a un resultado. Hay que probar de otra forma."), L("It counts as fulfilled, unchecked", "Cuenta como cumplida, sin comprobar")]; }],
+    ["unwritten", "ch-soft", "○", function () { return [L("Unchecked", "Sin comprobar"), L("It has a test, but nobody has seen it fail yet.", "Tiene test, pero nadie lo vio fallar todavía."), L("It counts as fulfilled, unchecked", "Cuenta como cumplida, sin comprobar")]; }]
+  ];
+  function meansHtml(cur) {
+    cur = { not_reached: "missed", pending: "unwritten" }[cur] || cur;
+    return '<div><p class="sm-title">' + L("What is checked here?", "¿Qué se comprueba acá?") + "</p><p>" + L("A test that passes is not enough: a badly made one always passes. So FlowBrain runs a drill: it breaks the rule on purpose and runs the test.", "Que un test pase no alcanza: uno mal hecho pasa siempre. Entonces FlowBrain hace un simulacro: rompe la regla a propósito y corre el test.") + "</p><p>" +
+      L("If the test <b>fails, that is good news</b>: when someone really breaks the rule, you will find out.", "Si el test <b>falla, es buena noticia</b>: cuando alguien rompa la regla de verdad, te vas a enterar.") + "</p><p>" + L("The agent says what to change to break it, and FlowBrain does it in a copy. Your code isn't touched.", "El agente dice qué cambiar para romperla y FlowBrain lo hace en una copia. Tu código no se toca.") + "</p></div><ul>" + MEANS.map(function (m) {
+      var t = m[3]();
+      return "<li" + (m[0] === cur ? ' class="on"' : "") + '><span class="' + m[1] + '" aria-hidden="true">' + m[2] + "</span><span><b>" + t[0] + "</b>" + (m[0] === cur ? " <small>· " + L("this rule", "esta regla") + "</small>" : "") + "<br>" + t[1] + "<br><small>" + t[2] + "</small></span></li>";
+    }).join("") + "</ul>";
+  }
+  // The "?" and what it opens, the same in every rule and in the summary. It is written when it is opened: there are hundreds.
+  var askButton = function (k, cur) { return '<button type="button" class="sm-ask" data-action="fold" data-k="' + esc("ph|" + k) + '" data-cur="' + cur + '" aria-expanded="' + !!SEEN["ph|" + k] + '" aria-label="' + L("What is checked here?", "¿Qué se comprueba acá?") + '"><span aria-hidden="true">?</span></button>'; };
+  var askBox = function (k, cur) { var on = !!SEEN["ph|" + k]; return '<div class="sm-help"' + (on ? "" : " hidden") + ">" + (on ? meansHtml(cur) : "") + "</div>"; };
+  // What changes between the code of today and the broken one, marked. If something was only taken out, it is marked in today's.
+  function marked(a, b) {
+    var cut = function (t) { return t.match(/\w+|\s+|[^\w\s]/g) || []; }, x = cut(a), y = cut(b), n = x.length, m = y.length, t = [], i, j;
+    if (n * m > 60000) return [esc(a), esc(b)];
+    for (i = n; i >= 0; i--) { t[i] = []; for (j = m; j >= 0; j--) t[i][j] = i === n || j === m ? 0 : x[i] === y[j] ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1]); }
+    var put = function (out, w, on) { var l = out[out.length - 1]; if (l && l.on === on) l.w += w; else out.push({ w: w, on: on }); }, was = [], now = [];
+    for (i = 0, j = 0; i < n || j < m;) {
+      if (i < n && j < m && x[i] === y[j]) { put(was, x[i++], false); put(now, y[j++], false); }
+      else if (j < m && (i === n || t[i][j + 1] >= t[i + 1][j])) put(now, y[j++], true);
+      else put(was, x[i++], true);
+    }
+    var added = now.some(function (p) { return p.on && p.w.trim(); }), html = function (ps, on) { return ps.map(function (p) { return p.on && on ? "<mark>" + esc(p.w) + "</mark>" : esc(p.w); }).join(""); };
+    return [html(was, !added), html(now, true)];
+  }
+  // The drill of a rule: whether its test was seen to fail with the rule broken, and each way it was broken, in three steps.
   function proofHtml(e, f, k) {
     var st = proofState(f, e), xs = proofsOf(f, e);
     if (!st || !ED) return "";
-    var ask = function (text) { return PD ? " " + buttonRequest("test|" + k, "test", [[e, f]], text) : ""; };
-    if (st === "unwritten") return '<div class="sp-proof"><span class="ch-soft">' + L("Nobody checked whether the test notices when this rule breaks.", "Nadie comprobó si el test avisa cuando esta regla se rompe.") + "</span>" + ask(L("Request how to check it", "Pedir cómo comprobarlo")) + "</div>";
-    var head = { missed: ["sp-wrong", L("✘ The rule can break and its test doesn't notice", "✘ La regla se puede romper y su test no avisa")], not_reached: ["sp-wrong", L("✘ Its test never runs the code of this rule", "✘ Su test no ejecuta el código de esta regla")], pending: ["sp-untested", L("⚑ To check whether the test notices", "⚑ Falta comprobar si el test avisa")], unknown: ["sp-untested", L("⚑ Couldn't be known whether the test notices", "⚑ No se pudo saber si el test avisa")], caught: ["sp-well", L("✔ The test notices when this rule breaks", "✔ El test avisa cuando esta regla se rompe")] }[st];
-    return '<div class="sp-proof"><details class="ch-vt" data-d="pf|' + esc(k) + '"' + (SEEN["pf|" + k] ? " open" : "") + '><summary><span class="' + head[0] + '">' + head[1] + "</span></summary><ul>" + xs.map(function (x, i) {
-      var r = x.r, v = r && !r.old ? VERDICT[r.verdict] : null;
-      return '<li><span>' + esc(x.b.what) + '</span> <small class="' + (v ? v[0] : "ch-soft") + '">' + (v ? v[1] + " " + v[2]() + (r.why ? ": " + esc(WHY(r.why)) : r.test ? ": «" + esc(r.test) + "»" : "") : r ? L("The code or the test changed since it was checked", "El código o el test cambiaron desde que se comprobó") : L("Not checked yet", "Sin comprobar")) + "</small>" +
-        '<div class="sp-break"><small><code title="' + esc(path(x.b.file, f.id)) + '">' + esc(short(x.b.file, f.id)) + "</code></small><pre class=\"ch-pre\"><del>" + esc(x.b.find) + "</del>\n<ins>" + (x.b.replace ? esc(x.b.replace) : esc(L("(deleted)", "(se borra)"))) + "</ins></pre></div>" +
-        (v && r.verdict !== "caught" ? rb("break-remove", k + "|" + i, r.verdict === "stale" ? L("Remove it", "Quitarla") : L("This doesn't break the rule", "Esto no rompe la regla"), "sp-q") : "") + "</li>";
-    }).join("") + "</ul></details>" + (st === "missed" || st === "not_reached" ? ask(L("Request a test that notices", "Pedir un test que avise")) : st === "unknown" ? ask(L("Request another way to check it", "Pedir otra forma de comprobarlo")) : "") + "</div>";
+    var ask = function (text) { return PD ? buttonRequest("test|" + k, "test", [[e, f]], text) : ""; }, many = e.tests.length > 1;
+    var head = {
+      caught: ["sp-well", "✔", many ? L("Checked: if this rule breaks, a test fails", "Comprobado: si esta regla se rompe, un test falla") : L("Checked: if this rule breaks, the test fails", "Comprobado: si esta regla se rompe, el test falla")],
+      missed: ["sp-wrong", "✘", L("Careful: this rule can break and no test fails", "Ojo: esta regla se puede romper sin que ningún test falle")],
+      not_reached: ["sp-wrong", "✘", L("Careful: its test never runs the code of this rule", "Ojo: su test no ejecuta el código de esta regla")],
+      pending: ["sp-untested", "⚑", L("Still to check whether the test notices", "Falta comprobar si el test avisa")],
+      unknown: ["sp-untested", "?", L("It couldn't be known whether the test notices", "No pudimos saber si el test avisa")],
+      unwritten: ["ch-soft", "○", L("Unchecked: nobody has seen this test fail", "Sin comprobar: nadie vio fallar este test")]
+    }[st], text = '<span class="' + head[0] + '">' + head[1] + " " + head[2] + "</span>";
+    // What needs something from whoever reads it opens by itself, like a test that fails.
+    var key = "pf|" + k, on = SEEN[key] === undefined ? st === "missed" || st === "not_reached" || st === "unknown" : SEEN[key];
+    var wants = st === "missed" || st === "not_reached" ? ask(L("Request a test that notices", "Pedir un test que avise")) : st === "unknown" ? ask(L("Request another way to check it", "Pedir otra forma de comprobarlo")) : "";
+    var row = '<div class="sm-head">' + (xs.length ? '<button type="button" class="sm-fold" data-action="fold" data-k="' + esc(key) + '" aria-expanded="' + on + '">' + text + ' <span class="sm-see">' + seeWord(on) + "</span></button>" : text) + askButton(k, st) + (st === "unwritten" ? ask(L("Request how to check it", "Pedir cómo comprobarlo")) : "") + "</div>" + askBox(k, st);
+    return '<div class="sp-ref"><span class="lbl">' + L("Drill", "Simulacro") + '</span><div class="sm">' + row + (xs.length ? '<div class="sm-ways"' + (on ? "" : " hidden") + ">" + xs.map(function (x, i) {
+      var r = x.r, v = r && !r.old ? VERDICT[r.verdict] : null, m = marked(x.b.find, x.b.replace || ""), bad = !!v && r.verdict !== "caught", asks = "";
+      // The request is one for the rule: it goes with the first way that needs it.
+      if (bad && wants && (st === "unknown" || r.verdict === "missed" || r.verdict === "not_reached")) { asks = wants; wants = ""; }
+      if (bad) asks += rb("break-remove", k + "|" + i, r.verdict === "stale" ? L("Remove it", "Quitarla") : L("This doesn't break the rule", "Esto no rompe la regla"), "button small");
+      var did = v ? [v[2](), r.why ? esc(WHY(r.why).replace(/^./, function (c) { return c.toUpperCase(); }) + ".") : v[3] ? v[3]() : ""] : r ? [L("Has to be checked again", "Hay que volver a comprobarlo"), L("The code or the test changed since it was checked.", "El código o el test cambiaron desde que se comprobó.")] : [L("Not checked yet", "Todavía sin comprobar"), ""];
+      return '<div class="sm-way"><p><span class="lbl">' + L("The drill:", "El simulacro:") + "</span> " + esc(x.b.what) + '</p><div class="sm-steps">' +
+        '<div><p class="lbl">' + L("Your code today", "Tu código hoy") + "</p><pre>" + m[0] + '</pre><code title="' + esc(path(x.b.file, f.id)) + '">' + esc(short(x.b.file, f.id)) + "</code></div>" +
+        '<div><p class="lbl">' + L("Broken like this, in a copy", "Lo rompimos así, en una copia") + '</p><pre class="copy">' + (x.b.replace ? m[1] : "<mark>" + esc(L("(deleted)", "(se borra)")) + "</mark>") + "</pre><small>" + L("Not a suggestion: it is the mistake, on purpose", "No es una sugerencia: es el error a propósito") + "</small></div>" +
+        '<div><p class="lbl">' + L("What the test did", "Qué hizo el test") + '</p><div class="sm-did ' + (v ? v[0] : "ch-soft") + '"><b>' + (v ? v[1] + " " : "") + did[0] + "</b>" + (did[1] ? "<span>" + did[1] + "</span>" : "") + "</div>" + (v && r.test ? "<small>«" + esc(r.test) + "»</small>" : "") + "</div></div>" +
+        (asks ? '<div class="fd-action">' + asks + "</div>" : "") + "</div>";
+    }).join("") + (wants ? '<div class="fd-action">' + wants + "</div>" : "") + "</div>" : "") + "</div></div>";
+  }
+  var seeWord = function (on) { return on ? L("Hide", "Ocultar") : L("See how", "Ver cómo"); };
+  // Opens and closes without repainting the list: what was being read stays where it is.
+  function foldOf(b, k) {
+    var on = b.getAttribute("aria-expanded") !== "true", help = k.indexOf("ph|") === 0, box = b.closest(".sm"), e = box && box.querySelector(help ? ".sm-help" : ".sm-ways"), see = b.querySelector(".sm-see");
+    SEEN[k] = on;
+    b.setAttribute("aria-expanded", String(on));
+    if (see) see.textContent = seeWord(on);
+    if (!e) return;
+    if (help && on) e.innerHTML = meansHtml(b.getAttribute("data-cur"));
+    e.hidden = !on;
   }
   function oneRule(e, f, withBrain, n) {
     var k = key(f, e);
@@ -716,7 +776,7 @@ export const SPECS_JS = String.raw`
     var broken = e.broken.length ? '<p class="fd-msg error sp-broken">' + L("The index no longer finds ", "El índice ya no encuentra ") + e.broken.map(function (r) { return "<code>" + esc(local(r, f.id)) + "</code>"; }).join(", ") + L(": the file moved, the test was renamed or it was never written. Reindexing doesn't fix it.", ": se movió el archivo, cambió el nombre del test o nunca se escribió. Reindexar no lo arregla.") + (PD ? " " + buttonRequest("test|" + k, "test", [[e, f]], L("Request that it be fixed", "Pedir que lo corrija")) : "") + "</p>" : "";
     return '<li class="sp-rule" data-spot="r|' + esc(key(f, e)) + '"><div class="sp-line"><p class="sp-text">' + (n ? n + ". " : "") + esc(e.text) + ' <span class="chip" title="' + esc(THAT_IS[e.type] || "") + '">' + esc(TYPE[e.type] || e.type) + "</span>" + (withBrain ? ' <span class="chip">' + esc(brainOf(f.id)) + "</span>" : "") + (function (st) { return ' <span class="fd-state ' + st[0] + '">' + st[1] + "</span>"; })(ruleState(e, f)) + says.chip + says.links + "</p></div>" +
       '<div class="sp-ref"><span class="lbl">' + L("Fulfilled by", "Lo cumple") + "</span><div>" + fulfilledHtml(e, f) + lookHtml(e, f, k) + "</div></div>" +
-      '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifiedHtml(e, f, k) + proofHtml(e, f, k) + "</div></div>" + broken + says.box + form + msg + "</li>";
+      '<div class="sp-ref"><span class="lbl">' + L("Verified by", "Lo verifica") + "</span><div>" + verifiedHtml(e, f, k) + "</div></div>" + proofHtml(e, f, k) + broken + says.box + form + msg + "</li>";
   }
 
   var wrongChip = function (n) { return n ? '<span class="chip sp-missing">' + pl(n, "rule marked as wrong", "rules marked as wrong", "regla marcada como mal", "reglas marcadas como mal") + "</span>" : ""; };
@@ -1346,6 +1406,7 @@ export const SPECS_JS = String.raw`
   function actionName(b) {
     var action = b.getAttribute("data-action"), k = b.getAttribute("data-k");
     if (/^run(-|$)/.test(action)) { runAction(action); return; }
+    if (action === "fold") { foldOf(b, k); return; }
     if (action === "brain") {
       if (!k) SEL = [];
       else if (SEL.indexOf(k) >= 0) SEL = SEL.filter(function (c) { return c !== k; });
@@ -1576,7 +1637,7 @@ export const SPECS_JS = String.raw`
       var ef = findRule(brain + "/" + feature + "|" + rule);
       if (!ef) return null;
       var st = ruleState(ef[0], ef[1]), p = proofState(ef[1], ef[0]), xs = proofsOf(ef[1], ef[0]);
-      var says = { caught: ["sp-well", L("Its test notices when it breaks", "Su test avisa cuando se rompe")], missed: ["sp-wrong", L("It can break and its test doesn't notice", "Se puede romper y su test no avisa")], not_reached: ["sp-wrong", L("Its test never runs this code", "Su test no ejecuta este código")], pending: ["sp-untested", L("Not checked yet whether its test notices", "Falta comprobar si su test avisa")], unknown: ["sp-untested", L("Couldn't be known whether its test notices", "No se pudo saber si su test avisa")], unwritten: ["ch-soft", L("Nobody said how to check its test", "Nadie dijo cómo comprobar su test")] }[p];
+      var says = { caught: ["sp-well", L("Checked: if it breaks, its test fails", "Comprobado: si se rompe, su test falla")], missed: ["sp-wrong", L("It can break and no test fails", "Se puede romper sin que ningún test falle")], not_reached: ["sp-wrong", L("Its test never runs this code", "Su test no ejecuta este código")], pending: ["sp-untested", L("Not checked yet whether its test notices", "Falta comprobar si su test avisa")], unknown: ["sp-untested", L("Couldn't be known whether its test notices", "No se pudo saber si su test avisa")], unwritten: ["ch-soft", L("Unchecked: nobody has seen its test fail", "Sin comprobar: nadie vio fallar su test")] }[p];
       return '<a href="' + ruleHref(ef[1].id, ef[0].id) + '">' + esc(ef[0].text) + '</a> <span class="fd-state ' + st[0] + '">' + st[1] + "</span>" + (says ? '<br><small class="' + says[0] + '">' + says[1] + "</small>" : "") + (xs.length ? "<ul>" + xs.map(function (x) { return "<li><small>" + (x.r && !x.r.old ? VERDICT[x.r.verdict][1] + " " : "· ") + L("If broken like this: ", "Si se rompe así: ") + esc(x.b.what) + "</small></li>"; }).join("") + "</ul>" : "");
     },
     // Whether the tests of a rule were seen not to notice when it breaks.
